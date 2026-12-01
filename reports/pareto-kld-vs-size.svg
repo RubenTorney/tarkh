@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 630" width="1080" height="630">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0B0E14"/>
+      <stop offset="100%" stop-color="#101725"/>
+    </linearGradient>
+    <linearGradient id="accentBar" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="2.8" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34D399"/>
+    </marker>
+    <marker id="arrowRose" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#FB7185"/>
+    </marker>
+  </defs>
+  <rect width="1080" height="630" rx="18" fill="url(#bgGrad)" stroke="#1E293B" stroke-width="1.2"/>
+  <rect x="28" y="22" width="48" height="4" rx="2" fill="url(#accentBar)"/>
+  <text x="28" y="50" fill="#F1F5F9" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20.5" font-weight="700" letter-spacing="-0.4">Inkling-2-Mini Tarkh vs Unsloth — KL-Divergence vs File Size</text>
+  <text x="28" y="71" fill="#94A3B8" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.2">Blind 100-chunk KLD vs official BF16/NVFP4 reference (lower is better ↓) · Same corpus-eval.txt protocol</text>
+
+  <rect x="84.0" y="130" width="407.4" height="428" fill="#22D3EE" fill-opacity="0.042"/>
+  <text x="287.7" y="148" text-anchor="middle" fill="#22D3EE" fill-opacity="0.92" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600">8–12 GB Phones</text>
+  <rect x="491.4" y="130" width="165.2" height="428" fill="#818CF8" fill-opacity="0.065"/>
+  <text x="574.0" y="148" text-anchor="middle" fill="#818CF8" fill-opacity="0.92" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600">Flagship 12 GB</text>
+  <rect x="656.6" y="130" width="385.4" height="428" fill="#34D399" fill-opacity="0.042"/>
+  <text x="849.3" y="148" text-anchor="middle" fill="#34D399" fill-opacity="0.92" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600">16 GB Phones, Pi 5 16 GB &amp; Desktop</text>
+  <line x1="656.6" y1="154" x2="656.6" y2="558" stroke="#FB7185" stroke-opacity="0.45" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <line x1="84" y1="547.3" x2="1042" y2="547.3" stroke="#1E293B" stroke-width="1"/>
+  <text x="74" y="551.3" text-anchor="end" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">0.05</text>
+  <line x1="84" y1="493.8" x2="1042" y2="493.8" stroke="#1E293B" stroke-width="1"/>
+  <text x="74" y="497.8" text-anchor="end" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">0.10</text>
+  <line x1="84" y1="440.3" x2="1042" y2="440.3" stroke="#1E293B" stroke-width="1"/>
+  <text x="74" y="444.3" text-anchor="end" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">0.15</text>
+  <line x1="84" y1="386.8" x2="1042" y2="386.8" stroke="#1E293B" stroke-width="1"/>
+  <text x="74" y="390.8" text-anchor="end" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">0.20</text>
+  <line x1="84" y1="333.3" x2="1042" y2="333.3" stroke="#1E293B" stroke-width="1"/>
+  <text x="74" y="337.3" text-anchor="end" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">0.25</text>
+  <line x1="84" y1="279.8" x2="1042" y2="279.8" stroke="#1E293B" stroke-width="1"/>
+  <text x="74" y="283.8" text-anchor="end" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">0.30</text>
+  <line x1="84" y1="226.3" x2="1042" y2="226.3" stroke="#1E293B" stroke-width="1"/>
+  <text x="74" y="230.3" text-anchor="end" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">0.35</text>
+  <line x1="84" y1="172.8" x2="1042" y2="172.8" stroke="#1E293B" stroke-width="1"/>
+  <text x="74" y="176.8" text-anchor="end" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">0.40</text>
+  <line x1="84.0" y1="130" x2="84.0" y2="558" stroke="#1E293B" stroke-width="1" stroke-dasharray="3 4"/>
+  <text x="84.0" y="580" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">4.0 GiB</text>
+  <line x1="194.1" y1="130" x2="194.1" y2="558" stroke="#1E293B" stroke-width="1" stroke-dasharray="3 4"/>
+  <text x="194.1" y="580" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">4.5 GiB</text>
+  <line x1="304.2" y1="130" x2="304.2" y2="558" stroke="#1E293B" stroke-width="1" stroke-dasharray="3 4"/>
+  <text x="304.2" y="580" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">5.0 GiB</text>
+  <line x1="414.3" y1="130" x2="414.3" y2="558" stroke="#1E293B" stroke-width="1" stroke-dasharray="3 4"/>
+  <text x="414.3" y="580" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">5.5 GiB</text>
+  <line x1="524.5" y1="130" x2="524.5" y2="558" stroke="#1E293B" stroke-width="1" stroke-dasharray="3 4"/>
+  <text x="524.5" y="580" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">6.0 GiB</text>
+  <line x1="634.6" y1="130" x2="634.6" y2="558" stroke="#1E293B" stroke-width="1" stroke-dasharray="3 4"/>
+  <text x="634.6" y="580" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">6.5 GiB</text>
+  <line x1="744.7" y1="130" x2="744.7" y2="558" stroke="#1E293B" stroke-width="1" stroke-dasharray="3 4"/>
+  <text x="744.7" y="580" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">7.0 GiB</text>
+  <line x1="854.8" y1="130" x2="854.8" y2="558" stroke="#1E293B" stroke-width="1" stroke-dasharray="3 4"/>
+  <text x="854.8" y="580" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">7.5 GiB</text>
+  <line x1="964.9" y1="130" x2="964.9" y2="558" stroke="#1E293B" stroke-width="1" stroke-dasharray="3 4"/>
+  <text x="964.9" y="580" text-anchor="middle" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5">8.0 GiB</text>
+  <text x="24" y="344.0" transform="rotate(-90 24 344.0)" text-anchor="middle" fill="#94A3B8" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600">100-Chunk Mean KLD vs BF16/NVFP4 (lower is better ↓)</text>
+  <text x="563.0" y="612" text-anchor="middle" fill="#94A3B8" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="12.5" font-weight="600">GGUF File Size (GiB)</text>
+  <polyline points="144.1,180.6 435.3,283.9 610.1,369.4 798.9,413.4" fill="none" stroke="#64748B" stroke-width="1.8" stroke-dasharray="6 5" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="144.1,274.3 439.7,331.2 619.4,390.7 798.9,414.1" fill="none" stroke="#34D399" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="435.3,377.3 610.1,436.3 690.1,464.9 798.9,469.0" fill="none" stroke="#22D3EE" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <polyline points="627.3,463.1 715.6,485.2 801.1,495.8" fill="none" stroke="#C084FC" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="144.1" y1="188.6" x2="144.1" y2="264.3" stroke="#34D399" stroke-width="1.8" stroke-dasharray="3 2" marker-end="url(#arrowGreen)"/>
+  <text x="152.1" y="231.5" fill="#34D399" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="700">-22.3%</text>
+  <line x1="437.5" y1="291.9" x2="437.5" y2="321.2" stroke="#34D399" stroke-width="1.8" stroke-dasharray="3 2" marker-end="url(#arrowGreen)"/>
+  <text x="445.5" y="311.5" fill="#34D399" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="700">-14.9%</text>
+  <line x1="614.8" y1="377.4" x2="614.8" y2="380.7" stroke="#34D399" stroke-width="1.8" stroke-dasharray="3 2" marker-end="url(#arrowGreen)"/>
+  <text x="622.8" y="384.0" fill="#34D399" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="10.5" font-weight="700">-9.2%</text>
+  <circle cx="435.3" cy="377.3" r="5.5" fill="#22D3EE" stroke="#0B0E14" stroke-width="1.8"/>
+  <text x="423.3" y="381.3" text-anchor="end" fill="#22D3EE" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600">Pocket-K6 (0.2089)</text>
+  <circle cx="610.1" cy="436.3" r="5.5" fill="#22D3EE" stroke="#0B0E14" stroke-width="1.8"/>
+  <text x="598.1" y="440.3" text-anchor="end" fill="#22D3EE" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600">Apex-Speed-K6 (0.1537)</text>
+  <circle cx="690.1" cy="464.9" r="5.5" fill="#22D3EE" stroke="#0B0E14" stroke-width="1.8"/>
+  <text x="696.1" y="452.9" text-anchor="start" fill="#22D3EE" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600">Apex-Quality-K6 (0.1270)</text>
+  <circle cx="798.9" cy="469.0" r="5.5" fill="#22D3EE" stroke="#0B0E14" stroke-width="1.8"/>
+  <text x="810.9" y="473.0" text-anchor="start" fill="#22D3EE" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="600">AllQ2-K6 (0.1232)</text>
+  <circle cx="627.3" cy="463.1" r="6.8" fill="#C084FC" stroke="#0B0E14" stroke-width="2" filter="url(#glow)"/>
+  <text x="615.3" y="469.1" text-anchor="end" fill="#F1F5F9" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700">Prism-K6 ★ (0.1287)</text>
+  <circle cx="715.6" cy="485.2" r="6.8" fill="#C084FC" stroke="#0B0E14" stroke-width="2" filter="url(#glow)"/>
+  <text x="703.6" y="503.2" text-anchor="end" fill="#F1F5F9" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700">Prism-Ultra-K6 (0.1080)</text>
+  <circle cx="801.1" cy="495.8" r="6.8" fill="#C084FC" stroke="#0B0E14" stroke-width="2" filter="url(#glow)"/>
+  <text x="813.1" y="498.8" text-anchor="start" fill="#F1F5F9" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="700">Prism-Max-K6 ★ (0.0981)</text>
+  <circle cx="801.1" cy="514.2" r="5.5" fill="#0B0E14" stroke="#C084FC" stroke-width="2.4"/>
+  <text x="813.1" y="517.2" text-anchor="start" fill="#C084FC" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700">Prism-Max (K=8) (0.0809)</text>
+  <circle cx="144.1" cy="274.3" r="5.8" fill="#34D399" stroke="#0B0E14" stroke-width="1.8"/>
+  <text x="140.1" y="296.3" text-anchor="start" fill="#34D399" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700">REAP-80E-K4 (0.3051)</text>
+  <circle cx="439.7" cy="331.2" r="5.8" fill="#34D399" stroke="#0B0E14" stroke-width="1.8"/>
+  <text x="433.7" y="353.2" text-anchor="start" fill="#34D399" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700">128E-K4-Pocket (0.2520)</text>
+  <circle cx="619.4" cy="390.7" r="5.8" fill="#34D399" stroke="#0B0E14" stroke-width="1.8"/>
+  <text x="607.4" y="408.7" text-anchor="end" fill="#34D399" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700">128E-K4-Apex (0.1964)</text>
+  <circle cx="798.9" cy="414.1" r="5.8" fill="#34D399" stroke="#0B0E14" stroke-width="1.8"/>
+  <text x="810.9" y="418.1" text-anchor="start" fill="#34D399" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11" font-weight="700">128E-K4-AllQ2 (0.1745)</text>
+  <circle cx="144.1" cy="180.6" r="4.2" fill="#0B0E14" stroke="#64748B" stroke-width="1.8"/>
+  <text x="154.1" y="172.6" text-anchor="start" fill="#94A3B8" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2">REAP-80E (ZS K=4) (0.393)</text>
+  <circle cx="435.3" cy="283.9" r="4.2" fill="#0B0E14" stroke="#64748B" stroke-width="1.8"/>
+  <text x="445.3" y="274.9" text-anchor="start" fill="#94A3B8" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2">Pocket (ZS K=4) (0.296)</text>
+  <circle cx="610.1" cy="369.4" r="4.2" fill="#0B0E14" stroke="#64748B" stroke-width="1.8"/>
+  <text x="620.1" y="359.4" text-anchor="start" fill="#94A3B8" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="10.2">Apex (ZS K=4) (0.216)</text>
+  <circle cx="798.9" cy="413.4" r="4" fill="#0B0E14" stroke="#64748B" stroke-width="1.8"/>
+  <polygon points="795.6,521.1 803.1,528.6 795.6,536.1 788.1,528.6" fill="#F59E0B" stroke="#0B0E14" stroke-width="2.0"/>
+  <text x="807.6" y="536.6" text-anchor="start" fill="#F59E0B" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2" font-weight="700">Unsloth UD-IQ1_S (0.0675)</text>
+  <text x="807.6" y="550.6" text-anchor="start" fill="#94A3B8" font-family="'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="9.8">K=8 · Desktop / 16 GB only</text>
+  <polygon points="795.6,506.3 800.6,511.3 795.6,516.3 790.6,511.3" fill="#0B0E14" stroke="#F59E0B" stroke-width="1.8"/>
+  <circle cx="34" cy="94" r="5" fill="#C084FC"/>
+  <text x="46" y="98" fill="#F1F5F9" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2">Tarkh Prism K=6 (New Best)</text>
+  <circle cx="237.0" cy="94" r="5" fill="#22D3EE"/>
+  <text x="249.0" y="98" fill="#F1F5F9" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2">Tarkh Speed K=6 (NEON Q2_0)</text>
+  <circle cx="446.5" cy="94" r="5" fill="#34D399"/>
+  <text x="458.5" y="98" fill="#F1F5F9" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2">Tarkh Distilled K=4</text>
+  <line x1="598.0" y1="94" x2="612.0" y2="94" stroke="#64748B" stroke-width="2.5" stroke-dasharray="4 3"/>
+  <text x="616.0" y="98" fill="#F1F5F9" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2">Zero-Shot K=4</text>
+  <polygon points="722.5,88.0 728.5,94.0 722.5,100.0 716.5,94.0" fill="#F59E0B" stroke="#0B0E14" stroke-width="1.2"/>
+  <text x="734.5" y="98" fill="#F1F5F9" font-family="'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.2">Unsloth UD-IQ1_S (7.23G, K=8)</text>
+</svg>

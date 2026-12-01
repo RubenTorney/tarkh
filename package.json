@@ -1,0 +1,9 @@
+{
+  "name": "inkling-chat",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/chat-request.test.mjs test/bench-and-api.test.mjs test/engine-plan.test.mjs",
+    "start": "python3 bin/serve.py"
+  }
+}

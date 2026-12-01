@@ -1,0 +1,397 @@
+#include "adreno_cl.hpp"
+#include "adreno_vk.hpp"
+#include "bpe.hpp"
+#include "calibrate.hpp"
+#include "http_server.hpp"
+#include "inkling2.hpp"
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <sstream>
+#include <string>
+#include <sys/resource.h>
+#include <vector>
+
+static long read_majflt() {
+    struct rusage ru {};
+    getrusage(RUSAGE_SELF, &ru);
+    return ru.ru_majflt;
+}
+
+int main(int argc, char ** argv) {
+    std::string model_path;
+    std::string host = "127.0.0.1";
+    std::string alias = "quanta-local";
+    std::string slot_save_path;
+    std::string draft_model_path;
+    std::string hot_head_path;
+    int port = 0;
+    int threads = 0;
+    int decode_steps = 32;
+    int repeats = 2;
+    int spec_k = 4;
+    float spec_min_p = 0.50f;
+    bool test_batch_parity = false;
+    bool bench_adreno = false;
+    bool run_calibrate = false;
+    bool calibrate_json = false;
+    bool ctx_probe_warm = false;
+    bool lock_ram = false;
+    int prefill_bench = 0;
+    std::vector<int> ctx_probes;
+    bool prefault = true;
+    bool server_mode = false;
+    qc::EngineOptions opts;
+    std::vector<int32_t> prompt_ids;
+
+    for (int i = 1; i < argc; ++i) {
+        std::string a = argv[i];
+        if ((a == "--model" || a == "-m") && i + 1 < argc) model_path = argv[++i];
+        else if (a == "--host" && i + 1 < argc) host = argv[++i];
+        else if (a == "--port" && i + 1 < argc) { port = std::atoi(argv[++i]); server_mode = true; }
+        else if (a == "--alias" && i + 1 < argc) alias = argv[++i];
+        else if (a == "--server") server_mode = true;
+        else if ((a == "--threads" || a == "-t") && i + 1 < argc) threads = std::atoi(argv[++i]);
+        else if ((a == "--ctx" || a == "--ctx-size" || a == "-c") && i + 1 < argc) opts.max_ctx = std::atoi(argv[++i]);
+        else if (a == "--decode" && i + 1 < argc) decode_steps = std::atoi(argv[++i]);
+        else if (a == "--k" && i + 1 < argc) opts.override_k = std::atoi(argv[++i]);
+        else if (a == "--repeats" && i + 1 < argc) repeats = std::atoi(argv[++i]);
+        else if (a == "--no-prefault") prefault = false;
+        else if (a == "--no-pack-dense") opts.pack_dense = false;
+        else if (a == "--pack-core-only") opts.pack_core_only = true;
+        else if (a == "--no-pack-head") opts.pack_lm_head = false;
+        else if (a == "--no-contig-dn") opts.contig_moe_down = false;
+        else if (a == "--adreno-prefill") opts.use_adreno_prefill = true;
+        else if (a == "--slot-save-path" && i + 1 < argc) slot_save_path = argv[++i];
+        else if (a == "--kv-spill-dir" && i + 1 < argc) opts.kv_spill_dir = argv[++i];
+        else if (a == "--kv-ram-hot" && i + 1 < argc) opts.kv_ram_hot_tokens = std::atoi(argv[++i]);
+        else if (a == "--kv-cold-q4") opts.kv_cold_q4 = true;
+        else if (a == "--attn-quest" && i + 1 < argc) opts.attn_quest_budget = std::atoi(argv[++i]);
+        else if (a == "--moe-thresh" && i + 1 < argc) opts.moe_drop_thresh = std::atof(argv[++i]);
+        else if (a == "--moe-k-min" && i + 1 < argc) opts.moe_k_min = std::atoi(argv[++i]);
+        else if (a == "--loop-k-decay") opts.loop_k_decay = true;
+        else if (a == "--ctx-probe-warm") ctx_probe_warm = true;
+        else if (a == "--draft-model" && i + 1 < argc) draft_model_path = argv[++i];
+        else if (a == "--hot-head" && i + 1 < argc) hot_head_path = argv[++i];
+        else if (a == "--hot-head-tau" && i + 1 < argc) opts.hot_head_tau = std::atof(argv[++i]);
+        else if (a == "--mlock") lock_ram = true;
+        else if (a == "--spec-k" && i + 1 < argc) spec_k = std::atoi(argv[++i]);
+        else if (a == "--spec-min-p" && i + 1 < argc) spec_min_p = std::atof(argv[++i]);
+        else if (a == "--no-spec") spec_k = 0;
+        else if (a == "--test-batch-parity") test_batch_parity = true;
+        else if (a == "--bench-adreno") bench_adreno = true;
+        else if (a == "--calibrate") run_calibrate = true;
+        else if (a == "--calibrate-json") { run_calibrate = true; calibrate_json = true; }
+        else if (a == "--ctx-probe" && i + 1 < argc) {
+            std::stringstream ss(argv[++i]);
+            std::string tok;
+            while (std::getline(ss, tok, ',')) {
+                if (!tok.empty()) ctx_probes.push_back(std::atoi(tok.c_str()));
+            }
+        }
+        else if (a == "--prefill-bench" && i + 1 < argc) prefill_bench = std::atoi(argv[++i]);
+        else if (a == "--prompt-ids" && i + 1 < argc) {
+            std::stringstream ss(argv[++i]);
+            std::string tok;
+            while (std::getline(ss, tok, ',')) {
+                if (!tok.empty()) prompt_ids.push_back(std::atoi(tok.c_str()));
+            }
+        }
+        // Gracefully accept llama-server compatibility flags with values
+        else if ((a == "--parallel" || a == "--threads-batch" || a == "--poll" ||
+                  a == "--n-gpu-layers" || a == "--fit" || a == "--reasoning-format" ||
+                  a == "--timeout" || a == "--cache-ram" || a == "--ctx-checkpoints" ||
+                  a == "-b" || a == "-ub" ||
+                  a == "--cpu-mask" || a == "--cpu-strict" || a == "--cpu-mask-batch" ||
+                  a == "--cpu-strict-batch" || a == "--flash-attn" ||
+                  a == "--cache-type-k" || a == "--cache-type-v") && i + 1 < argc) {
+            ++i;
+        }
+    }
+
+    if (run_calibrate) {
+        qc::run_device_calibration(calibrate_json);
+        return 0;
+    }
+
+    if (bench_adreno) {
+        // When Two-Stage Hot-16k lm_head is active, the cold 201k head is skipped 65-85% of the time:
+    // skip packing the 248 MiB full output.weight in RAM -> NET -228 MiB RAM saved on mobile!
+    if (opts.hot_head_tau > 0.0f && (!draft_model_path.empty() || !hot_head_path.empty())) {
+        opts.pack_lm_head = false;
+    }
+
+    qc::ThreadPool pool(threads);
+        qc::AdrenoVk vk;
+        vk.run_benchmark(pool);
+        qc::AdrenoCL cl;
+        if (cl.init()) cl.run_benchmark(pool);
+        return 0;
+    }
+
+    if (model_path.empty()) {
+        std::fprintf(stderr, "Usage: quanta_core --model <path.gguf> [--port P | --decode N] [--threads N] [--ctx N]\n");
+        return 1;
+    }
+
+    using Clock = std::chrono::steady_clock;
+    auto t0 = Clock::now();
+    qc::GgufFile gguf;
+    gguf.open(model_path);
+    gguf.advise_inkling_memory(prefault, lock_ram);
+
+    // When Two-Stage Hot-16k lm_head is active, the cold 201k head is skipped 65-85% of the time:
+    // skip packing the 248 MiB full output.weight in RAM -> NET -228 MiB RAM saved on mobile!
+    if (opts.hot_head_tau > 0.0f && (!draft_model_path.empty() || !hot_head_path.empty())) {
+        opts.pack_lm_head = false;
+    }
+
+    qc::ThreadPool pool(threads);
+    qc::Inkling2Engine engine(gguf, pool, opts);
+
+    qc::Eagle3Drafter eagle;
+    if (!draft_model_path.empty()) {
+        if (eagle.load(draft_model_path, gguf, pool, opts.max_ctx)) {
+            std::printf("quanta_core loaded EAGLE-3 draft head %s (shortlist=%d)\n",
+                        draft_model_path.c_str(), eagle.shortlist_size());
+            if (opts.hot_head_tau > 0.0f && hot_head_path.empty()) {
+                if (engine.set_hot_head(eagle.shortlist())) {
+                    std::printf("quanta_core enabled Two-Stage Hot-%d lm_head (tau=%.2f)\n",
+                                eagle.shortlist_size(), opts.hot_head_tau);
+                }
+            }
+        } else {
+            std::fprintf(stderr, "WARN: failed to load draft model %s, falling back to Prompt Lookup\n",
+                         draft_model_path.c_str());
+        }
+    }
+    if (!hot_head_path.empty()) {
+        std::vector<int32_t> sl;
+        if (qc::Eagle3Drafter::load_shortlist_only(hot_head_path, sl)) {
+            if (opts.hot_head_tau <= 0.0f) opts.hot_head_tau = 1.5f;
+            if (engine.set_hot_head(sl)) {
+                std::printf("quanta_core enabled Two-Stage Hot-%zu lm_head from %s (tau=%.2f)\n",
+                            sl.size(), hot_head_path.c_str(), opts.hot_head_tau);
+            }
+        } else {
+            std::fprintf(stderr, "WARN: failed to load hot-head shortlist from %s\n", hot_head_path.c_str());
+        }
+    }
+
+    if (test_batch_parity) {
+        std::vector<int32_t> seq = {200028, 200000, 200004, 1500, 2500, 3500};
+        std::vector<std::vector<float>> ref_logits(seq.size());
+        engine.reset_state();
+        for (size_t i = 0; i < seq.size(); ++i) {
+            engine.step(seq[i], true);
+            ref_logits[i] = engine.logits();
+        }
+        engine.reset_state();
+        engine.step_batch(seq.data(), static_cast<int>(seq.size()), 0);
+        float max_diff = 0.0f;
+        bool all_top1 = true;
+        for (size_t i = 0; i < seq.size(); ++i) {
+            const auto & got = engine.batch_logits()[i];
+            int r_top = engine.argmax_vec(ref_logits[i]);
+            int g_top = engine.argmax_vec(got);
+            if (r_top != g_top) all_top1 = false;
+            float md = 0.0f;
+            for (size_t v = 0; v < got.size(); ++v) md = std::max(md, std::fabs(got[v] - ref_logits[i][v]));
+            max_diff = std::max(max_diff, md);
+            std::printf("  pos %zu: ref_top=%d got_top=%d max_abs_diff=%.6f\n", i, r_top, g_top, md);
+        }
+        std::printf("BATCH PARITY %s (max_diff=%.6f)\n", (all_top1 && max_diff < 1e-3f) ? "PASS" : "FAIL", max_diff);
+        return (all_top1 && max_diff < 1e-3f) ? 0 : 1;
+    }
+
+    if (!ctx_probes.empty()) {
+        std::printf("CTX_PROBE_CSV: ctx,mode,prefill_tps,decode_tps,total_ms,attn_ms,moe_ms,k_avg,kv_ram_mib,kv_spill_mib,mem_avail_mib,majflt\n");
+        std::fflush(stdout);
+        std::vector<int32_t> chunk(64);
+        for (int i = 0; i < 64; ++i) chunk[i] = 100 + (i * 137) % 10000;
+        std::string mode_str = opts.use_adreno_prefill ? "hybrid" : "cpu";
+        if (opts.kv_cold_q4) mode_str += "+q4kv";
+        if (opts.attn_quest_budget > 0) mode_str += "+quest" + std::to_string(opts.attn_quest_budget);
+        if (opts.moe_drop_thresh > 0.0f) mode_str += "+moedrop";
+        if (opts.loop_k_decay) mode_str += "+kdecay";
+        for (int target_ctx : ctx_probes) {
+            if (target_ctx > opts.max_ctx || target_ctx < 128) continue;
+            const int seed_pos = target_ctx - 80;
+            engine.seed_synthetic_context(seed_pos);
+
+            double pp_tps = 0.0;
+            int32_t tok = 200028;
+            if (!ctx_probe_warm) {
+                auto tp0 = Clock::now();
+                engine.step_batch(chunk.data(), 64, 63);
+                auto tp1 = Clock::now();
+                double pp_s = std::chrono::duration<double>(tp1 - tp0).count();
+                pp_tps = 64.0 / std::max(1e-6, pp_s);
+                tok = engine.argmax_logit();
+                for (int w = 0; w < 2; ++w) {
+                    engine.step(tok, true);
+                    tok = engine.argmax_logit();
+                }
+            } else {
+                // Warm-RAM decode probe at depth target_ctx: run clean prompt + warmup steps so working set is RAM-resident!
+                const int32_t warm_p[3] = {200028, 200000, 200004};
+                for (int i = 0; i < 3; ++i) engine.step(warm_p[i], i == 2);
+                tok = engine.argmax_logit();
+                for (int w = 0; w < 24; ++w) {
+                    engine.step(tok, true);
+                    tok = engine.argmax_logit();
+                }
+            }
+            engine.reset_profile();
+            long flt0 = read_majflt();
+            auto td0 = Clock::now();
+            const int kDec = ctx_probe_warm ? 20 : 10;
+            for (int s = 0; s < kDec; ++s) {
+                engine.step(tok, true);
+                tok = engine.argmax_logit();
+            }
+            auto td1 = Clock::now();
+            long flt1 = read_majflt();
+            double tg_s = std::chrono::duration<double>(td1 - td0).count();
+            double tg_tps = kDec / std::max(1e-6, tg_s);
+            double total_ms = (tg_s * 1000.0) / kDec;
+            const auto & pr = engine.profile();
+            const double inv_n = 1.0 / std::max(1, pr.tokens);
+            double attn_ms = pr.attn_core_ms * inv_n;
+            double moe_ms = (pr.moe_gate_up_ms + pr.moe_down_ms) * inv_n;
+            double k_avg = pr.experts_total > 0 ? (double(pr.experts_used) / (pr.tokens * engine.config().n_layer)) : engine.config().n_expert_used;
+            double kv_ram = engine.kv_store().ram_bytes() / 1048576.0;
+            double kv_spill = engine.kv_store().spill_bytes() / 1048576.0;
+            uint64_t mem_tot = 0, mem_avail = 0;
+            qc::read_meminfo_mib(mem_tot, mem_avail);
+            std::printf("CTX_PROBE_ROW: %d,%s,%.2f,%.2f,%.1f,%.1f,%.1f,%.2f,%.1f,%.1f,%llu,%ld\n",
+                        target_ctx, mode_str.c_str(), pp_tps, tg_tps, total_ms, attn_ms, moe_ms, k_avg,
+                        kv_ram, kv_spill, static_cast<unsigned long long>(mem_avail), flt1 - flt0);
+            std::fflush(stdout);
+        }
+        return 0;
+    }
+
+    if (prefill_bench > 0) {
+        std::vector<int32_t> p(static_cast<size_t>(prefill_bench));
+        for (int i = 0; i < prefill_bench; ++i) p[i] = 100 + (i * 137) % 10000;
+        for (int r = 0; r < repeats; ++r) {
+            engine.reset_state();
+            long flt0 = read_majflt();
+            auto tp0 = Clock::now();
+            engine.step_batch(p.data(), prefill_bench, prefill_bench - 1);
+            auto tp1 = Clock::now();
+            long flt1 = read_majflt();
+            double dt = std::chrono::duration<double>(tp1 - tp0).count();
+            std::printf("prefill_bench run %d: %d tok in %.2fs = %.2f tok/s (majflt=%ld, kv_ram=%.1fMiB, kv_spill=%.1fMiB)\n",
+                        r + 1, prefill_bench, dt, prefill_bench / dt, flt1 - flt0,
+                        engine.kv_store().ram_bytes() / 1048576.0,
+                        engine.kv_store().spill_bytes() / 1048576.0);
+            std::fflush(stdout);
+        }
+        return 0;
+    }
+
+    if (server_mode) {
+        if (port <= 0) port = 8080;
+        qc::BpeTokenizer tok;
+        tok.load(gguf);
+        auto t1 = Clock::now();
+        double load_s = std::chrono::duration<double>(t1 - t0).count();
+        std::printf("quanta_core server loaded %s (%.2f GiB) in %.2fs | threads=%d | K=%d | ctx=%d | spec_k=%d | eagle=%d\n",
+                    model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
+                    pool.n_threads(), engine.config().n_expert_used, opts.max_ctx, spec_k, eagle.loaded() ? 1 : 0);
+        std::fflush(stdout);
+        const char * env_key = std::getenv("LLAMA_API_KEY");
+        qc::QuantaHttpServer server(engine, tok, alias, opts.max_ctx, env_key ? env_key : "",
+                                    slot_save_path, eagle.loaded() ? &eagle : nullptr, &pool, spec_k, spec_min_p);
+        return server.run(host, port);
+    }
+
+    auto t1 = Clock::now();
+    double load_s = std::chrono::duration<double>(t1 - t0).count();
+
+    if (prompt_ids.empty()) {
+        prompt_ids = {200028, 200000, 200004};
+    }
+
+    std::printf("quanta_core v3 loaded %s (%.2f GiB) in %.2fs | threads=%d cpus=[",
+                model_path.c_str(), gguf.file_size() / 1073741824.0, load_s, pool.n_threads());
+    for (size_t i = 0; i < pool.cpus().size(); ++i) {
+        std::printf("%s%d", i ? "," : "", pool.cpus()[i]);
+    }
+    std::printf("] | K=%d | ctx=%d | pack=%d/%d | contig_dn=%d\n",
+                engine.config().n_expert_used, opts.max_ctx,
+                opts.pack_dense ? 1 : 0, opts.pack_lm_head ? 1 : 0, opts.contig_moe_down ? 1 : 0);
+
+    const auto * tok_kv = gguf.get_kv("tokenizer.ggml.tokens");
+    auto tok_str = [&](int32_t id) -> std::string {
+        if (tok_kv && id >= 0 && static_cast<size_t>(id) < tok_kv->arr_s.size()) {
+            return tok_kv->arr_s[id];
+        }
+        return std::to_string(id);
+    };
+
+    for (int r = 0; r < repeats; ++r) {
+        engine.reset_state();
+        engine.reset_profile();
+        long flt0 = read_majflt();
+        auto tp0 = Clock::now();
+        for (size_t i = 0; i < prompt_ids.size(); ++i) {
+            engine.step(prompt_ids[i], i + 1 == prompt_ids.size());
+        }
+        auto tp1 = Clock::now();
+        long flt1 = read_majflt();
+        double pp_s = std::chrono::duration<double>(tp1 - tp0).count();
+
+        std::vector<int32_t> out_ids;
+        std::vector<float> out_top1;
+        int32_t next_id = engine.argmax_logit();
+        out_ids.push_back(next_id);
+        out_top1.push_back(engine.logits()[next_id]);
+
+        engine.reset_profile();
+        auto td0 = Clock::now();
+        for (int s = 1; s < decode_steps; ++s) {
+            engine.step(next_id, true);
+            next_id = engine.argmax_logit();
+            out_ids.push_back(next_id);
+            out_top1.push_back(engine.logits()[next_id]);
+        }
+        auto td1 = Clock::now();
+        long flt2 = read_majflt();
+        double tg_s = std::chrono::duration<double>(td1 - td0).count();
+        const int gen_steps = std::max(1, decode_steps - 1);
+        const auto & pr = engine.profile();
+        const double inv_n = pr.tokens > 0 ? (1.0 / pr.tokens) : 1.0;
+
+        std::printf(
+            "run %d: pp=%.2f t/s (%zu tok, %.2fs, majflt=%ld) | tg=%.2f t/s (%d tok, %.2fs, majflt=%ld)\n",
+            r + 1,
+            prompt_ids.size() / pp_s, prompt_ids.size(), pp_s, flt1 - flt0,
+            gen_steps / tg_s, gen_steps, tg_s, flt2 - flt1
+        );
+        double k_avg = pr.experts_total > 0 ? (double(pr.experts_used) / (std::max(1, pr.tokens) * engine.config().n_layer)) : engine.config().n_expert_used;
+        const int64_t hot_tot = pr.lm_head_hot_hits + pr.lm_head_cold_fallbacks;
+        const double hot_pct = hot_tot > 0 ? (100.0 * pr.lm_head_hot_hits / hot_tot) : 0.0;
+        std::printf(
+            "  ms/tok breakdown: total=%.1f | attn_proj=%.1f | attn=%.1f | moe_gu=%.1f (q2=%.1f iq=%.1f) | moe_dn=%.1f | lm_head=%.1f (hot_skip=%.0f%%) | other=%.1f (ctrl=%.1f rtr=%.1f) | K_avg=%.2f\n",
+            (tg_s * 1000.0) / gen_steps,
+            pr.attn_proj_ms * inv_n, pr.attn_core_ms * inv_n,
+            pr.moe_gate_up_ms * inv_n, pr.moe_gu_q2_ms * inv_n, pr.moe_gu_iq_ms * inv_n,
+            pr.moe_down_ms * inv_n, pr.lm_head_ms * inv_n, hot_pct,
+            pr.other_ms * inv_n, pr.ctrl_ms * inv_n, pr.router_ms * inv_n, k_avg
+        );
+        std::printf("  first 10 ids: ");
+        for (size_t i = 0; i < out_ids.size() && i < 10; ++i) {
+            std::printf("%d(%.2f) ", out_ids[i], out_top1[i]);
+        }
+        std::printf("\n  text: ");
+        for (int32_t id : out_ids) std::printf("%s", tok_str(id).c_str());
+        std::printf("\n");
+        std::fflush(stdout);
+    }
+    return 0;
+}

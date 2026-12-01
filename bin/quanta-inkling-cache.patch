@@ -1,0 +1,167 @@
+--- a/src/llama-model-loader.cpp
++++ b/src/llama-model-loader.cpp
+@@ -1551,6 +1551,10 @@
+ #ifdef __linux__
+     const char * populate_env = getenv("LLAMA_MMAP_POPULATE");
+     const bool populate_enabled = !populate_env || strcmp(populate_env, "0") != 0;
++    const char * inkling_prefetch_env = getenv("QUANTA_INKLING_PREFETCH_DENSE");
++    const bool inkling_prefetch = inkling_prefetch_env && strcmp(inkling_prefetch_env, "1") == 0 &&
++        get_arch() == LLM_ARCH_INKLING2 && use_mmap && prefetch && !no_alloc && !mlock_mmaps && !lazy.any();
++    size_t inkling_budget = inkling_prefetch ? llama_populate_budget() : 0;
+     size_t populate_left = 0;
+     // sampled before any file is mapped: the files without lazy ranges are populated in full by MAP_POPULATE, and once
+     // mapped their pages are charged to the cgroup (memory.current) yet still counted in MemAvailable as page cache, so
+@@ -1600,6 +1604,100 @@
+                 func, idx, done/1024.0/1024.0, need/1024.0/1024.0, rs.size(), mapping.size()/1024.0/1024.0,
+                 (ggml_time_us() - t_start_us)/1000.0);
+     };
++
++    // Keep one file mapping. Read frequently reused dense weights ahead of the expert bank,
++    // which the router will access by slice. The embedding table is also accessed by row.
++    auto populate_inkling_dense = [&](uint32_t idx, llama_mmap & mapping) {
++        llama_mmap::ranges ranges;
++        for (const auto & [key, ctx] : ctx_map) {
++            if (key.lazy || !ggml_backend_buft_is_host(key.buft)) {
++                continue;
++            }
++            for (ggml_tensor * t = ggml_get_first_tensor(ctx.get()); t; t = ggml_get_next_tensor(ctx.get(), t)) {
++                const std::string name = ggml_get_name(t);
++                if (name == "token_embd.weight" || name.find("_exps.") != std::string::npos ||
++                        name.find("_exps_") != std::string::npos) {
++                    continue;
++                }
++                const auto * weight = get_weight(name.c_str());
++                if (weight && weight->idx == idx) {
++                    ranges.emplace_back(weight->offs, weight->offs + ggml_nbytes(t));
++                }
++            }
++        }
++        const size_t page_size = sysconf(_SC_PAGESIZE);
++        ranges = llama_mmap::page_runs(std::move(ranges), mapping.size(), page_size);
++        size_t requested = 0;
++        for (auto & range : ranges) {
++            const size_t bytes = std::min(range.second - range.first, inkling_budget - requested);
++            range.second = range.first + bytes;
++            requested += bytes;
++        }
++        const int64_t start_us = ggml_time_us();
++        const size_t populated = requested ? mapping.populate(ranges) : 0;
++        inkling_budget = populated < requested ? 0 : inkling_budget - requested;
++        LLAMA_LOG_INFO("%s: quanta inkling dense mmap: file %u, prefaulted %.2f / %.2f MiB in %.0f ms\n",
++            func, idx, populated/double(MiB), requested/double(MiB), (ggml_time_us() - start_us)/1000.0);
++    };
++
++    // The optional heat profile contains ranked physical (layer, expert) pairs.
++    // Its pages use the same read-only mapping as the cold bank and remain reclaimable.
++    const char * inkling_profile = inkling_prefetch ? getenv("QUANTA_INKLING_EXPERT_PROFILE") : nullptr;
++    auto populate_inkling_experts = [&](uint32_t idx, llama_mmap & mapping) {
++        if (!inkling_profile || !*inkling_profile || inkling_budget == 0) {
++            return;
++        }
++        FILE * profile = fopen(inkling_profile, "r");
++        if (!profile) {
++            LLAMA_LOG_WARN("%s: quanta inkling: could not open expert profile\n", func);
++            return;
++        }
++        const size_t page_size = sysconf(_SC_PAGESIZE);
++        const auto bank = [this](int layer, const char * role) {
++            return get_weight(format("blk.%d.ffn_%s_exps.weight", layer, role).c_str());
++        };
++        llama_mmap::ranges ranges;
++        bool seen[24][128] = {};
++        size_t selected = 0;
++        size_t requested = 0;
++        char line[128];
++        while (fgets(line, sizeof(line), profile)) {
++            int layer, expert;
++            char extra;
++            if (sscanf(line, "%2d %3d %c", &layer, &expert, &extra) != 2 || layer < 0 || layer >= 24 ||
++                    expert < 0 || expert >= 128 || seen[layer][expert]) {
++                continue;
++            }
++            llama_mmap::ranges slices;
++            for (const char * role : {"gate_up", "gate", "up", "down"}) {
++                const auto * weight = bank(layer, role);
++                if (weight && weight->idx == idx && weight->tensor->ne[2] == 128 && weight->tensor->ne[3] == 1) {
++                    const size_t bytes = weight->tensor->nb[2];
++                    const size_t offset = weight->offs + expert * bytes;
++                    slices.emplace_back(offset, offset + bytes);
++                }
++            }
++            slices = llama_mmap::page_runs(std::move(slices), mapping.size(), page_size);
++            size_t cost = 0;
++            for (const auto & slice : slices) {
++                cost += slice.second - slice.first;
++            }
++            if (cost == 0 || cost > inkling_budget - requested) {
++                continue;
++            }
++            seen[layer][expert] = true;
++            ++selected;
++            requested += cost;
++            ranges.insert(ranges.end(), slices.begin(), slices.end());
++        }
++        fclose(profile);
++        const int64_t start_us = ggml_time_us();
++        const size_t populated = requested ? mapping.populate(ranges) : 0;
++        // Account for overlaps conservatively and skip later shards if the platform refused populating.
++        inkling_budget = requested && !populated ? 0 : inkling_budget - requested;
++        LLAMA_LOG_INFO("%s: quanta inkling hot experts: file %u, %zu experts, %.2f MiB prefaulted in %.0f ms\n",
++            func, idx, selected, populated/double(MiB), (ggml_time_us() - start_us)/1000.0);
++    };
+ #endif
+ 
+     // note: read_lazy also requires mmap; this condition make sure it's usable even when --load-mode is not set to mmap
+@@ -1622,10 +1720,19 @@
+ 
+             const size_t prefetch_size = prefetch && use_mmap ? -1 : 0;
+ 
+-            std::unique_ptr<llama_mmap> mapping = std::make_unique<llama_mmap>(file.get(), prefetch_size, is_numa,
++            size_t initial_prefetch = prefetch_size;
++#ifdef __linux__
++            if (inkling_prefetch && !is_numa) {
++                initial_prefetch = 0;
++            }
++#endif
++            std::unique_ptr<llama_mmap> mapping = std::make_unique<llama_mmap>(file.get(), initial_prefetch, is_numa,
+                     lazy.for_file(idx));
+ #ifdef __linux__
+-            if (prefetch_size > 0 && !is_numa && !no_alloc && !lazy.for_file(idx).empty()) {
++            if (inkling_prefetch && !is_numa) {
++                populate_inkling_dense(idx, *mapping);
++                populate_inkling_experts(idx, *mapping);
++            } else if (prefetch_size > 0 && !is_numa && !no_alloc && !lazy.for_file(idx).empty()) {
+                 populate(idx, *mapping);
+             }
+ #endif
+--- a/ggml/src/ggml-cpu/ggml-cpu.c
++++ b/ggml/src/ggml-cpu/ggml-cpu.c
+@@ -1687,13 +1687,25 @@
+         const char * input = quantized_input ? params->wdata : src1->data;
+         const size_t input_stride = quantized_input ? ggml_row_size(vec_dot_type, ne10) : nb11;
+ 
+-        if (ith == 0) {
++        // K7 opens a fixed number of equally sized experts per token. Give each
++        // worker a contiguous interval of blocks instead of contending for an atomic
++        // counter every 64 rows. Output slots and the scalar products stay identical.
++        bool contiguous = false;
++#if defined(__aarch64__)
++        if (n_ids == 7 && n_as == 128 && ne01 == 2304 && (ne00 == 1152 || ne00 == 2304)) {
++            const char * setting = getenv("QUANTA_INKLING_CONTIGUOUS_EXPERTS");
++            contiguous = setting && strcmp(setting, "1") == 0;
++        }
++#endif
++        const int64_t first = contiguous ? chunks * ith / nth : ith;
++        const int64_t last = contiguous ? chunks * (ith + 1) / nth : chunks;
++        if (!contiguous && ith == 0) {
+             ggml_threadpool_chunk_set(params->threadpool, nth);
+         }
+         ggml_barrier(params->threadpool);
+ 
+-        for (int64_t chunk = ith; chunk < chunks;
+-                chunk = ggml_threadpool_chunk_add(params->threadpool, 1)) {
++        for (int64_t chunk = first; chunk < last;
++                chunk = contiguous ? chunk + 1 : ggml_threadpool_chunk_add(params->threadpool, 1)) {
+             const int64_t slot = chunk / chunks_per_expert;
+             const int64_t start = (chunk % chunks_per_expert) * rows_per_chunk;
+             const int64_t end = MIN(start + rows_per_chunk, ne01);

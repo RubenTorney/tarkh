@@ -1,0 +1,350 @@
+#pragma once
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <fcntl.h>
+#include <stdexcept>
+#include <string>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <unordered_map>
+#include <vector>
+
+namespace qc {
+
+enum class TensorType : uint32_t {
+    F32     = 0,
+    F16     = 1,
+    Q4_0    = 2,
+    Q4_1    = 3,
+    Q5_0    = 6,
+    Q5_1    = 7,
+    Q8_0    = 8,
+    Q8_1    = 9,
+    Q2_K    = 10,
+    Q3_K    = 11,
+    Q4_K    = 12,
+    Q5_K    = 13,
+    Q6_K    = 14,
+    Q8_K    = 15,
+    IQ2_XXS = 16,
+    IQ2_XS  = 17,
+    IQ3_XXS = 18,
+    IQ1_S   = 19,
+    IQ4_NL  = 20,
+    IQ3_S   = 21,
+    IQ2_S   = 22,
+    IQ4_XS  = 23,
+    IQ1_M   = 29,
+    BF16    = 30,
+    MXFP4   = 39,
+    NVFP4   = 40,
+    Q1_0    = 41,
+    Q2_0    = 42,
+    IQ1_XS  = 64,
+    IQ1_XXS = 65,
+};
+
+inline size_t type_block_size(TensorType t) {
+    switch (t) {
+        case TensorType::F32: case TensorType::F16: case TensorType::BF16: return 1;
+        case TensorType::Q4_0: case TensorType::Q8_0: case TensorType::MXFP4: return 32;
+        case TensorType::Q2_0: case TensorType::NVFP4: return 64;
+        case TensorType::Q2_K: case TensorType::Q3_K: case TensorType::Q4_K:
+        case TensorType::Q5_K: case TensorType::Q6_K: case TensorType::Q8_K:
+        case TensorType::IQ2_XXS: case TensorType::IQ2_XS: case TensorType::IQ1_S:
+        case TensorType::IQ1_M: case TensorType::IQ1_XS: case TensorType::IQ1_XXS: return 256;
+        default: return 1;
+    }
+}
+
+inline size_t type_block_bytes(TensorType t) {
+    switch (t) {
+        case TensorType::F32:     return 4;
+        case TensorType::F16:     return 2;
+        case TensorType::BF16:    return 2;
+        case TensorType::Q4_0:    return 18;
+        case TensorType::Q8_0:    return 34;
+        case TensorType::Q2_0:    return 18;
+        case TensorType::NVFP4:   return 36;
+        case TensorType::Q2_K:    return 84;
+        case TensorType::Q3_K:    return 110;
+        case TensorType::Q4_K:    return 144;
+        case TensorType::Q6_K:    return 210;
+        case TensorType::Q8_K:    return 292;
+        case TensorType::IQ2_XXS: return 66;
+        case TensorType::IQ2_XS:  return 74;
+        case TensorType::IQ1_S:   return 50;
+        case TensorType::IQ1_M:   return 56;
+        case TensorType::IQ1_XS:  return 46;
+        case TensorType::IQ1_XXS: return 42;
+        default: return 0;
+    }
+}
+
+struct TensorInfo {
+    std::string name;
+    uint32_t n_dims = 0;
+    uint64_t ne[4] = {1, 1, 1, 1};
+    TensorType type = TensorType::F32;
+    uint64_t offset = 0;
+    const uint8_t * data = nullptr;
+
+    size_t row_bytes() const {
+        const size_t bs = type_block_size(type);
+        const size_t bb = type_block_bytes(type);
+        return (ne[0] / bs) * bb;
+    }
+    size_t slice_bytes() const { return row_bytes() * ne[1]; }
+    size_t total_bytes() const { return slice_bytes() * ne[2] * ne[3]; }
+};
+
+struct GgufValue {
+    uint32_t vtype = 0;
+    int64_t i64 = 0;
+    uint64_t u64 = 0;
+    double f64 = 0.0;
+    bool b = false;
+    std::string str;
+    std::vector<int64_t> arr_i;
+    std::vector<bool> arr_b;
+    std::vector<std::string> arr_s;
+};
+
+class GgufFile {
+public:
+    GgufFile() = default;
+    ~GgufFile() { close(); }
+    GgufFile(const GgufFile &) = delete;
+    GgufFile & operator=(const GgufFile &) = delete;
+
+    void open(const std::string & path) {
+        close();
+        fd_ = ::open(path.c_str(), O_RDONLY);
+        if (fd_ < 0) throw std::runtime_error("cannot open GGUF: " + path);
+        struct stat st {};
+        if (::fstat(fd_, &st) != 0) throw std::runtime_error("fstat failed");
+        file_size_ = static_cast<size_t>(st.st_size);
+        base_ = static_cast<uint8_t *>(::mmap(nullptr, file_size_, PROT_READ, MAP_PRIVATE, fd_, 0));
+        if (base_ == MAP_FAILED) {
+            base_ = nullptr;
+            throw std::runtime_error("mmap failed");
+        }
+        parse();
+    }
+
+    void close() {
+        if (base_) {
+            ::munmap(base_, file_size_);
+            base_ = nullptr;
+        }
+        if (fd_ >= 0) {
+            ::close(fd_);
+            fd_ = -1;
+        }
+        file_size_ = 0;
+        kv_.clear();
+        tensors_.clear();
+    }
+
+    const TensorInfo * find(const std::string & name) const {
+        auto it = tensors_.find(name);
+        return it == tensors_.end() ? nullptr : &it->second;
+    }
+
+    const TensorInfo & require(const std::string & name) const {
+        const auto * t = find(name);
+        if (!t) throw std::runtime_error("missing tensor: " + name);
+        return *t;
+    }
+
+    uint32_t get_u32(const std::string & k, uint32_t def = 0) const {
+        auto it = kv_.find(k);
+        if (it == kv_.end()) return def;
+        return static_cast<uint32_t>(it->second.u64 ? it->second.u64 : it->second.i64);
+    }
+
+    float get_f32(const std::string & k, float def = 0.0f) const {
+        auto it = kv_.find(k);
+        return it == kv_.end() ? def : static_cast<float>(it->second.f64);
+    }
+
+    std::string get_str(const std::string & k, const std::string & def = "") const {
+        auto it = kv_.find(k);
+        return it == kv_.end() ? def : it->second.str;
+    }
+
+    const GgufValue * get_kv(const std::string & k) const {
+        auto it = kv_.find(k);
+        return it == kv_.end() ? nullptr : &it->second;
+    }
+
+    const std::unordered_map<std::string, TensorInfo> & tensors() const { return tensors_; }
+    size_t file_size() const { return file_size_; }
+
+    void drop_tensor_page_cache(const TensorInfo & t) const {
+        if (!t.data || !base_) return;
+        const size_t ps = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
+        const uintptr_t raw_start = reinterpret_cast<uintptr_t>(t.data);
+        const uintptr_t raw_end = raw_start + t.total_bytes();
+        const uintptr_t a_start = (raw_start + ps - 1) & ~(ps - 1);
+        const uintptr_t a_end = raw_end & ~(ps - 1);
+        if (a_end > a_start) {
+            const size_t len = a_end - a_start;
+            ::madvise(reinterpret_cast<void *>(a_start), len, MADV_DONTNEED);
+#if !defined(__APPLE__)
+            if (fd_ >= 0) {
+                const off_t foff = static_cast<off_t>(a_start - reinterpret_cast<uintptr_t>(base_));
+                ::posix_fadvise(fd_, foff, static_cast<off_t>(len), POSIX_FADV_DONTNEED);
+            }
+#endif
+        }
+    }
+
+    // Advise OS page cache: prefault dense weights, disable readahead on random MoE experts,
+    // enable THP (MADV_HUGEPAGE) on Linux/Pi5 to cut TLB misses, and optionally mlock() the model in RAM.
+    void advise_inkling_memory(bool prefault_dense = true, bool lock_ram = false) const {
+#if defined(MADV_HUGEPAGE) && !defined(__ANDROID__)
+        // Enable THP on Linux desktop/SBC (e.g. Raspberry Pi 5 16 GB) to cut TLB misses;
+        // avoid on Android where 2 MiB file-THP faults amplify random MoE page-cache pressure!
+        if (base_ && file_size_ > 0) {
+            ::madvise(base_, file_size_, MADV_HUGEPAGE);
+        }
+#endif
+        const size_t ps = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
+        for (const auto & [name, t] : tensors_) {
+            if (!t.data) continue;
+            const uintptr_t raw_start = reinterpret_cast<uintptr_t>(t.data);
+            const uintptr_t aligned_start = raw_start & ~(ps - 1);
+            const uintptr_t raw_end = raw_start + t.total_bytes();
+            const uintptr_t aligned_end = (raw_end + ps - 1) & ~(ps - 1);
+            const size_t len = aligned_end - aligned_start;
+            const bool is_expert = name.find("_exps.") != std::string::npos;
+            const bool is_embd = (name == "token_embd.weight");
+            if (is_expert || is_embd) {
+                ::madvise(reinterpret_cast<void *>(aligned_start), len, MADV_RANDOM);
+            } else if (prefault_dense) {
+                ::madvise(reinterpret_cast<void *>(aligned_start), len, MADV_WILLNEED);
+            }
+        }
+        if (lock_ram && base_ && file_size_ > 0) {
+            if (::mlock(base_, file_size_) != 0) {
+                std::fprintf(stderr, "WARN: mlock(%.2f GiB) failed (check ulimit -l / CAP_IPC_LOCK); continuing with mmap.\n",
+                             file_size_ / 1073741824.0);
+            } else {
+                std::fprintf(stderr, "quanta_core locked %.2f GiB model weights in RAM (mlock).\n",
+                             file_size_ / 1073741824.0);
+            }
+        }
+    }
+
+private:
+    int fd_ = -1;
+    uint8_t * base_ = nullptr;
+    size_t file_size_ = 0;
+    size_t data_offset_ = 0;
+    std::unordered_map<std::string, GgufValue> kv_;
+    std::unordered_map<std::string, TensorInfo> tensors_;
+
+    struct Cursor {
+        const uint8_t * p;
+        const uint8_t * end;
+        template <typename T>
+        T read() {
+            if (p + sizeof(T) > end) throw std::runtime_error("unexpected GGUF EOF");
+            T v;
+            std::memcpy(&v, p, sizeof(T));
+            p += sizeof(T);
+            return v;
+        }
+        std::string read_str() {
+            uint64_t n = read<uint64_t>();
+            if (p + n > end) throw std::runtime_error("unexpected GGUF string EOF");
+            std::string s(reinterpret_cast<const char *>(p), static_cast<size_t>(n));
+            p += n;
+            return s;
+        }
+    };
+
+    static void read_val(Cursor & c, uint32_t vt, GgufValue & out, bool keep_strings) {
+        out.vtype = vt;
+        switch (vt) {
+            case 0: out.u64 = c.read<uint8_t>(); break;
+            case 1: out.i64 = c.read<int8_t>(); break;
+            case 2: out.u64 = c.read<uint16_t>(); break;
+            case 3: out.i64 = c.read<int16_t>(); break;
+            case 4: out.u64 = c.read<uint32_t>(); break;
+            case 5: out.i64 = c.read<int32_t>(); break;
+            case 6: out.f64 = c.read<float>(); break;
+            case 7: out.b = c.read<uint8_t>() != 0; break;
+            case 8: out.str = c.read_str(); break;
+            case 10: out.u64 = c.read<uint64_t>(); break;
+            case 11: out.i64 = c.read<int64_t>(); break;
+            case 12: out.f64 = c.read<double>(); break;
+            case 9: {
+                uint32_t et = c.read<uint32_t>();
+                uint64_t cnt = c.read<uint64_t>();
+                if (et == 7) out.arr_b.reserve(cnt);
+                else if (et == 4 || et == 5 || et == 10 || et == 11) out.arr_i.reserve(cnt);
+                else if (et == 8 && keep_strings) out.arr_s.reserve(cnt);
+                for (uint64_t i = 0; i < cnt; ++i) {
+                    GgufValue tmp;
+                    read_val(c, et, tmp, false);
+                    if (et == 7) out.arr_b.push_back(tmp.b);
+                    else if (et == 4 || et == 10) out.arr_i.push_back(static_cast<int64_t>(tmp.u64));
+                    else if (et == 5 || et == 11) out.arr_i.push_back(tmp.i64);
+                    else if (et == 8 && keep_strings) out.arr_s.push_back(std::move(tmp.str));
+                }
+                break;
+            }
+            default:
+                throw std::runtime_error("unsupported GGUF value type: " + std::to_string(vt));
+        }
+    }
+
+    void parse() {
+        Cursor c{base_, base_ + file_size_};
+        if (file_size_ < 24 || std::memcmp(c.p, "GGUF", 4) != 0) {
+            throw std::runtime_error("invalid GGUF magic");
+        }
+        c.p += 4;
+        uint32_t version = c.read<uint32_t>();
+        if (version < 2 || version > 3) throw std::runtime_error("unsupported GGUF version");
+        uint64_t n_tensors = c.read<uint64_t>();
+        uint64_t n_kv = c.read<uint64_t>();
+
+        for (uint64_t i = 0; i < n_kv; ++i) {
+            std::string key = c.read_str();
+            uint32_t vt = c.read<uint32_t>();
+            GgufValue val;
+            bool keep_str_arr = (key == "tokenizer.ggml.tokens" || key == "tokenizer.ggml.merges");
+            read_val(c, vt, val, keep_str_arr);
+            kv_.emplace(std::move(key), std::move(val));
+        }
+
+        std::vector<TensorInfo> list;
+        list.reserve(static_cast<size_t>(n_tensors));
+        for (uint64_t i = 0; i < n_tensors; ++i) {
+            TensorInfo t;
+            t.name = c.read_str();
+            t.n_dims = c.read<uint32_t>();
+            for (uint32_t d = 0; d < t.n_dims; ++d) t.ne[d] = c.read<uint64_t>();
+            t.type = static_cast<TensorType>(c.read<uint32_t>());
+            t.offset = c.read<uint64_t>();
+            list.push_back(std::move(t));
+        }
+
+        const uint64_t align = get_u32("general.alignment", 32);
+        const size_t pos = static_cast<size_t>(c.p - base_);
+        data_offset_ = ((pos + align - 1) / align) * align;
+
+        for (auto & t : list) {
+            t.data = base_ + data_offset_ + t.offset;
+            tensors_.emplace(t.name, std::move(t));
+        }
+    }
+};
+
+} // namespace qc

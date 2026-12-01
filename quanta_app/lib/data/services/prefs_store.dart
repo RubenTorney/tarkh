@@ -1,0 +1,110 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../domain/models/app_language.dart';
+import '../../domain/models/chat_settings.dart';
+import 'native_engine.dart';
+
+class PrefsStore {
+  static const _kEmbedded = 'quanta.embedded';
+  static const _kEndpoint = 'quanta.endpoint';
+  static const _kContext = 'quanta.context';
+  static const _kLegacyKvCache = 'quanta.quantizedKvCache';
+  static const _kKvCache = 'quanta.kvCacheFormat';
+  static const _kThreads = 'quanta.threads';
+  static const _kPrefillThreads = 'quanta.prefillThreads';
+  static const _kGpuPrefill = 'quanta.useGpuPrefill';
+  static const _kLongContextTurbo = 'quanta.longContextTurbo';
+  static const _kPersistContext = 'quanta.persistContext';
+  static const _kReasoning = 'quanta.reasoningProtocol';
+  static const _kHost = 'quanta.host';
+  static const _kPort = 'quanta.port';
+  static const _kModel = 'quanta.model';
+  static const _kMaxTokens = 'quanta.maxTokens';
+  static const _kTemperature = 'quanta.temperature';
+  static const _kTopP = 'quanta.topP';
+  static const _kSystem = 'quanta.system';
+  static const _kEffort = 'quanta.effort';
+  static const _kThink = 'quanta.think';
+  static const _kWebSearch = 'quanta.webSearch';
+  static const _kLanguage = 'quanta.language';
+  static const _kTheme = 'quanta.theme';
+
+  Future<ChatSettings> load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final themeStr = prefs.getString(_kTheme);
+    final themeMode = switch (themeStr) {
+      'light' => ThemeMode.light,
+      'dark' => ThemeMode.dark,
+      _ => ThemeMode.system,
+    };
+    final effort = prefs.getString(_kEffort) ?? 'high';
+    final cacheFormat = switch (prefs.getString(_kKvCache)) {
+      'f16' => KvCacheFormat.f16,
+      'q4' => KvCacheFormat.q4,
+      'q8' => KvCacheFormat.q8,
+      _ =>
+        prefs.getBool(_kLegacyKvCache) == false
+            ? KvCacheFormat.f16
+            : KvCacheFormat.q8,
+    };
+    return ChatSettings(
+      useEmbedded:
+          prefs.getBool(_kEmbedded) ??
+          (NativeEngine.isAndroid && !prefs.containsKey(_kHost)),
+      endpoint: prefs.getString(_kEndpoint) ?? '',
+      contextSize: (prefs.getInt(_kContext) ?? 4096).clamp(512, 131072),
+      threads: (prefs.getInt(_kThreads) ?? 4).clamp(1, 16),
+      prefillThreads: (prefs.getInt(_kPrefillThreads) ?? 0).clamp(0, 16),
+      useGpuPrefill: prefs.getBool(_kGpuPrefill) ?? false,
+      longContextTurbo: prefs.getBool(_kLongContextTurbo) ?? false,
+      kvCacheFormat: cacheFormat,
+      persistContext: prefs.getBool(_kPersistContext) ?? true,
+      reasoningProtocol: ReasoningProtocol.values.firstWhere(
+        (value) => value.name == prefs.getString(_kReasoning),
+        orElse: () => ReasoningProtocol.automatic,
+      ),
+      host: prefs.getString(_kHost) ?? '127.0.0.1',
+      port: prefs.getInt(_kPort) ?? 8080,
+      model: prefs.getString(_kModel) ?? 'local',
+      maxTokens: prefs.getInt(_kMaxTokens) ?? 512,
+      temperature: (prefs.getDouble(_kTemperature) ?? 0.6).clamp(0, 2),
+      topP: (prefs.getDouble(_kTopP) ?? 0.95).clamp(0.05, 1),
+      systemPrompt: prefs.getString(_kSystem) ?? '',
+      effort: effortLevels.contains(effort) ? effort : 'high',
+      think: prefs.getBool(_kThink) ?? true,
+      webSearch: prefs.getBool(_kWebSearch) ?? false,
+      themeMode: themeMode,
+      language: prefs.getString(_kLanguage) == 'fr'
+          ? AppLanguage.fr
+          : AppLanguage.en,
+    );
+  }
+
+  /// Persiste les réglages hors clé API (jamais stockée sur disque).
+  Future<void> save(ChatSettings settings) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kEmbedded, settings.useEmbedded);
+    await prefs.setString(_kEndpoint, settings.endpoint);
+    await prefs.setInt(_kContext, settings.contextSize);
+    await prefs.setInt(_kThreads, settings.threads);
+    await prefs.setInt(_kPrefillThreads, settings.prefillThreads);
+    await prefs.setBool(_kGpuPrefill, settings.useGpuPrefill);
+    await prefs.setBool(_kLongContextTurbo, settings.longContextTurbo);
+    await prefs.setString(_kKvCache, settings.kvCacheFormat.name);
+    await prefs.setBool(_kPersistContext, settings.persistContext);
+    await prefs.setString(_kReasoning, settings.reasoningProtocol.name);
+    await prefs.setString(_kHost, settings.host);
+    await prefs.setInt(_kPort, settings.port);
+    await prefs.setString(_kModel, settings.model);
+    await prefs.setInt(_kMaxTokens, settings.maxTokens);
+    await prefs.setDouble(_kTemperature, settings.temperature);
+    await prefs.setDouble(_kTopP, settings.topP);
+    await prefs.setString(_kSystem, settings.systemPrompt);
+    await prefs.setString(_kEffort, settings.effort);
+    await prefs.setBool(_kThink, settings.think);
+    await prefs.setBool(_kWebSearch, settings.webSearch);
+    await prefs.setString(_kTheme, settings.themeMode.name);
+    await prefs.setString(_kLanguage, settings.language.name);
+  }
+}

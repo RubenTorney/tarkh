@@ -1,0 +1,235 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import '../../domain/models/app_language.dart';
+import '../../domain/models/chat_settings.dart';
+
+class LocalModel {
+  const LocalModel({
+    required this.id,
+    required this.name,
+    required this.bytes,
+    required this.isProjector,
+    required this.parts,
+  });
+
+  factory LocalModel.fromMap(Map<Object?, Object?> map) => LocalModel(
+    id: map['id'] as String,
+    name: map['name'] as String,
+    bytes: map['bytes'] as int,
+    isProjector: map['projector'] as bool,
+    parts: map['parts'] as int,
+  );
+
+  final String id;
+  final String name;
+  final int bytes;
+  final bool isProjector;
+  final int parts;
+
+  String sizeLabel(AppLanguage language) => bytes >= 1024 * 1024 * 1024
+      ? '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} ${language.text('GiB', 'Gio')}'
+      : '${(bytes / (1024 * 1024)).toStringAsFixed(0)} ${language.text('MiB', 'Mio')}';
+}
+
+typedef EngineSession = ({int port, String key, String? projector});
+typedef EngineMemory = ({
+  int available,
+  int total,
+  int? model,
+  String? kind,
+  bool loaded,
+  bool optimized,
+  int cacheBytes,
+  int cacheLimit,
+  int thermalStatus,
+});
+typedef ImportProgress = ({String name, int bytes, int? total});
+typedef DeviceCalibration = ({
+  int totalCpus,
+  int fastCpus,
+  int bestThreads,
+  double peakCpuGbs,
+  String gpuName,
+  bool gpuVulkan,
+  bool gpuUma,
+  double gpuB32Speedup,
+  bool recommendGpuPrefill,
+  int memTotalMib,
+  int memAvailMib,
+  int recommendCtx,
+  int recommendKvHot,
+});
+typedef ExportedDeliverable = ({String name, String path, int bytes});
+
+class NativeEngine {
+  NativeEngine({MethodChannel? channel})
+    : _channel = channel ?? const MethodChannel('dev.quanta/native_engine');
+
+  final MethodChannel _channel;
+
+  static bool get isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  Future<bool> available() async {
+    if (!isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('available') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  void onImportProgress(ValueChanged<ImportProgress>? listener) {
+    _channel.setMethodCallHandler(
+      listener == null
+          ? null
+          : (call) async {
+              if (call.method != 'importProgress') return;
+              final data = call.arguments as Map;
+              listener((
+                name: data['name'] as String,
+                bytes: data['bytes'] as int,
+                total: data['total'] as int?,
+              ));
+            },
+    );
+  }
+
+  Future<List<LocalModel>> list() => _models('list');
+  Future<List<LocalModel>> import() => _models('chooseFiles');
+  Future<void> setLanguage(AppLanguage language) =>
+      _channel.invokeMethod<void>('language', language.name);
+
+  Future<void> cancelImport() => _channel.invokeMethod<void>('cancelImport');
+
+  Future<List<LocalModel>> _models(String method) async {
+    final list = await _channel.invokeListMethod<Map<Object?, Object?>>(method);
+    return (list ?? []).map(LocalModel.fromMap).toList();
+  }
+
+  Future<void> delete(String id) =>
+      _channel.invokeMethod<void>('delete', {'id': id});
+
+  Future<EngineSession> start({
+    required String id,
+    required String? projectorId,
+    required int contextSize,
+    required int threads,
+    required int prefillThreads,
+    required KvCacheFormat kvCacheFormat,
+    bool useGpuPrefill = false,
+    bool longContextTurbo = false,
+  }) async {
+    final map = await _channel.invokeMapMethod<String, Object?>('start', {
+      'id': id,
+      'projector': projectorId,
+      'context': contextSize,
+      'threads': threads,
+      'prefillThreads': prefillThreads,
+      'kvCacheFormat': kvCacheFormat.name,
+      'useGpuPrefill': useGpuPrefill,
+      'longContextTurbo': longContextTurbo,
+    });
+    return (
+      port: map!['port'] as int,
+      key: map['key'] as String,
+      projector: map['projector'] as String?,
+    );
+  }
+
+  Future<DeviceCalibration> calibrate() async {
+    final map = (await _channel.invokeMapMethod<String, Object?>('calibrate'))!;
+    return (
+      totalCpus: (map['totalCpus'] as num?)?.toInt() ?? 1,
+      fastCpus: (map['fastCpus'] as num?)?.toInt() ?? 1,
+      bestThreads: (map['bestThreads'] as num?)?.toInt() ?? 4,
+      peakCpuGbs: (map['peakCpuGbs'] as num?)?.toDouble() ?? 0.0,
+      gpuName: (map['gpuName'] as String?) ?? 'none',
+      gpuVulkan: map['gpuVulkan'] == true,
+      gpuUma: map['gpuUma'] == true,
+      gpuB32Speedup: (map['gpuB32Speedup'] as num?)?.toDouble() ?? 0.0,
+      recommendGpuPrefill: map['recommendGpuPrefill'] == true,
+      memTotalMib: (map['memTotalMib'] as num?)?.toInt() ?? 0,
+      memAvailMib: (map['memAvailMib'] as num?)?.toInt() ?? 0,
+      recommendCtx: (map['recommendCtx'] as num?)?.toInt() ?? 8192,
+      recommendKvHot: (map['recommendKvHot'] as num?)?.toInt() ?? 4096,
+    );
+  }
+
+  Future<ExportedDeliverable> exportDeliverable({
+    required String format,
+    required String title,
+    required String content,
+    String? language,
+  }) async {
+    final map = (await _channel.invokeMapMethod<String, Object?>(
+      'exportDeliverable',
+      {
+        'format': format,
+        'title': title,
+        'content': content,
+        'language': language,
+      },
+    ))!;
+    return (
+      name: map['name'] as String,
+      path: map['path'] as String,
+      bytes: (map['bytes'] as num).toInt(),
+    );
+  }
+
+  Future<({bool running, String? error})> status() async {
+    final map = await _channel.invokeMapMethod<String, Object?>('status');
+    return (running: map!['running'] as bool, error: map['error'] as String?);
+  }
+
+  Future<void> saveCache(String chat) =>
+      _channel.invokeMethod<void>('saveCache', {'chat': chat});
+
+  Future<bool> restoreCache(String chat) async =>
+      await _channel.invokeMethod<bool>('restoreCache', {'chat': chat}) ??
+      false;
+
+  Future<void> deleteChatCache(String chat) =>
+      _channel.invokeMethod<void>('deleteChatCache', {'chat': chat});
+
+  Future<void> purgeCache() => _channel.invokeMethod<void>('purgeCache');
+
+  Future<EngineMemory> memory() async {
+    final map = (await _channel.invokeMapMethod<String, Object?>('memory'))!;
+    return (
+      available: map['available'] as int,
+      total: map['total'] as int,
+      model: map['model'] as int?,
+      kind: map['kind'] as String?,
+      loaded: map['loaded'] as bool,
+      optimized: map['optimized'] as bool,
+      cacheBytes: map['cacheBytes'] as int? ?? 0,
+      cacheLimit: map['cacheLimit'] as int? ?? 0,
+      thermalStatus: map['thermalStatus'] as int? ?? 0,
+    );
+  }
+
+  Future<void> keepAwake(bool enabled) async {
+    if (!isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('keepAwake', enabled);
+    } on MissingPluginException {
+      // Ignored in tests or non-Android hosts.
+    }
+  }
+
+  Future<void> stop() => _channel.invokeMethod<void>('stop');
+
+  Future<String?> chatDirectory() =>
+      _channel.invokeMethod<String>('chatDirectory');
+
+  Future<String> extractDocument(Uint8List bytes, String extension) async {
+    final text = await _channel.invokeMethod<String>('extractDocument', {
+      'bytes': bytes,
+      'extension': extension,
+    });
+    return text ?? '';
+  }
+}

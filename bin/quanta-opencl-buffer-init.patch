@@ -1,0 +1,32 @@
+--- a/ggml/src/ggml-opencl/ggml-opencl.cpp
++++ b/ggml/src/ggml-opencl/ggml-opencl.cpp
+@@ -17845,17 +17845,11 @@
+ }
+ 
+ static size_t ggml_backend_opencl_buffer_type_get_alignment(ggml_backend_buffer_type_t buffer_type) {
+-    ggml_backend_opencl_device_context * dev_ctx = (ggml_backend_opencl_device_context *) buffer_type->device->context;
+-    return dev_ctx->backend_ctx->alignment;
++    return ggml_cl_init(buffer_type->device)->alignment;
+ }
+ 
+ static size_t ggml_backend_opencl_buffer_type_get_max_size(ggml_backend_buffer_type_t buffer_type) {
+-    static size_t max_size = -1;
+-    if (max_size == (size_t)-1) {
+-        ggml_backend_opencl_device_context * dev_ctx = (ggml_backend_opencl_device_context *) buffer_type->device->context;
+-        max_size = dev_ctx->backend_ctx->max_alloc_size;
+-    }
+-    return max_size;
++    return ggml_cl_init(buffer_type->device)->max_alloc_size;
+ }
+ 
+ static bool ggml_backend_opencl_buffer_type_supports_backend(ggml_backend_buffer_type_t buft, ggml_backend_t backend) {
+@@ -17875,8 +17869,7 @@
+     // subbuffer would overlap the next tensor in the pool. Reserve the worst-case
+     // carve slack: at most 5 components (q5_K), i.e. 4 aligned gaps.
+     if (ggml_is_quantized(tensor->type)) {
+-        ggml_backend_opencl_device_context * dev_ctx = (ggml_backend_opencl_device_context *) buft->device->context;
+-        size += 4 * dev_ctx->backend_ctx->alignment;
++        size += 4 * ggml_backend_opencl_buffer_type_get_alignment(buft);
+     }
+ #endif // GGML_OPENCL_SOA_Q
+     return size;

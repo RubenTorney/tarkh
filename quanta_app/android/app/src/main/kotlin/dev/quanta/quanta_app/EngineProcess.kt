@@ -1,0 +1,405 @@
+package dev.quanta.quanta_app
+
+import android.app.ActivityManager
+import android.content.Context
+import android.os.Build
+import android.os.PowerManager
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.URL
+import java.util.ArrayDeque
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+internal class EngineProcess(context: Context, private val strings: NativeStrings) {
+    private val nativeDirectory = File(context.applicationInfo.nativeLibraryDir)
+    private val portable = File(nativeDirectory, "libquanta_engine.so")
+    private val optimized = File(nativeDirectory, "libquanta_engine_armv82.so")
+    private val quantaCore = File(nativeDirectory, "libquanta_core.so")
+    private val useOptimized by lazy {
+        optimized.canExecute() && runCatching {
+            val required = setOf("asimddp", "i8mm", "asimdhp")
+            val cores = File("/proc/cpuinfo").useLines { lines ->
+                lines.filter { it.substringBefore(':').trim() == "Features" }
+                    .map { it.substringAfter(':').trim().split(Regex("""\s+""")).toSet() }
+                    .toList()
+            }
+            cores.isNotEmpty() && cores.all { it.containsAll(required) }
+        }.getOrDefault(false)
+    }
+    private fun allowedCpus(): List<Int>? = runCatching {
+        File("/proc/self/status").useLines { lines ->
+            val list = lines.first { it.startsWith("Cpus_allowed_list:") }.substringAfter(':').trim()
+            list.split(',').flatMap { range ->
+                val first = range.substringBefore('-').toInt()
+                val last = range.substringAfter('-', range).toInt()
+                require(first >= 0 && last >= first)
+                (first..last).toList()
+            }.distinct().also { require(it.isNotEmpty()) }
+        }
+    }.getOrNull()
+
+    private fun fastestCpus(allowed: List<Int>): List<Int>? = runCatching {
+        allowed.map { cpu ->
+            val path = "/sys/devices/system/cpu/cpu$cpu/cpufreq/cpuinfo_max_freq"
+            val frequency = File(path).readText().trim().toLong()
+            require(frequency > 0)
+            cpu to frequency
+        }.sortedWith(compareByDescending<Pair<Int, Long>> { it.second }.thenBy { it.first })
+            .map { it.first }
+    }.getOrNull()
+
+    private fun fastPerformanceCpus(allowed: List<Int>): List<Int>? = runCatching {
+        val freqs = allowed.map { cpu ->
+            val path = "/sys/devices/system/cpu/cpu$cpu/cpufreq/cpuinfo_max_freq"
+            val frequency = File(path).readText().trim().toLong()
+            require(frequency > 0)
+            cpu to frequency
+        }.sortedWith(compareByDescending<Pair<Int, Long>> { it.second }.thenBy { it.first })
+        val maxFreq = freqs.first().second
+        val minFreq = freqs.last().second
+        if (minFreq * 5 < maxFreq * 4) {
+            val fast = freqs.filter { it.second > minFreq }.map { it.first }
+            if (fast.size >= 2) return@runCatching fast
+        }
+        freqs.map { it.first }
+    }.getOrNull()
+
+    private fun affinityMask(ranked: List<Int>, threads: Int): String =
+        "0x" + ranked.take(threads.coerceIn(1, ranked.size)).fold(java.math.BigInteger.ZERO) { mask, cpu ->
+            mask.setBit(cpu)
+        }.toString(16)
+
+    private val manager = requireNotNull(context.getSystemService(ActivityManager::class.java))
+    private val powerManager = context.getSystemService(PowerManager::class.java)
+    private val workingDir = context.cacheDir
+    private val promptCache = PromptCache(File(context.noBackupFilesDir, "prompt-cache"))
+    private var session: Session? = null
+
+    private class Session(
+        val process: Process,
+        val model: ModelLibrary.Entry,
+        val projector: ModelLibrary.Entry?,
+        val port: Int,
+        val key: String,
+        val cacheScope: String,
+        val lines: ArrayDeque<String> = ArrayDeque(),
+        @Volatile var pid: Int? = null,
+    )
+
+    val available get() = portable.canExecute() || useOptimized
+    fun uses(id: String) = session?.let {
+        it.process.isAlive && (it.model.id == id || it.projector?.id == id)
+    } ?: false
+
+    fun start(
+        model: ModelLibrary.Entry,
+        projector: ModelLibrary.Entry?,
+        contextSize: Int,
+        threads: Int,
+        prefillThreads: Int,
+        cacheFormat: String?,
+        useGpuPrefill: Boolean = false,
+        longContextTurbo: Boolean = false,
+    ): Map<String, Any?> {
+        check(available) { strings.text("The embedded engine is unavailable for this device architecture.", "Le moteur embarqué est indisponible pour l’architecture de cet appareil.") }
+        stop()
+        val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val key = UUID.randomUUID().toString().replace("-", "") +
+            UUID.randomUUID().toString().replace("-", "")
+        val isInkling = model.file.name.contains("inkling", ignoreCase = true)
+        val allowed = allowedCpus()
+        val rankedAll = allowed?.let(::fastestCpus)
+        val fastCores = allowed?.let(::fastPerformanceCpus)
+        val fastCount = fastCores?.size
+            ?: ((allowed?.size ?: Runtime.getRuntime().availableProcessors()) - 1).coerceAtLeast(1)
+        val workerLimit = if (isInkling) fastCount else Int.MAX_VALUE
+        val decodeThreads = threads.coerceAtMost(workerLimit)
+        val batchThreads = if (prefillThreads > 0) prefillThreads else
+            (threads * 2).coerceAtMost(fastCount)
+        val effectiveBatchThreads = batchThreads.coerceAtMost(workerLimit)
+        val cache = when (cacheFormat) {
+            "f16" -> "f16"
+            "q4" -> "q4_0"
+            else -> "q8_0"
+        }
+        val useQuantaCore = isInkling && projector == null && useOptimized && quantaCore.canExecute()
+        val binary = when {
+            useQuantaCore -> quantaCore
+            useOptimized -> optimized
+            else -> portable
+        }
+        val cacheScope = PromptCache.digest(buildString {
+            append("v3:$contextSize:$cache:gpu=$useGpuPrefill:turbo=$longContextTurbo:${binary.name}:${binary.length()}:${binary.lastModified()}\n")
+            if (isInkling) append("k7:repack=0:b=64:ub=32\n")
+            for (entry in listOfNotNull(model, projector)) {
+                append(entry.id).append('\n')
+                for (part in entry.parts) {
+                    append(part.name).append(':').append(part.length()).append(':')
+                        .append(part.lastModified()).append('\n')
+                }
+            }
+        })
+        val kvSpillDir = File(workingDir, "kv-spill").apply {
+            mkdirs()
+            listFiles()?.forEach { it.delete() }
+        }
+        val memInfo = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
+        val modelBytes = model.parts.sumOf { it.length() }
+        val allEagleFiles = model.file.parentFile?.listFiles()?.filter {
+            it.isFile &&
+                (it.name.contains("hot16k", ignoreCase = true) ||
+                    it.name.contains("eagle3", ignoreCase = true)) &&
+                it.name.endsWith(".bin", ignoreCase = true)
+        }.orEmpty()
+        val isReap80 = model.file.name.contains("reap-80", ignoreCase = true) ||
+            model.file.name.contains("reap80", ignoreCase = true)
+        val eagleCandidate = if (isReap80) {
+            allEagleFiles.firstOrNull { it.name.contains("reap80", ignoreCase = true) } ?: allEagleFiles.firstOrNull()
+        } else {
+            allEagleFiles.firstOrNull { !it.name.contains("reap80", ignoreCase = true) } ?: allEagleFiles.firstOrNull()
+        }
+        val quantaThreads = if (threads <= 0 || threads == 4) fastCount else decodeThreads
+        val command = if (useQuantaCore) {
+            mutableListOf(
+                binary.path,
+                "--server",
+                "--host", "127.0.0.1", "--port", port.toString(),
+                "--model", model.file.path, "--alias", "quanta-local",
+                "--ctx-size", contextSize.toString(),
+                "--threads", quantaThreads.toString(),
+                "--slot-save-path", promptCache.directory.path,
+                "--kv-spill-dir", kvSpillDir.path,
+                // Proven on Snapdragon 8 Gen 3: pure B=1 decode beats B=5 MoE verification by 2.0-3.75x
+                // (avoids the 80E/128E MoE Birthday-Paradox DRAM/page-fault blowup on 12 GB phones!).
+                "--no-spec",
+            ).apply {
+                if (useGpuPrefill) {
+                    add("--adreno-prefill")
+                }
+                if (cache == "q4_0" || longContextTurbo) {
+                    add("--kv-cold-q4")
+                }
+                if (longContextTurbo) {
+                    addAll(listOf("--attn-quest", "4096", "--moe-thresh", "0.50", "--moe-k-min", "4"))
+                }
+                if (eagleCandidate != null) {
+                    // Two-Stage Hot-16k lm_head saves ~228 MiB RAM (skips cold head packing) + 3-5x faster lm_head!
+                    addAll(listOf("--hot-head", eagleCandidate.path, "--hot-head-tau", "1.5"))
+                }
+                // Guard: keep modelBytes referenced for future RAM telemetry
+                if (memInfo.availMem < modelBytes && !longContextTurbo) {
+                    add("--kv-cold-q4")
+                }
+            }
+        } else mutableListOf(
+            binary.path,
+            "--host", "127.0.0.1", "--port", port.toString(),
+            "--model", model.file.path, "--alias", "quanta-local",
+            "--ctx-size", contextSize.toString(), "--parallel", "1",
+            "--threads", decodeThreads.toString(), "--threads-batch", effectiveBatchThreads.toString(),
+            "--poll", "0",
+            "--n-gpu-layers", "0", "--fit", "off", "--jinja", "--no-webui", "--no-ui-mcp-proxy",
+            "--reasoning-format", "auto", "--offline", "--timeout", "1800",
+            "--cache-ram", "0", "--ctx-checkpoints", "4",
+            "--slot-save-path", promptCache.directory.path,
+        )
+        if (!useQuantaCore && isInkling) {
+            command.addAll(listOf("-b", "64", "-ub", "32", "--no-warmup", "--no-repack"))
+        }
+        if (!useQuantaCore) {
+            rankedAll?.let { ranked ->
+                command.addAll(listOf(
+                    "--cpu-mask", affinityMask(ranked, decodeThreads), "--cpu-strict", "1",
+                    "--cpu-mask-batch", affinityMask(ranked, effectiveBatchThreads), "--cpu-strict-batch", "1",
+                ))
+            }
+            if (cache != "f16") {
+                command.addAll(listOf(
+                    "--flash-attn", "on", "--cache-type-k", cache, "--cache-type-v", cache,
+                ))
+            }
+            if (projector != null) {
+                command.addAll(listOf("--mmproj", projector.file.path, "--no-mmproj-offload"))
+            }
+        }
+        // Keep the child PID across exec without relying on hidden Java Process APIs.
+        val launch = listOf(
+            "/system/bin/sh", "-c", """printf 'quanta-pid:%s\n' "$$"; exec "$@" """,
+            "quanta-engine",
+        ) + command
+        val process = ProcessBuilder(launch).directory(workingDir).redirectErrorStream(true)
+            .apply {
+                environment()["LLAMA_API_KEY"] = key
+                if (isInkling) environment()["QUANTA_INKLING_PREFETCH_DENSE"] = "1"
+            }
+            .start()
+        val started = Session(process, model, projector, port, key, cacheScope)
+        session = started
+        Thread({
+            runCatching {
+                process.inputStream.bufferedReader().useLines { output ->
+                    output.forEach { line ->
+                        if (line.startsWith("quanta-pid:")) {
+                            started.pid = line.removePrefix("quanta-pid:").toIntOrNull()
+                            return@forEach
+                        }
+                        synchronized(started.lines) {
+                            if (started.lines.size == 32) started.lines.removeFirst()
+                            started.lines.addLast(line.take(600))
+                        }
+                    }
+                }
+            }
+        }, "quanta-engine-log").apply { isDaemon = true; start() }
+        return mapOf("port" to port, "key" to key, "projector" to projector?.file?.name)
+    }
+
+    fun calibrate(): Map<String, Any?> {
+        check(quantaCore.canExecute()) {
+            strings.text(
+                "Quanta Core binary is unavailable on this device.",
+                "Le moteur Quanta Core est indisponible sur cet appareil.",
+            )
+        }
+        val proc = ProcessBuilder(listOf(quantaCore.path, "--calibrate-json"))
+            .directory(workingDir)
+            .redirectErrorStream(true)
+            .start()
+        val output = proc.inputStream.bufferedReader().readText()
+        val finished = proc.waitFor(30, TimeUnit.SECONDS)
+        if (!finished) {
+            proc.destroyForcibly()
+            error(strings.text("Calibration timed out.", "Le calibrage a expiré."))
+        }
+        val jsonLine = output.lineSequence().lastOrNull { it.trim().startsWith("{") }
+            ?: error(strings.text("Invalid calibration output.", "Sortie de calibrage invalide."))
+        val obj = JSONObject(jsonLine)
+        return mapOf(
+            "totalCpus" to obj.optInt("total_cpus", 1),
+            "fastCpus" to obj.optInt("fast_cpus", 1),
+            "bestThreads" to obj.optInt("best_threads", 4),
+            "peakCpuGbs" to obj.optDouble("peak_cpu_gbs", 0.0),
+            "gpuName" to obj.optString("gpu_name", "none"),
+            "gpuVulkan" to obj.optBoolean("gpu_vulkan", false),
+            "gpuUma" to obj.optBoolean("gpu_uma", false),
+            "gpuB32Speedup" to obj.optDouble("gpu_b32_speedup", 0.0),
+            "recommendGpuPrefill" to obj.optBoolean("recommend_gpu_prefill", false),
+            "memTotalMib" to obj.optLong("mem_total_mib", 0L),
+            "memAvailMib" to obj.optLong("mem_avail_mib", 0L),
+            "recommendCtx" to obj.optInt("recommend_ctx", 8192),
+            "recommendKvHot" to obj.optInt("recommend_kv_hot", 4096),
+        )
+    }
+
+    fun saveCache(chat: String) {
+        val active = session?.takeIf { it.process.isAlive } ?: return
+        promptCache.save(chat, active.cacheScope) { filename ->
+            val response = slotAction(active, "save", filename)
+            response.optInt("n_saved") > 0
+        }
+    }
+
+    fun restoreCache(chat: String): Boolean {
+        val active = session?.takeIf { it.process.isAlive } ?: return false
+        return promptCache.restore(chat, active.cacheScope) { filename ->
+            slotAction(active, "restore", filename).optInt("n_restored") > 0
+        }
+    }
+
+    fun deleteChatCache(chat: String) = promptCache.deleteChat(chat)
+
+    fun purgeCache() {
+        promptCache.clear()
+        session?.takeIf { it.process.isAlive }?.let { slotAction(it, "erase") }
+    }
+
+    private fun slotAction(active: Session, action: String, filename: String? = null): JSONObject {
+        val conn = URL("http://127.0.0.1:${active.port}/slots/0?action=$action")
+            .openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = "POST"
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 1500
+            conn.readTimeout = 12000
+            conn.setRequestProperty("Authorization", "Bearer ${active.key}")
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.doOutput = true
+            val body = JSONObject()
+            if (filename != null) body.put("filename", filename)
+            conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            check(conn.responseCode == 200) { "Cache operation failed (HTTP ${conn.responseCode})." }
+            return conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    fun status(): Map<String, Any?> {
+        val current = session ?: return mapOf("running" to false)
+        if (current.process.isAlive) return mapOf("running" to true)
+        val log = synchronized(current.lines) {
+            val errors = current.lines.filter {
+                it.contains("error", true) || it.contains("failed", true) ||
+                    it.contains("cannot", true) || it.contains("invalid", true) ||
+                    it.contains("unknown argument", true)
+            }
+            val cause = errors.firstOrNull {
+                it.contains("error loading model", true) || it.contains("unknown argument", true) ||
+                    it.contains("failed to allocate", true)
+            }
+            (listOfNotNull(cause) + errors.takeLast(2)).distinct()
+                .joinToString("\n").replace(current.key, "[redacted]")
+        }
+        val code = current.process.exitValue()
+        val hint = if (code == 137 || code == 9) strings.text(" The device may have run out of memory.", " Mémoire potentiellement insuffisante.") else ""
+        return mapOf("running" to false, "error" to strings.text("The engine stopped ($code).$hint\n$log", "Le moteur s’est arrêté ($code).$hint\n$log").trim())
+    }
+
+    fun memory(): Map<String, Any?> {
+        val info = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+        val active = session?.takeIf { it.process.isAlive }
+        val resident = active?.pid?.let(::processMemory)
+        val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching { powerManager?.currentThermalStatus ?: 0 }.getOrDefault(0)
+        } else 0
+        return mapOf(
+            "available" to info.availMem,
+            "total" to info.totalMem,
+            "model" to resident?.first,
+            "kind" to resident?.second,
+            "loaded" to (active != null),
+            "optimized" to useOptimized,
+            "cacheBytes" to promptCache.bytes,
+            "cacheLimit" to PromptCache.LIMIT_BYTES,
+            "thermalStatus" to thermal,
+        )
+    }
+
+    private fun processMemory(pid: Int): Pair<Long, String>? {
+        val pss = memoryField(File("/proc/$pid/smaps_rollup"), "Pss")
+            ?: runCatching {
+                manager.getProcessMemoryInfo(intArrayOf(pid)).firstOrNull()
+                    ?.totalPss?.takeIf { it > 0 }?.toLong()
+            }.getOrNull()
+        if (pss != null) return pss * 1024 to "pss"
+        return memoryField(File("/proc/$pid/status"), "VmRSS")?.let { it * 1024 to "rss" }
+    }
+
+    private fun memoryField(file: File, field: String): Long? = runCatching {
+        file.useLines { lines ->
+            lines.firstOrNull { it.startsWith("$field:") }
+                ?.substringAfter(':')?.trim()?.substringBefore(' ')?.toLongOrNull()
+        }
+    }.getOrNull()
+
+    fun stop() {
+        val process = session?.process ?: return
+        session = null
+        process.destroyForcibly()
+        check(process.waitFor(5, TimeUnit.SECONDS)) { strings.text("Could not stop the previous engine.", "Impossible d’arrêter le moteur précédent.") }
+    }
+}

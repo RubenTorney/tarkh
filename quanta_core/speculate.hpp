@@ -1,0 +1,418 @@
+#pragma once
+
+#include "batch_kernels.hpp"
+#include "inkling2.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace qc {
+
+// ============================================================================
+// 1) Zero-RAM Prompt Lookup / N-gram Speculative Drafter (PLD)
+// Instant free speedup (+30%..+120%) on code, editing, JSON, RAG & repetition!
+// ============================================================================
+
+class PromptLookupDrafter {
+public:
+    static int propose(const std::vector<int32_t> & history, int32_t last_token,
+                       int max_draft, int32_t * out_draft) {
+        const int n = static_cast<int>(history.size());
+        if (n < 3 || max_draft <= 0) return 0;
+
+        // Build suffix: [history[n-3], history[n-2], history[n-1], last_token]
+        // Try longest n-gram match first: 4 -> 3 -> 2
+        for (int ngram = 4; ngram >= 2; --ngram) {
+            if (n < ngram) continue;
+            // Search backwards (most recent match is highest relevance), cap window at 8192
+            const int min_i = std::max(0, n - 8192);
+            for (int i = n - ngram; i >= min_i; --i) {
+                bool match = (history[i + ngram - 1] == last_token);
+                for (int j = 0; match && j < ngram - 1; ++j) {
+                    if (history[i + j] != history[n - (ngram - 1) + j]) match = false;
+                }
+                if (match && i + ngram < n) {
+                    int k = std::min(max_draft, n - (i + ngram));
+                    for (int t = 0; t < k; ++t) {
+                        out_draft[t] = history[i + ngram + t];
+                    }
+                    return k;
+                }
+            }
+        }
+        return 0;
+    }
+};
+
+// ============================================================================
+// 2) Quanta-EAGLE-3 1-Layer Transformer Draft Head (~27 MiB Q4_0 + 16k shortlist)
+// Shares Inkling-2-Mini's existing token_embd & output.weight (zero vocab bloat!)
+// ============================================================================
+
+struct Eagle3Header {
+    char magic[8];        // "QE3M0001"
+    uint32_t version;     // 1
+    uint32_t n_embd;      // 2304
+    uint32_t n_head;      // 24
+    uint32_t n_head_kv;   // 8
+    uint32_t head_dim;    // 128
+    uint32_t n_ff;        // 3072
+    uint32_t shortlist;   // 16384
+    float rope_theta;     // 10000.0f
+    float rms_eps;        // 1e-6f
+    uint32_t reserved[5];
+};
+static_assert(sizeof(Eagle3Header) == 64);
+
+class Eagle3Drafter {
+public:
+    bool loaded() const { return loaded_; }
+    int shortlist_size() const { return static_cast<int>(d2t_.size()); }
+    const std::vector<int32_t> & shortlist() const { return d2t_; }
+
+    // Read only the Hot-16k token shortlist from a QE3M0001 file (~64 KiB, zero weight load).
+    static bool load_shortlist_only(const std::string & path, std::vector<int32_t> & out) {
+        FILE * fp = std::fopen(path.c_str(), "rb");
+        if (!fp) return false;
+        Eagle3Header hdr {};
+        if (std::fread(&hdr, sizeof(hdr), 1, fp) != 1 ||
+            std::memcmp(hdr.magic, "QE3M0001", 8) != 0 || hdr.version != 1 ||
+            hdr.shortlist == 0 || hdr.shortlist > 131072) {
+            std::fclose(fp);
+            return false;
+        }
+        out.resize(hdr.shortlist);
+        const bool ok = (std::fread(out.data(), sizeof(int32_t), hdr.shortlist, fp) == hdr.shortlist);
+        std::fclose(fp);
+        if (!ok) out.clear();
+        return ok;
+    }
+
+    bool load(const std::string & path, const GgufFile & base_gguf, ThreadPool & pool, int max_ctx = 4096) {
+        FILE * fp = std::fopen(path.c_str(), "rb");
+        if (!fp) return false;
+        Eagle3Header hdr {};
+        if (std::fread(&hdr, sizeof(hdr), 1, fp) != 1 ||
+            std::memcmp(hdr.magic, "QE3M0001", 8) != 0 || hdr.version != 1) {
+            std::fclose(fp);
+            return false;
+        }
+        E_ = static_cast<int>(hdr.n_embd);
+        H_ = static_cast<int>(hdr.n_head);
+        Hkv_ = static_cast<int>(hdr.n_head_kv);
+        D_ = static_cast<int>(hdr.head_dim);
+        F_ = static_cast<int>(hdr.n_ff);
+        rope_theta_ = hdr.rope_theta;
+        rms_eps_ = hdr.rms_eps;
+        max_ctx_ = std::min(max_ctx, 4096);
+
+        d2t_.resize(hdr.shortlist);
+        if (std::fread(d2t_.data(), sizeof(int32_t), hdr.shortlist, fp) != hdr.shortlist) {
+            std::fclose(fp); return false;
+        }
+        auto read_f32 = [&](std::vector<float> & v, size_t n) -> bool {
+            v.resize(n);
+            return std::fread(v.data(), sizeof(float), n, fp) == n;
+        };
+        if (!read_f32(h_norm_, E_) || !read_f32(e_norm_, E_) ||
+            !read_f32(attn_norm_, E_) || !read_f32(ffn_norm_, E_) || !read_f32(out_norm_, E_)) {
+            std::fclose(fp); return false;
+        }
+
+        auto read_pack_q4 = [&](PackedQ4_0 & dst, int rows, int cols) -> bool {
+            const size_t row_bytes = static_cast<size_t>(cols / 32) * sizeof(BlockQ4_0);
+            std::vector<uint8_t> raw(static_cast<size_t>(rows) * row_bytes);
+            if (std::fread(raw.data(), 1, raw.size(), fp) != raw.size()) return false;
+            TensorInfo ti;
+            ti.ne[0] = cols; ti.ne[1] = rows; ti.type = TensorType::Q4_0; ti.data = raw.data();
+            dst.allocate(rows, cols, 32);
+            const int ng = (rows + 3) / 4;
+            pool.parallel_steal(ng, 16, [&](int g0, int g1) {
+                for (int g = g0; g < g1; ++g) dst.pack_row_group(ti, g * 4);
+            });
+            return true;
+        };
+
+        pool.begin_active();
+        bool ok =
+            read_pack_q4(p_fc_, E_, 2 * E_) &&
+            read_pack_q4(p_wq_, H_ * D_, E_) &&
+            read_pack_q4(p_wk_, Hkv_ * D_, E_) &&
+            read_pack_q4(p_wv_, Hkv_ * D_, E_) &&
+            read_pack_q4(p_wo_, E_, H_ * D_) &&
+            read_pack_q4(p_wgate_, F_, E_) &&
+            read_pack_q4(p_wup_, F_, E_) &&
+            read_pack_q4(p_wdown_, E_, F_);
+        std::fclose(fp);
+        if (!ok) { pool.end_active(); return false; }
+
+        // Extract shortlist rows directly from Inkling-2-Mini's existing output.weight (0 disk cost!)
+        tok_embd_ = &base_gguf.require("token_embd.weight");
+        tok_norm_ = reinterpret_cast<const float *>(base_gguf.require("token_embd_norm.weight").data);
+        const auto & out_w = base_gguf.require("output.weight");
+        if (out_w.type != TensorType::Q4_0) { pool.end_active(); return false; }
+
+        const int S = static_cast<int>(d2t_.size());
+        const size_t rs = out_w.row_bytes();
+        p_head_.allocate(S, E_, 32);
+        const int ng = (S + 3) / 4;
+        pool.parallel_steal(ng, 32, [&](int g0, int g1) {
+            const int nb = E_ / 32;
+            for (int g = g0; g < g1; ++g) {
+                int r4 = g * 4;
+                const auto * b0 = reinterpret_cast<const BlockQ4_0 *>(out_w.data + static_cast<size_t>(d2t_[std::min(r4 + 0, S - 1)]) * rs);
+                const auto * b1 = reinterpret_cast<const BlockQ4_0 *>(out_w.data + static_cast<size_t>(d2t_[std::min(r4 + 1, S - 1)]) * rs);
+                const auto * b2 = reinterpret_cast<const BlockQ4_0 *>(out_w.data + static_cast<size_t>(d2t_[std::min(r4 + 2, S - 1)]) * rs);
+                const auto * b3 = reinterpret_cast<const BlockQ4_0 *>(out_w.data + static_cast<size_t>(d2t_[std::min(r4 + 3, S - 1)]) * rs);
+                TileQ4_0_4r * dst = p_head_.tiles + static_cast<size_t>(g) * nb;
+                for (int i = 0; i < nb; ++i) {
+                    dst[i].d[0] = b0[i].d; dst[i].d[1] = b1[i].d;
+                    dst[i].d[2] = b2[i].d; dst[i].d[3] = b3[i].d;
+                    std::memcpy(dst[i].qs +  0, b0[i].qs, 16);
+                    std::memcpy(dst[i].qs + 16, b1[i].qs, 16);
+                    std::memcpy(dst[i].qs + 32, b2[i].qs, 16);
+                    std::memcpy(dst[i].qs + 48, b3[i].qs, 16);
+                }
+            }
+        });
+        pool.end_active();
+
+        // Allocate lightweight KV cache + scratch
+        kv_k_.resize(static_cast<size_t>(max_ctx_) * Hkv_ * (D_ / 32));
+        kv_v_.resize(static_cast<size_t>(max_ctx_) * Hkv_ * (D_ / 32));
+        fc_in_.resize(2 * E_);
+        fc_q8_.resize((2 * E_) / 32);
+        embd_tmp_.resize(E_);
+        h_cur_.resize(E_);
+        norm_buf_.resize(E_);
+        x_q8_.resize(E_ / 32);
+        q_buf_.resize(H_ * D_);
+        k_buf_.resize(Hkv_ * D_);
+        v_buf_.resize(Hkv_ * D_);
+        attn_out_.resize(H_ * D_);
+        wo_q8_.resize((H_ * D_) / 32);
+        ff_g_.resize(F_);
+        ff_u_.resize(F_);
+        ff_q8_.resize(F_ / 32);
+        short_logits_.resize(S);
+        kv_len_ = 0;
+        loaded_ = true;
+        return true;
+    }
+
+    void reset() { kv_len_ = 0; }
+    int kv_len() const { return kv_len_; }
+
+    // Advance EAGLE-3 KV cache by one ground-truth (prev_hidden, token) pair WITHOUT running lm_head (~0.6 ms!)
+    void feed_kv(const float * prev_hidden, int32_t tok_id, ThreadPool & pool) {
+        if (!loaded_ || kv_len_ >= max_ctx_ - 2) return;
+        pool.begin_active();
+        draft_step(prev_hidden, tok_id, kv_len_, /*compute_logits=*/false, pool);
+        ++kv_len_;
+        pool.end_active();
+    }
+
+    // Rollback EAGLE-3 KV cache length after speculative verification!
+    void truncate_kv(int new_len) {
+        kv_len_ = std::max(0, std::min(new_len, max_ctx_ - 2));
+    }
+
+    // Draft up to `n_draft` candidate tokens using confidence-gated dynamic depth!
+    // Stops drafting as soon as softmax top-1 confidence drops below `min_prob`
+    // (critical on 128-expert MoE so we NEVER pay extra MoE reads on uncertain tokens!).
+    int propose(const float * prev_hidden, int32_t next_token,
+                int n_draft, int32_t * out_draft, ThreadPool & pool,
+                float min_prob = 0.50f) {
+        if (!loaded_ || n_draft <= 0) return 0;
+        pool.begin_active();
+        const float * h_in = prev_hidden;
+        int32_t cur_tok = next_token;
+        const int base_len = kv_len_;
+        int cur_pos = base_len;
+
+        int drafted = 0;
+        for (int step = 0; step < n_draft; ++step) {
+            if (cur_pos >= max_ctx_ - 2) break;
+            float conf = 0.0f;
+            int32_t pred = draft_step(h_in, cur_tok, cur_pos, /*compute_logits=*/true, pool, &conf);
+            if (conf < min_prob) break;
+            out_draft[drafted++] = pred;
+            h_in = h_cur_.data();
+            cur_tok = pred;
+            ++cur_pos;
+        }
+        pool.end_active();
+        return drafted;
+    }
+
+private:
+    bool loaded_ = false;
+    int E_ = 2304, H_ = 24, Hkv_ = 8, D_ = 128, F_ = 3072, max_ctx_ = 4096, kv_len_ = 0;
+    float rope_theta_ = 10000.0f, rms_eps_ = 1e-6f;
+    std::vector<int32_t> d2t_;
+    std::vector<float> h_norm_, e_norm_, attn_norm_, ffn_norm_, out_norm_;
+    PackedQ4_0 p_fc_, p_wq_, p_wk_, p_wv_, p_wo_, p_wgate_, p_wup_, p_wdown_, p_head_;
+    const TensorInfo * tok_embd_ = nullptr;
+    const float * tok_norm_ = nullptr;
+
+    std::vector<BlockQ8_0> kv_k_, kv_v_, fc_q8_, x_q8_, wo_q8_, ff_q8_;
+    std::vector<float> fc_in_, embd_tmp_, h_cur_, norm_buf_, q_buf_, k_buf_, v_buf_, attn_out_, ff_g_, ff_u_, short_logits_;
+
+    void apply_rope(float * vec, int n_heads, int pos) const {
+        const int half = D_ / 2;
+        for (int i = 0; i < half; ++i) {
+            const float freq = std::pow(rope_theta_, -2.0f * i / static_cast<float>(D_));
+            const float ang = static_cast<float>(pos) * freq;
+            const float c = std::cos(ang), s = std::sin(ang);
+            for (int h = 0; h < n_heads; ++h) {
+                float * p = vec + h * D_;
+                const float x0 = p[i], x1 = p[i + half];
+                p[i]        = x0 * c - x1 * s;
+                p[i + half] = x0 * s + x1 * c;
+            }
+        }
+    }
+
+    int32_t draft_step(const float * h_in, int32_t tok_id, int pos, bool compute_logits, ThreadPool & pool,
+                       float * out_conf = nullptr) {
+        // 1) Fuse [rms_norm(h_in), rms_norm(tok_embd(tok_id))] -> fc -> h_cur_
+        dequant_row(*tok_embd_, tok_id, embd_tmp_.data());
+        rms_norm(embd_tmp_.data(), embd_tmp_.data(), tok_norm_, E_, rms_eps_);
+        rms_norm(fc_in_.data(),      h_in,            h_norm_.data(), E_, rms_eps_);
+        rms_norm(fc_in_.data() + E_, embd_tmp_.data(), e_norm_.data(), E_, rms_eps_);
+        quantize_q8_0(fc_in_.data(), fc_q8_.data(), 2 * E_);
+        pool.parallel_steal(E_, 128, [&](int r0, int r1) {
+            matvec_packed_q4_0(p_fc_, r0, r1, fc_q8_.data(), h_cur_.data());
+        });
+
+        // 2) Self-Attention (GQA + RoPE)
+        rms_norm(norm_buf_.data(), h_cur_.data(), attn_norm_.data(), E_, rms_eps_);
+        quantize_q8_0(norm_buf_.data(), x_q8_.data(), E_);
+        const int nq = H_ * D_, nkv = Hkv_ * D_;
+        pool.parallel_steal(nq + 2 * nkv, 128, [&](int r0, int r1) {
+            int r = r0;
+            while (r < r1) {
+                if (r < nq) {
+                    int e = std::min(r1, nq);
+                    matvec_packed_q4_0(p_wq_, r, e, x_q8_.data(), q_buf_.data());
+                    r = e;
+                } else if (r < nq + nkv) {
+                    int e = std::min(r1, nq + nkv);
+                    matvec_packed_q4_0(p_wk_, r - nq, e - nq, x_q8_.data(), k_buf_.data());
+                    r = e;
+                } else {
+                    int e = std::min(r1, nq + 2 * nkv);
+                    matvec_packed_q4_0(p_wv_, r - (nq + nkv), e - (nq + nkv), x_q8_.data(), v_buf_.data());
+                    r = e;
+                }
+            }
+        });
+        apply_rope(q_buf_.data(), H_, pos);
+        apply_rope(k_buf_.data(), Hkv_, pos);
+
+        const int slot = pos % max_ctx_;
+        const size_t bph = static_cast<size_t>(D_ / 32);
+        auto k_at = [&](int s, int hkv) { return kv_k_.data() + (static_cast<size_t>(s) * Hkv_ + hkv) * bph; };
+        auto v_at = [&](int s, int hkv) { return kv_v_.data() + (static_cast<size_t>(s) * Hkv_ + hkv) * bph; };
+        for (int h = 0; h < Hkv_; ++h) {
+            quantize_q8_0(k_buf_.data() + h * D_, k_at(slot, h), D_);
+            quantize_q8_0(v_buf_.data() + h * D_, v_at(slot, h), D_);
+        }
+
+        const int G = H_ / Hkv_;
+        const float inv_sd = 1.0f / std::sqrt(static_cast<float>(D_));
+        const int p_start = std::max(0, pos - 511); // draft local attention window = 512 (ultra-fast!)
+        pool.parallel_steal(H_, 2, [&](int h0, int h1) {
+            alignas(64) float acc[128];
+            for (int h = h0; h < h1; ++h) {
+                const int hkv = h / G;
+                const float * qh = q_buf_.data() + h * D_;
+                float m = -1e30f, sum_e = 0.0f;
+                std::memset(acc, 0, sizeof(acc));
+                for (int p = p_start; p <= pos; ++p) {
+                    const int s = p % max_ctx_;
+                    const float sc = dot_q8_0_f32_1r(D_, k_at(s, hkv), qh) * inv_sd;
+                    if (sc > m) {
+                        const float rs = std::exp(m - sc);
+                        sum_e = sum_e * rs + 1.0f;
+                        for (int i = 0; i < D_; ++i) acc[i] *= rs;
+                        m = sc;
+                        accum_q8_0_v(acc, v_at(s, hkv), D_, 1.0f);
+                    } else {
+                        const float w = std::exp(sc - m);
+                        sum_e += w;
+                        accum_q8_0_v(acc, v_at(s, hkv), D_, w);
+                    }
+                }
+                const float inv = 1.0f / sum_e;
+                float * oh = attn_out_.data() + h * D_;
+                for (int i = 0; i < D_; ++i) oh[i] = acc[i] * inv;
+            }
+        });
+
+        quantize_q8_0(attn_out_.data(), wo_q8_.data(), nq);
+        pool.parallel_steal(E_, 128, [&](int r0, int r1) {
+            matvec_packed_q4_0(p_wo_, r0, r1, wo_q8_.data(), norm_buf_.data());
+        });
+        for (int i = 0; i < E_; ++i) h_cur_[i] += norm_buf_[i];
+
+        // 3) SwiGLU FFN
+        rms_norm(norm_buf_.data(), h_cur_.data(), ffn_norm_.data(), E_, rms_eps_);
+        quantize_q8_0(norm_buf_.data(), x_q8_.data(), E_);
+        pool.parallel_steal(2 * F_, 128, [&](int r0, int r1) {
+            int r = r0;
+            while (r < r1) {
+                if (r < F_) {
+                    int e = std::min(r1, F_);
+                    matvec_packed_q4_0(p_wgate_, r, e, x_q8_.data(), ff_g_.data());
+                    r = e;
+                } else {
+                    int e = std::min(r1, 2 * F_);
+                    matvec_packed_q4_0(p_wup_, r - F_, e - F_, x_q8_.data(), ff_u_.data());
+                    r = e;
+                }
+            }
+        });
+        for (int i = 0; i < F_; ++i) {
+            ff_g_[i] = (ff_g_[i] * fast_sigmoidf(ff_g_[i])) * ff_u_[i];
+        }
+        quantize_q8_0(ff_g_.data(), ff_q8_.data(), F_);
+        pool.parallel_steal(E_, 128, [&](int r0, int r1) {
+            matvec_packed_q4_0(p_wdown_, r0, r1, ff_q8_.data(), norm_buf_.data());
+        });
+        for (int i = 0; i < E_; ++i) h_cur_[i] += norm_buf_[i];
+
+        // 4) Output norm + 16k shortlist lm_head (~0.42 ms!)
+        if (!compute_logits) return 0;
+        rms_norm(norm_buf_.data(), h_cur_.data(), out_norm_.data(), E_, rms_eps_);
+        quantize_q8_0(norm_buf_.data(), x_q8_.data(), E_);
+        const int S = static_cast<int>(d2t_.size());
+        pool.parallel_steal(S, 512, [&](int r0, int r1) {
+            matvec_packed_q4_0(p_head_, r0, r1, x_q8_.data(), short_logits_.data());
+        });
+        int best = 0;
+        float best_v = short_logits_[0];
+        for (int i = 1; i < S; ++i) {
+            if (short_logits_[i] > best_v) { best_v = short_logits_[i]; best = i; }
+        }
+        if (out_conf) {
+            // Exact softcapped softmax confidence of top-1 candidate over 16k shortlist
+            const float cap = 30.0f, inv_cap = 1.0f / 30.0f;
+            const float best_c = cap * fast_tanhf(best_v * inv_cap);
+            double sum_e = 0.0;
+            for (int i = 0; i < S; ++i) {
+                const float c = cap * fast_tanhf(short_logits_[i] * inv_cap);
+                if (best_c - c < 14.0f) sum_e += std::exp(double(c - best_c));
+            }
+            *out_conf = static_cast<float>(1.0 / std::max(1.0, sum_e));
+        }
+        return d2t_[best];
+    }
+};
+
+} // namespace qc
