@@ -40,6 +40,8 @@ int main(int argc, char ** argv) {
     bool ctx_probe_warm = false;
     bool lock_ram = false;
     int prefill_bench = 0;
+    int spec_bench = 0;
+    int spec_ctx = 0;
     std::vector<int> ctx_probes;
     bool prefault = true;
     bool server_mode = false;
@@ -92,6 +94,8 @@ int main(int argc, char ** argv) {
             }
         }
         else if (a == "--prefill-bench" && i + 1 < argc) prefill_bench = std::atoi(argv[++i]);
+        else if (a == "--spec-bench" && i + 1 < argc) spec_bench = std::atoi(argv[++i]);
+        else if (a == "--spec-ctx" && i + 1 < argc) spec_ctx = std::atoi(argv[++i]);
         else if (a == "--prompt-ids" && i + 1 < argc) {
             std::stringstream ss(argv[++i]);
             std::string tok;
@@ -170,8 +174,8 @@ int main(int argc, char ** argv) {
     if (!hot_head_path.empty()) {
         std::vector<int32_t> sl;
         if (qc::Eagle3Drafter::load_shortlist_only(hot_head_path, sl)) {
-            if (opts.hot_head_tau <= 0.0f) opts.hot_head_tau = 1.5f;
-            if (engine.set_hot_head(sl)) {
+            if (opts.hot_head_tau <= 0.0f) opts.hot_head_tau = 0.5f;
+            if (engine.set_hot_head(sl, opts.hot_head_tau)) {
                 std::printf("quanta_core enabled Two-Stage Hot-%zu lm_head from %s (tau=%.2f)\n",
                             sl.size(), hot_head_path.c_str(), opts.hot_head_tau);
             }
@@ -291,6 +295,97 @@ int main(int argc, char ** argv) {
                         engine.kv_store().spill_bytes() / 1048576.0);
             std::fflush(stdout);
         }
+        return 0;
+    }
+
+    if (spec_bench > 0) {
+        if (prompt_ids.empty()) prompt_ids = {200028, 200000, 200004};
+        if (spec_ctx > 128 && spec_ctx <= opts.max_ctx) {
+            engine.seed_synthetic_context(spec_ctx - 80);
+            eagle.reset();
+        } else {
+            engine.reset_state();
+            eagle.reset();
+        }
+        for (size_t i = 0; i < prompt_ids.size(); ++i) {
+            engine.step(prompt_ids[i], i + 1 == prompt_ids.size());
+        }
+        int32_t next_id = engine.argmax_logit();
+        std::vector<float> cur_hidden = engine.last_hidden();
+        // Warmup 16 tokens so weights stay RAM-resident
+        for (int w = 0; w < 16; ++w) {
+            if (eagle.loaded()) eagle.feed_kv(cur_hidden.data(), next_id, pool);
+            engine.step(next_id, true);
+            cur_hidden = engine.last_hidden();
+            next_id = engine.argmax_logit();
+        }
+        int predicted = 0, drafted_tot = 0, accepted_tot = 0, n_verify = 0, n_single = 0;
+        double draft_ms = 0.0, verify_ms = 0.0, feed_ms = 0.0;
+        long flt0 = read_majflt();
+        auto t_start = Clock::now();
+        while (predicted < spec_bench && engine.pos() < opts.max_ctx - 4) {
+            ++predicted;
+            if (predicted >= spec_bench) break;
+            int32_t draft[6];
+            int max_d = std::min(spec_k, spec_bench - predicted);
+            int n_draft = 0;
+            bool step0_committed = false;
+            if (max_d > 0 && spec_k > 0 && eagle.loaded()) {
+                auto td0 = Clock::now();
+                n_draft = eagle.propose(cur_hidden.data(), next_id, max_d, draft, pool, spec_min_p);
+                draft_ms += std::chrono::duration<double, std::milli>(Clock::now() - td0).count();
+                step0_committed = true;
+            }
+            if (n_draft <= 0) {
+                ++n_single;
+                auto tv0 = Clock::now();
+                engine.step(next_id, true);
+                verify_ms += std::chrono::duration<double, std::milli>(Clock::now() - tv0).count();
+                cur_hidden = engine.last_hidden();
+                next_id = engine.argmax_logit();
+                continue;
+            }
+            int32_t verify[7];
+            verify[0] = next_id;
+            for (int j = 0; j < n_draft; ++j) verify[j + 1] = draft[j];
+            ++n_verify;
+            drafted_tot += n_draft;
+            auto tv0 = Clock::now();
+            engine.step_batch(verify, n_draft + 1, 0);
+            verify_ms += std::chrono::duration<double, std::milli>(Clock::now() - tv0).count();
+            int32_t bonus = -1;
+            for (int j = 0; j < n_draft; ++j) {
+                int32_t target_tok = engine.argmax_vec(engine.batch_logits()[j]);
+                if (target_tok == draft[j]) {
+                    ++accepted_tot;
+                    ++predicted;
+                    if (eagle.loaded()) {
+                        auto tf0 = Clock::now();
+                        eagle.feed_kv(engine.batch_hidden()[j].data(), draft[j], pool);
+                        feed_ms += std::chrono::duration<double, std::milli>(Clock::now() - tf0).count();
+                    }
+                    if (predicted >= spec_bench) { engine.restore_batch_step(j + 1); bonus = -2; break; }
+                } else {
+                    engine.restore_batch_step(j);
+                    cur_hidden = engine.batch_hidden()[j];
+                    bonus = target_tok;
+                    break;
+                }
+            }
+            if (bonus == -2) break;
+            if (bonus >= 0) next_id = bonus;
+            else {
+                cur_hidden = engine.batch_hidden()[n_draft];
+                next_id = engine.argmax_vec(engine.batch_logits()[n_draft]);
+            }
+        }
+        double total_s = std::chrono::duration<double>(Clock::now() - t_start).count();
+        long flt1 = read_majflt();
+        std::printf("SPEC_BENCH: ctx=%d | tok=%d in %.2fs = %.2f tok/s | spec=%d/%d (%.1f%%) | n_verify=%d n_single=%d | draft=%.1fms verify=%.1fms feed=%.1fms (%.1fms/step) | majflt=%ld\n",
+                    spec_ctx > 0 ? spec_ctx : engine.pos(), predicted, total_s, predicted / std::max(1e-6, total_s),
+                    accepted_tot, drafted_tot, drafted_tot > 0 ? 100.0 * accepted_tot / drafted_tot : 0.0,
+                    n_verify, n_single, draft_ms, verify_ms, feed_ms,
+                    (draft_ms + verify_ms + feed_ms) / std::max(1, n_verify + n_single), flt1 - flt0);
         return 0;
     }
 

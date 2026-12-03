@@ -81,7 +81,7 @@ struct PhysLayer {
 
     // Optional 4-row-interleaved sequential packed Q4_0 / Q2_0 views (0 net extra RAM via POSIX_FADV_DONTNEED)
     PackedQ4_0 pq, pg, pk, pv, prel, po;
-    bool pg_is_q2 = false;
+    bool pq_is_q2 = false, pg_is_q2 = false, pk_is_q2 = false, pv_is_q2 = false, po_is_q2 = false;
     // Optional zero-copy Vulkan UMA backing for Adreno 750 prefill (B >= 16) on the exact same memory!
     AdrenoVk::Buf vk_pq, vk_po;
 
@@ -208,7 +208,8 @@ public:
     void reset_profile() { prof_ = {}; }
 
     // Pack a Hot-16k lm_head shortlist (~20.25 MiB for Q4_0) for Two-Stage margin-gated logit projection.
-    bool set_hot_head(const std::vector<int32_t> & shortlist) {
+    bool set_hot_head(const std::vector<int32_t> & shortlist, float tau = -1.0f) {
+        if (tau > 0.0f) opts_.hot_head_tau = tau;
         if (shortlist.empty() || !output_w_ || output_w_->type != TensorType::Q4_0) return false;
         hot_ids_.clear();
         hot_ids_.reserve(shortlist.size());
@@ -227,6 +228,9 @@ public:
             }
         });
         pool_.end_active();
+        // Free redundant full 201k packed lm_head (~242 MiB!) & drop cold page cache so RAM stays free for MoE experts!
+        p_output_w_ = PackedQ4_0{};
+        gguf_.drop_tensor_page_cache(*output_w_);
         hot_logits_.resize(static_cast<size_t>(n_hot));
         return true;
     }
@@ -524,32 +528,46 @@ public:
             }
 
             const bool shared_qkv_in = is_swa && !has_msg;
-            if (is_swa && has_msg) {
-                for (int j = 0; j < 3; ++j) rms_norm(attn_in_[j].data(), attn_in_[j].data(), L.attn_norm, E, cfg_.rms_eps);
-            } else if (is_swa) {
+            PreQ8_0_32 pre32_q[128], pre32_k[128], pre32_v[128];
+            if (shared_qkv_in) {
                 rms_norm(attn_in_[0].data(), attn_in_[0].data(), L.attn_norm, E, cfg_.rms_eps);
+                quantize_q8_0(attn_in_[0].data(), x_q8_[0].data(), E);
+                prepare_q8_0_32(x_q8_[0].data(), pre32_q, E);
             } else {
-                rms_norm(attn_in_[0].data(), attn_in_[0].data(), L.attn_q_norm, E, cfg_.rms_eps);
-                rms_norm(attn_in_[1].data(), attn_in_[1].data(), L.attn_k_norm, E, cfg_.rms_eps);
-                rms_norm(attn_in_[2].data(), attn_in_[2].data(), L.attn_v_norm, E, cfg_.rms_eps);
-            }
-
-            quantize_q8_0(attn_in_[0].data(), x_q8_[0].data(), E);
-            if (!shared_qkv_in) {
-                quantize_q8_0(attn_in_[1].data(), x_q8_[1].data(), E);
-                quantize_q8_0(attn_in_[2].data(), x_q8_[2].data(), E);
+                const float * norms[3] = {
+                    is_swa ? L.attn_norm : L.attn_q_norm,
+                    is_swa ? L.attn_norm : L.attn_k_norm,
+                    is_swa ? L.attn_norm : L.attn_v_norm,
+                };
+                PreQ8_0_32 * pre32s[3] = { pre32_q, pre32_k, pre32_v };
+                pool_.parallel_steal(3, 1, [&](int j0, int j1) {
+                    for (int j = j0; j < j1; ++j) {
+                        rms_norm(attn_in_[j].data(), attn_in_[j].data(), norms[j], E, cfg_.rms_eps);
+                        quantize_q8_0(attn_in_[j].data(), x_q8_[j].data(), E);
+                        prepare_q8_0_32(x_q8_[j].data(), pre32s[j], E);
+                    }
+                });
             }
 
             auto tb = now();
             prof_.other_ms += ms(ta, tb);
 
-            // FUSED ATTENTION PROJECTIONS (1 work-stealing dispatch for Q+gate+K+V+rel!)
+            // FUSED ATTENTION PROJECTIONS (1 work-stealing dispatch for Q+gate+K+V+rel using PreQ8_0_32!)
             const BlockQ8_0 * q8_q = x_q8_[0].data();
             const BlockQ8_0 * q8_k = shared_qkv_in ? x_q8_[0].data() : x_q8_[1].data();
             const BlockQ8_0 * q8_v = shared_qkv_in ? x_q8_[0].data() : x_q8_[2].data();
-            if (L.wgate->type == TensorType::Q2_0) {
-                prepare_q8_0_64(q8_q, x_pre_q8_.data(), E);
+            const PreQ8_0_32 * p32_q = pre32_q;
+            const PreQ8_0_32 * p32_k = shared_qkv_in ? pre32_q : pre32_k;
+            const PreQ8_0_32 * p32_v = shared_qkv_in ? pre32_q : pre32_v;
+            alignas(64) PreQ8_0_64 pre64_q[64], pre64_k[64], pre64_v[64];
+            if (L.wq->type == TensorType::Q2_0 || L.wgate->type == TensorType::Q2_0) {
+                prepare_q8_0_64(q8_q, pre64_q, E);
             }
+            if (!shared_qkv_in && L.wk->type == TensorType::Q2_0) prepare_q8_0_64(q8_k, pre64_k, E);
+            if (!shared_qkv_in && L.wv->type == TensorType::Q2_0) prepare_q8_0_64(q8_v, pre64_v, E);
+            const PreQ8_0_64 * p64_q = pre64_q;
+            const PreQ8_0_64 * p64_k = shared_qkv_in ? pre64_q : pre64_k;
+            const PreQ8_0_64 * p64_v = shared_qkv_in ? pre64_q : pre64_v;
 
             const int total_qkv_rows = n_q_dim + n_q_dim + n_kv_dim + n_kv_dim + H * cfg_.n_rel;
             pool_.parallel_steal(total_qkv_rows, 128, [&](int r0, int r1) {
@@ -557,33 +575,39 @@ public:
                 while (r < r1) {
                     if (r < n_q_dim) {
                         int e = std::min(r1, n_q_dim);
-                        if (L.pq.valid()) matvec_packed_q4_0(L.pq, r, e, q8_q, q_buf_.data());
+                        if (L.pq.valid() && L.pq_is_q2) matvec_packed_q2_0_pre(L.pq, r, e, p64_q, q_buf_.data());
+                        else if (L.pq.valid()) matvec_packed_q4_0_pre(L.pq, r, e, p32_q, q_buf_.data());
+                        else if (L.wq->type == TensorType::Q2_0) matvec_q2_0_pre(L.wq->data, L.wq->row_bytes(), E, r, e, p64_q, q_buf_.data());
                         else matvec_rows(L.wq->type, L.wq->data, L.wq->row_bytes(), E, r, e, nullptr, q8_q, nullptr, q_buf_.data());
                         r = e;
                     } else if (r < 2 * n_q_dim) {
                         int off = n_q_dim;
                         int e = std::min(r1, 2 * n_q_dim);
-                        if (L.pg.valid() && L.pg_is_q2) matvec_packed_q2_0_pre(L.pg, r - off, e - off, x_pre_q8_.data(), gate_buf_.data());
-                        else if (L.pg.valid()) matvec_packed_q4_0(L.pg, r - off, e - off, q8_q, gate_buf_.data());
-                        else if (L.wgate->type == TensorType::Q2_0) matvec_q2_0_pre(L.wgate->data, L.wgate->row_bytes(), E, r - off, e - off, x_pre_q8_.data(), gate_buf_.data());
+                        if (L.pg.valid() && L.pg_is_q2) matvec_packed_q2_0_pre(L.pg, r - off, e - off, p64_q, gate_buf_.data());
+                        else if (L.pg.valid()) matvec_packed_q4_0_pre(L.pg, r - off, e - off, p32_q, gate_buf_.data());
+                        else if (L.wgate->type == TensorType::Q2_0) matvec_q2_0_pre(L.wgate->data, L.wgate->row_bytes(), E, r - off, e - off, p64_q, gate_buf_.data());
                         else matvec_rows(L.wgate->type, L.wgate->data, L.wgate->row_bytes(), E, r - off, e - off, nullptr, q8_q, nullptr, gate_buf_.data());
                         r = e;
                     } else if (r < 2 * n_q_dim + n_kv_dim) {
                         int off = 2 * n_q_dim;
                         int e = std::min(r1, off + n_kv_dim);
-                        if (L.pk.valid()) matvec_packed_q4_0(L.pk, r - off, e - off, q8_k, k_buf_.data());
+                        if (L.pk.valid() && L.pk_is_q2) matvec_packed_q2_0_pre(L.pk, r - off, e - off, p64_k, k_buf_.data());
+                        else if (L.pk.valid()) matvec_packed_q4_0_pre(L.pk, r - off, e - off, p32_k, k_buf_.data());
+                        else if (L.wk->type == TensorType::Q2_0) matvec_q2_0_pre(L.wk->data, L.wk->row_bytes(), E, r - off, e - off, p64_k, k_buf_.data());
                         else matvec_rows(L.wk->type, L.wk->data, L.wk->row_bytes(), E, r - off, e - off, nullptr, q8_k, nullptr, k_buf_.data());
                         r = e;
                     } else if (r < 2 * n_q_dim + 2 * n_kv_dim) {
                         int off = 2 * n_q_dim + n_kv_dim;
                         int e = std::min(r1, off + n_kv_dim);
-                        if (L.pv.valid()) matvec_packed_q4_0(L.pv, r - off, e - off, q8_v, v_buf_.data());
+                        if (L.pv.valid() && L.pv_is_q2) matvec_packed_q2_0_pre(L.pv, r - off, e - off, p64_v, v_buf_.data());
+                        else if (L.pv.valid()) matvec_packed_q4_0_pre(L.pv, r - off, e - off, p32_v, v_buf_.data());
+                        else if (L.wv->type == TensorType::Q2_0) matvec_q2_0_pre(L.wv->data, L.wv->row_bytes(), E, r - off, e - off, p64_v, v_buf_.data());
                         else matvec_rows(L.wv->type, L.wv->data, L.wv->row_bytes(), E, r - off, e - off, nullptr, q8_v, nullptr, v_buf_.data());
                         r = e;
                     } else {
                         int off = 2 * n_q_dim + 2 * n_kv_dim;
                         int e = std::min(r1, total_qkv_rows);
-                        if (L.prel.valid()) matvec_packed_q4_0(L.prel, r - off, e - off, q8_q, rel_buf_.data());
+                        if (L.prel.valid()) matvec_packed_q4_0_pre(L.prel, r - off, e - off, p32_q, rel_buf_.data());
                         else matvec_rows(L.wrel->type, L.wrel->data, L.wrel->row_bytes(), E, r - off, e - off, nullptr, q8_q, nullptr, rel_buf_.data());
                         r = e;
                     }
@@ -682,11 +706,17 @@ public:
                             if (!span_far) {
                                 const int dist = pos_ - (p + t);
                                 const float * rb = L.attn_rel_bias + static_cast<size_t>(dist) * cfg_.n_rel;
-                                s0 += dot_f32_1r(cfg_.n_rel, rh0, rb);
-                                s1 += dot_f32_1r(cfg_.n_rel, rh1, rb);
-                                s2 += dot_f32_1r(cfg_.n_rel, rh2, rb);
+#if defined(__aarch64__)
+                                if (cfg_.n_rel == 16) add_rel_bias_16_3q(rb, rh0, rh1, rh2, s0, s1, s2);
+                                else
+#endif
+                                {
+                                    s0 += dot_f32_1r(cfg_.n_rel, rh0, rb);
+                                    s1 += dot_f32_1r(cfg_.n_rel, rh1, rb);
+                                    s2 += dot_f32_1r(cfg_.n_rel, rh2, rb);
+                                }
                             }
-                            if ((s0 <= m[0] - 14.0f) & (s1 <= m[1] - 14.0f) & (s2 <= m[2] - 14.0f)) continue;
+                            if ((s0 <= m[0] - 9.5f) & (s1 <= m[1] - 9.5f) & (s2 <= m[2] - 9.5f)) continue;
                             float w[3] = {0.0f, 0.0f, 0.0f};
                             const float sc[3] = {s0, s1, s2};
                             for (int g = 0; g < 3; ++g) {
@@ -698,7 +728,7 @@ public:
                                     }
                                     m[g] = sc[g];
                                     w[g] = 1.0f;
-                                } else if (sc[g] > m[g] - 14.0f) {
+                                } else if (sc[g] > m[g] - 9.5f) {
                                     const float wg = fast_exp_neg(sc[g] - m[g]);
                                     sum_e[g] += wg;
                                     w[g] = wg;
@@ -713,7 +743,7 @@ public:
                             if (t + 4 < chunk) prefetch_strm(kp + 16);
                             float s0, s1, s2;
                             dot_q8_0_q8_0_4blk_3q(kp, qq0, qq1, qq2, dq0, dq1, dq2, s0, s1, s2);
-                            if ((s0 <= m[0] - 14.0f) & (s1 <= m[1] - 14.0f) & (s2 <= m[2] - 14.0f)) continue;
+                            if ((s0 <= m[0] - 9.5f) & (s1 <= m[1] - 9.5f) & (s2 <= m[2] - 9.5f)) continue;
                             float w[3] = {0.0f, 0.0f, 0.0f};
                             const float sc[3] = {s0, s1, s2};
                             for (int g = 0; g < 3; ++g) {
@@ -725,7 +755,7 @@ public:
                                     }
                                     m[g] = sc[g];
                                     w[g] = 1.0f;
-                                } else if (sc[g] > m[g] - 14.0f) {
+                                } else if (sc[g] > m[g] - 9.5f) {
                                     const float wg = fast_exp_neg(sc[g] - m[g]);
                                     sum_e[g] += wg;
                                     w[g] = wg;
@@ -742,10 +772,16 @@ public:
                             dot_q8_0_q8_0_4blk_3q(kp, qq0, qq1, qq2, dq0, dq1, dq2, s0, s1, s2);
                             const int dist = pos_ - (p + t);
                             const float * rb = L.attn_rel_bias + static_cast<size_t>(dist) * cfg_.n_rel;
-                            s0 += dot_f32_1r(cfg_.n_rel, rh0, rb);
-                            s1 += dot_f32_1r(cfg_.n_rel, rh1, rb);
-                            s2 += dot_f32_1r(cfg_.n_rel, rh2, rb);
-                            if ((s0 <= m[0] - 14.0f) & (s1 <= m[1] - 14.0f) & (s2 <= m[2] - 14.0f)) continue;
+#if defined(__aarch64__)
+                            if (cfg_.n_rel == 16) add_rel_bias_16_3q(rb, rh0, rh1, rh2, s0, s1, s2);
+                            else
+#endif
+                            {
+                                s0 += dot_f32_1r(cfg_.n_rel, rh0, rb);
+                                s1 += dot_f32_1r(cfg_.n_rel, rh1, rb);
+                                s2 += dot_f32_1r(cfg_.n_rel, rh2, rb);
+                            }
+                            if ((s0 <= m[0] - 9.5f) & (s1 <= m[1] - 9.5f) & (s2 <= m[2] - 9.5f)) continue;
                             float w[3] = {0.0f, 0.0f, 0.0f};
                             const float sc[3] = {s0, s1, s2};
                             for (int g = 0; g < 3; ++g) {
@@ -757,7 +793,7 @@ public:
                                     }
                                     m[g] = sc[g];
                                     w[g] = 1.0f;
-                                } else if (sc[g] > m[g] - 14.0f) {
+                                } else if (sc[g] > m[g] - 9.5f) {
                                     const float wg = fast_exp_neg(sc[g] - m[g]);
                                     sum_e[g] += wg;
                                     w[g] = wg;
@@ -797,10 +833,12 @@ public:
                             const float * qf0 = q_buf_.data() + (hkv * 3 + 0) * D;
                             const float * qf1 = q_buf_.data() + (hkv * 3 + 1) * D;
                             const float * qf2 = q_buf_.data() + (hkv * 3 + 2) * D;
+                            QuestQueryPre3 qp;
+                            prepare_quest_query_3q(qf0, qf1, qf2, qp);
                             scored.resize(static_cast<size_t>(n_hist_blks));
                             for (int i = 0; i < n_hist_blks; ++i) {
                                 const int blk = 1 + i;
-                                scored[static_cast<size_t>(i)] = { quest_block_ub_3q(lms[blk], qf0, qf1, qf2), blk };
+                                scored[static_cast<size_t>(i)] = { quest_block_ub_3q_sdot(lms[blk], qp), blk };
                             }
                             const int keep = std::min(n_hist_blks, top_k_blks);
                             if (keep < n_hist_blks) {
@@ -975,10 +1013,17 @@ public:
             auto td = now();
             prof_.attn_core_ms += ms(tc, td);
 
-            // Output projection wo (3072 -> 2304)
+            // Output projection wo (3072 -> 2304) using PreQ8_0_32 (Q4_0) or PreQ8_0_64 (Q2_0)!
             quantize_q8_0(attn_out_.data(), wo_q8_.data(), n_q_dim);
+            PreQ8_0_32 pre32_o[128];
+            PreQ8_0_64 pre64_o[64];
+            const bool wo_q2 = (L.wo->type == TensorType::Q2_0);
+            if (wo_q2) prepare_q8_0_64(wo_q8_.data(), pre64_o, n_q_dim);
+            else if (L.po.valid()) prepare_q8_0_32(wo_q8_.data(), pre32_o, n_q_dim);
             pool_.parallel_steal(E, 128, [&](int r0, int r1) {
-                if (L.po.valid()) matvec_packed_q4_0(L.po, r0, r1, wo_q8_.data(), cur_.data());
+                if (L.po.valid() && L.po_is_q2) matvec_packed_q2_0_pre(L.po, r0, r1, pre64_o, cur_.data());
+                else if (L.po.valid()) matvec_packed_q4_0_pre(L.po, r0, r1, pre32_o, cur_.data());
+                else if (wo_q2) matvec_q2_0_pre(L.wo->data, L.wo->row_bytes(), n_q_dim, r0, r1, pre64_o, cur_.data());
                 else matvec_rows(L.wo->type, L.wo->data, L.wo->row_bytes(), n_q_dim, r0, r1, nullptr, wo_q8_.data(), nullptr, cur_.data());
             });
             auto te = now();
@@ -1085,6 +1130,9 @@ public:
             const size_t gu_row_bytes = L.ffn_gate_up_exps->row_bytes();
             const size_t gu_exp_bytes = L.ffn_gate_up_exps->slice_bytes();
             const TensorType gu_type = L.ffn_gate_up_exps->type;
+            const TensorType dn_type = L.ffn_down_exps->type;
+            const bool dn_q2 = (dn_type == TensorType::Q2_0);
+            const int pre_per_exp = F / 64; // 18
             const float inv_beta = 1.0f / cfg_.situ_beta;
             const float inv_lb   = cfg_.situ_linear_beta > 0.0f ? (1.0f / cfg_.situ_linear_beta) : 0.0f;
 
@@ -1114,7 +1162,12 @@ public:
                         act_tmp[i] = situ_scalar(g_tmp[i] * g_scale, u_tmp[i] * g_scale,
                                                  cfg_.situ_beta, inv_beta, cfg_.situ_linear_beta, inv_lb);
                     }
-                    quantize_q8_0(act_tmp, &moe_act_q8_[k * tiles_per_exp + bt * 4], 128);
+                    BlockQ8_0 * dst_q8 = &moe_act_q8_[k * tiles_per_exp + bt * 4];
+                    quantize_q8_0(act_tmp, dst_q8, 128);
+                    // Fused in-L1 PreQ8_0_64 prep for MoE Down (eliminates serial pass between gate_up & down!)
+                    if (dn_q2) {
+                        prepare_q8_0_64(dst_q8, &moe_dn_pre_q8_[k * pre_per_exp + bt * 2], 128);
+                    }
                 }
             });
 
@@ -1123,20 +1176,12 @@ public:
             prof_.moe_gate_up_ms += gu_dt;
             if (gu_q2) prof_.moe_gu_q2_ms += gu_dt; else prof_.moe_gu_iq_ms += gu_dt;
 
-            // MoE DOWN: Contiguous-expert streaming + PreQ8_0_64 (prepared ONCE per active expert!)
+            // MoE DOWN: Contiguous-expert streaming (kSlices=6 -> 24 balanced tasks across 6 cores!)
             const size_t dn_row_bytes = L.ffn_down_exps->row_bytes();
             const size_t dn_exp_bytes = L.ffn_down_exps->slice_bytes();
-            const TensorType dn_type = L.ffn_down_exps->type;
-            const bool dn_q2 = (dn_type == TensorType::Q2_0);
-            const int pre_per_exp = F / 64; // 18
-            if (dn_q2) {
-                for (int k = 0; k < K_eff; ++k) {
-                    prepare_q8_0_64(&moe_act_q8_[k * tiles_per_exp], &moe_dn_pre_q8_[k * pre_per_exp], F);
-                }
-            }
 
             if (opts_.contig_moe_down) {
-                constexpr int kSlices = 4; // E=2304 / 4 = 576 contiguous rows per task (186 KB contiguous stream!)
+                constexpr int kSlices = 6; // E=2304 / 6 = 384 contiguous rows per task -> 4x6 = 24 balanced tasks!
                 const int slice_rows = E / kSlices;
                 pool_.parallel_steal(K_eff * kSlices, 1, [&](int t0, int t1) {
                     for (int t = t0; t < t1; ++t) {
@@ -1217,16 +1262,16 @@ public:
             const float inv_cap = cap > 0.0f ? (1.0f / cap) : 0.0f;
 
             bool used_hot_only = false;
+            PreQ8_0_32 pre32_lm[128];
+            if (!head_q8k && (hot_head_active() || p_output_w_.valid())) {
+                prepare_q8_0_32(x_q8_[0].data(), pre32_lm, E);
+            }
             if (hot_head_active() && !head_q8k) {
                 const int n_hot = static_cast<int>(hot_ids_.size());
                 pool_.parallel_steal(n_hot, 512, [&](int r0, int r1) {
-                    matvec_packed_q4_0(p_hot_output_w_, r0, r1, x_q8_[0].data(), hot_logits_.data());
-                    if (cap > 0.0f) {
-                        for (int i = r0; i < r1; ++i) {
-                            hot_logits_[i] = cap * fast_tanhf(hot_logits_[i] * inv_cap);
-                        }
-                    }
+                    matvec_packed_q4_0_pre(p_hot_output_w_, r0, r1, pre32_lm, hot_logits_.data());
                 });
+                // Check margin on RAW pre-softcap logits so tanh(x/30)*30 compression (~3x near logits 25-35) does not break tau!
                 float top1 = -1e30f, top2 = -1e30f;
                 for (int i = 0; i < n_hot; ++i) {
                     const float v = hot_logits_[i];
@@ -1237,8 +1282,14 @@ public:
                     used_hot_only = true;
                     ++prof_.lm_head_hot_hits;
                     std::fill(logits_.begin(), logits_.end(), -1e9f);
-                    for (int i = 0; i < n_hot; ++i) {
-                        logits_[hot_ids_[i]] = hot_logits_[i];
+                    if (cap > 0.0f) {
+                        for (int i = 0; i < n_hot; ++i) {
+                            logits_[hot_ids_[i]] = cap * fast_tanhf(hot_logits_[i] * inv_cap);
+                        }
+                    } else {
+                        for (int i = 0; i < n_hot; ++i) {
+                            logits_[hot_ids_[i]] = hot_logits_[i];
+                        }
                     }
                 } else {
                     ++prof_.lm_head_cold_fallbacks;
@@ -1324,8 +1375,9 @@ private:
     std::vector<std::vector<float>> b_cur_, b_inp_sa_, b_ffn_inp_, b_prelude_cur_;
     std::vector<std::vector<std::vector<float>>> b_blocks_, b_prelude_blocks_, b_bank_, b_msg_, b_attn_in_;
     std::vector<std::vector<BlockQ8_0>> b_x_q8_[3], b_wo_q8_, b_ctrl_q8_[3], b_ctrl_h_q8_[3];
+    std::vector<std::vector<PreQ8_0_32>> b_x_pre32_[3], b_wo_pre32_;
     std::vector<std::vector<BlockQ8_K>> b_x_q8k_;
-    std::vector<std::vector<PreQ8_0_64>> b_x_pre_q8_;
+    std::vector<std::vector<PreQ8_0_64>> b_x_pre_q8_, b_x_pre64_[3], b_wo_pre64_;
     std::vector<BlockQ8_0> b_moe_act_q8_;
     std::vector<PreQ8_0_64> b_moe_dn_pre_q8_;
     std::vector<float> b_moe_dn_tmp_;
@@ -1352,14 +1404,18 @@ private:
 
         for (int j = 0; j < 3; ++j) {
             b_x_q8_[j].assign(kMaxBatch, std::vector<BlockQ8_0>(E / 32));
+            b_x_pre32_[j].assign(kMaxBatch, std::vector<PreQ8_0_32>(E / 32));
             b_ctrl_in_[j].assign(kMaxBatch, std::vector<float>(2 * E));
             b_ctrl_q8_[j].assign(kMaxBatch, std::vector<BlockQ8_0>((2 * E) / 32));
             b_ctrl_h_[j].assign(kMaxBatch, std::vector<float>(cfg_.loop_gate_rank));
             b_ctrl_h_q8_[j].assign(kMaxBatch, std::vector<BlockQ8_0>(cfg_.loop_gate_rank / 32));
         }
         b_wo_q8_.assign(kMaxBatch, std::vector<BlockQ8_0>(n_q_dim / 32));
+        b_wo_pre32_.assign(kMaxBatch, std::vector<PreQ8_0_32>(n_q_dim / 32));
         b_x_q8k_.assign(kMaxBatch, std::vector<BlockQ8_K>(E / 256));
         b_x_pre_q8_.assign(kMaxBatch, std::vector<PreQ8_0_64>(E / 64));
+        for (int j = 0; j < 3; ++j) b_x_pre64_[j].assign(kMaxBatch, std::vector<PreQ8_0_64>(E / 64));
+        b_wo_pre64_.assign(kMaxBatch, std::vector<PreQ8_0_64>(n_q_dim / 64));
         b_moe_act_q8_.resize(static_cast<size_t>(kMaxBatch) * max_k * (cfg_.n_ff_exp / 32));
         b_moe_dn_pre_q8_.resize(static_cast<size_t>(kMaxBatch) * max_k * (cfg_.n_ff_exp / 64));
         b_moe_dn_tmp_.resize(static_cast<size_t>(kMaxBatch) * max_k * E);
@@ -1611,10 +1667,14 @@ private:
 
             const bool shared_qkv_in = is_swa && !has_msg;
             const BlockQ8_0 * q8_q[kMaxBatch], * q8_k[kMaxBatch], * q8_v[kMaxBatch];
-            const PreQ8_0_64 * pre_q[kMaxBatch];
+            const PreQ8_0_32 * p32_q[kMaxBatch], * p32_k[kMaxBatch], * p32_v[kMaxBatch];
+            const PreQ8_0_64 * pre_q[kMaxBatch], * pre_k[kMaxBatch], * pre_v[kMaxBatch];
             float * q_ptrs[kMaxBatch], * g_ptrs[kMaxBatch], * k_ptrs[kMaxBatch], * v_ptrs[kMaxBatch], * r_ptrs[kMaxBatch];
             float * sink_ptrs[kMaxBatch], * kdyn_ptrs[kMaxBatch], * vdyn_ptrs[kMaxBatch];
 
+            const bool need_q2_q = (L.wq->type == TensorType::Q2_0 || L.wgate->type == TensorType::Q2_0);
+            const bool need_q2_k = (L.wk->type == TensorType::Q2_0);
+            const bool need_q2_v = (L.wv->type == TensorType::Q2_0);
             for (int b = 0; b < B; ++b) {
                 if (is_swa && has_msg) {
                     for (int j = 0; j < 3; ++j) rms_norm(b_attn_in_[b][j].data(), b_attn_in_[b][j].data(), L.attn_norm, E, cfg_.rms_eps);
@@ -1626,17 +1686,25 @@ private:
                     rms_norm(b_attn_in_[b][2].data(), b_attn_in_[b][2].data(), L.attn_v_norm, E, cfg_.rms_eps);
                 }
                 quantize_q8_0(b_attn_in_[b][0].data(), b_x_q8_[0][b].data(), E);
+                prepare_q8_0_32(b_x_q8_[0][b].data(), b_x_pre32_[0][b].data(), E);
+                if (need_q2_q) prepare_q8_0_64(b_x_q8_[0][b].data(), b_x_pre64_[0][b].data(), E);
                 if (!shared_qkv_in) {
                     quantize_q8_0(b_attn_in_[b][1].data(), b_x_q8_[1][b].data(), E);
+                    prepare_q8_0_32(b_x_q8_[1][b].data(), b_x_pre32_[1][b].data(), E);
+                    if (need_q2_k) prepare_q8_0_64(b_x_q8_[1][b].data(), b_x_pre64_[1][b].data(), E);
                     quantize_q8_0(b_attn_in_[b][2].data(), b_x_q8_[2][b].data(), E);
+                    prepare_q8_0_32(b_x_q8_[2][b].data(), b_x_pre32_[2][b].data(), E);
+                    if (need_q2_v) prepare_q8_0_64(b_x_q8_[2][b].data(), b_x_pre64_[2][b].data(), E);
                 }
                 q8_q[b] = b_x_q8_[0][b].data();
                 q8_k[b] = shared_qkv_in ? b_x_q8_[0][b].data() : b_x_q8_[1][b].data();
                 q8_v[b] = shared_qkv_in ? b_x_q8_[0][b].data() : b_x_q8_[2][b].data();
-                if (L.wgate->type == TensorType::Q2_0) {
-                    prepare_q8_0_64(q8_q[b], b_x_pre_q8_[b].data(), E);
-                }
-                pre_q[b] = b_x_pre_q8_[b].data();
+                p32_q[b] = b_x_pre32_[0][b].data();
+                p32_k[b] = shared_qkv_in ? b_x_pre32_[0][b].data() : b_x_pre32_[1][b].data();
+                p32_v[b] = shared_qkv_in ? b_x_pre32_[0][b].data() : b_x_pre32_[2][b].data();
+                pre_q[b] = b_x_pre64_[0][b].data();
+                pre_k[b] = shared_qkv_in ? b_x_pre64_[0][b].data() : b_x_pre64_[1][b].data();
+                pre_v[b] = shared_qkv_in ? b_x_pre64_[0][b].data() : b_x_pre64_[2][b].data();
                 q_ptrs[b] = b_q_[b].data();
                 g_ptrs[b] = b_gate_[b].data();
                 k_ptrs[b] = b_k_[b].data();
@@ -1650,7 +1718,7 @@ private:
             // TRUE SIMULTANEOUS HYBRID CPU // ADRENO 750 PREFILL:
             // Submit wq asynchronously to Adreno 750 Vulkan while 6 CPU cores compute wgate+wk+wv+wrel+wsink+dyn IN PARALLEL!
             bool gpu_q_pending = false;
-            if (B >= 16 && vk_.unified_uma() && L.vk_pq.mapped != nullptr) {
+            if (B >= 16 && vk_.unified_uma() && L.vk_pq.mapped != nullptr && !L.pq_is_q2) {
                 const float * q_in[kMaxBatch];
                 for (int b = 0; b < B; ++b) q_in[b] = b_attn_in_[b][0].data();
                 gpu_q_pending = vk_.gemm_packed_q4_submit(L.vk_pq, static_cast<uint32_t>(n_q_dim), static_cast<uint32_t>(E), q_in, B);
@@ -1663,33 +1731,39 @@ private:
                 while (r < r1) {
                     if (r < n_q_dim) {
                         int e = std::min(r1, n_q_dim);
-                        if (L.pq.valid()) matvec_packed_q4_0_batch(L.pq, r, e, q8_q, B, q_ptrs);
+                        if (L.pq.valid() && L.pq_is_q2) matvec_packed_q2_0_pre_batch(L.pq, r, e, pre_q, B, q_ptrs);
+                        else if (L.pq.valid()) matvec_packed_q4_0_pre_batch(L.pq, r, e, p32_q, B, q_ptrs);
+                        else if (L.wq->type == TensorType::Q2_0) matvec_q2_0_pre_batch(L.wq->data, L.wq->row_bytes(), E, r, e, pre_q, B, q_ptrs);
                         else matvec_rows_batch(L.wq->type, L.wq->data, L.wq->row_bytes(), E, r, e, nullptr, q8_q, nullptr, B, q_ptrs);
                         r = e;
                     } else if (r < 2 * n_q_dim) {
                         int off = n_q_dim;
                         int e = std::min(r1, 2 * n_q_dim);
                         if (L.pg.valid() && L.pg_is_q2) matvec_packed_q2_0_pre_batch(L.pg, r - off, e - off, pre_q, B, g_ptrs);
-                        else if (L.pg.valid()) matvec_packed_q4_0_batch(L.pg, r - off, e - off, q8_q, B, g_ptrs);
+                        else if (L.pg.valid()) matvec_packed_q4_0_pre_batch(L.pg, r - off, e - off, p32_q, B, g_ptrs);
                         else if (L.wgate->type == TensorType::Q2_0) matvec_q2_0_pre_batch(L.wgate->data, L.wgate->row_bytes(), E, r - off, e - off, pre_q, B, g_ptrs);
                         else matvec_rows_batch(L.wgate->type, L.wgate->data, L.wgate->row_bytes(), E, r - off, e - off, nullptr, q8_q, nullptr, B, g_ptrs);
                         r = e;
                     } else if (r < 2 * n_q_dim + n_kv_dim) {
                         int off = 2 * n_q_dim;
                         int e = std::min(r1, off + n_kv_dim);
-                        if (L.pk.valid()) matvec_packed_q4_0_batch(L.pk, r - off, e - off, q8_k, B, k_ptrs);
+                        if (L.pk.valid() && L.pk_is_q2) matvec_packed_q2_0_pre_batch(L.pk, r - off, e - off, pre_k, B, k_ptrs);
+                        else if (L.pk.valid()) matvec_packed_q4_0_pre_batch(L.pk, r - off, e - off, p32_k, B, k_ptrs);
+                        else if (L.wk->type == TensorType::Q2_0) matvec_q2_0_pre_batch(L.wk->data, L.wk->row_bytes(), E, r - off, e - off, pre_k, B, k_ptrs);
                         else matvec_rows_batch(L.wk->type, L.wk->data, L.wk->row_bytes(), E, r - off, e - off, nullptr, q8_k, nullptr, B, k_ptrs);
                         r = e;
                     } else if (r < 2 * n_q_dim + 2 * n_kv_dim) {
                         int off = 2 * n_q_dim + n_kv_dim;
                         int e = std::min(r1, off + n_kv_dim);
-                        if (L.pv.valid()) matvec_packed_q4_0_batch(L.pv, r - off, e - off, q8_v, B, v_ptrs);
+                        if (L.pv.valid() && L.pv_is_q2) matvec_packed_q2_0_pre_batch(L.pv, r - off, e - off, pre_v, B, v_ptrs);
+                        else if (L.pv.valid()) matvec_packed_q4_0_pre_batch(L.pv, r - off, e - off, p32_v, B, v_ptrs);
+                        else if (L.wv->type == TensorType::Q2_0) matvec_q2_0_pre_batch(L.wv->data, L.wv->row_bytes(), E, r - off, e - off, pre_v, B, v_ptrs);
                         else matvec_rows_batch(L.wv->type, L.wv->data, L.wv->row_bytes(), E, r - off, e - off, nullptr, q8_v, nullptr, B, v_ptrs);
                         r = e;
                     } else {
                         int off = 2 * n_q_dim + 2 * n_kv_dim;
                         int e = std::min(r1, total_qkv_rows);
-                        if (L.prel.valid()) matvec_packed_q4_0_batch(L.prel, r - off, e - off, q8_q, B, r_ptrs);
+                        if (L.prel.valid()) matvec_packed_q4_0_pre_batch(L.prel, r - off, e - off, p32_q, B, r_ptrs);
                         else matvec_rows_batch(L.wrel->type, L.wrel->data, L.wrel->row_bytes(), E, r - off, e - off, nullptr, q8_q, nullptr, B, r_ptrs);
                         r = e;
                     }
@@ -1794,12 +1868,14 @@ private:
                         spans.push_back({0, std::min(kQSz, p_max)});
                         if (n_hist_blks > 0) {
                             const QuestLandmark * lms = kv_.quest_landmarks(il, hkv);
+                            QuestQueryPre3 qps[kTokTile];
+                            for (int u = 0; u < nb; ++u) prepare_quest_query_3q(qf[u][0], qf[u][1], qf[u][2], qps[u]);
                             q_scored.resize(static_cast<size_t>(n_hist_blks));
                             for (int i = 0; i < n_hist_blks; ++i) {
                                 const int blk = 1 + i;
                                 float best_ub = -1e30f;
                                 for (int u = 0; u < nb; ++u) {
-                                    best_ub = std::max(best_ub, quest_block_ub_3q(lms[blk], qf[u][0], qf[u][1], qf[u][2]));
+                                    best_ub = std::max(best_ub, quest_block_ub_3q_sdot(lms[blk], qps[u]));
                                 }
                                 q_scored[static_cast<size_t>(i)] = { best_ub, blk };
                             }
@@ -1975,7 +2051,7 @@ private:
             // Adreno 750 computes rows 0..1280 (55.6%) asynchronously while 6 CPU cores compute rows 1280..2304 (44.4%) IN PARALLEL!
             float * cur_ptrs[kMaxBatch];
             for (int b = 0; b < B; ++b) cur_ptrs[b] = b_cur_[b].data();
-            if (B >= 16 && vk_.unified_uma() && L.vk_po.mapped != nullptr && L.po.valid()) {
+            if (B >= 16 && vk_.unified_uma() && L.vk_po.mapped != nullptr && L.po.valid() && !L.po_is_q2) {
                 const uint32_t gpu_rows = static_cast<uint32_t>((E * 55 / 100) & ~63); // 1280 for E=2304
                 const float * wo_in[kMaxBatch];
                 for (int b = 0; b < B; ++b) wo_in[b] = b_attn_out_[b].data();
@@ -1994,12 +2070,21 @@ private:
                 }
             } else {
                 const BlockQ8_0 * wo_ptrs[kMaxBatch];
+                const PreQ8_0_32 * wo_p32[kMaxBatch];
+                const PreQ8_0_64 * wo_p64[kMaxBatch];
+                const bool wo_q2 = (L.wo->type == TensorType::Q2_0);
                 for (int b = 0; b < B; ++b) {
                     quantize_q8_0(b_attn_out_[b].data(), b_wo_q8_[b].data(), n_q_dim);
+                    if (wo_q2) prepare_q8_0_64(b_wo_q8_[b].data(), b_wo_pre64_[b].data(), n_q_dim);
+                    else if (L.po.valid()) prepare_q8_0_32(b_wo_q8_[b].data(), b_wo_pre32_[b].data(), n_q_dim);
                     wo_ptrs[b] = b_wo_q8_[b].data();
+                    wo_p32[b] = b_wo_pre32_[b].data();
+                    wo_p64[b] = b_wo_pre64_[b].data();
                 }
                 pool_.parallel_steal(E, 128, [&](int r0, int r1) {
-                    if (L.po.valid()) matvec_packed_q4_0_batch(L.po, r0, r1, wo_ptrs, B, cur_ptrs);
+                    if (L.po.valid() && L.po_is_q2) matvec_packed_q2_0_pre_batch(L.po, r0, r1, wo_p64, B, cur_ptrs);
+                    else if (L.po.valid()) matvec_packed_q4_0_pre_batch(L.po, r0, r1, wo_p32, B, cur_ptrs);
+                    else if (wo_q2) matvec_q2_0_pre_batch(L.wo->data, L.wo->row_bytes(), n_q_dim, r0, r1, wo_p64, B, cur_ptrs);
                     else matvec_rows_batch(L.wo->type, L.wo->data, L.wo->row_bytes(), n_q_dim, r0, r1, nullptr, wo_ptrs, nullptr, B, cur_ptrs);
                 });
             }
@@ -2055,6 +2140,7 @@ private:
 
             // Select Top-K experts per token AND deduplicate by expert_id across the batch!
             int top_ids[kMaxBatch][16];
+            int top_k_eff[kMaxBatch];
             float top_w[kMaxBatch][16];
             struct ActiveExp {
                 int exp_id;
@@ -2086,10 +2172,30 @@ private:
                         top_w[b][pos] = p;
                     }
                 }
+                // Exact parity with step(): dynamic confidence-based expert skipping!
+                int K_eff = K;
+                if (opts_.moe_drop_thresh > 0.0f) {
+                    const int k_min = std::max(1, std::min(K, opts_.moe_k_min));
+                    float max_p = 0.0f;
+                    for (int k = 0; k < K; ++k) max_p = std::max(max_p, top_w[b][k]);
+                    const float cutoff = opts_.moe_drop_thresh * max_p;
+                    int kept = k_min;
+                    for (int k = k_min; k < K; ++k) {
+                        if (top_w[b][k] >= cutoff) {
+                            if (k != kept) {
+                                top_ids[b][kept] = top_ids[b][k];
+                                top_w[b][kept]   = top_w[b][k];
+                            }
+                            ++kept;
+                        }
+                    }
+                    K_eff = kept;
+                }
+                top_k_eff[b] = K_eff;
                 float wsum = 0.0f;
-                for (int k = 0; k < K; ++k) wsum += top_w[b][k];
+                for (int k = 0; k < K_eff; ++k) wsum += top_w[b][k];
                 const float w_norm = cfg_.expert_weights_scale / (wsum + 1e-20f);
-                for (int k = 0; k < K; ++k) {
+                for (int k = 0; k < K_eff; ++k) {
                     top_w[b][k] *= w_norm;
                     const int eid = top_ids[b][k];
                     int idx = exp_map[eid];
@@ -2199,7 +2305,7 @@ private:
             // Reduce expert outputs + causal ffn_post_conv + residual add
             for (int b = 0; b < B; ++b) {
                 std::memset(b_cur_[b].data(), 0, static_cast<size_t>(E) * sizeof(float));
-                for (int k = 0; k < K; ++k) {
+                for (int k = 0; k < top_k_eff[b]; ++k) {
                     const int eid = top_ids[b][k];
                     const float w = top_w[b][k] * (L.ffn_down_s ? L.ffn_down_s[eid] : 1.0f);
                     const float * src = b_moe_dn_tmp_.data() + static_cast<size_t>(b * K + k) * E;
@@ -2260,23 +2366,22 @@ private:
                 const int n_hot = static_cast<int>(hot_ids_.size());
                 b_hot_logits_.resize(static_cast<size_t>(n_out));
                 float * hot_ptrs[kMaxBatch];
+                const PreQ8_0_32 * h_p32[kMaxBatch];
                 for (int j = 0; j < n_out; ++j) {
                     b_hot_logits_[j].resize(static_cast<size_t>(n_hot));
                     hot_ptrs[j] = b_hot_logits_[j].data();
+                    prepare_q8_0_32(hq8[j], b_x_pre32_[0][j].data(), E);
+                    h_p32[j] = b_x_pre32_[0][j].data();
                 }
                 pool_.parallel_steal(n_hot, 512, [&](int r0, int r1) {
-                    matvec_packed_q4_0_batch(p_hot_output_w_, r0, r1, hq8, n_out, hot_ptrs);
-                    if (cap > 0.0f) {
-                        for (int j = 0; j < n_out; ++j) {
-                            for (int i = r0; i < r1; ++i) hot_ptrs[j][i] = cap * fast_tanhf(hot_ptrs[j][i] * inv_cap);
-                        }
-                    }
+                    matvec_packed_q4_0_pre_batch(p_hot_output_w_, r0, r1, h_p32, n_out, hot_ptrs);
                 });
                 const float * cold_hf[kMaxBatch];
                 const BlockQ8_0 * cold_hq8[kMaxBatch];
                 const BlockQ8_K * cold_hq8k[kMaxBatch];
                 float * cold_lptrs[kMaxBatch];
                 int n_cold = 0;
+                // Check margin on RAW pre-softcap logits so tanh(x/30)*30 compression does not force 201k cold fallback!
                 for (int j = 0; j < n_out; ++j) {
                     float top1 = -1e30f, top2 = -1e30f;
                     const float * hl = hot_ptrs[j];
@@ -2288,8 +2393,14 @@ private:
                     if (top1 - top2 >= opts_.hot_head_tau) {
                         ++prof_.lm_head_hot_hits;
                         std::fill(batch_logits_[j].begin(), batch_logits_[j].end(), -1e9f);
-                        for (int i = 0; i < n_hot; ++i) {
-                            batch_logits_[j][hot_ids_[i]] = hl[i];
+                        if (cap > 0.0f) {
+                            for (int i = 0; i < n_hot; ++i) {
+                                batch_logits_[j][hot_ids_[i]] = cap * fast_tanhf(hl[i] * inv_cap);
+                            }
+                        } else {
+                            for (int i = 0; i < n_hot; ++i) {
+                                batch_logits_[j][hot_ids_[i]] = hl[i];
+                            }
                         }
                     } else {
                         ++prof_.lm_head_cold_fallbacks;
@@ -2383,13 +2494,13 @@ private:
             const bool is_core = (i >= cfg_.loop_core_start && i < cfg_.loop_core_end);
             if (opts_.pack_core_only && !is_core) continue;
             auto & L = layers_[i];
-            // Back loop-core Q & O (executed 3x/token!) with zero-copy Adreno 750 UMA when enabled
-            pack_one(L.wq, L.pq, nullptr, (opts_.use_adreno_prefill && is_core) ? &L.vk_pq : nullptr);
+            // Back loop-core Q & O (executed 3x/token!) with zero-copy Adreno 750 UMA when enabled (Q4_0) or packed Q2_0!
+            pack_one(L.wq, L.pq, &L.pq_is_q2, (opts_.use_adreno_prefill && is_core) ? &L.vk_pq : nullptr);
             pack_one(L.wgate, L.pg, &L.pg_is_q2);
-            pack_one(L.wk, L.pk);
-            pack_one(L.wv, L.pv);
+            pack_one(L.wk, L.pk, &L.pk_is_q2);
+            pack_one(L.wv, L.pv, &L.pv_is_q2);
             pack_one(L.wrel, L.prel);
-            pack_one(L.wo, L.po, nullptr, (opts_.use_adreno_prefill && is_core) ? &L.vk_po : nullptr);
+            pack_one(L.wo, L.po, &L.po_is_q2, (opts_.use_adreno_prefill && is_core) ? &L.vk_po : nullptr);
         }
         if (opts_.pack_lm_head) {
             pack_one(output_w_, p_output_w_);

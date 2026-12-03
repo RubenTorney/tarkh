@@ -820,16 +820,18 @@ private:
             int32_t draft[6];
             int max_d = std::min(spec_k_, std::min(max_tokens - predicted_n, max_ctx_ - 3 - engine_.pos()));
             int n_draft = 0;
+            bool eagle_step0_committed = false;
             if (max_d > 0 && spec_k_ > 0) {
                 if (eagle_ && eagle_->loaded() && pool_) {
                     n_draft = eagle_->propose(cur_hidden.data(), next_id, max_d, draft, *pool_, spec_min_p_);
+                    eagle_step0_committed = true;
                 } else {
                     n_draft = PromptLookupDrafter::propose(cached_ids_, next_id, max_d, draft);
                 }
             }
 
             if (n_draft <= 0) {
-                if (eagle_ && eagle_->loaded() && pool_) {
+                if (spec_k_ > 0 && !eagle_step0_committed && eagle_ && eagle_->loaded() && pool_) {
                     eagle_->feed_kv(cur_hidden.data(), next_id, *pool_);
                 }
                 engine_.step(next_id, true);
@@ -845,8 +847,7 @@ private:
             for (int j = 0; j < n_draft; ++j) verify[j + 1] = draft[j];
             const int B = n_draft + 1;
             engine_.step_batch(verify, B, /*logits_from=*/0);
-            if (eagle_ && eagle_->loaded() && pool_) {
-                // Commit ground-truth (cur_hidden, next_id) to EAGLE-3 KV cache
+            if (!eagle_step0_committed && eagle_ && eagle_->loaded() && pool_) {
                 eagle_->feed_kv(cur_hidden.data(), next_id, *pool_);
             }
             cached_ids_.push_back(next_id);

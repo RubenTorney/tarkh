@@ -182,23 +182,41 @@ public:
         });
         pool.end_active();
 
-        // Allocate lightweight KV cache + scratch
+        // Allocate lightweight KV cache + scratch + precomputed RoPE tables (zero pow/cos/sin at runtime!)
         kv_k_.resize(static_cast<size_t>(max_ctx_) * Hkv_ * (D_ / 32));
         kv_v_.resize(static_cast<size_t>(max_ctx_) * Hkv_ * (D_ / 32));
+        const int half = D_ / 2;
+        rope_cos_.resize(static_cast<size_t>(max_ctx_) * half);
+        rope_sin_.resize(static_cast<size_t>(max_ctx_) * half);
+        std::vector<float> inv_freq(half);
+        for (int i = 0; i < half; ++i) {
+            inv_freq[i] = std::pow(rope_theta_, -2.0f * i / static_cast<float>(D_));
+        }
+        for (int p = 0; p < max_ctx_; ++p) {
+            for (int i = 0; i < half; ++i) {
+                const float ang = static_cast<float>(p) * inv_freq[i];
+                rope_cos_[static_cast<size_t>(p) * half + i] = std::cos(ang);
+                rope_sin_[static_cast<size_t>(p) * half + i] = std::sin(ang);
+            }
+        }
         fc_in_.resize(2 * E_);
         fc_q8_.resize((2 * E_) / 32);
+        fc_pre32_.resize((2 * E_) / 32);
         embd_tmp_.resize(E_);
         h_cur_.resize(E_);
         norm_buf_.resize(E_);
         x_q8_.resize(E_ / 32);
+        x_pre32_.resize(E_ / 32);
         q_buf_.resize(H_ * D_);
         k_buf_.resize(Hkv_ * D_);
         v_buf_.resize(Hkv_ * D_);
         attn_out_.resize(H_ * D_);
         wo_q8_.resize((H_ * D_) / 32);
+        wo_pre32_.resize((H_ * D_) / 32);
         ff_g_.resize(F_);
         ff_u_.resize(F_);
         ff_q8_.resize(F_ / 32);
+        ff_pre32_.resize(F_ / 32);
         short_logits_.resize(S);
         kv_len_ = 0;
         loaded_ = true;
@@ -223,12 +241,13 @@ public:
     }
 
     // Draft up to `n_draft` candidate tokens using confidence-gated dynamic depth!
-    // Stops drafting as soon as softmax top-1 confidence drops below `min_prob`
-    // (critical on 128-expert MoE so we NEVER pay extra MoE reads on uncertain tokens!).
+    // NOTE: Step 0 computes & writes the ground-truth KV entry for (prev_hidden, next_token) at base_len,
+    // so we commit `kv_len_ = base_len + 1` immediately (eliminates redundant feed_kv() re-run!).
     int propose(const float * prev_hidden, int32_t next_token,
                 int n_draft, int32_t * out_draft, ThreadPool & pool,
                 float min_prob = 0.50f) {
         if (!loaded_ || n_draft <= 0) return 0;
+        if (kv_len_ >= max_ctx_ - 2) return 0;
         pool.begin_active();
         const float * h_in = prev_hidden;
         int32_t cur_tok = next_token;
@@ -240,6 +259,7 @@ public:
             if (cur_pos >= max_ctx_ - 2) break;
             float conf = 0.0f;
             int32_t pred = draft_step(h_in, cur_tok, cur_pos, /*compute_logits=*/true, pool, &conf);
+            if (step == 0) kv_len_ = base_len + 1; // ground-truth KV for (prev_hidden, next_token) is now committed!
             if (conf < min_prob) break;
             out_draft[drafted++] = pred;
             h_in = h_cur_.data();
@@ -256,58 +276,63 @@ private:
     float rope_theta_ = 10000.0f, rms_eps_ = 1e-6f;
     std::vector<int32_t> d2t_;
     std::vector<float> h_norm_, e_norm_, attn_norm_, ffn_norm_, out_norm_;
+    std::vector<float> rope_cos_, rope_sin_;
     PackedQ4_0 p_fc_, p_wq_, p_wk_, p_wv_, p_wo_, p_wgate_, p_wup_, p_wdown_, p_head_;
     const TensorInfo * tok_embd_ = nullptr;
     const float * tok_norm_ = nullptr;
 
     std::vector<BlockQ8_0> kv_k_, kv_v_, fc_q8_, x_q8_, wo_q8_, ff_q8_;
+    std::vector<PreQ8_0_32> fc_pre32_, x_pre32_, wo_pre32_, ff_pre32_;
     std::vector<float> fc_in_, embd_tmp_, h_cur_, norm_buf_, q_buf_, k_buf_, v_buf_, attn_out_, ff_g_, ff_u_, short_logits_;
 
     void apply_rope(float * vec, int n_heads, int pos) const {
         const int half = D_ / 2;
-        for (int i = 0; i < half; ++i) {
-            const float freq = std::pow(rope_theta_, -2.0f * i / static_cast<float>(D_));
-            const float ang = static_cast<float>(pos) * freq;
-            const float c = std::cos(ang), s = std::sin(ang);
-            for (int h = 0; h < n_heads; ++h) {
-                float * p = vec + h * D_;
-                const float x0 = p[i], x1 = p[i + half];
-                p[i]        = x0 * c - x1 * s;
-                p[i + half] = x0 * s + x1 * c;
+        const int p = pos % max_ctx_;
+        const float * cs = rope_cos_.data() + static_cast<size_t>(p) * half;
+        const float * sn = rope_sin_.data() + static_cast<size_t>(p) * half;
+        for (int h = 0; h < n_heads; ++h) {
+            float * vp = vec + h * D_;
+            for (int i = 0; i < half; ++i) {
+                const float c = cs[i], s = sn[i];
+                const float x0 = vp[i], x1 = vp[i + half];
+                vp[i]        = x0 * c - x1 * s;
+                vp[i + half] = x0 * s + x1 * c;
             }
         }
     }
 
     int32_t draft_step(const float * h_in, int32_t tok_id, int pos, bool compute_logits, ThreadPool & pool,
                        float * out_conf = nullptr) {
-        // 1) Fuse [rms_norm(h_in), rms_norm(tok_embd(tok_id))] -> fc -> h_cur_
+        // 1) Fuse [rms_norm(h_in), rms_norm(tok_embd(tok_id))] -> fc -> h_cur_ (PreQ8_0_32 + 8-row tile!)
         dequant_row(*tok_embd_, tok_id, embd_tmp_.data());
         rms_norm(embd_tmp_.data(), embd_tmp_.data(), tok_norm_, E_, rms_eps_);
         rms_norm(fc_in_.data(),      h_in,            h_norm_.data(), E_, rms_eps_);
         rms_norm(fc_in_.data() + E_, embd_tmp_.data(), e_norm_.data(), E_, rms_eps_);
         quantize_q8_0(fc_in_.data(), fc_q8_.data(), 2 * E_);
+        prepare_q8_0_32(fc_q8_.data(), fc_pre32_.data(), 2 * E_);
         pool.parallel_steal(E_, 128, [&](int r0, int r1) {
-            matvec_packed_q4_0(p_fc_, r0, r1, fc_q8_.data(), h_cur_.data());
+            matvec_packed_q4_0_pre(p_fc_, r0, r1, fc_pre32_.data(), h_cur_.data());
         });
 
-        // 2) Self-Attention (GQA + RoPE)
+        // 2) Self-Attention (GQA + Precomputed RoPE)
         rms_norm(norm_buf_.data(), h_cur_.data(), attn_norm_.data(), E_, rms_eps_);
         quantize_q8_0(norm_buf_.data(), x_q8_.data(), E_);
+        prepare_q8_0_32(x_q8_.data(), x_pre32_.data(), E_);
         const int nq = H_ * D_, nkv = Hkv_ * D_;
         pool.parallel_steal(nq + 2 * nkv, 128, [&](int r0, int r1) {
             int r = r0;
             while (r < r1) {
                 if (r < nq) {
                     int e = std::min(r1, nq);
-                    matvec_packed_q4_0(p_wq_, r, e, x_q8_.data(), q_buf_.data());
+                    matvec_packed_q4_0_pre(p_wq_, r, e, x_pre32_.data(), q_buf_.data());
                     r = e;
                 } else if (r < nq + nkv) {
                     int e = std::min(r1, nq + nkv);
-                    matvec_packed_q4_0(p_wk_, r - nq, e - nq, x_q8_.data(), k_buf_.data());
+                    matvec_packed_q4_0_pre(p_wk_, r - nq, e - nq, x_pre32_.data(), k_buf_.data());
                     r = e;
                 } else {
                     int e = std::min(r1, nq + 2 * nkv);
-                    matvec_packed_q4_0(p_wv_, r - (nq + nkv), e - (nq + nkv), x_q8_.data(), v_buf_.data());
+                    matvec_packed_q4_0_pre(p_wv_, r - (nq + nkv), e - (nq + nkv), x_pre32_.data(), v_buf_.data());
                     r = e;
                 }
             }
@@ -338,13 +363,13 @@ private:
                     const int s = p % max_ctx_;
                     const float sc = dot_q8_0_f32_1r(D_, k_at(s, hkv), qh) * inv_sd;
                     if (sc > m) {
-                        const float rs = std::exp(m - sc);
+                        const float rs = fast_exp_neg(m - sc);
                         sum_e = sum_e * rs + 1.0f;
                         for (int i = 0; i < D_; ++i) acc[i] *= rs;
                         m = sc;
                         accum_q8_0_v(acc, v_at(s, hkv), D_, 1.0f);
-                    } else {
-                        const float w = std::exp(sc - m);
+                    } else if (sc > m - 12.0f) {
+                        const float w = fast_exp_neg(sc - m);
                         sum_e += w;
                         accum_q8_0_v(acc, v_at(s, hkv), D_, w);
                     }
@@ -356,24 +381,26 @@ private:
         });
 
         quantize_q8_0(attn_out_.data(), wo_q8_.data(), nq);
+        prepare_q8_0_32(wo_q8_.data(), wo_pre32_.data(), nq);
         pool.parallel_steal(E_, 128, [&](int r0, int r1) {
-            matvec_packed_q4_0(p_wo_, r0, r1, wo_q8_.data(), norm_buf_.data());
+            matvec_packed_q4_0_pre(p_wo_, r0, r1, wo_pre32_.data(), norm_buf_.data());
         });
         for (int i = 0; i < E_; ++i) h_cur_[i] += norm_buf_[i];
 
         // 3) SwiGLU FFN
         rms_norm(norm_buf_.data(), h_cur_.data(), ffn_norm_.data(), E_, rms_eps_);
         quantize_q8_0(norm_buf_.data(), x_q8_.data(), E_);
+        prepare_q8_0_32(x_q8_.data(), x_pre32_.data(), E_);
         pool.parallel_steal(2 * F_, 128, [&](int r0, int r1) {
             int r = r0;
             while (r < r1) {
                 if (r < F_) {
                     int e = std::min(r1, F_);
-                    matvec_packed_q4_0(p_wgate_, r, e, x_q8_.data(), ff_g_.data());
+                    matvec_packed_q4_0_pre(p_wgate_, r, e, x_pre32_.data(), ff_g_.data());
                     r = e;
                 } else {
                     int e = std::min(r1, 2 * F_);
-                    matvec_packed_q4_0(p_wup_, r - F_, e - F_, x_q8_.data(), ff_u_.data());
+                    matvec_packed_q4_0_pre(p_wup_, r - F_, e - F_, x_pre32_.data(), ff_u_.data());
                     r = e;
                 }
             }
@@ -382,18 +409,20 @@ private:
             ff_g_[i] = (ff_g_[i] * fast_sigmoidf(ff_g_[i])) * ff_u_[i];
         }
         quantize_q8_0(ff_g_.data(), ff_q8_.data(), F_);
+        prepare_q8_0_32(ff_q8_.data(), ff_pre32_.data(), F_);
         pool.parallel_steal(E_, 128, [&](int r0, int r1) {
-            matvec_packed_q4_0(p_wdown_, r0, r1, ff_q8_.data(), norm_buf_.data());
+            matvec_packed_q4_0_pre(p_wdown_, r0, r1, ff_pre32_.data(), norm_buf_.data());
         });
         for (int i = 0; i < E_; ++i) h_cur_[i] += norm_buf_[i];
 
-        // 4) Output norm + 16k shortlist lm_head (~0.42 ms!)
+        // 4) Output norm + 16k shortlist lm_head (~0.35 ms!)
         if (!compute_logits) return 0;
         rms_norm(norm_buf_.data(), h_cur_.data(), out_norm_.data(), E_, rms_eps_);
         quantize_q8_0(norm_buf_.data(), x_q8_.data(), E_);
+        prepare_q8_0_32(x_q8_.data(), x_pre32_.data(), E_);
         const int S = static_cast<int>(d2t_.size());
         pool.parallel_steal(S, 512, [&](int r0, int r1) {
-            matvec_packed_q4_0(p_head_, r0, r1, x_q8_.data(), short_logits_.data());
+            matvec_packed_q4_0_pre(p_head_, r0, r1, x_pre32_.data(), short_logits_.data());
         });
         int best = 0;
         float best_v = short_logits_[0];
