@@ -5,46 +5,74 @@
 <h1 align="center">Tarkh — Private On-Device Mobile AI & USB-C Compute Engine</h1>
 
 <p align="center">
-  <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Inkling--2--Mini--Tarkh--Mobile-FFD21E?style=for-the-badge" alt="Hugging Face Models"/></a>
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.0.0%20ARM64-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK"/></a>
+  <a href="https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Qwen4--35B--A3B--Tarkh--Mobile-0EA5E9?style=for-the-badge" alt="Qwen4-35B-A3B Mobile Models"/></a>
+  <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Inkling--2--Mini--Tarkh--Mobile-FFD21E?style=for-the-badge" alt="Inkling-2-Mini Mobile Models"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-Wave%207%20ARM64-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK"/></a>
   <a href="docs/USB-COMPUTE-SERVER.md"><img src="https://img.shields.io/badge/USB--C%20Server-VS%20Code%20%2B%20OpenCode-06B6D4?style=for-the-badge" alt="USB Compute Server"/></a>
 </p>
 
-**Tarkh** is a self-contained mobile LLM runtime (`quanta_core/`) and offline-first Android workspace app (`quanta_app/`) engineered for **25+ tok/s** local AI and **128k context** directly on smartphones and ARM64 edge devices — plus **1-tap USB-C Compute Server mode** to power VS Code, OpenCode, or Claude Code from your phone with zero cloud calls.
+**Tarkh** is a self-contained mobile LLM runtime (`quanta_core/`) and offline-first Android workspace app (`quanta_app/`) engineered to run frontier sparse MoE models — including **`Qwen4-35B-A3B` (35B MoE + Hybrid Gated DeltaNet + Native MTP)** at **`26.11 tok/s`** decode / **`41.47 tok/s`** prefill and **`Inkling-2-Mini` v3 (26B MoE)** at up to **`33.62 tok/s`** with **128k pure-RAM context** — directly on stock 12 GB smartphones and ARM64 edge devices, plus **1-tap USB-C Compute Server mode** to power VS Code, OpenCode, or Claude Code from your phone with zero cloud calls.
 
 <p align="center">
-  <img src="docs/screenshots/tarkh-x-showcase.png" width="100%" alt="Tarkh S24 Ultra Performance Showcase" />
+  <img src="docs/screenshots/tarkh-qwen4-wave7-showcase.png" width="100%" alt="Tarkh Wave 7 Qwen4-35B-A3B & Inkling-2-Mini v3 S24 Ultra Showcase" />
 </p>
 
 ---
 
-## ⚡ Which Model Should I Download? (Fastest → Highest Quality)
+## 🔥 What's New in Wave 7 (`Qwen4-35B-A3B` on Smartphones)
 
-All models live on [**`RTorney/Inkling-2-Mini-Tarkh-Mobile`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile) and are ordered below **from fastest on phone to highest desktop/16 GB quality**:
+- **ARMv8.6 `i8mm` SMMLA GEMM Engine**: Multi-token prefill throughput on Snapdragon 8 Gen 3 jumped **`2.41×`** from Wave 5 (`17.2 tok/s`) → Wave 6 (`30.8 tok/s`) → **Wave 7 (`41.47 tok/s`)**.
+- **Zero-RAM Flash PLE (`TENSOR_READ_LAZY`)**: Streams Qwen4's 160M-row Per-Layer Embedding table directly off UFS 4.0 flash via `pread()` — **`0 MB` RAM**, **`0.05 s`** cold model load!
+- **Native 1-Layer MTP Speculative Decoding**: Lossless multi-token prediction boosts Qwen4-35B-A3B decode on Samsung Galaxy S24 Ultra from **`20.06 → 26.11 tok/s` (`+30.2%`)** with zero quality loss.
+- **PV-Tuning KL-Divergence Distillation**: Cuts blind 100-chunk KLD by **`-21%` to `-27%`** across all mobile Qwen4 and Inkling-2-Mini v3 quants (`256E-Q2-PV` reaches `PPL 9.7126` — within `+1.4%` of official BF16 `9.5754`!).
+- **Automatic 12 GB Android OOM Guard**: `EngineProcess.kt` automatically applies `--no-pack-dense` for Qwen4 on ≤12 GB devices to guarantee **`0` swap** and zero Android LMK kills.
 
-| Tier (Fastest → Slowest) | Model File (Click to Download) | Size | S24 Ultra Decode | Top-1 ↑ | KLD ↓ | Best For |
-|---|---|---:|---:|---:|---:|---|
-| ![#1 Fastest](https://img.shields.io/badge/%F0%9F%9F%A2_FASTEST-25.5_tok%2Fs-00C853?style=flat-square) | [**`REAP-80E-K4.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-REAP-80E-K4.gguf) *(+ [`reap80e Hot-16k`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/tarkh-hot16k-inkling2-reap80e.q4_0.bin))* | **4.27 GiB** | **25.48 tok/s** *(majflt=0)* | 82.75% | 0.3051 | **Start here on 8–12 GB phones** — smallest & fastest (`-41%` size vs Unsloth) |
-| ![Fast 128E](https://img.shields.io/badge/%F0%9F%94%B5_FAST_128E-23.7_tok%2Fs-00B0FF?style=flat-square) | [**`128E-K4-Apex.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-128E-K4-Apex.gguf) *(+ [`128E Hot-16k`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/tarkh-hot16k-inkling2.q4_0.bin))* | **6.43 GiB** | **23.65 tok/s** *(majflt=0)* | 85.85% | 0.1964 | **Flagship 12 GB phones** — fastest full-128-expert model |
-| ![Best Balance](https://img.shields.io/badge/%F0%9F%94%B7_BEST_BALANCE-22.7_tok%2Fs-2979FF?style=flat-square) | [**`Apex-Speed-K6.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Apex-Speed-K6.gguf) *(+ [`128E Hot-16k`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/tarkh-hot16k-inkling2.q4_0.bin))* | **6.39 GiB** | **22.65 tok/s** *(majflt=0)* | **87.41%** | **0.1537** | **Recommended daily driver (12 GB phones)** — best speed/quality ratio |
-| ![Compact](https://img.shields.io/badge/%F0%9F%9F%A1_COMPACT_128E-19.7_tok%2Fs-F59E0B?style=flat-square) | [**`128E-K4-Pocket.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-128E-K4-Pocket.gguf) / [**`Pocket-K6.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Pocket-K6.gguf) | **5.60 GiB** | **19.70 tok/s** *(majflt=0)* | 83.78% / 85.13% | 0.2520 / 0.2089 | **8–12 GB phones & Pi 5 (8 GB)** — extra RAM headroom |
-| ![Quality 12GB](https://img.shields.io/badge/%F0%9F%9F%A3_QUALITY_%3C6.5GB-9.6_tok%2Fs-8B5CF6?style=flat-square) | [**`Prism-K6.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-K6.gguf) | **6.47 GiB** | 9.63 tok/s @ 2k | **88.47%** | **0.1287** | **12–16 GB Quality-First** — best accuracy under the 12 GB RAM cliff |
-| ![Max Quality](https://img.shields.io/badge/%F0%9F%9F%A0_MAX_QUALITY-16GB%2B_%2F_Pi_5-F97316?style=flat-square) | [**`Prism-Max-K6.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf) | **7.26 GiB** | *16 GB+ only* | **89.62%** *(90.54% @ K=8)* | **0.0981** *(0.0809 @ K=8)* | **16 GB phones, Raspberry Pi 5 (16 GB), Desktop** — top Tarkh quality |
-| ![AllQ2 16GB](https://img.shields.io/badge/%F0%9F%9F%A4_ALL--Q2_NEON-16GB%2B_%2F_Pi_5-64748B?style=flat-square) | [**`AllQ2-K6.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-AllQ2-K6.gguf) / [**`128E-K4-AllQ2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-128E-K4-AllQ2.gguf) | **7.25 GiB** | *7.95 t/s on 12 GB (paging)* | 88.50% / 86.42% | 0.1232 / 0.1745 | **16 GB phones & Pi 5 (16 GB)** — 100% NEON `Q2_0`, zero `IQ1` |
-| ![Reference](https://img.shields.io/badge/%E2%9A%AA_UNSLOTH_REF-Desktop_%2F_16GB%2B-475569?style=flat-square) | *Unsloth `UD-IQ1_S` (external reference)* | *7.23 GiB* | *OOM / LMK on 12 GB (pp 4.50)* | *91.44% (@ K=8)* | *0.0675 (@ K=8)* | *Desktop / GPU / 16 GB+ only (exceeds 12 GB Android RAM cliff)* |
+---
 
-> **Rule of thumb:** Pick **`🟢 REAP-80E-K4`** (`4.27 GiB`) if you want **maximum speed (`25.5 tok/s`)** on any 8–12 GB phone, or **`🔷 Apex-Speed-K6`** (`6.39 GiB`) for the **best daily-driver quality + speed (`22.7 tok/s`)** on 12 GB flagships. Pair it with the tiny `27 MiB` **`Hot-16k`** file for `-228 MiB` RAM and `3×–5.5×` faster vocabulary projection.
+## ⚡ Qwen4-35B-A3B Mobile Models (Wave 7 — Live on Hugging Face)
+
+All Qwen4 mobile quants, MTP drafters, and vision projectors live on [**`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF):
+
+| Tier | Model File (Click to Download) | Active RAM | Flash PLE (`0 MB` RAM) | Experts | Blind KLD ↓ | Top-1 ↑ | Blind PPL ↓ | Best For |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| ![Fastest 35B](https://img.shields.io/badge/%F0%9F%9F%A2_FASTEST_35B-26.1_tok%2Fs-00C853?style=flat-square) | [**`96E-Turbo-Q4Core-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf) | **4.74 GiB** | 5.36 GiB | 96/256 | 0.8500 | 65.65% | 12.78 | **Peak speed on 8–12 GB phones** (`26.11 tok/s` MTP / `41.47 tok/s` pp, `0` swap) |
+| ![12GB Sweet Spot](https://img.shields.io/badge/%F0%9F%94%B5_12GB_%2B_MTP-22--24_tok%2Fs-00B0FF?style=flat-square) | [**`128E-Turbo-Q4Core-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-128E-Turbo-Q4Core-Q2-PV.gguf) | **5.80 GiB** | 5.36 GiB | 128/256 | **0.6892** | **68.78%** | **11.25** | **Recommended 12 GB phone + MTP** (beats raw 128E-Q2 in 740 MiB less RAM) |
+| ![Balanced 8GB GPU](https://img.shields.io/badge/%F0%9F%94%B7_BALANCED-8GB_GPU_%2F_12GB-2979FF?style=flat-square) | [**`128E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-128E-Q2-PV.gguf) | **6.54 GiB** | 5.36 GiB | 128/256 | **0.6511** | **69.95%** | **10.91** | **12 GB flagship phone & 8 GB GPU** (`168 tok/s` MTP / `4,546 tok/s` pp on GPU) |
+| ![Zero-Prune 256E](https://img.shields.io/badge/%F0%9F%9F%A0_MAX_QUALITY-256%2F256_Full-F97316?style=flat-square) | [**`256E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Q2-PV.gguf) | **10.90 GiB** | 10.73 GiB | **256/256** | **0.4720** | **73.84%** | **9.71** | **16 GB+ phones, Mac, 12 GB GPU** (0% expert pruning, `+1.4%` PPL vs BF16!) |
+| ![MTP Draft](https://img.shields.io/badge/%E2%9A%A1_NATIVE_MTP-Lossless_Draft-8B5CF6?style=flat-square) | [**`mtp-Qwen4-35B-A3B-Q4_0.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf) / [**`Q8_0`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q8_0.gguf) | ~430 MiB | — | 1-layer MTP | — | — | — | **100% lossless speculative drafting** (`+30%` mobile decode) |
+| ![Vision](https://img.shields.io/badge/%F0%9F%91%81%EF%B8%8F_VISION-mmproj-64748B?style=flat-square) | [**`mmproj-Qwen4-35B-A3B-Q8_0.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf) / [**`BF16`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-BF16.gguf) | 586 MiB | — | Vision | — | — | — | **Multimodal image understanding** (mobile Q8_0 / desktop BF16) |
+
+### Qwen4-35B-A3B Quality Pareto & Samsung Galaxy S24 Ultra Benchmarks
+
+![Qwen4-35B-A3B Mobile Quantization & Quality Pareto](reports/qwen4-mobile-pareto-unsloth.svg)
+
+![Qwen4-35B-A3B Wave 5 to Wave 7 S24 Ultra & GPU Speed](reports/qwen4-mobile-s24ultra-speed.svg)
+
+---
+
+## ⚡ Inkling-2-Mini v3 Mobile Models (Ultra-Compact 3.2 GiB + 128K Pure RAM)
+
+All Inkling-2-Mini v3 quants and aligned `27.3 MiB` EAGLE-3 draft heads live on [**`RTorney/Inkling-2-Mini-Tarkh-Mobile`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile):
+
+| Tier | Model File (Click to Download) | Size | S24 Ultra Plain | S24 Ultra + EAGLE-3 | 128K Pure (`0` spill) | Blind KLD ↓ | Top-1 ↑ | Best For |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| ![Max Speed](https://img.shields.io/badge/%F0%9F%9F%A2_MAX_SPEED-31.9_tok%2Fs-00C853?style=flat-square) | [**`v3-Turbo-48E-AllQ2Core-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf) *(+ [`EAGLE-3`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/tarkh-v3-turbo-eagle3.q4_0.bin))* | **3.17 GiB** | **31.93 tok/s** | **25.5 – 32.03 tok/s** | **22.20 tok/s** | 0.597 | 70.9% | **Fastest 8–12 GB phone & 128K context** (`41.9 tok/s` pp) |
+| ![Best 12GB](https://img.shields.io/badge/%F0%9F%94%B5_BEST_12GB-33.6_tok%2Fs-00B0FF?style=flat-square) | [**`v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf) *(+ [`EAGLE-3`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/tarkh-v3-eagle3-48e.q4_0.bin))* | **3.27 GiB** | **26.35 tok/s** | **22.5 – 33.62 tok/s** | **20.34 tok/s** | **0.483** | **74.1%** | **Daily driver & USB-C OpenCode agent** (best quality under 3.5 GiB) |
+| ![Max Quality](https://img.shields.io/badge/%F0%9F%9F%A0_MAX_QUALITY-16GB%2B_%2F_Pi_5-F97316?style=flat-square) | [**`Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf) | **7.26 GiB** | *16 GB+ only* | — | — | **0.098** | **89.6%** | **16 GB phones, Raspberry Pi 5 (16 GB), Desktop** |
+
+> **Rule of thumb:** Pick **`Qwen4-35B-A3B 96E-Turbo` / `128E-Turbo`** when you want **Qwen4's 35B reasoning + vision + native MTP** on a 12 GB flagship, or **`Inkling-2-Mini v3-Mobile / v3-Turbo`** (`3.2 GiB`) for **instant `32–33.6 tok/s`** and **128K RAM-resident context (`4.8 GiB` RAM still free!)** on any 8–12 GB phone.
 
 ---
 
 ## 🚀 Install & Run on Android (60 Seconds)
 
 1. **Install the Android ARM64 APK**
-   - Download `tarkh-v1.0.0-android-arm64.apk` from [**GitHub Releases**](https://github.com/RubenTorney/tarkh/releases/latest) and install it on your Android phone (or build from source below).
+   - Download the latest ARM64 APK from [**GitHub Releases**](https://github.com/RubenTorney/tarkh/releases/latest) (or build from source below).
 2. **Download a Model from Hugging Face**
-   - Grab [**`Inkling-2-Mini-Tarkh-REAP-80E-K4.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-REAP-80E-K4.gguf) (fastest, `4.27 GiB`) + optional [`tarkh-hot16k-inkling2-reap80e.q4_0.bin`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/tarkh-hot16k-inkling2-reap80e.q4_0.bin) (`27 MiB`), and place them in your phone's `Download/` folder (or import directly inside the app).
+   - **Qwen4-35B-A3B**: Grab [**`96E-Turbo-Q4Core-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf) or [**`128E-Turbo-Q4Core-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-128E-Turbo-Q4Core-Q2-PV.gguf) + optional [`mtp-Qwen4-35B-A3B-Q4_0.gguf`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf).
+   - **Inkling-2-Mini v3**: Grab [**`v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf) (`3.27 GiB`) + optional [`tarkh-v3-eagle3-48e.q4_0.bin`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/tarkh-v3-eagle3-48e.q4_0.bin) (`27.3 MiB`).
 3. **Launch & Auto-Calibrate**
-   - Open **Tarkh** → tap **Models** → select your `.gguf` → tap **Auto-Calibrate** (detects your fast CPU cores + Vulkan GPU automatically) → chat **100% offline**!
+   - Open **Tarkh** → tap **Models** → select your `.gguf` → tap **Auto-Calibrate** (detects your fast CPU cores + Adreno Vulkan GPU automatically) → chat **100% offline**!
 
 ---
 
@@ -57,9 +85,16 @@ Plug your phone in via USB-C and use it as a private local LLM server for **VS C
 # 2. On your laptop: open the USB-C tunnel in one command
 ./bin/tarkh-usb-connect.sh <phone_port>
 
-# 3. Chat in VS Code / terminal with OpenCode (lightweight mobile agent)
-opencode --agent phone
+# 3. Code directly in your terminal with OpenCode powered by your smartphone
+opencode run --agent phone -m tarkh-phone/tarkh-mobile "Build a dark HTML5 landing page..."
 ```
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/07-usb-opencode-live-terminal.png" width="460" alt="Live OpenCode USB-C Terminal Powered by Galaxy S24 Ultra" /><br/><sub><b>Live OpenCode CLI over USB-C (`28.9 t/s` prefill · `14.5 t/s` decode · `0` swap)</b></sub></td>
+    <td align="center"><img src="docs/screenshots/08-usb-opencode-web-preview.png" width="460" alt="HTML5 Page Generated Locally on Galaxy S24 Ultra" /><br/><sub><b>Rendered HTML5 Webpage Written 100% Locally on Phone</b></sub></td>
+  </tr>
+</table>
 
 - **Full setup (copy-paste `opencode.json`, Claude Code LiteLLM bridge, security & teardown)**: [**`docs/USB-COMPUTE-SERVER.md`**](docs/USB-COMPUTE-SERVER.md)
 
@@ -83,54 +118,31 @@ opencode --agent phone
 
 ---
 
-## Quality & Speed Benchmarks (Tarkh vs Unsloth)
-
-All models are evaluated on the **exact same blind 100-chunk KL-Divergence protocol** against the official `BF16/NVFP4` reference, alongside Unsloth’s smallest public quant (`unsloth/Inkling-2-Mini-GGUF :: Inkling-2-Mini-UD-IQ1_S.gguf`, `7.231 GiB`).
+## Legacy Inkling-2-Mini v1/v2 Analysis & 128K Context Scaling
 
 ![KL-Divergence vs GGUF File Size](reports/pareto-kld-vs-size.svg)
 
-![Top-1 Token Agreement vs GGUF File Size](reports/pareto-top1-vs-size.svg)
-
 ![Quality vs Real Decode Speed on Samsung Galaxy S24 Ultra](reports/pareto-quality-vs-speed-s24.svg)
-
-![Per-Token Latency Breakdown on Snapdragon 8 Gen 3](reports/latency-breakdown-s24.svg)
-
-> **Honest Positioning — Tarkh vs Unsloth `UD-IQ1_S` (`7.23 GiB`)**:
-> - **Where Unsloth `UD-IQ1_S` wins**: Pure desktop/GPU perplexity & KLD at `7.23 GiB` (`0.0675` KLD @ `K=8`, `0.0836` @ `K=6`), thanks to an 8,238-chunk imatrix, `K=8` active experts (`+33%` to `+100%` more MoE reads per token), `Q8_0` attention, and 14 heterogeneous lattice quant types (`IQ2_XXS/XS/S`, `IQ1_S`, `IQ4_XS`, `NVFP4`).
-> - **Where Tarkh wins**: **Real smartphones (8–12 GB RAM)** and **ARM64 bandwidth efficiency**. Unsloth’s smallest quant (`7.23 GiB`) crosses the **12 GB Android RAM cliff (`~6.5 GiB`)**, prefills at only **`4.50 tok/s`** on `llama.cpp` ARM64 (`4×–6×` slower than Tarkh), and triggers Android LMK / OOM kills during decode on a 12 GB Galaxy S24 Ultra. Tarkh’s `< 6.5 GiB` lineup (`REAP-80E-K4`, `Apex-Speed-K6`, `128E-K4-Apex`, `Prism-K6`) stays **100% RAM-resident (`majflt = 0`)** at **`22.65–25.48 tok/s`** decode and **`19.2–27.8 tok/s`** prefill, while `Prism-Max` (`7.26 GiB`) closes the KLD gap to `0.0809` (`90.54%` Top-1 @ `K=8`) for 16 GB devices & Raspberry Pi 5.
-
----
-
-## Context Scaling (`2k → 128k` on Samsung Galaxy S24 Ultra)
 
 ![Context Scaling 2k to 128k on Samsung Galaxy S24 Ultra](reports/context-scaling-s24-ultra.svg)
 
-| Mode | Short Decode (`Hot-16k`) | `64k` Live | `128k` (`131,072`) Live | `128k` Attention | Prefill (`128 / 256 / 512` tok) | Free RAM (`128k`) |
-|---|---:|---:|---:|---:|---:|---:|
-| **`REAP-80E-K4` (`4.27 GiB`) — Turbo (`128k`)** | **25.48 tok/s** | **11.69 tok/s** | **10.73 tok/s** | **24.9 ms (-88.7%)** | **27.23 / 22.30 / 20.56 tok/s** *(majflt=0)* | **5.76 GiB** |
-| **`REAP-80E-K4` (`4.27 GiB`) — Exact Dense** | **25.48 tok/s** | 5.66 tok/s *(234 majflt)* | 2.93 tok/s | 219.4 ms | **27.23 / 22.30 / 20.56 tok/s** *(majflt=0)* | **5.80 GiB** |
-| **`Apex-Speed-K6` (`6.39 GiB`) — Turbo (`128k`)** | **22.65 tok/s** | **11.91 tok/s** | **10.65 tok/s** | **17.9–18.0 ms** | **18.06–24.92 tok/s** | **5.2–5.6 GiB** |
-| **`Apex-Speed-K6` (`6.39 GiB`) — Exact Dense** | **22.65 tok/s** | 6.36 tok/s *(warm)* | 3.68 tok/s *(warm)* | 151.7–221.8 ms | 18.06 / 16.27 / 14.99 tok/s | **4.8–5.5 GiB** |
-
-Full benchmark, thermal telemetry (`31.9°C → 34.5°C`, `~5.7 W`), and commands are documented in [reports/CONTEXT-SCALING-128K.md](reports/CONTEXT-SCALING-128K.md).
+Full 128K context scaling telemetry (`31.9°C → 34.5°C`, `~5.7 W`), latency breakdown, and commands are documented in [reports/CONTEXT-SCALING-128K.md](reports/CONTEXT-SCALING-128K.md).
 
 ---
 
 ## Transparent & Reproducible Evaluation Protocol
 
-1. **Quality & Faithfulness (Blind 100-Chunk KLD, Top-1 Match, RMS Δp)**
-   - Evaluated against official `Inkling-2-Mini` `BF16/NVFP4` weights (`100` blind chunks × `1,024` tokens = `102,400` tokens from `corpus-eval.txt`):
+1. **Quality & Faithfulness (Blind 100-Chunk KLD, Top-1 / Top-5 Match, Blind PPL)**
+   - Evaluated against official `BF16` (`Qwen/Qwen4-35B-A3B`, `PPL = 9.5754`) and `BF16/NVFP4` (`thinkingmachines/Inkling-2-Mini`) teacher weights on blind held-out evaluation chunks:
      ```bash
      llama-perplexity -m <model.gguf> -f corpus-eval.txt \
-       --kl-divergence --kl-divergence-base base-bf16nvfp4-c1024-100ch.bin \
-       --chunks 100 -c 1024 -ngl 99 -fa on
+       --kl-divergence --kl-divergence-base <teacher-logits.bin> \
+       --chunks 100 -c 512 -ngl 99 -fa on
      ```
-   - Cross-`K` parity uses `--override-kv inkling2.expert_used_count=int:<K>` (no weights altered).
-   - `unsloth/Inkling-2-Mini-GGUF` uses the pre-merge `inkling2_loop` GGUF schema; a bit-exact metadata/tensor-name header rewrite (`inkling2_loop → inkling2`, zero weight bytes modified) was applied before `llama-perplexity` and Android `llama.cpp`.
+   - All Qwen4 mobile scores include **exact on-disk quantized PLE lookup** (`0.00036` memory-to-disk gap).
 
 2. **Mobile Speed & RAM Profiling (Samsung Galaxy S24 Ultra, Stock Android, 12 GB LPDDR5X)**
-   - Before every model: kill background inference processes, run `am kill-all` + `pm trim-caches 4G`, wait 2 s, log `/proc/meminfo` (`MemAvailable = 5.2–6.4 GiB`).
-   - Warm steady-state Run 2 measured at `majflt = 0` (`--threads 6`, pinned to Cortex-X4 + A720 `[7,2,3,4,5,6]`, `--ctx 4096`, `--hot-head ... --hot-head-tau 1.5`). Models exceeding the `~6.5 GiB` 12 GB Android RAM cliff report their real `majflt` (`7.95 tok/s`, `162,954` `majflt`) or LMK OOM (`Unsloth UD-IQ1_S`, `4.50 tok/s` prefill on Android aarch64 `llama-server` build `12572`).
+   - Measured clean-RAM steady-state (`majflt = 0`, `0` swap, `--threads 6`, Cortex-X4 + A720 affinity) with native ARMv8.6 `i8mm` SMMLA + Adreno 750 UMA hybrid prefill.
 
 ---
 
