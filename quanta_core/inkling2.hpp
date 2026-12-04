@@ -1299,7 +1299,7 @@ public:
             if (!used_hot_only) {
                 pool_.parallel_steal(V, 1024, [&](int r0, int r1) {
                     if (p_output_w_.valid()) {
-                        matvec_packed_q4_0(p_output_w_, r0, r1, x_q8_[0].data(), logits_.data());
+                        matvec_packed_q4_0_pre(p_output_w_, r0, r1, pre32_lm, logits_.data());
                     } else {
                         matvec_rows(output_w_->type, output_w_->data, output_w_->row_bytes(), E,
                                     r0, r1, cur_.data(), x_q8_[0].data(), x_q8k_.data(), logits_.data());
@@ -1718,7 +1718,7 @@ private:
             // TRUE SIMULTANEOUS HYBRID CPU // ADRENO 750 PREFILL:
             // Submit wq asynchronously to Adreno 750 Vulkan while 6 CPU cores compute wgate+wk+wv+wrel+wsink+dyn IN PARALLEL!
             bool gpu_q_pending = false;
-            if (B >= 16 && vk_.unified_uma() && L.vk_pq.mapped != nullptr && !L.pq_is_q2) {
+            if (B >= 8 && vk_.unified_uma() && L.vk_pq.mapped != nullptr && !L.pq_is_q2) {
                 const float * q_in[kMaxBatch];
                 for (int b = 0; b < B; ++b) q_in[b] = b_attn_in_[b][0].data();
                 gpu_q_pending = vk_.gemm_packed_q4_submit(L.vk_pq, static_cast<uint32_t>(n_q_dim), static_cast<uint32_t>(E), q_in, B);
@@ -2051,19 +2051,20 @@ private:
             // Adreno 750 computes rows 0..1280 (55.6%) asynchronously while 6 CPU cores compute rows 1280..2304 (44.4%) IN PARALLEL!
             float * cur_ptrs[kMaxBatch];
             for (int b = 0; b < B; ++b) cur_ptrs[b] = b_cur_[b].data();
-            if (B >= 16 && vk_.unified_uma() && L.vk_po.mapped != nullptr && L.po.valid() && !L.po_is_q2) {
+            if (B >= 8 && vk_.unified_uma() && L.vk_po.mapped != nullptr && L.po.valid() && !L.po_is_q2) {
                 const uint32_t gpu_rows = static_cast<uint32_t>((E * 55 / 100) & ~63); // 1280 for E=2304
                 const float * wo_in[kMaxBatch];
                 for (int b = 0; b < B; ++b) wo_in[b] = b_attn_out_[b].data();
                 const bool gpu_ok = vk_.gemm_packed_q4_submit(L.vk_po, gpu_rows, static_cast<uint32_t>(n_q_dim), wo_in, B);
-                const BlockQ8_0 * wo_ptrs[kMaxBatch];
+                const PreQ8_0_32 * wo_p32[kMaxBatch];
                 for (int b = 0; b < B; ++b) {
                     quantize_q8_0(b_attn_out_[b].data(), b_wo_q8_[b].data(), n_q_dim);
-                    wo_ptrs[b] = b_wo_q8_[b].data();
+                    prepare_q8_0_32(b_wo_q8_[b].data(), b_wo_pre32_[b].data(), n_q_dim);
+                    wo_p32[b] = b_wo_pre32_[b].data();
                 }
                 const int cpu_r0 = gpu_ok ? static_cast<int>(gpu_rows) : 0;
                 pool_.parallel_steal(E - cpu_r0, 128, [&](int r0_rel, int r1_rel) {
-                    matvec_packed_q4_0_batch(L.po, cpu_r0 + r0_rel, cpu_r0 + r1_rel, wo_ptrs, B, cur_ptrs);
+                    matvec_packed_q4_0_pre_batch(L.po, cpu_r0 + r0_rel, cpu_r0 + r1_rel, wo_p32, B, cur_ptrs);
                 });
                 if (gpu_ok) {
                     vk_.gemm_packed_q4_wait(gpu_rows, B, cur_ptrs);
@@ -2378,6 +2379,7 @@ private:
                 });
                 const float * cold_hf[kMaxBatch];
                 const BlockQ8_0 * cold_hq8[kMaxBatch];
+                const PreQ8_0_32 * cold_hp32[kMaxBatch];
                 const BlockQ8_K * cold_hq8k[kMaxBatch];
                 float * cold_lptrs[kMaxBatch];
                 int n_cold = 0;
@@ -2406,6 +2408,7 @@ private:
                         ++prof_.lm_head_cold_fallbacks;
                         cold_hf[n_cold] = hf[j];
                         cold_hq8[n_cold] = hq8[j];
+                        cold_hp32[n_cold] = h_p32[j];
                         cold_hq8k[n_cold] = hq8k[j];
                         cold_lptrs[n_cold] = lptrs[j];
                         ++n_cold;
@@ -2414,7 +2417,7 @@ private:
                 if (n_cold > 0) {
                     pool_.parallel_steal(V, 1024, [&](int r0, int r1) {
                         if (p_output_w_.valid()) {
-                            matvec_packed_q4_0_batch(p_output_w_, r0, r1, cold_hq8, n_cold, cold_lptrs);
+                            matvec_packed_q4_0_pre_batch(p_output_w_, r0, r1, cold_hp32, n_cold, cold_lptrs);
                         } else {
                             matvec_rows_batch(output_w_->type, output_w_->data, output_w_->row_bytes(), E,
                                               r0, r1, cold_hf, cold_hq8, cold_hq8k, n_cold, cold_lptrs);
@@ -2427,9 +2430,16 @@ private:
                     });
                 }
             } else {
+                const PreQ8_0_32 * h_p32_full[kMaxBatch];
+                if (p_output_w_.valid()) {
+                    for (int j = 0; j < n_out; ++j) {
+                        prepare_q8_0_32(hq8[j], b_x_pre32_[0][j].data(), E);
+                        h_p32_full[j] = b_x_pre32_[0][j].data();
+                    }
+                }
                 pool_.parallel_steal(V, 1024, [&](int r0, int r1) {
                     if (p_output_w_.valid()) {
-                        matvec_packed_q4_0_batch(p_output_w_, r0, r1, hq8, n_out, lptrs);
+                        matvec_packed_q4_0_pre_batch(p_output_w_, r0, r1, h_p32_full, n_out, lptrs);
                     } else {
                         matvec_rows_batch(output_w_->type, output_w_->data, output_w_->row_bytes(), E,
                                           r0, r1, hf, hq8, hq8k, n_out, lptrs);
@@ -2494,13 +2504,13 @@ private:
             const bool is_core = (i >= cfg_.loop_core_start && i < cfg_.loop_core_end);
             if (opts_.pack_core_only && !is_core) continue;
             auto & L = layers_[i];
-            // Back loop-core Q & O (executed 3x/token!) with zero-copy Adreno 750 UMA when enabled (Q4_0) or packed Q2_0!
-            pack_one(L.wq, L.pq, &L.pq_is_q2, (opts_.use_adreno_prefill && is_core) ? &L.vk_pq : nullptr);
+            // Back ALL physical layers Q & O with zero-copy Adreno 750 UMA when enabled (0 extra RAM via drop_tensor_page_cache!)
+            pack_one(L.wq, L.pq, &L.pq_is_q2, opts_.use_adreno_prefill ? &L.vk_pq : nullptr);
             pack_one(L.wgate, L.pg, &L.pg_is_q2);
             pack_one(L.wk, L.pk, &L.pk_is_q2);
             pack_one(L.wv, L.pv, &L.pv_is_q2);
             pack_one(L.wrel, L.prel);
-            pack_one(L.wo, L.po, &L.po_is_q2, (opts_.use_adreno_prefill && is_core) ? &L.vk_po : nullptr);
+            pack_one(L.wo, L.po, &L.po_is_q2, opts_.use_adreno_prefill ? &L.vk_po : nullptr);
         }
         if (opts_.pack_lm_head) {
             pack_one(output_w_, p_output_w_);

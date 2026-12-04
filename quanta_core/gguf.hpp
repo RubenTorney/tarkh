@@ -52,6 +52,7 @@ inline size_t type_block_size(TensorType t) {
         case TensorType::F32: case TensorType::F16: case TensorType::BF16: return 1;
         case TensorType::Q4_0: case TensorType::Q8_0: case TensorType::MXFP4: return 32;
         case TensorType::Q2_0: case TensorType::NVFP4: return 64;
+        case TensorType::Q1_0: return 128;
         case TensorType::Q2_K: case TensorType::Q3_K: case TensorType::Q4_K:
         case TensorType::Q5_K: case TensorType::Q6_K: case TensorType::Q8_K:
         case TensorType::IQ2_XXS: case TensorType::IQ2_XS: case TensorType::IQ1_S:
@@ -67,11 +68,13 @@ inline size_t type_block_bytes(TensorType t) {
         case TensorType::BF16:    return 2;
         case TensorType::Q4_0:    return 18;
         case TensorType::Q8_0:    return 34;
+        case TensorType::Q1_0:    return 18;
         case TensorType::Q2_0:    return 18;
         case TensorType::NVFP4:   return 36;
         case TensorType::Q2_K:    return 84;
         case TensorType::Q3_K:    return 110;
         case TensorType::Q4_K:    return 144;
+        case TensorType::Q5_K:    return 176;
         case TensorType::Q6_K:    return 210;
         case TensorType::Q8_K:    return 292;
         case TensorType::IQ2_XXS: return 66;
@@ -183,6 +186,8 @@ public:
 
     const std::unordered_map<std::string, TensorInfo> & tensors() const { return tensors_; }
     size_t file_size() const { return file_size_; }
+    int fd() const { return fd_; }
+    size_t tensor_file_offset(const TensorInfo & t) const { return data_offset_ + t.offset; }
 
     void drop_tensor_page_cache(const TensorInfo & t) const {
         if (!t.data || !base_) return;
@@ -223,7 +228,18 @@ public:
             const size_t len = aligned_end - aligned_start;
             const bool is_expert = name.find("_exps.") != std::string::npos;
             const bool is_embd = (name == "token_embd.weight");
-            if (is_expert || is_embd) {
+            const bool is_ple = (name == "per_layer_token_embd.weight");
+            if (is_ple) {
+                // TENSOR_READ_LAZY flash table: ZERO page-cache bloat, read on-demand via pread()!
+                ::madvise(reinterpret_cast<void *>(aligned_start), len, MADV_RANDOM);
+                ::madvise(reinterpret_cast<void *>(aligned_start), len, MADV_DONTNEED);
+#if !defined(__APPLE__)
+                if (fd_ >= 0) {
+                    const off_t foff = static_cast<off_t>(aligned_start - reinterpret_cast<uintptr_t>(base_));
+                    ::posix_fadvise(fd_, foff, static_cast<off_t>(len), POSIX_FADV_RANDOM);
+                }
+#endif
+            } else if (is_expert || is_embd) {
                 ::madvise(reinterpret_cast<void *>(aligned_start), len, MADV_RANDOM);
             } else if (prefault_dense) {
                 ::madvise(reinterpret_cast<void *>(aligned_start), len, MADV_WILLNEED);

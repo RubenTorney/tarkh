@@ -4,6 +4,8 @@
 #include "calibrate.hpp"
 #include "http_server.hpp"
 #include "inkling2.hpp"
+#include "qwen4_mtp.hpp"
+#include "qwen4exp.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -153,6 +155,208 @@ int main(int argc, char ** argv) {
     }
 
     qc::ThreadPool pool(threads);
+
+    // Auto-dispatch Qwen4Exp (Qwen4-35B-A3B / Qwen3.8-Flash-Next) -> dedicated Zero-LUT NEON/i8mm + pread PLE engine!
+    if (gguf.get_str("general.architecture") == "qwen4exp") {
+        qc::Qwen4ExpEngine q4(gguf, pool, opts);
+        if (test_batch_parity) {
+            std::vector<int32_t> seq = {785, 3974, 13876, 39185, 34208, 916};
+            std::vector<std::vector<float>> ref_logits(seq.size());
+            q4.reset_state();
+            for (size_t i = 0; i < seq.size(); ++i) {
+                q4.step(seq[i], true);
+                ref_logits[i] = q4.logits();
+            }
+            q4.reset_state();
+            q4.step_batch(seq.data(), static_cast<int>(seq.size()), 0);
+            float max_diff = 0.0f;
+            bool all_top1 = true;
+            for (size_t i = 0; i < seq.size(); ++i) {
+                const auto & got = q4.batch_logits()[i];
+                int r_top = q4.argmax_vec(ref_logits[i]);
+                int g_top = q4.argmax_vec(got);
+                if (r_top != g_top) all_top1 = false;
+                float md = 0.0f;
+                for (size_t v = 0; v < got.size(); ++v) md = std::max(md, std::fabs(got[v] - ref_logits[i][v]));
+                max_diff = std::max(max_diff, md);
+                std::printf("  [qwen4exp] pos %zu: ref_top=%d got_top=%d max_abs_diff=%.6f\n", i, r_top, g_top, md);
+            }
+            std::printf("QWEN4EXP BATCH PARITY %s (max_diff=%.6f)\n", (all_top1 && max_diff < 2e-2f) ? "PASS" : "FAIL", max_diff);
+            return all_top1 ? 0 : 1;
+        }
+        if (prefill_bench > 0) {
+            std::vector<int32_t> p(static_cast<size_t>(prefill_bench));
+            for (int i = 0; i < prefill_bench; ++i) p[i] = 100 + (i * 137) % 10000;
+            for (int r = 0; r < repeats; ++r) {
+                q4.reset_state();
+                long flt0 = read_majflt();
+                auto tp0 = Clock::now();
+                q4.step_batch(p.data(), prefill_bench, prefill_bench - 1);
+                auto tp1 = Clock::now();
+                long flt1 = read_majflt();
+                double dt = std::chrono::duration<double>(tp1 - tp0).count();
+                std::printf("[qwen4exp] prefill_bench run %d: %d tok in %.2fs = %.2f tok/s (majflt=%ld)\n",
+                            r + 1, prefill_bench, dt, prefill_bench / std::max(1e-6, dt), flt1 - flt0);
+                std::fflush(stdout);
+            }
+            return 0;
+        }
+        if (server_mode) {
+            if (port <= 0) port = 8080;
+            qc::BpeTokenizer tok;
+            tok.load(gguf);
+            qc::Qwen4MtpDrafter srv_mtp;
+            if (!draft_model_path.empty() && spec_k > 0) {
+                srv_mtp.load(draft_model_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, opts.max_ctx,
+                             q4.config().rms_eps, q4.config().rope_theta, q4.config().n_rot, 16384);
+                std::printf("quanta_core [qwen4exp] server loaded native MTP drafter %s (spec_k=%d, min_p=%.2f)\n",
+                            draft_model_path.c_str(), spec_k, spec_min_p);
+            }
+            auto t1 = Clock::now();
+            double load_s = std::chrono::duration<double>(t1 - t0).count();
+            std::printf("quanta_core [qwen4exp] server loaded %s (%.2f GiB) in %.2fs | threads=%d | E=%d K=%d | ctx=%d | PLE=%d | MTP=%d\n",
+                        model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
+                        pool.n_threads(), q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
+                        q4.config().has_ple ? 1 : 0, srv_mtp.loaded() ? 1 : 0);
+            std::fflush(stdout);
+            const char * env_key = std::getenv("LLAMA_API_KEY");
+            qc::QuantaHttpServer<qc::Qwen4ExpEngine> server(q4, tok, alias, opts.max_ctx, env_key ? env_key : "",
+                                                            slot_save_path, nullptr, &pool,
+                                                            srv_mtp.loaded() ? spec_k : 0, spec_min_p,
+                                                            srv_mtp.loaded() ? &srv_mtp : nullptr);
+            return server.run(host, port);
+        }
+        auto t1 = Clock::now();
+        double load_s = std::chrono::duration<double>(t1 - t0).count();
+        if (prompt_ids.empty()) prompt_ids = {785, 3974, 13876};
+        qc::Qwen4MtpDrafter mtp;
+        if (!draft_model_path.empty() && spec_k > 0) {
+            auto tm0 = Clock::now();
+            mtp.load(draft_model_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, opts.max_ctx,
+                     q4.config().rms_eps, q4.config().rope_theta, q4.config().n_rot, 16384);
+            double mtp_s = std::chrono::duration<double>(Clock::now() - tm0).count();
+            std::printf("quanta_core [qwen4exp] loaded native MTP drafter %s in %.2fs (spec_k=%d, min_p=%.2f, draft_vocab=16384)\n",
+                        draft_model_path.c_str(), mtp_s, spec_k, spec_min_p);
+        }
+        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | PLE=%d | pack_q4=%d | adreno=%d\n",
+                    model_path.c_str(), gguf.file_size() / 1073741824.0, load_s, pool.n_threads(),
+                    q4.config().n_layer, q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
+                    q4.config().has_ple ? 1 : 0, q4.packed_q4_count(), q4.adreno_active() ? 1 : 0);
+        std::fflush(stdout);
+        for (int r = 0; r < repeats; ++r) {
+            q4.reset_state();
+            q4.reset_profile();
+            if (mtp.loaded()) mtp.reset();
+            long flt0 = read_majflt();
+            auto tp0 = Clock::now();
+            q4.step_batch(prompt_ids.data(), static_cast<int>(prompt_ids.size()), mtp.loaded() ? 0 : static_cast<int>(prompt_ids.size()) - 1);
+            auto tp1 = Clock::now();
+            long flt1 = read_majflt();
+            double pp_s = std::chrono::duration<double>(tp1 - tp0).count();
+            int32_t next_id = q4.argmax_logit();
+            std::vector<int32_t> gen_ids;
+            gen_ids.push_back(next_id);
+            q4.reset_profile();
+            auto td0 = Clock::now();
+            int total_drafted = 0, total_accepted = 0, verify_steps = 0;
+            if (mtp.loaded() && spec_k > 0) {
+                // Sync MTP KV cache on prompt positions 0..P-2
+                const int P = static_cast<int>(prompt_ids.size());
+                for (int i = 0; i + 1 < P; ++i) {
+                    mtp.step(prompt_ids[i + 1], q4.batch_res_hc()[i].data(), i, false);
+                }
+                std::vector<float> cur_h = q4.batch_res_hc()[P - 1];
+                while (static_cast<int>(gen_ids.size()) < decode_steps) {
+                    const int base_pos = q4.pos();
+                    const int rem = decode_steps - static_cast<int>(gen_ids.size());
+                    const int k_try = std::min(spec_k, std::max(1, rem - 1));
+                    std::vector<int32_t> cand;
+                    cand.reserve(1 + k_try);
+                    cand.push_back(next_id);
+                    const float * h_in = cur_h.data();
+                    int32_t tok_in = next_id;
+                    for (int k = 0; k < k_try; ++k) {
+                        float conf = 1.0f;
+                        int32_t d = mtp.step(tok_in, h_in, base_pos - 1 + k, true, &conf);
+                        cand.push_back(d);
+                        total_drafted += 1;
+                        if (k + 1 < k_try && conf < spec_min_p) break;
+                        tok_in = d;
+                        h_in = mtp.last_res_hc().data();
+                    }
+                    const int B = static_cast<int>(cand.size());
+                    const int n_draft = B - 1;
+                    q4.begin_spec_verify(B);
+                    q4.step_batch(cand.data(), B, 0);
+                    verify_steps += 1;
+
+                    int n_acc = 0;
+                    int32_t bonus = -1;
+                    for (int j = 0; j < n_draft; ++j) {
+                        int32_t pred = q4.argmax_vec(q4.batch_logits()[j]);
+                        if (pred == cand[j + 1]) {
+                            n_acc += 1;
+                            total_accepted += 1;
+                            if (static_cast<int>(gen_ids.size()) < decode_steps) gen_ids.push_back(pred);
+                        } else {
+                            bonus = pred;
+                            break;
+                        }
+                    }
+                    if (bonus < 0) {
+                        bonus = q4.argmax_vec(q4.batch_logits()[n_draft]);
+                    }
+                    if (static_cast<int>(gen_ids.size()) < decode_steps) gen_ids.push_back(bonus);
+                    q4.commit_spec_verify(1 + n_acc);
+                    // Sync MTP KV for accepted draft steps
+                    mtp.truncate_kv(base_pos);
+                    for (int j = 0; j < n_acc; ++j) {
+                        mtp.step(cand[j + 1], q4.batch_res_hc()[j].data(), base_pos + j, false);
+                    }
+                    cur_h = q4.batch_res_hc()[n_acc];
+                    next_id = bonus;
+                }
+            } else {
+                for (int s = 1; s < decode_steps; ++s) {
+                    q4.step(next_id, true);
+                    next_id = q4.argmax_logit();
+                    gen_ids.push_back(next_id);
+                }
+            }
+            auto td1 = Clock::now();
+            long flt2 = read_majflt();
+            double tg_s = std::chrono::duration<double>(td1 - td0).count();
+            if (r == 0) {
+                std::printf("[qwen4exp] gen_ids:");
+                for (auto id : gen_ids) std::printf(" %d", id);
+                std::printf("\n");
+            }
+            const int gen_steps = std::max(1, static_cast<int>(gen_ids.size()) - 1);
+            const auto & pr = q4.profile();
+            const double inv_n = pr.tokens > 0 ? (1.0 / pr.tokens) : 1.0;
+            if (mtp.loaded() && verify_steps > 0) {
+                std::printf("[qwen4exp+MTP] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%d tok, majflt=%ld) | acc=%d/%d (%.1f%%) | mean_len=%.2f\n",
+                            r + 1, prompt_ids.size() / std::max(1e-6, pp_s), prompt_ids.size(), flt1 - flt0,
+                            gen_steps / std::max(1e-6, tg_s), gen_steps, flt2 - flt1,
+                            total_accepted, total_drafted, 100.0 * total_accepted / std::max(1, total_drafted),
+                            static_cast<double>(gen_steps) / verify_steps);
+            } else {
+                std::printf("[qwen4exp] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%d tok, majflt=%ld) | attn=%.1fms moe=%.1fms ctrl=%.1fms head=%.1fms\n",
+                            r + 1, prompt_ids.size() / std::max(1e-6, pp_s), prompt_ids.size(), flt1 - flt0,
+                            gen_steps / std::max(1e-6, tg_s), gen_steps, flt2 - flt1,
+                            pr.attn_core_ms * inv_n, pr.moe_gate_up_ms * inv_n, pr.ctrl_ms * inv_n, pr.lm_head_ms * inv_n);
+            }
+            std::fflush(stdout);
+            continue;
+            std::printf("[qwen4exp] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%d tok, majflt=%ld) | attn=%.1fms moe=%.1fms ctrl=%.1fms head=%.1fms\n",
+                        r + 1, prompt_ids.size() / std::max(1e-6, pp_s), prompt_ids.size(), flt1 - flt0,
+                        gen_steps / std::max(1e-6, tg_s), gen_steps, flt2 - flt1,
+                        pr.attn_core_ms * inv_n, pr.moe_gate_up_ms * inv_n, pr.ctrl_ms * inv_n, pr.lm_head_ms * inv_n);
+            std::fflush(stdout);
+        }
+        return 0;
+    }
+
     qc::Inkling2Engine engine(gguf, pool, opts);
 
     qc::Eagle3Drafter eagle;

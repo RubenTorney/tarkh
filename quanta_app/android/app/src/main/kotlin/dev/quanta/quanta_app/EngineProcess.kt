@@ -111,12 +111,13 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val key = UUID.randomUUID().toString().replace("-", "") +
             UUID.randomUUID().toString().replace("-", "")
         val isInkling = model.file.name.contains("inkling", ignoreCase = true)
+        val isQwen4 = model.file.name.contains("qwen4", ignoreCase = true)
         val allowed = allowedCpus()
         val rankedAll = allowed?.let(::fastestCpus)
         val fastCores = allowed?.let(::fastPerformanceCpus)
         val fastCount = fastCores?.size
             ?: ((allowed?.size ?: Runtime.getRuntime().availableProcessors()) - 1).coerceAtLeast(1)
-        val workerLimit = if (isInkling) fastCount else Int.MAX_VALUE
+        val workerLimit = if (isInkling || isQwen4) fastCount else Int.MAX_VALUE
         val decodeThreads = threads.coerceAtMost(workerLimit)
         val batchThreads = if (prefillThreads > 0) prefillThreads else
             (threads * 2).coerceAtMost(fastCount)
@@ -126,7 +127,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             "q4" -> "q4_0"
             else -> "q8_0"
         }
-        val useQuantaCore = isInkling && projector == null && useOptimized && quantaCore.canExecute()
+        val useQuantaCore = (isInkling || isQwen4) && projector == null && useOptimized && quantaCore.canExecute()
         val binary = when {
             useQuantaCore -> quantaCore
             useOptimized -> optimized
@@ -162,6 +163,18 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         } else {
             allEagleFiles.firstOrNull { !it.name.contains("reap80", ignoreCase = true) } ?: allEagleFiles.firstOrNull()
         }
+        val mtpCandidate = if (isQwen4) {
+            val searchDirs = listOfNotNull(model.file.parentFile) +
+                model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
+            searchDirs.asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .firstOrNull {
+                    it.isFile &&
+                        it.name.contains("mtp", ignoreCase = true) &&
+                        it.name.contains("qwen4", ignoreCase = true) &&
+                        it.name.endsWith(".gguf", ignoreCase = true)
+                }
+        } else null
         val quantaThreads = if (threads <= 0 || threads == 4) fastCount else decodeThreads
         val command = if (useQuantaCore) {
             mutableListOf(
@@ -173,10 +186,19 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 "--threads", quantaThreads.toString(),
                 "--slot-save-path", promptCache.directory.path,
                 "--kv-spill-dir", kvSpillDir.path,
-                // Proven on Snapdragon 8 Gen 3: pure B=1 decode beats B=5 MoE verification by 2.0-3.75x
-                // (avoids the 80E/128E MoE Birthday-Paradox DRAM/page-fault blowup on 12 GB phones!).
-                "--no-spec",
             ).apply {
+                if (isQwen4 && mtpCandidate != null) {
+                    // Native Qwen4 1-layer MTP drafter (100% lossless speculative decoding!)
+                    addAll(listOf("--draft-model", mtpCandidate.path, "--spec-k", "2"))
+                } else {
+                    // Proven on Snapdragon 8 Gen 3 for Inkling2: pure B=1 decode beats B=5 MoE verify.
+                    add("--no-spec")
+                }
+                if (isQwen4 && memInfo.totalMem <= 13_500_000_000L) {
+                    // On <=12 GB phones, skip ~1.4 GiB anonymous PackedQ4_0 dense copies so Qwen4 + MTP
+                    // stays completely swap-free alongside Android OneUI + Flutter UI.
+                    add("--no-pack-dense")
+                }
                 if (useGpuPrefill) {
                     add("--adreno-prefill")
                 }
@@ -184,9 +206,13 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     add("--kv-cold-q4")
                 }
                 if (longContextTurbo) {
-                    addAll(listOf("--attn-quest", "4096", "--moe-thresh", "0.50", "--moe-k-min", "4"))
+                    if (isQwen4) {
+                        addAll(listOf("--hot-head-tau", "1.5", "--moe-thresh", "0.06", "--moe-k-min", "5"))
+                    } else {
+                        addAll(listOf("--attn-quest", "4096", "--moe-thresh", "0.50", "--moe-k-min", "4"))
+                    }
                 }
-                if (eagleCandidate != null) {
+                if (!isQwen4 && eagleCandidate != null) {
                     // Two-Stage Hot-16k lm_head saves ~228 MiB RAM (skips cold head packing) + 3-5x faster lm_head!
                     addAll(listOf("--hot-head", eagleCandidate.path, "--hot-head-tau", "1.5"))
                 }

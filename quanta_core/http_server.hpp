@@ -2,7 +2,10 @@
 
 #include "bpe.hpp"
 #include "inkling2.hpp"
+#include "qwen4_mtp.hpp"
+#include "qwen4exp.hpp"
 #include "speculate.hpp"
+#include <type_traits>
 
 #include <algorithm>
 #include <atomic>
@@ -227,19 +230,22 @@ inline std::string json_escape(const std::string & s) {
 // Minimal Loopback OpenAI HTTP/1.1 + SSE Server for Quanta
 // ============================================================================
 
+template <typename EngineT = Inkling2Engine>
 class QuantaHttpServer {
 public:
-    QuantaHttpServer(Inkling2Engine & engine, const BpeTokenizer & tok,
+    QuantaHttpServer(EngineT & engine, const BpeTokenizer & tok,
                      std::string alias, int max_ctx, std::string api_key,
                      std::string slot_save_path = "",
                      Eagle3Drafter * eagle = nullptr,
                      ThreadPool * pool = nullptr,
                      int spec_k = 4,
-                     float spec_min_p = 0.50f)
+                     float spec_min_p = 0.50f,
+                     Qwen4MtpDrafter * q4_mtp = nullptr)
         : engine_(engine), tok_(tok), alias_(std::move(alias)),
           max_ctx_(max_ctx), api_key_(std::move(api_key)),
           slot_save_path_(std::move(slot_save_path)),
           eagle_(eagle), pool_(pool), spec_k_(spec_k), spec_min_p_(spec_min_p),
+          q4_mtp_(q4_mtp),
           rng_(std::random_device{}()) {}
 
     int run(const std::string & host, int port) {
@@ -279,7 +285,7 @@ public:
     }
 
 private:
-    Inkling2Engine & engine_;
+    EngineT & engine_;
     const BpeTokenizer & tok_;
     std::string alias_;
     int max_ctx_;
@@ -289,6 +295,7 @@ private:
     ThreadPool * pool_ = nullptr;
     int spec_k_ = 4;
     float spec_min_p_ = 0.50f;
+    Qwen4MtpDrafter * q4_mtp_ = nullptr;
     std::mt19937_64 rng_;
     std::vector<int32_t> cached_ids_;
 
@@ -398,7 +405,7 @@ private:
         return "";
     }
 
-    static std::string format_inkling_prompt(const Json & req, bool & prefilled_text) {
+    std::string format_inkling_prompt(const Json & req, bool & prefilled_text) const {
         std::string eff = "none";
         if (const auto * kw = req.get("chat_template_kwargs")) {
             if (const auto * re = kw->get("reasoning_effort")) eff = re->as_str(eff);
@@ -408,8 +415,31 @@ private:
         }
         const std::string eff_num = effort_to_num(eff);
         const bool zero_effort = (eff_num == "0");
+        const bool is_qwen_chat = (tok_.find_token("<|im_start|>") >= 0 &&
+                                   tok_.find_token("<|im_end|>") >= 0 &&
+                                   tok_.find_token("<|message_user|>") < 0);
 
         std::string prompt;
+        if (is_qwen_chat) {
+            if (const auto * msgs = req.get("messages"); msgs && msgs->type == Json::Array) {
+                for (const auto & m : msgs->arr) {
+                    const auto * r = m.get("role");
+                    const std::string role = r ? r->as_str() : "user";
+                    const auto * c = m.get("content");
+                    std::string text = c ? extract_content_text(*c) : "";
+                    prompt += "<|im_start|>" + role + "\n" + text + "<|im_end|>\n";
+                }
+            }
+            prompt += "<|im_start|>assistant\n";
+            if (zero_effort) {
+                prompt += "<think>\n\n</think>\n\n";
+                prefilled_text = true;
+            } else {
+                prefilled_text = false;
+            }
+            return prompt;
+        }
+
         bool effort_emitted = false;
         auto emit_effort = [&]() {
             prompt += "<|message_system|><|content_text|>Thinking effort level: ";
@@ -746,6 +776,9 @@ private:
         const int32_t id_text     = tok_.find_token("<|content_text|>");
         const int32_t id_think    = tok_.find_token("<|content_thinking|>");
         const int32_t id_end_msg  = tok_.find_token("<|end_message|>");
+        const int32_t id_im_end   = tok_.find_token("<|im_end|>");
+        const int32_t id_q_think  = tok_.find_token("<think>");
+        const int32_t id_q_ethink = tok_.find_token("</think>");
         const int32_t id_end_samp = tok_.eos_id();
 
         bool in_thinking = false;
@@ -759,25 +792,33 @@ private:
         auto tg0 = Clock::now();
         int32_t next_id = sample_token(temperature, top_p, logit_bias);
         std::vector<float> cur_hidden = engine_.last_hidden();
+        std::vector<float> cur_res_hc;
+        if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+            cur_res_hc = engine_.last_res_hc();
+            if (q4_mtp_ && q4_mtp_->loaded()) {
+                if (cache_n == 0) q4_mtp_->reset();
+                else q4_mtp_->truncate_kv(std::max(0, static_cast<int>(cache_n) - 1));
+            }
+        }
 
         // Helper to process & emit one accepted token; returns false if generation should stop or client disconnected.
         bool client_ok = true;
         auto emit_accepted = [&](int32_t tok_id, bool & stop_now) -> bool {
             ++predicted_n;
-            if (tok_id == id_end_samp) { stop_now = true; return false; }
+            if (tok_id == id_end_samp || (id_im_end >= 0 && tok_id == id_im_end)) { stop_now = true; return false; }
             bool emit = false;
             stop_now = false;
             if (tok_id == id_model) {
                 // channel header start
-            } else if (tok_id == id_think) {
+            } else if ((id_think >= 0 && tok_id == id_think) || (id_q_think >= 0 && tok_id == id_q_think)) {
                 in_thinking = true;
                 in_text = false;
                 pending_utf8.clear();
-            } else if (tok_id == id_text) {
+            } else if ((id_text >= 0 && tok_id == id_text) || (id_q_ethink >= 0 && tok_id == id_q_ethink)) {
                 in_thinking = false;
                 in_text = true;
                 pending_utf8.clear();
-            } else if (tok_id == id_end_msg) {
+            } else if (id_end_msg >= 0 && tok_id == id_end_msg) {
                 if (in_text) stop_now = true;
                 else in_thinking = false;
             } else {
@@ -803,7 +844,7 @@ private:
             return !stop_now;
         };
 
-        // Lossless speculative decoding loop (EAGLE-3 draft head if loaded, else zero-RAM Prompt Lookup!)
+        // Lossless speculative decoding loop (Native Qwen4 MTP if loaded, EAGLE-3 for Inkling2, else zero-RAM Prompt Lookup!)
         while (predicted_n < max_tokens && client_ok) {
             bool stop_now = false;
             if (!emit_accepted(next_id, stop_now)) {
@@ -815,6 +856,71 @@ private:
                 break;
             }
             if (predicted_n >= max_tokens || engine_.pos() >= max_ctx_ - 2) break;
+
+            if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                if (q4_mtp_ && q4_mtp_->loaded() && spec_k_ > 0) {
+                    const int base_pos = engine_.pos();
+                    const int max_d = std::min(spec_k_, std::min(max_tokens - predicted_n, max_ctx_ - 3 - base_pos));
+                    if (max_d > 0 && base_pos > 0) {
+                        int32_t verify[7];
+                        verify[0] = next_id;
+                        int n_draft = 0;
+                        const float * h_in = cur_res_hc.data();
+                        int32_t tok_in = next_id;
+                        for (int k = 0; k < max_d; ++k) {
+                            float conf = 1.0f;
+                            int32_t d = q4_mtp_->step(tok_in, h_in, base_pos - 1 + k, true, &conf);
+                            verify[1 + n_draft] = d;
+                            ++n_draft;
+                            if (k + 1 < max_d && conf < spec_min_p_) break;
+                            tok_in = d;
+                            h_in = q4_mtp_->last_res_hc().data();
+                        }
+                        const int B = 1 + n_draft;
+                        engine_.begin_spec_verify(B);
+                        engine_.step_batch(verify, B, 0);
+                        cached_ids_.push_back(next_id);
+                        spec_drafted += n_draft;
+
+                        int n_acc = 0;
+                        int32_t bonus = -1;
+                        bool ended = false;
+                        for (int j = 0; j < n_draft; ++j) {
+                            int32_t target_tok = sample_from(engine_.batch_logits()[j], temperature, top_p, logit_bias);
+                            if (target_tok == verify[1 + j]) {
+                                ++n_acc;
+                                ++spec_accepted;
+                                bool d_stop = false;
+                                if (!emit_accepted(verify[1 + j], d_stop)) {
+                                    if (!client_ok) return;
+                                    engine_.commit_spec_verify(1 + n_acc);
+                                    cached_ids_.push_back(verify[1 + j]);
+                                    ended = true;
+                                    break;
+                                }
+                                cached_ids_.push_back(verify[1 + j]);
+                                if (predicted_n >= max_tokens || engine_.pos() >= max_ctx_ - 2) {
+                                    engine_.commit_spec_verify(1 + n_acc);
+                                    ended = true;
+                                    break;
+                                }
+                            } else {
+                                bonus = target_tok;
+                                break;
+                            }
+                        }
+                        if (ended) break;
+                        engine_.commit_spec_verify(1 + n_acc);
+                        q4_mtp_->truncate_kv(base_pos);
+                        for (int j = 0; j < n_acc; ++j) {
+                            q4_mtp_->step(verify[1 + j], engine_.batch_res_hc()[j].data(), base_pos + j, false);
+                        }
+                        cur_res_hc = engine_.batch_res_hc()[n_acc];
+                        next_id = (bonus >= 0) ? bonus : sample_from(engine_.batch_logits()[n_draft], temperature, top_p, logit_bias);
+                        continue;
+                    }
+                }
+            }
 
             // Try proposing up to spec_k_ draft tokens!
             int32_t draft[6];

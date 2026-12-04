@@ -82,7 +82,7 @@ public:
         std::vector<int32_t> out;
         size_t pos = 0;
         while (pos < text.size()) {
-            if (parse_special && text[pos] == '<' && pos + 1 < text.size() && text[pos + 1] == '|') {
+            if (parse_special && text[pos] == '<') {
                 bool matched = false;
                 for (const auto & [sp, id] : specials_) {
                     if (text.compare(pos, sp.size(), sp) == 0) {
@@ -95,7 +95,7 @@ public:
                 if (matched) continue;
             }
             // Find next potential special token boundary
-            size_t next_sp = parse_special ? text.find("<|", pos + (text[pos] == '<' ? 1 : 0)) : std::string::npos;
+            size_t next_sp = parse_special ? text.find('<', pos + 1) : std::string::npos;
             if (next_sp == std::string::npos) next_sp = text.size();
             encode_plain(text.substr(pos, next_sp - pos), out);
             pos = next_sp;
