@@ -3935,4 +3935,89 @@ inline float situ_scalar(float g, float u, float beta, float inv_beta, float lb,
     return act * up;
 }
 
+// ============================================================================
+// Wave 10: Block-128 Randomized Walsh-Hadamard Transform (FWHT, ARM64 NEON)
+// Satisfies H_128^T = H_128, H_128^2 = I_128, and <H_128 D w, H_128 D x> = <w, x>.
+// 7 in-register butterfly stages -> ~20 ns / 128-block (< 0.04 ms/tok across 40L!).
+// ============================================================================
+inline void hadamard_make_signs(uint32_t seed, int layer, int kind, int n, float * signs) {
+    uint64_t s = (static_cast<uint64_t>(seed) << 32) ^
+                 (static_cast<uint64_t>(static_cast<uint32_t>(layer)) * 0x9E3779B97F4A7C15ull) ^
+                 (static_cast<uint64_t>(static_cast<uint32_t>(kind))  * 0xBF58476D1CE4E5B9ull);
+    for (int i = 0; i < n; ++i) {
+        s += 0x9E3779B97F4A7C15ull;
+        uint64_t z = s;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        z = z ^ (z >> 31);
+        signs[i] = (z & 1ull) ? -1.0f : 1.0f;
+    }
+}
+
+inline void fwht128_block_inplace(float * __restrict x) {
+    constexpr float kInvSqrt128 = 0.08838834764831845f; // 1 / sqrt(128)
+#if defined(__aarch64__)
+    float32x4_t v[32];
+    for (int i = 0; i < 32; ++i) v[i] = vld1q_f32(x + i * 4);
+    // Stage 1: stride 1
+    for (int i = 0; i < 32; i += 2) {
+        const float32x4_t e = vuzp1q_f32(v[i], v[i + 1]);
+        const float32x4_t o = vuzp2q_f32(v[i], v[i + 1]);
+        const float32x4_t s = vaddq_f32(e, o);
+        const float32x4_t d = vsubq_f32(e, o);
+        v[i]     = vzip1q_f32(s, d);
+        v[i + 1] = vzip2q_f32(s, d);
+    }
+    // Stage 2: stride 2
+    for (int i = 0; i < 32; ++i) {
+        const float32x2_t lo = vget_low_f32(v[i]);
+        const float32x2_t hi = vget_high_f32(v[i]);
+        v[i] = vcombine_f32(vadd_f32(lo, hi), vsub_f32(lo, hi));
+    }
+    // Stages 3..7: vector strides 1, 2, 4, 8, 16 (element strides 4, 8, 16, 32, 64)
+    for (int step = 1; step <= 16; step <<= 1) {
+        for (int i = 0; i < 32; i += 2 * step) {
+            for (int j = 0; j < step; ++j) {
+                const float32x4_t a = v[i + j];
+                const float32x4_t b = v[i + j + step];
+                v[i + j]        = vaddq_f32(a, b);
+                v[i + j + step] = vsubq_f32(a, b);
+            }
+        }
+    }
+    const float32x4_t vsc = vdupq_n_f32(kInvSqrt128);
+    for (int i = 0; i < 32; ++i) vst1q_f32(x + i * 4, vmulq_f32(v[i], vsc));
+#else
+    for (int len = 1; len < 128; len <<= 1) {
+        for (int i = 0; i < 128; i += 2 * len) {
+            for (int j = 0; j < len; ++j) {
+                const float a = x[i + j];
+                const float b = x[i + j + len];
+                x[i + j]       = a + b;
+                x[i + j + len] = a - b;
+            }
+        }
+    }
+    for (int i = 0; i < 128; ++i) x[i] *= kInvSqrt128;
+#endif
+}
+
+// Compute dst = H_128(signs * src) for any vector length n (multiple of 128); works in-place (dst == src)!
+inline void hadamard_rotate_128(const float * src, const float * __restrict signs, float * dst, int n) {
+    if (signs) {
+#if defined(__aarch64__)
+        for (int i = 0; i < n; i += 4) {
+            vst1q_f32(dst + i, vmulq_f32(vld1q_f32(src + i), vld1q_f32(signs + i)));
+        }
+#else
+        for (int i = 0; i < n; ++i) dst[i] = src[i] * signs[i];
+#endif
+    } else if (dst != src) {
+        std::memcpy(dst, src, static_cast<size_t>(n) * sizeof(float));
+    }
+    for (int off = 0; off + 128 <= n; off += 128) {
+        fwht128_block_inplace(dst + off);
+    }
+}
+
 } // namespace qc

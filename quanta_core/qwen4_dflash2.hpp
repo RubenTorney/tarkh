@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <sys/mman.h>
@@ -24,6 +25,15 @@
 #endif
 
 namespace qc {
+
+// Wave 10: Shared topological speculative draft tree (node 0 = anchor root, parents[0] = -1, parents[t] < t).
+// Used by both Qwen4Dflash2Drafter::draft_tree() and Qwen4Eagle3Drafter::draft_tree().
+struct SpecTree {
+    static constexpr int kMaxNodes = 32;
+    int n_nodes = 0;
+    int32_t tokens[kMaxNodes] = {};
+    int parents[kMaxNodes] = {};
+};
 
 // ============================================================================
 // Wave 9: Native ARM64 i8mm Qwen4 DFlash2 Parallel Block Drafter (DF2P v1)
@@ -58,12 +68,14 @@ public:
     }
 
     bool load(const std::string & path, const TensorInfo * tok_embd, const TensorInfo * output_w,
-              ThreadPool & pool, int draft_vocab = 131072) {
+              ThreadPool & pool, int draft_vocab = 131072,
+              std::function<void(int32_t, float *)> read_embd = {}) {
         unload();
         if (!tok_embd || !output_w) return false;
         pool_ = &pool;
         tok_embd_ = tok_embd;
         output_w_ = output_w;
+        read_embd_ = std::move(read_embd);
 
         fd_ = ::open(path.c_str(), O_RDONLY);
         if (fd_ < 0) {
@@ -272,7 +284,8 @@ public:
             rope_inv_[i] = 1.0 / std::pow(static_cast<double>(rope_theta_), (2.0 * i) / static_cast<double>(HD_));
         }
         mask_emb_.resize(H_);
-        dequant_row(*tok_embd_, mask_token_, mask_emb_.data());
+        if (read_embd_) read_embd_(mask_token_, mask_emb_.data());
+        else dequant_row(*tok_embd_, mask_token_, mask_emb_.data());
 
         // Allocate sliding ring KV cache (FP16 on ARMv8.2 = 10.5 MiB total, exact!) + zero-malloc scratch buffers
         const size_t ring_elems = static_cast<size_t>(NKV_) * kRing * HD_;
@@ -518,7 +531,8 @@ public:
         pool_->begin_active();
 
         // 1. Embed block [anchor_tok, MASK, MASK, ..., MASK] + input_layernorm(layer 0)
-        dequant_row(*tok_embd_, anchor_tok, h_buf_.data());
+        if (read_embd_) read_embd_(anchor_tok, h_buf_.data());
+        else dequant_row(*tok_embd_, anchor_tok, h_buf_.data());
         for (int b = 1; b < B; ++b) {
             std::memcpy(h_buf_.data() + static_cast<size_t>(b) * H_, mask_emb_.data(), static_cast<size_t>(H_) * sizeof(float));
         }
@@ -692,6 +706,254 @@ public:
         return produced;
     }
 
+    // Wave 10: Zero-Extra-Neural-Compute Multi-Branch Tree Draft!
+    // Runs ONE 5-layer B=8 DFlash2 pass, then expands top-2/top-3 branches at uncertain positions
+    // using the ALREADY-computed top-16 logits + Candidate Selector codebooks (< 0.04 ms extra!).
+    int draft_tree(int32_t anchor_tok, int anchor_pos, int max_depth, SpecTree & tree,
+                   float conf_thresh = 0.35f, float branch_thresh = 0.14f, int max_nodes = 12) {
+        tree.n_nodes = 0;
+        if (!loaded_ || max_depth <= 0 || max_nodes < 2) return 0;
+        const int B = block_size_; // 8
+        const int nd = std::min(max_depth, B - 1);
+        const int dyn_cols = 4 * (H_ / group_);
+        const int dyn_half = dyn_cols / 2;
+        const int q_dim = NH_ * HD_;
+        const int kv_dim = NKV_ * HD_;
+        const int cap = std::min(max_nodes, SpecTree::kMaxNodes);
+
+        pool_->begin_active();
+        if (read_embd_) read_embd_(anchor_tok, h_buf_.data());
+        else dequant_row(*tok_embd_, anchor_tok, h_buf_.data());
+        for (int b = 1; b < B; ++b) {
+            std::memcpy(h_buf_.data() + static_cast<size_t>(b) * H_, mask_emb_.data(), static_cast<size_t>(H_) * sizeof(float));
+        }
+        for (int b = 0; b < B; ++b) {
+            rmsnorm_1d(h_buf_.data() + static_cast<size_t>(b) * H_, layers_[0].input_ln,
+                       xn_buf_.data() + static_cast<size_t>(b) * H_, H_, eps_);
+        }
+        alignas(64) float ct_blk[kMaxRows][64], st_blk[kMaxRows][64];
+        for (int b = 0; b < B; ++b) compute_rope_cs(anchor_pos + b, ct_blk[b], st_blk[b]);
+
+        for (int l = 0; l < L_; ++l) {
+            const auto & ly = layers_[l];
+            quant_prepare_pre32(xn_buf_.data(), H_, H_, B);
+            for (int b = 0; b < B; ++b) y_ptrs_[b] = dyn_buf_.data() + static_cast<size_t>(b) * dyn_cols;
+            pool_->parallel_steal(dyn_cols, 32, [&](int r0, int r1) {
+                matvec_packed_q4_0_pre_batch(ly.akp, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+            });
+            run_conv2(xn_buf_.data(), dyn_buf_.data(), dyn_cols, ly.base_a, nullptr, xc_buf_.data(), B);
+
+            quant_prepare_pre32(xc_buf_.data(), H_, H_, B);
+            for (int b = 0; b < B; ++b) {
+                y_ptrs_[b]  = q_buf_.data() + static_cast<size_t>(b) * q_dim;
+                y2_ptrs_[b] = k_buf_.data() + static_cast<size_t>(b) * kv_dim;
+                y3_ptrs_[b] = v_buf_.data() + static_cast<size_t>(b) * kv_dim;
+            }
+            pool_->parallel_steal(q_dim + 2 * kv_dim, 64, [&](int r0, int r1) {
+                if (r0 < q_dim) matvec_packed_q4_0_pre_batch(ly.wq, r0, std::min(r1, q_dim), pre32_ptrs_.data(), B, y_ptrs_.data());
+                const int kv0 = std::max(0, r0 - q_dim), kv1 = std::min(kv_dim, r1 - q_dim);
+                if (kv0 < kv1) matvec_packed_q4_0_pre_batch(ly.wk, kv0, kv1, pre32_ptrs_.data(), B, y2_ptrs_.data());
+                const int vv0 = std::max(0, r0 - q_dim - kv_dim), vv1 = std::min(kv_dim, r1 - q_dim - kv_dim);
+                if (vv0 < vv1) matvec_packed_q4_0_pre_batch(ly.wv, vv0, vv1, pre32_ptrs_.data(), B, y3_ptrs_.data());
+            });
+            for (int b = 0; b < B; ++b) {
+                for (int h = 0; h < NH_; ++h) {
+                    float * qh = q_buf_.data() + (static_cast<size_t>(b) * NH_ + h) * HD_;
+                    rmsnorm_1d(qh, ly.q_norm, qh, HD_, eps_);
+                    apply_rope_neox(qh, ct_blk[b], st_blk[b], HD_);
+                }
+                for (int h = 0; h < NKV_; ++h) {
+                    float * kh = k_buf_.data() + (static_cast<size_t>(b) * NKV_ + h) * HD_;
+                    rmsnorm_1d(kh, ly.k_norm, kh, HD_, eps_);
+                    apply_rope_neox(kh, ct_blk[b], st_blk[b], HD_);
+                }
+            }
+            run_block_attention(l, anchor_pos, B);
+            quant_prepare_pre32(ao_buf_.data(), q_dim, q_dim, B);
+            for (int b = 0; b < B; ++b) y_ptrs_[b] = o_buf_.data() + static_cast<size_t>(b) * H_;
+            pool_->parallel_steal(H_, 64, [&](int r0, int r1) {
+                matvec_packed_q4_0_pre_batch(ly.wo, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+            });
+            run_conv2(o_buf_.data(), dyn_buf_.data() + dyn_half, dyn_cols, ly.base_a + 2 * H_, h_buf_.data(), h_buf_.data(), B);
+            for (int b = 0; b < B; ++b) {
+                rmsnorm_1d(h_buf_.data() + static_cast<size_t>(b) * H_, ly.post_ln,
+                           xn_buf_.data() + static_cast<size_t>(b) * H_, H_, eps_);
+            }
+            quant_prepare_pre32(xn_buf_.data(), H_, H_, B);
+            for (int b = 0; b < B; ++b) y_ptrs_[b] = dyn_buf_.data() + static_cast<size_t>(b) * dyn_cols;
+            pool_->parallel_steal(dyn_cols, 32, [&](int r0, int r1) {
+                matvec_packed_q4_0_pre_batch(ly.mkp, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+            });
+            run_conv2(xn_buf_.data(), dyn_buf_.data(), dyn_cols, ly.base_m, nullptr, xc_buf_.data(), B);
+            quant_prepare_pre32(xc_buf_.data(), H_, H_, B);
+            for (int b = 0; b < B; ++b) {
+                y_ptrs_[b]  = gate_buf_.data() + static_cast<size_t>(b) * I_;
+                y2_ptrs_[b] = up_buf_.data()   + static_cast<size_t>(b) * I_;
+            }
+            pool_->parallel_steal(2 * I_, 64, [&](int r0, int r1) {
+                if (r0 < I_) matvec_packed_q4_0_pre_batch(ly.wgate, r0, std::min(r1, I_), pre32_ptrs_.data(), B, y_ptrs_.data());
+                if (r1 > I_) matvec_packed_q4_0_pre_batch(ly.wup, std::max(0, r0 - I_), r1 - I_, pre32_ptrs_.data(), B, y2_ptrs_.data());
+            });
+            const int total_i = B * I_;
+#if defined(__aarch64__)
+            int ii = 0;
+            for (; ii + 3 < total_i; ii += 4) {
+                vst1q_f32(gate_buf_.data() + ii, vmulq_f32(neon_silu_f32x4(vld1q_f32(gate_buf_.data() + ii)), vld1q_f32(up_buf_.data() + ii)));
+            }
+            for (; ii < total_i; ++ii) gate_buf_[ii] = silu_f(gate_buf_[ii]) * up_buf_[ii];
+#else
+            for (int ii = 0; ii < total_i; ++ii) gate_buf_[ii] = silu_f(gate_buf_[ii]) * up_buf_[ii];
+#endif
+            quant_prepare_pre32(gate_buf_.data(), I_, I_, B);
+            for (int b = 0; b < B; ++b) y_ptrs_[b] = mlp_buf_.data() + static_cast<size_t>(b) * H_;
+            pool_->parallel_steal(H_, 64, [&](int r0, int r1) {
+                matvec_packed_q4_0_pre_batch(ly.wdown, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+            });
+            run_conv2(mlp_buf_.data(), dyn_buf_.data() + dyn_half, dyn_cols, ly.base_m + 2 * H_, h_buf_.data(), h_buf_.data(), B);
+            const float * next_ln = (l + 1 < L_) ? layers_[l + 1].input_ln : final_norm_;
+            float * next_dst = (l + 1 < L_) ? xn_buf_.data() : fn_buf_.data();
+            for (int b = 0; b < B; ++b) {
+                rmsnorm_1d(h_buf_.data() + static_cast<size_t>(b) * H_, next_ln,
+                           next_dst + static_cast<size_t>(b) * H_, H_, eps_);
+            }
+        }
+
+        const float * fn_d = fn_buf_.data() + H_;
+        quant_prepare_pre32(fn_d, H_, H_, nd);
+        for (int i = 0; i < nd; ++i) y_ptrs_[i] = hsel_buf_.data() + static_cast<size_t>(i) * rank_;
+        pool_->parallel_steal(rank_, 32, [&](int r0, int r1) {
+            matvec_packed_q4_0_pre_batch(p_sel_proj_, r0, r1, pre32_ptrs_.data(), nd, y_ptrs_.data());
+        });
+
+        float topval[kMaxDrafts][kTopK];
+        int32_t toptok[kMaxDrafts][kTopK];
+        compute_draft_head_topk(fn_d, nd, topval, toptok);
+        pool_->end_active();
+
+        // Candidate selector helper: returns top-3 (tok, prob) conditioned on (step i, prev_tok)
+        alignas(64) float pred_row[256];
+        alignas(64) float succ_row[256];
+        alignas(64) float vp[256];
+        struct Cand3 { int32_t tok[3]; float prob[3]; int count; };
+        auto score_pos = [&](int i, int32_t prev) -> Cand3 {
+            load_cb_row(pred_cb_, prev, pred_row);
+            const float * hi = hsel_buf_.data() + static_cast<size_t>(i) * rank_;
+            for (int d = 0; d < rank_; ++d) vp[d] = pred_row[d] * hi[d];
+            float sc[kTopK];
+            float bv = -1e30f;
+            for (int j = 0; j < kTopK; ++j) {
+                load_cb_row(succ_cb_, toptok[i][j], succ_row);
+                float dot = 0.0f;
+#if defined(__aarch64__)
+                float32x4_t a0 = vdupq_n_f32(0), a1 = vdupq_n_f32(0), a2 = vdupq_n_f32(0), a3 = vdupq_n_f32(0);
+                for (int d = 0; d < rank_; d += 16) {
+                    a0 = vfmaq_f32(a0, vld1q_f32(succ_row + d +  0), vld1q_f32(vp + d +  0));
+                    a1 = vfmaq_f32(a1, vld1q_f32(succ_row + d +  4), vld1q_f32(vp + d +  4));
+                    a2 = vfmaq_f32(a2, vld1q_f32(succ_row + d +  8), vld1q_f32(vp + d +  8));
+                    a3 = vfmaq_f32(a3, vld1q_f32(succ_row + d + 12), vld1q_f32(vp + d + 12));
+                }
+                dot = vaddvq_f32(vaddq_f32(vaddq_f32(a0, a1), vaddq_f32(a2, a3)));
+#else
+                for (int d = 0; d < rank_; ++d) dot += succ_row[d] * vp[d];
+#endif
+                sc[j] = topval[i][j] + dot;
+                if (sc[j] > bv) bv = sc[j];
+            }
+            float z = 0.0f, p[kTopK];
+            for (int j = 0; j < kTopK; ++j) { p[j] = fast_exp_neg(sc[j] - bv); z += p[j]; }
+            const float inv_z = 1.0f / std::max(z, 1e-12f);
+            for (int j = 0; j < kTopK; ++j) p[j] *= inv_z;
+            int idx[3] = {-1, -1, -1};
+            for (int k = 0; k < 3; ++k) {
+                int best = -1; float bp = -1.0f;
+                for (int j = 0; j < kTopK; ++j) {
+                    if (j == idx[0] || j == idx[1]) continue;
+                    if (p[j] > bp) { bp = p[j]; best = j; }
+                }
+                idx[k] = best;
+            }
+            Cand3 res {};
+            for (int k = 0; k < 3; ++k) {
+                if (idx[k] >= 0) {
+                    res.tok[res.count] = toptok[i][idx[k]];
+                    res.prob[res.count] = p[idx[k]];
+                    ++res.count;
+                }
+            }
+            return res;
+        };
+
+        auto add_node = [&](int32_t tok, int parent) -> int {
+            if (tree.n_nodes >= cap) return -1;
+            const int id = tree.n_nodes++;
+            tree.tokens[id] = tok;
+            tree.parents[id] = parent;
+            return id;
+        };
+
+        // Node 0 = anchor root
+        add_node(anchor_tok, -1);
+
+        // Position 0 candidates conditioned on anchor_tok
+        Cand3 c0 = score_pos(0, anchor_tok);
+        if (c0.count == 0) return 0;
+
+        // Primary branch (top-1 at pos 0 -> greedy conditioned continuation)
+        const int n0_a = add_node(c0.tok[0], 0);
+        int cur_parent = n0_a;
+        int32_t prev_tok = c0.tok[0];
+        int32_t side1_tok = -1;
+        float side1_prob = 0.0f;
+        for (int i = 1; i < nd && tree.n_nodes < cap; ++i) {
+            Cand3 ci = score_pos(i, prev_tok);
+            if (ci.count == 0) break;
+            if (i == 1 && ci.count >= 2 && ci.tok[1] != ci.tok[0]) {
+                side1_tok = ci.tok[1];
+                side1_prob = ci.prob[1];
+            }
+            if (conf_thresh > 0.0f && ci.prob[0] < conf_thresh) break;
+            cur_parent = add_node(ci.tok[0], cur_parent);
+            prev_tok = ci.tok[0];
+        }
+
+        // Optional depth-2 side branch off n0_a (rescues pos-1 top-2 miss!)
+        if (side1_tok >= 0 && side1_prob >= std::max(branch_thresh, 0.18f) && tree.n_nodes < cap) {
+            int p_side = add_node(side1_tok, n0_a);
+            if (p_side >= 0 && nd >= 3 && tree.n_nodes < cap) {
+                Cand3 c2 = score_pos(2, side1_tok);
+                if (c2.count > 0 && c2.prob[0] >= conf_thresh) {
+                    add_node(c2.tok[0], p_side);
+                }
+            }
+        }
+
+        // Secondary branch at pos 0 (rescues pos-0 top-2 miss!)
+        if (c0.count >= 2 && c0.tok[1] != c0.tok[0] && c0.prob[1] >= branch_thresh && tree.n_nodes < cap) {
+            int pb = add_node(c0.tok[1], 0);
+            int32_t pb_tok = c0.tok[1];
+            for (int i = 1; i < std::min(nd, 4) && pb >= 0 && tree.n_nodes < cap; ++i) {
+                Cand3 ci = score_pos(i, pb_tok);
+                if (ci.count == 0 || ci.prob[0] < conf_thresh) break;
+                pb = add_node(ci.tok[0], pb);
+                pb_tok = ci.tok[0];
+            }
+        }
+
+        // Tertiary branch at pos 0 (rescues pos-0 top-3 miss on very uncertain positions!)
+        if (c0.count >= 3 && c0.tok[2] != c0.tok[0] && c0.tok[2] != c0.tok[1] &&
+            c0.prob[2] >= branch_thresh && tree.n_nodes < cap) {
+            int pc = add_node(c0.tok[2], 0);
+            if (pc >= 0 && nd >= 2 && tree.n_nodes < cap) {
+                Cand3 c1 = score_pos(1, c0.tok[2]);
+                if (c1.count > 0 && c1.prob[0] >= conf_thresh) {
+                    add_node(c1.tok[0], pc);
+                }
+            }
+        }
+
+        return tree.n_nodes - 1;
+    }
+
 private:
 #if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
     using RingElem = __fp16;
@@ -731,6 +993,7 @@ private:
     ThreadPool * pool_ = nullptr;
     const TensorInfo * tok_embd_ = nullptr;
     const TensorInfo * output_w_ = nullptr;
+    std::function<void(int32_t, float *)> read_embd_;
 
     int H_ = 2048, L_ = 5, NH_ = 16, NKV_ = 2, HD_ = 128, I_ = 6144;
     int window_ = 2048, block_size_ = 8, group_ = 16, mask_token_ = 248077;

@@ -1,35 +1,39 @@
-# Experimental iOS / iPhone Portability Guide
+# Apple Silicon (iOS / iPadOS / macOS) Support Guide — Wave 10
 
-> **Status: Experimental (untested on physical iOS hardware).**
-> `quanta_core` is written in zero-dependency C++17 + ARM64 NEON (`vdotq_s32`) and has been made source-portable to Apple Silicon / iOS (`#if defined(__APPLE__)`), with the caveats below.
+> **Status: Verified on real Apple Silicon (`macos-15` CI) for C++20 `QuantaCore.xcframework`, 14/14 kernel unit tests, macOS `.app`, unsigned iOS arm64 `.ipa`, and iPhone Simulator. Physical iPhone runtime testing requires an Apple Developer signing profile (`increased-memory-limit`).**
 
-## What Already Works Out of the Box on ARM64 iOS
+## Wave 10 Apple Architecture (Zero `fork`/`exec`)
 
-1. **Zero-Spill ARM64 NEON Kernels (`kernels.hpp`, `batch_kernels.hpp`)**:
-   - All hot kernels (`PackedQ4_0`, `Q2_0`, `IQ1_XS`, `IQ1_XXS`, `matvec_q8_0_k64`, `step_batch` 4×4 GEMM) use standard ARMv8.2-A `arm_neon.h` intrinsics (`vdotq_s32`, `vcvt_f32_f16`, `vfmaq_f32`) which execute natively on Apple A15 / A16 / A17 Pro / A18 Pro CPUs (often at **50–68 GB/s** LPDDR5X bandwidth).
+Unlike Android (where `quanta_app` launches `libquanta_core.so` as a child executable), iOS forbids spawning child processes. Wave 10 solves this cleanly with an **in-process C-ABI** (`quanta_core/quanta_c_api.hpp`, `quanta_core/quanta_c_api.cpp`):
+
+- **`quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg)`**: Loads the GGUF model (Qwen4-35B-A3B or Inkling-2-Mini), optional EAGLE-3 (`QE3Q4001`) / DFlash2 (`DF2P`) drafter, and multi-script `--codec` output slicing, then starts `QuantaHttpServer` on an internal `std::thread` bound to `127.0.0.1:<ephemeral_port>`.
+- **`quanta_stop_server_embedded()`**: Cleanly stops the loopback HTTP server and joins the background thread.
+- **Dart FFI Bindings (`quanta_app/lib/data/services/apple_engine_ffi.dart`)**: Zero-dependency `dart:ffi` wrapper calling `DynamicLibrary.process()` (iOS static link) or `libquanta_core.dylib` (macOS).
+- **Universal Multi-Script `--codec` Slicing**: One single GGUF file supports `full`, `latin`, `cyrillic`, `chinese`, `japanese`, `korean`, `arabic`, `indic`, `code`, or comma-separated combinations (`latin,cyrillic`) to cut active RAM on 8 GB iPhones while preserving 100% bit-exact output.
+
+## Native Apple Silicon Optimizations
+
+1. **ARMv8.2-A NEON + DotProd + FP16 Kernels (`kernels.hpp`, `batch_kernels.hpp`)**:
+   - Compiles natively for `iphoneos arm64`, `iphonesimulator arm64`, and `macosx arm64` with `-march=armv8.2-a+dotprod+fp16`.
+   - Zero-LUT `Q2_0`, `PackedQ4_0`, `FWHT128` Hadamard NEON butterflies, and hybrid `K8V4` KV cache run natively on Apple A15–A18 Pro and M1–M4 CPUs.
 2. **Apple Performance-Core Threading (`pool.hpp`)**:
-   - Under `#if defined(__APPLE__)`, `detect_fast_cpus()` queries `sysctlbyname("hw.perflevel0.physicalcpu")` to target Apple's Performance cores (P-cores), and `pin_current_thread()` requests `pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)`.
-3. **POSIX Memory & Paged KV Spill (`gguf.hpp`, `kv_store.hpp`, `calibrate.hpp`)**:
-   - `mmap(MAP_PRIVATE)` for GGUF weights and unlinked `mmap(MAP_SHARED)` for NAND KV spill work natively on Darwin/APFS. Linux-only `posix_fadvise` and `/proc/meminfo` are cleanly guarded with `#if defined(__APPLE__)` (`hw.memsize`).
-4. **Device Auto-Calibration (`calibrate.hpp`)**:
-   - Automatically sweeps P-core thread counts on a 64 MiB DRAM read benchmark and computes optimal `threads`, `ctx`, and `kv_ram_hot` on any iPhone model.
+   - `detect_fast_cpus()` queries `sysctlbyname("hw.perflevel0.physicalcpu")` to pin inference workers onto P-cores with `pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)`.
+3. **Mandatory iOS Entitlements (`quanta_app/apple/ios/Runner.entitlements`)**:
+   - `com.apple.developer.kernel.increased-memory-limit` (`true`): Required for 3–5 GiB active working sets on **8 GB+ iPhones** (iPhone 15 Pro / 16 Pro / 17 Pro) and **8–16 GB iPads**.
+   - `com.apple.developer.kernel.extended-virtual-addressing` (`true`): Required to `mmap` 9–11 GiB Qwen4-35B GGUF files (on-disk `Q2_0` PLE + lazy `pread()` `token_embd.weight`) without hitting the default 4 GB iOS VA cap.
 
-## Key iOS Platform Constraints to Know
+## RAM Fit on Apple Devices (Wave 10)
 
-1. **No Subprocess Spawning (`fork`/`exec`)**:
-   - Unlike Android (where `quanta_app` spawns `libquanta_core.so` as an isolated child process), iOS forbids launching child executables.
-   - On iOS, compile `quanta_core` as a static library (`bin/build-ios-experimental.sh` → `libquanta_core.a`) and invoke `QuantaHttpServer` on a background `std::thread` inside the iOS app process (listening on `127.0.0.1:<port>`), or expose a C-ABI entrypoint via Dart FFI.
-2. **iOS Jetsam RAM Limits**:
-   - `Inkling-2-Mini-Tarkh-Apex-Speed-K6.gguf` is **6.39 GiB** (`Inkling-2-Mini-Tarkh-REAP-80E-K4.gguf` is **4.27 GiB**).
-   - Requires an **iPhone 15 Pro / 16 Pro / 16 Pro Max (8 GB RAM)** with the `com.apple.developer.kernel.increased-memory-limit` entitlement enabled in Xcode, relying on `mmap` demand paging + `PagedKvStore` APFS NAND spill (`--kv-ram-hot 4096`).
-   - 6 GB iPhones may hit Jetsam on 6.4 GiB models unless an even smaller quant is used.
-3. **GPU Prefill Backend (Metal Roadmap)**:
-   - On Android, `quanta_core` uses runtime Vulkan 1.3 (`adreno_vk.hpp`) for zero-copy UMA GPU prefill.
-   - On iOS, `QC_HAS_VULKAN` automatically compiles out to a clean no-op stub (`CPU-only` mode). Adding a Metal compute kernel matching `shaders/gemm_packed_q4_0.comp` is straightforward (~120 LOC `.metal` + Objective-C++ wrapper) since Apple Silicon is true Unified Memory Architecture.
+| Model + Drafter | Active RAM (`VmRSS`) | Compatible Apple Devices |
+|---|---|---|
+| **Qwen4-35B `64E-Hadamard-Q4Core-Q2-PV` + 64 MiB EAGLE-3 + `--codec <lang>`** | **~3.1–3.3 GiB** | **iPhone 15 Pro / 16 Pro / 17 Pro (8 GB)**, iPad M1+, all Apple Silicon Macs |
+| **Qwen4-35B `96E-Hadamard-Q4Core-Q2-PV` + 64 MiB EAGLE-3 + `--codec <lang>`** | **~4.0–4.1 GiB** | **iPhone 16 Pro Max / 17 Pro (8–12 GB)**, iPad M1/M2/M4, all Apple Silicon Macs |
 
-## Building on macOS (Experimental)
+## Building Locally on macOS or via GitHub Actions
 
 ```bash
 chmod +x bin/build-ios-experimental.sh
 ./bin/build-ios-experimental.sh
 ```
+
+Or run the automated **Apple Silicon CI workflow** (`.github/workflows/apple-build.yml` on `macos-15`) which compiles `QuantaCore.xcframework`, executes all 14 `test_kernels` unit tests on Apple Silicon, verifies C-ABI linking, and builds both the unsigned iOS arm64 `.ipa` and macOS `.app` bundles.

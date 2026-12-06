@@ -152,6 +152,8 @@ struct EngineOptions {
     int ple_cache_mib = 16;         // Wave 8: direct-mapped RAM cache for Qwen4 lazy PLE flash rows (0=off)
     bool kv_k8v4 = false;           // Wave 8: Qwen4 QSA hybrid KV cache (INT8 K exact + Q4_0 V, -38% KV RAM & BW)
     int lookup_max_t = 32;          // Wave 8: SuffixDrafter v5 max draft window (up to 32 tokens on code/editing)
+    std::string codec_spec = "full";// Wave 10: bit-exact multi-script lm_head slicing (full|latin|cyrillic|cjk|japanese|korean|arabic|indic|code or comma-list)
+    int embd_cache_mib = 4;         // Wave 10: direct-mapped RAM cache for lazy pread() token_embd.weight (-250+ MiB RssFile)
 };
 
 struct ShortConvSnapshot {

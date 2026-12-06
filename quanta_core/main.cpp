@@ -5,6 +5,7 @@
 #include "http_server.hpp"
 #include "inkling2.hpp"
 #include "qwen4_dflash2.hpp"
+#include "qwen4_eagle3.hpp"
 #include "qwen4_mtp.hpp"
 #include "qwen4exp.hpp"
 
@@ -30,6 +31,7 @@ int main(int argc, char ** argv) {
     std::string slot_save_path;
     std::string draft_model_path;
     std::string dflash2_path;
+    std::string eagle3_path;
     std::string draft_tap = "block-input";
     std::string hot_head_path;
     bool repack_q4_inplace = false;
@@ -48,6 +50,10 @@ int main(int argc, char ** argv) {
     int df2_vocab = 131072;
 #endif
     bool test_batch_parity = false;
+    bool test_tree_parity = false;
+    bool spec_tree = false;
+    int tree_max_nodes = 12;
+    float tree_branch_thresh = 0.14f;
     bool bench_adreno = false;
     bool run_calibrate = false;
     bool calibrate_json = false;
@@ -86,6 +92,12 @@ int main(int argc, char ** argv) {
         else if (a == "--kv-cold-q4") opts.kv_cold_q4 = true;
         else if (a == "--kv-k8v4") opts.kv_k8v4 = true;
         else if (a == "--ple-cache-mib" && i + 1 < argc) opts.ple_cache_mib = std::atoi(argv[++i]);
+        else if (a == "--embd-cache-mib" && i + 1 < argc) opts.embd_cache_mib = std::atoi(argv[++i]);
+        else if (a == "--codec" && i + 1 < argc) opts.codec_spec = argv[++i];
+        else if (a == "--spec-tree") spec_tree = true;
+        else if (a == "--tree-max-nodes" && i + 1 < argc) tree_max_nodes = std::atoi(argv[++i]);
+        else if (a == "--tree-branch-thresh" && i + 1 < argc) tree_branch_thresh = static_cast<float>(std::atof(argv[++i]));
+        else if (a == "--test-tree-parity") test_tree_parity = true;
         else if (a == "--lookup-max-t" && i + 1 < argc) opts.lookup_max_t = std::atoi(argv[++i]);
         else if (a == "--attn-quest" && i + 1 < argc) opts.attn_quest_budget = std::atoi(argv[++i]);
         else if (a == "--moe-thresh" && i + 1 < argc) opts.moe_drop_thresh = std::atof(argv[++i]);
@@ -94,6 +106,7 @@ int main(int argc, char ** argv) {
         else if (a == "--ctx-probe-warm") ctx_probe_warm = true;
         else if (a == "--draft-model" && i + 1 < argc) draft_model_path = argv[++i];
         else if (a == "--dflash2" && i + 1 < argc) dflash2_path = argv[++i];
+        else if (a == "--eagle3" && i + 1 < argc) eagle3_path = argv[++i];
         else if (a == "--draft-tap" && i + 1 < argc) draft_tap = argv[++i];
         else if (a == "--draft-conf" && i + 1 < argc) draft_conf = std::atof(argv[++i]);
         else if (a == "--df2-vocab" && i + 1 < argc) df2_vocab = std::atoi(argv[++i]);
@@ -160,11 +173,16 @@ int main(int argc, char ** argv) {
     if (repack_q4_inplace || unpack_q4_inplace) {
         {
             int mfd = ::open(model_path.c_str(), O_RDONLY);
-            char magic[4] = {};
+            char magic[8] = {};
             if (mfd >= 0) {
-                if (::pread(mfd, magic, 4, 0) == 4 && std::memcmp(magic, "DF2P", 4) == 0) {
+                const ssize_t rd = ::pread(mfd, magic, 8, 0);
+                if (rd >= 4 && std::memcmp(magic, "DF2P", 4) == 0) {
                     ::close(mfd);
                     return qc::Qwen4Dflash2Drafter::repack_inplace(model_path, unpack_q4_inplace);
+                }
+                if (rd == 8 && std::memcmp(magic, "QE3Q4001", 8) == 0) {
+                    ::close(mfd);
+                    return qc::Qwen4Eagle3Drafter::repack_inplace(model_path, unpack_q4_inplace);
                 }
                 ::close(mfd);
             }
@@ -246,9 +264,9 @@ int main(int argc, char ** argv) {
     gguf.open(model_path);
     gguf.advise_inkling_memory(prefault, lock_ram);
 
-    // When Two-Stage Hot-16k/32k lm_head is active, the cold 201k/248k head is skipped 65-87% of the time:
-    // skip packing the ~248 MiB full output.weight in RAM -> NET -228..250 MiB RAM saved on mobile!
-    if (opts.hot_head_tau > 0.0f &&
+    // When Two-Stage Hot-64K or Wave 10 multi-script `--codec` lm_head is active, skip packing the full ~272 MiB output.weight into RssAnon!
+    const bool codec_sliced = (qc::BpeTokenizer::parse_codec_mask(opts.codec_spec) != qc::BpeTokenizer::kScriptFull);
+    if ((opts.hot_head_tau > 0.0f || codec_sliced) &&
         (!draft_model_path.empty() || !hot_head_path.empty() || gguf.get_str("general.architecture") == "qwen4exp")) {
         opts.pack_lm_head = false;
     }
@@ -258,6 +276,67 @@ int main(int argc, char ** argv) {
     // Auto-dispatch Qwen4Exp (Qwen4-35B-A3B / Qwen3.8-Flash-Next) -> dedicated Zero-LUT NEON/i8mm + pread PLE engine!
     if (gguf.get_str("general.architecture") == "qwen4exp") {
         qc::Qwen4ExpEngine q4(gguf, pool, opts);
+        if (test_tree_parity) {
+            // Wave 10: Exhaustive 10-node branching tree parity + non-contiguous KV/DeltaNet/PLE commit parity test!
+            // Prefix [785, 3974, 13876], then 10-node tree:
+            //   0 (root=39185, p=-1)
+            //   ├── 1 (34208, p=0) ── 2 (916, p=1) ── 3 (279, p=2) ── 4 (3177, p=3)
+            //   │                  └── 8 (561, p=1) ── 9 (314, p=8)
+            //   └── 5 (11, p=0) ── 6 (321, p=5) ── 7 (998, p=6)
+            std::vector<int32_t> prefix = {785, 3974, 13876};
+            const int B = 10;
+            int32_t ttok[B] = {39185, 34208, 916, 279, 3177, 11, 321, 998, 561, 314};
+            int tpar[B]     = {   -1,     0,   1,   2,    3,  0,   5,   6,   1,   8};
+            // Ground truth: run independent B=1 rollouts along every root-to-node path!
+            std::vector<int32_t> ref_top(B, -1);
+            std::vector<std::vector<float>> ref_logits(B);
+            for (int node = 0; node < B; ++node) {
+                std::vector<int> path;
+                for (int c = node; c >= 0; c = tpar[c]) path.push_back(c);
+                std::reverse(path.begin(), path.end());
+                q4.reset_state();
+                for (int32_t id : prefix) q4.step(id, false);
+                for (size_t k = 0; k < path.size(); ++k) {
+                    q4.step(ttok[path[k]], k + 1 == path.size());
+                }
+                ref_logits[node] = q4.logits();
+                ref_top[node] = q4.argmax_logit();
+            }
+            // Also ground-truth 4 post-commit tokens after accepting NON-CONTIGUOUS branch {0, 5, 6, 7}!
+            std::vector<int32_t> post_seq = {5617, 539, 279, 6565};
+            std::vector<int32_t> ref_post_top(post_seq.size(), -1);
+            q4.reset_state();
+            for (int32_t id : prefix) q4.step(id, false);
+            for (int nd : {0, 5, 6, 7}) q4.step(ttok[nd], false);
+            for (size_t k = 0; k < post_seq.size(); ++k) {
+                q4.step(post_seq[k], true);
+                ref_post_top[k] = q4.argmax_logit();
+            }
+            // Now run ONE read-only tree verify pass + commit_spec_verify_path({0,5,6,7}) + 4 follow-up steps!
+            q4.reset_state();
+            q4.step_batch(prefix.data(), static_cast<int>(prefix.size()), -1);
+            q4.begin_spec_verify_tree(B, tpar);
+            q4.step_batch(ttok, B, 0);
+            bool ok = true;
+            for (int node = 0; node < B; ++node) {
+                int gtop = q4.argmax_vec(q4.batch_logits()[node]);
+                float top_diff = std::fabs(q4.batch_logits()[node][ref_top[node]] - ref_logits[node][ref_top[node]]);
+                if (gtop != ref_top[node]) ok = false;
+                std::printf("  [tree-node %d p=%d] ref_top=%d got_top=%d top_logit_diff=%.5f %s\n",
+                            node, tpar[node], ref_top[node], gtop, top_diff, (gtop == ref_top[node]) ? "OK" : "MISMATCH");
+            }
+            const int acc_path[4] = {0, 5, 6, 7};
+            q4.commit_spec_verify_path(acc_path, 4);
+            for (size_t k = 0; k < post_seq.size(); ++k) {
+                q4.step(post_seq[k], true);
+                int gtop = q4.argmax_logit();
+                if (gtop != ref_post_top[k]) ok = false;
+                std::printf("  [post-commit +%zu] ref_top=%d got_top=%d %s\n",
+                            k + 1, ref_post_top[k], gtop, (gtop == ref_post_top[k]) ? "OK" : "MISMATCH");
+            }
+            std::printf("QWEN4EXP TREE VERIFY + COMPACT COMMIT PARITY: %s\n", ok ? "PASS (14/14 exact!)" : "FAIL");
+            return ok ? 0 : 1;
+        }
         if (test_batch_parity) {
             std::vector<int32_t> seq = {785, 3974, 13876, 39185, 34208, 916};
             std::vector<std::vector<float>> ref_logits(seq.size());
@@ -304,20 +383,38 @@ int main(int argc, char ** argv) {
             if (port <= 0) port = 8080;
             qc::BpeTokenizer tok;
             tok.load(gguf);
+            if (codec_sliced) {
+                q4.init_script_codec(tok, opts.codec_spec);
+                const auto & ls = q4.latin_stats();
+                std::printf("quanta_core [qwen4exp] --codec %s active: %d/%d tok (%.1f%%), cold groups %d/%d (%.1f%%), evicted %.1f MiB unused script pages\n",
+                            opts.codec_spec.c_str(), ls.kept_tokens, ls.total_tokens, 100.0 * ls.kept_tokens / std::max(1, ls.total_tokens),
+                            ls.kept_cold_groups, ls.total_cold_groups, 100.0 * ls.kept_cold_groups / std::max(1, ls.total_cold_groups),
+                            ls.evicted_bytes / 1048576.0);
+            }
             if (dflash2_path.empty() && draft_model_path.size() >= 5 &&
                 draft_model_path.substr(draft_model_path.size() - 5) == ".pack") {
                 dflash2_path = draft_model_path;
                 draft_model_path.clear();
             }
             qc::Qwen4Dflash2Drafter srv_df2;
+            qc::Qwen4Eagle3Drafter srv_e3;
             qc::Qwen4MtpDrafter srv_mtp;
-            if (!dflash2_path.empty() && spec_k > 0) {
+            if (!eagle3_path.empty() && spec_k > 0) {
+                if (!spec_k_set) spec_k = 5;
+                if (srv_e3.load(eagle3_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, opts.max_ctx,
+                                [&q4](int32_t tid, float * dst) { q4.read_tok_embd(tid, dst); })) {
+                    q4.set_df2_taps(srv_e3.tap_layers(), /*block_input=*/false);
+                    std::printf("quanta_core [qwen4exp] server loaded EAGLE-3 drafter %s (S=%d, taps=%d, tree=%d, prepack=%d)\n",
+                                eagle3_path.c_str(), srv_e3.shortlist_size(), srv_e3.n_taps(), tree_max_nodes, srv_e3.prepacked() ? 1 : 0);
+                }
+            } else if (!dflash2_path.empty() && spec_k > 0) {
                 if (!spec_k_set) spec_k = 7;
-                if (srv_df2.load(dflash2_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, df2_vocab)) {
+                if (srv_df2.load(dflash2_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, df2_vocab,
+                                 [&q4](int32_t tid, float * dst) { q4.read_tok_embd(tid, dst); })) {
                     const bool blk_in = (draft_tap == "block-input" || draft_tap == "block_input" || draft_tap == "block");
                     q4.set_df2_taps(srv_df2.tap_layers(), blk_in);
-                    std::printf("quanta_core [qwen4exp] server loaded DFlash2 drafter %s (B=%d, spec_k=%d, conf=%.2f, tap=%s, vocab=%d, prepack=%d)\n",
-                                dflash2_path.c_str(), srv_df2.block_size(), spec_k, draft_conf, blk_in ? "block-input" : "output", srv_df2.draft_vocab(), srv_df2.prepacked() ? 1 : 0);
+                    std::printf("quanta_core [qwen4exp] server loaded DFlash2 drafter %s (B=%d, spec_k=%d, conf=%.2f, tree=%d/%d, tap=%s, vocab=%d, prepack=%d)\n",
+                                dflash2_path.c_str(), srv_df2.block_size(), spec_k, draft_conf, spec_tree ? 1 : 0, tree_max_nodes, blk_in ? "block-input" : "output", srv_df2.draft_vocab(), srv_df2.prepacked() ? 1 : 0);
                 }
             } else if (!draft_model_path.empty() && spec_k > 0) {
                 srv_mtp.load(draft_model_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, opts.max_ctx,
@@ -327,11 +424,12 @@ int main(int argc, char ** argv) {
             }
             auto t1 = Clock::now();
             double load_s = std::chrono::duration<double>(t1 - t0).count();
-            std::printf("quanta_core [qwen4exp] server loaded %s (%.2f GiB) in %.2fs | threads=%d | E=%d K=%d | ctx=%d | PLE=%d (%dM) | k8v4=%d | DF2=%d | MTP=%d | lookup=%d\n",
+            std::printf("quanta_core [qwen4exp] server loaded %s (%.2f GiB) in %.2fs | threads=%d | E=%d K=%d | ctx=%d | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d | E3=%d | DF2=%d (tree=%d) | MTP=%d | lookup=%d\n",
                         model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
                         pool.n_threads(), q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
-                        q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, opts.kv_k8v4 ? 1 : 0,
-                        srv_df2.loaded() ? 1 : 0, srv_mtp.loaded() ? 1 : 0, opts.lookup_max_t);
+                        q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, q4.embd_cache_enabled() ? opts.embd_cache_mib : 0,
+                        q4.latin_active() ? opts.codec_spec.c_str() : "full", q4.config().hadamard_moe_mask, opts.kv_k8v4 ? 1 : 0,
+                        srv_e3.loaded() ? 1 : 0, srv_df2.loaded() ? 1 : 0, spec_tree ? 1 : 0, srv_mtp.loaded() ? 1 : 0, opts.lookup_max_t);
             std::fflush(stdout);
             const char * env_key = std::getenv("LLAMA_API_KEY");
             qc::QuantaHttpServer<qc::Qwen4ExpEngine> server(q4, tok, alias, opts.max_ctx, env_key ? env_key : "",
@@ -340,8 +438,19 @@ int main(int argc, char ** argv) {
                                                             srv_mtp.loaded() ? &srv_mtp : nullptr,
                                                             opts.lookup_max_t,
                                                             srv_df2.loaded() ? &srv_df2 : nullptr,
-                                                            draft_conf);
+                                                            draft_conf, spec_tree, tree_max_nodes, tree_branch_thresh,
+                                                            srv_e3.loaded() ? &srv_e3 : nullptr);
             return server.run(host, port);
+        }
+        if (codec_sliced) {
+            qc::BpeTokenizer cli_tok;
+            cli_tok.load(gguf);
+            q4.init_script_codec(cli_tok, opts.codec_spec);
+            const auto & ls = q4.latin_stats();
+            std::printf("quanta_core [qwen4exp] --codec %s active: %d/%d tok (%.1f%%), cold groups %d/%d (%.1f%%), evicted %.1f MiB unused script pages\n",
+                        opts.codec_spec.c_str(), ls.kept_tokens, ls.total_tokens, 100.0 * ls.kept_tokens / std::max(1, ls.total_tokens),
+                        ls.kept_cold_groups, ls.total_cold_groups, 100.0 * ls.kept_cold_groups / std::max(1, ls.total_cold_groups),
+                        ls.evicted_bytes / 1048576.0);
         }
         auto t1 = Clock::now();
         double load_s = std::chrono::duration<double>(t1 - t0).count();
@@ -352,11 +461,23 @@ int main(int argc, char ** argv) {
             draft_model_path.clear();
         }
         qc::Qwen4Dflash2Drafter df2;
+        qc::Qwen4Eagle3Drafter e3;
         qc::Qwen4MtpDrafter mtp;
-        if (!dflash2_path.empty() && spec_k > 0) {
+        if (!eagle3_path.empty() && spec_k > 0) {
+            if (!spec_k_set) spec_k = 5;
+            auto te_load0 = Clock::now();
+            if (e3.load(eagle3_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, opts.max_ctx,
+                        [&q4](int32_t tid, float * dst) { q4.read_tok_embd(tid, dst); })) {
+                q4.set_df2_taps(e3.tap_layers(), /*block_input=*/false);
+                double e3_s = std::chrono::duration<double>(Clock::now() - te_load0).count();
+                std::printf("quanta_core [qwen4exp] loaded EAGLE-3 drafter %s in %.2fs (S=%d, taps=%d, tree=%d, prepack=%d)\n",
+                            eagle3_path.c_str(), e3_s, e3.shortlist_size(), e3.n_taps(), tree_max_nodes, e3.prepacked() ? 1 : 0);
+            }
+        } else if (!dflash2_path.empty() && spec_k > 0) {
             if (!spec_k_set) spec_k = 7;
             auto td_load0 = Clock::now();
-            if (df2.load(dflash2_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, df2_vocab)) {
+            if (df2.load(dflash2_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, df2_vocab,
+                         [&q4](int32_t tid, float * dst) { q4.read_tok_embd(tid, dst); })) {
                 const bool blk_in = (draft_tap == "block-input" || draft_tap == "block_input" || draft_tap == "block");
                 q4.set_df2_taps(df2.tap_layers(), blk_in);
                 double df2_s = std::chrono::duration<double>(Clock::now() - td_load0).count();
@@ -372,10 +493,11 @@ int main(int argc, char ** argv) {
             std::printf("quanta_core [qwen4exp] loaded native MTP drafter %s in %.2fs (spec_k=%d, min_p=%.2f, draft_vocab=16384)\n",
                         draft_model_path.c_str(), mtp_s, spec_k, spec_min_p);
         }
-        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | PLE=%d (%dM) | k8v4=%d | lookup=%d | DF2=%d | prepack=%d pack_q4=%d | adreno=%d\n",
+        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | PLE=%d (%dM) | embd=%dM | codec=%s | k8v4=%d | lookup=%d | DF2=%d | prepack=%d pack_q4=%d | adreno=%d\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s, pool.n_threads(),
                     q4.config().n_layer, q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
-                    q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, opts.kv_k8v4 ? 1 : 0, opts.lookup_max_t,
+                    q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, q4.embd_cache_enabled() ? opts.embd_cache_mib : 0,
+                    q4.latin_active() ? "latin" : "full", opts.kv_k8v4 ? 1 : 0, opts.lookup_max_t,
                     df2.loaded() ? 1 : 0, q4.prepacked_q4() ? 1 : 0, q4.packed_q4_count(), q4.adreno_active() ? 1 : 0);
         std::fflush(stdout);
         qc::SuffixDrafterV5 suffix;
@@ -384,6 +506,7 @@ int main(int argc, char ** argv) {
             q4.reset_profile();
             suffix.reset();
             if (df2.loaded()) df2.reset();
+            if (e3.loaded()) e3.reset();
             if (mtp.loaded()) mtp.reset();
             long flt0 = read_majflt();
             auto tp0 = Clock::now();
@@ -391,6 +514,9 @@ int main(int argc, char ** argv) {
             q4.step_batch(prompt_ids.data(), P, P - 1, mtp.loaded());
             if (df2.loaded()) {
                 df2.update_context(q4.batch_taps().data(), P, 0);
+            }
+            if (e3.loaded()) {
+                e3.commit_accepted(q4.batch_taps().data(), prompt_ids.data(), P);
             }
             auto tp1 = Clock::now();
             long flt1 = read_majflt();
@@ -402,7 +528,7 @@ int main(int argc, char ** argv) {
             auto td0 = Clock::now();
             int total_drafted = 0, total_accepted = 0, verify_steps = 0, plain_steps = 0, suffix_rds = 0, df2_rds = 0;
             double df2_draft_ms = 0.0, df2_ctx_ms = 0.0, verify_ms = 0.0;
-            const bool use_spec = (spec_k > 0) && (df2.loaded() || mtp.loaded() || opts.lookup_max_t > 0);
+            const bool use_spec = (spec_k > 0) && (e3.loaded() || df2.loaded() || mtp.loaded() || opts.lookup_max_t > 0);
             if (use_spec) {
                 std::vector<int32_t> hist = prompt_ids;
                 std::vector<float> cur_h;
@@ -419,18 +545,34 @@ int main(int argc, char ** argv) {
                     cand[0] = next_id;
                     int n_draft = 0;
                     bool used_suffix = false;
+                    bool used_tree = false;
+                    qc::SpecTree tree {};
 
                     if (opts.lookup_max_t > 0 && rem > 1) {
                         const int max_lookup = std::min({63, opts.lookup_max_t, rem - 1});
                         int mlen = 0;
                         const int s_n = suffix.propose(hist, next_id, max_lookup, cand + 1, &mlen, /*min_mlen=*/3);
-                        if (s_n > 0 && (!(df2.loaded() || mtp.loaded()) || (mlen >= 4 && s_n >= 4))) {
+                        if (s_n > 0 && (!(e3.loaded() || df2.loaded() || mtp.loaded()) || (mlen >= 4 && s_n >= 4))) {
                             n_draft = s_n;
                             used_suffix = true;
                             ++suffix_rds;
                         }
                     }
-                    if (n_draft == 0 && df2.loaded() && rem > 1) {
+                    if (n_draft == 0 && e3.loaded() && rem > 1) {
+                        const int k_try = std::min({spec_k, rem - 1, 5});
+                        const int max_n = std::min({tree_max_nodes, opts.max_ctx - 3 - base_pos, qc::SpecTree::kMaxNodes});
+                        auto tdr0 = Clock::now();
+                        n_draft = e3.draft_tree(next_id, k_try, tree, max_n, tree_branch_thresh, 0.10f);
+                        df2_draft_ms += std::chrono::duration<double, std::milli>(Clock::now() - tdr0).count();
+                        if (n_draft > 0) { used_tree = true; ++df2_rds; }
+                    } else if (n_draft == 0 && df2.loaded() && spec_tree && rem > 1) {
+                        const int k_try = std::min({df2.max_drafts(), spec_k, rem - 1});
+                        const int max_n = std::min({tree_max_nodes, opts.max_ctx - 3 - base_pos, qc::SpecTree::kMaxNodes});
+                        auto tdr0 = Clock::now();
+                        n_draft = df2.draft_tree(next_id, base_pos, k_try, tree, draft_conf, tree_branch_thresh, max_n);
+                        df2_draft_ms += std::chrono::duration<double, std::milli>(Clock::now() - tdr0).count();
+                        if (n_draft > 0) { used_tree = true; ++df2_rds; }
+                    } else if (n_draft == 0 && df2.loaded() && rem > 1) {
                         const int k_try = std::min({df2.max_drafts(), spec_k, rem - 1});
                         auto tdr0 = Clock::now();
                         n_draft = df2.draft(next_id, base_pos, k_try, cand + 1, nullptr, draft_conf);
@@ -462,11 +604,73 @@ int main(int argc, char ** argv) {
                             df2.update_context(q4.last_tap().data(), 1, base_pos);
                             df2_ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                         }
+                        if (e3.loaded()) {
+                            auto tc0 = Clock::now();
+                            e3.commit_accepted(q4.last_tap().data(), &next_id, 1);
+                            df2_ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                        }
                         plain_steps += 1;
                         hist.push_back(next_id);
                         if (mtp.loaded()) cur_h = q4.last_res_hc();
                         next_id = q4.argmax_logit();
                         gen_ids.push_back(next_id);
+                        continue;
+                    }
+
+                    if (used_tree) {
+                        const int B = tree.n_nodes;
+                        total_drafted += n_draft;
+                        auto tv0 = Clock::now();
+                        q4.begin_spec_verify_tree(B, tree.parents);
+                        q4.step_batch(tree.tokens, B, 0);
+                        verify_ms += std::chrono::duration<double, std::milli>(Clock::now() - tv0).count();
+                        hist.push_back(next_id);
+                        verify_steps += 1;
+
+                        int acc_nodes[qc::SpecTree::kMaxNodes];
+                        int n_acc_path = 0;
+                        acc_nodes[n_acc_path++] = 0;
+                        int cur = 0;
+                        int32_t bonus = -1;
+                        while (true) {
+                            const int32_t pred = q4.argmax_vec(q4.batch_logits()[cur]);
+                            int matched = -1;
+                            for (int ch = cur + 1; ch < B; ++ch) {
+                                if (tree.parents[ch] == cur && tree.tokens[ch] == pred) { matched = ch; break; }
+                            }
+                            if (matched >= 0) {
+                                acc_nodes[n_acc_path++] = matched;
+                                total_accepted += 1;
+                                hist.push_back(pred);
+                                if (static_cast<int>(gen_ids.size()) < decode_steps) gen_ids.push_back(pred);
+                                cur = matched;
+                                if (static_cast<int>(gen_ids.size()) >= decode_steps) break;
+                            } else {
+                                bonus = pred;
+                                break;
+                            }
+                        }
+                        if (bonus >= 0 && static_cast<int>(gen_ids.size()) < decode_steps) gen_ids.push_back(bonus);
+                        auto tc_v = Clock::now();
+                        q4.commit_spec_verify_path(acc_nodes, n_acc_path);
+                        verify_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc_v).count();
+                        if (df2.loaded() || e3.loaded()) {
+                            auto tc0 = Clock::now();
+                            const size_t tdim = static_cast<size_t>(q4.df2_n_taps()) * q4.config().n_embd;
+                            std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
+                            int32_t gtoks[qc::SpecTree::kMaxNodes];
+                            for (int k = 0; k < n_acc_path; ++k) {
+                                gtoks[k] = tree.tokens[acc_nodes[k]];
+                                std::memcpy(gtaps.data() + static_cast<size_t>(k) * tdim,
+                                            q4.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
+                                            tdim * sizeof(float));
+                            }
+                            if (df2.loaded()) df2.update_context(gtaps.data(), n_acc_path, base_pos);
+                            if (e3.loaded())  e3.commit_accepted(gtaps.data(), gtoks, n_acc_path);
+                            df2_ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                        }
+                        suffix.note_accept(0);
+                        next_id = (bonus >= 0) ? bonus : q4.argmax_vec(q4.batch_logits()[cur]);
                         continue;
                     }
 
@@ -503,6 +707,11 @@ int main(int argc, char ** argv) {
                     if (df2.loaded()) {
                         auto tc0 = Clock::now();
                         df2.update_context(q4.batch_taps().data(), 1 + n_acc, base_pos);
+                        df2_ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                    }
+                    if (e3.loaded()) {
+                        auto tc0 = Clock::now();
+                        e3.commit_accepted(q4.batch_taps().data(), cand, 1 + n_acc);
                         df2_ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                     }
                     suffix.note_accept(used_suffix ? n_acc : 0);

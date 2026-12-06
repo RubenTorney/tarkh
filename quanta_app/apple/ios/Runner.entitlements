@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Required for 3-5 GiB GGUF working sets on 8 GB+ iPhones (iPhone 15 Pro / 16 Pro / 17 Pro) -->
+	<key>com.apple.developer.kernel.increased-memory-limit</key>
+	<true/>
+	<!-- Required to mmap 9-11 GiB Qwen4-35B GGUF files (on-disk PLE + lazy embeddings) into 64-bit VA space -->
+	<key>com.apple.developer.kernel.extended-virtual-addressing</key>
+	<true/>
+</dict>
+</plist>

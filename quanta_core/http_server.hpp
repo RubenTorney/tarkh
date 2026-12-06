@@ -3,6 +3,7 @@
 #include "bpe.hpp"
 #include "inkling2.hpp"
 #include "qwen4_dflash2.hpp"
+#include "qwen4_eagle3.hpp"
 #include "qwen4_mtp.hpp"
 #include "qwen4exp.hpp"
 #include "speculate.hpp"
@@ -24,9 +25,14 @@
 #include <string>
 #include <string_view>
 #include <cctype>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <vector>
+
+#ifndef MSG_NOSIGNAL
+#define MSG_NOSIGNAL 0
+#endif
 
 namespace qc {
 
@@ -244,20 +250,41 @@ public:
                      Qwen4MtpDrafter * q4_mtp = nullptr,
                      int lookup_max_t = 32,
                      Qwen4Dflash2Drafter * q4_df2 = nullptr,
-                     float draft_conf = 0.35f)
+                     float draft_conf = 0.35f,
+                     bool spec_tree = false,
+                     int tree_max_nodes = 12,
+                     float tree_branch_thresh = 0.14f,
+                     Qwen4Eagle3Drafter * q4_e3 = nullptr)
         : engine_(engine), tok_(tok), alias_(std::move(alias)),
           max_ctx_(max_ctx), api_key_(std::move(api_key)),
           slot_save_path_(std::move(slot_save_path)),
           eagle_(eagle), pool_(pool), spec_k_(spec_k), spec_min_p_(spec_min_p),
-          q4_mtp_(q4_mtp), q4_df2_(q4_df2), draft_conf_(draft_conf), lookup_max_t_(lookup_max_t),
+          q4_mtp_(q4_mtp), q4_df2_(q4_df2), q4_e3_(q4_e3), draft_conf_(draft_conf),
+          spec_tree_(spec_tree), tree_max_nodes_(tree_max_nodes), tree_branch_thresh_(tree_branch_thresh),
+          lookup_max_t_(lookup_max_t),
           rng_(std::random_device{}()) {}
 
-    int run(const std::string & host, int port) {
+    void stop() {
+        stop_flag_.store(true, std::memory_order_release);
+        const int fd = listen_fd_.exchange(-1, std::memory_order_acq_rel);
+        if (fd >= 0) {
+            ::shutdown(fd, SHUT_RDWR);
+            ::close(fd);
+        }
+    }
+
+    int bound_port() const { return bound_port_.load(std::memory_order_acquire); }
+
+    int run(const std::string & host, int port, std::function<void(int)> on_listening = {}) {
         std::signal(SIGPIPE, SIG_IGN);
+        stop_flag_.store(false, std::memory_order_release);
         int srv = ::socket(AF_INET, SOCK_STREAM, 0);
         if (srv < 0) { std::perror("socket"); return 1; }
         int opt = 1;
         ::setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+#if defined(SO_NOSIGPIPE)
+        ::setsockopt(srv, SOL_SOCKET, SO_NOSIGPIPE, &opt, sizeof(opt));
+#endif
 
         sockaddr_in addr {};
         addr.sin_family = AF_INET;
@@ -269,22 +296,39 @@ public:
             ::close(srv);
             return 1;
         }
+        socklen_t alen = sizeof(addr);
+        if (::getsockname(srv, reinterpret_cast<sockaddr *>(&addr), &alen) == 0) {
+            port = static_cast<int>(ntohs(addr.sin_port));
+        }
         if (::listen(srv, 8) < 0) {
             std::perror("listen");
             ::close(srv);
             return 1;
         }
+        listen_fd_.store(srv, std::memory_order_release);
+        bound_port_.store(port, std::memory_order_release);
+        if (on_listening) on_listening(port);
         std::printf("quanta_core server listening on http://%s:%d (alias=%s ctx=%d)\n",
                     host.c_str(), port, alias_.c_str(), max_ctx_);
         std::fflush(stdout);
 
-        while (true) {
+        while (!stop_flag_.load(std::memory_order_acquire)) {
+            struct pollfd pfd { srv, POLLIN, 0 };
+            const int pr = ::poll(&pfd, 1, 100);
+            if (pr <= 0) continue;
+            if (stop_flag_.load(std::memory_order_acquire)) break;
             int client = ::accept(srv, nullptr, nullptr);
             if (client < 0) continue;
+#if defined(SO_NOSIGPIPE)
+            int one = 1;
+            ::setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+#endif
             handle_client(client);
             ::close(client);
         }
-        ::close(srv);
+        const int fd = listen_fd_.exchange(-1, std::memory_order_acq_rel);
+        if (fd >= 0) ::close(fd);
+        bound_port_.store(0, std::memory_order_release);
         return 0;
     }
 
@@ -301,11 +345,18 @@ private:
     float spec_min_p_ = 0.50f;
     Qwen4MtpDrafter * q4_mtp_ = nullptr;
     Qwen4Dflash2Drafter * q4_df2_ = nullptr;
+    Qwen4Eagle3Drafter * q4_e3_ = nullptr;
     float draft_conf_ = 0.35f;
+    bool spec_tree_ = false;
+    int tree_max_nodes_ = 12;
+    float tree_branch_thresh_ = 0.14f;
     int lookup_max_t_ = 32;
     SuffixDrafterV5 suffix_;
     std::mt19937_64 rng_;
     std::vector<int32_t> cached_ids_;
+    std::atomic<bool> stop_flag_{false};
+    std::atomic<int> listen_fd_{-1};
+    std::atomic<int> bound_port_{0};
 
     static bool is_safe_filename(const std::string & name) {
         if (name.empty() || name.size() > 200) return false;
@@ -779,6 +830,10 @@ private:
                     }
                     q4_df2_->update_context(engine_.batch_taps().data(), static_cast<int>(chunk), static_cast<int>(i));
                 }
+                if (q4_e3_ && q4_e3_->loaded()) {
+                    if (i == cache_n && cache_n == 0) q4_e3_->reset();
+                    q4_e3_->commit_accepted(engine_.batch_taps().data(), prompt_ids.data() + i, static_cast<int>(chunk));
+                }
             }
             for (size_t j = 0; j < chunk; ++j) cached_ids_.push_back(prompt_ids[i + j]);
             i += chunk;
@@ -882,25 +937,38 @@ private:
                 // Never falls through to Inkling2 path so DeltaNet/PLE state is ALWAYS exact.
                 const int base_pos = engine_.pos();
                 const int max_rem = std::min(max_tokens - predicted_n, max_ctx_ - 3 - base_pos);
+                const bool has_e3  = (q4_e3_  && q4_e3_->loaded());
                 const bool has_df2 = (q4_df2_ && q4_df2_->loaded());
                 const bool has_mtp = (q4_mtp_ && q4_mtp_->loaded());
                 int32_t verify[65];
                 verify[0] = next_id;
                 int n_draft = 0;
                 bool used_suffix = false;
+                bool used_tree = false;
+                SpecTree tree {};
 
                 if (spec_k_ > 0 && max_rem > 0) {
                     if (lookup_max_t_ > 0) {
                         const int max_lookup = std::min({63, lookup_max_t_, max_rem});
                         int mlen = 0;
-                        const int min_suf = (has_df2 || has_mtp) ? 3 : 4;
+                        const int min_suf = (has_e3 || has_df2 || has_mtp) ? 3 : 4;
                         const int s_n = suffix_.propose(cached_ids_, next_id, max_lookup, verify + 1, &mlen, min_suf);
-                        if (s_n > 0 && (!(has_df2 || has_mtp) || (mlen >= 4 && s_n >= 4))) {
+                        if (s_n > 0 && (!(has_e3 || has_df2 || has_mtp) || (mlen >= 4 && s_n >= 4))) {
                             n_draft = s_n;
                             used_suffix = true;
                         }
                     }
-                    if (n_draft == 0 && has_df2) {
+                    if (n_draft == 0 && has_e3 && max_rem >= 1 && (base_pos + tree_max_nodes_ < max_ctx_ - 2)) {
+                        const int max_d = std::min({spec_k_, max_rem, 5});
+                        const int max_n = std::min({tree_max_nodes_, max_ctx_ - 3 - base_pos, SpecTree::kMaxNodes});
+                        n_draft = q4_e3_->draft_tree(next_id, max_d, tree, max_n, tree_branch_thresh_, 0.10f);
+                        used_tree = (n_draft > 0);
+                    } else if (n_draft == 0 && has_df2 && spec_tree_ && max_rem >= 2 && (base_pos + tree_max_nodes_ < max_ctx_ - 2)) {
+                        const int max_d = std::min({q4_df2_->max_drafts(), spec_k_, max_rem});
+                        const int max_n = std::min({tree_max_nodes_, max_ctx_ - 3 - base_pos, SpecTree::kMaxNodes});
+                        n_draft = q4_df2_->draft_tree(next_id, base_pos, max_d, tree, draft_conf_, tree_branch_thresh_, max_n);
+                        used_tree = (n_draft > 0);
+                    } else if (n_draft == 0 && has_df2) {
                         const int max_d = std::min({q4_df2_->max_drafts(), spec_k_, max_rem});
                         n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_);
                     } else if (n_draft == 0 && has_mtp && base_pos > 0) {
@@ -926,9 +994,96 @@ private:
                     }
                     engine_.step(next_id, true);
                     if (has_df2) q4_df2_->update_context(engine_.last_tap().data(), 1, base_pos);
+                    if (has_e3)  q4_e3_->commit_accepted(engine_.last_tap().data(), &next_id, 1);
                     cached_ids_.push_back(next_id);
                     cur_res_hc = engine_.last_res_hc();
                     next_id = sample_token(temperature, top_p, logit_bias);
+                    continue;
+                }
+
+                if (used_tree) {
+                    const int B = tree.n_nodes;
+                    engine_.begin_spec_verify_tree(B, tree.parents);
+                    engine_.step_batch(tree.tokens, B, 0);
+                    cached_ids_.push_back(next_id);
+                    spec_drafted += n_draft;
+
+                    int acc_nodes[SpecTree::kMaxNodes];
+                    int n_acc_path = 0;
+                    acc_nodes[n_acc_path++] = 0;
+                    int cur = 0;
+                    int32_t bonus = -1;
+                    bool ended = false;
+                    while (true) {
+                        const int32_t target_tok = sample_from(engine_.batch_logits()[cur], temperature, top_p, logit_bias);
+                        int matched_child = -1;
+                        for (int ch = cur + 1; ch < B; ++ch) {
+                            if (tree.parents[ch] == cur && tree.tokens[ch] == target_tok) {
+                                matched_child = ch;
+                                break;
+                            }
+                        }
+                        if (matched_child >= 0) {
+                            acc_nodes[n_acc_path++] = matched_child;
+                            ++spec_accepted;
+                            bool d_stop = false;
+                            if (!emit_accepted(target_tok, d_stop)) {
+                                engine_.commit_spec_verify_path(acc_nodes, n_acc_path);
+                                if (has_df2) {
+                                    const size_t tdim = static_cast<size_t>(engine_.df2_n_taps()) * engine_.config().n_embd;
+                                    std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
+                                    for (int k = 0; k < n_acc_path; ++k) {
+                                        std::memcpy(gtaps.data() + static_cast<size_t>(k) * tdim,
+                                                    engine_.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
+                                                    tdim * sizeof(float));
+                                    }
+                                    q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                                }
+                                cached_ids_.push_back(target_tok);
+                                if (!client_ok) return;
+                                ended = true;
+                                break;
+                            }
+                            cached_ids_.push_back(target_tok);
+                            cur = matched_child;
+                            if (predicted_n >= max_tokens || base_pos + n_acc_path >= max_ctx_ - 2) {
+                                engine_.commit_spec_verify_path(acc_nodes, n_acc_path);
+                                if (has_df2) {
+                                    const size_t tdim = static_cast<size_t>(engine_.df2_n_taps()) * engine_.config().n_embd;
+                                    std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
+                                    for (int k = 0; k < n_acc_path; ++k) {
+                                        std::memcpy(gtaps.data() + static_cast<size_t>(k) * tdim,
+                                                    engine_.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
+                                                    tdim * sizeof(float));
+                                    }
+                                    q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                                }
+                                ended = true;
+                                break;
+                            }
+                        } else {
+                            bonus = target_tok;
+                            break;
+                        }
+                    }
+                    if (ended) break;
+                    engine_.commit_spec_verify_path(acc_nodes, n_acc_path);
+                    if (has_df2 || has_e3) {
+                        const size_t tdim = static_cast<size_t>(engine_.df2_n_taps()) * engine_.config().n_embd;
+                        std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
+                        int32_t gtoks[SpecTree::kMaxNodes];
+                        for (int k = 0; k < n_acc_path; ++k) {
+                            gtoks[k] = tree.tokens[acc_nodes[k]];
+                            std::memcpy(gtaps.data() + static_cast<size_t>(k) * tdim,
+                                        engine_.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
+                                        tdim * sizeof(float));
+                        }
+                        if (has_df2) q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                        if (has_e3)  q4_e3_->commit_accepted(gtaps.data(), gtoks, n_acc_path);
+                    }
+                    suffix_.note_accept(0);
+                    cur_res_hc = engine_.batch_res_hc()[acc_nodes[n_acc_path - 1]];
+                    next_id = bonus;
                     continue;
                 }
 
@@ -970,6 +1125,7 @@ private:
                 if (ended) break;
                 engine_.commit_spec_verify(1 + n_acc);
                 if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                if (has_e3)  q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
                 if (used_suffix) suffix_.note_accept(n_acc);
                 else suffix_.note_accept(0);
                 if (has_mtp && base_pos > 0) {

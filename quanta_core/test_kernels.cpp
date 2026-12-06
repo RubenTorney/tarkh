@@ -410,6 +410,84 @@ int main() {
         assert(std::memcmp(mem.data(), orig.data(), mem.size()) == 0);
     }
 
+    // 13) Wave 10: Test bit-exact Multi-Script `--codec` UTF-8 piece classifier (Latin, Russian/Cyrillic, Chinese/CJK, Japanese, Korean, Arabic, Indic, Code)
+    {
+        using T = qc::BpeTokenizer;
+        // Latin (FR/EN/ES/DE/EU + Code + Greek math + Arrows)
+        assert(T::is_latin_codec_piece("def fibonacci(n):"));
+        assert(T::is_latin_codec_piece("éléphant café œuvre naïve déjà €"));
+        assert(T::is_latin_codec_piece("Español ñ ¿¡ Deutsch ß ü ö"));
+        assert(T::is_latin_codec_piece("O(n log n) → ∑ λ ≥ 0 ✅"));
+        assert(T::is_latin_codec_piece("\xC3"));          // single-byte fallback
+        assert(T::is_latin_codec_piece("a\xC3"));         // trailing Latin lead byte
+        assert(T::is_latin_codec_piece(" \xE2\x82"));     // trailing Euro/Punct prefix
+        assert(!T::is_latin_codec_piece(""));
+        assert(!T::is_latin_codec_piece("中文"));
+        assert(!T::is_latin_codec_piece("日本語"));
+        assert(!T::is_latin_codec_piece("한국어"));
+        assert(!T::is_latin_codec_piece("Привет"));
+        assert(!T::is_latin_codec_piece("مرحبا"));
+        assert(!T::is_latin_codec_piece("hello世界"));
+        assert(!T::is_latin_codec_piece("\xE4\xB8"));     // partial CJK lead sequence
+        assert(!T::is_latin_codec_piece("\xB8\xAD"));     // leading UTF-8 continuation fragment
+
+        // Russian / Cyrillic
+        const uint32_t m_ru = T::parse_codec_mask("cyrillic");
+        assert(T::is_script_codec_piece("Привет мир", m_ru));
+        assert(T::is_script_codec_piece("def foo(): # код", m_ru));
+        assert(!T::is_script_codec_piece("中文", m_ru));
+        assert(!T::is_script_codec_piece("日本語", m_ru));
+
+        // Chinese / CJK
+        const uint32_t m_zh = T::parse_codec_mask("chinese");
+        assert(T::is_script_codec_piece("中文模型优化", m_zh));
+        assert(T::is_script_codec_piece("return 42; // 注释", m_zh));
+        assert(!T::is_script_codec_piece("Привет", m_zh));
+        assert(!T::is_script_codec_piece("한국어", m_zh));
+
+        // Japanese (Hiragana + Katakana + Kanji + ASCII/Code)
+        const uint32_t m_ja = T::parse_codec_mask("japanese");
+        assert(T::is_script_codec_piece("こんにちはカタカナ日本語", m_ja));
+        assert(!T::is_script_codec_piece("Привет", m_ja));
+        assert(!T::is_script_codec_piece("한국어", m_ja));
+
+        // Korean + Arabic + Multi-script combo (latin,cyrillic,japanese)
+        assert(T::is_script_codec_piece("한국어 테스트", T::parse_codec_mask("korean")));
+        assert(T::is_script_codec_piece("مرحبا بالعالم", T::parse_codec_mask("arabic")));
+        const uint32_t m_mix = T::parse_codec_mask("latin,cyrillic,japanese");
+        assert(T::is_script_codec_piece("café", m_mix));
+        assert(T::is_script_codec_piece("Привет", m_mix));
+        assert(T::is_script_codec_piece("こんにちは", m_mix));
+        assert(!T::is_script_codec_piece("한국어", m_mix));
+        assert(!T::is_script_codec_piece("مرحبا", m_mix));
+        assert(T::parse_codec_mask("full") == T::kScriptFull);
+    }
+
+    // 14) Wave 10: Test Block-128 Randomized Walsh-Hadamard (FWHT) involution & exact inner-product invariance
+    {
+        constexpr int N = 512;
+        float x[N], w[N], signs[N], xr[N], wr[N], xback[N];
+        for (int i = 0; i < N; ++i) { x[i] = dist(rng); w[i] = dist(rng); }
+        qc::hadamard_make_signs(0x5441524Bu, 7, 1, N, signs);
+        // Inner-product invariance: <H_128(D w), H_128(D x)> == <w, x>
+        qc::hadamard_rotate_128(x, signs, xr, N);
+        qc::hadamard_rotate_128(w, signs, wr, N);
+        float dot_ref = 0.0f, dot_rot = 0.0f;
+        for (int i = 0; i < N; ++i) { dot_ref += w[i] * x[i]; dot_rot += wr[i] * xr[i]; }
+        if (!near(dot_rot, dot_ref, 1e-4f)) {
+            std::fprintf(stderr, "FWHT128 inner-product invariance fail: got=%f ref=%f\n", dot_rot, dot_ref);
+            return 1;
+        }
+        // Involution: D * H_128(H_128(D * x)) == x
+        qc::hadamard_rotate_128(xr, nullptr, xback, N);
+        for (int i = 0; i < N; ++i) {
+            if (!near(xback[i] * signs[i], x[i], 1e-5f)) {
+                std::fprintf(stderr, "FWHT128 involution fail at %d: got=%f ref=%f\n", i, xback[i] * signs[i], x[i]);
+                return 1;
+            }
+        }
+    }
+
     std::printf("ALL QUANTA_CORE KERNEL & PARSER UNIT TESTS PASSED!\n");
     return 0;
 }

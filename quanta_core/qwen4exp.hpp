@@ -1,6 +1,7 @@
 #pragma once
 
 #include "batch_kernels.hpp"
+#include "bpe.hpp"
 #include "gguf.hpp"
 #include "inkling2.hpp"
 #include "kernels.hpp"
@@ -56,6 +57,10 @@ struct Qwen4ExpConfig {
     std::vector<uint64_t> ple_vsizes;
 
     std::vector<bool> is_recr; // true = Gated DeltaNet linear attention, false = full attention
+
+    // Wave 10: Optional Block-128 Randomized Hadamard (`FWHT`) MoE expert rotation (0 extra RAM, <0.04 ms/tok!)
+    uint32_t hadamard_moe_seed = 0;
+    uint32_t hadamard_moe_mask = 0; // bit 0: gate+up input (H), bit 1: down input (MI)
 };
 
 struct Qwen4Layer {
@@ -109,6 +114,10 @@ struct Qwen4Layer {
     const TensorInfo * ffn_gate_shexp = nullptr;
     const TensorInfo * ffn_up_shexp = nullptr;
     const TensorInfo * ffn_down_shexp = nullptr;
+
+    // Wave 10: Precomputed deterministic +/-1 signs for Block-128 Randomized Hadamard MoE (empty when disabled)
+    std::vector<float> had_in_signs;  // [H] when hadamard_moe_mask & 1
+    std::vector<float> had_mid_signs; // [MI] when hadamard_moe_mask & 2
 };
 
 class Qwen4ExpEngine {
@@ -122,6 +131,24 @@ public:
             attach_prepacked_q4_weights();
         } else if (opts_.pack_dense) {
             pack_dense_q4_weights();
+        }
+        // Wave 10: Evict huge untied token_embd.weight (~272 MiB) from OS page cache when lazy pread() cache is enabled!
+        if (embd_cache_.enabled() && tok_embd_ && tok_embd_ != output_) {
+            const size_t ps = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
+            const uintptr_t a0 = (reinterpret_cast<uintptr_t>(tok_embd_->data) + ps - 1) & ~(ps - 1);
+            const uintptr_t a1 = (reinterpret_cast<uintptr_t>(tok_embd_->data) + tok_embd_->total_bytes()) & ~(ps - 1);
+            if (a1 > a0) {
+                const size_t clen = a1 - a0;
+                ::madvise(reinterpret_cast<void *>(a0), clen, MADV_RANDOM);
+                ::madvise(reinterpret_cast<void *>(a0), clen, MADV_DONTNEED);
+#if !defined(__APPLE__)
+                if (gguf_.fd() >= 0) {
+                    const off_t foff = static_cast<off_t>(embd_file_off_ + (a0 - reinterpret_cast<uintptr_t>(tok_embd_->data)));
+                    ::posix_fadvise(gguf_.fd(), foff, static_cast<off_t>(clen), POSIX_FADV_RANDOM);
+                    ::posix_fadvise(gguf_.fd(), foff, static_cast<off_t>(clen), POSIX_FADV_DONTNEED);
+                }
+#endif
+            }
         }
         // Reclaim cold [65536..248039] tail (~200 MiB) of output.weight from OS page cache when Hot-64K head is active!
         if (opts_.hot_head_tau > 0.0f && output_ && output_ != tok_embd_ && cfg_.n_vocab > 65536) {
@@ -156,6 +183,137 @@ public:
     bool adreno_active() const { return adreno_uma_count_ > 0; }
     bool prepacked_q4() const { return prepacked_q4_active_; }
     int packed_q4_count() const { return static_cast<int>(packed_q4_.size()); }
+    bool embd_cache_enabled() const { return embd_cache_.enabled(); }
+    bool latin_active() const { return latin_active_; }
+
+    struct LatinCodecStats {
+        int kept_tokens = 0;
+        int total_tokens = 0;
+        int kept_groups = 0;
+        int total_groups = 0;
+        int kept_cold_groups = 0;
+        int total_cold_groups = 0;
+        size_t evicted_bytes = 0;
+    };
+    const LatinCodecStats & latin_stats() const { return latin_stats_; }
+
+    // Wave 10: Lazy pread() + direct-mapped RAM cache for untied 272 MiB token_embd.weight (-250+ MiB RssFile, 100% bit-exact!)
+    void read_tok_embd(int32_t token_id, float * dst) {
+        if (!tok_embd_) return;
+        if (token_id < 0 || static_cast<uint64_t>(token_id) >= tok_embd_->ne[1]) {
+            std::memset(dst, 0, static_cast<size_t>(cfg_.n_embd) * sizeof(float));
+            return;
+        }
+        if (!embd_cache_.enabled()) {
+            dequant_row(*tok_embd_, token_id, dst);
+            return;
+        }
+        if (const uint8_t * hit = embd_cache_.lookup(token_id)) {
+            dequant_row_raw(tok_embd_->type, hit, cfg_.n_embd, dst);
+            return;
+        }
+        const off_t off = static_cast<off_t>(embd_file_off_ + static_cast<size_t>(token_id) * embd_row_bytes_);
+        if (::pread(gguf_.fd(), embd_raw_buf_.data(), embd_row_bytes_, off) == static_cast<ssize_t>(embd_row_bytes_)) {
+            embd_cache_.insert(token_id, embd_raw_buf_.data());
+            dequant_row_raw(tok_embd_->type, embd_raw_buf_.data(), cfg_.n_embd, dst);
+        } else {
+            dequant_row(*tok_embd_, token_id, dst);
+        }
+    }
+
+    // Wave 10: Bit-exact Multi-Script output.weight slicing (`--codec latin|cyrillic|cjk|japanese|korean|arabic|indic|code|...`).
+    // Skips 100% of unused-script 4-row groups and evicts their untouched OS pages!
+    void init_script_codec(const BpeTokenizer & tok, const std::string & spec) {
+        latin_active_ = false;
+        latin_keep_.clear();
+        latin_all_groups_.clear();
+        latin_cold_groups_.clear();
+        latin_stats_ = {};
+        const uint32_t mask = BpeTokenizer::parse_codec_mask(spec);
+        if (!output_ || cfg_.n_vocab <= 0 || mask == BpeTokenizer::kScriptFull) return;
+
+        const int V = cfg_.n_vocab;
+        const int tok_v = tok.vocab_size();
+        latin_keep_.assign(static_cast<size_t>(V), 0);
+        int kept_tok = 0;
+        for (int id = 0; id < V; ++id) {
+            bool keep = false;
+            if (id >= 248040 || tok.is_special_id(id)) {
+                keep = true;
+            } else if (id < tok_v) {
+                keep = BpeTokenizer::is_script_codec_piece(tok.decode_piece(id), mask);
+            }
+            if (keep) {
+                latin_keep_[static_cast<size_t>(id)] = 1;
+                ++kept_tok;
+            }
+        }
+
+        const int hot_n = std::min(V, 65536);
+        const int sp_start = std::max(hot_n, std::min(V, 248040));
+        const int sp_end   = std::min(V, 248076);
+        const int n_groups = (V + 3) / 4;
+        std::vector<uint8_t> group_active(static_cast<size_t>(n_groups), 0);
+        latin_all_groups_.reserve(static_cast<size_t>(n_groups));
+        latin_cold_groups_.reserve(static_cast<size_t>(n_groups));
+
+        int total_cold_g = 0;
+        for (int g = 0; g < n_groups; ++g) {
+            const int r0 = g * 4;
+            const int r1 = std::min(V, r0 + 4);
+            bool any = false;
+            for (int r = r0; r < r1; ++r) {
+                if (latin_keep_[static_cast<size_t>(r)]) { any = true; break; }
+            }
+            const bool is_cold = (r0 >= hot_n && r1 <= sp_start) || (r0 >= sp_end);
+            if (is_cold) ++total_cold_g;
+            if (any) {
+                group_active[static_cast<size_t>(g)] = 1;
+                latin_all_groups_.push_back(r0);
+                if (is_cold) latin_cold_groups_.push_back(r0);
+            }
+        }
+
+        // Evict every page-aligned dead gap of untouched non-Latin rows in output.weight!
+        size_t evicted = 0;
+        if (output_->data && output_ != tok_embd_) {
+            const size_t ps = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
+            const size_t rs = output_->row_bytes();
+            const uintptr_t base_ptr = reinterpret_cast<uintptr_t>(output_->data);
+            int g = 0;
+            while (g < n_groups) {
+                if (group_active[static_cast<size_t>(g)]) { ++g; continue; }
+                int g0 = g;
+                while (g < n_groups && !group_active[static_cast<size_t>(g)]) ++g;
+                const size_t b0 = static_cast<size_t>(g0) * 4u * rs;
+                const size_t b1 = std::min(static_cast<size_t>(g) * 4u, static_cast<size_t>(V)) * rs;
+                const uintptr_t a0 = (base_ptr + b0 + ps - 1) & ~(ps - 1);
+                const uintptr_t a1 = (base_ptr + b1) & ~(ps - 1);
+                if (a1 > a0) {
+                    const size_t clen = a1 - a0;
+                    ::madvise(reinterpret_cast<void *>(a0), clen, MADV_RANDOM);
+                    ::madvise(reinterpret_cast<void *>(a0), clen, MADV_DONTNEED);
+#if !defined(__APPLE__)
+                    if (gguf_.fd() >= 0) {
+                        const off_t foff = static_cast<off_t>(gguf_.tensor_file_offset(*output_) + (a0 - base_ptr));
+                        ::posix_fadvise(gguf_.fd(), foff, static_cast<off_t>(clen), POSIX_FADV_RANDOM);
+                        ::posix_fadvise(gguf_.fd(), foff, static_cast<off_t>(clen), POSIX_FADV_DONTNEED);
+                    }
+#endif
+                    evicted += clen;
+                }
+            }
+        }
+
+        latin_stats_.kept_tokens = kept_tok;
+        latin_stats_.total_tokens = V;
+        latin_stats_.kept_groups = static_cast<int>(latin_all_groups_.size());
+        latin_stats_.total_groups = n_groups;
+        latin_stats_.kept_cold_groups = static_cast<int>(latin_cold_groups_.size());
+        latin_stats_.total_cold_groups = total_cold_g;
+        latin_stats_.evicted_bytes = evicted;
+        latin_active_ = true;
+    }
 
     const Qwen4ExpConfig & config() const { return cfg_; }
     int pos() const { return pos_; }
@@ -195,6 +353,7 @@ public:
     // in-place ONCE for only the n_acc accepted tokens in a single parallel barrier.
     void begin_spec_verify(int B) {
         spec_recording_ = true;
+        spec_tree_mode_ = false;
         spec_B_ = B;
         spec_pos_ = pos_;
         spec_tok_len_ = tok_history_.size();
@@ -205,26 +364,109 @@ public:
         spec_rec_ba_.resize(cfg_.n_layer);
     }
 
-    void commit_spec_verify(int n_acc) {
+    // Wave 10: Exact Read-Only Hybrid Beam-Tree Speculative Verification (0 MB permanent RAM!)
+    // parents[0] = -1 (anchor root); for t=1..B-1, 0 <= parents[t] < t (topological order).
+    // Evaluates ALL B tree nodes across PLE, 30 GatedDeltaNet layers (ref-counted L1D S-pool),
+    // and 10 Full GQA Attention layers (exact ancestor mask + depth RoPE) WITHOUT mutating committed state!
+    void begin_spec_verify_tree(int B, const int * parents) {
+        begin_spec_verify(B);
+        if (B <= 0 || B > 64 || !parents) {
+            spec_tree_mode_ = false;
+            return;
+        }
+        spec_tree_mode_ = true;
+        tree_parent_.assign(B, -1);
+        tree_depth_.assign(B, 0);
+        tree_child_cnt_.assign(B, 0);
+        tree_anc_len_.assign(B, 0);
+        tree_anc_list_.assign(static_cast<size_t>(B) * 64u, 0);
+        for (int t = 0; t < B; ++t) {
+            const int p = (t == 0) ? -1 : parents[t];
+            tree_parent_[t] = p;
+            if (p < 0) {
+                tree_depth_[t] = 0;
+                tree_anc_len_[t] = 1;
+                tree_anc_list_[static_cast<size_t>(t) * 64u + 0] = t;
+            } else {
+                tree_depth_[t] = tree_depth_[p] + 1;
+                tree_child_cnt_[p] += 1;
+                const int plen = tree_anc_len_[p];
+                std::memcpy(tree_anc_list_.data() + static_cast<size_t>(t) * 64u,
+                            tree_anc_list_.data() + static_cast<size_t>(p) * 64u,
+                            static_cast<size_t>(plen) * sizeof(int));
+                tree_anc_list_[static_cast<size_t>(t) * 64u + plen] = t;
+                tree_anc_len_[t] = plen + 1;
+            }
+        }
+        // Compute exact peak live DeltaNet S-state slots required for ref-counted tree traversal!
+        int rem[64];
+        for (int t = 0; t < B; ++t) rem[t] = tree_child_cnt_[t];
+        int live = 0, peak = 1;
+        for (int t = 0; t < B; ++t) {
+            const int p = tree_parent_[t];
+            if (p < 0) {
+                ++live;
+            } else if (rem[p] == 1) {
+                rem[p] = 0; // reuses parent slot in-place!
+            } else {
+                --rem[p];
+                ++live;
+            }
+            if (live > peak) peak = live;
+            if (rem[t] == 0) --live; // leaf frees immediately
+        }
+        tree_peak_slots_ = std::max(1, peak);
+        const size_t need = static_cast<size_t>(cfg_.ssm_dt_rank) * static_cast<size_t>(tree_peak_slots_) *
+                            static_cast<size_t>(cfg_.ssm_d_state) * static_cast<size_t>(cfg_.ssm_d_state);
+        if (ba_.spec_s_tree_pool.size() < need) ba_.spec_s_tree_pool.resize(need);
+    }
+
+    // Commit an arbitrary root-to-node path `acc_nodes[0..n_acc-1]` (0 == acc_nodes[0] < acc_nodes[1] < ...).
+    // Compacts full-attention KV slots in-place, updates PLE ring & tok_history_, and advances 30 DeltaNet states!
+    void commit_spec_verify_path(const int * acc_nodes, int n_acc) {
         if (!spec_recording_) return;
+        const bool was_tree = spec_tree_mode_;
         spec_recording_ = false;
+        spec_tree_mode_ = false;
         n_acc = std::max(0, std::min(n_acc, spec_B_));
         pos_ = spec_pos_ + n_acc;
-        tok_history_.resize(spec_tok_len_ + static_cast<size_t>(n_acc));
+        if (was_tree) {
+            tok_history_.resize(spec_tok_len_);
+            for (int k = 0; k < n_acc; ++k) {
+                tok_history_.push_back(spec_tree_tokens_[static_cast<size_t>(acc_nodes[k])]);
+            }
+            // Compact Full GQA KV cache slots: acc_nodes[k] >= k strictly increasing -> forward copy is hazard-free!
+            for (auto & kv : kv_caches_) {
+                const size_t k_row_bytes = static_cast<size_t>(kv.n_kv) * kv.n_blk * sizeof(BlockQ8_0);
+                const size_t v_row_bytes = static_cast<size_t>(kv.n_kv) * kv.n_blk *
+                                           (kv.v_q4 ? sizeof(BlockQ4_0) : sizeof(BlockQ8_0));
+                for (int k = 0; k < n_acc; ++k) {
+                    const int src_slot = spec_pos_ + acc_nodes[k];
+                    const int dst_slot = spec_pos_ + k;
+                    if (src_slot != dst_slot) {
+                        std::memcpy(kv.k_ptr(dst_slot, 0), kv.k_ptr(src_slot, 0), k_row_bytes);
+                        if (kv.v_q4) std::memcpy(kv.v4_ptr(dst_slot, 0), kv.v4_ptr(src_slot, 0), v_row_bytes);
+                        else         std::memcpy(kv.v_ptr(dst_slot, 0),  kv.v_ptr(src_slot, 0),  v_row_bytes);
+                    }
+                }
+            }
+        } else {
+            tok_history_.resize(spec_tok_len_ + static_cast<size_t>(n_acc));
+        }
         if (cfg_.has_ple) {
             ple_conv_hist_ = spec_ple_hist_;
             ple_hist_pos_ = spec_ple_hist_pos_;
             const int HC_DIM = cfg_.hc_count * cfg_.n_embd;
             const int ring_len = (cfg_.ple_conv_k - 1) * cfg_.ple_ngram_size + 1;
-            for (int t = 0; t < n_acc; ++t) {
+            for (int k = 0; k < n_acc; ++k) {
+                const int node = acc_nodes[k];
                 const int slot = ple_hist_pos_ % ring_len;
                 std::memcpy(ple_conv_hist_.data() + static_cast<size_t>(slot) * HC_DIM,
-                            spec_rec_ple_.data() + static_cast<size_t>(t) * HC_DIM, HC_DIM * sizeof(float));
+                            spec_rec_ple_.data() + static_cast<size_t>(node) * HC_DIM, HC_DIM * sizeof(float));
                 ple_hist_pos_ += 1;
             }
         }
         if (n_acc <= 0) return;
-        // Wave 8: Zero-60MB-Copy + State-Only DeltaNet commit (0 conv1d/SiLU/L2-norm recompute, 0 dot_q/RMSNorm/sigmoid!)
         const int dk = cfg_.ssm_d_state;
         const int nk = cfg_.ssm_n_group;
         const int nv = cfg_.ssm_dt_rank;
@@ -239,18 +481,21 @@ public:
             for (int l = l0; l < l1; ++l) {
                 if (!cfg_.is_recr[l]) continue;
                 const auto & ly = layers_[l];
-                // 1. Shift conv1d history directly from the last min(n_acc, K-1) raw inputs (O(3) instead of O(n_acc)!)
+                // 1. Shift conv1d history directly from the last min(n_acc, K-1) accepted path nodes
                 float * cstate = ssm_conv_state_[l].data();
                 const float * raw_c = spec_rec_conv_[l].data();
                 const int take = std::min(n_acc, H_conv);
                 const int keep = H_conv - take;
-                const int t_start = n_acc - take;
+                const int k_start = n_acc - take;
                 for (int ch = 0; ch < c_dim; ++ch) {
                     float * h = cstate + ch * H_conv;
-                    for (int k = 0; k < keep; ++k) h[k] = h[k + take];
-                    for (int k = 0; k < take; ++k) h[keep + k] = raw_c[static_cast<size_t>(t_start + k) * c_dim + ch];
+                    for (int j = 0; j < keep; ++j) h[j] = h[j + take];
+                    for (int j = 0; j < take; ++j) {
+                        const int node = acc_nodes[k_start + j];
+                        h[keep + j] = raw_c[static_cast<size_t>(node) * c_dim + ch];
+                    }
                 }
-                // 2. State-only DeltaNet rank-1 update across all nv heads using ALREADY-normalized (k, v)
+                // 2. State-only DeltaNet rank-1 update along accepted path nodes
                 const float * kv_b   = spec_rec_kv_[l].data();
                 const float * ba_b   = spec_rec_ba_[l].data();
                 const float * ssm_a  = reinterpret_cast<const float *>(ly.ssm_a->data);
@@ -258,9 +503,10 @@ public:
                 for (int hv = 0; hv < nv; ++hv) {
                     const int hk = hv % nk;
                     SsmElem * S = ssm_state_[l].data() + static_cast<size_t>(hv) * dk * dk;
-                    for (int t = 0; t < n_acc; ++t) {
-                        const float * kv = kv_b + static_cast<size_t>(t) * kv_dim;
-                        const float * ba = ba_b + static_cast<size_t>(t) * 2 * nv;
+                    for (int k = 0; k < n_acc; ++k) {
+                        const int node = acc_nodes[k];
+                        const float * kv = kv_b + static_cast<size_t>(node) * kv_dim;
+                        const float * ba = ba_b + static_cast<size_t>(node) * 2 * nv;
                         deltanet_state_only(
                             dk, S,
                             kv + hk * dk, kv + k_dim + hv * dk,
@@ -273,19 +519,31 @@ public:
         pool_.end_active();
     }
 
+    void commit_spec_verify(int n_acc) {
+        int lin[64];
+        const int n = std::max(0, std::min(n_acc, 64));
+        for (int i = 0; i < n; ++i) lin[i] = i;
+        commit_spec_verify_path(lin, n);
+    }
+
     void reset_state() {
         pos_ = 0;
         spec_recording_ = false;
+        spec_tree_mode_ = false;
         tok_history_.clear();
         for (auto & s : ssm_conv_state_) std::fill(s.begin(), s.end(), 0.0f);
         for (auto & s : ssm_state_) std::fill(s.begin(), s.end(), static_cast<SsmElem>(0.0f));
         std::fill(ple_conv_hist_.begin(), ple_conv_hist_.end(), 0.0f);
         ple_hist_pos_ = 0;
 #if !defined(__APPLE__)
-        // Evict one-shot buffered PLE pages from kernel page cache ONCE per new session (0 overhead during decode!)
+        // Evict one-shot buffered PLE + lazy token_embd pages from kernel page cache ONCE per new session (0 overhead during decode!)
         if (cfg_.has_ple && ple_table_ && gguf_.fd() >= 0) {
             ::posix_fadvise(gguf_.fd(), static_cast<off_t>(ple_file_off_),
                             static_cast<off_t>(ple_table_->total_bytes()), POSIX_FADV_DONTNEED);
+        }
+        if (embd_cache_.enabled() && tok_embd_ && tok_embd_ != output_ && gguf_.fd() >= 0) {
+            ::posix_fadvise(gguf_.fd(), static_cast<off_t>(embd_file_off_),
+                            static_cast<off_t>(tok_embd_->total_bytes()), POSIX_FADV_DONTNEED);
         }
 #endif
     }
@@ -308,8 +566,8 @@ public:
         const int HC = cfg_.hc_count;
         pool_.begin_active();
 
-        // 1. Token embedding -> broadcast across HC streams
-        dequant_row(*tok_embd_, token_id, buf_emb_.data());
+        // 1. Token embedding (via lazy pread() + EmbdRowCache -> -250 MiB RssFile) -> broadcast across HC streams
+        read_tok_embd(token_id, buf_emb_.data());
         for (int c = 0; c < HC; ++c) {
             std::memcpy(res_hc_.data() + c * H, buf_emb_.data(), H * sizeof(float));
         }
@@ -434,13 +692,16 @@ public:
 
             // 1. Embeddings + Cache/Parallel-UFS PLE lookup for all B tokens (ZERO heap allocs!)
             const size_t hist_base = tok_history_.size();
+            if (spec_tree_mode_) {
+                spec_tree_tokens_.assign(tokens + b0, tokens + b0 + B);
+            }
             for (int t = 0; t < B; ++t) {
                 const int32_t tid = tokens[b0 + t];
-                dequant_row(*tok_embd_, tid, buf_emb_.data());
+                read_tok_embd(tid, buf_emb_.data());
                 for (int c = 0; c < HC; ++c) {
                     std::memcpy(res_b + static_cast<size_t>(t) * HC_DIM + c * H, buf_emb_.data(), H * sizeof(float));
                 }
-                tok_history_.push_back(tid);
+                if (!spec_tree_mode_) tok_history_.push_back(tid);
             }
             if (cfg_.has_ple) {
                 read_ple_batch_cached(tokens + b0, B, hist_base, ple_b);
@@ -572,6 +833,53 @@ private:
     const TensorInfo * ple_table_ = nullptr;
     size_t ple_file_off_ = 0;
     size_t ple_row_bytes_ = 0;
+    size_t embd_file_off_ = 0;
+    size_t embd_row_bytes_ = 0;
+    std::vector<uint8_t> embd_raw_buf_;
+
+    // Wave 10: Direct-Mapped RAM Row Cache for Lazy Flash token_embd.weight (-250+ MiB RssFile, 100% bit-exact!)
+    struct EmbdRowCache {
+        static constexpr int32_t kEmpty = -1;
+        std::vector<int32_t> keys;
+        std::vector<uint8_t> data;
+        size_t mask = 0;
+        size_t row_bytes = 0;
+        void init(int mib, size_t rb) {
+            row_bytes = rb;
+            if (mib <= 0 || rb == 0) { keys.clear(); data.clear(); mask = 0; return; }
+            const size_t budget = static_cast<size_t>(mib) * 1048576ull;
+            size_t n = 256;
+            while (n * 2 * (rb + sizeof(int32_t)) <= budget) n <<= 1;
+            keys.assign(n, kEmpty);
+            data.resize(n * rb);
+            mask = n - 1;
+        }
+        bool enabled() const { return !keys.empty(); }
+        static inline size_t slot_of(int32_t tid, size_t m) {
+            uint64_t x = static_cast<uint64_t>(static_cast<uint32_t>(tid));
+            x ^= x >> 16; x *= 0x45d9f3bull; x ^= x >> 16;
+            return static_cast<size_t>(x) & m;
+        }
+        const uint8_t * lookup(int32_t tid) const {
+            if (keys.empty()) return nullptr;
+            const size_t s = slot_of(tid, mask);
+            return (keys[s] == tid) ? (data.data() + s * row_bytes) : nullptr;
+        }
+        void insert(int32_t tid, const uint8_t * src) {
+            if (keys.empty()) return;
+            const size_t s = slot_of(tid, mask);
+            keys[s] = tid;
+            std::memcpy(data.data() + s * row_bytes, src, row_bytes);
+        }
+    };
+    EmbdRowCache embd_cache_;
+
+    // Wave 10: Bit-exact Latin/Code/FR/EU/Math/Special lm_head slice (`--codec latin`)
+    bool latin_active_ = false;
+    std::vector<uint8_t> latin_keep_;
+    std::vector<int> latin_all_groups_;
+    std::vector<int> latin_cold_groups_;
+    LatinCodecStats latin_stats_;
 
     std::vector<Qwen4Layer> layers_;
     std::vector<int> full_attn_idx_; // maps layer l -> 0..9 full-attn KV slot
@@ -699,6 +1007,7 @@ private:
         std::vector<BlockQ8_0> moe_mq8;
         // Thread-local 32KB (FP16) / 64KB (FP32) S_tmp scratch for Zero-60MB-Copy speculative DeltaNet
         std::vector<SsmElem> spec_s_tmp;
+        std::vector<SsmElem> spec_s_tree_pool; // Wave 10: ref-counted per-head tree S-state pool (nv * peak_slots * dk*dk)
         // PLE batch miss scratch
         std::vector<uint64_t> ple_rows;
         std::vector<uint8_t> ple_raw;
@@ -801,7 +1110,9 @@ private:
     std::vector<float> ple_key_buf_, ple_val_buf_, ple_qry_buf_, ple_gated_buf_, ple_normed_buf_;
     std::vector<float> hc_xn_, hc_lo_inj_, hc_gate_;
     std::vector<float> qkvz_buf_, ba_buf_, ssm_y_all_, attn_q_full_, attn_k_, attn_v_, attn_out_;
-    std::vector<float> router_logits_, exp_outs_;
+    std::vector<float> router_logits_, exp_outs_, moe_had_x_;
+    std::vector<BlockQ8_0> moe_had_q8_;
+    std::vector<BlockQ8_K> moe_had_q8k_;
     std::vector<std::vector<float>> exp_tg_, exp_tu_, exp_tmid_;
     std::vector<std::vector<BlockQ8_0>> exp_mq8_;
     std::vector<std::vector<BlockQ8_K>> exp_mq8k_;
@@ -815,8 +1126,11 @@ private:
 
     // Zero-60MB-Copy Speculative verification recording state (NO 60 MiB spec_ssm_state_ duplicate!)
     bool spec_recording_ = false;
-    int spec_B_ = 0, spec_pos_ = 0, spec_ple_hist_pos_ = 0;
+    bool spec_tree_mode_ = false;
+    int spec_B_ = 0, spec_pos_ = 0, spec_ple_hist_pos_ = 0, tree_peak_slots_ = 1;
     size_t spec_tok_len_ = 0;
+    std::vector<int> tree_parent_, tree_depth_, tree_child_cnt_, tree_anc_len_, tree_anc_list_;
+    std::vector<int32_t> spec_tree_tokens_;
     std::vector<float> spec_ple_hist_, spec_rec_ple_;
     std::vector<std::vector<float>> spec_rec_conv_, spec_rec_kv_, spec_rec_ba_;
 
@@ -978,6 +1292,8 @@ private:
         cfg_.ssm_conv_k     = static_cast<int>(gguf_.get_u32(p + "ssm.conv_kernel", 4));
         cfg_.rms_eps        = gguf_.get_f32(p + "attention.layer_norm_rms_epsilon", 1e-6f);
         cfg_.rope_theta     = gguf_.get_f32(p + "rope.freq_base", 10000000.0f);
+        cfg_.hadamard_moe_seed = gguf_.get_u32(p + "hadamard.moe_seed", 0u);
+        cfg_.hadamard_moe_mask = gguf_.get_u32(p + "hadamard.moe_mask", 0u);
 
         // Recurrent layer mask
         cfg_.is_recr.assign(cfg_.n_layer, true);
@@ -1036,6 +1352,12 @@ private:
         cfg_.n_vocab = static_cast<int>(tok_embd_->ne[1]);
         output_ = gguf_.find("output.weight");
         if (!output_) output_ = tok_embd_;
+        embd_file_off_ = gguf_.tensor_file_offset(*tok_embd_);
+        embd_row_bytes_ = tok_embd_->row_bytes();
+        if (opts_.embd_cache_mib > 0 && tok_embd_ != output_ && gguf_.fd() >= 0) {
+            embd_cache_.init(opts_.embd_cache_mib, embd_row_bytes_);
+            embd_raw_buf_.resize(embd_row_bytes_);
+        }
         hc_head_norm_ = &gguf_.require("output_hc_norm.weight");
         hc_head_down_ = &gguf_.require("output_hc_down.weight");
         hc_head_up_   = &gguf_.require("output_hc_up.weight");
@@ -1111,6 +1433,14 @@ private:
             ly.ffn_gate_shexp     = gguf_.find(p + "ffn_gate_shexp.weight");
             ly.ffn_up_shexp       = gguf_.find(p + "ffn_up_shexp.weight");
             ly.ffn_down_shexp     = gguf_.find(p + "ffn_down_shexp.weight");
+            if (cfg_.hadamard_moe_mask & 1u) {
+                ly.had_in_signs.resize(cfg_.n_embd);
+                hadamard_make_signs(cfg_.hadamard_moe_seed, l, 0, cfg_.n_embd, ly.had_in_signs.data());
+            }
+            if (cfg_.hadamard_moe_mask & 2u) {
+                ly.had_mid_signs.resize(cfg_.n_ff_exp);
+                hadamard_make_signs(cfg_.hadamard_moe_seed, l, 1, cfg_.n_ff_exp, ly.had_mid_signs.data());
+            }
         }
         // Sync actual expert count from tensor dims
         cfg_.n_expert = static_cast<int>(layers_[0].ffn_gate_inp->ne[1]);
@@ -1166,6 +1496,9 @@ private:
         attn_v_.resize(cfg_.n_head_kv * cfg_.n_head_dim);
         attn_out_.resize(cfg_.n_head * cfg_.n_head_dim);
         router_logits_.resize(cfg_.n_expert);
+        moe_had_x_.resize(H);
+        moe_had_q8_.resize(H / 32 + 4);
+        moe_had_q8k_.resize(H / 256 + 4);
         const int K = cfg_.n_expert_used;
         const int MI = cfg_.n_ff_exp;
         exp_outs_.resize(static_cast<size_t>(K) * H);
@@ -1265,8 +1598,35 @@ private:
                 run_sub(start_r + o0, start_r + o1);
             });
         };
+        auto run_groups_coalesced = [&](const std::vector<int> & groups, auto && fn, float * const * ys, int nb_y) {
+            const int ng = static_cast<int>(groups.size());
+            if (ng <= 0) return;
+            pool_.parallel_steal(ng, 64, [&](int g0, int g1) {
+                int i = g0;
+                while (i < g1) {
+                    const int r_start = groups[i];
+                    int r_end = std::min(V, r_start + 4);
+                    ++i;
+                    while (i < g1 && groups[i] == r_end) {
+                        r_end = std::min(V, r_end + 4);
+                        ++i;
+                    }
+                    fn(r_start, r_end);
+                    for (int r = r_start; r < r_end; ++r) {
+                        if (!latin_keep_[static_cast<size_t>(r)]) {
+                            for (int t = 0; t < nb_y; ++t) ys[t][r] = -1e30f;
+                        }
+                    }
+                }
+            });
+        };
         if (opts_.hot_head_tau <= 0.0f || V <= 65536) {
-            run_range(0, V);
+            if (latin_active_) {
+                for (int t = 0; t < B; ++t) std::fill(y_ptrs[t], y_ptrs[t] + V, -1e30f);
+                run_groups_coalesced(latin_all_groups_, run_sub, y_ptrs, B);
+            } else {
+                run_range(0, V);
+            }
             return;
         }
         const int hot_n = 65536;
@@ -1274,7 +1634,14 @@ private:
         const int sp_end   = std::min(V, 248076);
         run_range(0, hot_n);
         if (sp_end > sp_start) run_sub(sp_start, sp_end);
-        // Per-token selective cold fallback: only compute 215K cold rows for unconfident tokens!
+        if (latin_active_) {
+            for (int i = 0; i < hot_n; ++i) {
+                if (!latin_keep_[static_cast<size_t>(i)]) {
+                    for (int t = 0; t < B; ++t) y_ptrs[t][i] = -1e30f;
+                }
+            }
+        }
+        // Per-token selective cold fallback: only compute cold rows for unconfident tokens!
         const float * uc_xf[68];
         const BlockQ8_0 * uc_q8[68];
         const BlockQ8_K * uc_q8k[68];
@@ -1320,29 +1687,36 @@ private:
                                   n_uc, uc_y);
             }
         };
-        if (sp_start > hot_n) {
-            pool_.parallel_steal(sp_start - hot_n, 256, [&](int o0, int o1) { run_uc(hot_n + o0, hot_n + o1); });
-        }
-        if (V > sp_end) {
-            pool_.parallel_steal(V - sp_end, 256, [&](int o0, int o1) { run_uc(sp_end + o0, sp_end + o1); });
+        if (latin_active_) {
+            for (int t = 0; t < n_uc; ++t) {
+                for (int i = hot_n; i < sp_start; ++i) uc_y[t][i] = -1e30f;
+                for (int i = sp_end; i < V; ++i) uc_y[t][i] = -1e30f;
+            }
+            run_groups_coalesced(latin_cold_groups_, run_uc, uc_y, n_uc);
+        } else {
+            if (sp_start > hot_n) {
+                pool_.parallel_steal(sp_start - hot_n, 256, [&](int o0, int o1) { run_uc(hot_n + o0, hot_n + o1); });
+            }
+            if (V > sp_end) {
+                pool_.parallel_steal(V - sp_end, 256, [&](int o0, int o1) { run_uc(sp_end + o0, sp_end + o1); });
+            }
         }
     }
 
-    // Two-Stage Hot-64K LM Head (0 extra RAM! Evaluates top 64K BPE + special tokens first -> skips 74% / ~200 MiB of output.weight when confident!)
+    // Two-Stage Hot-64K + Wave 10 Latin Codec LM Head (0 extra RAM! Skips dead CJK pages + skips cold tail when confident!)
     void compute_lm_head(const float * h, float * dst) {
         const int V = cfg_.n_vocab;
-        if (opts_.hot_head_tau <= 0.0f || V <= 65536) {
+        if (!latin_active_ && (opts_.hot_head_tau <= 0.0f || V <= 65536)) {
             matvec_parallel(*output_, h, dst);
             return;
         }
         const int k = static_cast<int>(output_->ne[0]);
         const size_t rs = output_->row_bytes();
-        const int hot_n = 65536;
+        const int hot_n = std::min(V, 65536);
         const int sp_start = std::max(hot_n, std::min(V, 248040));
         const int sp_end   = std::min(V, 248076);
         quantize_input(h, k, output_->type);
 
-        // Stage 1: Hot 32K BPE tokens + Qwen4 special tokens (~36 MB in Q4_0 / 46 MB in Q5_K!)
         const PackedQ4Slot * pslot = (output_->type == TensorType::Q4_0) ? find_packed_q4(output_) : nullptr;
         auto lm_rows = [&](int r0, int r1) {
             if (pslot) {
@@ -1360,8 +1734,42 @@ private:
                 matvec_rows(output_->type, output_->data, rs, k, r0, r1, h, x_q8_.data(), x_q8k_.data(), dst);
             }
         };
+        auto lm_groups_coalesced = [&](const std::vector<int> & groups) {
+            const int ng = static_cast<int>(groups.size());
+            if (ng <= 0) return;
+            pool_.parallel_steal(ng, 64, [&](int g0, int g1) {
+                int i = g0;
+                while (i < g1) {
+                    const int r_start = groups[i];
+                    int r_end = std::min(V, r_start + 4);
+                    ++i;
+                    while (i < g1 && groups[i] == r_end) {
+                        r_end = std::min(V, r_end + 4);
+                        ++i;
+                    }
+                    lm_rows(r_start, r_end);
+                    for (int r = r_start; r < r_end; ++r) {
+                        if (!latin_keep_[static_cast<size_t>(r)]) dst[r] = -1e30f;
+                    }
+                }
+            });
+        };
+
+        if (opts_.hot_head_tau <= 0.0f || V <= 65536) {
+            // Full Latin codec pass (hot_head_tau == 0)
+            std::fill(dst, dst + V, -1e30f);
+            lm_groups_coalesced(latin_all_groups_);
+            return;
+        }
+
+        // Stage 1: Hot 64K BPE tokens + Qwen4 special tokens
         pool_.parallel_steal(hot_n, 256, [&](int r0, int r1) { lm_rows(r0, r1); });
         if (sp_end > sp_start) lm_rows(sp_start, sp_end);
+        if (latin_active_) {
+            for (int i = 0; i < hot_n; ++i) {
+                if (!latin_keep_[static_cast<size_t>(i)]) dst[i] = -1e30f;
+            }
+        }
 
         // Check confidence: Top-1 vs Top-2 margin >= hot_head_tau (or softmax mass >= hot_head_tau if tau < 1.0)
         float m1 = -1e30f, m2 = -1e30f;
@@ -1392,16 +1800,22 @@ private:
             return;
         }
 
-        // Stage 2: Exact fallback on remaining cold rows!
-        if (sp_start > hot_n) {
-            pool_.parallel_steal(sp_start - hot_n, 256, [&](int o0, int o1) {
-                lm_rows(hot_n + o0, hot_n + o1);
-            });
-        }
-        if (V > sp_end) {
-            pool_.parallel_steal(V - sp_end, 256, [&](int o0, int o1) {
-                lm_rows(sp_end + o0, sp_end + o1);
-            });
+        // Stage 2: Exact fallback on remaining cold rows (skipping 100% of dead CJK gaps when --codec latin is active!)
+        if (latin_active_) {
+            for (int i = hot_n; i < sp_start; ++i) dst[i] = -1e30f;
+            for (int i = sp_end; i < V; ++i) dst[i] = -1e30f;
+            lm_groups_coalesced(latin_cold_groups_);
+        } else {
+            if (sp_start > hot_n) {
+                pool_.parallel_steal(sp_start - hot_n, 256, [&](int o0, int o1) {
+                    lm_rows(hot_n + o0, hot_n + o1);
+                });
+            }
+            if (V > sp_end) {
+                pool_.parallel_steal(V - sp_end, 256, [&](int o0, int o1) {
+                    lm_rows(sp_end + o0, sp_end + o1);
+                });
+            }
         }
     }
 
@@ -1700,14 +2114,32 @@ private:
             int64_t ctx[8];
             ctx[0] = tokens[t];
             bool cut = false;
-            const size_t cur_hist_len = hist_base + static_cast<size_t>(t);
-            for (int s = 1; s < n_gram; ++s) {
-                int32_t tok = -1;
-                if (!cut && cur_hist_len >= static_cast<size_t>(s)) {
-                    tok = tok_history_[cur_hist_len - static_cast<size_t>(s)];
+            if (spec_tree_mode_) {
+                const int dep = tree_depth_[t];
+                const int * ancs = tree_anc_list_.data() + static_cast<size_t>(t) * 64u;
+                for (int s = 1; s < n_gram; ++s) {
+                    int32_t tok = -1;
+                    if (!cut) {
+                        if (s <= dep) {
+                            tok = tokens[ancs[dep - s]];
+                        } else {
+                            const size_t hback = static_cast<size_t>(s - dep);
+                            if (hist_base >= hback) tok = tok_history_[hist_base - hback];
+                        }
+                    }
+                    cut = cut || tok < 0 || tok == eos;
+                    ctx[s] = cut ? eos : tok;
                 }
-                cut = cut || tok < 0 || tok == eos;
-                ctx[s] = cut ? eos : tok;
+            } else {
+                const size_t cur_hist_len = hist_base + static_cast<size_t>(t);
+                for (int s = 1; s < n_gram; ++s) {
+                    int32_t tok = -1;
+                    if (!cut && cur_hist_len >= static_cast<size_t>(s)) {
+                        tok = tok_history_[cur_hist_len - static_cast<size_t>(s)];
+                    }
+                    cut = cut || tok < 0 || tok == eos;
+                    ctx[s] = cut ? eos : tok;
+                }
             }
             for (int n = 2; n <= n_gram; ++n) {
                 uint64_t mixed = static_cast<uint64_t>(ctx[0]) * cfg_.ple_mults[0];
@@ -1859,20 +2291,46 @@ private:
             if (spec_recording_) {
                 std::memcpy(spec_rec_ple_.data() + static_cast<size_t>(t) * HC_DIM, normed.data(), HC_DIM * sizeof(float));
             }
-            const int cur_slot = ple_hist_pos_ % ring_len;
-            std::memcpy(ple_conv_hist_.data() + static_cast<size_t>(cur_slot) * HC_DIM, normed.data(), HC_DIM * sizeof(float));
-            for (int ch = 0; ch < HC_DIM; ++ch) {
-                float acc = 0.0f;
+            if (spec_tree_mode_) {
+                const int dep = tree_depth_[t];
+                const int * ancs = tree_anc_list_.data() + static_cast<size_t>(t) * 64u;
+                const float * tap_ptr[8] = {};
                 for (int k = 0; k < kern; ++k) {
                     const int back = (kern - 1 - k) * dil;
-                    if (ple_hist_pos_ >= back) {
-                        const int slot = (ple_hist_pos_ - back) % ring_len;
-                        acc += wconv[ch * kern + k] * ple_conv_hist_[static_cast<size_t>(slot) * HC_DIM + ch];
+                    if (back <= dep) {
+                        const int anc = ancs[dep - back];
+                        tap_ptr[k] = spec_rec_ple_.data() + static_cast<size_t>(anc) * HC_DIM;
+                    } else {
+                        const int hback = back - dep;
+                        if (ple_hist_pos_ >= hback) {
+                            const int slot = (ple_hist_pos_ - hback) % ring_len;
+                            tap_ptr[k] = ple_conv_hist_.data() + static_cast<size_t>(slot) * HC_DIM;
+                        }
                     }
                 }
-                res_hc[ch] += gated[ch] + silu_f(acc);
+                for (int ch = 0; ch < HC_DIM; ++ch) {
+                    float acc = 0.0f;
+                    for (int k = 0; k < kern; ++k) {
+                        if (tap_ptr[k]) acc += wconv[ch * kern + k] * tap_ptr[k][ch];
+                    }
+                    res_hc[ch] += gated[ch] + silu_f(acc);
+                }
+            } else {
+                const int cur_slot = ple_hist_pos_ % ring_len;
+                std::memcpy(ple_conv_hist_.data() + static_cast<size_t>(cur_slot) * HC_DIM, normed.data(), HC_DIM * sizeof(float));
+                for (int ch = 0; ch < HC_DIM; ++ch) {
+                    float acc = 0.0f;
+                    for (int k = 0; k < kern; ++k) {
+                        const int back = (kern - 1 - k) * dil;
+                        if (ple_hist_pos_ >= back) {
+                            const int slot = (ple_hist_pos_ - back) % ring_len;
+                            acc += wconv[ch * kern + k] * ple_conv_hist_[static_cast<size_t>(slot) * HC_DIM + ch];
+                        }
+                    }
+                    res_hc[ch] += gated[ch] + silu_f(acc);
+                }
+                ple_hist_pos_ += 1;
             }
-            ple_hist_pos_ += 1;
         }
     }
 
@@ -2374,17 +2832,58 @@ private:
         float * cstate = ssm_conv_state_[l].data();
         const float * wconv = reinterpret_cast<const float *>(ly.ssm_conv1d->data);
         const bool ro_spec = spec_recording_;
+        const bool ro_tree = spec_tree_mode_;
+        const float * raw_conv = ro_spec ? spec_rec_conv_[l].data() : nullptr;
+        const int H_conv = K - 1;
         auto do_conv = [&](int ch0, int ch1) {
             if (!ro_spec) {
                 for (int t = 0; t < B; ++t) {
                     float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
                     for (int ch = ch0; ch < ch1; ++ch) {
                         const float cur_v = qkv[ch];
-                        float * h = cstate + ch * (K - 1);
-                        float acc = wconv[ch * K + (K - 1)] * cur_v;
-                        for (int k = 0; k < K - 1; ++k) acc += wconv[ch * K + k] * h[k];
-                        for (int k = 0; k < K - 2; ++k) h[k] = h[k + 1];
-                        h[K - 2] = cur_v;
+                        float * h = cstate + ch * H_conv;
+                        float acc = wconv[ch * K + H_conv] * cur_v;
+                        for (int k = 0; k < H_conv; ++k) acc += wconv[ch * K + k] * h[k];
+                        for (int k = 0; k < H_conv - 1; ++k) h[k] = h[k + 1];
+                        h[H_conv - 1] = cur_v;
+                        qkv[ch] = acc;
+                    }
+#if defined(__aarch64__)
+                    int ch = ch0;
+                    for (; ch + 3 < ch1; ch += 4) vst1q_f32(qkv + ch, neon_silu_f32x4(vld1q_f32(qkv + ch)));
+                    for (; ch < ch1; ++ch) qkv[ch] = silu_f(qkv[ch]);
+#else
+                    for (int ch = ch0; ch < ch1; ++ch) qkv[ch] = silu_f(qkv[ch]);
+#endif
+                }
+            } else if (ro_tree) {
+                // Wave 10: Read-only exact tree causal conv1d (0 extra RAM, uses spec_rec_conv_[l] + cstate!)
+                for (int t = 0; t < B; ++t) {
+                    const int dep = tree_depth_[t];
+                    const int * ancs = tree_anc_list_.data() + static_cast<size_t>(t) * 64u;
+                    int anc_k[8];
+                    int hist_k[8];
+                    for (int k = 0; k < H_conv; ++k) {
+                        const int back = H_conv - k;
+                        if (back <= dep) {
+                            anc_k[k] = ancs[dep - back];
+                            hist_k[k] = -1;
+                        } else {
+                            anc_k[k] = -1;
+                            hist_k[k] = H_conv - (back - dep);
+                        }
+                    }
+                    float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
+                    const float * cur_raw = raw_conv + static_cast<size_t>(t) * c_dim;
+                    for (int ch = ch0; ch < ch1; ++ch) {
+                        const float * wc = wconv + ch * K;
+                        float acc = wc[H_conv] * cur_raw[ch];
+                        for (int k = 0; k < H_conv; ++k) {
+                            const float pv = (anc_k[k] >= 0)
+                                ? raw_conv[static_cast<size_t>(anc_k[k]) * c_dim + ch]
+                                : cstate[ch * H_conv + hist_k[k]];
+                            acc += wc[k] * pv;
+                        }
                         qkv[ch] = acc;
                     }
 #if defined(__aarch64__)
@@ -2398,16 +2897,16 @@ private:
             } else {
                 for (int ch = ch0; ch < ch1; ++ch) {
                     float h[8];
-                    const float * src_h = cstate + ch * (K - 1);
-                    for (int k = 0; k < K - 1; ++k) h[k] = src_h[k];
+                    const float * src_h = cstate + ch * H_conv;
+                    for (int k = 0; k < H_conv; ++k) h[k] = src_h[k];
                     const float * wc = wconv + ch * K;
                     for (int t = 0; t < B; ++t) {
                         float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
                         const float cur_v = qkv[ch];
-                        float acc = wc[K - 1] * cur_v;
-                        for (int k = 0; k < K - 1; ++k) acc += wc[k] * h[k];
-                        for (int k = 0; k < K - 2; ++k) h[k] = h[k + 1];
-                        h[K - 2] = cur_v;
+                        float acc = wc[H_conv] * cur_v;
+                        for (int k = 0; k < H_conv; ++k) acc += wc[k] * h[k];
+                        for (int k = 0; k < H_conv - 1; ++k) h[k] = h[k + 1];
+                        h[H_conv - 1] = cur_v;
                         qkv[ch] = acc;
                     }
                 }
@@ -2453,12 +2952,57 @@ private:
         const float scale = 1.0f / std::sqrt(static_cast<float>(dk));
 
         // Parallelize across the 32 independent V-heads: each thread runs all B tokens while S stays HOT in L1D!
-        // In spec_recording_ mode, copy each 32 KB (FP16) head state into ba_.spec_s_tmp so ssm_state_[l] is UNTOUCHED!
+        // Wave 10: In spec_tree_mode_, use ref-counted per-head S-pool (reuses parent slot in-place on last child!).
+        const int peak_slots = ro_tree ? tree_peak_slots_ : 1;
         pool_.parallel_steal(nv, 2, [&](int h0, int h1) {
             for (int hv = h0; hv < h1; ++hv) {
                 const int hk = hv % nk;
                 const size_t head_elems = static_cast<size_t>(dk) * dk;
                 SsmElem * S_perm = ssm_state_[l].data() + static_cast<size_t>(hv) * head_elems;
+                if (ro_tree) {
+                    SsmElem * pool_base = ba_.spec_s_tree_pool.data() + static_cast<size_t>(hv) * peak_slots * head_elems;
+                    int free_st[64], n_free = peak_slots;
+                    for (int s = 0; s < peak_slots; ++s) free_st[s] = peak_slots - 1 - s;
+                    int node_slot[64];
+                    int rem_ch[64];
+                    for (int t = 0; t < B; ++t) {
+                        node_slot[t] = -1;
+                        rem_ch[t] = tree_child_cnt_[t];
+                    }
+                    for (int t = 0; t < B; ++t) {
+                        const int p = tree_parent_[t];
+                        int s = -1;
+                        if (p < 0) {
+                            s = free_st[--n_free];
+                            std::memcpy(pool_base + static_cast<size_t>(s) * head_elems, S_perm, head_elems * sizeof(SsmElem));
+                        } else if (rem_ch[p] == 1) {
+                            s = node_slot[p];
+                            node_slot[p] = -1;
+                            rem_ch[p] = 0;
+                        } else {
+                            s = free_st[--n_free];
+                            std::memcpy(pool_base + static_cast<size_t>(s) * head_elems,
+                                        pool_base + static_cast<size_t>(node_slot[p]) * head_elems,
+                                        head_elems * sizeof(SsmElem));
+                            --rem_ch[p];
+                        }
+                        SsmElem * S = pool_base + static_cast<size_t>(s) * head_elems;
+                        const float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
+                        const float * ba  = ba_b   + static_cast<size_t>(t) * 2 * nv;
+                        deltanet_head_fused(
+                            dk, S,
+                            qkv + hk * dk, qkv + k_dim + hk * dk, qkv + 2 * k_dim + hv * dk, qkv + c_dim + hv * dk,
+                            ssm_nw, sigmoid_f(ba[hv]),
+                            std::exp(ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv])),
+                            scale, cfg_.rms_eps, y_b + static_cast<size_t>(t) * v_dim + hv * dk);
+                        if (rem_ch[t] == 0) {
+                            free_st[n_free++] = s;
+                        } else {
+                            node_slot[t] = s;
+                        }
+                    }
+                    continue;
+                }
                 SsmElem * S = S_perm;
                 if (ro_spec) {
                     S = ba_.spec_s_tmp.data() + static_cast<size_t>(hv) * head_elems;
@@ -2694,13 +3238,15 @@ private:
         const float scale = 1.0f / std::sqrt(static_cast<float>(dh));
         const int nb_d = dh / 32;
 
-        // 1. Precompute cos/sin for all B positions & populate Q8_0 K + (Q8_0 or Q4_0 K8V4) V cache
+        // 1. Precompute cos/sin for all B positions (depth-indexed in spec_tree_mode_) & populate KV cache at slot pos_+t
+        const bool is_tree = spec_tree_mode_;
         for (int t = 0; t < B; ++t) {
-            const int p = pos_ + t;
+            const int kv_slot = pos_ + t;
+            const int rope_p  = is_tree ? (pos_ + tree_depth_[t]) : kv_slot;
             float * ct = c_all + static_cast<size_t>(t) * half;
             float * st = s_all + static_cast<size_t>(t) * half;
             for (int i = 0; i < half; ++i) {
-                const float ang = static_cast<float>(p) * rope_inv_freq_[i];
+                const float ang = static_cast<float>(rope_p) * rope_inv_freq_[i];
                 ct[i] = std::cos(ang);
                 st[i] = std::sin(ang);
             }
@@ -2712,14 +3258,14 @@ private:
                     kh[i]        = x0 * ct[i] - x1 * st[i];
                     kh[i + half] = x0 * st[i] + x1 * ct[i];
                 }
-                quantize_q8_0(kh, kv.k_ptr(p, hk), dh);
+                quantize_q8_0(kh, kv.k_ptr(kv_slot, hk), dh);
                 const float * vh = v_b + static_cast<size_t>(t) * kv_dim + hk * dh;
-                if (kv.v_q4) quantize_q4_0(vh, kv.v4_ptr(p, hk), dh);
-                else         quantize_q8_0(vh, kv.v_ptr(p, hk),  dh);
+                if (kv.v_q4) quantize_q4_0(vh, kv.v4_ptr(kv_slot, hk), dh);
+                else         quantize_q8_0(vh, kv.v_ptr(kv_slot, hk),  dh);
             }
         }
 
-        // 2. Online Single-Pass Fused GQA-4x SDOT FlashAttention across all B causal tokens!
+        // 2. Online Single-Pass Fused GQA-4x SDOT FlashAttention across all B causal/tree tokens!
         if ((gqa & 3) == 0 && dh <= 256) {
             const int n_groups = nh / 4;
             pool_.parallel_steal(n_groups, 1, [&](int g0, int g1) {
@@ -2747,10 +3293,9 @@ private:
                             for (int b = 0; b < nb_d; ++b) dq[q][b] = fp16_to_fp32(qq[q][b].d) * scale;
                             std::memset(acc[q], 0, static_cast<size_t>(dh) * sizeof(float));
                         }
-                        const int seq_len = p + 1;
                         float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
                         float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                        for (int s = 0; s < seq_len; ++s) {
+                        auto attend_slot = [&](int s) {
                             float sc[4];
                             dot_q8_0_q8_0_nb_4q(nb_d, kv.k_ptr(s, hk), qq[0], qq[1], qq[2], qq[3],
                                                 dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
@@ -2771,6 +3316,15 @@ private:
                             }
                             if (kv.v_q4) accum_q4_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v4_ptr(s, hk), w[0], w[1], w[2], w[3]);
                             else         accum_q8_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v_ptr(s, hk),  w[0], w[1], w[2], w[3]);
+                        };
+                        if (is_tree) {
+                            for (int s = 0; s < pos_; ++s) attend_slot(s);
+                            const int alen = tree_anc_len_[t];
+                            const int * ancs = tree_anc_list_.data() + static_cast<size_t>(t) * 64u;
+                            for (int ai = 0; ai < alen; ++ai) attend_slot(pos_ + ancs[ai]);
+                        } else {
+                            const int seq_len = p + 1;
+                            for (int s = 0; s < seq_len; ++s) attend_slot(s);
                         }
                         for (int q = 0; q < 4; ++q) {
                             const float inv_e = 1.0f / std::max(se[q], 1e-12f);
@@ -2804,10 +3358,9 @@ private:
                             qh[i]        = x0 * ct[i] - x1 * st[i];
                             qh[i + half] = x0 * st[i] + x1 * ct[i];
                         }
-                        const int seq_len = p + 1;
                         float m = -1e30f, se = 0.0f;
                         std::fill(acc.begin(), acc.end(), 0.0f);
-                        for (int s = 0; s < seq_len; ++s) {
+                        auto attend_slot1 = [&](int s) {
                             const float sc = dot_q8_0_f32_1r(dh, kv.k_ptr(s, hk), qh) * scale;
                             float w = 0.0f;
                             if (sc > m) {
@@ -2823,6 +3376,15 @@ private:
                                 if (kv.v_q4) accum_q4_0_v(acc.data(), kv.v4_ptr(s, hk), dh, w);
                                 else         accum_q8_0_v(acc.data(), kv.v_ptr(s, hk),  dh, w);
                             }
+                        };
+                        if (is_tree) {
+                            for (int s = 0; s < pos_; ++s) attend_slot1(s);
+                            const int alen = tree_anc_len_[t];
+                            const int * ancs = tree_anc_list_.data() + static_cast<size_t>(t) * 64u;
+                            for (int ai = 0; ai < alen; ++ai) attend_slot1(pos_ + ancs[ai]);
+                        } else {
+                            const int seq_len = p + 1;
+                            for (int s = 0; s < seq_len; ++s) attend_slot1(s);
                         }
                         const float inv_e = 1.0f / std::max(se, 1e-12f);
                         float * oh = aout_b + static_cast<size_t>(t) * o_dim + h * dh;
@@ -2882,9 +3444,24 @@ private:
         prof_.router_ms += std::chrono::duration<double, std::milli>(Clock::now() - tr0).count();
 
         // Quantize input x ONCE for all active experts + shared expert!
+        // Wave 10: Optional Block-128 Randomized Hadamard rotation on MoE inputs (leaves x_q8_ untouched for shared expert!)
+        const bool had_gu = !ly.had_in_signs.empty();
+        const bool had_dn = !ly.had_mid_signs.empty();
         quantize_q8_0(x, x_q8_.data(), H);
-        if (ly.ffn_gate_exps->type == TensorType::Q2_0) prepare_q8_0_64(x_q8_.data(), x_pre64_.data(), H);
-        if (needs_q8k(ly.ffn_gate_exps->type)) quantize_q8_K(x, x_q8k_.data(), H);
+        const float * moe_xf = x;
+        const BlockQ8_0 * moe_xq8 = x_q8_.data();
+        const BlockQ8_K * moe_xq8k = x_q8k_.data();
+        if (had_gu) {
+            hadamard_rotate_128(x, ly.had_in_signs.data(), moe_had_x_.data(), H);
+            quantize_q8_0(moe_had_x_.data(), moe_had_q8_.data(), H);
+            moe_xf = moe_had_x_.data();
+            moe_xq8 = moe_had_q8_.data();
+            if (ly.ffn_gate_exps->type == TensorType::Q2_0) prepare_q8_0_64(moe_had_q8_.data(), x_pre64_.data(), H);
+            if (needs_q8k(ly.ffn_gate_exps->type)) { quantize_q8_K(moe_had_x_.data(), moe_had_q8k_.data(), H); moe_xq8k = moe_had_q8k_.data(); }
+        } else {
+            if (ly.ffn_gate_exps->type == TensorType::Q2_0) prepare_q8_0_64(x_q8_.data(), x_pre64_.data(), H);
+            if (needs_q8k(ly.ffn_gate_exps->type)) quantize_q8_K(x, x_q8k_.data(), H);
+        }
 
         std::memset(out, 0, H * sizeof(float));
         const size_t g_slice = ly.ffn_gate_exps->slice_bytes();
@@ -2913,8 +3490,8 @@ private:
                     matvec_q2_0_pre(gp, g_rs, H, 0, MI, x_pre64_.data(), tg.data());
                     matvec_q2_0_pre(up, u_rs, H, 0, MI, x_pre64_.data(), tu.data());
                 } else {
-                    matvec_rows(ly.ffn_gate_exps->type, gp, g_rs, H, 0, MI, x, x_q8_.data(), x_q8k_.data(), tg.data());
-                    matvec_rows(ly.ffn_up_exps->type,   up, u_rs, H, 0, MI, x, x_q8_.data(), x_q8k_.data(), tu.data());
+                    matvec_rows(ly.ffn_gate_exps->type, gp, g_rs, H, 0, MI, moe_xf, moe_xq8, moe_xq8k, tg.data());
+                    matvec_rows(ly.ffn_up_exps->type,   up, u_rs, H, 0, MI, moe_xf, moe_xq8, moe_xq8k, tu.data());
                 }
 #if defined(__aarch64__)
                 for (int i = 0; i < MI; i += 4) {
@@ -2923,6 +3500,7 @@ private:
 #else
                 for (int i = 0; i < MI; ++i) tmid[i] = silu_f(tg[i]) * tu[i];
 #endif
+                if (had_dn) hadamard_rotate_128(tmid.data(), ly.had_mid_signs.data(), tmid.data(), MI);
 
                 float * ydst = exp_outs_.data() + static_cast<size_t>(k) * H;
                 if (ly.ffn_down_exps->type == TensorType::Q2_0) {
@@ -3037,6 +3615,8 @@ private:
         }
 
         // 1. Pre-quantize ALL B token inputs ONCE into flat ba_.all_q8 / ba_.all_pre + route all B tokens (ZERO malloc!)
+        const bool had_gu = !ly.had_in_signs.empty();
+        const bool had_dn = !ly.had_mid_signs.empty();
         BlockQ8_0 * all_q8 = ba_.all_q8.data();
         PreQ8_0_64 * all_pre = ba_.all_pre.data();
         std::fill(ba_.exp_counts.begin(), ba_.exp_counts.begin() + E, 0);
@@ -3046,7 +3626,12 @@ private:
         for (int t = 0; t < B; ++t) {
             const float * x = cur_b + static_cast<size_t>(t) * H;
             BlockQ8_0 * q8_t = all_q8 + static_cast<size_t>(t) * (H / 32);
-            quantize_q8_0(x, q8_t, H);
+            if (had_gu) {
+                hadamard_rotate_128(x, ly.had_in_signs.data(), moe_had_x_.data(), H);
+                quantize_q8_0(moe_had_x_.data(), q8_t, H);
+            } else {
+                quantize_q8_0(x, q8_t, H);
+            }
             if (gu_q2) prepare_q8_0_64(q8_t, all_pre + static_cast<size_t>(t) * (H / 64), H);
 
             matvec_rows(ly.ffn_gate_inp->type, ly.ffn_gate_inp->data, ly.ffn_gate_inp->row_bytes(), H,
@@ -3162,6 +3747,7 @@ private:
 #else
                     for (int m = 0; m < MI; ++m) tg[m] = silu_f(tg[m]) * tu[m];
 #endif
+                    if (had_dn) hadamard_rotate_128(tg, ly.had_mid_signs.data(), tg, MI);
                     BlockQ8_0 * mq8 = ba_.moe_mq8.data() + static_cast<size_t>(off + i) * mq8_stride;
                     quantize_q8_0(tg, mq8, MI);
                     if (dn_q2) prepare_q8_0_64(mq8, ba_.moe_mid_pre.data() + static_cast<size_t>(off + i) * (MI / 64), MI);

@@ -24,6 +24,7 @@ public:
         tokens_ = tok_kv->arr_s;
         token_to_id_.reserve(tokens_.size() * 2);
         const auto * ttype_kv = gguf.get_kv("tokenizer.ggml.token_type");
+        is_special_.assign(tokens_.size(), 0);
 
         for (size_t i = 0; i < tokens_.size(); ++i) {
             const int32_t id = static_cast<int32_t>(i);
@@ -35,6 +36,7 @@ public:
                 is_ctrl = true;
             }
             if (is_ctrl && !tokens_[i].empty()) {
+                is_special_[i] = 1;
                 specials_.emplace_back(tokens_[i], id);
             }
         }
@@ -60,7 +62,145 @@ public:
     }
 
     int32_t eos_id() const { return eos_id_; }
+    int vocab_size() const { return static_cast<int>(decoded_.size()); }
+    bool is_special_id(int32_t id) const {
+        return id >= 0 && static_cast<size_t>(id) < is_special_.size() && is_special_[static_cast<size_t>(id)] != 0;
+    }
     const std::string & chat_template() const { return chat_template_; }
+
+    // Wave 10: Bit-exact Multi-Script UTF-8 Codec for `--codec <scripts>` lm_head slicing.
+    // Every script codec keeps 100% of ASCII/Code, Math/Arrows/Box/Punct/Dingbats (U+2000..U+27FF),
+    // Greek math (U+0370..U+03FF), special tokens, and all 256 raw single-byte BPE fallbacks,
+    // PLUS the user-chosen alphabet(s) (Latin/FR/EU, Cyrillic/RU/UK, Chinese/CJK, Japanese/JA,
+    // Korean/KO, Arabic/AR, Indic/Devanagari, or Code-only). Unused scripts' OS pages are evicted!
+    enum ScriptMask : uint32_t {
+        kScriptCode       = 0u,         // ASCII + Code + Math/Arrows/Punct + Greek math
+        kScriptLatin      = 1u << 0,    // FR/EN/ES/DE/IT/PT/PL/CZ/Nordic (U+0080..U+024F, U+FB00..U+FB06)
+        kScriptCyrillic   = 1u << 1,    // RU/UK/BG/SR/KK (U+0400..U+052F)
+        kScriptCjk        = 1u << 2,    // ZH Hanzi / CJK Unified + Punct + Fullwidth
+        kScriptJapanese   = 1u << 3,    // JA Hiragana + Katakana + Kanji + Fullwidth
+        kScriptKorean     = 1u << 4,    // KO Hangul Jamo + Syllables + CJK Punct
+        kScriptArabic     = 1u << 5,    // AR/FA/UR Arabic + Presentation Forms
+        kScriptIndic      = 1u << 6,    // HI/BN/TA/TE/MR Devanagari + Indic (U+0900..U+0DFF)
+        kScriptFull       = 0xFFFFFFFFu // All 248K tokens (no slicing)
+    };
+
+    static uint32_t parse_codec_mask(const std::string & spec) {
+        if (spec.empty() || spec == "full" || spec == "all" || spec == "auto") return kScriptFull;
+        uint32_t mask = 0u;
+        bool any_token = false;
+        size_t pos = 0;
+        while (pos <= spec.size()) {
+            size_t comma = spec.find(',', pos);
+            std::string tok = (comma == std::string::npos) ? spec.substr(pos) : spec.substr(pos, comma - pos);
+            for (char & ch : tok) {
+                if (ch >= 'A' && ch <= 'Z') ch = static_cast<char>(ch - 'A' + 'a');
+            }
+            if (!tok.empty()) {
+                any_token = true;
+                if (tok == "full" || tok == "all") return kScriptFull;
+                else if (tok == "code" || tok == "ascii" || tok == "en") { /* base ASCII+Code+Math */ }
+                else if (tok == "latin" || tok == "eu" || tok == "fr" || tok == "es" || tok == "de" || tok == "it" || tok == "pt") mask |= kScriptLatin;
+                else if (tok == "cyrillic" || tok == "ru" || tok == "russian" || tok == "uk" || tok == "slavic") mask |= kScriptCyrillic;
+                else if (tok == "cjk" || tok == "zh" || tok == "chinese" || tok == "han") mask |= kScriptCjk;
+                else if (tok == "japanese" || tok == "ja" || tok == "jp" || tok == "kana") mask |= kScriptJapanese;
+                else if (tok == "korean" || tok == "ko" || tok == "kr" || tok == "hangul") mask |= kScriptKorean;
+                else if (tok == "arabic" || tok == "ar" || tok == "fa" || tok == "persian") mask |= kScriptArabic;
+                else if (tok == "indic" || tok == "devanagari" || tok == "hi" || tok == "hindi") mask |= kScriptIndic;
+                else return kScriptFull; // unknown spec -> safe fallback to full
+            }
+            if (comma == std::string::npos) break;
+            pos = comma + 1;
+        }
+        return any_token ? mask : kScriptFull;
+    }
+
+    static bool is_script_codec_piece(const std::string & s, uint32_t mask) {
+        if (mask == kScriptFull) return true;
+        const size_t n = s.size();
+        if (n == 0) return false;
+        if (n == 1) return true; // Keep all 256 single-byte BPE fallback tokens (0x00..0xFF)
+        const bool allow_latin  = (mask & kScriptLatin) != 0;
+        const bool allow_cyr    = (mask & kScriptCyrillic) != 0;
+        const bool allow_cjk    = (mask & kScriptCjk) != 0;
+        const bool allow_ja     = (mask & kScriptJapanese) != 0;
+        const bool allow_ko     = (mask & kScriptKorean) != 0;
+        const bool allow_ar     = (mask & kScriptArabic) != 0;
+        const bool allow_indic  = (mask & kScriptIndic) != 0;
+        const bool allow_han    = allow_cjk || allow_ja;
+        size_t i = 0;
+        while (i < n) {
+            const uint8_t c = static_cast<uint8_t>(s[i]);
+            if (c < 0x80u) {
+                ++i;
+                continue;
+            }
+            if ((c & 0xE0u) == 0xC0u) {
+                if (i + 1 < n && (static_cast<uint8_t>(s[i + 1]) & 0xC0u) == 0x80u) {
+                    const uint32_t cp = (static_cast<uint32_t>(c & 0x1Fu) << 6) |
+                                        static_cast<uint32_t>(static_cast<uint8_t>(s[i + 1]) & 0x3Fu);
+                    if ((cp >= 0x0370u && cp <= 0x03FFu) ||                 // Greek math (always kept)
+                        (allow_latin && cp <= 0x024Fu) ||                   // Latin-1 / Ext-A / Ext-B
+                        (allow_cyr   && cp >= 0x0400u && cp <= 0x052Fu) ||  // Cyrillic + Supplement
+                        (allow_ar    && ((cp >= 0x0600u && cp <= 0x06FFu) || (cp >= 0x0750u && cp <= 0x077Fu)))) {
+                        i += 2;
+                        continue;
+                    }
+                    return false;
+                }
+                if (i + 1 == n) {
+                    if ((allow_latin && c >= 0xC2u && c <= 0xC9u) ||
+                        (allow_cyr   && c >= 0xD0u && c <= 0xD4u) ||
+                        (allow_ar    && c >= 0xD8u && c <= 0xDDu)) {
+                        ++i;
+                        continue;
+                    }
+                }
+                return false;
+            }
+            if ((c & 0xF0u) == 0xE0u) {
+                if (i + 2 < n &&
+                    (static_cast<uint8_t>(s[i + 1]) & 0xC0u) == 0x80u &&
+                    (static_cast<uint8_t>(s[i + 2]) & 0xC0u) == 0x80u) {
+                    const uint32_t cp = (static_cast<uint32_t>(c & 0x0Fu) << 12) |
+                                        (static_cast<uint32_t>(static_cast<uint8_t>(s[i + 1]) & 0x3Fu) << 6) |
+                                        static_cast<uint32_t>(static_cast<uint8_t>(s[i + 2]) & 0x3Fu);
+                    if ((cp >= 0x2000u && cp <= 0x27FFu) ||                 // Punct/Euro/Arrows/Math/Box/Dingbats
+                        (allow_latin && cp >= 0xFB00u && cp <= 0xFB06u) ||  // Latin ligatures
+                        (allow_indic && cp >= 0x0900u && cp <= 0x0DFFu) ||  // Devanagari & Indic
+                        (allow_ja    && ((cp >= 0x3040u && cp <= 0x30FFu) || (cp >= 0x31F0u && cp <= 0x31FFu))) || // Hiragana+Katakana
+                        (allow_han   && ((cp >= 0x2E80u && cp <= 0x303Fu) || (cp >= 0x3400u && cp <= 0x4DBFu) ||
+                                         (cp >= 0x4E00u && cp <= 0x9FFFu) || (cp >= 0xF900u && cp <= 0xFAFFu) ||
+                                         (cp >= 0xFF00u && cp <= 0xFFEFu))) ||
+                        (allow_ko    && ((cp >= 0x1100u && cp <= 0x11FFu) || (cp >= 0x3000u && cp <= 0x303Fu) ||
+                                         (cp >= 0x3130u && cp <= 0x318Fu) || (cp >= 0xAC00u && cp <= 0xD7AFu) ||
+                                         (cp >= 0xFF00u && cp <= 0xFFEFu))) ||
+                        (allow_ar    && ((cp >= 0xFB50u && cp <= 0xFDFFu) || (cp >= 0xFE70u && cp <= 0xFEFFu)))) {
+                        i += 3;
+                        continue;
+                    }
+                    return false;
+                }
+                // Trailing partial 3-byte UTF-8 prefix matching enabled scripts
+                const bool partial_ok =
+                    (c == 0xE2u) ||
+                    (allow_indic && c == 0xE0u) ||
+                    ((allow_han || allow_ja) && ((c >= 0xE3u && c <= 0xE9u) || c == 0xEFu)) ||
+                    (allow_ko && (c >= 0xEAu && c <= 0xEDu));
+                if (partial_ok) {
+                    if (i + 1 == n) { ++i; continue; }
+                    if (i + 2 == n && (static_cast<uint8_t>(s[i + 1]) & 0xC0u) == 0x80u) { i += 2; continue; }
+                }
+                return false;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    static bool is_latin_codec_piece(const std::string & s) {
+        return is_script_codec_piece(s, kScriptLatin);
+    }
     int32_t find_token(const std::string & s) const {
         auto it = token_to_id_.find(s);
         return it == token_to_id_.end() ? -1 : it->second;
@@ -106,6 +246,7 @@ public:
 private:
     std::vector<std::string> tokens_;
     std::vector<std::string> decoded_;
+    std::vector<uint8_t> is_special_;
     std::unordered_map<std::string, int32_t> token_to_id_;
     std::unordered_map<std::string, int32_t> merges_;
     std::vector<std::pair<std::string, int32_t>> specials_;
