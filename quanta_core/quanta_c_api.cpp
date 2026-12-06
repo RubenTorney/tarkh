@@ -4,10 +4,18 @@
 #include "gguf.hpp"
 #include "http_server.hpp"
 #include "inkling2.hpp"
+#include "minicpm5.hpp"
 #include "qwen4_dflash2.hpp"
 #include "qwen4_eagle3.hpp"
 #include "qwen4_mtp.hpp"
 #include "qwen4exp.hpp"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include <os/proc.h>
+#endif
+#include <sys/sysctl.h>
+#endif
 
 #include <atomic>
 #include <condition_variable>
@@ -103,13 +111,73 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
         try {
             qc::GgufFile gguf;
             gguf.open(model_path);
-            gguf.advise_inkling_memory(/*prefault_dense=*/true, /*lock_ram=*/false);
+            const std::string arch = gguf.get_str("general.architecture");
+            int cpm_lru_mib = 0;
+            if (arch == "minicpm5_moe") {
+                size_t avail_mib = 0;
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+                avail_mib = static_cast<size_t>(os_proc_available_memory() / (1024u * 1024u));
+#elif defined(__APPLE__)
+                uint64_t mem_b = 0;
+                size_t sz = sizeof(mem_b);
+                if (sysctlbyname("hw.memsize", &mem_b, &sz, nullptr, 0) == 0) avail_mib = static_cast<size_t>((mem_b * 70u / 100u) / (1024u * 1024u));
+#endif
+                const size_t file_mib = gguf.file_size() / (1024u * 1024u);
+                if (avail_mib > 0 && file_mib * 10u > avail_mib * 7u) {
+                    const size_t target = (avail_mib > 1600u) ? ((avail_mib * 55u) / 100u - 700u) : 1024u;
+                    cpm_lru_mib = static_cast<int>(std::max<size_t>(1024u, std::min<size_t>(4096u, target)));
+                }
+            }
+            if (!(arch == "minicpm5_moe" && cpm_lru_mib > 0)) {
+                gguf.advise_inkling_memory(/*prefault_dense=*/true, /*lock_ram=*/false);
+            }
             qc::ThreadPool pool(threads);
             qc::BpeTokenizer tok;
             tok.load(gguf);
 
-            const std::string arch = gguf.get_str("general.architecture");
-            if (arch == "qwen4exp") {
+            if (arch == "minicpm5_moe") {
+                qc::MiniCpm5Options mopts;
+                mopts.max_ctx = opts.max_ctx;
+                mopts.expert_cache_mib = cpm_lru_mib;
+                mopts.prefetch_k = 16;
+                mopts.io_threads = 2;
+                mopts.embd_cache_mib = opts.embd_cache_mib;
+                mopts.codec_spec = opts.codec_spec;
+                if (mopts.expert_cache_mib > 0) {
+                    const size_t slash = model_path.find_last_of('/');
+                    const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
+                    const std::string cand = dir + "/MiniCPM5-15B-A2_5B-expert_prefetch_predictor.safetensors";
+                    if (::access(cand.c_str(), R_OK) == 0) mopts.prefetch_pred_path = cand;
+                }
+                qc::MiniCpm5Engine cpm(gguf, pool, mopts);
+                cpm.configure_codec(tok);
+                qc::QuantaHttpServer<qc::MiniCpm5Engine> srv(
+                    cpm, tok, alias, mopts.max_ctx, api_key, "", nullptr, &pool,
+                    0, 0.50f, nullptr, opts.lookup_max_t);
+                {
+                    std::lock_guard<std::mutex> lk(st.mu);
+                    st.stop_fn = [&srv]() { srv.stop(); };
+                }
+                const int rc = srv.run("127.0.0.1", req_port, [&](int p) {
+                    std::lock_guard<std::mutex> lk(st.mu);
+                    st.bound_port.store(p, std::memory_order_release);
+                    st.running.store(true, std::memory_order_release);
+                    st.ready = true;
+                    st.cv.notify_all();
+                });
+                {
+                    std::lock_guard<std::mutex> lk(st.mu);
+                    st.stop_fn = nullptr;
+                    st.running.store(false, std::memory_order_release);
+                    st.bound_port.store(0, std::memory_order_release);
+                    if (!st.ready) {
+                        st.last_error = "quanta_core MiniCPM5 server failed to bind (rc=" + std::to_string(rc) + ")";
+                        st.failed = true;
+                        st.ready = true;
+                        st.cv.notify_all();
+                    }
+                }
+            } else if (arch == "qwen4exp") {
                 qc::Qwen4ExpEngine q4(gguf, pool, opts);
                 if (codec_sliced) q4.init_script_codec(tok, opts.codec_spec);
 

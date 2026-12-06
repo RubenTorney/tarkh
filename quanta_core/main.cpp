@@ -4,6 +4,7 @@
 #include "calibrate.hpp"
 #include "http_server.hpp"
 #include "inkling2.hpp"
+#include "minicpm5.hpp"
 #include "qwen4_dflash2.hpp"
 #include "qwen4_eagle3.hpp"
 #include "qwen4_mtp.hpp"
@@ -34,6 +35,11 @@ int main(int argc, char ** argv) {
     std::string eagle3_path;
     std::string draft_tap = "block-input";
     std::string hot_head_path;
+    std::string prefetch_pred_path;
+    std::string prompt_text;
+    int expert_cache_mib = -1; // -1 = auto (0 if RAM fits whole GGUF, else auto-sized LRU slab cache!)
+    int prefetch_k = 16;
+    int io_threads = 2;
     bool repack_q4_inplace = false;
     bool unpack_q4_inplace = false;
     int port = 0;
@@ -93,6 +99,11 @@ int main(int argc, char ** argv) {
         else if (a == "--kv-k8v4") opts.kv_k8v4 = true;
         else if (a == "--ple-cache-mib" && i + 1 < argc) opts.ple_cache_mib = std::atoi(argv[++i]);
         else if (a == "--embd-cache-mib" && i + 1 < argc) opts.embd_cache_mib = std::atoi(argv[++i]);
+        else if (a == "--expert-cache-mib" && i + 1 < argc) expert_cache_mib = std::atoi(argv[++i]);
+        else if (a == "--prefetch-pred" && i + 1 < argc) prefetch_pred_path = argv[++i];
+        else if (a == "--prefetch-k" && i + 1 < argc) prefetch_k = std::atoi(argv[++i]);
+        else if (a == "--io-threads" && i + 1 < argc) io_threads = std::atoi(argv[++i]);
+        else if ((a == "--prompt" || a == "-p") && i + 1 < argc) prompt_text = argv[++i];
         else if (a == "--codec" && i + 1 < argc) opts.codec_spec = argv[++i];
         else if (a == "--spec-tree") spec_tree = true;
         else if (a == "--tree-max-nodes" && i + 1 < argc) tree_max_nodes = std::atoi(argv[++i]);
@@ -262,19 +273,192 @@ int main(int argc, char ** argv) {
     auto t0 = Clock::now();
     qc::GgufFile gguf;
     gguf.open(model_path);
-    gguf.advise_inkling_memory(prefault, lock_ram);
+    const std::string arch_name = gguf.get_str("general.architecture");
+    // Auto-size MiniCPM5 LRU expert cache when model > 70% of currently available RAM (prevents 8-12 GB phone thrashing!)
+    if (arch_name == "minicpm5_moe" && expert_cache_mib < 0) {
+        size_t avail_mib = 0;
+#if defined(__linux__) || defined(__ANDROID__)
+        std::ifstream mi("/proc/meminfo");
+        std::string key;
+        size_t kb = 0;
+        std::string unit;
+        while (mi >> key >> kb >> unit) {
+            if (key == "MemAvailable:") { avail_mib = kb / 1024u; break; }
+        }
+#endif
+        const size_t file_mib = gguf.file_size() / (1024u * 1024u);
+        if (avail_mib > 0 && file_mib * 10u > avail_mib * 7u) {
+            const size_t target = (avail_mib > 1800u) ? ((avail_mib * 55u) / 100u - 800u) : 1024u;
+            expert_cache_mib = static_cast<int>(std::max<size_t>(1024u, std::min<size_t>(4096u, target)));
+        } else {
+            expert_cache_mib = 0;
+        }
+    }
+    if (!(arch_name == "minicpm5_moe" && expert_cache_mib > 0)) {
+        gguf.advise_inkling_memory(prefault, lock_ram);
+    }
 
     // When Two-Stage Hot-64K or Wave 10 multi-script `--codec` lm_head is active, skip packing the full ~272 MiB output.weight into RssAnon!
     const bool codec_sliced = (qc::BpeTokenizer::parse_codec_mask(opts.codec_spec) != qc::BpeTokenizer::kScriptFull);
     if ((opts.hot_head_tau > 0.0f || codec_sliced) &&
-        (!draft_model_path.empty() || !hot_head_path.empty() || gguf.get_str("general.architecture") == "qwen4exp")) {
+        (!draft_model_path.empty() || !hot_head_path.empty() || arch_name == "qwen4exp")) {
         opts.pack_lm_head = false;
     }
 
     qc::ThreadPool pool(threads);
 
+    // Auto-dispatch MiniCPM5-15B-A2.5B (`minicpm5_moe`) -> dedicated 4-row NEON SDOT/SMMLA + LRU Slab Cache + Async Flash Prefetch engine!
+    if (arch_name == "minicpm5_moe") {
+        qc::MiniCpm5Options mopts;
+        mopts.max_ctx = opts.max_ctx;
+        mopts.expert_cache_mib = expert_cache_mib;
+        mopts.prefetch_k = prefetch_k;
+        mopts.io_threads = io_threads;
+        mopts.embd_cache_mib = opts.embd_cache_mib;
+        mopts.prefetch_pred_path = prefetch_pred_path;
+        mopts.codec_spec = opts.codec_spec;
+        // Auto-detect companion expert_prefetch_predictor.safetensors next to the GGUF if not explicitly provided!
+        if (mopts.prefetch_pred_path.empty() && mopts.expert_cache_mib > 0) {
+            const size_t slash = model_path.find_last_of('/');
+            const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
+            const std::string cand = dir + "/MiniCPM5-15B-A2_5B-expert_prefetch_predictor.safetensors";
+            if (::access(cand.c_str(), R_OK) == 0) mopts.prefetch_pred_path = cand;
+        }
+
+        qc::MiniCpm5Engine cpm(gguf, pool, mopts);
+        qc::BpeTokenizer tok;
+        tok.load(gguf);
+        cpm.configure_codec(tok);
+        const double load_s = std::chrono::duration<double>(Clock::now() - t0).count();
+
+        if (test_batch_parity) {
+            std::vector<int32_t> seq = {tok.bos_id(), 785, 3974, 13876, 916, 42};
+            for (auto & id : seq) if (id >= cpm.config().vocab_size || id < 0) id = 10;
+            std::vector<std::vector<float>> ref_logits(seq.size());
+            cpm.reset_state();
+            for (size_t i = 0; i < seq.size(); ++i) {
+                cpm.step(seq[i], true);
+                ref_logits[i] = cpm.logits();
+            }
+            cpm.reset_state();
+            cpm.step_batch(seq.data(), static_cast<int>(seq.size()), 0);
+            float max_diff = 0.0f;
+            bool top_ok = true;
+            for (size_t i = 0; i < seq.size(); ++i) {
+                int r_top = qc::MiniCpm5Engine::argmax_vec(ref_logits[i]);
+                int g_top = qc::MiniCpm5Engine::argmax_vec(cpm.batch_logits()[i]);
+                float md = 0.0f;
+                for (size_t j = 0; j < ref_logits[i].size(); ++j) {
+                    md = std::max(md, std::fabs(ref_logits[i][j] - cpm.batch_logits()[i][j]));
+                }
+                max_diff = std::max(max_diff, md);
+                if (r_top != g_top) top_ok = false;
+                std::printf("  [minicpm5] pos %zu: ref_top=%d got_top=%d max_abs_diff=%.6f\n", i, r_top, g_top, md);
+            }
+            std::printf("MINICPM5 BATCH PARITY: %s (max_abs_diff=%.6f)\n", (top_ok && max_diff < 5e-2f) ? "PASS" : "FAIL", max_diff);
+            return (top_ok && max_diff < 5e-2f) ? 0 : 1;
+        }
+
+        if (prefill_bench > 0) {
+            std::vector<int32_t> ids(static_cast<size_t>(prefill_bench));
+            for (int i = 0; i < prefill_bench; ++i) ids[i] = (i == 0) ? tok.bos_id() : (100 + (i * 131) % 20000);
+            for (int r = 0; r < repeats; ++r) {
+                cpm.reset_state();
+                const long f0 = read_majflt();
+                auto p0 = Clock::now();
+                for (int i = 0; i < prefill_bench; ) {
+                    int ch = std::min(32, prefill_bench - i);
+                    cpm.step_batch(ids.data() + i, ch, (i + ch == prefill_bench) ? (ch - 1) : ch);
+                    i += ch;
+                }
+                const double dt = std::chrono::duration<double>(Clock::now() - p0).count();
+                const long f1 = read_majflt();
+                std::printf("[minicpm5] prefill_bench run %d: %d tok in %.2fs = %.2f tok/s (majflt=%ld)\n",
+                            r + 1, prefill_bench, dt, prefill_bench / dt, f1 - f0);
+            }
+            return 0;
+        }
+
+        std::printf("quanta_core [minicpm5_moe] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | lru=%dM (%d slots) | pred=%d (k=%d, io=%d) | embd=%dM | codec=%s\n",
+                    model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
+                    pool.n_threads(), cpm.config().n_layer, cpm.config().n_expert, cpm.config().n_expert_used,
+                    cpm.config().max_ctx, mopts.expert_cache_mib, cpm.expert_cache_slots(),
+                    cpm.prefetch_predictor_loaded() ? 1 : 0, mopts.prefetch_k, mopts.io_threads,
+                    cpm.embd_lazy_enabled() ? mopts.embd_cache_mib : 0,
+                    cpm.codec_active() ? mopts.codec_spec.c_str() : "full");
+        std::fflush(stdout);
+
+        if (server_mode) {
+            if (port <= 0) port = 8080;
+            const char * env_key = std::getenv("LLAMA_API_KEY");
+            qc::QuantaHttpServer<qc::MiniCpm5Engine> server(cpm, tok, alias, mopts.max_ctx, env_key ? env_key : "",
+                                                            slot_save_path, nullptr, &pool, 0, 0.5f, nullptr, opts.lookup_max_t);
+            return server.run(host, port);
+        }
+
+        if (prompt_ids.empty()) {
+            const std::string pstr = prompt_text.empty()
+                ? "<|im_start|>user\nWrite a fast Python quicksort in 10 lines.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+                : ("<|im_start|>user\n" + prompt_text + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n");
+            prompt_ids = tok.encode(pstr, true);
+            if (tok.add_bos_token() && (prompt_ids.empty() || prompt_ids[0] != tok.bos_id())) {
+                prompt_ids.insert(prompt_ids.begin(), tok.bos_id());
+            }
+        }
+
+        for (int r = 0; r < repeats; ++r) {
+            cpm.reset_state();
+            cpm.reset_profile();
+            const long f0 = read_majflt();
+            auto p0 = Clock::now();
+            for (size_t i = 0; i < prompt_ids.size(); ) {
+                const int ch = static_cast<int>(std::min<size_t>(32, prompt_ids.size() - i));
+                const bool last = (i + ch == prompt_ids.size());
+                cpm.step_batch(prompt_ids.data() + i, ch, last ? (ch - 1) : ch);
+                i += ch;
+            }
+            const double pp_s = std::chrono::duration<double>(Clock::now() - p0).count();
+            const long f1 = read_majflt();
+
+            std::vector<int32_t> gen;
+            gen.reserve(static_cast<size_t>(decode_steps));
+            int32_t nxt = cpm.argmax_logit();
+            const int32_t im_end = tok.find_token("<|im_end|>");
+            auto g0 = Clock::now();
+            for (int s = 0; s < decode_steps; ++s) {
+                gen.push_back(nxt);
+                if (nxt == tok.eos_id() || (im_end >= 0 && nxt == im_end)) break;
+                if (s + 1 < decode_steps) {
+                    cpm.step(nxt, true);
+                    nxt = cpm.argmax_logit();
+                }
+            }
+            const double tg_s = std::chrono::duration<double>(Clock::now() - g0).count();
+            const long f2 = read_majflt();
+            const auto & pr = cpm.profile();
+            const double d_tok = std::max(1, pr.tokens);
+            const auto & cs = cpm.cache_stats();
+            const double hit_pct = cs.total_reqs ? (100.0 * static_cast<double>(cs.cache_hits + cs.prefetch_hits) / static_cast<double>(cs.total_reqs)) : 100.0;
+            const double pf_pct  = cs.total_reqs ? (100.0 * static_cast<double>(cs.prefetch_hits) / static_cast<double>(cs.total_reqs)) : 0.0;
+            std::printf("[minicpm5] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%zu tok, majflt=%ld) | attn=%.1fms moe=%.1fms head=%.1fms pred=%.1fms",
+                        r + 1, prompt_ids.size() / std::max(pp_s, 1e-6), prompt_ids.size(), f1 - f0,
+                        gen.size() / std::max(tg_s, 1e-6), gen.size(), f2 - f1,
+                        pr.attn_ms / d_tok, pr.moe_ms / d_tok, pr.head_ms / d_tok, pr.pred_ms / d_tok);
+            if (mopts.expert_cache_mib > 0) {
+                std::printf(" | lru=%.1f%% (pf=%.1f%%, miss=%llu, io=%.1fms/tok, rd=%.0fMB)",
+                            hit_pct, pf_pct, static_cast<unsigned long long>(cs.cold_misses),
+                            cs.io_wait_ms / d_tok, cs.bytes_read / 1048576.0);
+            }
+            std::printf("\n");
+            if (r + 1 == repeats) {
+                std::printf("[minicpm5] output: %s\n", tok.decode(gen).c_str());
+            }
+        }
+        return 0;
+    }
+
     // Auto-dispatch Qwen4Exp (Qwen4-35B-A3B / Qwen3.8-Flash-Next) -> dedicated Zero-LUT NEON/i8mm + pread PLE engine!
-    if (gguf.get_str("general.architecture") == "qwen4exp") {
+    if (arch_name == "qwen4exp") {
         qc::Qwen4ExpEngine q4(gguf, pool, opts);
         if (test_tree_parity) {
             // Wave 10: Exhaustive 10-node branching tree parity + non-contiguous KV/DeltaNet/PLE commit parity test!

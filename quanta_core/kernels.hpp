@@ -3051,11 +3051,49 @@ inline void prepare_q8_0_32(const BlockQ8_0 * __restrict y, PreQ8_0_32 * __restr
 #endif
 }
 
-// Portable Q6_K x Q8_K (for Q6_K output head if present in custom quants)
+// --- Exact Q6_K x Q8_K dot product (ARM64 NEON SDOT + portable fallback) ---
 inline float dot_q6_K_q8_K_1r(int n, const void * vx, const BlockQ8_K * y) {
     const auto * x = static_cast<const BlockQ6_K *>(vx);
+    const int nb = n / 256;
     float sumf = 0.0f;
-    for (int i = 0; i < n / 256; ++i) {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+    const uint8x16_t m4 = vdupq_n_u8(0x0F);
+    const uint8x16_t m03 = vdupq_n_u8(0x03);
+    const uint8x16_t m0C = vdupq_n_u8(0x0C);
+    const uint8x16_t m30 = vdupq_n_u8(0x30);
+    const uint8x16_t mC0 = vdupq_n_u8(0xC0);
+    const int8x16_t v32 = vdupq_n_s8(32);
+    for (int i = 0; i < nb; ++i) {
+        const float d = fp16_to_fp32(x[i].d) * y[i].d;
+        const uint8_t * ql = x[i].ql;
+        const uint8_t * qh = x[i].qh;
+        const int8_t  * sc = x[i].scales;
+        const int8_t  * q8 = y[i].qs;
+        int32_t isum = 0;
+        for (int n128 = 0; n128 < 2; ++n128) {
+            for (int is = 0; is < 2; ++is) {
+                const uint8x16_t ql0 = vld1q_u8(ql + 16 * is);
+                const uint8x16_t ql1 = vld1q_u8(ql + 32 + 16 * is);
+                const uint8x16_t qh0 = vld1q_u8(qh + 16 * is);
+                const int8x16_t q1 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vandq_u8(ql0, m4), vshlq_n_u8(vandq_u8(qh0, m03), 4))), v32);
+                const int8x16_t q2 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vandq_u8(ql1, m4), vshlq_n_u8(vandq_u8(qh0, m0C), 2))), v32);
+                const int8x16_t q3 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8(ql0, 4), vandq_u8(qh0, m30))), v32);
+                const int8x16_t q4 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8(ql1, 4), vshrq_n_u8(vandq_u8(qh0, mC0), 2))), v32);
+                const int32x4_t p1 = vdotq_s32(vdupq_n_s32(0), q1, vld1q_s8(q8 +  0 + 16 * is));
+                const int32x4_t p2 = vdotq_s32(vdupq_n_s32(0), q2, vld1q_s8(q8 + 32 + 16 * is));
+                const int32x4_t p3 = vdotq_s32(vdupq_n_s32(0), q3, vld1q_s8(q8 + 64 + 16 * is));
+                const int32x4_t p4 = vdotq_s32(vdupq_n_s32(0), q4, vld1q_s8(q8 + 96 + 16 * is));
+                isum += sc[is + 0] * vaddvq_s32(p1)
+                      + sc[is + 2] * vaddvq_s32(p2)
+                      + sc[is + 4] * vaddvq_s32(p3)
+                      + sc[is + 6] * vaddvq_s32(p4);
+            }
+            ql += 64; qh += 32; sc += 8; q8 += 128;
+        }
+        sumf += d * static_cast<float>(isum);
+    }
+#else
+    for (int i = 0; i < nb; ++i) {
         const float d = fp16_to_fp32(x[i].d) * y[i].d;
         const uint8_t * ql = x[i].ql;
         const uint8_t * qh = x[i].qh;
@@ -3078,7 +3116,81 @@ inline float dot_q6_K_q8_K_1r(int n, const void * vx, const BlockQ8_K * y) {
         }
         sumf += d * isum;
     }
+#endif
     return sumf;
+}
+
+// --- 4-row simultaneous Q6_K x Q8_K (shares y[i].qs in NEON regs across 4 rows + vpaddq_s32 + prefetch!) ---
+inline void dot_q6_K_q8_K_4r(int n, float * __restrict dst,
+                             const void * vx0, const void * vx1,
+                             const void * vx2, const void * vx3,
+                             const BlockQ8_K * __restrict y) {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+    const BlockQ6_K * xs[4] = {
+        static_cast<const BlockQ6_K *>(vx0), static_cast<const BlockQ6_K *>(vx1),
+        static_cast<const BlockQ6_K *>(vx2), static_cast<const BlockQ6_K *>(vx3)
+    };
+    const int nb = n / 256;
+    const uint8x16_t m4 = vdupq_n_u8(0x0F);
+    const uint8x16_t m03 = vdupq_n_u8(0x03);
+    const uint8x16_t m0C = vdupq_n_u8(0x0C);
+    const uint8x16_t m30 = vdupq_n_u8(0x30);
+    const uint8x16_t mC0 = vdupq_n_u8(0xC0);
+    const int8x16_t v32 = vdupq_n_s8(32);
+    float32x4_t acc = vdupq_n_f32(0.0f);
+    for (int i = 0; i < nb; ++i) {
+        if (i + 2 < nb) {
+            prefetch_strm(xs[0] + i + 2); prefetch_strm(xs[1] + i + 2);
+            prefetch_strm(xs[2] + i + 2); prefetch_strm(xs[3] + i + 2);
+        }
+        const uint16_t hd[4] = { xs[0][i].d, xs[1][i].d, xs[2][i].d, xs[3][i].d };
+        const float32x4_t vd = vmulq_n_f32(vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(hd))), y[i].d);
+        int32x4_t sumi = vdupq_n_s32(0);
+        for (int n128 = 0; n128 < 2; ++n128) {
+            const int8_t * q8 = y[i].qs + n128 * 128;
+            for (int is = 0; is < 2; ++is) {
+                const int8x16_t y0 = vld1q_s8(q8 +  0 + 16 * is);
+                const int8x16_t y1 = vld1q_s8(q8 + 32 + 16 * is);
+                const int8x16_t y2 = vld1q_s8(q8 + 64 + 16 * is);
+                const int8x16_t y3 = vld1q_s8(q8 + 96 + 16 * is);
+                int32x4_t p1v[4], p2v[4], p3v[4], p4v[4];
+                int32_t sc0[4], sc2[4], sc4[4], sc6[4];
+                for (int r = 0; r < 4; ++r) {
+                    const uint8_t * ql = xs[r][i].ql + n128 * 64 + 16 * is;
+                    const uint8_t * qh = xs[r][i].qh + n128 * 32 + 16 * is;
+                    const int8_t  * sc = xs[r][i].scales + n128 * 8 + is;
+                    sc0[r] = sc[0]; sc2[r] = sc[2]; sc4[r] = sc[4]; sc6[r] = sc[6];
+                    const uint8x16_t ql0 = vld1q_u8(ql);
+                    const uint8x16_t ql1 = vld1q_u8(ql + 32);
+                    const uint8x16_t qh0 = vld1q_u8(qh);
+                    const int8x16_t q1 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vandq_u8(ql0, m4), vshlq_n_u8(vandq_u8(qh0, m03), 4))), v32);
+                    const int8x16_t q2 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vandq_u8(ql1, m4), vshlq_n_u8(vandq_u8(qh0, m0C), 2))), v32);
+                    const int8x16_t q3 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8(ql0, 4), vandq_u8(qh0, m30))), v32);
+                    const int8x16_t q4 = vsubq_s8(vreinterpretq_s8_u8(vorrq_u8(vshrq_n_u8(ql1, 4), vshrq_n_u8(vandq_u8(qh0, mC0), 2))), v32);
+                    p1v[r] = vdotq_s32(vdupq_n_s32(0), q1, y0);
+                    p2v[r] = vdotq_s32(vdupq_n_s32(0), q2, y1);
+                    p3v[r] = vdotq_s32(vdupq_n_s32(0), q3, y2);
+                    p4v[r] = vdotq_s32(vdupq_n_s32(0), q4, y3);
+                }
+                const int32x4_t s1 = vpaddq_s32(vpaddq_s32(p1v[0], p1v[1]), vpaddq_s32(p1v[2], p1v[3]));
+                const int32x4_t s2 = vpaddq_s32(vpaddq_s32(p2v[0], p2v[1]), vpaddq_s32(p2v[2], p2v[3]));
+                const int32x4_t s3 = vpaddq_s32(vpaddq_s32(p3v[0], p3v[1]), vpaddq_s32(p3v[2], p3v[3]));
+                const int32x4_t s4 = vpaddq_s32(vpaddq_s32(p4v[0], p4v[1]), vpaddq_s32(p4v[2], p4v[3]));
+                sumi = vmlaq_s32(sumi, s1, vld1q_s32(sc0));
+                sumi = vmlaq_s32(sumi, s2, vld1q_s32(sc2));
+                sumi = vmlaq_s32(sumi, s3, vld1q_s32(sc4));
+                sumi = vmlaq_s32(sumi, s4, vld1q_s32(sc6));
+            }
+        }
+        acc = vfmaq_f32(acc, vcvtq_f32_s32(sumi), vd);
+    }
+    vst1q_f32(dst, acc);
+#else
+    dst[0] = dot_q6_K_q8_K_1r(n, vx0, y);
+    dst[1] = dot_q6_K_q8_K_1r(n, vx1, y);
+    dst[2] = dot_q6_K_q8_K_1r(n, vx2, y);
+    dst[3] = dot_q6_K_q8_K_1r(n, vx3, y);
+#endif
 }
 
 // --- Exact Q4_K x Q8_K dot product (ARM64 NEON SDOT + portable fallback) ---
@@ -3754,9 +3866,17 @@ inline void matvec_rows(TensorType type, const uint8_t * base, size_t row_stride
             for (; r < r1; ++r) dst[r] = dot_q1_0_q8_0_1r(k, base + r * row_stride, x_q8);
             return;
         case TensorType::Q4_K:
+            for (; r + 3 < r1; r += 4) {
+                const uint8_t * p = base + r * row_stride;
+                dot_q4_K_q8_K_4r(k, dst + r, p, p + row_stride, p + 2*row_stride, p + 3*row_stride, x_q8k);
+            }
             for (; r < r1; ++r) dst[r] = dot_q4_K_q8_K_1r(k, base + r * row_stride, x_q8k);
             return;
         case TensorType::Q5_K:
+            for (; r + 3 < r1; r += 4) {
+                const uint8_t * p = base + r * row_stride;
+                dot_q5_K_q8_K_4r(k, dst + r, p, p + row_stride, p + 2*row_stride, p + 3*row_stride, x_q8k);
+            }
             for (; r < r1; ++r) dst[r] = dot_q5_K_q8_K_1r(k, base + r * row_stride, x_q8k);
             return;
         case TensorType::NVFP4:
@@ -3809,6 +3929,10 @@ inline void matvec_rows(TensorType type, const uint8_t * base, size_t row_stride
             for (; r < r1; ++r) dst[r] = dot_iq1_xxs_q8_K_1r(k, base + r * row_stride, x_q8k);
             return;
         case TensorType::Q6_K:
+            for (; r + 3 < r1; r += 4) {
+                const uint8_t * p = base + r * row_stride;
+                dot_q6_K_q8_K_4r(k, dst + r, p, p + row_stride, p + 2*row_stride, p + 3*row_stride, x_q8k);
+            }
             for (; r < r1; ++r) dst[r] = dot_q6_K_q8_K_1r(k, base + r * row_stride, x_q8k);
             return;
         case TensorType::BF16:

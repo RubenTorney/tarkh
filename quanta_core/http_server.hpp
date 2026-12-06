@@ -2,6 +2,7 @@
 
 #include "bpe.hpp"
 #include "inkling2.hpp"
+#include "minicpm5.hpp"
 #include "qwen4_dflash2.hpp"
 #include "qwen4_eagle3.hpp"
 #include "qwen4_mtp.hpp"
@@ -486,15 +487,41 @@ private:
                     const std::string role = r ? r->as_str() : "user";
                     const auto * c = m.get("content");
                     std::string text = c ? extract_content_text(*c) : "";
+                    if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                        if (role == "assistant") {
+                            std::string rc_str;
+                            if (const auto * rc = m.get("reasoning_content"); rc && rc->type == Json::String) {
+                                rc_str = rc->str;
+                            }
+                            if (!rc_str.empty()) {
+                                prompt += "<|im_start|>assistant\n<think>\n" + rc_str + "\n</think>\n\n" + text + "<|im_end|>\n";
+                            } else if (text.find("<think>") == std::string::npos && text.find("</think>") == std::string::npos) {
+                                prompt += "<|im_start|>assistant\n<think>\n\n</think>\n\n" + text + "<|im_end|>\n";
+                            } else {
+                                prompt += "<|im_start|>assistant\n" + text + "<|im_end|>\n";
+                            }
+                            continue;
+                        }
+                    }
                     prompt += "<|im_start|>" + role + "\n" + text + "<|im_end|>\n";
                 }
             }
-            prompt += "<|im_start|>assistant\n<think>";
-            if (zero_effort) {
-                prompt += "</think>";
-                prefilled_text = true;
+            if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                if (zero_effort) {
+                    prompt += "<|im_start|>assistant\n<think>\n\n</think>\n\n";
+                    prefilled_text = true;
+                } else {
+                    prompt += "<|im_start|>assistant\n<think>\n";
+                    prefilled_text = false;
+                }
             } else {
-                prefilled_text = false;
+                prompt += "<|im_start|>assistant\n<think>";
+                if (zero_effort) {
+                    prompt += "</think>";
+                    prefilled_text = true;
+                } else {
+                    prefilled_text = false;
+                }
             }
             return prompt;
         }
@@ -767,6 +794,9 @@ private:
         bool prefilled_text = false;
         const std::string prompt = format_inkling_prompt(req, prefilled_text);
         std::vector<int32_t> prompt_ids = tok_.encode(prompt, true);
+        if (tok_.add_bos_token() && (prompt_ids.empty() || prompt_ids[0] != tok_.bos_id())) {
+            prompt_ids.insert(prompt_ids.begin(), tok_.bos_id());
+        }
         if (prompt_ids.empty()) {
             send_json(fd, 400, R"({"error":{"message":"Empty prompt"}})");
             return;
@@ -804,7 +834,7 @@ private:
         auto tp0 = Clock::now();
         const size_t total_prompt = prompt_ids.size();
         // Batched prefill (32 tokens on Qwen4 saves ~50 MiB RssAnon on 12 GB phones; 64 on Inkling2)
-        constexpr size_t kPrefillChunk = std::is_same_v<EngineT, Qwen4ExpEngine> ? 32 : 64;
+        constexpr size_t kPrefillChunk = (std::is_same_v<EngineT, Qwen4ExpEngine> || std::is_same_v<EngineT, MiniCpm5Engine>) ? 32 : 64;
         std::vector<float> prev_h;
         for (size_t i = cache_n; i < total_prompt; ) {
             const size_t chunk = std::min(kPrefillChunk, total_prompt - i);

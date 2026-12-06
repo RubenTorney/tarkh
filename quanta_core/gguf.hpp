@@ -179,6 +179,12 @@ public:
         return it == kv_.end() ? def : it->second.str;
     }
 
+    bool get_bool(const std::string & k, bool def = false) const {
+        auto it = kv_.find(k);
+        if (it == kv_.end()) return def;
+        return it->second.b || it->second.u64 != 0 || it->second.i64 != 0;
+    }
+
     const GgufValue * get_kv(const std::string & k) const {
         auto it = kv_.find(k);
         return it == kv_.end() ? nullptr : &it->second;

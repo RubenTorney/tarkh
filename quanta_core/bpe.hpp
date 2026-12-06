@@ -52,6 +52,8 @@ public:
         }
 
         eos_id_ = static_cast<int32_t>(gguf.get_u32("tokenizer.ggml.eos_token_id", 200006));
+        bos_id_ = static_cast<int32_t>(gguf.get_u32("tokenizer.ggml.bos_token_id", 0));
+        add_bos_ = gguf.get_bool("tokenizer.ggml.add_bos_token", false);
         chat_template_ = gguf.get_str("tokenizer.chat_template", "");
         // Pre-decode regular tokens to raw UTF-8 bytes
         decoded_.resize(tokens_.size());
@@ -62,6 +64,8 @@ public:
     }
 
     int32_t eos_id() const { return eos_id_; }
+    int32_t bos_id() const { return bos_id_; }
+    bool add_bos_token() const { return add_bos_; }
     int vocab_size() const { return static_cast<int>(decoded_.size()); }
     bool is_special_id(int32_t id) const {
         return id >= 0 && static_cast<size_t>(id) < is_special_.size() && is_special_[static_cast<size_t>(id)] != 0;
@@ -251,6 +255,8 @@ private:
     std::unordered_map<std::string, int32_t> merges_;
     std::vector<std::pair<std::string, int32_t>> specials_;
     int32_t eos_id_ = 200006;
+    int32_t bos_id_ = 0;
+    bool add_bos_ = false;
     std::string chat_template_;
 
     std::string byte_to_u8_[256];

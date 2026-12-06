@@ -113,12 +113,14 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             UUID.randomUUID().toString().replace("-", "")
         val isInkling = model.file.name.contains("inkling", ignoreCase = true)
         val isQwen4 = model.file.name.contains("qwen4", ignoreCase = true)
+        val isMiniCpm5 = model.file.name.contains("minicpm5", ignoreCase = true) ||
+            model.file.name.contains("minicpm-5", ignoreCase = true)
         val allowed = allowedCpus()
         val rankedAll = allowed?.let(::fastestCpus)
         val fastCores = allowed?.let(::fastPerformanceCpus)
         val fastCount = fastCores?.size
             ?: ((allowed?.size ?: Runtime.getRuntime().availableProcessors()) - 1).coerceAtLeast(1)
-        val workerLimit = if (isInkling || isQwen4) fastCount else Int.MAX_VALUE
+        val workerLimit = if (isInkling || isQwen4 || isMiniCpm5) fastCount else Int.MAX_VALUE
         val decodeThreads = threads.coerceAtMost(workerLimit)
         val batchThreads = if (prefillThreads > 0) prefillThreads else
             (threads * 2).coerceAtMost(fastCount)
@@ -128,7 +130,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             "q4" -> "q4_0"
             else -> "q8_0"
         }
-        val useQuantaCore = (isInkling || isQwen4) && projector == null && useOptimized && quantaCore.canExecute()
+        val useQuantaCore = (isInkling || isQwen4 || isMiniCpm5) && projector == null && useOptimized && quantaCore.canExecute()
         val binary = when {
             useQuantaCore -> quantaCore
             useOptimized -> optimized
@@ -202,6 +204,17 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         it.name.endsWith(".gguf", ignoreCase = true)
                 }
         } else null
+        val minicpm5PredCandidate = if (isMiniCpm5) {
+            val searchDirs = listOfNotNull(model.file.parentFile) +
+                model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
+            searchDirs.asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .firstOrNull {
+                    it.isFile &&
+                        it.name.contains("prefetch_predictor", ignoreCase = true) &&
+                        it.name.endsWith(".safetensors", ignoreCase = true)
+                }
+        } else null
         val quantaThreads = if (threads <= 0 || threads == 4) fastCount else decodeThreads
         val command = if (useQuantaCore) {
             mutableListOf(
@@ -214,7 +227,13 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 "--slot-save-path", promptCache.directory.path,
                 "--kv-spill-dir", kvSpillDir.path,
             ).apply {
-                if (isQwen4 && eagle3Qwen4Candidate != null) {
+                if (isMiniCpm5) {
+                    // Dedicated MiniCPM5-15B-A2.5B engine: 4-row NEON SDOT/SMMLA Q4_K+Q6_K + auto LRU slab cache + async flash prefetch!
+                    addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--no-prefault", "--prefetch-k", "16", "--io-threads", "2"))
+                    if (minicpm5PredCandidate != null) {
+                        addAll(listOf("--prefetch-pred", minicpm5PredCandidate.path))
+                    }
+                } else if (isQwen4 && eagle3Qwen4Candidate != null) {
                     // Wave 10: 63.7 MiB Pre-Packed EAGLE-3 drafter (-70% RAM vs DFlash2, 4.1ms draft, Beam-Tree verify) + SuffixDrafterV5!
                     addAll(listOf("--eagle3", eagle3Qwen4Candidate.path, "--spec-k", "5", "--tree-max-nodes", "8", "--lookup-max-t", "24"))
                 } else if (isQwen4 && df2Candidate != null) {
@@ -252,7 +271,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         addAll(listOf("--attn-quest", "4096", "--moe-thresh", "0.50", "--moe-k-min", "4"))
                     }
                 }
-                if (!isQwen4 && eagleCandidate != null) {
+                if (!isQwen4 && !isMiniCpm5 && eagleCandidate != null) {
                     // Two-Stage Hot-16k lm_head saves ~228 MiB RAM (skips cold head packing) + 3-5x faster lm_head!
                     addAll(listOf("--hot-head", eagleCandidate.path, "--hot-head-tau", "1.5"))
                 }

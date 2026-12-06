@@ -488,6 +488,100 @@ int main() {
         }
     }
 
+    // 15) Q4_K & Q6_K NEON SDOT 1r / 4r / i8mm SMMLA batched parity against exact scalar reference!
+    {
+        constexpr int K = 512;
+        constexpr int NB = K / 256;
+        constexpr int M = 8;
+        constexpr int B = 4;
+        std::uniform_int_distribution<int> byte_dist(0, 255);
+
+        std::vector<qc::BlockQ4_K> w4(M * NB);
+        std::vector<qc::BlockQ6_K> w6(M * NB);
+        for (int i = 0; i < M * NB; ++i) {
+            w4[i].d = qc::fp32_to_fp16(0.03f + 0.01f * (i % 5));
+            w4[i].dmin = qc::fp32_to_fp16(0.02f + 0.005f * (i % 3));
+            for (int j = 0; j < 12; ++j) w4[i].scales[j] = static_cast<uint8_t>(byte_dist(rng));
+            for (int j = 0; j < 128; ++j) w4[i].qs[j] = static_cast<uint8_t>(byte_dist(rng));
+
+            w6[i].d = qc::fp32_to_fp16(0.025f + 0.008f * (i % 7));
+            for (int j = 0; j < 128; ++j) w6[i].ql[j] = static_cast<uint8_t>(byte_dist(rng));
+            for (int j = 0; j < 64; ++j) w6[i].qh[j] = static_cast<uint8_t>(byte_dist(rng));
+            for (int j = 0; j < 16; ++j) w6[i].scales[j] = static_cast<int8_t>((byte_dist(rng) % 63) - 31);
+        }
+
+        std::vector<float> xf(B * K);
+        std::vector<qc::BlockQ8_K> xq8k(B * NB);
+        const qc::BlockQ8_K * xq8k_ptrs[B];
+        for (int b = 0; b < B; ++b) {
+            for (int j = 0; j < K; ++j) xf[b * K + j] = dist(rng);
+            qc::quantize_q8_K(xf.data() + b * K, xq8k.data() + b * NB, K);
+            xq8k_ptrs[b] = xq8k.data() + b * NB;
+        }
+
+        // Exact scalar Q6_K reference (independent of NEON path)
+        auto scalar_q6k = [&](const qc::BlockQ6_K * x, const qc::BlockQ8_K * y) -> float {
+            float sumf = 0.0f;
+            for (int i = 0; i < NB; ++i) {
+                const float d = qc::fp16_to_fp32(x[i].d) * y[i].d;
+                const uint8_t * ql = x[i].ql;
+                const uint8_t * qh = x[i].qh;
+                const int8_t  * sc = x[i].scales;
+                const int8_t  * q8 = y[i].qs;
+                int32_t isum = 0;
+                for (int n128 = 0; n128 < 2; ++n128) {
+                    for (int l = 0; l < 32; ++l) {
+                        int is = l / 16;
+                        int8_t q1 = static_cast<int8_t>((ql[l +  0] & 0xF) | (((qh[l] >> 0) & 3) << 4)) - 32;
+                        int8_t q2 = static_cast<int8_t>((ql[l + 32] & 0xF) | (((qh[l] >> 2) & 3) << 4)) - 32;
+                        int8_t q3 = static_cast<int8_t>((ql[l +  0] >>  4) | (((qh[l] >> 4) & 3) << 4)) - 32;
+                        int8_t q4 = static_cast<int8_t>((ql[l + 32] >>  4) | (((qh[l] >> 6) & 3) << 4)) - 32;
+                        isum += sc[is + 0] * q1 * q8[l +  0]
+                              + sc[is + 2] * q2 * q8[l + 32]
+                              + sc[is + 4] * q3 * q8[l + 64]
+                              + sc[is + 6] * q4 * q8[l + 96];
+                    }
+                    ql += 64; qh += 32; sc += 8; q8 += 128;
+                }
+                sumf += d * static_cast<float>(isum);
+            }
+            return sumf;
+        };
+
+        float y4_1r[B][M], y4_4r[B][M], y4_bn[B][M];
+        float y6_ref[B][M], y6_1r[B][M], y6_4r[B][M], y6_bn[B][M];
+        float * y4_bn_p[B];
+        float * y6_bn_p[B];
+        for (int b = 0; b < B; ++b) {
+            y4_bn_p[b] = y4_bn[b];
+            y6_bn_p[b] = y6_bn[b];
+            for (int r = 0; r < M; ++r) {
+                y4_1r[b][r]  = qc::dot_q4_K_q8_K_1r(K, &w4[r * NB], xq8k_ptrs[b]);
+                y6_ref[b][r] = scalar_q6k(&w6[r * NB], xq8k_ptrs[b]);
+                y6_1r[b][r]  = qc::dot_q6_K_q8_K_1r(K, &w6[r * NB], xq8k_ptrs[b]);
+            }
+            qc::matvec_rows(qc::TensorType::Q4_K, reinterpret_cast<const uint8_t *>(w4.data()), NB * sizeof(qc::BlockQ4_K), K, 0, M, nullptr, nullptr, xq8k_ptrs[b], y4_4r[b]);
+            qc::matvec_rows(qc::TensorType::Q6_K, reinterpret_cast<const uint8_t *>(w6.data()), NB * sizeof(qc::BlockQ6_K), K, 0, M, nullptr, nullptr, xq8k_ptrs[b], y6_4r[b]);
+        }
+        // Test B=2, B=3, and B=4 batched SMMLA/SDOT paths!
+        for (int bt : {2, 3, 4}) {
+            qc::matvec_rows_batch(qc::TensorType::Q4_K, reinterpret_cast<const uint8_t *>(w4.data()), NB * sizeof(qc::BlockQ4_K), K, 0, M, nullptr, nullptr, xq8k_ptrs, bt, y4_bn_p);
+            qc::matvec_rows_batch(qc::TensorType::Q6_K, reinterpret_cast<const uint8_t *>(w6.data()), NB * sizeof(qc::BlockQ6_K), K, 0, M, nullptr, nullptr, xq8k_ptrs, bt, y6_bn_p);
+            for (int b = 0; b < bt; ++b) {
+                for (int r = 0; r < M; ++r) {
+                    if (!near(y4_4r[b][r], y4_1r[b][r], 1e-3f) || !near(y4_bn[b][r], y4_1r[b][r], 1e-3f)) {
+                        std::fprintf(stderr, "Q4_K mismatch bt=%d b=%d r=%d: 1r=%f 4r=%f bn=%f\n", bt, b, r, y4_1r[b][r], y4_4r[b][r], y4_bn[b][r]);
+                        return 1;
+                    }
+                    if (!near(y6_1r[b][r], y6_ref[b][r], 1e-3f) || !near(y6_4r[b][r], y6_ref[b][r], 1e-3f) || !near(y6_bn[b][r], y6_ref[b][r], 1e-3f)) {
+                        std::fprintf(stderr, "Q6_K mismatch bt=%d b=%d r=%d: ref=%f 1r=%f 4r=%f bn=%f\n", bt, b, r, y6_ref[b][r], y6_1r[b][r], y6_4r[b][r], y6_bn[b][r]);
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+
     std::printf("ALL QUANTA_CORE KERNEL & PARSER UNIT TESTS PASSED!\n");
     return 0;
 }
