@@ -14,7 +14,7 @@
 **Tarkh** is a self-contained mobile LLM runtime (`quanta_core/`, `1.7 MiB` zero-dependency C++20 ARM64 binary) and offline-first Android workspace app (`quanta_app/`) engineered to run **Qwen4-35B-A3B** (`57.99 tok/s` prefill, `28.84 tok/s` live HTTP + DFlash2, `30.69 tok/s` Suffix Wide-32, `0.06s` cold load, `0` swap) and **Inkling-2-Mini** (`25.5 tok/s`, **128k context**) directly on 12 GB smartphones — plus **1-tap USB-C Compute Server mode** to power VS Code, OpenCode, or Claude Code from your phone with zero cloud calls.
 
 <p align="center">
-  <img src="reports/qwen4_mobile_s24ultra_speed.svg" width="100%" alt="Tarkh v1.1 Wave 9 Qwen4-35B-A3B S24 Ultra Benchmarks" />
+  <img src="docs/screenshots/qwen4-wave9-x-showcase.png" width="100%" alt="Tarkh v1.1 Wave 9 — Qwen4-35B-A3B on Galaxy S24 Ultra (12 GB)" />
 </p>
 
 ---
@@ -22,6 +22,21 @@
 ## 🔥 New in v1.1.0 — Qwen4-35B-A3B Wave 9 Mobile Engine
 
 Run [**`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF) (**35B Hybrid MoE + Gated DeltaNet + Flash PLE**) natively on a 12 GB Android smartphone with **zero swap** and **`0.06–0.16s` cold boot**:
+
+### Live `1.0×` Real-Time Captures (Unedited, Galaxy S24 Ultra)
+
+<table>
+  <tr>
+    <td align="center" width="68%">
+      <a href="docs/screenshots/qwen4-opencode-live-1x.mp4"><img src="docs/screenshots/qwen4-opencode-live-preview.png" width="100%" alt="Qwen4-35B-A3B Live in OpenCode over USB-C (1.0x real time)" /></a><br/>
+      <sub><b>OpenCode v2.0.27 over USB-C (1.0× Real Time)</b> — <code>18.3 tok/s</code> avg (<code>35.7 tok/s</code> DFlash2 bursts, <code>73.4%</code> accept, <code>0.16s</code> boot, <code>0</code> swap) · <a href="docs/screenshots/qwen4-opencode-live-1x.mp4">Watch MP4</a></sub>
+    </td>
+    <td align="center" width="32%">
+      <a href="docs/screenshots/qwen4-light-app-live-1x.mp4"><img src="docs/screenshots/07-qwen4-light-mode.png" width="100%" alt="Tarkh App Apple Frost Light Mode Live (1.0x real time)" /></a><br/>
+      <sub><b>Tarkh Light Mode App (1.0× Real Time)</b> — <code>20.9 tok/s</code> live, <code>1.1s</code> prefill, <code>0</code> swap · <a href="docs/screenshots/qwen4-light-app-live-1x.mp4">Watch MP4</a></sub>
+    </td>
+  </tr>
+</table>
 
 | Metric (`Qwen4-35B-A3B-96E-Turbo-Q4Core-Q2-PV`, `4.74 GiB` active + `5.36 GiB` Flash PLE) | Wave 7 | **Wave 9 (`v1.1.0`)** | Delta |
 |---|---:|---:|---:|
@@ -32,9 +47,14 @@ Run [**`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`**](https://huggingface.co/RTorn
 | **Plain `B=1` Decode (`FP16` DeltaNet + `K8V4` + `Hot-64K`)** | `18.36–20.06 tok/s` | **`21.30 tok/s`** | **`+6.2%–16.0%`** |
 | **Process Heap (`RssAnon`) / Swap (`VmSwap`)** | `~1,130 MiB` / `0` | **`82.5–175 MiB`** / **`0 MiB`** | **`-949 MiB` (`-85%`)** |
 
-<p align="center">
-  <img src="reports/qwen4_wave9_architecture_kpi.svg" width="100%" alt="Tarkh Wave 9 Architecture & RAM Savings" />
-</p>
+<details>
+<summary><b>Detailed S24 Ultra Speed &amp; Wave 9 Architecture Diagrams</b></summary>
+
+![Tarkh v1.1 Wave 9 Qwen4-35B-A3B S24 Ultra Benchmarks](reports/qwen4_mobile_s24ultra_speed.svg)
+
+![Tarkh Wave 9 Architecture & RAM Savings](reports/qwen4_wave9_architecture_kpi.svg)
+
+</details>
 
 ### Key Wave 9 Engineering Upgrades (`v1.1.0`)
 - **Zero-RAM Pre-Packed `Q4PACK4R` (`--repack-q4-inplace`)**: Reversible in-place `TileQ4_0_4r` disk layout for both Qwen4 GGUFs (384 tensors) and `qwen4-dflash2-q4.pack` (`212 MiB`). Attached read-only from `mmap` (`--no-pack-dense`), eliminating `~949 MiB` of heap copies and booting in `0.06–0.16 s`.
