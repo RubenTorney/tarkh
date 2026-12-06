@@ -831,7 +831,9 @@ private:
                     q4_df2_->update_context(engine_.batch_taps().data(), static_cast<int>(chunk), static_cast<int>(i));
                 }
                 if (q4_e3_ && q4_e3_->loaded()) {
-                    if (i == cache_n && cache_n == 0) q4_e3_->reset();
+                    if (i == cache_n && (cache_n == 0 || !q4_e3_->is_synced(static_cast<int>(cache_n)))) {
+                        q4_e3_->reset();
+                    }
                     q4_e3_->commit_accepted(engine_.batch_taps().data(), prompt_ids.data() + i, static_cast<int>(chunk));
                 }
             }
@@ -925,7 +927,12 @@ private:
             if (!emit_accepted(next_id, stop_now)) {
                 if (!client_ok) return;
                 if (stop_now && next_id != id_end_samp && engine_.pos() < max_ctx_ - 2) {
+                    const int s_pos = engine_.pos();
                     engine_.step(next_id, false);
+                    if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                        if (q4_df2_ && q4_df2_->loaded()) q4_df2_->update_context(engine_.last_tap().data(), 1, s_pos);
+                        if (q4_e3_ && q4_e3_->loaded())   q4_e3_->commit_accepted(engine_.last_tap().data(), &next_id, 1);
+                    }
                     cached_ids_.push_back(next_id);
                 }
                 break;
@@ -1029,15 +1036,18 @@ private:
                             bool d_stop = false;
                             if (!emit_accepted(target_tok, d_stop)) {
                                 engine_.commit_spec_verify_path(acc_nodes, n_acc_path);
-                                if (has_df2) {
+                                if (has_df2 || has_e3) {
                                     const size_t tdim = static_cast<size_t>(engine_.df2_n_taps()) * engine_.config().n_embd;
                                     std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
+                                    int32_t gtoks[SpecTree::kMaxNodes];
                                     for (int k = 0; k < n_acc_path; ++k) {
+                                        gtoks[k] = tree.tokens[acc_nodes[k]];
                                         std::memcpy(gtaps.data() + static_cast<size_t>(k) * tdim,
                                                     engine_.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
                                                     tdim * sizeof(float));
                                     }
-                                    q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                                    if (has_df2) q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                                    if (has_e3)  q4_e3_->commit_accepted(gtaps.data(), gtoks, n_acc_path);
                                 }
                                 cached_ids_.push_back(target_tok);
                                 if (!client_ok) return;
@@ -1048,15 +1058,18 @@ private:
                             cur = matched_child;
                             if (predicted_n >= max_tokens || base_pos + n_acc_path >= max_ctx_ - 2) {
                                 engine_.commit_spec_verify_path(acc_nodes, n_acc_path);
-                                if (has_df2) {
+                                if (has_df2 || has_e3) {
                                     const size_t tdim = static_cast<size_t>(engine_.df2_n_taps()) * engine_.config().n_embd;
                                     std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
+                                    int32_t gtoks[SpecTree::kMaxNodes];
                                     for (int k = 0; k < n_acc_path; ++k) {
+                                        gtoks[k] = tree.tokens[acc_nodes[k]];
                                         std::memcpy(gtaps.data() + static_cast<size_t>(k) * tdim,
                                                     engine_.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
                                                     tdim * sizeof(float));
                                     }
-                                    q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                                    if (has_df2) q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                                    if (has_e3)  q4_e3_->commit_accepted(gtaps.data(), gtoks, n_acc_path);
                                 }
                                 ended = true;
                                 break;
@@ -1105,6 +1118,7 @@ private:
                         if (!emit_accepted(verify[1 + j], d_stop)) {
                             engine_.commit_spec_verify(1 + n_acc);
                             if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                            if (has_e3)  q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
                             cached_ids_.push_back(verify[1 + j]);
                             if (!client_ok) return;
                             ended = true;
@@ -1114,6 +1128,7 @@ private:
                         if (predicted_n >= max_tokens || engine_.pos() >= max_ctx_ - 2) {
                             engine_.commit_spec_verify(1 + n_acc);
                             if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                            if (has_e3)  q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
                             ended = true;
                             break;
                         }

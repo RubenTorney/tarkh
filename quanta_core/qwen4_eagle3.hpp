@@ -259,6 +259,7 @@ public:
     int n_taps() const { return n_taps_; }
     const std::vector<int> & tap_layers() const { return tap_layers_; }
     int kv_pos() const { return kv_pos_; }
+    bool is_synced(int n_cached) const { return has_cur_h_ && (kv_pos_ + 1 == n_cached); }
 
     void reset() {
         kv_pos_ = 0;
