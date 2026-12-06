@@ -313,6 +313,11 @@ public:
         latin_stats_.total_cold_groups = total_cold_g;
         latin_stats_.evicted_bytes = evicted;
         latin_active_ = true;
+        // Non-Latin scripts (Cyrillic, CJK, Japanese, Korean, Arabic, Indic) live mainly in [65536..248039]:
+        // automatically disable Hot-64K early-exit so non-Latin tokens are always scored accurately!
+        if ((mask & ~(BpeTokenizer::kScriptCode | BpeTokenizer::kScriptLatin)) != 0u) {
+            opts_.hot_head_tau = 0.0f;
+        }
     }
 
     const Qwen4ExpConfig & config() const { return cfg_; }

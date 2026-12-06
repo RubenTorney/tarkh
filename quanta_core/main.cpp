@@ -493,12 +493,13 @@ int main(int argc, char ** argv) {
             std::printf("quanta_core [qwen4exp] loaded native MTP drafter %s in %.2fs (spec_k=%d, min_p=%.2f, draft_vocab=16384)\n",
                         draft_model_path.c_str(), mtp_s, spec_k, spec_min_p);
         }
-        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | PLE=%d (%dM) | embd=%dM | codec=%s | k8v4=%d | lookup=%d | DF2=%d | prepack=%d pack_q4=%d | adreno=%d\n",
+        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d | lookup=%d | E3=%d | DF2=%d | prepack=%d pack_q4=%d | adreno=%d\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s, pool.n_threads(),
                     q4.config().n_layer, q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
                     q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, q4.embd_cache_enabled() ? opts.embd_cache_mib : 0,
-                    q4.latin_active() ? "latin" : "full", opts.kv_k8v4 ? 1 : 0, opts.lookup_max_t,
-                    df2.loaded() ? 1 : 0, q4.prepacked_q4() ? 1 : 0, q4.packed_q4_count(), q4.adreno_active() ? 1 : 0);
+                    q4.latin_active() ? opts.codec_spec.c_str() : "full", q4.config().hadamard_moe_mask,
+                    opts.kv_k8v4 ? 1 : 0, opts.lookup_max_t,
+                    e3.loaded() ? 1 : 0, df2.loaded() ? 1 : 0, q4.prepacked_q4() ? 1 : 0, q4.packed_q4_count(), q4.adreno_active() ? 1 : 0);
         std::fflush(stdout);
         qc::SuffixDrafterV5 suffix;
         for (int r = 0; r < repeats; ++r) {
