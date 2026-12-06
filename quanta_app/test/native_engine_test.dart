@@ -20,12 +20,14 @@ void main() {
         kvCacheFormat: KvCacheFormat.q4,
         prefillThreads: 16,
         longContextTurbo: true,
+        codecSpec: 'cyrillic',
       ),
     );
     final saved = await store.load();
     expect(saved.kvCacheFormat, KvCacheFormat.q4);
     expect(saved.prefillThreads, 16);
     expect(saved.longContextTurbo, isTrue);
+    expect(saved.codecSpec, 'cyrillic');
   });
 
   test('passes context, cache and independent CPU limits to Android', () async {
@@ -43,6 +45,7 @@ void main() {
         'kvCacheFormat': 'q4',
         'useGpuPrefill': true,
         'longContextTurbo': true,
+        'codecSpec': 'latin,cyrillic',
       });
       return {'port': 43100, 'key': 'test-only-key'};
     });
@@ -56,6 +59,7 @@ void main() {
       kvCacheFormat: KvCacheFormat.q4,
       useGpuPrefill: true,
       longContextTurbo: true,
+      codecSpec: 'latin,cyrillic',
     );
     expect(session.port, 43100);
   });

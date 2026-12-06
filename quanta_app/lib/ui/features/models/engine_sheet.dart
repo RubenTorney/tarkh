@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../data/services/apple_engine_ffi.dart';
 import '../../../data/services/native_engine.dart';
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/chat_settings.dart';
@@ -504,6 +505,42 @@ class _EngineSheetState extends State<EngineSheet> {
                       if (value != null) {
                         _vm.updateSettings(
                           _vm.settings.copyWith(kvCacheFormat: value),
+                        );
+                      }
+                    },
+            ),
+          ),
+          ListTile(
+            title: Text(
+              context.tr('Alphabet / language codec', 'Alphabet / langue du modèle'),
+            ),
+            subtitle: Text(
+              context.tr(
+                'Evicts unused script weights from RAM on the same GGUF (reload to apply).',
+                'Évince les alphabets inutilisés de la RAM sur le même GGUF (rechargez pour appliquer).',
+              ),
+            ),
+            trailing: DropdownButton<String>(
+              value: CodecProfile.presets.any((p) => p.spec == _vm.settings.codecSpec)
+                  ? _vm.settings.codecSpec
+                  : 'full',
+              items: CodecProfile.presets
+                  .map(
+                    (preset) => DropdownMenuItem<String>(
+                      value: preset.spec,
+                      child: Text(
+                        context.tr(preset.labelEn, preset.labelFr),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: busy
+                  ? null
+                  : (value) {
+                      if (value != null) {
+                        _vm.updateSettings(
+                          _vm.settings.copyWith(codecSpec: value),
                         );
                       }
                     },

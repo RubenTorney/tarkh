@@ -120,6 +120,7 @@ class NativeEngine {
     required KvCacheFormat kvCacheFormat,
     bool useGpuPrefill = false,
     bool longContextTurbo = false,
+    String codecSpec = 'full',
   }) async {
     final map = await _channel.invokeMapMethod<String, Object?>('start', {
       'id': id,
@@ -130,6 +131,7 @@ class NativeEngine {
       'kvCacheFormat': kvCacheFormat.name,
       'useGpuPrefill': useGpuPrefill,
       'longContextTurbo': longContextTurbo,
+      'codecSpec': codecSpec,
     });
     return (
       port: map!['port'] as int,

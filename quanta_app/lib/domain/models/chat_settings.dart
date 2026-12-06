@@ -25,6 +25,7 @@ class ChatSettings {
     this.prefillThreads = 0,
     this.useGpuPrefill = false,
     this.longContextTurbo = false,
+    this.codecSpec = 'full',
     this.kvCacheFormat = KvCacheFormat.q8,
     this.persistContext = true,
     this.reasoningProtocol = ReasoningProtocol.automatic,
@@ -50,6 +51,7 @@ class ChatSettings {
   final int prefillThreads;
   final bool useGpuPrefill;
   final bool longContextTurbo;
+  final String codecSpec;
   final KvCacheFormat kvCacheFormat;
   final bool persistContext;
   final ReasoningProtocol reasoningProtocol;
@@ -75,6 +77,7 @@ class ChatSettings {
     int? prefillThreads,
     bool? useGpuPrefill,
     bool? longContextTurbo,
+    String? codecSpec,
     KvCacheFormat? kvCacheFormat,
     bool? persistContext,
     ReasoningProtocol? reasoningProtocol,
@@ -100,6 +103,7 @@ class ChatSettings {
       prefillThreads: prefillThreads ?? this.prefillThreads,
       useGpuPrefill: useGpuPrefill ?? this.useGpuPrefill,
       longContextTurbo: longContextTurbo ?? this.longContextTurbo,
+      codecSpec: codecSpec ?? this.codecSpec,
       kvCacheFormat: kvCacheFormat ?? this.kvCacheFormat,
       persistContext: persistContext ?? this.persistContext,
       reasoningProtocol: reasoningProtocol ?? this.reasoningProtocol,

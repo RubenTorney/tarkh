@@ -104,6 +104,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         cacheFormat: String?,
         useGpuPrefill: Boolean = false,
         longContextTurbo: Boolean = false,
+        codecSpec: String = "full",
     ): Map<String, Any?> {
         check(available) { strings.text("The embedded engine is unavailable for this device architecture.", "Le moteur embarqué est indisponible pour l’architecture de cet appareil.") }
         stop()
@@ -133,8 +134,10 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             useOptimized -> optimized
             else -> portable
         }
+        val safeCodec = codecSpec.lowercase().filter { it in 'a'..'z' || it == ',' }
+            .split(',').filter { it.isNotEmpty() }.joinToString(",").ifEmpty { "full" }
         val cacheScope = PromptCache.digest(buildString {
-            append("v3:$contextSize:$cache:gpu=$useGpuPrefill:turbo=$longContextTurbo:${binary.name}:${binary.length()}:${binary.lastModified()}\n")
+            append("v4:$contextSize:$cache:gpu=$useGpuPrefill:turbo=$longContextTurbo:codec=$safeCodec:${binary.name}:${binary.length()}:${binary.lastModified()}\n")
             if (isInkling) append("k7:repack=0:b=64:ub=32\n")
             for (entry in listOfNotNull(model, projector)) {
                 append(entry.id).append('\n')
@@ -163,7 +166,19 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         } else {
             allEagleFiles.firstOrNull { !it.name.contains("reap80", ignoreCase = true) } ?: allEagleFiles.firstOrNull()
         }
-        val df2Candidate = if (isQwen4) {
+        val eagle3Qwen4Candidate = if (isQwen4) {
+            val searchDirs = listOfNotNull(model.file.parentFile) +
+                model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
+            searchDirs.asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .firstOrNull {
+                    it.isFile &&
+                        it.name.contains("eagle3", ignoreCase = true) &&
+                        it.name.contains("qwen4", ignoreCase = true) &&
+                        it.name.endsWith(".pack", ignoreCase = true)
+                }
+        } else null
+        val df2Candidate = if (isQwen4 && eagle3Qwen4Candidate == null) {
             val searchDirs = listOfNotNull(model.file.parentFile) +
                 model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
             searchDirs.asSequence()
@@ -175,7 +190,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         it.name.endsWith(".pack", ignoreCase = true)
                 }
         } else null
-        val mtpCandidate = if (isQwen4 && df2Candidate == null) {
+        val mtpCandidate = if (isQwen4 && eagle3Qwen4Candidate == null && df2Candidate == null) {
             val searchDirs = listOfNotNull(model.file.parentFile) +
                 model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
             searchDirs.asSequence()
@@ -199,7 +214,10 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 "--slot-save-path", promptCache.directory.path,
                 "--kv-spill-dir", kvSpillDir.path,
             ).apply {
-                if (isQwen4 && df2Candidate != null) {
+                if (isQwen4 && eagle3Qwen4Candidate != null) {
+                    // Wave 10: 63.7 MiB Pre-Packed EAGLE-3 drafter (-70% RAM vs DFlash2, 4.1ms draft, Beam-Tree verify) + SuffixDrafterV5!
+                    addAll(listOf("--eagle3", eagle3Qwen4Candidate.path, "--spec-k", "5", "--tree-max-nodes", "8", "--lookup-max-t", "24"))
+                } else if (isQwen4 && df2Candidate != null) {
                     // Wave 9: 212 MiB Pre-Packed DFlash2 parallel block drafter (spec_k=4 i8mm, Hot-32K vocab) + O(1) SuffixDrafterV5 (Wide-24)!
                     addAll(listOf("--dflash2", df2Candidate.path, "--draft-tap", "block-input", "--spec-k", "4", "--draft-conf", "0.45", "--df2-vocab", "32768", "--lookup-max-t", "24"))
                 } else if (isQwen4 && mtpCandidate != null) {
@@ -213,8 +231,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     add("--no-spec")
                 }
                 if (isQwen4) {
-                    // Wave 9: Two-Stage Hot-64K LM Head (-200 MiB cold tail, covers code + EU/Latin) + K8V4 KV + lazy paging!
-                    addAll(listOf("--hot-head-tau", "2.5", "--kv-k8v4", "--no-prefault"))
+                    // Wave 10: Multi-script --codec + 4 MiB lazy pread() EmbdRowCache + Two-Stage Hot-64K (auto-disabled for non-Latin) + K8V4 KV!
+                    addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--hot-head-tau", "2.5", "--kv-k8v4", "--no-prefault"))
                 }
                 if (isQwen4 && memInfo.totalMem <= 13_500_000_000L) {
                     // On <=12 GB phones, attach pre-packed Q4_0 tiles read-only from mmap (0 MiB RssAnon, 0.06s load)

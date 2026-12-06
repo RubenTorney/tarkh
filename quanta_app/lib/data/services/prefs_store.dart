@@ -15,6 +15,7 @@ class PrefsStore {
   static const _kPrefillThreads = 'quanta.prefillThreads';
   static const _kGpuPrefill = 'quanta.useGpuPrefill';
   static const _kLongContextTurbo = 'quanta.longContextTurbo';
+  static const _kCodecSpec = 'quanta.codecSpec';
   static const _kPersistContext = 'quanta.persistContext';
   static const _kReasoning = 'quanta.reasoningProtocol';
   static const _kHost = 'quanta.host';
@@ -58,6 +59,7 @@ class PrefsStore {
       prefillThreads: (prefs.getInt(_kPrefillThreads) ?? 0).clamp(0, 16),
       useGpuPrefill: prefs.getBool(_kGpuPrefill) ?? false,
       longContextTurbo: prefs.getBool(_kLongContextTurbo) ?? false,
+      codecSpec: prefs.getString(_kCodecSpec) ?? 'full',
       kvCacheFormat: cacheFormat,
       persistContext: prefs.getBool(_kPersistContext) ?? true,
       reasoningProtocol: ReasoningProtocol.values.firstWhere(
@@ -91,6 +93,7 @@ class PrefsStore {
     await prefs.setInt(_kPrefillThreads, settings.prefillThreads);
     await prefs.setBool(_kGpuPrefill, settings.useGpuPrefill);
     await prefs.setBool(_kLongContextTurbo, settings.longContextTurbo);
+    await prefs.setString(_kCodecSpec, settings.codecSpec);
     await prefs.setString(_kKvCache, settings.kvCacheFormat.name);
     await prefs.setBool(_kPersistContext, settings.persistContext);
     await prefs.setString(_kReasoning, settings.reasoningProtocol.name);

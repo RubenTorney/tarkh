@@ -535,6 +535,7 @@ class ChatViewModel extends ChangeNotifier {
         kvCacheFormat: _settings.kvCacheFormat,
         useGpuPrefill: _settings.useGpuPrefill,
         longContextTurbo: _settings.longContextTurbo,
+        codecSpec: _settings.codecSpec,
       );
       final current = ExposurePolicy.evaluate(
         host: '127.0.0.1',

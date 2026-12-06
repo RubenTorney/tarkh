@@ -91,6 +91,7 @@ class MainActivity : FlutterActivity() {
                         call.argument<String>("kvCacheFormat"),
                         call.argument<Boolean>("useGpuPrefill") ?: false,
                         call.argument<Boolean>("longContextTurbo") ?: false,
+                        call.argument<String>("codecSpec") ?: "full",
                     )
                 }
                 "status" -> run(result) { engine.status() }
