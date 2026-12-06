@@ -213,22 +213,32 @@ public:
     const uint8_t * slot_up(int slot)   const { return slab_ + static_cast<size_t>(slot) * slot_stride_ + off_up_; }
     const uint8_t * slot_down(int slot) const { return slab_ + static_cast<size_t>(slot) * slot_stride_ + off_down_; }
 
-    // Non-blocking async prefetch for (layer, eid)
-    void prefetch_async(int layer, int eid) {
-        if (!enabled_ || layer < n_dense_lead_ || layer >= n_layer_) return;
-        const int key = (layer - n_dense_lead_) * n_expert_ + eid;
-        int slot = -1;
+    // Non-blocking async prefetch for a batch of experts in one lock!
+    void prefetch_async_batch(int layer, const int * eids, int n) {
+        if (!enabled_ || layer < n_dense_lead_ || layer >= n_layer_ || n <= 0) return;
+        int queued = 0;
         {
             std::lock_guard<std::mutex> lk(mu_);
-            if (key_to_slot_[key] >= 0) {
-                slots_[key_to_slot_[key]].ref_bit = 1;
-                return; // already cached or inflight!
+            const int base_key = (layer - n_dense_lead_) * n_expert_;
+            for (int i = 0; i < n; ++i) {
+                const int eid = eids[i];
+                const int key = base_key + eid;
+                if (key_to_slot_[key] >= 0) {
+                    slots_[key_to_slot_[key]].ref_bit = 1;
+                    continue;
+                }
+                const int slot = alloc_slot_locked(key, /*is_prefetch=*/true);
+                if (slot < 0) break;
+                io_queue_.push_back({slot, layer, eid});
+                ++queued;
             }
-            slot = alloc_slot_locked(key, /*is_prefetch=*/true);
-            if (slot < 0) return; // all slots currently pinned; skip speculative prefetch
-            io_queue_.push_back({slot, layer, eid});
         }
-        io_cv_.notify_one();
+        if (queued > 0) io_cv_.notify_all();
+    }
+
+    // Non-blocking async prefetch for (layer, eid)
+    void prefetch_async(int layer, int eid) {
+        prefetch_async_batch(layer, &eid, 1);
     }
 
     // Acquire and pin (layer, eid) for immediate execution.
@@ -304,6 +314,15 @@ public:
     void release_pin(int slot) {
         std::lock_guard<std::mutex> lk(mu_);
         if (slots_[slot].pin_count > 0) slots_[slot].pin_count -= 1;
+    }
+
+    void release_pin_batch(const int * slot_ids, int n) {
+        if (n <= 0) return;
+        std::lock_guard<std::mutex> lk(mu_);
+        for (int i = 0; i < n; ++i) {
+            const int s = slot_ids[i];
+            if (s >= 0 && slots_[s].pin_count > 0) slots_[s].pin_count -= 1;
+        }
     }
 
 private:
@@ -548,23 +567,53 @@ public:
     bool embd_lazy_enabled() const { return embd_lazy_enabled_; }
     bool codec_active() const { return codec_active_; }
     int codec_kept() const { return static_cast<int>(codec_ids_.size()); }
+    const std::vector<int> & codec_ids() const { return codec_ids_; }
+    const TensorInfo * lm_head_tensor() const { return lm_head_; }
+    const TensorInfo * tok_embd_tensor() const { return tok_embd_; }
+    void read_tok_embd_pub(int32_t tok_id, float * dst) { read_tok_embd(tok_id, dst); }
 
     int pos() const { return pos_; }
+    void set_pos(int p) { pos_ = std::max(0, std::min(p, cfg_.max_ctx)); }
     const std::vector<float> & logits() const { return logits_; }
     const std::vector<float> & last_hidden() const { return last_hidden_; }
     const std::vector<std::vector<float>> & batch_logits() const { return batch_logits_; }
     const std::vector<std::vector<float>> & batch_hidden() const { return batch_hidden_; }
     const std::vector<std::vector<float>> & chunk_hidden() const { return batch_hidden_; }
-    // Compatibility stubs for QuantaHttpServer<EngineT>
-    int df2_n_taps() const { return 0; }
-    const std::vector<float> & last_tap() const { return empty_vec_; }
-    const std::vector<float> & batch_taps() const { return empty_vec_; }
+
+    // DSpark / DFlash target-layer input tap capture (exact res->t_layer_inp[il] = inpL)
+    void set_dspark_taps(const std::vector<int> & target_layers) {
+        tap_slot_.assign(static_cast<size_t>(cfg_.n_layer), -1);
+        n_taps_ = static_cast<int>(target_layers.size());
+        for (int k = 0; k < n_taps_; ++k) {
+            const int il = target_layers[k];
+            if (il >= 0 && il < cfg_.n_layer) tap_slot_[il] = k;
+        }
+        capture_taps_ = (n_taps_ > 0);
+        last_tap_.assign(static_cast<size_t>(n_taps_) * cfg_.n_embd, 0.0f);
+    }
+    int df2_n_taps() const { return n_taps_; }
+    const std::vector<float> & last_tap() const { return last_tap_; }
+    const std::vector<float> & batch_taps() const { return batch_taps_; }
     const std::vector<float> & last_res_hc() const { return empty_vec_; }
-    void begin_spec_verify(int) {}
-    void commit_spec_verify(int) {}
-    void restore_batch_step(int) {}
+
+    // Zero-cost O(1) speculative KV rollback (MiniCPM5 has pure attention KV, zero recurrent state!)
+    void begin_spec_verify(int /*n_draft*/) { spec_base_pos_ = pos_; }
+    void commit_spec_verify(int n_committed) {
+        if (spec_base_pos_ >= 0) {
+            pos_ = std::max(0, std::min(spec_base_pos_ + n_committed, cfg_.max_ctx));
+            spec_base_pos_ = -1;
+        }
+    }
+    void restore_batch_step(int n_committed) { commit_spec_verify(n_committed); }
     void begin_spec_verify_tree(int, const int *) {}
     void commit_spec_verify_path(const int *, int) {}
+
+    // Public batched LM head (streams Q6_K output.weight ONCE across up to 4 tokens via i8mm SMMLA!)
+    void compute_lm_head_batch_pub(const float * const * h_ptrs, int B, float * const * out_ptrs) {
+        pool_.begin_active();
+        compute_lm_head_batch(h_ptrs, B, out_ptrs);
+        pool_.end_active();
+    }
 
     void reset_state() {
         pos_ = 0;
@@ -673,8 +722,17 @@ public:
         precompute_rope_cs(pos_, rope_cos_.data(), rope_sin_.data());
 
         // 2. 28 Layers (Layer 0 Dense + Layers 1..27 MoE 160E top-16 + Shared Expert)
+        if (capture_taps_) {
+            last_tap_.resize(static_cast<size_t>(n_taps_) * H);
+            batch_taps_.resize(static_cast<size_t>(n_taps_) * H);
+        }
         for (int l = 0; l < cfg_.n_layer; ++l) {
             const auto & ly = layers_[l];
+            if (capture_taps_ && tap_slot_[l] >= 0) {
+                const size_t off = static_cast<size_t>(tap_slot_[l]) * H;
+                std::memcpy(last_tap_.data() + off, x_.data(), static_cast<size_t>(H) * sizeof(float));
+                std::memcpy(batch_taps_.data() + off, x_.data(), static_cast<size_t>(H) * sizeof(float));
+            }
 
             // --- Gated GQA Attention (Fused 1-barrier Q+K+V+Gate!) ---
             auto t0 = Clock::now();
@@ -759,8 +817,19 @@ public:
         }
 
         // 2. 28 Layers
+        if (capture_taps_) {
+            batch_taps_.resize(static_cast<size_t>(B) * static_cast<size_t>(n_taps_) * H);
+        }
         for (int l = 0; l < cfg_.n_layer; ++l) {
             const auto & ly = layers_[l];
+            if (capture_taps_ && tap_slot_[l] >= 0) {
+                const int k = tap_slot_[l];
+                const size_t stride = static_cast<size_t>(n_taps_) * H;
+                for (int t = 0; t < B; ++t) {
+                    std::memcpy(batch_taps_.data() + static_cast<size_t>(t) * stride + static_cast<size_t>(k) * H,
+                                bx_.data() + static_cast<size_t>(t) * H, static_cast<size_t>(H) * sizeof(float));
+                }
+            }
             for (int t = 0; t < B; ++t) {
                 rms_norm_neon(bx_.data() + static_cast<size_t>(t) * H,
                               reinterpret_cast<const float *>(ly.attn_norm->data),
@@ -773,6 +842,10 @@ public:
                 rms_norm_neon(bx_.data() + static_cast<size_t>(t) * H,
                               reinterpret_cast<const float *>(ly.ffn_norm->data),
                               bxn_.data() + static_cast<size_t>(t) * H, H, cfg_.rms_eps);
+            }
+            // Async next-layer expert prefetch during small verify batches (overlaps flash I/O with MoE!)
+            if (cache_.enabled() && B <= 8 && l + 1 < cfg_.n_layer && l + 1 >= cfg_.n_dense_lead) {
+                launch_next_layer_prefetch(l + 1, bxn_.data() + static_cast<size_t>(B - 1) * H);
             }
             // Save last token's ffn_norm for first decode step's _prev predictor!
             if (predictor_.loaded()) {
@@ -787,6 +860,11 @@ public:
             add_inplace_neon(bx_.data(), bout_.data(), B * H);
         }
         if (predictor_.loaded()) has_prev_fn_ = true;
+        if (capture_taps_) {
+            const size_t stride = static_cast<size_t>(n_taps_) * H;
+            last_tap_.assign(batch_taps_.data() + static_cast<size_t>(B - 1) * stride,
+                             batch_taps_.data() + static_cast<size_t>(B) * stride);
+        }
 
         // 3. Final norm + logits for [logits_from .. B-1]
         batch_hidden_.resize(static_cast<size_t>(B));
@@ -802,10 +880,14 @@ public:
         if (logits_from < B) {
             const int n_out = B - logits_from;
             batch_logits_.resize(static_cast<size_t>(n_out));
+            std::vector<const float *> h_ptrs(static_cast<size_t>(n_out));
+            std::vector<float *> out_ptrs(static_cast<size_t>(n_out));
             for (int i = 0; i < n_out; ++i) {
                 batch_logits_[i].resize(static_cast<size_t>(cfg_.vocab_size));
-                compute_lm_head(batch_hidden_[logits_from + i].data(), batch_logits_[i].data());
+                h_ptrs[i] = batch_hidden_[logits_from + i].data();
+                out_ptrs[i] = batch_logits_[i].data();
             }
+            compute_lm_head_batch(h_ptrs.data(), n_out, out_ptrs.data());
             logits_ = batch_logits_.back();
         }
         pos_ += B;
@@ -832,6 +914,12 @@ private:
 
     // Decode scratch (zero malloc during step!)
     std::vector<float> x_, xn_, attn_out_, ffn_out_, last_hidden_, logits_, empty_vec_;
+    // DSpark tap capture + speculative rollback state
+    bool capture_taps_ = false;
+    int n_taps_ = 0;
+    int spec_base_pos_ = -1;
+    std::vector<int> tap_slot_;
+    std::vector<float> last_tap_, batch_taps_;
     std::vector<float> q_buf_, k_buf_, v_buf_, gate_buf_, aout_buf_;
     std::vector<float> dense_g_, dense_u_;
     std::vector<float> router_logits_, router_probs_, pred_logits_, pred_tmp_;
@@ -839,6 +927,7 @@ private:
     bool has_prev_fn_ = false;
 
     std::vector<BlockQ8_0> x_q8_;
+    std::vector<BlockQ8_0> prev_q8_;
     std::vector<BlockQ8_K> x_q8k_;
     std::vector<BlockQ8_0> a_q8_;
     std::vector<BlockQ8_K> a_q8k_;
@@ -977,6 +1066,7 @@ private:
         prev_fn_next_.assign(static_cast<size_t>(cfg_.n_layer) * H, 0.0f);
 
         x_q8_.resize(H / 32 + 2);
+        prev_q8_.resize(H / 32 + 2);
         x_q8k_.resize(H / 256 + 2);
         a_q8_.resize(q_dim / 32 + 2);
         a_q8k_.resize(q_dim / 256 + 2);
@@ -1211,17 +1301,15 @@ private:
         if (wp) {
             const size_t row_bytes = static_cast<size_t>(H / 32) * sizeof(BlockQ8_0);
             quantize_q8_0(cur_fn, x_q8_.data(), H);
-            std::vector<BlockQ8_0> prev_q8;
-            if (wprev) {
-                prev_q8.resize(static_cast<size_t>(H / 32));
-                quantize_q8_0(pfn, prev_q8.data(), H);
-            }
-            pool_.parallel_steal(E, 16, [&](int e0, int e1) {
+            if (wprev) quantize_q8_0(pfn, prev_q8_.data(), H);
+            const BlockQ8_0 * cur_q8_p = x_q8_.data();
+            const BlockQ8_0 * prv_q8_p = prev_q8_.data();
+            pool_.parallel_steal(E, 8, [&](int e0, int e1) {
                 matvec_rows(TensorType::Q8_0, reinterpret_cast<const uint8_t *>(wp), row_bytes, H,
-                            e0, e1, nullptr, x_q8_.data(), nullptr, pred_logits_.data());
+                            e0, e1, nullptr, cur_q8_p, nullptr, pred_logits_.data());
                 if (wprev) {
                     matvec_rows(TensorType::Q8_0, reinterpret_cast<const uint8_t *>(wprev), row_bytes, H,
-                                e0, e1, nullptr, prev_q8.data(), nullptr, pred_tmp_.data());
+                                e0, e1, nullptr, prv_q8_p, nullptr, pred_tmp_.data());
                     for (int e = e0; e < e1; ++e) pred_logits_[e] += pred_tmp_[e];
                 }
             });
@@ -1238,15 +1326,18 @@ private:
             pred_logits_[e] = sc;
         }
         const int kpf = std::min(E, std::max(cfg_.n_expert_used, opts_.prefetch_k));
-        for (int k = 0; k < kpf; ++k) {
+        int pf_eids[64];
+        const int n_pf = std::min(kpf, 64);
+        for (int k = 0; k < n_pf; ++k) {
             int best = 0;
             float bv = -1e30f;
             for (int e = 0; e < E; ++e) {
                 if (pred_logits_[e] > bv) { bv = pred_logits_[e]; best = e; }
             }
             pred_logits_[best] = -1e30f;
-            cache_.prefetch_async(tgt_l, best);
+            pf_eids[k] = best;
         }
+        cache_.prefetch_async_batch(tgt_l, pf_eids, n_pf);
     }
 
     // Fused Single-Barrier Q + K + V + AttnGate -> RoPE NEOX -> GQA 32:2 -> Gate -> Wo
@@ -1533,7 +1624,7 @@ private:
             }
         });
 
-        for (int i = 0; i < n_pinned; ++i) cache_.release_pin(pinned_slots[i]);
+        cache_.release_pin_batch(pinned_slots, n_pinned);
 
         // 5) Exact deterministic accumulation (shared + weighted sum of 16 routed experts)
         if (has_sh) {
@@ -1795,14 +1886,37 @@ private:
         std::vector<std::vector<float>> partial_y(static_cast<size_t>(n_act));
         for (int g0 = 0; g0 < n_act; g0 += grp_sz) {
             const int g1 = std::min(n_act, g0 + grp_sz);
-            std::vector<int> slots(static_cast<size_t>(g1 - g0), -1);
+            const int gn = g1 - g0;
+            std::vector<int> slots(static_cast<size_t>(gn), -1);
+            std::vector<int> order(static_cast<size_t>(gn));
             if (cache_.enabled()) {
-                for (int ai = g0; ai < g1; ++ai) {
-                    slots[ai - g0] = cache_.acquire_pin(l, active[ai]).first;
+                int head = 0, tail = gn - 1;
+                for (int loc = 0; loc < gn; ++loc) {
+                    auto [sl, rdy] = cache_.acquire_pin(l, active[g0 + loc]);
+                    slots[loc] = sl;
+                    // Hot-first work order so CPU runs cached experts while async I/O reads cold misses!
+                    if (rdy) order[head++] = loc;
+                    else     order[tail--] = loc;
                 }
+            } else {
+                for (int loc = 0; loc < gn; ++loc) order[loc] = loc;
             }
-            pool_.parallel_steal(g1 - g0, 1, [&](int a0, int a1) {
-                for (int loc = a0; loc < a1; ++loc) {
+            pool_.parallel_steal(gn, 1, [&](int a0, int a1) {
+                // Zero-malloc thread-local scratch (eliminates 13,500+ contending malloc/free calls per verify step!)
+                struct ExpertBatchScratch {
+                    std::vector<const float *> lx, mf_p;
+                    std::vector<const BlockQ8_0 *> lq8, mq8_p;
+                    std::vector<const BlockQ8_K *> lq8k, mq8k_p;
+                    std::vector<float *> gp_d, up_d, yp_d;
+                    std::vector<float> tg, tu, tmid;
+                    std::vector<BlockQ8_0> mq8;
+                    std::vector<BlockQ8_K> mq8k;
+                };
+                static thread_local ExpertBatchScratch tls;
+                const bool d_q8k = needs_q8k(ly.ffn_down_exps->type);
+                const size_t ms8 = static_cast<size_t>(MI / 32 + 2), ms8k = static_cast<size_t>(MI / 256 + 2);
+                for (int idx = a0; idx < a1; ++idx) {
+                    const int loc = order[idx];
                     const int ai = g0 + loc;
                     const int eid = active[ai];
                     const auto & bkt = buckets[eid];
@@ -1820,44 +1934,45 @@ private:
                         up = ly.ffn_up_exps->data   + static_cast<size_t>(eid) * u_slice;
                         dp = ly.ffn_down_exps->data + static_cast<size_t>(eid) * d_slice;
                     }
-                    std::vector<const float *> lx(nt);
-                    std::vector<const BlockQ8_0 *> lq8(nt);
-                    std::vector<const BlockQ8_K *> lq8k(nt);
-                    std::vector<float> tg(static_cast<size_t>(nt) * MI), tu(static_cast<size_t>(nt) * MI);
-                    std::vector<float *> gp_d(nt), up_d(nt), yp_d(nt);
+                    if (static_cast<int>(tls.lx.size()) < nt) {
+                        tls.lx.resize(nt); tls.lq8.resize(nt); tls.lq8k.resize(nt);
+                        tls.gp_d.resize(nt); tls.up_d.resize(nt); tls.yp_d.resize(nt);
+                        tls.mf_p.resize(nt); tls.mq8_p.resize(nt); tls.mq8k_p.resize(nt);
+                    }
+                    if (tls.tg.size() < static_cast<size_t>(nt) * MI) {
+                        tls.tg.resize(static_cast<size_t>(nt) * MI);
+                        tls.tu.resize(static_cast<size_t>(nt) * MI);
+                        tls.tmid.resize(static_cast<size_t>(nt) * MI);
+                    }
+                    if (tls.mq8.size()  < static_cast<size_t>(nt) * ms8)  tls.mq8.resize(static_cast<size_t>(nt) * ms8);
+                    if (tls.mq8k.size() < static_cast<size_t>(nt) * ms8k) tls.mq8k.resize(static_cast<size_t>(nt) * ms8k);
                     partial_y[ai].resize(static_cast<size_t>(nt) * H);
                     for (int i = 0; i < nt; ++i) {
                         const int tok_i = bkt[i].first;
-                        lx[i]   = xf_p[tok_i];
-                        lq8[i]  = q8_p[tok_i];
-                        lq8k[i] = q8k_p[tok_i];
-                        gp_d[i] = tg.data() + static_cast<size_t>(i) * MI;
-                        up_d[i] = tu.data() + static_cast<size_t>(i) * MI;
-                        yp_d[i] = partial_y[ai].data() + static_cast<size_t>(i) * H;
+                        tls.lx[i]   = xf_p[tok_i];
+                        tls.lq8[i]  = q8_p[tok_i];
+                        tls.lq8k[i] = q8k_p[tok_i];
+                        tls.gp_d[i] = tls.tg.data() + static_cast<size_t>(i) * MI;
+                        tls.up_d[i] = tls.tu.data() + static_cast<size_t>(i) * MI;
+                        tls.yp_d[i] = partial_y[ai].data() + static_cast<size_t>(i) * H;
                     }
-                    matvec_rows_batch(ly.ffn_gate_exps->type, gp, g_rs, H, 0, MI, lx.data(), lq8.data(), lq8k.data(), nt, gp_d.data());
-                    matvec_rows_batch(ly.ffn_up_exps->type,   up, u_rs, H, 0, MI, lx.data(), lq8.data(), lq8k.data(), nt, up_d.data());
-                    const bool d_q8k = needs_q8k(ly.ffn_down_exps->type);
-                    const size_t ms8 = static_cast<size_t>(MI / 32 + 2), ms8k = static_cast<size_t>(MI / 256 + 2);
-                    std::vector<BlockQ8_0> mq8(static_cast<size_t>(nt) * ms8);
-                    std::vector<BlockQ8_K> mq8k(static_cast<size_t>(nt) * ms8k);
-                    std::vector<const float *> mf_p(nt);
-                    std::vector<const BlockQ8_0 *> mq8_p(nt);
-                    std::vector<const BlockQ8_K *> mq8k_p(nt);
+                    matvec_rows_batch(ly.ffn_gate_exps->type, gp, g_rs, H, 0, MI, tls.lx.data(), tls.lq8.data(), tls.lq8k.data(), nt, tls.gp_d.data());
+                    matvec_rows_batch(ly.ffn_up_exps->type,   up, u_rs, H, 0, MI, tls.lx.data(), tls.lq8.data(), tls.lq8k.data(), nt, tls.up_d.data());
                     for (int i = 0; i < nt; ++i) {
-                        float * g_i = gp_d[i];
-                        const float * u_i = up_d[i];
-                        for (int m = 0; m < MI; ++m) g_i[m] = silu_f(g_i[m]) * u_i[m];
-                        mf_p[i] = g_i;
-                        mq8_p[i]  = mq8.data()  + static_cast<size_t>(i) * ms8;
-                        mq8k_p[i] = mq8k.data() + static_cast<size_t>(i) * ms8k;
-                        if (d_q8k) quantize_q8_K(g_i, mq8k.data() + static_cast<size_t>(i) * ms8k, MI);
-                        else       quantize_q8_0(g_i, mq8.data()  + static_cast<size_t>(i) * ms8,  MI);
+                        const float * g_i = tls.gp_d[i];
+                        const float * u_i = tls.up_d[i];
+                        float * m_i = tls.tmid.data() + static_cast<size_t>(i) * MI;
+                        silu_mul_vec(m_i, g_i, u_i, MI);
+                        tls.mf_p[i] = m_i;
+                        tls.mq8_p[i]  = tls.mq8.data()  + static_cast<size_t>(i) * ms8;
+                        tls.mq8k_p[i] = tls.mq8k.data() + static_cast<size_t>(i) * ms8k;
+                        if (d_q8k) quantize_q8_K(m_i, tls.mq8k.data() + static_cast<size_t>(i) * ms8k, MI);
+                        else       quantize_q8_0(m_i, tls.mq8.data()  + static_cast<size_t>(i) * ms8,  MI);
                     }
-                    matvec_rows_batch(ly.ffn_down_exps->type, dp, d_rs, MI, 0, H, mf_p.data(), mq8_p.data(), mq8k_p.data(), nt, yp_d.data());
+                    matvec_rows_batch(ly.ffn_down_exps->type, dp, d_rs, MI, 0, H, tls.mf_p.data(), tls.mq8_p.data(), tls.mq8k_p.data(), nt, tls.yp_d.data());
                 }
             });
-            for (int sl : slots) if (sl >= 0) cache_.release_pin(sl);
+            if (cache_.enabled()) cache_.release_pin_batch(slots.data(), static_cast<int>(slots.size()));
         }
 
         // Accumulate into out_b in EXACT top-k order per token -> 100% bit-exact parity with run_moe_step!
@@ -1876,6 +1991,34 @@ private:
                 for (; j < H; ++j) dst[j] += src[j] * w;
             }
         }
+    }
+
+    void compute_lm_head_batch(const float * const * h_ptrs, int B, float * const * out_ptrs) {
+        if (B <= 0) return;
+        if (B == 1 || codec_active_) {
+            for (int i = 0; i < B; ++i) compute_lm_head(h_ptrs[i], out_ptrs[i]);
+            return;
+        }
+        const int H = cfg_.n_embd;
+        const int V = cfg_.vocab_size;
+        const bool uq8k = needs_q8k(lm_head_->type);
+        const size_t s8  = static_cast<size_t>(H / 32 + 2);
+        const size_t s8k = static_cast<size_t>(H / 256 + 2);
+        std::vector<BlockQ8_0> q8_buf(static_cast<size_t>(B) * s8);
+        std::vector<BlockQ8_K> q8k_buf(static_cast<size_t>(B) * s8k);
+        std::vector<const BlockQ8_0 *> q8_p(static_cast<size_t>(B));
+        std::vector<const BlockQ8_K *> q8k_p(static_cast<size_t>(B));
+        for (int i = 0; i < B; ++i) {
+            q8_p[i]  = q8_buf.data()  + static_cast<size_t>(i) * s8;
+            q8k_p[i] = q8k_buf.data() + static_cast<size_t>(i) * s8k;
+            if (uq8k) quantize_q8_K(h_ptrs[i], q8k_buf.data() + static_cast<size_t>(i) * s8k, H);
+            else      quantize_q8_0(h_ptrs[i], q8_buf.data()  + static_cast<size_t>(i) * s8,  H);
+        }
+        const size_t rs = lm_head_->row_bytes();
+        pool_.parallel_steal(V, 512, [&](int r0, int r1) {
+            matvec_rows_batch(lm_head_->type, lm_head_->data, rs, H, r0, r1,
+                              h_ptrs, q8_p.data(), q8k_p.data(), B, out_ptrs);
+        });
     }
 
     void compute_lm_head(const float * h, float * out) {

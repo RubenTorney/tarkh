@@ -5,6 +5,7 @@
 #include "http_server.hpp"
 #include "inkling2.hpp"
 #include "minicpm5.hpp"
+#include "minicpm5_dspark.hpp"
 #include "qwen4_dflash2.hpp"
 #include "qwen4_eagle3.hpp"
 #include "qwen4_mtp.hpp"
@@ -36,6 +37,13 @@ int main(int argc, char ** argv) {
     std::string draft_tap = "block-input";
     std::string hot_head_path;
     std::string prefetch_pred_path;
+    std::string dspark_path;
+    bool dspark_q4 = false;
+    bool dspark_q4_set = false;
+    float dspark_pmin = 0.35f;
+    int dspark_k = 7;
+    bool dspark_k_set = false;
+    bool test_dspark_parity = false;
     std::string prompt_text;
     int expert_cache_mib = -1; // -1 = auto (0 if RAM fits whole GGUF, else auto-sized LRU slab cache!)
     int prefetch_k = 16;
@@ -103,6 +111,12 @@ int main(int argc, char ** argv) {
         else if (a == "--prefetch-pred" && i + 1 < argc) prefetch_pred_path = argv[++i];
         else if (a == "--prefetch-k" && i + 1 < argc) prefetch_k = std::atoi(argv[++i]);
         else if (a == "--io-threads" && i + 1 < argc) io_threads = std::atoi(argv[++i]);
+        else if (a == "--dspark" && i + 1 < argc) dspark_path = argv[++i];
+        else if (a == "--dspark-q4") { dspark_q4 = true; dspark_q4_set = true; }
+        else if (a == "--dspark-q8") { dspark_q4 = false; dspark_q4_set = true; }
+        else if (a == "--dspark-pmin" && i + 1 < argc) dspark_pmin = static_cast<float>(std::atof(argv[++i]));
+        else if (a == "--dspark-k" && i + 1 < argc) { dspark_k = std::atoi(argv[++i]); dspark_k_set = true; }
+        else if (a == "--test-dspark-parity") test_dspark_parity = true;
         else if ((a == "--prompt" || a == "-p") && i + 1 < argc) prompt_text = argv[++i];
         else if (a == "--codec" && i + 1 < argc) opts.codec_spec = argv[++i];
         else if (a == "--spec-tree") spec_tree = true;
@@ -329,6 +343,28 @@ int main(int argc, char ** argv) {
         qc::BpeTokenizer tok;
         tok.load(gguf);
         cpm.configure_codec(tok);
+
+        // Optional DSpark speculative drafter (auto-detect companion *-DSpark.gguf in server mode or `--dspark auto`)
+        qc::MiniCpm5DsparkDrafter dspark;
+        if (dspark_path == "auto" || (dspark_path.empty() && server_mode)) {
+            const size_t slash = model_path.find_last_of('/');
+            const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
+            const std::string cand = dir + "/MiniCPM5-15B-A2.5B-DSpark.gguf";
+            if (::access(cand.c_str(), R_OK) == 0) dspark_path = cand;
+            else dspark_path.clear();
+        } else if (dspark_path == "off" || dspark_path == "none") {
+            dspark_path.clear();
+        }
+        if (!dspark_path.empty()) {
+            const bool use_q4 = dspark_q4_set ? dspark_q4 : (mopts.expert_cache_mib > 0);
+            if (!dspark.load(dspark_path, cpm, pool, use_q4)) {
+                std::fprintf(stderr, "warning: failed to load DSpark drafter %s; continuing without DSpark\n", dspark_path.c_str());
+            } else if (!dspark_k_set && mopts.expert_cache_mib > 0) {
+                // Keep verify batch B=1+k within per-layer LRU slab budget so we never thrash flash cache!
+                const int slots_per_layer = cpm.expert_cache_slots() / std::max(1, cpm.config().n_layer - cpm.config().n_dense_lead);
+                dspark_k = (slots_per_layer >= 72) ? 5 : (slots_per_layer >= 40 ? 3 : 2);
+            }
+        }
         const double load_s = std::chrono::duration<double>(Clock::now() - t0).count();
 
         if (test_batch_parity) {
@@ -379,11 +415,12 @@ int main(int argc, char ** argv) {
             return 0;
         }
 
-        std::printf("quanta_core [minicpm5_moe] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | lru=%dM (%d slots) | pred=%d (k=%d, io=%d) | embd=%dM | codec=%s\n",
+        std::printf("quanta_core [minicpm5_moe] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | lru=%dM (%d slots) | pred=%d (k=%d, io=%d) | dspark=%s | embd=%dM | codec=%s\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
                     pool.n_threads(), cpm.config().n_layer, cpm.config().n_expert, cpm.config().n_expert_used,
                     cpm.config().max_ctx, mopts.expert_cache_mib, cpm.expert_cache_slots(),
                     cpm.prefetch_predictor_loaded() ? 1 : 0, mopts.prefetch_k, mopts.io_threads,
+                    dspark.loaded() ? (std::to_string(static_cast<int>(dspark.model_mem_mib())) + "M").c_str() : "off",
                     cpm.embd_lazy_enabled() ? mopts.embd_cache_mib : 0,
                     cpm.codec_active() ? mopts.codec_spec.c_str() : "full");
         std::fflush(stdout);
@@ -391,8 +428,11 @@ int main(int argc, char ** argv) {
         if (server_mode) {
             if (port <= 0) port = 8080;
             const char * env_key = std::getenv("LLAMA_API_KEY");
+            const int eff_k = dspark.loaded() ? (spec_k_set ? spec_k : std::min(dspark_k, dspark.block_size())) : (spec_k_set ? spec_k : 0);
             qc::QuantaHttpServer<qc::MiniCpm5Engine> server(cpm, tok, alias, mopts.max_ctx, env_key ? env_key : "",
-                                                            slot_save_path, nullptr, &pool, 0, 0.5f, nullptr, opts.lookup_max_t);
+                                                            slot_save_path, nullptr, &pool, eff_k, spec_min_p,
+                                                            nullptr, opts.lookup_max_t, nullptr, dspark_pmin,
+                                                            false, 12, 0.14f, nullptr, dspark.loaded() ? &dspark : nullptr);
             return server.run(host, port);
         }
 
@@ -406,48 +446,183 @@ int main(int argc, char ** argv) {
             }
         }
 
-        for (int r = 0; r < repeats; ++r) {
+        auto run_minicpm5_decode = [&](bool use_dspark, std::vector<int32_t> & gen_out,
+                                       double & pp_s_out, double & tg_s_out,
+                                       long & pf_flt, long & tg_flt, int & tgt_steps_out) {
             cpm.reset_state();
             cpm.reset_profile();
+            if (dspark.loaded()) { dspark.reset(); dspark.reset_stats(); }
             const long f0 = read_majflt();
             auto p0 = Clock::now();
             for (size_t i = 0; i < prompt_ids.size(); ) {
                 const int ch = static_cast<int>(std::min<size_t>(32, prompt_ids.size() - i));
                 const bool last = (i + ch == prompt_ids.size());
                 cpm.step_batch(prompt_ids.data() + i, ch, last ? (ch - 1) : ch);
+                if (use_dspark && dspark.loaded()) {
+                    dspark.inject(cpm.batch_taps().data(), ch, static_cast<int>(i));
+                }
                 i += ch;
             }
-            const double pp_s = std::chrono::duration<double>(Clock::now() - p0).count();
+            pp_s_out = std::chrono::duration<double>(Clock::now() - p0).count();
             const long f1 = read_majflt();
+            pf_flt = f1 - f0;
 
-            std::vector<int32_t> gen;
-            gen.reserve(static_cast<size_t>(decode_steps));
+            gen_out.clear();
+            gen_out.reserve(static_cast<size_t>(decode_steps));
             int32_t nxt = cpm.argmax_logit();
             const int32_t im_end = tok.find_token("<|im_end|>");
+            tgt_steps_out = 0;
             auto g0 = Clock::now();
-            for (int s = 0; s < decode_steps; ++s) {
-                gen.push_back(nxt);
-                if (nxt == tok.eos_id() || (im_end >= 0 && nxt == im_end)) break;
-                if (s + 1 < decode_steps) {
-                    cpm.step(nxt, true);
-                    nxt = cpm.argmax_logit();
+            if (use_dspark && dspark.loaded()) {
+                std::vector<int32_t> drafts;
+                std::vector<int32_t> verify(static_cast<size_t>(dspark.block_size() + 1));
+                while (static_cast<int>(gen_out.size()) < decode_steps) {
+                    gen_out.push_back(nxt);
+                    if (nxt == tok.eos_id() || (im_end >= 0 && nxt == im_end)) break;
+                    const int rem = decode_steps - static_cast<int>(gen_out.size());
+                    if (rem <= 0) break;
+                    const int base_pos = cpm.pos();
+                    const int max_d = std::min({dspark_k, dspark.block_size(), rem});
+                    dspark.draft(nxt, base_pos, cpm, max_d, dspark_pmin, drafts);
+                    if (drafts.empty()) {
+                        cpm.step(nxt, true);
+                        ++tgt_steps_out;
+                        dspark.inject(cpm.last_tap().data(), 1, base_pos);
+                        nxt = cpm.argmax_logit();
+                        continue;
+                    }
+                    const int nd = static_cast<int>(drafts.size());
+                    const int B = 1 + nd;
+                    verify[0] = nxt;
+                    for (int k = 0; k < nd; ++k) verify[1 + k] = drafts[k];
+                    cpm.begin_spec_verify(B);
+                    // Skip eager LM heads inside step_batch; compute adaptively in B<=4 SMMLA/AVX2 chunks with early-stop!
+                    cpm.step_batch(verify.data(), B, B);
+                    ++tgt_steps_out;
+                    int n_acc = 0;
+                    int32_t bonus = -1;
+                    bool stop = false;
+                    static thread_local std::vector<float> v_logits[4];
+                    for (int c0 = 0; c0 < B && bonus < 0 && !stop; c0 += 4) {
+                        const int cn = std::min(4, B - c0);
+                        const float * h_ptrs[4];
+                        float * o_ptrs[4];
+                        for (int j = 0; j < cn; ++j) {
+                            v_logits[j].resize(static_cast<size_t>(cpm.config().vocab_size));
+                            h_ptrs[j] = cpm.batch_hidden()[c0 + j].data();
+                            o_ptrs[j] = v_logits[j].data();
+                        }
+                        cpm.compute_lm_head_batch_pub(h_ptrs, cn, o_ptrs);
+                        for (int j = 0; j < cn; ++j) {
+                            const int pos_j = c0 + j;
+                            const int32_t ttok = qc::MiniCpm5Engine::argmax_vec(v_logits[j]);
+                            if (pos_j == nd) {
+                                bonus = ttok;
+                                break;
+                            }
+                            if (ttok == drafts[pos_j]) {
+                                ++n_acc;
+                                gen_out.push_back(drafts[pos_j]);
+                                if (drafts[pos_j] == tok.eos_id() || (im_end >= 0 && drafts[pos_j] == im_end) ||
+                                    static_cast<int>(gen_out.size()) >= decode_steps) {
+                                    stop = true;
+                                    break;
+                                }
+                            } else {
+                                bonus = ttok;
+                                break;
+                            }
+                        }
+                    }
+                    cpm.commit_spec_verify(1 + n_acc);
+                    dspark.record_accepted(n_acc);
+                    dspark.inject(cpm.batch_taps().data(), 1 + n_acc, base_pos);
+                    if (stop) break;
+                    nxt = bonus;
+                }
+            } else {
+                for (int s = 0; s < decode_steps; ++s) {
+                    gen_out.push_back(nxt);
+                    if (nxt == tok.eos_id() || (im_end >= 0 && nxt == im_end)) break;
+                    if (s + 1 < decode_steps) {
+                        cpm.step(nxt, true);
+                        ++tgt_steps_out;
+                        nxt = cpm.argmax_logit();
+                    }
                 }
             }
-            const double tg_s = std::chrono::duration<double>(Clock::now() - g0).count();
-            const long f2 = read_majflt();
+            tg_s_out = std::chrono::duration<double>(Clock::now() - g0).count();
+            tg_flt = read_majflt() - f1;
+        };
+
+        if (test_dspark_parity) {
+            if (!dspark.loaded()) {
+                std::fprintf(stderr, "error: --test-dspark-parity requires --dspark <path>\n");
+                return 1;
+            }
+            std::vector<int32_t> ref_gen, sp_gen;
+            double r_pp = 0, r_tg = 0, s_pp = 0, s_tg = 0;
+            long r_pf = 0, r_tf = 0, s_pf = 0, s_tf = 0;
+            int r_steps = 0, s_steps = 0;
+            run_minicpm5_decode(false, ref_gen, r_pp, r_tg, r_pf, r_tf, r_steps);
+            run_minicpm5_decode(true,  sp_gen,  s_pp, s_tg, s_pf, s_tf, s_steps);
+            const bool exact = (ref_gen == sp_gen);
+            const auto & ds = dspark.stats();
+            const double mean_tau = ds.steps > 0 ? (1.0 + static_cast<double>(ds.total_accepted) / ds.steps) : 1.0;
+            const double acc_pct = ds.total_drafted > 0 ? (100.0 * ds.total_accepted / ds.total_drafted) : 0.0;
+            const double base_tps = ref_gen.size() / std::max(r_tg, 1e-6);
+            const double sp_tps = sp_gen.size() / std::max(s_tg, 1e-6);
+            std::printf("MINICPM5 DSPARK PARITY: %s (%zu/%zu exact tokens) | base=%.2f t/s -> dspark=%.2f t/s (%.2fx) | tau=%.2f tok/step (accept=%.1f%%, %d/%d, draft=%.1fms/step, lmhead=%.1fms/step, inj=%.1fms/step)\n",
+                        exact ? "PASS" : "FAIL", ref_gen.size(), sp_gen.size(),
+                        base_tps, sp_tps, sp_tps / std::max(base_tps, 1e-6),
+                        mean_tau, acc_pct, ds.total_accepted, ds.total_drafted,
+                        ds.steps ? ds.draft_ms / ds.steps : 0.0,
+                        ds.steps ? ds.lmhead_ms / ds.steps : 0.0,
+                        ds.steps ? ds.inject_ms / ds.steps : 0.0);
+            if (!exact) {
+                for (size_t i = 0; i < std::min(ref_gen.size(), sp_gen.size()); ++i) {
+                    if (ref_gen[i] != sp_gen[i]) {
+                        std::printf("  first mismatch at tok %zu: ref=%d sp=%d\n", i, ref_gen[i], sp_gen[i]);
+                        break;
+                    }
+                }
+            }
+            std::printf("[minicpm5+dspark] output: %s\n", tok.decode(sp_gen).c_str());
+            return exact ? 0 : 1;
+        }
+
+        for (int r = 0; r < repeats; ++r) {
+            std::vector<int32_t> gen;
+            double pp_s = 0, tg_s = 0;
+            long pf_flt = 0, tg_flt = 0;
+            int tgt_steps = 0;
+            run_minicpm5_decode(dspark.loaded(), gen, pp_s, tg_s, pf_flt, tg_flt, tgt_steps);
             const auto & pr = cpm.profile();
             const double d_tok = std::max(1, pr.tokens);
             const auto & cs = cpm.cache_stats();
             const double hit_pct = cs.total_reqs ? (100.0 * static_cast<double>(cs.cache_hits + cs.prefetch_hits) / static_cast<double>(cs.total_reqs)) : 100.0;
             const double pf_pct  = cs.total_reqs ? (100.0 * static_cast<double>(cs.prefetch_hits) / static_cast<double>(cs.total_reqs)) : 0.0;
-            std::printf("[minicpm5] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%zu tok, majflt=%ld) | attn=%.1fms moe=%.1fms head=%.1fms pred=%.1fms",
-                        r + 1, prompt_ids.size() / std::max(pp_s, 1e-6), prompt_ids.size(), f1 - f0,
-                        gen.size() / std::max(tg_s, 1e-6), gen.size(), f2 - f1,
-                        pr.attn_ms / d_tok, pr.moe_ms / d_tok, pr.head_ms / d_tok, pr.pred_ms / d_tok);
+            std::printf("[minicpm5] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%zu tok, majflt=%ld)",
+                        r + 1, prompt_ids.size() / std::max(pp_s, 1e-6), prompt_ids.size(), pf_flt,
+                        gen.size() / std::max(tg_s, 1e-6), gen.size(), tg_flt);
+            if (dspark.loaded()) {
+                const auto & ds = dspark.stats();
+                const double mean_tau = ds.steps > 0 ? (1.0 + static_cast<double>(ds.total_accepted) / ds.steps) : 1.0;
+                const double acc_pct = ds.total_drafted > 0 ? (100.0 * ds.total_accepted / ds.total_drafted) : 0.0;
+                std::printf(" | dspark tau=%.2f (acc=%.1f%% %d/%d, steps=%d, draft=%.1fms/step, lmh=%.1fms/step, inj=%.1fms/step)",
+                            mean_tau, acc_pct, ds.total_accepted, ds.total_drafted, tgt_steps,
+                            ds.steps ? ds.draft_ms / ds.steps : 0.0,
+                            ds.steps ? ds.lmhead_ms / ds.steps : 0.0,
+                            ds.steps ? ds.inject_ms / ds.steps : 0.0);
+            } else {
+                std::printf(" | attn=%.1fms moe=%.1fms head=%.1fms pred=%.1fms",
+                            pr.attn_ms / d_tok, pr.moe_ms / d_tok, pr.head_ms / d_tok, pr.pred_ms / d_tok);
+            }
             if (mopts.expert_cache_mib > 0) {
+                const double denom = std::max<double>(1.0, static_cast<double>(gen.size()));
                 std::printf(" | lru=%.1f%% (pf=%.1f%%, miss=%llu, io=%.1fms/tok, rd=%.0fMB)",
                             hit_pct, pf_pct, static_cast<unsigned long long>(cs.cold_misses),
-                            cs.io_wait_ms / d_tok, cs.bytes_read / 1048576.0);
+                            cs.io_wait_ms / denom, cs.bytes_read / 1048576.0);
             }
             std::printf("\n");
             if (r + 1 == repeats) {

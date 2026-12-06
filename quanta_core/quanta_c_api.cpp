@@ -151,9 +151,24 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                 }
                 qc::MiniCpm5Engine cpm(gguf, pool, mopts);
                 cpm.configure_codec(tok);
+                qc::MiniCpm5DsparkDrafter dspark;
+                if (spec_k > 0) {
+                    std::string dsp = draft_path;
+                    if (dsp.empty()) {
+                        const size_t slash = model_path.find_last_of('/');
+                        const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
+                        const std::string cand = dir + "/MiniCPM5-15B-A2.5B-DSpark.gguf";
+                        if (::access(cand.c_str(), R_OK) == 0) dsp = cand;
+                    }
+                    if (!dsp.empty()) {
+                        dspark.load(dsp, cpm, pool, /*use_q4=*/ (cpm_lru_mib > 0));
+                    }
+                }
+                const int eff_k = dspark.loaded() ? std::min(spec_k, dspark.block_size()) : spec_k;
                 qc::QuantaHttpServer<qc::MiniCpm5Engine> srv(
                     cpm, tok, alias, mopts.max_ctx, api_key, "", nullptr, &pool,
-                    0, 0.50f, nullptr, opts.lookup_max_t);
+                    eff_k, 0.50f, nullptr, opts.lookup_max_t, nullptr, 0.35f,
+                    false, 12, 0.14f, nullptr, dspark.loaded() ? &dspark : nullptr);
                 {
                     std::lock_guard<std::mutex> lk(st.mu);
                     st.stop_fn = [&srv]() { srv.stop(); };

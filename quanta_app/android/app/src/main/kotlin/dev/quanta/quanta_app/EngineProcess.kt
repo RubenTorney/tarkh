@@ -215,6 +215,17 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         it.name.endsWith(".safetensors", ignoreCase = true)
                 }
         } else null
+        val minicpm5DsparkCandidate = if (isMiniCpm5) {
+            val searchDirs = listOfNotNull(model.file.parentFile) +
+                model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
+            searchDirs.asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .firstOrNull {
+                    it.isFile &&
+                        it.name.contains("dspark", ignoreCase = true) &&
+                        it.name.endsWith(".gguf", ignoreCase = true)
+                }
+        } else null
         val quantaThreads = if (threads <= 0 || threads == 4) fastCount else decodeThreads
         val command = if (useQuantaCore) {
             mutableListOf(
@@ -228,10 +239,13 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 "--kv-spill-dir", kvSpillDir.path,
             ).apply {
                 if (isMiniCpm5) {
-                    // Dedicated MiniCPM5-15B-A2.5B engine: 4-row NEON SDOT/SMMLA Q4_K+Q6_K + auto LRU slab cache + async flash prefetch!
+                    // Dedicated MiniCPM5-15B-A2.5B engine: 4-row NEON SDOT/SMMLA Q4_K+Q6_K + auto LRU slab cache + async flash prefetch + optional DSpark!
                     addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--no-prefault", "--prefetch-k", "16", "--io-threads", "2"))
                     if (minicpm5PredCandidate != null) {
                         addAll(listOf("--prefetch-pred", minicpm5PredCandidate.path))
+                    }
+                    if (minicpm5DsparkCandidate != null) {
+                        addAll(listOf("--dspark", minicpm5DsparkCandidate.path, "--dspark-q4", "--dspark-pmin", "0.35", "--lookup-max-t", "24"))
                     }
                 } else if (isQwen4 && eagle3Qwen4Candidate != null) {
                     // Wave 10: 63.7 MiB Pre-Packed EAGLE-3 drafter (-70% RAM vs DFlash2, 4.1ms draft, Beam-Tree verify) + SuffixDrafterV5!

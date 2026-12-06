@@ -3,6 +3,7 @@
 #include "bpe.hpp"
 #include "inkling2.hpp"
 #include "minicpm5.hpp"
+#include "minicpm5_dspark.hpp"
 #include "qwen4_dflash2.hpp"
 #include "qwen4_eagle3.hpp"
 #include "qwen4_mtp.hpp"
@@ -255,12 +256,13 @@ public:
                      bool spec_tree = false,
                      int tree_max_nodes = 12,
                      float tree_branch_thresh = 0.14f,
-                     Qwen4Eagle3Drafter * q4_e3 = nullptr)
+                     Qwen4Eagle3Drafter * q4_e3 = nullptr,
+                     MiniCpm5DsparkDrafter * cpm_dspark = nullptr)
         : engine_(engine), tok_(tok), alias_(std::move(alias)),
           max_ctx_(max_ctx), api_key_(std::move(api_key)),
           slot_save_path_(std::move(slot_save_path)),
           eagle_(eagle), pool_(pool), spec_k_(spec_k), spec_min_p_(spec_min_p),
-          q4_mtp_(q4_mtp), q4_df2_(q4_df2), q4_e3_(q4_e3), draft_conf_(draft_conf),
+          q4_mtp_(q4_mtp), q4_df2_(q4_df2), q4_e3_(q4_e3), cpm_dspark_(cpm_dspark), draft_conf_(draft_conf),
           spec_tree_(spec_tree), tree_max_nodes_(tree_max_nodes), tree_branch_thresh_(tree_branch_thresh),
           lookup_max_t_(lookup_max_t),
           rng_(std::random_device{}()) {}
@@ -347,6 +349,7 @@ private:
     Qwen4MtpDrafter * q4_mtp_ = nullptr;
     Qwen4Dflash2Drafter * q4_df2_ = nullptr;
     Qwen4Eagle3Drafter * q4_e3_ = nullptr;
+    MiniCpm5DsparkDrafter * cpm_dspark_ = nullptr;
     float draft_conf_ = 0.35f;
     bool spec_tree_ = false;
     int tree_max_nodes_ = 12;
@@ -866,6 +869,14 @@ private:
                     }
                     q4_e3_->commit_accepted(engine_.batch_taps().data(), prompt_ids.data() + i, static_cast<int>(chunk));
                 }
+            } else if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                if (cpm_dspark_ && cpm_dspark_->loaded()) {
+                    if (i == cache_n) {
+                        if (cache_n == 0) cpm_dspark_->reset();
+                        else cpm_dspark_->truncate_kv(static_cast<int>(cache_n));
+                    }
+                    cpm_dspark_->inject(engine_.batch_taps().data(), static_cast<int>(chunk), static_cast<int>(i));
+                }
             }
             for (size_t j = 0; j < chunk; ++j) cached_ids_.push_back(prompt_ids[i + j]);
             i += chunk;
@@ -962,6 +973,8 @@ private:
                     if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
                         if (q4_df2_ && q4_df2_->loaded()) q4_df2_->update_context(engine_.last_tap().data(), 1, s_pos);
                         if (q4_e3_ && q4_e3_->loaded())   q4_e3_->commit_accepted(engine_.last_tap().data(), &next_id, 1);
+                    } else if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                        if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->inject(engine_.last_tap().data(), 1, s_pos);
                     }
                     cached_ids_.push_back(next_id);
                 }
@@ -1186,6 +1199,113 @@ private:
                 }
                 cur_res_hc = engine_.batch_res_hc()[n_acc];
                 next_id = (bonus >= 0) ? bonus : sample_from(engine_.batch_logits()[n_draft], temperature, top_p, logit_bias);
+                continue;
+            } else if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                // MiniCPM5 Lossless Speculative Path: Suffix-First -> Native DSpark (DFlash + Markov + Conf)!
+                const int base_pos = engine_.pos();
+                const int max_rem = std::min(max_tokens - predicted_n, max_ctx_ - 3 - base_pos);
+                const bool has_dspark = (cpm_dspark_ && cpm_dspark_->loaded());
+                int32_t verify[65];
+                verify[0] = next_id;
+                int n_draft = 0;
+                bool used_suffix = false;
+
+                if (spec_k_ > 0 && max_rem > 0) {
+                    if (lookup_max_t_ > 0) {
+                        const int max_lookup = std::min({63, lookup_max_t_, max_rem});
+                        int mlen = 0;
+                        const int min_suf = has_dspark ? 4 : 4;
+                        const int s_n = suffix_.propose(cached_ids_, next_id, max_lookup, verify + 1, &mlen, min_suf);
+                        if (s_n > 0 && (!has_dspark || (mlen >= 4 && s_n >= 4))) {
+                            n_draft = s_n;
+                            used_suffix = true;
+                        }
+                    }
+                    if (n_draft == 0 && has_dspark) {
+                        const int max_d = std::min({cpm_dspark_->block_size(), spec_k_, max_rem});
+                        std::vector<int32_t> drafts;
+                        cpm_dspark_->draft(next_id, base_pos, engine_, max_d, draft_conf_, drafts);
+                        n_draft = static_cast<int>(drafts.size());
+                        for (int k = 0; k < n_draft; ++k) verify[1 + k] = drafts[k];
+                    }
+                }
+
+                if (n_draft <= 0) {
+                    engine_.step(next_id, true);
+                    if (has_dspark) cpm_dspark_->inject(engine_.last_tap().data(), 1, base_pos);
+                    cached_ids_.push_back(next_id);
+                    next_id = sample_token(temperature, top_p, logit_bias);
+                    continue;
+                }
+
+                const int B = 1 + n_draft;
+                engine_.begin_spec_verify(B);
+                // Adaptive B<=4 early-stop LM head verify (never touches 210 MB output.weight twice if reject in 0..3!)
+                engine_.step_batch(verify, B, B);
+                cached_ids_.push_back(next_id);
+                spec_drafted += n_draft;
+
+                int n_acc = 0;
+                int32_t bonus = -1;
+                bool ended = false;
+                static thread_local std::vector<float> srv_vlogits[4];
+                for (int c0 = 0; c0 < B && bonus < 0 && !ended; c0 += 4) {
+                    const int cn = std::min(4, B - c0);
+                    const float * h_ptrs[4];
+                    float * o_ptrs[4];
+                    for (int j = 0; j < cn; ++j) {
+                        srv_vlogits[j].resize(static_cast<size_t>(engine_.config().vocab_size));
+                        h_ptrs[j] = engine_.batch_hidden()[c0 + j].data();
+                        o_ptrs[j] = srv_vlogits[j].data();
+                    }
+                    engine_.compute_lm_head_batch_pub(h_ptrs, cn, o_ptrs);
+                    for (int j = 0; j < cn; ++j) {
+                        const int pos_j = c0 + j;
+                        const int32_t target_tok = sample_from(srv_vlogits[j], temperature, top_p, logit_bias);
+                        if (pos_j == n_draft) {
+                            bonus = target_tok;
+                            break;
+                        }
+                        if (target_tok == verify[1 + pos_j]) {
+                            ++n_acc;
+                            ++spec_accepted;
+                            bool d_stop = false;
+                            if (!emit_accepted(verify[1 + pos_j], d_stop)) {
+                                engine_.commit_spec_verify(1 + n_acc);
+                                if (has_dspark) {
+                                    if (!used_suffix) cpm_dspark_->record_accepted(n_acc);
+                                    cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                                }
+                                cached_ids_.push_back(verify[1 + pos_j]);
+                                if (!client_ok) return;
+                                ended = true;
+                                break;
+                            }
+                            cached_ids_.push_back(verify[1 + pos_j]);
+                            if (predicted_n >= max_tokens || engine_.pos() >= max_ctx_ - 2) {
+                                engine_.commit_spec_verify(1 + n_acc);
+                                if (has_dspark) {
+                                    if (!used_suffix) cpm_dspark_->record_accepted(n_acc);
+                                    cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                                }
+                                ended = true;
+                                break;
+                            }
+                        } else {
+                            bonus = target_tok;
+                            break;
+                        }
+                    }
+                }
+                if (ended) break;
+                engine_.commit_spec_verify(1 + n_acc);
+                if (has_dspark) {
+                    if (!used_suffix) cpm_dspark_->record_accepted(n_acc);
+                    cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                }
+                if (used_suffix) suffix_.note_accept(n_acc);
+                else suffix_.note_accept(0);
+                next_id = bonus;
                 continue;
             }
 
