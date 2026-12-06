@@ -50,6 +50,134 @@ public:
 };
 
 // ============================================================================
+// 1b) Wave 8: Strata-style O(1) SuffixDrafter v5 (128K-ready, Wide-16/32, ~1 MiB)
+// Hash-indexed 3-gram suffix matcher (4 newest slots/bucket) with adaptive window
+// sizing by match depth: match>=6 -> up to 32 drafts, >=4 -> 16, ==3 -> 8, ==2 -> 4.
+// ============================================================================
+
+class SuffixDrafterV5 {
+public:
+    static constexpr uint32_t kBuckets = 65536;
+    static constexpr uint32_t kMask = kBuckets - 1;
+    static constexpr int kWays = 4;
+
+    SuffixDrafterV5() { reset(); }
+
+    void reset() {
+        slots_.assign(kBuckets * kWays, -1);
+        indexed_ = 0;
+        last_acc_ = 0;
+    }
+
+    // Feed accepted token count from previous suffix round to enable Strata-style streak promotion
+    void note_accept(int n_acc) { last_acc_ = n_acc; }
+
+    // Incrementally index all tokens in `history` up to history.size() (O(new_tokens), zero malloc!)
+    void sync(const std::vector<int32_t> & history) {
+        if (history.size() < indexed_) reset();
+        const size_t n = history.size();
+        if (n < 3) { indexed_ = n; return; }
+        size_t i = std::max<size_t>(indexed_, 2);
+        for (; i < n; ++i) {
+            const uint32_t h = hash3(history[i - 2], history[i - 1], history[i]);
+            int32_t * row = slots_.data() + static_cast<size_t>(h) * kWays;
+            row[3] = row[2];
+            row[2] = row[1];
+            row[1] = row[0];
+            row[0] = static_cast<int32_t>(i); // index of the 3rd token in the 3-gram
+        }
+        indexed_ = n;
+    }
+
+    // Propose up to `max_draft` tokens continuing the longest recent suffix ending with `last_token`.
+    // Returns draft count (0 if no match). Sets *out_match_len to matched suffix length (min_mlen..24).
+    int propose(const std::vector<int32_t> & history, int32_t last_token,
+                int max_draft, int32_t * out_draft, int * out_match_len = nullptr, int min_mlen = 2) {
+        if (out_match_len) *out_match_len = 0;
+        const int n = static_cast<int>(history.size());
+        if (n < 2 || max_draft <= 0) return 0;
+        sync(history);
+
+        int best_pos = -1;
+        int best_mlen = 0;
+
+        // 1) O(1) 3-gram hash probe across the full context (up to 128K+!)
+        const uint32_t h = hash3(history[n - 2], history[n - 1], last_token);
+        const int32_t * row = slots_.data() + static_cast<size_t>(h) * kWays;
+        for (int w = 0; w < kWays; ++w) {
+            const int p = row[w];
+            if (p < 2 || p + 1 >= n) continue; // need at least 1 continuation token at p+1
+            if (history[p] != last_token || history[p - 1] != history[n - 1] || history[p - 2] != history[n - 2]) {
+                continue;
+            }
+            int mlen = 3;
+            const int max_back = std::min({24, p + 1, n + 1});
+            while (mlen < max_back && history[p - mlen] == history[n - mlen]) {
+                ++mlen;
+            }
+            const int avail = n - (p + 1);
+            const int best_avail = (best_pos >= 0) ? (n - (best_pos + 1)) : 0;
+            const bool better_avail = std::min(avail, 8) > std::min(best_avail, 8);
+            const bool same_avail   = std::min(avail, 8) == std::min(best_avail, 8);
+            if (mlen > best_mlen || (mlen == best_mlen && (better_avail || (same_avail && p > best_pos)))) {
+                best_mlen = mlen;
+                best_pos = p;
+            }
+        }
+
+        // 2) Short recency 2-gram fallback (last 512 tokens only -> < 1 us) if no 3-gram hit and min_mlen <= 2
+        if (best_pos < 0 && min_mlen <= 2) {
+            const int lo = std::max(1, n - 512);
+            for (int p = n - 2; p >= lo; --p) {
+                if (history[p] == last_token && history[p - 1] == history[n - 1]) {
+                    best_pos = p;
+                    best_mlen = 2;
+                    break;
+                }
+            }
+        }
+
+        if (best_pos < 0 || best_pos + 1 >= n || best_mlen < min_mlen) return 0;
+
+        // Strata-style streak-aware adaptive window cap:
+        // Avoid over-drafting on accidental 4-tok prose repeats, while scaling straight to Wide-16/32 on code edits!
+        int cap = 3;
+        if (best_mlen >= 8) cap = max_draft;
+        else if (best_mlen >= 6) cap = std::min(max_draft, last_acc_ >= 4 ? max_draft : 12);
+        else if (best_mlen >= 4) cap = std::min(max_draft, last_acc_ >= 4 ? 16 : 6);
+        else if (best_mlen == 3) cap = std::min(max_draft, 4);
+        else cap = std::min(max_draft, 3);
+
+        const int k = std::min(cap, n - (best_pos + 1));
+        int out_k = 0;
+        for (int t = 0; t < k; ++t) {
+            const int32_t tok = history[best_pos + 1 + t];
+            // Never draft across ChatML / special control tokens (e.g. <|im_end|>, <|im_start|>, <think> >= 248000)
+            if (tok >= 248000) break;
+            out_draft[out_k++] = tok;
+        }
+        if (out_k == 0) return 0;
+        if (out_match_len) *out_match_len = best_mlen;
+        return out_k;
+    }
+
+private:
+    std::vector<int32_t> slots_;
+    size_t indexed_ = 0;
+    int last_acc_ = 0;
+
+    static inline uint32_t hash3(int32_t a, int32_t b, int32_t c) {
+        uint64_t x = static_cast<uint32_t>(a) * 2654435761ull;
+        x ^= static_cast<uint32_t>(b) * 2246822519ull;
+        x ^= static_cast<uint32_t>(c) * 3266489917ull;
+        x ^= x >> 17;
+        x *= 0xbf58476d1ce4e5b9ull;
+        x ^= x >> 31;
+        return static_cast<uint32_t>(x) & kMask;
+    }
+};
+
+// ============================================================================
 // 2) Quanta-EAGLE-3 1-Layer Transformer Draft Head (~27 MiB Q4_0 + 16k shortlist)
 // Shares Inkling-2-Mini's existing token_embd & output.weight (zero vocab bloat!)
 // ============================================================================

@@ -18,7 +18,7 @@ fi
 
 out="$work/jniLibs/arm64-v8a"
 mkdir -p "$out"
-"$cxx" -std=c++20 -O3 -march=armv8.2-a+dotprod+i8mm+fp16 -ffast-math -fno-math-errno \
+"$cxx" -std=c++20 -O3 -march=armv8.2-a+dotprod+i8mm+fp16 -ffast-math -fno-finite-math-only -fno-math-errno \
   -Wall -Wextra -static-libstdc++ -pthread \
   "$repo/quanta_core/main.cpp" \
   -ldl -o "$out/libquanta_core.so.unstripped"

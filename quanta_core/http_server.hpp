@@ -2,6 +2,7 @@
 
 #include "bpe.hpp"
 #include "inkling2.hpp"
+#include "qwen4_dflash2.hpp"
 #include "qwen4_mtp.hpp"
 #include "qwen4exp.hpp"
 #include "speculate.hpp"
@@ -240,12 +241,15 @@ public:
                      ThreadPool * pool = nullptr,
                      int spec_k = 4,
                      float spec_min_p = 0.50f,
-                     Qwen4MtpDrafter * q4_mtp = nullptr)
+                     Qwen4MtpDrafter * q4_mtp = nullptr,
+                     int lookup_max_t = 32,
+                     Qwen4Dflash2Drafter * q4_df2 = nullptr,
+                     float draft_conf = 0.35f)
         : engine_(engine), tok_(tok), alias_(std::move(alias)),
           max_ctx_(max_ctx), api_key_(std::move(api_key)),
           slot_save_path_(std::move(slot_save_path)),
           eagle_(eagle), pool_(pool), spec_k_(spec_k), spec_min_p_(spec_min_p),
-          q4_mtp_(q4_mtp),
+          q4_mtp_(q4_mtp), q4_df2_(q4_df2), draft_conf_(draft_conf), lookup_max_t_(lookup_max_t),
           rng_(std::random_device{}()) {}
 
     int run(const std::string & host, int port) {
@@ -296,6 +300,10 @@ private:
     int spec_k_ = 4;
     float spec_min_p_ = 0.50f;
     Qwen4MtpDrafter * q4_mtp_ = nullptr;
+    Qwen4Dflash2Drafter * q4_df2_ = nullptr;
+    float draft_conf_ = 0.35f;
+    int lookup_max_t_ = 32;
+    SuffixDrafterV5 suffix_;
     std::mt19937_64 rng_;
     std::vector<int32_t> cached_ids_;
 
@@ -430,9 +438,9 @@ private:
                     prompt += "<|im_start|>" + role + "\n" + text + "<|im_end|>\n";
                 }
             }
-            prompt += "<|im_start|>assistant\n";
+            prompt += "<|im_start|>assistant\n<think>";
             if (zero_effort) {
-                prompt += "<think>\n\n</think>\n\n";
+                prompt += "</think>";
                 prefilled_text = true;
             } else {
                 prefilled_text = false;
@@ -618,6 +626,7 @@ private:
         } else {
             engine_.reset_state();
             cached_ids_.clear();
+            suffix_.reset();
             if (eagle_) eagle_->reset();
         }
 
@@ -664,6 +673,7 @@ private:
         if (!cache_prompt) {
             engine_.reset_state();
             cached_ids_.clear();
+            suffix_.reset();
             if (eagle_) eagle_->reset();
         }
 
@@ -735,14 +745,15 @@ private:
         } else {
             engine_.reset_state();
             cached_ids_.clear();
+            suffix_.reset();
             if (eagle_) eagle_->reset();
         }
 
         using Clock = std::chrono::steady_clock;
         auto tp0 = Clock::now();
         const size_t total_prompt = prompt_ids.size();
-        // Batched prefill (64 tokens per chunk -> 4x fewer UFS sweeps + 4-8x faster multi-token GEMM & MoE dedup!)
-        constexpr size_t kPrefillChunk = 64;
+        // Batched prefill (32 tokens on Qwen4 saves ~50 MiB RssAnon on 12 GB phones; 64 on Inkling2)
+        constexpr size_t kPrefillChunk = std::is_same_v<EngineT, Qwen4ExpEngine> ? 32 : 64;
         std::vector<float> prev_h;
         for (size_t i = cache_n; i < total_prompt; ) {
             const size_t chunk = std::min(kPrefillChunk, total_prompt - i);
@@ -758,6 +769,15 @@ private:
                     }
                     if (j < ch.size()) prev_h = ch[j];
                     else prev_h = engine_.last_hidden();
+                }
+            }
+            if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                if (q4_df2_ && q4_df2_->loaded()) {
+                    if (i == cache_n) {
+                        if (cache_n == 0) q4_df2_->reset();
+                        else q4_df2_->truncate(static_cast<int>(cache_n));
+                    }
+                    q4_df2_->update_context(engine_.batch_taps().data(), static_cast<int>(chunk), static_cast<int>(i));
                 }
             }
             for (size_t j = 0; j < chunk; ++j) cached_ids_.push_back(prompt_ids[i + j]);
@@ -781,7 +801,7 @@ private:
         const int32_t id_q_ethink = tok_.find_token("</think>");
         const int32_t id_end_samp = tok_.eos_id();
 
-        bool in_thinking = false;
+        bool in_thinking = (!prefilled_text && id_q_think >= 0 && id_im_end >= 0 && id_model < 0);
         bool in_text = prefilled_text;
         std::string full_content, full_reasoning;
         std::string pending_utf8;
@@ -858,13 +878,33 @@ private:
             if (predicted_n >= max_tokens || engine_.pos() >= max_ctx_ - 2) break;
 
             if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
-                if (q4_mtp_ && q4_mtp_->loaded() && spec_k_ > 0) {
-                    const int base_pos = engine_.pos();
-                    const int max_d = std::min(spec_k_, std::min(max_tokens - predicted_n, max_ctx_ - 3 - base_pos));
-                    if (max_d > 0 && base_pos > 0) {
-                        int32_t verify[7];
-                        verify[0] = next_id;
-                        int n_draft = 0;
+                // Wave 9: Strata-style Suffix-First (Wide-32, O(1)) -> DFlash2 (213 MiB parallel B=8!) -> MTP fallback!
+                // Never falls through to Inkling2 path so DeltaNet/PLE state is ALWAYS exact.
+                const int base_pos = engine_.pos();
+                const int max_rem = std::min(max_tokens - predicted_n, max_ctx_ - 3 - base_pos);
+                const bool has_df2 = (q4_df2_ && q4_df2_->loaded());
+                const bool has_mtp = (q4_mtp_ && q4_mtp_->loaded());
+                int32_t verify[65];
+                verify[0] = next_id;
+                int n_draft = 0;
+                bool used_suffix = false;
+
+                if (spec_k_ > 0 && max_rem > 0) {
+                    if (lookup_max_t_ > 0) {
+                        const int max_lookup = std::min({63, lookup_max_t_, max_rem});
+                        int mlen = 0;
+                        const int min_suf = (has_df2 || has_mtp) ? 3 : 4;
+                        const int s_n = suffix_.propose(cached_ids_, next_id, max_lookup, verify + 1, &mlen, min_suf);
+                        if (s_n > 0 && (!(has_df2 || has_mtp) || (mlen >= 4 && s_n >= 4))) {
+                            n_draft = s_n;
+                            used_suffix = true;
+                        }
+                    }
+                    if (n_draft == 0 && has_df2) {
+                        const int max_d = std::min({q4_df2_->max_drafts(), spec_k_, max_rem});
+                        n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_);
+                    } else if (n_draft == 0 && has_mtp && base_pos > 0) {
+                        const int max_d = std::min({64, spec_k_, max_rem});
                         const float * h_in = cur_res_hc.data();
                         int32_t tok_in = next_id;
                         for (int k = 0; k < max_d; ++k) {
@@ -876,63 +916,89 @@ private:
                             tok_in = d;
                             h_in = q4_mtp_->last_res_hc().data();
                         }
-                        const int B = 1 + n_draft;
-                        engine_.begin_spec_verify(B);
-                        engine_.step_batch(verify, B, 0);
-                        cached_ids_.push_back(next_id);
-                        spec_drafted += n_draft;
-
-                        int n_acc = 0;
-                        int32_t bonus = -1;
-                        bool ended = false;
-                        for (int j = 0; j < n_draft; ++j) {
-                            int32_t target_tok = sample_from(engine_.batch_logits()[j], temperature, top_p, logit_bias);
-                            if (target_tok == verify[1 + j]) {
-                                ++n_acc;
-                                ++spec_accepted;
-                                bool d_stop = false;
-                                if (!emit_accepted(verify[1 + j], d_stop)) {
-                                    if (!client_ok) return;
-                                    engine_.commit_spec_verify(1 + n_acc);
-                                    cached_ids_.push_back(verify[1 + j]);
-                                    ended = true;
-                                    break;
-                                }
-                                cached_ids_.push_back(verify[1 + j]);
-                                if (predicted_n >= max_tokens || engine_.pos() >= max_ctx_ - 2) {
-                                    engine_.commit_spec_verify(1 + n_acc);
-                                    ended = true;
-                                    break;
-                                }
-                            } else {
-                                bonus = target_tok;
-                                break;
-                            }
-                        }
-                        if (ended) break;
-                        engine_.commit_spec_verify(1 + n_acc);
-                        q4_mtp_->truncate_kv(base_pos);
-                        for (int j = 0; j < n_acc; ++j) {
-                            q4_mtp_->step(verify[1 + j], engine_.batch_res_hc()[j].data(), base_pos + j, false);
-                        }
-                        cur_res_hc = engine_.batch_res_hc()[n_acc];
-                        next_id = (bonus >= 0) ? bonus : sample_from(engine_.batch_logits()[n_draft], temperature, top_p, logit_bias);
-                        continue;
                     }
                 }
+
+                if (n_draft <= 0) {
+                    if (has_mtp && base_pos > 0) {
+                        q4_mtp_->truncate_kv(base_pos - 1);
+                        q4_mtp_->step(next_id, cur_res_hc.data(), base_pos - 1, false);
+                    }
+                    engine_.step(next_id, true);
+                    if (has_df2) q4_df2_->update_context(engine_.last_tap().data(), 1, base_pos);
+                    cached_ids_.push_back(next_id);
+                    cur_res_hc = engine_.last_res_hc();
+                    next_id = sample_token(temperature, top_p, logit_bias);
+                    continue;
+                }
+
+                const int B = 1 + n_draft;
+                engine_.begin_spec_verify(B);
+                engine_.step_batch(verify, B, 0);
+                cached_ids_.push_back(next_id);
+                spec_drafted += n_draft;
+
+                int n_acc = 0;
+                int32_t bonus = -1;
+                bool ended = false;
+                for (int j = 0; j < n_draft; ++j) {
+                    int32_t target_tok = sample_from(engine_.batch_logits()[j], temperature, top_p, logit_bias);
+                    if (target_tok == verify[1 + j]) {
+                        ++n_acc;
+                        ++spec_accepted;
+                        bool d_stop = false;
+                        if (!emit_accepted(verify[1 + j], d_stop)) {
+                            engine_.commit_spec_verify(1 + n_acc);
+                            if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                            cached_ids_.push_back(verify[1 + j]);
+                            if (!client_ok) return;
+                            ended = true;
+                            break;
+                        }
+                        cached_ids_.push_back(verify[1 + j]);
+                        if (predicted_n >= max_tokens || engine_.pos() >= max_ctx_ - 2) {
+                            engine_.commit_spec_verify(1 + n_acc);
+                            if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                            ended = true;
+                            break;
+                        }
+                    } else {
+                        bonus = target_tok;
+                        break;
+                    }
+                }
+                if (ended) break;
+                engine_.commit_spec_verify(1 + n_acc);
+                if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                if (used_suffix) suffix_.note_accept(n_acc);
+                else suffix_.note_accept(0);
+                if (has_mtp && base_pos > 0) {
+                    if (used_suffix) {
+                        q4_mtp_->truncate_kv(base_pos - 1);
+                        q4_mtp_->step(verify[0], cur_res_hc.data(), base_pos - 1, false);
+                    } else {
+                        q4_mtp_->truncate_kv(base_pos);
+                    }
+                    for (int j = 0; j < n_acc; ++j) {
+                        q4_mtp_->step(verify[1 + j], engine_.batch_res_hc()[j].data(), base_pos + j, false);
+                    }
+                }
+                cur_res_hc = engine_.batch_res_hc()[n_acc];
+                next_id = (bonus >= 0) ? bonus : sample_from(engine_.batch_logits()[n_draft], temperature, top_p, logit_bias);
+                continue;
             }
 
-            // Try proposing up to spec_k_ draft tokens!
+            // Inkling2 speculative path (EAGLE-3 or O(1) SuffixDrafterV5)
             int32_t draft[6];
-            int max_d = std::min(spec_k_, std::min(max_tokens - predicted_n, max_ctx_ - 3 - engine_.pos()));
+            int max_d = std::min({6, spec_k_, max_tokens - predicted_n, max_ctx_ - 3 - engine_.pos()});
             int n_draft = 0;
             bool eagle_step0_committed = false;
             if (max_d > 0 && spec_k_ > 0) {
                 if (eagle_ && eagle_->loaded() && pool_) {
                     n_draft = eagle_->propose(cur_hidden.data(), next_id, max_d, draft, *pool_, spec_min_p_);
                     eagle_step0_committed = true;
-                } else {
-                    n_draft = PromptLookupDrafter::propose(cached_ids_, next_id, max_d, draft);
+                } else if (lookup_max_t_ > 0) {
+                    n_draft = suffix_.propose(cached_ids_, next_id, std::min(max_d, lookup_max_t_), draft);
                 }
             }
 
@@ -1091,6 +1157,7 @@ private:
             if (target.find("action=erase") != std::string::npos) {
                 engine_.reset_state();
                 cached_ids_.clear();
+                suffix_.reset();
                 send_json(fd, 200, R"({"n_erased":1})");
             } else if (target.find("action=save") != std::string::npos) {
                 Json req;
@@ -1114,6 +1181,7 @@ private:
                 } else {
                     const std::string full = slot_save_path_ + "/" + fname;
                     const bool ok = engine_.restore_slot(full, cached_ids_);
+                    if (ok) suffix_.reset();
                     std::ostringstream oss;
                     oss << "{\"n_restored\":" << (ok ? engine_.pos() : 0) << "}";
                     send_json(fd, 200, oss.str());

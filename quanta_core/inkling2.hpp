@@ -149,6 +149,9 @@ struct EngineOptions {
     int moe_k_min = 4;              // minimum active experts per layer when moe_drop_thresh > 0
     bool loop_k_decay = false;      // Inkling 3-pass core K schedule: pass0=K-2, pass1=K-1, pass2=K
     float hot_head_tau = 0.0f;      // Two-Stage Hot-16k lm_head margin threshold (0=off; 1.5=99.39% exact, -146 MiB/tok)
+    int ple_cache_mib = 16;         // Wave 8: direct-mapped RAM cache for Qwen4 lazy PLE flash rows (0=off)
+    bool kv_k8v4 = false;           // Wave 8: Qwen4 QSA hybrid KV cache (INT8 K exact + Q4_0 V, -38% KV RAM & BW)
+    int lookup_max_t = 32;          // Wave 8: SuffixDrafter v5 max draft window (up to 32 tokens on code/editing)
 };
 
 struct ShortConvSnapshot {

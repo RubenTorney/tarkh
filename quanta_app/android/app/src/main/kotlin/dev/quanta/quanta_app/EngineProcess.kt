@@ -163,7 +163,19 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         } else {
             allEagleFiles.firstOrNull { !it.name.contains("reap80", ignoreCase = true) } ?: allEagleFiles.firstOrNull()
         }
-        val mtpCandidate = if (isQwen4) {
+        val df2Candidate = if (isQwen4) {
+            val searchDirs = listOfNotNull(model.file.parentFile) +
+                model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
+            searchDirs.asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .firstOrNull {
+                    it.isFile &&
+                        it.name.contains("dflash2", ignoreCase = true) &&
+                        it.name.contains("qwen4", ignoreCase = true) &&
+                        it.name.endsWith(".pack", ignoreCase = true)
+                }
+        } else null
+        val mtpCandidate = if (isQwen4 && df2Candidate == null) {
             val searchDirs = listOfNotNull(model.file.parentFile) +
                 model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
             searchDirs.asSequence()
@@ -187,16 +199,26 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 "--slot-save-path", promptCache.directory.path,
                 "--kv-spill-dir", kvSpillDir.path,
             ).apply {
-                if (isQwen4 && mtpCandidate != null) {
-                    // Native Qwen4 1-layer MTP drafter (100% lossless speculative decoding!)
-                    addAll(listOf("--draft-model", mtpCandidate.path, "--spec-k", "2"))
+                if (isQwen4 && df2Candidate != null) {
+                    // Wave 9: 212 MiB Pre-Packed DFlash2 parallel block drafter (spec_k=4 i8mm, Hot-32K vocab) + O(1) SuffixDrafterV5 (Wide-24)!
+                    addAll(listOf("--dflash2", df2Candidate.path, "--draft-tap", "block-input", "--spec-k", "4", "--draft-conf", "0.45", "--df2-vocab", "32768", "--lookup-max-t", "24"))
+                } else if (isQwen4 && mtpCandidate != null) {
+                    // Wave 8: Native Qwen4 1-layer MTP drafter + O(1) SuffixDrafterV5 (Wide-24) lossless verification!
+                    addAll(listOf("--draft-model", mtpCandidate.path, "--spec-k", "2", "--lookup-max-t", "24"))
+                } else if (isQwen4) {
+                    // Wave 8/9: Zero-RAM O(1) SuffixDrafterV5 (Wide-24, exact hash, Zero-60MB-Copy FP16 DeltaNet verify!)
+                    addAll(listOf("--spec-k", "4", "--lookup-max-t", "24"))
                 } else {
                     // Proven on Snapdragon 8 Gen 3 for Inkling2: pure B=1 decode beats B=5 MoE verify.
                     add("--no-spec")
                 }
+                if (isQwen4) {
+                    // Wave 9: Two-Stage Hot-64K LM Head (-200 MiB cold tail, covers code + EU/Latin) + K8V4 KV + lazy paging!
+                    addAll(listOf("--hot-head-tau", "2.5", "--kv-k8v4", "--no-prefault"))
+                }
                 if (isQwen4 && memInfo.totalMem <= 13_500_000_000L) {
-                    // On <=12 GB phones, skip ~1.4 GiB anonymous PackedQ4_0 dense copies so Qwen4 + MTP
-                    // stays completely swap-free alongside Android OneUI + Flutter UI.
+                    // On <=12 GB phones, attach pre-packed Q4_0 tiles read-only from mmap (0 MiB RssAnon, 0.06s load)
+                    // so Qwen4 + DFlash2 stays completely swap-free alongside Android OneUI + Flutter UI.
                     add("--no-pack-dense")
                 }
                 if (useGpuPrefill) {
@@ -207,7 +229,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 }
                 if (longContextTurbo) {
                     if (isQwen4) {
-                        addAll(listOf("--hot-head-tau", "1.5", "--moe-thresh", "0.06", "--moe-k-min", "5"))
+                        addAll(listOf("--moe-thresh", "0.06", "--moe-k-min", "5"))
                     } else {
                         addAll(listOf("--attn-quest", "4096", "--moe-thresh", "0.50", "--moe-k-min", "4"))
                     }

@@ -88,8 +88,11 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
                 progress(source.name, written, total)
                 resolver.openInputStream(source.uri)?.use { input ->
                     val magic = input.readNBytesCompat(4)
-                    check(magic.contentEquals(byteArrayOf(0x47, 0x47, 0x55, 0x46))) {
-                        strings.text("${source.name} is not a valid GGUF file.", "${source.name} ne contient pas un GGUF valide.")
+                    val isGguf = magic.contentEquals(byteArrayOf(0x47, 0x47, 0x55, 0x46))
+                    val isDf2Pack = source.name.endsWith(".pack", true) &&
+                        magic.contentEquals(byteArrayOf(0x44, 0x46, 0x32, 0x50))
+                    check(isGguf || isDf2Pack) {
+                        strings.text("${source.name} is not a valid GGUF or DFlash2 pack file.", "${source.name} ne contient pas un fichier GGUF ou pack DFlash2 valide.")
                     }
                     File(pending, source.name).outputStream().use { output ->
                         output.write(magic)
@@ -116,7 +119,8 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
             }
             check(!cancelled.get()) { strings.text("Import canceled.", "Import annulé.") }
             val imported = entriesIn(pending)
-            check(imported.sumOf { it.parts.size } == sources.size) {
+            val packCount = sources.count { it.name.endsWith(".pack", true) }
+            check(imported.sumOf { it.parts.size } + packCount == sources.size) {
                 strings.text("Select all shards of each split GGUF model.", "Sélectionnez toutes les parties de chaque modèle GGUF fractionné.")
             }
             val finalDir = File(root, group)
@@ -162,9 +166,10 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
         return resolver.query(uri, fields, null, null, null)?.use { cursor ->
             check(cursor.moveToFirst()) { strings.text("Could not read file details.", "Impossible de lire les détails du fichier.") }
             val name = cursor.getString(0)
-            check(name != null && name.length <= 220 && name.endsWith(".gguf", true) &&
+            check(name != null && name.length <= 220 &&
+                (name.endsWith(".gguf", true) || name.endsWith(".pack", true)) &&
                 name.none { it == '/' || it == '\\' || it.isISOControl() } && !name.startsWith('.')) {
-                strings.text("Select a valid .gguf file.", "Sélectionnez un fichier .gguf valide.")
+                strings.text("Select a valid .gguf or .pack file.", "Sélectionnez un fichier .gguf ou .pack valide.")
             }
             val size = if (cursor.isNull(1)) null else cursor.getLong(1).takeIf { it > 0 }
             Source(uri, name, size)

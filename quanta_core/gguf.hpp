@@ -189,6 +189,34 @@ public:
     int fd() const { return fd_; }
     size_t tensor_file_offset(const TensorInfo & t) const { return data_offset_ + t.offset; }
 
+    // Wave 9: Zero-RAM In-Place Pre-Packed TileQ4_0_4r GGUF Footer (32 bytes at EOF, 100% bijective!)
+    struct PrepackFooter {
+        char magic[8];        // "Q4PACK4R"
+        uint32_t version;     // 1
+        uint32_t n_tensors;   // repacked dense Q4_0 tensor count
+        uint64_t orig_size;   // original GGUF byte size before footer
+        uint64_t magic_tail;  // 0x51345041434B3452ull
+    };
+    static_assert(sizeof(PrepackFooter) == 32);
+
+    bool has_prepacked_q4_4r() const {
+        if (!base_ || file_size_ < sizeof(PrepackFooter)) return false;
+        PrepackFooter ft {};
+        std::memcpy(&ft, base_ + file_size_ - sizeof(PrepackFooter), sizeof(PrepackFooter));
+        return std::memcmp(ft.magic, "Q4PACK4R", 8) == 0 &&
+               ft.version == 1 &&
+               ft.magic_tail == 0x51345041434B3452ull &&
+               ft.orig_size + sizeof(PrepackFooter) == file_size_;
+    }
+
+    static bool is_prepack_q4_4r_target(const std::string & name, const TensorInfo & t) {
+        if (t.type != TensorType::Q4_0 || t.n_dims != 2) return false;
+        if (t.ne[1] < 4 || (t.ne[1] & 3u) != 0 || (t.ne[0] & 31u) != 0) return false;
+        if (name == "token_embd.weight" || name == "output.weight" || name == "per_layer_token_embd.weight") return false;
+        if (name.find("_exps.") != std::string::npos) return false;
+        return true;
+    }
+
     void drop_tensor_page_cache(const TensorInfo & t) const {
         if (!t.data || !base_) return;
         const size_t ps = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
@@ -228,6 +256,7 @@ public:
             const size_t len = aligned_end - aligned_start;
             const bool is_expert = name.find("_exps.") != std::string::npos;
             const bool is_embd = (name == "token_embd.weight");
+            const bool is_large_head = (name == "output.weight" && len > (64ull << 20));
             const bool is_ple = (name == "per_layer_token_embd.weight");
             if (is_ple) {
                 // TENSOR_READ_LAZY flash table: ZERO page-cache bloat, read on-demand via pread()!
@@ -237,10 +266,23 @@ public:
                 if (fd_ >= 0) {
                     const off_t foff = static_cast<off_t>(aligned_start - reinterpret_cast<uintptr_t>(base_));
                     ::posix_fadvise(fd_, foff, static_cast<off_t>(len), POSIX_FADV_RANDOM);
+                    ::posix_fadvise(fd_, foff, static_cast<off_t>(len), POSIX_FADV_DONTNEED);
                 }
 #endif
             } else if (is_expert || is_embd) {
                 ::madvise(reinterpret_cast<void *>(aligned_start), len, MADV_RANDOM);
+            } else if (is_large_head) {
+                // Only prefault the hot 64K prefix of huge 248K lm_head (covers code + Latin/EU); keep 200 MiB cold tail lazy!
+                const size_t hot_bytes = std::min(len, static_cast<size_t>(65536) * t.row_bytes());
+                if (prefault_dense && hot_bytes > 0) {
+                    ::madvise(reinterpret_cast<void *>(aligned_start), hot_bytes, MADV_WILLNEED);
+                }
+                if (len > hot_bytes + ps) {
+                    const uintptr_t tail_start = (aligned_start + hot_bytes + ps - 1) & ~(ps - 1);
+                    if (aligned_end > tail_start) {
+                        ::madvise(reinterpret_cast<void *>(tail_start), aligned_end - tail_start, MADV_RANDOM);
+                    }
+                }
             } else if (prefault_dense) {
                 ::madvise(reinterpret_cast<void *>(aligned_start), len, MADV_WILLNEED);
             }

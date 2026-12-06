@@ -4,6 +4,7 @@
 #include "calibrate.hpp"
 #include "http_server.hpp"
 #include "inkling2.hpp"
+#include "qwen4_dflash2.hpp"
 #include "qwen4_mtp.hpp"
 #include "qwen4exp.hpp"
 
@@ -28,13 +29,24 @@ int main(int argc, char ** argv) {
     std::string alias = "quanta-local";
     std::string slot_save_path;
     std::string draft_model_path;
+    std::string dflash2_path;
+    std::string draft_tap = "block-input";
     std::string hot_head_path;
+    bool repack_q4_inplace = false;
+    bool unpack_q4_inplace = false;
     int port = 0;
     int threads = 0;
     int decode_steps = 32;
     int repeats = 2;
     int spec_k = 4;
+    bool spec_k_set = false;
     float spec_min_p = 0.50f;
+    float draft_conf = 0.35f;
+#if defined(__ANDROID__)
+    int df2_vocab = 32768;
+#else
+    int df2_vocab = 131072;
+#endif
     bool test_batch_parity = false;
     bool bench_adreno = false;
     bool run_calibrate = false;
@@ -72,19 +84,28 @@ int main(int argc, char ** argv) {
         else if (a == "--kv-spill-dir" && i + 1 < argc) opts.kv_spill_dir = argv[++i];
         else if (a == "--kv-ram-hot" && i + 1 < argc) opts.kv_ram_hot_tokens = std::atoi(argv[++i]);
         else if (a == "--kv-cold-q4") opts.kv_cold_q4 = true;
+        else if (a == "--kv-k8v4") opts.kv_k8v4 = true;
+        else if (a == "--ple-cache-mib" && i + 1 < argc) opts.ple_cache_mib = std::atoi(argv[++i]);
+        else if (a == "--lookup-max-t" && i + 1 < argc) opts.lookup_max_t = std::atoi(argv[++i]);
         else if (a == "--attn-quest" && i + 1 < argc) opts.attn_quest_budget = std::atoi(argv[++i]);
         else if (a == "--moe-thresh" && i + 1 < argc) opts.moe_drop_thresh = std::atof(argv[++i]);
         else if (a == "--moe-k-min" && i + 1 < argc) opts.moe_k_min = std::atoi(argv[++i]);
         else if (a == "--loop-k-decay") opts.loop_k_decay = true;
         else if (a == "--ctx-probe-warm") ctx_probe_warm = true;
         else if (a == "--draft-model" && i + 1 < argc) draft_model_path = argv[++i];
+        else if (a == "--dflash2" && i + 1 < argc) dflash2_path = argv[++i];
+        else if (a == "--draft-tap" && i + 1 < argc) draft_tap = argv[++i];
+        else if (a == "--draft-conf" && i + 1 < argc) draft_conf = std::atof(argv[++i]);
+        else if (a == "--df2-vocab" && i + 1 < argc) df2_vocab = std::atoi(argv[++i]);
         else if (a == "--hot-head" && i + 1 < argc) hot_head_path = argv[++i];
         else if (a == "--hot-head-tau" && i + 1 < argc) opts.hot_head_tau = std::atof(argv[++i]);
         else if (a == "--mlock") lock_ram = true;
-        else if (a == "--spec-k" && i + 1 < argc) spec_k = std::atoi(argv[++i]);
+        else if (a == "--spec-k" && i + 1 < argc) { spec_k = std::atoi(argv[++i]); spec_k_set = true; }
         else if (a == "--spec-min-p" && i + 1 < argc) spec_min_p = std::atof(argv[++i]);
-        else if (a == "--no-spec") spec_k = 0;
+        else if (a == "--no-spec") { spec_k = 0; spec_k_set = true; }
         else if (a == "--test-batch-parity") test_batch_parity = true;
+        else if (a == "--repack-q4-inplace") repack_q4_inplace = true;
+        else if (a == "--unpack-q4-inplace") unpack_q4_inplace = true;
         else if (a == "--bench-adreno") bench_adreno = true;
         else if (a == "--calibrate") run_calibrate = true;
         else if (a == "--calibrate-json") { run_calibrate = true; calibrate_json = true; }
@@ -123,13 +144,7 @@ int main(int argc, char ** argv) {
     }
 
     if (bench_adreno) {
-        // When Two-Stage Hot-16k lm_head is active, the cold 201k head is skipped 65-85% of the time:
-    // skip packing the 248 MiB full output.weight in RAM -> NET -228 MiB RAM saved on mobile!
-    if (opts.hot_head_tau > 0.0f && (!draft_model_path.empty() || !hot_head_path.empty())) {
-        opts.pack_lm_head = false;
-    }
-
-    qc::ThreadPool pool(threads);
+        qc::ThreadPool pool(threads);
         qc::AdrenoVk vk;
         vk.run_benchmark(pool);
         qc::AdrenoCL cl;
@@ -142,15 +157,99 @@ int main(int argc, char ** argv) {
         return 1;
     }
 
+    if (repack_q4_inplace || unpack_q4_inplace) {
+        {
+            int mfd = ::open(model_path.c_str(), O_RDONLY);
+            char magic[4] = {};
+            if (mfd >= 0) {
+                if (::pread(mfd, magic, 4, 0) == 4 && std::memcmp(magic, "DF2P", 4) == 0) {
+                    ::close(mfd);
+                    return qc::Qwen4Dflash2Drafter::repack_inplace(model_path, unpack_q4_inplace);
+                }
+                ::close(mfd);
+            }
+        }
+        using Clock = std::chrono::steady_clock;
+        auto t0 = Clock::now();
+        struct Job { size_t foff; int rows; int cols; size_t row_bytes; };
+        std::vector<Job> jobs;
+        bool already_packed = false;
+        size_t orig_size = 0;
+        {
+            qc::GgufFile g;
+            g.open(model_path);
+            already_packed = g.has_prepacked_q4_4r();
+            orig_size = g.file_size();
+            for (const auto & [name, t] : g.tensors()) {
+                if (!qc::GgufFile::is_prepack_q4_4r_target(name, t)) continue;
+                jobs.push_back({g.tensor_file_offset(t), static_cast<int>(t.ne[1]), static_cast<int>(t.ne[0]), t.row_bytes()});
+            }
+        }
+        if (repack_q4_inplace && already_packed) {
+            std::printf("quanta_core: %s is ALREADY pre-packed TileQ4_0_4r (%zu tensors).\n", model_path.c_str(), jobs.size());
+            return 0;
+        }
+        if (unpack_q4_inplace && !already_packed) {
+            std::printf("quanta_core: %s is NOT pre-packed (standard GGUF).\n", model_path.c_str());
+            return 0;
+        }
+        int fd = ::open(model_path.c_str(), O_RDWR);
+        if (fd < 0) { std::perror("open O_RDWR"); return 1; }
+        std::vector<uint8_t> buf;
+        std::vector<qc::TileQ4_0_4r> tmp_p;
+        std::vector<uint8_t> tmp_u;
+        size_t total_bytes = 0;
+        for (const auto & j : jobs) {
+            const size_t gbytes = 4 * j.row_bytes;
+            buf.resize(gbytes);
+            for (int r = 0; r < j.rows; r += 4) {
+                const off_t off = static_cast<off_t>(j.foff + static_cast<size_t>(r) * j.row_bytes);
+                if (::pread(fd, buf.data(), gbytes, off) != static_cast<ssize_t>(gbytes)) {
+                    std::fprintf(stderr, "repack pread failed at off=%lld\n", (long long) off);
+                    ::close(fd); return 1;
+                }
+                if (repack_q4_inplace) qc::PackedQ4_0::pack_4rows_inplace(buf.data(), j.cols, tmp_p);
+                else                   qc::PackedQ4_0::unpack_4rows_inplace(buf.data(), j.cols, tmp_u);
+                if (::pwrite(fd, buf.data(), gbytes, off) != static_cast<ssize_t>(gbytes)) {
+                    std::fprintf(stderr, "repack pwrite failed at off=%lld\n", (long long) off);
+                    ::close(fd); return 1;
+                }
+            }
+            total_bytes += static_cast<size_t>(j.rows) * j.row_bytes;
+        }
+        if (repack_q4_inplace) {
+            qc::GgufFile::PrepackFooter ft {};
+            std::memcpy(ft.magic, "Q4PACK4R", 8);
+            ft.version = 1;
+            ft.n_tensors = static_cast<uint32_t>(jobs.size());
+            ft.orig_size = static_cast<uint64_t>(orig_size);
+            ft.magic_tail = 0x51345041434B3452ull;
+            if (::pwrite(fd, &ft, sizeof(ft), static_cast<off_t>(orig_size)) != static_cast<ssize_t>(sizeof(ft))) {
+                std::perror("pwrite footer"); ::close(fd); return 1;
+            }
+        } else {
+            const off_t new_sz = static_cast<off_t>(orig_size - sizeof(qc::GgufFile::PrepackFooter));
+            if (::ftruncate(fd, new_sz) != 0) { std::perror("ftruncate"); ::close(fd); return 1; }
+        }
+        ::fsync(fd);
+        ::close(fd);
+        double dt = std::chrono::duration<double>(Clock::now() - t0).count();
+        std::printf("quanta_core: %s %zu dense Q4_0 tensors (%.2f MiB) in-place in %.2fs (0 extra RAM, +32B footer)\n",
+                    repack_q4_inplace ? "PRE-PACKED TileQ4_0_4r" : "UNPACKED back to standard GGUF",
+                    jobs.size(), total_bytes / 1048576.0, dt);
+        return 0;
+    }
+
     using Clock = std::chrono::steady_clock;
     auto t0 = Clock::now();
     qc::GgufFile gguf;
     gguf.open(model_path);
     gguf.advise_inkling_memory(prefault, lock_ram);
 
-    // When Two-Stage Hot-16k lm_head is active, the cold 201k head is skipped 65-85% of the time:
-    // skip packing the 248 MiB full output.weight in RAM -> NET -228 MiB RAM saved on mobile!
-    if (opts.hot_head_tau > 0.0f && (!draft_model_path.empty() || !hot_head_path.empty())) {
+    // When Two-Stage Hot-16k/32k lm_head is active, the cold 201k/248k head is skipped 65-87% of the time:
+    // skip packing the ~248 MiB full output.weight in RAM -> NET -228..250 MiB RAM saved on mobile!
+    if (opts.hot_head_tau > 0.0f &&
+        (!draft_model_path.empty() || !hot_head_path.empty() || gguf.get_str("general.architecture") == "qwen4exp")) {
         opts.pack_lm_head = false;
     }
 
@@ -205,8 +304,22 @@ int main(int argc, char ** argv) {
             if (port <= 0) port = 8080;
             qc::BpeTokenizer tok;
             tok.load(gguf);
+            if (dflash2_path.empty() && draft_model_path.size() >= 5 &&
+                draft_model_path.substr(draft_model_path.size() - 5) == ".pack") {
+                dflash2_path = draft_model_path;
+                draft_model_path.clear();
+            }
+            qc::Qwen4Dflash2Drafter srv_df2;
             qc::Qwen4MtpDrafter srv_mtp;
-            if (!draft_model_path.empty() && spec_k > 0) {
+            if (!dflash2_path.empty() && spec_k > 0) {
+                if (!spec_k_set) spec_k = 7;
+                if (srv_df2.load(dflash2_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, df2_vocab)) {
+                    const bool blk_in = (draft_tap == "block-input" || draft_tap == "block_input" || draft_tap == "block");
+                    q4.set_df2_taps(srv_df2.tap_layers(), blk_in);
+                    std::printf("quanta_core [qwen4exp] server loaded DFlash2 drafter %s (B=%d, spec_k=%d, conf=%.2f, tap=%s, vocab=%d, prepack=%d)\n",
+                                dflash2_path.c_str(), srv_df2.block_size(), spec_k, draft_conf, blk_in ? "block-input" : "output", srv_df2.draft_vocab(), srv_df2.prepacked() ? 1 : 0);
+                }
+            } else if (!draft_model_path.empty() && spec_k > 0) {
                 srv_mtp.load(draft_model_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, opts.max_ctx,
                              q4.config().rms_eps, q4.config().rope_theta, q4.config().n_rot, 16384);
                 std::printf("quanta_core [qwen4exp] server loaded native MTP drafter %s (spec_k=%d, min_p=%.2f)\n",
@@ -214,23 +327,44 @@ int main(int argc, char ** argv) {
             }
             auto t1 = Clock::now();
             double load_s = std::chrono::duration<double>(t1 - t0).count();
-            std::printf("quanta_core [qwen4exp] server loaded %s (%.2f GiB) in %.2fs | threads=%d | E=%d K=%d | ctx=%d | PLE=%d | MTP=%d\n",
+            std::printf("quanta_core [qwen4exp] server loaded %s (%.2f GiB) in %.2fs | threads=%d | E=%d K=%d | ctx=%d | PLE=%d (%dM) | k8v4=%d | DF2=%d | MTP=%d | lookup=%d\n",
                         model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
                         pool.n_threads(), q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
-                        q4.config().has_ple ? 1 : 0, srv_mtp.loaded() ? 1 : 0);
+                        q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, opts.kv_k8v4 ? 1 : 0,
+                        srv_df2.loaded() ? 1 : 0, srv_mtp.loaded() ? 1 : 0, opts.lookup_max_t);
             std::fflush(stdout);
             const char * env_key = std::getenv("LLAMA_API_KEY");
             qc::QuantaHttpServer<qc::Qwen4ExpEngine> server(q4, tok, alias, opts.max_ctx, env_key ? env_key : "",
                                                             slot_save_path, nullptr, &pool,
-                                                            srv_mtp.loaded() ? spec_k : 0, spec_min_p,
-                                                            srv_mtp.loaded() ? &srv_mtp : nullptr);
+                                                            spec_k, spec_min_p,
+                                                            srv_mtp.loaded() ? &srv_mtp : nullptr,
+                                                            opts.lookup_max_t,
+                                                            srv_df2.loaded() ? &srv_df2 : nullptr,
+                                                            draft_conf);
             return server.run(host, port);
         }
         auto t1 = Clock::now();
         double load_s = std::chrono::duration<double>(t1 - t0).count();
         if (prompt_ids.empty()) prompt_ids = {785, 3974, 13876};
+        if (dflash2_path.empty() && draft_model_path.size() >= 5 &&
+            draft_model_path.substr(draft_model_path.size() - 5) == ".pack") {
+            dflash2_path = draft_model_path;
+            draft_model_path.clear();
+        }
+        qc::Qwen4Dflash2Drafter df2;
         qc::Qwen4MtpDrafter mtp;
-        if (!draft_model_path.empty() && spec_k > 0) {
+        if (!dflash2_path.empty() && spec_k > 0) {
+            if (!spec_k_set) spec_k = 7;
+            auto td_load0 = Clock::now();
+            if (df2.load(dflash2_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, df2_vocab)) {
+                const bool blk_in = (draft_tap == "block-input" || draft_tap == "block_input" || draft_tap == "block");
+                q4.set_df2_taps(df2.tap_layers(), blk_in);
+                double df2_s = std::chrono::duration<double>(Clock::now() - td_load0).count();
+                std::printf("quanta_core [qwen4exp] loaded DFlash2 drafter %s in %.2fs (B=%d, spec_k=%d, conf=%.2f, tap=%s, vocab=%d, prepack=%d)\n",
+                            dflash2_path.c_str(), df2_s, df2.block_size(), spec_k, draft_conf,
+                            blk_in ? "block-input" : "output", df2.draft_vocab(), df2.prepacked() ? 1 : 0);
+            }
+        } else if (!draft_model_path.empty() && spec_k > 0) {
             auto tm0 = Clock::now();
             mtp.load(draft_model_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, opts.max_ctx,
                      q4.config().rms_eps, q4.config().rope_theta, q4.config().n_rot, 16384);
@@ -238,18 +372,26 @@ int main(int argc, char ** argv) {
             std::printf("quanta_core [qwen4exp] loaded native MTP drafter %s in %.2fs (spec_k=%d, min_p=%.2f, draft_vocab=16384)\n",
                         draft_model_path.c_str(), mtp_s, spec_k, spec_min_p);
         }
-        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | PLE=%d | pack_q4=%d | adreno=%d\n",
+        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | PLE=%d (%dM) | k8v4=%d | lookup=%d | DF2=%d | prepack=%d pack_q4=%d | adreno=%d\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s, pool.n_threads(),
                     q4.config().n_layer, q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
-                    q4.config().has_ple ? 1 : 0, q4.packed_q4_count(), q4.adreno_active() ? 1 : 0);
+                    q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, opts.kv_k8v4 ? 1 : 0, opts.lookup_max_t,
+                    df2.loaded() ? 1 : 0, q4.prepacked_q4() ? 1 : 0, q4.packed_q4_count(), q4.adreno_active() ? 1 : 0);
         std::fflush(stdout);
+        qc::SuffixDrafterV5 suffix;
         for (int r = 0; r < repeats; ++r) {
             q4.reset_state();
             q4.reset_profile();
+            suffix.reset();
+            if (df2.loaded()) df2.reset();
             if (mtp.loaded()) mtp.reset();
             long flt0 = read_majflt();
             auto tp0 = Clock::now();
-            q4.step_batch(prompt_ids.data(), static_cast<int>(prompt_ids.size()), mtp.loaded() ? 0 : static_cast<int>(prompt_ids.size()) - 1);
+            const int P = static_cast<int>(prompt_ids.size());
+            q4.step_batch(prompt_ids.data(), P, P - 1, mtp.loaded());
+            if (df2.loaded()) {
+                df2.update_context(q4.batch_taps().data(), P, 0);
+            }
             auto tp1 = Clock::now();
             long flt1 = read_majflt();
             double pp_s = std::chrono::duration<double>(tp1 - tp0).count();
@@ -258,36 +400,83 @@ int main(int argc, char ** argv) {
             gen_ids.push_back(next_id);
             q4.reset_profile();
             auto td0 = Clock::now();
-            int total_drafted = 0, total_accepted = 0, verify_steps = 0;
-            if (mtp.loaded() && spec_k > 0) {
-                // Sync MTP KV cache on prompt positions 0..P-2
-                const int P = static_cast<int>(prompt_ids.size());
-                for (int i = 0; i + 1 < P; ++i) {
-                    mtp.step(prompt_ids[i + 1], q4.batch_res_hc()[i].data(), i, false);
+            int total_drafted = 0, total_accepted = 0, verify_steps = 0, plain_steps = 0, suffix_rds = 0, df2_rds = 0;
+            double df2_draft_ms = 0.0, df2_ctx_ms = 0.0, verify_ms = 0.0;
+            const bool use_spec = (spec_k > 0) && (df2.loaded() || mtp.loaded() || opts.lookup_max_t > 0);
+            if (use_spec) {
+                std::vector<int32_t> hist = prompt_ids;
+                std::vector<float> cur_h;
+                if (mtp.loaded()) {
+                    for (int i = 0; i + 1 < P; ++i) {
+                        mtp.step(prompt_ids[i + 1], q4.batch_res_hc()[i].data(), i, false);
+                    }
+                    cur_h = q4.batch_res_hc()[P - 1];
                 }
-                std::vector<float> cur_h = q4.batch_res_hc()[P - 1];
                 while (static_cast<int>(gen_ids.size()) < decode_steps) {
                     const int base_pos = q4.pos();
                     const int rem = decode_steps - static_cast<int>(gen_ids.size());
-                    const int k_try = std::min(spec_k, std::max(1, rem - 1));
-                    std::vector<int32_t> cand;
-                    cand.reserve(1 + k_try);
-                    cand.push_back(next_id);
-                    const float * h_in = cur_h.data();
-                    int32_t tok_in = next_id;
-                    for (int k = 0; k < k_try; ++k) {
-                        float conf = 1.0f;
-                        int32_t d = mtp.step(tok_in, h_in, base_pos - 1 + k, true, &conf);
-                        cand.push_back(d);
-                        total_drafted += 1;
-                        if (k + 1 < k_try && conf < spec_min_p) break;
-                        tok_in = d;
-                        h_in = mtp.last_res_hc().data();
+                    int32_t cand[65];
+                    cand[0] = next_id;
+                    int n_draft = 0;
+                    bool used_suffix = false;
+
+                    if (opts.lookup_max_t > 0 && rem > 1) {
+                        const int max_lookup = std::min({63, opts.lookup_max_t, rem - 1});
+                        int mlen = 0;
+                        const int s_n = suffix.propose(hist, next_id, max_lookup, cand + 1, &mlen, /*min_mlen=*/3);
+                        if (s_n > 0 && (!(df2.loaded() || mtp.loaded()) || (mlen >= 4 && s_n >= 4))) {
+                            n_draft = s_n;
+                            used_suffix = true;
+                            ++suffix_rds;
+                        }
                     }
-                    const int B = static_cast<int>(cand.size());
-                    const int n_draft = B - 1;
+                    if (n_draft == 0 && df2.loaded() && rem > 1) {
+                        const int k_try = std::min({df2.max_drafts(), spec_k, rem - 1});
+                        auto tdr0 = Clock::now();
+                        n_draft = df2.draft(next_id, base_pos, k_try, cand + 1, nullptr, draft_conf);
+                        df2_draft_ms += std::chrono::duration<double, std::milli>(Clock::now() - tdr0).count();
+                        if (n_draft > 0) ++df2_rds;
+                    } else if (n_draft == 0 && mtp.loaded() && base_pos > 0) {
+                        const int k_try = std::min({64, spec_k, std::max(1, rem - 1)});
+                        const float * h_in = cur_h.data();
+                        int32_t tok_in = next_id;
+                        for (int k = 0; k < k_try; ++k) {
+                            float conf = 1.0f;
+                            int32_t d = mtp.step(tok_in, h_in, base_pos - 1 + k, true, &conf);
+                            cand[1 + n_draft] = d;
+                            ++n_draft;
+                            if (k + 1 < k_try && conf < spec_min_p) break;
+                            tok_in = d;
+                            h_in = mtp.last_res_hc().data();
+                        }
+                    }
+
+                    if (n_draft == 0) {
+                        if (mtp.loaded() && base_pos > 0) {
+                            mtp.truncate_kv(base_pos - 1);
+                            mtp.step(next_id, cur_h.data(), base_pos - 1, false);
+                        }
+                        q4.step(next_id, true);
+                        if (df2.loaded()) {
+                            auto tc0 = Clock::now();
+                            df2.update_context(q4.last_tap().data(), 1, base_pos);
+                            df2_ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                        }
+                        plain_steps += 1;
+                        hist.push_back(next_id);
+                        if (mtp.loaded()) cur_h = q4.last_res_hc();
+                        next_id = q4.argmax_logit();
+                        gen_ids.push_back(next_id);
+                        continue;
+                    }
+
+                    const int B = 1 + n_draft;
+                    total_drafted += n_draft;
+                    auto tv0 = Clock::now();
                     q4.begin_spec_verify(B);
-                    q4.step_batch(cand.data(), B, 0);
+                    q4.step_batch(cand, B, 0);
+                    verify_ms += std::chrono::duration<double, std::milli>(Clock::now() - tv0).count();
+                    hist.push_back(next_id);
                     verify_steps += 1;
 
                     int n_acc = 0;
@@ -297,6 +486,7 @@ int main(int argc, char ** argv) {
                         if (pred == cand[j + 1]) {
                             n_acc += 1;
                             total_accepted += 1;
+                            hist.push_back(pred);
                             if (static_cast<int>(gen_ids.size()) < decode_steps) gen_ids.push_back(pred);
                         } else {
                             bonus = pred;
@@ -307,13 +497,27 @@ int main(int argc, char ** argv) {
                         bonus = q4.argmax_vec(q4.batch_logits()[n_draft]);
                     }
                     if (static_cast<int>(gen_ids.size()) < decode_steps) gen_ids.push_back(bonus);
+                    auto tc_v = Clock::now();
                     q4.commit_spec_verify(1 + n_acc);
-                    // Sync MTP KV for accepted draft steps
-                    mtp.truncate_kv(base_pos);
-                    for (int j = 0; j < n_acc; ++j) {
-                        mtp.step(cand[j + 1], q4.batch_res_hc()[j].data(), base_pos + j, false);
+                    verify_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc_v).count();
+                    if (df2.loaded()) {
+                        auto tc0 = Clock::now();
+                        df2.update_context(q4.batch_taps().data(), 1 + n_acc, base_pos);
+                        df2_ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                     }
-                    cur_h = q4.batch_res_hc()[n_acc];
+                    suffix.note_accept(used_suffix ? n_acc : 0);
+                    if (mtp.loaded() && base_pos > 0) {
+                        if (used_suffix) {
+                            mtp.truncate_kv(base_pos - 1);
+                            mtp.step(cand[0], cur_h.data(), base_pos - 1, false);
+                        } else {
+                            mtp.truncate_kv(base_pos);
+                        }
+                        for (int j = 0; j < n_acc; ++j) {
+                            mtp.step(cand[j + 1], q4.batch_res_hc()[j].data(), base_pos + j, false);
+                        }
+                        cur_h = q4.batch_res_hc()[n_acc];
+                    }
                     next_id = bonus;
                 }
             } else {
@@ -334,24 +538,24 @@ int main(int argc, char ** argv) {
             const int gen_steps = std::max(1, static_cast<int>(gen_ids.size()) - 1);
             const auto & pr = q4.profile();
             const double inv_n = pr.tokens > 0 ? (1.0 / pr.tokens) : 1.0;
-            if (mtp.loaded() && verify_steps > 0) {
-                std::printf("[qwen4exp+MTP] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%d tok, majflt=%ld) | acc=%d/%d (%.1f%%) | mean_len=%.2f\n",
-                            r + 1, prompt_ids.size() / std::max(1e-6, pp_s), prompt_ids.size(), flt1 - flt0,
+            if (verify_steps > 0) {
+                const char * tag = df2.loaded() ? (suffix_rds > 0 ? "DF2+SUF" : "DF2")
+                                 : (mtp.loaded() ? (suffix_rds > 0 ? "MTP+SUF" : "MTP") : "SUF");
+                std::printf("[qwen4exp+%s] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%d tok, majflt=%ld) | acc=%d/%d (%.1f%%) | mean_len=%.2f | suf=%d df2=%d (draft=%.1fms ctx=%.1fms ver=%.1fms/rd)\n",
+                            tag, r + 1, prompt_ids.size() / std::max(1e-6, pp_s), prompt_ids.size(), flt1 - flt0,
                             gen_steps / std::max(1e-6, tg_s), gen_steps, flt2 - flt1,
                             total_accepted, total_drafted, 100.0 * total_accepted / std::max(1, total_drafted),
-                            static_cast<double>(gen_steps) / verify_steps);
+                            static_cast<double>(gen_steps) / std::max(1, verify_steps + plain_steps),
+                            suffix_rds, df2_rds,
+                            df2_rds > 0 ? df2_draft_ms / df2_rds : 0.0,
+                            verify_steps > 0 ? df2_ctx_ms / verify_steps : 0.0,
+                            verify_steps > 0 ? verify_ms / verify_steps : 0.0);
             } else {
                 std::printf("[qwen4exp] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%d tok, majflt=%ld) | attn=%.1fms moe=%.1fms ctrl=%.1fms head=%.1fms\n",
                             r + 1, prompt_ids.size() / std::max(1e-6, pp_s), prompt_ids.size(), flt1 - flt0,
                             gen_steps / std::max(1e-6, tg_s), gen_steps, flt2 - flt1,
                             pr.attn_core_ms * inv_n, pr.moe_gate_up_ms * inv_n, pr.ctrl_ms * inv_n, pr.lm_head_ms * inv_n);
             }
-            std::fflush(stdout);
-            continue;
-            std::printf("[qwen4exp] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%d tok, majflt=%ld) | attn=%.1fms moe=%.1fms ctrl=%.1fms head=%.1fms\n",
-                        r + 1, prompt_ids.size() / std::max(1e-6, pp_s), prompt_ids.size(), flt1 - flt0,
-                        gen_steps / std::max(1e-6, tg_s), gen_steps, flt2 - flt1,
-                        pr.attn_core_ms * inv_n, pr.moe_gate_up_ms * inv_n, pr.ctrl_ms * inv_n, pr.lm_head_ms * inv_n);
             std::fflush(stdout);
         }
         return 0;
@@ -533,12 +737,10 @@ int main(int argc, char ** argv) {
             int32_t draft[6];
             int max_d = std::min(spec_k, spec_bench - predicted);
             int n_draft = 0;
-            bool step0_committed = false;
             if (max_d > 0 && spec_k > 0 && eagle.loaded()) {
                 auto td0 = Clock::now();
                 n_draft = eagle.propose(cur_hidden.data(), next_id, max_d, draft, pool, spec_min_p);
                 draft_ms += std::chrono::duration<double, std::milli>(Clock::now() - td0).count();
-                step0_committed = true;
             }
             if (n_draft <= 0) {
                 ++n_single;

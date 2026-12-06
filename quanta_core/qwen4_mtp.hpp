@@ -143,6 +143,9 @@ public:
         logits_.resize(n_vocab_);
         x_q8_.resize(std::max(HC_DIM, n_head_ * n_head_dim_) / 32 + 4);
         x_q8k_.resize(std::max(HC_DIM, n_head_ * n_head_dim_) / 256 + 4);
+        x_pre32_.resize(std::max(HC_DIM, n_head_ * n_head_dim_) / 32 + 4);
+        eh_q8_.resize(static_cast<size_t>(hc_count_) * ((2 * H) / 32));
+        eh_pre_.resize(static_cast<size_t>(hc_count_) * ((2 * H) / 32));
         pack_mtp_q4();
         loaded_ = true;
         return true;
@@ -168,8 +171,6 @@ public:
         const float * whn = reinterpret_cast<const float *>(hnorm_->data);
         const int eh_k = 2 * H;
         const int eh_nb = eh_k / 32;
-        std::vector<BlockQ8_0> eh_q8(static_cast<size_t>(HC) * eh_nb);
-        std::vector<PreQ8_0_32> eh_pre(static_cast<size_t>(HC) * eh_nb);
         const BlockQ8_0 * eh_q8_ptrs[8];
         const PreQ8_0_32 * eh_pre_ptrs[8];
         float * eh_dst_ptrs[8];
@@ -177,10 +178,10 @@ public:
             rmsnorm_1d(h_in + c * H, whn + c * H, h_norm_.data() + c * H, H, rms_eps_);
             std::memcpy(eh_cat_.data(),     e_buf_.data(),          H * sizeof(float));
             std::memcpy(eh_cat_.data() + H, h_norm_.data() + c * H, H * sizeof(float));
-            quantize_q8_0(eh_cat_.data(), eh_q8.data() + static_cast<size_t>(c) * eh_nb, eh_k);
-            eh_q8_ptrs[c] = eh_q8.data() + static_cast<size_t>(c) * eh_nb;
-            prepare_q8_0_32(eh_q8_ptrs[c], eh_pre.data() + static_cast<size_t>(c) * eh_nb, eh_k);
-            eh_pre_ptrs[c] = eh_pre.data() + static_cast<size_t>(c) * eh_nb;
+            quantize_q8_0(eh_cat_.data(), eh_q8_.data() + static_cast<size_t>(c) * eh_nb, eh_k);
+            eh_q8_ptrs[c] = eh_q8_.data() + static_cast<size_t>(c) * eh_nb;
+            prepare_q8_0_32(eh_q8_ptrs[c], eh_pre_.data() + static_cast<size_t>(c) * eh_nb, eh_k);
+            eh_pre_ptrs[c] = eh_pre_.data() + static_cast<size_t>(c) * eh_nb;
             eh_dst_ptrs[c] = res_hc_.data() + c * H;
         }
         const PackedQ4_0 * peh = find_packed(eh_proj_);
@@ -242,9 +243,9 @@ public:
         }
         if (out_conf) {
             float se = 0.0f;
-            for (int i = 0; i < hot_n; ++i) se += std::exp(logits_[i] - m1);
+            for (int i = 0; i < hot_n; ++i) se += fast_exp_neg(logits_[i] - m1);
             if (hot_n < V && sp_end > sp_start) {
-                for (int i = sp_start; i < sp_end; ++i) se += std::exp(logits_[i] - m1);
+                for (int i = sp_start; i < sp_end; ++i) se += fast_exp_neg(logits_[i] - m1);
             }
             *out_conf = 1.0f / std::max(se, 1e-12f);
         }
@@ -282,9 +283,9 @@ private:
     std::vector<float> attn_q_full_, attn_k_, attn_v_, attn_out_, router_logits_, exp_outs_, sh_gate_, sh_up_, sh_out_, head_h_, logits_;
     std::vector<std::vector<float>> attn_scores_, exp_tg_, exp_tu_, exp_tmid_;
     std::vector<std::vector<BlockQ8_0>> exp_mq8_;
-    std::vector<BlockQ8_0> x_q8_;
+    std::vector<BlockQ8_0> x_q8_, eh_q8_;
     std::vector<BlockQ8_K> x_q8k_;
-    std::vector<PreQ8_0_32> x_pre32_;
+    std::vector<PreQ8_0_32> x_pre32_, eh_pre_;
     std::unordered_map<const TensorInfo *, PackedQ4_0> packed_q4_;
 
     inline const PackedQ4_0 * find_packed(const TensorInfo * t) const {
@@ -318,13 +319,44 @@ private:
         pool_->end_active();
     }
 
-    static inline float silu_f(float x) { return x / (1.0f + std::exp(-x)); }
-    static inline float sigmoid_f(float x) { return 1.0f / (1.0f + std::exp(-x)); }
+    static inline float silu_f(float x) {
+        if (x < -80.0f) return 0.0f;
+        if (x >  80.0f) return x;
+        return x / (1.0f + std::exp(-x));
+    }
+    static inline float sigmoid_f(float x) {
+        if (x < -80.0f) return 0.0f;
+        if (x >  80.0f) return 1.0f;
+        return 1.0f / (1.0f + std::exp(-x));
+    }
     static inline void rmsnorm_1d(const float * x, const float * w, float * out, int n, float eps) {
+#if defined(__aarch64__)
+        float32x4_t s0 = vdupq_n_f32(0), s1 = vdupq_n_f32(0), s2 = vdupq_n_f32(0), s3 = vdupq_n_f32(0);
+        int i = 0;
+        for (; i + 15 < n; i += 16) {
+            float32x4_t a0 = vld1q_f32(x + i +  0), a1 = vld1q_f32(x + i +  4);
+            float32x4_t a2 = vld1q_f32(x + i +  8), a3 = vld1q_f32(x + i + 12);
+            s0 = vfmaq_f32(s0, a0, a0); s1 = vfmaq_f32(s1, a1, a1);
+            s2 = vfmaq_f32(s2, a2, a2); s3 = vfmaq_f32(s3, a3, a3);
+        }
+        float ss = vaddvq_f32(vaddq_f32(vaddq_f32(s0, s1), vaddq_f32(s2, s3)));
+        for (; i < n; ++i) ss += x[i] * x[i];
+        const float inv = 1.0f / std::sqrt(ss / n + eps);
+        const float32x4_t vinv = vdupq_n_f32(inv);
+        i = 0;
+        for (; i + 15 < n; i += 16) {
+            vst1q_f32(out + i +  0, vmulq_f32(vmulq_f32(vld1q_f32(x + i +  0), vinv), vld1q_f32(w + i +  0)));
+            vst1q_f32(out + i +  4, vmulq_f32(vmulq_f32(vld1q_f32(x + i +  4), vinv), vld1q_f32(w + i +  4)));
+            vst1q_f32(out + i +  8, vmulq_f32(vmulq_f32(vld1q_f32(x + i +  8), vinv), vld1q_f32(w + i +  8)));
+            vst1q_f32(out + i + 12, vmulq_f32(vmulq_f32(vld1q_f32(x + i + 12), vinv), vld1q_f32(w + i + 12)));
+        }
+        for (; i < n; ++i) out[i] = x[i] * inv * w[i];
+#else
         float ss = 0.0f;
         for (int i = 0; i < n; ++i) ss += x[i] * x[i];
         const float inv = 1.0f / std::sqrt(ss / n + eps);
         for (int i = 0; i < n; ++i) out[i] = x[i] * inv * w[i];
+#endif
     }
     static inline bool needs_q8k(TensorType t) {
         return t == TensorType::Q4_K || t == TensorType::Q5_K || t == TensorType::Q6_K;
@@ -401,10 +433,22 @@ private:
         const int mq = static_cast<int>(wq_->ne[1]), mk = static_cast<int>(wk_->ne[1]), mv = static_cast<int>(wv_->ne[1]);
         const int k_in = static_cast<int>(wq_->ne[0]);
         quantize_in(x, k_in, wq_->type);
+        const bool q4_pre = (wq_->type == TensorType::Q4_0);
+        if (q4_pre) {
+            if (x_pre32_.size() < static_cast<size_t>(k_in / 32 + 2)) x_pre32_.resize(k_in / 32 + 4);
+            prepare_q8_0_32(x_q8_.data(), x_pre32_.data(), k_in);
+        }
+        const PackedQ4_0 * pq = q4_pre ? find_packed(wq_) : nullptr;
+        const PackedQ4_0 * pk = q4_pre ? find_packed(wk_) : nullptr;
+        const PackedQ4_0 * pv = q4_pre ? find_packed(wv_) : nullptr;
+        auto mv_qkv = [&](const TensorInfo * t, const PackedQ4_0 * pt, int r0, int r1, float * dst) {
+            if (pt) { matvec_packed_q4_0_pre(*pt, r0, r1, x_pre32_.data(), dst); return; }
+            matvec_rows(t->type, t->data, t->row_bytes(), k_in, r0, r1, x, x_q8_.data(), x_q8k_.data(), dst);
+        };
         pool_->parallel_steal(mq + mk + mv, 64, [&](int r0, int r1) {
-            if (r0 < mq) matvec_rows(wq_->type, wq_->data, wq_->row_bytes(), k_in, r0, std::min(r1, mq), x, x_q8_.data(), x_q8k_.data(), attn_q_full_.data());
-            if (r1 > mq && r0 < mq + mk) matvec_rows(wk_->type, wk_->data, wk_->row_bytes(), k_in, std::max(0, r0 - mq), std::min(r1 - mq, mk), x, x_q8_.data(), x_q8k_.data(), attn_k_.data());
-            if (r1 > mq + mk) matvec_rows(wv_->type, wv_->data, wv_->row_bytes(), k_in, std::max(0, r0 - mq - mk), std::min(r1 - mq - mk, mv), x, x_q8_.data(), x_q8k_.data(), attn_v_.data());
+            if (r0 < mq) mv_qkv(wq_, pq, r0, std::min(r1, mq), attn_q_full_.data());
+            if (r1 > mq && r0 < mq + mk) mv_qkv(wk_, pk, std::max(0, r0 - mq), std::min(r1 - mq, mk), attn_k_.data());
+            if (r1 > mq + mk) mv_qkv(wv_, pv, std::max(0, r0 - mq - mk), std::min(r1 - mq - mk, mv), attn_v_.data());
         });
         const float * qnw = reinterpret_cast<const float *>(q_norm_->data);
         const float * knw = reinterpret_cast<const float *>(k_norm_->data);
@@ -425,31 +469,86 @@ private:
         }
         const int seq_len = pos + 1, gqa = nh / nkv;
         const float scale = 1.0f / std::sqrt(static_cast<float>(dh));
-        pool_->parallel_steal(nh, 2, [&](int h0, int h1) {
-            for (int h = h0; h < h1; ++h) {
-                float * scores = attn_scores_[h].data();
-                float * qh = attn_q_full_.data() + h * (2 * dh);
-                const float * gh = qh + dh;
-                rmsnorm_1d(qh, qnw, qh, dh, rms_eps_);
-                for (int i = 0; i < half; ++i) {
-                    const float x0 = qh[i], x1 = qh[i + half];
-                    qh[i] = x0 * ct[i] - x1 * st[i]; qh[i + half] = x0 * st[i] + x1 * ct[i];
+        const int nb_d = dh / 32;
+        if ((gqa & 3) == 0 && dh <= 256) {
+            const int n_groups = nh / 4;
+            pool_->parallel_steal(n_groups, 1, [&](int g0, int g1) {
+                alignas(64) BlockQ8_0 qq[4][8];
+                float dq[4][8];
+                alignas(64) float acc[4][256];
+                for (int gr = g0; gr < g1; ++gr) {
+                    const int hbase = gr * 4;
+                    const int hk = hbase / gqa;
+                    const float * gh[4];
+                    for (int q = 0; q < 4; ++q) {
+                        float * qh = attn_q_full_.data() + (hbase + q) * (2 * dh);
+                        gh[q] = qh + dh;
+                        rmsnorm_1d(qh, qnw, qh, dh, rms_eps_);
+                        for (int i = 0; i < half; ++i) {
+                            const float x0 = qh[i], x1 = qh[i + half];
+                            qh[i] = x0 * ct[i] - x1 * st[i]; qh[i + half] = x0 * st[i] + x1 * ct[i];
+                        }
+                        quantize_q8_0(qh, qq[q], dh);
+                        for (int b = 0; b < nb_d; ++b) dq[q][b] = fp16_to_fp32(qq[q][b].d) * scale;
+                        std::memset(acc[q], 0, static_cast<size_t>(dh) * sizeof(float));
+                    }
+                    float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
+                    float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                    for (int t = 0; t < seq_len; ++t) {
+                        float sc[4];
+                        dot_q8_0_q8_0_nb_4q(nb_d, kv_k_ptr(t, hk), qq[0], qq[1], qq[2], qq[3],
+                                            dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
+                        float w[4];
+                        for (int q = 0; q < 4; ++q) {
+                            if (sc[q] > m[q]) {
+                                const float rs = fast_exp_neg(m[q] - sc[q]);
+                                se[q] = se[q] * rs + 1.0f;
+                                for (int i = 0; i < dh; ++i) acc[q][i] *= rs;
+                                m[q] = sc[q];
+                                w[q] = 1.0f;
+                            } else if (sc[q] > m[q] - 14.0f) {
+                                w[q] = fast_exp_neg(sc[q] - m[q]);
+                                se[q] += w[q];
+                            } else {
+                                w[q] = 0.0f;
+                            }
+                        }
+                        accum_q8_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv_v_ptr(t, hk), w[0], w[1], w[2], w[3]);
+                    }
+                    for (int q = 0; q < 4; ++q) {
+                        const float inv_e = 1.0f / std::max(se[q], 1e-12f);
+                        float * oh = attn_out_.data() + (hbase + q) * dh;
+                        for (int i = 0; i < dh; ++i) oh[i] = acc[q][i] * inv_e * sigmoid_f(gh[q][i]);
+                    }
                 }
-                const int hk = h / gqa;
-                float ms = -1e30f;
-                for (int t = 0; t < seq_len; ++t) {
-                    const float sc = dot_q8_0_f32_1r(dh, kv_k_ptr(t, hk), qh) * scale;
-                    scores[t] = sc; if (sc > ms) ms = sc;
+            });
+        } else {
+            pool_->parallel_steal(nh, 2, [&](int h0, int h1) {
+                for (int h = h0; h < h1; ++h) {
+                    float * scores = attn_scores_[h].data();
+                    float * qh = attn_q_full_.data() + h * (2 * dh);
+                    const float * gh = qh + dh;
+                    rmsnorm_1d(qh, qnw, qh, dh, rms_eps_);
+                    for (int i = 0; i < half; ++i) {
+                        const float x0 = qh[i], x1 = qh[i + half];
+                        qh[i] = x0 * ct[i] - x1 * st[i]; qh[i + half] = x0 * st[i] + x1 * ct[i];
+                    }
+                    const int hk = h / gqa;
+                    float ms = -1e30f;
+                    for (int t = 0; t < seq_len; ++t) {
+                        const float sc = dot_q8_0_f32_1r(dh, kv_k_ptr(t, hk), qh) * scale;
+                        scores[t] = sc; if (sc > ms) ms = sc;
+                    }
+                    float se = 0.0f;
+                    for (int t = 0; t < seq_len; ++t) { scores[t] = fast_exp_neg(scores[t] - ms); se += scores[t]; }
+                    const float inv_e = 1.0f / se;
+                    float * oh = attn_out_.data() + h * dh;
+                    std::memset(oh, 0, dh * sizeof(float));
+                    for (int t = 0; t < seq_len; ++t) accum_q8_0_v(oh, kv_v_ptr(t, hk), dh, scores[t] * inv_e);
+                    for (int i = 0; i < dh; ++i) oh[i] *= sigmoid_f(gh[i]);
                 }
-                float se = 0.0f;
-                for (int t = 0; t < seq_len; ++t) { scores[t] = std::exp(scores[t] - ms); se += scores[t]; }
-                const float inv_e = 1.0f / se;
-                float * oh = attn_out_.data() + h * dh;
-                std::memset(oh, 0, dh * sizeof(float));
-                for (int t = 0; t < seq_len; ++t) accum_q8_0_v(oh, kv_v_ptr(t, hk), dh, scores[t] * inv_e);
-                for (int i = 0; i < dh; ++i) oh[i] *= sigmoid_f(gh[i]);
-            }
-        });
+            });
+        }
         matvec_parallel(*wo_, attn_out_.data(), out);
     }
     void run_moe(const float * x, float * out) {
@@ -457,7 +556,7 @@ private:
         matvec_rows(ffn_gate_inp_->type, ffn_gate_inp_->data, ffn_gate_inp_->row_bytes(), H, 0, E, x, nullptr, nullptr, router_logits_.data());
         float ml = *std::max_element(router_logits_.begin(), router_logits_.end());
         float se = 0.0f;
-        for (int e = 0; e < E; ++e) { router_logits_[e] = std::exp(router_logits_[e] - ml); se += router_logits_[e]; }
+        for (int e = 0; e < E; ++e) { router_logits_[e] = fast_exp_neg(router_logits_[e] - ml); se += router_logits_[e]; }
         for (int e = 0; e < E; ++e) router_logits_[e] /= se;
         int te[16]; float tw[16]; float ws = 0.0f;
         for (int k = 0; k < K; ++k) {
@@ -497,9 +596,23 @@ private:
                 float d = 0.0f; for (int i = 0; i < H; ++i) d += wg[i] * x[i];
                 sh_g = sigmoid_f(d);
             }
+            const PackedQ4_0 * psg = (ffn_gate_shexp_->type == TensorType::Q4_0) ? find_packed(ffn_gate_shexp_) : nullptr;
+            const PackedQ4_0 * psu = (ffn_up_shexp_->type == TensorType::Q4_0) ? find_packed(ffn_up_shexp_) : nullptr;
+            if (psg || psu) {
+                if (x_pre32_.size() < static_cast<size_t>(H / 32 + 2)) x_pre32_.resize(H / 32 + 4);
+                prepare_q8_0_32(x_q8_.data(), x_pre32_.data(), H);
+            }
             pool_->parallel_steal(2 * SI, 32, [&](int r0, int r1) {
-                if (r0 < SI) matvec_rows(ffn_gate_shexp_->type, ffn_gate_shexp_->data, ffn_gate_shexp_->row_bytes(), H, r0, std::min(r1, SI), x, x_q8_.data(), nullptr, sh_gate_.data());
-                if (r1 > SI) matvec_rows(ffn_up_shexp_->type, ffn_up_shexp_->data, ffn_up_shexp_->row_bytes(), H, std::max(0, r0 - SI), r1 - SI, x, x_q8_.data(), nullptr, sh_up_.data());
+                if (r0 < SI) {
+                    const int re = std::min(r1, SI);
+                    if (psg) matvec_packed_q4_0_pre(*psg, r0, re, x_pre32_.data(), sh_gate_.data());
+                    else matvec_rows(ffn_gate_shexp_->type, ffn_gate_shexp_->data, ffn_gate_shexp_->row_bytes(), H, r0, re, x, x_q8_.data(), nullptr, sh_gate_.data());
+                }
+                if (r1 > SI) {
+                    const int rs = std::max(0, r0 - SI), re = r1 - SI;
+                    if (psu) matvec_packed_q4_0_pre(*psu, rs, re, x_pre32_.data(), sh_up_.data());
+                    else matvec_rows(ffn_up_shexp_->type, ffn_up_shexp_->data, ffn_up_shexp_->row_bytes(), H, rs, re, x, x_q8_.data(), nullptr, sh_up_.data());
+                }
             });
             for (int i = 0; i < SI; ++i) sh_gate_[i] = silu_f(sh_gate_[i]) * sh_up_[i];
             matvec_parallel(*ffn_down_shexp_, sh_gate_.data(), sh_out_.data());

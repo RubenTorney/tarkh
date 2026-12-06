@@ -5,20 +5,46 @@
 <h1 align="center">Tarkh — Private On-Device Mobile AI & USB-C Compute Engine</h1>
 
 <p align="center">
-  <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Inkling--2--Mini--Tarkh--Mobile-FFD21E?style=for-the-badge" alt="Hugging Face Models"/></a>
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.0.0%20ARM64-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK"/></a>
+  <a href="https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Qwen4--35B--A3B--Mobile-F59E0B?style=for-the-badge" alt="Qwen4-35B-A3B Mobile Models"/></a>
+  <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/%F0%9F%A4%97%20Hugging%20Face-Inkling--2--Mini--Mobile-FFD21E?style=for-the-badge" alt="Inkling-2-Mini Mobile Models"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.1.0%20ARM64-10B981?style=for-the-badge&logo=android&logoColor=white" alt="Download Android APK"/></a>
   <a href="docs/USB-COMPUTE-SERVER.md"><img src="https://img.shields.io/badge/USB--C%20Server-VS%20Code%20%2B%20OpenCode-06B6D4?style=for-the-badge" alt="USB Compute Server"/></a>
 </p>
 
-**Tarkh** is a self-contained mobile LLM runtime (`quanta_core/`) and offline-first Android workspace app (`quanta_app/`) engineered for **25+ tok/s** local AI and **128k context** directly on smartphones and ARM64 edge devices — plus **1-tap USB-C Compute Server mode** to power VS Code, OpenCode, or Claude Code from your phone with zero cloud calls.
+**Tarkh** is a self-contained mobile LLM runtime (`quanta_core/`, `1.7 MiB` zero-dependency C++20 ARM64 binary) and offline-first Android workspace app (`quanta_app/`) engineered to run **Qwen4-35B-A3B** (`57.99 tok/s` prefill, `28.84 tok/s` live HTTP + DFlash2, `30.69 tok/s` Suffix Wide-32, `0.06s` cold load, `0` swap) and **Inkling-2-Mini** (`25.5 tok/s`, **128k context**) directly on 12 GB smartphones — plus **1-tap USB-C Compute Server mode** to power VS Code, OpenCode, or Claude Code from your phone with zero cloud calls.
 
 <p align="center">
-  <img src="docs/screenshots/tarkh-x-showcase.png" width="100%" alt="Tarkh S24 Ultra Performance Showcase" />
+  <img src="reports/qwen4_mobile_s24ultra_speed.svg" width="100%" alt="Tarkh v1.1 Wave 9 Qwen4-35B-A3B S24 Ultra Benchmarks" />
 </p>
 
 ---
 
-## ⚡ Which Model Should I Download? (Fastest → Highest Quality)
+## 🔥 New in v1.1.0 — Qwen4-35B-A3B Wave 9 Mobile Engine
+
+Run [**`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF) (**35B Hybrid MoE + Gated DeltaNet + Flash PLE**) natively on a 12 GB Android smartphone with **zero swap** and **`0.06–0.16s` cold boot**:
+
+| Metric (`Qwen4-35B-A3B-96E-Turbo-Q4Core-Q2-PV`, `4.74 GiB` active + `5.36 GiB` Flash PLE) | Wave 7 | **Wave 9 (`v1.1.0`)** | Delta |
+|---|---:|---:|---:|
+| **Cold Load (`10.10 GiB` GGUF + `212 MiB` DFlash2)** | `1.48 s` | **`0.06–0.16 s`** (`0.00 s` DF2) | **9×–24× faster** |
+| **Prefill (`pp256`, L1D-Tiled ARMv8.6 `i8mm SMMLA`)** | `41.47 tok/s` | **`57.99 tok/s`** | **`+39.8%`** |
+| **Live OpenAI HTTP Server (`+ Pre-Packed DFlash2`)** | `14.27 tok/s` | **`28.84 tok/s`** | **`2.02×` faster** |
+| **Peak Zero-RAM Speculative (`SuffixDrafterV5` Wide-32)** | `26.11 tok/s` *(1.12G MTP)* | **`30.69 tok/s`** *(0 MiB draft)* | **`+17.5%`, `100%` bit-exact** |
+| **Plain `B=1` Decode (`FP16` DeltaNet + `K8V4` + `Hot-64K`)** | `18.36–20.06 tok/s` | **`21.30 tok/s`** | **`+6.2%–16.0%`** |
+| **Process Heap (`RssAnon`) / Swap (`VmSwap`)** | `~1,130 MiB` / `0` | **`82.5–175 MiB`** / **`0 MiB`** | **`-949 MiB` (`-85%`)** |
+
+<p align="center">
+  <img src="reports/qwen4_wave9_architecture_kpi.svg" width="100%" alt="Tarkh Wave 9 Architecture & RAM Savings" />
+</p>
+
+### Key Wave 9 Engineering Upgrades (`v1.1.0`)
+- **Zero-RAM Pre-Packed `Q4PACK4R` (`--repack-q4-inplace`)**: Reversible in-place `TileQ4_0_4r` disk layout for both Qwen4 GGUFs (384 tensors) and `qwen4-dflash2-q4.pack` (`212 MiB`). Attached read-only from `mmap` (`--no-pack-dense`), eliminating `~949 MiB` of heap copies and booting in `0.06–0.16 s`.
+- **Native ARM64 `i8mm` Pre-Packed DFlash2 Drafter + `SuffixDrafterV5` Wide-24/32**: `212 MiB` parallel 7-token drafter (`10.8 ms/rd`, `79–93%` acceptance, `0.00 s` load) cascaded behind an `O(1)` hash suffix matcher with ChatML boundary guard — **100% bit-exact greedy (`T=0`)**, and directly importable as `.pack` inside the Tarkh Android app!
+- **L1D-Tiled Single-Pass Weight Streaming (`prfm pldl1keep`)**: Reordered all 7 batched GEMM kernels in `quanta_core/batch_kernels.hpp` for 4-row L1D reuse, lifting `pp256` prefill to **`57.99 tok/s`**.
+- **ARMv8.2 `FP16` DeltaNet + `K8V4` KV + One-Shot PLE Eviction + Two-Stage `Hot-64K` LM Head**: Halves recurrent state (`60 → 30 MiB`), evicts one-shot `pread()` PLE pages (`-242 MiB` stale cache) on load/reset without per-token stall, and reclaims `200 MiB` of cold vocab tail while preserving 100% code & Latin/EU token fidelity.
+
+---
+
+## ⚡ Inkling-2-Mini Mobile Lineup (Fastest → Highest Quality)
 
 All models live on [**`RTorney/Inkling-2-Mini-Tarkh-Mobile`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile) and are ordered below **from fastest on phone to highest desktop/16 GB quality**:
 
@@ -40,9 +66,10 @@ All models live on [**`RTorney/Inkling-2-Mini-Tarkh-Mobile`**](https://huggingfa
 ## 🚀 Install & Run on Android (60 Seconds)
 
 1. **Install the Android ARM64 APK**
-   - Download `tarkh-v1.0.0-android-arm64.apk` from [**GitHub Releases**](https://github.com/RubenTorney/tarkh/releases/latest) and install it on your Android phone (or build from source below).
+   - Download `tarkh-v1.1.0-android-arm64.apk` from [**GitHub Releases**](https://github.com/RubenTorney/tarkh/releases/latest) and install it on your Android phone (or build from source below).
 2. **Download a Model from Hugging Face**
-   - Grab [**`Inkling-2-Mini-Tarkh-REAP-80E-K4.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-REAP-80E-K4.gguf) (fastest, `4.27 GiB`) + optional [`tarkh-hot16k-inkling2-reap80e.q4_0.bin`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/tarkh-hot16k-inkling2-reap80e.q4_0.bin) (`27 MiB`), and place them in your phone's `Download/` folder (or import directly inside the app).
+   - **Flagship 35B MoE (`Qwen4-35B-A3B`)**: Grab [**`Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf) (`4.74 GiB` active RAM + `5.36 GiB` Flash PLE) + optional pre-packed [**`qwen4-dflash2-q4.pack`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/qwen4-dflash2-q4.pack) (`212 MiB`, `2.02×` HTTP speedup — import `.pack` directly in Tarkh!).
+   - **Compact Ultra-Fast (`Inkling-2-Mini`, `128k` context)**: Grab [**`Inkling-2-Mini-Tarkh-REAP-80E-K4.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-REAP-80E-K4.gguf) (`4.27 GiB`, `25.5 tok/s`) + optional [`tarkh-hot16k-inkling2-reap80e.q4_0.bin`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/tarkh-hot16k-inkling2-reap80e.q4_0.bin) (`27 MiB`).
 3. **Launch & Auto-Calibrate**
    - Open **Tarkh** → tap **Models** → select your `.gguf` → tap **Auto-Calibrate** (detects your fast CPU cores + Vulkan GPU automatically) → chat **100% offline**!
 
@@ -69,7 +96,7 @@ opencode --agent phone
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/tarkh-live-generation.gif" width="195" alt="Live generation speed" /><br/><sub><b>Fastest Live Generation</b> (<a href="docs/screenshots/tarkh-fast-generation.mp4">MP4</a>)</sub></td>
+    <td align="center"><img src="docs/screenshots/07-qwen4-light-mode.png" width="195" alt="Qwen4-35B-A3B Live Light Mode" /><br/><sub><b>Qwen4-35B-A3B Live (Apple Frost Light)</b></sub></td>
     <td align="center"><img src="docs/screenshots/01-chat-dark-code.png" width="195" alt="Obsidian Dark Mode & Code" /><br/><sub><b>Obsidian Dark & Code Cards</b></sub></td>
     <td align="center"><img src="docs/screenshots/02-chat-light-mode.png" width="195" alt="1-Tap Apple Frost Light Mode" /><br/><sub><b>1-Tap Light Mode</b></sub></td>
     <td align="center"><img src="docs/screenshots/03-web-search-sources.png" width="195" alt="Built-in Web Search" /><br/><sub><b>Zero-Key Web Search</b> (<a href="docs/screenshots/tarkh-web-search-demo.mp4">MP4</a>)</sub></td>

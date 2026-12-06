@@ -3,6 +3,7 @@
 #include "http_server.hpp"
 #include "kernels.hpp"
 #include "kv_store.hpp"
+#include "speculate.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -283,6 +284,130 @@ int main() {
             pool.end_active();
         }
         assert(sum.load() == 50 * (63 * 64 / 2));
+    }
+
+    // 10) Wave 8: Test Qwen4 GQA-4 SDOT FlashAttention kernels (D=256, Q8_0 K + Q8_0/Q4_0 V)
+    {
+        constexpr int D4 = 256;
+        constexpr int NB4 = D4 / 32;
+        float qf[4][D4], kf[D4], vf[D4];
+        for (int i = 0; i < D4; ++i) {
+            kf[i] = dist(rng);
+            vf[i] = dist(rng);
+            for (int h = 0; h < 4; ++h) qf[h][i] = dist(rng);
+        }
+        qc::BlockQ8_0 qq[4][NB4], kq4[NB4], vq8[NB4];
+        qc::BlockQ4_0 vq4[NB4];
+        float dq[4][NB4];
+        for (int h = 0; h < 4; ++h) {
+            qc::quantize_q8_0(qf[h], qq[h], D4);
+            for (int b = 0; b < NB4; ++b) dq[h][b] = qc::fp16_to_fp32(qq[h][b].d);
+        }
+        qc::quantize_q8_0(kf, kq4, D4);
+        qc::quantize_q8_0(vf, vq8, D4);
+        qc::quantize_q4_0(vf, vq4, D4);
+
+        float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+        qc::dot_q8_0_q8_0_nb_4q(NB4, kq4, qq[0], qq[1], qq[2], qq[3],
+                                dq[0], dq[1], dq[2], dq[3], s0, s1, s2, s3);
+        const float s4[4] = {s0, s1, s2, s3};
+        for (int h = 0; h < 4; ++h) {
+            float ref = qc::dot_q8_0_q8_0_1r(D4, reinterpret_cast<const uint8_t *>(kq4), qq[h]);
+            if (!near(s4[h], ref, 1e-4f)) {
+                std::fprintf(stderr, "dot_q8_0_q8_0_nb_4q mismatch head %d: got=%f ref=%f\n", h, s4[h], ref);
+                return 1;
+            }
+        }
+
+        float w4[4] = {0.15f, 0.42f, 0.77f, 0.31f};
+        float o8[4][D4] = {}, ref8[4][D4] = {};
+        qc::accum_q8_0_v_4q(NB4, o8[0], o8[1], o8[2], o8[3], vq8, w4[0], w4[1], w4[2], w4[3]);
+        for (int h = 0; h < 4; ++h) {
+            qc::accum_q8_0_v(ref8[h], vq8, D4, w4[h]);
+            for (int i = 0; i < D4; ++i) {
+                if (!near(o8[h][i], ref8[h][i], 1e-5f)) {
+                    std::fprintf(stderr, "accum_q8_0_v_4q mismatch h=%d i=%d: got=%f ref=%f\n", h, i, o8[h][i], ref8[h][i]);
+                    return 1;
+                }
+            }
+        }
+
+        float o4[4][D4] = {}, ref4[4][D4] = {};
+        qc::accum_q4_0_v_4q(NB4, o4[0], o4[1], o4[2], o4[3], vq4, w4[0], w4[1], w4[2], w4[3]);
+        for (int h = 0; h < 4; ++h) {
+            qc::accum_q4_0_v(ref4[h], vq4, D4, w4[h]);
+            for (int i = 0; i < D4; ++i) {
+                if (!near(o4[h][i], ref4[h][i], 1e-5f)) {
+                    std::fprintf(stderr, "accum_q4_0_v_4q mismatch h=%d i=%d: got=%f ref=%f\n", h, i, o4[h][i], ref4[h][i]);
+                    return 1;
+                }
+            }
+        }
+    }
+
+    // 11) Wave 8: Test Strata-style O(1) SuffixDrafterV5 (Wide-32, adaptive depth, 2-gram fallback, reset)
+    {
+        qc::SuffixDrafterV5 suf;
+        std::vector<int32_t> hist;
+        // Build a 100-token block then repeat its first 8 tokens at the end -> expect Wide-32 continuation!
+        for (int i = 0; i < 100; ++i) hist.push_back(1000 + i);
+        for (int i = 0; i < 7; ++i) hist.push_back(1000 + i); // last_token will be 1007 -> 8-token suffix match!
+        int32_t draft[32] = {};
+        int mlen = 0;
+        int k = suf.propose(hist, 1007, 32, draft, &mlen);
+        assert(mlen >= 8);
+        assert(k == 32);
+        for (int i = 0; i < 32; ++i) assert(draft[i] == 1008 + i);
+
+        // 2-gram fallback test
+        suf.reset();
+        std::vector<int32_t> hist2 = {10, 20, 30, 40, 50, 60, 11, 20};
+        k = suf.propose(hist2, 30, 16, draft, &mlen);
+        assert(mlen == 2);
+        assert(k == 3); // adaptive cap for 2-gram is 3
+        assert(draft[0] == 40 && draft[1] == 50 && draft[2] == 60);
+    }
+
+    // 12) Wave 9: Test bijective in-place TileQ4_0_4r pre-pack / unpack + zero-copy attach_external parity
+    {
+        constexpr int R = 8, C = 128, NB = C / 32;
+        std::vector<qc::BlockQ4_0> orig(R * NB);
+        for (int r = 0; r < R; ++r) {
+            float row[C];
+            for (int i = 0; i < C; ++i) row[i] = dist(rng);
+            qc::quantize_q4_0(row, orig.data() + r * NB, C);
+        }
+        float x[C];
+        for (int i = 0; i < C; ++i) x[i] = dist(rng);
+        qc::BlockQ8_0 xq[NB];
+        qc::PreQ8_0_32 xpre[NB];
+        qc::quantize_q8_0(x, xq, C);
+        qc::prepare_q8_0_32(xq, xpre, C);
+
+        float ref[R] = {};
+        const size_t rs = NB * sizeof(qc::BlockQ4_0);
+        qc::matvec_rows(qc::TensorType::Q4_0, reinterpret_cast<const uint8_t *>(orig.data()), rs, C, 0, R, nullptr, xq, nullptr, ref);
+
+        std::vector<uint8_t> mem(R * rs);
+        std::memcpy(mem.data(), orig.data(), mem.size());
+        std::vector<qc::TileQ4_0_4r> tp;
+        for (int r = 0; r < R; r += 4) qc::PackedQ4_0::pack_4rows_inplace(mem.data() + r * rs, C, tp);
+
+        qc::PackedQ4_0 ext;
+        ext.attach_external(mem.data(), R, C, 32);
+        float got[R] = {};
+        qc::matvec_packed_q4_0_pre(ext, 0, R, xpre, got);
+        for (int r = 0; r < R; ++r) {
+            if (!near(got[r], ref[r], 1e-4f)) {
+                std::fprintf(stderr, "Prepack TileQ4_0_4r parity mismatch row %d: got=%f ref=%f\n", r, got[r], ref[r]);
+                return 1;
+            }
+        }
+
+        // Verify bijective unpack restores exact original bytes!
+        std::vector<uint8_t> tu;
+        for (int r = 0; r < R; r += 4) qc::PackedQ4_0::unpack_4rows_inplace(mem.data() + r * rs, C, tu);
+        assert(std::memcmp(mem.data(), orig.data(), mem.size()) == 0);
     }
 
     std::printf("ALL QUANTA_CORE KERNEL & PARSER UNIT TESTS PASSED!\n");

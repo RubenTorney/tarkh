@@ -16,6 +16,7 @@
 #endif
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 namespace qc {
@@ -170,12 +171,13 @@ public:
             fn(0, total);
             return;
         }
+        using FnDecay = std::remove_reference_t<Fn>;
         const int n_chunks = (total + grain - 1) / grain;
         if (n_chunks <= n_threads_) {
             struct StaticCtx {
                 int total;
                 int grain;
-                Fn * fn;
+                FnDecay * fn;
             };
             StaticCtx sctx{total, grain, &fn};
             run([](void * p, int tid, int /*nth*/) {
@@ -194,7 +196,7 @@ public:
             int total;
             int grain;
             int static_per_t;
-            Fn * fn;
+            FnDecay * fn;
         };
         StealCtx sctx{static_total, total, grain, static_per_t, &fn};
         run([](void * p, int tid, int /*nth*/) {
