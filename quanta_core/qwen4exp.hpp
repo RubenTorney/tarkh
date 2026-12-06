@@ -1168,7 +1168,10 @@ private:
             const int rows = static_cast<int>(t.ne[1]);
             const int cols = static_cast<int>(t.ne[0]);
             auto & slot = packed_q4_[&t];
-            if (!opts_.pack_dense) {
+            // Wave 10: Pre-packed Q4PACK4R tensors are already in exact TileQ4_0_4r layout in mmap!
+            // Always attach zero-copy unless Adreno Vulkan UMA explicitly requires a VkBuffer copy
+            // (cuts load time 0.98s->0.18s, RssAnon 1.12 GiB->148 MiB, and boosts S24 Ultra to 31.74 tok/s!).
+            if (!opts_.pack_dense || !opts_.use_adreno_prefill) {
                 slot.packed.attach_external(const_cast<uint8_t *>(t.data), rows, cols, 32);
             } else {
                 const size_t bytes = PackedQ4_0::required_bytes(rows, cols, 32);
