@@ -189,14 +189,24 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val eagle3Qwen4Candidate = if (isQwen4) {
             val searchDirs = listOfNotNull(model.file.parentFile) +
                 model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
+            val modelLower = model.file.name.lowercase()
             searchDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
-                .firstOrNull {
+                .filter {
                     it.isFile &&
                         it.name.contains("eagle3", ignoreCase = true) &&
                         it.name.contains("qwen4", ignoreCase = true) &&
                         it.name.endsWith(".pack", ignoreCase = true)
                 }
+                .maxWithOrNull(
+                    compareBy<File>(
+                        { it.parentFile == model.file.parentFile },
+                        { modelLower.contains("symq2") && it.name.contains("symq2", ignoreCase = true) },
+                        { it.name.contains("s12k", ignoreCase = true) },
+                        { it.name.contains("v4", ignoreCase = true) || it.name.contains("v3", ignoreCase = true) },
+                        { it.lastModified() },
+                    ),
+                )
         } else null
         val df2Candidate = if (isQwen4 && eagle3Qwen4Candidate == null) {
             val searchDirs = listOfNotNull(model.file.parentFile) +
@@ -241,14 +251,24 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val minicpm5Eagle3Candidate = if (isMiniCpm5) {
             val searchDirs = listOfNotNull(model.file.parentFile) +
                 model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
+            val modelLower = model.file.name.lowercase()
             searchDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
-                .firstOrNull {
+                .filter {
                     it.isFile &&
                         it.name.contains("eagle3", ignoreCase = true) &&
                         it.name.contains("minicpm5", ignoreCase = true) &&
                         it.name.endsWith(".pack", ignoreCase = true)
                 }
+                .maxWithOrNull(
+                    compareBy<File>(
+                        { it.parentFile == model.file.parentFile },
+                        { modelLower.contains("hybrid4l") && it.name.contains("hybrid4l", ignoreCase = true) },
+                        { it.name.contains("s12k", ignoreCase = true) },
+                        { it.name.contains("v3", ignoreCase = true) },
+                        { it.lastModified() },
+                    ),
+                )
         } else null
         val minicpm5DsparkCandidate = if (isMiniCpm5 && minicpm5Eagle3Candidate == null) {
             val searchDirs = listOfNotNull(model.file.parentFile) +

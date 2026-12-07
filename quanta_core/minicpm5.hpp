@@ -136,9 +136,11 @@ public:
             return;
         }
 
-        // Compute uniform aligned per-expert slot size across all MoE layers
+        // Compute per-layer aligned sizes AND uniform worst-case slot size across all MoE layers
         layer_info_.resize(static_cast<size_t>(n_layer));
+        auto align64 = [](size_t x) -> size_t { return (x + 63u) & ~size_t(63u); };
         max_gate_bytes_ = max_up_bytes_ = max_down_bytes_ = 0;
+        size_t exact_total_bytes = 0;
         for (int l = n_dense_lead; l < n_layer; ++l) {
             const auto & ly = layers[l];
             auto & li = layer_info_[l];
@@ -148,6 +150,11 @@ public:
             li.gate_bytes = ly.ffn_gate_exps->slice_bytes();
             li.up_bytes   = ly.ffn_up_exps->slice_bytes();
             li.down_bytes = ly.ffn_down_exps->slice_bytes();
+            li.off_up     = align64(li.gate_bytes);
+            li.off_down   = li.off_up + align64(li.up_bytes);
+            li.stride     = li.off_down + align64(li.down_bytes);
+            li.base_off   = exact_total_bytes;
+            exact_total_bytes += static_cast<size_t>(n_expert_) * li.stride;
             li.is_tmac_q2 = false;
 #if defined(__aarch64__)
             if (enable_tmac && mi > 0 && h > 0 && (mi % 16) == 0 && (h % 16) == 0 &&
@@ -165,19 +172,33 @@ public:
             max_up_bytes_   = std::max(max_up_bytes_,   li.up_bytes);
             max_down_bytes_ = std::max(max_down_bytes_, li.down_bytes);
         }
-        auto align64 = [](size_t x) -> size_t { return (x + 63u) & ~size_t(63u); };
         off_up_   = align64(max_gate_bytes_);
         off_down_ = off_up_ + align64(max_up_bytes_);
         slot_stride_ = off_down_ + align64(max_down_bytes_);
 
         const size_t budget_bytes = static_cast<size_t>(budget_mib) * 1024u * 1024u;
-        const int min_slots = std::max(64, n_expert_ / 2); // always >= 64 slots so active+prefetch never deadlock
-        num_slots_ = static_cast<int>(std::max<size_t>(static_cast<size_t>(min_slots), budget_bytes / slot_stride_));
         const int max_useful = n_moe_layers_ * n_expert_;
-        if (num_slots_ > max_useful) num_slots_ = max_useful;
+        direct_exact_ = (exact_total_bytes > 0 && budget_bytes >= exact_total_bytes);
+        size_t total_bytes = 0;
+        if (direct_exact_) {
+            // Hybrid-4L zero-padding exact slab: every (layer, expert) owns its exact-size slot (0 eviction, 0 Q4_K padding waste)!
+            num_slots_ = max_useful;
+            total_bytes = exact_total_bytes;
+        } else {
+            const int min_slots = std::max(64, n_expert_ / 2); // always >= 64 slots so active+prefetch never deadlock
+            num_slots_ = static_cast<int>(std::max<size_t>(static_cast<size_t>(min_slots), budget_bytes / slot_stride_));
+            if (num_slots_ > max_useful) num_slots_ = max_useful;
+            total_bytes = static_cast<size_t>(num_slots_) * slot_stride_;
+            // Live S20 FE finding: T-MAC 16-row repacking on every UFS cache miss hurts 6 GB flash-streaming (~25%),
+            // while delivering 1.7-1.8x speedup when RAM-resident. Enable T-MAC only when >=80% resident!
+            if (num_slots_ * 10 < max_useful * 8) {
+                tmac_any_ = false;
+                for (auto & li : layer_info_) li.is_tmac_q2 = false;
+            }
+        }
+        total_bytes_ = total_bytes;
 
         // Allocate 64B-aligned flat slab arena
-        const size_t total_bytes = static_cast<size_t>(num_slots_) * slot_stride_;
 #if defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L || defined(__APPLE__) || defined(__ANDROID__)
         void * ptr = nullptr;
         if (posix_memalign(&ptr, 64, total_bytes) != 0 || !ptr) {
@@ -236,12 +257,37 @@ public:
     }
     int num_slots() const { return num_slots_; }
     size_t slot_stride() const { return slot_stride_; }
+    size_t total_bytes() const { return total_bytes_; }
     const Stats & stats() const { return stats_; }
     void reset_stats() { stats_ = Stats{}; }
 
-    const uint8_t * slot_gate(int slot) const { return slab_ + static_cast<size_t>(slot) * slot_stride_; }
-    const uint8_t * slot_up(int slot)   const { return slab_ + static_cast<size_t>(slot) * slot_stride_ + off_up_; }
-    const uint8_t * slot_down(int slot) const { return slab_ + static_cast<size_t>(slot) * slot_stride_ + off_down_; }
+    const uint8_t * slot_gate(int slot) const {
+        if (direct_exact_) {
+            const int l = n_dense_lead_ + (slot / n_expert_);
+            const int e = slot % n_expert_;
+            const auto & li = layer_info_[l];
+            return slab_ + li.base_off + static_cast<size_t>(e) * li.stride;
+        }
+        return slab_ + static_cast<size_t>(slot) * slot_stride_;
+    }
+    const uint8_t * slot_up(int slot) const {
+        if (direct_exact_) {
+            const int l = n_dense_lead_ + (slot / n_expert_);
+            const int e = slot % n_expert_;
+            const auto & li = layer_info_[l];
+            return slab_ + li.base_off + static_cast<size_t>(e) * li.stride + li.off_up;
+        }
+        return slab_ + static_cast<size_t>(slot) * slot_stride_ + off_up_;
+    }
+    const uint8_t * slot_down(int slot) const {
+        if (direct_exact_) {
+            const int l = n_dense_lead_ + (slot / n_expert_);
+            const int e = slot % n_expert_;
+            const auto & li = layer_info_[l];
+            return slab_ + li.base_off + static_cast<size_t>(e) * li.stride + li.off_down;
+        }
+        return slab_ + static_cast<size_t>(slot) * slot_stride_ + off_down_;
+    }
 
     // Non-blocking async prefetch for a batch of experts in one lock!
     void prefetch_async_batch(int layer, const int * eids, int n) {
@@ -363,6 +409,7 @@ private:
     struct LayerFileInfo {
         size_t gate_off = 0, up_off = 0, down_off = 0;
         size_t gate_bytes = 0, up_bytes = 0, down_bytes = 0;
+        size_t base_off = 0, off_up = 0, off_down = 0, stride = 0;
         bool is_tmac_q2 = false;
     };
     struct SlotMeta {
@@ -379,6 +426,16 @@ private:
     };
 
     int alloc_slot_locked(int new_key, bool is_prefetch) {
+        if (direct_exact_) {
+            const int s = new_key;
+            auto & sm = slots_[s];
+            sm.key = new_key;
+            sm.ref_bit = 1;
+            sm.was_prefetched = is_prefetch;
+            sm.state.store(kSlotLoading, std::memory_order_release);
+            key_to_slot_[new_key] = s;
+            return s;
+        }
         // Clock-LRU scan: skip pinned or currently-loading slots
         for (int pass = 0; pass < 2 * num_slots_; ++pass) {
             const int s = clock_hand_;
@@ -414,18 +471,22 @@ private:
 
     void execute_pread_job(const IoJob & job) {
         const auto & li = layer_info_[job.layer];
-        uint8_t * base = slab_ + static_cast<size_t>(job.slot) * slot_stride_;
+        uint8_t * base = direct_exact_
+            ? (slab_ + li.base_off + static_cast<size_t>(job.eid) * li.stride)
+            : (slab_ + static_cast<size_t>(job.slot) * slot_stride_);
+        const size_t ou = direct_exact_ ? li.off_up   : off_up_;
+        const size_t od = direct_exact_ ? li.off_down : off_down_;
         const size_t goff = li.gate_off + static_cast<size_t>(job.eid) * li.gate_bytes;
         const size_t uoff = li.up_off   + static_cast<size_t>(job.eid) * li.up_bytes;
         const size_t doff = li.down_off + static_cast<size_t>(job.eid) * li.down_bytes;
-        pread_full(fd_, base,             li.gate_bytes, goff);
-        pread_full(fd_, base + off_up_,   li.up_bytes,   uoff);
-        pread_full(fd_, base + off_down_, li.down_bytes, doff);
+        pread_full(fd_, base,      li.gate_bytes, goff);
+        pread_full(fd_, base + ou, li.up_bytes,   uoff);
+        pread_full(fd_, base + od, li.down_bytes, doff);
 #if defined(__aarch64__)
         if (li.is_tmac_q2) {
-            pack_q2_0_to_tmac16_inplace(base,             tmac_mi_, tmac_h_);
-            pack_q2_0_to_tmac16_inplace(base + off_up_,   tmac_mi_, tmac_h_);
-            pack_q2_0_to_tmac16_inplace(base + off_down_, tmac_h_,  tmac_mi_);
+            pack_q2_0_to_tmac16_inplace(base,      tmac_mi_, tmac_h_);
+            pack_q2_0_to_tmac16_inplace(base + ou, tmac_mi_, tmac_h_);
+            pack_q2_0_to_tmac16_inplace(base + od, tmac_h_,  tmac_mi_);
         }
 #endif
         bytes_read_atomic_.fetch_add(li.gate_bytes + li.up_bytes + li.down_bytes, std::memory_order_relaxed);
@@ -459,6 +520,7 @@ private:
     }
 
     bool enabled_ = false;
+    bool direct_exact_ = false;
     bool tmac_any_ = false;
     int tmac_mi_ = 0, tmac_h_ = 0;
     int fd_ = -1;
@@ -469,7 +531,7 @@ private:
     int num_slots_ = 0;
     int clock_hand_ = 0;
     size_t max_gate_bytes_ = 0, max_up_bytes_ = 0, max_down_bytes_ = 0;
-    size_t off_up_ = 0, off_down_ = 0, slot_stride_ = 0;
+    size_t off_up_ = 0, off_down_ = 0, slot_stride_ = 0, total_bytes_ = 0;
     std::vector<LayerFileInfo> layer_info_;
 
     uint8_t * slab_ = nullptr;
@@ -1307,7 +1369,7 @@ private:
         cache_.init(gguf_, cfg_.n_layer, cfg_.n_dense_lead, cfg_.n_expert,
                     layers_, slab_mib, opts_.io_threads,
                     opts_.use_tmac, cfg_.n_ff_exp, cfg_.n_embd);
-        expert_cache_mib_actual_ = static_cast<int>((static_cast<size_t>(cache_.num_slots()) * cache_.slot_stride()) / (1024u * 1024u));
+        expert_cache_mib_actual_ = static_cast<int>(cache_.total_bytes() / (1024u * 1024u));
     }
 
     void init_codec_slicing() {

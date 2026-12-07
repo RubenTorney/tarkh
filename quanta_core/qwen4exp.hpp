@@ -204,6 +204,11 @@ public:
         num_slots_ = static_cast<int>(std::max<size_t>(static_cast<size_t>(min_slots), budget_bytes / slot_stride_));
         const int max_useful = n_layer_ * n_expert_;
         if (num_slots_ > max_useful) num_slots_ = max_useful;
+        // Live S20 FE finding: T-MAC 16-row LUT repacking on every UFS cache miss hurts 6 GB flash-streaming (~25%),
+        // while delivering 1.7-1.8x speedup when RAM-resident (0 evictions). Enable T-MAC only when >=80% resident!
+        if (tmac_packed_ && num_slots_ * 10 < max_useful * 8) {
+            tmac_packed_ = false;
+        }
 
         const size_t total_bytes = static_cast<size_t>(num_slots_) * slot_stride_;
         void * ptr = nullptr;
