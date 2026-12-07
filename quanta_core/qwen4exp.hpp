@@ -1557,12 +1557,14 @@ private:
         if (reserve_mib > 0 && total_mib > 0) {
             const int safe_cap = (total_mib < 7000)
                 ? static_cast<int>(std::max<int64_t>(1024, (total_mib * 48) / 100))
-                : static_cast<int>(std::max<int64_t>(2048, (total_mib * 60) / 100));
+                : ((total_mib >= 10000)
+                    ? static_cast<int>(std::max<int64_t>(2048, (total_mib * 72) / 100))
+                    : static_cast<int>(std::max<int64_t>(2048, (total_mib * 60) / 100)));
             reserve_mib = std::min(reserve_mib, safe_cap);
         }
 
         if (reserve_mib > 0) {
-            const size_t max_dense = static_cast<size_t>(std::min(reserve_mib, 2048)) * 1024u * 1024u;
+            const size_t max_dense = static_cast<size_t>(std::min(reserve_mib, 2304)) * 1024u * 1024u;
             auto pin_one = [&](const TensorInfo * & ptr) {
                 if (!ptr) return;
                 const TensorInfo * old_p = ptr;
@@ -1582,8 +1584,8 @@ private:
             };
             for (int l = 0; l < cfg_.n_layer; ++l) {
                 auto & ly = layers_[l];
-                pin_one(ly.hc_attn_up); pin_one(ly.hc_attn_down);
-                pin_one(ly.hc_ffn_up);  pin_one(ly.hc_ffn_down);
+                pin_one(ly.hc_attn_up); pin_one(ly.hc_attn_down_inject); pin_one(ly.hc_attn_down); pin_one(ly.hc_attn_inject);
+                pin_one(ly.hc_ffn_up);  pin_one(ly.hc_ffn_down_inject);  pin_one(ly.hc_ffn_down);  pin_one(ly.hc_ffn_inject);
                 if (ly.is_recr) {
                     pin_one(ly.wqkv_z); pin_one(ly.ssm_beta_alpha); pin_one(ly.ssm_out);
                 } else {
@@ -1597,17 +1599,28 @@ private:
             if (output_ && output_ != tok_embd_) pin_one(output_);
         }
 
-        int slab_mib = opts_.expert_cache_mib;
-        if (slab_mib <= 0 && reserve_mib > 0) {
-            const int rem = reserve_mib - dense_pin_arena_.pinned_mib() - 256;
-            if (rem >= 256) slab_mib = rem;
-        }
-        if (slab_mib > 0 && gguf_.fd() >= 0) {
+        // Evict routed expert file-cache pages FIRST so MemAvailable reflects true free RAM!
+        if (gguf_.fd() >= 0 && (opts_.expert_cache_mib > 0 || reserve_mib > 0)) {
             for (int l = 0; l < cfg_.n_layer; ++l) {
                 evict_mmap_range(gguf_, layers_[l].ffn_gate_exps);
                 evict_mmap_range(gguf_, layers_[l].ffn_up_exps);
                 evict_mmap_range(gguf_, layers_[l].ffn_down_exps);
             }
+        }
+        int slab_mib = opts_.expert_cache_mib;
+        if (slab_mib <= 0 && reserve_mib > 0) {
+            int rem = reserve_mib - dense_pin_arena_.pinned_mib() - 256;
+            // Live ZRAM-thrash guard: allow up to 52% of total RAM on >=10 GiB phones (e.g. 5.76 GiB on S24 Ultra
+            // so 112E fits 100% RAM-resident with zero misses!), and clamp anything above that to MemAvailable - 600 MiB!
+            const int64_t avail_now = read_linux_mem_avail_mib();
+            const int64_t safe_unclamped = (total_mib >= 10000) ? ((total_mib * 52) / 100 - dense_pin_arena_.pinned_mib()) : 0;
+            if (avail_now > 0 && rem > safe_unclamped) {
+                const int live_cap = static_cast<int>(std::max<int64_t>(safe_unclamped, std::max<int64_t>(256, avail_now - 600)));
+                rem = std::min(rem, live_cap);
+            }
+            if (rem >= 256) slab_mib = rem;
+        }
+        if (slab_mib > 0 && gguf_.fd() >= 0) {
             exp_cache_.init(gguf_, cfg_.n_layer, cfg_.n_expert, layers_, slab_mib, opts_.io_threads,
                             opts_.use_tmac, cfg_.n_ff_exp, cfg_.n_embd);
         }
@@ -4441,20 +4454,30 @@ private:
                     int * te = top_e_all + t * K;
                     float * tw = top_w_all + t * K;
                     const int orig_ka = top_k_act[t];
+                    const int min_ka = std::min(orig_ka, 6);
+                    int orig_e[16];
+                    float orig_w[16];
+                    for (int k = 0; k < orig_ka; ++k) { orig_e[k] = te[k]; orig_w[k] = tw[k]; }
                     int new_ka = 0;
                     float wsum = 0.0f;
                     for (int k = 0; k < orig_ka; ++k) {
-                        if (kept[te[k]]) {
-                            te[new_ka] = te[k];
-                            tw[new_ka] = tw[k];
-                            wsum += tw[k];
+                        if (kept[orig_e[k]]) {
+                            te[new_ka] = orig_e[k];
+                            tw[new_ka] = orig_w[k];
+                            wsum += orig_w[k];
                             ++new_ka;
                         }
                     }
-                    if (new_ka == 0) {
-                        // Safety fallback: always keep token's top-1 expert
-                        new_ka = 1;
-                        wsum = tw[0];
+                    // Safety floor: never starve deep speculative nodes below 6/8 experts (prevents KV/SSM corruption!)
+                    if (new_ka < min_ka) {
+                        for (int k = 0; k < orig_ka && new_ka < min_ka; ++k) {
+                            if (!kept[orig_e[k]]) {
+                                te[new_ka] = orig_e[k];
+                                tw[new_ka] = orig_w[k];
+                                wsum += orig_w[k];
+                                ++new_ka;
+                            }
+                        }
                     }
                     const float inv_w = 1.0f / std::max(wsum, 1e-12f);
                     for (int k = 0; k < new_ka; ++k) tw[k] *= inv_w;

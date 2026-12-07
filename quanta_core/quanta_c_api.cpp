@@ -143,6 +143,8 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                 mopts.io_threads = 2;
                 mopts.embd_cache_mib = opts.embd_cache_mib;
                 mopts.codec_spec = opts.codec_spec;
+                mopts.hot_head_tau = opts.hot_head_tau;
+                mopts.moe_spec_budget = 24;
                 if (mopts.expert_cache_mib > 0) {
                     const size_t slash = model_path.find_last_of('/');
                     const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
@@ -221,7 +223,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     mtp.loaded() ? &mtp : nullptr,
                     opts.lookup_max_t,
                     df2.loaded() ? &df2 : nullptr,
-                    0.35f, spec_tree, 12, 0.14f,
+                    0.35f, spec_tree, 4, 0.14f,
                     e3.loaded() ? &e3 : nullptr);
 
                 {

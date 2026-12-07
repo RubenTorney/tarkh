@@ -742,6 +742,53 @@ int main() {
         }
     }
 
+    // 18. Wave 12.2 Q5_K 4-row batched GEMM (ARMv8.6 i8mm SMMLA / NEON SDOT / scalar) parity test (B=1..5)
+    {
+        constexpr int M = 11, K = 512, NB = K / 256;
+        std::vector<qc::BlockQ5_K> w5(M * NB);
+        std::mt19937 rng5(122);
+        std::uniform_real_distribution<float> dist5(-0.5f, 0.5f);
+        for (auto & blk : w5) {
+            blk.d    = qc::fp32_to_fp16(0.01f + 0.03f * std::abs(dist5(rng5)));
+            blk.dmin = qc::fp32_to_fp16(0.01f + 0.02f * std::abs(dist5(rng5)));
+            for (int i = 0; i < 12;  ++i) blk.scales[i] = static_cast<uint8_t>(rng5() & 0xFFu);
+            for (int i = 0; i < 32;  ++i) blk.qh[i]     = static_cast<uint8_t>(rng5() & 0xFFu);
+            for (int i = 0; i < 128; ++i) blk.qs[i]     = static_cast<uint8_t>(rng5() & 0xFFu);
+        }
+        float x_f[5][K];
+        qc::BlockQ8_K xq8k[5][NB];
+        const float * xf_p[5];
+        const qc::BlockQ8_0 * xq8_p[5] = {};
+        const qc::BlockQ8_K * xq8k_p[5];
+        for (int b = 0; b < 5; ++b) {
+            for (int k = 0; k < K; ++k) x_f[b][k] = dist5(rng5);
+            qc::quantize_q8_K(x_f[b], xq8k[b], K);
+            xf_p[b] = x_f[b];
+            xq8k_p[b] = xq8k[b];
+        }
+        const size_t rs5 = NB * sizeof(qc::BlockQ5_K);
+        float ref5[5][M] = {};
+        for (int b = 0; b < 5; ++b) {
+            qc::matvec_rows(qc::TensorType::Q5_K, reinterpret_cast<const uint8_t *>(w5.data()), rs5, K, 0, M,
+                            xf_p[b], nullptr, xq8k_p[b], ref5[b]);
+        }
+        float got5[5][M] = {};
+        float * got5_p[5] = { got5[0], got5[1], got5[2], got5[3], got5[4] };
+        for (int bt : {1, 2, 3, 4, 5}) {
+            qc::matvec_rows_batch(qc::TensorType::Q5_K, reinterpret_cast<const uint8_t *>(w5.data()), rs5, K, 0, M,
+                                  xf_p, xq8_p, xq8k_p, bt, got5_p);
+            for (int b = 0; b < bt; ++b) {
+                for (int r = 0; r < M; ++r) {
+                    if (!near(got5[b][r], ref5[b][r], 1e-3f)) {
+                        std::fprintf(stderr, "Q5_K batch B=%d mismatch b=%d r=%d: got=%f ref=%f\n",
+                                     bt, b, r, got5[b][r], ref5[b][r]);
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+
     std::printf("ALL QUANTA_CORE KERNEL & PARSER UNIT TESTS PASSED!\n");
     return 0;
 }

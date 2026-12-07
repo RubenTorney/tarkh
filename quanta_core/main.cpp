@@ -345,6 +345,8 @@ int main(int argc, char ** argv) {
         mopts.prefetch_pred_path = prefetch_pred_path;
         mopts.codec_spec = opts.codec_spec;
         mopts.use_tmac = opts.use_tmac;
+        mopts.moe_spec_budget = opts.moe_spec_budget;
+        mopts.hot_head_tau = opts.hot_head_tau;
         // Auto-detect companion 2L or 1L expert_prefetch_predictor.safetensors next to the GGUF if not explicitly provided!
         if (mopts.prefetch_pred_path.empty() && (mopts.expert_cache_mib > 0 || mopts.ram_reserve_mib > 0)) {
             const size_t slash = model_path.find_last_of('/');

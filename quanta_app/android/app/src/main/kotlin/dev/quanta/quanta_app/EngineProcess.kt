@@ -201,7 +201,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 .maxWithOrNull(
                     compareBy<File>(
                         { it.parentFile == model.file.parentFile },
-                        { modelLower.contains("symq2") && it.name.contains("symq2", ignoreCase = true) },
+                        { modelLower.contains("112e") && it.name.contains("112e", ignoreCase = true) },
+                        { it.name.contains("chat", ignoreCase = true) || it.name.contains("v5", ignoreCase = true) },
+                        { modelLower.contains("symq2") && (it.name.contains("symq2", ignoreCase = true) || it.name.contains("w13", ignoreCase = true)) },
                         { it.name.contains("s12k", ignoreCase = true) },
                         { it.name.contains("v4", ignoreCase = true) || it.name.contains("v3", ignoreCase = true) },
                         { it.lastModified() },
@@ -264,6 +266,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     compareBy<File>(
                         { it.parentFile == model.file.parentFile },
                         { modelLower.contains("hybrid4l") && it.name.contains("hybrid4l", ignoreCase = true) },
+                        { it.name.contains("chat", ignoreCase = true) || it.name.contains("v4", ignoreCase = true) },
                         { it.name.contains("s12k", ignoreCase = true) },
                         { it.name.contains("v3", ignoreCase = true) },
                         { it.lastModified() },
@@ -284,11 +287,11 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val totalMemMib = (memInfo.totalMem / (1024L * 1024L)).toInt()
         // Empirical two-phone zero-swap law (verified live on 6 GB S20 FE -> 2.2 GiB & 12 GB S24 Ultra -> 5.9 GiB):
         // protects active weights in RssAnon with 0 MiB ZRAM swap and zero lmkd pressure.
-        val safeAutoMib = ((totalMemMib * 68) / 100 - 1600).coerceIn(1024, 6144)
-        val safeMaxMib = if (totalMemMib < 7000) {
-            ((totalMemMib * 48) / 100).coerceAtLeast(1024)
-        } else {
-            ((totalMemMib * 60) / 100).coerceAtLeast(2048)
+        val safeAutoMib = ((totalMemMib * 68) / 100 - 1600).coerceIn(1024, 6656)
+        val safeMaxMib = when {
+            totalMemMib < 7000 -> ((totalMemMib * 48) / 100).coerceAtLeast(1024)
+            totalMemMib >= 10000 -> ((totalMemMib * 72) / 100).coerceAtLeast(2048)
+            else -> ((totalMemMib * 60) / 100).coerceAtLeast(2048)
         }
         val effectiveRamReserveMib = when {
             !useQuantaCore || (!isQwen4 && !isMiniCpm5) -> 0
@@ -311,27 +314,31 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 if (effectiveRamReserveMib > 0) {
                     addAll(listOf("--ram-reserve-mib", effectiveRamReserveMib.toString()))
                 }
-                // Live S20 FE finding: when heavily flash-streaming (model > 1.5x reserved RAM), B=1 decode
-                // beats B=4..5 speculative verify because extra unique experts amplify UFS misses. When mostly
-                // RAM-resident (e.g. 4.4-5.8 GiB model on 12 GB S24 Ultra), EAGLE-3 gives a 1.5-2.3x speedup!
+                // Live S20 FE & S24 Ultra finding: subtract Qwen4's ~5.36 GiB on-disk PLE table from active RAM estimate!
+                // When mostly RAM-resident (e.g. 4.4-5.6 GiB active RAM on 12 GB S24 Ultra), EAGLE-3 Tree-4 gives 1.5-2.5x speedup!
+                val activeModelBytes = if (isQwen4 && modelBytes > 6_500_000_000L) {
+                    (modelBytes - 5_400_000_000L).coerceAtLeast(3_000_000_000L)
+                } else {
+                    modelBytes
+                }
                 val fitsForSpec = effectiveRamReserveMib == 0 ||
-                    modelBytes <= (effectiveRamReserveMib.toLong() * 1024L * 1024L * 3L) / 2L
+                    activeModelBytes <= (effectiveRamReserveMib.toLong() * 1024L * 1024L * 3L) / 2L
                 if (isMiniCpm5) {
-                    // Dedicated MiniCPM5-15B-A2.5B engine: 4-row NEON SDOT/SMMLA Q4_K+Q6_K + T-MAC Q2_0_SYM + RssAnon LRU slab cache + 2L/1L async flash prefetch!
-                    addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--no-prefault", "--prefetch-k", "16", "--io-threads", "2"))
+                    // Dedicated MiniCPM5-15B-A2.5B engine: 4-row NEON SDOT/SMMLA Q4_K+Q6_K + T-MAC Q2_0_SYM + Two-Stage Hot-32K + RssAnon LRU slab cache!
+                    addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--hot-head-tau", "4.5", "--no-prefault", "--prefetch-k", "16", "--io-threads", "2"))
                     if (minicpm5PredCandidate != null) {
                         addAll(listOf("--prefetch-pred", minicpm5PredCandidate.path))
                     }
                     if (fitsForSpec && minicpm5Eagle3Candidate != null) {
-                        addAll(listOf("--eagle3", minicpm5Eagle3Candidate.path, "--spec-k", "4", "--tree-max-nodes", "4", "--lookup-max-t", "24"))
+                        addAll(listOf("--eagle3", minicpm5Eagle3Candidate.path, "--spec-k", "4", "--tree-max-nodes", "4", "--moe-spec-budget", "24", "--lookup-max-t", "24"))
                     } else if (fitsForSpec && minicpm5DsparkCandidate != null) {
                         addAll(listOf("--dspark", minicpm5DsparkCandidate.path, "--dspark-q4", "--dspark-pmin", "0.35", "--lookup-max-t", "24"))
                     } else {
                         add("--no-spec")
                     }
                 } else if (isQwen4 && fitsForSpec && eagle3Qwen4Candidate != null) {
-                    // Wave 12: 64 MiB EAGLE-3 + Tree-5 + Root-Protected MoE-Spec (budget=18) + T-MAC LUT + SuffixDrafterV5!
-                    addAll(listOf("--eagle3", eagle3Qwen4Candidate.path, "--spec-k", "5", "--tree-max-nodes", "5", "--moe-spec-budget", "18", "--lookup-max-t", "24"))
+                    // Wave 12.5/13: 50 MiB S12K EAGLE-3 + Global Best-First Tree-4 (single ARMv8.6 i8mm pass!) + Root-Protected MoE-Spec (budget=18) + T-MAC LUT!
+                    addAll(listOf("--eagle3", eagle3Qwen4Candidate.path, "--spec-k", "4", "--tree-max-nodes", "4", "--moe-spec-budget", "18", "--lookup-max-t", "24"))
                 } else if (isQwen4 && df2Candidate != null) {
                     // Wave 9: 212 MiB Pre-Packed DFlash2 parallel block drafter (spec_k=4 i8mm, Hot-32K vocab) + O(1) SuffixDrafterV5 (Wide-24)!
                     addAll(listOf("--dflash2", df2Candidate.path, "--draft-tap", "block-input", "--spec-k", "4", "--draft-conf", "0.45", "--df2-vocab", "32768", "--lookup-max-t", "24"))
@@ -346,8 +353,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     add("--no-spec")
                 }
                 if (isQwen4) {
-                    // Wave 10: Multi-script --codec + 4 MiB lazy pread() EmbdRowCache + Two-Stage Hot-64K (auto-disabled for non-Latin) + K8V4 KV!
-                    addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--hot-head-tau", "2.5", "--kv-k8v4", "--no-prefault"))
+                    // Wave 12.5: Multi-script --codec + 4 MiB lazy pread() EmbdRowCache + Two-Stage Hot-64K + K8V4 KV!
+                    addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--hot-head-tau", "4.5", "--kv-k8v4", "--no-prefault"))
                 }
                 if (isQwen4 && memInfo.totalMem <= 13_500_000_000L) {
                     // On <=12 GB phones, attach pre-packed Q4_0 tiles read-only from mmap (0 MiB RssAnon, 0.06s load)

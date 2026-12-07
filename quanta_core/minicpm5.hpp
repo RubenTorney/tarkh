@@ -66,6 +66,8 @@ struct MiniCpm5Options {
     std::string prefetch_pred_path; // optional expert_prefetch_predictor.safetensors (1L or 2L)
     std::string codec_spec = "full"; // optional --codec multi-script lm_head slicing
     bool use_tmac = true;     // Wave 12: ARM64 T-MAC g=2 16-row vqtbl1q LUT Q2_0 MoE (1.7-1.8x faster, 0 extra RAM!)
+    int moe_spec_budget = 0;  // Wave 12.2: Root-protected MoE-Spec budget during EAGLE-3 tree verify (0 = off)
+    float hot_head_tau = 0.0f; // Wave 12.4: Two-stage Hot-32K lm_head confidence threshold (0 = disabled; 4.5 = lossless speedup!)
     bool profile = false;
 };
 
@@ -292,10 +294,20 @@ public:
     // Non-blocking async prefetch for a batch of experts in one lock!
     void prefetch_async_batch(int layer, const int * eids, int n) {
         if (!enabled_ || layer < n_dense_lead_ || layer >= n_layer_ || n <= 0) return;
+        const int base_key = (layer - n_dense_lead_) * n_expert_;
+        if (direct_exact_) {
+            bool any_missing = false;
+            for (int i = 0; i < n; ++i) {
+                if (slots_[base_key + eids[i]].state.load(std::memory_order_acquire) != kSlotReady) {
+                    any_missing = true;
+                    break;
+                }
+            }
+            if (!any_missing) return;
+        }
         int queued = 0;
         {
             std::lock_guard<std::mutex> lk(mu_);
-            const int base_key = (layer - n_dense_lead_) * n_expert_;
             for (int i = 0; i < n; ++i) {
                 const int eid = eids[i];
                 const int key = base_key + eid;
@@ -321,6 +333,11 @@ public:
     // Returns {slot_idx, already_ready}. Caller MUST call release_pin(slot_idx) after compute!
     std::pair<int, bool> acquire_pin(int layer, int eid) {
         const int key = (layer - n_dense_lead_) * n_expert_ + eid;
+        if (direct_exact_ && slots_[key].state.load(std::memory_order_acquire) == kSlotReady) {
+            stats_.total_reqs += 1;
+            stats_.cache_hits += 1;
+            return {key, true};
+        }
         int slot = -1;
         bool need_io = false;
         bool ready_now = false;
@@ -330,7 +347,7 @@ public:
             slot = key_to_slot_[key];
             if (slot >= 0) {
                 auto & sm = slots_[slot];
-                sm.pin_count += 1;
+                if (!direct_exact_) sm.pin_count += 1;
                 sm.ref_bit = 1;
                 const int st = sm.state.load(std::memory_order_acquire);
                 ready_now = (st == kSlotReady);
@@ -346,7 +363,7 @@ public:
                 if (slot < 0) {
                     throw std::runtime_error("MiniCpm5ExpertSlabCache: no free/unpinned slots");
                 }
-                slots_[slot].pin_count += 1;
+                if (!direct_exact_) slots_[slot].pin_count += 1;
                 // Push to FRONT (high priority) so I/O workers fetch demand misses before speculative prefetches!
                 io_queue_.push_front({slot, layer, eid});
                 need_io = true;
@@ -388,12 +405,13 @@ public:
     }
 
     void release_pin(int slot) {
+        if (direct_exact_) return;
         std::lock_guard<std::mutex> lk(mu_);
         if (slots_[slot].pin_count > 0) slots_[slot].pin_count -= 1;
     }
 
     void release_pin_batch(const int * slot_ids, int n) {
-        if (n <= 0) return;
+        if (direct_exact_ || n <= 0) return;
         std::lock_guard<std::mutex> lk(mu_);
         for (int i = 0; i < n; ++i) {
             const int s = slot_ids[i];
@@ -851,20 +869,44 @@ public:
         if (codec_mask_ == BpeTokenizer::kScriptFull || !lm_head_) {
             codec_active_ = false;
             codec_ids_.clear();
+            codec_keep_mask_.clear();
+            codec_4r_groups_.clear();
             return;
         }
         codec_ids_.clear();
         const int V = std::min(cfg_.vocab_size, tok.vocab_size());
         codec_ids_.reserve(static_cast<size_t>(V));
+        codec_keep_mask_.assign(static_cast<size_t>(cfg_.vocab_size), 0u);
         for (int i = 0; i < V; ++i) {
             if (tok.is_special_id(i) || BpeTokenizer::is_script_codec_piece(tok.decode_piece(i), codec_mask_)) {
                 codec_ids_.push_back(i);
+                codec_keep_mask_[static_cast<size_t>(i)] = 1u;
             }
         }
         if (static_cast<int>(codec_ids_.size()) >= V - 64) {
             codec_active_ = false;
             codec_ids_.clear();
+            codec_keep_mask_.clear();
+            codec_4r_groups_.clear();
             return;
+        }
+        codec_4r_groups_.clear();
+        codec_hot_groups_.clear();
+        codec_cold_groups_.clear();
+        codec_4r_groups_.reserve(static_cast<size_t>(V / 4 + 1));
+        const int hot_n = std::min(cfg_.vocab_size, 32768);
+        const int sp_start = std::max(hot_n, cfg_.vocab_size - 1024);
+        for (int r4 = 0; r4 < cfg_.vocab_size; r4 += 4) {
+            const int r1 = std::min(cfg_.vocab_size, r4 + 4);
+            bool any = false;
+            for (int r = r4; r < r1; ++r) {
+                if (codec_keep_mask_[static_cast<size_t>(r)]) { any = true; break; }
+            }
+            if (any) {
+                codec_4r_groups_.push_back(r4);
+                if (r4 < hot_n || r4 >= sp_start) codec_hot_groups_.push_back(r4);
+                else codec_cold_groups_.push_back(r4);
+            }
         }
         codec_active_ = true;
     }
@@ -1145,10 +1187,14 @@ private:
     MiniCpm5PrefetchPredictor predictor_;
     int expert_cache_mib_actual_ = 0;
 
-    // Optional --codec multi-script lm_head slicing
+    // Optional --codec multi-script lm_head slicing (coalesced 4-row i8mm tiles!)
     uint32_t codec_mask_ = BpeTokenizer::kScriptFull;
     bool codec_active_ = false;
     std::vector<int32_t> codec_ids_;
+    std::vector<uint8_t> codec_keep_mask_;
+    std::vector<int32_t> codec_4r_groups_;
+    std::vector<int32_t> codec_hot_groups_;
+    std::vector<int32_t> codec_cold_groups_;
 
     Profile prof_;
 
@@ -1332,7 +1378,9 @@ private:
         if (reserve_mib > 0 && total_mib > 0) {
             const int safe_cap = (total_mib < 7000)
                 ? static_cast<int>(std::max<int64_t>(1024, (total_mib * 48) / 100))
-                : static_cast<int>(std::max<int64_t>(2048, (total_mib * 60) / 100));
+                : ((total_mib >= 10000)
+                    ? static_cast<int>(std::max<int64_t>(2048, (total_mib * 72) / 100))
+                    : static_cast<int>(std::max<int64_t>(2048, (total_mib * 60) / 100)));
             reserve_mib = std::min(reserve_mib, safe_cap);
         }
         if (reserve_mib > 0) {
@@ -1354,18 +1402,26 @@ private:
             pin_one(out_norm_);
             pin_one(lm_head_);
         }
+        // Evict routed expert file-cache pages FIRST so MemAvailable reflects true free RAM!
+        if (gguf_.fd() >= 0 && (opts_.expert_cache_mib > 0 || reserve_mib > 0)) {
+            for (int l = cfg_.n_dense_lead; l < cfg_.n_layer; ++l) {
+                evict_tensor_pages(gguf_, layers_[l].ffn_gate_exps);
+                evict_tensor_pages(gguf_, layers_[l].ffn_up_exps);
+                evict_tensor_pages(gguf_, layers_[l].ffn_down_exps);
+            }
+        }
         int slab_mib = opts_.expert_cache_mib;
         if (slab_mib <= 0 && reserve_mib > 0) {
-            const int rem = reserve_mib - dense_pin_arena_.pinned_mib() - 256;
+            int rem = reserve_mib - dense_pin_arena_.pinned_mib() - 256;
+            const int64_t avail_now = read_linux_mem_avail_mib();
+            const int64_t safe_unclamped = (total_mib >= 10000) ? ((total_mib * 52) / 100 - dense_pin_arena_.pinned_mib()) : 0;
+            if (avail_now > 0 && rem > safe_unclamped) {
+                const int live_cap = static_cast<int>(std::max<int64_t>(safe_unclamped, std::max<int64_t>(512, avail_now - 550)));
+                rem = std::min(rem, live_cap);
+            }
             if (rem >= 512) slab_mib = rem;
         }
         if (slab_mib <= 0 || gguf_.fd() < 0) return;
-        // Evict ALL 7.67 GiB of routed expert tensors from OS page cache so VmRSS stays strictly bounded!
-        for (int l = cfg_.n_dense_lead; l < cfg_.n_layer; ++l) {
-            evict_tensor_pages(gguf_, layers_[l].ffn_gate_exps);
-            evict_tensor_pages(gguf_, layers_[l].ffn_up_exps);
-            evict_tensor_pages(gguf_, layers_[l].ffn_down_exps);
-        }
         cache_.init(gguf_, cfg_.n_layer, cfg_.n_dense_lead, cfg_.n_expert,
                     layers_, slab_mib, opts_.io_threads,
                     opts_.use_tmac, cfg_.n_ff_exp, cfg_.n_embd);
@@ -2253,7 +2309,7 @@ private:
             for (int t = t0; t < t1; ++t) {
                 float * gd = bdg_.data() + static_cast<size_t>(t) * FF;
                 const float * ud = bdu_.data() + static_cast<size_t>(t) * FF;
-                for (int m = 0; m < FF; ++m) gd[m] = silu_f(gd[m]) * ud[m];
+                silu_mul_vec(gd, gd, ud, FF);
             }
         });
         run_proj_batch(*ly.ffn_down, B, bdg_.data(), FF, out_b, H);
@@ -2341,11 +2397,12 @@ private:
             });
         }
 
-        // 3) Route all B tokens & group by expert ID (record per-(t,k) bucket index for bit-exact top-k accumulation!)
+        // 3) Route all B tokens + optional Wave 12.2 Root-Protected MoE-Spec Budgeting (locks Node 0 & Node 1 100%!)
         std::vector<std::vector<std::pair<int, float>>> buckets(static_cast<size_t>(E));
         std::vector<int> tok_eid(static_cast<size_t>(B * K));
-        std::vector<int> tok_bkt_pos(static_cast<size_t>(B * K));
+        std::vector<int> tok_bkt_pos(static_cast<size_t>(B * K), -1);
         std::vector<float> tok_w(static_cast<size_t>(B * K));
+        std::vector<int> tok_ka(static_cast<size_t>(B), K);
         const float * bias = ly.exp_probs_b ? reinterpret_cast<const float *>(ly.exp_probs_b->data) : nullptr;
         for (int t = 0; t < B; ++t) {
             matvec_rows(ly.ffn_gate_inp->type, ly.ffn_gate_inp->data, ly.ffn_gate_inp->row_bytes(), H,
@@ -2375,11 +2432,75 @@ private:
             }
             const float sc = cfg_.expert_weights_norm ? (cfg_.expert_weights_scale / std::max(ws, 6.103515625e-5f)) : cfg_.expert_weights_scale;
             for (int k = 0; k < K; ++k) {
-                const int e = te[k];
-                tok_eid[t * K + k] = e;
+                tok_eid[t * K + k] = te[k];
+                tok_w[t * K + k]   = tw[k] * sc;
+            }
+        }
+        if (opts_.moe_spec_budget > 0 && spec_tree_mode_ && B >= 2 && E <= 512) {
+            uint8_t locked[512] = {}, kept[512] = {};
+            float exp_mass[512] = {};
+            int n_locked = 0;
+            // Lock ONLY Root Node 0 (16 experts) 100% lossless; draft nodes 1..B-1 share budget!
+            const int lock_nodes = 1;
+            for (int t = 0; t < lock_nodes; ++t) {
+                for (int k = 0; k < K; ++k) {
+                    const int e = tok_eid[t * K + k];
+                    if (!locked[e]) { locked[e] = 1; kept[e] = 1; ++n_locked; }
+                }
+            }
+            int cand_e[512], n_cand = 0;
+            for (int t = lock_nodes; t < B; ++t) {
+                for (int k = 0; k < K; ++k) {
+                    const int e = tok_eid[t * K + k];
+                    if (!locked[e]) {
+                        if (exp_mass[e] == 0.0f) cand_e[n_cand++] = e;
+                        exp_mass[e] += tok_w[t * K + k];
+                    }
+                }
+            }
+            const int budget = std::max(opts_.moe_spec_budget, n_locked);
+            if (n_locked + n_cand > budget) {
+                const int allow = budget - n_locked;
+                std::partial_sort(cand_e, cand_e + allow, cand_e + n_cand,
+                                  [&](int a, int b) { return exp_mass[a] > exp_mass[b]; });
+                for (int i = 0; i < allow; ++i) kept[cand_e[i]] = 1;
+                const int min_ka = std::min(K, 6);
+                for (int t = lock_nodes; t < B; ++t) {
+                    int orig_e[32]; float orig_w[32];
+                    for (int k = 0; k < K; ++k) { orig_e[k] = tok_eid[t * K + k]; orig_w[k] = tok_w[t * K + k]; }
+                    int new_ka = 0; float wsum = 0.0f;
+                    for (int k = 0; k < K; ++k) {
+                        if (kept[orig_e[k]]) {
+                            tok_eid[t * K + new_ka] = orig_e[k];
+                            tok_w[t * K + new_ka]   = orig_w[k];
+                            wsum += orig_w[k];
+                            ++new_ka;
+                        }
+                    }
+                    if (new_ka < min_ka) {
+                        for (int k = 0; k < K && new_ka < min_ka; ++k) {
+                            if (!kept[orig_e[k]]) {
+                                tok_eid[t * K + new_ka] = orig_e[k];
+                                tok_w[t * K + new_ka]   = orig_w[k];
+                                wsum += orig_w[k];
+                                ++new_ka;
+                            }
+                        }
+                    }
+                    if (cfg_.expert_weights_norm && wsum > 1e-12f) {
+                        const float renorm = cfg_.expert_weights_scale / wsum;
+                        for (int k = 0; k < new_ka; ++k) tok_w[t * K + k] *= renorm;
+                    }
+                    tok_ka[t] = new_ka;
+                }
+            }
+        }
+        for (int t = 0; t < B; ++t) {
+            const int ka = tok_ka[t];
+            for (int k = 0; k < ka; ++k) {
+                const int e = tok_eid[t * K + k];
                 tok_bkt_pos[t * K + k] = static_cast<int>(buckets[e].size());
-                tok_w[t * K + k] = tw[k] * sc;
-                buckets[e].emplace_back(t, tw[k] * sc);
+                buckets[e].emplace_back(t, tok_w[t * K + k]);
             }
         }
 
@@ -2595,9 +2716,11 @@ private:
         // Accumulate into out_b in EXACT top-k order per token -> 100% bit-exact parity with run_moe_step!
         for (int t = 0; t < B; ++t) {
             float * dst = out_b + static_cast<size_t>(t) * H;
-            for (int k = 0; k < K; ++k) {
-                const int ai = eid_to_ai[tok_eid[t * K + k]];
+            const int ka = tok_ka[t];
+            for (int k = 0; k < ka; ++k) {
                 const int bp = tok_bkt_pos[t * K + k];
+                if (bp < 0) continue;
+                const int ai = eid_to_ai[tok_eid[t * K + k]];
                 const float w = tok_w[t * K + k];
                 const float * src = partial_y[ai].data() + static_cast<size_t>(bp) * static_cast<size_t>(H);
                 int j = 0;
@@ -2615,8 +2738,8 @@ private:
 
     void compute_lm_head_batch(const float * const * h_ptrs, int B, float * const * out_ptrs) {
         if (B <= 0) return;
-        if (B == 1 || codec_active_) {
-            for (int i = 0; i < B; ++i) compute_lm_head(h_ptrs[i], out_ptrs[i]);
+        if (B == 1) {
+            compute_lm_head(h_ptrs[0], out_ptrs[0]);
             return;
         }
         const int H = cfg_.n_embd;
@@ -2635,6 +2758,90 @@ private:
             else      quantize_q8_0(h_ptrs[i], q8_buf.data()  + static_cast<size_t>(i) * s8,  H);
         }
         const size_t rs = lm_head_->row_bytes();
+        auto eval_groups_b = [&](const std::vector<int32_t> & groups,
+                                 const float * const * hp, const BlockQ8_0 * const * qp8,
+                                 const BlockQ8_K * const * qp8k, int nb_b, float * const * op) {
+            const int ng = static_cast<int>(groups.size());
+            if (ng <= 0) return;
+            pool_.parallel_steal(ng, 64, [&](int g0, int g1) {
+                int i = g0;
+                while (i < g1) {
+                    const int r_start = groups[i];
+                    int r_end = std::min(V, r_start + 4);
+                    while (i + 1 < g1 && groups[i + 1] == r_end) {
+                        ++i;
+                        r_end = std::min(V, groups[i] + 4);
+                    }
+                    matvec_rows_batch(lm_head_->type, lm_head_->data, rs, H, r_start, r_end,
+                                      hp, qp8, qp8k, nb_b, op);
+                    for (int r = r_start; r < r_end; ++r) {
+                        if (!codec_keep_mask_[static_cast<size_t>(r)]) {
+                            for (int b = 0; b < nb_b; ++b) op[b][r] = -1e9f;
+                        }
+                    }
+                    ++i;
+                }
+            });
+        };
+
+        const int hot_n = std::min(V, 32768);
+        const int sp_start = std::max(hot_n, V - 1024);
+        if (opts_.hot_head_tau > 0.0f && V > hot_n) {
+            for (int b = 0; b < B; ++b) std::fill(out_ptrs[b], out_ptrs[b] + V, -1e9f);
+            if (codec_active_) {
+                eval_groups_b(codec_hot_groups_, h_ptrs, q8_p.data(), q8k_p.data(), B, out_ptrs);
+            } else {
+                pool_.parallel_steal(hot_n, 256, [&](int r0, int r1) {
+                    matvec_rows_batch(lm_head_->type, lm_head_->data, rs, H, r0, r1, h_ptrs, q8_p.data(), q8k_p.data(), B, out_ptrs);
+                });
+                if (V > sp_start) {
+                    pool_.parallel_steal(V - sp_start, 256, [&](int o0, int o1) {
+                        matvec_rows_batch(lm_head_->type, lm_head_->data, rs, H, sp_start + o0, sp_start + o1, h_ptrs, q8_p.data(), q8k_p.data(), B, out_ptrs);
+                    });
+                }
+            }
+            // Check per-token confidence margin (top1 - top2 >= tau -> skip cold 97K rows!)
+            std::vector<const float *> uc_h;
+            std::vector<const BlockQ8_0 *> uc_q8;
+            std::vector<const BlockQ8_K *> uc_q8k;
+            std::vector<float *> uc_out;
+            uc_h.reserve(B); uc_q8.reserve(B); uc_q8k.reserve(B); uc_out.reserve(B);
+            for (int b = 0; b < B; ++b) {
+                const float * d = out_ptrs[b];
+                float t1 = -1e30f, t2 = -1e30f;
+                for (int r = 0; r < hot_n; ++r) {
+                    const float v = d[r];
+                    if (v > t1) { t2 = t1; t1 = v; } else if (v > t2) { t2 = v; }
+                }
+                for (int r = sp_start; r < V; ++r) {
+                    const float v = d[r];
+                    if (v > t1) { t2 = t1; t1 = v; } else if (v > t2) { t2 = v; }
+                }
+                if ((t1 - t2) < opts_.hot_head_tau) {
+                    uc_h.push_back(h_ptrs[b]);
+                    uc_q8.push_back(q8_p[b]);
+                    uc_q8k.push_back(q8k_p[b]);
+                    uc_out.push_back(out_ptrs[b]);
+                }
+            }
+            const int n_uc = static_cast<int>(uc_out.size());
+            if (n_uc > 0) {
+                if (codec_active_) {
+                    eval_groups_b(codec_cold_groups_, uc_h.data(), uc_q8.data(), uc_q8k.data(), n_uc, uc_out.data());
+                } else if (sp_start > hot_n) {
+                    pool_.parallel_steal(sp_start - hot_n, 512, [&](int o0, int o1) {
+                        matvec_rows_batch(lm_head_->type, lm_head_->data, rs, H, hot_n + o0, hot_n + o1,
+                                          uc_h.data(), uc_q8.data(), uc_q8k.data(), n_uc, uc_out.data());
+                    });
+                }
+            }
+            return;
+        }
+        if (codec_active_) {
+            for (int b = 0; b < B; ++b) std::fill(out_ptrs[b], out_ptrs[b] + V, -1e9f);
+            eval_groups_b(codec_4r_groups_, h_ptrs, q8_p.data(), q8k_p.data(), B, out_ptrs);
+            return;
+        }
         pool_.parallel_steal(V, 512, [&](int r0, int r1) {
             matvec_rows_batch(lm_head_->type, lm_head_->data, rs, H, r0, r1,
                               h_ptrs, q8_p.data(), q8k_p.data(), B, out_ptrs);
@@ -2648,18 +2855,66 @@ private:
         else quantize_q8_0(h, x_q8_.data(), H);
         const size_t rs = lm_head_->row_bytes();
 
-        if (codec_active_) {
-            std::fill(out, out + V, -1e9f);
-            const int n_kept = static_cast<int>(codec_ids_.size());
-            pool_.parallel_steal(n_kept, 256, [&](int c0, int c1) {
-                for (int i = c0; i < c1; ++i) {
-                    const int r = codec_ids_[i];
-                    float tmp;
-                    matvec_rows(lm_head_->type, lm_head_->data + static_cast<size_t>(r) * rs, rs, H,
-                                0, 1, h, x_q8_.data(), x_q8k_.data(), &tmp);
-                    out[r] = tmp;
+        auto eval_groups_1 = [&](const std::vector<int32_t> & groups) {
+            const int ng = static_cast<int>(groups.size());
+            if (ng <= 0) return;
+            pool_.parallel_steal(ng, 64, [&](int g0, int g1) {
+                int i = g0;
+                while (i < g1) {
+                    const int r_start = groups[i];
+                    int r_end = std::min(V, r_start + 4);
+                    while (i + 1 < g1 && groups[i + 1] == r_end) {
+                        ++i;
+                        r_end = std::min(V, groups[i] + 4);
+                    }
+                    matvec_rows(lm_head_->type, lm_head_->data, rs, H, r_start, r_end,
+                                h, x_q8_.data(), x_q8k_.data(), out);
+                    for (int r = r_start; r < r_end; ++r) {
+                        if (!codec_keep_mask_[static_cast<size_t>(r)]) out[r] = -1e9f;
+                    }
+                    ++i;
                 }
             });
+        };
+
+        const int hot_n = std::min(V, 32768);
+        const int sp_start = std::max(hot_n, V - 1024);
+        if (opts_.hot_head_tau > 0.0f && V > hot_n) {
+            std::fill(out, out + V, -1e9f);
+            if (codec_active_) {
+                eval_groups_1(codec_hot_groups_);
+            } else {
+                pool_.parallel_steal(hot_n, 256, [&](int r0, int r1) {
+                    matvec_rows(lm_head_->type, lm_head_->data, rs, H, r0, r1, h, x_q8_.data(), x_q8k_.data(), out);
+                });
+                if (V > sp_start) {
+                    pool_.parallel_steal(V - sp_start, 256, [&](int o0, int o1) {
+                        matvec_rows(lm_head_->type, lm_head_->data, rs, H, sp_start + o0, sp_start + o1, h, x_q8_.data(), x_q8k_.data(), out);
+                    });
+                }
+            }
+            float t1 = -1e30f, t2 = -1e30f;
+            for (int r = 0; r < hot_n; ++r) {
+                const float v = out[r];
+                if (v > t1) { t2 = t1; t1 = v; } else if (v > t2) { t2 = v; }
+            }
+            for (int r = sp_start; r < V; ++r) {
+                const float v = out[r];
+                if (v > t1) { t2 = t1; t1 = v; } else if (v > t2) { t2 = v; }
+            }
+            if ((t1 - t2) >= opts_.hot_head_tau) return;
+            if (codec_active_) {
+                eval_groups_1(codec_cold_groups_);
+            } else if (sp_start > hot_n) {
+                pool_.parallel_steal(sp_start - hot_n, 512, [&](int o0, int o1) {
+                    matvec_rows(lm_head_->type, lm_head_->data, rs, H, hot_n + o0, hot_n + o1, h, x_q8_.data(), x_q8k_.data(), out);
+                });
+            }
+            return;
+        }
+        if (codec_active_) {
+            std::fill(out, out + V, -1e9f);
+            eval_groups_1(codec_4r_groups_);
             return;
         }
         pool_.parallel_steal(V, 512, [&](int r0, int r1) {

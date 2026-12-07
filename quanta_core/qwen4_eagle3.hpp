@@ -379,10 +379,9 @@ public:
                             /*anc_lists=*/node_anc, /*anc_lens=*/node_anc_len,
                             tree_h_out_.data());
 
-        struct Cand { int parent; int32_t tok; float prob; float cum_p; };
-        auto topk_from_h = [&](int B, const int * parents, const float * parent_cum,
+        struct Cand { int parent; int32_t tok; float prob; float cum_p; int depth; };
+        auto topk_from_h = [&](int B, const int * parents, const float * parent_cum, const int * parent_depth,
                                const float * h_rows, int k_per_node, std::vector<Cand> & out) {
-            out.clear();
             score_shortlist_batch(B, h_rows, logits_buf_.data());
             for (int b = 0; b < B; ++b) {
                 const float * lg = logits_buf_.data() + static_cast<size_t>(b) * S_;
@@ -403,7 +402,7 @@ public:
                         top_idx[pos] = i;
                     }
                 }
-                // Fast approximate softmax normalizer over top-4 + tail estimate
+                // Fast approximate softmax normalizer over top-k + active tail
                 float z = 0.0f;
                 for (int i = 0; i < S_; ++i) {
                     const float diff = lg[i] - max_v;
@@ -413,87 +412,100 @@ public:
                 for (int k = 0; k < k_per_node; ++k) {
                     if (top_idx[k] < 0) continue;
                     const float p = fast_exp_neg(top_v[k] - max_v) * inv_z;
-                    out.push_back({parents[b], d2t_[top_idx[k]], p, parent_cum[b] * p});
+                    out.push_back({parents[b], d2t_[top_idx[k]], p, parent_cum[b] * p, parent_depth[b] + 1});
                 }
             }
         };
 
-        int frontier_nodes[4] = {0};
-        float frontier_cum[4] = {1.0f};
-        int n_front = 1;
-        std::vector<Cand> cands;
-        cands.reserve(16);
+        // Wave 12.2: Exact Global Best-First (Sequoia / EAGLE-2 optimal E[accepted] = sum(cum_p)) tree builder!
+        // Fixes BFS depth-1 starvation (where cap=4 previously burned all 3 draft slots at depth=1, capping tau <= 2.0!)
+        // and fills all B=4 / B=8 ARMv8.6 i8mm SIMD lanes whenever cum_p >= min_eff!
+        std::vector<Cand> pool_cands;
+        pool_cands.reserve(32);
+        const int root_id = 0;
+        const float root_cum = 1.0f;
+        const int root_dep = 0;
+        topk_from_h(1, &root_id, &root_cum, &root_dep, tree_h_out_.data(), std::min(3, cap - 1), pool_cands);
 
-        for (int dep = 1; dep <= depth_cap && tree.n_nodes < cap && n_front > 0; ++dep) {
-            // Gather frontier hidden states into contiguous buffer
-            std::vector<float> fh(static_cast<size_t>(n_front) * H_);
-            for (int f = 0; f < n_front; ++f) {
-                std::memcpy(fh.data() + static_cast<size_t>(f) * H_,
-                            tree_h_out_.data() + static_cast<size_t>(frontier_nodes[f]) * H_,
-                            static_cast<size_t>(H_) * sizeof(float));
-            }
-            const int k_want = (dep == 1) ? 3 : 2;
-            topk_from_h(n_front, frontier_nodes, frontier_cum, fh.data(), k_want, cands);
-            std::sort(cands.begin(), cands.end(), [](const Cand & a, const Cand & b) { return a.cum_p > b.cum_p; });
+        // Keep sibling diversity guard soft so deep high-confidence chains win on cap=4, while uncertain tokens still branch!
+        const float min_eff = std::min(min_cum_p, 0.03f);
+        const int max_step_b = (cap <= 5) ? 1 : 2;
+        int child_count[SpecTree::kMaxNodes] = {};
 
-            // Pick up to `max_w` best candidates meeting probability threshold (always keep #1 at dep==1!)
-            const int max_w = (dep == 1) ? 3 : 2;
-            int next_front[4];
-            float next_cum[4];
-            int next_n = 0;
-            int32_t step_toks[4];
-            int step_slots[4];
-            int step_depths[4];
-            int step_anc[4][8];
-            int step_anc_len[4];
+        while (tree.n_nodes < cap && !pool_cands.empty()) {
+            std::sort(pool_cands.begin(), pool_cands.end(), [](const Cand & a, const Cand & b) {
+                return a.cum_p > b.cum_p;
+            });
+
+            int exp_ids[2];
+            float exp_cum[2];
+            int exp_dep[2];
+            int32_t step_toks[2];
+            int step_slots[2];
+            int step_depths[2];
+            int step_anc[2][8];
+            int step_anc_len[2];
+            int n_exp = 0;
             std::vector<float> step_hin;
-            step_hin.reserve(static_cast<size_t>(max_w) * H_);
+            step_hin.reserve(static_cast<size_t>(max_step_b) * H_);
 
-            for (const auto & c : cands) {
-                if (next_n >= max_w || tree.n_nodes >= cap) break;
-                if (dep == 1) {
-                    if (next_n > 0 && c.prob < branch_thresh) continue;
-                } else {
-                    if (c.cum_p < min_cum_p) continue;
+            float first_cum = -1.0f;
+            size_t pick_idx = 0;
+            while (pick_idx < pool_cands.size() && tree.n_nodes < cap && n_exp < max_step_b) {
+                const Cand c = pool_cands[pick_idx];
+                if (c.depth > depth_cap) {
+                    pool_cands.erase(pool_cands.begin() + static_cast<ptrdiff_t>(pick_idx));
+                    continue;
                 }
+                if (tree.n_nodes > 1 && c.cum_p < min_eff) break;
+                if (child_count[c.parent] > 0 && c.prob < branch_thresh && c.cum_p < 0.20f) {
+                    pool_cands.erase(pool_cands.begin() + static_cast<ptrdiff_t>(pick_idx));
+                    continue;
+                }
+                if (n_exp > 0 && c.cum_p < 0.50f * first_cum) break;
+
+                pool_cands.erase(pool_cands.begin() + static_cast<ptrdiff_t>(pick_idx));
+                if (first_cum < 0.0f) first_cum = c.cum_p;
+
                 const int nid = tree.n_nodes++;
                 tree.tokens[nid] = c.tok;
                 tree.parents[nid] = c.parent;
-                node_depth[nid] = dep;
+                node_depth[nid] = c.depth;
+                ++child_count[c.parent];
                 const int plen = node_anc_len[c.parent];
                 for (int a = 0; a < plen; ++a) node_anc[nid][a] = node_anc[c.parent][a];
                 node_anc[nid][plen] = nid;
                 node_anc_len[nid] = plen + 1;
 
-                next_front[next_n] = nid;
-                next_cum[next_n] = c.cum_p;
-                step_toks[next_n] = c.tok;
-                step_slots[next_n] = nid;
-                step_depths[next_n] = dep;
-                for (int a = 0; a < node_anc_len[nid]; ++a) step_anc[next_n][a] = node_anc[nid][a];
-                step_anc_len[next_n] = node_anc_len[nid];
-                const float * ph = tree_h_out_.data() + static_cast<size_t>(c.parent) * H_;
-                step_hin.insert(step_hin.end(), ph, ph + H_);
-                ++next_n;
-            }
-            if (next_n == 0) break;
-
-            // If we're going deeper, run ONE batched 1-layer i8mm pass across all `next_n` frontier nodes!
-            if (dep < depth_cap && tree.n_nodes < cap) {
-                std::vector<float> out_h(static_cast<size_t>(next_n) * H_);
-                run_layer_tree_step(next_n, step_hin.data(), step_toks,
-                                    step_slots, step_depths, step_anc, step_anc_len, out_h.data());
-                for (int f = 0; f < next_n; ++f) {
-                    std::memcpy(tree_h_out_.data() + static_cast<size_t>(next_front[f]) * H_,
-                                out_h.data() + static_cast<size_t>(f) * H_,
-                                static_cast<size_t>(H_) * sizeof(float));
+                // Only run draft layer if we still have budget to expand children below this node!
+                if (tree.n_nodes < cap && c.depth < depth_cap) {
+                    exp_ids[n_exp] = nid;
+                    exp_cum[n_exp] = c.cum_p;
+                    exp_dep[n_exp] = c.depth;
+                    step_toks[n_exp] = c.tok;
+                    step_slots[n_exp] = nid;
+                    step_depths[n_exp] = c.depth;
+                    for (int a = 0; a < node_anc_len[nid]; ++a) step_anc[n_exp][a] = node_anc[nid][a];
+                    step_anc_len[n_exp] = node_anc_len[nid];
+                    const float * ph = tree_h_out_.data() + static_cast<size_t>(c.parent) * H_;
+                    step_hin.insert(step_hin.end(), ph, ph + H_);
+                    ++n_exp;
                 }
             }
-            n_front = next_n;
-            for (int f = 0; f < n_front; ++f) {
-                frontier_nodes[f] = next_front[f];
-                frontier_cum[f] = next_cum[f];
+            if (n_exp == 0) {
+                // Either cap reached or remaining candidates below threshold
+                if (tree.n_nodes >= cap || first_cum < 0.0f) break;
+                continue;
             }
+            std::vector<float> out_h(static_cast<size_t>(n_exp) * H_);
+            run_layer_tree_step(n_exp, step_hin.data(), step_toks,
+                                step_slots, step_depths, step_anc, step_anc_len, out_h.data());
+            for (int f = 0; f < n_exp; ++f) {
+                std::memcpy(tree_h_out_.data() + static_cast<size_t>(exp_ids[f]) * H_,
+                            out_h.data() + static_cast<size_t>(f) * H_,
+                            static_cast<size_t>(H_) * sizeof(float));
+            }
+            topk_from_h(n_exp, exp_ids, exp_cum, exp_dep, out_h.data(), 2, pool_cands);
         }
 
         pool_->end_active();
