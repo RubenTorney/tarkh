@@ -1,0 +1,40 @@
+# 02 — Engine & Kernels Experiment Log (Waves 7 → v1.3b)
+
+Complete ledger of everything implemented and measured in `quanta_core` — **both verified wins and dead ends** so we never spin in circles.
+
+---
+
+## Verified Wins (Keep & Build On)
+
+| Wave / Commit | Optimization | Measured Gain | Notes |
+|---|---|---|---|
+| **Wave 8–10** | Native `quanta_core` Qwen4Exp engine (`Q4PACK4R` 4-row prepack, `__fp16` 30 MiB DeltaNet state, zero-60MB-copy spec verify, lazy `pread` PLE + `PleRowCache`) | `18.5 tok/s` `B=1` on S24 Ultra, `0.06s` boot, `-5.36 GiB` active RAM from lazy PLE | Foundation of Tarkh `v1.2.0` |
+| **Wave 11–12** | Explicit `RssAnon` Dense Pinning + Fixed-Budget Clock-LRU Expert Slab + `POSIX_FADV_DONTNEED` + `Prefetch2L-ML8-v2` (2-layer lookahead predictor) | Immune to Android `kswapd` page-cache eviction; runs 15B–35B MoE even on 6 GB S20 FE (`0` OOM) | Essential for mobile stability |
+| **Wave 12** | ARM64 **T-MAC g=2 16-row `vqtbl1q` LUT** for `Q2_0_SYM` (`{-3,-1,+1,+3}`) | **`1.7×–1.8×` faster** MoE compute when RAM-resident (`>=75%` pool residency), `0` extra RAM | Disable on `<75%` flash-streaming (repack overhead hurts ~25% on misses) |
+| **Wave 12.4** | Two-Stage **Hot-32K `lm_head`** (`--hot-head-tau 4.5`) | Lossless `lm_head` speedup + evicts cold vocab tail (`~200 MiB`) | Active on `MiniCPM5`; check parity on `Qwen4` (248K vocab!) |
+| **`v1.3a` (`e6d9eb1`)** | **Parallel Batched F32 Router (`dot_f32_f32_4r_bn`)** + parallel prefill stages + zero-spill ARM64 `T-MAC`/`i8mm` + AVX2-256 `Q2_0` + 2-Pass Fused GQA-4x | **Rock Station `pp256`: `35.99 → 48.69 tok/s` (`+35.3%`)**; **S24U `MiniCPM5 pp529`: `+8.3%`** (`39.68→42.97`); **S24U `Qwen4 pp553`: `+10.5%`** (`36.55→40.40`) | `0.0000e+00` bit-exact `B=1 == B>=2` on x86-64! F32 router was **23.4%** of `MiniCPM5 pp256`! |
+| **`v1.3a` (`e6d9eb1`)** | **`MiniCPM5` Partial-Prefix LCP KV Reuse** (`prepare_prompt_kv_cache` + `truncate_pos`) | **S24U Turn 2 TTFT (`<think>` stripped): `7,624 ms → 597 ms` (`12.78×` faster!)**; `Hybrid8L` `38.39s → 2.44s` (`15.7×`!) | Bit-exact (`0.00e+00`), resets `suffix_` cleanly |
+| **`v1.3a` (`e6d9eb1`)** | **Full OpenAI / llama.cpp Sampling Parity** (`repeat_penalty`, `frequency_penalty`, `presence_penalty`, `logit_bias`, 64-bit `seed`) | `O(1)` sorted override merge (zero 248K buffer copies); 100% deterministic `seed` parity | Unlocks OpenCode / Cline / agent tool-calling parity |
+| **`v1.3b` (`17c0f1f`)** | **`Qwen4` 33 MiB Dual In-RAM Recurrent Prefix Checkpoints** (`q4_prompt_ckpt_` at `<|im_start|>` + `q4_sys_ckpt_` at `<|im_end|>` + 8 KB EAGLE-3 sync) | **Multi-turn `<think>`-stripped TTFT: `11,251 → 982 ms` (`11.46×`!)**; **Brand-new chat same system prompt: `10,289 → 825 ms` (`12.46×`!)** | **100% character-for-character exact**; special-token boundaries immune to BPE merges! |
+| **`v1.3b` (`17c0f1f`)** | **`MiniCPM5` Zero-Padding Multi-Pool Exact-Stride LRU** (`SizePool` per quant class + per-pool pin/prefetch deadlock proof) | Fixes `2.0 GiB` Q4_K padding bloat on Hybrid4L/8L -> **`+62.5%` more slots** (`764` vs `470` @ 6 GB; `3,295` @ 4.8 GB; `4,138 / 4,320 = 95.8%` @ 5.9 GB!) + keeps **T-MAC ON** | `math_exact=True & code_exact=True` across `0 / 1800 / 2800 / 4800 MiB` |
+| **`v1.3b` (`17c0f1f`)** | **`MiniCPM5` Adaptive Suffix Burst** (`mlen>=8` probe, `8→16→24` ramp on `>=60%` hit, 12-step cooldown on `<3` hit) | Cuts false-positive math drafts **93%** (`107 → 8`), keeps `+18%–45%` code-edit burst speed at `0 MiB` RAM | Fixes regression discovered live on S24 Ultra! |
+
+---
+
+## Dead Ends & Traps (Do NOT Repeat!)
+
+1. **Neural `B=4` Speculative Verify on `MiniCPM5` (`K=16` experts/token)**:
+   - *Why it failed*: `MiniCPM5` activates **16 experts per token** (vs 8 on Qwen4). Verifying `B=4` random chat tokens expands unique experts from `16` to **`~52–58` (`3.4×` more MoE weight traffic!)**, making `DSpark` and `EAGLE-3` **slower** than `B=1` on general chat (`0.7×–0.9×`).
+   - *Lesson*: On `K=16` high-fanout MoE, ONLY use speculative verification when acceptance is massive (`>=60–90%` long bursts via **Adaptive Suffix** on code edits) OR if you ever achieve `>=4` accepted tokens per verify!
+2. **Uniform Worst-Case `slot_stride_` on Mixed-Quant Hybrid MoE (`Hybrid4L` / `Hybrid8L`)**:
+   - *Why it failed*: One `Q4_K`/`Q6_K` layer doubled the slot stride for all 19 `Q2_0` layers (`1.95 MiB` vs `0.94 MiB`), wasting 2.0 GiB of RAM and tripping `<80%` residency which silently disabled T-MAC!
+   - *Fixed in `17c0f1f`*: Multi-Pool exact-stride `SizePool`s + per-pool `pool_num_slots(l) / 2` pin cap!
+3. **Ignoring `MemAvailable` on Busy Everyday Android Phones (`safe_unclamped` trap)**:
+   - *Why it failed*: Forcing `5.9 GiB` RssAnon when Instagram/Telegram/GMS leave `~4.7 GiB` free pushes `1.3 GiB` into ZRAM -> `2.3×` slowdown!
+   - *Next fix*: Dynamic Live `VmSwap` Watermark Guard + Foreground Service priority + Vulkan `HOST_CACHED` test.
+4. **Calling `std::vector` `thread_local` resized only on main thread inside `pool_.parallel_steal`**:
+   - Causes instant `SIGSEGV` (`nullptr + offset`) on worker threads! Always allocate scratch buffers as member vectors or size inside worker lambda.
+5. **Pre-packing (`--prepack`) master training GGUFs on Rock Station**:
+   - `Q4PACK4R` mutates `Q4_0` dense tensors in-place into `TileQ4_0_4r` layout which Python `DequantBridge` cannot read! Always keep master GGUFs unpacked for Python training and only `--prepack` release/phone copies.
+6. **Back-to-back uncooled S24 Ultra A/B benchmarks**:
+   - Snapdragon 8 Gen 3 drops `cpu7` from `3.398 GHz → 2.035 GHz` above `75°C` (`-40%` speed!). Always check `thermal_zone4/temp` (`<55°C`) and `cpu7/cpufreq/scaling_cur_freq` before benchmarking.
