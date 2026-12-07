@@ -246,7 +246,10 @@ class ChatViewModel extends ChangeNotifier {
           ? VisionAvailability.active
           : VisionAvailability.availableOff;
     }
-    if (_settings.useEmbedded && _localModel != null && hasLocalProjector) {
+    if (_settings.useEmbedded &&
+        _localModel != null &&
+        !_localModel!.requiresQuantaCore &&
+        hasLocalProjector) {
       return VisionAvailability.availableOff;
     }
     return VisionAvailability.unavailable;
@@ -263,6 +266,7 @@ class ChatViewModel extends ChangeNotifier {
     }
     if (_settings.useEmbedded &&
         _localModel != null &&
+        !_localModel!.requiresQuantaCore &&
         !_isLoading &&
         !_isGenerating &&
         !_isBenchmarking &&

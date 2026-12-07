@@ -28,7 +28,8 @@
 Download one `.gguf` file from Hugging Face onto your phone's `Downloads` folder:
 
 - **Best Coding & Reasoning Quality on 12 GB Phones (0% Pruned)**:
-  - **`MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf`** (`5.10 GiB` — `27.5–29.5 tok/s` B=1, `23.9 tok/s` at `32K` context, zero pruning).
+  - From [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF):
+    - **`MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf`** (`5.10 GiB` — `27.5–29.5 tok/s` B=1, `23.9 tok/s` at `32K` context, zero pruning).
 - **Flagship 35B Multimodal MoE (`Qwen4-35B-A3B`)**:
   - From [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF):
     - **`Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf`** (`10.10 GiB` disk / `4.74 GiB` active RAM — fastest 35B, `57.99 tok/s` prefill, `28.84 tok/s` HTTP + DFlash2).

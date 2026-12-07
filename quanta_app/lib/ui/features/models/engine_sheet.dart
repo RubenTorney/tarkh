@@ -47,9 +47,25 @@ class _EngineSheetState extends State<EngineSheet> {
 
   Future<void> _import() async {
     final files = await _vm.importModels();
-    final model = files.where((file) => !file.isProjector);
-    if (model.length == 1 && mounted && _vm.settings.useEmbedded) {
-      await _vm.loadModel(model.single);
+    final models = files
+        .where((file) => !file.isProjector && !file.isCompanion)
+        .toList();
+    final companions = files.where((file) => file.isCompanion).toList();
+    if (companions.isNotEmpty && mounted) {
+      final names = companions.map((f) => f.name).join(', ');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.tr(
+              'Imported drafter: $names (auto-paired on next load)',
+              'Drafter importé : $names (associé au prochain chargement)',
+            ),
+          ),
+        ),
+      );
+    }
+    if (models.length == 1 && mounted && _vm.settings.useEmbedded) {
+      await _vm.loadModel(models.single);
     }
   }
 
@@ -226,7 +242,12 @@ class _EngineSheetState extends State<EngineSheet> {
     }
     final busy = _vm.isLoading || _vm.isImporting || _vm.isBenchmarking;
     final active = _vm.localModel;
-    final models = _vm.localFiles.where((file) => !file.isProjector).toList();
+    final models = _vm.localFiles
+        .where((file) => !file.isProjector && !file.isCompanion)
+        .toList();
+    final companions = _vm.localFiles
+        .where((file) => file.isCompanion)
+        .toList();
     final projectors = _vm.localFiles
         .where((file) => file.isProjector)
         .toList();
@@ -293,7 +314,9 @@ class _EngineSheetState extends State<EngineSheet> {
       FilledButton.icon(
         onPressed: busy ? null : _import,
         icon: const Icon(Icons.file_open_outlined),
-        label: Text(context.tr('Import GGUF files', 'Importer des GGUF')),
+        label: Text(
+          context.tr('Import GGUF / .pack files', 'Importer GGUF / .pack'),
+        ),
       ),
       if (_vm.isImporting) ...[
         const SizedBox(height: 10),
@@ -334,6 +357,37 @@ class _EngineSheetState extends State<EngineSheet> {
           active?.id == file.id &&
               (_vm.isLoading ||
                   _vm.connectionState == EngineConnectionState.connected),
+        ),
+      if (companions.isNotEmpty)
+        ExpansionTile(
+          title: Text(
+            context.tr(
+              'Drafters & companions (${companions.length})',
+              'Drafters & compagnons (${companions.length})',
+            ),
+          ),
+          subtitle: Text(
+            context.tr(
+              'Auto-paired with matching models on load',
+              'Associés automatiquement au chargement',
+            ),
+          ),
+          children: [
+            for (final file in companions)
+              ListTile(
+                leading: const Icon(Icons.bolt_outlined),
+                title: Text(file.name),
+                subtitle: Text(file.sizeLabel(_vm.settings.language)),
+                trailing: IconButton(
+                  tooltip: context.tr(
+                    'Remove this companion',
+                    'Retirer ce fichier compagnon',
+                  ),
+                  onPressed: busy ? null : () => _delete(file),
+                  icon: const Icon(Icons.delete_outline),
+                ),
+              ),
+          ],
         ),
       if (projectors.isNotEmpty)
         ExpansionTile(
@@ -904,12 +958,16 @@ class _EngineSheetState extends State<EngineSheet> {
         }
       },
       itemBuilder: (_) => [
-        PopupMenuItem(
-          value: 'vision',
-          child: Text(
-            context.tr('Load with a projector…', 'Charger avec un projecteur…'),
+        if (!file.requiresQuantaCore)
+          PopupMenuItem(
+            value: 'vision',
+            child: Text(
+              context.tr(
+                'Load with a projector…',
+                'Charger avec un projecteur…',
+              ),
+            ),
           ),
-        ),
         PopupMenuItem(
           value: 'delete',
           enabled: !active,

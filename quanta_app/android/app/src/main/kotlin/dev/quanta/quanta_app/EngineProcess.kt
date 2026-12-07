@@ -43,6 +43,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             hasI8mm && quantaCoreI8mm.canExecute() -> quantaCoreI8mm
             hasDotprod && quantaCore.canExecute() -> quantaCore
             hasI8mm && quantaCore.canExecute() -> quantaCore
+            // Some OEM kernels restrict /proc/cpuinfo feature flags; fall back to portable ARMv8.2 quanta_core
+            // rather than silently routing Qwen4/MiniCPM5 to legacy llama.cpp.
+            cpuFeaturesAllCores.isEmpty() && quantaCore.canExecute() -> quantaCore
             else -> null
         }
     private fun allowedCpus(): List<Int>? = runCatching {
@@ -129,9 +132,13 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val key = UUID.randomUUID().toString().replace("-", "") +
             UUID.randomUUID().toString().replace("-", "")
         val isInkling = model.file.name.contains("inkling", ignoreCase = true)
-        val isQwen4 = model.file.name.contains("qwen4", ignoreCase = true)
+        val isQwen4 = model.file.name.contains("qwen4", ignoreCase = true) ||
+            model.file.name.contains("qwen-4", ignoreCase = true) ||
+            model.file.name.contains("qwen_4", ignoreCase = true)
         val isMiniCpm5 = model.file.name.contains("minicpm5", ignoreCase = true) ||
-            model.file.name.contains("minicpm-5", ignoreCase = true)
+            model.file.name.contains("minicpm-5", ignoreCase = true) ||
+            model.file.name.contains("minicpm_5", ignoreCase = true)
+        val requiresQuantaCore = isQwen4 || isMiniCpm5 || ModelLibrary.requiresQuantaCore(model.file.name)
         val allowed = allowedCpus()
         val rankedAll = allowed?.let(::fastestCpus)
         val fastCores = allowed?.let(::fastPerformanceCpus)
@@ -148,7 +155,18 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             else -> "q8_0"
         }
         val qcBinary = activeQuantaCore
-        val useQuantaCore = (isInkling || isQwen4 || isMiniCpm5) && projector == null && qcBinary != null
+        if (requiresQuantaCore && qcBinary == null) {
+            error(
+                strings.text(
+                    "This model requires Tarkh’s ARMv8.2+ Quanta Core engine (dotprod/fp16), which is unavailable on this CPU.",
+                    "Ce modèle nécessite le moteur natif Quanta Core ARMv8.2+ (dotprod/fp16), indisponible sur ce processeur.",
+                ),
+            )
+        }
+        // Always route Qwen4 / MiniCPM5 / Tarkh-Mobile builds to quanta_core (ignoring any mmproj projector,
+        // which quanta_core does not consume yet) instead of falling back to legacy llama.cpp!
+        val effectiveProjector = if (requiresQuantaCore) null else projector
+        val useQuantaCore = (requiresQuantaCore || (isInkling && effectiveProjector == null)) && qcBinary != null
         val binary = when {
             useQuantaCore -> qcBinary!!
             useOptimized -> optimized
@@ -159,7 +177,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val cacheScope = PromptCache.digest(buildString {
             append("v5:$contextSize:$cache:gpu=$useGpuPrefill:turbo=$longContextTurbo:codec=$safeCodec:ram=$ramReserveGib:${binary.name}:${binary.length()}:${binary.lastModified()}\n")
             if (isInkling) append("k7:repack=0:b=64:ub=32\n")
-            for (entry in listOfNotNull(model, projector)) {
+            for (entry in listOfNotNull(model, effectiveProjector)) {
                 append(entry.id).append('\n')
                 for (part in entry.parts) {
                     append(part.name).append(':').append(part.length()).append(':')
@@ -173,12 +191,17 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         }
         val memInfo = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
         val modelBytes = model.parts.sumOf { it.length() }
-        val allEagleFiles = model.file.parentFile?.listFiles()?.filter {
-            it.isFile &&
-                (it.name.contains("hot16k", ignoreCase = true) ||
-                    it.name.contains("eagle3", ignoreCase = true)) &&
-                it.name.endsWith(".bin", ignoreCase = true)
-        }.orEmpty()
+        val allCompanionDirs = listOfNotNull(model.file.parentFile) +
+            model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
+        val allEagleFiles = allCompanionDirs.asSequence()
+            .flatMap { it.listFiles().orEmpty().asSequence() }
+            .filter {
+                it.isFile &&
+                    (it.name.contains("hot16k", ignoreCase = true) ||
+                        it.name.contains("eagle3", ignoreCase = true)) &&
+                    it.name.endsWith(".bin", ignoreCase = true)
+            }
+            .toList()
         val isReap80 = model.file.name.contains("reap-80", ignoreCase = true) ||
             model.file.name.contains("reap80", ignoreCase = true)
         val isInkTurbo = model.file.name.contains("turbo", ignoreCase = true)
@@ -415,8 +438,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     "--flash-attn", "on", "--cache-type-k", cache, "--cache-type-v", cache,
                 ))
             }
-            if (projector != null) {
-                command.addAll(listOf("--mmproj", projector.file.path, "--no-mmproj-offload"))
+            if (effectiveProjector != null) {
+                command.addAll(listOf("--mmproj", effectiveProjector.file.path, "--no-mmproj-offload"))
             }
         }
         // Keep the child PID across exec without relying on hidden Java Process APIs.
@@ -441,7 +464,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             model.file.name
         }
         EngineForegroundService.start(appContext, "Tarkh", fgBody)
-        val started = Session(process, model, projector, port, key, cacheScope)
+        val started = Session(process, model, effectiveProjector, port, key, cacheScope)
         session = started
         Thread({
             runCatching {
@@ -459,7 +482,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 }
             }
         }, "quanta-engine-log").apply { isDaemon = true; start() }
-        return mapOf("port" to port, "key" to key, "projector" to projector?.file?.name)
+        return mapOf("port" to port, "key" to key, "projector" to effectiveProjector?.file?.name)
     }
 
     fun calibrate(): Map<String, Any?> {

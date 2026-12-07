@@ -95,4 +95,45 @@ void main() {
     expect(calls.first.arguments, {'chat': 'chat-1'});
     expect(calls.last.arguments, isNull);
   });
+
+  test('classifies companion .pack drafters and quanta_core-only models cleanly', () {
+    final pack = LocalModel.fromMap({
+      'id': 'grp/qwen4-dflash2-q4.pack',
+      'name': 'qwen4-dflash2-q4.pack',
+      'bytes': 222298112,
+      'projector': false,
+      'companion': true,
+      'parts': 1,
+    });
+    expect(pack.isCompanion, isTrue);
+    expect(pack.isProjector, isFalse);
+
+    final qwen4 = LocalModel.fromMap({
+      'id': 'grp/Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf',
+      'name': 'Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf',
+      'bytes': 10844792422,
+      'projector': false,
+      'parts': 1,
+    });
+    expect(qwen4.isCompanion, isFalse);
+    expect(qwen4.requiresQuantaCore, isTrue);
+
+    final minicpm5 = LocalModel.fromMap({
+      'id': 'grp/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf',
+      'name': 'MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf',
+      'bytes': 5476083302,
+      'projector': false,
+      'parts': 1,
+    });
+    expect(minicpm5.requiresQuantaCore, isTrue);
+
+    final generic = LocalModel.fromMap({
+      'id': 'grp/gemma-3-4b-it-Q4_K_M.gguf',
+      'name': 'gemma-3-4b-it-Q4_K_M.gguf',
+      'bytes': 2500000000,
+      'projector': false,
+      'parts': 1,
+    });
+    expect(generic.requiresQuantaCore, isFalse);
+  });
 }

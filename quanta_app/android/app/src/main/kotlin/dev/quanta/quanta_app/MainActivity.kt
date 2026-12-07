@@ -153,6 +153,10 @@ class MainActivity : FlutterActivity() {
         val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
+            // Explicitly advertise application/octet-stream alongside */* so OEM document pickers
+            // (e.g. Xiaomi HyperOS / MIUI File Manager) treat .gguf and .pack binaries directly
+            // instead of prompting the user to pick a generic file type.
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/octet-stream", "*/*"))
             putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             putExtra(Intent.EXTRA_LOCAL_ONLY, true)
         }

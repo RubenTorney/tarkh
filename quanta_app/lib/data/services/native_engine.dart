@@ -11,6 +11,7 @@ class LocalModel {
     required this.bytes,
     required this.isProjector,
     required this.parts,
+    this.isCompanion = false,
   });
 
   factory LocalModel.fromMap(Map<Object?, Object?> map) => LocalModel(
@@ -19,13 +20,31 @@ class LocalModel {
     bytes: map['bytes'] as int,
     isProjector: map['projector'] as bool,
     parts: map['parts'] as int,
+    isCompanion: map['companion'] == true,
   );
 
   final String id;
   final String name;
   final int bytes;
   final bool isProjector;
+  final bool isCompanion;
   final int parts;
+
+  /// True for models natively executed by Tarkh's `quanta_core` engine
+  /// (Qwen4, MiniCPM5, Tarkh-Mobile Q2/Q4Core), which run in text mode
+  /// and should never be routed through legacy llama.cpp for mmproj.
+  bool get requiresQuantaCore {
+    final lower = name.toLowerCase();
+    return lower.contains('qwen4') ||
+        lower.contains('qwen-4') ||
+        lower.contains('qwen_4') ||
+        lower.contains('minicpm5') ||
+        lower.contains('minicpm-5') ||
+        lower.contains('minicpm_5') ||
+        lower.contains('tarkh-mobile') ||
+        lower.contains('q4core') ||
+        lower.contains('q2sym');
+  }
 
   String sizeLabel(AppLanguage language) => bytes >= 1024 * 1024 * 1024
       ? '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} ${language.text('GiB', 'Gio')}'

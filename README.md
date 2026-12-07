@@ -6,10 +6,10 @@
 
 <p align="center">
   <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.2.0%20Dual--ISA%20ARM64-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v1.2.0 Android APK"/></a>
-  <a href="https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/Hugging%20Face-Qwen4--35B--A3B-111111?style=for-the-badge" alt="Qwen4-35B-A3B Mobile Models"/></a>
-  <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/Hugging%20Face-Inkling--2--Mini-111111?style=for-the-badge" alt="Inkling-2-Mini Mobile Models"/></a>
+  <a href="https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Qwen4--35B--A3B-111111?style=for-the-badge" alt="Qwen4-35B-A3B Mobile Models"/></a>
+  <a href="https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-MiniCPM5--15B%20(0%25%20Pruned)-111111?style=for-the-badge" alt="MiniCPM5-15B Mobile Models"/></a>
+  <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/HF-Inkling--2--Mini-111111?style=for-the-badge" alt="Inkling-2-Mini Mobile Models"/></a>
   <a href="docs/APP-GUIDE.md"><img src="https://img.shields.io/badge/App%20Guide-Install%20%26%20Setup-52525B?style=for-the-badge" alt="Tarkh App Guide"/></a>
-  <a href="docs/USB-COMPUTE-SERVER.md"><img src="https://img.shields.io/badge/USB--C%20Server-OpenCode%20%2B%20VS%20Code-52525B?style=for-the-badge" alt="USB Compute Server"/></a>
 </p>
 
 **Tarkh `v1.2.0`** is a self-contained mobile LLM runtime (`quanta_core/`, `2.2 MiB` zero-dependency C++20 Dual-ISA ARM64 engine) and monochrome offline-first Android workspace app (`quanta_app/`) supporting **three native mobile MoE architectures** directly on 8–16 GB smartphones — with **zero cloud calls, zero API keys, and zero swap**:
@@ -51,6 +51,10 @@ Beyond blind perplexity/KLD, every mobile model is evaluated on **real live answ
 
 ## Model Lineup (100% Aligned with Hugging Face)
 
+<p align="center">
+  <img src="reports/tarkh_v12_model_picker_card.svg" width="100%" alt="Which Tarkh v1.2.0 Model Fits Your Device?" />
+</p>
+
 ### 1. `Qwen4-35B-A3B` — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF)
 
 35B Hybrid MoE + Gated DeltaNet + Flash-Streamed PLE (`0 MiB` RAM for the 160M-row n-gram table) + Optional Vision & Speculative Drafters:
@@ -81,13 +85,13 @@ Compact looped MoE with **RAM-resident `Q4_0` KV up to `128K` context (`0 MiB` d
 
 ---
 
-### 3. `MiniCPM5-15B-A2.5B` — Zero-Pruning `160E` Mobile Engine *(New in `v1.2.0`)*
+### 3. `MiniCPM5-15B-A2.5B` — [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF) *(New in `v1.2.0`)*
 
 Built natively into `quanta_core/minicpm5.hpp` (4-row NEON SDOT / `i8mm` `Q4_K`/`Q5_K`/`Q6_K` dense core + zero-padding Hybrid-4L slab + T-MAC `Q2_0_SYM` experts + Hot-32K `lm_head`):
 
-| Model (Staged for `v1.2.0` Release) | Size / Active RAM | Pruning / `K` | S24 Ultra `4K` / `16K` / `32K` (`B=1`, `majflt=0`) | S24 Ultra Prefill (`pp128` / `pp256` / `pp512`) | Live 5-Prompt Quality | Target Device |
+| Model (Live on HF) | Size / Active RAM | Pruning / `K` | S24 Ultra `4K` / `16K` / `32K` (`B=1`, `majflt=0`) | S24 Ultra Prefill (`pp128` / `pp256` / `pp512`) | Live 5-Prompt Quality | Target Device |
 |---|---:|---:|---:|---:|---:|---|
-| **`MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf`** | **`5.10 GiB`** | **`0%`** (`160E`, `K=16`) | **`27.5–29.5`** / **`25.5`** / **`23.9 tok/s`** | `24.3` / **`26.1`** / `24.0 tok/s` | **`8.1 / 10`** *(C++ Debug `9.5/10`, Math `8.5/10`, FR `8/10`)* | **12 GB Flagships — Best Unpruned Speed & Code Quality** |
+| [**`MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf) | **`5.10 GiB`** | **`0%`** (`160E`, `K=16`) | **`27.5–29.5`** / **`25.5`** / **`23.9 tok/s`** | `24.3` / **`26.1`** / `24.0 tok/s` | **`8.1 / 10`** *(C++ Debug `9.5/10`, Math `8.5/10`, FR `8/10`)* | **12 GB Flagships — Best Unpruned Speed & Code Quality** |
 
 ---
 
