@@ -21,6 +21,18 @@ Source: `unsloth/Qwen4-35B-A3B-GGUF/MTP/README.md` (published `2026-12-07T14:07:
   - **Updated Dec-7 MTP**: **`0.85 / 0.68 / 0.55`** → **`Mean accepted = 3.07`** (`1.51×–1.63×` on B200!)
 - **Crucial Quant-Invariance Property**: Even down to **`UD-IQ1_S`** and **`UD-IQ2_M`**, the updated MTP keeps the **EXACT SAME `3.07` mean accepted length** (`UD-IQ1_S`: `2.43 → 3.07`, `UD-IQ2_M`: `2.44 → 3.06`)! That means it will match our `Qwen4-Tarkh-Mobile` (`96E` / `112E` / `256E`) at **`~2.9–3.1` mean accepted length OUT OF THE BOX with ZERO retraining!!**
 
+### Verified Live Head-to-Head on `Qwen4-35B-A3B-256E-Unpruned-PerBlockPV-v2` (Rock Station CPU 8T, `quanta_core v1.3e`, 3 canonical prompts: FR Tech + Python + Math)
+| Drafter | Avg Decode (`tok/s`) | Speedup vs Base | Acceptance (`acc/draft`) |
+|---|---:|---:|---:|
+| `BASE (--no-spec)` | `8.02 tok/s` | `1.00×` | — |
+| `EAGLE3_256E (50 MiB, Tree-4)` | `9.55 tok/s` | `1.19×` | `140/543` (`25.8%`) |
+| `MTP_DEC4 (Q4_0, k=2)` | `13.34 tok/s` | `1.66×` | `177/323` (`54.8%`) |
+| **`MTP_DEC7 (Q4_K, k=2)`** | **`15.39 tok/s`** | **`1.92×`!!** | **`203/301` (`67.4%`!!)** |
+| `MTP_DEC7 (Q4_K, k=3)` | `14.99 tok/s` | `1.87×` | `222/367` (`60.5%`) |
+| `MTP_DEC7 (Q4_K, k=4)` | `13.95 tok/s` | `1.74×` | `233/406` (`57.4%`) |
+
+*(And this is BEFORE stripping duplicate `token_embd`/`output`, quantizing `blk.40` to `SymQ2`, or adding a Hot-12K head — which will drop MTP RAM from `~480 MiB` to `~240 MiB` and push `k=2/3` past **`2.0×–2.3×`** on CPU/mobile!!)*
+
 ### Why We Can Make Dec-7 MTP Run Blazing Fast on Mobile CPU (`~30–40+ tok/s`!)
 We **already built** `quanta_core/qwen4_mtp.hpp` in Wave 8 with **zero duplicate `token_embd`/`output` RAM**!
 Look at the 4 upgrades needed to turn Unsloth's `1.58 GB` `mtp-Qwen4-35B-A3B-Q4_K.gguf` into a **`~250 MiB` mobile rocket**:

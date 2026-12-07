@@ -31,10 +31,10 @@
 
 ### Active Compute Jobs (Rock Station — `2× RTX 3090 24 GiB`)
 - **Completed (GPU 0)**: `Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf` (`15.42 GiB`, **0% pruned**, `EN PPL = 9.5319`, `ML PPL = 11.6206`, **6/6 live quality**).
-- **Running (GPU 0)**: `qwen4-eagle3-256e-unpruned-chat-s12k-v5.pack` (`50.15 MiB` S12K EAGLE-3 drafter for `Qwen4-256E-Unpruned`).
-- **Running (GPU 1)**: `MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf` (384 steps over 1,024 diverse ML8+Chat seqs, finishes ~19:00 CET).
+- **Completed (GPU 0)**: `qwen4-eagle3-256e-unpruned-chat-s12k-v5.pack` (`50.15 MiB` S12K EAGLE-3 drafter, `s1=50.60%`, `top3=65.12%`, `E_lin=1.93`).
+- **Running (GPU 1)**: `MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf` (384 steps over 1,024 diverse ML8+Chat seqs, at step `288/384`, `kl = 0.1117`, finishes ~19:00 CET).
 
-### Hardware Constraints Ledger
-- **Galaxy S24 Ultra (`SM_S928B`)**: 12 GB LPDDR5X (`11,084 MiB` kernel `MemTotal`), Snapdragon 8 Gen 3 (1× X4 @ 3.40 GHz + 3× A720 + 2× A720 + 2× A520, Adreno 750 GPU, Hexagon HTP NPU), `76.8 GB/s` theoretical peak, UFS 4.0 (~3.5 GB/s seq / ~800 MB/s rand read).
-- **Rock Station (`ssh gpu`)**: 2× RTX 3090 24 GiB, `/mnt/ssd` **14 GB free** (tight — check before creating large GGUFs!).
-- **Local Laptop**: `/` **13 GB free** (always stream Rock Station -> S24 Ultra directly with `ssh gpu cat | adb exec-in cat` = 0 bytes local disk!).
+### Hardware Constraints Ledger (Post-Purge `+545 GiB` Reclaimed!)
+- **Galaxy S24 Ultra (`SM_S928B`)**: 12 GB LPDDR5X (`10.82 GiB` kernel `MemTotal`, **`7.40 GiB` physical `MemAvailable` after `am kill-all`**), Snapdragon 8 Gen 3, Adreno 750 GPU (**`6.00+ GiB` non-swappable Vulkan KGSL `HOST_CACHED` UMA proven at `23.56–30.25 GB/s`!**), Hexagon HTP NPU, UFS 4.0.
+- **Rock Station (`ssh gpu`)**: 2× RTX 3090 24 GiB, `/` **`101 GiB` free**, `/mnt/ssd` **`370 GiB` free**.
+- **Local Laptop**: `/` **`107 GiB` free** (always stream Rock Station -> S24 Ultra directly with `ssh gpu cat | adb exec-in cat`).

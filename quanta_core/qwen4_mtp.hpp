@@ -118,7 +118,7 @@ public:
 
         e_buf_.resize(H);
         h_norm_.resize(HC_DIM);
-        eh_cat_.resize(2 * H);
+        eh_cat_.resize(static_cast<size_t>(hc_count_) * (2 * H));
         res_hc_.resize(HC_DIM);
         hc_xn_.resize(HC_DIM);
         hc_lo_inj_.resize(hc_lr_ + hc_count_);
@@ -136,6 +136,7 @@ public:
         exp_tu_.assign(n_expert_used_, std::vector<float>(n_ff_exp_));
         exp_tmid_.assign(n_expert_used_, std::vector<float>(n_ff_exp_));
         exp_mq8_.assign(n_expert_used_, std::vector<BlockQ8_0>(n_ff_exp_ / 32 + 2));
+        exp_mq8k_.assign(n_expert_used_, std::vector<BlockQ8_K>(n_ff_exp_ / 256 + 2));
         sh_gate_.resize(n_ff_shexp_);
         sh_up_.resize(n_ff_shexp_);
         sh_out_.resize(H);
@@ -145,6 +146,7 @@ public:
         x_q8k_.resize(std::max(HC_DIM, n_head_ * n_head_dim_) / 256 + 4);
         x_pre32_.resize(std::max(HC_DIM, n_head_ * n_head_dim_) / 32 + 4);
         eh_q8_.resize(static_cast<size_t>(hc_count_) * ((2 * H) / 32));
+        eh_q8k_.resize(static_cast<size_t>(hc_count_) * ((2 * H) / 256));
         eh_pre_.resize(static_cast<size_t>(hc_count_) * ((2 * H) / 32));
         pack_mtp_q4();
         loaded_ = true;
@@ -171,17 +173,31 @@ public:
         const float * whn = reinterpret_cast<const float *>(hnorm_->data);
         const int eh_k = 2 * H;
         const int eh_nb = eh_k / 32;
+        const int eh_nbk = eh_k / 256;
+        const bool eh_q8k = needs_q8k(eh_proj_->type);
+        const float * eh_f_ptrs[8];
         const BlockQ8_0 * eh_q8_ptrs[8];
+        const BlockQ8_K * eh_q8k_ptrs[8];
         const PreQ8_0_32 * eh_pre_ptrs[8];
         float * eh_dst_ptrs[8];
         for (int c = 0; c < HC; ++c) {
             rmsnorm_1d(h_in + c * H, whn + c * H, h_norm_.data() + c * H, H, rms_eps_);
-            std::memcpy(eh_cat_.data(),     e_buf_.data(),          H * sizeof(float));
-            std::memcpy(eh_cat_.data() + H, h_norm_.data() + c * H, H * sizeof(float));
-            quantize_q8_0(eh_cat_.data(), eh_q8_.data() + static_cast<size_t>(c) * eh_nb, eh_k);
-            eh_q8_ptrs[c] = eh_q8_.data() + static_cast<size_t>(c) * eh_nb;
-            prepare_q8_0_32(eh_q8_ptrs[c], eh_pre_.data() + static_cast<size_t>(c) * eh_nb, eh_k);
-            eh_pre_ptrs[c] = eh_pre_.data() + static_cast<size_t>(c) * eh_nb;
+            float * cat_c = eh_cat_.data() + static_cast<size_t>(c) * eh_k;
+            std::memcpy(cat_c,     e_buf_.data(),          H * sizeof(float));
+            std::memcpy(cat_c + H, h_norm_.data() + c * H, H * sizeof(float));
+            eh_f_ptrs[c] = cat_c;
+            if (eh_q8k) {
+                quantize_q8_K(cat_c, eh_q8k_.data() + static_cast<size_t>(c) * eh_nbk, eh_k);
+                eh_q8k_ptrs[c] = eh_q8k_.data() + static_cast<size_t>(c) * eh_nbk;
+                eh_q8_ptrs[c] = nullptr;
+                eh_pre_ptrs[c] = nullptr;
+            } else {
+                quantize_q8_0(cat_c, eh_q8_.data() + static_cast<size_t>(c) * eh_nb, eh_k);
+                eh_q8_ptrs[c] = eh_q8_.data() + static_cast<size_t>(c) * eh_nb;
+                prepare_q8_0_32(eh_q8_ptrs[c], eh_pre_.data() + static_cast<size_t>(c) * eh_nb, eh_k);
+                eh_pre_ptrs[c] = eh_pre_.data() + static_cast<size_t>(c) * eh_nb;
+                eh_q8k_ptrs[c] = nullptr;
+            }
             eh_dst_ptrs[c] = res_hc_.data() + c * H;
         }
         const PackedQ4_0 * peh = find_packed(eh_proj_);
@@ -190,7 +206,7 @@ public:
                 matvec_packed_q4_0_pre_batch(*peh, r0, r1, eh_pre_ptrs, HC, eh_dst_ptrs);
             } else {
                 matvec_rows_batch(eh_proj_->type, eh_proj_->data, eh_proj_->row_bytes(), eh_k, r0, r1,
-                                  nullptr, eh_q8_ptrs, nullptr, HC, eh_dst_ptrs);
+                                  eh_f_ptrs, eh_q8_ptrs, eh_q8k_ptrs, HC, eh_dst_ptrs);
             }
         });
 
@@ -283,8 +299,9 @@ private:
     std::vector<float> attn_q_full_, attn_k_, attn_v_, attn_out_, router_logits_, exp_outs_, sh_gate_, sh_up_, sh_out_, head_h_, logits_;
     std::vector<std::vector<float>> attn_scores_, exp_tg_, exp_tu_, exp_tmid_;
     std::vector<std::vector<BlockQ8_0>> exp_mq8_;
+    std::vector<std::vector<BlockQ8_K>> exp_mq8k_;
     std::vector<BlockQ8_0> x_q8_, eh_q8_;
-    std::vector<BlockQ8_K> x_q8k_;
+    std::vector<BlockQ8_K> x_q8k_, eh_q8k_;
     std::vector<PreQ8_0_32> x_pre32_, eh_pre_;
     std::unordered_map<const TensorInfo *, PackedQ4_0> packed_q4_;
 
@@ -432,7 +449,8 @@ private:
         const int nh = n_head_, nkv = n_head_kv_, dh = n_head_dim_, half = n_rot_ / 2;
         const int mq = static_cast<int>(wq_->ne[1]), mk = static_cast<int>(wk_->ne[1]), mv = static_cast<int>(wv_->ne[1]);
         const int k_in = static_cast<int>(wq_->ne[0]);
-        quantize_in(x, k_in, wq_->type);
+        if (needs_q8k(wq_->type) || needs_q8k(wk_->type) || needs_q8k(wv_->type)) quantize_q8_K(x, x_q8k_.data(), k_in);
+        if (!needs_q8k(wq_->type) || !needs_q8k(wk_->type) || !needs_q8k(wv_->type)) quantize_q8_0(x, x_q8_.data(), k_in);
         const bool q4_pre = (wq_->type == TensorType::Q4_0);
         if (q4_pre) {
             if (x_pre32_.size() < static_cast<size_t>(k_in / 32 + 2)) x_pre32_.resize(k_in / 32 + 4);
@@ -566,7 +584,15 @@ private:
         }
         const float inv_ws = 1.0f / std::max(ws, 1e-12f);
         for (int k = 0; k < K; ++k) tw[k] *= inv_ws;
-        quantize_q8_0(x, x_q8_.data(), H);
+        const bool use_q8k_x = needs_q8k(ffn_gate_exps_->type) || needs_q8k(ffn_up_exps_->type) ||
+                               (ffn_gate_shexp_ && needs_q8k(ffn_gate_shexp_->type)) ||
+                               (ffn_up_shexp_   && needs_q8k(ffn_up_shexp_->type));
+        const bool use_q8_x  = !needs_q8k(ffn_gate_exps_->type) || !needs_q8k(ffn_up_exps_->type) ||
+                               (ffn_gate_shexp_ && !needs_q8k(ffn_gate_shexp_->type)) ||
+                               (ffn_up_shexp_   && !needs_q8k(ffn_up_shexp_->type));
+        if (use_q8k_x) quantize_q8_K(x, x_q8k_.data(), H);
+        if (use_q8_x)  quantize_q8_0(x, x_q8_.data(), H);
+        const bool down_q8k = needs_q8k(ffn_down_exps_->type);
         std::memset(out, 0, H * sizeof(float));
         const size_t g_sl = ffn_gate_exps_->slice_bytes(), u_sl = ffn_up_exps_->slice_bytes(), d_sl = ffn_down_exps_->slice_bytes();
         const size_t g_rs = ffn_gate_exps_->row_bytes(),   u_rs = ffn_up_exps_->row_bytes(),   d_rs = ffn_down_exps_->row_bytes();
@@ -576,11 +602,12 @@ private:
                 const uint8_t * gp = ffn_gate_exps_->data + static_cast<size_t>(eid) * g_sl;
                 const uint8_t * up = ffn_up_exps_->data   + static_cast<size_t>(eid) * u_sl;
                 const uint8_t * dp = ffn_down_exps_->data + static_cast<size_t>(eid) * d_sl;
-                matvec_rows(ffn_gate_exps_->type, gp, g_rs, H, 0, MI, x, x_q8_.data(), nullptr, exp_tg_[k].data());
-                matvec_rows(ffn_up_exps_->type,   up, u_rs, H, 0, MI, x, x_q8_.data(), nullptr, exp_tu_[k].data());
+                matvec_rows(ffn_gate_exps_->type, gp, g_rs, H, 0, MI, x, x_q8_.data(), x_q8k_.data(), exp_tg_[k].data());
+                matvec_rows(ffn_up_exps_->type,   up, u_rs, H, 0, MI, x, x_q8_.data(), x_q8k_.data(), exp_tu_[k].data());
                 for (int i = 0; i < MI; ++i) exp_tmid_[k][i] = silu_f(exp_tg_[k][i]) * exp_tu_[k][i];
-                quantize_q8_0(exp_tmid_[k].data(), exp_mq8_[k].data(), MI);
-                matvec_rows(ffn_down_exps_->type, dp, d_rs, MI, 0, H, exp_tmid_[k].data(), exp_mq8_[k].data(), nullptr, exp_outs_.data() + static_cast<size_t>(k) * H);
+                if (down_q8k) quantize_q8_K(exp_tmid_[k].data(), exp_mq8k_[k].data(), MI);
+                else          quantize_q8_0(exp_tmid_[k].data(), exp_mq8_[k].data(),  MI);
+                matvec_rows(ffn_down_exps_->type, dp, d_rs, MI, 0, H, exp_tmid_[k].data(), exp_mq8_[k].data(), exp_mq8k_[k].data(), exp_outs_.data() + static_cast<size_t>(k) * H);
             }
         });
         for (int k = 0; k < K; ++k) {
@@ -606,12 +633,12 @@ private:
                 if (r0 < SI) {
                     const int re = std::min(r1, SI);
                     if (psg) matvec_packed_q4_0_pre(*psg, r0, re, x_pre32_.data(), sh_gate_.data());
-                    else matvec_rows(ffn_gate_shexp_->type, ffn_gate_shexp_->data, ffn_gate_shexp_->row_bytes(), H, r0, re, x, x_q8_.data(), nullptr, sh_gate_.data());
+                    else matvec_rows(ffn_gate_shexp_->type, ffn_gate_shexp_->data, ffn_gate_shexp_->row_bytes(), H, r0, re, x, x_q8_.data(), x_q8k_.data(), sh_gate_.data());
                 }
                 if (r1 > SI) {
                     const int rs = std::max(0, r0 - SI), re = r1 - SI;
                     if (psu) matvec_packed_q4_0_pre(*psu, rs, re, x_pre32_.data(), sh_up_.data());
-                    else matvec_rows(ffn_up_shexp_->type, ffn_up_shexp_->data, ffn_up_shexp_->row_bytes(), H, rs, re, x, x_q8_.data(), nullptr, sh_up_.data());
+                    else matvec_rows(ffn_up_shexp_->type, ffn_up_shexp_->data, ffn_up_shexp_->row_bytes(), H, rs, re, x, x_q8_.data(), x_q8k_.data(), sh_up_.data());
                 }
             });
             for (int i = 0; i < SI; ++i) sh_gate_[i] = silu_f(sh_gate_[i]) * sh_up_[i];

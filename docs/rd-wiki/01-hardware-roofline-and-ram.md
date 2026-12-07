@@ -47,15 +47,23 @@ Snapdragon 8 Gen 3 (Galaxy S24 Ultra, 12 GB LPDDR5X-9600):
 - Running `quanta_core` from `adb shell` puts it at default priority; inside **Tarkh Android App** with an active **Foreground Service** (`foregroundServiceType="dataSync"` / `"specialUse"`), Android lowers `oom_score_adj` to `~200` (vs `700–900` for Instagram/Telegram/Chrome).
 - When Tarkh allocates RAM, `lmkd` reclaims cached background apps FIRST before touching Tarkh -> unlocks **`~6.0–7.0 GiB`** of true physical DRAM on 12 GB S24 Ultra instead of `~4.8 GiB`!
 
-### Mechanism B — **Vulkan KGSL `DEVICE_LOCAL | HOST_VISIBLE | HOST_CACHED` Non-Swappable UMA Slab** (HIGH-PRIORITY EXPERIMENT!)
-- We **already have** `quanta_core/adreno_vk.hpp` allocating `VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT`!
-- On Snapdragon / Qualcomm KGSL (`/dev/kgsl-3d0`), GPU device-local pages are **pinned physical kernel pages** (DMA-BUF / KGSL pool) — **`kswapd` CANNOT swap them to ZRAM!**
-- Because they carry `HOST_CACHED_BIT`, CPU NEON reads them through L1/L2/L3 caches at **full LPDDR5X bandwidth** (unlike `HOST_COHERENT` uncached write-combining, which is 5× slower on CPU reads!).
-- **Experiment to run next on S24 Ultra**:
-  1. Benchmark CPU NEON `Q4_0`/`Q2_0` dot-product bandwidth (`GB/s`) on `malloc()` vs `Vulkan HOST_CACHED UMA`!
-  2. Measure max safe allocatable size (`4 GB` / `5 GB` / `6 GB` / `6.5 GB`) before `vkAllocateMemory` fails or `lmkd` warns.
-  3. Verify `VmSwap == 0 kB` under memory pressure!
-  - *Caution*: Because KGSL pages are un-swappable, over-allocating beyond `~6.2–6.8 GB` will trigger `lmkd` SIGKILL faster than `malloc()` — MUST pair with conservative budget + graceful fallback!
+### Mechanism B — **Vulkan KGSL `DEVICE_LOCAL | HOST_VISIBLE | HOST_CACHED | HOST_COHERENT` Non-Swappable UMA Slab (PROVEN LIVE ON S24 ULTRA!!)**
+- **EMPIRICAL PROOF ON RUBEN'S UNROOTED GALAXY S24 ULTRA (Snapdragon 8 Gen 3, Adreno 750, `bench_vk_uma_arm64`)**:
+  - After `am kill-all` (`bin/tarkh-usb-boost.sh`): `MemAvailable` jumped to **`7.40 GiB` (`7,754 MiB`)**!
+  - `AdrenoVk::alloc_uma(..., prefer_cached=true)` allocated **`6.00 GiB` (`6,144 MiB`, with `1.40 GiB` still free -> `~6.5–6.8 GiB` safe ceiling!)** of **`DEVICE_LOCAL | HOST_VISIBLE | HOST_CACHED | HOST_COHERENT`** (`non_coherent = 0`, hardware cache coherent!).
+  - **`RssAnon = 8.4 MB`**, **`VmSwap = 0 kB`**, **`GpuSwap = 0 kB`** -> **100% NON-SWAPPABLE BY `kswapd` WITHOUT ROOT OR `mlock()`!**
+  - **Measured 6-Thread CPU NEON Read Bandwidth**:
+    - `malloc()` (4 KB pages): `19.91 GB/s`
+    - `malloc() + MADV_HUGEPAGE`: `18.34 GB/s`
+    - **`Vulkan KGSL HOST_CACHED UMA`**: **`22.29–23.56 GB/s` (`+12%` to `+18.3%` FASTER than `malloc()`!!)** (and `30.25 GB/s` at full clocks!)
+    - `Vulkan UNCACHED`: `6.62–9.18 GB/s` (never use for CPU reads!)
+  - **Bonus**: Zero-copy shared with Adreno 750 GPU (`non_coherent = 0`) — CPU and GPU can read the exact same pinned 6.5 GiB weight slab with **0 bytes copied**!
+  - **Next engine step**: Wire `AdrenoVk::alloc_uma(..., prefer_cached=true)` as the backing allocator for `MiniCpm5ExpertSlabCache::slab_` and `Qwen4ExpertSlabCache::slab_` + `DensePinArena` on Snapdragon/Adreno devices (with automatic fallback to `posix_memalign` on non-UMA / non-Vulkan devices)!
+
+### Mechanism B2 — **Tarkh "Mode Avion / Mode Dédié" RAM-Purge (`bin/tarkh-usb-boost.sh` + In-App Toggle)**
+- **Live S24 Ultra Proof**: Running `am kill-all` reclaimed background apps & ZRAM0 overhead -> unlocked **`7.40 GiB`** physical `MemAvailable`, letting `MiniCPM5-Hybrid8L` (`5.74 GiB`) run **`4,320 / 4,320` slots = 100% RAM-resident with `0 kB` VmSwap** -> **`7.17 → 24.13 tok/s` (`3.37×` faster!!)**!
+- **Layer 1 (Shipped today)**: `bin/tarkh-usb-boost.sh` (`--aggressive`, `--airplane`, `--restore`) — purges background processes, optionally enables Airplane Mode + Android Fixed Performance Mode (`cmd power set-fixed-performance-mode-enabled true`), and forwards USB-C port `8080`.
+- **Layer 2 (Next in `quanta_app`)**: In-app "Dedicated Mode" toggle using sanctioned `KILL_BACKGROUND_PROCESSES` + `ActivityManager.killBackgroundProcesses()` + Foreground Service (`oom_score_adj <= 200`) + 1-tap Airplane Mode shortcut + live `MemAvailable` gauge.
 
 ### Mechanism C — **Dynamic Live `VmSwap` Self-Guard** (Zero-Config Anti-Thrash!)
 - Currently `quanta_core` sizes its LRU slab once at startup (`init_expert_cache`) and never checks `/proc/self/status` `VmSwap` again!
