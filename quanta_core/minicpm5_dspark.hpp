@@ -1,0 +1,850 @@
+#pragma once
+
+#include "batch_kernels.hpp"
+#include "gguf.hpp"
+#include "kernels.hpp"
+#include "minicpm5.hpp"
+#include "pool.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
+namespace qc {
+
+// ============================================================================
+// Native Zero-Dependency MiniCPM5 DSpark Speculative Drafter (DFlash + Markov + Conf)
+//
+// Reads official `MiniCPM5-15B-A2.5B-DSpark.gguf` (5 dense layers, block_size=7,
+// target_layers=[2,8,14,20,26], rank-256 Markov head + confidence early-stop).
+//
+// Mobile / Desktop Optimizations:
+//  1. Load-time parallel quantization of BF16 weights -> Q8_0 (384 MiB, lossless)
+//     or pre-packed TileQ4_0_4r PackedQ4_0 (203 MiB, --dspark-q4) + page eviction
+//     of BF16 mmap pages -> ZERO duplicate RAM!
+//  2. Full B=7 parallel noise-block diffusion via ARMv8.6 i8mm SMMLA 4x4 kernels
+//     (matvec_packed_q4_0_pre_batch / matvec_rows_batch Q8_0).
+//  3. Adaptive 2-chunk batched Q6_K SMMLA LM head (streams target output.weight
+//     ONCE per 4 draft positions instead of 7x; skips chunk 2 when conf < p_min!).
+//  4. Lazy pread() + tiny direct cache on markov_w1 (66 MB BF16 -> <1 MiB RAM!)
+//     and Q8_0-compressed markov_w2 (35 MiB, fused parallel argmax).
+//  5. Compact FP16 KV cache (5 layers x 2 KV heads x 128 = 5 KB/tok!).
+// ============================================================================
+
+struct DsparkMat {
+    enum class Mode { None, PackedQ4, Q8, RawGguf };
+    Mode mode = Mode::None;
+    int rows = 0;
+    int cols = 0;
+    PackedQ4_0 pq4;
+    std::vector<BlockQ8_0> q8;
+    const TensorInfo * raw = nullptr;
+
+    size_t mem_bytes() const {
+        if (mode == Mode::PackedQ4) return PackedQ4_0::required_bytes(rows, cols);
+        if (mode == Mode::Q8) return q8.size() * sizeof(BlockQ8_0);
+        return 0;
+    }
+
+    static inline float bf16_val(uint16_t u) {
+        uint32_t w = static_cast<uint32_t>(u) << 16;
+        float f;
+        std::memcpy(&f, &w, 4);
+        return f;
+    }
+
+    static inline void quantize_q4_0_row(const float * src, BlockQ4_0 * dst, int n) {
+        const int nb = n / 32;
+        for (int b = 0; b < nb; ++b) {
+            const float * x = src + b * 32;
+            float amax = 0.0f;
+            float vmax = 0.0f;
+            for (int j = 0; j < 32; ++j) {
+                const float a = std::fabs(x[j]);
+                if (a > amax) { amax = a; vmax = x[j]; }
+            }
+            const float d = vmax / -8.0f;
+            const float id = (d != 0.0f) ? (1.0f / d) : 0.0f;
+            dst[b].d = fp32_to_fp16(d);
+            for (int j = 0; j < 16; ++j) {
+                const int q0 = std::clamp(static_cast<int>(x[j] * id + 8.5f), 0, 15);
+                const int q1 = std::clamp(static_cast<int>(x[j + 16] * id + 8.5f), 0, 15);
+                dst[b].qs[j] = static_cast<uint8_t>(q0 | (q1 << 4));
+            }
+        }
+    }
+
+    void load(const GgufFile & gguf, const TensorInfo * t, ThreadPool & pool, bool use_q4) {
+        mode = Mode::None;
+        raw = nullptr;
+        q8.clear();
+        if (!t) return;
+        cols = static_cast<int>(t->ne[0]);
+        rows = static_cast<int>(t->ne[1]);
+        const bool is_float = (t->type == TensorType::BF16 || t->type == TensorType::F16 || t->type == TensorType::F32);
+        if (!is_float || (cols & 31) != 0) {
+            mode = Mode::RawGguf;
+            raw = t;
+            return;
+        }
+        const size_t src_rs = t->row_bytes();
+        const int nb = cols / 32;
+
+        if (use_q4 && (rows & 3) == 0) {
+            mode = Mode::PackedQ4;
+            pq4.allocate(rows, cols);
+            const int n_groups = rows / 4;
+            pool.parallel_steal(n_groups, 16, [&](int g0, int g1) {
+                std::vector<float> frow(static_cast<size_t>(cols));
+                std::vector<BlockQ4_0> b4(static_cast<size_t>(4 * nb));
+                for (int g = g0; g < g1; ++g) {
+                    const int r4 = g * 4;
+                    for (int k = 0; k < 4; ++k) {
+                        dequant_row_raw(t->type, t->data + static_cast<size_t>(r4 + k) * src_rs, cols, frow.data());
+                        quantize_q4_0_row(frow.data(), b4.data() + static_cast<size_t>(k) * nb, cols);
+                    }
+                    TileQ4_0_4r * dst = pq4.tiles + static_cast<size_t>(g) * nb;
+                    const BlockQ4_0 * r0 = b4.data() + 0 * nb;
+                    const BlockQ4_0 * r1 = b4.data() + 1 * nb;
+                    const BlockQ4_0 * r2 = b4.data() + 2 * nb;
+                    const BlockQ4_0 * r3 = b4.data() + 3 * nb;
+                    for (int i = 0; i < nb; ++i) {
+                        dst[i].d[0] = r0[i].d; dst[i].d[1] = r1[i].d;
+                        dst[i].d[2] = r2[i].d; dst[i].d[3] = r3[i].d;
+                        std::memcpy(dst[i].qs +  0, r0[i].qs, 16);
+                        std::memcpy(dst[i].qs + 16, r1[i].qs, 16);
+                        std::memcpy(dst[i].qs + 32, r2[i].qs, 16);
+                        std::memcpy(dst[i].qs + 48, r3[i].qs, 16);
+                    }
+                }
+            });
+        } else {
+            mode = Mode::Q8;
+            q8.resize(static_cast<size_t>(rows) * nb);
+            pool.parallel_steal(rows, 64, [&](int r0, int r1) {
+                std::vector<float> frow(static_cast<size_t>(cols));
+                for (int r = r0; r < r1; ++r) {
+                    dequant_row_raw(t->type, t->data + static_cast<size_t>(r) * src_rs, cols, frow.data());
+                    quantize_q8_0(frow.data(), q8.data() + static_cast<size_t>(r) * nb, cols);
+                }
+            });
+        }
+        // Evict original BF16 mmap pages immediately so RSS stays strictly bounded!
+        gguf.drop_tensor_page_cache(*t);
+    }
+
+    void mul_batch(ThreadPool & pool, int B,
+                   const float * const * xf_p,
+                   const BlockQ8_0 * const * q8_p,
+                   const PreQ8_0_32 * const * pre_p,
+                   const BlockQ8_K * const * q8k_p,
+                   float * const * y_p) const {
+        if (mode == Mode::PackedQ4) {
+            pool.parallel_steal(rows, 64, [&](int r0, int r1) {
+                matvec_packed_q4_0_pre_batch(pq4, r0, r1, pre_p, B, y_p);
+            });
+        } else if (mode == Mode::Q8) {
+            const size_t rs = static_cast<size_t>(cols / 32) * sizeof(BlockQ8_0);
+            const uint8_t * base = reinterpret_cast<const uint8_t *>(q8.data());
+            pool.parallel_steal(rows, 64, [&](int r0, int r1) {
+                matvec_rows_batch(TensorType::Q8_0, base, rs, cols, r0, r1, xf_p, q8_p, nullptr, B, y_p);
+            });
+        } else if (mode == Mode::RawGguf && raw) {
+            pool.parallel_steal(rows, 64, [&](int r0, int r1) {
+                matvec_rows_batch(raw->type, raw->data, raw->row_bytes(), cols, r0, r1, xf_p, q8_p, q8k_p, B, y_p);
+            });
+        }
+    }
+};
+
+class MiniCpm5DsparkDrafter {
+public:
+    struct Stats {
+        int steps = 0;
+        int total_drafted = 0;
+        int total_accepted = 0;
+        double draft_ms = 0.0;
+        double inject_ms = 0.0;
+        double lmhead_ms = 0.0;
+    };
+
+    bool load(const std::string & path, MiniCpm5Engine & engine, ThreadPool & pool, bool use_q4 = false) {
+        unload();
+        pool_ = &pool;
+        use_q4_ = use_q4;
+        try {
+            gguf_.open(path);
+        } catch (const std::exception & e) {
+            std::fprintf(stderr, "dspark: cannot open %s (%s)\n", path.c_str(), e.what());
+            return false;
+        }
+        const std::string arch = gguf_.get_str("general.architecture", "");
+        if (arch != "dflash") {
+            std::fprintf(stderr, "dspark: unexpected architecture '%s' (expected 'dflash')\n", arch.c_str());
+            unload();
+            return false;
+        }
+
+        n_layer_   = static_cast<int>(gguf_.get_u32("dflash.block_count", 5));
+        n_embd_    = static_cast<int>(gguf_.get_u32("dflash.embedding_length", 2048));
+        n_ff_      = static_cast<int>(gguf_.get_u32("dflash.feed_forward_length", 8192));
+        n_head_    = static_cast<int>(gguf_.get_u32("dflash.attention.head_count", 32));
+        n_head_kv_ = static_cast<int>(gguf_.get_u32("dflash.attention.head_count_kv", 2));
+        head_dim_  = static_cast<int>(gguf_.get_u32("dflash.attention.key_length", 128));
+        rope_theta_ = gguf_.get_f32("dflash.rope.freq_base", 5000000.0f);
+        rms_eps_   = gguf_.get_f32("dflash.attention.layer_norm_rms_epsilon", 1e-6f);
+        block_size_ = static_cast<int>(gguf_.get_u32("dflash.block_size", 7));
+        mask_token_id_ = static_cast<int32_t>(gguf_.get_u32("tokenizer.ggml.mask_token_id", 5));
+        max_ctx_   = engine.config().max_ctx;
+        vocab_size_ = engine.config().vocab_size;
+
+        target_layers_.clear();
+        if (const auto * kv = gguf_.get_kv("dflash.target_layers")) {
+            for (int64_t v : kv->arr_i) target_layers_.push_back(static_cast<int>(v));
+        }
+        if (target_layers_.empty()) {
+            target_layers_ = {2, 8, 14, 20, 26};
+        }
+        n_embd_enc_ = static_cast<int>(target_layers_.size()) * n_embd_;
+
+        auto load_vec = [&](const std::string & name, int expected) -> std::vector<float> {
+            const auto * t = gguf_.find(name);
+            if (!t) throw std::runtime_error("dspark: missing tensor " + name);
+            std::vector<float> v(static_cast<size_t>(expected));
+            dequant_row_raw(t->type, t->data, expected, v.data());
+            return v;
+        };
+
+        pool.begin_active();
+        try {
+            fc_.load(gguf_, gguf_.find("fc.weight"), pool, use_q4_);
+            enc_out_norm_ = load_vec("enc.output_norm.weight", n_embd_);
+            out_norm_     = load_vec("output_norm.weight", n_embd_);
+
+            layers_.resize(static_cast<size_t>(n_layer_));
+            for (int l = 0; l < n_layer_; ++l) {
+                const std::string p = "blk." + std::to_string(l) + ".";
+                auto & ly = layers_[l];
+                ly.attn_norm = load_vec(p + "attn_norm.weight", n_embd_);
+                ly.q_norm    = load_vec(p + "attn_q_norm.weight", head_dim_);
+                ly.k_norm    = load_vec(p + "attn_k_norm.weight", head_dim_);
+                ly.ffn_norm  = load_vec(p + "ffn_norm.weight", n_embd_);
+                ly.wq.load(gguf_, gguf_.find(p + "attn_q.weight"), pool, use_q4_);
+                ly.wk.load(gguf_, gguf_.find(p + "attn_k.weight"), pool, use_q4_);
+                ly.wv.load(gguf_, gguf_.find(p + "attn_v.weight"), pool, use_q4_);
+                ly.wo.load(gguf_, gguf_.find(p + "attn_output.weight"), pool, use_q4_);
+                ly.ffn_gate.load(gguf_, gguf_.find(p + "ffn_gate.weight"), pool, use_q4_);
+                ly.ffn_up.load(gguf_, gguf_.find(p + "ffn_up.weight"), pool, use_q4_);
+                ly.ffn_down.load(gguf_, gguf_.find(p + "ffn_down.weight"), pool, use_q4_);
+            }
+
+            // Optional DSpark Markov + Confidence head
+            markov_w1_t_ = gguf_.find("markov_w1.weight");
+            const auto * mw2 = gguf_.find("markov_w2.weight");
+            const auto * cpw = gguf_.find("conf_proj.weight");
+            const auto * cpb = gguf_.find("conf_proj.bias");
+            if (markov_w1_t_ && mw2 && cpw) {
+                has_markov_ = true;
+                markov_rank_ = static_cast<int>(markov_w1_t_->ne[0]);
+                // Keep markov_w1 lazy-paged via pread + tiny 1024-entry cache (<1 MiB RAM vs 66 MB!)
+                gguf_.drop_tensor_page_cache(*markov_w1_t_);
+                w1_row_bytes_ = markov_w1_t_->row_bytes();
+                w1_file_off_  = gguf_.tensor_file_offset(*markov_w1_t_);
+                w1_cache_.assign(1024, W1CacheEntry{});
+                for (auto & e : w1_cache_) { e.tok = -1; e.vec.resize(static_cast<size_t>(markov_rank_)); }
+                w1_raw_tmp_.resize(w1_row_bytes_);
+
+                // Always keep markov_w2 in Q8_0 (only 35 MiB, lossless, fast 4-row SDOT!)
+                markov_w2_.load(gguf_, mw2, pool, /*use_q4=*/ false);
+
+                conf_w_ = load_vec("conf_proj.weight", n_embd_ + markov_rank_);
+                conf_b_ = 0.0f;
+                if (cpb) dequant_row_raw(cpb->type, cpb->data, 1, &conf_b_);
+            }
+        } catch (const std::exception & e) {
+            pool.end_active();
+            std::fprintf(stderr, "dspark: load failed: %s\n", e.what());
+            unload();
+            return false;
+        }
+        pool.end_active();
+
+        // Allocate compact FP16 KV cache (5 layers x 2 KV heads x 128 x 2B x 2 = 5 KB/tok!)
+        const int kv_dim = n_head_kv_ * head_dim_;
+        k_cache_.assign(static_cast<size_t>(n_layer_), std::vector<uint16_t>(static_cast<size_t>(max_ctx_) * kv_dim, 0));
+        v_cache_.assign(static_cast<size_t>(n_layer_), std::vector<uint16_t>(static_cast<size_t>(max_ctx_) * kv_dim, 0));
+
+        inv_freq_.resize(static_cast<size_t>(head_dim_ / 2));
+        for (int i = 0; i < head_dim_ / 2; ++i) {
+            inv_freq_[i] = 1.0f / std::pow(rope_theta_, static_cast<float>(2 * i) / static_cast<float>(head_dim_));
+        }
+
+        // Pre-allocate scratch for block_size up to 16
+        const int Bmax = std::max(16, block_size_);
+        const int q_dim = n_head_ * head_dim_;
+        const int max_in = std::max({n_embd_enc_, n_embd_, q_dim, n_ff_});
+        bx_.resize(static_cast<size_t>(Bmax) * n_embd_);
+        bxn_.resize(static_cast<size_t>(Bmax) * n_embd_);
+        bout_.resize(static_cast<size_t>(Bmax) * n_embd_);
+        bq_.resize(static_cast<size_t>(Bmax) * q_dim);
+        bk_.resize(static_cast<size_t>(Bmax) * kv_dim);
+        bv_.resize(static_cast<size_t>(Bmax) * kv_dim);
+        baout_.resize(static_cast<size_t>(Bmax) * q_dim);
+        bg_.resize(static_cast<size_t>(Bmax) * n_ff_);
+        bu_.resize(static_cast<size_t>(Bmax) * n_ff_);
+        q8_buf_.resize(static_cast<size_t>(Bmax) * (max_in / 32 + 2));
+        pre_buf_.resize(static_cast<size_t>(Bmax) * (max_in / 32 + 2));
+        q8k_buf_.resize(static_cast<size_t>(Bmax) * (max_in / 256 + 2));
+        for (int i = 0; i < 4; ++i) {
+            chunk_logits_[i].resize(static_cast<size_t>(vocab_size_));
+        }
+        w1_q8_.resize(static_cast<size_t>(std::max(1, markov_rank_) / 32 + 2));
+        w1_vec_.resize(static_cast<size_t>(std::max(1, markov_rank_)));
+
+        // Enable exact target-layer input tap capture in MiniCpm5Engine
+        engine.set_dspark_taps(target_layers_);
+        kv_len_ = 0;
+        loaded_ = true;
+        return true;
+    }
+
+    void unload() {
+        loaded_ = false;
+        has_markov_ = false;
+        kv_len_ = 0;
+        layers_.clear();
+        k_cache_.clear();
+        v_cache_.clear();
+        gguf_.close();
+    }
+
+    bool loaded() const { return loaded_; }
+    int block_size() const { return block_size_; }
+    int kv_len() const { return kv_len_; }
+    const std::vector<int> & target_layers() const { return target_layers_; }
+    const Stats & stats() const { return stats_; }
+    void reset_stats() { stats_ = Stats{}; }
+    void reset() { kv_len_ = 0; }
+    void truncate_kv(int new_len) { kv_len_ = std::max(0, std::min(new_len, max_ctx_)); }
+
+    double model_mem_mib() const {
+        size_t bytes = fc_.mem_bytes() + markov_w2_.mem_bytes();
+        for (const auto & ly : layers_) {
+            bytes += ly.wq.mem_bytes() + ly.wk.mem_bytes() + ly.wv.mem_bytes() + ly.wo.mem_bytes()
+                  +  ly.ffn_gate.mem_bytes() + ly.ffn_up.mem_bytes() + ly.ffn_down.mem_bytes();
+        }
+        return static_cast<double>(bytes) / (1024.0 * 1024.0);
+    }
+
+    // Inject target model tap features [n_tokens, n_taps * n_embd] at positions [pos_start .. pos_start + n_tokens - 1]
+    void inject(const float * taps, int n_tokens, int pos_start) {
+        if (!loaded_ || n_tokens <= 0 || !taps) return;
+        using Clock = std::chrono::steady_clock;
+        auto t0 = Clock::now();
+        const int H = n_embd_;
+        const int HE = n_embd_enc_;
+        const int NKV = n_head_kv_;
+        const int HD = head_dim_;
+        const int kv_dim = NKV * HD;
+        const int half = HD / 2;
+
+        pool_->begin_active();
+        for (int off = 0; off < n_tokens; off += 16) {
+            const int B = std::min(16, n_tokens - off);
+            if (pos_start + off + B > max_ctx_) break;
+
+            // 1) Fuse target features: g = RMSNorm(fc @ taps, enc_out_norm)
+            run_mat_batch(fc_, B, taps + static_cast<size_t>(off) * HE, HE, bx_.data(), H);
+            for (int t = 0; t < B; ++t) {
+                rms_norm_f32(bx_.data() + static_cast<size_t>(t) * H, enc_out_norm_.data(),
+                             bxn_.data() + static_cast<size_t>(t) * H, H, rms_eps_);
+            }
+
+            // 2) Inject K (with per-head k_norm + NEOX RoPE, NO attn_norm!) and V into all 5 layers
+            std::vector<float> rcos(static_cast<size_t>(B * half)), rsin(static_cast<size_t>(B * half));
+            for (int t = 0; t < B; ++t) {
+                const float p = static_cast<float>(pos_start + off + t);
+                for (int i = 0; i < half; ++i) {
+                    const float ang = p * inv_freq_[i];
+                    rcos[t * half + i] = std::cos(ang);
+                    rsin[t * half + i] = std::sin(ang);
+                }
+            }
+            for (int l = 0; l < n_layer_; ++l) {
+                const auto & ly = layers_[l];
+                run_mat_batch(ly.wk, B, bxn_.data(), H, bk_.data(), kv_dim);
+                run_mat_batch(ly.wv, B, bxn_.data(), H, bv_.data(), kv_dim);
+                uint16_t * kc = k_cache_[l].data();
+                uint16_t * vc = v_cache_[l].data();
+                for (int t = 0; t < B; ++t) {
+                    const int pos = pos_start + off + t;
+                    float * kt = bk_.data() + static_cast<size_t>(t) * kv_dim;
+                    const float * vt = bv_.data() + static_cast<size_t>(t) * kv_dim;
+                    const float * cs = rcos.data() + static_cast<size_t>(t) * half;
+                    const float * sn = rsin.data() + static_cast<size_t>(t) * half;
+                    for (int h = 0; h < NKV; ++h) {
+                        float * kh = kt + h * HD;
+                        rms_norm_f32(kh, ly.k_norm.data(), kh, HD, rms_eps_);
+                        apply_rope_neox(kh, cs, sn, half);
+                    }
+                    uint16_t * kd = kc + static_cast<size_t>(pos) * kv_dim;
+                    uint16_t * vd = vc + static_cast<size_t>(pos) * kv_dim;
+                    for (int i = 0; i < kv_dim; ++i) {
+                        kd[i] = fp32_to_fp16(kt[i]);
+                        vd[i] = fp32_to_fp16(vt[i]);
+                    }
+                }
+            }
+        }
+        pool_->end_active();
+        kv_len_ = std::min(max_ctx_, pos_start + n_tokens);
+        stats_.inject_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+    }
+
+    // Draft up to max_drafts (<= block_size_=7) tokens starting after anchor_tok at position pos_start.
+    // Exact DSpark protocol: non-causal block diffusion on [anchor, mask, ...] + Markov bigram + confidence early-stop!
+    void draft(int32_t anchor_tok, int pos_start, MiniCpm5Engine & engine,
+               int max_drafts, float p_min, std::vector<int32_t> & out_drafts) {
+        out_drafts.clear();
+        if (!loaded_ || pos_start <= 0 || pos_start >= max_ctx_ - 1) return;
+        using Clock = std::chrono::steady_clock;
+        auto t0 = Clock::now();
+
+        const int B = std::min({max_drafts, block_size_, max_ctx_ - pos_start});
+        if (B <= 0) return;
+        const int H = n_embd_;
+        const int NH = n_head_;
+        const int NKV = n_head_kv_;
+        const int HD = head_dim_;
+        const int q_dim = NH * HD;
+        const int kv_dim = NKV * HD;
+        const int half = HD / 2;
+        const int kv_ctx = std::min(kv_len_, pos_start);
+        const int gqa = NH / NKV;
+        const float scale = 1.0f / std::sqrt(static_cast<float>(HD));
+
+        // 1) Look up embeddings for noise block [anchor_tok, mask, mask, ...]
+        for (int t = 0; t < B; ++t) {
+            const int32_t tok = (t == 0) ? anchor_tok : mask_token_id_;
+            engine.read_tok_embd_pub(tok, bx_.data() + static_cast<size_t>(t) * H);
+        }
+
+        // Precompute RoPE cos/sin for positions [pos_start .. pos_start + B - 1]
+        std::vector<float> rcos(static_cast<size_t>(B * half)), rsin(static_cast<size_t>(B * half));
+        for (int t = 0; t < B; ++t) {
+            const float p = static_cast<float>(pos_start + t);
+            for (int i = 0; i < half; ++i) {
+                const float ang = p * inv_freq_[i];
+                rcos[t * half + i] = std::cos(ang);
+                rsin[t * half + i] = std::sin(ang);
+            }
+        }
+
+        pool_->begin_active();
+        // 2) 5 DFlash Dense Transformer Layers (non-causal over [0..kv_ctx-1] + [block 0..B-1])
+        for (int l = 0; l < n_layer_; ++l) {
+            const auto & ly = layers_[l];
+            for (int t = 0; t < B; ++t) {
+                rms_norm_f32(bx_.data() + static_cast<size_t>(t) * H, ly.attn_norm.data(),
+                             bxn_.data() + static_cast<size_t>(t) * H, H, rms_eps_);
+            }
+            run_mat_batch(ly.wq, B, bxn_.data(), H, bq_.data(), q_dim);
+            run_mat_batch(ly.wk, B, bxn_.data(), H, bk_.data(), kv_dim);
+            run_mat_batch(ly.wv, B, bxn_.data(), H, bv_.data(), kv_dim);
+
+            for (int t = 0; t < B; ++t) {
+                float * qt = bq_.data() + static_cast<size_t>(t) * q_dim;
+                float * kt = bk_.data() + static_cast<size_t>(t) * kv_dim;
+                const float * cs = rcos.data() + static_cast<size_t>(t) * half;
+                const float * sn = rsin.data() + static_cast<size_t>(t) * half;
+                for (int h = 0; h < NH; ++h) {
+                    rms_norm_f32(qt + h * HD, ly.q_norm.data(), qt + h * HD, HD, rms_eps_);
+                    apply_rope_neox(qt + h * HD, cs, sn, half);
+                }
+                for (int h = 0; h < NKV; ++h) {
+                    rms_norm_f32(kt + h * HD, ly.k_norm.data(), kt + h * HD, HD, rms_eps_);
+                    apply_rope_neox(kt + h * HD, cs, sn, half);
+                }
+            }
+
+            // Non-causal full attention across [0..kv_ctx-1] (FP16 cache) + [0..B-1] (F32 block K/V)
+            const uint16_t * kc = k_cache_[l].data();
+            const uint16_t * vc = v_cache_[l].data();
+            const int total_keys = kv_ctx + B;
+            pool_->parallel_steal(B * NH, 4, [&](int j0, int j1) {
+                std::vector<float> scores(static_cast<size_t>(total_keys));
+                for (int job = j0; job < j1; ++job) {
+                    const int t = job / NH;
+                    const int h = job % NH;
+                    const int kvh = h / gqa;
+                    const float * qh = bq_.data() + static_cast<size_t>(t) * q_dim + h * HD;
+                    float * oh = baout_.data() + static_cast<size_t>(t) * q_dim + h * HD;
+
+                    float max_s = -1e30f;
+                    // Cached target-feature keys [0 .. kv_ctx-1]
+                    for (int p = 0; p < kv_ctx; ++p) {
+                        const uint16_t * kp = kc + static_cast<size_t>(p) * kv_dim + kvh * HD;
+                        const float s = dot_f32_fp16(qh, kp, HD) * scale;
+                        scores[p] = s;
+                        if (s > max_s) max_s = s;
+                    }
+                    // Current noise block keys [0 .. B-1] (non-causal!)
+                    for (int tb = 0; tb < B; ++tb) {
+                        const float * kb = bk_.data() + static_cast<size_t>(tb) * kv_dim + kvh * HD;
+                        const float s = dot_f32_f32(qh, kb, HD) * scale;
+                        scores[kv_ctx + tb] = s;
+                        if (s > max_s) max_s = s;
+                    }
+
+                    float sum_e = 0.0f;
+                    for (int p = 0; p < total_keys; ++p) {
+                        scores[p] = std::exp(scores[p] - max_s);
+                        sum_e += scores[p];
+                    }
+                    const float inv_s = 1.0f / std::max(sum_e, 1e-12f);
+                    std::fill(oh, oh + HD, 0.0f);
+                    for (int p = 0; p < kv_ctx; ++p) {
+                        const float w = scores[p] * inv_s;
+                        const uint16_t * vp = vc + static_cast<size_t>(p) * kv_dim + kvh * HD;
+                        acc_f32_fp16(oh, vp, w, HD);
+                    }
+                    for (int tb = 0; tb < B; ++tb) {
+                        const float w = scores[kv_ctx + tb] * inv_s;
+                        const float * vb = bv_.data() + static_cast<size_t>(tb) * kv_dim + kvh * HD;
+                        for (int d = 0; d < HD; ++d) oh[d] += w * vb[d];
+                    }
+                }
+            });
+
+            run_mat_batch(ly.wo, B, baout_.data(), q_dim, bout_.data(), H);
+            add_inplace(bx_.data(), bout_.data(), B * H);
+
+            for (int t = 0; t < B; ++t) {
+                rms_norm_f32(bx_.data() + static_cast<size_t>(t) * H, ly.ffn_norm.data(),
+                             bxn_.data() + static_cast<size_t>(t) * H, H, rms_eps_);
+            }
+            run_mat_batch(ly.ffn_gate, B, bxn_.data(), H, bg_.data(), n_ff_);
+            run_mat_batch(ly.ffn_up,   B, bxn_.data(), H, bu_.data(), n_ff_);
+            for (int i = 0; i < B * n_ff_; ++i) {
+                const float g = bg_[i];
+                bg_[i] = (g / (1.0f + std::exp(-g))) * bu_[i];
+            }
+            run_mat_batch(ly.ffn_down, B, bg_.data(), n_ff_, bout_.data(), H);
+            add_inplace(bx_.data(), bout_.data(), B * H);
+        }
+
+        // 3) Final output norm -> bxn_ holds h_out[0..B-1]
+        for (int t = 0; t < B; ++t) {
+            rms_norm_f32(bx_.data() + static_cast<size_t>(t) * H, out_norm_.data(),
+                         bxn_.data() + static_cast<size_t>(t) * H, H, rms_eps_);
+        }
+        pool_->end_active();
+
+        // 4) Adaptive 2-Chunk Batched LM Head + Exact Markov Bigram + Confidence Head!
+        //    Streams target's 210 MB Q6_K output.weight ONCE per 4 positions via i8mm SMMLA,
+        //    and skips chunk 2 completely if confidence drops below p_min in chunk 1!
+        auto tl0 = Clock::now();
+        int32_t prev = anchor_tok;
+        bool stop = false;
+        for (int c0 = 0; c0 < B && !stop; c0 += 4) {
+            const int cn = std::min(4, B - c0);
+            // Pre-check confidence of chunk's first position BEFORE touching output.weight!
+            if (has_markov_ && p_min > 0.0f) {
+                read_markov_w1(prev, w1_vec_.data());
+                const float c = compute_conf(bxn_.data() + static_cast<size_t>(c0) * H, w1_vec_.data());
+                if (c < p_min) break;
+            }
+            const float * h_ptrs[4];
+            float * out_ptrs[4];
+            for (int j = 0; j < cn; ++j) {
+                h_ptrs[j] = bxn_.data() + static_cast<size_t>(c0 + j) * H;
+                out_ptrs[j] = chunk_logits_[j].data();
+            }
+            engine.compute_lm_head_batch_pub(h_ptrs, cn, out_ptrs);
+
+            for (int j = 0; j < cn; ++j) {
+                const int pos_i = c0 + j;
+                const float * hi = bxn_.data() + static_cast<size_t>(pos_i) * H;
+                if (has_markov_) {
+                    read_markov_w1(prev, w1_vec_.data());
+                    if (p_min > 0.0f) {
+                        const float c = compute_conf(hi, w1_vec_.data());
+                        if (c < p_min) { stop = true; break; }
+                    }
+                    const int32_t tok = argmax_with_markov(chunk_logits_[j].data(), w1_vec_.data(), engine);
+                    out_drafts.push_back(tok);
+                    prev = tok;
+                } else {
+                    const int32_t tok = MiniCpm5Engine::argmax_vec(chunk_logits_[j]);
+                    out_drafts.push_back(tok);
+                    prev = tok;
+                }
+            }
+        }
+        auto t1 = Clock::now();
+        stats_.lmhead_ms += std::chrono::duration<double, std::milli>(t1 - tl0).count();
+        stats_.draft_ms  += std::chrono::duration<double, std::milli>(t1 - t0).count();
+        stats_.steps += 1;
+        stats_.total_drafted += static_cast<int>(out_drafts.size());
+    }
+
+    void record_accepted(int n_accepted) { stats_.total_accepted += n_accepted; }
+
+private:
+    struct Layer {
+        std::vector<float> attn_norm, q_norm, k_norm, ffn_norm;
+        DsparkMat wq, wk, wv, wo, ffn_gate, ffn_up, ffn_down;
+    };
+    struct W1CacheEntry {
+        int32_t tok = -1;
+        std::vector<float> vec;
+    };
+
+    GgufFile gguf_;
+    ThreadPool * pool_ = nullptr;
+    bool loaded_ = false;
+    bool use_q4_ = false;
+    bool has_markov_ = false;
+
+    int n_layer_ = 5;
+    int n_embd_ = 2048;
+    int n_embd_enc_ = 10240;
+    int n_ff_ = 8192;
+    int n_head_ = 32;
+    int n_head_kv_ = 2;
+    int head_dim_ = 128;
+    int block_size_ = 7;
+    int32_t mask_token_id_ = 5;
+    int max_ctx_ = 4096;
+    int vocab_size_ = 130560;
+    int markov_rank_ = 256;
+    float rope_theta_ = 5000000.0f;
+    float rms_eps_ = 1e-6f;
+    std::vector<int> target_layers_;
+
+    DsparkMat fc_;
+    std::vector<float> enc_out_norm_, out_norm_;
+    std::vector<Layer> layers_;
+
+    const TensorInfo * markov_w1_t_ = nullptr;
+    size_t w1_row_bytes_ = 0;
+    size_t w1_file_off_ = 0;
+    std::vector<W1CacheEntry> w1_cache_;
+    std::vector<uint8_t> w1_raw_tmp_;
+    DsparkMat markov_w2_;
+    std::vector<float> conf_w_;
+    float conf_b_ = 0.0f;
+
+    std::vector<std::vector<uint16_t>> k_cache_, v_cache_;
+    std::vector<float> inv_freq_;
+    int kv_len_ = 0;
+    Stats stats_;
+
+    // Scratch buffers
+    std::vector<float> bx_, bxn_, bout_, bq_, bk_, bv_, baout_, bg_, bu_;
+    std::vector<BlockQ8_0> q8_buf_;
+    std::vector<PreQ8_0_32> pre_buf_;
+    std::vector<BlockQ8_K> q8k_buf_;
+    std::vector<float> chunk_logits_[4];
+    std::vector<BlockQ8_0> w1_q8_;
+    std::vector<float> w1_vec_;
+
+    void run_mat_batch(const DsparkMat & m, int B, const float * x_b, int in_dim, float * y_b, int out_dim) {
+        const size_t s8 = static_cast<size_t>(in_dim / 32 + 2);
+        const size_t s8k = static_cast<size_t>(in_dim / 256 + 2);
+        const bool need_pre = (m.mode == DsparkMat::Mode::PackedQ4);
+        const bool need_q8k = (m.mode == DsparkMat::Mode::RawGguf && m.raw &&
+                               (m.raw->type == TensorType::Q4_K || m.raw->type == TensorType::Q5_K ||
+                                m.raw->type == TensorType::Q6_K || m.raw->type == TensorType::Q2_K ||
+                                m.raw->type == TensorType::Q3_K));
+        const float * xf_p[16];
+        const BlockQ8_0 * q8_p[16];
+        const PreQ8_0_32 * pre_p[16];
+        const BlockQ8_K * q8k_p[16];
+        float * y_p[16];
+        for (int i = 0; i < B; ++i) {
+            xf_p[i]  = x_b + static_cast<size_t>(i) * in_dim;
+            y_p[i]   = y_b + static_cast<size_t>(i) * out_dim;
+            BlockQ8_0 * q8d = q8_buf_.data() + static_cast<size_t>(i) * s8;
+            PreQ8_0_32 * pred = pre_buf_.data() + static_cast<size_t>(i) * s8;
+            BlockQ8_K * q8kd = q8k_buf_.data() + static_cast<size_t>(i) * s8k;
+            if (need_q8k) {
+                quantize_q8_K(xf_p[i], q8kd, in_dim);
+            } else {
+                quantize_q8_0(xf_p[i], q8d, in_dim);
+                if (need_pre) prepare_q8_0_32(q8d, pred, in_dim);
+            }
+            q8_p[i] = q8d;
+            pre_p[i] = pred;
+            q8k_p[i] = q8kd;
+        }
+        m.mul_batch(*pool_, B, xf_p, q8_p, pre_p, q8k_p, y_p);
+    }
+
+    void read_markov_w1(int32_t tok, float * dst) {
+        if (tok < 0 || tok >= vocab_size_ || !markov_w1_t_) {
+            std::fill(dst, dst + markov_rank_, 0.0f);
+            return;
+        }
+        const size_t slot = (static_cast<uint32_t>(tok) * 2654435761u) & 1023u;
+        auto & ce = w1_cache_[slot];
+        if (ce.tok == tok) {
+            std::memcpy(dst, ce.vec.data(), static_cast<size_t>(markov_rank_) * sizeof(float));
+            return;
+        }
+        const int fd = gguf_.fd();
+        const size_t foff = w1_file_off_ + static_cast<size_t>(tok) * w1_row_bytes_;
+        if (fd >= 0 && ::pread(fd, w1_raw_tmp_.data(), w1_row_bytes_, static_cast<off_t>(foff)) == static_cast<ssize_t>(w1_row_bytes_)) {
+            dequant_row_raw(markov_w1_t_->type, w1_raw_tmp_.data(), markov_rank_, ce.vec.data());
+        } else {
+            dequant_row_raw(markov_w1_t_->type, markov_w1_t_->data + static_cast<size_t>(tok) * w1_row_bytes_, markov_rank_, ce.vec.data());
+        }
+        ce.tok = tok;
+        std::memcpy(dst, ce.vec.data(), static_cast<size_t>(markov_rank_) * sizeof(float));
+    }
+
+    float compute_conf(const float * h, const float * w1) const {
+        float acc = conf_b_;
+        const float * cw0 = conf_w_.data();
+        const float * cw1 = conf_w_.data() + n_embd_;
+        for (int i = 0; i < n_embd_; ++i) acc += cw0[i] * h[i];
+        for (int i = 0; i < markov_rank_; ++i) acc += cw1[i] * w1[i];
+        return 1.0f / (1.0f + std::exp(-acc));
+    }
+
+    int32_t argmax_with_markov(const float * base_logits, const float * w1, const MiniCpm5Engine & engine) {
+        const int V = vocab_size_;
+        const int R = markov_rank_;
+        quantize_q8_0(w1, w1_q8_.data(), R);
+        const size_t w2_rs = static_cast<size_t>(R / 32) * sizeof(BlockQ8_0);
+        const uint8_t * w2_base = reinterpret_cast<const uint8_t *>(markov_w2_.q8.data());
+
+        // Parallel fused bias + argmax across vocabulary (zero 522 KB bias buffer!)
+        constexpr int kChunks = 64;
+        int32_t best_ids[kChunks];
+        float best_vals[kChunks];
+        for (int c = 0; c < kChunks; ++c) { best_ids[c] = 0; best_vals[c] = -1e30f; }
+
+        pool_->begin_active();
+        if (engine.codec_active()) {
+            const auto & ids = engine.codec_ids();
+            const int n_kept = static_cast<int>(ids.size());
+            const int per = (n_kept + kChunks - 1) / kChunks;
+            pool_->parallel_steal(kChunks, 1, [&](int c0, int c1) {
+                for (int c = c0; c < c1; ++c) {
+                    const int i0 = c * per;
+                    const int i1 = std::min(n_kept, i0 + per);
+                    float bv = -1e30f;
+                    int32_t bi = 0;
+                    for (int i = i0; i < i1; ++i) {
+                        const int v = ids[i];
+                        float bias = 0.0f;
+                        matvec_rows(TensorType::Q8_0, w2_base + static_cast<size_t>(v) * w2_rs, w2_rs, R,
+                                    0, 1, w1, w1_q8_.data(), nullptr, &bias);
+                        const float tot = base_logits[v] + bias;
+                        if (tot > bv) { bv = tot; bi = v; }
+                    }
+                    best_vals[c] = bv;
+                    best_ids[c] = bi;
+                }
+            });
+        } else {
+            const int per = (V + kChunks - 1) / kChunks;
+            pool_->parallel_steal(kChunks, 1, [&](int c0, int c1) {
+                std::vector<float> btmp(static_cast<size_t>(per));
+                for (int c = c0; c < c1; ++c) {
+                    const int v0 = c * per;
+                    const int v1 = std::min(V, v0 + per);
+                    if (v0 >= v1) continue;
+                    matvec_rows(TensorType::Q8_0, w2_base + static_cast<size_t>(v0) * w2_rs, w2_rs, R,
+                                0, v1 - v0, w1, w1_q8_.data(), nullptr, btmp.data());
+                    float bv = -1e30f;
+                    int32_t bi = v0;
+                    for (int i = 0; i < v1 - v0; ++i) {
+                        const float tot = base_logits[v0 + i] + btmp[i];
+                        if (tot > bv) { bv = tot; bi = v0 + i; }
+                    }
+                    best_vals[c] = bv;
+                    best_ids[c] = bi;
+                }
+            });
+        }
+        pool_->end_active();
+
+        int32_t best = best_ids[0];
+        float bv = best_vals[0];
+        for (int c = 1; c < kChunks; ++c) {
+            if (best_vals[c] > bv) { bv = best_vals[c]; best = best_ids[c]; }
+        }
+        return best;
+    }
+
+    static inline void rms_norm_f32(const float * x, const float * w, float * y, int n, float eps) {
+        float ss = 0.0f;
+        for (int i = 0; i < n; ++i) ss += x[i] * x[i];
+        const float inv = 1.0f / std::sqrt(ss / static_cast<float>(n) + eps);
+        for (int i = 0; i < n; ++i) y[i] = x[i] * inv * w[i];
+    }
+
+    static inline void apply_rope_neox(float * v, const float * cs, const float * sn, int half) {
+        for (int i = 0; i < half; ++i) {
+            const float x0 = v[i], x1 = v[i + half];
+            v[i]        = x0 * cs[i] - x1 * sn[i];
+            v[i + half] = x1 * cs[i] + x0 * sn[i];
+        }
+    }
+
+    static inline float dot_f32_f32(const float * a, const float * b, int n) {
+        float s = 0.0f;
+        for (int i = 0; i < n; ++i) s += a[i] * b[i];
+        return s;
+    }
+
+    static inline float dot_f32_fp16(const float * a, const uint16_t * b, int n) {
+        float s = 0.0f;
+        int i = 0;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+        float32x4_t acc0 = vdupq_n_f32(0.0f), acc1 = vdupq_n_f32(0.0f);
+        for (; i + 7 < n; i += 8) {
+            const float16x8_t bh = vreinterpretq_f16_u16(vld1q_u16(b + i));
+            acc0 = vfmaq_f32(acc0, vld1q_f32(a + i),     vcvt_f32_f16(vget_low_f16(bh)));
+            acc1 = vfmaq_f32(acc1, vld1q_f32(a + i + 4), vcvt_f32_f16(vget_high_f16(bh)));
+        }
+        s = vaddvq_f32(vaddq_f32(acc0, acc1));
+#endif
+        for (; i < n; ++i) s += a[i] * fp16_to_fp32(b[i]);
+        return s;
+    }
+
+    static inline void acc_f32_fp16(float * dst, const uint16_t * src, float w, int n) {
+        int i = 0;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+        const float32x4_t vw = vdupq_n_f32(w);
+        for (; i + 7 < n; i += 8) {
+            const float16x8_t sh = vreinterpretq_f16_u16(vld1q_u16(src + i));
+            vst1q_f32(dst + i,     vfmaq_f32(vld1q_f32(dst + i),     vcvt_f32_f16(vget_low_f16(sh)),  vw));
+            vst1q_f32(dst + i + 4, vfmaq_f32(vld1q_f32(dst + i + 4), vcvt_f32_f16(vget_high_f16(sh)), vw));
+        }
+#endif
+        for (; i < n; ++i) dst[i] += w * fp16_to_fp32(src[i]);
+    }
+
+    static inline void add_inplace(float * dst, const float * src, int n) {
+        int i = 0;
+#if defined(__aarch64__)
+        for (; i + 3 < n; i += 4) vst1q_f32(dst + i, vaddq_f32(vld1q_f32(dst + i), vld1q_f32(src + i)));
+#endif
+        for (; i < n; ++i) dst[i] += src[i];
+    }
+};
+
+} // namespace qc

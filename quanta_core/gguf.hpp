@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <stdexcept>
@@ -177,6 +178,12 @@ public:
     std::string get_str(const std::string & k, const std::string & def = "") const {
         auto it = kv_.find(k);
         return it == kv_.end() ? def : it->second.str;
+    }
+
+    bool get_bool(const std::string & k, bool def = false) const {
+        auto it = kv_.find(k);
+        if (it == kv_.end()) return def;
+        return it->second.b || it->second.u64 != 0 || it->second.i64 != 0;
     }
 
     const GgufValue * get_kv(const std::string & k) const {
@@ -403,6 +410,114 @@ private:
             tensors_.emplace(t.name, std::move(t));
         }
     }
+};
+
+// ============================================================================
+// Android / Linux RAM Reservation Helpers (Zero-Root Anti-Eviction!)
+// Pins hot dense weights in RssAnon (posix_memalign) and evicts duplicate
+// file-backed mmap pages so kswapd cannot evict weights as cheap page cache,
+// while enforcing a safe MemAvailable floor (>= 1100 MiB) so Android lmkd
+// evicts idle background apps instead of OOM-killing Tarkh.
+// ============================================================================
+inline int64_t read_linux_mem_field_mib(const char * key_prefix) {
+#if defined(__linux__) || defined(__ANDROID__)
+    FILE * f = std::fopen("/proc/meminfo", "r");
+    if (!f) return -1;
+    char line[256];
+    const size_t klen = std::strlen(key_prefix);
+    int64_t val_mib = -1;
+    while (std::fgets(line, sizeof(line), f)) {
+        if (std::strncmp(line, key_prefix, klen) == 0) {
+            long long kb = 0;
+            if (std::sscanf(line + klen, "%lld", &kb) == 1) {
+                val_mib = static_cast<int64_t>(kb / 1024);
+            }
+            break;
+        }
+    }
+    std::fclose(f);
+    return val_mib;
+#else
+    (void)key_prefix;
+    return -1;
+#endif
+}
+
+inline int64_t read_linux_mem_avail_mib() { return read_linux_mem_field_mib("MemAvailable:"); }
+inline int64_t read_linux_mem_total_mib() { return read_linux_mem_field_mib("MemTotal:"); }
+
+inline void evict_mmap_range(const GgufFile & gguf, const TensorInfo * t) {
+    if (!t || !t->data) return;
+    const size_t nbytes = t->total_bytes();
+    if (nbytes == 0) return;
+    const size_t ps = static_cast<size_t>(::sysconf(_SC_PAGESIZE));
+    const uintptr_t p0 = reinterpret_cast<uintptr_t>(t->data);
+    const uintptr_t p1 = p0 + nbytes;
+    const uintptr_t a0 = (p0 + ps - 1u) & ~(ps - 1u);
+    const uintptr_t a1 = p1 & ~(ps - 1u);
+    if (a1 > a0) {
+        const size_t clen = a1 - a0;
+        ::madvise(reinterpret_cast<void *>(a0), clen, MADV_RANDOM);
+        ::madvise(reinterpret_cast<void *>(a0), clen, MADV_DONTNEED);
+#if !defined(__APPLE__)
+        if (gguf.fd() >= 0) {
+            const off_t foff = static_cast<off_t>(gguf.tensor_file_offset(*t) + (a0 - p0));
+            ::posix_fadvise(gguf.fd(), foff, static_cast<off_t>(clen), POSIX_FADV_DONTNEED);
+        }
+#else
+        (void)gguf;
+#endif
+    }
+}
+
+class RssAnonPinArena {
+public:
+    RssAnonPinArena() { infos_.reserve(2048); }
+    ~RssAnonPinArena() { release_all(); }
+    RssAnonPinArena(const RssAnonPinArena &) = delete;
+    RssAnonPinArena & operator=(const RssAnonPinArena &) = delete;
+
+    void release_all() {
+        for (void * p : bufs_) std::free(p);
+        bufs_.clear();
+        infos_.clear();
+        pinned_bytes_ = 0;
+    }
+
+    // Copies `ptr` into 64B-aligned RssAnon and immediately evicts its mmap pages.
+    // Returns false if budget or the safe MemAvailable floor would be breached.
+    bool pin_tensor(const GgufFile & gguf, const TensorInfo * & ptr,
+                    size_t max_bytes, int64_t min_avail_mib = 1100) {
+        if (!ptr || !ptr->data) return false;
+        const size_t nb = ptr->total_bytes();
+        if (nb == 0 || pinned_bytes_ + nb > max_bytes) return false;
+        if (infos_.size() >= infos_.capacity()) return false; // keep TensorInfo* pointers stable!
+        const int64_t avail = read_linux_mem_avail_mib();
+        const int64_t nb_mib = static_cast<int64_t>((nb + 1048575u) / 1048576u);
+        if (avail >= 0 && (avail - nb_mib) < min_avail_mib) return false;
+
+        void * buf = nullptr;
+        if (::posix_memalign(&buf, 64, nb) != 0 || !buf) return false;
+        std::memcpy(buf, ptr->data, nb);
+        evict_mmap_range(gguf, ptr);
+
+        TensorInfo copy = *ptr;
+        copy.data = static_cast<const uint8_t *>(buf);
+        infos_.push_back(std::move(copy));
+        bufs_.push_back(buf);
+        ptr = &infos_.back();
+        pinned_bytes_ += nb;
+        return true;
+    }
+
+    size_t pinned_bytes() const { return pinned_bytes_; }
+    int pinned_mib() const { return static_cast<int>(pinned_bytes_ / (1024u * 1024u)); }
+    int pinned_count() const { return static_cast<int>(bufs_.size()); }
+
+private:
+    std::vector<TensorInfo> infos_;
+    std::vector<void *> bufs_;
+    size_t pinned_bytes_ = 0;
 };
 
 } // namespace qc

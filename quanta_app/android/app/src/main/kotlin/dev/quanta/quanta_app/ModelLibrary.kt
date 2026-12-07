@@ -14,7 +14,12 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
     private val resolver = context.contentResolver
     private val root = File(context.noBackupFilesDir, "gguf").apply { mkdirs() }
 
-    data class Entry(val file: File, val parts: List<File>, val projector: Boolean) {
+    data class Entry(
+        val file: File,
+        val parts: List<File>,
+        val projector: Boolean,
+        val companion: Boolean = false,
+    ) {
         val group: String get() = file.parentFile!!.name
         val id: String get() = "$group/${file.name}"
 
@@ -23,6 +28,7 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
             "name" to file.name,
             "bytes" to parts.sumOf { it.length() },
             "projector" to projector,
+            "companion" to companion,
             "parts" to parts.size,
         )
     }
@@ -38,12 +44,16 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
         .sortedBy { it.file.name.lowercase() }
 
     fun requireEntry(id: String, projector: Boolean): Entry =
-        entries().firstOrNull { it.id == id && it.projector == projector }
+        entries().firstOrNull { it.id == id && it.projector == projector && !it.companion }
             ?: error(strings.text("The selected file is missing from the library.", "Le fichier sélectionné est introuvable dans la bibliothèque."))
 
     fun autoProjector(model: Entry): Entry? {
+        // Quanta Core native architectures (Qwen4, MiniCPM5, Tarkh-Mobile Q2/Q4Core builds)
+        // must never auto-pair an mmproj projector, which would otherwise route them away from
+        // quanta_core into legacy llama.cpp (which lacks qwen4/minicpm5 pre-tokenizers & tensors).
+        if (requiresQuantaCore(model.file.name)) return null
         val entries = entries()
-        val group = entries.filter { it.group == model.group }
+        val group = entries.filter { it.group == model.group && !it.companion }
         val groupProjectors = group.filter { it.projector }
         if (group.count { !it.projector } == 1 && groupProjectors.size == 1) {
             return groupProjectors.single()
@@ -86,13 +96,33 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
             for (source in sources) {
                 check(!cancelled.get()) { strings.text("Import canceled.", "Import annulé.") }
                 progress(source.name, written, total)
-                resolver.openInputStream(source.uri)?.use { input ->
-                    val magic = input.readNBytesCompat(4)
-                    val isGguf = magic.contentEquals(byteArrayOf(0x47, 0x47, 0x55, 0x46))
+                openSourceStream(source.uri)?.use { input ->
+                    val magic = input.readNBytesCompat(8)
+                    val isGguf = source.name.endsWith(".gguf", true) &&
+                        magic.size >= 4 &&
+                        magic[0] == 0x47.toByte() && magic[1] == 0x47.toByte() &&
+                        magic[2] == 0x55.toByte() && magic[3] == 0x46.toByte()
                     val isDf2Pack = source.name.endsWith(".pack", true) &&
-                        magic.contentEquals(byteArrayOf(0x44, 0x46, 0x32, 0x50))
-                    check(isGguf || isDf2Pack) {
-                        strings.text("${source.name} is not a valid GGUF or DFlash2 pack file.", "${source.name} ne contient pas un fichier GGUF ou pack DFlash2 valide.")
+                        magic.size >= 4 &&
+                        magic[0] == 0x44.toByte() && magic[1] == 0x46.toByte() &&
+                        magic[2] == 0x32.toByte() && magic[3] == 0x50.toByte()
+                    val isEagle3Pack = source.name.endsWith(".pack", true) &&
+                        magic.contentEquals("QE3Q4001".toByteArray(Charsets.US_ASCII))
+                    val isInklingEagleBin = isCompanionBinName(source.name) &&
+                        magic.contentEquals("QE3M0001".toByteArray(Charsets.US_ASCII))
+                    val isPrefetchSafetensors = isCompanionSafetensorsName(source.name) &&
+                        magic.size == 8 && run {
+                            var hdrLen = 0L
+                            for (i in 0 until 8) {
+                                hdrLen = hdrLen or ((magic[i].toLong() and 0xFFL) shl (i * 8))
+                            }
+                            hdrLen in 2L..(16L * 1024L * 1024L)
+                        }
+                    check(isGguf || isDf2Pack || isEagle3Pack || isInklingEagleBin || isPrefetchSafetensors) {
+                        strings.text(
+                            "${source.name} is not a valid GGUF, .pack (DFlash2/EAGLE-3), or Tarkh companion drafter file.",
+                            "${source.name} n’est pas un fichier GGUF, .pack (DFlash2/EAGLE-3) ou drafter compagnon Tarkh valide.",
+                        )
                     }
                     File(pending, source.name).outputStream().use { output ->
                         output.write(magic)
@@ -119,8 +149,7 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
             }
             check(!cancelled.get()) { strings.text("Import canceled.", "Import annulé.") }
             val imported = entriesIn(pending)
-            val packCount = sources.count { it.name.endsWith(".pack", true) }
-            check(imported.sumOf { it.parts.size } + packCount == sources.size) {
+            check(imported.sumOf { it.parts.size } == sources.size) {
                 strings.text("Select all shards of each split GGUF model.", "Sélectionnez toutes les parties de chaque modèle GGUF fractionné.")
             }
             val finalDir = File(root, group)
@@ -142,11 +171,12 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
     }
 
     private fun entriesIn(folder: File): List<Entry> {
-        val files = folder.listFiles().orEmpty().filter { it.isFile && it.extension.equals("gguf", true) }
-        val partsByModel = files.mapNotNull { file -> shard.matchEntire(file.name)?.let { it to file } }
+        val allFiles = folder.listFiles().orEmpty().filter { it.isFile }
+        val ggufFiles = allFiles.filter { it.extension.equals("gguf", true) }
+        val partsByModel = ggufFiles.mapNotNull { file -> shard.matchEntire(file.name)?.let { it to file } }
             .groupBy { (match, _) -> match.groupValues[1].lowercase() }
-        val standalone = files.filter { !shard.matches(it.name) }
-            .map { Entry(it, listOf(it), projectorName.containsMatchIn(it.name)) }
+        val standalone = ggufFiles.filter { !shard.matches(it.name) }
+            .map { Entry(it, listOf(it), projectorName.containsMatchIn(it.name), companion = false) }
         val split = partsByModel.values.mapNotNull { parts ->
             val count = parts.first().first.groupValues[3].toInt()
             val sorted = parts.sortedBy { (match, _) -> match.groupValues[2].toInt() }
@@ -155,25 +185,84 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
                     pair.first.groupValues[3].toInt() != count
             }) return@mapNotNull null
             val filesInModel = sorted.map { it.second }
-            Entry(filesInModel.first(), filesInModel, false)
+            Entry(filesInModel.first(), filesInModel, projector = false, companion = false)
         }
-        return standalone + split
+        val companions = allFiles.filter { isSupportedCompanionName(it.name) }
+            .map { Entry(it, listOf(it), projector = false, companion = true) }
+        return standalone + split + companions
+    }
+
+    private fun openSourceStream(uri: Uri) = when (uri.scheme) {
+        ContentResolver.SCHEME_CONTENT -> resolver.openInputStream(uri)
+        ContentResolver.SCHEME_FILE -> uri.path?.let { File(it).inputStream() }
+        else -> null
     }
 
     private fun source(uri: Uri): Source {
+        if (uri.scheme == ContentResolver.SCHEME_FILE) {
+            val file = uri.path?.let(::File)
+                ?: error(strings.text("Invalid Android file.", "Fichier Android invalide."))
+            val name = file.name
+            validateFileName(name)
+            return Source(uri, name, file.length().takeIf { it > 0 })
+        }
         require(uri.scheme == ContentResolver.SCHEME_CONTENT) { strings.text("Invalid Android file.", "Fichier Android invalide.") }
         val fields = arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)
-        return resolver.query(uri, fields, null, null, null)?.use { cursor ->
-            check(cursor.moveToFirst()) { strings.text("Could not read file details.", "Impossible de lire les détails du fichier.") }
-            val name = cursor.getString(0)
-            check(name != null && name.length <= 220 &&
-                (name.endsWith(".gguf", true) || name.endsWith(".pack", true)) &&
-                name.none { it == '/' || it == '\\' || it.isISOControl() } && !name.startsWith('.')) {
-                strings.text("Select a valid .gguf or .pack file.", "Sélectionnez un fichier .gguf ou .pack valide.")
+        var name: String? = null
+        var size: Long? = null
+        resolver.query(uri, fields, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) name = cursor.getString(nameIdx)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx).takeIf { it > 0 }
             }
-            val size = if (cursor.isNull(1)) null else cursor.getLong(1).takeIf { it > 0 }
-            Source(uri, name, size)
-        } ?: error(strings.text("Could not read file details.", "Impossible de lire les détails du fichier."))
+        }
+        if (name.isNullOrBlank()) {
+            name = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+        }
+        val safeName = name ?: error(strings.text("Could not read file details.", "Impossible de lire les détails du fichier."))
+        validateFileName(safeName)
+        return Source(uri, safeName, size)
+    }
+
+    private fun validateFileName(name: String) {
+        check(
+            name.length <= 220 &&
+                (name.endsWith(".gguf", true) || isSupportedCompanionName(name)) &&
+                name.none { it == '/' || it == '\\' || it.isISOControl() } &&
+                !name.startsWith('.'),
+        ) {
+            strings.text(
+                "Select a valid .gguf, .pack (DFlash2/EAGLE-3), EAGLE-3 .bin, or prefetch .safetensors file.",
+                "Sélectionnez un fichier .gguf, .pack (DFlash2/EAGLE-3), .bin EAGLE-3 ou .safetensors valide.",
+            )
+        }
+    }
+
+    private fun isCompanionBinName(name: String): Boolean =
+        name.endsWith(".bin", true) &&
+            (name.contains("eagle3", true) || name.contains("hot16k", true))
+
+    private fun isCompanionSafetensorsName(name: String): Boolean =
+        name.endsWith(".safetensors", true) && name.contains("prefetch", true)
+
+    private fun isSupportedCompanionName(name: String): Boolean =
+        name.endsWith(".pack", true) || isCompanionBinName(name) || isCompanionSafetensorsName(name)
+
+    companion object {
+        fun requiresQuantaCore(name: String): Boolean {
+            val lower = name.lowercase()
+            return lower.contains("qwen4") ||
+                lower.contains("qwen-4") ||
+                lower.contains("qwen_4") ||
+                lower.contains("minicpm5") ||
+                lower.contains("minicpm-5") ||
+                lower.contains("minicpm_5") ||
+                lower.contains("tarkh-mobile") ||
+                lower.contains("q4core") ||
+                lower.contains("q2sym")
+        }
     }
 
     private fun pairingKey(name: String): String {

@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" width="1600" height="900">
+  <defs>
+    <pattern id="grid28" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#E4E4E7" stroke-width="0.9" opacity="0.72"/>
+    </pattern>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="4" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.065"/>
+    </filter>
+    <clipPath id="iconClip"><rect x="52" y="38" width="60" height="60" rx="15"/></clipPath>
+  </defs>
+
+  <rect width="1600" height="900" fill="#F7F8FA"/>
+  <rect width="1600" height="900" fill="url(#grid28)"/>
+
+  <!-- Header -->
+  <image href="data:image/png;base64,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" x="52" y="38" width="60" height="60" clip-path="url(#iconClip)"/>
+  <rect x="52" y="38" width="60" height="60" rx="15" fill="none" stroke="#D4D4D8" stroke-width="1"/>
+
+  <rect x="130" y="40" width="382" height="30" rx="15" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="150" cy="55" r="4.8" fill="#2D6A4F"/>
+  <text x="164" y="60" fill="#18181B" font-size="13.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">tarkh v1.2.0 · model picker guide</text>
+  <text x="1548" y="60" fill="#71717A" font-size="15.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">rubentorney.com</text>
+
+  <text x="52" y="150" fill="#111111" font-size="48" font-weight="800" letter-spacing="-1.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Which Tarkh model fits your device?</text>
+  <text x="52" y="182" fill="#52525B" font-size="17" font-weight="400" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Choose by RAM tier, speed, context depth, or 0%-pruned coding accuracy — 3 native engines, 100% local on-device.</text>
+
+  <rect x="52" y="208" width="356" height="548" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1" filter="url(#sh)"/>
+  <text x="74" y="242" fill="#111111" font-size="13" font-weight="800" letter-spacing="0.4" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">6 – 8 GB RAM</text>
+  <rect x="266" y="225" width="122" height="24" rx="7" fill="#F4F4F5"/>
+  <text x="327" y="241" fill="#3F3F46" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">COMPACT · 128K</text>
+  <line x1="72" y1="260" x2="388" y2="260" stroke="#F1F2F4" stroke-width="1.2"/>
+  <text x="74" y="296" fill="#111111" font-size="26" font-weight="800" letter-spacing="-0.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Inkling-2-Mini v3</text>
+  <text x="74" y="319" fill="#52525B" font-size="12" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v3-Turbo (3.17G) · v3-Mobile (3.27G)</text>
+  <rect x="74" y="332" width="190" height="24" rx="6" fill="#F4F4F5"/>
+  <text x="84" y="348" fill="#27272A" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">48E · K=4 (+27M EAGLE-3)</text>
+  <rect x="72" y="372" width="316" height="96" rx="12" fill="#F7F8FA" stroke="#E4E4E7"/>
+  <text x="88" y="424" fill="#111111" font-size="42" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">28.5<tspan font-size="16" font-weight="600" fill="#52525B"> tok/s</tspan></text>
+  <text x="88" y="452" fill="#52525B" font-size="11.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">19.3 tok/s @ 128K · 37.1 pp</text>
+  <text x="74" y="494" fill="#71717A" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">QUALITY · ACCURACY</text>
+  <text x="386" y="494" fill="#18181B" font-size="11.5" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">RAM: 3.2 GiB</text>
+  <rect x="74" y="504" width="312" height="10" rx="5" fill="#F1F2F4"/>
+  <rect x="74" y="504" width="193" height="10" rx="5" fill="#111111"/>
+  <text x="74" y="533" fill="#18181B" font-size="12.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">KLD 0.48 · 6.2/10 live</text>
+  <line x1="72" y1="552" x2="388" y2="552" stroke="#F1F2F4" stroke-width="1.2"/>
+  <text x="74" y="578" fill="#71717A" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">BEST FOR</text>
+  <circle cx="80" cy="602" r="3.2" fill="#111111"/>
+  <text x="92" y="606" fill="#27272A" font-size="13.5" font-weight="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">6–8 GB &amp; mid-range phones</text>
+  <circle cx="80" cy="634" r="3.2" fill="#111111"/>
+  <text x="92" y="638" fill="#27272A" font-size="13.5" font-weight="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">128K long docs (0 disk spill)</text>
+  <circle cx="80" cy="666" r="3.2" fill="#111111"/>
+  <text x="92" y="670" fill="#27272A" font-size="13.5" font-weight="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">5.18 GiB RAM free on 12 GB</text>
+  <rect x="72" y="710" width="316" height="28" rx="8" fill="#F4F4F5"/>
+  <text x="230" y="728" fill="#3F3F46" font-size="10.2" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">hf.co/RTorney/Inkling-2-Mini-Tarkh-Mobile</text>
+  <rect x="432" y="208" width="356" height="548" rx="18" fill="#FFFFFF" stroke="#111111" stroke-width="2" filter="url(#sh)"/>
+  <text x="454" y="242" fill="#111111" font-size="13" font-weight="800" letter-spacing="0.4" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">12 GB RAM</text>
+  <rect x="661" y="225" width="107" height="24" rx="7" fill="#2D6A4F"/>
+  <text x="715" y="241" fill="#FFFFFF" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">BEST QUALITY</text>
+  <line x1="452" y1="260" x2="768" y2="260" stroke="#F1F2F4" stroke-width="1.2"/>
+  <text x="454" y="296" fill="#111111" font-size="26" font-weight="800" letter-spacing="-0.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">MiniCPM5-15B</text>
+  <text x="454" y="319" fill="#52525B" font-size="12" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">160E-Hybrid4L-Q4Core (5.10G)</text>
+  <rect x="454" y="332" width="162" height="24" rx="6" fill="#2D6A4F"/>
+  <text x="464" y="348" fill="#FFFFFF" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">0% PRUNED · 160/160E</text>
+  <rect x="452" y="372" width="316" height="96" rx="12" fill="#F7F8FA" stroke="#E4E4E7"/>
+  <text x="468" y="424" fill="#111111" font-size="42" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">29.5<tspan font-size="16" font-weight="600" fill="#52525B"> tok/s</tspan></text>
+  <text x="468" y="452" fill="#52525B" font-size="11.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">23.9 tok/s @ 32K · 26.1 pp</text>
+  <text x="454" y="494" fill="#71717A" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">QUALITY · ACCURACY</text>
+  <text x="766" y="494" fill="#18181B" font-size="11.5" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">RAM: 5.1 GiB</text>
+  <rect x="454" y="504" width="312" height="10" rx="5" fill="#F1F2F4"/>
+  <rect x="454" y="504" width="262" height="10" rx="5" fill="#2D6A4F"/>
+  <text x="454" y="533" fill="#18181B" font-size="12.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">8.1/10 live · Debug 9.5/10</text>
+  <line x1="452" y1="552" x2="768" y2="552" stroke="#F1F2F4" stroke-width="1.2"/>
+  <text x="454" y="578" fill="#71717A" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">BEST FOR</text>
+  <circle cx="460" cy="602" r="3.2" fill="#111111"/>
+  <text x="472" y="606" fill="#27272A" font-size="13.5" font-weight="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Daily driver on 12 GB phones</text>
+  <circle cx="460" cy="634" r="3.2" fill="#111111"/>
+  <text x="472" y="638" fill="#27272A" font-size="13.5" font-weight="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Best coding &amp; C++ debug logic</text>
+  <circle cx="460" cy="666" r="3.2" fill="#111111"/>
+  <text x="472" y="670" fill="#27272A" font-size="13.5" font-weight="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">0% expert pruning · majflt=0</text>
+  <rect x="452" y="710" width="316" height="28" rx="8" fill="#F4F4F5"/>
+  <text x="610" y="728" fill="#3F3F46" font-size="10.2" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">hf.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF</text>
+  <rect x="812" y="208" width="356" height="548" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1" filter="url(#sh)"/>
+  <text x="834" y="242" fill="#111111" font-size="13" font-weight="800" letter-spacing="0.4" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">12 GB RAM</text>
+  <rect x="1041" y="225" width="107" height="24" rx="7" fill="#F4F4F5"/>
+  <text x="1095" y="241" fill="#3F3F46" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">35B + VISION</text>
+  <line x1="832" y1="260" x2="1148" y2="260" stroke="#F1F2F4" stroke-width="1.2"/>
+  <text x="834" y="296" fill="#111111" font-size="26" font-weight="800" letter-spacing="-0.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Qwen4-35B-A3B</text>
+  <text x="834" y="319" fill="#52525B" font-size="12" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">96E-Turbo + DFlash2 / mmproj</text>
+  <rect x="834" y="332" width="205" height="24" rx="6" fill="#F4F4F5"/>
+  <text x="844" y="348" fill="#27272A" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">96E · Flash PLE (0 MB RAM)</text>
+  <rect x="832" y="372" width="316" height="96" rx="12" fill="#F7F8FA" stroke="#E4E4E7"/>
+  <text x="848" y="424" fill="#111111" font-size="42" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">58.0<tspan font-size="16" font-weight="600" fill="#52525B"> pp/s</tspan></text>
+  <text x="848" y="452" fill="#52525B" font-size="11.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">28.8 HTTP+DF2 · 30.7 Suf-32</text>
+  <text x="834" y="494" fill="#71717A" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">QUALITY · ACCURACY</text>
+  <text x="1146" y="494" fill="#18181B" font-size="11.5" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">RAM: 4.7 GiB</text>
+  <rect x="834" y="504" width="312" height="10" rx="5" fill="#F1F2F4"/>
+  <rect x="834" y="504" width="224" height="10" rx="5" fill="#111111"/>
+  <text x="834" y="533" fill="#18181B" font-size="12.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">PPL 12.29–12.78 · Vision</text>
+  <line x1="832" y1="552" x2="1148" y2="552" stroke="#F1F2F4" stroke-width="1.2"/>
+  <text x="834" y="578" fill="#71717A" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">BEST FOR</text>
+  <circle cx="840" cy="602" r="3.2" fill="#111111"/>
+  <text x="852" y="606" fill="#27272A" font-size="13.5" font-weight="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Fastest 35B prefill (0.06s boot)</text>
+  <circle cx="840" cy="634" r="3.2" fill="#111111"/>
+  <text x="852" y="638" fill="#27272A" font-size="13.5" font-weight="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">1-tap on-device Vision (mmproj)</text>
+  <circle cx="840" cy="666" r="3.2" fill="#111111"/>
+  <text x="852" y="670" fill="#27272A" font-size="13.5" font-weight="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">USB-C OpenCode / VS Code server</text>
+  <rect x="832" y="710" width="316" height="28" rx="8" fill="#F4F4F5"/>
+  <text x="990" y="728" fill="#3F3F46" font-size="10.2" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">hf.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF</text>
+  <rect x="1192" y="208" width="356" height="548" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1" filter="url(#sh)"/>
+  <text x="1214" y="242" fill="#111111" font-size="13" font-weight="800" letter-spacing="0.4" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">16 GB+ / GPU / MAC</text>
+  <rect x="1421" y="225" width="107" height="24" rx="7" fill="#F4F4F5"/>
+  <text x="1475" y="241" fill="#3F3F46" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">MAX FIDELITY</text>
+  <line x1="1212" y1="260" x2="1528" y2="260" stroke="#F1F2F4" stroke-width="1.2"/>
+  <text x="1214" y="296" fill="#111111" font-size="26" font-weight="800" letter-spacing="-0.6" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Unpruned Max</text>
+  <text x="1214" y="319" fill="#52525B" font-size="12" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Prism-Max-K6 · Qwen4 128E/256E</text>
+  <rect x="1214" y="332" width="183" height="24" rx="6" fill="#2D6A4F"/>
+  <text x="1224" y="348" fill="#FFFFFF" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">0% PRUNED · 128E / 256E</text>
+  <rect x="1212" y="372" width="316" height="96" rx="12" fill="#F7F8FA" stroke="#E4E4E7"/>
+  <text x="1228" y="424" fill="#111111" font-size="42" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">168<tspan font-size="16" font-weight="600" fill="#52525B"> tok/s</tspan></text>
+  <text x="1228" y="452" fill="#52525B" font-size="11.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">61.7–168 t/s (RTX 3090)</text>
+  <text x="1214" y="494" fill="#71717A" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">QUALITY · ACCURACY</text>
+  <text x="1526" y="494" fill="#18181B" font-size="11.5" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">RAM: 6.5–10.9 GiB</text>
+  <rect x="1214" y="504" width="312" height="10" rx="5" fill="#F1F2F4"/>
+  <rect x="1214" y="504" width="299" height="10" rx="5" fill="#111111"/>
+  <text x="1214" y="533" fill="#18181B" font-size="12.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Top-1 90.5% · PPL 9.71</text>
+  <line x1="1212" y1="552" x2="1528" y2="552" stroke="#F1F2F4" stroke-width="1.2"/>
+  <text x="1214" y="578" fill="#71717A" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">BEST FOR</text>
+  <circle cx="1220" cy="602" r="3.2" fill="#111111"/>
+  <text x="1232" y="606" fill="#27272A" font-size="13.5" font-weight="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">16 GB+ phones &amp; iPad Pro</text>
+  <circle cx="1220" cy="634" r="3.2" fill="#111111"/>
+  <text x="1232" y="638" fill="#27272A" font-size="13.5" font-weight="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Raspberry Pi 5 (16 GB) + Macs</text>
+  <circle cx="1220" cy="666" r="3.2" fill="#111111"/>
+  <text x="1232" y="670" fill="#27272A" font-size="13.5" font-weight="500" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">8–16 GB desktop GPUs</text>
+  <rect x="1212" y="710" width="316" height="28" rx="8" fill="#F4F4F5"/>
+  <text x="1370" y="728" fill="#3F3F46" font-size="10.2" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">hf.co/RTorney (Inkling + Qwen4)</text>
+  <rect x="52" y="776" width="1496" height="62" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#sh)"/>
+  <rect x="70" y="793" width="194" height="28" rx="7" fill="#111111"/>
+  <text x="167" y="811" fill="#FFFFFF" font-size="11.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">RAM RESERVATION LIMITS</text>
+  <text x="284" y="812" fill="#18181B" font-size="14" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">6 GB phone → 2.2 GiB (48% cap)   ·   12 GB phone (S24 Ultra) → 5.9 GiB auto / 6.5 GiB max (72% cap)   ·   16 GB+ → 10+ GiB</text>
+  <text x="800" y="876" fill="#52525B" font-size="14" font-weight="500" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">github.com/RubenTorney/tarkh  ·  hf.co/RTorney  ·  All benchmarks live on Galaxy S24 Ultra (12 GB) &amp; RTX 3090</text>
+</svg>

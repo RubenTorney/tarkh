@@ -170,9 +170,16 @@ int main() {
 
     // 6) Test PagedKvStore lazy allocation + NAND spill + save/restore roundtrip
     {
+#if defined(__ANDROID__)
+        const char * spill_dir = "/data/local/tmp/qc_test_spill";
+        const char * kv_bin    = "/data/local/tmp/qc_test_kv.bin";
+#else
+        const char * spill_dir = "/tmp/qc_test_spill";
+        const char * kv_bin    = "/tmp/qc_test_kv.bin";
+#endif
         qc::PagedKvStore kv1, kv2;
         std::vector<bool> swa = {true, false}; // 1 SWA (cap 1024), 1 FULL (cap 4096)
-        kv1.init(2, swa, 4096, 1024, 8, 128, "/tmp/qc_test_spill", /*ram_hot_tokens=*/512);
+        kv1.init(2, swa, 4096, 1024, 8, 128, spill_dir, /*ram_hot_tokens=*/512);
         assert(kv1.ram_bytes() == 0 && kv1.spill_bytes() == 0); // 100% lazy at startup!
         // Write 1200 tokens -> layer 0 wraps SWA 1024 (RAM), layer 1 uses 1 RAM page + 2 spill pages!
         for (int pos = 0; pos < 1200; ++pos) {
@@ -186,15 +193,15 @@ int main() {
             }
         }
         assert(kv1.ram_bytes() > 0 && kv1.spill_bytes() > 0);
-        FILE * fp = std::fopen("/tmp/qc_test_kv.bin", "wb");
+        FILE * fp = std::fopen(kv_bin, "wb");
         assert(fp && kv1.save_active(fp, 1200));
         std::fclose(fp);
 
-        kv2.init(2, swa, 4096, 1024, 8, 128, "/tmp/qc_test_spill", 512);
-        fp = std::fopen("/tmp/qc_test_kv.bin", "rb");
+        kv2.init(2, swa, 4096, 1024, 8, 128, spill_dir, 512);
+        fp = std::fopen(kv_bin, "rb");
         assert(fp && kv2.restore_active(fp, 1200));
         std::fclose(fp);
-        std::remove("/tmp/qc_test_kv.bin");
+        std::remove(kv_bin);
         // Verify bit-exact restoration on both wrapped SWA and spilled FULL pages!
         assert(kv2.k_ptr(0, 1199 % 1024, 1199 & 7)[0].d == static_cast<uint16_t>(1199));
         assert(kv2.v_ptr(1, 1199, 1199 & 7)[0].d == static_cast<uint16_t>(1199 ^ 0x5A5A));
@@ -408,6 +415,423 @@ int main() {
         std::vector<uint8_t> tu;
         for (int r = 0; r < R; r += 4) qc::PackedQ4_0::unpack_4rows_inplace(mem.data() + r * rs, C, tu);
         assert(std::memcmp(mem.data(), orig.data(), mem.size()) == 0);
+    }
+
+    // 13) Wave 10: Test bit-exact Multi-Script `--codec` UTF-8 piece classifier (Latin, Russian/Cyrillic, Chinese/CJK, Japanese, Korean, Arabic, Indic, Code)
+    {
+        using T = qc::BpeTokenizer;
+        // Latin (FR/EN/ES/DE/EU + Code + Greek math + Arrows)
+        assert(T::is_latin_codec_piece("def fibonacci(n):"));
+        assert(T::is_latin_codec_piece("éléphant café œuvre naïve déjà €"));
+        assert(T::is_latin_codec_piece("Español ñ ¿¡ Deutsch ß ü ö"));
+        assert(T::is_latin_codec_piece("O(n log n) → ∑ λ ≥ 0 ✅"));
+        assert(T::is_latin_codec_piece("\xC3"));          // single-byte fallback
+        assert(T::is_latin_codec_piece("a\xC3"));         // trailing Latin lead byte
+        assert(T::is_latin_codec_piece(" \xE2\x82"));     // trailing Euro/Punct prefix
+        assert(!T::is_latin_codec_piece(""));
+        assert(!T::is_latin_codec_piece("中文"));
+        assert(!T::is_latin_codec_piece("日本語"));
+        assert(!T::is_latin_codec_piece("한국어"));
+        assert(!T::is_latin_codec_piece("Привет"));
+        assert(!T::is_latin_codec_piece("مرحبا"));
+        assert(!T::is_latin_codec_piece("hello世界"));
+        assert(!T::is_latin_codec_piece("\xE4\xB8"));     // partial CJK lead sequence
+        assert(!T::is_latin_codec_piece("\xB8\xAD"));     // leading UTF-8 continuation fragment
+
+        // Russian / Cyrillic
+        const uint32_t m_ru = T::parse_codec_mask("cyrillic");
+        assert(T::is_script_codec_piece("Привет мир", m_ru));
+        assert(T::is_script_codec_piece("def foo(): # код", m_ru));
+        assert(!T::is_script_codec_piece("中文", m_ru));
+        assert(!T::is_script_codec_piece("日本語", m_ru));
+
+        // Chinese / CJK
+        const uint32_t m_zh = T::parse_codec_mask("chinese");
+        assert(T::is_script_codec_piece("中文模型优化", m_zh));
+        assert(T::is_script_codec_piece("return 42; // 注释", m_zh));
+        assert(!T::is_script_codec_piece("Привет", m_zh));
+        assert(!T::is_script_codec_piece("한국어", m_zh));
+
+        // Japanese (Hiragana + Katakana + Kanji + ASCII/Code)
+        const uint32_t m_ja = T::parse_codec_mask("japanese");
+        assert(T::is_script_codec_piece("こんにちはカタカナ日本語", m_ja));
+        assert(!T::is_script_codec_piece("Привет", m_ja));
+        assert(!T::is_script_codec_piece("한국어", m_ja));
+
+        // Korean + Arabic + Multi-script combo (latin,cyrillic,japanese)
+        assert(T::is_script_codec_piece("한국어 테스트", T::parse_codec_mask("korean")));
+        assert(T::is_script_codec_piece("مرحبا بالعالم", T::parse_codec_mask("arabic")));
+        const uint32_t m_mix = T::parse_codec_mask("latin,cyrillic,japanese");
+        assert(T::is_script_codec_piece("café", m_mix));
+        assert(T::is_script_codec_piece("Привет", m_mix));
+        assert(T::is_script_codec_piece("こんにちは", m_mix));
+        assert(!T::is_script_codec_piece("한국어", m_mix));
+        assert(!T::is_script_codec_piece("مرحبا", m_mix));
+        assert(T::parse_codec_mask("full") == T::kScriptFull);
+    }
+
+    // 14) Wave 10: Test Block-128 Randomized Walsh-Hadamard (FWHT) involution & exact inner-product invariance
+    {
+        constexpr int N = 512;
+        float x[N], w[N], signs[N], xr[N], wr[N], xback[N];
+        for (int i = 0; i < N; ++i) { x[i] = dist(rng); w[i] = dist(rng); }
+        qc::hadamard_make_signs(0x5441524Bu, 7, 1, N, signs);
+        // Inner-product invariance: <H_128(D w), H_128(D x)> == <w, x>
+        qc::hadamard_rotate_128(x, signs, xr, N);
+        qc::hadamard_rotate_128(w, signs, wr, N);
+        float dot_ref = 0.0f, dot_rot = 0.0f;
+        for (int i = 0; i < N; ++i) { dot_ref += w[i] * x[i]; dot_rot += wr[i] * xr[i]; }
+        if (!near(dot_rot, dot_ref, 1e-4f)) {
+            std::fprintf(stderr, "FWHT128 inner-product invariance fail: got=%f ref=%f\n", dot_rot, dot_ref);
+            return 1;
+        }
+        // Involution: D * H_128(H_128(D * x)) == x
+        qc::hadamard_rotate_128(xr, nullptr, xback, N);
+        for (int i = 0; i < N; ++i) {
+            if (!near(xback[i] * signs[i], x[i], 1e-5f)) {
+                std::fprintf(stderr, "FWHT128 involution fail at %d: got=%f ref=%f\n", i, xback[i] * signs[i], x[i]);
+                return 1;
+            }
+        }
+    }
+
+    // 15) Q4_K & Q6_K NEON SDOT 1r / 4r / i8mm SMMLA batched parity against exact scalar reference!
+    {
+        constexpr int K = 512;
+        constexpr int NB = K / 256;
+        constexpr int M = 8;
+        constexpr int B = 4;
+        std::uniform_int_distribution<int> byte_dist(0, 255);
+
+        std::vector<qc::BlockQ4_K> w4(M * NB);
+        std::vector<qc::BlockQ6_K> w6(M * NB);
+        for (int i = 0; i < M * NB; ++i) {
+            w4[i].d = qc::fp32_to_fp16(0.03f + 0.01f * (i % 5));
+            w4[i].dmin = qc::fp32_to_fp16(0.02f + 0.005f * (i % 3));
+            for (int j = 0; j < 12; ++j) w4[i].scales[j] = static_cast<uint8_t>(byte_dist(rng));
+            for (int j = 0; j < 128; ++j) w4[i].qs[j] = static_cast<uint8_t>(byte_dist(rng));
+
+            w6[i].d = qc::fp32_to_fp16(0.025f + 0.008f * (i % 7));
+            for (int j = 0; j < 128; ++j) w6[i].ql[j] = static_cast<uint8_t>(byte_dist(rng));
+            for (int j = 0; j < 64; ++j) w6[i].qh[j] = static_cast<uint8_t>(byte_dist(rng));
+            for (int j = 0; j < 16; ++j) w6[i].scales[j] = static_cast<int8_t>((byte_dist(rng) % 63) - 31);
+        }
+
+        std::vector<float> xf(B * K);
+        std::vector<qc::BlockQ8_K> xq8k(B * NB);
+        const qc::BlockQ8_K * xq8k_ptrs[B];
+        for (int b = 0; b < B; ++b) {
+            for (int j = 0; j < K; ++j) xf[b * K + j] = dist(rng);
+            qc::quantize_q8_K(xf.data() + b * K, xq8k.data() + b * NB, K);
+            xq8k_ptrs[b] = xq8k.data() + b * NB;
+        }
+
+        // Exact scalar Q6_K reference (independent of NEON path)
+        auto scalar_q6k = [&](const qc::BlockQ6_K * x, const qc::BlockQ8_K * y) -> float {
+            float sumf = 0.0f;
+            for (int i = 0; i < NB; ++i) {
+                const float d = qc::fp16_to_fp32(x[i].d) * y[i].d;
+                const uint8_t * ql = x[i].ql;
+                const uint8_t * qh = x[i].qh;
+                const int8_t  * sc = x[i].scales;
+                const int8_t  * q8 = y[i].qs;
+                int32_t isum = 0;
+                for (int n128 = 0; n128 < 2; ++n128) {
+                    for (int l = 0; l < 32; ++l) {
+                        int is = l / 16;
+                        int8_t q1 = static_cast<int8_t>((ql[l +  0] & 0xF) | (((qh[l] >> 0) & 3) << 4)) - 32;
+                        int8_t q2 = static_cast<int8_t>((ql[l + 32] & 0xF) | (((qh[l] >> 2) & 3) << 4)) - 32;
+                        int8_t q3 = static_cast<int8_t>((ql[l +  0] >>  4) | (((qh[l] >> 4) & 3) << 4)) - 32;
+                        int8_t q4 = static_cast<int8_t>((ql[l + 32] >>  4) | (((qh[l] >> 6) & 3) << 4)) - 32;
+                        isum += sc[is + 0] * q1 * q8[l +  0]
+                              + sc[is + 2] * q2 * q8[l + 32]
+                              + sc[is + 4] * q3 * q8[l + 64]
+                              + sc[is + 6] * q4 * q8[l + 96];
+                    }
+                    ql += 64; qh += 32; sc += 8; q8 += 128;
+                }
+                sumf += d * static_cast<float>(isum);
+            }
+            return sumf;
+        };
+
+        float y4_1r[B][M], y4_4r[B][M], y4_bn[B][M];
+        float y6_ref[B][M], y6_1r[B][M], y6_4r[B][M], y6_bn[B][M];
+        float * y4_bn_p[B];
+        float * y6_bn_p[B];
+        for (int b = 0; b < B; ++b) {
+            y4_bn_p[b] = y4_bn[b];
+            y6_bn_p[b] = y6_bn[b];
+            for (int r = 0; r < M; ++r) {
+                y4_1r[b][r]  = qc::dot_q4_K_q8_K_1r(K, &w4[r * NB], xq8k_ptrs[b]);
+                y6_ref[b][r] = scalar_q6k(&w6[r * NB], xq8k_ptrs[b]);
+                y6_1r[b][r]  = qc::dot_q6_K_q8_K_1r(K, &w6[r * NB], xq8k_ptrs[b]);
+            }
+            qc::matvec_rows(qc::TensorType::Q4_K, reinterpret_cast<const uint8_t *>(w4.data()), NB * sizeof(qc::BlockQ4_K), K, 0, M, nullptr, nullptr, xq8k_ptrs[b], y4_4r[b]);
+            qc::matvec_rows(qc::TensorType::Q6_K, reinterpret_cast<const uint8_t *>(w6.data()), NB * sizeof(qc::BlockQ6_K), K, 0, M, nullptr, nullptr, xq8k_ptrs[b], y6_4r[b]);
+        }
+        // Test B=2, B=3, and B=4 batched SMMLA/SDOT paths!
+        for (int bt : {2, 3, 4}) {
+            qc::matvec_rows_batch(qc::TensorType::Q4_K, reinterpret_cast<const uint8_t *>(w4.data()), NB * sizeof(qc::BlockQ4_K), K, 0, M, nullptr, nullptr, xq8k_ptrs, bt, y4_bn_p);
+            qc::matvec_rows_batch(qc::TensorType::Q6_K, reinterpret_cast<const uint8_t *>(w6.data()), NB * sizeof(qc::BlockQ6_K), K, 0, M, nullptr, nullptr, xq8k_ptrs, bt, y6_bn_p);
+            for (int b = 0; b < bt; ++b) {
+                for (int r = 0; r < M; ++r) {
+                    if (!near(y4_4r[b][r], y4_1r[b][r], 1e-3f) || !near(y4_bn[b][r], y4_1r[b][r], 1e-3f)) {
+                        std::fprintf(stderr, "Q4_K mismatch bt=%d b=%d r=%d: 1r=%f 4r=%f bn=%f\n", bt, b, r, y4_1r[b][r], y4_4r[b][r], y4_bn[b][r]);
+                        return 1;
+                    }
+                    if (!near(y6_1r[b][r], y6_ref[b][r], 1e-3f) || !near(y6_4r[b][r], y6_ref[b][r], 1e-3f) || !near(y6_bn[b][r], y6_ref[b][r], 1e-3f)) {
+                        std::fprintf(stderr, "Q6_K mismatch bt=%d b=%d r=%d: ref=%f 1r=%f 4r=%f bn=%f\n", bt, b, r, y6_ref[b][r], y6_1r[b][r], y6_4r[b][r], y6_bn[b][r]);
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+
+    // 16) Wave 12: Exact parity for Symmetric Q2_0_SYM {-3,-1,+1,+3} (8r/4r/packed/batched B=1..4) + 8-row matvec_q8_0_pre!
+    {
+        constexpr int M = 16;
+        constexpr int K = 256;
+        constexpr int NB64 = K / 64;
+        constexpr int NB32 = K / 32;
+        std::vector<qc::BlockQ2_0> w2(M * NB64);
+        std::vector<qc::BlockQ8_0> w8(M * NB32);
+        for (int r = 0; r < M; ++r) {
+            for (int i = 0; i < NB64; ++i) {
+                w2[r * NB64 + i].d = qc::fp32_to_fp16(0.08f + 0.015f * (r % 5));
+                for (int b = 0; b < 16; ++b) w2[r * NB64 + i].qs[b] = static_cast<uint8_t>(rng() & 0xFF);
+            }
+            for (int i = 0; i < NB32; ++i) {
+                w8[r * NB32 + i].d = qc::fp32_to_fp16(0.05f + 0.01f * (r % 4));
+                for (int b = 0; b < 32; ++b) w8[r * NB32 + i].qs[b] = static_cast<int8_t>((rng() % 255) - 127);
+            }
+        }
+        float xb[4][K];
+        qc::BlockQ8_0 xq8_b[4][NB32];
+        qc::PreQ8_0_32 xpre32_b[4][NB32];
+        qc::PreQ8_0_64 xpre64_b[4][NB64];
+        const qc::PreQ8_0_64 * pre64_ptrs[4];
+        for (int b = 0; b < 4; ++b) {
+            for (int i = 0; i < K; ++i) xb[b][i] = dist(rng);
+            qc::quantize_q8_0(xb[b], xq8_b[b], K);
+            qc::prepare_q8_0_32(xq8_b[b], xpre32_b[b], K);
+            qc::prepare_q8_0_64(xq8_b[b], xpre64_b[b], K);
+            pre64_ptrs[b] = xpre64_b[b];
+        }
+
+        // Exact scalar Q2_0_SYM reference: w = d * (2*q - 3)
+        float ref_sym[4][M] = {};
+        for (int b = 0; b < 4; ++b) {
+            for (int r = 0; r < M; ++r) {
+                float s = 0.0f;
+                for (int i = 0; i < NB64; ++i) {
+                    const float dx = qc::fp16_to_fp32(w2[r * NB64 + i].d);
+                    for (int k2 = 0; k2 < 2; ++k2) {
+                        int32_t si = 0;
+                        for (int j = 0; j < 8; ++j) {
+                            const uint8_t qv = w2[r * NB64 + i].qs[k2 * 8 + j];
+                            for (int t = 0; t < 4; ++t) {
+                                const int q = int((qv >> (2 * t)) & 3);
+                                si += (2 * q - 3) * int(xq8_b[b][2 * i + k2].qs[j * 4 + t]);
+                            }
+                        }
+                        s += static_cast<float>(si) * dx * qc::fp16_to_fp32(xq8_b[b][2 * i + k2].d);
+                    }
+                }
+                ref_sym[b][r] = s;
+            }
+        }
+
+        const size_t rs2 = NB64 * sizeof(qc::BlockQ2_0);
+        float got_1[M] = {};
+        qc::matvec_q2_0_pre(reinterpret_cast<const uint8_t *>(w2.data()), rs2, K, 0, M, xpre64_b[0], got_1, /*q2_sym=*/true);
+        for (int r = 0; r < M; ++r) {
+            if (!near(got_1[r], ref_sym[0][r], 1e-3f)) {
+                std::fprintf(stderr, "Q2_0_SYM 1-tok mismatch r=%d: got=%f ref=%f\n", r, got_1[r], ref_sym[0][r]);
+                return 1;
+            }
+        }
+
+        float got_b[4][M] = {};
+        float * got_bp[4] = { got_b[0], got_b[1], got_b[2], got_b[3] };
+        for (int bt : {1, 2, 3, 4}) {
+            qc::matvec_q2_0_pre_batch(reinterpret_cast<const uint8_t *>(w2.data()), rs2, K, 0, M, pre64_ptrs, bt, got_bp, /*q2_sym=*/true);
+            for (int b = 0; b < bt; ++b) {
+                for (int r = 0; r < M; ++r) {
+                    if (!near(got_b[b][r], ref_sym[b][r], 1e-3f)) {
+                        std::fprintf(stderr, "Q2_0_SYM batch B=%d mismatch b=%d r=%d: got=%f ref=%f\n", bt, b, r, got_b[b][r], ref_sym[b][r]);
+                        return 1;
+                    }
+                }
+            }
+        }
+
+        // Verify 8-row matvec_q8_0_pre (nb=8 short-row hc_up size!)
+        float got_q8p[M] = {};
+        const size_t rs8 = NB32 * sizeof(qc::BlockQ8_0);
+        qc::matvec_q8_0_pre(reinterpret_cast<const uint8_t *>(w8.data()), rs8, K, 0, M, xpre32_b[0], got_q8p);
+        for (int r = 0; r < M; ++r) {
+            const float ref = qc::dot_q8_0_q8_0_1r(K, &w8[r * NB32], xq8_b[0]);
+            if (!near(got_q8p[r], ref, 1e-3f)) {
+                std::fprintf(stderr, "matvec_q8_0_pre mismatch r=%d: got=%f ref=%f\n", r, got_q8p[r], ref);
+                return 1;
+            }
+        }
+    }
+
+    // 17. Wave 12 T-MAC g=2 16-row LUT parity & accuracy test (BOTH asym & sym, B=1..4!)
+    {
+        constexpr int M = 64, K = 512, NB64 = K / 64;
+        std::vector<qc::BlockQ2_0> w2(M * NB64);
+        std::mt19937 rng(777);
+        std::uniform_real_distribution<float> dist(-0.25f, 0.25f);
+        for (auto & b : w2) {
+            b.d = qc::fp32_to_fp16(0.02f + 0.04f * std::abs(dist(rng)));
+            for (int i = 0; i < 16; ++i) b.qs[i] = static_cast<uint8_t>(rng() & 0xFFu);
+        }
+        std::vector<uint8_t> packed(M * NB64 * sizeof(qc::BlockQ2_0));
+        std::memcpy(packed.data(), w2.data(), packed.size());
+        qc::pack_q2_0_to_tmac16_inplace(packed.data(), M, K);
+
+        float x_f[4][K];
+        qc::BlockQ8_0 xq8[4][K / 32];
+        qc::PreQ8_0_64 xpre[4][NB64];
+        qc::TmacLut64 xlut[4][NB64];
+        const qc::TmacLut64 * xlut_p[4] = { xlut[0], xlut[1], xlut[2], xlut[3] };
+        for (int b = 0; b < 4; ++b) {
+            for (int k = 0; k < K; ++k) x_f[b][k] = dist(rng);
+            qc::quantize_q8_0(x_f[b], xq8[b], K);
+            qc::prepare_q8_0_64(xq8[b], xpre[b], K);
+        }
+        const size_t rs2 = NB64 * sizeof(qc::BlockQ2_0);
+        for (bool sym : {false, true}) {
+            for (int b = 0; b < 4; ++b) qc::prepare_tmac_q2_64(x_f[b], xlut[b], K, sym);
+            float ref[4][M] = {}, got1[M] = {}, gotb[4][M] = {};
+            float * gotb_p[4] = { gotb[0], gotb[1], gotb[2], gotb[3] };
+            for (int b = 0; b < 4; ++b) {
+                qc::matvec_q2_0_pre(reinterpret_cast<const uint8_t *>(w2.data()), rs2, K, 0, M, xpre[b], ref[b], sym);
+            }
+            qc::matvec_tmac_q2(packed.data(), K, 0, M, xlut[0], got1);
+            double se = 0.0, ss = 0.0;
+            for (int r = 0; r < M; ++r) {
+                const double e = static_cast<double>(got1[r]) - static_cast<double>(ref[0][r]);
+                se += e * e;
+                ss += static_cast<double>(ref[0][r]) * static_cast<double>(ref[0][r]);
+            }
+            const double rel_rmse = std::sqrt(se / std::max(ss, 1e-12));
+            if (rel_rmse > 0.025) {
+                std::fprintf(stderr, "T-MAC sym=%d rel_rmse too high: %f\n", int(sym), rel_rmse);
+                return 1;
+            }
+            // Verify batch B=1..4 is bit-exact with B=1!
+            for (int bt : {1, 2, 3, 4}) {
+                qc::matvec_tmac_q2_batch(packed.data(), K, 0, M, xlut_p, bt, gotb_p);
+                for (int b = 0; b < bt; ++b) {
+                    float chk[M] = {};
+                    qc::matvec_tmac_q2(packed.data(), K, 0, M, xlut[b], chk);
+                    for (int r = 0; r < M; ++r) {
+                        if (!near(gotb[b][r], chk[r], 1e-5f)) {
+                            std::fprintf(stderr, "T-MAC batch B=%d sym=%d parity fail b=%d r=%d: %f vs %f\n",
+                                         bt, int(sym), b, r, gotb[b][r], chk[r]);
+                            return 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 18. Wave 12.2 Q5_K 4-row batched GEMM (ARMv8.6 i8mm SMMLA / NEON SDOT / scalar) parity test (B=1..5)
+    {
+        constexpr int M = 11, K = 512, NB = K / 256;
+        std::vector<qc::BlockQ5_K> w5(M * NB);
+        std::mt19937 rng5(122);
+        std::uniform_real_distribution<float> dist5(-0.5f, 0.5f);
+        for (auto & blk : w5) {
+            blk.d    = qc::fp32_to_fp16(0.01f + 0.03f * std::abs(dist5(rng5)));
+            blk.dmin = qc::fp32_to_fp16(0.01f + 0.02f * std::abs(dist5(rng5)));
+            for (int i = 0; i < 12;  ++i) blk.scales[i] = static_cast<uint8_t>(rng5() & 0xFFu);
+            for (int i = 0; i < 32;  ++i) blk.qh[i]     = static_cast<uint8_t>(rng5() & 0xFFu);
+            for (int i = 0; i < 128; ++i) blk.qs[i]     = static_cast<uint8_t>(rng5() & 0xFFu);
+        }
+        float x_f[5][K];
+        qc::BlockQ8_K xq8k[5][NB];
+        const float * xf_p[5];
+        const qc::BlockQ8_0 * xq8_p[5] = {};
+        const qc::BlockQ8_K * xq8k_p[5];
+        for (int b = 0; b < 5; ++b) {
+            for (int k = 0; k < K; ++k) x_f[b][k] = dist5(rng5);
+            qc::quantize_q8_K(x_f[b], xq8k[b], K);
+            xf_p[b] = x_f[b];
+            xq8k_p[b] = xq8k[b];
+        }
+        const size_t rs5 = NB * sizeof(qc::BlockQ5_K);
+        float ref5[5][M] = {};
+        for (int b = 0; b < 5; ++b) {
+            qc::matvec_rows(qc::TensorType::Q5_K, reinterpret_cast<const uint8_t *>(w5.data()), rs5, K, 0, M,
+                            xf_p[b], nullptr, xq8k_p[b], ref5[b]);
+        }
+        float got5[5][M] = {};
+        float * got5_p[5] = { got5[0], got5[1], got5[2], got5[3], got5[4] };
+        for (int bt : {1, 2, 3, 4, 5}) {
+            qc::matvec_rows_batch(qc::TensorType::Q5_K, reinterpret_cast<const uint8_t *>(w5.data()), rs5, K, 0, M,
+                                  xf_p, xq8_p, xq8k_p, bt, got5_p);
+            for (int b = 0; b < bt; ++b) {
+                for (int r = 0; r < M; ++r) {
+                    if (!near(got5[b][r], ref5[b][r], 1e-3f)) {
+                        std::fprintf(stderr, "Q5_K batch B=%d mismatch b=%d r=%d: got=%f ref=%f\n",
+                                     bt, b, r, got5[b][r], ref5[b][r]);
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+
+    // 19. Wave 12.7 BpeTokenizer exact pre-tokenizer parity (code _, <int>, indentation, single-digit qwen4 vs 3-digit minicpm5, ignore_merges)
+    {
+        // Build a compact GPT-2 byte vocab + key code pieces (using GPT-2 Ġ = \xC4\xA0 for ' ' and Ċ = \xC4\x8A for '\n')
+        const std::string G = "\xC4\xA0";
+        const std::string NL = "\xC4\x8A";
+        std::vector<std::string> toks = {
+            "<|im_start|>", "int", G + "sum", "_last", "_k", "(const", G + "std", "::", "vector",
+            "<int", ">&", G + "v", ",", G + "size", "_t", G + "k", ")", G + "{" + NL,
+            G + G + G, G + "for", G + "(", G + "i", G + "<", ".size", "()", ";",
+            "1", "2", "0", "120", G, "i", "s", "t", "_", "<", ">", "{", "}", "a", "b", "c", "n"
+        };
+        qc::BpeTokenizer tq4, tm5;
+        tq4.load_from_memory(toks, {}, "qwen4", {0});
+        tm5.load_from_memory(toks, {}, "minicpm5", {0});
+        const std::string code = "<|im_start|>int sum_last_k(const std::vector<int>& v, size_t k) {\n    for (size_t i < v.size(); 120";
+        auto ids_q4 = tq4.encode(code, true);
+        // Expected Qwen4 tokens: <|im_start|>=0, int=1, " sum"=2, "_last"=3, "_k"=4, "(const"=5, " std"=6, "::"=7, "vector"=8,
+        // "<int"=9, ">&"=10, " v"=11, ","=12, " size"=13, "_t"=14, " k"=15, ")"=16, " {\n"=17,
+        // "   "=18, " for"=19, " ("=20, ... and "120" split into single digits 26,27,28!
+        std::vector<int32_t> exp_prefix = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20};
+        if (ids_q4.size() < exp_prefix.size() + 3) {
+            std::fprintf(stderr, "BPE qwen4 encode too short: %zu\n", ids_q4.size());
+            return 1;
+        }
+        for (size_t i = 0; i < exp_prefix.size(); ++i) {
+            if (ids_q4[i] != exp_prefix[i]) {
+                std::fprintf(stderr, "BPE qwen4 mismatch at %zu: got=%d (%s) exp=%d (%s)\n",
+                             i, ids_q4[i], tq4.decode_piece(ids_q4[i]).c_str(),
+                             exp_prefix[i], tq4.decode_piece(exp_prefix[i]).c_str());
+                return 1;
+            }
+        }
+        // Check Qwen4 splits 120 into 3 single digits ("1","2","0" = 26,27,28) while MiniCPM5 keeps "120" (= 29)
+        const size_t nq = ids_q4.size();
+        if (!(ids_q4[nq - 3] == 26 && ids_q4[nq - 2] == 27 && ids_q4[nq - 1] == 28)) {
+            std::fprintf(stderr, "BPE qwen4 single-digit check failed: got %d,%d,%d\n", ids_q4[nq - 3], ids_q4[nq - 2], ids_q4[nq - 1]);
+            return 1;
+        }
+        auto ids_m5 = tm5.encode("120", false);
+        if (ids_m5.size() != 1 || ids_m5[0] != 29) {
+            std::fprintf(stderr, "BPE minicpm5 3-digit check failed: size=%zu first=%d\n", ids_m5.size(), ids_m5.empty() ? -1 : ids_m5[0]);
+            return 1;
+        }
     }
 
     std::printf("ALL QUANTA_CORE KERNEL & PARSER UNIT TESTS PASSED!\n");

@@ -11,6 +11,7 @@ class LocalModel {
     required this.bytes,
     required this.isProjector,
     required this.parts,
+    this.isCompanion = false,
   });
 
   factory LocalModel.fromMap(Map<Object?, Object?> map) => LocalModel(
@@ -19,13 +20,31 @@ class LocalModel {
     bytes: map['bytes'] as int,
     isProjector: map['projector'] as bool,
     parts: map['parts'] as int,
+    isCompanion: map['companion'] == true,
   );
 
   final String id;
   final String name;
   final int bytes;
   final bool isProjector;
+  final bool isCompanion;
   final int parts;
+
+  /// True for models natively executed by Tarkh's `quanta_core` engine
+  /// (Qwen4, MiniCPM5, Tarkh-Mobile Q2/Q4Core), which run in text mode
+  /// and should never be routed through legacy llama.cpp for mmproj.
+  bool get requiresQuantaCore {
+    final lower = name.toLowerCase();
+    return lower.contains('qwen4') ||
+        lower.contains('qwen-4') ||
+        lower.contains('qwen_4') ||
+        lower.contains('minicpm5') ||
+        lower.contains('minicpm-5') ||
+        lower.contains('minicpm_5') ||
+        lower.contains('tarkh-mobile') ||
+        lower.contains('q4core') ||
+        lower.contains('q2sym');
+  }
 
   String sizeLabel(AppLanguage language) => bytes >= 1024 * 1024 * 1024
       ? '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} ${language.text('GiB', 'Gio')}'
@@ -43,6 +62,9 @@ typedef EngineMemory = ({
   int cacheBytes,
   int cacheLimit,
   int thermalStatus,
+  double? thermalHeadroom,
+  bool ignoringBatteryOptimizations,
+  String quantaCoreIsa,
 });
 typedef ImportProgress = ({String name, int bytes, int? total});
 typedef DeviceCalibration = ({
@@ -120,6 +142,8 @@ class NativeEngine {
     required KvCacheFormat kvCacheFormat,
     bool useGpuPrefill = false,
     bool longContextTurbo = false,
+    String codecSpec = 'full',
+    int ramReserveGib = -1,
   }) async {
     final map = await _channel.invokeMapMethod<String, Object?>('start', {
       'id': id,
@@ -130,6 +154,8 @@ class NativeEngine {
       'kvCacheFormat': kvCacheFormat.name,
       'useGpuPrefill': useGpuPrefill,
       'longContextTurbo': longContextTurbo,
+      'codecSpec': codecSpec,
+      'ramReserveGib': ramReserveGib,
     });
     return (
       port: map!['port'] as int,
@@ -208,7 +234,34 @@ class NativeEngine {
       cacheBytes: map['cacheBytes'] as int? ?? 0,
       cacheLimit: map['cacheLimit'] as int? ?? 0,
       thermalStatus: map['thermalStatus'] as int? ?? 0,
+      thermalHeadroom: (map['thermalHeadroom'] as num?)?.toDouble(),
+      ignoringBatteryOptimizations: map['ignoringBatteryOptimizations'] == true,
+      quantaCoreIsa: (map['quantaCoreIsa'] as String?) ?? 'portable',
     );
+  }
+
+  Future<bool> isIgnoringBatteryOptimizations() async {
+    if (!isAndroid) return true;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'isIgnoringBatteryOptimizations',
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<bool> requestIgnoreBatteryOptimizations() async {
+    if (!isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'requestIgnoreBatteryOptimizations',
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
   }
 
   Future<void> keepAwake(bool enabled) async {

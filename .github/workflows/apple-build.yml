@@ -1,0 +1,117 @@
+name: Apple Silicon & iOS Build (macos-15)
+
+on:
+  push:
+    branches:
+      - main
+      - exp/wave10-qwen4-apple
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  quanta-core-apple:
+    name: Native Apple Silicon Engine & XCFramework
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode & Apple Silicon host info
+        run: |
+          uname -a
+          sysctl -n machdep.cpu.brand_string || true
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk macosx --show-sdk-version
+
+      - name: Build QuantaCore.xcframework, macOS CLI, and run 14 kernel unit tests
+        run: |
+          chmod +x bin/build-ios-experimental.sh
+          ./bin/build-ios-experimental.sh
+
+      - name: Verify CLI banner & multi-script --codec help on Apple Silicon
+        run: |
+          ./build/apple/macosx/quanta_core --help | head -n 40
+
+      - name: Upload Apple native engine artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: quanta-core-apple-arm64
+          path: |
+            build/apple/QuantaCore.xcframework
+            build/apple/macosx/quanta_core
+            build/apple/macosx/libquanta_core.dylib
+          retention-days: 14
+
+  flutter-apple-apps:
+    name: Flutter iOS (.ipa) + macOS (.app) + iPhone Simulator
+    runs-on: macos-15
+    needs: quanta-core-apple
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download QuantaCore Apple artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: quanta-core-apple-arm64
+          path: build/apple
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter pub get, analyze, and unit tests
+        working-directory: quanta_app
+        run: |
+          flutter --version
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Scaffold iOS & macOS platforms and install Tarkh entitlements
+        working-directory: quanta_app
+        run: |
+          flutter create --platforms=ios,macos --org com.rubentorney --project-name quanta_app .
+          cp apple/ios/Runner.entitlements ios/Runner/Runner.entitlements
+          cp apple/macos/DebugProfile.entitlements macos/Runner/DebugProfile.entitlements
+          cp apple/macos/Release.entitlements macos/Runner/Release.entitlements
+          mkdir -p ios/Frameworks macos/Frameworks
+          cp -R ../build/apple/QuantaCore.xcframework ios/Frameworks/
+          cp -R ../build/apple/QuantaCore.xcframework macos/Frameworks/
+          cp ../build/apple/macosx/libquanta_core.dylib macos/Frameworks/
+
+      - name: Build unsigned iOS arm64 app & package IPA
+        working-directory: quanta_app
+        run: |
+          flutter build ios --release --no-codesign
+          mkdir -p build/ios/ipa-unsigned/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/ipa-unsigned/Payload/
+          (cd build/ios/ipa-unsigned && zip -qr ../Tarkh-iOS-arm64-unsigned.ipa Payload)
+          ls -lh build/ios/Tarkh-iOS-arm64-unsigned.ipa
+
+      - name: Build macOS Apple Silicon app bundle
+        working-directory: quanta_app
+        run: |
+          flutter build macos --release
+          cp ../build/apple/macosx/libquanta_core.dylib build/macos/Build/Products/Release/quanta_app.app/Contents/Frameworks/
+          (cd build/macos/Build/Products/Release && zip -qr ../../../Tarkh-macOS-arm64.app.zip quanta_app.app)
+          ls -lh build/macos/Tarkh-macOS-arm64.app.zip
+
+      - name: Build iOS Simulator target & verify Xcode Simulator runtime
+        working-directory: quanta_app
+        run: |
+          xcrun simctl list devices available | head -n 25
+          flutter build ios --simulator --debug
+          ls -ld build/ios/iphonesimulator/Runner.app
+
+      - name: Upload Apple app bundles (unsigned iOS IPA + macOS .app)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarkh-apple-apps-arm64
+          path: |
+            quanta_app/build/ios/Tarkh-iOS-arm64-unsigned.ipa
+            quanta_app/build/macos/Tarkh-macOS-arm64.app.zip
+          retention-days: 14

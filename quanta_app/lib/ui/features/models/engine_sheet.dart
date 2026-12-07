@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../data/services/apple_engine_ffi.dart';
 import '../../../data/services/native_engine.dart';
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/chat_settings.dart';
@@ -46,9 +47,25 @@ class _EngineSheetState extends State<EngineSheet> {
 
   Future<void> _import() async {
     final files = await _vm.importModels();
-    final model = files.where((file) => !file.isProjector);
-    if (model.length == 1 && mounted && _vm.settings.useEmbedded) {
-      await _vm.loadModel(model.single);
+    final models = files
+        .where((file) => !file.isProjector && !file.isCompanion)
+        .toList();
+    final companions = files.where((file) => file.isCompanion).toList();
+    if (companions.isNotEmpty && mounted) {
+      final names = companions.map((f) => f.name).join(', ');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.tr(
+              'Imported drafter: $names (auto-paired on next load)',
+              'Drafter importé : $names (associé au prochain chargement)',
+            ),
+          ),
+        ),
+      );
+    }
+    if (models.length == 1 && mounted && _vm.settings.useEmbedded) {
+      await _vm.loadModel(models.single);
     }
   }
 
@@ -225,7 +242,12 @@ class _EngineSheetState extends State<EngineSheet> {
     }
     final busy = _vm.isLoading || _vm.isImporting || _vm.isBenchmarking;
     final active = _vm.localModel;
-    final models = _vm.localFiles.where((file) => !file.isProjector).toList();
+    final models = _vm.localFiles
+        .where((file) => !file.isProjector && !file.isCompanion)
+        .toList();
+    final companions = _vm.localFiles
+        .where((file) => file.isCompanion)
+        .toList();
     final projectors = _vm.localFiles
         .where((file) => file.isProjector)
         .toList();
@@ -292,7 +314,9 @@ class _EngineSheetState extends State<EngineSheet> {
       FilledButton.icon(
         onPressed: busy ? null : _import,
         icon: const Icon(Icons.file_open_outlined),
-        label: Text(context.tr('Import GGUF files', 'Importer des GGUF')),
+        label: Text(
+          context.tr('Import GGUF / .pack files', 'Importer GGUF / .pack'),
+        ),
       ),
       if (_vm.isImporting) ...[
         const SizedBox(height: 10),
@@ -321,8 +345,8 @@ class _EngineSheetState extends State<EngineSheet> {
         const SizedBox(height: 8),
         Text(
           context.tr(
-            'Import a GGUF model. Include its mmproj file for vision, or all shards if the model is split. Tarkh copies the files into its library.',
-            'Importez un modèle GGUF. Sélectionnez aussi son fichier mmproj pour la vision, ou toutes les parties s’il est fractionné. Les fichiers sont copiés dans Tarkh.',
+            'Import a GGUF model (Qwen4, MiniCPM5, or Inkling). You can also import companion .pack / EAGLE-3 drafters and mmproj vision files — Tarkh pairs them automatically.',
+            'Importez un modèle GGUF (Qwen4, MiniCPM5 ou Inkling). Vous pouvez aussi importer les drafters .pack / EAGLE-3 et fichiers mmproj vision — Tarkh les associe automatiquement.',
           ),
         ),
       ],
@@ -333,6 +357,37 @@ class _EngineSheetState extends State<EngineSheet> {
           active?.id == file.id &&
               (_vm.isLoading ||
                   _vm.connectionState == EngineConnectionState.connected),
+        ),
+      if (companions.isNotEmpty)
+        ExpansionTile(
+          title: Text(
+            context.tr(
+              'Drafters & companions (${companions.length})',
+              'Drafters & compagnons (${companions.length})',
+            ),
+          ),
+          subtitle: Text(
+            context.tr(
+              'Auto-paired with matching models on load',
+              'Associés automatiquement au chargement',
+            ),
+          ),
+          children: [
+            for (final file in companions)
+              ListTile(
+                leading: const Icon(Icons.bolt_outlined),
+                title: Text(file.name),
+                subtitle: Text(file.sizeLabel(_vm.settings.language)),
+                trailing: IconButton(
+                  tooltip: context.tr(
+                    'Remove this companion',
+                    'Retirer ce fichier compagnon',
+                  ),
+                  onPressed: busy ? null : () => _delete(file),
+                  icon: const Icon(Icons.delete_outline),
+                ),
+              ),
+          ],
         ),
       if (projectors.isNotEmpty)
         ExpansionTile(
@@ -509,6 +564,82 @@ class _EngineSheetState extends State<EngineSheet> {
                     },
             ),
           ),
+          ListTile(
+            title: Text(
+              context.tr('Alphabet / language codec', 'Alphabet / langue du modèle'),
+            ),
+            subtitle: Text(
+              context.tr(
+                'Evicts unused script weights from RAM on the same GGUF (reload to apply).',
+                'Évince les alphabets inutilisés de la RAM sur le même GGUF (rechargez pour appliquer).',
+              ),
+            ),
+            trailing: DropdownButton<String>(
+              value: CodecProfile.presets.any((p) => p.spec == _vm.settings.codecSpec)
+                  ? _vm.settings.codecSpec
+                  : 'full',
+              items: CodecProfile.presets
+                  .map(
+                    (preset) => DropdownMenuItem<String>(
+                      value: preset.spec,
+                      child: Text(
+                        context.tr(preset.labelEn, preset.labelFr),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: busy
+                  ? null
+                  : (value) {
+                      if (value != null) {
+                        _vm.updateSettings(
+                          _vm.settings.copyWith(codecSpec: value),
+                        );
+                      }
+                    },
+            ),
+          ),
+          ListTile(
+            title: Text(
+              context.tr('RAM reservation (Priority mode)', 'Réservation RAM (Mode prioritaire)'),
+            ),
+            subtitle: Text(
+              context.tr(
+                'Pins hot model weights in protected anonymous RAM so Android/OneUI stops evicting them to flash (reload to apply).',
+                'Épingle les poids chauds en RAM anonyme protégée pour empêcher Android/OneUI de les évincer vers le flash (rechargez pour appliquer).',
+              ),
+            ),
+            trailing: DropdownButton<int>(
+              value: const [-1, 0, 2, 3, 4, 5, 6, 8].contains(_vm.settings.ramReserveGib)
+                  ? _vm.settings.ramReserveGib
+                  : -1,
+              items: [
+                DropdownMenuItem<int>(
+                  value: -1,
+                  child: Text(context.tr('Auto (zero-swap)', 'Auto (zéro swap)')),
+                ),
+                DropdownMenuItem<int>(
+                  value: 0,
+                  child: Text(context.tr('Off (OS mmap)', 'Désactivé (mmap)')),
+                ),
+                for (final gib in const [2, 3, 4, 5, 6, 8])
+                  DropdownMenuItem<int>(
+                    value: gib,
+                    child: Text('$gib ${context.tr('GiB', 'Gio')}'),
+                  ),
+              ],
+              onChanged: busy
+                  ? null
+                  : (value) {
+                      if (value != null) {
+                        _vm.updateSettings(
+                          _vm.settings.copyWith(ramReserveGib: value),
+                        );
+                      }
+                    },
+            ),
+          ),
         ],
       ),
     ];
@@ -671,7 +802,72 @@ class _EngineSheetState extends State<EngineSheet> {
                 ),
               ),
             if (memory?.optimized == true)
-              Text(context.tr('Optimized ARM engine', 'Moteur ARM optimisé')),
+              Row(
+                children: [
+                  Text(
+                    context.tr('Optimized ARM engine', 'Moteur ARM optimisé'),
+                  ),
+                  if (memory!.quantaCoreIsa != 'portable') ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      '(${memory.quantaCoreIsa})',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ],
+              ),
+            if (memory?.thermalHeadroom case final hr?)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  context.tr(
+                    'Thermal headroom: ${(hr * 100).clamp(0, 150).toStringAsFixed(0)}%',
+                    'Marge thermique : ${(hr * 100).clamp(0, 150).toStringAsFixed(0)} %',
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            if (memory != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: Icon(
+                  memory.ignoringBatteryOptimizations
+                      ? Icons.bolt_rounded
+                      : Icons.battery_alert_outlined,
+                  size: 20,
+                  color: memory.ignoringBatteryOptimizations
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                ),
+                title: Text(
+                  context.tr(
+                    'Battery priority (unrestricted)',
+                    'Priorité batterie (sans restriction)',
+                  ),
+                ),
+                subtitle: Text(
+                  memory.ignoringBatteryOptimizations
+                      ? context.tr(
+                          'Active — protected from OS throttling & sleep',
+                          'Active — protégée contre le bridage et la mise en veille',
+                        )
+                      : context.tr(
+                          'Exempt Tarkh from battery throttling for max tok/s',
+                          'Exclure Tarkh des restrictions batterie pour un débit maximal',
+                        ),
+                ),
+                trailing: memory.ignoringBatteryOptimizations
+                    ? Icon(
+                        Icons.check_circle_rounded,
+                        size: 20,
+                        color: Theme.of(context).colorScheme.primary,
+                      )
+                    : FilledButton.tonal(
+                        onPressed: _vm.requestBatteryPriority,
+                        child: Text(context.tr('Enable', 'Activer')),
+                      ),
+              ),
             if ((memory?.thermalStatus ?? 0) >= 2)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -762,12 +958,16 @@ class _EngineSheetState extends State<EngineSheet> {
         }
       },
       itemBuilder: (_) => [
-        PopupMenuItem(
-          value: 'vision',
-          child: Text(
-            context.tr('Load with a projector…', 'Charger avec un projecteur…'),
+        if (!file.requiresQuantaCore)
+          PopupMenuItem(
+            value: 'vision',
+            child: Text(
+              context.tr(
+                'Load with a projector…',
+                'Charger avec un projecteur…',
+              ),
+            ),
           ),
-        ),
         PopupMenuItem(
           value: 'delete',
           enabled: !active,

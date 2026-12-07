@@ -195,16 +195,31 @@ class SettingsSheet extends StatelessWidget {
                         },
                 ),
                 const SizedBox(height: 12),
-                TextFormField(
-                  initialValue: settings.systemPrompt,
-                  minLines: 2,
-                  maxLines: 4,
-                  maxLength: 4000,
-                  decoration: InputDecoration(
-                    labelText: context.tr('System prompt', 'Consigne système'),
-                    hintText: context.tr('Optional', 'Facultative'),
-                    alignLabelWithHint: true,
-                  ),
+                Text(
+                  context.tr('Assistant role presets', 'Rôles rapides'),
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final preset in _systemPresets(context))
+                      ChoiceChip(
+                        label: Text(preset.label),
+                        selected: settings.systemPrompt.trim() ==
+                            preset.prompt.trim(),
+                        onSelected: (_) => viewModel.updateSettings(
+                          viewModel.settings.copyWith(
+                            systemPrompt: preset.prompt,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                _SystemPromptField(
+                  value: settings.systemPrompt,
                   onChanged: (value) => viewModel.updateSettings(
                     viewModel.settings.copyWith(systemPrompt: value),
                   ),
@@ -262,6 +277,87 @@ class SettingsSheet extends StatelessWidget {
       ),
     );
   }
+
+  List<({String label, String prompt})> _systemPresets(BuildContext context) => [
+    (label: context.tr('Default', 'Défaut'), prompt: ''),
+    (
+      label: context.tr('Coder', 'Codeur'),
+      prompt: context.tr(
+        'You are a senior software engineer. Give clean, accurate, production-ready code with concise explanations.',
+        'Tu es un ingénieur logiciel senior. Donne du code propre, exact et prêt pour la production, avec des explications concises.',
+      ),
+    ),
+    (
+      label: context.tr('Writer', 'Rédacteur'),
+      prompt: context.tr(
+        'You are an expert editor and writer. Write clearly, naturally, and concisely with crisp structure.',
+        'Tu es un rédacteur expert. Écris de façon claire, naturelle et structurée, sans remplissage.',
+      ),
+    ),
+    (
+      label: context.tr('Summary', 'Synthèse'),
+      prompt: context.tr(
+        'Always summarize key points in short, structured bullet points and highlight concrete actions.',
+        'Résume toujours les points essentiels en puces courtes et structurées en mettant en avant les actions concrètes.',
+      ),
+    ),
+    (
+      label: context.tr('Tutor', 'Professeur'),
+      prompt: context.tr(
+        'Explain concepts step by step with concrete examples and check understanding clearly.',
+        'Explique les notions étape par étape avec des exemples concrets et pédagogiques.',
+      ),
+    ),
+  ];
+}
+
+class _SystemPromptField extends StatefulWidget {
+  const _SystemPromptField({required this.value, required this.onChanged});
+
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_SystemPromptField> createState() => _SystemPromptFieldState();
+}
+
+class _SystemPromptFieldState extends State<_SystemPromptField> {
+  final _focus = FocusNode();
+  late final _controller = TextEditingController(text: widget.value);
+
+  @override
+  void didUpdateWidget(covariant _SystemPromptField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.value != _controller.text &&
+        (!_focus.hasFocus || oldWidget.value != widget.value)) {
+      _controller.value = TextEditingValue(
+        text: widget.value,
+        selection: TextSelection.collapsed(offset: widget.value.length),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextFormField(
+    controller: _controller,
+    focusNode: _focus,
+    minLines: 2,
+    maxLines: 4,
+    maxLength: 4000,
+    decoration: InputDecoration(
+      labelText: context.tr('System prompt', 'Consigne système'),
+      hintText: context.tr('Optional', 'Facultative'),
+      alignLabelWithHint: true,
+    ),
+    onChanged: widget.onChanged,
+  );
 }
 
 class _TokenLimitField extends StatefulWidget {

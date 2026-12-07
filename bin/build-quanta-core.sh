@@ -18,11 +18,22 @@ fi
 
 out="$work/jniLibs/arm64-v8a"
 mkdir -p "$out"
-"$cxx" -std=c++20 -O3 -march=armv8.2-a+dotprod+i8mm+fp16 -ffast-math -fno-finite-math-only -fno-math-errno \
-  -Wall -Wextra -static-libstdc++ -pthread \
-  "$repo/quanta_core/main.cpp" \
-  -ldl -o "$out/libquanta_core.so.unstripped"
-"$strip" --strip-unneeded -o "$out/libquanta_core.so.tmp" "$out/libquanta_core.so.unstripped"
-rm -f "$out/libquanta_core.so.unstripped"
-chmod 755 "$out/libquanta_core.so.tmp"
-mv -f -- "$out/libquanta_core.so.tmp" "$out/libquanta_core.so"
+
+build_variant() {
+  local name="$1"
+  local arch="$2"
+  "$cxx" -std=c++20 -O3 -march="$arch" -ffast-math -fno-finite-math-only -fno-math-errno \
+    -Wall -Wextra -static-libstdc++ -pthread \
+    "$repo/quanta_core/main.cpp" \
+    -llog -ldl -o "$out/${name}.unstripped"
+  "$strip" --strip-unneeded -o "$out/${name}.tmp" "$out/${name}.unstripped"
+  rm -f "$out/${name}.unstripped"
+  chmod 755 "$out/${name}.tmp"
+  mv -f -- "$out/${name}.tmp" "$out/${name}"
+}
+
+# Dual-ISA Android ARM64 build:
+# 1) libquanta_core.so      -> armv8.2-a+dotprod+fp16 (SD865 / S20 FE / SD888 / SD8Gen1 / universal 2019+)
+# 2) libquanta_core_i8mm.so -> armv8.2-a+dotprod+i8mm+fp16 (SD8Gen2 / SD8Gen3 / S24 Ultra / SD8Elite)
+build_variant "libquanta_core.so" "armv8.2-a+dotprod+fp16"
+build_variant "libquanta_core_i8mm.so" "armv8.2-a+dotprod+i8mm+fp16"

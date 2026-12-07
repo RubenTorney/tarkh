@@ -1,6 +1,6 @@
 # Running Tarkh (`quanta_core`) on Raspberry Pi (Pi 5 & Pi 4 — Linux ARM64)
 
-**Tarkh**’s zero-dependency C++20 + ARM64 NEON (`vdotq_s32`) engine (`quanta_core`) uses **zero `i8mm` instructions** and compiles natively at full speed on **Raspberry Pi 5 (BCM2712 Cortex-A76, ARMv8.2-A + DotProd + FP16)** — with Linux HugePages (`MADV_HUGEPAGE`), `--mlock`, and **Two-Stage Hot-16k `lm_head`** enabled out of the box!
+**Tarkh `v1.2.0`**’s zero-dependency C++20 + ARM64 NEON (`vdotq_s32`) engine (`quanta_core`) compiles natively at full speed on **Raspberry Pi 5 (BCM2712 Cortex-A76, ARMv8.2-A + DotProd + FP16 — zero `i8mm` required)** across all three mobile architectures (**`Qwen4-35B-A3B`**, **`MiniCPM5-15B-A2.5B`**, and **`Inkling-2-Mini`**), with Linux HugePages (`MADV_HUGEPAGE`), `--mlock`, T-MAC `Q2_0_SYM`, and **Two-Stage Hot-Head `lm_head`** enabled out of the box!
 
 ## Quick Start on Raspberry Pi 5 (8 GB or 16 GB)
 
@@ -15,20 +15,27 @@ chmod +x bin/build-linux-arm64.sh
 # 2. Auto-calibrate your Raspberry Pi's LPDDR4X bandwidth & threads
 ./quanta_core_arm64 --calibrate
 
-# 3. Download our mobile & edge GGUF models + Hot-16k shortlist from Hugging Face
-#    https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile
+# 3. Download mobile & edge GGUF models from Hugging Face:
+#    - Inkling-2-Mini (128K): https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile
+#    - Qwen4-35B-A3B (35B MoE): https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF
 
-# 4. Launch OpenAI-compatible server with Hot-16k lm_head, --mlock (on 16 GB Pi 5), and paged KV up to 128k!
+# 4a. Pi 5 (8 GB) — Compact Ultra-Fast Inkling-2-Mini v3-Mobile (3.27 GiB) + EAGLE-3 + 128K Q4 KV
 ./quanta_core_arm64 --server --host 127.0.0.1 --port 8080 \
-  --model Inkling-2-Mini-Tarkh-Apex-Speed-K6.gguf \
-  --no-spec --hot-head tarkh-hot16k-inkling2.q4_0.bin --hot-head-tau 1.5 \
-  --mlock --threads 4 --ctx 131072 --kv-ram-hot 8192 --kv-spill-dir /tmp/kvspill
+  --model Inkling-2-Mini-Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf \
+  --draft-model tarkh-v3-eagle3-48e.q4_0.bin --hot-head-tau 1.5 \
+  --spec-k 2 --spec-min-p 0.60 \
+  --threads 4 --ctx 131072 --kv-cold-q4 --kv-ram-hot 2048 --attn-quest 1024
+
+# 4b. Pi 5 (16 GB) — Full Unpruned 128E Quality (Prism-Max-K6, 7.26 GiB) or Qwen4-35B-A3B (10.10 GiB)
+./quanta_core_arm64 --server --host 127.0.0.1 --port 8080 \
+  --model Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf \
+  --no-spec --mlock --threads 4 --ctx 131072 --kv-cold-q4 --kv-ram-hot 4096 --attn-quest 1024
 ```
 
 ## Hardware Notes
 
-- **Raspberry Pi 5 (8 GB RAM)**: Uses `mmap` demand-paging + lazy paged `Q8_0` KV (`--kv-ram-hot 4096` recommended on 8 GB Pi, spilling cold pages cleanly to NVMe HAT / USB3 SSD via `--kv-spill-dir`, omit `--mlock`).
-- **Raspberry Pi 5 (16 GB RAM)**: Entire `6.39–7.23 GiB` model + full `128k` KV cache (`2.2 GiB`) stay **100% resident in LPDDR4X RAM** via `--mlock` + Linux `MADV_HUGEPAGE` with **zero page faults (`majflt = 0`)**!
-- **Two-Stage Hot-16k `lm_head`**: Passing `--hot-head <eagle.bin> --hot-head-tau 1.5` cuts vocabulary projection latency by **3×–5.5×** while saving **228 MiB RAM** (100% lossless output).
+- **Raspberry Pi 5 (8 GB RAM)**: Run **`Inkling-2-Mini-Tarkh-v3-Mobile`** (`3.27 GiB`) or **`v3-Turbo`** (`3.17 GiB`) — fits 100% RAM-resident with `128K` `Q4_0` KV (`1.27 GiB`, zero disk spill!) — or **`MiniCPM5-15B-A2.5B`** (`5.10 GiB`, 0% pruned) / **`Qwen4-35B-A3B 96E`** (`4.72 GiB` active RAM + Flash PLE) with `--ram-reserve-mib 4800`.
+- **Raspberry Pi 5 (16 GB RAM)**: Entire **`Inkling-2-Mini-Tarkh-Prism-Max-K6`** (`7.26 GiB`, **0% pruned `128E`, KLD `0.0981`, Top-1 `89.62%`**) or **`Qwen4-35B-A3B 128E/256E`** + full `128K` KV cache stay **100% resident in LPDDR4X RAM** via `--mlock` + Linux `MADV_HUGEPAGE` with **zero page faults (`majflt = 0`)**!
+- **Two-Stage Hot-Head + EAGLE-3**: Passing `--draft-model tarkh-v3-eagle3-48e.q4_0.bin --hot-head-tau 1.5` enables both EAGLE-3 speculative decoding and the Hot-16k `lm_head` shortlist (`-228 MiB` RAM, `3×–5.5×` faster vocabulary projection, lossless output).
 - **Raspberry Pi 4 (Cortex-A72, no `dotprod`)**: Compiles cleanly via `./bin/build-linux-arm64.sh` using the portable fallback path (`-march=native`), though Pi 5's `vdotq_s32` + faster LPDDR4X is dramatically faster.
 - **Zero Vulkan required**: On Linux ARM64 without Vulkan headers, `AdrenoVk` compiles out cleanly to CPU-only mode with zero dependencies.

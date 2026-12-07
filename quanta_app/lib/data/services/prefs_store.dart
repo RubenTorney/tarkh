@@ -15,6 +15,8 @@ class PrefsStore {
   static const _kPrefillThreads = 'quanta.prefillThreads';
   static const _kGpuPrefill = 'quanta.useGpuPrefill';
   static const _kLongContextTurbo = 'quanta.longContextTurbo';
+  static const _kCodecSpec = 'quanta.codecSpec';
+  static const _kRamReserveGib = 'quanta.ramReserveGib';
   static const _kPersistContext = 'quanta.persistContext';
   static const _kReasoning = 'quanta.reasoningProtocol';
   static const _kHost = 'quanta.host';
@@ -27,6 +29,7 @@ class PrefsStore {
   static const _kEffort = 'quanta.effort';
   static const _kThink = 'quanta.think';
   static const _kWebSearch = 'quanta.webSearch';
+  static const _kVisionEnabled = 'quanta.visionEnabled';
   static const _kLanguage = 'quanta.language';
   static const _kTheme = 'quanta.theme';
 
@@ -58,6 +61,8 @@ class PrefsStore {
       prefillThreads: (prefs.getInt(_kPrefillThreads) ?? 0).clamp(0, 16),
       useGpuPrefill: prefs.getBool(_kGpuPrefill) ?? false,
       longContextTurbo: prefs.getBool(_kLongContextTurbo) ?? false,
+      codecSpec: prefs.getString(_kCodecSpec) ?? 'full',
+      ramReserveGib: (prefs.getInt(_kRamReserveGib) ?? -1).clamp(-1, 12),
       kvCacheFormat: cacheFormat,
       persistContext: prefs.getBool(_kPersistContext) ?? true,
       reasoningProtocol: ReasoningProtocol.values.firstWhere(
@@ -74,6 +79,7 @@ class PrefsStore {
       effort: effortLevels.contains(effort) ? effort : 'high',
       think: prefs.getBool(_kThink) ?? true,
       webSearch: prefs.getBool(_kWebSearch) ?? false,
+      visionEnabled: prefs.getBool(_kVisionEnabled) ?? true,
       themeMode: themeMode,
       language: prefs.getString(_kLanguage) == 'fr'
           ? AppLanguage.fr
@@ -91,6 +97,8 @@ class PrefsStore {
     await prefs.setInt(_kPrefillThreads, settings.prefillThreads);
     await prefs.setBool(_kGpuPrefill, settings.useGpuPrefill);
     await prefs.setBool(_kLongContextTurbo, settings.longContextTurbo);
+    await prefs.setString(_kCodecSpec, settings.codecSpec);
+    await prefs.setInt(_kRamReserveGib, settings.ramReserveGib);
     await prefs.setString(_kKvCache, settings.kvCacheFormat.name);
     await prefs.setBool(_kPersistContext, settings.persistContext);
     await prefs.setString(_kReasoning, settings.reasoningProtocol.name);
@@ -104,6 +112,7 @@ class PrefsStore {
     await prefs.setString(_kEffort, settings.effort);
     await prefs.setBool(_kThink, settings.think);
     await prefs.setBool(_kWebSearch, settings.webSearch);
+    await prefs.setBool(_kVisionEnabled, settings.visionEnabled);
     await prefs.setString(_kTheme, settings.themeMode.name);
     await prefs.setString(_kLanguage, settings.language.name);
   }
