@@ -131,6 +131,11 @@ class ChatViewModel extends ChangeNotifier {
   bool get showLocalLibrary => NativeEngine.isAndroid && _initialized;
   List<LocalModel> _localFiles = const [];
   List<LocalModel> get localFiles => _localFiles;
+  ModelDirectories? _modelDirectories;
+  ModelDirectories? get modelDirectories => _modelDirectories;
+  bool _purgingRam = false;
+  bool get purgingRam => _purgingRam;
+  String? get activeChatId => _chatId;
   LocalModel? _localModel;
   LocalModel? get localModel => _localModel;
   EngineSession? _nativeSession;
@@ -519,6 +524,39 @@ class ChatViewModel extends ChangeNotifier {
     _notify();
   }
 
+  Future<void> refreshLocalModels() async {
+    if (!_nativeAvailable || _isImporting) return;
+    try {
+      _localFiles = List.unmodifiable(await _native.list());
+      _modelDirectories ??= await _native.modelDirectories();
+      _engineError = null;
+    } on Exception catch (error) {
+      _engineError = _message(error);
+    }
+    _notify();
+  }
+
+  Future<RamPurgeResult?> purgeRam() async {
+    if (!_nativeAvailable || _purgingRam) return null;
+    _purgingRam = true;
+    _notify();
+    try {
+      final result = await _native.purgeRam();
+      await refreshMemory();
+      return result;
+    } on Exception catch (error) {
+      _engineError = _message(error);
+      return null;
+    } finally {
+      _purgingRam = false;
+      _notify();
+    }
+  }
+
+  Future<bool> openAirplaneSettings() => _native.openAirplaneSettings();
+
+  Future<String?> rotateUsbApiKey() => _native.rotateApiKey();
+
   Future<List<LocalModel>> importModels() async {
     if (!_nativeAvailable || _isImporting || _isLoading) return const [];
     _isImporting = true;
@@ -714,6 +752,41 @@ class ChatViewModel extends ChangeNotifier {
     );
   }
 
+  Future<({QuantaAttachment attachment, int originalBytes, int width, int height})>
+      prepareCompressedImage({
+    required String name,
+    required String fallbackMime,
+    required Uint8List rawBytes,
+    int maxDim = 1024,
+    int quality = 82,
+  }) async {
+    final res = await _native.compressImage(
+      rawBytes,
+      maxDim: maxDim,
+      quality: quality,
+    );
+    final useCompressed = res.bytes.isNotEmpty &&
+        (res.bytes.lengthInBytes < rawBytes.lengthInBytes ||
+            res.width > 0);
+    final outBytes = useCompressed ? res.bytes : rawBytes;
+    final outMime = useCompressed ? res.mime : fallbackMime;
+    final cleanName = useCompressed && !name.toLowerCase().endsWith('.jpg') &&
+            !name.toLowerCase().endsWith('.jpeg')
+        ? '${name.replaceAll(RegExp(r'\.[^.]+$'), '')}.jpg'
+        : name;
+    final attachment = QuantaAttachment.fromImageBytes(
+      name: cleanName,
+      mime: outMime,
+      bytes: outBytes,
+    );
+    return (
+      attachment: attachment,
+      originalBytes: res.originalBytes,
+      width: res.width,
+      height: res.height,
+    );
+  }
+
   void addAttachment(QuantaAttachment attachment) {
     final total = _attachments.fold(
       attachment.size,
@@ -788,6 +861,30 @@ class ChatViewModel extends ChangeNotifier {
     await _archive?.delete(id);
     if (_nativeAvailable) {
       await _native.deleteChatCache(id).catchError((Object _) {});
+      unawaited(refreshMemory());
+    }
+  }
+
+  Future<void> deleteChats(Iterable<String> ids) async {
+    final target = ids.toList();
+    if (target.isEmpty) return;
+    if (_chatId != null && target.contains(_chatId)) clearChat();
+    await _pendingArchive;
+    await _archive?.deleteMany(target);
+    if (_nativeAvailable) {
+      for (final id in target) {
+        await _native.deleteChatCache(id).catchError((Object _) {});
+      }
+      unawaited(refreshMemory());
+    }
+  }
+
+  Future<void> purgeAllChats() async {
+    clearChat();
+    await _pendingArchive;
+    await _archive?.deleteAll();
+    if (_nativeAvailable) {
+      await _native.purgeCache().catchError((Object _) {});
       unawaited(refreshMemory());
     }
   }

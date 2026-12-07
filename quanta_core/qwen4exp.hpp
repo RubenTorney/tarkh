@@ -103,6 +103,11 @@ struct Qwen4Layer {
     const TensorInfo * wo = nullptr;
     const TensorInfo * q_norm = nullptr;
     const TensorInfo * k_norm = nullptr;
+    // Built-in pretrained QSA Sparse Indexer (40 F32 tensors on the 10 full-attn layers: H_I=4, d_I=128, H_kv=1!)
+    const TensorInfo * idx_q_proj = nullptr;
+    const TensorInfo * idx_k_proj = nullptr;
+    const TensorInfo * idx_q_norm = nullptr;
+    const TensorInfo * idx_k_norm = nullptr;
 
     // PLE projections (layer 1 only)
     const TensorInfo * ple_key = nullptr;
@@ -149,7 +154,8 @@ public:
     void init(const GgufFile & gguf, int n_layer, int n_expert,
               const std::vector<Qwen4Layer> & layers,
               int budget_mib, int n_io_threads,
-              bool enable_tmac = false, int tmac_mi = 0, int tmac_h = 0) {
+              bool enable_tmac = false, int tmac_mi = 0, int tmac_h = 0,
+              VkLockedSlabPool * vk_pool = nullptr) {
         shutdown();
         fd_ = gguf.fd();
         n_layer_ = n_layer;
@@ -211,17 +217,24 @@ public:
         }
 
         const size_t total_bytes = static_cast<size_t>(num_slots_) * slot_stride_;
-        void * ptr = nullptr;
-        if (::posix_memalign(&ptr, 64, total_bytes) != 0 || !ptr) {
-            throw std::bad_alloc();
+        slab_ = nullptr;
+        if (!vk_pool) {
+            void * ptr = nullptr;
+            if (::posix_memalign(&ptr, 64, total_bytes) != 0 || !ptr) {
+                throw std::bad_alloc();
+            }
+            slab_ = static_cast<uint8_t *>(ptr);
         }
-        slab_ = static_cast<uint8_t *>(ptr);
         slots_.reset(new SlotMeta[static_cast<size_t>(num_slots_)]);
+        size_t rem_bytes = total_bytes;
         for (int s = 0; s < num_slots_; ++s) {
             slots_[s].key = -1;
             slots_[s].ref_bit = 0;
             slots_[s].pin_count = 0;
             slots_[s].was_prefetched = false;
+            slots_[s].base = vk_pool ? vk_pool->alloc(slot_stride_, 64, rem_bytes)
+                                     : (slab_ + static_cast<size_t>(s) * slot_stride_);
+            rem_bytes = (rem_bytes >= slot_stride_) ? (rem_bytes - slot_stride_) : 0;
             slots_[s].state.store(kSlotFree, std::memory_order_relaxed);
         }
         key_to_slot_.assign(static_cast<size_t>(max_useful), -1);
@@ -260,9 +273,9 @@ public:
     const Stats & stats() const { return stats_; }
     void reset_stats() { stats_ = Stats{}; }
 
-    const uint8_t * slot_gate(int s) const { return slab_ + static_cast<size_t>(s) * slot_stride_; }
-    const uint8_t * slot_up(int s)   const { return slab_ + static_cast<size_t>(s) * slot_stride_ + off_up_; }
-    const uint8_t * slot_down(int s) const { return slab_ + static_cast<size_t>(s) * slot_stride_ + off_down_; }
+    const uint8_t * slot_gate(int s) const { return slots_[s].base; }
+    const uint8_t * slot_up(int s)   const { return slots_[s].base + off_up_; }
+    const uint8_t * slot_down(int s) const { return slots_[s].base + off_down_; }
 
     void prefetch_async_batch(int layer, const int * eids, int n) {
         if (!enabled_ || layer < 0 || layer >= n_layer_ || n <= 0) return;
@@ -356,7 +369,7 @@ private:
     static constexpr int kSlotLoading = 1;
     static constexpr int kSlotReady   = 2;
     struct LayerFileInfo { size_t gate_off = 0, up_off = 0, down_off = 0, gate_bytes = 0, up_bytes = 0, down_bytes = 0; };
-    struct SlotMeta { int key = -1; int pin_count = 0; uint8_t ref_bit = 0; bool was_prefetched = false; std::atomic<int> state{kSlotFree}; };
+    struct SlotMeta { int key = -1; int pin_count = 0; uint8_t ref_bit = 0; bool was_prefetched = false; uint8_t * base = nullptr; std::atomic<int> state{kSlotFree}; };
     struct IoJob { int slot; int layer; int eid; };
 
     int alloc_slot_locked(int new_key, bool is_prefetch) {
@@ -388,7 +401,7 @@ private:
 
     void execute_pread_job(const IoJob & job) {
         const auto & li = layer_info_[job.layer];
-        uint8_t * base = slab_ + static_cast<size_t>(job.slot) * slot_stride_;
+        uint8_t * base = slots_[job.slot].base;
         const size_t goff = li.gate_off + static_cast<size_t>(job.eid) * li.gate_bytes;
         const size_t uoff = li.up_off   + static_cast<size_t>(job.eid) * li.up_bytes;
         const size_t doff = li.down_off + static_cast<size_t>(job.eid) * li.down_bytes;
@@ -508,6 +521,8 @@ public:
 
     ~Qwen4ExpEngine() {
         exp_cache_.shutdown();
+        dense_pin_arena_.release_all();
+        vk_slab_pool_.release_all();
         for (auto & kv : packed_q4_) {
             if (kv.second.vk_uma.buf) vk_.free_uma(kv.second.vk_uma);
         }
@@ -519,6 +534,7 @@ public:
     bool embd_cache_enabled() const { return embd_cache_.enabled(); }
     bool latin_active() const { return latin_active_; }
     int dense_pinned_mib() const { return dense_pin_arena_.pinned_mib(); }
+    int vk_locked_mib() const { return vk_slab_pool_.vk_locked_mib(); }
     bool expert_cache_enabled() const { return exp_cache_.enabled(); }
     int expert_cache_slots() const { return exp_cache_.num_slots(); }
     int expert_cache_mib() const { return exp_cache_.budget_mib(); }
@@ -779,7 +795,11 @@ public:
                 tok_history_.push_back(spec_tree_tokens_[static_cast<size_t>(acc_nodes[k])]);
             }
             // Compact Full GQA KV cache slots: acc_nodes[k] >= k strictly increasing -> forward copy is hazard-free!
-            for (auto & kv : kv_caches_) {
+            for (int l = 0; l < cfg_.n_layer; ++l) {
+                const int kvi = full_attn_idx_[l];
+                if (kvi < 0) continue;
+                auto & kv = kv_caches_[kvi];
+                const auto & ly = layers_[l];
                 const size_t k_row_bytes = static_cast<size_t>(kv.n_kv) * kv.n_blk * sizeof(BlockQ8_0);
                 const size_t v_row_bytes = static_cast<size_t>(kv.n_kv) * kv.n_blk *
                                            (kv.v_q4 ? sizeof(BlockQ4_0) : sizeof(BlockQ8_0));
@@ -790,6 +810,13 @@ public:
                         std::memcpy(kv.k_ptr(dst_slot, 0), kv.k_ptr(src_slot, 0), k_row_bytes);
                         if (kv.v_q4) std::memcpy(kv.v4_ptr(dst_slot, 0), kv.v4_ptr(src_slot, 0), v_row_bytes);
                         else         std::memcpy(kv.v_ptr(dst_slot, 0),  kv.v_ptr(src_slot, 0),  v_row_bytes);
+                        if (kv.sparse_idx) {
+                            std::memcpy(kv.idx_raw_ptr(dst_slot), kv.idx_raw_ptr(src_slot),
+                                        static_cast<size_t>(KvCacheQ8::kQsaNb) * sizeof(BlockQ8_0));
+                        }
+                    }
+                    if (kv.sparse_idx && ly.idx_k_norm && (dst_slot & 3) == 3) {
+                        update_qsa_k_window(kv, ly, dst_slot);
                     }
                 }
             }
@@ -1332,18 +1359,28 @@ private:
     std::vector<float> last_tap_;
     std::vector<float> batch_taps_;
 
-    // Wave 8: Hybrid KV Cache for the 10 full attention layers (Q8_0 K exact + Q8_0 or Q4_0 V via --kv-k8v4!)
+    // Wave 8 + v1.3: Hybrid KV Cache for the 10 full attention layers (Q8_0 K exact + Q8_0 or Q4_0 V via --kv-k8v4!)
+    // + Optional Native Qwen4 40-Tensor QSA Compressed Index Keys (C=4, H_kv=1, d_I=128 -> only 5.3 MiB @ 16K!)
     struct KvCacheQ8 {
+        static constexpr int kQsaDim = 128;
+        static constexpr int kQsaNb = 4;     // 128 / 32
+        static constexpr int kQsaComp = 4;   // C = 4 tokens per compressed window
+        static constexpr int kQsaBlk = 16;   // B = 16 tokens per sparse block (4 windows/block)
+        static constexpr int kQsaSink = 2;
+        static constexpr int kQsaLocal = 16;
         int max_ctx = 0;
         int n_kv = 0;
         int d_head = 0;
         int n_blk = 0;
         bool v_q4 = false;
+        bool sparse_idx = false;
         std::vector<BlockQ8_0> k;  // [max_ctx, n_kv, d_head/32]
         std::vector<BlockQ8_0> v;  // used when !v_q4
         std::vector<BlockQ4_0> v4; // used when v_q4 (K8V4: -38% KV RAM & bandwidth!)
-        void init(int ctx, int nkv, int dh, bool use_k8v4 = false) {
-            max_ctx = ctx; n_kv = nkv; d_head = dh; n_blk = dh / 32; v_q4 = use_k8v4;
+        std::vector<BlockQ8_0> idx_k_raw; // [max_ctx, 4] raw pre-norm pre-RoPE indexer keys (only if sparse_idx)
+        std::vector<BlockQ8_0> idx_k_q8;  // [max_ctx/4 + 1, 4] C=4 compressed RMSNorm+GroupStartRoPE indexer keys
+        void init(int ctx, int nkv, int dh, bool use_k8v4 = false, bool use_sparse_idx = false) {
+            max_ctx = ctx; n_kv = nkv; d_head = dh; n_blk = dh / 32; v_q4 = use_k8v4; sparse_idx = use_sparse_idx;
             k.resize(static_cast<size_t>(ctx) * nkv * n_blk);
             if (v_q4) {
                 v.clear();
@@ -1352,12 +1389,28 @@ private:
                 v4.clear();
                 v.resize(static_cast<size_t>(ctx) * nkv * n_blk);
             }
+            if (sparse_idx) {
+                idx_k_raw.resize(static_cast<size_t>(ctx) * kQsaNb);
+                idx_k_q8.resize(static_cast<size_t>(ctx / kQsaComp + 1) * kQsaNb);
+            } else {
+                idx_k_raw.clear();
+                idx_k_q8.clear();
+            }
         }
         BlockQ8_0 * k_ptr(int pos, int h) { return k.data() + (static_cast<size_t>(pos) * n_kv + h) * n_blk; }
+        const BlockQ8_0 * k_ptr(int pos, int h) const { return k.data() + (static_cast<size_t>(pos) * n_kv + h) * n_blk; }
         BlockQ8_0 * v_ptr(int pos, int h) { return v.data() + (static_cast<size_t>(pos) * n_kv + h) * n_blk; }
         BlockQ4_0 * v4_ptr(int pos, int h) { return v4.data() + (static_cast<size_t>(pos) * n_kv + h) * n_blk; }
+        BlockQ8_0 * idx_raw_ptr(int pos) { return idx_k_raw.data() + static_cast<size_t>(pos) * kQsaNb; }
+        const BlockQ8_0 * idx_raw_ptr(int pos) const { return idx_k_raw.data() + static_cast<size_t>(pos) * kQsaNb; }
+        BlockQ8_0 * idx_k_ptr(int win) { return idx_k_q8.data() + static_cast<size_t>(win) * kQsaNb; }
+        const BlockQ8_0 * idx_k_ptr(int win) const { return idx_k_q8.data() + static_cast<size_t>(win) * kQsaNb; }
     };
     std::vector<KvCacheQ8> kv_caches_;
+    std::vector<uint32_t> qsa_packed_;
+    std::vector<int> qsa_sel_blocks_;
+    std::vector<std::vector<int>> b_qsa_sel_;
+    std::vector<uint8_t> b_qsa_active_;
 
     // Wave 8: Direct-Mapped RAM Row Cache for Lazy Flash PLE Table (85-95% hits -> 0 flash syscalls!)
     struct PleRowCache {
@@ -1548,6 +1601,8 @@ private:
     std::vector<float> hc_xn_, hc_lo_inj_, hc_gate_;
     std::vector<float> qkvz_buf_, ba_buf_, ssm_y_all_, attn_q_full_, attn_k_, attn_v_, attn_out_;
     std::vector<float> router_logits_, pf_logits_, exp_outs_, moe_had_x_;
+    // Note: vk_slab_pool_ MUST be declared before dense_pin_arena_ and exp_cache_ so it is destroyed LAST!
+    VkLockedSlabPool vk_slab_pool_;
     RssAnonPinArena dense_pin_arena_;
     Qwen4ExpertSlabCache exp_cache_;
     std::vector<BlockQ8_0> moe_had_q8_;
@@ -1648,6 +1703,10 @@ private:
             reserve_mib = std::min(reserve_mib, safe_cap);
         }
 
+        if (opts_.vk_lock && (opts_.expert_cache_mib > 0 || reserve_mib > 0)) {
+            vk_slab_pool_.init(/*enable_vk=*/true, /*min_avail_mib=*/750);
+        }
+        VkLockedSlabPool * vk_ptr = vk_slab_pool_.vk_active() ? &vk_slab_pool_ : nullptr;
         if (reserve_mib > 0) {
             const size_t max_dense = static_cast<size_t>(std::min(reserve_mib, 2304)) * 1024u * 1024u;
             auto pin_one = [&](const TensorInfo * & ptr) {
@@ -1657,7 +1716,9 @@ private:
                 if (it != packed_q4_.end() && (!it->second.packed.external_mem || it->second.vk_uma.buf)) {
                     return; // Already RssAnon-packed or Vulkan UMA — do not duplicate!
                 }
-                if (!dense_pin_arena_.pin_tensor(gguf_, ptr, max_dense, /*min_avail_mib=*/750)) return;
+                if (!dense_pin_arena_.pin_tensor(gguf_, ptr, max_dense, /*min_avail_mib=*/750,
+                                                 vk_ptr ? &VkLockedSlabPool::vk_alloc_cb : nullptr, vk_ptr,
+                                                 /*ext_hint_bytes=*/128ULL * 1024 * 1024)) return;
                 if (it != packed_q4_.end()) {
                     PackedQ4Slot slot = std::move(it->second);
                     packed_q4_.erase(it);
@@ -1707,7 +1768,7 @@ private:
         }
         if (slab_mib > 0 && gguf_.fd() >= 0) {
             exp_cache_.init(gguf_, cfg_.n_layer, cfg_.n_expert, layers_, slab_mib, opts_.io_threads,
-                            opts_.use_tmac, cfg_.n_ff_exp, cfg_.n_embd);
+                            opts_.use_tmac, cfg_.n_ff_exp, cfg_.n_embd, vk_ptr);
         }
     }
 
@@ -1938,6 +1999,10 @@ private:
                 ly.wo     = &gguf_.require(p + "attn_output.weight");
                 ly.q_norm = &gguf_.require(p + "attn_q_norm.weight");
                 ly.k_norm = &gguf_.require(p + "attn_k_norm.weight");
+                ly.idx_q_proj = gguf_.find(p + "indexer.q_proj.weight");
+                ly.idx_k_proj = gguf_.find(p + "indexer.k_proj.weight");
+                ly.idx_q_norm = gguf_.find(p + "indexer.q_norm.weight");
+                ly.idx_k_norm = gguf_.find(p + "indexer.k_norm.weight");
             }
 
             if (ly.is_ple) {
@@ -1969,7 +2034,14 @@ private:
         // Sync actual expert count from tensor dims
         cfg_.n_expert = static_cast<int>(layers_[0].ffn_gate_inp->ne[1]);
         kv_caches_.resize(n_full);
-        for (int i = 0; i < n_full; ++i) kv_caches_[i].init(opts_.max_ctx, cfg_.n_head_kv, cfg_.n_head_dim, opts_.kv_k8v4);
+        for (int l = 0; l < cfg_.n_layer; ++l) {
+            const int kvi = full_attn_idx_[l];
+            if (kvi < 0) continue;
+            const auto & ly = layers_[l];
+            const bool has_qsa = (opts_.kv_sparse_k > 0 && ly.idx_q_proj && ly.idx_k_proj && ly.idx_q_norm && ly.idx_k_norm &&
+                                  ly.idx_k_proj->ne[1] == KvCacheQ8::kQsaDim && ly.idx_q_proj->ne[1] == 4 * KvCacheQ8::kQsaDim);
+            kv_caches_[kvi].init(opts_.max_ctx, cfg_.n_head_kv, cfg_.n_head_dim, opts_.kv_k8v4, has_qsa);
+        }
     }
 
     void init_buffers() {
@@ -3588,7 +3660,107 @@ private:
         matvec_batch_parallel(*ly.ssm_out, B, y_b, v_dim, out_b, H);
     }
 
-    // Full GQA Attention (16Q / 2KV, Q8_0 KV Cache, NeoX Partial RoPE 64/256, Sigmoid Output Gate!)
+    // v1.3: Native Qwen4 40-Tensor QSA Sparse Indexer helpers (C=4 AvgPool -> RMSNorm -> Group-Start RoPE -> Q8_0!)
+    void update_qsa_k_window(KvCacheQ8 & kv, const Qwen4Layer & ly, int kv_pos) const {
+        if (!kv.sparse_idx || !ly.idx_k_norm || kv_pos < 3) return;
+        constexpr int D = KvCacheQ8::kQsaDim; // 128
+        constexpr int NB = KvCacheQ8::kQsaNb; // 4
+        const int w = kv_pos >> 2;
+        const int t0 = w << 2;
+        float k_avg[D] = {};
+        for (int dt = 0; dt < KvCacheQ8::kQsaComp; ++dt) {
+            const BlockQ8_0 * row = kv.idx_raw_ptr(t0 + dt);
+            for (int b = 0; b < NB; ++b) {
+                const float d = fp16_to_fp32(row[b].d) * 0.25f;
+                float * dst = k_avg + b * 32;
+                for (int j = 0; j < 32; ++j) dst[j] += static_cast<float>(row[b].qs[j]) * d;
+            }
+        }
+        const float * knw = reinterpret_cast<const float *>(ly.idx_k_norm->data);
+        rmsnorm_1d(k_avg, knw, k_avg, D, cfg_.rms_eps);
+        // Group-start RoPE at position t0 = w * 4 (first cfg_.n_rot = 64 dims!)
+        const int half = cfg_.n_rot / 2;
+        for (int i = 0; i < half; ++i) {
+            const float ang = static_cast<float>(t0) * rope_inv_freq_[i];
+            const float c = std::cos(ang), s = std::sin(ang);
+            const float x0 = k_avg[i], x1 = k_avg[i + half];
+            k_avg[i]        = x0 * c - x1 * s;
+            k_avg[i + half] = x0 * s + x1 * c;
+        }
+        quantize_q8_0(k_avg, kv.idx_k_ptr(w), D);
+    }
+
+    // Native Qwen4 QSA Block Selection (4 heads x 128 dim, ReLU+Sum across 4 heads, Max across 4 windows/block, Packed 32b Top-k!)
+    bool select_qsa_blocks(const KvCacheQ8 & kv, const Qwen4Layer & ly,
+                           const float * q_idx_raw_4h, int seq_len,
+                           const float * c_tab, const float * s_tab,
+                           std::vector<uint32_t> & packed, std::vector<int> & sel_blocks,
+                           bool use_pool) const {
+        if (!kv.sparse_idx || !ly.idx_q_norm || opts_.kv_sparse_k <= 0) return false;
+        const int n_blocks = seq_len / KvCacheQ8::kQsaBlk;
+        const int min_blocks = KvCacheQ8::kQsaSink + KvCacheQ8::kQsaLocal + opts_.kv_sparse_k;
+        if (n_blocks <= min_blocks) return false;
+
+        constexpr int D = KvCacheQ8::kQsaDim; // 128
+        constexpr int NB = KvCacheQ8::kQsaNb; // 4
+        constexpr int n_cw = KvCacheQ8::kQsaBlk / KvCacheQ8::kQsaComp; // 4 windows per 16-tok block
+        const int half = cfg_.n_rot / 2;
+        const float q_scale = 1.0f / std::sqrt(static_cast<float>(D));
+        const float * qnw = reinterpret_cast<const float *>(ly.idx_q_norm->data);
+
+        alignas(64) BlockQ8_0 qq[4][NB];
+        float dq[4][NB];
+        float q_tmp[D];
+        for (int h = 0; h < 4; ++h) {
+            rmsnorm_1d(q_idx_raw_4h + h * D, qnw, q_tmp, D, cfg_.rms_eps);
+            for (int i = 0; i < half; ++i) {
+                const float x0 = q_tmp[i], x1 = q_tmp[i + half];
+                q_tmp[i]        = x0 * c_tab[i] - x1 * s_tab[i];
+                q_tmp[i + half] = x0 * s_tab[i] + x1 * c_tab[i];
+            }
+            quantize_q8_0(q_tmp, qq[h], D);
+            for (int b = 0; b < NB; ++b) dq[h][b] = fp16_to_fp32(qq[h][b].d) * q_scale;
+        }
+
+        const int mid_start = KvCacheQ8::kQsaSink;
+        const int mid_end = n_blocks - KvCacheQ8::kQsaLocal;
+        const int n_mid = mid_end - mid_start;
+        const int k_keep = std::min(opts_.kv_sparse_k, n_mid);
+        packed.resize(static_cast<size_t>(n_mid));
+
+        auto score_range = [&](int i0, int i1) {
+            for (int idx = i0; idx < i1; ++idx) {
+                const int blk = mid_start + idx;
+                const int w_base = blk * n_cw;
+                float best = -65000.0f;
+                for (int cw = 0; cw < n_cw; ++cw) {
+                    float s0, s1, s2, s3;
+                    dot_q8_0_q8_0_nb_4q(NB, kv.idx_k_ptr(w_base + cw),
+                                        qq[0], qq[1], qq[2], qq[3],
+                                        dq[0], dq[1], dq[2], dq[3],
+                                        s0, s1, s2, s3);
+                    const float ws = (s0 > 0.0f ? s0 : 0.0f) + (s1 > 0.0f ? s1 : 0.0f) +
+                                     (s2 > 0.0f ? s2 : 0.0f) + (s3 > 0.0f ? s3 : 0.0f);
+                    if (ws > best) best = ws;
+                }
+                packed[idx] = pack_msa2_score_id(best, static_cast<uint16_t>(blk));
+            }
+        };
+        if (use_pool && n_mid >= 128) pool_.parallel_steal(n_mid, 32, score_range);
+        else score_range(0, n_mid);
+
+        std::nth_element(packed.begin(), packed.begin() + k_keep, packed.end(), std::greater<uint32_t>());
+        sel_blocks.clear();
+        sel_blocks.reserve(static_cast<size_t>(KvCacheQ8::kQsaSink + k_keep + KvCacheQ8::kQsaLocal));
+        for (int b = 0; b < KvCacheQ8::kQsaSink; ++b) sel_blocks.push_back(b);
+        const std::ptrdiff_t top_start = static_cast<std::ptrdiff_t>(sel_blocks.size());
+        for (int i = 0; i < k_keep; ++i) sel_blocks.push_back(static_cast<int>(packed[i] & 0xFFFFu));
+        std::sort(sel_blocks.begin() + top_start, sel_blocks.end());
+        for (int b = mid_end; b < n_blocks; ++b) sel_blocks.push_back(b);
+        return true;
+    }
+
+    // Full GQA Attention (16Q / 2KV, Q8_0/K8V4 KV Cache, NeoX Partial RoPE 64/256, Sigmoid Output Gate + Native QSA Sparse!)
     void run_full_attn_step(int l, const Qwen4Layer & ly, const float * x, float * out) {
         const int nh = cfg_.n_head;
         const int nkv = cfg_.n_head_kv;
@@ -3671,11 +3843,96 @@ private:
         const float scale = 1.0f / std::sqrt(static_cast<float>(dh));
         const int nb_d = dh / 32;
 
-        // Wave 8/12: Online Single-Pass Fused GQA-4x SDOT FlashAttention + Flash-Decoding 2-way KV split!
-        // When n_groups (4) < n_threads (6) and seq_len >= 128, split KV into 2 halves (8 tasks across 6 cores!)
+        // Native Qwen4 40-Tensor QSA Indexer key update + block selection (only when --kv-sparse-k > 0!)
+        bool use_qsa_sparse = false;
+        if (kv.sparse_idx && ly.idx_k_proj && ly.idx_q_proj) {
+            float k_idx_raw_f[KvCacheQ8::kQsaDim];
+            matvec_rows(ly.idx_k_proj->type, ly.idx_k_proj->data, ly.idx_k_proj->row_bytes(), cfg_.n_embd,
+                        0, KvCacheQ8::kQsaDim, x, x_q8_.data(), x_q8k_.data(), k_idx_raw_f);
+            quantize_q8_0(k_idx_raw_f, kv.idx_raw_ptr(pos_), KvCacheQ8::kQsaDim);
+            if ((pos_ & 3) == 3) update_qsa_k_window(kv, ly, pos_);
+            const int n_blocks = seq_len / KvCacheQ8::kQsaBlk;
+            if (n_blocks > KvCacheQ8::kQsaSink + KvCacheQ8::kQsaLocal + opts_.kv_sparse_k) {
+                float q_idx_raw_f[4 * KvCacheQ8::kQsaDim];
+                pool_.parallel_steal(4 * KvCacheQ8::kQsaDim, 64, [&](int r0, int r1) {
+                    matvec_rows(ly.idx_q_proj->type, ly.idx_q_proj->data, ly.idx_q_proj->row_bytes(), cfg_.n_embd,
+                                r0, r1, x, x_q8_.data(), x_q8k_.data(), q_idx_raw_f);
+                });
+                use_qsa_sparse = select_qsa_blocks(kv, ly, q_idx_raw_f, seq_len, c_tab, s_tab,
+                                                   qsa_packed_, qsa_sel_blocks_, /*use_pool=*/true);
+            }
+        }
+
+        // Wave 8/12 + v1.3: Online Single-Pass Fused GQA-4x SDOT FlashAttention (+ Native QSA Block-Sparse OR Flash-Decoding 2-way KV split!)
         if ((gqa & 3) == 0 && dh <= 256) {
             const int n_groups = nh / 4;
-            if (seq_len >= 128 && n_groups < pool_.n_threads() && n_groups <= 8) {
+            if (use_qsa_sparse) {
+                const int tail_start = (seq_len / KvCacheQ8::kQsaBlk) * KvCacheQ8::kQsaBlk;
+                pool_.parallel_steal(n_groups, 1, [&](int g0, int g1) {
+                    alignas(64) BlockQ8_0 qq[4][8];
+                    float dq[4][8];
+                    alignas(64) float acc[4][256];
+                    for (int gr = g0; gr < g1; ++gr) {
+                        const int hbase = gr * 4;
+                        const int hk = hbase / gqa;
+                        const float * gh[4];
+                        for (int q = 0; q < 4; ++q) {
+                            float * qh = attn_q_full_.data() + (hbase + q) * (2 * dh);
+                            gh[q] = qh + dh;
+                            rmsnorm_1d(qh, qnw, qh, dh, cfg_.rms_eps);
+                            for (int i = 0; i < half; ++i) {
+                                const float x0 = qh[i], x1 = qh[i + half];
+                                qh[i]        = x0 * c_tab[i] - x1 * s_tab[i];
+                                qh[i + half] = x0 * s_tab[i] + x1 * c_tab[i];
+                            }
+                            quantize_q8_0(qh, qq[q], dh);
+                            for (int b = 0; b < nb_d; ++b) dq[q][b] = fp16_to_fp32(qq[q][b].d) * scale;
+                            std::memset(acc[q], 0, static_cast<size_t>(dh) * sizeof(float));
+                        }
+                        float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
+                        float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                        auto attend_t = [&](int t) {
+                            float sc[4];
+                            dot_q8_0_q8_0_nb_4q(nb_d, kv.k_ptr(t, hk), qq[0], qq[1], qq[2], qq[3],
+                                                dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
+                            float w[4];
+                            for (int q = 0; q < 4; ++q) {
+                                if (sc[q] > m[q]) {
+                                    const float rs = fast_exp_neg(m[q] - sc[q]);
+                                    se[q] = se[q] * rs + 1.0f;
+                                    for (int i = 0; i < dh; ++i) acc[q][i] *= rs;
+                                    m[q] = sc[q];
+                                    w[q] = 1.0f;
+                                } else if (sc[q] > m[q] - 14.0f) {
+                                    w[q] = fast_exp_neg(sc[q] - m[q]);
+                                    se[q] += w[q];
+                                } else {
+                                    w[q] = 0.0f;
+                                }
+                            }
+                            if (kv.v_q4) accum_q4_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v4_ptr(t, hk), w[0], w[1], w[2], w[3]);
+                            else         accum_q8_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v_ptr(t, hk),  w[0], w[1], w[2], w[3]);
+                        };
+                        for (int blk : qsa_sel_blocks_) {
+                            const int t0 = blk * KvCacheQ8::kQsaBlk;
+                            for (int dt = 0; dt < KvCacheQ8::kQsaBlk; ++dt) attend_t(t0 + dt);
+                        }
+                        for (int t = tail_start; t < seq_len; ++t) attend_t(t);
+                        for (int q = 0; q < 4; ++q) {
+                            const float inv_e = 1.0f / std::max(se[q], 1e-12f);
+                            float * oh = attn_out_.data() + (hbase + q) * dh;
+#if defined(__aarch64__)
+                            const float32x4_t vi = vdupq_n_f32(inv_e);
+                            for (int i = 0; i < dh; i += 4) {
+                                vst1q_f32(oh + i, vmulq_f32(vmulq_f32(vld1q_f32(acc[q] + i), vi), neon_sigmoid_f32x4(vld1q_f32(gh[q] + i))));
+                            }
+#else
+                            for (int i = 0; i < dh; ++i) oh[i] = acc[q][i] * inv_e * sigmoid_f(gh[q][i]);
+#endif
+                        }
+                    }
+                });
+            } else if (seq_len >= 128 && n_groups < pool_.n_threads() && n_groups <= 8) {
                 alignas(64) BlockQ8_0 all_qq[8][4][8];
                 float all_dq[8][4][8];
                 const float * all_gh[8][4];
@@ -3925,79 +4182,123 @@ private:
             }
         }
 
-        // 2. Online Single-Pass Fused GQA-4x SDOT FlashAttention across all B causal/tree tokens!
+        // v1.3: Native Qwen4 40-Tensor QSA Indexer batch key update & block selection!
+        bool batch_has_qsa = false;
+        if (kv.sparse_idx && ly.idx_k_proj && ly.idx_q_proj) {
+            std::vector<float> k_idx_b(static_cast<size_t>(B) * KvCacheQ8::kQsaDim);
+            matvec_batch_parallel(*ly.idx_k_proj, B, cur_b, H, k_idx_b.data(), KvCacheQ8::kQsaDim);
+            for (int t = 0; t < B; ++t) {
+                quantize_q8_0(k_idx_b.data() + static_cast<size_t>(t) * KvCacheQ8::kQsaDim,
+                              kv.idx_raw_ptr(pos_ + t), KvCacheQ8::kQsaDim);
+            }
+            if (!is_tree) {
+                int p_start = pos_;
+                while ((p_start & 3) != 3) ++p_start;
+                for (int p = p_start; p < pos_ + B; p += 4) update_qsa_k_window(kv, ly, p);
+                const int max_blocks = (pos_ + B) / KvCacheQ8::kQsaBlk;
+                if (max_blocks > KvCacheQ8::kQsaSink + KvCacheQ8::kQsaLocal + opts_.kv_sparse_k) {
+                    std::vector<float> q_idx_b(static_cast<size_t>(B) * 4 * KvCacheQ8::kQsaDim);
+                    matvec_batch_parallel(*ly.idx_q_proj, B, cur_b, H, q_idx_b.data(), 4 * KvCacheQ8::kQsaDim);
+                    if (static_cast<int>(b_qsa_sel_.size()) < B) b_qsa_sel_.resize(static_cast<size_t>(B));
+                    b_qsa_active_.assign(static_cast<size_t>(B), 0u);
+                    pool_.parallel_steal(B, 1, [&](int t0, int t1) {
+                        static thread_local std::vector<uint32_t> tl_pk;
+                        for (int t = t0; t < t1; ++t) {
+                            const int seq_len = pos_ + t + 1;
+                            if (select_qsa_blocks(kv, ly, q_idx_b.data() + static_cast<size_t>(t) * 4 * KvCacheQ8::kQsaDim,
+                                                  seq_len, c_all + static_cast<size_t>(t) * half,
+                                                  s_all + static_cast<size_t>(t) * half,
+                                                  tl_pk, b_qsa_sel_[t], /*use_pool=*/false)) {
+                                b_qsa_active_[t] = 1u;
+                            }
+                        }
+                    });
+                    batch_has_qsa = true;
+                }
+            }
+        }
+
+        // 2. Online Single-Pass Fused GQA-4x SDOT FlashAttention across all B causal/tree tokens (2D B x n_groups parallel -> 100% core utilization!)
         if ((gqa & 3) == 0 && dh <= 256) {
             const int n_groups = nh / 4;
-            pool_.parallel_steal(n_groups, 1, [&](int g0, int g1) {
+            pool_.parallel_steal(B * n_groups, 1, [&](int idx0, int idx1) {
                 alignas(64) BlockQ8_0 qq[4][8];
                 float dq[4][8];
                 alignas(64) float acc[4][256];
-                for (int gr = g0; gr < g1; ++gr) {
+                for (int idx = idx0; idx < idx1; ++idx) {
+                    const int t  = idx / n_groups;
+                    const int gr = idx % n_groups;
                     const int hbase = gr * 4;
                     const int hk = hbase / gqa;
-                    for (int t = 0; t < B; ++t) {
-                        const int p = pos_ + t;
-                        const float * ct = c_all + static_cast<size_t>(t) * half;
-                        const float * st = s_all + static_cast<size_t>(t) * half;
-                        const float * gh[4];
-                        for (int q = 0; q < 4; ++q) {
-                            float * qh = q_b + static_cast<size_t>(t) * q_dim + (hbase + q) * (2 * dh);
-                            gh[q] = qh + dh;
-                            rmsnorm_1d(qh, qnw, qh, dh, cfg_.rms_eps);
-                            for (int i = 0; i < half; ++i) {
-                                const float x0 = qh[i], x1 = qh[i + half];
-                                qh[i]        = x0 * ct[i] - x1 * st[i];
-                                qh[i + half] = x0 * st[i] + x1 * ct[i];
-                            }
-                            quantize_q8_0(qh, qq[q], dh);
-                            for (int b = 0; b < nb_d; ++b) dq[q][b] = fp16_to_fp32(qq[q][b].d) * scale;
-                            std::memset(acc[q], 0, static_cast<size_t>(dh) * sizeof(float));
+                    const int p = pos_ + t;
+                    const float * ct = c_all + static_cast<size_t>(t) * half;
+                    const float * st = s_all + static_cast<size_t>(t) * half;
+                    const float * gh[4];
+                    for (int q = 0; q < 4; ++q) {
+                        float * qh = q_b + static_cast<size_t>(t) * q_dim + (hbase + q) * (2 * dh);
+                        gh[q] = qh + dh;
+                        rmsnorm_1d(qh, qnw, qh, dh, cfg_.rms_eps);
+                        for (int i = 0; i < half; ++i) {
+                            const float x0 = qh[i], x1 = qh[i + half];
+                            qh[i]        = x0 * ct[i] - x1 * st[i];
+                            qh[i + half] = x0 * st[i] + x1 * ct[i];
                         }
-                        float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
-                        float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                        auto attend_slot = [&](int s) {
-                            float sc[4];
-                            dot_q8_0_q8_0_nb_4q(nb_d, kv.k_ptr(s, hk), qq[0], qq[1], qq[2], qq[3],
-                                                dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
-                            float w[4];
-                            for (int q = 0; q < 4; ++q) {
-                                if (sc[q] > m[q]) {
-                                    const float rs = fast_exp_neg(m[q] - sc[q]);
-                                    se[q] = se[q] * rs + 1.0f;
-                                    for (int i = 0; i < dh; ++i) acc[q][i] *= rs;
-                                    m[q] = sc[q];
-                                    w[q] = 1.0f;
-                                } else if (sc[q] > m[q] - 14.0f) {
-                                    w[q] = fast_exp_neg(sc[q] - m[q]);
-                                    se[q] += w[q];
-                                } else {
-                                    w[q] = 0.0f;
-                                }
-                            }
-                            if (kv.v_q4) accum_q4_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v4_ptr(s, hk), w[0], w[1], w[2], w[3]);
-                            else         accum_q8_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v_ptr(s, hk),  w[0], w[1], w[2], w[3]);
-                        };
-                        if (is_tree) {
-                            for (int s = 0; s < pos_; ++s) attend_slot(s);
-                            const int alen = tree_anc_len_[t];
-                            const int * ancs = tree_anc_list_.data() + static_cast<size_t>(t) * 64u;
-                            for (int ai = 0; ai < alen; ++ai) attend_slot(pos_ + ancs[ai]);
-                        } else {
-                            const int seq_len = p + 1;
-                            for (int s = 0; s < seq_len; ++s) attend_slot(s);
-                        }
+                        quantize_q8_0(qh, qq[q], dh);
+                        for (int b = 0; b < nb_d; ++b) dq[q][b] = fp16_to_fp32(qq[q][b].d) * scale;
+                        std::memset(acc[q], 0, static_cast<size_t>(dh) * sizeof(float));
+                    }
+                    float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
+                    float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                    auto attend_slot = [&](int s) {
+                        float sc[4];
+                        dot_q8_0_q8_0_nb_4q(nb_d, kv.k_ptr(s, hk), qq[0], qq[1], qq[2], qq[3],
+                                            dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
+                        float w[4];
                         for (int q = 0; q < 4; ++q) {
-                            const float inv_e = 1.0f / std::max(se[q], 1e-12f);
-                            float * oh = aout_b + static_cast<size_t>(t) * o_dim + (hbase + q) * dh;
+                            if (sc[q] > m[q]) {
+                                const float rs = fast_exp_neg(m[q] - sc[q]);
+                                se[q] = se[q] * rs + 1.0f;
+                                for (int i = 0; i < dh; ++i) acc[q][i] *= rs;
+                                m[q] = sc[q];
+                                w[q] = 1.0f;
+                            } else if (sc[q] > m[q] - 14.0f) {
+                                w[q] = fast_exp_neg(sc[q] - m[q]);
+                                se[q] += w[q];
+                            } else {
+                                w[q] = 0.0f;
+                            }
+                        }
+                        if (kv.v_q4) accum_q4_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v4_ptr(s, hk), w[0], w[1], w[2], w[3]);
+                        else         accum_q8_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v_ptr(s, hk),  w[0], w[1], w[2], w[3]);
+                    };
+                    if (is_tree) {
+                        for (int s = 0; s < pos_; ++s) attend_slot(s);
+                        const int alen = tree_anc_len_[t];
+                        const int * ancs = tree_anc_list_.data() + static_cast<size_t>(t) * 64u;
+                        for (int ai = 0; ai < alen; ++ai) attend_slot(pos_ + ancs[ai]);
+                    } else if (batch_has_qsa && b_qsa_active_[t] != 0u) {
+                        const int seq_len = p + 1;
+                        const int tail_start = (seq_len / KvCacheQ8::kQsaBlk) * KvCacheQ8::kQsaBlk;
+                        for (int blk : b_qsa_sel_[t]) {
+                            const int s0 = blk * KvCacheQ8::kQsaBlk;
+                            for (int ds = 0; ds < KvCacheQ8::kQsaBlk; ++ds) attend_slot(s0 + ds);
+                        }
+                        for (int s = tail_start; s < seq_len; ++s) attend_slot(s);
+                    } else {
+                        const int seq_len = p + 1;
+                        for (int s = 0; s < seq_len; ++s) attend_slot(s);
+                    }
+                    for (int q = 0; q < 4; ++q) {
+                        const float inv_e = 1.0f / std::max(se[q], 1e-12f);
+                        float * oh = aout_b + static_cast<size_t>(t) * o_dim + (hbase + q) * dh;
 #if defined(__aarch64__)
-                            const float32x4_t vi = vdupq_n_f32(inv_e);
-                            for (int i = 0; i < dh; i += 4) {
-                                vst1q_f32(oh + i, vmulq_f32(vmulq_f32(vld1q_f32(acc[q] + i), vi), neon_sigmoid_f32x4(vld1q_f32(gh[q] + i))));
-                            }
-#else
-                            for (int i = 0; i < dh; ++i) oh[i] = acc[q][i] * inv_e * sigmoid_f(gh[q][i]);
-#endif
+                        const float32x4_t vi = vdupq_n_f32(inv_e);
+                        for (int i = 0; i < dh; i += 4) {
+                            vst1q_f32(oh + i, vmulq_f32(vmulq_f32(vld1q_f32(acc[q] + i), vi), neon_sigmoid_f32x4(vld1q_f32(gh[q] + i))));
                         }
+#else
+                        for (int i = 0; i < dh; ++i) oh[i] = acc[q][i] * inv_e * sigmoid_f(gh[q][i]);
+#endif
                     }
                 }
             });

@@ -22,7 +22,7 @@ Future<List<SavedChat>> listChats(String directory) async {
     if (!_idPattern.hasMatch(id)) continue;
     try {
       final firstLine = await file
-          .openRead(0, 4096)
+          .openRead(0, 16384)
           .transform(const Utf8Decoder(allowMalformed: true))
           .transform(const LineSplitter())
           .first;
@@ -32,6 +32,9 @@ Future<List<SavedChat>> listChats(String directory) async {
           id: id,
           title: header['title'] as String,
           updatedAt: DateTime.parse(header['updatedAt'] as String),
+          preview: (header['preview'] as String?) ?? '',
+          messageCount: (header['messageCount'] as num?)?.toInt() ?? 0,
+          searchText: ((header['searchText'] as String?) ?? '').toLowerCase(),
         ),
       );
     } on FormatException {
@@ -66,6 +69,17 @@ Future<void> saveChat(
     orElse: () => messages.first,
   );
   final title = first.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+  final lastText = messages.last.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+  final preview = String.fromCharCodes(lastText.runes.take(120));
+  final searchBuf = StringBuffer();
+  for (final m in messages) {
+    final clean = m.text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (clean.isEmpty) continue;
+    if (searchBuf.length > 0) searchBuf.write(' ');
+    final remain = 2400 - searchBuf.length;
+    if (remain <= 0) break;
+    searchBuf.write(String.fromCharCodes(clean.runes.take(remain)));
+  }
   final file = _file(directory, id);
   final temp = File('${file.path}.tmp');
   final sink = temp.openWrite();
@@ -76,6 +90,9 @@ Future<void> saveChat(
             ? first.attachments.firstOrNull?.name ?? 'Discussion'
             : String.fromCharCodes(title.runes.take(96)),
         'updatedAt': DateTime.now().toUtc().toIso8601String(),
+        'preview': preview,
+        'messageCount': messages.length,
+        'searchText': searchBuf.toString().toLowerCase(),
       }),
     );
     for (final message in messages) {

@@ -36,6 +36,25 @@ class _FakeNativeEngine extends NativeEngine {
 
   @override
   Future<String?> chatDirectory() async => null;
+
+  @override
+  Future<
+    ({
+      Uint8List bytes,
+      int width,
+      int height,
+      int originalBytes,
+      String mime,
+    })
+  >
+  compressImage(Uint8List bytes, {int maxDim = 1024, int quality = 82}) async =>
+      (
+        bytes: bytes,
+        width: 0,
+        height: 0,
+        originalBytes: bytes.lengthInBytes,
+        mime: 'image/jpeg',
+      );
 }
 
 class _FakeLlamaClient extends LlamaClient {
@@ -557,4 +576,59 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'Active vision exposes quick camera button and compression presets in attach sheet',
+    (tester) async {
+      final prefs = _FakePrefsStore()
+        .._stored = const ChatSettings(
+          host: '127.0.0.1',
+          port: 8080,
+          think: false,
+          visionEnabled: true,
+        );
+      final client = _VisionFakeLlamaClient();
+      final vm = ChatViewModel(
+        client: client,
+        prefsStore: prefs,
+        nativeEngine: _FakeNativeEngine(),
+      );
+      addTearDown(vm.dispose);
+      await vm.init();
+
+      await tester.pumpWidget(QuantaApp(viewModel: vm));
+      await tester.pumpAndSettle();
+
+      expect(vm.effectiveVisionActive, isTrue);
+      // Quick camera button is directly accessible in the composer toolbar!
+      expect(find.byTooltip('Take a photo'), findsOneWidget);
+
+      // Opening attach sheet reveals on-device photo compression presets + camera action.
+      await tester.tap(find.byTooltip('Attach'));
+      await tester.pumpAndSettle();
+      expect(find.text('Optimal · 1024px'), findsOneWidget);
+      expect(find.text('Eco · 768px'), findsOneWidget);
+      expect(find.text('HD · 1536px'), findsOneWidget);
+      expect(find.text('Take a photo'), findsOneWidget);
+
+      // Verify prepareCompressedImage returns valid JPEG attachment fallback on host.
+      final prep = await vm.prepareCompressedImage(
+        name: 'sample.jpg',
+        fallbackMime: 'image/jpeg',
+        rawBytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]),
+      );
+      expect(prep.attachment.isImage, isTrue);
+      expect(prep.attachment.size, 4);
+    },
+  );
+}
+
+class _VisionFakeLlamaClient extends _FakeLlamaClient {
+  _VisionFakeLlamaClient() : super(engineSupportsBenchmark: true);
+
+  @override
+  Future<LlamaCapabilities?> fetchLlamaCapabilities(
+    ExposurePolicy policy,
+    String apiKey,
+  ) async => const LlamaCapabilities(vision: true);
 }

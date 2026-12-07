@@ -151,6 +151,7 @@ struct EngineOptions {
     float hot_head_tau = 0.0f;      // Two-Stage Hot-16k lm_head margin threshold (0=off; 1.5=99.39% exact, -146 MiB/tok)
     int ple_cache_mib = 16;         // Wave 8: direct-mapped RAM cache for Qwen4 lazy PLE flash rows (0=off)
     bool kv_k8v4 = false;           // Wave 8: Qwen4 QSA hybrid KV cache (INT8 K exact + Q4_0 V, -38% KV RAM & BW)
+    int kv_sparse_k = 0;            // v1.3: MiniMax MSA2 / Qwen4 Native 40-tensor QSA Block-Sparse Attention (0=dense; 64=12.5x sparse @ 16K!)
     int lookup_max_t = 32;          // Wave 8: SuffixDrafter v5 max draft window (up to 32 tokens on code/editing)
     std::string codec_spec = "full";// Wave 10: bit-exact multi-script lm_head slicing (full|latin|cyrillic|cjk|japanese|korean|arabic|indic|code or comma-list)
     int embd_cache_mib = 4;         // Wave 10: direct-mapped RAM cache for lazy pread() token_embd.weight (-250+ MiB RssFile)
@@ -159,6 +160,11 @@ struct EngineOptions {
     int io_threads = 2;             // Wave 11: async flash pread() worker threads for expert slab cache
     int moe_spec_budget = 0;        // Wave 12: Root-Protected MoE-Spec verify expert cap (0=exact; e.g. 18 locks Root+Top1 100%, caps deep branches)
     bool use_tmac = true;           // Wave 12: On-the-fly ARM64 T-MAC g=2 LUT repacking in RssAnon slab cache (1.7-1.8x faster Q2_0, 0 extra RAM!)
+#if defined(__ANDROID__)
+    bool vk_lock = true;            // v1.3: Non-swappable Vulkan KGSL HOST_CACHED UMA lock (+12-18% CPU NEON BW, 0 kB ZRAM swap!)
+#else
+    bool vk_lock = false;
+#endif
 };
 
 struct ShortConvSnapshot {

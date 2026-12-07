@@ -3,6 +3,7 @@
 #include "http_server.hpp"
 #include "kernels.hpp"
 #include "kv_store.hpp"
+#include "minicpm5.hpp"
 #include "speculate.hpp"
 
 #include <cassert>
@@ -1028,6 +1029,134 @@ int main() {
             std::fprintf(stderr, "min_suf=8 probe failed on 8-tok code match: sn=%d ml=%d d0=%d d7=%d\n",
                          sn8, ml, d[0], d[7]);
             return 1;
+        }
+    }
+
+    // 25. v1.3 Native OpenAI tool_calls parser (Hermes JSON + Qwen4 XML + json_stringify)
+    {
+        std::string clean;
+        const std::string mixed =
+            "Let me search for hotel photos.\n"
+            "<tool_call>\n{\"name\": \"webfetch\", \"arguments\": {\"url\": \"https://example.com\", \"limit\": 3}}\n</tool_call>\n"
+            "<tool_call>\n<function=write>\n<parameter=filePath>\nindex.html\n</parameter>\n"
+            "<parameter=content>\n<h1>Maison Tarkh</h1>\n</parameter>\n</function>\n</tool_call>";
+        auto calls = qc::parse_tool_calls(mixed, clean);
+        if (calls.size() != 2 || clean != "Let me search for hotel photos." ||
+            calls[0].name != "webfetch" || calls[0].arguments_json.find("\"limit\":3") == std::string::npos ||
+            calls[1].name != "write" || calls[1].arguments_json.find("\"filePath\":\"index.html\"") == std::string::npos ||
+            calls[1].arguments_json.find("<h1>Maison Tarkh</h1>") == std::string::npos) {
+            std::fprintf(stderr, "parse_tool_calls failed: n=%zu clean=[%s] c0=%s:%s c1=%s:%s\n",
+                         calls.size(), clean.c_str(),
+                         calls.size() > 0 ? calls[0].name.c_str() : "",
+                         calls.size() > 0 ? calls[0].arguments_json.c_str() : "",
+                         calls.size() > 1 ? calls[1].name.c_str() : "",
+                         calls.size() > 1 ? calls[1].arguments_json.c_str() : "");
+            return 1;
+        }
+        // Also verify MiniCPM5 bare <function name="..."><param name="..."><![CDATA[...]]></param></function>
+        // and bare JSON fallback gated by allowed tool names!
+        std::string clean2;
+        auto calls2 = qc::parse_tool_calls(
+            "Fetching photos.\n<function name=\"shell\"><param name=\"command\"><![CDATA[curl -s https://example.com]]></param></function>",
+            clean2, {"shell", "write"});
+        if (calls2.size() != 1 || calls2[0].name != "shell" ||
+            calls2[0].arguments_json.find("curl -s https://example.com") == std::string::npos) {
+            std::fprintf(stderr, "parse_tool_calls MiniCPM5 XML failed: n=%zu\n", calls2.size());
+            return 1;
+        }
+        std::string clean3;
+        auto calls3 = qc::parse_tool_calls(
+            "Running command.\n## Tool Call\n{\"name\": \"shell\", \"arguments\": {\"command\": \"ls -la\"}}",
+            clean3, {"shell", "write"});
+        if (calls3.size() != 1 || calls3[0].name != "shell" ||
+            calls3[0].arguments_json.find("ls -la") == std::string::npos) {
+            std::fprintf(stderr, "parse_tool_calls bare JSON fallback failed: n=%zu\n", calls3.size());
+            return 1;
+        }
+    }
+
+    // 26. v1.3 MiniMax MSA2 packed 32-bit order-preserving FP16 score+ID + K8V4 GQA-4x SIMD parity
+    {
+        const float ordered[] = {
+            -1000.0f, -12.5f, -1.25f, -0.01f, -0.0f, 0.0f, 0.01f, 1.25f, 12.5f, 1000.0f
+        };
+        uint32_t prev = 0;
+        for (size_t i = 0; i < sizeof(ordered) / sizeof(ordered[0]); ++i) {
+            const uint32_t p = qc::pack_msa2_score_id(ordered[i], static_cast<uint16_t>(100 + i));
+            if (i > 0 && p <= prev) {
+                std::fprintf(stderr, "pack_msa2_score_id non-monotonic at %zu (%f): prev=0x%08x cur=0x%08x\n",
+                             i, ordered[i], prev, p);
+                return 1;
+            }
+            if ((p & 0xFFFFu) != static_cast<uint32_t>(100 + i)) {
+                std::fprintf(stderr, "pack_msa2_score_id block ID corrupted at %zu\n", i);
+                return 1;
+            }
+            prev = p;
+        }
+        // NaN must sort to bottom, never beat a valid negative score
+        if (qc::pack_msa2_score_id(std::numeric_limits<float>::quiet_NaN(), 7) >= qc::pack_msa2_score_id(-100.0f, 8)) {
+            std::fprintf(stderr, "pack_msa2_score_id NaN should sort below valid scores\n");
+            return 1;
+        }
+        // Verify dot_q8_0_q8_0_nb_4q + accum_q4_0_v_4q AVX2/NEON parity vs scalar reference
+        constexpr int HD = 128;
+        constexpr int NB = HD / 32;
+        std::mt19937 rngm(2026);
+        std::uniform_real_distribution<float> dm(-1.5f, 1.5f);
+        float kf[HD], vf[HD], qf[4][HD];
+        for (int i = 0; i < HD; ++i) {
+            kf[i] = dm(rngm); vf[i] = dm(rngm);
+            for (int q = 0; q < 4; ++q) qf[q][i] = dm(rngm);
+        }
+        qc::BlockQ8_0 kq8[NB], qq8[4][NB];
+        qc::BlockQ4_0 vq4[NB];
+        float dq[4][NB];
+        const float sc = 1.0f / std::sqrt(static_cast<float>(HD));
+        qc::quantize_q8_0(kf, kq8, HD);
+        qc::quantize_q4_0(vf, vq4, HD);
+        for (int q = 0; q < 4; ++q) {
+            qc::quantize_q8_0(qf[q], qq8[q], HD);
+            for (int b = 0; b < NB; ++b) dq[q][b] = qc::fp16_to_fp32(qq8[q][b].d) * sc;
+        }
+        float got_s[4] = {};
+        qc::dot_q8_0_q8_0_nb_4q(NB, kq8, qq8[0], qq8[1], qq8[2], qq8[3],
+                                dq[0], dq[1], dq[2], dq[3], got_s[0], got_s[1], got_s[2], got_s[3]);
+        for (int q = 0; q < 4; ++q) {
+            float ref_s = 0.0f;
+            for (int b = 0; b < NB; ++b) {
+                int32_t acc_i = 0;
+                for (int j = 0; j < 32; ++j) acc_i += static_cast<int32_t>(kq8[b].qs[j]) * static_cast<int32_t>(qq8[q][b].qs[j]);
+                ref_s += static_cast<float>(acc_i) * qc::fp16_to_fp32(kq8[b].d) * dq[q][b];
+            }
+            if (!near(got_s[q], ref_s, 1e-4f)) {
+                std::fprintf(stderr, "dot_q8_0_q8_0_nb_4q mismatch q=%d: got=%f ref=%f\n", q, got_s[q], ref_s);
+                return 1;
+            }
+        }
+        float acc_got[4][HD] = {}, acc_ref[4][HD] = {};
+        const float ws[4] = {0.75f, 0.0f, 0.25f, 0.5f};
+        qc::accum_q4_0_v_4q(NB, acc_got[0], acc_got[1], acc_got[2], acc_got[3], vq4, ws[0], ws[1], ws[2], ws[3]);
+        for (int b = 0; b < NB; ++b) {
+            const float dv = qc::fp16_to_fp32(vq4[b].d);
+            for (int j = 0; j < 16; ++j) {
+                const float v0 = static_cast<float>((vq4[b].qs[j] & 0xF) - 8) * dv;
+                const float v1 = static_cast<float>((vq4[b].qs[j] >> 4) - 8) * dv;
+                for (int q = 0; q < 4; ++q) {
+                    if (ws[q] > 0.0f) {
+                        acc_ref[q][b * 32 + j]      += ws[q] * v0;
+                        acc_ref[q][b * 32 + j + 16] += ws[q] * v1;
+                    }
+                }
+            }
+        }
+        for (int q = 0; q < 4; ++q) {
+            for (int i = 0; i < HD; ++i) {
+                if (!near(acc_got[q][i], acc_ref[q][i], 1e-4f)) {
+                    std::fprintf(stderr, "accum_q4_0_v_4q mismatch q=%d i=%d: got=%f ref=%f\n", q, i, acc_got[q][i], acc_ref[q][i]);
+                    return 1;
+                }
+            }
         }
     }
 

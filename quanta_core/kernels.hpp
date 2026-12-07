@@ -145,6 +145,16 @@ inline float bf16_to_fp32(uint16_t b) {
     return f;
 }
 
+// MiniMax MSA2 Section 4.2.2: Pack order-preserving 16-bit FP16 score + 16-bit block ID into uint32_t!
+inline uint32_t pack_msa2_score_id(float score, uint16_t blk_id) {
+    if (!(score == score)) score = -65000.0f;
+    if (score > 65000.0f) score = 65000.0f;
+    else if (score < -65000.0f) score = -65000.0f;
+    const uint16_t h = fp32_to_fp16(score);
+    const uint16_t ord = (h & 0x8000u) ? static_cast<uint16_t>(~h) : static_cast<uint16_t>(h ^ 0x8000u);
+    return (static_cast<uint32_t>(ord) << 16) | static_cast<uint32_t>(blk_id);
+}
+
 // ============================================================================
 // Packed 4-Row Interleaved Q4_0 Matrix (Zero extra bytes, 1 contiguous stream!)
 // ============================================================================
@@ -2717,6 +2727,24 @@ inline void accum_q8_0_v_3q(float * acc0, float * acc1, float * acc2,
     if (w1 > 0.0f) accum_q8_0_v(acc1, vp, 128, w1);
     if (w2 > 0.0f) accum_q8_0_v(acc2, vp, 128, w2);
 }
+#if defined(__AVX2__) && defined(__FMA__)
+inline int32_t avx2_hsum_epi32(__m256i v) {
+    const __m128i lo = _mm256_castsi256_si128(v);
+    const __m128i hi = _mm256_extracti128_si256(v, 1);
+    __m128i s = _mm_add_epi32(lo, hi);
+    s = _mm_add_epi32(s, _mm_shuffle_epi32(s, _MM_SHUFFLE(1, 0, 3, 2)));
+    s = _mm_add_epi32(s, _mm_shuffle_epi32(s, _MM_SHUFFLE(2, 3, 0, 1)));
+    return _mm_cvtsi128_si32(s);
+}
+inline __m256i avx2_dot_u8_i8_32(__m256i u, __m256i s, __m256i ones16) {
+    return _mm256_madd_epi16(_mm256_maddubs_epi16(u, s), ones16);
+}
+inline __m256i avx2_dot_i8_i8_32(__m256i x, __m256i y, __m256i ones16) {
+    const __m256i ax = _mm256_sign_epi8(x, x);
+    const __m256i sy = _mm256_sign_epi8(y, x);
+    return _mm256_madd_epi16(_mm256_maddubs_epi16(ax, sy), ones16);
+}
+#endif
 inline void dot_q8_0_q8_0_nb_4q(int nb,
                                 const BlockQ8_0 * k,
                                 const BlockQ8_0 * q0, const BlockQ8_0 * q1,
@@ -2724,6 +2752,24 @@ inline void dot_q8_0_q8_0_nb_4q(int nb,
                                 const float * dq0, const float * dq1,
                                 const float * dq2, const float * dq3,
                                 float & out0, float & out1, float & out2, float & out3) {
+#if defined(__AVX2__) && defined(__FMA__)
+    const __m256i ones16 = _mm256_set1_epi16(1);
+    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+    for (int b = 0; b < nb; ++b) {
+        const float dk = fp16_to_fp32(k[b].d);
+        const __m256i kv = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(k[b].qs));
+        const __m256i ak = _mm256_sign_epi8(kv, kv);
+        const __m256i p0 = _mm256_madd_epi16(_mm256_maddubs_epi16(ak, _mm256_sign_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(q0[b].qs)), kv)), ones16);
+        const __m256i p1 = _mm256_madd_epi16(_mm256_maddubs_epi16(ak, _mm256_sign_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(q1[b].qs)), kv)), ones16);
+        const __m256i p2 = _mm256_madd_epi16(_mm256_maddubs_epi16(ak, _mm256_sign_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(q2[b].qs)), kv)), ones16);
+        const __m256i p3 = _mm256_madd_epi16(_mm256_maddubs_epi16(ak, _mm256_sign_epi8(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(q3[b].qs)), kv)), ones16);
+        s0 += static_cast<float>(avx2_hsum_epi32(p0)) * (dk * dq0[b]);
+        s1 += static_cast<float>(avx2_hsum_epi32(p1)) * (dk * dq1[b]);
+        s2 += static_cast<float>(avx2_hsum_epi32(p2)) * (dk * dq2[b]);
+        s3 += static_cast<float>(avx2_hsum_epi32(p3)) * (dk * dq3[b]);
+    }
+    out0 = s0; out1 = s1; out2 = s2; out3 = s3;
+#else
     float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
     for (int b = 0; b < nb; ++b) {
         const float dk = fp16_to_fp32(k[b].d);
@@ -2741,6 +2787,7 @@ inline void dot_q8_0_q8_0_nb_4q(int nb,
         s3 += static_cast<float>(i3) * dk * dq3[b];
     }
     out0 = s0; out1 = s1; out2 = s2; out3 = s3;
+#endif
 }
 inline void accum_q8_0_v_4q(int nb,
                             float * acc0, float * acc1, float * acc2, float * acc3,
@@ -2755,6 +2802,32 @@ inline void accum_q4_0_v_4q(int nb,
                             float * acc0, float * acc1, float * acc2, float * acc3,
                             const BlockQ4_0 * vp, float w0, float w1, float w2, float w3) {
     if (w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f && w3 <= 0.0f) return;
+#if defined(__AVX2__) && defined(__FMA__)
+    const __m128i m4 = _mm_set1_epi8(0x0F);
+    const __m128i s8 = _mm_set1_epi8(8);
+    for (int b = 0; b < nb; ++b) {
+        const float dv_base = fp16_to_fp32(vp[b].d);
+        const __m128i q = _mm_loadu_si128(reinterpret_cast<const __m128i *>(vp[b].qs));
+        const __m128i lo = _mm_sub_epi8(_mm_and_si128(q, m4), s8);
+        const __m128i hi = _mm_sub_epi8(_mm_and_si128(_mm_srli_epi16(q, 4), m4), s8);
+        const __m256 f0 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(lo));
+        const __m256 f1 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(lo, 8)));
+        const __m256 f2 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(hi));
+        const __m256 f3 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(hi, 8)));
+        const int off = b * 32;
+        auto add_one = [&](float * ab, float w) {
+            const __m256 vw = _mm256_set1_ps(w * dv_base);
+            _mm256_storeu_ps(ab +  0, _mm256_fmadd_ps(f0, vw, _mm256_loadu_ps(ab +  0)));
+            _mm256_storeu_ps(ab +  8, _mm256_fmadd_ps(f1, vw, _mm256_loadu_ps(ab +  8)));
+            _mm256_storeu_ps(ab + 16, _mm256_fmadd_ps(f2, vw, _mm256_loadu_ps(ab + 16)));
+            _mm256_storeu_ps(ab + 24, _mm256_fmadd_ps(f3, vw, _mm256_loadu_ps(ab + 24)));
+        };
+        if (w0 > 0.0f) add_one(acc0 + off, w0);
+        if (w1 > 0.0f) add_one(acc1 + off, w1);
+        if (w2 > 0.0f) add_one(acc2 + off, w2);
+        if (w3 > 0.0f) add_one(acc3 + off, w3);
+    }
+#else
     for (int b = 0; b < nb; ++b) {
         const float dv = fp16_to_fp32(vp[b].d);
         for (int j = 0; j < 16; ++j) {
@@ -2766,6 +2839,7 @@ inline void accum_q4_0_v_4q(int nb,
             if (w3 > 0.0f) { acc3[b * 32 + j] += w3 * v0; acc3[b * 32 + j + 16] += w3 * v1; }
         }
     }
+#endif
 }
 inline void accum_q4_0_v(float * acc, const BlockQ4_0 * vp, int n, float w) {
     if (w <= 0.0f) return;
@@ -2794,24 +2868,6 @@ inline void dot_f32_4r(int n, float * d, const float * x0, const float * x1, con
     d[0] = dot_f32_1r(n, x0, y); d[1] = dot_f32_1r(n, x1, y);
     d[2] = dot_f32_1r(n, x2, y); d[3] = dot_f32_1r(n, x3, y);
 }
-#if defined(__AVX2__) && defined(__FMA__)
-inline int32_t avx2_hsum_epi32(__m256i v) {
-    const __m128i lo = _mm256_castsi256_si128(v);
-    const __m128i hi = _mm256_extracti128_si256(v, 1);
-    __m128i s = _mm_add_epi32(lo, hi);
-    s = _mm_add_epi32(s, _mm_shuffle_epi32(s, _MM_SHUFFLE(1, 0, 3, 2)));
-    s = _mm_add_epi32(s, _mm_shuffle_epi32(s, _MM_SHUFFLE(2, 3, 0, 1)));
-    return _mm_cvtsi128_si32(s);
-}
-inline __m256i avx2_dot_u8_i8_32(__m256i u, __m256i s, __m256i ones16) {
-    return _mm256_madd_epi16(_mm256_maddubs_epi16(u, s), ones16);
-}
-inline __m256i avx2_dot_i8_i8_32(__m256i x, __m256i y, __m256i ones16) {
-    const __m256i ax = _mm256_sign_epi8(x, x);
-    const __m256i sy = _mm256_sign_epi8(y, x);
-    return _mm256_madd_epi16(_mm256_maddubs_epi16(ax, sy), ones16);
-}
-#endif
 
 inline float dot_q4_0_q8_0_1r(int n, const void * vx, const BlockQ8_0 * y) {
     const auto * x = static_cast<const BlockQ4_0 *>(vx);

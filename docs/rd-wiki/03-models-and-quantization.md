@@ -21,8 +21,8 @@
 | Variant | Architecture / Quant | Size | Val PPL / KLD | Live 6-Prompt Score | S24 Ultra Notes | Status |
 |---|---|---|---|---|---|---|
 | `v1.2.0` `160E-Hybrid4L-Q4Core-Q2SymExp-PV` | 4L `Q4_K` + 23L `SymQ2` | `5.0 GiB` | `~9.1` | `8.1/10` | `20.8 tok/s` (`26.8 tok/s` code burst), `0` swap | Shipped `v1.2.0` |
-| **`v1.3` `160E-Hybrid8L-Q4Core-Q2SymExp-v13PV`** | **8L `Q4_K` + 19L `SymQ2`** | **`5.74 GiB`** | **`8.5325 / 0.2549`** | **`9.4/10` (S24U live!)** | Needs Dual-Pool LRU (`17c0f1f`) for `3,295–4,138` slots + T-MAC ON | **COMPLETED & TESTED ON S24U** |
-| **`v1.3` `160E-Hybrid8L-1KChat-v13PV`** | 8L `Q4_K` + 19L `SymQ2`, **1,024 diverse ML8+Chat seqs, 384 steps** | **`5.74 GiB`** | *Training (step 224/384, KL `0.17`)* | *Pending (~19:00 CET)* | Same 5.74 GiB footprint, stronger chat/reasoning alignment | **RUNNING ON GPU 1** |
+| **`v1.3` `160E-Hybrid8L-Q4Core-Q2SymExp-v13PV`** | 8L `Q4_K` + 19L `SymQ2` (256 seqs) | `5.74 GiB` | `8.5325 / 0.2549` | `9.4/10` | `vk_lock=5,876M` (100% resident, `0` swap), `26.0–27.7 t/s` B=1, `4.5×` TTFT LCP | Verified on S24U |
+| **`v1.3` `160E-Hybrid8L-1KChat-v13PV` (CHAMPION)** | **8L `Q4_K` + 19L `SymQ2`, 1,024 diverse ML8+Chat seqs, 384 steps** | **`5.74 GiB`** | **`8.6365 / 0.2332` (`-31.0%` KLD vs `v1.2.0`!)** | **Strict BST + exact math (`20.16 / 1800 = 11.2 ms`)** | Same `5.74 GiB` `vk_lock=5,876M` footprint, strongest chat/code alignment | **COMPLETED & STAGED (`v1.3` CHAMPION!)** |
 
 ---
 

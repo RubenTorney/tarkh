@@ -1,0 +1,3 @@
+# Local auto-rebuilt FTS5 index & extracted PDF full-texts (rebuilt via `python3 bin/tarkh-papers.py index`)
+.papers_fts.sqlite
+.fulltext/

@@ -12,6 +12,8 @@ class LocalModel {
     required this.isProjector,
     required this.parts,
     this.isCompanion = false,
+    this.source = 'imported',
+    this.directory = '',
   });
 
   factory LocalModel.fromMap(Map<Object?, Object?> map) => LocalModel(
@@ -21,6 +23,8 @@ class LocalModel {
     isProjector: map['projector'] as bool,
     parts: map['parts'] as int,
     isCompanion: map['companion'] == true,
+    source: (map['source'] as String?) ?? 'imported',
+    directory: (map['directory'] as String?) ?? '',
   );
 
   final String id;
@@ -29,6 +33,10 @@ class LocalModel {
   final bool isProjector;
   final bool isCompanion;
   final int parts;
+  final String source;
+  final String directory;
+
+  bool get isFromFolder => source == 'folder';
 
   /// True for models natively executed by Tarkh's `quanta_core` engine
   /// (Qwen4, MiniCPM5, Tarkh-Mobile Q2/Q4Core), which run in text mode
@@ -65,7 +73,17 @@ typedef EngineMemory = ({
   double? thermalHeadroom,
   bool ignoringBatteryOptimizations,
   String quantaCoreIsa,
+  int swapUsed,
+  int vkLockedMib,
 });
+typedef RamPurgeResult = ({
+  int beforeBytes,
+  int afterBytes,
+  int freedBytes,
+  int killedCount,
+  int swapUsedBytes,
+});
+typedef ModelDirectories = ({String dropFolder, String internalFolder});
 typedef ImportProgress = ({String name, int bytes, int? total});
 typedef DeviceCalibration = ({
   int totalCpus,
@@ -237,7 +255,60 @@ class NativeEngine {
       thermalHeadroom: (map['thermalHeadroom'] as num?)?.toDouble(),
       ignoringBatteryOptimizations: map['ignoringBatteryOptimizations'] == true,
       quantaCoreIsa: (map['quantaCoreIsa'] as String?) ?? 'portable',
+      swapUsed: (map['swapUsed'] as num?)?.toInt() ?? 0,
+      vkLockedMib: (map['vkLockedMib'] as num?)?.toInt() ?? 0,
     );
+  }
+
+  Future<RamPurgeResult?> purgeRam() async {
+    if (!isAndroid) return null;
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>('purgeRam');
+      if (map == null) return null;
+      return (
+        beforeBytes: (map['beforeBytes'] as num?)?.toInt() ?? 0,
+        afterBytes: (map['afterBytes'] as num?)?.toInt() ?? 0,
+        freedBytes: (map['freedBytes'] as num?)?.toInt() ?? 0,
+        killedCount: (map['killedCount'] as num?)?.toInt() ?? 0,
+        swapUsedBytes: (map['swapUsedBytes'] as num?)?.toInt() ?? 0,
+      );
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  Future<bool> openAirplaneSettings() async {
+    if (!isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('openAirplaneSettings') ?? false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<ModelDirectories?> modelDirectories() async {
+    if (!isAndroid) return null;
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>(
+        'modelDirectories',
+      );
+      if (map == null) return null;
+      return (
+        dropFolder: (map['dropFolder'] as String?) ?? '',
+        internalFolder: (map['internalFolder'] as String?) ?? '',
+      );
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  Future<String?> rotateApiKey() async {
+    if (!isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<String>('rotateApiKey');
+    } on MissingPluginException {
+      return null;
+    }
   }
 
   Future<bool> isIgnoringBatteryOptimizations() async {
@@ -284,5 +355,51 @@ class NativeEngine {
       'extension': extension,
     });
     return text ?? '';
+  }
+
+  Future<
+    ({
+      Uint8List bytes,
+      int width,
+      int height,
+      int originalBytes,
+      String mime,
+    })
+  >
+  compressImage(Uint8List bytes, {int maxDim = 1024, int quality = 82}) async {
+    if (!isAndroid) {
+      return (
+        bytes: bytes,
+        width: 0,
+        height: 0,
+        originalBytes: bytes.lengthInBytes,
+        mime: 'image/jpeg',
+      );
+    }
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>(
+        'compressImage',
+        {'bytes': bytes, 'maxDim': maxDim, 'quality': quality},
+      );
+      if (map != null && map['bytes'] is Uint8List) {
+        return (
+          bytes: map['bytes'] as Uint8List,
+          width: (map['width'] as num?)?.toInt() ?? 0,
+          height: (map['height'] as num?)?.toInt() ?? 0,
+          originalBytes:
+              (map['originalBytes'] as num?)?.toInt() ?? bytes.lengthInBytes,
+          mime: (map['mime'] as String?) ?? 'image/jpeg',
+        );
+      }
+    } on MissingPluginException {
+      // Graceful fallback in widget tests and non-Android hosts.
+    }
+    return (
+      bytes: bytes,
+      width: 0,
+      height: 0,
+      originalBytes: bytes.lengthInBytes,
+      mime: 'image/jpeg',
+    );
   }
 }

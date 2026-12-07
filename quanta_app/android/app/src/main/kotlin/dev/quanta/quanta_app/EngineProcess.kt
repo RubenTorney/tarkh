@@ -96,7 +96,27 @@ internal class EngineProcess(context: Context, private val strings: NativeString
     private val powerManager = context.getSystemService(PowerManager::class.java)
     private val workingDir = context.cacheDir
     private val promptCache = PromptCache(File(context.noBackupFilesDir, "prompt-cache"))
+    private val apiKeyFile = File(context.noBackupFilesDir, "usb_api_key.txt")
     private var session: Session? = null
+
+    private fun stableApiKey(): String {
+        val existing = runCatching { apiKeyFile.takeIf { it.isFile }?.readText()?.trim() }.getOrNull()
+        if (!existing.isNullOrEmpty() && existing.length >= 24) return existing
+        return rotateApiKey()
+    }
+
+    fun rotateApiKey(): String {
+        val fresh = "tk-" + UUID.randomUUID().toString().replace("-", "").take(24)
+        runCatching { apiKeyFile.writeText(fresh) }
+        return fresh
+    }
+
+    private fun allocateLoopbackPort(): Int =
+        runCatching {
+            ServerSocket(8080, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        }.getOrElse {
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        }
 
     private class Session(
         val process: Process,
@@ -107,6 +127,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val cacheScope: String,
         val lines: ArrayDeque<String> = ArrayDeque(),
         @Volatile var pid: Int? = null,
+        @Volatile var vkLockedMib: Int = 0,
     )
 
     val available get() = portable.canExecute() || useOptimized || activeQuantaCore != null
@@ -125,12 +146,12 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         longContextTurbo: Boolean = false,
         codecSpec: String = "full",
         ramReserveGib: Int = -1,
+        companionDirs: List<File> = emptyList(),
     ): Map<String, Any?> {
         check(available) { strings.text("The embedded engine is unavailable for this device architecture.", "Le moteur embarqué est indisponible pour l’architecture de cet appareil.") }
         stop()
-        val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-        val key = UUID.randomUUID().toString().replace("-", "") +
-            UUID.randomUUID().toString().replace("-", "")
+        val port = allocateLoopbackPort()
+        val key = stableApiKey()
         val isInkling = model.file.name.contains("inkling", ignoreCase = true)
         val isQwen4 = model.file.name.contains("qwen4", ignoreCase = true) ||
             model.file.name.contains("qwen-4", ignoreCase = true) ||
@@ -191,8 +212,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         }
         val memInfo = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
         val modelBytes = model.parts.sumOf { it.length() }
-        val allCompanionDirs = listOfNotNull(model.file.parentFile) +
-            model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
+        val allCompanionDirs = (companionDirs + listOfNotNull(model.file.parentFile) +
+            model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()).distinct()
         val allEagleFiles = allCompanionDirs.asSequence()
             .flatMap { it.listFiles().orEmpty().asSequence() }
             .filter {
@@ -220,10 +241,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             } ?: allEagleFiles.firstOrNull()
         }
         val eagle3Qwen4Candidate = if (isQwen4) {
-            val searchDirs = listOfNotNull(model.file.parentFile) +
-                model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
             val modelLower = model.file.name.lowercase()
-            searchDirs.asSequence()
+            allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
                 .filter {
                     it.isFile &&
@@ -245,9 +264,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 )
         } else null
         val df2Candidate = if (isQwen4 && eagle3Qwen4Candidate == null) {
-            val searchDirs = listOfNotNull(model.file.parentFile) +
-                model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
-            searchDirs.asSequence()
+            allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
                 .firstOrNull {
                     it.isFile &&
@@ -256,22 +273,26 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         it.name.endsWith(".pack", ignoreCase = true)
                 }
         } else null
-        val mtpCandidate = if (isQwen4 && eagle3Qwen4Candidate == null && df2Candidate == null) {
-            val searchDirs = listOfNotNull(model.file.parentFile) +
-                model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
-            searchDirs.asSequence()
+        val mtpCandidate = if (isQwen4) {
+            allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
-                .firstOrNull {
+                .filter {
                     it.isFile &&
                         it.name.contains("mtp", ignoreCase = true) &&
                         it.name.contains("qwen4", ignoreCase = true) &&
                         it.name.endsWith(".gguf", ignoreCase = true)
                 }
+                .maxWithOrNull(
+                    compareBy<File>(
+                        { it.parentFile == model.file.parentFile },
+                        { it.name.contains("dec7", ignoreCase = true) },
+                        { it.name.contains("stripped", ignoreCase = true) },
+                        { it.lastModified() },
+                    ),
+                )
         } else null
         val minicpm5PredCandidate = if (isMiniCpm5) {
-            val searchDirs = listOfNotNull(model.file.parentFile) +
-                model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
-            val allPreds = searchDirs.asSequence()
+            val allPreds = allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
                 .filter {
                     it.isFile &&
@@ -285,10 +306,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 ?: allPreds.firstOrNull()
         } else null
         val minicpm5Eagle3Candidate = if (isMiniCpm5) {
-            val searchDirs = listOfNotNull(model.file.parentFile) +
-                model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
             val modelLower = model.file.name.lowercase()
-            searchDirs.asSequence()
+            allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
                 .filter {
                     it.isFile &&
@@ -309,9 +328,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 )
         } else null
         val minicpm5DsparkCandidate = if (isMiniCpm5 && minicpm5Eagle3Candidate == null) {
-            val searchDirs = listOfNotNull(model.file.parentFile) +
-                model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
-            searchDirs.asSequence()
+            allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
                 .firstOrNull {
                     it.isFile &&
@@ -360,31 +377,35 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     activeModelBytes <= (effectiveRamReserveMib.toLong() * 1024L * 1024L * 3L) / 2L
                 if (isMiniCpm5) {
                     // Dedicated MiniCPM5-15B-A2.5B engine: 4-row NEON SDOT/SMMLA Q4_K+Q6_K + T-MAC Q2_0_SYM + Two-Stage Hot-32K + RssAnon LRU slab cache!
-                    // Neural B=4 verify expands K=16 to ~55 unique experts (slows chat), so we keep --dspark off and enable
-                    // high-confidence Suffix-only burst mode (mlen>=6, >=6 drafts, Wide-24): 0% chat overhead, 2-3.5x faster code edits, 0 MiB RAM!
+                    // v1.3: Lossless K8V4 KV (-275 MiB @ 16K) + MiniMax MSA2 block-sparse (k=64 -> 2.14x decode & +52% prefill @ 16K, 100% needle!)
                     addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--hot-head-tau", "4.5", "--no-prefault", "--prefetch-k", "16", "--io-threads", "2", "--dspark", "off", "--spec-k", "4", "--lookup-max-t", "24"))
+                    if (cache != "f16") {
+                        add("--kv-k8v4")
+                    }
+                    if (contextSize >= 8192 || longContextTurbo) {
+                        addAll(listOf("--kv-sparse-k", "64"))
+                    }
                     if (minicpm5PredCandidate != null) {
                         addAll(listOf("--prefetch-pred", minicpm5PredCandidate.path))
                     }
-                } else if (isQwen4 && fitsForSpec && eagle3Qwen4Candidate != null) {
-                    // Wave 12.5/13: 50 MiB S12K EAGLE-3 + Global Best-First Tree-4 (exact lossless verify, moe_spec_budget=0!) + T-MAC LUT!
-                    addAll(listOf("--eagle3", eagle3Qwen4Candidate.path, "--spec-k", "4", "--tree-max-nodes", "4", "--lookup-max-t", "24"))
-                } else if (isQwen4 && df2Candidate != null) {
-                    // Wave 9: 212 MiB Pre-Packed DFlash2 parallel block drafter (spec_k=4 i8mm, Hot-32K vocab) + O(1) SuffixDrafterV5 (Wide-24)!
-                    addAll(listOf("--dflash2", df2Candidate.path, "--draft-tap", "block-input", "--spec-k", "4", "--draft-conf", "0.45", "--df2-vocab", "32768", "--lookup-max-t", "24"))
-                } else if (isQwen4 && mtpCandidate != null) {
-                    // Wave 8: Native Qwen4 1-layer MTP drafter + O(1) SuffixDrafterV5 (Wide-24) lossless verification!
+                } else if (isQwen4 && fitsForSpec && mtpCandidate != null) {
+                    // v1.3: Stripped Unsloth Dec-7 Native Qwen4 MTP (464 MiB, k=2, beats EAGLE-3 by +27% to +51%!) + O(1) SuffixDrafterV5!
                     addAll(listOf("--draft-model", mtpCandidate.path, "--spec-k", "2", "--lookup-max-t", "24"))
                 } else if (isQwen4) {
-                    // Wave 8/9: Zero-RAM O(1) SuffixDrafterV5 (Wide-24, exact hash, Zero-60MB-Copy FP16 DeltaNet verify!)
+                    // v1.3: Zero-RAM O(1) SuffixDrafterV5 (Wide-24, 0% prose overhead, 2x code-edit bursts!)
+                    // Live S24 Ultra finding: B=5 Tree-4 neural verify (EAGLE-3/DFlash2) expands K=8 MoE experts ~3.5x on mobile DRAM,
+                    // so pure B=1 + SuffixDrafterV5 (or Dec-7 MTP k=2 when installed) is strictly faster on mobile!
                     addAll(listOf("--spec-k", "4", "--lookup-max-t", "24"))
                 } else {
                     // Proven on Snapdragon 8 Gen 3 for Inkling2: pure B=1 decode beats B=5 MoE verify.
                     add("--no-spec")
                 }
                 if (isQwen4) {
-                    // Wave 12.5: Multi-script --codec + 4 MiB lazy pread() EmbdRowCache + Two-Stage Hot-64K + K8V4 KV!
+                    // Wave 12.5 + v1.3: Multi-script --codec + 4 MiB lazy pread() EmbdRowCache + Two-Stage Hot-64K + K8V4 KV + Native 40-Tensor QSA Sparse!
                     addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--hot-head-tau", "4.5", "--kv-k8v4", "--no-prefault"))
+                    if (contextSize >= 8192 || longContextTurbo) {
+                        addAll(listOf("--kv-sparse-k", "64"))
+                    }
                 }
                 if (isQwen4 && memInfo.totalMem <= 13_500_000_000L) {
                     // On <=12 GB phones, attach pre-packed Q4_0 tiles read-only from mmap (0 MiB RssAnon, 0.06s load)
@@ -475,6 +496,11 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         if (line.startsWith("quanta-pid:")) {
                             started.pid = line.removePrefix("quanta-pid:").toIntOrNull()
                             return@forEach
+                        }
+                        if (line.contains("vk_lock=")) {
+                            Regex("""vk_lock=(\d+)M""").find(line)?.groupValues?.get(1)?.toIntOrNull()?.let {
+                                started.vkLockedMib = it
+                            }
                         }
                         synchronized(started.lines) {
                             if (started.lines.size == 32) started.lines.removeFirst()
@@ -610,6 +636,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             hasDotprod -> "dotprod"
             else -> "portable"
         }
+        val swapTotalKb = memoryField(File("/proc/meminfo"), "SwapTotal") ?: 0L
+        val swapFreeKb = memoryField(File("/proc/meminfo"), "SwapFree") ?: 0L
+        val swapUsedBytes = ((swapTotalKb - swapFreeKb).coerceAtLeast(0L)) * 1024L
         return mapOf(
             "available" to info.availMem,
             "total" to info.totalMem,
@@ -623,6 +652,46 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             "thermalHeadroom" to thermalHeadroom,
             "ignoringBatteryOptimizations" to ignoringBattery,
             "quantaCoreIsa" to isa,
+            "swapUsed" to swapUsedBytes,
+            "vkLockedMib" to (active?.vkLockedMib ?: 0),
+        )
+    }
+
+    fun purgeBackgroundRam(): Map<String, Any?> {
+        val before = ActivityManager.MemoryInfo().also(manager::getMemoryInfo).availMem
+        val myPkg = appContext.packageName
+        var killed = 0
+        runCatching {
+            val pm = appContext.packageManager
+            val packages = linkedSetOf<String>()
+            manager.runningAppProcesses.orEmpty().forEach { proc ->
+                proc.pkgList?.forEach(packages::add)
+            }
+            @Suppress("DEPRECATION")
+            pm.getInstalledApplications(0).forEach { app ->
+                val isSystem = (app.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                if (!isSystem) packages.add(app.packageName)
+            }
+            packages.remove(myPkg)
+            for (pkg in packages) {
+                runCatching {
+                    manager.killBackgroundProcesses(pkg)
+                    killed += 1
+                }
+            }
+        }
+        System.gc()
+        Thread.sleep(250)
+        val afterInfo = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
+        val swapTotalKb = memoryField(File("/proc/meminfo"), "SwapTotal") ?: 0L
+        val swapFreeKb = memoryField(File("/proc/meminfo"), "SwapFree") ?: 0L
+        val swapUsedBytes = ((swapTotalKb - swapFreeKb).coerceAtLeast(0L)) * 1024L
+        return mapOf(
+            "beforeBytes" to before,
+            "afterBytes" to afterInfo.availMem,
+            "freedBytes" to (afterInfo.availMem - before).coerceAtLeast(0L),
+            "killedCount" to killed,
+            "swapUsedBytes" to swapUsedBytes,
         )
     }
 

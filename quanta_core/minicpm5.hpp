@@ -1,5 +1,6 @@
 #pragma once
 
+#include "adreno_vk.hpp"
 #include "batch_kernels.hpp"
 #include "bpe.hpp"
 #include "gguf.hpp"
@@ -68,6 +69,13 @@ struct MiniCpm5Options {
     bool use_tmac = true;     // Wave 12: ARM64 T-MAC g=2 16-row vqtbl1q LUT Q2_0 MoE (1.7-1.8x faster, 0 extra RAM!)
     int moe_spec_budget = 0;  // Wave 12.2: Root-protected MoE-Spec budget during EAGLE-3 tree verify (0 = off)
     float hot_head_tau = 0.0f; // Wave 12.4: Two-stage Hot-32K lm_head confidence threshold (0 = disabled; 4.5 = lossless speedup!)
+    bool kv_k8v4 = false;      // v1.3+: Lossless Q8_0 K + Q4_0 V KV cache (2.46x smaller KV RAM, 8/8 exact @ 16K!)
+    int kv_sparse_k = 0;       // v1.3+: MiniMax MSA2 Block-Sparse Attention (B=16, C=4 AvgPool, Exp-Free Max-Max + Packed 32b Top-k; 0=dense)
+#if defined(__ANDROID__)
+    bool vk_lock = true;       // v1.3: Non-swappable Vulkan KGSL HOST_CACHED UMA lock (+12-18% CPU NEON BW, 0 kB ZRAM swap!)
+#else
+    bool vk_lock = false;
+#endif
     bool profile = false;
 };
 
@@ -123,7 +131,8 @@ public:
     void init(const GgufFile & gguf, int n_layer, int n_dense_lead, int n_expert,
               const std::vector<MiniCpm5Layer> & layers,
               int budget_mib, int n_io_threads,
-              bool enable_tmac = false, int mi = 0, int h = 0) {
+              bool enable_tmac = false, int mi = 0, int h = 0,
+              VkLockedSlabPool * vk_pool = nullptr) {
         shutdown();
         fd_ = gguf.fd();
         n_layer_ = n_layer;
@@ -246,19 +255,24 @@ public:
         }
         total_bytes_ = total_bytes;
 
-        // Allocate 64B-aligned flat slab arena
+        // Allocate 64B-aligned slot memory (v1.3: non-swappable Vulkan KGSL HOST_CACHED UMA chunks when vk_pool active,
+        // else single demand-paged posix_memalign() slab arena!).
+        slab_ = nullptr;
+        if (!vk_pool) {
 #if defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L || defined(__APPLE__) || defined(__ANDROID__)
-        void * ptr = nullptr;
-        if (posix_memalign(&ptr, 64, total_bytes) != 0 || !ptr) {
-            throw std::bad_alloc();
-        }
-        slab_ = static_cast<uint8_t *>(ptr);
+            void * ptr = nullptr;
+            if (posix_memalign(&ptr, 64, total_bytes) != 0 || !ptr) {
+                throw std::bad_alloc();
+            }
+            slab_ = static_cast<uint8_t *>(ptr);
 #else
-        slab_ = static_cast<uint8_t *>(std::malloc(total_bytes));
-        if (!slab_) throw std::bad_alloc();
+            slab_ = static_cast<uint8_t *>(std::malloc(total_bytes));
+            if (!slab_) throw std::bad_alloc();
 #endif
+        }
         // Do NOT memset entire slab upfront (demand-pages only as slots fill -> instant load!)
         slots_.reset(new SlotMeta[static_cast<size_t>(num_slots_)]);
+        size_t rem_bytes = total_bytes;
         if (direct_exact_) {
             for (int l = n_dense_lead; l < n_layer; ++l) {
                 const auto & li = layer_info_[l];
@@ -269,7 +283,9 @@ public:
                     sm.ref_bit = 0;
                     sm.pin_count = 0;
                     sm.was_prefetched = false;
-                    sm.base_off = li.base_off + static_cast<size_t>(e) * li.stride;
+                    sm.base = vk_pool ? vk_pool->alloc(li.stride, 64, rem_bytes)
+                                      : (slab_ + li.base_off + static_cast<size_t>(e) * li.stride);
+                    rem_bytes = (rem_bytes >= li.stride) ? (rem_bytes - li.stride) : 0;
                     sm.off_up = li.off_up;
                     sm.off_down = li.off_down;
                     sm.state.store(kSlotFree, std::memory_order_relaxed);
@@ -283,7 +299,9 @@ public:
                     sm.ref_bit = 0;
                     sm.pin_count = 0;
                     sm.was_prefetched = false;
-                    sm.base_off = sp.slab_base_off + static_cast<size_t>(j) * sp.stride;
+                    sm.base = vk_pool ? vk_pool->alloc(sp.stride, 64, rem_bytes)
+                                      : (slab_ + sp.slab_base_off + static_cast<size_t>(j) * sp.stride);
+                    rem_bytes = (rem_bytes >= sp.stride) ? (rem_bytes - sp.stride) : 0;
                     sm.off_up = sp.off_up;
                     sm.off_down = sp.off_down;
                     sm.state.store(kSlotFree, std::memory_order_relaxed);
@@ -343,13 +361,13 @@ public:
     void reset_stats() { stats_ = Stats{}; }
 
     const uint8_t * slot_gate(int slot) const {
-        return slab_ + slots_[slot].base_off;
+        return slots_[slot].base;
     }
     const uint8_t * slot_up(int slot) const {
-        return slab_ + slots_[slot].base_off + slots_[slot].off_up;
+        return slots_[slot].base + slots_[slot].off_up;
     }
     const uint8_t * slot_down(int slot) const {
-        return slab_ + slots_[slot].base_off + slots_[slot].off_down;
+        return slots_[slot].base + slots_[slot].off_down;
     }
 
     // Non-blocking async prefetch for a batch of experts in one lock!
@@ -518,7 +536,8 @@ private:
         int pin_count = 0;
         uint8_t ref_bit = 0;
         bool was_prefetched = false;
-        size_t base_off = 0, off_up = 0, off_down = 0;
+        uint8_t * base = nullptr;
+        size_t off_up = 0, off_down = 0;
         std::atomic<int> state{kSlotFree};
     };
     struct IoJob {
@@ -575,7 +594,7 @@ private:
     void execute_pread_job(const IoJob & job) {
         const auto & li = layer_info_[job.layer];
         const auto & sm = slots_[job.slot];
-        uint8_t * base = slab_ + sm.base_off;
+        uint8_t * base = sm.base;
         const size_t ou = sm.off_up;
         const size_t od = sm.off_down;
         const size_t goff = li.gate_off + static_cast<size_t>(job.eid) * li.gate_bytes;
@@ -773,12 +792,19 @@ public:
         init_codec_slicing();
     }
 
+    ~MiniCpm5Engine() {
+        cache_.shutdown();
+        dense_pin_arena_.release_all();
+        vk_slab_pool_.release_all();
+    }
+
     const MiniCpm5Config & config() const { return cfg_; }
     const MiniCpm5Options & options() const { return opts_; }
     const Profile & profile() const { return prof_; }
     void reset_profile() { prof_ = Profile{}; cache_.reset_stats(); }
     const MiniCpm5ExpertSlabCache::Stats & cache_stats() const { return cache_.stats(); }
     int dense_pinned_mib() const { return dense_pin_arena_.pinned_mib(); }
+    int vk_locked_mib() const { return vk_slab_pool_.vk_locked_mib(); }
     int expert_cache_slots() const { return cache_.num_slots(); }
     int expert_cache_mib() const { return expert_cache_mib_actual_; }
     bool prefetch_predictor_loaded() const { return predictor_.loaded(); }
@@ -858,18 +884,29 @@ public:
         const int n_keep = std::max(0, std::min(n_acc, spec_tree_B_ > 0 ? spec_tree_B_ : n_acc));
         if (spec_tree_mode_ && acc_nodes && n_keep > 0) {
             const int kv_dim = cfg_.n_head_kv * cfg_.head_dim;
+            const int kv_nb = kv_dim / 32;
             const size_t row_bytes = static_cast<size_t>(kv_dim) * sizeof(uint16_t);
             for (int l = 0; l < cfg_.n_layer; ++l) {
-                uint16_t * kc = k_cache_[l].data();
-                uint16_t * vc = v_cache_[l].data();
                 for (int k = 0; k < n_keep; ++k) {
                     const int src_slot = spec_base_pos_ + acc_nodes[k];
                     const int dst_slot = spec_base_pos_ + k;
                     if (src_slot != dst_slot) {
-                        std::memcpy(kc + static_cast<size_t>(dst_slot) * kv_dim,
-                                    kc + static_cast<size_t>(src_slot) * kv_dim, row_bytes);
-                        std::memcpy(vc + static_cast<size_t>(dst_slot) * kv_dim,
-                                    vc + static_cast<size_t>(src_slot) * kv_dim, row_bytes);
+                        if (opts_.kv_k8v4) {
+                            std::memcpy(k_q8_[l].data() + static_cast<size_t>(dst_slot) * kv_nb,
+                                        k_q8_[l].data() + static_cast<size_t>(src_slot) * kv_nb,
+                                        static_cast<size_t>(kv_nb) * sizeof(BlockQ8_0));
+                            std::memcpy(v_q4_[l].data() + static_cast<size_t>(dst_slot) * kv_nb,
+                                        v_q4_[l].data() + static_cast<size_t>(src_slot) * kv_nb,
+                                        static_cast<size_t>(kv_nb) * sizeof(BlockQ4_0));
+                        } else {
+                            std::memcpy(k_cache_[l].data() + static_cast<size_t>(dst_slot) * kv_dim,
+                                        k_cache_[l].data() + static_cast<size_t>(src_slot) * kv_dim, row_bytes);
+                            std::memcpy(v_cache_[l].data() + static_cast<size_t>(dst_slot) * kv_dim,
+                                        v_cache_[l].data() + static_cast<size_t>(src_slot) * kv_dim, row_bytes);
+                        }
+                    }
+                    if (opts_.kv_sparse_k > 0 && (dst_slot & 3) == 3) {
+                        update_k_idx_window(l, dst_slot);
                     }
                 }
             }
@@ -896,7 +933,7 @@ public:
     bool save_slot(const std::string & path, const std::vector<int32_t> & tokens) const {
         std::ofstream f(path, std::ios::binary);
         if (!f) return false;
-        const char magic[8] = {'Q','C','P','M','5','K','V','1'};
+        const char magic[8] = {'Q','C','P','M','5','K','V', opts_.kv_k8v4 ? '2' : '1'};
         const int32_t n_tok = static_cast<int32_t>(tokens.size());
         const int32_t p = pos_;
         const int32_t nl = cfg_.n_layer;
@@ -907,10 +944,18 @@ public:
         f.write(reinterpret_cast<const char *>(&nl), 4);
         f.write(reinterpret_cast<const char *>(&kv_dim), 4);
         if (n_tok > 0) f.write(reinterpret_cast<const char *>(tokens.data()), static_cast<std::streamsize>(n_tok) * 4);
-        const size_t kv_elems = static_cast<size_t>(p) * static_cast<size_t>(kv_dim);
-        for (int l = 0; l < nl; ++l) {
-            f.write(reinterpret_cast<const char *>(k_cache_[l].data()), static_cast<std::streamsize>(kv_elems * sizeof(uint16_t)));
-            f.write(reinterpret_cast<const char *>(v_cache_[l].data()), static_cast<std::streamsize>(kv_elems * sizeof(uint16_t)));
+        if (opts_.kv_k8v4) {
+            const size_t kv_blks = static_cast<size_t>(p) * static_cast<size_t>(kv_dim / 32);
+            for (int l = 0; l < nl; ++l) {
+                f.write(reinterpret_cast<const char *>(k_q8_[l].data()), static_cast<std::streamsize>(kv_blks * sizeof(BlockQ8_0)));
+                f.write(reinterpret_cast<const char *>(v_q4_[l].data()), static_cast<std::streamsize>(kv_blks * sizeof(BlockQ4_0)));
+            }
+        } else {
+            const size_t kv_elems = static_cast<size_t>(p) * static_cast<size_t>(kv_dim);
+            for (int l = 0; l < nl; ++l) {
+                f.write(reinterpret_cast<const char *>(k_cache_[l].data()), static_cast<std::streamsize>(kv_elems * sizeof(uint16_t)));
+                f.write(reinterpret_cast<const char *>(v_cache_[l].data()), static_cast<std::streamsize>(kv_elems * sizeof(uint16_t)));
+            }
         }
         return static_cast<bool>(f);
     }
@@ -925,19 +970,33 @@ public:
         f.read(reinterpret_cast<char *>(&p), 4);
         f.read(reinterpret_cast<char *>(&nl), 4);
         f.read(reinterpret_cast<char *>(&kv_dim), 4);
-        if (!f || std::memcmp(magic, "QCPM5KV1", 8) != 0 ||
+        const char * expect_magic = opts_.kv_k8v4 ? "QCPM5KV2" : "QCPM5KV1";
+        if (!f || std::memcmp(magic, expect_magic, 8) != 0 ||
             nl != cfg_.n_layer || kv_dim != cfg_.n_head_kv * cfg_.head_dim ||
             p < 0 || p > cfg_.max_ctx || n_tok < 0 || n_tok > cfg_.max_ctx) {
             return false;
         }
         std::vector<int32_t> toks(static_cast<size_t>(n_tok));
         if (n_tok > 0) f.read(reinterpret_cast<char *>(toks.data()), static_cast<std::streamsize>(n_tok) * 4);
-        const size_t kv_elems = static_cast<size_t>(p) * static_cast<size_t>(kv_dim);
-        for (int l = 0; l < nl; ++l) {
-            f.read(reinterpret_cast<char *>(k_cache_[l].data()), static_cast<std::streamsize>(kv_elems * sizeof(uint16_t)));
-            f.read(reinterpret_cast<char *>(v_cache_[l].data()), static_cast<std::streamsize>(kv_elems * sizeof(uint16_t)));
+        if (opts_.kv_k8v4) {
+            const size_t kv_blks = static_cast<size_t>(p) * static_cast<size_t>(kv_dim / 32);
+            for (int l = 0; l < nl; ++l) {
+                f.read(reinterpret_cast<char *>(k_q8_[l].data()), static_cast<std::streamsize>(kv_blks * sizeof(BlockQ8_0)));
+                f.read(reinterpret_cast<char *>(v_q4_[l].data()), static_cast<std::streamsize>(kv_blks * sizeof(BlockQ4_0)));
+            }
+        } else {
+            const size_t kv_elems = static_cast<size_t>(p) * static_cast<size_t>(kv_dim);
+            for (int l = 0; l < nl; ++l) {
+                f.read(reinterpret_cast<char *>(k_cache_[l].data()), static_cast<std::streamsize>(kv_elems * sizeof(uint16_t)));
+                f.read(reinterpret_cast<char *>(v_cache_[l].data()), static_cast<std::streamsize>(kv_elems * sizeof(uint16_t)));
+            }
         }
         if (!f) return false;
+        if (opts_.kv_sparse_k > 0) {
+            for (int l = 0; l < nl; ++l) {
+                for (int t = 3; t < p; t += 4) update_k_idx_window(l, t);
+            }
+        }
         pos_ = p;
         has_prev_fn_ = false;
         tokens_out = std::move(toks);
@@ -1228,9 +1287,21 @@ private:
     const TensorInfo * lm_head_ = nullptr;
     std::vector<MiniCpm5Layer> layers_;
 
-    // KV Cache (FP16: only 2 KV heads x 128 = 512 B/tok/layer = 14 KB/tok across 28 layers!)
+    // KV Cache: FP16 default, OR Lossless K8V4 (Q8_0 K + Q4_0 V = 2.46x smaller KV RAM!)
+    // + Optional MiniMax MSA2 C=4 compressed Q8_0 index keys (`k_idx_q8_`, 29.7 MiB @ 16K!) for Exp-Free Block-Sparse Attention!
+    static constexpr int kMsa2Blk = 16;
+    static constexpr int kMsa2Comp = 4;
+    static constexpr int kMsa2SinkBlk = 2;
+    static constexpr int kMsa2LocalBlk = 16;
     std::vector<std::vector<uint16_t>> k_cache_;
     std::vector<std::vector<uint16_t>> v_cache_;
+    std::vector<std::vector<BlockQ8_0>> k_q8_;
+    std::vector<std::vector<BlockQ4_0>> v_q4_;
+    std::vector<std::vector<BlockQ8_0>> k_idx_q8_;
+    std::vector<BlockQ8_0> attn_q_q8_;
+    std::vector<float> attn_q_dq_;
+    std::vector<uint32_t> msa2_packed_;
+    std::vector<int> msa2_sel_blocks_;
     std::vector<float> inv_freq_;
     std::vector<float> rope_cos_, rope_sin_;
     int pos_ = 0;
@@ -1282,7 +1353,10 @@ private:
     std::vector<float> brlog_, b_partial_y_;
     std::vector<float> b_had_x_;
     std::vector<float> b_sh_g_, b_sh_u_, b_sh_mid_;
-    std::vector<BlockQ8_0> b_q8_, b_had_q8_, b_sh_q8_;
+    std::vector<BlockQ8_0> b_q8_, b_had_q8_, b_sh_q8_, b_attn_q_q8_;
+    std::vector<float> b_attn_q_dq_;
+    std::vector<std::vector<int>> b_msa2_sel_;
+    std::vector<uint8_t> b_msa2_active_;
     std::vector<BlockQ8_K> b_q8k_, b_had_q8k_, b_sh_q8k_;
     std::vector<PreQ8_0_64> b_pre64_;
     std::vector<TmacLut64> b_tmac64_;
@@ -1297,7 +1371,9 @@ private:
     std::vector<EmbdCacheEntry> embd_cache_;
     std::vector<uint8_t> embd_raw_tmp_;
 
-    // Explicit Fixed-Budget LRU Expert Cache + Official OpenBMB/Tarkh Prefetch Predictor + RssAnon Pin Arena
+    // Explicit Fixed-Budget LRU Expert Cache + Official OpenBMB/Tarkh Prefetch Predictor + Non-Swappable Vulkan/RssAnon Pin Arena
+    // Note: vk_slab_pool_ MUST be declared before dense_pin_arena_ and cache_ so it is destroyed LAST!
+    VkLockedSlabPool vk_slab_pool_;
     RssAnonPinArena dense_pin_arena_;
     MiniCpm5ExpertSlabCache cache_;
     MiniCpm5PrefetchPredictor predictor_;
@@ -1398,8 +1474,32 @@ private:
         const int MI = cfg_.n_ff_exp;
         const int K_slots = cfg_.n_expert_used + 1; // 16 routed + 1 shared
 
-        k_cache_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<uint16_t>(static_cast<size_t>(cfg_.max_ctx) * kv_dim, 0));
-        v_cache_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<uint16_t>(static_cast<size_t>(cfg_.max_ctx) * kv_dim, 0));
+        if (opts_.kv_k8v4) {
+            const size_t kv_blks = static_cast<size_t>(cfg_.max_ctx) * static_cast<size_t>(kv_dim / 32);
+            k_cache_.clear();
+            v_cache_.clear();
+            k_q8_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<BlockQ8_0>(kv_blks));
+            v_q4_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<BlockQ4_0>(kv_blks));
+        } else {
+            k_q8_.clear();
+            v_q4_.clear();
+            k_cache_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<uint16_t>(static_cast<size_t>(cfg_.max_ctx) * kv_dim, 0));
+            v_cache_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<uint16_t>(static_cast<size_t>(cfg_.max_ctx) * kv_dim, 0));
+        }
+        if (opts_.kv_sparse_k > 0) {
+            const size_t max_wins = static_cast<size_t>(cfg_.max_ctx / kMsa2Comp + 1);
+            const size_t kv_nb = static_cast<size_t>(kv_dim / 32);
+            k_idx_q8_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<BlockQ8_0>(max_wins * kv_nb));
+            msa2_packed_.reserve(static_cast<size_t>(cfg_.max_ctx / kMsa2Blk + 4));
+            msa2_sel_blocks_.reserve(static_cast<size_t>(kMsa2SinkBlk + kMsa2LocalBlk + opts_.kv_sparse_k + 4));
+        } else {
+            k_idx_q8_.clear();
+        }
+        if (opts_.kv_k8v4 || opts_.kv_sparse_k > 0) {
+            const size_t q_nb_tot = static_cast<size_t>(cfg_.n_head) * static_cast<size_t>(cfg_.head_dim / 32);
+            attn_q_q8_.resize(q_nb_tot);
+            attn_q_dq_.resize(q_nb_tot);
+        }
 
         inv_freq_.resize(static_cast<size_t>(cfg_.rot_dim / 2));
         rope_cos_.resize(static_cast<size_t>(cfg_.rot_dim / 2));
@@ -1499,10 +1599,18 @@ private:
                     : static_cast<int>(std::max<int64_t>(2048, (total_mib * 60) / 100)));
             reserve_mib = std::min(reserve_mib, safe_cap);
         }
+        if (opts_.vk_lock && (opts_.expert_cache_mib > 0 || reserve_mib > 0)) {
+            vk_slab_pool_.init(/*enable_vk=*/true, /*min_avail_mib=*/750);
+        }
+        VkLockedSlabPool * vk_ptr = vk_slab_pool_.vk_active() ? &vk_slab_pool_ : nullptr;
         if (reserve_mib > 0) {
             const size_t max_dense = static_cast<size_t>(std::min(reserve_mib, 1536)) * 1024u * 1024u;
             auto pin_one = [&](const TensorInfo * & ptr) {
-                if (ptr) dense_pin_arena_.pin_tensor(gguf_, ptr, max_dense, /*min_avail_mib=*/750);
+                if (ptr) {
+                    dense_pin_arena_.pin_tensor(gguf_, ptr, max_dense, /*min_avail_mib=*/750,
+                                                vk_ptr ? &VkLockedSlabPool::vk_alloc_cb : nullptr, vk_ptr,
+                                                /*ext_hint_bytes=*/128ULL * 1024 * 1024);
+                }
             };
             for (int l = 0; l < cfg_.n_layer; ++l) {
                 auto & ly = layers_[l];
@@ -1540,7 +1648,7 @@ private:
         if (slab_mib <= 0 || gguf_.fd() < 0) return;
         cache_.init(gguf_, cfg_.n_layer, cfg_.n_dense_lead, cfg_.n_expert,
                     layers_, slab_mib, opts_.io_threads,
-                    opts_.use_tmac, cfg_.n_ff_exp, cfg_.n_embd);
+                    opts_.use_tmac, cfg_.n_ff_exp, cfg_.n_embd, vk_ptr);
         expert_cache_mib_actual_ = static_cast<int>(cache_.total_bytes() / (1024u * 1024u));
     }
 
@@ -1811,7 +1919,121 @@ private:
         cache_.prefetch_async_batch(tgt_l, pf_eids, n_pf);
     }
 
-    // Fused Single-Barrier Q + K + V + AttnGate -> RoPE NEOX -> GQA 32:2 -> Gate -> Wo
+    // MiniMax MSA2 Compressed Index Key Cache update (C=4 AvgPool -> Q8_0, called every 4th token!)
+    void update_k_idx_window(int l, int kv_pos) {
+        if (opts_.kv_sparse_k <= 0 || kv_pos < 3) return;
+        const int kv_dim = cfg_.n_head_kv * cfg_.head_dim;
+        if (kv_dim > 1024) return;
+        const int kv_nb = kv_dim / 32;
+        const int w = kv_pos >> 2;
+        const int t0 = w << 2;
+        float avg[1024];
+        std::memset(avg, 0, static_cast<size_t>(kv_dim) * sizeof(float));
+        if (opts_.kv_k8v4) {
+            const BlockQ8_0 * base = k_q8_[l].data();
+            for (int dt = 0; dt < kMsa2Comp; ++dt) {
+                const BlockQ8_0 * row = base + static_cast<size_t>(t0 + dt) * kv_nb;
+                for (int b = 0; b < kv_nb; ++b) {
+                    const float d = fp16_to_fp32(row[b].d) * 0.25f;
+                    float * dst = avg + b * 32;
+                    for (int j = 0; j < 32; ++j) dst[j] += static_cast<float>(row[b].qs[j]) * d;
+                }
+            }
+        } else {
+            const uint16_t * base = k_cache_[l].data();
+            for (int dt = 0; dt < kMsa2Comp; ++dt) {
+                const uint16_t * row = base + static_cast<size_t>(t0 + dt) * kv_dim;
+                for (int i = 0; i < kv_dim; ++i) avg[i] += fp16_to_fp32(row[i]) * 0.25f;
+            }
+        }
+        quantize_q8_0(avg, k_idx_q8_[l].data() + static_cast<size_t>(w) * kv_nb, kv_dim);
+    }
+
+    void quantize_q_heads_scaled(const float * q_all, BlockQ8_0 * q_q8, float * q_dq, float scale) const {
+        const int NH = cfg_.n_head;
+        const int HD = cfg_.head_dim;
+        const int nb_d = HD / 32;
+        for (int h = 0; h < NH; ++h) {
+            BlockQ8_0 * dst = q_q8 + static_cast<size_t>(h) * nb_d;
+            float * ddst = q_dq + static_cast<size_t>(h) * nb_d;
+            quantize_q8_0(q_all + static_cast<size_t>(h) * HD, dst, HD);
+            for (int b = 0; b < nb_d; ++b) ddst[b] = fp16_to_fp32(dst[b].d) * scale;
+        }
+    }
+
+    // MiniMax MSA2 Exp-Free Max-Max Scoring + Packed 32-bit Order-Preserving FP16 Top-k Block Selection!
+    bool select_msa2_blocks_impl(int l, int seq_len,
+                                 const BlockQ8_0 * q_q8, const float * q_dq,
+                                 std::vector<uint32_t> & packed,
+                                 std::vector<int> & sel_blocks,
+                                 bool use_pool) const {
+        const int n_blocks = seq_len / kMsa2Blk;
+        const int min_blocks = kMsa2SinkBlk + kMsa2LocalBlk + opts_.kv_sparse_k;
+        if (opts_.kv_sparse_k <= 0 || n_blocks <= min_blocks) return false;
+        const int NH = cfg_.n_head;
+        const int NKV = cfg_.n_head_kv;
+        const int HD = cfg_.head_dim;
+        const int gqa_ratio = NH / NKV;
+        if ((gqa_ratio & 3) != 0) return false;
+        const int nb_d = HD / 32;
+        const int kv_nb = NKV * nb_d;
+        const int g_per_kv = gqa_ratio / 4;
+        const int mid_start = kMsa2SinkBlk;
+        const int mid_end = n_blocks - kMsa2LocalBlk;
+        const int n_mid = mid_end - mid_start;
+        const int k_keep = std::min(opts_.kv_sparse_k, n_mid);
+        constexpr int n_cw = kMsa2Blk / kMsa2Comp; // 4 compressed windows per 16-tok block
+
+        packed.resize(static_cast<size_t>(n_mid));
+        const BlockQ8_0 * k_idx = k_idx_q8_[l].data();
+        auto score_range = [&](int i0, int i1) {
+            for (int idx = i0; idx < i1; ++idx) {
+                const int blk = mid_start + idx;
+                float best = -65000.0f;
+                const int w_base = blk * n_cw;
+                for (int cw = 0; cw < n_cw; ++cw) {
+                    const BlockQ8_0 * kw_row = k_idx + static_cast<size_t>(w_base + cw) * kv_nb;
+                    for (int kvh = 0; kvh < NKV; ++kvh) {
+                        const BlockQ8_0 * kw = kw_row + static_cast<size_t>(kvh) * nb_d;
+                        const int h_kv_base = kvh * gqa_ratio;
+                        for (int g = 0; g < g_per_kv; ++g) {
+                            const int hb = h_kv_base + g * 4;
+                            float s0, s1, s2, s3;
+                            dot_q8_0_q8_0_nb_4q(nb_d, kw,
+                                                q_q8 + static_cast<size_t>(hb + 0) * nb_d,
+                                                q_q8 + static_cast<size_t>(hb + 1) * nb_d,
+                                                q_q8 + static_cast<size_t>(hb + 2) * nb_d,
+                                                q_q8 + static_cast<size_t>(hb + 3) * nb_d,
+                                                q_dq + static_cast<size_t>(hb + 0) * nb_d,
+                                                q_dq + static_cast<size_t>(hb + 1) * nb_d,
+                                                q_dq + static_cast<size_t>(hb + 2) * nb_d,
+                                                q_dq + static_cast<size_t>(hb + 3) * nb_d,
+                                                s0, s1, s2, s3);
+                            const float m01 = (s0 > s1) ? s0 : s1;
+                            const float m23 = (s2 > s3) ? s2 : s3;
+                            const float m4  = (m01 > m23) ? m01 : m23;
+                            if (m4 > best) best = m4;
+                        }
+                    }
+                }
+                packed[idx] = pack_msa2_score_id(best, static_cast<uint16_t>(blk));
+            }
+        };
+        if (use_pool && n_mid >= 64) pool_.parallel_steal(n_mid, 16, score_range);
+        else score_range(0, n_mid);
+
+        std::nth_element(packed.begin(), packed.begin() + k_keep, packed.end(), std::greater<uint32_t>());
+        sel_blocks.clear();
+        sel_blocks.reserve(static_cast<size_t>(kMsa2SinkBlk + k_keep + kMsa2LocalBlk));
+        for (int b = 0; b < kMsa2SinkBlk; ++b) sel_blocks.push_back(b);
+        const std::ptrdiff_t top_start = static_cast<std::ptrdiff_t>(sel_blocks.size());
+        for (int i = 0; i < k_keep; ++i) sel_blocks.push_back(static_cast<int>(packed[i] & 0xFFFFu));
+        std::sort(sel_blocks.begin() + top_start, sel_blocks.end());
+        for (int b = mid_end; b < n_blocks; ++b) sel_blocks.push_back(b);
+        return true;
+    }
+
+    // Fused Single-Barrier Q + K + V + AttnGate -> RoPE NEOX -> GQA 32:2 (FP16 or K8V4 + optional MiniMax MSA2 Sparse) -> Gate -> Wo
     void run_attn_step(int l, const MiniCpm5Layer & ly, const float * xn, float * out) {
         const int H = cfg_.n_embd;
         const int NH = cfg_.n_head;
@@ -1819,6 +2041,8 @@ private:
         const int HD = cfg_.head_dim;
         const int q_dim = NH * HD;
         const int kv_dim = NKV * HD;
+        const int nb_d = HD / 32;
+        const int kv_nb = NKV * nb_d;
 
         const bool use_q8k = needs_q8k(ly.wq->type) || needs_q8k(ly.wk->type) || needs_q8k(ly.wv->type) || needs_q8k(ly.wgate->type);
         const bool use_q8  = !needs_q8k(ly.wq->type) || !needs_q8k(ly.wk->type) || !needs_q8k(ly.wv->type) || !needs_q8k(ly.wgate->type);
@@ -1845,87 +2069,253 @@ private:
             run_seg(ly.wgate, off_g, q_dim,  gate_buf_.data());
         });
 
-        // 2) RoPE NEOX (precomputed cos/sin + NEON 4-wide!) + write K, V into FP16 cache
+        // 2) RoPE NEOX (precomputed cos/sin + NEON 4-wide!) + write K, V into FP16 or K8V4 cache
         apply_rope_neox_cs(q_buf_.data(), NH, rope_cos_.data(), rope_sin_.data());
         apply_rope_neox_cs(k_buf_.data(), NKV, rope_cos_.data(), rope_sin_.data());
 
-        uint16_t * kc = k_cache_[l].data();
-        uint16_t * vc = v_cache_[l].data();
-        uint16_t * k_dst = kc + static_cast<size_t>(pos_) * kv_dim;
-        uint16_t * v_dst = vc + static_cast<size_t>(pos_) * kv_dim;
-        for (int i = 0; i < kv_dim; ++i) {
-            k_dst[i] = fp32_to_fp16(k_buf_[i]);
-            v_dst[i] = fp32_to_fp16(v_buf_[i]);
+        if (opts_.kv_k8v4) {
+            quantize_q8_0(k_buf_.data(), k_q8_[l].data() + static_cast<size_t>(pos_) * kv_nb, kv_dim);
+            quantize_q4_0(v_buf_.data(), v_q4_[l].data() + static_cast<size_t>(pos_) * kv_nb, kv_dim);
+        } else {
+            uint16_t * k_dst = k_cache_[l].data() + static_cast<size_t>(pos_) * kv_dim;
+            uint16_t * v_dst = v_cache_[l].data() + static_cast<size_t>(pos_) * kv_dim;
+            for (int i = 0; i < kv_dim; ++i) {
+                k_dst[i] = fp32_to_fp16(k_buf_[i]);
+                v_dst[i] = fp32_to_fp16(v_buf_[i]);
+            }
+        }
+        if (opts_.kv_sparse_k > 0 && (pos_ & 3) == 3) {
+            update_k_idx_window(l, pos_);
         }
 
-        // 3) Wave 12: 2-Pass Fused GQA-4x Attention (4x fewer K & V loads, 8 groups across 6 cores, 0.000000 bit-exact batch parity!)
+        // 3) Attention: K8V4 (Dense or MiniMax MSA2 Sparse) OR FP16 (Dense or MiniMax MSA2 Sparse)
         const int seq_len = pos_ + 1;
         const int gqa_ratio = NH / NKV;
         const float scale = 1.0f / std::sqrt(static_cast<float>(HD));
-        if ((gqa_ratio & 3) == 0 && HD <= 256) {
+        bool use_sparse = false;
+        if (opts_.kv_k8v4 || opts_.kv_sparse_k > 0) {
+            quantize_q_heads_scaled(q_buf_.data(), attn_q_q8_.data(), attn_q_dq_.data(), scale);
+            if (opts_.kv_sparse_k > 0) {
+                use_sparse = select_msa2_blocks_impl(l, seq_len, attn_q_q8_.data(), attn_q_dq_.data(),
+                                                     msa2_packed_, msa2_sel_blocks_, /*use_pool=*/true);
+            }
+        }
+
+        if (opts_.kv_k8v4 && (gqa_ratio & 3) == 0 && HD <= 256) {
+            const BlockQ8_0 * kq8_base = k_q8_[l].data();
+            const BlockQ4_0 * vq4_base = v_q4_[l].data();
             const int n_groups = NH / 4;
+            const int tail_start = (seq_len / kMsa2Blk) * kMsa2Blk;
             pool_.parallel_steal(n_groups, 1, [&](int g0, int g1) {
-                static thread_local std::vector<float> sc_buf;
-                if (static_cast<int>(sc_buf.size()) < 4 * seq_len) sc_buf.resize(static_cast<size_t>(4 * seq_len));
                 for (int gr = g0; gr < g1; ++gr) {
                     const int hbase = gr * 4;
                     const int kvh = hbase / gqa_ratio;
-                    const float * qh[4];
+                    const BlockQ8_0 * qq[4];
+                    const float * dq[4];
                     const float * gh[4];
                     float * oh[4];
-                    float * sc[4];
                     float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
+                    float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
                     for (int q = 0; q < 4; ++q) {
-                        qh[q] = q_buf_.data() + static_cast<size_t>(hbase + q) * HD;
+                        qq[q] = attn_q_q8_.data() + static_cast<size_t>(hbase + q) * nb_d;
+                        dq[q] = attn_q_dq_.data() + static_cast<size_t>(hbase + q) * nb_d;
                         gh[q] = gate_buf_.data() + static_cast<size_t>(hbase + q) * HD;
                         oh[q] = aout_buf_.data() + static_cast<size_t>(hbase + q) * HD;
-                        sc[q] = sc_buf.data() + static_cast<size_t>(q) * seq_len;
                         std::memset(oh[q], 0, static_cast<size_t>(HD) * sizeof(float));
                     }
-                    // Pass 1: Load each K vector ONCE across all 4 query heads (4x less K bandwidth!)
-                    for (int t = 0; t < seq_len; ++t) {
-                        const uint16_t * kt = kc + static_cast<size_t>(t) * kv_dim + static_cast<size_t>(kvh) * HD;
+                    auto attend_tok = [&](int t) {
+                        float sc[4];
+                        dot_q8_0_q8_0_nb_4q(nb_d,
+                                            kq8_base + static_cast<size_t>(t) * kv_nb + static_cast<size_t>(kvh) * nb_d,
+                                            qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                            sc[0], sc[1], sc[2], sc[3]);
+                        float w[4];
                         for (int q = 0; q < 4; ++q) {
-                            const float s = dot_f32_fp16_fast(qh[q], kt, HD) * scale;
-                            sc[q][t] = s;
-                            if (s > m[q]) m[q] = s;
+                            if (sc[q] > m[q]) {
+                                const float rs = fast_exp_neg(m[q] - sc[q]);
+                                se[q] = se[q] * rs + 1.0f;
+                                for (int i = 0; i < HD; ++i) oh[q][i] *= rs;
+                                m[q] = sc[q];
+                                w[q] = 1.0f;
+                            } else if (sc[q] > m[q] - 14.0f) {
+                                w[q] = fast_exp_neg(sc[q] - m[q]);
+                                se[q] += w[q];
+                            } else {
+                                w[q] = 0.0f;
+                            }
                         }
-                    }
-                    float inv_l[4];
-                    for (int q = 0; q < 4; ++q) {
-                        float l_val = 0.0f;
-                        for (int t = 0; t < seq_len; ++t) {
-                            const float e = std::exp(sc[q][t] - m[q]);
-                            sc[q][t] = e;
-                            l_val += e;
+                        accum_q4_0_v_4q(nb_d, oh[0], oh[1], oh[2], oh[3],
+                                        vq4_base + static_cast<size_t>(t) * kv_nb + static_cast<size_t>(kvh) * nb_d,
+                                        w[0], w[1], w[2], w[3]);
+                    };
+                    if (use_sparse) {
+                        for (int blk : msa2_sel_blocks_) {
+                            const int t0 = blk * kMsa2Blk;
+                            for (int dt = 0; dt < kMsa2Blk; ++dt) attend_tok(t0 + dt);
                         }
-                        inv_l[q] = 1.0f / std::max(l_val, 1e-12f);
-                    }
-                    // Pass 2: Load each V vector ONCE across all 4 query heads (4x less V bandwidth!)
-                    for (int t = 0; t < seq_len; ++t) {
-                        const float w0 = sc[0][t] * inv_l[0];
-                        const float w1 = sc[1][t] * inv_l[1];
-                        const float w2 = sc[2][t] * inv_l[2];
-                        const float w3 = sc[3][t] * inv_l[3];
-                        if (w0 == 0.0f && w1 == 0.0f && w2 == 0.0f && w3 == 0.0f) continue;
-                        const uint16_t * vt = vc + static_cast<size_t>(t) * kv_dim + static_cast<size_t>(kvh) * HD;
-                        if (w0 != 0.0f) acc_f32_fp16_fast(oh[0], vt, w0, HD);
-                        if (w1 != 0.0f) acc_f32_fp16_fast(oh[1], vt, w1, HD);
-                        if (w2 != 0.0f) acc_f32_fp16_fast(oh[2], vt, w2, HD);
-                        if (w3 != 0.0f) acc_f32_fp16_fast(oh[3], vt, w3, HD);
+                        for (int t = tail_start; t < seq_len; ++t) attend_tok(t);
+                    } else {
+                        for (int t = 0; t < seq_len; ++t) attend_tok(t);
                     }
                     for (int q = 0; q < 4; ++q) {
+                        const float inv_e = 1.0f / std::max(se[q], 1e-12f);
                         int j = 0;
 #if defined(__aarch64__)
+                        const float32x4_t vi = vdupq_n_f32(inv_e);
                         for (; j + 3 < HD; j += 4) {
-                            vst1q_f32(oh[q] + j, vmulq_f32(vld1q_f32(oh[q] + j), neon_sigmoid_f32x4(vld1q_f32(gh[q] + j))));
+                            vst1q_f32(oh[q] + j, vmulq_f32(vmulq_f32(vld1q_f32(oh[q] + j), vi), neon_sigmoid_f32x4(vld1q_f32(gh[q] + j))));
                         }
 #endif
-                        for (; j < HD; ++j) oh[q][j] *= sigmoid_f(gh[q][j]);
+                        for (; j < HD; ++j) oh[q][j] = oh[q][j] * inv_e * sigmoid_f(gh[q][j]);
                     }
                 }
             });
+        } else if ((gqa_ratio & 3) == 0 && HD <= 256) {
+            const uint16_t * kc = k_cache_[l].data();
+            const uint16_t * vc = v_cache_[l].data();
+            const int n_groups = NH / 4;
+            if (use_sparse) {
+                const int tail_start = (seq_len / kMsa2Blk) * kMsa2Blk;
+                const int n_sel = static_cast<int>(msa2_sel_blocks_.size()) * kMsa2Blk + (seq_len - tail_start);
+                pool_.parallel_steal(n_groups, 1, [&](int g0, int g1) {
+                    static thread_local std::vector<float> sc_buf;
+                    if (static_cast<int>(sc_buf.size()) < 4 * n_sel) sc_buf.resize(static_cast<size_t>(4 * n_sel));
+                    for (int gr = g0; gr < g1; ++gr) {
+                        const int hbase = gr * 4;
+                        const int kvh = hbase / gqa_ratio;
+                        const float * qh[4];
+                        const float * gh[4];
+                        float * oh[4];
+                        float * sc[4];
+                        float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
+                        for (int q = 0; q < 4; ++q) {
+                            qh[q] = q_buf_.data() + static_cast<size_t>(hbase + q) * HD;
+                            gh[q] = gate_buf_.data() + static_cast<size_t>(hbase + q) * HD;
+                            oh[q] = aout_buf_.data() + static_cast<size_t>(hbase + q) * HD;
+                            sc[q] = sc_buf.data() + static_cast<size_t>(q) * n_sel;
+                            std::memset(oh[q], 0, static_cast<size_t>(HD) * sizeof(float));
+                        }
+                        int idx = 0;
+                        auto score_tok = [&](int t) {
+                            const uint16_t * kt = kc + static_cast<size_t>(t) * kv_dim + static_cast<size_t>(kvh) * HD;
+                            for (int q = 0; q < 4; ++q) {
+                                const float s = dot_f32_fp16_fast(qh[q], kt, HD) * scale;
+                                sc[q][idx] = s;
+                                if (s > m[q]) m[q] = s;
+                            }
+                            ++idx;
+                        };
+                        for (int blk : msa2_sel_blocks_) {
+                            const int t0 = blk * kMsa2Blk;
+                            for (int dt = 0; dt < kMsa2Blk; ++dt) score_tok(t0 + dt);
+                        }
+                        for (int t = tail_start; t < seq_len; ++t) score_tok(t);
+                        float inv_l[4];
+                        for (int q = 0; q < 4; ++q) {
+                            float l_val = 0.0f;
+                            for (int i = 0; i < n_sel; ++i) {
+                                const float e = std::exp(sc[q][i] - m[q]);
+                                sc[q][i] = e;
+                                l_val += e;
+                            }
+                            inv_l[q] = 1.0f / std::max(l_val, 1e-12f);
+                        }
+                        idx = 0;
+                        auto acc_tok = [&](int t) {
+                            const float w0 = sc[0][idx] * inv_l[0];
+                            const float w1 = sc[1][idx] * inv_l[1];
+                            const float w2 = sc[2][idx] * inv_l[2];
+                            const float w3 = sc[3][idx] * inv_l[3];
+                            ++idx;
+                            if (w0 == 0.0f && w1 == 0.0f && w2 == 0.0f && w3 == 0.0f) return;
+                            const uint16_t * vt = vc + static_cast<size_t>(t) * kv_dim + static_cast<size_t>(kvh) * HD;
+                            if (w0 != 0.0f) acc_f32_fp16_fast(oh[0], vt, w0, HD);
+                            if (w1 != 0.0f) acc_f32_fp16_fast(oh[1], vt, w1, HD);
+                            if (w2 != 0.0f) acc_f32_fp16_fast(oh[2], vt, w2, HD);
+                            if (w3 != 0.0f) acc_f32_fp16_fast(oh[3], vt, w3, HD);
+                        };
+                        for (int blk : msa2_sel_blocks_) {
+                            const int t0 = blk * kMsa2Blk;
+                            for (int dt = 0; dt < kMsa2Blk; ++dt) acc_tok(t0 + dt);
+                        }
+                        for (int t = tail_start; t < seq_len; ++t) acc_tok(t);
+                        for (int q = 0; q < 4; ++q) {
+                            int j = 0;
+#if defined(__aarch64__)
+                            for (; j + 3 < HD; j += 4) {
+                                vst1q_f32(oh[q] + j, vmulq_f32(vld1q_f32(oh[q] + j), neon_sigmoid_f32x4(vld1q_f32(gh[q] + j))));
+                            }
+#endif
+                            for (; j < HD; ++j) oh[q][j] *= sigmoid_f(gh[q][j]);
+                        }
+                    }
+                });
+            } else {
+                pool_.parallel_steal(n_groups, 1, [&](int g0, int g1) {
+                    static thread_local std::vector<float> sc_buf;
+                    if (static_cast<int>(sc_buf.size()) < 4 * seq_len) sc_buf.resize(static_cast<size_t>(4 * seq_len));
+                    for (int gr = g0; gr < g1; ++gr) {
+                        const int hbase = gr * 4;
+                        const int kvh = hbase / gqa_ratio;
+                        const float * qh[4];
+                        const float * gh[4];
+                        float * oh[4];
+                        float * sc[4];
+                        float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
+                        for (int q = 0; q < 4; ++q) {
+                            qh[q] = q_buf_.data() + static_cast<size_t>(hbase + q) * HD;
+                            gh[q] = gate_buf_.data() + static_cast<size_t>(hbase + q) * HD;
+                            oh[q] = aout_buf_.data() + static_cast<size_t>(hbase + q) * HD;
+                            sc[q] = sc_buf.data() + static_cast<size_t>(q) * seq_len;
+                            std::memset(oh[q], 0, static_cast<size_t>(HD) * sizeof(float));
+                        }
+                        // Pass 1: Load each K vector ONCE across all 4 query heads (4x less K bandwidth!)
+                        for (int t = 0; t < seq_len; ++t) {
+                            const uint16_t * kt = kc + static_cast<size_t>(t) * kv_dim + static_cast<size_t>(kvh) * HD;
+                            for (int q = 0; q < 4; ++q) {
+                                const float s = dot_f32_fp16_fast(qh[q], kt, HD) * scale;
+                                sc[q][t] = s;
+                                if (s > m[q]) m[q] = s;
+                            }
+                        }
+                        float inv_l[4];
+                        for (int q = 0; q < 4; ++q) {
+                            float l_val = 0.0f;
+                            for (int t = 0; t < seq_len; ++t) {
+                                const float e = std::exp(sc[q][t] - m[q]);
+                                sc[q][t] = e;
+                                l_val += e;
+                            }
+                            inv_l[q] = 1.0f / std::max(l_val, 1e-12f);
+                        }
+                        // Pass 2: Load each V vector ONCE across all 4 query heads (4x less V bandwidth!)
+                        for (int t = 0; t < seq_len; ++t) {
+                            const float w0 = sc[0][t] * inv_l[0];
+                            const float w1 = sc[1][t] * inv_l[1];
+                            const float w2 = sc[2][t] * inv_l[2];
+                            const float w3 = sc[3][t] * inv_l[3];
+                            if (w0 == 0.0f && w1 == 0.0f && w2 == 0.0f && w3 == 0.0f) continue;
+                            const uint16_t * vt = vc + static_cast<size_t>(t) * kv_dim + static_cast<size_t>(kvh) * HD;
+                            if (w0 != 0.0f) acc_f32_fp16_fast(oh[0], vt, w0, HD);
+                            if (w1 != 0.0f) acc_f32_fp16_fast(oh[1], vt, w1, HD);
+                            if (w2 != 0.0f) acc_f32_fp16_fast(oh[2], vt, w2, HD);
+                            if (w3 != 0.0f) acc_f32_fp16_fast(oh[3], vt, w3, HD);
+                        }
+                        for (int q = 0; q < 4; ++q) {
+                            int j = 0;
+#if defined(__aarch64__)
+                            for (; j + 3 < HD; j += 4) {
+                                vst1q_f32(oh[q] + j, vmulq_f32(vld1q_f32(oh[q] + j), neon_sigmoid_f32x4(vld1q_f32(gh[q] + j))));
+                            }
+#endif
+                            for (; j < HD; ++j) oh[q][j] *= sigmoid_f(gh[q][j]);
+                        }
+                    }
+                });
+            }
         } else {
+            const uint16_t * kc = k_cache_[l].data();
+            const uint16_t * vc = v_cache_[l].data();
             pool_.parallel_steal(NH, 2, [&](int h0, int h1) {
                 static thread_local std::vector<float> scores;
                 if (static_cast<int>(scores.size()) < seq_len) scores.resize(static_cast<size_t>(seq_len));
@@ -2340,8 +2730,8 @@ private:
             seg(ly.wgate, off_g, q_dim,  gp.data());
         });
 
-        uint16_t * kc = k_cache_[l].data();
-        uint16_t * vc = v_cache_[l].data();
+        const int nb_d = HD / 32;
+        const int kv_nb = NKV * nb_d;
         auto do_rope_kv = [&](int t0, int t1) {
             float cs[128], sn[128];
             for (int t = t0; t < t1; ++t) {
@@ -2350,18 +2740,197 @@ private:
                 precompute_rope_cs(rope_p, cs, sn);
                 apply_rope_neox_cs(qp[t], NH,  cs, sn);
                 apply_rope_neox_cs(kp[t], NKV, cs, sn);
-                uint16_t * kd = kc + static_cast<size_t>(kv_p) * kv_dim;
-                uint16_t * vd = vc + static_cast<size_t>(kv_p) * kv_dim;
-                for (int i = 0; i < kv_dim; ++i) { kd[i] = fp32_to_fp16(kp[t][i]); vd[i] = fp32_to_fp16(vp[t][i]); }
+                if (opts_.kv_k8v4) {
+                    quantize_q8_0(kp[t], k_q8_[l].data() + static_cast<size_t>(kv_p) * kv_nb, kv_dim);
+                    quantize_q4_0(vp[t], v_q4_[l].data() + static_cast<size_t>(kv_p) * kv_nb, kv_dim);
+                } else {
+                    uint16_t * kd = k_cache_[l].data() + static_cast<size_t>(kv_p) * kv_dim;
+                    uint16_t * vd = v_cache_[l].data() + static_cast<size_t>(kv_p) * kv_dim;
+                    for (int i = 0; i < kv_dim; ++i) { kd[i] = fp32_to_fp16(kp[t][i]); vd[i] = fp32_to_fp16(vp[t][i]); }
+                }
             }
         };
         if (B >= 8) pool_.parallel_steal(B, 2, do_rope_kv);
         else do_rope_kv(0, B);
 
-        // 2-Pass Fused GQA-4x Vectorized Attention (4x less KV bandwidth at 4K-16K context, 100% bit-exact!)
+        // Update MiniMax MSA2 compressed C=4 index windows for all newly completed 4-token windows!
+        if (opts_.kv_sparse_k > 0 && !spec_tree_mode_) {
+            int p_start = pos_;
+            while ((p_start & 3) != 3) ++p_start;
+            const int p_end = pos_ + B;
+            const int n_wins = (p_start < p_end) ? ((p_end - 1 - p_start) / 4 + 1) : 0;
+            if (n_wins >= 16) {
+                pool_.parallel_steal(n_wins, 4, [&](int w0, int w1) {
+                    for (int wi = w0; wi < w1; ++wi) update_k_idx_window(l, p_start + wi * 4);
+                });
+            } else {
+                for (int wi = 0; wi < n_wins; ++wi) update_k_idx_window(l, p_start + wi * 4);
+            }
+        }
+
+        // Batched Attention: K8V4 (Dense or MSA2 Sparse) OR FP16 (Dense or MSA2 Sparse)
         const int gqa_ratio = NH / NKV;
         const float scale = 1.0f / std::sqrt(static_cast<float>(HD));
-        if ((gqa_ratio & 3) == 0 && HD <= 256) {
+        const bool can_gqa4 = ((gqa_ratio & 3) == 0 && HD <= 256);
+        const bool want_batch_q8 = can_gqa4 && (opts_.kv_k8v4 || (opts_.kv_sparse_k > 0 && !spec_tree_mode_));
+        const size_t q_nb_tok = static_cast<size_t>(NH) * static_cast<size_t>(nb_d);
+        if (want_batch_q8) {
+            if (b_attn_q_q8_.size() < static_cast<size_t>(B) * q_nb_tok) {
+                b_attn_q_q8_.resize(static_cast<size_t>(B) * q_nb_tok);
+                b_attn_q_dq_.resize(static_cast<size_t>(B) * q_nb_tok);
+            }
+            if (static_cast<int>(b_msa2_sel_.size()) < B) b_msa2_sel_.resize(static_cast<size_t>(B));
+            b_msa2_active_.assign(static_cast<size_t>(B), 0u);
+            auto quant_tok = [&](int t0, int t1) {
+                for (int t = t0; t < t1; ++t) {
+                    BlockQ8_0 * qq_t = b_attn_q_q8_.data() + static_cast<size_t>(t) * q_nb_tok;
+                    float * dq_t = b_attn_q_dq_.data() + static_cast<size_t>(t) * q_nb_tok;
+                    quantize_q_heads_scaled(qp[t], qq_t, dq_t, scale);
+                }
+            };
+            if (B >= 4) pool_.parallel_steal(B, 1, quant_tok);
+            else quant_tok(0, B);
+
+            if (opts_.kv_sparse_k > 0 && !spec_tree_mode_) {
+                const int n_grp_lim = (B >= 8) ? (B - 4) : 0;
+                struct QGroup { int t0; int t1; };
+                std::vector<QGroup> groups;
+                groups.reserve(static_cast<size_t>(B));
+                int t_cur = 0;
+                while (t_cur < n_grp_lim) {
+                    const int nb0 = (pos_ + t_cur + 1) / kMsa2Blk;
+                    int te = t_cur + 1;
+                    while (te < n_grp_lim && (te - t_cur) < 4 && ((pos_ + te + 1) / kMsa2Blk) == nb0) ++te;
+                    groups.push_back({t_cur, te});
+                    t_cur = te;
+                }
+                for (; t_cur < B; ++t_cur) groups.push_back({t_cur, t_cur + 1});
+
+                const int n_groups_sel = static_cast<int>(groups.size());
+                auto sel_fn = [&](int g0, int g1) {
+                    static thread_local std::vector<uint32_t> tl_packed;
+                    static thread_local std::vector<float> tl_qmean;
+                    static thread_local std::vector<BlockQ8_0> tl_qq;
+                    static thread_local std::vector<float> tl_dq;
+                    for (int g = g0; g < g1; ++g) {
+                        const int ts = groups[g].t0;
+                        const int te = groups[g].t1;
+                        const int cnt = te - ts;
+                        const int seq_len = pos_ + ts + 1;
+                        bool active = false;
+                        if (cnt == 1) {
+                            const BlockQ8_0 * qq_t = b_attn_q_q8_.data() + static_cast<size_t>(ts) * q_nb_tok;
+                            const float * dq_t = b_attn_q_dq_.data() + static_cast<size_t>(ts) * q_nb_tok;
+                            active = select_msa2_blocks_impl(l, seq_len, qq_t, dq_t, tl_packed, b_msa2_sel_[ts], /*use_pool=*/false);
+                        } else {
+                            if (static_cast<int>(tl_qmean.size()) < q_dim) tl_qmean.resize(static_cast<size_t>(q_dim));
+                            if (tl_qq.size() < q_nb_tok) { tl_qq.resize(q_nb_tok); tl_dq.resize(q_nb_tok); }
+                            const float inv_c = 1.0f / static_cast<float>(cnt);
+                            for (int i = 0; i < q_dim; ++i) {
+                                float s = 0.0f;
+                                for (int k = ts; k < te; ++k) s += qp[k][i];
+                                tl_qmean[i] = s * inv_c;
+                            }
+                            quantize_q_heads_scaled(tl_qmean.data(), tl_qq.data(), tl_dq.data(), scale);
+                            active = select_msa2_blocks_impl(l, seq_len, tl_qq.data(), tl_dq.data(), tl_packed, b_msa2_sel_[ts], /*use_pool=*/false);
+                            if (active) {
+                                for (int k = ts + 1; k < te; ++k) b_msa2_sel_[k] = b_msa2_sel_[ts];
+                            }
+                        }
+                        if (active) {
+                            for (int k = ts; k < te; ++k) b_msa2_active_[k] = 1u;
+                        }
+                    }
+                };
+                if (n_groups_sel >= 4) pool_.parallel_steal(n_groups_sel, 1, sel_fn);
+                else sel_fn(0, n_groups_sel);
+            }
+        }
+
+        if (opts_.kv_k8v4 && can_gqa4) {
+            const BlockQ8_0 * kq8_base = k_q8_[l].data();
+            const BlockQ4_0 * vq4_base = v_q4_[l].data();
+            const int n_groups = NH / 4;
+            pool_.parallel_steal(B * n_groups, 1, [&](int idx0, int idx1) {
+                for (int idx = idx0; idx < idx1; ++idx) {
+                    const int t_tok = idx / n_groups;
+                    const int gr = idx % n_groups;
+                    const int hbase = gr * 4;
+                    const int kvh = hbase / gqa_ratio;
+                    const int seq_len = pos_ + t_tok + 1;
+                    const bool tree_m = spec_tree_mode_ && (t_tok < spec_tree_B_);
+                    const uint64_t anc_mask = tree_m ? spec_tree_anc_mask_[t_tok] : 0ULL;
+                    const bool use_sp = (!tree_m && b_msa2_active_[t_tok] != 0u);
+                    const BlockQ8_0 * qq_tok = b_attn_q_q8_.data() + static_cast<size_t>(t_tok) * q_nb_tok;
+                    const float * dq_tok = b_attn_q_dq_.data() + static_cast<size_t>(t_tok) * q_nb_tok;
+
+                    const BlockQ8_0 * qq[4];
+                    const float * dq[4];
+                    const float * gh[4];
+                    float * oh[4];
+                    float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
+                    float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                    for (int q = 0; q < 4; ++q) {
+                        qq[q] = qq_tok + static_cast<size_t>(hbase + q) * nb_d;
+                        dq[q] = dq_tok + static_cast<size_t>(hbase + q) * nb_d;
+                        gh[q] = gp[t_tok] + static_cast<size_t>(hbase + q) * HD;
+                        oh[q] = baout_.data() + static_cast<size_t>(t_tok) * q_dim + static_cast<size_t>(hbase + q) * HD;
+                        std::memset(oh[q], 0, static_cast<size_t>(HD) * sizeof(float));
+                    }
+                    auto attend_s = [&](int s) {
+                        float sc[4];
+                        dot_q8_0_q8_0_nb_4q(nb_d,
+                                            kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d,
+                                            qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                            sc[0], sc[1], sc[2], sc[3]);
+                        float w[4];
+                        for (int q = 0; q < 4; ++q) {
+                            if (sc[q] > m[q]) {
+                                const float rs = fast_exp_neg(m[q] - sc[q]);
+                                se[q] = se[q] * rs + 1.0f;
+                                for (int i = 0; i < HD; ++i) oh[q][i] *= rs;
+                                m[q] = sc[q];
+                                w[q] = 1.0f;
+                            } else if (sc[q] > m[q] - 14.0f) {
+                                w[q] = fast_exp_neg(sc[q] - m[q]);
+                                se[q] += w[q];
+                            } else {
+                                w[q] = 0.0f;
+                            }
+                        }
+                        accum_q4_0_v_4q(nb_d, oh[0], oh[1], oh[2], oh[3],
+                                        vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d,
+                                        w[0], w[1], w[2], w[3]);
+                    };
+                    if (use_sp) {
+                        const auto & blks = b_msa2_sel_[t_tok];
+                        for (int blk : blks) {
+                            const int s0 = blk * kMsa2Blk;
+                            for (int ds = 0; ds < kMsa2Blk; ++ds) attend_s(s0 + ds);
+                        }
+                        for (int s = (seq_len / kMsa2Blk) * kMsa2Blk; s < seq_len; ++s) attend_s(s);
+                    } else {
+                        for (int s = 0; s < seq_len; ++s) {
+                            if (tree_m && s >= pos_ && ((anc_mask & (1ULL << (s - pos_))) == 0ULL)) continue;
+                            attend_s(s);
+                        }
+                    }
+                    for (int q = 0; q < 4; ++q) {
+                        const float inv_e = 1.0f / std::max(se[q], 1e-12f);
+                        int j = 0;
+#if defined(__aarch64__)
+                        const float32x4_t vi = vdupq_n_f32(inv_e);
+                        for (; j + 3 < HD; j += 4) {
+                            vst1q_f32(oh[q] + j, vmulq_f32(vmulq_f32(vld1q_f32(oh[q] + j), vi), neon_sigmoid_f32x4(vld1q_f32(gh[q] + j))));
+                        }
+#endif
+                        for (; j < HD; ++j) oh[q][j] = oh[q][j] * inv_e * sigmoid_f(gh[q][j]);
+                    }
+                }
+            });
+        } else if (can_gqa4) {
+            const uint16_t * kc = k_cache_[l].data();
+            const uint16_t * vc = v_cache_[l].data();
             const int n_groups = NH / 4;
             pool_.parallel_steal(B * n_groups, 1, [&](int idx0, int idx1) {
                 static thread_local std::vector<float> sc_buf;
@@ -2371,9 +2940,12 @@ private:
                     const int hbase = gr * 4;
                     const int kvh = hbase / gqa_ratio;
                     const int seq_len = pos_ + t_tok + 1;
-                    if (static_cast<int>(sc_buf.size()) < 4 * seq_len) sc_buf.resize(static_cast<size_t>(4 * seq_len));
                     const bool tree_m = spec_tree_mode_ && (t_tok < spec_tree_B_);
                     const uint64_t anc_mask = tree_m ? spec_tree_anc_mask_[t_tok] : 0ULL;
+                    const bool use_sp = (!tree_m && opts_.kv_sparse_k > 0 && b_msa2_active_[t_tok] != 0u);
+                    const int tail_start = (seq_len / kMsa2Blk) * kMsa2Blk;
+                    const int n_eval = use_sp ? (static_cast<int>(b_msa2_sel_[t_tok].size()) * kMsa2Blk + (seq_len - tail_start)) : seq_len;
+                    if (static_cast<int>(sc_buf.size()) < 4 * n_eval) sc_buf.resize(static_cast<size_t>(4 * n_eval));
 
                     const float * qh[4];
                     const float * gh[4];
@@ -2384,43 +2956,91 @@ private:
                         qh[q] = qp[t_tok] + static_cast<size_t>(hbase + q) * HD;
                         gh[q] = gp[t_tok] + static_cast<size_t>(hbase + q) * HD;
                         oh[q] = baout_.data() + static_cast<size_t>(t_tok) * q_dim + static_cast<size_t>(hbase + q) * HD;
-                        sc[q] = sc_buf.data() + static_cast<size_t>(q) * seq_len;
+                        sc[q] = sc_buf.data() + static_cast<size_t>(q) * n_eval;
                         std::memset(oh[q], 0, static_cast<size_t>(HD) * sizeof(float));
                     }
-                    for (int s = 0; s < seq_len; ++s) {
-                        if (tree_m && s >= pos_ && ((anc_mask & (1ULL << (s - pos_))) == 0ULL)) {
-                            sc[0][s] = sc[1][s] = sc[2][s] = sc[3][s] = -1e30f;
-                            continue;
+                    if (use_sp) {
+                        const auto & blks = b_msa2_sel_[t_tok];
+                        int pos_i = 0;
+                        auto score_s = [&](int s) {
+                            const uint16_t * kt = kc + static_cast<size_t>(s) * kv_dim + static_cast<size_t>(kvh) * HD;
+                            for (int q = 0; q < 4; ++q) {
+                                const float sv = dot_f32_fp16_fast(qh[q], kt, HD) * scale;
+                                sc[q][pos_i] = sv;
+                                if (sv > m[q]) m[q] = sv;
+                            }
+                            ++pos_i;
+                        };
+                        for (int blk : blks) {
+                            const int s0 = blk * kMsa2Blk;
+                            for (int ds = 0; ds < kMsa2Blk; ++ds) score_s(s0 + ds);
                         }
-                        const uint16_t * kt = kc + static_cast<size_t>(s) * kv_dim + static_cast<size_t>(kvh) * HD;
+                        for (int s = tail_start; s < seq_len; ++s) score_s(s);
+                        float inv_l[4];
                         for (int q = 0; q < 4; ++q) {
-                            const float sv = dot_f32_fp16_fast(qh[q], kt, HD) * scale;
-                            sc[q][s] = sv;
-                            if (sv > m[q]) m[q] = sv;
+                            float l_val = 0.0f;
+                            for (int i = 0; i < n_eval; ++i) {
+                                const float e = std::exp(sc[q][i] - m[q]);
+                                sc[q][i] = e;
+                                l_val += e;
+                            }
+                            inv_l[q] = 1.0f / std::max(l_val, 1e-12f);
                         }
-                    }
-                    float inv_l[4];
-                    for (int q = 0; q < 4; ++q) {
-                        float l_val = 0.0f;
+                        pos_i = 0;
+                        auto acc_s = [&](int s) {
+                            const float w0 = sc[0][pos_i] * inv_l[0];
+                            const float w1 = sc[1][pos_i] * inv_l[1];
+                            const float w2 = sc[2][pos_i] * inv_l[2];
+                            const float w3 = sc[3][pos_i] * inv_l[3];
+                            ++pos_i;
+                            if (w0 == 0.0f && w1 == 0.0f && w2 == 0.0f && w3 == 0.0f) return;
+                            const uint16_t * vt = vc + static_cast<size_t>(s) * kv_dim + static_cast<size_t>(kvh) * HD;
+                            if (w0 != 0.0f) acc_f32_fp16_fast(oh[0], vt, w0, HD);
+                            if (w1 != 0.0f) acc_f32_fp16_fast(oh[1], vt, w1, HD);
+                            if (w2 != 0.0f) acc_f32_fp16_fast(oh[2], vt, w2, HD);
+                            if (w3 != 0.0f) acc_f32_fp16_fast(oh[3], vt, w3, HD);
+                        };
+                        for (int blk : blks) {
+                            const int s0 = blk * kMsa2Blk;
+                            for (int ds = 0; ds < kMsa2Blk; ++ds) acc_s(s0 + ds);
+                        }
+                        for (int s = tail_start; s < seq_len; ++s) acc_s(s);
+                    } else {
                         for (int s = 0; s < seq_len; ++s) {
-                            if (sc[q][s] <= -1e29f) { sc[q][s] = 0.0f; continue; }
-                            const float e = std::exp(sc[q][s] - m[q]);
-                            sc[q][s] = e;
-                            l_val += e;
+                            if (tree_m && s >= pos_ && ((anc_mask & (1ULL << (s - pos_))) == 0ULL)) {
+                                sc[0][s] = sc[1][s] = sc[2][s] = sc[3][s] = -1e30f;
+                                continue;
+                            }
+                            const uint16_t * kt = kc + static_cast<size_t>(s) * kv_dim + static_cast<size_t>(kvh) * HD;
+                            for (int q = 0; q < 4; ++q) {
+                                const float sv = dot_f32_fp16_fast(qh[q], kt, HD) * scale;
+                                sc[q][s] = sv;
+                                if (sv > m[q]) m[q] = sv;
+                            }
                         }
-                        inv_l[q] = 1.0f / std::max(l_val, 1e-12f);
-                    }
-                    for (int s = 0; s < seq_len; ++s) {
-                        const float w0 = sc[0][s] * inv_l[0];
-                        const float w1 = sc[1][s] * inv_l[1];
-                        const float w2 = sc[2][s] * inv_l[2];
-                        const float w3 = sc[3][s] * inv_l[3];
-                        if (w0 == 0.0f && w1 == 0.0f && w2 == 0.0f && w3 == 0.0f) continue;
-                        const uint16_t * vt = vc + static_cast<size_t>(s) * kv_dim + static_cast<size_t>(kvh) * HD;
-                        if (w0 != 0.0f) acc_f32_fp16_fast(oh[0], vt, w0, HD);
-                        if (w1 != 0.0f) acc_f32_fp16_fast(oh[1], vt, w1, HD);
-                        if (w2 != 0.0f) acc_f32_fp16_fast(oh[2], vt, w2, HD);
-                        if (w3 != 0.0f) acc_f32_fp16_fast(oh[3], vt, w3, HD);
+                        float inv_l[4];
+                        for (int q = 0; q < 4; ++q) {
+                            float l_val = 0.0f;
+                            for (int s = 0; s < seq_len; ++s) {
+                                if (sc[q][s] <= -1e29f) { sc[q][s] = 0.0f; continue; }
+                                const float e = std::exp(sc[q][s] - m[q]);
+                                sc[q][s] = e;
+                                l_val += e;
+                            }
+                            inv_l[q] = 1.0f / std::max(l_val, 1e-12f);
+                        }
+                        for (int s = 0; s < seq_len; ++s) {
+                            const float w0 = sc[0][s] * inv_l[0];
+                            const float w1 = sc[1][s] * inv_l[1];
+                            const float w2 = sc[2][s] * inv_l[2];
+                            const float w3 = sc[3][s] * inv_l[3];
+                            if (w0 == 0.0f && w1 == 0.0f && w2 == 0.0f && w3 == 0.0f) continue;
+                            const uint16_t * vt = vc + static_cast<size_t>(s) * kv_dim + static_cast<size_t>(kvh) * HD;
+                            if (w0 != 0.0f) acc_f32_fp16_fast(oh[0], vt, w0, HD);
+                            if (w1 != 0.0f) acc_f32_fp16_fast(oh[1], vt, w1, HD);
+                            if (w2 != 0.0f) acc_f32_fp16_fast(oh[2], vt, w2, HD);
+                            if (w3 != 0.0f) acc_f32_fp16_fast(oh[3], vt, w3, HD);
+                        }
                     }
                     for (int q = 0; q < 4; ++q) {
                         int j = 0;
@@ -2434,6 +3054,8 @@ private:
                 }
             });
         } else {
+            const uint16_t * kc = k_cache_[l].data();
+            const uint16_t * vc = v_cache_[l].data();
             pool_.parallel_steal(B * NH, 2, [&](int idx0, int idx1) {
                 static thread_local std::vector<float> scores;
                 for (int idx = idx0; idx < idx1; ++idx) {

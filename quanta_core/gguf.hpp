@@ -484,27 +484,39 @@ public:
         pinned_bytes_ = 0;
     }
 
-    // Copies `ptr` into 64B-aligned RssAnon and immediately evicts its mmap pages.
+    using ExtAllocFn = void * (*)(void * ctx, size_t nbytes, size_t align, size_t hint_remaining);
+
+    // Copies `ptr` into 64B-aligned non-swappable Vulkan KGSL UMA (via optional ext_alloc) or RssAnon
+    // and immediately evicts its mmap pages.
     // Returns false if budget or the safe MemAvailable floor would be breached.
     bool pin_tensor(const GgufFile & gguf, const TensorInfo * & ptr,
-                    size_t max_bytes, int64_t min_avail_mib = 1100) {
+                    size_t max_bytes, int64_t min_avail_mib = 1100,
+                    ExtAllocFn ext_alloc = nullptr, void * ext_ctx = nullptr,
+                    size_t ext_hint_bytes = 128ULL * 1024 * 1024) {
         if (!ptr || !ptr->data) return false;
         const size_t nb = ptr->total_bytes();
         if (nb == 0 || pinned_bytes_ + nb > max_bytes) return false;
         if (infos_.size() >= infos_.capacity()) return false; // keep TensorInfo* pointers stable!
-        const int64_t avail = read_linux_mem_avail_mib();
-        const int64_t nb_mib = static_cast<int64_t>((nb + 1048575u) / 1048576u);
-        if (avail >= 0 && (avail - nb_mib) < min_avail_mib) return false;
 
         void * buf = nullptr;
-        if (::posix_memalign(&buf, 64, nb) != 0 || !buf) return false;
+        bool owned_externally = false;
+        if (ext_alloc) {
+            buf = ext_alloc(ext_ctx, nb, 64, ext_hint_bytes);
+            if (buf) owned_externally = true;
+        }
+        if (!buf) {
+            const int64_t avail = read_linux_mem_avail_mib();
+            const int64_t nb_mib = static_cast<int64_t>((nb + 1048575u) / 1048576u);
+            if (avail >= 0 && (avail - nb_mib) < min_avail_mib) return false;
+            if (::posix_memalign(&buf, 64, nb) != 0 || !buf) return false;
+        }
         std::memcpy(buf, ptr->data, nb);
         evict_mmap_range(gguf, ptr);
 
         TensorInfo copy = *ptr;
         copy.data = static_cast<const uint8_t *>(buf);
         infos_.push_back(std::move(copy));
-        bufs_.push_back(buf);
+        if (!owned_externally) bufs_.push_back(buf);
         ptr = &infos_.back();
         pinned_bytes_ += nb;
         return true;

@@ -5,6 +5,7 @@ import '../../../data/services/apple_engine_ffi.dart';
 import '../../../data/services/native_engine.dart';
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/chat_settings.dart';
+import '../../core/quanta_motion.dart';
 import '../chat/chat_view_model.dart';
 import 'usb_dialog.dart';
 
@@ -28,12 +29,17 @@ class _EngineSheetState extends State<EngineSheet> {
   late final _model = TextEditingController(
     text: _vm.settings.model == 'local' ? '' : _vm.settings.model,
   );
+  final _modelSearch = TextEditingController();
+  String _modelQuery = '';
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _vm.refreshMemory();
+      if (mounted) {
+        _vm.refreshMemory();
+        _vm.refreshLocalModels();
+      }
     });
   }
 
@@ -42,7 +48,75 @@ class _EngineSheetState extends State<EngineSheet> {
     _endpoint.dispose();
     _key.dispose();
     _model.dispose();
+    _modelSearch.dispose();
     super.dispose();
+  }
+
+  String? _pairedCompanionLabel(LocalModel model, List<LocalModel> companions) {
+    final lower = model.name.toLowerCase();
+    if (lower.contains('qwen4') ||
+        lower.contains('qwen-4') ||
+        lower.contains('qwen_4')) {
+      final mtp = companions
+          .where((c) => c.name.toLowerCase().contains('mtp') &&
+              c.name.toLowerCase().contains('qwen4'))
+          .firstOrNull;
+      if (mtp != null) {
+        return 'MTP · ${mtp.sizeLabel(_vm.settings.language)}';
+      }
+      final e3 = companions
+          .where((c) => c.name.toLowerCase().contains('eagle3') &&
+              c.name.toLowerCase().contains('qwen4'))
+          .firstOrNull;
+      if (e3 != null) {
+        return 'EAGLE-3 · ${e3.sizeLabel(_vm.settings.language)}';
+      }
+    } else if (lower.contains('minicpm5') ||
+        lower.contains('minicpm-5') ||
+        lower.contains('minicpm_5')) {
+      final pred = companions
+          .where((c) => c.name.toLowerCase().contains('prefetch'))
+          .firstOrNull;
+      if (pred != null) {
+        return 'Prefetch 2L · ${pred.sizeLabel(_vm.settings.language)}';
+      }
+    }
+    return null;
+  }
+
+  Future<void> _purgeRam() async {
+    final res = await _vm.purgeRam();
+    if (!mounted) return;
+    if (res == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.tr(
+              'RAM purge unavailable on this device.',
+              'Purge RAM indisponible sur cet appareil.',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    final freedMib = (res.freedBytes / (1024 * 1024)).round();
+    final availGib = (res.afterBytes / 1073741824).toStringAsFixed(2);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          freedMib > 0
+              ? context.tr(
+                  'Freed +$freedMib MiB · $availGib GiB RAM available (${res.killedCount} bg apps trimmed)',
+                  '+$freedMib Mio libérés · $availGib Gio RAM dispo (${res.killedCount} apps arrière-plan)',
+                )
+              : context.tr(
+                  'Background apps trimmed · $availGib GiB RAM available',
+                  'Arrière-plan purgé · $availGib Gio RAM disponible',
+                ),
+        ),
+      ),
+    );
   }
 
   Future<void> _import() async {
@@ -156,6 +230,9 @@ class _EngineSheetState extends State<EngineSheet> {
           builder: (context, _) {
             return ListView(
               controller: scrollController,
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
               padding: EdgeInsets.fromLTRB(
                 16,
                 4,
@@ -163,21 +240,14 @@ class _EngineSheetState extends State<EngineSheet> {
                 24 + MediaQuery.viewInsetsOf(context).bottom,
               ),
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        context.tr('Models and engine', 'Modèles et moteur'),
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: context.tr('Close models', 'Fermer les modèles'),
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close_rounded),
-                    ),
-                  ],
+                QuantaSheetHeader(
+                  title: context.tr('Models and engine', 'Modèles et moteur'),
+                  closeTooltip: context.tr(
+                    'Close models',
+                    'Fermer les modèles',
+                  ),
                 ),
+                const SizedBox(height: 12),
                 if (_vm.showLocalLibrary) ...[
                   SegmentedButton<bool>(
                     segments: [
@@ -186,12 +256,12 @@ class _EngineSheetState extends State<EngineSheet> {
                         label: Text(
                           context.tr('On this phone', 'Sur le téléphone'),
                         ),
-                        icon: Icon(Icons.phone_android_outlined),
+                        icon: const Icon(Icons.phone_android_outlined),
                       ),
                       ButtonSegment(
                         value: false,
                         label: Text(context.tr('Server', 'Serveur')),
-                        icon: Icon(Icons.dns_outlined),
+                        icon: const Icon(Icons.dns_outlined),
                       ),
                     ],
                     selected: {_vm.settings.useEmbedded},
@@ -199,6 +269,7 @@ class _EngineSheetState extends State<EngineSheet> {
                     onSelectionChanged: _vm.isLoading || _vm.isImporting
                         ? null
                         : (values) {
+                            HapticFeedback.selectionClick();
                             _vm.updateSettings(
                               _vm.settings.copyWith(useEmbedded: values.single),
                             );
@@ -207,10 +278,28 @@ class _EngineSheetState extends State<EngineSheet> {
                   ),
                   const SizedBox(height: 16),
                 ],
-                if (_vm.settings.useEmbedded)
-                  ..._localSection(context)
-                else
-                  ..._serverSection(context),
+                AnimatedSwitcher(
+                  duration: QuantaMotion.medium,
+                  switchInCurve: QuantaMotion.spring,
+                  switchOutCurve: Curves.easeInCubic,
+                  transitionBuilder: (child, anim) => FadeTransition(
+                    opacity: anim,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, 0.02),
+                        end: Offset.zero,
+                      ).animate(anim),
+                      child: child,
+                    ),
+                  ),
+                  child: Column(
+                    key: ValueKey(_vm.settings.useEmbedded),
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: _vm.settings.useEmbedded
+                        ? _localSection(context)
+                        : _serverSection(context),
+                  ),
+                ),
                 if (_vm.engineError case final error?)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
@@ -242,9 +331,13 @@ class _EngineSheetState extends State<EngineSheet> {
     }
     final busy = _vm.isLoading || _vm.isImporting || _vm.isBenchmarking;
     final active = _vm.localModel;
-    final models = _vm.localFiles
+    final allModels = _vm.localFiles
         .where((file) => !file.isProjector && !file.isCompanion)
         .toList();
+    final mq = _modelQuery.trim().toLowerCase();
+    final models = mq.isEmpty
+        ? allModels
+        : allModels.where((f) => f.name.toLowerCase().contains(mq)).toList();
     final companions = _vm.localFiles
         .where((file) => file.isCompanion)
         .toList();
@@ -252,6 +345,7 @@ class _EngineSheetState extends State<EngineSheet> {
         .where((file) => file.isProjector)
         .toList();
     final progress = _vm.importProgress;
+    final dirs = _vm.modelDirectories;
     return [
       if (_vm.isLoading ||
           _vm.connectionState == EngineConnectionState.connected)
@@ -306,18 +400,130 @@ class _EngineSheetState extends State<EngineSheet> {
         OutlinedButton.icon(
           onPressed: () => showDialog<void>(
             context: context,
-            builder: (_) => UsbDialog(session: session),
+            builder: (_) => UsbDialog(
+              session: session,
+              onRotateKey: _vm.rotateUsbApiKey,
+            ),
           ),
           icon: const Icon(Icons.usb_rounded),
-          label: Text(context.tr('USB server', 'Serveur USB')),
+          label: Text(
+            context.tr(
+              'USB Server (:8080 · OpenCode / Claude)',
+              'Serveur USB (:8080 · OpenCode / Claude)',
+            ),
+          ),
         ),
-      FilledButton.icon(
-        onPressed: busy ? null : _import,
-        icon: const Icon(Icons.file_open_outlined),
-        label: Text(
-          context.tr('Import GGUF / .pack files', 'Importer GGUF / .pack'),
-        ),
+      const SizedBox(height: 6),
+      Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: busy ? null : _import,
+              icon: const Icon(Icons.file_open_outlined),
+              label: Text(
+                context.tr('Import GGUF / .pack', 'Importer GGUF / .pack'),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          IconButton.filledTonal(
+            tooltip: context.tr('Rescan model folders', 'Rescanner les dossiers'),
+            onPressed: busy ? null : _vm.refreshLocalModels,
+            icon: const Icon(Icons.folder_open_rounded),
+          ),
+        ],
       ),
+      if (dirs != null && dirs.dropFolder.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.surfaceContainerHighest.withValues(alpha: 0.45),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: Theme.of(context).dividerColor.withValues(alpha: 0.5),
+            ),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.drive_file_move_outline, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      context.tr(
+                        'Zero-copy USB / Files drop folder',
+                        'Dossier direct USB / Fichiers (0 copie)',
+                      ),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Text(
+                      dirs.dropFolder.replaceFirst('/storage/emulated/0', ''),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: context.tr('Copy folder path', 'Copier le chemin'),
+                icon: const Icon(Icons.copy_outlined, size: 17),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: dirs.dropFolder));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        context.tr(
+                          'Model folder path copied',
+                          'Chemin du dossier modèles copié',
+                        ),
+                      ),
+                      duration: const Duration(seconds: 2),
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ],
+      if (allModels.length >= 3) ...[
+        const SizedBox(height: 8),
+        TextField(
+          controller: _modelSearch,
+          decoration: InputDecoration(
+            prefixIcon: const Icon(Icons.search_rounded, size: 19),
+            suffixIcon: _modelQuery.isNotEmpty
+                ? IconButton(
+                    icon: const Icon(Icons.clear_rounded, size: 17),
+                    onPressed: () {
+                      _modelSearch.clear();
+                      setState(() => _modelQuery = '');
+                    },
+                  )
+                : null,
+            hintText: context.tr(
+              'Filter ${allModels.length} models…',
+              'Filtrer ${allModels.length} modèles…',
+            ),
+            isDense: true,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          onChanged: (v) => setState(() => _modelQuery = v),
+        ),
+      ],
       if (_vm.isImporting) ...[
         const SizedBox(height: 10),
         LinearProgressIndicator(
@@ -341,12 +547,12 @@ class _EngineSheetState extends State<EngineSheet> {
               ),
           ],
         ),
-      ] else if (models.isEmpty) ...[
+      ] else if (allModels.isEmpty) ...[
         const SizedBox(height: 8),
         Text(
           context.tr(
-            'Import a GGUF model (Qwen4, MiniCPM5, or Inkling). You can also import companion .pack / EAGLE-3 drafters and mmproj vision files — Tarkh pairs them automatically.',
-            'Importez un modèle GGUF (Qwen4, MiniCPM5 ou Inkling). Vous pouvez aussi importer les drafters .pack / EAGLE-3 et fichiers mmproj vision — Tarkh les associe automatiquement.',
+            'Import a GGUF model (Qwen4, MiniCPM5, or Inkling) or drop files directly into the USB folder above. Companion .pack / MTP drafters pair automatically.',
+            'Importez un modèle GGUF (Qwen4, MiniCPM5 ou Inkling) ou déposez les fichiers directement dans le dossier USB ci-dessus. Les drafters .pack / MTP sont associés automatiquement.',
           ),
         ),
       ],
@@ -357,6 +563,7 @@ class _EngineSheetState extends State<EngineSheet> {
           active?.id == file.id &&
               (_vm.isLoading ||
                   _vm.connectionState == EngineConnectionState.connected),
+          _pairedCompanionLabel(file, companions),
         ),
       if (companions.isNotEmpty)
         ExpansionTile(
@@ -778,17 +985,91 @@ class _EngineSheetState extends State<EngineSheet> {
           children: [
             ListTile(
               contentPadding: EdgeInsets.zero,
-              title: Text(context.tr('Phone memory', 'Mémoire du téléphone')),
+              title: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      context.tr('Phone memory', 'Mémoire du téléphone'),
+                    ),
+                  ),
+                  if ((memory?.vkLockedMib ?? 0) > 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF2D6A4F).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        'Vulkan ${(memory!.vkLockedMib / 1024).toStringAsFixed(1)}G',
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF2D6A4F),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
               subtitle: Text(
-                context.tr(
-                  '$available available of $total',
-                  '$available disponibles sur $total',
-                ),
+                memory != null && memory.swapUsed > 64 * 1024 * 1024
+                    ? context.tr(
+                        '$available free of $total · ZRAM ${size(memory.swapUsed)}',
+                        '$available dispo sur $total · ZRAM ${size(memory.swapUsed)}',
+                      )
+                    : context.tr(
+                        '$available available of $total',
+                        '$available disponibles sur $total',
+                      ),
               ),
               trailing: IconButton(
                 tooltip: context.tr('Refresh memory', 'Actualiser la mémoire'),
                 onPressed: _vm.refreshMemory,
                 icon: const Icon(Icons.refresh_rounded),
+              ),
+            ),
+            if (memory != null && memory.total > 0) ...[
+              Padding(
+                padding: const EdgeInsets.only(right: 8, bottom: 8),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    minHeight: 6,
+                    value: ((memory.total - memory.available) / memory.total)
+                        .clamp(0.0, 1.0),
+                  ),
+                ),
+              ),
+            ],
+            Padding(
+              padding: const EdgeInsets.only(right: 8, bottom: 6),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: _vm.purgingRam ? null : _purgeRam,
+                    icon: _vm.purgingRam
+                        ? const SizedBox.square(
+                            dimension: 15,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.cleaning_services_outlined, size: 17),
+                    label: Text(
+                      context.tr('Purge background RAM', 'Purger la RAM'),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: _vm.openAirplaneSettings,
+                    icon: const Icon(Icons.airplanemode_active_rounded, size: 17),
+                    label: Text(
+                      context.tr('Airplane mode', 'Mode avion'),
+                    ),
+                  ),
+                ],
               ),
             ),
             if (_vm.localModel != null)
@@ -934,53 +1215,106 @@ class _EngineSheetState extends State<EngineSheet> {
     );
   }
 
-  Widget _modelTile(LocalModel file, bool busy, bool active) => ListTile(
-    selected: active,
-    leading: Icon(active ? Icons.memory_rounded : Icons.memory_outlined),
-    title: Text(file.name),
-    subtitle: Text(
-      file.parts > 1
-          ? context.tr(
-              '${file.sizeLabel(_vm.settings.language)} · ${file.parts} shards',
-              '${file.sizeLabel(_vm.settings.language)} · ${file.parts} parties',
-            )
-          : file.sizeLabel(_vm.settings.language),
-    ),
-    onTap: busy || active ? null : () => _vm.loadModel(file),
-    trailing: PopupMenuButton<String>(
-      tooltip: context.tr('Model options', 'Options du modèle'),
-      enabled: !busy,
-      onSelected: (action) {
-        if (action == 'vision') {
-          _chooseProjector(file);
-        } else {
-          _delete(file);
-        }
-      },
-      itemBuilder: (_) => [
-        if (!file.requiresQuantaCore)
-          PopupMenuItem(
-            value: 'vision',
-            child: Text(
-              context.tr(
-                'Load with a projector…',
-                'Charger avec un projecteur…',
+  Widget _modelTile(
+    LocalModel file,
+    bool busy,
+    bool active,
+    String? pairedDrafter,
+  ) {
+    final sizeText = file.parts > 1
+        ? context.tr(
+            '${file.sizeLabel(_vm.settings.language)} · ${file.parts} shards',
+            '${file.sizeLabel(_vm.settings.language)} · ${file.parts} parties',
+          )
+        : file.sizeLabel(_vm.settings.language);
+    final srcBadge = file.isFromFolder
+        ? context.tr('USB Folder', 'Dossier USB')
+        : context.tr('Imported', 'Importé');
+    return ListTile(
+      selected: active,
+      leading: Icon(active ? Icons.memory_rounded : Icons.memory_outlined),
+      title: Text(file.name),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('$sizeText · $srcBadge'),
+          if (pairedDrafter != null)
+            Text(
+              '⚡ $pairedDrafter',
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF2D6A4F),
               ),
             ),
+        ],
+      ),
+      onTap: busy || active ? null : () => _vm.loadModel(file),
+      trailing: PopupMenuButton<String>(
+        tooltip: context.tr('Model options', 'Options du modèle'),
+        enabled: !busy,
+        onSelected: (action) {
+          if (action == 'vision') {
+            _chooseProjector(file);
+          } else {
+            _delete(file);
+          }
+        },
+        itemBuilder: (_) => [
+          if (!file.requiresQuantaCore)
+            PopupMenuItem(
+              value: 'vision',
+              child: Text(
+                context.tr(
+                  'Load with a projector…',
+                  'Charger avec un projecteur…',
+                ),
+              ),
+            ),
+          PopupMenuItem(
+            value: 'delete',
+            enabled: !active,
+            child: Text(
+              file.isFromFolder
+                  ? context.tr('Delete file', 'Supprimer le fichier')
+                  : context.tr('Remove the copy', 'Retirer la copie'),
+            ),
           ),
-        PopupMenuItem(
-          value: 'delete',
-          enabled: !active,
-          child: Text(context.tr('Remove the copy', 'Retirer la copie')),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
 
   List<Widget> _serverSection(BuildContext context) {
     final modelIds = _vm.remoteModels.map((model) => model.id).toList();
     final selected = _model.text.trim();
     return [
+      Text(
+        context.tr('Quick presets', 'Préréglages rapides'),
+        style: Theme.of(context).textTheme.labelMedium,
+      ),
+      const SizedBox(height: 6),
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          for (final preset in const [
+            ('Tarkh :8080', 'http://127.0.0.1:8080/v1'),
+            ('Ollama :11434', 'http://127.0.0.1:11434/v1'),
+            ('LM Studio :1234', 'http://127.0.0.1:1234/v1'),
+          ])
+            ActionChip(
+              label: Text(preset.$1, style: const TextStyle(fontSize: 12)),
+              onPressed: () {
+                _endpoint.text = preset.$2;
+                _connect();
+              },
+            ),
+        ],
+      ),
+      const SizedBox(height: 10),
       TextField(
         controller: _endpoint,
         keyboardType: TextInputType.url,

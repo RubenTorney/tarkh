@@ -13,15 +13,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class ModelLibrary(context: Context, private val strings: NativeStrings) {
     private val resolver = context.contentResolver
     private val root = File(context.noBackupFilesDir, "gguf").apply { mkdirs() }
+    @Suppress("DEPRECATION")
+    val dropRoot: File = (
+        context.externalMediaDirs.firstOrNull()?.let { File(it, "models") }
+            ?: context.getExternalFilesDir("models")
+            ?: File(context.noBackupFilesDir, "models")
+        ).apply { mkdirs() }
 
     data class Entry(
         val file: File,
         val parts: List<File>,
         val projector: Boolean,
         val companion: Boolean = false,
+        val source: String = "imported",
     ) {
         val group: String get() = file.parentFile!!.name
-        val id: String get() = "$group/${file.name}"
+        val id: String get() = if (source == "folder") "folder:$group/${file.name}" else "$group/${file.name}"
 
         fun toMap() = mapOf(
             "id" to id,
@@ -30,6 +37,8 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
             "projector" to projector,
             "companion" to companion,
             "parts" to parts.size,
+            "source" to source,
+            "directory" to (file.parentFile?.path ?: ""),
         )
     }
 
@@ -38,10 +47,36 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
     private val shard = Regex("""(.+)-(\d{5})-of-(\d{5})\.gguf""", RegexOption.IGNORE_CASE)
     private val projectorName = Regex("""(^|[-_. ])mmproj([-_. ]|$)""", RegexOption.IGNORE_CASE)
 
-    fun entries(): List<Entry> = root.listFiles().orEmpty()
-        .filter { it.isDirectory && !it.name.startsWith('.') }
-        .flatMap { entriesIn(it) }
-        .sortedBy { it.file.name.lowercase() }
+    fun directoryInfo(): Map<String, String> = mapOf(
+        "dropFolder" to dropRoot.path,
+        "internalFolder" to root.path,
+    )
+
+    fun companionSearchDirs(model: Entry): List<File> {
+        val dirs = linkedSetOf<File>()
+        model.file.parentFile?.let(dirs::add)
+        dirs.add(dropRoot)
+        dropRoot.listFiles().orEmpty()
+            .filter { it.isDirectory && !it.name.startsWith('.') }
+            .forEach(dirs::add)
+        root.listFiles().orEmpty()
+            .filter { it.isDirectory && !it.name.startsWith('.') }
+            .forEach(dirs::add)
+        return dirs.toList()
+    }
+
+    fun entries(): List<Entry> {
+        val imported = root.listFiles().orEmpty()
+            .filter { it.isDirectory && !it.name.startsWith('.') }
+            .flatMap { entriesIn(it, source = "imported") }
+        val dropTop = entriesIn(dropRoot, source = "folder")
+        val dropSub = dropRoot.listFiles().orEmpty()
+            .filter { it.isDirectory && !it.name.startsWith('.') }
+            .flatMap { entriesIn(it, source = "folder") }
+        return (dropTop + dropSub + imported)
+            .distinctBy { it.file.canonicalPath }
+            .sortedBy { it.file.name.lowercase() }
+    }
 
     fun requireEntry(id: String, projector: Boolean): Entry =
         entries().firstOrNull { it.id == id && it.projector == projector && !it.companion }
@@ -68,7 +103,10 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
         val entry = entries().firstOrNull { it.id == id }
             ?: error(strings.text("The file is already missing from the library.", "Le fichier est déjà absent de la bibliothèque."))
         entry.parts.forEach { check(it.delete()) { strings.text("Could not remove ${it.name}.", "Impossible de supprimer ${it.name}.") } }
-        entry.file.parentFile?.delete()
+        val parent = entry.file.parentFile
+        if (parent != null && parent != dropRoot && parent != root) {
+            parent.delete()
+        }
     }
 
     fun import(
@@ -170,13 +208,22 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
             .forEach { it.deleteRecursively() }
     }
 
-    private fun entriesIn(folder: File): List<Entry> {
+    private fun entriesIn(folder: File, source: String = "imported"): List<Entry> {
         val allFiles = folder.listFiles().orEmpty().filter { it.isFile }
         val ggufFiles = allFiles.filter { it.extension.equals("gguf", true) }
         val partsByModel = ggufFiles.mapNotNull { file -> shard.matchEntire(file.name)?.let { it to file } }
             .groupBy { (match, _) -> match.groupValues[1].lowercase() }
         val standalone = ggufFiles.filter { !shard.matches(it.name) }
-            .map { Entry(it, listOf(it), projectorName.containsMatchIn(it.name), companion = false) }
+            .map {
+                val isCompGguf = isCompanionGgufName(it.name)
+                Entry(
+                    it,
+                    listOf(it),
+                    projector = !isCompGguf && projectorName.containsMatchIn(it.name),
+                    companion = isCompGguf,
+                    source = source,
+                )
+            }
         val split = partsByModel.values.mapNotNull { parts ->
             val count = parts.first().first.groupValues[3].toInt()
             val sorted = parts.sortedBy { (match, _) -> match.groupValues[2].toInt() }
@@ -185,10 +232,10 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
                     pair.first.groupValues[3].toInt() != count
             }) return@mapNotNull null
             val filesInModel = sorted.map { it.second }
-            Entry(filesInModel.first(), filesInModel, projector = false, companion = false)
+            Entry(filesInModel.first(), filesInModel, projector = false, companion = false, source = source)
         }
         val companions = allFiles.filter { isSupportedCompanionName(it.name) }
-            .map { Entry(it, listOf(it), projector = false, companion = true) }
+            .map { Entry(it, listOf(it), projector = false, companion = true, source = source) }
         return standalone + split + companions
     }
 
@@ -238,6 +285,16 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
                 "Sélectionnez un fichier .gguf, .pack (DFlash2/EAGLE-3), .bin EAGLE-3 ou .safetensors valide.",
             )
         }
+    }
+
+    private fun isCompanionGgufName(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.endsWith(".gguf") &&
+            (lower.startsWith("mtp-") ||
+                lower.startsWith("mtp_") ||
+                lower.contains("-mtp-") ||
+                lower.contains("_mtp_") ||
+                lower.contains("dspark"))
     }
 
     private fun isCompanionBinName(name: String): Boolean =

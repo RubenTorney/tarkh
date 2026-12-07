@@ -5,9 +5,14 @@ import '../../../data/services/native_engine.dart';
 import '../../../domain/models/app_language.dart';
 
 class UsbDialog extends StatefulWidget {
-  const UsbDialog({super.key, required this.session});
+  const UsbDialog({
+    super.key,
+    required this.session,
+    this.onRotateKey,
+  });
 
   final EngineSession session;
+  final Future<String?> Function()? onRotateKey;
 
   @override
   State<UsbDialog> createState() => _UsbDialogState();
@@ -15,6 +20,8 @@ class UsbDialog extends StatefulWidget {
 
 class _UsbDialogState extends State<UsbDialog> {
   bool _showKey = false;
+  bool _rotating = false;
+  late String _activeKey = widget.session.key;
 
   void _copy(String label, String text) {
     Clipboard.setData(ClipboardData(text: text));
@@ -26,22 +33,53 @@ class _UsbDialogState extends State<UsbDialog> {
     );
   }
 
+  Future<void> _rotate() async {
+    final cb = widget.onRotateKey;
+    if (cb == null || _rotating) return;
+    setState(() => _rotating = true);
+    try {
+      final fresh = await cb();
+      if (fresh != null && mounted) {
+        setState(() => _activeKey = fresh);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              context.tr(
+                'New API key saved (reload model to activate)',
+                'Nouvelle clé enregistrée (rechargez le modèle)',
+              ),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _rotating = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final command = 'adb -d forward tcp:8080 tcp:${widget.session.port}';
+    final port = widget.session.port;
+    final command = 'adb -d forward tcp:8080 tcp:$port';
     const endpoint = 'http://127.0.0.1:8080/v1';
-    final key = widget.session.key;
+    final key = _activeKey;
 
     final openCodeConfig =
         '{\n'
         '  "provider": {\n'
-        '    "quanta-phone": {\n'
+        '    "tarkh-phone": {\n'
         '      "npm": "@ai-sdk/openai-compatible",\n'
         '      "options": {\n'
         '        "baseURL": "$endpoint",\n'
         '        "apiKey": "$key"\n'
         '      },\n'
-        '      "models": { "quanta-local": { "name": "Tarkh Phone GPU" } }\n'
+        '      "models": {\n'
+        '        "quanta-local": {\n'
+        '          "name": "Tarkh Phone GPU",\n'
+        '          "tool_call": true,\n'
+        '          "limit": { "context": 16384, "output": 4096 }\n'
+        '        }\n'
+        '      }\n'
         '    }\n'
         '  }\n'
         '}';
@@ -52,18 +90,48 @@ class _UsbDialogState extends State<UsbDialog> {
         'export OPENAI_API_KEY="$key"\n'
         'export OPENAI_MODEL="quanta-local"';
 
+    final clineConfig =
+        'Provider: OpenAI Compatible\n'
+        'Base URL: $endpoint\n'
+        'API Key:  $key\n'
+        'Model ID: quanta-local';
+
     final curlCmd =
         'curl -s $endpoint/chat/completions \\\n'
         '  -H "Authorization: Bearer $key" \\\n'
         '  -H "Content-Type: application/json" \\\n'
         '  -d \'{"model":"quanta-local","messages":[{"role":"user","content":"Hello from USB GPU!"}]}\'';
 
+    const boostCmd = './bin/tarkh-usb-boost.sh --aggressive';
+
     return AlertDialog(
-      title: Text(
-        context.tr(
-          'USB Compute Server (External Phone GPU)',
-          'Serveur de calcul USB (GPU externe)',
-        ),
+      title: Row(
+        children: [
+          Expanded(
+            child: Text(
+              context.tr(
+                'USB Compute Server',
+                'Serveur USB-C (GPU Externe)',
+              ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: const Color(0xFF2D6A4F).withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              port == 8080 ? '● :8080' : '● :$port',
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF2D6A4F),
+              ),
+            ),
+          ),
+        ],
       ),
       content: SingleChildScrollView(
         child: Column(
@@ -72,13 +140,14 @@ class _UsbDialogState extends State<UsbDialog> {
           children: [
             Text(
               context.tr(
-                'Use this phone as a private external inference server over USB3 for Claude Code, OpenCode, Continue, or any OpenAI-compatible tool.',
-                'Utilisez ce téléphone comme serveur d’inférence externe privé en USB3 pour Claude Code, OpenCode, Continue ou tout outil compatible OpenAI.',
+                'Fixed port & persistent API key: configure OpenCode, Claude Code, or Cline once — switching models keeps the exact same endpoint.',
+                'Port fixe & clé API persistante : configurez OpenCode, Claude Code ou Cline une seule fois — changer de modèle garde la même adresse.',
               ),
+              style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 10),
             _copyable(
-              context.tr('1. USB tunnel (ADB)', '1. Tunnel USB (ADB)'),
+              context.tr('1. One-time USB tunnel (ADB)', '1. Tunnel USB unique (ADB)'),
               command,
             ),
             _copyable(
@@ -94,12 +163,18 @@ class _UsbDialogState extends State<UsbDialog> {
                 Expanded(
                   child: Text(
                     context.tr(
-                      'Session API key',
-                      'Clé API de cette session',
+                      'Persistent API key',
+                      'Clé API persistante',
                     ),
                     style: const TextStyle(fontWeight: FontWeight.w500),
                   ),
                 ),
+                if (widget.onRotateKey != null)
+                  IconButton(
+                    tooltip: context.tr('Rotate API key', 'Renouveler la clé'),
+                    icon: const Icon(Icons.refresh_rounded, size: 19),
+                    onPressed: _rotating ? null : _rotate,
+                  ),
                 IconButton(
                   tooltip: context.tr(
                     'Show or hide API key',
@@ -131,7 +206,7 @@ class _UsbDialogState extends State<UsbDialog> {
             Text(
               context.tr(
                 '1-tap presets for dev tools',
-                'Configurations prêtes à coller',
+                'Configurations 1-clic',
               ),
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
@@ -141,19 +216,29 @@ class _UsbDialogState extends State<UsbDialog> {
               runSpacing: 8,
               children: [
                 OutlinedButton.icon(
-                  onPressed: () => _copy('OpenCode config', openCodeConfig),
+                  onPressed: () => _copy('OpenCode JSON', openCodeConfig),
                   icon: const Icon(Icons.code_rounded, size: 16),
-                  label: const Text('OpenCode JSON'),
+                  label: const Text('OpenCode'),
                 ),
                 OutlinedButton.icon(
-                  onPressed: () => _copy('Shell / Claude env', claudeEnv),
+                  onPressed: () => _copy('Claude / Shell env', claudeEnv),
                   icon: const Icon(Icons.terminal_rounded, size: 16),
-                  label: const Text('Shell / CLI'),
+                  label: const Text('Claude / Shell'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _copy('Cline / Roo settings', clineConfig),
+                  icon: const Icon(Icons.extension_outlined, size: 16),
+                  label: const Text('Cline / Roo'),
                 ),
                 OutlinedButton.icon(
                   onPressed: () => _copy('curl test', curlCmd),
                   icon: const Icon(Icons.bolt_rounded, size: 16),
-                  label: const Text('curl test'),
+                  label: const Text('curl'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _copy('RAM Boost command', boostCmd),
+                  icon: const Icon(Icons.flight_takeoff_rounded, size: 16),
+                  label: Text(context.tr('RAM Boost', 'Boost RAM')),
                 ),
               ],
             ),

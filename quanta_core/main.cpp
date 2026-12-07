@@ -49,6 +49,7 @@ int main(int argc, char ** argv) {
     int prefetch_k = 16;
     int prefetch_horizon = 0;  // 0 = auto (2 if predictor filename has 2L, else 1)
     int io_threads = 2;
+    int kv_sparse_k = 0;
     bool repack_q4_inplace = false;
     bool unpack_q4_inplace = false;
     int port = 0;
@@ -106,6 +107,7 @@ int main(int argc, char ** argv) {
         else if (a == "--kv-ram-hot" && i + 1 < argc) opts.kv_ram_hot_tokens = std::atoi(argv[++i]);
         else if (a == "--kv-cold-q4") opts.kv_cold_q4 = true;
         else if (a == "--kv-k8v4") opts.kv_k8v4 = true;
+        else if (a == "--kv-sparse-k" && i + 1 < argc) { kv_sparse_k = std::atoi(argv[++i]); opts.kv_sparse_k = std::max(0, kv_sparse_k); }
         else if (a == "--ple-cache-mib" && i + 1 < argc) opts.ple_cache_mib = std::atoi(argv[++i]);
         else if (a == "--embd-cache-mib" && i + 1 < argc) opts.embd_cache_mib = std::atoi(argv[++i]);
         else if (a == "--expert-cache-mib" && i + 1 < argc) expert_cache_mib = std::atoi(argv[++i]);
@@ -132,6 +134,8 @@ int main(int argc, char ** argv) {
         else if (a == "--moe-k-min" && i + 1 < argc) opts.moe_k_min = std::atoi(argv[++i]);
         else if (a == "--moe-spec-budget" && i + 1 < argc) opts.moe_spec_budget = std::atoi(argv[++i]);
         else if (a == "--no-tmac") opts.use_tmac = false;
+        else if (a == "--vk-lock") opts.vk_lock = true;
+        else if (a == "--no-vk-lock") opts.vk_lock = false;
         else if (a == "--loop-k-decay") opts.loop_k_decay = true;
         else if (a == "--ctx-probe-warm") ctx_probe_warm = true;
         else if (a == "--draft-model" && i + 1 < argc) draft_model_path = argv[++i];
@@ -345,8 +349,11 @@ int main(int argc, char ** argv) {
         mopts.prefetch_pred_path = prefetch_pred_path;
         mopts.codec_spec = opts.codec_spec;
         mopts.use_tmac = opts.use_tmac;
+        mopts.vk_lock = opts.vk_lock;
         mopts.moe_spec_budget = opts.moe_spec_budget;
         mopts.hot_head_tau = opts.hot_head_tau;
+        mopts.kv_k8v4 = opts.kv_k8v4;
+        mopts.kv_sparse_k = std::max(0, kv_sparse_k);
         // Auto-detect companion 2L or 1L expert_prefetch_predictor.safetensors next to the GGUF if not explicitly provided!
         if (mopts.prefetch_pred_path.empty() && (mopts.expert_cache_mib > 0 || mopts.ram_reserve_mib > 0)) {
             const size_t slash = model_path.find_last_of('/');
@@ -515,10 +522,11 @@ int main(int argc, char ** argv) {
             return 0;
         }
 
-        std::printf("quanta_core [minicpm5_moe] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) | pred=%d (h=%d, k=%d, io=%d) | e3=%d | dspark=%s | embd=%dM | codec=%s\n",
+        std::printf("quanta_core [minicpm5_moe] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d kv=%s msa2_k=%d | pin=%dM lru=%dM (%d slots) vk_lock=%dM | pred=%d (h=%d, k=%d, io=%d) | e3=%d | dspark=%s | embd=%dM | codec=%s\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
                     pool.n_threads(), cpm.config().n_layer, cpm.config().n_expert, cpm.config().n_expert_used,
-                    cpm.config().max_ctx, cpm.dense_pinned_mib(), cpm.expert_cache_mib(), cpm.expert_cache_slots(),
+                    cpm.config().max_ctx, mopts.kv_k8v4 ? "k8v4" : "fp16", mopts.kv_sparse_k,
+                    cpm.dense_pinned_mib(), cpm.expert_cache_mib(), cpm.expert_cache_slots(), cpm.vk_locked_mib(),
                     cpm.prefetch_predictor_loaded() ? 1 : 0, mopts.prefetch_horizon, mopts.prefetch_k, mopts.io_threads,
                     cpm_e3.loaded() ? 1 : 0,
                     dspark.loaded() ? (std::to_string(static_cast<int>(dspark.model_mem_mib())) + "M").c_str() : "off",
@@ -992,10 +1000,10 @@ int main(int argc, char ** argv) {
             }
             auto t1 = Clock::now();
             double load_s = std::chrono::duration<double>(t1 - t0).count();
-            std::printf("quanta_core [qwen4exp] server loaded %s (%.2f GiB) in %.2fs | threads=%d | E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d | E3=%d | DF2=%d (tree=%d) | MTP=%d | lookup=%d\n",
+            std::printf("quanta_core [qwen4exp] server loaded %s (%.2f GiB) in %.2fs | threads=%d | E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) vk_lock=%dM | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d | E3=%d | DF2=%d (tree=%d) | MTP=%d | lookup=%d\n",
                         model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
                         pool.n_threads(), q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
-                        q4.dense_pinned_mib(), q4.expert_cache_mib(), q4.expert_cache_slots(),
+                        q4.dense_pinned_mib(), q4.expert_cache_mib(), q4.expert_cache_slots(), q4.vk_locked_mib(),
                         q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, q4.embd_cache_enabled() ? opts.embd_cache_mib : 0,
                         q4.latin_active() ? opts.codec_spec.c_str() : "full", q4.config().hadamard_moe_mask, opts.kv_k8v4 ? 1 : 0,
                         srv_e3.loaded() ? 1 : 0, srv_df2.loaded() ? 1 : 0, spec_tree ? 1 : 0, srv_mtp.loaded() ? 1 : 0, opts.lookup_max_t);
@@ -1062,13 +1070,13 @@ int main(int argc, char ** argv) {
             std::printf("quanta_core [qwen4exp] loaded native MTP drafter %s in %.2fs (spec_k=%d, min_p=%.2f, draft_vocab=16384)\n",
                         draft_model_path.c_str(), mtp_s, spec_k, spec_min_p);
         }
-        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d | lookup=%d | E3=%d | DF2=%d | prepack=%d pack_q4=%d | adreno=%d\n",
+        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) vk_lock=%dM | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d qsa_k=%d | lookup=%d | E3=%d | DF2=%d | prepack=%d pack_q4=%d | adreno=%d\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s, pool.n_threads(),
                     q4.config().n_layer, q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
-                    q4.dense_pinned_mib(), q4.expert_cache_mib(), q4.expert_cache_slots(),
+                    q4.dense_pinned_mib(), q4.expert_cache_mib(), q4.expert_cache_slots(), q4.vk_locked_mib(),
                     q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, q4.embd_cache_enabled() ? opts.embd_cache_mib : 0,
                     q4.latin_active() ? opts.codec_spec.c_str() : "full", q4.config().hadamard_moe_mask,
-                    opts.kv_k8v4 ? 1 : 0, opts.lookup_max_t,
+                    opts.kv_k8v4 ? 1 : 0, opts.kv_sparse_k, opts.lookup_max_t,
                     e3.loaded() ? 1 : 0, df2.loaded() ? 1 : 0, q4.prepacked_q4() ? 1 : 0, q4.packed_q4_count(), q4.adreno_active() ? 1 : 0);
         std::fflush(stdout);
         qc::SuffixDrafterV5 suffix;

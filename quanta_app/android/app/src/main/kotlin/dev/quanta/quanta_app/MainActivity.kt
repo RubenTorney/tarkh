@@ -56,6 +56,12 @@ class MainActivity : FlutterActivity() {
                         applicationContext, requireNotNull(call.argument<ByteArray>("bytes")), extension, strings,
                     )
                 }
+                "compressImage" -> run(result) {
+                    val bytes = requireNotNull(call.argument<ByteArray>("bytes"))
+                    val maxDim = (call.argument<Int>("maxDim") ?: 1024).coerceIn(256, 2048)
+                    val quality = (call.argument<Int>("quality") ?: 82).coerceIn(45, 95)
+                    ImageCompressor.compress(bytes, maxDim, quality)
+                }
                 "exportDeliverable" -> run(result) {
                     DeliverableExporter.exportAndShare(
                         applicationContext,
@@ -73,6 +79,7 @@ class MainActivity : FlutterActivity() {
                 "chooseFiles" -> pickModels(result)
                 "cancelImport" -> { cancelled.set(true); result.success(null) }
                 "list" -> run(result) { library.entries().map { it.toMap() } }
+                "modelDirectories" -> run(result) { library.directoryInfo() }
                 "delete" -> run(result) {
                     val id = requireNotNull(call.argument<String>("id"))
                     check(!engine.uses(id)) { strings.text("Unload the model before removing a file it uses.", "Déchargez le modèle avant de supprimer un fichier utilisé.") }
@@ -95,6 +102,7 @@ class MainActivity : FlutterActivity() {
                         call.argument<Boolean>("longContextTurbo") ?: false,
                         call.argument<String>("codecSpec") ?: "full",
                         (call.argument<Int>("ramReserveGib") ?: -1).coerceIn(-1, 12),
+                        library.companionSearchDirs(model),
                     )
                 }
                 "status" -> run(result) { engine.status() }
@@ -103,6 +111,20 @@ class MainActivity : FlutterActivity() {
                 "deleteChatCache" -> run(result) { engine.deleteChatCache(requireNotNull(call.argument<String>("chat"))) }
                 "purgeCache" -> run(result) { engine.purgeCache() }
                 "memory" -> run(result) { engine.memory() }
+                "purgeRam" -> run(result) { engine.purgeBackgroundRam() }
+                "rotateApiKey" -> run(result) { engine.rotateApiKey() }
+                "openAirplaneSettings" -> {
+                    val opened = runCatching {
+                        startActivity(Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS))
+                        true
+                    }.getOrElse {
+                        runCatching {
+                            startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS))
+                            true
+                        }.getOrDefault(false)
+                    }
+                    result.success(opened)
+                }
                 "isIgnoringBatteryOptimizations" -> {
                     val ignoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         runCatching {
