@@ -834,6 +834,27 @@ int main() {
         }
     }
 
+    // 20. Wave 13 BpeTokenizer atomic USER_DEFINED special tokens (e.g. MiniCPM5 <think> / </think>, token_type == 4)
+    {
+        const std::string NL = "\xC4\x8A";
+        std::vector<std::string> toks = {
+            "<|im_start|>", "<|im_end|>", "<think>", "</think>",
+            "assistant", NL, NL + NL, "<", "think", ">", "/", "a"
+        };
+        qc::BpeTokenizer t;
+        t.load_from_memory(toks, {}, "minicpm5", {0, 1, 2, 3});
+        auto ids = t.encode("<|im_start|>assistant\n<think>\n\n</think>\n\n", true);
+        std::vector<int32_t> expected = {0, 4, 5, 2, 6, 3, 6};
+        if (ids != expected) {
+            std::fprintf(stderr, "BPE USER_DEFINED think tags mismatch: got len=%zu (exp %zu)\n", ids.size(), expected.size());
+            return 1;
+        }
+        if (!t.is_special_id(2) || !t.is_special_id(3) || t.decode_piece(2) != "<think>" || t.decode_piece(3) != "</think>") {
+            std::fprintf(stderr, "BPE USER_DEFINED special flags/decode check failed\n");
+            return 1;
+        }
+    }
+
     std::printf("ALL QUANTA_CORE KERNEL & PARSER UNIT TESTS PASSED!\n");
     return 0;
 }

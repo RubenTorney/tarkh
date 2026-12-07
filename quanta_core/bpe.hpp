@@ -30,7 +30,10 @@ public:
         for (size_t i = 0; i < tokens_.size(); ++i) {
             const int32_t id = static_cast<int32_t>(i);
             token_to_id_[tokens_[i]] = id;
-            bool is_ctrl = (ttype_kv && i < ttype_kv->arr_i.size() && ttype_kv->arr_i[i] == 3);
+            // GGUF LLAMA_TOKEN_TYPE_CONTROL (3) and LLAMA_TOKEN_TYPE_USER_DEFINED (4, e.g. MiniCPM5 <think>/<\/think>)
+            // must both be matched as atomic special tokens before BPE pre-tokenization.
+            const int64_t tt = (ttype_kv && i < ttype_kv->arr_i.size()) ? ttype_kv->arr_i[i] : 0;
+            bool is_ctrl = (tt == 3 || tt == 4);
             if (!is_ctrl && tokens_[i].size() >= 4 &&
                 tokens_[i].rfind("<|", 0) == 0 &&
                 tokens_[i].compare(tokens_[i].size() - 2, 2, "|>") == 0) {
@@ -74,7 +77,8 @@ public:
         // Pre-decode regular tokens to raw UTF-8 bytes
         decoded_.resize(tokens_.size());
         for (size_t i = 0; i < tokens_.size(); ++i) {
-            bool is_sp = (ttype_kv && i < ttype_kv->arr_i.size() && ttype_kv->arr_i[i] == 3);
+            const int64_t tt = (ttype_kv && i < ttype_kv->arr_i.size()) ? ttype_kv->arr_i[i] : 0;
+            bool is_sp = (tt == 3 || tt == 4);
             decoded_[i] = is_sp ? tokens_[i] : gpt2_unicode_to_bytes(tokens_[i]);
         }
     }
