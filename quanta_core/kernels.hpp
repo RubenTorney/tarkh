@@ -2772,9 +2772,23 @@ inline void accum_q4_0_v(float * acc, const BlockQ4_0 * vp, int n, float w) {
     accum_q4_0_v_4q(n / 32, acc, acc, acc, acc, vp, w, 0.0f, 0.0f, 0.0f);
 }
 inline float dot_f32_1r(int n, const float * x, const float * y) {
+#if defined(__AVX2__) && defined(__FMA__)
+    __m256 acc = _mm256_setzero_ps();
+    int i = 0;
+    for (; i + 7 < n; i += 8) {
+        acc = _mm256_fmadd_ps(_mm256_loadu_ps(x + i), _mm256_loadu_ps(y + i), acc);
+    }
+    __m128 lo = _mm_add_ps(_mm256_castps256_ps128(acc), _mm256_extractf128_ps(acc, 1));
+    lo = _mm_add_ps(lo, _mm_movehl_ps(lo, lo));
+    lo = _mm_add_ss(lo, _mm_shuffle_ps(lo, lo, 1));
+    float s = _mm_cvtss_f32(lo);
+    for (; i < n; ++i) s += x[i] * y[i];
+    return s;
+#else
     float s = 0.0f;
     for (int i = 0; i < n; ++i) s += x[i] * y[i];
     return s;
+#endif
 }
 inline void dot_f32_4r(int n, float * d, const float * x0, const float * x1, const float * x2, const float * x3, const float * y) {
     d[0] = dot_f32_1r(n, x0, y); d[1] = dot_f32_1r(n, x1, y);

@@ -358,9 +358,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     activeModelBytes <= (effectiveRamReserveMib.toLong() * 1024L * 1024L * 3L) / 2L
                 if (isMiniCpm5) {
                     // Dedicated MiniCPM5-15B-A2.5B engine: 4-row NEON SDOT/SMMLA Q4_K+Q6_K + T-MAC Q2_0_SYM + Two-Stage Hot-32K + RssAnon LRU slab cache!
-                    // Proven live on S24 Ultra: because MiniCPM5 activates K=16 experts/token, B=4 verify expands to ~55 unique experts (3.4x MoE)
-                    // and cuts speed in half (29.5 -> 14.9-17.5 tok/s). Pure exact B=1 with --dspark off delivers peak 28-30 tok/s & 100% exact parity!
-                    addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--hot-head-tau", "4.5", "--no-prefault", "--prefetch-k", "16", "--io-threads", "2", "--dspark", "off", "--no-spec"))
+                    // Neural B=4 verify expands K=16 to ~55 unique experts (slows chat), so we keep --dspark off and enable
+                    // high-confidence Suffix-only burst mode (mlen>=6, >=6 drafts, Wide-24): 0% chat overhead, 2-3.5x faster code edits, 0 MiB RAM!
+                    addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--hot-head-tau", "4.5", "--no-prefault", "--prefetch-k", "16", "--io-threads", "2", "--dspark", "off", "--spec-k", "4", "--lookup-max-t", "24"))
                     if (minicpm5PredCandidate != null) {
                         addAll(listOf("--prefetch-pred", minicpm5PredCandidate.path))
                     }

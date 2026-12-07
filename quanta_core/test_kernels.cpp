@@ -855,6 +855,126 @@ int main() {
         }
     }
 
+    // 21. Wave 13 F32 4-row x B-token batched GEMM parity (NEON / AVX2 / scalar + odd row & col tails!)
+    {
+        constexpr int M = 11, K = 131;
+        std::mt19937 rngf(131);
+        std::uniform_real_distribution<float> distf(-1.0f, 1.0f);
+        std::vector<float> W(M * K);
+        for (float & v : W) v = distf(rngf);
+        float X[5][K];
+        const float * xp[5];
+        for (int b = 0; b < 5; ++b) {
+            for (int k = 0; k < K; ++k) X[b][k] = distf(rngf);
+            xp[b] = X[b];
+        }
+        float ref[5][M] = {};
+        for (int b = 0; b < 5; ++b) {
+            for (int r = 0; r < M; ++r) {
+                double s = 0.0;
+                for (int k = 0; k < K; ++k) s += static_cast<double>(W[r * K + k]) * static_cast<double>(X[b][k]);
+                ref[b][r] = static_cast<float>(s);
+            }
+        }
+        float got[5][M] = {};
+        float * gp[5] = { got[0], got[1], got[2], got[3], got[4] };
+        const size_t rs = static_cast<size_t>(K) * sizeof(float);
+        for (int bt : {1, 2, 3, 4, 5}) {
+            qc::matvec_rows_batch(qc::TensorType::F32, reinterpret_cast<const uint8_t *>(W.data()), rs, K,
+                                  0, M, xp, nullptr, nullptr, bt, gp);
+            for (int b = 0; b < bt; ++b) {
+                for (int r = 0; r < M; ++r) {
+                    if (!near(got[b][r], ref[b][r], 1e-4f)) {
+                        std::fprintf(stderr, "F32 batch B=%d mismatch b=%d r=%d: got=%f ref=%f\n",
+                                     bt, b, r, got[b][r], ref[b][r]);
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+
+    // 22. Wave 13 OpenAI/llama.cpp SamplingParams (repeat_penalty, frequency_penalty, presence_penalty, logit_bias, seed)
+    {
+        std::vector<float> logits = { 1.0f, 4.0f, 3.0f, -2.0f, 2.5f, 3.5f };
+        const std::map<int32_t, float> no_bias;
+        std::mt19937_64 rng1(42), rng2(42);
+        // Repeat penalty on token 1 (4.0 / 2.0 = 2.0 < 3.5 -> picks token 5)
+        qc::SamplingParams sp;
+        sp.temperature = 0.0f;
+        sp.repeat_penalty = 2.0f;
+        sp.repeat_last_n = 3;
+        std::vector<int32_t> hist = { 5, 0, 1, 2 }; // token 5 is outside repeat_last_n=3!
+        int32_t tok = qc::sample_logits(logits.data(), static_cast<int>(logits.size()), sp, no_bias,
+                                        hist.data(), static_cast<int>(hist.size()), 4, rng1);
+        if (tok != 5) {
+            std::fprintf(stderr, "sample_logits repeat_penalty window test failed: got=%d exp=5\n", tok);
+            return 1;
+        }
+        // Frequency + presence penalty applies ONLY to generated tokens (>= gen_start_idx=2)
+        qc::SamplingParams sp2;
+        sp2.temperature = 0.0f;
+        sp2.frequency_penalty = 1.0f;
+        sp2.presence_penalty = 0.5f;
+        std::vector<int32_t> hist2 = { 5, 5, 1, 1 }; // prompt=[5,5], gen=[1,1] -> tok 1 penalized by 2.5 (4.0->1.5), tok 5 untouched (3.5)!
+        int32_t tok2 = qc::sample_logits(logits.data(), static_cast<int>(logits.size()), sp2, no_bias,
+                                         hist2.data(), static_cast<int>(hist2.size()), 2, rng1);
+        if (tok2 != 5) {
+            std::fprintf(stderr, "sample_logits freq/pres penalty test failed: got=%d exp=5\n", tok2);
+            return 1;
+        }
+        // Deterministic seed parity with stochastic temperature > 0 + logit_bias
+        qc::SamplingParams sp3;
+        sp3.temperature = 0.8f;
+        sp3.top_p = 0.9f;
+        sp3.top_k = 4;
+        std::map<int32_t, float> bias = { {0, 2.5f} };
+        for (int s = 0; s < 16; ++s) {
+            int32_t a = qc::sample_logits(logits.data(), static_cast<int>(logits.size()), sp3, bias, nullptr, 0, 0, rng1);
+            int32_t b = qc::sample_logits(logits.data(), static_cast<int>(logits.size()), sp3, bias, nullptr, 0, 0, rng2);
+            if (a != b) {
+                std::fprintf(stderr, "sample_logits deterministic seed mismatch at step %d: %d vs %d\n", s, a, b);
+                return 1;
+            }
+        }
+    }
+
+    // 23. Wave 13 SuffixDrafterV5 high-confidence code-edit burst gate (mlen>=6, s_n>=6) & LCP reset safety
+    {
+        qc::SuffixDrafterV5 suf;
+        // Build history containing a 12-token code block followed by a 4-token repeat and later a 6-token code prefix
+        std::vector<int32_t> hist = {
+            10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, // original code block
+            90, 91, 92, 10, 11, 12                                   // short 4-token prefix when next=13
+        };
+        int32_t draft[32] = {};
+        int mlen = 0;
+        // High-confidence gate (min_suf=6) MUST reject 4-token accidental prose repeat!
+        int sn = suf.propose(hist, 13, 24, draft, &mlen, 6);
+        if (sn != 0) {
+            std::fprintf(stderr, "SuffixDrafterV5 min_suf=6 should reject 4-tok match, got sn=%d mlen=%d\n", sn, mlen);
+            return 1;
+        }
+        // Extend to 6-token exact match (10,11,12,13,14 + next=15) -> MUST propose [16..23] (8 tokens)!
+        hist.push_back(13);
+        hist.push_back(14);
+        sn = suf.propose(hist, 15, 24, draft, &mlen, 6);
+        if (sn < 6 || mlen != 6 || draft[0] != 16 || draft[5] != 21) {
+            std::fprintf(stderr, "SuffixDrafterV5 code-edit burst failed: sn=%d mlen=%d d0=%d d5=%d\n",
+                         sn, mlen, draft[0], draft[5]);
+            return 1;
+        }
+        // Verify reset() after LCP truncation never leaks stale indices from dropped tail
+        hist.resize(14);
+        suf.reset();
+        hist.push_back(99); hist.push_back(98); hist.push_back(97);
+        sn = suf.propose(hist, 96, 24, draft, &mlen, 2);
+        if (sn != 0) {
+            std::fprintf(stderr, "SuffixDrafterV5 leaked stale index after reset: sn=%d\n", sn);
+            return 1;
+        }
+    }
+
     std::printf("ALL QUANTA_CORE KERNEL & PARSER UNIT TESTS PASSED!\n");
     return 0;
 }

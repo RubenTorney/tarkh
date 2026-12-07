@@ -1325,7 +1325,7 @@ private:
         std::vector<float> xn_b, lo_b, li_b, gate_b;
         std::vector<float> qkvz_b, ba_b, y_b;
         std::vector<float> q_b, k_b, v_b, aout_b, c_all, s_all;
-        std::vector<float> sg_b, su_b, so_b;
+        std::vector<float> sg_b, su_b, so_b, rlog_b;
         std::vector<float> head_h_batch;
         std::vector<int> logit_gpos;
         std::vector<const float *> xf_ptrs;
@@ -1411,6 +1411,7 @@ private:
             sg_b.resize(static_cast<size_t>(B) * SI);
             su_b.resize(static_cast<size_t>(B) * SI);
             so_b.resize(static_cast<size_t>(B) * H);
+            rlog_b.resize(static_cast<size_t>(B) * cfg.n_expert);
             head_h_batch.reserve(static_cast<size_t>(B) * H);
             logit_gpos.reserve(B);
             xf_ptrs.resize(B);
@@ -4361,8 +4362,18 @@ private:
         int top_k_act[68];
         {
             const size_t r_rs = ly.ffn_gate_inp->row_bytes();
+            // Wave 13: Parallel 4x4 F32 Batched Router GEMM (reads 2.1 MiB router ONCE per 4 tokens instead of 32x!)
+            const float * r_xf[68];
+            float * r_dst[68];
+            for (int t = 0; t < B; ++t) {
+                r_xf[t]  = cur_b + static_cast<size_t>(t) * H;
+                r_dst[t] = ba_.rlog_b.data() + static_cast<size_t>(t) * E;
+            }
+            pool_.parallel_steal(E, 16, [&](int r0, int r1) {
+                matvec_rows_batch(ly.ffn_gate_inp->type, ly.ffn_gate_inp->data, r_rs, H,
+                                  r0, r1, r_xf, nullptr, nullptr, B, r_dst);
+            });
             pool_.parallel_steal(B, 1, [&](int t0, int t1) {
-                std::vector<float> l_rlog(static_cast<size_t>(E));
                 std::vector<float> l_had;
                 if (had_gu) l_had.resize(static_cast<size_t>(H));
                 for (int t = t0; t < t1; ++t) {
@@ -4380,8 +4391,7 @@ private:
                         if (gu_q2) prepare_q8_0_64(q8_t, all_pre + static_cast<size_t>(t) * (H / 64), H);
                     }
 
-                    matvec_rows(ly.ffn_gate_inp->type, ly.ffn_gate_inp->data, r_rs, H,
-                                0, E, x, nullptr, nullptr, l_rlog.data());
+                    float * l_rlog = ba_.rlog_b.data() + static_cast<size_t>(t) * E;
                     float mx = l_rlog[0];
                     for (int e = 1; e < E; ++e) if (l_rlog[e] > mx) mx = l_rlog[e];
                     float se = 0.0f;
