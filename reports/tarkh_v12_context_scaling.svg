@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 560" width="1240" height="560">
+  <defs>
+    <pattern id="grid24" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.8" opacity="0.65"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- Studio paper background + subtle architectural grid -->
+  <rect width="1240" height="560" rx="18" fill="#F7F8FA"/>
+  <rect width="1240" height="560" rx="18" fill="url(#grid24)"/>
+  <rect x="0.75" y="0.75" width="1238.5" height="558.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
+
+  <!-- Top pill badge + rubentorney.com brand mark -->
+  <rect x="32" y="24" width="373" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="48" cy="38" r="4.2" fill="#2D6A4F"/>
+  <text x="60" y="42" fill="#18181B" font-size="12" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">tarkh v1.2.0 · context scaling · 4k to 128k</text>
+  <text x="1208" y="42" fill="#71717A" font-size="12.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">rubentorney.com</text>
+
+  <!-- Main display title -->
+  <text x="32" y="88" fill="#111111" font-size="28" font-weight="800" letter-spacing="-0.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Context Scaling on Galaxy S24 Ultra (12 GB RAM)</text>
+  <text x="32" y="112" fill="#52525B" font-size="13.5" font-weight="400" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Decode speed (tok/s) across 4K, 16K, 32K, 64K, and 128K contexts — 0 MiB disk spill, ADPF 6-thread.</text>
+
+  <rect x="32" y="134" width="780" height="362" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <line x1="102" y1="444" x2="772" y2="444" stroke="#E4E4E7" stroke-width="1" />
+  <text x="90" y="448" fill="#71717A" font-size="11.5" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">0</text>
+  <line x1="102" y1="378" x2="772" y2="378" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="90" y="382" fill="#71717A" font-size="11.5" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">8</text>
+  <line x1="102" y1="311" x2="772" y2="311" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="90" y="315" fill="#71717A" font-size="11.5" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">16</text>
+  <line x1="102" y1="245" x2="772" y2="245" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="90" y="249" fill="#71717A" font-size="11.5" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">24</text>
+  <line x1="102" y1="178" x2="772" y2="178" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="90" y="182" fill="#71717A" font-size="11.5" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">32</text>
+  <text x="54" y="311" fill="#71717A" font-size="11" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace" transform="rotate(-90 54 311)" text-anchor="middle">DECODE TOK/S</text>
+  <line x1="102" y1="444" x2="102" y2="450" stroke="#A1A1AA"/>
+  <text x="102" y="468" fill="#18181B" font-size="12" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">4K</text>
+  <line x1="269" y1="444" x2="269" y2="450" stroke="#A1A1AA"/>
+  <text x="269" y="468" fill="#18181B" font-size="12" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">16K</text>
+  <line x1="437" y1="444" x2="437" y2="450" stroke="#A1A1AA"/>
+  <text x="437" y="468" fill="#18181B" font-size="12" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">32K</text>
+  <line x1="604" y1="444" x2="604" y2="450" stroke="#A1A1AA"/>
+  <text x="604" y="468" fill="#18181B" font-size="12" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">64K</text>
+  <line x1="772" y1="444" x2="772" y2="450" stroke="#A1A1AA"/>
+  <text x="772" y="468" fill="#18181B" font-size="12" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">128K</text>
+  <path d="M 102 208 L 604 308 L 772 284" fill="none" stroke="#111111" stroke-width="3.0"/>
+  <circle cx="102" cy="208" r="4.8" fill="#FFFFFF" stroke="#111111" stroke-width="2.5"/>
+  <text x="102" y="195" fill="#111111" stroke="#FFFFFF" stroke-width="3.5" paint-order="stroke" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">28.5</text>
+  <circle cx="604" cy="308" r="4.8" fill="#FFFFFF" stroke="#111111" stroke-width="2.5"/>
+  <text x="604" y="295" fill="#111111" stroke="#FFFFFF" stroke-width="3.5" paint-order="stroke" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">16.4</text>
+  <circle cx="772" cy="284" r="4.8" fill="#FFFFFF" stroke="#111111" stroke-width="2.5"/>
+  <text x="772" y="271" fill="#111111" stroke="#FFFFFF" stroke-width="3.5" paint-order="stroke" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">19.3</text>
+  <path d="M 102 216 L 269 233 L 437 246" fill="none" stroke="#2D6A4F" stroke-width="3.0"/>
+  <circle cx="102" cy="216" r="4.8" fill="#FFFFFF" stroke="#2D6A4F" stroke-width="2.5"/>
+  <text x="76" y="220" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="3.5" paint-order="stroke" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">27.5</text>
+  <circle cx="269" cy="233" r="4.8" fill="#FFFFFF" stroke="#2D6A4F" stroke-width="2.5"/>
+  <text x="269" y="220" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="3.5" paint-order="stroke" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">25.5</text>
+  <circle cx="437" cy="246" r="4.8" fill="#FFFFFF" stroke="#2D6A4F" stroke-width="2.5"/>
+  <text x="437" y="233" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="3.5" paint-order="stroke" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">23.9</text>
+  <path d="M 102 243 L 604 325 L 772 310" fill="none" stroke="#52525B" stroke-width="2.4" stroke-dasharray="6 4"/>
+  <circle cx="102" cy="243" r="4.8" fill="#FFFFFF" stroke="#52525B" stroke-width="2.5"/>
+  <text x="102" y="261" fill="#52525B" stroke="#FFFFFF" stroke-width="3.5" paint-order="stroke" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">24.3</text>
+  <circle cx="604" cy="325" r="4.8" fill="#FFFFFF" stroke="#52525B" stroke-width="2.5"/>
+  <text x="604" y="345" fill="#52525B" stroke="#FFFFFF" stroke-width="3.5" paint-order="stroke" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">14.4</text>
+  <circle cx="772" cy="310" r="4.8" fill="#FFFFFF" stroke="#52525B" stroke-width="2.5"/>
+  <text x="772" y="298" fill="#52525B" stroke="#FFFFFF" stroke-width="3.5" paint-order="stroke" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">16.2</text>
+  <path d="M 102 288 L 437 316 L 604 320" fill="none" stroke="#A1A1AA" stroke-width="2.2" stroke-dasharray="3 3"/>
+  <circle cx="102" cy="288" r="4.8" fill="#FFFFFF" stroke="#A1A1AA" stroke-width="2.5"/>
+  <text x="102" y="306" fill="#A1A1AA" stroke="#FFFFFF" stroke-width="3.5" paint-order="stroke" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">18.8</text>
+  <circle cx="437" cy="316" r="4.8" fill="#FFFFFF" stroke="#A1A1AA" stroke-width="2.5"/>
+  <text x="437" y="334" fill="#A1A1AA" stroke="#FFFFFF" stroke-width="3.5" paint-order="stroke" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">15.4</text>
+  <circle cx="604" cy="320" r="4.8" fill="#FFFFFF" stroke="#A1A1AA" stroke-width="2.5"/>
+  <text x="632" y="323" fill="#A1A1AA" stroke="#FFFFFF" stroke-width="3.5" paint-order="stroke" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">15.0</text>
+  <rect x="836" y="134" width="372" height="362" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="858" y="164" fill="#111111" font-size="13" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">SERIES &amp; MEMORY BUDGET</text>
+  <line x1="858" y1="196" x2="890" y2="196" stroke="#111111" stroke-width="3.0"/>
+  <circle cx="874" cy="196" r="3.5" fill="#FFFFFF" stroke="#111111" stroke-width="2"/>
+  <text x="902" y="200" fill="#111111" font-size="12.5" font-weight="700" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Inkling-2-Mini v3-Turbo (3.17 GiB)</text>
+  <text x="902" y="218" fill="#71717A" font-size="11" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Q4 KV + Quest · 5.18 GiB free @ 128K</text>
+  <line x1="858" y1="262" x2="890" y2="262" stroke="#2D6A4F" stroke-width="3.0"/>
+  <circle cx="874" cy="262" r="3.5" fill="#FFFFFF" stroke="#2D6A4F" stroke-width="2"/>
+  <text x="902" y="266" fill="#111111" font-size="12.5" font-weight="700" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">MiniCPM5-15B 160E (5.10 GiB · 0% pruned)</text>
+  <text x="902" y="284" fill="#71717A" font-size="11" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">RssAnon reserve 5.4G · majflt=0</text>
+  <line x1="858" y1="328" x2="890" y2="328" stroke="#52525B" stroke-width="2.4" stroke-dasharray="6 4"/>
+  <circle cx="874" cy="328" r="3.5" fill="#FFFFFF" stroke="#52525B" stroke-width="2"/>
+  <text x="902" y="332" fill="#111111" font-size="12.5" font-weight="700" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Inkling-2-Mini v3-Mobile (3.27 GiB)</text>
+  <text x="902" y="350" fill="#71717A" font-size="11" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Q4 KV + Quest · 4.97 GiB free @ 128K</text>
+  <line x1="858" y1="394" x2="890" y2="394" stroke="#A1A1AA" stroke-width="2.2" stroke-dasharray="3 3"/>
+  <circle cx="874" cy="394" r="3.5" fill="#FFFFFF" stroke="#A1A1AA" stroke-width="2"/>
+  <text x="902" y="398" fill="#111111" font-size="12.5" font-weight="700" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Qwen4-35B 96E-BF16 (4.72 GiB active)</text>
+  <text x="902" y="416" fill="#71717A" font-size="11" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">FP16 DeltaNet + K8V4 · flat to 64K</text>
+  <rect x="856" y="428" width="332" height="50" rx="10" fill="#F4F4F5"/>
+  <text x="868" y="449" fill="#18181B" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">12 GB ANDROID RAM CEILING</text>
+  <text x="868" y="466" fill="#52525B" font-size="10.5" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">~5.8–6.2 GiB sustained (0 ZRAM thrash)</text>
+  <line x1="32" y1="516" x2="1208" y2="516" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="620" y="541" fill="#52525B" font-size="12" font-weight="500" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Measured live on Stock Android · Galaxy S24 Ultra (11,084 MiB physical RAM) · 0 disk spill</text>
+</svg>

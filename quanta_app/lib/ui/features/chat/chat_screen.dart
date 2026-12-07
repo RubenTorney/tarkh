@@ -1116,32 +1116,26 @@ class _TarkhAvatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     final qc = Theme.of(context).extension<QuantaColors>()!;
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: qc.border, width: 1),
         boxShadow: glow
             ? [
                 BoxShadow(
-                  color: scheme.primary.withValues(alpha: 0.28),
-                  blurRadius: 24,
-                  spreadRadius: -2,
-                  offset: const Offset(0, 6),
-                ),
-                BoxShadow(
-                  color: qc.accentSecondary.withValues(alpha: 0.22),
-                  blurRadius: 28,
+                  color: Colors.black.withValues(alpha: 0.14),
+                  blurRadius: 20,
                   spreadRadius: -4,
-                  offset: const Offset(4, 8),
+                  offset: const Offset(0, 8),
                 ),
               ]
             : null,
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
+        borderRadius: BorderRadius.circular(radius - 0.5),
         child: Image.asset(
           'assets/tarkh_icon.png',
           width: size,
@@ -1378,7 +1372,6 @@ class _SendCircleButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final qc = Theme.of(context).extension<QuantaColors>()!;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Tooltip(
       message: tooltip,
       child: Semantics(
@@ -1393,20 +1386,13 @@ class _SendCircleButton extends StatelessWidget {
             height: 36,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: enabled ? null : qc.surfaceMuted,
-              gradient: enabled
-                  ? LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [scheme.primary, qc.accentSecondary],
-                    )
-                  : null,
+              color: enabled ? scheme.primary : qc.surfaceMuted,
             ),
             child: Icon(
               Icons.arrow_upward_rounded,
               size: 20,
               color: enabled
-                  ? (isDark ? const Color(0xFF06131C) : Colors.white)
+                  ? scheme.onPrimary
                   : qc.mutedText.withValues(alpha: 0.55),
             ),
           ),
@@ -1472,26 +1458,61 @@ class _EmptyWelcome extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               const _TarkhAvatar(size: 64, radius: 18, glow: true),
-              const SizedBox(height: 18),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                decoration: BoxDecoration(
+                  color: qc.surfaceElevated,
+                  borderRadius: BorderRadius.circular(99),
+                  border: Border.all(color: qc.border),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: qc.ok,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    Text(
+                      context.tr(
+                        'tarkh · on-device · 0 cloud',
+                        'tarkh · sur l’appareil · 0 cloud',
+                      ),
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11.5,
+                        color: qc.mutedText,
+                        letterSpacing: 0.1,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
               Text(
-                context.tr('How can I help?', 'Comment puis-je t’aider ?'),
+                context.tr('How can I help?', 'Comment puis-je aider ?'),
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                  fontSize: 22,
+                  fontSize: 24,
                   fontWeight: FontWeight.w700,
-                  letterSpacing: -0.4,
+                  letterSpacing: -0.6,
                 ),
               ),
               const SizedBox(height: 6),
               Text(
                 onChooseModel == null
                     ? context.tr(
-                        'Private on-device AI · Ready to chat',
-                        'IA locale et privée · Prête à discuter',
+                        '100% local inference · Ready',
+                        'Inférence 100 % locale · Prêt',
                       )
                     : context.tr(
-                        'Load a local model or connect an OpenAI server.',
-                        'Chargez un modèle local ou connectez un serveur.',
+                        'Import a GGUF model or connect a local server.',
+                        'Importez un modèle GGUF ou connectez un serveur local.',
                       ),
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13.5, color: qc.mutedText),

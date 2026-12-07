@@ -181,10 +181,20 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         }.orEmpty()
         val isReap80 = model.file.name.contains("reap-80", ignoreCase = true) ||
             model.file.name.contains("reap80", ignoreCase = true)
-        val eagleCandidate = if (isReap80) {
-            allEagleFiles.firstOrNull { it.name.contains("reap80", ignoreCase = true) } ?: allEagleFiles.firstOrNull()
-        } else {
-            allEagleFiles.firstOrNull { !it.name.contains("reap80", ignoreCase = true) } ?: allEagleFiles.firstOrNull()
+        val isInkTurbo = model.file.name.contains("turbo", ignoreCase = true)
+        val isInk48e = model.file.name.contains("48e", ignoreCase = true)
+        val eagleCandidate = when {
+            isReap80 -> allEagleFiles.firstOrNull { it.name.contains("reap80", ignoreCase = true) }
+                ?: allEagleFiles.firstOrNull()
+            isInkTurbo -> allEagleFiles.firstOrNull { it.name.contains("turbo", ignoreCase = true) }
+                ?: allEagleFiles.firstOrNull()
+            isInk48e -> allEagleFiles.firstOrNull {
+                it.name.contains("48e", ignoreCase = true) && !it.name.contains("turbo", ignoreCase = true)
+            } ?: allEagleFiles.firstOrNull { !it.name.contains("turbo", ignoreCase = true) }
+                ?: allEagleFiles.firstOrNull()
+            else -> allEagleFiles.firstOrNull {
+                !it.name.contains("reap80", ignoreCase = true) && !it.name.contains("turbo", ignoreCase = true)
+            } ?: allEagleFiles.firstOrNull()
         }
         val eagle3Qwen4Candidate = if (isQwen4) {
             val searchDirs = listOfNotNull(model.file.parentFile) +

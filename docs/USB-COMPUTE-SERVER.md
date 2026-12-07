@@ -1,6 +1,6 @@
 # Using Your Phone as a USB-C Compute Server (VS Code, OpenCode, Claude Code)
 
-**Tarkh** turns any modern Android smartphone into a **100% private, zero-cloud, OpenAI-compatible USB inference server** (`20–25+ tok/s` on Snapdragon 8 Gen 3, up to `128k` context).
+**Tarkh `v1.2.0`** turns any modern Android smartphone into a **100% private, zero-cloud, OpenAI-compatible USB inference server** (`20–30+ tok/s` on Snapdragon 8 Gen 3, up to `128k` context) across **3 native mobile engines**: **`Qwen4-35B-A3B`**, **`MiniCPM5-15B-A2.5B`** (0% pruned), and **`Inkling-2-Mini`**.
 
 Plug your phone in via USB-C and point **OpenCode (in VS Code or terminal)**, **Claude Code**, **Continue.dev**, **Aider**, or any OpenAI SDK straight at your phone.
 
@@ -10,7 +10,10 @@ Plug your phone in via USB-C and point **OpenCode (in VS Code or terminal)**, **
 
 ### 1. Enable USB Debugging & Open Tarkh on Your Phone
 1. Enable **Settings → Developer Options → USB Debugging** on Android and plug in USB-C.
-2. Open **Tarkh**, load a fast model (recommended: `Inkling-2-Mini-Tarkh-REAP-80E-K4.gguf` or `Inkling-2-Mini-Tarkh-Apex-Speed-K6.gguf`).
+2. Open **Tarkh**, load a model for your workload:
+   - **Flagship 35B MoE (`Qwen4-35B-A3B`)**: `Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf` (+ optional `qwen4-dflash2-q4.pack`, up to `28.8 tok/s` HTTP + `58 tok/s` prefill).
+   - **Zero-Pruning 15B MoE (`MiniCPM5-15B-A2.5B`)**: `MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf` (`5.10 GiB`, `27.8–29.5 tok/s` pure `B=1`, `0%` pruned).
+   - **Compact `128K` Context (`Inkling-2-Mini`)**: `Inkling-2-Mini-Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf` (`3.27 GiB`) or `Inkling-2-Mini-Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf` (`3.17 GiB`, `27.7–28.5 tok/s`, `128K` with `0` disk spill).
 3. Tap **Models → USB Server**. Tarkh shows:
    - The **ADB forward command**: `adb -d forward tcp:8080 tcp:<phone_port>`
    - The **OpenAI Base URL**: `http://127.0.0.1:8080/v1`
@@ -39,7 +42,7 @@ Add `tarkh-phone` and the `phone` agent to `~/.config/opencode/opencode.json`:
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
-  "model": "tarkh-phone/Inkling-2-Mini-Tarkh-REAP-80E-K4",
+  "model": "tarkh-phone/Qwen4-35B-A3B-Tarkh-Mobile",
   "provider": {
     "tarkh-phone": {
       "npm": "@ai-sdk/openai-compatible",
@@ -49,9 +52,13 @@ Add `tarkh-phone` and the `phone` agent to `~/.config/opencode/opencode.json`:
         "apiKey": "<SESSION_API_KEY>"
       },
       "models": {
-        "Inkling-2-Mini-Tarkh-REAP-80E-K4": {
-          "name": "Inkling-2-Mini Tarkh (S24 Ultra USB)",
+        "Qwen4-35B-A3B-Tarkh-Mobile": {
+          "name": "Qwen4-35B-A3B Tarkh (S24 Ultra USB)",
           "limit": { "context": 32768, "output": 4096 }
+        },
+        "Inkling-2-Mini-Tarkh-v3-Mobile": {
+          "name": "Inkling-2-Mini Tarkh-v3 (S24 Ultra 128K USB)",
+          "limit": { "context": 131072, "output": 4096 }
         }
       }
     }
@@ -59,7 +66,7 @@ Add `tarkh-phone` and the `phone` agent to `~/.config/opencode/opencode.json`:
   "agent": {
     "phone": {
       "description": "Fast low-overhead coding assistant powered by Tarkh over USB-C",
-      "model": "tarkh-phone/Inkling-2-Mini-Tarkh-REAP-80E-K4",
+      "model": "tarkh-phone/Qwen4-35B-A3B-Tarkh-Mobile",
       "prompt": "You are Tarkh, a fast, direct coding assistant running locally on a smartphone over USB-C. Give concise, accurate answers.",
       "tools": { "*": false }
     }
@@ -85,18 +92,20 @@ For tools that speak OpenAI Chat Completions directly (`Aider`, `Continue.dev`, 
 ```bash
 export OPENAI_BASE_URL="http://127.0.0.1:8080/v1"
 export OPENAI_API_KEY="<SESSION_API_KEY>"
-export OPENAI_MODEL="Inkling-2-Mini-Tarkh-REAP-80E-K4"
+export OPENAI_MODEL="Qwen4-35B-A3B-Tarkh-Mobile"
 ```
 
 For **Claude Code** (via a local Anthropic-to-OpenAI LiteLLM bridge):
 ```bash
-litellm --model openai/Inkling-2-Mini-Tarkh-REAP-80E-K4 \
+litellm --model openai/Qwen4-35B-A3B-Tarkh-Mobile \
   --api_base http://127.0.0.1:8080/v1 \
   --api_key "<SESSION_API_KEY>" \
   --port 4000
 
 ANTHROPIC_BASE_URL=http://127.0.0.1:4000 claude
 ```
+
+> **Tip (`enable_thinking`):** Tarkh `v1.2.0` supports both `"reasoning_effort": "none" | "medium"` and `"chat_template_kwargs": {"enable_thinking": false | true}` on `/v1/chat/completions`.
 
 ---
 

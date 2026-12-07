@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 620" width="1240" height="620">
+  <defs>
+    <pattern id="grid24" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.8" opacity="0.65"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- Studio paper background + subtle architectural grid -->
+  <rect width="1240" height="620" rx="18" fill="#F7F8FA"/>
+  <rect width="1240" height="620" rx="18" fill="url(#grid24)"/>
+  <rect x="0.75" y="0.75" width="1238.5" height="618.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
+
+  <!-- Top pill badge + rubentorney.com brand mark -->
+  <rect x="32" y="24" width="436" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="48" cy="38" r="4.2" fill="#2D6A4F"/>
+  <text x="60" y="42" fill="#18181B" font-size="12" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">tarkh v1.2.0 · 3 engines · galaxy s24 ultra (12 gb)</text>
+  <text x="1208" y="42" fill="#71717A" font-size="12.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">rubentorney.com</text>
+
+  <!-- Main display title -->
+  <text x="32" y="88" fill="#111111" font-size="28" font-weight="800" letter-spacing="-0.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Three Native Mobile Engines — Speed &amp; Memory</text>
+  <text x="32" y="112" fill="#52525B" font-size="13.5" font-weight="400" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Samsung Galaxy S24 Ultra (Snapdragon 8 Gen 3 i8mm · 6 ADPF perf cores · 0 swap · quanta_core C++20).</text>
+
+  <rect x="32" y="132" width="376" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="54" y="182" fill="#111111" font-size="38" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">58.0<tspan font-size="17" font-weight="600" fill="#52525B"> tok/s</tspan></text>
+  <rect x="324" y="146" width="66" height="24" rx="8" fill="#2D6A4F"/>
+  <text x="357" y="162" fill="#FFFFFF" font-size="11.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">0 SWAP</text>
+  <rect x="54" y="198" width="186" height="23" rx="6" fill="#F4F4F5"/>
+  <text x="63" y="214" fill="#27272A" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">QWEN4-35B PREFILL pp256</text>
+  <rect x="432" y="132" width="376" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="454" y="182" fill="#111111" font-size="38" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">29.5<tspan font-size="17" font-weight="600" fill="#52525B"> tok/s</tspan></text>
+  <rect x="702" y="146" width="88" height="24" rx="8" fill="#2D6A4F"/>
+  <text x="746" y="162" fill="#FFFFFF" font-size="11.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">0% PRUNED</text>
+  <rect x="454" y="198" width="200" height="23" rx="6" fill="#F4F4F5"/>
+  <text x="463" y="214" fill="#27272A" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">MINICPM5-160E · 0% PRUNED</text>
+  <rect x="832" y="132" width="376" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="854" y="182" fill="#111111" font-size="38" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">19.3<tspan font-size="17" font-weight="600" fill="#52525B"> tok/s</tspan></text>
+  <rect x="1117" y="146" width="73" height="24" rx="8" fill="#2D6A4F"/>
+  <text x="1153" y="162" fill="#FFFFFF" font-size="11.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">0 SPILL</text>
+  <rect x="854" y="198" width="179" height="23" rx="6" fill="#F4F4F5"/>
+  <text x="863" y="214" fill="#27272A" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">INKLING-V3 AT 128K CTX</text>
+  <rect x="32" y="256" width="576" height="300" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="54" y="286" fill="#111111" font-size="13" font-weight="700" letter-spacing="0.4" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">DECODE THROUGHPUT · S24 ULTRA (TOK/S)</text>
+  <text x="54" y="332" fill="#18181B" font-size="12.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Qwen4 96E-BF16 (B=1)</text>
+  <rect x="290" y="318" width="224" height="18" rx="5" fill="#F4F4F5"/>
+  <rect x="290" y="318" width="137" height="18" rx="5" fill="#D4D4D8"/>
+  <text x="586" y="332" fill="#111111" font-size="13" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">18.8</text>
+  <text x="54" y="370" fill="#18181B" font-size="12.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Qwen4 96E-Turbo (B=1)</text>
+  <rect x="290" y="356" width="224" height="18" rx="5" fill="#F4F4F5"/>
+  <rect x="290" y="356" width="155" height="18" rx="5" fill="#A1A1AA"/>
+  <text x="586" y="370" fill="#111111" font-size="13" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">21.3</text>
+  <text x="54" y="408" fill="#18181B" font-size="12.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Inkling v3-Mobile (B=1)</text>
+  <rect x="290" y="394" width="224" height="18" rx="5" fill="#F4F4F5"/>
+  <rect x="290" y="394" width="177" height="18" rx="5" fill="#71717A"/>
+  <text x="586" y="408" fill="#111111" font-size="13" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">24.3</text>
+  <text x="54" y="446" fill="#18181B" font-size="12.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Inkling v3-Turbo (B=1)</text>
+  <rect x="290" y="432" width="224" height="18" rx="5" fill="#F4F4F5"/>
+  <rect x="290" y="432" width="207" height="18" rx="5" fill="#3F3F46"/>
+  <text x="586" y="446" fill="#111111" font-size="13" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">28.5</text>
+  <text x="54" y="484" fill="#18181B" font-size="12.5" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">MiniCPM5 160E (0% prune)</text>
+  <rect x="290" y="470" width="224" height="18" rx="5" fill="#F4F4F5"/>
+  <rect x="290" y="470" width="215" height="18" rx="5" fill="#111111"/>
+  <text x="586" y="484" fill="#111111" font-size="13" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">29.5</text>
+  <text x="54" y="522" fill="#18181B" font-size="12.5" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Qwen4 96E + Suffix-32</text>
+  <rect x="290" y="508" width="224" height="18" rx="5" fill="#F4F4F5"/>
+  <rect x="290" y="508" width="224" height="18" rx="5" fill="#111111"/>
+  <text x="586" y="522" fill="#111111" font-size="13" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">30.7</text>
+  <rect x="632" y="256" width="576" height="300" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="654" y="286" fill="#111111" font-size="13" font-weight="700" letter-spacing="0.4" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">PREFILL pp256 · S24 ULTRA (TOK/S)</text>
+  <text x="654" y="332" fill="#18181B" font-size="12.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">MiniCPM5 160E (0% prune)</text>
+  <rect x="890" y="318" width="224" height="18" rx="5" fill="#F4F4F5"/>
+  <rect x="890" y="318" width="100" height="18" rx="5" fill="#A1A1AA"/>
+  <text x="1186" y="332" fill="#111111" font-size="13" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">26.1</text>
+  <text x="654" y="349" fill="#71717A" font-size="10.5" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">5.10 GiB · majflt=0 · CPU i8mm</text>
+  <text x="654" y="376" fill="#18181B" font-size="12.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Inkling v3-Turbo (48E)</text>
+  <rect x="890" y="362" width="224" height="18" rx="5" fill="#F4F4F5"/>
+  <rect x="890" y="362" width="139" height="18" rx="5" fill="#71717A"/>
+  <text x="1186" y="376" fill="#111111" font-size="13" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">36.1</text>
+  <text x="654" y="393" fill="#71717A" font-size="10.5" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">3.17 GiB · Adreno 750 hybrid</text>
+  <text x="654" y="420" fill="#18181B" font-size="12.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Inkling v3-Mobile (48E)</text>
+  <rect x="890" y="406" width="224" height="18" rx="5" fill="#F4F4F5"/>
+  <rect x="890" y="406" width="143" height="18" rx="5" fill="#3F3F46"/>
+  <text x="1186" y="420" fill="#111111" font-size="13" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">37.1</text>
+  <text x="654" y="437" fill="#71717A" font-size="10.5" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">3.27 GiB · Adreno 750 hybrid</text>
+  <text x="654" y="464" fill="#18181B" font-size="12.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Qwen4 96E-BF16 (Q4_K QSA)</text>
+  <rect x="890" y="450" width="224" height="18" rx="5" fill="#F4F4F5"/>
+  <rect x="890" y="450" width="152" height="18" rx="5" fill="#27272A"/>
+  <text x="1186" y="464" fill="#111111" font-size="13" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">39.4</text>
+  <text x="654" y="481" fill="#71717A" font-size="10.5" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">4.72 GiB active · pp128 = 46.8 t/s</text>
+  <text x="654" y="508" fill="#18181B" font-size="12.5" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Qwen4 96E-Turbo (Q4PACK4R)</text>
+  <rect x="890" y="494" width="224" height="18" rx="5" fill="#F4F4F5"/>
+  <rect x="890" y="494" width="224" height="18" rx="5" fill="#111111"/>
+  <text x="1186" y="508" fill="#111111" font-size="13" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">58.0</text>
+  <text x="654" y="525" fill="#71717A" font-size="10.5" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">4.74 GiB active · 0.06s cold boot</text>
+  <line x1="32" y1="576" x2="1208" y2="576" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="620" y="601" fill="#52525B" font-size="12" font-weight="500" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">github.com/RubenTorney/tarkh · hf.co/RTorney · 0 cloud · 100% local on-device</text>
+</svg>

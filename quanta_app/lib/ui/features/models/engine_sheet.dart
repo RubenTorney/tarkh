@@ -322,8 +322,8 @@ class _EngineSheetState extends State<EngineSheet> {
         const SizedBox(height: 8),
         Text(
           context.tr(
-            'Import a GGUF model. Include its mmproj file for vision, or all shards if the model is split. Tarkh copies the files into its library.',
-            'Importez un modèle GGUF. Sélectionnez aussi son fichier mmproj pour la vision, ou toutes les parties s’il est fractionné. Les fichiers sont copiés dans Tarkh.',
+            'Import a GGUF model (Qwen4, MiniCPM5, or Inkling). You can also import companion .pack / EAGLE-3 drafters and mmproj vision files — Tarkh pairs them automatically.',
+            'Importez un modèle GGUF (Qwen4, MiniCPM5 ou Inkling). Vous pouvez aussi importer les drafters .pack / EAGLE-3 et fichiers mmproj vision — Tarkh les associe automatiquement.',
           ),
         ),
       ],

@@ -95,29 +95,31 @@ class QuantaColors extends ThemeExtension<QuantaColors> {
 }
 
 class QuantaTheme {
-  // Prism cyan & indigo palette harmonized with the Tarkh crystal icon.
-  static const _prismCyanLight = Color(0xFF0284C7);
-  static const _prismIndigoLight = Color(0xFF6366F1);
+  // Swiss-minimalist monochrome palette (rubentorney.com DA):
+  // crisp obsidian & paper surfaces with a single muted architectural green status accent.
+  static const _inkObsidian = Color(0xFF111111);
+  static const _zincSecondaryLight = Color(0xFF3F3F46);
 
-  static const _prismCyanDark = Color(0xFF22D3EE);
-  static const _prismIndigoDark = Color(0xFF818CF8);
+  static const _inkPureWhite = Color(0xFFFAFAFA);
+  static const _zincSecondaryDark = Color(0xFFA1A1AA);
 
   static ThemeData light() {
-    const bg = Color(0xFFF7F9FC);
+    const bg = Color(0xFFF7F8FA);
     const surface = Color(0xFFFFFFFF);
-    const surfaceMuted = Color(0xFFEEF3F8);
-    const ink = Color(0xFF0F172A);
-    const border = Color(0xFFE2E8F0);
+    const surfaceMuted = Color(0xFFF1F2F4);
+    const ink = Color(0xFF111111);
+    const border = Color(0xFFE4E4E7);
 
-    final scheme = ColorScheme.fromSeed(
-      seedColor: _prismCyanLight,
-      brightness: Brightness.light,
-      primary: _prismCyanLight,
-      onPrimary: const Color(0xFFFFFFFF),
-      secondary: _prismIndigoLight,
-      onSecondary: const Color(0xFFFFFFFF),
+    const scheme = ColorScheme.light(
+      primary: _inkObsidian,
+      onPrimary: Color(0xFFFFFFFF),
+      secondary: _zincSecondaryLight,
+      onSecondary: Color(0xFFFFFFFF),
       surface: bg,
       onSurface: ink,
+      outline: border,
+      error: Color(0xFFB91C1C),
+      onError: Color(0xFFFFFFFF),
     );
 
     return ThemeData(
@@ -142,171 +144,48 @@ class QuantaTheme {
         backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
+          borderRadius: BorderRadius.circular(20),
           side: const BorderSide(color: border),
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
         color: surface,
         surfaceTintColor: Colors.transparent,
-        elevation: 6,
+        elevation: 4,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(14),
           side: const BorderSide(color: border),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xFF0F172A),
-        contentTextStyle: const TextStyle(color: Color(0xFFF8FAFC)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        backgroundColor: _inkObsidian,
+        contentTextStyle: const TextStyle(color: Color(0xFFFAFAFA)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       cardTheme: CardThemeData(
         color: surface,
         elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: border),
-        ),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          side: const BorderSide(color: border),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-        ),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: surfaceMuted.withValues(alpha: 0.65),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 11,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: border),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: border),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: _prismCyanLight, width: 1.5),
-        ),
-      ),
-      extensions: const [
-        QuantaColors(
-          surfaceElevated: surface,
-          surfaceMuted: surfaceMuted,
-          border: border,
-          mutedText: Color(0xFF64748B),
-          userBubble: Color(0xFFE7F3FE),
-          userBubbleBorder: Color(0xFFCCE6FC),
-          userBubbleText: Color(0xFF0F172A),
-          accentSecondary: _prismIndigoLight,
-          codeBg: Color(0xFF0D1117),
-          codeHeaderBg: Color(0xFF161D29),
-          codeText: Color(0xFFE6EDF3),
-          ok: Color(0xFF10B981),
-          warn: Color(0xFFD97706),
-          err: Color(0xFFDC2626),
-        ),
-      ],
-    );
-  }
-
-  static ThemeData dark() {
-    const bg = Color(0xFF0B0E14);
-    const surface = Color(0xFF121824);
-    const surfaceMuted = Color(0xFF1A2232);
-    const ink = Color(0xFFF1F5F9);
-    const border = Color(0xFF212B3D);
-
-    final scheme = ColorScheme.fromSeed(
-      seedColor: _prismCyanDark,
-      brightness: Brightness.dark,
-      primary: _prismCyanDark,
-      onPrimary: const Color(0xFF06131C),
-      secondary: _prismIndigoDark,
-      onSecondary: const Color(0xFF0B0E18),
-      surface: bg,
-      onSurface: ink,
-    );
-
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: bg,
-      dividerColor: border,
-      appBarTheme: const AppBarTheme(
-        backgroundColor: bg,
-        foregroundColor: ink,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-      ),
-      bottomSheetTheme: const BottomSheetThemeData(
-        backgroundColor: surface,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-      ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: surface,
-        surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(22),
-          side: const BorderSide(color: border),
-        ),
-      ),
-      popupMenuTheme: PopupMenuThemeData(
-        color: surface,
-        surfaceTintColor: Colors.transparent,
-        elevation: 8,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: const BorderSide(color: border),
         ),
       ),
-      snackBarTheme: SnackBarThemeData(
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xFF1A2232),
-        contentTextStyle: const TextStyle(color: ink),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: border),
-        ),
-      ),
-      cardTheme: CardThemeData(
-        color: surface,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: const BorderSide(color: border),
-        ),
-      ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
+          backgroundColor: _inkObsidian,
+          foregroundColor: const Color(0xFFFFFFFF),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
           ),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
+          foregroundColor: ink,
           side: const BorderSide(color: border),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(12),
           ),
         ),
       ),
@@ -318,16 +197,16 @@ class QuantaTheme {
           vertical: 11,
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: border),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           borderSide: const BorderSide(color: border),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: _prismCyanDark, width: 1.5),
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _inkObsidian, width: 1.4),
         ),
       ),
       extensions: const [
@@ -335,17 +214,147 @@ class QuantaTheme {
           surfaceElevated: surface,
           surfaceMuted: surfaceMuted,
           border: border,
-          mutedText: Color(0xFF8B99B0),
-          userBubble: Color(0xFF182336),
-          userBubbleBorder: Color(0xFF273A57),
-          userBubbleText: Color(0xFFF8FAFC),
-          accentSecondary: _prismIndigoDark,
-          codeBg: Color(0xFF070A0F),
-          codeHeaderBg: Color(0xFF101622),
-          codeText: Color(0xFFE2E8F0),
-          ok: Color(0xFF34D399),
-          warn: Color(0xFFFBBF24),
-          err: Color(0xFFF87171),
+          mutedText: Color(0xFF646872),
+          userBubble: Color(0xFFF1F2F4),
+          userBubbleBorder: Color(0xFFE4E4E7),
+          userBubbleText: Color(0xFF111111),
+          accentSecondary: _zincSecondaryLight,
+          codeBg: Color(0xFF111215),
+          codeHeaderBg: Color(0xFF1A1B1F),
+          codeText: Color(0xFFF4F4F5),
+          ok: Color(0xFF2D6A4F),
+          warn: Color(0xFFB45309),
+          err: Color(0xFFB91C1C),
+        ),
+      ],
+    );
+  }
+
+  static ThemeData dark() {
+    const bg = Color(0xFF09090B);
+    const surface = Color(0xFF111114);
+    const surfaceMuted = Color(0xFF18181B);
+    const ink = Color(0xFFFAFAFA);
+    const border = Color(0xFF27272A);
+
+    const scheme = ColorScheme.dark(
+      primary: _inkPureWhite,
+      onPrimary: Color(0xFF09090B),
+      secondary: _zincSecondaryDark,
+      onSecondary: Color(0xFF09090B),
+      surface: bg,
+      onSurface: ink,
+      outline: border,
+      error: Color(0xFFEF4444),
+      onError: Color(0xFF09090B),
+    );
+
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: bg,
+      dividerColor: border,
+      appBarTheme: const AppBarTheme(
+        backgroundColor: bg,
+        foregroundColor: ink,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: border),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 6,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: border),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFF18181B),
+        contentTextStyle: const TextStyle(color: ink),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: const BorderSide(color: border),
+        ),
+      ),
+      cardTheme: CardThemeData(
+        color: surface,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: const BorderSide(color: border),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: _inkPureWhite,
+          foregroundColor: const Color(0xFF09090B),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          foregroundColor: ink,
+          side: const BorderSide(color: border),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: surfaceMuted.withValues(alpha: 0.8),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 11,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: border),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: border),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: const BorderSide(color: _inkPureWhite, width: 1.4),
+        ),
+      ),
+      extensions: const [
+        QuantaColors(
+          surfaceElevated: surface,
+          surfaceMuted: surfaceMuted,
+          border: border,
+          mutedText: Color(0xFFA1A1AA),
+          userBubble: Color(0xFF1C1C20),
+          userBubbleBorder: Color(0xFF2E2E34),
+          userBubbleText: Color(0xFFFAFAFA),
+          accentSecondary: _zincSecondaryDark,
+          codeBg: Color(0xFF050507),
+          codeHeaderBg: Color(0xFF111114),
+          codeText: Color(0xFFE4E4E7),
+          ok: Color(0xFF40916C),
+          warn: Color(0xFFD97706),
+          err: Color(0xFFEF4444),
         ),
       ],
     );
