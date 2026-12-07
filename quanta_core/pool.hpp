@@ -102,12 +102,14 @@ inline void boost_current_thread_priority() {
 #endif
 }
 
-inline bool pin_current_thread(int cpu, const cpu_set_t * fallback_mask = nullptr) {
 #if defined(__APPLE__)
-    (void)cpu; (void)fallback_mask;
+inline bool pin_current_thread(int cpu) {
+    (void)cpu;
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     return true;
+}
 #else
+inline bool pin_current_thread(int cpu, const cpu_set_t * fallback_mask = nullptr) {
     boost_current_thread_priority();
     if (cpu >= 0) {
         cpu_set_t set;
@@ -124,8 +126,8 @@ inline bool pin_current_thread(int cpu, const cpu_set_t * fallback_mask = nullpt
         (void)sched_setaffinity(0, sizeof(*fallback_mask), fallback_mask);
     }
     return false;
-#endif
 }
+#endif
 
 #if defined(__ANDROID__)
 // Dynamic Android Dynamic Performance Framework (ADPF) hint session (API 33+, zero NDK link dep).

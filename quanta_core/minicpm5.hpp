@@ -1240,6 +1240,8 @@ private:
             if (gguf.fd() >= 0) {
                 ::posix_fadvise(gguf.fd(), static_cast<off_t>(gguf.tensor_file_offset(*t)), static_cast<off_t>(nbytes), POSIX_FADV_DONTNEED);
             }
+#else
+            (void)gguf;
 #endif
         }
     }

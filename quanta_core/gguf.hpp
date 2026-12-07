@@ -464,6 +464,8 @@ inline void evict_mmap_range(const GgufFile & gguf, const TensorInfo * t) {
             const off_t foff = static_cast<off_t>(gguf.tensor_file_offset(*t) + (a0 - p0));
             ::posix_fadvise(gguf.fd(), foff, static_cast<off_t>(clen), POSIX_FADV_DONTNEED);
         }
+#else
+        (void)gguf;
 #endif
     }
 }
