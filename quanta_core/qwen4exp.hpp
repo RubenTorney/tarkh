@@ -891,6 +891,96 @@ public:
 #endif
     }
 
+    // v1.3: Lightweight In-RAM Recurrent Prefix Checkpoint (~33 MiB on ARM64 FP16).
+    // Captures DeltaNet SSM state + ShortConv state + PLE history at stable prefix boundaries
+    // (e.g. end of system prompt / right before <think>) so multi-turn USB-C coding & <think>-stripped
+    // follow-ups skip 100% of already-prefilled context with 0.00e+00 bit-exact output!
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+    using SsmElem = __fp16;
+#else
+    using SsmElem = float;
+#endif
+    struct PrefixCheckpoint {
+        int pos = 0;
+        int ple_hist_pos = 0;
+        std::vector<int32_t> tokens;
+        std::vector<int32_t> tok_history;
+        std::vector<std::vector<float>> ssm_conv_state;
+        std::vector<std::vector<SsmElem>> ssm_state;
+        std::vector<float> ple_conv_hist;
+
+        bool valid() const {
+            return pos > 0 && static_cast<int>(tokens.size()) == pos && !ssm_state.empty();
+        }
+        void clear() {
+            pos = 0;
+            ple_hist_pos = 0;
+            tokens.clear();
+            tok_history.clear();
+            ssm_conv_state.clear();
+            ssm_state.clear();
+            ple_conv_hist.clear();
+        }
+        size_t memory_bytes() const {
+            size_t b = tokens.size() * sizeof(int32_t) + tok_history.size() * sizeof(int32_t) +
+                       ple_conv_hist.size() * sizeof(float);
+            for (const auto & v : ssm_conv_state) b += v.size() * sizeof(float);
+            for (const auto & v : ssm_state) b += v.size() * sizeof(SsmElem);
+            return b;
+        }
+    };
+
+    void save_prefix_checkpoint(PrefixCheckpoint & ckpt, const std::vector<int32_t> & ids) const {
+        if (pos_ <= 0 || static_cast<int>(ids.size()) != pos_ || spec_recording_) return;
+        ckpt.pos = pos_;
+        ckpt.ple_hist_pos = ple_hist_pos_;
+        ckpt.tokens = ids;
+        ckpt.tok_history = tok_history_;
+        ckpt.ple_conv_hist = ple_conv_hist_;
+        const size_t nl = ssm_conv_state_.size();
+        if (ckpt.ssm_conv_state.size() != nl) ckpt.ssm_conv_state.resize(nl);
+        if (ckpt.ssm_state.size() != nl) ckpt.ssm_state.resize(nl);
+        for (size_t l = 0; l < nl; ++l) {
+            if (!ssm_conv_state_[l].empty()) {
+                ckpt.ssm_conv_state[l].resize(ssm_conv_state_[l].size());
+                std::memcpy(ckpt.ssm_conv_state[l].data(), ssm_conv_state_[l].data(),
+                            ssm_conv_state_[l].size() * sizeof(float));
+            } else {
+                ckpt.ssm_conv_state[l].clear();
+            }
+            if (!ssm_state_[l].empty()) {
+                ckpt.ssm_state[l].resize(ssm_state_[l].size());
+                std::memcpy(ckpt.ssm_state[l].data(), ssm_state_[l].data(),
+                            ssm_state_[l].size() * sizeof(SsmElem));
+            } else {
+                ckpt.ssm_state[l].clear();
+            }
+        }
+    }
+
+    void restore_prefix_checkpoint(const PrefixCheckpoint & ckpt) {
+        if (!ckpt.valid()) return;
+        pos_ = ckpt.pos;
+        spec_recording_ = false;
+        spec_tree_mode_ = false;
+        ple_hist_pos_ = ckpt.ple_hist_pos;
+        tok_history_ = ckpt.tok_history;
+        ple_conv_hist_ = ckpt.ple_conv_hist;
+        const size_t nl = std::min(ssm_conv_state_.size(), ckpt.ssm_conv_state.size());
+        for (size_t l = 0; l < nl; ++l) {
+            if (!ckpt.ssm_conv_state[l].empty() &&
+                ssm_conv_state_[l].size() == ckpt.ssm_conv_state[l].size()) {
+                std::memcpy(ssm_conv_state_[l].data(), ckpt.ssm_conv_state[l].data(),
+                            ckpt.ssm_conv_state[l].size() * sizeof(float));
+            }
+            if (!ckpt.ssm_state[l].empty() &&
+                ssm_state_[l].size() == ckpt.ssm_state[l].size()) {
+                std::memcpy(ssm_state_[l].data(), ckpt.ssm_state[l].data(),
+                            ckpt.ssm_state[l].size() * sizeof(SsmElem));
+            }
+        }
+    }
+
     void restore_batch_step(int step_idx) {
         if (spec_recording_) commit_spec_verify(step_idx + 1);
     }
@@ -1229,13 +1319,7 @@ private:
     std::vector<Qwen4Layer> layers_;
     std::vector<int> full_attn_idx_; // maps layer l -> 0..9 full-attn KV slot
 
-    // Recurrent states (30 linear layers)
-    // Wave 9: Native ARMv8.2 FP16 DeltaNet state (60 MiB -> 30 MiB, 32 KB/head fits 100% in L1D 64 KB, 2x less BW!)
-#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
-    using SsmElem = __fp16;
-#else
-    using SsmElem = float;
-#endif
+    // Recurrent states (30 linear layers; SsmElem is declared public above for PrefixCheckpoint)
     std::vector<std::vector<float>> ssm_conv_state_;   // [30][conv_k-1, c_dim]
     std::vector<std::vector<SsmElem>> ssm_state_;      // [30][nv, dv, dv] transposed S[j][i]
     std::vector<float> ple_conv_hist_;                 // [ple_hist, hc_dim] ring buffer

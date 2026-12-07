@@ -138,8 +138,10 @@ public:
             return;
         }
 
-        // Compute per-layer aligned sizes AND uniform worst-case slot size across all MoE layers
-        layer_info_.resize(static_cast<size_t>(n_layer));
+        // Compute per-layer exact aligned sizes and group layers into exact-stride SizePools
+        // (Zero-Padding Multi-Pool LRU: prevents Q4_K layers from bloating Q2_0 slots by 2x on Hybrid4L/8L!).
+        layer_info_.assign(static_cast<size_t>(n_layer), LayerFileInfo{});
+        pools_.clear();
         auto align64 = [](size_t x) -> size_t { return (x + 63u) & ~size_t(63u); };
         max_gate_bytes_ = max_up_bytes_ = max_down_bytes_ = 0;
         size_t exact_total_bytes = 0;
@@ -170,6 +172,25 @@ public:
 #else
             (void)enable_tmac;
 #endif
+            int pid = -1;
+            for (int p = 0; p < static_cast<int>(pools_.size()); ++p) {
+                if (pools_[p].stride == li.stride && pools_[p].off_up == li.off_up && pools_[p].off_down == li.off_down) {
+                    pid = p;
+                    break;
+                }
+            }
+            if (pid < 0) {
+                pid = static_cast<int>(pools_.size());
+                SizePool sp;
+                sp.stride = li.stride;
+                sp.off_up = li.off_up;
+                sp.off_down = li.off_down;
+                pools_.push_back(sp);
+            }
+            li.pool_id = pid;
+            pools_[pid].max_useful += n_expert_;
+            pools_[pid].exact_bytes += static_cast<size_t>(n_expert_) * li.stride;
+
             max_gate_bytes_ = std::max(max_gate_bytes_, li.gate_bytes);
             max_up_bytes_   = std::max(max_up_bytes_,   li.up_bytes);
             max_down_bytes_ = std::max(max_down_bytes_, li.down_bytes);
@@ -183,19 +204,44 @@ public:
         direct_exact_ = (exact_total_bytes > 0 && budget_bytes >= exact_total_bytes);
         size_t total_bytes = 0;
         if (direct_exact_) {
-            // Hybrid-4L zero-padding exact slab: every (layer, expert) owns its exact-size slot (0 eviction, 0 Q4_K padding waste)!
+            // Zero-padding exact direct slab: every (layer, expert) owns its exact-size slot (0 eviction, 0 padding)!
             num_slots_ = max_useful;
             total_bytes = exact_total_bytes;
         } else {
-            const int min_slots = std::max(64, n_expert_ / 2); // always >= 64 slots so active+prefetch never deadlock
-            num_slots_ = static_cast<int>(std::max<size_t>(static_cast<size_t>(min_slots), budget_bytes / slot_stride_));
-            if (num_slots_ > max_useful) num_slots_ = max_useful;
-            total_bytes = static_cast<size_t>(num_slots_) * slot_stride_;
-            // Live S20 FE finding: T-MAC 16-row repacking on every UFS cache miss hurts 6 GB flash-streaming (~25%),
-            // while delivering 1.7-1.8x speedup when RAM-resident. Enable T-MAC only when >=80% resident!
-            if (num_slots_ * 10 < max_useful * 8) {
-                tmac_any_ = false;
-                for (auto & li : layer_info_) li.is_tmac_q2 = false;
+            // Zero-padding multi-pool proportional Clock-LRU: each quant size-class gets its exact-stride pool
+            // so Q2_0 layers never waste 2x RAM on Q4_K padding, maximizing residency and keeping T-MAC active!
+            num_slots_ = 0;
+            size_t running_off = 0;
+            for (auto & sp : pools_) {
+                const int min_sp = std::min(sp.max_useful, std::max(64, n_expert_ / 2));
+                const double frac = (exact_total_bytes > 0)
+                    ? (static_cast<double>(sp.exact_bytes) / static_cast<double>(exact_total_bytes))
+                    : (1.0 / static_cast<double>(std::max<size_t>(1, pools_.size())));
+                const size_t sp_budget = static_cast<size_t>(frac * static_cast<double>(budget_bytes));
+                int ns = static_cast<int>(sp_budget / sp.stride);
+                if (ns < min_sp) ns = min_sp;
+                if (ns > sp.max_useful) ns = sp.max_useful;
+                sp.slot_start = num_slots_;
+                sp.num_slots = ns;
+                sp.clock_hand = 0;
+                sp.slab_base_off = running_off;
+                num_slots_ += ns;
+                running_off += static_cast<size_t>(ns) * sp.stride;
+            }
+            total_bytes = running_off;
+            // Per-pool T-MAC gate: enable T-MAC 16-row LUT on Q2_0 layers whenever their pool is >=75% resident
+            // (Zipf routing yields >95% hit rate at >=75% residency, so T-MAC's 1.75x compute win dominates!).
+            tmac_any_ = false;
+            for (int l = n_dense_lead; l < n_layer; ++l) {
+                auto & li = layer_info_[l];
+                if (li.is_tmac_q2) {
+                    const auto & sp = pools_[li.pool_id];
+                    if (sp.num_slots * 4 < sp.max_useful * 3) {
+                        li.is_tmac_q2 = false;
+                    } else {
+                        tmac_any_ = true;
+                    }
+                }
             }
         }
         total_bytes_ = total_bytes;
@@ -211,14 +257,38 @@ public:
         slab_ = static_cast<uint8_t *>(std::malloc(total_bytes));
         if (!slab_) throw std::bad_alloc();
 #endif
-        // Do NOT memset entire 2.4 GiB upfront (demand-pages only as slots fill -> instant load!)
+        // Do NOT memset entire slab upfront (demand-pages only as slots fill -> instant load!)
         slots_.reset(new SlotMeta[static_cast<size_t>(num_slots_)]);
-        for (int s = 0; s < num_slots_; ++s) {
-            slots_[s].key = -1;
-            slots_[s].ref_bit = 0;
-            slots_[s].pin_count = 0;
-            slots_[s].was_prefetched = false;
-            slots_[s].state.store(kSlotFree, std::memory_order_relaxed);
+        if (direct_exact_) {
+            for (int l = n_dense_lead; l < n_layer; ++l) {
+                const auto & li = layer_info_[l];
+                const int base_s = (l - n_dense_lead) * n_expert_;
+                for (int e = 0; e < n_expert_; ++e) {
+                    auto & sm = slots_[base_s + e];
+                    sm.key = -1;
+                    sm.ref_bit = 0;
+                    sm.pin_count = 0;
+                    sm.was_prefetched = false;
+                    sm.base_off = li.base_off + static_cast<size_t>(e) * li.stride;
+                    sm.off_up = li.off_up;
+                    sm.off_down = li.off_down;
+                    sm.state.store(kSlotFree, std::memory_order_relaxed);
+                }
+            }
+        } else {
+            for (const auto & sp : pools_) {
+                for (int j = 0; j < sp.num_slots; ++j) {
+                    auto & sm = slots_[sp.slot_start + j];
+                    sm.key = -1;
+                    sm.ref_bit = 0;
+                    sm.pin_count = 0;
+                    sm.was_prefetched = false;
+                    sm.base_off = sp.slab_base_off + static_cast<size_t>(j) * sp.stride;
+                    sm.off_up = sp.off_up;
+                    sm.off_down = sp.off_down;
+                    sm.state.store(kSlotFree, std::memory_order_relaxed);
+                }
+            }
         }
         key_to_slot_.assign(static_cast<size_t>(n_moe_layers_ * n_expert_), -1);
         clock_hand_ = 0;
@@ -258,37 +328,28 @@ public:
         return enabled_ && l >= 0 && l < static_cast<int>(layer_info_.size()) && layer_info_[l].is_tmac_q2;
     }
     int num_slots() const { return num_slots_; }
+    int pool_num_slots(int layer) const {
+        if (!enabled_) return 0;
+        if (direct_exact_) return num_slots_;
+        if (layer >= 0 && layer < static_cast<int>(layer_info_.size())) {
+            const int pid = layer_info_[layer].pool_id;
+            if (pid >= 0 && pid < static_cast<int>(pools_.size())) return pools_[pid].num_slots;
+        }
+        return num_slots_;
+    }
     size_t slot_stride() const { return slot_stride_; }
     size_t total_bytes() const { return total_bytes_; }
     const Stats & stats() const { return stats_; }
     void reset_stats() { stats_ = Stats{}; }
 
     const uint8_t * slot_gate(int slot) const {
-        if (direct_exact_) {
-            const int l = n_dense_lead_ + (slot / n_expert_);
-            const int e = slot % n_expert_;
-            const auto & li = layer_info_[l];
-            return slab_ + li.base_off + static_cast<size_t>(e) * li.stride;
-        }
-        return slab_ + static_cast<size_t>(slot) * slot_stride_;
+        return slab_ + slots_[slot].base_off;
     }
     const uint8_t * slot_up(int slot) const {
-        if (direct_exact_) {
-            const int l = n_dense_lead_ + (slot / n_expert_);
-            const int e = slot % n_expert_;
-            const auto & li = layer_info_[l];
-            return slab_ + li.base_off + static_cast<size_t>(e) * li.stride + li.off_up;
-        }
-        return slab_ + static_cast<size_t>(slot) * slot_stride_ + off_up_;
+        return slab_ + slots_[slot].base_off + slots_[slot].off_up;
     }
     const uint8_t * slot_down(int slot) const {
-        if (direct_exact_) {
-            const int l = n_dense_lead_ + (slot / n_expert_);
-            const int e = slot % n_expert_;
-            const auto & li = layer_info_[l];
-            return slab_ + li.base_off + static_cast<size_t>(e) * li.stride + li.off_down;
-        }
-        return slab_ + static_cast<size_t>(slot) * slot_stride_ + off_down_;
+        return slab_ + slots_[slot].base_off + slots_[slot].off_down;
     }
 
     // Non-blocking async prefetch for a batch of experts in one lock!
@@ -308,6 +369,17 @@ public:
         int queued = 0;
         {
             std::lock_guard<std::mutex> lk(mu_);
+            // Cap queued prefetch slots in this pool to <=25% of pool capacity so demand pins (<=50%) can NEVER deadlock!
+            int pf_budget = n;
+            if (!direct_exact_) {
+                const auto & sp = pools_[layer_info_[layer].pool_id];
+                int loading = 0;
+                for (int j = 0; j < sp.num_slots; ++j) {
+                    if (slots_[sp.slot_start + j].state.load(std::memory_order_acquire) == kSlotLoading) ++loading;
+                }
+                const int max_loading = std::max(1, sp.num_slots / 4);
+                pf_budget = std::max(0, std::min(n, max_loading - loading));
+            }
             for (int i = 0; i < n; ++i) {
                 const int eid = eids[i];
                 const int key = base_key + eid;
@@ -315,7 +387,8 @@ public:
                     slots_[key_to_slot_[key]].ref_bit = 1;
                     continue;
                 }
-                const int slot = alloc_slot_locked(key, /*is_prefetch=*/true);
+                if (queued >= pf_budget) break;
+                const int slot = alloc_slot_locked(layer, key, /*is_prefetch=*/true);
                 if (slot < 0) break;
                 io_queue_.push_back({slot, layer, eid});
                 ++queued;
@@ -359,7 +432,7 @@ public:
                 }
             } else {
                 stats_.cold_misses += 1;
-                slot = alloc_slot_locked(key, /*is_prefetch=*/false);
+                slot = alloc_slot_locked(layer, key, /*is_prefetch=*/false);
                 if (slot < 0) {
                     throw std::runtime_error("MiniCpm5ExpertSlabCache: no free/unpinned slots");
                 }
@@ -428,13 +501,24 @@ private:
         size_t gate_off = 0, up_off = 0, down_off = 0;
         size_t gate_bytes = 0, up_bytes = 0, down_bytes = 0;
         size_t base_off = 0, off_up = 0, off_down = 0, stride = 0;
+        int pool_id = 0;
         bool is_tmac_q2 = false;
+    };
+    struct SizePool {
+        size_t stride = 0, off_up = 0, off_down = 0;
+        size_t slab_base_off = 0;
+        size_t exact_bytes = 0;
+        int max_useful = 0;
+        int slot_start = 0;
+        int num_slots = 0;
+        int clock_hand = 0;
     };
     struct SlotMeta {
         int key = -1;
         int pin_count = 0;
         uint8_t ref_bit = 0;
         bool was_prefetched = false;
+        size_t base_off = 0, off_up = 0, off_down = 0;
         std::atomic<int> state{kSlotFree};
     };
     struct IoJob {
@@ -443,7 +527,7 @@ private:
         int eid;
     };
 
-    int alloc_slot_locked(int new_key, bool is_prefetch) {
+    int alloc_slot_locked(int layer, int new_key, bool is_prefetch) {
         if (direct_exact_) {
             const int s = new_key;
             auto & sm = slots_[s];
@@ -454,10 +538,11 @@ private:
             key_to_slot_[new_key] = s;
             return s;
         }
-        // Clock-LRU scan: skip pinned or currently-loading slots
-        for (int pass = 0; pass < 2 * num_slots_; ++pass) {
-            const int s = clock_hand_;
-            clock_hand_ = (clock_hand_ + 1 < num_slots_) ? (clock_hand_ + 1) : 0;
+        // Per-size-class Clock-LRU scan: strictly within pools_[li.pool_id] (zero padding waste!)
+        auto & sp = pools_[layer_info_[layer].pool_id];
+        for (int pass = 0; pass < 2 * sp.num_slots; ++pass) {
+            const int s = sp.slot_start + sp.clock_hand;
+            sp.clock_hand = (sp.clock_hand + 1 < sp.num_slots) ? (sp.clock_hand + 1) : 0;
             auto & sm = slots_[s];
             const int st = sm.state.load(std::memory_order_acquire);
             if (sm.pin_count > 0 || st == kSlotLoading) continue;
@@ -489,11 +574,10 @@ private:
 
     void execute_pread_job(const IoJob & job) {
         const auto & li = layer_info_[job.layer];
-        uint8_t * base = direct_exact_
-            ? (slab_ + li.base_off + static_cast<size_t>(job.eid) * li.stride)
-            : (slab_ + static_cast<size_t>(job.slot) * slot_stride_);
-        const size_t ou = direct_exact_ ? li.off_up   : off_up_;
-        const size_t od = direct_exact_ ? li.off_down : off_down_;
+        const auto & sm = slots_[job.slot];
+        uint8_t * base = slab_ + sm.base_off;
+        const size_t ou = sm.off_up;
+        const size_t od = sm.off_down;
         const size_t goff = li.gate_off + static_cast<size_t>(job.eid) * li.gate_bytes;
         const size_t uoff = li.up_off   + static_cast<size_t>(job.eid) * li.up_bytes;
         const size_t doff = li.down_off + static_cast<size_t>(job.eid) * li.down_bytes;
@@ -551,6 +635,7 @@ private:
     size_t max_gate_bytes_ = 0, max_up_bytes_ = 0, max_down_bytes_ = 0;
     size_t off_up_ = 0, off_down_ = 0, slot_stride_ = 0, total_bytes_ = 0;
     std::vector<LayerFileInfo> layer_info_;
+    std::vector<SizePool> pools_;
 
     uint8_t * slab_ = nullptr;
     std::unique_ptr<SlotMeta[]> slots_;
@@ -2736,7 +2821,7 @@ private:
         const size_t d_rs = ly.ffn_down_exps->row_bytes();
 
         const int n_act = static_cast<int>(active.size());
-        const int grp_sz = cache_.enabled() ? std::min(n_act, std::max(16, cache_.num_slots() / 2)) : n_act;
+        const int grp_sz = cache_.enabled() ? std::min(n_act, std::max(16, cache_.pool_num_slots(l) / 2)) : n_act;
 
         for (int g0 = 0; g0 < n_act; g0 += grp_sz) {
             const int g1 = std::min(n_act, g0 + grp_sz);

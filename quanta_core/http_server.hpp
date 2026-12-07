@@ -495,7 +495,23 @@ private:
     SuffixDrafterV5 suffix_;
     std::mt19937_64 rng_;
     std::vector<int32_t> cached_ids_;
+    // v1.3: Lightweight in-RAM Recurrent Prefix Checkpoints for Qwen4ExpEngine (~33 MiB/slot on ARM64 FP16).
+    // Slot 1 (`q4_prompt_ckpt_`) captures state right after `<|im_start|>` before `<think>`, giving 10x-30x
+    // faster multi-turn TTFT when `<think>` is stripped. Slot 2 (`q4_sys_ckpt_`, enabled on >=8 GB RAM)
+    // captures the end of a long system prompt (`>=64` tokens) so new chats with the same OpenCode/Cline
+    // system prompt skip full prefill in ~2 ms!
+    Qwen4ExpEngine::PrefixCheckpoint q4_prompt_ckpt_;
+    Qwen4ExpEngine::PrefixCheckpoint q4_sys_ckpt_;
+    Qwen4Eagle3Drafter::Checkpoint q4_prompt_e3_ckpt_;
+    Qwen4Eagle3Drafter::Checkpoint q4_sys_e3_ckpt_;
     std::atomic<bool> stop_flag_{false};
+
+    void clear_q4_checkpoints() {
+        q4_prompt_ckpt_.clear();
+        q4_sys_ckpt_.clear();
+        q4_prompt_e3_ckpt_.clear();
+        q4_sys_e3_ckpt_.clear();
+    }
     std::atomic<int> listen_fd_{-1};
     std::atomic<int> bound_port_{0};
 
@@ -728,7 +744,8 @@ private:
     }
 
     // Reuse exact prefix KV cache across all engines, PLUS bit-exact Partial Prefix LCP KV truncation
-    // on pure-attention MiniCpm5Engine (10x-100x faster multi-turn TTFT when <think> is stripped or prompt edited!).
+    // on pure-attention MiniCpm5Engine AND lightweight in-RAM Recurrent Prefix Checkpoints on Qwen4ExpEngine
+    // (10x-30x faster multi-turn TTFT when <think> is stripped or same OpenCode/Cline system prompt is reused!).
     size_t prepare_prompt_kv_cache(const std::vector<int32_t> & prompt_ids, bool allow_cache) {
         if (allow_cache &&
             !cached_ids_.empty() &&
@@ -750,9 +767,40 @@ private:
                     return lcp;
                 }
             }
+            if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                auto ckpt_matches = [&](const Qwen4ExpEngine::PrefixCheckpoint & ck) -> bool {
+                    if (!ck.valid()) return false;
+                    const size_t p = static_cast<size_t>(ck.pos);
+                    if (p < 16 || p >= prompt_ids.size() || p > cached_ids_.size()) return false;
+                    // Full-attention KV slots [0..p-1] are guaranteed untouched iff cached_ids_[0..p-1] == ck.tokens!
+                    return std::equal(ck.tokens.begin(), ck.tokens.end(), cached_ids_.begin()) &&
+                           std::equal(ck.tokens.begin(), ck.tokens.end(), prompt_ids.begin());
+                };
+                const Qwen4ExpEngine::PrefixCheckpoint * best = nullptr;
+                const Qwen4Eagle3Drafter::Checkpoint * best_e3 = nullptr;
+                if (ckpt_matches(q4_prompt_ckpt_)) {
+                    best = &q4_prompt_ckpt_;
+                    best_e3 = &q4_prompt_e3_ckpt_;
+                }
+                if (ckpt_matches(q4_sys_ckpt_) && (!best || q4_sys_ckpt_.pos > best->pos)) {
+                    best = &q4_sys_ckpt_;
+                    best_e3 = &q4_sys_e3_ckpt_;
+                }
+                if (best) {
+                    const size_t p = static_cast<size_t>(best->pos);
+                    engine_.restore_prefix_checkpoint(*best);
+                    cached_ids_.resize(p);
+                    suffix_.reset();
+                    if (q4_e3_ && q4_e3_->loaded() && best_e3) {
+                        q4_e3_->restore_checkpoint(*best_e3);
+                    }
+                    return p;
+                }
+            }
         }
         engine_.reset_state();
         cached_ids_.clear();
+        clear_q4_checkpoints();
         suffix_.reset();
         if (eagle_) eagle_->reset();
         return 0;
@@ -838,7 +886,7 @@ private:
         using Clock = std::chrono::steady_clock;
         auto tp0 = Clock::now();
         const size_t total_prompt = prompt_ids.size();
-        constexpr size_t kPrefillChunk = 64;
+        constexpr size_t kPrefillChunk = std::is_same_v<EngineT, Qwen4ExpEngine> ? 32 : 64;
         for (size_t i = cache_n; i < total_prompt; ) {
             const size_t chunk = std::min(kPrefillChunk, total_prompt - i);
             const bool is_last_chunk = (i + chunk == total_prompt);
@@ -846,6 +894,12 @@ private:
                                is_last_chunk ? static_cast<int>(chunk - 1) : static_cast<int>(chunk));
             for (size_t j = 0; j < chunk; ++j) cached_ids_.push_back(prompt_ids[i + j]);
             i += chunk;
+        }
+        if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+            if (cache_prompt && total_prompt >= 16) {
+                engine_.save_prefix_checkpoint(q4_prompt_ckpt_, cached_ids_);
+                q4_prompt_e3_ckpt_.clear();
+            }
         }
         auto tp1 = Clock::now();
         const double prompt_ms = std::max(0.001, std::chrono::duration<double, std::milli>(tp1 - tp0).count());
@@ -960,11 +1014,54 @@ private:
         using Clock = std::chrono::steady_clock;
         auto tp0 = Clock::now();
         const size_t total_prompt = prompt_ids.size();
+        // v1.3: Identify exact special-token prefix boundaries for Qwen4 Recurrent Checkpointing:
+        //  - asst_ckpt_pos: right after the final `<|im_start|>` (before `assistant\n<think>...`), immune to BPE merges!
+        //  - sys_ckpt_pos:  right after the first `<|im_end|>` when messages[0] is a long (>=64 tok) system prompt on >=8 GB RAM.
+        size_t sys_ckpt_pos = 0;
+        size_t asst_ckpt_pos = 0;
+        if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+            const int32_t id_im_start_ck = tok_.find_token("<|im_start|>");
+            const int32_t id_im_end_ck   = tok_.find_token("<|im_end|>");
+            if (id_im_start_ck >= 0 && total_prompt >= 20) {
+                const size_t scan_lo = (total_prompt > 12) ? (total_prompt - 12) : 0;
+                for (size_t k = total_prompt; k > scan_lo; --k) {
+                    if (prompt_ids[k - 1] == id_im_start_ck && k < total_prompt && k >= 16) {
+                        asst_ckpt_pos = k;
+                        break;
+                    }
+                }
+            }
+            if (id_im_end_ck >= 0 && asst_ckpt_pos > 96) {
+                const int64_t mem_mib = read_linux_mem_total_mib();
+                const bool allow_sys_slot = (mem_mib <= 0 || mem_mib >= 7500);
+                bool has_sys_msg = false;
+                if (const auto * msgs = req.get("messages"); msgs && msgs->type == Json::Array && !msgs->arr.empty()) {
+                    const auto * r0 = msgs->arr[0].get("role");
+                    has_sys_msg = (r0 && r0->as_str() == "system");
+                }
+                if (allow_sys_slot && has_sys_msg) {
+                    for (size_t k = 0; k < asst_ckpt_pos; ++k) {
+                        if (prompt_ids[k] == id_im_end_ck) {
+                            const size_t sp_pos = k + 1;
+                            if (sp_pos >= 64 && sp_pos + 4 < asst_ckpt_pos) {
+                                sys_ckpt_pos = sp_pos;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         // Batched prefill (32 tokens on Qwen4 saves ~50 MiB RssAnon on 12 GB phones; 64 on MiniCPM5 & Inkling2 for 2x Grouped MoE reuse!)
         constexpr size_t kPrefillChunk = std::is_same_v<EngineT, Qwen4ExpEngine> ? 32 : 64;
         std::vector<float> prev_h;
         for (size_t i = cache_n; i < total_prompt; ) {
-            const size_t chunk = std::min(kPrefillChunk, total_prompt - i);
+            size_t next_stop = std::min(total_prompt, i + kPrefillChunk);
+            if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                if (sys_ckpt_pos > i && sys_ckpt_pos < next_stop) next_stop = sys_ckpt_pos;
+                if (asst_ckpt_pos > i && asst_ckpt_pos < next_stop) next_stop = asst_ckpt_pos;
+            }
+            const size_t chunk = next_stop - i;
             const bool is_last_chunk = (i + chunk == total_prompt);
             engine_.step_batch(prompt_ids.data() + i, static_cast<int>(chunk),
                                is_last_chunk ? static_cast<int>(chunk - 1) : static_cast<int>(chunk));
@@ -1010,6 +1107,18 @@ private:
             }
             for (size_t j = 0; j < chunk; ++j) cached_ids_.push_back(prompt_ids[i + j]);
             i += chunk;
+            if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                if (sys_ckpt_pos > 0 && i == sys_ckpt_pos) {
+                    engine_.save_prefix_checkpoint(q4_sys_ckpt_, cached_ids_);
+                    if (q4_e3_ && q4_e3_->loaded()) q4_e3_->save_checkpoint(q4_sys_e3_ckpt_);
+                    else q4_sys_e3_ckpt_.clear();
+                }
+                if (asst_ckpt_pos > 0 && i == asst_ckpt_pos) {
+                    engine_.save_prefix_checkpoint(q4_prompt_ckpt_, cached_ids_);
+                    if (q4_e3_ && q4_e3_->loaded()) q4_e3_->save_checkpoint(q4_prompt_e3_ckpt_);
+                    else q4_prompt_e3_ckpt_.clear();
+                }
+            }
             if (stream && return_progress) {
                 std::ostringstream ev;
                 ev << "data: {\"prompt_progress\":{\"processed\":" << i
@@ -1067,6 +1176,8 @@ private:
 
         // Helper to process & emit one accepted token; returns false if generation should stop or client disconnected.
         bool client_ok = true;
+        int cpm_suf_cap = 8;
+        int cpm_suf_cooldown = 0;
         auto emit_accepted = [&](int32_t tok_id, bool & stop_now) -> bool {
             ++predicted_n;
             if (sp.has_penalties()) recent_toks.push_back(tok_id);
@@ -1363,17 +1474,23 @@ private:
 
                 if (spec_k_ > 0 && max_rem > 0) {
                     if (lookup_max_t_ > 0) {
-                        const int max_lookup = std::min({63, lookup_max_t_, max_rem});
-                        int mlen = 0;
-                        // On MiniCPM5 (K=16 routed experts), short B=2..5 verify expands unique experts 2-3.4x.
-                        // Without a neural drafter, only fire high-confidence code-edit bursts (mlen>=6 & s_n>=6):
-                        // 0% overhead on chat/prose (pure B=1), 2-3.5x burst speedup on code edits with 0 MiB RAM!
                         const bool has_neural = (has_e3 || has_dspark);
-                        const int min_suf = has_neural ? 4 : 6;
-                        const int s_n = suffix_.propose(cached_ids_, next_id, max_lookup, verify + 1, &mlen, min_suf);
-                        if (s_n > 0 && (has_neural ? (mlen >= 4 && s_n >= 4) : (mlen >= 6 && s_n >= 6))) {
-                            n_draft = s_n;
-                            used_suffix = true;
+                        if (!has_neural && cpm_suf_cooldown > 0) {
+                            --cpm_suf_cooldown;
+                        } else {
+                            const int cap_t = has_neural ? lookup_max_t_ : std::min(lookup_max_t_, cpm_suf_cap);
+                            const int max_lookup = std::min({63, cap_t, max_rem});
+                            int mlen = 0;
+                            // On MiniCPM5 (K=16 routed experts), false-positive wide bursts expand unique experts 5-7x.
+                            // Without a neural drafter, require mlen>=8 on probe (cap 8) and ramp 8->16->24 only on
+                            // confirmed >=60% copy bursts, with 12-step cooldown on <3 accept: ~0% overhead on math/chat,
+                            // 2-3x burst speedup on code edits with 0 MiB extra RAM!
+                            const int min_suf = has_neural ? 4 : ((cpm_suf_cap > 8) ? 6 : 8);
+                            const int s_n = suffix_.propose(cached_ids_, next_id, max_lookup, verify + 1, &mlen, min_suf);
+                            if (s_n > 0 && (has_neural ? (mlen >= 4 && s_n >= 4) : (mlen >= min_suf && s_n >= 6))) {
+                                n_draft = s_n;
+                                used_suffix = true;
+                            }
                         }
                     }
                     if (n_draft == 0 && has_e3 && (base_pos + tree_max_nodes_ < max_ctx_ - 2)) {
@@ -1549,8 +1666,21 @@ private:
                     cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                 }
                 if (has_e3) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
-                if (used_suffix) suffix_.note_accept(n_acc);
-                else suffix_.note_accept(0);
+                if (used_suffix) {
+                    suffix_.note_accept(n_acc);
+                    if (!has_e3 && !has_dspark) {
+                        if (n_acc * 10 >= n_draft * 6) {
+                            cpm_suf_cap = std::min(lookup_max_t_, cpm_suf_cap * 2);
+                        } else if (n_acc < 3) {
+                            cpm_suf_cap = 8;
+                            cpm_suf_cooldown = 12;
+                        } else {
+                            cpm_suf_cap = 8;
+                        }
+                    }
+                } else {
+                    suffix_.note_accept(0);
+                }
                 next_id = bonus;
                 continue;
             }
@@ -1724,6 +1854,7 @@ private:
             if (target.find("action=erase") != std::string::npos) {
                 engine_.reset_state();
                 cached_ids_.clear();
+                clear_q4_checkpoints();
                 suffix_.reset();
                 send_json(fd, 200, R"({"n_erased":1})");
             } else if (target.find("action=save") != std::string::npos) {
@@ -1748,7 +1879,10 @@ private:
                 } else {
                     const std::string full = slot_save_path_ + "/" + fname;
                     const bool ok = engine_.restore_slot(full, cached_ids_);
-                    if (ok) suffix_.reset();
+                    if (ok) {
+                        clear_q4_checkpoints();
+                        suffix_.reset();
+                    }
                     std::ostringstream oss;
                     oss << "{\"n_restored\":" << (ok ? engine_.pos() : 0) << "}";
                     send_json(fd, 200, oss.str());

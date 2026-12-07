@@ -234,6 +234,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 .maxWithOrNull(
                     compareBy<File>(
                         { it.parentFile == model.file.parentFile },
+                        { modelLower.contains("256e") && it.name.contains("256e", ignoreCase = true) },
                         { modelLower.contains("112e") && it.name.contains("112e", ignoreCase = true) },
                         { it.name.contains("chat", ignoreCase = true) || it.name.contains("v5", ignoreCase = true) },
                         { modelLower.contains("symq2") && (it.name.contains("symq2", ignoreCase = true) || it.name.contains("w13", ignoreCase = true)) },
@@ -298,6 +299,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 .maxWithOrNull(
                     compareBy<File>(
                         { it.parentFile == model.file.parentFile },
+                        { modelLower.contains("hybrid8l") && it.name.contains("hybrid8l", ignoreCase = true) },
                         { modelLower.contains("hybrid4l") && it.name.contains("hybrid4l", ignoreCase = true) },
                         { it.name.contains("chat", ignoreCase = true) || it.name.contains("v4", ignoreCase = true) },
                         { it.name.contains("s12k", ignoreCase = true) },

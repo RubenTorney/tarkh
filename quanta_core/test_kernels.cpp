@@ -975,6 +975,62 @@ int main() {
         }
     }
 
+    // 24. Wave 13 Qwen4 PrefixCheckpoint & EAGLE-3 Checkpoint invariants + min_suf=8 adaptive probe gate
+    {
+        qc::Qwen4ExpEngine::PrefixCheckpoint ck;
+        if (ck.valid() || ck.memory_bytes() != 0) {
+            std::fprintf(stderr, "PrefixCheckpoint default state should be invalid/empty\n");
+            return 1;
+        }
+        ck.pos = 4;
+        ck.tokens = { 100, 101, 102, 103 };
+        ck.tok_history = ck.tokens;
+        ck.ssm_state.resize(1);
+        ck.ssm_state[0].assign(64, static_cast<qc::Qwen4ExpEngine::SsmElem>(0.0f));
+        ck.ssm_conv_state.resize(1);
+        ck.ssm_conv_state[0].assign(16, 0.0f);
+        ck.ple_conv_hist.assign(8, 0.0f);
+        if (!ck.valid() || ck.memory_bytes() == 0) {
+            std::fprintf(stderr, "PrefixCheckpoint populated state should be valid with >0 bytes\n");
+            return 1;
+        }
+        ck.clear();
+        if (ck.valid() || ck.memory_bytes() != 0) {
+            std::fprintf(stderr, "PrefixCheckpoint clear() failed\n");
+            return 1;
+        }
+
+        qc::Qwen4Eagle3Drafter::Checkpoint e3c;
+        e3c.kv_pos = 128;
+        e3c.has_cur_h = true;
+        e3c.cur_fused_h.assign(16, 1.0f);
+        e3c.clear();
+        if (e3c.has_cur_h || e3c.kv_pos != 0 || !e3c.cur_fused_h.empty()) {
+            std::fprintf(stderr, "Qwen4Eagle3Drafter::Checkpoint clear() failed\n");
+            return 1;
+        }
+
+        // Verify min_suf=8 adaptive probe rejects 6-token accidental repeat and fires on >=8-token code match
+        qc::SuffixDrafterV5 suf;
+        std::vector<int32_t> h = {
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+            99, 1, 2, 3, 4, 5 // 6-tok repeat when next=6
+        };
+        int32_t d[32] = {};
+        int ml = 0;
+        if (suf.propose(h, 6, 8, d, &ml, 8) != 0) {
+            std::fprintf(stderr, "min_suf=8 probe must reject 6-tok match\n");
+            return 1;
+        }
+        h.push_back(6); h.push_back(7); // 8-tok match when next=8 -> proposes [9..16] (8 tokens)
+        const int sn8 = suf.propose(h, 8, 8, d, &ml, 8);
+        if (sn8 != 8 || ml != 8 || d[0] != 9 || d[7] != 16) {
+            std::fprintf(stderr, "min_suf=8 probe failed on 8-tok code match: sn=%d ml=%d d0=%d d7=%d\n",
+                         sn8, ml, d[0], d[7]);
+            return 1;
+        }
+    }
+
     std::printf("ALL QUANTA_CORE KERNEL & PARSER UNIT TESTS PASSED!\n");
     return 0;
 }
