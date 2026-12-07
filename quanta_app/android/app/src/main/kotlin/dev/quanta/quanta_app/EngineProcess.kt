@@ -19,17 +19,32 @@ internal class EngineProcess(context: Context, private val strings: NativeString
     private val portable = File(nativeDirectory, "libquanta_engine.so")
     private val optimized = File(nativeDirectory, "libquanta_engine_armv82.so")
     private val quantaCore = File(nativeDirectory, "libquanta_core.so")
-    private val useOptimized by lazy {
-        optimized.canExecute() && runCatching {
-            val required = setOf("asimddp", "i8mm", "asimdhp")
-            val cores = File("/proc/cpuinfo").useLines { lines ->
+    private val quantaCoreI8mm = File(nativeDirectory, "libquanta_core_i8mm.so")
+    private val cpuFeaturesAllCores by lazy {
+        runCatching {
+            File("/proc/cpuinfo").useLines { lines ->
                 lines.filter { it.substringBefore(':').trim() == "Features" }
                     .map { it.substringAfter(':').trim().split(Regex("""\s+""")).toSet() }
                     .toList()
             }
-            cores.isNotEmpty() && cores.all { it.containsAll(required) }
-        }.getOrDefault(false)
+        }.getOrDefault(emptyList())
     }
+    private val hasI8mm by lazy {
+        val required = setOf("asimddp", "i8mm", "asimdhp")
+        cpuFeaturesAllCores.isNotEmpty() && cpuFeaturesAllCores.all { it.containsAll(required) }
+    }
+    private val hasDotprod by lazy {
+        val required = setOf("asimddp", "asimdhp")
+        cpuFeaturesAllCores.isNotEmpty() && cpuFeaturesAllCores.all { it.containsAll(required) }
+    }
+    private val useOptimized by lazy { optimized.canExecute() && hasI8mm }
+    private val activeQuantaCore: File?
+        get() = when {
+            hasI8mm && quantaCoreI8mm.canExecute() -> quantaCoreI8mm
+            hasDotprod && quantaCore.canExecute() -> quantaCore
+            hasI8mm && quantaCore.canExecute() -> quantaCore
+            else -> null
+        }
     private fun allowedCpus(): List<Int>? = runCatching {
         File("/proc/self/status").useLines { lines ->
             val list = lines.first { it.startsWith("Cpus_allowed_list:") }.substringAfter(':').trim()
@@ -73,6 +88,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             mask.setBit(cpu)
         }.toString(16)
 
+    private val appContext = context.applicationContext
     private val manager = requireNotNull(context.getSystemService(ActivityManager::class.java))
     private val powerManager = context.getSystemService(PowerManager::class.java)
     private val workingDir = context.cacheDir
@@ -90,7 +106,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         @Volatile var pid: Int? = null,
     )
 
-    val available get() = portable.canExecute() || useOptimized
+    val available get() = portable.canExecute() || useOptimized || activeQuantaCore != null
     fun uses(id: String) = session?.let {
         it.process.isAlive && (it.model.id == id || it.projector?.id == id)
     } ?: false
@@ -105,6 +121,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         useGpuPrefill: Boolean = false,
         longContextTurbo: Boolean = false,
         codecSpec: String = "full",
+        ramReserveGib: Int = -1,
     ): Map<String, Any?> {
         check(available) { strings.text("The embedded engine is unavailable for this device architecture.", "Le moteur embarqué est indisponible pour l’architecture de cet appareil.") }
         stop()
@@ -130,16 +147,17 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             "q4" -> "q4_0"
             else -> "q8_0"
         }
-        val useQuantaCore = (isInkling || isQwen4 || isMiniCpm5) && projector == null && useOptimized && quantaCore.canExecute()
+        val qcBinary = activeQuantaCore
+        val useQuantaCore = (isInkling || isQwen4 || isMiniCpm5) && projector == null && qcBinary != null
         val binary = when {
-            useQuantaCore -> quantaCore
+            useQuantaCore -> qcBinary!!
             useOptimized -> optimized
             else -> portable
         }
         val safeCodec = codecSpec.lowercase().filter { it in 'a'..'z' || it == ',' }
             .split(',').filter { it.isNotEmpty() }.joinToString(",").ifEmpty { "full" }
         val cacheScope = PromptCache.digest(buildString {
-            append("v4:$contextSize:$cache:gpu=$useGpuPrefill:turbo=$longContextTurbo:codec=$safeCodec:${binary.name}:${binary.length()}:${binary.lastModified()}\n")
+            append("v5:$contextSize:$cache:gpu=$useGpuPrefill:turbo=$longContextTurbo:codec=$safeCodec:ram=$ramReserveGib:${binary.name}:${binary.length()}:${binary.lastModified()}\n")
             if (isInkling) append("k7:repack=0:b=64:ub=32\n")
             for (entry in listOfNotNull(model, projector)) {
                 append(entry.id).append('\n')
@@ -207,15 +225,32 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val minicpm5PredCandidate = if (isMiniCpm5) {
             val searchDirs = listOfNotNull(model.file.parentFile) +
                 model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
+            val allPreds = searchDirs.asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .filter {
+                    it.isFile &&
+                        (it.name.contains("prefetch2l", ignoreCase = true) ||
+                            it.name.contains("prefetch_predictor", ignoreCase = true) ||
+                            it.name.contains("prefetch1l", ignoreCase = true)) &&
+                        it.name.endsWith(".safetensors", ignoreCase = true)
+                }
+                .toList()
+            allPreds.firstOrNull { it.name.contains("prefetch2l", ignoreCase = true) }
+                ?: allPreds.firstOrNull()
+        } else null
+        val minicpm5Eagle3Candidate = if (isMiniCpm5) {
+            val searchDirs = listOfNotNull(model.file.parentFile) +
+                model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
             searchDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
                 .firstOrNull {
                     it.isFile &&
-                        it.name.contains("prefetch_predictor", ignoreCase = true) &&
-                        it.name.endsWith(".safetensors", ignoreCase = true)
+                        it.name.contains("eagle3", ignoreCase = true) &&
+                        it.name.contains("minicpm5", ignoreCase = true) &&
+                        it.name.endsWith(".pack", ignoreCase = true)
                 }
         } else null
-        val minicpm5DsparkCandidate = if (isMiniCpm5) {
+        val minicpm5DsparkCandidate = if (isMiniCpm5 && minicpm5Eagle3Candidate == null) {
             val searchDirs = listOfNotNull(model.file.parentFile) +
                 model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()
             searchDirs.asSequence()
@@ -226,6 +261,21 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         it.name.endsWith(".gguf", ignoreCase = true)
                 }
         } else null
+        val totalMemMib = (memInfo.totalMem / (1024L * 1024L)).toInt()
+        // Empirical two-phone zero-swap law (verified live on 6 GB S20 FE -> 2.2 GiB & 12 GB S24 Ultra -> 5.9 GiB):
+        // protects active weights in RssAnon with 0 MiB ZRAM swap and zero lmkd pressure.
+        val safeAutoMib = ((totalMemMib * 68) / 100 - 1600).coerceIn(1024, 6144)
+        val safeMaxMib = if (totalMemMib < 7000) {
+            ((totalMemMib * 48) / 100).coerceAtLeast(1024)
+        } else {
+            ((totalMemMib * 60) / 100).coerceAtLeast(2048)
+        }
+        val effectiveRamReserveMib = when {
+            !useQuantaCore || (!isQwen4 && !isMiniCpm5) -> 0
+            ramReserveGib == 0 -> 0 // Explicitly OFF (standard OS mmap)
+            ramReserveGib > 0 -> (ramReserveGib * 1024).coerceAtMost(safeMaxMib)
+            else -> safeAutoMib
+        }
         val quantaThreads = if (threads <= 0 || threads == 4) fastCount else decodeThreads
         val command = if (useQuantaCore) {
             mutableListOf(
@@ -238,18 +288,30 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 "--slot-save-path", promptCache.directory.path,
                 "--kv-spill-dir", kvSpillDir.path,
             ).apply {
+                if (effectiveRamReserveMib > 0) {
+                    addAll(listOf("--ram-reserve-mib", effectiveRamReserveMib.toString()))
+                }
+                // Live S20 FE finding: when heavily flash-streaming (model > 1.5x reserved RAM), B=1 decode
+                // beats B=4..5 speculative verify because extra unique experts amplify UFS misses. When mostly
+                // RAM-resident (e.g. 4.4-5.8 GiB model on 12 GB S24 Ultra), EAGLE-3 gives a 1.5-2.3x speedup!
+                val fitsForSpec = effectiveRamReserveMib == 0 ||
+                    modelBytes <= (effectiveRamReserveMib.toLong() * 1024L * 1024L * 3L) / 2L
                 if (isMiniCpm5) {
-                    // Dedicated MiniCPM5-15B-A2.5B engine: 4-row NEON SDOT/SMMLA Q4_K+Q6_K + auto LRU slab cache + async flash prefetch + optional DSpark!
+                    // Dedicated MiniCPM5-15B-A2.5B engine: 4-row NEON SDOT/SMMLA Q4_K+Q6_K + T-MAC Q2_0_SYM + RssAnon LRU slab cache + 2L/1L async flash prefetch!
                     addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--no-prefault", "--prefetch-k", "16", "--io-threads", "2"))
                     if (minicpm5PredCandidate != null) {
                         addAll(listOf("--prefetch-pred", minicpm5PredCandidate.path))
                     }
-                    if (minicpm5DsparkCandidate != null) {
+                    if (fitsForSpec && minicpm5Eagle3Candidate != null) {
+                        addAll(listOf("--eagle3", minicpm5Eagle3Candidate.path, "--spec-k", "4", "--tree-max-nodes", "4", "--lookup-max-t", "24"))
+                    } else if (fitsForSpec && minicpm5DsparkCandidate != null) {
                         addAll(listOf("--dspark", minicpm5DsparkCandidate.path, "--dspark-q4", "--dspark-pmin", "0.35", "--lookup-max-t", "24"))
+                    } else {
+                        add("--no-spec")
                     }
-                } else if (isQwen4 && eagle3Qwen4Candidate != null) {
-                    // Wave 10: 63.7 MiB Pre-Packed EAGLE-3 drafter (-70% RAM vs DFlash2, 4.1ms draft, Beam-Tree verify) + SuffixDrafterV5!
-                    addAll(listOf("--eagle3", eagle3Qwen4Candidate.path, "--spec-k", "5", "--tree-max-nodes", "8", "--lookup-max-t", "24"))
+                } else if (isQwen4 && fitsForSpec && eagle3Qwen4Candidate != null) {
+                    // Wave 12: 64 MiB EAGLE-3 + Tree-5 + Root-Protected MoE-Spec (budget=18) + T-MAC LUT + SuffixDrafterV5!
+                    addAll(listOf("--eagle3", eagle3Qwen4Candidate.path, "--spec-k", "5", "--tree-max-nodes", "5", "--moe-spec-budget", "18", "--lookup-max-t", "24"))
                 } else if (isQwen4 && df2Candidate != null) {
                     // Wave 9: 212 MiB Pre-Packed DFlash2 parallel block drafter (spec_k=4 i8mm, Hot-32K vocab) + O(1) SuffixDrafterV5 (Wide-24)!
                     addAll(listOf("--dflash2", df2Candidate.path, "--draft-tap", "block-input", "--spec-k", "4", "--draft-conf", "0.45", "--df2-vocab", "32768", "--lookup-max-t", "24"))
@@ -336,6 +398,17 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 if (isInkling) environment()["QUANTA_INKLING_PREFETCH_DENSE"] = "1"
             }
             .start()
+        // Promote app + child engine to Foreground Service priority so lmkd protects Tarkh's RssAnon RAM reservation
+        val fgBody = if (effectiveRamReserveMib > 0) {
+            val gib = String.format(java.util.Locale.US, "%.1f", effectiveRamReserveMib / 1024.0)
+            strings.text(
+                "${model.file.name} · ${gib} GiB RAM reserved",
+                "${model.file.name} · ${gib} Gio RAM réservée",
+            )
+        } else {
+            model.file.name
+        }
+        EngineForegroundService.start(appContext, "Tarkh", fgBody)
         val started = Session(process, model, projector, port, key, cacheScope)
         session = started
         Thread({
@@ -358,13 +431,14 @@ internal class EngineProcess(context: Context, private val strings: NativeString
     }
 
     fun calibrate(): Map<String, Any?> {
-        check(quantaCore.canExecute()) {
+        val qcBin = activeQuantaCore
+        check(qcBin != null && qcBin.canExecute()) {
             strings.text(
                 "Quanta Core binary is unavailable on this device.",
                 "Le moteur Quanta Core est indisponible sur cet appareil.",
             )
         }
-        val proc = ProcessBuilder(listOf(quantaCore.path, "--calibrate-json"))
+        val proc = ProcessBuilder(listOf(qcBin.path, "--calibrate-json"))
             .directory(workingDir)
             .redirectErrorStream(true)
             .start()
@@ -465,16 +539,33 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val thermal = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching { powerManager?.currentThermalStatus ?: 0 }.getOrDefault(0)
         } else 0
+        val thermalHeadroom = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val h = powerManager?.getThermalHeadroom(10) ?: Float.NaN
+                if (h.isFinite()) h.toDouble() else null
+            }.getOrNull()
+        } else null
+        val ignoringBattery = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching { powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false }.getOrDefault(false)
+        } else true
+        val isa = when {
+            hasI8mm -> "i8mm"
+            hasDotprod -> "dotprod"
+            else -> "portable"
+        }
         return mapOf(
             "available" to info.availMem,
             "total" to info.totalMem,
             "model" to resident?.first,
             "kind" to resident?.second,
             "loaded" to (active != null),
-            "optimized" to useOptimized,
+            "optimized" to (activeQuantaCore != null || useOptimized),
             "cacheBytes" to promptCache.bytes,
             "cacheLimit" to PromptCache.LIMIT_BYTES,
             "thermalStatus" to thermal,
+            "thermalHeadroom" to thermalHeadroom,
+            "ignoringBatteryOptimizations" to ignoringBattery,
+            "quantaCoreIsa" to isa,
         )
     }
 
@@ -496,6 +587,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
     }.getOrNull()
 
     fun stop() {
+        EngineForegroundService.stop(appContext)
         val process = session?.process ?: return
         session = null
         process.destroyForcibly()

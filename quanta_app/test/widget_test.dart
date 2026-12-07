@@ -502,11 +502,58 @@ void main() {
 
       expect(find.text('Phone memory'), findsOneWidget);
       expect(find.text('Optimized ARM engine'), findsOneWidget);
+      expect(find.text('Battery priority (unrestricted)'), findsOneWidget);
       expect(find.text('Keep chat cache'), findsOneWidget);
       expect(find.text('32 of 256 MiB on this device'), findsOneWidget);
       expect(
         find.text('Phone is warm: speed may decrease'),
         findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'Vision pictogram and toggle reflect availability and edit last message works',
+    (tester) async {
+      final prefs = _FakePrefsStore()
+        .._stored = const ChatSettings(
+          host: '127.0.0.1',
+          port: 8080,
+          think: false,
+          visionEnabled: true,
+        );
+      final client = _FakeLlamaClient();
+      final vm = ChatViewModel(
+        client: client,
+        prefsStore: prefs,
+        nativeEngine: _FakeNativeEngine(),
+      );
+      addTearDown(vm.dispose);
+      await vm.init();
+
+      await tester.pumpWidget(QuantaApp(viewModel: vm));
+      await tester.pumpAndSettle();
+
+      // Vision pill is always visible in the composer with clear pictogram state.
+      expect(find.text('Vision'), findsOneWidget);
+      expect(vm.visionStatus, VisionAvailability.unavailable);
+      expect(find.byIcon(Icons.hide_image_outlined), findsWidgets);
+
+      // Send a message, then edit the last user prompt back into the composer.
+      await tester.enterText(find.byType(TextField), 'Initial question');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Initial question'), findsOneWidget);
+      expect(vm.canEditLastUser, isTrue);
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+
+      expect(vm.messages, isEmpty);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller?.text,
+        'Initial question',
       );
     },
   );

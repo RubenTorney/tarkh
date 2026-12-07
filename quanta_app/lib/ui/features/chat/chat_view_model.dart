@@ -18,6 +18,8 @@ import '../../../domain/models/exposure_policy.dart';
 
 enum EngineConnectionState { idle, checking, connected, offline, locked }
 
+enum VisionAvailability { active, availableOff, unavailable }
+
 class ChatViewModel extends ChangeNotifier {
   ChatViewModel({
     LlamaClient? client,
@@ -234,6 +236,47 @@ class ChatViewModel extends ChangeNotifier {
   }
 
   bool? get supportsVision => _caps?.vision ?? _servedModel?.vision;
+
+  bool get hasLocalProjector => _localFiles.any((file) => file.isProjector);
+
+  VisionAvailability get visionStatus {
+    final supported = supportsVision == true;
+    if (supported) {
+      return _settings.visionEnabled
+          ? VisionAvailability.active
+          : VisionAvailability.availableOff;
+    }
+    if (_settings.useEmbedded && _localModel != null && hasLocalProjector) {
+      return VisionAvailability.availableOff;
+    }
+    return VisionAvailability.unavailable;
+  }
+
+  bool get effectiveVisionActive => visionStatus == VisionAvailability.active;
+
+  Future<void> toggleVision() async {
+    final nextEnabled = !_settings.visionEnabled;
+    updateSettings(_settings.copyWith(visionEnabled: nextEnabled));
+    if (!nextEnabled) {
+      _attachments.removeWhere((att) => att.isImage);
+      _notify();
+    }
+    if (_settings.useEmbedded &&
+        _localModel != null &&
+        !_isLoading &&
+        !_isGenerating &&
+        !_isBenchmarking &&
+        hasLocalProjector) {
+      await loadModel(_localModel!, projectorId: nextEnabled ? null : '');
+    }
+  }
+
+  Future<void> requestBatteryPriority() async {
+    if (!_nativeAvailable) return;
+    await _native.requestIgnoreBatteryOptimizations();
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    await refreshMemory();
+  }
   bool get canSend =>
       _initialized &&
       policy.allowed &&
@@ -526,9 +569,11 @@ class ChatViewModel extends ChangeNotifier {
     if (_nativeAvailable) unawaited(_native.keepAwake(true).catchError((Object _) {}));
 
     try {
+      final effectiveProjector =
+          projectorId ?? (_settings.visionEnabled ? null : '');
       final session = await _native.start(
         id: model.id,
-        projectorId: projectorId,
+        projectorId: effectiveProjector,
         contextSize: _settings.contextSize,
         threads: _settings.threads,
         prefillThreads: _settings.prefillThreads,
@@ -536,6 +581,7 @@ class ChatViewModel extends ChangeNotifier {
         useGpuPrefill: _settings.useGpuPrefill,
         longContextTurbo: _settings.longContextTurbo,
         codecSpec: _settings.codecSpec,
+        ramReserveGib: _settings.ramReserveGib,
       );
       final current = ExposurePolicy.evaluate(
         host: '127.0.0.1',
@@ -806,13 +852,18 @@ class ChatViewModel extends ChangeNotifier {
 
     final sentAttachments = List<QuantaAttachment>.from(_attachments);
     try {
-      if (supportsVision == false &&
+      if (!effectiveVisionActive &&
           sentAttachments.any((file) => file.isImage)) {
         throw FormatException(
-          _t(
-            'The selected model does not support images.',
-            'Le modèle sélectionné ne prend pas en charge les images.',
-          ),
+          visionStatus == VisionAvailability.availableOff
+              ? _t(
+                  'Vision is turned off. Tap the Vision icon to enable it.',
+                  'La vision est désactivée. Appuyez sur l’icône Vision pour l’activer.',
+                )
+              : _t(
+                  'The selected model does not support images.',
+                  'Le modèle sélectionné ne prend pas en charge les images.',
+                ),
         );
       }
       // Validate user message + attachments upfront before starting streaming.
@@ -1056,6 +1107,24 @@ class ChatViewModel extends ChangeNotifier {
       _messages.length >= 2 &&
       _messages.last.role == ChatRole.assistant &&
       _messages[_messages.length - 2].role == ChatRole.user;
+
+  bool get canEditLastUser => canRegenerate;
+
+  /// Pops the last user + assistant exchange and returns the user text to edit in the composer.
+  String? prepareEditLastUser() {
+    if (!canEditLastUser) return null;
+    final lastAssistant = _messages.removeLast();
+    final lastUser = _messages.removeLast();
+    if (lastAssistant.inContext && _history.length >= 2) {
+      _history.removeRange(_history.length - 2, _history.length);
+    }
+    _attachments
+      ..clear()
+      ..addAll(lastUser.attachments);
+    _archiveConversation();
+    _notify();
+    return lastUser.text;
+  }
 
   Future<bool> regenerateLast() async {
     if (!canRegenerate) return false;

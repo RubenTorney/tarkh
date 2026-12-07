@@ -270,7 +270,9 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _showAttachPicker() {
     _cancelSpeech();
-    final visionDisabled = widget.viewModel.supportsVision == false;
+    final vm = widget.viewModel;
+    final visionStatus = vm.visionStatus;
+    final visionDisabled = !vm.effectiveVisionActive;
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -278,16 +280,27 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Wrap(
           children: [
             ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
+              leading: Icon(
+                visionStatus == VisionAvailability.active
+                    ? Icons.photo_library_outlined
+                    : visionStatus == VisionAvailability.availableOff
+                    ? Icons.visibility_off_outlined
+                    : Icons.hide_image_outlined,
+              ),
               title: Text(
                 context.tr('Choose from gallery', 'Image depuis la galerie'),
               ),
               subtitle: visionDisabled
                   ? Text(
-                      context.tr(
-                        'Text-only model selected',
-                        'Modèle texte sélectionné',
-                      ),
+                      visionStatus == VisionAvailability.availableOff
+                          ? context.tr(
+                              'Vision is paused — tap Vision in the bar to enable',
+                              'Vision désactivée — activez Vision dans la barre',
+                            )
+                          : context.tr(
+                              'Unavailable — import an mmproj projector in Models',
+                              'Indisponible — importez un projecteur mmproj dans Modèles',
+                            ),
                     )
                   : null,
               enabled: !visionDisabled,
@@ -638,18 +651,10 @@ class _ChatScreenState extends State<ChatScreen> {
                                               ),
                                             ),
                                           ),
-                                          if (vm.supportsVision == true) ...[
+                                          if (isConnected) ...[
                                             const SizedBox(width: 5),
-                                            Tooltip(
-                                              message: context.tr(
-                                                'Vision enabled',
-                                                'Vision active',
-                                              ),
-                                              child: Icon(
-                                                Icons.visibility_outlined,
-                                                size: 13,
-                                                color: qc.ok,
-                                              ),
+                                            _VisionStatusBadge(
+                                              status: vm.visionStatus,
                                             ),
                                           ],
                                         ],
@@ -816,6 +821,22 @@ class _ChatScreenState extends State<ChatScreen> {
                                     vm.canRegenerate
                                 ? () => unawaited(vm.regenerateLast())
                                 : null,
+                            onEditUser:
+                                index == vm.messages.length - 2 &&
+                                    vm.canEditLastUser
+                                ? () {
+                                    final edited = vm.prepareEditLastUser();
+                                    if (edited != null) {
+                                      _promptCtrl.value = TextEditingValue(
+                                        text: edited,
+                                        selection: TextSelection.collapsed(
+                                          offset: edited.length,
+                                        ),
+                                      );
+                                      setState(() {});
+                                    }
+                                  }
+                                : null,
                           ),
                         ),
                 ),
@@ -959,6 +980,38 @@ class _ChatScreenState extends State<ChatScreen> {
                                                   webSearch: !s.webSearch,
                                                 ),
                                               );
+                                            },
+                                          ),
+                                          const SizedBox(width: 6),
+                                          _VisionComposerToggle(
+                                            status: vm.visionStatus,
+                                            onTap: () {
+                                              HapticFeedback.selectionClick();
+                                              if (vm.visionStatus ==
+                                                  VisionAvailability
+                                                      .unavailable) {
+                                                ScaffoldMessenger.of(
+                                                  context,
+                                                ).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(
+                                                      context.tr(
+                                                        'Vision unavailable: import a matching mmproj file in Models.',
+                                                        'Vision indisponible : importez un fichier mmproj compatible dans Modèles.',
+                                                      ),
+                                                    ),
+                                                    action: SnackBarAction(
+                                                      label: context.tr(
+                                                        'Models',
+                                                        'Modèles',
+                                                      ),
+                                                      onPressed: _openModels,
+                                                    ),
+                                                  ),
+                                                );
+                                              } else {
+                                                unawaited(vm.toggleVision());
+                                              }
                                             },
                                           ),
                                         ],
@@ -1130,6 +1183,121 @@ class _ComposerCircleIcon extends StatelessWidget {
             icon,
             size: 20,
             color: Theme.of(context).colorScheme.onSurface,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VisionStatusBadge extends StatelessWidget {
+  const _VisionStatusBadge({required this.status});
+
+  final VisionAvailability status;
+
+  @override
+  Widget build(BuildContext context) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final (icon, color, tip) = switch (status) {
+      VisionAvailability.active => (
+        Icons.visibility_rounded,
+        qc.ok,
+        context.tr('Vision active', 'Vision active'),
+      ),
+      VisionAvailability.availableOff => (
+        Icons.visibility_off_rounded,
+        qc.mutedText,
+        context.tr('Vision available (off)', 'Vision disponible (désactivée)'),
+      ),
+      VisionAvailability.unavailable => (
+        Icons.hide_image_outlined,
+        qc.mutedText.withValues(alpha: 0.45),
+        context.tr('Vision unavailable', 'Vision indisponible'),
+      ),
+    };
+    return Tooltip(
+      message: tip,
+      child: Icon(icon, size: 13.5, color: color),
+    );
+  }
+}
+
+class _VisionComposerToggle extends StatelessWidget {
+  const _VisionComposerToggle({required this.status, required this.onTap});
+
+  final VisionAvailability status;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final isActive = status == VisionAvailability.active;
+    final isUnavailable = status == VisionAvailability.unavailable;
+    final icon = switch (status) {
+      VisionAvailability.active => Icons.visibility_rounded,
+      VisionAvailability.availableOff => Icons.visibility_off_rounded,
+      VisionAvailability.unavailable => Icons.hide_image_outlined,
+    };
+    final accent = isActive
+        ? qc.ok
+        : isUnavailable
+        ? qc.mutedText.withValues(alpha: 0.48)
+        : qc.mutedText;
+    final tooltip = switch (status) {
+      VisionAvailability.active => context.tr(
+        'Vision active — tap to turn off',
+        'Vision active — appuyer pour désactiver',
+      ),
+      VisionAvailability.availableOff => context.tr(
+        'Vision paused — tap to enable',
+        'Vision en pause — appuyer pour activer',
+      ),
+      VisionAvailability.unavailable => context.tr(
+        'Vision unavailable (no mmproj projector)',
+        'Vision indisponible (aucun projecteur mmproj)',
+      ),
+    };
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(99),
+        child: Container(
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(99),
+            color: isActive
+                ? qc.ok.withValues(alpha: 0.14)
+                : Colors.transparent,
+            border: Border.all(
+              color: isActive
+                  ? qc.ok.withValues(alpha: 0.65)
+                  : isUnavailable
+                  ? qc.border.withValues(alpha: 0.55)
+                  : qc.border,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: accent),
+              const SizedBox(width: 5),
+              Text(
+                'Vision',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: isActive
+                      ? qc.ok
+                      : isUnavailable
+                      ? qc.mutedText.withValues(alpha: 0.55)
+                      : Theme.of(
+                          context,
+                        ).colorScheme.onSurface.withValues(alpha: 0.78),
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -1425,6 +1593,7 @@ class _MessageTile extends StatelessWidget {
     this.prefillProgress,
     this.isSearchingWeb = false,
     this.onRegenerate,
+    this.onEditUser,
     this.onExport,
     this.onExportCode,
   });
@@ -1433,6 +1602,7 @@ class _MessageTile extends StatelessWidget {
   final ({int processed, int total})? prefillProgress;
   final bool isSearchingWeb;
   final VoidCallback? onRegenerate;
+  final VoidCallback? onEditUser;
   final VoidCallback? onExport;
   final void Function(String language, String code)? onExportCode;
 
@@ -1447,73 +1617,88 @@ class _MessageTile extends StatelessWidget {
           (MediaQuery.sizeOf(context).width * 0.80).clamp(240.0, 440.0);
       return Align(
         alignment: Alignment.centerRight,
-        child: Container(
-          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
-          decoration: BoxDecoration(
-            color: qc.userBubble,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(20),
-              topRight: Radius.circular(20),
-              bottomLeft: Radius.circular(20),
-              bottomRight: Radius.circular(6),
-            ),
-            border: Border.all(color: qc.userBubbleBorder, width: 0.9),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (message.attachments.isNotEmpty) ...[
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final att in message.attachments)
-                      if (att.bytes != null)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(12),
-                          child: Image.memory(
-                            att.bytes!,
-                            width: 150,
-                            height: 110,
-                            fit: BoxFit.cover,
-                          ),
-                        )
-                      else
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: primary.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Text(
-                            att.name,
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontSize: 11.5,
-                              color: qc.userBubbleText,
-                            ),
-                          ),
-                        ),
-                  ],
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+              padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 10),
+              decoration: BoxDecoration(
+                color: qc.userBubble,
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(20),
+                  topRight: Radius.circular(20),
+                  bottomLeft: Radius.circular(20),
+                  bottomRight: Radius.circular(6),
                 ),
-                const SizedBox(height: 6),
-              ],
-              Text(
-                message.text.isEmpty
-                    ? context.tr('(attachment)', '(pièce jointe)')
-                    : message.text,
-                style: TextStyle(
-                  color: qc.userBubbleText,
-                  fontSize: 15.5,
-                  height: 1.45,
+                border: Border.all(color: qc.userBubbleBorder, width: 0.9),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (message.attachments.isNotEmpty) ...[
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final att in message.attachments)
+                          if (att.bytes != null)
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.memory(
+                                att.bytes!,
+                                width: 150,
+                                height: 110,
+                                fit: BoxFit.cover,
+                              ),
+                            )
+                          else
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: primary.withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                att.name,
+                                style: TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontSize: 11.5,
+                                  color: qc.userBubbleText,
+                                ),
+                              ),
+                            ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                  Text(
+                    message.text.isEmpty
+                        ? context.tr('(attachment)', '(pièce jointe)')
+                        : message.text,
+                    style: TextStyle(
+                      color: qc.userBubbleText,
+                      fontSize: 15.5,
+                      height: 1.45,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (onEditUser != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4, right: 2),
+                child: _MessageAction(
+                  icon: Icons.edit_outlined,
+                  label: context.tr('Edit', 'Modifier'),
+                  onTap: onEditUser!,
                 ),
               ),
-            ],
-          ),
+          ],
         ),
       );
     }

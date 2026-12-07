@@ -546,6 +546,46 @@ class _EngineSheetState extends State<EngineSheet> {
                     },
             ),
           ),
+          ListTile(
+            title: Text(
+              context.tr('RAM reservation (Priority mode)', 'Réservation RAM (Mode prioritaire)'),
+            ),
+            subtitle: Text(
+              context.tr(
+                'Pins hot model weights in protected anonymous RAM so Android/OneUI stops evicting them to flash (reload to apply).',
+                'Épingle les poids chauds en RAM anonyme protégée pour empêcher Android/OneUI de les évincer vers le flash (rechargez pour appliquer).',
+              ),
+            ),
+            trailing: DropdownButton<int>(
+              value: const [-1, 0, 2, 3, 4, 5, 6, 8].contains(_vm.settings.ramReserveGib)
+                  ? _vm.settings.ramReserveGib
+                  : -1,
+              items: [
+                DropdownMenuItem<int>(
+                  value: -1,
+                  child: Text(context.tr('Auto (zero-swap)', 'Auto (zéro swap)')),
+                ),
+                DropdownMenuItem<int>(
+                  value: 0,
+                  child: Text(context.tr('Off (OS mmap)', 'Désactivé (mmap)')),
+                ),
+                for (final gib in const [2, 3, 4, 5, 6, 8])
+                  DropdownMenuItem<int>(
+                    value: gib,
+                    child: Text('$gib ${context.tr('GiB', 'Gio')}'),
+                  ),
+              ],
+              onChanged: busy
+                  ? null
+                  : (value) {
+                      if (value != null) {
+                        _vm.updateSettings(
+                          _vm.settings.copyWith(ramReserveGib: value),
+                        );
+                      }
+                    },
+            ),
+          ),
         ],
       ),
     ];
@@ -708,7 +748,72 @@ class _EngineSheetState extends State<EngineSheet> {
                 ),
               ),
             if (memory?.optimized == true)
-              Text(context.tr('Optimized ARM engine', 'Moteur ARM optimisé')),
+              Row(
+                children: [
+                  Text(
+                    context.tr('Optimized ARM engine', 'Moteur ARM optimisé'),
+                  ),
+                  if (memory!.quantaCoreIsa != 'portable') ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      '(${memory.quantaCoreIsa})',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ],
+              ),
+            if (memory?.thermalHeadroom case final hr?)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  context.tr(
+                    'Thermal headroom: ${(hr * 100).clamp(0, 150).toStringAsFixed(0)}%',
+                    'Marge thermique : ${(hr * 100).clamp(0, 150).toStringAsFixed(0)} %',
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            if (memory != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: Icon(
+                  memory.ignoringBatteryOptimizations
+                      ? Icons.bolt_rounded
+                      : Icons.battery_alert_outlined,
+                  size: 20,
+                  color: memory.ignoringBatteryOptimizations
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                ),
+                title: Text(
+                  context.tr(
+                    'Battery priority (unrestricted)',
+                    'Priorité batterie (sans restriction)',
+                  ),
+                ),
+                subtitle: Text(
+                  memory.ignoringBatteryOptimizations
+                      ? context.tr(
+                          'Active — protected from OS throttling & sleep',
+                          'Active — protégée contre le bridage et la mise en veille',
+                        )
+                      : context.tr(
+                          'Exempt Tarkh from battery throttling for max tok/s',
+                          'Exclure Tarkh des restrictions batterie pour un débit maximal',
+                        ),
+                ),
+                trailing: memory.ignoringBatteryOptimizations
+                    ? Icon(
+                        Icons.check_circle_rounded,
+                        size: 20,
+                        color: Theme.of(context).colorScheme.primary,
+                      )
+                    : FilledButton.tonal(
+                        onPressed: _vm.requestBatteryPriority,
+                        child: Text(context.tr('Enable', 'Activer')),
+                      ),
+              ),
             if ((memory?.thermalStatus ?? 0) >= 2)
               Padding(
                 padding: const EdgeInsets.only(top: 4),

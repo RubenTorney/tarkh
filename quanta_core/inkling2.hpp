@@ -154,6 +154,11 @@ struct EngineOptions {
     int lookup_max_t = 32;          // Wave 8: SuffixDrafter v5 max draft window (up to 32 tokens on code/editing)
     std::string codec_spec = "full";// Wave 10: bit-exact multi-script lm_head slicing (full|latin|cyrillic|cjk|japanese|korean|arabic|indic|code or comma-list)
     int embd_cache_mib = 4;         // Wave 10: direct-mapped RAM cache for lazy pread() token_embd.weight (-250+ MiB RssFile)
+    int ram_reserve_mib = 0;        // Wave 11: explicit RssAnon RAM reservation (pins dense core + experts, kills Android kswapd eviction!)
+    int expert_cache_mib = 0;       // Wave 11: explicit RssAnon LRU expert slab cache + async flash pread() (lets 256E run on 8-12 GB phones!)
+    int io_threads = 2;             // Wave 11: async flash pread() worker threads for expert slab cache
+    int moe_spec_budget = 0;        // Wave 12: Root-Protected MoE-Spec verify expert cap (0=exact; e.g. 18 locks Root+Top1 100%, caps deep branches)
+    bool use_tmac = true;           // Wave 12: On-the-fly ARM64 T-MAC g=2 LUT repacking in RssAnon slab cache (1.7-1.8x faster Q2_0, 0 extra RAM!)
 };
 
 struct ShortConvSnapshot {

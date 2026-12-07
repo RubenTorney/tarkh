@@ -3,7 +3,9 @@ package dev.quanta.quanta_app
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -92,6 +94,7 @@ class MainActivity : FlutterActivity() {
                         call.argument<Boolean>("useGpuPrefill") ?: false,
                         call.argument<Boolean>("longContextTurbo") ?: false,
                         call.argument<String>("codecSpec") ?: "full",
+                        (call.argument<Int>("ramReserveGib") ?: -1).coerceIn(-1, 12),
                     )
                 }
                 "status" -> run(result) { engine.status() }
@@ -100,6 +103,33 @@ class MainActivity : FlutterActivity() {
                 "deleteChatCache" -> run(result) { engine.deleteChatCache(requireNotNull(call.argument<String>("chat"))) }
                 "purgeCache" -> run(result) { engine.purgeCache() }
                 "memory" -> run(result) { engine.memory() }
+                "isIgnoringBatteryOptimizations" -> {
+                    val ignoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        runCatching {
+                            applicationContext.getSystemService(PowerManager::class.java)
+                                ?.isIgnoringBatteryOptimizations(packageName) ?: false
+                        }.getOrDefault(false)
+                    } else true
+                    result.success(ignoring)
+                }
+                "requestIgnoreBatteryOptimizations" -> {
+                    var launched = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        launched = runCatching {
+                            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                data = Uri.parse("package:$packageName")
+                            }
+                            startActivity(intent)
+                            true
+                        }.getOrElse {
+                            runCatching {
+                                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                                true
+                            }.getOrDefault(false)
+                        }
+                    }
+                    result.success(launched)
+                }
                 "keepAwake" -> {
                     setKeepAwake(call.arguments == true)
                     result.success(null)

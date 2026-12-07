@@ -43,6 +43,9 @@ typedef EngineMemory = ({
   int cacheBytes,
   int cacheLimit,
   int thermalStatus,
+  double? thermalHeadroom,
+  bool ignoringBatteryOptimizations,
+  String quantaCoreIsa,
 });
 typedef ImportProgress = ({String name, int bytes, int? total});
 typedef DeviceCalibration = ({
@@ -121,6 +124,7 @@ class NativeEngine {
     bool useGpuPrefill = false,
     bool longContextTurbo = false,
     String codecSpec = 'full',
+    int ramReserveGib = -1,
   }) async {
     final map = await _channel.invokeMapMethod<String, Object?>('start', {
       'id': id,
@@ -132,6 +136,7 @@ class NativeEngine {
       'useGpuPrefill': useGpuPrefill,
       'longContextTurbo': longContextTurbo,
       'codecSpec': codecSpec,
+      'ramReserveGib': ramReserveGib,
     });
     return (
       port: map!['port'] as int,
@@ -210,7 +215,34 @@ class NativeEngine {
       cacheBytes: map['cacheBytes'] as int? ?? 0,
       cacheLimit: map['cacheLimit'] as int? ?? 0,
       thermalStatus: map['thermalStatus'] as int? ?? 0,
+      thermalHeadroom: (map['thermalHeadroom'] as num?)?.toDouble(),
+      ignoringBatteryOptimizations: map['ignoringBatteryOptimizations'] == true,
+      quantaCoreIsa: (map['quantaCoreIsa'] as String?) ?? 'portable',
     );
+  }
+
+  Future<bool> isIgnoringBatteryOptimizations() async {
+    if (!isAndroid) return true;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'isIgnoringBatteryOptimizations',
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<bool> requestIgnoreBatteryOptimizations() async {
+    if (!isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>(
+            'requestIgnoreBatteryOptimizations',
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
   }
 
   Future<void> keepAwake(bool enabled) async {

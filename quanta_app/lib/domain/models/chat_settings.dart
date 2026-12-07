@@ -26,6 +26,7 @@ class ChatSettings {
     this.useGpuPrefill = false,
     this.longContextTurbo = false,
     this.codecSpec = 'full',
+    this.ramReserveGib = -1,
     this.kvCacheFormat = KvCacheFormat.q8,
     this.persistContext = true,
     this.reasoningProtocol = ReasoningProtocol.automatic,
@@ -40,6 +41,7 @@ class ChatSettings {
     this.effort = 'high',
     this.think = true,
     this.webSearch = false,
+    this.visionEnabled = true,
     this.themeMode = ThemeMode.system,
     this.language = AppLanguage.en,
   });
@@ -52,6 +54,7 @@ class ChatSettings {
   final bool useGpuPrefill;
   final bool longContextTurbo;
   final String codecSpec;
+  final int ramReserveGib;
   final KvCacheFormat kvCacheFormat;
   final bool persistContext;
   final ReasoningProtocol reasoningProtocol;
@@ -66,6 +69,7 @@ class ChatSettings {
   final String effort;
   final bool think;
   final bool webSearch;
+  final bool visionEnabled;
   final ThemeMode themeMode;
   final AppLanguage language;
 
@@ -78,6 +82,7 @@ class ChatSettings {
     bool? useGpuPrefill,
     bool? longContextTurbo,
     String? codecSpec,
+    int? ramReserveGib,
     KvCacheFormat? kvCacheFormat,
     bool? persistContext,
     ReasoningProtocol? reasoningProtocol,
@@ -92,6 +97,7 @@ class ChatSettings {
     String? effort,
     bool? think,
     bool? webSearch,
+    bool? visionEnabled,
     ThemeMode? themeMode,
     AppLanguage? language,
   }) {
@@ -104,6 +110,7 @@ class ChatSettings {
       useGpuPrefill: useGpuPrefill ?? this.useGpuPrefill,
       longContextTurbo: longContextTurbo ?? this.longContextTurbo,
       codecSpec: codecSpec ?? this.codecSpec,
+      ramReserveGib: ramReserveGib ?? this.ramReserveGib,
       kvCacheFormat: kvCacheFormat ?? this.kvCacheFormat,
       persistContext: persistContext ?? this.persistContext,
       reasoningProtocol: reasoningProtocol ?? this.reasoningProtocol,
@@ -118,6 +125,7 @@ class ChatSettings {
       effort: effort ?? this.effort,
       think: think ?? this.think,
       webSearch: webSearch ?? this.webSearch,
+      visionEnabled: visionEnabled ?? this.visionEnabled,
       themeMode: themeMode ?? this.themeMode,
       language: language ?? this.language,
     );

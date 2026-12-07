@@ -47,6 +47,7 @@ int main(int argc, char ** argv) {
     std::string prompt_text;
     int expert_cache_mib = -1; // -1 = auto (0 if RAM fits whole GGUF, else auto-sized LRU slab cache!)
     int prefetch_k = 16;
+    int prefetch_horizon = 0;  // 0 = auto (2 if predictor filename has 2L, else 1)
     int io_threads = 2;
     bool repack_q4_inplace = false;
     bool unpack_q4_inplace = false;
@@ -108,8 +109,10 @@ int main(int argc, char ** argv) {
         else if (a == "--ple-cache-mib" && i + 1 < argc) opts.ple_cache_mib = std::atoi(argv[++i]);
         else if (a == "--embd-cache-mib" && i + 1 < argc) opts.embd_cache_mib = std::atoi(argv[++i]);
         else if (a == "--expert-cache-mib" && i + 1 < argc) expert_cache_mib = std::atoi(argv[++i]);
+        else if (a == "--ram-reserve-mib" && i + 1 < argc) opts.ram_reserve_mib = std::atoi(argv[++i]);
         else if (a == "--prefetch-pred" && i + 1 < argc) prefetch_pred_path = argv[++i];
         else if (a == "--prefetch-k" && i + 1 < argc) prefetch_k = std::atoi(argv[++i]);
+        else if (a == "--prefetch-horizon" && i + 1 < argc) prefetch_horizon = std::atoi(argv[++i]);
         else if (a == "--io-threads" && i + 1 < argc) io_threads = std::atoi(argv[++i]);
         else if (a == "--dspark" && i + 1 < argc) dspark_path = argv[++i];
         else if (a == "--dspark-q4") { dspark_q4 = true; dspark_q4_set = true; }
@@ -127,6 +130,8 @@ int main(int argc, char ** argv) {
         else if (a == "--attn-quest" && i + 1 < argc) opts.attn_quest_budget = std::atoi(argv[++i]);
         else if (a == "--moe-thresh" && i + 1 < argc) opts.moe_drop_thresh = std::atof(argv[++i]);
         else if (a == "--moe-k-min" && i + 1 < argc) opts.moe_k_min = std::atoi(argv[++i]);
+        else if (a == "--moe-spec-budget" && i + 1 < argc) opts.moe_spec_budget = std::atoi(argv[++i]);
+        else if (a == "--no-tmac") opts.use_tmac = false;
         else if (a == "--loop-k-decay") opts.loop_k_decay = true;
         else if (a == "--ctx-probe-warm") ctx_probe_warm = true;
         else if (a == "--draft-model" && i + 1 < argc) draft_model_path = argv[++i];
@@ -289,7 +294,7 @@ int main(int argc, char ** argv) {
     gguf.open(model_path);
     const std::string arch_name = gguf.get_str("general.architecture");
     // Auto-size MiniCPM5 LRU expert cache when model > 70% of currently available RAM (prevents 8-12 GB phone thrashing!)
-    if (arch_name == "minicpm5_moe" && expert_cache_mib < 0) {
+    if (arch_name == "minicpm5_moe" && expert_cache_mib < 0 && opts.ram_reserve_mib <= 0) {
         size_t avail_mib = 0;
 #if defined(__linux__) || defined(__ANDROID__)
         std::ifstream mi("/proc/meminfo");
@@ -308,7 +313,14 @@ int main(int argc, char ** argv) {
             expert_cache_mib = 0;
         }
     }
-    if (!(arch_name == "minicpm5_moe" && expert_cache_mib > 0)) {
+    if (arch_name == "qwen4exp") {
+        opts.io_threads = io_threads;
+        if (expert_cache_mib > 0) opts.expert_cache_mib = expert_cache_mib;
+    }
+    const bool using_ram_reserve = (opts.ram_reserve_mib > 0) ||
+                                   (arch_name == "minicpm5_moe" && expert_cache_mib > 0) ||
+                                   (arch_name == "qwen4exp" && expert_cache_mib > 0);
+    if (!using_ram_reserve) {
         gguf.advise_inkling_memory(prefault, lock_ram);
     }
 
@@ -325,18 +337,30 @@ int main(int argc, char ** argv) {
     if (arch_name == "minicpm5_moe") {
         qc::MiniCpm5Options mopts;
         mopts.max_ctx = opts.max_ctx;
-        mopts.expert_cache_mib = expert_cache_mib;
+        mopts.ram_reserve_mib = opts.ram_reserve_mib;
+        mopts.expert_cache_mib = std::max(0, expert_cache_mib);
         mopts.prefetch_k = prefetch_k;
         mopts.io_threads = io_threads;
         mopts.embd_cache_mib = opts.embd_cache_mib;
         mopts.prefetch_pred_path = prefetch_pred_path;
         mopts.codec_spec = opts.codec_spec;
-        // Auto-detect companion expert_prefetch_predictor.safetensors next to the GGUF if not explicitly provided!
-        if (mopts.prefetch_pred_path.empty() && mopts.expert_cache_mib > 0) {
+        mopts.use_tmac = opts.use_tmac;
+        // Auto-detect companion 2L or 1L expert_prefetch_predictor.safetensors next to the GGUF if not explicitly provided!
+        if (mopts.prefetch_pred_path.empty() && (mopts.expert_cache_mib > 0 || mopts.ram_reserve_mib > 0)) {
             const size_t slash = model_path.find_last_of('/');
             const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
-            const std::string cand = dir + "/MiniCPM5-15B-A2_5B-expert_prefetch_predictor.safetensors";
-            if (::access(cand.c_str(), R_OK) == 0) mopts.prefetch_pred_path = cand;
+            const std::string cand2l = dir + "/MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8.safetensors";
+            const std::string cand1l = dir + "/MiniCPM5-15B-A2_5B-expert_prefetch_predictor.safetensors";
+            if (::access(cand2l.c_str(), R_OK) == 0) mopts.prefetch_pred_path = cand2l;
+            else if (::access(cand1l.c_str(), R_OK) == 0) mopts.prefetch_pred_path = cand1l;
+        }
+        if (prefetch_horizon > 0) {
+            mopts.prefetch_horizon = prefetch_horizon;
+        } else if (mopts.prefetch_pred_path.find("2L") != std::string::npos ||
+                   mopts.prefetch_pred_path.find("2l") != std::string::npos) {
+            mopts.prefetch_horizon = 2;
+        } else {
+            mopts.prefetch_horizon = 1;
         }
 
         qc::MiniCpm5Engine cpm(gguf, pool, mopts);
@@ -344,28 +368,102 @@ int main(int argc, char ** argv) {
         tok.load(gguf);
         cpm.configure_codec(tok);
 
-        // Optional DSpark speculative drafter (auto-detect companion *-DSpark.gguf in server mode or `--dspark auto`)
-        qc::MiniCpm5DsparkDrafter dspark;
-        if (dspark_path == "auto" || (dspark_path.empty() && server_mode)) {
+        // Optional Tarkh EAGLE-3 64 MiB Tree Drafter (takes priority over DSpark when provided!)
+        qc::Qwen4Eagle3Drafter cpm_e3;
+        if (eagle3_path == "auto") {
             const size_t slash = model_path.find_last_of('/');
             const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
-            const std::string cand = dir + "/MiniCPM5-15B-A2.5B-DSpark.gguf";
-            if (::access(cand.c_str(), R_OK) == 0) dspark_path = cand;
-            else dspark_path.clear();
-        } else if (dspark_path == "off" || dspark_path == "none") {
-            dspark_path.clear();
+            const std::string cand = dir + "/MiniCPM5-15B-A2.5B-Tarkh-EAGLE3-ML8.pack";
+            if (::access(cand.c_str(), R_OK) == 0) eagle3_path = cand;
+            else eagle3_path.clear();
         }
-        if (!dspark_path.empty()) {
-            const bool use_q4 = dspark_q4_set ? dspark_q4 : (mopts.expert_cache_mib > 0);
-            if (!dspark.load(dspark_path, cpm, pool, use_q4)) {
-                std::fprintf(stderr, "warning: failed to load DSpark drafter %s; continuing without DSpark\n", dspark_path.c_str());
-            } else if (!dspark_k_set && mopts.expert_cache_mib > 0) {
-                // Keep verify batch B=1+k within per-layer LRU slab budget so we never thrash flash cache!
-                const int slots_per_layer = cpm.expert_cache_slots() / std::max(1, cpm.config().n_layer - cpm.config().n_dense_lead);
-                dspark_k = (slots_per_layer >= 72) ? 5 : (slots_per_layer >= 40 ? 3 : 2);
+        if (!eagle3_path.empty() && spec_k > 0) {
+            if (!spec_k_set) spec_k = 4;
+            if (cpm_e3.load(eagle3_path, cpm.tok_embd_tensor(), cpm.lm_head_tensor(), pool, mopts.max_ctx,
+                            [&cpm](int32_t tid, float * dst) { cpm.read_tok_embd_pub(tid, dst); })) {
+                cpm.set_dspark_taps(cpm_e3.tap_layers());
+                std::printf("quanta_core [minicpm5_moe] loaded EAGLE-3 drafter %s (S=%d, taps=%d, tree=%d, prepack=%d)\n",
+                            eagle3_path.c_str(), cpm_e3.shortlist_size(), cpm_e3.n_taps(), tree_max_nodes, cpm_e3.prepacked() ? 1 : 0);
+            } else {
+                std::fprintf(stderr, "warning: failed to load EAGLE-3 drafter %s\n", eagle3_path.c_str());
+            }
+        }
+
+        // Optional DSpark speculative drafter (auto-detect companion *-DSpark.gguf in server mode or `--dspark auto` when EAGLE-3 is off)
+        qc::MiniCpm5DsparkDrafter dspark;
+        if (!cpm_e3.loaded()) {
+            if (dspark_path == "auto" || (dspark_path.empty() && server_mode)) {
+                const size_t slash = model_path.find_last_of('/');
+                const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
+                const std::string cand = dir + "/MiniCPM5-15B-A2.5B-DSpark.gguf";
+                if (::access(cand.c_str(), R_OK) == 0) dspark_path = cand;
+                else dspark_path.clear();
+            } else if (dspark_path == "off" || dspark_path == "none") {
+                dspark_path.clear();
+            }
+            if (!dspark_path.empty()) {
+                const bool use_q4 = dspark_q4_set ? dspark_q4 : (cpm.expert_cache_mib() > 0);
+                if (!dspark.load(dspark_path, cpm, pool, use_q4)) {
+                    std::fprintf(stderr, "warning: failed to load DSpark drafter %s; continuing without DSpark\n", dspark_path.c_str());
+                } else if (!dspark_k_set && cpm.expert_cache_mib() > 0) {
+                    // Keep verify batch B=1+k within per-layer LRU slab budget so we never thrash flash cache!
+                    const int slots_per_layer = cpm.expert_cache_slots() / std::max(1, cpm.config().n_layer - cpm.config().n_dense_lead);
+                    dspark_k = (slots_per_layer >= 72) ? 5 : (slots_per_layer >= 40 ? 3 : 2);
+                }
             }
         }
         const double load_s = std::chrono::duration<double>(Clock::now() - t0).count();
+
+        if (test_tree_parity) {
+            std::vector<int32_t> prefix = {tok.bos_id(), 785, 3974};
+            const int B = 10;
+            int32_t ttok[B] = {13876, 916, 42, 279, 3177, 11, 321, 998, 561, 314};
+            int tpar[B]     = {   -1,   0,  1,   2,    3,  0,   5,   6,   1,   8};
+            std::vector<int32_t> ref_top(B, -1);
+            std::vector<std::vector<float>> ref_logits(B);
+            for (int node = 0; node < B; ++node) {
+                std::vector<int> path;
+                for (int c = node; c >= 0; c = tpar[c]) path.push_back(c);
+                std::reverse(path.begin(), path.end());
+                cpm.reset_state();
+                for (int32_t id : prefix) cpm.step(id, false);
+                for (size_t k = 0; k < path.size(); ++k) cpm.step(ttok[path[k]], k + 1 == path.size());
+                ref_logits[node] = cpm.logits();
+                ref_top[node] = cpm.argmax_logit();
+            }
+            std::vector<int32_t> post_seq = {5617, 539, 279, 6565};
+            std::vector<int32_t> ref_post_top(post_seq.size(), -1);
+            cpm.reset_state();
+            for (int32_t id : prefix) cpm.step(id, false);
+            for (int nd : {0, 5, 6, 7}) cpm.step(ttok[nd], false);
+            for (size_t k = 0; k < post_seq.size(); ++k) {
+                cpm.step(post_seq[k], true);
+                ref_post_top[k] = cpm.argmax_logit();
+            }
+            cpm.reset_state();
+            cpm.step_batch(prefix.data(), static_cast<int>(prefix.size()), static_cast<int>(prefix.size()));
+            cpm.begin_spec_verify_tree(B, tpar);
+            cpm.step_batch(ttok, B, 0);
+            bool ok = true;
+            for (int node = 0; node < B; ++node) {
+                int gtop = qc::MiniCpm5Engine::argmax_vec(cpm.batch_logits()[node]);
+                float top_diff = std::fabs(cpm.batch_logits()[node][ref_top[node]] - ref_logits[node][ref_top[node]]);
+                if (gtop != ref_top[node]) ok = false;
+                std::printf("  [minicpm5-tree %d p=%d] ref_top=%d got_top=%d top_logit_diff=%.5f %s\n",
+                            node, tpar[node], ref_top[node], gtop, top_diff, (gtop == ref_top[node]) ? "OK" : "MISMATCH");
+            }
+            const int acc_path[4] = {0, 5, 6, 7};
+            cpm.commit_spec_verify_path(acc_path, 4);
+            for (size_t k = 0; k < post_seq.size(); ++k) {
+                cpm.step(post_seq[k], true);
+                int gtop = cpm.argmax_logit();
+                if (gtop != ref_post_top[k]) ok = false;
+                std::printf("  [minicpm5-post +%zu] ref_top=%d got_top=%d %s\n",
+                            k + 1, ref_post_top[k], gtop, (gtop == ref_post_top[k]) ? "OK" : "MISMATCH");
+            }
+            std::printf("MINICPM5 TREE VERIFY + COMPACT COMMIT PARITY: %s\n", ok ? "PASS (14/14 exact!)" : "FAIL");
+            return ok ? 0 : 1;
+        }
 
         if (test_batch_parity) {
             std::vector<int32_t> seq = {tok.bos_id(), 785, 3974, 13876, 916, 42};
@@ -403,7 +501,7 @@ int main(int argc, char ** argv) {
                 const long f0 = read_majflt();
                 auto p0 = Clock::now();
                 for (int i = 0; i < prefill_bench; ) {
-                    int ch = std::min(32, prefill_bench - i);
+                    int ch = std::min(64, prefill_bench - i);
                     cpm.step_batch(ids.data() + i, ch, (i + ch == prefill_bench) ? (ch - 1) : ch);
                     i += ch;
                 }
@@ -415,11 +513,12 @@ int main(int argc, char ** argv) {
             return 0;
         }
 
-        std::printf("quanta_core [minicpm5_moe] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | lru=%dM (%d slots) | pred=%d (k=%d, io=%d) | dspark=%s | embd=%dM | codec=%s\n",
+        std::printf("quanta_core [minicpm5_moe] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) | pred=%d (h=%d, k=%d, io=%d) | e3=%d | dspark=%s | embd=%dM | codec=%s\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
                     pool.n_threads(), cpm.config().n_layer, cpm.config().n_expert, cpm.config().n_expert_used,
-                    cpm.config().max_ctx, mopts.expert_cache_mib, cpm.expert_cache_slots(),
-                    cpm.prefetch_predictor_loaded() ? 1 : 0, mopts.prefetch_k, mopts.io_threads,
+                    cpm.config().max_ctx, cpm.dense_pinned_mib(), cpm.expert_cache_mib(), cpm.expert_cache_slots(),
+                    cpm.prefetch_predictor_loaded() ? 1 : 0, mopts.prefetch_horizon, mopts.prefetch_k, mopts.io_threads,
+                    cpm_e3.loaded() ? 1 : 0,
                     dspark.loaded() ? (std::to_string(static_cast<int>(dspark.model_mem_mib())) + "M").c_str() : "off",
                     cpm.embd_lazy_enabled() ? mopts.embd_cache_mib : 0,
                     cpm.codec_active() ? mopts.codec_spec.c_str() : "full");
@@ -428,11 +527,15 @@ int main(int argc, char ** argv) {
         if (server_mode) {
             if (port <= 0) port = 8080;
             const char * env_key = std::getenv("LLAMA_API_KEY");
-            const int eff_k = dspark.loaded() ? (spec_k_set ? spec_k : std::min(dspark_k, dspark.block_size())) : (spec_k_set ? spec_k : 0);
+            const int eff_k = cpm_e3.loaded() ? (spec_k_set ? spec_k : 4)
+                            : (dspark.loaded() ? (spec_k_set ? spec_k : std::min(dspark_k, dspark.block_size()))
+                                               : (spec_k_set ? spec_k : 0));
             qc::QuantaHttpServer<qc::MiniCpm5Engine> server(cpm, tok, alias, mopts.max_ctx, env_key ? env_key : "",
                                                             slot_save_path, nullptr, &pool, eff_k, spec_min_p,
                                                             nullptr, opts.lookup_max_t, nullptr, dspark_pmin,
-                                                            false, 12, 0.14f, nullptr, dspark.loaded() ? &dspark : nullptr);
+                                                            false, tree_max_nodes, tree_branch_thresh,
+                                                            cpm_e3.loaded() ? &cpm_e3 : nullptr,
+                                                            dspark.loaded() ? &dspark : nullptr);
             return server.run(host, port);
         }
 
@@ -446,19 +549,27 @@ int main(int argc, char ** argv) {
             }
         }
 
-        auto run_minicpm5_decode = [&](bool use_dspark, std::vector<int32_t> & gen_out,
+        struct E3RunStats {
+            int drafted = 0, accepted = 0, rounds = 0;
+            double draft_ms = 0.0, ctx_ms = 0.0, verify_ms = 0.0;
+        };
+        auto run_minicpm5_decode = [&](bool use_spec_drafter, std::vector<int32_t> & gen_out,
                                        double & pp_s_out, double & tg_s_out,
-                                       long & pf_flt, long & tg_flt, int & tgt_steps_out) {
+                                       long & pf_flt, long & tg_flt, int & tgt_steps_out, E3RunStats & e3s) {
+            e3s = {};
             cpm.reset_state();
             cpm.reset_profile();
             if (dspark.loaded()) { dspark.reset(); dspark.reset_stats(); }
+            if (cpm_e3.loaded()) cpm_e3.reset();
             const long f0 = read_majflt();
             auto p0 = Clock::now();
             for (size_t i = 0; i < prompt_ids.size(); ) {
                 const int ch = static_cast<int>(std::min<size_t>(32, prompt_ids.size() - i));
                 const bool last = (i + ch == prompt_ids.size());
                 cpm.step_batch(prompt_ids.data() + i, ch, last ? (ch - 1) : ch);
-                if (use_dspark && dspark.loaded()) {
+                if (use_spec_drafter && cpm_e3.loaded()) {
+                    cpm_e3.commit_accepted(cpm.batch_taps().data(), prompt_ids.data() + i, ch);
+                } else if (use_spec_drafter && dspark.loaded()) {
                     dspark.inject(cpm.batch_taps().data(), ch, static_cast<int>(i));
                 }
                 i += ch;
@@ -473,7 +584,81 @@ int main(int argc, char ** argv) {
             const int32_t im_end = tok.find_token("<|im_end|>");
             tgt_steps_out = 0;
             auto g0 = Clock::now();
-            if (use_dspark && dspark.loaded()) {
+            if (use_spec_drafter && cpm_e3.loaded()) {
+                qc::SpecTree tree {};
+                while (static_cast<int>(gen_out.size()) < decode_steps) {
+                    gen_out.push_back(nxt);
+                    if (nxt == tok.eos_id() || (im_end >= 0 && nxt == im_end)) break;
+                    const int rem = decode_steps - static_cast<int>(gen_out.size());
+                    if (rem <= 0) break;
+                    const int base_pos = cpm.pos();
+                    const int k_try = std::min({spec_k, rem, 5});
+                    const int max_n = std::min({tree_max_nodes, mopts.max_ctx - 3 - base_pos, qc::SpecTree::kMaxNodes});
+                    auto tdr0 = Clock::now();
+                    const int n_draft = cpm_e3.draft_tree(nxt, k_try, tree, max_n, tree_branch_thresh, 0.12f);
+                    e3s.draft_ms += std::chrono::duration<double, std::milli>(Clock::now() - tdr0).count();
+                    if (n_draft <= 0) {
+                        cpm.step(nxt, true);
+                        ++tgt_steps_out;
+                        auto tc0 = Clock::now();
+                        cpm_e3.commit_accepted(cpm.last_tap().data(), &nxt, 1);
+                        e3s.ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                        nxt = cpm.argmax_logit();
+                        continue;
+                    }
+                    const int B = tree.n_nodes;
+                    e3s.drafted += n_draft;
+                    e3s.rounds += 1;
+                    auto tv0 = Clock::now();
+                    cpm.begin_spec_verify_tree(B, tree.parents);
+                    cpm.step_batch(tree.tokens, B, 0);
+                    ++tgt_steps_out;
+                    e3s.verify_ms += std::chrono::duration<double, std::milli>(Clock::now() - tv0).count();
+
+                    int acc_nodes[qc::SpecTree::kMaxNodes];
+                    int n_acc_path = 0;
+                    acc_nodes[n_acc_path++] = 0;
+                    int cur = 0;
+                    int32_t bonus = -1;
+                    bool stop = false;
+                    while (true) {
+                        const int32_t pred = qc::MiniCpm5Engine::argmax_vec(cpm.batch_logits()[cur]);
+                        int matched = -1;
+                        for (int ch = cur + 1; ch < B; ++ch) {
+                            if (tree.parents[ch] == cur && tree.tokens[ch] == pred) { matched = ch; break; }
+                        }
+                        if (matched >= 0) {
+                            acc_nodes[n_acc_path++] = matched;
+                            e3s.accepted += 1;
+                            gen_out.push_back(pred);
+                            cur = matched;
+                            if (pred == tok.eos_id() || (im_end >= 0 && pred == im_end) ||
+                                static_cast<int>(gen_out.size()) >= decode_steps) {
+                                stop = true;
+                                break;
+                            }
+                        } else {
+                            bonus = pred;
+                            break;
+                        }
+                    }
+                    cpm.commit_spec_verify_path(acc_nodes, n_acc_path);
+                    auto tc0 = Clock::now();
+                    const size_t tdim = static_cast<size_t>(cpm.df2_n_taps()) * cpm.config().n_embd;
+                    std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
+                    int32_t gtoks[qc::SpecTree::kMaxNodes];
+                    for (int k = 0; k < n_acc_path; ++k) {
+                        gtoks[k] = tree.tokens[acc_nodes[k]];
+                        std::memcpy(gtaps.data() + static_cast<size_t>(k) * tdim,
+                                    cpm.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
+                                    tdim * sizeof(float));
+                    }
+                    cpm_e3.commit_accepted(gtaps.data(), gtoks, n_acc_path);
+                    e3s.ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                    if (stop) break;
+                    nxt = (bonus >= 0) ? bonus : qc::MiniCpm5Engine::argmax_vec(cpm.batch_logits()[cur]);
+                }
+            } else if (use_spec_drafter && dspark.loaded()) {
                 std::vector<int32_t> drafts;
                 std::vector<int32_t> verify(static_cast<size_t>(dspark.block_size() + 1));
                 while (static_cast<int>(gen_out.size()) < decode_steps) {
@@ -556,29 +741,42 @@ int main(int argc, char ** argv) {
         };
 
         if (test_dspark_parity) {
-            if (!dspark.loaded()) {
-                std::fprintf(stderr, "error: --test-dspark-parity requires --dspark <path>\n");
+            if (!dspark.loaded() && !cpm_e3.loaded()) {
+                std::fprintf(stderr, "error: --test-dspark-parity requires --dspark or --eagle3 <path>\n");
                 return 1;
             }
             std::vector<int32_t> ref_gen, sp_gen;
             double r_pp = 0, r_tg = 0, s_pp = 0, s_tg = 0;
             long r_pf = 0, r_tf = 0, s_pf = 0, s_tf = 0;
             int r_steps = 0, s_steps = 0;
-            run_minicpm5_decode(false, ref_gen, r_pp, r_tg, r_pf, r_tf, r_steps);
-            run_minicpm5_decode(true,  sp_gen,  s_pp, s_tg, s_pf, s_tf, s_steps);
+            E3RunStats r_e3, s_e3;
+            run_minicpm5_decode(false, ref_gen, r_pp, r_tg, r_pf, r_tf, r_steps, r_e3);
+            run_minicpm5_decode(true,  sp_gen,  s_pp, s_tg, s_pf, s_tf, s_steps, s_e3);
             const bool exact = (ref_gen == sp_gen);
-            const auto & ds = dspark.stats();
-            const double mean_tau = ds.steps > 0 ? (1.0 + static_cast<double>(ds.total_accepted) / ds.steps) : 1.0;
-            const double acc_pct = ds.total_drafted > 0 ? (100.0 * ds.total_accepted / ds.total_drafted) : 0.0;
             const double base_tps = ref_gen.size() / std::max(r_tg, 1e-6);
             const double sp_tps = sp_gen.size() / std::max(s_tg, 1e-6);
-            std::printf("MINICPM5 DSPARK PARITY: %s (%zu/%zu exact tokens) | base=%.2f t/s -> dspark=%.2f t/s (%.2fx) | tau=%.2f tok/step (accept=%.1f%%, %d/%d, draft=%.1fms/step, lmhead=%.1fms/step, inj=%.1fms/step)\n",
-                        exact ? "PASS" : "FAIL", ref_gen.size(), sp_gen.size(),
-                        base_tps, sp_tps, sp_tps / std::max(base_tps, 1e-6),
-                        mean_tau, acc_pct, ds.total_accepted, ds.total_drafted,
-                        ds.steps ? ds.draft_ms / ds.steps : 0.0,
-                        ds.steps ? ds.lmhead_ms / ds.steps : 0.0,
-                        ds.steps ? ds.inject_ms / ds.steps : 0.0);
+            if (cpm_e3.loaded()) {
+                const double mean_tau = s_steps > 0 ? (static_cast<double>(sp_gen.size()) / s_steps) : 1.0;
+                const double acc_pct = s_e3.drafted > 0 ? (100.0 * s_e3.accepted / s_e3.drafted) : 0.0;
+                std::printf("MINICPM5 EAGLE3 PARITY: %s (%zu/%zu exact tokens) | base=%.2f t/s -> e3=%.2f t/s (%.2fx) | tau=%.2f tok/step (accept=%.1f%%, %d/%d, draft=%.1fms/rd, ctx=%.1fms/rd, ver=%.1fms/rd)\n",
+                            exact ? "PASS" : "FAIL", ref_gen.size(), sp_gen.size(),
+                            base_tps, sp_tps, sp_tps / std::max(base_tps, 1e-6),
+                            mean_tau, acc_pct, s_e3.accepted, s_e3.drafted,
+                            s_e3.rounds ? s_e3.draft_ms / s_e3.rounds : 0.0,
+                            s_e3.rounds ? s_e3.ctx_ms / s_e3.rounds : 0.0,
+                            s_e3.rounds ? s_e3.verify_ms / s_e3.rounds : 0.0);
+            } else {
+                const auto & ds = dspark.stats();
+                const double mean_tau = ds.steps > 0 ? (1.0 + static_cast<double>(ds.total_accepted) / ds.steps) : 1.0;
+                const double acc_pct = ds.total_drafted > 0 ? (100.0 * ds.total_accepted / ds.total_drafted) : 0.0;
+                std::printf("MINICPM5 DSPARK PARITY: %s (%zu/%zu exact tokens) | base=%.2f t/s -> dspark=%.2f t/s (%.2fx) | tau=%.2f tok/step (accept=%.1f%%, %d/%d, draft=%.1fms/step, lmhead=%.1fms/step, inj=%.1fms/step)\n",
+                            exact ? "PASS" : "FAIL", ref_gen.size(), sp_gen.size(),
+                            base_tps, sp_tps, sp_tps / std::max(base_tps, 1e-6),
+                            mean_tau, acc_pct, ds.total_accepted, ds.total_drafted,
+                            ds.steps ? ds.draft_ms / ds.steps : 0.0,
+                            ds.steps ? ds.lmhead_ms / ds.steps : 0.0,
+                            ds.steps ? ds.inject_ms / ds.steps : 0.0);
+            }
             if (!exact) {
                 for (size_t i = 0; i < std::min(ref_gen.size(), sp_gen.size()); ++i) {
                     if (ref_gen[i] != sp_gen[i]) {
@@ -587,7 +785,7 @@ int main(int argc, char ** argv) {
                     }
                 }
             }
-            std::printf("[minicpm5+dspark] output: %s\n", tok.decode(sp_gen).c_str());
+            std::printf("[minicpm5+spec] output: %s\n", tok.decode(sp_gen).c_str());
             return exact ? 0 : 1;
         }
 
@@ -596,7 +794,8 @@ int main(int argc, char ** argv) {
             double pp_s = 0, tg_s = 0;
             long pf_flt = 0, tg_flt = 0;
             int tgt_steps = 0;
-            run_minicpm5_decode(dspark.loaded(), gen, pp_s, tg_s, pf_flt, tg_flt, tgt_steps);
+            E3RunStats e3s;
+            run_minicpm5_decode(cpm_e3.loaded() || dspark.loaded(), gen, pp_s, tg_s, pf_flt, tg_flt, tgt_steps, e3s);
             const auto & pr = cpm.profile();
             const double d_tok = std::max(1, pr.tokens);
             const auto & cs = cpm.cache_stats();
@@ -605,7 +804,15 @@ int main(int argc, char ** argv) {
             std::printf("[minicpm5] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%zu tok, majflt=%ld)",
                         r + 1, prompt_ids.size() / std::max(pp_s, 1e-6), prompt_ids.size(), pf_flt,
                         gen.size() / std::max(tg_s, 1e-6), gen.size(), tg_flt);
-            if (dspark.loaded()) {
+            if (cpm_e3.loaded()) {
+                const double mean_tau = tgt_steps > 0 ? (static_cast<double>(gen.size()) / tgt_steps) : 1.0;
+                const double acc_pct = e3s.drafted > 0 ? (100.0 * e3s.accepted / e3s.drafted) : 0.0;
+                std::printf(" | e3 tau=%.2f (acc=%.1f%% %d/%d, steps=%d, draft=%.1fms/rd, ctx=%.1fms/rd, ver=%.1fms/rd)",
+                            mean_tau, acc_pct, e3s.accepted, e3s.drafted, tgt_steps,
+                            e3s.rounds ? e3s.draft_ms / e3s.rounds : 0.0,
+                            e3s.rounds ? e3s.ctx_ms / e3s.rounds : 0.0,
+                            e3s.rounds ? e3s.verify_ms / e3s.rounds : 0.0);
+            } else if (dspark.loaded()) {
                 const auto & ds = dspark.stats();
                 const double mean_tau = ds.steps > 0 ? (1.0 + static_cast<double>(ds.total_accepted) / ds.steps) : 1.0;
                 const double acc_pct = ds.total_drafted > 0 ? (100.0 * ds.total_accepted / ds.total_drafted) : 0.0;
@@ -618,7 +825,7 @@ int main(int argc, char ** argv) {
                 std::printf(" | attn=%.1fms moe=%.1fms head=%.1fms pred=%.1fms",
                             pr.attn_ms / d_tok, pr.moe_ms / d_tok, pr.head_ms / d_tok, pr.pred_ms / d_tok);
             }
-            if (mopts.expert_cache_mib > 0) {
+            if (cpm.expert_cache_mib() > 0) {
                 const double denom = std::max<double>(1.0, static_cast<double>(gen.size()));
                 std::printf(" | lru=%.1f%% (pf=%.1f%%, miss=%llu, io=%.1fms/tok, rd=%.0fMB)",
                             hit_pct, pf_pct, static_cast<unsigned long long>(cs.cold_misses),
@@ -783,9 +990,10 @@ int main(int argc, char ** argv) {
             }
             auto t1 = Clock::now();
             double load_s = std::chrono::duration<double>(t1 - t0).count();
-            std::printf("quanta_core [qwen4exp] server loaded %s (%.2f GiB) in %.2fs | threads=%d | E=%d K=%d | ctx=%d | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d | E3=%d | DF2=%d (tree=%d) | MTP=%d | lookup=%d\n",
+            std::printf("quanta_core [qwen4exp] server loaded %s (%.2f GiB) in %.2fs | threads=%d | E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d | E3=%d | DF2=%d (tree=%d) | MTP=%d | lookup=%d\n",
                         model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
                         pool.n_threads(), q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
+                        q4.dense_pinned_mib(), q4.expert_cache_mib(), q4.expert_cache_slots(),
                         q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, q4.embd_cache_enabled() ? opts.embd_cache_mib : 0,
                         q4.latin_active() ? opts.codec_spec.c_str() : "full", q4.config().hadamard_moe_mask, opts.kv_k8v4 ? 1 : 0,
                         srv_e3.loaded() ? 1 : 0, srv_df2.loaded() ? 1 : 0, spec_tree ? 1 : 0, srv_mtp.loaded() ? 1 : 0, opts.lookup_max_t);
@@ -852,9 +1060,10 @@ int main(int argc, char ** argv) {
             std::printf("quanta_core [qwen4exp] loaded native MTP drafter %s in %.2fs (spec_k=%d, min_p=%.2f, draft_vocab=16384)\n",
                         draft_model_path.c_str(), mtp_s, spec_k, spec_min_p);
         }
-        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d | lookup=%d | E3=%d | DF2=%d | prepack=%d pack_q4=%d | adreno=%d\n",
+        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d | lookup=%d | E3=%d | DF2=%d | prepack=%d pack_q4=%d | adreno=%d\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s, pool.n_threads(),
                     q4.config().n_layer, q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
+                    q4.dense_pinned_mib(), q4.expert_cache_mib(), q4.expert_cache_slots(),
                     q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, q4.embd_cache_enabled() ? opts.embd_cache_mib : 0,
                     q4.latin_active() ? opts.codec_spec.c_str() : "full", q4.config().hadamard_moe_mask,
                     opts.kv_k8v4 ? 1 : 0, opts.lookup_max_t,
@@ -1108,9 +1317,10 @@ int main(int argc, char ** argv) {
             const auto & pr = q4.profile();
             const double inv_n = pr.tokens > 0 ? (1.0 / pr.tokens) : 1.0;
             if (verify_steps > 0) {
-                const char * tag = df2.loaded() ? (suffix_rds > 0 ? "DF2+SUF" : "DF2")
-                                 : (mtp.loaded() ? (suffix_rds > 0 ? "MTP+SUF" : "MTP") : "SUF");
-                std::printf("[qwen4exp+%s] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%d tok, majflt=%ld) | acc=%d/%d (%.1f%%) | mean_len=%.2f | suf=%d df2=%d (draft=%.1fms ctx=%.1fms ver=%.1fms/rd)\n",
+                const char * tag = e3.loaded() ? (suffix_rds > 0 ? "E3+SUF" : "E3")
+                                 : (df2.loaded() ? (suffix_rds > 0 ? "DF2+SUF" : "DF2")
+                                 : (mtp.loaded() ? (suffix_rds > 0 ? "MTP+SUF" : "MTP") : "SUF"));
+                std::printf("[qwen4exp+%s] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%d tok, majflt=%ld) | acc=%d/%d (%.1f%%) | mean_len=%.2f | suf=%d df2=%d (draft=%.1fms ctx=%.1fms ver=%.1fms/rd)",
                             tag, r + 1, prompt_ids.size() / std::max(1e-6, pp_s), prompt_ids.size(), flt1 - flt0,
                             gen_steps / std::max(1e-6, tg_s), gen_steps, flt2 - flt1,
                             total_accepted, total_drafted, 100.0 * total_accepted / std::max(1, total_drafted),
@@ -1120,11 +1330,20 @@ int main(int argc, char ** argv) {
                             verify_steps > 0 ? df2_ctx_ms / verify_steps : 0.0,
                             verify_steps > 0 ? verify_ms / verify_steps : 0.0);
             } else {
-                std::printf("[qwen4exp] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%d tok, majflt=%ld) | attn=%.1fms moe=%.1fms ctrl=%.1fms head=%.1fms\n",
+                std::printf("[qwen4exp] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%d tok, majflt=%ld) | attn=%.1fms moe=%.1fms ctrl=%.1fms head=%.1fms",
                             r + 1, prompt_ids.size() / std::max(1e-6, pp_s), prompt_ids.size(), flt1 - flt0,
                             gen_steps / std::max(1e-6, tg_s), gen_steps, flt2 - flt1,
                             pr.attn_core_ms * inv_n, pr.moe_gate_up_ms * inv_n, pr.ctrl_ms * inv_n, pr.lm_head_ms * inv_n);
             }
+            if (q4.expert_cache_enabled()) {
+                const auto & cs = q4.expert_cache_stats();
+                const double hit_pct = cs.total_reqs ? (100.0 * static_cast<double>(cs.cache_hits + cs.prefetch_hits) / static_cast<double>(cs.total_reqs)) : 100.0;
+                const double pf_pct  = cs.total_reqs ? (100.0 * static_cast<double>(cs.prefetch_hits) / static_cast<double>(cs.total_reqs)) : 0.0;
+                std::printf(" | lru=%.1f%% (pf=%.1f%%, miss=%llu, io=%.1fms/tok, rd=%.0fMB)",
+                            hit_pct, pf_pct, static_cast<unsigned long long>(cs.cold_misses),
+                            cs.io_wait_ms / std::max(1, gen_steps), cs.bytes_read / 1048576.0);
+            }
+            std::printf("\n");
             std::fflush(stdout);
         }
         return 0;

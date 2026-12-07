@@ -15,7 +15,15 @@ class HistorySheet extends StatefulWidget {
 
 class _HistorySheetState extends State<HistorySheet> {
   late Future<List<SavedChat>> _chats = widget.viewModel.listChats();
+  final _searchCtrl = TextEditingController();
+  String _query = '';
   bool _busy = false;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
 
   Future<void> _open(SavedChat chat) async {
     if (_busy) return;
@@ -85,7 +93,15 @@ class _HistorySheetState extends State<HistorySheet> {
       child: FutureBuilder<List<SavedChat>>(
         future: _chats,
         builder: (context, snapshot) {
-          final chats = snapshot.data;
+          final allChats = snapshot.data;
+          final q = _query.trim().toLowerCase();
+          final chats = allChats == null
+              ? null
+              : q.isEmpty
+                  ? allChats
+                  : allChats
+                      .where((c) => c.title.toLowerCase().contains(q))
+                      .toList();
           return ListView(
             controller: controller,
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
@@ -98,6 +114,17 @@ class _HistorySheetState extends State<HistorySheet> {
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                   ),
+                  FilledButton.tonalIcon(
+                    onPressed: _busy
+                        ? null
+                        : () {
+                            widget.viewModel.clearChat();
+                            Navigator.pop(context);
+                          },
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: Text(context.tr('New', 'Nouveau')),
+                  ),
+                  const SizedBox(width: 4),
                   IconButton(
                     tooltip: context.tr('Close history', 'Fermer l’historique'),
                     icon: const Icon(Icons.close_rounded),
@@ -105,6 +132,34 @@ class _HistorySheetState extends State<HistorySheet> {
                   ),
                 ],
               ),
+              if (allChats != null && allChats.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _searchCtrl,
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                    suffixIcon: _query.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear_rounded, size: 18),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() => _query = '');
+                            },
+                          )
+                        : null,
+                    hintText: context.tr(
+                      'Search chats…',
+                      'Rechercher une discussion…',
+                    ),
+                    isDense: true,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onChanged: (value) => setState(() => _query = value),
+                ),
+                const SizedBox(height: 8),
+              ],
               if (snapshot.hasError)
                 Text(
                   context.tr(
@@ -115,10 +170,18 @@ class _HistorySheetState extends State<HistorySheet> {
               else if (chats == null || _busy)
                 const LinearProgressIndicator()
               else if (chats.isEmpty)
-                Text(
-                  context.tr(
-                    'Your chats appear here after the first message.',
-                    'Vos discussions s’afficheront ici après le premier message.',
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    q.isNotEmpty
+                        ? context.tr(
+                            'No matching chats found.',
+                            'Aucune discussion correspondante.',
+                          )
+                        : context.tr(
+                            'Your chats appear here after the first message.',
+                            'Vos discussions s’afficheront ici après le premier message.',
+                          ),
                   ),
                 )
               else

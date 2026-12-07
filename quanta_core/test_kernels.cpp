@@ -170,9 +170,16 @@ int main() {
 
     // 6) Test PagedKvStore lazy allocation + NAND spill + save/restore roundtrip
     {
+#if defined(__ANDROID__)
+        const char * spill_dir = "/data/local/tmp/qc_test_spill";
+        const char * kv_bin    = "/data/local/tmp/qc_test_kv.bin";
+#else
+        const char * spill_dir = "/tmp/qc_test_spill";
+        const char * kv_bin    = "/tmp/qc_test_kv.bin";
+#endif
         qc::PagedKvStore kv1, kv2;
         std::vector<bool> swa = {true, false}; // 1 SWA (cap 1024), 1 FULL (cap 4096)
-        kv1.init(2, swa, 4096, 1024, 8, 128, "/tmp/qc_test_spill", /*ram_hot_tokens=*/512);
+        kv1.init(2, swa, 4096, 1024, 8, 128, spill_dir, /*ram_hot_tokens=*/512);
         assert(kv1.ram_bytes() == 0 && kv1.spill_bytes() == 0); // 100% lazy at startup!
         // Write 1200 tokens -> layer 0 wraps SWA 1024 (RAM), layer 1 uses 1 RAM page + 2 spill pages!
         for (int pos = 0; pos < 1200; ++pos) {
@@ -186,15 +193,15 @@ int main() {
             }
         }
         assert(kv1.ram_bytes() > 0 && kv1.spill_bytes() > 0);
-        FILE * fp = std::fopen("/tmp/qc_test_kv.bin", "wb");
+        FILE * fp = std::fopen(kv_bin, "wb");
         assert(fp && kv1.save_active(fp, 1200));
         std::fclose(fp);
 
-        kv2.init(2, swa, 4096, 1024, 8, 128, "/tmp/qc_test_spill", 512);
-        fp = std::fopen("/tmp/qc_test_kv.bin", "rb");
+        kv2.init(2, swa, 4096, 1024, 8, 128, spill_dir, 512);
+        fp = std::fopen(kv_bin, "rb");
         assert(fp && kv2.restore_active(fp, 1200));
         std::fclose(fp);
-        std::remove("/tmp/qc_test_kv.bin");
+        std::remove(kv_bin);
         // Verify bit-exact restoration on both wrapped SWA and spilled FULL pages!
         assert(kv2.k_ptr(0, 1199 % 1024, 1199 & 7)[0].d == static_cast<uint16_t>(1199));
         assert(kv2.v_ptr(1, 1199, 1199 & 7)[0].d == static_cast<uint16_t>(1199 ^ 0x5A5A));
@@ -576,6 +583,159 @@ int main() {
                     if (!near(y6_1r[b][r], y6_ref[b][r], 1e-3f) || !near(y6_4r[b][r], y6_ref[b][r], 1e-3f) || !near(y6_bn[b][r], y6_ref[b][r], 1e-3f)) {
                         std::fprintf(stderr, "Q6_K mismatch bt=%d b=%d r=%d: ref=%f 1r=%f 4r=%f bn=%f\n", bt, b, r, y6_ref[b][r], y6_1r[b][r], y6_4r[b][r], y6_bn[b][r]);
                         return 1;
+                    }
+                }
+            }
+        }
+    }
+
+    // 16) Wave 12: Exact parity for Symmetric Q2_0_SYM {-3,-1,+1,+3} (8r/4r/packed/batched B=1..4) + 8-row matvec_q8_0_pre!
+    {
+        constexpr int M = 16;
+        constexpr int K = 256;
+        constexpr int NB64 = K / 64;
+        constexpr int NB32 = K / 32;
+        std::vector<qc::BlockQ2_0> w2(M * NB64);
+        std::vector<qc::BlockQ8_0> w8(M * NB32);
+        for (int r = 0; r < M; ++r) {
+            for (int i = 0; i < NB64; ++i) {
+                w2[r * NB64 + i].d = qc::fp32_to_fp16(0.08f + 0.015f * (r % 5));
+                for (int b = 0; b < 16; ++b) w2[r * NB64 + i].qs[b] = static_cast<uint8_t>(rng() & 0xFF);
+            }
+            for (int i = 0; i < NB32; ++i) {
+                w8[r * NB32 + i].d = qc::fp32_to_fp16(0.05f + 0.01f * (r % 4));
+                for (int b = 0; b < 32; ++b) w8[r * NB32 + i].qs[b] = static_cast<int8_t>((rng() % 255) - 127);
+            }
+        }
+        float xb[4][K];
+        qc::BlockQ8_0 xq8_b[4][NB32];
+        qc::PreQ8_0_32 xpre32_b[4][NB32];
+        qc::PreQ8_0_64 xpre64_b[4][NB64];
+        const qc::PreQ8_0_64 * pre64_ptrs[4];
+        for (int b = 0; b < 4; ++b) {
+            for (int i = 0; i < K; ++i) xb[b][i] = dist(rng);
+            qc::quantize_q8_0(xb[b], xq8_b[b], K);
+            qc::prepare_q8_0_32(xq8_b[b], xpre32_b[b], K);
+            qc::prepare_q8_0_64(xq8_b[b], xpre64_b[b], K);
+            pre64_ptrs[b] = xpre64_b[b];
+        }
+
+        // Exact scalar Q2_0_SYM reference: w = d * (2*q - 3)
+        float ref_sym[4][M] = {};
+        for (int b = 0; b < 4; ++b) {
+            for (int r = 0; r < M; ++r) {
+                float s = 0.0f;
+                for (int i = 0; i < NB64; ++i) {
+                    const float dx = qc::fp16_to_fp32(w2[r * NB64 + i].d);
+                    for (int k2 = 0; k2 < 2; ++k2) {
+                        int32_t si = 0;
+                        for (int j = 0; j < 8; ++j) {
+                            const uint8_t qv = w2[r * NB64 + i].qs[k2 * 8 + j];
+                            for (int t = 0; t < 4; ++t) {
+                                const int q = int((qv >> (2 * t)) & 3);
+                                si += (2 * q - 3) * int(xq8_b[b][2 * i + k2].qs[j * 4 + t]);
+                            }
+                        }
+                        s += static_cast<float>(si) * dx * qc::fp16_to_fp32(xq8_b[b][2 * i + k2].d);
+                    }
+                }
+                ref_sym[b][r] = s;
+            }
+        }
+
+        const size_t rs2 = NB64 * sizeof(qc::BlockQ2_0);
+        float got_1[M] = {};
+        qc::matvec_q2_0_pre(reinterpret_cast<const uint8_t *>(w2.data()), rs2, K, 0, M, xpre64_b[0], got_1, /*q2_sym=*/true);
+        for (int r = 0; r < M; ++r) {
+            if (!near(got_1[r], ref_sym[0][r], 1e-3f)) {
+                std::fprintf(stderr, "Q2_0_SYM 1-tok mismatch r=%d: got=%f ref=%f\n", r, got_1[r], ref_sym[0][r]);
+                return 1;
+            }
+        }
+
+        float got_b[4][M] = {};
+        float * got_bp[4] = { got_b[0], got_b[1], got_b[2], got_b[3] };
+        for (int bt : {1, 2, 3, 4}) {
+            qc::matvec_q2_0_pre_batch(reinterpret_cast<const uint8_t *>(w2.data()), rs2, K, 0, M, pre64_ptrs, bt, got_bp, /*q2_sym=*/true);
+            for (int b = 0; b < bt; ++b) {
+                for (int r = 0; r < M; ++r) {
+                    if (!near(got_b[b][r], ref_sym[b][r], 1e-3f)) {
+                        std::fprintf(stderr, "Q2_0_SYM batch B=%d mismatch b=%d r=%d: got=%f ref=%f\n", bt, b, r, got_b[b][r], ref_sym[b][r]);
+                        return 1;
+                    }
+                }
+            }
+        }
+
+        // Verify 8-row matvec_q8_0_pre (nb=8 short-row hc_up size!)
+        float got_q8p[M] = {};
+        const size_t rs8 = NB32 * sizeof(qc::BlockQ8_0);
+        qc::matvec_q8_0_pre(reinterpret_cast<const uint8_t *>(w8.data()), rs8, K, 0, M, xpre32_b[0], got_q8p);
+        for (int r = 0; r < M; ++r) {
+            const float ref = qc::dot_q8_0_q8_0_1r(K, &w8[r * NB32], xq8_b[0]);
+            if (!near(got_q8p[r], ref, 1e-3f)) {
+                std::fprintf(stderr, "matvec_q8_0_pre mismatch r=%d: got=%f ref=%f\n", r, got_q8p[r], ref);
+                return 1;
+            }
+        }
+    }
+
+    // 17. Wave 12 T-MAC g=2 16-row LUT parity & accuracy test (BOTH asym & sym, B=1..4!)
+    {
+        constexpr int M = 64, K = 512, NB64 = K / 64;
+        std::vector<qc::BlockQ2_0> w2(M * NB64);
+        std::mt19937 rng(777);
+        std::uniform_real_distribution<float> dist(-0.25f, 0.25f);
+        for (auto & b : w2) {
+            b.d = qc::fp32_to_fp16(0.02f + 0.04f * std::abs(dist(rng)));
+            for (int i = 0; i < 16; ++i) b.qs[i] = static_cast<uint8_t>(rng() & 0xFFu);
+        }
+        std::vector<uint8_t> packed(M * NB64 * sizeof(qc::BlockQ2_0));
+        std::memcpy(packed.data(), w2.data(), packed.size());
+        qc::pack_q2_0_to_tmac16_inplace(packed.data(), M, K);
+
+        float x_f[4][K];
+        qc::BlockQ8_0 xq8[4][K / 32];
+        qc::PreQ8_0_64 xpre[4][NB64];
+        qc::TmacLut64 xlut[4][NB64];
+        const qc::TmacLut64 * xlut_p[4] = { xlut[0], xlut[1], xlut[2], xlut[3] };
+        for (int b = 0; b < 4; ++b) {
+            for (int k = 0; k < K; ++k) x_f[b][k] = dist(rng);
+            qc::quantize_q8_0(x_f[b], xq8[b], K);
+            qc::prepare_q8_0_64(xq8[b], xpre[b], K);
+        }
+        const size_t rs2 = NB64 * sizeof(qc::BlockQ2_0);
+        for (bool sym : {false, true}) {
+            for (int b = 0; b < 4; ++b) qc::prepare_tmac_q2_64(x_f[b], xlut[b], K, sym);
+            float ref[4][M] = {}, got1[M] = {}, gotb[4][M] = {};
+            float * gotb_p[4] = { gotb[0], gotb[1], gotb[2], gotb[3] };
+            for (int b = 0; b < 4; ++b) {
+                qc::matvec_q2_0_pre(reinterpret_cast<const uint8_t *>(w2.data()), rs2, K, 0, M, xpre[b], ref[b], sym);
+            }
+            qc::matvec_tmac_q2(packed.data(), K, 0, M, xlut[0], got1);
+            double se = 0.0, ss = 0.0;
+            for (int r = 0; r < M; ++r) {
+                const double e = static_cast<double>(got1[r]) - static_cast<double>(ref[0][r]);
+                se += e * e;
+                ss += static_cast<double>(ref[0][r]) * static_cast<double>(ref[0][r]);
+            }
+            const double rel_rmse = std::sqrt(se / std::max(ss, 1e-12));
+            if (rel_rmse > 0.025) {
+                std::fprintf(stderr, "T-MAC sym=%d rel_rmse too high: %f\n", int(sym), rel_rmse);
+                return 1;
+            }
+            // Verify batch B=1..4 is bit-exact with B=1!
+            for (int bt : {1, 2, 3, 4}) {
+                qc::matvec_tmac_q2_batch(packed.data(), K, 0, M, xlut_p, bt, gotb_p);
+                for (int b = 0; b < bt; ++b) {
+                    float chk[M] = {};
+                    qc::matvec_tmac_q2(packed.data(), K, 0, M, xlut[b], chk);
+                    for (int r = 0; r < M; ++r) {
+                        if (!near(gotb[b][r], chk[r], 1e-5f)) {
+                            std::fprintf(stderr, "T-MAC batch B=%d sym=%d parity fail b=%d r=%d: %f vs %f\n",
+                                         bt, int(sym), b, r, gotb[b][r], chk[r]);
+                            return 1;
+                        }
                     }
                 }
             }

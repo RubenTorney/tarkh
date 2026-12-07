@@ -15,12 +15,15 @@ void main() {
     SharedPreferences.setMockInitialValues({'quanta.quantizedKvCache': false});
     final oldSettings = await store.load();
     expect(oldSettings.kvCacheFormat, KvCacheFormat.f16);
+    expect(oldSettings.visionEnabled, isTrue);
     await store.save(
       oldSettings.copyWith(
         kvCacheFormat: KvCacheFormat.q4,
         prefillThreads: 16,
         longContextTurbo: true,
         codecSpec: 'cyrillic',
+        ramReserveGib: 6,
+        visionEnabled: false,
       ),
     );
     final saved = await store.load();
@@ -28,6 +31,8 @@ void main() {
     expect(saved.prefillThreads, 16);
     expect(saved.longContextTurbo, isTrue);
     expect(saved.codecSpec, 'cyrillic');
+    expect(saved.ramReserveGib, 6);
+    expect(saved.visionEnabled, isFalse);
   });
 
   test('passes context, cache and independent CPU limits to Android', () async {
@@ -46,6 +51,7 @@ void main() {
         'useGpuPrefill': true,
         'longContextTurbo': true,
         'codecSpec': 'latin,cyrillic',
+        'ramReserveGib': 5,
       });
       return {'port': 43100, 'key': 'test-only-key'};
     });
@@ -60,6 +66,7 @@ void main() {
       useGpuPrefill: true,
       longContextTurbo: true,
       codecSpec: 'latin,cyrillic',
+      ramReserveGib: 5,
     );
     expect(session.port, 43100);
   });

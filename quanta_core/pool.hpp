@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
@@ -13,6 +14,12 @@
 #include <sys/sysctl.h>
 #else
 #include <sched.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
+#if defined(__ANDROID__)
+#include <dlfcn.h>
 #endif
 #include <string>
 #include <thread>
@@ -76,18 +83,105 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
 #endif
 }
 
-inline void pin_current_thread(int cpu) {
-    if (cpu < 0) return;
-#if defined(__APPLE__)
-    (void)cpu;
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+inline int32_t current_tid() {
+#if defined(__ANDROID__) || defined(__linux__)
+    return static_cast<int32_t>(syscall(SYS_gettid));
 #else
-    cpu_set_t set;
-    CPU_ZERO(&set);
-    CPU_SET(cpu, &set);
-    sched_setaffinity(0, sizeof(set), &set);
+    return 0;
 #endif
 }
+
+inline void boost_current_thread_priority() {
+#if defined(__APPLE__)
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#elif defined(__ANDROID__) || defined(__linux__)
+    // Request highest user-space priority allowed by RLIMIT_NICE (clamped safely by kernel).
+    if (setpriority(PRIO_PROCESS, 0, -10) != 0) {
+        (void)setpriority(PRIO_PROCESS, 0, -4);
+    }
+#endif
+}
+
+inline bool pin_current_thread(int cpu, const cpu_set_t * fallback_mask = nullptr) {
+#if defined(__APPLE__)
+    (void)cpu; (void)fallback_mask;
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+    return true;
+#else
+    boost_current_thread_priority();
+    if (cpu >= 0) {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        CPU_SET(cpu, &set);
+        if (sched_setaffinity(0, sizeof(set), &set) == 0) {
+            return true;
+        }
+    }
+    // Critical Android/Samsung fix: Qualcomm core_ctl & Samsung GOS dynamically park/isolate big cores
+    // (causing sched_setaffinity({cpu}) to fail with EINVAL). NEVER leave a worker stuck on an inherited
+    // single-CPU mask (which stacks 2 spinning threads on 1 core -> 16ms scheduler quantum stalls!).
+    if (fallback_mask) {
+        (void)sched_setaffinity(0, sizeof(*fallback_mask), fallback_mask);
+    }
+    return false;
+#endif
+}
+
+#if defined(__ANDROID__)
+// Dynamic Android Dynamic Performance Framework (ADPF) hint session (API 33+, zero NDK link dep).
+// Registers all ThreadPool TIDs with PowerHAL so schedutil/DVFS raises uclamp.min, CPU clocks,
+// and LPDDR5X bus frequency during active inference bursts without requiring root.
+class AdpfHintSession {
+public:
+    void init(const std::vector<int32_t> & tids, int64_t target_ns = 10000000LL) {
+        if (tids.empty()) return;
+        lib_ = dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+        if (!lib_) return;
+        auto fn_get_mgr = reinterpret_cast<void * (*)()>(dlsym(lib_, "APerformanceHint_getManager"));
+        auto fn_create  = reinterpret_cast<void * (*)(void *, const int32_t *, size_t, int64_t)>(
+            dlsym(lib_, "APerformanceHint_createSession"));
+        fn_report_ = reinterpret_cast<int (*)(void *, int64_t)>(
+            dlsym(lib_, "APerformanceHint_reportActualWorkDuration"));
+        fn_close_  = reinterpret_cast<void (*)(void *)>(
+            dlsym(lib_, "APerformanceHint_closeSession"));
+        auto fn_eff = reinterpret_cast<int (*)(void *, bool)>(
+            dlsym(lib_, "APerformanceHint_setPreferPowerEfficiency"));
+        if (!fn_get_mgr || !fn_create || !fn_report_ || !fn_close_) return;
+        void * mgr = fn_get_mgr();
+        if (!mgr) return;
+        target_ns_ = target_ns;
+        session_ = fn_create(mgr, tids.data(), tids.size(), target_ns_);
+        if (session_ && fn_eff) {
+            fn_eff(session_, false); // Explicitly prefer max throughput over efficiency cores (API 35+)
+        }
+        if (session_) {
+            std::fprintf(stderr, "[adpf] active for %zu threads (target=%.1fms)\n",
+                         tids.size(), target_ns_ * 1e-6);
+        }
+    }
+
+    void report_work_ns(int64_t actual_ns) {
+        if (!session_ || !fn_report_ || actual_ns <= 0) return;
+        // Clamp to at least 1.5x target during active inference bursts so PowerHAL keeps clocks peaked.
+        const int64_t reported = std::max(actual_ns, target_ns_ + target_ns_ / 2);
+        fn_report_(session_, reported);
+    }
+
+    bool active() const { return session_ != nullptr; }
+
+    ~AdpfHintSession() {
+        if (session_ && fn_close_) fn_close_(session_);
+        if (lib_) dlclose(lib_);
+    }
+
+private:
+    void * lib_ = nullptr;
+    void * session_ = nullptr;
+    int (*fn_report_)(void *, int64_t) = nullptr;
+    void (*fn_close_)(void *) = nullptr;
+    int64_t target_ns_ = 10000000LL;
+};
+#endif
 
 inline void cpu_relax() {
 #if defined(__aarch64__)
@@ -107,13 +201,45 @@ public:
     using TaskFn = void (*)(void * ctx, int tid, int n_threads);
 
     explicit ThreadPool(int n_threads = 0) {
+#if !defined(__APPLE__)
+        CPU_ZERO(&orig_mask_);
+        if (sched_getaffinity(0, sizeof(orig_mask_), &orig_mask_) == 0) {
+            has_orig_mask_ = true;
+            // Ensure orig_mask_ isn't already narrowed to 1 core from a prior ThreadPool in the same process.
+            int cnt = 0;
+            for (int c = 0; c < CPU_SETSIZE; ++c) if (CPU_ISSET(c, &orig_mask_)) ++cnt;
+            if (cnt <= 1) {
+                CPU_ZERO(&orig_mask_);
+                for (int c = 0; c < 64; ++c) CPU_SET(c, &orig_mask_);
+                (void)sched_setaffinity(0, sizeof(orig_mask_), &orig_mask_);
+                (void)sched_getaffinity(0, sizeof(orig_mask_), &orig_mask_);
+            }
+        }
+#endif
         cpus_ = detect_fast_cpus(n_threads);
         n_threads_ = static_cast<int>(cpus_.size());
-        pin_current_thread(cpus_[0]); // main thread gets fastest core (Cortex-X4!)
+        tids_.assign(static_cast<size_t>(n_threads_), 0);
+        tids_[0] = current_tid();
+        // IMPORTANT: Spawn workers BEFORE pinning main thread so workers never inherit a 1-CPU mask!
         workers_.reserve(static_cast<size_t>(n_threads_ - 1));
         for (int t = 1; t < n_threads_; ++t) {
             workers_.emplace_back(&ThreadPool::worker_loop, this, t, cpus_[t]);
         }
+#if !defined(__APPLE__)
+        pin_current_thread(cpus_[0], has_orig_mask_ ? &orig_mask_ : nullptr);
+#else
+        pin_current_thread(cpus_[0]);
+#endif
+#if defined(__ANDROID__)
+        // Wait briefly for workers to publish their kernel TIDs, then register all with ADPF.
+        for (int spin = 0; spin < 20000; ++spin) {
+            if (tids_ready_.load(std::memory_order_acquire) >= n_threads_ - 1) break;
+            std::this_thread::yield();
+        }
+        std::vector<int32_t> valid_tids;
+        for (int32_t tid : tids_) if (tid > 0) valid_tids.push_back(tid);
+        adpf_.init(valid_tids, 10000000LL);
+#endif
     }
 
     ~ThreadPool() {
@@ -131,7 +257,15 @@ public:
     const std::vector<int> & cpus() const { return cpus_; }
 
     void begin_active() {
+#if !defined(__APPLE__)
+        pin_current_thread(cpus_[0], has_orig_mask_ ? &orig_mask_ : nullptr);
+#else
         pin_current_thread(cpus_[0]);
+#endif
+#if defined(__ANDROID__)
+        active_start_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
         if (!active_.load(std::memory_order_relaxed)) {
             std::lock_guard<std::mutex> lk(mu_);
             active_.store(true, std::memory_order_release);
@@ -141,6 +275,18 @@ public:
 
     void end_active() {
         active_.store(false, std::memory_order_release);
+#if defined(__ANDROID__)
+        if (adpf_.active() && active_start_ns_ > 0) {
+            const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+            const int64_t dt_ns = now_ns - active_start_ns_;
+            // Report periodically (at most every ~12ms) to keep PowerHAL boost pinned without binder spam.
+            if (dt_ns > 0 && (now_ns - last_adpf_report_ns_) >= 12000000LL) {
+                adpf_.report_work_ns(dt_ns);
+                last_adpf_report_ns_ = now_ns;
+            }
+        }
+#endif
     }
 
     // Run fn(ctx, tid, n_threads) across all threads with a single spin-barrier.
@@ -157,8 +303,14 @@ public:
         fn(ctx, 0, n_threads_);
 
         const int expected = n_threads_ - 1;
+        int wait_spins = 0;
         while (done_count_.load(std::memory_order_acquire) < expected) {
-            cpu_relax();
+            if (++wait_spins < 4096) {
+                cpu_relax();
+            } else {
+                // Prevents 16ms OS scheduler quantum stalls if a core was parked/preempted by core_ctl/GOS!
+                std::this_thread::yield();
+            }
         }
     }
 
@@ -189,7 +341,9 @@ public:
             }, &sctx);
             return;
         }
-        const int static_per_t = (n_chunks * 3) / (4 * n_threads_);
+        // 50% static contiguous + 50% dynamic work-stealing: keeps L2/DRAM prefetch streaming
+        // while letting fast Prime cores (Cortex-X4 / A77@2.84G) absorb heterogeneous tail work!
+        const int static_per_t = n_chunks / (2 * n_threads_);
         const int static_total = static_per_t * n_threads_ * grain;
         struct StealCtx {
             std::atomic<int> next;
@@ -220,6 +374,17 @@ private:
     std::vector<int> cpus_;
     int n_threads_ = 1;
     std::vector<std::thread> workers_;
+    std::vector<int32_t> tids_;
+    std::atomic<int> tids_ready_{0};
+#if !defined(__APPLE__)
+    cpu_set_t orig_mask_{};
+    bool has_orig_mask_ = false;
+#endif
+#if defined(__ANDROID__)
+    AdpfHintSession adpf_;
+    int64_t active_start_ns_ = 0;
+    int64_t last_adpf_report_ns_ = 0;
+#endif
 
     std::mutex mu_;
     std::condition_variable cv_;
@@ -232,7 +397,15 @@ private:
     alignas(64) std::atomic<int> done_count_{0};
 
     void worker_loop(int tid, int cpu) {
+#if !defined(__APPLE__)
+        pin_current_thread(cpu, has_orig_mask_ ? &orig_mask_ : nullptr);
+#else
         pin_current_thread(cpu);
+#endif
+        if (tid >= 0 && tid < static_cast<int>(tids_.size())) {
+            tids_[static_cast<size_t>(tid)] = current_tid();
+            tids_ready_.fetch_add(1, std::memory_order_release);
+        }
         uint64_t seen = 0;
         // Post-active spin grace (~150-300 us) keeps workers hot across back-to-back
         // token decode / EAGLE-3 draft / verify calls (zero futex wake jitter!),
@@ -269,7 +442,11 @@ private:
                 if (stop_.load(std::memory_order_acquire)) break;
                 idle_spins = 0;
                 // Re-pin on wakeup (Android OneUI can reset cpuset while idle!)
+#if !defined(__APPLE__)
+                pin_current_thread(cpu, has_orig_mask_ ? &orig_mask_ : nullptr);
+#else
                 pin_current_thread(cpu);
+#endif
             }
         }
     }
