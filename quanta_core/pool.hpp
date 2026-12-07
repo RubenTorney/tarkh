@@ -233,10 +233,11 @@ public:
         pin_current_thread(cpus_[0]);
 #endif
 #if defined(__ANDROID__)
-        // Wait briefly for workers to publish their kernel TIDs, then register all with ADPF.
-        for (int spin = 0; spin < 20000; ++spin) {
+        // Wait cleanly (up to 50 ms) for all worker threads to publish their kernel TIDs before registering
+        // with ADPF — a bare yield loop can finish in <1 ms under load and leave half the pool unboosted!
+        for (int wait_it = 0; wait_it < 250; ++wait_it) {
             if (tids_ready_.load(std::memory_order_acquire) >= n_threads_ - 1) break;
-            std::this_thread::yield();
+            std::this_thread::sleep_for(std::chrono::microseconds(200));
         }
         std::vector<int32_t> valid_tids;
         for (int32_t tid : tids_) if (tid > 0) valid_tids.push_back(tid);

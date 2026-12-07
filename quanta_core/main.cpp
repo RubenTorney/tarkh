@@ -393,7 +393,7 @@ int main(int argc, char ** argv) {
 
         // Optional DSpark speculative drafter (auto-detect companion *-DSpark.gguf in server mode or `--dspark auto` when EAGLE-3 is off)
         qc::MiniCpm5DsparkDrafter dspark;
-        if (!cpm_e3.loaded()) {
+        if (!cpm_e3.loaded() && spec_k > 0) {
             if (dspark_path == "auto" || (dspark_path.empty() && server_mode)) {
                 const size_t slash = model_path.find_last_of('/');
                 const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);

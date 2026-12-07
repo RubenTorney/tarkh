@@ -471,7 +471,13 @@ private:
     std::string format_inkling_prompt(const Json & req, bool & prefilled_text) const {
         std::string eff = "none";
         if (const auto * kw = req.get("chat_template_kwargs")) {
+            if (const auto * et = kw->get("enable_thinking")) {
+                if (et->type == Json::Bool) eff = et->b ? "medium" : "none";
+            }
             if (const auto * re = kw->get("reasoning_effort")) eff = re->as_str(eff);
+        }
+        if (const auto * et = req.get("enable_thinking")) {
+            if (et->type == Json::Bool) eff = et->b ? "medium" : "none";
         }
         if (const auto * re = req.get("reasoning_effort")) {
             if (re->type == Json::String && !re->str.empty()) eff = re->str;

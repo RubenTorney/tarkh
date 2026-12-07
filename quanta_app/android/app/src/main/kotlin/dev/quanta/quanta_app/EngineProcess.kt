@@ -325,20 +325,15 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     activeModelBytes <= (effectiveRamReserveMib.toLong() * 1024L * 1024L * 3L) / 2L
                 if (isMiniCpm5) {
                     // Dedicated MiniCPM5-15B-A2.5B engine: 4-row NEON SDOT/SMMLA Q4_K+Q6_K + T-MAC Q2_0_SYM + Two-Stage Hot-32K + RssAnon LRU slab cache!
-                    addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--hot-head-tau", "4.5", "--no-prefault", "--prefetch-k", "16", "--io-threads", "2"))
+                    // Proven live on S24 Ultra: because MiniCPM5 activates K=16 experts/token, B=4 verify expands to ~55 unique experts (3.4x MoE)
+                    // and cuts speed in half (29.5 -> 14.9-17.5 tok/s). Pure exact B=1 with --dspark off delivers peak 28-30 tok/s & 100% exact parity!
+                    addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--hot-head-tau", "4.5", "--no-prefault", "--prefetch-k", "16", "--io-threads", "2", "--dspark", "off", "--no-spec"))
                     if (minicpm5PredCandidate != null) {
                         addAll(listOf("--prefetch-pred", minicpm5PredCandidate.path))
                     }
-                    if (fitsForSpec && minicpm5Eagle3Candidate != null) {
-                        addAll(listOf("--eagle3", minicpm5Eagle3Candidate.path, "--spec-k", "4", "--tree-max-nodes", "4", "--moe-spec-budget", "24", "--lookup-max-t", "24"))
-                    } else if (fitsForSpec && minicpm5DsparkCandidate != null) {
-                        addAll(listOf("--dspark", minicpm5DsparkCandidate.path, "--dspark-q4", "--dspark-pmin", "0.35", "--lookup-max-t", "24"))
-                    } else {
-                        add("--no-spec")
-                    }
                 } else if (isQwen4 && fitsForSpec && eagle3Qwen4Candidate != null) {
-                    // Wave 12.5/13: 50 MiB S12K EAGLE-3 + Global Best-First Tree-4 (single ARMv8.6 i8mm pass!) + Root-Protected MoE-Spec (budget=18) + T-MAC LUT!
-                    addAll(listOf("--eagle3", eagle3Qwen4Candidate.path, "--spec-k", "4", "--tree-max-nodes", "4", "--moe-spec-budget", "18", "--lookup-max-t", "24"))
+                    // Wave 12.5/13: 50 MiB S12K EAGLE-3 + Global Best-First Tree-4 (exact lossless verify, moe_spec_budget=0!) + T-MAC LUT!
+                    addAll(listOf("--eagle3", eagle3Qwen4Candidate.path, "--spec-k", "4", "--tree-max-nodes", "4", "--lookup-max-t", "24"))
                 } else if (isQwen4 && df2Candidate != null) {
                     // Wave 9: 212 MiB Pre-Packed DFlash2 parallel block drafter (spec_k=4 i8mm, Hot-32K vocab) + O(1) SuffixDrafterV5 (Wide-24)!
                     addAll(listOf("--dflash2", df2Candidate.path, "--draft-tap", "block-input", "--spec-k", "4", "--draft-conf", "0.45", "--df2-vocab", "32768", "--lookup-max-t", "24"))

@@ -789,6 +789,51 @@ int main() {
         }
     }
 
+    // 19. Wave 12.7 BpeTokenizer exact pre-tokenizer parity (code _, <int>, indentation, single-digit qwen4 vs 3-digit minicpm5, ignore_merges)
+    {
+        // Build a compact GPT-2 byte vocab + key code pieces (using GPT-2 Ġ = \xC4\xA0 for ' ' and Ċ = \xC4\x8A for '\n')
+        const std::string G = "\xC4\xA0";
+        const std::string NL = "\xC4\x8A";
+        std::vector<std::string> toks = {
+            "<|im_start|>", "int", G + "sum", "_last", "_k", "(const", G + "std", "::", "vector",
+            "<int", ">&", G + "v", ",", G + "size", "_t", G + "k", ")", G + "{" + NL,
+            G + G + G, G + "for", G + "(", G + "i", G + "<", ".size", "()", ";",
+            "1", "2", "0", "120", G, "i", "s", "t", "_", "<", ">", "{", "}", "a", "b", "c", "n"
+        };
+        qc::BpeTokenizer tq4, tm5;
+        tq4.load_from_memory(toks, {}, "qwen4", {0});
+        tm5.load_from_memory(toks, {}, "minicpm5", {0});
+        const std::string code = "<|im_start|>int sum_last_k(const std::vector<int>& v, size_t k) {\n    for (size_t i < v.size(); 120";
+        auto ids_q4 = tq4.encode(code, true);
+        // Expected Qwen4 tokens: <|im_start|>=0, int=1, " sum"=2, "_last"=3, "_k"=4, "(const"=5, " std"=6, "::"=7, "vector"=8,
+        // "<int"=9, ">&"=10, " v"=11, ","=12, " size"=13, "_t"=14, " k"=15, ")"=16, " {\n"=17,
+        // "   "=18, " for"=19, " ("=20, ... and "120" split into single digits 26,27,28!
+        std::vector<int32_t> exp_prefix = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20};
+        if (ids_q4.size() < exp_prefix.size() + 3) {
+            std::fprintf(stderr, "BPE qwen4 encode too short: %zu\n", ids_q4.size());
+            return 1;
+        }
+        for (size_t i = 0; i < exp_prefix.size(); ++i) {
+            if (ids_q4[i] != exp_prefix[i]) {
+                std::fprintf(stderr, "BPE qwen4 mismatch at %zu: got=%d (%s) exp=%d (%s)\n",
+                             i, ids_q4[i], tq4.decode_piece(ids_q4[i]).c_str(),
+                             exp_prefix[i], tq4.decode_piece(exp_prefix[i]).c_str());
+                return 1;
+            }
+        }
+        // Check Qwen4 splits 120 into 3 single digits ("1","2","0" = 26,27,28) while MiniCPM5 keeps "120" (= 29)
+        const size_t nq = ids_q4.size();
+        if (!(ids_q4[nq - 3] == 26 && ids_q4[nq - 2] == 27 && ids_q4[nq - 1] == 28)) {
+            std::fprintf(stderr, "BPE qwen4 single-digit check failed: got %d,%d,%d\n", ids_q4[nq - 3], ids_q4[nq - 2], ids_q4[nq - 1]);
+            return 1;
+        }
+        auto ids_m5 = tm5.encode("120", false);
+        if (ids_m5.size() != 1 || ids_m5[0] != 29) {
+            std::fprintf(stderr, "BPE minicpm5 3-digit check failed: size=%zu first=%d\n", ids_m5.size(), ids_m5.empty() ? -1 : ids_m5[0]);
+            return 1;
+        }
+    }
+
     std::printf("ALL QUANTA_CORE KERNEL & PARSER UNIT TESTS PASSED!\n");
     return 0;
 }
