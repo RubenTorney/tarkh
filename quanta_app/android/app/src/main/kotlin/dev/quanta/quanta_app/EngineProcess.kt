@@ -286,6 +286,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     compareBy<File>(
                         { it.parentFile == model.file.parentFile },
                         { it.name.contains("dec7", ignoreCase = true) },
+                        { it.name.contains("symq2", ignoreCase = true) },
                         { it.name.contains("stripped", ignoreCase = true) },
                         { it.lastModified() },
                     ),
@@ -388,9 +389,13 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     if (minicpm5PredCandidate != null) {
                         addAll(listOf("--prefetch-pred", minicpm5PredCandidate.path))
                     }
-                } else if (isQwen4 && fitsForSpec && mtpCandidate != null) {
-                    // v1.3: Stripped Unsloth Dec-7 Native Qwen4 MTP (464 MiB, k=2, beats EAGLE-3 by +27% to +51%!) + O(1) SuffixDrafterV5!
-                    addAll(listOf("--draft-model", mtpCandidate.path, "--spec-k", "2", "--lookup-max-t", "24"))
+                } else if (isQwen4 && (fitsForSpec || memInfo.totalMem >= 9_500_000_000L) && mtpCandidate != null) {
+                    // v1.3m: Official Dec-7 Native Qwen4 MTP (Q40Core-SymQ2 246M or Q4K 464M) with Batched KV Sync
+                    // + Lever confidence pruning (k=4, min_p=0.35) + S2-MoE cache-aware verify cap on flash-streamed 256E!
+                    addAll(listOf("--draft-model", mtpCandidate.path, "--spec-k", "4", "--spec-min-p", "0.35", "--lookup-max-t", "24"))
+                    if (!fitsForSpec) {
+                        addAll(listOf("--moe-spec-budget", "8"))
+                    }
                 } else if (isQwen4) {
                     // v1.3: Zero-RAM O(1) SuffixDrafterV5 (Wide-24, 0% prose overhead, 2x code-edit bursts!)
                     // Live S24 Ultra finding: B=5 Tree-4 neural verify (EAGLE-3/DFlash2) expands K=8 MoE experts ~3.5x on mobile DRAM,

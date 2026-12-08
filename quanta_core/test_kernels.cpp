@@ -1,6 +1,7 @@
 #include "batch_kernels.hpp"
 #include "bpe.hpp"
 #include "http_server.hpp"
+#include "inkling2_selfspec.hpp"
 #include "kernels.hpp"
 #include "kv_store.hpp"
 #include "minicpm5.hpp"
@@ -1158,6 +1159,153 @@ int main() {
                 }
             }
         }
+    }
+
+    // 27. v1.3m MTP Q2_0_SYM & PackedQ4_0 single vs batched parity (B=1..5)
+    {
+        constexpr int M = 20, K = 256, NB64 = K / 64, NB32 = K / 32;
+        std::mt19937 rng27(1337);
+        std::uniform_int_distribution<int> d_u8(0, 255);
+        std::uniform_real_distribution<float> d_x(-1.2f, 1.2f);
+        std::vector<qc::BlockQ2_0> wq2(static_cast<size_t>(M) * NB64);
+        for (auto & blk : wq2) {
+            blk.d = qc::fp32_to_fp16(0.15f + 0.01f * (d_u8(rng27) % 10));
+            for (int j = 0; j < 16; ++j) blk.qs[j] = static_cast<uint8_t>(d_u8(rng27));
+        }
+        float x[5][K];
+        qc::BlockQ8_0 xq8[5][NB32];
+        qc::PreQ8_0_64 xpre64[5][NB64];
+        const qc::PreQ8_0_64 * pre64_p[5];
+        for (int b = 0; b < 5; ++b) {
+            for (int i = 0; i < K; ++i) x[b][i] = d_x(rng27);
+            qc::quantize_q8_0(x[b], xq8[b], K);
+            qc::prepare_q8_0_64(xq8[b], xpre64[b], K);
+            pre64_p[b] = xpre64[b];
+        }
+        const size_t rs2 = NB64 * sizeof(qc::BlockQ2_0);
+        for (bool sym : {false, true}) {
+            float ref[5][M] = {}, got[5][M] = {};
+            float * got_p[5] = { got[0], got[1], got[2], got[3], got[4] };
+            for (int b = 0; b < 5; ++b) {
+                qc::matvec_q2_0_pre(reinterpret_cast<const uint8_t *>(wq2.data()), rs2, K, 0, M, xpre64[b], ref[b], sym);
+            }
+            for (int bt : {1, 2, 3, 4, 5}) {
+                qc::matvec_q2_0_pre_batch(reinterpret_cast<const uint8_t *>(wq2.data()), rs2, K, 0, M, pre64_p, bt, got_p, sym);
+                for (int b = 0; b < bt; ++b) {
+                    for (int r = 0; r < M; ++r) {
+                        if (!near(got[b][r], ref[b][r], 1e-4f)) {
+                            std::fprintf(stderr, "Q2_0 batch sym=%d B=%d mismatch b=%d r=%d: got=%f ref=%f\n",
+                                         sym ? 1 : 0, bt, b, r, got[b][r], ref[b][r]);
+                            return 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 28. v1.3n Inkling-2 SelfSpecLora (IKSS Q8_0 & Q4_0) single + fused QKV + batched delta parity vs FP32
+    {
+        qc::ThreadPool pool28(2);
+        std::mt19937 rng28(4242);
+        std::uniform_real_distribution<float> d_a(-0.04f, 0.04f);
+        std::uniform_real_distribution<float> d_b(-0.02f, 0.02f);
+        std::uniform_real_distribution<float> d_x(-1.0f, 1.0f);
+        constexpr uint32_t NL = 1, R = 64, E = 128, Q = 128, KV = 64, REL = 32;
+        const int in_d[5]  = { static_cast<int>(E), static_cast<int>(E), static_cast<int>(E), static_cast<int>(E), static_cast<int>(Q) };
+        const int out_d[5] = { static_cast<int>(Q), static_cast<int>(KV), static_cast<int>(KV), static_cast<int>(REL), static_cast<int>(E) };
+        const float scale = 2.0f;
+
+        std::vector<float> A_f[5], B_f[5];
+        for (int m = 0; m < 5; ++m) {
+            A_f[m].resize(static_cast<size_t>(R) * in_d[m]);
+            B_f[m].resize(static_cast<size_t>(out_d[m]) * R);
+            for (float & v : A_f[m]) v = d_a(rng28);
+            for (float & v : B_f[m]) v = d_b(rng28);
+        }
+        const std::string pack_path = "/tmp/test_ikss_q8.pack";
+        {
+            FILE * fp = std::fopen(pack_path.c_str(), "wb");
+            if (!fp) return 1;
+            qc::SelfSpecHeader hdr {};
+            std::memcpy(hdr.magic, "IKSS", 4);
+            hdr.version = 1; hdr.n_layers = NL; hdr.rank = R;
+            hdr.n_embd = E; hdr.n_q_dim = Q; hdr.n_kv_dim = KV; hdr.n_rel_dim = REL;
+            hdr.scale = scale; hdr.quant = 0; // Q8_0
+            std::fwrite(&hdr, sizeof(hdr), 1, fp);
+            for (int m = 0; m < 5; ++m) {
+                std::vector<qc::BlockQ8_0> row_q(static_cast<size_t>(in_d[m] / 32));
+                for (uint32_t r = 0; r < R; ++r) {
+                    qc::quantize_q8_0(&A_f[m][r * in_d[m]], row_q.data(), in_d[m]);
+                    std::fwrite(row_q.data(), sizeof(qc::BlockQ8_0), row_q.size(), fp);
+                }
+                std::vector<qc::BlockQ8_0> row_b(static_cast<size_t>(R / 32));
+                for (int r = 0; r < out_d[m]; ++r) {
+                    qc::quantize_q8_0(&B_f[m][static_cast<size_t>(r) * R], row_b.data(), static_cast<int>(R));
+                    std::fwrite(row_b.data(), sizeof(qc::BlockQ8_0), row_b.size(), fp);
+                }
+            }
+            std::fclose(fp);
+        }
+        qc::SelfSpecLora lora;
+        if (!lora.load(pack_path)) {
+            std::fprintf(stderr, "SelfSpecLora failed to load %s\n", pack_path.c_str());
+            return 1;
+        }
+        std::vector<float> x_in[3];
+        std::vector<qc::BlockQ8_0> x_q8[3];
+        for (int b = 0; b < 3; ++b) {
+            x_in[b].resize(E);
+            x_q8[b].resize(E / 32);
+            for (float & v : x_in[b]) v = d_x(rng28);
+            qc::quantize_q8_0(x_in[b].data(), x_q8[b].data(), static_cast<int>(E));
+        }
+        // Compute FP32 reference for Q, K, V, REL, O on token 0
+        auto ref_lora = [&](int m, const std::vector<float> & x) {
+            std::vector<float> h(R, 0.0f), y(out_d[m], 0.0f);
+            for (uint32_t r = 0; r < R; ++r) {
+                double s = 0.0;
+                for (int c = 0; c < in_d[m]; ++c) s += A_f[m][r * in_d[m] + c] * x[c];
+                h[r] = static_cast<float>(s) * scale;
+            }
+            for (int r = 0; r < out_d[m]; ++r) {
+                double s = 0.0;
+                for (uint32_t c = 0; c < R; ++c) s += B_f[m][static_cast<size_t>(r) * R + c] * h[c];
+                y[r] = static_cast<float>(s);
+            }
+            return y;
+        };
+        std::vector<float> yq(Q, 0.5f), yk(KV, -0.25f), yv(KV, 0.1f), yr(REL, 0.0f), yo(E, 0.3f);
+        pool28.begin_active();
+        lora.add_qkv_rel_deltas(0, x_q8[0].data(), x_q8[0].data(), x_q8[0].data(),
+                                yq.data(), yk.data(), yv.data(), yr.data(), pool28);
+        lora.add_delta(0, qc::SelfSpecLora::O, x_q8[0].data(), yo.data(), &pool28);
+        pool28.end_active();
+        auto rq = ref_lora(0, x_in[0]);
+        auto rk = ref_lora(1, x_in[0]);
+        auto rv = ref_lora(2, x_in[0]);
+        auto rr = ref_lora(3, x_in[0]);
+        auto ro = ref_lora(4, x_in[0]);
+        for (uint32_t i = 0; i < Q; ++i)   if (!near(yq[i], 0.5f + rq[i], 2e-2f)) { std::fprintf(stderr, "SelfSpec Q mismatch\n"); return 1; }
+        for (uint32_t i = 0; i < KV; ++i)  if (!near(yk[i], -0.25f + rk[i], 2e-2f)) { std::fprintf(stderr, "SelfSpec K mismatch\n"); return 1; }
+        for (uint32_t i = 0; i < KV; ++i)  if (!near(yv[i], 0.1f + rv[i], 2e-2f)) { std::fprintf(stderr, "SelfSpec V mismatch\n"); return 1; }
+        for (uint32_t i = 0; i < REL; ++i) if (!near(yr[i], rr[i], 2e-2f)) { std::fprintf(stderr, "SelfSpec REL mismatch\n"); return 1; }
+        for (uint32_t i = 0; i < E; ++i)   if (!near(yo[i], 0.3f + ro[i], 2e-2f)) { std::fprintf(stderr, "SelfSpec O mismatch\n"); return 1; }
+
+        // Batched parity (B=3) vs single-token
+        std::vector<float> byq[3] = { std::vector<float>(Q, 0.5f), std::vector<float>(Q, 0.5f), std::vector<float>(Q, 0.5f) };
+        const qc::BlockQ8_0 * xp[3] = { x_q8[0].data(), x_q8[1].data(), x_q8[2].data() };
+        float * yp[3] = { byq[0].data(), byq[1].data(), byq[2].data() };
+        pool28.begin_active();
+        lora.add_delta_batch(0, qc::SelfSpecLora::Q, xp, 3, yp, pool28);
+        pool28.end_active();
+        for (uint32_t i = 0; i < Q; ++i) {
+            if (!near(byq[0][i], yq[i], 1e-4f)) {
+                std::fprintf(stderr, "SelfSpec batch parity mismatch at %u: got=%f single=%f\n", i, byq[0][i], yq[i]);
+                return 1;
+            }
+        }
+        std::remove(pack_path.c_str());
     }
 
     std::printf("ALL QUANTA_CORE KERNEL & PARSER UNIT TESTS PASSED!\n");

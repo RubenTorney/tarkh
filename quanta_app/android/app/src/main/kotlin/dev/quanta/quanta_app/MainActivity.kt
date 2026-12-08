@@ -1,7 +1,9 @@
 package dev.quanta.quanta_app
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -17,8 +19,10 @@ class MainActivity : FlutterActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val library by lazy { ModelLibrary(applicationContext, strings) }
     private val engine by lazy { EngineProcess(applicationContext, strings) }
+    private val bridge by lazy { RemoteBridge(applicationContext, strings) }
     private val cancelled = AtomicBoolean()
     private var importResult: MethodChannel.Result? = null
+    private var btPermResult: MethodChannel.Result? = null
     private lateinit var channel: MethodChannel
     private var voice: VoiceInput? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -92,7 +96,7 @@ class MainActivity : FlutterActivity() {
                         "" -> null
                         else -> library.requireEntry(id, true)
                     }
-                    engine.start(
+                    val started = engine.start(
                         model, projector,
                         (call.argument<Int>("context") ?: 4096).coerceIn(512, 131072),
                         (call.argument<Int>("threads") ?: 4).coerceIn(1, 16),
@@ -104,8 +108,36 @@ class MainActivity : FlutterActivity() {
                         (call.argument<Int>("ramReserveGib") ?: -1).coerceIn(-1, 12),
                         library.companionSearchDirs(model),
                     )
+                    val p = (started["port"] as? Number)?.toInt() ?: 8080
+                    bridge.updateTarget(p, model.file.nameWithoutExtension)
+                    started
                 }
                 "status" -> run(result) { engine.status() }
+                "bridgeStatus" -> run(result) { bridge.status() }
+                "setWifiBridge" -> run(result) {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    bridge.setWifiEnabled(enabled)
+                }
+                "setBluetoothBridge" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !bridge.hasBluetoothPermission()) {
+                        if (btPermResult != null) {
+                            result.error("busy", "Bluetooth permission request already in progress", null)
+                        } else {
+                            btPermResult = result
+                            requestPermissions(arrayOf(Manifest.permission.BLUETOOTH_CONNECT), BT_PERM_REQUEST)
+                        }
+                    } else {
+                        run(result) { bridge.setBluetoothEnabled(enabled) }
+                    }
+                }
+                "openBluetoothSettings" -> {
+                    val opened = runCatching {
+                        startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                        true
+                    }.getOrDefault(false)
+                    result.success(opened)
+                }
                 "saveCache" -> run(result) { engine.saveCache(requireNotNull(call.argument<String>("chat"))) }
                 "restoreCache" -> run(result) { engine.restoreCache(requireNotNull(call.argument<String>("chat"))) }
                 "deleteChatCache" -> run(result) { engine.deleteChatCache(requireNotNull(call.argument<String>("chat"))) }
@@ -158,6 +190,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "stop" -> run(result) {
                     runOnUiThread { setKeepAwake(false) }
+                    bridge.stopAll()
                     engine.stop()
                 }
                 else -> result.notImplemented()
@@ -239,6 +272,15 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == BT_PERM_REQUEST) {
+            val pending = btPermResult
+            btPermResult = null
+            if (pending != null) {
+                val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                run(pending) { bridge.setBluetoothEnabled(granted) }
+            }
+            return
+        }
         voice?.permissionResult(requestCode, grantResults)
     }
 
@@ -253,12 +295,16 @@ class MainActivity : FlutterActivity() {
         voice?.dispose()
         voice = null
         cancelled.set(true)
-        worker.execute { runCatching { engine.stop() } }
+        worker.execute {
+            runCatching { bridge.stopAll() }
+            runCatching { engine.stop() }
+        }
         worker.shutdown()
         super.onDestroy()
     }
 
     private companion object {
         const val GGUF_PICKER = 5201
+        const val BT_PERM_REQUEST = 5202
     }
 }

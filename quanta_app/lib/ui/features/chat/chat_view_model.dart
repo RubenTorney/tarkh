@@ -557,6 +557,16 @@ class ChatViewModel extends ChangeNotifier {
 
   Future<String?> rotateUsbApiKey() => _native.rotateApiKey();
 
+  Future<RemoteBridgeStatus> bridgeStatus() => _native.bridgeStatus();
+
+  Future<RemoteBridgeStatus> setWifiBridge(bool enabled) =>
+      _native.setWifiBridge(enabled);
+
+  Future<RemoteBridgeStatus> setBluetoothBridge(bool enabled) =>
+      _native.setBluetoothBridge(enabled);
+
+  Future<bool> openBluetoothSettings() => _native.openBluetoothSettings();
+
   Future<List<LocalModel>> importModels() async {
     if (!_nativeAvailable || _isImporting || _isLoading) return const [];
     _isImporting = true;

@@ -21,7 +21,7 @@ Source: `unsloth/Qwen4-35B-A3B-GGUF/MTP/README.md` (published `2026-12-07T14:07:
   - **Updated Dec-7 MTP**: **`0.85 / 0.68 / 0.55`** → **`Mean accepted = 3.07`** (`1.51×–1.63×` on B200!)
 - **Crucial Quant-Invariance Property**: Even down to **`UD-IQ1_S`** and **`UD-IQ2_M`**, the updated MTP keeps the **EXACT SAME `3.07` mean accepted length** (`UD-IQ1_S`: `2.43 → 3.07`, `UD-IQ2_M`: `2.44 → 3.06`)! That means it will match our `Qwen4-Tarkh-Mobile` (`96E` / `112E` / `256E`) at **`~2.9–3.1` mean accepted length OUT OF THE BOX with ZERO retraining!!**
 
-### Verified Live Head-to-Head on `Qwen4-35B-A3B-256E-Unpruned-PerBlockPV-v2` (Rock Station CPU 8T, `quanta_core v1.3e`, 3 canonical prompts: FR Tech + Python + Math)
+### Verified Live Head-to-Head on `Qwen4-35B-A3B-256E-Unpruned-PerBlockPV-v2` (x86-64 Workstation CPU 8T, `quanta_core v1.3e`, 3 canonical prompts: FR Tech + Python + Math)
 | Drafter | Avg Decode (`tok/s`) | Speedup vs Base | Acceptance (`acc/draft`) |
 |---|---:|---:|---:|
 | `BASE (--no-spec)` | `8.02 tok/s` | `1.00×` | — |

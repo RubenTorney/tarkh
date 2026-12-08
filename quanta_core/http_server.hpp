@@ -644,14 +644,15 @@ public:
                      int tree_max_nodes = 12,
                      float tree_branch_thresh = 0.14f,
                      Qwen4Eagle3Drafter * q4_e3 = nullptr,
-                     MiniCpm5DsparkDrafter * cpm_dspark = nullptr)
+                     MiniCpm5DsparkDrafter * cpm_dspark = nullptr,
+                     float selfspec_tau = 3.0f)
         : engine_(engine), tok_(tok), alias_(std::move(alias)),
           max_ctx_(max_ctx), api_key_(std::move(api_key)),
           slot_save_path_(std::move(slot_save_path)),
           eagle_(eagle), pool_(pool), spec_k_(spec_k), spec_min_p_(spec_min_p),
           q4_mtp_(q4_mtp), q4_df2_(q4_df2), q4_e3_(q4_e3), cpm_dspark_(cpm_dspark), draft_conf_(draft_conf),
           spec_tree_(spec_tree), tree_max_nodes_(tree_max_nodes), tree_branch_thresh_(tree_branch_thresh),
-          lookup_max_t_(lookup_max_t),
+          lookup_max_t_(lookup_max_t), selfspec_tau_(selfspec_tau),
           rng_(std::random_device{}()) {}
 
     void stop() {
@@ -742,9 +743,11 @@ private:
     int tree_max_nodes_ = 12;
     float tree_branch_thresh_ = 0.14f;
     int lookup_max_t_ = 32;
+    float selfspec_tau_ = 3.0f;
     SuffixDrafterV5 suffix_;
     std::mt19937_64 rng_;
     std::vector<int32_t> cached_ids_;
+    std::vector<int32_t> draft_cached_ids_;
     // v1.3: Lightweight in-RAM Recurrent Prefix Checkpoints for Qwen4ExpEngine (~33 MiB/slot on ARM64 FP16).
     // Slot 1 (`q4_prompt_ckpt_`) captures state right after `<|im_start|>` before `<think>`, giving 10x-30x
     // faster multi-turn TTFT when `<think>` is stripped. Slot 2 (`q4_sys_ckpt_`, enabled on >=8 GB RAM)
@@ -1597,6 +1600,7 @@ private:
                 int n_draft = 0;
                 bool used_suffix = false;
                 bool used_tree = false;
+                bool mtp_pos_synced = false;
                 SpecTree tree {};
 
                 if (spec_k_ > 0 && max_rem > 0) {
@@ -1624,15 +1628,19 @@ private:
                         const int max_d = std::min({q4_df2_->max_drafts(), spec_k_, max_rem});
                         n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_);
                     } else if (n_draft == 0 && has_mtp && base_pos > 0) {
+                        // Lever (arXiv:2605.16786) Confidence-Gated Early Pruning: drop doomed low-conf drafts
+                        // BEFORE appending so verify never wastes UFS/MoE bandwidth on guaranteed rejects!
                         const int max_d = std::min({64, spec_k_, max_rem});
                         const float * h_in = cur_res_hc.data();
                         int32_t tok_in = next_id;
                         for (int k = 0; k < max_d; ++k) {
                             float conf = 1.0f;
                             int32_t d = q4_mtp_->step(tok_in, h_in, base_pos - 1 + k, true, &conf);
+                            if (k == 0) mtp_pos_synced = true;
+                            if (k == 0 && conf < spec_min_p_ * 0.40f) break;
+                            if (k >= 1 && conf < spec_min_p_) break;
                             verify[1 + n_draft] = d;
                             ++n_draft;
-                            if (k + 1 < max_d && conf < spec_min_p_) break;
                             tok_in = d;
                             h_in = q4_mtp_->last_res_hc().data();
                         }
@@ -1641,8 +1649,12 @@ private:
 
                 if (n_draft <= 0) {
                     if (has_mtp && base_pos > 0) {
-                        q4_mtp_->truncate_kv(base_pos - 1);
-                        q4_mtp_->step(next_id, cur_res_hc.data(), base_pos - 1, false);
+                        if (mtp_pos_synced) {
+                            q4_mtp_->truncate_kv(base_pos);
+                        } else {
+                            q4_mtp_->truncate_kv(base_pos - 1);
+                            q4_mtp_->step(next_id, cur_res_hc.data(), base_pos - 1, false);
+                        }
                     }
                     engine_.step(next_id, true);
                     if (has_df2) q4_df2_->update_context(engine_.last_tap().data(), 1, base_pos);
@@ -1791,12 +1803,22 @@ private:
                 if (has_mtp && base_pos > 0) {
                     if (used_suffix) {
                         q4_mtp_->truncate_kv(base_pos - 1);
-                        q4_mtp_->step(verify[0], cur_res_hc.data(), base_pos - 1, false);
+                        int32_t sync_toks[65];
+                        const float * sync_hs[65];
+                        sync_toks[0] = verify[0];
+                        sync_hs[0] = cur_res_hc.data();
+                        for (int j = 0; j < n_acc; ++j) {
+                            sync_toks[1 + j] = verify[1 + j];
+                            sync_hs[1 + j] = engine_.batch_res_hc()[j].data();
+                        }
+                        q4_mtp_->step_batch_sync(sync_toks, sync_hs, 1 + n_acc, base_pos - 1);
                     } else {
                         q4_mtp_->truncate_kv(base_pos);
-                    }
-                    for (int j = 0; j < n_acc; ++j) {
-                        q4_mtp_->step(verify[1 + j], engine_.batch_res_hc()[j].data(), base_pos + j, false);
+                        if (n_acc > 0) {
+                            const float * sync_hs[65];
+                            for (int j = 0; j < n_acc; ++j) sync_hs[j] = engine_.batch_res_hc()[j].data();
+                            q4_mtp_->step_batch_sync(verify + 1, sync_hs, n_acc, base_pos);
+                        }
                     }
                 }
                 cur_res_hc = engine_.batch_res_hc()[n_acc];
@@ -2028,17 +2050,60 @@ private:
                 continue;
             }
 
-            // Inkling2 speculative path (EAGLE-3 or O(1) SuffixDrafterV5)
-            int32_t draft[6];
-            int max_d = std::min({6, spec_k_, max_tokens - predicted_n, max_ctx_ - 3 - engine_.pos()});
+            // Inkling2 speculative path (Lookup-First -> 1-Pass LoRA Self-Spec -> EAGLE-3!)
+            if constexpr (std::is_same_v<EngineT, Inkling2Engine>) {
+                // Keep 1-pass draft cache strictly synchronized as a prefix of cached_ids_ across turns!
+                if (engine_.selfspec_loaded()) {
+                    bool prefix_ok = (draft_cached_ids_.size() <= cached_ids_.size()) &&
+                                     (static_cast<int>(draft_cached_ids_.size()) == engine_.draft_pos());
+                    if (prefix_ok) {
+                        for (size_t di = 0; di < draft_cached_ids_.size(); ++di) {
+                            if (draft_cached_ids_[di] != cached_ids_[di]) { prefix_ok = false; break; }
+                        }
+                    }
+                    if (!prefix_ok) {
+                        engine_.reset_draft_state();
+                        draft_cached_ids_.clear();
+                    }
+                }
+            }
+            int32_t draft[24];
+            const int room_d = std::min(max_tokens - predicted_n, max_ctx_ - 3 - engine_.pos());
             int n_draft = 0;
             bool eagle_step0_committed = false;
-            if (max_d > 0 && spec_k_ > 0) {
-                if (eagle_ && eagle_->loaded() && pool_) {
-                    n_draft = eagle_->propose(cur_hidden.data(), next_id, max_d, draft, *pool_, spec_min_p_);
-                    eagle_step0_committed = true;
-                } else if (lookup_max_t_ > 0) {
-                    n_draft = suffix_.propose(cached_ids_, next_id, std::min(max_d, lookup_max_t_), draft);
+            bool used_selfspec = false;
+            bool used_lookup = false;
+            std::vector<int32_t> ss_pending;
+            if (room_d > 0 && (spec_k_ > 0 || lookup_max_t_ > 0)) {
+                // 1) Free Prompt-Lookup first (exact n-gram copy from context, zero draft forward!)
+                if (lookup_max_t_ > 0) {
+                    const int max_l = std::min({23, lookup_max_t_, room_d});
+                    if (max_l > 0) {
+                        n_draft = suffix_.propose(cached_ids_, next_id, max_l, draft);
+                        if (n_draft > 0) used_lookup = true;
+                    }
+                }
+                // 2) 1-Pass LoRA Self-Speculative Drafting (tarat122/inkling-selfspec)
+                if constexpr (std::is_same_v<EngineT, Inkling2Engine>) {
+                    if (n_draft <= 0 && spec_k_ > 0 && engine_.selfspec_loaded()) {
+                        const int max_ss = std::min({23, spec_k_, room_d});
+                        if (max_ss > 0) {
+                            ss_pending.assign(cached_ids_.begin() + static_cast<ptrdiff_t>(draft_cached_ids_.size()),
+                                              cached_ids_.end());
+                            ss_pending.push_back(next_id);
+                            n_draft = engine_.propose_selfspec(ss_pending.data(), static_cast<int>(ss_pending.size()),
+                                                               max_ss, selfspec_tau_, draft);
+                            if (n_draft > 0) used_selfspec = true;
+                        }
+                    }
+                }
+                // 3) Legacy EAGLE-3 head fallback
+                if (n_draft <= 0 && spec_k_ > 0 && eagle_ && eagle_->loaded() && pool_) {
+                    const int max_e = std::min({6, spec_k_, room_d});
+                    if (max_e > 0) {
+                        n_draft = eagle_->propose(cur_hidden.data(), next_id, max_e, draft, *pool_, spec_min_p_);
+                        eagle_step0_committed = true;
+                    }
                 }
             }
 
@@ -2053,8 +2118,8 @@ private:
                 continue;
             }
 
-            // Batched verification of [next_id, draft[0..n_draft-1]] in ONE forward pass!
-            int32_t verify[7];
+            // Batched verification of [next_id, draft[0..n_draft-1]] in ONE pristine 3-pass forward!
+            int32_t verify[25];
             verify[0] = next_id;
             for (int j = 0; j < n_draft; ++j) verify[j + 1] = draft[j];
             const int B = n_draft + 1;
@@ -2067,10 +2132,12 @@ private:
 
             int32_t bonus = -1;
             bool ended = false;
+            int n_acc = 0;
             for (int j = 0; j < n_draft; ++j) {
                 int32_t target_tok = sample_vec(engine_.batch_logits()[j]);
                 if (target_tok == draft[j]) {
                     ++spec_accepted;
+                    ++n_acc;
                     if (eagle_ && eagle_->loaded() && pool_) {
                         eagle_->feed_kv(engine_.batch_hidden()[j].data(), draft[j], *pool_);
                     }
@@ -2089,13 +2156,22 @@ private:
                         break;
                     }
                 } else {
-                    // Rollback exact shortconv + pos to after verify[j] (accepted tokens only!)
+                    // Rollback exact shortconv + pos + SWA KV to after verify[j] (accepted tokens only!)
                     engine_.restore_batch_step(j);
                     cur_hidden = engine_.batch_hidden()[j];
                     bonus = target_tok;
                     break;
                 }
             }
+            if constexpr (std::is_same_v<EngineT, Inkling2Engine>) {
+                if (used_selfspec) {
+                    const int keep_d = std::min(n_acc, n_draft - 1);
+                    engine_.rollback_draft(keep_d);
+                    draft_cached_ids_.insert(draft_cached_ids_.end(), ss_pending.begin(), ss_pending.end());
+                    for (int k = 0; k < keep_d; ++k) draft_cached_ids_.push_back(draft[k]);
+                }
+            }
+            if (used_lookup) suffix_.note_accept(n_acc);
             if (ended) break;
             if (bonus >= 0) {
                 next_id = bonus;

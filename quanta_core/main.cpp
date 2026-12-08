@@ -34,6 +34,9 @@ int main(int argc, char ** argv) {
     std::string draft_model_path;
     std::string dflash2_path;
     std::string eagle3_path;
+    std::string selfspec_lora_path;
+    float selfspec_tau = 3.0f;
+    int selfspec_draft_k = 0;
     std::string draft_tap = "block-input";
     std::string hot_head_path;
     std::string prefetch_pred_path;
@@ -59,6 +62,7 @@ int main(int argc, char ** argv) {
     int spec_k = 4;
     bool spec_k_set = false;
     float spec_min_p = 0.50f;
+    bool spec_min_p_set = false;
     float draft_conf = 0.35f;
 #if defined(__ANDROID__)
     int df2_vocab = 32768;
@@ -141,6 +145,9 @@ int main(int argc, char ** argv) {
         else if (a == "--draft-model" && i + 1 < argc) draft_model_path = argv[++i];
         else if (a == "--dflash2" && i + 1 < argc) dflash2_path = argv[++i];
         else if (a == "--eagle3" && i + 1 < argc) eagle3_path = argv[++i];
+        else if (a == "--selfspec-lora" && i + 1 < argc) selfspec_lora_path = argv[++i];
+        else if (a == "--selfspec-tau" && i + 1 < argc) selfspec_tau = static_cast<float>(std::atof(argv[++i]));
+        else if (a == "--selfspec-draft-k" && i + 1 < argc) selfspec_draft_k = std::atoi(argv[++i]);
         else if (a == "--draft-tap" && i + 1 < argc) draft_tap = argv[++i];
         else if (a == "--draft-conf" && i + 1 < argc) draft_conf = std::atof(argv[++i]);
         else if (a == "--df2-vocab" && i + 1 < argc) df2_vocab = std::atoi(argv[++i]);
@@ -148,7 +155,7 @@ int main(int argc, char ** argv) {
         else if (a == "--hot-head-tau" && i + 1 < argc) opts.hot_head_tau = std::atof(argv[++i]);
         else if (a == "--mlock") lock_ram = true;
         else if (a == "--spec-k" && i + 1 < argc) { spec_k = std::atoi(argv[++i]); spec_k_set = true; }
-        else if (a == "--spec-min-p" && i + 1 < argc) spec_min_p = std::atof(argv[++i]);
+        else if (a == "--spec-min-p" && i + 1 < argc) { spec_min_p = std::atof(argv[++i]); spec_min_p_set = true; }
         else if (a == "--no-spec") { spec_k = 0; spec_k_set = true; }
         else if (a == "--test-batch-parity") test_batch_parity = true;
         else if (a == "--repack-q4-inplace") repack_q4_inplace = true;
@@ -993,10 +1000,11 @@ int main(int argc, char ** argv) {
                                 dflash2_path.c_str(), srv_df2.block_size(), spec_k, draft_conf, spec_tree ? 1 : 0, tree_max_nodes, blk_in ? "block-input" : "output", srv_df2.draft_vocab(), srv_df2.prepacked() ? 1 : 0);
                 }
             } else if (!draft_model_path.empty() && spec_k > 0) {
+                if (!spec_min_p_set) spec_min_p = 0.35f;
                 srv_mtp.load(draft_model_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, opts.max_ctx,
                              q4.config().rms_eps, q4.config().rope_theta, q4.config().n_rot, 16384);
-                std::printf("quanta_core [qwen4exp] server loaded native MTP drafter %s (spec_k=%d, min_p=%.2f)\n",
-                            draft_model_path.c_str(), spec_k, spec_min_p);
+                std::printf("quanta_core [qwen4exp] server loaded native MTP drafter %s (spec_k=%d, min_p=%.2f, q2_sym=%d, packed=%zu)\n",
+                            draft_model_path.c_str(), spec_k, spec_min_p, srv_mtp.q2_sym() ? 1 : 0, srv_mtp.packed_count());
             }
             auto t1 = Clock::now();
             double load_s = std::chrono::duration<double>(t1 - t0).count();
@@ -1063,12 +1071,13 @@ int main(int argc, char ** argv) {
                             blk_in ? "block-input" : "output", df2.draft_vocab(), df2.prepacked() ? 1 : 0);
             }
         } else if (!draft_model_path.empty() && spec_k > 0) {
+            if (!spec_min_p_set) spec_min_p = 0.35f;
             auto tm0 = Clock::now();
             mtp.load(draft_model_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, opts.max_ctx,
                      q4.config().rms_eps, q4.config().rope_theta, q4.config().n_rot, 16384);
             double mtp_s = std::chrono::duration<double>(Clock::now() - tm0).count();
-            std::printf("quanta_core [qwen4exp] loaded native MTP drafter %s in %.2fs (spec_k=%d, min_p=%.2f, draft_vocab=16384)\n",
-                        draft_model_path.c_str(), mtp_s, spec_k, spec_min_p);
+            std::printf("quanta_core [qwen4exp] loaded native MTP drafter %s in %.2fs (spec_k=%d, min_p=%.2f, q2_sym=%d, packed=%zu, draft_vocab=16384)\n",
+                        draft_model_path.c_str(), mtp_s, spec_k, spec_min_p, mtp.q2_sym() ? 1 : 0, mtp.packed_count());
         }
         std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) vk_lock=%dM | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d qsa_k=%d | lookup=%d | E3=%d | DF2=%d | prepack=%d pack_q4=%d | adreno=%d\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s, pool.n_threads(),
@@ -1112,8 +1121,10 @@ int main(int argc, char ** argv) {
                 std::vector<int32_t> hist = prompt_ids;
                 std::vector<float> cur_h;
                 if (mtp.loaded()) {
-                    for (int i = 0; i + 1 < P; ++i) {
-                        mtp.step(prompt_ids[i + 1], q4.batch_res_hc()[i].data(), i, false);
+                    if (P > 1) {
+                        std::vector<const float *> phs(static_cast<size_t>(P - 1));
+                        for (int i = 0; i + 1 < P; ++i) phs[i] = q4.batch_res_hc()[i].data();
+                        mtp.step_batch_sync(prompt_ids.data() + 1, phs.data(), P - 1, 0);
                     }
                     cur_h = q4.batch_res_hc()[P - 1];
                 }
@@ -1125,6 +1136,7 @@ int main(int argc, char ** argv) {
                     int n_draft = 0;
                     bool used_suffix = false;
                     bool used_tree = false;
+                    bool mtp_pos_synced = false;
                     qc::SpecTree tree {};
 
                     if (opts.lookup_max_t > 0 && rem > 1) {
@@ -1161,21 +1173,29 @@ int main(int argc, char ** argv) {
                         const int k_try = std::min({64, spec_k, std::max(1, rem - 1)});
                         const float * h_in = cur_h.data();
                         int32_t tok_in = next_id;
+                        auto tdr0 = Clock::now();
                         for (int k = 0; k < k_try; ++k) {
                             float conf = 1.0f;
                             int32_t d = mtp.step(tok_in, h_in, base_pos - 1 + k, true, &conf);
+                            if (k == 0) mtp_pos_synced = true;
+                            if (k == 0 && conf < spec_min_p * 0.40f) break;
+                            if (k >= 1 && conf < spec_min_p) break;
                             cand[1 + n_draft] = d;
                             ++n_draft;
-                            if (k + 1 < k_try && conf < spec_min_p) break;
                             tok_in = d;
                             h_in = mtp.last_res_hc().data();
                         }
+                        df2_draft_ms += std::chrono::duration<double, std::milli>(Clock::now() - tdr0).count();
                     }
 
                     if (n_draft == 0) {
                         if (mtp.loaded() && base_pos > 0) {
-                            mtp.truncate_kv(base_pos - 1);
-                            mtp.step(next_id, cur_h.data(), base_pos - 1, false);
+                            if (mtp_pos_synced) {
+                                mtp.truncate_kv(base_pos);
+                            } else {
+                                mtp.truncate_kv(base_pos - 1);
+                                mtp.step(next_id, cur_h.data(), base_pos - 1, false);
+                            }
                         }
                         q4.step(next_id, true);
                         if (df2.loaded()) {
@@ -1295,15 +1315,27 @@ int main(int argc, char ** argv) {
                     }
                     suffix.note_accept(used_suffix ? n_acc : 0);
                     if (mtp.loaded() && base_pos > 0) {
+                        auto tc0 = Clock::now();
                         if (used_suffix) {
                             mtp.truncate_kv(base_pos - 1);
-                            mtp.step(cand[0], cur_h.data(), base_pos - 1, false);
+                            int32_t sync_toks[65];
+                            const float * sync_hs[65];
+                            sync_toks[0] = cand[0];
+                            sync_hs[0] = cur_h.data();
+                            for (int j = 0; j < n_acc; ++j) {
+                                sync_toks[1 + j] = cand[j + 1];
+                                sync_hs[1 + j] = q4.batch_res_hc()[j].data();
+                            }
+                            mtp.step_batch_sync(sync_toks, sync_hs, 1 + n_acc, base_pos - 1);
                         } else {
                             mtp.truncate_kv(base_pos);
+                            if (n_acc > 0) {
+                                const float * sync_hs[65];
+                                for (int j = 0; j < n_acc; ++j) sync_hs[j] = q4.batch_res_hc()[j].data();
+                                mtp.step_batch_sync(cand + 1, sync_hs, n_acc, base_pos);
+                            }
                         }
-                        for (int j = 0; j < n_acc; ++j) {
-                            mtp.step(cand[j + 1], q4.batch_res_hc()[j].data(), base_pos + j, false);
-                        }
+                        df2_ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                         cur_h = q4.batch_res_hc()[n_acc];
                     }
                     next_id = bonus;
@@ -1360,6 +1392,17 @@ int main(int argc, char ** argv) {
     }
 
     qc::Inkling2Engine engine(gguf, pool, opts);
+
+    if (!selfspec_lora_path.empty()) {
+        if (engine.load_selfspec_lora(selfspec_lora_path, selfspec_draft_k)) {
+            std::printf("quanta_core loaded Inkling-2 SelfSpec 1-pass LoRA %s (%.2f MiB, r=%u, scale=%.1f, tau=%.2f, draft_k=%d)\n",
+                        selfspec_lora_path.c_str(), engine.selfspec_lora().bytes() / 1048576.0,
+                        engine.selfspec_lora().header().rank, engine.selfspec_lora().header().scale,
+                        selfspec_tau, selfspec_draft_k);
+        } else {
+            std::fprintf(stderr, "WARN: failed to load selfspec LoRA %s\n", selfspec_lora_path.c_str());
+        }
+    }
 
     qc::Eagle3Drafter eagle;
     if (!draft_model_path.empty()) {
@@ -1599,13 +1642,16 @@ int main(int argc, char ** argv) {
         tok.load(gguf);
         auto t1 = Clock::now();
         double load_s = std::chrono::duration<double>(t1 - t0).count();
-        std::printf("quanta_core server loaded %s (%.2f GiB) in %.2fs | threads=%d | K=%d | ctx=%d | spec_k=%d | eagle=%d\n",
+        std::printf("quanta_core server loaded %s (%.2f GiB) in %.2fs | threads=%d | K=%d | ctx=%d | spec_k=%d | lookup=%d | selfspec=%d (tau=%.2f, dk=%d) | eagle=%d\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
-                    pool.n_threads(), engine.config().n_expert_used, opts.max_ctx, spec_k, eagle.loaded() ? 1 : 0);
+                    pool.n_threads(), engine.config().n_expert_used, opts.max_ctx, spec_k, opts.lookup_max_t,
+                    engine.selfspec_loaded() ? 1 : 0, selfspec_tau, selfspec_draft_k, eagle.loaded() ? 1 : 0);
         std::fflush(stdout);
         const char * env_key = std::getenv("LLAMA_API_KEY");
         qc::QuantaHttpServer server(engine, tok, alias, opts.max_ctx, env_key ? env_key : "",
-                                    slot_save_path, eagle.loaded() ? &eagle : nullptr, &pool, spec_k, spec_min_p);
+                                    slot_save_path, eagle.loaded() ? &eagle : nullptr, &pool, spec_k, spec_min_p,
+                                    nullptr, opts.lookup_max_t, nullptr, draft_conf, false, 12, 0.14f, nullptr, nullptr,
+                                    selfspec_tau);
         return server.run(host, port);
     }
 

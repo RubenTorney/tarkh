@@ -25,7 +25,7 @@ Addresses two bottlenecks of sparse long-context inference: (1) KV cache offload
 - Demonstrates that a tiny linear forecast adapter (`W_forecast`, `<0.1%` params) bridges cross-layer representation drift much better than raw index reuse (`overlap_layer`), enabling near-lossless prefetched sparse decoding.
 
 ## Direct Translation to Tarkh (`quanta_core` ARM64 / Adreno / UFS 4.0)
-- **Synergy with our Rock Station `2× RTX 3090` Distillation Pipeline**:
+- **Synergy with our `2× RTX 3090` Distillation Pipeline**:
   - We ALREADY train ultra-tiny cross-layer adapters (`<10 MiB`) on our 2×3090 in <20 minutes (like our `MiniCPM5` `h=2` MoE expert predictor and EAGLE-3 draft heads!).
   - If training-free `x'_{n-2}` lookahead loses ~10% on RULER-MK needle retrieval (as MSA2 Table 5 showed: `81.8% -> 70.2%`), a tiny per-layer **SparDA Forecast linear adapter** (`d_embd -> r -> d_embd`, rank `r=64`, total **<8 MiB** across all layers!) trained on 2K long-context calibration samples on 1× RTX 3090 can recover `~98%+` Top-k KV block recall for **both** `MiniCPM5` and `Qwen4`!
 

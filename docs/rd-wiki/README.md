@@ -13,7 +13,7 @@
 | [02 — Engine & Kernels Log (Waves 7–13b)](./02-engine-and-kernels-log.md) | Every kernel, prefill, cache, sampling & speculative experiment | Verified wins (`12.8×`–`15.7×` LCP TTFT, `11.5×`–`12.5×` Qwen4 33 MiB Recurrent Checkpoint, `+62%` Dual-Pool LRU slots) + dead ends |
 | [03 — Models, Pruning & Quantization Pareto](./03-models-and-quantization.md) | `Qwen4-35B-A3B`, `MiniCPM5-15B-A2.5B`, `Inkling-2-Mini` | Today's **`Qwen4-256E-Unpruned`** (`EN PPL 9.53`, 0% pruned, 6/6 live) & **`MiniCPM5-Hybrid8L`** (`Val PPL 8.53`, 9.4/10 live) + **Zipf Mixed-Bit MoE** |
 | [04 — Speculative Decoding & Dec-7 Unsloth MTP](./04-speculative-decoding-and-mtp.md) | MTP (Dec 4 vs **Dec 7**), EAGLE-3 S12K Tree-4, DFlash2, DSpark, Adaptive Suffix Burst | **Dec-7 Unsloth Qwen4 MTP** hits `0.85/0.68/0.55 = 3.07 tok/step` (+57% over EAGLE-3!) — stripping duplicate `embd/output` + `SymQ2` shrinks it to **~250 MiB**! |
-| [05 — Next Breakthroughs & Experiment Roadmap](./05-next-breakthroughs-roadmap.md) | Prioritized R&D queue (S24 Ultra, Rock Station 2×3090, Colab) | Exact hypotheses, Go/No-Go metrics, and test protocols |
+| [05 — Next Breakthroughs & Experiment Roadmap](./05-next-breakthroughs-roadmap.md) | Prioritized R&D queue (S24 Ultra, 2× RTX 3090 Workstation, Colab) | Exact hypotheses, Go/No-Go metrics, and test protocols |
 | [06 — Research Papers Knowledge Base (`papers/`)](./papers/README.md) | Queryable SQLite FTS5 + BM25 paper DB (`bin/tarkh-papers.py`) | **MiniMax MSA2 (`2612.07395`)**, MFlashKV, SparDA, HiSparse, FlashAttention-4, NSA, EAGLE-3, T-MAC, InfiniGen/KIVI/QuaRot mapped to `quanta_core` |
 
 ---
@@ -23,7 +23,7 @@
 ### Shipped on `exp/v1.3-rd` (Verified & Committed / Ready)
 1. **Commit `e6d9eb1` (`v1.3a`)**:
    - `MiniCPM5` Partial-Prefix LCP KV Reuse (`12.8×`–`15.7×` faster multi-turn TTFT, `0.00e+00` diff on x86-64).
-   - Parallel batched F32 router (`dot_f32_f32_4r_bn`), parallel prefill norms/quant/RoPE, 2-pass fused GQA-4x, zero-spill ARM64 `T-MAC Q2_0` & `i8mm Q4_K`, AVX2-256 `Q2_0` -> **`+35.3%` Rock Station `pp256`, `+8.3%`–`+10.5%` S24 Ultra cold `pp529/553`**.
+   - Parallel batched F32 router (`dot_f32_f32_4r_bn`), parallel prefill norms/quant/RoPE, 2-pass fused GQA-4x, zero-spill ARM64 `T-MAC Q2_0` & `i8mm Q4_K`, AVX2-256 `Q2_0` -> **`+35.3%` x86-64 Workstation `pp256`, `+8.3%`–`+10.5%` S24 Ultra cold `pp529/553`**.
    - Full OpenAI/llama.cpp sampling parity (`repeat_penalty`, `frequency_penalty`, `presence_penalty`, `logit_bias`, 64-bit `seed`).
 2. **Commit `17c0f1f` (`v1.3b`)**:
    - **`Qwen4` 33 MiB Dual In-RAM Recurrent Prefix Checkpoints** (`q4_prompt_ckpt_` before `<think>` + `q4_sys_ckpt_` after system prompt + 8 KB EAGLE-3 sync): **`11.5×–12.9×` faster multi-turn & new-chat TTFT**, **100% character-for-character exact**!
@@ -38,12 +38,10 @@
    - **Apple AAA `quanta_app` UI, 120Hz Motion & On-Device Vision Photo Compression (`tarkh-v1.3.0-android-arm64.apk`, 22.6 MB)**: `QuantaMotion` spring curves + staggered entrances + Hero lightbox + streaming paragraph bloom + 1-tap Camera + native Android `ImageCompressor.kt` (`Eco 768px / Optimal 1024px / HD 1536px`) + auto `--kv-k8v4 --kv-sparse-k 64` in `EngineProcess.kt` (`flutter analyze` 0 issues, **35/35 tests PASS**)!
    - **16-Paper FTS5 Research Knowledge Base (`bin/tarkh-papers.py`)**: Indexed MSA2, MFlashKV, SparDA, HiSparse, FlashAttention-4, DeepSeek NSA, EAGLE-3, T-MAC, InfiniGen/KIVI/QuaRot, PyramidKV, DuoAttention, ShadowKV, MobileMoE, S²-MoE/MoE-SpAc, and Lever.
 
-### Completed Champion Models (Rock Station `2× RTX 3090`, Staged in `/mnt/ssd/tarkh-release-staging/`)
+### Completed `v1.3.0` Champion Models (Trained on `2× RTX 3090`, Published on Hugging Face)
 - **`Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf`** (`15.42 GiB`, **0% pruned**, `EN PPL = 9.5319`, `ML PPL = 11.6206`, **6/6 live quality**, verified on 12 GB S24 Ultra!).
 - **`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q4K-Stripped.gguf`** (`464.2 MiB`, lossless strip of Unsloth Dec-7 MTP, **`1.92×` CPU speedup**, `67.4%` acc, `+42%–51%` faster than EAGLE-3 on S24 Ultra Python!).
 - **`MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf`** (`5.743 GiB`, **0% pruned**, **`KLD = 0.2332` (`-31.0%` vs `v1.2.0`!)**, strict BST + exact math!).
 
 ### Hardware Constraints Ledger (Post-Purge `+545 GiB` Reclaimed!)
 - **Galaxy S24 Ultra (`SM_S928B`)**: 12 GB LPDDR5X (`10.82 GiB` kernel `MemTotal`, **`7.40 GiB` physical `MemAvailable` after `am kill-all`**), Snapdragon 8 Gen 3, Adreno 750 GPU (**`6.00+ GiB` non-swappable Vulkan KGSL `HOST_CACHED` UMA proven at `23.56–30.25 GB/s`!**), Hexagon HTP NPU, UFS 4.0.
-- **Rock Station (`ssh gpu`)**: 2× RTX 3090 24 GiB, `/` **`101 GiB` free**, `/mnt/ssd` **`370 GiB` free**.
-- **Local Laptop**: `/` **`107 GiB` free** (always stream Rock Station -> S24 Ultra directly with `ssh gpu cat | adb exec-in cat`).

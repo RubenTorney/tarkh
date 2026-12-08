@@ -621,6 +621,77 @@ void main() {
       expect(prep.attachment.size, 4);
     },
   );
+
+  testWidgets(
+    'v1.3 Compute Server dialog switches cleanly across USB-C, Wi-Fi LAN, and Bluetooth RFCOMM',
+    (tester) async {
+      var wifiOn = false;
+      var btOn = false;
+      RemoteBridgeStatus makeStatus() => RemoteBridgeStatus(
+        enginePort: 8080,
+        lanIp: '192.168.1.42',
+        wifiEnabled: wifiOn,
+        wifiHost: wifiOn ? '192.168.1.42' : null,
+        wifiPort: wifiOn ? 8080 : 0,
+        btSupported: true,
+        btAdapterOn: true,
+        btPermissionGranted: true,
+        btEnabled: btOn,
+        btDeviceName: 'Galaxy S24 Ultra',
+        btPeerName: btOn ? 'ruben-linux' : null,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: UsbDialog(
+              session: (
+                port: 8080,
+                key: 'tk-testkey1234567890123456',
+                projector: null,
+              ),
+              onLoadBridgeStatus: () async => makeStatus(),
+              onSetWifiBridge: (enabled) async {
+                wifiOn = enabled;
+                return makeStatus();
+              },
+              onSetBluetoothBridge: (enabled) async {
+                btOn = enabled;
+                return makeStatus();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default USB-C tab shows ADB forward & loopback endpoint
+      expect(find.text('adb -d forward tcp:8080 tcp:8080'), findsOneWidget);
+      expect(find.text('http://127.0.0.1:8080/v1'), findsOneWidget);
+
+      // Switch to Wi-Fi tab & toggle LAN bridge ON (zero model reload!)
+      await tester.tap(find.text('Wi-Fi'));
+      await tester.pumpAndSettle();
+      expect(find.text('http://192.168.1.42:8080/v1'), findsOneWidget);
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(wifiOn, isTrue);
+      expect(find.text('● :8080 · 2x'), findsOneWidget);
+
+      // Switch to Bluetooth tab & toggle RFCOMM bridge ON
+      await tester.tap(find.text('Bluetooth'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('python3 bin/tarkh-bridge.py --bt auto --port 8080'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(btOn, isTrue);
+      expect(find.text('● :8080 · 3x'), findsOneWidget);
+      expect(find.textContaining('ruben-linux'), findsOneWidget);
+    },
+  );
 }
 
 class _VisionFakeLlamaClient extends _FakeLlamaClient {

@@ -36,12 +36,13 @@ Download one `.gguf` file from Hugging Face:
   - From [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF):
     - **`Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf`** (`15.42 GiB`, **0% pruned — all 256 experts** — runs live on 12 GB S24 Ultra via `6.06 GiB` Vulkan KGSL lock + UFS 4.0 LRU streaming!).
     - Or **`Qwen4-35B-A3B-Tarkh-Mobile-96E-BF16-BalREAP-Q4Core-SymQ2-PerBlockPV.gguf`** (`10.10 GiB` disk / `4.54 GiB` Vulkan-locked — fastest 35B, `20.9 tok/s` B=1, `15.9 tok/s` Python + MTP).
-    - **Recommended Drafter (`v1.3.0`)**: **`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q4K-Stripped.gguf`** (`464.2 MiB` — beats EAGLE-3 by **`+42%–51%`** on mobile Python/code and hits **`1.92×`** on desktop CPU!).
+    - **Recommended Mobile Drafter (`v1.3.0`)**: **`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40Core-SymQ2-Stripped.gguf`** (`245.7 MiB` — `-218.5 MiB` RAM vs `Q4K`, **`10.91 tok/s`** Python / **`15.08 tok/s`** Code Edit `2.21×` with lookup on Galaxy S24 Ultra, 100% bit-exact!). High-precision `mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q4K-Stripped.gguf` (`464.2 MiB`) and `Q40All` (`461.7 MiB`) are also available for 16 GB+ phones and desktop CPUs.
     - Optional Vision projector: **`mmproj-Qwen4-35B-A3B-Q8_0.gguf`** (`586 MiB` — enables on-device image analysis).
 - **Ultra-Compact 128K Long-Context (`Inkling-2-Mini`)**:
   - From [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile):
     - **`Inkling-2-Mini-Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf`** (`3.27 GiB`, best compact quality) + **`tarkh-v3-eagle3-48e.q4_0.bin`** (`27.3 MiB`).
     - Or **`Inkling-2-Mini-Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf`** (`3.17 GiB`, max speed `28.5 tok/s` B=1, `19.3 tok/s` at `128K`) + **`tarkh-v3-turbo-eagle3.q4_0.bin`** (`27.3 MiB`).
+    - Optional 1-pass LoRA self-speculative packs (`--self-spec-lora`, opt-in): **`inkling-selfspec-p1-q8.pack`** (`31.3 MiB`) / **`inkling-selfspec-p1-q4.pack`** (`16.6 MiB`, credit `@tarat_211`).
 
 ### Step 3 — Zero-Copy Model Drop Folder or 1-Tap Import (`v1.3.0`)
 Tarkh `v1.3.0` offers two effortless ways to add multi-gigabyte models without running out of storage:
@@ -97,10 +98,13 @@ For `Qwen4-35B-A3B` (`248,320`-token vocabulary), **Settings → Output Language
 ### Opt-In Zero-Key Web Search
 - Toggle **Web** in the composer when you need fresh facts. Tarkh fetches results directly without any API key and renders collapsible cited source cards (`[1]`, `[2]`, …). Keep it **OFF** for 100% airplane-mode privacy.
 
-### 1-Tap USB-C Compute Server & Native OpenAI Tool Calling (`v1.3.0`)
-Open **Models → USB Server** to turn your phone into a dedicated local AI compute node strictly over USB-C (`http://127.0.0.1:8080/v1`, **fixed port `:8080`** + persistent rotatable API key):
+### 3-Mode Compute Server (USB-C · Wi-Fi LAN · Bluetooth) & Native OpenAI Tool Calling (`v1.3.0`)
+Open **Models → Compute Server** to turn your phone into a dedicated local AI compute node (`http://127.0.0.1:8080/v1`, **fixed port `:8080`** + persistent rotatable Bearer API key) via any of three zero-reload transports:
+- **USB-C (`adb forward`)**: Lowest latency (~0.3 ms) and rock-solid stability over cable.
+- **Wi-Fi LAN (+ mDNS `_tarkh._tcp.`)**: Unplug USB-C to fast-charge your phone while keeping full local OpenAI streaming on the same private Wi-Fi/Hotspot network (never binds to cellular).
+- **Bluetooth RFCOMM (`TKBT` v1)**: Full offline fallback when no Wi-Fi network is shared — connect from your laptop with the zero-dependency Python stdlib bridge `python3 bin/tarkh-bridge.py --bt auto --port 8080`.
 - **Native OpenAI `tools` + `tool_calls`**: Supports **OpenCode**, **Claude Code**, **Cline / Roo Code**, **Continue.dev**, and **Aider** across Hermes/Qwen JSON, Qwen4 XML, and MiniCPM5 XML+CDATA tool formats automatically.
-- **1-Tap Client Presets**: Copy ready-to-paste configs directly from the USB Server dialog (OpenCode `opencode.json` with `tool_call: true`, Claude/Shell env vars, Cline/Roo base URL, `curl` test, and `tarkh-usb-boost.sh` adb helper).
+- **1-Tap Client Presets**: Copy ready-to-paste configs directly from the Compute Server dialog (OpenCode `opencode.json` with `tool_call: true`, Claude/Shell env vars, Cline/Roo base URL, `curl` test, and `tarkh-bridge.py` / `tarkh-usb-boost.sh` commands).
 - See [docs/USB-COMPUTE-SERVER.md](USB-COMPUTE-SERVER.md) for the complete 30-second laptop setup guide.
 
 ---

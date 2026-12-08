@@ -403,13 +403,17 @@ class _EngineSheetState extends State<EngineSheet> {
             builder: (_) => UsbDialog(
               session: session,
               onRotateKey: _vm.rotateUsbApiKey,
+              onLoadBridgeStatus: _vm.bridgeStatus,
+              onSetWifiBridge: _vm.setWifiBridge,
+              onSetBluetoothBridge: _vm.setBluetoothBridge,
+              onOpenBluetoothSettings: _vm.openBluetoothSettings,
             ),
           ),
-          icon: const Icon(Icons.usb_rounded),
+          icon: const Icon(Icons.hub_outlined),
           label: Text(
             context.tr(
-              'USB Server (:8080 · OpenCode / Claude)',
-              'Serveur USB (:8080 · OpenCode / Claude)',
+              'Compute Server (USB-C · Wi-Fi · BT)',
+              'Serveur API (USB-C · Wi-Fi · BT)',
             ),
           ),
         ),

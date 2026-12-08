@@ -7,7 +7,7 @@ Ordered strictly by **Expected Speed/Quality Impact ÷ Engineering Effort**, wit
 ## Tier 1 — Immediate High-ROI Experiments (Next 24–48 Hours)
 
 ### Exp #1: **Unsloth Dec-7 Qwen4 MTP → Mobile Stripped-SymQ2 (`~240 MiB`, `spec_k = 3`)**
-- **Where**: Rock Station CPU + GPU (download `MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf` or `BF16` -> strip `tok_embd`/`output` -> test raw `Q4_K` first in `qwen4_mtp.hpp` with `--spec-k 3`, then quantize `blk.40` to `SymQ2` + Hot-12K head!).
+- **Where**: Workstation CPU + GPU (download `MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf` or `BF16` -> strip `tok_embd`/`output` -> test raw `Q4_K` first in `qwen4_mtp.hpp` with `--spec-k 3`, then quantize `blk.40` to `SymQ2` + Hot-12K head!).
 - **Target Go Metric**: Mean accepted length **`>= 2.85`** on our `Qwen4-256E-Unpruned` & `Qwen4-112E`, net S24 Ultra decode **`>= 28–35 tok/s`** (`+50%–90%` over `B=1`!).
 - **Effort**: Low (~2–3h — `qwen4_mtp.hpp` ALREADY exists!).
 
@@ -23,7 +23,7 @@ Ordered strictly by **Expected Speed/Quality Impact ÷ Engineering Effort**, wit
 - **What**: Monitor `/proc/self/status` `VmSwap` every 32 tokens; if `VmSwap > 64 MiB`, smoothly shrink active LRU slots & `MADV_DONTNEED` cold tail pages to eliminate ZRAM thrashing automatically; add `madvise(MADV_HUGEPAGE)` on slab arenas.
 - **Target Go Metric**: `VmSwap < 32 MiB` even while switching between Chrome/Instagram/Tarkh, zero `lmkd` kills.
 
-### Exp #4: **Harvest & Evaluate Active Rock Station Runs**
+### Exp #4: **Harvest & Evaluate Active Training Workstation Runs**
 - **GPU 0**: `qwen4-eagle3-256e-unpruned-chat-s12k-v5.pack` (finishes ~18:20 CET) -> benchmark on `Qwen4-256E-Unpruned` vs Dec-7 MTP!
 - **GPU 1**: `MiniCPM5-160E-Hybrid8L-1KChat-v13PV.gguf` (finishes ~19:00 CET) -> held-out PPL/KLD + 6-prompt live quality vs 256-seq `Hybrid8L` (`9.4/10`).
 
@@ -36,7 +36,7 @@ Ordered strictly by **Expected Speed/Quality Impact ÷ Engineering Effort**, wit
 - **Start small**: Offload `Q4_0`/`Q4_K` dense GEMM during prefill (`B >= 8`) via OpenCL zero-copy SVM/cl_qcom_ion first, verify bit-exact parity + thermal behavior on S24 Ultra, then add `SymQ2` MoE OpenCL kernel.
 
 ### Exp #6: **Zipf Mixed-Bit Unpruned `Qwen4-256E` (`~6.2 GiB` Active RAM) OR `Qwen4-160E-PerBlockPV`**
-- **Where**: Colab A100/L4/H100 (or Rock Station after cleaning old `/mnt/ssd` staging archives — ask Ruben before deleting anything!).
+- **Where**: Colab A100/L4/H100 (or 2× RTX 3090 training workstation).
 - **Why**: Gives **~9.5–10.0 EN PPL (near-lossless desktop quality)** fitting **100% RAM-resident with ZERO flash misses** inside a 12 GB S24 Ultra's `~6.5 GiB` zero-swap window!
 
 ### Exp #7: **Qualcomm Hexagon HTP NPU (`ggml-hexagon`) Feasibility Spike**

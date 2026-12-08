@@ -270,6 +270,11 @@ public:
     bool tmac_packed() const { return tmac_packed_; }
     int num_slots() const { return num_slots_; }
     int budget_mib() const { return budget_mib_actual_; }
+    bool is_resident(int layer, int eid) const {
+        if (!enabled_) return true;
+        const int key = layer * n_expert_ + eid;
+        return key >= 0 && key < static_cast<int>(key_to_slot_.size()) && key_to_slot_[key] >= 0;
+    }
     const Stats & stats() const { return stats_; }
     void reset_stats() { stats_ = Stats{}; }
 
@@ -4810,20 +4815,28 @@ private:
             });
         }
 
-        // Wave 12: Root-Protected MoE-Spec Expert Budgeting (Meta 2026) during EAGLE-3 tree verification!
-        // Locks 100% of Node 0 (Root) + Node 1 (Top-1 child) experts -> lossless primary path!
-        // Caps total unique experts across deeper speculative branches to opts_.moe_spec_budget.
-        if (opts_.moe_spec_budget > 0 && spec_tree_mode_ && B >= 3 && E <= 512) {
+        // Wave 12/v1.3m: Cache-Aware Root-Protected S²-MoE / MoE-Spec Expert Budgeting (arXiv:2608.15018 & 2602.16052)!
+        // Locks 100% of Node 0 (Root) + Node 1 (Top-1 draft) experts -> lossless primary path!
+        // When LRU slab cache is active (flash-streaming 256E on 12 GB phone), keeps ALL RAM-resident experts across
+        // tokens t >= 2 FOR FREE and caps ONLY cold UFS misses to opts_.moe_spec_budget (keeping >= 6/8 experts/tok)!
+        if (opts_.moe_spec_budget > 0 && spec_recording_ && (spec_tree_mode_ || exp_cache_.enabled()) && B >= 3 && E <= 512) {
+            const bool cache_aware = exp_cache_.enabled();
             uint8_t locked[512] = {};
             uint8_t kept[512] = {};
             float exp_mass[512] = {};
             int n_locked = 0;
+            int n_cold_locked = 0;
             const int lock_nodes = std::min(B, 2);
             for (int t = 0; t < lock_nodes; ++t) {
                 const int * te = top_e_all + t * K;
                 for (int k = 0; k < top_k_act[t]; ++k) {
                     const int e = te[k];
-                    if (!locked[e]) { locked[e] = 1; kept[e] = 1; ++n_locked; }
+                    if (!locked[e]) {
+                        locked[e] = 1;
+                        kept[e] = 1;
+                        ++n_locked;
+                        if (cache_aware && !exp_cache_.is_resident(l, e)) ++n_cold_locked;
+                    }
                 }
             }
             int n_cand = 0;
@@ -4833,18 +4846,24 @@ private:
                 const float * tw = top_w_all + t * K;
                 for (int k = 0; k < top_k_act[t]; ++k) {
                     const int e = te[k];
-                    if (!locked[e]) {
-                        if (exp_mass[e] == 0.0f) cand_e[n_cand++] = e;
-                        exp_mass[e] += tw[k];
+                    if (locked[e]) continue;
+                    if (cache_aware && exp_cache_.is_resident(l, e)) {
+                        kept[e] = 1; // RAM-resident expert is FREE -> never drop!
+                        continue;
                     }
+                    if (exp_mass[e] == 0.0f) cand_e[n_cand++] = e;
+                    exp_mass[e] += tw[k];
                 }
             }
-            const int budget = std::max(opts_.moe_spec_budget, n_locked);
-            if (n_locked + n_cand > budget) {
-                const int allow = budget - n_locked;
-                std::partial_sort(cand_e, cand_e + allow, cand_e + n_cand,
-                                  [&](int a, int b) { return exp_mass[a] > exp_mass[b]; });
-                for (int i = 0; i < allow; ++i) kept[cand_e[i]] = 1;
+            const int base_cnt = cache_aware ? n_cold_locked : n_locked;
+            const int budget = std::max(opts_.moe_spec_budget, base_cnt);
+            if (base_cnt + n_cand > budget) {
+                const int allow = budget - base_cnt;
+                if (allow > 0) {
+                    std::partial_sort(cand_e, cand_e + allow, cand_e + n_cand,
+                                      [&](int a, int b) { return exp_mass[a] > exp_mass[b]; });
+                    for (int i = 0; i < allow; ++i) kept[cand_e[i]] = 1;
+                }
                 for (int t = lock_nodes; t < B; ++t) {
                     int * te = top_e_all + t * K;
                     float * tw = top_w_all + t * K;
@@ -4920,6 +4939,9 @@ private:
         const int grp_sz = exp_cache_.enabled() ? std::min({n_act, 256, std::max(16, exp_cache_.num_slots() / 2)}) : std::min(n_act, 256);
         if (exp_cache_.enabled() && B <= 12 && l + 1 < cfg_.n_layer) {
             launch_next_layer_prefetch_st(l + 1, cur_b + static_cast<size_t>(B - 1) * H);
+            if (spec_recording_ && B >= 2) {
+                launch_next_layer_prefetch_st(l + 1, cur_b);
+            }
         }
 
         for (int g0 = 0; g0 < n_act; g0 += grp_sz) {

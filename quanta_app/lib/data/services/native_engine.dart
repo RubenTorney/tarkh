@@ -84,6 +84,70 @@ typedef RamPurgeResult = ({
   int swapUsedBytes,
 });
 typedef ModelDirectories = ({String dropFolder, String internalFolder});
+
+class RemoteBridgeStatus {
+  const RemoteBridgeStatus({
+    this.enginePort = 8080,
+    this.lanIp,
+    this.wifiEnabled = false,
+    this.wifiHost,
+    this.wifiPort = 0,
+    this.wifiClients = 0,
+    this.wifiError,
+    this.btSupported = false,
+    this.btAdapterOn = false,
+    this.btPermissionGranted = false,
+    this.btEnabled = false,
+    this.btDeviceName,
+    this.btPeerName,
+    this.btUuid = '7a8e4c20-5f11-4b9a-9e21-8c3d4f6a1b90',
+    this.btError,
+  });
+
+  factory RemoteBridgeStatus.fromMap(Map<Object?, Object?> map) =>
+      RemoteBridgeStatus(
+        enginePort: (map['enginePort'] as num?)?.toInt() ?? 8080,
+        lanIp: map['lanIp'] as String?,
+        wifiEnabled: map['wifiEnabled'] == true,
+        wifiHost: map['wifiHost'] as String?,
+        wifiPort: (map['wifiPort'] as num?)?.toInt() ?? 0,
+        wifiClients: (map['wifiClients'] as num?)?.toInt() ?? 0,
+        wifiError: map['wifiError'] as String?,
+        btSupported: map['btSupported'] == true,
+        btAdapterOn: map['btAdapterOn'] == true,
+        btPermissionGranted: map['btPermissionGranted'] == true,
+        btEnabled: map['btEnabled'] == true,
+        btDeviceName: map['btDeviceName'] as String?,
+        btPeerName: map['btPeerName'] as String?,
+        btUuid:
+            (map['btUuid'] as String?) ??
+            '7a8e4c20-5f11-4b9a-9e21-8c3d4f6a1b90',
+        btError: map['btError'] as String?,
+      );
+
+  final int enginePort;
+  final String? lanIp;
+  final bool wifiEnabled;
+  final String? wifiHost;
+  final int wifiPort;
+  final int wifiClients;
+  final String? wifiError;
+  final bool btSupported;
+  final bool btAdapterOn;
+  final bool btPermissionGranted;
+  final bool btEnabled;
+  final String? btDeviceName;
+  final String? btPeerName;
+  final String btUuid;
+  final String? btError;
+
+  String? get wifiEndpoint {
+    final host = wifiHost ?? lanIp;
+    if (host == null || host.isEmpty) return null;
+    final p = wifiPort > 0 ? wifiPort : enginePort;
+    return 'http://$host:$p/v1';
+  }
+}
 typedef ImportProgress = ({String name, int bytes, int? total});
 typedef DeviceCalibration = ({
   int totalCpus,
@@ -308,6 +372,57 @@ class NativeEngine {
       return await _channel.invokeMethod<String>('rotateApiKey');
     } on MissingPluginException {
       return null;
+    }
+  }
+
+  Future<RemoteBridgeStatus> bridgeStatus() async {
+    if (!isAndroid) return const RemoteBridgeStatus();
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>(
+        'bridgeStatus',
+      );
+      if (map == null) return const RemoteBridgeStatus();
+      return RemoteBridgeStatus.fromMap(map);
+    } on MissingPluginException {
+      return const RemoteBridgeStatus();
+    }
+  }
+
+  Future<RemoteBridgeStatus> setWifiBridge(bool enabled) async {
+    if (!isAndroid) return const RemoteBridgeStatus();
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>(
+        'setWifiBridge',
+        {'enabled': enabled},
+      );
+      if (map == null) return const RemoteBridgeStatus();
+      return RemoteBridgeStatus.fromMap(map);
+    } on MissingPluginException {
+      return const RemoteBridgeStatus();
+    }
+  }
+
+  Future<RemoteBridgeStatus> setBluetoothBridge(bool enabled) async {
+    if (!isAndroid) return const RemoteBridgeStatus();
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>(
+        'setBluetoothBridge',
+        {'enabled': enabled},
+      );
+      if (map == null) return const RemoteBridgeStatus();
+      return RemoteBridgeStatus.fromMap(map);
+    } on MissingPluginException {
+      return const RemoteBridgeStatus();
+    }
+  }
+
+  Future<bool> openBluetoothSettings() async {
+    if (!isAndroid) return false;
+    try {
+      return await _channel.invokeMethod<bool>('openBluetoothSettings') ??
+          false;
+    } on MissingPluginException {
+      return false;
     }
   }
 

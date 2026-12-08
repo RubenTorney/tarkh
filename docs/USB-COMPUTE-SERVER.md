@@ -1,44 +1,84 @@
-# Using Your Phone as a USB-C Compute Server (VS Code, OpenCode, Claude Code, Cline)
+# Using Your Phone as a Compute Server — USB-C · Wi-Fi LAN · Bluetooth (OpenCode, Claude Code, Cline, VS Code)
 
-**Tarkh `v1.3.0`** turns any modern Android smartphone into a **100% private, zero-cloud, OpenAI-compatible USB inference & agent server** (fixed port `:8080`, persistent rotatable API key, **native OpenAI `tools`/`tool_calls`**, and **Vulkan KGSL non-swappable RAM locking up to `6.06 GiB` unrooted**) across **3 native mobile engines**: **`Qwen4-35B-A3B` (up to 0%-pruned 256E + Stripped Dec-7 MTP)**, **`MiniCPM5-15B-A2.5B` (Hybrid8L-1KChat, 0% pruned, `28.2 tok/s`)**, and **`Inkling-2-Mini` (`128K` context, `0` spill)**.
+**Tarkh `v1.3.0`** turns any modern Android smartphone into a **100% private, zero-cloud, OpenAI-compatible mobile compute & agent server** (fixed port `:8080`, persistent rotatable Bearer API key, **native OpenAI `tools`/`tool_calls`**, and **Vulkan KGSL non-swappable RAM locking up to `6.06 GiB` unrooted**) across **3 native mobile engines**:
+- **`Qwen4-35B-A3B` (0% pruned 256E-Unpruned v2 + Dec-7 `Q40Core-SymQ2` MTP `246 MiB`)** — `8.9/10` live quality, `10.91 tok/s` pure MTP Python / `15.08 tok/s` (`2.21×`) Code Edit, `16K` Native 40-Tensor QSA sparse (`28.0 pp / 6.56 tg`), `12.9×` multi-turn TTFT.
+- **`MiniCPM5-15B-A2.5B` (Hybrid8L-1KChat, 0% pruned 160E)** — `8.8/10` live quality, `24.13 tok/s` short / `15.69 tok/s @ 16K` (`3.23×`) / `12.84 tok/s @ 32K` (`pp 28.8 t/s`) via MiniMax MSA2 (`k=64`) + K8V4 KV, `100%` needle recall (`8K–32K`), `0 kB` swap.
+- **`Inkling-2-Mini` (`128K` context, `0` spill)** — `28.5 tok/s @ 4K`, `19.3 tok/s @ 128K`, plus opt-in `inkling-selfspec` 1-pass LoRA (`89.5–92.6%` acceptance).
 
-Plug your phone in via USB-C and point **OpenCode (in VS Code or terminal)**, **Claude Code**, **Cline / Roo Code**, **Continue.dev**, **Aider**, or any OpenAI SDK straight at your phone.
+![Tarkh v1.3 3-Mode Wireless & USB-C Compute Bridge](../reports/v13/tarkh_v13_wireless_compute_bridge.svg)
+
+---
+
+## Choose Your Transport Mode (Zero Model Reload!)
+
+In Tarkh `v1.3.0`, `quanta_core` **always binds strictly to `127.0.0.1:8080`** with Bearer API-key authentication enforced on every request. Inside **Models → Compute Server (USB-C · Wi-Fi · BT)**, you can toggle **Wi-Fi LAN** or **Bluetooth RFCOMM** on or off **live without unloading your model**, freeing your USB-C port for **25W–45W USB-PD fast charging**!
+
+| Transport Mode | Free USB-C for 45W PD? | Requires Wi-Fi? | Latency / Throughput | Best For |
+|---|:---:|:---:|---|---|
+| **Mode 1 · USB-C ADB Loopback** | No (PC USB 4.5 W) | No | `<0.3 ms` | Air-gapped local sessions & `tarkh-usb-boost.sh` |
+| **Mode 2 · Wi-Fi LAN + mDNS** | **Yes (45W PD)** | Same Wi-Fi / Hotspot | `<1 ms` SSE | Desk / home / office coding while fast-charging |
+| **Mode 3 · Bluetooth RFCOMM (`TKBT` v1)** | **Yes (45W PD)** | **No** | `~15 ms` · `~50k tok/s` | Trains, planes, restricted Wi-Fi + power bank |
 
 ---
 
 ## Quick Start (30 Seconds)
 
-### 1. Prepare Dedicated Mode & Load a Model on Your Phone
-1. Enable **Settings → Developer Options → USB Debugging** on Android and plug in USB-C.
-2. *(Optional — +1.5 to +2.5 GiB extra RAM!)* Tap **Models → Phone memory → Purge background RAM** (and **Airplane mode** if you want zero background sync), OR from your laptop run:
+### Step 1 — Load a Model on Your Phone
+1. *(Optional — +1.5 to +2.5 GiB extra RAM!)* Tap **Models → Phone memory → Purge background RAM**, or over USB run:
    ```bash
    ./bin/tarkh-usb-boost.sh --aggressive
    ```
-3. Load a `v1.3.0` model (either via Import or zero-copy drop into `/Android/media/dev.quanta.quanta_app/models/`):
-   - **Flagship 0%-Pruned 35B MoE (`Qwen4-35B-A3B`)**: `Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf` (`15.42 GiB`, `EN PPL 9.53`) + optional `mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q4K-Stripped.gguf` (`464 MiB`, `10.6 tok/s` code on 12 GB S24 Ultra, `1.92×` on CPU).
-   - **Fastest 0%-Pruned 15B Coding & Reasoning (`MiniCPM5-15B-A2.5B`)**: `MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf` (`5.74 GiB`, `KLD 0.233`, `28.2 tok/s` B=1, `5.88 GiB` Vulkan-locked, `0` swap).
-   - **Compact `128K` Context (`Inkling-2-Mini`)**: `Inkling-2-Mini-Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf` (`3.17 GiB`, `28.5 tok/s` @ 4K, `19.3 tok/s` @ 128K with `0` disk spill).
-4. Tap **Models → USB Server (:8080)**. Tarkh binds **fixed loopback port `8080`** with a **persistent per-device API key** (rotatable in 1 tap), so switching models NEVER breaks your OpenCode / Claude Code / Cline config!
+2. Load a `v1.3.0` model (via Import or zero-copy drop into `/Android/media/dev.quanta.quanta_app/models/`):
+   - **Flagship 0%-Pruned 35B MoE (`Qwen4-35B-A3B`)**: `Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf` (`15.42 GiB`) + companion `mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40Core-SymQ2-Stripped.gguf` (`246 MiB`, `-218 MiB` RAM vs Q4K, auto-detected!).
+   - **Fastest 0%-Pruned 15B Coding & 32K Long-Context (`MiniCPM5-15B-A2.5B`)**: `MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf` (`5.74 GiB`, `0` swap).
+   - **Compact `128K` Context (`Inkling-2-Mini`)**: `Inkling-2-Mini-Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf` (`3.17 GiB`).
+3. Tap **Models → Compute Server (USB-C · Wi-Fi · BT)** and pick your mode:
 
-### 2. Open the USB Tunnel Once (1 Command)
+---
+
+### Mode 1 — USB-C (ADB Loopback)
 ```bash
 adb -d forward tcp:8080 tcp:8080
+# Verify:
+curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <API_KEY>"
 ```
-*(Or `./bin/tarkh-usb-connect.sh 8080`)*
+*(Or `./bin/tarkh-usb-connect.sh 8080`. Tear down with `adb -d forward --remove tcp:8080`.)*
 
-Verify the connection:
-```bash
-curl -s http://127.0.0.1:8080/v1/models \
-  -H "Authorization: Bearer <SESSION_API_KEY>"
-```
+---
+
+### Mode 2 — Wi-Fi LAN + mDNS Auto-Discovery (USB-C Free for 45W Fast Charging!)
+1. Connect your phone and laptop to the same Wi-Fi network (or enable your phone's Wi-Fi Hotspot).
+2. Unplug USB-C and plug your phone into a **25W–45W USB-PD wall charger**.
+3. In **Compute Server → Wi-Fi**, toggle **Expose on local Wi-Fi** ON.
+   - Tarkh binds **strictly to your private LAN IPv4** (`192.168.x.x` / `10.x.x.x` — never cellular WAN!), enforces the Bearer API key on every request, and advertises `_tarkh._tcp.local.` via mDNS.
+   - Copy the live URL (`http://192.168.x.x:8080/v1`) or 1-tap OpenCode/Cline/curl preset, or auto-discover from your PC:
+     ```bash
+     python3 bin/tarkh-bridge.py --wifi-discover
+     ```
+
+---
+
+### Mode 3 — Bluetooth RFCOMM Bridge (Zero Wi-Fi & Zero USB-C!)
+Works even in airplane-safe / corporate-isolated networks while charging on a 45W USB-PD power bank:
+1. Pair your phone and computer once in OS Bluetooth settings.
+2. In **Compute Server → Bluetooth**, toggle **Bluetooth RFCOMM Bridge** ON (grant Nearby Devices / `BLUETOOTH_CONNECT` on Android 12+).
+3. On your PC (zero third-party dependencies — pure Python 3.9+ stdlib):
+   ```bash
+   python3 bin/tarkh-bridge.py --bt auto --port 8080
+   # Or specify the phone's Bluetooth MAC explicitly:
+   python3 bin/tarkh-bridge.py --bt AA:BB:CC:DD:EE:FF --port 8080
+   ```
+4. Your PC now serves the exact same local endpoint **`http://127.0.0.1:8080/v1`** over a single encrypted RFCOMM socket using our multiplexed **`TKBT` v1 framed stream protocol** (unlimited concurrent HTTP + live SSE streaming, `~50,000 tok/s` wire capacity). All existing OpenCode / Claude Code / Cline configs work with **zero changes**!
+
+*(Verify the desktop bridge protocol anytime with `python3 bin/tarkh-bridge.py --self-test`.)*
 
 ---
 
 ## Connect to OpenCode (VS Code Integrated Terminal or CLI)
 
-> **Important tip for mobile speed (`v1.3.0` Native Tool Calling):** OpenCode's default `build` agent injects ~10,000–12,000 tokens of 15+ cloud tool schemas on every turn. Define a lean `"tarkh-builder"` agent below with `"tool_call": true` and only the core tools you need (`shell`, `write`, `read`, `edit`, `webfetch`) — cutting prompt size by `~7×` while unlocking full autonomous web search + file editing over USB-C! (Or copy the ready-to-paste JSON directly from **Models → USB Server (:8080)** in the Tarkh app.)
+> **Mobile speed tip (`v1.3.0` Native Tool Calling):** OpenCode's default `build` agent injects ~10–12K tokens of 15+ tool schemas on every turn. Define a lean `"tarkh-builder"` agent below with `"tool_call": true` and only core tools (`shell`, `write`, `read`, `edit`, `webfetch`) — cutting prompt size by `~7×` while keeping full autonomous tool execution! (Or tap **OpenCode** inside **Compute Server** to copy the pre-filled JSON for your active USB/Wi-Fi/BT endpoint.)
 
-Add `tarkh-phone` and the `tarkh-builder` agent to `~/.config/opencode/opencode.json`:
+Add `tarkh-phone` to `~/.config/opencode/opencode.json`:
 
 ```json
 {
@@ -47,14 +87,14 @@ Add `tarkh-phone` and the `tarkh-builder` agent to `~/.config/opencode/opencode.
   "provider": {
     "tarkh-phone": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "Tarkh Phone USB Compute",
+      "name": "Tarkh Phone Compute",
       "options": {
         "baseURL": "http://127.0.0.1:8080/v1",
         "apiKey": "<PERSISTENT_API_KEY>"
       },
       "models": {
         "quanta-local": {
-          "name": "Tarkh On-Device MoE (S24 Ultra USB)",
+          "name": "Tarkh On-Device MoE",
           "tool_call": true,
           "limit": { "context": 16384, "output": 4096 }
         }
@@ -63,10 +103,10 @@ Add `tarkh-phone` and the `tarkh-builder` agent to `~/.config/opencode/opencode.
   },
   "agent": {
     "tarkh-builder": {
-      "description": "Lean autonomous coding agent powered by Tarkh over USB-C",
+      "description": "Lean autonomous coding agent powered by Tarkh (USB-C / Wi-Fi / BT)",
       "mode": "primary",
       "model": "tarkh-phone/quanta-local",
-      "prompt": "You are Tarkh, an expert coding agent running locally on a smartphone over USB-C. Use tools concisely and write clean, complete code.",
+      "prompt": "You are Tarkh, an expert coding agent running locally on a smartphone. Use tools concisely and write clean, complete code.",
       "tools": {
         "*": false,
         "shell": true,
@@ -80,47 +120,37 @@ Add `tarkh-phone` and the `tarkh-builder` agent to `~/.config/opencode/opencode.
   }
 }
 ```
+*(In Wi-Fi LAN mode, replace `"baseURL"` with `"http://<phone-lan-ip>:8080/v1"` — the app's 1-tap **OpenCode** button already fills it in automatically!)*
 
-Then open VS Code's terminal (or any terminal) and run:
 ```bash
-# Interactive TUI coding session with native tool calling
 opencode --agent tarkh-builder
-
-# Or single-shot autonomous CLI build
-opencode run --standalone --auto --agent tarkh-builder "Build an interactive booking app in index.html"
 ```
 
 ---
 
-## Connect to Claude Code, Aider, or Continue.dev
-
-For tools that speak OpenAI Chat Completions directly (`Aider`, `Continue.dev`, `Codex CLI`, OpenAI Python/JS SDKs):
+## Connect to Claude Code, Cline, Roo Code, Aider, or Continue.dev
 
 ```bash
-export OPENAI_BASE_URL="http://127.0.0.1:8080/v1"
-export OPENAI_API_KEY="<SESSION_API_KEY>"
-export OPENAI_MODEL="Qwen4-35B-A3B-Tarkh-Mobile"
+export OPENAI_BASE_URL="http://127.0.0.1:8080/v1"   # or http://<phone-lan-ip>:8080/v1 in Wi-Fi mode
+export OPENAI_API_KEY="<PERSISTENT_API_KEY>"
+export OPENAI_MODEL="quanta-local"
 ```
 
-For **Claude Code** (via a local Anthropic-to-OpenAI LiteLLM bridge):
+For **Claude Code** (via local LiteLLM bridge):
 ```bash
-litellm --model openai/Qwen4-35B-A3B-Tarkh-Mobile \
-  --api_base http://127.0.0.1:8080/v1 \
-  --api_key "<SESSION_API_KEY>" \
+litellm --model openai/quanta-local \
+  --api_base "$OPENAI_BASE_URL" \
+  --api_key "$OPENAI_API_KEY" \
   --port 4000
 
 ANTHROPIC_BASE_URL=http://127.0.0.1:4000 claude
 ```
 
-> **Tip (`enable_thinking` & OpenAI compatibility):** Tarkh `v1.3.0` supports `tools` / `tool_calls` (Hermes/Qwen JSON, Qwen4 XML, MiniCPM5 XML+CDATA), `max_completion_tokens` / `max_tokens` (default `4096`), SSE keepalive comments during long multi-KB `write` tool calls, and both `"reasoning_effort": "none" | "medium"` and `"chat_template_kwargs": {"enable_thinking": false | true}` on `/v1/chat/completions`.
-
 ---
 
-## Security & Teardown
+## Security Architecture
 
-- The phone server binds **strictly to `127.0.0.1`** — it is never exposed on Wi-Fi or LAN.
-- Access is only possible over the physical USB cable via `adb forward` and requires the per-session bearer token (when started from the Tarkh app).
-- When finished, tear down the tunnel cleanly:
-  ```bash
-  adb -d forward --remove tcp:8080
-  ```
+- **`quanta_core` never exposes a public socket**: it always binds to `127.0.0.1:8080` and requires `Authorization: Bearer <tk-...>` on every `/v1/*` request.
+- **Wi-Fi LAN bridge** is **opt-in**, binds exclusively to private RFC1918 Wi-Fi/Hotspot interfaces (never cellular `rmnet*`), rejects non-private remote IPs, and forwards straight to `127.0.0.1:8080` so Bearer auth is always enforced.
+- **Bluetooth RFCOMM bridge** is **opt-in**, requires OS-level encrypted Bluetooth pairing (`BLUETOOTH_CONNECT` on Android 12+), and also enforces the Bearer API key end-to-end.
+- Both wireless bridges shut down automatically when you unload the model or close Tarkh.
