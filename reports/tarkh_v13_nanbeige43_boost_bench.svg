@@ -1,0 +1,125 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 680" width="1240" height="680">
+  <defs>
+    <pattern id="grid24" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.8" opacity="0.65"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrDark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#18181B"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2D6A4F"/>
+    </marker>
+  </defs>
+
+  <rect width="1240" height="680" rx="18" fill="#F7F8FA"/>
+  <rect width="1240" height="680" rx="18" fill="url(#grid24)"/>
+  <rect x="0.75" y="0.75" width="1238.5" height="678.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
+
+  <rect x="32" y="24" width="517" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="48" cy="38" r="4.2" fill="#2D6A4F"/>
+  <text x="60" y="42" fill="#18181B" font-size="12" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">tarkh v1.3.0 · nanbeige4.3-3b-tarkh-boost · 0% pruned · 2.46 gib</text>
+  <text x="1208" y="42" fill="#71717A" font-size="12.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">rubentorney.com</text>
+
+  <text x="32" y="88" fill="#111111" font-size="27" font-weight="800" letter-spacing="-0.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Nanbeige4.3-3B-Tarkh-Boost — 5-Benchmark Quality (No-Think)</text>
+  <text x="32" y="112" fill="#52525B" font-size="13.5" font-weight="400" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">1:1 greedy eval: On-Policy STaR-RFT + Loop-Aware Hessian Mobile-GSQ-Q4_0 evaluated directly on real GGUF bytes.</text>
+  <rect x="32" y="132" width="376" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="54" y="182" fill="#111111" font-size="35" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">80.4%<tspan dx="4" font-size="15.5" font-weight="600" letter-spacing="0" fill="#52525B"> vs 70.6%</tspan></text>
+  <rect x="312" y="146" width="78" height="24" rx="8" fill="#2D6A4F"/>
+  <text x="351.0" y="162" fill="#FFFFFF" font-size="11.2" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">+9.8 PTS</text>
+  <rect x="54" y="198" width="192" height="23" rx="6" fill="#F4F4F5"/>
+  <text x="63" y="214" fill="#27272A" font-size="11.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">4-BIT GSQ-Q4_0 MACRO AVG</text>
+  <rect x="432" y="132" width="376" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="454" y="182" fill="#111111" font-size="35" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">100%<tspan dx="4" font-size="15.5" font-weight="600" letter-spacing="0" fill="#52525B"> (20/20)</tspan></text>
+  <rect x="719" y="146" width="71" height="24" rx="8" fill="#2D6A4F"/>
+  <text x="754.5" y="162" fill="#FFFFFF" font-size="11.2" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">+55 PTS</text>
+  <rect x="454" y="198" width="192" height="23" rx="6" fill="#F4F4F5"/>
+  <text x="463" y="214" fill="#27272A" font-size="11.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">TOOL-CALL-20 · REAL GGUF</text>
+  <rect x="832" y="132" width="376" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="854" y="182" fill="#111111" font-size="35" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">97.5%<tspan dx="4" font-size="15.5" font-weight="600" letter-spacing="0" fill="#52525B"> · 2.46 GiB</tspan></text>
+  <rect x="1104" y="146" width="86" height="24" rx="8" fill="#2D6A4F"/>
+  <text x="1147.0" y="162" fill="#FFFFFF" font-size="11.2" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">0% PRUNED</text>
+  <rect x="854" y="198" width="214" height="23" rx="6" fill="#F4F4F5"/>
+  <text x="863" y="214" fill="#27272A" font-size="11.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">BF16 RETENTION · -37.5% MSE</text>
+  <rect x="32" y="256" width="1176" height="374" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="56" y="286" fill="#111111" font-size="13" font-weight="700" letter-spacing="0.4" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">5 PUBLIC BENCHMARKS · EXACT 1:1 GREEDY (NO-THINK)</text>
+  <rect x="646" y="274" width="12" height="12" rx="3" fill="#D4D4D8"/>
+  <text x="664" y="284" fill="#27272A" font-size="11.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Base BF16 (6.3 GiB)</text>
+  <rect x="816" y="274" width="12" height="12" rx="3" fill="#71717A"/>
+  <text x="834" y="284" fill="#27272A" font-size="11.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Boost STaR-RFT BF16</text>
+  <rect x="991" y="274" width="12" height="12" rx="3" fill="#111111"/>
+  <text x="1009" y="284" fill="#27272A" font-size="11.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Mobile-GSQ-Q4_0 (2.46 GiB)</text>
+  <line x1="280.0" y1="302" x2="280.0" y2="602" stroke="#F4F4F5" stroke-width="1"/>
+  <text x="280.0" y="620" fill="#71717A" font-size="10.5" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">0%</text>
+  <line x1="465.0" y1="302" x2="465.0" y2="602" stroke="#F4F4F5" stroke-width="1"/>
+  <text x="465.0" y="620" fill="#71717A" font-size="10.5" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">25%</text>
+  <line x1="650.0" y1="302" x2="650.0" y2="602" stroke="#F4F4F5" stroke-width="1"/>
+  <text x="650.0" y="620" fill="#71717A" font-size="10.5" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">50%</text>
+  <line x1="835.0" y1="302" x2="835.0" y2="602" stroke="#F4F4F5" stroke-width="1"/>
+  <text x="835.0" y="620" fill="#71717A" font-size="10.5" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">75%</text>
+  <line x1="1020.0" y1="302" x2="1020.0" y2="602" stroke="#F4F4F5" stroke-width="1"/>
+  <text x="1020.0" y="620" fill="#71717A" font-size="10.5" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">100%</text>
+  <text x="56" y="341" fill="#111111" font-size="13" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">GSM8K-100 (Math)</text>
+  <rect x="280" y="316" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="316" width="673.4" height="11" rx="3" fill="#D4D4D8"/>
+  <text x="1034" y="325.5" fill="#52525B" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 91.0%</text>
+  <rect x="280" y="330" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="330" width="703.0" height="11" rx="3" fill="#71717A"/>
+  <text x="1034" y="339.5" fill="#52525B" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 95.0%</text>
+  <rect x="280" y="344" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="344" width="695.6" height="11" rx="3" fill="#111111"/>
+  <text x="1034" y="353.5" fill="#111111" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 94.0%</text>
+  <rect x="1106" y="326" width="80" height="22" rx="6" fill="#2D6A4F"/>
+  <text x="1146" y="341" fill="#FFFFFF" font-size="11" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">+3.0 pts</text>
+  <text x="56" y="399" fill="#111111" font-size="13" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">MATH-500-60 (Adv. Math)</text>
+  <rect x="280" y="374" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="374" width="456.3" height="11" rx="3" fill="#D4D4D8"/>
+  <text x="1034" y="383.5" fill="#52525B" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 61.7%</text>
+  <rect x="280" y="388" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="388" width="481.0" height="11" rx="3" fill="#71717A"/>
+  <text x="1034" y="397.5" fill="#52525B" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 65.0%</text>
+  <rect x="280" y="402" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="402" width="407.0" height="11" rx="3" fill="#111111"/>
+  <text x="1034" y="411.5" fill="#111111" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 55.0%</text>
+  <rect x="1106" y="384" width="80" height="22" rx="6" fill="#E4E4E7"/>
+  <text x="1146" y="399" fill="#27272A" font-size="11" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">-6.7 pts</text>
+  <text x="56" y="457" fill="#111111" font-size="13" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">HumanEval-164 (Code)</text>
+  <rect x="280" y="432" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="432" width="618.2" height="11" rx="3" fill="#D4D4D8"/>
+  <text x="1034" y="441.5" fill="#52525B" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 83.5%</text>
+  <rect x="280" y="446" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="446" width="609.1" height="11" rx="3" fill="#71717A"/>
+  <text x="1034" y="455.5" fill="#52525B" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 82.3%</text>
+  <rect x="280" y="460" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="460" width="600.1" height="11" rx="3" fill="#111111"/>
+  <text x="1034" y="469.5" fill="#111111" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 81.1%</text>
+  <rect x="1106" y="442" width="80" height="22" rx="6" fill="#E4E4E7"/>
+  <text x="1146" y="457" fill="#27272A" font-size="11" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">-2.4 pts</text>
+  <text x="56" y="515" fill="#111111" font-size="13" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">MBPP-100 (Code)</text>
+  <rect x="280" y="490" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="490" width="532.8" height="11" rx="3" fill="#D4D4D8"/>
+  <text x="1034" y="499.5" fill="#52525B" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 72.0%</text>
+  <rect x="280" y="504" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="504" width="555.0" height="11" rx="3" fill="#71717A"/>
+  <text x="1034" y="513.5" fill="#52525B" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 75.0%</text>
+  <rect x="280" y="518" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="518" width="532.8" height="11" rx="3" fill="#111111"/>
+  <text x="1034" y="527.5" fill="#111111" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 72.0%</text>
+  <rect x="1106" y="500" width="80" height="22" rx="6" fill="#F4F4F5"/>
+  <text x="1146" y="515" fill="#27272A" font-size="11" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">+0.0 pts</text>
+  <text x="56" y="573" fill="#111111" font-size="13" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Tool-Call-20 (JSON Agent)</text>
+  <rect x="280" y="548" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="548" width="333.0" height="11" rx="3" fill="#D4D4D8"/>
+  <text x="1034" y="557.5" fill="#52525B" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 45.0%</text>
+  <rect x="280" y="562" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="562" width="703.0" height="11" rx="3" fill="#71717A"/>
+  <text x="1034" y="571.5" fill="#52525B" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace"> 95.0%</text>
+  <rect x="280" y="576" width="740" height="11" rx="3" fill="#F4F4F5"/>
+  <rect x="280" y="576" width="740.0" height="11" rx="3" fill="#111111"/>
+  <text x="1034" y="585.5" fill="#111111" font-size="11" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">100.0%</text>
+  <rect x="1106" y="558" width="80" height="22" rx="6" fill="#2D6A4F"/>
+  <text x="1146" y="573" fill="#FFFFFF" font-size="11" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">+55.0 pts</text>
+  <text x="32" y="664" fill="#71717A" font-size="11" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">quanta_core v4.1 · 0-ULP verified (22/22 max_abs_diff=0.000000) · Loop-Aware Hessian GSQ-Q4_0 + WLS · 148 TileQ4_0_4r + 8 Q6_K anchors</text>
+</svg>

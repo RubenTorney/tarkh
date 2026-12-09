@@ -15,7 +15,10 @@ import 'package:quanta_app/domain/models/attachment.dart';
 import 'package:quanta_app/domain/models/chat_settings.dart';
 import 'package:quanta_app/domain/models/exposure_policy.dart';
 import 'package:quanta_app/main.dart';
+import 'package:quanta_app/ui/core/quanta_theme.dart';
 import 'package:quanta_app/ui/features/chat/chat_view_model.dart';
+import 'package:quanta_app/ui/features/models/engine_sheet.dart';
+import 'package:quanta_app/ui/features/models/handoff_sheet.dart';
 import 'package:quanta_app/ui/features/models/usb_dialog.dart';
 
 class _FakePrefsStore extends PrefsStore {
@@ -36,6 +39,25 @@ class _FakeNativeEngine extends NativeEngine {
 
   @override
   Future<String?> chatDirectory() async => null;
+
+  @override
+  Future<
+    ({
+      Uint8List bytes,
+      int width,
+      int height,
+      int originalBytes,
+      String mime,
+    })
+  >
+  compressImage(Uint8List bytes, {int maxDim = 1024, int quality = 82}) async =>
+      (
+        bytes: bytes,
+        width: 0,
+        height: 0,
+        originalBytes: bytes.lengthInBytes,
+        mime: 'image/jpeg',
+      );
 }
 
 class _FakeLlamaClient extends LlamaClient {
@@ -361,7 +383,9 @@ void main() {
       expect(find.text('adb -d forward tcp:8080 tcp:41234'), findsOneWidget);
       expect(find.text('http://127.0.0.1:8080/v1'), findsOneWidget);
       expect(find.text('test-session-key'), findsNothing);
-      await tester.tap(find.byTooltip('Show or hide API key'));
+      final revealBtn = find.byTooltip('Show or hide API key');
+      await tester.ensureVisible(revealBtn);
+      await tester.tap(revealBtn);
       await tester.pumpAndSettle();
       expect(find.text('test-session-key'), findsOneWidget);
     },
@@ -500,6 +524,27 @@ void main() {
       await tester.tap(find.text('Choose a GGUF model'));
       await tester.pumpAndSettle();
 
+      // Unified 3-tab Moteur IA Hub: Models (with inline RAM Library) | Share | Advanced
+      expect(find.byKey(const Key('hub_tab_models')), findsOneWidget);
+      expect(find.byKey(const Key('hub_tab_share')), findsOneWidget);
+      expect(find.byKey(const Key('hub_tab_advanced')), findsOneWidget);
+      expect(find.byKey(const Key('models_subtab_library')), findsOneWidget);
+
+      // Switch to inline RAM Library sub-tab without nested modal
+      await tester.tap(find.byKey(const Key('models_subtab_library')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('catalog_card_minicpm5_15b_a2_5b')), findsOneWidget);
+
+      // Switch to Share tab (USB-C / Bluetooth only — zero Wi-Fi)
+      await tester.tap(find.byKey(const Key('hub_tab_share')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('share_role_host')), findsOneWidget);
+      expect(find.byKey(const Key('share_role_client')), findsOneWidget);
+
+      // Switch to Advanced tab for Phone memory & cache controls
+      await tester.tap(find.byKey(const Key('hub_tab_advanced')));
+      await tester.pumpAndSettle();
+
       expect(find.text('Phone memory'), findsOneWidget);
       expect(find.text('Optimized ARM engine'), findsOneWidget);
       expect(find.text('Battery priority (unrestricted)'), findsOneWidget);
@@ -557,4 +602,442 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'Active vision exposes quick camera button and compression presets in attach sheet',
+    (tester) async {
+      final prefs = _FakePrefsStore()
+        .._stored = const ChatSettings(
+          host: '127.0.0.1',
+          port: 8080,
+          think: false,
+          visionEnabled: true,
+        );
+      final client = _VisionFakeLlamaClient();
+      final vm = ChatViewModel(
+        client: client,
+        prefsStore: prefs,
+        nativeEngine: _FakeNativeEngine(),
+      );
+      addTearDown(vm.dispose);
+      await vm.init();
+
+      await tester.pumpWidget(QuantaApp(viewModel: vm));
+      await tester.pumpAndSettle();
+
+      expect(vm.effectiveVisionActive, isTrue);
+      // Quick camera button is directly accessible in the composer toolbar!
+      expect(find.byTooltip('Take a photo'), findsOneWidget);
+
+      // Opening attach sheet reveals 2x2 Local Tools grid + photo compression presets.
+      await tester.tap(find.byTooltip('Attach'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('tool_tile_browser_use')), findsNothing);
+      expect(find.byKey(const Key('tool_tile_image_studio')), findsNothing);
+      expect(find.byKey(const Key('tool_tile_camera')), findsOneWidget);
+      expect(find.byKey(const Key('tool_tile_document')), findsOneWidget);
+      expect(find.byKey(const Key('tool_strip_share')), findsOneWidget);
+      expect(find.text('Optimal · 1024px'), findsOneWidget);
+      expect(find.text('Eco · 768px'), findsOneWidget);
+      expect(find.text('HD · 1536px'), findsOneWidget);
+      expect(find.text('Take a photo'), findsOneWidget);
+
+      // Verify prepareCompressedImage returns valid JPEG attachment fallback on host.
+      final prep = await vm.prepareCompressedImage(
+        name: 'sample.jpg',
+        fallbackMime: 'image/jpeg',
+        rawBytes: Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xD9]),
+      );
+      expect(prep.attachment.isImage, isTrue);
+      expect(prep.attachment.size, 4);
+    },
+  );
+
+  testWidgets(
+    'v1.5 Compute Server dialog switches cleanly across USB-C and Bluetooth (Wi-Fi disabled)',
+    (tester) async {
+      var btOn = false;
+      RemoteBridgeStatus makeStatus() => RemoteBridgeStatus(
+        enginePort: 8080,
+        btSupported: true,
+        btAdapterOn: true,
+        btPermissionGranted: true,
+        btEnabled: btOn,
+        btDeviceName: 'Galaxy S24 Ultra',
+        btPeerName: btOn ? 'ruben-linux' : null,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: UsbDialog(
+              session: (
+                port: 8080,
+                key: 'tk-testkey1234567890123456',
+                projector: null,
+              ),
+              onLoadBridgeStatus: () async => makeStatus(),
+              onSetBluetoothBridge: (enabled) async {
+                btOn = enabled;
+                return makeStatus();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Wi-Fi tab is disabled/hidden
+      expect(find.text('Wi-Fi'), findsNothing);
+
+      // Default USB-C tab shows ADB forward, auto-reconnect watchdog & loopback endpoint
+      expect(find.text('adb -d forward tcp:8080 tcp:8080'), findsOneWidget);
+      expect(
+        find.text('python3 bin/tarkh-bridge.py --usb --phone-port 8080 --port 8080'),
+        findsOneWidget,
+      );
+      expect(find.text('http://127.0.0.1:8080/v1'), findsOneWidget);
+
+      // Switch to Bluetooth tab & toggle RFCOMM bridge ON
+      await tester.tap(find.text('Bluetooth'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('python3 bin/tarkh-bridge.py --bt auto --port 8080'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(btOn, isTrue);
+      expect(find.text('● :8080 · 2x'), findsOneWidget);
+      expect(find.textContaining('ruben-linux'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'EngineSheet Share UI exposes 3-tab Bluetooth | USB-C | Wi-Fi LAN (opt-in OFF by default) + discoverable + USB Web UI + HandoffSheet Web QR gating',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      const channel = MethodChannel('test/quanta-share-3tab');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      var btOn = false;
+      var wifiOn = false;
+      var discoverableCalled = 0;
+
+      Map<String, Object?> makeBridgeMap() => {
+        'enginePort': 43120,
+        'usbPort': 8080,
+        'lanIp': '192.168.1.42',
+        'wifiEnabled': wifiOn,
+        'wifiHost': wifiOn ? '192.168.1.42' : null,
+        'wifiPort': wifiOn ? 8080 : 0,
+        'btSupported': true,
+        'btAdapterOn': true,
+        'btPermissionGranted': true,
+        'btEnabled': btOn,
+        'btDeviceName': 'Galaxy S24 Ultra',
+      };
+
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'available':
+            return true;
+          case 'chatDirectory':
+            return null;
+          case 'list':
+            return [
+              {
+                'id': 'minicpm5.gguf',
+                'name': 'MiniCPM5-15B.gguf',
+                'bytes': 5000000000,
+                'projector': false,
+                'parts': 1,
+              },
+            ];
+          case 'start':
+            return {'port': 43120, 'key': 'tk-activekey12345678901234'};
+          case 'status':
+            return {'running': true};
+          case 'memory':
+            return {
+              'available': 6 * 1073741824,
+              'total': 12 * 1073741824,
+              'loaded': true,
+              'optimized': true,
+            };
+          case 'bridgeStatus':
+            return makeBridgeMap();
+          case 'setBluetoothBridge':
+            btOn = call.arguments['enabled'] == true;
+            return makeBridgeMap();
+          case 'setWifiBridge':
+            wifiOn = call.arguments['enabled'] == true;
+            return makeBridgeMap();
+          case 'requestBluetoothDiscoverable':
+            discoverableCalled++;
+            return true;
+          case 'setAutoUnloadOnExit':
+            return makeBridgeMap();
+        }
+        return null;
+      });
+
+      final prefs = _FakePrefsStore()
+        .._stored = const ChatSettings(useEmbedded: true);
+      final vm = ChatViewModel(
+        client: _SlotClient(),
+        prefsStore: prefs,
+        nativeEngine: NativeEngine(channel: channel),
+      );
+      addTearDown(() {
+        vm.dispose();
+        messenger.setMockMethodCallHandler(channel, null);
+        debugDefaultTargetPlatformOverride = null;
+      });
+
+      await vm.init();
+      await vm.loadModel(vm.localFiles.first);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: QuantaTheme.light(),
+          home: Scaffold(
+            body: EngineSheet(
+              viewModel: vm,
+              initialTab: EngineHubTab.share,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 3-tab transport bar: Bluetooth | USB-C | Wi-Fi LAN
+      expect(find.byKey(const Key('host_transport_bt')), findsOneWidget);
+      expect(find.byKey(const Key('host_transport_usb')), findsOneWidget);
+      expect(find.byKey(const Key('host_transport_wifi')), findsOneWidget);
+
+      // Bluetooth tab: 1-tap Make visible (Pair PC) button calls requestBluetoothDiscoverable
+      expect(find.byKey(const Key('host_bt_discoverable_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('host_bt_discoverable_btn')));
+      await tester.pumpAndSettle();
+      expect(discoverableCalled, 1);
+
+      // USB-C tab: 1-command adb forward + zero-install Web UI URL http://127.0.0.1:8080/
+      await tester.tap(find.byKey(const Key('host_transport_usb')));
+      await tester.pumpAndSettle();
+      expect(find.text('adb -d forward tcp:8080 tcp:8080'), findsOneWidget);
+      expect(find.text('http://127.0.0.1:8080/'), findsOneWidget);
+
+      // Wi-Fi LAN tab: explicitly OFF by default, shows URL & QR when opted in
+      await tester.tap(find.byKey(const Key('host_transport_wifi')));
+      await tester.pumpAndSettle();
+      expect(wifiOn, isFalse);
+      expect(find.text('http://192.168.1.42:8080/'), findsNothing);
+      await tester.tap(find.byKey(const Key('host_wifi_switch')));
+      await tester.pumpAndSettle();
+      expect(wifiOn, isTrue);
+      expect(find.text('http://192.168.1.42:8080/'), findsOneWidget);
+
+      // HandoffSheet Web QR gating: Web/App QR switcher hidden when Wi-Fi OFF, shown when Wi-Fi ON
+      await vm.setWifiBridge(false);
+      await vm.setBluetoothBridge(true);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: QuantaTheme.light(),
+          home: Scaffold(body: HandoffSheet(viewModel: vm)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('handoff_qr_mode_switcher')), findsNothing);
+
+      await vm.setWifiBridge(true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('handoff_qr_mode_switcher')), findsOneWidget);
+    },
+  );
+
+  test(
+    'Issue #6: Qwen4-35B-A3B supports native Quanta Core Vision (mmproj) toggle while MiniCPM5 stays text-only',
+    () async {
+      final startedProjectors = <String?>[];
+      var serverVision = false;
+      final qwen4 = const LocalModel(
+        id: 'folder:models/Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf',
+        name: 'Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf',
+        bytes: 10000000000,
+        isProjector: false,
+        isCompanion: false,
+        parts: 1,
+        source: 'folder',
+      );
+      final mmproj = const LocalModel(
+        id: 'folder:models/mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+        name: 'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+        bytes: 600000000,
+        isProjector: true,
+        isCompanion: false,
+        parts: 1,
+        source: 'folder',
+      );
+      final minicpm5 = const LocalModel(
+        id: 'folder:models/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E.gguf',
+        name: 'MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E.gguf',
+        bytes: 5100000000,
+        isProjector: false,
+        isCompanion: false,
+        parts: 1,
+        source: 'folder',
+      );
+
+      expect(qwen4.requiresQuantaCore, isTrue);
+      expect(qwen4.supportsQuantaCoreVision, isTrue);
+      expect(qwen4.supportsLocalVision, isTrue);
+      expect(minicpm5.requiresQuantaCore, isTrue);
+      expect(minicpm5.supportsQuantaCoreVision, isFalse);
+      expect(minicpm5.supportsLocalVision, isFalse);
+
+      final native = _Qwen4VisionFakeNativeEngine(
+        files: [qwen4, mmproj, minicpm5],
+        onStart: (projectorId) {
+          startedProjectors.add(projectorId);
+          serverVision = projectorId == null || projectorId.isNotEmpty;
+        },
+      );
+      final client = _DynamicVisionFakeLlamaClient(() => serverVision);
+      final prefs = _FakePrefsStore();
+      await prefs.save(const ChatSettings(useEmbedded: true, visionEnabled: false));
+      final vm = ChatViewModel(
+        client: client,
+        prefsStore: prefs,
+        nativeEngine: native,
+      );
+      addTearDown(vm.dispose);
+      await vm.init();
+
+      // Load Qwen4 in default text-only mode (visionEnabled=false) -> availableOff because mmproj exists!
+      await vm.loadModel(qwen4);
+      expect(startedProjectors.last, '');
+      expect(vm.visionStatus, VisionAvailability.availableOff);
+      expect(vm.isLocalQuantaCoreTextOnly, isFalse);
+
+      // 1-Tap Vision toggle reloads Qwen4 with projectorId=null (autoProjector -> --mmproj) -> active!
+      await vm.toggleVision();
+      expect(startedProjectors.last, isNull);
+      expect(vm.visionStatus, VisionAvailability.active);
+      expect(vm.effectiveVisionActive, isTrue);
+
+      // MiniCPM5 remains honestly text-only even with an mmproj in the library
+      await vm.loadModel(minicpm5, projectorId: '');
+      expect(vm.visionStatus, VisionAvailability.unavailable);
+      expect(vm.isLocalQuantaCoreTextOnly, isTrue);
+    },
+  );
+}
+
+class _Qwen4VisionFakeNativeEngine extends _FakeNativeEngine {
+  _Qwen4VisionFakeNativeEngine({required this.files, required this.onStart});
+  final List<LocalModel> files;
+  final void Function(String? projectorId) onStart;
+
+  @override
+  Future<bool> available() async => true;
+
+  @override
+  Future<void> setLanguage(AppLanguage language) async {}
+
+  @override
+  Future<RemoteBridgeStatus> setAutoUnloadOnExit(bool enabled) async =>
+      const RemoteBridgeStatus();
+
+  @override
+  Future<String?> getInitialDeepLink() async => null;
+
+  @override
+  Future<List<LocalModel>> list() async => files;
+
+  @override
+  Future<ModelDirectories?> modelDirectories() async => null;
+
+  @override
+  Future<EngineMemory> memory() async => (
+        available: 8 * 1024 * 1024 * 1024,
+        total: 12 * 1024 * 1024 * 1024,
+        model: null,
+        kind: null,
+        loaded: true,
+        optimized: true,
+        cacheBytes: 0,
+        cacheLimit: 0,
+        thermalStatus: 0,
+        thermalHeadroom: null,
+        ignoringBatteryOptimizations: true,
+        quantaCoreIsa: 'i8mm',
+        swapUsed: 0,
+        vkLockedMib: 0,
+      );
+
+  @override
+  Future<RemoteBridgeStatus> bridgeStatus() async => const RemoteBridgeStatus();
+
+  @override
+  Future<({bool running, String? error})> status() async =>
+      (running: true, error: null);
+
+  @override
+  Future<void> keepAwake(bool on) async {}
+
+  @override
+  Future<EngineSession> start({
+    required String id,
+    required String? projectorId,
+    required int contextSize,
+    required int threads,
+    required int prefillThreads,
+    required KvCacheFormat kvCacheFormat,
+    bool useGpuPrefill = false,
+    bool longContextTurbo = false,
+    String codecSpec = 'full',
+    int ramReserveGib = -1,
+  }) async {
+    onStart(projectorId);
+    return (
+      port: 8080,
+      key: 'tk-test-qwen4-vision',
+      projector: projectorId == '' ? null : 'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+    );
+  }
+}
+
+class _DynamicVisionFakeLlamaClient extends _FakeLlamaClient {
+  _DynamicVisionFakeLlamaClient(this._visionEnabled)
+      : super(engineSupportsBenchmark: true);
+  final bool Function() _visionEnabled;
+
+  @override
+  Future<List<ServedModel>> fetchModels(
+    ExposurePolicy policy,
+    String apiKey, {
+    Duration timeout = const Duration(seconds: 6),
+  }) async => [
+    ServedModel(
+      id: 'quanta-local',
+      isLlamaCpp: true,
+      vision: _visionEnabled(),
+    ),
+  ];
+
+  @override
+  Future<LlamaCapabilities?> fetchLlamaCapabilities(
+    ExposurePolicy policy,
+    String apiKey,
+  ) async => LlamaCapabilities(vision: _visionEnabled());
+}
+
+class _VisionFakeLlamaClient extends _FakeLlamaClient {
+  _VisionFakeLlamaClient() : super(engineSupportsBenchmark: true);
+
+  @override
+  Future<LlamaCapabilities?> fetchLlamaCapabilities(
+    ExposurePolicy policy,
+    String apiKey,
+  ) async => const LlamaCapabilities(vision: true);
 }

@@ -28,6 +28,7 @@ class ChatStreamEvent {
     this.tokens,
     this.prefillMilliseconds,
     this.cachedPromptTokens,
+    this.promptTokens,
     this.prefillProgress,
   });
 
@@ -37,6 +38,7 @@ class ChatStreamEvent {
   final int? tokens;
   final double? prefillMilliseconds;
   final int? cachedPromptTokens;
+  final int? promptTokens;
   final ({int processed, int total})? prefillProgress;
 }
 
@@ -510,6 +512,13 @@ class LlamaClient {
           : null;
       final timings = json['timings'] as Map<String, dynamic>?;
       final usage = json['usage'] as Map<String, dynamic>?;
+      final promptDetails = usage?['prompt_tokens_details'] as Map<String, dynamic>?;
+      final cachedN = (timings?['cache_n'] as num?)?.toInt() ??
+          (promptDetails?['cached_tokens'] as num?)?.toInt();
+      final evalPromptN = (timings?['prompt_n'] as num?)?.toInt();
+      final totalPromptN = evalPromptN != null
+          ? evalPromptN + (cachedN ?? 0)
+          : (usage?['prompt_tokens'] as num?)?.toInt();
       yield ChatStreamEvent(
         contentDelta: (msg?['content'] as String?) ?? '',
         reasoningDelta:
@@ -519,7 +528,8 @@ class LlamaClient {
             (timings?['predicted_n'] as num?)?.toInt() ??
             (usage?['completion_tokens'] as num?)?.toInt(),
         prefillMilliseconds: (timings?['prompt_ms'] as num?)?.toDouble(),
-        cachedPromptTokens: (timings?['cache_n'] as num?)?.toInt(),
+        cachedPromptTokens: cachedN,
+        promptTokens: totalPromptN,
       );
       return;
     }
@@ -559,7 +569,13 @@ class LlamaClient {
           (timings?['predicted_n'] as num?)?.toInt() ??
           (usage?['completion_tokens'] as num?)?.toInt();
       final prefill = (timings?['prompt_ms'] as num?)?.toDouble();
-      final cached = (timings?['cache_n'] as num?)?.toInt();
+      final promptDetails = usage?['prompt_tokens_details'] as Map<String, dynamic>?;
+      final cached = (timings?['cache_n'] as num?)?.toInt() ??
+          (promptDetails?['cached_tokens'] as num?)?.toInt();
+      final evalPrompt = (timings?['prompt_n'] as num?)?.toInt();
+      final totalPrompt = evalPrompt != null
+          ? evalPrompt + (cached ?? 0)
+          : (usage?['prompt_tokens'] as num?)?.toInt();
       final progress = chunk['prompt_progress'];
       final total = progress is Map ? progress['total'] : null;
       final processed = progress is Map ? progress['processed'] : null;
@@ -573,6 +589,7 @@ class LlamaClient {
           tok != null ||
           prefill != null ||
           cached != null ||
+          totalPrompt != null ||
           prefillProgress != null) {
         yield ChatStreamEvent(
           contentDelta: contentDelta,
@@ -581,6 +598,7 @@ class LlamaClient {
           tokens: tok,
           prefillMilliseconds: prefill,
           cachedPromptTokens: cached,
+          promptTokens: totalPrompt,
           prefillProgress: prefillProgress,
         );
       }

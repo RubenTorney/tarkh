@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 580" width="1280" height="580">
+  <defs>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#E4E4E7" stroke-width="0.8" stroke-opacity="0.52"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="4" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrowDark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#18181B"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#2D6A4F"/>
+    </marker>
+    <style>
+      .sans { font-family: 'Inter', 'SF Pro Display', 'Helvetica Neue', Arial, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace; }
+    </style>
+  </defs>
+  <rect width="1280" height="580" fill="#F7F8FA"/>
+  <rect width="1280" height="580" fill="url(#grid)"/>
+
+  <!-- Header -->
+  <rect x="44" y="34" width="248" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="62" cy="48" r="4.5" fill="#2D6A4F"/>
+  <text x="74" y="52.5" class="mono" font-size="11.5" font-weight="700" fill="#18181B">tarkh v1.3.0 · compute bridge</text>
+
+  <rect x="960" y="34" width="276" height="28" rx="14" fill="#EAF4EE" stroke="#2D6A4F" stroke-opacity="0.28"/>
+  <text x="1098" y="52.5" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#2D6A4F">USB-C FREE FOR 45W PD CHARGING</text>
+
+  <text x="44" y="102" class="sans" font-size="30" font-weight="800" letter-spacing="-0.8" fill="#111111">3-Mode Mobile Compute Server: USB-C · Wi-Fi LAN · Bluetooth</text>
+  <text x="44" y="128" class="sans" font-size="14.5" fill="#52525B">Zero model reload on transport switch — quanta_core stays locked on 127.0.0.1:8080 with Bearer API key enforcement.</text>
+
+  <!-- LEFT CARD: ANDROID PHONE -->
+  <g filter="url(#cardShadow)">
+    <rect x="44" y="156" width="320" height="364" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  </g>
+  <rect x="64" y="176" width="280" height="44" rx="10" fill="#111111"/>
+  <text x="80" y="196" class="sans" font-size="13.5" font-weight="700" fill="#FAFAFA">Android Flagship · Tarkh App</text>
+  <text x="80" y="212" class="mono" font-size="10.5" fill="#A1A1AA">quanta_core · Dual-ISA i8mm · 0 swap</text>
+
+  <!-- Core Daemon Box -->
+  <rect x="64" y="236" width="280" height="106" rx="12" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="80" y="258" class="mono" font-size="11.5" font-weight="700" fill="#111111">libquanta_core_i8mm.so</text>
+  <text x="80" y="278" class="mono" font-size="11" fill="#52525B">Bind: 127.0.0.1:8080 (loopback)</text>
+  <text x="80" y="296" class="mono" font-size="11" fill="#52525B">Auth: Bearer tk-******** (always on)</text>
+  <text x="80" y="314" class="mono" font-size="11" fill="#2D6A4F" font-weight="700">RAM: Vulkan KGSL lock · 0 kB ZRAM</text>
+  <text x="80" y="332" class="mono" font-size="10.5" fill="#71717A">API: /v1/chat/completions + tools</text>
+
+  <!-- RemoteBridge.kt Box -->
+  <rect x="64" y="356" width="280" height="88" rx="12" fill="#FFFFFF" stroke="#18181B" stroke-width="1.2"/>
+  <text x="80" y="378" class="mono" font-size="11.5" font-weight="700" fill="#111111">RemoteBridge.kt (Zero-Reload)</text>
+  <text x="80" y="397" class="sans" font-size="12" fill="#52525B">Live toggles inside EngineForegroundService</text>
+  <text x="80" y="415" class="mono" font-size="10.5" fill="#52525B">PARTIAL_WAKE_LOCK + WIFI_LOW_LATENCY</text>
+  <text x="80" y="432" class="mono" font-size="10.5" fill="#2D6A4F" font-weight="700">No cellular exposure (RFC1918 / paired BT)</text>
+
+  <!-- Charging Pill -->
+  <rect x="64" y="460" width="280" height="40" rx="10" fill="#EAF4EE" stroke="#2D6A4F" stroke-opacity="0.35"/>
+  <text x="204" y="484.5" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#2D6A4F">⚡ USB-C Wall Charger 25W–45W PD</text>
+
+  <!-- CENTER: 3 TRANSPORT LANES -->
+  <!-- Lane 1: USB-C -->
+  <g filter="url(#cardShadow)">
+    <rect x="424" y="156" width="432" height="106" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  </g>
+  <rect x="442" y="172" width="66" height="22" rx="6" fill="#18181B"/>
+  <text x="475" y="187" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#FAFAFA">MODE 1</text>
+  <text x="520" y="187.5" class="sans" font-size="15.5" font-weight="700" fill="#111111">USB-C ADB Loopback</text>
+  <rect x="748" y="172" width="92" height="22" rx="11" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="794" y="187" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#52525B">0% NETWORK</text>
+  <text x="442" y="214" class="mono" font-size="11.5" fill="#18181B">adb -d forward tcp:8080 tcp:8080</text>
+  <text x="442" y="236" class="sans" font-size="12" fill="#52525B">Lowest latency (&lt;0.3 ms) · Air-gapped local loopback · RAM Boost script</text>
+
+  <!-- Lane 2: Wi-Fi LAN -->
+  <g filter="url(#cardShadow)">
+    <rect x="424" y="285" width="432" height="106" rx="14" fill="#FFFFFF" stroke="#2D6A4F" stroke-width="1.4"/>
+  </g>
+  <rect x="442" y="301" width="66" height="22" rx="6" fill="#2D6A4F"/>
+  <text x="475" y="316" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#FFFFFF">MODE 2</text>
+  <text x="520" y="316.5" class="sans" font-size="15.5" font-weight="700" fill="#111111">Wi-Fi LAN + mDNS</text>
+  <rect x="752" y="301" width="88" height="22" rx="11" fill="#EAF4EE"/>
+  <text x="796" y="316" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#2D6A4F">45W PD FREE</text>
+  <text x="442" y="343" class="mono" font-size="11.5" fill="#18181B">http://192.168.x.x:8080/v1  ·  _tarkh._tcp</text>
+  <text x="442" y="365" class="sans" font-size="11.2" fill="#52525B">Private Wi-Fi / Hotspot IP only · TCP_NODELAY SSE · 1-tap presets</text>
+
+  <!-- Lane 3: Bluetooth RFCOMM -->
+  <g filter="url(#cardShadow)">
+    <rect x="424" y="414" width="432" height="106" rx="14" fill="#FFFFFF" stroke="#18181B" stroke-width="1.2"/>
+  </g>
+  <rect x="442" y="430" width="66" height="22" rx="6" fill="#27272A"/>
+  <text x="475" y="445" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#FAFAFA">MODE 3</text>
+  <text x="520" y="445.5" class="sans" font-size="15.5" font-weight="700" fill="#111111">Bluetooth RFCOMM (TKBT)</text>
+  <rect x="742" y="430" width="98" height="22" rx="11" fill="#EAF4EE"/>
+  <text x="791" y="445" text-anchor="middle" class="mono" font-size="10" font-weight="700" fill="#2D6A4F">NO WI-FI / USB</text>
+  <text x="442" y="472" class="mono" font-size="11.5" fill="#18181B">python3 bin/tarkh-bridge.py --bt auto --port 8080</text>
+  <text x="442" y="494" class="sans" font-size="11.2" fill="#52525B">Encrypted paired SPP · Multiplexed concurrent SSE · ~50k tok/s</text>
+
+  <!-- Arrows Phone -> Lanes -> PC -->
+  <line x1="364" y1="209" x2="420" y2="209" stroke="#18181B" stroke-width="2" marker-end="url(#arrowDark)"/>
+  <line x1="364" y1="338" x2="420" y2="338" stroke="#2D6A4F" stroke-width="2.2" marker-end="url(#arrowGreen)"/>
+  <line x1="364" y1="467" x2="420" y2="467" stroke="#18181B" stroke-width="2" marker-end="url(#arrowDark)"/>
+
+  <line x1="856" y1="209" x2="912" y2="209" stroke="#18181B" stroke-width="2" marker-end="url(#arrowDark)"/>
+  <line x1="856" y1="338" x2="912" y2="338" stroke="#2D6A4F" stroke-width="2.2" marker-end="url(#arrowGreen)"/>
+  <line x1="856" y1="467" x2="912" y2="467" stroke="#18181B" stroke-width="2" marker-end="url(#arrowDark)"/>
+
+  <!-- RIGHT CARD: DESKTOP CLIENTS -->
+  <g filter="url(#cardShadow)">
+    <rect x="916" y="156" width="320" height="364" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  </g>
+  <rect x="936" y="176" width="280" height="44" rx="10" fill="#18181B"/>
+  <text x="952" y="196" class="sans" font-size="13.5" font-weight="700" fill="#FAFAFA">Laptop / Workstation Clients</text>
+  <text x="952" y="212" class="mono" font-size="10.5" fill="#A1A1AA">Standard OpenAI /v1 · Native tool_calls</text>
+
+  <!-- Client Rows -->
+  <rect x="936" y="236" width="280" height="52" rx="10" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="952" y="258" class="sans" font-size="13.5" font-weight="700" fill="#111111">OpenCode · Agentic CLI</text>
+  <text x="952" y="276" class="mono" font-size="10.5" fill="#52525B">shell, write, webfetch · 1-tap JSON</text>
+
+  <rect x="936" y="298" width="280" height="52" rx="10" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="952" y="320" class="sans" font-size="13.5" font-weight="700" fill="#111111">Claude Code / Codex / Shell</text>
+  <text x="952" y="338" class="mono" font-size="10.5" fill="#52525B">OPENAI_BASE_URL + Bearer token</text>
+
+  <rect x="936" y="360" width="280" height="52" rx="10" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="952" y="382" class="sans" font-size="13.5" font-weight="700" fill="#111111">VS Code · Cline · Roo Code</text>
+  <text x="952" y="400" class="mono" font-size="10.5" fill="#52525B">Zero cloud bills · 100% private code</text>
+
+  <rect x="936" y="422" width="280" height="78" rx="10" fill="#111111"/>
+  <text x="952" y="445" class="mono" font-size="10" font-weight="700" fill="#40916C">● SAME MODEL ID ACROSS ALL MODES</text>
+  <text x="952" y="465" class="mono" font-size="11" fill="#FAFAFA">model: "quanta-local"</text>
+  <text x="952" y="484" class="mono" font-size="9.6" fill="#A1A1AA">Swap models on phone · PC config stays</text>
+
+  <!-- Footer -->
+  <text x="44" y="556" class="mono" font-size="11" fill="#71717A">Tarkh v1.3.0 · Verified: TKBT v1 loopback 4x concurrent SSE + 401 auth PASS · 36/36 Flutter tests · 28/28 C++ kernel tests</text>
+  <text x="1236" y="556" text-anchor="end" class="mono" font-size="11" fill="#71717A">github.com/RubenTorney/tarkh</text>
+</svg>

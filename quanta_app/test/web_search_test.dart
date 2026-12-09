@@ -76,4 +76,74 @@ void main() {
     expect(prompt, contains('[1] Nouvelle version (example.com)'));
     expect(prompt, contains('Question : Quelle est la nouveauté ?'));
   });
+
+  test('enriches referential follow-up queries with prior turn keywords', () {
+    final q = WebSearchService.buildContextualQuery(
+      'Et la batterie tient combien ?',
+      priorUserPrompts: const ['Prix et specs du Samsung Galaxy S24 Ultra'],
+    );
+    expect(q, contains('Samsung'));
+    expect(q, contains('Galaxy'));
+    expect(q, contains('Et la batterie tient combien ?'));
+
+    // Direct URLs stay untouched.
+    final urlQ = WebSearchService.buildContextualQuery(
+      'Résume https://example.com/a',
+      priorUserPrompts: const ['Autre sujet'],
+    );
+    expect(urlQ, 'Résume https://example.com/a');
+  });
+
+  test('skips noisy search for pure in-conversation meta follow-ups', () {
+    expect(
+      WebSearchService.shouldSkipSearchForFollowUp(
+        'Résume notre conversation en 3 points',
+        hasHistory: true,
+      ),
+      isTrue,
+    );
+    expect(
+      WebSearchService.shouldSkipSearchForFollowUp(
+        'Traduis ta réponse précédente en anglais',
+        hasHistory: true,
+      ),
+      isTrue,
+    );
+    // Explicit factual/fresh cue still triggers web search!
+    expect(
+      WebSearchService.shouldSkipSearchForFollowUp(
+        'Résume les dernières news sur Qwen4 en 2026',
+        hasHistory: true,
+      ),
+      isFalse,
+    );
+    // First turn (no history) never skips.
+    expect(
+      WebSearchService.shouldSkipSearchForFollowUp(
+        'Résume cet article',
+        hasHistory: false,
+      ),
+      isFalse,
+    );
+  });
+
+  test('formatSearchContext anchors prior history when hasHistory is true', () {
+    final prompt = WebSearchService.formatSearchContext(
+      userPrompt: 'Et son prix ?',
+      results: const [
+        WebSearchResult(
+          title: 'Tarifs 2026',
+          url: 'https://example.com/price',
+          snippet: 'À partir de 999 €.',
+          domain: 'example.com',
+        ),
+      ],
+      language: AppLanguage.fr,
+      now: DateTime.utc(2026, 12, 9),
+      hasHistory: true,
+    );
+    expect(prompt, contains('historique complet de la conversation'));
+    expect(prompt, contains('[1] Tarifs 2026 (example.com)'));
+    expect(prompt, contains('Question : Et son prix ?'));
+  });
 }

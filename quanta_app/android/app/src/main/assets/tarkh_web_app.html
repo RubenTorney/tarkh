@@ -1,0 +1,1200 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tarkh">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>Tarkh — Continuity Web</title>
+<style>
+:root{--bg:#f7f8fa;--surface:#ffffff;--fg:#111111;--muted:#71717a;--card:#f1f2f4;--border:#e4e4e7;--accent:#111111;--ok:#2d6a4f;--ok-bg:rgba(45,106,79,.11);--warn:#a16207;--warn-bg:#fef3c7;--danger:#b91c1c;--user:#111111;--user-fg:#ffffff;--code:#fafafa;--shadow:0 14px 40px rgba(0,0,0,.09);--bar-shadow:0 2px 10px rgba(0,0,0,.04)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0b0b0d;--surface:#121215;--fg:#fafafa;--muted:#a1a1aa;--card:#18181b;--border:#27272a;--accent:#fafafa;--ok:#86efac;--ok-bg:rgba(34,197,94,.14);--warn:#fcd34d;--warn-bg:rgba(245,158,11,.14);--danger:#f87171;--user:#fafafa;--user-fg:#09090b;--code:#0e0e11;--shadow:0 18px 48px rgba(0,0,0,.5);--bar-shadow:0 2px 12px rgba(0,0,0,.35)}}
+:root[data-theme="dark"]{--bg:#0b0b0d;--surface:#121215;--fg:#fafafa;--muted:#a1a1aa;--card:#18181b;--border:#27272a;--accent:#fafafa;--ok:#86efac;--ok-bg:rgba(34,197,94,.14);--warn:#fcd34d;--warn-bg:rgba(245,158,11,.14);--danger:#f87171;--user:#fafafa;--user-fg:#09090b;--code:#0e0e11;--shadow:0 18px 48px rgba(0,0,0,.5);--bar-shadow:0 2px 12px rgba(0,0,0,.35)}
+:root[data-theme="light"]{--bg:#f7f8fa;--surface:#ffffff;--fg:#111111;--muted:#71717a;--card:#f1f2f4;--border:#e4e4e7;--accent:#111111;--ok:#2d6a4f;--ok-bg:rgba(45,106,79,.11);--warn:#a16207;--warn-bg:#fef3c7;--danger:#b91c1c;--user:#111111;--user-fg:#ffffff;--code:#fafafa;--shadow:0 14px 40px rgba(0,0,0,.09);--bar-shadow:0 2px 10px rgba(0,0,0,.04)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:14.5px/1.55 -apple-system,BlinkMacSystemFont,"Inter","SF Pro Text",system-ui,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+@keyframes tarkhSweepIn{0%{transform:translateX(100vw) scale(.985);opacity:.25}100%{transform:translateX(0) scale(1);opacity:1}}
+@keyframes edgeSheen{0%{transform:translateX(0);opacity:.85}100%{transform:translateX(-100vw);opacity:0}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.app.sweep-in,.sheen{animation:none!important}}
+.sheen{position:fixed;top:0;right:0;width:3px;height:100vh;background:var(--fg);z-index:90;pointer-events:none;opacity:0}
+.sheen.active{animation:edgeSheen .54s cubic-bezier(.22,1,.36,1) forwards}
+.shell{display:flex;height:100%;width:100%;position:relative;overflow:hidden;background:var(--bg)}
+.app{display:flex;flex-direction:column;height:100%;flex:1;min-width:0;width:100%;max-width:min(940px,100vw);margin:0 auto;padding:max(14px,env(safe-area-inset-top)) 20px max(16px,env(safe-area-inset-bottom));gap:10px;background:transparent}
+.app.sweep-in{will-change:transform;animation:tarkhSweepIn .54s cubic-bezier(.22,1,.36,1) both}
+header{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border:1px solid var(--border);border-radius:14px;gap:10px;background:var(--surface);box-shadow:var(--bar-shadow);flex:none}
+.brand{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+.brand-text{min-width:0;flex:1;overflow:hidden}
+.dot{width:8px;height:8px;border-radius:99px;background:var(--muted);flex:none;transition:background .25s ease}
+.dot.ok{background:var(--ok);box-shadow:0 0 0 3px var(--ok-bg)}
+.dot.idle{background:var(--warn)}
+.dot.sleep{background:var(--muted);opacity:.45}
+.title-row{display:flex;align-items:center;gap:6px;min-width:0}
+.title{font-weight:750;letter-spacing:-0.025em;font-size:15.5px;flex:none}
+.badge{font:600 10px ui-monospace,SFMono-Regular,Menlo,monospace;padding:2px 7px;border-radius:999px;border:1px solid var(--border);background:var(--card);color:var(--muted);flex:none;white-space:nowrap}
+.badge.live{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 35%,transparent);background:var(--ok-bg)}
+.badge.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 35%,transparent);background:var(--warn-bg)}
+.sub{font-size:11.5px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.actions{display:flex;gap:6px;flex:none;align-items:center;justify-content:flex-end}
+button{font:inherit;border:1px solid var(--border);background:var(--card);color:var(--fg);border-radius:9px;padding:6px 10px;cursor:pointer;font-size:12.5px;font-weight:600;transition:transform .12s ease,opacity .15s ease,border-color .15s ease;white-space:nowrap;display:inline-flex;align-items:center;gap:5px}
+button:hover:not(:disabled){border-color:color-mix(in srgb,var(--fg) 35%,var(--border))}
+button:active{transform:scale(.97)}
+button.primary{background:var(--user);color:var(--user-fg);border-color:var(--user)}
+button.danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 35%,transparent);background:color-mix(in srgb,var(--danger) 8%,transparent)}
+button.on{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent);background:var(--ok-bg)}
+button.sm{padding:4px 9px;font-size:11.5px;border-radius:8px}
+button:disabled{opacity:.38;cursor:default;transform:none}
+.model-pill{max-width:250px;overflow:hidden;text-overflow:ellipsis;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;padding:5px 10px}
+.subbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 13px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--bar-shadow);font-size:12px;color:var(--muted);flex-wrap:wrap;flex:none}
+.subbar-left,.subbar-right{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0}
+.keybar{display:flex;gap:8px;align-items:center;padding:10px 13px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:var(--bar-shadow);flex-wrap:wrap;flex:none}
+.keybar input{flex:1;min-width:200px;border:1px solid var(--border);background:var(--bg);color:var(--fg);border-radius:8px;padding:7px 10px;font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+.keyhint{width:100%;font-size:11.5px;color:var(--muted)}
+main{flex:1;overflow-y:auto;padding:8px 4px 12px;display:flex;flex-direction:column;gap:12px;-webkit-overflow-scrolling:touch}
+.empty{margin:auto;text-align:center;max-width:520px;color:var(--muted);padding:24px 22px;background:var(--surface);border:1px solid var(--border);border-radius:16px;box-shadow:var(--bar-shadow)}
+.empty h2{color:var(--fg);margin:0 0 8px;font-size:20px;letter-spacing:-0.025em}
+.empty-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:16px}
+.standby{display:inline-flex;align-items:center;gap:7px;margin-top:14px;padding:5px 12px;border-radius:999px;border:1px solid var(--border);background:var(--card);font:600 11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg)}
+.sleep-card{margin:auto;text-align:center;max-width:440px;padding:24px 22px;border-radius:16px;border:1px solid var(--border);background:var(--surface);box-shadow:var(--shadow)}
+.sleep-card h2{margin:0 0 6px;font-size:18px;letter-spacing:-0.02em}
+.sleep-card p{margin:0 0 16px;color:var(--muted);font-size:13.5px}
+.msg{max-width:92%;padding:11px 15px;border-radius:14px;word-wrap:break-word}
+.msg.user{align-self:flex-end;background:var(--user);color:var(--user-fg);border-bottom-right-radius:4px;white-space:pre-wrap;box-shadow:var(--bar-shadow)}
+.msg.asst{align-self:flex-start;background:var(--surface);border:1px solid var(--border);padding:13px 16px;max-width:100%;width:100%;box-shadow:var(--bar-shadow)}
+.md p{margin:0 0 9px}.md p:last-child{margin-bottom:0}
+.md hr{border:0;border-top:1px solid var(--border);margin:12px 0}
+.md h1,.md h2,.md h3{margin:12px 0 6px;letter-spacing:-0.02em;line-height:1.3}.md h1{font-size:18px}.md h2{font-size:16px}.md h3{font-size:14.5px}
+.md ul,.md ol{margin:4px 0 10px;padding-left:20px}.md li{margin:2px 0}
+.md blockquote{margin:8px 0;padding:6px 12px;border-left:2.5px solid var(--fg);background:var(--card);border-radius:0 8px 8px 0;color:var(--muted)}
+.md table{width:100%;border-collapse:collapse;margin:8px 0;font-size:13px;overflow-x:auto;display:block}
+.md th,.md td{border:1px solid var(--border);padding:6px 9px;text-align:left}.md th{background:var(--card);font-weight:700}
+.md code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:var(--code);padding:1px 5px;border-radius:5px;border:1px solid var(--border)}
+.codewrap{margin:8px 0;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--code)}
+.codehead{display:flex;align-items:center;justify-content:space-between;padding:4px 10px;border-bottom:1px solid var(--border);font:600 11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted);background:var(--card)}
+.codewrap pre{margin:0;padding:10px 12px;overflow-x:auto;font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre}
+.codewrap pre code{background:transparent;border:0;padding:0;font-size:inherit}
+details.think{margin:0 0 8px;border:1px solid var(--border);border-radius:10px;padding:6px 10px;background:var(--card);font-size:12.5px;color:var(--muted)}
+details.think summary{cursor:pointer;font-weight:600;user-select:none}
+.meta{margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:8px;background:var(--card);border:1px solid var(--border)}
+.pill.hit{color:var(--ok);background:var(--ok-bg);border-color:color-mix(in srgb,var(--ok) 32%,transparent);font-weight:700}
+.barmini{width:22px;height:4px;border-radius:99px;background:var(--border);overflow:hidden;display:inline-block}
+.barmini>i{display:block;height:100%;background:var(--ok);border-radius:99px}
+.bar{padding:0;border:0;background:transparent;flex:none}
+.composer{display:flex;gap:8px;align-items:flex-end;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:7px 8px 7px 14px;box-shadow:0 4px 18px rgba(0,0,0,.06)}
+.composer:focus-within{border-color:color-mix(in srgb,var(--fg) 40%,var(--border))}
+textarea{flex:1;border:0;background:transparent;color:var(--fg);font:inherit;resize:none;max-height:160px;min-height:24px;padding:6px 0;outline:none}
+/* Drawers & Modals */
+.backdrop{position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:40;opacity:0;pointer-events:none;transition:opacity .2s ease}
+.backdrop.open{opacity:1;pointer-events:auto}
+.drawer{position:fixed;top:0;left:0;bottom:0;width:min(330px,88vw);background:var(--bg);border-right:1px solid var(--border);z-index:50;transform:translateX(-102%);transition:transform .25s cubic-bezier(.22,1,.36,1);display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.drawer.open{transform:translateX(0)}
+.drawer-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-bottom:1px solid var(--border)}
+.drawer-list{flex:1;overflow-y:auto;padding:10px;display:flex;flex-direction:column;gap:6px}
+.sess-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:9px 11px;border-radius:10px;border:1px solid var(--border);background:var(--card);cursor:pointer;text-align:left}
+.sess-item.active{border-color:var(--fg)}
+.sess-title{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sess-sub{font-size:11px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+/* Model Gallery Modal */
+.modal{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;padding:16px;pointer-events:none;opacity:0;transition:opacity .18s ease}
+.modal.open{pointer-events:auto;opacity:1}
+.modal-card{width:min(820px,100%);max-height:min(86vh,780px);background:var(--bg);border:1px solid var(--border);border-radius:16px;box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden}
+.modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 16px;border-bottom:1px solid var(--border)}
+.modal-toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--border)}
+.modal-toolbar input{flex:1;min-width:170px;border:1px solid var(--border);background:var(--bg);color:var(--fg);border-radius:8px;padding:6px 10px;font:13px inherit}
+.modal-toolbar select{border:1px solid var(--border);background:var(--bg);color:var(--fg);border-radius:8px;padding:5px 8px;font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
+.chips{display:flex;gap:5px;flex-wrap:wrap}
+.chip{padding:4px 9px;border-radius:999px;font-size:11.5px;border:1px solid var(--border);background:var(--bg);color:var(--muted);cursor:pointer}
+.chip.active{background:var(--user);color:var(--user-fg);border-color:var(--user)}
+.modal-body{flex:1;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:14px}
+.sec-title{font:700 11px ui-monospace,SFMono-Regular,Menlo,monospace;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:10px}
+.mcard{border:1px solid var(--border);border-radius:12px;padding:11px 13px;background:var(--card);display:flex;flex-direction:column;gap:7px}
+.mcard.active{border-color:var(--fg);box-shadow:inset 0 0 0 1px var(--fg)}
+.mcard-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.mcard-name{font-weight:700;font-size:13.5px;line-height:1.25}
+.mcard-meta{font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
+.mcard-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;padding-top:4px}
+.prog{height:6px;background:var(--border);border-radius:99px;overflow:hidden;margin-top:4px}
+.prog>i{display:block;height:100%;background:var(--fg);transition:width .25s ease}
+.dl-banner{padding:9px 14px;background:var(--card);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px}
+/* Settings Panel */
+.settings-grid{display:flex;flex-direction:column;gap:12px}
+.field label{display:flex;justify-content:space-between;font-size:12px;font-weight:600;margin-bottom:4px;color:var(--fg)}
+.field textarea,.field input[type="number"]{width:100%;border:1px solid var(--border);background:var(--card);color:var(--fg);border-radius:9px;padding:8px 10px;font:13px inherit}
+.field input[type="range"]{width:100%}
+.spinner{width:12px;height:12px;border:2px solid currentColor;border-top-color:transparent;border-radius:99px;display:inline-block;animation:spin .7s linear infinite}
+.toast{position:fixed;bottom:78px;left:50%;transform:translateX(-50%) translateY(14px);background:var(--user);color:var(--user-fg);padding:8px 14px;border-radius:999px;font-size:12.5px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s ease,transform .25s cubic-bezier(.22,1,.36,1);z-index:85;box-shadow:var(--shadow);max-width:90vw;text-align:center}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.hidden{display:none!important}
+@media(max-width:600px){
+  .app{padding:max(8px,env(safe-area-inset-top)) 10px max(10px,env(safe-area-inset-bottom));gap:7px}
+  header{padding:8px 10px;gap:6px;border-radius:12px}
+  .badge{display:none}
+  .actions button{padding:5px 7px;font-size:11px}
+  .model-pill{max-width:130px}
+  .subbar{padding:6px 10px;font-size:11px;border-radius:11px}
+  .grid{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div id="sheen" class="sheen"></div>
+<div id="backdrop" class="backdrop"></div>
+
+<aside id="drawer" class="drawer" aria-label="Sessions sauvegardées">
+  <div class="drawer-head">
+    <div style="min-width:0;flex:1">
+      <div style="font-weight:700;font-size:14.5px">Sessions</div>
+      <div class="sub">Stockées sur l'appareil serveur</div>
+    </div>
+    <button id="exportMdBtn" class="sm" title="Exporter en Markdown">↓ .md</button>
+    <button id="closeDrawer" class="sm">✕</button>
+  </div>
+  <div id="sessionList" class="drawer-list"></div>
+</aside>
+
+<div id="modelsModal" class="modal" role="dialog" aria-modal="true" aria-label="Galerie des modèles Tarkh">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div>
+        <div style="font-weight:750;font-size:15.5px;letter-spacing:-0.02em">Galerie des modèles · Tarkh</div>
+        <div id="ramBanner" class="sub">Inspection de l'appareil…</div>
+      </div>
+      <div style="display:flex;gap:6px">
+        <button id="refreshModelsBtn" class="sm">↻ Actualiser</button>
+        <button id="closeModelsBtn" class="sm">Fermer</button>
+      </div>
+    </div>
+    <div id="dlBanner" class="dl-banner hidden">
+      <div style="flex:1;min-width:0">
+        <div id="dlText" style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+        <div class="prog"><i id="dlBar" style="width:0%"></i></div>
+      </div>
+      <button id="cancelDlBtn" class="sm danger">Annuler</button>
+    </div>
+    <div class="modal-toolbar">
+      <input id="modelSearch" type="search" placeholder="Rechercher un modèle…">
+      <select id="ctxSelect" title="Taille du contexte">
+        <option value="2048">ctx 2K</option>
+        <option value="4096" selected>ctx 4K</option>
+        <option value="8192">ctx 8K</option>
+        <option value="16384">ctx 16K</option>
+      </select>
+      <select id="codecSelect" title="Vocabulaire actif">
+        <option value="latin" selected>Latin (rapide)</option>
+        <option value="full">Complet</option>
+      </select>
+      <div class="chips" id="ramChips">
+        <button class="chip active" data-filter="all">Tous</button>
+        <button class="chip" data-filter="installed">Installés</button>
+        <button class="chip" data-filter="6">≤ 6 Go</button>
+        <button class="chip" data-filter="8">8 Go</button>
+        <button class="chip" data-filter="12">12+ Go</button>
+      </div>
+    </div>
+    <div id="modelsBody" class="modal-body"></div>
+  </div>
+</div>
+
+<div id="settingsModal" class="modal" role="dialog" aria-modal="true" aria-label="Paramètres d'inférence">
+  <div class="modal-card" style="max-width:460px">
+    <div class="modal-head">
+      <div style="font-weight:750;font-size:15px">Paramètres d'inférence</div>
+      <button id="closeSettingsBtn" class="sm">Fermer</button>
+    </div>
+    <div class="modal-body">
+      <div class="settings-grid">
+        <div class="field">
+          <label for="sysPromptInput"><span>Prompt système</span><span class="sub">Optionnel</span></label>
+          <textarea id="sysPromptInput" rows="3" placeholder="Ex. Tu es un assistant technique concis et précis."></textarea>
+        </div>
+        <div class="field">
+          <label for="tempRange"><span>Température</span><span id="tempVal" class="sub">0.70</span></label>
+          <input id="tempRange" type="range" min="0" max="1.5" step="0.05" value="0.7">
+        </div>
+        <div class="field">
+          <label for="maxTokInput"><span>Tokens max par réponse</span><span class="sub">256–8192</span></label>
+          <input id="maxTokInput" type="number" min="64" max="8192" step="64" value="2048">
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px">
+          <button id="resetSettingsBtn" class="sm">Réinitialiser</button>
+          <button id="saveSettingsBtn" class="sm primary">Enregistrer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="shell">
+  <div id="app" class="app">
+    <header>
+      <div class="brand">
+        <button id="drawerBtn" title="Sessions sauvegardées">☰</button>
+        <span id="dot" class="dot"></span>
+        <div class="brand-text">
+          <div class="title-row">
+            <span class="title">Tarkh</span>
+            <span id="roleBadge" class="badge">USB-C</span>
+          </div>
+          <div id="status" class="sub">Connexion au téléphone…</div>
+        </div>
+      </div>
+      <div class="actions">
+        <button id="modelsBtn" class="model-pill" title="Ouvrir la galerie des modèles">⊞ Modèles</button>
+        <button id="thinkBtn" title="Mode raisonnement">Think: OFF</button>
+        <button id="newBtn" title="Nouvelle conversation">+ Chat</button>
+        <button id="shutdownBtn" class="danger" title="Décharger le modèle et libérer la RAM">⏻</button>
+      </div>
+    </header>
+
+    <div class="subbar">
+      <div class="subbar-left">
+        <span id="storageBadge">Serveur USB-C · Sauvegarde locale</span>
+        <button id="autoUnloadBtn" class="sm on" title="Décharge le modèle à la fermeture de l'onglet">Auto-veille : ON</button>
+      </div>
+      <div class="subbar-right">
+        <button id="settingsBtn" class="sm" title="Paramètres d'inférence">⚙</button>
+        <button id="themeBtn" class="sm" title="Thème clair / sombre">◐</button>
+        <button id="openAppBtn" class="sm" title="Ouvrir dans l'app native">App</button>
+        <button id="keyBtn" class="sm">Clé</button>
+      </div>
+    </div>
+
+    <div id="keybar" class="keybar hidden">
+      <input id="keyInput" type="password" placeholder="Clé API Bearer du serveur Tarkh (tk-...)">
+      <button id="saveKey" class="primary">Connecter</button>
+      <div class="keyhint">Copiez la clé dans Tarkh → Modèles → Partager (USB-C / Développeur) ou ouvrez l'URL avec <code>#key=tk-...</code>.</div>
+    </div>
+
+    <div id="pwaTip" class="keybar hidden" style="justify-content:space-between;font-size:12px;color:var(--muted)">
+      <span>Astuce iPad / Tablette : <b>Partager ⬆ → Sur l'écran d'accueil</b> pour le plein écran.</span>
+      <button id="closeTip" class="sm">OK</button>
+    </div>
+
+    <main id="chat"></main>
+
+    <div class="bar" id="composerBar">
+      <div class="composer">
+        <textarea id="input" rows="1" placeholder="Message à votre serveur Tarkh… (Entrée pour envoyer, Maj+Entrée pour nouvelle ligne)"></textarea>
+        <button id="send" class="primary">Envoyer</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let apiKey = localStorage.getItem('tarkh_key') || '';
+const queryParams = new URLSearchParams(location.search);
+
+if (location.hash && location.hash.includes('key=')) {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get('key')) {
+    apiKey = p.get('key');
+    localStorage.setItem('tarkh_key', apiKey);
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+} else if (queryParams.get('key')) {
+  apiKey = queryParams.get('key');
+  localStorage.setItem('tarkh_key', apiKey);
+  queryParams.delete('key');
+  const cleanSearch = queryParams.toString();
+  history.replaceState(null, '', location.pathname + (cleanSearch ? '?' + cleanSearch : ''));
+}
+
+function applyTheme(t) {
+  if (t === 'dark' || t === 'light') {
+    document.documentElement.dataset.theme = t;
+    localStorage.setItem('tarkh_theme', t);
+  } else {
+    delete document.documentElement.dataset.theme;
+    localStorage.removeItem('tarkh_theme');
+  }
+  const effectiveDark = document.documentElement.dataset.theme === 'dark' ||
+    (!document.documentElement.dataset.theme && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  $('themeBtn').textContent = effectiveDark ? '☀' : '☾';
+}
+applyTheme(localStorage.getItem('tarkh_theme') || '');
+
+let modelId = '';
+let hostDeviceName = 'Appareil Tarkh';
+let thinkOn = localStorage.getItem('tarkh_think') === '1';
+let autoUnload = true;
+let engineRunning = false;
+let serverReachable = false;
+let suppressAutoUnloadOnce = false;
+let currentSessionId = 'web-' + Date.now();
+let currentTitle = 'Nouvelle session';
+let historyMsgs = [];
+let savedSessions = [];
+let modelsData = null;
+let modelFilter = 'all';
+let loadingModelId = null;
+let abortCtrl = null;
+let evtSource = null;
+let standbyTimer = null;
+let dlPollTimer = null;
+let lastHandoffSeq = 0;
+let lastSweepAt = 0;
+let streamRaf = 0;
+
+let sysPrompt = localStorage.getItem('tarkh_sys') || '';
+let temperature = parseFloat(localStorage.getItem('tarkh_temp') || '0.7');
+let maxTokens = parseInt(localStorage.getItem('tarkh_maxtok') || '2048', 10);
+
+$('keyInput').value = apiKey;
+$('thinkBtn').classList.toggle('on', thinkOn);
+$('thinkBtn').textContent = thinkOn ? 'Think: ON' : 'Think: OFF';
+
+function showToast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 2800);
+}
+
+function triggerSweepIn() {
+  const now = performance.now();
+  if (now - lastSweepAt < 650) return;
+  lastSweepAt = now;
+  const app = $('app'), sheen = $('sheen');
+  app.classList.remove('sweep-in');
+  sheen.classList.remove('active');
+  void app.offsetWidth;
+  app.classList.add('sweep-in');
+  sheen.classList.add('active');
+}
+$('app').addEventListener('animationend', () => $('app').classList.remove('sweep-in'));
+$('sheen').addEventListener('animationend', () => $('sheen').classList.remove('active'));
+
+function esc(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+function renderInline(s) {
+  let h = esc(s);
+  h = h.replace(/`([^`]+)`/g, '<code>$1</code>');
+  h = h.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+  h = h.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, '$1<i>$2</i>');
+  return h;
+}
+
+function renderMd(raw) {
+  const blocks = [];
+  const text = String(raw || '').replace(/```([\w.+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+    const idx = blocks.length;
+    const clean = code.replace(/\n$/, '');
+    const lbl = lang ? esc(lang) : 'code';
+    blocks.push(
+      '<div class="codewrap"><div class="codehead"><span>' + lbl + '</span>' +
+      '<button type="button" class="sm copy-code" data-code="' + esc(clean) + '">Copier</button></div>' +
+      '<pre><code>' + esc(clean) + '</code></pre></div>'
+    );
+    return '\x00BLK' + idx + '\x00';
+  });
+  const lines = text.split('\n');
+  let out = [], inUl = false, inOl = false, tbl = [];
+  const flushLists = () => {
+    if (inUl) { out.push('</ul>'); inUl = false; }
+    if (inOl) { out.push('</ol>'); inOl = false; }
+  };
+  const flushTable = () => {
+    if (!tbl.length) return;
+    let html = '<table><thead><tr>' + tbl[0].map(c => '<th>' + renderInline(c) + '</th>').join('') + '</tr></thead><tbody>';
+    for (let i = 1; i < tbl.length; i++) {
+      html += '<tr>' + tbl[i].map(c => '<td>' + renderInline(c) + '</td>').join('') + '</tr>';
+    }
+    html += '</tbody></table>';
+    out.push(html);
+    tbl = [];
+  };
+  for (const ln of lines) {
+    const t = ln.trim();
+    if (/^\x00BLK\d+\x00$/.test(t)) {
+      flushLists(); flushTable();
+      out.push(t);
+      continue;
+    }
+    if (/^\|.*\|$/.test(t)) {
+      flushLists();
+      const cells = t.slice(1, -1).split('|').map(c => c.trim());
+      if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
+      tbl.push(cells);
+      continue;
+    }
+    flushTable();
+    const hm = t.match(/^(#{1,3})\s+(.+)$/);
+    if (hm) {
+      flushLists();
+      const lv = hm[1].length;
+      out.push('<h' + lv + '>' + renderInline(hm[2]) + '</h' + lv + '>');
+      continue;
+    }
+    const um = ln.match(/^\s*[-*•]\s+(.+)$/);
+    if (um) {
+      if (inOl) { out.push('</ol>'); inOl = false; }
+      if (!inUl) { out.push('<ul>'); inUl = true; }
+      out.push('<li>' + renderInline(um[1]) + '</li>');
+      continue;
+    }
+    const om = ln.match(/^\s*\d+[.)]\s+(.+)$/);
+    if (om) {
+      if (inUl) { out.push('</ul>'); inUl = false; }
+      if (!inOl) { out.push('<ol>'); inOl = true; }
+      out.push('<li>' + renderInline(om[1]) + '</li>');
+      continue;
+    }
+    flushLists();
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) {
+      out.push('<hr>');
+    } else if (t.startsWith('> ')) {
+      out.push('<blockquote>' + renderInline(t.slice(2)) + '</blockquote>');
+    } else if (t === '') {
+      out.push('');
+    } else {
+      out.push('<p>' + renderInline(ln) + '</p>');
+    }
+  }
+  flushLists(); flushTable();
+  let html = out.join('\n').replace(/\x00BLK(\d+)\x00/g, (_, i) => blocks[+i] || '');
+  return '<div class="md">' + html + '</div>';
+}
+
+function splitThink(raw, reas) {
+  let c = raw || '', r = reas || '';
+  c = c.replace(/<think>([\s\S]*?)<\/think>/g, (_, i) => { if (i.trim()) r += (r ? '\n' : '') + i.trim(); return ''; });
+  const o = c.indexOf('<think>');
+  if (o !== -1) { const part = c.slice(o + 7).trim(); if (part) r += (r ? '\n' : '') + part; c = c.slice(0, o); }
+  return { c: c.trimStart(), r: r.trim() };
+}
+
+function authHeaders(extra = {}) {
+  return apiKey ? { ...extra, 'Authorization': 'Bearer ' + apiKey } : { ...extra };
+}
+
+function shortModelName(name) {
+  if (!name) return 'Choisir un modèle';
+  return name.replace(/\.gguf$/i, '').replace(/-Tarkh-Boost-Mobile-/i, ' · ').slice(0, 30);
+}
+
+function syncHeader() {
+  const ready = serverReachable && engineRunning;
+  $('thinkBtn').disabled = !ready;
+  $('newBtn').disabled = !serverReachable;
+  $('shutdownBtn').disabled = !ready;
+  $('autoUnloadBtn').disabled = !serverReachable;
+  $('modelsBtn').textContent = ready ? ('⊞ ' + shortModelName(modelId)) : '⊞ Modèles';
+  $('modelsBtn').classList.toggle('primary', serverReachable && !engineRunning);
+  if (!serverReachable) {
+    $('dot').className = 'dot sleep';
+    $('roleBadge').textContent = 'HORS LIGNE';
+    $('roleBadge').className = 'badge';
+  } else if (engineRunning) {
+    $('dot').className = 'dot ok';
+    $('roleBadge').textContent = 'ACTIF';
+    $('roleBadge').className = 'badge live';
+    $('status').textContent = hostDeviceName + ' · ' + shortModelName(modelId || 'quanta-local');
+  } else {
+    $('dot').className = 'dot idle';
+    $('roleBadge').textContent = 'VEILLE';
+    $('roleBadge').className = 'badge warn';
+    $('status').textContent = hostDeviceName + ' · Aucun modèle chargé';
+  }
+}
+
+function buildAssistantHtml(m, idx) {
+  const sp = splitThink(m.content || '', m.reasoning || '');
+  const th = sp.r ? '<details class="think"' + (m.streaming ? ' open' : '') + '><summary>' + (m.streaming ? 'Raisonnement…' : 'Raisonnement') + '</summary><div style="white-space:pre-wrap;margin-top:6px">' + esc(sp.r) + '</div></details>' : '';
+  const hitHtml = (m.cacheN && m.cacheN > 0)
+    ? (() => {
+        const pct = (m.promptN && m.promptN >= m.cacheN) ? Math.round((m.cacheN / m.promptN) * 100) : null;
+        const lbl = pct !== null ? pct + '%' : (m.cacheN >= 1000 ? (m.cacheN / 1000).toFixed(1) + 'k' : m.cacheN);
+        const bar = pct !== null ? '<span class="barmini"><i style="width:' + Math.max(8, pct) + '%"></i></span>' : '';
+        return '<span class="pill hit">⚡ ' + lbl + bar + '</span>';
+      })()
+    : '';
+  const acts = !m.streaming ? (
+    '<button type="button" class="sm copy-msg" data-idx="' + idx + '">Copier</button>' +
+    (idx === historyMsgs.length - 1 ? '<button type="button" class="sm regen-msg">↻</button>' : '')
+  ) : '';
+  const meta = (m.meta || hitHtml || acts)
+    ? '<div class="meta">' + (m.meta ? '<span class="pill"><span class="dot ok" style="width:5px;height:5px"></span>' + esc(m.meta) + '</span>' : '') + hitHtml + acts + '</div>'
+    : '';
+  return th + renderMd(sp.c || (m.streaming ? '…' : '')) + meta;
+}
+
+function render(forceScroll = false) {
+  const box = $('chat');
+  const nearBottom = forceScroll || (box.scrollHeight - box.scrollTop - box.clientHeight < 120);
+  $('composerBar').classList.toggle('hidden', !engineRunning);
+  syncHeader();
+  if (!serverReachable) {
+    box.innerHTML =
+      '<div class="sleep-card">' +
+      '<h2>En attente du téléphone</h2>' +
+      '<p>Connectez votre téléphone Tarkh en USB-C (<code>adb -d forward tcp:8080 tcp:8080</code>) ou Wi-Fi, puis entrez la clé Bearer si demandée.</p>' +
+      '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">' +
+      '<button id="wakeBtn" class="primary">Reconnecter</button>' +
+      '<button id="openKeyBtn">Clé API</button>' +
+      '</div></div>';
+    if ($('wakeBtn')) $('wakeBtn').onclick = () => checkServer().then(ok => { if (ok) connectEvents(); });
+    if ($('openKeyBtn')) $('openKeyBtn').onclick = () => $('keybar').classList.remove('hidden');
+    return;
+  }
+  if (!engineRunning) {
+    box.innerHTML =
+      '<div class="sleep-card">' +
+      '<h2>Serveur prêt · RAM libérée</h2>' +
+      '<p>Connecté à <b>' + esc(hostDeviceName) + '</b>. Choisissez un modèle dans la galerie pour démarrer l\'inférence locale directement sur l\'appareil.</p>' +
+      '<button id="pickModelCta" class="primary">⊞ Ouvrir la Galerie des modèles</button>' +
+      '</div>';
+    if ($('pickModelCta')) $('pickModelCta').onclick = () => openModelsModal();
+    return;
+  }
+  if (!historyMsgs.length) {
+    box.innerHTML =
+      '<div class="empty">' +
+      '<h2>Tarkh Continuity</h2>' +
+      '<p>Inférence 100 % locale sur <b>' + esc(hostDeviceName) + '</b> avec <b>' + esc(modelId) + '</b>. Zéro cloud, conversations sauvegardées sur l\'appareil.</p>' +
+      '<div class="empty-actions">' +
+      '<button class="sm" data-quick="Écris une fonction Python propre pour parser un CSV avec guillemets échappés.">Code Python</button>' +
+      '<button class="sm" data-quick="Explique en 3 points concis comment fonctionne le décodage spéculatif sur mobile.">Expliquer</button>' +
+      '<button class="sm" id="emptyGalleryBtn">⊞ Changer de modèle</button>' +
+      '</div>' +
+      '<div class="standby"><span class="dot ok"></span> ' + esc(modelId) + '</div>' +
+      '</div>';
+    box.querySelectorAll('[data-quick]').forEach(b => {
+      b.onclick = () => { $('input').value = b.dataset.quick; sendMsg(); };
+    });
+    if ($('emptyGalleryBtn')) $('emptyGalleryBtn').onclick = () => openModelsModal();
+    return;
+  }
+  box.innerHTML = historyMsgs.map((m, idx) => {
+    if (m.role === 'user') return '<div class="msg user">' + esc(m.content) + '</div>';
+    return '<div class="msg asst" data-idx="' + idx + '">' + buildAssistantHtml(m, idx) + '</div>';
+  }).join('');
+  if (nearBottom) box.scrollTop = box.scrollHeight;
+}
+
+$('chat').addEventListener('click', e => {
+  const cp = e.target.closest('.copy-code');
+  if (cp) {
+    navigator.clipboard.writeText(cp.dataset.code || '').then(() => {
+      cp.textContent = 'Copié ✓';
+      setTimeout(() => { cp.textContent = 'Copier'; }, 1400);
+    });
+    return;
+  }
+  const cm = e.target.closest('.copy-msg');
+  if (cm) {
+    const m = historyMsgs[+cm.dataset.idx];
+    if (m) navigator.clipboard.writeText(splitThink(m.content, m.reasoning).c || m.content || '').then(() => showToast('Réponse copiée'));
+    return;
+  }
+  if (e.target.closest('.regen-msg') && !abortCtrl && historyMsgs.length >= 2) {
+    if (historyMsgs[historyMsgs.length - 1].role === 'assistant') historyMsgs.pop();
+    const lastUser = historyMsgs.pop();
+    if (lastUser && lastUser.role === 'user') {
+      $('input').value = lastUser.content;
+      sendMsg();
+    }
+  }
+});
+
+function scheduleStreamRender(idx, asst) {
+  if (streamRaf) return;
+  streamRaf = requestAnimationFrame(() => {
+    streamRaf = 0;
+    const box = $('chat');
+    const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight < 120);
+    const node = box.querySelector('.msg.asst[data-idx="' + idx + '"]');
+    if (node) {
+      node.innerHTML = buildAssistantHtml(asst, idx);
+      if (nearBottom) box.scrollTop = box.scrollHeight;
+    } else {
+      render(false);
+    }
+  });
+}
+
+// ── Model Gallery & Remote Switcher ──────────────────────────────────────────
+async function fetchModels() {
+  try {
+    const r = await fetch('/tarkh/models', { headers: authHeaders() });
+    if (!r.ok) return null;
+    modelsData = await r.json();
+    if (modelsData.deviceName) hostDeviceName = modelsData.deviceName;
+    engineRunning = !!modelsData.running;
+    if (modelsData.activeModelName) modelId = modelsData.activeModelName;
+    syncHeader();
+    renderModelsModal();
+    if (modelsData.download && modelsData.download.active) startDlPoll();
+    else stopDlPoll();
+    return modelsData;
+  } catch (_) { return null; }
+}
+
+function startDlPoll() {
+  if (dlPollTimer) return;
+  dlPollTimer = setInterval(fetchModels, 1500);
+}
+function stopDlPoll() {
+  if (dlPollTimer) { clearInterval(dlPollTimer); dlPollTimer = null; }
+}
+
+function fitBadge(minRam, totalRam) {
+  if (!totalRam) return '<span class="badge">' + minRam + ' Go min</span>';
+  if (totalRam + 0.6 >= minRam) return '<span class="badge live">Optimal · ' + minRam + ' Go</span>';
+  if (totalRam + 2.5 >= minRam) return '<span class="badge warn">Juste · ' + minRam + ' Go</span>';
+  return '<span class="badge">Lourd · ' + minRam + ' Go+</span>';
+}
+
+function renderModelsModal() {
+  const body = $('modelsBody');
+  if (!modelsData) {
+    body.innerHTML = '<div style="text-align:center;padding:24px;color:var(--muted)">Chargement de la galerie…</div>';
+    return;
+  }
+  const d = modelsData;
+  $('ramBanner').textContent = (d.deviceName || hostDeviceName) + ' · ' + (d.freeRamGb || 0) + ' Go libres / ' + (d.totalRamGb || 0) + ' Go RAM · ISA ' + (d.isa || 'arm64');
+
+  const dl = d.download || {};
+  if (dl.active) {
+    const pct = dl.total > 0 ? Math.min(100, Math.round((dl.bytes / dl.total) * 100)) : 0;
+    const mb = (dl.bytes / 1048576).toFixed(1);
+    const tot = dl.total > 0 ? ' / ' + (dl.total / 1048576).toFixed(0) + ' Mo (' + pct + '%)' : ' Mo';
+    $('dlText').textContent = 'Téléchargement sur le téléphone : ' + dl.fileName + ' · ' + mb + tot;
+    $('dlBar').style.width = pct + '%';
+    $('dlBanner').classList.remove('hidden');
+  } else {
+    $('dlBanner').classList.add('hidden');
+    if (dl.error) showToast('Téléchargement interrompu : ' + dl.error);
+  }
+
+  const q = ($('modelSearch').value || '').trim().toLowerCase();
+  const installed = (d.installed || []).filter(m => !q || m.name.toLowerCase().includes(q) || m.fileName.toLowerCase().includes(q));
+  const catalog = (d.catalog || []).filter(c => {
+    if (q && !(c.name + ' ' + c.provider + ' ' + c.badge + ' ' + c.quant).toLowerCase().includes(q)) return false;
+    if (modelFilter === 'installed') return !!c.installedId;
+    if (modelFilter === '6') return c.minRamGb <= 6;
+    if (modelFilter === '8') return c.minRamGb === 8;
+    if (modelFilter === '12') return c.minRamGb >= 12;
+    return true;
+  });
+
+  let html = '';
+  if (modelFilter === 'all' || modelFilter === 'installed') {
+    html += '<div><div class="sec-title">Installés sur ' + esc(d.deviceName || hostDeviceName) + ' (' + installed.length + ')</div>';
+    if (!installed.length) {
+      html += '<div class="sub" style="padding:8px 0">Aucun GGUF installé dans ' + esc(d.dropFolder || 'la bibliothèque') + '. Téléchargez un modèle ci-dessous.</div>';
+    } else {
+      html += '<div class="grid">' + installed.map(m => {
+        const isLoading = loadingModelId === m.id;
+        const btn = m.active
+          ? '<button class="sm on" disabled>Actif ✓</button>'
+          : '<button class="sm primary load-model-btn" data-id="' + esc(m.id) + '" ' + (loadingModelId ? 'disabled' : '') + '>' + (isLoading ? '<span class="spinner"></span> Chargement…' : 'Charger') + '</button>';
+        return '<div class="mcard' + (m.active ? ' active' : '') + '">' +
+          '<div class="mcard-top"><div class="mcard-name">' + esc(m.name) + '</div>' +
+          '<span class="badge">' + m.sizeGb.toFixed(2) + ' Go</span></div>' +
+          '<div class="mcard-meta">' + (m.tarkhNative ? 'Moteur Tarkh' : 'GGUF') + (m.hasVision ? ' · Vision ✓' : '') + ' · Local</div>' +
+          '<div class="mcard-foot"><span class="sub" style="max-width:190px">' + esc(m.fileName) + '</span>' + btn + '</div>' +
+          '</div>';
+      }).join('') + '</div>';
+    }
+    html += '</div>';
+  }
+
+  html += '<div><div class="sec-title">Galerie Tarkh v1.3.0 (' + catalog.length + ')</div><div class="grid">' +
+    catalog.map(c => {
+      let actionBtn = '';
+      if (c.active) {
+        actionBtn = '<button class="sm on" disabled>Actif ✓</button>';
+      } else if (c.installedId) {
+        const isLoading = loadingModelId === c.installedId;
+        actionBtn = '<button class="sm primary load-model-btn" data-id="' + esc(c.installedId) + '" ' + (loadingModelId ? 'disabled' : '') + '>' + (isLoading ? '<span class="spinner"></span> Chargement…' : 'Charger') + '</button>';
+      } else if (c.directDownload) {
+        actionBtn = '<button class="sm dl-model-btn" data-url="' + esc(c.url) + '" data-fn="' + esc(c.fileName) + '" ' + (dl.active ? 'disabled' : '') + '>↓ Télécharger</button>';
+      } else {
+        actionBtn = '<a href="' + esc(c.url) + '" target="_blank" rel="noopener" style="text-decoration:none"><button type="button" class="sm">Hugging Face ↗</button></a>';
+      }
+      return '<div class="mcard' + (c.active ? ' active' : '') + '">' +
+        '<div class="mcard-top"><div class="mcard-name">' + esc(c.name) + '</div>' + fitBadge(c.minRamGb, d.totalRamGb) + '</div>' +
+        '<div class="mcard-meta">' + esc(c.provider) + ' · ' + esc(c.params) + ' · ' + esc(c.quant) + ' · ' + c.sizeGb.toFixed(2) + ' Go</div>' +
+        '<div style="font-size:12px;color:var(--muted)">' + esc(c.badge) + '</div>' +
+        '<div class="mcard-foot"><span class="badge">' + (c.installedId ? 'Installé' : 'Disponible') + '</span>' + actionBtn + '</div>' +
+        '</div>';
+    }).join('') + '</div></div>';
+
+  body.innerHTML = html;
+}
+
+$('modelsBody').addEventListener('click', async e => {
+  const loadBtn = e.target.closest('.load-model-btn');
+  if (loadBtn) {
+    const id = loadBtn.dataset.id;
+    loadingModelId = id;
+    renderModelsModal();
+    showToast('Chargement du modèle sur ' + hostDeviceName + '…');
+    try {
+      const r = await fetch('/tarkh/models/load', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ id, context: parseInt($('ctxSelect').value, 10) || 4096, codec: $('codecSelect').value || 'latin' })
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+      modelId = j.model || modelId;
+      engineRunning = true;
+      closeModals();
+      render(true);
+      showToast('Modèle prêt : ' + shortModelName(modelId));
+      await fetchModels();
+    } catch (err) {
+      showToast('Erreur chargement : ' + (err.message || err));
+    } finally {
+      loadingModelId = null;
+      renderModelsModal();
+    }
+    return;
+  }
+  const dlBtn = e.target.closest('.dl-model-btn');
+  if (dlBtn) {
+    try {
+      const r = await fetch('/tarkh/models/download', {
+        method: 'POST',
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ url: dlBtn.dataset.url, fileName: dlBtn.dataset.fn })
+      });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+      showToast('Téléchargement lancé sur le téléphone');
+      await fetchModels();
+      startDlPoll();
+    } catch (err) {
+      showToast('Erreur téléchargement : ' + (err.message || err));
+    }
+  }
+});
+
+function openModelsModal() {
+  toggleDrawer(false);
+  $('settingsModal').classList.remove('open');
+  $('modelsModal').classList.add('open');
+  $('backdrop').classList.add('open');
+  fetchModels();
+}
+function openSettingsModal() {
+  toggleDrawer(false);
+  $('modelsModal').classList.remove('open');
+  $('sysPromptInput').value = sysPrompt;
+  $('tempRange').value = String(temperature);
+  $('tempVal').textContent = temperature.toFixed(2);
+  $('maxTokInput').value = String(maxTokens);
+  $('settingsModal').classList.add('open');
+  $('backdrop').classList.add('open');
+}
+function closeModals() {
+  $('modelsModal').classList.remove('open');
+  $('settingsModal').classList.remove('open');
+  $('drawer').classList.remove('open');
+  $('backdrop').classList.remove('open');
+}
+
+// ── Sessions ─────────────────────────────────────────────────────────────────
+function renderSessionsDrawer() {
+  const list = $('sessionList');
+  if (!savedSessions.length) {
+    list.innerHTML = '<div style="padding:18px;color:var(--muted);font-size:13px;text-align:center">Aucune session sauvegardée.</div>';
+    return;
+  }
+  list.innerHTML = savedSessions.map(s => {
+    const active = s.id === currentSessionId ? ' active' : '';
+    const n = Array.isArray(s.messages) ? s.messages.length : 0;
+    return '<div class="sess-item' + active + '" data-id="' + esc(s.id) + '">' +
+      '<div style="min-width:0;flex:1"><div class="sess-title">' + esc(s.title || 'Discussion') + '</div>' +
+      '<div class="sess-sub">' + n + ' msg · serveur</div></div>' +
+      '<button data-del="' + esc(s.id) + '" class="sm">✕</button>' +
+      '</div>';
+  }).join('');
+  list.querySelectorAll('.sess-item').forEach(el => {
+    el.onclick = e => {
+      if (e.target && e.target.dataset && e.target.dataset.del) return;
+      const s = savedSessions.find(x => x.id === el.dataset.id);
+      if (!s) return;
+      currentSessionId = s.id;
+      currentTitle = s.title || 'Discussion';
+      historyMsgs = (s.messages || []).map(m => ({ role: m.role, content: m.content || '', reasoning: m.reasoning || '', meta: m.meta || '' }));
+      closeModals();
+      render(true);
+    };
+  });
+  list.querySelectorAll('button[data-del]').forEach(btn => {
+    btn.onclick = async e => {
+      e.stopPropagation();
+      const id = btn.dataset.del;
+      try {
+        const r = await fetch('/tarkh/sessions/' + encodeURIComponent(id), { method: 'DELETE', headers: authHeaders() });
+        if (r.ok) { savedSessions = savedSessions.filter(x => x.id !== id); renderSessionsDrawer(); }
+      } catch (_) {}
+    };
+  });
+}
+
+function toggleDrawer(open) {
+  if (open) {
+    $('modelsModal').classList.remove('open');
+    $('settingsModal').classList.remove('open');
+    loadServerSessions();
+  }
+  $('drawer').classList.toggle('open', open);
+  $('backdrop').classList.toggle('open', open);
+}
+
+async function loadServerSessions() {
+  try {
+    const r = await fetch('/tarkh/sessions', { headers: authHeaders() });
+    if (!r.ok) return;
+    const data = await r.json();
+    const arr = Array.isArray(data) ? data : (Array.isArray(data && data.sessions) ? data.sessions : null);
+    if (arr) { savedSessions = arr; renderSessionsDrawer(); }
+  } catch (_) {}
+}
+
+async function persistSessionOnServer() {
+  if (!historyMsgs.length || !serverReachable) return;
+  const firstUser = historyMsgs.find(m => m.role === 'user');
+  currentTitle = firstUser ? firstUser.content.slice(0, 48) : currentTitle;
+  const payload = {
+    id: currentSessionId,
+    title: currentTitle,
+    messages: historyMsgs.map(m => ({ role: m.role, content: m.content || '', reasoning: m.reasoning || '', meta: m.meta || '' }))
+  };
+  try {
+    await fetch('/tarkh/sessions', {
+      method: 'PUT',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload)
+    });
+  } catch (_) {}
+}
+
+// ── Continuity & SSE ─────────────────────────────────────────────────────────
+function updateAutoUnloadUi() {
+  const b = $('autoUnloadBtn');
+  b.textContent = 'Auto-veille : ' + (autoUnload ? 'ON' : 'OFF');
+  b.classList.toggle('on', autoUnload);
+}
+
+function applyHandoffPayload(data) {
+  if (!data) return;
+  if (typeof data.seq === 'number' && data.seq <= lastHandoffSeq) return;
+  if (typeof data.seq === 'number') lastHandoffSeq = data.seq;
+  serverReachable = true;
+  engineRunning = true;
+  stopStandbyPoll();
+  if (data.deviceName || data.hostName) hostDeviceName = data.deviceName || data.hostName;
+  if (data.model) modelId = data.model;
+  if (typeof data.autoUnloadOnExit === 'boolean') { autoUnload = data.autoUnloadOnExit; updateAutoUnloadUi(); }
+  if (Array.isArray(data.messages) && data.messages.length > 0) {
+    currentSessionId = data.chatId ? ('handoff-' + String(data.chatId)) : ('handoff-' + (data.ts || Date.now()));
+    currentTitle = data.title || 'Session transférée';
+    historyMsgs = data.messages.map(m => ({ role: m.role || 'user', content: m.content || '', reasoning: m.reasoning || '', meta: m.meta || '' }));
+    persistSessionOnServer();
+  }
+  render(true);
+  triggerSweepIn();
+  showToast('Session reçue depuis ' + hostDeviceName);
+  setTimeout(() => { if ($('input')) $('input').focus(); }, 350);
+}
+
+function startStandbyPoll() {
+  if (standbyTimer) return;
+  standbyTimer = setInterval(async () => {
+    const ok = await checkServer(true);
+    if (ok) { stopStandbyPoll(); connectEvents(); render(); }
+  }, 4000);
+}
+function stopStandbyPoll() {
+  if (standbyTimer) { clearInterval(standbyTimer); standbyTimer = null; }
+}
+
+function connectEvents() {
+  if (evtSource) { try { evtSource.close(); } catch (_) {} evtSource = null; }
+  const clientHint = /iPad/.test(navigator.userAgent) ? 'iPad Web' : (/Mac/.test(navigator.userAgent) ? 'Mac Web' : 'PC Web');
+  const qs = new URLSearchParams();
+  if (apiKey) qs.set('key', apiKey);
+  qs.set('client', clientHint);
+  const es = new EventSource('/tarkh/events?' + qs.toString());
+  evtSource = es;
+  const onReady = e => {
+    try {
+      const d = JSON.parse(e.data);
+      if (d.deviceName || d.hostName) hostDeviceName = d.deviceName || d.hostName;
+      if (d.model) modelId = d.model;
+      if (typeof d.running === 'boolean') engineRunning = d.running;
+      else if (d.model) engineRunning = true;
+      if (typeof d.autoUnloadOnExit === 'boolean') { autoUnload = d.autoUnloadOnExit; updateAutoUnloadUi(); }
+      serverReachable = true;
+      stopStandbyPoll();
+      render();
+    } catch (_) {}
+  };
+  es.addEventListener('ready', onReady);
+  es.addEventListener('connected', onReady);
+  es.addEventListener('handoff', e => { try { applyHandoffPayload(JSON.parse(e.data)); } catch (_) {} });
+  es.addEventListener('config', e => {
+    try {
+      const d = JSON.parse(e.data);
+      if (typeof d.autoUnloadOnExit === 'boolean') { autoUnload = d.autoUnloadOnExit; updateAutoUnloadUi(); }
+    } catch (_) {}
+  });
+  es.addEventListener('reclaimed', () => showToast('Session reprise sur ' + hostDeviceName));
+  es.addEventListener('shutdown', () => {
+    engineRunning = false;
+    modelId = '';
+    render();
+    showToast('Modèle déchargé · RAM libérée');
+  });
+}
+
+async function checkServer(silent = false) {
+  try {
+    const r = await fetch('/tarkh/control/status', { headers: authHeaders() });
+    if (r.status === 401 || r.status === 403) {
+      serverReachable = false;
+      engineRunning = false;
+      if (!silent) {
+        $('status').textContent = 'Clé API requise';
+        $('keybar').classList.remove('hidden');
+        render();
+      }
+      return false;
+    }
+    if (r.ok) {
+      const st = await r.json();
+      serverReachable = true;
+      engineRunning = st.running !== false;
+      hostDeviceName = st.deviceName || st.hostName || hostDeviceName;
+      modelId = engineRunning ? (st.model || modelId || 'quanta-local') : '';
+      if (typeof st.autoUnloadOnExit === 'boolean') { autoUnload = st.autoUnloadOnExit; updateAutoUnloadUi(); }
+      $('keybar').classList.add('hidden');
+      loadServerSessions();
+      render();
+      return true;
+    }
+    const rm = await fetch('/v1/models', { headers: authHeaders() });
+    if (!rm.ok) throw new Error('HTTP ' + rm.status);
+    const j = await rm.json();
+    serverReachable = true;
+    engineRunning = true;
+    modelId = (j.data && j.data[0] && j.data[0].id) || 'quanta-local';
+    $('keybar').classList.add('hidden');
+    render();
+    return true;
+  } catch (_) {
+    serverReachable = false;
+    engineRunning = false;
+    if (!silent) {
+      $('status').textContent = 'Serveur injoignable';
+      render();
+      startStandbyPoll();
+    }
+    return false;
+  }
+}
+
+async function shutdownPhoneServer() {
+  if (!engineRunning) return;
+  if (abortCtrl) abortCtrl.abort();
+  $('shutdownBtn').disabled = true;
+  try {
+    await persistSessionOnServer();
+    const r = await fetch('/tarkh/control/shutdown', { method: 'POST', headers: authHeaders() });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    engineRunning = false;
+    modelId = '';
+    render();
+    showToast('Modèle déchargé · RAM libérée (Galerie disponible)');
+  } catch (e) {
+    $('shutdownBtn').disabled = false;
+    showToast('Erreur déchargement (' + (e.message || 'erreur') + ')');
+  }
+}
+
+async function sendMsg() {
+  if (!engineRunning) { openModelsModal(); return; }
+  if (abortCtrl) { abortCtrl.abort(); return; }
+  const txt = $('input').value.trim(); if (!txt) return;
+  $('input').value = ''; $('input').style.height = 'auto';
+  historyMsgs.push({ role: 'user', content: txt });
+  const asst = { role: 'assistant', content: '', reasoning: '', streaming: true, meta: '' };
+  historyMsgs.push(asst);
+  const asstIdx = historyMsgs.length - 1;
+  render(true);
+  abortCtrl = new AbortController(); $('send').textContent = 'Stop';
+  const t0 = performance.now(); let firstTokAt = 0; let toks = 0;
+  try {
+    const msgs = [];
+    if (sysPrompt.trim()) msgs.push({ role: 'system', content: sysPrompt.trim() });
+    for (const m of historyMsgs.slice(0, -1)) msgs.push({ role: m.role, content: m.content });
+    const r = await fetch('/v1/chat/completions', {
+      method: 'POST', signal: abortCtrl.signal,
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        model: modelId || 'quanta-local',
+        stream: true,
+        messages: msgs,
+        temperature,
+        max_tokens: maxTokens,
+        reasoning_effort: thinkOn ? 'medium' : 'none',
+        chat_template_kwargs: { enable_thinking: thinkOn, think: thinkOn }
+      })
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const reader = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+    let streamDone = false;
+    while (!streamDone) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split('\n'); buf = lines.pop() || '';
+      for (const ln of lines) {
+        const s = ln.trim(); if (!s.startsWith('data:')) continue;
+        const p = s.slice(5).trim();
+        if (p === '[DONE]') { streamDone = true; break; }
+        try {
+          const j = JSON.parse(p), d = (j.choices && j.choices[0] && j.choices[0].delta) || {};
+          if (d.reasoning_content) { if (!firstTokAt) firstTokAt = performance.now(); asst.reasoning += d.reasoning_content; toks++; }
+          if (d.content) { if (!firstTokAt) firstTokAt = performance.now(); asst.content += d.content; toks++; }
+          if (j.timings && j.timings.predicted_per_second) {
+            const ttft = firstTokAt ? (' · TTFT ' + ((firstTokAt - t0) / 1000).toFixed(2) + 's') : '';
+            asst.meta = j.timings.predicted_per_second.toFixed(1) + ' tok/s · ' + toks + ' tok' + ttft;
+          }
+          if (j.timings && typeof j.timings.cache_n === 'number' && j.timings.cache_n > 0) {
+            asst.cacheN = j.timings.cache_n;
+            asst.promptN = j.timings.cache_n + (typeof j.timings.prompt_n === 'number' ? j.timings.prompt_n : 0);
+          }
+          scheduleStreamRender(asstIdx, asst);
+        } catch (_) {}
+      }
+    }
+    if (streamDone) { try { await reader.cancel(); } catch (_) {} }
+    if (!asst.meta && toks > 0) {
+      const dt = (performance.now() - t0) / 1000;
+      const ttft = firstTokAt ? (' · TTFT ' + ((firstTokAt - t0) / 1000).toFixed(2) + 's') : '';
+      asst.meta = (toks / Math.max(dt, 0.01)).toFixed(1) + ' tok/s · ' + toks + ' tok' + ttft;
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') asst.content += '\n[Erreur: ' + e.message + ']';
+  } finally {
+    if (streamRaf) { cancelAnimationFrame(streamRaf); streamRaf = 0; }
+    asst.streaming = false; abortCtrl = null; $('send').textContent = 'Envoyer'; render(false);
+    persistSessionOnServer();
+  }
+}
+
+function notifyWindowClosing() {
+  if (suppressAutoUnloadOnce) { suppressAutoUnloadOnce = false; return; }
+  if (!autoUnload || !engineRunning) return;
+  const u = '/tarkh/control/disconnect' + (apiKey ? ('?key=' + encodeURIComponent(apiKey)) : '');
+  if (navigator.sendBeacon) navigator.sendBeacon(u, new Blob(['{}'], { type: 'application/json' }));
+}
+window.addEventListener('pagehide', notifyWindowClosing);
+window.addEventListener('beforeunload', notifyWindowClosing);
+window.addEventListener('keydown', e => { if (e.key === 'Escape') closeModals(); });
+
+$('send').onclick = sendMsg;
+$('input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMsg(); } });
+$('input').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px'; });
+$('newBtn').onclick = () => { if (abortCtrl) abortCtrl.abort(); currentSessionId = 'web-' + Date.now(); currentTitle = 'Nouvelle session'; historyMsgs = []; render(true); };
+$('keyBtn').onclick = () => $('keybar').classList.toggle('hidden');
+$('saveKey').onclick = () => { apiKey = $('keyInput').value.trim(); localStorage.setItem('tarkh_key', apiKey); checkServer().then(ok => { if (ok) connectEvents(); }); };
+$('thinkBtn').onclick = () => { thinkOn = !thinkOn; localStorage.setItem('tarkh_think', thinkOn ? '1' : '0'); $('thinkBtn').classList.toggle('on', thinkOn); $('thinkBtn').textContent = thinkOn ? 'Think: ON' : 'Think: OFF'; };
+$('shutdownBtn').onclick = shutdownPhoneServer;
+$('drawerBtn').onclick = () => toggleDrawer(true);
+$('closeDrawer').onclick = () => closeModals();
+$('backdrop').onclick = () => closeModals();
+$('modelsBtn').onclick = openModelsModal;
+$('closeModelsBtn').onclick = closeModals;
+$('refreshModelsBtn').onclick = () => fetchModels();
+$('modelSearch').addEventListener('input', renderModelsModal);
+$('ramChips').addEventListener('click', e => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  modelFilter = c.dataset.filter;
+  $('ramChips').querySelectorAll('.chip').forEach(x => x.classList.toggle('active', x === c));
+  renderModelsModal();
+});
+$('cancelDlBtn').onclick = async () => {
+  try { await fetch('/tarkh/models/download', { method: 'DELETE', headers: authHeaders() }); showToast('Téléchargement annulé'); fetchModels(); } catch (_) {}
+};
+$('settingsBtn').onclick = openSettingsModal;
+$('closeSettingsBtn').onclick = closeModals;
+$('tempRange').addEventListener('input', e => { $('tempVal').textContent = parseFloat(e.target.value).toFixed(2); });
+$('saveSettingsBtn').onclick = () => {
+  sysPrompt = $('sysPromptInput').value;
+  temperature = parseFloat($('tempRange').value) || 0.7;
+  maxTokens = Math.max(64, Math.min(8192, parseInt($('maxTokInput').value, 10) || 2048));
+  localStorage.setItem('tarkh_sys', sysPrompt);
+  localStorage.setItem('tarkh_temp', String(temperature));
+  localStorage.setItem('tarkh_maxtok', String(maxTokens));
+  closeModals();
+  showToast('Paramètres enregistrés');
+};
+$('resetSettingsBtn').onclick = () => {
+  sysPrompt = ''; temperature = 0.7; maxTokens = 2048;
+  $('sysPromptInput').value = ''; $('tempRange').value = '0.7'; $('tempVal').textContent = '0.70'; $('maxTokInput').value = '2048';
+};
+$('exportMdBtn').onclick = () => {
+  if (!historyMsgs.length) { showToast('Session vide'); return; }
+  const md = '# ' + currentTitle + '\n\n' + historyMsgs.map(m => '## ' + (m.role === 'user' ? 'Utilisateur' : ('Tarkh (' + (modelId || 'local') + ')')) + '\n\n' + (m.content || '')).join('\n\n---\n\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
+  a.download = (currentTitle.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 32) || 'tarkh_chat') + '.md';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('themeBtn').onclick = () => {
+  const curDark = document.documentElement.dataset.theme === 'dark' ||
+    (!document.documentElement.dataset.theme && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  applyTheme(curDark ? 'light' : 'dark');
+};
+$('autoUnloadBtn').onclick = async () => {
+  autoUnload = !autoUnload;
+  updateAutoUnloadUi();
+  try {
+    await fetch('/tarkh/control/auto_unload', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ enabled: autoUnload })
+    });
+    showToast(autoUnload ? 'Auto-veille activée à la fermeture' : 'Serveur gardé actif à la fermeture');
+  } catch (_) {}
+};
+$('openAppBtn').onclick = () => {
+  const ep = location.origin + '/v1';
+  const deep = 'tarkh://handoff?v=1&name=' + encodeURIComponent(hostDeviceName) + '&model=' + encodeURIComponent(modelId) + '&wifi=' + encodeURIComponent(ep) + (apiKey ? '&key=' + encodeURIComponent(apiKey) : '');
+  suppressAutoUnloadOnce = true;
+  setTimeout(() => { suppressAutoUnloadOnce = false; }, 3500);
+  showToast('Ouverture dans l\'app Tarkh…');
+  location.href = deep;
+};
+
+const isIosSafari = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (isIosSafari && !window.navigator.standalone && !localStorage.getItem('tarkh_tip_ok')) {
+  $('pwaTip').classList.remove('hidden');
+}
+$('closeTip').onclick = () => { localStorage.setItem('tarkh_tip_ok', '1'); $('pwaTip').classList.add('hidden'); };
+
+render();
+if (queryParams.get('handoff') === '1') triggerSweepIn();
+checkServer().then(ok => { if (ok) { connectEvents(); fetchModels(); } });
+</script>
+</body>
+</html>

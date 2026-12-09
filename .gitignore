@@ -19,3 +19,8 @@ quanta_app/android/local.properties
 *.tar.zst
 quanta_core/quanta_core_*
 quanta_core/test_kernels_*
+quanta_image/third_party/
+quanta_image/build*/
+quanta_image/outputs/
+*.safetensors
+dist/

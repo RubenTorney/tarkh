@@ -1,0 +1,1010 @@
+import '../../data/services/native_engine.dart';
+
+/// Physical device RAM tiers for Tarkh's mobile model recommendations.
+enum RamTier {
+  ram6(
+    nominalGb: 6,
+    safeModelBudgetGb: 2.2,
+    labelEn: '6 GB RAM',
+    labelFr: '6 Go RAM',
+    shortLabelEn: '6 GB',
+    shortLabelFr: '6 Go',
+  ),
+  ram8(
+    nominalGb: 8,
+    safeModelBudgetGb: 4.5,
+    labelEn: '8 GB RAM',
+    labelFr: '8 Go RAM',
+    shortLabelEn: '8 GB',
+    shortLabelFr: '8 Go',
+  ),
+  ram12(
+    nominalGb: 12,
+    safeModelBudgetGb: 6.5,
+    labelEn: '12 GB RAM',
+    labelFr: '12 Go RAM',
+    shortLabelEn: '12 GB',
+    shortLabelFr: '12 Go',
+  ),
+  ram24(
+    nominalGb: 24,
+    safeModelBudgetGb: 15.5,
+    labelEn: '16–24 GB RAM',
+    labelFr: '16–24 Go RAM',
+    shortLabelEn: '16–24 GB',
+    shortLabelFr: '16–24 Go',
+  );
+
+  const RamTier({
+    required this.nominalGb,
+    required this.safeModelBudgetGb,
+    required this.labelEn,
+    required this.labelFr,
+    required this.shortLabelEn,
+    required this.shortLabelFr,
+  });
+
+  final int nominalGb;
+  final double safeModelBudgetGb;
+  final String labelEn;
+  final String labelFr;
+  final String shortLabelEn;
+  final String shortLabelFr;
+
+  /// Maps raw Linux/Android `MemTotal` bytes (where e.g. a 12 GB phone reports
+  /// ~10.9–11.4 GiB) into the corresponding commercial RAM tier.
+  static RamTier fromTotalBytes(int totalBytes) {
+    final gib = totalBytes / 1073741824.0;
+    if (gib < 6.5) return RamTier.ram6;
+    if (gib < 9.5) return RamTier.ram8;
+    if (gib < 14.0) return RamTier.ram12;
+    return RamTier.ram24;
+  }
+
+  /// Estimates commercial RAM size in GB from raw `MemTotal` bytes.
+  static double nominalDeviceRamGb(int totalBytes) {
+    final gib = totalBytes / 1073741824.0;
+    if (gib < 4.5) return 4.0;
+    if (gib < 6.5) return 6.0;
+    if (gib < 9.5) return 8.0;
+    if (gib < 14.0) return 12.0;
+    if (gib < 18.0) return 16.0;
+    return 24.0;
+  }
+}
+
+enum ModelArchitecture {
+  dense(labelEn: 'Dense', labelFr: 'Dense'),
+  hybrid(labelEn: 'Hybrid', labelFr: 'Hybride'),
+  moe(labelEn: 'MoE', labelFr: 'MoE');
+
+  const ModelArchitecture({required this.labelEn, required this.labelFr});
+  final String labelEn;
+  final String labelFr;
+}
+
+enum ModelCapability {
+  fast(labelEn: 'Ultra-fast', labelFr: 'Ultra-rapide'),
+  moe(labelEn: 'MoE', labelFr: 'MoE'),
+  browserUse(labelEn: 'Browser-Use', labelFr: 'Browser-Use'),
+  multimodal(labelEn: 'Vision / Audio', labelFr: 'Vision / Audio'),
+  french(labelEn: 'French', labelFr: 'Français'),
+  coding(labelEn: 'Code', labelFr: 'Code');
+
+  const ModelCapability({required this.labelEn, required this.labelFr});
+  final String labelEn;
+  final String labelFr;
+}
+
+enum ModelFit {
+  recommended,
+  comfortable,
+  tight,
+  tooLarge,
+}
+
+class CatalogModel {
+  const CatalogModel({
+    required this.id,
+    required this.name,
+    required this.provider,
+    required this.architecture,
+    required this.paramsLabel,
+    required this.quantLabel,
+    required this.sizeGb,
+    required this.minRamGb,
+    required this.recommendedTier,
+    required this.capabilities,
+    required this.summaryEn,
+    required this.summaryFr,
+    required this.downloadUrl,
+    required this.matchTokens,
+    this.benchmarkBadgeEn,
+    this.benchmarkBadgeFr,
+    this.tarkhNative = false,
+  });
+
+  final String id;
+  final String name;
+  final String provider;
+  final ModelArchitecture architecture;
+  final String paramsLabel;
+  final String quantLabel;
+  final double sizeGb;
+  final int minRamGb;
+  final RamTier recommendedTier;
+  final Set<ModelCapability> capabilities;
+  final String summaryEn;
+  final String summaryFr;
+  final String downloadUrl;
+  final List<String> matchTokens;
+  final String? benchmarkBadgeEn;
+  final String? benchmarkBadgeFr;
+  final bool tarkhNative;
+
+  String sizeLabel(bool isFrench) {
+    if (sizeGb < 1.0) {
+      final mb = (sizeGb * 1000).round();
+      return isFrench ? '~$mb Mo' : '~$mb MB';
+    }
+    final formatted = sizeGb.toStringAsFixed(1);
+    return isFrench ? '~$formatted Go' : '~$formatted GB';
+  }
+
+  /// Evaluates how comfortably this model runs on a device with [nominalRamGb].
+  ModelFit fitForNominalRam(double nominalRamGb) {
+    if (nominalRamGb < minRamGb) {
+      return ModelFit.tooLarge;
+    }
+    final tier = _tierForNominalGb(nominalRamGb);
+    if (recommendedTier == tier) {
+      // On 16 GB devices, 13+ GB Q4 models are tight even inside the 16–24 GB bucket.
+      if (nominalRamGb <= 16.5 && sizeGb >= 12.5) {
+        return ModelFit.tight;
+      }
+      return ModelFit.recommended;
+    }
+    if (nominalRamGb >= minRamGb + 2 && sizeGb <= nominalRamGb * 0.45) {
+      return ModelFit.comfortable;
+    }
+    return ModelFit.tight;
+  }
+
+  /// Returns the matching installed [LocalModel] if the user already imported it.
+  LocalModel? matchInstalled(List<LocalModel> localModels) {
+    for (final local in localModels) {
+      if (local.isProjector || local.isCompanion) continue;
+      final normalized = local.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ');
+      for (final token in matchTokens) {
+        final parts = token.toLowerCase().split('+');
+        if (parts.every((p) => normalized.contains(p))) {
+          return local;
+        }
+      }
+    }
+    return null;
+  }
+
+  static RamTier _tierForNominalGb(double nominalGb) {
+    if (nominalGb <= 6.5) return RamTier.ram6;
+    if (nominalGb <= 9.5) return RamTier.ram8;
+    if (nominalGb <= 14.0) return RamTier.ram12;
+    return RamTier.ram24;
+  }
+}
+
+/// Curated December 2026 on-device GGUF library organized by physical RAM tier.
+class ModelCatalog {
+  const ModelCatalog._();
+
+  static const List<CatalogModel> all = [
+    // ── 6 GB RAM (0.4 – 2.0 GB GGUF) ────────────────────────────────────────
+    CatalogModel(
+      id: 'qwen3_5_0_8b',
+      name: 'Qwen3-0.6B · Tarkh Ultra-Hybrid',
+      provider: 'Alibaba Qwen · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '0.6B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 0.40,
+      minRamGb: 4,
+      recommendedTier: RamTier.ram6,
+      capabilities: {ModelCapability.fast, ModelCapability.browserUse},
+      summaryEn:
+          'Ultra-Hybrid Logit-KL + Soup micro-agent (68.8 TPAI, +35.6 vs Unsloth 0.6B, beats Unsloth 2B!); 62 tok/s on S24U.',
+      summaryFr:
+          'Micro-agent Ultra-Hybrid (68,8 TPAI, +35,6 vs Unsloth 0,6B, bat Unsloth 2B !) ; 62 tok/s sur S24U.',
+      benchmarkBadgeEn: '68.8 TPAI · 62 t/s (S24U)',
+      benchmarkBadgeFr: '68,8 TPAI · 62 t/s (S24U)',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-0.6B-Tarkh-Ultra-Hybrid-Soup-Q4_K_M.gguf',
+      matchTokens: [
+        'qwen3 0 6b tarkh',
+        'qwen3 0 6b',
+        'qwen3 5 0 8b tarkh',
+        'qwen3 5 0 8b',
+      ],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'tarkh_slides_0_8b',
+      name: 'Tarkh-Slides-0.8B (PPTX)',
+      provider: 'Tarkh Lab · Qwen3.5',
+      architecture: ModelArchitecture.hybrid,
+      paramsLabel: '0.8B',
+      quantLabel: 'Q4_0',
+      sizeGb: 0.50,
+      minRamGb: 4,
+      recommendedTier: RamTier.ram6,
+      capabilities: {ModelCapability.fast, ModelCapability.french},
+      summaryEn:
+          'Offline enterprise PowerPoint specialist (89.2/100 Eval-20, 98.5 FR); 47.9 tok/s & 0.67 GiB RAM on S24 Ultra.',
+      summaryFr:
+          'Spécialiste PowerPoint hors-ligne (89,2/100 Eval-20, 98,5 FR) ; 47,9 tok/s et 0,67 Go RAM sur S24 Ultra.',
+      benchmarkBadgeEn: '89.2 PPTX · 48 t/s (S24U)',
+      benchmarkBadgeFr: '89,2 PPTX · 48 t/s (S24U)',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Tarkh-Slides-0.8B-v1-Q4_0.gguf',
+      matchTokens: ['tarkh slides 0 8b', 'tarkh slides 2b', 'tarkh slides'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'lfm2_5_1_2b',
+      name: 'LFM2.5-1.2B · Tarkh Distill',
+      provider: 'Liquid AI · Tarkh',
+      architecture: ModelArchitecture.hybrid,
+      paramsLabel: '1.2B',
+      quantLabel: 'Q4_0',
+      sizeGb: 0.70,
+      minRamGb: 4,
+      recommendedTier: RamTier.ram6,
+      capabilities: {ModelCapability.fast, ModelCapability.browserUse},
+      summaryEn:
+          'Tarkh-distilled Hybrid Conv+Attn (70.4 TPAI, +27.4 vs Stock); 37.4 tok/s & 0.73 GiB RAM on S24 Ultra.',
+      summaryFr:
+          'Hybride Conv+Attn distillé Tarkh (70,4 TPAI, +27,4 vs Stock) ; 37,4 tok/s et 0,73 Go RAM sur S24 Ultra.',
+      benchmarkBadgeEn: '70.4 TPAI · 37 t/s (S24U)',
+      benchmarkBadgeFr: '70,4 TPAI · 37 t/s (S24U)',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/LFM2.5-1.2B-Tarkh-DistillV4-Q4_0.gguf',
+      matchTokens: ['lfm2 5 1 2b tarkh', 'lfm2 5 1 2b', 'lfm3 1 7b'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'gemma_3_1b_tarkh',
+      name: 'Gemma-3-1B · Tarkh DistillV5',
+      provider: 'Google · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '1B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 0.81,
+      minRamGb: 4,
+      recommendedTier: RamTier.ram6,
+      capabilities: {ModelCapability.fast, ModelCapability.french},
+      summaryEn:
+          'Distilled Google Gemma-3 1B (50.8 TPAI, +21.6 vs Unsloth Q4_K_M); ultra-lightweight 4 GB phone companion.',
+      summaryFr:
+          'Google Gemma-3 1B distillé Tarkh (50,8 TPAI, +21,6 vs Unsloth Q4_K_M) ; ultra-léger dès 4 Go RAM.',
+      benchmarkBadgeEn: '50.8 TPAI · +21.6 vs Unsloth',
+      benchmarkBadgeFr: '50,8 TPAI · +21,6 vs Unsloth',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Gemma-3-1B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf',
+      matchTokens: ['gemma 3 1b tarkh', 'gemma 3 1b'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'llama_3_2_1b_tarkh',
+      name: 'Llama-3.2-1B · Tarkh DistillV5',
+      provider: 'Meta · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '1B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 0.81,
+      minRamGb: 4,
+      recommendedTier: RamTier.ram6,
+      capabilities: {ModelCapability.fast, ModelCapability.browserUse, ModelCapability.coding},
+      summaryEn:
+          'Distilled Meta Llama-3.2 1B (56.2 TPAI, +29.6 vs Unsloth Q4_K_M); 85% BFCL (100% schema) & 60% HumanEval.',
+      summaryFr:
+          'Meta Llama-3.2 1B distillé Tarkh (56,2 TPAI, +29,6 vs Unsloth) ; 85 % BFCL (schéma 100 %) et 60 % HumanEval.',
+      benchmarkBadgeEn: '56.2 TPAI · +29.6 vs Unsloth',
+      benchmarkBadgeFr: '56,2 TPAI · +29,6 vs Unsloth',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Llama-3.2-1B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf',
+      matchTokens: ['llama 3 2 1b tarkh', 'llama 3 2 1b'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'qwen3_1_7b_rco_09g',
+      name: 'Qwen3-1.7B · Tarkh RCO-0.9G',
+      provider: 'Alibaba Qwen · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '1.7B',
+      quantLabel: 'RCO-IQ3',
+      sizeGb: 0.84,
+      minRamGb: 4,
+      recommendedTier: RamTier.ram6,
+      capabilities: {ModelCapability.fast, ModelCapability.browserUse, ModelCapability.coding},
+      summaryEn:
+          'Sub-900 MB Ultra-Hybrid RCO champion (74.5 TPAI, +30.4 vs Unsloth 1.7B IQ3, +40.6 vs 2B IQ3; PPL 11.65).',
+      summaryFr:
+          'Champion Ultra-Hybrid RCO sous 900 Mo (74,5 TPAI, +30,4 vs Unsloth 1,7B IQ3, PPL 11,65).',
+      benchmarkBadgeEn: '74.5 TPAI · 841 MB',
+      benchmarkBadgeFr: '74,5 TPAI · 841 Mo',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-1.7B-Tarkh-Ultra-Hybrid-Soup-RCO-Mobile-0.9GB.gguf',
+      matchTokens: ['qwen3 1 7b tarkh ultra hybrid soup rco', '1 7b rco'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'qwen3_5_2b',
+      name: 'Qwen3-1.7B · Tarkh Ultra-Hybrid',
+      provider: 'Alibaba Qwen · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '1.7B',
+      quantLabel: 'Q4_0',
+      sizeGb: 1.05,
+      minRamGb: 6,
+      recommendedTier: RamTier.ram6,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'First sub-1.7B model over 80 TPAI (80.2 TPAI, +20.1 vs Unsloth 1.7B Q4_K_M, PPL 11.72); 22.4 tok/s on S24U.',
+      summaryFr:
+          'Premier <=1,7B au-dessus de 80 TPAI (80,2 TPAI, +20,1 vs Unsloth, PPL 11,72) ; 22,4 tok/s sur S24U.',
+      benchmarkBadgeEn: '80.2 TPAI · 22 t/s (S24U)',
+      benchmarkBadgeFr: '80,2 TPAI · 22 t/s (S24U)',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-1.7B-Tarkh-Ultra-Hybrid-Soup-Q4_0.gguf',
+      matchTokens: [
+        'qwen3 1 7b tarkh ultra hybrid',
+        'qwen3 1 7b tarkh',
+        'qwen3 1 7b',
+      ],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'qwen3_5_2b_omega',
+      name: 'Qwen3.5-2B · Tarkh Omega',
+      provider: 'Alibaba Qwen · Tarkh',
+      architecture: ModelArchitecture.hybrid,
+      paramsLabel: '2B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 1.29,
+      minRamGb: 6,
+      recommendedTier: RamTier.ram6,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'DeltaNet Hybrid Omega-Soup (76.3 TPAI, +7.9 vs Unsloth 2B Q4_K_M, PPL 10.81) with 100% Live Browser (8/8).',
+      summaryFr:
+          'Hybride DeltaNet Omega-Soup (76,3 TPAI, +7,9 vs Unsloth 2B, PPL 10,81) avec 100 % Browser (8/8).',
+      benchmarkBadgeEn: '76.3 TPAI · 100% Browser',
+      benchmarkBadgeFr: '76,3 TPAI · 100 % Browser',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3.5-2B-Tarkh-Omega-Hybrid-Soup-Q4_K_M.gguf',
+      matchTokens: ['qwen3 5 2b tarkh omega', 'qwen3 5 2b tarkh', 'qwen3 5 2b'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'smollm3_3b_tarkh',
+      name: 'SmolLM3-3B · Tarkh DistillV5',
+      provider: 'HuggingFaceTB · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '3B',
+      quantLabel: 'Q4_0',
+      sizeGb: 1.81,
+      minRamGb: 6,
+      recommendedTier: RamTier.ram6,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Open-weights NoPE 3B distilled by Tarkh (79.8 TPAI, +11.6 vs Unsloth Q4_K_M, +30.8 vs Stock) for 6 GB phones.',
+      summaryFr:
+          'NoPE 3B distillé par Tarkh (79,8 TPAI, +11,6 vs Unsloth Q4_K_M, +30,8 vs Stock) idéal dès 6 Go RAM.',
+      benchmarkBadgeEn: '79.8 TPAI · +11.6 vs Unsloth',
+      benchmarkBadgeFr: '79,8 TPAI · +11,6 vs Unsloth',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/SmolLM3-3B-Tarkh-DistillV5-Q4_0.gguf',
+      matchTokens: ['smollm3 3b tarkh', 'smollm3 3b'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'llama_3_2_3b_tarkh',
+      name: 'Llama-3.2-3B · Tarkh DistillV5',
+      provider: 'Meta · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '3B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 2.02,
+      minRamGb: 6,
+      recommendedTier: RamTier.ram6,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Distilled Meta Llama-3.2 3B (79.1 TPAI, +26.2 vs Unsloth Q4_K_M, PPL 10.35); 90% BFCL, 75% Browser, 83.3% HE.',
+      summaryFr:
+          'Meta Llama-3.2 3B distillé Tarkh (79,1 TPAI, +26,2 vs Unsloth, PPL 10,35) ; 90 % BFCL, 75 % Browser, 83,3 % HE.',
+      benchmarkBadgeEn: '79.1 TPAI · +26.2 vs Unsloth',
+      benchmarkBadgeFr: '79,1 TPAI · +26,2 vs Unsloth',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Llama-3.2-3B-Tarkh-DistillV5-Q4_K_M.gguf',
+      matchTokens: ['llama 3 2 3b tarkh', 'llama 3 2 3b'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'granite_4_micro',
+      name: 'Granite-4.0-Micro · Tarkh DistillV5',
+      provider: 'IBM · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '3B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 2.10,
+      minRamGb: 6,
+      recommendedTier: RamTier.ram6,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.browserUse,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Distilled IBM Granite-4.0-Micro (87.0 TPAI, +21.4 vs Unsloth, PPL 9.56); 100% BFCL & 87.5% Browser.',
+      summaryFr:
+          'IBM Granite-4.0-Micro distillé Tarkh (87,0 TPAI, +21,4 vs Unsloth, PPL 9,56) ; 100 % BFCL et 87,5 % Browser.',
+      benchmarkBadgeEn: '87.0 TPAI · +21.4 vs Unsloth',
+      benchmarkBadgeFr: '87,0 TPAI · +21,4 vs Unsloth',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Granite-4.0-Micro-Tarkh-DistillV5-Soup75-Q4_K_M.gguf',
+      matchTokens: ['granite 4+micro', 'granite 4 0 micro'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'ministral_3_3b',
+      name: 'Ministral-3-3B · Tarkh DistillV5',
+      provider: 'Mistral AI · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '3B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 2.15,
+      minRamGb: 6,
+      recommendedTier: RamTier.ram6,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Top 3B French & agentic champion (94.0 TPAI, +11.8 vs Unsloth, PPL 8.07); 100% BFCL, 100% Browser, 90% HE.',
+      summaryFr:
+          'Champion 3B français & agents (94,0 TPAI, +11,8 vs Unsloth, PPL 8,07) ; 100 % BFCL, 100 % Browser, 90 % HE.',
+      benchmarkBadgeEn: '94.0 TPAI · PPL 8.07',
+      benchmarkBadgeFr: '94,0 TPAI · PPL 8,07',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Ministral-3-3B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf',
+      matchTokens: ['ministral 3 3b', 'ministral 3b'],
+      tarkhNative: true,
+    ),
+
+    // ── 8 GB RAM (2.3 – 4.7 GB GGUF) ────────────────────────────────────────
+    CatalogModel(
+      id: 'nanbeige_4_3_3b',
+      name: 'Nanbeige4.3-3B · Tarkh Boost',
+      provider: 'Nanbeige · Tarkh Engine',
+      architecture: ModelArchitecture.hybrid,
+      paramsLabel: '3B (2×22L Looped)',
+      quantLabel: 'GSQ-Q4_0',
+      sizeGb: 2.46,
+      minRamGb: 6,
+      recommendedTier: RamTier.ram8,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          '0% pruned Looped 44L flagship (80.4% 5-bench macro, +9.8 vs Base, 100% Tool-Call) — 19.9 tok/s S24 Ultra, 6.6 tok/s Pi 5.',
+      summaryFr:
+          'Modèle 44L bouclé non-pruné (80,4 % macro, +9,8 vs Base, 100 % Tool-Call) — 19,9 tok/s S24 Ultra, 6,6 tok/s Pi 5.',
+      benchmarkBadgeEn: '80.4% Macro · 19.9 tok/s',
+      benchmarkBadgeFr: '80,4 % Macro · 19,9 tok/s',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf',
+      matchTokens: ['nanbeige4 3 3b', 'nanbeige 4 3', 'nanbeige'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'qwen3_4b_tarkh_apex',
+      name: 'Qwen3-4B · Tarkh Apex RCO',
+      provider: 'Alibaba Qwen · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '4B',
+      quantLabel: 'RCO-Q4_0',
+      sizeGb: 2.30,
+      minRamGb: 6,
+      recommendedTier: RamTier.ram8,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          '35B-class intelligence in 2.30 GB (95.5 TPAI, +13.4 vs Unsloth Q4_K_M); 100% BFCL & Browser, 2.75 GiB RAM.',
+      summaryFr:
+          'Intelligence de 35B dans 2,30 Go (95,5 TPAI, +13,4 vs Unsloth Q4_K_M) ; 100 % BFCL & Browser, 2,75 Go RAM.',
+      benchmarkBadgeEn: '95.5 TPAI · +13.4 vs Unsloth',
+      benchmarkBadgeFr: '95,5 TPAI · +13,4 vs Unsloth',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-4B-Tarkh-Apex-Soup-RCO-Mobile-Q4_0.gguf',
+      matchTokens: ['qwen3 4b tarkh apex', 'qwen3 4b tarkh', 'qwen3 4b'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'qwen3_5_4b',
+      name: 'Qwen3.5-4B · Tarkh QAT-V5',
+      provider: 'Alibaba Qwen · Tarkh',
+      architecture: ModelArchitecture.hybrid,
+      paramsLabel: '4B',
+      quantLabel: 'Q4_0 QAT',
+      sizeGb: 2.55,
+      minRamGb: 8,
+      recommendedTier: RamTier.ram8,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.browserUse,
+        ModelCapability.multimodal,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'STE QAT DeltaNet champion (94.8 TPAI, +7.7 vs Unsloth, WT2 PPL 8.40); 100% BFCL/Browser, 2.78 GiB RAM.',
+      summaryFr:
+          'Champion DeltaNet QAT (94,8 TPAI, +7,7 vs Unsloth, PPL 8,40) ; 100 % BFCL/Browser, 2,78 Go RAM.',
+      benchmarkBadgeEn: '94.8 TPAI · PPL 8.40',
+      benchmarkBadgeFr: '94,8 TPAI · PPL 8,40',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3.5-4B-Tarkh-QAT-DistillV5-Soup80-Q4_0.gguf',
+      matchTokens: ['qwen3 5 4b tarkh', 'qwen3 5 4b'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'phi_4_mini_tarkh',
+      name: 'Phi-4-mini · Tarkh DistillV5',
+      provider: 'Microsoft · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '3.8B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 2.49,
+      minRamGb: 8,
+      recommendedTier: RamTier.ram8,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.browserUse,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Distilled Microsoft Phi-4-mini (87.0 TPAI, +6.2 vs Unsloth Q4_K_M); 95% BFCL, 90% HumanEval & 88% GSM8K.',
+      summaryFr:
+          'Microsoft Phi-4-mini distillé Tarkh (87,0 TPAI, +6,2 vs Unsloth) ; 95 % BFCL, 90 % HumanEval et 88 % GSM8K.',
+      benchmarkBadgeEn: '87.0 TPAI · 90% HE',
+      benchmarkBadgeFr: '87,0 TPAI · 90 % HE',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Phi-4-mini-Tarkh-DistillV5-Soup75-Q4_K_M.gguf',
+      matchTokens: ['phi 4 mini tarkh', 'phi 4 mini', 'phi4 mini'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'gemma_3_4b_tarkh',
+      name: 'Gemma-3-4B · Tarkh DistillV5',
+      provider: 'Google · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '4B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 2.49,
+      minRamGb: 8,
+      recommendedTier: RamTier.ram8,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.multimodal,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Distilled Google Gemma-3 4B (77.6 TPAI, +7.8 vs Unsloth) cutting WikiText-2 PPL from 17.30 down to 9.96.',
+      summaryFr:
+          'Google Gemma-3 4B distillé Tarkh (77,6 TPAI, +7,8 vs Unsloth) avec PPL WikiText-2 réduite de 17,30 à 9,96.',
+      benchmarkBadgeEn: '77.6 TPAI · PPL 9.96',
+      benchmarkBadgeFr: '77,6 TPAI · PPL 9,96',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Gemma-3-4B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf',
+      matchTokens: ['gemma 3 4b tarkh', 'gemma 3 4b'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'gemma_4_e2b',
+      name: 'Gemma 4 E2B',
+      provider: 'Google',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '2B act. / 5B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 2.8,
+      minRamGb: 8,
+      recommendedTier: RamTier.ram8,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+      },
+      summaryEn:
+          'Native text + image + audio edge model with per-layer embeddings & built-in tool calling.',
+      summaryFr:
+          'Multimodal natif (texte + image + audio) avec PLE, tool calling natif et très bon français.',
+      downloadUrl:
+          'https://huggingface.co/models?search=gemma-4-E2B+GGUF&sort=downloads',
+      matchTokens: ['gemma 4 e2b', 'gemma4 e2b'],
+    ),
+    CatalogModel(
+      id: 'granite_4_h_tiny',
+      name: 'Granite-4.0-H-Tiny',
+      provider: 'IBM',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '1B act. / 7B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 4.3,
+      minRamGb: 8,
+      recommendedTier: RamTier.ram8,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Hybrid Mamba-2 MoE: 1B-class speed with 7B reasoning & strong function calling.',
+      summaryFr:
+          'MoE hybride Mamba-2 : vitesse d’un 1B avec cerveau 7B, idéal agents outils & RAG.',
+      downloadUrl:
+          'https://huggingface.co/models?search=granite-4.0-h-tiny+GGUF&sort=downloads',
+      matchTokens: ['granite 4+tiny', 'granite 4 0 h tiny'],
+    ),
+    CatalogModel(
+      id: 'lfm2_5_8b_a1b',
+      name: 'LFM2.5-8B-A1B',
+      provider: 'Liquid AI',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '1B act. / 8B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 4.7,
+      minRamGb: 8,
+      recommendedTier: RamTier.ram8,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+      },
+      summaryEn:
+          'Ultra-sparse mobile MoE (1B active per token) for blazing generation speeds on 8–12 GB RAM.',
+      summaryFr:
+          'MoE mobile ultra-sparse (1B actif par token) pour un débit maximal sur 8–12 Go RAM.',
+      downloadUrl:
+          'https://huggingface.co/models?search=LFM2.5-8B-A1B+GGUF&sort=downloads',
+      matchTokens: ['lfm2 5 8b', 'lfm2+a1b'],
+    ),
+
+    // ── 12 GB RAM (4.5 – 7.5 GB GGUF) ───────────────────────────────────────
+    CatalogModel(
+      id: 'qwen3_8b_tarkh',
+      name: 'Qwen3-8B · Tarkh DistillV5',
+      provider: 'Alibaba Qwen · Tarkh',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '8B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 5.03,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Flagship dense 8B distilled by Tarkh (93.2 TPAI, WT2 PPL 7.84 vs 9.78 Unsloth); 100% BFCL, 93.3% HE, 92% GSM8K.',
+      summaryFr:
+          'Flagship dense 8B distillé Tarkh (93,2 TPAI, PPL 7,84 vs 9,78 Unsloth) ; 100 % BFCL, 93,3 % HE, 92 % GSM8K.',
+      benchmarkBadgeEn: '93.2 TPAI · PPL 7.84',
+      benchmarkBadgeFr: '93,2 TPAI · PPL 7,84',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-8B-Tarkh-DistillV5-Soup50-Q4_K_M.gguf',
+      matchTokens: ['qwen3 8b tarkh', 'qwen3 8b'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'minicpm5_15b_a2_5b',
+      name: 'MiniCPM5-15B-A2.5B',
+      provider: 'OpenBMB · Tarkh',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '2.5B act. / 15B',
+      quantLabel: 'GEMQ / 2D-VQ16',
+      sizeGb: 5.6,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Tarkh-tuned 15B MoE (160E unpruned) running at 2.5B speed with native ACE top-p & 2L drafter.',
+      summaryFr:
+          'MoE 15B non-pruné (160E) optimisé Tarkh : vitesse 2,5B avec ACE top-p natif et drafter 2L.',
+      benchmarkBadgeEn: '160E Unpruned · Tarkh MoE',
+      benchmarkBadgeFr: '160E Non-pruné · MoE Tarkh',
+      downloadUrl:
+          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF',
+      matchTokens: ['minicpm5', 'minicpm 5'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'inkling_2_mini',
+      name: 'Inkling-2-Mini (128E)',
+      provider: 'Tarkh Flagship MoE',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '128E Unpruned',
+      quantLabel: 'Q4Core · 2D-VQ16',
+      sizeGb: 7.3,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          '128E unpruned Tarkh flagship MoE with native looped-K adaptive schedule & PerBlock-PV tuning.',
+      summaryFr:
+          'Flagship MoE 128E non-pruné Tarkh avec schedule adaptatif looped-K et tuning PerBlock-PV.',
+      benchmarkBadgeEn: '128E Unpruned · 80.2% Top-1',
+      benchmarkBadgeFr: '128E Non-pruné · 80,2 % Top-1',
+      downloadUrl: 'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile',
+      matchTokens: ['inkling 2 mini', 'inkling2'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'gemma_4_e4b',
+      name: 'Gemma 4 E4B',
+      provider: 'Google',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '4B act. / 7B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 4.8,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+      },
+      summaryEn:
+          'Flagship mobile multimodal (text + vision + audio) with natural French writing & tools.',
+      summaryFr:
+          'Top multimodal 12 Go (texte + vision + audio), tool calling fiable et français naturel.',
+      downloadUrl:
+          'https://huggingface.co/models?search=gemma-4-E4B+GGUF&sort=downloads',
+      matchTokens: ['gemma 4 e4b', 'gemma4 e4b'],
+    ),
+    CatalogModel(
+      id: 'ministral_3_8b',
+      name: 'Ministral 3 8B',
+      provider: 'Mistral AI',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '8B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 5.0,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {ModelCapability.french, ModelCapability.coding},
+      summaryEn:
+          'Premium French & English writing, editing, translation and long document synthesis.',
+      summaryFr:
+          'Profil FR Premium : rédaction, correction avancée, traduction fidèle et synthèse longue.',
+      downloadUrl:
+          'https://huggingface.co/models?search=Ministral-3-8B+GGUF&sort=downloads',
+      matchTokens: ['ministral 3 8b', 'ministral 8b'],
+    ),
+    CatalogModel(
+      id: 'qwen3_5_9b',
+      name: 'Qwen3.5-9B',
+      provider: 'Alibaba Qwen',
+      architecture: ModelArchitecture.hybrid,
+      paramsLabel: '9B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 5.7,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Near-laptop reasoning, coding, multi-page web synthesis & vision on 12 GB flagships.',
+      summaryFr:
+          'Top dense 12 Go : niveau laptop en code, raisonnement, vision et synthèse web multi-pages.',
+      downloadUrl:
+          'https://huggingface.co/models?search=Qwen3.5-9B+GGUF&sort=downloads',
+      matchTokens: ['qwen3 5 9b'],
+    ),
+
+    // ── 16–24 GB RAM (8.5 – 15.0 GB GGUF) ───────────────────────────────────
+    CatalogModel(
+      id: 'ministral_3_14b',
+      name: 'Ministral 3 14B',
+      provider: 'Mistral AI',
+      architecture: ModelArchitecture.dense,
+      paramsLabel: '14B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 8.7,
+      minRamGb: 16,
+      recommendedTier: RamTier.ram24,
+      capabilities: {ModelCapability.french, ModelCapability.coding},
+      summaryEn:
+          'High-precision dense 14B in full Q4_K_M, comfortable on 16–24 GB devices & tablets.',
+      summaryFr:
+          'Dense 14B haute précision en vrai Q4_K_M, très confortable dès 16 Go RAM et tablettes.',
+      downloadUrl:
+          'https://huggingface.co/models?search=Ministral-3-14B+GGUF&sort=downloads',
+      matchTokens: ['ministral 3 14b', 'ministral 14b'],
+    ),
+    CatalogModel(
+      id: 'gemma_4_26b_a4b',
+      name: 'Gemma 4 26B-A4B',
+      provider: 'Google',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '4B act. / 26B',
+      quantLabel: 'Q4_K_M',
+      sizeGb: 13.8,
+      minRamGb: 16,
+      recommendedTier: RamTier.ram24,
+      capabilities: {
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+      },
+      summaryEn:
+          'Zero-compromise Q4 MoE for 24 GB phones: 4B active speed with 26B vision & tool depth.',
+      summaryFr:
+          'Top 24 Go « zéro compromis Q4 » : vitesse 4B actifs avec la profondeur d’un 26B multimodal.',
+      downloadUrl:
+          'https://huggingface.co/models?search=gemma-4-26B-A4B+GGUF&sort=downloads',
+      matchTokens: ['gemma 4 26b', 'gemma4 26b'],
+    ),
+    CatalogModel(
+      id: 'qwen4_35b_a3b',
+      name: 'Qwen4-35B-A3B (Flash-Next)',
+      provider: 'Alibaba Qwen · Tarkh',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '3.8B act. / 35B',
+      quantLabel: 'IQ3 / IQ4',
+      sizeGb: 12.5,
+      minRamGb: 16,
+      recommendedTier: RamTier.ram24,
+      capabilities: {
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Frontier 35B MoE with native quanta_core Vision (--mmproj), MTP speculative drafting, QSA & SSD PLE offload.',
+      summaryFr:
+          'Roi absolu 16–24 Go : MoE 35B avec Vision native quanta_core (--mmproj), MTP natif, contexte 1M et PLE SSD.',
+      benchmarkBadgeEn: '100% Web Gym (8/8 unseen)',
+      benchmarkBadgeFr: '100 % Web Gym (8/8 inédites)',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF',
+      matchTokens: ['qwen4', 'qwen 4', 'flash next'],
+      tarkhNative: true,
+    ),
+    CatalogModel(
+      id: 'qwen3_5_35b_a3b',
+      name: 'Qwen3.5-35B-A3B',
+      provider: 'Alibaba Qwen',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '3B act. / 35B',
+      quantLabel: 'IQ3 / Q4',
+      sizeGb: 14.5,
+      minRamGb: 20,
+      recommendedTier: RamTier.ram24,
+      capabilities: {
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Battle-tested 35B sparse MoE (3B active) for 24 GB phones and Continuity Host desktops.',
+      summaryFr:
+          'MoE 35B très mature en GGUF (3B actifs) pour téléphones 24 Go et postes Continuity Host.',
+      downloadUrl:
+          'https://huggingface.co/models?search=Qwen3.5-35B-A3B+GGUF&sort=downloads',
+      matchTokens: ['qwen3 5 35b'],
+    ),
+  ];
+
+  /// Filters and sorts catalog entries by fit quality (recommended first,
+  /// installed first within same fit, then lightest size).
+  static List<CatalogModel> filter({
+    required double? deviceNominalRamGb,
+    RamTier? selectedTier,
+    bool fitOnlyMyRam = true,
+    ModelCapability? capability,
+    String query = '',
+    List<LocalModel> installed = const [],
+  }) {
+    final effectiveRamGb = selectedTier != null
+        ? selectedTier.nominalGb.toDouble()
+        : (deviceNominalRamGb ?? 12.0);
+    final q = query.trim().toLowerCase();
+
+    final list = all.where((m) {
+      if (selectedTier != null) {
+        if (m.recommendedTier != selectedTier) return false;
+      } else if (fitOnlyMyRam) {
+        if (m.fitForNominalRam(effectiveRamGb) == ModelFit.tooLarge) {
+          return false;
+        }
+      }
+      if (capability != null && !m.capabilities.contains(capability)) {
+        return false;
+      }
+      if (q.isNotEmpty) {
+        final hay =
+            '${m.name} ${m.provider} ${m.paramsLabel} ${m.summaryEn} ${m.summaryFr}'
+                .toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList();
+
+    int fitRank(ModelFit f) => switch (f) {
+      ModelFit.recommended => 0,
+      ModelFit.comfortable => 1,
+      ModelFit.tight => 2,
+      ModelFit.tooLarge => 3,
+    };
+
+    list.sort((a, b) {
+      final fa = fitRank(a.fitForNominalRam(effectiveRamGb));
+      final fb = fitRank(b.fitForNominalRam(effectiveRamGb));
+      if (fa != fb) return fa.compareTo(fb);
+      final ia = a.matchInstalled(installed) != null ? 0 : 1;
+      final ib = b.matchInstalled(installed) != null ? 0 : 1;
+      if (ia != ib) return ia.compareTo(ib);
+      if (a.tarkhNative != b.tarkhNative) return a.tarkhNative ? -1 : 1;
+      return a.sizeGb.compareTo(b.sizeGb);
+    });
+    return list;
+  }
+}

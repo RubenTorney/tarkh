@@ -48,6 +48,7 @@ struct Qwen4ExpConfig {
     int n_vocab = 248320;
     float rms_eps = 1e-6f;
     float rope_theta = 10000000.0f;
+    int mrope_sections[4] = {11, 11, 10, 0};
 
     // PLE n-gram hash table (TENSOR_READ_LAZY via direct pread -> 0 MB RAM!)
     bool has_ple = false;
@@ -58,6 +59,7 @@ struct Qwen4ExpConfig {
     int ple_head_dim = 128;
     int ple_conv_k = 4;
     int32_t ple_eos_token_id = 248044;
+    int32_t ple_image_token_id = 248056;
     std::vector<uint64_t> ple_mults;
     std::vector<uint64_t> ple_offsets;
     std::vector<uint64_t> ple_vsizes;
@@ -68,6 +70,8 @@ struct Qwen4ExpConfig {
     uint32_t hadamard_moe_seed = 0;
     uint32_t hadamard_moe_mask = 0; // bit 0: gate+up input (H), bit 1: down input (MI)
     bool q2_sym = false;            // Wave 12: Symmetric Q2_0 {-3,-1,+1,+3} (+1.05 dB SQNR / -21.6% MSE, 0 extra bytes!)
+    bool q2_vq16 = false;           // v1.4: Antipodal 16-centroid 2D-VQ16 T-MAC codebook (+0.72..+1.07 dB SQNR!)
+    bool gemq_mixed = false;        // v1.4: Per-expert GEMQ mixed-bit (unrotated Q4_0/Q4_K hot + Had2DVQ16 cold)
 };
 
 struct Qwen4Layer {
@@ -103,6 +107,11 @@ struct Qwen4Layer {
     const TensorInfo * wo = nullptr;
     const TensorInfo * q_norm = nullptr;
     const TensorInfo * k_norm = nullptr;
+    // Built-in pretrained QSA Sparse Indexer (40 F32 tensors on the 10 full-attn layers: H_I=4, d_I=128, H_kv=1!)
+    const TensorInfo * idx_q_proj = nullptr;
+    const TensorInfo * idx_k_proj = nullptr;
+    const TensorInfo * idx_q_norm = nullptr;
+    const TensorInfo * idx_k_norm = nullptr;
 
     // PLE projections (layer 1 only)
     const TensorInfo * ple_key = nullptr;
@@ -117,6 +126,14 @@ struct Qwen4Layer {
     const TensorInfo * ffn_gate_exps = nullptr;
     const TensorInfo * ffn_up_exps = nullptr;
     const TensorInfo * ffn_down_exps = nullptr;
+    // v1.4 Per-Expert GEMQ mixed-bit (optional unrotated Q4_0/Q4_K hot experts + I16[E] map!)
+    const TensorInfo * ffn_gate_exps_q4 = nullptr;
+    const TensorInfo * ffn_up_exps_q4 = nullptr;
+    const TensorInfo * ffn_down_exps_q4 = nullptr;
+    const int16_t * exp_gemq_map = nullptr; // >= 0: idx in _q4 tensor; < 0: ~m = idx in Q2_0 tensor!
+    bool is_gemq_layer() const {
+        return exp_gemq_map && ffn_gate_exps_q4 && ffn_up_exps_q4 && ffn_down_exps_q4;
+    }
     const TensorInfo * ffn_gate_inp_shexp = nullptr;
     const TensorInfo * ffn_gate_shexp = nullptr;
     const TensorInfo * ffn_up_shexp = nullptr;
@@ -149,7 +166,8 @@ public:
     void init(const GgufFile & gguf, int n_layer, int n_expert,
               const std::vector<Qwen4Layer> & layers,
               int budget_mib, int n_io_threads,
-              bool enable_tmac = false, int tmac_mi = 0, int tmac_h = 0) {
+              bool enable_tmac = false, int tmac_mi = 0, int tmac_h = 0,
+              VkLockedSlabPool * vk_pool = nullptr) {
         shutdown();
         fd_ = gguf.fd();
         n_layer_ = n_layer;
@@ -176,11 +194,43 @@ public:
             }
             tmac_packed_ = all_q2;
         }
+#if !defined(__ARM_FEATURE_MATMUL_INT8)
+        // Pi 5 / ARMv8.2+DOTPROD lossless 4-row TileQ4_0_4r packing for SymQ2 experts:
+        // hits 11.72 GB/s @ B=1 & 11.69 GB/s @ B=2 (vs 9.00 GB/s unpacked), 0 extra RAM, 0-ULP exact!
+        const bool is_vq16 = (gguf.get_u32("quanta.q2_vq16", 0) != 0);
+        if (!tmac_packed_ && !is_vq16 && tmac_mi > 0 && tmac_h > 0 &&
+            (tmac_mi & 3) == 0 && (tmac_h & 3) == 0 &&
+            (tmac_mi & 63) == 0 && (tmac_h & 63) == 0) {
+            bool all_q2 = true;
+            for (int l = 0; l < n_layer_; ++l) {
+                if (!layers[l].ffn_gate_exps || layers[l].ffn_gate_exps->type != TensorType::Q2_0 ||
+                    !layers[l].ffn_up_exps   || layers[l].ffn_up_exps->type   != TensorType::Q2_0 ||
+                    !layers[l].ffn_down_exps || layers[l].ffn_down_exps->type != TensorType::Q2_0) {
+                    all_q2 = false;
+                    break;
+                }
+            }
+            q2_packed4r_ = all_q2;
+        }
+#endif
 #else
         (void)enable_tmac;
 #endif
         layer_info_.resize(static_cast<size_t>(n_layer_));
+        pools_.clear();
+        auto align64 = [](size_t x) -> size_t { return (x + 63u) & ~size_t(63u); };
+        auto get_or_add_pool = [&](size_t stride, size_t off_up, size_t off_down) -> int {
+            for (int p = 0; p < static_cast<int>(pools_.size()); ++p) {
+                if (pools_[p].stride == stride && pools_[p].off_up == off_up && pools_[p].off_down == off_down) return p;
+            }
+            SizePool sp;
+            sp.stride = stride; sp.off_up = off_up; sp.off_down = off_down;
+            pools_.push_back(sp);
+            return static_cast<int>(pools_.size()) - 1;
+        };
+
         size_t max_g = 0, max_u = 0, max_d = 0;
+        size_t exact_total_bytes = 0;
         for (int l = 0; l < n_layer_; ++l) {
             const auto & ly = layers[l];
             auto & li = layer_info_[l];
@@ -190,42 +240,126 @@ public:
             li.gate_bytes = ly.ffn_gate_exps->slice_bytes();
             li.up_bytes   = ly.ffn_up_exps->slice_bytes();
             li.down_bytes = ly.ffn_down_exps->slice_bytes();
+            li.off_up     = align64(li.gate_bytes);
+            li.off_down   = li.off_up + align64(li.up_bytes);
+            li.stride     = li.off_down + align64(li.down_bytes);
             max_g = std::max(max_g, li.gate_bytes);
             max_u = std::max(max_u, li.up_bytes);
             max_d = std::max(max_d, li.down_bytes);
+            int n_base = n_expert_;
+            if (ly.is_gemq_layer()) {
+                li.gemq_map      = ly.exp_gemq_map;
+                li.gate_q4_off   = gguf.tensor_file_offset(*ly.ffn_gate_exps_q4);
+                li.up_q4_off     = gguf.tensor_file_offset(*ly.ffn_up_exps_q4);
+                li.down_q4_off   = gguf.tensor_file_offset(*ly.ffn_down_exps_q4);
+                li.gate_q4_bytes = ly.ffn_gate_exps_q4->slice_bytes();
+                li.up_q4_bytes   = ly.ffn_up_exps_q4->slice_bytes();
+                li.down_q4_bytes = ly.ffn_down_exps_q4->slice_bytes();
+                li.q4_off_up     = align64(li.gate_q4_bytes);
+                li.q4_off_down   = li.q4_off_up + align64(li.up_q4_bytes);
+                li.q4_stride     = li.q4_off_down + align64(li.down_q4_bytes);
+                const int n_q4   = static_cast<int>(ly.ffn_gate_exps_q4->ne[2]);
+                n_base           = static_cast<int>(ly.ffn_gate_exps->ne[2]);
+                li.q4_pool_id    = get_or_add_pool(li.q4_stride, li.q4_off_up, li.q4_off_down);
+                pools_[li.q4_pool_id].is_hot_q4 = true;
+                pools_[li.q4_pool_id].max_useful += n_q4;
+                pools_[li.q4_pool_id].exact_bytes += static_cast<size_t>(n_q4) * li.q4_stride;
+                exact_total_bytes += static_cast<size_t>(n_q4) * li.q4_stride;
+                max_g = std::max(max_g, li.gate_q4_bytes);
+                max_u = std::max(max_u, li.up_q4_bytes);
+                max_d = std::max(max_d, li.down_q4_bytes);
+            }
+            li.pool_id = get_or_add_pool(li.stride, li.off_up, li.off_down);
+            pools_[li.pool_id].max_useful += n_base;
+            pools_[li.pool_id].exact_bytes += static_cast<size_t>(n_base) * li.stride;
+            exact_total_bytes += static_cast<size_t>(n_base) * li.stride;
         }
-        auto align64 = [](size_t x) -> size_t { return (x + 63u) & ~size_t(63u); };
         off_up_      = align64(max_g);
         off_down_    = off_up_ + align64(max_u);
         slot_stride_ = off_down_ + align64(max_d);
 
         const size_t budget_bytes = static_cast<size_t>(budget_mib) * 1024u * 1024u;
-        const int min_slots = std::max(64, n_expert_ / 2);
-        num_slots_ = static_cast<int>(std::max<size_t>(static_cast<size_t>(min_slots), budget_bytes / slot_stride_));
         const int max_useful = n_layer_ * n_expert_;
-        if (num_slots_ > max_useful) num_slots_ = max_useful;
-        // Live S20 FE finding: T-MAC 16-row LUT repacking on every UFS cache miss hurts 6 GB flash-streaming (~25%),
-        // while delivering 1.7-1.8x speedup when RAM-resident (0 evictions). Enable T-MAC only when >=80% resident!
-        if (tmac_packed_ && num_slots_ * 10 < max_useful * 8) {
-            tmac_packed_ = false;
+        // Wave 15 (P0-3): Zero-Waste Multi-Pool Exact-Stride Slab Allocator!
+        // Gives Q4_0, Q2_0/2D-VQ16, and Q1_0 each their exact-size pool proportionally (+93% more cached slots on GEMQ!).
+        const bool all_resident = (exact_total_bytes > 0 && budget_bytes >= exact_total_bytes);
+        num_slots_ = 0;
+        size_t main_bytes = 0;
+        for (auto & sp : pools_) {
+            int ns = 0;
+            if (all_resident) {
+                ns = sp.max_useful;
+            } else {
+                const int min_sp = std::min(sp.max_useful, std::max(32, n_expert_ / 4));
+                const double frac = (exact_total_bytes > 0)
+                    ? (static_cast<double>(sp.exact_bytes) / static_cast<double>(exact_total_bytes))
+                    : (1.0 / static_cast<double>(std::max<size_t>(1, pools_.size())));
+                const size_t sp_budget = static_cast<size_t>(frac * static_cast<double>(budget_bytes));
+                ns = static_cast<int>(sp_budget / sp.stride);
+                if (ns < min_sp) ns = min_sp;
+                if (ns > sp.max_useful) ns = sp.max_useful;
+            }
+            sp.slot_start = num_slots_;
+            sp.num_slots = ns;
+            sp.clock_hand = 0;
+            sp.slab_base_off = main_bytes;
+            num_slots_ += ns;
+            main_bytes += static_cast<size_t>(ns) * sp.stride;
         }
+        // Live S20 FE finding: enable T-MAC 16-row LUT repacking only when base Q2_0 pool is >=80% resident!
+        if (tmac_packed_) {
+            const auto & base_sp = pools_[layer_info_[0].pool_id];
+            if (base_sp.num_slots * 10 < base_sp.max_useful * 8) {
+                tmac_packed_ = false;
+            }
+        }
+        // Wave 15 (P0-2/P0-3): Double-buffered 2x24=48-slot Prefill Streaming Bypass Ring (divisible by 6 & 8 cores!).
+        // Zero bytes when 100% RAM-resident; streams cold prefill experts without evicting ANY warm decode experts!
+        bypass_slots_ = (num_slots_ < max_useful) ? kBypassSlots : 0;
+        const int total_slots = num_slots_ + bypass_slots_;
+        const size_t bypass_bytes = static_cast<size_t>(bypass_slots_) * slot_stride_;
+        const size_t total_bytes = main_bytes + bypass_bytes;
 
-        const size_t total_bytes = static_cast<size_t>(num_slots_) * slot_stride_;
-        void * ptr = nullptr;
-        if (::posix_memalign(&ptr, 64, total_bytes) != 0 || !ptr) {
-            throw std::bad_alloc();
+        slab_ = nullptr;
+        if (!vk_pool) {
+            void * ptr = nullptr;
+            if (::posix_memalign(&ptr, 64, total_bytes) != 0 || !ptr) {
+                throw std::bad_alloc();
+            }
+            slab_ = static_cast<uint8_t *>(ptr);
         }
-        slab_ = static_cast<uint8_t *>(ptr);
-        slots_.reset(new SlotMeta[static_cast<size_t>(num_slots_)]);
-        for (int s = 0; s < num_slots_; ++s) {
+        slots_.reset(new SlotMeta[static_cast<size_t>(total_slots)]);
+        size_t rem_bytes = total_bytes;
+        for (const auto & sp : pools_) {
+            for (int i = 0; i < sp.num_slots; ++i) {
+                const int s = sp.slot_start + i;
+                slots_[s].key = -1;
+                slots_[s].ref_bit = 0;
+                slots_[s].pin_count = 0;
+                slots_[s].was_prefetched = false;
+                slots_[s].off_up = sp.off_up;
+                slots_[s].off_down = sp.off_down;
+                slots_[s].base = vk_pool ? vk_pool->alloc(sp.stride, 64, rem_bytes)
+                                         : (slab_ + sp.slab_base_off + static_cast<size_t>(i) * sp.stride);
+                rem_bytes = (rem_bytes >= sp.stride) ? (rem_bytes - sp.stride) : 0;
+                slots_[s].state.store(kSlotFree, std::memory_order_relaxed);
+            }
+        }
+        for (int b = 0; b < bypass_slots_; ++b) {
+            const int s = num_slots_ + b;
             slots_[s].key = -1;
             slots_[s].ref_bit = 0;
             slots_[s].pin_count = 0;
             slots_[s].was_prefetched = false;
+            slots_[s].off_up = off_up_;
+            slots_[s].off_down = off_down_;
+            slots_[s].base = vk_pool ? vk_pool->alloc(slot_stride_, 64, rem_bytes)
+                                     : (slab_ + main_bytes + static_cast<size_t>(b) * slot_stride_);
+            rem_bytes = (rem_bytes >= slot_stride_) ? (rem_bytes - slot_stride_) : 0;
             slots_[s].state.store(kSlotFree, std::memory_order_relaxed);
         }
         key_to_slot_.assign(static_cast<size_t>(max_useful), -1);
-        clock_hand_ = 0;
+        bypass_hand_ = 0;
         budget_mib_actual_ = static_cast<int>(total_bytes / (1024u * 1024u));
         enabled_ = true;
 
@@ -255,14 +389,22 @@ public:
 
     bool enabled() const { return enabled_; }
     bool tmac_packed() const { return tmac_packed_; }
+    bool q2_packed4r() const { return q2_packed4r_; }
+    bool has_bypass() const { return enabled_ && bypass_slots_ >= kBypassWave * 2; }
+    static constexpr int bypass_wave_size() { return kBypassWave; }
     int num_slots() const { return num_slots_; }
     int budget_mib() const { return budget_mib_actual_; }
+    bool is_resident(int layer, int eid) const {
+        if (!enabled_) return true;
+        const int key = layer * n_expert_ + eid;
+        return key >= 0 && key < static_cast<int>(key_to_slot_.size()) && key_to_slot_[key] >= 0;
+    }
     const Stats & stats() const { return stats_; }
     void reset_stats() { stats_ = Stats{}; }
 
-    const uint8_t * slot_gate(int s) const { return slab_ + static_cast<size_t>(s) * slot_stride_; }
-    const uint8_t * slot_up(int s)   const { return slab_ + static_cast<size_t>(s) * slot_stride_ + off_up_; }
-    const uint8_t * slot_down(int s) const { return slab_ + static_cast<size_t>(s) * slot_stride_ + off_down_; }
+    const uint8_t * slot_gate(int s) const { return slots_[s].base; }
+    const uint8_t * slot_up(int s)   const { return slots_[s].base + slots_[s].off_up; }
+    const uint8_t * slot_down(int s) const { return slots_[s].base + slots_[s].off_down; }
 
     void prefetch_async_batch(int layer, const int * eids, int n) {
         if (!enabled_ || layer < 0 || layer >= n_layer_ || n <= 0) return;
@@ -277,7 +419,7 @@ public:
                     slots_[key_to_slot_[key]].ref_bit = 1;
                     continue;
                 }
-                const int slot = alloc_slot_locked(key, /*is_prefetch=*/true);
+                const int slot = alloc_slot_locked(layer, eid, key, /*is_prefetch=*/true);
                 if (slot < 0) break;
                 io_queue_.push_back({slot, layer, eid});
                 ++queued;
@@ -308,10 +450,44 @@ public:
                 }
             } else {
                 stats_.cold_misses += 1;
-                slot = alloc_slot_locked(key, /*is_prefetch=*/false);
+                slot = alloc_slot_locked(layer, eid, key, /*is_prefetch=*/false);
                 if (slot < 0) throw std::runtime_error("Qwen4ExpertSlabCache: no free/unpinned slots");
                 slots_[slot].pin_count += 1;
                 io_queue_.push_front({slot, layer, eid});
+                need_io = true;
+            }
+        }
+        if (need_io) io_cv_.notify_one();
+        return {slot, ready_now};
+    }
+
+    // Wave 15 (P0-2/P0-3): Prefill streaming acquire — hits main Clock-LRU if resident, otherwise streams through
+    // the dedicated 48-slot Bypass Ring without evicting ANY warm decode experts!
+    std::pair<int, bool> acquire_pin_streaming(int layer, int eid) {
+        const int key = layer * n_expert_ + eid;
+        int slot = -1;
+        bool need_io = false;
+        bool ready_now = false;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            stats_.total_reqs += 1;
+            slot = key_to_slot_[key];
+            if (slot >= 0) {
+                auto & sm = slots_[slot];
+                sm.pin_count += 1;
+                sm.ref_bit = 1;
+                ready_now = (sm.state.load(std::memory_order_acquire) == kSlotReady);
+                stats_.cache_hits += 1;
+            } else {
+                stats_.cold_misses += 1;
+                slot = alloc_bypass_slot_locked();
+                if (slot < 0) {
+                    // Fallback to main LRU if bypass ring unexpectedly full
+                    slot = alloc_slot_locked(layer, eid, key, /*is_prefetch=*/false);
+                    if (slot < 0) throw std::runtime_error("Qwen4ExpertSlabCache: no free/unpinned streaming slots");
+                }
+                slots_[slot].pin_count += 1;
+                io_queue_.push_back({slot, layer, eid});
                 need_io = true;
             }
         }
@@ -355,14 +531,56 @@ private:
     static constexpr int kSlotFree    = 0;
     static constexpr int kSlotLoading = 1;
     static constexpr int kSlotReady   = 2;
-    struct LayerFileInfo { size_t gate_off = 0, up_off = 0, down_off = 0, gate_bytes = 0, up_bytes = 0, down_bytes = 0; };
-    struct SlotMeta { int key = -1; int pin_count = 0; uint8_t ref_bit = 0; bool was_prefetched = false; std::atomic<int> state{kSlotFree}; };
+    static constexpr int kBypassWave  = 24;
+    static constexpr int kBypassSlots = kBypassWave * 2;
+    struct SizePool {
+        size_t stride = 0, off_up = 0, off_down = 0;
+        size_t exact_bytes = 0, slab_base_off = 0;
+        int max_useful = 0, slot_start = 0, num_slots = 0, clock_hand = 0;
+        bool is_hot_q4 = false;
+    };
+    struct LayerFileInfo {
+        size_t gate_off = 0, up_off = 0, down_off = 0, gate_bytes = 0, up_bytes = 0, down_bytes = 0;
+        size_t off_up = 0, off_down = 0, stride = 0;
+        size_t gate_q4_off = 0, up_q4_off = 0, down_q4_off = 0, gate_q4_bytes = 0, up_q4_bytes = 0, down_q4_bytes = 0;
+        size_t q4_off_up = 0, q4_off_down = 0, q4_stride = 0;
+        int pool_id = 0, q4_pool_id = -1;
+        const int16_t * gemq_map = nullptr;
+    };
+    struct SlotMeta {
+        int key = -1; int pin_count = 0; uint8_t ref_bit = 0; bool was_prefetched = false;
+        size_t off_up = 0, off_down = 0;
+        uint8_t * base = nullptr; std::atomic<int> state{kSlotFree};
+    };
     struct IoJob { int slot; int layer; int eid; };
 
-    int alloc_slot_locked(int new_key, bool is_prefetch) {
-        for (int pass = 0; pass < 2 * num_slots_; ++pass) {
-            const int s = clock_hand_;
-            clock_hand_ = (clock_hand_ + 1 < num_slots_) ? (clock_hand_ + 1) : 0;
+    int alloc_bypass_slot_locked() {
+        if (bypass_slots_ <= 0) return -1;
+        for (int pass = 0; pass < bypass_slots_; ++pass) {
+            const int b = bypass_hand_;
+            bypass_hand_ = (bypass_hand_ + 1 < bypass_slots_) ? (bypass_hand_ + 1) : 0;
+            const int s = num_slots_ + b;
+            auto & sm = slots_[s];
+            if (sm.pin_count > 0 || sm.state.load(std::memory_order_acquire) == kSlotLoading) continue;
+            sm.key = -1;
+            sm.ref_bit = 0;
+            sm.was_prefetched = false;
+            sm.state.store(kSlotLoading, std::memory_order_release);
+            return s;
+        }
+        return -1;
+    }
+
+    int alloc_slot_locked(int layer, int eid, int new_key, bool is_prefetch) {
+        const auto & li = layer_info_[layer];
+        const bool is_q4 = (li.gemq_map && li.gemq_map[eid] >= 0);
+        const int pid = (is_q4 && li.q4_pool_id >= 0) ? li.q4_pool_id : li.pool_id;
+        auto & sp = pools_[pid];
+        if (sp.num_slots <= 0) return -1;
+        for (int pass = 0; pass < 2 * sp.num_slots; ++pass) {
+            const int local_s = sp.clock_hand;
+            sp.clock_hand = (sp.clock_hand + 1 < sp.num_slots) ? (sp.clock_hand + 1) : 0;
+            const int s = sp.slot_start + local_s;
             auto & sm = slots_[s];
             if (sm.pin_count > 0 || sm.state.load(std::memory_order_acquire) == kSlotLoading) continue;
             if (sm.key >= 0 && sm.ref_bit != 0) { sm.ref_bit = 0; continue; }
@@ -388,30 +606,43 @@ private:
 
     void execute_pread_job(const IoJob & job) {
         const auto & li = layer_info_[job.layer];
-        uint8_t * base = slab_ + static_cast<size_t>(job.slot) * slot_stride_;
-        const size_t goff = li.gate_off + static_cast<size_t>(job.eid) * li.gate_bytes;
-        const size_t uoff = li.up_off   + static_cast<size_t>(job.eid) * li.up_bytes;
-        const size_t doff = li.down_off + static_cast<size_t>(job.eid) * li.down_bytes;
-        pread_full(fd_, base,             li.gate_bytes, goff);
-        pread_full(fd_, base + off_up_,   li.up_bytes,   uoff);
-        pread_full(fd_, base + off_down_, li.down_bytes, doff);
+        const auto & sm = slots_[job.slot];
+        uint8_t * base = sm.base;
+        const size_t s_off_up = sm.off_up;
+        const size_t s_off_dn = sm.off_down;
+        const int16_t gm = li.gemq_map ? li.gemq_map[job.eid] : static_cast<int16_t>(~job.eid);
+        const bool is_q4 = (gm >= 0);
+        const size_t loc = static_cast<size_t>(is_q4 ? gm : ~gm);
+        const size_t gb = is_q4 ? li.gate_q4_bytes : li.gate_bytes;
+        const size_t ub = is_q4 ? li.up_q4_bytes   : li.up_bytes;
+        const size_t db = is_q4 ? li.down_q4_bytes : li.down_bytes;
+        const size_t goff = (is_q4 ? li.gate_q4_off : li.gate_off) + loc * gb;
+        const size_t uoff = (is_q4 ? li.up_q4_off   : li.up_off)   + loc * ub;
+        const size_t doff = (is_q4 ? li.down_q4_off : li.down_off) + loc * db;
+        pread_full(fd_, base,             gb, goff);
+        pread_full(fd_, base + s_off_up,  ub, uoff);
+        pread_full(fd_, base + s_off_dn,  db, doff);
 #if defined(__aarch64__)
-        if (tmac_packed_) {
-            pack_q2_0_to_tmac16_inplace(base,             tmac_mi_, tmac_h_);
-            pack_q2_0_to_tmac16_inplace(base + off_up_,   tmac_mi_, tmac_h_);
-            pack_q2_0_to_tmac16_inplace(base + off_down_, tmac_h_,  tmac_mi_);
+        if (tmac_packed_ && !is_q4) {
+            pack_q2_0_to_tmac16_inplace(base,            tmac_mi_, tmac_h_);
+            pack_q2_0_to_tmac16_inplace(base + s_off_up, tmac_mi_, tmac_h_);
+            pack_q2_0_to_tmac16_inplace(base + s_off_dn, tmac_h_,  tmac_mi_);
+        } else if (q2_packed4r_ && !is_q4) {
+            pack_q2_0_to_4r_inplace(base,            tmac_mi_, tmac_h_);
+            pack_q2_0_to_4r_inplace(base + s_off_up, tmac_mi_, tmac_h_);
+            pack_q2_0_to_4r_inplace(base + s_off_dn, tmac_h_,  tmac_mi_);
         }
 #endif
-        bytes_read_atomic_.fetch_add(li.gate_bytes + li.up_bytes + li.down_bytes, std::memory_order_relaxed);
+        bytes_read_atomic_.fetch_add(gb + ub + db, std::memory_order_relaxed);
         {
             std::lock_guard<std::mutex> lk(done_mu_);
             slots_[job.slot].state.store(kSlotReady, std::memory_order_release);
         }
         done_cv_.notify_all();
 #if !defined(__APPLE__)
-        ::posix_fadvise(fd_, static_cast<off_t>(goff), static_cast<off_t>(li.gate_bytes), POSIX_FADV_DONTNEED);
-        ::posix_fadvise(fd_, static_cast<off_t>(uoff), static_cast<off_t>(li.up_bytes),   POSIX_FADV_DONTNEED);
-        ::posix_fadvise(fd_, static_cast<off_t>(doff), static_cast<off_t>(li.down_bytes), POSIX_FADV_DONTNEED);
+        ::posix_fadvise(fd_, static_cast<off_t>(goff), static_cast<off_t>(gb), POSIX_FADV_DONTNEED);
+        ::posix_fadvise(fd_, static_cast<off_t>(uoff), static_cast<off_t>(ub), POSIX_FADV_DONTNEED);
+        ::posix_fadvise(fd_, static_cast<off_t>(doff), static_cast<off_t>(db), POSIX_FADV_DONTNEED);
 #endif
     }
 
@@ -432,10 +663,12 @@ private:
 
     bool enabled_ = false;
     bool tmac_packed_ = false;
+    bool q2_packed4r_ = false;
     int tmac_mi_ = 0, tmac_h_ = 0;
     int fd_ = -1;
-    int n_layer_ = 0, n_expert_ = 0, num_slots_ = 0, clock_hand_ = 0, budget_mib_actual_ = 0;
+    int n_layer_ = 0, n_expert_ = 0, num_slots_ = 0, bypass_slots_ = 0, bypass_hand_ = 0, budget_mib_actual_ = 0;
     size_t off_up_ = 0, off_down_ = 0, slot_stride_ = 0;
+    std::vector<SizePool> pools_;
     std::vector<LayerFileInfo> layer_info_;
     uint8_t * slab_ = nullptr;
     std::unique_ptr<SlotMeta[]> slots_;
@@ -508,6 +741,8 @@ public:
 
     ~Qwen4ExpEngine() {
         exp_cache_.shutdown();
+        dense_pin_arena_.release_all();
+        vk_slab_pool_.release_all();
         for (auto & kv : packed_q4_) {
             if (kv.second.vk_uma.buf) vk_.free_uma(kv.second.vk_uma);
         }
@@ -516,9 +751,13 @@ public:
     bool adreno_active() const { return adreno_uma_count_ > 0; }
     bool prepacked_q4() const { return prepacked_q4_active_; }
     int packed_q4_count() const { return static_cast<int>(packed_q4_.size()); }
+    int packed_q4k_count() const { return static_cast<int>(packed_q4k_.size()); }
+    void begin_active() { pool_.begin_active(); }
+    void end_active() { pool_.end_active(); }
     bool embd_cache_enabled() const { return embd_cache_.enabled(); }
     bool latin_active() const { return latin_active_; }
     int dense_pinned_mib() const { return dense_pin_arena_.pinned_mib(); }
+    int vk_locked_mib() const { return vk_slab_pool_.vk_locked_mib(); }
     bool expert_cache_enabled() const { return exp_cache_.enabled(); }
     int expert_cache_slots() const { return exp_cache_.num_slots(); }
     int expert_cache_mib() const { return exp_cache_.budget_mib(); }
@@ -660,8 +899,24 @@ public:
 
     const Qwen4ExpConfig & config() const { return cfg_; }
     int pos() const { return pos_; }
+    int rope_pos() const { return rope_pos_; }
+
+    // 3D Interleaved M-RoPE (IMRoPE) coordinates & multimodal image embedding span
+    struct MropePos {
+        int32_t t = 0;
+        int32_t h = 0;
+        int32_t w = 0;
+    };
+    struct ImageSpan {
+        int start_idx = 0;            // index inside tokens[0..n_tokens-1] of first <|image_pad|>
+        int grid_t = 1;
+        int grid_h = 0;               // post-merge spatial rows
+        int grid_w = 0;               // post-merge spatial cols
+        const float * embd = nullptr; // [grid_t * grid_h * grid_w * n_embd]
+        int n_tokens() const { return grid_t * grid_h * grid_w; }
+    };
     const TensorInfo * tok_embd_tensor() const { return tok_embd_; }
-    const TensorInfo * output_tensor() const { return output_; }
+    const TensorInfo * output_tensor() const { return output_raw_ ? output_raw_ : output_; }
     const std::vector<float> & logits() const { return logits_; }
     const std::vector<float> & last_hidden() const { return last_hidden_; }
     const std::vector<float> & last_res_hc() const { return res_hc_; }
@@ -699,6 +954,7 @@ public:
         spec_tree_mode_ = false;
         spec_B_ = B;
         spec_pos_ = pos_;
+        spec_rope_pos_ = rope_pos_;
         spec_tok_len_ = tok_history_.size();
         spec_ple_hist_pos_ = ple_hist_pos_;
         if (cfg_.has_ple) spec_ple_hist_ = ple_conv_hist_;
@@ -773,13 +1029,25 @@ public:
         spec_tree_mode_ = false;
         n_acc = std::max(0, std::min(n_acc, spec_B_));
         pos_ = spec_pos_ + n_acc;
+        rope_pos_ = spec_rope_pos_ + n_acc;
+        if (!kv_mrope_pos_.empty()) {
+            if (static_cast<int>(kv_mrope_pos_.size()) < pos_) kv_mrope_pos_.resize(static_cast<size_t>(pos_));
+            for (int k = 0; k < n_acc; ++k) {
+                const int32_t rp = static_cast<int32_t>(spec_rope_pos_ + k);
+                kv_mrope_pos_[static_cast<size_t>(spec_pos_ + k)] = {rp, rp, rp};
+            }
+        }
         if (was_tree) {
             tok_history_.resize(spec_tok_len_);
             for (int k = 0; k < n_acc; ++k) {
                 tok_history_.push_back(spec_tree_tokens_[static_cast<size_t>(acc_nodes[k])]);
             }
             // Compact Full GQA KV cache slots: acc_nodes[k] >= k strictly increasing -> forward copy is hazard-free!
-            for (auto & kv : kv_caches_) {
+            for (int l = 0; l < cfg_.n_layer; ++l) {
+                const int kvi = full_attn_idx_[l];
+                if (kvi < 0) continue;
+                auto & kv = kv_caches_[kvi];
+                const auto & ly = layers_[l];
                 const size_t k_row_bytes = static_cast<size_t>(kv.n_kv) * kv.n_blk * sizeof(BlockQ8_0);
                 const size_t v_row_bytes = static_cast<size_t>(kv.n_kv) * kv.n_blk *
                                            (kv.v_q4 ? sizeof(BlockQ4_0) : sizeof(BlockQ8_0));
@@ -790,6 +1058,13 @@ public:
                         std::memcpy(kv.k_ptr(dst_slot, 0), kv.k_ptr(src_slot, 0), k_row_bytes);
                         if (kv.v_q4) std::memcpy(kv.v4_ptr(dst_slot, 0), kv.v4_ptr(src_slot, 0), v_row_bytes);
                         else         std::memcpy(kv.v_ptr(dst_slot, 0),  kv.v_ptr(src_slot, 0),  v_row_bytes);
+                        if (kv.sparse_idx) {
+                            std::memcpy(kv.idx_raw_ptr(dst_slot), kv.idx_raw_ptr(src_slot),
+                                        static_cast<size_t>(KvCacheQ8::kQsaNb) * sizeof(BlockQ8_0));
+                        }
+                    }
+                    if (kv.sparse_idx && ly.idx_k_norm && (dst_slot & 3) == 3) {
+                        update_qsa_k_window(kv, ly, dst_slot);
                     }
                 }
             }
@@ -838,7 +1113,8 @@ public:
                         h[keep + j] = raw_c[static_cast<size_t>(node) * c_dim + ch];
                     }
                 }
-                // 2. State-only DeltaNet rank-1 update along accepted path nodes
+                // 2. State-only DeltaNet update along accepted path nodes:
+                // Single-pass Chunkwise WY for n_acc >= 2 (reads & writes 32KB S ONCE instead of n_acc times -> 3x-5x less DRAM!)
                 const float * kv_b   = spec_rec_kv_[l].data();
                 const float * ba_b   = spec_rec_ba_[l].data();
                 const float * ssm_a  = reinterpret_cast<const float *>(ly.ssm_a->data);
@@ -846,15 +1122,30 @@ public:
                 for (int hv = 0; hv < nv; ++hv) {
                     const int hk = hv % nk;
                     SsmElem * S = ssm_state_[l].data() + static_cast<size_t>(hv) * dk * dk;
-                    for (int k = 0; k < n_acc; ++k) {
-                        const int node = acc_nodes[k];
-                        const float * kv = kv_b + static_cast<size_t>(node) * kv_dim;
-                        const float * ba = ba_b + static_cast<size_t>(node) * 2 * nv;
-                        deltanet_state_only(
-                            dk, S,
-                            kv + hk * dk, kv + k_dim + hv * dk,
-                            sigmoid_f(ba[hv]),
-                            std::exp(ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv])));
+                    if (n_acc >= 2 && n_acc <= 32) {
+                        const float * kp[32], * vp[32];
+                        float beta_c[32], g_c[32];
+                        for (int k = 0; k < n_acc; ++k) {
+                            const int node = acc_nodes[k];
+                            const float * kv = kv_b + static_cast<size_t>(node) * kv_dim;
+                            const float * ba = ba_b + static_cast<size_t>(node) * 2 * nv;
+                            kp[k] = kv + hk * dk;
+                            vp[k] = kv + k_dim + hv * dk;
+                            beta_c[k] = sigmoid_f(ba[hv]);
+                            g_c[k] = ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv]);
+                        }
+                        deltanet_head_chunk_wy_state_only(dk, n_acc, S, kp, vp, beta_c, g_c);
+                    } else {
+                        for (int k = 0; k < n_acc; ++k) {
+                            const int node = acc_nodes[k];
+                            const float * kv = kv_b + static_cast<size_t>(node) * kv_dim;
+                            const float * ba = ba_b + static_cast<size_t>(node) * 2 * nv;
+                            deltanet_state_only(
+                                dk, S,
+                                kv + hk * dk, kv + k_dim + hv * dk,
+                                sigmoid_f(ba[hv]),
+                                std::exp(ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv])));
+                        }
                     }
                 }
             }
@@ -871,6 +1162,8 @@ public:
 
     void reset_state() {
         pos_ = 0;
+        rope_pos_ = 0;
+        kv_mrope_pos_.clear();
         spec_recording_ = false;
         spec_tree_mode_ = false;
         tok_history_.clear();
@@ -889,6 +1182,124 @@ public:
                             static_cast<off_t>(tok_embd_->total_bytes()), POSIX_FADV_DONTNEED);
         }
 #endif
+    }
+
+    // v1.3: Lightweight In-RAM Recurrent Prefix Checkpoint (~33 MiB on ARM64 FP16).
+    // Captures DeltaNet SSM state + ShortConv state + PLE history at stable prefix boundaries
+    // (e.g. end of system prompt / right before <think>) so multi-turn USB-C coding & <think>-stripped
+    // follow-ups skip 100% of already-prefilled context with 0.00e+00 bit-exact output!
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+    using SsmElem = __fp16;
+#else
+    using SsmElem = float;
+#endif
+    static void test_deltanet_parity(int dk, int B,
+                                     SsmElem * S_ser, SsmElem * S_wy,
+                                     const float * const * q_ptrs, const float * const * k_ptrs,
+                                     const float * const * v_ptrs, const float * const * z_ptrs,
+                                     const float * beta_c, const float * g_c,
+                                     const float * ssm_nw, float scale, float rms_eps,
+                                     float * const * y_ser, float * const * y_wy) {
+        for (int t = 0; t < B; ++t) {
+            deltanet_head_fused(dk, S_ser, q_ptrs[t], k_ptrs[t], v_ptrs[t], z_ptrs[t],
+                                ssm_nw, beta_c[t], std::exp(g_c[t]), scale, rms_eps, y_ser[t]);
+        }
+        for (int t0 = 0; t0 < B; t0 += 32) {
+            const int c = std::min(32, B - t0);
+            deltanet_head_chunk_wy(dk, c, S_wy, q_ptrs + t0, k_ptrs + t0, v_ptrs + t0, z_ptrs + t0,
+                                   beta_c + t0, g_c + t0, ssm_nw, scale, rms_eps, y_wy + t0);
+        }
+    }
+    struct PrefixCheckpoint {
+        int pos = 0;
+        int rope_pos = 0;
+        int ple_hist_pos = 0;
+        uint64_t media_hash = 0;
+        std::vector<int32_t> tokens;
+        std::vector<int32_t> tok_history;
+        std::vector<MropePos> kv_mrope_pos;
+        std::vector<std::vector<float>> ssm_conv_state;
+        std::vector<std::vector<SsmElem>> ssm_state;
+        std::vector<float> ple_conv_hist;
+
+        bool valid() const {
+            return pos > 0 && static_cast<int>(tokens.size()) == pos && !ssm_state.empty();
+        }
+        void clear() {
+            pos = 0;
+            rope_pos = 0;
+            ple_hist_pos = 0;
+            media_hash = 0;
+            tokens.clear();
+            tok_history.clear();
+            kv_mrope_pos.clear();
+            ssm_conv_state.clear();
+            ssm_state.clear();
+            ple_conv_hist.clear();
+        }
+        size_t memory_bytes() const {
+            size_t b = tokens.size() * sizeof(int32_t) + tok_history.size() * sizeof(int32_t) +
+                       kv_mrope_pos.size() * sizeof(MropePos) + ple_conv_hist.size() * sizeof(float);
+            for (const auto & v : ssm_conv_state) b += v.size() * sizeof(float);
+            for (const auto & v : ssm_state) b += v.size() * sizeof(SsmElem);
+            return b;
+        }
+    };
+
+    void save_prefix_checkpoint(PrefixCheckpoint & ckpt, const std::vector<int32_t> & ids, uint64_t media_hash = 0) const {
+        if (pos_ <= 0 || static_cast<int>(ids.size()) != pos_ || spec_recording_) return;
+        ckpt.pos = pos_;
+        ckpt.rope_pos = rope_pos_;
+        ckpt.ple_hist_pos = ple_hist_pos_;
+        ckpt.media_hash = media_hash;
+        ckpt.tokens = ids;
+        ckpt.tok_history = tok_history_;
+        ckpt.kv_mrope_pos = kv_mrope_pos_;
+        ckpt.ple_conv_hist = ple_conv_hist_;
+        const size_t nl = ssm_conv_state_.size();
+        if (ckpt.ssm_conv_state.size() != nl) ckpt.ssm_conv_state.resize(nl);
+        if (ckpt.ssm_state.size() != nl) ckpt.ssm_state.resize(nl);
+        for (size_t l = 0; l < nl; ++l) {
+            if (!ssm_conv_state_[l].empty()) {
+                ckpt.ssm_conv_state[l].resize(ssm_conv_state_[l].size());
+                std::memcpy(ckpt.ssm_conv_state[l].data(), ssm_conv_state_[l].data(),
+                            ssm_conv_state_[l].size() * sizeof(float));
+            } else {
+                ckpt.ssm_conv_state[l].clear();
+            }
+            if (!ssm_state_[l].empty()) {
+                ckpt.ssm_state[l].resize(ssm_state_[l].size());
+                std::memcpy(ckpt.ssm_state[l].data(), ssm_state_[l].data(),
+                            ssm_state_[l].size() * sizeof(SsmElem));
+            } else {
+                ckpt.ssm_state[l].clear();
+            }
+        }
+    }
+
+    void restore_prefix_checkpoint(const PrefixCheckpoint & ckpt) {
+        if (!ckpt.valid()) return;
+        pos_ = ckpt.pos;
+        rope_pos_ = ckpt.rope_pos;
+        kv_mrope_pos_ = ckpt.kv_mrope_pos;
+        spec_recording_ = false;
+        spec_tree_mode_ = false;
+        ple_hist_pos_ = ckpt.ple_hist_pos;
+        tok_history_ = ckpt.tok_history;
+        ple_conv_hist_ = ckpt.ple_conv_hist;
+        const size_t nl = std::min(ssm_conv_state_.size(), ckpt.ssm_conv_state.size());
+        for (size_t l = 0; l < nl; ++l) {
+            if (!ckpt.ssm_conv_state[l].empty() &&
+                ssm_conv_state_[l].size() == ckpt.ssm_conv_state[l].size()) {
+                std::memcpy(ssm_conv_state_[l].data(), ckpt.ssm_conv_state[l].data(),
+                            ckpt.ssm_conv_state[l].size() * sizeof(float));
+            }
+            if (!ckpt.ssm_state[l].empty() &&
+                ssm_state_[l].size() == ckpt.ssm_state[l].size()) {
+                std::memcpy(ssm_state_[l].data(), ckpt.ssm_state[l].data(),
+                            ckpt.ssm_state[l].size() * sizeof(SsmElem));
+            }
+        }
     }
 
     void restore_batch_step(int step_idx) {
@@ -920,6 +1331,13 @@ public:
             read_ple_embedding_pread(token_id, ple_emb_.data());
         }
         tok_history_.push_back(token_id);
+        if (!kv_mrope_pos_.empty()) {
+            if (static_cast<int>(kv_mrope_pos_.size()) <= pos_) {
+                kv_mrope_pos_.resize(static_cast<size_t>(pos_ + 1));
+            }
+            const int32_t rp = static_cast<int32_t>(rope_pos_);
+            kv_mrope_pos_[static_cast<size_t>(pos_)] = {rp, rp, rp};
+        }
 
         // 2. 40 Layers (30 Gated DeltaNet + 10 Full GQA Attention)
         for (int l = 0; l < cfg_.n_layer; ++l) {
@@ -983,14 +1401,80 @@ public:
         prof_.lm_head_ms += std::chrono::duration<double, std::milli>(Clock::now() - t_h).count();
         prof_.tokens += 1;
         pos_ += 1;
+        rope_pos_ += 1;
         pool_.end_active();
     }
 
     // Ultra-Fast Batched Prefill (Token-Sorted Grouped MoE GEMM using ARMv8.6 i8mm SMMLA!)
     void step_batch(const int32_t * tokens, int n_tokens, int logits_from = -1, bool save_all_res_hc = false) {
+        step_batch_impl(tokens, n_tokens, logits_from, save_all_res_hc, nullptr, nullptr, -1);
+    }
+
+    // Native Multimodal Batched Prefill: injects ViT embeddings at <|image_pad|> spans (broadcast across HC streams,
+    // while PLE hashes <|image_pad|> identically to HF/llama.cpp) and applies exact 3D Interleaved M-RoPE (IMRoPE)!
+    void step_batch_mm(const int32_t * tokens, int n_tokens, const std::vector<ImageSpan> & images,
+                       int logits_from = -1, bool save_all_res_hc = false) {
+        if (images.empty()) {
+            step_batch(tokens, n_tokens, logits_from, save_all_res_hc);
+            return;
+        }
+        if (n_tokens <= 0) return;
+
+        std::vector<ImageSpan> sorted = images;
+        std::sort(sorted.begin(), sorted.end(), [](const ImageSpan & a, const ImageSpan & b) {
+            return a.start_idx < b.start_idx;
+        });
+
+        std::vector<const float *> emb_override(static_cast<size_t>(n_tokens), nullptr);
+        std::vector<MropePos> mrope_all(static_cast<size_t>(n_tokens));
+        const int H = cfg_.n_embd;
+        int32_t cur_rp = static_cast<int32_t>(rope_pos_);
+        size_t img_i = 0;
+        for (int i = 0; i < n_tokens; ) {
+            while (img_i < sorted.size() && sorted[img_i].start_idx < i) ++img_i;
+            if (img_i < sorted.size() && sorted[img_i].start_idx == i) {
+                const auto & sp = sorted[img_i];
+                const int n_img = sp.n_tokens();
+                if (n_img > 0 && sp.embd != nullptr && i + n_img <= n_tokens) {
+                    const int gw = std::max(1, sp.grid_w);
+                    for (int k = 0; k < n_img; ++k) {
+                        const int row = k / gw;
+                        const int col = k % gw;
+                        emb_override[static_cast<size_t>(i + k)] = sp.embd + static_cast<size_t>(k) * H;
+                        mrope_all[static_cast<size_t>(i + k)] = {cur_rp, cur_rp + row, cur_rp + col};
+                    }
+                    cur_rp += std::max({sp.grid_t, sp.grid_h, sp.grid_w});
+                    i += n_img;
+                    ++img_i;
+                    continue;
+                }
+                ++img_i;
+            }
+            mrope_all[static_cast<size_t>(i)] = {cur_rp, cur_rp, cur_rp};
+            cur_rp += 1;
+            ++i;
+        }
+
+        // Lazily initialize kv_mrope_pos_ for any prior text tokens so QSA indexer & future steps stay exact
+        if (kv_mrope_pos_.size() < static_cast<size_t>(pos_)) {
+            kv_mrope_pos_.resize(static_cast<size_t>(pos_));
+            for (int p = 0; p < pos_; ++p) kv_mrope_pos_[static_cast<size_t>(p)] = {p, p, p};
+        }
+        kv_mrope_pos_.resize(static_cast<size_t>(pos_ + n_tokens));
+        for (int i = 0; i < n_tokens; ++i) {
+            kv_mrope_pos_[static_cast<size_t>(pos_ + i)] = mrope_all[static_cast<size_t>(i)];
+        }
+
+        step_batch_impl(tokens, n_tokens, logits_from, save_all_res_hc,
+                        emb_override.data(), mrope_all.data(), static_cast<int>(cur_rp));
+    }
+
+private:
+    void step_batch_impl(const int32_t * tokens, int n_tokens, int logits_from, bool save_all_res_hc,
+                         const float * const * emb_override, const MropePos * mrope_pos, int next_rope_pos) {
         if (n_tokens <= 0) return;
         if (logits_from < 0) logits_from = n_tokens - 1;
-        if (n_tokens == 1 && !spec_recording_) {
+        if (n_tokens == 1 && !spec_recording_ && !emb_override && !mrope_pos) {
             step(tokens[0], logits_from == 0);
             if (batch_logits_.size() < 1) batch_logits_.resize(1);
             if (batch_hidden_.size() < 1) batch_hidden_.resize(1);
@@ -1014,7 +1498,10 @@ public:
         const int HC = cfg_.hc_count;
         const int HC_DIM = HC * H;
         // During speculative verification, never split across chunks so spec_rec_* covers all n_tokens cleanly!
-        const int CHUNK = spec_recording_ ? n_tokens : ((adreno_uma_count_ > 0) ? 64 : 32);
+        // Wave 15 (P0-2): Large prefill chunks (128 / 256) cut MoE expert streaming by 2.6x-5.1x on 256E!
+        const bool tight_ram = (opts_.expert_cache_mib > 0 && opts_.expert_cache_mib < 2200);
+        const int max_prefill_chunk = tight_ram ? 128 : ((n_tokens >= 192) ? 256 : 128);
+        const int CHUNK = spec_recording_ ? n_tokens : max_prefill_chunk;
         ba_.ensure(std::min(n_tokens, CHUNK), cfg_, pool_.n_threads());
         pool_.begin_active();
 
@@ -1041,27 +1528,50 @@ public:
             }
             for (int t = 0; t < B; ++t) {
                 const int32_t tid = tokens[b0 + t];
-                read_tok_embd(tid, buf_emb_.data());
+                const float * src_e = (emb_override && emb_override[b0 + t]) ? emb_override[b0 + t] : nullptr;
+                if (!src_e) {
+                    read_tok_embd(tid, buf_emb_.data());
+                    src_e = buf_emb_.data();
+                }
                 for (int c = 0; c < HC; ++c) {
-                    std::memcpy(res_b + static_cast<size_t>(t) * HC_DIM + c * H, buf_emb_.data(), H * sizeof(float));
+                    std::memcpy(res_b + static_cast<size_t>(t) * HC_DIM + c * H, src_e, H * sizeof(float));
                 }
                 if (!spec_tree_mode_) tok_history_.push_back(tid);
             }
+            if (!mrope_pos && !spec_tree_mode_ && !kv_mrope_pos_.empty()) {
+                if (static_cast<int>(kv_mrope_pos_.size()) < pos_ + B) {
+                    kv_mrope_pos_.resize(static_cast<size_t>(pos_ + B));
+                }
+                for (int t = 0; t < B; ++t) {
+                    const int32_t rp = static_cast<int32_t>(rope_pos_ + t);
+                    kv_mrope_pos_[static_cast<size_t>(pos_ + t)] = {rp, rp, rp};
+                }
+            }
+            const bool pdet = (opts_.profile_detail && spec_recording_);
+            if (pdet) prof_.b_rounds += 1;
+            using PClk = std::chrono::steady_clock;
+            auto pms = [](PClk::time_point t0) { return std::chrono::duration<double, std::milli>(PClk::now() - t0).count(); };
             if (cfg_.has_ple) {
+                auto tp0 = pdet ? PClk::now() : PClk::time_point{};
                 read_ple_batch_cached(tokens + b0, B, hist_base, ple_b);
+                if (pdet) prof_.b_ple_ms += pms(tp0);
             }
 
             // 2. Layers 0..39
             for (int l = 0; l < cfg_.n_layer; ++l) {
                 const auto & ly = layers_[l];
                 if (ly.is_ple && cfg_.has_ple) {
+                    auto tp0 = pdet ? PClk::now() : PClk::time_point{};
                     run_ple_batch(ly, B, ple_b, res_b);
+                    if (pdet) prof_.b_ple_ms += pms(tp0);
                 }
 
                 // Attn HC pre-mix (Batched Q8_0/Q4_0 i8mm SMMLA, zero malloc!)
+                auto th0 = pdet ? PClk::now() : PClk::time_point{};
                 run_hc_mix_batch(B, res_b, ly.hc_attn_norm, ly.hc_attn_down_inject,
                                  ly.hc_attn_down, ly.hc_attn_inject, ly.hc_attn_up,
                                  cur_b, inj_b);
+                if (pdet) prof_.b_hc_ms += pms(th0);
                 if (df2_n_taps_ > 0 && df2_tap_block_input_ && df2_tap_slot_[l] >= 0) {
                     const int slot = df2_tap_slot_[l];
                     const size_t row_stride = static_cast<size_t>(df2_n_taps_) * H;
@@ -1075,32 +1585,36 @@ public:
                 if (ly.is_recr) {
                     run_deltanet_batch(l, ly, B, cur_b, out_b);
                 } else {
-                    run_full_attn_batch(l, ly, B, cur_b, out_b);
+                    run_full_attn_batch(l, ly, B, cur_b, out_b, mrope_pos ? (mrope_pos + b0) : nullptr);
                 }
 
+                auto th1 = pdet ? PClk::now() : PClk::time_point{};
                 auto do_comb1 = [&](int t0, int t1) {
                     for (int t = t0; t < t1; ++t) {
                         hc_combine_inplace(res_b + static_cast<size_t>(t) * HC_DIM, out_b + static_cast<size_t>(t) * H, inj_b + static_cast<size_t>(t) * HC);
                     }
                 };
-                if (B >= 8) pool_.parallel_steal(B, 4, do_comb1);
+                if (B >= 4) pool_.parallel_steal(B, 1, do_comb1);
                 else do_comb1(0, B);
 
                 // MoE HC pre-mix (Batched Q8_0/Q4_0 i8mm SMMLA, zero malloc!)
                 run_hc_mix_batch(B, res_b, ly.hc_ffn_norm, ly.hc_ffn_down_inject,
                                  ly.hc_ffn_down, ly.hc_ffn_inject, ly.hc_ffn_up,
                                  cur_b, inj_b);
+                if (pdet) prof_.b_hc_ms += pms(th1);
 
                 // Token-Sorted Grouped MoE GEMM + Async Adreno 750 Shared Expert Co-Execution!
                 run_moe_batch_grouped(l, ly, B, cur_b, out_b);
 
+                auto th2 = pdet ? PClk::now() : PClk::time_point{};
                 auto do_comb2 = [&](int t0, int t1) {
                     for (int t = t0; t < t1; ++t) {
                         hc_combine_inplace(res_b + static_cast<size_t>(t) * HC_DIM, out_b + static_cast<size_t>(t) * H, inj_b + static_cast<size_t>(t) * HC);
                     }
                 };
-                if (B >= 8) pool_.parallel_steal(B, 4, do_comb2);
+                if (B >= 4) pool_.parallel_steal(B, 1, do_comb2);
                 else do_comb2(0, B);
+                if (pdet) prof_.b_hc_ms += pms(th2);
 
                 if (df2_n_taps_ > 0 && !df2_tap_block_input_ && df2_tap_slot_[l] >= 0) {
                     const int slot = df2_tap_slot_[l];
@@ -1118,9 +1632,13 @@ public:
                 }
             }
 
-            // 3. Final head for requested tokens (save res_hc_ for native MTP drafter + BATCHED lm_head -> reads output.weight ONCE!)
+            // 3. Final head for requested tokens (save res_hc_ for native MTP drafter + BATCHED head HC mix + BATCHED lm_head!)
             ba_.logit_gpos.clear();
             ba_.head_h_batch.clear();
+            std::vector<int> head_ts;
+            std::vector<int> head_gpos;
+            head_ts.reserve(static_cast<size_t>(B));
+            head_gpos.reserve(static_cast<size_t>(B));
             for (int t = 0; t < B; ++t) {
                 const int gpos = b0 + t;
                 if (save_all_res_hc || gpos >= logits_from || gpos == n_tokens - 1) {
@@ -1131,6 +1649,14 @@ public:
                     if (gpos == n_tokens - 1) {
                         std::memcpy(res_hc_.data(), res_b + static_cast<size_t>(t) * HC_DIM, HC_DIM * sizeof(float));
                     }
+                    head_ts.push_back(t);
+                    head_gpos.push_back(gpos);
+                }
+            }
+            if (!head_ts.empty()) {
+                const int nh = static_cast<int>(head_ts.size());
+                if (nh == 1) {
+                    const int t = head_ts[0], gpos = head_gpos[0];
                     run_hc_mix(res_b + static_cast<size_t>(t) * HC_DIM, hc_head_norm_, nullptr, hc_head_down_,
                                nullptr, hc_head_up_, last_hidden_.data(), nullptr);
                     batch_hidden_[gpos].resize(last_hidden_.size());
@@ -1139,9 +1665,41 @@ public:
                         ba_.logit_gpos.push_back(gpos);
                         ba_.head_h_batch.insert(ba_.head_h_batch.end(), last_hidden_.begin(), last_hidden_.end());
                     }
+                } else {
+                    auto thh = pdet ? PClk::now() : PClk::time_point{};
+                    // Contiguous fast path when head_ts is a contiguous range [t0 .. t0+nh-1] (100% of verify rounds!)
+                    const bool contig = (head_ts.back() - head_ts.front() + 1 == nh);
+                    const float * src_res = nullptr;
+                    std::vector<float> tmp_res;
+                    if (contig) {
+                        src_res = res_b + static_cast<size_t>(head_ts.front()) * HC_DIM;
+                    } else {
+                        tmp_res.resize(static_cast<size_t>(nh) * HC_DIM);
+                        for (int k = 0; k < nh; ++k) {
+                            std::memcpy(tmp_res.data() + static_cast<size_t>(k) * HC_DIM,
+                                        res_b + static_cast<size_t>(head_ts[k]) * HC_DIM, HC_DIM * sizeof(float));
+                        }
+                        src_res = tmp_res.data();
+                    }
+                    run_hc_mix_batch(nh, src_res, hc_head_norm_, nullptr, hc_head_down_,
+                                     nullptr, hc_head_up_, cur_b, nullptr);
+                    if (pdet) prof_.b_hc_ms += pms(thh);
+                    for (int k = 0; k < nh; ++k) {
+                        const int gpos = head_gpos[k];
+                        const float * hk = cur_b + static_cast<size_t>(k) * H;
+                        batch_hidden_[gpos].assign(hk, hk + H);
+                        if (gpos == n_tokens - 1) {
+                            std::memcpy(last_hidden_.data(), hk, static_cast<size_t>(H) * sizeof(float));
+                        }
+                        if (gpos >= logits_from) {
+                            ba_.logit_gpos.push_back(gpos);
+                            ba_.head_h_batch.insert(ba_.head_h_batch.end(), hk, hk + H);
+                        }
+                    }
                 }
             }
             if (!ba_.logit_gpos.empty()) {
+                auto thd = pdet ? PClk::now() : PClk::time_point{};
                 const int nb_l = static_cast<int>(ba_.logit_gpos.size());
                 if (nb_l == 1) {
                     compute_lm_head(ba_.head_h_batch.data(), logits_.data());
@@ -1156,22 +1714,29 @@ public:
                                           (spec_tree_mode_ && nb_l == B) ? (tokens + b0) : nullptr);
                     std::memcpy(logits_.data(), batch_logits_[ba_.logit_gpos.back()].data(), logits_.size() * sizeof(float));
                 }
+                if (pdet) prof_.b_head_ms += pms(thd);
             }
             pos_ += B;
+            if (!mrope_pos) rope_pos_ += B;
+        }
+        if (mrope_pos && next_rope_pos >= 0) {
+            rope_pos_ = next_rope_pos;
         }
         pool_.end_active();
     }
 
-private:
     const GgufFile & gguf_;
     ThreadPool & pool_;
     EngineOptions opts_;
     Qwen4ExpConfig cfg_;
     StepProfile prof_;
     int pos_ = 0;
+    int rope_pos_ = 0;
+    std::vector<MropePos> kv_mrope_pos_;
 
     const TensorInfo * tok_embd_ = nullptr;
     const TensorInfo * output_ = nullptr;
+    const TensorInfo * output_raw_ = nullptr;
     const TensorInfo * hc_head_norm_ = nullptr;
     const TensorInfo * hc_head_down_ = nullptr;
     const TensorInfo * hc_head_up_ = nullptr;
@@ -1229,13 +1794,7 @@ private:
     std::vector<Qwen4Layer> layers_;
     std::vector<int> full_attn_idx_; // maps layer l -> 0..9 full-attn KV slot
 
-    // Recurrent states (30 linear layers)
-    // Wave 9: Native ARMv8.2 FP16 DeltaNet state (60 MiB -> 30 MiB, 32 KB/head fits 100% in L1D 64 KB, 2x less BW!)
-#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
-    using SsmElem = __fp16;
-#else
-    using SsmElem = float;
-#endif
+    // Recurrent states (30 linear layers; SsmElem is declared public above for PrefixCheckpoint)
     std::vector<std::vector<float>> ssm_conv_state_;   // [30][conv_k-1, c_dim]
     std::vector<std::vector<SsmElem>> ssm_state_;      // [30][nv, dv, dv] transposed S[j][i]
     std::vector<float> ple_conv_hist_;                 // [ple_hist, hc_dim] ring buffer
@@ -1248,18 +1807,28 @@ private:
     std::vector<float> last_tap_;
     std::vector<float> batch_taps_;
 
-    // Wave 8: Hybrid KV Cache for the 10 full attention layers (Q8_0 K exact + Q8_0 or Q4_0 V via --kv-k8v4!)
+    // Wave 8 + v1.3: Hybrid KV Cache for the 10 full attention layers (Q8_0 K exact + Q8_0 or Q4_0 V via --kv-k8v4!)
+    // + Optional Native Qwen4 40-Tensor QSA Compressed Index Keys (C=4, H_kv=1, d_I=128 -> only 5.3 MiB @ 16K!)
     struct KvCacheQ8 {
+        static constexpr int kQsaDim = 128;
+        static constexpr int kQsaNb = 4;     // 128 / 32
+        static constexpr int kQsaComp = 4;   // C = 4 tokens per compressed window
+        static constexpr int kQsaBlk = 16;   // B = 16 tokens per sparse block (4 windows/block)
+        static constexpr int kQsaSink = 2;
+        static constexpr int kQsaLocal = 16;
         int max_ctx = 0;
         int n_kv = 0;
         int d_head = 0;
         int n_blk = 0;
         bool v_q4 = false;
+        bool sparse_idx = false;
         std::vector<BlockQ8_0> k;  // [max_ctx, n_kv, d_head/32]
         std::vector<BlockQ8_0> v;  // used when !v_q4
         std::vector<BlockQ4_0> v4; // used when v_q4 (K8V4: -38% KV RAM & bandwidth!)
-        void init(int ctx, int nkv, int dh, bool use_k8v4 = false) {
-            max_ctx = ctx; n_kv = nkv; d_head = dh; n_blk = dh / 32; v_q4 = use_k8v4;
+        std::vector<BlockQ8_0> idx_k_raw; // [max_ctx, 4] raw pre-norm pre-RoPE indexer keys (only if sparse_idx)
+        std::vector<BlockQ8_0> idx_k_q8;  // [max_ctx/4 + 1, 4] C=4 compressed RMSNorm+GroupStartRoPE indexer keys
+        void init(int ctx, int nkv, int dh, bool use_k8v4 = false, bool use_sparse_idx = false) {
+            max_ctx = ctx; n_kv = nkv; d_head = dh; n_blk = dh / 32; v_q4 = use_k8v4; sparse_idx = use_sparse_idx;
             k.resize(static_cast<size_t>(ctx) * nkv * n_blk);
             if (v_q4) {
                 v.clear();
@@ -1268,12 +1837,28 @@ private:
                 v4.clear();
                 v.resize(static_cast<size_t>(ctx) * nkv * n_blk);
             }
+            if (sparse_idx) {
+                idx_k_raw.resize(static_cast<size_t>(ctx) * kQsaNb);
+                idx_k_q8.resize(static_cast<size_t>(ctx / kQsaComp + 1) * kQsaNb);
+            } else {
+                idx_k_raw.clear();
+                idx_k_q8.clear();
+            }
         }
         BlockQ8_0 * k_ptr(int pos, int h) { return k.data() + (static_cast<size_t>(pos) * n_kv + h) * n_blk; }
+        const BlockQ8_0 * k_ptr(int pos, int h) const { return k.data() + (static_cast<size_t>(pos) * n_kv + h) * n_blk; }
         BlockQ8_0 * v_ptr(int pos, int h) { return v.data() + (static_cast<size_t>(pos) * n_kv + h) * n_blk; }
         BlockQ4_0 * v4_ptr(int pos, int h) { return v4.data() + (static_cast<size_t>(pos) * n_kv + h) * n_blk; }
+        BlockQ8_0 * idx_raw_ptr(int pos) { return idx_k_raw.data() + static_cast<size_t>(pos) * kQsaNb; }
+        const BlockQ8_0 * idx_raw_ptr(int pos) const { return idx_k_raw.data() + static_cast<size_t>(pos) * kQsaNb; }
+        BlockQ8_0 * idx_k_ptr(int win) { return idx_k_q8.data() + static_cast<size_t>(win) * kQsaNb; }
+        const BlockQ8_0 * idx_k_ptr(int win) const { return idx_k_q8.data() + static_cast<size_t>(win) * kQsaNb; }
     };
     std::vector<KvCacheQ8> kv_caches_;
+    std::vector<uint32_t> qsa_packed_;
+    std::vector<int> qsa_sel_blocks_;
+    std::vector<std::vector<int>> b_qsa_sel_;
+    std::vector<uint8_t> b_qsa_active_;
 
     // Wave 8: Direct-Mapped RAM Row Cache for Lazy Flash PLE Table (85-95% hits -> 0 flash syscalls!)
     struct PleRowCache {
@@ -1325,7 +1910,7 @@ private:
         std::vector<float> xn_b, lo_b, li_b, gate_b;
         std::vector<float> qkvz_b, ba_b, y_b;
         std::vector<float> q_b, k_b, v_b, aout_b, c_all, s_all;
-        std::vector<float> sg_b, su_b, so_b;
+        std::vector<float> sg_b, su_b, so_b, rlog_b;
         std::vector<float> head_h_batch;
         std::vector<int> logit_gpos;
         std::vector<const float *> xf_ptrs;
@@ -1340,9 +1925,15 @@ private:
         std::vector<const PreQ8_0_64 *> pre64_ptrs;
         // Flat zero-malloc MoE grouped buffers (indexed by packed slot 0..B*K-1!)
         std::vector<BlockQ8_0> all_q8;
+        std::vector<BlockQ8_0> all_had_q8;
+        std::vector<BlockQ8_K> all_q8k;
         std::vector<PreQ8_0_64> all_pre;
         std::vector<TmacLut64> all_tmac;
         std::vector<int> exp_counts, exp_offsets, active_exps;
+        std::vector<int> top_e_all, top_k_act, tok_slot;
+        std::vector<float> top_w_all;
+        std::vector<const float *> r_xf;
+        std::vector<float *> r_dst;
         std::vector<int> bkt_tok;
         std::vector<float> bkt_w;
         std::vector<float> moe_tg, moe_tu, moe_out;
@@ -1351,8 +1942,19 @@ private:
         std::vector<const PreQ8_0_64 *> moe_in_ptrs, moe_mid_ptrs;
         std::vector<const TmacLut64 *> moe_in_tmac_ptrs, moe_mid_tmac_ptrs;
         std::vector<const BlockQ8_0 *> moe_in_q8_ptrs, moe_mid_q8_ptrs;
+        std::vector<const BlockQ8_K *> moe_in_q8k_ptrs, moe_mid_q8k_ptrs;
         std::vector<float *> moe_g_dsts, moe_u_dsts, moe_y_dsts;
         std::vector<BlockQ8_0> moe_mq8;
+        std::vector<BlockQ8_K> moe_mq8k;
+        // Dynamic LM head batch buffers (no fixed [68] cap!)
+        std::vector<const float *> uc_xf;
+        std::vector<const BlockQ8_0 *> uc_q8;
+        std::vector<const BlockQ8_K *> uc_q8k;
+        std::vector<const PreQ8_0_32 *> uc_pre32;
+        std::vector<float *> uc_y;
+        std::vector<float> m1_arr;
+        std::vector<int32_t> top1_arr;
+        std::vector<uint8_t> ok_arr, reachable;
         // Thread-local 32KB (FP16) / 64KB (FP32) S_tmp scratch for Zero-60MB-Copy speculative DeltaNet
         std::vector<SsmElem> spec_s_tmp;
         std::vector<SsmElem> spec_s_tree_pool; // Wave 10: ref-counted per-head tree S-state pool (nv * peak_slots * dk*dk)
@@ -1411,6 +2013,7 @@ private:
             sg_b.resize(static_cast<size_t>(B) * SI);
             su_b.resize(static_cast<size_t>(B) * SI);
             so_b.resize(static_cast<size_t>(B) * H);
+            rlog_b.resize(static_cast<size_t>(B) * cfg.n_expert);
             head_h_batch.reserve(static_cast<size_t>(B) * H);
             logit_gpos.reserve(B);
             xf_ptrs.resize(B);
@@ -1427,11 +2030,19 @@ private:
             pre32_ptrs.resize(B);
             pre64_ptrs.resize(B);
             all_q8.resize(static_cast<size_t>(B) * (H / 32));
+            all_had_q8.resize(static_cast<size_t>(B) * (H / 32));
+            all_q8k.resize(static_cast<size_t>(B) * (H / 256 + 2));
             all_pre.resize(static_cast<size_t>(B) * (H / 64));
             all_tmac.resize(static_cast<size_t>(B) * (H / 64));
             exp_counts.resize(cfg.n_expert);
             exp_offsets.resize(cfg.n_expert + 1);
             active_exps.reserve(cfg.n_expert);
+            top_e_all.resize(BK);
+            top_w_all.resize(BK);
+            top_k_act.resize(B);
+            tok_slot.resize(BK);
+            r_xf.resize(B);
+            r_dst.resize(B);
             bkt_tok.resize(BK);
             bkt_w.resize(BK);
             moe_tg.resize(static_cast<size_t>(BK) * MI);
@@ -1445,10 +2056,22 @@ private:
             moe_mid_tmac_ptrs.resize(BK);
             moe_in_q8_ptrs.resize(BK);
             moe_mid_q8_ptrs.resize(BK);
+            moe_in_q8k_ptrs.resize(BK);
+            moe_mid_q8k_ptrs.resize(BK);
             moe_g_dsts.resize(BK);
             moe_u_dsts.resize(BK);
             moe_y_dsts.resize(BK);
             moe_mq8.resize(static_cast<size_t>(BK) * (MI / 32 + 2));
+            moe_mq8k.resize(static_cast<size_t>(BK) * (MI / 256 + 2));
+            uc_xf.resize(B);
+            uc_q8.resize(B);
+            uc_q8k.resize(B);
+            uc_pre32.resize(B);
+            uc_y.resize(B);
+            m1_arr.resize(B);
+            top1_arr.resize(B);
+            ok_arr.resize(B);
+            reachable.resize(B);
             spec_s_tmp.resize(static_cast<size_t>(nv) * dk * dk); // 2 MiB total vs 60 MiB old snapshot!
         }
     };
@@ -1463,6 +2086,8 @@ private:
     std::vector<float> hc_xn_, hc_lo_inj_, hc_gate_;
     std::vector<float> qkvz_buf_, ba_buf_, ssm_y_all_, attn_q_full_, attn_k_, attn_v_, attn_out_;
     std::vector<float> router_logits_, pf_logits_, exp_outs_, moe_had_x_;
+    // Note: vk_slab_pool_ MUST be declared before dense_pin_arena_ and exp_cache_ so it is destroyed LAST!
+    VkLockedSlabPool vk_slab_pool_;
     RssAnonPinArena dense_pin_arena_;
     Qwen4ExpertSlabCache exp_cache_;
     std::vector<BlockQ8_0> moe_had_q8_;
@@ -1483,7 +2108,7 @@ private:
     // Zero-60MB-Copy Speculative verification recording state (NO 60 MiB spec_ssm_state_ duplicate!)
     bool spec_recording_ = false;
     bool spec_tree_mode_ = false;
-    int spec_B_ = 0, spec_pos_ = 0, spec_ple_hist_pos_ = 0, tree_peak_slots_ = 1;
+    int spec_B_ = 0, spec_pos_ = 0, spec_rope_pos_ = 0, spec_ple_hist_pos_ = 0, tree_peak_slots_ = 1;
     size_t spec_tok_len_ = 0;
     std::vector<int> tree_parent_, tree_depth_, tree_child_cnt_, tree_anc_len_, tree_anc_list_;
     std::vector<int32_t> spec_tree_tokens_;
@@ -1497,6 +2122,12 @@ private:
     };
     AdrenoVk vk_;
     std::unordered_map<const TensorInfo *, PackedQ4Slot> packed_q4_;
+    std::unordered_map<const TensorInfo *, PackedQ4_K> packed_q4k_;
+    const TensorInfo * output_hot_pin_ = nullptr;
+    const TensorInfo * output_sp_pin_ = nullptr;
+    int output_hot_pin_rows_ = 0;
+    int output_sp_start_ = 0;
+    int output_sp_end_ = 0;
     int adreno_uma_count_ = 0;
     bool prepacked_q4_active_ = false;
 
@@ -1504,6 +2135,12 @@ private:
         if (!t || packed_q4_.empty()) return nullptr;
         auto it = packed_q4_.find(t);
         return (it != packed_q4_.end()) ? &it->second : nullptr;
+    }
+
+    inline const PackedQ4_K * find_packed_q4k(const TensorInfo * t) const {
+        if (!t || packed_q4k_.empty()) return nullptr;
+        auto it = packed_q4k_.find(t);
+        return (it != packed_q4k_.end()) ? &it->second : nullptr;
     }
 
     // Wave 9: Pre-packed TileQ4_0_4r dense weight loader!
@@ -1563,16 +2200,61 @@ private:
             reserve_mib = std::min(reserve_mib, safe_cap);
         }
 
+        if (opts_.vk_lock && (opts_.expert_cache_mib > 0 || reserve_mib > 0)) {
+            vk_slab_pool_.init(/*enable_vk=*/true, /*min_avail_mib=*/750);
+        }
+        VkLockedSlabPool * vk_ptr = vk_slab_pool_.vk_active() ? &vk_slab_pool_ : nullptr;
         if (reserve_mib > 0) {
             const size_t max_dense = static_cast<size_t>(std::min(reserve_mib, 2304)) * 1024u * 1024u;
-            auto pin_one = [&](const TensorInfo * & ptr) {
+            pool_.begin_active();
+            auto pack_pinned_q4_inplace = [&](const TensorInfo * ptr) {
+                if (!ptr) return;
+                if (ptr->type == TensorType::Q4_0) {
+                    if (packed_q4_.find(ptr) != packed_q4_.end()) return;
+                    const int rows = static_cast<int>(ptr->ne[1]);
+                    const int cols = static_cast<int>(ptr->ne[0]);
+                    if (rows < 4 || (rows & 3) != 0 || (cols & 31) != 0) return;
+                    uint8_t * raw = const_cast<uint8_t *>(ptr->data);
+                    const size_t g_bytes = 4u * ptr->row_bytes();
+                    const int n_groups = rows / 4;
+                    pool_.parallel_steal(n_groups, 16, [&](int g0, int g1) {
+                        std::vector<TileQ4_0_4r> tmp;
+                        for (int g = g0; g < g1; ++g) {
+                            PackedQ4_0::pack_4rows_inplace(raw + static_cast<size_t>(g) * g_bytes, cols, tmp);
+                        }
+                    });
+                    PackedQ4Slot slot;
+                    slot.packed.attach_external(raw, rows, cols, 32);
+                    packed_q4_.emplace(ptr, std::move(slot));
+                } else if (ptr->type == TensorType::Q4_K) {
+                    if (packed_q4k_.find(ptr) != packed_q4k_.end()) return;
+                    const int rows = static_cast<int>(ptr->ne[1]);
+                    const int cols = static_cast<int>(ptr->ne[0]);
+                    if (rows < 4 || (rows & 3) != 0 || (cols & 255) != 0) return;
+                    uint8_t * raw = const_cast<uint8_t *>(ptr->data);
+                    const size_t g_bytes = 4u * ptr->row_bytes();
+                    const int n_groups = rows / 4;
+                    pool_.parallel_steal(n_groups, 16, [&](int g0, int g1) {
+                        std::vector<TileQ4_K_4r> tmp;
+                        for (int g = g0; g < g1; ++g) {
+                            PackedQ4_K::pack_4rows_inplace(raw + static_cast<size_t>(g) * g_bytes, cols, tmp);
+                        }
+                    });
+                    PackedQ4_K pk;
+                    pk.attach_external(raw, rows, cols);
+                    packed_q4k_.emplace(ptr, std::move(pk));
+                }
+            };
+            auto pin_one = [&](const TensorInfo * & ptr, bool allow_inplace_pack = true) {
                 if (!ptr) return;
                 const TensorInfo * old_p = ptr;
                 auto it = packed_q4_.find(old_p);
                 if (it != packed_q4_.end() && (!it->second.packed.external_mem || it->second.vk_uma.buf)) {
                     return; // Already RssAnon-packed or Vulkan UMA — do not duplicate!
                 }
-                if (!dense_pin_arena_.pin_tensor(gguf_, ptr, max_dense, /*min_avail_mib=*/750)) return;
+                if (!dense_pin_arena_.pin_tensor(gguf_, ptr, max_dense, /*min_avail_mib=*/750,
+                                                 vk_ptr ? &VkLockedSlabPool::vk_alloc_cb : nullptr, vk_ptr,
+                                                 /*ext_hint_bytes=*/128ULL * 1024 * 1024)) return;
                 if (it != packed_q4_.end()) {
                     PackedQ4Slot slot = std::move(it->second);
                     packed_q4_.erase(it);
@@ -1580,7 +2262,36 @@ private:
                         slot.packed.tiles = reinterpret_cast<TileQ4_0_4r *>(const_cast<uint8_t *>(ptr->data));
                     }
                     packed_q4_.emplace(ptr, std::move(slot));
+                } else if (allow_inplace_pack) {
+                    pack_pinned_q4_inplace(ptr);
                 }
+            };
+            auto pin_router_q8 = [&](const TensorInfo * & ptr) {
+                if (!ptr) return;
+                const int cols = static_cast<int>(ptr->ne[0]);
+                const int rows = static_cast<int>(ptr->ne[1]);
+                if (ptr->type == TensorType::F32 && cols > 0 && (cols & 31) == 0 && rows > 0) {
+                    TensorInfo meta = *ptr;
+                    meta.type = TensorType::Q8_0;
+                    const size_t q8_rs = meta.row_bytes();
+                    const size_t q8_nb = static_cast<size_t>(rows) * q8_rs;
+                    const TensorInfo * new_ptr = nullptr;
+                    uint8_t * dst = dense_pin_arena_.alloc_pinned_tensor(
+                        meta, q8_nb, new_ptr, max_dense, /*min_avail_mib=*/750,
+                        vk_ptr ? &VkLockedSlabPool::vk_alloc_cb : nullptr, vk_ptr,
+                        /*ext_hint_bytes=*/32ULL * 1024 * 1024);
+                    if (dst && new_ptr) {
+                        const float * src_f = reinterpret_cast<const float *>(ptr->data);
+                        for (int r = 0; r < rows; ++r) {
+                            quantize_q8_0(src_f + static_cast<size_t>(r) * cols,
+                                          reinterpret_cast<BlockQ8_0 *>(dst + static_cast<size_t>(r) * q8_rs), cols);
+                        }
+                        evict_mmap_range(gguf_, ptr);
+                        ptr = new_ptr;
+                        return;
+                    }
+                }
+                pin_one(ptr, /*allow_inplace_pack=*/false);
             };
             for (int l = 0; l < cfg_.n_layer; ++l) {
                 auto & ly = layers_[l];
@@ -1592,11 +2303,75 @@ private:
                     pin_one(ly.wq); pin_one(ly.wk); pin_one(ly.wv); pin_one(ly.wo);
                 }
                 if (ly.is_ple) { pin_one(ly.ple_key); pin_one(ly.ple_value); }
-                pin_one(ly.ffn_gate_inp);
+                pin_router_q8(ly.ffn_gate_inp);
                 pin_one(ly.ffn_gate_shexp); pin_one(ly.ffn_up_shexp); pin_one(ly.ffn_down_shexp);
             }
             pin_one(hc_head_down_); pin_one(hc_head_up_);
-            if (output_ && output_ != tok_embd_) pin_one(output_);
+            // Wave 15 (P0-3): Hot-64K + Special-tokens partial pin of output.weight (+293 MiB locked RAM freed, 0-ULP exact!)
+            if (output_ && output_ != tok_embd_) {
+                const int V = cfg_.n_vocab;
+                if (opts_.hot_head_tau > 0.0f && V > 65536 && total_mib < 13000 && packed_q4_.find(output_) == packed_q4_.end()) {
+                    const int hot_n = 65536;
+                    const int sp_start = std::max(hot_n, std::min(V, 248040));
+                    const int sp_end   = std::min(V, 248076);
+                    output_hot_pin_ = dense_pin_arena_.pin_tensor_rows(
+                        gguf_, output_, 0, hot_n, max_dense, /*min_avail_mib=*/750,
+                        vk_ptr ? &VkLockedSlabPool::vk_alloc_cb : nullptr, vk_ptr,
+                        /*ext_hint_bytes=*/128ULL * 1024 * 1024, /*evict_full_mmap=*/false);
+                    if (output_hot_pin_) {
+                        output_hot_pin_rows_ = hot_n;
+                        pack_pinned_q4_inplace(output_hot_pin_);
+                        if (sp_end > sp_start) {
+                            output_sp_pin_ = dense_pin_arena_.pin_tensor_rows(
+                                gguf_, output_, sp_start, sp_end, max_dense, /*min_avail_mib=*/750,
+                                vk_ptr ? &VkLockedSlabPool::vk_alloc_cb : nullptr, vk_ptr,
+                                /*ext_hint_bytes=*/4ULL * 1024 * 1024, /*evict_full_mmap=*/true);
+                            if (output_sp_pin_) {
+                                output_sp_start_ = sp_start;
+                                output_sp_end_ = sp_end;
+                            }
+                        } else {
+                            evict_mmap_range(gguf_, output_);
+                        }
+                    } else {
+                        pin_one(output_, /*allow_inplace_pack=*/true);
+                    }
+                } else {
+                    pin_one(output_, /*allow_inplace_pack=*/true);
+                }
+            }
+            pool_.end_active();
+        } else {
+            // Even without full RAM reservation, compact huge F32 MoE routers (84 MiB -> 22 MiB Q8_0:
+            // net -62 MiB RAM + 4x less router DRAM + ARMv8.2 SDOT / i8mm batch GEMM!)
+            const size_t max_router = 64ULL * 1024u * 1024u;
+            pool_.begin_active();
+            for (int l = 0; l < cfg_.n_layer; ++l) {
+                const TensorInfo * & ptr = layers_[l].ffn_gate_inp;
+                if (!ptr || ptr->type != TensorType::F32) continue;
+                const int cols = static_cast<int>(ptr->ne[0]);
+                const int rows = static_cast<int>(ptr->ne[1]);
+                if (cols <= 0 || (cols & 31) != 0 || rows <= 0) continue;
+                TensorInfo meta = *ptr;
+                meta.type = TensorType::Q8_0;
+                const size_t q8_rs = meta.row_bytes();
+                const size_t q8_nb = static_cast<size_t>(rows) * q8_rs;
+                const TensorInfo * new_ptr = nullptr;
+                uint8_t * dst = dense_pin_arena_.alloc_pinned_tensor(
+                    meta, q8_nb, new_ptr, max_router, /*min_avail_mib=*/256);
+                if (dst && new_ptr) {
+                    const float * src_f = reinterpret_cast<const float *>(ptr->data);
+                    pool_.parallel_steal(rows, 16, [&](int r0, int r1) {
+                        for (int r = r0; r < r1; ++r) {
+                            quantize_q8_0(src_f + static_cast<size_t>(r) * cols,
+                                          reinterpret_cast<BlockQ8_0 *>(dst + static_cast<size_t>(r) * q8_rs), cols);
+                        }
+                    });
+                    evict_mmap_range(gguf_, ptr);
+                    ptr = new_ptr;
+                }
+            }
+            pool_.end_active();
         }
 
         // Evict routed expert file-cache pages FIRST so MemAvailable reflects true free RAM!
@@ -1605,6 +2380,11 @@ private:
                 evict_mmap_range(gguf_, layers_[l].ffn_gate_exps);
                 evict_mmap_range(gguf_, layers_[l].ffn_up_exps);
                 evict_mmap_range(gguf_, layers_[l].ffn_down_exps);
+                if (layers_[l].is_gemq_layer()) {
+                    evict_mmap_range(gguf_, layers_[l].ffn_gate_exps_q4);
+                    evict_mmap_range(gguf_, layers_[l].ffn_up_exps_q4);
+                    evict_mmap_range(gguf_, layers_[l].ffn_down_exps_q4);
+                }
             }
         }
         int slab_mib = opts_.expert_cache_mib;
@@ -1622,7 +2402,7 @@ private:
         }
         if (slab_mib > 0 && gguf_.fd() >= 0) {
             exp_cache_.init(gguf_, cfg_.n_layer, cfg_.n_expert, layers_, slab_mib, opts_.io_threads,
-                            opts_.use_tmac, cfg_.n_ff_exp, cfg_.n_embd);
+                            opts_.use_tmac, cfg_.n_ff_exp, cfg_.n_embd, vk_ptr);
         }
     }
 
@@ -1730,9 +2510,18 @@ private:
         cfg_.ssm_conv_k     = static_cast<int>(gguf_.get_u32(p + "ssm.conv_kernel", 4));
         cfg_.rms_eps        = gguf_.get_f32(p + "attention.layer_norm_rms_epsilon", 1e-6f);
         cfg_.rope_theta     = gguf_.get_f32(p + "rope.freq_base", 10000000.0f);
-        cfg_.hadamard_moe_seed = gguf_.get_u32(p + "hadamard.moe_seed", 0u);
-        cfg_.hadamard_moe_mask = gguf_.get_u32(p + "hadamard.moe_mask", 0u);
-        cfg_.q2_sym            = (gguf_.get_u32(p + "hadamard.q2_sym", 0u) != 0u);
+        if (const auto * ms = gguf_.get_kv(p + "rope.dimension_sections"); ms && ms->arr_i.size() >= 3) {
+            for (int d = 0; d < 4; ++d) {
+                cfg_.mrope_sections[d] = (static_cast<size_t>(d) < ms->arr_i.size())
+                                         ? static_cast<int>(ms->arr_i[static_cast<size_t>(d)]) : 0;
+            }
+        }
+        cfg_.ple_image_token_id = static_cast<int32_t>(gguf_.get_u32(p + "ple.image_token_id", 248056));
+        cfg_.hadamard_moe_seed = gguf_.get_u32(p + "hadamard.moe_seed", gguf_.get_u32("quanta.had_seed", 0u));
+        cfg_.hadamard_moe_mask = gguf_.get_u32(p + "hadamard.moe_mask", gguf_.get_u32("quanta.had_mask", 0u));
+        cfg_.q2_sym            = (gguf_.get_u32(p + "hadamard.q2_sym", gguf_.get_u32("quanta.q2_sym", 0u)) != 0u);
+        cfg_.q2_vq16           = (gguf_.get_u32(p + "hadamard.q2_vq16", gguf_.get_u32("quanta.q2_vq16", 0u)) != 0u);
+        cfg_.gemq_mixed        = (gguf_.get_u32(p + "gemq_mixed", gguf_.get_u32("quanta.gemq_mixed", 0u)) != 0u);
 
         // Recurrent layer mask
         cfg_.is_recr.assign(cfg_.n_layer, true);
@@ -1791,6 +2580,7 @@ private:
         cfg_.n_vocab = static_cast<int>(tok_embd_->ne[1]);
         output_ = gguf_.find("output.weight");
         if (!output_) output_ = tok_embd_;
+        output_raw_ = output_;
         embd_file_off_ = gguf_.tensor_file_offset(*tok_embd_);
         embd_row_bytes_ = tok_embd_->row_bytes();
         if (opts_.embd_cache_mib > 0 && tok_embd_ != output_ && gguf_.fd() >= 0) {
@@ -1853,6 +2643,10 @@ private:
                 ly.wo     = &gguf_.require(p + "attn_output.weight");
                 ly.q_norm = &gguf_.require(p + "attn_q_norm.weight");
                 ly.k_norm = &gguf_.require(p + "attn_k_norm.weight");
+                ly.idx_q_proj = gguf_.find(p + "indexer.q_proj.weight");
+                ly.idx_k_proj = gguf_.find(p + "indexer.k_proj.weight");
+                ly.idx_q_norm = gguf_.find(p + "indexer.q_norm.weight");
+                ly.idx_k_norm = gguf_.find(p + "indexer.k_norm.weight");
             }
 
             if (ly.is_ple) {
@@ -1868,6 +2662,13 @@ private:
             ly.ffn_gate_exps      = &gguf_.require(p + "ffn_gate_exps.weight");
             ly.ffn_up_exps        = &gguf_.require(p + "ffn_up_exps.weight");
             ly.ffn_down_exps      = &gguf_.require(p + "ffn_down_exps.weight");
+            ly.ffn_gate_exps_q4   = gguf_.find(p + "ffn_gate_exps_q4.weight");
+            ly.ffn_up_exps_q4     = gguf_.find(p + "ffn_up_exps_q4.weight");
+            ly.ffn_down_exps_q4   = gguf_.find(p + "ffn_down_exps_q4.weight");
+            if (const auto * gm = gguf_.find(p + "exp_gemq_map")) {
+                ly.exp_gemq_map = reinterpret_cast<const int16_t *>(gm->data);
+                cfg_.gemq_mixed = true;
+            }
             ly.ffn_gate_inp_shexp = gguf_.find(p + "ffn_gate_inp_shexp.weight");
             ly.ffn_gate_shexp     = gguf_.find(p + "ffn_gate_shexp.weight");
             ly.ffn_up_shexp       = gguf_.find(p + "ffn_up_shexp.weight");
@@ -1884,7 +2685,14 @@ private:
         // Sync actual expert count from tensor dims
         cfg_.n_expert = static_cast<int>(layers_[0].ffn_gate_inp->ne[1]);
         kv_caches_.resize(n_full);
-        for (int i = 0; i < n_full; ++i) kv_caches_[i].init(opts_.max_ctx, cfg_.n_head_kv, cfg_.n_head_dim, opts_.kv_k8v4);
+        for (int l = 0; l < cfg_.n_layer; ++l) {
+            const int kvi = full_attn_idx_[l];
+            if (kvi < 0) continue;
+            const auto & ly = layers_[l];
+            const bool has_qsa = (opts_.kv_sparse_k > 0 && ly.idx_q_proj && ly.idx_k_proj && ly.idx_q_norm && ly.idx_k_norm &&
+                                  ly.idx_k_proj->ne[1] == KvCacheQ8::kQsaDim && ly.idx_q_proj->ne[1] == 4 * KvCacheQ8::kQsaDim);
+            kv_caches_[kvi].init(opts_.max_ctx, cfg_.n_head_kv, cfg_.n_head_dim, opts_.kv_k8v4, has_qsa);
+        }
     }
 
     void init_buffers() {
@@ -1984,10 +2792,13 @@ private:
         const size_t rs = w.row_bytes();
         quantize_input(x, k, w.type);
         const PackedQ4Slot * pslot = (w.type == TensorType::Q4_0) ? find_packed_q4(&w) : nullptr;
+        const PackedQ4_K * pkslot = (w.type == TensorType::Q4_K) ? find_packed_q4k(&w) : nullptr;
         const int grain = (m >= 65536) ? 256 : ((m >= 1024) ? 64 : 16);
         pool_.parallel_steal(m, grain, [&](int r0, int r1) {
             if (pslot) {
                 matvec_packed_q4_0_pre(pslot->packed, r0, r1, x_pre32_.data(), dst);
+            } else if (pkslot) {
+                matvec_packed_q4_K(*pkslot, r0, r1, x_q8k_.data(), dst);
             } else if (w.type == TensorType::Q2_0) {
                 matvec_q2_0_pre(w.data, rs, k, r0, r1, x_pre64_.data(), dst);
             } else if (w.type == TensorType::Q4_0) {
@@ -2015,9 +2826,43 @@ private:
         const bool use_pre32 = (output_->type == TensorType::Q4_0 || output_->type == TensorType::Q8_0);
         batch_prepare_x(B, H_in, k, k, output_->type);
         const PackedQ4Slot * pslot = (output_->type == TensorType::Q4_0) ? find_packed_q4(output_) : nullptr;
+        const PackedQ4Slot * pslot_hot = (output_hot_pin_ && output_hot_pin_->type == TensorType::Q4_0) ? find_packed_q4(output_hot_pin_) : nullptr;
+        const PackedQ4_K * pkslot = (output_->type == TensorType::Q4_K) ? find_packed_q4k(output_) : nullptr;
+        const PackedQ4_K * pkslot_hot = (output_hot_pin_ && output_hot_pin_->type == TensorType::Q4_K) ? find_packed_q4k(output_hot_pin_) : nullptr;
         auto run_sub = [&](int r0, int r1) {
-            if (pslot) {
+            if (output_hot_pin_ && r0 >= 0 && r1 <= output_hot_pin_rows_) {
+                if (pslot_hot) {
+                    matvec_packed_q4_0_pre_batch(pslot_hot->packed, r0, r1, ba_.pre32_ptrs.data(), B, y_ptrs);
+                } else if (pkslot_hot) {
+                    matvec_packed_q4_K_batch(*pkslot_hot, r0, r1, ba_.q8k_ptrs.data(), B, y_ptrs);
+                } else if (use_pre32) {
+                    matvec_rows_pre32_batch(output_hot_pin_->type, output_hot_pin_->data, rs, k, r0, r1,
+                                            ba_.pre32_ptrs.data(), ba_.q8_ptrs.data(), B, y_ptrs);
+                } else {
+                    matvec_rows_batch(output_hot_pin_->type, output_hot_pin_->data, rs, k, r0, r1,
+                                      use_f32 ? ba_.xf_ptrs.data() : nullptr,
+                                      (!use_f32 && !use_q8k) ? ba_.q8_ptrs.data() : nullptr,
+                                      use_q8k ? ba_.q8k_ptrs.data() : nullptr,
+                                      B, y_ptrs);
+                }
+            } else if (output_sp_pin_ && r0 >= output_sp_start_ && r1 <= output_sp_end_) {
+                std::vector<float *> sp_ys(static_cast<size_t>(B));
+                for (int t = 0; t < B; ++t) sp_ys[t] = y_ptrs[t] + output_sp_start_;
+                const int sr0 = r0 - output_sp_start_, sr1 = r1 - output_sp_start_;
+                if (use_pre32) {
+                    matvec_rows_pre32_batch(output_sp_pin_->type, output_sp_pin_->data, rs, k, sr0, sr1,
+                                            ba_.pre32_ptrs.data(), ba_.q8_ptrs.data(), B, sp_ys.data());
+                } else {
+                    matvec_rows_batch(output_sp_pin_->type, output_sp_pin_->data, rs, k, sr0, sr1,
+                                      use_f32 ? ba_.xf_ptrs.data() : nullptr,
+                                      (!use_f32 && !use_q8k) ? ba_.q8_ptrs.data() : nullptr,
+                                      use_q8k ? ba_.q8k_ptrs.data() : nullptr,
+                                      B, sp_ys.data());
+                }
+            } else if (pslot) {
                 matvec_packed_q4_0_pre_batch(pslot->packed, r0, r1, ba_.pre32_ptrs.data(), B, y_ptrs);
+            } else if (pkslot) {
+                matvec_packed_q4_K_batch(*pkslot, r0, r1, ba_.q8k_ptrs.data(), B, y_ptrs);
             } else if (use_pre32) {
                 matvec_rows_pre32_batch(output_->type, output_->data, rs, k, r0, r1,
                                         ba_.pre32_ptrs.data(), ba_.q8_ptrs.data(), B, y_ptrs);
@@ -2080,16 +2925,16 @@ private:
         }
         // Per-token selective cold fallback + Wave 12 Exact Lazy Tree Walk!
         // During EAGLE-3 tree verification, skip the 200 MB cold tail on unreachable dead branches!
-        const float * uc_xf[68];
-        const BlockQ8_0 * uc_q8[68];
-        const BlockQ8_K * uc_q8k[68];
-        const PreQ8_0_32 * uc_pre32[68];
-        float * uc_y[68];
+        const float ** uc_xf = ba_.uc_xf.data();
+        const BlockQ8_0 ** uc_q8 = ba_.uc_q8.data();
+        const BlockQ8_K ** uc_q8k = ba_.uc_q8k.data();
+        const PreQ8_0_32 ** uc_pre32 = ba_.uc_pre32.data();
+        float ** uc_y = ba_.uc_y.data();
         int n_uc = 0;
 
-        float m1_arr[68];
-        int32_t top1_arr[68];
-        bool ok_arr[68];
+        float * m1_arr = ba_.m1_arr.data();
+        int32_t * top1_arr = ba_.top1_arr.data();
+        uint8_t * ok_arr = ba_.ok_arr.data();
         for (int t = 0; t < B; ++t) {
             float * d = y_ptrs[t];
             float m1 = -1e30f, m2 = -1e30f;
@@ -2112,34 +2957,34 @@ private:
             }
             m1_arr[t] = m1;
             top1_arr[t] = best_id;
-            ok_arr[t] = ok;
+            ok_arr[t] = ok ? 1 : 0;
         }
 
-        bool reachable[68];
+        uint8_t * reachable = ba_.reachable.data();
         if (tree_tokens && spec_tree_mode_ && B <= 64 && static_cast<int>(tree_parent_.size()) == B) {
-            for (int t = 0; t < B; ++t) reachable[t] = false;
-            reachable[0] = true;
+            for (int t = 0; t < B; ++t) reachable[t] = 0;
+            reachable[0] = 1;
             for (int t = 0; t < B; ++t) {
                 if (!reachable[t]) continue;
                 const float * d = y_ptrs[t];
                 const float m1 = m1_arr[t];
                 const int32_t top1 = top1_arr[t];
-                const bool ok = ok_arr[t];
+                const bool ok = (ok_arr[t] != 0);
                 for (int c = t + 1; c < B; ++c) {
                     if (tree_parent_[c] != t) continue;
                     const int32_t ctok = tree_tokens[c];
                     const bool in_hot = (ctok >= 0 && ctok < hot_n) || (ctok >= sp_start && ctok < sp_end);
                     if (ok) {
                         // Confident on Hot-64K: only a child matching top1 (or within sampling band) can ever be walked!
-                        if (ctok == top1 || (in_hot && d[ctok] >= m1 - 4.0f)) reachable[c] = true;
+                        if (ctok == top1 || (in_hot && d[ctok] >= m1 - 4.0f)) reachable[c] = 1;
                     } else {
                         // Uncertain node: keep cold-vocab children OR competitive Hot children reachable.
-                        if (!in_hot || d[ctok] >= m1 - 4.0f) reachable[c] = true;
+                        if (!in_hot || d[ctok] >= m1 - 4.0f) reachable[c] = 1;
                     }
                 }
             }
         } else {
-            for (int t = 0; t < B; ++t) reachable[t] = true;
+            for (int t = 0; t < B; ++t) reachable[t] = 1;
         }
 
         for (int t = 0; t < B; ++t) {
@@ -2147,7 +2992,7 @@ private:
             if (ok_arr[t] || !reachable[t]) {
                 for (int i = hot_n; i < sp_start; ++i) d[i] = -1e30f;
                 for (int i = sp_end; i < V; ++i) d[i] = -1e30f;
-            } else if (n_uc < 68) {
+            } else {
                 uc_xf[n_uc]    = ba_.xf_ptrs[t];
                 uc_q8[n_uc]    = ba_.q8_ptrs[t];
                 uc_q8k[n_uc]   = ba_.q8k_ptrs[t];
@@ -2160,6 +3005,8 @@ private:
         auto run_uc = [&](int r0, int r1) {
             if (pslot) {
                 matvec_packed_q4_0_pre_batch(pslot->packed, r0, r1, uc_pre32, n_uc, uc_y);
+            } else if (pkslot) {
+                matvec_packed_q4_K_batch(*pkslot, r0, r1, uc_q8k, n_uc, uc_y);
             } else if (use_pre32) {
                 matvec_rows_pre32_batch(output_->type, output_->data, rs, k, r0, r1, uc_pre32, uc_q8, n_uc, uc_y);
             } else {
@@ -2201,20 +3048,34 @@ private:
         quantize_input(h, k, output_->type);
 
         const PackedQ4Slot * pslot = (output_->type == TensorType::Q4_0) ? find_packed_q4(output_) : nullptr;
-        auto lm_rows = [&](int r0, int r1) {
-            if (pslot) {
-                matvec_packed_q4_0_pre(pslot->packed, r0, r1, x_pre32_.data(), dst);
-            } else if (output_->type == TensorType::Q2_0) {
-                matvec_q2_0_pre(output_->data, rs, k, r0, r1, x_pre64_.data(), dst);
-            } else if (output_->type == TensorType::Q4_0) {
+        const PackedQ4Slot * pslot_hot = (output_hot_pin_ && output_hot_pin_->type == TensorType::Q4_0) ? find_packed_q4(output_hot_pin_) : nullptr;
+        const PackedQ4_K * pkslot = (output_->type == TensorType::Q4_K) ? find_packed_q4k(output_) : nullptr;
+        const PackedQ4_K * pkslot_hot = (output_hot_pin_ && output_hot_pin_->type == TensorType::Q4_K) ? find_packed_q4k(output_hot_pin_) : nullptr;
+        auto lm_rows_from = [&](const TensorInfo * t, const PackedQ4Slot * ps, const PackedQ4_K * pk, int r0, int r1, float * out_p) {
+            if (ps) {
+                matvec_packed_q4_0_pre(ps->packed, r0, r1, x_pre32_.data(), out_p);
+            } else if (pk) {
+                matvec_packed_q4_K(*pk, r0, r1, x_q8k_.data(), out_p);
+            } else if (t->type == TensorType::Q2_0) {
+                matvec_q2_0_pre(t->data, rs, k, r0, r1, x_pre64_.data(), out_p);
+            } else if (t->type == TensorType::Q4_0) {
                 int r = r0;
                 for (; r + 3 < r1; r += 4) {
-                    const uint8_t * p = output_->data + r * rs;
-                    dot_q4_0_pre_4r(k, dst + r, p, p + rs, p + 2 * rs, p + 3 * rs, x_pre32_.data());
+                    const uint8_t * p = t->data + r * rs;
+                    dot_q4_0_pre_4r(k, out_p + r, p, p + rs, p + 2 * rs, p + 3 * rs, x_pre32_.data());
                 }
-                for (; r < r1; ++r) dst[r] = dot_q4_0_q8_0_1r(k, output_->data + r * rs, x_q8_.data());
+                for (; r < r1; ++r) out_p[r] = dot_q4_0_q8_0_1r(k, t->data + r * rs, x_q8_.data());
             } else {
-                matvec_rows(output_->type, output_->data, rs, k, r0, r1, h, x_q8_.data(), x_q8k_.data(), dst);
+                matvec_rows(t->type, t->data, rs, k, r0, r1, h, x_q8_.data(), x_q8k_.data(), out_p);
+            }
+        };
+        auto lm_rows = [&](int r0, int r1) {
+            if (output_hot_pin_ && r0 >= 0 && r1 <= output_hot_pin_rows_) {
+                lm_rows_from(output_hot_pin_, pslot_hot, pkslot_hot, r0, r1, dst);
+            } else if (output_sp_pin_ && r0 >= output_sp_start_ && r1 <= output_sp_end_) {
+                lm_rows_from(output_sp_pin_, nullptr, nullptr, r0 - output_sp_start_, r1 - output_sp_start_, dst + output_sp_start_);
+            } else {
+                lm_rows_from(output_, pslot, pkslot, r0, r1, dst);
             }
         };
         auto lm_groups_coalesced = [&](const std::vector<int> & groups) {
@@ -2335,6 +3196,7 @@ private:
                 }
             };
             if (B >= 8) pool_.parallel_steal(B, 4, do_q);
+            else if (B >= 4 && k >= 1024) pool_.parallel_steal(B, 1, do_q);
             else do_q(0, B);
         } else if (use_q8k) {
             const int nb = k / 256;
@@ -2346,11 +3208,12 @@ private:
                 }
             };
             if (B >= 8) pool_.parallel_steal(B, 4, do_qk);
+            else if (B >= 4 && k >= 1024) pool_.parallel_steal(B, 1, do_qk);
             else do_qk(0, B);
         }
     }
 
-    inline void batch_dispatch_sub(const TensorInfo & w, const PackedQ4Slot * pslot, int B,
+    inline void batch_dispatch_sub(const TensorInfo & w, const PackedQ4Slot * pslot, const PackedQ4_K * pkslot, int B,
                                    int r0, int r1, float * const * y_ptrs) const {
         const int k = static_cast<int>(w.ne[0]);
         const size_t rs = w.row_bytes();
@@ -2359,6 +3222,8 @@ private:
         const bool use_pre32 = (w.type == TensorType::Q4_0 || w.type == TensorType::Q8_0);
         if (pslot) {
             matvec_packed_q4_0_pre_batch(pslot->packed, r0, r1, ba_.pre32_ptrs.data(), B, y_ptrs);
+        } else if (pkslot) {
+            matvec_packed_q4_K_batch(*pkslot, r0, r1, ba_.q8k_ptrs.data(), B, y_ptrs);
         } else if (w.type == TensorType::Q2_0) {
             matvec_q2_0_pre_batch(w.data, rs, k, r0, r1, ba_.pre64_ptrs.data(), B, y_ptrs);
         } else if (use_pre32) {
@@ -2373,27 +3238,36 @@ private:
         }
     }
 
-    // Batched dense projection across B tokens (Zero-Malloc ba_ + Zero-Copy Adreno 750 Vulkan UMA -> PackedQ4_0 i8mm -> PreQ8_0_32!)
-    void matvec_batch_parallel(const TensorInfo & w, int B, const float * X, int x_stride, float * Y, int y_stride, bool allow_vk = true) {
+    // Batched dense projection across B tokens (Zero-Malloc ba_ + Zero-Copy Adreno 750 Vulkan UMA -> PackedQ4_0/Q4_K -> PreQ8_0_32!)
+    void matvec_batch_parallel(const TensorInfo & w, int B, const float * X, int x_stride, float * Y, int y_stride,
+                               bool allow_vk = true, bool x_prepped = false) {
         if (B == 1) { matvec_parallel(w, X, Y); return; }
         const int k = static_cast<int>(w.ne[0]);
         const int m = static_cast<int>(w.ne[1]);
         const PackedQ4Slot * pslot = (w.type == TensorType::Q4_0) ? find_packed_q4(&w) : nullptr;
+        const PackedQ4_K * pkslot = (w.type == TensorType::Q4_K) ? find_packed_q4k(&w) : nullptr;
         for (int t = 0; t < B; ++t) {
             ba_.xf_ptrs[t] = X + static_cast<size_t>(t) * x_stride;
             ba_.y_ptrs[t]  = Y + static_cast<size_t>(t) * y_stride;
         }
         // Adreno 750 Zero-Copy Vulkan UMA fast path: 530.9 GF/s (2.07x faster than CPU NEON for B>=8!)
-        if (allow_vk && pslot && pslot->vk_uma.buf && B >= 8 && B <= 64 && (m & 3) == 0) {
-            if (vk_.gemm_packed_q4(pslot->vk_uma, static_cast<uint32_t>(m), static_cast<uint32_t>(k),
-                                   ba_.xf_ptrs.data(), B, ba_.y_ptrs.data())) {
-                return;
+        // Wave 15: Tile B > 64 into 64-token strips so CHUNK=128/256 gets full Adreno acceleration!
+        if (allow_vk && pslot && pslot->vk_uma.buf && B >= 8 && (m & 3) == 0) {
+            bool vk_ok = true;
+            for (int v0 = 0; v0 < B; v0 += 64) {
+                const int vn = std::min(64, B - v0);
+                if (!vk_.gemm_packed_q4(pslot->vk_uma, static_cast<uint32_t>(m), static_cast<uint32_t>(k),
+                                        ba_.xf_ptrs.data() + v0, vn, ba_.y_ptrs.data() + v0)) {
+                    vk_ok = false;
+                    break;
+                }
             }
+            if (vk_ok) return;
         }
-        batch_prepare_x(B, X, x_stride, k, w.type);
-        const int grain = (m >= 256) ? 64 : 16;
+        if (!x_prepped) batch_prepare_x(B, X, x_stride, k, w.type);
+        const int grain = (m >= 1024) ? 64 : ((m >= 512) ? 32 : 16);
         pool_.parallel_steal(m, grain, [&](int r0, int r1) {
-            batch_dispatch_sub(w, pslot, B, r0, r1, ba_.y_ptrs.data());
+            batch_dispatch_sub(w, pslot, pkslot, B, r0, r1, ba_.y_ptrs.data());
         });
     }
 
@@ -2407,8 +3281,10 @@ private:
         const int m2 = static_cast<int>(w2.ne[1]);
         const PackedQ4Slot * ps1 = (w1.type == TensorType::Q4_0) ? find_packed_q4(&w1) : nullptr;
         const PackedQ4Slot * ps2 = (w2.type == TensorType::Q4_0) ? find_packed_q4(&w2) : nullptr;
+        const PackedQ4_K * pk1 = (w1.type == TensorType::Q4_K) ? find_packed_q4k(&w1) : nullptr;
+        const PackedQ4_K * pk2 = (w2.type == TensorType::Q4_K) ? find_packed_q4k(&w2) : nullptr;
         // If Adreno Vulkan UMA handles w1 on B>=8, overlap w1 on GPU with w2 on CPU (allow_vk=false + separate vk_y_ptrs!)
-        if (allow_vk && ps1 && ps1->vk_uma.buf && B >= 8 && B <= 64 && (m1 & 3) == 0) {
+        if (allow_vk && ps1 && ps1->vk_uma.buf && B >= 8 && B <= 256 && (m1 & 3) == 0) {
             for (int t = 0; t < B; ++t) {
                 ba_.xf_ptrs[t]   = X + static_cast<size_t>(t) * x_stride;
                 ba_.vk_y_ptrs[t] = Y1 + static_cast<size_t>(t) * y1_stride;
@@ -2431,8 +3307,8 @@ private:
             ba_.y2_ptrs[t] = Y2 + static_cast<size_t>(t) * y2_stride;
         }
         pool_.parallel_steal(m1 + m2, 64, [&](int r0, int r1) {
-            if (r0 < m1) batch_dispatch_sub(w1, ps1, B, r0, std::min(r1, m1), ba_.y_ptrs.data());
-            if (r1 > m1) batch_dispatch_sub(w2, ps2, B, std::max(0, r0 - m1), r1 - m1, ba_.y2_ptrs.data());
+            if (r0 < m1) batch_dispatch_sub(w1, ps1, pk1, B, r0, std::min(r1, m1), ba_.y_ptrs.data());
+            if (r1 > m1) batch_dispatch_sub(w2, ps2, pk2, B, std::max(0, r0 - m1), r1 - m1, ba_.y2_ptrs.data());
         });
     }
 
@@ -2447,8 +3323,11 @@ private:
         const PackedQ4Slot * psq = (wq.type == TensorType::Q4_0) ? find_packed_q4(&wq) : nullptr;
         const PackedQ4Slot * psk = (wk.type == TensorType::Q4_0) ? find_packed_q4(&wk) : nullptr;
         const PackedQ4Slot * psv = (wv.type == TensorType::Q4_0) ? find_packed_q4(&wv) : nullptr;
+        const PackedQ4_K * pkq = (wq.type == TensorType::Q4_K) ? find_packed_q4k(&wq) : nullptr;
+        const PackedQ4_K * pkk = (wk.type == TensorType::Q4_K) ? find_packed_q4k(&wk) : nullptr;
+        const PackedQ4_K * pkv = (wv.type == TensorType::Q4_K) ? find_packed_q4k(&wv) : nullptr;
         // Async Adreno 750 Vulkan overlap: run huge wq on GPU while 6 CPU cores compute wk + wv simultaneously!
-        if (psq && psq->vk_uma.buf && B >= 8 && B <= 64 && (mq & 3) == 0) {
+        if (psq && psq->vk_uma.buf && B >= 8 && B <= 256 && (mq & 3) == 0) {
             for (int t = 0; t < B; ++t) {
                 ba_.xf_ptrs[t]   = X + static_cast<size_t>(t) * x_stride;
                 ba_.vk_y_ptrs[t] = Yq + static_cast<size_t>(t) * yq_stride;
@@ -2473,9 +3352,9 @@ private:
             ba_.y3_ptrs[t] = Yv + static_cast<size_t>(t) * yv_stride;
         }
         pool_.parallel_steal(mq + mk + mv, 64, [&](int r0, int r1) {
-            if (r0 < mq) batch_dispatch_sub(wq, psq, B, r0, std::min(r1, mq), ba_.y_ptrs.data());
-            if (r1 > mq && r0 < mq + mk) batch_dispatch_sub(wk, psk, B, std::max(0, r0 - mq), std::min(r1 - mq, mk), ba_.y2_ptrs.data());
-            if (r1 > mq + mk) batch_dispatch_sub(wv, psv, B, std::max(0, r0 - mq - mk), r1 - mq - mk, ba_.y3_ptrs.data());
+            if (r0 < mq) batch_dispatch_sub(wq, psq, pkq, B, r0, std::min(r1, mq), ba_.y_ptrs.data());
+            if (r1 > mq && r0 < mq + mk) batch_dispatch_sub(wk, psk, pkk, B, std::max(0, r0 - mq), std::min(r1 - mq, mk), ba_.y2_ptrs.data());
+            if (r1 > mq + mk) batch_dispatch_sub(wv, psv, pkv, B, std::max(0, r0 - mq - mk), r1 - mq - mk, ba_.y3_ptrs.data());
         });
     }
 
@@ -2905,7 +3784,7 @@ private:
         }
     }
 
-    // Batched Hyper-Connection Pre-Mix (Zero-Malloc ba_ + PreQ8_0_32 i8mm SMMLA + 6-core NEON norm, SiLU & gated sum!)
+    // Batched Hyper-Connection Pre-Mix (Turbo v5: Fused parallel norm+quant + Zero-RAM fused w_up+sigmoid+HC=4 sum!)
     void run_hc_mix_batch(int B, const float * res_b, const TensorInfo * w_norm, const TensorInfo * w_down_inj,
                           const TensorInfo * w_down, const TensorInfo * w_inj, const TensorInfo * w_up,
                           float * out_mixed_b, float * out_inj_b) {
@@ -2917,21 +3796,52 @@ private:
         const float * wn = reinterpret_cast<const float *>(w_norm->data);
 
         float * xn_b = ba_.xn_b.data();
+        const TensorInfo * w_first = w_down_inj ? w_down_inj : w_down;
+        const TensorType ft = w_first ? w_first->type : TensorType::F32;
+        const bool f_q8k = needs_q8k(ft);
+        const bool f_pre32 = (ft == TensorType::Q4_0 || ft == TensorType::Q8_0);
+        const bool f_q8 = (!f_q8k && ft != TensorType::F32 && ft != TensorType::Q2_0);
+        const bool fuse_prep = (B >= 2 && w_first && (f_pre32 || f_q8k || f_q8));
+        const int nb32 = HC_DIM / 32;
+        const int nb256 = HC_DIM / 256;
+
         auto do_norm = [&](int t0, int t1) {
             for (int t = t0; t < t1; ++t) {
+                float * xt = xn_b + static_cast<size_t>(t) * HC_DIM;
                 for (int c = 0; c < HC; ++c) {
                     rmsnorm_1d(res_b + static_cast<size_t>(t) * HC_DIM + c * H, wn + c * H,
-                               xn_b + static_cast<size_t>(t) * HC_DIM + c * H, H, cfg_.rms_eps);
+                               xt + c * H, H, cfg_.rms_eps);
+                }
+                if (fuse_prep) {
+                    ba_.xf_ptrs[t] = xt;
+                    ba_.q8_ptrs[t] = nullptr;
+                    ba_.q8k_ptrs[t] = nullptr;
+                    ba_.pre32_ptrs[t] = nullptr;
+                    ba_.pre64_ptrs[t] = nullptr;
+                    if (f_q8k) {
+                        BlockQ8_K * qp = ba_.b_q8k.data() + static_cast<size_t>(t) * nb256;
+                        quantize_q8_K(xt, qp, HC_DIM);
+                        ba_.q8k_ptrs[t] = qp;
+                    } else {
+                        BlockQ8_0 * qp = ba_.b_q8.data() + static_cast<size_t>(t) * nb32;
+                        quantize_q8_0(xt, qp, HC_DIM);
+                        ba_.q8_ptrs[t] = qp;
+                        if (f_pre32) {
+                            PreQ8_0_32 * pp = ba_.b_pre32.data() + static_cast<size_t>(t) * nb32;
+                            prepare_q8_0_32(qp, pp, HC_DIM);
+                            ba_.pre32_ptrs[t] = pp;
+                        }
+                    }
                 }
             }
         };
-        if (B >= 6) pool_.parallel_steal(B, 2, [&](int a, int b) { do_norm(a, b); });
+        if (B >= 2) pool_.parallel_steal(B, 1, [&](int a, int b) { do_norm(a, b); });
         else do_norm(0, B);
 
         float * lo_b = ba_.lo_b.data();
         if (w_down_inj) {
             float * li_b = ba_.li_b.data();
-            matvec_batch_parallel(*w_down_inj, B, xn_b, HC_DIM, li_b, LR + HC);
+            matvec_batch_parallel(*w_down_inj, B, xn_b, HC_DIM, li_b, LR + HC, true, fuse_prep);
             for (int t = 0; t < B; ++t) {
                 const float * src = li_b + static_cast<size_t>(t) * (LR + HC);
                 float * lo = lo_b + static_cast<size_t>(t) * LR;
@@ -2948,7 +3858,7 @@ private:
                 }
             }
         } else {
-            matvec_batch_parallel(*w_down, B, xn_b, HC_DIM, lo_b, LR);
+            matvec_batch_parallel(*w_down, B, xn_b, HC_DIM, lo_b, LR, true, fuse_prep);
             const int n_lo = B * LR;
 #if defined(__aarch64__)
             const float32x4_t vi = vdupq_n_f32(inv_hc);
@@ -2959,10 +3869,86 @@ private:
             for (int i = 0; i < n_lo; ++i) lo_b[i] = silu_f(lo_b[i] * inv_hc);
 #endif
             if (out_inj_b && w_inj) {
-                matvec_batch_parallel(*w_inj, B, xn_b, HC_DIM, out_inj_b, HC);
+                const bool same_prep = (fuse_prep && w_inj->type == ft);
+                matvec_batch_parallel(*w_inj, B, xn_b, HC_DIM, out_inj_b, HC, true, same_prep);
                 for (int i = 0; i < B * HC; ++i) out_inj_b[i] *= inv_hc;
             }
         }
+
+        // Turbo v5: Zero-RAM Fused w_up + sigmoid + HC=4 gated mix (eliminates 100% gate_b DRAM traffic + 1 barrier!)
+        const PackedQ4Slot * ps_up = (w_up->type == TensorType::Q4_0) ? find_packed_q4(w_up) : nullptr;
+        const PackedQ4_K * pk_up = (w_up->type == TensorType::Q4_K) ? find_packed_q4k(w_up) : nullptr;
+        const bool vk_up = (ps_up && ps_up->vk_uma.buf && B >= 8 && (HC_DIM & 3) == 0);
+        if (HC == 4 && (H & 3) == 0 && !vk_up && (ps_up || pk_up)) {
+            batch_prepare_x(B, lo_b, LR, LR, w_up->type);
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD) && !defined(__ARM_FEATURE_MATMUL_INT8)
+            const int bstep = (B == 5) ? 5 : 4;
+#else
+            const int bstep = 4;
+#endif
+            const int H_div4 = H / 4;
+            pool_.parallel_steal(H, 64, [&](int r0, int r1) {
+#if defined(__aarch64__)
+                const float32x4_t v_inv = vdupq_n_f32(inv_hc);
+#endif
+                for (int i = r0; i < r1; i += 4) {
+                    const size_t ig = static_cast<size_t>(i / 4);
+                    for (int b0 = 0; b0 < B; b0 += bstep) {
+                        const int bn = std::min(bstep, B - b0);
+                        alignas(16) float g[5][4];
+                        float * gptrs[5] = { g[0], g[1], g[2], g[3], g[4] };
+#if defined(__aarch64__)
+                        float32x4_t s[5];
+                        for (int c = 0; c < 4; ++c) {
+                            const size_t row_g = static_cast<size_t>(c) * H_div4 + ig;
+                            if (ps_up) {
+                                dot_packed_q4_0_pre_4r_bn(ps_up->packed.nb, bn, gptrs, 0,
+                                                          ps_up->packed.tiles + row_g * ps_up->packed.nb,
+                                                          ba_.pre32_ptrs.data() + b0);
+                            } else {
+                                dot_packed_q4_K_q8_K_4r_bn(pk_up->nb, bn, gptrs, 0,
+                                                           pk_up->tiles + row_g * pk_up->nb,
+                                                           ba_.q8k_ptrs.data() + b0);
+                            }
+                            for (int b = 0; b < bn; ++b) {
+                                const float * xnc = xn_b + static_cast<size_t>(b0 + b) * HC_DIM + c * H + i;
+                                const float32x4_t sg = neon_sigmoid_f32x4(vld1q_f32(g[b]));
+                                s[b] = (c == 0) ? vmulq_f32(vld1q_f32(xnc), sg)
+                                                : vfmaq_f32(s[b], vld1q_f32(xnc), sg);
+                            }
+                        }
+                        for (int b = 0; b < bn; ++b) {
+                            vst1q_f32(out_mixed_b + static_cast<size_t>(b0 + b) * H + i, vmulq_f32(s[b], v_inv));
+                        }
+#else
+                        float s[5][4] = {};
+                        for (int c = 0; c < 4; ++c) {
+                            const size_t row_g = static_cast<size_t>(c) * H_div4 + ig;
+                            if (ps_up) {
+                                dot_packed_q4_0_pre_4r_bn(ps_up->packed.nb, bn, gptrs, 0,
+                                                          ps_up->packed.tiles + row_g * ps_up->packed.nb,
+                                                          ba_.pre32_ptrs.data() + b0);
+                            } else {
+                                dot_packed_q4_K_q8_K_4r_bn(pk_up->nb, bn, gptrs, 0,
+                                                           pk_up->tiles + row_g * pk_up->nb,
+                                                           ba_.q8k_ptrs.data() + b0);
+                            }
+                            for (int b = 0; b < bn; ++b) {
+                                const float * xnc = xn_b + static_cast<size_t>(b0 + b) * HC_DIM + c * H + i;
+                                for (int j = 0; j < 4; ++j) s[b][j] += xnc[j] * sigmoid_f(g[b][j]);
+                            }
+                        }
+                        for (int b = 0; b < bn; ++b) {
+                            float * om = out_mixed_b + static_cast<size_t>(b0 + b) * H + i;
+                            for (int j = 0; j < 4; ++j) om[j] = s[b][j] * inv_hc;
+                        }
+#endif
+                    }
+                }
+            });
+            return;
+        }
+
         float * gate_b = ba_.gate_b.data();
         matvec_batch_parallel(*w_up, B, lo_b, LR, gate_b, HC_DIM);
         auto do_mix = [&](int t0, int t1) {
@@ -2990,7 +3976,7 @@ private:
                 }
             }
         };
-        if (B >= 6) pool_.parallel_steal(B, 2, [&](int a, int b) { do_mix(a, b); });
+        if (B >= 2) pool_.parallel_steal(B, 1, [&](int a, int b) { do_mix(a, b); });
         else do_mix(0, B);
     }
 
@@ -3057,7 +4043,7 @@ private:
 #endif
     }
 
-    // Wave 9: Explicit ARMv8.2 FP16-State Single-Store Fused DeltaNet head step (32 KB/head L1D-resident, FP32 math!)
+    // Wave 15 (P1-5): Single-Load FP16-State Fused DeltaNet head step (0-ULP bit-exact! Cuts FP16 loads & converts 2x!)
     static inline void deltanet_head_fused(int dk, SsmElem * __restrict S,
                                            const float * __restrict qh, const float * __restrict kh,
                                            const float * __restrict vh, const float * __restrict zh,
@@ -3066,37 +4052,72 @@ private:
                                            float * __restrict yh) {
 #if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
         const float32x4_t v_dec = vdupq_n_f32(decay);
+        alignas(64) float s_buf[128];
         for (int j = 0; j < dk; ++j) {
             __fp16 * srow = S + j * dk;
             float32x4_t dk0 = vdupq_n_f32(0), dk1 = vdupq_n_f32(0);
             float32x4_t dk2 = vdupq_n_f32(0), dk3 = vdupq_n_f32(0);
-            for (int i = 0; i < dk; i += 16) {
-                const float16x8_t h01 = vld1q_f16(srow + i + 0);
-                const float16x8_t h23 = vld1q_f16(srow + i + 8);
-                dk0 = vfmaq_f32(dk0, vcvt_f32_f16(vget_low_f16(h01)),  vld1q_f32(kh + i +  0));
-                dk1 = vfmaq_f32(dk1, vcvt_f32_f16(vget_high_f16(h01)), vld1q_f32(kh + i +  4));
-                dk2 = vfmaq_f32(dk2, vcvt_f32_f16(vget_low_f16(h23)),  vld1q_f32(kh + i +  8));
-                dk3 = vfmaq_f32(dk3, vcvt_f32_f16(vget_high_f16(h23)), vld1q_f32(kh + i + 12));
+            if (dk <= 128) {
+                for (int i = 0; i < dk; i += 16) {
+                    const float16x8_t h01 = vld1q_f16(srow + i + 0);
+                    const float16x8_t h23 = vld1q_f16(srow + i + 8);
+                    const float32x4_t f0 = vcvt_f32_f16(vget_low_f16(h01));
+                    const float32x4_t f1 = vcvt_f32_f16(vget_high_f16(h01));
+                    const float32x4_t f2 = vcvt_f32_f16(vget_low_f16(h23));
+                    const float32x4_t f3 = vcvt_f32_f16(vget_high_f16(h23));
+                    vst1q_f32(s_buf + i +  0, f0); vst1q_f32(s_buf + i +  4, f1);
+                    vst1q_f32(s_buf + i +  8, f2); vst1q_f32(s_buf + i + 12, f3);
+                    dk0 = vfmaq_f32(dk0, f0, vld1q_f32(kh + i +  0));
+                    dk1 = vfmaq_f32(dk1, f1, vld1q_f32(kh + i +  4));
+                    dk2 = vfmaq_f32(dk2, f2, vld1q_f32(kh + i +  8));
+                    dk3 = vfmaq_f32(dk3, f3, vld1q_f32(kh + i + 12));
+                }
+                const float dot_k = vaddvq_f32(vaddq_f32(vaddq_f32(dk0, dk1), vaddq_f32(dk2, dk3))) * decay;
+                const float32x4_t v_dj = vdupq_n_f32((vh[j] - dot_k) * beta);
+                float32x4_t dq0 = vdupq_n_f32(0), dq1 = vdupq_n_f32(0);
+                float32x4_t dq2 = vdupq_n_f32(0), dq3 = vdupq_n_f32(0);
+                for (int i = 0; i < dk; i += 16) {
+                    const float32x4_t s0 = vfmaq_f32(vmulq_f32(vld1q_f32(s_buf + i +  0), v_dec), v_dj, vld1q_f32(kh + i +  0));
+                    const float32x4_t s1 = vfmaq_f32(vmulq_f32(vld1q_f32(s_buf + i +  4), v_dec), v_dj, vld1q_f32(kh + i +  4));
+                    const float32x4_t s2 = vfmaq_f32(vmulq_f32(vld1q_f32(s_buf + i +  8), v_dec), v_dj, vld1q_f32(kh + i +  8));
+                    const float32x4_t s3 = vfmaq_f32(vmulq_f32(vld1q_f32(s_buf + i + 12), v_dec), v_dj, vld1q_f32(kh + i + 12));
+                    vst1q_f16(srow + i + 0, vcombine_f16(vcvt_f16_f32(s0), vcvt_f16_f32(s1)));
+                    vst1q_f16(srow + i + 8, vcombine_f16(vcvt_f16_f32(s2), vcvt_f16_f32(s3)));
+                    dq0 = vfmaq_f32(dq0, s0, vld1q_f32(qh + i +  0));
+                    dq1 = vfmaq_f32(dq1, s1, vld1q_f32(qh + i +  4));
+                    dq2 = vfmaq_f32(dq2, s2, vld1q_f32(qh + i +  8));
+                    dq3 = vfmaq_f32(dq3, s3, vld1q_f32(qh + i + 12));
+                }
+                yh[j] = vaddvq_f32(vaddq_f32(vaddq_f32(dq0, dq1), vaddq_f32(dq2, dq3))) * scale;
+            } else {
+                for (int i = 0; i < dk; i += 16) {
+                    const float16x8_t h01 = vld1q_f16(srow + i + 0);
+                    const float16x8_t h23 = vld1q_f16(srow + i + 8);
+                    dk0 = vfmaq_f32(dk0, vcvt_f32_f16(vget_low_f16(h01)),  vld1q_f32(kh + i +  0));
+                    dk1 = vfmaq_f32(dk1, vcvt_f32_f16(vget_high_f16(h01)), vld1q_f32(kh + i +  4));
+                    dk2 = vfmaq_f32(dk2, vcvt_f32_f16(vget_low_f16(h23)),  vld1q_f32(kh + i +  8));
+                    dk3 = vfmaq_f32(dk3, vcvt_f32_f16(vget_high_f16(h23)), vld1q_f32(kh + i + 12));
+                }
+                const float dot_k = vaddvq_f32(vaddq_f32(vaddq_f32(dk0, dk1), vaddq_f32(dk2, dk3))) * decay;
+                const float32x4_t v_dj = vdupq_n_f32((vh[j] - dot_k) * beta);
+                float32x4_t dq0 = vdupq_n_f32(0), dq1 = vdupq_n_f32(0);
+                float32x4_t dq2 = vdupq_n_f32(0), dq3 = vdupq_n_f32(0);
+                for (int i = 0; i < dk; i += 16) {
+                    const float16x8_t h01 = vld1q_f16(srow + i + 0);
+                    const float16x8_t h23 = vld1q_f16(srow + i + 8);
+                    const float32x4_t s0 = vfmaq_f32(vmulq_f32(vcvt_f32_f16(vget_low_f16(h01)),  v_dec), v_dj, vld1q_f32(kh + i +  0));
+                    const float32x4_t s1 = vfmaq_f32(vmulq_f32(vcvt_f32_f16(vget_high_f16(h01)), v_dec), v_dj, vld1q_f32(kh + i +  4));
+                    const float32x4_t s2 = vfmaq_f32(vmulq_f32(vcvt_f32_f16(vget_low_f16(h23)),  v_dec), v_dj, vld1q_f32(kh + i +  8));
+                    const float32x4_t s3 = vfmaq_f32(vmulq_f32(vcvt_f32_f16(vget_high_f16(h23)), v_dec), v_dj, vld1q_f32(kh + i + 12));
+                    vst1q_f16(srow + i + 0, vcombine_f16(vcvt_f16_f32(s0), vcvt_f16_f32(s1)));
+                    vst1q_f16(srow + i + 8, vcombine_f16(vcvt_f16_f32(s2), vcvt_f16_f32(s3)));
+                    dq0 = vfmaq_f32(dq0, s0, vld1q_f32(qh + i +  0));
+                    dq1 = vfmaq_f32(dq1, s1, vld1q_f32(qh + i +  4));
+                    dq2 = vfmaq_f32(dq2, s2, vld1q_f32(qh + i +  8));
+                    dq3 = vfmaq_f32(dq3, s3, vld1q_f32(qh + i + 12));
+                }
+                yh[j] = vaddvq_f32(vaddq_f32(vaddq_f32(dq0, dq1), vaddq_f32(dq2, dq3))) * scale;
             }
-            const float dot_k = vaddvq_f32(vaddq_f32(vaddq_f32(dk0, dk1), vaddq_f32(dk2, dk3))) * decay;
-            const float32x4_t v_dj = vdupq_n_f32((vh[j] - dot_k) * beta);
-            float32x4_t dq0 = vdupq_n_f32(0), dq1 = vdupq_n_f32(0);
-            float32x4_t dq2 = vdupq_n_f32(0), dq3 = vdupq_n_f32(0);
-            for (int i = 0; i < dk; i += 16) {
-                const float16x8_t h01 = vld1q_f16(srow + i + 0);
-                const float16x8_t h23 = vld1q_f16(srow + i + 8);
-                const float32x4_t s0 = vfmaq_f32(vmulq_f32(vcvt_f32_f16(vget_low_f16(h01)),  v_dec), v_dj, vld1q_f32(kh + i +  0));
-                const float32x4_t s1 = vfmaq_f32(vmulq_f32(vcvt_f32_f16(vget_high_f16(h01)), v_dec), v_dj, vld1q_f32(kh + i +  4));
-                const float32x4_t s2 = vfmaq_f32(vmulq_f32(vcvt_f32_f16(vget_low_f16(h23)),  v_dec), v_dj, vld1q_f32(kh + i +  8));
-                const float32x4_t s3 = vfmaq_f32(vmulq_f32(vcvt_f32_f16(vget_high_f16(h23)), v_dec), v_dj, vld1q_f32(kh + i + 12));
-                vst1q_f16(srow + i + 0, vcombine_f16(vcvt_f16_f32(s0), vcvt_f16_f32(s1)));
-                vst1q_f16(srow + i + 8, vcombine_f16(vcvt_f16_f32(s2), vcvt_f16_f32(s3)));
-                dq0 = vfmaq_f32(dq0, s0, vld1q_f32(qh + i +  0));
-                dq1 = vfmaq_f32(dq1, s1, vld1q_f32(qh + i +  4));
-                dq2 = vfmaq_f32(dq2, s2, vld1q_f32(qh + i +  8));
-                dq3 = vfmaq_f32(dq3, s3, vld1q_f32(qh + i + 12));
-            }
-            yh[j] = vaddvq_f32(vaddq_f32(vaddq_f32(dq0, dq1), vaddq_f32(dq2, dq3))) * scale;
         }
         float32x4_t ss0 = vdupq_n_f32(0), ss1 = vdupq_n_f32(0);
         for (int j = 0; j < dk; j += 8) {
@@ -3154,15 +4175,12 @@ private:
         for (int j = 0; j < dk; ++j) {
             float * srow = S + j * dk;
             float dot_k = 0.0f;
-            for (int i = 0; i < dk; ++i) {
-                const float sv = srow[i] * decay;
-                srow[i] = sv;
-                dot_k += sv * kh[i];
-            }
+            for (int i = 0; i < dk; ++i) dot_k += srow[i] * kh[i];
+            dot_k *= decay;
             const float dj = (vh[j] - dot_k) * beta;
             float dot_q = 0.0f;
             for (int i = 0; i < dk; ++i) {
-                const float sv = srow[i] + dj * kh[i];
+                const float sv = srow[i] * decay + dj * kh[i];
                 srow[i] = sv;
                 dot_q += sv * qh[i];
             }
@@ -3173,6 +4191,420 @@ private:
         const float inv = 1.0f / std::sqrt(ss / dk + rms_eps);
         for (int j = 0; j < dk; ++j) yh[j] = yh[j] * inv * ssm_nw[j] * sigmoid_f(zh[j]);
 #endif
+    }
+
+    // Wave 15 (P1-5): Exact Chunkwise WY-Representation Gated DeltaNet Prefill (C=32 -> 32x less S traffic!)
+    // Exact recurrence algebra:
+    //   delta_t = beta_t * (v_t - exp(G_t) * S_start * k_t) - sum_{j<t} [beta_t * exp(G_t - G_j) * (k_j^T k_t)] * delta_j
+    //   y_t     = scale * (exp(G_t) * S_start * q_t + sum_{j<=t} [exp(G_t - G_j) * (k_j^T q_t)] * delta_j)
+    //   S_end   = exp(G_{C-1}) * S_start + sum_{j<C} [exp(G_{C-1} - G_j) * delta_j] * k_j^T
+    static inline void deltanet_head_chunk_wy(
+            int dk, int C, SsmElem * __restrict S,
+            const float * const * q_ptrs, const float * const * k_ptrs,
+            const float * const * v_ptrs, const float * const * z_ptrs,
+            const float * beta_c, const float * g_c,
+            const float * __restrict ssm_nw, float scale, float rms_eps,
+            float * const * y_ptrs, bool update_state = true) {
+        static constexpr int kMaxC = 32;
+        static constexpr int kMaxDk = 128;
+        float G[kMaxC], exp_G[kMaxC];
+        float g_acc = 0.0f;
+        for (int t = 0; t < C; ++t) {
+            g_acc += g_c[t];
+            G[t] = g_acc;
+            exp_G[t] = std::exp(g_acc);
+        }
+        alignas(64) float U[kMaxC][kMaxDk];
+        alignas(64) float Q_s[kMaxC][kMaxDk];
+        alignas(64) float s_r[kMaxDk];
+
+        // Sweep 1 (READ-ONLY): load S[r] ONCE for all C tokens -> P[t][r]=dot(S[r], k_t) & Q_s[t][r]=dot(S[r], q_t)!
+        for (int r = 0; r < dk; ++r) {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+            const __fp16 * srow = S + r * dk;
+            for (int i = 0; i < dk; i += 8) {
+                const float16x8_t h = vld1q_f16(srow + i);
+                vst1q_f32(s_r + i + 0, vcvt_f32_f16(vget_low_f16(h)));
+                vst1q_f32(s_r + i + 4, vcvt_f32_f16(vget_high_f16(h)));
+            }
+#else
+            const float * srow = S + r * dk;
+            std::memcpy(s_r, srow, static_cast<size_t>(dk) * sizeof(float));
+#endif
+            for (int t = 0; t < C; ++t) {
+                const float * kt = k_ptrs[t];
+                const float * qt = q_ptrs[t];
+#if defined(__aarch64__)
+                float32x4_t ak0 = vdupq_n_f32(0), ak1 = vdupq_n_f32(0);
+                float32x4_t aq0 = vdupq_n_f32(0), aq1 = vdupq_n_f32(0);
+                for (int i = 0; i < dk; i += 8) {
+                    const float32x4_t sv0 = vld1q_f32(s_r + i + 0);
+                    const float32x4_t sv1 = vld1q_f32(s_r + i + 4);
+                    ak0 = vfmaq_f32(ak0, sv0, vld1q_f32(kt + i + 0));
+                    ak1 = vfmaq_f32(ak1, sv1, vld1q_f32(kt + i + 4));
+                    aq0 = vfmaq_f32(aq0, sv0, vld1q_f32(qt + i + 0));
+                    aq1 = vfmaq_f32(aq1, sv1, vld1q_f32(qt + i + 4));
+                }
+                U[t][r]   = vaddvq_f32(vaddq_f32(ak0, ak1));
+                Q_s[t][r] = vaddvq_f32(vaddq_f32(aq0, aq1));
+#elif defined(__AVX2__)
+                __m256 ak0 = _mm256_setzero_ps(), ak1 = _mm256_setzero_ps();
+                __m256 aq0 = _mm256_setzero_ps(), aq1 = _mm256_setzero_ps();
+                for (int i = 0; i < dk; i += 16) {
+                    const __m256 sv0 = _mm256_load_ps(s_r + i + 0);
+                    const __m256 sv1 = _mm256_load_ps(s_r + i + 8);
+                    ak0 = _mm256_fmadd_ps(sv0, _mm256_loadu_ps(kt + i + 0), ak0);
+                    ak1 = _mm256_fmadd_ps(sv1, _mm256_loadu_ps(kt + i + 8), ak1);
+                    aq0 = _mm256_fmadd_ps(sv0, _mm256_loadu_ps(qt + i + 0), aq0);
+                    aq1 = _mm256_fmadd_ps(sv1, _mm256_loadu_ps(qt + i + 8), aq1);
+                }
+                auto hsum256 = [](__m256 v) -> float {
+                    __m128 lo = _mm256_castps256_ps128(v);
+                    __m128 hi = _mm256_extractf128_ps(v, 1);
+                    __m128 s = _mm_add_ps(lo, hi);
+                    s = _mm_hadd_ps(s, s);
+                    s = _mm_hadd_ps(s, s);
+                    return _mm_cvtss_f32(s);
+                };
+                U[t][r]   = hsum256(_mm256_add_ps(ak0, ak1));
+                Q_s[t][r] = hsum256(_mm256_add_ps(aq0, aq1));
+#else
+                float ak = 0.0f, aq = 0.0f;
+                for (int i = 0; i < dk; ++i) { ak += s_r[i] * kt[i]; aq += s_r[i] * qt[i]; }
+                U[t][r]   = ak;
+                Q_s[t][r] = aq;
+#endif
+            }
+        }
+
+        // Tiny CxC lower-triangular Gram matrices: K_gram[t][j] = dot(k_j, k_t), QK_gram[t][j] = dot(k_j, q_t)
+        float K_gram[kMaxC][kMaxC];
+        float QK_gram[kMaxC][kMaxC];
+        for (int t = 0; t < C; ++t) {
+            const float * kt = k_ptrs[t];
+            const float * qt = q_ptrs[t];
+            for (int j = 0; j <= t; ++j) {
+                const float * kj = k_ptrs[j];
+                float dk_v = 0.0f, dq_v = 0.0f;
+#if defined(__aarch64__)
+                float32x4_t vk0 = vdupq_n_f32(0), vq0 = vdupq_n_f32(0);
+                for (int i = 0; i < dk; i += 4) {
+                    const float32x4_t xj = vld1q_f32(kj + i);
+                    vk0 = vfmaq_f32(vk0, xj, vld1q_f32(kt + i));
+                    vq0 = vfmaq_f32(vq0, xj, vld1q_f32(qt + i));
+                }
+                dk_v = vaddvq_f32(vk0); dq_v = vaddvq_f32(vq0);
+#else
+                for (int i = 0; i < dk; ++i) { dk_v += kj[i] * kt[i]; dq_v += kj[i] * qt[i]; }
+#endif
+                K_gram[t][j] = dk_v;
+                QK_gram[t][j] = dq_v;
+            }
+        }
+
+        // Exact lower-triangular forward substitution: U[t] = delta_t!
+        for (int t = 0; t < C; ++t) {
+            const float bt = beta_c[t];
+            const float eg = exp_G[t];
+            const float * vt = v_ptrs[t];
+            float * ut = U[t];
+            for (int r = 0; r < dk; ++r) ut[r] = bt * (vt[r] - eg * ut[r]);
+            for (int j = 0; j < t; ++j) {
+                const float m = bt * std::exp(G[t] - G[j]) * K_gram[t][j];
+                const float * uj = U[j];
+#if defined(__aarch64__)
+                const float32x4_t vm = vdupq_n_f32(m);
+                for (int r = 0; r < dk; r += 4) {
+                    vst1q_f32(ut + r, vfmsq_f32(vld1q_f32(ut + r), vm, vld1q_f32(uj + r)));
+                }
+#elif defined(__AVX2__)
+                const __m256 vm = _mm256_set1_ps(m);
+                for (int r = 0; r < dk; r += 8) {
+                    _mm256_store_ps(ut + r, _mm256_fnmadd_ps(vm, _mm256_load_ps(uj + r), _mm256_load_ps(ut + r)));
+                }
+#else
+                for (int r = 0; r < dk; ++r) ut[r] -= m * uj[r];
+#endif
+            }
+        }
+
+        // Compute exact chunk outputs y_t + RMSNorm + sigmoid(z_t)
+        for (int t = 0; t < C; ++t) {
+            float * yh = y_ptrs[t];
+            const float eg = exp_G[t];
+            for (int r = 0; r < dk; ++r) yh[r] = eg * Q_s[t][r];
+            for (int j = 0; j <= t; ++j) {
+                const float c_tj = std::exp(G[t] - G[j]) * QK_gram[t][j];
+                const float * uj = U[j];
+#if defined(__aarch64__)
+                const float32x4_t vc = vdupq_n_f32(c_tj);
+                for (int r = 0; r < dk; r += 4) {
+                    vst1q_f32(yh + r, vfmaq_f32(vld1q_f32(yh + r), vc, vld1q_f32(uj + r)));
+                }
+#elif defined(__AVX2__)
+                const __m256 vc = _mm256_set1_ps(c_tj);
+                for (int r = 0; r < dk; r += 8) {
+                    _mm256_storeu_ps(yh + r, _mm256_fmadd_ps(vc, _mm256_load_ps(uj + r), _mm256_loadu_ps(yh + r)));
+                }
+#else
+                for (int r = 0; r < dk; ++r) yh[r] += c_tj * uj[r];
+#endif
+            }
+            const float * zh = z_ptrs[t];
+            float ss = 0.0f;
+            for (int r = 0; r < dk; ++r) { yh[r] *= scale; ss += yh[r] * yh[r]; }
+            const float inv = 1.0f / std::sqrt(ss / dk + rms_eps);
+#if defined(__aarch64__)
+            const float32x4_t vinv = vdupq_n_f32(inv);
+            for (int r = 0; r < dk; r += 4) {
+                float32x4_t yv = vmulq_f32(vmulq_f32(vld1q_f32(yh + r), vinv), vld1q_f32(ssm_nw + r));
+                vst1q_f32(yh + r, vmulq_f32(yv, neon_sigmoid_f32x4(vld1q_f32(zh + r))));
+            }
+#else
+            for (int r = 0; r < dk; ++r) yh[r] = yh[r] * inv * ssm_nw[r] * sigmoid_f(zh[r]);
+#endif
+        }
+
+        if (!update_state) return;
+
+        // Sweep 2 (WRITE-BACK): pre-scale U[j] by exp(G[C-1]-G[j]) & update S_end = exp(G[C-1])*S + sum_j U[j] k_j^T!
+        for (int j = 0; j < C; ++j) {
+            const float wd = std::exp(G[C - 1] - G[j]);
+            float * uj = U[j];
+            for (int r = 0; r < dk; ++r) uj[r] *= wd;
+        }
+        const float g_end = exp_G[C - 1];
+        for (int r = 0; r < dk; ++r) {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+            __fp16 * srow = S + r * dk;
+            const float32x4_t vg = vdupq_n_f32(g_end);
+            for (int i = 0; i < dk; i += 8) {
+                const float16x8_t h = vld1q_f16(srow + i);
+                vst1q_f32(s_r + i + 0, vmulq_f32(vcvt_f32_f16(vget_low_f16(h)), vg));
+                vst1q_f32(s_r + i + 4, vmulq_f32(vcvt_f32_f16(vget_high_f16(h)), vg));
+            }
+            for (int j = 0; j < C; ++j) {
+                const float32x4_t vw = vdupq_n_f32(U[j][r]);
+                const float * kj = k_ptrs[j];
+                for (int i = 0; i < dk; i += 8) {
+                    vst1q_f32(s_r + i + 0, vfmaq_f32(vld1q_f32(s_r + i + 0), vw, vld1q_f32(kj + i + 0)));
+                    vst1q_f32(s_r + i + 4, vfmaq_f32(vld1q_f32(s_r + i + 4), vw, vld1q_f32(kj + i + 4)));
+                }
+            }
+            for (int i = 0; i < dk; i += 8) {
+                vst1q_f16(srow + i, vcombine_f16(vcvt_f16_f32(vld1q_f32(s_r + i + 0)),
+                                                 vcvt_f16_f32(vld1q_f32(s_r + i + 4))));
+            }
+#elif defined(__aarch64__)
+            float * srow = S + r * dk;
+            const float32x4_t vg = vdupq_n_f32(g_end);
+            for (int i = 0; i < dk; i += 8) {
+                vst1q_f32(srow + i + 0, vmulq_f32(vld1q_f32(srow + i + 0), vg));
+                vst1q_f32(srow + i + 4, vmulq_f32(vld1q_f32(srow + i + 4), vg));
+            }
+            for (int j = 0; j < C; ++j) {
+                const float32x4_t vw = vdupq_n_f32(U[j][r]);
+                const float * kj = k_ptrs[j];
+                for (int i = 0; i < dk; i += 8) {
+                    vst1q_f32(srow + i + 0, vfmaq_f32(vld1q_f32(srow + i + 0), vw, vld1q_f32(kj + i + 0)));
+                    vst1q_f32(srow + i + 4, vfmaq_f32(vld1q_f32(srow + i + 4), vw, vld1q_f32(kj + i + 4)));
+                }
+            }
+#elif defined(__AVX2__)
+            float * srow = S + r * dk;
+            const __m256 vg = _mm256_set1_ps(g_end);
+            for (int i = 0; i < dk; i += 8) _mm256_storeu_ps(srow + i, _mm256_mul_ps(_mm256_loadu_ps(srow + i), vg));
+            for (int j = 0; j < C; ++j) {
+                const __m256 vw = _mm256_set1_ps(U[j][r]);
+                const float * kj = k_ptrs[j];
+                for (int i = 0; i < dk; i += 8) {
+                    _mm256_storeu_ps(srow + i, _mm256_fmadd_ps(vw, _mm256_loadu_ps(kj + i), _mm256_loadu_ps(srow + i)));
+                }
+            }
+#else
+            float * srow = S + r * dk;
+            for (int i = 0; i < dk; ++i) srow[i] *= g_end;
+            for (int j = 0; j < C; ++j) {
+                const float w = U[j][r];
+                const float * kj = k_ptrs[j];
+                for (int i = 0; i < dk; ++i) srow[i] += w * kj[i];
+            }
+#endif
+        }
+    }
+
+    // Turbo v5: State-Only Chunkwise WY-Representation Gated DeltaNet Commit (ZERO q/z/y work! 2-sweep S update for commit_spec_verify_path!)
+    static inline void deltanet_head_chunk_wy_state_only(
+            int dk, int C, SsmElem * __restrict S,
+            const float * const * k_ptrs, const float * const * v_ptrs,
+            const float * beta_c, const float * g_c) {
+        static constexpr int kMaxC = 32;
+        static constexpr int kMaxDk = 128;
+        float G[kMaxC], exp_G[kMaxC];
+        float g_acc = 0.0f;
+        for (int t = 0; t < C; ++t) {
+            g_acc += g_c[t];
+            G[t] = g_acc;
+            exp_G[t] = std::exp(g_acc);
+        }
+        alignas(64) float U[kMaxC][kMaxDk];
+        alignas(64) float s_r[kMaxDk];
+
+        // Sweep 1 (READ-ONLY): load S[r] ONCE for all C tokens -> U[t][r] = dot(S[r], k_t)
+        for (int r = 0; r < dk; ++r) {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+            const __fp16 * srow = S + r * dk;
+            for (int i = 0; i < dk; i += 8) {
+                const float16x8_t h = vld1q_f16(srow + i);
+                vst1q_f32(s_r + i + 0, vcvt_f32_f16(vget_low_f16(h)));
+                vst1q_f32(s_r + i + 4, vcvt_f32_f16(vget_high_f16(h)));
+            }
+#else
+            const float * srow = S + r * dk;
+            std::memcpy(s_r, srow, static_cast<size_t>(dk) * sizeof(float));
+#endif
+            for (int t = 0; t < C; ++t) {
+                const float * kt = k_ptrs[t];
+#if defined(__aarch64__)
+                float32x4_t ak0 = vdupq_n_f32(0), ak1 = vdupq_n_f32(0);
+                float32x4_t ak2 = vdupq_n_f32(0), ak3 = vdupq_n_f32(0);
+                for (int i = 0; i < dk; i += 16) {
+                    ak0 = vfmaq_f32(ak0, vld1q_f32(s_r + i +  0), vld1q_f32(kt + i +  0));
+                    ak1 = vfmaq_f32(ak1, vld1q_f32(s_r + i +  4), vld1q_f32(kt + i +  4));
+                    ak2 = vfmaq_f32(ak2, vld1q_f32(s_r + i +  8), vld1q_f32(kt + i +  8));
+                    ak3 = vfmaq_f32(ak3, vld1q_f32(s_r + i + 12), vld1q_f32(kt + i + 12));
+                }
+                U[t][r] = vaddvq_f32(vaddq_f32(vaddq_f32(ak0, ak1), vaddq_f32(ak2, ak3)));
+#elif defined(__AVX2__)
+                __m256 ak0 = _mm256_setzero_ps(), ak1 = _mm256_setzero_ps();
+                for (int i = 0; i < dk; i += 16) {
+                    ak0 = _mm256_fmadd_ps(_mm256_load_ps(s_r + i + 0), _mm256_loadu_ps(kt + i + 0), ak0);
+                    ak1 = _mm256_fmadd_ps(_mm256_load_ps(s_r + i + 8), _mm256_loadu_ps(kt + i + 8), ak1);
+                }
+                __m256 s256 = _mm256_add_ps(ak0, ak1);
+                __m128 s128 = _mm_add_ps(_mm256_castps256_ps128(s256), _mm256_extractf128_ps(s256, 1));
+                s128 = _mm_hadd_ps(s128, s128);
+                s128 = _mm_hadd_ps(s128, s128);
+                U[t][r] = _mm_cvtss_f32(s128);
+#else
+                float ak = 0.0f;
+                for (int i = 0; i < dk; ++i) ak += s_r[i] * kt[i];
+                U[t][r] = ak;
+#endif
+            }
+        }
+
+        // Tiny strictly-lower-triangular K Gram: K_gram[t][j] = dot(k_j, k_t) for j < t
+        float K_gram[kMaxC][kMaxC];
+        for (int t = 1; t < C; ++t) {
+            const float * kt = k_ptrs[t];
+            for (int j = 0; j < t; ++j) {
+                const float * kj = k_ptrs[j];
+                float dk_v = 0.0f;
+#if defined(__aarch64__)
+                float32x4_t vk0 = vdupq_n_f32(0), vk1 = vdupq_n_f32(0);
+                for (int i = 0; i < dk; i += 8) {
+                    vk0 = vfmaq_f32(vk0, vld1q_f32(kj + i + 0), vld1q_f32(kt + i + 0));
+                    vk1 = vfmaq_f32(vk1, vld1q_f32(kj + i + 4), vld1q_f32(kt + i + 4));
+                }
+                dk_v = vaddvq_f32(vaddq_f32(vk0, vk1));
+#else
+                for (int i = 0; i < dk; ++i) dk_v += kj[i] * kt[i];
+#endif
+                K_gram[t][j] = dk_v;
+            }
+        }
+
+        // Lower-triangular forward substitution: U[t] = delta_t
+        for (int t = 0; t < C; ++t) {
+            const float bt = beta_c[t];
+            const float eg = exp_G[t];
+            const float * vt = v_ptrs[t];
+            float * ut = U[t];
+            for (int r = 0; r < dk; ++r) ut[r] = bt * (vt[r] - eg * ut[r]);
+            for (int j = 0; j < t; ++j) {
+                const float m = bt * std::exp(G[t] - G[j]) * K_gram[t][j];
+                const float * uj = U[j];
+#if defined(__aarch64__)
+                const float32x4_t vm = vdupq_n_f32(m);
+                for (int r = 0; r < dk; r += 4) {
+                    vst1q_f32(ut + r, vfmsq_f32(vld1q_f32(ut + r), vm, vld1q_f32(uj + r)));
+                }
+#elif defined(__AVX2__)
+                const __m256 vm = _mm256_set1_ps(m);
+                for (int r = 0; r < dk; r += 8) {
+                    _mm256_store_ps(ut + r, _mm256_fnmadd_ps(vm, _mm256_load_ps(uj + r), _mm256_load_ps(ut + r)));
+                }
+#else
+                for (int r = 0; r < dk; ++r) ut[r] -= m * uj[r];
+#endif
+            }
+        }
+
+        // Sweep 2 (WRITE-BACK): S_end = exp(G[C-1])*S + sum_j [exp(G[C-1]-G[j]) * U[j]] * k_j^T
+        for (int j = 0; j < C; ++j) {
+            const float wd = std::exp(G[C - 1] - G[j]);
+            float * uj = U[j];
+            for (int r = 0; r < dk; ++r) uj[r] *= wd;
+        }
+        const float g_end = exp_G[C - 1];
+        for (int r = 0; r < dk; ++r) {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+            __fp16 * srow = S + r * dk;
+            const float32x4_t vg = vdupq_n_f32(g_end);
+            for (int i = 0; i < dk; i += 8) {
+                const float16x8_t h = vld1q_f16(srow + i);
+                vst1q_f32(s_r + i + 0, vmulq_f32(vcvt_f32_f16(vget_low_f16(h)), vg));
+                vst1q_f32(s_r + i + 4, vmulq_f32(vcvt_f32_f16(vget_high_f16(h)), vg));
+            }
+            for (int j = 0; j < C; ++j) {
+                const float32x4_t vw = vdupq_n_f32(U[j][r]);
+                const float * kj = k_ptrs[j];
+                for (int i = 0; i < dk; i += 8) {
+                    vst1q_f32(s_r + i + 0, vfmaq_f32(vld1q_f32(s_r + i + 0), vw, vld1q_f32(kj + i + 0)));
+                    vst1q_f32(s_r + i + 4, vfmaq_f32(vld1q_f32(s_r + i + 4), vw, vld1q_f32(kj + i + 4)));
+                }
+            }
+            for (int i = 0; i < dk; i += 8) {
+                vst1q_f16(srow + i, vcombine_f16(vcvt_f16_f32(vld1q_f32(s_r + i + 0)),
+                                                 vcvt_f16_f32(vld1q_f32(s_r + i + 4))));
+            }
+#elif defined(__aarch64__)
+            float * srow = S + r * dk;
+            const float32x4_t vg = vdupq_n_f32(g_end);
+            for (int i = 0; i < dk; i += 8) {
+                vst1q_f32(srow + i + 0, vmulq_f32(vld1q_f32(srow + i + 0), vg));
+                vst1q_f32(srow + i + 4, vmulq_f32(vld1q_f32(srow + i + 4), vg));
+            }
+            for (int j = 0; j < C; ++j) {
+                const float32x4_t vw = vdupq_n_f32(U[j][r]);
+                const float * kj = k_ptrs[j];
+                for (int i = 0; i < dk; i += 8) {
+                    vst1q_f32(srow + i + 0, vfmaq_f32(vld1q_f32(srow + i + 0), vw, vld1q_f32(kj + i + 0)));
+                    vst1q_f32(srow + i + 4, vfmaq_f32(vld1q_f32(srow + i + 4), vw, vld1q_f32(kj + i + 4)));
+                }
+            }
+#elif defined(__AVX2__)
+            float * srow = S + r * dk;
+            const __m256 vg = _mm256_set1_ps(g_end);
+            for (int i = 0; i < dk; i += 8) _mm256_storeu_ps(srow + i, _mm256_mul_ps(_mm256_loadu_ps(srow + i), vg));
+            for (int j = 0; j < C; ++j) {
+                const __m256 vw = _mm256_set1_ps(U[j][r]);
+                const float * kj = k_ptrs[j];
+                for (int i = 0; i < dk; i += 8) {
+                    _mm256_storeu_ps(srow + i, _mm256_fmadd_ps(vw, _mm256_loadu_ps(kj + i), _mm256_loadu_ps(srow + i)));
+                }
+            }
+#else
+            float * srow = S + r * dk;
+            for (int i = 0; i < dk; ++i) srow[i] *= g_end;
+            for (int j = 0; j < C; ++j) {
+                const float w = U[j][r];
+                const float * kj = k_ptrs[j];
+                for (int i = 0; i < dk; ++i) srow[i] += w * kj[i];
+            }
+#endif
+        }
     }
 
     // Fused Single-Pass Gated DeltaNet (Single-barrier wqkv_z+beta_alpha + NEON conv1d+silu + 1-store DeltaNet!)
@@ -3295,7 +4727,12 @@ private:
         float * ba_b   = ba_.ba_b.data();
         float * y_b    = ba_.y_b.data();
 
+        const bool pdet = (opts_.profile_detail && spec_recording_);
+        using PClk = std::chrono::steady_clock;
+        auto tp0 = pdet ? PClk::now() : PClk::time_point{};
         matvec_batch_pair_fused(*ly.wqkv_z, *ly.ssm_beta_alpha, B, cur_b, H, qkvz_b, qkvz_dim, ba_b, 2 * nv);
+        auto tp1 = pdet ? PClk::now() : PClk::time_point{};
+        if (pdet) prof_.b_dn_proj_ms += std::chrono::duration<double, std::milli>(tp1 - tp0).count();
         if (spec_recording_) {
             spec_rec_conv_[l].resize(static_cast<size_t>(B) * c_dim);
             for (int t = 0; t < B; ++t) {
@@ -3403,18 +4840,22 @@ private:
         };
         if (B >= 4) pool_.parallel_steal(c_dim, 256, [&](int a, int b) { do_conv(a, b); });
         else do_conv(0, c_dim);
-        for (int t = 0; t < B; ++t) {
-            float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
-            for (int h = 0; h < nk; ++h) {
-                float * qh = qkv + h * dk;
-                float * kh = qkv + k_dim + h * dk;
-                float sq = 0.0f, sk = 0.0f;
-                for (int i = 0; i < dk; ++i) { sq += qh[i] * qh[i]; sk += kh[i] * kh[i]; }
-                const float invq = 1.0f / std::sqrt(sq + cfg_.rms_eps);
-                const float invk = 1.0f / std::sqrt(sk + cfg_.rms_eps);
-                for (int i = 0; i < dk; ++i) { qh[i] *= invq; kh[i] *= invk; }
+        auto do_l2norm = [&](int t0, int t1) {
+            for (int t = t0; t < t1; ++t) {
+                float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
+                for (int h = 0; h < nk; ++h) {
+                    float * qh = qkv + h * dk;
+                    float * kh = qkv + k_dim + h * dk;
+                    float sq = 0.0f, sk = 0.0f;
+                    for (int i = 0; i < dk; ++i) { sq += qh[i] * qh[i]; sk += kh[i] * kh[i]; }
+                    const float invq = 1.0f / std::sqrt(sq + cfg_.rms_eps);
+                    const float invk = 1.0f / std::sqrt(sk + cfg_.rms_eps);
+                    for (int i = 0; i < dk; ++i) { qh[i] *= invq; kh[i] *= invk; }
+                }
             }
-        }
+        };
+        if (B >= 16) pool_.parallel_steal(B, 4, do_l2norm);
+        else do_l2norm(0, B);
         if (ro_spec) {
             // Save ALREADY post-conv1d+SiLU+L2-norm (k, v) only -> zero conv1d/SiLU/L2-norm recompute on commit!
             const int kv_dim = k_dim + v_dim;
@@ -3482,28 +4923,191 @@ private:
                     }
                     continue;
                 }
+                if (ro_spec && B >= 2 && B <= 32 && dk <= 128 && (dk & 15) == 0) {
+                    // Read-only Chunkwise WY-DeltaNet directly on S_perm: ZERO 61 MB memcpy + ZERO S writes (12x less S traffic!)
+                    const float * qp[32];
+                    const float * kp[32];
+                    const float * vp[32];
+                    const float * zp[32];
+                    float * yp[32];
+                    float beta_c[32], g_c[32];
+                    for (int j = 0; j < B; ++j) {
+                        const float * qkv = qkvz_b + static_cast<size_t>(j) * qkvz_dim;
+                        const float * ba  = ba_b   + static_cast<size_t>(j) * 2 * nv;
+                        qp[j] = qkv + hk * dk;
+                        kp[j] = qkv + k_dim + hk * dk;
+                        vp[j] = qkv + 2 * k_dim + hv * dk;
+                        zp[j] = qkv + c_dim + hv * dk;
+                        yp[j] = y_b + static_cast<size_t>(j) * v_dim + hv * dk;
+                        beta_c[j] = sigmoid_f(ba[hv]);
+                        g_c[j] = ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv]);
+                    }
+                    deltanet_head_chunk_wy(dk, B, S_perm, qp, kp, vp, zp, beta_c, g_c,
+                                           ssm_nw, scale, cfg_.rms_eps, yp, /*update_state=*/false);
+                    continue;
+                }
                 SsmElem * S = S_perm;
                 if (ro_spec) {
                     S = ba_.spec_s_tmp.data() + static_cast<size_t>(hv) * head_elems;
                     std::memcpy(S, S_perm, head_elems * sizeof(SsmElem));
                 }
-                for (int t = 0; t < B; ++t) {
-                    const float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
-                    const float * ba  = ba_b   + static_cast<size_t>(t) * 2 * nv;
-                    deltanet_head_fused(
-                        dk, S,
-                        qkv + hk * dk, qkv + k_dim + hk * dk, qkv + 2 * k_dim + hv * dk, qkv + c_dim + hv * dk,
-                        ssm_nw, sigmoid_f(ba[hv]),
-                        std::exp(ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv])),
-                        scale, cfg_.rms_eps, y_b + static_cast<size_t>(t) * v_dim + hv * dk);
+                if (B >= 4 && dk <= 128 && (dk & 15) == 0) {
+                    // Wave 15 (P1-5): Exact Chunkwise WY-DeltaNet (C=32 -> 32x less S traffic!)
+                    const float * qp[32];
+                    const float * kp[32];
+                    const float * vp[32];
+                    const float * zp[32];
+                    float * yp[32];
+                    float beta_c[32], g_c[32];
+                    for (int t0 = 0; t0 < B; t0 += 32) {
+                        const int c = std::min(32, B - t0);
+                        for (int j = 0; j < c; ++j) {
+                            const int t = t0 + j;
+                            const float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
+                            const float * ba  = ba_b   + static_cast<size_t>(t) * 2 * nv;
+                            qp[j] = qkv + hk * dk;
+                            kp[j] = qkv + k_dim + hk * dk;
+                            vp[j] = qkv + 2 * k_dim + hv * dk;
+                            zp[j] = qkv + c_dim + hv * dk;
+                            yp[j] = y_b + static_cast<size_t>(t) * v_dim + hv * dk;
+                            beta_c[j] = sigmoid_f(ba[hv]);
+                            g_c[j] = ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv]);
+                        }
+                        deltanet_head_chunk_wy(dk, c, S, qp, kp, vp, zp, beta_c, g_c,
+                                               ssm_nw, scale, cfg_.rms_eps, yp);
+                    }
+                } else {
+                    for (int t = 0; t < B; ++t) {
+                        const float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
+                        const float * ba  = ba_b   + static_cast<size_t>(t) * 2 * nv;
+                        deltanet_head_fused(
+                            dk, S,
+                            qkv + hk * dk, qkv + k_dim + hk * dk, qkv + 2 * k_dim + hv * dk, qkv + c_dim + hv * dk,
+                            ssm_nw, sigmoid_f(ba[hv]),
+                            std::exp(ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv])),
+                            scale, cfg_.rms_eps, y_b + static_cast<size_t>(t) * v_dim + hv * dk);
+                    }
                 }
             }
         });
 
+        auto tp2 = pdet ? PClk::now() : PClk::time_point{};
+        if (pdet) prof_.b_dn_state_ms += std::chrono::duration<double, std::milli>(tp2 - tp1).count();
         matvec_batch_parallel(*ly.ssm_out, B, y_b, v_dim, out_b, H);
+        if (pdet) prof_.b_dn_proj_ms += std::chrono::duration<double, std::milli>(PClk::now() - tp2).count();
     }
 
-    // Full GQA Attention (16Q / 2KV, Q8_0 KV Cache, NeoX Partial RoPE 64/256, Sigmoid Output Gate!)
+    // v1.3: Native Qwen4 40-Tensor QSA Sparse Indexer helpers (C=4 AvgPool -> RMSNorm -> Group-Start RoPE -> Q8_0!)
+    void update_qsa_k_window(KvCacheQ8 & kv, const Qwen4Layer & ly, int kv_pos) const {
+        if (!kv.sparse_idx || !ly.idx_k_norm || kv_pos < 3) return;
+        constexpr int D = KvCacheQ8::kQsaDim; // 128
+        constexpr int NB = KvCacheQ8::kQsaNb; // 4
+        const int w = kv_pos >> 2;
+        const int t0 = w << 2;
+        float k_avg[D] = {};
+        for (int dt = 0; dt < KvCacheQ8::kQsaComp; ++dt) {
+            const BlockQ8_0 * row = kv.idx_raw_ptr(t0 + dt);
+            for (int b = 0; b < NB; ++b) {
+                const float d = fp16_to_fp32(row[b].d) * 0.25f;
+                float * dst = k_avg + b * 32;
+                for (int j = 0; j < 32; ++j) dst[j] += static_cast<float>(row[b].qs[j]) * d;
+            }
+        }
+        const float * knw = reinterpret_cast<const float *>(ly.idx_k_norm->data);
+        rmsnorm_1d(k_avg, knw, k_avg, D, cfg_.rms_eps);
+        // Group-start RoPE at position t0 = w * 4 (first cfg_.n_rot = 64 dims; uses 3D IMRoPE if multimodal!)
+        const int half = cfg_.n_rot / 2;
+        if (!kv_mrope_pos_.empty() && static_cast<size_t>(t0) < kv_mrope_pos_.size()) {
+            float ct[64], st[64];
+            compute_imrope_cs(kv_mrope_pos_[static_cast<size_t>(t0)], half, ct, st);
+            for (int i = 0; i < half; ++i) {
+                const float x0 = k_avg[i], x1 = k_avg[i + half];
+                k_avg[i]        = x0 * ct[i] - x1 * st[i];
+                k_avg[i + half] = x0 * st[i] + x1 * ct[i];
+            }
+        } else {
+            for (int i = 0; i < half; ++i) {
+                const float ang = static_cast<float>(t0) * rope_inv_freq_[i];
+                const float c = std::cos(ang), s = std::sin(ang);
+                const float x0 = k_avg[i], x1 = k_avg[i + half];
+                k_avg[i]        = x0 * c - x1 * s;
+                k_avg[i + half] = x0 * s + x1 * c;
+            }
+        }
+        quantize_q8_0(k_avg, kv.idx_k_ptr(w), D);
+    }
+
+    // Native Qwen4 QSA Block Selection (4 heads x 128 dim, ReLU+Sum across 4 heads, Max across 4 windows/block, Packed 32b Top-k!)
+    bool select_qsa_blocks(const KvCacheQ8 & kv, const Qwen4Layer & ly,
+                           const float * q_idx_raw_4h, int seq_len,
+                           const float * c_tab, const float * s_tab,
+                           std::vector<uint32_t> & packed, std::vector<int> & sel_blocks,
+                           bool use_pool) const {
+        if (!kv.sparse_idx || !ly.idx_q_norm || opts_.kv_sparse_k <= 0) return false;
+        const int n_blocks = seq_len / KvCacheQ8::kQsaBlk;
+        const int min_blocks = KvCacheQ8::kQsaSink + KvCacheQ8::kQsaLocal + opts_.kv_sparse_k;
+        if (n_blocks <= min_blocks) return false;
+
+        constexpr int D = KvCacheQ8::kQsaDim; // 128
+        constexpr int NB = KvCacheQ8::kQsaNb; // 4
+        constexpr int n_cw = KvCacheQ8::kQsaBlk / KvCacheQ8::kQsaComp; // 4 windows per 16-tok block
+        const int half = cfg_.n_rot / 2;
+        const float q_scale = 1.0f / std::sqrt(static_cast<float>(D));
+        const float * qnw = reinterpret_cast<const float *>(ly.idx_q_norm->data);
+
+        alignas(64) BlockQ8_0 qq[4][NB];
+        float dq[4][NB];
+        float q_tmp[D];
+        for (int h = 0; h < 4; ++h) {
+            rmsnorm_1d(q_idx_raw_4h + h * D, qnw, q_tmp, D, cfg_.rms_eps);
+            for (int i = 0; i < half; ++i) {
+                const float x0 = q_tmp[i], x1 = q_tmp[i + half];
+                q_tmp[i]        = x0 * c_tab[i] - x1 * s_tab[i];
+                q_tmp[i + half] = x0 * s_tab[i] + x1 * c_tab[i];
+            }
+            quantize_q8_0(q_tmp, qq[h], D);
+            for (int b = 0; b < NB; ++b) dq[h][b] = fp16_to_fp32(qq[h][b].d) * q_scale;
+        }
+
+        const int mid_start = KvCacheQ8::kQsaSink;
+        const int mid_end = n_blocks - KvCacheQ8::kQsaLocal;
+        const int n_mid = mid_end - mid_start;
+        const int k_keep = std::min(opts_.kv_sparse_k, n_mid);
+        packed.resize(static_cast<size_t>(n_mid));
+
+        auto score_range = [&](int i0, int i1) {
+            for (int idx = i0; idx < i1; ++idx) {
+                const int blk = mid_start + idx;
+                const int w_base = blk * n_cw;
+                float best = -65000.0f;
+                for (int cw = 0; cw < n_cw; ++cw) {
+                    float s0, s1, s2, s3;
+                    dot_q8_0_q8_0_nb_4q(NB, kv.idx_k_ptr(w_base + cw),
+                                        qq[0], qq[1], qq[2], qq[3],
+                                        dq[0], dq[1], dq[2], dq[3],
+                                        s0, s1, s2, s3);
+                    const float ws = (s0 > 0.0f ? s0 : 0.0f) + (s1 > 0.0f ? s1 : 0.0f) +
+                                     (s2 > 0.0f ? s2 : 0.0f) + (s3 > 0.0f ? s3 : 0.0f);
+                    if (ws > best) best = ws;
+                }
+                packed[idx] = pack_msa2_score_id(best, static_cast<uint16_t>(blk));
+            }
+        };
+        if (use_pool && n_mid >= 128) pool_.parallel_steal(n_mid, 32, score_range);
+        else score_range(0, n_mid);
+
+        std::nth_element(packed.begin(), packed.begin() + k_keep, packed.end(), std::greater<uint32_t>());
+        sel_blocks.clear();
+        sel_blocks.reserve(static_cast<size_t>(KvCacheQ8::kQsaSink + k_keep + KvCacheQ8::kQsaLocal));
+        for (int b = 0; b < KvCacheQ8::kQsaSink; ++b) sel_blocks.push_back(b);
+        const std::ptrdiff_t top_start = static_cast<std::ptrdiff_t>(sel_blocks.size());
+        for (int i = 0; i < k_keep; ++i) sel_blocks.push_back(static_cast<int>(packed[i] & 0xFFFFu));
+        std::sort(sel_blocks.begin() + top_start, sel_blocks.end());
+        for (int b = mid_end; b < n_blocks; ++b) sel_blocks.push_back(b);
+        return true;
+    }
+
+    // Full GQA Attention (16Q / 2KV, Q8_0/K8V4 KV Cache, NeoX Partial RoPE 64/256, Sigmoid Output Gate + Native QSA Sparse!)
     void run_full_attn_step(int l, const Qwen4Layer & ly, const float * x, float * out) {
         const int nh = cfg_.n_head;
         const int nkv = cfg_.n_head_kv;
@@ -3559,10 +5163,10 @@ private:
         const float * qnw = reinterpret_cast<const float *>(ly.q_norm->data);
         const float * knw = reinterpret_cast<const float *>(ly.k_norm->data);
 
-        // Precompute cos/sin for current position
+        // Precompute cos/sin for current position (rope_pos_ == pos_ for pure text -> 0-ULP identical!)
         float c_tab[64], s_tab[64];
         for (int i = 0; i < half; ++i) {
-            const float ang = static_cast<float>(pos_) * rope_inv_freq_[i];
+            const float ang = static_cast<float>(rope_pos_) * rope_inv_freq_[i];
             c_tab[i] = std::cos(ang);
             s_tab[i] = std::sin(ang);
         }
@@ -3586,11 +5190,96 @@ private:
         const float scale = 1.0f / std::sqrt(static_cast<float>(dh));
         const int nb_d = dh / 32;
 
-        // Wave 8/12: Online Single-Pass Fused GQA-4x SDOT FlashAttention + Flash-Decoding 2-way KV split!
-        // When n_groups (4) < n_threads (6) and seq_len >= 128, split KV into 2 halves (8 tasks across 6 cores!)
+        // Native Qwen4 40-Tensor QSA Indexer key update + block selection (only when --kv-sparse-k > 0!)
+        bool use_qsa_sparse = false;
+        if (kv.sparse_idx && ly.idx_k_proj && ly.idx_q_proj) {
+            float k_idx_raw_f[KvCacheQ8::kQsaDim];
+            matvec_rows(ly.idx_k_proj->type, ly.idx_k_proj->data, ly.idx_k_proj->row_bytes(), cfg_.n_embd,
+                        0, KvCacheQ8::kQsaDim, x, x_q8_.data(), x_q8k_.data(), k_idx_raw_f);
+            quantize_q8_0(k_idx_raw_f, kv.idx_raw_ptr(pos_), KvCacheQ8::kQsaDim);
+            if ((pos_ & 3) == 3) update_qsa_k_window(kv, ly, pos_);
+            const int n_blocks = seq_len / KvCacheQ8::kQsaBlk;
+            if (n_blocks > KvCacheQ8::kQsaSink + KvCacheQ8::kQsaLocal + opts_.kv_sparse_k) {
+                float q_idx_raw_f[4 * KvCacheQ8::kQsaDim];
+                pool_.parallel_steal(4 * KvCacheQ8::kQsaDim, 64, [&](int r0, int r1) {
+                    matvec_rows(ly.idx_q_proj->type, ly.idx_q_proj->data, ly.idx_q_proj->row_bytes(), cfg_.n_embd,
+                                r0, r1, x, x_q8_.data(), x_q8k_.data(), q_idx_raw_f);
+                });
+                use_qsa_sparse = select_qsa_blocks(kv, ly, q_idx_raw_f, seq_len, c_tab, s_tab,
+                                                   qsa_packed_, qsa_sel_blocks_, /*use_pool=*/true);
+            }
+        }
+
+        // Wave 8/12 + v1.3: Online Single-Pass Fused GQA-4x SDOT FlashAttention (+ Native QSA Block-Sparse OR Flash-Decoding 2-way KV split!)
         if ((gqa & 3) == 0 && dh <= 256) {
             const int n_groups = nh / 4;
-            if (seq_len >= 128 && n_groups < pool_.n_threads() && n_groups <= 8) {
+            if (use_qsa_sparse) {
+                const int tail_start = (seq_len / KvCacheQ8::kQsaBlk) * KvCacheQ8::kQsaBlk;
+                pool_.parallel_steal(n_groups, 1, [&](int g0, int g1) {
+                    alignas(64) BlockQ8_0 qq[4][8];
+                    float dq[4][8];
+                    alignas(64) float acc[4][256];
+                    for (int gr = g0; gr < g1; ++gr) {
+                        const int hbase = gr * 4;
+                        const int hk = hbase / gqa;
+                        const float * gh[4];
+                        for (int q = 0; q < 4; ++q) {
+                            float * qh = attn_q_full_.data() + (hbase + q) * (2 * dh);
+                            gh[q] = qh + dh;
+                            rmsnorm_1d(qh, qnw, qh, dh, cfg_.rms_eps);
+                            for (int i = 0; i < half; ++i) {
+                                const float x0 = qh[i], x1 = qh[i + half];
+                                qh[i]        = x0 * c_tab[i] - x1 * s_tab[i];
+                                qh[i + half] = x0 * s_tab[i] + x1 * c_tab[i];
+                            }
+                            quantize_q8_0(qh, qq[q], dh);
+                            for (int b = 0; b < nb_d; ++b) dq[q][b] = fp16_to_fp32(qq[q][b].d) * scale;
+                            std::memset(acc[q], 0, static_cast<size_t>(dh) * sizeof(float));
+                        }
+                        float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
+                        float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                        auto attend_t = [&](int t) {
+                            float sc[4];
+                            dot_q8_0_q8_0_nb_4q(nb_d, kv.k_ptr(t, hk), qq[0], qq[1], qq[2], qq[3],
+                                                dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
+                            float w[4];
+                            for (int q = 0; q < 4; ++q) {
+                                if (sc[q] > m[q]) {
+                                    const float rs = fast_exp_neg(m[q] - sc[q]);
+                                    se[q] = se[q] * rs + 1.0f;
+                                    for (int i = 0; i < dh; ++i) acc[q][i] *= rs;
+                                    m[q] = sc[q];
+                                    w[q] = 1.0f;
+                                } else if (sc[q] > m[q] - 14.0f) {
+                                    w[q] = fast_exp_neg(sc[q] - m[q]);
+                                    se[q] += w[q];
+                                } else {
+                                    w[q] = 0.0f;
+                                }
+                            }
+                            if (kv.v_q4) accum_q4_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v4_ptr(t, hk), w[0], w[1], w[2], w[3]);
+                            else         accum_q8_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v_ptr(t, hk),  w[0], w[1], w[2], w[3]);
+                        };
+                        for (int blk : qsa_sel_blocks_) {
+                            const int t0 = blk * KvCacheQ8::kQsaBlk;
+                            for (int dt = 0; dt < KvCacheQ8::kQsaBlk; ++dt) attend_t(t0 + dt);
+                        }
+                        for (int t = tail_start; t < seq_len; ++t) attend_t(t);
+                        for (int q = 0; q < 4; ++q) {
+                            const float inv_e = 1.0f / std::max(se[q], 1e-12f);
+                            float * oh = attn_out_.data() + (hbase + q) * dh;
+#if defined(__aarch64__)
+                            const float32x4_t vi = vdupq_n_f32(inv_e);
+                            for (int i = 0; i < dh; i += 4) {
+                                vst1q_f32(oh + i, vmulq_f32(vmulq_f32(vld1q_f32(acc[q] + i), vi), neon_sigmoid_f32x4(vld1q_f32(gh[q] + i))));
+                            }
+#else
+                            for (int i = 0; i < dh; ++i) oh[i] = acc[q][i] * inv_e * sigmoid_f(gh[q][i]);
+#endif
+                        }
+                    }
+                });
+            } else if (seq_len >= 128 && n_groups < pool_.n_threads() && n_groups <= 8) {
                 alignas(64) BlockQ8_0 all_qq[8][4][8];
                 float all_dq[8][4][8];
                 const float * all_gh[8][4];
@@ -3784,8 +5473,22 @@ private:
         matvec_parallel(*ly.wo, attn_out_.data(), out);
     }
 
-    // Wave 8 Batched Full GQA Attention: Zero-Malloc ba_ + Fused QKV + Online GQA-4x SDOT FlashAttention + K8V4!
-    void run_full_attn_batch(int l, const Qwen4Layer & ly, int B, const float * cur_b, float * out_b) {
+    void compute_imrope_cs(const MropePos & mp, int half, float * ct, float * st) const {
+        const int sec_h = 3 * cfg_.mrope_sections[1];
+        const int sec_w = 3 * cfg_.mrope_sections[2];
+        for (int i = 0; i < half; ++i) {
+            int32_t p_dim = mp.t;
+            if ((i % 3) == 1 && i < sec_h)      p_dim = mp.h;
+            else if ((i % 3) == 2 && i < sec_w) p_dim = mp.w;
+            const float ang = static_cast<float>(p_dim) * rope_inv_freq_[i];
+            ct[i] = std::cos(ang);
+            st[i] = std::sin(ang);
+        }
+    }
+
+    // Wave 8 Batched Full GQA Attention: Zero-Malloc ba_ + Fused QKV + Online GQA-4x SDOT FlashAttention + K8V4 + 3D IMRoPE!
+    void run_full_attn_batch(int l, const Qwen4Layer & ly, int B, const float * cur_b, float * out_b,
+                             const MropePos * chunk_mrope = nullptr) {
         const int H = cfg_.n_embd;
         const int nh = cfg_.n_head;
         const int nkv = cfg_.n_head_kv;
@@ -3805,7 +5508,12 @@ private:
         float * c_all  = ba_.c_all.data();
         float * s_all  = ba_.s_all.data();
 
+        const bool pdet = (opts_.profile_detail && spec_recording_);
+        using PClk = std::chrono::steady_clock;
+        auto tf0 = pdet ? PClk::now() : PClk::time_point{};
         matvec_batch_qkv_fused(*ly.wq, *ly.wk, *ly.wv, B, cur_b, H, q_b, q_dim, k_b, kv_dim, v_b, kv_dim);
+        auto tf1 = pdet ? PClk::now() : PClk::time_point{};
+        if (pdet) prof_.b_fa_proj_ms += std::chrono::duration<double, std::milli>(tf1 - tf0).count();
 
         const float * qnw = reinterpret_cast<const float *>(ly.q_norm->data);
         const float * knw = reinterpret_cast<const float *>(ly.k_norm->data);
@@ -3813,17 +5521,21 @@ private:
         const float scale = 1.0f / std::sqrt(static_cast<float>(dh));
         const int nb_d = dh / 32;
 
-        // 1. Precompute cos/sin for all B positions (depth-indexed in spec_tree_mode_) & populate KV cache at slot pos_+t
+        // 1. Precompute cos/sin for all B positions (3D IMRoPE if multimodal, else 1D depth/linear rope_pos_) & populate KV cache at slot pos_+t
         const bool is_tree = spec_tree_mode_;
         for (int t = 0; t < B; ++t) {
             const int kv_slot = pos_ + t;
-            const int rope_p  = is_tree ? (pos_ + tree_depth_[t]) : kv_slot;
             float * ct = c_all + static_cast<size_t>(t) * half;
             float * st = s_all + static_cast<size_t>(t) * half;
-            for (int i = 0; i < half; ++i) {
-                const float ang = static_cast<float>(rope_p) * rope_inv_freq_[i];
-                ct[i] = std::cos(ang);
-                st[i] = std::sin(ang);
+            if (chunk_mrope) {
+                compute_imrope_cs(chunk_mrope[t], half, ct, st);
+            } else {
+                const int rope_p = is_tree ? (rope_pos_ + tree_depth_[t]) : (rope_pos_ + t);
+                for (int i = 0; i < half; ++i) {
+                    const float ang = static_cast<float>(rope_p) * rope_inv_freq_[i];
+                    ct[i] = std::cos(ang);
+                    st[i] = std::sin(ang);
+                }
             }
             for (int hk = 0; hk < nkv; ++hk) {
                 float * kh = k_b + static_cast<size_t>(t) * kv_dim + hk * dh;
@@ -3840,79 +5552,123 @@ private:
             }
         }
 
-        // 2. Online Single-Pass Fused GQA-4x SDOT FlashAttention across all B causal/tree tokens!
+        // v1.3: Native Qwen4 40-Tensor QSA Indexer batch key update & block selection!
+        bool batch_has_qsa = false;
+        if (kv.sparse_idx && ly.idx_k_proj && ly.idx_q_proj) {
+            std::vector<float> k_idx_b(static_cast<size_t>(B) * KvCacheQ8::kQsaDim);
+            matvec_batch_parallel(*ly.idx_k_proj, B, cur_b, H, k_idx_b.data(), KvCacheQ8::kQsaDim);
+            for (int t = 0; t < B; ++t) {
+                quantize_q8_0(k_idx_b.data() + static_cast<size_t>(t) * KvCacheQ8::kQsaDim,
+                              kv.idx_raw_ptr(pos_ + t), KvCacheQ8::kQsaDim);
+            }
+            if (!is_tree) {
+                int p_start = pos_;
+                while ((p_start & 3) != 3) ++p_start;
+                for (int p = p_start; p < pos_ + B; p += 4) update_qsa_k_window(kv, ly, p);
+                const int max_blocks = (pos_ + B) / KvCacheQ8::kQsaBlk;
+                if (max_blocks > KvCacheQ8::kQsaSink + KvCacheQ8::kQsaLocal + opts_.kv_sparse_k) {
+                    std::vector<float> q_idx_b(static_cast<size_t>(B) * 4 * KvCacheQ8::kQsaDim);
+                    matvec_batch_parallel(*ly.idx_q_proj, B, cur_b, H, q_idx_b.data(), 4 * KvCacheQ8::kQsaDim);
+                    if (static_cast<int>(b_qsa_sel_.size()) < B) b_qsa_sel_.resize(static_cast<size_t>(B));
+                    b_qsa_active_.assign(static_cast<size_t>(B), 0u);
+                    pool_.parallel_steal(B, 1, [&](int t0, int t1) {
+                        static thread_local std::vector<uint32_t> tl_pk;
+                        for (int t = t0; t < t1; ++t) {
+                            const int seq_len = pos_ + t + 1;
+                            if (select_qsa_blocks(kv, ly, q_idx_b.data() + static_cast<size_t>(t) * 4 * KvCacheQ8::kQsaDim,
+                                                  seq_len, c_all + static_cast<size_t>(t) * half,
+                                                  s_all + static_cast<size_t>(t) * half,
+                                                  tl_pk, b_qsa_sel_[t], /*use_pool=*/false)) {
+                                b_qsa_active_[t] = 1u;
+                            }
+                        }
+                    });
+                    batch_has_qsa = true;
+                }
+            }
+        }
+
+        // 2. Online Single-Pass Fused GQA-4x SDOT FlashAttention across all B causal/tree tokens (2D B x n_groups parallel -> 100% core utilization!)
         if ((gqa & 3) == 0 && dh <= 256) {
             const int n_groups = nh / 4;
-            pool_.parallel_steal(n_groups, 1, [&](int g0, int g1) {
+            pool_.parallel_steal(B * n_groups, 1, [&](int idx0, int idx1) {
                 alignas(64) BlockQ8_0 qq[4][8];
                 float dq[4][8];
                 alignas(64) float acc[4][256];
-                for (int gr = g0; gr < g1; ++gr) {
+                for (int idx = idx0; idx < idx1; ++idx) {
+                    const int t  = idx / n_groups;
+                    const int gr = idx % n_groups;
                     const int hbase = gr * 4;
                     const int hk = hbase / gqa;
-                    for (int t = 0; t < B; ++t) {
-                        const int p = pos_ + t;
-                        const float * ct = c_all + static_cast<size_t>(t) * half;
-                        const float * st = s_all + static_cast<size_t>(t) * half;
-                        const float * gh[4];
-                        for (int q = 0; q < 4; ++q) {
-                            float * qh = q_b + static_cast<size_t>(t) * q_dim + (hbase + q) * (2 * dh);
-                            gh[q] = qh + dh;
-                            rmsnorm_1d(qh, qnw, qh, dh, cfg_.rms_eps);
-                            for (int i = 0; i < half; ++i) {
-                                const float x0 = qh[i], x1 = qh[i + half];
-                                qh[i]        = x0 * ct[i] - x1 * st[i];
-                                qh[i + half] = x0 * st[i] + x1 * ct[i];
-                            }
-                            quantize_q8_0(qh, qq[q], dh);
-                            for (int b = 0; b < nb_d; ++b) dq[q][b] = fp16_to_fp32(qq[q][b].d) * scale;
-                            std::memset(acc[q], 0, static_cast<size_t>(dh) * sizeof(float));
+                    const int p = pos_ + t;
+                    const float * ct = c_all + static_cast<size_t>(t) * half;
+                    const float * st = s_all + static_cast<size_t>(t) * half;
+                    const float * gh[4];
+                    for (int q = 0; q < 4; ++q) {
+                        float * qh = q_b + static_cast<size_t>(t) * q_dim + (hbase + q) * (2 * dh);
+                        gh[q] = qh + dh;
+                        rmsnorm_1d(qh, qnw, qh, dh, cfg_.rms_eps);
+                        for (int i = 0; i < half; ++i) {
+                            const float x0 = qh[i], x1 = qh[i + half];
+                            qh[i]        = x0 * ct[i] - x1 * st[i];
+                            qh[i + half] = x0 * st[i] + x1 * ct[i];
                         }
-                        float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
-                        float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                        auto attend_slot = [&](int s) {
-                            float sc[4];
-                            dot_q8_0_q8_0_nb_4q(nb_d, kv.k_ptr(s, hk), qq[0], qq[1], qq[2], qq[3],
-                                                dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
-                            float w[4];
-                            for (int q = 0; q < 4; ++q) {
-                                if (sc[q] > m[q]) {
-                                    const float rs = fast_exp_neg(m[q] - sc[q]);
-                                    se[q] = se[q] * rs + 1.0f;
-                                    for (int i = 0; i < dh; ++i) acc[q][i] *= rs;
-                                    m[q] = sc[q];
-                                    w[q] = 1.0f;
-                                } else if (sc[q] > m[q] - 14.0f) {
-                                    w[q] = fast_exp_neg(sc[q] - m[q]);
-                                    se[q] += w[q];
-                                } else {
-                                    w[q] = 0.0f;
-                                }
-                            }
-                            if (kv.v_q4) accum_q4_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v4_ptr(s, hk), w[0], w[1], w[2], w[3]);
-                            else         accum_q8_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v_ptr(s, hk),  w[0], w[1], w[2], w[3]);
-                        };
-                        if (is_tree) {
-                            for (int s = 0; s < pos_; ++s) attend_slot(s);
-                            const int alen = tree_anc_len_[t];
-                            const int * ancs = tree_anc_list_.data() + static_cast<size_t>(t) * 64u;
-                            for (int ai = 0; ai < alen; ++ai) attend_slot(pos_ + ancs[ai]);
-                        } else {
-                            const int seq_len = p + 1;
-                            for (int s = 0; s < seq_len; ++s) attend_slot(s);
-                        }
+                        quantize_q8_0(qh, qq[q], dh);
+                        for (int b = 0; b < nb_d; ++b) dq[q][b] = fp16_to_fp32(qq[q][b].d) * scale;
+                        std::memset(acc[q], 0, static_cast<size_t>(dh) * sizeof(float));
+                    }
+                    float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
+                    float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                    auto attend_slot = [&](int s) {
+                        float sc[4];
+                        dot_q8_0_q8_0_nb_4q(nb_d, kv.k_ptr(s, hk), qq[0], qq[1], qq[2], qq[3],
+                                            dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
+                        float w[4];
                         for (int q = 0; q < 4; ++q) {
-                            const float inv_e = 1.0f / std::max(se[q], 1e-12f);
-                            float * oh = aout_b + static_cast<size_t>(t) * o_dim + (hbase + q) * dh;
+                            if (sc[q] > m[q]) {
+                                const float rs = fast_exp_neg(m[q] - sc[q]);
+                                se[q] = se[q] * rs + 1.0f;
+                                for (int i = 0; i < dh; ++i) acc[q][i] *= rs;
+                                m[q] = sc[q];
+                                w[q] = 1.0f;
+                            } else if (sc[q] > m[q] - 14.0f) {
+                                w[q] = fast_exp_neg(sc[q] - m[q]);
+                                se[q] += w[q];
+                            } else {
+                                w[q] = 0.0f;
+                            }
+                        }
+                        if (kv.v_q4) accum_q4_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v4_ptr(s, hk), w[0], w[1], w[2], w[3]);
+                        else         accum_q8_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v_ptr(s, hk),  w[0], w[1], w[2], w[3]);
+                    };
+                    if (is_tree) {
+                        for (int s = 0; s < pos_; ++s) attend_slot(s);
+                        const int alen = tree_anc_len_[t];
+                        const int * ancs = tree_anc_list_.data() + static_cast<size_t>(t) * 64u;
+                        for (int ai = 0; ai < alen; ++ai) attend_slot(pos_ + ancs[ai]);
+                    } else if (batch_has_qsa && b_qsa_active_[t] != 0u) {
+                        const int seq_len = p + 1;
+                        const int tail_start = (seq_len / KvCacheQ8::kQsaBlk) * KvCacheQ8::kQsaBlk;
+                        for (int blk : b_qsa_sel_[t]) {
+                            const int s0 = blk * KvCacheQ8::kQsaBlk;
+                            for (int ds = 0; ds < KvCacheQ8::kQsaBlk; ++ds) attend_slot(s0 + ds);
+                        }
+                        for (int s = tail_start; s < seq_len; ++s) attend_slot(s);
+                    } else {
+                        const int seq_len = p + 1;
+                        for (int s = 0; s < seq_len; ++s) attend_slot(s);
+                    }
+                    for (int q = 0; q < 4; ++q) {
+                        const float inv_e = 1.0f / std::max(se[q], 1e-12f);
+                        float * oh = aout_b + static_cast<size_t>(t) * o_dim + (hbase + q) * dh;
 #if defined(__aarch64__)
-                            const float32x4_t vi = vdupq_n_f32(inv_e);
-                            for (int i = 0; i < dh; i += 4) {
-                                vst1q_f32(oh + i, vmulq_f32(vmulq_f32(vld1q_f32(acc[q] + i), vi), neon_sigmoid_f32x4(vld1q_f32(gh[q] + i))));
-                            }
-#else
-                            for (int i = 0; i < dh; ++i) oh[i] = acc[q][i] * inv_e * sigmoid_f(gh[q][i]);
-#endif
+                        const float32x4_t vi = vdupq_n_f32(inv_e);
+                        for (int i = 0; i < dh; i += 4) {
+                            vst1q_f32(oh + i, vmulq_f32(vmulq_f32(vld1q_f32(acc[q] + i), vi), neon_sigmoid_f32x4(vld1q_f32(gh[q] + i))));
                         }
+#else
+                        for (int i = 0; i < dh; ++i) oh[i] = acc[q][i] * inv_e * sigmoid_f(gh[q][i]);
+#endif
                     }
                 }
             });
@@ -3969,7 +5725,10 @@ private:
             });
         }
 
+        auto tf2 = pdet ? PClk::now() : PClk::time_point{};
+        if (pdet) prof_.b_fa_attn_ms += std::chrono::duration<double, std::milli>(tf2 - tf1).count();
         matvec_batch_parallel(*ly.wo, B, aout_b, o_dim, out_b, H);
+        if (pdet) prof_.b_fa_proj_ms += std::chrono::duration<double, std::milli>(PClk::now() - tf2).count();
     }
 
     // Built-in zero-file LES 1.0 next-layer expert lookahead (runs as Task #0 inside run_moe_step's single barrier!)
@@ -3979,8 +5738,17 @@ private:
         const int H = cfg_.n_embd;
         const int E = cfg_.n_expert;
         const int K = cfg_.n_expert_used;
-        matvec_rows(tly.ffn_gate_inp->type, tly.ffn_gate_inp->data, tly.ffn_gate_inp->row_bytes(), H,
-                    0, E, x, nullptr, nullptr, pf_logits_.data());
+        if (tly.ffn_gate_inp->type == TensorType::Q8_0) {
+            BlockQ8_0 pf_q8_buf[256];
+            std::vector<BlockQ8_0> pf_q8_vec;
+            BlockQ8_0 * pf_q8 = (H <= 8192) ? pf_q8_buf : (pf_q8_vec.resize(static_cast<size_t>(H / 32)), pf_q8_vec.data());
+            quantize_q8_0(x, pf_q8, H);
+            matvec_rows(TensorType::Q8_0, tly.ffn_gate_inp->data, tly.ffn_gate_inp->row_bytes(), H,
+                        0, E, nullptr, pf_q8, nullptr, pf_logits_.data());
+        } else {
+            matvec_rows(tly.ffn_gate_inp->type, tly.ffn_gate_inp->data, tly.ffn_gate_inp->row_bytes(), H,
+                        0, E, x, nullptr, nullptr, pf_logits_.data());
+        }
         int pf_eids[16];
         const int n_pf = std::min(K, 16);
         for (int k = 0; k < n_pf; ++k) {
@@ -3995,10 +5763,10 @@ private:
         exp_cache_.prefetch_async_batch(tgt_l, pf_eids, n_pf);
     }
 
-    // Ultra-Fast Wave 12 MoE + Fused Shared Expert:
-    //   - Parallel F32 Router (kills 2.5-5.5 ms/tok Core-0 bottleneck!)
+    // Ultra-Fast Wave 12/15 MoE + Fused Shared Expert:
+    //   - Parallel F32/Q8_0 Router (kills 2.5-5.5 ms/tok Core-0 bottleneck!)
     //   - 2-Phase Balanced 36-Slice Dispatch (kills 6-core 6+2 idle wave + 80 extra barriers/tok + exp_outs_ pass!)
-    //   - Supports Block-128 Hadamard + Q2_0 / Q2_0_SYM (+1.05 dB!) + RssAnon LRU Slab Cache!
+    //   - Supports Block-128 Hadamard + Q2_0 / Q2_0_SYM / 2D-VQ16 + RssAnon Multi-Pool Slab Cache!
     void run_moe_step(int l, const Qwen4Layer & ly, const float * x, float * out, int next_pf_l = -1) {
         using Clock = std::chrono::steady_clock;
         const int H = cfg_.n_embd;
@@ -4006,14 +5774,18 @@ private:
         const int E = cfg_.n_expert;
         const int K = cfg_.n_expert_used;
         const bool q2_sym = cfg_.q2_sym;
+        const bool q2_vq16 = cfg_.q2_vq16;
+        const bool is_gemq = ly.is_gemq_layer();
 
         auto tr0 = Clock::now();
-        // Parallel Router (F32 [E, H] -> 6-core parallel instead of Core-0 bottleneck!)
+        // Parallel Router (F32 or compacted Q8_0 [E, H] -> 6-core parallel instead of Core-0 bottleneck!)
         {
             const size_t r_rs = ly.ffn_gate_inp->row_bytes();
+            const bool r_q8 = (ly.ffn_gate_inp->type == TensorType::Q8_0);
+            if (r_q8) quantize_q8_0(x, x_q8_.data(), H);
             pool_.parallel_steal(E, 16, [&](int r0, int r1) {
                 matvec_rows(ly.ffn_gate_inp->type, ly.ffn_gate_inp->data, r_rs, H,
-                            r0, r1, x, nullptr, nullptr, router_logits_.data());
+                            r0, r1, r_q8 ? nullptr : x, r_q8 ? x_q8_.data() : nullptr, nullptr, router_logits_.data());
             });
         }
         float max_l = *std::max_element(router_logits_.begin(), router_logits_.end());
@@ -4038,7 +5810,24 @@ private:
         float inv_ws = 1.0f / std::max(wsum, 1e-12f);
         for (int k = 0; k < K; ++k) top_w[k] *= inv_ws;
         int K_act = K;
-        if (opts_.moe_drop_thresh > 0.0f) {
+        if (opts_.moe_top_p > 0.0f && opts_.moe_top_p < 1.0f && K > 1) {
+            const int k_min = std::max(1, std::min(K, opts_.moe_k_min));
+            float cum = 0.0f;
+            int kept = 0;
+            for (int k = 0; k < K; ++k) {
+                if (kept < k_min || cum < opts_.moe_top_p) {
+                    cum += top_w[k];
+                    ++kept;
+                }
+            }
+            K_act = kept;
+            if (K_act < K) {
+                float w2 = 0.0f;
+                for (int k = 0; k < K_act; ++k) w2 += top_w[k];
+                const float inv2 = 1.0f / std::max(w2, 1e-12f);
+                for (int k = 0; k < K_act; ++k) top_w[k] *= inv2;
+            }
+        } else if (opts_.moe_drop_thresh > 0.0f) {
             const int k_min = std::max(1, std::min(K, opts_.moe_k_min));
             while (K_act > k_min && top_w[K_act - 1] < opts_.moe_drop_thresh) --K_act;
             if (K_act < K) {
@@ -4056,6 +5845,7 @@ private:
         const bool has_shexp = (ly.ffn_gate_shexp && ly.ffn_up_shexp && ly.ffn_down_shexp);
         const int SI = cfg_.n_ff_shexp;
         quantize_q8_0(x, x_q8_.data(), H);
+        bool unrot_q8k_ready = false;
         if (has_shexp) {
             if (ly.ffn_gate_shexp->type == TensorType::Q4_0 || ly.ffn_gate_shexp->type == TensorType::Q8_0 ||
                 ly.ffn_up_shexp->type   == TensorType::Q4_0 || ly.ffn_up_shexp->type   == TensorType::Q8_0) {
@@ -4063,17 +5853,29 @@ private:
             }
             if (needs_q8k(ly.ffn_gate_shexp->type) || needs_q8k(ly.ffn_up_shexp->type)) {
                 quantize_q8_K(x, x_q8k_.data(), H);
+                unrot_q8k_ready = true;
+            }
+        }
+        if (is_gemq) {
+            if (ly.ffn_gate_exps_q4->type == TensorType::Q4_0 || ly.ffn_gate_exps_q4->type == TensorType::Q8_0) {
+                prepare_q8_0_32(x_q8_.data(), x_pre32_.data(), H);
+            }
+            if (!unrot_q8k_ready && (needs_q8k(ly.ffn_gate_exps_q4->type) || needs_q8k(ly.ffn_up_exps_q4->type))) {
+                quantize_q8_K(x, x_q8k_.data(), H);
+                unrot_q8k_ready = true;
             }
         }
         const float * moe_xf = x;
         const BlockQ8_0 * moe_xq8 = x_q8_.data();
         const BlockQ8_K * moe_xq8k = x_q8k_.data();
         const bool use_tmac = exp_cache_.tmac_packed();
+        const bool gu_q2_vq16 = !use_tmac && (ly.ffn_gate_exps->type == TensorType::Q2_0) && q2_vq16;
+        const bool dn_q2_vq16 = !use_tmac && (ly.ffn_down_exps->type == TensorType::Q2_0) && q2_vq16;
         if (had_gu) {
             hadamard_rotate_128(x, ly.had_in_signs.data(), moe_had_x_.data(), H);
             moe_xf = moe_had_x_.data();
             if (use_tmac) {
-                prepare_tmac_q2_64(moe_had_x_.data(), x_tmac_.data(), H, q2_sym);
+                prepare_tmac_q2_64(moe_had_x_.data(), x_tmac_.data(), H, q2_sym, q2_vq16);
             } else {
                 quantize_q8_0(moe_had_x_.data(), moe_had_q8_.data(), H);
                 moe_xq8 = moe_had_q8_.data();
@@ -4082,10 +5884,10 @@ private:
             }
         } else {
             if (use_tmac) {
-                prepare_tmac_q2_64(x, x_tmac_.data(), H, q2_sym);
+                prepare_tmac_q2_64(x, x_tmac_.data(), H, q2_sym, q2_vq16);
             } else {
                 if (ly.ffn_gate_exps->type == TensorType::Q2_0) prepare_q8_0_64(x_q8_.data(), x_pre64_.data(), H);
-                if (needs_q8k(ly.ffn_gate_exps->type) && !(has_shexp && (needs_q8k(ly.ffn_gate_shexp->type) || needs_q8k(ly.ffn_up_shexp->type)))) {
+                if (needs_q8k(ly.ffn_gate_exps->type) && !unrot_q8k_ready) {
                     quantize_q8_K(x, x_q8k_.data(), H);
                 }
             }
@@ -4105,6 +5907,15 @@ private:
         const size_t g_rs = ly.ffn_gate_exps->row_bytes();
         const size_t u_rs = ly.ffn_up_exps->row_bytes();
         const size_t d_rs = ly.ffn_down_exps->row_bytes();
+        const size_t g4_slice = is_gemq ? ly.ffn_gate_exps_q4->slice_bytes() : 0;
+        const size_t u4_slice = is_gemq ? ly.ffn_up_exps_q4->slice_bytes()   : 0;
+        const size_t d4_slice = is_gemq ? ly.ffn_down_exps_q4->slice_bytes() : 0;
+        const size_t g4_rs    = is_gemq ? ly.ffn_gate_exps_q4->row_bytes()   : 0;
+        const size_t u4_rs    = is_gemq ? ly.ffn_up_exps_q4->row_bytes()     : 0;
+        const size_t d4_rs    = is_gemq ? ly.ffn_down_exps_q4->row_bytes()   : 0;
+        const TensorType g4_type = is_gemq ? ly.ffn_gate_exps_q4->type : TensorType::F32;
+        const TensorType u4_type = is_gemq ? ly.ffn_up_exps_q4->type   : TensorType::F32;
+        const TensorType d4_type = is_gemq ? ly.ffn_down_exps_q4->type : TensorType::F32;
         const PackedQ4Slot * psg = (has_shexp && ly.ffn_gate_shexp->type == TensorType::Q4_0) ? find_packed_q4(ly.ffn_gate_shexp) : nullptr;
         const PackedQ4Slot * psu = (has_shexp && ly.ffn_up_shexp->type   == TensorType::Q4_0) ? find_packed_q4(ly.ffn_up_shexp)   : nullptr;
         const PackedQ4Slot * psd = (has_shexp && ly.ffn_down_shexp->type == TensorType::Q4_0) ? find_packed_q4(ly.ffn_down_shexp) : nullptr;
@@ -4191,6 +6002,10 @@ private:
                     continue;
                 }
                 const int k = tk.k_idx;
+                const int eid = top_e[k];
+                const int16_t gm = is_gemq ? ly.exp_gemq_map[eid] : static_cast<int16_t>(~eid);
+                const bool exp_q4 = (gm >= 0);
+                const int exp_loc = exp_q4 ? static_cast<int>(gm) : static_cast<int>(~gm);
                 const int sl = exp_slot[k];
                 const uint8_t * gp = nullptr;
                 const uint8_t * up = nullptr;
@@ -4198,20 +6013,50 @@ private:
                     if (!exp_ready[k]) exp_cache_.wait_ready(sl);
                     gp = exp_cache_.slot_gate(sl);
                     up = exp_cache_.slot_up(sl);
+                } else if (exp_q4) {
+                    gp = ly.ffn_gate_exps_q4->data + static_cast<size_t>(exp_loc) * g4_slice;
+                    up = ly.ffn_up_exps_q4->data   + static_cast<size_t>(exp_loc) * u4_slice;
                 } else {
-                    const int eid = top_e[k];
-                    gp = ly.ffn_gate_exps->data + static_cast<size_t>(eid) * g_slice;
-                    up = ly.ffn_up_exps->data   + static_cast<size_t>(eid) * u_slice;
+                    gp = ly.ffn_gate_exps->data + static_cast<size_t>(exp_loc) * g_slice;
+                    up = ly.ffn_up_exps->data   + static_cast<size_t>(exp_loc) * u_slice;
                 }
                 float * tg = exp_tg_[k].data();
                 float * tu = exp_tu_[k].data();
                 float * tmid = exp_tmid_[k].data();
-                if (use_tmac) {
+                if (exp_q4) {
+                    if (g4_type == TensorType::Q4_0) {
+                        int r = tk.r0;
+                        for (; r + 3 < tk.r1; r += 4) {
+                            const uint8_t * pg = gp + r * g4_rs;
+                            const uint8_t * pu = up + r * u4_rs;
+                            dot_q4_0_pre_4r(H, tg + r, pg, pg + g4_rs, pg + 2 * g4_rs, pg + 3 * g4_rs, x_pre32_.data());
+                            dot_q4_0_pre_4r(H, tu + r, pu, pu + u4_rs, pu + 2 * u4_rs, pu + 3 * u4_rs, x_pre32_.data());
+                        }
+                        for (; r < tk.r1; ++r) {
+                            tg[r] = dot_q4_0_q8_0_1r(H, gp + r * g4_rs, x_q8_.data());
+                            tu[r] = dot_q4_0_q8_0_1r(H, up + r * u4_rs, x_q8_.data());
+                        }
+                    } else {
+                        matvec_rows(g4_type, gp, g4_rs, H, tk.r0, tk.r1, x, x_q8_.data(), x_q8k_.data(), tg);
+                        matvec_rows(u4_type, up, u4_rs, H, tk.r0, tk.r1, x, x_q8_.data(), x_q8k_.data(), tu);
+                    }
+                } else if (use_tmac) {
                     matvec_tmac_q2(gp, H, tk.r0, tk.r1, x_tmac_.data(), tg);
                     matvec_tmac_q2(up, H, tk.r0, tk.r1, x_tmac_.data(), tu);
+                } else if (gu_q2_vq16) {
+                    matvec_q2_0_vq16_pre(gp, g_rs, H, tk.r0, tk.r1, x_pre64_.data(), tg);
+                    matvec_q2_0_vq16_pre(up, u_rs, H, tk.r0, tk.r1, x_pre64_.data(), tu);
                 } else if (ly.ffn_gate_exps->type == TensorType::Q2_0) {
-                    matvec_q2_0_pre(gp, g_rs, H, tk.r0, tk.r1, x_pre64_.data(), tg, q2_sym);
-                    matvec_q2_0_pre(up, u_rs, H, tk.r0, tk.r1, x_pre64_.data(), tu, q2_sym);
+                    if (sl >= 0 && exp_cache_.q2_packed4r()) {
+                        PackedQ4_0 gv, uv;
+                        gv.attach_external(const_cast<uint8_t *>(gp), MI, H, 64);
+                        uv.attach_external(const_cast<uint8_t *>(up), MI, H, 64);
+                        matvec_packed_q2_0_pre(gv, tk.r0, tk.r1, x_pre64_.data(), tg, q2_sym);
+                        matvec_packed_q2_0_pre(uv, tk.r0, tk.r1, x_pre64_.data(), tu, q2_sym);
+                    } else {
+                        matvec_q2_0_pre(gp, g_rs, H, tk.r0, tk.r1, x_pre64_.data(), tg, q2_sym);
+                        matvec_q2_0_pre(up, u_rs, H, tk.r0, tk.r1, x_pre64_.data(), tu, q2_sym);
+                    }
                 } else {
                     matvec_rows(ly.ffn_gate_exps->type, gp, g_rs, H, tk.r0, tk.r1, moe_xf, moe_xq8, moe_xq8k, tg);
                     matvec_rows(ly.ffn_up_exps->type,   up, u_rs, H, tk.r0, tk.r1, moe_xf, moe_xq8, moe_xq8k, tu);
@@ -4230,20 +6075,32 @@ private:
 
         // Prep Phase-2 inputs (tiny: MI=512 floats per expert + SI=512 shared -> <3 us total!)
         const uint8_t * dp_ptrs[16];
+        bool exp_is_q4_arr[16];
         for (int k = 0; k < K_act; ++k) {
+            const int eid = top_e[k];
+            const int16_t gm = is_gemq ? ly.exp_gemq_map[eid] : static_cast<int16_t>(~eid);
+            const bool exp_q4 = (gm >= 0);
+            const int exp_loc = exp_q4 ? static_cast<int>(gm) : static_cast<int>(~gm);
+            exp_is_q4_arr[k] = exp_q4;
             if (exp_slot[k] >= 0) dp_ptrs[k] = exp_cache_.slot_down(exp_slot[k]);
-            else                  dp_ptrs[k] = ly.ffn_down_exps->data + static_cast<size_t>(top_e[k]) * d_slice;
+            else if (exp_q4)      dp_ptrs[k] = ly.ffn_down_exps_q4->data + static_cast<size_t>(exp_loc) * d4_slice;
+            else                  dp_ptrs[k] = ly.ffn_down_exps->data    + static_cast<size_t>(exp_loc) * d_slice;
             float * tmid = exp_tmid_[k].data();
-            if (had_dn) hadamard_rotate_128(tmid, ly.had_mid_signs.data(), tmid, MI);
-            if (use_tmac) {
-                prepare_tmac_q2_64(tmid, exp_mtmac_[k].data(), MI, q2_sym);
-            } else if (ly.ffn_down_exps->type == TensorType::Q2_0) {
-                quantize_q8_0(tmid, exp_mq8_[k].data(), MI);
-                prepare_q8_0_64(exp_mq8_[k].data(), exp_mpre_[k].data(), MI);
-            } else if (needs_q8k(ly.ffn_down_exps->type)) {
-                quantize_q8_K(tmid, exp_mq8k_[k].data(), MI);
+            if (exp_q4) {
+                if (needs_q8k(d4_type)) quantize_q8_K(tmid, exp_mq8k_[k].data(), MI);
+                else                    quantize_q8_0(tmid, exp_mq8_[k].data(), MI);
             } else {
-                quantize_q8_0(tmid, exp_mq8_[k].data(), MI);
+                if (had_dn) hadamard_rotate_128(tmid, ly.had_mid_signs.data(), tmid, MI);
+                if (use_tmac) {
+                    prepare_tmac_q2_64(tmid, exp_mtmac_[k].data(), MI, q2_sym, q2_vq16);
+                } else if (ly.ffn_down_exps->type == TensorType::Q2_0) {
+                    quantize_q8_0(tmid, exp_mq8_[k].data(), MI);
+                    prepare_q8_0_64(exp_mq8_[k].data(), exp_mpre_[k].data(), MI);
+                } else if (needs_q8k(ly.ffn_down_exps->type)) {
+                    quantize_q8_K(tmid, exp_mq8k_[k].data(), MI);
+                } else {
+                    quantize_q8_0(tmid, exp_mq8_[k].data(), MI);
+                }
             }
         }
         if (has_shexp) {
@@ -4280,12 +6137,24 @@ private:
             }
             alignas(64) float tmp[64];
             for (int k = 0; k < K_act; ++k) {
-                if (use_tmac) {
+                if (exp_is_q4_arr[k]) {
+                    const uint8_t * dsub = dp_ptrs[k] + static_cast<size_t>(r0) * d4_rs;
+                    matvec_rows(d4_type, dsub, d4_rs, MI, 0, rn, exp_tmid_[k].data(), exp_mq8_[k].data(), exp_mq8k_[k].data(), tmp);
+                } else if (use_tmac) {
                     const uint8_t * dsub = dp_ptrs[k] + static_cast<size_t>(r0 / 16) * tmac_dn_grp_bytes;
                     matvec_tmac_q2(dsub, MI, 0, rn, exp_mtmac_[k].data(), tmp);
+                } else if (dn_q2_vq16) {
+                    const uint8_t * dsub = dp_ptrs[k] + static_cast<size_t>(r0) * d_rs;
+                    matvec_q2_0_vq16_pre(dsub, d_rs, MI, 0, rn, exp_mpre_[k].data(), tmp);
                 } else if (dn_is_q2) {
                     const uint8_t * dsub = dp_ptrs[k] + static_cast<size_t>(r0) * d_rs;
-                    matvec_q2_0_pre(dsub, d_rs, MI, 0, rn, exp_mpre_[k].data(), tmp, q2_sym);
+                    if (exp_slot[k] >= 0 && exp_cache_.q2_packed4r()) {
+                        PackedQ4_0 dv;
+                        dv.attach_external(const_cast<uint8_t *>(dsub), rn, MI, 64);
+                        matvec_packed_q2_0_pre(dv, 0, rn, exp_mpre_[k].data(), tmp, q2_sym);
+                    } else {
+                        matvec_q2_0_pre(dsub, d_rs, MI, 0, rn, exp_mpre_[k].data(), tmp, q2_sym);
+                    }
                 } else {
                     const uint8_t * dsub = dp_ptrs[k] + static_cast<size_t>(r0) * d_rs;
                     matvec_rows(dn_type, dsub, d_rs, MI, 0, rn, exp_tmid_[k].data(), exp_mq8_[k].data(), exp_mq8k_[k].data(), tmp);
@@ -4335,7 +6204,7 @@ private:
         float * sg_b = ba_.sg_b.data();
         float * su_b = ba_.su_b.data();
         float * so_b = ba_.so_b.data();
-        if (has_shexp && B >= 8 && B <= 64 && (SI & 3) == 0 && ly.ffn_gate_shexp->type == TensorType::Q4_0) {
+        if (has_shexp && B >= 8 && B <= 256 && (SI & 3) == 0 && ly.ffn_gate_shexp->type == TensorType::Q4_0) {
             const PackedQ4Slot * psg = find_packed_q4(ly.ffn_gate_shexp);
             if (psg && psg->vk_uma.buf) {
                 for (int t = 0; t < B; ++t) {
@@ -4347,41 +6216,81 @@ private:
             }
         }
 
+        const bool pdet = (opts_.profile_detail && spec_recording_);
+        using PClk = std::chrono::steady_clock;
+        auto tm0 = pdet ? PClk::now() : PClk::time_point{};
         // 1. Pre-quantize ALL B token inputs + Parallel F32 Router (all 6 cores!) + Root-Protected MoE-Spec!
         const bool had_gu = !ly.had_in_signs.empty();
         const bool had_dn = !ly.had_mid_signs.empty();
         const bool q2_sym = cfg_.q2_sym;
+        const bool q2_vq16 = cfg_.q2_vq16;
+        const bool is_gemq = ly.is_gemq_layer();
+        const bool gemq_gu_q8k = is_gemq && (needs_q8k(ly.ffn_gate_exps_q4->type) || needs_q8k(ly.ffn_up_exps_q4->type));
+        const bool gemq_dn_q8k = is_gemq && needs_q8k(ly.ffn_down_exps_q4->type);
         const bool use_tmac = exp_cache_.tmac_packed();
+        const bool gu_q2_vq16 = !use_tmac && gu_q2 && q2_vq16;
+        const bool dn_q2_vq16 = !use_tmac && dn_q2 && q2_vq16;
+        const int q8k_h_stride = H / 256 + 2;
+        const int mq8k_stride = MI / 256 + 2;
         BlockQ8_0 * all_q8 = ba_.all_q8.data();
+        BlockQ8_K * all_q8k = ba_.all_q8k.data();
         PreQ8_0_64 * all_pre = ba_.all_pre.data();
         TmacLut64 * all_tmac = ba_.all_tmac.data();
         std::fill(ba_.exp_counts.begin(), ba_.exp_counts.begin() + E, 0);
-        int top_e_all[68 * 16];
-        float top_w_all[68 * 16];
-        int top_k_act[68];
+        int * top_e_all = ba_.top_e_all.data();
+        float * top_w_all = ba_.top_w_all.data();
+        int * top_k_act = ba_.top_k_act.data();
         {
             const size_t r_rs = ly.ffn_gate_inp->row_bytes();
+            const bool r_q8 = (ly.ffn_gate_inp->type == TensorType::Q8_0);
+            // Wave 13/15: Parallel Batched Router GEMM (F32 or compacted Q8_0 with PreQ8_0_32 i8mm/AVX2!)
+            const float ** r_xf = ba_.r_xf.data();
+            float ** r_dst = ba_.r_dst.data();
+            for (int t = 0; t < B; ++t) {
+                r_xf[t]  = cur_b + static_cast<size_t>(t) * H;
+                r_dst[t] = ba_.rlog_b.data() + static_cast<size_t>(t) * E;
+            }
+            if (r_q8) {
+                batch_prepare_x(B, cur_b, H, H, TensorType::Q8_0);
+                pool_.parallel_steal(E, 16, [&](int r0, int r1) {
+                    matvec_rows_pre32_batch(TensorType::Q8_0, ly.ffn_gate_inp->data, r_rs, H,
+                                            r0, r1, ba_.pre32_ptrs.data(), ba_.q8_ptrs.data(), B, r_dst);
+                });
+            } else {
+                pool_.parallel_steal(E, 16, [&](int r0, int r1) {
+                    matvec_rows_batch(ly.ffn_gate_inp->type, ly.ffn_gate_inp->data, r_rs, H,
+                                      r0, r1, r_xf, nullptr, nullptr, B, r_dst);
+                });
+            }
             pool_.parallel_steal(B, 1, [&](int t0, int t1) {
-                std::vector<float> l_rlog(static_cast<size_t>(E));
                 std::vector<float> l_had;
+                std::vector<BlockQ8_0> l_had_q8;
                 if (had_gu) l_had.resize(static_cast<size_t>(H));
+                if (is_gemq && had_gu && !use_tmac) l_had_q8.resize(static_cast<size_t>(H / 32));
                 for (int t = t0; t < t1; ++t) {
                     const float * x = cur_b + static_cast<size_t>(t) * H;
                     BlockQ8_0 * q8_t = all_q8 + static_cast<size_t>(t) * (H / 32);
+                    if (is_gemq) {
+                        if (gemq_gu_q8k) quantize_q8_K(x, all_q8k + static_cast<size_t>(t) * q8k_h_stride, H);
+                        else             quantize_q8_0(x, q8_t, H); // unrotated Q8_0 for hot Q4_0 experts!
+                    }
                     const float * x_eff = x;
                     if (had_gu) {
                         hadamard_rotate_128(x, ly.had_in_signs.data(), l_had.data(), H);
                         x_eff = l_had.data();
                     }
                     if (use_tmac) {
-                        prepare_tmac_q2_64(x_eff, all_tmac + static_cast<size_t>(t) * (H / 64), H, q2_sym);
+                        prepare_tmac_q2_64(x_eff, all_tmac + static_cast<size_t>(t) * (H / 64), H, q2_sym, q2_vq16);
+                    } else if (is_gemq && had_gu && !gemq_gu_q8k) {
+                        BlockQ8_0 * had_q8_t = gu_q2 ? l_had_q8.data() : (ba_.all_had_q8.data() + static_cast<size_t>(t) * (H / 32));
+                        quantize_q8_0(x_eff, had_q8_t, H);
+                        if (gu_q2) prepare_q8_0_64(had_q8_t, all_pre + static_cast<size_t>(t) * (H / 64), H);
                     } else {
-                        quantize_q8_0(x_eff, q8_t, H);
+                        if (!is_gemq || gemq_gu_q8k) quantize_q8_0(x_eff, q8_t, H);
                         if (gu_q2) prepare_q8_0_64(q8_t, all_pre + static_cast<size_t>(t) * (H / 64), H);
                     }
 
-                    matvec_rows(ly.ffn_gate_inp->type, ly.ffn_gate_inp->data, r_rs, H,
-                                0, E, x, nullptr, nullptr, l_rlog.data());
+                    float * l_rlog = ba_.rlog_b.data() + static_cast<size_t>(t) * E;
                     float mx = l_rlog[0];
                     for (int e = 1; e < E; ++e) if (l_rlog[e] > mx) mx = l_rlog[e];
                     float se = 0.0f;
@@ -4400,7 +6309,24 @@ private:
                     const float inv_ws = 1.0f / std::max(ws, 1e-12f);
                     for (int k = 0; k < K; ++k) tw[k] *= inv_ws;
                     int ka = K;
-                    if (opts_.moe_drop_thresh > 0.0f) {
+                    if (opts_.moe_top_p > 0.0f && opts_.moe_top_p < 1.0f && K > 1) {
+                        const int k_min = std::max(1, std::min(K, opts_.moe_k_min));
+                        float cum = 0.0f;
+                        int kept = 0;
+                        for (int k = 0; k < K; ++k) {
+                            if (kept < k_min || cum < opts_.moe_top_p) {
+                                cum += tw[k];
+                                ++kept;
+                            }
+                        }
+                        ka = kept;
+                        if (ka < K) {
+                            float w2 = 0.0f;
+                            for (int k = 0; k < ka; ++k) w2 += tw[k];
+                            const float inv2 = 1.0f / std::max(w2, 1e-12f);
+                            for (int k = 0; k < ka; ++k) tw[k] *= inv2;
+                        }
+                    } else if (opts_.moe_drop_thresh > 0.0f) {
                         const int k_min = std::max(1, std::min(K, opts_.moe_k_min));
                         while (ka > k_min && tw[ka - 1] < opts_.moe_drop_thresh) --ka;
                         if (ka < K) {
@@ -4415,20 +6341,28 @@ private:
             });
         }
 
-        // Wave 12: Root-Protected MoE-Spec Expert Budgeting (Meta 2026) during EAGLE-3 tree verification!
-        // Locks 100% of Node 0 (Root) + Node 1 (Top-1 child) experts -> lossless primary path!
-        // Caps total unique experts across deeper speculative branches to opts_.moe_spec_budget.
-        if (opts_.moe_spec_budget > 0 && spec_tree_mode_ && B >= 3 && E <= 512) {
+        // Wave 12/v1.3m: Cache-Aware Root-Protected S²-MoE / MoE-Spec Expert Budgeting (arXiv:2608.15018 & 2602.16052)!
+        // Locks 100% of Node 0 (Root) + Node 1 (Top-1 draft) experts -> lossless primary path!
+        // When LRU slab cache is active (flash-streaming 256E on 12 GB phone), keeps ALL RAM-resident experts across
+        // tokens t >= 2 FOR FREE and caps ONLY cold UFS misses to opts_.moe_spec_budget (keeping >= 6/8 experts/tok)!
+        if (opts_.moe_spec_budget > 0 && spec_recording_ && (spec_tree_mode_ || exp_cache_.enabled()) && B >= 3 && E <= 512) {
+            const bool cache_aware = exp_cache_.enabled();
             uint8_t locked[512] = {};
             uint8_t kept[512] = {};
             float exp_mass[512] = {};
             int n_locked = 0;
+            int n_cold_locked = 0;
             const int lock_nodes = std::min(B, 2);
             for (int t = 0; t < lock_nodes; ++t) {
                 const int * te = top_e_all + t * K;
                 for (int k = 0; k < top_k_act[t]; ++k) {
                     const int e = te[k];
-                    if (!locked[e]) { locked[e] = 1; kept[e] = 1; ++n_locked; }
+                    if (!locked[e]) {
+                        locked[e] = 1;
+                        kept[e] = 1;
+                        ++n_locked;
+                        if (cache_aware && !exp_cache_.is_resident(l, e)) ++n_cold_locked;
+                    }
                 }
             }
             int n_cand = 0;
@@ -4438,18 +6372,24 @@ private:
                 const float * tw = top_w_all + t * K;
                 for (int k = 0; k < top_k_act[t]; ++k) {
                     const int e = te[k];
-                    if (!locked[e]) {
-                        if (exp_mass[e] == 0.0f) cand_e[n_cand++] = e;
-                        exp_mass[e] += tw[k];
+                    if (locked[e]) continue;
+                    if (cache_aware && exp_cache_.is_resident(l, e)) {
+                        kept[e] = 1; // RAM-resident expert is FREE -> never drop!
+                        continue;
                     }
+                    if (exp_mass[e] == 0.0f) cand_e[n_cand++] = e;
+                    exp_mass[e] += tw[k];
                 }
             }
-            const int budget = std::max(opts_.moe_spec_budget, n_locked);
-            if (n_locked + n_cand > budget) {
-                const int allow = budget - n_locked;
-                std::partial_sort(cand_e, cand_e + allow, cand_e + n_cand,
-                                  [&](int a, int b) { return exp_mass[a] > exp_mass[b]; });
-                for (int i = 0; i < allow; ++i) kept[cand_e[i]] = 1;
+            const int base_cnt = cache_aware ? n_cold_locked : n_locked;
+            const int budget = std::max(opts_.moe_spec_budget, base_cnt);
+            if (base_cnt + n_cand > budget) {
+                const int allow = budget - base_cnt;
+                if (allow > 0) {
+                    std::partial_sort(cand_e, cand_e + allow, cand_e + n_cand,
+                                      [&](int a, int b) { return exp_mass[a] > exp_mass[b]; });
+                    for (int i = 0; i < allow; ++i) kept[cand_e[i]] = 1;
+                }
                 for (int t = lock_nodes; t < B; ++t) {
                     int * te = top_e_all + t * K;
                     float * tw = top_w_all + t * K;
@@ -4500,7 +6440,7 @@ private:
             ba_.exp_counts[e] = ba_.exp_offsets[e]; // reuse as write cursor
         }
         ba_.exp_offsets[E] = running;
-        int tok_slot[68 * 16];
+        int * tok_slot = ba_.tok_slot.data();
         for (int t = 0; t < B; ++t) {
             const int * te = top_e_all + t * K;
             const float * tw = top_w_all + t * K;
@@ -4513,142 +6453,281 @@ private:
             }
         }
 
-        // 2. Execute Grouped i8mm SMMLA GEMM across active experts in cache-safe chunks (supports RssAnon LRU Slab Cache!)
+        // 2. Execute Grouped i8mm SMMLA GEMM across active experts (with Double-Buffered Bypass Ring for prefill!)
+        auto tm1 = pdet ? PClk::now() : PClk::time_point{};
+        if (pdet) {
+            prof_.b_moe_router_ms += std::chrono::duration<double, std::milli>(tm1 - tm0).count();
+            prof_.b_unique_exps += static_cast<int64_t>(ba_.active_exps.size());
+            prof_.b_tot_exp_toks += static_cast<int64_t>(running);
+        }
         const size_t g_slice = ly.ffn_gate_exps->slice_bytes();
         const size_t u_slice = ly.ffn_up_exps->slice_bytes();
         const size_t d_slice = ly.ffn_down_exps->slice_bytes();
         const size_t g_rs = ly.ffn_gate_exps->row_bytes();
         const size_t u_rs = ly.ffn_up_exps->row_bytes();
         const size_t d_rs = ly.ffn_down_exps->row_bytes();
+        const size_t g4_slice = is_gemq ? ly.ffn_gate_exps_q4->slice_bytes() : 0;
+        const size_t u4_slice = is_gemq ? ly.ffn_up_exps_q4->slice_bytes()   : 0;
+        const size_t d4_slice = is_gemq ? ly.ffn_down_exps_q4->slice_bytes() : 0;
+        const size_t g4_rs    = is_gemq ? ly.ffn_gate_exps_q4->row_bytes()   : 0;
+        const size_t u4_rs    = is_gemq ? ly.ffn_up_exps_q4->row_bytes()     : 0;
+        const size_t d4_rs    = is_gemq ? ly.ffn_down_exps_q4->row_bytes()   : 0;
+        const TensorType g4_type = is_gemq ? ly.ffn_gate_exps_q4->type : TensorType::F32;
+        const TensorType u4_type = is_gemq ? ly.ffn_up_exps_q4->type   : TensorType::F32;
+        const TensorType d4_type = is_gemq ? ly.ffn_down_exps_q4->type : TensorType::F32;
         const int mq8_stride = MI / 32 + 2;
         const int n_act = static_cast<int>(ba_.active_exps.size());
         const int grp_sz = exp_cache_.enabled() ? std::min({n_act, 256, std::max(16, exp_cache_.num_slots() / 2)}) : std::min(n_act, 256);
         if (exp_cache_.enabled() && B <= 12 && l + 1 < cfg_.n_layer) {
             launch_next_layer_prefetch_st(l + 1, cur_b + static_cast<size_t>(B - 1) * H);
+            if (spec_recording_ && B >= 2) {
+                launch_next_layer_prefetch_st(l + 1, cur_b);
+            }
         }
 
-        for (int g0 = 0; g0 < n_act; g0 += grp_sz) {
-            const int g1 = std::min(n_act, g0 + grp_sz);
-            const int gn = g1 - g0;
-            int slots[256];
-            int order[256];
-            if (exp_cache_.enabled()) {
-                int head = 0, tail = gn - 1;
-                for (int loc = 0; loc < gn; ++loc) {
-                    auto [sl, rdy] = exp_cache_.acquire_pin(l, ba_.active_exps[g0 + loc]);
-                    slots[loc] = sl;
-                    if (rdy) order[head++] = loc;
-                    else     order[tail--] = loc;
-                }
+        auto exec_one_expert = [&](int eid, int cache_slot) {
+            const int off = ba_.exp_offsets[eid];
+            const int nb_tok = ba_.exp_offsets[eid + 1] - off;
+            const int16_t gm = is_gemq ? ly.exp_gemq_map[eid] : static_cast<int16_t>(~eid);
+            const bool exp_q4 = (gm >= 0);
+            const int exp_loc = exp_q4 ? static_cast<int>(gm) : static_cast<int>(~gm);
+
+            const uint8_t * gp = nullptr;
+            const uint8_t * up = nullptr;
+            const uint8_t * dp = nullptr;
+            if (cache_slot >= 0) {
+                exp_cache_.wait_ready(cache_slot);
+                gp = exp_cache_.slot_gate(cache_slot);
+                up = exp_cache_.slot_up(cache_slot);
+                dp = exp_cache_.slot_down(cache_slot);
+            } else if (exp_q4) {
+                gp = ly.ffn_gate_exps_q4->data + static_cast<size_t>(exp_loc) * g4_slice;
+                up = ly.ffn_up_exps_q4->data   + static_cast<size_t>(exp_loc) * u4_slice;
+                dp = ly.ffn_down_exps_q4->data + static_cast<size_t>(exp_loc) * d4_slice;
             } else {
-                for (int loc = 0; loc < gn; ++loc) { slots[loc] = -1; order[loc] = loc; }
+                gp = ly.ffn_gate_exps->data + static_cast<size_t>(exp_loc) * g_slice;
+                up = ly.ffn_up_exps->data   + static_cast<size_t>(exp_loc) * u_slice;
+                dp = ly.ffn_down_exps->data + static_cast<size_t>(exp_loc) * d_slice;
             }
 
-            pool_.parallel_steal(gn, 1, [&](int a0, int a1) {
-                for (int idx = a0; idx < a1; ++idx) {
-                    const int loc = order[idx];
-                    const int ai = g0 + loc;
-                    const int eid = ba_.active_exps[ai];
-                    const int off = ba_.exp_offsets[eid];
-                    const int nb_tok = ba_.exp_offsets[eid + 1] - off;
+            const PreQ8_0_64 ** in_ptrs  = ba_.moe_in_ptrs.data()  + off;
+            const PreQ8_0_64 ** mid_ptrs = ba_.moe_mid_ptrs.data() + off;
+            const TmacLut64 ** in_tmac   = ba_.moe_in_tmac_ptrs.data()  + off;
+            const TmacLut64 ** mid_tmac  = ba_.moe_mid_tmac_ptrs.data() + off;
+            const BlockQ8_0 ** in_q8     = ba_.moe_in_q8_ptrs.data()  + off;
+            const BlockQ8_0 ** mid_q8    = ba_.moe_mid_q8_ptrs.data() + off;
+            const BlockQ8_K ** in_q8k    = ba_.moe_in_q8k_ptrs.data()  + off;
+            const BlockQ8_K ** mid_q8k   = ba_.moe_mid_q8k_ptrs.data() + off;
+            float ** g_dsts = ba_.moe_g_dsts.data() + off;
+            float ** u_dsts = ba_.moe_u_dsts.data() + off;
+            float ** y_dsts = ba_.moe_y_dsts.data() + off;
 
-                    const uint8_t * gp = nullptr;
-                    const uint8_t * up = nullptr;
-                    const uint8_t * dp = nullptr;
-                    if (slots[loc] >= 0) {
-                        exp_cache_.wait_ready(slots[loc]);
-                        gp = exp_cache_.slot_gate(slots[loc]);
-                        up = exp_cache_.slot_up(slots[loc]);
-                        dp = exp_cache_.slot_down(slots[loc]);
-                    } else {
-                        gp = ly.ffn_gate_exps->data + static_cast<size_t>(eid) * g_slice;
-                        up = ly.ffn_up_exps->data   + static_cast<size_t>(eid) * u_slice;
-                        dp = ly.ffn_down_exps->data + static_cast<size_t>(eid) * d_slice;
-                    }
+            const bool use_had_q8_base = (!exp_q4 && is_gemq && had_gu && !gemq_gu_q8k && !gu_q2);
+            const BlockQ8_0 * base_q8_arr = use_had_q8_base ? ba_.all_had_q8.data() : all_q8;
+            for (int i = 0; i < nb_tok; ++i) {
+                const int slot = off + i;
+                const int bt = ba_.bkt_tok[slot];
+                in_ptrs[i]  = all_pre  + static_cast<size_t>(bt) * (H / 64);
+                in_tmac[i]  = all_tmac + static_cast<size_t>(bt) * (H / 64);
+                in_q8[i]    = base_q8_arr + static_cast<size_t>(bt) * (H / 32);
+                in_q8k[i]   = all_q8k  + static_cast<size_t>(bt) * q8k_h_stride;
+                g_dsts[i]   = ba_.moe_tg.data()  + static_cast<size_t>(slot) * MI;
+                u_dsts[i]   = ba_.moe_tu.data()  + static_cast<size_t>(slot) * MI;
+                y_dsts[i]   = ba_.moe_out.data() + static_cast<size_t>(slot) * H;
+                mid_ptrs[i] = ba_.moe_mid_pre.data()  + static_cast<size_t>(slot) * (MI / 64);
+                mid_tmac[i] = ba_.moe_mid_tmac.data() + static_cast<size_t>(slot) * (MI / 64);
+                mid_q8[i]   = ba_.moe_mq8.data()  + static_cast<size_t>(slot) * mq8_stride;
+                mid_q8k[i]  = ba_.moe_mq8k.data() + static_cast<size_t>(slot) * mq8k_stride;
+            }
 
-                    const PreQ8_0_64 ** in_ptrs  = ba_.moe_in_ptrs.data()  + off;
-                    const PreQ8_0_64 ** mid_ptrs = ba_.moe_mid_ptrs.data() + off;
-                    const TmacLut64 ** in_tmac   = ba_.moe_in_tmac_ptrs.data()  + off;
-                    const TmacLut64 ** mid_tmac  = ba_.moe_mid_tmac_ptrs.data() + off;
-                    const BlockQ8_0 ** in_q8     = ba_.moe_in_q8_ptrs.data()  + off;
-                    const BlockQ8_0 ** mid_q8    = ba_.moe_mid_q8_ptrs.data() + off;
-                    float ** g_dsts = ba_.moe_g_dsts.data() + off;
-                    float ** u_dsts = ba_.moe_u_dsts.data() + off;
-                    float ** y_dsts = ba_.moe_y_dsts.data() + off;
-
-                    for (int i = 0; i < nb_tok; ++i) {
-                        const int slot = off + i;
-                        in_ptrs[i]  = all_pre  + static_cast<size_t>(ba_.bkt_tok[slot]) * (H / 64);
-                        in_tmac[i]  = all_tmac + static_cast<size_t>(ba_.bkt_tok[slot]) * (H / 64);
-                        in_q8[i]    = all_q8   + static_cast<size_t>(ba_.bkt_tok[slot]) * (H / 32);
-                        g_dsts[i]   = ba_.moe_tg.data()  + static_cast<size_t>(slot) * MI;
-                        u_dsts[i]   = ba_.moe_tu.data()  + static_cast<size_t>(slot) * MI;
-                        y_dsts[i]   = ba_.moe_out.data() + static_cast<size_t>(slot) * H;
-                        mid_ptrs[i] = ba_.moe_mid_pre.data()  + static_cast<size_t>(slot) * (MI / 64);
-                        mid_tmac[i] = ba_.moe_mid_tmac.data() + static_cast<size_t>(slot) * (MI / 64);
-                        mid_q8[i]   = ba_.moe_mq8.data() + static_cast<size_t>(slot) * mq8_stride;
-                    }
-
-                    // Batched T-MAC g=2 LUT or Q2_0 x PreQ8_0_64 (ARMv8.6 i8mm SMMLA!) or Q1_0 grouped!
-                    if (use_tmac) {
-                        matvec_tmac_q2_batch(gp, H, 0, MI, in_tmac, nb_tok, g_dsts);
-                        matvec_tmac_q2_batch(up, H, 0, MI, in_tmac, nb_tok, u_dsts);
-                    } else if (gu_q2) {
-                        matvec_q2_0_pre_batch(gp, g_rs, H, 0, MI, in_ptrs, nb_tok, g_dsts, q2_sym);
-                        matvec_q2_0_pre_batch(up, u_rs, H, 0, MI, in_ptrs, nb_tok, u_dsts, q2_sym);
-                    } else {
-                        matvec_rows_batch(gt, gp, g_rs, H, 0, MI, nullptr, in_q8, nullptr, nb_tok, g_dsts);
-                        matvec_rows_batch(ut, up, u_rs, H, 0, MI, nullptr, in_q8, nullptr, nb_tok, u_dsts);
-                    }
-                    for (int i = 0; i < nb_tok; ++i) {
-                        float * tg = g_dsts[i];
-                        const float * tu = u_dsts[i];
+            const bool cache_q2_p4 = (cache_slot >= 0 && exp_cache_.q2_packed4r());
+            if (exp_q4) {
+                matvec_rows_batch(g4_type, gp, g4_rs, H, 0, MI, nullptr, gemq_gu_q8k ? nullptr : in_q8, gemq_gu_q8k ? in_q8k : nullptr, nb_tok, g_dsts);
+                matvec_rows_batch(u4_type, up, u4_rs, H, 0, MI, nullptr, gemq_gu_q8k ? nullptr : in_q8, gemq_gu_q8k ? in_q8k : nullptr, nb_tok, u_dsts);
+            } else if (use_tmac) {
+                matvec_tmac_q2_batch(gp, H, 0, MI, in_tmac, nb_tok, g_dsts);
+                matvec_tmac_q2_batch(up, H, 0, MI, in_tmac, nb_tok, u_dsts);
+            } else if (gu_q2_vq16) {
+                matvec_q2_0_vq16_pre_batch(gp, g_rs, H, 0, MI, in_ptrs, nb_tok, g_dsts);
+                matvec_q2_0_vq16_pre_batch(up, u_rs, H, 0, MI, in_ptrs, nb_tok, u_dsts);
+            } else if (gu_q2) {
+                if (cache_q2_p4) {
+                    PackedQ4_0 gv, uv;
+                    gv.attach_external(const_cast<uint8_t *>(gp), MI, H, 64);
+                    uv.attach_external(const_cast<uint8_t *>(up), MI, H, 64);
+                    matvec_packed_q2_0_pre_batch(gv, 0, MI, in_ptrs, nb_tok, g_dsts, q2_sym);
+                    matvec_packed_q2_0_pre_batch(uv, 0, MI, in_ptrs, nb_tok, u_dsts, q2_sym);
+                } else {
+                    matvec_q2_0_pre_batch(gp, g_rs, H, 0, MI, in_ptrs, nb_tok, g_dsts, q2_sym);
+                    matvec_q2_0_pre_batch(up, u_rs, H, 0, MI, in_ptrs, nb_tok, u_dsts, q2_sym);
+                }
+            } else {
+                matvec_rows_batch(gt, gp, g_rs, H, 0, MI, nullptr, in_q8, nullptr, nb_tok, g_dsts);
+                matvec_rows_batch(ut, up, u_rs, H, 0, MI, nullptr, in_q8, nullptr, nb_tok, u_dsts);
+            }
+            for (int i = 0; i < nb_tok; ++i) {
+                float * tg = g_dsts[i];
+                const float * tu = u_dsts[i];
 #if defined(__aarch64__)
-                        for (int m = 0; m < MI; m += 4) {
-                            vst1q_f32(tg + m, vmulq_f32(neon_silu_f32x4(vld1q_f32(tg + m)), vld1q_f32(tu + m)));
-                        }
+                for (int m = 0; m < MI; m += 4) {
+                    vst1q_f32(tg + m, vmulq_f32(neon_silu_f32x4(vld1q_f32(tg + m)), vld1q_f32(tu + m)));
+                }
 #else
-                        for (int m = 0; m < MI; ++m) tg[m] = silu_f(tg[m]) * tu[m];
+                for (int m = 0; m < MI; ++m) tg[m] = silu_f(tg[m]) * tu[m];
 #endif
-                        if (had_dn) hadamard_rotate_128(tg, ly.had_mid_signs.data(), tg, MI);
-                        if (use_tmac) {
-                            prepare_tmac_q2_64(tg, ba_.moe_mid_tmac.data() + static_cast<size_t>(off + i) * (MI / 64), MI, q2_sym);
-                        } else {
-                            BlockQ8_0 * mq8 = ba_.moe_mq8.data() + static_cast<size_t>(off + i) * mq8_stride;
-                            quantize_q8_0(tg, mq8, MI);
-                            if (dn_q2) prepare_q8_0_64(mq8, ba_.moe_mid_pre.data() + static_cast<size_t>(off + i) * (MI / 64), MI);
-                        }
-                    }
-                    if (use_tmac) {
-                        matvec_tmac_q2_batch(dp, MI, 0, H, mid_tmac, nb_tok, y_dsts);
-                    } else if (dn_q2) {
-                        matvec_q2_0_pre_batch(dp, d_rs, MI, 0, H, mid_ptrs, nb_tok, y_dsts, q2_sym);
+                if (exp_q4) {
+                    if (gemq_dn_q8k) {
+                        quantize_q8_K(tg, ba_.moe_mq8k.data() + static_cast<size_t>(off + i) * mq8k_stride, MI);
                     } else {
-                        matvec_rows_batch(dt, dp, d_rs, MI, 0, H, nullptr, mid_q8, nullptr, nb_tok, y_dsts);
+                        quantize_q8_0(tg, ba_.moe_mq8.data() + static_cast<size_t>(off + i) * mq8_stride, MI);
+                    }
+                } else {
+                    if (had_dn) hadamard_rotate_128(tg, ly.had_mid_signs.data(), tg, MI);
+                    if (use_tmac) {
+                        prepare_tmac_q2_64(tg, ba_.moe_mid_tmac.data() + static_cast<size_t>(off + i) * (MI / 64), MI, q2_sym, q2_vq16);
+                    } else {
+                        BlockQ8_0 * mq8 = ba_.moe_mq8.data() + static_cast<size_t>(off + i) * mq8_stride;
+                        quantize_q8_0(tg, mq8, MI);
+                        if (dn_q2) prepare_q8_0_64(mq8, ba_.moe_mid_pre.data() + static_cast<size_t>(off + i) * (MI / 64), MI);
                     }
                 }
-            });
-            if (exp_cache_.enabled()) exp_cache_.release_pin_batch(slots, gn);
+            }
+            if (exp_q4) {
+                matvec_rows_batch(d4_type, dp, d4_rs, MI, 0, H, nullptr, gemq_dn_q8k ? nullptr : mid_q8, gemq_dn_q8k ? mid_q8k : nullptr, nb_tok, y_dsts);
+            } else if (use_tmac) {
+                matvec_tmac_q2_batch(dp, MI, 0, H, mid_tmac, nb_tok, y_dsts);
+            } else if (dn_q2_vq16) {
+                matvec_q2_0_vq16_pre_batch(dp, d_rs, MI, 0, H, mid_ptrs, nb_tok, y_dsts);
+            } else if (dn_q2) {
+                if (cache_q2_p4) {
+                    PackedQ4_0 dv;
+                    dv.attach_external(const_cast<uint8_t *>(dp), H, MI, 64);
+                    matvec_packed_q2_0_pre_batch(dv, 0, H, mid_ptrs, nb_tok, y_dsts, q2_sym);
+                } else {
+                    matvec_q2_0_pre_batch(dp, d_rs, MI, 0, H, mid_ptrs, nb_tok, y_dsts, q2_sym);
+                }
+            } else {
+                matvec_rows_batch(dt, dp, d_rs, MI, 0, H, nullptr, mid_q8, nullptr, nb_tok, y_dsts);
+            }
+        };
+
+        const bool use_bypass = exp_cache_.has_bypass() && B >= 32;
+        if (use_bypass) {
+            // Wave 15 (P0-2): Zero-Eviction Prefill Streaming!
+            // 1) Run ALL RAM-resident experts FIRST (sorted by nb_tok DESC for zero straggler tail)
+            // 2) Stream cold misses in sequential eid order via double-buffered 2x12 Bypass Ring!
+            int hot_eids[512], cold_eids[512];
+            int n_hot = 0, n_cold = 0;
+            for (int ai = 0; ai < n_act; ++ai) {
+                const int eid = ba_.active_exps[ai];
+                if (exp_cache_.is_resident(l, eid)) hot_eids[n_hot++] = eid;
+                else                                cold_eids[n_cold++] = eid; // already eid-ascending!
+            }
+            if (n_hot > 0) {
+                std::sort(hot_eids, hot_eids + n_hot, [&](int a, int b) {
+                    const int na = ba_.exp_offsets[a + 1] - ba_.exp_offsets[a];
+                    const int nb_ = ba_.exp_offsets[b + 1] - ba_.exp_offsets[b];
+                    return na > nb_;
+                });
+                for (int g0 = 0; g0 < n_hot; g0 += grp_sz) {
+                    const int gn = std::min(grp_sz, n_hot - g0);
+                    int slots[256];
+                    for (int loc = 0; loc < gn; ++loc) {
+                        slots[loc] = exp_cache_.acquire_pin_streaming(l, hot_eids[g0 + loc]).first;
+                    }
+                    pool_.parallel_dynamic(gn, [&](int a0, int a1) {
+                        for (int loc = a0; loc < a1; ++loc) exec_one_expert(hot_eids[g0 + loc], slots[loc]);
+                    });
+                    exp_cache_.release_pin_batch(slots, gn);
+                }
+            }
+            if (n_cold > 0) {
+                constexpr int kWave = Qwen4ExpertSlabCache::bypass_wave_size();
+                int cur_slots[kWave], nxt_slots[kWave];
+                int cur_n = std::min(kWave, n_cold);
+                for (int i = 0; i < cur_n; ++i) {
+                    cur_slots[i] = exp_cache_.acquire_pin_streaming(l, cold_eids[i]).first;
+                }
+                for (int c0 = 0; c0 < n_cold; c0 += kWave) {
+                    const int cn = std::min(kWave, n_cold - c0);
+                    const int n0 = c0 + kWave;
+                    const int nn = (n0 < n_cold) ? std::min(kWave, n_cold - n0) : 0;
+                    // Overlap next wave's UFS pread() with current wave's 6-core SMMLA GEMM!
+                    for (int i = 0; i < nn; ++i) {
+                        nxt_slots[i] = exp_cache_.acquire_pin_streaming(l, cold_eids[n0 + i]).first;
+                    }
+                    pool_.parallel_dynamic(cn, [&](int a0, int a1) {
+                        for (int i = a0; i < a1; ++i) exec_one_expert(cold_eids[c0 + i], cur_slots[i]);
+                    });
+                    exp_cache_.release_pin_batch(cur_slots, cn);
+                    for (int i = 0; i < nn; ++i) cur_slots[i] = nxt_slots[i];
+                }
+            }
+        } else {
+            for (int g0 = 0; g0 < n_act; g0 += grp_sz) {
+                const int g1 = std::min(n_act, g0 + grp_sz);
+                const int gn = g1 - g0;
+                int slots[256];
+                int order[256];
+                uint8_t is_rdy[256];
+                if (exp_cache_.enabled()) {
+                    for (int loc = 0; loc < gn; ++loc) {
+                        auto [sl, rdy] = exp_cache_.acquire_pin(l, ba_.active_exps[g0 + loc]);
+                        slots[loc] = sl;
+                        is_rdy[loc] = rdy ? 1 : 0;
+                        order[loc] = loc;
+                    }
+                } else {
+                    for (int loc = 0; loc < gn; ++loc) {
+                        slots[loc] = -1;
+                        is_rdy[loc] = 1;
+                        order[loc] = loc;
+                    }
+                }
+                // Sort order[]: RAM-ready FIRST, then heaviest (nb_tok DESC) FIRST -> exact LPT scheduling via parallel_dynamic!
+                std::sort(order, order + gn, [&](int la, int lb) {
+                    if (is_rdy[la] != is_rdy[lb]) return is_rdy[la] > is_rdy[lb];
+                    const int ea = ba_.active_exps[g0 + la];
+                    const int eb = ba_.active_exps[g0 + lb];
+                    const int na = ba_.exp_offsets[ea + 1] - ba_.exp_offsets[ea];
+                    const int nb_ = ba_.exp_offsets[eb + 1] - ba_.exp_offsets[eb];
+                    return na > nb_;
+                });
+                pool_.parallel_dynamic(gn, [&](int a0, int a1) {
+                    for (int idx = a0; idx < a1; ++idx) {
+                        const int loc = order[idx];
+                        exec_one_expert(ba_.active_exps[g0 + loc], slots[loc]);
+                    }
+                });
+                if (exp_cache_.enabled()) exp_cache_.release_pin_batch(slots, gn);
+            }
         }
 
         // Sum in exact top-k order per token -> 100% cache-local writes + bit-exact parity with run_moe_step!
-        for (int t = 0; t < B; ++t) {
-            float * dst = out_b + static_cast<size_t>(t) * H;
-            const int ka = top_k_act[t];
-            for (int k = 0; k < ka; ++k) {
-                const int slot = tok_slot[t * K + k];
-                const float w = ba_.bkt_w[slot];
-                const float * src = ba_.moe_out.data() + static_cast<size_t>(slot) * H;
+        auto do_moe_sum = [&](int t0, int t1) {
+            for (int t = t0; t < t1; ++t) {
+                float * dst = out_b + static_cast<size_t>(t) * H;
+                const int ka = top_k_act[t];
+                for (int k = 0; k < ka; ++k) {
+                    const int slot = tok_slot[t * K + k];
+                    const float w = ba_.bkt_w[slot];
+                    const float * src = ba_.moe_out.data() + static_cast<size_t>(slot) * H;
 #if defined(__aarch64__)
-                const float32x4_t vw = vdupq_n_f32(w);
-                for (int j = 0; j < H; j += 4) vst1q_f32(dst + j, vfmaq_f32(vld1q_f32(dst + j), vld1q_f32(src + j), vw));
+                    const float32x4_t vw = vdupq_n_f32(w);
+                    for (int j = 0; j < H; j += 4) vst1q_f32(dst + j, vfmaq_f32(vld1q_f32(dst + j), vld1q_f32(src + j), vw));
 #else
-                for (int j = 0; j < H; ++j) dst[j] += src[j] * w;
+                    for (int j = 0; j < H; ++j) dst[j] += src[j] * w;
 #endif
+                }
             }
-        }
+        };
+        if (B >= 16) pool_.parallel_steal(B, 4, do_moe_sum);
+        else if (B >= 4) pool_.parallel_steal(B, 1, do_moe_sum);
+        else do_moe_sum(0, B);
 
         // 3. Batched Shared Expert across all B tokens (fused Quantize-Once + Async Adreno overlap!)
+        auto tm2 = pdet ? PClk::now() : PClk::time_point{};
+        if (pdet) prof_.b_moe_routed_ms += std::chrono::duration<double, std::milli>(tm2 - tm1).count();
         if (has_shexp) {
             if (vk_sh_gate_inflight) {
                 vk_.gemm_packed_q4_wait(static_cast<uint32_t>(SI), B, ba_.vk_y_ptrs.data());
@@ -4684,6 +6763,7 @@ private:
 #endif
             }
         }
+        if (pdet) prof_.b_moe_shexp_ms += std::chrono::duration<double, std::milli>(PClk::now() - tm2).count();
     }
 };
 

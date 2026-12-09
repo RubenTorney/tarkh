@@ -1,0 +1,1002 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../../data/services/native_engine.dart';
+import '../../../domain/models/app_language.dart';
+import '../../../domain/models/peer_pairing.dart';
+import '../../core/qr_code_view.dart';
+import '../../core/quanta_motion.dart';
+import '../chat/chat_view_model.dart';
+import 'qr_scan_page.dart';
+
+/// Tactile Swiss-Monochrome swipe-left track (Phone on right -> Tablet/Web on left).
+/// Supports BOTH fluid drag-left gesture (with spring bounce-back) AND 1-tap fallback.
+class TarkhSwipeHandoffTrack extends StatefulWidget {
+  const TarkhSwipeHandoffTrack({
+    super.key,
+    required this.label,
+    required this.onTrigger,
+    this.compact = false,
+    this.busy = false,
+  });
+
+  final String label;
+  final VoidCallback onTrigger;
+  final bool compact;
+  final bool busy;
+
+  @override
+  State<TarkhSwipeHandoffTrack> createState() => _TarkhSwipeHandoffTrackState();
+}
+
+class _TarkhSwipeHandoffTrackState extends State<TarkhSwipeHandoffTrack> {
+  double _progress = 0.0; // 0 = resting on right, 1 = swiped all the way left
+  bool _dragging = false;
+  bool _fired = false;
+
+  void _onDragStart(DragStartDetails details) {
+    if (widget.busy) return;
+    setState(() {
+      _dragging = true;
+      _fired = false;
+    });
+  }
+
+  void _onDragUpdate(DragUpdateDetails details, double maxDrag) {
+    if (widget.busy || maxDrag <= 1) return;
+    final delta = -details.delta.dx / maxDrag; // dragging LEFT increases progress
+    setState(() {
+      _dragging = true;
+      _progress = (_progress + delta).clamp(0.0, 1.0);
+    });
+    if (!_fired && _progress >= 0.58) {
+      _fired = true;
+      HapticFeedback.mediumImpact();
+      widget.onTrigger();
+    }
+  }
+
+  void _onDragEnd(DragEndDetails details) {
+    final shouldFlick =
+        !widget.busy && !_fired && (details.primaryVelocity ?? 0) < -420;
+    if (shouldFlick) {
+      _fired = true;
+      HapticFeedback.mediumImpact();
+      widget.onTrigger();
+    }
+    setState(() {
+      _dragging = false;
+      _progress = 0.0;
+      _fired = false;
+    });
+  }
+
+  void _onDragCancel() {
+    setState(() {
+      _dragging = false;
+      _progress = 0.0;
+      _fired = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final emerald = isDark ? const Color(0xFF74C69D) : const Color(0xFF2D6A4F);
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final h = widget.compact ? 38.0 : 48.0;
+    final knobSize = widget.compact ? 30.0 : 38.0;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite ? constraints.maxWidth : 280.0;
+        final maxDrag = (width - knobSize - 8).clamp(24.0, 600.0);
+        final rightInset = 4.0 + (_progress * maxDrag);
+
+        return Semantics(
+          button: true,
+          label: widget.label,
+          child: GestureDetector(
+            onTap: widget.busy
+                ? null
+                : () {
+                    HapticFeedback.mediumImpact();
+                    widget.onTrigger();
+                  },
+            onHorizontalDragStart: _onDragStart,
+            onHorizontalDragUpdate: (d) => _onDragUpdate(d, maxDrag),
+            onHorizontalDragEnd: _onDragEnd,
+            onHorizontalDragCancel: _onDragCancel,
+            child: AnimatedContainer(
+              duration: (_dragging || reduceMotion)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              height: h,
+              decoration: BoxDecoration(
+                color: Color.lerp(
+                  isDark ? const Color(0xFF161619) : const Color(0xFFF3F3F5),
+                  emerald.withValues(alpha: isDark ? 0.24 : 0.16),
+                  _progress,
+                ),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: Color.lerp(
+                    theme.dividerColor.withValues(alpha: 0.75),
+                    emerald,
+                    _progress,
+                  )!,
+                ),
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.only(left: 16, right: knobSize + 14),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.west_rounded,
+                          size: widget.compact ? 14 : 16,
+                          color: _progress > 0.35
+                              ? emerald
+                              : theme.colorScheme.onSurface.withValues(
+                                  alpha: 0.72,
+                                ),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            widget.label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: widget.compact ? 12 : 13,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: -0.1,
+                              color: theme.colorScheme.onSurface.withValues(
+                                alpha: (1.0 - _progress * 0.45).clamp(0.4, 1.0),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  AnimatedPositioned(
+                    duration: (_dragging || reduceMotion)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 240),
+                    curve: QuantaMotion.spring,
+                    right: rightInset,
+                    child: Container(
+                      width: knobSize,
+                      height: knobSize,
+                      decoration: BoxDecoration(
+                        color: _progress > 0.45
+                            ? emerald
+                            : theme.colorScheme.onSurface,
+                        shape: BoxShape.circle,
+                      ),
+                      alignment: Alignment.center,
+                      child: widget.busy
+                          ? SizedBox.square(
+                              dimension: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: theme.colorScheme.surface,
+                              ),
+                            )
+                          : Icon(
+                              Icons.send_to_mobile_rounded,
+                              size: widget.compact ? 15 : 18,
+                              color: theme.colorScheme.surface,
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Unified 1-tap Continuity Hub: cleanly switch this device between
+/// Host (Phone Server + QR/Web/BT pairing) and Client (connect to another Tarkh device).
+class HandoffSheet extends StatefulWidget {
+  const HandoffSheet({
+    super.key,
+    required this.viewModel,
+    this.onTriggerSendMotion,
+  });
+
+  final ChatViewModel viewModel;
+  final Future<void> Function(SavedPeer? target)? onTriggerSendMotion;
+
+  @override
+  State<HandoffSheet> createState() => _HandoffSheetState();
+}
+
+class _HandoffSheetState extends State<HandoffSheet> {
+  ChatViewModel get _vm => widget.viewModel;
+  late TarkhDeviceRole _tab = _vm.deviceRole == TarkhDeviceRole.client
+      ? TarkhDeviceRole.client
+      : TarkhDeviceRole.host;
+  bool _qrWebMode = false; // Bluetooth App pairing QR (Wi-Fi sharing disabled)
+  bool _busy = false;
+  bool _scanningBt = false;
+  BluetoothPeersListing _btPeers = const BluetoothPeersListing();
+  String? _statusMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_vm.nativeAvailable) {
+      unawaited(_vm.bridgeStatus());
+    }
+  }
+
+  Future<void> _scanQr() async {
+    final parsed = await Navigator.of(context).push<TarkhPeerPairing>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => const QrScanPage(),
+      ),
+    );
+    if (parsed == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final ok = await _vm.handleDeepLink(parsed.encode());
+      if (!mounted) return;
+      if (ok) {
+        final from = parsed.deviceName.isNotEmpty ? parsed.deviceName : 'Tarkh';
+        Navigator.of(context).pop();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _vm.triggerArrivalAnimation(from);
+        });
+      } else {
+        setState(() {
+          _statusMsg = _vm.engineError ??
+              context.tr(
+                'Could not reach peer. Check Wi-Fi or Bluetooth.',
+                'Appareil injoignable. Vérifiez le Wi-Fi ou le Bluetooth.',
+              );
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _pasteLink() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final raw = data?.text?.trim() ?? '';
+    if (raw.isEmpty) {
+      setState(() {
+        _statusMsg = context.tr(
+          'Copy a Tarkh pairing link or URL first.',
+          'Copiez d’abord un lien d’appairage Tarkh ou une URL.',
+        );
+      });
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final ok = await _vm.handleDeepLink(raw);
+      if (!mounted) return;
+      if (ok) {
+        final from = _vm.activePeerName ?? 'Tarkh';
+        Navigator.of(context).pop();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _vm.triggerArrivalAnimation(from);
+        });
+      } else {
+        setState(() {
+          _statusMsg = _vm.engineError ??
+              context.tr(
+                'Invalid or unreachable Tarkh link.',
+                'Lien Tarkh invalide ou injoignable.',
+              );
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<String?> _promptApiKey(String peerName) async {
+    final ctrl = TextEditingController();
+    final key = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(peerName),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: context.tr('Host API key (or scan QR)', 'Clé API de l’hôte (ou scannez QR)'),
+            hintText: 'tk-…',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: Text(context.tr('Cancel', 'Annuler')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: Text(context.tr('Connect', 'Connecter')),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return key;
+  }
+
+  Future<void> _connectDiscoveredPeer(SavedPeer rawPeer) async {
+    final cached = _vm.savedPeers
+        .where((s) => s.id == rawPeer.id && s.apiKey.isNotEmpty)
+        .firstOrNull;
+    var key = cached?.apiKey ?? rawPeer.apiKey;
+    if (key.isEmpty) {
+      final entered = await _promptApiKey(rawPeer.name);
+      if (entered == null || entered.isEmpty || !mounted) return;
+      key = entered;
+    }
+    setState(() {
+      _busy = true;
+      _statusMsg = null;
+    });
+    try {
+      final ok = await _vm.connectToSavedPeer(rawPeer.copyWith(apiKey: key));
+      if (!mounted) return;
+      if (ok) {
+        final from = rawPeer.name;
+        Navigator.of(context).pop();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _vm.triggerArrivalAnimation(from);
+        });
+      } else {
+        setState(() {
+          _statusMsg = _vm.engineError ??
+              context.tr(
+                'Authentication or connection failed.',
+                'Échec de connexion ou clé API invalide.',
+              );
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _scanBt() async {
+    setState(() {
+      _scanningBt = true;
+      _statusMsg = null;
+    });
+    try {
+      final listing = await _vm.listBluetoothPeers();
+      if (!mounted) return;
+      setState(() {
+        _btPeers = listing;
+        if (listing.error != null) _statusMsg = listing.error;
+      });
+    } finally {
+      if (mounted) setState(() => _scanningBt = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final emerald = isDark ? const Color(0xFF74C69D) : const Color(0xFF2D6A4F);
+
+    return AnimatedBuilder(
+      animation: _vm,
+      builder: (context, _) {
+        final bridge = _vm.remoteBridge;
+        final session = _vm.usbSession;
+        final apiKey = session?.key ?? '';
+        final webUrl = bridge.webHandoffUrl(apiKey);
+        final appPairingUrl = bridge.isHosting
+            ? TarkhPeerPairing(
+                deviceName: bridge.btDeviceName ?? 'Tarkh',
+                model: _vm.localModel?.name ?? 'quanta-local',
+                wifiEndpoint: bridge.wifiEnabled ? bridge.wifiEndpoint : null,
+                btName: bridge.btEnabled ? bridge.btDeviceName : null,
+                btBlePsm: bridge.btEnabled ? bridge.btBlePsm : 0,
+                apiKey: apiKey,
+                isHandoff: true,
+              ).encode().replaceFirst('tarkh://pair', 'tarkh://handoff')
+            : null;
+
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              18,
+              4,
+              18,
+              22 + MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                QuantaSheetHeader(
+                  title: context.tr('Tarkh Continuity', 'Tarkh Continuity'),
+                  closeTooltip: context.tr('Close', 'Fermer'),
+                ),
+                const SizedBox(height: 10),
+                SegmentedButton<TarkhDeviceRole>(
+                  key: const Key('handoff_role_switcher'),
+                  segments: [
+                    ButtonSegment(
+                      value: TarkhDeviceRole.host,
+                      label: Text(context.tr('Host', 'Hôte')),
+                      icon: const Icon(Icons.cast_connected_rounded, size: 17),
+                    ),
+                    ButtonSegment(
+                      value: TarkhDeviceRole.client,
+                      label: Text(context.tr('Client', 'Client')),
+                      icon: const Icon(Icons.tablet_mac_rounded, size: 17),
+                    ),
+                  ],
+                  selected: {_tab},
+                  showSelectedIcon: false,
+                  onSelectionChanged: (sel) {
+                    HapticFeedback.selectionClick();
+                    setState(() {
+                      _tab = sel.single;
+                      _statusMsg = null;
+                    });
+                  },
+                ),
+                const SizedBox(height: 14),
+                AnimatedSwitcher(
+                  duration: QuantaMotion.medium,
+                  switchInCurve: QuantaMotion.spring,
+                  child: KeyedSubtree(
+                    key: ValueKey(_tab),
+                    child: _tab == TarkhDeviceRole.client
+                        ? _buildClientPane(
+                            context,
+                            isDark,
+                            emerald,
+                          )
+                        : _buildHostPane(
+                            context,
+                            isDark,
+                            emerald,
+                            bridge,
+                            webUrl,
+                            appPairingUrl,
+                          ),
+                  ),
+                ),
+                if (_statusMsg != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _statusMsg!,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHostPane(
+    BuildContext context,
+    bool isDark,
+    Color emerald,
+    RemoteBridgeStatus bridge,
+    String? webUrl,
+    String? appPairingUrl,
+  ) {
+    final theme = Theme.of(context);
+    // Web QR is strictly available ONLY when opt-in Wi-Fi LAN is active!
+    final hasWebQr = bridge.wifiEnabled && webUrl != null;
+    final effectiveWebMode = hasWebQr && _qrWebMode;
+    final activeQr = effectiveWebMode ? webUrl : (appPairingUrl ?? (hasWebQr ? webUrl : null));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SurfaceCard(
+          isDark: isDark,
+          borderColor: bridge.isHosting ? emerald.withValues(alpha: 0.55) : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.cast_connected_rounded,
+                    size: 18,
+                    color: bridge.isHosting ? emerald : null,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      context.tr(
+                        'Share this device as AI Server',
+                        'Partager cet appareil comme serveur IA',
+                      ),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                  if (bridge.continuityClients > 0)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: emerald.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '● ${bridge.continuityClients}',
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: emerald,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilterChip(
+                    selected: bridge.btEnabled,
+                    avatar: const Icon(Icons.bluetooth_rounded, size: 16),
+                    label: Text(context.tr('Bluetooth / BLE', 'Bluetooth / BLE')),
+                    onSelected: !_vm.nativeAvailable
+                        ? null
+                        : (v) async {
+                            await _vm.setBluetoothBridge(v);
+                          },
+                  ),
+                  FilterChip(
+                    key: const Key('handoff_host_wifi_chip'),
+                    selected: bridge.wifiEnabled,
+                    avatar: const Icon(Icons.wifi_rounded, size: 16),
+                    label: Text(context.tr('Wi-Fi LAN (opt-in)', 'Wi-Fi LAN (box)')),
+                    onSelected: !_vm.nativeAvailable
+                        ? null
+                        : (v) async {
+                            await _vm.setWifiBridge(v);
+                          },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile.adaptive(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: _vm.autoUnloadOnExit,
+                onChanged: (v) => _vm.setAutoUnloadOnExit(v),
+                title: Text(
+                  context.tr(
+                    'Auto-unload RAM when web tab closes',
+                    'Libérer la RAM dès qu’on ferme le web',
+                  ),
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  context.tr(
+                    'Stops model after 12s grace so Android apps get full RAM back.',
+                    'Décharge le modèle après 12 s pour rendre la RAM aux autres applis.',
+                  ),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+              const SizedBox(height: 8),
+              if (bridge.wifiError != null || bridge.btError != null) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    [bridge.wifiError, bridge.btError]
+                        .whereType<String>()
+                        .join(' · '),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: theme.colorScheme.error,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+              if (bridge.isHosting)
+                OutlinedButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () async {
+                          await _vm.switchToLocalMode();
+                          if (context.mounted) Navigator.of(context).pop();
+                        },
+                  icon: const Icon(Icons.stop_circle_outlined, size: 16),
+                  label: Text(
+                    context.tr('Stop sharing', 'Arrêter le partage'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (activeQr != null) ...[
+          const SizedBox(height: 12),
+          _SurfaceCard(
+            isDark: isDark,
+            child: Column(
+              children: [
+                if (hasWebQr && appPairingUrl != null) ...[
+                  SegmentedButton<bool>(
+                    key: const Key('handoff_qr_mode_switcher'),
+                    segments: [
+                      ButtonSegment(
+                        value: true,
+                        label: Text(context.tr('Web (0-install)', 'Web (0-install)')),
+                      ),
+                      ButtonSegment(
+                        value: false,
+                        label: Text(context.tr('Tarkh App', 'App Tarkh')),
+                      ),
+                    ],
+                    selected: {effectiveWebMode},
+                    showSelectedIcon: false,
+                    onSelectionChanged: (s) => setState(() => _qrWebMode = s.single),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                QrCodeView(data: activeQr, size: 168),
+                const SizedBox(height: 8),
+                Text(
+                  effectiveWebMode
+                      ? context.tr(
+                          'Scan with iPad / Tablet camera — sessions save directly on this phone.',
+                          'Scannez avec l’iPad / Tablette — conversations sauvegardées sur ce téléphone.',
+                        )
+                      : context.tr(
+                          'Scan from Tarkh App — sessions save directly on the client device.',
+                          'Scannez depuis l’app Tarkh — conversations sauvegardées sur le client.',
+                        ),
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall,
+                ),
+                if (!hasWebQr) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    context.tr(
+                      'Enable Wi-Fi LAN above to unlock the 0-install Web QR for browsers/iPads.',
+                      'Activez Wi-Fi LAN ci-dessus pour afficher le QR Web (0-install) pour navigateurs/iPad.',
+                    ),
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: activeQr));
+                        setState(() {
+                          _statusMsg = context.tr('Link copied.', 'Lien copié.');
+                        });
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 15),
+                      label: Text(context.tr('Copy link', 'Copier lien')),
+                    ),
+                    if (_vm.usbSession != null)
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: theme.colorScheme.error,
+                        ),
+                        onPressed: () async {
+                          await _vm.unloadModel();
+                          if (context.mounted) Navigator.of(context).pop();
+                        },
+                        icon: const Icon(Icons.power_settings_new_rounded, size: 15),
+                        label: Text(
+                          context.tr('Stop & free RAM', 'Éteindre & libérer RAM'),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildClientPane(
+    BuildContext context,
+    bool isDark,
+    Color emerald,
+  ) {
+    final theme = Theme.of(context);
+    final isClientConnected =
+        _vm.deviceRole == TarkhDeviceRole.client &&
+        _vm.connectionState == EngineConnectionState.connected;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _SurfaceCard(
+          isDark: isDark,
+          borderColor: isClientConnected ? emerald.withValues(alpha: 0.55) : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.tablet_mac_rounded,
+                    size: 18,
+                    color: isClientConnected ? emerald : null,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      isClientConnected
+                          ? context.tr(
+                              'Connected to ${_vm.activePeerName ?? 'Tarkh Host'}',
+                              'Connecté à ${_vm.activePeerName ?? 'Hôte Tarkh'}',
+                            )
+                          : context.tr(
+                              'Use another Tarkh device',
+                              'Utiliser un autre appareil Tarkh',
+                            ),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                context.tr(
+                  'As native Tarkh Client, conversations are stored locally on this device while compute runs on your phone or GPU PC.',
+                  'En client lourd Tarkh, vos conversations sont enregistrées sur cet appareil tandis que le calcul tourne sur votre téléphone ou PC GPU.',
+                ),
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.icon(
+                    onPressed: _busy ? null : _scanQr,
+                    icon: const Icon(Icons.qr_code_scanner_rounded, size: 17),
+                    label: Text(context.tr('Scan QR', 'Scanner QR')),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: _busy ? null : _pasteLink,
+                    icon: const Icon(Icons.content_paste_go_rounded, size: 16),
+                    label: Text(context.tr('Paste link', 'Coller lien')),
+                  ),
+                  if (NativeEngine.supportsNativePeerDiscovery) ...[
+                    OutlinedButton.icon(
+                      onPressed: _scanningBt ? null : _scanBt,
+                      icon: const Icon(Icons.bluetooth_searching_rounded, size: 16),
+                      label: Text(context.tr('Bluetooth', 'Bluetooth')),
+                    ),
+                  ],
+                ],
+              ),
+              if (isClientConnected) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: theme.colorScheme.error,
+                      ),
+                      onPressed: () async {
+                        await _vm.shutdownRemoteHost();
+                        if (context.mounted) Navigator.of(context).pop();
+                      },
+                      icon: const Icon(Icons.power_settings_new_rounded, size: 16),
+                      label: Text(
+                        context.tr(
+                          'Unload phone server RAM',
+                          'Éteindre le serveur distant',
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await _vm.switchToLocalMode();
+                        if (context.mounted) Navigator.of(context).pop();
+                      },
+                      icon: const Icon(Icons.smartphone_rounded, size: 16),
+                      label: Text(context.tr('Use local', 'Passer en local')),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (_vm.savedPeers.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text(
+            context.tr('Recent paired devices', 'Appareils récents'),
+            style: theme.textTheme.labelMedium,
+          ),
+          const SizedBox(height: 6),
+          ..._vm.savedPeers.map(
+            (peer) => Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: _SurfaceCard(
+                isDark: isDark,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  children: [
+                    Icon(
+                      peer.transport == 'wifi'
+                          ? Icons.wifi_rounded
+                          : Icons.bluetooth_rounded,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            peer.name,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 13.5,
+                            ),
+                          ),
+                          Text(
+                            peer.wifiEndpoint ?? peer.btAddress ?? peer.transport,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    FilledButton.tonal(
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              setState(() => _busy = true);
+                              final ok = await _vm.connectToSavedPeer(peer);
+                              if (!context.mounted) return;
+                              setState(() => _busy = false);
+                              if (ok) Navigator.of(context).pop();
+                            },
+                      child: Text(context.tr('Connect', 'Connecter')),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: context.tr('Forget', 'Oublier'),
+                      icon: const Icon(Icons.close_rounded, size: 16),
+                      onPressed: () => _vm.removeSavedPeer(peer.id),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+        if (_btPeers.peers.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            context.tr('Bluetooth devices', 'Appareils Bluetooth'),
+            style: theme.textTheme.labelMedium,
+          ),
+          const SizedBox(height: 6),
+          ..._btPeers.peers.take(6).map(
+            (p) => Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: _SurfaceCard(
+                isDark: isDark,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  children: [
+                    const Icon(Icons.bluetooth_rounded, size: 18),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        p.name.isNotEmpty ? p.name : p.address,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                    FilledButton.tonal(
+                      onPressed: _busy
+                          ? null
+                          : () => _connectDiscoveredPeer(
+                                SavedPeer(
+                                  id: p.address,
+                                  name: p.name.isNotEmpty ? p.name : p.address,
+                                  transport: p.transport,
+                                  btName: p.name,
+                                  btAddress: p.address,
+                                ),
+                              ),
+                      child: Text(context.tr('Connect', 'Connecter')),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _SurfaceCard extends StatelessWidget {
+  const _SurfaceCard({
+    required this.isDark,
+    required this.child,
+    this.borderColor,
+    this.padding = const EdgeInsets.all(13),
+  });
+
+  final bool isDark;
+  final Widget child;
+  final Color? borderColor;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: isDark ? const Color(0xFF141417) : const Color(0xFFF7F7F9),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(
+          color: borderColor ??
+              Theme.of(context).dividerColor.withValues(alpha: 0.65),
+        ),
+      ),
+      child: Padding(padding: padding, child: child),
+    );
+  }
+}

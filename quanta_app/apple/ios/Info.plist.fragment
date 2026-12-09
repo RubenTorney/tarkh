@@ -1,0 +1,23 @@
+<!-- Merge these keys into ios/Runner/Info.plist for iPadOS / iOS builds -->
+<key>NSLocalNetworkUsageDescription</key>
+<string>Tarkh discovers nearby Tarkh compute servers on your local Wi-Fi or Hotspot network.</string>
+<key>NSBonjourServices</key>
+<array>
+    <string>_tarkh._tcp</string>
+</array>
+<key>NSBluetoothAlwaysUsageDescription</key>
+<string>Tarkh connects directly over Bluetooth BLE L2CAP to your Tarkh compute phone without Wi-Fi.</string>
+<key>NSCameraUsageDescription</key>
+<string>Tarkh scans pairing QR codes from your server phone to connect automatically.</string>
+<key>NSAppTransportSecurity</key>
+<dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+</dict>
+<key>UISupportedInterfaceOrientations~ipad</key>
+<array>
+    <string>UIInterfaceOrientationPortrait</string>
+    <string>UIInterfaceOrientationPortraitUpsideDown</string>
+    <string>UIInterfaceOrientationLandscapeLeft</string>
+    <string>UIInterfaceOrientationLandscapeRight</string>
+</array>

@@ -267,6 +267,33 @@ public:
         std::fill(cur_fused_h_.begin(), cur_fused_h_.end(), 0.0f);
     }
 
+    struct Checkpoint {
+        int kv_pos = 0;
+        bool has_cur_h = false;
+        std::vector<float> cur_fused_h;
+        void clear() { kv_pos = 0; has_cur_h = false; cur_fused_h.clear(); }
+    };
+
+    void save_checkpoint(Checkpoint & c) const {
+        if (!loaded_ || !has_cur_h_) { c.clear(); return; }
+        c.kv_pos = kv_pos_;
+        c.has_cur_h = has_cur_h_;
+        c.cur_fused_h = cur_fused_h_;
+    }
+
+    // Restores append-only EAGLE-3 KV cursor + cur_fused_h_ if the KV prefix [0..c.kv_pos-1] is intact.
+    bool restore_checkpoint(const Checkpoint & c) {
+        if (!loaded_ || !c.has_cur_h || c.kv_pos > kv_pos_ ||
+            static_cast<int>(c.cur_fused_h.size()) != H_) {
+            reset();
+            return false;
+        }
+        kv_pos_ = c.kv_pos;
+        has_cur_h_ = true;
+        cur_fused_h_ = c.cur_fused_h;
+        return true;
+    }
+
     // Fuse `n` target tap rows [n, n_taps * H] -> out [n, H] (or passthrough if n_taps == 1)
     void fuse_taps(const float * taps, int n, float * out) {
         if (n <= 0) return;

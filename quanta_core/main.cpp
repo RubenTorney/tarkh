@@ -6,9 +6,11 @@
 #include "inkling2.hpp"
 #include "minicpm5.hpp"
 #include "minicpm5_dspark.hpp"
+#include "nanbeige.hpp"
 #include "qwen4_dflash2.hpp"
 #include "qwen4_eagle3.hpp"
 #include "qwen4_mtp.hpp"
+#include "qwen4_vision.hpp"
 #include "qwen4exp.hpp"
 
 #include <chrono>
@@ -34,10 +36,16 @@ int main(int argc, char ** argv) {
     std::string draft_model_path;
     std::string dflash2_path;
     std::string eagle3_path;
+    std::string selfspec_lora_path;
+    float selfspec_tau = 3.0f;
+    int selfspec_draft_k = 0;
     std::string draft_tap = "block-input";
     std::string hot_head_path;
     std::string prefetch_pred_path;
     std::string dspark_path;
+    std::string mmproj_path;
+    std::vector<std::string> image_paths;
+    int64_t image_max_pixels = 0;
     bool dspark_q4 = false;
     bool dspark_q4_set = false;
     float dspark_pmin = 0.35f;
@@ -49,23 +57,31 @@ int main(int argc, char ** argv) {
     int prefetch_k = 16;
     int prefetch_horizon = 0;  // 0 = auto (2 if predictor filename has 2L, else 1)
     int io_threads = 2;
+    int kv_sparse_k = 0;
     bool repack_q4_inplace = false;
     bool unpack_q4_inplace = false;
     int port = 0;
     int threads = 0;
     int decode_steps = 32;
     int repeats = 2;
+    bool repeats_set = false;
     int spec_k = 4;
     bool spec_k_set = false;
     float spec_min_p = 0.50f;
+    bool spec_min_p_set = false;
+    bool moe_k_min_set = false;
     float draft_conf = 0.35f;
 #if defined(__ANDROID__)
     int df2_vocab = 32768;
 #else
     int df2_vocab = 131072;
 #endif
+    bool df2_vocab_set = false;
     bool test_batch_parity = false;
     bool test_tree_parity = false;
+    bool loop_spec = false;
+    bool df2_q4_head = false;
+    bool cli_think = false;
     bool spec_tree = false;
     int tree_max_nodes = 12;
     float tree_branch_thresh = 0.14f;
@@ -89,12 +105,15 @@ int main(int argc, char ** argv) {
         else if (a == "--host" && i + 1 < argc) host = argv[++i];
         else if (a == "--port" && i + 1 < argc) { port = std::atoi(argv[++i]); server_mode = true; }
         else if (a == "--alias" && i + 1 < argc) alias = argv[++i];
-        else if (a == "--server") server_mode = true;
+        else if (a == "--server" || a == "--serve") server_mode = true;
+        else if ((a == "--mmproj" || a == "-mm") && i + 1 < argc) mmproj_path = argv[++i];
+        else if (a == "--image" && i + 1 < argc) image_paths.push_back(argv[++i]);
+        else if (a == "--image-max-pixels" && i + 1 < argc) image_max_pixels = std::atoll(argv[++i]);
         else if ((a == "--threads" || a == "-t") && i + 1 < argc) threads = std::atoi(argv[++i]);
         else if ((a == "--ctx" || a == "--ctx-size" || a == "-c") && i + 1 < argc) opts.max_ctx = std::atoi(argv[++i]);
-        else if (a == "--decode" && i + 1 < argc) decode_steps = std::atoi(argv[++i]);
+        else if ((a == "--decode" || a == "-n" || a == "--n-predict") && i + 1 < argc) decode_steps = std::atoi(argv[++i]);
         else if (a == "--k" && i + 1 < argc) opts.override_k = std::atoi(argv[++i]);
-        else if (a == "--repeats" && i + 1 < argc) repeats = std::atoi(argv[++i]);
+        else if (a == "--repeats" && i + 1 < argc) { repeats = std::atoi(argv[++i]); repeats_set = true; }
         else if (a == "--no-prefault") prefault = false;
         else if (a == "--no-pack-dense") opts.pack_dense = false;
         else if (a == "--pack-core-only") opts.pack_core_only = true;
@@ -106,6 +125,7 @@ int main(int argc, char ** argv) {
         else if (a == "--kv-ram-hot" && i + 1 < argc) opts.kv_ram_hot_tokens = std::atoi(argv[++i]);
         else if (a == "--kv-cold-q4") opts.kv_cold_q4 = true;
         else if (a == "--kv-k8v4") opts.kv_k8v4 = true;
+        else if (a == "--kv-sparse-k" && i + 1 < argc) { kv_sparse_k = std::atoi(argv[++i]); opts.kv_sparse_k = std::max(0, kv_sparse_k); }
         else if (a == "--ple-cache-mib" && i + 1 < argc) opts.ple_cache_mib = std::atoi(argv[++i]);
         else if (a == "--embd-cache-mib" && i + 1 < argc) opts.embd_cache_mib = std::atoi(argv[++i]);
         else if (a == "--expert-cache-mib" && i + 1 < argc) expert_cache_mib = std::atoi(argv[++i]);
@@ -129,24 +149,46 @@ int main(int argc, char ** argv) {
         else if (a == "--lookup-max-t" && i + 1 < argc) opts.lookup_max_t = std::atoi(argv[++i]);
         else if (a == "--attn-quest" && i + 1 < argc) opts.attn_quest_budget = std::atoi(argv[++i]);
         else if (a == "--moe-thresh" && i + 1 < argc) opts.moe_drop_thresh = std::atof(argv[++i]);
-        else if (a == "--moe-k-min" && i + 1 < argc) opts.moe_k_min = std::atoi(argv[++i]);
+        else if (a == "--moe-top-p" && i + 1 < argc) opts.moe_top_p = static_cast<float>(std::atof(argv[++i]));
+        else if (a == "--moe-k-min" && i + 1 < argc) { opts.moe_k_min = std::atoi(argv[++i]); moe_k_min_set = true; }
         else if (a == "--moe-spec-budget" && i + 1 < argc) opts.moe_spec_budget = std::atoi(argv[++i]);
         else if (a == "--no-tmac") opts.use_tmac = false;
+        else if (a == "--profile-detail") opts.profile_detail = true;
+        else if (a == "--vk-lock") opts.vk_lock = true;
+        else if (a == "--no-vk-lock") opts.vk_lock = false;
         else if (a == "--loop-k-decay") opts.loop_k_decay = true;
+        else if (a == "--loop-k-sched" && i + 1 < argc) {
+            std::stringstream ss(argv[++i]);
+            std::string tok;
+            int idx = 0;
+            while (std::getline(ss, tok, ',') && idx < 5) {
+                if (!tok.empty()) opts.loop_k_sched[idx] = std::atoi(tok.c_str());
+                ++idx;
+            }
+        }
+        else if (a == "--mtp-k" && i + 1 < argc) opts.mtp_k = std::atoi(argv[++i]);
+        else if (a == "--mtp-draft-vocab" && i + 1 < argc) opts.mtp_draft_vocab = std::atoi(argv[++i]);
+        else if (a == "--mtp-hot-vocab" && i + 1 < argc) opts.mtp_hot_vocab_path = argv[++i];
         else if (a == "--ctx-probe-warm") ctx_probe_warm = true;
         else if (a == "--draft-model" && i + 1 < argc) draft_model_path = argv[++i];
         else if (a == "--dflash2" && i + 1 < argc) dflash2_path = argv[++i];
         else if (a == "--eagle3" && i + 1 < argc) eagle3_path = argv[++i];
+        else if (a == "--selfspec-lora" && i + 1 < argc) selfspec_lora_path = argv[++i];
+        else if (a == "--selfspec-tau" && i + 1 < argc) selfspec_tau = static_cast<float>(std::atof(argv[++i]));
+        else if (a == "--selfspec-draft-k" && i + 1 < argc) selfspec_draft_k = std::atoi(argv[++i]);
         else if (a == "--draft-tap" && i + 1 < argc) draft_tap = argv[++i];
         else if (a == "--draft-conf" && i + 1 < argc) draft_conf = std::atof(argv[++i]);
-        else if (a == "--df2-vocab" && i + 1 < argc) df2_vocab = std::atoi(argv[++i]);
+        else if (a == "--df2-vocab" && i + 1 < argc) { df2_vocab = std::atoi(argv[++i]); df2_vocab_set = true; }
+        else if (a == "--df2-q4-head") df2_q4_head = true;
         else if (a == "--hot-head" && i + 1 < argc) hot_head_path = argv[++i];
         else if (a == "--hot-head-tau" && i + 1 < argc) opts.hot_head_tau = std::atof(argv[++i]);
         else if (a == "--mlock") lock_ram = true;
         else if (a == "--spec-k" && i + 1 < argc) { spec_k = std::atoi(argv[++i]); spec_k_set = true; }
-        else if (a == "--spec-min-p" && i + 1 < argc) spec_min_p = std::atof(argv[++i]);
+        else if (a == "--spec-min-p" && i + 1 < argc) { spec_min_p = std::atof(argv[++i]); spec_min_p_set = true; }
         else if (a == "--no-spec") { spec_k = 0; spec_k_set = true; }
         else if (a == "--test-batch-parity") test_batch_parity = true;
+        else if (a == "--loop-spec") loop_spec = true;
+        else if (a == "--think") cli_think = true;
         else if (a == "--repack-q4-inplace") repack_q4_inplace = true;
         else if (a == "--unpack-q4-inplace") unpack_q4_inplace = true;
         else if (a == "--bench-adreno") bench_adreno = true;
@@ -345,8 +387,13 @@ int main(int argc, char ** argv) {
         mopts.prefetch_pred_path = prefetch_pred_path;
         mopts.codec_spec = opts.codec_spec;
         mopts.use_tmac = opts.use_tmac;
+        mopts.vk_lock = opts.vk_lock;
         mopts.moe_spec_budget = opts.moe_spec_budget;
+        mopts.moe_top_p = opts.moe_top_p;
+        if (moe_k_min_set) mopts.moe_k_min = opts.moe_k_min;
         mopts.hot_head_tau = opts.hot_head_tau;
+        mopts.kv_k8v4 = opts.kv_k8v4;
+        mopts.kv_sparse_k = std::max(0, kv_sparse_k);
         // Auto-detect companion 2L or 1L expert_prefetch_predictor.safetensors next to the GGUF if not explicitly provided!
         if (mopts.prefetch_pred_path.empty() && (mopts.expert_cache_mib > 0 || mopts.ram_reserve_mib > 0)) {
             const size_t slash = model_path.find_last_of('/');
@@ -515,10 +562,12 @@ int main(int argc, char ** argv) {
             return 0;
         }
 
-        std::printf("quanta_core [minicpm5_moe] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) | pred=%d (h=%d, k=%d, io=%d) | e3=%d | dspark=%s | embd=%dM | codec=%s\n",
+        std::printf("quanta_core [minicpm5_moe] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | vq16=%d gemq=%d ace_p=%.2f | ctx=%d kv=%s msa2_k=%d | pin=%dM lru=%dM (%d slots) vk_lock=%dM | pred=%d (h=%d, k=%d, io=%d) | e3=%d | dspark=%s | embd=%dM | codec=%s\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
                     pool.n_threads(), cpm.config().n_layer, cpm.config().n_expert, cpm.config().n_expert_used,
-                    cpm.config().max_ctx, cpm.dense_pinned_mib(), cpm.expert_cache_mib(), cpm.expert_cache_slots(),
+                    cpm.config().q2_vq16 ? 1 : 0, cpm.config().gemq_mixed ? 1 : 0, mopts.moe_top_p,
+                    cpm.config().max_ctx, mopts.kv_k8v4 ? "k8v4" : "fp16", mopts.kv_sparse_k,
+                    cpm.dense_pinned_mib(), cpm.expert_cache_mib(), cpm.expert_cache_slots(), cpm.vk_locked_mib(),
                     cpm.prefetch_predictor_loaded() ? 1 : 0, mopts.prefetch_horizon, mopts.prefetch_k, mopts.io_threads,
                     cpm_e3.loaded() ? 1 : 0,
                     dspark.loaded() ? (std::to_string(static_cast<int>(dspark.model_mem_mib())) + "M").c_str() : "off",
@@ -841,6 +890,297 @@ int main(int argc, char ** argv) {
         return 0;
     }
 
+    // Auto-dispatch Nanbeige4.3-3B (`nanbeige`) -> dedicated Looped Transformer + TileQ4_K_4r + 6x GQA FlashAttention engine!
+    if (arch_name == "nanbeige") {
+        qc::NanbeigeEngine nb(gguf, pool, opts);
+        qc::BpeTokenizer tok;
+        tok.load(gguf);
+        if (codec_sliced) nb.init_script_codec(tok, opts.codec_spec);
+
+        if (test_batch_parity) {
+            std::vector<int32_t> test_ids = tok.encode(
+                "<|im_start|>user\nWrite a Python function to compute Fibonacci.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n", true);
+            const int N = static_cast<int>(test_ids.size());
+            std::vector<std::vector<float>> ref_lg(static_cast<size_t>(N));
+            nb.reset_state();
+            for (int i = 0; i < N; ++i) {
+                nb.step(test_ids[static_cast<size_t>(i)], true);
+                ref_lg[static_cast<size_t>(i)] = nb.logits();
+            }
+            nb.reset_state();
+            nb.step_batch(test_ids.data(), N, 0);
+            float max_diff_all = 0.0f;
+            int top_match = 0;
+            for (int i = 0; i < N; ++i) {
+                int r_top = static_cast<int>(std::max_element(ref_lg[i].begin(), ref_lg[i].end()) - ref_lg[i].begin());
+                int g_top = static_cast<int>(std::max_element(nb.batch_logits()[i].begin(), nb.batch_logits()[i].end()) - nb.batch_logits()[i].begin());
+                if (r_top == g_top) ++top_match;
+                float md = 0.0f;
+                for (size_t j = 0; j < ref_lg[i].size(); ++j) {
+                    md = std::max(md, std::fabs(ref_lg[i][j] - nb.batch_logits()[i][j]));
+                }
+                max_diff_all = std::max(max_diff_all, md);
+            }
+            std::printf("[nanbeige-parity] %d/%d top-1 match | max_abs_diff=%.6f\n", top_match, N, max_diff_all);
+            return (top_match == N && max_diff_all < 1e-2f) ? 0 : 1;
+        }
+
+        const double load_s = std::chrono::duration<double>(Clock::now() - t0).count();
+        std::printf("quanta_core [nanbeige] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%dx%d=%d H=%d FF=%d head=%d/%d | skip_loop_norm=%d | ctx=%d k8v4=%d | pack_q4k=%d pack_q6k=%d pack_q40=%d | codec=%s\n",
+                    model_path.c_str(), gguf.file_size() / (1024.0 * 1024.0 * 1024.0), load_s,
+                    pool.n_threads(), nb.config().n_layer_phys, nb.config().num_loops, nb.config().n_layer,
+                    nb.config().n_embd, nb.config().n_ff, nb.config().n_head, nb.config().n_head_kv,
+                    nb.config().skip_loop_final_norm ? 1 : 0, nb.config().max_ctx, opts.kv_k8v4 ? 1 : 0,
+                    nb.packed_q4k_count(), nb.packed_q6k_count(), nb.packed_q40_count(), opts.codec_spec.c_str());
+        std::fflush(stdout);
+
+        qc::Qwen4Dflash2Drafter nb_df2;
+        if (!dflash2_path.empty() && spec_k > 0) {
+            if (!spec_k_set) spec_k = 5;
+            auto td0 = Clock::now();
+            const int nb_df2_vocab = df2_vocab_set ? df2_vocab : 0;
+            if (nb_df2.load(dflash2_path, nb.tok_embd_tensor(), nb.output_tensor(), pool, nb_df2_vocab,
+                            [&nb](int32_t tid, float * dst) { nb.read_tok_embd(tid, dst); })) {
+                const bool blk_in = (draft_tap == "block-input" || draft_tap == "block_input" || draft_tap == "block");
+                nb.set_df2_taps(nb_df2.tap_layers(), blk_in);
+                if (!df2_q4_head && nb.codec_out_q6k()) {
+                    nb_df2.set_shared_q6k_head(nb.codec_out_q6k(), nb.codec_out_ids_ptr(), nb.codec_active_n());
+                }
+                if (nb.codec_active_ptr()) {
+                    nb_df2.set_codec_mask(nb.codec_active_ptr(), nb.codec_active_len(), df2_q4_head);
+                }
+                double td_s = std::chrono::duration<double>(Clock::now() - td0).count();
+                std::printf("quanta_core [nanbeige] loaded DFlash2 drafter %s in %.2fs (B=%d, spec_k=%d, conf=%.2f, tap=%s, vocab=%d, head=%s, prepack=%d)\n",
+                            dflash2_path.c_str(), td_s, nb_df2.block_size(), spec_k, draft_conf,
+                            blk_in ? "block-input" : "output", nb_df2.draft_vocab(),
+                            df2_q4_head ? "q4_0-t2" : (nb.codec_out_q6k() ? "shared-q6k-t1" : "raw"),
+                            nb_df2.prepacked() ? 1 : 0);
+                std::fflush(stdout);
+            }
+        }
+
+        if (server_mode) {
+            if (port <= 0) port = 8080;
+            const char * env_key = std::getenv("LLAMA_API_KEY");
+            qc::QuantaHttpServer<qc::NanbeigeEngine> srv(
+                nb, tok, alias, nb.config().max_ctx, env_key ? env_key : "", slot_save_path, nullptr, &pool,
+                spec_k, spec_min_p, nullptr, opts.lookup_max_t,
+                nb_df2.loaded() ? &nb_df2 : nullptr, draft_conf, false);
+            return srv.run(host, port);
+        }
+
+        if (prompt_ids.empty()) {
+            std::string full_prompt;
+            if (!prompt_text.empty()) {
+                if (prompt_text.find("<|im_start|>") != std::string::npos) {
+                    full_prompt = prompt_text;
+                } else {
+                    full_prompt = "<|im_start|>user\n" + prompt_text + "<|im_end|>\n<|im_start|>assistant\n";
+                    full_prompt += cli_think ? "<think>\n" : "<think>\n\n</think>\n\n";
+                }
+            } else {
+                full_prompt = "<|im_start|>user\nWrite a concise Python function implementing binary search.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+            }
+            prompt_ids = tok.encode(full_prompt, true);
+        }
+
+        const int32_t eos_id = tok.eos_id();
+        const int32_t im_end_id = tok.find_token("<|im_end|>");
+        for (int r = 0; r < repeats; ++r) {
+            nb.reset_state();
+            nb.reset_profile();
+            const long f0 = read_majflt();
+            auto tp0 = Clock::now();
+            nb.step_batch(prompt_ids.data(), static_cast<int>(prompt_ids.size()),
+                          static_cast<int>(prompt_ids.size()) - 1);
+            auto tp1 = Clock::now();
+            const long f1 = read_majflt();
+            const double pp_s = std::chrono::duration<double>(tp1 - tp0).count();
+            if (nb_df2.loaded()) {
+                nb_df2.reset();
+                nb_df2.update_context(nb.batch_taps().data(), static_cast<int>(prompt_ids.size()), 0);
+            }
+
+            nb.reset_profile();
+            std::vector<int32_t> gen;
+            gen.reserve(static_cast<size_t>(decode_steps));
+            int32_t next_id = static_cast<int32_t>(std::max_element(nb.logits().begin(), nb.logits().end()) - nb.logits().begin());
+            auto tg0 = Clock::now();
+
+            int l0_drafted = 0, l0_accepted = 0, l0_rounds = 0;
+            double df2_draft_ms = 0.0, df2_ctx_ms = 0.0, df2_ver_ms = 0.0;
+            if (nb_df2.loaded()) {
+                nb.begin_active();
+                int32_t cand[16];
+                float df2_ema_acc = static_cast<float>(std::max(1, spec_k));
+                while (static_cast<int>(gen.size()) < decode_steps && nb.pos() + nb_df2.block_size() + 2 < nb.config().max_ctx) {
+                    if (next_id == eos_id || (im_end_id >= 0 && next_id == im_end_id)) break;
+                    gen.push_back(next_id);
+                    if (static_cast<int>(gen.size()) >= decode_steps) break;
+
+                    const int base_pos = nb.pos();
+                    const int rem = decode_steps - static_cast<int>(gen.size());
+                    const int eff_k = (draft_conf > 0.0f && spec_k > 2)
+                        ? std::clamp(static_cast<int>(std::ceil(df2_ema_acc)) + 1, 2, spec_k)
+                        : spec_k;
+                    const int k_try = std::min({nb_df2.max_drafts(), eff_k, std::max(1, rem)});
+                    cand[0] = next_id;
+                    auto tdr0 = Clock::now();
+                    const int n_draft = nb_df2.draft(next_id, base_pos, k_try, cand + 1, nullptr, draft_conf);
+                    df2_draft_ms += std::chrono::duration<double, std::milli>(Clock::now() - tdr0).count();
+                    if (n_draft <= 0) {
+                        auto tv0 = Clock::now();
+                        nb.step(next_id, true);
+                        df2_ver_ms += std::chrono::duration<double, std::milli>(Clock::now() - tv0).count();
+                        auto tc0 = Clock::now();
+                        nb_df2.update_context(nb.batch_taps().data(), 1, base_pos);
+                        df2_ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                        ++l0_rounds;
+                        next_id = static_cast<int32_t>(std::max_element(nb.logits().begin(), nb.logits().end()) - nb.logits().begin());
+                        continue;
+                    }
+                    const int B = 1 + n_draft;
+                    l0_drafted += n_draft;
+                    ++l0_rounds;
+                    auto tv0 = Clock::now();
+                    nb.step_batch(cand, B, 0);
+                    df2_ver_ms += std::chrono::duration<double, std::milli>(Clock::now() - tv0).count();
+
+                    int n_acc = 0;
+                    int32_t bonus = -1;
+                    bool stopped = false;
+                    for (int k = 0; k < n_draft; ++k) {
+                        const auto & lg = nb.batch_logits()[static_cast<size_t>(k)];
+                        const int32_t tgt = static_cast<int32_t>(std::max_element(lg.begin(), lg.end()) - lg.begin());
+                        if (tgt == cand[k + 1]) {
+                            ++n_acc;
+                            ++l0_accepted;
+                            if (tgt == eos_id || (im_end_id >= 0 && tgt == im_end_id)) {
+                                stopped = true;
+                                break;
+                            }
+                            gen.push_back(tgt);
+                            if (static_cast<int>(gen.size()) >= decode_steps) {
+                                stopped = true;
+                                break;
+                            }
+                        } else {
+                            bonus = tgt;
+                            break;
+                        }
+                    }
+                    nb.restore_batch_step(n_acc);
+                    df2_ema_acc = 0.70f * df2_ema_acc + 0.30f * static_cast<float>(n_acc);
+                    if (n_acc == n_draft && n_draft < spec_k) {
+                        df2_ema_acc = std::max(df2_ema_acc, static_cast<float>(n_draft) + 1.0f);
+                    }
+                    if (stopped) break;
+                    auto tc0 = Clock::now();
+                    nb_df2.update_context(nb.batch_taps().data(), 1 + n_acc, base_pos);
+                    df2_ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                    if (bonus >= 0) {
+                        next_id = bonus;
+                    } else {
+                        const auto & lg = nb.batch_logits()[static_cast<size_t>(n_draft)];
+                        next_id = static_cast<int32_t>(std::max_element(lg.begin(), lg.end()) - lg.begin());
+                    }
+                }
+                nb.end_active();
+            } else if (loop_spec && nb.config().num_loops >= 2) {
+                const int K_d = std::max(1, std::min(6, spec_k));
+                const int H = nb.config().n_embd;
+                std::vector<float> h0_buf(static_cast<size_t>(K_d + 1) * H);
+                std::vector<int32_t> draft_toks(static_cast<size_t>(K_d + 1));
+                while (static_cast<int>(gen.size()) < decode_steps && nb.pos() + K_d + 2 < nb.config().max_ctx) {
+                    if (next_id == eos_id || (im_end_id >= 0 && next_id == im_end_id)) break;
+                    gen.push_back(next_id);
+                    if (static_cast<int>(gen.size()) >= decode_steps) break;
+
+                    const int start_p = nb.pos();
+                    draft_toks[0] = next_id;
+                    for (int k = 0; k < K_d; ++k) {
+                        draft_toks[k + 1] = nb.step_loop0_only(draft_toks[k], start_p + k,
+                                                               h0_buf.data() + static_cast<size_t>(k) * H, true);
+                    }
+                    nb.step_loop0_only(draft_toks[K_d], start_p + K_d,
+                                       h0_buf.data() + static_cast<size_t>(K_d) * H, false);
+                    nb.verify_from_loop1_batch(h0_buf.data(), K_d + 1);
+                    l0_drafted += K_d;
+                    ++l0_rounds;
+
+                    int32_t bonus = -1;
+                    bool stopped = false;
+                    for (int k = 0; k < K_d; ++k) {
+                        const auto & lg = nb.batch_logits()[static_cast<size_t>(k)];
+                        const int32_t tgt = static_cast<int32_t>(std::max_element(lg.begin(), lg.end()) - lg.begin());
+                        if (tgt == draft_toks[k + 1]) {
+                            ++l0_accepted;
+                            if (tgt == eos_id || (im_end_id >= 0 && tgt == im_end_id)) {
+                                nb.restore_batch_step(k);
+                                stopped = true;
+                                break;
+                            }
+                            gen.push_back(tgt);
+                            if (static_cast<int>(gen.size()) >= decode_steps) {
+                                nb.restore_batch_step(k + 1);
+                                stopped = true;
+                                break;
+                            }
+                        } else {
+                            nb.restore_batch_step(k);
+                            bonus = tgt;
+                            break;
+                        }
+                    }
+                    if (stopped) break;
+                    if (bonus >= 0) {
+                        next_id = bonus;
+                    } else {
+                        const auto & lg = nb.batch_logits()[static_cast<size_t>(K_d)];
+                        next_id = static_cast<int32_t>(std::max_element(lg.begin(), lg.end()) - lg.begin());
+                    }
+                }
+            } else {
+                for (int s = 0; s < decode_steps; ++s) {
+                    if (next_id == eos_id || (im_end_id >= 0 && next_id == im_end_id)) break;
+                    gen.push_back(next_id);
+                    if (s + 1 == decode_steps || nb.pos() >= nb.config().max_ctx - 1) break;
+                    nb.step(next_id, true);
+                    next_id = static_cast<int32_t>(std::max_element(nb.logits().begin(), nb.logits().end()) - nb.logits().begin());
+                }
+            }
+            auto tg1 = Clock::now();
+            const long f2 = read_majflt();
+            const double tg_s = std::max(1e-6, std::chrono::duration<double>(tg1 - tg0).count());
+            if (r == 0) {
+                std::printf("[nanbeige] output: %s\n", tok.decode(gen).c_str());
+            }
+            std::printf("[nanbeige%s] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%zu tok, majflt=%ld)",
+                        nb_df2.loaded() ? "+DFlash2" : (loop_spec ? "+LoopSpec" : ""),
+                        r + 1, prompt_ids.size() / std::max(1e-6, pp_s), prompt_ids.size(), f1 - f0,
+                        gen.size() / tg_s, gen.size(), f2 - f1);
+            if ((nb_df2.loaded() || loop_spec) && l0_rounds > 0) {
+                std::printf(" | acc=%d/%d (%.1f%%) mean_len=%.2f",
+                            l0_accepted, l0_drafted, 100.0 * l0_accepted / std::max(1, l0_drafted),
+                            static_cast<double>(gen.size()) / l0_rounds);
+                if (nb_df2.loaded()) {
+                    std::printf(" | draft=%.1fms ctx=%.1fms ver=%.1fms/rd",
+                                df2_draft_ms / l0_rounds, df2_ctx_ms / l0_rounds, df2_ver_ms / l0_rounds);
+                }
+            }
+            if (opts.profile_detail && nb.profile().steps > 0) {
+                const auto & pr = nb.profile();
+                const double inv = 1.0 / pr.steps;
+                std::printf("\n  [profile-detail] steps=%d | attn_proj=%.1fms attn_kv=%.1fms ffn=%.1fms lm_head=%.1fms norm=%.1fms (sum=%.1fms/step)",
+                            pr.steps, pr.attn_proj_ms * inv, pr.attn_kv_ms * inv, pr.ffn_ms * inv,
+                            pr.lm_head_ms * inv, pr.norm_ms * inv,
+                            (pr.attn_proj_ms + pr.attn_kv_ms + pr.ffn_ms + pr.lm_head_ms + pr.norm_ms) * inv);
+            }
+            std::printf("\n");
+        }
+        return 0;
+    }
+
     // Auto-dispatch Qwen4Exp (Qwen4-35B-A3B / Qwen3.8-Flash-Next) -> dedicated Zero-LUT NEON/i8mm + pread PLE engine!
     if (arch_name == "qwen4exp") {
         qc::Qwen4ExpEngine q4(gguf, pool, opts);
@@ -967,6 +1307,17 @@ int main(int argc, char ** argv) {
             qc::Qwen4Dflash2Drafter srv_df2;
             qc::Qwen4Eagle3Drafter srv_e3;
             qc::Qwen4MtpDrafter srv_mtp;
+            qc::Qwen4Vision srv_vision;
+            if (!mmproj_path.empty()) {
+                auto tv0 = Clock::now();
+                srv_vision.load(mmproj_path, image_max_pixels);
+                double tv_s = std::chrono::duration<double>(Clock::now() - tv0).count();
+                std::printf("quanta_core [qwen4exp] server loaded vision mmproj %s in %.2fs (L=%d, H=%d, patch=%d, merge=%d, proj=%d, max_px=%lld)\n",
+                            mmproj_path.c_str(), tv_s,
+                            srv_vision.config().n_layer, srv_vision.config().n_embd,
+                            srv_vision.config().patch_size, srv_vision.config().spatial_merge_size,
+                            srv_vision.config().projection_dim, static_cast<long long>(srv_vision.config().max_pixels));
+            }
             if (!eagle3_path.empty() && spec_k > 0) {
                 if (!spec_k_set) spec_k = 5;
                 if (srv_e3.load(eagle3_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, opts.max_ctx,
@@ -985,17 +1336,21 @@ int main(int argc, char ** argv) {
                                 dflash2_path.c_str(), srv_df2.block_size(), spec_k, draft_conf, spec_tree ? 1 : 0, tree_max_nodes, blk_in ? "block-input" : "output", srv_df2.draft_vocab(), srv_df2.prepacked() ? 1 : 0);
                 }
             } else if (!draft_model_path.empty() && spec_k > 0) {
+                if (!spec_min_p_set) spec_min_p = 0.35f;
                 srv_mtp.load(draft_model_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, opts.max_ctx,
-                             q4.config().rms_eps, q4.config().rope_theta, q4.config().n_rot, 16384);
-                std::printf("quanta_core [qwen4exp] server loaded native MTP drafter %s (spec_k=%d, min_p=%.2f)\n",
-                            draft_model_path.c_str(), spec_k, spec_min_p);
+                             q4.config().rms_eps, q4.config().rope_theta, q4.config().n_rot,
+                             opts.mtp_draft_vocab, opts.mtp_k, opts.mtp_hot_vocab_path);
+                std::printf("quanta_core [qwen4exp] server loaded native MTP drafter %s (spec_k=%d, min_p=%.2f, q2_sym=%d, vq16=%d, had=%d, k=%d, hot_v=%d, packed=%zu)\n",
+                            draft_model_path.c_str(), spec_k, spec_min_p, srv_mtp.q2_sym() ? 1 : 0,
+                            srv_mtp.q2_vq16() ? 1 : 0, srv_mtp.has_hadamard() ? 1 : 0, srv_mtp.expert_used_count(),
+                            srv_mtp.hot_vocab_size(), srv_mtp.packed_count());
             }
             auto t1 = Clock::now();
             double load_s = std::chrono::duration<double>(t1 - t0).count();
-            std::printf("quanta_core [qwen4exp] server loaded %s (%.2f GiB) in %.2fs | threads=%d | E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d | E3=%d | DF2=%d (tree=%d) | MTP=%d | lookup=%d\n",
+            std::printf("quanta_core [qwen4exp] server loaded %s (%.2f GiB) in %.2fs | threads=%d | E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) vk_lock=%dM | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d | E3=%d | DF2=%d (tree=%d) | MTP=%d | lookup=%d\n",
                         model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
                         pool.n_threads(), q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
-                        q4.dense_pinned_mib(), q4.expert_cache_mib(), q4.expert_cache_slots(),
+                        q4.dense_pinned_mib(), q4.expert_cache_mib(), q4.expert_cache_slots(), q4.vk_locked_mib(),
                         q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, q4.embd_cache_enabled() ? opts.embd_cache_mib : 0,
                         q4.latin_active() ? opts.codec_spec.c_str() : "full", q4.config().hadamard_moe_mask, opts.kv_k8v4 ? 1 : 0,
                         srv_e3.loaded() ? 1 : 0, srv_df2.loaded() ? 1 : 0, spec_tree ? 1 : 0, srv_mtp.loaded() ? 1 : 0, opts.lookup_max_t);
@@ -1008,12 +1363,21 @@ int main(int argc, char ** argv) {
                                                             opts.lookup_max_t,
                                                             srv_df2.loaded() ? &srv_df2 : nullptr,
                                                             draft_conf, spec_tree, tree_max_nodes, tree_branch_thresh,
-                                                            srv_e3.loaded() ? &srv_e3 : nullptr);
+                                                            srv_e3.loaded() ? &srv_e3 : nullptr,
+                                                            nullptr, 3.0f,
+                                                            srv_vision.loaded() ? &srv_vision : nullptr);
             return server.run(host, port);
         }
+        qc::BpeTokenizer cli_tok;
+        bool cli_tok_loaded = false;
+        auto ensure_cli_tok = [&]() {
+            if (!cli_tok_loaded) {
+                cli_tok.load(gguf);
+                cli_tok_loaded = true;
+            }
+        };
         if (codec_sliced) {
-            qc::BpeTokenizer cli_tok;
-            cli_tok.load(gguf);
+            ensure_cli_tok();
             q4.init_script_codec(cli_tok, opts.codec_spec);
             const auto & ls = q4.latin_stats();
             std::printf("quanta_core [qwen4exp] --codec %s active: %d/%d tok (%.1f%%), cold groups %d/%d (%.1f%%), evicted %.1f MiB unused script pages\n",
@@ -1023,7 +1387,67 @@ int main(int argc, char ** argv) {
         }
         auto t1 = Clock::now();
         double load_s = std::chrono::duration<double>(t1 - t0).count();
-        if (prompt_ids.empty()) prompt_ids = {785, 3974, 13876};
+        qc::Qwen4Vision cli_vision;
+        std::vector<qc::Qwen4EncodedImage> cli_enc;
+        std::vector<qc::Qwen4ExpEngine::ImageSpan> cli_mm_spans;
+        if (!mmproj_path.empty()) {
+            auto tv0 = Clock::now();
+            cli_vision.load(mmproj_path, image_max_pixels);
+            double tv_s = std::chrono::duration<double>(Clock::now() - tv0).count();
+            std::printf("quanta_core [qwen4exp] loaded vision mmproj %s in %.2fs (L=%d, H=%d, patch=%d, merge=%d, proj=%d, max_px=%lld)\n",
+                        mmproj_path.c_str(), tv_s,
+                        cli_vision.config().n_layer, cli_vision.config().n_embd,
+                        cli_vision.config().patch_size, cli_vision.config().spatial_merge_size,
+                        cli_vision.config().projection_dim, static_cast<long long>(cli_vision.config().max_pixels));
+        }
+        if (!image_paths.empty()) {
+            if (!cli_vision.loaded()) {
+                std::fprintf(stderr, "ERROR: --image specified without --mmproj <path.gguf>\n");
+                return 1;
+            }
+            if (!repeats_set) repeats = 1;
+            ensure_cli_tok();
+            cli_enc.reserve(image_paths.size());
+            for (size_t k = 0; k < image_paths.size(); ++k) {
+                auto enc = cli_vision.encode_file(image_paths[k], pool);
+                std::printf("quanta_core [qwen4-vision] image %zu/%zu %s: %dx%d -> %dx%d (grid %dx%d = %d tok) encoded in %.1f ms\n",
+                            k + 1, image_paths.size(), image_paths[k].c_str(),
+                            enc.orig_w, enc.orig_h, enc.resized_w, enc.resized_h,
+                            enc.grid_h, enc.grid_w, enc.n_tokens(), enc.encode_ms);
+                std::fflush(stdout);
+                cli_enc.push_back(std::move(enc));
+            }
+            int32_t id_image_pad = cli_tok.find_token("<|image_pad|>");
+            if (id_image_pad < 0) id_image_pad = q4.config().ple_image_token_id;
+            prompt_ids.clear();
+            auto append_toks = [&](const std::string & s) {
+                auto ids = cli_tok.encode(s, true);
+                prompt_ids.insert(prompt_ids.end(), ids.begin(), ids.end());
+            };
+            append_toks("<|im_start|>user\n");
+            for (const auto & enc : cli_enc) {
+                append_toks("<|vision_start|>");
+                qc::Qwen4ExpEngine::ImageSpan sp;
+                sp.start_idx = static_cast<int>(prompt_ids.size());
+                sp.grid_t = enc.grid_t;
+                sp.grid_h = enc.grid_h;
+                sp.grid_w = enc.grid_w;
+                sp.embd = enc.embeddings.data();
+                cli_mm_spans.push_back(sp);
+                prompt_ids.insert(prompt_ids.end(), static_cast<size_t>(enc.n_tokens()), id_image_pad);
+                append_toks("<|vision_end|>");
+            }
+            const std::string uq = prompt_text.empty() ? "Describe this image concisely." : prompt_text;
+            append_toks(uq + "<|im_end|>\n<|im_start|>assistant\n<think></think>");
+        } else if (prompt_ids.empty()) {
+            if (!prompt_text.empty()) {
+                ensure_cli_tok();
+                const std::string pstr = "<|im_start|>user\n" + prompt_text + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+                prompt_ids = cli_tok.encode(pstr, true);
+            } else {
+                prompt_ids = {785, 3974, 13876};
+            }
+        }
         if (dflash2_path.empty() && draft_model_path.size() >= 5 &&
             draft_model_path.substr(draft_model_path.size() - 5) == ".pack") {
             dflash2_path = draft_model_path;
@@ -1055,20 +1479,25 @@ int main(int argc, char ** argv) {
                             blk_in ? "block-input" : "output", df2.draft_vocab(), df2.prepacked() ? 1 : 0);
             }
         } else if (!draft_model_path.empty() && spec_k > 0) {
+            if (!spec_min_p_set) spec_min_p = 0.35f;
             auto tm0 = Clock::now();
             mtp.load(draft_model_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, opts.max_ctx,
-                     q4.config().rms_eps, q4.config().rope_theta, q4.config().n_rot, 16384);
+                     q4.config().rms_eps, q4.config().rope_theta, q4.config().n_rot,
+                     opts.mtp_draft_vocab, opts.mtp_k, opts.mtp_hot_vocab_path);
             double mtp_s = std::chrono::duration<double>(Clock::now() - tm0).count();
-            std::printf("quanta_core [qwen4exp] loaded native MTP drafter %s in %.2fs (spec_k=%d, min_p=%.2f, draft_vocab=16384)\n",
-                        draft_model_path.c_str(), mtp_s, spec_k, spec_min_p);
+            std::printf("quanta_core [qwen4exp] loaded native MTP drafter %s in %.2fs (spec_k=%d, min_p=%.2f, q2_sym=%d, vq16=%d, had=%d, k=%d, hot_v=%d, packed=%zu)\n",
+                        draft_model_path.c_str(), mtp_s, spec_k, spec_min_p, mtp.q2_sym() ? 1 : 0,
+                        mtp.q2_vq16() ? 1 : 0, mtp.has_hadamard() ? 1 : 0, mtp.expert_used_count(),
+                        mtp.hot_vocab_size(), mtp.packed_count());
         }
-        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | ctx=%d | pin=%dM lru=%dM (%d slots) | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d | lookup=%d | E3=%d | DF2=%d | prepack=%d pack_q4=%d | adreno=%d\n",
+        std::printf("quanta_core [qwen4exp] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%d E=%d K=%d | vq16=%d gemq=%d | ctx=%d | pin=%dM lru=%dM (%d slots) vk_lock=%dM | PLE=%d (%dM) | embd=%dM | codec=%s | had=%u | k8v4=%d qsa_k=%d | lookup=%d | E3=%d | DF2=%d | prepack=%d pack_q4=%d | adreno=%d\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s, pool.n_threads(),
-                    q4.config().n_layer, q4.config().n_expert, q4.config().n_expert_used, opts.max_ctx,
-                    q4.dense_pinned_mib(), q4.expert_cache_mib(), q4.expert_cache_slots(),
+                    q4.config().n_layer, q4.config().n_expert, q4.config().n_expert_used,
+                    q4.config().q2_vq16 ? 1 : 0, q4.config().gemq_mixed ? 1 : 0, opts.max_ctx,
+                    q4.dense_pinned_mib(), q4.expert_cache_mib(), q4.expert_cache_slots(), q4.vk_locked_mib(),
                     q4.config().has_ple ? 1 : 0, opts.ple_cache_mib, q4.embd_cache_enabled() ? opts.embd_cache_mib : 0,
                     q4.latin_active() ? opts.codec_spec.c_str() : "full", q4.config().hadamard_moe_mask,
-                    opts.kv_k8v4 ? 1 : 0, opts.lookup_max_t,
+                    opts.kv_k8v4 ? 1 : 0, opts.kv_sparse_k, opts.lookup_max_t,
                     e3.loaded() ? 1 : 0, df2.loaded() ? 1 : 0, q4.prepacked_q4() ? 1 : 0, q4.packed_q4_count(), q4.adreno_active() ? 1 : 0);
         std::fflush(stdout);
         qc::SuffixDrafterV5 suffix;
@@ -1082,7 +1511,11 @@ int main(int argc, char ** argv) {
             long flt0 = read_majflt();
             auto tp0 = Clock::now();
             const int P = static_cast<int>(prompt_ids.size());
-            q4.step_batch(prompt_ids.data(), P, P - 1, mtp.loaded());
+            if (!cli_mm_spans.empty()) {
+                q4.step_batch_mm(prompt_ids.data(), P, cli_mm_spans, P - 1, mtp.loaded());
+            } else {
+                q4.step_batch(prompt_ids.data(), P, P - 1, mtp.loaded());
+            }
             if (df2.loaded()) {
                 df2.update_context(q4.batch_taps().data(), P, 0);
             }
@@ -1099,16 +1532,20 @@ int main(int argc, char ** argv) {
             auto td0 = Clock::now();
             int total_drafted = 0, total_accepted = 0, verify_steps = 0, plain_steps = 0, suffix_rds = 0, df2_rds = 0;
             double df2_draft_ms = 0.0, df2_ctx_ms = 0.0, verify_ms = 0.0;
-            const bool use_spec = (spec_k > 0) && (e3.loaded() || df2.loaded() || mtp.loaded() || opts.lookup_max_t > 0);
+            const bool use_spec = cli_mm_spans.empty() && (spec_k > 0) && (e3.loaded() || df2.loaded() || mtp.loaded() || opts.lookup_max_t > 0);
             if (use_spec) {
                 std::vector<int32_t> hist = prompt_ids;
                 std::vector<float> cur_h;
                 if (mtp.loaded()) {
-                    for (int i = 0; i + 1 < P; ++i) {
-                        mtp.step(prompt_ids[i + 1], q4.batch_res_hc()[i].data(), i, false);
+                    mtp.register_prompt_tokens(prompt_ids.data(), P);
+                    if (P > 1) {
+                        std::vector<const float *> phs(static_cast<size_t>(P - 1));
+                        for (int i = 0; i + 1 < P; ++i) phs[i] = q4.batch_res_hc()[i].data();
+                        mtp.step_batch_sync(prompt_ids.data() + 1, phs.data(), P - 1, 0);
                     }
                     cur_h = q4.batch_res_hc()[P - 1];
                 }
+                q4.begin_active();
                 while (static_cast<int>(gen_ids.size()) < decode_steps) {
                     const int base_pos = q4.pos();
                     const int rem = decode_steps - static_cast<int>(gen_ids.size());
@@ -1117,6 +1554,7 @@ int main(int argc, char ** argv) {
                     int n_draft = 0;
                     bool used_suffix = false;
                     bool used_tree = false;
+                    bool mtp_pos_synced = false;
                     qc::SpecTree tree {};
 
                     if (opts.lookup_max_t > 0 && rem > 1) {
@@ -1153,21 +1591,29 @@ int main(int argc, char ** argv) {
                         const int k_try = std::min({64, spec_k, std::max(1, rem - 1)});
                         const float * h_in = cur_h.data();
                         int32_t tok_in = next_id;
+                        auto tdr0 = Clock::now();
                         for (int k = 0; k < k_try; ++k) {
                             float conf = 1.0f;
                             int32_t d = mtp.step(tok_in, h_in, base_pos - 1 + k, true, &conf);
+                            if (k == 0) mtp_pos_synced = true;
+                            if (k == 0 && conf < spec_min_p * 0.40f) break;
+                            if (k >= 1 && conf < spec_min_p) break;
                             cand[1 + n_draft] = d;
                             ++n_draft;
-                            if (k + 1 < k_try && conf < spec_min_p) break;
                             tok_in = d;
                             h_in = mtp.last_res_hc().data();
                         }
+                        df2_draft_ms += std::chrono::duration<double, std::milli>(Clock::now() - tdr0).count();
                     }
 
                     if (n_draft == 0) {
                         if (mtp.loaded() && base_pos > 0) {
-                            mtp.truncate_kv(base_pos - 1);
-                            mtp.step(next_id, cur_h.data(), base_pos - 1, false);
+                            if (mtp_pos_synced) {
+                                mtp.truncate_kv(base_pos);
+                            } else {
+                                mtp.truncate_kv(base_pos - 1);
+                                mtp.step(next_id, cur_h.data(), base_pos - 1, false);
+                            }
                         }
                         q4.step(next_id, true);
                         if (df2.loaded()) {
@@ -1287,23 +1733,40 @@ int main(int argc, char ** argv) {
                     }
                     suffix.note_accept(used_suffix ? n_acc : 0);
                     if (mtp.loaded() && base_pos > 0) {
+                        auto tc0 = Clock::now();
                         if (used_suffix) {
                             mtp.truncate_kv(base_pos - 1);
-                            mtp.step(cand[0], cur_h.data(), base_pos - 1, false);
+                            int32_t sync_toks[65];
+                            const float * sync_hs[65];
+                            sync_toks[0] = cand[0];
+                            sync_hs[0] = cur_h.data();
+                            for (int j = 0; j < n_acc; ++j) {
+                                sync_toks[1 + j] = cand[j + 1];
+                                sync_hs[1 + j] = q4.batch_res_hc()[j].data();
+                            }
+                            mtp.step_batch_sync(sync_toks, sync_hs, 1 + n_acc, base_pos - 1);
                         } else {
                             mtp.truncate_kv(base_pos);
+                            if (n_acc > 0) {
+                                const float * sync_hs[65];
+                                for (int j = 0; j < n_acc; ++j) sync_hs[j] = q4.batch_res_hc()[j].data();
+                                mtp.step_batch_sync(cand + 1, sync_hs, n_acc, base_pos);
+                            }
                         }
-                        for (int j = 0; j < n_acc; ++j) {
-                            mtp.step(cand[j + 1], q4.batch_res_hc()[j].data(), base_pos + j, false);
-                        }
+                        df2_ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                         cur_h = q4.batch_res_hc()[n_acc];
                     }
                     next_id = bonus;
                 }
+                q4.end_active();
             } else {
+                const int32_t cli_im_end = cli_tok_loaded ? cli_tok.find_token("<|im_end|>") : -1;
+                const int32_t cli_eos = cli_tok_loaded ? cli_tok.eos_id() : -1;
                 for (int s = 1; s < decode_steps; ++s) {
+                    if (!cli_mm_spans.empty() && (next_id == cli_im_end || next_id == cli_eos)) break;
                     q4.step(next_id, true);
                     next_id = q4.argmax_logit();
+                    if (!cli_mm_spans.empty() && (next_id == cli_im_end || next_id == cli_eos)) break;
                     gen_ids.push_back(next_id);
                 }
             }
@@ -1311,9 +1774,13 @@ int main(int argc, char ** argv) {
             long flt2 = read_majflt();
             double tg_s = std::chrono::duration<double>(td1 - td0).count();
             if (r == 0) {
-                std::printf("[qwen4exp] gen_ids:");
-                for (auto id : gen_ids) std::printf(" %d", id);
-                std::printf("\n");
+                if (cli_tok_loaded) {
+                    std::printf("[qwen4exp] output: %s\n", cli_tok.decode(gen_ids).c_str());
+                } else {
+                    std::printf("[qwen4exp] gen_ids:");
+                    for (auto id : gen_ids) std::printf(" %d", id);
+                    std::printf("\n");
+                }
             }
             const int gen_steps = std::max(1, static_cast<int>(gen_ids.size()) - 1);
             const auto & pr = q4.profile();
@@ -1328,9 +1795,25 @@ int main(int argc, char ** argv) {
                             total_accepted, total_drafted, 100.0 * total_accepted / std::max(1, total_drafted),
                             static_cast<double>(gen_steps) / std::max(1, verify_steps + plain_steps),
                             suffix_rds, df2_rds,
-                            df2_rds > 0 ? df2_draft_ms / df2_rds : 0.0,
+                            df2_rds > 0 ? df2_draft_ms / df2_rds : (verify_steps > 0 ? df2_draft_ms / verify_steps : 0.0),
                             verify_steps > 0 ? df2_ctx_ms / verify_steps : 0.0,
                             verify_steps > 0 ? verify_ms / verify_steps : 0.0);
+                if (opts.profile_detail && pr.b_rounds > 0) {
+                    const double inv_r = 1.0 / pr.b_rounds;
+                    const double sum_b = pr.b_ple_ms + pr.b_hc_ms + pr.b_dn_proj_ms + pr.b_dn_state_ms +
+                                         pr.b_fa_proj_ms + pr.b_fa_attn_ms + pr.b_moe_router_ms +
+                                         pr.b_moe_routed_ms + pr.b_moe_shexp_ms + pr.b_head_ms;
+                    std::printf("\n  [profile-detail] rounds=%d | sum=%.1fms/rd | uniq_exps=%.1f/layer (avg_tok/exp=%.2f)\n"
+                                "    ple=%.1fms  hc=%.1fms  dn_proj=%.1fms  dn_state=%.1fms  fa_proj=%.1fms  fa_attn=%.1fms\n"
+                                "    moe_rtr=%.1fms  moe_exp=%.1fms  moe_sh=%.1fms  lm_head=%.1fms  (hot=%lld cold=%lld)",
+                                pr.b_rounds, sum_b * inv_r,
+                                static_cast<double>(pr.b_unique_exps) / std::max(1, pr.b_rounds * q4.config().n_layer),
+                                static_cast<double>(pr.b_tot_exp_toks) / std::max<int64_t>(1, pr.b_unique_exps),
+                                pr.b_ple_ms * inv_r, pr.b_hc_ms * inv_r, pr.b_dn_proj_ms * inv_r, pr.b_dn_state_ms * inv_r,
+                                pr.b_fa_proj_ms * inv_r, pr.b_fa_attn_ms * inv_r, pr.b_moe_router_ms * inv_r,
+                                pr.b_moe_routed_ms * inv_r, pr.b_moe_shexp_ms * inv_r, pr.b_head_ms * inv_r,
+                                static_cast<long long>(pr.lm_head_hot_hits), static_cast<long long>(pr.lm_head_cold_fallbacks));
+                }
             } else {
                 std::printf("[qwen4exp] run %d: pp=%.2f t/s (%zu tok, majflt=%ld) | tg=%.2f t/s (%d tok, majflt=%ld) | attn=%.1fms moe=%.1fms ctrl=%.1fms head=%.1fms",
                             r + 1, prompt_ids.size() / std::max(1e-6, pp_s), prompt_ids.size(), flt1 - flt0,
@@ -1352,6 +1835,17 @@ int main(int argc, char ** argv) {
     }
 
     qc::Inkling2Engine engine(gguf, pool, opts);
+
+    if (!selfspec_lora_path.empty()) {
+        if (engine.load_selfspec_lora(selfspec_lora_path, selfspec_draft_k)) {
+            std::printf("quanta_core loaded Inkling-2 SelfSpec 1-pass LoRA %s (%.2f MiB, r=%u, scale=%.1f, tau=%.2f, draft_k=%d)\n",
+                        selfspec_lora_path.c_str(), engine.selfspec_lora().bytes() / 1048576.0,
+                        engine.selfspec_lora().header().rank, engine.selfspec_lora().header().scale,
+                        selfspec_tau, selfspec_draft_k);
+        } else {
+            std::fprintf(stderr, "WARN: failed to load selfspec LoRA %s\n", selfspec_lora_path.c_str());
+        }
+    }
 
     qc::Eagle3Drafter eagle;
     if (!draft_model_path.empty()) {
@@ -1591,31 +2085,42 @@ int main(int argc, char ** argv) {
         tok.load(gguf);
         auto t1 = Clock::now();
         double load_s = std::chrono::duration<double>(t1 - t0).count();
-        std::printf("quanta_core server loaded %s (%.2f GiB) in %.2fs | threads=%d | K=%d | ctx=%d | spec_k=%d | eagle=%d\n",
+        std::printf("quanta_core server loaded %s (%.2f GiB) in %.2fs | threads=%d | K=%d | ctx=%d | spec_k=%d | lookup=%d | selfspec=%d (tau=%.2f, dk=%d) | eagle=%d\n",
                     model_path.c_str(), gguf.file_size() / 1073741824.0, load_s,
-                    pool.n_threads(), engine.config().n_expert_used, opts.max_ctx, spec_k, eagle.loaded() ? 1 : 0);
+                    pool.n_threads(), engine.config().n_expert_used, opts.max_ctx, spec_k, opts.lookup_max_t,
+                    engine.selfspec_loaded() ? 1 : 0, selfspec_tau, selfspec_draft_k, eagle.loaded() ? 1 : 0);
         std::fflush(stdout);
         const char * env_key = std::getenv("LLAMA_API_KEY");
         qc::QuantaHttpServer server(engine, tok, alias, opts.max_ctx, env_key ? env_key : "",
-                                    slot_save_path, eagle.loaded() ? &eagle : nullptr, &pool, spec_k, spec_min_p);
+                                    slot_save_path, eagle.loaded() ? &eagle : nullptr, &pool, spec_k, spec_min_p,
+                                    nullptr, opts.lookup_max_t, nullptr, draft_conf, false, 12, 0.14f, nullptr, nullptr,
+                                    selfspec_tau);
         return server.run(host, port);
     }
 
     auto t1 = Clock::now();
     double load_s = std::chrono::duration<double>(t1 - t0).count();
 
+    qc::BpeTokenizer ink_tok;
+    bool ink_tok_loaded = false;
     if (prompt_ids.empty()) {
-        prompt_ids = {200028, 200000, 200004};
+        if (!prompt_text.empty()) {
+            ink_tok.load(gguf);
+            ink_tok_loaded = true;
+            prompt_ids = ink_tok.encode(prompt_text, true);
+        } else {
+            prompt_ids = {200028, 200000, 200004};
+        }
     }
 
-    std::printf("quanta_core v3 loaded %s (%.2f GiB) in %.2fs | threads=%d cpus=[",
+    std::printf("quanta_core v1.4 loaded %s (%.2f GiB) in %.2fs | threads=%d cpus=[",
                 model_path.c_str(), gguf.file_size() / 1073741824.0, load_s, pool.n_threads());
     for (size_t i = 0; i < pool.cpus().size(); ++i) {
         std::printf("%s%d", i ? "," : "", pool.cpus()[i]);
     }
-    std::printf("] | K=%d | ctx=%d | pack=%d/%d | contig_dn=%d\n",
-                engine.config().n_expert_used, opts.max_ctx,
-                opts.pack_dense ? 1 : 0, opts.pack_lm_head ? 1 : 0, opts.contig_moe_down ? 1 : 0);
+    std::printf("] | K=%d | vq16=%d had=%u | ctx=%d | pack=%d/%d | contig_dn=%d\n",
+                engine.config().n_expert_used, engine.config().q2_vq16 ? 1 : 0, engine.config().had_moe_mask,
+                opts.max_ctx, opts.pack_dense ? 1 : 0, opts.pack_lm_head ? 1 : 0, opts.contig_moe_down ? 1 : 0);
 
     const auto * tok_kv = gguf.get_kv("tokenizer.ggml.tokens");
     auto tok_str = [&](int32_t id) -> std::string {
@@ -1680,7 +2185,11 @@ int main(int argc, char ** argv) {
             std::printf("%d(%.2f) ", out_ids[i], out_top1[i]);
         }
         std::printf("\n  text: ");
-        for (int32_t id : out_ids) std::printf("%s", tok_str(id).c_str());
+        if (ink_tok_loaded) {
+            std::printf("%s", ink_tok.decode(out_ids).c_str());
+        } else {
+            for (int32_t id : out_ids) std::printf("%s", tok_str(id).c_str());
+        }
         std::printf("\n");
         std::fflush(stdout);
     }

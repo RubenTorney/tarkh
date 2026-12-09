@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 680" width="1240" height="680">
+  <defs>
+    <pattern id="grid24" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.8" opacity="0.65"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <linearGradient id="monolith" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1A1A1D"/>
+      <stop offset="100%" stop-color="#0A0A0C"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1240" height="680" rx="18" fill="#F7F8FA"/>
+  <rect width="1240" height="680" rx="18" fill="url(#grid24)"/>
+  <rect x="0.75" y="0.75" width="1238.5" height="678.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
+
+  <rect x="32" y="24" width="585" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="48" cy="38" r="4.2" fill="#2D6A4F"/>
+  <text x="60" y="42" fill="#18181B" font-size="11.8" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">tarkh v1.3k · minimax msa2 + qwen4 native qsa · galaxy s24 ultra (12 gb)</text>
+  <text x="1208" y="42" fill="#71717A" font-size="12.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">rubentorney.com</text>
+
+  <text x="32" y="88" fill="#111111" font-size="28" font-weight="800" letter-spacing="-0.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Long-Context Sparse Attention &amp; Speculative Decode on Smartphone</text>
+  <text x="32" y="112" fill="#52525B" font-size="13.5" font-weight="400" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Measured live on stock unrooted Galaxy S24 Ultra (Snapdragon 8 Gen 3 · quanta_core v13k · 100% Exact Multi-Key Needle PASS).</text>
+
+  <rect x="32" y="132" width="376" height="102" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="54" y="182" fill="#111111" font-size="38" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">3.23×<tspan font-size="16.5" font-weight="600" fill="#52525B"> 16K TG</tspan></text>
+  <rect x="291" y="144" width="101" height="24" rx="8" fill="#2D6A4F"/>
+  <text x="341" y="160" fill="#FFFFFF" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">100% NEEDLE</text>
+  <rect x="54" y="198" width="220" height="22" rx="6" fill="#F4F4F5"/>
+  <text x="62" y="213" fill="#27272A" font-size="11" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">MINICPM5 MSA2+K8V4 (15.69 t/s)</text>
+  <rect x="432" y="132" width="376" height="102" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="454" y="182" fill="#111111" font-size="38" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">28.8<tspan font-size="16.5" font-weight="600" fill="#52525B"> pp t/s</tspan></text>
+  <rect x="735" y="144" width="57" height="24" rx="8" fill="#2D6A4F"/>
+  <text x="764" y="160" fill="#FFFFFF" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">5% KV</text>
+  <rect x="454" y="198" width="234" height="22" rx="6" fill="#F4F4F5"/>
+  <text x="462" y="213" fill="#27272A" font-size="11" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">FLAT O(N) PREFILL TO 32K (25.4K)</text>
+  <rect x="832" y="132" width="376" height="102" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="854" y="182" fill="#111111" font-size="38" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">14.13<tspan font-size="16.5" font-weight="600" fill="#52525B"> tok/s</tspan></text>
+  <rect x="1105" y="144" width="87" height="24" rx="8" fill="#2D6A4F"/>
+  <text x="1149" y="160" fill="#FFFFFF" font-size="11" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">65.3% ACC</text>
+  <rect x="854" y="198" width="213" height="22" rx="6" fill="#F4F4F5"/>
+  <text x="862" y="213" fill="#27272A" font-size="11" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">QWEN4 256E + DEC-7 MTP (CODE)</text>
+  <rect x="32" y="254" width="576" height="366" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="54" y="284" fill="#111111" font-size="12.2" font-weight="700" letter-spacing="0.3" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">MINICPM5-HYBRID8L · 8K → 32K MSA2+K8V4 (S24 ULTRA)</text>
+  <text x="54" y="302" fill="#71717A" font-size="10.8" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Dark bar = Decode (tg t/s) · Light bar = Prefill (pp t/s) · All PASS</text>
+  <text x="54" y="344" fill="#52525B" font-size="11.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">8K Dense FP16</text>
+  <rect x="218" y="328" width="264" height="12" rx="3" fill="#F4F4F5"/>
+  <rect x="218" y="328" width="36" height="12" rx="3" fill="#71717A"/>
+  <text x="260" y="338" fill="#111111" font-size="10.2" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">4.86 tg</text>
+  <rect x="218" y="344" width="264" height="10" rx="3" fill="#F4F4F5"/>
+  <rect x="218" y="344" width="123" height="10" rx="3" fill="#D4D4D8"/>
+  <text x="347" y="353" fill="#52525B" font-size="9.8" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">16.4 pp</text>
+  <rect x="542" y="333" width="50" height="20" rx="5" fill="#A1A1AA"/>
+  <text x="567" y="346" fill="#FFFFFF" font-size="10" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">450s</text>
+  <text x="54" y="398" fill="#52525B" font-size="11.5" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">8K Dense K8V4</text>
+  <rect x="218" y="382" width="264" height="12" rx="3" fill="#F4F4F5"/>
+  <rect x="218" y="382" width="64" height="12" rx="3" fill="#71717A"/>
+  <text x="288" y="392" fill="#111111" font-size="10.2" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">8.54 tg</text>
+  <rect x="218" y="398" width="264" height="10" rx="3" fill="#F4F4F5"/>
+  <rect x="218" y="398" width="171" height="10" rx="3" fill="#D4D4D8"/>
+  <text x="395" y="407" fill="#52525B" font-size="9.8" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">22.8 pp</text>
+  <rect x="542" y="387" width="50" height="20" rx="5" fill="#A1A1AA"/>
+  <text x="567" y="400" fill="#FFFFFF" font-size="10" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">1.76×</text>
+  <text x="54" y="452" fill="#111111" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">8K MSA2 k=64 + K8V4</text>
+  <rect x="218" y="436" width="264" height="12" rx="3" fill="#F4F4F5"/>
+  <rect x="218" y="436" width="106" height="12" rx="3" fill="#111111"/>
+  <text x="330" y="446" fill="#111111" font-size="10.2" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">14.12 tg</text>
+  <rect x="218" y="452" width="264" height="10" rx="3" fill="#F4F4F5"/>
+  <rect x="218" y="452" width="245" height="10" rx="3" fill="#52525B"/>
+  <text x="469" y="461" fill="#52525B" font-size="9.8" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">32.5 pp</text>
+  <rect x="542" y="441" width="50" height="20" rx="5" fill="#2D6A4F"/>
+  <text x="567" y="454" fill="#FFFFFF" font-size="10" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">2.91×</text>
+  <text x="54" y="506" fill="#111111" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">16K MSA2 (8% KV)</text>
+  <rect x="218" y="490" width="264" height="12" rx="3" fill="#F4F4F5"/>
+  <rect x="218" y="490" width="118" height="12" rx="3" fill="#111111"/>
+  <text x="342" y="500" fill="#111111" font-size="10.2" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">15.69 tg</text>
+  <rect x="218" y="506" width="264" height="10" rx="3" fill="#F4F4F5"/>
+  <rect x="218" y="506" width="227" height="10" rx="3" fill="#52525B"/>
+  <text x="451" y="515" fill="#52525B" font-size="9.8" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">30.1 pp</text>
+  <rect x="542" y="495" width="50" height="20" rx="5" fill="#2D6A4F"/>
+  <text x="567" y="508" fill="#FFFFFF" font-size="10" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">3.23×</text>
+  <text x="54" y="560" fill="#111111" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">32K MSA2 (5% KV)</text>
+  <rect x="218" y="544" width="264" height="12" rx="3" fill="#F4F4F5"/>
+  <rect x="218" y="544" width="96" height="12" rx="3" fill="#111111"/>
+  <text x="320" y="554" fill="#111111" font-size="10.2" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">12.84 tg</text>
+  <rect x="218" y="560" width="264" height="10" rx="3" fill="#F4F4F5"/>
+  <rect x="218" y="560" width="217" height="10" rx="3" fill="#52525B"/>
+  <text x="441" y="569" fill="#52525B" font-size="9.8" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">28.8 pp</text>
+  <rect x="542" y="549" width="50" height="20" rx="5" fill="#2D6A4F"/>
+  <text x="567" y="562" fill="#FFFFFF" font-size="10" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">PASS</text>
+  <rect x="632" y="254" width="576" height="176" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="654" y="282" fill="#111111" font-size="12.2" font-weight="700" letter-spacing="0.3" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">QWEN4-35B 256E (15.4G) · S24U DRAFTER SHOWDOWN (TOK/S)</text>
+  <text x="654" y="315" fill="#52525B" font-size="11.2" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">EAGLE-3 v5 (50M)</text>
+  <rect x="842" y="303" width="220" height="15" rx="4" fill="#F4F4F5"/>
+  <rect x="842" y="303" width="105" height="15" rx="4" fill="#A1A1AA"/>
+  <text x="1108" y="315" fill="#111111" font-size="11.5" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">7.40</text>
+  <text x="1192" y="315" fill="#71717A" font-size="10" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">16.9% acc</text>
+  <text x="654" y="345" fill="#52525B" font-size="11.2" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">SuffixDrafterV5 (0M)</text>
+  <rect x="842" y="333" width="220" height="15" rx="4" fill="#F4F4F5"/>
+  <rect x="842" y="333" width="169" height="15" rx="4" fill="#A1A1AA"/>
+  <text x="1108" y="345" fill="#111111" font-size="11.5" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">11.94</text>
+  <text x="1192" y="345" fill="#71717A" font-size="10" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">27.1% acc</text>
+  <text x="654" y="375" fill="#52525B" font-size="11.2" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Pure B=1 Baseline</text>
+  <rect x="842" y="363" width="220" height="15" rx="4" fill="#F4F4F5"/>
+  <rect x="842" y="363" width="189" height="15" rx="4" fill="#A1A1AA"/>
+  <text x="1108" y="375" fill="#111111" font-size="11.5" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">13.35</text>
+  <text x="1192" y="375" fill="#71717A" font-size="10" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">0 swap</text>
+  <text x="654" y="405" fill="#111111" font-size="11.2" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Unsloth Dec-7 MTP (464M)</text>
+  <rect x="842" y="393" width="220" height="15" rx="4" fill="#F4F4F5"/>
+  <rect x="842" y="393" width="200" height="15" rx="4" fill="#111111"/>
+  <text x="1108" y="405" fill="#111111" font-size="11.5" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">14.13</text>
+  <rect x="1120" y="392" width="72" height="18" rx="5" fill="#2D6A4F"/>
+  <text x="1156" y="404" fill="#FFFFFF" font-size="9.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">65.3% ACC</text>
+  <rect x="632" y="446" width="576" height="174" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="654" y="474" fill="#111111" font-size="12.2" font-weight="700" letter-spacing="0.3" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">QWEN4 NATIVE 40-TENSOR QSA (8K/16K) + LIVE 5-PROMPT</text>
+  <text x="654" y="503" fill="#52525B" font-size="11.2" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">8K Dense K8V4 (6.9K)</text>
+  <rect x="838" y="492" width="145" height="14" rx="4" fill="#F4F4F5"/>
+  <rect x="838" y="492" width="99" height="14" rx="4" fill="#A1A1AA"/>
+  <text x="1054" y="503" fill="#111111" font-size="11.2" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">5.82 t/s</text>
+  <text x="1192" y="503" fill="#71717A" font-size="10" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">pp 25.1 · PASS</text>
+  <text x="654" y="532" fill="#111111" font-size="11.2" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">8K Native QSA k=64</text>
+  <rect x="838" y="521" width="145" height="14" rx="4" fill="#F4F4F5"/>
+  <rect x="838" y="521" width="119" height="14" rx="4" fill="#111111"/>
+  <text x="1054" y="532" fill="#111111" font-size="11.2" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">7.02 t/s</text>
+  <rect x="1074" y="520" width="118" height="18" rx="5" fill="#2D6A4F"/>
+  <text x="1133" y="532" fill="#FFFFFF" font-size="9.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">+20.6% · pp 27.3</text>
+  <text x="654" y="561" fill="#111111" font-size="11.2" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">16K Native QSA (8% KV)</text>
+  <rect x="838" y="550" width="145" height="14" rx="4" fill="#F4F4F5"/>
+  <rect x="838" y="550" width="111" height="14" rx="4" fill="#111111"/>
+  <text x="1054" y="561" fill="#111111" font-size="11.2" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">6.56 t/s</text>
+  <rect x="1074" y="549" width="118" height="18" rx="5" fill="#2D6A4F"/>
+  <text x="1133" y="561" fill="#FFFFFF" font-size="9.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">pp 28.0 · PASS</text>
+  <rect x="652" y="582" width="536" height="26" rx="6" fill="#F4F4F5"/>
+  <text x="664" y="599" fill="#18181B" font-size="10.4" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">5-PROMPT LIVE: Qwen4 256E 8.9/10 (was 5.5) · MiniCPM5 H8L 8.8/10 (17.1 t/s)</text>
+  <line x1="32" y1="638" x2="1208" y2="638" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="620" y="663" fill="#52525B" font-size="11.8" font-weight="500" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Tarkh v1.3k · MiniMax MSA2 (arXiv:2612.07395) + Qwen4 Built-in 40-Tensor QSA · 100% Measured Live on Galaxy S24 Ultra</text>
+</svg>

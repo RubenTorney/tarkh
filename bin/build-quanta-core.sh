@@ -22,11 +22,13 @@ mkdir -p "$out"
 build_variant() {
   local name="$1"
   local arch="$2"
-  "$cxx" -std=c++20 -O3 -march="$arch" -ffast-math -fno-finite-math-only -fno-math-errno \
+  "$cxx" -std=c++20 -O3 -flto=thin -march="$arch" -fno-math-errno -fno-trapping-math \
+    -ffunction-sections -fdata-sections -fvisibility=hidden \
+    -Wl,--gc-sections -Wl,--icf=all \
     -Wall -Wextra -static-libstdc++ -pthread \
     "$repo/quanta_core/main.cpp" \
     -llog -ldl -o "$out/${name}.unstripped"
-  "$strip" --strip-unneeded -o "$out/${name}.tmp" "$out/${name}.unstripped"
+  "$strip" --strip-all -R .comment -R .note.gnu.build-id -o "$out/${name}.tmp" "$out/${name}.unstripped"
   rm -f "$out/${name}.unstripped"
   chmod 755 "$out/${name}.tmp"
   mv -f -- "$out/${name}.tmp" "$out/${name}"

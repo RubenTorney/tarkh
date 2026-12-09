@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 840" width="1200" height="840" style="background:#FFFFFF;font-family:'Inter','DejaVu Sans',system-ui,sans-serif">
+  <rect x="0" y="0" width="1200" height="840" fill="#FFFFFF"/>
+  <rect x="0" y="0" width="1200" height="6" fill="#2D6A4F"/>
+  <text x="48" y="40" font-size="11" font-weight="700" fill="#2D6A4F" letter-spacing="1.6">TARKH RESEARCH LAB · MEASURED PUBLIC BENCHMARKS</text>
+  <text x="48" y="72" font-size="24" font-weight="800" fill="#09090B">Size-Matched Head-to-Head Duels: Tarkh vs. Official Unsloth Dynamic 2.0</text>
+  <text x="48" y="96" font-size="13" fill="#52525B">14 direct mobile size tiers (397 MB to 2.49 GB) across 9 independent architecture families (+6.2 to +38.5 TPAI)</text>
+  <line x1="48" y1="112" x2="1152" y2="112" stroke="#E4E4E7" stroke-width="1.2"/>
+  <rect x="44" y="124" width="1112" height="43" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="143" font-size="11" font-weight="800" fill="#2D6A4F">0.40 GB</text>
+  <text x="130" y="143" font-size="10.5" font-weight="700" fill="#09090B">Qwen3-0.6B Ultra-Hybrid (397M)</text>
+  <text x="130" y="159" font-size="9.5" fill="#52525B">vs Unsloth Q3-0.6B Q4_K_M (397M)</text>
+  <rect x="490" y="132" width="368.1" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="866.1" y="143" font-size="11" font-weight="800" fill="#09090B">68.8</text>
+  <rect x="490" y="149" width="177.6" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="675.6" y="159" font-size="10" fill="#52525B">33.2</text>
+  <rect x="1068" y="135" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="151" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+35.6 pts</text>
+  <text x="56" y="190" font-size="11" font-weight="800" fill="#2D6A4F">0.50 GB</text>
+  <text x="130" y="190" font-size="10.5" font-weight="700" fill="#09090B">Qwen3.5-0.8B DistillV5 (501M)</text>
+  <text x="130" y="206" font-size="9.5" fill="#52525B">vs Unsloth Q3.5-0.8B Q4_0 (507M)</text>
+  <rect x="490" y="179" width="315.6" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="813.6" y="190" font-size="11" font-weight="800" fill="#09090B">59.0</text>
+  <rect x="490" y="196" width="109.7" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="607.7" y="206" font-size="10" fill="#52525B">20.5</text>
+  <rect x="1068" y="182" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="198" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+38.5 pts</text>
+  <rect x="44" y="218" width="1112" height="43" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="237" font-size="11" font-weight="800" fill="#2D6A4F">0.81 GB</text>
+  <text x="130" y="237" font-size="10.5" font-weight="700" fill="#09090B">Gemma-3-1B Soup75 (806M)</text>
+  <text x="130" y="253" font-size="9.5" fill="#52525B">vs Unsloth Gemma-3-1B Q4_K_M (806M)</text>
+  <rect x="490" y="226" width="271.8" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="769.8" y="237" font-size="11" font-weight="800" fill="#09090B">50.8</text>
+  <rect x="490" y="243" width="156.2" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="654.2" y="253" font-size="10" fill="#52525B">29.2</text>
+  <rect x="1068" y="229" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="245" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+21.6 pts</text>
+  <text x="56" y="284" font-size="11" font-weight="800" fill="#2D6A4F">0.81 GB</text>
+  <text x="130" y="284" font-size="10.5" font-weight="700" fill="#09090B">Llama-3.2-1B Soup75 (808M)</text>
+  <text x="130" y="300" font-size="9.5" fill="#52525B">vs Unsloth Llama-1B Q4_K_M (808M)</text>
+  <rect x="490" y="273" width="300.7" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="798.7" y="284" font-size="11" font-weight="800" fill="#09090B">56.2</text>
+  <rect x="490" y="290" width="142.3" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="640.3" y="300" font-size="10" fill="#52525B">26.6</text>
+  <rect x="1068" y="276" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="292" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+29.6 pts</text>
+  <rect x="44" y="312" width="1112" height="43" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="331" font-size="11" font-weight="800" fill="#2D6A4F">0.84 GB</text>
+  <text x="130" y="331" font-size="10.5" font-weight="700" fill="#09090B">Qwen3-1.7B RCO-0.9G (841M)</text>
+  <text x="130" y="347" font-size="9.5" fill="#52525B">vs Unsloth Q3-1.7B IQ3_XXS (765M)</text>
+  <rect x="490" y="320" width="398.6" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="896.6" y="331" font-size="11" font-weight="800" fill="#09090B">74.5</text>
+  <rect x="490" y="337" width="235.9" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="733.9" y="347" font-size="10" fill="#52525B">44.1</text>
+  <rect x="1068" y="323" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="339" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+30.4 pts</text>
+  <text x="56" y="378" font-size="11" font-weight="800" fill="#2D6A4F">1.05 GB</text>
+  <text x="130" y="378" font-size="10.5" font-weight="700" fill="#09090B">Qwen3-1.7B Ultra-Hybrid (1.05G)</text>
+  <text x="130" y="394" font-size="9.5" fill="#52525B">vs Unsloth Q3-1.7B Q4_K_M (1.11G)</text>
+  <rect x="490" y="367" width="429.1" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="927.1" y="378" font-size="11" font-weight="800" fill="#09090B">80.2</text>
+  <rect x="490" y="384" width="321.5" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="819.5" y="394" font-size="10" fill="#52525B">60.1</text>
+  <rect x="1068" y="370" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="386" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+20.1 pts</text>
+  <rect x="44" y="406" width="1112" height="43" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="425" font-size="11" font-weight="800" fill="#2D6A4F">1.68 GB</text>
+  <text x="130" y="425" font-size="10.5" font-weight="700" fill="#09090B">Qwen3-4B Apex-QAT Match (1.68G)</text>
+  <text x="130" y="441" font-size="9.5" fill="#52525B">vs Unsloth Q3-4B UD-IQ3_XXS (1.67G)</text>
+  <rect x="490" y="414" width="455.3" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="953.3" y="425" font-size="11" font-weight="800" fill="#09090B">85.1</text>
+  <rect x="490" y="431" width="322.1" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="820.1" y="441" font-size="10" fill="#52525B">60.2</text>
+  <rect x="1068" y="417" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="433" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+24.9 pts</text>
+  <text x="56" y="472" font-size="11" font-weight="800" fill="#2D6A4F">1.81 GB</text>
+  <text x="130" y="472" font-size="10.5" font-weight="700" fill="#09090B">SmolLM3-3B DistillV5 (1.81G)</text>
+  <text x="130" y="488" font-size="9.5" fill="#52525B">vs Unsloth SmolLM3-3B Q4_K_M (1.92G)</text>
+  <rect x="490" y="461" width="426.9" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="924.9" y="472" font-size="11" font-weight="800" fill="#09090B">79.8</text>
+  <rect x="490" y="478" width="364.9" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="862.9" y="488" font-size="10" fill="#52525B">68.2</text>
+  <rect x="1068" y="464" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="480" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+11.6 pts</text>
+  <rect x="44" y="500" width="1112" height="43" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="519" font-size="11" font-weight="800" fill="#2D6A4F">2.02 GB</text>
+  <text x="130" y="519" font-size="10.5" font-weight="700" fill="#09090B">Llama-3.2-3B DistillV5 (2.02G)</text>
+  <text x="130" y="535" font-size="9.5" fill="#52525B">vs Unsloth Llama-3B Q4_K_M (2.02G)</text>
+  <rect x="490" y="508" width="423.2" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="921.2" y="519" font-size="11" font-weight="800" fill="#09090B">79.1</text>
+  <rect x="490" y="525" width="283.0" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="781.0" y="535" font-size="10" fill="#52525B">52.9</text>
+  <rect x="1068" y="511" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="527" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+26.2 pts</text>
+  <text x="56" y="566" font-size="11" font-weight="800" fill="#2D6A4F">2.10 GB</text>
+  <text x="130" y="566" font-size="10.5" font-weight="700" fill="#09090B">Granite-4.0-Micro Soup75 (2.10G)</text>
+  <text x="130" y="582" font-size="9.5" fill="#52525B">vs Unsloth Granite-4-Micro Q4_K_M (2.10G)</text>
+  <rect x="490" y="555" width="465.4" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="963.5" y="566" font-size="11" font-weight="800" fill="#09090B">87.0</text>
+  <rect x="490" y="572" width="351.0" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="849.0" y="582" font-size="10" fill="#52525B">65.6</text>
+  <rect x="1068" y="558" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="574" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+21.4 pts</text>
+  <rect x="44" y="594" width="1112" height="43" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="613" font-size="11" font-weight="800" fill="#2D6A4F">2.15 GB</text>
+  <text x="130" y="613" font-size="10.5" font-weight="700" fill="#09090B">Ministral-3-3B Soup75 (2.15G)</text>
+  <text x="130" y="629" font-size="9.5" fill="#52525B">vs Unsloth Ministral-3-3B Q4_K_M (2.15G)</text>
+  <rect x="490" y="602" width="502.9" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="1000.9" y="613" font-size="11" font-weight="800" fill="#09090B">94.0</text>
+  <rect x="490" y="619" width="439.8" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="937.8" y="629" font-size="10" fill="#52525B">82.2</text>
+  <rect x="1068" y="605" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="621" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+11.8 pts</text>
+  <text x="56" y="660" font-size="11" font-weight="800" fill="#2D6A4F">2.30 GB</text>
+  <text x="130" y="660" font-size="10.5" font-weight="700" fill="#09090B">Qwen3-4B Apex RCO-Q4_0 (2.30G)</text>
+  <text x="130" y="676" font-size="9.5" fill="#52525B">vs Unsloth Q3-4B Q4_K_M (2.50G)</text>
+  <rect x="490" y="649" width="510.9" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="1008.9" y="660" font-size="11" font-weight="800" fill="#09090B">95.5</text>
+  <rect x="490" y="666" width="439.2" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="937.2" y="676" font-size="10" fill="#52525B">82.1</text>
+  <rect x="1068" y="652" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="668" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+13.4 pts</text>
+  <rect x="44" y="688" width="1112" height="43" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="707" font-size="11" font-weight="800" fill="#2D6A4F">2.49 GB</text>
+  <text x="130" y="707" font-size="10.5" font-weight="700" fill="#09090B">Phi-4-mini Soup75 (2.49G)</text>
+  <text x="130" y="723" font-size="9.5" fill="#52525B">vs Unsloth Phi-4-mini Q4_K_M (2.49G)</text>
+  <rect x="490" y="696" width="465.4" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="963.5" y="707" font-size="11" font-weight="800" fill="#09090B">87.0</text>
+  <rect x="490" y="713" width="432.3" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="930.3" y="723" font-size="10" fill="#52525B">80.8</text>
+  <rect x="1068" y="699" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="715" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+6.2 pts</text>
+  <text x="56" y="754" font-size="11" font-weight="800" fill="#2D6A4F">2.49 GB</text>
+  <text x="130" y="754" font-size="10.5" font-weight="700" fill="#09090B">Gemma-3-4B Soup75 (2.49G · PPL 9.96)</text>
+  <text x="130" y="770" font-size="9.5" fill="#52525B">vs Unsloth Gemma-3-4B Q4_K_M (PPL 17.30)</text>
+  <rect x="490" y="743" width="415.2" height="13" rx="2" fill="#2D6A4F"/>
+  <text x="913.2" y="754" font-size="11" font-weight="800" fill="#09090B">77.6</text>
+  <rect x="490" y="760" width="373.4" height="11" rx="2" fill="#A1A1AA"/>
+  <text x="871.4" y="770" font-size="10" fill="#52525B">69.8</text>
+  <rect x="1068" y="746" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="762" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+7.8 pts</text>
+  <line x1="48" y1="798" x2="1152" y2="798" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="48" y="822" font-size="11" fill="#52525B">All 14 duels evaluated 1:1 on identical BFCL-20, Live Chromium Browser-8, GSM8K-50 &amp; HumanEval-30 pass@1 harness</text>
+  <text x="1152" y="822" font-size="11" font-weight="700" fill="#09090B" text-anchor="end">TPAI = mean(BFCL-20, Live Browser-8, GSM8K-50, HumanEval-30)</text>
+</svg>

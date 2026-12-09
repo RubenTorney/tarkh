@@ -5,6 +5,7 @@
 #include "http_server.hpp"
 #include "inkling2.hpp"
 #include "minicpm5.hpp"
+#include "nanbeige.hpp"
 #include "qwen4_dflash2.hpp"
 #include "qwen4_eagle3.hpp"
 #include "qwen4_mtp.hpp"
@@ -145,6 +146,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                 mopts.codec_spec = opts.codec_spec;
                 mopts.hot_head_tau = opts.hot_head_tau;
                 mopts.moe_spec_budget = 0;
+                mopts.kv_k8v4 = opts.kv_k8v4;
                 if (mopts.expert_cache_mib > 0) {
                     const size_t slash = model_path.find_last_of('/');
                     const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
@@ -244,6 +246,47 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     st.bound_port.store(0, std::memory_order_release);
                     if (!st.ready) {
                         st.last_error = "quanta_core Qwen4Exp server failed to bind (rc=" + std::to_string(rc) + ")";
+                        st.failed = true;
+                        st.ready = true;
+                        st.cv.notify_all();
+                    }
+                }
+            } else if (arch == "nanbeige") {
+                qc::NanbeigeEngine nb(gguf, pool, opts);
+                if (codec_sliced) nb.init_script_codec(tok, opts.codec_spec);
+                qc::Qwen4Dflash2Drafter nb_df2;
+                if (!draft_path.empty() && spec_k > 0 && has_file_magic(draft_path, "DF2P", 4)) {
+                    auto emb_fn = [&nb](int32_t tid, float * dst) { nb.read_tok_embd(tid, dst); };
+                    if (nb_df2.load(draft_path, nb.tok_embd_tensor(), nb.output_tensor(), pool, 0, emb_fn)) {
+                        nb.set_df2_taps(nb_df2.tap_layers(), false);
+                        if (nb.codec_out_q6k()) {
+                            nb_df2.set_shared_q6k_head(nb.codec_out_q6k(), nb.codec_out_ids_ptr(), nb.codec_active_n());
+                        }
+                        if (nb.codec_active_ptr()) nb_df2.set_codec_mask(nb.codec_active_ptr(), nb.codec_active_len(), false);
+                    }
+                }
+                qc::QuantaHttpServer<qc::NanbeigeEngine> srv(
+                    nb, tok, alias, opts.max_ctx, api_key, "", nullptr, &pool,
+                    spec_k, 0.50f, nullptr, opts.lookup_max_t,
+                    nb_df2.loaded() ? &nb_df2 : nullptr, 0.20f, false);
+                {
+                    std::lock_guard<std::mutex> lk(st.mu);
+                    st.stop_fn = [&srv]() { srv.stop(); };
+                }
+                const int rc = srv.run("127.0.0.1", req_port, [&](int p) {
+                    std::lock_guard<std::mutex> lk(st.mu);
+                    st.bound_port.store(p, std::memory_order_release);
+                    st.running.store(true, std::memory_order_release);
+                    st.ready = true;
+                    st.cv.notify_all();
+                });
+                {
+                    std::lock_guard<std::mutex> lk(st.mu);
+                    st.stop_fn = nullptr;
+                    st.running.store(false, std::memory_order_release);
+                    st.bound_port.store(0, std::memory_order_release);
+                    if (!st.ready) {
+                        st.last_error = "quanta_core Nanbeige server failed to bind (rc=" + std::to_string(rc) + ")";
                         st.failed = true;
                         st.ready = true;
                         st.cv.notify_all();

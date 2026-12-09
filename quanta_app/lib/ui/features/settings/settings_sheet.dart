@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/chat_settings.dart';
+import '../../core/quanta_motion.dart';
 import '../chat/chat_view_model.dart';
 
 class SettingsSheet extends StatelessWidget {
@@ -28,6 +30,9 @@ class SettingsSheet extends StatelessWidget {
                 settings.reasoningProtocol != ReasoningProtocol.standard;
             return ListView(
               controller: controller,
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
               padding: EdgeInsets.fromLTRB(
                 20,
                 4,
@@ -35,44 +40,48 @@ class SettingsSheet extends StatelessWidget {
                 24 + MediaQuery.viewInsetsOf(context).bottom,
               ),
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        context.tr(
-                          'Generation settings',
-                          'Réglages de génération',
-                        ),
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: context.tr(
-                        'Close settings',
-                        'Fermer les réglages',
-                      ),
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close_rounded),
-                    ),
-                  ],
+                QuantaSheetHeader(
+                  title: context.tr(
+                    'Generation settings',
+                    'Réglages de génération',
+                  ),
+                  closeTooltip: context.tr(
+                    'Close settings',
+                    'Fermer les réglages',
+                  ),
                 ),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  children: [
-                    ActionChip(
-                      label: Text(context.tr('Fast', 'Rapide')),
-                      onPressed: () => viewModel.applyPreset('fast'),
-                    ),
-                    ActionChip(
-                      label: Text(context.tr('Balanced', 'Équilibré')),
-                      onPressed: () => viewModel.applyPreset('balanced'),
-                    ),
-                    ActionChip(
-                      label: Text(context.tr('Deep', 'Approfondi')),
-                      onPressed: () => viewModel.applyPreset('deep'),
-                    ),
-                  ],
+                const SizedBox(height: 12),
+                QuantaEntrance(
+                  delay: const Duration(milliseconds: 25),
+                  duration: QuantaMotion.fast,
+                  offsetY: 8,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      ActionChip(
+                        label: Text(context.tr('Fast', 'Rapide')),
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          viewModel.applyPreset('fast');
+                        },
+                      ),
+                      ActionChip(
+                        label: Text(context.tr('Balanced', 'Équilibré')),
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          viewModel.applyPreset('balanced');
+                        },
+                      ),
+                      ActionChip(
+                        label: Text(context.tr('Deep', 'Approfondi')),
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          viewModel.applyPreset('deep');
+                        },
+                      ),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 16),
                 Text(context.tr('Appearance', 'Apparence')),

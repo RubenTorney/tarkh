@@ -8,7 +8,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -17,13 +16,13 @@ import android.os.PowerManager
  * Low-noise foreground service that elevates Tarkh + its native libquanta_core.so child
  * to foreground priority (low oom_score_adj) while a local model is loaded.
  *
- * Also holds PARTIAL_WAKE_LOCK + WIFI_MODE_FULL_LOW_LATENCY so the phone stays responsive
- * when serving as an external compute relay over USB/Wi-Fi, and lets Android's lmkd reclaim
- * idle background apps cleanly when Tarkh reserves anonymous RAM (--ram-reserve-mib).
+ * Holds only PARTIAL_WAKE_LOCK while the engine is active so inference stays smooth when
+ * serving over USB-C / Bluetooth and lets Android's lmkd reclaim idle background apps cleanly
+ * when Tarkh reserves anonymous RAM (--ram-reserve-mib). Wi-Fi radio locks are managed strictly
+ * by [RemoteBridge] ONLY when the user opts into Wi-Fi LAN sharing (0 mW overhead when OFF).
  */
 class EngineForegroundService : Service() {
     private var cpuWakeLock: PowerManager.WakeLock? = null
-    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -37,28 +36,10 @@ class EngineForegroundService : Service() {
                 wl.acquire(4L * 60L * 60L * 1000L) // 4h safety cap, released immediately on stop/destroy
             }
         }
-        runCatching {
-            val wm = applicationContext.getSystemService(WifiManager::class.java)
-            @Suppress("DEPRECATION")
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
-            } else {
-                WifiManager.WIFI_MODE_FULL_HIGH_PERF
-            }
-            val wfl = wifiLock ?: wm?.createWifiLock(mode, "tarkh:compute_relay")
-                ?.apply { setReferenceCounted(false) }
-                ?.also { wifiLock = it }
-            if (wfl != null && !wfl.isHeld) {
-                wfl.acquire()
-            }
-        }
     }
 
     private fun releaseLocks() {
         cpuWakeLock?.let { lock ->
-            if (lock.isHeld) runCatching { lock.release() }
-        }
-        wifiLock?.let { lock ->
             if (lock.isHeld) runCatching { lock.release() }
         }
     }
@@ -83,6 +64,18 @@ class EngineForegroundService : Service() {
         }
         acquireLocks()
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int) {
+        releaseLocks()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        releaseLocks()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
     }
 
     override fun onDestroy() {

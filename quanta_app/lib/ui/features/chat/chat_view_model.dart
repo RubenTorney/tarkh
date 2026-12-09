@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,10 +16,13 @@ import '../../../domain/models/attachment.dart';
 import '../../../domain/models/chat_message.dart';
 import '../../../domain/models/chat_settings.dart';
 import '../../../domain/models/exposure_policy.dart';
+import '../../../domain/models/peer_pairing.dart';
 
 enum EngineConnectionState { idle, checking, connected, offline, locked }
 
 enum VisionAvailability { active, availableOff, unavailable }
+
+enum TarkhDeviceRole { local, host, client }
 
 class ChatViewModel extends ChangeNotifier {
   ChatViewModel({
@@ -26,15 +30,22 @@ class ChatViewModel extends ChangeNotifier {
     PrefsStore? prefsStore,
     NativeEngine? nativeEngine,
     WebSearchService? webSearchService,
+    ChatArchive? chatArchive,
+    http.Client Function()? continuityClientFactory,
   }) : _client = client ?? LlamaClient(),
        _prefsStore = prefsStore ?? PrefsStore(),
        _native = nativeEngine ?? NativeEngine(),
-       _webSearch = webSearchService ?? WebSearchService();
+       _webSearch = webSearchService ?? WebSearchService(),
+       _archive = chatArchive,
+       _continuityClientFactory =
+           continuityClientFactory ??
+           (client == null ? http.Client.new : null);
 
   final LlamaClient _client;
   final PrefsStore _prefsStore;
   final NativeEngine _native;
   final WebSearchService _webSearch;
+  final http.Client Function()? _continuityClientFactory;
   Future<void> _pendingSave = Future.value();
   Future<void> _pendingArchive = Future.value();
   // The embedded server has one slot shared by chat and benchmarks.
@@ -131,6 +142,11 @@ class ChatViewModel extends ChangeNotifier {
   bool get showLocalLibrary => NativeEngine.isAndroid && _initialized;
   List<LocalModel> _localFiles = const [];
   List<LocalModel> get localFiles => _localFiles;
+  ModelDirectories? _modelDirectories;
+  ModelDirectories? get modelDirectories => _modelDirectories;
+  bool _purgingRam = false;
+  bool get purgingRam => _purgingRam;
+  String? get activeChatId => _chatId;
   LocalModel? _localModel;
   LocalModel? get localModel => _localModel;
   EngineSession? _nativeSession;
@@ -239,6 +255,14 @@ class ChatViewModel extends ChangeNotifier {
 
   bool get hasLocalProjector => _localFiles.any((file) => file.isProjector);
 
+  /// True when a local Quanta Core model (e.g. MiniCPM5 / Inkling) runs
+  /// text-only without native mmproj Vision support in the engine.
+  bool get isLocalQuantaCoreTextOnly =>
+      _settings.useEmbedded &&
+      (_localModel?.requiresQuantaCore ?? false) &&
+      !(_localModel?.supportsLocalVision ?? false) &&
+      supportsVision != true;
+
   VisionAvailability get visionStatus {
     final supported = supportsVision == true;
     if (supported) {
@@ -248,7 +272,7 @@ class ChatViewModel extends ChangeNotifier {
     }
     if (_settings.useEmbedded &&
         _localModel != null &&
-        !_localModel!.requiresQuantaCore &&
+        _localModel!.supportsLocalVision &&
         hasLocalProjector) {
       return VisionAvailability.availableOff;
     }
@@ -266,7 +290,7 @@ class ChatViewModel extends ChangeNotifier {
     }
     if (_settings.useEmbedded &&
         _localModel != null &&
-        !_localModel!.requiresQuantaCore &&
+        _localModel!.supportsLocalVision &&
         !_isLoading &&
         !_isGenerating &&
         !_isBenchmarking &&
@@ -342,10 +366,13 @@ class ChatViewModel extends ChangeNotifier {
       _benchResultText ?? _t('No measurements yet.', 'Pas encore mesuré.');
 
   http.Client? _activeRequestClient;
+  Map<String, dynamic>? _activeUserMessagePayload;
   int _idCounter = 0;
 
   Future<void> init() async {
     _settings = await _prefsStore.load();
+    _savedPeers = List.unmodifiable(await _prefsStore.loadSavedPeers());
+    _autoUnloadOnExit = await _prefsStore.loadAutoUnloadOnExit();
     _nativeAvailable = await _native.available();
     if (_disposed) return;
     if (NativeEngine.isAndroid) {
@@ -355,25 +382,57 @@ class ChatViewModel extends ChangeNotifier {
       } on MissingPluginException {
         // The desktop and web clients keep their conversation in memory.
       }
+      _native.onContinuityEvents(
+        onRemoteShutdown: _handleRemoteShutdownEvent,
+        onBridgeChanged: (status) {
+          _remoteBridge = status;
+          _notify();
+        },
+        onDeepLink: (uri) {
+          unawaited(handleDeepLink(uri));
+        },
+      );
     }
     if (_nativeAvailable) {
       _native.onImportProgress((progress) {
         _importProgress = progress;
         _notify();
       });
+      if (!NativeEngine.isAndroid) {
+        _native.onContinuityEvents(
+          onRemoteShutdown: _handleRemoteShutdownEvent,
+          onBridgeChanged: (status) {
+            _remoteBridge = status;
+            _notify();
+          },
+          onDeepLink: (uri) {
+            unawaited(handleDeepLink(uri));
+          },
+        );
+      }
       try {
         await _native.setLanguage(_settings.language);
         _localFiles = List.unmodifiable(await _native.list());
+        _remoteBridge = await _native.bridgeStatus();
+        await _native.setAutoUnloadOnExit(_autoUnloadOnExit);
       } on Exception catch (error) {
         _engineError = _message(error);
       }
     }
     _initialized = true;
+    final initialLink = (NativeEngine.isAndroid || _nativeAvailable)
+        ? await _native.getInitialDeepLink()
+        : null;
+    if (initialLink != null && initialLink.isNotEmpty) {
+      await handleDeepLink(initialLink);
+      return;
+    }
     if (_settings.useEmbedded) {
       _connectionState = EngineConnectionState.idle;
       _notify();
     } else {
       await refreshModel();
+      _startClientContinuityListener();
     }
   }
 
@@ -398,12 +457,26 @@ class ChatViewModel extends ChangeNotifier {
       _caps = null;
       _engineError = null;
       if (changedEndpoint) {
+        _stopClientContinuityListener();
         _remoteModels = const [];
         _nativeSession = null;
         _residentChat = null;
         _localModel = null;
+        _remoteBridge = _clearActiveBridgeFlags(_remoteBridge);
         if (_nativeAvailable) {
-          unawaited(_native.stop().catchError((Object _) {}));
+          unawaited(
+            _native.stop().then((_) async {
+              if (!_disposed) {
+                _remoteBridge = await _native.bridgeStatus();
+                _notify();
+              }
+            }).catchError((Object _) {}),
+          );
+        }
+        if (_peerTunnel.connected &&
+            (next.useEmbedded || next.endpoint.trim() != _peerTunnel.endpoint)) {
+          _peerTunnel = const PeerTunnelStatus();
+          unawaited(_native.disconnectPeerTunnel().catchError((Object _) => const PeerTunnelStatus()));
         }
         _isLoading = false;
         _connectionState = next.useEmbedded || policy.allowed
@@ -519,6 +592,695 @@ class ChatViewModel extends ChangeNotifier {
     _notify();
   }
 
+  Future<void> refreshLocalModels() async {
+    if (!_nativeAvailable || _isImporting) return;
+    try {
+      _localFiles = List.unmodifiable(await _native.list());
+      _modelDirectories ??= await _native.modelDirectories();
+      _engineError = null;
+    } on Exception catch (error) {
+      _engineError = _message(error);
+    }
+    _notify();
+  }
+
+  Future<RamPurgeResult?> purgeRam() async {
+    if (!_nativeAvailable || _purgingRam) return null;
+    _purgingRam = true;
+    _notify();
+    try {
+      final result = await _native.purgeRam();
+      await refreshMemory();
+      return result;
+    } on Exception catch (error) {
+      _engineError = _message(error);
+      return null;
+    } finally {
+      _purgingRam = false;
+      _notify();
+    }
+  }
+
+  Future<bool> openAirplaneSettings() => _native.openAirplaneSettings();
+
+  Future<String?> rotateUsbApiKey() => _native.rotateApiKey();
+
+  RemoteBridgeStatus _remoteBridge = const RemoteBridgeStatus();
+  RemoteBridgeStatus get remoteBridge => _remoteBridge;
+
+  List<SavedPeer> _savedPeers = const [];
+  List<SavedPeer> get savedPeers => _savedPeers;
+
+  bool _autoUnloadOnExit = true;
+  bool get autoUnloadOnExit => _autoUnloadOnExit;
+
+  int _arrivalMotionNonce = 0;
+  int get arrivalMotionNonce => _arrivalMotionNonce;
+  String? _arrivalFromDevice;
+  String? get arrivalFromDevice => _arrivalFromDevice;
+
+  String? _activePeerName;
+  String? get activePeerName => _activePeerName ?? _peerTunnel.peerName;
+
+  String? _continuityNotice;
+  String? get continuityNotice => _continuityNotice;
+
+  http.Client? _continuitySseClient;
+  Timer? _continuityReconnectTimer;
+  int _continuitySseEpoch = 0;
+  int _lastSeenHandoffSeq = 0;
+
+  /// Best known target name for 1-gesture swipe handoff on the host device
+  /// (either a saved peer, an active Bluetooth peer, or the last connected Continuity client).
+  String? get suggestedHandoffTargetName =>
+      _remoteBridge.handoffTargetName ??
+      _remoteBridge.lastClientName ??
+      _remoteBridge.btPeerName ??
+      (_savedPeers.isNotEmpty ? _savedPeers.first.name : null);
+
+  RemoteBridgeStatus _clearActiveBridgeFlags(RemoteBridgeStatus cur) =>
+      RemoteBridgeStatus(
+        enginePort: cur.enginePort,
+        usbPort: 0,
+        lanIp: cur.lanIp,
+        btSupported: cur.btSupported,
+        btAdapterOn: cur.btAdapterOn,
+        btPermissionGranted: cur.btPermissionGranted,
+        btDeviceName: cur.btDeviceName,
+        btUuid: cur.btUuid,
+        btStandardSppUuid: cur.btStandardSppUuid,
+        lastClientName: cur.lastClientName,
+        autoUnloadOnExit: cur.autoUnloadOnExit,
+      );
+
+  TarkhDeviceRole get deviceRole {
+    if (!_settings.useEmbedded) return TarkhDeviceRole.client;
+    if (_remoteBridge.isHosting) return TarkhDeviceRole.host;
+    return TarkhDeviceRole.local;
+  }
+
+  String? consumeContinuityNotice() {
+    final msg = _continuityNotice;
+    _continuityNotice = null;
+    return msg;
+  }
+
+  Future<RemoteBridgeStatus> bridgeStatus() async {
+    _remoteBridge = await _native.bridgeStatus();
+    _notify();
+    return _remoteBridge;
+  }
+
+  Future<RemoteBridgeStatus> setWifiBridge(bool enabled) async {
+    _remoteBridge = await _native.setWifiBridge(enabled);
+    _notify();
+    return _remoteBridge;
+  }
+
+  Future<RemoteBridgeStatus> setBluetoothBridge(bool enabled) async {
+    _remoteBridge = await _native.setBluetoothBridge(enabled);
+    _notify();
+    return _remoteBridge;
+  }
+
+  Future<void> setAutoUnloadOnExit(bool enabled) async {
+    _autoUnloadOnExit = enabled;
+    _notify();
+    unawaited(_prefsStore.saveAutoUnloadOnExit(enabled));
+    if (_nativeAvailable) {
+      _remoteBridge = await _native.setAutoUnloadOnExit(enabled);
+      _notify();
+    }
+  }
+
+  Future<void> rememberPeer(SavedPeer peer) async {
+    final id = peer.id.trim();
+    if (id.isEmpty) return;
+    final stamped = peer.copyWith(
+      lastUsedMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    final next = [
+      stamped,
+      ..._savedPeers.where((p) => p.id != id),
+    ].take(8).toList(growable: false);
+    _savedPeers = List.unmodifiable(next);
+    _notify();
+    await _prefsStore.saveSavedPeers(_savedPeers);
+  }
+
+  Future<void> removeSavedPeer(String id) async {
+    _savedPeers = List.unmodifiable(
+      _savedPeers.where((p) => p.id != id).toList(growable: false),
+    );
+    _notify();
+    await _prefsStore.saveSavedPeers(_savedPeers);
+  }
+
+  void triggerArrivalAnimation(String? fromDevice) {
+    _arrivalFromDevice = fromDevice;
+    _arrivalMotionNonce++;
+    _notify();
+  }
+
+  void _handleRemoteShutdownEvent(String reason) {
+    stopContextBenchmark();
+    ++_engineEpoch;
+    stopGeneration();
+    _nativeSession = null;
+    _residentChat = null;
+    _servedModel = null;
+    _caps = null;
+    _localModel = null;
+    _isLoading = false;
+    _remoteBridge = _clearActiveBridgeFlags(_remoteBridge);
+    _connectionState = EngineConnectionState.idle;
+    _continuityNotice = reason == 'web_closed' || reason == 'client_disconnected'
+        ? _t(
+            'Web session closed — server unloaded & phone RAM freed.',
+            'Fenêtre web fermée — serveur déchargé et RAM libérée.',
+          )
+        : _t(
+            'Server unloaded remotely — phone RAM freed.',
+            'Serveur éteint à distance — mémoire du téléphone libérée.',
+          );
+    _notify();
+    if (_nativeAvailable) {
+      unawaited(
+        _native.bridgeStatus().then((st) {
+          if (!_disposed) {
+            _remoteBridge = st;
+            _notify();
+          }
+        }).catchError((Object _) {}),
+      );
+    }
+    unawaited(refreshMemory());
+  }
+
+  /// Ensures a local model is loaded before triggering a 1-gesture handoff.
+  /// Returns true when the local engine is ready to host.
+  Future<bool> ensureHostEngineReady() async {
+    _engineError = null;
+    if (!_nativeAvailable) {
+      _continuityNotice = _t(
+        'Hosting requires an Android ARM64 device.',
+        'L’hébergement nécessite un appareil Android ARM64.',
+      );
+      _notify();
+      return false;
+    }
+    if (!_settings.useEmbedded) {
+      updateSettings(_settings.copyWith(useEmbedded: true));
+    }
+    if (_nativeSession != null) return true;
+    if (_isLoading) return false;
+    final candidate =
+        _localModel ?? _localFiles.where((f) => !f.isProjector).firstOrNull;
+    if (candidate == null) {
+      _continuityNotice = _t(
+        'Import a GGUF model first to host a session.',
+        'Importez d’abord un modèle GGUF pour héberger une session.',
+      );
+      _notify();
+      return false;
+    }
+    await loadModel(candidate);
+    return _nativeSession != null;
+  }
+
+  /// One-gesture Continuity Handoff: ensures the phone engine & wireless bridge
+  /// are running, broadcasts the active session to any waiting tablet/web/client,
+  /// and arms automatic RAM unload when the remote window closes.
+  Future<RemoteBridgeStatus> handoffToPeer({
+    SavedPeer? target,
+    bool enableWifi = false,
+    bool enableBluetooth = true,
+  }) async {
+    final ready = await ensureHostEngineReady();
+    if (!ready) return _remoteBridge;
+
+    final wantBt = enableBluetooth || (target?.hasBluetooth == true && !(target?.hasWifi ?? false));
+    if (enableWifi) {
+      _remoteBridge = await _native.setWifiBridge(true);
+    }
+    if (wantBt || (_remoteBridge.wifiError != null && !_remoteBridge.wifiEnabled && _remoteBridge.btSupported)) {
+      _remoteBridge = await _native.setBluetoothBridge(true);
+    }
+    if (!_remoteBridge.isHosting) {
+      _continuityNotice = _remoteBridge.wifiError ??
+          _remoteBridge.btError ??
+          _t(
+            'Could not start Wi-Fi or Bluetooth bridge.',
+            'Impossible de démarrer le pont Wi-Fi ou Bluetooth.',
+          );
+      _notify();
+      return _remoteBridge;
+    }
+
+    final title = _messages
+            .where((m) => m.role == ChatRole.user)
+            .firstOrNull
+            ?.text
+            .trim() ??
+        'Tarkh';
+    final shortTitle = title.length > 48 ? title.substring(0, 48) : title;
+    final serialized = jsonEncode(
+      _messages
+          .map(
+            (m) => {
+              'role': m.role == ChatRole.user ? 'user' : 'assistant',
+              'content': m.text,
+              'reasoning': m.reasoning,
+              'meta': m.stats ?? '',
+            },
+          )
+          .toList(),
+    );
+    final label = target?.name ?? suggestedHandoffTargetName;
+    _remoteBridge = await _native.triggerHandoff(
+      title: shortTitle.isEmpty ? 'Tarkh' : shortTitle,
+      messagesJson: serialized,
+      targetName: label,
+      autoUnload: _autoUnloadOnExit,
+    );
+    _continuityNotice = label != null
+        ? _t(
+            'Sent to $label · phone hosting ready',
+            'Envoyé vers $label · serveur actif',
+          )
+        : _t(
+            'Handoff active · ready on your tablet or browser',
+            'Swap actif · prêt sur votre tablette ou navigateur',
+          );
+    _notify();
+    return _remoteBridge;
+  }
+
+  Future<void> reclaimFromPeer() async {
+    if (_nativeAvailable) {
+      _remoteBridge = await _native.reclaimHandoff();
+    }
+    _continuityNotice = _t(
+      'Session resumed locally on this device.',
+      'Session reprise en local sur cet appareil.',
+    );
+    _notify();
+  }
+
+  void _notifyRemoteDisconnectBestEffort() {
+    final factory = _continuityClientFactory;
+    if (factory == null || _settings.useEmbedded) return;
+    final base = _continuityBaseUrl();
+    if (base == null) return;
+    final key = _settings.apiKey.trim();
+    final client = factory();
+    unawaited(
+      client
+          .post(
+            Uri.parse('$base/tarkh/control/disconnect'),
+            headers: {
+              if (key.isNotEmpty) 'Authorization': 'Bearer $key',
+            },
+          )
+          .timeout(const Duration(seconds: 2))
+          .catchError((Object _) => http.Response('', 500))
+          .whenComplete(client.close),
+    );
+  }
+
+  /// Switch cleanly back to autonomous on-device execution.
+  Future<void> switchToLocalMode() async {
+    _notifyRemoteDisconnectBestEffort();
+    _stopClientContinuityListener();
+    _activePeerName = null;
+    if (_peerTunnel.connected) {
+      await disconnectPeerTunnel();
+    }
+    if (!_settings.useEmbedded) {
+      updateSettings(_settings.copyWith(useEmbedded: true));
+    }
+    if (_nativeAvailable && _remoteBridge.handoffActive) {
+      _remoteBridge = await _native.reclaimHandoff();
+    }
+    _notify();
+  }
+
+  /// Connect as heavy client to a saved peer (Wi-Fi or Bluetooth), persisting
+  /// chats locally on this client device and listening for live Handoff events.
+  Future<bool> connectToSavedPeer(
+    SavedPeer peer, {
+    bool animateArrival = true,
+  }) async {
+    _stopClientContinuityListener();
+    _activePeerName = peer.name;
+    SavedPeer effectivePeer = peer;
+    await rememberPeer(effectivePeer);
+
+    Future<bool> tryWifi() async {
+      if (!effectivePeer.hasWifi) return false;
+      updateSettings(
+        _settings.copyWith(
+          useEmbedded: false,
+          endpoint: effectivePeer.wifiEndpoint!,
+          apiKey: effectivePeer.apiKey,
+          model: effectivePeer.model,
+        ),
+      );
+      await refreshModel();
+      return _connectionState == EngineConnectionState.connected;
+    }
+
+    Future<bool> tryBluetooth() async {
+      if (!effectivePeer.hasBluetooth) return false;
+      String? resolvedAddress = effectivePeer.btAddress;
+      if ((resolvedAddress == null || resolvedAddress.isEmpty) &&
+          effectivePeer.btName != null &&
+          effectivePeer.btName!.trim().isNotEmpty) {
+        final listing = await listBluetoothPeers();
+        final needle = effectivePeer.btName!.trim().toLowerCase();
+        final match = listing.peers
+            .where((p) => p.name.trim().toLowerCase() == needle)
+            .firstOrNull;
+        if (match != null) {
+          resolvedAddress = match.address;
+          effectivePeer = effectivePeer.copyWith(btAddress: resolvedAddress);
+          await rememberPeer(effectivePeer);
+        }
+      }
+      if (resolvedAddress == null || resolvedAddress.isEmpty) {
+        _engineError = _t(
+          'Pair "${effectivePeer.btName ?? effectivePeer.name}" in Android Bluetooth settings first.',
+          'Appairez d’abord « ${effectivePeer.btName ?? effectivePeer.name} » dans les réglages Bluetooth Android.',
+        );
+        _notify();
+        return false;
+      }
+      await connectBluetoothPeer(
+        address: resolvedAddress,
+        transport: effectivePeer.transport == 'ble_l2cap' ? 'ble_l2cap' : 'auto',
+        psm: effectivePeer.btBlePsm,
+        apiKey: effectivePeer.apiKey,
+        model: effectivePeer.model,
+      );
+      return _connectionState == EngineConnectionState.connected;
+    }
+
+    bool ok = false;
+    if (effectivePeer.transport == 'wifi' && effectivePeer.hasWifi) {
+      ok = await tryWifi();
+      if (!ok && effectivePeer.hasBluetooth) ok = await tryBluetooth();
+    } else if (effectivePeer.hasBluetooth) {
+      ok = await tryBluetooth();
+      if (!ok && effectivePeer.hasWifi) ok = await tryWifi();
+    } else if (effectivePeer.hasWifi) {
+      ok = await tryWifi();
+    }
+
+    if (ok) {
+      if (animateArrival) triggerArrivalAnimation(effectivePeer.name);
+      _startClientContinuityListener();
+    }
+    return ok;
+  }
+
+  /// One-tap remote shutdown of the phone compute server from this client app.
+  Future<bool> shutdownRemoteHost() async {
+    if (_settings.useEmbedded) {
+      await unloadModel();
+      return true;
+    }
+    final base = _continuityBaseUrl();
+    if (base == null) return false;
+    final key = _settings.apiKey.trim();
+    try {
+      final res = await http
+          .post(
+            Uri.parse('$base/tarkh/control/shutdown'),
+            headers: {
+              if (key.isNotEmpty) 'Authorization': 'Bearer $key',
+            },
+          )
+          .timeout(const Duration(seconds: 5));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        _stopClientContinuityListener();
+        _connectionState = EngineConnectionState.offline;
+        _continuityNotice = _t(
+          'Phone server unloaded · RAM freed.',
+          'Serveur téléphone éteint · RAM libérée.',
+        );
+        _notify();
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// Handle incoming `tarkh://pair?...` or `tarkh://handoff?...` deep links.
+  Future<bool> handleDeepLink(String rawUri) async {
+    final parsed = TarkhPeerPairing.tryParse(rawUri);
+    if (parsed == null) return false;
+    final peerId = parsed.wifiEndpoint ??
+        parsed.btAddress ??
+        parsed.btName ??
+        'peer-${DateTime.now().millisecondsSinceEpoch}';
+    final peer = SavedPeer(
+      id: peerId,
+      name: parsed.deviceName.isNotEmpty ? parsed.deviceName : 'Tarkh',
+      transport: parsed.hasWifi
+          ? 'wifi'
+          : (parsed.btBlePsm > 0 ? 'ble_l2cap' : 'bluetooth'),
+      wifiEndpoint: parsed.wifiEndpoint,
+      btName: parsed.btName,
+      btAddress: parsed.btAddress,
+      btBlePsm: parsed.btBlePsm,
+      apiKey: parsed.apiKey,
+      model: parsed.model,
+    );
+    return connectToSavedPeer(peer, animateArrival: true);
+  }
+
+  String? _continuityBaseUrl() {
+    final base = policy.openaiBaseUrl.trim();
+    if (base.isEmpty) return null;
+    return base.endsWith('/v1') ? base.substring(0, base.length - 3) : base;
+  }
+
+  void _stopClientContinuityListener() {
+    _continuitySseEpoch++;
+    _continuityReconnectTimer?.cancel();
+    _continuityReconnectTimer = null;
+    _continuitySseClient?.close();
+    _continuitySseClient = null;
+  }
+
+  void _startClientContinuityListener() {
+    _stopClientContinuityListener();
+    final factory = _continuityClientFactory;
+    if (factory == null || _settings.useEmbedded || _disposed) return;
+    final base = _continuityBaseUrl();
+    if (base == null) return;
+    final myEpoch = _continuitySseEpoch;
+    final key = _settings.apiKey.trim();
+    final qp = <String, String>{'client': 'Tarkh App'};
+    if (key.isNotEmpty) qp['key'] = key;
+    final uri = Uri.parse('$base/tarkh/events').replace(queryParameters: qp);
+    final client = factory();
+    _continuitySseClient = client;
+    unawaited(() async {
+      var sawStream = false;
+      try {
+        final req = http.Request('GET', uri);
+        req.headers['Accept'] = 'text/event-stream';
+        req.headers['Accept-Encoding'] = 'identity';
+        if (key.isNotEmpty) req.headers['Authorization'] = 'Bearer $key';
+        final resp = await client.send(req);
+        if (resp.statusCode != 200 || _continuitySseEpoch != myEpoch) return;
+        sawStream = true;
+        if (_connectionState != EngineConnectionState.connected && !_disposed) {
+          _connectionState = EngineConnectionState.connected;
+          _notify();
+        }
+        String eventName = 'message';
+        await for (final line in resp.stream
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .transform(const LineSplitter())) {
+          if (_disposed || _continuitySseEpoch != myEpoch) break;
+          if (line.startsWith('event:')) {
+            eventName = line.substring(6).trim();
+          } else if (line.startsWith('data:')) {
+            final data = line.substring(5).trim();
+            _onClientContinuitySse(eventName, data);
+          } else if (line.isEmpty) {
+            eventName = 'message';
+          }
+        }
+      } catch (_) {
+        // Silent — non-Tarkh OpenAI servers or sleeping hosts simply close/refuse /tarkh/events.
+      } finally {
+        if (_continuitySseClient == client) {
+          _continuitySseClient = null;
+        }
+        client.close();
+        // Auto-reconnect when in live client mode against a real Tarkh Continuity host.
+        if (sawStream &&
+            !_disposed &&
+            !_settings.useEmbedded &&
+            _continuitySseEpoch == myEpoch) {
+          _continuityReconnectTimer?.cancel();
+          _continuityReconnectTimer = Timer(const Duration(seconds: 3), () {
+            if (!_disposed &&
+                !_settings.useEmbedded &&
+                _continuitySseEpoch == myEpoch) {
+              _startClientContinuityListener();
+            }
+          });
+        }
+      }
+    }());
+  }
+
+  void _onClientContinuitySse(String eventName, String rawData) {
+    if (_disposed) return;
+    try {
+      final decoded = jsonDecode(rawData);
+      if (decoded is! Map<String, dynamic>) return;
+      if (eventName == 'handoff') {
+        final seq = (decoded['seq'] as num?)?.toInt() ?? 0;
+        if (seq > 0 && seq <= _lastSeenHandoffSeq) return;
+        if (seq > 0) _lastSeenHandoffSeq = seq;
+        final from = (decoded['deviceName'] as String?) ?? activePeerName ?? 'Tarkh';
+        final incoming = decoded['messages'];
+        if (incoming is List && incoming.isNotEmpty) {
+          stopGeneration();
+          _attachments.clear();
+          _messages.clear();
+          _history.clear();
+          for (final item in incoming.whereType<Map>()) {
+            final roleStr = (item['role'] ?? 'user').toString();
+            final content = (item['content'] ?? '').toString();
+            final reasoning = (item['reasoning'] ?? '').toString();
+            final meta = (item['meta'] ?? '').toString();
+            final isUser = roleStr == 'user';
+            _messages.add(
+              ChatMessage(
+                id: 'ho-${++_idCounter}',
+                role: isUser ? ChatRole.user : ChatRole.assistant,
+                text: content,
+                reasoning: reasoning,
+                stats: meta.isEmpty ? null : meta,
+                inContext: content.isNotEmpty,
+              ),
+            );
+            _history.add({'role': isUser ? 'user' : 'assistant', 'content': content});
+          }
+          // Heavy client saves the handed-off session under a fresh numeric archive ID
+          // so existing local chats are never overwritten and ChatArchive persists cleanly.
+          _chatId = DateTime.now().microsecondsSinceEpoch.toString();
+          _archiveConversation();
+        }
+        _continuityNotice = _t(
+          'Received session from $from (saved locally).',
+          'Session reçue depuis $from (enregistrée sur cet appareil).',
+        );
+        triggerArrivalAnimation(from);
+      } else if (eventName == 'reclaimed') {
+        final from = (decoded['deviceName'] as String?) ?? activePeerName ?? 'Tarkh';
+        _continuityNotice = _t(
+          'Session reclaimed on $from.',
+          'Session reprise sur $from.',
+        );
+        _notify();
+      } else if (eventName == 'shutdown') {
+        _connectionState = EngineConnectionState.offline;
+        _continuityNotice = _t(
+          'Phone server unloaded · RAM freed.',
+          'Serveur téléphone déchargé · RAM libérée.',
+        );
+        _notify();
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> openBluetoothSettings() => _native.openBluetoothSettings();
+
+  Future<bool> requestBluetoothDiscoverable({int durationSeconds = 120}) async {
+    final ok = await _native.requestBluetoothDiscoverable(
+      durationSeconds: durationSeconds,
+    );
+    if (_nativeAvailable && !_disposed) {
+      unawaited(bridgeStatus().catchError((Object _) => _remoteBridge));
+    }
+    return ok;
+  }
+
+  Future<bool> requestEnableBluetooth() async {
+    final ok = await _native.requestEnableBluetooth();
+    if (_nativeAvailable && !_disposed) {
+      unawaited(bridgeStatus().catchError((Object _) => _remoteBridge));
+    }
+    return ok;
+  }
+
+  Future<bool> openUrl(String url) => _native.openUrl(url);
+
+  Future<bool> shareText(String text, {String subject = 'Tarkh'}) =>
+      _native.shareText(text, subject: subject);
+
+  PeerTunnelStatus _peerTunnel = const PeerTunnelStatus();
+  PeerTunnelStatus get peerTunnel => _peerTunnel;
+
+  Future<List<DiscoveredWifiPeer>> discoverWifiPeers() =>
+      _native.discoverWifiPeers();
+
+  Future<BluetoothPeersListing> listBluetoothPeers() =>
+      _native.listBluetoothPeers();
+
+  Future<PeerTunnelStatus> refreshPeerTunnel() async {
+    _peerTunnel = await _native.peerTunnelStatus();
+    _notify();
+    return _peerTunnel;
+  }
+
+  /// Connects this Tarkh client app (tablet / second phone) to another Tarkh
+  /// server phone directly over Bluetooth (RFCOMM Android<->Android or BLE L2CAP
+  /// Android<->iPhone/iPad) and routes `LlamaClient` through the local loopback tunnel.
+  Future<PeerTunnelStatus> connectBluetoothPeer({
+    required String address,
+    String transport = 'auto',
+    int psm = 0,
+    required String apiKey,
+    String model = '',
+  }) async {
+    _engineError = null;
+    _notify();
+    final st = await _native.connectBluetoothPeer(
+      address: address,
+      transport: transport,
+      psm: psm,
+    );
+    _peerTunnel = st;
+    if (st.connected && st.endpoint != null) {
+      updateSettings(
+        _settings.copyWith(
+          useEmbedded: false,
+          endpoint: st.endpoint!,
+          apiKey: apiKey.trim(),
+          model: model.trim(),
+        ),
+      );
+      await refreshModel();
+    } else if (st.error != null) {
+      _engineError = st.error;
+      _notify();
+    }
+    return st;
+  }
+
+  Future<void> disconnectPeerTunnel() async {
+    _peerTunnel = await _native.disconnectPeerTunnel();
+    _notify();
+  }
+
   Future<List<LocalModel>> importModels() async {
     if (!_nativeAvailable || _isImporting || _isLoading) return const [];
     _isImporting = true;
@@ -558,6 +1320,9 @@ class ChatViewModel extends ChangeNotifier {
     }
     if (!_settings.useEmbedded) {
       updateSettings(_settings.copyWith(useEmbedded: true));
+    }
+    if (projectorId != null && projectorId.isNotEmpty && !_settings.visionEnabled) {
+      updateSettings(_settings.copyWith(visionEnabled: true));
     }
     final turn = ++_engineEpoch;
     stopGeneration();
@@ -630,6 +1395,7 @@ class ChatViewModel extends ChangeNotifier {
           _servedModel = served;
           _caps = caps;
           _connectionState = EngineConnectionState.connected;
+          unawaited(bridgeStatus().catchError((Object _) => _remoteBridge));
           return;
         } on Exception {
           if (DateTime.now().isAfter(deadline)) {
@@ -671,9 +1437,13 @@ class ChatViewModel extends ChangeNotifier {
     _servedModel = null;
     _caps = null;
     _engineError = null;
+    _remoteBridge = _clearActiveBridgeFlags(_remoteBridge);
     _connectionState = EngineConnectionState.idle;
     try {
       await _native.stop();
+      if (_nativeAvailable) {
+        _remoteBridge = await _native.bridgeStatus();
+      }
     } on Exception catch (error) {
       _engineError = _message(error);
     }
@@ -711,6 +1481,41 @@ class ChatViewModel extends ChangeNotifier {
       },
       size: bytes.lengthInBytes,
       text: text,
+    );
+  }
+
+  Future<({QuantaAttachment attachment, int originalBytes, int width, int height})>
+      prepareCompressedImage({
+    required String name,
+    required String fallbackMime,
+    required Uint8List rawBytes,
+    int maxDim = 1024,
+    int quality = 82,
+  }) async {
+    final res = await _native.compressImage(
+      rawBytes,
+      maxDim: maxDim,
+      quality: quality,
+    );
+    final useCompressed = res.bytes.isNotEmpty &&
+        (res.bytes.lengthInBytes < rawBytes.lengthInBytes ||
+            res.width > 0);
+    final outBytes = useCompressed ? res.bytes : rawBytes;
+    final outMime = useCompressed ? res.mime : fallbackMime;
+    final cleanName = useCompressed && !name.toLowerCase().endsWith('.jpg') &&
+            !name.toLowerCase().endsWith('.jpeg')
+        ? '${name.replaceAll(RegExp(r'\.[^.]+$'), '')}.jpg'
+        : name;
+    final attachment = QuantaAttachment.fromImageBytes(
+      name: cleanName,
+      mime: outMime,
+      bytes: outBytes,
+    );
+    return (
+      attachment: attachment,
+      originalBytes: res.originalBytes,
+      width: res.width,
+      height: res.height,
     );
   }
 
@@ -767,9 +1572,20 @@ class ChatViewModel extends ChangeNotifier {
       if (message.role == ChatRole.user) {
         user = message;
       } else if (message.inContext && user != null) {
+        final effectiveUserText =
+            (user.contextText != null && user.contextText!.isNotEmpty)
+            ? user.contextText!
+            : message.webSources.isNotEmpty
+            ? WebSearchService.formatSearchContext(
+                userPrompt: user.text,
+                results: message.webSources,
+                language: _settings.language,
+                hasHistory: _history.isNotEmpty,
+              )
+            : user.text;
         final request = buildChatRequest(
           settings: ChatSettings(language: _settings.language),
-          text: user.text,
+          text: effectiveUserText,
           attachments: user.attachments,
         );
         _history.add(
@@ -788,6 +1604,30 @@ class ChatViewModel extends ChangeNotifier {
     await _archive?.delete(id);
     if (_nativeAvailable) {
       await _native.deleteChatCache(id).catchError((Object _) {});
+      unawaited(refreshMemory());
+    }
+  }
+
+  Future<void> deleteChats(Iterable<String> ids) async {
+    final target = ids.toList();
+    if (target.isEmpty) return;
+    if (_chatId != null && target.contains(_chatId)) clearChat();
+    await _pendingArchive;
+    await _archive?.deleteMany(target);
+    if (_nativeAvailable) {
+      for (final id in target) {
+        await _native.deleteChatCache(id).catchError((Object _) {});
+      }
+      unawaited(refreshMemory());
+    }
+  }
+
+  Future<void> purgeAllChats() async {
+    clearChat();
+    await _pendingArchive;
+    await _archive?.deleteAll();
+    if (_nativeAvailable) {
+      await _native.purgeCache().catchError((Object _) {});
       unawaited(refreshMemory());
     }
   }
@@ -829,6 +1669,8 @@ class ChatViewModel extends ChangeNotifier {
   void stopGeneration() {
     _activeRequestClient?.close();
     _activeRequestClient = null;
+    final pendingUserPayload = _activeUserMessagePayload;
+    _activeUserMessagePayload = null;
     _prefillProgress = null;
     _isSearchingWeb = false;
     if (_isGenerating) {
@@ -837,12 +1679,19 @@ class ChatViewModel extends ChangeNotifier {
         unawaited(_native.keepAwake(false).catchError((Object _) {}));
       }
       if (_messages.isNotEmpty && _messages.last.isStreaming) {
+        final partial = _messages.last.text;
+        final hasPartial = partial.trim().isNotEmpty;
         _messages[_messages.length - 1] = _messages.last.copyWith(
           isStreaming: false,
-          text: _messages.last.text.isEmpty
+          inContext: hasPartial,
+          text: partial.isEmpty
               ? _t('Generation stopped.', 'Génération interrompue.')
-              : _messages.last.text,
+              : partial,
         );
+        if (hasPartial && pendingUserPayload != null) {
+          _history.add(pendingUserPayload);
+          _history.add({'role': 'assistant', 'content': partial});
+        }
       }
       _archiveConversation();
       _notify();
@@ -892,9 +1741,14 @@ class ChatViewModel extends ChangeNotifier {
       return false;
     }
 
+    final priorUserPrompts = _messages
+        .where((m) => m.role == ChatRole.user && m.text.trim().isNotEmpty)
+        .map((m) => m.text)
+        .toList(growable: false);
+    final userMsgId = 'u-${++_idCounter}';
     _messages.add(
       ChatMessage(
-        id: 'u-${++_idCounter}',
+        id: userMsgId,
         role: ChatRole.user,
         text: promptText,
         attachments: sentAttachments,
@@ -914,7 +1768,14 @@ class ChatViewModel extends ChangeNotifier {
     );
     _prefillProgress = null;
     _isGenerating = true;
-    final doWebSearch = _settings.webSearch && promptText.trim().isNotEmpty;
+    final hasPriorHistory = _history.isNotEmpty;
+    final doWebSearch =
+        _settings.webSearch &&
+        promptText.trim().isNotEmpty &&
+        !WebSearchService.shouldSkipSearchForFollowUp(
+          promptText,
+          hasHistory: hasPriorHistory,
+        );
     _isSearchingWeb = doWebSearch;
     _notify();
     if (_nativeAvailable) unawaited(_native.keepAwake(true).catchError((Object _) {}));
@@ -925,8 +1786,12 @@ class ChatViewModel extends ChangeNotifier {
     var webSources = const <WebSearchResult>[];
     var effectivePrompt = promptText;
     if (doWebSearch) {
-      webSources = await _webSearch.search(
+      final searchQuery = WebSearchService.buildContextualQuery(
         promptText,
+        priorUserPrompts: priorUserPrompts,
+      );
+      webSources = await _webSearch.search(
+        searchQuery,
         language: _settings.language,
       );
       _isSearchingWeb = false;
@@ -936,7 +1801,14 @@ class ChatViewModel extends ChangeNotifier {
           userPrompt: promptText,
           results: webSources,
           language: _settings.language,
+          hasHistory: hasPriorHistory,
         );
+        final uIdx = _messages.indexWhere((m) => m.id == userMsgId);
+        if (uIdx != -1) {
+          _messages[uIdx] = _messages[uIdx].copyWith(
+            contextText: effectivePrompt,
+          );
+        }
         final idx = _messages.length - 1;
         if (idx >= 0 && _messages[idx].id == assistantId) {
           _messages[idx] = _messages[idx].copyWith(webSources: webSources);
@@ -955,17 +1827,12 @@ class ChatViewModel extends ChangeNotifier {
     );
     if (_settings.useEmbedded) body['return_progress'] = true;
 
-    final userMessagePayload =
-        (buildChatRequest(
-                  settings: request,
-                  text: promptText,
-                  attachments: sentAttachments,
-                  history: _history,
-                  stream: true,
-                  capabilities: _caps,
-                )['messages']
-                as List<dynamic>)
-            .last as Map<String, dynamic>;
+    // Preserve the exact user payload sent to the model (including web context
+    // when active) so subsequent turns keep grounded facts AND hit the KV cache.
+    final userMessagePayload = Map<String, dynamic>.from(
+      (body['messages'] as List<dynamic>).last as Map<String, dynamic>,
+    );
+    _activeUserMessagePayload = userMessagePayload;
     final sw = Stopwatch()..start();
     final cacheChat = _settings.useEmbedded ? _chatId : null;
     final useDiskCache = _settings.persistContext && cacheChat != null;
@@ -978,6 +1845,7 @@ class ChatViewModel extends ChangeNotifier {
     double? firstTextSeconds;
     double? prefillMilliseconds;
     int? cachedPromptTokens;
+    int? totalPromptTokens;
 
     try {
       if (_settings.useEmbedded) {
@@ -1009,6 +1877,9 @@ class ChatViewModel extends ChangeNotifier {
         }
         if (event.cachedPromptTokens != null) {
           cachedPromptTokens = event.cachedPromptTokens;
+        }
+        if (event.promptTokens != null) {
+          totalPromptTokens = event.promptTokens;
         }
         if (event.prefillProgress case final progress?) {
           _prefillProgress = progress;
@@ -1061,6 +1932,8 @@ class ChatViewModel extends ChangeNotifier {
             isStreaming: false,
             inContext: finalText.isNotEmpty,
             stats: stats,
+            cachedTokens: cachedPromptTokens,
+            promptTokens: totalPromptTokens,
           );
         }
         if (finalText.isNotEmpty) {
@@ -1092,6 +1965,7 @@ class ChatViewModel extends ChangeNotifier {
       reqClient.close();
       if (_activeRequestClient == reqClient) {
         _activeRequestClient = null;
+        _activeUserMessagePayload = null;
         _prefillProgress = null;
         _isGenerating = false;
         if (_nativeAvailable && !_isLoading && !_isBenchmarking) {
@@ -1296,30 +2170,7 @@ class ChatViewModel extends ChangeNotifier {
     int? cachedPromptTokens,
   ) {
     final parts = <String>[];
-    if (firstTokenSeconds != null) {
-      final time = '${firstTokenSeconds.toStringAsFixed(1)}s';
-      parts.add(_t('First token $time', '1er jeton $time'));
-    }
-    if (firstTextSeconds != null &&
-        firstTokenSeconds != null &&
-        firstTextSeconds - firstTokenSeconds >= 0.2) {
-      final time = '${firstTextSeconds.toStringAsFixed(1)}s';
-      parts.add(_t('First text $time', '1er texte $time'));
-    }
-    if (prefillMilliseconds != null &&
-        prefillMilliseconds.isFinite &&
-        prefillMilliseconds >= 0) {
-      final time = '${(prefillMilliseconds / 1000).toStringAsFixed(1)}s';
-      parts.add(_t('Prefill $time', 'Prérempl. $time'));
-    }
-    if (cachedPromptTokens != null && cachedPromptTokens > 0) {
-      parts.add(
-        _t(
-          '$cachedPromptTokens tokens reused',
-          '$cachedPromptTokens tokens réutilisés',
-        ),
-      );
-    }
+    // Speed always comes FIRST so narrow mobile screens never truncate tok/s.
     if (tps != null && tps.isFinite && tps > 0) {
       parts.add('${tps.toStringAsFixed(1)} tok/s');
     } else if (tokens != null && tokens > 0 && elapsedSec > 0) {
@@ -1327,6 +2178,13 @@ class ChatViewModel extends ChangeNotifier {
     }
     if (tokens != null && tokens > 0) {
       parts.add('$tokens tok');
+    }
+    if (firstTokenSeconds != null) {
+      parts.add('TTFT ${firstTokenSeconds.toStringAsFixed(1)}s');
+    } else if (prefillMilliseconds != null &&
+        prefillMilliseconds.isFinite &&
+        prefillMilliseconds >= 0) {
+      parts.add('PP ${(prefillMilliseconds / 1000).toStringAsFixed(1)}s');
     }
     parts.add('${elapsedSec.toStringAsFixed(1)}s');
     return parts.join(' · ');
@@ -1338,13 +2196,18 @@ class ChatViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _notifyRemoteDisconnectBestEffort();
     _disposed = true;
     ++_engineEpoch;
     _activeRequestClient?.close();
+    _stopClientContinuityListener();
     _contextBenchClient?.close();
     _contextBenchClient = null;
-    if (_nativeAvailable) {
+    if (_nativeAvailable || NativeEngine.isAndroid) {
       _native.onImportProgress(null);
+      _native.onContinuityEvents();
+    }
+    if (_nativeAvailable) {
       unawaited(_native.keepAwake(false).catchError((Object _) {}));
       unawaited(_native.stop().catchError((Object _) {}));
     }
