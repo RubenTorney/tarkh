@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 620" width="1240" height="620">
+  <defs>
+    <pattern id="grid24" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.8" opacity="0.65"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrDark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#18181B"/>
+    </marker>
+    <marker id="arrGreen" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2D6A4F"/>
+    </marker>
+  </defs>
+
+  <rect width="1240" height="620" rx="18" fill="#F7F8FA"/>
+  <rect width="1240" height="620" rx="18" fill="url(#grid24)"/>
+  <rect x="0.75" y="0.75" width="1238.5" height="618.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
+
+  <rect x="32" y="24" width="562" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="48" cy="38" r="4.2" fill="#2D6A4F"/>
+  <text x="60" y="42" fill="#18181B" font-size="12" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">tarkh v1.3.0 · nanbeige4.3-3b · raspberry pi 5 (4× cortex-a76 dotprod)</text>
+  <text x="1208" y="42" fill="#71717A" font-size="12.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">rubentorney.com</text>
+
+  <text x="32" y="88" fill="#111111" font-size="27" font-weight="800" letter-spacing="-0.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Nanbeige4.3-3B Looped 44L — Engine v1 → v4.1 Speedup on Pi 5</text>
+  <text x="32" y="112" fill="#52525B" font-size="13.5" font-weight="400" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Measured on Raspberry Pi 5 (16 GB · ARMv8.2+DOTPROD · 0 majflt · 0-ULP exact 22/22 parity · 0.01s prepacked DFlash2 boot).</text>
+  <rect x="32" y="132" width="376" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="54" y="182" fill="#111111" font-size="35" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">6.61<tspan dx="4" font-size="15.5" font-weight="600" letter-spacing="0" fill="#52525B"> tok/s</tspan></text>
+  <rect x="304" y="146" width="86" height="24" rx="8" fill="#2D6A4F"/>
+  <text x="347.0" y="162" fill="#FFFFFF" font-size="11.2" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">3.46× B=1</text>
+  <rect x="54" y="198" width="221" height="23" rx="6" fill="#F4F4F5"/>
+  <text x="63" y="214" fill="#27272A" font-size="11.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">CODE 0-ULP · MOBILE-GSQ-Q4_0</text>
+  <rect x="432" y="132" width="376" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="454" y="182" fill="#111111" font-size="35" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">6.47<tspan dx="4" font-size="15.5" font-weight="600" letter-spacing="0" fill="#52525B"> tok/s</tspan></text>
+  <rect x="689" y="146" width="101" height="24" rx="8" fill="#2D6A4F"/>
+  <text x="739.5" y="162" fill="#FFFFFF" font-size="11.2" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">+11% vs v3c</text>
+  <rect x="454" y="198" width="207" height="23" rx="6" fill="#F4F4F5"/>
+  <text x="463" y="214" fill="#27272A" font-size="11.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">JSON EMA K=7 · 0-ULP EXACT</text>
+  <rect x="832" y="132" width="376" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="854" y="182" fill="#111111" font-size="35" font-weight="800" letter-spacing="-1.2" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">4.45<tspan dx="4" font-size="15.5" font-weight="600" letter-spacing="0" fill="#52525B"> tok/s</tspan></text>
+  <rect x="1112" y="146" width="78" height="24" rx="8" fill="#2D6A4F"/>
+  <text x="1151.0" y="162" fill="#FFFFFF" font-size="11.2" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">+66% EMA</text>
+  <rect x="854" y="198" width="207" height="23" rx="6" fill="#F4F4F5"/>
+  <text x="863" y="214" fill="#27272A" font-size="11.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">HARD PROSE · VS 2.68 FIXED</text>
+  <rect x="32" y="256" width="576" height="316" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="54" y="286" fill="#111111" font-size="13" font-weight="700" letter-spacing="0.4" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">DECODE THROUGHPUT · RASPBERRY PI 5 (TOK/S)</text>
+  <text x="54" y="328" fill="#18181B" font-size="11.6" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v1 Q4_K_M (B=1 baseline)</text>
+  <rect x="280" y="315" width="232" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="280" y="315" width="61.5" height="18" rx="4" fill="#D4D4D8"/>
+  <text x="522" y="328" fill="#111111" font-size="12" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">1.91 t/s</text>
+  <text x="54" y="370" fill="#18181B" font-size="11.6" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v4.1 GSQ-Q4_0 (B=1, 0% pruned)</text>
+  <rect x="280" y="357" width="232" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="280" y="357" width="79.9" height="18" rx="4" fill="#A1A1AA"/>
+  <text x="522" y="370" fill="#111111" font-size="12" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">2.48 t/s</text>
+  <text x="54" y="412" fill="#18181B" font-size="11.6" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v4/v4.1 GSQ-Q4_0 Hard Prose EMA</text>
+  <rect x="280" y="399" width="232" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="280" y="399" width="143.4" height="18" rx="4" fill="#52525B"/>
+  <text x="522" y="412" fill="#111111" font-size="12" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">4.45 t/s</text>
+  <text x="54" y="454" fill="#18181B" font-size="11.6" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v4.1 Q4_K_M Code EMA (k=5)</text>
+  <rect x="280" y="441" width="232" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="280" y="441" width="178.5" height="18" rx="4" fill="#3F3F46"/>
+  <text x="522" y="454" fill="#111111" font-size="12" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">5.54 t/s</text>
+  <text x="54" y="496" fill="#18181B" font-size="11.6" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v4.1 GSQ-Q4_0 JSON EMA (k=7)</text>
+  <rect x="280" y="483" width="232" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="280" y="483" width="208.5" height="18" rx="4" fill="#18181B"/>
+  <text x="522" y="496" fill="#111111" font-size="12" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">6.47 t/s</text>
+  <text x="54" y="538" fill="#18181B" font-size="11.6" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v4.1 GSQ-Q4_0 Code EMA (k=5)</text>
+  <rect x="280" y="525" width="232" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="280" y="525" width="213.0" height="18" rx="4" fill="#111111"/>
+  <text x="522" y="538" fill="#111111" font-size="12" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">6.61 t/s</text>
+  <rect x="632" y="256" width="576" height="316" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="654" y="286" fill="#111111" font-size="13" font-weight="700" letter-spacing="0.4" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">VERIFY ROUND LATENCY &amp; BOOT · PI 5 (LOWER = BETTER)</text>
+  <text x="654" y="328" fill="#18181B" font-size="11.6" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v1 Q4_K_M Verify / rd (Code)</text>
+  <rect x="884" y="315" width="224" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="884" y="315" width="208.4" height="18" rx="4" fill="#D4D4D8"/>
+  <text x="1118" y="328" fill="#111111" font-size="12" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">790.8 ms</text>
+  <text x="654" y="370" fill="#18181B" font-size="11.6" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v3b Q4_K_M Verify / rd (Code)</text>
+  <rect x="884" y="357" width="224" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="884" y="357" width="173.2" height="18" rx="4" fill="#A1A1AA"/>
+  <text x="1118" y="370" fill="#111111" font-size="12" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">657.4 ms</text>
+  <text x="654" y="412" fill="#18181B" font-size="11.6" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v4.1 Q4_K_M Verify / rd (Code)</text>
+  <rect x="884" y="399" width="224" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="884" y="399" width="159.3" height="18" rx="4" fill="#71717A"/>
+  <text x="1118" y="412" fill="#111111" font-size="12" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">604.5 ms</text>
+  <text x="654" y="454" fill="#18181B" font-size="11.6" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v4.1 GSQ-Q4_0 Verify / rd (Code)</text>
+  <rect x="884" y="441" width="224" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="884" y="441" width="137.0" height="18" rx="4" fill="#111111"/>
+  <text x="1118" y="454" fill="#111111" font-size="12" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">520.0 ms</text>
+  <text x="654" y="496" fill="#18181B" font-size="11.6" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v4.1 GSQ-Q4_0 Verify / rd (Prose)</text>
+  <rect x="884" y="483" width="224" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="884" y="483" width="111.6" height="18" rx="4" fill="#2D6A4F"/>
+  <text x="1118" y="496" fill="#111111" font-size="12" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">423.5 ms</text>
+  <text x="654" y="538" fill="#18181B" font-size="11.6" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">v4.1 Prepacked DFlash2 Boot</text>
+  <rect x="884" y="525" width="224" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="884" y="525" width="6.0" height="18" rx="4" fill="#2D6A4F"/>
+  <text x="1118" y="538" fill="#111111" font-size="12" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">0.01 s</text>
+  <text x="32" y="604" fill="#71717A" font-size="11" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">quanta_core v4.1 · Block-Interleaved DOTPROD + Zero-Spill TileQ6_K_4r + 4-Head NEON AXPY · Prefill 13.71 t/s · 22/22 max_abs_diff=0.000000</text>
+</svg>

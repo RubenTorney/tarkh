@@ -3,9 +3,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/models/app_language.dart';
 import '../../domain/models/chat_settings.dart';
+import '../../domain/models/peer_pairing.dart';
 import 'native_engine.dart';
 
 class PrefsStore {
+  static const _kSavedPeers = 'quanta.savedPeers';
+  static const _kAutoUnloadOnExit = 'quanta.autoUnloadOnExit';
   static const _kEmbedded = 'quanta.embedded';
   static const _kEndpoint = 'quanta.endpoint';
   static const _kContext = 'quanta.context';
@@ -115,5 +118,41 @@ class PrefsStore {
     await prefs.setBool(_kVisionEnabled, settings.visionEnabled);
     await prefs.setString(_kTheme, settings.themeMode.name);
     await prefs.setString(_kLanguage, settings.language.name);
+  }
+
+  Future<List<SavedPeer>> loadSavedPeers() async {
+    if (runtimeType != PrefsStore) return const [];
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return SavedPeer.decodeList(prefs.getString(_kSavedPeers));
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> saveSavedPeers(List<SavedPeer> peers) async {
+    if (runtimeType != PrefsStore) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kSavedPeers, SavedPeer.encodeList(peers));
+    } catch (_) {}
+  }
+
+  Future<bool> loadAutoUnloadOnExit() async {
+    if (runtimeType != PrefsStore) return true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_kAutoUnloadOnExit) ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> saveAutoUnloadOnExit(bool enabled) async {
+    if (runtimeType != PrefsStore) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kAutoUnloadOnExit, enabled);
+    } catch (_) {}
   }
 }

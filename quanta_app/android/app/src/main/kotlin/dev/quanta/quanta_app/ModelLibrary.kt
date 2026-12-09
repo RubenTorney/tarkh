@@ -13,15 +13,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class ModelLibrary(context: Context, private val strings: NativeStrings) {
     private val resolver = context.contentResolver
     private val root = File(context.noBackupFilesDir, "gguf").apply { mkdirs() }
+    @Suppress("DEPRECATION")
+    val dropRoot: File = (
+        context.externalMediaDirs.firstOrNull()?.let { File(it, "models") }
+            ?: context.getExternalFilesDir("models")
+            ?: File(context.noBackupFilesDir, "models")
+        ).apply { mkdirs() }
 
     data class Entry(
         val file: File,
         val parts: List<File>,
         val projector: Boolean,
         val companion: Boolean = false,
+        val source: String = "imported",
     ) {
         val group: String get() = file.parentFile!!.name
-        val id: String get() = "$group/${file.name}"
+        val id: String get() = if (source == "folder") "folder:$group/${file.name}" else "$group/${file.name}"
 
         fun toMap() = mapOf(
             "id" to id,
@@ -30,6 +37,8 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
             "projector" to projector,
             "companion" to companion,
             "parts" to parts.size,
+            "source" to source,
+            "directory" to (file.parentFile?.path ?: ""),
         )
     }
 
@@ -38,21 +47,67 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
     private val shard = Regex("""(.+)-(\d{5})-of-(\d{5})\.gguf""", RegexOption.IGNORE_CASE)
     private val projectorName = Regex("""(^|[-_. ])mmproj([-_. ]|$)""", RegexOption.IGNORE_CASE)
 
-    fun entries(): List<Entry> = root.listFiles().orEmpty()
-        .filter { it.isDirectory && !it.name.startsWith('.') }
-        .flatMap { entriesIn(it) }
-        .sortedBy { it.file.name.lowercase() }
+    fun directoryInfo(): Map<String, String> = mapOf(
+        "dropFolder" to dropRoot.path,
+        "internalFolder" to root.path,
+    )
+
+    fun companionSearchDirs(model: Entry): List<File> {
+        val dirs = linkedSetOf<File>()
+        model.file.parentFile?.let(dirs::add)
+        dirs.add(dropRoot)
+        dropRoot.listFiles().orEmpty()
+            .filter { it.isDirectory && !it.name.startsWith('.') }
+            .forEach(dirs::add)
+        root.listFiles().orEmpty()
+            .filter { it.isDirectory && !it.name.startsWith('.') }
+            .forEach(dirs::add)
+        return dirs.toList()
+    }
+
+    fun entries(): List<Entry> {
+        val imported = root.listFiles().orEmpty()
+            .filter { it.isDirectory && !it.name.startsWith('.') }
+            .flatMap { entriesIn(it, source = "imported") }
+        val dropTop = entriesIn(dropRoot, source = "folder")
+        val dropSub = dropRoot.listFiles().orEmpty()
+            .filter { it.isDirectory && !it.name.startsWith('.') }
+            .flatMap { entriesIn(it, source = "folder") }
+        return (dropTop + dropSub + imported)
+            .distinctBy { it.file.canonicalPath }
+            .sortedBy { it.file.name.lowercase() }
+    }
 
     fun requireEntry(id: String, projector: Boolean): Entry =
         entries().firstOrNull { it.id == id && it.projector == projector && !it.companion }
             ?: error(strings.text("The selected file is missing from the library.", "Le fichier sélectionné est introuvable dans la bibliothèque."))
 
     fun autoProjector(model: Entry): Entry? {
-        // Quanta Core native architectures (Qwen4, MiniCPM5, Tarkh-Mobile Q2/Q4Core builds)
-        // must never auto-pair an mmproj projector, which would otherwise route them away from
-        // quanta_core into legacy llama.cpp (which lacks qwen4/minicpm5 pre-tokenizers & tensors).
-        if (requiresQuantaCore(model.file.name)) return null
         val entries = entries()
+        // Quanta Core native architectures: Qwen4 supports native `--mmproj` Vision directly inside
+        // quanta_core (never falling back to legacy llama.cpp). MiniCPM5 / other Quanta Core models
+        // remain text-only and must never auto-pair an mmproj projector.
+        if (requiresQuantaCore(model.file.name)) {
+            if (!isQwen4Model(model.file.name)) return null
+            val projectors = entries.filter { it.projector && !it.companion }
+            if (projectors.isEmpty()) return null
+            val qwen4Matches = projectors.filter {
+                val lower = it.file.name.lowercase()
+                lower.contains("qwen4") || lower.contains("qwen-4") || lower.contains("qwen_4")
+            }
+            if (qwen4Matches.isNotEmpty()) {
+                return qwen4Matches.maxWithOrNull(
+                    compareBy<Entry>(
+                        { it.group == model.group },
+                        { it.file.name.contains("q8_0", ignoreCase = true) },
+                        { it.file.name.contains("f16", ignoreCase = true) || it.file.name.contains("bf16", ignoreCase = true) },
+                        { it.file.lastModified() },
+                    ),
+                )
+            }
+            val sameGroupProjectors = projectors.filter { it.group == model.group }
+            return sameGroupProjectors.singleOrNull()
+        }
         val group = entries.filter { it.group == model.group && !it.companion }
         val groupProjectors = group.filter { it.projector }
         if (group.count { !it.projector } == 1 && groupProjectors.size == 1) {
@@ -68,7 +123,10 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
         val entry = entries().firstOrNull { it.id == id }
             ?: error(strings.text("The file is already missing from the library.", "Le fichier est déjà absent de la bibliothèque."))
         entry.parts.forEach { check(it.delete()) { strings.text("Could not remove ${it.name}.", "Impossible de supprimer ${it.name}.") } }
-        entry.file.parentFile?.delete()
+        val parent = entry.file.parentFile
+        if (parent != null && parent != dropRoot && parent != root) {
+            parent.delete()
+        }
     }
 
     fun import(
@@ -170,13 +228,22 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
             .forEach { it.deleteRecursively() }
     }
 
-    private fun entriesIn(folder: File): List<Entry> {
+    private fun entriesIn(folder: File, source: String = "imported"): List<Entry> {
         val allFiles = folder.listFiles().orEmpty().filter { it.isFile }
         val ggufFiles = allFiles.filter { it.extension.equals("gguf", true) }
         val partsByModel = ggufFiles.mapNotNull { file -> shard.matchEntire(file.name)?.let { it to file } }
             .groupBy { (match, _) -> match.groupValues[1].lowercase() }
         val standalone = ggufFiles.filter { !shard.matches(it.name) }
-            .map { Entry(it, listOf(it), projectorName.containsMatchIn(it.name), companion = false) }
+            .map {
+                val isCompGguf = isCompanionGgufName(it.name)
+                Entry(
+                    it,
+                    listOf(it),
+                    projector = !isCompGguf && projectorName.containsMatchIn(it.name),
+                    companion = isCompGguf,
+                    source = source,
+                )
+            }
         val split = partsByModel.values.mapNotNull { parts ->
             val count = parts.first().first.groupValues[3].toInt()
             val sorted = parts.sortedBy { (match, _) -> match.groupValues[2].toInt() }
@@ -185,10 +252,10 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
                     pair.first.groupValues[3].toInt() != count
             }) return@mapNotNull null
             val filesInModel = sorted.map { it.second }
-            Entry(filesInModel.first(), filesInModel, projector = false, companion = false)
+            Entry(filesInModel.first(), filesInModel, projector = false, companion = false, source = source)
         }
         val companions = allFiles.filter { isSupportedCompanionName(it.name) }
-            .map { Entry(it, listOf(it), projector = false, companion = true) }
+            .map { Entry(it, listOf(it), projector = false, companion = true, source = source) }
         return standalone + split + companions
     }
 
@@ -240,6 +307,16 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
         }
     }
 
+    private fun isCompanionGgufName(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.endsWith(".gguf") &&
+            (lower.startsWith("mtp-") ||
+                lower.startsWith("mtp_") ||
+                lower.contains("-mtp-") ||
+                lower.contains("_mtp_") ||
+                lower.contains("dspark"))
+    }
+
     private fun isCompanionBinName(name: String): Boolean =
         name.endsWith(".bin", true) &&
             (name.contains("eagle3", true) || name.contains("hot16k", true))
@@ -251,14 +328,20 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
         name.endsWith(".pack", true) || isCompanionBinName(name) || isCompanionSafetensorsName(name)
 
     companion object {
-        fun requiresQuantaCore(name: String): Boolean {
+        fun isQwen4Model(name: String): Boolean {
             val lower = name.lowercase()
             return lower.contains("qwen4") ||
                 lower.contains("qwen-4") ||
-                lower.contains("qwen_4") ||
+                lower.contains("qwen_4")
+        }
+
+        fun requiresQuantaCore(name: String): Boolean {
+            val lower = name.lowercase()
+            return isQwen4Model(name) ||
                 lower.contains("minicpm5") ||
                 lower.contains("minicpm-5") ||
                 lower.contains("minicpm_5") ||
+                lower.contains("nanbeige") ||
                 lower.contains("tarkh-mobile") ||
                 lower.contains("q4core") ||
                 lower.contains("q2sym")

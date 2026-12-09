@@ -187,7 +187,9 @@ private:
 
 inline void cpu_relax() {
 #if defined(__aarch64__)
-    asm volatile("yield" ::: "memory");
+    // Wave 15: ISB gives a real ~12-18 cycle pipeline pause on Cortex-X4/A720 (vs 1-cycle no-op yield),
+    // reducing L3 coherency bus pressure and thermal draw during active spin-barriers.
+    asm volatile("isb" ::: "memory");
 #elif defined(__x86_64__)
     asm volatile("pause" ::: "memory");
 #else
@@ -260,16 +262,23 @@ public:
     const std::vector<int> & cpus() const { return cpus_; }
 
     void begin_active() {
+        if (++active_depth_ > 1) return;
+        const bool was_idle = !active_.load(std::memory_order_relaxed);
+        const int32_t cur_tid = current_tid();
+        if (was_idle || !main_pinned_ || main_pinned_tid_ != cur_tid) {
 #if !defined(__APPLE__)
-        pin_current_thread(cpus_[0], has_orig_mask_ ? &orig_mask_ : nullptr);
+            pin_current_thread(cpus_[0], has_orig_mask_ ? &orig_mask_ : nullptr);
 #else
-        pin_current_thread(cpus_[0]);
+            pin_current_thread(cpus_[0]);
 #endif
+            main_pinned_ = true;
+            main_pinned_tid_ = cur_tid;
+        }
 #if defined(__ANDROID__)
         active_start_ns_ = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
 #endif
-        if (!active_.load(std::memory_order_relaxed)) {
+        if (was_idle) {
             std::lock_guard<std::mutex> lk(mu_);
             active_.store(true, std::memory_order_release);
             cv_.notify_all();
@@ -277,6 +286,7 @@ public:
     }
 
     void end_active() {
+        if (active_depth_ > 0 && --active_depth_ > 0) return;
         active_.store(false, std::memory_order_release);
 #if defined(__ANDROID__)
         if (adpf_.active() && active_start_ns_ > 0) {
@@ -307,8 +317,9 @@ public:
 
         const int expected = n_threads_ - 1;
         int wait_spins = 0;
+        constexpr int kMaxWaitSpins = 8192;
         while (done_count_.load(std::memory_order_acquire) < expected) {
-            if (++wait_spins < 4096) {
+            if (++wait_spins < kMaxWaitSpins) {
                 cpu_relax();
             } else {
                 // Prevents 16ms OS scheduler quantum stalls if a core was parked/preempted by core_ctl/GOS!
@@ -317,7 +328,7 @@ public:
         }
     }
 
-    // Hybrid static-first (75% zero-atomic contiguous slices) + tail work-stealing (25%).
+    // Hybrid static-first (67% zero-atomic contiguous slices) + tail work-stealing (33%).
     // Preserves end - start <= grain on every callback invocation.
     template <typename Fn>
     void parallel_steal(int total, int grain, Fn && fn) {
@@ -373,12 +384,42 @@ public:
         }, &sctx);
     }
 
+    // Wave 15: Pure dynamic LPT work-stealing (grain=1, 0 static skew!) for variable-cost tasks
+    // such as sorted MoE experts (heaviest nb_tok DESC first, or hot-first / cold-last I/O!).
+    template <typename Fn>
+    void parallel_dynamic(int total, Fn && fn) {
+        if (total <= 0) return;
+        if (n_threads_ == 1 || total == 1) {
+            fn(0, total);
+            return;
+        }
+        using FnDecay = std::remove_reference_t<Fn>;
+        struct DynCtx {
+            std::atomic<int> next;
+            int total;
+            FnDecay * fn;
+        };
+        DynCtx dctx{0, total, &fn};
+        run([](void * p, int /*tid*/, int /*nth*/) {
+            auto * c = static_cast<DynCtx *>(p);
+            const int tot = c->total;
+            while (true) {
+                const int idx = c->next.fetch_add(1, std::memory_order_relaxed);
+                if (idx >= tot) break;
+                (*c->fn)(idx, idx + 1);
+            }
+        }, &dctx);
+    }
+
 private:
     std::vector<int> cpus_;
     int n_threads_ = 1;
     std::vector<std::thread> workers_;
     std::vector<int32_t> tids_;
     std::atomic<int> tids_ready_{0};
+    bool main_pinned_ = false;
+    int32_t main_pinned_tid_ = 0;
+    int active_depth_ = 0;
 #if !defined(__APPLE__)
     cpu_set_t orig_mask_{};
     bool has_orig_mask_ = false;

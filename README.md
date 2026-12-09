@@ -2,165 +2,262 @@
   <img src="docs/screenshots/app-icon.png" width="88" alt="Tarkh Monochrome App Icon" />
 </p>
 
-<h1 align="center">Tarkh — Private On-Device Mobile AI &amp; USB-C Compute Engine</h1>
+<h1 align="center">Tarkh — Private On-Device AI Engine, Mobile App, Desktop &amp; Raspberry Pi 5</h1>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.2.0%20Dual--ISA%20ARM64-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v1.2.0 Android APK"/></a>
-  <a href="https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Qwen4--35B--A3B-111111?style=for-the-badge" alt="Qwen4-35B-A3B Mobile Models"/></a>
-  <a href="https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-MiniCPM5--15B%20(0%25%20Pruned)-111111?style=for-the-badge" alt="MiniCPM5-15B Mobile Models"/></a>
-  <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/HF-Inkling--2--Mini-111111?style=for-the-badge" alt="Inkling-2-Mini Mobile Models"/></a>
-  <a href="docs/APP-GUIDE.md"><img src="https://img.shields.io/badge/App%20Guide-Install%20%26%20Setup-52525B?style=for-the-badge" alt="Tarkh App Guide"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.3.0%20ARM64%20(19.9%20MB)-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v1.3.0 Android APK"/></a>
+  <a href="https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF"><img src="https://img.shields.io/badge/HF-Nanbeige4.3--3B%20Boost-111111?style=for-the-badge" alt="Nanbeige4.3-3B Tarkh Boost"/></a>
+  <a href="https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Tarkh%20Agent%20Gallery-111111?style=for-the-badge" alt="Tarkh Agent Mobile Gallery"/></a>
+  <a href="https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Qwen4--35B--A3B%20(256E)-111111?style=for-the-badge" alt="Qwen4-35B-A3B Mobile Models"/></a>
+  <a href="https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-MiniCPM5--15B%20(Hybrid8L)-111111?style=for-the-badge" alt="MiniCPM5-15B Mobile Models"/></a>
+  <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/HF-Inkling--2--Mini%20(128K)-111111?style=for-the-badge" alt="Inkling-2-Mini Mobile Models"/></a>
 </p>
 
-**Tarkh `v1.2.0`** is a self-contained mobile LLM runtime (`quanta_core/`, `2.2 MiB` zero-dependency C++20 Dual-ISA ARM64 engine) and monochrome offline-first Android workspace app (`quanta_app/`) supporting **three native mobile MoE architectures** directly on 8–16 GB smartphones — with **zero cloud calls, zero API keys, and zero swap**:
+**Tarkh `v1.3.0`** is a self-contained private AI ecosystem powered by our zero-dependency C++20 ARM64 inference engine (`quanta_core/`, `2.2 MiB`), Swiss-monochrome Android app (`quanta_app/`, `19.94 MB` slim ARM64 APK), embedded zero-install **USB-C Web UI**, **pure-Rust `tarkh-desktop` (`637–684 KB` static binary)**, and **native Raspberry Pi 5 (16 GB)** acceleration — with **four native C++20 architectures**, a curated **Mobile Model Gallery beating Unsloth Dynamic 2.0**, **Vulkan KGSL non-swappable UMA RAM locking (`0.0 MiB` swap)**, **USB-C / Bluetooth Continuity**, **zero cloud calls, and zero API keys**:
 
-1. **`Qwen4-35B-A3B`** — 35B Hybrid MoE + Gated DeltaNet + Vision + Flash PLE (**`58.0 tok/s`** prefill, **`28.8 tok/s`** live HTTP + DFlash2, **`30.7 tok/s`** Zero-RAM Suffix Wide-32, **`0.06 s`** cold boot).
-2. **`MiniCPM5-15B-A2.5B`** *(New in `v1.2.0`)* — 15B Sparse MoE (**0% pruned, `160E`**) in `5.10 GiB` (**`27.5–29.5 tok/s`** pure `B=1`, **`23.9 tok/s` at `32K`**, highest 12 GB coding & C++ debugging quality).
-3. **`Inkling-2-Mini`** — Ultra-compact `3.17–3.27 GiB` looped MoE with **RAM-resident `Q4_0` KV up to `128K` context (`0 MiB` disk spill)** (**`28.5 tok/s`** `B=1`, **`37.1 tok/s`** Adreno hybrid prefill, **`19.3 tok/s` at `128K`** with `5.18 GiB` RAM still free).
+1. **`Nanbeige4.3-3B` (NEW Native Looped 44L Engine + Tarkh Boost)** — [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF): Zero-pruning `2.46 GiB` `Mobile-GSQ-Q4_0` + `469 MiB` prepacked DFlash2 block-8 drafter (`0.01 s` boot, `0-ULP` lossless) reaching **`80.42%` macro** (**`100%` Tool-Call**, **`84.2%` MBPP+**, **`87.3%` GSM8K**), **`19.9 tok/s`** on Galaxy S24 Ultra, and **`6.61 tok/s`** on Raspberry Pi 5.
+2. **`Qwen4-35B-A3B` (0%-Pruned `256E-Unpruned-v2` + Native Vision + Raspberry Pi 5 `v5` Turbo)** — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF): **`8.9 / 10`** live quality on a stock **12 GB Galaxy S24 Ultra** (`6.06 GiB` Vulkan KGSL lock + `246 MiB` Dec-7 `SymQ2` MTP → **`10.91 tok/s`** Python / **`15.08 tok/s`** Code Edit `2.21×`), **`13.30 tok/s` native on Raspberry Pi 5 (16 GB)** (`10.59 tok/s` live in `tarkh-desktop`), plus native `quanta_core --mmproj` **Qwen4 Vision** toggle (`Fixes #6`).
+3. **`MiniCPM5-15B-A2.5B` (0%-Pruned `160E-Hybrid8L-1KChat-v13PV`)** — [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF): `5.74 GiB` 100% locked in Vulkan KGSL RAM (`-31.0%` KLD, **`8.8 / 10`**) hitting **`24.13 tok/s`** short · **`15.69 tok/s` @ `16K`** (`3.23×`) · **`12.84 tok/s` @ `32K`** via MSA-2 + `K8V4`.
+4. **`Inkling-2-Mini` (`128K` RAM-Resident `Q4_0` KV)** — [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile): Compact `3.17–3.27 GiB` looped MoE (`28.5 tok/s` `B=1`, **`19.3 tok/s` @ `128K`** with `0 MiB` disk spill) + opt-in 1-pass LoRA Self-Speculative packs (`89.5%–92.6%` exact acceptance).
+5. **Tarkh Mobile Agent Gallery (10+ Trained Sub-5B Models)** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF): Distilled & QAT-trained mobile GGUFs (`0.40–5.03 GB`) across Qwen3, Qwen3.5, Ministral-3, Granite-4.0, Phi-4-mini, Llama-3.2, Gemma-3, SmolLM3, LFM2.5, and `Tarkh-Slides-0.8B` (offline PPTX), beating official Unsloth Dynamic 2.0 by **`+11.6` to `+35.6` TPAI points** at equal or smaller size.
 
 <p align="center">
-  <img src="reports/tarkh_v12_three_engines_speed.svg" width="100%" alt="Tarkh v1.2.0 Three Native Mobile Engines — Galaxy S24 Ultra Speed & Memory" />
+  <img src="reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.0 Release Highlights" />
 </p>
 
 ---
 
-## What’s New in `v1.2.0`
+## What’s New in `v1.3.0`
 
-- **Three Complete Native Engines (`Qwen4-35B-A3B` · `MiniCPM5-15B-A2.5B` · `Inkling-2-Mini`)**: Dedicated ARM64 NEON SDOT / `i8mm SMMLA` + T-MAC `Q2_0_SYM` kernels with zero external runtime dependencies.
-- **Dual-ISA Android ARM64 APK**: Bundles both portable `libquanta_core.so` (`armv8.2-a+dotprod+fp16`) and flagship `libquanta_core_i8mm.so` (`armv8.6-a+i8mm`) with automatic `/proc/cpuinfo` dispatch at launch.
-- **ADPF 6-Thread PowerHAL Boost**: Reliably registers all 6 performance-core workers (`target=10 ms`) to prevent mid-generation Android scheduler downclocking.
-- **RAM Reservation Slider (`--ram-reserve-mib`)**: Pins dense core + hot experts into protected `RssAnon` memory with a 72% ZRAM-safe auto-cap, eliminating Android `kswapd` eviction stalls.
-- **1-Tap Vision (`mmproj`) Toggle & Pictogram**: Automatically detects imported `mmproj-*.gguf` projectors and lets you toggle image input on demand directly in the chat bar.
-- **Exact BPE Code Pre-Tokenizer (`19/19` C++ Tests)**: Full `llama-vocab.cpp` parity for `qwen4`, `minicpm5`, and `inkling2` (`size_t`, `std::vector<int>&`, indentation, single-digit splits, `ignore_merges`).
-- **Monochrome Swiss Design System & Icon**: Clean obsidian/paper light & dark themes, pure monochrome icon, and unified visual hierarchy across app and documentation.
-- **Apple Silicon iOS / iPadOS / macOS C-ABI (`QuantaCore.xcframework`)**: Verified green on `macos-15` CI across all 3 engines and `19/19` kernel tests ([docs/IOS-EXPERIMENTAL.md](docs/IOS-EXPERIMENTAL.md)).
+- **Native `Nanbeige4.3-3B` Looped 44L Engine (`quanta_core/nanbeige.hpp`) + Tarkh Boost**: Full 22×2 looped Transformer (`44` logical layers) with `148× TileQ4_0_4r` NEON SDOT / `i8mm` kernels + prepacked `DF2P` DFlash2 block-8 speculative decoding (`0.01 s` boot, `0-ULP` lossless) — **`19.9 tok/s`** on Galaxy S24 Ultra (`3.67×` over `B=1`) and **`6.61 tok/s`** on Raspberry Pi 5 (`3.46×`).
+- **Native Raspberry Pi 5 (16 GB) Support & `v5` Turbo Engine**: `Qwen4-35B-A3B 256E-Unpruned` (`0%` pruned) reaches **`13.30 tok/s`** CLI (`10.59 tok/s` live in `tarkh-desktop`, `0` page faults) on stock Pi 5 ARM Cortex-A76 (`2.4 GHz`). Includes 1-command installer [`bin/install-raspberry-pi.sh`](bin/install-raspberry-pi.sh) and prebuilt static musl `aarch64` (`684 KB`) & `armv7` (`659 KB`) binaries.
+- **Pure-Rust `tarkh-desktop v1.3.0` (`637 KB` static Linux binary, zero crates)**: 3-pane Swiss-monochrome desktop workspace & OpenAI gateway featuring **live `⚡ KV Cache %` telemetry**, Think OFF default, `@file` context pinning, clean temp-folder workspace isolation, and 1-click connection to your phone (USB-C / Bluetooth), Raspberry Pi 5, or local `quanta_core`.
+- **Upgraded Embedded USB-C Web UI + Built-In Model Gallery**: Plug your phone into any PC over USB-C and open `http://127.0.0.1:8080/` — zero install, floating rounded Swiss-monochrome banners, full dark/light toggle, and an embedded **11-model Gallery** to inspect/switch models directly from your browser.
+- **Simplified 2-Mode Tarkh Continuity (`[ Host | Client ]`)**: Connect two Android devices (e.g., Galaxy S24 Ultra → Galaxy Tab) over **Bluetooth Classic SPP / BLE** (low battery, zero Wi-Fi hotspot drain) or opt-in **Wi-Fi LAN** for 0-install browser QR pairing.
+- **Qwen4-35B Native Vision (`quanta_core/qwen4_vision.hpp`, `Fixes #6`)**: Built-in 27L ViT `mmproj-Qwen4-35B-A3B-Q8_0.gguf` support directly inside `quanta_core` (`2.93 s` image encode on Pi 5) with a 1-tap Vision eye toggle in the composer.
+- **Vulkan KGSL Non-Swappable UMA RAM Lock (`--vk-lock`)**: Locks `4.5–6.06 GiB` in GPU-driver `HOST_CACHED` UMA memory on unrooted Android (`VmSwap = 0.0 MiB`, `+31.5%` to `+53.4%` throughput, `2.8×–4.5×` faster TTFT).
+- **Multi-Turn Context & Web-Search Recall Preservation**: Keeps web-search facts, KV prefix checkpoints, and stopped turns intact across follow-up prompts without redundant re-searches.
+- **Apple Silicon (macOS / iOS — *Experimental build · ready to test*)**: In-process C-ABI (`QuantaCore.xcframework`) compiled and verified on `macos-15` CI across all four engines (`Qwen4`, `MiniCPM5`, `Inkling-2`, `Nanbeige4.3`). See [docs/IOS-EXPERIMENTAL.md](docs/IOS-EXPERIMENTAL.md).
 
 ---
 
-## Live Quality & Speed Matrix (Samsung Galaxy S24 Ultra, 12 GB RAM)
+## New Interfaces & Live `1.0×` Real-Time Captures
 
-Beyond blind perplexity/KLD, every mobile model is evaluated on **real live answers generated on-device** across 5 prompts (*French Tech*, *Python Binary Search*, *French Train Math*, *1789 History*, *C++ `size_t` Underflow Debug*):
+### 1. Native Raspberry Pi 5 (16 GB) — `Qwen4-35B-A3B` (`256E-Unpruned`, `0%` Pruned) at `13.30 tok/s` CLI / `10.59 tok/s` Live Desktop
 
 <p align="center">
-  <img src="reports/tarkh_v12_quality_vs_speed.svg" width="100%" alt="Tarkh v1.2.0 Real Quality Evaluation vs Mobile Speed" />
+  <a href="docs/screenshots/tarkh-pi5-qwen4-fastest-1x.mp4">
+    <img src="docs/screenshots/tarkh-pi5-qwen4-fastest-preview.png" width="100%" alt="Raspberry Pi 5 16GB streaming Qwen4-35B-A3B 256E-Unpruned live in Tarkh Desktop at 10.59 tok/s" />
+  </a><br/>
+  <sub><b>Raspberry Pi 5 (16 GB) · 1.0× Real Time</b> — <code>Qwen4-35B-A3B 256E-Unpruned</code> streaming live at <code>10.59 tok/s</code> (<code>2.2 s</code> TTFT, <code>13.30 tok/s</code> CLI peak, <code>0</code> majflt, <code>2400 MHz</code>) in <code>tarkh-desktop v1.3.0</code> · <a href="docs/screenshots/tarkh-pi5-qwen4-fastest-1x.mp4">Watch 1080p MP4</a></sub>
 </p>
 
-> **Honest Quality Finding — Pruning vs Coding Logic:** On a 12 GB phone (`~5.8–6.2 GiB` sustained zero-ZRAM ceiling), **0%-pruned models** (`MiniCPM5-15B 160E`, `Inkling Prism-Max 128E`, and `Qwen4 256E`) preserve strict C++/Python reasoning dramatically better than heavily pruned (`56–62.5%`) mobile variants — even when blind PPL looks close. Pick **0% pruned** when coding/debugging accuracy comes first, and **96E / 48E** when peak throughput or `128K` RAM headroom comes first.
-
----
-
-## Model Lineup (100% Aligned with Hugging Face)
-
-<p align="center">
-  <img src="reports/tarkh_v12_model_picker_card.svg" width="100%" alt="Which Tarkh v1.2.0 Model Fits Your Device?" />
-</p>
-
-### 1. `Qwen4-35B-A3B` — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF)
-
-35B Hybrid MoE + Gated DeltaNet + Flash-Streamed PLE (`0 MiB` RAM for the 160M-row n-gram table) + Optional Vision & Speculative Drafters:
-
-| Model / Companion (Live on HF) | Disk / Active RAM | Pruning | Blind PPL / KLD | S24 Ultra (`4K` Decode / `pp256`) | RTX 3090 (`llama.cpp`) | Target Device |
-|---|---:|---:|---:|---:|---:|---|
-| [**`96E-Turbo-Q4Core-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf) | `10.10` / **`4.74 GiB`** | `62.5%` (`96E`) | `12.78` / `0.850` | **`21.3`** `B=1` · **`28.8`** HTTP+DF2 · **`30.7`** Suf32 · **`58.0`** `pp256` | — | **12 GB Phones (Fastest 35B, `0.06 s` boot)** |
-| [**`128E-Turbo-Q4Core-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-128E-Turbo-Q4Core-Q2-PV.gguf) | `11.16` / **`5.80 GiB`** | `50.0%` (`128E`) | `11.25` / `0.689` | Fits 12–16 GB (`--ram-reserve-mib 5600`) | — | **12–16 GB Phones (Higher Quality)** |
-| [**`128E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-128E-Q2-PV.gguf) | `11.92` / **`6.54 GiB`** | `50.0%` (`128E`) | **`10.91`** / `0.651` | 16 GB+ Phones / Tablets | **`132.6`** (`168.0` MTP) · **`4,546`** `pp2048` | **8 GB GPUs, 16 GB Phones & Macs** |
-| [**`256E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Q2-PV.gguf) | `21.63` / **`10.90 GiB`** | **`0%` (`256E`)** | **`9.71`** / **`0.472`** | Desktop / 16–24 GB Devices | Fits 12–16 GB GPU | **Zero-Pruning Quality (12–16 GB VRAM / Macs)** |
-| [**`qwen4-dflash2-q4.pack`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/qwen4-dflash2-q4.pack) | `212 MiB` | — | 100% lossless | **`2.02×` HTTP speedup** (`0.00 s` load) | — | Pre-packed `Q4PACK4R` drafter for Tarkh App |
-| [**`mmproj-Qwen4-35B-A3B-Q8_0.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf) / [**`BF16`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-BF16.gguf) | `586` / `861 MiB` | — | Vision | 1-tap Vision toggle in Tarkh App | Full Vision | On-device image understanding |
-| [**`mtp-Qwen4-35B-A3B-Q4_0.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf) / [**`Q8_0`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q8_0.gguf) | `1.12` / `1.87 GiB` | — | 100% lossless | Optional `--draft-model` | **`168.0 tok/s`** | Native MTP speculative drafter (`llama.cpp` / Tarkh) |
-
-> **Wave 13 Staged Preview (Pending Public HF Upload):** `96E-BF16-BalREAP-Q4Core-SymQ2-PerBlockPV` (`4.72 GiB` active, `EN PPL 12.29`, `ML-6Lang 15.31`, `18.8–20.9 tok/s` S24 Ultra, flat `15.0 tok/s` to `64K`) and **0%-pruned `256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV`** (finishing PerBlockPV training for 12–16 GB zero-pruning mobile inference).
-
----
-
-### 2. `Inkling-2-Mini` — [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile)
-
-Compact looped MoE with **RAM-resident `Q4_0` KV up to `128K` context (`0 MiB` disk spill)** and `27.3 MiB` paired EAGLE-3 + Hot-16k draft heads:
-
-| Model / Companion (Live on HF) | Size | Pruning / `K` | Blind 100ch KLD / Top-1 | S24 Ultra `4K` (`B=1` / `EAGLE-3` / `pp256`) | S24 Ultra `128K` (`0` spill) | RTX 3090 (`pp426` / `tg128`) | Target Device |
-|---|---:|---:|---:|---:|---:|---:|---|
-| [**`Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf) *(+ [`turbo-eagle3`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/tarkh-v3-turbo-eagle3.q4_0.bin))* | **`3.17 GiB`** | `62.5%` (`48E`, `K=4`) | `0.597` / `70.9%` | **`28.5`** / `22.8` / **`36.1 tok/s`** | **`19.3 tok/s`** *(`5.18 GiB` free)* | `1,411` / **`69.9 tok/s`** | **6–12 GB Phones (Max Speed & `128K`)** |
-| [**`Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf) *(+ [`48e-eagle3`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/tarkh-v3-eagle3-48e.q4_0.bin))* | **`3.27 GiB`** | `62.5%` (`48E`, `K=4`) | **`0.483`** / **`74.1%`** | **`24.3`** / `20.2` / **`37.1 tok/s`** | **`16.2 tok/s`** *(`4.97 GiB` free)* | `1,411` / **`67.8 tok/s`** | **8–12 GB Phones (Best Compact Quality)** |
-| [**`Tarkh-Prism-Max-K6.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf) | **`7.26 GiB`** | **`0%`** (`128E`, `K=6`) | **`0.098`** / **`89.6%`** *(K=8: `0.081` / `90.5%`)* | *Exceeds 12 GB Android cliff (~6.0 GiB)* | *16 GB+ only* | **`1,207`** / **`61.7 tok/s`** | **16 GB+ Phones, Pi 5 (16 GB), Desktop GPU** |
-
----
-
-### 3. `MiniCPM5-15B-A2.5B` — [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF) *(New in `v1.2.0`)*
-
-Built natively into `quanta_core/minicpm5.hpp` (4-row NEON SDOT / `i8mm` `Q4_K`/`Q5_K`/`Q6_K` dense core + zero-padding Hybrid-4L slab + T-MAC `Q2_0_SYM` experts + Hot-32K `lm_head`):
-
-| Model (Live on HF) | Size / Active RAM | Pruning / `K` | S24 Ultra `4K` / `16K` / `32K` (`B=1`, `majflt=0`) | S24 Ultra Prefill (`pp128` / `pp256` / `pp512`) | Live 5-Prompt Quality | Target Device |
-|---|---:|---:|---:|---:|---:|---|
-| [**`MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf) | **`5.10 GiB`** | **`0%`** (`160E`, `K=16`) | **`27.5–29.5`** / **`25.5`** / **`23.9 tok/s`** | `24.3` / **`26.1`** / `24.0 tok/s` | **`8.1 / 10`** *(C++ Debug `9.5/10`, Math `8.5/10`, FR `8/10`)* | **12 GB Flagships — Best Unpruned Speed & Code Quality** |
-
----
-
-## Context Scaling (`4K → 128K` on Galaxy S24 Ultra)
-
-<p align="center">
-  <img src="reports/tarkh_v12_context_scaling.svg" width="100%" alt="Tarkh v1.2.0 Context Scaling 4K to 128K on Samsung Galaxy S24 Ultra" />
-</p>
-
-| Engine & Model | Active RAM | `4K` Decode | `16K` Decode | `32K` Decode | `64K` Decode | `128K` Decode | Prefill (`pp256`) | KV Spill / RAM Free |
-|---|---:|---:|---:|---:|---:|---:|---:|---|
-| **`Inkling-2-Mini v3-Turbo`** (`Q4 KV + Quest`) | `3.17 GiB` | **`28.5 tok/s`** | — | — | `16.4 tok/s` | **`19.3 tok/s`** | **`36.1 tok/s`** | `0 MiB` spill · `5.18 GiB` free |
-| **`Inkling-2-Mini v3-Mobile`** (`Q4 KV + Quest`) | `3.27 GiB` | **`24.3 tok/s`** | — | — | `14.4 tok/s` | **`16.2 tok/s`** | **`37.1 tok/s`** | `0 MiB` spill · `4.97 GiB` free |
-| **`MiniCPM5-15B 160E-Hybrid4L`** (`--ram-reserve-mib 5400`) | `5.10 GiB` | **`27.5–29.5 tok/s`** | **`25.5 tok/s`** | **`23.9 tok/s`** | — | — | **`26.1 tok/s`** | `majflt = 0` · `0 MB` I/O |
-| **`Qwen4-35B 96E-BF16-Q4Core`** (`FP16 DeltaNet + K8V4`) | `4.72 GiB` | **`18.8 tok/s`** | — | **`15.4 tok/s`** | **`15.0 tok/s`** | — | **`39.4 tok/s`** | `0` swap · `0.47 s` load |
-| **`Qwen4-35B 96E-Turbo-Q4Core`** (`Q4PACK4R + DF2`) | `4.74 GiB` | **`21.3–30.7 tok/s`** | — | — | — | — | **`58.0 tok/s`** | `0` swap · `0.06 s` load |
-
----
-
-## Live `1.0×` Real-Time Captures (Unedited, Galaxy S24 Ultra)
+### 2. Zero-Install USB-C Web UI & Embedded Model Gallery (Served Directly by Your Phone)
 
 <table>
   <tr>
-    <td align="center" width="68%">
-      <a href="docs/screenshots/qwen4-opencode-live-1x.mp4"><img src="docs/screenshots/qwen4-opencode-live-preview.png" width="100%" alt="Qwen4-35B-A3B Live in OpenCode over USB-C (1.0x real time)" /></a><br/>
-      <sub><b>OpenCode over USB-C (1.0× Real Time)</b> — <code>18.3 tok/s</code> avg (<code>35.7 tok/s</code> DFlash2 bursts, <code>0.16 s</code> boot, <code>0</code> swap) · <a href="docs/screenshots/qwen4-opencode-live-1x.mp4">Watch MP4</a></sub>
+    <td align="center" width="50%">
+      <a href="docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI Light Mode with floating rounded banners" /></a><br/>
+      <sub><b>USB-C Web UI (Light Mode)</b> — Zero-install browser workspace served over USB-C · <a href="docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">Watch 1.0× Live MP4</a></sub>
     </td>
-    <td align="center" width="32%">
-      <a href="docs/screenshots/qwen4-light-app-live-1x.mp4"><img src="docs/screenshots/07-qwen4-light-mode.png" width="100%" alt="Tarkh Light Mode Live (1.0x real time)" /></a><br/>
-      <sub><b>Tarkh Light Mode (1.0× Real Time)</b> — <code>20.9 tok/s</code> live, <code>1.1 s</code> prefill, <code>0</code> swap · <a href="docs/screenshots/qwen4-light-app-live-1x.mp4">Watch MP4</a></sub>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI Built-in Model Gallery" /><br/>
+      <sub><b>Built-In Web Model Gallery</b> — Browse &amp; switch Tarkh mobile models directly from your PC browser (<a href="docs/screenshots/v13-webui-usbc-dark.png">Dark Mode</a>)</sub>
+    </td>
+  </tr>
+</table>
+
+### 3. Pure-Rust `tarkh-desktop v1.3.0` (`637 KB` Static Binary, `⚡ KV Cache %` Telemetry)
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href="docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4"><img src="docs/screenshots/v13-tarkh-desktop-light.png" width="100%" alt="Tarkh Desktop v1.3.0 Light Mode with KV Cache telemetry" /></a><br/>
+      <sub><b>Tarkh Desktop (Light Mode)</b> — 3-pane workspace + live <code>⚡ KV Cache %</code> · <a href="docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4">Watch 1.0× Live MP4</a></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/v13-tarkh-desktop-dark.png" width="100%" alt="Tarkh Desktop v1.3.0 Dark Mode" /><br/>
+      <sub><b>Tarkh Desktop (Obsidian Dark)</b> — Pure Rust std, <code>637 KB</code> x86_64 / <code>684 KB</code> Pi 5 aarch64 (<a href="tarkh_desktop/README.md">Desktop Docs</a>)</sub>
+    </td>
+  </tr>
+</table>
+
+### 4. New Tarkh Android App UI (`19.94 MB` Slim ARM64 APK)
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.0 Android Models Hub and RAM-Aware Gallery" /><br/>
+      <sub><b>RAM-Aware Models Hub</b> — Auto-fits 6–24 GB devices with live capability badges</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Tarkh v1.3.0 Share Compute via USB-C and Bluetooth" /><br/>
+      <sub><b>Share Compute (USB-C &amp; BT)</b> — 1-tap OpenCode, Cline, Claude Code &amp; Web UI</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.0 Obsidian Dark Chat UI" /><br/>
+      <sub><b>Obsidian Dark Workspace</b> — Offline chat, Vision toggle, PDF/PPTX export &amp; Continuity</sub>
     </td>
   </tr>
 </table>
 
 ---
 
+## `Nanbeige4.3-3B` Tarkh Boost — Quality & Speed Benchmarks
+
+Built natively into `quanta_core/nanbeige.hpp` (`22×2 = 44` looped layers, `TileQ4_0_4r` + `DF2P` DFlash2 block-8 drafter, `0%` pruned, `2.46 GiB`):
+
+<p align="center">
+  <img src="reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost vs Official Base on 5 Benchmarks" />
+</p>
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost Speed on Samsung Galaxy S24 Ultra (19.9 tok/s)" />
+    </td>
+    <td width="50%">
+      <img src="reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost Speed on Raspberry Pi 5 (6.61 tok/s)" />
+    </td>
+  </tr>
+</table>
+
+---
+
+## Tarkh Mobile Agent Gallery vs. Official Unsloth Dynamic 2.0
+
+Every compact agent in [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) is trained with Tarkh's quantization-aware distillation & model-soup pipeline and benchmarked head-to-head against official Unsloth Dynamic 2.0 GGUFs (also watch [`docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4`](docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4)):
+
+<p align="center">
+  <img src="reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Tarkh Mobile Agent Gallery Pareto Frontier vs Official Unsloth Dynamic 2.0" />
+</p>
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="Direct Head-to-Head Benchmark Scores vs Unsloth Dynamic 2.0" />
+    </td>
+    <td width="50%">
+      <img src="reports/tarkh_cross_architecture_proof.svg" width="100%" alt="Cross-Architecture Proof Across 10 Model Families" />
+    </td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Tarkh-Slides Offline Enterprise PPTX Model Benchmark" />
+</p>
+
+---
+
+## Model Lineup (100% Aligned with Hugging Face)
+
+### 1. `Nanbeige4.3-3B` (Looped 44L) — [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF) *(New `v1.3.0`)*
+
+| Artifact (Live on HF) | Size | Pruning | 5-Bench Quality (`Macro` / `Tool-Call` / `MBPP+`) | Galaxy S24 Ultra (`--vk-lock`) | Raspberry Pi 5 (16 GB) |
+|---|---:|---:|---:|---:|---:|
+| [**`Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf`**](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf) | **`2.46 GiB`** | **`0%`** (`44L`) | **`80.42%`** / **`100%`** / **`84.2%`** | **`19.9 tok/s`** *(+DFlash2, `3.67×`)* | **`6.61 tok/s`** *(+DFlash2, `3.46×`)* |
+| [**`nanbeige43-dflash2-q4.pack`**](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/nanbeige43-dflash2-q4.pack) | **`469 MiB`** | — | **100% `0-ULP` lossless** | `0.01 s` boot · `acc 66–77%` | `0.01 s` boot · `520 ms` verify |
+
+---
+
+### 2. `Qwen4-35B-A3B` — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF)
+
+35B Hybrid MoE + Gated DeltaNet + Flash-Streamed PLE (`0 MiB` RAM for the 160M-row n-gram table) + Native Dec-7 MTP / DFlash2 / Native Vision (`quanta_core/qwen4_vision.hpp`):
+
+| Model / Companion (Live on HF) | Disk / Active RAM | Pruning | Quality (`Live` / `Blind PPL`) | S24 Ultra (`quanta_core v1.3.0`) | Raspberry Pi 5 (`v5` Turbo) |
+|---|---:|---:|---:|---:|---:|
+| [**`256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf) | `15.42` / **`6.06 GiB`** *(`--vk-lock`)* | **`0%` (`256E`)** | **`8.9 / 10`** *(0% pruned)* | **`10.91`** Python · **`15.08`** Edit (`2.21×`) | **`13.30 tok/s`** CLI (`10.59` Desktop, `0` majflt) |
+| [**`96E-BF16-BalREAP-Q4Core-SymQ2-PerBlockPV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-BF16-BalREAP-Q4Core-SymQ2-PerBlockPV.gguf) | `10.10` / **`4.54 GiB`** *(`--vk-lock`)* | `62.5%` (`96E`) | `EN 12.29` / `ML-6 15.31` | **`18.8–20.9`** `B=1` · **`15.0` @ `64K`** | Fits 8–16 GB ARM64 |
+| [**`96E-Turbo-Q4Core-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf) | `10.10` / **`4.74 GiB`** | `62.5%` (`96E`) | `12.78` / `0.850` | **`21.3`** `B=1` · **`30.7`** Suf32 · **`58.0`** `pp` | **`13.10 tok/s`** (`+MTP`, `3.53 GiB` RAM) |
+| [**`128E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-128E-Q2-PV.gguf) / [**`256E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Q2-PV.gguf) | `11.92` / `21.63 GiB` | `50%` / `0%` | `10.91` / **`9.71`** | 16 GB Phones / GPUs / Apple Silicon | `132.6–168.0 tok/s` on RTX 3090 |
+| [**`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40Core-SymQ2-Stripped.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40Core-SymQ2-Stripped.gguf) | **`245.7 MiB`** | — | **100% bit-exact** | **`10.91`** Python · **`15.08`** Edit (`-218 MiB`) | Recommended Mobile MTP Drafter |
+| [**`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf) / [**`Q4K`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q4K-Stripped.gguf) | `462` / `464 MiB` | — | **100% bit-exact** | `1.92×` CPU | **`13.30 tok/s`** Pi 5 (`84.7%` acc) |
+| [**`mmproj-Qwen4-35B-A3B-Q8_0.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf) / [**`qwen4-dflash2-q4.pack`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/qwen4-dflash2-q4.pack) | `586` / `212 MiB` | — | Native Vision / DF2 | 1-tap Vision (`Fixes #6`) · `2.02×` DF2 | **`2.93 s`** 256×256 ViT encode on Pi 5 |
+
+---
+
+### 3. `MiniCPM5-15B-A2.5B` — [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF)
+
+| Model / Companion (Live on HF) | Size / Active RAM | Pruning / `K` | Blind KLD | S24 Ultra Short / `16K` / `32K` (`0` swap) | Live Quality | Target Device |
+|---|---:|---:|---:|---:|---:|---|
+| [**`160E-Hybrid8L-1KChat-v13PV.gguf`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf) | **`5.74 GiB`** *(`5.88` `--vk-lock`)* | **`0%`** (`160E`, `K=16`) | **`0.2332`** *(`-31%`)* | **`24.13`** / **`15.69`** / **`12.84 tok/s`** | **`8.8 / 10`** | **12 GB Flagships — Coding & `32K` Champion** |
+| [**`160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf) | **`5.10 GiB`** | **`0%`** (`160E`, `K=16`) | `0.3380` | **`27.5–29.5`** / **`25.5`** / **`23.9 tok/s`** | **`8.1 / 10`** | **12 GB Phones — Peak Raw Speed** |
+| [**`MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8-v2.safetensors`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8-v2.safetensors) | `32.5 MiB` | — | Lookahead | 2-layer expert prefetcher | Lossless | Optional streaming prefetcher |
+
+---
+
+### 4. `Inkling-2-Mini` — [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile)
+
+| Model / Companion (Live on HF) | Size | Pruning / `K` | Blind KLD / Top-1 | S24 Ultra `4K` (`B=1` / `pp256`) | S24 Ultra `128K` (`0` spill) | Target Device |
+|---|---:|---:|---:|---:|---:|---|
+| [**`Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf) | **`3.17 GiB`** | `62.5%` (`48E`, `K=4`) | `0.597` / `70.9%` | **`28.5`** / **`36.1 tok/s`** | **`19.3 tok/s`** *(`5.18 GiB` free)* | **6–12 GB Phones (`128K` Speed)** |
+| [**`Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf) | **`3.27 GiB`** | `62.5%` (`48E`, `K=4`) | **`0.483`** / **`74.1%`** | **`24.3`** / **`37.1 tok/s`** | **`16.2 tok/s`** *(`4.97 GiB` free)* | **8–12 GB Phones (Compact Quality)** |
+| [**`Tarkh-Prism-Max-K6.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf) | **`7.26 GiB`** | **`0%`** (`128E`, `K=6`) | **`0.098`** / **`89.6%`** | `61.7 tok/s` on RTX 3090 | *16 GB+ only* | **16 GB+ Phones, Pi 5, Desktop GPU** |
+| [**`inkling-selfspec-p1-q8.pack`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/inkling-selfspec-p1-q8.pack) / [**`q4.pack`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/inkling-selfspec-p1-q4.pack) | `31.3` / `16.6 MiB` | — | **100% lossless** (`@tarat_211`) | **`89.5%–92.6%`** acc CPU · **`83.5%`** S24U | Bit-exact SWA KV rollback | Opt-in `--self-spec-lora` |
+
+---
+
+### 5. Curated Sub-5B Mobile Agent Gallery — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) *(New `v1.3.0`)*
+
+| Model (1-Tap inside Tarkh Models Hub &amp; USB-C Web Gallery) | Size | Highlight Score vs. Unsloth Dynamic 2.0 | RAM Tier |
+|---|---:|---|---:|
+| **`Qwen3-0.6B · Tarkh Ultra-Hybrid`** (`Q4_K_M`) | `0.40 GB` | **`68.8 TPAI`** (`+35.6` vs Unsloth 0.6B — beats Unsloth 2B!) · `62 tok/s` S24U | `4–6 GB` |
+| **`Tarkh-Slides-0.8B (PPTX)`** (`Q4_0`) | `0.50 GB` | **`89.2 / 100`** Eval-20 (`98.5` FR) · `47.9 tok/s` S24U | `4–6 GB` |
+| **`LFM2.5-1.2B · Tarkh DistillV4`** (`Q4_0`) | `0.70 GB` | **`70.4 TPAI`** · `37 tok/s` S24U | `4–6 GB` |
+| **`Qwen3-1.7B · Tarkh Ultra-Hybrid`** (`RCO-0.9G` / `Q4_0`) | `0.84–1.05 GB` | **`74.5–80.2 TPAI`** · `22 tok/s` S24U | `6 GB` |
+| **`Qwen3.5-2B · Tarkh Omega`** (`Q4_K_M`) | `1.29 GB` | **`76.3 TPAI`** · compact hybrid agent | `6–8 GB` |
+| **`SmolLM3-3B` / `Llama-3.2-3B` / `Granite-4.0-Micro` · DistillV5** | `1.81–2.10 GB` | **`79.1–87.0 TPAI`** (`+11.6` to `+26.2` vs Unsloth) | `8 GB` |
+| **`Ministral-3-3B · Tarkh DistillV5`** (`Q4_K_M`) | `2.15 GB` | **`94.0 TPAI`** · `PPL 8.07` | `8 GB` |
+| **`Qwen3-4B · Tarkh Apex RCO`** (`Q4_0`) | `2.30 GB` | **`95.5 TPAI`** (`+13.4` vs Unsloth) | `8–12 GB` |
+| **`Qwen3.5-4B · Tarkh QAT-V5`** / **`Phi-4-mini`** / **`Gemma-3-4B`** | `2.49–2.55 GB` | **`77.6–94.8 TPAI`** · `90%` HumanEval (`Phi-4-mini`) | `8–12 GB` |
+| **`Qwen3-8B · Tarkh DistillV5`** (`Q4_K_M`) | `5.03 GB` | **`93.2 TPAI`** · `PPL 7.84` | `12 GB` |
+
+---
+
+## Continuity & Compute Architecture (USB-C · Bluetooth · Raspberry Pi 5 · Tarkh Desktop)
+
+<p align="center">
+  <img src="reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.0 Continuity Architecture — USB-C Web UI, Bluetooth Tablet Pairing, Tarkh Desktop, and Raspberry Pi 5" />
+</p>
+
+<p align="center">
+  <img src="reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Tarkh v1.3.0 MSA-2 and QSA Long-Context Scaling on Samsung Galaxy S24 Ultra" />
+</p>
+
+- **Full App User Guide**: [docs/APP-GUIDE.md](docs/APP-GUIDE.md)
+- **Compute Server (USB-C Web UI, Bluetooth RFCOMM, OpenCode / Claude Code / Cline)**: [docs/USB-COMPUTE-SERVER.md](docs/USB-COMPUTE-SERVER.md)
+- **Raspberry Pi 5 / Linux ARM64 (Native `13.30 tok/s` Qwen4 + `6.61 tok/s` Nanbeige + Gateway)**: [docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md)
+- **Pure-Rust Heavy Client (`tarkh-desktop`)**: [tarkh_desktop/README.md](tarkh_desktop/README.md)
+- **Apple Silicon (iOS / iPadOS / macOS — *Experimental build · ready to test*)**: [docs/IOS-EXPERIMENTAL.md](docs/IOS-EXPERIMENTAL.md)
+
+---
+
 ## Install & Run in 60 Seconds
 
-1. **Install the Android APK**: Download `tarkh-v1.2.0-android-arm64.apk` from [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) (Dual-ISA `i8mm` + baseline ARM64 auto-dispatch).
-2. **Import a Model**: Download any `.gguf` (+ optional `.pack` / `eagle3*.bin` / `mmproj-*.gguf`) from Hugging Face and import directly in **Tarkh → Models**.
-3. **Auto-Calibrate & Chat**: Tap **Auto-Calibrate**, adjust the **RAM Reservation** slider if desired, and chat **100% offline** — or tap **USB Server** to drive **OpenCode / VS Code / Claude Code** over USB-C.
-
-- **Full App User & Troubleshooting Guide**: [docs/APP-GUIDE.md](docs/APP-GUIDE.md)
-- **USB-C Compute Server (VS Code / OpenCode / Claude Code)**: [docs/USB-COMPUTE-SERVER.md](docs/USB-COMPUTE-SERVER.md)
-- **Raspberry Pi 5 / Linux ARM64**: [docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md)
-- **Apple Silicon (iOS / iPadOS / macOS C-ABI)**: [docs/IOS-EXPERIMENTAL.md](docs/IOS-EXPERIMENTAL.md)
-
----
-
-## Transparent & Reproducible Evaluation Protocol
-
-1. **Blind Perplexity & KL-Divergence**: Evaluated on fixed blind multilingual & English corpora against the official BF16/NVFP4 teacher weights (`llama-perplexity --kl-divergence` for Inkling-2-Mini, exact PyTorch/C++ bit-exact parity for Qwen4-35B-A3B).
-2. **Live 5-Prompt Real Answer Evaluation**: Every candidate mobile build is tested via live `/v1/chat/completions` streaming on stock Android (`Samsung Galaxy S24 Ultra`, `11,084 MiB` physical RAM) across French technical explanation, Python binary search, French algebra word problem, 1789 history, and C++ `size_t` unsigned-underflow debugging.
-3. **Zero-Swap Telemetry**: Before every run, `am kill-all` is executed, `/proc/meminfo` is logged, and real `majflt` / `VmRSS` / `VmSwap` values are reported transparently — including models like `Prism-Max-K6` (`7.26 GiB`) that exceed the `~6.0 GiB` 12 GB Android cliff.
+1. **Android App (`19.94 MB` Slim ARM64 APK)**: Download `Tarkh-v1.3.0-arm64.apk` from [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) (Dual-ISA `i8mm` + portable ARM64 auto-dispatch).
+2. **Add Models (Gallery or Zero-Copy Drop Folder)**: Browse **Tarkh → Models** to download from the RAM-aware gallery (`Nanbeige4.3-3B Tarkh Boost`, `Tarkh-Agent-Mobile-GGUF`, `Qwen4-35B`, `MiniCPM5-15B`, `Inkling-2-Mini`), or drop `.gguf` files straight into `/Android/media/dev.quanta.quanta_app/models/` and tap **Rescan**.
+3. **Connect PC, Tablet, or Raspberry Pi 5**:
+   - **USB-C Web UI (Zero Install)**: Plug phone via USB-C, run `adb forward tcp:8080 tcp:8080`, and open `http://127.0.0.1:8080/` in any desktop browser.
+   - **Tarkh Desktop (`637 KB` static Linux binary)**: `./tarkh-desktop-linux-x86_64 --backend http://127.0.0.1:8080 --workspace .`
+   - **Bluetooth Continuity (Phone ↔ Tablet / PC)**: Open **Tarkh Continuity (`Host | Client`)** or run `python3 bin/tarkh-bridge.py --bt auto --port 8080`.
+   - **Raspberry Pi 5 (16 GB)**: `./bin/install-raspberry-pi.sh` or launch `quanta_core` natively (`13.30 tok/s` Qwen4-35B, `6.61 tok/s` Nanbeige4.3-3B).
 
 ---
 
-## Building from Source & Testing
+## Building from Source & Verification Gates
 
 ```bash
 # 1. Build Dual-ISA ARM64 Android engines (libquanta_core.so + libquanta_core_i8mm.so, NDK 28)
 ./bin/build-quanta-core.sh
 
-# 2. Run host C++20 unit tests (19/19 kernels + BPE code tokenizer parity)
+# 2. Run host C++20 unit tests (35/35 kernels + Nanbeige looped 44L + BPE + Qwen4 Vision + Inkling self-spec)
 g++ -std=c++20 -O3 -Iquanta_core quanta_core/test_kernels.cpp -o /tmp/test_kernels -lpthread -ldl && /tmp/test_kernels
 
-# 3. Verify Apple Silicon C-ABI compilation
-g++ -std=c++20 -fsyntax-only -Iquanta_core quanta_core/quanta_c_api.cpp
+# 3. Verify Apple Silicon C-ABI syntax, Bluetooth TKBT bridge & pure-Rust Tarkh Desktop self-test
+g++ -std=c++20 -DQUANTA_APPLE_EMBEDDED=1 -fsyntax-only -Iquanta_core quanta_core/quanta_c_api.cpp
+python3 bin/tarkh-bridge.py --self-test
+./bin/build-desktop-release.sh dist/desktop-v1.3.0 && ./dist/desktop-v1.3.0/tarkh-desktop-linux-x86_64 --self-test
 
-# 4. Run Flutter static analysis, widget tests (32/32), and release ARM64 APK build
-cd quanta_app && flutter analyze && flutter test && flutter build apk --release --target-platform android-arm64
+# 4. Run Flutter static analysis (0 issues), test suite (75/75 PASS), and slim <20 MB ARM64 APK build
+cd quanta_app && flutter analyze && flutter test && flutter build apk --release --split-per-abi --target-platform android-arm64
 ```

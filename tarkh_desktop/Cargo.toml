@@ -1,0 +1,16 @@
+[package]
+name = "tarkh-desktop"
+version = "1.3.0"
+edition = "2021"
+description = "Ultra-light Swiss-monochrome desktop & Raspberry Pi workspace + OpenAI gateway for Tarkh (USB-C, Wi-Fi LAN, Bluetooth, local quanta_core, or any OpenAI backend)"
+license = "Apache-2.0"
+
+[[bin]]
+name = "tarkh-desktop"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

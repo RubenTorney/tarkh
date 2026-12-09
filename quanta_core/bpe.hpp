@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <queue>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -30,7 +31,10 @@ public:
         for (size_t i = 0; i < tokens_.size(); ++i) {
             const int32_t id = static_cast<int32_t>(i);
             token_to_id_[tokens_[i]] = id;
-            bool is_ctrl = (ttype_kv && i < ttype_kv->arr_i.size() && ttype_kv->arr_i[i] == 3);
+            // GGUF LLAMA_TOKEN_TYPE_CONTROL (3) and LLAMA_TOKEN_TYPE_USER_DEFINED (4, e.g. MiniCPM5 <think>/<\/think>)
+            // must both be matched as atomic special tokens before BPE pre-tokenization.
+            const int64_t tt = (ttype_kv && i < ttype_kv->arr_i.size()) ? ttype_kv->arr_i[i] : 0;
+            bool is_ctrl = (tt == 3 || tt == 4);
             if (!is_ctrl && tokens_[i].size() >= 4 &&
                 tokens_[i].rfind("<|", 0) == 0 &&
                 tokens_[i].compare(tokens_[i].size() - 2, 2, "|>") == 0) {
@@ -57,6 +61,39 @@ public:
         add_bos_ = gguf.get_bool("tokenizer.ggml.add_bos_token", false);
         chat_template_ = gguf.get_str("tokenizer.chat_template", "");
         pre_type_ = gguf.get_str("tokenizer.ggml.pre", "");
+        tok_model_ = gguf.get_str("tokenizer.ggml.model", "gpt2");
+        is_spm_ = (tok_model_ == "llama");
+        scores_.clear();
+        if (const auto * sc_kv = gguf.get_kv("tokenizer.ggml.scores")) {
+            scores_ = sc_kv->arr_f;
+        }
+        token_types_.clear();
+        if (ttype_kv) {
+            token_types_ = ttype_kv->arr_i;
+        }
+        add_space_prefix_ = gguf.get_bool("tokenizer.ggml.add_space_prefix", is_spm_);
+        prepend_scheme_ = gguf.get_str("tokenizer.ggml.metaspace.prepend_scheme", "always");
+        spm_unk_id_ = static_cast<int32_t>(gguf.get_u32("tokenizer.ggml.unknown_token_id", 0));
+        spm_byte_ids_.fill(-1);
+        if (is_spm_) {
+            for (size_t i = 0; i < tokens_.size(); ++i) {
+                const int64_t tt = (i < token_types_.size()) ? token_types_[i] : 0;
+                const auto & s = tokens_[i];
+                if ((tt == 6 || s.size() == 6) && s.size() == 6 &&
+                    s[0] == '<' && s[1] == '0' && s[2] == 'x' && s[5] == '>') {
+                    auto hex_n = [](char c) -> int {
+                        if (c >= '0' && c <= '9') return c - '0';
+                        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                        return -1;
+                    };
+                    const int hi = hex_n(s[3]), lo = hex_n(s[4]);
+                    if (hi >= 0 && lo >= 0) {
+                        spm_byte_ids_[static_cast<size_t>((hi << 4) | lo)] = static_cast<int32_t>(i);
+                    }
+                }
+            }
+        }
         // Match llama.cpp llama-vocab.cpp pre-tokenizer profiles:
         // - qwen2 / qwen4 / qwen35: single-digit \p{N} + Qwen2/Qwen35 regex (qwen4 sets ignore_merges=true)
         // - minicpm5: \p{N}{1,3} + Qwen2 regex + ignore_merges=true
@@ -74,8 +111,27 @@ public:
         // Pre-decode regular tokens to raw UTF-8 bytes
         decoded_.resize(tokens_.size());
         for (size_t i = 0; i < tokens_.size(); ++i) {
-            bool is_sp = (ttype_kv && i < ttype_kv->arr_i.size() && ttype_kv->arr_i[i] == 3);
-            decoded_[i] = is_sp ? tokens_[i] : gpt2_unicode_to_bytes(tokens_[i]);
+            const int64_t tt = (ttype_kv && i < ttype_kv->arr_i.size()) ? ttype_kv->arr_i[i] : 0;
+            bool is_sp = (tt == 3 || tt == 4);
+            if (is_spm_) {
+                if (is_sp) {
+                    decoded_[i] = tokens_[i];
+                } else if (tt == 6 && tokens_[i].size() == 6 &&
+                           tokens_[i][0] == '<' && tokens_[i][1] == '0' && tokens_[i][2] == 'x' && tokens_[i][5] == '>') {
+                    auto hex_n = [](char c) -> int {
+                        if (c >= '0' && c <= '9') return c - '0';
+                        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+                        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                        return 0;
+                    };
+                    const uint8_t b = static_cast<uint8_t>((hex_n(tokens_[i][3]) << 4) | hex_n(tokens_[i][4]));
+                    decoded_[i].assign(1, static_cast<char>(b));
+                } else {
+                    decoded_[i] = spm_unescape(tokens_[i]);
+                }
+            } else {
+                decoded_[i] = is_sp ? tokens_[i] : gpt2_unicode_to_bytes(tokens_[i]);
+            }
         }
     }
 
@@ -303,28 +359,166 @@ public:
             } else {
                 next_sp = text.size();
             }
-            encode_plain(text.substr(pos, next_sp - pos), out);
+            if (is_spm_) {
+                encode_spm_segment(text.substr(pos, next_sp - pos), out.empty(), out);
+            } else {
+                encode_plain(text.substr(pos, next_sp - pos), out);
+            }
             pos = next_sp;
         }
         return out;
     }
 
+    bool is_spm() const { return is_spm_; }
+
 private:
     std::vector<std::string> tokens_;
     std::vector<std::string> decoded_;
     std::vector<uint8_t> is_special_;
+    std::vector<float> scores_;
+    std::vector<int64_t> token_types_;
     std::unordered_map<std::string, int32_t> token_to_id_;
     std::unordered_map<std::string, int32_t> merges_;
     std::vector<std::pair<std::string, int32_t>> specials_;
     std::array<uint8_t, 256> special_first_chars_{};
+    std::array<int32_t, 256> spm_byte_ids_{};
     int32_t eos_id_ = 200006;
     int32_t bos_id_ = 0;
+    int32_t spm_unk_id_ = 0;
     bool add_bos_ = false;
+    bool is_spm_ = false;
+    bool add_space_prefix_ = false;
+    std::string prepend_scheme_ = "always";
+    std::string tok_model_ = "gpt2";
     bool single_digit_ = false;
     bool gpt4o_mode_ = false;
     bool ignore_merges_ = false;
     std::string pre_type_;
     std::string chat_template_;
+
+    static std::string spm_unescape(const std::string & s) {
+        std::string out;
+        out.reserve(s.size());
+        for (size_t i = 0; i < s.size(); ) {
+            if (i + 2 < s.size() &&
+                static_cast<uint8_t>(s[i]) == 0xE2u &&
+                static_cast<uint8_t>(s[i + 1]) == 0x96u &&
+                static_cast<uint8_t>(s[i + 2]) == 0x81u) {
+                out.push_back(' ');
+                i += 3;
+            } else {
+                out.push_back(s[i]);
+                ++i;
+            }
+        }
+        return out;
+    }
+
+    // Exact SentencePiece BPE (llama.cpp llm_tokenizer_spm_session / HF Metaspace+BPE)
+    void encode_spm_segment(const std::string & seg, bool is_first_piece, std::vector<int32_t> & out) const {
+        if (seg.empty()) return;
+        std::string esc;
+        esc.reserve(seg.size() + 16);
+        const bool want_prefix = add_space_prefix_ &&
+                                 (prepend_scheme_ == "always" ||
+                                  (prepend_scheme_ == "first" && is_first_piece));
+        if (want_prefix && seg[0] != ' ') {
+            esc.append("\xE2\x96\x81", 3);
+        }
+        for (char ch : seg) {
+            if (ch == ' ') esc.append("\xE2\x96\x81", 3);
+            else           esc.push_back(ch);
+        }
+
+        struct Sym {
+            int prev = -1;
+            int next = -1;
+            size_t pos = 0;
+            size_t len = 0;
+        };
+        std::vector<Sym> syms;
+        syms.reserve(esc.size());
+        for (size_t i = 0; i < esc.size(); ) {
+            size_t clen = 1;
+            (void)decode_utf8(esc.data(), esc.size(), i, clen);
+            Sym s;
+            s.prev = static_cast<int>(syms.size()) - 1;
+            s.next = static_cast<int>(syms.size()) + 1;
+            s.pos = i;
+            s.len = clen;
+            syms.push_back(s);
+            i += clen;
+        }
+        if (syms.empty()) return;
+        syms.back().next = -1;
+
+        auto lookup_normal = [&](size_t pos, size_t len) -> int32_t {
+            auto it = token_to_id_.find(esc.substr(pos, len));
+            if (it == token_to_id_.end()) return -1;
+            const int32_t id = it->second;
+            if (static_cast<size_t>(id) < token_types_.size()) {
+                const int64_t tt = token_types_[static_cast<size_t>(id)];
+                if (tt == 3 || tt == 5 || tt == 6) return -1;
+            }
+            return id;
+        };
+
+        struct Bigram {
+            int left;
+            int right;
+            float score;
+            size_t size;
+            bool operator<(const Bigram & o) const {
+                if (score != o.score) return score < o.score;
+                return left > o.left;
+            }
+        };
+        std::priority_queue<Bigram> pq;
+        auto try_add = [&](int l, int r) {
+            if (l < 0 || r < 0) return;
+            const size_t comb = syms[l].len + syms[r].len;
+            const int32_t id = lookup_normal(syms[l].pos, comb);
+            if (id < 0) return;
+            const float sc = (static_cast<size_t>(id) < scores_.size())
+                ? scores_[static_cast<size_t>(id)]
+                : -static_cast<float>(id);
+            pq.push(Bigram{l, r, sc, comb});
+        };
+        for (int i = 1; i < static_cast<int>(syms.size()); ++i) {
+            try_add(i - 1, i);
+        }
+
+        while (!pq.empty()) {
+            const Bigram bg = pq.top();
+            pq.pop();
+            auto & sl = syms[bg.left];
+            auto & sr = syms[bg.right];
+            if (sl.len == 0 || sr.len == 0 || sl.next != bg.right || sl.len + sr.len != bg.size) {
+                continue;
+            }
+            sl.len += sr.len;
+            sr.len = 0;
+            sl.next = sr.next;
+            if (sr.next >= 0) syms[sr.next].prev = bg.left;
+            try_add(sl.prev, bg.left);
+            try_add(bg.left, sl.next);
+        }
+
+        for (int i = 0; i >= 0; i = syms[i].next) {
+            const auto & s = syms[i];
+            if (s.len == 0) continue;
+            const int32_t id = lookup_normal(s.pos, s.len);
+            if (id >= 0) {
+                out.push_back(id);
+            } else {
+                for (size_t k = 0; k < s.len; ++k) {
+                    const uint8_t b = static_cast<uint8_t>(esc[s.pos + k]);
+                    const int32_t bid = spm_byte_ids_[b];
+                    out.push_back(bid >= 0 ? bid : spm_unk_id_);
+                }
+            }
+        }
+    }
 
     std::string byte_to_u8_[256];
     std::unordered_map<uint32_t, uint8_t> cp_to_byte_;

@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" width="1200" height="700" style="background:#FFFFFF;font-family:'Inter','DejaVu Sans',system-ui,sans-serif">
+  <rect x="0" y="0" width="1200" height="700" fill="#FFFFFF"/>
+  <rect x="0" y="0" width="1200" height="6" fill="#2D6A4F"/>
+  <text x="48" y="40" font-size="11" font-weight="700" fill="#2D6A4F" letter-spacing="1.6">TARKH RESEARCH LAB · MEASURED PUBLIC BENCHMARKS</text>
+  <text x="48" y="72" font-size="24" font-weight="800" fill="#09090B">Mobile Size vs. Agentic Intelligence — Tarkh vs. Official Unsloth Dynamic 2.0</text>
+  <text x="48" y="96" font-size="13" fill="#52525B">1:1 reproducible 5-benchmark public suite (0.39 GB to 2.74 GB GGUF) · Higher &amp; Further Left = Strictly Superior</text>
+  <line x1="48" y1="112" x2="1152" y2="112" stroke="#E4E4E7" stroke-width="1.2"/>
+  <rect x="96" y="152" width="1040" height="458" fill="#F7F8FA" stroke="#E4E4E7"/>
+  <line x1="96" y1="560.2" x2="1136" y2="560.2" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="84" y="564.2" font-size="11" fill="#52525B" text-anchor="end">20</text>
+  <line x1="96" y1="510.4" x2="1136" y2="510.4" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="84" y="514.4" font-size="11" fill="#52525B" text-anchor="end">30</text>
+  <line x1="96" y1="460.7" x2="1136" y2="460.7" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="84" y="464.7" font-size="11" fill="#52525B" text-anchor="end">40</text>
+  <line x1="96" y1="410.9" x2="1136" y2="410.9" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="84" y="414.9" font-size="11" fill="#52525B" text-anchor="end">50</text>
+  <line x1="96" y1="361.1" x2="1136" y2="361.1" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="84" y="365.1" font-size="11" fill="#52525B" text-anchor="end">60</text>
+  <line x1="96" y1="311.3" x2="1136" y2="311.3" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="84" y="315.3" font-size="11" fill="#52525B" text-anchor="end">70</text>
+  <line x1="96" y1="261.5" x2="1136" y2="261.5" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="84" y="265.5" font-size="11" fill="#52525B" text-anchor="end">80</text>
+  <line x1="96" y1="211.7" x2="1136" y2="211.7" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="84" y="215.7" font-size="11" fill="#52525B" text-anchor="end">90</text>
+  <line x1="96" y1="162.0" x2="1136" y2="162.0" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="84" y="166.0" font-size="11" fill="#52525B" text-anchor="end">100</text>
+  <line x1="266.5" y1="152" x2="266.5" y2="610" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="266.5" y="630" font-size="11" fill="#52525B" text-anchor="middle">0.5 GB</text>
+  <line x1="437.0" y1="152" x2="437.0" y2="610" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="437.0" y="630" font-size="11" fill="#52525B" text-anchor="middle">1.0 GB</text>
+  <line x1="607.5" y1="152" x2="607.5" y2="610" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="607.5" y="630" font-size="11" fill="#52525B" text-anchor="middle">1.5 GB</text>
+  <line x1="778.0" y1="152" x2="778.0" y2="610" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="778.0" y="630" font-size="11" fill="#52525B" text-anchor="middle">2.0 GB</text>
+  <line x1="948.5" y1="152" x2="948.5" y2="610" stroke="#E4E4E7" stroke-dasharray="3,4"/>
+  <text x="948.5" y="630" font-size="11" fill="#52525B" text-anchor="middle">2.5 GB</text>
+  <text x="616.0" y="652" font-size="12" font-weight="700" fill="#09090B" text-anchor="middle">Quantized Model Size on Disk (Decimal GB)</text>
+  <text x="30" y="381.0" font-size="12" font-weight="700" fill="#09090B" text-anchor="middle" transform="rotate(-90 30 381.0)">Tarkh Public Agentic Index (TPAI / 100)</text>
+  <line x1="96" y1="183.4" x2="1136" y2="183.4" stroke="#09090B" stroke-width="1.5" stroke-dasharray="6,4"/>
+  <rect x="106" y="161.4" width="360" height="20" rx="3" fill="#09090B"/>
+  <text x="114" y="175.4" font-size="10.5" font-weight="700" fill="#FFFFFF">Teacher Reference: Qwen4-35B-A3B (20.4 GB) = 95.7</text>
+  <polyline points="231.4,317.3 333.3,309.3 382.8,288.9 455.4,260.5 669.9,236.1 722.0,211.7 827.8,191.8 879.9,184.4" fill="none" stroke="#2D6A4F" stroke-width="3.0"/>
+  <polyline points="231.4,494.5 356.9,440.2 473.5,360.6 532.8,319.3 827.8,250.6 976.8,226.2" fill="none" stroke="#71717A" stroke-width="1.8" stroke-dasharray="5,4"/>
+  <circle cx="231.4" cy="494.5" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="241.4" y="498.5" font-size="9.5" fill="#52525B" text-anchor="start">U Q3-0.6B Q4_K_M (33.2)</text>
+  <circle cx="268.9" cy="557.7" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="278.9" y="561.7" font-size="9.5" fill="#52525B" text-anchor="start">U Q3.5-0.8B Q4_0 (20.5)</text>
+  <circle cx="371.5" cy="527.4" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="381.5" y="531.4" font-size="9.5" fill="#52525B" text-anchor="start">U Llama-1B Q4_K_M (26.6)</text>
+  <circle cx="356.9" cy="440.2" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="366.9" y="436.2" font-size="9.5" fill="#52525B" text-anchor="start">U Q3-1.7B IQ3 (44.1)</text>
+  <circle cx="413.8" cy="491.0" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="423.8" y="505.0" font-size="9.5" fill="#52525B" text-anchor="start">U Q3.5-2B IQ3 (33.9)</text>
+  <circle cx="473.5" cy="360.6" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="483.5" y="372.6" font-size="9.5" fill="#52525B" text-anchor="start">U Q3-1.7B Q4_K_M (60.1)</text>
+  <circle cx="532.8" cy="319.3" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="542.8" y="333.3" font-size="9.5" fill="#52525B" text-anchor="start">U Q3.5-2B Q4_K_M (68.4)</text>
+  <circle cx="593.8" cy="591.6" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="603.8" y="595.6" font-size="9.5" fill="#52525B" text-anchor="start">U Q3-4B IQ2 (13.7)</text>
+  <circle cx="666.8" cy="360.1" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="676.8" y="374.1" font-size="9.5" fill="#52525B" text-anchor="start">U Q3-4B IQ3 (60.2)</text>
+  <circle cx="784.4" cy="396.4" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="794.4" y="400.4" font-size="9.5" fill="#52525B" text-anchor="start">U Llama-3B Q4_K_M (52.9)</text>
+  <circle cx="812.1" cy="333.2" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="802.1" y="347.2" font-size="9.5" fill="#52525B" text-anchor="end">U Granite-4 (65.6)</text>
+  <circle cx="827.8" cy="250.6" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="837.8" y="254.6" font-size="9.5" fill="#52525B" text-anchor="start">U Ministral-3 (82.2)</text>
+  <circle cx="945.0" cy="312.3" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="955.0" y="324.3" font-size="9.5" fill="#52525B" text-anchor="start">U Gemma-3-4B (69.8)</text>
+  <circle cx="946.4" cy="257.5" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="956.4" y="267.5" font-size="9.5" fill="#52525B" text-anchor="start">U Phi-4-mini (80.8)</text>
+  <circle cx="976.8" cy="226.2" r="5.0" fill="#A1A1AA" stroke="#52525B" stroke-width="1.2"/>
+  <text x="986.8" y="224.2" font-size="9.5" fill="#52525B" text-anchor="start">U Q3.5-4B Q4_0 (87.1)</text>
+  <circle cx="370.8" cy="406.9" r="5.5" fill="#EDF6F1" stroke="#2D6A4F" stroke-width="2.0"/>
+  <text x="360.8" y="420.9" font-size="9.5" font-weight="600" fill="#2D6A4F" text-anchor="end">Gemma-3-1B (50.8)</text>
+  <circle cx="371.5" cy="380.0" r="5.5" fill="#EDF6F1" stroke="#2D6A4F" stroke-width="2.0"/>
+  <text x="381.5" y="384.0" font-size="9.5" font-weight="600" fill="#2D6A4F" text-anchor="start">Llama-3.2-1B (56.2)</text>
+  <circle cx="711.8" cy="262.5" r="5.5" fill="#EDF6F1" stroke="#2D6A4F" stroke-width="2.0"/>
+  <text x="701.8" y="266.5" font-size="9.5" font-weight="600" fill="#2D6A4F" text-anchor="end">SmolLM3-3B V5 (79.8)</text>
+  <circle cx="784.4" cy="266.0" r="5.5" fill="#EDF6F1" stroke="#2D6A4F" stroke-width="2.0"/>
+  <text x="794.4" y="280.0" font-size="9.5" font-weight="600" fill="#2D6A4F" text-anchor="start">Llama-3.2-3B (79.1)</text>
+  <circle cx="812.1" cy="226.7" r="5.5" fill="#EDF6F1" stroke="#2D6A4F" stroke-width="2.0"/>
+  <text x="800.1" y="230.7" font-size="9.5" font-weight="600" fill="#2D6A4F" text-anchor="end">Granite-4-Micro (87.0)</text>
+  <circle cx="946.4" cy="226.7" r="5.5" fill="#EDF6F1" stroke="#2D6A4F" stroke-width="2.0"/>
+  <text x="936.4" y="216.7" font-size="9.5" font-weight="600" fill="#2D6A4F" text-anchor="end">Phi-4-mini (87.0)</text>
+  <circle cx="945.0" cy="273.5" r="5.5" fill="#EDF6F1" stroke="#2D6A4F" stroke-width="2.0"/>
+  <text x="955.0" y="277.5" font-size="9.5" font-weight="600" fill="#2D6A4F" text-anchor="start">Gemma-3-4B (77.6)</text>
+  <circle cx="231.4" cy="317.3" r="7.5" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="243.4" y="305.3" font-size="10.5" font-weight="700" fill="#09090B" text-anchor="start">Q3-0.6B Ultra-Hybrid · 68.8</text>
+  <circle cx="333.3" cy="309.3" r="7.5" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="343.3" y="327.3" font-size="10.5" font-weight="700" fill="#09090B" text-anchor="start">LFM2.5-1.2B Distill · 70.4</text>
+  <circle cx="382.8" cy="288.9" r="7.5" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="372.8" y="274.9" font-size="10.5" font-weight="700" fill="#09090B" text-anchor="end">Q3-1.7B RCO-0.9G · 74.5</text>
+  <circle cx="455.4" cy="260.5" r="7.5" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="459.4" y="242.5" font-size="10.5" font-weight="700" fill="#09090B" text-anchor="start">Q3-1.7B Ultra-Hybrid · 80.2</text>
+  <circle cx="534.2" cy="279.9" r="7.5" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="522.2" y="283.9" font-size="10.5" font-weight="700" fill="#09090B" text-anchor="end">Q3.5-2B Omega · 76.3</text>
+  <circle cx="669.9" cy="236.1" r="7.5" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="657.9" y="222.1" font-size="10.5" font-weight="700" fill="#09090B" text-anchor="end">Q3-4B QAT 1.68G · 85.1</text>
+  <circle cx="722.0" cy="211.7" r="7.5" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="710.0" y="199.7" font-size="10.5" font-weight="700" fill="#09090B" text-anchor="end">Q3.5-4B QAT 1.84G · 90.0</text>
+  <circle cx="827.8" cy="191.8" r="7.5" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="815.8" y="177.8" font-size="10.5" font-weight="700" fill="#09090B" text-anchor="end">Ministral-3-3B 2.15G · 94.0</text>
+  <circle cx="879.9" cy="184.4" r="7.5" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="889.9" y="174.4" font-size="10.5" font-weight="700" fill="#09090B" text-anchor="start">Q3-4B Apex 2.30G · 95.5</text>
+  <circle cx="965.5" cy="187.8" r="7.5" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2"/>
+  <text x="977.5" y="199.8" font-size="10.5" font-weight="700" fill="#09090B" text-anchor="start">Q3.5-4B QAT 2.55G · 94.8</text>
+  <rect x="740" y="508" width="384" height="90" rx="4" fill="#FFFFFF" stroke="#E4E4E7"/>
+  <circle cx="760" cy="530" r="6" fill="#2D6A4F"/>
+  <text x="774" y="534" font-size="11" font-weight="700" fill="#09090B">Tarkh Distill + Logit-KL + QAT + Soup Frontier</text>
+  <circle cx="760" cy="554" r="5" fill="#EDF6F1" stroke="#2D6A4F" stroke-width="2"/>
+  <text x="774" y="558" font-size="11" fill="#2D6A4F">Tarkh Cross-Architecture (9 Labs: Mistral/IBM/MS/Meta...)</text>
+  <circle cx="760" cy="578" r="5" fill="#A1A1AA" stroke="#52525B"/>
+  <text x="774" y="582" font-size="11" fill="#52525B">Official Unsloth Dynamic 2.0 GGUF Baselines</text>
+  <line x1="48" y1="658" x2="1152" y2="658" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="48" y="682" font-size="11" fill="#52525B">Sources: 1:1 reproducible llama.cpp + Live Chromium Browser-8 + GSM8K-50 + HumanEval-30 pass@1 harness</text>
+  <text x="1152" y="682" font-size="11" font-weight="700" fill="#09090B" text-anchor="end">TPAI = mean(BFCL-20, Live Browser-8, GSM8K-50, HumanEval-30)</text>
+</svg>

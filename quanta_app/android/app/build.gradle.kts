@@ -29,13 +29,28 @@ android {
     sourceSets.getByName("main").jniLibs.srcDir(rootProject.file("../.quanta-engine/jniLibs"))
     sourceSets.getByName("main").assets.srcDir(rootProject.file("../.quanta-engine/assets"))
     // Android installs the server in the APK's executable native library directory.
-    packaging.jniLibs.useLegacyPackaging = true
+    packaging {
+        jniLibs.useLegacyPackaging = true
+        resources.excludes += setOf(
+            "META-INF/LICENSE*",
+            "META-INF/NOTICE*",
+            "META-INF/DEPENDENCIES",
+            "META-INF/androidx/**/LICENSE.txt",
+            "DebugProbesKt.bin",
+        )
+    }
 
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
             signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }
@@ -64,7 +79,24 @@ val buildQuantaCore by tasks.registering(Exec::class) {
     outputs.file(rootProject.file("../.quanta-engine/jniLibs/arm64-v8a/libquanta_core.so"))
     commandLine("bash", script.absolutePath)
 }
-tasks.named("preBuild").configure { dependsOn(buildQuantaEngine, buildQuantaCore) }
+val bundleQuantaImage by tasks.registering {
+    val srcBin = rootProject.file("../../quanta_image/build-android-vulkan/bin/sd-cli-stripped")
+    val dstBin = rootProject.file("../.quanta-engine/jniLibs/arm64-v8a/libquanta_image.so")
+    val enabled = providers.environmentVariable("TARKH_IMAGE_STUDIO")
+        .orElse("false")
+        .get()
+        .equals("true", ignoreCase = true)
+    doLast {
+        if (enabled && srcBin.isFile) {
+            dstBin.parentFile.mkdirs()
+            srcBin.copyTo(dstBin, overwrite = true)
+            dstBin.setExecutable(true, false)
+        } else if (dstBin.exists()) {
+            dstBin.delete()
+        }
+    }
+}
+tasks.named("preBuild").configure { dependsOn(buildQuantaEngine, buildQuantaCore, bundleQuantaImage) }
 
 kotlin {
     compilerOptions {

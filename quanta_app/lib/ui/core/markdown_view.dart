@@ -1,17 +1,22 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:async';
+
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/app_language.dart';
+import 'quanta_motion.dart';
 import 'quanta_theme.dart';
 
 class QuantaMarkdownView extends StatelessWidget {
   const QuantaMarkdownView({
     super.key,
     required this.text,
+    this.isStreaming = false,
     this.onExportCode,
   });
 
   final String text;
+  final bool isStreaming;
   final void Function(String language, String code)? onExportCode;
 
   @override
@@ -21,147 +26,267 @@ class QuantaMarkdownView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (var i = 0; i < blocks.length; i++) ...[
-          if (i > 0) const SizedBox(height: 8),
-          _buildBlock(context, blocks[i]),
+          if (i > 0)
+            SizedBox(
+              height: blocks[i] is _HeadingBlock
+                  ? 14
+                  : blocks[i] is _CodeBlock || blocks[i] is _TableBlock
+                      ? 12
+                      : 9,
+            ),
+          _StreamingBlockShell(
+            key: ValueKey('blk_${i}_${blocks[i].runtimeType}'),
+            animate: isStreaming,
+            child: _buildBlock(
+              context,
+              blocks[i],
+              isTail: isStreaming && i == blocks.length - 1,
+            ),
+          ),
         ],
       ],
     );
   }
 
-  Widget _buildBlock(BuildContext context, _Block block) {
+  Widget _buildBlock(BuildContext context, _Block block, {required bool isTail}) {
     final qc = Theme.of(context).extension<QuantaColors>()!;
-    final baseStyle = Theme.of(context).textTheme.bodyMedium
-        ?.copyWith(height: 1.54, fontSize: 15.5);
+    final scheme = Theme.of(context).colorScheme;
+    final baseStyle = Theme.of(context).textTheme.bodyMedium?.copyWith(
+          height: 1.58,
+          fontSize: 15.5,
+          letterSpacing: -0.05,
+          color: scheme.onSurface,
+        );
 
     return switch (block) {
       _CodeBlock(:final language, :final code) => _CodeCard(
-        language: language,
-        code: code,
-        onExportCode: onExportCode,
-      ),
-      _TableBlock(:final headers, :final rows) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Container(
-          decoration: BoxDecoration(
-            border: Border.all(color: qc.border),
-            borderRadius: BorderRadius.circular(10),
+          language: language,
+          code: code,
+          isStreaming: isTail,
+          onExportCode: onExportCode,
+        ),
+      _RuleBlock() => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Container(
+            height: 0.8,
+            color: qc.border.withValues(alpha: 0.8),
           ),
-          clipBehavior: Clip.antiAlias,
-          child: Table(
-            defaultColumnWidth: const IntrinsicColumnWidth(),
-            border: TableBorder.symmetric(
-              inside: BorderSide(color: qc.border, width: 0.8),
+        ),
+      _TableBlock(:final headers, :final rows) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Container(
+            decoration: BoxDecoration(
+              color: qc.surfaceElevated,
+              border: Border.all(color: qc.border),
+              borderRadius: BorderRadius.circular(12),
             ),
-            children: [
-              TableRow(
-                decoration: BoxDecoration(color: qc.surfaceMuted),
-                children: [
-                  for (final cell in headers)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 7,
-                      ),
-                      child: Text.rich(
-                        _parseInline(cell, context),
-                        style: baseStyle?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 13.5,
-                        ),
-                      ),
-                    ),
-                ],
+            clipBehavior: Clip.antiAlias,
+            child: Table(
+              defaultColumnWidth: const IntrinsicColumnWidth(),
+              border: TableBorder.symmetric(
+                inside: BorderSide(color: qc.border.withValues(alpha: 0.75), width: 0.7),
               ),
-              for (final row in rows)
+              children: [
                 TableRow(
+                  decoration: BoxDecoration(color: qc.surfaceMuted),
                   children: [
-                    for (var c = 0; c < headers.length; c++)
+                    for (final cell in headers)
                       Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
+                          horizontal: 12,
+                          vertical: 8,
                         ),
                         child: Text.rich(
-                          _parseInline(c < row.length ? row[c] : '', context),
-                          style: baseStyle?.copyWith(fontSize: 13.5),
+                          _parseInline(cell, context),
+                          style: baseStyle?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            height: 1.35,
+                          ),
                         ),
                       ),
                   ],
                 ),
+                for (var r = 0; r < rows.length; r++)
+                  TableRow(
+                    decoration: r.isOdd
+                        ? BoxDecoration(color: qc.surfaceMuted.withValues(alpha: 0.36))
+                        : null,
+                    children: [
+                      for (var c = 0; c < headers.length; c++)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 7,
+                          ),
+                          child: Text.rich(
+                            _parseInline(
+                              c < rows[r].length ? rows[r][c] : '',
+                              context,
+                            ),
+                            style: baseStyle?.copyWith(
+                              fontSize: 13.5,
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      _HeadingBlock(:final level, :final text) => Text.rich(
+          TextSpan(
+            children: [
+              _parseInline(text, context),
+              if (isTail) _cursorSpan(context),
             ],
           ),
+          style: baseStyle?.copyWith(
+            fontWeight: FontWeight.w700,
+            height: 1.28,
+            letterSpacing: level == 1
+                ? -0.55
+                : level == 2
+                    ? -0.35
+                    : -0.2,
+            fontSize: level == 1
+                ? 20.5
+                : level == 2
+                    ? 17.5
+                    : level == 3
+                        ? 16
+                        : 15,
+          ),
         ),
-      ),
-      _HeadingBlock(:final level, :final text) => Text.rich(
-        _parseInline(text, context),
-        style: baseStyle?.copyWith(
-          fontWeight: FontWeight.w700,
-          fontSize: level == 1
-              ? 19
-              : level == 2
-              ? 17
-              : 15.5,
-        ),
-      ),
       _QuoteBlock(:final text) => Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: qc.surfaceMuted,
-          borderRadius: const BorderRadius.only(
-            topRight: Radius.circular(10),
-            bottomRight: Radius.circular(10),
-          ),
-          border: Border(
-            left: BorderSide(
-              color: Theme.of(context).colorScheme.primary,
-              width: 3,
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: qc.surfaceMuted.withValues(alpha: 0.72),
+            borderRadius: const BorderRadius.only(
+              topRight: Radius.circular(12),
+              bottomRight: Radius.circular(12),
             ),
-          ),
-        ),
-        child: Text.rich(_parseInline(text, context), style: baseStyle),
-      ),
-      _ListBlock(:final items, :final ordered) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (var idx = 0; idx < items.length; idx++)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: 22,
-                    child: Text(
-                      ordered ? '${idx + 1}.' : '•',
-                      style: baseStyle?.copyWith(
-                        color: qc.mutedText,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Text.rich(
-                      _parseInline(items[idx], context),
-                      style: baseStyle,
-                    ),
-                  ),
-                ],
+            border: Border(
+              left: BorderSide(
+                color: scheme.primary.withValues(alpha: 0.78),
+                width: 3,
               ),
             ),
-        ],
-      ),
-      _ParagraphBlock(:final text) => SelectableText.rich(
-        _parseInline(text, context),
-        style: baseStyle,
-      ),
+          ),
+          child: Text.rich(
+            TextSpan(
+              children: [
+                _parseInline(text, context),
+                if (isTail) _cursorSpan(context),
+              ],
+            ),
+            style: baseStyle?.copyWith(
+              color: scheme.onSurface.withValues(alpha: 0.88),
+            ),
+          ),
+        ),
+      _ListBlock(:final items, :final ordered) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (var idx = 0; idx < items.length; idx++)
+              Padding(
+                padding: EdgeInsets.only(bottom: idx + 1 < items.length ? 6 : 0),
+                child: _buildListItem(
+                  context,
+                  items[idx],
+                  index: idx,
+                  ordered: ordered,
+                  baseStyle: baseStyle,
+                  isTail: isTail && idx == items.length - 1,
+                ),
+              ),
+          ],
+        ),
+      _ParagraphBlock(:final text) => isTail
+          ? _StreamingParagraph(
+              text: text,
+              baseStyle: baseStyle,
+              inlineBuilder: (s) => _parseInline(s, context),
+              cursorSpan: _cursorSpan(context),
+            )
+          : SelectableText.rich(
+              _parseInline(text, context),
+              style: baseStyle,
+            ),
     };
   }
+
+  Widget _buildListItem(
+    BuildContext context,
+    String item, {
+    required int index,
+    required bool ordered,
+    required TextStyle? baseStyle,
+    required bool isTail,
+  }) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final checked = item.startsWith('[x] ') || item.startsWith('[X] ');
+    final unchecked = item.startsWith('[ ] ');
+    final body = (checked || unchecked) ? item.substring(4) : item;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 24,
+          child: checked || unchecked
+              ? Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Icon(
+                    checked
+                        ? Icons.check_box_rounded
+                        : Icons.check_box_outline_blank_rounded,
+                    size: 16,
+                    color: checked ? qc.ok : qc.mutedText,
+                  ),
+                )
+              : Text(
+                  ordered ? '${index + 1}.' : '•',
+                  style: baseStyle?.copyWith(
+                    color: qc.mutedText,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+        ),
+        Expanded(
+          child: Text.rich(
+            TextSpan(
+              children: [
+                _parseInline(body, context),
+                if (isTail) _cursorSpan(context),
+              ],
+            ),
+            style: baseStyle,
+          ),
+        ),
+      ],
+    );
+  }
+
+  WidgetSpan _cursorSpan(BuildContext context) => WidgetSpan(
+        alignment: PlaceholderAlignment.middle,
+        child: Padding(
+          padding: const EdgeInsets.only(left: 5),
+          child: QuantaStreamingCursor(
+            color: Theme.of(context).colorScheme.primary,
+            size: 7.5,
+          ),
+        ),
+      );
 
   TextSpan _parseInline(String line, BuildContext context) {
     final qc = Theme.of(context).extension<QuantaColors>()!;
     final spans = <InlineSpan>[];
-    final pattern = RegExp(r'(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)');
+    final pattern = RegExp(
+      r'(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\(https?://[^\s)]+\))',
+    );
     var cursor = 0;
 
     for (final match in pattern.allMatches(line)) {
@@ -184,13 +309,44 @@ class QuantaMarkdownView extends StatelessWidget {
           ),
         );
       } else if (token.startsWith('`') && token.endsWith('`')) {
+        final code = token.substring(1, token.length - 1);
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 1.5),
+              padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
+              decoration: BoxDecoration(
+                color: qc.surfaceMuted,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: qc.border.withValues(alpha: 0.75),
+                  width: 0.7,
+                ),
+              ),
+              child: Text(
+                code,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                  height: 1.3,
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+            ),
+          ),
+        );
+      } else if (token.startsWith('[')) {
+        final closeBracket = token.indexOf('](');
+        final label = token.substring(1, closeBracket);
         spans.add(
           TextSpan(
-            text: ' ${token.substring(1, token.length - 1)} ',
+            text: label,
             style: TextStyle(
-              fontFamily: 'monospace',
-              fontSize: 13,
-              backgroundColor: qc.surfaceMuted,
+              decoration: TextDecoration.underline,
+              decorationColor: qc.mutedText,
+              fontWeight: FontWeight.w500,
             ),
           ),
         );
@@ -204,116 +360,370 @@ class QuantaMarkdownView extends StatelessWidget {
   }
 }
 
-class _CodeCard extends StatelessWidget {
+/// Subtle one-shot block entrance during live streaming so newly formed
+/// paragraphs, headings, and code blocks glide smoothly into place.
+class _StreamingBlockShell extends StatefulWidget {
+  const _StreamingBlockShell({
+    super.key,
+    required this.animate,
+    required this.child,
+  });
+
+  final bool animate;
+  final Widget child;
+
+  @override
+  State<_StreamingBlockShell> createState() => _StreamingBlockShellState();
+}
+
+class _StreamingBlockShellState extends State<_StreamingBlockShell>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 220),
+    );
+    if (widget.animate) {
+      _ctrl.forward();
+    } else {
+      _ctrl.value = 1.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.animate || _ctrl.value == 1.0 || MediaQuery.disableAnimationsOf(context)) {
+      return widget.child;
+    }
+    final curved = CurvedAnimation(parent: _ctrl, curve: QuantaMotion.spring);
+    return AnimatedBuilder(
+      animation: curved,
+      child: widget.child,
+      builder: (context, child) => Opacity(
+        opacity: curved.value,
+        child: Transform.translate(
+          offset: Offset(0, 5 * (1 - curved.value)),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Silky trailing-chunk fade reveal during token streaming:
+/// already-committed characters stay rock-solid at 100% opacity while each
+/// newly arrived token span smoothly blooms from 0.25 -> 1.0 opacity.
+class _StreamingParagraph extends StatefulWidget {
+  const _StreamingParagraph({
+    required this.text,
+    required this.baseStyle,
+    required this.inlineBuilder,
+    required this.cursorSpan,
+  });
+
+  final String text;
+  final TextStyle? baseStyle;
+  final TextSpan Function(String) inlineBuilder;
+  final WidgetSpan cursorSpan;
+
+  @override
+  State<_StreamingParagraph> createState() => _StreamingParagraphState();
+}
+
+class _StreamingParagraphState extends State<_StreamingParagraph>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  int _stableLen = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 170),
+    )..value = 1.0;
+    _stableLen = widget.text.length;
+  }
+
+  @override
+  void didUpdateWidget(covariant _StreamingParagraph oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.text.length > oldWidget.text.length &&
+        widget.text.startsWith(oldWidget.text)) {
+      _stableLen = oldWidget.text.length;
+      _ctrl.forward(from: 0.0);
+    } else if (widget.text != oldWidget.text) {
+      _stableLen = widget.text.length;
+      _ctrl.value = 1.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final full = widget.text;
+    final splitAt = _stableLen.clamp(0, full.length);
+    final hasFreshTail = splitAt < full.length &&
+        !MediaQuery.disableAnimationsOf(context);
+
+    if (!hasFreshTail) {
+      return Text.rich(
+        TextSpan(
+          children: [widget.inlineBuilder(full), widget.cursorSpan],
+        ),
+        style: widget.baseStyle,
+      );
+    }
+
+    final prefix = full.substring(0, splitAt);
+    final tail = full.substring(splitAt);
+    final baseColor = widget.baseStyle?.color ??
+        Theme.of(context).colorScheme.onSurface;
+
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, _) {
+        final alpha = 0.28 + 0.72 * Curves.easeOutCubic.transform(_ctrl.value);
+        return Text.rich(
+          TextSpan(
+            children: [
+              if (prefix.isNotEmpty) widget.inlineBuilder(prefix),
+              TextSpan(
+                text: tail,
+                style: TextStyle(color: baseColor.withValues(alpha: alpha)),
+              ),
+              widget.cursorSpan,
+            ],
+          ),
+          style: widget.baseStyle,
+        );
+      },
+    );
+  }
+}
+
+class _CodeCard extends StatefulWidget {
   const _CodeCard({
     required this.language,
     required this.code,
+    this.isStreaming = false,
     this.onExportCode,
   });
 
   final String language;
   final String code;
+  final bool isStreaming;
   final void Function(String language, String code)? onExportCode;
+
+  @override
+  State<_CodeCard> createState() => _CodeCardState();
+}
+
+class _CodeCardState extends State<_CodeCard> {
+  bool _copied = false;
+  Timer? _resetTimer;
+
+  @override
+  void dispose() {
+    _resetTimer?.cancel();
+    super.dispose();
+  }
+
+  void _copyCode() {
+    Clipboard.setData(ClipboardData(text: widget.code));
+    HapticFeedback.lightImpact();
+    _resetTimer?.cancel();
+    setState(() => _copied = true);
+    _resetTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     final qc = Theme.of(context).extension<QuantaColors>()!;
-    return Container(
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: qc.codeBg,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: qc.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            color: qc.codeHeaderBg,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  language,
-                  style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 11.5,
-                    color: qc.codeText.withValues(alpha: 0.78),
+    final lineCount = widget.code.isEmpty ? 0 : widget.code.split('\n').length;
+    return RepaintBoundary(
+      child: Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: qc.codeBg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: qc.border.withValues(alpha: 0.85)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: qc.codeHeaderBg,
+                border: Border(
+                  bottom: BorderSide(
+                    color: Colors.white.withValues(alpha: 0.07),
+                    width: 0.8,
                   ),
                 ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (onExportCode != null) ...[
-                      InkWell(
-                        onTap: () => onExportCode!(language, code),
-                        borderRadius: BorderRadius.circular(6),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          child: Text(
-                            context.tr('Export', 'Exporter'),
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: qc.codeText,
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                    ],
-                    InkWell(
-                      onTap: () {
-                        Clipboard.setData(ClipboardData(text: code));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              context.tr('Code copied', 'Code copié'),
-                            ),
-                            duration: const Duration(seconds: 2),
-                          ),
-                        );
-                      },
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
                       borderRadius: BorderRadius.circular(6),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 2,
-                        ),
-                        child: Text(
-                          context.tr('Copy', 'Copier'),
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: qc.codeText,
-                          ),
-                        ),
+                    ),
+                    child: Text(
+                      widget.language.toLowerCase(),
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: qc.codeText.withValues(alpha: 0.88),
+                      ),
+                    ),
+                  ),
+                  if (lineCount > 0) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      '$lineCount L',
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 10.5,
+                        color: qc.codeText.withValues(alpha: 0.45),
                       ),
                     ),
                   ],
-                ),
-              ],
-            ),
-          ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.all(12),
-            child: SelectableText(
-              code,
-              style: TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 12.5,
-                height: 1.45,
-                color: qc.codeText,
+                  const Spacer(),
+                  if (widget.onExportCode != null) ...[
+                    QuantaPressScale(
+                      haptic: true,
+                      onTap: () =>
+                          widget.onExportCode!(widget.language, widget.code),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.ios_share_rounded,
+                              size: 13,
+                              color: qc.codeText.withValues(alpha: 0.8),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              context.tr('Export', 'Exporter'),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: qc.codeText.withValues(alpha: 0.86),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  QuantaPressScale(
+                    onTap: _copyCode,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _copied
+                            ? qc.ok.withValues(alpha: 0.22)
+                            : Colors.white.withValues(alpha: 0.07),
+                        borderRadius: BorderRadius.circular(7),
+                      ),
+                      child: AnimatedSwitcher(
+                        duration: QuantaMotion.micro,
+                        child: _copied
+                            ? Row(
+                                key: const ValueKey('copied'),
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.check_rounded,
+                                    size: 13,
+                                    color: qc.ok,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    context.tr('Copied', 'Copié'),
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: qc.ok,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Row(
+                                key: const ValueKey('copy'),
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.copy_rounded,
+                                    size: 12.5,
+                                    color: qc.codeText.withValues(alpha: 0.85),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    context.tr('Copy', 'Copier'),
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: qc.codeText,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-        ],
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.all(14),
+              child: SelectableText(
+                widget.code,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12.7,
+                  height: 1.5,
+                  color: qc.codeText,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -331,6 +741,10 @@ class _HeadingBlock extends _Block {
   _HeadingBlock(this.level, this.text);
   final int level;
   final String text;
+}
+
+class _RuleBlock extends _Block {
+  _RuleBlock();
 }
 
 class _QuoteBlock extends _Block {
@@ -378,7 +792,13 @@ List<_Block> _parseBlocks(String markdown) {
       continue;
     }
 
-    final headingMatch = RegExp(r'^(#{1,3})\s+(.+)$').firstMatch(line);
+    if (RegExp(r'^\s*([-*_])\1{2,}\s*$').hasMatch(line)) {
+      blocks.add(_RuleBlock());
+      i++;
+      continue;
+    }
+
+    final headingMatch = RegExp(r'^(#{1,4})\s+(.+)$').firstMatch(line);
     if (headingMatch != null) {
       blocks.add(
         _HeadingBlock(headingMatch.group(1)!.length, headingMatch.group(2)!),
@@ -417,27 +837,21 @@ List<_Block> _parseBlocks(String markdown) {
       continue;
     }
 
-    if (line.trim().startsWith('|') &&
+    if (line.contains('|') &&
         i + 1 < lines.length &&
-        RegExp(r'^\s*\|?[\s:-]+\|[\s|:-]*$').hasMatch(lines[i + 1])) {
-      List<String> splitRow(String r) {
-        var s = r.trim();
-        if (s.startsWith('|')) s = s.substring(1);
-        if (s.endsWith('|')) s = s.substring(0, s.length - 1);
-        return s.split('|').map((c) => c.trim()).toList();
-      }
-
-      final headers = splitRow(line);
+        RegExp(r'^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$')
+            .hasMatch(lines[i + 1])) {
+      final headers = _splitTableRow(line);
       i += 2;
       final rows = <List<String>>[];
-      while (i < lines.length && lines[i].trim().startsWith('|')) {
-        rows.add(splitRow(lines[i]));
+      while (i < lines.length &&
+          lines[i].contains('|') &&
+          lines[i].trim().isNotEmpty) {
+        rows.add(_splitTableRow(lines[i]));
         i++;
       }
-      if (headers.isNotEmpty) {
-        blocks.add(_TableBlock(headers, rows));
-        continue;
-      }
+      blocks.add(_TableBlock(headers, rows));
+      continue;
     }
 
     if (line.trim().isEmpty) {
@@ -445,19 +859,28 @@ List<_Block> _parseBlocks(String markdown) {
       continue;
     }
 
-    final para = <String>[];
+    final paragraph = <String>[line];
+    i++;
     while (i < lines.length &&
         lines[i].trim().isNotEmpty &&
         !lines[i].trimLeft().startsWith('```') &&
-        !RegExp(r'^(#{1,3})\s+').hasMatch(lines[i]) &&
+        !RegExp(r'^(#{1,4})\s+').hasMatch(lines[i]) &&
+        !RegExp(r'^\s*([-*_])\1{2,}\s*$').hasMatch(lines[i]) &&
         !lines[i].startsWith('> ') &&
         !RegExp(r'^\s*[-*]\s+').hasMatch(lines[i]) &&
         !RegExp(r'^\s*\d+\.\s+').hasMatch(lines[i])) {
-      para.add(lines[i]);
+      paragraph.add(lines[i]);
       i++;
     }
-    blocks.add(_ParagraphBlock(para.join('\n')));
+    blocks.add(_ParagraphBlock(paragraph.join('\n')));
   }
 
   return blocks;
+}
+
+List<String> _splitTableRow(String line) {
+  var trimmed = line.trim();
+  if (trimmed.startsWith('|')) trimmed = trimmed.substring(1);
+  if (trimmed.endsWith('|')) trimmed = trimmed.substring(0, trimmed.length - 1);
+  return trimmed.split('|').map((c) => c.trim()).toList();
 }

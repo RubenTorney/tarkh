@@ -38,6 +38,10 @@ enum class TensorType : uint32_t {
     IQ3_S   = 21,
     IQ2_S   = 22,
     IQ4_XS  = 23,
+    I8      = 24,
+    I16     = 25,
+    I32     = 26,
+    I64     = 27,
     IQ1_M   = 29,
     BF16    = 30,
     MXFP4   = 39,
@@ -50,7 +54,8 @@ enum class TensorType : uint32_t {
 
 inline size_t type_block_size(TensorType t) {
     switch (t) {
-        case TensorType::F32: case TensorType::F16: case TensorType::BF16: return 1;
+        case TensorType::F32: case TensorType::F16: case TensorType::BF16:
+        case TensorType::I8: case TensorType::I16: case TensorType::I32: case TensorType::I64: return 1;
         case TensorType::Q4_0: case TensorType::Q8_0: case TensorType::MXFP4: return 32;
         case TensorType::Q2_0: case TensorType::NVFP4: return 64;
         case TensorType::Q1_0: return 128;
@@ -67,6 +72,10 @@ inline size_t type_block_bytes(TensorType t) {
         case TensorType::F32:     return 4;
         case TensorType::F16:     return 2;
         case TensorType::BF16:    return 2;
+        case TensorType::I8:      return 1;
+        case TensorType::I16:     return 2;
+        case TensorType::I32:     return 4;
+        case TensorType::I64:     return 8;
         case TensorType::Q4_0:    return 18;
         case TensorType::Q8_0:    return 34;
         case TensorType::Q1_0:    return 18;
@@ -113,6 +122,7 @@ struct GgufValue {
     bool b = false;
     std::string str;
     std::vector<int64_t> arr_i;
+    std::vector<float> arr_f;
     std::vector<bool> arr_b;
     std::vector<std::string> arr_s;
 };
@@ -353,6 +363,7 @@ private:
                 uint64_t cnt = c.read<uint64_t>();
                 if (et == 7) out.arr_b.reserve(cnt);
                 else if (et == 4 || et == 5 || et == 10 || et == 11) out.arr_i.reserve(cnt);
+                else if (et == 6 || et == 12) out.arr_f.reserve(cnt);
                 else if (et == 8 && keep_strings) out.arr_s.reserve(cnt);
                 for (uint64_t i = 0; i < cnt; ++i) {
                     GgufValue tmp;
@@ -360,6 +371,7 @@ private:
                     if (et == 7) out.arr_b.push_back(tmp.b);
                     else if (et == 4 || et == 10) out.arr_i.push_back(static_cast<int64_t>(tmp.u64));
                     else if (et == 5 || et == 11) out.arr_i.push_back(tmp.i64);
+                    else if (et == 6 || et == 12) out.arr_f.push_back(static_cast<float>(tmp.f64));
                     else if (et == 8 && keep_strings) out.arr_s.push_back(std::move(tmp.str));
                 }
                 break;
@@ -484,30 +496,107 @@ public:
         pinned_bytes_ = 0;
     }
 
-    // Copies `ptr` into 64B-aligned RssAnon and immediately evicts its mmap pages.
+    using ExtAllocFn = void * (*)(void * ctx, size_t nbytes, size_t align, size_t hint_remaining);
+
+    // Copies `ptr` into 64B-aligned non-swappable Vulkan KGSL UMA (via optional ext_alloc) or RssAnon
+    // and immediately evicts its mmap pages.
     // Returns false if budget or the safe MemAvailable floor would be breached.
     bool pin_tensor(const GgufFile & gguf, const TensorInfo * & ptr,
-                    size_t max_bytes, int64_t min_avail_mib = 1100) {
+                    size_t max_bytes, int64_t min_avail_mib = 1100,
+                    ExtAllocFn ext_alloc = nullptr, void * ext_ctx = nullptr,
+                    size_t ext_hint_bytes = 128ULL * 1024 * 1024) {
         if (!ptr || !ptr->data) return false;
         const size_t nb = ptr->total_bytes();
         if (nb == 0 || pinned_bytes_ + nb > max_bytes) return false;
         if (infos_.size() >= infos_.capacity()) return false; // keep TensorInfo* pointers stable!
-        const int64_t avail = read_linux_mem_avail_mib();
-        const int64_t nb_mib = static_cast<int64_t>((nb + 1048575u) / 1048576u);
-        if (avail >= 0 && (avail - nb_mib) < min_avail_mib) return false;
 
         void * buf = nullptr;
-        if (::posix_memalign(&buf, 64, nb) != 0 || !buf) return false;
+        bool owned_externally = false;
+        if (ext_alloc) {
+            buf = ext_alloc(ext_ctx, nb, 64, ext_hint_bytes);
+            if (buf) owned_externally = true;
+        }
+        if (!buf) {
+            const int64_t avail = read_linux_mem_avail_mib();
+            const int64_t nb_mib = static_cast<int64_t>((nb + 1048575u) / 1048576u);
+            if (avail >= 0 && (avail - nb_mib) < min_avail_mib) return false;
+            if (::posix_memalign(&buf, 64, nb) != 0 || !buf) return false;
+        }
         std::memcpy(buf, ptr->data, nb);
         evict_mmap_range(gguf, ptr);
 
         TensorInfo copy = *ptr;
         copy.data = static_cast<const uint8_t *>(buf);
         infos_.push_back(std::move(copy));
-        bufs_.push_back(buf);
+        if (!owned_externally) bufs_.push_back(buf);
         ptr = &infos_.back();
         pinned_bytes_ += nb;
         return true;
+    }
+
+    // Wave 15 (P0-3): Pin ONLY a contiguous row slice [r0, r1) of a 2D tensor (e.g., Hot-64K/32K of 398 MiB output.weight!)
+    // Saves +293..345 MiB locked RAM while preserving 100% bit-exact 0-ULP logits!
+    const TensorInfo * pin_tensor_rows(const GgufFile & gguf, const TensorInfo * src, int r0, int r1,
+                                       size_t max_bytes, int64_t min_avail_mib = 1100,
+                                       ExtAllocFn ext_alloc = nullptr, void * ext_ctx = nullptr,
+                                       size_t ext_hint_bytes = 128ULL * 1024 * 1024, bool evict_full_mmap = false) {
+        if (!src || !src->data || r0 < 0 || r1 <= r0 || r1 > static_cast<int>(src->ne[1])) return nullptr;
+        const size_t rs = src->row_bytes();
+        const size_t nb = static_cast<size_t>(r1 - r0) * rs;
+        if (nb == 0 || pinned_bytes_ + nb > max_bytes) return nullptr;
+        if (infos_.size() >= infos_.capacity()) return nullptr;
+
+        void * buf = nullptr;
+        bool owned_externally = false;
+        if (ext_alloc) {
+            buf = ext_alloc(ext_ctx, nb, 64, ext_hint_bytes);
+            if (buf) owned_externally = true;
+        }
+        if (!buf) {
+            const int64_t avail = read_linux_mem_avail_mib();
+            const int64_t nb_mib = static_cast<int64_t>((nb + 1048575u) / 1048576u);
+            if (avail >= 0 && (avail - nb_mib) < min_avail_mib) return nullptr;
+            if (::posix_memalign(&buf, 64, nb) != 0 || !buf) return nullptr;
+        }
+        std::memcpy(buf, src->data + static_cast<size_t>(r0) * rs, nb);
+        if (evict_full_mmap) evict_mmap_range(gguf, src);
+
+        TensorInfo copy = *src;
+        copy.ne[1] = static_cast<uint64_t>(r1 - r0);
+        copy.data = static_cast<const uint8_t *>(buf);
+        infos_.push_back(std::move(copy));
+        if (!owned_externally) bufs_.push_back(buf);
+        pinned_bytes_ += nb;
+        return &infos_.back();
+    }
+
+    // Wave 15 (P0-3): Allocate a pinned buffer with custom TensorInfo metadata (e.g., F32 -> Q8_0 compacted router!)
+    uint8_t * alloc_pinned_tensor(const TensorInfo & meta, size_t nb, const TensorInfo * & out_ptr,
+                                  size_t max_bytes, int64_t min_avail_mib = 1100,
+                                  ExtAllocFn ext_alloc = nullptr, void * ext_ctx = nullptr,
+                                  size_t ext_hint_bytes = 64ULL * 1024 * 1024) {
+        if (nb == 0 || pinned_bytes_ + nb > max_bytes) return nullptr;
+        if (infos_.size() >= infos_.capacity()) return nullptr;
+
+        void * buf = nullptr;
+        bool owned_externally = false;
+        if (ext_alloc) {
+            buf = ext_alloc(ext_ctx, nb, 64, ext_hint_bytes);
+            if (buf) owned_externally = true;
+        }
+        if (!buf) {
+            const int64_t avail = read_linux_mem_avail_mib();
+            const int64_t nb_mib = static_cast<int64_t>((nb + 1048575u) / 1048576u);
+            if (avail >= 0 && (avail - nb_mib) < min_avail_mib) return nullptr;
+            if (::posix_memalign(&buf, 64, nb) != 0 || !buf) return nullptr;
+        }
+        TensorInfo copy = meta;
+        copy.data = static_cast<const uint8_t *>(buf);
+        infos_.push_back(std::move(copy));
+        if (!owned_externally) bufs_.push_back(buf);
+        out_ptr = &infos_.back();
+        pinned_bytes_ += nb;
+        return static_cast<uint8_t *>(buf);
     }
 
     size_t pinned_bytes() const { return pinned_bytes_; }

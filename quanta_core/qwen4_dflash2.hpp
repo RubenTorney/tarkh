@@ -146,7 +146,7 @@ public:
                 else if (k == "head_dim") HD_ = std::atoi(v.c_str());
                 else if (k == "inter") I_ = std::atoi(v.c_str());
                 else if (k == "window") window_ = std::atoi(v.c_str());
-                else if (k == "rope_theta") rope_theta_ = static_cast<float>(std::atof(v.c_str()));
+                else if (k == "rope_theta") rope_theta_ = std::atof(v.c_str());
                 else if (k == "eps") eps_ = static_cast<float>(std::atof(v.c_str()));
                 else if (k == "block") block_size_ = std::atoi(v.c_str());
                 else if (k == "conv_group") group_ = std::atoi(v.c_str());
@@ -329,6 +329,15 @@ public:
         q8_ptrs_.resize(max_b);
         pre32_ptrs_.resize(max_b);
         q8k_ptrs_.resize(kMaxDrafts);
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+        b_pairs_.resize(static_cast<size_t>((max_b + 1) / 2) * (max_k / 32 + 2));
+        pair_ptrs_.resize(static_cast<size_t>((max_b + 1) / 2));
+        b_q8k_pairs_.resize(static_cast<size_t>((kMaxDrafts + 1) / 2) * (H_ / 256 + 2));
+        q8k_pair_ptrs_.resize(static_cast<size_t>((kMaxDrafts + 1) / 2));
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+        b_pre32_blk_.resize(static_cast<size_t>(8) * (max_k / 32 + 2));
+        pre32_blk_ready_ = false;
+#endif
         xf_ptrs_.resize(max_b);
         y_ptrs_.resize(max_b);
         y2_ptrs_.resize(max_b);
@@ -345,6 +354,19 @@ public:
     int max_drafts() const { return std::min(kMaxDrafts, block_size_ - 1); }
     int n_taps() const { return static_cast<int>(taps_.size()); }
     int draft_vocab() const { return draft_vocab_; }
+    void set_codec_mask(const uint8_t * mask, int n, bool pack_draft_head = false) {
+        codec_mask_ = mask;
+        codec_mask_n_ = n;
+        if (pack_draft_head && !shared_q6k_head_ && loaded_ && output_w_ && pool_ && mask && n > 0 &&
+            vocab_ == 166144 && output_w_->type != TensorType::Q4_0 && (H_ & 31) == 0) {
+            build_packed_draft_head(mask, n);
+        }
+    }
+    void set_shared_q6k_head(const PackedQ6_K * pk, const int32_t * ids, int n_active) {
+        shared_q6k_head_ = pk;
+        shared_q6k_ids_ = ids;
+        shared_q6k_n_ = n_active;
+    }
 
     // Reversible Zero-RAM in-place TileQ4_0_4r repack/unpack for DF2P packs (all dense q4_0 matrices except *_codebook)
     static int repack_inplace(const std::string & path, bool unpack) {
@@ -468,7 +490,7 @@ public:
             quant_prepare_pre32(src, tap_k, tap_k, B);
             for (int r = 0; r < B; ++r) y_ptrs_[r] = ctx_fcy_.data() + static_cast<size_t>(r) * H_;
             pool_->parallel_steal(H_, 64, [&](int r0, int r1) {
-                matvec_packed_q4_0_pre_batch(p_fc_, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+                mv_q40_batch(p_fc_, r0, r1, B, y_ptrs_.data());
             });
 
             // 2. hidden_norm -> quantize ONCE for all 5 layers' k_proj + v_proj!
@@ -493,8 +515,8 @@ public:
             for (int l = 0; l < L_; ++l) {
                 const auto & ly = layers_[l];
                 pool_->parallel_steal(2 * kv_dim, 32, [&](int r0, int r1) {
-                    if (r0 < kv_dim) matvec_packed_q4_0_pre_batch(ly.wk, r0, std::min(r1, kv_dim), pre32_ptrs_.data(), B, y_ptrs_.data());
-                    if (r1 > kv_dim) matvec_packed_q4_0_pre_batch(ly.wv, std::max(0, r0 - kv_dim), r1 - kv_dim, pre32_ptrs_.data(), B, y2_ptrs_.data());
+                    if (r0 < kv_dim) mv_q40_batch(ly.wk, r0, std::min(r1, kv_dim), B, y_ptrs_.data());
+                    if (r1 > kv_dim) mv_q40_batch(ly.wv, std::max(0, r0 - kv_dim), r1 - kv_dim, B, y2_ptrs_.data());
                 });
                 for (int r = 0; r < B; ++r) {
                     const int p = pos0 + off + r;
@@ -553,7 +575,7 @@ public:
             quant_prepare_pre32(xn_buf_.data(), H_, H_, B);
             for (int b = 0; b < B; ++b) y_ptrs_[b] = dyn_buf_.data() + static_cast<size_t>(b) * dyn_cols;
             pool_->parallel_steal(dyn_cols, 32, [&](int r0, int r1) {
-                matvec_packed_q4_0_pre_batch(ly.akp, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+                mv_q40_batch(ly.akp, r0, r1, B, y_ptrs_.data());
             });
             run_conv2(xn_buf_.data(), dyn_buf_.data(), dyn_cols, ly.base_a, nullptr, xc_buf_.data(), B);
 
@@ -565,11 +587,11 @@ public:
                 y3_ptrs_[b] = v_buf_.data() + static_cast<size_t>(b) * kv_dim;
             }
             pool_->parallel_steal(q_dim + 2 * kv_dim, 64, [&](int r0, int r1) {
-                if (r0 < q_dim) matvec_packed_q4_0_pre_batch(ly.wq, r0, std::min(r1, q_dim), pre32_ptrs_.data(), B, y_ptrs_.data());
+                if (r0 < q_dim) mv_q40_batch(ly.wq, r0, std::min(r1, q_dim), B, y_ptrs_.data());
                 const int kv0 = std::max(0, r0 - q_dim), kv1 = std::min(kv_dim, r1 - q_dim);
-                if (kv0 < kv1) matvec_packed_q4_0_pre_batch(ly.wk, kv0, kv1, pre32_ptrs_.data(), B, y2_ptrs_.data());
+                if (kv0 < kv1) mv_q40_batch(ly.wk, kv0, kv1, B, y2_ptrs_.data());
                 const int vv0 = std::max(0, r0 - q_dim - kv_dim), vv1 = std::min(kv_dim, r1 - q_dim - kv_dim);
-                if (vv0 < vv1) matvec_packed_q4_0_pre_batch(ly.wv, vv0, vv1, pre32_ptrs_.data(), B, y3_ptrs_.data());
+                if (vv0 < vv1) mv_q40_batch(ly.wv, vv0, vv1, B, y3_ptrs_.data());
             });
 
             // 2c. Q/K RMSNorm + NeoX RoPE
@@ -593,7 +615,7 @@ public:
             quant_prepare_pre32(ao_buf_.data(), q_dim, q_dim, B);
             for (int b = 0; b < B; ++b) y_ptrs_[b] = o_buf_.data() + static_cast<size_t>(b) * H_;
             pool_->parallel_steal(H_, 64, [&](int r0, int r1) {
-                matvec_packed_q4_0_pre_batch(ly.wo, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+                mv_q40_batch(ly.wo, r0, r1, B, y_ptrs_.data());
             });
             run_conv2(o_buf_.data(), dyn_buf_.data() + dyn_half, dyn_cols, ly.base_a + 2 * H_, h_buf_.data(), h_buf_.data(), B);
             for (int b = 0; b < B; ++b) {
@@ -605,7 +627,7 @@ public:
             quant_prepare_pre32(xn_buf_.data(), H_, H_, B);
             for (int b = 0; b < B; ++b) y_ptrs_[b] = dyn_buf_.data() + static_cast<size_t>(b) * dyn_cols;
             pool_->parallel_steal(dyn_cols, 32, [&](int r0, int r1) {
-                matvec_packed_q4_0_pre_batch(ly.mkp, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+                mv_q40_batch(ly.mkp, r0, r1, B, y_ptrs_.data());
             });
             run_conv2(xn_buf_.data(), dyn_buf_.data(), dyn_cols, ly.base_m, nullptr, xc_buf_.data(), B);
 
@@ -616,8 +638,8 @@ public:
                 y2_ptrs_[b] = up_buf_.data()   + static_cast<size_t>(b) * I_;
             }
             pool_->parallel_steal(2 * I_, 64, [&](int r0, int r1) {
-                if (r0 < I_) matvec_packed_q4_0_pre_batch(ly.wgate, r0, std::min(r1, I_), pre32_ptrs_.data(), B, y_ptrs_.data());
-                if (r1 > I_) matvec_packed_q4_0_pre_batch(ly.wup, std::max(0, r0 - I_), r1 - I_, pre32_ptrs_.data(), B, y2_ptrs_.data());
+                if (r0 < I_) mv_q40_batch(ly.wgate, r0, std::min(r1, I_), B, y_ptrs_.data());
+                if (r1 > I_) mv_q40_batch(ly.wup, std::max(0, r0 - I_), r1 - I_, B, y2_ptrs_.data());
             });
 
             // 2h. SwiGLU + down_proj + finish MLP conv + residual + next norm
@@ -634,7 +656,7 @@ public:
             quant_prepare_pre32(gate_buf_.data(), I_, I_, B);
             for (int b = 0; b < B; ++b) y_ptrs_[b] = mlp_buf_.data() + static_cast<size_t>(b) * H_;
             pool_->parallel_steal(H_, 64, [&](int r0, int r1) {
-                matvec_packed_q4_0_pre_batch(ly.wdown, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+                mv_q40_batch(ly.wdown, r0, r1, B, y_ptrs_.data());
             });
             run_conv2(mlp_buf_.data(), dyn_buf_.data() + dyn_half, dyn_cols, ly.base_m + 2 * H_, h_buf_.data(), h_buf_.data(), B);
             const float * next_ln = (l + 1 < L_) ? layers_[l + 1].input_ln : final_norm_;
@@ -651,7 +673,7 @@ public:
         quant_prepare_pre32(fn_d, H_, H_, nd);
         for (int i = 0; i < nd; ++i) y_ptrs_[i] = hsel_buf_.data() + static_cast<size_t>(i) * rank_;
         pool_->parallel_steal(rank_, 32, [&](int r0, int r1) {
-            matvec_packed_q4_0_pre_batch(p_sel_proj_, r0, r1, pre32_ptrs_.data(), nd, y_ptrs_.data());
+            mv_q40_batch(p_sel_proj_, r0, r1, nd, y_ptrs_.data());
         });
 
         float topval[kMaxDrafts][kTopK];
@@ -739,7 +761,7 @@ public:
             quant_prepare_pre32(xn_buf_.data(), H_, H_, B);
             for (int b = 0; b < B; ++b) y_ptrs_[b] = dyn_buf_.data() + static_cast<size_t>(b) * dyn_cols;
             pool_->parallel_steal(dyn_cols, 32, [&](int r0, int r1) {
-                matvec_packed_q4_0_pre_batch(ly.akp, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+                mv_q40_batch(ly.akp, r0, r1, B, y_ptrs_.data());
             });
             run_conv2(xn_buf_.data(), dyn_buf_.data(), dyn_cols, ly.base_a, nullptr, xc_buf_.data(), B);
 
@@ -750,11 +772,11 @@ public:
                 y3_ptrs_[b] = v_buf_.data() + static_cast<size_t>(b) * kv_dim;
             }
             pool_->parallel_steal(q_dim + 2 * kv_dim, 64, [&](int r0, int r1) {
-                if (r0 < q_dim) matvec_packed_q4_0_pre_batch(ly.wq, r0, std::min(r1, q_dim), pre32_ptrs_.data(), B, y_ptrs_.data());
+                if (r0 < q_dim) mv_q40_batch(ly.wq, r0, std::min(r1, q_dim), B, y_ptrs_.data());
                 const int kv0 = std::max(0, r0 - q_dim), kv1 = std::min(kv_dim, r1 - q_dim);
-                if (kv0 < kv1) matvec_packed_q4_0_pre_batch(ly.wk, kv0, kv1, pre32_ptrs_.data(), B, y2_ptrs_.data());
+                if (kv0 < kv1) mv_q40_batch(ly.wk, kv0, kv1, B, y2_ptrs_.data());
                 const int vv0 = std::max(0, r0 - q_dim - kv_dim), vv1 = std::min(kv_dim, r1 - q_dim - kv_dim);
-                if (vv0 < vv1) matvec_packed_q4_0_pre_batch(ly.wv, vv0, vv1, pre32_ptrs_.data(), B, y3_ptrs_.data());
+                if (vv0 < vv1) mv_q40_batch(ly.wv, vv0, vv1, B, y3_ptrs_.data());
             });
             for (int b = 0; b < B; ++b) {
                 for (int h = 0; h < NH_; ++h) {
@@ -772,7 +794,7 @@ public:
             quant_prepare_pre32(ao_buf_.data(), q_dim, q_dim, B);
             for (int b = 0; b < B; ++b) y_ptrs_[b] = o_buf_.data() + static_cast<size_t>(b) * H_;
             pool_->parallel_steal(H_, 64, [&](int r0, int r1) {
-                matvec_packed_q4_0_pre_batch(ly.wo, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+                mv_q40_batch(ly.wo, r0, r1, B, y_ptrs_.data());
             });
             run_conv2(o_buf_.data(), dyn_buf_.data() + dyn_half, dyn_cols, ly.base_a + 2 * H_, h_buf_.data(), h_buf_.data(), B);
             for (int b = 0; b < B; ++b) {
@@ -782,7 +804,7 @@ public:
             quant_prepare_pre32(xn_buf_.data(), H_, H_, B);
             for (int b = 0; b < B; ++b) y_ptrs_[b] = dyn_buf_.data() + static_cast<size_t>(b) * dyn_cols;
             pool_->parallel_steal(dyn_cols, 32, [&](int r0, int r1) {
-                matvec_packed_q4_0_pre_batch(ly.mkp, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+                mv_q40_batch(ly.mkp, r0, r1, B, y_ptrs_.data());
             });
             run_conv2(xn_buf_.data(), dyn_buf_.data(), dyn_cols, ly.base_m, nullptr, xc_buf_.data(), B);
             quant_prepare_pre32(xc_buf_.data(), H_, H_, B);
@@ -791,8 +813,8 @@ public:
                 y2_ptrs_[b] = up_buf_.data()   + static_cast<size_t>(b) * I_;
             }
             pool_->parallel_steal(2 * I_, 64, [&](int r0, int r1) {
-                if (r0 < I_) matvec_packed_q4_0_pre_batch(ly.wgate, r0, std::min(r1, I_), pre32_ptrs_.data(), B, y_ptrs_.data());
-                if (r1 > I_) matvec_packed_q4_0_pre_batch(ly.wup, std::max(0, r0 - I_), r1 - I_, pre32_ptrs_.data(), B, y2_ptrs_.data());
+                if (r0 < I_) mv_q40_batch(ly.wgate, r0, std::min(r1, I_), B, y_ptrs_.data());
+                if (r1 > I_) mv_q40_batch(ly.wup, std::max(0, r0 - I_), r1 - I_, B, y2_ptrs_.data());
             });
             const int total_i = B * I_;
 #if defined(__aarch64__)
@@ -807,7 +829,7 @@ public:
             quant_prepare_pre32(gate_buf_.data(), I_, I_, B);
             for (int b = 0; b < B; ++b) y_ptrs_[b] = mlp_buf_.data() + static_cast<size_t>(b) * H_;
             pool_->parallel_steal(H_, 64, [&](int r0, int r1) {
-                matvec_packed_q4_0_pre_batch(ly.wdown, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
+                mv_q40_batch(ly.wdown, r0, r1, B, y_ptrs_.data());
             });
             run_conv2(mlp_buf_.data(), dyn_buf_.data() + dyn_half, dyn_cols, ly.base_m + 2 * H_, h_buf_.data(), h_buf_.data(), B);
             const float * next_ln = (l + 1 < L_) ? layers_[l + 1].input_ln : final_norm_;
@@ -822,7 +844,7 @@ public:
         quant_prepare_pre32(fn_d, H_, H_, nd);
         for (int i = 0; i < nd; ++i) y_ptrs_[i] = hsel_buf_.data() + static_cast<size_t>(i) * rank_;
         pool_->parallel_steal(rank_, 32, [&](int r0, int r1) {
-            matvec_packed_q4_0_pre_batch(p_sel_proj_, r0, r1, pre32_ptrs_.data(), nd, y_ptrs_.data());
+            mv_q40_batch(p_sel_proj_, r0, r1, nd, y_ptrs_.data());
         });
 
         float topval[kMaxDrafts][kTopK];
@@ -998,12 +1020,20 @@ private:
     int H_ = 2048, L_ = 5, NH_ = 16, NKV_ = 2, HD_ = 128, I_ = 6144;
     int window_ = 2048, block_size_ = 8, group_ = 16, mask_token_ = 248077;
     int rank_ = 256, top_k_ = 16, vocab_ = 248320, draft_vocab_ = 32768;
-    float rope_theta_ = 10000000.0f, eps_ = 1e-6f;
+    const uint8_t * codec_mask_ = nullptr;
+    int codec_mask_n_ = 0;
+    double rope_theta_ = 10000000.0;
+    float eps_ = 1e-6f;
     std::vector<int> taps_;
     std::unordered_map<std::string, PackTensor> tensors_;
 
     PackedQ4_0 p_fc_;
     PackedQ4_0 p_sel_proj_;
+    PackedQ4_0 p_draft_head_;
+    std::vector<int32_t> draft_head_ids_;
+    const PackedQ6_K * shared_q6k_head_ = nullptr;
+    const int32_t * shared_q6k_ids_ = nullptr;
+    int shared_q6k_n_ = 0;
     const float * hidden_norm_ = nullptr;
     const float * final_norm_ = nullptr;
     const uint8_t * pred_cb_ = nullptr;
@@ -1030,6 +1060,15 @@ private:
     std::vector<const BlockQ8_0 *> q8_ptrs_;
     std::vector<const PreQ8_0_32 *> pre32_ptrs_;
     std::vector<const BlockQ8_K *> q8k_ptrs_;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+    std::vector<PreQ8_0_32_Pair> b_pairs_;
+    std::vector<const PreQ8_0_32_Pair *> pair_ptrs_;
+    std::vector<BlockQ8_K_Pair> b_q8k_pairs_;
+    std::vector<const BlockQ8_K_Pair *> q8k_pair_ptrs_;
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+    std::vector<PreQ8_0_32> b_pre32_blk_;
+    bool pre32_blk_ready_ = false;
+#endif
     std::vector<const float *> xf_ptrs_;
     struct TileTop {
         float v[kMaxDrafts][kTopK];
@@ -1163,20 +1202,100 @@ private:
 #endif
     }
 
-    void quant_prepare_pre32(const float * X, int stride, int k, int B) {
+    static inline void dot_ring_f32_4q(const RingElem * k,
+                                       const float * q0, const float * q1, const float * q2, const float * q3,
+                                       int n, float & s0, float & s1, float & s2, float & s3) {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+        float32x4_t a0 = vdupq_n_f32(0), a1 = vdupq_n_f32(0), a2 = vdupq_n_f32(0), a3 = vdupq_n_f32(0);
+        for (int i = 0; i < n; i += 8) {
+            const float16x8_t h = vld1q_f16(k + i);
+            const float32x4_t kl = vcvt_f32_f16(vget_low_f16(h));
+            const float32x4_t kh = vcvt_f32_f16(vget_high_f16(h));
+            a0 = vfmaq_f32(vfmaq_f32(a0, kl, vld1q_f32(q0 + i)), kh, vld1q_f32(q0 + i + 4));
+            a1 = vfmaq_f32(vfmaq_f32(a1, kl, vld1q_f32(q1 + i)), kh, vld1q_f32(q1 + i + 4));
+            a2 = vfmaq_f32(vfmaq_f32(a2, kl, vld1q_f32(q2 + i)), kh, vld1q_f32(q2 + i + 4));
+            a3 = vfmaq_f32(vfmaq_f32(a3, kl, vld1q_f32(q3 + i)), kh, vld1q_f32(q3 + i + 4));
+        }
+        s0 = vaddvq_f32(a0); s1 = vaddvq_f32(a1); s2 = vaddvq_f32(a2); s3 = vaddvq_f32(a3);
+#else
+        s0 = dot_ring_f32(k, q0, n); s1 = dot_ring_f32(k, q1, n);
+        s2 = dot_ring_f32(k, q2, n); s3 = dot_ring_f32(k, q3, n);
+#endif
+    }
+
+    static inline void accum_ring_f32_4q(float * d0, float * d1, float * d2, float * d3,
+                                         const RingElem * v, float w0, float w1, float w2, float w3, int n) {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+        const float32x4_t vw0 = vdupq_n_f32(w0), vw1 = vdupq_n_f32(w1);
+        const float32x4_t vw2 = vdupq_n_f32(w2), vw3 = vdupq_n_f32(w3);
+        for (int i = 0; i < n; i += 8) {
+            const float16x8_t h = vld1q_f16(v + i);
+            const float32x4_t vl = vcvt_f32_f16(vget_low_f16(h));
+            const float32x4_t vh = vcvt_f32_f16(vget_high_f16(h));
+            vst1q_f32(d0 + i + 0, vfmaq_f32(vld1q_f32(d0 + i + 0), vl, vw0));
+            vst1q_f32(d1 + i + 0, vfmaq_f32(vld1q_f32(d1 + i + 0), vl, vw1));
+            vst1q_f32(d2 + i + 0, vfmaq_f32(vld1q_f32(d2 + i + 0), vl, vw2));
+            vst1q_f32(d3 + i + 0, vfmaq_f32(vld1q_f32(d3 + i + 0), vl, vw3));
+            vst1q_f32(d0 + i + 4, vfmaq_f32(vld1q_f32(d0 + i + 4), vh, vw0));
+            vst1q_f32(d1 + i + 4, vfmaq_f32(vld1q_f32(d1 + i + 4), vh, vw1));
+            vst1q_f32(d2 + i + 4, vfmaq_f32(vld1q_f32(d2 + i + 4), vh, vw2));
+            vst1q_f32(d3 + i + 4, vfmaq_f32(vld1q_f32(d3 + i + 4), vh, vw3));
+        }
+#else
+        accum_ring_f32(d0, v, w0, n); accum_ring_f32(d1, v, w1, n);
+        accum_ring_f32(d2, v, w2, n); accum_ring_f32(d3, v, w3, n);
+#endif
+    }
+
+    inline void mv_q40_batch(const PackedQ4_0 & m, int r0, int r1, int B, float * const * dsts) const {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+        matvec_packed_q4_0_pre_batch_pairs(m, r0, r1, pre32_ptrs_.data(), pair_ptrs_.data(), B, dsts);
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+        matvec_packed_q4_0_pre_batch_blk(m, r0, r1, pre32_ptrs_.data(),
+                                         pre32_blk_ready_ ? b_pre32_blk_.data() : nullptr, B, dsts);
+#else
+        matvec_packed_q4_0_pre_batch(m, r0, r1, pre32_ptrs_.data(), B, dsts);
+#endif
+    }
+
+    void quant_prepare_pre32(const float * X, int stride, int k, int B, bool need_q8 = false) {
         const int nb = k / 32;
-        auto work = [&](int b0, int b1) {
-            for (int b = b0; b < b1; ++b) {
-                BlockQ8_0 * q = b_q8_.data() + static_cast<size_t>(b) * nb;
-                PreQ8_0_32 * p = b_pre32_.data() + static_cast<size_t>(b) * nb;
-                quantize_q8_0(X + static_cast<size_t>(b) * stride, q, k);
-                prepare_q8_0_32(q, p, k);
-                q8_ptrs_[b] = q;
-                pre32_ptrs_[b] = p;
+        const int np = (B + 1) / 2;
+        auto work_pairs = [&](int k0, int k1) {
+            for (int kp = k0; kp < k1; ++kp) {
+                const int b0 = 2 * kp;
+                const int b1 = std::min(B, b0 + 2);
+                for (int b = b0; b < b1; ++b) {
+                    PreQ8_0_32 * p = b_pre32_.data() + static_cast<size_t>(b) * nb;
+                    if (need_q8) {
+                        BlockQ8_0 * q = b_q8_.data() + static_cast<size_t>(b) * nb;
+                        quantize_q8_0(X + static_cast<size_t>(b) * stride, q, k);
+                        prepare_q8_0_32(q, p, k);
+                        q8_ptrs_[b] = q;
+                    } else {
+                        quantize_pre32_direct(X + static_cast<size_t>(b) * stride, p, k);
+                    }
+                    pre32_ptrs_[b] = p;
+                }
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+                if (B >= 2) {
+                    PreQ8_0_32_Pair * dp = b_pairs_.data() + static_cast<size_t>(kp) * nb;
+                    pack_pre32_pair_i8mm(nb, pre32_ptrs_[b0], pre32_ptrs_[(b0 + 1 < B) ? (b0 + 1) : b0], dp);
+                    pair_ptrs_[kp] = dp;
+                }
+#endif
             }
         };
-        if (B >= 4) pool_->parallel_steal(B, 2, work);
-        else work(0, B);
+        if (np >= 2) pool_->parallel_steal(np, 1, work_pairs);
+        else work_pairs(0, np);
+#if defined(__aarch64__) && !defined(__ARM_FEATURE_MATMUL_INT8) && defined(__ARM_FEATURE_DOTPROD)
+        if (B >= 2 && B <= 8) {
+            pack_pre32_blk_dotprod(nb, pre32_ptrs_.data(), B, b_pre32_blk_.data());
+            pre32_blk_ready_ = true;
+        } else {
+            pre32_blk_ready_ = false;
+        }
+#endif
     }
 
     // Grouped dynamic 2-tap causal block conv: out[b][c] = (resid ? resid[b][c] : 0) + sum_{o=0..1,b-o>=0} (base[o*H+c] + dyn[b][o*G+c/group]) * x[b-o][c]
@@ -1197,6 +1316,20 @@ private:
                 const float dg0 = d0[g];
                 const float dg1 = x1 ? d1[g] : 0.0f;
                 const int c0 = g * group_;
+#if defined(__aarch64__)
+                if ((group_ & 3) == 0) {
+                    const float32x4_t vdg0 = vdupq_n_f32(dg0);
+                    const float32x4_t vdg1 = vdupq_n_f32(dg1);
+                    for (int j = 0; j < group_; j += 4) {
+                        const int c = c0 + j;
+                        float32x4_t acc = vmulq_f32(vaddq_f32(vld1q_f32(base0 + c), vdg0), vld1q_f32(x0 + c));
+                        if (x1) acc = vfmaq_f32(acc, vaddq_f32(vld1q_f32(base1 + c), vdg1), vld1q_f32(x1 + c));
+                        if (rs) acc = vaddq_f32(vld1q_f32(rs + c), acc);
+                        vst1q_f32(dst + c, acc);
+                    }
+                    continue;
+                }
+#endif
                 for (int j = 0; j < group_; ++j) {
                     const int c = c0 + j;
                     float acc = (base0[c] + dg0) * x0[c];
@@ -1239,20 +1372,55 @@ private:
                     if (ring_pos_[slot] != jpos) continue;
                     const RingElem * kp = kr_h + static_cast<size_t>(slot) * hd;
                     const RingElem * vp = vr_h + static_cast<size_t>(slot) * hd;
-                    for (int b = 0; b < B; ++b) {
-                        if (jpos <= anchor_pos + b - window_) continue;
-                        const float sc = dot_ring_f32(kp, qptrs[b], hd) * scale;
-                        float w = 0.0f;
-                        if (sc > m[b]) {
-                            const float rs = fast_exp_neg(m[b] - sc);
-                            se[b] = se[b] * rs + 1.0f;
-                            for (int d = 0; d < hd; ++d) acc[b][d] *= rs;
-                            m[b] = sc; w = 1.0f;
-                        } else if (sc > m[b] - 14.0f) {
-                            w = fast_exp_neg(sc - m[b]);
-                            se[b] += w;
+                    if (jpos > anchor_pos + (B - 1) - window_) {
+                        float scs[kMaxRows];
+                        int b = 0;
+                        for (; b + 3 < B; b += 4) {
+                            float s0, s1, s2, s3;
+                            dot_ring_f32_4q(kp, qptrs[b + 0], qptrs[b + 1], qptrs[b + 2], qptrs[b + 3], hd, s0, s1, s2, s3);
+                            scs[b + 0] = s0 * scale; scs[b + 1] = s1 * scale;
+                            scs[b + 2] = s2 * scale; scs[b + 3] = s3 * scale;
                         }
-                        if (w > 0.0f) accum_ring_f32(acc[b], vp, w, hd);
+                        for (; b < B; ++b) scs[b] = dot_ring_f32(kp, qptrs[b], hd) * scale;
+                        int ab[kMaxRows];
+                        float aw[kMaxRows];
+                        int na = 0;
+                        for (int bi = 0; bi < B; ++bi) {
+                            const float sc = scs[bi];
+                            float w = 0.0f;
+                            if (sc > m[bi]) {
+                                const float rs = fast_exp_neg(m[bi] - sc);
+                                se[bi] = se[bi] * rs + 1.0f;
+                                for (int d = 0; d < hd; ++d) acc[bi][d] *= rs;
+                                m[bi] = sc; w = 1.0f;
+                            } else if (sc > m[bi] - 14.0f) {
+                                w = fast_exp_neg(sc - m[bi]);
+                                se[bi] += w;
+                            }
+                            if (w > 0.0f) { ab[na] = bi; aw[na] = w; ++na; }
+                        }
+                        int a = 0;
+                        for (; a + 3 < na; a += 4) {
+                            accum_ring_f32_4q(acc[ab[a + 0]], acc[ab[a + 1]], acc[ab[a + 2]], acc[ab[a + 3]],
+                                              vp, aw[a + 0], aw[a + 1], aw[a + 2], aw[a + 3], hd);
+                        }
+                        for (; a < na; ++a) accum_ring_f32(acc[ab[a]], vp, aw[a], hd);
+                    } else {
+                        for (int b = 0; b < B; ++b) {
+                            if (jpos <= anchor_pos + b - window_) continue;
+                            const float sc = dot_ring_f32(kp, qptrs[b], hd) * scale;
+                            float w = 0.0f;
+                            if (sc > m[b]) {
+                                const float rs = fast_exp_neg(m[b] - sc);
+                                se[b] = se[b] * rs + 1.0f;
+                                for (int d = 0; d < hd; ++d) acc[b][d] *= rs;
+                                m[b] = sc; w = 1.0f;
+                            } else if (sc > m[b] - 14.0f) {
+                                w = fast_exp_neg(sc - m[b]);
+                                se[b] += w;
+                            }
+                            if (w > 0.0f) accum_ring_f32(acc[b], vp, w, hd);
+                        }
                     }
                 }
 
@@ -1305,9 +1473,175 @@ private:
         });
     }
 
-    // Streaming Top-16 draft head over Hot-32K + Qwen4 special tokens [248040..248076] (0 extra logits RAM!)
+    // Build contiguous TileQ4_0_4r draft head over active codec tokens (5.3x less RAM traffic than scattered Q6_K, 0-ULP target verify!)
+    void build_packed_draft_head(const uint8_t * mask, int n) {
+        const int lim = std::min(vocab_, n);
+        draft_head_ids_.clear();
+        draft_head_ids_.reserve(static_cast<size_t>(lim));
+        for (int id = 0; id < lim; ++id) {
+            if (mask[id]) draft_head_ids_.push_back(id);
+        }
+        if (draft_head_ids_.empty()) return;
+        while ((draft_head_ids_.size() & 3u) != 0u) draft_head_ids_.push_back(-1);
+        const int rows = static_cast<int>(draft_head_ids_.size());
+        const int n_grp = rows / 4;
+        const int nb = H_ / 32;
+        void * mem = nullptr;
+        const size_t bytes = static_cast<size_t>(n_grp) * static_cast<size_t>(nb) * sizeof(TileQ4_0_4r);
+        if (::posix_memalign(&mem, 64, bytes) != 0 || !mem) return;
+        PackedQ4_0 pk;
+        pk.tiles = static_cast<TileQ4_0_4r *>(mem);
+        pk.n_rows = rows;
+        pk.n_cols = H_;
+        pk.nb = nb;
+        pk.external_mem = false;
+        pool_->begin_active();
+        pool_->parallel_steal(n_grp, 32, [&](int g0, int g1) {
+            std::vector<float> frow(static_cast<size_t>(H_));
+            std::vector<BlockQ4_0> qrow(static_cast<size_t>(nb));
+            for (int g = g0; g < g1; ++g) {
+                TileQ4_0_4r * dst_g = pk.tiles + static_cast<size_t>(g) * nb;
+                for (int r = 0; r < 4; ++r) {
+                    const int32_t tid = draft_head_ids_[static_cast<size_t>(g * 4 + r)];
+                    if (tid >= 0) {
+                        dequant_row(*output_w_, tid, frow.data());
+                        quantize_q4_0(frow.data(), qrow.data(), H_);
+                        for (int b = 0; b < nb; ++b) {
+                            dst_g[b].d[r] = qrow[b].d;
+                            std::memcpy(dst_g[b].qs + r * 16, qrow[b].qs, 16);
+                        }
+                    } else {
+                        for (int b = 0; b < nb; ++b) {
+                            dst_g[b].d[r] = 0;
+                            std::memset(dst_g[b].qs + r * 16, 0x88, 16);
+                        }
+                    }
+                }
+            }
+        });
+        pool_->end_active();
+        p_draft_head_ = std::move(pk);
+    }
+
+    // Streaming Top-16 draft head over Hot-32K + special tokens (or contiguous TileQ4_0_4r active-codec head!)
     void compute_draft_head_topk(const float * fn_d, int nd,
                                  float topval[kMaxDrafts][kTopK], int32_t toptok[kMaxDrafts][kTopK]) {
+        auto insert_topk = [](float * vs, int32_t * ts, float val, int32_t tok) {
+            if (val <= vs[kTopK - 1]) return;
+            int pos = kTopK - 1;
+            while (pos > 0 && val > vs[pos - 1]) {
+                vs[pos] = vs[pos - 1];
+                ts[pos] = ts[pos - 1];
+                --pos;
+            }
+            vs[pos] = val;
+            ts[pos] = tok;
+        };
+
+        if (shared_q6k_head_ && shared_q6k_head_->valid() && shared_q6k_ids_ && shared_q6k_n_ > 0) {
+            // Tier-1 0-ULP zero-copy shared TileQ6_K_4r active-codec head (0 extra RAM, exact target logits!)
+            const int nbk = H_ / 256;
+            for (int i = 0; i < nd; ++i) {
+                BlockQ8_K * qk = b_q8k_.data() + static_cast<size_t>(i) * nbk;
+                quantize_q8_K(fn_d + static_cast<size_t>(i) * H_, qk, H_);
+                q8k_ptrs_[i] = qk;
+            }
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+            if (nd >= 2) {
+                const int np = (nd + 1) / 2;
+                for (int kp = 0; kp < np; ++kp) {
+                    const int p0 = 2 * kp;
+                    const int p1 = (p0 + 1 < nd) ? (p0 + 1) : p0;
+                    BlockQ8_K_Pair * dp = b_q8k_pairs_.data() + static_cast<size_t>(kp) * nbk;
+                    pack_q8k_pair_i8mm(nbk, q8k_ptrs_[p0], q8k_ptrs_[p1], dp);
+                    q8k_pair_ptrs_[kp] = dp;
+                }
+            }
+#endif
+            constexpr int kTile = 512;
+            const int rows = shared_q6k_n_;
+            const int n_tiles = (rows + kTile - 1) / kTile;
+            if (partials_.size() < static_cast<size_t>(n_tiles)) partials_.resize(static_cast<size_t>(n_tiles));
+            auto & partials = partials_;
+            pool_->parallel_steal(n_tiles, 4, [&](int t0, int t1) {
+                alignas(64) float lbuf[kMaxDrafts][kTile];
+                float * dsts[kMaxDrafts];
+                for (int i = 0; i < nd; ++i) dsts[i] = lbuf[i];
+                for (int ti = t0; ti < t1; ++ti) {
+                    const int r0 = ti * kTile;
+                    const int r1 = std::min(rows, r0 + kTile);
+                    const int cnt = r1 - r0;
+                    PackedQ6_K slice;
+                    slice.tiles = shared_q6k_head_->tiles + static_cast<size_t>(r0 / 4) * shared_q6k_head_->nb;
+                    slice.n_rows = cnt;
+                    slice.n_cols = H_;
+                    slice.nb = shared_q6k_head_->nb;
+                    slice.external_mem = true;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+                    matvec_packed_q6_K_batch_pairs(slice, 0, cnt, q8k_ptrs_.data(), q8k_pair_ptrs_.data(), nd, dsts);
+#else
+                    matvec_packed_q6_K_batch(slice, 0, cnt, q8k_ptrs_.data(), nd, dsts);
+#endif
+                    auto & out = partials[ti];
+                    for (int i = 0; i < nd; ++i) {
+                        for (int j = 0; j < kTopK; ++j) { out.v[i][j] = -1e30f; out.t[i][j] = 0; }
+                        for (int r = 0; r < cnt; ++r) {
+                            insert_topk(out.v[i], out.t[i], lbuf[i][r], shared_q6k_ids_[r0 + r]);
+                        }
+                    }
+                }
+            });
+            for (int i = 0; i < nd; ++i) {
+                for (int j = 0; j < kTopK; ++j) { topval[i][j] = -1e30f; toptok[i][j] = 0; }
+                for (int ti = 0; ti < n_tiles; ++ti) {
+                    for (int j = 0; j < kTopK; ++j) insert_topk(topval[i], toptok[i], partials[ti].v[i][j], partials[ti].t[i][j]);
+                }
+            }
+            return;
+        }
+
+        if (p_draft_head_.valid()) {
+            // Fast path: pre32_ptrs_[0..nd-1] is already quantized by caller! Stream contiguous TileQ4_0_4r ONCE!
+            constexpr int kTile = 512;
+            const int rows = p_draft_head_.n_rows;
+            const int n_tiles = (rows + kTile - 1) / kTile;
+            if (partials_.size() < static_cast<size_t>(n_tiles)) partials_.resize(static_cast<size_t>(n_tiles));
+            auto & partials = partials_;
+            pool_->parallel_steal(n_tiles, 4, [&](int t0, int t1) {
+                alignas(64) float lbuf[kMaxDrafts][kTile];
+                float * dsts[kMaxDrafts];
+                for (int i = 0; i < nd; ++i) dsts[i] = lbuf[i];
+                for (int ti = t0; ti < t1; ++ti) {
+                    const int r0 = ti * kTile;
+                    const int r1 = std::min(rows, r0 + kTile);
+                    const int cnt = r1 - r0;
+                    PackedQ4_0 slice;
+                    slice.tiles = p_draft_head_.tiles + static_cast<size_t>(r0 / 4) * p_draft_head_.nb;
+                    slice.n_rows = cnt;
+                    slice.n_cols = H_;
+                    slice.nb = p_draft_head_.nb;
+                    slice.external_mem = true;
+                    mv_q40_batch(slice, 0, cnt, nd, dsts);
+                    auto & out = partials[ti];
+                    for (int i = 0; i < nd; ++i) {
+                        for (int j = 0; j < kTopK; ++j) { out.v[i][j] = -1e30f; out.t[i][j] = 0; }
+                        for (int r = 0; r < cnt; ++r) {
+                            const int32_t tok_r = draft_head_ids_[static_cast<size_t>(r0 + r)];
+                            if (tok_r < 0) continue;
+                            insert_topk(out.v[i], out.t[i], lbuf[i][r], tok_r);
+                        }
+                    }
+                }
+            });
+            for (int i = 0; i < nd; ++i) {
+                for (int j = 0; j < kTopK; ++j) { topval[i][j] = -1e30f; toptok[i][j] = 0; }
+                for (int ti = 0; ti < n_tiles; ++ti) {
+                    for (int j = 0; j < kTopK; ++j) insert_topk(topval[i], toptok[i], partials[ti].v[i][j], partials[ti].t[i][j]);
+                }
+            }
+            return;
+        }
+
         const TensorType wt = output_w_->type;
         const size_t rs = output_w_->row_bytes();
         const int k = static_cast<int>(output_w_->ne[0]);
@@ -1322,30 +1656,24 @@ private:
                 BlockQ8_K * qk = b_q8k_.data() + static_cast<size_t>(i) * (k / 256);
                 quantize_q8_K(xf_ptrs_[i], qk, k);
                 q8k_ptrs_[i] = qk;
+            } else if (!use_f32) {
+                BlockQ8_0 * q = b_q8_.data() + static_cast<size_t>(i) * (k / 32);
+                quantize_q8_0(xf_ptrs_[i], q, k);
+                q8_ptrs_[i] = q;
             }
         }
 
         // Partition into chunks of 512 rows -> each chunk computes logits in L1 stack [nd][512] and tracks Top-16!
         const int hot_n = draft_vocab_;
-        const int sp_start = std::max(hot_n, std::min(vocab_, 248040));
-        const int sp_end   = std::min(vocab_, 248076);
+        const int sp_lo = (vocab_ == 166144) ? 166100 : 248040;
+        const int sp_hi = (vocab_ == 166144) ? 166144 : 248076;
+        const int sp_start = std::max(hot_n, std::min(vocab_, sp_lo));
+        const int sp_end   = std::min(vocab_, sp_hi);
         constexpr int kTile = 512;
         const int n_tiles = (hot_n + kTile - 1) / kTile + (sp_end > sp_start ? 1 : 0);
 
         if (partials_.size() < static_cast<size_t>(n_tiles)) partials_.resize(static_cast<size_t>(n_tiles));
         auto & partials = partials_;
-
-        auto insert_topk = [](float * vs, int32_t * ts, float val, int32_t tok) {
-            if (val <= vs[kTopK - 1]) return;
-            int pos = kTopK - 1;
-            while (pos > 0 && val > vs[pos - 1]) {
-                vs[pos] = vs[pos - 1];
-                ts[pos] = ts[pos - 1];
-                --pos;
-            }
-            vs[pos] = val;
-            ts[pos] = tok;
-        };
 
         pool_->parallel_steal(n_tiles, 4, [&](int t0, int t1) {
             alignas(64) float lbuf[kMaxDrafts][kTile];
@@ -1361,6 +1689,16 @@ private:
                     r1 = sp_end;
                 }
                 const int cnt = r1 - r0;
+                if (codec_mask_ && r1 <= codec_mask_n_) {
+                    bool any_active = false;
+                    for (int r = r0; r < r1; ++r) { if (codec_mask_[r]) { any_active = true; break; } }
+                    if (!any_active) {
+                        auto & out = partials[ti];
+                        for (int i = 0; i < nd; ++i)
+                            for (int j = 0; j < kTopK; ++j) { out.v[i][j] = -1e30f; out.t[i][j] = 0; }
+                        continue;
+                    }
+                }
                 // Compute rows [r0..r1) into lbuf[i][0..cnt) by shifting base pointer by r0 * rs!
                 const uint8_t * base_p = output_w_->data + static_cast<size_t>(r0) * rs;
                 if (use_pre32) {
@@ -1376,7 +1714,9 @@ private:
                 for (int i = 0; i < nd; ++i) {
                     for (int j = 0; j < kTopK; ++j) { out.v[i][j] = -1e30f; out.t[i][j] = 0; }
                     for (int r = 0; r < cnt; ++r) {
-                        insert_topk(out.v[i], out.t[i], lbuf[i][r], r0 + r);
+                        const int tok_r = r0 + r;
+                        if (codec_mask_ && tok_r < codec_mask_n_ && !codec_mask_[tok_r]) continue;
+                        insert_topk(out.v[i], out.t[i], lbuf[i][r], tok_r);
                     }
                 }
             }

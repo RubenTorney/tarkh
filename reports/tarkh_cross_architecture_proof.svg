@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 690" width="1200" height="690" style="background:#FFFFFF;font-family:'Inter','DejaVu Sans',system-ui,sans-serif">
+  <rect x="0" y="0" width="1200" height="690" fill="#FFFFFF"/>
+  <rect x="0" y="0" width="1200" height="6" fill="#2D6A4F"/>
+  <text x="48" y="40" font-size="11" font-weight="700" fill="#2D6A4F" letter-spacing="1.6">TARKH RESEARCH LAB · MEASURED PUBLIC BENCHMARKS</text>
+  <text x="48" y="72" font-size="24" font-weight="800" fill="#09090B">Universal Distillation Recipe: 9 Independent Labs &amp; Architectures (9/9 Clean Sweep)</text>
+  <text x="48" y="96" font-size="13" fill="#52525B">Same Tarkh Distill + Logit-KL + Soup methodology beats Official Unsloth / Stock baselines across all 9 model families</text>
+  <line x1="48" y1="112" x2="1152" y2="112" stroke="#E4E4E7" stroke-width="1.2"/>
+  <rect x="44" y="128" width="1112" height="50" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="148" font-size="11.5" font-weight="800" fill="#09090B">1. Alibaba Qwen3 (GQA Dense)</text>
+  <text x="56" y="166" font-size="9.8" fill="#52525B">Qwen3-4B Apex RCO (2.30 GB · 0.6B: 68.8 +35.6) vs Unsloth Q4_K_M</text>
+  <rect x="490" y="138" width="510.9" height="15" rx="2" fill="#2D6A4F"/>
+  <text x="1008.9" y="150" font-size="11" font-weight="800" fill="#09090B">95.5</text>
+  <rect x="490" y="157" width="439.2" height="13" rx="2" fill="#A1A1AA"/>
+  <text x="937.2" y="168" font-size="10" fill="#52525B">82.1</text>
+  <rect x="1068" y="142" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="158" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+13.4 pts</text>
+  <text x="56" y="204" font-size="11.5" font-weight="800" fill="#09090B">2. Alibaba Qwen3.5 (DeltaNet Hybrid)</text>
+  <text x="56" y="222" font-size="9.8" fill="#52525B">Qwen3.5-4B QAT Soup80 (2.55 GB · 0.8B: 59.0 +38.5) vs Unsloth Q4_0</text>
+  <rect x="490" y="194" width="507.2" height="15" rx="2" fill="#2D6A4F"/>
+  <text x="1005.2" y="206" font-size="11" font-weight="800" fill="#09090B">94.8</text>
+  <rect x="490" y="213" width="466.0" height="13" rx="2" fill="#A1A1AA"/>
+  <text x="964.0" y="224" font-size="10" fill="#52525B">87.1</text>
+  <rect x="1068" y="198" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="214" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+7.7 pts</text>
+  <rect x="44" y="240" width="1112" height="50" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="260" font-size="11.5" font-weight="800" fill="#09090B">3. Mistral AI Ministral-3 (Tekken 3B)</text>
+  <text x="56" y="278" font-size="9.8" fill="#52525B">Ministral-3-3B Soup75 (2.15 GB · PPL 8.07, 100% BFCL/BR) vs Unsloth Q4_K_M</text>
+  <rect x="490" y="250" width="502.9" height="15" rx="2" fill="#2D6A4F"/>
+  <text x="1000.9" y="262" font-size="11" font-weight="800" fill="#09090B">94.0</text>
+  <rect x="490" y="269" width="439.8" height="13" rx="2" fill="#A1A1AA"/>
+  <text x="937.8" y="280" font-size="10" fill="#52525B">82.2</text>
+  <rect x="1068" y="254" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="270" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+11.8 pts</text>
+  <text x="56" y="316" font-size="11.5" font-weight="800" fill="#09090B">4. IBM Granite-4.0 (Enterprise Micro)</text>
+  <text x="56" y="334" font-size="9.8" fill="#52525B">Granite-4.0-Micro Soup75 (2.10 GB · PPL 9.56, 100% BFCL) vs Unsloth Q4_K_M</text>
+  <rect x="490" y="306" width="465.4" height="15" rx="2" fill="#2D6A4F"/>
+  <text x="963.5" y="318" font-size="11" font-weight="800" fill="#09090B">87.0</text>
+  <rect x="490" y="325" width="351.0" height="13" rx="2" fill="#A1A1AA"/>
+  <text x="849.0" y="336" font-size="10" fill="#52525B">65.6</text>
+  <rect x="1068" y="310" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="326" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+21.4 pts</text>
+  <rect x="44" y="352" width="1112" height="50" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="372" font-size="11.5" font-weight="800" fill="#09090B">5. Microsoft Phi-4-mini (Dense 3.8B)</text>
+  <text x="56" y="390" font-size="9.8" fill="#52525B">Phi-4-mini Soup75 (2.49 GB · 95% BFCL, 90% HE) vs Unsloth Q4_K_M</text>
+  <rect x="490" y="362" width="465.4" height="15" rx="2" fill="#2D6A4F"/>
+  <text x="963.5" y="374" font-size="11" font-weight="800" fill="#09090B">87.0</text>
+  <rect x="490" y="381" width="432.3" height="13" rx="2" fill="#A1A1AA"/>
+  <text x="930.3" y="392" font-size="10" fill="#52525B">80.8</text>
+  <rect x="1068" y="366" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="382" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+6.2 pts</text>
+  <text x="56" y="428" font-size="11.5" font-weight="800" fill="#09090B">6. HuggingFaceTB SmolLM3 (NoPE 3B)</text>
+  <text x="56" y="446" font-size="9.8" fill="#52525B">SmolLM3-3B DistillV5 (1.81 GB · +30.8 vs Stock) vs Unsloth Q4_K_M</text>
+  <rect x="490" y="418" width="426.9" height="15" rx="2" fill="#2D6A4F"/>
+  <text x="924.9" y="430" font-size="11" font-weight="800" fill="#09090B">79.8</text>
+  <rect x="490" y="437" width="364.9" height="13" rx="2" fill="#A1A1AA"/>
+  <text x="862.9" y="448" font-size="10" fill="#52525B">68.2</text>
+  <rect x="1068" y="422" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="438" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+11.6 pts</text>
+  <rect x="44" y="464" width="1112" height="50" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="484" font-size="11.5" font-weight="800" fill="#09090B">7. Meta Llama-3.2 (Dense GQA 3B)</text>
+  <text x="56" y="502" font-size="9.8" fill="#52525B">Llama-3.2-3B DistillV5 (2.02 GB · 1B: 56.2 +29.6) vs Unsloth Q4_K_M</text>
+  <rect x="490" y="474" width="423.2" height="15" rx="2" fill="#2D6A4F"/>
+  <text x="921.2" y="486" font-size="11" font-weight="800" fill="#09090B">79.1</text>
+  <rect x="490" y="493" width="283.0" height="13" rx="2" fill="#A1A1AA"/>
+  <text x="781.0" y="504" font-size="10" fill="#52525B">52.9</text>
+  <rect x="1068" y="478" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="494" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+26.2 pts</text>
+  <text x="56" y="540" font-size="11.5" font-weight="800" fill="#09090B">8. Google Gemma-3 (Sliding-Attn 4B)</text>
+  <text x="56" y="558" font-size="9.8" fill="#52525B">Gemma-3-4B Soup75 (2.49 GB · PPL 9.96 vs 17.30!) vs Unsloth Q4_K_M</text>
+  <rect x="490" y="530" width="415.2" height="15" rx="2" fill="#2D6A4F"/>
+  <text x="913.2" y="542" font-size="11" font-weight="800" fill="#09090B">77.6</text>
+  <rect x="490" y="549" width="373.4" height="13" rx="2" fill="#A1A1AA"/>
+  <text x="871.4" y="560" font-size="10" fill="#52525B">69.8</text>
+  <rect x="1068" y="534" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="550" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+7.8 pts</text>
+  <rect x="44" y="576" width="1112" height="50" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="596" font-size="11.5" font-weight="800" fill="#09090B">9. Liquid AI LFM2.5 (Conv + Attn)</text>
+  <text x="56" y="614" font-size="9.8" fill="#52525B">LFM2.5-1.2B DistillV4 (696 MB · 37.4 t/s S24U) vs Stock Q4_0</text>
+  <rect x="490" y="586" width="376.6" height="15" rx="2" fill="#2D6A4F"/>
+  <text x="874.6" y="598" font-size="11" font-weight="800" fill="#09090B">70.4</text>
+  <rect x="490" y="605" width="230.0" height="13" rx="2" fill="#A1A1AA"/>
+  <text x="728.0" y="616" font-size="10" fill="#52525B">43.0</text>
+  <rect x="1068" y="590" width="80" height="24" rx="4" fill="#EDF6F1" stroke="#74C69D"/>
+  <text x="1108" y="606" font-size="11.5" font-weight="800" fill="#2D6A4F" text-anchor="middle">+27.4 pts</text>
+  <line x1="48" y1="648" x2="1152" y2="648" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="48" y="672" font-size="11" fill="#52525B">Zero architecture-specific hacks: identical execution-verified Qwen4-35B teacher corpus + Model Soup across all 9 families</text>
+  <text x="1152" y="672" font-size="11" font-weight="700" fill="#09090B" text-anchor="end">TPAI = mean(BFCL-20, Live Browser-8, GSM8K-50, HumanEval-30)</text>
+</svg>

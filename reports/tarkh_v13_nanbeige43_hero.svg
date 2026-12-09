@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 420" width="1280" height="420">
+  <defs>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#E4E4E7" stroke-width="0.8" opacity="0.55"/>
+    </pattern>
+    <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="122%">
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+  <rect width="1280" height="420" fill="#F7F8FA"/>
+  <rect width="1280" height="420" fill="url(#grid)"/>
+
+  <!-- Left Hero Column -->
+  <g transform="translate(56, 54)">
+    <!-- Tarkh Monochrome T Monolith -->
+    <rect x="0" y="0" width="54" height="54" rx="14" fill="#09090B"/>
+    <path d="M15 16 H39 V22 H30 V39 H24 V22 H15 Z" fill="#FAFAFA"/>
+    <rect x="68" y="8" width="290" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7"/>
+    <circle cx="84" cy="22" r="4.5" fill="#2D6A4F"/>
+    <text x="96" y="26.5" font-family="ui-monospace, 'JetBrains Mono', monospace" font-size="12" font-weight="600" fill="#18181B">tarkh v1.3.0 · Looped 44L Engine</text>
+
+    <text x="0" y="112" font-family="Inter, -apple-system, 'Helvetica Neue', sans-serif" font-size="44" font-weight="800" letter-spacing="-1.4" fill="#111111">Nanbeige4.3-3B</text>
+    <text x="0" y="156" font-family="Inter, -apple-system, 'Helvetica Neue', sans-serif" font-size="36" font-weight="700" letter-spacing="-1.0" fill="#52525B">Tarkh-Boost Mobile-GSQ</text>
+
+    <text x="0" y="198" font-family="Inter, -apple-system, sans-serif" font-size="16" fill="#52525B">Unpruned (0% pruned) 22×2 Looped Transformer + DFlash2 prepack.</text>
+    <text x="0" y="222" font-family="Inter, -apple-system, sans-serif" font-size="16" fill="#52525B">STaR-RFT boosted · 0-ULP verified on Galaxy S24 Ultra &amp; Raspberry Pi 5.</text>
+
+    <!-- 3 Architecture Chips -->
+    <g transform="translate(0, 250)">
+      <rect x="0" y="0" width="136" height="34" rx="8" fill="#F4F4F5" stroke="#E4E4E7"/>
+      <text x="68" y="21.5" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', monospace" font-size="12" font-weight="600" fill="#18181B">2.46 GiB · 0% Pruned</text>
+
+      <rect x="148" y="0" width="160" height="34" rx="8" fill="#F4F4F5" stroke="#E4E4E7"/>
+      <text x="228" y="21.5" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', monospace" font-size="12" font-weight="600" fill="#18181B">i8mm + DOTPROD 0-ULP</text>
+
+      <rect x="320" y="0" width="144" height="34" rx="8" fill="#ECFDF5" stroke="#A7F3D0"/>
+      <text x="392" y="21.5" text-anchor="middle" font-family="ui-monospace, 'JetBrains Mono', monospace" font-size="12" font-weight="700" fill="#2D6A4F">DFlash2 0.01s Boot</text>
+    </g>
+  </g>
+
+  <!-- Right 2x2 Shadowed KPI Grid -->
+  <g transform="translate(716, 48)" filter="url(#cardShadow)">
+    <!-- Card 1 -->
+    <rect x="0" y="0" width="246" height="152" rx="16" fill="#FFFFFF" stroke="#E4E4E7"/>
+    <text x="22" y="34" font-family="ui-monospace, 'JetBrains Mono', monospace" font-size="11.5" font-weight="600" fill="#71717A">5-BENCH MACRO AVG</text>
+    <text x="22" y="88" font-family="Inter, sans-serif" font-size="42" font-weight="800" letter-spacing="-1.2" fill="#111111">80.42%</text>
+    <rect x="22" y="106" width="146" height="24" rx="6" fill="#ECFDF5" stroke="#A7F3D0"/>
+    <text x="95" y="122" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#2D6A4F">+9.78 pts vs Base</text>
+
+    <!-- Card 2 -->
+    <rect x="262" y="0" width="246" height="152" rx="16" fill="#FFFFFF" stroke="#E4E4E7"/>
+    <text x="284" y="34" font-family="ui-monospace, 'JetBrains Mono', monospace" font-size="11.5" font-weight="600" fill="#71717A">GALAXY S24 ULTRA</text>
+    <text x="284" y="88" font-family="Inter, sans-serif" font-size="42" font-weight="800" letter-spacing="-1.2" fill="#111111">19.9</text>
+    <text x="380" y="88" font-family="ui-monospace, monospace" font-size="16" font-weight="600" fill="#52525B">tok/s</text>
+    <rect x="284" y="106" width="184" height="24" rx="6" fill="#F4F4F5" stroke="#E4E4E7"/>
+    <text x="376" y="122" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" font-weight="600" fill="#18181B">37.6 t/s PP · 0 majflt</text>
+
+    <!-- Card 3 -->
+    <rect x="0" y="168" width="246" height="152" rx="16" fill="#FFFFFF" stroke="#E4E4E7"/>
+    <text x="22" y="202" font-family="ui-monospace, 'JetBrains Mono', monospace" font-size="11.5" font-weight="600" fill="#71717A">RASPBERRY PI 5 (CPU)</text>
+    <text x="22" y="256" font-family="Inter, sans-serif" font-size="42" font-weight="800" letter-spacing="-1.2" fill="#111111">6.61</text>
+    <text x="118" y="256" font-family="ui-monospace, monospace" font-size="16" font-weight="600" fill="#52525B">tok/s</text>
+    <rect x="22" y="274" width="168" height="24" rx="6" fill="#ECFDF5" stroke="#A7F3D0"/>
+    <text x="106" y="290" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#2D6A4F">3.46× vs v1 · 0 swap</text>
+
+    <!-- Card 4 -->
+    <rect x="262" y="168" width="246" height="152" rx="16" fill="#09090B" stroke="#27272A"/>
+    <text x="284" y="202" font-family="ui-monospace, 'JetBrains Mono', monospace" font-size="11.5" font-weight="600" fill="#A1A1AA">TOOL-CALL &amp; GSM8K</text>
+    <text x="284" y="256" font-family="Inter, sans-serif" font-size="42" font-weight="800" letter-spacing="-1.2" fill="#FAFAFA">100%</text>
+    <rect x="284" y="274" width="184" height="24" rx="6" fill="#18181B" stroke="#2D6A4F"/>
+    <text x="376" y="290" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11.5" font-weight="700" fill="#74C69D">GSM8K 94% · JSON 20/20</text>
+  </g>
+</svg>

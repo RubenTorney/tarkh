@@ -46,4 +46,44 @@ void main() {
       expect(await reopened.list(), isEmpty);
     },
   );
+
+  test(
+    'supports full-text search across messages and bulk delete/purge',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('quanta-search-');
+      addTearDown(() => directory.delete(recursive: true));
+      final archive = ChatArchive(directory.path);
+      await archive.save('101', const [
+        ChatMessage(id: 'u-1', role: ChatRole.user, text: 'Hotel booking UI'),
+        ChatMessage(
+          id: 'a-2',
+          role: ChatRole.assistant,
+          text: 'Here is a Swiss minimalist boutique hotel calendar.',
+        ),
+      ]);
+      await archive.save('102', const [
+        ChatMessage(id: 'u-1', role: ChatRole.user, text: 'Vulkan KGSL'),
+        ChatMessage(
+          id: 'a-2',
+          role: ChatRole.assistant,
+          text: 'Non-swappable HOST_CACHED UMA memory on Adreno 750.',
+        ),
+      ]);
+      await archive.save('103', const [
+        ChatMessage(id: 'u-1', role: ChatRole.user, text: 'Python LRU'),
+      ]);
+
+      final chats = await archive.list();
+      expect(chats.length, 3);
+      final matchesBody = chats.where((c) => c.matchesQuery('adreno 750')).toList();
+      expect(matchesBody.map((c) => c.id), ['102']);
+      expect(matchesBody.single.messageCount, 2);
+
+      await archive.deleteMany(['101', '103']);
+      expect((await archive.list()).map((c) => c.id), ['102']);
+
+      await archive.deleteAll();
+      expect(await archive.list(), isEmpty);
+    },
+  );
 }

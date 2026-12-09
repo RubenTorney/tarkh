@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" width="1200" height="540" style="background:#FFFFFF;font-family:'Inter','DejaVu Sans',system-ui,sans-serif">
+  <rect x="0" y="0" width="1200" height="540" fill="#FFFFFF"/>
+  <rect x="0" y="0" width="1200" height="6" fill="#2D6A4F"/>
+  <text x="48" y="40" font-size="11" font-weight="700" fill="#2D6A4F" letter-spacing="1.6">TARKH RESEARCH LAB · MEASURED PUBLIC BENCHMARKS</text>
+  <text x="48" y="72" font-size="24" font-weight="800" fill="#09090B">Tarkh-Slides (501 MB &amp; 1.20 GB) — Offline PowerPoint Micro-Specialists</text>
+  <text x="48" y="96" font-size="13" fill="#52525B">Measured on Tarkh-Slides-Eval-20 (20 unseen FR/EN executive briefs, real python-pptx compilation &amp; 6-axis audit)</text>
+  <line x1="48" y1="112" x2="1152" y2="112" stroke="#E4E4E7" stroke-width="1.2"/>
+  <rect x="44" y="132" width="1112" height="40" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="157" font-size="11.5" font-weight="700" fill="#09090B">Teacher Qwen4-35B (20.4 GB)</text>
+  <rect x="340" y="143" width="568.0" height="20" rx="3" fill="#09090B"/>
+  <text x="918.0" y="157" font-size="11.5" font-weight="800" fill="#09090B">94.7/100</text>
+  <text x="1144" y="157" font-size="10.5" fill="#52525B" text-anchor="end">100% .pptx · FR 94.0</text>
+  <text x="56" y="201" font-size="11.5" font-weight="700" fill="#09090B">Tarkh-Slides-2B-v2 (1.20 GB)</text>
+  <rect x="340" y="187" width="533.2" height="20" rx="3" fill="#2D6A4F"/>
+  <text x="883.2" y="201" font-size="11.5" font-weight="800" fill="#09090B">88.9/100</text>
+  <text x="1144" y="201" font-size="10.5" fill="#52525B" text-anchor="end">90% .pptx · FR 87.7</text>
+  <rect x="44" y="220" width="1112" height="40" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="245" font-size="11.5" font-weight="700" fill="#09090B">Tarkh-Slides-2B-v1 Q4_K_M (1.29 GB)</text>
+  <rect x="340" y="231" width="533.5" height="20" rx="3" fill="#2D6A4F"/>
+  <text x="883.5" y="245" font-size="11.5" font-weight="800" fill="#09090B">88.9/100</text>
+  <text x="1144" y="245" font-size="10.5" fill="#52525B" text-anchor="end">90% .pptx · FR 87.8</text>
+  <text x="56" y="289" font-size="11.5" font-weight="700" fill="#09090B">Tarkh-Slides-2B-v1 Q4_0 (1.20 GB)</text>
+  <rect x="340" y="275" width="532.2" height="20" rx="3" fill="#2D6A4F"/>
+  <text x="882.2" y="289" font-size="11.5" font-weight="800" fill="#09090B">88.7/100</text>
+  <text x="1144" y="289" font-size="10.5" fill="#52525B" text-anchor="end">90% .pptx · FR 78.0</text>
+  <rect x="44" y="308" width="1112" height="40" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="333" font-size="11.5" font-weight="700" fill="#09090B">Tarkh-Slides-0.8B-v1 (501 MB)</text>
+  <rect x="340" y="319" width="535.4" height="20" rx="3" fill="#40916C"/>
+  <text x="885.4" y="333" font-size="11.5" font-weight="800" fill="#09090B">89.2/100</text>
+  <text x="1144" y="333" font-size="10.5" fill="#52525B" text-anchor="end">90% .pptx · FR 98.5</text>
+  <text x="56" y="377" font-size="11.5" font-weight="400" fill="#09090B">Ablation: Soup80 (1.20 GB)</text>
+  <rect x="340" y="363" width="421.0" height="20" rx="3" fill="#74C69D"/>
+  <text x="771.0" y="377" font-size="11.5" font-weight="800" fill="#09090B">70.2/100</text>
+  <text x="1144" y="377" font-size="10.5" fill="#52525B" text-anchor="end">70% .pptx · FR 58.8</text>
+  <rect x="44" y="396" width="1112" height="40" rx="3" fill="#F7F8FA"/>
+  <text x="56" y="421" font-size="11.5" font-weight="400" fill="#09090B">Stock Qwen3.5-2B Q4_0 (1.20 GB)</text>
+  <rect x="340" y="407" width="197.9" height="20" rx="3" fill="#A1A1AA"/>
+  <text x="547.9" y="421" font-size="11.5" font-weight="800" fill="#09090B">33.0/100</text>
+  <text x="1144" y="421" font-size="10.5" fill="#52525B" text-anchor="end">35% .pptx · FR 29.0</text>
+  <text x="56" y="465" font-size="11.5" font-weight="400" fill="#09090B">Stock Qwen3.5-0.8B Q4_0 (501 MB)</text>
+  <rect x="340" y="451" width="45.0" height="20" rx="3" fill="#D4D4D8"/>
+  <text x="395.0" y="465" font-size="11.5" font-weight="800" fill="#09090B">7.5/100</text>
+  <text x="1144" y="465" font-size="10.5" fill="#52525B" text-anchor="end">0% .pptx · FR 7.0</text>
+  <line x1="48" y1="498" x2="1152" y2="498" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="48" y="522" font-size="11" fill="#52525B">Unseen bilingual FR/EN executive prompts · Live S24 Ultra 501 MB deck: 46.55 s offline (95.5/100)</text>
+  <text x="1152" y="522" font-size="11" font-weight="700" fill="#09090B" text-anchor="end">6-axis audit: JSON, .pptx compile, layout arc, density, FR/EN, 0-overflow</text>
+</svg>

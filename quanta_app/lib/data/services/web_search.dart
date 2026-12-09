@@ -318,11 +318,123 @@ class WebSearchService {
     }
   }
 
+  static const _stopWords = <String>{
+    // French
+    'les', 'des', 'une', 'est', 'sont', 'pour', 'avec', 'dans', 'sur', 'par',
+    'plus', 'moins', 'que', 'qui', 'quoi', 'dont', 'mais', 'donc', 'alors',
+    'aussi', 'comme', 'tout', 'tous', 'toute', 'toutes', 'cette', 'cest',
+    'quel', 'quelle', 'quels', 'quelles', 'comment', 'pourquoi', 'quand',
+    'combien', 'peux', 'peut', 'fais', 'faire', 'donne', 'moi', 'nous', 'vous',
+    'elle', 'elles', 'ils', 'leur', 'leurs', 'notre', 'votre', 'son', 'ses',
+    'aux', 'ete', 'etre', 'avoir', 'entre', 'vers', 'sans', 'sous', 'chez',
+    // English
+    'the', 'and', 'for', 'with', 'from', 'that', 'this', 'those', 'these',
+    'what', 'which', 'where', 'when', 'why', 'how', 'does', 'did', 'are',
+    'was', 'were', 'been', 'have', 'has', 'had', 'can', 'could', 'would',
+    'should', 'will', 'about', 'into', 'over', 'after', 'before', 'between',
+    'more', 'most', 'some', 'such', 'than', 'then', 'there', 'their', 'they',
+    'them', 'your', 'our', 'its', 'give', 'tell', 'show', 'please',
+  };
+
+  /// Detects pure in-conversation follow-ups (summarize, translate, rephrase,
+  /// continue, recall prior turn) where launching an unrelated web search would
+  /// inject noise and derail small mobile models away from conversation history.
+  static bool shouldSkipSearchForFollowUp(
+    String prompt, {
+    required bool hasHistory,
+  }) {
+    if (!hasHistory) return false;
+    final trimmed = prompt.trim();
+    if (trimmed.isEmpty) return true;
+    if (extractUrls(trimmed).isNotEmpty) return false;
+    final lower = trimmed.toLowerCase();
+    // Strip references to already-completed search results in prior turns
+    // (e.g. "d'après la recherche précédente" / "from the previous search")
+    // so they don't falsely trigger a brand-new DuckDuckGo query.
+    final normalized = lower.replaceAll(
+      RegExp(
+        r'\b(la |ta |cette |the |previous |last )?(recherche|search|r[eé]sultats?)\s+(pr[eé]c[eé]dente?s?|ant[eé]rieure?s?|d[’\x27]avant)\b|\b(previous|prior|earlier)\s+(search|results?)\b',
+        caseSensitive: false,
+      ),
+      ' ',
+    );
+    // Never skip if the user explicitly asks for fresh web/factual verification.
+    final explicitSearchCue = RegExp(
+      r'\b(cherche|recherche|v[eé]rifie|actualit[eé]s?|news|derni[eè]res?|latest|current|aujourd|today|prix|price|co[uû]t|cost|m[eé]t[eé]o|weather|score|cours|lien|link|url|site|web|internet|202\d)\b',
+      caseSensitive: false,
+    );
+    if (explicitSearchCue.hasMatch(normalized)) return false;
+
+    final metaPattern = RegExp(
+      r'^(r[eé]sume|r[eé]sumer|synth[eé]tise|reformule|traduis|traduire|explique|r[eé]p[eè]te|continue|poursuis|d[eé]veloppe|corrige|am[eé]liore|raccourcis|fais[- ]moi un r[eé]sum[eé]|rappelle[- ]moi|summarize|summarise|translate|rephrase|rewrite|explain (that|this|it)|continue|go on|keep going|shorten|what did (i|we|you) (just )?(say|ask|discuss))\b',
+      caseSensitive: false,
+    );
+    return metaPattern.hasMatch(lower);
+  }
+
+  /// Enriches short or referential follow-up prompts (e.g. "Et son prix ?",
+  /// "What about battery life?") with anchor keywords from the previous user
+  /// turn so DuckDuckGo searches the actual conversation topic.
+  static String buildContextualQuery(
+    String prompt, {
+    List<String> priorUserPrompts = const [],
+  }) {
+    final trimmed = prompt.trim();
+    if (trimmed.isEmpty ||
+        priorUserPrompts.isEmpty ||
+        extractUrls(trimmed).isNotEmpty) {
+      return trimmed;
+    }
+
+    final words = trimmed
+        .split(RegExp(r'\s+'))
+        .where((w) => w.isNotEmpty)
+        .toList();
+    final lower = trimmed.toLowerCase();
+    final hasReferentialCue = RegExp(
+      r'(^|\s)(et|mais|ou|donc|pourquoi|combien|lequel|laquelle|lesquels|celui|celle|ceux|[cç]a|cela|son|sa|ses|leur|leurs|y|en|plus de|compare|comparez|comparatif|d[eé]taille|approfondis|and|but|why|how much|which one|what about|how about|its|their|that|this|those|these|it|more details|compare)(\s|[?!.,:;’\x27]|$)',
+      caseSensitive: false,
+    ).hasMatch(lower);
+
+    if (words.length > 9 && !hasReferentialCue) {
+      return trimmed;
+    }
+
+    final lastPrior = priorUserPrompts.lastWhere(
+      (p) => p.trim().isNotEmpty,
+      orElse: () => '',
+    );
+    if (lastPrior.isEmpty) return trimmed;
+
+    final currentTokens = RegExp(r"[\p{L}\p{N}]+", unicode: true)
+        .allMatches(lower)
+        .map((m) => m.group(0)!)
+        .toSet();
+    final anchors = <String>[];
+    final seen = <String>{};
+    for (final m in RegExp(r"[\p{L}\p{N}\-]{3,}", unicode: true).allMatches(lastPrior)) {
+      final token = m.group(0)!;
+      final norm = token.toLowerCase();
+      if (_stopWords.contains(norm) ||
+          currentTokens.contains(norm) ||
+          !seen.add(norm)) {
+        continue;
+      }
+      anchors.add(token);
+      if (anchors.length >= 5) break;
+    }
+
+    if (anchors.isEmpty) return trimmed;
+    final combined = '${anchors.join(' ')} $trimmed';
+    return combined.length <= 160 ? combined : combined.substring(0, 160).trim();
+  }
+
   static String formatSearchContext({
     required String userPrompt,
     required List<WebSearchResult> results,
     required AppLanguage language,
     DateTime? now,
+    bool hasHistory = false,
   }) {
     if (results.isEmpty) return userPrompt;
     final date = (now ?? DateTime.now()).toIso8601String().split('T').first;
@@ -344,12 +456,16 @@ class WebSearchService {
     buf.writeln();
     if (language == AppLanguage.fr) {
       buf.writeln(
-        'Utilise ces résultats web vérifiés pour répondre précisément à la question suivante et cite les sources pertinentes entre crochets [1], [2].',
+        hasHistory
+            ? 'Tiens compte de l’historique complet de la conversation ci-dessus. Utilise ces résultats web en complément uniquement s’ils sont pertinents pour la question suivante et cite les sources utiles entre crochets [1], [2].'
+            : 'Utilise ces résultats web vérifiés pour répondre précisément à la question suivante et cite les sources pertinentes entre crochets [1], [2].',
       );
       buf.writeln('Question : $userPrompt');
     } else {
       buf.writeln(
-        'Use these live web search results to answer accurately and cite relevant sources using [1], [2].',
+        hasHistory
+            ? 'Keep the full conversation history above in mind. Use these live web search results alongside it only when relevant to the question below and cite helpful sources using [1], [2].'
+            : 'Use these live web search results to answer accurately and cite relevant sources using [1], [2].',
       );
       buf.writeln('Question: $userPrompt');
     }
