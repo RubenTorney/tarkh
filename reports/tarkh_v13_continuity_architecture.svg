@@ -18,7 +18,7 @@
   <rect width="1280" height="660" rx="18" fill="url(#grid24)"/>
   <rect x="0.75" y="0.75" width="1278.5" height="658.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
 
-  <rect x="32" y="24" width="621" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <rect x="32" y="24" width="728" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
   <circle cx="48" cy="38" r="4.2" fill="#2D6A4F"/>
   <text x="60" y="42" fill="#18181B" font-size="12" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">tarkh v1.3.1 · 16 languages · compute anywhere · usb-c · bluetooth · desktop · raspberry pi 5</text>
   <text x="1248" y="42" fill="#71717A" font-size="12.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">rubentorney.com</text>
@@ -71,6 +71,6 @@
   <text x="424" y="356" fill="#18181B" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">BT SPP / BLE</text>
   <line x1="368" y1="522" x2="480" y2="522" stroke="#18181B" stroke-width="2.2" marker-end="url(#arrDark)"/>
   <rect x="377" y="498" width="94" height="19" rx="6" fill="#FFFFFF" stroke="#E4E4E7"/>
-  <text x="424" y="511" fill="#18181B" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">API /v1 · LAN</text>
-  <text x="32" y="642" fill="#71717A" font-size="11" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Tarkh v1.3.1 · Apache-2.0 · OpenAI-compatible /v1 · Dual-ISA Android APK (&lt;20 MB) · Rust tarkh-desktop (700 KB)</text>
+  <text x="424" y="511" fill="#18181B" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">API /v1 · Pi 5</text>
+  <text x="32" y="642" fill="#71717A" font-size="11" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Tarkh v1.3.1 · Apache-2.0 · 16 Languages · OpenAI-compatible /v1 · Dual-ISA Android APK (19.68 MB) · Rust tarkh-desktop (700 KB)</text>
 </svg>
