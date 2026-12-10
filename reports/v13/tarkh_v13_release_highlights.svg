@@ -1,106 +1,100 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 560" width="1280" height="560">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="540" viewBox="0 0 1280 540">
   <defs>
-    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
-      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#E4E4E7" stroke-width="0.8" stroke-opacity="0.52"/>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.7" opacity="0.48"/>
     </pattern>
-    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="118%">
-      <feDropShadow dx="0" dy="4" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.06"/>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
     </filter>
-    <marker id="arrowDark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#18181B"/>
-    </marker>
-    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#2D6A4F"/>
-    </marker>
     <style>
-      .sans { font-family: 'Inter', 'SF Pro Display', 'Helvetica Neue', Arial, sans-serif; }
-      .mono { font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, monospace; }
+      .sans { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace; }
     </style>
   </defs>
-  <rect width="1280" height="560" fill="#F7F8FA"/>
-  <rect width="1280" height="560" fill="url(#grid)"/>
+  <rect width="1280" height="540" fill="#F7F8FA"/>
+  <rect width="1280" height="540" fill="url(#grid)"/>
 
   <!-- Header -->
-  <rect x="44" y="34" width="292" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
-  <circle cx="62" cy="48" r="4.5" fill="#2D6A4F"/>
-  <text x="74" y="52.5" class="mono" font-size="11.5" font-weight="700" fill="#18181B">tarkh v1.3.0 · release highlights</text>
+  <circle cx="44" cy="38" r="5" fill="#2D6A4F"/>
+  <text x="58" y="42" class="mono" font-size="12" font-weight="600" fill="#52525B" letter-spacing="0.06em">TARKH v1.3.1 · QUANTA_CORE v6.3 · RELEASE HIGHLIGHTS</text>
+  <rect x="938" y="24" width="302" height="26" rx="8" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="1089" y="41" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#18181B">16 LANGUAGES · 0 CLOUD · 0 WI-FI DRAIN</text>
 
-  <rect x="976" y="34" width="260" height="28" rx="14" fill="#111111"/>
-  <text x="1106" y="52.5" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#FAFAFA">GALAXY S24 ULTRA · 12 GB · 0 SWAP</text>
+  <text x="40" y="84" class="sans" font-size="29" font-weight="800" fill="#111111" letter-spacing="-0.03em">Tarkh v1.3.1 — Qwen4 v6.3 Turbo, 4 Native Engines &amp; 16 Languages</text>
 
-  <text x="44" y="102" class="sans" font-size="30" font-weight="800" letter-spacing="-0.8" fill="#111111">Tarkh v1.3.0: Unpruned MoE, 32K Sparse KV &amp; Wireless Bridge</text>
-  <text x="44" y="128" class="sans" font-size="14.5" fill="#52525B">All metrics live-measured on Samsung Galaxy S24 Ultra (Snapdragon 8 Gen 3, 6T ARMv8.2 i8mm, Vulkan KGSL lock).</text>
-
-  <!-- Card 1: Qwen4-256E + Dec-7 SymQ2 MTP -->
-  <g filter="url(#cardShadow)">
-    <rect x="44" y="156" width="382" height="334" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <!-- 3 Pillar Cards -->
+  <g filter="url(#sh)">
+    <rect x="40" y="106" width="386" height="390" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+    <rect x="447" y="106" width="386" height="390" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+    <rect x="854" y="106" width="386" height="390" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
   </g>
-  <rect x="64" y="176" width="94" height="22" rx="11" fill="#EAF4EE"/>
-  <text x="111" y="191" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#2D6A4F">0% PRUNED</text>
-  <text x="168" y="191" class="mono" font-size="11" fill="#71717A">15.42 GiB · 256E</text>
-  <text x="64" y="224" class="sans" font-size="20" font-weight="800" fill="#111111">Qwen4-35B-A3B v2</text>
-  <text x="64" y="244" class="sans" font-size="12.5" fill="#52525B">Dec-7 SymQ2 MTP (246 MiB) + Native 40-Tensor QSA</text>
 
-  <line x1="64" y1="262" x2="406" y2="262" stroke="#E4E4E7"/>
-  <text x="64" y="294" class="sans" font-size="34" font-weight="800" fill="#111111">15.08 <tspan font-size="15" font-weight="600" fill="#71717A">tok/s</tspan></text>
-  <rect x="270" y="272" width="136" height="24" rx="12" fill="#EAF4EE"/>
-  <text x="338" y="288" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#2D6A4F">2.21× CODE EDIT</text>
+  <!-- CARD 1: Qwen4-35B-A3B v6.3 -->
+  <rect x="62" y="126" width="96" height="22" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="110" y="141" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#2D6A4F">0% PRUNED</text>
+  <text x="168" y="141" class="mono" font-size="11" fill="#71717A">Pi 5 16GB + S24 Ultra 12GB</text>
+  <text x="62" y="172" class="sans" font-size="20" font-weight="800" fill="#111111">Qwen4-35B-A3B (v6.3)</text>
+  <text x="62" y="191" class="sans" font-size="12" fill="#52525B">DOTPROD Blocks · 3-Stage Head · MTP KV-Sync · Vision</text>
 
-  <text x="64" y="330" class="mono" font-size="11.5" fill="#18181B">• Quality (5-Prompt): <tspan font-weight="700" fill="#2D6A4F">8.9 / 10</tspan> (+3.4 vs 96E)</text>
-  <text x="64" y="354" class="mono" font-size="11.5" fill="#18181B">• Pure MTP Python:   <tspan font-weight="700">10.91 t/s</tspan> (100% exact)</text>
-  <text x="64" y="378" class="mono" font-size="11.5" fill="#18181B">• Pure MTP Edit:     <tspan font-weight="700">9.00 t/s</tspan> (1.32× exact)</text>
-  <text x="64" y="402" class="mono" font-size="11.5" fill="#18181B">• 16K QSA Sparse:    <tspan font-weight="700">pp 28.0 · tg 6.56 t/s</tspan></text>
-  <text x="64" y="426" class="mono" font-size="11.5" fill="#18181B">• MTP RAM Saved:     <tspan font-weight="700" fill="#2D6A4F">-218.5 MiB</tspan> vs Q4K</text>
-  <rect x="64" y="446" width="342" height="28" rx="8" fill="#F4F4F5"/>
-  <text x="235" y="464" text-anchor="middle" class="mono" font-size="9.8" fill="#52525B">16K Needle PASS · 33 MiB Dual Checkpoints (12.9× TTFT)</text>
+  <text x="62" y="242" class="sans" font-size="38" font-weight="800" fill="#111111" letter-spacing="-0.03em">15.20<tspan font-size="16" font-weight="600" fill="#52525B"> tok/s</tspan></text>
+  <rect x="260" y="216" width="144" height="24" rx="7" fill="#111111"/>
+  <text x="332" y="232" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#FFFFFF">PI 5 · +95% vs v4</text>
 
-  <!-- Card 2: MiniCPM5-Hybrid8L + MSA2 -->
-  <g filter="url(#cardShadow)">
-    <rect x="449" y="156" width="382" height="334" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
-  </g>
-  <rect x="469" y="176" width="106" height="22" rx="11" fill="#EAF4EE"/>
-  <text x="522" y="191" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#2D6A4F">100% IN RAM</text>
-  <text x="585" y="191" class="mono" font-size="11" fill="#71717A">5.74 GiB · 160E</text>
-  <text x="469" y="224" class="sans" font-size="20" font-weight="800" fill="#111111">MiniCPM5-Hybrid8L</text>
-  <text x="469" y="244" class="sans" font-size="12.5" fill="#52525B">MiniMax MSA2 Sparse (k=64) + Lossless K8V4 KV</text>
+  <line x1="62" y1="262" x2="404" y2="262" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="62" y="288" class="mono" font-size="11.5" fill="#52525B">• Pi 5 Live SSE 1.0×:  <tspan font-weight="700" fill="#111111">14.41 t/s</tspan> (0.32s TTFT)</text>
+  <text x="62" y="314" class="mono" font-size="11.5" fill="#52525B">• S24U 256E Live SSE:  <tspan font-weight="700" fill="#111111">17.06 t/s</tspan> (+59.7% HB)</text>
+  <text x="62" y="340" class="mono" font-size="11.5" fill="#52525B">• S24U 256E Exact K=8: <tspan font-weight="700" fill="#111111">17.83 B=1 · 16.3 JSON</tspan></text>
+  <text x="62" y="366" class="mono" font-size="11.5" fill="#52525B">• S24U 96E-Turbo Peak: <tspan font-weight="700" fill="#111111">32.34 CLI · 25.7 Live</tspan></text>
+  <text x="62" y="392" class="mono" font-size="11.5" fill="#52525B">• S24U 96E Prefill:    <tspan font-weight="700" fill="#111111">67.02 t/s</tspan> (0 majflt)</text>
+  <text x="62" y="418" class="mono" font-size="11.5" fill="#52525B">• Native Vision ViT:   <tspan font-weight="700" fill="#111111">--mmproj</tspan> (2.93s Pi 5)</text>
 
-  <line x1="469" y1="262" x2="811" y2="262" stroke="#E4E4E7"/>
-  <text x="469" y="294" class="sans" font-size="34" font-weight="800" fill="#111111">24.13 <tspan font-size="15" font-weight="600" fill="#71717A">tok/s</tspan></text>
-  <rect x="679" y="272" width="132" height="24" rx="12" fill="#EAF4EE"/>
-  <text x="745" y="288" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#2D6A4F">3.23× AT 16K CTX</text>
+  <rect x="62" y="446" width="342" height="30" rx="8" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="233" y="465" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#18181B">5,900 MiB KGSL Lock · 0 Swap · 8.9/10 Quality</text>
 
-  <text x="469" y="330" class="mono" font-size="11.5" fill="#18181B">• Quality (5-Prompt): <tspan font-weight="700" fill="#2D6A4F">8.8 / 10</tspan> (+0.7 vs H4L)</text>
-  <text x="469" y="354" class="mono" font-size="11.5" fill="#18181B">• 8K MSA2 + K8V4:    <tspan font-weight="700">14.12 t/s</tspan> (2.91× vs FP16)</text>
-  <text x="469" y="378" class="mono" font-size="11.5" fill="#18181B">• 16K MSA2 (8% KV):  <tspan font-weight="700">15.69 t/s</tspan> · pp 30.1 t/s</text>
-  <text x="469" y="402" class="mono" font-size="11.5" fill="#18181B">• 32K MSA2 (5% KV):  <tspan font-weight="700">12.84 t/s</tspan> · pp 28.8 t/s</text>
-  <text x="469" y="426" class="mono" font-size="11.5" fill="#18181B">• Multi-Turn LCP:    <tspan font-weight="700" fill="#2D6A4F">16.4× TTFT</tspan> · 0 kB swap</text>
-  <rect x="469" y="446" width="342" height="28" rx="8" fill="#F4F4F5"/>
-  <text x="640" y="464" text-anchor="middle" class="mono" font-size="9.8" fill="#52525B">8K–32K Needle PASS · 5,876 MiB Vulkan Lock</text>
+  <!-- CARD 2: Nanbeige4.3 + MiniCPM5 + Inkling-2 + Gallery -->
+  <rect x="469" y="126" width="106" height="22" rx="6" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="522" y="141" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#18181B">4 C++ ENGINES</text>
+  <text x="585" y="141" class="mono" font-size="11" fill="#71717A">+ 10-Family Gallery</text>
+  <text x="469" y="172" class="sans" font-size="20" font-weight="800" fill="#111111">Nanbeige · MiniCPM5 · Inkling</text>
+  <text x="469" y="191" class="sans" font-size="12" fill="#52525B">Looped 44L · 32K MSA2 Sparse · 128K Q4 KV · 14/14 Gallery</text>
 
-  <!-- Card 3: Platform & UX Upgrades -->
-  <g filter="url(#cardShadow)">
-    <rect x="854" y="156" width="382" height="334" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
-  </g>
-  <rect x="874" y="176" width="122" height="22" rx="11" fill="#111111"/>
-  <text x="935" y="191" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#FAFAFA">ENGINE + APP</text>
-  <text x="1006" y="191" class="mono" font-size="11" fill="#71717A">28 C++ · 36 Flutter</text>
-  <text x="874" y="224" class="sans" font-size="20" font-weight="800" fill="#111111">Tarkh App &amp; Core</text>
-  <text x="874" y="244" class="sans" font-size="12.5" fill="#52525B">Swiss-Monochrome UI + Wireless Bridge + SelfSpec</text>
+  <text x="469" y="242" class="sans" font-size="38" font-weight="800" fill="#111111" letter-spacing="-0.03em">19.88<tspan font-size="16" font-weight="600" fill="#52525B"> tok/s</tspan></text>
+  <rect x="668" y="216" width="143" height="24" rx="7" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="739" y="232" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#2D6A4F">100% TOOL-CALL</text>
 
-  <line x1="874" y1="262" x2="1216" y2="262" stroke="#E4E4E7"/>
-  <text x="874" y="294" class="sans" font-size="34" font-weight="800" fill="#111111">3-Mode <tspan font-size="15" font-weight="600" fill="#71717A">API</tspan></text>
-  <rect x="1072" y="272" width="144" height="24" rx="12" fill="#EAF4EE"/>
-  <text x="1144" y="288" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#2D6A4F">USB · WI-FI · BT</text>
+  <line x1="469" y1="262" x2="811" y2="262" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="469" y="288" class="mono" font-size="11.5" fill="#52525B">• Nanbeige4.3-3B S24U: <tspan font-weight="700" fill="#111111">19.88 t/s</tspan> (80.4% macro)</text>
+  <text x="469" y="314" class="mono" font-size="11.5" fill="#52525B">• Nanbeige4.3-3B Pi 5: <tspan font-weight="700" fill="#111111">6.61 t/s</tspan> (3.46× DF2)</text>
+  <text x="469" y="340" class="mono" font-size="11.5" fill="#52525B">• MiniCPM5-15B Short:  <tspan font-weight="700" fill="#111111">24.13 t/s</tspan> (8.8/10)</text>
+  <text x="469" y="366" class="mono" font-size="11.5" fill="#52525B">• MiniCPM5 16K / 32K:  <tspan font-weight="700" fill="#111111">15.69 / 12.84 t/s</tspan></text>
+  <text x="469" y="392" class="mono" font-size="11.5" fill="#52525B">• Inkling-2-Mini 128K: <tspan font-weight="700" fill="#111111">19.3 t/s</tspan> (0 MiB spill)</text>
+  <text x="469" y="418" class="mono" font-size="11.5" fill="#52525B">• Agent Gallery (14/14):<tspan font-weight="700" fill="#2D6A4F"> +11.6..+35.6 TPAI</tspan></text>
 
-  <text x="874" y="330" class="mono" font-size="11.5" fill="#18181B">• Vulkan KGSL Lock:  <tspan font-weight="700" fill="#2D6A4F">+18% BW</tspan> · 0 kB ZRAM</text>
-  <text x="874" y="354" class="mono" font-size="11.5" fill="#18181B">• OpenAI tool_calls: <tspan font-weight="700">OpenCode / Claude / Cline</tspan></text>
-  <text x="874" y="378" class="mono" font-size="11.5" fill="#18181B">• Camera Vision:     <tspan font-weight="700">768 / 1024 / 1536 px JPEG</tspan></text>
-  <text x="874" y="402" class="mono" font-size="11.5" fill="#18181B">• Inkling SelfSpec:  <tspan font-weight="700">89.5–92.6%</tspan> accept (p1 LoRA)</text>
-  <text x="874" y="426" class="mono" font-size="11.5" fill="#18181B">• Wireless Bridge:   <tspan font-weight="700" fill="#2D6A4F">mDNS + TKBT v1</tspan> RFCOMM</text>
-  <rect x="874" y="446" width="342" height="28" rx="8" fill="#111111"/>
-  <text x="1045" y="464" text-anchor="middle" class="mono" font-size="10.5" fill="#FAFAFA">28/28 C++ · 36/36 Flutter · TKBT Self-Test PASS</text>
+  <rect x="469" y="446" width="342" height="30" rx="8" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="640" y="465" text-anchor="middle" class="mono" font-size="11" font-weight="600" fill="#18181B">Beats Unsloth Dynamic 2.0 on 14/14 Mobile Pairs</text>
+
+  <!-- CARD 3: 16 Languages + Continuity + Rust Desktop -->
+  <rect x="876" y="126" width="110" height="22" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="931" y="141" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#2D6A4F">16 LANGUAGES</text>
+  <text x="996" y="141" class="mono" font-size="11" fill="#71717A">App · Web · Desktop</text>
+  <text x="876" y="172" class="sans" font-size="20" font-weight="800" fill="#111111">Global UI &amp; Continuity</text>
+  <text x="876" y="191" class="sans" font-size="12" fill="#52525B">1-Tap Language Switcher · USB-C Web · Bluetooth · Rust</text>
+
+  <text x="876" y="242" class="sans" font-size="38" font-weight="800" fill="#111111" letter-spacing="-0.03em">19.68<tspan font-size="16" font-weight="600" fill="#52525B"> MB</tspan></text>
+  <rect x="1062" y="216" width="156" height="24" rx="7" fill="#111111"/>
+  <text x="1140" y="232" text-anchor="middle" class="mono" font-size="10.5" font-weight="700" fill="#FFFFFF">SLIM ARM64 APK</text>
+
+  <line x1="876" y1="262" x2="1218" y2="262" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="876" y="288" class="mono" font-size="11.5" fill="#52525B">• East Asia:  <tspan font-weight="700" fill="#111111">简体中文 · 繁體 · 日本語 · 한국어</tspan></text>
+  <text x="876" y="314" class="mono" font-size="11.5" fill="#52525B">• S/SE Asia:  <tspan font-weight="700" fill="#111111">VI · ID · ไทย · हिन्दी · العربية RTL</tspan></text>
+  <text x="876" y="340" class="mono" font-size="11.5" fill="#52525B">• Europe/US:  <tspan font-weight="700" fill="#111111">EN · FR · ES · PT · RU · DE · IT</tspan></text>
+  <text x="876" y="366" class="mono" font-size="11.5" fill="#52525B">• Continuity: <tspan font-weight="700" fill="#111111">USB-C PC + Bluetooth Tablet</tspan></text>
+  <text x="876" y="392" class="mono" font-size="11.5" fill="#52525B">• Desktop:    <tspan font-weight="700" fill="#111111">700 KB Rust</tspan> (KV Cache % HUD)</text>
+  <text x="876" y="418" class="mono" font-size="11.5" fill="#52525B">• Docs Hub:   <tspan font-weight="700" fill="#111111">39 localized guides</tspan> (docs/i18n/)</text>
+
+  <rect x="876" y="446" width="342" height="30" rx="8" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="1047" y="465" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#18181B">Auto-Detect Locale · codec=full · Apple CI Green</text>
 
   <!-- Footer -->
-  <text x="44" y="534" class="mono" font-size="11" fill="#71717A">Tarkh v1.3.0 · Pure on-device C++17 ARM64 NEON/i8mm + Vulkan KGSL + Flutter Swiss-Monochrome Studio</text>
-  <text x="1236" y="534" text-anchor="end" class="mono" font-size="11" fill="#71717A">rubentorney.com · RTorney HF</text>
+  <text x="40" y="522" class="mono" font-size="11" fill="#71717A">github.com/RubenTorney/tarkh · hf.co/RTorney · Apache-2.0 · 100% Local On-Device · Zero Cloud · Zero Telemetry</text>
 </svg>

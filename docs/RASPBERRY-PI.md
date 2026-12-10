@@ -11,9 +11,9 @@ Run **`Qwen4-35B-A3B` (`0%` pruned `256E-Unpruned`) up to `15.20 tok/s`** and **
 
 ---
 
-## Supported Boards & Prebuilt Static Binaries (`v1.3.0`)
+## Supported Boards & Prebuilt Static Binaries (`v1.3.1`)
 
-`tarkh-desktop v1.3.0` is written in pure Rust `std` (zero external crates) and compiles to a **100% static musl `<700 KB` binary (`~6 MiB RSS`)** with live **`⚡ KV Cache %`** telemetry and zero glibc version coupling:
+`tarkh-desktop v1.3.1` is written in pure Rust `std` (zero external crates) and compiles to a **100% static musl `<700 KB` binary (`~6 MiB RSS`)** with live **`⚡ KV Cache %`** telemetry and zero glibc version coupling:
 
 | Raspberry Pi OS | Architecture | Prebuilt Binary | Size |
 |---|---|---|---:|
@@ -25,7 +25,7 @@ Run **`Qwen4-35B-A3B` (`0%` pruned `256E-Unpruned`) up to `15.20 tok/s`** and **
 
 ## Option A — Native `Qwen4-35B-A3B` & `Nanbeige4.3-3B` Local Inference on Raspberry Pi 5 (16 GB)
 
-On a **16 GB Raspberry Pi 5** (4× ARM Cortex-A76 `armv8.2-a+fp16+dotprod` @ `2.4 GHz`, `performance` governor), compile and run **`quanta_core`** natively on the Pi alongside `tarkh-desktop v1.3.0` — **no smartphone and no Bluetooth required**:
+On a **16 GB Raspberry Pi 5** (4× ARM Cortex-A76 `armv8.2-a+fp16+dotprod` @ `2.4 GHz`, `performance` governor), compile and run **`quanta_core`** natively on the Pi alongside `tarkh-desktop v1.3.1` — **no smartphone and no Bluetooth required**:
 
 ```bash
 # 1. Compile native ARMv8.2+DOTPROD quanta_core (v6.3 engine) on Pi 5
@@ -135,7 +135,7 @@ tarkh-desktop --host 0.0.0.0 --port 4173 --gateway-port 8081 --backend http://12
 ### Building Prebuilt Static Pi Binaries from Any Linux PC
 
 ```bash
-./bin/build-desktop-release.sh dist/desktop-v1.3.0
+./bin/build-desktop-release.sh dist/desktop-v1.3.1
 ```
 
-Requires only `rustup` (`rustc` + bundled `rust-lld`) — produces static musl binaries for `x86_64` (`637 KB`), `aarch64` (`684 KB`), and `armv7` (`659 KB`) with zero external C cross-toolchains.
+Requires only `rustup` (`rustc` + bundled `rust-lld`) — produces static musl binaries for `x86_64` (`700 KB`), `aarch64` (`684 KB`), and `armv7` (`659 KB`) with zero external C cross-toolchains.

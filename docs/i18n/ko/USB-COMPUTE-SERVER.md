@@ -1,31 +1,31 @@
-# 스마트폰을 컴퓨트 서버로 활용하기 — USB-C Web UI, Tarkh Desktop 및 Bluetooth Continuity (`v1.3.0`)
+# 스마트폰을 컴퓨트 서버로 활용하기 — USB-C Web UI, Tarkh Desktop 및 Bluetooth Continuity (`v1.3.1`)
 
-**Tarkh `v1.3.0`**은 최신 Android 스마트폰을 **100% 프라이빗 · 제로 클라우드 · OpenAI 호환 모바일 컴퓨트 및 에이전트 서버**로 탈바꿈시킵니다(고정 포트 `:8080`, 영구 및 교체 가능한 Bearer API 키, **네이티브 OpenAI `tools`/`tool_calls`**, 내장 **무설치 Web UI + 모델 갤러리**, **루팅 없이 최대 `6.06 GiB` Vulkan KGSL 스왑 불가 RAM 고정**). **4가지 네이티브 모바일 엔진(`Nanbeige4.3-3B`, `Qwen4-35B-A3B`, `MiniCPM5-15B-A2.5B`, `Inkling-2-Mini`)**과 전체 **Tarkh 모바일 에이전트 갤러리**를 지원합니다.
+**Tarkh `v1.3.1`**은 최신 Android 스마트폰을 **100% 프라이빗 · 제로 클라우드 · OpenAI 호환 모바일 컴퓨트 및 에이전트 서버**로 탈바꿈시킵니다(고정 포트 `:8080`, 영구 및 교체 가능한 Bearer API 키, **네이티브 OpenAI `tools`/`tool_calls`**, 내장 **무설치 Web UI + 모델 갤러리**, **루팅 없이 최대 `6.06 GiB` Vulkan KGSL 스왑 불가 RAM 고정**). **4가지 네이티브 모바일 엔진(`Nanbeige4.3-3B`, `Qwen4-35B-A3B`, `MiniCPM5-15B-A2.5B`, `Inkling-2-Mini`)**과 전체 **Tarkh 모바일 에이전트 갤러리**를 지원합니다.
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.0 Continuity 및 컴퓨트 서버 아키텍처 — USB-C Web UI, Tarkh Desktop, Bluetooth 태블릿 페어링, Raspberry Pi 5" />
+  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity 및 컴퓨트 서버 아키텍처 — USB-C Web UI, Tarkh Desktop, Bluetooth 태블릿 페어링, Raspberry Pi 5" />
 </p>
 
 ---
 
 ## 모드 선택 (모델 재로드 없이 전환!)
 
-Tarkh `v1.3.0`에서 `quanta_core`는 **항상 `127.0.0.1:8080`에만 엄격히 바인딩**되며, 모든 `/v1/*` 호출에 대해 Bearer API 키 인증을 적용합니다.
+Tarkh `v1.3.1`에서 `quanta_core`는 **항상 `127.0.0.1:8080`에만 엄격히 바인딩**되며, 모든 `/v1/*` 호출에 대해 Bearer API 키 인증을 적용합니다.
 
 | 모드 | 접속 위치 | 지연 시간 / 배터리 | 추천 용도 |
 |---|---|---|---|
 | **모드 1 · USB-C Web UI + 갤러리** | `adb forward` 후 PC 브라우저에서 `http://127.0.0.1:8080/` | `<0.3 ms` · 무설치 | 즉시 브라우저 채팅 + PC에서 스마트폰 모델 전환 |
-| **모드 2 · `tarkh-desktop` 헤비 클라이언트** | `./tarkh-desktop-linux-x86_64` (`637 KB` 정적 Rust) | `<0.3 ms` · `⚡ KV Cache %` | 멀티 파일 로컬 코드 에디터 + `@file` 컨텍스트 고정 + LAN 게이트웨이 |
+| **모드 2 · `tarkh-desktop` 헤비 클라이언트** | `./tarkh-desktop-linux-x86_64` (`700 KB` 정적 Rust) | `<0.3 ms` · `⚡ KV Cache %` | 멀티 파일 로컬 코드 에디터 + `@file` 컨텍스트 고정 + LAN 게이트웨이 |
 | **모드 3 · Bluetooth Continuity (스마트폰 ↔ 태블릿 / PC)** | **Tarkh Continuity (`Host \| Client`)** 또는 `bin/tarkh-bridge.py --bt` | `~15 ms` · 저전력, **Wi-Fi 소모 없음** | 스마트폰을 주머니에 두거나 45W PD 충전 중 삼성 태블릿/노트북 구동 |
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI 라이트 모드" /></a><br/>
+      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI 라이트 모드" /></a><br/>
       <sub><b>USB-C Web UI (무설치)</b> — 둥근 플로팅 배너 + 실시간 스트리밍 채팅 · <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">1.0× MP4 보기</a></sub>
     </td>
     <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI 모델 갤러리" /><br/>
+      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI 모델 갤러리" /><br/>
       <sub><b>내장 Web 모델 갤러리</b> — PC 브라우저에서 로드된 모델을 바로 전환</sub>
     </td>
   </tr>
@@ -64,7 +64,7 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <API_KEY>"
 
 ---
 
-### 모드 2 — `tarkh-desktop v1.3.0` (순수 Rust 헤비 클라이언트, `637 KB`)
+### 모드 2 — `tarkh-desktop v1.3.1` (순수 Rust 헤비 클라이언트, `700 KB`)
 
 스마트폰에 직접 연결되는 초경량 스위스 모노크롬 데스크톱 워크스페이스를 실행합니다(실시간 **`⚡ KV Cache %`** 텔레메트리, `@file` 컨텍스트 고정, Think OFF 기본값 및 라이트/다크 테마 지원):
 

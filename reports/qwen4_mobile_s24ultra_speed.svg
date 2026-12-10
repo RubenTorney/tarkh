@@ -1,129 +1,147 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 590" width="1240" height="590">
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
   <defs>
-    <linearGradient id="bgw9" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#060a14"/>
-      <stop offset="55%" stop-color="#0d1527"/>
-      <stop offset="100%" stop-color="#090f1d"/>
-    </linearGradient>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.7" opacity="0.48"/>
+    </pattern>
+    <filter id="sh" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <style>
+      .sans { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace; }
+    </style>
   </defs>
+  <rect width="1280" height="720" fill="#F7F8FA"/>
+  <rect width="1280" height="720" fill="url(#grid)"/>
 
-  <rect width="1240" height="590" rx="18" fill="url(#bgw9)"/>
-  <rect x="1" y="1" width="1238" height="588" rx="17" fill="none" stroke="#1e293b" stroke-width="1.5"/>
+  <!-- Top Header -->
+  <circle cx="44" cy="40" r="5" fill="#2D6A4F"/>
+  <text x="58" y="44" class="mono" font-size="12" font-weight="600" fill="#52525B" letter-spacing="0.06em">TARKH v1.3.1 · QUANTA_CORE v6.3 · GALAXY S24 ULTRA (12 GB · SNAPDRAGON 8 GEN 3 i8mm)</text>
+  <rect x="1116" y="26" width="124" height="26" rx="8" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="1178" y="43" text-anchor="middle" class="mono" font-size="11.5" font-weight="600" fill="#18181B">rubentorney.com</text>
 
-  <!-- Header -->
-  <rect x="28" y="22" width="182" height="24" rx="12" fill="#064e3b" stroke="#10b981" stroke-width="1"/>
-  <text x="119" y="38" fill="#6ee7b7" font-size="11" font-weight="800" text-anchor="middle" font-family="Inter,system-ui,sans-serif">TARKH v1.1 · WAVE 9</text>
-  <text x="224" y="41" fill="#f8fafc" font-size="22" font-weight="800" font-family="Inter,system-ui,sans-serif">Qwen4-35B-A3B Mobile — Galaxy S24 Ultra (12 GB) &amp; 8 GB GPU</text>
-  <text x="30" y="68" fill="#94a3b8" font-size="13" font-family="Inter,system-ui,sans-serif">Zero-RAM Pre-Packed TileQ4_0_4r (-949 MiB) · L1D-Tiled ARMv8.6 i8mm · Pre-Packed DFlash2 (212 MiB, 0.00s load) · FP16 DeltaNet · 0 Swap</text>
+  <text x="40" y="88" class="sans" font-size="30" font-weight="800" fill="#111111" letter-spacing="-0.03em">Qwen4-35B-A3B Mobile — quanta_core v6.3 on Galaxy S24 Ultra (12 GB)</text>
 
-  <!-- KPI Top Strip -->
-  <rect x="28" y="80" width="286" height="20" rx="6" fill="#0b1325"/>
-  <text x="38" y="94" fill="#34d399" font-size="11" font-weight="700" font-family="Inter,system-ui,sans-serif">● 0.06–0.16s Cold Load (10.10 GiB)</text>
-  <rect x="326" y="80" width="290" height="20" rx="6" fill="#0b1325"/>
-  <text x="336" y="94" fill="#fbbf24" font-size="11" font-weight="700" font-family="Inter,system-ui,sans-serif">● 57.99 tok/s Prefill (+39.8% vs Wave 7)</text>
-  <rect x="628" y="80" width="286" height="20" rx="6" fill="#0b1325"/>
-  <text x="638" y="94" fill="#38bdf8" font-size="11" font-weight="700" font-family="Inter,system-ui,sans-serif">● 2.02× Live HTTP Server Speedup</text>
-  <rect x="926" y="80" width="286" height="20" rx="6" fill="#0b1325"/>
-  <text x="936" y="94" fill="#c084fc" font-size="11" font-weight="700" font-family="Inter,system-ui,sans-serif">● -949 MiB RssAnon · VmSwap = 0</text>
+  <!-- 3 KPI Cards -->
+  <g filter="url(#sh)">
+    <rect x="40" y="108" width="384" height="104" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+    <rect x="448" y="108" width="384" height="104" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+    <rect x="856" y="108" width="384" height="104" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  </g>
 
-  <!-- Left Panel -->
-  <rect x="28" y="110" width="612" height="450" rx="14" fill="#0f172a" stroke="#1e293b"/>
-  <text x="48" y="136" fill="#fbbf24" font-size="14" font-weight="800" font-family="Inter,system-ui,sans-serif">Samsung Galaxy S24 Ultra (12 GB LPDDR5X · Snapdragon 8 Gen 3)</text>
-  <text x="48" y="155" fill="#94a3b8" font-size="11.5" font-family="Inter,system-ui,sans-serif">96E-Turbo-Q4Core-Q2-PV (4.74 GiB active + 5.36 GiB Flash PLE) · 6 perf cores · 1.7 MiB C++ binary</text>
-  
-        <defs><linearGradient id="w9bar0" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#f59e0b"/><stop offset="100%" stop-color="#fbbf24"/></linearGradient></defs>
-        <text x="48" y="178" fill="#e2e8f0" font-size="12.5" font-weight="700" font-family="Inter,system-ui,sans-serif">Prefill pp256 (L1D-Tiled i8mm · 0 MiB extra RAM)</text>
-        <text x="610" y="178" fill="#94a3b8" font-size="10.5" text-anchor="end" font-family="Inter,system-ui,sans-serif">+39.8% vs Wave 7 (41.47)</text>
-        <rect x="48" y="186" width="442" height="22" rx="6" fill="#1e293b"/>
-        <rect x="48" y="186" width="413.4" height="22" rx="6" fill="url(#w9bar0)"/>
-        <text x="504" y="202" fill="#f8fafc" font-size="13.5" font-weight="800" font-family="Inter,system-ui,sans-serif">57.99 tok/s</text>
-        
-        <defs><linearGradient id="w9bar1" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#06b6d4"/><stop offset="100%" stop-color="#22d3ee"/></linearGradient></defs>
-        <text x="48" y="242" fill="#e2e8f0" font-size="12.5" font-weight="700" font-family="Inter,system-ui,sans-serif">Zero-RAM Suffix Wide-32 (0 MiB draft RAM)</text>
-        <text x="610" y="242" fill="#94a3b8" font-size="10.5" text-anchor="end" font-family="Inter,system-ui,sans-serif">92.8% acc · 96/96 bit-exact</text>
-        <rect x="48" y="250" width="442" height="22" rx="6" fill="#1e293b"/>
-        <rect x="48" y="250" width="218.8" height="22" rx="6" fill="url(#w9bar1)"/>
-        <text x="504" y="266" fill="#f8fafc" font-size="13.5" font-weight="800" font-family="Inter,system-ui,sans-serif">30.69 tok/s</text>
-        
-        <defs><linearGradient id="w9bar2" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#10b981"/><stop offset="100%" stop-color="#34d399"/></linearGradient></defs>
-        <text x="48" y="306" fill="#e2e8f0" font-size="12.5" font-weight="700" font-family="Inter,system-ui,sans-serif">Live HTTP Server + Pre-Packed DFlash2 (212 MiB)</text>
-        <text x="610" y="306" fill="#94a3b8" font-size="10.5" text-anchor="end" font-family="Inter,system-ui,sans-serif">2.02× vs Wave 7 HTTP (14.27)</text>
-        <rect x="48" y="314" width="442" height="22" rx="6" fill="#1e293b"/>
-        <rect x="48" y="314" width="205.6" height="22" rx="6" fill="url(#w9bar2)"/>
-        <text x="504" y="330" fill="#f8fafc" font-size="13.5" font-weight="800" font-family="Inter,system-ui,sans-serif">28.84 tok/s</text>
-        
-        <defs><linearGradient id="w9bar3" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#60a5fa"/></linearGradient></defs>
-        <text x="48" y="370" fill="#e2e8f0" font-size="12.5" font-weight="700" font-family="Inter,system-ui,sans-serif">CLI Peak + Pre-Packed DFlash2 (spec-k=3, c=0.55)</text>
-        <text x="610" y="370" fill="#94a3b8" font-size="10.5" text-anchor="end" font-family="Inter,system-ui,sans-serif">81.8–92.6% acc · 0.00s load</text>
-        <rect x="48" y="378" width="442" height="22" rx="6" fill="#1e293b"/>
-        <rect x="48" y="378" width="189.3" height="22" rx="6" fill="url(#w9bar3)"/>
-        <text x="504" y="394" fill="#f8fafc" font-size="13.5" font-weight="800" font-family="Inter,system-ui,sans-serif">26.56 tok/s</text>
-        
-        <defs><linearGradient id="w9bar4" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="#8b5cf6"/><stop offset="100%" stop-color="#a78bfa"/></linearGradient></defs>
-        <text x="48" y="434" fill="#e2e8f0" font-size="12.5" font-weight="700" font-family="Inter,system-ui,sans-serif">CLI Plain Decode (B=1 · FP16 DeltaNet + K8V4)</text>
-        <text x="610" y="434" fill="#94a3b8" font-size="10.5" text-anchor="end" font-family="Inter,system-ui,sans-serif">0.06s load · 82.5 MiB RssAnon</text>
-        <rect x="48" y="442" width="442" height="22" rx="6" fill="#1e293b"/>
-        <rect x="48" y="442" width="151.8" height="22" rx="6" fill="url(#w9bar4)"/>
-        <text x="504" y="458" fill="#f8fafc" font-size="13.5" font-weight="800" font-family="Inter,system-ui,sans-serif">21.30 tok/s</text>
-        
+  <!-- KPI 1 -->
+  <text x="64" y="136" class="mono" font-size="11" font-weight="600" fill="#71717A" letter-spacing="0.06em">PREFILL pp128 · 96E-TURBO (prepack=1)</text>
+  <text x="64" y="178" class="sans" font-size="38" font-weight="800" fill="#111111" letter-spacing="-0.03em">67.02<tspan font-size="18" font-weight="600" fill="#52525B"> tok/s</tspan></text>
+  <rect x="308" y="150" width="96" height="24" rx="7" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="356" y="166" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#2D6A4F">0 MAJFLT</text>
+  <text x="64" y="199" class="mono" font-size="11" fill="#52525B">10.10 GiB · pp256 55.2 t/s · TileQ4_0_4r i8mm</text>
 
-  <rect x="48" y="514" width="572" height="32" rx="8" fill="#0b1222" stroke="#1e293b"/>
-  <text x="334" y="534" fill="#cbd5e1" font-size="11" text-anchor="middle" font-family="Inter,system-ui,sans-serif">
-    <tspan fill="#34d399" font-weight="700">3.26× total decode gain</tspan> Wave 5 (9.40) → Wave 9 (30.69)  ·  <tspan fill="#38bdf8" font-weight="700">100% bit-exact</tspan> greedy T=0  ·  <tspan fill="#fbbf24" font-weight="700">0 MB</tspan> PLE RAM
-  </text>
+  <!-- KPI 2 -->
+  <text x="472" y="136" class="mono" font-size="11" font-weight="600" fill="#71717A" letter-spacing="0.06em">PEAK DECODE · 96E-TURBO (CLI / LIVE)</text>
+  <text x="472" y="178" class="sans" font-size="38" font-weight="800" fill="#111111" letter-spacing="-0.03em">32.34<tspan font-size="18" font-weight="600" fill="#52525B"> tok/s</tspan></text>
+  <rect x="700" y="150" width="112" height="24" rx="7" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="756" y="166" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#2D6A4F">25.73 LIVE</text>
+  <text x="472" y="199" class="mono" font-size="11" fill="#52525B">+56.4% Live HTTP MTP (14.27 → 22.32 Exact)</text>
 
-  <!-- Right Panel Top: Evolution -->
-  <rect x="656" y="110" width="556" height="282" rx="14" fill="#0f172a" stroke="#1e293b"/>
-  <text x="676" y="136" fill="#34d399" font-size="14" font-weight="800" font-family="Inter,system-ui,sans-serif">Tarkh Engine Evolution on Galaxy S24 Ultra (Decode tok/s)</text>
-  <text x="676" y="154" fill="#94a3b8" font-size="11" font-family="Inter,system-ui,sans-serif">HTTP Live Server doubled (14.27 → 28.84 t/s) while eliminating 949 MiB of heap copies</text>
-  <line x1="692" y1="332" x2="1176" y2="332" stroke="#334155" stroke-width="1.2"/>
-  <polyline points="732.3,287.9 813.0,263.3 893.7,265.0 974.3,209.4 1055.0,196.6 1135.7,187.9" fill="none" stroke="#34d399" stroke-width="2" stroke-dasharray="4,3" opacity="0.65"/>
-  
-        <rect x="706.3" y="287.9" width="52" height="44.1" rx="7" fill="#64748b" opacity="0.9"/>
-        <text x="732.3" y="279.9" fill="#f8fafc" font-size="12.5" font-weight="800" text-anchor="middle" font-family="Inter,system-ui,sans-serif">9.40</text>
-        <text x="732.3" y="349" fill="#e2e8f0" font-size="10.5" font-weight="700" text-anchor="middle" font-family="Inter,system-ui,sans-serif">Wave 5</text>
-        <text x="732.3" y="363" fill="#94a3b8" font-size="9.5" text-anchor="middle" font-family="Inter,system-ui,sans-serif">128E Q2</text>
-        
-        <rect x="787.0" y="263.3" width="52" height="68.7" rx="7" fill="#38bdf8" opacity="0.9"/>
-        <text x="813.0" y="255.3" fill="#f8fafc" font-size="12.5" font-weight="800" text-anchor="middle" font-family="Inter,system-ui,sans-serif">14.62</text>
-        <text x="813.0" y="349" fill="#e2e8f0" font-size="10.5" font-weight="700" text-anchor="middle" font-family="Inter,system-ui,sans-serif">Wave 6</text>
-        <text x="813.0" y="363" fill="#94a3b8" font-size="9.5" text-anchor="middle" font-family="Inter,system-ui,sans-serif">128E i8mm</text>
-        
-        <rect x="867.7" y="265.0" width="52" height="67.0" rx="7" fill="#8b5cf6" opacity="0.9"/>
-        <text x="893.7" y="257.0" fill="#f8fafc" font-size="12.5" font-weight="800" text-anchor="middle" font-family="Inter,system-ui,sans-serif">14.27</text>
-        <text x="893.7" y="349" fill="#e2e8f0" font-size="10.5" font-weight="700" text-anchor="middle" font-family="Inter,system-ui,sans-serif">Wave 7</text>
-        <text x="893.7" y="363" fill="#94a3b8" font-size="9.5" text-anchor="middle" font-family="Inter,system-ui,sans-serif">HTTP MTP</text>
-        
-        <rect x="948.3" y="209.4" width="52" height="122.6" rx="7" fill="#f59e0b" opacity="0.9"/>
-        <text x="974.3" y="201.4" fill="#f8fafc" font-size="12.5" font-weight="800" text-anchor="middle" font-family="Inter,system-ui,sans-serif">26.11</text>
-        <text x="974.3" y="349" fill="#e2e8f0" font-size="10.5" font-weight="700" text-anchor="middle" font-family="Inter,system-ui,sans-serif">Wave 7</text>
-        <text x="974.3" y="363" fill="#94a3b8" font-size="9.5" text-anchor="middle" font-family="Inter,system-ui,sans-serif">CLI MTP</text>
-        
-        <rect x="1029.0" y="196.6" width="52" height="135.4" rx="7" fill="#10b981" opacity="0.9"/>
-        <text x="1055.0" y="188.6" fill="#f8fafc" font-size="12.5" font-weight="800" text-anchor="middle" font-family="Inter,system-ui,sans-serif">28.84</text>
-        <text x="1055.0" y="349" fill="#e2e8f0" font-size="10.5" font-weight="700" text-anchor="middle" font-family="Inter,system-ui,sans-serif">Wave 9</text>
-        <text x="1055.0" y="363" fill="#94a3b8" font-size="9.5" text-anchor="middle" font-family="Inter,system-ui,sans-serif">HTTP DF2</text>
-        
-        <rect x="1109.7" y="187.9" width="52" height="144.1" rx="7" fill="#22d3ee" opacity="0.9"/>
-        <text x="1135.7" y="179.9" fill="#f8fafc" font-size="12.5" font-weight="800" text-anchor="middle" font-family="Inter,system-ui,sans-serif">30.69</text>
-        <text x="1135.7" y="349" fill="#e2e8f0" font-size="10.5" font-weight="700" text-anchor="middle" font-family="Inter,system-ui,sans-serif">Wave 9</text>
-        <text x="1135.7" y="363" fill="#94a3b8" font-size="9.5" text-anchor="middle" font-family="Inter,system-ui,sans-serif">Suffix W32</text>
-        
+  <!-- KPI 3 -->
+  <text x="880" y="136" class="mono" font-size="11" font-weight="600" fill="#71717A" letter-spacing="0.06em">256E-UNPRUNED (15.42 GiB · 0% PRUNED)</text>
+  <text x="880" y="178" class="sans" font-size="38" font-weight="800" fill="#111111" letter-spacing="-0.03em">17.06<tspan font-size="18" font-weight="600" fill="#52525B"> tok/s</tspan></text>
+  <rect x="1106" y="150" width="114" height="24" rx="7" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="1163" y="166" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#2D6A4F">0% PRUNED</text>
+  <text x="880" y="199" class="mono" font-size="11" fill="#52525B">17.83 B=1 · 16.68 Py / 17.06 Math (+38–60%)</text>
 
-  <!-- Right Panel Bottom: Desktop 8GB GPU Bonus -->
-  <rect x="656" y="406" width="556" height="154" rx="14" fill="#0f172a" stroke="#1e293b"/>
-  <text x="676" y="432" fill="#38bdf8" font-size="13.5" font-weight="800" font-family="Inter,system-ui,sans-serif">Desktop / Laptop GPU Bonus — Fits in 8 GB VRAM (128E-Q2-PV · 6.54 GiB)</text>
-  <text x="676" y="450" fill="#94a3b8" font-size="11" font-family="Inter,system-ui,sans-serif">Measured on 1× RTX 3090 (280W PL, llama.cpp CUDA) · Zero CPU offload</text>
+  <!-- Two Main Benchmark Cards -->
+  <g filter="url(#sh)">
+    <rect x="40" y="232" width="586" height="432" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+    <rect x="654" y="232" width="586" height="432" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  </g>
 
-  <rect x="676" y="466" width="164" height="76" rx="10" fill="#0b1222" stroke="#1e293b"/>
-  <text x="758" y="498" fill="#f59e0b" font-size="22" font-weight="800" text-anchor="middle" font-family="Inter,system-ui,sans-serif">4,546 t/s</text>
-  <text x="758" y="520" fill="#cbd5e1" font-size="10.5" text-anchor="middle" font-family="Inter,system-ui,sans-serif">Prefill pp2048 (d=0)</text>
+  <!-- Left Panel Header -->
+  <text x="64" y="264" class="sans" font-size="17" font-weight="700" fill="#111111">Qwen4-35B-A3B · 96E-Turbo (10.10 GiB)</text>
+  <text x="64" y="284" class="mono" font-size="11" fill="#71717A">100% RAM-resident LRU (3,840 slots) · prepack=1 · Live HTTP SSE &amp; CLI</text>
+  <line x1="64" y1="296" x2="602" y2="296" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="64" y="327" class="sans" font-size="12.5" font-weight="500" fill="#18181B">Wave 7 Live HTTP MTP (old)</text>
+  <rect x="64" y="335" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="64" y="335" width="186" height="14" rx="5" fill="#D4D4D8"/>
+  <text x="518" y="346" class="mono" font-size="12.5" font-weight="600" fill="#111111">14.27 t/s</text>
+  <text x="64" y="381" class="sans" font-size="12.5" font-weight="500" fill="#18181B">v6.3 CLI Plain B=1 (Exact)</text>
+  <rect x="512" y="368" width="84" height="19" rx="6" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="554" y="381" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#52525B">0 majflt</text>
+  <rect x="64" y="389" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="64" y="389" width="257" height="14" rx="5" fill="#A1A1AA"/>
+  <text x="518" y="400" class="mono" font-size="12.5" font-weight="600" fill="#111111">19.75 t/s</text>
+  <text x="64" y="435" class="sans" font-size="12.5" font-weight="500" fill="#18181B">v6.3 Live HTTP MTP (K=8 Exact)</text>
+  <rect x="512" y="422" width="84" height="19" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="554" y="435" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#2D6A4F">+56% vs W7</text>
+  <rect x="64" y="443" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="64" y="443" width="290" height="14" rx="5" fill="#52525B"/>
+  <text x="518" y="454" class="mono" font-size="12.5" font-weight="600" fill="#111111">22.32 t/s</text>
+  <text x="64" y="489" class="sans" font-size="12.5" font-weight="500" fill="#18181B">v6.3 Live HTTP MTP (Flat-6)</text>
+  <rect x="512" y="476" width="84" height="19" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="554" y="489" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#2D6A4F">0 swap</text>
+  <rect x="64" y="497" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="64" y="497" width="312" height="14" rx="5" fill="#3F3F46"/>
+  <text x="518" y="508" class="mono" font-size="12.5" font-weight="600" fill="#111111">24.02 t/s</text>
+  <text x="64" y="543" class="sans" font-size="12.5" font-weight="500" fill="#18181B">v6.3 Live HTTP DFlash2 (Exact)</text>
+  <rect x="512" y="530" width="84" height="19" rx="6" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="554" y="543" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#52525B">0.14s TTFT</text>
+  <rect x="64" y="551" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="64" y="551" width="334" height="14" rx="5" fill="#27272A"/>
+  <text x="518" y="562" class="mono" font-size="12.5" font-weight="600" fill="#111111">25.73 t/s</text>
+  <text x="64" y="597" class="sans" font-size="12.5" font-weight="700" fill="#18181B">v6.3 CLI MTP k=4 + Flat-6</text>
+  <rect x="512" y="584" width="84" height="19" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="554" y="597" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#2D6A4F">85.7% acc</text>
+  <rect x="64" y="605" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="64" y="605" width="420" height="14" rx="5" fill="#111111"/>
+  <text x="518" y="616" class="mono" font-size="12.5" font-weight="700" fill="#111111">32.34 t/s</text>
 
-  <rect x="852" y="466" width="164" height="76" rx="10" fill="#0b1222" stroke="#1e293b"/>
-  <text x="934" y="498" fill="#34d399" font-size="22" font-weight="800" text-anchor="middle" font-family="Inter,system-ui,sans-serif">168.0 t/s</text>
-  <text x="934" y="520" fill="#cbd5e1" font-size="10.5" text-anchor="middle" font-family="Inter,system-ui,sans-serif">Decode + MTP-Q4_0 (Code)</text>
+  <!-- Right Panel Header -->
+  <text x="678" y="264" class="sans" font-size="17" font-weight="700" fill="#111111">Qwen4-35B-A3B · 256E-Unpruned (15.42 GiB)</text>
+  <text x="678" y="284" class="mono" font-size="11" fill="#71717A">0% pruned on 12 GB phone · 5,900 MiB KGSL lock (5,437 LRU slots) · 8.9/10 quality</text>
+  <line x1="678" y1="296" x2="1216" y2="296" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="678" y="323" class="sans" font-size="12.5" font-weight="500" fill="#18181B">v6.3 Live FR Prose (K=8 Exact)</text>
+  <rect x="1126" y="310" width="84" height="19" rx="6" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="1168" y="323" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#52525B">100% exact</text>
+  <rect x="678" y="331" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="678" y="331" width="218" height="14" rx="5" fill="#D4D4D8"/>
+  <text x="1132" y="342" class="mono" font-size="12.5" font-weight="600" fill="#111111">9.38 t/s</text>
+  <text x="678" y="372" class="sans" font-size="12.5" font-weight="500" fill="#18181B">v6.3 Live Math (K=8 Exact)</text>
+  <rect x="1126" y="359" width="84" height="19" rx="6" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="1168" y="372" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#52525B">100% exact</text>
+  <rect x="678" y="380" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="678" y="380" width="248" height="14" rx="5" fill="#A1A1AA"/>
+  <text x="1132" y="391" class="mono" font-size="12.5" font-weight="600" fill="#111111">10.68 t/s</text>
+  <text x="678" y="421" class="sans" font-size="12.5" font-weight="500" fill="#18181B">v6.3 Live Python (K=8 Exact)</text>
+  <rect x="1126" y="408" width="84" height="19" rx="6" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="1168" y="421" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#52525B">100% exact</text>
+  <rect x="678" y="429" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="678" y="429" width="281" height="14" rx="5" fill="#71717A"/>
+  <text x="1132" y="440" class="mono" font-size="12.5" font-weight="600" fill="#111111">12.07 t/s</text>
+  <text x="678" y="470" class="sans" font-size="12.5" font-weight="500" fill="#18181B">v6.3 Live JSON (K=8 Exact)</text>
+  <rect x="1126" y="457" width="84" height="19" rx="6" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="1168" y="470" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#52525B">0.18s TTFT</text>
+  <rect x="678" y="478" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="678" y="478" width="379" height="14" rx="5" fill="#52525B"/>
+  <text x="1132" y="489" class="mono" font-size="12.5" font-weight="600" fill="#111111">16.30 t/s</text>
+  <text x="678" y="519" class="sans" font-size="12.5" font-weight="500" fill="#18181B">v6.3 Live Python (+hot-bias)</text>
+  <rect x="1126" y="506" width="84" height="19" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="1168" y="519" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#2D6A4F">+38.2%</text>
+  <rect x="678" y="527" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="678" y="527" width="388" height="14" rx="5" fill="#3F3F46"/>
+  <text x="1132" y="538" class="mono" font-size="12.5" font-weight="600" fill="#111111">16.68 t/s</text>
+  <text x="678" y="568" class="sans" font-size="12.5" font-weight="500" fill="#18181B">v6.3 Live Math (+hot-bias)</text>
+  <rect x="1126" y="555" width="84" height="19" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+  <text x="1168" y="568" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#2D6A4F">+59.7%</text>
+  <rect x="678" y="576" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="678" y="576" width="397" height="14" rx="5" fill="#27272A"/>
+  <text x="1132" y="587" class="mono" font-size="12.5" font-weight="600" fill="#111111">17.06 t/s</text>
+  <text x="678" y="617" class="sans" font-size="12.5" font-weight="700" fill="#18181B">v6.3 CLI Plain B=1 (98.7% LRU)</text>
+  <rect x="1126" y="604" width="84" height="19" rx="6" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="1168" y="617" text-anchor="middle" class="mono" font-size="10" font-weight="600" fill="#52525B">0 majflt</text>
+  <rect x="678" y="625" width="442" height="14" rx="5" fill="#F4F4F5"/>
+  <rect x="678" y="625" width="415" height="14" rx="5" fill="#111111"/>
+  <text x="1132" y="636" class="mono" font-size="12.5" font-weight="700" fill="#111111">17.83 t/s</text>
 
-  <rect x="1028" y="466" width="164" height="76" rx="10" fill="#0b1222" stroke="#1e293b"/>
-  <text x="1110" y="498" fill="#38bdf8" font-size="22" font-weight="800" text-anchor="middle" font-family="Inter,system-ui,sans-serif">118.7 t/s</text>
-  <text x="1110" y="520" fill="#cbd5e1" font-size="10.5" text-anchor="middle" font-family="Inter,system-ui,sans-serif">Plain T=1 at 32K ctx</text>
+  <!-- Footer -->
+  <text x="40" y="694" class="mono" font-size="11" fill="#71717A">Measured live on stock unrooted Samsung Galaxy S24 Ultra (12 GB, 7.16 GiB avail after RAM clean) · Dec-7 SymQ2 MTP (246 MiB) · DFlash2 (212 MiB) · github.com/RubenTorney/tarkh</text>
 </svg>

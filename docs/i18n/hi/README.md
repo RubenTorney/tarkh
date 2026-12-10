@@ -7,7 +7,7 @@
 <p align="center"><a href="../../../README.md">English</a> · <a href="../zh-CN/README.md">简体中文</a> · <a href="../zh-TW/README.md">繁體中文</a> · <a href="../ja/README.md">日本語</a> · <a href="../ko/README.md">한국어</a> · <a href="../fr/README.md">Français</a> · <a href="../es/README.md">Español</a> · <a href="../pt/README.md">Português</a> · <a href="../ru/README.md">Русский</a> · <a href="../de/README.md">Deutsch</a> · <a href="../it/README.md">Italiano</a> · <a href="../vi/README.md">Tiếng Việt</a> · <a href="../id/README.md">Bahasa Indonesia</a> · <a href="../th/README.md">ไทย</a> · <b>हिन्दी</b> · <a href="../ar/README.md">العربية</a></p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.3.0%20ARM64%20(19.9%20MB)-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v1.3.0 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.3.0%20ARM64%20(19.9%20MB)-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v1.3.1 Android APK"/></a>
   <a href="https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF"><img src="https://img.shields.io/badge/HF-Nanbeige4.3--3B%20Boost-111111?style=for-the-badge" alt="Nanbeige4.3-3B Tarkh Boost"/></a>
   <a href="https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Tarkh%20Agent%20Gallery-111111?style=for-the-badge" alt="Tarkh Agent Mobile Gallery"/></a>
   <a href="https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Qwen4--35B--A3B%20(256E)-111111?style=for-the-badge" alt="Qwen4-35B-A3B Mobile Models"/></a>
@@ -15,7 +15,7 @@
   <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/HF-Inkling--2--Mini%20(128K)-111111?style=for-the-badge" alt="Inkling-2-Mini Mobile Models"/></a>
 </p>
 
-**Tarkh `v1.3.0`** एक आत्मनिर्भर निजी AI इकोसिस्टम है, जो हमारे निर्भरता-रहित C++20 ARM64 इन्फ़रेंस इंजन (`quanta_core/`, `2.2 MiB`), स्विस-मोनोक्रोम Android ऐप (`quanta_app/`, स्लिम `19.94 MB` ARM64 APK), बिल्ट-इन ज़ीरो-इंस्टॉल **USB-C Web UI**, **प्योर-Rust `tarkh-desktop` (`637–684 KB` स्टैटिक बाइनरी)** और **नेटिव Raspberry Pi 5 (16 GB)** एक्सेलेरेशन द्वारा संचालित है — जिसमें **चार नेटिव C++20 आर्किटेक्चर**, **Unsloth Dynamic 2.0 को पछाड़ने वाली क्यूरेटेड मोबाइल मॉडल गैलरी**, **Vulkan KGSL नॉन-स्वैपेबल UMA RAM लॉकिंग (`0.0 MiB` swap)**, **USB-C / Bluetooth Continuity**, **ज़ीरो क्लाउड कॉल और ज़ीरो API कीज़** शामिल हैं:
+**Tarkh `v1.3.1`** एक आत्मनिर्भर निजी AI इकोसिस्टम है, जो हमारे निर्भरता-रहित C++20 ARM64 इन्फ़रेंस इंजन (`quanta_core/`, `2.2 MiB`), स्विस-मोनोक्रोम Android ऐप (`quanta_app/`, स्लिम `19.68 MB` ARM64 APK), बिल्ट-इन ज़ीरो-इंस्टॉल **USB-C Web UI**, **प्योर-Rust `tarkh-desktop` (`700–747 KB` स्टैटिक बाइनरी)** और **नेटिव Raspberry Pi 5 (16 GB)** एक्सेलेरेशन द्वारा संचालित है — जिसमें **चार नेटिव C++20 आर्किटेक्चर**, **Unsloth Dynamic 2.0 को पछाड़ने वाली क्यूरेटेड मोबाइल मॉडल गैलरी**, **Vulkan KGSL नॉन-स्वैपेबल UMA RAM लॉकिंग (`0.0 MiB` swap)**, **USB-C / Bluetooth Continuity**, **ज़ीरो क्लाउड कॉल और ज़ीरो API कीज़** शामिल हैं:
 
 1. **`Nanbeige4.3-3B` (नया: नेटिव Looped 44L इंजन + Tarkh Boost)** — [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF): ज़ीरो-प्रूनिंग `2.46 GiB` `Mobile-GSQ-Q4_0` + `469 MiB` प्रीपैक्ड DFlash2 block-8 ड्राफ़्टर (`0.01 s` बूट, `0-ULP` लॉसलेस) जो **`80.42%` मैक्रो** (**`100%` Tool-Call**, **`84.2%` MBPP+**, **`87.3%` GSM8K**), Galaxy S24 Ultra पर **`19.9 tok/s`** और Raspberry Pi 5 पर **`6.61 tok/s`** की गति देता है।
 2. **`Qwen4-35B-A3B` (0%-प्रून्ड `256E-Unpruned-v2` + नेटिव Vision + Raspberry Pi 5 `v6.3` Turbo)** — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF): स्टॉक **12 GB Galaxy S24 Ultra** पर **`8.9 / 10`** लाइव गुणवत्ता (`6.06 GiB` Vulkan KGSL लॉक + `246 MiB` Dec-7 `SymQ2` MTP → **`10.91 tok/s`** Python / **`15.08 tok/s`** कोड एडिट `2.21×`), **Raspberry Pi 5 (16 GB) पर नेटिव `15.20 tok/s` CLI / `14.41 tok/s` लाइव SSE** (`v4` की तुलना में `+95%`, `0` swap), साथ में नेटिव `quanta_core --mmproj` **Qwen4 Vision** टॉगल (`Fixes #6`)।
@@ -24,7 +24,7 @@
 5. **Tarkh Mobile Agent Gallery (5B से छोटे 10+ प्रशिक्षित मॉडल)** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF): Qwen3, Qwen3.5, Ministral-3, Granite-4.0, Phi-4-mini, Llama-3.2, Gemma-3, SmolLM3, LFM2.5 और `Tarkh-Slides-0.8B` (ऑफ़लाइन PPTX) के डिस्टिल्ड और QAT-प्रशिक्षित मोबाइल GGUF (`0.40–5.03 GB`), जो समान या छोटे आकार में आधिकारिक Unsloth Dynamic 2.0 को **`+11.6` से `+35.6` TPAI अंकों** से पछाड़ते हैं।
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.0 रिलीज़ की मुख्य विशेषताएं" />
+  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 रिलीज़ की मुख्य विशेषताएं" />
 </p>
 
 ---
@@ -33,7 +33,7 @@
 
 - **नेटिव `Nanbeige4.3-3B` Looped 44L इंजन (`quanta_core/nanbeige.hpp`) + Tarkh Boost**: `148× TileQ4_0_4r` NEON SDOT / `i8mm` कर्नेल के साथ पूर्ण 22×2 लूप्ड ट्रांसफ़ॉर्मर (`44` लॉजिकल लेयर्स) + प्रीपैक्ड `DF2P` DFlash2 block-8 स्पेक्युलेटिव डिकोडिंग (`0.01 s` बूट, `0-ULP` लॉसलेस) — Galaxy S24 Ultra पर **`19.9 tok/s`** (`B=1` की तुलना में `3.67×`) और Raspberry Pi 5 पर **`6.61 tok/s`** (`3.46×`)।
 - **नेटिव Raspberry Pi 5 (16 GB) सपोर्ट और `v6.3` Turbo इंजन**: `Qwen4-35B-A3B 256E-Unpruned` (`0%` प्रून्ड) स्टॉक Pi 5 ARM Cortex-A76 (`2.4 GHz`) पर ब्लॉक-इंटरलीव्ड DOTPROD कर्नेल, Flat-6 MoE रूटिंग, 3-स्टेज लेज़ी `lm_head` और फुल सर्वर MTP प्रॉम्प्ट KV-सिंक के ज़रिए **`15.20 tok/s`** CLI पीक और **`14.41 tok/s`** लाइव HTTP SSE (`0.32 s` TTFT, `77.5%–87.5%` MTP स्वीकृति, `0` swap) प्राप्त करता है। इसमें 1-कमांड इंस्टॉलर [`bin/install-raspberry-pi.sh`](../../../bin/install-raspberry-pi.sh) और प्रीबिल्ट स्टैटिक musl `aarch64` (`684 KB`) तथा `armv7` (`659 KB`) बाइनरी शामिल हैं।
-- **प्योर-Rust `tarkh-desktop v1.3.0` (`637 KB` स्टैटिक Linux बाइनरी, शून्य बाहरी crates)**: **लाइव `⚡ KV Cache %` टेलीमेट्री**, डिफ़ॉल्ट Think OFF, `@file` कॉन्टेक्स्ट पिनिंग, स्वच्छ अस्थायी-फ़ोल्डर वर्कस्पेस आइसोलेशन और आपके फ़ोन (USB-C / Bluetooth), Raspberry Pi 5 या स्थानीय `quanta_core` से 1-क्लिक कनेक्शन के साथ 3-पैन स्विस-मोनोक्रोम डेस्कटॉप वर्कस्पेस और OpenAI गेटवे।
+- **प्योर-Rust `tarkh-desktop v1.3.1` (`700 KB` स्टैटिक Linux बाइनरी, शून्य बाहरी crates)**: **लाइव `⚡ KV Cache %` टेलीमेट्री**, डिफ़ॉल्ट Think OFF, `@file` कॉन्टेक्स्ट पिनिंग, स्वच्छ अस्थायी-फ़ोल्डर वर्कस्पेस आइसोलेशन और आपके फ़ोन (USB-C / Bluetooth), Raspberry Pi 5 या स्थानीय `quanta_core` से 1-क्लिक कनेक्शन के साथ 3-पैन स्विस-मोनोक्रोम डेस्कटॉप वर्कस्पेस और OpenAI गेटवे।
 - **अपग्रेडेड एम्बेडेड USB-C Web UI + बिल्ट-इन मॉडल गैलरी**: अपने फ़ोन को USB-C से किसी भी PC में प्लग करें और `http://127.0.0.1:8080/` खोलें — बिना किसी इंस्टॉलेशन के, फ़्लोटिंग राउंडेड स्विस-मोनोक्रोम बैनर, पूर्ण डार्क/लाइट टॉगल और सीधे ब्राउज़र से मॉडल देखने/बदलने के लिए बिल्ट-इन **11-मॉडल गैलरी**।
 - **सरलीकृत 2-मोड Tarkh Continuity (`[ Host | Client ]`)**: दो Android डिवाइस (जैसे Galaxy S24 Ultra → Galaxy Tab) को **Bluetooth Classic SPP / BLE** से कनेक्ट करें — कम बैटरी खपत, Wi-Fi हॉटस्पॉट से बैटरी खर्च नहीं, और एयरप्लेन मोड में भी काम करता है।
 - **Qwen4-35B नेटिव Vision (`quanta_core/qwen4_vision.hpp`, `Fixes #6`)**: सीधे `quanta_core` के भीतर बिल्ट-इन 27L ViT `mmproj-Qwen4-35B-A3B-Q8_0.gguf` सपोर्ट (Pi 5 पर `2.93 s` इमेज एनकोड) और कंपोज़र में 1-टैप Vision आई टॉगल।
@@ -63,17 +63,17 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="फ़्लोटिंग राउंडेड बैनर के साथ Tarkh v1.3.0 USB-C Web UI लाइट मोड" /></a><br/>
+      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="फ़्लोटिंग राउंडेड बैनर के साथ Tarkh v1.3.1 USB-C Web UI लाइट मोड" /></a><br/>
       <sub><b>USB-C Web UI (लाइट मोड)</b> — USB-C के ज़रिए ज़ीरो-इंस्टॉल ब्राउज़र वर्कस्पेस · <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">1.0× लाइव MP4 देखें</a></sub>
     </td>
     <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI बिल्ट-इन मॉडल गैलरी" /><br/>
+      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI बिल्ट-इन मॉडल गैलरी" /><br/>
       <sub><b>बिल्ट-इन वेब मॉडल गैलरी</b> — सीधे अपने PC ब्राउज़र से Tarkh मोबाइल मॉडल ब्राउज़ और स्विच करें (<a href="../../../docs/screenshots/v13-webui-usbc-dark.png">डार्क मोड</a>)</sub>
     </td>
   </tr>
 </table>
 
-### 3. प्योर-Rust `tarkh-desktop v1.3.0` (`637 KB` स्टैटिक बाइनरी, `⚡ KV Cache %` टेलीमेट्री)
+### 3. प्योर-Rust `tarkh-desktop v1.3.1` (`700 KB` स्टैटिक बाइनरी, `⚡ KV Cache %` टेलीमेट्री)
 
 <table>
   <tr>
@@ -83,25 +83,25 @@
     </td>
     <td align="center" width="50%">
       <img src="../../../docs/screenshots/v13-tarkh-desktop-dark.png" width="100%" alt="Tarkh Desktop v1.3.0 डार्क मोड" /><br/>
-      <sub><b>Tarkh Desktop (Obsidian Dark)</b> — प्योर Rust std, <code>637 KB</code> x86_64 / <code>684 KB</code> Pi 5 aarch64 (<a href="../../../tarkh_desktop/README.md">डेस्कटॉप डॉक्स</a>)</sub>
+      <sub><b>Tarkh Desktop (Obsidian Dark)</b> — प्योर Rust std, <code>700 KB</code> x86_64 / <code>684 KB</code> Pi 5 aarch64 (<a href="../../../tarkh_desktop/README.md">डेस्कटॉप डॉक्स</a>)</sub>
     </td>
   </tr>
 </table>
 
-### 4. नया Tarkh Android ऐप UI (`19.94 MB` स्लिम ARM64 APK)
+### 4. नया Tarkh Android ऐप UI (`19.68 MB` स्लिम ARM64 APK)
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.0 Android मॉडल हब और RAM-अवेयर गैलरी" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.1 Android मॉडल हब और RAM-अवेयर गैलरी" /><br/>
       <sub><b>RAM-अवेयर Models Hub</b> — लाइव क्षमता बैज के साथ 6–24 GB डिवाइस के लिए स्वतः फ़िट</sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="USB-C और Bluetooth के माध्यम से Tarkh v1.3.0 कंप्यूट शेयर" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="USB-C और Bluetooth के माध्यम से Tarkh v1.3.1 कंप्यूट शेयर" /><br/>
       <sub><b>कंप्यूट शेयर (USB-C &amp; BT)</b> — OpenCode, Cline, Claude Code और Web UI के लिए 1-टैप</sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.0 Obsidian Dark चैट UI" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.1 Obsidian Dark चैट UI" /><br/>
       <sub><b>Obsidian Dark वर्कस्पेस</b> — ऑफ़लाइन चैट, Vision टॉगल, PDF/PPTX एक्सपोर्ट और Continuity</sub>
     </td>
   </tr>
@@ -223,11 +223,11 @@
 ## Continuity और कंप्यूट आर्किटेक्चर (USB-C · Bluetooth · Raspberry Pi 5 · Tarkh Desktop)
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.0 Continuity आर्किटेक्चर — USB-C Web UI, Bluetooth टैबलेट पेयरिंग, Tarkh Desktop और Raspberry Pi 5" />
+  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity आर्किटेक्चर — USB-C Web UI, Bluetooth टैबलेट पेयरिंग, Tarkh Desktop और Raspberry Pi 5" />
 </p>
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Samsung Galaxy S24 Ultra पर Tarkh v1.3.0 MSA-2 और QSA लॉन्ग-कॉन्टेक्स्ट स्केलिंग" />
+  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Samsung Galaxy S24 Ultra पर Tarkh v1.3.1 MSA-2 और QSA लॉन्ग-कॉन्टेक्स्ट स्केलिंग" />
 </p>
 
 - **पूर्ण ऐप उपयोगकर्ता गाइड**: [docs/APP-GUIDE.md](../../../docs/APP-GUIDE.md)
@@ -240,11 +240,11 @@
 
 ## 60 सेकंड में इंस्टॉल करें और चलाएं
 
-1. **Android ऐप (`19.94 MB` स्लिम ARM64 APK)**: [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) से `Tarkh-v1.3.0-arm64.apk` डाउनलोड करें (Dual-ISA `i8mm` + पोर्टेबल ARM64 ऑटो-डिस्पैच)।
+1. **Android ऐप (`19.68 MB` स्लिम ARM64 APK)**: [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) से `Tarkh-v1.3.1-arm64.apk` डाउनलोड करें (Dual-ISA `i8mm` + पोर्टेबल ARM64 ऑटो-डिस्पैच)।
 2. **मॉडल जोड़ें (गैलरी या ज़ीरो-कॉपी ड्रॉप फ़ोल्डर)**: RAM-अवेयर गैलरी (`Nanbeige4.3-3B Tarkh Boost`, `Tarkh-Agent-Mobile-GGUF`, `Qwen4-35B`, `MiniCPM5-15B`, `Inkling-2-Mini`) से डाउनलोड करने के लिए **Tarkh → Models** ब्राउज़ करें, या `.gguf` फ़ाइलों को सीधे `/Android/media/dev.quanta.quanta_app/models/` में डालें और **Rescan** पर टैप करें।
 3. **PC, टैबलेट या Raspberry Pi 5 कनेक्ट करें**:
    - **USB-C Web UI (ज़ीरो इंस्टॉल)**: फ़ोन को USB-C के ज़रिए प्लग करें, `adb forward tcp:8080 tcp:8080` चलाएं और किसी भी डेस्कटॉप ब्राउज़र में `http://127.0.0.1:8080/` खोलें।
-   - **Tarkh Desktop (`637 KB` स्टैटिक Linux बाइनरी)**: `./tarkh-desktop-linux-x86_64 --backend http://127.0.0.1:8080 --workspace .`
+   - **Tarkh Desktop (`700 KB` स्टैटिक Linux बाइनरी)**: `./tarkh-desktop-linux-x86_64 --backend http://127.0.0.1:8080 --workspace .`
    - **Bluetooth Continuity (फ़ोन ↔ टैबलेट / PC)**: **Tarkh Continuity (`Host | Client`)** खोलें या `python3 bin/tarkh-bridge.py --bt auto --port 8080` चलाएं।
    - **Raspberry Pi 5 (16 GB)**: `./bin/install-raspberry-pi.sh` चलाएं या `quanta_core` को नेटिव रूप से लॉन्च करें (`15.20 tok/s` CLI / `14.41 tok/s` लाइव SSE Qwen4-35B, `6.61 tok/s` Nanbeige4.3-3B)।
 
@@ -262,7 +262,7 @@ g++ -std=c++20 -O3 -Iquanta_core quanta_core/test_kernels.cpp -o /tmp/test_kerne
 # 3. Apple Silicon C-ABI सिंटैक्स, Bluetooth TKBT ब्रिज और प्योर-Rust Tarkh Desktop सेल्फ़-टेस्ट सत्यापित करें
 g++ -std=c++20 -DQUANTA_APPLE_EMBEDDED=1 -fsyntax-only -Iquanta_core quanta_core/quanta_c_api.cpp
 python3 bin/tarkh-bridge.py --self-test
-./bin/build-desktop-release.sh dist/desktop-v1.3.0 && ./dist/desktop-v1.3.0/tarkh-desktop-linux-x86_64 --self-test
+./bin/build-desktop-release.sh dist/desktop-v1.3.1 && ./dist/desktop-v1.3.1/tarkh-desktop-linux-x86_64 --self-test
 
 # 4. Flutter स्टैटिक विश्लेषण (0 समस्याएं), टेस्ट सूट (75/75 PASS) और स्लिम <20 MB ARM64 APK बिल्ड चलाएं
 cd quanta_app && flutter analyze && flutter test && flutter build apk --release --split-per-abi --target-platform android-arm64

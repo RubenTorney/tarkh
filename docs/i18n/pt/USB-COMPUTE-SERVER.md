@@ -1,31 +1,31 @@
-# Usando seu telefone como servidor de computação — Web UI USB-C, Tarkh Desktop e Continuidade Bluetooth (`v1.3.0`)
+# Usando seu telefone como servidor de computação — Web UI USB-C, Tarkh Desktop e Continuidade Bluetooth (`v1.3.1`)
 
-**Tarkh `v1.3.0`** transforma qualquer smartphone Android moderno em um **servidor móvel de computação e agentes 100 % privado, sem nuvem e compatível com OpenAI** (porta fixa `:8080`, chave de API Bearer persistente e rotacionável, **`tools`/`tool_calls` nativos da OpenAI**, **Web UI + Galeria de modelos integrada sem instalação** e **bloqueio em RAM não paginável Vulkan KGSL de até `6.06 GiB` sem root**) em **4 motores móveis nativos (`Nanbeige4.3-3B`, `Qwen4-35B-A3B`, `MiniCPM5-15B-A2.5B`, `Inkling-2-Mini`)** além de toda a **Galeria de Agentes Móveis Tarkh**.
+**Tarkh `v1.3.1`** transforma qualquer smartphone Android moderno em um **servidor móvel de computação e agentes 100 % privado, sem nuvem e compatível com OpenAI** (porta fixa `:8080`, chave de API Bearer persistente e rotacionável, **`tools`/`tool_calls` nativos da OpenAI**, **Web UI + Galeria de modelos integrada sem instalação** e **bloqueio em RAM não paginável Vulkan KGSL de até `6.06 GiB` sem root**) em **4 motores móveis nativos (`Nanbeige4.3-3B`, `Qwen4-35B-A3B`, `MiniCPM5-15B-A2.5B`, `Inkling-2-Mini`)** além de toda a **Galeria de Agentes Móveis Tarkh**.
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.0 Continuity & Compute Server Architecture — USB-C Web UI, Tarkh Desktop, Bluetooth Tablet Pairing, and Raspberry Pi 5" />
+  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity & Compute Server Architecture — USB-C Web UI, Tarkh Desktop, Bluetooth Tablet Pairing, and Raspberry Pi 5" />
 </p>
 
 ---
 
 ## Escolha seu modo (zero recarregamento de modelo!)
 
-No Tarkh `v1.3.0`, o `quanta_core` **sempre escuta estritamente em `127.0.0.1:8080`** com autenticação por chave de API Bearer exigida em toda requisição `/v1/*`.
+No Tarkh `v1.3.1`, o `quanta_core` **sempre escuta estritamente em `127.0.0.1:8080`** com autenticação por chave de API Bearer exigida em toda requisição `/v1/*`.
 
 | Modo | Onde abrir | Latência / Bateria | Ideal para |
 |---|---|---|---|
 | **Modo 1 · Web UI USB-C + Galeria** | `http://127.0.0.1:8080/` em qualquer navegador do PC após `adb forward` | `<0.3 ms` · Zero instalação | Chat instantâneo no navegador + troca de modelos no telefone |
-| **Modo 2 · Cliente pesado `tarkh-desktop`** | `./tarkh-desktop-linux-x86_64` (`637 KB` Rust estático) | `<0.3 ms` · `⚡ KV Cache %` | Editor de código local multiarquivo + contexto `@file` + gateway LAN |
+| **Modo 2 · Cliente pesado `tarkh-desktop`** | `./tarkh-desktop-linux-x86_64` (`700 KB` Rust estático) | `<0.3 ms` · `⚡ KV Cache %` | Editor de código local multiarquivo + contexto `@file` + gateway LAN |
 | **Modo 3 · Continuidade Bluetooth (Telefone ↔ Tablet / PC)** | **Tarkh Continuity (`Host \| Client`)** ou `bin/tarkh-bridge.py --bt` | `~15 ms` · Baixo consumo, **sem drenar Wi-Fi** | Telefone no bolso alimentando um tablet Samsung ou notebook em PD de 45W |
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI Light Mode" /></a><br/>
+      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI Light Mode" /></a><br/>
       <sub><b>Web UI USB-C (Zero instalação)</b> — Banners flutuantes arredondados + chat em streaming · <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">Assistir MP4 1.0×</a></sub>
     </td>
     <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI Model Gallery" /><br/>
+      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI Model Gallery" /><br/>
       <sub><b>Galeria de modelos Web integrada</b> — Troque os modelos carregados direto pelo navegador do seu PC</sub>
     </td>
   </tr>
@@ -64,7 +64,7 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <API_KEY>"
 
 ---
 
-### Modo 2 — `tarkh-desktop v1.3.0` (Cliente pesado em Rust puro, `637 KB`)
+### Modo 2 — `tarkh-desktop v1.3.1` (Cliente pesado em Rust puro, `700 KB`)
 
 Inicie o workspace desktop monocromático suíço ultraleve conectado diretamente ao seu telefone (exibe telemetria **`⚡ KV Cache %`** ao vivo, oferece suporte a fixação de contexto `@file`, modo Think desativado por padrão e temas Claro/Escuro):
 

@@ -11,9 +11,9 @@ Exécutez **`Qwen4-35B-A3B` (`256E-Unpruned` élagué à `0%`) jusqu'à `15.20 t
 
 ---
 
-## Cartes prises en charge et binaires statiques précompilés (`v1.3.0`)
+## Cartes prises en charge et binaires statiques précompilés (`v1.3.1`)
 
-`tarkh-desktop v1.3.0` est écrit en Rust `std` pur (zéro crate externe) et compile en un **binaire musl 100 % statique de `<700 KB` (`~6 MiB RSS`)** avec télémétrie **`⚡ KV Cache %`** en direct et zéro couplage à une version de glibc :
+`tarkh-desktop v1.3.1` est écrit en Rust `std` pur (zéro crate externe) et compile en un **binaire musl 100 % statique de `<700 KB` (`~6 MiB RSS`)** avec télémétrie **`⚡ KV Cache %`** en direct et zéro couplage à une version de glibc :
 
 | Raspberry Pi OS | Architecture | Binaire précompilé | Taille |
 |---|---|---|---:|
@@ -25,7 +25,7 @@ Exécutez **`Qwen4-35B-A3B` (`256E-Unpruned` élagué à `0%`) jusqu'à `15.20 t
 
 ## Option A — Inférence locale native `Qwen4-35B-A3B` et `Nanbeige4.3-3B` sur Raspberry Pi 5 (16 GB)
 
-Sur un **Raspberry Pi 5 de 16 GB** (4× ARM Cortex-A76 `armv8.2-a+fp16+dotprod` à `2.4 GHz`, gouverneur `performance`), compilez et exécutez **`quanta_core`** nativement sur le Pi avec `tarkh-desktop v1.3.0` — **sans smartphone ni Bluetooth requis** :
+Sur un **Raspberry Pi 5 de 16 GB** (4× ARM Cortex-A76 `armv8.2-a+fp16+dotprod` à `2.4 GHz`, gouverneur `performance`), compilez et exécutez **`quanta_core`** nativement sur le Pi avec `tarkh-desktop v1.3.1` — **sans smartphone ni Bluetooth requis** :
 
 ```bash
 # 1. Compiler quanta_core natif ARMv8.2+DOTPROD (moteur v6.3) sur Pi 5
@@ -135,7 +135,7 @@ tarkh-desktop --host 0.0.0.0 --port 4173 --gateway-port 8081 --backend http://12
 ### Compiler les binaires Pi statiques précompilés depuis n'importe quel PC Linux
 
 ```bash
-./bin/build-desktop-release.sh dist/desktop-v1.3.0
+./bin/build-desktop-release.sh dist/desktop-v1.3.1
 ```
 
-Ne nécessite que `rustup` (`rustc` + `rust-lld` intégré) — produit des binaires musl statiques pour `x86_64` (`637 KB`), `aarch64` (`684 KB`) et `armv7` (`659 KB`) sans aucune chaîne de compilation croisée C externe.
+Ne nécessite que `rustup` (`rustc` + `rust-lld` intégré) — produit des binaires musl statiques pour `x86_64` (`700 KB`), `aarch64` (`684 KB`) et `armv7` (`659 KB`) sans aucune chaîne de compilation croisée C externe.

@@ -1,31 +1,31 @@
-# Using Your Phone as a Compute Server — USB-C Web UI, Tarkh Desktop & Bluetooth Continuity (`v1.3.0`)
+# Using Your Phone as a Compute Server — USB-C Web UI, Tarkh Desktop & Bluetooth Continuity (`v1.3.1`)
 
-**Tarkh `v1.3.0`** turns any modern Android smartphone into a **100% private, zero-cloud, OpenAI-compatible mobile compute & agent server** (fixed port `:8080`, persistent rotatable Bearer API key, **native OpenAI `tools`/`tool_calls`**, embedded **zero-install Web UI + Model Gallery**, and **Vulkan KGSL non-swappable RAM locking up to `6.06 GiB` unrooted**) across **4 native mobile engines (`Nanbeige4.3-3B`, `Qwen4-35B-A3B`, `MiniCPM5-15B-A2.5B`, `Inkling-2-Mini`)** plus the full **Tarkh Mobile Agent Gallery**.
+**Tarkh `v1.3.1`** turns any modern Android smartphone into a **100% private, zero-cloud, OpenAI-compatible mobile compute & agent server** (fixed port `:8080`, persistent rotatable Bearer API key, **native OpenAI `tools`/`tool_calls`**, embedded **zero-install Web UI + Model Gallery**, and **Vulkan KGSL non-swappable RAM locking up to `6.06 GiB` unrooted**) across **4 native mobile engines (`Nanbeige4.3-3B`, `Qwen4-35B-A3B`, `MiniCPM5-15B-A2.5B`, `Inkling-2-Mini`)** plus the full **Tarkh Mobile Agent Gallery**.
 
 <p align="center">
-  <img src="../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.0 Continuity & Compute Server Architecture — USB-C Web UI, Tarkh Desktop, Bluetooth Tablet Pairing, and Raspberry Pi 5" />
+  <img src="../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity & Compute Server Architecture — USB-C Web UI, Tarkh Desktop, Bluetooth Tablet Pairing, and Raspberry Pi 5" />
 </p>
 
 ---
 
 ## Choose Your Mode (Zero Model Reload!)
 
-In Tarkh `v1.3.0`, `quanta_core` **always binds strictly to `127.0.0.1:8080`** with Bearer API-key authentication enforced on every `/v1/*` call.
+In Tarkh `v1.3.1`, `quanta_core` **always binds strictly to `127.0.0.1:8080`** with Bearer API-key authentication enforced on every `/v1/*` call.
 
 | Mode | Where to Open | Latency / Battery | Best For |
 |---|---|---|---|
 | **Mode 1 · USB-C Web UI + Gallery** | `http://127.0.0.1:8080/` in any PC browser after `adb forward` | `<0.3 ms` · Zero install | Instant browser chat + switching models on your phone |
-| **Mode 2 · `tarkh-desktop` Heavy Client** | `./tarkh-desktop-linux-x86_64` (`637 KB` static Rust) | `<0.3 ms` · `⚡ KV Cache %` | Multi-file local code editor + `@file` context + LAN gateway |
+| **Mode 2 · `tarkh-desktop` Heavy Client** | `./tarkh-desktop-linux-x86_64` (`700 KB` static Rust) | `<0.3 ms` · `⚡ KV Cache %` | Multi-file local code editor + `@file` context + LAN gateway |
 | **Mode 3 · Bluetooth Continuity (Phone ↔ Tablet / PC)** | **Tarkh Continuity (`Host \| Client`)** or `bin/tarkh-bridge.py --bt` | `~15 ms` · Low battery, **no Wi-Fi drain** | Phone in pocket powering a Samsung tablet or laptop on 45W PD |
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI Light Mode" /></a><br/>
+      <a href="screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI Light Mode" /></a><br/>
       <sub><b>USB-C Web UI (Zero Install)</b> — Floating rounded banners + streaming chat · <a href="screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">Watch 1.0× MP4</a></sub>
     </td>
     <td align="center" width="50%">
-      <img src="screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI Model Gallery" /><br/>
+      <img src="screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI Model Gallery" /><br/>
       <sub><b>Embedded Web Model Gallery</b> — Switch loaded models right from your PC browser</sub>
     </td>
   </tr>
@@ -64,7 +64,7 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <API_KEY>"
 
 ---
 
-### Mode 2 — `tarkh-desktop v1.3.0` (Pure-Rust Heavy Client, `637 KB`)
+### Mode 2 — `tarkh-desktop v1.3.1` (Pure-Rust Heavy Client, `700 KB`)
 
 Launch the ultra-light Swiss-monochrome desktop workspace connected directly to your phone (shows live **`⚡ KV Cache %`**, supports `@file` context pinning, Think OFF default, and Light/Dark themes):
 

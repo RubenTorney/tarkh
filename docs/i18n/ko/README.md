@@ -7,7 +7,7 @@
 <p align="center"><a href="../../../README.md">English</a> · <a href="../zh-CN/README.md">简体中文</a> · <a href="../zh-TW/README.md">繁體中文</a> · <a href="../ja/README.md">日本語</a> · <b>한국어</b> · <a href="../fr/README.md">Français</a> · <a href="../es/README.md">Español</a> · <a href="../pt/README.md">Português</a> · <a href="../ru/README.md">Русский</a> · <a href="../de/README.md">Deutsch</a> · <a href="../it/README.md">Italiano</a> · <a href="../vi/README.md">Tiếng Việt</a> · <a href="../id/README.md">Bahasa Indonesia</a> · <a href="../th/README.md">ไทย</a> · <a href="../hi/README.md">हिन्दी</a> · <a href="../ar/README.md">العربية</a></p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.3.0%20ARM64%20(19.9%20MB)-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="Tarkh v1.3.0 Android APK 다운로드"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.3.0%20ARM64%20(19.9%20MB)-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="Tarkh v1.3.1 Android APK 다운로드"/></a>
   <a href="https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF"><img src="https://img.shields.io/badge/HF-Nanbeige4.3--3B%20Boost-111111?style=for-the-badge" alt="Nanbeige4.3-3B Tarkh Boost"/></a>
   <a href="https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Tarkh%20Agent%20Gallery-111111?style=for-the-badge" alt="Tarkh Agent Mobile Gallery"/></a>
   <a href="https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Qwen4--35B--A3B%20(256E)-111111?style=for-the-badge" alt="Qwen4-35B-A3B 모바일 모델"/></a>
@@ -15,7 +15,7 @@
   <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/HF-Inkling--2--Mini%20(128K)-111111?style=for-the-badge" alt="Inkling-2-Mini 모바일 모델"/></a>
 </p>
 
-**Tarkh `v1.3.0`**은 무의존성 C++20 ARM64 추론 엔진(`quanta_core/`, `2.2 MiB`), 스위스 모노크롬 스타일의 Android 앱(`quanta_app/`, `19.94 MB` 슬림 ARM64 APK), 무설치 내장 **USB-C Web UI**, **순수 Rust 기반 `tarkh-desktop`(`637–684 KB` 정적 바이너리)**, 그리고 **네이티브 Raspberry Pi 5(16 GB)** 가속을 하나로 통합한 완전 독립형 프라이빗 AI 생태계입니다. **4가지 네이티브 C++20 아키텍처**, 공식 Unsloth Dynamic 2.0을 앞서는 엄선된 **모바일 모델 갤러리**, **Vulkan KGSL 스왑 불가 UMA RAM 고정(`0.0 MiB` 스왑)**, **USB-C / Bluetooth Continuity**를 제공하며, **클라우드 호출도 API 키도 전혀 필요하지 않습니다**:
+**Tarkh `v1.3.1`**은 무의존성 C++20 ARM64 추론 엔진(`quanta_core/`, `2.2 MiB`), 스위스 모노크롬 스타일의 Android 앱(`quanta_app/`, `19.68 MB` 슬림 ARM64 APK), 무설치 내장 **USB-C Web UI**, **순수 Rust 기반 `tarkh-desktop`(`700–747 KB` 정적 바이너리)**, 그리고 **네이티브 Raspberry Pi 5(16 GB)** 가속을 하나로 통합한 완전 독립형 프라이빗 AI 생태계입니다. **4가지 네이티브 C++20 아키텍처**, 공식 Unsloth Dynamic 2.0을 앞서는 엄선된 **모바일 모델 갤러리**, **Vulkan KGSL 스왑 불가 UMA RAM 고정(`0.0 MiB` 스왑)**, **USB-C / Bluetooth Continuity**를 제공하며, **클라우드 호출도 API 키도 전혀 필요하지 않습니다**:
 
 1. **`Nanbeige4.3-3B` (신규 네이티브 44레이어 루프 엔진 + Tarkh Boost)** — [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF): 프루닝 없는 `2.46 GiB` `Mobile-GSQ-Q4_0` + `469 MiB` 프리팩 DFlash2 block-8 드래프터(`0.01 s` 부팅, `0-ULP` 무손실)로 **매크로 평균 `80.42%`**(**Tool-Call `100%`**, **MBPP+ `84.2%`**, **GSM8K `87.3%`**)를 달성하며, Galaxy S24 Ultra에서 **`19.9 tok/s`**, Raspberry Pi 5에서 **`6.61 tok/s`**의 속도를 발휘합니다.
 2. **`Qwen4-35B-A3B` (0% 프루닝 `256E-Unpruned-v2` + 네이티브 Vision + Raspberry Pi 5 `v6.3` Turbo)** — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF): 순정 **12 GB Galaxy S24 Ultra**에서 라이브 품질 **`8.9 / 10`**(`6.06 GiB` Vulkan KGSL 고정 + `246 MiB` Dec-7 `SymQ2` MTP → Python **`10.91 tok/s`** / 코드 편집 **`15.08 tok/s`** `2.21×`)을 달성하고, **Raspberry Pi 5(16 GB)** 네이티브 환경에서는 **`15.20 tok/s` CLI / `14.41 tok/s` 실시간 SSE**(`v4` 대비 `+95%`, 스왑 `0`)를 기록하며, 네이티브 `quanta_core --mmproj` **Qwen4 Vision** 토글(`Fixes #6`)도 지원합니다.
@@ -24,7 +24,7 @@
 5. **Tarkh 모바일 에이전트 갤러리 (학습된 5B 미만 모델 10종 이상)** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF): Qwen3, Qwen3.5, Ministral-3, Granite-4.0, Phi-4-mini, Llama-3.2, Gemma-3, SmolLM3, LFM2.5 및 `Tarkh-Slides-0.8B`(오프라인 PPTX) 전반에 걸친 증류 및 QAT 학습 모바일 GGUF(`0.40–5.03 GB`)로, 동일하거나 더 작은 용량에서 공식 Unsloth Dynamic 2.0 대비 **`+11.6` ~ `+35.6` TPAI 점수**를 앞섭니다.
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.0 릴리스 주요 하이라이트" />
+  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 릴리스 주요 하이라이트" />
 </p>
 
 ---
@@ -33,7 +33,7 @@
 
 - **네이티브 `Nanbeige4.3-3B` 44레이어 루프 엔진(`quanta_core/nanbeige.hpp`) + Tarkh Boost**: `148× TileQ4_0_4r` NEON SDOT / `i8mm` 커널과 프리팩된 `DF2P` DFlash2 block-8 투기적 디코딩(`0.01 s` 부팅, `0-ULP` 무손실)을 탑재한 22×2 루프 Transformer(`44` 논리 레이어)를 네이티브 구현하여 Galaxy S24 Ultra에서 **`19.9 tok/s`**(`B=1` 대비 `3.67×`), Raspberry Pi 5에서 **`6.61 tok/s`**(`3.46×`)를 기록합니다.
 - **네이티브 Raspberry Pi 5(16 GB) 지원 및 `v6.3` Turbo 엔진**: 순정 Pi 5 ARM Cortex-A76(`2.4 GHz`)에서 블록 인터리브 DOTPROD 커널, Flat-6 MoE 라우팅, 3단계 지연 `lm_head`, 전체 서버 MTP 프롬프트 KV 동기화를 통해 `Qwen4-35B-A3B 256E-Unpruned`(`0%` 프루닝)가 CLI 최고 **`15.20 tok/s`** 및 실시간 HTTP SSE **`14.41 tok/s`**(`0.32 s` TTFT, MTP 수락률 `77.5%–87.5%`, 스왑 `0`)를 달성합니다. 원커맨드 설치 스크립트 [`bin/install-raspberry-pi.sh`](../../../bin/install-raspberry-pi.sh) 및 프리빌드 정적 musl `aarch64`(`684 KB`)·`armv7`(`659 KB`) 바이너리가 포함되어 있습니다.
-- **순수 Rust `tarkh-desktop v1.3.0`(`637 KB` 정적 Linux 바이너리, 외부 크레이트 제로)**: **실시간 `⚡ KV Cache %` 텔레메트리**, Think OFF 기본값, `@file` 컨텍스트 고정, 깔끔한 임시 폴더 워크스페이스 격리를 갖춘 3분할 스위스 모노크롬 데스크톱 워크스페이스 및 OpenAI 게이트웨이로, 스마트폰(USB-C / Bluetooth), Raspberry Pi 5 또는 로컬 `quanta_core`에 원클릭으로 연결됩니다.
+- **순수 Rust `tarkh-desktop v1.3.1`(`700 KB` 정적 Linux 바이너리, 외부 크레이트 제로)**: **실시간 `⚡ KV Cache %` 텔레메트리**, Think OFF 기본값, `@file` 컨텍스트 고정, 깔끔한 임시 폴더 워크스페이스 격리를 갖춘 3분할 스위스 모노크롬 데스크톱 워크스페이스 및 OpenAI 게이트웨이로, 스마트폰(USB-C / Bluetooth), Raspberry Pi 5 또는 로컬 `quanta_core`에 원클릭으로 연결됩니다.
 - **업그레이드된 내장 USB-C Web UI + 내장 모델 갤러리**: USB-C로 스마트폰을 PC에 연결하고 `http://127.0.0.1:8080/`을 열기만 하면 됩니다. 별도 설치 없이 둥근 플로팅 스위스 모노크롬 배너, 다크/라이트 전체 테마 전환, 브라우저에서 바로 모델을 확인·전환할 수 있는 **11개 모델 내장 갤러리**를 즉시 사용할 수 있습니다.
 - **간소화된 2모드 Tarkh Continuity(`[ Host | Client ]`)**: 두 대의 Android 기기(예: Galaxy S24 Ultra → Galaxy Tab)를 **Bluetooth Classic SPP / BLE**로 연결합니다. 배터리 소모가 적고 Wi-Fi 핫스팟 전력 낭비가 없으며, 비행기 탑승 모드에서도 동작합니다.
 - **`Qwen4-35B` 네이티브 Vision(`quanta_core/qwen4_vision.hpp`, `Fixes #6`)**: 27레이어 ViT `mmproj-Qwen4-35B-A3B-Q8_0.gguf`를 `quanta_core` 내부에 직접 내장했으며(Pi 5 이미지 인코딩 `2.93 s`), 입력창에서 원탭 Vision 눈 아이콘 토글을 제공합니다.
@@ -63,17 +63,17 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="둥근 플로팅 배너가 적용된 Tarkh v1.3.0 USB-C Web UI 라이트 모드" /></a><br/>
+      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="둥근 플로팅 배너가 적용된 Tarkh v1.3.1 USB-C Web UI 라이트 모드" /></a><br/>
       <sub><b>USB-C Web UI (라이트 모드)</b> — USB-C로 제공되는 무설치 브라우저 워크스페이스 · <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">1.0× 라이브 MP4 보기</a></sub>
     </td>
     <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI 내장 모델 갤러리" /><br/>
+      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI 내장 모델 갤러리" /><br/>
       <sub><b>내장 Web 모델 갤러리</b> — PC 브라우저에서 Tarkh 모바일 모델을 바로 탐색하고 전환 (<a href="../../../docs/screenshots/v13-webui-usbc-dark.png">다크 모드 보기</a>)</sub>
     </td>
   </tr>
 </table>
 
-### 3. 순수 Rust `tarkh-desktop v1.3.0` (`637 KB` 정적 바이너리, `⚡ KV Cache %` 텔레메트리)
+### 3. 순수 Rust `tarkh-desktop v1.3.1` (`700 KB` 정적 바이너리, `⚡ KV Cache %` 텔레메트리)
 
 <table>
   <tr>
@@ -83,25 +83,25 @@
     </td>
     <td align="center" width="50%">
       <img src="../../../docs/screenshots/v13-tarkh-desktop-dark.png" width="100%" alt="Tarkh Desktop v1.3.0 다크 모드" /><br/>
-      <sub><b>Tarkh Desktop (옵시디언 다크)</b> — 순수 Rust std, x86_64 <code>637 KB</code> / Pi 5 aarch64 <code>684 KB</code> (<a href="../../../tarkh_desktop/README.md">데스크톱 문서</a>)</sub>
+      <sub><b>Tarkh Desktop (옵시디언 다크)</b> — 순수 Rust std, x86_64 <code>700 KB</code> / Pi 5 aarch64 <code>684 KB</code> (<a href="../../../tarkh_desktop/README.md">데스크톱 문서</a>)</sub>
     </td>
   </tr>
 </table>
 
-### 4. 신규 Tarkh Android 앱 UI (`19.94 MB` 슬림 ARM64 APK)
+### 4. 신규 Tarkh Android 앱 UI (`19.68 MB` 슬림 ARM64 APK)
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.0 Android 모델 허브 및 RAM 인식 갤러리" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.1 Android 모델 허브 및 RAM 인식 갤러리" /><br/>
       <sub><b>RAM 인식 모델 허브</b> — 6–24 GB 기기에 자동 맞춤 필터링 및 실시간 기능 배지 표시</sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="USB-C 및 Bluetooth를 통한 Tarkh v1.3.0 연산 공유" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="USB-C 및 Bluetooth를 통한 Tarkh v1.3.1 연산 공유" /><br/>
       <sub><b>연산 공유 (USB-C &amp; BT)</b> — 원탭 OpenCode, Cline, Claude Code 및 Web UI 연결</sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.0 옵시디언 다크 채팅 UI" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.1 옵시디언 다크 채팅 UI" /><br/>
       <sub><b>옵시디언 다크 워크스페이스</b> — 오프라인 채팅, Vision 토글, PDF/PPTX 내보내기 및 Continuity</sub>
     </td>
   </tr>
@@ -223,11 +223,11 @@
 ## Continuity 및 연산 아키텍처 (USB-C · Bluetooth · Raspberry Pi 5 · Tarkh Desktop)
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.0 Continuity 아키텍처 — USB-C Web UI, Bluetooth 태블릿 페어링, Tarkh Desktop 및 Raspberry Pi 5" />
+  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity 아키텍처 — USB-C Web UI, Bluetooth 태블릿 페어링, Tarkh Desktop 및 Raspberry Pi 5" />
 </p>
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Samsung Galaxy S24 Ultra에서 Tarkh v1.3.0 MSA-2 및 QSA 장문 컨텍스트 확장성" />
+  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Samsung Galaxy S24 Ultra에서 Tarkh v1.3.1 MSA-2 및 QSA 장문 컨텍스트 확장성" />
 </p>
 
 - **전체 앱 사용자 가이드**: [docs/APP-GUIDE.md](./APP-GUIDE.md)
@@ -240,11 +240,11 @@
 
 ## 60초 만에 설치 및 실행하기
 
-1. **Android 앱 (`19.94 MB` 슬림 ARM64 APK)**: [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest)에서 `Tarkh-v1.3.0-arm64.apk`를 다운로드합니다(Dual-ISA `i8mm` + 포터블 ARM64 자동 디스패치).
+1. **Android 앱 (`19.68 MB` 슬림 ARM64 APK)**: [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest)에서 `Tarkh-v1.3.1-arm64.apk`를 다운로드합니다(Dual-ISA `i8mm` + 포터블 ARM64 자동 디스패치).
 2. **모델 추가 (갤러리 또는 제로 카피 드롭 폴더)**: **Tarkh → Models**에서 RAM 인식 갤러리(`Nanbeige4.3-3B Tarkh Boost`, `Tarkh-Agent-Mobile-GGUF`, `Qwen4-35B`, `MiniCPM5-15B`, `Inkling-2-Mini`)를 통해 다운로드하거나, `.gguf` 파일을 `/Android/media/dev.quanta.quanta_app/models/`에 바로 복사한 뒤 **Rescan(다시 스캔)**을 탭합니다.
 3. **PC, 태블릿 또는 Raspberry Pi 5 연결**:
    - **USB-C Web UI (무설치)**: USB-C로 스마트폰을 연결하고 `adb forward tcp:8080 tcp:8080`을 실행한 다음, 데스크톱 브라우저에서 `http://127.0.0.1:8080/`을 엽니다.
-   - **Tarkh Desktop (`637 KB` 정적 Linux 바이너리)**: `./tarkh-desktop-linux-x86_64 --backend http://127.0.0.1:8080 --workspace .`
+   - **Tarkh Desktop (`700 KB` 정적 Linux 바이너리)**: `./tarkh-desktop-linux-x86_64 --backend http://127.0.0.1:8080 --workspace .`
    - **Bluetooth Continuity (스마트폰 ↔ 태블릿 / PC)**: **Tarkh Continuity (`Host | Client`)**를 열거나 `python3 bin/tarkh-bridge.py --bt auto --port 8080`을 실행합니다.
    - **Raspberry Pi 5 (16 GB)**: `./bin/install-raspberry-pi.sh`를 실행하거나 `quanta_core`를 네이티브로 구동합니다(Qwen4-35B `15.20 tok/s` CLI / `14.41 tok/s` 라이브 SSE, Nanbeige4.3-3B `6.61 tok/s`).
 
@@ -262,7 +262,7 @@ g++ -std=c++20 -O3 -Iquanta_core quanta_core/test_kernels.cpp -o /tmp/test_kerne
 # 3. Apple Silicon C-ABI 문법, Bluetooth TKBT 브리지 및 순수 Rust Tarkh Desktop 자가 테스트 검증
 g++ -std=c++20 -DQUANTA_APPLE_EMBEDDED=1 -fsyntax-only -Iquanta_core quanta_core/quanta_c_api.cpp
 python3 bin/tarkh-bridge.py --self-test
-./bin/build-desktop-release.sh dist/desktop-v1.3.0 && ./dist/desktop-v1.3.0/tarkh-desktop-linux-x86_64 --self-test
+./bin/build-desktop-release.sh dist/desktop-v1.3.1 && ./dist/desktop-v1.3.1/tarkh-desktop-linux-x86_64 --self-test
 
 # 4. Flutter 정적 분석 (이슈 0건), 테스트 스위트 (75/75 PASS) 및 <20 MB 슬림 ARM64 APK 빌드 실행
 cd quanta_app && flutter analyze && flutter test && flutter build apk --release --split-per-abi --target-platform android-arm64

@@ -11,9 +11,9 @@
 
 ---
 
-## 지원 보드 및 프리빌드 정적 바이너리 (`v1.3.0`)
+## 지원 보드 및 프리빌드 정적 바이너리 (`v1.3.1`)
 
-`tarkh-desktop v1.3.0`은 순수 Rust `std`(외부 크레이트 제로)로 작성되어 실시간 **`⚡ KV Cache %`** 텔레메트리를 제공하고 glibc 버전 종속성이 전혀 없는 **100% 정적 musl `<700 KB` 바이너리(약 `6 MiB RSS`)**로 컴파일됩니다:
+`tarkh-desktop v1.3.1`은 순수 Rust `std`(외부 크레이트 제로)로 작성되어 실시간 **`⚡ KV Cache %`** 텔레메트리를 제공하고 glibc 버전 종속성이 전혀 없는 **100% 정적 musl `<700 KB` 바이너리(약 `6 MiB RSS`)**로 컴파일됩니다:
 
 | Raspberry Pi OS | 아키텍처 | 프리빌드 바이너리 | 용량 |
 |---|---|---|---:|
@@ -25,7 +25,7 @@
 
 ## 옵션 A — Raspberry Pi 5 (16 GB)에서 `Qwen4-35B-A3B` & `Nanbeige4.3-3B` 네이티브 로컬 추론
 
-**16 GB Raspberry Pi 5**(4× ARM Cortex-A76 `armv8.2-a+fp16+dotprod` @ `2.4 GHz`, `performance` 거버너)에서 **`quanta_core`**와 `tarkh-desktop v1.3.0`을 직접 컴파일해 실행합니다 — **스마트폰도 Bluetooth도 필요하지 않습니다**:
+**16 GB Raspberry Pi 5**(4× ARM Cortex-A76 `armv8.2-a+fp16+dotprod` @ `2.4 GHz`, `performance` 거버너)에서 **`quanta_core`**와 `tarkh-desktop v1.3.1`을 직접 컴파일해 실행합니다 — **스마트폰도 Bluetooth도 필요하지 않습니다**:
 
 ```bash
 # 1. Pi 5에서 네이티브 ARMv8.2+DOTPROD quanta_core (v6.3 엔진) 컴파일
@@ -135,7 +135,7 @@ tarkh-desktop --host 0.0.0.0 --port 4173 --gateway-port 8081 --backend http://12
 ### 일반 Linux PC에서 프리빌드 정적 Pi 바이너리 빌드하기
 
 ```bash
-./bin/build-desktop-release.sh dist/desktop-v1.3.0
+./bin/build-desktop-release.sh dist/desktop-v1.3.1
 ```
 
-`rustup`(`rustc` + 기본 내장 `rust-lld`)만 있으면 외부 C 크로스 컴파일 툴체인 없이도 `x86_64`(`637 KB`), `aarch64`(`684 KB`), `armv7`(`659 KB`) 정적 musl 바이너리를 생성합니다.
+`rustup`(`rustc` + 기본 내장 `rust-lld`)만 있으면 외부 C 크로스 컴파일 툴체인 없이도 `x86_64`(`700 KB`), `aarch64`(`684 KB`), `armv7`(`659 KB`) 정적 musl 바이너리를 생성합니다.
