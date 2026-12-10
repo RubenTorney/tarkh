@@ -28,7 +28,7 @@
 | **4–6 GB Phones** | 4–6 GB | **`Qwen3-0.6B Tarkh Ultra-Hybrid`** (`0.40 GB`, `68.8 TPAI`), **`Tarkh-Slides-0.8B`** (`0.50 GB`, PPTX), **`LFM2.5-1.2B`** (`0.70 GB`), **`Qwen3-1.7B Ultra-Hybrid`** (`0.84–1.05 GB`) | **`22–62 tok/s`** |
 | **8 GB Phones** | 8 GB | **`Nanbeige4.3-3B Tarkh Boost`** (`2.46 GiB`, `80.4%` macro, `100%` Tool-Call) + `DFlash2`, **`Ministral-3-3B`** (`94.0 TPAI`), **`Qwen3-4B Apex`** (`95.5 TPAI`), **`Inkling-2-Mini v3-Turbo`** (`3.17 GiB`, `128K`) | **`19.9 tok/s`** (`Nanbeige + DF2`), **`28.5 tok/s`** (`Inkling`) |
 | **12 GB Flagships** *(S24 Ultra, SD8 Gen 2/3/Elite)* | 12 GB | **`MiniCPM5-15B-A2.5B 160E Hybrid8L-1KChat`** (`5.74 GiB`, 0% pruned), **`Qwen4-35B 96E`** (`4.54 GiB` locked), or **`Qwen4-35B 256E-Unpruned-v2`** (`15.42 GiB`, 0% pruned, `6.06 GiB` Vulkan-locked!) | **`24.1–29.5 tok/s`** (`MiniCPM5`), **`15.9–20.9 tok/s`** (`Qwen4-96E`), **`10.9–15.1 tok/s`** (`Qwen4-256E`) |
-| **16 GB+ Phones / Tablets / Pi 5 (16 GB) / Macs** | 16 GB+ | **`Qwen4-35B 256E-Unpruned-v2`** + **`Dec-7 MTP`**, **`Inkling-2-Mini Prism-Max-K6`** (`7.26 GiB`, 0% pruned) | **`13.30 tok/s`** on Pi 5 · `15–30+ tok/s` mobile |
+| **16 GB+ Phones / Tablets / Pi 5 (16 GB) / Macs** | 16 GB+ | **`Qwen4-35B 256E-Unpruned-v2`** + **`Dec-7 MTP`**, **`Inkling-2-Mini Prism-Max-K6`** (`7.26 GiB`, 0% pruned) | **`15.20 tok/s`** CLI (`14.41` live) on Pi 5 · `15–30+ tok/s` mobile |
 
 - **Vulkan KGSL Non-Swappable UMA RAM Lock (`--vk-lock`)**: Allocates the hot model slab (`4.5–6.1 GiB`) in `DEVICE_LOCAL | HOST_VISIBLE | HOST_CACHED | HOST_COHERENT` GPU-driver memory on unrooted Android — cutting `RssAnon` by ~95%, keeping **`VmSwap = 0.0 MiB`**, and boosting multi-turn throughput **`+31.5%` to `+53.4%`** with **`2.8×–4.5×` faster TTFT**.
 - **Automatic Dual-ISA Dispatch**: Bundles both `libquanta_core.so` (portable ARMv8.2-A `dotprod+fp16`) and `libquanta_core_i8mm.so` (ARMv8.6-A `i8mm SMMLA`) and picks the fastest safe binary automatically.
@@ -75,8 +75,8 @@ Inside **Models → Engine → Phone memory**:
 
 ### Simplified 2-Mode Tarkh Continuity (`[ Host | Client ]`)
 Tap the **Continuity (`⇄`)** icon in the top bar:
-- **`Host`**: Share your phone's local compute engine over **Bluetooth / BLE** (low battery) or opt-in **Wi-Fi LAN** (for 0-install browser QR). Tap **Stop sharing** anytime to disconnect cleanly.
-- **`Client`**: Connect a second Android device (e.g., Galaxy Tab) to your phone over Bluetooth or QR scan — chat on the big tablet screen powered by your phone in your pocket, and tap **Use local** anytime to return to local execution.
+- **`Host`**: Share your phone's local compute engine over **Bluetooth / BLE** (low battery, zero Wi-Fi hotspot drain) or **USB-C** to your PC. Tap **Stop sharing** anytime to disconnect cleanly.
+- **`Client`**: Connect a second Android device (e.g., Galaxy Tab) to your phone over Bluetooth — chat on the big tablet screen powered by your phone in your pocket, and tap **Use local** anytime to return to local execution.
 
 ### Multi-Turn Context Preservation, Full-Text Search & Offline Export
 - **Preserved Multi-Turn Context & Web Search Recall**: Web-search findings, KV prefix checkpoints, and stopped turns remain intact in conversation context across follow-up prompts without wasteful re-searches.

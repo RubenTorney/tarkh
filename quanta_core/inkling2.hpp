@@ -169,6 +169,8 @@ struct EngineOptions {
     float moe_drop_thresh = 0.0f;   // 0=off; >0 (e.g. 0.45)=drop trailing experts with p < thresh * max_p
     float moe_top_p = 0.0f;         // v1.4 ACE Top-P cumulative router mass cutoff (0=off; e.g. 0.90)
     int moe_k_min = 4;              // minimum active experts per layer when moe_drop_thresh / moe_top_p > 0
+    int moe_layer_k[3] = {0, 0, 0}; // v1.4 Layer-heterogeneous max-K [early L0-29%, mid L30-59%, late L60-99%] e.g. 8,6,4
+    float moe_hot_bias = 0.0f;      // v1.4 Zero-training sensitivity-weighted soft logit bias for LRU-resident hot experts (e.g. 0.25)
     bool loop_k_decay = false;      // Inkling 3-pass core K schedule: pass0=K-2, pass1=K-1, pass2=K
     int loop_k_sched[5] = {0, 0, 0, 0, 0}; // v1.4 Inkling asymmetric K: [pre, loop0, loop1, loop2, coda] e.g. 6,4,4,6,8
     int mtp_k = 0;                  // v1.4 Qwen4 MTP draft MoE top-K override (0=model default, e.g. 6)

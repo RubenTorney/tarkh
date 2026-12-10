@@ -16,7 +16,7 @@
 **Tarkh `v1.3.0`** is a self-contained private AI ecosystem powered by our zero-dependency C++20 ARM64 inference engine (`quanta_core/`, `2.2 MiB`), Swiss-monochrome Android app (`quanta_app/`, `19.94 MB` slim ARM64 APK), embedded zero-install **USB-C Web UI**, **pure-Rust `tarkh-desktop` (`637–684 KB` static binary)**, and **native Raspberry Pi 5 (16 GB)** acceleration — with **four native C++20 architectures**, a curated **Mobile Model Gallery beating Unsloth Dynamic 2.0**, **Vulkan KGSL non-swappable UMA RAM locking (`0.0 MiB` swap)**, **USB-C / Bluetooth Continuity**, **zero cloud calls, and zero API keys**:
 
 1. **`Nanbeige4.3-3B` (NEW Native Looped 44L Engine + Tarkh Boost)** — [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF): Zero-pruning `2.46 GiB` `Mobile-GSQ-Q4_0` + `469 MiB` prepacked DFlash2 block-8 drafter (`0.01 s` boot, `0-ULP` lossless) reaching **`80.42%` macro** (**`100%` Tool-Call**, **`84.2%` MBPP+**, **`87.3%` GSM8K**), **`19.9 tok/s`** on Galaxy S24 Ultra, and **`6.61 tok/s`** on Raspberry Pi 5.
-2. **`Qwen4-35B-A3B` (0%-Pruned `256E-Unpruned-v2` + Native Vision + Raspberry Pi 5 `v5` Turbo)** — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF): **`8.9 / 10`** live quality on a stock **12 GB Galaxy S24 Ultra** (`6.06 GiB` Vulkan KGSL lock + `246 MiB` Dec-7 `SymQ2` MTP → **`10.91 tok/s`** Python / **`15.08 tok/s`** Code Edit `2.21×`), **`13.30 tok/s` native on Raspberry Pi 5 (16 GB)** (`10.59 tok/s` live in `tarkh-desktop`), plus native `quanta_core --mmproj` **Qwen4 Vision** toggle (`Fixes #6`).
+2. **`Qwen4-35B-A3B` (0%-Pruned `256E-Unpruned-v2` + Native Vision + Raspberry Pi 5 `v6.3` Turbo)** — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF): **`8.9 / 10`** live quality on a stock **12 GB Galaxy S24 Ultra** (`6.06 GiB` Vulkan KGSL lock + `246 MiB` Dec-7 `SymQ2` MTP → **`10.91 tok/s`** Python / **`15.08 tok/s`** Code Edit `2.21×`), **`15.20 tok/s` CLI / `14.41 tok/s` live SSE native on Raspberry Pi 5 (16 GB)** (`+95%` vs `v4`, `0` swap), plus native `quanta_core --mmproj` **Qwen4 Vision** toggle (`Fixes #6`).
 3. **`MiniCPM5-15B-A2.5B` (0%-Pruned `160E-Hybrid8L-1KChat-v13PV`)** — [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF): `5.74 GiB` 100% locked in Vulkan KGSL RAM (`-31.0%` KLD, **`8.8 / 10`**) hitting **`24.13 tok/s`** short · **`15.69 tok/s` @ `16K`** (`3.23×`) · **`12.84 tok/s` @ `32K`** via MSA-2 + `K8V4`.
 4. **`Inkling-2-Mini` (`128K` RAM-Resident `Q4_0` KV)** — [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile): Compact `3.17–3.27 GiB` looped MoE (`28.5 tok/s` `B=1`, **`19.3 tok/s` @ `128K`** with `0 MiB` disk spill) + opt-in 1-pass LoRA Self-Speculative packs (`89.5%–92.6%` exact acceptance).
 5. **Tarkh Mobile Agent Gallery (10+ Trained Sub-5B Models)** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF): Distilled & QAT-trained mobile GGUFs (`0.40–5.03 GB`) across Qwen3, Qwen3.5, Ministral-3, Granite-4.0, Phi-4-mini, Llama-3.2, Gemma-3, SmolLM3, LFM2.5, and `Tarkh-Slides-0.8B` (offline PPTX), beating official Unsloth Dynamic 2.0 by **`+11.6` to `+35.6` TPAI points** at equal or smaller size.
@@ -30,10 +30,10 @@
 ## What’s New in `v1.3.0`
 
 - **Native `Nanbeige4.3-3B` Looped 44L Engine (`quanta_core/nanbeige.hpp`) + Tarkh Boost**: Full 22×2 looped Transformer (`44` logical layers) with `148× TileQ4_0_4r` NEON SDOT / `i8mm` kernels + prepacked `DF2P` DFlash2 block-8 speculative decoding (`0.01 s` boot, `0-ULP` lossless) — **`19.9 tok/s`** on Galaxy S24 Ultra (`3.67×` over `B=1`) and **`6.61 tok/s`** on Raspberry Pi 5 (`3.46×`).
-- **Native Raspberry Pi 5 (16 GB) Support & `v5` Turbo Engine**: `Qwen4-35B-A3B 256E-Unpruned` (`0%` pruned) reaches **`13.30 tok/s`** CLI (`10.59 tok/s` live in `tarkh-desktop`, `0` page faults) on stock Pi 5 ARM Cortex-A76 (`2.4 GHz`). Includes 1-command installer [`bin/install-raspberry-pi.sh`](bin/install-raspberry-pi.sh) and prebuilt static musl `aarch64` (`684 KB`) & `armv7` (`659 KB`) binaries.
+- **Native Raspberry Pi 5 (16 GB) Support & `v6.3` Turbo Engine**: `Qwen4-35B-A3B 256E-Unpruned` (`0%` pruned) reaches **`15.20 tok/s`** CLI peak and **`14.41 tok/s`** live HTTP SSE (`0.32 s` TTFT, `77.5%–87.5%` MTP accept, `0` swap) on stock Pi 5 ARM Cortex-A76 (`2.4 GHz`) via block-interleaved DOTPROD kernels, Flat-6 MoE routing, 3-stage lazy `lm_head`, and full server MTP prompt KV-sync. Includes 1-command installer [`bin/install-raspberry-pi.sh`](bin/install-raspberry-pi.sh) and prebuilt static musl `aarch64` (`684 KB`) & `armv7` (`659 KB`) binaries.
 - **Pure-Rust `tarkh-desktop v1.3.0` (`637 KB` static Linux binary, zero crates)**: 3-pane Swiss-monochrome desktop workspace & OpenAI gateway featuring **live `⚡ KV Cache %` telemetry**, Think OFF default, `@file` context pinning, clean temp-folder workspace isolation, and 1-click connection to your phone (USB-C / Bluetooth), Raspberry Pi 5, or local `quanta_core`.
 - **Upgraded Embedded USB-C Web UI + Built-In Model Gallery**: Plug your phone into any PC over USB-C and open `http://127.0.0.1:8080/` — zero install, floating rounded Swiss-monochrome banners, full dark/light toggle, and an embedded **11-model Gallery** to inspect/switch models directly from your browser.
-- **Simplified 2-Mode Tarkh Continuity (`[ Host | Client ]`)**: Connect two Android devices (e.g., Galaxy S24 Ultra → Galaxy Tab) over **Bluetooth Classic SPP / BLE** (low battery, zero Wi-Fi hotspot drain) or opt-in **Wi-Fi LAN** for 0-install browser QR pairing.
+- **Simplified 2-Mode Tarkh Continuity (`[ Host | Client ]`)**: Connect two Android devices (e.g., Galaxy S24 Ultra → Galaxy Tab) over **Bluetooth Classic SPP / BLE** — low battery, zero Wi-Fi hotspot drain, works even in Airplane mode.
 - **Qwen4-35B Native Vision (`quanta_core/qwen4_vision.hpp`, `Fixes #6`)**: Built-in 27L ViT `mmproj-Qwen4-35B-A3B-Q8_0.gguf` support directly inside `quanta_core` (`2.93 s` image encode on Pi 5) with a 1-tap Vision eye toggle in the composer.
 - **Vulkan KGSL Non-Swappable UMA RAM Lock (`--vk-lock`)**: Locks `4.5–6.06 GiB` in GPU-driver `HOST_CACHED` UMA memory on unrooted Android (`VmSwap = 0.0 MiB`, `+31.5%` to `+53.4%` throughput, `2.8×–4.5×` faster TTFT).
 - **Multi-Turn Context & Web-Search Recall Preservation**: Keeps web-search facts, KV prefix checkpoints, and stopped turns intact across follow-up prompts without redundant re-searches.
@@ -43,13 +43,17 @@
 
 ## New Interfaces & Live `1.0×` Real-Time Captures
 
-### 1. Native Raspberry Pi 5 (16 GB) — `Qwen4-35B-A3B` (`256E-Unpruned`, `0%` Pruned) at `13.30 tok/s` CLI / `10.59 tok/s` Live Desktop
+### 1. Native Raspberry Pi 5 (16 GB) — `Qwen4-35B-A3B` (`256E-Unpruned`, `0%` Pruned) at `15.20 tok/s` CLI / `14.41 tok/s` Live SSE
 
 <p align="center">
-  <a href="docs/screenshots/tarkh-pi5-qwen4-fastest-1x.mp4">
-    <img src="docs/screenshots/tarkh-pi5-qwen4-fastest-preview.png" width="100%" alt="Raspberry Pi 5 16GB streaming Qwen4-35B-A3B 256E-Unpruned live in Tarkh Desktop at 10.59 tok/s" />
+  <a href="docs/screenshots/tarkh-pi5-qwen4-v6-live-1x.mp4">
+    <img src="docs/screenshots/tarkh-pi5-qwen4-v6-preview.png" width="76%" alt="Raspberry Pi 5 16GB streaming 0%-pruned Qwen4-35B-A3B live at 14.41 tok/s (1.0x real time, quanta_core v6.3)" />
   </a><br/>
-  <sub><b>Raspberry Pi 5 (16 GB) · 1.0× Real Time</b> — <code>Qwen4-35B-A3B 256E-Unpruned</code> streaming live at <code>10.59 tok/s</code> (<code>2.2 s</code> TTFT, <code>13.30 tok/s</code> CLI peak, <code>0</code> majflt, <code>2400 MHz</code>) in <code>tarkh-desktop v1.3.0</code> · <a href="docs/screenshots/tarkh-pi5-qwen4-fastest-1x.mp4">Watch 1080p MP4</a></sub>
+  <sub><b>Raspberry Pi 5 (16 GB) · 1.0× Real-Time Live SSE</b> — <code>Qwen4-35B-A3B 256E-Unpruned</code> streaming live at <code>14.41 tok/s</code> server (<code>0.32 s</code> TTFT, <code>77.5%</code> MTP accept, <code>15.20 tok/s</code> CLI peak, <code>0</code> swap, <code>2400 MHz</code>) · <a href="docs/screenshots/tarkh-pi5-qwen4-v6-live-1x.mp4">Watch 1.0× Telemetry MP4</a> · <a href="docs/screenshots/tarkh-v13-launch-x-square.mp4">Watch Full v1.3.0 Launch Film</a></sub>
+</p>
+
+<p align="center">
+  <img src="reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Qwen4-35B-A3B 0% Pruned quanta_core v4 to v6.3 Speedup on Raspberry Pi 5" />
 </p>
 
 ### 2. Zero-Install USB-C Web UI & Embedded Model Gallery (Served Directly by Your Phone)
@@ -164,14 +168,14 @@ Every compact agent in [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.c
 
 35B Hybrid MoE + Gated DeltaNet + Flash-Streamed PLE (`0 MiB` RAM for the 160M-row n-gram table) + Native Dec-7 MTP / DFlash2 / Native Vision (`quanta_core/qwen4_vision.hpp`):
 
-| Model / Companion (Live on HF) | Disk / Active RAM | Pruning | Quality (`Live` / `Blind PPL`) | S24 Ultra (`quanta_core v1.3.0`) | Raspberry Pi 5 (`v5` Turbo) |
+| Model / Companion (Live on HF) | Disk / Active RAM | Pruning | Quality (`Live` / `Blind PPL`) | S24 Ultra (`quanta_core v1.3.0`) | Raspberry Pi 5 (`v6.3` Turbo) |
 |---|---:|---:|---:|---:|---:|
-| [**`256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf) | `15.42` / **`6.06 GiB`** *(`--vk-lock`)* | **`0%` (`256E`)** | **`8.9 / 10`** *(0% pruned)* | **`10.91`** Python · **`15.08`** Edit (`2.21×`) | **`13.30 tok/s`** CLI (`10.59` Desktop, `0` majflt) |
+| [**`256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf) | `15.42` / **`6.06 GiB`** *(`--vk-lock`)* | **`0%` (`256E`)** | **`8.9 / 10`** *(0% pruned)* | **`10.91`** Python · **`15.08`** Edit (`2.21×`) | **`15.20 tok/s`** CLI · **`14.41`** Live SSE (`0` swap) |
 | [**`96E-BF16-BalREAP-Q4Core-SymQ2-PerBlockPV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-BF16-BalREAP-Q4Core-SymQ2-PerBlockPV.gguf) | `10.10` / **`4.54 GiB`** *(`--vk-lock`)* | `62.5%` (`96E`) | `EN 12.29` / `ML-6 15.31` | **`18.8–20.9`** `B=1` · **`15.0` @ `64K`** | Fits 8–16 GB ARM64 |
 | [**`96E-Turbo-Q4Core-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf) | `10.10` / **`4.74 GiB`** | `62.5%` (`96E`) | `12.78` / `0.850` | **`21.3`** `B=1` · **`30.7`** Suf32 · **`58.0`** `pp` | **`13.10 tok/s`** (`+MTP`, `3.53 GiB` RAM) |
 | [**`128E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-128E-Q2-PV.gguf) / [**`256E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Q2-PV.gguf) | `11.92` / `21.63 GiB` | `50%` / `0%` | `10.91` / **`9.71`** | 16 GB Phones / GPUs / Apple Silicon | `132.6–168.0 tok/s` on RTX 3090 |
 | [**`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40Core-SymQ2-Stripped.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40Core-SymQ2-Stripped.gguf) | **`245.7 MiB`** | — | **100% bit-exact** | **`10.91`** Python · **`15.08`** Edit (`-218 MiB`) | Recommended Mobile MTP Drafter |
-| [**`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf) / [**`Q4K`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q4K-Stripped.gguf) | `462` / `464 MiB` | — | **100% bit-exact** | `1.92×` CPU | **`13.30 tok/s`** Pi 5 (`84.7%` acc) |
+| [**`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf) / [**`Q4K`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q4K-Stripped.gguf) | `462` / `464 MiB` | — | **100% bit-exact** | `1.92×` CPU | **`15.20 tok/s`** Pi 5 (`87.5%` acc · `23.6 ms` draft) |
 | [**`mmproj-Qwen4-35B-A3B-Q8_0.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf) / [**`qwen4-dflash2-q4.pack`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/qwen4-dflash2-q4.pack) | `586` / `212 MiB` | — | Native Vision / DF2 | 1-tap Vision (`Fixes #6`) · `2.02×` DF2 | **`2.93 s`** 256×256 ViT encode on Pi 5 |
 
 ---
@@ -226,7 +230,7 @@ Every compact agent in [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.c
 
 - **Full App User Guide**: [docs/APP-GUIDE.md](docs/APP-GUIDE.md)
 - **Compute Server (USB-C Web UI, Bluetooth RFCOMM, OpenCode / Claude Code / Cline)**: [docs/USB-COMPUTE-SERVER.md](docs/USB-COMPUTE-SERVER.md)
-- **Raspberry Pi 5 / Linux ARM64 (Native `13.30 tok/s` Qwen4 + `6.61 tok/s` Nanbeige + Gateway)**: [docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md)
+- **Raspberry Pi 5 / Linux ARM64 (Native `15.20 tok/s` Qwen4 + `6.61 tok/s` Nanbeige + Gateway)**: [docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md)
 - **Pure-Rust Heavy Client (`tarkh-desktop`)**: [tarkh_desktop/README.md](tarkh_desktop/README.md)
 - **Apple Silicon (iOS / iPadOS / macOS — *Experimental build · ready to test*)**: [docs/IOS-EXPERIMENTAL.md](docs/IOS-EXPERIMENTAL.md)
 
@@ -240,7 +244,7 @@ Every compact agent in [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.c
    - **USB-C Web UI (Zero Install)**: Plug phone via USB-C, run `adb forward tcp:8080 tcp:8080`, and open `http://127.0.0.1:8080/` in any desktop browser.
    - **Tarkh Desktop (`637 KB` static Linux binary)**: `./tarkh-desktop-linux-x86_64 --backend http://127.0.0.1:8080 --workspace .`
    - **Bluetooth Continuity (Phone ↔ Tablet / PC)**: Open **Tarkh Continuity (`Host | Client`)** or run `python3 bin/tarkh-bridge.py --bt auto --port 8080`.
-   - **Raspberry Pi 5 (16 GB)**: `./bin/install-raspberry-pi.sh` or launch `quanta_core` natively (`13.30 tok/s` Qwen4-35B, `6.61 tok/s` Nanbeige4.3-3B).
+   - **Raspberry Pi 5 (16 GB)**: `./bin/install-raspberry-pi.sh` or launch `quanta_core` natively (`15.20 tok/s` CLI / `14.41 tok/s` live SSE Qwen4-35B, `6.61 tok/s` Nanbeige4.3-3B).
 
 ---
 
