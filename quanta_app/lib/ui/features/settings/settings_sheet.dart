@@ -5,6 +5,7 @@ import '../../../domain/models/app_language.dart';
 import '../../../domain/models/chat_settings.dart';
 import '../../core/quanta_motion.dart';
 import '../chat/chat_view_model.dart';
+import 'language_picker_sheet.dart';
 
 class SettingsSheet extends StatelessWidget {
   const SettingsSheet({super.key, required this.viewModel});
@@ -107,28 +108,67 @@ class SettingsSheet extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<AppLanguage>(
-                  initialValue: settings.language,
-                  decoration: InputDecoration(
-                    labelText: context.tr('Language', 'Langue'),
+                Material(
+                  color: Theme.of(context).colorScheme.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      showLanguagePickerSheet(context, viewModel);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .outlineVariant
+                              .withValues(alpha: 0.65),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.translate_rounded, size: 20),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  context.tr('Language', 'Langue'),
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelMedium
+                                      ?.copyWith(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurfaceVariant,
+                                      ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  settings.language.nativeName ==
+                                          settings.language.englishName
+                                      ? settings.language.nativeName
+                                      : '${settings.language.nativeName} · ${settings.language.englishName}',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodyMedium
+                                      ?.copyWith(fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const Icon(Icons.chevron_right_rounded, size: 20),
+                        ],
+                      ),
+                    ),
                   ),
-                  items: const [
-                    DropdownMenuItem(
-                      value: AppLanguage.en,
-                      child: Text('English'),
-                    ),
-                    DropdownMenuItem(
-                      value: AppLanguage.fr,
-                      child: Text('Français'),
-                    ),
-                  ],
-                  onChanged: (language) {
-                    if (language != null) {
-                      viewModel.updateSettings(
-                        viewModel.settings.copyWith(language: language),
-                      );
-                    }
-                  },
                 ),
                 const SizedBox(height: 18),
                 _TokenLimitField(

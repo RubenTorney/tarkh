@@ -216,7 +216,7 @@ class WebSearchService {
 
       // 3. Automatic Wikipedia REST API fallback if DuckDuckGo returned nothing.
       if (results.isEmpty && searchQuery.isNotEmpty) {
-        final lang = language == AppLanguage.fr ? 'fr' : 'en';
+        final lang = language.wikiLangCode;
         final wiki = await _searchWikipedia(
           httpClient,
           searchQuery,

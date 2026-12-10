@@ -20,6 +20,7 @@ import '../browser/browser_use_sheet.dart';
 import '../image/image_studio_sheet.dart';
 import '../models/engine_sheet.dart';
 import '../models/handoff_sheet.dart';
+import '../settings/language_picker_sheet.dart';
 import '../settings/settings_sheet.dart';
 import 'chat_view_model.dart';
 import 'history_sheet.dart';
@@ -217,8 +218,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     }
     try {
       if (old == null) {
-        final locale = WidgetsBinding.instance.platformDispatcher.locale;
-        await _speech.start(id, locale.toLanguageTag());
+        await _speech.start(id, widget.viewModel.settings.language.speechLocaleTag);
       } else {
         await _speech.stop();
       }
@@ -1274,6 +1274,58 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                 _promptCtrl.clear();
                               },
                       ),
+                      if (MediaQuery.sizeOf(context).width >= 340)
+                        Tooltip(
+                          message: context.tr(
+                            'Switch language',
+                            'Changer de langue',
+                          ),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              showLanguagePickerSheet(context, vm);
+                            },
+                            child: Container(
+                              height: 28,
+                              padding: const EdgeInsets.symmetric(horizontal: 7),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: scheme.surfaceContainerHighest.withValues(
+                                  alpha: 0.72,
+                                ),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(
+                                  color: scheme.outlineVariant.withValues(
+                                    alpha: 0.55,
+                                  ),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.translate_rounded,
+                                    size: 13,
+                                    color: scheme.onSurface,
+                                  ),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    vm.settings.language.shortBadge,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 10.5,
+                                          letterSpacing: 0.1,
+                                        ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                       IconButton(
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints.tightFor(
@@ -1292,7 +1344,9 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                           tooltip: context.tr('More options', 'Plus d’options'),
                           icon: const Icon(Icons.more_horiz_rounded, size: 21),
                         onSelected: (option) {
-                          if (_kBrowserUseEnabled && option == 'browser') {
+                          if (option == 'language') {
+                            showLanguagePickerSheet(context, vm);
+                          } else if (_kBrowserUseEnabled && option == 'browser') {
                             _openBrowserUse();
                           } else if (option == 'bench') {
                             _openBench();
@@ -1314,6 +1368,21 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                           }
                         },
                         itemBuilder: (_) => [
+                          PopupMenuItem(
+                            value: 'language',
+                            child: Row(
+                              children: [
+                                const Icon(Icons.translate_rounded, size: 18),
+                                const SizedBox(width: 10),
+                                Flexible(
+                                  child: Text(
+                                    '${context.tr('Language', 'Langue')} · ${vm.settings.language.nativeName}',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                           if (_kBrowserUseEnabled)
                             PopupMenuItem(
                               value: 'browser',

@@ -84,9 +84,11 @@ class PrefsStore {
       webSearch: prefs.getBool(_kWebSearch) ?? false,
       visionEnabled: prefs.getBool(_kVisionEnabled) ?? true,
       themeMode: themeMode,
-      language: prefs.getString(_kLanguage) == 'fr'
-          ? AppLanguage.fr
-          : AppLanguage.en,
+      language:
+          AppLanguage.fromCode(prefs.getString(_kLanguage)) ??
+          AppLanguage.fromLocale(
+            WidgetsBinding.instance.platformDispatcher.locale,
+          ),
     );
   }
 

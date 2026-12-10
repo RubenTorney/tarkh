@@ -945,7 +945,7 @@ class _EngineSheetState extends State<EngineSheet> {
     final hasMem = mem != null && mem.total > 0;
     final tier = hasMem ? RamTier.fromTotalBytes(mem.total) : null;
     final freeGib = hasMem ? (mem.available / 1073741824.0) : null;
-    final isFr = context.tr('en', 'fr') == 'fr';
+    final lang = context.appLanguage;
     return Container(
       padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
@@ -987,9 +987,10 @@ class _EngineSheetState extends State<EngineSheet> {
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
-                    isFr
-                        ? 'Budget ≤ ${tier.safeModelBudgetGb.toStringAsFixed(1)} Go'
-                        : 'Budget ≤ ${tier.safeModelBudgetGb.toStringAsFixed(1)} GB',
+                    lang.text(
+                      'Budget ≤ ${tier.safeModelBudgetGb.toStringAsFixed(1)} GB',
+                      'Budget ≤ ${tier.safeModelBudgetGb.toStringAsFixed(1)} Go',
+                    ),
                     style: TextStyle(
                       fontFamily: 'monospace',
                       fontSize: 10.5,

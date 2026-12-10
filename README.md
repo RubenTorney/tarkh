@@ -5,6 +5,25 @@
 <h1 align="center">Tarkh — Private On-Device AI Engine, Mobile App, Desktop &amp; Raspberry Pi 5</h1>
 
 <p align="center">
+  <strong>English</strong> ·
+  <a href="docs/i18n/zh-CN/README.md">简体中文</a> ·
+  <a href="docs/i18n/zh-TW/README.md">繁體中文</a> ·
+  <a href="docs/i18n/ja/README.md">日本語</a> ·
+  <a href="docs/i18n/ko/README.md">한국어</a> ·
+  <a href="docs/i18n/fr/README.md">Français</a> ·
+  <a href="docs/i18n/es/README.md">Español</a> ·
+  <a href="docs/i18n/pt/README.md">Português</a> ·
+  <a href="docs/i18n/ru/README.md">Русский</a> ·
+  <a href="docs/i18n/de/README.md">Deutsch</a> ·
+  <a href="docs/i18n/it/README.md">Italiano</a> ·
+  <a href="docs/i18n/vi/README.md">Tiếng Việt</a> ·
+  <a href="docs/i18n/id/README.md">Bahasa Indonesia</a> ·
+  <a href="docs/i18n/th/README.md">ไทย</a> ·
+  <a href="docs/i18n/hi/README.md">हिन्दी</a> ·
+  <a href="docs/i18n/ar/README.md">العربية</a>
+</p>
+
+<p align="center">
   <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.3.0%20ARM64%20(19.9%20MB)-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v1.3.0 Android APK"/></a>
   <a href="https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF"><img src="https://img.shields.io/badge/HF-Nanbeige4.3--3B%20Boost-111111?style=for-the-badge" alt="Nanbeige4.3-3B Tarkh Boost"/></a>
   <a href="https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Tarkh%20Agent%20Gallery-111111?style=for-the-badge" alt="Tarkh Agent Mobile Gallery"/></a>

@@ -122,7 +122,7 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "available" -> result.success(engine.available)
-                "language" -> { strings.french = call.arguments == "fr"; result.success(null) }
+                "language" -> { strings.setLanguage(call.arguments as? String ?: "en"); result.success(null) }
                 "extractDocument" -> run(result) {
                     val extension = requireNotNull(call.argument<String>("extension"))
                     require(extension == "pdf" || extension == "docx" || extension == "pptx")
