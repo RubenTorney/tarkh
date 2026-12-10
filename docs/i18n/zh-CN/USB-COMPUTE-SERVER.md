@@ -1,31 +1,31 @@
 # 将手机作为算力服务器 — USB-C Web UI、Tarkh Desktop 与蓝牙接力（`v1.3.0`）
 
-**Tarkh `v1.3.0`** 可将任意主流 Android 智能手机变成一台 **100% 隐私、零云端、兼容 OpenAI 协议的移动算力与智能体服务器**（固定端口 `:8080`，支持持久化可轮换 Bearer API 密钥、**原生 OpenAI `tools`/`tool_calls`**、内置**免安装 Web UI + 模型库**，以及**免 Root 的最高 `6.06 GiB` Vulkan KGSL 不可换出内存锁定**），全面覆盖**四大原生移动引擎（`Nanbeige4.3-3B`、`Qwen4-35B-A3B`、`MiniCPM5-15B-A2.5B`、`Inkling-2-Mini`）**与完整的 **Tarkh 移动端智能体模型库**。
+**Tarkh `v1.3.1`** 可将任意主流 Android 智能手机变成一台 **100% 隐私、零云端、兼容 OpenAI 协议的移动算力与智能体服务器**（固定端口 `:8080`，支持持久化可轮换 Bearer API 密钥、**原生 OpenAI `tools`/`tool_calls`**、内置**免安装 Web UI + 模型库**，以及**免 Root 的最高 `6.06 GiB` Vulkan KGSL 不可换出内存锁定**），全面覆盖**四大原生移动引擎（`Nanbeige4.3-3B`、`Qwen4-35B-A3B`、`MiniCPM5-15B-A2.5B`、`Inkling-2-Mini`）**与完整的 **Tarkh 移动端智能体模型库**。
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.0 Continuity 与算力服务器架构 — USB-C Web UI、Tarkh Desktop、蓝牙平板配对与树莓派 5" />
+  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity 与算力服务器架构 — USB-C Web UI、Tarkh Desktop、蓝牙平板配对与树莓派 5" />
 </p>
 
 ---
 
 ## 选择你的使用模式（切换零模型重载！）
 
-在 Tarkh `v1.3.0` 中，`quanta_core` **始终严格绑定在 `127.0.0.1:8080`**，并对每一次 `/v1/*` 请求强制校验 Bearer API 密钥。
+在 Tarkh `v1.3.1` 中，`quanta_core` **始终严格绑定在 `127.0.0.1:8080`**，并对每一次 `/v1/*` 请求强制校验 Bearer API 密钥。
 
 | 模式 | 访问方式 | 延迟 / 功耗 | 适用场景 |
 |---|---|---|---|
 | **模式 1 · USB-C Web UI + 模型库** | `adb forward` 后在任意电脑浏览器打开 `http://127.0.0.1:8080/` | `<0.3 ms` · 免安装 | 即开即用的浏览器对话 + 在电脑上直接切换手机模型 |
-| **模式 2 · `tarkh-desktop` 重客户端** | `./tarkh-desktop-linux-x86_64`（`637 KB` 静态 Rust） | `<0.3 ms` · `⚡ KV Cache %` | 多文件本地代码编辑器 + `@file` 上下文固定 + 局域网网关 |
+| **模式 2 · `tarkh-desktop` 重客户端** | `./tarkh-desktop-linux-x86_64`（`700 KB` 静态 Rust） | `<0.3 ms` · `⚡ KV Cache %` | 多文件本地代码编辑器 + `@file` 上下文固定 + 局域网网关 |
 | **模式 3 · 蓝牙接力 Continuity（手机 ↔ 平板 / 电脑）** | **Tarkh Continuity (`Host \| Client`)** 或 `bin/tarkh-bridge.py --bt` | `~15 ms` · 低功耗，**无 Wi-Fi 耗电** | 手机放口袋，通过 45W PD 供电驱动三星平板或笔记本电脑 |
 
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI 浅色模式" /></a><br/>
+      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI 浅色模式" /></a><br/>
       <sub><b>USB-C Web UI（免安装）</b> — 圆角浮动横幅 + 实时流式对话 · <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">观看 1.0× MP4</a></sub>
     </td>
     <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI 模型库" /><br/>
+      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI 模型库" /><br/>
       <sub><b>内置 Web 模型库</b> — 直接在电脑浏览器中切换当前加载的模型</sub>
     </td>
   </tr>
@@ -64,7 +64,7 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <API_KEY>"
 
 ---
 
-### 模式 2 — `tarkh-desktop v1.3.0`（纯 Rust 重客户端，`637 KB`）
+### 模式 2 — `tarkh-desktop v1.3.1`（纯 Rust 重客户端，`700 KB`）
 
 启动直连手机的超轻量瑞士单色极简桌面工作区（支持实时 **`⚡ KV Cache %`** 遥测、`@file` 上下文固定、默认关闭 Think 模式及浅/深色主题）：
 

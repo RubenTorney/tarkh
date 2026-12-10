@@ -13,7 +13,7 @@
 
 ## 支持的开发板与预编译静态二进制文件（`v1.3.0`）
 
-`tarkh-desktop v1.3.0` 完全使用纯 Rust `std` 编写（零外部 crate 依赖），编译为 **100% 静态链接 musl 的 `<700 KB` 二进制文件（约 `6 MiB RSS` 内存占用）**，附带实时 **`⚡ KV Cache %`** 遥测，彻底摆脱 glibc 版本绑定问题：
+`tarkh-desktop v1.3.1` 完全使用纯 Rust `std` 编写（零外部 crate 依赖），编译为 **100% 静态链接 musl 的 `<700 KB` 二进制文件（约 `6 MiB RSS` 内存占用）**，附带实时 **`⚡ KV Cache %`** 遥测，彻底摆脱 glibc 版本绑定问题：
 
 | 树莓派系统 | 架构 | 预编译二进制文件 | 体积 |
 |---|---|---|---:|
@@ -25,7 +25,7 @@
 
 ## 方案 A — 在树莓派 5（16 GB）上原生本地运行 `Qwen4-35B-A3B` 与 `Nanbeige4.3-3B`
 
-在 **16 GB 树莓派 5**（4 核 ARM Cortex-A76 `armv8.2-a+fp16+dotprod` @ `2.4 GHz`，`performance` 调度模式）上，直接原生编译并运行 **`quanta_core`** 及 `tarkh-desktop v1.3.0`——**完全无需智能手机或蓝牙**：
+在 **16 GB 树莓派 5**（4 核 ARM Cortex-A76 `armv8.2-a+fp16+dotprod` @ `2.4 GHz`，`performance` 调度模式）上，直接原生编译并运行 **`quanta_core`** 及 `tarkh-desktop v1.3.1`——**完全无需智能手机或蓝牙**：
 
 ```bash
 # 1. 在树莓派 5 上编译原生 ARMv8.2+DOTPROD quanta_core（v6.3 引擎）
@@ -135,7 +135,7 @@ tarkh-desktop --host 0.0.0.0 --port 4173 --gateway-port 8081 --backend http://12
 ### 在任意 Linux 电脑上构建树莓派预编译静态二进制文件
 
 ```bash
-./bin/build-desktop-release.sh dist/desktop-v1.3.0
+./bin/build-desktop-release.sh dist/desktop-v1.3.1
 ```
 
-仅需安装 `rustup`（包含 `rustc` 与内置 `rust-lld`），无需任何外部 C 交叉编译工具链，即可一次性产出 `x86_64`（`637 KB`）、`aarch64`（`684 KB`）和 `armv7`（`659 KB`）静态 musl 二进制文件。
+仅需安装 `rustup`（包含 `rustc` 与内置 `rust-lld`），无需任何外部 C 交叉编译工具链，即可一次性产出 `x86_64`（`700 KB`）、`aarch64`（`684 KB`）和 `armv7`（`659 KB`）静态 musl 二进制文件。

@@ -13,7 +13,7 @@
 
 ## 対応ボードとプリビルド済み静的バイナリ（`v1.3.0`）
 
-`tarkh-desktop v1.3.0` は Pure Rust `std`（外部クレートゼロ）で記述されており、ライブ **`⚡ KV Cache %`** テレメトリを備えつつ glibc バージョン依存のない **100% 静的 musl `<700 KB` バイナリ（約 `6 MiB RSS`）** にコンパイルされます：
+`tarkh-desktop v1.3.1` は Pure Rust `std`（外部クレートゼロ）で記述されており、ライブ **`⚡ KV Cache %`** テレメトリを備えつつ glibc バージョン依存のない **100% 静的 musl `<700 KB` バイナリ（約 `6 MiB RSS`）** にコンパイルされます：
 
 | Raspberry Pi OS | アーキテクチャ | プリビルドバイナリ | サイズ |
 |---|---|---|---:|
@@ -25,7 +25,7 @@
 
 ## オプション A — Raspberry Pi 5（16 GB）での `Qwen4-35B-A3B` & `Nanbeige4.3-3B` ネイティブローカル推論
 
-**16 GB Raspberry Pi 5**（4× ARM Cortex-A76 `armv8.2-a+fp16+dotprod` @ `2.4 GHz`、`performance` ガバナー）上で、**`quanta_core`** と `tarkh-desktop v1.3.0` を直接コンパイルして実行します — **スマートフォンも Bluetooth も不要です**：
+**16 GB Raspberry Pi 5**（4× ARM Cortex-A76 `armv8.2-a+fp16+dotprod` @ `2.4 GHz`、`performance` ガバナー）上で、**`quanta_core`** と `tarkh-desktop v1.3.1` を直接コンパイルして実行します — **スマートフォンも Bluetooth も不要です**：
 
 ```bash
 # 1. Pi 5 上でネイティブ ARMv8.2+DOTPROD quanta_core（v6.3 エンジン）をコンパイル
@@ -135,7 +135,7 @@ tarkh-desktop --host 0.0.0.0 --port 4173 --gateway-port 8081 --backend http://12
 ### 任意の Linux PC からプリビルド済み静的 Pi バイナリをビルドする
 
 ```bash
-./bin/build-desktop-release.sh dist/desktop-v1.3.0
+./bin/build-desktop-release.sh dist/desktop-v1.3.1
 ```
 
-必要なのは `rustup`（`rustc` + 同梱 `rust-lld`）のみで、外部の C クロスコンパイルツールチェーンなしに `x86_64`（`637 KB`）、`aarch64`（`684 KB`）、`armv7`（`659 KB`）向けの静的 musl バイナリを生成できます。
+必要なのは `rustup`（`rustc` + 同梱 `rust-lld`）のみで、外部の C クロスコンパイルツールチェーンなしに `x86_64`（`700 KB`）、`aarch64`（`684 KB`）、`armv7`（`659 KB`）向けの静的 musl バイナリを生成できます。

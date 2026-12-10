@@ -1,19 +1,19 @@
-# Guide de l'application mobile Tarkh — Installation, configuration et usage quotidien (`v1.3.0`)
+# Guide de l'application mobile Tarkh — Installation, configuration et usage quotidien (`v1.3.1`)
 
-**Tarkh** est un espace de travail Android 100 % privé et hors ligne par conception (`quanta_app/`, **APK ARM64 allégé de `19.94 MB`**), propulsé par notre moteur d'inférence C++20 ARM64 sans dépendance (`quanta_core`, `2.2 MB`). Il exécute **quatre architectures natives C++20** — **`Nanbeige4.3-3B` (Bouclé 44L)**, **`Qwen4-35B-A3B`**, **`MiniCPM5-15B-A2.5B`** et **`Inkling-2-Mini`** — ainsi que la **galerie d'agents mobiles Tarkh** entièrement sur l'appareil, sans compte cloud, sans télémétrie et sans clé API.
+**Tarkh** est un espace de travail Android 100 % privé et hors ligne par conception (`quanta_app/`, **APK ARM64 allégé de `19.68 MB`**), propulsé par notre moteur d'inférence C++20 ARM64 sans dépendance (`quanta_core`, `2.2 MB`). Il exécute **quatre architectures natives C++20** — **`Nanbeige4.3-3B` (Bouclé 44L)**, **`Qwen4-35B-A3B`**, **`MiniCPM5-15B-A2.5B`** et **`Inkling-2-Mini`** — ainsi que la **galerie d'agents mobiles Tarkh** entièrement sur l'appareil, sans compte cloud, sans télémétrie et sans clé API.
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.0 Mobile Models Hub" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.1 Mobile Models Hub" /><br/>
       <sub><b>Hub Modèles adapté à la RAM</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Tarkh v1.3.0 Share Compute via USB-C and Bluetooth" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Tarkh v1.3.1 Share Compute via USB-C and Bluetooth" /><br/>
       <sub><b>Partage de calcul (USB-C &amp; BT)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.0 Obsidian Dark Chat" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.1 Obsidian Dark Chat" /><br/>
       <sub><b>Espace Obsidian Dark</b></sub>
     </td>
   </tr>
@@ -39,7 +39,7 @@
 ## 2. Installation étape par étape (60 secondes)
 
 ### Étape 1 — Installer l'APK Android
-1. Téléchargez **`Tarkh-v1.3.0-arm64.apk`** (`19.94 MB`) depuis [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) (ou installez-le via `adb install -r Tarkh-v1.3.0-arm64.apk`).
+1. Téléchargez **`Tarkh-v1.3.1-arm64.apk`** (`19.68 MB`) depuis [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) (ou installez-le via `adb install -r Tarkh-v1.3.1-arm64.apk`).
 2. Autorisez l'installation d'applications inconnues (**Install unknown apps**) si demandé, puis ouvrez **Tarkh**.
 
 ### Étape 2 — Choisir des modèles dans la galerie adaptée à la RAM (ou le dossier de dépôt)
@@ -86,7 +86,7 @@ Appuyez sur l'icône **Continuity (`⇄`)** dans la barre supérieure :
 ### Partage du serveur de calcul (Web UI USB-C · Bluetooth · `tarkh-desktop`)
 Ouvrez **Models → Share** pour servir :
 - **Interface Web USB-C sans installation + Galerie de modèles** (`http://127.0.0.1:8080/` après `adb forward tcp:8080 tcp:8080`).
-- **Client lourd `tarkh-desktop` en Rust pur** (`637 KB`, télémétrie `⚡ KV Cache %`).
+- **Client lourd `tarkh-desktop` en Rust pur** (`700 KB`, télémétrie `⚡ KV Cache %`).
 - **Pont Bluetooth RFCOMM** (`python3 bin/tarkh-bridge.py --bt auto --port 8080`) pour ordinateurs portables et Raspberry Pi.
 - **Préréglages clients en 1 appui** pour **OpenCode**, **Claude Code**, **Cline / Roo** et **`curl`**.
 - Consultez [USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) et [RASPBERRY-PI.md](./RASPBERRY-PI.md).

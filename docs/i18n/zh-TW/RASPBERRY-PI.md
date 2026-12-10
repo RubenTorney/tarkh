@@ -13,7 +13,7 @@
 
 ## 支援的開發板與預編譯靜態執行檔（`v1.3.0`）
 
-`tarkh-desktop v1.3.0` 採用純 Rust `std` 撰寫（零外部 crate 相依性），可編譯為 **100% 靜態 musl `<700 KB` 二進位執行檔（約 `6 MiB RSS`）**，內建即時 **`⚡ KV Cache %`** 遙測，且完全不受 glibc 版本限制：
+`tarkh-desktop v1.3.1` 採用純 Rust `std` 撰寫（零外部 crate 相依性），可編譯為 **100% 靜態 musl `<700 KB` 二進位執行檔（約 `6 MiB RSS`）**，內建即時 **`⚡ KV Cache %`** 遙測，且完全不受 glibc 版本限制：
 
 | Raspberry Pi OS | 架構 | 預編譯執行檔 | 檔案大小 |
 |---|---|---|---:|
@@ -25,7 +25,7 @@
 
 ## 方案 A — 在 Raspberry Pi 5（16 GB）原生本機執行 `Qwen4-35B-A3B` 與 `Nanbeige4.3-3B`
 
-在 **16 GB Raspberry Pi 5**（4× ARM Cortex-A76 `armv8.2-a+fp16+dotprod` @ `2.4 GHz`，`performance` 電源調控器）上直接編譯並執行原生 **`quanta_core`** 與 `tarkh-desktop v1.3.0`——**無須智慧型手機，也無須藍牙**：
+在 **16 GB Raspberry Pi 5**（4× ARM Cortex-A76 `armv8.2-a+fp16+dotprod` @ `2.4 GHz`，`performance` 電源調控器）上直接編譯並執行原生 **`quanta_core`** 與 `tarkh-desktop v1.3.1`——**無須智慧型手機，也無須藍牙**：
 
 ```bash
 # 1. 在 Pi 5 上編譯原生 ARMv8.2+DOTPROD quanta_core（v6.3 引擎）
@@ -135,7 +135,7 @@ tarkh-desktop --host 0.0.0.0 --port 4173 --gateway-port 8081 --backend http://12
 ### 從任意 Linux 電腦建置預編譯靜態 Pi 執行檔
 
 ```bash
-./bin/build-desktop-release.sh dist/desktop-v1.3.0
+./bin/build-desktop-release.sh dist/desktop-v1.3.1
 ```
 
-僅需 `rustup`（`rustc` + 內附 `rust-lld`）——無須任何外部 C 交叉編譯工具鏈，即可產出適用於 `x86_64`（`637 KB`）、`aarch64`（`684 KB`）與 `armv7`（`659 KB`）的靜態 musl 執行檔。
+僅需 `rustup`（`rustc` + 內附 `rust-lld`）——無須任何外部 C 交叉編譯工具鏈，即可產出適用於 `x86_64`（`700 KB`）、`aarch64`（`684 KB`）與 `armv7`（`659 KB`）的靜態 musl 執行檔。

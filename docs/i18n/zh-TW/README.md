@@ -7,7 +7,7 @@
 <p align="center"><a href="../../../README.md">English</a> · <a href="../zh-CN/README.md">简体中文</a> · <b>繁體中文</b> · <a href="../ja/README.md">日本語</a> · <a href="../ko/README.md">한국어</a> · <a href="../fr/README.md">Français</a> · <a href="../es/README.md">Español</a> · <a href="../pt/README.md">Português</a> · <a href="../ru/README.md">Русский</a> · <a href="../de/README.md">Deutsch</a> · <a href="../it/README.md">Italiano</a> · <a href="../vi/README.md">Tiếng Việt</a> · <a href="../id/README.md">Bahasa Indonesia</a> · <a href="../th/README.md">ไทย</a> · <a href="../hi/README.md">हिन्दी</a> · <a href="../ar/README.md">العربية</a></p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.3.0%20ARM64%20(19.9%20MB)-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="下載 Tarkh v1.3.0 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.3.0%20ARM64%20(19.9%20MB)-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="下載 Tarkh v1.3.1 Android APK"/></a>
   <a href="https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF"><img src="https://img.shields.io/badge/HF-Nanbeige4.3--3B%20Boost-111111?style=for-the-badge" alt="Nanbeige4.3-3B Tarkh Boost"/></a>
   <a href="https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Tarkh%20Agent%20Gallery-111111?style=for-the-badge" alt="Tarkh Agent Mobile Gallery"/></a>
   <a href="https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Qwen4--35B--A3B%20(256E)-111111?style=for-the-badge" alt="Qwen4-35B-A3B 行動端模型"/></a>
@@ -15,7 +15,7 @@
   <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/HF-Inkling--2--Mini%20(128K)-111111?style=for-the-badge" alt="Inkling-2-Mini 行動端模型"/></a>
 </p>
 
-**Tarkh `v1.3.0`** 是一套完全獨立運作的本機端隱私 AI 生態系統，由零相依性 C++20 ARM64 推論引擎（`quanta_core/`，`2.2 MiB`）、瑞士單色極簡風格 Android 應用程式（`quanta_app/`，`19.94 MB` 輕量 ARM64 APK）、免安裝內建 **USB-C Web UI**、**純 Rust 開發的 `tarkh-desktop`（`637–684 KB` 靜態二進位檔）**以及 **Raspberry Pi 5（16 GB）原生加速**共同驅動——內建**四大原生 C++20 模型架構**、全面超越官方 Unsloth Dynamic 2.0 的精選**行動端模型庫**、**Vulkan KGSL 不可置換 UMA 記憶體鎖定（`0.0 MiB` swap）**與 **USB-C / 藍牙接力（Continuity）**，**全程零雲端連線、零 API 金鑰**：
+**Tarkh `v1.3.1`** 是一套完全獨立運作的本機端隱私 AI 生態系統，由零相依性 C++20 ARM64 推論引擎（`quanta_core/`，`2.2 MiB`）、瑞士單色極簡風格 Android 應用程式（`quanta_app/`，`19.68 MB` 輕量 ARM64 APK）、免安裝內建 **USB-C Web UI**、**純 Rust 開發的 `tarkh-desktop`（`700–747 KB` 靜態二進位檔）**以及 **Raspberry Pi 5（16 GB）原生加速**共同驅動——內建**四大原生 C++20 模型架構**、全面超越官方 Unsloth Dynamic 2.0 的精選**行動端模型庫**、**Vulkan KGSL 不可置換 UMA 記憶體鎖定（`0.0 MiB` swap）**與 **USB-C / 藍牙接力（Continuity）**，**全程零雲端連線、零 API 金鑰**：
 
 1. **`Nanbeige4.3-3B`（全新原生 44 層迴圈引擎 + Tarkh Boost）** — [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF)：零剪枝 `2.46 GiB` `Mobile-GSQ-Q4_0` + `469 MiB` 預打包 DFlash2 block-8 草稿模型（`0.01 s` 啟動，`0-ULP` 無損精度），達成 **`80.42%` 綜合總分**（**`100%` 工具呼叫**、**`84.2%` MBPP+**、**`87.3%` GSM8K**），Galaxy S24 Ultra 實測 **`19.9 tok/s`**，Raspberry Pi 5 實測 **`6.61 tok/s`**。
 2. **`Qwen4-35B-A3B`（0% 剪枝 `256E-Unpruned-v2` + 原生視覺 + Raspberry Pi 5 `v6.3` Turbo）** — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF)：在原廠 **12 GB Galaxy S24 Ultra** 上實測生成品質高達 **`8.9 / 10`**（`6.06 GiB` Vulkan KGSL 鎖定 + `246 MiB` Dec-7 `SymQ2` MTP → Python **`10.91 tok/s`** / 程式碼編輯 **`15.08 tok/s`** `2.21×`），於 **Raspberry Pi 5（16 GB）**原生執行達 **`15.20 tok/s` CLI / `14.41 tok/s` 即時 SSE**（較 `v4` 提升 `+95%`，`0` swap），並支援原生 `quanta_core --mmproj` **Qwen4 視覺**切換開關（`Fixes #6`）。
@@ -24,7 +24,7 @@
 5. **Tarkh 行動端 Agent 模型庫（10+ 專為行動裝置訓練的 5B 以下模型）** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF)：涵蓋 Qwen3、Qwen3.5、Ministral-3、Granite-4.0、Phi-4-mini、Llama-3.2、Gemma-3、SmolLM3、LFM2.5 與 `Tarkh-Slides-0.8B`（離線製作 PPTX）的蒸餾與 QAT 訓練行動端 GGUF（`0.40–5.03 GB`），在相同或更小檔案體積下超越官方 Unsloth Dynamic 2.0 達 **`+11.6` 至 `+35.6` TPAI 分**。
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.0 發行重點" />
+  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 發行重點" />
 </p>
 
 ---
@@ -33,7 +33,7 @@
 
 - **原生 `Nanbeige4.3-3B` 44 層迴圈引擎（`quanta_core/nanbeige.hpp`）+ Tarkh Boost**：完整實作 22×2 迴圈 Transformer（`44` 個邏輯層），搭配 `148× TileQ4_0_4r` NEON SDOT / `i8mm` 運算核心與預打包 `DF2P` DFlash2 block-8 推測解碼（`0.01 s` 啟動，`0-ULP` 無損）——在 Galaxy S24 Ultra 跑出 **`19.9 tok/s`**（較 `B=1` 加速 `3.67×`），在 Raspberry Pi 5 跑出 **`6.61 tok/s`**（加速 `3.46×`）。
 - **原生 Raspberry Pi 5（16 GB）支援與 `v6.3` Turbo 引擎**：在原廠 Pi 5 ARM Cortex-A76（`2.4 GHz`）上透過區塊交錯 DOTPROD 核心、Flat-6 MoE 路由、三階段延遲 `lm_head` 以及完整伺服器端 MTP 提示詞 KV 同步，讓 `Qwen4-35B-A3B 256E-Unpruned`（`0%` 剪枝）達到 **`15.20 tok/s`** CLI 峰值與 **`14.41 tok/s`** 即時 HTTP SSE（`0.32 s` TTFT，`77.5%–87.5%` MTP 接受率，`0` swap）。隨附單一指令安裝腳本 [`bin/install-raspberry-pi.sh`](../../../bin/install-raspberry-pi.sh) 以及預編譯靜態 musl `aarch64`（`684 KB`）與 `armv7`（`659 KB`）二進位檔。
-- **純 Rust 開發 `tarkh-desktop v1.3.0`（`637 KB` Linux 靜態執行檔，零外部 crate）**：三欄式瑞士單色極簡桌面工作區與 OpenAI 閘道器，提供**即時 `⚡ KV Cache %` 遙測**、預設關閉 Think 模式、`@file` 上下文釘選、乾淨的暫存資料夾工作區隔離，並可一鍵連線至你的手機（USB-C / 藍牙）、Raspberry Pi 5 或本機 `quanta_core`。
+- **純 Rust 開發 `tarkh-desktop v1.3.1`（`700 KB` Linux 靜態執行檔，零外部 crate）**：三欄式瑞士單色極簡桌面工作區與 OpenAI 閘道器，提供**即時 `⚡ KV Cache %` 遙測**、預設關閉 Think 模式、`@file` 上下文釘選、乾淨的暫存資料夾工作區隔離，並可一鍵連線至你的手機（USB-C / 藍牙）、Raspberry Pi 5 或本機 `quanta_core`。
 - **全面升級的內建 USB-C Web UI 與模型庫**：透過 USB-C 傳輸線將手機接上任何電腦，在瀏覽器開啟 `http://127.0.0.1:8080/` 即可直接使用——免安裝任何軟體、圓角浮動瑞士單色橫幅、完整深/淺色切換，以及內建 **11 款模型庫**，可直接從電腦瀏覽器檢視與切換模型。
 - **簡化的雙模式 Tarkh Continuity 接力（`[ Host | Client ]`）**：透過 **傳統藍牙 SPP / BLE** 連接兩台 Android 裝置（例如 Galaxy S24 Ultra → Galaxy Tab）——極低電量消耗、零 Wi-Fi 熱點耗電，即使在飛航模式下也能正常運作。
 - **`Qwen4-35B` 原生視覺能力（`quanta_core/qwen4_vision.hpp`，`Fixes #6`）**：`quanta_core` 直接內建 27 層 ViT `mmproj-Qwen4-35B-A3B-Q8_0.gguf` 影像編碼支援（Pi 5 上影像編碼僅需 `2.93 s`），在輸入列提供一鍵「視覺之眼」開關。
@@ -63,17 +63,17 @@
 <table>
   <tr>
     <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI 淺色模式與圓角浮動橫幅" /></a><br/>
+      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI 淺色模式與圓角浮動橫幅" /></a><br/>
       <sub><b>USB-C Web UI（淺色模式）</b> — 透過 USB-C 提供服務的免安裝瀏覽器工作區 · <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">觀看 1.0× 即時 MP4</a></sub>
     </td>
     <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.0 USB-C Web UI 內建模型庫" /><br/>
+      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI 內建模型庫" /><br/>
       <sub><b>內建 Web 模型庫</b> — 直接從電腦瀏覽器瀏覽並切換 Tarkh 行動端模型（<a href="../../../docs/screenshots/v13-webui-usbc-dark.png">深色模式截圖</a>）</sub>
     </td>
   </tr>
 </table>
 
-### 3. 純 Rust `tarkh-desktop v1.3.0`（`637 KB` 靜態執行檔，`⚡ KV Cache %` 遙測）
+### 3. 純 Rust `tarkh-desktop v1.3.1`（`700 KB` 靜態執行檔，`⚡ KV Cache %` 遙測）
 
 <table>
   <tr>
@@ -83,25 +83,25 @@
     </td>
     <td align="center" width="50%">
       <img src="../../../docs/screenshots/v13-tarkh-desktop-dark.png" width="100%" alt="Tarkh Desktop v1.3.0 深色模式" /><br/>
-      <sub><b>Tarkh Desktop（曜石黑模式）</b> — 純 Rust std 打造，x86_64 僅 <code>637 KB</code> / Pi 5 aarch64 僅 <code>684 KB</code>（<a href="../../../tarkh_desktop/README.md">桌面版文件</a>）</sub>
+      <sub><b>Tarkh Desktop（曜石黑模式）</b> — 純 Rust std 打造，x86_64 僅 <code>700 KB</code> / Pi 5 aarch64 僅 <code>684 KB</code>（<a href="../../../tarkh_desktop/README.md">桌面版文件</a>）</sub>
     </td>
   </tr>
 </table>
 
-### 4. 全新 Tarkh Android 應用程式介面（`19.94 MB` 輕量 ARM64 APK）
+### 4. 全新 Tarkh Android 應用程式介面（`19.68 MB` 輕量 ARM64 APK）
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.0 Android 模型中心與記憶體感知模型庫" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.1 Android 模型中心與記憶體感知模型庫" /><br/>
       <sub><b>記憶體感知模型中心</b> — 自動適配 6–24 GB 裝置並顯示即時能力標籤</sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Tarkh v1.3.0 透過 USB-C 與藍牙共享運算資源" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Tarkh v1.3.1 透過 USB-C 與藍牙共享運算資源" /><br/>
       <sub><b>共享算力（USB-C 與藍牙）</b> — 一鍵連接 OpenCode、Cline、Claude Code 與 Web UI</sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.0 曜石黑對話介面" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.1 曜石黑對話介面" /><br/>
       <sub><b>曜石黑工作區</b> — 離線對話、視覺開關、PDF/PPTX 匯出與 Continuity 接力</sub>
     </td>
   </tr>
@@ -223,11 +223,11 @@
 ## Continuity 接力與運算架構（USB-C · 藍牙 · Raspberry Pi 5 · Tarkh Desktop）
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.0 Continuity 架構 — USB-C Web UI、藍牙平板配對、Tarkh Desktop 與 Raspberry Pi 5" />
+  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity 架構 — USB-C Web UI、藍牙平板配對、Tarkh Desktop 與 Raspberry Pi 5" />
 </p>
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Tarkh v1.3.0 MSA-2 與 QSA 於 Samsung Galaxy S24 Ultra 的長上下文擴展效能" />
+  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Tarkh v1.3.1 MSA-2 與 QSA 於 Samsung Galaxy S24 Ultra 的長上下文擴展效能" />
 </p>
 
 - **完整應用程式使用者指南**：[docs/APP-GUIDE.md](./APP-GUIDE.md)
@@ -240,11 +240,11 @@
 
 ## 60 秒安裝與啟動
 
-1. **Android 應用程式（`19.94 MB` 輕量 ARM64 APK）**：從 [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) 下載 `Tarkh-v1.3.0-arm64.apk`（支援雙 ISA `i8mm` + 可攜式 ARM64 自動調度）。
+1. **Android 應用程式（`19.68 MB` 輕量 ARM64 APK）**：從 [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) 下載 `Tarkh-v1.3.1-arm64.apk`（支援雙 ISA `i8mm` + 可攜式 ARM64 自動調度）。
 2. **新增模型（模型庫或零複製拖放資料夾）**：開啟 **Tarkh → Models**，從記憶體感知模型庫下載（`Nanbeige4.3-3B Tarkh Boost`、`Tarkh-Agent-Mobile-GGUF`、`Qwen4-35B`、`MiniCPM5-15B`、`Inkling-2-Mini`），或將 `.gguf` 檔案直接放入 `/Android/media/dev.quanta.quanta_app/models/` 並點擊 **Rescan（重新掃描）**。
 3. **連線至電腦、平板或 Raspberry Pi 5**：
    - **USB-C Web UI（免安裝）**：透過 USB-C 接上手機，執行 `adb forward tcp:8080 tcp:8080`，接著在任意桌面瀏覽器開啟 `http://127.0.0.1:8080/`。
-   - **Tarkh Desktop（`637 KB` Linux 靜態執行檔）**：`./tarkh-desktop-linux-x86_64 --backend http://127.0.0.1:8080 --workspace .`
+   - **Tarkh Desktop（`700 KB` Linux 靜態執行檔）**：`./tarkh-desktop-linux-x86_64 --backend http://127.0.0.1:8080 --workspace .`
    - **藍牙 Continuity（手機 ↔ 平板 / 電腦）**：開啟 **Tarkh Continuity (`Host | Client`)**，或執行 `python3 bin/tarkh-bridge.py --bt auto --port 8080`。
    - **Raspberry Pi 5（16 GB）**：執行 `./bin/install-raspberry-pi.sh`，或原生啟動 `quanta_core`（Qwen4-35B 達 `15.20 tok/s` CLI / `14.41 tok/s` 即時 SSE，Nanbeige4.3-3B 達 `6.61 tok/s`）。
 
@@ -262,7 +262,7 @@ g++ -std=c++20 -O3 -Iquanta_core quanta_core/test_kernels.cpp -o /tmp/test_kerne
 # 3. 驗證 Apple Silicon C-ABI 語法、藍牙 TKBT 橋接與純 Rust Tarkh Desktop 自我測試
 g++ -std=c++20 -DQUANTA_APPLE_EMBEDDED=1 -fsyntax-only -Iquanta_core quanta_core/quanta_c_api.cpp
 python3 bin/tarkh-bridge.py --self-test
-./bin/build-desktop-release.sh dist/desktop-v1.3.0 && ./dist/desktop-v1.3.0/tarkh-desktop-linux-x86_64 --self-test
+./bin/build-desktop-release.sh dist/desktop-v1.3.1 && ./dist/desktop-v1.3.1/tarkh-desktop-linux-x86_64 --self-test
 
 # 4. 執行 Flutter 靜態分析（0 問題）、測試套件（75/75 PASS）及 <20 MB 輕量 ARM64 APK 建置
 cd quanta_app && flutter analyze && flutter test && flutter build apk --release --split-per-abi --target-platform android-arm64

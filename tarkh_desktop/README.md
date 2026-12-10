@@ -1,21 +1,21 @@
-# Tarkh Desktop (`tarkh-desktop v1.3.0`)
+# Tarkh Desktop (`tarkh-desktop v1.3.1`)
 
-Ultra-light Swiss-monochrome desktop workspace & OpenAI-compatible local gateway written in **pure Rust `std` (zero external crates)** — **`637 KB` static Linux `x86_64` binary (`684 KB` Raspberry Pi `aarch64`, `659 KB` `armv7`), `~2.1–6 MiB` RSS**.
+Ultra-light Swiss-monochrome desktop workspace & OpenAI-compatible local gateway written in **pure Rust `std` (zero external crates)** — **`700 KB` static Linux `x86_64` binary (`684 KB` Raspberry Pi `aarch64`, `659 KB` `armv7`), `~2.1–6 MiB` RSS**.
 
 <table>
   <tr>
     <td align="center" width="50%">
       <a href="../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4"><img src="../docs/screenshots/v13-tarkh-desktop-light.png" width="100%" alt="Tarkh Desktop v1.3.0 Light Mode with live KV Cache telemetry" /></a><br/>
-      <sub><b>Light Mode (`v1.3.0`)</b> — Multi-file editor + live <code>⚡ KV Cache %</code> · <a href="../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4">Watch 1.0× MP4</a></sub>
+      <sub><b>Light Mode (`v1.3.1`)</b> — Multi-file editor + live <code>⚡ KV Cache %</code> · <a href="../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4">Watch 1.0× MP4</a></sub>
     </td>
     <td align="center" width="50%">
       <img src="../docs/screenshots/v13-tarkh-desktop-dark.png" width="100%" alt="Tarkh Desktop v1.3.0 Obsidian Dark Mode" /><br/>
-      <sub><b>Obsidian Dark Mode (`v1.3.0`)</b> — Zero-crate static binary for Linux PC &amp; Raspberry Pi 5</sub>
+      <sub><b>Obsidian Dark Mode (`v1.3.1`)</b> — Zero-crate static binary for Linux PC &amp; Raspberry Pi 5</sub>
     </td>
   </tr>
 </table>
 
-## Features (`v1.3.0`)
+## Features (`v1.3.1`)
 
 - **Live `⚡ KV Cache %` Telemetry**: Displays prompt-cache reuse directly alongside tok/s and TTFT metrics, matching the mobile Tarkh app.
 - **Clean Workspace & Think OFF Default**: Fast direct responses out of the box (toggleable reasoning card), clean temp-folder workspace isolation (no stray engine cache files cluttering the tree), tabbed editor (`Ctrl+S`), line numbers, `@file` context pinning (`+ctx`), and Markdown code blocks with **Copy** & **Apply to Editor**.
@@ -24,11 +24,11 @@ Ultra-light Swiss-monochrome desktop workspace & OpenAI-compatible local gateway
 
 ## Prebuilt Static Linux Binaries
 
-Download directly from [GitHub Releases (`v1.3.0`)](https://github.com/RubenTorney/tarkh/releases/latest) — `chmod +x` and run with zero dependencies:
+Download directly from [GitHub Releases (`v1.3.1`)](https://github.com/RubenTorney/tarkh/releases/latest) — `chmod +x` and run with zero dependencies:
 
 | Target | Binary | Static musl Size |
 |---|---|---:|
-| Linux x86_64 (PC / Laptop) | `tarkh-desktop-linux-x86_64` | `637 KB` |
+| Linux x86_64 (PC / Laptop) | `tarkh-desktop-linux-x86_64` | `700 KB` |
 | Linux ARM64 (Raspberry Pi 5 / 4 / 3 64-bit) | `tarkh-desktop-linux-aarch64` | `684 KB` |
 | Linux ARMv7 (Raspberry Pi 2 / 3 / Zero 2 W 32-bit) | `tarkh-desktop-linux-armv7` | `659 KB` |
 
@@ -41,7 +41,7 @@ cargo build --release
 ./target/release/tarkh-desktop --self-test
 
 # Or cross-build all 3 static musl Linux release binaries in one command:
-../bin/build-desktop-release.sh ../dist/desktop-v1.3.0
+../bin/build-desktop-release.sh ../dist/desktop-v1.3.1
 
 # Launch desktop workspace connected to Tarkh Phone (USB-C / BT) or local quanta_core:
 ./target/release/tarkh-desktop --workspace /path/to/your/project --backend http://127.0.0.1:8080

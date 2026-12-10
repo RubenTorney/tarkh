@@ -1,19 +1,19 @@
 # Tarkh 移动应用指南 — 安装、配置与日常使用（`v1.3.0`）
 
-**Tarkh** 是一款 100% 隐私、离线优先的 Android 智能工作区应用（`quanta_app/`，**`19.94 MB` 精简 ARM64 APK**），由自研零依赖 C++20 ARM64 推理引擎（`quanta_core`，`2.2 MB`）强力驱动。它完整运行**四大原生 C++20 架构**——**`Nanbeige4.3-3B`（44 层循环）**、**`Qwen4-35B-A3B`**、**`MiniCPM5-15B-A2.5B`** 与 **`Inkling-2-Mini`**——并附带精选 **Tarkh 移动端智能体模型库**，全部在设备本地执行，零云端账号、零遥测上报、零 API 密钥。
+**Tarkh** 是一款 100% 隐私、离线优先的 Android 智能工作区应用（`quanta_app/`，**`19.68 MB` 精简 ARM64 APK**），由自研零依赖 C++20 ARM64 推理引擎（`quanta_core`，`2.2 MB`）强力驱动。它完整运行**四大原生 C++20 架构**——**`Nanbeige4.3-3B`（44 层循环）**、**`Qwen4-35B-A3B`**、**`MiniCPM5-15B-A2.5B`** 与 **`Inkling-2-Mini`**——并附带精选 **Tarkh 移动端智能体模型库**，全部在设备本地执行，零云端账号、零遥测上报、零 API 密钥。
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.0 移动端模型中心" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.1 移动端模型中心" /><br/>
       <sub><b>内存感知模型中心</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Tarkh v1.3.0 通过 USB-C 与蓝牙共享算力" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Tarkh v1.3.1 通过 USB-C 与蓝牙共享算力" /><br/>
       <sub><b>共享算力（USB-C 与蓝牙）</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.0 曜石黑对话界面" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.1 曜石黑对话界面" /><br/>
       <sub><b>曜石黑对话工作区</b></sub>
     </td>
   </tr>
@@ -39,7 +39,7 @@
 ## 2. 分步安装指南（60 秒完成）
 
 ### 第 1 步 — 安装 Android APK
-1. 从 [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) 下载 **`Tarkh-v1.3.0-arm64.apk`**（`19.94 MB`）（或通过 `adb install -r Tarkh-v1.3.0-arm64.apk` 推送安装）。
+1. 从 [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) 下载 **`Tarkh-v1.3.1-arm64.apk`**（`19.68 MB`）（或通过 `adb install -r Tarkh-v1.3.1-arm64.apk` 推送安装）。
 2. 如系统弹出提示，请允许**安装未知应用**，随后打开 **Tarkh**。
 
 ### 第 2 步 — 从内存感知模型库挑选模型（或使用零拷贝目录）
@@ -86,7 +86,7 @@
 ### 共享算力服务端（USB-C Web UI · 蓝牙 · `tarkh-desktop`）
 打开 **Models → Share（模型 → 共享）** 即可开启以下服务：
 - **免安装 USB-C Web UI + 模型库**（执行 `adb forward tcp:8080 tcp:8080` 后访问 `http://127.0.0.1:8080/`）。
-- **纯 Rust `tarkh-desktop` 桌面重客户端**（`637 KB`，提供 `⚡ KV Cache %` 实时遥测）。
+- **纯 Rust `tarkh-desktop` 桌面重客户端**（`700 KB`，提供 `⚡ KV Cache %` 实时遥测）。
 - **蓝牙 RFCOMM 桥接**（`python3 bin/tarkh-bridge.py --bt auto --port 8080`），适配笔记本电脑与树莓派。
 - **一键客户端配置预设**：直接适配 **OpenCode**、**Claude Code**、**Cline / Roo** 与 **`curl`**。
 - 详见 [docs/USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) 与 [docs/RASPBERRY-PI.md](./RASPBERRY-PI.md)。

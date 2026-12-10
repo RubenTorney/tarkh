@@ -1,19 +1,19 @@
-# Tarkh 모바일 앱 가이드 — 설치, 설정 및 일상 활용 (`v1.3.0`)
+# Tarkh 모바일 앱 가이드 — 설치, 설정 및 일상 활용 (`v1.3.1`)
 
-**Tarkh**는 무의존성 C++20 ARM64 추론 엔진(`quanta_core`, `2.2 MB`)으로 구동되는 100% 프라이빗 오프라인 우선 Android 워크스페이스 앱(`quanta_app/`, **`19.94 MB` 슬림 ARM64 APK**)입니다. **4가지 네이티브 C++20 아키텍처** — **`Nanbeige4.3-3B` (루프 44L)**, **`Qwen4-35B-A3B`**, **`MiniCPM5-15B-A2.5B`**, **`Inkling-2-Mini`** — 와 엄선된 **Tarkh 모바일 에이전트 갤러리**를 클라우드 계정, 텔레메트리, API 키 없이 전적으로 온디바이스에서 실행합니다.
+**Tarkh**는 무의존성 C++20 ARM64 추론 엔진(`quanta_core`, `2.2 MB`)으로 구동되는 100% 프라이빗 오프라인 우선 Android 워크스페이스 앱(`quanta_app/`, **`19.68 MB` 슬림 ARM64 APK**)입니다. **4가지 네이티브 C++20 아키텍처** — **`Nanbeige4.3-3B` (루프 44L)**, **`Qwen4-35B-A3B`**, **`MiniCPM5-15B-A2.5B`**, **`Inkling-2-Mini`** — 와 엄선된 **Tarkh 모바일 에이전트 갤러리**를 클라우드 계정, 텔레메트리, API 키 없이 전적으로 온디바이스에서 실행합니다.
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.0 모바일 모델 허브" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.1 모바일 모델 허브" /><br/>
       <sub><b>RAM 인식 모델 허브</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="USB-C 및 Bluetooth를 통한 Tarkh v1.3.0 연산 공유" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="USB-C 및 Bluetooth를 통한 Tarkh v1.3.1 연산 공유" /><br/>
       <sub><b>연산 공유 (USB-C &amp; BT)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.0 옵시디언 다크 채팅" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.1 옵시디언 다크 채팅" /><br/>
       <sub><b>옵시디언 다크 워크스페이스</b></sub>
     </td>
   </tr>
@@ -39,7 +39,7 @@
 ## 2. 단계별 설치 가이드 (60초)
 
 ### 1단계 — Android APK 설치
-1. [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest)에서 **`Tarkh-v1.3.0-arm64.apk`**(`19.94 MB`)를 다운로드합니다(또는 `adb install -r Tarkh-v1.3.0-arm64.apk`로 설치합니다).
+1. [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest)에서 **`Tarkh-v1.3.1-arm64.apk`**(`19.68 MB`)를 다운로드합니다(또는 `adb install -r Tarkh-v1.3.1-arm64.apk`로 설치합니다).
 2. 안내가 표시되면 **출처를 알 수 없는 앱 설치**를 허용한 뒤 **Tarkh**를 실행합니다.
 
 ### 2단계 — RAM 인식 갤러리에서 모델 선택 (또는 드롭 폴더 사용)
@@ -86,7 +86,7 @@
 ### 컴퓨트 서버 공유 (USB-C Web UI · Bluetooth · `tarkh-desktop`)
 **Models → Share(모델 → 공유)**를 열어 다음을 제공할 수 있습니다:
 - **무설치 USB-C Web UI + 모델 갤러리** (`adb forward tcp:8080 tcp:8080` 실행 후 `http://127.0.0.1:8080/`).
-- **순수 Rust `tarkh-desktop` 헤비 클라이언트** (`637 KB`, `⚡ KV Cache %` 텔레메트리 지원).
+- **순수 Rust `tarkh-desktop` 헤비 클라이언트** (`700 KB`, `⚡ KV Cache %` 텔레메트리 지원).
 - **Bluetooth RFCOMM 브리지** (`python3 bin/tarkh-bridge.py --bt auto --port 8080`) — 노트북 및 Raspberry Pi용.
 - **원탭 클라이언트 프리셋**: **OpenCode**, **Claude Code**, **Cline / Roo**, **`curl`** 지원.
 - 자세한 내용은 [docs/USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) 및 [docs/RASPBERRY-PI.md](./RASPBERRY-PI.md)를 확인하세요.

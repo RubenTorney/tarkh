@@ -20,16 +20,16 @@
 
   <rect x="32" y="24" width="621" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
   <circle cx="48" cy="38" r="4.2" fill="#2D6A4F"/>
-  <text x="60" y="42" fill="#18181B" font-size="12" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">tarkh v1.3.0 · compute anywhere · usb-c · bluetooth · desktop · raspberry pi 5</text>
+  <text x="60" y="42" fill="#18181B" font-size="12" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">tarkh v1.3.1 · 16 languages · compute anywhere · usb-c · bluetooth · desktop · raspberry pi 5</text>
   <text x="1248" y="42" fill="#71717A" font-size="12.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">rubentorney.com</text>
 
-  <text x="32" y="88" fill="#111111" font-size="27" font-weight="800" letter-spacing="-0.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Tarkh v1.3.0 — One Pocket Engine, Four Zero-Cloud Workflows</text>
-  <text x="32" y="112" fill="#52525B" font-size="13.5" font-weight="400" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Turn your smartphone or Raspberry Pi 5 into a local AI server: USB-C Web UI + Gallery, Bluetooth device-to-device, and 630 KB Rust desktop client.</text>
+  <text x="32" y="88" fill="#111111" font-size="27" font-weight="800" letter-spacing="-0.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Tarkh v1.3.1 — One Pocket Engine, Four Zero-Cloud Workflows</text>
+  <text x="32" y="112" fill="#52525B" font-size="13.5" font-weight="400" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Turn your smartphone or Raspberry Pi 5 into a local AI server: USB-C Web UI + Gallery, Bluetooth device-to-device, and 700 KB Rust desktop client.</text>
   <rect x="32" y="146" width="336" height="444" rx="14" fill="#111111" stroke="#27272A" stroke-width="1.2" filter="url(#cardShadow)"/>
   <rect x="48" y="160" width="104" height="21" rx="6" fill="#2D6A4F"/>
   <text x="100.0" y="174" fill="#FFFFFF" font-size="10.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">COMPUTE HOST</text>
-  <text x="48" y="204" fill="#FAFAFA" font-size="16" font-weight="800" letter-spacing="-0.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Android Smartphone · Tarkh v1.3</text>
-  <text x="48" y="228" fill="#A1A1AA" font-size="11.3" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">quanta_core v4.1 (ARMv9 i8mm)</text>
+  <text x="48" y="204" fill="#FAFAFA" font-size="16" font-weight="800" letter-spacing="-0.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Android Smartphone · Tarkh v1.3.1</text>
+  <text x="48" y="228" fill="#A1A1AA" font-size="11.3" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">quanta_core v6.3 (ARMv9 i8mm · 16 Langs)</text>
   <text x="48" y="249" fill="#A1A1AA" font-size="11.3" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">──────────────────────────────</text>
   <text x="48" y="270" fill="#A1A1AA" font-size="11.3" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">• Nanbeige4.3-3B  19.9 tok/s</text>
   <text x="48" y="291" fill="#A1A1AA" font-size="11.3" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">• Qwen3-0.6B      62.0 tok/s</text>
@@ -60,7 +60,7 @@
   <rect x="486" y="454" width="762" height="136" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
   <rect x="502" y="468" width="306" height="21" rx="6" fill="#F4F4F5"/>
   <text x="655.0" y="482" fill="#18181B" font-size="10.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">MODE 3 · DESKTOP CLIENT &amp; RASPBERRY PI 5</text>
-  <text x="502" y="512" fill="#111111" font-size="16" font-weight="800" letter-spacing="-0.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">tarkh-desktop (630 KB Rust, 0 crates) + Native Pi 5 Engine</text>
+  <text x="502" y="512" fill="#111111" font-size="16" font-weight="800" letter-spacing="-0.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">tarkh-desktop (700 KB Rust, 0 crates) + Native Pi 5 Engine</text>
   <text x="502" y="536" fill="#52525B" font-size="11.3" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Multi-file code editor + @file context + 1-click OpenAI Gateway (VS Code Cline / OpenCode / Claude Code).</text>
   <text x="502" y="557" fill="#52525B" font-size="11.3" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Runs on Linux/macOS/Windows/Pi 5 · Native Pi 5: Qwen4-35B-A3B 15.2 tok/s &amp; Nanbeige4.3-3B 6.61 tok/s.</text>
   <line x1="368" y1="213" x2="480" y2="213" stroke="#2D6A4F" stroke-width="2.2" marker-end="url(#arrGreen)"/>
@@ -72,5 +72,5 @@
   <line x1="368" y1="522" x2="480" y2="522" stroke="#18181B" stroke-width="2.2" marker-end="url(#arrDark)"/>
   <rect x="377" y="498" width="94" height="19" rx="6" fill="#FFFFFF" stroke="#E4E4E7"/>
   <text x="424" y="511" fill="#18181B" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">API /v1 · LAN</text>
-  <text x="32" y="642" fill="#71717A" font-size="11" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Tarkh v1.3.0 · Apache-2.0 · OpenAI-compatible /v1 · Dual-ISA Android APK (&lt;20 MB) · Rust tarkh-desktop (630 KB)</text>
+  <text x="32" y="642" fill="#71717A" font-size="11" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Tarkh v1.3.1 · Apache-2.0 · OpenAI-compatible /v1 · Dual-ISA Android APK (&lt;20 MB) · Rust tarkh-desktop (700 KB)</text>
 </svg>

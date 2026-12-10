@@ -1,19 +1,19 @@
 # Tarkh モバイルアプリガイド — インストール・設定・日常活用（`v1.3.0`）
 
-**Tarkh** は、ゼロ依存の C++20 ARM64 推論エンジン（`quanta_core`、`2.2 MB`）で駆動する、100% プライベートかつオフラインファーストの Android ワークスペースアプリ（`quanta_app/`、**`19.94 MB` スリム ARM64 APK**）です。**4 つのネイティブ C++20 アーキテクチャ** — **`Nanbeige4.3-3B`（44 層ループ）**、**`Qwen4-35B-A3B`**、**`MiniCPM5-15B-A2.5B`**、**`Inkling-2-Mini`** — に加え、厳選された **Tarkh モバイルエージェントギャラリー** を、クラウドアカウント・テレメトリ・API キー一切なしで完全オンデバイス実行します。
+**Tarkh** は、ゼロ依存の C++20 ARM64 推論エンジン（`quanta_core`、`2.2 MB`）で駆動する、100% プライベートかつオフラインファーストの Android ワークスペースアプリ（`quanta_app/`、**`19.68 MB` スリム ARM64 APK**）です。**4 つのネイティブ C++20 アーキテクチャ** — **`Nanbeige4.3-3B`（44 層ループ）**、**`Qwen4-35B-A3B`**、**`MiniCPM5-15B-A2.5B`**、**`Inkling-2-Mini`** — に加え、厳選された **Tarkh モバイルエージェントギャラリー** を、クラウドアカウント・テレメトリ・API キー一切なしで完全オンデバイス実行します。
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.0 モバイルモデルハブ" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.1 モバイルモデルハブ" /><br/>
       <sub><b>RAM 対応モデルハブ</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Tarkh v1.3.0 USB-C および Bluetooth 経由のコンピュート共有" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Tarkh v1.3.1 USB-C および Bluetooth 経由のコンピュート共有" /><br/>
       <sub><b>コンピュート共有（USB-C &amp; BT）</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.0 オブシディアン・ダークチャット" /><br/>
+      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.1 オブシディアン・ダークチャット" /><br/>
       <sub><b>オブシディアン・ダークワークスペース</b></sub>
     </td>
   </tr>
@@ -39,7 +39,7 @@
 ## 2. ステップバイステップ・インストール（60 秒）
 
 ### ステップ 1 — Android APK をインストール
-1. [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) から **`Tarkh-v1.3.0-arm64.apk`**（`19.94 MB`）をダウンロードします（または `adb install -r Tarkh-v1.3.0-arm64.apk` で転送します）。
+1. [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) から **`Tarkh-v1.3.1-arm64.apk`**（`19.68 MB`）をダウンロードします（または `adb install -r Tarkh-v1.3.1-arm64.apk` で転送します）。
 2. プロンプトが表示された場合は **不明なアプリのインストール** を許可し、**Tarkh** を起動します。
 
 ### ステップ 2 — RAM 対応ギャラリーからモデルを選択（またはドロップフォルダを使用）
@@ -86,7 +86,7 @@
 ### コンピュートサーバー共有（USB-C Web UI · Bluetooth · `tarkh-desktop`）
 **Models → Share（モデル → 共有）** を開くと、以下を提供できます：
 - **インストール不要 USB-C Web UI + モデルギャラリー**（`adb forward tcp:8080 tcp:8080` 実行後に `http://127.0.0.1:8080/` へアクセス）。
-- **Pure-Rust 製 `tarkh-desktop` ヘビークライアント**（`637 KB`、`⚡ KV Cache %` テレメトリ付き）。
+- **Pure-Rust 製 `tarkh-desktop` ヘビークライアント**（`700 KB`、`⚡ KV Cache %` テレメトリ付き）。
 - **Bluetooth RFCOMM ブリッジ**（`python3 bin/tarkh-bridge.py --bt auto --port 8080`）— ノート PC や Raspberry Pi 向け。
 - **ワンタップ・クライアントプリセット**：**OpenCode**、**Claude Code**、**Cline / Roo**、**`curl`** に対応。
 - 詳細は [docs/USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) および [docs/RASPBERRY-PI.md](./RASPBERRY-PI.md) をご覧ください。
