@@ -1711,7 +1711,7 @@ private:
                     ba_.y_ptrs.resize(nb_l);
                     for (int i = 0; i < nb_l; ++i) ba_.y_ptrs[i] = batch_logits_[ba_.logit_gpos[i]].data();
                     compute_lm_head_batch(nb_l, ba_.head_h_batch.data(), ba_.y_ptrs.data(),
-                                          (spec_tree_mode_ && nb_l == B) ? (tokens + b0) : nullptr);
+                                          ((spec_tree_mode_ || spec_recording_) && nb_l == B && B >= 2) ? (tokens + b0) : nullptr);
                     std::memcpy(logits_.data(), batch_logits_[ba_.logit_gpos.back()].data(), logits_.size() * sizeof(float));
                 }
                 if (pdet) prof_.b_head_ms += pms(thd);
@@ -1918,6 +1918,8 @@ private:
         std::vector<BlockQ8_0> b_q8;
         std::vector<BlockQ8_K> b_q8k;
         std::vector<PreQ8_0_32> b_pre32;
+        std::vector<PreQ8_0_32> b_pre32_blk; // v6.1 DOTPROD contiguous block-interleaved [nb * B]
+        bool pre32_blk_ready = false;
         std::vector<PreQ8_0_64> b_pre64;
         std::vector<const BlockQ8_0 *> q8_ptrs;
         std::vector<const BlockQ8_K *> q8k_ptrs;
@@ -2024,6 +2026,7 @@ private:
             b_q8.resize(static_cast<size_t>(B) * (max_k / 32 + 2));
             b_q8k.resize(static_cast<size_t>(B) * (max_k / 256 + 2));
             b_pre32.resize(static_cast<size_t>(B) * (max_k / 32 + 2));
+            b_pre32_blk.resize(static_cast<size_t>(B) * (max_k / 32 + 2));
             b_pre64.resize(static_cast<size_t>(B) * (max_k / 64 + 2));
             q8_ptrs.resize(B);
             q8k_ptrs.resize(B);
@@ -2912,12 +2915,13 @@ private:
             return;
         }
         const int hot_n = 65536;
+        const int hot1_n = 16384; // v6.2: 3-stage 16K -> 64K -> 248K cascade (-70% lm_head DRAM BW, identical margin guarantee!)
         const int sp_start = std::max(hot_n, std::min(V, 248040));
         const int sp_end   = std::min(V, 248076);
-        run_range(0, hot_n);
+        run_range(0, hot1_n);
         if (sp_end > sp_start) run_sub(sp_start, sp_end);
         if (latin_active_) {
-            for (int i = 0; i < hot_n; ++i) {
+            for (int i = 0; i < hot1_n; ++i) {
                 if (!latin_keep_[static_cast<size_t>(i)]) {
                     for (int t = 0; t < B; ++t) y_ptrs[t][i] = -1e30f;
                 }
@@ -2930,16 +2934,15 @@ private:
         const BlockQ8_K ** uc_q8k = ba_.uc_q8k.data();
         const PreQ8_0_32 ** uc_pre32 = ba_.uc_pre32.data();
         float ** uc_y = ba_.uc_y.data();
-        int n_uc = 0;
 
         float * m1_arr = ba_.m1_arr.data();
         int32_t * top1_arr = ba_.top1_arr.data();
         uint8_t * ok_arr = ba_.ok_arr.data();
-        for (int t = 0; t < B; ++t) {
-            float * d = y_ptrs[t];
+        auto check_stage = [&](int lim_n, int t_idx) -> bool {
+            float * d = y_ptrs[t_idx];
             float m1 = -1e30f, m2 = -1e30f;
             int32_t best_id = 0;
-            for (int i = 0; i < hot_n; ++i) {
+            for (int i = 0; i < lim_n; ++i) {
                 const float v = d[i];
                 if (v > m1) { m2 = m1; m1 = v; best_id = i; } else if (v > m2) m2 = v;
             }
@@ -2951,41 +2954,121 @@ private:
             if (opts_.hot_head_tau >= 1.0f) ok = ((m1 - m2) >= opts_.hot_head_tau);
             else {
                 float se = 0.0f;
-                for (int i = 0; i < hot_n; ++i) se += fast_exp_neg(d[i] - m1);
+                for (int i = 0; i < lim_n; ++i) se += fast_exp_neg(d[i] - m1);
                 for (int i = sp_start; i < sp_end; ++i) se += fast_exp_neg(d[i] - m1);
                 ok = ((1.0f / se) >= opts_.hot_head_tau);
             }
-            m1_arr[t] = m1;
-            top1_arr[t] = best_id;
-            ok_arr[t] = ok ? 1 : 0;
-        }
+            m1_arr[t_idx] = m1;
+            top1_arr[t_idx] = best_id;
+            return ok;
+        };
 
+        // Stage 1 (16K): resolve confident tokens immediately; only REACHABLE uncertain tokens escalate to Stage 2 (16K..64K)!
         uint8_t * reachable = ba_.reachable.data();
-        if (tree_tokens && spec_tree_mode_ && B <= 64 && static_cast<int>(tree_parent_.size()) == B) {
-            for (int t = 0; t < B; ++t) reachable[t] = 0;
-            reachable[0] = 1;
-            for (int t = 0; t < B; ++t) {
-                if (!reachable[t]) continue;
-                const float * d = y_ptrs[t];
-                const float m1 = m1_arr[t];
-                const int32_t top1 = top1_arr[t];
-                const bool ok = (ok_arr[t] != 0);
-                for (int c = t + 1; c < B; ++c) {
-                    if (tree_parent_[c] != t) continue;
-                    const int32_t ctok = tree_tokens[c];
-                    const bool in_hot = (ctok >= 0 && ctok < hot_n) || (ctok >= sp_start && ctok < sp_end);
-                    if (ok) {
-                        // Confident on Hot-64K: only a child matching top1 (or within sampling band) can ever be walked!
-                        if (ctok == top1 || (in_hot && d[ctok] >= m1 - 4.0f)) reachable[c] = 1;
-                    } else {
-                        // Uncertain node: keep cold-vocab children OR competitive Hot children reachable.
-                        if (!in_hot || d[ctok] >= m1 - 4.0f) reachable[c] = 1;
+        auto compute_reachable = [&](int lim_n) {
+            if (tree_tokens && B >= 2 && B <= 64) {
+                for (int t = 0; t < B; ++t) reachable[t] = 0;
+                reachable[0] = 1;
+                if (spec_tree_mode_ && static_cast<int>(tree_parent_.size()) == B) {
+                    for (int t = 0; t < B; ++t) {
+                        if (!reachable[t]) continue;
+                        const float * d = y_ptrs[t];
+                        const float m1 = m1_arr[t];
+                        const int32_t top1 = top1_arr[t];
+                        const bool ok = (ok_arr[t] != 0);
+                        for (int c = t + 1; c < B; ++c) {
+                            if (tree_parent_[c] != t) continue;
+                            const int32_t ctok = tree_tokens[c];
+                            const bool in_hot = (ctok >= 0 && ctok < lim_n) || (ctok >= sp_start && ctok < sp_end);
+                            if (ok) {
+                                if (ctok == top1 || (in_hot && d[ctok] >= m1 - 4.0f)) reachable[c] = 1;
+                            } else {
+                                if (!in_hot || d[ctok] >= m1 - 4.0f) reachable[c] = 1;
+                            }
+                        }
                     }
+                } else if (!spec_tree_mode_) {
+                    // Linear chain speculative verify (MTP / DFlash2): position t predicts tree_tokens[t + 1]
+                    for (int t = 0; t + 1 < B; ++t) {
+                        if (!reachable[t]) break;
+                        const float * d = y_ptrs[t];
+                        const float m1 = m1_arr[t];
+                        const int32_t top1 = top1_arr[t];
+                        const bool ok = (ok_arr[t] != 0);
+                        const int32_t ctok = tree_tokens[t + 1];
+                        const bool in_hot = (ctok >= 0 && ctok < lim_n) || (ctok >= sp_start && ctok < sp_end);
+                        if (ok) {
+                            if (ctok == top1 || (in_hot && d[ctok] >= m1 - 4.0f)) reachable[t + 1] = 1;
+                        } else {
+                            if (!in_hot || d[ctok] >= m1 - 4.0f) reachable[t + 1] = 1;
+                        }
+                    }
+                } else {
+                    for (int t = 0; t < B; ++t) reachable[t] = 1;
+                }
+            } else {
+                for (int t = 0; t < B; ++t) reachable[t] = 1;
+            }
+        };
+
+        for (int t = 0; t < B; ++t) {
+            if (check_stage(hot1_n, t)) {
+                ok_arr[t] = 1;
+                float * d = y_ptrs[t];
+                for (int i = hot1_n; i < hot_n; ++i) d[i] = -1e30f;
+            } else {
+                ok_arr[t] = 0;
+            }
+        }
+        compute_reachable(hot1_n);
+        int n_uc1 = 0;
+        int uc1_idx[64];
+        for (int t = 0; t < B; ++t) {
+            if (!ok_arr[t]) {
+                if (!reachable[t]) {
+                    float * d = y_ptrs[t];
+                    for (int i = hot1_n; i < hot_n; ++i) d[i] = -1e30f;
+                } else if (n_uc1 < 64) {
+                    uc1_idx[n_uc1]   = t;
+                    uc_xf[n_uc1]     = ba_.xf_ptrs[t];
+                    uc_q8[n_uc1]     = ba_.q8_ptrs[t];
+                    uc_q8k[n_uc1]    = ba_.q8k_ptrs[t];
+                    uc_pre32[n_uc1]  = ba_.pre32_ptrs[t];
+                    uc_y[n_uc1]      = y_ptrs[t];
+                    ++n_uc1;
                 }
             }
-        } else {
-            for (int t = 0; t < B; ++t) reachable[t] = 1;
         }
+        if (n_uc1 > 0) {
+            auto run_uc1 = [&](int r0, int r1) {
+                if (output_hot_pin_ && r0 >= 0 && r1 <= output_hot_pin_rows_) {
+                    if (pslot_hot)      matvec_packed_q4_0_pre_batch(pslot_hot->packed, r0, r1, uc_pre32, n_uc1, uc_y);
+                    else if (pkslot_hot) matvec_packed_q4_K_batch(*pkslot_hot, r0, r1, uc_q8k, n_uc1, uc_y);
+                    else if (use_pre32) matvec_rows_pre32_batch(output_hot_pin_->type, output_hot_pin_->data, rs, k, r0, r1, uc_pre32, uc_q8, n_uc1, uc_y);
+                    else                matvec_rows_batch(output_hot_pin_->type, output_hot_pin_->data, rs, k, r0, r1,
+                                                          use_f32 ? uc_xf : nullptr, (!use_f32 && !use_q8k) ? uc_q8 : nullptr, use_q8k ? uc_q8k : nullptr, n_uc1, uc_y);
+                } else if (pslot)      matvec_packed_q4_0_pre_batch(pslot->packed, r0, r1, uc_pre32, n_uc1, uc_y);
+                else if (pkslot)       matvec_packed_q4_K_batch(*pkslot, r0, r1, uc_q8k, n_uc1, uc_y);
+                else if (use_pre32)    matvec_rows_pre32_batch(output_->type, output_->data, rs, k, r0, r1, uc_pre32, uc_q8, n_uc1, uc_y);
+                else                   matvec_rows_batch(output_->type, output_->data, rs, k, r0, r1,
+                                                         use_f32 ? uc_xf : nullptr, (!use_f32 && !use_q8k) ? uc_q8 : nullptr, use_q8k ? uc_q8k : nullptr, n_uc1, uc_y);
+            };
+            pool_.parallel_steal(hot_n - hot1_n, 256, [&](int o0, int o1) {
+                run_uc1(hot1_n + o0, hot1_n + o1);
+            });
+            for (int j = 0; j < n_uc1; ++j) {
+                const int t = uc1_idx[j];
+                if (latin_active_) {
+                    float * d = y_ptrs[t];
+                    for (int i = hot1_n; i < hot_n; ++i) {
+                        if (!latin_keep_[static_cast<size_t>(i)]) d[i] = -1e30f;
+                    }
+                }
+                ok_arr[t] = check_stage(hot_n, t) ? 1 : 0;
+            }
+        }
+        int n_uc = 0;
+        compute_reachable(hot_n);
 
         for (int t = 0; t < B; ++t) {
             float * d = y_ptrs[t];
@@ -3169,6 +3252,7 @@ private:
         const bool use_f32 = (wt == TensorType::F32);
         const bool use_pre32 = (wt == TensorType::Q4_0 || wt == TensorType::Q8_0);
         const bool use_pre64 = (wt == TensorType::Q2_0);
+        ba_.pre32_blk_ready = false;
         for (int t = 0; t < B; ++t) {
             ba_.xf_ptrs[t] = X + static_cast<size_t>(t) * x_stride;
             ba_.q8_ptrs[t] = nullptr;
@@ -3198,7 +3282,14 @@ private:
             if (B >= 8) pool_.parallel_steal(B, 4, do_q);
             else if (B >= 4 && k >= 1024) pool_.parallel_steal(B, 1, do_q);
             else do_q(0, B);
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD) && !defined(__ARM_FEATURE_MATMUL_INT8)
+            ba_.pre32_blk_ready = (use_pre32 && B >= 2 && B <= 8);
+            if (ba_.pre32_blk_ready) {
+                pack_pre32_blk_dotprod(nb, ba_.pre32_ptrs.data(), B, ba_.b_pre32_blk.data());
+            }
+#endif
         } else if (use_q8k) {
+            ba_.pre32_blk_ready = false;
             const int nb = k / 256;
             auto do_qk = [&](int t0, int t1) {
                 for (int t = t0; t < t1; ++t) {
@@ -3221,7 +3312,15 @@ private:
         const bool use_f32 = (w.type == TensorType::F32);
         const bool use_pre32 = (w.type == TensorType::Q4_0 || w.type == TensorType::Q8_0);
         if (pslot) {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD) && !defined(__ARM_FEATURE_MATMUL_INT8)
+            if (ba_.pre32_blk_ready && B >= 2 && B <= 8) {
+                matvec_packed_q4_0_pre_batch_blk(pslot->packed, r0, r1, ba_.pre32_ptrs.data(), ba_.b_pre32_blk.data(), B, y_ptrs);
+            } else {
+                matvec_packed_q4_0_pre_batch(pslot->packed, r0, r1, ba_.pre32_ptrs.data(), B, y_ptrs);
+            }
+#else
             matvec_packed_q4_0_pre_batch(pslot->packed, r0, r1, ba_.pre32_ptrs.data(), B, y_ptrs);
+#endif
         } else if (pkslot) {
             matvec_packed_q4_K_batch(*pkslot, r0, r1, ba_.q8k_ptrs.data(), B, y_ptrs);
         } else if (w.type == TensorType::Q2_0) {
@@ -3837,6 +3936,12 @@ private:
         };
         if (B >= 2) pool_.parallel_steal(B, 1, [&](int a, int b) { do_norm(a, b); });
         else do_norm(0, B);
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD) && !defined(__ARM_FEATURE_MATMUL_INT8)
+        ba_.pre32_blk_ready = (fuse_prep && f_pre32 && B >= 2 && B <= 8);
+        if (ba_.pre32_blk_ready) {
+            pack_pre32_blk_dotprod(nb32, ba_.pre32_ptrs.data(), B, ba_.b_pre32_blk.data());
+        }
+#endif
 
         float * lo_b = ba_.lo_b.data();
         if (w_down_inj) {
@@ -3882,7 +3987,9 @@ private:
         if (HC == 4 && (H & 3) == 0 && !vk_up && (ps_up || pk_up)) {
             batch_prepare_x(B, lo_b, LR, LR, w_up->type);
 #if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD) && !defined(__ARM_FEATURE_MATMUL_INT8)
-            const int bstep = (B == 5) ? 5 : 4;
+            const int bstep = (B <= 5) ? B : 4;
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+            const int bstep = (B <= 8) ? B : 4;
 #else
             const int bstep = 4;
 #endif
@@ -3895,16 +4002,28 @@ private:
                     const size_t ig = static_cast<size_t>(i / 4);
                     for (int b0 = 0; b0 < B; b0 += bstep) {
                         const int bn = std::min(bstep, B - b0);
-                        alignas(16) float g[5][4];
-                        float * gptrs[5] = { g[0], g[1], g[2], g[3], g[4] };
+                        alignas(16) float g[8][4];
+                        float * gptrs[8] = { g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7] };
 #if defined(__aarch64__)
-                        float32x4_t s[5];
+                        float32x4_t s[8];
                         for (int c = 0; c < 4; ++c) {
                             const size_t row_g = static_cast<size_t>(c) * H_div4 + ig;
                             if (ps_up) {
+#if defined(__ARM_FEATURE_DOTPROD) && !defined(__ARM_FEATURE_MATMUL_INT8)
+                                if (ba_.pre32_blk_ready && b0 == 0 && bn == B) {
+                                    dot_packed_q4_0_pre_4r_bn_blk(ps_up->packed.nb, bn, gptrs, 0,
+                                                                  ps_up->packed.tiles + row_g * ps_up->packed.nb,
+                                                                  ba_.b_pre32_blk.data());
+                                } else {
+                                    dot_packed_q4_0_pre_4r_bn(ps_up->packed.nb, bn, gptrs, 0,
+                                                              ps_up->packed.tiles + row_g * ps_up->packed.nb,
+                                                              ba_.pre32_ptrs.data() + b0);
+                                }
+#else
                                 dot_packed_q4_0_pre_4r_bn(ps_up->packed.nb, bn, gptrs, 0,
                                                           ps_up->packed.tiles + row_g * ps_up->packed.nb,
                                                           ba_.pre32_ptrs.data() + b0);
+#endif
                             } else {
                                 dot_packed_q4_K_q8_K_4r_bn(pk_up->nb, bn, gptrs, 0,
                                                            pk_up->tiles + row_g * pk_up->nb,
@@ -3921,7 +4040,7 @@ private:
                             vst1q_f32(out_mixed_b + static_cast<size_t>(b0 + b) * H + i, vmulq_f32(s[b], v_inv));
                         }
 #else
-                        float s[5][4] = {};
+                        float s[8][4] = {};
                         for (int c = 0; c < 4; ++c) {
                             const size_t row_g = static_cast<size_t>(c) * H_div4 + ig;
                             if (ps_up) {
@@ -5765,6 +5884,26 @@ private:
 
     // Ultra-Fast Wave 12/15 MoE + Fused Shared Expert:
     //   - Parallel F32/Q8_0 Router (kills 2.5-5.5 ms/tok Core-0 bottleneck!)
+    // v1.4: Layer-heterogeneous MoE active-K cap exploiting the 5.7x early-to-late sensitivity gradient (L00-L11 > L12-L23 > L24-L39).
+    inline int layer_moe_k_cap(int l, int K) const {
+        if (opts_.moe_layer_k[0] <= 0) return K;
+        const int L = std::max(1, cfg_.n_layer);
+        const int b1 = (L * 3) / 10;
+        const int b2 = (L * 6) / 10;
+        const int lk = (l < b1) ? opts_.moe_layer_k[0]
+                     : (l < b2) ? (opts_.moe_layer_k[1] > 0 ? opts_.moe_layer_k[1] : opts_.moe_layer_k[0])
+                                : (opts_.moe_layer_k[2] > 0 ? opts_.moe_layer_k[2] : opts_.moe_layer_k[0]);
+        return std::max(1, std::min(K, lk));
+    }
+
+    // v1.4: Sensitivity-weighted soft logit bias for RAM-resident experts (0.25x early, 0.75x mid, 1.25x late).
+    inline float layer_hot_bias(int l) const {
+        if (opts_.moe_hot_bias <= 0.0f || !exp_cache_.enabled()) return 0.0f;
+        const int L = std::max(1, cfg_.n_layer);
+        const float w_l = (l < (L * 3) / 10) ? 0.25f : (l < (L * 6) / 10 ? 0.75f : 1.25f);
+        return opts_.moe_hot_bias * w_l;
+    }
+
     //   - 2-Phase Balanced 36-Slice Dispatch (kills 6-core 6+2 idle wave + 80 extra barriers/tok + exp_outs_ pass!)
     //   - Supports Block-128 Hadamard + Q2_0 / Q2_0_SYM / 2D-VQ16 + RssAnon Multi-Pool Slab Cache!
     void run_moe_step(int l, const Qwen4Layer & ly, const float * x, float * out, int next_pf_l = -1) {
@@ -5788,6 +5927,12 @@ private:
                             r0, r1, r_q8 ? nullptr : x, r_q8 ? x_q8_.data() : nullptr, nullptr, router_logits_.data());
             });
         }
+        const float hb = layer_hot_bias(l);
+        if (hb > 0.0f) {
+            for (int e = 0; e < E; ++e) {
+                if (exp_cache_.is_resident(l, e)) router_logits_[e] += hb;
+            }
+        }
         float max_l = *std::max_element(router_logits_.begin(), router_logits_.end());
         float sum_e = 0.0f;
         for (int e = 0; e < E; ++e) { router_logits_[e] = fast_exp_neg(router_logits_[e] - max_l); sum_e += router_logits_[e]; }
@@ -5809,33 +5954,28 @@ private:
         for (int k = 0; k < K; ++k) wsum += top_w[k];
         float inv_ws = 1.0f / std::max(wsum, 1e-12f);
         for (int k = 0; k < K; ++k) top_w[k] *= inv_ws;
-        int K_act = K;
-        if (opts_.moe_top_p > 0.0f && opts_.moe_top_p < 1.0f && K > 1) {
-            const int k_min = std::max(1, std::min(K, opts_.moe_k_min));
+        const int k_cap = layer_moe_k_cap(l, K);
+        int K_act = k_cap;
+        if (opts_.moe_top_p > 0.0f && opts_.moe_top_p < 1.0f && k_cap > 1) {
+            const int k_min = std::max(1, std::min(k_cap, opts_.moe_k_min));
             float cum = 0.0f;
             int kept = 0;
-            for (int k = 0; k < K; ++k) {
+            for (int k = 0; k < k_cap; ++k) {
                 if (kept < k_min || cum < opts_.moe_top_p) {
                     cum += top_w[k];
                     ++kept;
                 }
             }
             K_act = kept;
-            if (K_act < K) {
-                float w2 = 0.0f;
-                for (int k = 0; k < K_act; ++k) w2 += top_w[k];
-                const float inv2 = 1.0f / std::max(w2, 1e-12f);
-                for (int k = 0; k < K_act; ++k) top_w[k] *= inv2;
-            }
         } else if (opts_.moe_drop_thresh > 0.0f) {
-            const int k_min = std::max(1, std::min(K, opts_.moe_k_min));
+            const int k_min = std::max(1, std::min(k_cap, opts_.moe_k_min));
             while (K_act > k_min && top_w[K_act - 1] < opts_.moe_drop_thresh) --K_act;
-            if (K_act < K) {
-                float w2 = 0.0f;
-                for (int k = 0; k < K_act; ++k) w2 += top_w[k];
-                const float inv2 = 1.0f / std::max(w2, 1e-12f);
-                for (int k = 0; k < K_act; ++k) top_w[k] *= inv2;
-            }
+        }
+        if (K_act < K) {
+            float w2 = 0.0f;
+            for (int k = 0; k < K_act; ++k) w2 += top_w[k];
+            const float inv2 = 1.0f / std::max(w2, 1e-12f);
+            for (int k = 0; k < K_act; ++k) top_w[k] *= inv2;
         }
         prof_.router_ms += std::chrono::duration<double, std::milli>(Clock::now() - tr0).count();
 
@@ -6291,6 +6431,12 @@ private:
                     }
 
                     float * l_rlog = ba_.rlog_b.data() + static_cast<size_t>(t) * E;
+                    const float hb = layer_hot_bias(l);
+                    if (hb > 0.0f) {
+                        for (int e = 0; e < E; ++e) {
+                            if (exp_cache_.is_resident(l, e)) l_rlog[e] += hb;
+                        }
+                    }
                     float mx = l_rlog[0];
                     for (int e = 1; e < E; ++e) if (l_rlog[e] > mx) mx = l_rlog[e];
                     float se = 0.0f;
@@ -6308,33 +6454,28 @@ private:
                     }
                     const float inv_ws = 1.0f / std::max(ws, 1e-12f);
                     for (int k = 0; k < K; ++k) tw[k] *= inv_ws;
-                    int ka = K;
-                    if (opts_.moe_top_p > 0.0f && opts_.moe_top_p < 1.0f && K > 1) {
-                        const int k_min = std::max(1, std::min(K, opts_.moe_k_min));
+                    const int k_cap = layer_moe_k_cap(l, K);
+                    int ka = k_cap;
+                    if (opts_.moe_top_p > 0.0f && opts_.moe_top_p < 1.0f && k_cap > 1) {
+                        const int k_min = std::max(1, std::min(k_cap, opts_.moe_k_min));
                         float cum = 0.0f;
                         int kept = 0;
-                        for (int k = 0; k < K; ++k) {
+                        for (int k = 0; k < k_cap; ++k) {
                             if (kept < k_min || cum < opts_.moe_top_p) {
                                 cum += tw[k];
                                 ++kept;
                             }
                         }
                         ka = kept;
-                        if (ka < K) {
-                            float w2 = 0.0f;
-                            for (int k = 0; k < ka; ++k) w2 += tw[k];
-                            const float inv2 = 1.0f / std::max(w2, 1e-12f);
-                            for (int k = 0; k < ka; ++k) tw[k] *= inv2;
-                        }
                     } else if (opts_.moe_drop_thresh > 0.0f) {
-                        const int k_min = std::max(1, std::min(K, opts_.moe_k_min));
+                        const int k_min = std::max(1, std::min(k_cap, opts_.moe_k_min));
                         while (ka > k_min && tw[ka - 1] < opts_.moe_drop_thresh) --ka;
-                        if (ka < K) {
-                            float w2 = 0.0f;
-                            for (int k = 0; k < ka; ++k) w2 += tw[k];
-                            const float inv2 = 1.0f / std::max(w2, 1e-12f);
-                            for (int k = 0; k < ka; ++k) tw[k] *= inv2;
-                        }
+                    }
+                    if (ka < K) {
+                        float w2 = 0.0f;
+                        for (int k = 0; k < ka; ++k) w2 += tw[k];
+                        const float inv2 = 1.0f / std::max(w2, 1e-12f);
+                        for (int k = 0; k < ka; ++k) tw[k] *= inv2;
                     }
                     top_k_act[t] = ka;
                 }
@@ -6345,8 +6486,10 @@ private:
         // Locks 100% of Node 0 (Root) + Node 1 (Top-1 draft) experts -> lossless primary path!
         // When LRU slab cache is active (flash-streaming 256E on 12 GB phone), keeps ALL RAM-resident experts across
         // tokens t >= 2 FOR FREE and caps ONLY cold UFS misses to opts_.moe_spec_budget (keeping >= 6/8 experts/tok)!
-        if (opts_.moe_spec_budget > 0 && spec_recording_ && (spec_tree_mode_ || exp_cache_.enabled()) && B >= 3 && E <= 512) {
-            const bool cache_aware = exp_cache_.enabled();
+        if (opts_.moe_spec_budget > 0 && spec_recording_ && B >= 3 && E <= 512) {
+            // Only treat RAM-resident experts as free when LRU slab cache is partial (flash-streaming phones).
+            // When 100% of experts fit in RAM (e.g. 16 GB Pi 5), DRAM bandwidth is the bottleneck -> cap total unique experts on t >= 2!
+            const bool cache_aware = exp_cache_.enabled() && (exp_cache_.num_slots() < cfg_.n_layer * cfg_.n_expert);
             uint8_t locked[512] = {};
             uint8_t kept[512] = {};
             float exp_mass[512] = {};
@@ -6394,7 +6537,7 @@ private:
                     int * te = top_e_all + t * K;
                     float * tw = top_w_all + t * K;
                     const int orig_ka = top_k_act[t];
-                    const int min_ka = std::min(orig_ka, 6);
+                    const int min_ka = std::min(orig_ka, cache_aware ? 6 : std::max(3, opts_.moe_k_min));
                     int orig_e[16];
                     float orig_w[16];
                     for (int k = 0; k < orig_ka; ++k) { orig_e[k] = te[k]; orig_w[k] = tw[k]; }

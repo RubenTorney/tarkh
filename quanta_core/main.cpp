@@ -151,6 +151,16 @@ int main(int argc, char ** argv) {
         else if (a == "--moe-thresh" && i + 1 < argc) opts.moe_drop_thresh = std::atof(argv[++i]);
         else if (a == "--moe-top-p" && i + 1 < argc) opts.moe_top_p = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--moe-k-min" && i + 1 < argc) { opts.moe_k_min = std::atoi(argv[++i]); moe_k_min_set = true; }
+        else if (a == "--moe-layer-k" && i + 1 < argc) {
+            std::stringstream ss(argv[++i]);
+            std::string tok;
+            int idx = 0;
+            while (std::getline(ss, tok, ',') && idx < 3) {
+                if (!tok.empty()) opts.moe_layer_k[idx] = std::atoi(tok.c_str());
+                ++idx;
+            }
+        }
+        else if (a == "--moe-hot-bias" && i + 1 < argc) opts.moe_hot_bias = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--moe-spec-budget" && i + 1 < argc) opts.moe_spec_budget = std::atoi(argv[++i]);
         else if (a == "--no-tmac") opts.use_tmac = false;
         else if (a == "--profile-detail") opts.profile_detail = true;

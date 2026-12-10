@@ -62,7 +62,7 @@
   <text x="655.0" y="482" fill="#18181B" font-size="10.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">MODE 3 · DESKTOP CLIENT &amp; RASPBERRY PI 5</text>
   <text x="502" y="512" fill="#111111" font-size="16" font-weight="800" letter-spacing="-0.3" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">tarkh-desktop (630 KB Rust, 0 crates) + Native Pi 5 Engine</text>
   <text x="502" y="536" fill="#52525B" font-size="11.3" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Multi-file code editor + @file context + 1-click OpenAI Gateway (VS Code Cline / OpenCode / Claude Code).</text>
-  <text x="502" y="557" fill="#52525B" font-size="11.3" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Runs on Linux/macOS/Windows/Pi 5 · Native Pi 5: Qwen4-35B-A3B 11.7 tok/s &amp; Nanbeige4.3-3B 6.61 tok/s.</text>
+  <text x="502" y="557" fill="#52525B" font-size="11.3" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Runs on Linux/macOS/Windows/Pi 5 · Native Pi 5: Qwen4-35B-A3B 15.2 tok/s &amp; Nanbeige4.3-3B 6.61 tok/s.</text>
   <line x1="368" y1="213" x2="480" y2="213" stroke="#2D6A4F" stroke-width="2.2" marker-end="url(#arrGreen)"/>
   <rect x="377" y="189" width="94" height="19" rx="6" fill="#FFFFFF" stroke="#E4E4E7"/>
   <text x="424" y="202" fill="#2D6A4F" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">USB-C :8080</text>

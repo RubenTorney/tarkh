@@ -17,7 +17,6 @@ In Tarkh `v1.3.0`, `quanta_core` **always binds strictly to `127.0.0.1:8080`** w
 | **Mode 1 · USB-C Web UI + Gallery** | `http://127.0.0.1:8080/` in any PC browser after `adb forward` | `<0.3 ms` · Zero install | Instant browser chat + switching models on your phone |
 | **Mode 2 · `tarkh-desktop` Heavy Client** | `./tarkh-desktop-linux-x86_64` (`637 KB` static Rust) | `<0.3 ms` · `⚡ KV Cache %` | Multi-file local code editor + `@file` context + LAN gateway |
 | **Mode 3 · Bluetooth Continuity (Phone ↔ Tablet / PC)** | **Tarkh Continuity (`Host \| Client`)** or `bin/tarkh-bridge.py --bt` | `~15 ms` · Low battery, **no Wi-Fi drain** | Phone in pocket powering a Samsung tablet or laptop on 45W PD |
-| **Mode 4 · Opt-In Wi-Fi LAN (Continuity Web QR)** | **Tarkh Continuity → Host → Wi-Fi LAN (opt-in)** | `<1 ms` · RFC1918 LAN only | 0-install browser QR pairing on iPad / same home router |
 
 <table>
   <tr>
@@ -182,5 +181,4 @@ ANTHROPIC_BASE_URL=http://127.0.0.1:4000 claude
 
 - **`quanta_core` never exposes a public socket**: it always binds to `127.0.0.1:8080` and requires `Authorization: Bearer <tk-...>` on every `/v1/*` request.
 - **Bluetooth RFCOMM bridge** is **opt-in**, requires OS-level encrypted Bluetooth pairing (`BLUETOOTH_CONNECT` on Android 12+), and enforces the Bearer API key end-to-end.
-- **Opt-in Continuity Wi-Fi LAN** binds exclusively to private RFC1918 Wi-Fi interfaces (never cellular `rmnet*`) and rejects non-private remote IPs.
 - All remote bridges shut down automatically when you tap **Stop sharing**, unload the model, or close Tarkh.

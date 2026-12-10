@@ -789,6 +789,9 @@ private:
     Qwen4ExpEngine::PrefixCheckpoint q4_sys_ckpt_;
     Qwen4Eagle3Drafter::Checkpoint q4_prompt_e3_ckpt_;
     Qwen4Eagle3Drafter::Checkpoint q4_sys_e3_ckpt_;
+    std::vector<float> q4_prompt_mtp_hc_;
+    std::vector<float> q4_sys_mtp_hc_;
+    std::vector<float> q4_cur_mtp_hc_;
     std::atomic<bool> stop_flag_{false};
 
     void clear_q4_checkpoints() {
@@ -796,6 +799,9 @@ private:
         q4_sys_ckpt_.clear();
         q4_prompt_e3_ckpt_.clear();
         q4_sys_e3_ckpt_.clear();
+        q4_prompt_mtp_hc_.clear();
+        q4_sys_mtp_hc_.clear();
+        q4_cur_mtp_hc_.clear();
     }
     std::atomic<int> listen_fd_{-1};
     std::atomic<int> bound_port_{0};
@@ -1111,7 +1117,7 @@ private:
                     prompt += "<|im_start|>" + role + "\n" + text + "<|im_end|>\n";
                 }
             }
-            if constexpr (std::is_same_v<EngineT, MiniCpm5Engine> || std::is_same_v<EngineT, NanbeigeEngine>) {
+            if constexpr (std::is_same_v<EngineT, MiniCpm5Engine> || std::is_same_v<EngineT, NanbeigeEngine> || std::is_same_v<EngineT, Qwen4ExpEngine>) {
                 if (zero_effort) {
                     prompt += "<|im_start|>assistant\n<think>\n\n</think>\n\n";
                     prefilled_text = true;
@@ -1226,19 +1232,24 @@ private:
                 };
                 const Qwen4ExpEngine::PrefixCheckpoint * best = nullptr;
                 const Qwen4Eagle3Drafter::Checkpoint * best_e3 = nullptr;
+                const std::vector<float> * best_mtp_hc = nullptr;
                 if (ckpt_matches(q4_prompt_ckpt_)) {
                     best = &q4_prompt_ckpt_;
                     best_e3 = &q4_prompt_e3_ckpt_;
+                    best_mtp_hc = &q4_prompt_mtp_hc_;
                 }
                 if (ckpt_matches(q4_sys_ckpt_) && (!best || q4_sys_ckpt_.pos > best->pos)) {
                     best = &q4_sys_ckpt_;
                     best_e3 = &q4_sys_e3_ckpt_;
+                    best_mtp_hc = &q4_sys_mtp_hc_;
                 }
                 if (best) {
                     const size_t p = static_cast<size_t>(best->pos);
                     engine_.restore_prefix_checkpoint(*best);
                     cached_ids_.resize(p);
                     cached_media_hash_ = best->media_hash;
+                    if (best_mtp_hc && !best_mtp_hc->empty()) q4_cur_mtp_hc_ = *best_mtp_hc;
+                    else q4_cur_mtp_hc_.clear();
                     suffix_.reset();
                     if (q4_e3_ && q4_e3_->loaded() && best_e3) {
                         q4_e3_->restore_checkpoint(*best_e3);
@@ -1585,6 +1596,19 @@ private:
         // Batched prefill (32 tokens on Qwen4 saves ~50 MiB RssAnon on 12 GB phones; 64 on MiniCPM5 & Inkling2 for 2x Grouped MoE reuse!)
         constexpr size_t kPrefillChunk = std::is_same_v<EngineT, Qwen4ExpEngine> ? 256 : 64;
         std::vector<float> prev_h;
+        std::vector<float> prev_mtp_hc;
+        if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+            if (q4_mtp_ && q4_mtp_->loaded()) {
+                if (cache_n == 0) {
+                    q4_mtp_->reset();
+                    q4_cur_mtp_hc_.clear();
+                } else {
+                    q4_mtp_->truncate_kv(std::max(0, static_cast<int>(cache_n) - 1));
+                    prev_mtp_hc = q4_cur_mtp_hc_;
+                }
+                q4_mtp_->register_prompt_tokens(prompt_ids.data(), static_cast<int>(total_prompt));
+            }
+        }
         for (size_t i = cache_n; i < total_prompt; ) {
             size_t next_stop = std::min(total_prompt, i + kPrefillChunk);
             if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
@@ -1605,6 +1629,7 @@ private:
             const size_t chunk = next_stop - i;
             const bool is_last_chunk = (i + chunk == total_prompt);
             if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                const bool want_mtp_hc = (q4_mtp_ && q4_mtp_->loaded());
                 if (!mm_spans.empty()) {
                     std::vector<Qwen4ExpEngine::ImageSpan> chunk_spans;
                     for (const auto & sp : mm_spans) {
@@ -1617,10 +1642,12 @@ private:
                         }
                     }
                     engine_.step_batch_mm(prompt_ids.data() + i, static_cast<int>(chunk), chunk_spans,
-                                          is_last_chunk ? static_cast<int>(chunk - 1) : static_cast<int>(chunk));
+                                          is_last_chunk ? static_cast<int>(chunk - 1) : static_cast<int>(chunk),
+                                          want_mtp_hc);
                 } else {
                     engine_.step_batch(prompt_ids.data() + i, static_cast<int>(chunk),
-                                       is_last_chunk ? static_cast<int>(chunk - 1) : static_cast<int>(chunk));
+                                       is_last_chunk ? static_cast<int>(chunk - 1) : static_cast<int>(chunk),
+                                       want_mtp_hc);
                 }
             } else {
                 engine_.step_batch(prompt_ids.data() + i, static_cast<int>(chunk),
@@ -1650,6 +1677,28 @@ private:
                         q4_e3_->reset();
                     }
                     q4_e3_->commit_accepted(engine_.batch_taps().data(), prompt_ids.data() + i, static_cast<int>(chunk));
+                }
+                if (q4_mtp_ && q4_mtp_->loaded() && engine_.batch_res_hc().size() >= chunk) {
+                    std::vector<int32_t> mtp_toks;
+                    std::vector<const float *> mtp_hs;
+                    mtp_toks.reserve(chunk);
+                    mtp_hs.reserve(chunk);
+                    int sync_pos0 = -1;
+                    if (i > 0 && !prev_mtp_hc.empty()) {
+                        sync_pos0 = static_cast<int>(i) - 1;
+                        mtp_toks.push_back(prompt_ids[i]);
+                        mtp_hs.push_back(prev_mtp_hc.data());
+                    }
+                    for (size_t j = 0; j + 1 < chunk; ++j) {
+                        if (sync_pos0 < 0) sync_pos0 = static_cast<int>(i + j);
+                        mtp_toks.push_back(prompt_ids[i + j + 1]);
+                        mtp_hs.push_back(engine_.batch_res_hc()[j].data());
+                    }
+                    if (!mtp_toks.empty() && sync_pos0 >= 0) {
+                        q4_mtp_->step_batch_sync(mtp_toks.data(), mtp_hs.data(),
+                                                 static_cast<int>(mtp_toks.size()), sync_pos0);
+                    }
+                    prev_mtp_hc = engine_.batch_res_hc()[chunk - 1];
                 }
             } else if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
                 if (cpm_dspark_ && cpm_dspark_->loaded()) {
@@ -1682,12 +1731,14 @@ private:
                     engine_.save_prefix_checkpoint(q4_sys_ckpt_, cached_ids_, mh);
                     if (q4_e3_ && q4_e3_->loaded()) q4_e3_->save_checkpoint(q4_sys_e3_ckpt_);
                     else q4_sys_e3_ckpt_.clear();
+                    q4_sys_mtp_hc_ = prev_mtp_hc;
                 }
                 if (asst_ckpt_pos > 0 && i == asst_ckpt_pos) {
                     const uint64_t mh = (first_image_pos >= asst_ckpt_pos) ? 0ULL : media_hash;
                     engine_.save_prefix_checkpoint(q4_prompt_ckpt_, cached_ids_, mh);
                     if (q4_e3_ && q4_e3_->loaded()) q4_e3_->save_checkpoint(q4_prompt_e3_ckpt_);
                     else q4_prompt_e3_ckpt_.clear();
+                    q4_prompt_mtp_hc_ = prev_mtp_hc;
                 }
             }
             if (stream && return_progress) {
@@ -1755,10 +1806,6 @@ private:
         std::vector<float> cur_res_hc;
         if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
             cur_res_hc = engine_.last_res_hc();
-            if (q4_mtp_ && q4_mtp_->loaded()) {
-                if (cache_n == 0) q4_mtp_->reset();
-                else q4_mtp_->truncate_kv(std::max(0, static_cast<int>(cache_n) - 1));
-            }
         }
 
         // Helper to process & emit one accepted token; returns false if generation should stop or client disconnected.
@@ -1836,6 +1883,12 @@ private:
         };
 
         // Lossless speculative decoding loop (Native Qwen4 MTP if loaded, EAGLE-3 for Inkling2, else zero-RAM Prompt Lookup!)
+        struct ActivePoolGuard {
+            ThreadPool * p;
+            explicit ActivePoolGuard(ThreadPool * tp) : p(tp) { if (p) p->begin_active(); }
+            ~ActivePoolGuard() { if (p) p->end_active(); }
+        };
+        ActivePoolGuard active_guard(pool_);
         float nb_df2_ema_acc = static_cast<float>(std::max(1, spec_k_));
         while (predicted_n < max_tokens && client_ok) {
             bool stop_now = false;
@@ -2553,8 +2606,9 @@ private:
             ? "tool_calls"
             : (predicted_n >= max_tokens ? "length" : "stop");
 
-        std::fprintf(stderr, "[chat] prompt=%zu (cache=%zu) pp=%.0fms | gen=%d (%.2f tok/s) | tools=%zu | finish=%s\n",
-                     total_prompt, cache_n, prompt_ms, predicted_n, tps, parsed_tools.size(), finish_reason.c_str());
+        const double spec_pct = (spec_drafted > 0) ? (100.0 * spec_accepted / spec_drafted) : 0.0;
+        std::fprintf(stderr, "[chat] prompt=%zu (cache=%zu) pp=%.0fms | gen=%d (%.2f tok/s) | spec=%d/%d (%.1f%%) | tools=%zu | finish=%s\n",
+                     total_prompt, cache_n, prompt_ms, predicted_n, tps, spec_accepted, spec_drafted, spec_pct, parsed_tools.size(), finish_reason.c_str());
         std::fflush(stderr);
 
         if (stream) {
