@@ -1,13 +1,328 @@
 import 'package:flutter/widgets.dart';
 
-enum AppLanguage {
-  en,
-  fr;
+import 'app_translations.dart';
 
-  String text(String english, String french) => this == fr ? french : english;
+/// All 16 languages natively supported across Tarkh (Flutter, Android Native,
+/// Embedded USB-C Web UI, Rust Desktop, and multilingual documentation).
+enum AppLanguage {
+  en(
+    code: 'en',
+    nativeName: 'English',
+    englishName: 'English',
+    shortBadge: 'EN',
+    speechLocaleTag: 'en-US',
+    wikiLangCode: 'en',
+  ),
+  zh(
+    code: 'zh',
+    nativeName: '简体中文',
+    englishName: 'Chinese (Simplified)',
+    shortBadge: '中文',
+    speechLocaleTag: 'zh-CN',
+    wikiLangCode: 'zh',
+  ),
+  zhHant(
+    code: 'zh-Hant',
+    nativeName: '繁體中文',
+    englishName: 'Chinese (Traditional)',
+    shortBadge: '繁體',
+    speechLocaleTag: 'zh-TW',
+    wikiLangCode: 'zh',
+  ),
+  ja(
+    code: 'ja',
+    nativeName: '日本語',
+    englishName: 'Japanese',
+    shortBadge: '日本語',
+    speechLocaleTag: 'ja-JP',
+    wikiLangCode: 'ja',
+  ),
+  ko(
+    code: 'ko',
+    nativeName: '한국어',
+    englishName: 'Korean',
+    shortBadge: '한국어',
+    speechLocaleTag: 'ko-KR',
+    wikiLangCode: 'ko',
+  ),
+  fr(
+    code: 'fr',
+    nativeName: 'Français',
+    englishName: 'French',
+    shortBadge: 'FR',
+    speechLocaleTag: 'fr-FR',
+    wikiLangCode: 'fr',
+  ),
+  es(
+    code: 'es',
+    nativeName: 'Español',
+    englishName: 'Spanish',
+    shortBadge: 'ES',
+    speechLocaleTag: 'es-ES',
+    wikiLangCode: 'es',
+  ),
+  pt(
+    code: 'pt',
+    nativeName: 'Português',
+    englishName: 'Portuguese',
+    shortBadge: 'PT',
+    speechLocaleTag: 'pt-BR',
+    wikiLangCode: 'pt',
+  ),
+  ru(
+    code: 'ru',
+    nativeName: 'Русский',
+    englishName: 'Russian',
+    shortBadge: 'RU',
+    speechLocaleTag: 'ru-RU',
+    wikiLangCode: 'ru',
+  ),
+  de(
+    code: 'de',
+    nativeName: 'Deutsch',
+    englishName: 'German',
+    shortBadge: 'DE',
+    speechLocaleTag: 'de-DE',
+    wikiLangCode: 'de',
+  ),
+  it(
+    code: 'it',
+    nativeName: 'Italiano',
+    englishName: 'Italian',
+    shortBadge: 'IT',
+    speechLocaleTag: 'it-IT',
+    wikiLangCode: 'it',
+  ),
+  vi(
+    code: 'vi',
+    nativeName: 'Tiếng Việt',
+    englishName: 'Vietnamese',
+    shortBadge: 'VI',
+    speechLocaleTag: 'vi-VN',
+    wikiLangCode: 'vi',
+  ),
+  id(
+    code: 'id',
+    nativeName: 'Bahasa Indonesia',
+    englishName: 'Indonesian',
+    shortBadge: 'ID',
+    speechLocaleTag: 'id-ID',
+    wikiLangCode: 'id',
+  ),
+  th(
+    code: 'th',
+    nativeName: 'ไทย',
+    englishName: 'Thai',
+    shortBadge: 'ไทย',
+    speechLocaleTag: 'th-TH',
+    wikiLangCode: 'th',
+  ),
+  hi(
+    code: 'hi',
+    nativeName: 'हिन्दी',
+    englishName: 'Hindi',
+    shortBadge: 'हिन्दी',
+    speechLocaleTag: 'hi-IN',
+    wikiLangCode: 'hi',
+  ),
+  ar(
+    code: 'ar',
+    nativeName: 'العربية',
+    englishName: 'Arabic',
+    shortBadge: 'عربي',
+    speechLocaleTag: 'ar-SA',
+    wikiLangCode: 'ar',
+    isRtl: true,
+  );
+
+  const AppLanguage({
+    required this.code,
+    required this.nativeName,
+    required this.englishName,
+    required this.shortBadge,
+    required this.speechLocaleTag,
+    required this.wikiLangCode,
+    this.isRtl = false,
+  });
+
+  final String code;
+  final String nativeName;
+  final String englishName;
+  final String shortBadge;
+  final String speechLocaleTag;
+  final String wikiLangCode;
+  final bool isRtl;
+
+  Locale get locale => switch (this) {
+    AppLanguage.zh => const Locale.fromSubtags(
+      languageCode: 'zh',
+      scriptCode: 'Hans',
+    ),
+    AppLanguage.zhHant => const Locale.fromSubtags(
+      languageCode: 'zh',
+      scriptCode: 'Hant',
+    ),
+    _ => Locale(code),
+  };
+
+  static List<Locale> get supportedLocales =>
+      values.map((lang) => lang.locale).toList(growable: false);
+
+  static AppLanguage? fromCode(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final norm = raw.trim().replaceAll('_', '-').toLowerCase();
+    for (final lang in values) {
+      if (lang.name.toLowerCase() == norm || lang.code.toLowerCase() == norm) {
+        return lang;
+      }
+    }
+    if (norm.startsWith('zh')) {
+      if (norm.contains('hant') ||
+          norm.contains('-tw') ||
+          norm.contains('-hk') ||
+          norm.contains('-mo')) {
+        return AppLanguage.zhHant;
+      }
+      return AppLanguage.zh;
+    }
+    final base = norm.split('-').first;
+    for (final lang in values) {
+      if (lang.code.toLowerCase() == base) return lang;
+    }
+    return null;
+  }
+
+  static AppLanguage fromLocale(Locale locale) {
+    final lang = locale.languageCode.toLowerCase();
+    if (lang == 'zh') {
+      final script = locale.scriptCode?.toLowerCase() ?? '';
+      final country = locale.countryCode?.toUpperCase() ?? '';
+      if (script == 'hant' ||
+          country == 'TW' ||
+          country == 'HK' ||
+          country == 'MO') {
+        return AppLanguage.zhHant;
+      }
+      return AppLanguage.zh;
+    }
+    return fromCode(lang) ?? AppLanguage.en;
+  }
+
+  /// Resolves a localized string cleanly across all 16 languages:
+  /// - `en` / `fr` return the inline literals directly.
+  /// - All other 14 languages use O(1) static dictionary lookup plus compiled
+  ///   parameterized template matching for dynamic interpolated strings.
+  String text(String english, String french) {
+    if (this == AppLanguage.en) return english;
+    if (this == AppLanguage.fr) return french;
+    final table = kAppTranslations[this];
+    if (table == null) return english;
+    final exact = table[english];
+    if (exact != null) return exact;
+    return _translateTemplate(english, table) ?? english;
+  }
+}
+
+class _DynamicRule {
+  const _DynamicRule(this.pattern, this.templateKey);
+  final RegExp pattern;
+  final String templateKey;
+}
+
+final List<_DynamicRule> _kDynamicRules = [
+  _DynamicRule(RegExp(r'^(.+) exceeds 8 MiB\.$'), '{0} exceeds 8 MiB.'),
+  _DynamicRule(
+    RegExp(r'^\[Attachment: (.+)\]\n([\s\S]*)\n\[End of attachment\]$'),
+    '[Attachment: {0}]\n{1}\n[End of attachment]',
+  ),
+  _DynamicRule(RegExp(r'^Measuring (.+) input tokens…$'), 'Measuring {0} input tokens…'),
+  _DynamicRule(RegExp(r'^Measured model: (.+)$'), 'Measured model: {0}'),
+  _DynamicRule(RegExp(r'^Loaded context: (.+) tokens$'), 'Loaded context: {0} tokens'),
+  _DynamicRule(RegExp(r'^Allow the agent to click element \[(.+)\]\?$'), 'Allow the agent to click element [{0}]?'),
+  _DynamicRule(RegExp(r'^Allow the agent to type "(.+)" into \[(.+)\]\?$'), 'Allow the agent to type "{0}" into [{1}]?'),
+  _DynamicRule(RegExp(r'^Photo optimized · (.+) \(−(.+)%\)$'), 'Photo optimized · {0} (−{1}%)'),
+  _DynamicRule(RegExp(r'^Exported (.+)$'), 'Exported {0}'),
+  _DynamicRule(RegExp(r'^Projected → (.+) \((.+) live\)$'), 'Projected → {0} ({1} live)'),
+  _DynamicRule(RegExp(r'^Hosting active \((.+) connected\)$'), 'Hosting active ({0} connected)'),
+  _DynamicRule(RegExp(r'^Slide left → (.+)$'), 'Slide left → {0}'),
+  _DynamicRule(RegExp(r'^Web search · (.+) sources$'), 'Web search · {0} sources'),
+  _DynamicRule(RegExp(r'^Prefill (.+) / (.+) tokens$'), 'Prefill {0} / {1} tokens'),
+  _DynamicRule(RegExp(r'^Reasoning in progress \((.+) chars\)$'), 'Reasoning in progress ({0} chars)'),
+  _DynamicRule(RegExp(r'^Reasoning \((.+) chars\)$'), 'Reasoning ({0} chars)'),
+  _DynamicRule(RegExp(r'^KV Cache hit: (.+) / (.+) tokens reused \((.+)%\)$'), 'KV Cache hit: {0} / {1} tokens reused ({2}%)'),
+  _DynamicRule(RegExp(r'^KV Cache hit: (.+) prompt tokens reused$'), 'KV Cache hit: {0} prompt tokens reused'),
+  _DynamicRule(RegExp(r'^Delete (.+) selected chats\?$'), 'Delete {0} selected chats?'),
+  _DynamicRule(RegExp(r'^Delete \((.+)\)$'), 'Delete ({0})'),
+  _DynamicRule(RegExp(r'^(.+) chats deleted$'), '{0} chats deleted'),
+  _DynamicRule(RegExp(r'^Purge all (.+) chats\?$'), 'Purge all {0} chats?'),
+  _DynamicRule(RegExp(r'^Generate (.+)×(.+) · (.+) steps$'), 'Generate {0}×{1} · {2} steps'),
+  _DynamicRule(RegExp(r'^Encoding prompt → Denoising \((.+) steps\) → Decoding RGBA…$'), 'Encoding prompt → Denoising ({0} steps) → Decoding RGBA…'),
+  _DynamicRule(RegExp(r'^Freed \+(.+) MiB · (.+) GiB RAM available \((.+) bg apps trimmed\)$'), 'Freed +{0} MiB · {1} GiB RAM available ({2} bg apps trimmed)'),
+  _DynamicRule(RegExp(r'^Background apps trimmed · (.+) GiB RAM available$'), 'Background apps trimmed · {0} GiB RAM available'),
+  _DynamicRule(RegExp(r'^Imported drafter: (.+) \(auto-paired on next load\)$'), 'Imported drafter: {0} (auto-paired on next load)'),
+  _DynamicRule(RegExp(r'^Bluetooth tunnel open \((.+)\)! Paste the server API key below and tap Connect\.$'), 'Bluetooth tunnel open ({0})! Paste the server API key below and tap Connect.'),
+  _DynamicRule(RegExp(r'^Connected via Bluetooth \((.+)\) to (.+)!$'), 'Connected via Bluetooth ({0}) to {1}!'),
+  _DynamicRule(RegExp(r'^Synced Wi-Fi peer (.+)$'), 'Synced Wi-Fi peer {0}'),
+  _DynamicRule(RegExp(r'^Key synced for (.+)\. Connecting over Bluetooth…$'), 'Key synced for {0}. Connecting over Bluetooth…'),
+  _DynamicRule(RegExp(r'^API key loaded for (.+)\. Tap it below once paired in Bluetooth\.$'), 'API key loaded for {0}. Tap it below once paired in Bluetooth.'),
+  _DynamicRule(RegExp(r'^Installed \((.+)\)$'), 'Installed ({0})'),
+  _DynamicRule(RegExp(r'^Active · Vision \((.+)\)$'), 'Active · Vision ({0})'),
+  _DynamicRule(RegExp(r'^Filter (.+) models…$'), 'Filter {0} models…'),
+  _DynamicRule(RegExp(r'^(.+) · (.+) GiB free$'), '{0} · {1} GiB free'),
+  _DynamicRule(RegExp(r'^(.+) copied$'), '{0} copied'),
+  _DynamicRule(RegExp(r'^Server ready · (.+)$'), 'Server ready · {0}'),
+  _DynamicRule(RegExp(r'^USB :(.+) · Secured Bearer key$'), 'USB :{0} · Secured Bearer key'),
+  _DynamicRule(RegExp(r'^● Connected: (.+)$'), '● Connected: {0}'),
+  _DynamicRule(RegExp(r'^Connected: (.+)$'), 'Connected: {0}'),
+  _DynamicRule(RegExp(r'^Active on (.+):(.+) · Local router only$'), 'Active on {0}:{1} · Local router only'),
+  _DynamicRule(RegExp(r'^Drafters & companions \((.+)\)$'), 'Drafters & companions ({0})'),
+  _DynamicRule(RegExp(r'^Vision projectors \((.+)\)$'), 'Vision projectors ({0})'),
+  _DynamicRule(RegExp(r'^CPU: (.+)/(.+) optimal threads \((.+) GB/s DRAM\)$'), 'CPU: {0}/{1} optimal threads ({2} GB/s DRAM)'),
+  _DynamicRule(RegExp(r'^(.+) free of (.+) · ZRAM (.+)$'), '{0} free of {1} · ZRAM {2}'),
+  _DynamicRule(RegExp(r'^(.+) available of (.+)$'), '{0} available of {1}'),
+  _DynamicRule(RegExp(r'^Model process: (.+)$'), 'Model process: {0}'),
+  _DynamicRule(RegExp(r'^Thermal headroom: (.+)%$'), 'Thermal headroom: {0}%'),
+  _DynamicRule(RegExp(r'^(.+) of (.+) MiB on this device$'), '{0} of {1} MiB on this device'),
+  _DynamicRule(RegExp(r'^(.+) · (.+) shards$'), '{0} · {1} shards'),
+  _DynamicRule(RegExp(r'^Tarkh server detected \((.+)\)$'), 'Tarkh server detected ({0})'),
+  _DynamicRule(RegExp(r'^Connected to (.+)$'), 'Connected to {0}'),
+  _DynamicRule(RegExp(r'^Detected: (.+) \((.+) / (.+) GiB free\)$'), 'Detected: {0} ({1} / {2} GiB free)'),
+  _DynamicRule(RegExp(r'^My RAM \((.+)\)$'), 'My RAM ({0})'),
+  _DynamicRule(RegExp(r'^All \((.+)\)$'), 'All ({0})'),
+  _DynamicRule(RegExp(r'^(\d+) models$'), '{0} models'),
+  _DynamicRule(RegExp(r'^(\d+) model$'), '{0} model'),
+  _DynamicRule(RegExp(r'^Needs (.+) GB\+$'), 'Needs {0} GB+'),
+  _DynamicRule(RegExp(r'^Min (.+) GB RAM$'), 'Needs {0} GB+'),
+  _DynamicRule(RegExp(r'^Save downloaded \.gguf files into (.+) then tap Rescan\.$'), 'Save downloaded .gguf files into {0} then tap Rescan.'),
+  _DynamicRule(RegExp(r'^Camera unavailable \((.+)\)\. Grant camera permission or paste the Tarkh link instead\.$'), 'Camera unavailable ({0}). Grant camera permission or paste the Tarkh link instead.'),
+  _DynamicRule(RegExp(r'^1-tap presets \((.+)\)$'), '1-tap presets ({0})'),
+  _DynamicRule(RegExp(r'^Listening \((.+)\) · RFCOMM \+ BLE L2CAP$'), 'Listening ({0}) · RFCOMM + BLE L2CAP'),
+  _DynamicRule(RegExp(r'^Listening \((.+)\) · RFCOMM$'), 'Listening ({0}) · RFCOMM'),
+  _DynamicRule(RegExp(r'^Copy (.+)$'), 'Copy {0}'),
+  _DynamicRule(RegExp(r'^Temperature · (.+)$'), 'Temperature · {0}'),
+  _DynamicRule(RegExp(r'^~(.+) MB$'), '~{0} MB'),
+  _DynamicRule(RegExp(r'^~(.+) GB$'), '~{0} GB'),
+];
+
+String? _translateTemplate(String english, Map<String, String> table) {
+  for (final rule in _kDynamicRules) {
+    final match = rule.pattern.firstMatch(english);
+    if (match != null) {
+      final tpl = table[rule.templateKey];
+      if (tpl == null) return null;
+      var out = tpl;
+      for (var i = 1; i <= match.groupCount; i++) {
+        out = out.replaceAll('{${i - 1}}', match.group(i) ?? '');
+      }
+      return out;
+    }
+  }
+  return null;
 }
 
 extension AppTranslation on BuildContext {
-  String tr(String english, String french) =>
-      Localizations.localeOf(this).languageCode == 'fr' ? french : english;
+  AppLanguage get appLanguage =>
+      AppLanguage.fromLocale(Localizations.localeOf(this));
+
+  String tr(String english, String french) => appLanguage.text(english, french);
 }

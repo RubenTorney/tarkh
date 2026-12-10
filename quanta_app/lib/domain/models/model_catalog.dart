@@ -1,4 +1,5 @@
 import '../../data/services/native_engine.dart';
+import 'app_language.dart';
 
 /// Physical device RAM tiers for Tarkh's mobile model recommendations.
 enum RamTier {
@@ -51,6 +52,9 @@ enum RamTier {
   final String shortLabelEn;
   final String shortLabelFr;
 
+  String label(AppLanguage lang) => lang.text(labelEn, labelFr);
+  String shortLabel(AppLanguage lang) => lang.text(shortLabelEn, shortLabelFr);
+
   /// Maps raw Linux/Android `MemTotal` bytes (where e.g. a 12 GB phone reports
   /// ~10.9–11.4 GiB) into the corresponding commercial RAM tier.
   static RamTier fromTotalBytes(int totalBytes) {
@@ -81,6 +85,8 @@ enum ModelArchitecture {
   const ModelArchitecture({required this.labelEn, required this.labelFr});
   final String labelEn;
   final String labelFr;
+
+  String label(AppLanguage lang) => lang.text(labelEn, labelFr);
 }
 
 enum ModelCapability {
@@ -94,6 +100,8 @@ enum ModelCapability {
   const ModelCapability({required this.labelEn, required this.labelFr});
   final String labelEn;
   final String labelFr;
+
+  String label(AppLanguage lang) => lang.text(labelEn, labelFr);
 }
 
 enum ModelFit {
@@ -149,6 +157,23 @@ class CatalogModel {
     }
     final formatted = sizeGb.toStringAsFixed(1);
     return isFrench ? '~$formatted Go' : '~$formatted GB';
+  }
+
+  String sizeLabelFor(AppLanguage lang) {
+    if (sizeGb < 1.0) {
+      final mb = (sizeGb * 1000).round();
+      return lang.text('~$mb MB', '~$mb Mo');
+    }
+    final formatted = sizeGb.toStringAsFixed(1);
+    return lang.text('~$formatted GB', '~$formatted Go');
+  }
+
+  String summary(AppLanguage lang) => lang.text(summaryEn, summaryFr);
+
+  String? benchmarkBadge(AppLanguage lang) {
+    final en = benchmarkBadgeEn;
+    if (en == null) return null;
+    return lang.text(en, benchmarkBadgeFr ?? en);
   }
 
   /// Evaluates how comfortably this model runs on a device with [nominalRamGb].

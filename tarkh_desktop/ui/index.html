@@ -282,23 +282,24 @@
     </div>
 
     <div class="top-center">
-      <div class="ws-chip" id="wsChip" title="Click to change workspace directory">
-        <span>folder:</span>
+      <div class="ws-chip" id="wsChip" title="Click to change workspace directory" data-i18n-title="Click to change workspace directory">
+        <span data-i18n="folder:">folder:</span>
         <span id="wsLabel">.</span>
       </div>
       <div class="seg" id="layoutSeg">
-        <button data-layout="split" class="active">Split</button>
-        <button data-layout="chat">Chat</button>
-        <button data-layout="editor">Editor</button>
+        <button data-layout="split" class="active" data-i18n="Split">Split</button>
+        <button data-layout="chat" data-i18n="Chat">Chat</button>
+        <button data-layout="editor" data-i18n="Editor">Editor</button>
       </div>
     </div>
 
     <div class="top-right">
       <button class="btn" id="serverModalBtn">
         <span class="dot" id="topDot"></span>
-        <span id="topBackendLabel">Server &amp; IDE</span>
+        <span id="topBackendLabel" data-i18n="Server & IDE">Server &amp; IDE</span>
       </button>
-      <button class="btn" id="themeBtn" title="Toggle Obsidian Dark / Paper Light">Light</button>
+      <select class="btn" id="langSelect" style="cursor:pointer;padding:0 8px" title="Switch language" data-i18n-title="Switch language"><option value="en">EN · English</option><option value="zh">中文 · 简体中文</option><option value="zh-Hant">繁體 · 繁體中文</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="fr">FR · Français</option><option value="es">ES · Español</option><option value="pt">PT · Português</option><option value="ru">RU · Русский</option><option value="de">DE · Deutsch</option><option value="it">IT · Italiano</option><option value="vi">VI · Tiếng Việt</option><option value="id">ID · Bahasa Indonesia</option><option value="th">ไทย</option><option value="hi">हिन्दी</option><option value="ar">العربية</option></select>
+      <button class="btn" id="themeBtn" title="Toggle Obsidian Dark / Paper Light" data-i18n-title="Toggle Obsidian Dark / Paper Light">Light</button>
     </div>
   </header>
 
@@ -307,18 +308,18 @@
     <aside class="sidebar">
       <div class="side-head">
         <div class="seg" style="width:100%" id="sideSeg">
-          <button data-side="files" class="active" style="flex:1">Files</button>
-          <button data-side="chats" style="flex:1">Chats</button>
+          <button data-side="files" class="active" style="flex:1" data-i18n="Files">Files</button>
+          <button data-side="chats" style="flex:1" data-i18n="Chats">Chats</button>
         </div>
         <div style="display:flex;gap:6px">
-          <input class="input" id="sideSearch" placeholder="Filter files..." />
-          <button class="btn sm primary" id="newChatBtn" style="display:none">+ New</button>
+          <input class="input" id="sideSearch" placeholder="Filter files..." data-i18n-placeholder="Filter files..." />
+          <button class="btn sm primary" id="newChatBtn" style="display:none" data-i18n="+ New">+ New</button>
         </div>
       </div>
 
       <div class="side-list" id="sideList"></div>
 
-      <div class="side-foot" id="sideFoot" title="Configure Tarkh Phone, local quanta_core, or OpenAI gateway">
+      <div class="side-foot" id="sideFoot" title="Configure Tarkh Phone, local quanta_core, or OpenAI gateway" data-i18n-title="Configure Tarkh Phone, local quanta_core, or OpenAI gateway">
         <div class="foot-row">
           <span style="display:flex;align-items:center;gap:6px">
             <span class="dot" id="footDot"></span>
@@ -337,8 +338,8 @@
         <span class="file-path" id="activeFilePath"></span>
         <div style="display:flex;align-items:center;gap:6px">
           <span id="editorInfo" style="font-family:var(--mono);font-size:11px"></span>
-          <button class="btn sm" id="askSelectionBtn">@ Ask Tarkh</button>
-          <button class="btn sm primary" id="saveFileBtn">Save (Ctrl+S)</button>
+          <button class="btn sm" id="askSelectionBtn" data-i18n="@ Ask Tarkh">@ Ask Tarkh</button>
+          <button class="btn sm primary" id="saveFileBtn" data-i18n="Save (Ctrl+S)">Save (Ctrl+S)</button>
         </div>
       </div>
       <div class="editor-wrap" id="editorWrap" style="display:none">
@@ -346,8 +347,8 @@
         <textarea class="code-area" id="codeArea" spellcheck="false"></textarea>
       </div>
       <div class="empty-editor" id="emptyEditor">
-        <div style="font-weight:600;color:var(--ink);font-size:14px">Multi-File Code Workspace</div>
-        <div style="max-width:300px;line-height:1.5">Click any file in the sidebar to edit it here, or click <code>+ctx</code> to attach files directly to Tarkh Chat.</div>
+        <div style="font-weight:600;color:var(--ink);font-size:14px" data-i18n="Multi-File Code Workspace">Multi-File Code Workspace</div>
+        <div style="max-width:300px;line-height:1.5" data-i18n="Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.">Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.</div>
       </div>
     </section>
 
@@ -355,13 +356,13 @@
     <section class="chat-pane">
       <div class="chat-head">
         <div style="display:flex;align-items:center;gap:8px;min-width:0">
-          <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" id="chatTitle">New Conversation</span>
+          <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" id="chatTitle" data-i18n="New Conversation">New Conversation</span>
           <span class="tag" id="modelBadge">auto</span>
         </div>
         <div style="display:flex;align-items:center;gap:6px">
-          <span class="cache-pill" id="cacheBadge" style="display:none" title="KV Cache tokens reused / context tokens used"></span>
+          <span class="cache-pill" id="cacheBadge" style="display:none" title="KV Cache tokens reused / context tokens used" data-i18n-title="KV Cache tokens reused / context tokens used"></span>
           <span class="tag" id="perfBadge" style="display:none"></span>
-          <button class="btn sm" id="clearChatBtn">New Chat</button>
+          <button class="btn sm" id="clearChatBtn" data-i18n="New Chat">New Chat</button>
         </div>
       </div>
 
@@ -370,14 +371,14 @@
       <div class="composer-wrap">
         <div class="ctx-chips" id="ctxChips"></div>
         <div class="composer-box">
-          <textarea id="promptInput" placeholder="Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)"></textarea>
+          <textarea id="promptInput" placeholder="Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)" data-i18n-placeholder="Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)"></textarea>
           <div class="composer-foot">
             <div style="display:flex;align-items:center;gap:12px">
-              <label class="toggle-lbl"><input type="checkbox" id="thinkToggle" /> Reasoning (&lt;think&gt;)</label>
+              <label class="toggle-lbl"><input type="checkbox" id="thinkToggle" /> <span data-i18n="Reasoning (<think>)">Reasoning (&lt;think&gt;)</span></label>
             </div>
             <div style="display:flex;gap:6px">
-              <button class="btn sm" id="stopBtn" style="display:none">Stop</button>
-              <button class="btn sm primary" id="sendBtn">Send ↵</button>
+              <button class="btn sm" id="stopBtn" style="display:none" data-i18n="Stop">Stop</button>
+              <button class="btn sm primary" id="sendBtn" data-i18n="Send ↵">Send ↵</button>
             </div>
           </div>
         </div>
@@ -391,40 +392,40 @@
   <div class="modal">
     <div class="modal-hdr">
       <div>
-        <div style="font-weight:700;font-size:14px">Backend &amp; Local OpenAI Gateway</div>
-        <div style="font-size:11.5px;color:var(--muted);margin-top:2px">Connect Tarkh Phone, local <code>quanta_core</code>, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.</div>
+        <div style="font-weight:700;font-size:14px" data-i18n="Backend & Local OpenAI Gateway">Backend &amp; Local OpenAI Gateway</div>
+        <div style="font-size:11.5px;color:var(--muted);margin-top:2px" data-i18n="Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.">Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.</div>
       </div>
-      <button class="btn sm" id="closeModalBtn">Close</button>
+      <button class="btn sm" id="closeModalBtn" data-i18n="Close">Close</button>
     </div>
     <div class="modal-body">
       <div class="seg" id="modeSeg" style="width:100%">
-        <button data-mode="usb" style="flex:1">USB-C Phone</button>
-        <button data-mode="wifi" style="flex:1">Wi-Fi LAN</button>
-        <button data-mode="bt" style="flex:1">Bluetooth</button>
-        <button data-mode="quanta" style="flex:1">Local quanta_core</button>
-        <button data-mode="custom" style="flex:1">Custom OpenAI</button>
+        <button data-mode="usb" style="flex:1" data-i18n="USB-C Phone">USB-C Phone</button>
+        <button data-mode="wifi" style="display:none">Wi-Fi LAN</button>
+        <button data-mode="bt" style="flex:1" data-i18n="Bluetooth">Bluetooth</button>
+        <button data-mode="quanta" style="flex:1" data-i18n="Local quanta_core">Local quanta_core</button>
+        <button data-mode="custom" style="flex:1" data-i18n="Custom OpenAI">Custom OpenAI</button>
       </div>
 
       <div class="grid2">
         <div class="field">
-          <label>Upstream Backend URL</label>
+          <label data-i18n="Upstream Backend URL">Upstream Backend URL</label>
           <input class="input" id="cfgBackendUrl" placeholder="http://127.0.0.1:8080" />
         </div>
         <div class="field">
-          <label>Bearer API Key (from Tarkh Phone if enabled)</label>
-          <input class="input" id="cfgApiKey" type="password" placeholder="Optional Bearer key" />
+          <label data-i18n="Bearer API Key (from Tarkh Phone if enabled)">Bearer API Key (from Tarkh Phone if enabled)</label>
+          <input class="input" id="cfgApiKey" type="password" placeholder="Optional Bearer key" data-i18n-placeholder="Optional Bearer key" />
         </div>
       </div>
 
       <div class="field">
-        <label>Workspace Directory</label>
+        <label data-i18n="Workspace Directory">Workspace Directory</label>
         <input class="input" id="cfgWorkspace" />
       </div>
 
       <!-- Mode-specific controls -->
       <div id="modeUsbBox" style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;background:var(--surface-muted);border-radius:7px;border:1px solid var(--border)">
-        <span style="font-size:12px">Plug in Android via USB-C and forward port <code>:8080</code>.</span>
-        <button class="btn sm primary" id="adbForwardBtn">Run adb forward</button>
+        <span style="font-size:12px" data-i18n="Plug in Android via USB-C and forward port :8080.">Plug in Android via USB-C and forward port :8080.</span>
+        <button class="btn sm primary" id="adbForwardBtn" data-i18n="Run adb forward">Run adb forward</button>
       </div>
 
       <div id="modeWifiBox" style="display:none;flex-direction:column;gap:8px;padding:10px 12px;background:var(--surface-muted);border-radius:7px;border:1px solid var(--border)">
@@ -436,26 +437,26 @@
       </div>
 
       <div id="modeBtBox" style="display:none;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;background:var(--surface-muted);border-radius:7px;border:1px solid var(--border)">
-        <input class="input" id="cfgBtTarget" placeholder="auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)" style="max-width:340px" />
+        <input class="input" id="cfgBtTarget" placeholder="auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)" data-i18n-placeholder="auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)" style="max-width:340px" />
         <div style="display:flex;gap:6px">
-          <button class="btn sm primary" id="btStartBtn">Start BT Bridge</button>
-          <button class="btn sm" id="btStopBtn">Stop</button>
+          <button class="btn sm primary" id="btStartBtn" data-i18n="Start BT Bridge">Start BT Bridge</button>
+          <button class="btn sm" id="btStopBtn" data-i18n="Stop">Stop</button>
         </div>
       </div>
 
       <div id="modeQuantaBox" style="display:none;flex-direction:column;gap:8px;padding:10px 12px;background:var(--surface-muted);border-radius:7px;border:1px solid var(--border)">
         <div class="grid2">
-          <div class="field"><label>quanta_core binary</label><input class="input" id="cfgQuantaBin" /></div>
-          <div class="field"><label>Model .gguf path</label><input class="input" id="cfgQuantaModel" placeholder="/path/to/MiniCPM5-or-Qwen4.gguf" /></div>
+          <div class="field"><label data-i18n="quanta_core binary">quanta_core binary</label><input class="input" id="cfgQuantaBin" /></div>
+          <div class="field"><label data-i18n="Model .gguf path">Model .gguf path</label><input class="input" id="cfgQuantaModel" placeholder="/path/to/MiniCPM5-or-Qwen4.gguf" /></div>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between">
           <div style="display:flex;gap:8px">
-            <input class="input" id="cfgQuantaThreads" style="width:90px" placeholder="Threads" />
+            <input class="input" id="cfgQuantaThreads" style="width:90px" placeholder="Threads" data-i18n-placeholder="Threads" />
             <input class="input" id="cfgQuantaCtx" style="width:110px" placeholder="Ctx" />
           </div>
           <div style="display:flex;gap:6px">
-            <button class="btn sm primary" id="quantaStartBtn">Start Local Engine</button>
-            <button class="btn sm" id="quantaStopBtn">Stop</button>
+            <button class="btn sm primary" id="quantaStartBtn" data-i18n="Start Local Engine">Start Local Engine</button>
+            <button class="btn sm" id="quantaStopBtn" data-i18n="Stop">Stop</button>
           </div>
         </div>
       </div>
@@ -463,14 +464,14 @@
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
         <span id="modalHealthMsg" style="font-family:var(--mono);font-size:11.5px;color:var(--muted)">Checking status…</span>
         <div style="display:flex;gap:8px">
-          <button class="btn" id="probeBtn">Test Connection</button>
-          <button class="btn primary" id="saveCfgBtn">Save &amp; Apply</button>
+          <button class="btn" id="probeBtn" data-i18n="Test Connection">Test Connection</button>
+          <button class="btn primary" id="saveCfgBtn" data-i18n="Save & Apply">Save &amp; Apply</button>
         </div>
       </div>
 
       <div style="border-top:1px solid var(--border);padding-top:12px;display:flex;flex-direction:column;gap:8px">
         <div style="display:flex;align-items:center;justify-content:space-between">
-          <span style="font-weight:600;font-size:12.5px">Use Any IDE (OpenCode · VS Code · Claude Code · Cline)</span>
+          <span style="font-weight:600;font-size:12.5px" data-i18n="Use Any IDE (OpenCode · VS Code · Claude Code · Cline)">Use Any IDE (OpenCode · VS Code · Claude Code · Cline)</span>
           <div class="seg" id="ideSeg">
             <button data-ide="opencode" class="active">OpenCode</button>
             <button data-ide="claude">Claude Code</button>
@@ -480,7 +481,7 @@
         </div>
         <div style="position:relative">
           <pre class="snippet" id="ideSnippet"></pre>
-          <button class="btn sm" id="copyIdeBtn" style="position:absolute;top:8px;right:8px">Copy</button>
+          <button class="btn sm" id="copyIdeBtn" style="position:absolute;top:8px;right:8px" data-i18n="Copy">Copy</button>
         </div>
       </div>
     </div>
@@ -491,6 +492,43 @@
 
 <script>
 const $ = id => document.getElementById(id);
+const TARKH_I18N = {"fr":{"folder:":"dossier :","Click to change workspace directory":"Cliquer pour changer le dossier de travail","Split":"Divisé","Editor":"Éditeur","Server & IDE":"Serveur & IDE","Toggle Obsidian Dark / Paper Light":"Basculer Sombre / Clair","Dark":"Sombre","Light":"Clair","Switch language":"Changer de langue","Files":"Fichiers","Filter files...":"Filtrer les fichiers…","Search chats...":"Rechercher un chat…","+ New":"+ Nouveau","USB-C Phone":"Téléphone USB-C","Local quanta_core":"quanta_core local","Custom OpenAI":"OpenAI personnalisé","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"Configurer le téléphone Tarkh, quanta_core local ou passerelle OpenAI","@ Ask Tarkh":"@ Demander à Tarkh","Save (Ctrl+S)":"Enregistrer (Ctrl+S)","Multi-File Code Workspace":"Espace de code multi-fichiers","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"Cliquez sur un fichier dans la barre latérale pour l'éditer ici, ou cliquez sur +ctx pour l'attacher au chat Tarkh.","New Conversation":"Nouvelle conversation","New Chat":"Nouveau chat","KV Cache tokens reused / context tokens used":"Tokens de cache KV réutilisés / tokens de contexte utilisés","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"Demandez n'importe quoi à Tarkh — coder, déboguer, refactorer vos @fichiers… (Entrée pour envoyer, Maj+Entrée pour nouvelle ligne)","Reasoning (<think>)":"Raisonnement (<think>)","Stop":"Arrêter","Send ↵":"Envoyer ↵","Backend & Local OpenAI Gateway":"Moteur & Passerelle OpenAI locale","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"Connectez votre téléphone Tarkh, quanta_core local ou tout serveur OpenAI — et exposez une API locale propre pour VS Code / OpenCode / Claude Code.","Close":"Fermer","Upstream Backend URL":"URL du moteur distant","Bearer API Key (from Tarkh Phone if enabled)":"Clé API Bearer (depuis le téléphone Tarkh si activée)","Optional Bearer key":"Clé Bearer optionnelle","Workspace Directory":"Dossier de travail","Plug in Android via USB-C and forward port :8080.":"Branchez Android en USB-C et redirigez le port :8080.","Run adb forward":"Lancer adb forward","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto ou adresse MAC Bluetooth du téléphone (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"Démarrer le pont BT","quanta_core binary":"Binaire quanta_core","Model .gguf path":"Chemin du modèle .gguf","Start Local Engine":"Démarrer le moteur local","Checking status…":"Vérification du statut…","Test Connection":"Tester la connexion","Save & Apply":"Enregistrer et appliquer","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"Utiliser avec tout IDE (OpenCode · VS Code · Claude Code · Cline)","Copy":"Copier","Live":"En ligne","Offline":"Hors ligne","Online":"En ligne","' + tr('No matching text files.') + '":"Aucun fichier texte correspondant.","Remove from chat context":"Retirer du contexte du chat","Attach file to chat context":"Attacher le fichier au contexte du chat","Untitled":"Sans titre","Copied code block":"Bloc de code copié","Open a file in the editor first":"Ouvrez d'abord un fichier dans l'éditeur","Configuration saved":"Configuration enregistrée","ADB forwarded":"Port ADB redirigé","ADB failed":"Échec ADB","BT bridge stopped":"Pont BT arrêté","quanta_core stopped":"quanta_core arrêté","Copied IDE config":"Configuration IDE copiée","Apply to Editor":"Appliquer à l'éditeur","Remove":"Retirer","Gateway":"Passerelle"},"zh":{"folder:":"文件夹：","Click to change workspace directory":"点击更改工作区目录","Split":"分屏","Chat":"对话","Editor":"编辑器","Server & IDE":"服务端与 IDE","Toggle Obsidian Dark / Paper Light":"切换黑曜深色 / 纸感浅色主题","Dark":"深色","Light":"浅色","Switch language":"切换语言","Files":"文件","Chats":"对话","Filter files...":"筛选文件…","Search chats...":"搜索对话…","+ New":"+ 新建","USB-C Phone":"USB-C 手机","Bluetooth":"蓝牙","Local quanta_core":"本地 quanta_core","Custom OpenAI":"自定义 OpenAI","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"配置 Tarkh 手机、本地 quanta_core 或 OpenAI 网关","@ Ask Tarkh":"@ 询问 Tarkh","Save (Ctrl+S)":"保存 (Ctrl+S)","Multi-File Code Workspace":"多文件代码工作区","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"点击侧边栏任意文件即可在此编辑，或点击 +ctx 将文件直接附加到 Tarkh 对话。","New Conversation":"新建会话","New Chat":"新建对话","KV Cache tokens reused / context tokens used":"复用的 KV 缓存 token 数 / 已用上下文 token 数","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"向 Tarkh 提问 — 编写代码、调试或重构已附加的 @文件…（Enter 发送，Shift+Enter 换行）","Reasoning (<think>)":"深度思考 (<think>)","Stop":"停止","Send ↵":"发送 ↵","Backend & Local OpenAI Gateway":"推理后端与本地 OpenAI 网关","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"连接 Tarkh 手机、本地 quanta_core 或任意 OpenAI 服务，并为 VS Code / OpenCode / Claude Code 提供简洁的本地 API。","Close":"关闭","Upstream Backend URL":"上游后端 URL","Bearer API Key (from Tarkh Phone if enabled)":"Bearer API 密钥（如手机端已开启，可从 Tarkh 手机获取）","Optional Bearer key":"可选 Bearer 密钥","Workspace Directory":"工作区目录","Plug in Android via USB-C and forward port :8080.":"通过 USB-C 连接 Android 设备并转发 :8080 端口。","Run adb forward":"执行 adb forward","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto 或手机蓝牙 MAC 地址 (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"启动蓝牙桥接","quanta_core binary":"quanta_core 可执行文件","Model .gguf path":"模型 .gguf 路径","Threads":"线程数","Start Local Engine":"启动本地引擎","Checking status…":"正在检查状态…","Test Connection":"测试连接","Save & Apply":"保存并应用","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"配合任意 IDE 使用（OpenCode · VS Code · Claude Code · Cline）","Copy":"复制","Live":"在线","Offline":"离线","Online":"在线","' + tr('No matching text files.') + '":"未找到匹配的文本文件。","Remove from chat context":"从对话上下文中移除","Attach file to chat context":"将文件附加到对话上下文","Untitled":"无标题","Copied code block":"已复制代码块","Open a file in the editor first":"请先在编辑器中打开一个文件","Configuration saved":"配置已保存","ADB forwarded":"ADB 端口已转发","ADB failed":"ADB 失败","BT bridge stopped":"蓝牙桥接已停止","quanta_core stopped":"quanta_core 已停止","Copied IDE config":"已复制 IDE 配置","Apply to Editor":"应用到编辑器","Remove":"移除","Gateway":"网关"},"zh-Hant":{"folder:":"資料夾：","Click to change workspace directory":"點選以變更工作區目錄","Split":"分割","Chat":"對話","Editor":"編輯器","Server & IDE":"伺服器與 IDE","Toggle Obsidian Dark / Paper Light":"切換黑曜深色 / 紙感淺色主題","Dark":"深色","Light":"淺色","Switch language":"切換語言","Files":"檔案","Chats":"對話","Filter files...":"篩選檔案…","Search chats...":"搜尋對話…","+ New":"+ 新增","USB-C Phone":"USB-C 手機","Bluetooth":"藍牙","Local quanta_core":"本機 quanta_core","Custom OpenAI":"自訂 OpenAI","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"設定 Tarkh 手機、本機 quanta_core 或 OpenAI 閘道器","@ Ask Tarkh":"@ 詢問 Tarkh","Save (Ctrl+S)":"儲存 (Ctrl+S)","Multi-File Code Workspace":"多檔案程式碼工作區","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"點選側邊欄的任意檔案即可在此編輯，或點選 +ctx 將檔案直接附加至 Tarkh 對話。","New Conversation":"新增對話","New Chat":"新增對話","KV Cache tokens reused / context tokens used":"重用的 KV 快取 token 數 / 已用上下文 token 數","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"向 Tarkh 提問 — 寫程式、除錯或重構附加的 @檔案…（Enter 傳送，Shift+Enter 換行）","Reasoning (<think>)":"深度思考 (<think>)","Stop":"停止","Send ↵":"傳送 ↵","Backend & Local OpenAI Gateway":"運算後端與本機 OpenAI 閘道器","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"連線 Tarkh 手機、本機 quanta_core 或任意 OpenAI 伺服器 — 並為 VS Code / OpenCode / Claude Code 提供簡潔的本機 API。","Close":"關閉","Upstream Backend URL":"上游後端 URL","Bearer API Key (from Tarkh Phone if enabled)":"Bearer API 金鑰（若已啟用，可從 Tarkh 手機取得）","Optional Bearer key":"選填 Bearer 金鑰","Workspace Directory":"工作區目錄","Plug in Android via USB-C and forward port :8080.":"透過 USB-C 連接 Android 裝置並轉發 :8080 連接埠。","Run adb forward":"執行 adb forward","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto 或手機藍牙 MAC 位址 (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"啟動藍牙橋接","quanta_core binary":"quanta_core 執行檔","Model .gguf path":"模型 .gguf 路徑","Threads":"執行緒","Start Local Engine":"啟動本機引擎","Checking status…":"正在檢查狀態…","Test Connection":"測試連線","Save & Apply":"儲存並套用","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"搭配任意 IDE 使用（OpenCode · VS Code · Claude Code · Cline）","Copy":"複製","Live":"線上","Offline":"離線","Online":"線上","' + tr('No matching text files.') + '":"找不到相符的文字檔案。","Remove from chat context":"從對話上下文中移除","Attach file to chat context":"將檔案附加到對話上下文","Untitled":"未命名","Copied code block":"已複製程式碼區塊","Open a file in the editor first":"請先在編輯器中開啟檔案","Configuration saved":"組態已儲存","ADB forwarded":"ADB 連接埠已轉發","ADB failed":"ADB 失敗","BT bridge stopped":"藍牙橋接已停止","quanta_core stopped":"quanta_core 已停止","Copied IDE config":"已複製 IDE 組態","Apply to Editor":"套用至編輯器","Remove":"移除","Gateway":"閘道器"},"ja":{"folder:":"フォルダ:","Click to change workspace directory":"クリックしてワークスペースのフォルダを変更","Split":"分割","Chat":"チャット","Editor":"エディタ","Server & IDE":"サーバー & IDE","Toggle Obsidian Dark / Paper Light":"オブシディアンダーク / ペーパーライトを切り替え","Dark":"ダーク","Light":"ライト","Switch language":"言語を切り替え","Files":"ファイル","Chats":"チャット","Filter files...":"ファイルを絞り込み…","Search chats...":"チャットを検索…","+ New":"+ 新規","USB-C Phone":"USB-C スマホ","Local quanta_core":"ローカル quanta_core","Custom OpenAI":"カスタム OpenAI","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"Tarkh スマートフォン、ローカル quanta_core、または OpenAI ゲートウェイを設定","@ Ask Tarkh":"@ Tarkh に質問","Save (Ctrl+S)":"保存 (Ctrl+S)","Multi-File Code Workspace":"マルチファイル コードワークスペース","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"サイドバーの任意のファイルをクリックしてここで編集するか、+ctx をクリックして Tarkh チャットへ直接添付できます。","New Conversation":"新しい会話","New Chat":"新しいチャット","KV Cache tokens reused / context tokens used":"再利用された KV キャッシュトークン / 使用中コンテキストトークン","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"Tarkh に何でも質問 — コード作成、デバッグ、添付 @ファイルの改修…（Enter で送信、Shift+Enter で改行）","Reasoning (<think>)":"思考 (<think>)","Stop":"停止","Send ↵":"送信 ↵","Backend & Local OpenAI Gateway":"バックエンド & ローカル OpenAI ゲートウェイ","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"Tarkh スマートフォン、ローカル quanta_core、または任意の OpenAI サーバーに接続し、VS Code / OpenCode / Claude Code 向けにクリーンなローカル API を公開します。","Close":"閉じる","Upstream Backend URL":"アップストリームバックエンド URL","Bearer API Key (from Tarkh Phone if enabled)":"Bearer API キー（有効な場合は Tarkh スマホから取得）","Optional Bearer key":"任意の Bearer キー","Workspace Directory":"ワークスペースディレクトリ","Plug in Android via USB-C and forward port :8080.":"Android を USB-C で接続し、ポート :8080 をフォワードします。","Run adb forward":"adb forward を実行","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto または端末の Bluetooth MAC（AA:BB:CC:DD:EE:FF）","Start BT Bridge":"Bluetooth ブリッジを開始","quanta_core binary":"quanta_core バイナリ","Model .gguf path":"モデル .gguf パス","Threads":"スレッド","Start Local Engine":"ローカルエンジンを起動","Checking status…":"状態を確認中…","Test Connection":"接続テスト","Save & Apply":"保存して適用","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"あらゆる IDE で利用（OpenCode · VS Code · Claude Code · Cline）","Copy":"コピー","Live":"接続中","Offline":"オフライン","Online":"オンライン","' + tr('No matching text files.') + '":"一致するテキストファイルがありません。","Remove from chat context":"チャットコンテキストから削除","Attach file to chat context":"ファイルをチャットコンテキストに添付","Untitled":"無題","Copied code block":"コードブロックをコピーしました","Open a file in the editor first":"先にエディタでファイルを開いてください","Configuration saved":"設定を保存しました","ADB forwarded":"ADB 転送済み","ADB failed":"ADB 失敗","BT bridge stopped":"Bluetooth ブリッジを停止しました","quanta_core stopped":"quanta_core が停止しました","Copied IDE config":"IDE 設定をコピーしました","Apply to Editor":"エディタに適用","Remove":"削除","Gateway":"ゲートウェイ"},"ko":{"folder:":"폴더:","Click to change workspace directory":"클릭하여 작업 디렉토리 변경","Split":"분할","Chat":"채팅","Editor":"편집기","Server & IDE":"서버 및 IDE","Toggle Obsidian Dark / Paper Light":"옵시디언 다크 / 페이퍼 라이트 전환","Dark":"다크","Light":"라이트","Switch language":"언어 전환","Files":"파일","Chats":"채팅","Filter files...":"파일 필터링…","Search chats...":"채팅 검색…","+ New":"+ 새 채팅","USB-C Phone":"USB-C 휴대전화","Bluetooth":"블루투스","Local quanta_core":"로컬 quanta_core","Custom OpenAI":"사용자 지정 OpenAI","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"Tarkh 휴대전화, 로컬 quanta_core 또는 OpenAI 게이트웨이 구성","@ Ask Tarkh":"@ Tarkh에 질문","Save (Ctrl+S)":"저장 (Ctrl+S)","Multi-File Code Workspace":"다중 파일 코드 작업 공간","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"사이드바에서 파일을 클릭해 여기서 편집하거나, +ctx를 눌러 Tarkh 채팅에 바로 첨부하세요.","New Conversation":"새 대화","New Chat":"새 채팅","KV Cache tokens reused / context tokens used":"재사용된 KV 캐시 토큰 / 사용된 컨텍스트 토큰","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"Tarkh에 무엇이든 물어보세요 — 첨부한 @파일 코딩, 디버깅, 리팩토링… (Enter 전송, Shift+Enter 줄바꿈)","Reasoning (<think>)":"사고 과정 (<think>)","Stop":"중지","Send ↵":"전송 ↵","Backend & Local OpenAI Gateway":"백엔드 및 로컬 OpenAI 게이트웨이","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"Tarkh 휴대전화, 로컬 quanta_core 또는 모든 OpenAI 서버에 연결하고 VS Code / OpenCode / Claude Code용 깔끔한 로컬 API를 제공합니다.","Close":"닫기","Upstream Backend URL":"업스트림 백엔드 URL","Bearer API Key (from Tarkh Phone if enabled)":"Bearer API 키 (활성화된 경우 Tarkh 휴대전화에서 확인)","Optional Bearer key":"선택적 Bearer 키","Workspace Directory":"작업 공간 디렉토리","Plug in Android via USB-C and forward port :8080.":"USB-C로 Android 기기를 연결하고 :8080 포트를 포워딩하세요.","Run adb forward":"adb forward 실행","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto 또는 휴대전화 블루투스 MAC (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"블루투스 브리지 시작","quanta_core binary":"quanta_core 바이너리","Model .gguf path":"모델 .gguf 경로","Threads":"스레드","Start Local Engine":"로컬 엔진 시작","Checking status…":"상태 확인 중…","Test Connection":"연결 테스트","Save & Apply":"저장 및 적용","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"모든 IDE에서 사용 (OpenCode · VS Code · Claude Code · Cline)","Copy":"복사","Live":"연결됨","Offline":"오프라인","Online":"온라인","' + tr('No matching text files.') + '":"일치하는 텍스트 파일이 없습니다.","Remove from chat context":"채팅 컨텍스트에서 제거","Attach file to chat context":"채팅 컨텍스트에 파일 첨부","Untitled":"제목 없음","Copied code block":"코드 블록이 복사되었습니다","Open a file in the editor first":"먼저 편집기에서 파일을 여세요","Configuration saved":"설정이 저장되었습니다","ADB forwarded":"ADB 포트 전달됨","ADB failed":"ADB 실패","BT bridge stopped":"블루투스 브리지가 중지되었습니다","quanta_core stopped":"quanta_core가 중지되었습니다","Copied IDE config":"IDE 설정이 복사되었습니다","Apply to Editor":"편집기에 적용","Remove":"제거","Gateway":"게이트웨이"},"es":{"folder:":"carpeta:","Click to change workspace directory":"Haz clic para cambiar la carpeta de trabajo","Split":"Dividido","Server & IDE":"Servidor e IDE","Toggle Obsidian Dark / Paper Light":"Alternar Oscuro / Claro","Dark":"Oscuro","Light":"Claro","Switch language":"Cambiar idioma","Files":"Archivos","Filter files...":"Filtrar archivos…","Search chats...":"Buscar chats…","+ New":"+ Nuevo","USB-C Phone":"Teléfono USB-C","Local quanta_core":"quanta_core local","Custom OpenAI":"OpenAI personalizado","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"Configura el teléfono Tarkh, quanta_core local o pasarela OpenAI","@ Ask Tarkh":"@ Preguntar a Tarkh","Save (Ctrl+S)":"Guardar (Ctrl+S)","Multi-File Code Workspace":"Espacio de código multiarchivo","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"Haz clic en un archivo de la barra lateral para editarlo aquí, o en +ctx para adjuntarlo al chat de Tarkh.","New Conversation":"Nueva conversación","New Chat":"Nuevo chat","KV Cache tokens reused / context tokens used":"Tokens de caché KV reutilizados / tokens de contexto usados","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"Pregunta lo que quieras a Tarkh — programa, depura o refactoriza @archivos… (Enter para enviar, Mayús+Enter salto de línea)","Reasoning (<think>)":"Razonamiento (<think>)","Stop":"Detener","Send ↵":"Enviar ↵","Backend & Local OpenAI Gateway":"Motor y pasarela OpenAI local","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"Conecta tu teléfono Tarkh, quanta_core local o cualquier servidor OpenAI — y expón una API local limpia para VS Code / OpenCode / Claude Code.","Close":"Cerrar","Upstream Backend URL":"URL del motor remoto","Bearer API Key (from Tarkh Phone if enabled)":"Clave API Bearer (del teléfono Tarkh si está activa)","Optional Bearer key":"Clave Bearer opcional","Workspace Directory":"Carpeta de trabajo","Plug in Android via USB-C and forward port :8080.":"Conecta Android por USB-C y reenvía el puerto :8080.","Run adb forward":"Ejecutar adb forward","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto o MAC Bluetooth del teléfono (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"Iniciar puente BT","quanta_core binary":"Binario quanta_core","Model .gguf path":"Ruta del modelo .gguf","Threads":"Hilos","Start Local Engine":"Iniciar motor local","Checking status…":"Comprobando estado…","Test Connection":"Probar conexión","Save & Apply":"Guardar y aplicar","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"Usar cualquier IDE (OpenCode · VS Code · Claude Code · Cline)","Copy":"Copiar","Live":"Activo","Offline":"Sin conexión","Online":"En línea","' + tr('No matching text files.') + '":"Sin archivos de texto coincidentes.","Remove from chat context":"Quitar del contexto del chat","Attach file to chat context":"Adjuntar archivo al contexto del chat","Untitled":"Sin título","Copied code block":"Bloque de código copiado","Open a file in the editor first":"Abre primero un archivo en el editor","Configuration saved":"Configuración guardada","ADB forwarded":"Puerto ADB reenviado","ADB failed":"Fallo de ADB","BT bridge stopped":"Puente BT detenido","quanta_core stopped":"quanta_core detenido","Copied IDE config":"Configuración IDE copiada","Apply to Editor":"Aplicar al editor","Remove":"Quitar","Gateway":"Pasarela"},"pt":{"folder:":"pasta:","Click to change workspace directory":"Clique para alterar a pasta de trabalho","Split":"Dividido","Server & IDE":"Servidor e IDE","Toggle Obsidian Dark / Paper Light":"Alternar Escuro / Claro","Dark":"Escuro","Light":"Claro","Switch language":"Trocar idioma","Files":"Arquivos","Chats":"Conversas","Filter files...":"Filtrar arquivos…","Search chats...":"Buscar conversas…","+ New":"+ Novo","USB-C Phone":"Celular USB-C","Local quanta_core":"quanta_core local","Custom OpenAI":"OpenAI personalizado","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"Configurar celular Tarkh, quanta_core local ou gateway OpenAI","@ Ask Tarkh":"@ Perguntar ao Tarkh","Save (Ctrl+S)":"Salvar (Ctrl+S)","Multi-File Code Workspace":"Workspace de código multiarquivo","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"Clique em qualquer arquivo da barra lateral para editar aqui ou em +ctx para anexar ao chat Tarkh.","New Conversation":"Nova conversa","New Chat":"Novo chat","KV Cache tokens reused / context tokens used":"Tokens de cache KV reutilizados / tokens de contexto usados","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"Pergunte qualquer coisa ao Tarkh — programe, depure ou refatore @arquivos… (Enter envia, Shift+Enter nova linha)","Reasoning (<think>)":"Raciocínio (<think>)","Stop":"Parar","Send ↵":"Enviar ↵","Backend & Local OpenAI Gateway":"Motor e gateway OpenAI local","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"Conecte o celular Tarkh, quanta_core local ou qualquer servidor OpenAI — e exponha uma API local limpa para VS Code / OpenCode / Claude Code.","Close":"Fechar","Upstream Backend URL":"URL do motor remoto","Bearer API Key (from Tarkh Phone if enabled)":"Chave API Bearer (do celular Tarkh se ativada)","Optional Bearer key":"Chave Bearer opcional","Workspace Directory":"Pasta de trabalho","Plug in Android via USB-C and forward port :8080.":"Conecte o Android via USB-C e encaminhe a porta :8080.","Run adb forward":"Executar adb forward","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto ou MAC Bluetooth do celular (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"Iniciar ponte BT","quanta_core binary":"Binário quanta_core","Model .gguf path":"Caminho do modelo .gguf","Start Local Engine":"Iniciar motor local","Checking status…":"Verificando status…","Test Connection":"Testar conexão","Save & Apply":"Salvar e aplicar","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"Usar qualquer IDE (OpenCode · VS Code · Claude Code · Cline)","Copy":"Copiar","Live":"Ativo","Offline":"Sem conexão","Online":"Conectado","' + tr('No matching text files.') + '":"Nenhum arquivo de texto correspondente.","Remove from chat context":"Remover do contexto do chat","Attach file to chat context":"Anexar arquivo ao contexto do chat","Untitled":"Sem título","Copied code block":"Bloco de código copiado","Open a file in the editor first":"Abra um arquivo no editor primeiro","Configuration saved":"Configuração salva","ADB forwarded":"Porta ADB encaminhada","ADB failed":"Falha no ADB","BT bridge stopped":"Ponte BT encerrada","quanta_core stopped":"quanta_core parado","Copied IDE config":"Configuração de IDE copiada","Apply to Editor":"Aplicar ao editor","Remove":"Remover"},"ru":{"folder:":"папка:","Click to change workspace directory":"Нажмите, чтобы сменить рабочую папку","Split":"Пополам","Chat":"Чат","Editor":"Редактор","Server & IDE":"Сервер и IDE","Toggle Obsidian Dark / Paper Light":"Переключить Obsidian Dark / Paper Light","Dark":"Тёмная","Light":"Светлая","Switch language":"Сменить язык","Files":"Файлы","Chats":"Чаты","Filter files...":"Фильтр файлов…","Search chats...":"Поиск по чатам…","+ New":"+ Новый","USB-C Phone":"Телефон по USB-C","Local quanta_core":"Локальный quanta_core","Custom OpenAI":"Другой OpenAI","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"Настройте телефон Tarkh, локальный quanta_core или шлюз OpenAI","@ Ask Tarkh":"@ Спросить Tarkh","Save (Ctrl+S)":"Сохранить (Ctrl+S)","Multi-File Code Workspace":"Многофайловый редактор кода","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"Нажмите на любой файл в боковой панели для редактирования или нажмите +ctx, чтобы прикрепить файл к Tarkh Чат.","New Conversation":"Новый диалог","New Chat":"Новый чат","KV Cache tokens reused / context tokens used":"Повторно использованные токены KV-кэша / всего токенов контекста","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"Спросите Tarkh о чём угодно — код, отладка, рефакторинг @файлов… (Enter — отправить, Shift+Enter — перенос)","Reasoning (<think>)":"Рассуждение (<think>)","Stop":"Стоп","Send ↵":"Отправить ↵","Backend & Local OpenAI Gateway":"Движок и локальный шлюз OpenAI","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"Подключите телефон Tarkh, локальный quanta_core или любой OpenAI-сервер и откройте чистый локальный API для VS Code / OpenCode / Claude Code.","Close":"Закрыть","Upstream Backend URL":"URL внешнего бэкенда","Bearer API Key (from Tarkh Phone if enabled)":"Bearer API-ключ (с телефона Tarkh, если включён)","Optional Bearer key":"Необязательный ключ Bearer","Workspace Directory":"Рабочий каталог","Plug in Android via USB-C and forward port :8080.":"Подключите Android по USB-C и пробросьте порт :8080.","Run adb forward":"Выполнить adb forward","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto или Bluetooth MAC телефона (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"Запустить BT-мост","quanta_core binary":"бинарник quanta_core","Model .gguf path":"Путь к модели .gguf","Threads":"Потоки","Start Local Engine":"Запустить локальный движок","Checking status…":"Проверка статуса…","Test Connection":"Проверить соединение","Save & Apply":"Сохранить и применить","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"Работа в любой IDE (OpenCode · VS Code · Claude Code · Cline)","Copy":"Копировать","Live":"Онлайн","Offline":"Оффлайн","Online":"Онлайн","' + tr('No matching text files.') + '":"Подходящие текстовые файлы не найдены.","Remove from chat context":"Убрать из контекста чата","Attach file to chat context":"Прикрепить файл к контексту чата","Untitled":"Без названия","Copied code block":"Блок кода скопирован","Open a file in the editor first":"Сначала откройте файл в редакторе","Configuration saved":"Конфигурация сохранена","ADB forwarded":"Порт ADB проброшен","ADB failed":"Ошибка ADB","BT bridge stopped":"BT-мост остановлен","quanta_core stopped":"quanta_core остановлен","Copied IDE config":"Конфигурация IDE скопирована","Apply to Editor":"Применить в редактор","Remove":"Удалить","Gateway":"Шлюз"},"de":{"folder:":"Ordner:","Click to change workspace directory":"Klicken, um den Arbeitsordner zu ändern","Split":"Geteilt","Toggle Obsidian Dark / Paper Light":"Dunkel / Hell umschalten","Dark":"Dunkel","Light":"Hell","Switch language":"Sprache wechseln","Files":"Dateien","Filter files...":"Dateien filtern…","Search chats...":"Chats durchsuchen…","+ New":"+ Neu","USB-C Phone":"USB-C-Smartphone","Local quanta_core":"Lokales quanta_core","Custom OpenAI":"Benutzerdefiniertes OpenAI","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"Tarkh-Smartphone, lokales quanta_core oder OpenAI-Gateway einrichten","@ Ask Tarkh":"@ Tarkh fragen","Save (Ctrl+S)":"Speichern (Strg+S)","Multi-File Code Workspace":"Multi-Datei-Code-Arbeitsbereich","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"Klicke auf eine Datei in der Seitenleiste, um sie hier zu bearbeiten, oder auf +ctx, um sie direkt an den Tarkh-Chat anzuhängen.","New Conversation":"Neue Unterhaltung","New Chat":"Neuer Chat","KV Cache tokens reused / context tokens used":"Wiederverwendete KV-Cache-Token / genutzte Kontext-Token","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"Frag Tarkh alles — Code, Debug, angehängte @Dateien refaktorieren… (Enter zum Senden, Shift+Enter für Zeilenumbruch)","Reasoning (<think>)":"Denken (<think>)","Stop":"Stoppen","Send ↵":"Senden ↵","Backend & Local OpenAI Gateway":"Backend & lokales OpenAI-Gateway","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"Verbinde dein Tarkh-Smartphone, lokales quanta_core oder einen OpenAI-Server — und stelle eine saubere lokale API für VS Code / OpenCode / Claude Code bereit.","Close":"Schließen","Upstream Backend URL":"Upstream-Backend-URL","Bearer API Key (from Tarkh Phone if enabled)":"Bearer-API-Schlüssel (vom Tarkh-Smartphone, falls aktiv)","Optional Bearer key":"Optionaler Bearer-Schlüssel","Workspace Directory":"Arbeitsverzeichnis","Plug in Android via USB-C and forward port :8080.":"Verbinde Android per USB-C und leite Port :8080 weiter.","Run adb forward":"adb forward ausführen","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto oder Smartphone-Bluetooth-MAC (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"BT-Brücke starten","quanta_core binary":"quanta_core-Binärdatei","Model .gguf path":"Pfad zur .gguf-Datei","Start Local Engine":"Lokale Engine starten","Checking status…":"Status wird geprüft…","Test Connection":"Verbindung testen","Save & Apply":"Speichern & anwenden","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"Mit jeder IDE nutzen (OpenCode · VS Code · Claude Code · Cline)","Copy":"Kopieren","Live":"Aktiv","' + tr('No matching text files.') + '":"Keine passenden Textdateien.","Remove from chat context":"Aus Chat-Kontext entfernen","Attach file to chat context":"Datei an Chat-Kontext anhängen","Untitled":"Unbenannt","Copied code block":"Codeblock kopiert","Open a file in the editor first":"Öffne zuerst eine Datei im Editor","Configuration saved":"Konfiguration gespeichert","ADB forwarded":"ADB weitergeleitet","ADB failed":"ADB fehlgeschlagen","BT bridge stopped":"BT-Brücke gestoppt","quanta_core stopped":"quanta_core gestoppt","Copied IDE config":"IDE-Konfiguration kopiert","Apply to Editor":"Auf Editor anwenden","Remove":"Entfernen"},"it":{"folder:":"cartella:","Click to change workspace directory":"Fai clic per cambiare la cartella di lavoro","Split":"Diviso","Server & IDE":"Server e IDE","Toggle Obsidian Dark / Paper Light":"Alterna Scuro / Chiaro","Dark":"Scuro","Light":"Chiaro","Switch language":"Cambia lingua","Files":"File","Chats":"Chat","Filter files...":"Filtra file…","Search chats...":"Cerca chat…","+ New":"+ Nuovo","USB-C Phone":"Telefono USB-C","Local quanta_core":"quanta_core locale","Custom OpenAI":"OpenAI personalizzato","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"Configura telefono Tarkh, quanta_core locale o gateway OpenAI","@ Ask Tarkh":"@ Chiedi a Tarkh","Save (Ctrl+S)":"Salva (Ctrl+S)","Multi-File Code Workspace":"Spazio di codice multi-file","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"Fai clic su un file nella barra laterale per modificarlo qui, oppure su +ctx per allegarlo alla chat Tarkh.","New Conversation":"Nuova conversazione","New Chat":"Nuova chat","KV Cache tokens reused / context tokens used":"Token cache KV riutilizzati / token di contesto usati","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"Chiedi qualsiasi cosa a Tarkh — scrivi codice, fai debug o refactoring su @file… (Invio per inviare, Maiusc+Invio a capo)","Reasoning (<think>)":"Ragionamento (<think>)","Stop":"Arresta","Send ↵":"Invia ↵","Backend & Local OpenAI Gateway":"Motore e gateway OpenAI locale","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"Collega telefono Tarkh, quanta_core locale o qualsiasi server OpenAI — ed esponi un’API locale pulita per VS Code / OpenCode / Claude Code.","Close":"Chiudi","Upstream Backend URL":"URL backend remoto","Bearer API Key (from Tarkh Phone if enabled)":"Chiave API Bearer (dal telefono Tarkh se attiva)","Optional Bearer key":"Chiave Bearer opzionale","Workspace Directory":"Cartella di lavoro","Plug in Android via USB-C and forward port :8080.":"Collega Android via USB-C e inoltra la porta :8080.","Run adb forward":"Esegui adb forward","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto o MAC Bluetooth del telefono (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"Avvia bridge BT","quanta_core binary":"Binario quanta_core","Model .gguf path":"Percorso modello .gguf","Threads":"Thread","Start Local Engine":"Avvia motore locale","Checking status…":"Verifica dello stato…","Test Connection":"Verifica connessione","Save & Apply":"Salva e applica","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"Usa con qualsiasi IDE (OpenCode · VS Code · Claude Code · Cline)","Copy":"Copia","Live":"Attivo","' + tr('No matching text files.') + '":"Nessun file di testo corrispondente.","Remove from chat context":"Rimuovi dal contesto chat","Attach file to chat context":"Allega file al contesto della chat","Untitled":"Senza titolo","Copied code block":"Blocco di codice copiato","Open a file in the editor first":"Apri prima un file nell’editor","Configuration saved":"Configurazione salvata","ADB forwarded":"Porta ADB inoltrata","ADB failed":"Errore ADB","BT bridge stopped":"Bridge BT arrestato","quanta_core stopped":"quanta_core arrestato","Copied IDE config":"Configurazione IDE copiata","Apply to Editor":"Applica all’editor","Remove":"Rimuovi"},"vi":{"folder:":"thư mục:","Click to change workspace directory":"Nhấp để đổi thư mục làm việc","Split":"Chia đôi","Chat":"Trò chuyện","Editor":"Trình soạn","Server & IDE":"Máy chủ & IDE","Toggle Obsidian Dark / Paper Light":"Chuyển Tối Obsidian / Sáng Giấy","Dark":"Tối","Light":"Sáng","Switch language":"Đổi ngôn ngữ","Files":"Tệp","Chats":"Đoạn chat","Filter files...":"Lọc tệp…","Search chats...":"Tìm đoạn chat…","+ New":"+ Mới","USB-C Phone":"Điện thoại USB-C","Local quanta_core":"quanta_core cục bộ","Custom OpenAI":"OpenAI tùy chỉnh","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"Cấu hình điện thoại Tarkh, quanta_core cục bộ hoặc cổng OpenAI","@ Ask Tarkh":"@ Hỏi Tarkh","Save (Ctrl+S)":"Lưu (Ctrl+S)","Multi-File Code Workspace":"Không gian mã nguồn đa tệp","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"Nhấp vào tệp bất kỳ ở thanh bên để chỉnh sửa tại đây, hoặc nhấp +ctx để đính kèm trực tiếp vào Tarkh Chat.","New Conversation":"Cuộc trò chuyện mới","New Chat":"Đoạn chat mới","KV Cache tokens reused / context tokens used":"Token bộ nhớ đệm KV tái sử dụng / tổng token ngữ cảnh đã dùng","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"Hỏi Tarkh bất cứ điều gì — viết code, sửa lỗi, tái cấu trúc @tệp đính kèm… (Enter để gửi, Shift+Enter để xuống dòng)","Reasoning (<think>)":"Suy luận (<think>)","Stop":"Dừng","Send ↵":"Gửi ↵","Backend & Local OpenAI Gateway":"Backend & Cổng OpenAI cục bộ","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"Kết nối điện thoại Tarkh, quanta_core cục bộ hoặc mọi máy chủ OpenAI — và mở API cục bộ gọn gàng cho VS Code / OpenCode / Claude Code.","Close":"Đóng","Upstream Backend URL":"URL Backend đích","Bearer API Key (from Tarkh Phone if enabled)":"Khóa API Bearer (từ điện thoại Tarkh nếu đã bật)","Optional Bearer key":"Khóa Bearer tùy chọn","Workspace Directory":"Thư mục làm việc","Plug in Android via USB-C and forward port :8080.":"Cắm Android qua USB-C và chuyển tiếp cổng :8080.","Run adb forward":"Chạy adb forward","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto hoặc địa chỉ MAC Bluetooth điện thoại (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"Khởi chạy cầu nối BT","quanta_core binary":"Tệp thực thi quanta_core","Model .gguf path":"Đường dẫn tệp .gguf","Threads":"Luồng","Start Local Engine":"Khởi chạy bộ máy cục bộ","Checking status…":"Đang kiểm tra trạng thái…","Test Connection":"Kiểm tra kết nối","Save & Apply":"Lưu & Áp dụng","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"Dùng với mọi IDE (OpenCode · VS Code · Claude Code · Cline)","Copy":"Sao chép","Live":"Trực tiếp","Offline":"Ngoại tuyến","Online":"Trực tuyến","' + tr('No matching text files.') + '":"Không có tệp văn bản nào khớp.","Remove from chat context":"Gỡ khỏi ngữ cảnh chat","Attach file to chat context":"Đính kèm tệp vào ngữ cảnh chat","Untitled":"Chưa đặt tên","Copied code block":"Đã sao chép đoạn mã","Open a file in the editor first":"Hãy mở một tệp trong trình soạn trước","Configuration saved":"Đã lưu cấu hình","ADB forwarded":"Đã chuyển tiếp cổng ADB","ADB failed":"Lỗi ADB","BT bridge stopped":"Đã dừng cầu nối BT","quanta_core stopped":"quanta_core đã dừng","Copied IDE config":"Đã sao chép cấu hình IDE","Apply to Editor":"Áp dụng vào trình soạn thảo","Remove":"Gỡ bỏ","Gateway":"Cổng kết nối"},"id":{"Click to change workspace directory":"Klik untuk mengubah direktori ruang kerja","Split":"Belah","Chat":"Obrolan","Editor":"Penyunting","Toggle Obsidian Dark / Paper Light":"Ganti Obsidian Gelap / Kertas Terang","Dark":"Gelap","Light":"Terang","Switch language":"Ganti bahasa","Files":"File","Chats":"Obrolan","Filter files...":"Saring file…","Search chats...":"Cari obrolan…","+ New":"+ Baru","USB-C Phone":"Ponsel USB-C","Local quanta_core":"quanta_core lokal","Custom OpenAI":"OpenAI Kustom","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"Konfigurasikan Ponsel Tarkh, quanta_core lokal, atau gateway OpenAI","@ Ask Tarkh":"@ Tanya Tarkh","Save (Ctrl+S)":"Simpan (Ctrl+S)","Multi-File Code Workspace":"Ruang Kerja Kode Multi-File","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"Klik file apa saja di bilah samping untuk menyuntingnya di sini, atau klik +ctx untuk melampirkan file langsung ke Tarkh Chat.","New Conversation":"Percakapan Baru","New Chat":"Obrolan Baru","KV Cache tokens reused / context tokens used":"Token KV Cache yang digunakan ulang / token konteks yang dipakai","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"Tanya Tarkh apa saja — tulis kode, debug, refaktor @file terlampir… (Enter untuk kirim, Shift+Enter untuk baris baru)","Reasoning (<think>)":"Penalaran (<think>)","Stop":"Hentikan","Send ↵":"Kirim ↵","Backend & Local OpenAI Gateway":"Backend & Gateway OpenAI Lokal","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"Hubungkan Ponsel Tarkh, quanta_core lokal, atau server OpenAI mana pun — dan sediakan API lokal yang rapi untuk VS Code / OpenCode / Claude Code.","Close":"Tutup","Upstream Backend URL":"URL Backend Hulu","Bearer API Key (from Tarkh Phone if enabled)":"Kunci API Bearer (dari Ponsel Tarkh jika aktif)","Optional Bearer key":"Kunci Bearer opsional","Workspace Directory":"Direktori Ruang Kerja","Plug in Android via USB-C and forward port :8080.":"Hubungkan Android lewat USB-C dan teruskan port :8080.","Run adb forward":"Jalankan adb forward","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto atau alamat MAC Bluetooth Ponsel (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"Jalankan Jembatan BT","quanta_core binary":"Biner quanta_core","Model .gguf path":"Jalur file .gguf","Threads":"Jumlah Thread","Start Local Engine":"Jalankan Mesin Lokal","Checking status…":"Memeriksa status…","Test Connection":"Uji Koneksi","Save & Apply":"Simpan & Terapkan","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"Gunakan di IDE Mana Pun (OpenCode · VS Code · Claude Code · Cline)","Copy":"Salin","Live":"Langsung","Offline":"Luring","Online":"Daring","' + tr('No matching text files.') + '":"Tidak ada file teks yang cocok.","Remove from chat context":"Keluarkan dari konteks obrolan","Attach file to chat context":"Lampirkan file ke konteks obrolan","Untitled":"Tanpa judul","Copied code block":"Blok kode disalin","Open a file in the editor first":"Buka file di penyunting terlebih dahulu","Configuration saved":"Konfigurasi disimpan","ADB forwarded":"Port ADB diteruskan","ADB failed":"ADB gagal","BT bridge stopped":"Jembatan BT dihentikan","quanta_core stopped":"quanta_core dihentikan","Copied IDE config":"Konfigurasi IDE disalin","Apply to Editor":"Terapkan ke Editor","Remove":"Hapus","Gateway":"Gerbang"},"th":{"folder:":"โฟลเดอร์:","Click to change workspace directory":"คลิกเพื่อเปลี่ยนโฟลเดอร์พื้นที่ทำงาน","Split":"แบ่งหน้าจอ","Chat":"แชท","Editor":"ตัวแก้ไข","Server & IDE":"เซิร์ฟเวอร์ & IDE","Toggle Obsidian Dark / Paper Light":"สลับมืด Obsidian / สว่าง Paper","Dark":"มืด","Light":"สว่าง","Switch language":"สลับภาษา","Files":"ไฟล์","Chats":"แชท","Filter files...":"กรองไฟล์…","Search chats...":"ค้นหาแชท…","+ New":"+ ใหม่","USB-C Phone":"โทรศัพท์ USB-C","Local quanta_core":"quanta_core ในเครื่อง","Custom OpenAI":"OpenAI กำหนดเอง","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"ตั้งค่าโทรศัพท์ Tarkh, quanta_core ในเครื่อง หรือเกตเวย์ OpenAI","@ Ask Tarkh":"@ ถาม Tarkh","Save (Ctrl+S)":"บันทึก (Ctrl+S)","Multi-File Code Workspace":"พื้นที่ทำงานโค้ดหลายไฟล์","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"คลิกไฟล์ใดก็ได้ในแถบด้านข้างเพื่อแก้ไขที่นี่ หรือคลิก +ctx เพื่อแนบไฟล์เข้า Tarkh Chat โดยตรง","New Conversation":"การสนทนาใหม่","New Chat":"แชทใหม่","KV Cache tokens reused / context tokens used":"โทเค็นแคช KV ที่ใช้ซ้ำ / โทเค็นบริบทที่ใช้ไป","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"ถาม Tarkh ได้ทุกเรื่อง — เขียนโค้ด แก้บั๊ก ปรับโครงสร้าง @ไฟล์ที่แนบ… (กด Enter เพื่อส่ง, Shift+Enter เพื่อขึ้นบรรทัดใหม่)","Reasoning (<think>)":"การให้เหตุผล (<think>)","Stop":"หยุด","Send ↵":"ส่ง ↵","Backend & Local OpenAI Gateway":"แบ็กเอนด์และเกตเวย์ OpenAI ในเครื่อง","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"เชื่อมต่อโทรศัพท์ Tarkh, quanta_core ในเครื่อง หรือเซิร์ฟเวอร์ OpenAI ใดก็ได้ — พร้อมเปิด API ในเครื่องให้ VS Code / OpenCode / Claude Code ใช้งาน","Close":"ปิด","Upstream Backend URL":"URL แบ็กเอนด์ต้นทาง","Bearer API Key (from Tarkh Phone if enabled)":"คีย์ API Bearer (จากโทรศัพท์ Tarkh หากเปิดใช้งาน)","Optional Bearer key":"คีย์ Bearer (ไม่บังคับ)","Workspace Directory":"โฟลเดอร์พื้นที่ทำงาน","Plug in Android via USB-C and forward port :8080.":"เสียบ Android ผ่าน USB-C และส่งต่อพอร์ต :8080","Run adb forward":"รัน adb forward","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto หรือที่อยู่ MAC Bluetooth ของมือถือ (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"เริ่มบริดจ์ BT","quanta_core binary":"ไบนารี quanta_core","Model .gguf path":"พาธไฟล์ .gguf","Threads":"เธรด","Start Local Engine":"เริ่มเอนจินในเครื่อง","Checking status…":"กำลังตรวจสอบสถานะ…","Test Connection":"ทดสอบการเชื่อมต่อ","Save & Apply":"บันทึกและใช้งาน","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"ใช้กับ IDE ใดก็ได้ (OpenCode · VS Code · Claude Code · Cline)","Copy":"คัดลอก","Live":"สด","Offline":"ออฟไลน์","Online":"ออนไลน์","' + tr('No matching text files.') + '":"ไม่พบไฟล์ข้อความที่ตรงกัน","Remove from chat context":"นำออกจากบริบทแชท","Attach file to chat context":"แนบไฟล์เข้าบริบทแชท","Untitled":"ไม่มีชื่อ","Copied code block":"คัดลอกบล็อกโค้ดแล้ว","Open a file in the editor first":"กรุณาเปิดไฟล์ในตัวแก้ไขก่อน","Configuration saved":"บันทึกการตั้งค่าแล้ว","ADB forwarded":"ส่งต่อพอร์ต ADB แล้ว","ADB failed":"ADB ล้มเหลว","BT bridge stopped":"หยุดบริดจ์ BT แล้ว","quanta_core stopped":"quanta_core หยุดแล้ว","Copied IDE config":"คัดลอกค่าตั้ง IDE แล้ว","Apply to Editor":"นำไปใช้ในตัวแก้ไข","Remove":"ลบออก","Gateway":"เกตเวย์"},"hi":{"folder:":"फ़ोल्डर:","Click to change workspace directory":"वर्कस्पेस फ़ोल्डर बदलने के लिए क्लिक करें","Split":"विभाजित","Chat":"चैट","Editor":"एडिटर","Server & IDE":"सर्वर और IDE","Toggle Obsidian Dark / Paper Light":"Obsidian डार्क / पेपर लाइट बदलें","Dark":"डार्क","Light":"लाइट","Switch language":"भाषा बदलें","Files":"फ़ाइलें","Chats":"चैट्स","Filter files...":"फ़ाइलें फ़िल्टर करें…","Search chats...":"चैट खोजें…","+ New":"+ नया","USB-C Phone":"USB-C फ़ोन","Local quanta_core":"लोकल quanta_core","Custom OpenAI":"कस्टम OpenAI","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"Tarkh फ़ोन, लोकल quanta_core या OpenAI गेटवे कॉन्फ़िगर करें","@ Ask Tarkh":"@ Tarkh से पूछें","Save (Ctrl+S)":"सहेजें (Ctrl+S)","Multi-File Code Workspace":"मल्टी-फ़ाइल कोड वर्कस्पेस","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"यहां संपादित करने के लिए साइडबार में किसी भी फ़ाइल पर क्लिक करें, या फ़ाइल को सीधे Tarkh चैट से जोड़ने के लिए +ctx पर क्लिक करें।","New Conversation":"नई बातचीत","New Chat":"नई चैट","KV Cache tokens reused / context tokens used":"पुनः उपयोग किए गए KV कैश टोकन / उपयोग किए गए कॉन्टेक्स्ट टोकन","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"Tarkh से कुछ भी पूछें — कोड, डीबग, संलग्न @फ़ाइलों का रीफ़ैक्टर… (भेजने के लिए Enter, नई लाइन के लिए Shift+Enter)","Reasoning (<think>)":"रीज़निंग (<think>)","Stop":"रोकें","Send ↵":"भेजें ↵","Backend & Local OpenAI Gateway":"बैकएंड और लोकल OpenAI गेटवे","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"Tarkh फ़ोन, लोकल quanta_core या किसी भी OpenAI सर्वर को कनेक्ट करें — और VS Code / OpenCode / Claude Code के लिए एक साफ़ लोकल API उपलब्ध कराएं।","Close":"बंद करें","Upstream Backend URL":"अपस्ट्रीम बैकएंड URL","Bearer API Key (from Tarkh Phone if enabled)":"Bearer API कुंजी (यदि सक्षम हो तो Tarkh फ़ोन से)","Optional Bearer key":"वैकल्पिक Bearer कुंजी","Workspace Directory":"वर्कस्पेस निर्देशिका","Plug in Android via USB-C and forward port :8080.":"Android को USB-C से जोड़ें और पोर्ट :8080 फ़ॉरवर्ड करें।","Run adb forward":"adb forward चलाएं","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto या फ़ोन का Bluetooth MAC पता (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"BT ब्रिज शुरू करें","quanta_core binary":"quanta_core बाइनरी","Model .gguf path":"मॉडल .gguf पथ","Threads":"थ्रेड्स","Start Local Engine":"लोकल इंजन शुरू करें","Checking status…":"स्थिति जांची जा रही है…","Test Connection":"कनेक्शन जांचें","Save & Apply":"सहेजें और लागू करें","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"किसी भी IDE के साथ उपयोग करें (OpenCode · VS Code · Claude Code · Cline)","Copy":"कॉपी करें","Live":"लाइव","Offline":"ऑफ़लाइन","Online":"ऑनलाइन","' + tr('No matching text files.') + '":"कोई मिलती-जुलती टेक्स्ट फ़ाइल नहीं मिली।","Remove from chat context":"चैट कॉन्टेक्स्ट से हटाएं","Attach file to chat context":"चैट कॉन्टेक्स्ट में फ़ाइल संलग्न करें","Untitled":"शीर्षकहीन","Copied code block":"कोड ब्लॉक कॉपी हो गया","Open a file in the editor first":"पहले एडिटर में कोई फ़ाइल खोलें","Configuration saved":"कॉन्फ़िगरेशन सहेजा गया","ADB forwarded":"ADB पोर्ट फ़ॉरवर्ड हो गया","ADB failed":"ADB विफल","BT bridge stopped":"BT ब्रिज बंद हो गया","quanta_core stopped":"quanta_core बंद हो गया","Copied IDE config":"IDE कॉन्फ़िग कॉपी हो गया","Apply to Editor":"एडिटर में लागू करें","Remove":"हटाएं","Gateway":"गेटवे"},"ar":{"folder:":"المجلد:","Click to change workspace directory":"انقر لتغيير مجلد مساحة العمل","Split":"مقسّم","Chat":"المحادثة","Editor":"المحرر","Server & IDE":"الخادم وIDE","Toggle Obsidian Dark / Paper Light":"تبديل Obsidian Dark / Paper Light","Dark":"داكن","Light":"فاتح","Switch language":"تغيير اللغة","Files":"الملفات","Chats":"المحادثات","Filter files...":"تصفية الملفات…","Search chats...":"ابحث في المحادثات…","+ New":"+ جديد","USB-C Phone":"هاتف عبر USB-C","Local quanta_core":"quanta_core المحلي","Custom OpenAI":"OpenAI مخصص","Configure Tarkh Phone, local quanta_core, or OpenAI gateway":"أعدّ هاتف Tarkh أو quanta_core المحلي أو بوابة OpenAI","@ Ask Tarkh":"@ اسأل Tarkh","Save (Ctrl+S)":"حفظ (Ctrl+S)","Multi-File Code Workspace":"مساحة عمل برمجية متعددة الملفات","Click any file in the sidebar to edit it here, or click +ctx to attach files directly to Tarkh Chat.":"انقر على أي ملف في الشريط الجانبي لتحريره هنا، أو اضغط +ctx لإرفاق الملفات مباشرة بمحادثة Tarkh.","New Conversation":"حوار جديد","New Chat":"محادثة جديدة","KV Cache tokens reused / context tokens used":"توكنات ذاكرة KV المعاد استخدامها / توكنات السياق المستخدمة","Ask Tarkh anything — code, debug, refactor attached @files… (Enter to send, Shift+Enter for newline)":"اسأل Tarkh عن أي شيء — البرمجة، تصحيح الأخطاء، إعادة هيكلة @الملفات المرفقة… (Enter للإرسال، Shift+Enter لسطر جديد)","Reasoning (<think>)":"التفكير (<think>)","Stop":"إيقاف","Send ↵":"إرسال ↵","Backend & Local OpenAI Gateway":"المحرك وبوابة OpenAI المحلية","Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.":"صل هاتف Tarkh أو quanta_core المحلي أو أي خادم OpenAI — ووفّر API محلياً نظيفاً لـ VS Code / OpenCode / Claude Code.","Close":"إغلاق","Upstream Backend URL":"رابط الخلفية البعيدة (URL)","Bearer API Key (from Tarkh Phone if enabled)":"مفتاح Bearer API (من هاتف Tarkh إذا كان مفعّلاً)","Optional Bearer key":"مفتاح Bearer اختياري","Workspace Directory":"مجلد مساحة العمل","Plug in Android via USB-C and forward port :8080.":"صل هاتف Android عبر USB-C ومرّر المنفذ :8080.","Run adb forward":"تشغيل adb forward","auto or Phone Bluetooth MAC (AA:BB:CC:DD:EE:FF)":"auto أو عنوان MAC لـ Bluetooth الهاتف (AA:BB:CC:DD:EE:FF)","Start BT Bridge":"بدء جسر BT","quanta_core binary":"ملف quanta_core","Model .gguf path":"مسار نموذج .gguf","Threads":"المسارات","Start Local Engine":"تشغيل المحرك المحلي","Checking status…":"جارٍ التحقق من الحالة…","Test Connection":"اختبار الاتصال","Save & Apply":"حفظ وتطبيق","Use Any IDE (OpenCode · VS Code · Claude Code · Cline)":"استخدم أي بيئة تطوير (OpenCode · VS Code · Claude Code · Cline)","Copy":"نسخ","Live":"مباشر","Offline":"غير متصل","Online":"متصل","' + tr('No matching text files.') + '":"لا توجد ملفات نصية مطابقة.","Remove from chat context":"إزالة من سياق المحادثة","Attach file to chat context":"إرفاق الملف بسياق المحادثة","Untitled":"بلا عنوان","Copied code block":"تم نسخ مقطع الكود","Open a file in the editor first":"افتح ملفاً في المحرر أولاً","Configuration saved":"تم حفظ الإعدادات","ADB forwarded":"تم تمرير منفذ ADB","ADB failed":"فشل ADB","BT bridge stopped":"تم إيقاف جسر BT","quanta_core stopped":"توقف quanta_core","Copied IDE config":"تم نسخ إعداد IDE","Apply to Editor":"تطبيق على المحرر","Remove":"إزالة","Gateway":"البوابة"}};
+function detectTarkhLang() {
+  const saved = localStorage.getItem('tarkh_lang');
+  if (saved && (saved === 'en' || TARKH_I18N[saved])) return saved;
+  const nav = (navigator.language || 'en').replace('_', '-').toLowerCase();
+  if (nav.startsWith('zh')) {
+    if (nav.includes('hant') || nav.includes('-tw') || nav.includes('-hk') || nav.includes('-mo')) return 'zh-Hant';
+    return 'zh';
+  }
+  const base = nav.split('-')[0];
+  return (base === 'en' || TARKH_I18N[base]) ? base : 'en';
+}
+let curLang = detectTarkhLang();
+function tr(key) {
+  if (curLang === 'en') return key;
+  const tbl = TARKH_I18N[curLang];
+  return (tbl && tbl[key]) ? tbl[key] : key;
+}
+function applyI18nDom() {
+  document.documentElement.lang = curLang;
+  document.documentElement.dir = curLang === 'ar' ? 'rtl' : 'ltr';
+  const sel = document.getElementById('langSelect');
+  if (sel && sel.value !== curLang) sel.value = curLang;
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    el.textContent = tr(el.dataset.i18n);
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+    el.placeholder = tr(el.dataset.i18nPlaceholder);
+  });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    el.title = tr(el.dataset.i18nTitle);
+  });
+  document.querySelectorAll('[data-i18n-aria]').forEach(el => {
+    el.setAttribute('aria-label', tr(el.dataset.i18nAria));
+  });
+}
+
 const state = {
   theme: localStorage.getItem('tarkh_theme') || 'light',
   sideTab: 'files',
@@ -519,9 +557,11 @@ function toast(msg) {
 function applyTheme(t) {
   state.theme = t;
   document.documentElement.setAttribute('data-theme', t);
-  $('themeBtn').textContent = t === 'dark' ? 'Dark' : 'Light';
+  $('themeBtn').textContent = tr(t === 'dark' ? 'Dark' : 'Light');
   localStorage.setItem('tarkh_theme', t);
 }
+$('langSelect').onchange = e => { curLang = e.target.value; localStorage.setItem('tarkh_lang', curLang); applyI18nDom(); applyTheme(state.theme); renderMessages(); refreshStatus(); };
+applyI18nDom();
 applyTheme(state.theme);
 $('themeBtn').onclick = () => applyTheme(state.theme === 'dark' ? 'light' : 'dark');
 
@@ -538,7 +578,7 @@ $('sideSeg').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   state.sideTab = b.dataset.side;
   [...$('sideSeg').children].forEach(x => x.classList.toggle('active', x === b));
-  $('sideSearch').placeholder = state.sideTab === 'files' ? 'Filter files...' : 'Search chats...';
+  $('sideSearch').placeholder = state.sideTab === 'files' ? tr('Filter files...') : tr('Search chats...');
   $('newChatBtn').style.display = state.sideTab === 'chats' ? 'inline-flex' : 'none';
   renderSidebar();
 };
@@ -558,10 +598,10 @@ async function refreshStatus() {
     $('wsChip').title = s.workspace;
     $('topDot').className = 'dot' + (s.online ? ' on' : '');
     $('footDot').className = 'dot' + (s.online ? ' on' : '');
-    const modeNames = { usb: 'USB-C Phone', wifi: 'Wi-Fi LAN', bt: 'Bluetooth', quanta: 'Local quanta_core', custom: 'Custom OpenAI' };
+    const modeNames = { usb: tr('USB-C Phone'), wifi: 'Wi-Fi LAN', bt: tr('Bluetooth'), quanta: tr('Local quanta_core'), custom: tr('Custom OpenAI') };
     const mName = modeNames[s.mode] || s.mode;
     $('footMode').textContent = mName;
-    $('topBackendLabel').textContent = s.online ? `${mName} · Live` : `${mName} · Offline`;
+    $('topBackendLabel').textContent = s.online ? `${mName} · ${tr('Live')}` : `${mName} · ${tr('Offline')}`;
     $('footUrl').textContent = `Gateway: ${s.gateway_url}`;
     $('footStats').textContent = `${s.req_count} req`;
     $('modelBadge').textContent = (s.models && s.models[0]) ? s.models[0] : 'default';
@@ -588,7 +628,7 @@ function renderSidebar() {
       .filter(f => !q || f.path.toLowerCase().includes(q))
       .sort((a, b) => (a.path.split('/').length - b.path.split('/').length) || a.path.localeCompare(b.path));
     if (!items.length) {
-      list.innerHTML = '<div style="padding:14px;color:var(--muted);font-size:12px">No matching text files.</div>';
+      list.innerHTML = '<div style="padding:14px;color:var(--muted);font-size:12px">' + tr('No matching text files.') + '</div>';
       return;
     }
     for (const f of items.slice(0, 250)) {
@@ -607,7 +647,7 @@ function renderSidebar() {
       const pinned = state.pinnedFiles.has(f.path);
       btn.className = 'ctx-btn' + (pinned ? ' pinned' : '');
       btn.textContent = pinned ? '@on' : '+ctx';
-      btn.title = pinned ? 'Remove from chat context' : 'Attach file to chat context';
+      btn.title = pinned ? tr('Remove from chat context') : tr('Attach file to chat context');
       btn.onclick = ev => {
         ev.stopPropagation();
         if (state.pinnedFiles.has(f.path)) state.pinnedFiles.delete(f.path);
@@ -626,7 +666,7 @@ function renderSidebar() {
       row.className = 'chat-row' + (state.activeChatId === c.id ? ' active' : '');
       const span = document.createElement('span');
       span.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-      span.textContent = c.title || 'Untitled';
+      span.textContent = c.title || tr('Untitled');
       const del = document.createElement('button');
       del.className = 'ctx-btn';
       del.textContent = '×';
@@ -892,14 +932,14 @@ function renderMarkdown(raw) {
 
 function renderMessages() {
   const chat = currentChat();
-  $('chatTitle').textContent = chat ? chat.title : 'New Conversation';
+  $('chatTitle').textContent = (chat && chat.title && chat.title !== 'New Conversation') ? chat.title : tr('New Conversation');
   const box = $('messages');
   box.innerHTML = '';
   if (!chat || !chat.messages.length) {
     box.innerHTML = `<div class="empty-editor">
       <div class="logo-box" style="width:36px;height:36px;font-size:17px;border-radius:9px">T</div>
       <div style="font-weight:700;color:var(--ink);font-size:15px;margin-top:4px">Tarkh Desktop</div>
-      <div style="max-width:340px;line-height:1.55">Ultra-light Swiss-monochrome workspace. Pin files with <code>+ctx</code>, edit side-by-side, or expose your Tarkh Phone / local engine to OpenCode &amp; VS Code.</div>
+      <div style="max-width:340px;line-height:1.55">${tr('Connect Tarkh Phone, local quanta_core, or any OpenAI server — and expose a clean local API for VS Code / OpenCode / Claude Code.')}</div>
     </div>`;
     return;
   }
@@ -959,13 +999,13 @@ $('messages').onclick = e => {
   if (cp) {
     const txt = decodeURIComponent(escape(atob(cp.dataset.copy)));
     navigator.clipboard.writeText(txt);
-    toast('Copied code block');
+    toast(tr('Copied code block'));
     return;
   }
   const ap = e.target.closest('[data-apply]');
   if (ap) {
     const cur = state.openTabs.find(t => t.path === state.activeTab);
-    if (!cur) { toast('Open a file in the editor first'); return; }
+    if (!cur) { toast(tr('Open a file in the editor first')); return; }
     const txt = decodeURIComponent(escape(atob(ap.dataset.apply)));
     cur.content = txt;
     $('codeArea').value = txt;
@@ -1201,7 +1241,7 @@ async function saveConfig() {
   });
   await refreshStatus();
   await refreshTree();
-  toast('Configuration saved');
+  toast(tr('Configuration saved'));
 }
 $('saveCfgBtn').onclick = saveConfig;
 $('probeBtn').onclick = async () => { await saveConfig(); };
@@ -1225,7 +1265,7 @@ $('btStartBtn').onclick = async () => {
   await refreshStatus();
   if (state.status) $('cfgBackendUrl').value = state.status.backend_url;
 };
-$('btStopBtn').onclick = async () => { await api('/api/action/bt-stop', { method: 'POST' }); toast('BT bridge stopped'); await refreshStatus(); };
+$('btStopBtn').onclick = async () => { await api('/api/action/bt-stop', { method: 'POST' }); toast(tr('BT bridge stopped')); await refreshStatus(); };
 $('quantaStartBtn').onclick = async () => {
   await saveConfig();
   const r = await api('/api/action/quanta-start', { method: 'POST' });
@@ -1233,7 +1273,7 @@ $('quantaStartBtn').onclick = async () => {
   await refreshStatus();
   if (state.status) $('cfgBackendUrl').value = state.status.backend_url;
 };
-$('quantaStopBtn').onclick = async () => { await api('/api/action/quanta-stop', { method: 'POST' }); toast('quanta_core stopped'); await refreshStatus(); };
+$('quantaStopBtn').onclick = async () => { await api('/api/action/quanta-stop', { method: 'POST' }); toast(tr('quanta_core stopped')); await refreshStatus(); };
 
 function renderIdeSnippet() {
   const gw = (state.status && state.status.gateway_url) || 'http://127.0.0.1:4173/v1';
@@ -1264,7 +1304,7 @@ $('ideSeg').onclick = e => {
 };
 $('copyIdeBtn').onclick = () => {
   navigator.clipboard.writeText($('ideSnippet').textContent);
-  toast('Copied IDE config');
+  toast(tr('Copied IDE config'));
 };
 
 // Boot

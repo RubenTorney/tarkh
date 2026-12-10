@@ -144,28 +144,28 @@ textarea{flex:1;border:0;background:transparent;color:var(--fg);font:inherit;res
 <div id="sheen" class="sheen"></div>
 <div id="backdrop" class="backdrop"></div>
 
-<aside id="drawer" class="drawer" aria-label="Sessions sauvegardées">
+<aside id="drawer" class="drawer" aria-label="Saved sessions" data-i18n-aria="Saved sessions">
   <div class="drawer-head">
     <div style="min-width:0;flex:1">
-      <div style="font-weight:700;font-size:14.5px">Sessions</div>
-      <div class="sub">Stockées sur l'appareil serveur</div>
+      <div style="font-weight:700;font-size:14.5px" data-i18n="Sessions">Sessions</div>
+      <div class="sub" data-i18n="Stored on host device">Stored on host device</div>
     </div>
-    <button id="exportMdBtn" class="sm" title="Exporter en Markdown">↓ .md</button>
+    <button id="exportMdBtn" class="sm" title="Export as Markdown" data-i18n-title="Export as Markdown">↓ .md</button>
     <button id="closeDrawer" class="sm">✕</button>
   </div>
   <div id="sessionList" class="drawer-list"></div>
 </aside>
 
-<div id="modelsModal" class="modal" role="dialog" aria-modal="true" aria-label="Galerie des modèles Tarkh">
+<div id="modelsModal" class="modal" role="dialog" aria-modal="true" aria-label="Tarkh Model Gallery" data-i18n-aria="Tarkh Model Gallery">
   <div class="modal-card">
     <div class="modal-head">
       <div>
-        <div style="font-weight:750;font-size:15.5px;letter-spacing:-0.02em">Galerie des modèles · Tarkh</div>
-        <div id="ramBanner" class="sub">Inspection de l'appareil…</div>
+        <div style="font-weight:750;font-size:15.5px;letter-spacing:-0.02em" data-i18n="Tarkh Model Gallery">Tarkh Model Gallery</div>
+        <div id="ramBanner" class="sub" data-i18n="Inspecting device…">Inspecting device…</div>
       </div>
       <div style="display:flex;gap:6px">
-        <button id="refreshModelsBtn" class="sm">↻ Actualiser</button>
-        <button id="closeModelsBtn" class="sm">Fermer</button>
+        <button id="refreshModelsBtn" class="sm">↻ <span data-i18n="Refresh">Refresh</span></button>
+        <button id="closeModelsBtn" class="sm" data-i18n="Close">Close</button>
       </div>
     </div>
     <div id="dlBanner" class="dl-banner hidden">
@@ -173,23 +173,23 @@ textarea{flex:1;border:0;background:transparent;color:var(--fg);font:inherit;res
         <div id="dlText" style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
         <div class="prog"><i id="dlBar" style="width:0%"></i></div>
       </div>
-      <button id="cancelDlBtn" class="sm danger">Annuler</button>
+      <button id="cancelDlBtn" class="sm danger" data-i18n="Cancel">Cancel</button>
     </div>
     <div class="modal-toolbar">
-      <input id="modelSearch" type="search" placeholder="Rechercher un modèle…">
-      <select id="ctxSelect" title="Taille du contexte">
+      <input id="modelSearch" type="search" placeholder="Search models…" data-i18n-placeholder="Search models…">
+      <select id="ctxSelect" title="Context size" data-i18n-title="Context size">
         <option value="2048">ctx 2K</option>
         <option value="4096" selected>ctx 4K</option>
         <option value="8192">ctx 8K</option>
         <option value="16384">ctx 16K</option>
       </select>
-      <select id="codecSelect" title="Vocabulaire actif">
-        <option value="latin" selected>Latin (rapide)</option>
-        <option value="full">Complet</option>
+      <select id="codecSelect" title="Active vocabulary" data-i18n-title="Active vocabulary">
+        <option value="full" selected data-i18n="Full (all scripts)">Full (all scripts)</option>
+        <option value="latin" data-i18n="Latin (fast)">Latin (fast)</option>
       </select>
       <div class="chips" id="ramChips">
-        <button class="chip active" data-filter="all">Tous</button>
-        <button class="chip" data-filter="installed">Installés</button>
+        <button class="chip active" data-filter="all" data-i18n="All">All</button>
+        <button class="chip" data-filter="installed" data-i18n="Installed">Installed</button>
         <button class="chip" data-filter="6">≤ 6 Go</button>
         <button class="chip" data-filter="8">8 Go</button>
         <button class="chip" data-filter="12">12+ Go</button>
@@ -199,29 +199,29 @@ textarea{flex:1;border:0;background:transparent;color:var(--fg);font:inherit;res
   </div>
 </div>
 
-<div id="settingsModal" class="modal" role="dialog" aria-modal="true" aria-label="Paramètres d'inférence">
+<div id="settingsModal" class="modal" role="dialog" aria-modal="true" aria-label="Inference settings" data-i18n-aria="Inference settings">
   <div class="modal-card" style="max-width:460px">
     <div class="modal-head">
-      <div style="font-weight:750;font-size:15px">Paramètres d'inférence</div>
-      <button id="closeSettingsBtn" class="sm">Fermer</button>
+      <div style="font-weight:750;font-size:15px" data-i18n="Inference settings">Inference settings</div>
+      <button id="closeSettingsBtn" class="sm" data-i18n="Close">Close</button>
     </div>
     <div class="modal-body">
       <div class="settings-grid">
         <div class="field">
-          <label for="sysPromptInput"><span>Prompt système</span><span class="sub">Optionnel</span></label>
-          <textarea id="sysPromptInput" rows="3" placeholder="Ex. Tu es un assistant technique concis et précis."></textarea>
+          <label for="sysPromptInput"><span data-i18n="System prompt">System prompt</span><span class="sub" data-i18n="Optional">Optional</span></label>
+          <textarea id="sysPromptInput" rows="3" placeholder="e.g. You are a concise and accurate technical assistant." data-i18n-placeholder="e.g. You are a concise and accurate technical assistant."></textarea>
         </div>
         <div class="field">
-          <label for="tempRange"><span>Température</span><span id="tempVal" class="sub">0.70</span></label>
+          <label for="tempRange"><span data-i18n="Temperature">Temperature</span><span id="tempVal" class="sub">0.70</span></label>
           <input id="tempRange" type="range" min="0" max="1.5" step="0.05" value="0.7">
         </div>
         <div class="field">
-          <label for="maxTokInput"><span>Tokens max par réponse</span><span class="sub">256–8192</span></label>
+          <label for="maxTokInput"><span data-i18n="Max tokens per response">Max tokens per response</span><span class="sub">256–8192</span></label>
           <input id="maxTokInput" type="number" min="64" max="8192" step="64" value="2048">
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px">
-          <button id="resetSettingsBtn" class="sm">Réinitialiser</button>
-          <button id="saveSettingsBtn" class="sm primary">Enregistrer</button>
+          <button id="resetSettingsBtn" class="sm" data-i18n="Reset">Reset</button>
+          <button id="saveSettingsBtn" class="sm primary" data-i18n="Save">Save</button>
         </div>
       </div>
     </div>
@@ -232,45 +232,46 @@ textarea{flex:1;border:0;background:transparent;color:var(--fg);font:inherit;res
   <div id="app" class="app">
     <header>
       <div class="brand">
-        <button id="drawerBtn" title="Sessions sauvegardées">☰</button>
+        <button id="drawerBtn" title="Saved sessions" data-i18n-title="Saved sessions">☰</button>
         <span id="dot" class="dot"></span>
         <div class="brand-text">
           <div class="title-row">
             <span class="title">Tarkh</span>
             <span id="roleBadge" class="badge">USB-C</span>
           </div>
-          <div id="status" class="sub">Connexion au téléphone…</div>
+          <div id="status" class="sub" data-i18n="Connecting to phone…">Connecting to phone…</div>
         </div>
       </div>
       <div class="actions">
-        <button id="modelsBtn" class="model-pill" title="Ouvrir la galerie des modèles">⊞ Modèles</button>
-        <button id="thinkBtn" title="Mode raisonnement">Think: OFF</button>
-        <button id="newBtn" title="Nouvelle conversation">+ Chat</button>
-        <button id="shutdownBtn" class="danger" title="Décharger le modèle et libérer la RAM">⏻</button>
+        <button id="modelsBtn" class="model-pill" title="Open model gallery" data-i18n-title="Open model gallery">⊞ <span data-i18n="Models">Models</span></button>
+        <button id="thinkBtn" title="Reasoning mode" data-i18n-title="Reasoning mode">Think: OFF</button>
+        <button id="newBtn" title="New conversation" data-i18n-title="New conversation">+ <span data-i18n="Chat">Chat</span></button>
+        <button id="shutdownBtn" class="danger" title="Unload model and free RAM" data-i18n-title="Unload model and free RAM">⏻</button>
       </div>
     </header>
 
     <div class="subbar">
       <div class="subbar-left">
-        <span id="storageBadge">Serveur USB-C · Sauvegarde locale</span>
-        <button id="autoUnloadBtn" class="sm on" title="Décharge le modèle à la fermeture de l'onglet">Auto-veille : ON</button>
+        <span id="storageBadge" data-i18n="USB-C Server · Local storage">USB-C Server · Local storage</span>
+        <button id="autoUnloadBtn" class="sm on" title="Unload model when tab closes" data-i18n-title="Unload model when tab closes">Auto-sleep: ON</button>
       </div>
       <div class="subbar-right">
-        <button id="settingsBtn" class="sm" title="Paramètres d'inférence">⚙</button>
-        <button id="themeBtn" class="sm" title="Thème clair / sombre">◐</button>
-        <button id="openAppBtn" class="sm" title="Ouvrir dans l'app native">App</button>
-        <button id="keyBtn" class="sm">Clé</button>
+        <select id="langSelect" class="sm" style="height:26px;padding:0 6px;border-radius:7px;border:1px solid var(--border);background:var(--surface);color:var(--fg);font-size:11.5px;cursor:pointer" title="Switch language" data-i18n-title="Switch language"><option value="en">EN · English</option><option value="zh">中文 · 简体中文</option><option value="zh-Hant">繁體 · 繁體中文</option><option value="ja">日本語</option><option value="ko">한국어</option><option value="fr">FR · Français</option><option value="es">ES · Español</option><option value="pt">PT · Português</option><option value="ru">RU · Русский</option><option value="de">DE · Deutsch</option><option value="it">IT · Italiano</option><option value="vi">VI · Tiếng Việt</option><option value="id">ID · Bahasa Indonesia</option><option value="th">ไทย</option><option value="hi">हिन्दी</option><option value="ar">العربية</option></select>
+        <button id="settingsBtn" class="sm" title="Inference settings" data-i18n-title="Inference settings">⚙</button>
+        <button id="themeBtn" class="sm" title="Light / dark theme" data-i18n-title="Light / dark theme">◐</button>
+        <button id="openAppBtn" class="sm" title="Open in native app" data-i18n-title="Open in native app">App</button>
+        <button id="keyBtn" class="sm" data-i18n="Key">Key</button>
       </div>
     </div>
 
     <div id="keybar" class="keybar hidden">
-      <input id="keyInput" type="password" placeholder="Clé API Bearer du serveur Tarkh (tk-...)">
-      <button id="saveKey" class="primary">Connecter</button>
-      <div class="keyhint">Copiez la clé dans Tarkh → Modèles → Partager (USB-C / Développeur) ou ouvrez l'URL avec <code>#key=tk-...</code>.</div>
+      <input id="keyInput" type="password" placeholder="Tarkh server Bearer API key (tk-...)" data-i18n-placeholder="Tarkh server Bearer API key (tk-...)">
+      <button id="saveKey" class="primary" data-i18n="Connect">Connect</button>
+      <div class="keyhint" data-i18n="Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...">Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...</div>
     </div>
 
     <div id="pwaTip" class="keybar hidden" style="justify-content:space-between;font-size:12px;color:var(--muted)">
-      <span>Astuce iPad / Tablette : <b>Partager ⬆ → Sur l'écran d'accueil</b> pour le plein écran.</span>
+      <span data-i18n="Tablet tip: tap Share → Add to Home Screen for full screen.">Tablet tip: tap Share → Add to Home Screen for full screen.</span>
       <button id="closeTip" class="sm">OK</button>
     </div>
 
@@ -278,8 +279,8 @@ textarea{flex:1;border:0;background:transparent;color:var(--fg);font:inherit;res
 
     <div class="bar" id="composerBar">
       <div class="composer">
-        <textarea id="input" rows="1" placeholder="Message à votre serveur Tarkh… (Entrée pour envoyer, Maj+Entrée pour nouvelle ligne)"></textarea>
-        <button id="send" class="primary">Envoyer</button>
+        <textarea id="input" rows="1" placeholder="Message your Tarkh server… (Enter to send, Shift+Enter for newline)" data-i18n-placeholder="Message your Tarkh server… (Enter to send, Shift+Enter for newline)"></textarea>
+        <button id="send" class="primary" data-i18n="Send">Send</button>
       </div>
     </div>
   </div>
@@ -288,6 +289,43 @@ textarea{flex:1;border:0;background:transparent;color:var(--fg);font:inherit;res
 
 <script>
 const $ = id => document.getElementById(id);
+const TARKH_I18N = {"fr":{"Saved sessions":"Sessions sauvegardées","Stored on host device":"Stockées sur l'appareil serveur","Export as Markdown":"Exporter en Markdown","Tarkh Model Gallery":"Galerie des modèles · Tarkh","Inspecting device…":"Inspection de l'appareil…","Refresh":"Actualiser","Close":"Fermer","Cancel":"Annuler","Search models…":"Rechercher un modèle…","Context size":"Taille du contexte","Active vocabulary":"Vocabulaire actif","Latin (fast)":"Latin (rapide)","Full (all scripts)":"Complet (tous alphabets)","All":"Tous","Installed":"Installés","Inference settings":"Paramètres d'inférence","System prompt":"Prompt système","Optional":"Optionnel","e.g. You are a concise and accurate technical assistant.":"Ex. Tu es un assistant technique concis et précis.","Temperature":"Température","Max tokens per response":"Tokens max par réponse","Reset":"Réinitialiser","Save":"Enregistrer","Connecting to phone…":"Connexion au téléphone…","Models":"Modèles","Open model gallery":"Ouvrir la galerie des modèles","Reasoning mode":"Mode raisonnement","New conversation":"Nouvelle conversation","Unload model and free RAM":"Décharger le modèle et libérer la RAM","Unload model when tab closes":"Décharge le modèle à la fermeture de l'onglet","USB-C Server · Local storage":"Serveur USB-C · Sauvegarde locale","Auto-sleep: ON":"Auto-veille : ON","Auto-sleep: OFF":"Auto-veille : OFF","Light / dark theme":"Thème clair / sombre","Open in native app":"Ouvrir dans l'app native","Key":"Clé","Switch language":"Changer de langue","Tarkh server Bearer API key (tk-...)":"Clé API Bearer du serveur Tarkh (tk-...)","Connect":"Connecter","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"Copiez la clé dans Tarkh → Modèles → Partager (USB-C / Développeur) ou ouvrez l'URL avec #key=tk-...","Tablet tip: tap Share → Add to Home Screen for full screen.":"Astuce Tablette : Partager ⬆ → Sur l'écran d'accueil pour le plein écran.","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"Message à votre serveur Tarkh… (Entrée pour envoyer, Maj+Entrée pour nouvelle ligne)","Send":"Envoyer","Stop":"Arrêter","Copy":"Copier","Copied ✓":"Copié ✓","Response copied":"Réponse copiée","OFFLINE":"HORS LIGNE","ACTIVE":"ACTIF","STANDBY":"VEILLE","No model loaded":"Aucun modèle chargé","Waiting for phone":"En attente du téléphone","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"Connectez votre téléphone Tarkh en USB-C (adb -d forward tcp:8080 tcp:8080), puis entrez la clé Bearer si demandée.","Server ready · RAM freed":"Serveur prêt · RAM libérée","Choose a model from the gallery to start local inference directly on your device.":"Choisissez un modèle dans la galerie pour démarrer l'inférence locale directement sur l'appareil.","100% local inference. Zero cloud, conversations saved on your device.":"Inférence 100 % locale. Zéro cloud, conversations sauvegardées sur l'appareil.","Loading gallery…":"' + tr('Loading gallery…') + '","Load":"Charger","Loading…":"Chargement…","Download":"Télécharger","Downloading on phone":"Téléchargement sur le téléphone","Download cancelled":"Téléchargement annulé","Download interrupted":"Téléchargement interrompu","Download started on phone":"Téléchargement lancé sur le téléphone","No GGUF installed yet. Download a model below.":"Aucun GGUF installé. Téléchargez un modèle ci-dessous.","Loading model…":"Chargement du modèle…","Model ready":"Modèle prêt","Load error":"Erreur de chargement","Download error":"Erreur de téléchargement","No saved sessions.":"' + tr('No saved sessions.') + '","Session received from host":"Session reçue depuis l'appareil","Session reclaimed on host":"Session reprise sur l'appareil","Model unloaded · RAM freed":"Modèle déchargé · RAM libérée","API key required":"Clé API requise","Settings saved":"Paramètres enregistrés","Empty session":"Session vide","Auto-sleep enabled on tab close":"Auto-veille activée à la fermeture","Server kept active on tab close":"Serveur gardé actif à la fermeture","Opening in Tarkh app…":"Ouverture dans l'app Tarkh…","Think: ON":"Think : ON","Think: OFF":"Think : OFF","Active":"Actif","Installed on device":"Installés sur l'appareil","Recommended catalog":"Catalogue recommandé","Retry":"Réessayer","Enter API key":"Saisir la clé API","Choose a model":"Choisir un modèle","New session":"Nouvelle session","Connection error":"Erreur de connexion","Delete":"Supprimer"},"zh":{"Sessions":"会话","Saved sessions":"已保存的会话","Stored on host device":"存储在主机设备上","Export as Markdown":"导出为 Markdown","Tarkh Model Gallery":"Tarkh 模型库","Inspecting device…":"正在检测设备…","Refresh":"刷新","Close":"关闭","Cancel":"取消","Search models…":"搜索模型…","Context size":"上下文长度","Active vocabulary":"活跃词表","Latin (fast)":"拉丁字母（快速）","Full (all scripts)":"完整（全部文字系统）","All":"全部","Installed":"已安装","Inference settings":"推理设置","System prompt":"系统提示词","Optional":"可选","e.g. You are a concise and accurate technical assistant.":"例如：你是一名简洁且准确的技术助手。","Temperature":"温度 (Temperature)","Max tokens per response":"单次回复最大 token 数","Reset":"重置","Save":"保存","Connecting to phone…":"正在连接手机…","Models":"模型","Open model gallery":"打开模型库","Reasoning mode":"思考模式","New conversation":"新建会话","Unload model and free RAM":"卸载模型并释放内存","Unload model when tab closes":"关闭标签页时卸载模型","USB-C Server · Local storage":"USB-C 服务端 · 本地存储","Auto-sleep: ON":"自动休眠：开","Auto-sleep: OFF":"自动休眠：关","Light / dark theme":"浅色 / 深色主题","Open in native app":"在原生应用中打开","Key":"密钥","Switch language":"切换语言","Tarkh server Bearer API key (tk-...)":"Tarkh 服务器 Bearer API 密钥 (tk-...)","Connect":"连接","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"请在 Tarkh → 模型 → 分享 (USB-C / 开发者) 中复制密钥，或使用带 #key=tk-... 的网址打开","Tablet tip: tap Share → Add to Home Screen for full screen.":"平板提示：点击“分享 → 添加到主屏幕”即可全屏使用。","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"向您的 Tarkh 服务器发消息…（Enter 发送，Shift+Enter 换行）","Send":"发送","Stop":"停止","Copy":"复制","Copied ✓":"已复制 ✓","Response copied":"回复已复制","OFFLINE":"离线","ACTIVE":"运行中","STANDBY":"待机","No model loaded":"未加载模型","Waiting for phone":"正在等待手机连接","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"请通过 USB-C 连接您的 Tarkh 手机（adb -d forward tcp:8080 tcp:8080），若弹出提示请输入 Bearer 密钥。","Server ready · RAM freed":"服务已就绪 · 内存已释放","Choose a model from the gallery to start local inference directly on your device.":"从模型库中选择一个模型，即可直接在设备上进行本地推理。","100% local inference. Zero cloud, conversations saved on your device.":"100% 本地推理。无需云端，对话完全保存在您的设备上。","Loading gallery…":"正在加载模型库…","Load":"加载","Loading…":"正在加载…","Download":"下载","Downloading on phone":"正在手机端下载","Download cancelled":"下载已取消","Download interrupted":"下载已中断","Download started on phone":"手机端已开始下载","No GGUF installed yet. Download a model below.":"尚未安装任何 GGUF 模型，请在下方下载。","Loading model…":"正在加载模型…","Model ready":"模型就绪","Load error":"加载出错","Download error":"下载出错","No saved sessions.":"暂无已保存的会话。","Session received from host":"已从主机接收会话","Session reclaimed on host":"已在主机上收回会话","Model unloaded · RAM freed":"模型已卸载 · 内存已释放","API key required":"需要 API 密钥","Settings saved":"设置已保存","Empty session":"空会话","Auto-sleep enabled on tab close":"已开启关闭标签页时自动休眠","Server kept active on tab close":"关闭标签页后服务将保持运行","Opening in Tarkh app…":"正在 Tarkh 应用中打开…","Think: ON":"思考：开","Think: OFF":"思考：关","Active":"已启用","Installed on device":"设备已安装","Recommended catalog":"推荐模型目录","Retry":"重试","Enter API key":"输入 API 密钥","Choose a model":"选择模型","New session":"新建会话","Connection error":"连接错误","Delete":"删除"},"zh-Hant":{"Sessions":"工作階段","Saved sessions":"已儲存的工作階段","Stored on host device":"儲存在主機裝置上","Export as Markdown":"匯出為 Markdown","Tarkh Model Gallery":"Tarkh 模型庫","Inspecting device…":"正在檢測裝置…","Refresh":"重新整理","Close":"關閉","Cancel":"取消","Search models…":"搜尋模型…","Context size":"上下文長度","Active vocabulary":"啟用詞表","Latin (fast)":"拉丁字母（快速）","Full (all scripts)":"完整（所有字元系統）","All":"全部","Installed":"已安裝","Inference settings":"推論設定","System prompt":"系統提示詞","Optional":"選填","e.g. You are a concise and accurate technical assistant.":"例如：你是一位簡潔且精準的技術助手。","Temperature":"溫度 (Temperature)","Max tokens per response":"單次回應最大 token 數","Reset":"重設","Save":"儲存","Connecting to phone…":"正在連線至手機…","Models":"模型","Open model gallery":"開啟模型庫","Reasoning mode":"思考模式","New conversation":"新增對話","Unload model and free RAM":"卸載模型並釋放記憶體","Unload model when tab closes":"關閉分頁時卸載模型","USB-C Server · Local storage":"USB-C 伺服器 · 本機儲存","Auto-sleep: ON":"自動休眠：開","Auto-sleep: OFF":"自動休眠：關","Light / dark theme":"淺色 / 深色主題","Open in native app":"在原生 App 中開啟","Key":"金鑰","Switch language":"切換語言","Tarkh server Bearer API key (tk-...)":"Tarkh 伺服器 Bearer API 金鑰 (tk-...)","Connect":"連線","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"請在 Tarkh → 模型 → 分享（USB-C / 開發者）中複製金鑰，或以附帶 #key=tk-... 的網址開啟","Tablet tip: tap Share → Add to Home Screen for full screen.":"平板提示：點選「分享 → 加入主畫面」即可全螢幕使用。","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"傳訊息給您的 Tarkh 伺服器…（Enter 傳送，Shift+Enter 換行）","Send":"傳送","Stop":"停止","Copy":"複製","Copied ✓":"已複製 ✓","Response copied":"已複製回應","OFFLINE":"離線","ACTIVE":"運作中","STANDBY":"待命","No model loaded":"未載入模型","Waiting for phone":"正在等待手機連線","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"請透過 USB-C 連接您的 Tarkh 手機（adb -d forward tcp:8080 tcp:8080），如有提示請輸入 Bearer 金鑰。","Server ready · RAM freed":"伺服器已就緒 · 記憶體已釋放","Choose a model from the gallery to start local inference directly on your device.":"從模型庫選擇模型，即可直接在裝置上啟動本機推論。","100% local inference. Zero cloud, conversations saved on your device.":"100% 本機推論。零雲端傳輸，對話全部儲存在您的裝置上。","Loading gallery…":"正在載入模型庫…","Load":"載入","Loading…":"正在載入…","Download":"下載","Downloading on phone":"正在手機端下載","Download cancelled":"已取消下載","Download interrupted":"下載已中斷","Download started on phone":"手機端已開始下載","No GGUF installed yet. Download a model below.":"尚未安裝任何 GGUF 模型。請在下方下載。","Loading model…":"正在載入模型…","Model ready":"模型就緒","Load error":"載入錯誤","Download error":"下載錯誤","No saved sessions.":"尚無已儲存的工作階段。","Session received from host":"已從主機接收工作階段","Session reclaimed on host":"已在主機上收回工作階段","Model unloaded · RAM freed":"模型已卸載 · 記憶體已釋放","API key required":"需要 API 金鑰","Settings saved":"設定已儲存","Empty session":"空白工作階段","Auto-sleep enabled on tab close":"已開啟關閉分頁時自動休眠","Server kept active on tab close":"關閉分頁後伺服器將維持運作","Opening in Tarkh app…":"正在 Tarkh App 中開啟…","Think: ON":"思考：開","Think: OFF":"思考：關","Active":"使用中","Installed on device":"已安裝於本機","Recommended catalog":"推薦模型目錄","Retry":"重試","Enter API key":"輸入 API 金鑰","Choose a model":"選擇模型","New session":"新增工作階段","Connection error":"連線錯誤","Delete":"刪除"},"ja":{"Sessions":"セッション","Saved sessions":"保存済みセッション","Stored on host device":"ホスト端末に保存","Export as Markdown":"Markdown としてエクスポート","Tarkh Model Gallery":"Tarkh モデルギャラリー","Inspecting device…":"デバイスを確認中…","Refresh":"更新","Close":"閉じる","Cancel":"キャンセル","Search models…":"モデルを検索…","Context size":"コンテキストサイズ","Active vocabulary":"アクティブ語彙","Latin (fast)":"ラテン文字（高速）","Full (all scripts)":"フル（全文字セット）","All":"すべて","Installed":"インストール済み","Inference settings":"推論設定","System prompt":"システムプロンプト","Optional":"任意","e.g. You are a concise and accurate technical assistant.":"例：あなたは簡潔で正確な技術アシスタントです。","Temperature":"温度 (Temperature)","Max tokens per response":"応答ごとの最大トークン数","Reset":"リセット","Save":"保存","Connecting to phone…":"スマートフォンに接続中…","Models":"モデル","Open model gallery":"モデルギャラリーを開く","Reasoning mode":"思考モード","New conversation":"新しい会話","Unload model and free RAM":"モデルをアンロードして RAM を解放","Unload model when tab closes":"タブを閉じる時にモデルをアンロード","USB-C Server · Local storage":"USB-C サーバー · ローカル保存","Auto-sleep: ON":"自動スリープ: ON","Auto-sleep: OFF":"自動スリープ: OFF","Light / dark theme":"ライト / ダークテーマ","Open in native app":"ネイティブアプリで開く","Key":"キー","Switch language":"言語を切り替え","Tarkh server Bearer API key (tk-...)":"Tarkh サーバー Bearer API キー (tk-...)","Connect":"接続","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"Tarkh → モデル → 共有 (USB-C / 開発者) でキーをコピーするか、#key=tk-... 付きの URL を開いてください","Tablet tip: tap Share → Add to Home Screen for full screen.":"タブレットのヒント：「共有 → ホーム画面に追加」で全画面表示できます。","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"Tarkh サーバーへ送信…（Enter で送信、Shift+Enter で改行）","Send":"送信","Stop":"停止","Copy":"コピー","Copied ✓":"コピー済み ✓","Response copied":"応答をコピーしました","OFFLINE":"オフライン","ACTIVE":"稼働中","STANDBY":"待機","No model loaded":"モデル未読み込み","Waiting for phone":"スマートフォンを待機中","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"Tarkh スマートフォンを USB-C で接続し（adb -d forward tcp:8080 tcp:8080）、求められたら Bearer キーを入力してください。","Server ready · RAM freed":"サーバー準備完了 · RAM 解放済み","Choose a model from the gallery to start local inference directly on your device.":"ギャラリーからモデルを選択して、端末上で直接ローカル推論を開始しましょう。","100% local inference. Zero cloud, conversations saved on your device.":"100% ローカル推論。クラウド不要で、会話はすべて端末内に保存されます。","Loading gallery…":"ギャラリーを読み込み中…","Load":"読み込み","Loading…":"読み込み中…","Download":"ダウンロード","Downloading on phone":"スマートフォンでダウンロード中","Download cancelled":"ダウンロードをキャンセルしました","Download interrupted":"ダウンロードが中断されました","Download started on phone":"スマートフォンでダウンロードを開始しました","No GGUF installed yet. Download a model below.":"GGUF モデルがまだありません。下からダウンロードしてください。","Loading model…":"モデルを読み込み中…","Model ready":"モデル準備完了","Load error":"読み込みエラー","Download error":"ダウンロードエラー","No saved sessions.":"保存されたセッションはありません。","Session received from host":"ホストからセッションを受信しました","Session reclaimed on host":"ホスト側でセッションを取り戻しました","Model unloaded · RAM freed":"モデルをアンロード · RAM を解放しました","API key required":"API キーが必要です","Settings saved":"設定を保存しました","Empty session":"空のセッション","Auto-sleep enabled on tab close":"タブを閉じると自動でスリープします","Server kept active on tab close":"タブを閉じてもサーバーは稼働したままになります","Opening in Tarkh app…":"Tarkh アプリで開いています…","Think: ON":"思考: ON","Think: OFF":"思考: OFF","Active":"有効","Installed on device":"端末にインストール済み","Recommended catalog":"おすすめカタログ","Retry":"再試行","Enter API key":"API キーを入力","Choose a model":"モデルを選択","New session":"新しいセッション","Connection error":"接続エラー","Delete":"削除"},"ko":{"Sessions":"세션","Saved sessions":"저장된 세션","Stored on host device":"호스트 기기에 저장됨","Export as Markdown":"Markdown으로 내보내기","Tarkh Model Gallery":"Tarkh 모델 갤러리","Inspecting device…":"기기 확인 중…","Refresh":"새로고침","Close":"닫기","Cancel":"취소","Search models…":"모델 검색…","Context size":"컨텍스트 크기","Active vocabulary":"활성 어휘","Latin (fast)":"라틴 문자 (고속)","Full (all scripts)":"전체 (모든 문자)","All":"전체","Installed":"설치됨","Inference settings":"추론 설정","System prompt":"시스템 프롬프트","Optional":"선택 사항","e.g. You are a concise and accurate technical assistant.":"예: 당신은 간결하고 정확한 기술 어시스턴트입니다.","Temperature":"온도 (Temperature)","Max tokens per response":"응답당 최대 토큰 수","Reset":"초기화","Save":"저장","Connecting to phone…":"휴대전화에 연결 중…","Models":"모델","Open model gallery":"모델 갤러리 열기","Reasoning mode":"사고 모드","New conversation":"새 대화","Unload model and free RAM":"모델 언로드 및 RAM 해제","Unload model when tab closes":"탭을 닫을 때 모델 언로드","USB-C Server · Local storage":"USB-C 서버 · 로컬 저장","Auto-sleep: ON":"자동 절전: ON","Auto-sleep: OFF":"자동 절전: OFF","Light / dark theme":"라이트 / 다크 테마","Open in native app":"네이티브 앱에서 열기","Key":"키","Switch language":"언어 전환","Tarkh server Bearer API key (tk-...)":"Tarkh 서버 Bearer API 키 (tk-...)","Connect":"연결","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"Tarkh → 모델 → 공유 (USB-C / 개발자)에서 키를 복사하거나 #key=tk-... 이 포함된 URL로 여세요","Tablet tip: tap Share → Add to Home Screen for full screen.":"태블릿 팁: 공유 → 홈 화면에 추가를 누르면 전체 화면으로 사용할 수 있습니다.","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"Tarkh 서버에 메시지 입력… (Enter 전송, Shift+Enter 줄바꿈)","Send":"전송","Stop":"중지","Copy":"복사","Copied ✓":"복사됨 ✓","Response copied":"응답이 복사되었습니다","OFFLINE":"오프라인","ACTIVE":"활성","STANDBY":"대기","No model loaded":"불러온 모델 없음","Waiting for phone":"휴대전화 대기 중","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"Tarkh 휴대전화를 USB-C로 연결한 뒤 (adb -d forward tcp:8080 tcp:8080), 안내가 나타나면 Bearer 키를 입력하세요.","Server ready · RAM freed":"서버 준비됨 · RAM 해제됨","Choose a model from the gallery to start local inference directly on your device.":"갤러리에서 모델을 선택해 기기에서 바로 로컬 추론을 시작하세요.","100% local inference. Zero cloud, conversations saved on your device.":"100% 로컬 추론. 클라우드 없이 모든 대화가 기기에 저장됩니다.","Loading gallery…":"갤러리 불러오는 중…","Load":"불러오기","Loading…":"불러오는 중…","Download":"다운로드","Downloading on phone":"휴대전화에서 다운로드 중","Download cancelled":"다운로드가 취소되었습니다","Download interrupted":"다운로드가 중단되었습니다","Download started on phone":"휴대전화에서 다운로드를 시작했습니다","No GGUF installed yet. Download a model below.":"아직 설치된 GGUF 모델이 없습니다. 아래에서 다운로드하세요.","Loading model…":"모델 불러오는 중…","Model ready":"모델 준비됨","Load error":"불러오기 오류","Download error":"다운로드 오류","No saved sessions.":"저장된 세션이 없습니다.","Session received from host":"호스트에서 세션을 받았습니다","Session reclaimed on host":"호스트에서 세션을 다시 가져왔습니다","Model unloaded · RAM freed":"모델 언로드됨 · RAM 해제됨","API key required":"API 키 필요","Settings saved":"설정이 저장되었습니다","Empty session":"빈 세션","Auto-sleep enabled on tab close":"탭을 닫을 때 자동 절전이 활성화되었습니다","Server kept active on tab close":"탭을 닫아도 서버가 계속 활성 상태로 유지됩니다","Opening in Tarkh app…":"Tarkh 앱에서 여는 중…","Think: ON":"사고: ON","Think: OFF":"사고: OFF","Active":"활성","Installed on device":"기기에 설치됨","Recommended catalog":"추천 카탈로그","Retry":"다시 시도","Enter API key":"API 키 입력","Choose a model":"모델 선택","New session":"새 세션","Connection error":"연결 오류","Delete":"삭제"},"es":{"Sessions":"Sesiones","Saved sessions":"Sesiones guardadas","Stored on host device":"Guardado en el dispositivo host","Export as Markdown":"Exportar como Markdown","Tarkh Model Gallery":"Galería de modelos · Tarkh","Inspecting device…":"Inspeccionando dispositivo…","Refresh":"Actualizar","Close":"Cerrar","Cancel":"Cancelar","Search models…":"Buscar modelos…","Context size":"Tamaño del contexto","Active vocabulary":"Vocabulario activo","Latin (fast)":"Latino (rápido)","Full (all scripts)":"Completo (todos los alfabetos)","All":"Todos","Installed":"Instalados","Inference settings":"Ajustes de inferencia","System prompt":"Prompt del sistema","Optional":"Opcional","e.g. You are a concise and accurate technical assistant.":"Ej. Eres un asistente técnico conciso y preciso.","Temperature":"Temperatura","Max tokens per response":"Máx. tokens por respuesta","Reset":"Restablecer","Save":"Guardar","Connecting to phone…":"Conectando con el teléfono…","Models":"Modelos","Open model gallery":"Abrir galería de modelos","Reasoning mode":"Modo razonamiento","New conversation":"Nueva conversación","Unload model and free RAM":"Liberar modelo y memoria RAM","Unload model when tab closes":"Libera el modelo al cerrar la pestaña","USB-C Server · Local storage":"Servidor USB-C · Guardado local","Auto-sleep: ON":"Reposo auto: ON","Auto-sleep: OFF":"Reposo auto: OFF","Light / dark theme":"Tema claro / oscuro","Open in native app":"Abrir en la app nativa","Key":"Clave","Switch language":"Cambiar idioma","Tarkh server Bearer API key (tk-...)":"Clave API Bearer del servidor Tarkh (tk-...)","Connect":"Conectar","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"Copia la clave en Tarkh → Modelos → Compartir (USB-C / Desarrollador) o abre la URL con #key=tk-...","Tablet tip: tap Share → Add to Home Screen for full screen.":"Consejo tableta: toca Compartir → Añadir a pantalla de inicio para pantalla completa.","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"Escribe a tu servidor Tarkh… (Enter para enviar, Mayús+Enter salto de línea)","Send":"Enviar","Stop":"Detener","Copy":"Copiar","Copied ✓":"Copiado ✓","Response copied":"Respuesta copiada","OFFLINE":"SIN CONEXIÓN","ACTIVE":"ACTIVO","STANDBY":"EN ESPERA","No model loaded":"Ningún modelo cargado","Waiting for phone":"Esperando al teléfono","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"Conecta tu teléfono Tarkh por USB-C (adb -d forward tcp:8080 tcp:8080) e introduce la clave Bearer si se solicita.","Server ready · RAM freed":"Servidor listo · RAM liberada","Choose a model from the gallery to start local inference directly on your device.":"Elige un modelo de la galería para iniciar la inferencia local en tu dispositivo.","100% local inference. Zero cloud, conversations saved on your device.":"Inferencia 100% local. Cero nube, chats guardados en tu dispositivo.","Loading gallery…":"Cargando galería…","Load":"Cargar","Loading…":"Cargando…","Download":"Descargar","Downloading on phone":"Descargando en el teléfono","Download cancelled":"Descarga cancelada","Download interrupted":"Descarga interrumpida","Download started on phone":"Descarga iniciada en el teléfono","No GGUF installed yet. Download a model below.":"Aún no hay ningún GGUF instalado. Descarga un modelo abajo.","Loading model…":"Cargando modelo…","Model ready":"Modelo listo","Load error":"Error al cargar","Download error":"Error de descarga","No saved sessions.":"No hay sesiones guardadas.","Session received from host":"Sesión recibida del host","Session reclaimed on host":"Sesión recuperada en el host","Model unloaded · RAM freed":"Modelo liberado · RAM libre","API key required":"Clave API obligatoria","Settings saved":"Ajustes guardados","Empty session":"Sesión vacía","Auto-sleep enabled on tab close":"Reposo auto activado al cerrar pestaña","Server kept active on tab close":"Servidor activo al cerrar pestaña","Opening in Tarkh app…":"Abriendo en la app Tarkh…","Think: ON":"Pensar: ON","Think: OFF":"Pensar: OFF","Active":"Activo","Installed on device":"Instalados en el dispositivo","Recommended catalog":"Catálogo recomendado","Retry":"Reintentar","Enter API key":"Introduce la clave API","Choose a model":"Elegir un modelo","New session":"Nueva sesión","Connection error":"Error de conexión","Delete":"Eliminar"},"pt":{"Sessions":"Sessões","Saved sessions":"Sessões salvas","Stored on host device":"Salvo no dispositivo anfitrião","Export as Markdown":"Exportar como Markdown","Tarkh Model Gallery":"Galeria de Modelos · Tarkh","Inspecting device…":"Inspecionando dispositivo…","Refresh":"Atualizar","Close":"Fechar","Cancel":"Cancelar","Search models…":"Buscar modelos…","Context size":"Tamanho do contexto","Active vocabulary":"Vocabulário ativo","Latin (fast)":"Latino (rápido)","Full (all scripts)":"Completo (todos os alfabetos)","All":"Todos","Installed":"Instalados","Inference settings":"Configurações de inferência","System prompt":"Prompt do sistema","Optional":"Opcional","e.g. You are a concise and accurate technical assistant.":"Ex.: Você é um assistente técnico conciso e preciso.","Temperature":"Temperatura","Max tokens per response":"Máx. tokens por resposta","Reset":"Redefinir","Save":"Salvar","Connecting to phone…":"Conectando ao celular…","Models":"Modelos","Open model gallery":"Abrir galeria de modelos","Reasoning mode":"Modo raciocínio","New conversation":"Nova conversa","Unload model and free RAM":"Descarregar modelo e liberar RAM","Unload model when tab closes":"Descarrega o modelo ao fechar a aba","USB-C Server · Local storage":"Servidor USB-C · Armazenamento local","Auto-sleep: ON":"Suspensão auto: ON","Auto-sleep: OFF":"Suspensão auto: OFF","Light / dark theme":"Tema claro / escuro","Open in native app":"Abrir no app nativo","Key":"Chave","Switch language":"Trocar idioma","Tarkh server Bearer API key (tk-...)":"Chave API Bearer do servidor Tarkh (tk-...)","Connect":"Conectar","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"Copie a chave em Tarkh → Modelos → Compartilhar (USB-C / Desenvolvedor) ou abra a URL com #key=tk-...","Tablet tip: tap Share → Add to Home Screen for full screen.":"Dica para tablet: toque em Compartilhar → Adicionar à tela inicial para tela cheia.","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"Mensagem para seu servidor Tarkh… (Enter envia, Shift+Enter nova linha)","Send":"Enviar","Stop":"Parar","Copy":"Copiar","Copied ✓":"Copiado ✓","Response copied":"Resposta copiada","OFFLINE":"SEM CONEXÃO","ACTIVE":"ATIVO","STANDBY":"EM ESPERA","No model loaded":"Nenhum modelo carregado","Waiting for phone":"Aguardando celular","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"Conecte seu celular Tarkh via USB-C (adb -d forward tcp:8080 tcp:8080) e informe a chave Bearer se solicitada.","Server ready · RAM freed":"Servidor pronto · RAM liberada","Choose a model from the gallery to start local inference directly on your device.":"Escolha um modelo na galeria para iniciar a inferência local diretamente no seu dispositivo.","100% local inference. Zero cloud, conversations saved on your device.":"Inferência 100% local. Zero nuvem, conversas salvas no seu dispositivo.","Loading gallery…":"Carregando galeria…","Load":"Carregar","Loading…":"Carregando…","Download":"Baixar","Downloading on phone":"Baixando no celular","Download cancelled":"Download cancelado","Download interrupted":"Download interrompido","Download started on phone":"Download iniciado no celular","No GGUF installed yet. Download a model below.":"Nenhum GGUF instalado ainda. Baixe um modelo abaixo.","Loading model…":"Carregando modelo…","Model ready":"Modelo pronto","Load error":"Erro ao carregar","Download error":"Erro no download","No saved sessions.":"Nenhuma sessão salva.","Session received from host":"Sessão recebida do anfitrião","Session reclaimed on host":"Sessão retomada no anfitrião","Model unloaded · RAM freed":"Modelo descarregado · RAM liberada","API key required":"Chave API obrigatória","Settings saved":"Configurações salvas","Empty session":"Sessão vazia","Auto-sleep enabled on tab close":"Suspensão auto ativada ao fechar aba","Server kept active on tab close":"Servidor mantido ativo ao fechar aba","Opening in Tarkh app…":"Abrindo no app Tarkh…","Think: ON":"Pensar: ON","Think: OFF":"Pensar: OFF","Active":"Ativo","Installed on device":"Instalados no dispositivo","Recommended catalog":"Catálogo recomendado","Retry":"Tentar novamente","Enter API key":"Inserir chave API","Choose a model":"Escolher um modelo","New session":"Nova sessão","Connection error":"Erro de conexão","Delete":"Excluir"},"ru":{"Sessions":"Сессии","Saved sessions":"Сохранённые сессии","Stored on host device":"Хранится на хост-устройстве","Export as Markdown":"Экспорт в Markdown","Tarkh Model Gallery":"Галерея моделей Tarkh","Inspecting device…":"Проверка устройства…","Refresh":"Обновить","Close":"Закрыть","Cancel":"Отмена","Search models…":"Поиск моделей…","Context size":"Размер контекста","Active vocabulary":"Активный словарь","Latin (fast)":"Латиница (быстро)","Full (all scripts)":"Полный (все алфавиты)","All":"Все","Installed":"Установлены","Inference settings":"Настройки инференса","System prompt":"Системный промпт","Optional":"Необязательно","e.g. You are a concise and accurate technical assistant.":"напр., Ты лаконичный и точный технический ассистент.","Temperature":"Температура","Max tokens per response":"Макс. токенов в ответе","Reset":"Сбросить","Save":"Сохранить","Connecting to phone…":"Подключение к телефону…","Models":"Модели","Open model gallery":"Открыть галерею моделей","Reasoning mode":"Режим рассуждений","New conversation":"Новый диалог","Unload model and free RAM":"Выгрузить модель и освободить RAM","Unload model when tab closes":"Выгружать модель при закрытии вкладки","USB-C Server · Local storage":"Сервер USB-C · Локальное хранение","Auto-sleep: ON":"Автосон: ВКЛ","Auto-sleep: OFF":"Автосон: ВЫКЛ","Light / dark theme":"Светлая / тёмная тема","Open in native app":"Открыть в приложении","Key":"Ключ","Switch language":"Сменить язык","Tarkh server Bearer API key (tk-...)":"Ключ Bearer API сервера Tarkh (tk-...)","Connect":"Подключить","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"Скопируйте ключ в Tarkh → Модели → Поделиться (USB-C / Разработчик) или откройте URL с #key=tk-...","Tablet tip: tap Share → Add to Home Screen for full screen.":"Совет для планшета: нажмите «Поделиться» → «На экран Домой» для полноэкранного режима.","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"Сообщение серверу Tarkh… (Enter — отправить, Shift+Enter — перенос)","Send":"Отправить","Stop":"Стоп","Copy":"Копировать","Copied ✓":"Скопировано ✓","Response copied":"Ответ скопирован","OFFLINE":"ОФФЛАЙН","ACTIVE":"АКТИВЕН","STANDBY":"ОЖИДАНИЕ","No model loaded":"Модель не загружена","Waiting for phone":"Ожидание телефона","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"Подключите телефон Tarkh по USB-C (adb -d forward tcp:8080 tcp:8080), затем при запросе введите ключ Bearer.","Server ready · RAM freed":"Сервер готов · RAM освобождена","Choose a model from the gallery to start local inference directly on your device.":"Выберите модель из галереи, чтобы запустить локальный инференс прямо на устройстве.","100% local inference. Zero cloud, conversations saved on your device.":"100% локальный инференс. Без облака, диалоги хранятся на вашем устройстве.","Loading gallery…":"Загрузка галереи…","Load":"Загрузить","Loading…":"Загрузка…","Download":"Скачать","Downloading on phone":"Загрузка на телефоне","Download cancelled":"Загрузка отменена","Download interrupted":"Загрузка прервана","Download started on phone":"Загрузка запущена на телефоне","No GGUF installed yet. Download a model below.":"GGUF ещё не установлен. Скачайте модель ниже.","Loading model…":"Загрузка модели…","Model ready":"Модель готова","Load error":"Ошибка загрузки","Download error":"Ошибка загрузки","No saved sessions.":"Нет сохранённых сессий.","Session received from host":"Сессия получена с хоста","Session reclaimed on host":"Сессия возвращена на хост","Model unloaded · RAM freed":"Модель выгружена · RAM освобождена","API key required":"Требуется ключ API","Settings saved":"Настройки сохранены","Empty session":"Пустая сессия","Auto-sleep enabled on tab close":"Автосон при закрытии вкладки включён","Server kept active on tab close":"Сервер остаётся активным при закрытии вкладки","Opening in Tarkh app…":"Открытие в приложении Tarkh…","Think: ON":"Думать: ВКЛ","Think: OFF":"Думать: ВЫКЛ","Active":"Активен","Installed on device":"Установлено на устройстве","Recommended catalog":"Рекомендуемый каталог","Retry":"Повторить","Enter API key":"Введите ключ API","Choose a model":"Выберите модель","New session":"Новая сессия","Connection error":"Ошибка подключения","Delete":"Удалить"},"de":{"Sessions":"Sitzungen","Saved sessions":"Gespeicherte Sitzungen","Stored on host device":"Auf dem Host-Gerät gespeichert","Export as Markdown":"Als Markdown exportieren","Tarkh Model Gallery":"Tarkh-Modellgalerie","Inspecting device…":"Gerät wird geprüft…","Refresh":"Aktualisieren","Close":"Schließen","Cancel":"Abbrechen","Search models…":"Modelle suchen…","Context size":"Kontextgröße","Active vocabulary":"Aktives Vokabular","Latin (fast)":"Latein (schnell)","Full (all scripts)":"Vollständig (alle Schriften)","All":"Alle","Installed":"Installiert","Inference settings":"Inferenzeinstellungen","System prompt":"System-Prompt","e.g. You are a concise and accurate technical assistant.":"z. B. Du bist ein präziser und knapper technischer Assistent.","Temperature":"Temperatur","Max tokens per response":"Max. Token pro Antwort","Reset":"Zurücksetzen","Save":"Speichern","Connecting to phone…":"Verbinde mit Smartphone…","Models":"Modelle","Open model gallery":"Modellgalerie öffnen","Reasoning mode":"Denkmodus","New conversation":"Neue Unterhaltung","Unload model and free RAM":"Modell entladen & RAM freigeben","Unload model when tab closes":"Modell beim Schließen des Tabs entladen","USB-C Server · Local storage":"USB-C-Server · Lokaler Speicher","Auto-sleep: ON":"Auto-Ruhezustand: AN","Auto-sleep: OFF":"Auto-Ruhezustand: AUS","Light / dark theme":"Helles / dunkles Design","Open in native app":"In nativer App öffnen","Key":"Schlüssel","Switch language":"Sprache wechseln","Tarkh server Bearer API key (tk-...)":"Bearer-API-Schlüssel des Tarkh-Servers (tk-...)","Connect":"Verbinden","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"Kopiere den Schlüssel in Tarkh → Modelle → Teilen (USB-C / Entwickler) oder öffne die URL mit #key=tk-...","Tablet tip: tap Share → Add to Home Screen for full screen.":"Tablet-Tipp: Tippe auf Teilen → Zum Home-Bildschirm für Vollbild.","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"Nachricht an deinen Tarkh-Server… (Enter zum Senden, Shift+Enter für Zeilenumbruch)","Send":"Senden","Stop":"Stoppen","Copy":"Kopieren","Copied ✓":"Kopiert ✓","Response copied":"Antwort kopiert","ACTIVE":"AKTIV","STANDBY":"BEREITSCHAFT","No model loaded":"Kein Modell geladen","Waiting for phone":"Warte auf Smartphone","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"Verbinde dein Tarkh-Smartphone per USB-C (adb -d forward tcp:8080 tcp:8080) und gib bei Aufforderung den Bearer-Schlüssel ein.","Server ready · RAM freed":"Server bereit · RAM freigegeben","Choose a model from the gallery to start local inference directly on your device.":"Wähle ein Modell aus der Galerie, um die lokale Inferenz direkt auf deinem Gerät zu starten.","100% local inference. Zero cloud, conversations saved on your device.":"100 % lokale Inferenz. Keine Cloud, Unterhaltungen werden lokal gespeichert.","Loading gallery…":"Galerie wird geladen…","Load":"Laden","Loading…":"Wird geladen…","Download":"Herunterladen","Downloading on phone":"Lädt auf Smartphone","Download cancelled":"Download abgebrochen","Download interrupted":"Download unterbrochen","Download started on phone":"Download auf Smartphone gestartet","No GGUF installed yet. Download a model below.":"Noch kein GGUF installiert. Lade unten ein Modell herunter.","Loading model…":"Modell wird geladen…","Model ready":"Modell bereit","Load error":"Ladefehler","Download error":"Downloadfehler","No saved sessions.":"Keine gespeicherten Sitzungen.","Session received from host":"Sitzung vom Host empfangen","Session reclaimed on host":"Sitzung auf Host zurückgeholt","Model unloaded · RAM freed":"Modell entladen · RAM frei","API key required":"API-Schlüssel erforderlich","Settings saved":"Einstellungen gespeichert","Empty session":"Leere Sitzung","Auto-sleep enabled on tab close":"Auto-Ruhezustand beim Tab-Schließen aktiv","Server kept active on tab close":"Server bleibt beim Schließen aktiv","Opening in Tarkh app…":"Wird in Tarkh-App geöffnet…","Think: ON":"Denken: AN","Think: OFF":"Denken: AUS","Active":"Aktiv","Installed on device":"Auf dem Gerät installiert","Recommended catalog":"Empfohlener Katalog","Retry":"Erneut versuchen","Enter API key":"API-Schlüssel eingeben","Choose a model":"Modell wählen","New session":"Neue Sitzung","Connection error":"Verbindungsfehler","Delete":"Löschen"},"it":{"Sessions":"Sessioni","Saved sessions":"Sessioni salvate","Stored on host device":"Salvato sul dispositivo host","Export as Markdown":"Esporta come Markdown","Tarkh Model Gallery":"Galleria Modelli · Tarkh","Inspecting device…":"Analisi del dispositivo…","Refresh":"Aggiorna","Close":"Chiudi","Cancel":"Annulla","Search models…":"Cerca modelli…","Context size":"Dimensione contesto","Active vocabulary":"Vocabolario attivo","Latin (fast)":"Latino (veloce)","Full (all scripts)":"Completo (tutti gli alfabeti)","All":"Tutti","Installed":"Installati","Inference settings":"Impostazioni di inferenza","System prompt":"Prompt di sistema","Optional":"Opzionale","e.g. You are a concise and accurate technical assistant.":"Es. Sei un assistente tecnico conciso e preciso.","Temperature":"Temperatura","Max tokens per response":"Max token per risposta","Reset":"Ripristina","Save":"Salva","Connecting to phone…":"Connessione al telefono…","Models":"Modelli","Open model gallery":"Apri galleria modelli","Reasoning mode":"Modalità ragionamento","New conversation":"Nuova conversazione","Unload model and free RAM":"Libera modello e memoria RAM","Unload model when tab closes":"Libera il modello alla chiusura della scheda","USB-C Server · Local storage":"Server USB-C · Archiviazione locale","Auto-sleep: ON":"Standby auto: ON","Auto-sleep: OFF":"Standby auto: OFF","Light / dark theme":"Tema chiaro / scuro","Open in native app":"Apri nell’app nativa","Key":"Chiave","Switch language":"Cambia lingua","Tarkh server Bearer API key (tk-...)":"Chiave API Bearer server Tarkh (tk-...)","Connect":"Connetti","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"Copia la chiave in Tarkh → Modelli → Condividi (USB-C / Sviluppatore) o apri l’URL con #key=tk-...","Tablet tip: tap Share → Add to Home Screen for full screen.":"Consiglio tablet: tocca Condividi → Aggiungi a schermata Home per lo schermo intero.","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"Scrivi al tuo server Tarkh… (Invio per inviare, Maiusc+Invio a capo)","Send":"Invia","Stop":"Arresta","Copy":"Copia","Copied ✓":"Copiato ✓","Response copied":"Risposta copiata","ACTIVE":"ATTIVO","STANDBY":"IN ATTESA","No model loaded":"Nessun modello caricato","Waiting for phone":"In attesa del telefono","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"Collega il telefono Tarkh via USB-C (adb -d forward tcp:8080 tcp:8080), poi inserisci la chiave Bearer se richiesta.","Server ready · RAM freed":"Server pronto · RAM liberata","Choose a model from the gallery to start local inference directly on your device.":"Scegli un modello dalla galleria per avviare l’inferenza locale direttamente sul dispositivo.","100% local inference. Zero cloud, conversations saved on your device.":"Inferenza 100% locale. Zero cloud, conversazioni salvate sul dispositivo.","Loading gallery…":"Caricamento galleria…","Load":"Carica","Loading…":"Caricamento…","Download":"Scarica","Downloading on phone":"Download sul telefono in corso","Download cancelled":"Download annullato","Download interrupted":"Download interrotto","Download started on phone":"Download avviato sul telefono","No GGUF installed yet. Download a model below.":"Nessun GGUF installato. Scarica un modello qui sotto.","Loading model…":"Caricamento modello…","Model ready":"Modello pronto","Load error":"Errore di caricamento","Download error":"Errore di download","No saved sessions.":"Nessuna sessione salvata.","Session received from host":"Sessione ricevuta dall’host","Session reclaimed on host":"Sessione ripresa sull’host","Model unloaded · RAM freed":"Modello liberato · RAM libera","API key required":"Chiave API richiesta","Settings saved":"Impostazioni salvate","Empty session":"Sessione vuota","Auto-sleep enabled on tab close":"Standby auto attivo alla chiusura scheda","Server kept active on tab close":"Server attivo alla chiusura scheda","Opening in Tarkh app…":"Apertura nell’app Tarkh…","Think: ON":"Ragiona: ON","Think: OFF":"Ragiona: OFF","Active":"Attivo","Installed on device":"Installati sul dispositivo","Recommended catalog":"Catalogo consigliato","Retry":"Riprova","Enter API key":"Inserisci chiave API","Choose a model":"Scegli un modello","New session":"Nuova sessione","Connection error":"Errore di connessione","Delete":"Elimina"},"vi":{"Sessions":"Phiên làm việc","Saved sessions":"Phiên đã lưu","Stored on host device":"Lưu trên thiết bị máy chủ","Export as Markdown":"Xuất dạng Markdown","Tarkh Model Gallery":"Thư viện mô hình Tarkh","Inspecting device…":"Đang kiểm tra thiết bị…","Refresh":"Làm mới","Close":"Đóng","Cancel":"Hủy","Search models…":"Tìm mô hình…","Context size":"Kích thước ngữ cảnh","Active vocabulary":"Từ vựng hoạt động","Latin (fast)":"Latin (nhanh)","Full (all scripts)":"Đầy đủ (mọi bộ chữ)","All":"Tất cả","Installed":"Đã cài đặt","Inference settings":"Cài đặt suy luận","System prompt":"Prompt hệ thống","Optional":"Tùy chọn","e.g. You are a concise and accurate technical assistant.":"vd. Bạn là một trợ lý kỹ thuật ngắn gọn và chính xác.","Temperature":"Nhiệt độ","Max tokens per response":"Token tối đa mỗi phản hồi","Reset":"Đặt lại","Save":"Lưu","Connecting to phone…":"Đang kết nối tới điện thoại…","Models":"Mô hình","Open model gallery":"Mở thư viện mô hình","Reasoning mode":"Chế độ suy luận","New conversation":"Cuộc trò chuyện mới","Unload model and free RAM":"Gỡ mô hình và giải phóng RAM","Unload model when tab closes":"Gỡ mô hình khi đóng tab","USB-C Server · Local storage":"Máy chủ USB-C · Lưu cục bộ","Auto-sleep: ON":"Tự ngủ: BẬT","Auto-sleep: OFF":"Tự ngủ: TẮT","Light / dark theme":"Giao diện sáng / tối","Open in native app":"Mở trong ứng dụng gốc","Key":"Khóa","Switch language":"Đổi ngôn ngữ","Tarkh server Bearer API key (tk-...)":"Khóa API Bearer máy chủ Tarkh (tk-...)","Connect":"Kết nối","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"Sao chép khóa tại Tarkh → Mô hình → Chia sẻ (USB-C / Nhà phát triển) hoặc mở URL có #key=tk-...","Tablet tip: tap Share → Add to Home Screen for full screen.":"Mẹo máy tính bảng: chạm Chia sẻ → Thêm vào màn hình chính để xem toàn màn hình.","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"Nhắn tin tới máy chủ Tarkh… (Enter để gửi, Shift+Enter để xuống dòng)","Send":"Gửi","Stop":"Dừng","Copy":"Sao chép","Copied ✓":"Đã sao chép ✓","Response copied":"Đã sao chép phản hồi","OFFLINE":"NGOẠI TUYẾN","ACTIVE":"HOẠT ĐỘNG","STANDBY":"CHỜ","No model loaded":"Chưa nạp mô hình","Waiting for phone":"Đang chờ điện thoại","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"Kết nối điện thoại Tarkh qua USB-C (adb -d forward tcp:8080 tcp:8080), rồi nhập khóa Bearer nếu được yêu cầu.","Server ready · RAM freed":"Máy chủ sẵn sàng · RAM đã giải phóng","Choose a model from the gallery to start local inference directly on your device.":"Chọn một mô hình từ thư viện để bắt đầu suy luận cục bộ ngay trên thiết bị.","100% local inference. Zero cloud, conversations saved on your device.":"Suy luận 100% cục bộ. Không đám mây, trò chuyện lưu ngay trên thiết bị.","Loading gallery…":"Đang tải thư viện…","Load":"Nạp","Loading…":"Đang tải…","Download":"Tải xuống","Downloading on phone":"Đang tải trên điện thoại","Download cancelled":"Đã hủy tải xuống","Download interrupted":"Tải xuống bị gián đoạn","Download started on phone":"Đã bắt đầu tải trên điện thoại","No GGUF installed yet. Download a model below.":"Chưa cài GGUF nào. Hãy tải một mô hình bên dưới.","Loading model…":"Đang nạp mô hình…","Model ready":"Mô hình đã sẵn sàng","Load error":"Lỗi khi nạp","Download error":"Lỗi tải xuống","No saved sessions.":"Chưa có phiên nào được lưu.","Session received from host":"Đã nhận phiên từ máy chủ","Session reclaimed on host":"Đã thu hồi phiên về máy chủ","Model unloaded · RAM freed":"Đã gỡ mô hình · RAM đã giải phóng","API key required":"Cần có khóa API","Settings saved":"Đã lưu cài đặt","Empty session":"Phiên trống","Auto-sleep enabled on tab close":"Đã bật tự ngủ khi đóng tab","Server kept active on tab close":"Giữ máy chủ chạy khi đóng tab","Opening in Tarkh app…":"Đang mở trong ứng dụng Tarkh…","Think: ON":"Think: BẬT","Think: OFF":"Think: TẮT","Active":"Đang bật","Installed on device":"Đã cài trên thiết bị","Recommended catalog":"Danh mục đề xuất","Retry":"Thử lại","Enter API key":"Nhập khóa API","Choose a model":"Chọn mô hình","New session":"Phiên mới","Connection error":"Lỗi kết nối","Delete":"Xóa"},"id":{"Sessions":"Sesi","Saved sessions":"Sesi tersimpan","Stored on host device":"Tersimpan di perangkat host","Export as Markdown":"Ekspor sebagai Markdown","Tarkh Model Gallery":"Galeri Model Tarkh","Inspecting device…":"Memeriksa perangkat…","Refresh":"Segarkan","Close":"Tutup","Cancel":"Batal","Search models…":"Cari model…","Context size":"Ukuran konteks","Active vocabulary":"Kosakata aktif","Latin (fast)":"Latin (cepat)","Full (all scripts)":"Lengkap (semua aksara)","All":"Semua","Installed":"Terpasang","Inference settings":"Pengaturan inferensi","System prompt":"Prompt sistem","Optional":"Opsional","e.g. You are a concise and accurate technical assistant.":"mis. Anda adalah asisten teknis yang ringkas dan akurat.","Temperature":"Temperatur","Max tokens per response":"Token maks per respons","Reset":"Atur ulang","Save":"Simpan","Connecting to phone…":"Menghubungkan ke ponsel…","Models":"Model","Open model gallery":"Buka galeri model","Reasoning mode":"Mode penalaran","New conversation":"Percakapan baru","Unload model and free RAM":"Lepas model dan bebaskan RAM","Unload model when tab closes":"Lepas model saat tab ditutup","USB-C Server · Local storage":"Server USB-C · Penyimpanan lokal","Auto-sleep: ON":"Tidur otomatis: AKTIF","Auto-sleep: OFF":"Tidur otomatis: NONAKTIF","Light / dark theme":"Tema terang / gelap","Open in native app":"Buka di aplikasi asli","Key":"Kunci","Switch language":"Ganti bahasa","Tarkh server Bearer API key (tk-...)":"Kunci API Bearer server Tarkh (tk-...)","Connect":"Hubungkan","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"Salin kunci di Tarkh → Model → Bagikan (USB-C / Pengembang) atau buka URL dengan #key=tk-...","Tablet tip: tap Share → Add to Home Screen for full screen.":"Tips Tablet: ketuk Bagikan → Tambahkan ke Layar Utama untuk layar penuh.","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"Kirim pesan ke server Tarkh Anda… (Enter untuk kirim, Shift+Enter untuk baris baru)","Send":"Kirim","Stop":"Hentikan","Copy":"Salin","Copied ✓":"Disalin ✓","Response copied":"Respons disalin","OFFLINE":"LURING","ACTIVE":"AKTIF","STANDBY":"SIAGA","No model loaded":"Belum ada model dimuat","Waiting for phone":"Menunggu ponsel","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"Hubungkan ponsel Tarkh Anda melalui USB-C (adb -d forward tcp:8080 tcp:8080), lalu masukkan kunci Bearer jika diminta.","Server ready · RAM freed":"Server siap · RAM dibebaskan","Choose a model from the gallery to start local inference directly on your device.":"Pilih model dari galeri untuk memulai inferensi lokal langsung di perangkat Anda.","100% local inference. Zero cloud, conversations saved on your device.":"Inferensi 100% lokal. Tanpa cloud, percakapan tersimpan di perangkat Anda.","Loading gallery…":"Memuat galeri…","Load":"Muat","Loading…":"Memuat…","Download":"Unduh","Downloading on phone":"Mengunduh di ponsel","Download cancelled":"Unduhan dibatalkan","Download interrupted":"Unduhan terputus","Download started on phone":"Unduhan dimulai di ponsel","No GGUF installed yet. Download a model below.":"Belum ada GGUF terpasang. Unduh model di bawah ini.","Loading model…":"Memuat model…","Model ready":"Model siap","Load error":"Gagal memuat","Download error":"Kesalahan unduhan","No saved sessions.":"Belum ada sesi tersimpan.","Session received from host":"Sesi diterima dari host","Session reclaimed on host":"Sesi diambil kembali ke host","Model unloaded · RAM freed":"Model dilepas · RAM dibebaskan","API key required":"Kunci API diperlukan","Settings saved":"Pengaturan disimpan","Empty session":"Sesi kosong","Auto-sleep enabled on tab close":"Tidur otomatis aktif saat tab ditutup","Server kept active on tab close":"Server tetap aktif saat tab ditutup","Opening in Tarkh app…":"Membuka di aplikasi Tarkh…","Think: ON":"Think: AKTIF","Think: OFF":"Think: NONAKTIF","Active":"Aktif","Installed on device":"Terpasang di perangkat","Recommended catalog":"Katalog rekomendasi","Retry":"Coba lagi","Enter API key":"Masukkan kunci API","Choose a model":"Pilih model","New session":"Sesi baru","Connection error":"Kesalahan koneksi","Delete":"Hapus"},"th":{"Sessions":"เซสชัน","Saved sessions":"เซสชันที่บันทึกไว้","Stored on host device":"จัดเก็บบนอุปกรณ์โฮสต์","Export as Markdown":"ส่งออกเป็น Markdown","Tarkh Model Gallery":"คลังโมเดล Tarkh","Inspecting device…":"กำลังตรวจสอบอุปกรณ์…","Refresh":"รีเฟรช","Close":"ปิด","Cancel":"ยกเลิก","Search models…":"ค้นหาโมเดล…","Context size":"ขนาดบริบท","Active vocabulary":"ชุดคำศัพท์ที่ใช้งาน","Latin (fast)":"ละติน (เร็ว)","Full (all scripts)":"เต็มรูปแบบ (ทุกชุดตัวอักษร)","All":"ทั้งหมด","Installed":"ติดตั้งแล้ว","Inference settings":"ตั้งค่าการประมวลผล","System prompt":"พรอมต์ระบบ","Optional":"ไม่บังคับ","e.g. You are a concise and accurate technical assistant.":"เช่น คุณเป็นผู้ช่วยด้านเทคนิคที่กระชับและแม่นยำ","Temperature":"อุณหภูมิ","Max tokens per response":"โทเค็นสูงสุดต่อคำตอบ","Reset":"รีเซ็ต","Save":"บันทึก","Connecting to phone…":"กำลังเชื่อมต่อกับโทรศัพท์…","Models":"โมเดล","Open model gallery":"เปิดคลังโมเดล","Reasoning mode":"โหมดให้เหตุผล","New conversation":"การสนทนาใหม่","Unload model and free RAM":"ยกเลิกโหลดโมเดลและคืน RAM","Unload model when tab closes":"ยกเลิกโหลดโมเดลเมื่อปิดแท็บ","USB-C Server · Local storage":"เซิร์ฟเวอร์ USB-C · จัดเก็บในเครื่อง","Auto-sleep: ON":"พักอัตโนมัติ: เปิด","Auto-sleep: OFF":"พักอัตโนมัติ: ปิด","Light / dark theme":"ธีมสว่าง / มืด","Open in native app":"เปิดในแอปเนทีฟ","Key":"คีย์","Switch language":"สลับภาษา","Tarkh server Bearer API key (tk-...)":"คีย์ API Bearer เซิร์ฟเวอร์ Tarkh (tk-...)","Connect":"เชื่อมต่อ","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"คัดลอกคีย์ได้ที่ Tarkh → โมเดล → แชร์ (USB-C / นักพัฒนา) หรือเปิด URL ที่มี #key=tk-...","Tablet tip: tap Share → Add to Home Screen for full screen.":"เคล็ดลับแท็บเล็ต: แตะ แชร์ → เพิ่มลงในหน้าจอโฮม เพื่อใช้แบบเต็มจอ","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"ส่งข้อความถึงเซิร์ฟเวอร์ Tarkh… (กด Enter เพื่อส่ง, Shift+Enter เพื่อขึ้นบรรทัดใหม่)","Send":"ส่ง","Stop":"หยุด","Copy":"คัดลอก","Copied ✓":"คัดลอกแล้ว ✓","Response copied":"คัดลอกคำตอบแล้ว","OFFLINE":"ออฟไลน์","ACTIVE":"ใช้งาน","STANDBY":"สแตนด์บาย","No model loaded":"ยังไม่ได้โหลดโมเดล","Waiting for phone":"กำลังรอโทรศัพท์","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"เชื่อมต่อโทรศัพท์ Tarkh ผ่าน USB-C (adb -d forward tcp:8080 tcp:8080) แล้วป้อนคีย์ Bearer หากระบบถาม","Server ready · RAM freed":"เซิร์ฟเวอร์พร้อม · คืน RAM แล้ว","Choose a model from the gallery to start local inference directly on your device.":"เลือกโมเดลจากคลังเพื่อเริ่มประมวลผลในเครื่องได้ทันที","100% local inference. Zero cloud, conversations saved on your device.":"ประมวลผลในเครื่อง 100% ไม่ส่งขึ้นคลาวด์ บันทึกบทสนทนาไว้บนอุปกรณ์ของคุณ","Loading gallery…":"กำลังโหลดคลังโมเดล…","Load":"โหลด","Loading…":"กำลังโหลด…","Download":"ดาวน์โหลด","Downloading on phone":"กำลังดาวน์โหลดบนโทรศัพท์","Download cancelled":"ยกเลิกการดาวน์โหลดแล้ว","Download interrupted":"การดาวน์โหลดถูกขัดจังหวะ","Download started on phone":"เริ่มดาวน์โหลดบนโทรศัพท์แล้ว","No GGUF installed yet. Download a model below.":"ยังไม่ได้ติดตั้งไฟล์ GGUF ดาวน์โหลดโมเดลได้ด้านล่าง","Loading model…":"กำลังโหลดโมเดล…","Model ready":"โมเดลพร้อมใช้งาน","Load error":"โหลดผิดพลาด","Download error":"ดาวน์โหลดผิดพลาด","No saved sessions.":"ยังไม่มีเซสชันที่บันทึกไว้","Session received from host":"ได้รับเซสชันจากโฮสต์แล้ว","Session reclaimed on host":"เรียกคืนเซสชันกลับมาที่โฮสต์แล้ว","Model unloaded · RAM freed":"ยกเลิกโหลดโมเดลแล้ว · คืน RAM แล้ว","API key required":"จำเป็นต้องใช้คีย์ API","Settings saved":"บันทึกการตั้งค่าแล้ว","Empty session":"เซสชันว่าง","Auto-sleep enabled on tab close":"เปิดพักเครื่องอัตโนมัติเมื่อปิดแท็บ","Server kept active on tab close":"เปิดเซิร์ฟเวอร์ค้างไว้เมื่อปิดแท็บ","Opening in Tarkh app…":"กำลังเปิดในแอป Tarkh…","Think: ON":"Think: เปิด","Think: OFF":"Think: ปิด","Active":"ใช้งานอยู่","Installed on device":"ติดตั้งบนอุปกรณ์","Recommended catalog":"แค็ตตาล็อกแนะนำ","Retry":"ลองใหม่","Enter API key":"ป้อนคีย์ API","Choose a model":"เลือกโมเดล","New session":"เซสชันใหม่","Connection error":"การเชื่อมต่อผิดพลาด","Delete":"ลบ"},"hi":{"Sessions":"सत्र","Saved sessions":"सहेजे गए सत्र","Stored on host device":"होस्ट डिवाइस पर सहेजे गए","Export as Markdown":"Markdown के रूप में एक्सपोर्ट करें","Tarkh Model Gallery":"Tarkh मॉडल गैलरी","Inspecting device…":"डिवाइस की जांच हो रही है…","Refresh":"रीफ़्रेश करें","Close":"बंद करें","Cancel":"रद्द करें","Search models…":"मॉडल खोजें…","Context size":"कॉन्टेक्स्ट आकार","Active vocabulary":"सक्रिय शब्दावली","Latin (fast)":"लैटिन (तेज़)","Full (all scripts)":"पूर्ण (सभी लिपियां)","All":"सभी","Installed":"इंस्टॉल किया गया","Inference settings":"इनफ़रेंस सेटिंग्स","System prompt":"सिस्टम प्रॉम्प्ट","Optional":"वैकल्पिक","e.g. You are a concise and accurate technical assistant.":"उदा. आप एक संक्षिप्त और सटीक तकनीकी सहायक हैं।","Temperature":"तापमान","Max tokens per response":"प्रति उत्तर अधिकतम टोकन","Reset":"रीसेट करें","Save":"सहेजें","Connecting to phone…":"फ़ोन से कनेक्ट हो रहा है…","Models":"मॉडल","Open model gallery":"मॉडल गैलरी खोलें","Reasoning mode":"रीज़निंग मोड","New conversation":"नई बातचीत","Unload model and free RAM":"मॉडल अनलोड करें और RAM खाली करें","Unload model when tab closes":"टैब बंद होने पर मॉडल अनलोड करें","USB-C Server · Local storage":"USB-C सर्वर · लोकल स्टोरेज","Auto-sleep: ON":"ऑटो-स्लीप: चालू","Auto-sleep: OFF":"ऑटो-स्लीप: बंद","Light / dark theme":"लाइट / डार्क थीम","Open in native app":"नेटिव ऐप में खोलें","Key":"कुंजी","Switch language":"भाषा बदलें","Tarkh server Bearer API key (tk-...)":"Tarkh सर्वर Bearer API कुंजी (tk-...)","Connect":"कनेक्ट करें","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"Tarkh → मॉडल → शेयर (USB-C / डेवलपर) से कुंजी कॉपी करें या #key=tk-... वाला URL खोलें","Tablet tip: tap Share → Add to Home Screen for full screen.":"टैबलेट टिप: फ़ुल स्क्रीन के लिए शेयर → होम स्क्रीन पर जोड़ें पर टैप करें।","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"अपने Tarkh सर्वर को संदेश लिखें… (भेजने के लिए Enter, नई लाइन के लिए Shift+Enter)","Send":"भेजें","Stop":"रोकें","Copy":"कॉपी करें","Copied ✓":"कॉपी हो गया ✓","Response copied":"उत्तर कॉपी हो गया","OFFLINE":"ऑफ़लाइन","ACTIVE":"सक्रिय","STANDBY":"स्टैंडबाय","No model loaded":"कोई मॉडल लोड नहीं है","Waiting for phone":"फ़ोन की प्रतीक्षा हो रही है","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"अपने Tarkh फ़ोन को USB-C (adb -d forward tcp:8080 tcp:8080) से कनेक्ट करें, फिर पूछे जाने पर Bearer कुंजी दर्ज करें।","Server ready · RAM freed":"सर्वर तैयार · RAM खाली हुई","Choose a model from the gallery to start local inference directly on your device.":"सीधे अपने डिवाइस पर लोकल इनफ़रेंस शुरू करने के लिए गैलरी से कोई मॉडल चुनें।","100% local inference. Zero cloud, conversations saved on your device.":"100% लोकल इनफ़रेंस। कोई क्लाउड नहीं, बातचीत सीधे आपके डिवाइस पर सहेजी जाती है।","Loading gallery…":"गैलरी लोड हो रही है…","Load":"लोड करें","Loading…":"लोड हो रहा है…","Download":"डाउनलोड करें","Downloading on phone":"फ़ोन पर डाउनलोड हो रहा है","Download cancelled":"डाउनलोड रद्द किया गया","Download interrupted":"डाउनलोड बाधित हुआ","Download started on phone":"फ़ोन पर डाउनलोड शुरू हो गया","No GGUF installed yet. Download a model below.":"अभी कोई GGUF इंस्टॉल नहीं है। नीचे से कोई मॉडल डाउनलोड करें।","Loading model…":"मॉडल लोड हो रहा है…","Model ready":"मॉडल तैयार है","Load error":"लोडिंग त्रुटि","Download error":"डाउनलोड त्रुटि","No saved sessions.":"कोई सहेजा गया सत्र नहीं है।","Session received from host":"होस्ट से सत्र प्राप्त हुआ","Session reclaimed on host":"होस्ट पर सत्र वापस लिया गया","Model unloaded · RAM freed":"मॉडल अनलोड हो गया · RAM खाली हो गई","API key required":"API कुंजी आवश्यक है","Settings saved":"सेटिंग्स सहेजी गईं","Empty session":"खाली सत्र","Auto-sleep enabled on tab close":"टैब बंद होने पर ऑटो-स्लीप सक्रिय","Server kept active on tab close":"टैब बंद होने पर सर्वर सक्रिय रखा गया","Opening in Tarkh app…":"Tarkh ऐप में खुल रहा है…","Think: ON":"Think: चालू","Think: OFF":"Think: बंद","Active":"सक्रिय","Installed on device":"डिवाइस पर इंस्टॉल किए गए","Recommended catalog":"अनुशंसित कैटलॉग","Retry":"पुनः प्रयास करें","Enter API key":"API कुंजी दर्ज करें","Choose a model":"मॉडल चुनें","New session":"नया सत्र","Connection error":"कनेक्शन त्रुटि","Delete":"हटाएं"},"ar":{"Sessions":"الجلسات","Saved sessions":"الجلسات المحفوظة","Stored on host device":"محفوظة على الجهاز المضيف","Export as Markdown":"تصدير بصيغة Markdown","Tarkh Model Gallery":"معرض نماذج Tarkh","Inspecting device…":"جارٍ فحص الجهاز…","Refresh":"تحديث","Close":"إغلاق","Cancel":"إلغاء","Search models…":"ابحث عن النماذج…","Context size":"حجم السياق","Active vocabulary":"المفردات النشطة","Latin (fast)":"اللاتينية (سريع)","Full (all scripts)":"كامل (كل الأبجديات)","All":"الكل","Installed":"مثبّت","Inference settings":"إعدادات الاستدلال","System prompt":"موجّه النظام","Optional":"اختياري","e.g. You are a concise and accurate technical assistant.":"مثال: أنت مساعد تقني موجز ودقيق.","Temperature":"الحرارة","Max tokens per response":"الحد الأقصى للتوكنات في كل رد","Reset":"إعادة ضبط","Save":"حفظ","Connecting to phone…":"جارٍ الاتصال بالهاتف…","Models":"النماذج","Open model gallery":"فتح معرض النماذج","Reasoning mode":"وضع التفكير","New conversation":"حوار جديد","Unload model and free RAM":"تفريغ النموذج وتحرير RAM","Unload model when tab closes":"تفريغ النموذج عند إغلاق التبويب","USB-C Server · Local storage":"خادم USB-C · تخزين محلي","Auto-sleep: ON":"السكون التلقائي: مفعّل","Auto-sleep: OFF":"السكون التلقائي: متوقف","Light / dark theme":"المظهر الفاتح / الداكن","Open in native app":"فتح في التطبيق الأصلي","Key":"المفتاح","Switch language":"تغيير اللغة","Tarkh server Bearer API key (tk-...)":"مفتاح Bearer API لخادم Tarkh (tk-...)","Connect":"اتصال","Copy the key in Tarkh → Models → Share (USB-C / Developer) or open the URL with #key=tk-...":"انسخ المفتاح من Tarkh ← النماذج ← مشاركة (USB-C / المطوّر) أو افتح رابط URL مع #key=tk-...","Tablet tip: tap Share → Add to Home Screen for full screen.":"نصيحة للجهاز اللوحي: اضغط «مشاركة» ← «إضافة إلى الشاشة الرئيسية» لملء الشاشة.","Message your Tarkh server… (Enter to send, Shift+Enter for newline)":"راسل خادم Tarkh… (Enter للإرسال، Shift+Enter لسطر جديد)","Send":"إرسال","Stop":"إيقاف","Copy":"نسخ","Copied ✓":"تم النسخ ✓","Response copied":"تم نسخ الرد","OFFLINE":"غير متصل","ACTIVE":"نشط","STANDBY":"استعداد","No model loaded":"لا يوجد نموذج محمّل","Waiting for phone":"بانتظار الهاتف","Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.":"صل هاتف Tarkh عبر USB-C (adb -d forward tcp:8080 tcp:8080)، ثم أدخل مفتاح Bearer إذا طُلب منك.","Server ready · RAM freed":"الخادم جاهز · تحررت ذاكرة RAM","Choose a model from the gallery to start local inference directly on your device.":"اختر نموذجاً من المعرض لبدء الاستدلال المحلي مباشرة على جهازك.","100% local inference. Zero cloud, conversations saved on your device.":"استدلال محلي 100%. دون سحابة، تُحفظ المحادثات على جهازك.","Loading gallery…":"جارٍ تحميل المعرض…","Load":"تحميل","Loading…":"جارٍ التحميل…","Download":"تنزيل","Downloading on phone":"جارٍ التنزيل على الهاتف","Download cancelled":"تم إلغاء التنزيل","Download interrupted":"انقطع التنزيل","Download started on phone":"بدأ التنزيل على الهاتف","No GGUF installed yet. Download a model below.":"لا يوجد ملف GGUF مثبّت بعد. نزّل نموذجاً أدناه.","Loading model…":"جارٍ تحميل النموذج…","Model ready":"النموذج جاهز","Load error":"خطأ في التحميل","Download error":"خطأ في التنزيل","No saved sessions.":"لا توجد جلسات محفوظة.","Session received from host":"تم استلام الجلسة من المضيف","Session reclaimed on host":"تمت استعادة الجلسة على المضيف","Model unloaded · RAM freed":"تم تفريغ النموذج · تحررت ذاكرة RAM","API key required":"مفتاح API مطلوب","Settings saved":"تم حفظ الإعدادات","Empty session":"جلسة فارغة","Auto-sleep enabled on tab close":"تفعيل السكون التلقائي عند إغلاق التبويب","Server kept active on tab close":"يبقى الخادم نشطاً عند إغلاق التبويب","Opening in Tarkh app…":"جارٍ الفتح في تطبيق Tarkh…","Think: ON":"التفكير: مفعّل","Think: OFF":"التفكير: متوقف","Active":"نشط","Installed on device":"مثبّت على الجهاز","Recommended catalog":"الدليل الموصى به","Retry":"إعادة المحاولة","Enter API key":"أدخل مفتاح API","Choose a model":"اختر نموذجاً","New session":"جلسة جديدة","Connection error":"خطأ في الاتصال","Delete":"حذف"}};
+function detectTarkhLang() {
+  const saved = localStorage.getItem('tarkh_lang');
+  if (saved && (saved === 'en' || TARKH_I18N[saved])) return saved;
+  const nav = (navigator.language || 'en').replace('_', '-').toLowerCase();
+  if (nav.startsWith('zh')) {
+    if (nav.includes('hant') || nav.includes('-tw') || nav.includes('-hk') || nav.includes('-mo')) return 'zh-Hant';
+    return 'zh';
+  }
+  const base = nav.split('-')[0];
+  return (base === 'en' || TARKH_I18N[base]) ? base : 'en';
+}
+let curLang = detectTarkhLang();
+function tr(key) {
+  if (curLang === 'en') return key;
+  const tbl = TARKH_I18N[curLang];
+  return (tbl && tbl[key]) ? tbl[key] : key;
+}
+function applyI18nDom() {
+  document.documentElement.lang = curLang;
+  document.documentElement.dir = curLang === 'ar' ? 'rtl' : 'ltr';
+  const sel = document.getElementById('langSelect');
+  if (sel && sel.value !== curLang) sel.value = curLang;
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    el.textContent = tr(el.dataset.i18n);
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+    el.placeholder = tr(el.dataset.i18nPlaceholder);
+  });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    el.title = tr(el.dataset.i18nTitle);
+  });
+  document.querySelectorAll('[data-i18n-aria]').forEach(el => {
+    el.setAttribute('aria-label', tr(el.dataset.i18nAria));
+  });
+}
+
 let apiKey = localStorage.getItem('tarkh_key') || '';
 const queryParams = new URLSearchParams(location.search);
 
@@ -321,14 +359,14 @@ function applyTheme(t) {
 applyTheme(localStorage.getItem('tarkh_theme') || '');
 
 let modelId = '';
-let hostDeviceName = 'Appareil Tarkh';
+let hostDeviceName = 'Tarkh';
 let thinkOn = localStorage.getItem('tarkh_think') === '1';
 let autoUnload = true;
 let engineRunning = false;
 let serverReachable = false;
 let suppressAutoUnloadOnce = false;
 let currentSessionId = 'web-' + Date.now();
-let currentTitle = 'Nouvelle session';
+let currentTitle = tr('New session');
 let historyMsgs = [];
 let savedSessions = [];
 let modelsData = null;
@@ -348,7 +386,7 @@ let maxTokens = parseInt(localStorage.getItem('tarkh_maxtok') || '2048', 10);
 
 $('keyInput').value = apiKey;
 $('thinkBtn').classList.toggle('on', thinkOn);
-$('thinkBtn').textContent = thinkOn ? 'Think: ON' : 'Think: OFF';
+$('thinkBtn').textContent = thinkOn ? tr('Think: ON') : tr('Think: OFF');
 
 function showToast(msg) {
   const el = $('toast');
@@ -394,7 +432,7 @@ function renderMd(raw) {
     const lbl = lang ? esc(lang) : 'code';
     blocks.push(
       '<div class="codewrap"><div class="codehead"><span>' + lbl + '</span>' +
-      '<button type="button" class="sm copy-code" data-code="' + esc(clean) + '">Copier</button></div>' +
+      '<button type="button" class="sm copy-code" data-code="' + esc(clean) + '">' + tr('Copy') + '</button></div>' +
       '<pre><code>' + esc(clean) + '</code></pre></div>'
     );
     return '\x00BLK' + idx + '\x00';
@@ -490,22 +528,22 @@ function syncHeader() {
   $('newBtn').disabled = !serverReachable;
   $('shutdownBtn').disabled = !ready;
   $('autoUnloadBtn').disabled = !serverReachable;
-  $('modelsBtn').textContent = ready ? ('⊞ ' + shortModelName(modelId)) : '⊞ Modèles';
+  $('modelsBtn').textContent = ready ? ('⊞ ' + shortModelName(modelId)) : ('⊞ ' + tr('Models'));
   $('modelsBtn').classList.toggle('primary', serverReachable && !engineRunning);
   if (!serverReachable) {
     $('dot').className = 'dot sleep';
-    $('roleBadge').textContent = 'HORS LIGNE';
+    $('roleBadge').textContent = tr('OFFLINE');
     $('roleBadge').className = 'badge';
   } else if (engineRunning) {
     $('dot').className = 'dot ok';
-    $('roleBadge').textContent = 'ACTIF';
+    $('roleBadge').textContent = tr('ACTIVE');
     $('roleBadge').className = 'badge live';
     $('status').textContent = hostDeviceName + ' · ' + shortModelName(modelId || 'quanta-local');
   } else {
     $('dot').className = 'dot idle';
-    $('roleBadge').textContent = 'VEILLE';
+    $('roleBadge').textContent = tr('STANDBY');
     $('roleBadge').className = 'badge warn';
-    $('status').textContent = hostDeviceName + ' · Aucun modèle chargé';
+    $('status').textContent = hostDeviceName + ' · ' + tr('No model loaded');
   }
 }
 
@@ -521,7 +559,7 @@ function buildAssistantHtml(m, idx) {
       })()
     : '';
   const acts = !m.streaming ? (
-    '<button type="button" class="sm copy-msg" data-idx="' + idx + '">Copier</button>' +
+    '<button type="button" class="sm copy-msg" data-idx="' + idx + '">' + tr('Copy') + '</button>' +
     (idx === historyMsgs.length - 1 ? '<button type="button" class="sm regen-msg">↻</button>' : '')
   ) : '';
   const meta = (m.meta || hitHtml || acts)
@@ -538,8 +576,8 @@ function render(forceScroll = false) {
   if (!serverReachable) {
     box.innerHTML =
       '<div class="sleep-card">' +
-      '<h2>En attente du téléphone</h2>' +
-      '<p>Connectez votre téléphone Tarkh en USB-C (<code>adb -d forward tcp:8080 tcp:8080</code>) ou Wi-Fi, puis entrez la clé Bearer si demandée.</p>' +
+      '<h2>' + tr('Waiting for phone') + '</h2>' +
+      '<p>' + tr('Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.') + '</p>' +
       '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">' +
       '<button id="wakeBtn" class="primary">Reconnecter</button>' +
       '<button id="openKeyBtn">Clé API</button>' +
@@ -551,8 +589,8 @@ function render(forceScroll = false) {
   if (!engineRunning) {
     box.innerHTML =
       '<div class="sleep-card">' +
-      '<h2>Serveur prêt · RAM libérée</h2>' +
-      '<p>Connecté à <b>' + esc(hostDeviceName) + '</b>. Choisissez un modèle dans la galerie pour démarrer l\'inférence locale directement sur l\'appareil.</p>' +
+      '<h2>' + tr('Server ready · RAM freed') + '</h2>' +
+      '<p><b>' + esc(hostDeviceName) + '</b> — ' + tr('Choose a model from the gallery to start local inference directly on your device.') + '</p>' +
       '<button id="pickModelCta" class="primary">⊞ Ouvrir la Galerie des modèles</button>' +
       '</div>';
     if ($('pickModelCta')) $('pickModelCta').onclick = () => openModelsModal();
@@ -562,11 +600,10 @@ function render(forceScroll = false) {
     box.innerHTML =
       '<div class="empty">' +
       '<h2>Tarkh Continuity</h2>' +
-      '<p>Inférence 100 % locale sur <b>' + esc(hostDeviceName) + '</b> avec <b>' + esc(modelId) + '</b>. Zéro cloud, conversations sauvegardées sur l\'appareil.</p>' +
+      '<p><b>' + esc(hostDeviceName) + '</b> · <b>' + esc(modelId) + '</b> — ' + tr('100% local inference. Zero cloud, conversations saved on your device.') + '</p>' +
       '<div class="empty-actions">' +
-      '<button class="sm" data-quick="Écris une fonction Python propre pour parser un CSV avec guillemets échappés.">Code Python</button>' +
-      '<button class="sm" data-quick="Explique en 3 points concis comment fonctionne le décodage spéculatif sur mobile.">Expliquer</button>' +
-      '<button class="sm" id="emptyGalleryBtn">⊞ Changer de modèle</button>' +
+      '<button class="sm" data-quick="Write a clean Python function to parse CSV with escaped quotes.">Python</button>' +
+      '<button class="sm" id="emptyGalleryBtn">⊞ ' + tr('Choose a model') + '</button>' +
       '</div>' +
       '<div class="standby"><span class="dot ok"></span> ' + esc(modelId) + '</div>' +
       '</div>';
@@ -587,15 +624,15 @@ $('chat').addEventListener('click', e => {
   const cp = e.target.closest('.copy-code');
   if (cp) {
     navigator.clipboard.writeText(cp.dataset.code || '').then(() => {
-      cp.textContent = 'Copié ✓';
-      setTimeout(() => { cp.textContent = 'Copier'; }, 1400);
+      cp.textContent = tr('Copied ✓');
+      setTimeout(() => { cp.textContent = tr('Copy'); }, 1400);
     });
     return;
   }
   const cm = e.target.closest('.copy-msg');
   if (cm) {
     const m = historyMsgs[+cm.dataset.idx];
-    if (m) navigator.clipboard.writeText(splitThink(m.content, m.reasoning).c || m.content || '').then(() => showToast('Réponse copiée'));
+    if (m) navigator.clipboard.writeText(splitThink(m.content, m.reasoning).c || m.content || '').then(() => showToast(tr('Response copied')));
     return;
   }
   if (e.target.closest('.regen-msg') && !abortCtrl && historyMsgs.length >= 2) {
@@ -659,7 +696,7 @@ function fitBadge(minRam, totalRam) {
 function renderModelsModal() {
   const body = $('modelsBody');
   if (!modelsData) {
-    body.innerHTML = '<div style="text-align:center;padding:24px;color:var(--muted)">Chargement de la galerie…</div>';
+    body.innerHTML = '<div style="text-align:center;padding:24px;color:var(--muted)">' + tr('Loading gallery…') + '</div>';
     return;
   }
   const d = modelsData;
@@ -670,12 +707,12 @@ function renderModelsModal() {
     const pct = dl.total > 0 ? Math.min(100, Math.round((dl.bytes / dl.total) * 100)) : 0;
     const mb = (dl.bytes / 1048576).toFixed(1);
     const tot = dl.total > 0 ? ' / ' + (dl.total / 1048576).toFixed(0) + ' Mo (' + pct + '%)' : ' Mo';
-    $('dlText').textContent = 'Téléchargement sur le téléphone : ' + dl.fileName + ' · ' + mb + tot;
+    $('dlText').textContent = tr('Downloading on phone') + ': ' + dl.fileName + ' · ' + mb + tot;
     $('dlBar').style.width = pct + '%';
     $('dlBanner').classList.remove('hidden');
   } else {
     $('dlBanner').classList.add('hidden');
-    if (dl.error) showToast('Téléchargement interrompu : ' + dl.error);
+    if (dl.error) showToast(tr('Download interrupted') + ': ' + dl.error);
   }
 
   const q = ($('modelSearch').value || '').trim().toLowerCase();
@@ -699,7 +736,7 @@ function renderModelsModal() {
         const isLoading = loadingModelId === m.id;
         const btn = m.active
           ? '<button class="sm on" disabled>Actif ✓</button>'
-          : '<button class="sm primary load-model-btn" data-id="' + esc(m.id) + '" ' + (loadingModelId ? 'disabled' : '') + '>' + (isLoading ? '<span class="spinner"></span> Chargement…' : 'Charger') + '</button>';
+          : '<button class="sm primary load-model-btn" data-id="' + esc(m.id) + '" ' + (loadingModelId ? 'disabled' : '') + '>' + (isLoading ? '<span class="spinner"></span> ' + tr('Loading…') + '' : tr('Load')) + '</button>';
         return '<div class="mcard' + (m.active ? ' active' : '') + '">' +
           '<div class="mcard-top"><div class="mcard-name">' + esc(m.name) + '</div>' +
           '<span class="badge">' + m.sizeGb.toFixed(2) + ' Go</span></div>' +
@@ -718,9 +755,9 @@ function renderModelsModal() {
         actionBtn = '<button class="sm on" disabled>Actif ✓</button>';
       } else if (c.installedId) {
         const isLoading = loadingModelId === c.installedId;
-        actionBtn = '<button class="sm primary load-model-btn" data-id="' + esc(c.installedId) + '" ' + (loadingModelId ? 'disabled' : '') + '>' + (isLoading ? '<span class="spinner"></span> Chargement…' : 'Charger') + '</button>';
+        actionBtn = '<button class="sm primary load-model-btn" data-id="' + esc(c.installedId) + '" ' + (loadingModelId ? 'disabled' : '') + '>' + (isLoading ? '<span class="spinner"></span> ' + tr('Loading…') + '' : tr('Load')) + '</button>';
       } else if (c.directDownload) {
-        actionBtn = '<button class="sm dl-model-btn" data-url="' + esc(c.url) + '" data-fn="' + esc(c.fileName) + '" ' + (dl.active ? 'disabled' : '') + '>↓ Télécharger</button>';
+        actionBtn = '<button class="sm dl-model-btn" data-url="' + esc(c.url) + '" data-fn="' + esc(c.fileName) + '" ' + (dl.active ? 'disabled' : '') + '>↓ ' + tr('Download') + '</button>';
       } else {
         actionBtn = '<a href="' + esc(c.url) + '" target="_blank" rel="noopener" style="text-decoration:none"><button type="button" class="sm">Hugging Face ↗</button></a>';
       }
@@ -741,7 +778,7 @@ $('modelsBody').addEventListener('click', async e => {
     const id = loadBtn.dataset.id;
     loadingModelId = id;
     renderModelsModal();
-    showToast('Chargement du modèle sur ' + hostDeviceName + '…');
+    showToast(tr('Loading model…') + ' (' + hostDeviceName + ')');
     try {
       const r = await fetch('/tarkh/models/load', {
         method: 'POST',
@@ -754,10 +791,10 @@ $('modelsBody').addEventListener('click', async e => {
       engineRunning = true;
       closeModals();
       render(true);
-      showToast('Modèle prêt : ' + shortModelName(modelId));
+      showToast(tr('Model ready') + ': ' + shortModelName(modelId));
       await fetchModels();
     } catch (err) {
-      showToast('Erreur chargement : ' + (err.message || err));
+      showToast(tr('Load error') + ': ' + (err.message || err));
     } finally {
       loadingModelId = null;
       renderModelsModal();
@@ -774,11 +811,11 @@ $('modelsBody').addEventListener('click', async e => {
       });
       const j = await r.json();
       if (!r.ok || !j.ok) throw new Error(j.error || ('HTTP ' + r.status));
-      showToast('Téléchargement lancé sur le téléphone');
+      showToast(tr('Download started on phone'));
       await fetchModels();
       startDlPoll();
     } catch (err) {
-      showToast('Erreur téléchargement : ' + (err.message || err));
+      showToast(tr('Download error') + ': ' + (err.message || err));
     }
   }
 });
@@ -811,7 +848,7 @@ function closeModals() {
 function renderSessionsDrawer() {
   const list = $('sessionList');
   if (!savedSessions.length) {
-    list.innerHTML = '<div style="padding:18px;color:var(--muted);font-size:13px;text-align:center">Aucune session sauvegardée.</div>';
+    list.innerHTML = '<div style="padding:18px;color:var(--muted);font-size:13px;text-align:center">' + tr('No saved sessions.') + '</div>';
     return;
   }
   list.innerHTML = savedSessions.map(s => {
@@ -888,7 +925,7 @@ async function persistSessionOnServer() {
 // ── Continuity & SSE ─────────────────────────────────────────────────────────
 function updateAutoUnloadUi() {
   const b = $('autoUnloadBtn');
-  b.textContent = 'Auto-veille : ' + (autoUnload ? 'ON' : 'OFF');
+  b.textContent = autoUnload ? tr('Auto-sleep: ON') : tr('Auto-sleep: OFF');
   b.classList.toggle('on', autoUnload);
 }
 
@@ -910,7 +947,7 @@ function applyHandoffPayload(data) {
   }
   render(true);
   triggerSweepIn();
-  showToast('Session reçue depuis ' + hostDeviceName);
+  showToast(tr('Session received from host') + ' (' + hostDeviceName + ')');
   setTimeout(() => { if ($('input')) $('input').focus(); }, 350);
 }
 
@@ -955,12 +992,12 @@ function connectEvents() {
       if (typeof d.autoUnloadOnExit === 'boolean') { autoUnload = d.autoUnloadOnExit; updateAutoUnloadUi(); }
     } catch (_) {}
   });
-  es.addEventListener('reclaimed', () => showToast('Session reprise sur ' + hostDeviceName));
+  es.addEventListener('reclaimed', () => showToast(tr('Session reclaimed on host') + ' (' + hostDeviceName + ')'));
   es.addEventListener('shutdown', () => {
     engineRunning = false;
     modelId = '';
     render();
-    showToast('Modèle déchargé · RAM libérée');
+    showToast(tr('Model unloaded · RAM freed'));
   });
 }
 
@@ -971,7 +1008,7 @@ async function checkServer(silent = false) {
       serverReachable = false;
       engineRunning = false;
       if (!silent) {
-        $('status').textContent = 'Clé API requise';
+        $('status').textContent = tr('API key required');
         $('keybar').classList.remove('hidden');
         render();
       }
@@ -1038,7 +1075,7 @@ async function sendMsg() {
   historyMsgs.push(asst);
   const asstIdx = historyMsgs.length - 1;
   render(true);
-  abortCtrl = new AbortController(); $('send').textContent = 'Stop';
+  abortCtrl = new AbortController(); $('send').textContent = tr('Stop');
   const t0 = performance.now(); let firstTokAt = 0; let toks = 0;
   try {
     const msgs = [];
@@ -1095,7 +1132,7 @@ async function sendMsg() {
     if (e.name !== 'AbortError') asst.content += '\n[Erreur: ' + e.message + ']';
   } finally {
     if (streamRaf) { cancelAnimationFrame(streamRaf); streamRaf = 0; }
-    asst.streaming = false; abortCtrl = null; $('send').textContent = 'Envoyer'; render(false);
+    asst.streaming = false; abortCtrl = null; $('send').textContent = tr('Send'); render(false);
     persistSessionOnServer();
   }
 }
@@ -1113,10 +1150,10 @@ window.addEventListener('keydown', e => { if (e.key === 'Escape') closeModals();
 $('send').onclick = sendMsg;
 $('input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMsg(); } });
 $('input').addEventListener('input', e => { e.target.style.height = 'auto'; e.target.style.height = Math.min(160, e.target.scrollHeight) + 'px'; });
-$('newBtn').onclick = () => { if (abortCtrl) abortCtrl.abort(); currentSessionId = 'web-' + Date.now(); currentTitle = 'Nouvelle session'; historyMsgs = []; render(true); };
+$('newBtn').onclick = () => { if (abortCtrl) abortCtrl.abort(); currentSessionId = 'web-' + Date.now(); currentTitle = tr('New session'); historyMsgs = []; render(true); };
 $('keyBtn').onclick = () => $('keybar').classList.toggle('hidden');
 $('saveKey').onclick = () => { apiKey = $('keyInput').value.trim(); localStorage.setItem('tarkh_key', apiKey); checkServer().then(ok => { if (ok) connectEvents(); }); };
-$('thinkBtn').onclick = () => { thinkOn = !thinkOn; localStorage.setItem('tarkh_think', thinkOn ? '1' : '0'); $('thinkBtn').classList.toggle('on', thinkOn); $('thinkBtn').textContent = thinkOn ? 'Think: ON' : 'Think: OFF'; };
+$('thinkBtn').onclick = () => { thinkOn = !thinkOn; localStorage.setItem('tarkh_think', thinkOn ? '1' : '0'); $('thinkBtn').classList.toggle('on', thinkOn); $('thinkBtn').textContent = thinkOn ? tr('Think: ON') : tr('Think: OFF'); };
 $('shutdownBtn').onclick = shutdownPhoneServer;
 $('drawerBtn').onclick = () => toggleDrawer(true);
 $('closeDrawer').onclick = () => closeModals();
@@ -1132,7 +1169,7 @@ $('ramChips').addEventListener('click', e => {
   renderModelsModal();
 });
 $('cancelDlBtn').onclick = async () => {
-  try { await fetch('/tarkh/models/download', { method: 'DELETE', headers: authHeaders() }); showToast('Téléchargement annulé'); fetchModels(); } catch (_) {}
+  try { await fetch('/tarkh/models/download', { method: 'DELETE', headers: authHeaders() }); showToast(tr('Download cancelled')); fetchModels(); } catch (_) {}
 };
 $('settingsBtn').onclick = openSettingsModal;
 $('closeSettingsBtn').onclick = closeModals;
@@ -1145,14 +1182,14 @@ $('saveSettingsBtn').onclick = () => {
   localStorage.setItem('tarkh_temp', String(temperature));
   localStorage.setItem('tarkh_maxtok', String(maxTokens));
   closeModals();
-  showToast('Paramètres enregistrés');
+  showToast(tr('Settings saved'));
 };
 $('resetSettingsBtn').onclick = () => {
   sysPrompt = ''; temperature = 0.7; maxTokens = 2048;
   $('sysPromptInput').value = ''; $('tempRange').value = '0.7'; $('tempVal').textContent = '0.70'; $('maxTokInput').value = '2048';
 };
 $('exportMdBtn').onclick = () => {
-  if (!historyMsgs.length) { showToast('Session vide'); return; }
+  if (!historyMsgs.length) { showToast(tr('Empty session')); return; }
   const md = '# ' + currentTitle + '\n\n' + historyMsgs.map(m => '## ' + (m.role === 'user' ? 'Utilisateur' : ('Tarkh (' + (modelId || 'local') + ')')) + '\n\n' + (m.content || '')).join('\n\n---\n\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown;charset=utf-8' }));
@@ -1174,7 +1211,7 @@ $('autoUnloadBtn').onclick = async () => {
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ enabled: autoUnload })
     });
-    showToast(autoUnload ? 'Auto-veille activée à la fermeture' : 'Serveur gardé actif à la fermeture');
+    showToast(autoUnload ? tr('Auto-sleep enabled on tab close') : tr('Server kept active on tab close'));
   } catch (_) {}
 };
 $('openAppBtn').onclick = () => {
@@ -1182,7 +1219,7 @@ $('openAppBtn').onclick = () => {
   const deep = 'tarkh://handoff?v=1&name=' + encodeURIComponent(hostDeviceName) + '&model=' + encodeURIComponent(modelId) + '&wifi=' + encodeURIComponent(ep) + (apiKey ? '&key=' + encodeURIComponent(apiKey) : '');
   suppressAutoUnloadOnce = true;
   setTimeout(() => { suppressAutoUnloadOnce = false; }, 3500);
-  showToast('Ouverture dans l\'app Tarkh…');
+  showToast(tr('Opening in Tarkh app…'));
   location.href = deep;
 };
 
@@ -1192,6 +1229,9 @@ if (isIosSafari && !window.navigator.standalone && !localStorage.getItem('tarkh_
 }
 $('closeTip').onclick = () => { localStorage.setItem('tarkh_tip_ok', '1'); $('pwaTip').classList.add('hidden'); };
 
+$('langSelect').onchange = e => { curLang = e.target.value; localStorage.setItem('tarkh_lang', curLang); applyI18nDom(); updateAutoUnloadUi(); $('thinkBtn').textContent = thinkOn ? tr('Think: ON') : tr('Think: OFF'); render(false); };
+applyI18nDom();
+updateAutoUnloadUi();
 render();
 if (queryParams.get('handoff') === '1') triggerSweepIn();
 checkServer().then(ok => { if (ok) { connectEvents(); fetchModels(); } });

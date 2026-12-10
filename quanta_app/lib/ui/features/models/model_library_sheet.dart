@@ -83,8 +83,7 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
     final accent = isDark ? const Color(0xFF74C69D) : const Color(0xFF2D6A4F);
-    final isFr = Localizations.maybeLocaleOf(context)?.languageCode == 'fr' ||
-        context.tr('en', 'fr') == 'fr';
+    final lang = context.appLanguage;
 
     final filtered = ModelCatalog.filter(
       deviceNominalRamGb: _deviceNominalRamGb,
@@ -196,9 +195,10 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        isFr
-                            ? '≤ ${deviceTier.safeModelBudgetGb.toStringAsFixed(1)} Go'
-                            : '≤ ${deviceTier.safeModelBudgetGb.toStringAsFixed(1)} GB',
+                        lang.text(
+                          '≤ ${deviceTier.safeModelBudgetGb.toStringAsFixed(1)} GB',
+                          '≤ ${deviceTier.safeModelBudgetGb.toStringAsFixed(1)} Go',
+                        ),
                         style: TextStyle(
                           fontFamily: 'monospace',
                           fontSize: 10.5,
@@ -303,7 +303,7 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
               ModelCapability.fast,
               ModelCapability.coding,
             ])
-              _capChip(context, cap, isFr ? cap.labelFr : cap.labelEn),
+              _capChip(context, cap, cap.label(lang)),
           ],
         ),
       ),
@@ -419,7 +419,7 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
             emptyView()
           else ...[
             for (final item in filtered) ...[
-              _modelCard(context, item, isFr, accent),
+              _modelCard(context, item, lang, accent),
               const SizedBox(height: 8),
             ],
             if (widget.dropFolder != null && widget.dropFolder!.isNotEmpty)
@@ -455,7 +455,7 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                           return _dropHintCard(context);
                         }
                         final item = filtered[index];
-                        return _modelCard(context, item, isFr, accent);
+                        return _modelCard(context, item, lang, accent);
                       },
                     ),
             ),
@@ -523,16 +523,14 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
   Widget _modelCard(
     BuildContext context,
     CatalogModel item,
-    bool isFr,
+    AppLanguage lang,
     Color accent,
   ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final fit = item.fitForNominalRam(_effectiveEvalRamGb);
     final installed = item.matchInstalled(widget.installedModels);
-    final archLabel = isFr
-        ? item.architecture.labelFr
-        : item.architecture.labelEn;
+    final archLabel = item.architecture.label(lang);
 
     final (fitLabel, fitBg, fitFg) = switch (fit) {
       ModelFit.recommended => (
@@ -630,11 +628,14 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
             children: [
               _specPill(
                 context,
-                '${item.quantLabel} · ${item.sizeLabel(isFr)}',
+                '${item.quantLabel} · ${item.sizeLabelFor(lang)}',
               ),
               _specPill(
                 context,
-                isFr ? 'RAM min. ${item.minRamGb} Go' : 'Min ${item.minRamGb} GB RAM',
+                lang.text(
+                  'Min ${item.minRamGb} GB RAM',
+                  'RAM min. ${item.minRamGb} Go',
+                ),
               ),
               if (item.architecture == ModelArchitecture.moe)
                 _specPill(context, 'MoE'),
@@ -649,9 +650,7 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
-                    isFr
-                        ? (item.benchmarkBadgeFr ?? item.benchmarkBadgeEn!)
-                        : item.benchmarkBadgeEn!,
+                    item.benchmarkBadge(lang)!,
                     style: TextStyle(
                       fontSize: 10.5,
                       fontWeight: FontWeight.w700,
@@ -665,7 +664,7 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
 
           // Summary
           Text(
-            isFr ? item.summaryFr : item.summaryEn,
+            item.summary(lang),
             style: theme.textTheme.bodySmall?.copyWith(
               color: scheme.onSurface.withValues(alpha: 0.88),
               height: 1.32,
