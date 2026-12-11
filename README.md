@@ -307,3 +307,9 @@ python3 bin/tarkh-bridge.py --self-test
 # 4. Run Flutter static analysis (0 issues), test suite (78/78 PASS), and slim <20 MB ARM64 APK build
 cd quanta_app && flutter analyze && flutter test && flutter build apk --release --split-per-abi --target-platform android-arm64
 ```
+
+## Community forks
+
+Community-maintained variants (not endorsed by this repository):
+
+- [Tarkh 中文友好版 — Simplified-Chinese friendly fork](https://github.com/zjh1934/tarkh-zh): default zh-CN interface and system prompt, Chinese web-search templates, repetition-loop guard, prebuilt arm64 APK. Based on `v1.3.1`; engine and model weights unchanged.
