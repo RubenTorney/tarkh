@@ -259,14 +259,20 @@ jobs:
           ls -ld build/ios/iphonesimulator/Runner.app
 
           echo "=== Verifying native quanta_* C-ABI symbols in iphonesimulator Runner Mach-O ==="
-          nm -gU build/ios/iphonesimulator/Runner.app/Runner | grep -E "quanta_"
+          # Xcode 16+ ENABLE_DEBUG_DYLIB=YES puts Debug app symbols in Runner.debug.dylib (loaded into Runner process).
+          SIM_MACHO="build/ios/iphonesimulator/Runner.app/Runner"
+          if [ -f "build/ios/iphonesimulator/Runner.app/Runner.debug.dylib" ]; then
+            SIM_MACHO="build/ios/iphonesimulator/Runner.app/Runner.debug.dylib"
+          fi
+          echo "Inspecting Mach-O: ${SIM_MACHO}"
+          nm -gU "${SIM_MACHO}" | grep -E "quanta_"
           for sym in quanta_start_server_embedded quanta_stop_server_embedded quanta_server_is_running quanta_server_port quanta_last_error quanta_engine_version; do
-            nm -gU build/ios/iphonesimulator/Runner.app/Runner | grep -Eq "_${sym}$" || {
-              echo "FATAL: Required native FFI symbol _${sym} missing or stripped from iphonesimulator Runner binary!"
+            nm -gU "${SIM_MACHO}" | grep -Eq "_${sym}$" || {
+              echo "FATAL: Required native FFI symbol _${sym} missing or stripped from ${SIM_MACHO}!"
               exit 1
             }
           done
-          echo "PASS: All 6 native quanta_* FFI symbols present in iphonesimulator/Runner.app/Runner"
+          echo "PASS: All 6 native quanta_* FFI symbols present in ${SIM_MACHO}"
 
       - name: Upload Apple app bundles (unsigned iOS IPA + macOS .app)
         uses: actions/upload-artifact@v4
