@@ -1,0 +1,158 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+// Tarkh v2.1 Sprint-3B DFlash-2 Sliding Context Ring (FP16) + Bidirectional Block Attention (FP32)!
+// Matches Qwen4Dflash2Drafter::run_block_attention() (HD=128, NH/NKV GQA, window sliding mask).
+// Dispatch: gx = B * NH (1 WG per (block token b, Q-head h)).
+// local_size_x = 128 = 4 virtual 32-lane groups (grp = tid >> 5 in 0..3, lx = tid & 31 in 0..31).
+// Each lane owns 4 dims (1 vec4 = 2 packed FP16 words = 8 bytes -> 100% coalesced 256B loads!).
+// 32-lane XOR shuffle reduction (1,2,4,8,16) -> 100% wave32 & wave64 safe!
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly  buffer Vec4Ptr  { vec4  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer Vec4Out  { vec4  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 8)  readonly  buffer Uvec2Ptr { uvec2 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)  readonly  buffer IntPtr   { int   v[]; };
+
+layout(push_constant) uniform PC {
+    uvec2    q_ptr;      // vec4[B * NH * 32]
+    uvec2    kb_ptr;     // vec4[B * NKV * 32]
+    uvec2    vb_ptr;     // vec4[B * NKV * 32]
+    uvec2    kr_ptr;     // uvec2[NKV * kRing * 32] (FP16x4 per uvec2)
+    uvec2    vr_ptr;     // uvec2[NKV * kRing * 32]
+    uvec2    rpos_ptr;   // int32[kRing]
+    uvec2    ao_ptr;     // vec4[B * NH * 32]
+    uint     B;
+    uint     NH;
+    uint     NKV;
+    uint     anchor_pos;
+    uint     window;
+    uint     kRing;
+} pc;
+
+shared float s_m[4];
+shared float s_se[4];
+shared vec4  s_acc[4][32]; // 2 KiB SMEM!
+
+void main() {
+    const uint wg = gl_WorkGroupID.x;
+    const uint b  = wg / pc.NH;
+    const uint h  = wg % pc.NH;
+    if (b >= pc.B) return;
+
+    const uint gqa = pc.NH / pc.NKV;
+    const uint kvh = h / gqa;
+
+    const uint tid = gl_LocalInvocationID.x;
+    const uint grp = tid >> 5u; // 0..3
+    const uint lx  = tid & 31u; // 0..31 (4 dims/lane -> 128 dims total!)
+
+    const float scale = 0.08838834764831845; // 1 / sqrt(128)
+    const vec4 qv = Vec4Ptr(pc.q_ptr).v[(b * pc.NH + h) * 32u + lx] * scale;
+
+    vec4 acc = vec4(0.0);
+    float m  = -1e30;
+    float se = 0.0;
+
+    // 1. Sliding context ring [lo .. anchor_pos - 1]
+    const int apos = int(pc.anchor_pos);
+    const int win  = int(pc.window);
+    const int lo   = max(0, apos - (win - 1));
+    const int min_j = apos + int(b) - win; // jpos must be strictly > min_j!
+    const int nctx = apos - lo;
+
+    if (nctx > 0) {
+        Uvec2Ptr KR = Uvec2Ptr(pc.kr_ptr);
+        Uvec2Ptr VR = Uvec2Ptr(pc.vr_ptr);
+        IntPtr   RP = IntPtr(pc.rpos_ptr);
+        const uint kvh_base = kvh * pc.kRing;
+
+        for (int k = int(grp); k < nctx; k += 4) {
+            const int jpos = lo + k;
+            if (jpos <= min_j) continue;
+            const uint slot = uint(jpos) % pc.kRing;
+            if (RP.v[slot] != jpos) continue;
+
+            const uint ridx = (kvh_base + slot) * 32u + lx;
+            const uvec2 kp = KR.v[ridx];
+            const vec4 kv = vec4(unpackHalf2x16(kp.x), unpackHalf2x16(kp.y));
+
+            float sc = dot(qv, kv);
+            sc += subgroupShuffleXor(sc, 1u);
+            sc += subgroupShuffleXor(sc, 2u);
+            sc += subgroupShuffleXor(sc, 4u);
+            sc += subgroupShuffleXor(sc, 8u);
+            sc += subgroupShuffleXor(sc, 16u);
+
+            float w = 0.0;
+            if (sc > m) {
+                const float rs = exp(m - sc);
+                se = se * rs + 1.0;
+                acc *= rs;
+                m = sc;
+                w = 1.0;
+            } else if (sc > m - 20.0) {
+                w = exp(sc - m);
+                se += w;
+            }
+            if (w > 0.0) {
+                const uvec2 vp = VR.v[ridx];
+                const vec4 vv = vec4(unpackHalf2x16(vp.x), unpackHalf2x16(vp.y));
+                acc += vv * w;
+            }
+        }
+    }
+
+    // 2. Bidirectional block keys [0 .. B - 1]
+    Vec4Ptr KB = Vec4Ptr(pc.kb_ptr);
+    Vec4Ptr VB = Vec4Ptr(pc.vb_ptr);
+    for (uint kb = grp; kb < pc.B; kb += 4u) {
+        const uint bidx = (kb * pc.NKV + kvh) * 32u + lx;
+        const vec4 kv = KB.v[bidx];
+        float sc = dot(qv, kv);
+        sc += subgroupShuffleXor(sc, 1u);
+        sc += subgroupShuffleXor(sc, 2u);
+        sc += subgroupShuffleXor(sc, 4u);
+        sc += subgroupShuffleXor(sc, 8u);
+        sc += subgroupShuffleXor(sc, 16u);
+
+        float w = 0.0;
+        if (sc > m) {
+            const float rs = exp(m - sc);
+            se = se * rs + 1.0;
+            acc *= rs;
+            m = sc;
+            w = 1.0;
+        } else if (sc > m - 20.0) {
+            w = exp(sc - m);
+            se += w;
+        }
+        if (w > 0.0) {
+            acc += VB.v[bidx] * w;
+        }
+    }
+
+    // 3. Exact 4-group online log-sum-exp merge
+    if (lx == 0u) {
+        s_m[grp]  = m;
+        s_se[grp] = se;
+    }
+    s_acc[grp][lx] = acc;
+    barrier();
+
+    if (grp == 0u) {
+        const float mmax = max(max(s_m[0], s_m[1]), max(s_m[2], s_m[3]));
+        const float c0 = (s_se[0] > 0.0) ? exp(s_m[0] - mmax) : 0.0;
+        const float c1 = (s_se[1] > 0.0) ? exp(s_m[1] - mmax) : 0.0;
+        const float c2 = (s_se[2] > 0.0) ? exp(s_m[2] - mmax) : 0.0;
+        const float c3 = (s_se[3] > 0.0) ? exp(s_m[3] - mmax) : 0.0;
+        const float inv_se = 1.0 / max(s_se[0] * c0 + s_se[1] * c1 + s_se[2] * c2 + s_se[3] * c3, 1e-12);
+        const vec4 merged = (s_acc[0][lx] * c0 + s_acc[1][lx] * c1 + s_acc[2][lx] * c2 + s_acc[3][lx] * c3) * inv_se;
+        Vec4Out(pc.ao_ptr).v[(b * pc.NH + h) * 32u + lx] = merged;
+    }
+}

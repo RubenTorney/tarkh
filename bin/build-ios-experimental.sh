@@ -91,6 +91,12 @@ echo "[quanta_core/macosx] Building native Apple Silicon CLI, test_kernels & tes
   "${ROOT_DIR}/quanta_core/test_tarkh_hbcq.cpp" \
   -o "${OUT_DIR}/macosx/test_tarkh_hbcq"
 
+"${MAC_CXX}" -std=c++20 -O3 -fno-fast-math -Wall -Wextra \
+  -arch arm64 -isysroot "${MAC_SDK}" -mmacosx-version-min=14.0 \
+  -march=armv8.2-a+dotprod+fp16 \
+  "${ROOT_DIR}/quanta_core/test_sam_drafter.cpp" \
+  -o "${OUT_DIR}/macosx/test_sam_drafter"
+
 echo "[quanta_core/macosx] Running native Apple Silicon test_kernels (incl. TARKH-VQ 0-ULP parity)..."
 "${OUT_DIR}/macosx/test_kernels"
 
@@ -99,6 +105,9 @@ echo "[quanta_core/macosx] Running native Apple Silicon test_tarkh_fmt (TARKH-VQ
 
 echo "[quanta_core/macosx] Running native Apple Silicon test_tarkh_hbcq (TARKH002 Pure-Binary 0-ULP)..."
 "${OUT_DIR}/macosx/test_tarkh_hbcq"
+
+echo "[quanta_core/macosx] Running native Apple Silicon test_sam_drafter (Suffix Automaton exact parity)..."
+"${OUT_DIR}/macosx/test_sam_drafter"
 
 echo "[quanta_core/macosx] Verifying C-ABI static link & Tarkh-Turbo v17.4 struct smoke test..."
 cat > "${OUT_DIR}/macosx/c_api_smoke.c" <<'EOF'

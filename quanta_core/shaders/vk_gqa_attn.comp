@@ -1,0 +1,184 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_EXT_spirv_intrinsics : require
+
+// Tarkh v2.1 Sprint-3C GQA Online Flash-Decoding with Native OpSDot DP4A + 64-bit Vectorized KV Loads (BDA):
+//   - nh=16, nkv=2 (gqa=8), dh=256 (8 blocks x 32).
+//   - Dispatch: wg_x = B * 16 (1 WG per (token t, Q-head h)).
+//   - 64-bit uvec2 loads for Q, K, and V (halves KV load instructions!) + lean 3-shfl block-sum reduction!
+//   - Supports BOTH Q8_0 V (v_q4 == 0) AND Q4_0 V (v_q4 == 1, --kv-k8v4)!
+//   Adreno 750 safe: strict subgroup & compile-time specialization hygiene.
+
+spirv_instruction(extensions = ["SPV_KHR_integer_dot_product"], capabilities = [6018, 6019], id = 4450)
+int sdot4x8(int x, int y, spirv_literal int packed_format);
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer UintPtr  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly  buffer Uvec2Ptr { uvec2 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer FloatOut { float v[]; };
+
+struct GqaLayerDesc {
+    uint64_t q_norm;
+    uint64_t k_norm;
+    uint64_t kv_kd;
+    uint64_t kv_kq;
+    uint64_t kv_vd;
+    uint64_t kv_vq;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer GqaTablePtr {
+    GqaLayerDesc g[];
+};
+
+layout(push_constant) uniform PC {
+    uvec2    gqa_table;
+    uvec2    q_full;    // float[B, 16 * 512] (gate at +256)
+    uvec2    q_qd;      // float[B, 16, 8] (Q8_0 scale * 1/sqrt(256))
+    uvec2    q_qq;      // uvec2[B, 16, 32]
+    uvec2    attn_out;  // float[B, 16 * 256]
+    uint     kv_idx;    // 0..9
+    uint     B;         // 1..8
+    uint     pos0;      // causal prefix length before this batch
+    uint     v_q4;      // 0=Q8_0, 1=Q4_0
+} pc;
+
+shared float s_m[4];
+shared float s_se[4];
+shared float s_acc[4][256]; // 4 KiB SMEM!
+
+float sigmoid_safe(float x) {
+    if (x < -80.0) return 0.0;
+    if (x >  80.0) return 1.0;
+    return 1.0 / (1.0 + exp(-x));
+}
+
+void main() {
+    const uint wg  = gl_WorkGroupID.x;
+    const uint t   = wg >> 4u;
+    const uint h   = wg & 15u;
+    if (t >= pc.B) return;
+
+    const uint hk = h >> 3u; // gqa = 16 / 2 = 8
+    const uint seq_len = pc.pos0 + t + 1u;
+
+    const uint tid = gl_LocalInvocationID.x;
+    const uint grp = tid >> 5u; // 0..3 (4 parallel KV-token groups!)
+    const uint lx  = tid & 31u; // 0..31 (32 lanes covering 256 dims -> 8 dims/lane!)
+    const uint blk = lx >> 2u;  // 0..7 (Q8_0/Q4_0 block index)
+    const uint sub = lx & 3u;   // 0..3 (which 8 dims inside the 32-elem block)
+
+    const GqaLayerDesc desc = GqaTablePtr(pc.gqa_table).g[pc.kv_idx];
+    UintPtr  KvKd = UintPtr(desc.kv_kd);
+    Uvec2Ptr KvKq = Uvec2Ptr(desc.kv_kq);
+    UintPtr  KvVd = UintPtr(desc.kv_vd);
+    Uvec2Ptr KvVq = Uvec2Ptr(desc.kv_vq);
+
+    // Load this lane's 8 quantized Q dims & block scale ONCE into registers!
+    const uint q_head = t * 16u + h;
+    const uvec2 qq = Uvec2Ptr(pc.q_qq).v[q_head * 32u + lx];
+    const float qd = FloatPtr(pc.q_qd).v[q_head * 8u + blk];
+
+    float acc0 = 0.0, acc1 = 0.0, acc2 = 0.0, acc3 = 0.0;
+    float acc4 = 0.0, acc5 = 0.0, acc6 = 0.0, acc7 = 0.0;
+    float m = -1e30;
+    float se = 0.0;
+
+    for (uint s = grp; s < seq_len; s += 4u) {
+        const uint kv_slot = s * 2u + hk;
+
+        // 1. Q·K dot product via native hardware OpSDot DP4A (single 64-bit uvec2 load!)
+        const uvec2 kq = KvKq.v[kv_slot * 32u + lx];
+        int dp = sdot4x8(int(qq.x), int(kq.x), 0) + sdot4x8(int(qq.y), int(kq.y), 0);
+        // Sum within the 4 lanes of the same 32-elem block (all 4 lanes hold identical dp!)
+        dp += subgroupShuffleXor(dp, 1u);
+        dp += subgroupShuffleXor(dp, 2u);
+        const vec2 kd2 = unpackHalf2x16(KvKd.v[kv_slot * 4u + (blk >> 1u)]);
+        const float kd = ((blk & 1u) == 0u) ? kd2.x : kd2.y;
+        // Every lane in the 4-lane block already has the exact same sc_blk -> ONLY 3 shuffles across 8 blocks!
+        float sc = float(dp) * (qd * kd);
+        sc += subgroupShuffleXor(sc, 4u);
+        sc += subgroupShuffleXor(sc, 8u);
+        sc += subgroupShuffleXor(sc, 16u);
+
+        // 2. Online softmax weight update
+        float w = 0.0;
+        if (sc > m) {
+            const float rs = exp(m - sc);
+            se = se * rs + 1.0;
+            acc0 *= rs; acc1 *= rs; acc2 *= rs; acc3 *= rs;
+            acc4 *= rs; acc5 *= rs; acc6 *= rs; acc7 *= rs;
+            m = sc;
+            w = 1.0;
+        } else if (sc > m - 20.0) {
+            w = exp(sc - m);
+            se += w;
+        }
+
+        // 3. Dequantize & accumulate V (Q8_0 or Q4_0, single 64-bit uvec2 load!)
+        if (w > 0.0) {
+            const vec2 vd2 = unpackHalf2x16(KvVd.v[kv_slot * 4u + (blk >> 1u)]);
+            const float wvd = w * (((blk & 1u) == 0u) ? vd2.x : vd2.y);
+            if (pc.v_q4 == 0u) {
+                const uvec2 vq = KvVq.v[kv_slot * 32u + lx];
+                const int vq0 = int(vq.x);
+                const int vq1 = int(vq.y);
+                acc0 += wvd * float(bitfieldExtract(vq0,  0, 8));
+                acc1 += wvd * float(bitfieldExtract(vq0,  8, 8));
+                acc2 += wvd * float(bitfieldExtract(vq0, 16, 8));
+                acc3 += wvd * float(bitfieldExtract(vq0, 24, 8));
+                acc4 += wvd * float(bitfieldExtract(vq1,  0, 8));
+                acc5 += wvd * float(bitfieldExtract(vq1,  8, 8));
+                acc6 += wvd * float(bitfieldExtract(vq1, 16, 8));
+                acc7 += wvd * float(bitfieldExtract(vq1, 24, 8));
+            } else {
+                const uint sh = (sub >= 2u) ? 4u : 0u;
+                const uvec2 wv = KvVq.v[kv_slot * 16u + (blk << 1u) + (sub & 1u)];
+                acc0 += wvd * float(int((wv.x >> ( 0u + sh)) & 0xFu) - 8);
+                acc1 += wvd * float(int((wv.x >> ( 8u + sh)) & 0xFu) - 8);
+                acc2 += wvd * float(int((wv.x >> (16u + sh)) & 0xFu) - 8);
+                acc3 += wvd * float(int((wv.x >> (24u + sh)) & 0xFu) - 8);
+                acc4 += wvd * float(int((wv.y >> ( 0u + sh)) & 0xFu) - 8);
+                acc5 += wvd * float(int((wv.y >> ( 8u + sh)) & 0xFu) - 8);
+                acc6 += wvd * float(int((wv.y >> (16u + sh)) & 0xFu) - 8);
+                acc7 += wvd * float(int((wv.y >> (24u + sh)) & 0xFu) - 8);
+            }
+        }
+    }
+
+    // Store group partial (m, se, acc[256]) to SMEM and do exact 4-group log-sum-exp merge!
+    if (lx == 0u) {
+        s_m[grp]  = m;
+        s_se[grp] = se;
+    }
+    const uint d0 = lx * 8u;
+    s_acc[grp][d0 + 0u] = acc0; s_acc[grp][d0 + 1u] = acc1;
+    s_acc[grp][d0 + 2u] = acc2; s_acc[grp][d0 + 3u] = acc3;
+    s_acc[grp][d0 + 4u] = acc4; s_acc[grp][d0 + 5u] = acc5;
+    s_acc[grp][d0 + 6u] = acc6; s_acc[grp][d0 + 7u] = acc7;
+    barrier();
+
+    const float mmax = max(max(s_m[0], s_m[1]), max(s_m[2], s_m[3]));
+    const float c0 = (s_se[0] > 0.0) ? exp(s_m[0] - mmax) : 0.0;
+    const float c1 = (s_se[1] > 0.0) ? exp(s_m[1] - mmax) : 0.0;
+    const float c2 = (s_se[2] > 0.0) ? exp(s_m[2] - mmax) : 0.0;
+    const float c3 = (s_se[3] > 0.0) ? exp(s_m[3] - mmax) : 0.0;
+    const float inv_se = 1.0 / max(s_se[0] * c0 + s_se[1] * c1 + s_se[2] * c2 + s_se[3] * c3, 1e-12);
+    const float k0 = c0 * inv_se, k1 = c1 * inv_se, k2 = c2 * inv_se, k3 = c3 * inv_se;
+
+    FloatPtr QFull = FloatPtr(pc.q_full);
+    FloatOut AOut  = FloatOut(pc.attn_out);
+    const uint gate_base = q_head * 512u + 256u;
+    const uint out_base  = q_head * 256u;
+
+    for (uint pass = 0u; pass < 2u; ++pass) {
+        const uint d = tid + pass * 128u;
+        const float merged = s_acc[0][d] * k0 + s_acc[1][d] * k1 + s_acc[2][d] * k2 + s_acc[3][d] * k3;
+        AOut.v[out_base + d] = merged * sigmoid_safe(QFull.v[gate_base + d]);
+    }
+}

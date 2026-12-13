@@ -4000,11 +4000,26 @@ public:
         return *this;
     }
 
+    bool preload_in_progress() const {
+        return preload_active_.load(std::memory_order_acquire) &&
+               preload_pause_depth_.load(std::memory_order_acquire) == 0;
+    }
+
+    void pause_preload() noexcept {
+        preload_pause_depth_.fetch_add(1, std::memory_order_acq_rel);
+    }
+
+    void resume_preload() noexcept {
+        const int prev = preload_pause_depth_.fetch_sub(1, std::memory_order_acq_rel);
+        if (prev <= 1) preload_pause_depth_.store(0, std::memory_order_release);
+    }
+
     void stop_preload() {
         preload_stop_.store(true, std::memory_order_release);
         if (preload_thread_.joinable()) {
             preload_thread_.join();
         }
+        preload_active_.store(false, std::memory_order_release);
         preload_stop_.store(false, std::memory_order_release);
     }
 
@@ -4253,17 +4268,24 @@ public:
             static_cast<double>(mem_avail_b) / 1048576.0,
             skip_experts ? "quanta-pool-tier0"
                          : (skip_phase2_experts ? "tier0-only-jetsam-safe"
-                                                : (full_ram_fit ? "full-ram" : "smart-hotset")));
+                                                : (full_ram_fit ? "full-ram" : "tier0+zipf-demand")));
 
-        // Phase 2: MoE experts (async background thread by default, or sync if QUANTA_PRELOAD_SYNC=1)
-        if (!skip_phase2_experts && !tier1.empty() && rem_budget >= (32ULL << 20)) {
+        // Phase 2: MoE experts (only when 100% of experts fit in RAM budget, or forced via QUANTA_PRELOAD_SYNC=1).
+        // Sprint-6B: On partial-RAM MoEs (!full_ram_fit, e.g. 8.8 GiB Qwen4 on 12 GB mobile), linear Phase 2
+        // blindly streams cold L0..L24 experts and evicts warm Zipf-hot L25..L39 experts + Tier 0 weights!
+        // Keeping Phase 1 sync Tier-0 (33 ms) + OS Zipf demand paging eliminates 1,800+ majflt thrash -> 50+ tok/s!
+        if (!skip_phase2_experts && (full_ram_fit || sync_all_env) && !tier1.empty() && rem_budget >= (32ULL << 20)) {
             const uint64_t t1_cap = std::min(t1_bytes, rem_budget);
             const std::string tag_s = tag ? tag : "tarkh";
             auto run_phase2 = [this, tier0_copy = std::move(tier0), tier1_copy = std::move(tier1),
                                t1_cap, full_ram_fit, reserve_b, page_sz, tag_s,
                                read_meminfo_bytes]() {
+                struct ActiveReset {
+                    std::atomic<bool> & flag;
+                    ~ActiveReset() { flag.store(false, std::memory_order_release); }
+                } active_reset{preload_active_};
                 const auto tb0 = std::chrono::steady_clock::now();
-                constexpr size_t kChunk = 8ULL << 20;
+                constexpr size_t kChunk = 2ULL << 20;
 #if defined(__APPLE__) && TARGET_OS_IPHONE
                 constexpr uint64_t kMemCheckStride = 32ULL << 20;
 #else
@@ -4273,10 +4295,17 @@ public:
                 uint64_t since_memcheck = 0;
                 volatile uint8_t sink = 0;
                 bool stopped_early = false;
+                auto wait_if_paused = [&]() -> bool {
+                    while (preload_pause_depth_.load(std::memory_order_acquire) > 0 &&
+                           !preload_stop_.load(std::memory_order_acquire)) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    }
+                    return preload_stop_.load(std::memory_order_acquire);
+                };
                 for (const auto & sp : tier1_copy) {
                     uintptr_t cur = sp.a;
                     while (cur < sp.b && warmed < t1_cap) {
-                        if (preload_stop_.load(std::memory_order_acquire)) {
+                        if (wait_if_paused()) {
                             stopped_early = true;
                             break;
                         }
@@ -4312,9 +4341,9 @@ public:
                 }
                 // In partial smart-hotset mode, re-touch Tier 0 lightly so critical non-MoE tensors
                 // stay at the hottest head of the Linux Active LRU list.
-                if (!full_ram_fit && !preload_stop_.load(std::memory_order_acquire)) {
+                if (!full_ram_fit && !wait_if_paused()) {
                     for (const auto & sp : tier0_copy) {
-                        if (preload_stop_.load(std::memory_order_acquire)) break;
+                        if (wait_if_paused()) break;
                         const uint8_t * p = reinterpret_cast<const uint8_t *>(sp.a);
                         const size_t len = static_cast<size_t>(sp.b - sp.a);
                         uint8_t acc = 0;
@@ -4335,9 +4364,11 @@ public:
                 }
             };
             if (!bg_experts || sync_all_env) {
+                preload_active_.store(true, std::memory_order_release);
                 run_phase2();
             } else {
                 preload_stop_.store(false, std::memory_order_release);
+                preload_active_.store(true, std::memory_order_release);
                 preload_thread_ = std::thread(std::move(run_phase2));
             }
         }
@@ -4888,6 +4919,27 @@ private:
                         throw std::runtime_error("TARKH tensors['" + name + "'].code: unknown TVQ code '" + rec.code_str + "'");
                     }
                     rec.tvq_code = sp->code;
+                    {
+                        const int exp_did = tvq_expected_dtype_id(sp->code);
+                        if (exp_did >= 0) {
+                            const int64_t did = opt_int("dtype_id", -1);
+                            if (did >= 0 && did != exp_did) {
+                                throw std::runtime_error("TARKH tensors['" + name + "'].dtype_id: expected " +
+                                                         std::to_string(exp_did) + " for '" + rec.code_str + "'");
+                            }
+                        }
+                        if (tvq_is_4d(sp->code)) {
+                            const std::string lv = opt_str("layout_version");
+                            if (!lv.empty() && lv != "4d_v1") {
+                                throw std::runtime_error("TARKH tensors['" + name + "'].layout_version: unsupported '" + lv + "'");
+                            }
+                        } else if (sp->code == TvqCode::TVQ1p5_2D) {
+                            const std::string lv = opt_str("layout_version");
+                            if (!lv.empty() && lv != "2d_v1") {
+                                throw std::runtime_error("TARKH tensors['" + name + "'].layout_version: unsupported '" + lv + "'");
+                            }
+                        }
+                    }
                     if (rec.shape.size() != 2 || rec.shape[0] < 4 || rec.shape[1] < sp->k_block ||
                         (rec.shape[0] % 4) != 0 || (rec.shape[1] % sp->k_block) != 0) {
                         throw std::runtime_error("TARKH tvq '" + name + "' invalid shape (need N%4==0 and K%" +
@@ -5322,6 +5374,8 @@ private:
     std::map<std::string, TensorRecord> records_;
     std::map<std::string, PartSpan> files_;
     std::atomic<bool> preload_stop_{false};
+    std::atomic<bool> preload_active_{false};
+    std::atomic<int>  preload_pause_depth_{0};
     std::thread preload_thread_;
 };
 
@@ -5673,24 +5727,34 @@ inline bool build_hot_vocab_head(const TarkhLinT & W,
         out.int8row.d = K;
         out.int8row.u8 = out.u8_buf.data();
         out.int8row.scale = out.s_buf.data();
-    } else if (ok_tvq) { // ok_tvq (TVQ4 / any rot_out<=1 TVQ lm_head)
+    } else if (ok_tvq) { // ok_tvq (TVQ4 / any rot_out<=1 TVQ or 4D-VQ lm_head)
         const TvqCodeSpec & sp = tvq_code_spec(W.tvq.code);
         const int n_kb = K / sp.k_block;
         const size_t strip_bytes = static_cast<size_t>(n_kb) * static_cast<size_t>(sp.strip_step);
         out.u8_buf.assign(static_cast<size_t>(out.n_padded / 4) * strip_bytes, static_cast<uint8_t>(0));
         out.kind = StorageKind::TarkhVQ;
-        for (int i = 0; i < out.n_valid; ++i) {
-            const int32_t r = out.ids[static_cast<size_t>(i)];
-            const int src_s = r >> 2, src_lr = r & 3;
-            const int dst_s = i >> 2, dst_lr = i & 3;
-            const uint8_t * src_strip = W.tvq.packed + static_cast<size_t>(src_s) * strip_bytes;
-            uint8_t * dst_strip = out.u8_buf.data() + static_cast<size_t>(dst_s) * strip_bytes;
-            for (int kb = 0; kb < n_kb; ++kb) {
-                std::memcpy(dst_strip + static_cast<size_t>(kb) * static_cast<size_t>(sp.strip_step) + static_cast<size_t>(dst_lr) * static_cast<size_t>(sp.row_bytes),
-                            src_strip + static_cast<size_t>(kb) * static_cast<size_t>(sp.strip_step) + static_cast<size_t>(src_lr) * static_cast<size_t>(sp.row_bytes),
-                            static_cast<size_t>(sp.row_bytes));
+        if (sp.is_4d()) {
+            const size_t rb = static_cast<size_t>(n_kb) * static_cast<size_t>(sp.row_bytes);
+            for (int i = 0; i < out.n_valid; ++i) {
+                const int32_t r = out.ids[static_cast<size_t>(i)];
+                std::memcpy(out.u8_buf.data() + static_cast<size_t>(i) * rb,
+                            W.tvq.packed + static_cast<size_t>(r) * rb, rb);
+                out.s_buf[static_cast<size_t>(i)] = W.tvq.s_row[r];
             }
-            out.s_buf[static_cast<size_t>(i)] = W.tvq.s_row[r];
+        } else {
+            for (int i = 0; i < out.n_valid; ++i) {
+                const int32_t r = out.ids[static_cast<size_t>(i)];
+                const int src_s = r >> 2, src_lr = r & 3;
+                const int dst_s = i >> 2, dst_lr = i & 3;
+                const uint8_t * src_strip = W.tvq.packed + static_cast<size_t>(src_s) * strip_bytes;
+                uint8_t * dst_strip = out.u8_buf.data() + static_cast<size_t>(dst_s) * strip_bytes;
+                for (int kb = 0; kb < n_kb; ++kb) {
+                    std::memcpy(dst_strip + static_cast<size_t>(kb) * static_cast<size_t>(sp.strip_step) + static_cast<size_t>(dst_lr) * static_cast<size_t>(sp.row_bytes),
+                                src_strip + static_cast<size_t>(kb) * static_cast<size_t>(sp.strip_step) + static_cast<size_t>(src_lr) * static_cast<size_t>(sp.row_bytes),
+                                static_cast<size_t>(sp.row_bytes));
+                }
+                out.s_buf[static_cast<size_t>(i)] = W.tvq.s_row[r];
+            }
         }
         out.tvq = W.tvq;
         out.tvq.N = out.n_padded;

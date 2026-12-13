@@ -1,0 +1,164 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Tarkh v2.1 Sprint-3B DFlash-2 Fused Dynamic 2-Tap Grouped Causal Block Conv!
+// Matches Qwen4Dflash2Drafter::run_conv2() 0-ULP:
+//   conv[b, c] = (base[c] + dyn[b, dyn_off + g]) * x[b, c]
+//              + (b > 0 ? (base[H + c] + dyn[b, dyn_off + G + g]) * x[b - 1, c] : 0)
+//   where G = H / group, g = c / group.
+// Modes:
+//   mode=0 (pre-conv):  conv -> directly quantize to PreQ8_0_32! (dispatch: gx=(H/32+3)/4, gy=B)
+//   mode=1 (post-conv): h_buf += conv -> RMSNorm(next_ln, eps) -> store xn_buf + quantize PreQ8_0_32!
+//                       (dispatch: gx=B, gy=1; if skip_row0_q!=0, row 0 skips PreQ8_0_32 write
+//                        and rows 1..B-1 write at index b-1 for draft_head / sel_proj!)
+// 100% wave32 & wave64 safe.
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)           buffer FloatRW  { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer FloatOut { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer UintOut  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 8) writeonly buffer Uvec2Out { uvec2 v[]; };
+
+layout(push_constant) uniform PC {
+    uvec2    x_ptr;        // float[B, H]
+    uvec2    dyn_ptr;      // float[B, dyn_cols]
+    uvec2    base_ptr;     // float[2 * H] (already offset by +2*H for mode 1!)
+    uvec2    h_ptr;        // mode 1: float[B, H] residual (read + write)
+    uvec2    ln_ptr;       // mode 1: float[H] next layernorm weight
+    uvec2    xn_ptr;       // mode 1: optional float[B, H] output (0 => skip)
+    uvec2    xq_ptr;       // PreQ8_0_32 qs output
+    uvec2    xm_ptr;       // PreQ8_0_32 meta output
+    uint     B;
+    uint     H;
+    uint     group;
+    uint     dyn_cols;
+    uint     dyn_off;      // 0 for pre-conv, dyn_cols/2 for post-conv
+    uint     mode;         // 0=pre_conv_quant, 1=post_conv_resid_norm_quant
+    uint     skip_row0_q;  // mode 1: 1 => skip quantizing b=0, shift b>=1 to b-1
+    float    eps;
+} pc;
+uint64_t pc_u64(uvec2 v) { return uint64_t(v.x) | (uint64_t(v.y) << 32); }
+
+
+shared float s_sg[8];
+
+void quant_block32(float val, uint t, uint blk, uint nb, uint bi) {
+    float am = abs(val);
+    am = max(am, subgroupShuffleXor(am, 1u));
+    am = max(am, subgroupShuffleXor(am, 2u));
+    am = max(am, subgroupShuffleXor(am, 4u));
+    am = max(am, subgroupShuffleXor(am, 8u));
+    am = max(am, subgroupShuffleXor(am, 16u));
+
+    const float d  = am * (1.0 / 127.0);
+    const float id = (d != 0.0) ? (127.0 / am) : 0.0;
+    const int qi   = int(roundEven(clamp(val * id, -127.0, 127.0)));
+
+    int qsum = qi;
+    qsum += subgroupShuffleXor(qsum, 1u);
+    qsum += subgroupShuffleXor(qsum, 2u);
+    qsum += subgroupShuffleXor(qsum, 4u);
+    qsum += subgroupShuffleXor(qsum, 8u);
+    qsum += subgroupShuffleXor(qsum, 16u);
+
+    const uint qb0 = uint(qi) & 0xFFu;
+    const uint qb1 = subgroupShuffleXor(qb0, 1u);
+    const uint qb2 = subgroupShuffleXor(qb0, 2u);
+    const uint qb3 = subgroupShuffleXor(qb0, 3u);
+
+    const uint bidx = t * nb + blk;
+    if ((bi & 3u) == 0u) {
+        UintOut(pc.xq_ptr).v[bidx * 8u + (bi >> 2u)] =
+            qb0 | (qb1 << 8u) | (qb2 << 16u) | (qb3 << 24u);
+    }
+    if (bi == 0u) {
+        const float dy = unpackHalf2x16(packHalf2x16(vec2(d, 0.0))).x;
+        Uvec2Out(pc.xm_ptr).v[bidx] = uvec2(floatBitsToUint(dy), uint(qsum << 3));
+    }
+}
+
+void main() {
+    const uint tid = gl_LocalInvocationID.x;
+    const uint bi  = tid & 31u;
+    const uint nb  = pc.H >> 5u;
+    const uint G   = pc.H / pc.group;
+
+    FloatPtr X    = FloatPtr(pc.x_ptr);
+    FloatPtr DYN  = FloatPtr(pc.dyn_ptr);
+    FloatPtr BASE = FloatPtr(pc.base_ptr);
+
+    if (pc.mode == 0u) {
+        const uint b   = gl_WorkGroupID.y;
+        const uint blk = gl_WorkGroupID.x * 4u + (tid >> 5u);
+        if (b >= pc.B || blk >= nb) return;
+        const uint c = (blk << 5u) + bi;
+        const uint g = c / pc.group;
+        const uint dbase = b * pc.dyn_cols + pc.dyn_off;
+        const float dg0 = DYN.v[dbase + g];
+        float acc = (BASE.v[c] + dg0) * X.v[b * pc.H + c];
+        if (b > 0u) {
+            const float dg1 = DYN.v[dbase + G + g];
+            acc += (BASE.v[pc.H + c] + dg1) * X.v[(b - 1u) * pc.H + c];
+        }
+        quant_block32(acc, b, blk, nb, bi);
+        return;
+    }
+
+    // mode == 1: post-conv + residual add + RMSNorm + optional xn store + PreQ8_0_32 quantize
+    const uint b = gl_WorkGroupID.x;
+    if (b >= pc.B) return;
+
+    const uint sg  = gl_SubgroupID;
+    const uint nsg = 128u / gl_SubgroupSize;
+    const uint dbase = b * pc.dyn_cols + pc.dyn_off;
+    FloatRW Hbuf = FloatRW(pc.h_ptr);
+
+    float ss = 0.0;
+    for (uint base_c = 0u; base_c < pc.H; base_c += 128u) {
+        const uint c = base_c + tid;
+        if (c < pc.H) {
+            const uint g = c / pc.group;
+            const float dg0 = DYN.v[dbase + g];
+            float conv = (BASE.v[c] + dg0) * X.v[b * pc.H + c];
+            if (b > 0u) {
+                const float dg1 = DYN.v[dbase + G + g];
+                conv += (BASE.v[pc.H + c] + dg1) * X.v[(b - 1u) * pc.H + c];
+            }
+            const float hc = Hbuf.v[b * pc.H + c] + conv;
+            Hbuf.v[b * pc.H + c] = hc;
+            ss += hc * hc;
+        }
+    }
+    const float ss_sg = subgroupAdd(ss);
+    if (gl_SubgroupInvocationID == 0u) s_sg[sg] = ss_sg;
+    barrier();
+
+    float tot_ss = 0.0;
+    for (uint s = 0u; s < nsg; ++s) tot_ss += s_sg[s];
+    const float inv_rms = 1.0 / sqrt(tot_ss / float(pc.H) + pc.eps);
+
+    FloatPtr LN = FloatPtr(pc.ln_ptr);
+    const bool do_quant = !(pc.skip_row0_q != 0u && b == 0u);
+    const uint qb = (pc.skip_row0_q != 0u) ? (b - 1u) : b;
+
+    for (uint base_c = 0u; base_c < pc.H; base_c += 128u) {
+        const uint c   = base_c + tid;
+        const uint blk = c >> 5u;
+        if (blk < nb) {
+            const float xn = (Hbuf.v[b * pc.H + c] * inv_rms) * LN.v[c];
+            if (pc_u64(pc.xn_ptr) != 0ul) {
+                FloatOut(pc.xn_ptr).v[b * pc.H + c] = xn;
+            }
+            if (do_quant) {
+                quant_block32(xn, qb, blk, nb, bi);
+            }
+        }
+    }
+}

@@ -138,7 +138,7 @@ struct TestLinear {
 bool run_gate1() {
     std::printf("=== GATE 1: Bit-Packing & Decode Round-Trip (tvq2/tvq2p5/tvq3/tvq4) ===\n");
     std::mt19937 rng(0x7A480001u);
-    const TvqCode codes[4] = { TvqCode::TVQ2, TvqCode::TVQ2p5, TvqCode::TVQ3, TvqCode::TVQ4 };
+    const TvqCode codes[5] = { TvqCode::TVQ2, TvqCode::TVQ2p5, TvqCode::TVQ3, TvqCode::TVQ4, TvqCode::TVQ1p5_2D };
 
     for (TvqCode c : codes) {
         const TvqCodeSpec & sp = tvq_code_spec(c);
@@ -209,7 +209,7 @@ bool run_gate2() {
     std::printf("=== GATE 2: 0-ULP SIMD (%s) vs Scalar Parity (B=1..11, 1T/4T, Slicing) ===\n", active_isa());
     std::mt19937 rng(0xC0FFEE42u);
     qc::ThreadPool pool(4);
-    const TvqCode codes[4] = { TvqCode::TVQ2, TvqCode::TVQ2p5, TvqCode::TVQ3, TvqCode::TVQ4 };
+    const TvqCode codes[5] = { TvqCode::TVQ2, TvqCode::TVQ2p5, TvqCode::TVQ3, TvqCode::TVQ4, TvqCode::TVQ1p5_2D };
     const int batches[] = { 1, 2, 3, 4, 5, 6, 7, 10, 11 };
 
     for (TvqCode c : codes) {
@@ -394,8 +394,12 @@ bool run_gate3() {
         auto b_s = tw.add_blob(srow.data(), srow.size() * 2);
 
         std::ostringstream os;
-        os << "\"" << tname << "\":{\"kind\":\"tvq\",\"code\":\"" << sp.name
-           << "\",\"shape\":[" << N << "," << K << "],\"unit\":0.015625"
+        os << "\"" << tname << "\":{\"kind\":\"tvq\",\"code\":\"" << sp.name << "\"";
+        if (tvq_expected_dtype_id(c) >= 0) {
+            os << ",\"dtype_id\":" << tvq_expected_dtype_id(c);
+            if (c == TvqCode::TVQ1p5_2D) os << ",\"layout_version\":\"2d_v1\"";
+        }
+        os << ",\"shape\":[" << N << "," << K << "],\"unit\":0.015625"
            << ",\"rot_in\":" << r_in << ",\"rot_out\":" << r_out
            << ",\"packed\":" << TarkhWriter::span_json(b_p)
            << ",\"codebook\":" << TarkhWriter::span_json(b_c)
@@ -430,8 +434,9 @@ bool run_gate3() {
         << "\"perm.u32\":{\"kind\":\"perm\",\"dtype\":\"U32\",\"shape\":[" << K << "],\"data\":" << TarkhWriter::span_json(sp_pu32) << "},"
         << make_tvq(TvqCode::TVQ2,   "model.layers.0.self_attn.q_proj.weight", "perm.u16", rot_in, rot_out, "signs.in", "signs.out") << ","
         << make_tvq(TvqCode::TVQ2p5, "model.layers.0.self_attn.k_proj.weight", "perm.u32", rot_in, rot_out, "signs.in", "signs.out") << ","
-        << make_tvq(TvqCode::TVQ3,   "model.layers.0.self_attn.v_proj.weight", "perm.u16", rot_in, 1,       "signs.in", "")          << ","
-        << make_tvq(TvqCode::TVQ4,   "lm_head.weight",                         "perm.u16", rot_in, 1,       "signs.in", "")          << ","
+        << make_tvq(TvqCode::TVQ3,      "model.layers.0.self_attn.v_proj.weight",       "perm.u16", rot_in, 1,       "signs.in", "")          << ","
+        << make_tvq(TvqCode::TVQ1p5_2D, "model.layers.0.mlp.experts.0.down_proj.weight","perm.u16", rot_in, 1,       "signs.in", "")          << ","
+        << make_tvq(TvqCode::TVQ4,      "lm_head.weight",                               "perm.u16", rot_in, 1,       "signs.in", "")          << ","
         << "\"model.embed_tokens.weight\":{\"kind\":\"int8row\",\"shape\":[" << N << "," << K << "],\"u8\":" << TarkhWriter::span_json(b_p8_u) << ",\"scale\":" << TarkhWriter::span_json(b_p8_s) << "},"
         << "\"model.layers.0.input_layernorm.weight\":{\"kind\":\"exact\",\"dtype\":\"F32\",\"shape\":[" << K << "],\"data\":" << TarkhWriter::span_json(b_ex) << "}"
         << "},\"files\":{"
@@ -464,11 +469,12 @@ bool run_gate3() {
     std::vector<float> x(static_cast<size_t>(K));
     for (float & v : x) v = xdist(rng);
 
-    const char * tnames[4] = {
-        "model.layers.0.self_attn.q_proj.weight", // tvq2 + perm_u16 + rot_in + rot_out
-        "model.layers.0.self_attn.k_proj.weight", // tvq2p5 + perm_u32 + rot_in + rot_out
-        "model.layers.0.self_attn.v_proj.weight", // tvq3 + perm_u16 + rot_in + rot_out=1
-        "lm_head.weight"                          // tvq4 + perm_u16 + rot_in + rot_out=1
+    const char * tnames[5] = {
+        "model.layers.0.self_attn.q_proj.weight",       // tvq2 + perm_u16 + rot_in + rot_out
+        "model.layers.0.self_attn.k_proj.weight",       // tvq2p5 + perm_u32 + rot_in + rot_out
+        "model.layers.0.self_attn.v_proj.weight",       // tvq3 + perm_u16 + rot_in + rot_out=1
+        "model.layers.0.mlp.experts.0.down_proj.weight",// tvq1p5_2d (dtype_id=13) + perm_u16 + rot_in
+        "lm_head.weight"                                // tvq4 + perm_u16 + rot_in + rot_out=1
     };
 
     for (const char * tn : tnames) {
@@ -665,7 +671,7 @@ bool run_gate_v2_exact_head_and_ple() {
     // 1. Exact 0-ULP single-row dot & ExactLmHeadIndex bound-pruned strip skip across ALL 4 TVQ codes!
     const int N = 20480; // >= 16384 to trigger exact_lm_head_batch!
     const int K = 256;
-    const TvqCode codes[4] = { TvqCode::TVQ2, TvqCode::TVQ2p5, TvqCode::TVQ3, TvqCode::TVQ4 };
+    const TvqCode codes[5] = { TvqCode::TVQ2, TvqCode::TVQ2p5, TvqCode::TVQ3, TvqCode::TVQ4, TvqCode::TVQ1p5_2D };
 
     struct SimpleLin {
         StorageKind kind = StorageKind::Unknown;
@@ -684,7 +690,7 @@ bool run_gate_v2_exact_head_and_ple() {
         const TvqCodeSpec & sp = tvq_code_spec(c);
         const int n_idx = sp.is_2d() ? (K / 2) : K;
         std::vector<int8_t> cb(static_cast<size_t>(sp.cb_bytes));
-        for (int i = 0; i < sp.cb_bytes; ++i) cb[static_cast<size_t>(i)] = static_cast<int8_t>((i * 7 - 64) & 0x7F);
+        for (int i = 0; i < sp.cb_bytes; ++i) cb[static_cast<size_t>(i)] = static_cast<int8_t>(((i * 37 + 13) % 255) - 127);
         std::vector<uint8_t> idxs(static_cast<size_t>(N) * static_cast<size_t>(n_idx));
         for (size_t i = 0; i < idxs.size(); ++i) idxs[i] = static_cast<uint8_t>(rng() % static_cast<uint32_t>(sp.Kc));
         std::vector<uint8_t> packed;
@@ -976,7 +982,7 @@ void run_bench(int n_threads) {
     float * ys[6];
     for (int b = 0; b < 6; ++b) ys[b] = Y.data() + static_cast<size_t>(b) * static_cast<size_t>(N);
 
-    const TvqCode codes[4] = { TvqCode::TVQ2, TvqCode::TVQ2p5, TvqCode::TVQ3, TvqCode::TVQ4 };
+    const TvqCode codes[5] = { TvqCode::TVQ2, TvqCode::TVQ2p5, TvqCode::TVQ3, TvqCode::TVQ4, TvqCode::TVQ1p5_2D };
     const int bs_list[4] = { 1, 4, 5, 6 };
 
     for (TvqCode c : codes) {

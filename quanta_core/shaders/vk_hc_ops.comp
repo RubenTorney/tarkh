@@ -1,0 +1,143 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Tarkh v2.1 Sprint-3A Hyper-Connections Multi-Mode Glue Shader (BDA):
+//   mode=0 (hc_pre_rmsnorm): wg_x = B * 4 (1 WG of 256 threads per (token, stream c)):
+//     - If flags & 1: first executes hc_combine_inplace: res_hc[t, c, i] += block_out[t, i] * (2 * sigmoid(inj[t, c]))
+//     - Computes exact per-stream RMSNorm(res_hc[t, c], norm_w[c], H=2048, eps) -> xn[t, c]
+//   mode=1 (hc_gate_mix): wg_x = B * 8 (256 threads/WG -> 2048 dims):
+//     - cur[t, i] = 0.25 * sum_{c=0..3} xn[t, c, i] * sigmoid(gate[t, c, i])
+//     - If flags & 2: also writes DF2 block-input tap[t * n_taps * H + tap_slot * H + i] = cur[t, i]
+//   mode=2 (hc_combine_and_tap): wg_x = B * 8 (256 threads/WG -> 2048 dims):
+//     - If flags & 1: updates all 4 streams res_hc[t, c, i] += block_out[t, i] * (2 * sigmoid(inj[t, c]))
+//     - If flags & 2: writes DF2 post-MoE tap[t * n_taps * H + tap_slot * H + i] = 0.25 * sum_{c=0..3} res_hc[t, c, i]
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)           buffer FloatRW  { float v[]; };
+
+layout(push_constant) uniform PC {
+    uvec2    res_ptr;    // res_hc [B, 4, H]
+    uvec2    aux_ptr;    // mode=0: norm_w[4, H]; mode=1: gate[B, 4, H]; mode=2: block_out[B, H]
+    uvec2    out_ptr;    // mode=0: xn[B, 4, H];  mode=1: cur[B, H];     mode=2: tap_buf[B, n_taps, H]
+    uvec2    add_ptr;    // mode=0: block_out[B, H] (if flags&1); mode=1: tap_buf (if flags&2); mode=2: inj[B, 4]
+    uvec2    inj_ptr;    // mode=0: inj[B, 4] (if flags&1); mode=1: xn[B, 4, H]
+    uint     B;
+    uint     H;          // 2048
+    uint     mode;       // 0, 1, 2
+    uint     flags;      // bit0=do_combine, bit1=do_tap
+    uint     tap_stride; // n_taps * H
+    uint     tap_off;    // tap_slot * H
+    float    rms_eps;    // 1e-6
+} pc;
+
+shared float s_sg[16];
+
+float sigmoid_safe(float x) {
+    if (x < -80.0) return 0.0;
+    if (x >  80.0) return 1.0;
+    return 1.0 / (1.0 + exp(-x));
+}
+
+void main() {
+    const uint H = pc.H;
+    const uint HC_DIM = H * 4u;
+
+    if (pc.mode == 0u) {
+        const uint idx = gl_WorkGroupID.x; // 0 .. B*4-1
+        const uint t = idx >> 2u;
+        const uint c = idx & 3u;
+        if (t >= pc.B) return;
+
+        const uint tid = gl_LocalInvocationID.x;
+        const uint sg  = gl_SubgroupID;
+        const uint nsg = 256u / gl_SubgroupSize;
+
+        FloatRW  Res = FloatRW(pc.res_ptr);
+        FloatPtr Wn  = FloatPtr(pc.aux_ptr);
+        FloatRW  Xn  = FloatRW(pc.out_ptr);
+
+        const uint rbase = t * HC_DIM + c * H;
+        const uint wbase = c * H;
+        const bool do_comb = (pc.flags & 1u) != 0u;
+        const float w_inj = do_comb ? (2.0 * sigmoid_safe(FloatPtr(pc.inj_ptr).v[t * 4u + c])) : 0.0;
+        FloatPtr Add = FloatPtr(pc.add_ptr);
+
+        float ss = 0.0;
+        for (uint i = tid; i < H; i += 256u) {
+            float v = Res.v[rbase + i];
+            if (do_comb) {
+                v += Add.v[t * H + i] * w_inj;
+                Res.v[rbase + i] = v;
+            }
+            ss += v * v;
+        }
+        float sg_ss = subgroupAdd(ss);
+        if ((gl_SubgroupInvocationID == 0u)) s_sg[sg] = sg_ss;
+        barrier();
+        float tot = 0.0;
+        for (uint s = 0u; s < nsg; ++s) tot += s_sg[s];
+        const float inv_rms = 1.0 / sqrt(tot / float(H) + pc.rms_eps);
+
+        for (uint i = tid; i < H; i += 256u) {
+            Xn.v[rbase + i] = (Res.v[rbase + i] * inv_rms) * Wn.v[wbase + i];
+        }
+    } else if (pc.mode == 1u) {
+        const uint wg_per_tok = (H + 255u) >> 8u;
+        const uint t = gl_WorkGroupID.x / wg_per_tok;
+        const uint i = (gl_WorkGroupID.x % wg_per_tok) * 256u + gl_LocalInvocationID.x;
+        if (t >= pc.B || i >= H) return;
+
+        FloatPtr Xn   = FloatPtr(pc.inj_ptr);
+        FloatPtr Gate = FloatPtr(pc.aux_ptr);
+        const uint b0 = t * HC_DIM;
+        float s = Xn.v[b0 + 0u * H + i] * sigmoid_safe(Gate.v[b0 + 0u * H + i])
+                + Xn.v[b0 + 1u * H + i] * sigmoid_safe(Gate.v[b0 + 1u * H + i])
+                + Xn.v[b0 + 2u * H + i] * sigmoid_safe(Gate.v[b0 + 2u * H + i])
+                + Xn.v[b0 + 3u * H + i] * sigmoid_safe(Gate.v[b0 + 3u * H + i]);
+        const float val = s * 0.25;
+        FloatRW(pc.out_ptr).v[t * H + i] = val;
+        if ((pc.flags & 2u) != 0u) {
+            FloatRW(pc.add_ptr).v[t * pc.tap_stride + pc.tap_off + i] = val;
+        }
+    } else {
+        const uint wg_per_tok = (H + 255u) >> 8u;
+        const uint t = gl_WorkGroupID.x / wg_per_tok;
+        const uint i = (gl_WorkGroupID.x % wg_per_tok) * 256u + gl_LocalInvocationID.x;
+        if (t >= pc.B || i >= H) return;
+
+        FloatRW Res = FloatRW(pc.res_ptr);
+        const uint b0 = t * HC_DIM;
+        float r0 = Res.v[b0 + 0u * H + i];
+        float r1 = Res.v[b0 + 1u * H + i];
+        float r2 = Res.v[b0 + 2u * H + i];
+        float r3 = Res.v[b0 + 3u * H + i];
+        if ((pc.flags & 1u) != 0u) {
+            const float bo = FloatPtr(pc.aux_ptr).v[t * H + i];
+            FloatPtr Inj = FloatPtr(pc.add_ptr);
+            r0 += bo * (2.0 * sigmoid_safe(Inj.v[t * 4u + 0u]));
+            r1 += bo * (2.0 * sigmoid_safe(Inj.v[t * 4u + 1u]));
+            r2 += bo * (2.0 * sigmoid_safe(Inj.v[t * 4u + 2u]));
+            r3 += bo * (2.0 * sigmoid_safe(Inj.v[t * 4u + 3u]));
+            Res.v[b0 + 0u * H + i] = r0;
+            Res.v[b0 + 1u * H + i] = r1;
+            Res.v[b0 + 2u * H + i] = r2;
+            Res.v[b0 + 3u * H + i] = r3;
+        }
+        if ((pc.flags & 2u) != 0u) {
+            FloatRW(pc.out_ptr).v[t * pc.tap_stride + pc.tap_off + i] = (r0 + r1 + r2 + r3) * 0.25;
+        }
+        if ((pc.flags & 4u) != 0u) {
+            FloatRW Ckpt = FloatRW(pc.inj_ptr);
+            Ckpt.v[b0 + 0u * H + i] = r0;
+            Ckpt.v[b0 + 1u * H + i] = r1;
+            Ckpt.v[b0 + 2u * H + i] = r2;
+            Ckpt.v[b0 + 3u * H + i] = r3;
+        }
+    }
+}

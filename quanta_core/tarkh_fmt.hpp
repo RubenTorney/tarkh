@@ -4,14 +4,26 @@
 // TARKH v1 ("TARKH-VQ") Hardware-Native Vector-Quantization Format &
 // Zero-qbuf ARM64 (NEON+DOTPROD / i8mm) + x86_64 (AVX2) Fused INT8 Kernels.
 //
-// Supports all 4 TVQ codes:
-//   - tvq2   : 2.0 bpw, Kc=16, 2D pairs,  K_block=64, B_row=16 (strip step 64B, cb 32B)
-//   - tvq2p5 : 2.5 bpw, Kc=32, 2D pairs,  K_block=64, B_row=20 (strip step 80B, cb 64B)
-//   - tvq3   : 3.0 bpw, Kc=64, 2D pairs,  K_block=64, B_row=24 (strip step 96B, cb 128B)
-//   - tvq4   : 4.0 bpw, Kc=16, 1D scalar, K_block=32, B_row=16 (strip step 64B, cb 16B)
+// Supports all 8 TVQ codes:
+//   - tvq2        : 2.00 bpw, Kc=16, 2D pairs,  K_block=64, B_row=16 (strip step 64B, cb 32B)
+//   - tvq2p5      : 2.50 bpw, Kc=32, 2D pairs,  K_block=64, B_row=20 (strip step 80B, cb 64B)
+//   - tvq3        : 3.00 bpw, Kc=64, 2D pairs,  K_block=64, B_row=24 (strip step 96B, cb 128B)
+//   - tvq4        : 4.00 bpw, Kc=16, 1D scalar, K_block=32, B_row=16 (strip step 64B, cb 16B)
+//   - stvq2_4d    : dtype_id=10, 2.00 bpw, K_base=128 signed 4D, K_block=64,  B_row=16, cb 512B
+//   - stvq1p75_4d : dtype_id=11, 1.75 bpw, K_base=64  signed 4D, K_block=256, B_row=56, cb 256B
+//   - tvq1p5_4d   : dtype_id=12, 1.50 bpw, K_base=64  unsign 4D, K_block=256, B_row=48, cb 256B
+//   - tvq1p5_2d   : dtype_id=13, 1.50 bpw, Kc=8, 2D pairs, K_block=64, B_row=12 (strip step 48B, cb 16B)
+//
+// `tvq1p5_2d` (dtype_id=13) Binary Format Specification:
+//   - Codebook (16B, int8): planar [lut0[0..7], lut1[0..7]] (even/odd weight of each 2D pair, 1-reg vqtbl1q_s8 / vpshufb!).
+//   - Strip layout: [N/4][K/64][4 rows x 12B] = 48B/strip/k64 (exact 0.75x of TVQ2, 32 2D pairs/row/k64).
+//   - Per-row 12 bytes p[0..11] covering 32 3-bit indices idx[0..31] in 0..7:
+//       * p[j] (j=0..7): low 2 bits -> (idx[j]&3) | ((idx[8+j]&3)<<2) | ((idx[16+j]&3)<<4) | ((idx[24+j]&3)<<6)
+//       * p[8..11]:      bit 2 of pairs 0..7 (p[8]), 8..15 (p[9]), 16..23 (p[10]), 24..31 (p[11]),
+//                        equivalently bit q of LE uint32_t *(p+8) = (idx[q] >> 2) & 1 for q in 0..31.
 //
 // Layout: pre-packed [N/4][K_blocks][4 rows x B_row] (N % 4 == 0; K % 64 == 0 for 2D, K % 32 == 0 for 1D).
-// 0-ULP bit-exact parity across scalar, x86_64 AVX2, and ARM64 NEON+DOTPROD!
+// 0-ULP bit-exact parity across scalar, x86_64 AVX2/VNNI, ARM64 NEON+DOTPROD/i8mm, and Vulkan DP4A!
 
 #ifndef QC_TARKH_CORE_DEFINED
 #include "tarkh_container.hpp"
@@ -27,32 +39,41 @@ namespace qc::tarkh {
 // ============================================================================
 
 enum class TvqCode : uint8_t {
-    TVQ2    = 0,
-    TVQ2p5  = 1,
-    TVQ3    = 2,
-    TVQ4    = 3,
-    Unknown = 255
+    TVQ2        = 0,
+    TVQ2p5      = 1,
+    TVQ3        = 2,
+    TVQ4        = 3,
+    STVQ2_4D    = 4,   // dtype_id=10: 2.00 bpw, K_base=128 signed (->256 eff), 4D, cb_i8[128,4]=512B, row-major [N, K/4] u8
+    STVQ1p75_4D = 5,   // dtype_id=11: 1.75 bpw, K_base=64  signed (->128 eff), 4D, cb_i8[64,4]=256B,  row-major [N, K/256, 14] u32
+    TVQ1p5_4D   = 6,   // dtype_id=12: 1.50 bpw, K_base=64 unsigned (->64 eff), 4D, cb_i8[64,4]=256B,  row-major [N, K/256, 12] u32
+    TVQ1p5_2D   = 7,   // dtype_id=13: 1.50 bpw, Kc=8 (3-bit), 2D pairs, cb_i8[2,8]=16B, strip [N/4][K/64][4 x 12B]
+    Unknown     = 255
 };
 
 struct TvqCodeSpec {
     TvqCode code;
     const char * name;
     float bits_per_weight;
-    int Kc;         // codebook entries per dimension (16, 32, 64, 16)
-    int dim;        // 2 for 2D pairs (tvq2/tvq2p5/tvq3), 1 for 1D scalar (tvq4)
-    int k_block;    // columns per packed block (64 for 2D, 32 for 1D)
-    int row_bytes;  // packed bytes per row per k_block (16, 20, 24, 16)
-    int strip_step; // 4 * row_bytes (64, 80, 96, 64)
-    int cb_bytes;   // total codebook int8 bytes (32, 64, 128, 16)
+    int Kc;         // codebook base entries (16, 32, 64, 16; 128, 64, 64 for 4D; 8 for tvq1p5_2d)
+    int dim;        // 2 for 2D pairs (tvq2/tvq2p5/tvq3/tvq1p5_2d), 1 for 1D scalar (tvq4), 4 for 4D-VQ
+    int k_block;    // columns per packed block (64 for 2D/stvq2_4d, 32 for 1D, 256 for stvq1p75_4d/tvq1p5_4d)
+    int row_bytes;  // packed bytes per row per k_block (16, 20, 24, 16; 16, 56, 48; 12)
+    int strip_step; // 4 * row_bytes (64, 80, 96, 64; 64, 224, 192; 48)
+    int cb_bytes;   // total codebook int8 bytes (32, 64, 128, 16; 512, 256, 256; 16)
 
     constexpr bool is_2d() const { return dim == 2; }
+    constexpr bool is_4d() const { return dim == 4; }
 };
 
-inline constexpr std::array<TvqCodeSpec, 4> kTvqCodeSpecs = {{
-    { TvqCode::TVQ2,   "tvq2",   2.0f, 16, 2, 64, 16, 64,  32 },
-    { TvqCode::TVQ2p5, "tvq2p5", 2.5f, 32, 2, 64, 20, 80,  64 },
-    { TvqCode::TVQ3,   "tvq3",   3.0f, 64, 2, 64, 24, 96, 128 },
-    { TvqCode::TVQ4,   "tvq4",   4.0f, 16, 1, 32, 16, 64,  16 },
+inline constexpr std::array<TvqCodeSpec, 8> kTvqCodeSpecs = {{
+    { TvqCode::TVQ2,        "tvq2",        2.00f,  16, 2,  64, 16,  64,  32 },
+    { TvqCode::TVQ2p5,      "tvq2p5",      2.50f,  32, 2,  64, 20,  80,  64 },
+    { TvqCode::TVQ3,        "tvq3",        3.00f,  64, 2,  64, 24,  96, 128 },
+    { TvqCode::TVQ4,        "tvq4",        4.00f,  16, 1,  32, 16,  64,  16 },
+    { TvqCode::STVQ2_4D,    "stvq2_4d",    2.00f, 128, 4,  64, 16,  64, 512 },
+    { TvqCode::STVQ1p75_4D, "stvq1p75_4d", 1.75f,  64, 4, 256, 56, 224, 256 },
+    { TvqCode::TVQ1p5_4D,   "tvq1p5_4d",   1.50f,  64, 4, 256, 48, 192, 256 },
+    { TvqCode::TVQ1p5_2D,   "tvq1p5_2d",   1.50f,   8, 2,  64, 12,  48,  16 },
 }};
 
 inline const TvqCodeSpec & tvq_code_spec(TvqCode code) {
@@ -68,13 +89,40 @@ inline const TvqCodeSpec * tvq_code_spec_by_name(std::string_view name) {
     return nullptr;
 }
 
+inline int tvq_expected_dtype_id(TvqCode code) {
+    switch (code) {
+        case TvqCode::STVQ2_4D:    return 10;
+        case TvqCode::STVQ1p75_4D: return 11;
+        case TvqCode::TVQ1p5_4D:   return 12;
+        case TvqCode::TVQ1p5_2D:   return 13;
+        default:                   return -1;
+    }
+}
+
 inline constexpr bool tvq_is_2d(TvqCode code) {
-    return code != TvqCode::TVQ4;
+    return code == TvqCode::TVQ2 || code == TvqCode::TVQ2p5 || code == TvqCode::TVQ3 || code == TvqCode::TVQ1p5_2D;
+}
+
+inline constexpr bool tvq_is_4d(TvqCode code) {
+    return code == TvqCode::STVQ2_4D || code == TvqCode::STVQ1p75_4D || code == TvqCode::TVQ1p5_4D;
+}
+
+inline constexpr bool tvq_is_4d_planar_x(TvqCode code) {
+    return code == TvqCode::STVQ1p75_4D || code == TvqCode::TVQ1p5_4D;
+}
+
+inline size_t tvq_row_bytes(TvqCode code, int K) {
+    const TvqCodeSpec & s = tvq_code_spec(code);
+    return static_cast<size_t>(K / s.k_block) * static_cast<size_t>(s.row_bytes);
 }
 
 inline size_t tvq_strip_bytes(TvqCode code, int K) {
     const TvqCodeSpec & s = tvq_code_spec(code);
     return static_cast<size_t>(K / s.k_block) * static_cast<size_t>(s.strip_step);
+}
+
+inline size_t tvq_packed_bytes(TvqCode code, int N, int K) {
+    return static_cast<size_t>(N / 4) * tvq_strip_bytes(code, K);
 }
 
 struct PermView {
@@ -105,6 +153,7 @@ struct TarkhVqMatrixView {
     bool perm_is_u16 = false;
 
     bool is_2d() const { return tvq_is_2d(code); }
+    bool is_4d() const { return tvq_is_4d(code); }
 };
 
 // ============================================================================
@@ -222,6 +271,123 @@ inline void quantize_a8_tvq(const float * __restrict x, int K,
     else if (pad_k > static_cast<size_t>(K)) std::memset(out.q.data() + K, 0, pad_k - static_cast<size_t>(K));
 
     if (perm_ptr != nullptr || rot_in > 1) {
+#if defined(__aarch64__)
+        if (rot_in == 256 && K > 0 && K <= 16384 && (K & 255) == 0 && !need_hbcq) {
+            alignas(64) float stack_buf[16384];
+            const float inv_sqrt_256 = 0.0625f; // exact 1/sqrt(256)
+            const float32x4_t vs = vdupq_n_f32(inv_sqrt_256);
+            static constexpr uint32_t kBitM[4] = { 1u, 2u, 4u, 8u };
+            const uint32x4_t vbm  = vld1q_u32(kBitM);
+            const uint32x4_t vmsb = vdupq_n_u32(0x80000000u);
+            float32x4_t vmax0 = vdupq_n_f32(1e-8f);
+            float32x4_t vmax1 = vdupq_n_f32(1e-8f);
+            const uint16_t * p16 = (perm_ptr && perm_is_u16) ? static_cast<const uint16_t *>(perm_ptr) : nullptr;
+            const uint32_t * p32 = (perm_ptr && !perm_is_u16) ? static_cast<const uint32_t *>(perm_ptr) : nullptr;
+            for (int base = 0; base < K; base += 256) {
+                float * blk = stack_buf + base;
+                // 1) Fused perm + sign + radix-4 (h=1,2) in L1D-hot 1 KB block
+                for (int i = 0; i < 256; i += 32) {
+                    uint32_t sw = sign_in_bits ? sign_in_bits[(base + i) >> 5] : 0u;
+                    for (int k = 0; k < 8; ++k, sw >>= 4) {
+                        const int idx = i + k * 4;
+                        float32x4_t v;
+                        if (p16) {
+                            const uint16_t * pp = p16 + base + idx;
+                            alignas(16) float g4[4] = { x[pp[0]], x[pp[1]], x[pp[2]], x[pp[3]] };
+                            v = vld1q_f32(g4);
+                        } else if (p32) {
+                            const uint32_t * pp = p32 + base + idx;
+                            alignas(16) float g4[4] = { x[pp[0]], x[pp[1]], x[pp[2]], x[pp[3]] };
+                            v = vld1q_f32(g4);
+                        } else {
+                            v = vld1q_f32(x + base + idx);
+                        }
+                        if (sign_in_bits) {
+                            const uint32x4_t s = vandq_u32(vtstq_u32(vdupq_n_u32(sw), vbm), vmsb);
+                            v = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(v), s));
+                        }
+                        alignas(16) float t4[4];
+                        vst1q_f32(t4, v);
+                        const float a0 = t4[0] + t4[1], a1 = t4[0] - t4[1];
+                        const float a2 = t4[2] + t4[3], a3 = t4[2] - t4[3];
+                        blk[idx + 0] = a0 + a2;
+                        blk[idx + 1] = a1 + a3;
+                        blk[idx + 2] = a0 - a2;
+                        blk[idx + 3] = a1 - a3;
+                    }
+                }
+                // 2) Stages h=4..64 inside 1 KB L1-resident block
+                for (int h = 4; h < 128; h <<= 1) {
+                    const int step = h << 1;
+                    for (int i = 0; i < 256; i += step) {
+                        for (int j = 0; j < h; j += 4) {
+                            const float32x4_t u = vld1q_f32(blk + i + j);
+                            const float32x4_t v = vld1q_f32(blk + i + j + h);
+                            vst1q_f32(blk + i + j,     vaddq_f32(u, v));
+                            vst1q_f32(blk + i + j + h, vsubq_f32(u, v));
+                        }
+                    }
+                }
+                // 3) Final h=128 stage fused with * 0.0625f AND running amax (0 extra 32 KB pass!)
+                for (int j = 0; j < 128; j += 4) {
+                    const float32x4_t u = vld1q_f32(blk + j);
+                    const float32x4_t v = vld1q_f32(blk + j + 128);
+                    const float32x4_t r0 = vmulq_f32(vaddq_f32(u, v), vs);
+                    const float32x4_t r1 = vmulq_f32(vsubq_f32(u, v), vs);
+                    vst1q_f32(blk + j,       r0);
+                    vst1q_f32(blk + j + 128, r1);
+                    vmax0 = vmaxq_f32(vmax0, vabsq_f32(r0));
+                    vmax1 = vmaxq_f32(vmax1, vabsq_f32(r1));
+                }
+            }
+            const float amax = vmaxvq_f32(vmaxq_f32(vmax0, vmax1));
+            const float inv_s = 127.0f / amax;
+            out.scale = amax / 127.0f;
+            const float32x4_t vinv = vdupq_n_f32(inv_s);
+            const float32x4_t vmin = vdupq_n_f32(-127.0f);
+            const float32x4_t vmax = vdupq_n_f32(127.0f);
+            int32x4_t vsum0 = vdupq_n_s32(0), vsum1 = vdupq_n_s32(0);
+            int8_t * q_dst = out.q.data();
+            int8_t * d2_dst = nullptr;
+            if (need_tvq2d) {
+                if (out.q_tvq2d.size() != pad_k) out.q_tvq2d.resize(pad_k);
+                d2_dst = out.q_tvq2d.data();
+                out.has_tvq2d = true;
+            } else {
+                out.has_tvq2d = false;
+            }
+            out.has_hbcq = false;
+            auto q16 = [&](const float * p) __attribute__((always_inline)) -> int8x16_t {
+                const int32x4_t i0 = vcvtnq_s32_f32(vmaxq_f32(vmin, vminq_f32(vmax, vmulq_f32(vld1q_f32(p +  0), vinv))));
+                const int32x4_t i1 = vcvtnq_s32_f32(vmaxq_f32(vmin, vminq_f32(vmax, vmulq_f32(vld1q_f32(p +  4), vinv))));
+                const int32x4_t i2 = vcvtnq_s32_f32(vmaxq_f32(vmin, vminq_f32(vmax, vmulq_f32(vld1q_f32(p +  8), vinv))));
+                const int32x4_t i3 = vcvtnq_s32_f32(vmaxq_f32(vmin, vminq_f32(vmax, vmulq_f32(vld1q_f32(p + 12), vinv))));
+                vsum0 = vaddq_s32(vsum0, vaddq_s32(i0, i1));
+                vsum1 = vaddq_s32(vsum1, vaddq_s32(i2, i3));
+                const int16x8_t h01 = vcombine_s16(vmovn_s32(i0), vmovn_s32(i1));
+                const int16x8_t h23 = vcombine_s16(vmovn_s32(i2), vmovn_s32(i3));
+                return vcombine_s8(vmovn_s16(h01), vmovn_s16(h23));
+            };
+            for (int i = 0; i < K; i += 64) {
+                const int8x16_t q0 = q16(stack_buf + i +  0);
+                const int8x16_t q1 = q16(stack_buf + i + 16);
+                const int8x16_t q2 = q16(stack_buf + i + 32);
+                const int8x16_t q3 = q16(stack_buf + i + 48);
+                vst1q_s8(q_dst + i +  0, q0);
+                vst1q_s8(q_dst + i + 16, q1);
+                vst1q_s8(q_dst + i + 32, q2);
+                vst1q_s8(q_dst + i + 48, q3);
+                if (d2_dst) {
+                    vst1q_s8(d2_dst + i +  0, vuzp1q_s8(q0, q1));
+                    vst1q_s8(d2_dst + i + 16, vuzp2q_s8(q0, q1));
+                    vst1q_s8(d2_dst + i + 32, vuzp1q_s8(q2, q3));
+                    vst1q_s8(d2_dst + i + 48, vuzp2q_s8(q2, q3));
+                }
+            }
+            out.sum_a = vaddvq_s32(vaddq_s32(vsum0, vsum1));
+            return;
+        }
+#endif
         if (K <= 16384) {
             alignas(64) float stack_buf[16384];
             if (perm_ptr != nullptr) {
@@ -286,8 +452,95 @@ inline QuantInputA8 make_quant_input_a8_tvq(const int8_t * q, int K, float scale
 // 3. Exact Scalar Reference Decoders & Row-Packers (Bit-Exact Spec Definition)
 // ============================================================================
 
+// Unpack 16 x 6-bit indices (0..63) from 3 little-endian uint32_t words (exact match to quantize_qwen4_v21_4d.py)
+static inline __attribute__((always_inline)) void tvq4d_unpack16_6bit(
+    uint32_t w0, uint32_t w1, uint32_t w2, uint8_t out[16]) {
+    out[ 0] = static_cast<uint8_t>( w0        & 63u);
+    out[ 1] = static_cast<uint8_t>((w0 >>  6) & 63u);
+    out[ 2] = static_cast<uint8_t>((w0 >> 12) & 63u);
+    out[ 3] = static_cast<uint8_t>((w0 >> 18) & 63u);
+    out[ 4] = static_cast<uint8_t>((w0 >> 24) & 63u);
+    out[ 5] = static_cast<uint8_t>(((w0 >> 30) & 3u) | ((w1 & 15u) << 2));
+    out[ 6] = static_cast<uint8_t>((w1 >>  4) & 63u);
+    out[ 7] = static_cast<uint8_t>((w1 >> 10) & 63u);
+    out[ 8] = static_cast<uint8_t>((w1 >> 16) & 63u);
+    out[ 9] = static_cast<uint8_t>((w1 >> 22) & 63u);
+    out[10] = static_cast<uint8_t>(((w1 >> 28) & 15u) | ((w2 & 3u) << 4));
+    out[11] = static_cast<uint8_t>((w2 >>  2) & 63u);
+    out[12] = static_cast<uint8_t>((w2 >>  8) & 63u);
+    out[13] = static_cast<uint8_t>((w2 >> 14) & 63u);
+    out[14] = static_cast<uint8_t>((w2 >> 20) & 63u);
+    out[15] = static_cast<uint8_t>((w2 >> 26) & 63u);
+}
+
+static inline __attribute__((always_inline)) void tvq4d_pack16_6bit(
+    const uint8_t in[16], uint32_t & w0, uint32_t & w1, uint32_t & w2) {
+    uint32_t x[16];
+    for (int i = 0; i < 16; ++i) x[i] = static_cast<uint32_t>(in[i] & 63u);
+    w0 = x[0] | (x[1] << 6) | (x[2] << 12) | (x[3] << 18) | (x[4] << 24) | ((x[5] & 3u) << 30);
+    w1 = (x[5] >> 2) | (x[6] << 4) | (x[7] << 10) | (x[8] << 16) | (x[9] << 22) | ((x[10] & 15u) << 28);
+    w2 = (x[10] >> 4) | (x[11] << 2) | (x[12] << 8) | (x[13] << 14) | (x[14] << 20) | (x[15] << 26);
+}
+
+inline bool tvq4d_build_signed_cb32(const int8_t * __restrict cb, int K_base, uint32_t * __restrict out) {
+    for (int i = 0; i < K_base; ++i) {
+        const int8_t c0 = cb[i * 4 + 0], c1 = cb[i * 4 + 1], c2 = cb[i * 4 + 2], c3 = cb[i * 4 + 3];
+        if (c0 == -128 || c1 == -128 || c2 == -128 || c3 == -128) return false;
+        const int8_t p4[4] = { c0, c1, c2, c3 };
+        const int8_t n4[4] = { static_cast<int8_t>(-c0), static_cast<int8_t>(-c1),
+                               static_cast<int8_t>(-c2), static_cast<int8_t>(-c3) };
+        uint32_t pos = 0, neg = 0;
+        std::memcpy(&pos, p4, 4);
+        std::memcpy(&neg, n4, 4);
+        out[i] = pos;
+        out[K_base + i] = neg;
+    }
+    return true;
+}
+
 inline void decode_tvq_row_i8(const TarkhVqMatrixView & W, int row, int8_t * __restrict out_K) {
     const TvqCodeSpec & sp = tvq_code_spec(W.code);
+    if (W.code == TvqCode::STVQ2_4D) {
+        const int n_g = W.K / 4;
+        const uint8_t * p = W.packed + static_cast<size_t>(row) * static_cast<size_t>(n_g);
+        for (int g = 0; g < n_g; ++g) {
+            const uint8_t raw = p[g];
+            const int idx7 = static_cast<int>(raw & 0x7Fu);
+            const int sgn  = (raw & 0x80u) ? -1 : 1;
+            const int8_t * c = W.codebook + idx7 * 4;
+            out_K[g * 4 + 0] = static_cast<int8_t>(static_cast<int>(c[0]) * sgn);
+            out_K[g * 4 + 1] = static_cast<int8_t>(static_cast<int>(c[1]) * sgn);
+            out_K[g * 4 + 2] = static_cast<int8_t>(static_cast<int>(c[2]) * sgn);
+            out_K[g * 4 + 3] = static_cast<int8_t>(static_cast<int>(c[3]) * sgn);
+        }
+        return;
+    }
+    if (W.code == TvqCode::STVQ1p75_4D || W.code == TvqCode::TVQ1p5_4D) {
+        const bool is_signed = (W.code == TvqCode::STVQ1p75_4D);
+        const int n_blk = W.K / 256;
+        const int words_per_blk = is_signed ? 14 : 12;
+        const uint8_t * rp = W.packed + static_cast<size_t>(row) * static_cast<size_t>(n_blk) * static_cast<size_t>(words_per_blk * 4);
+        for (int b = 0; b < n_blk; ++b) {
+            uint32_t w[14];
+            std::memcpy(w, rp + static_cast<size_t>(b) * static_cast<size_t>(words_per_blk * 4), static_cast<size_t>(words_per_blk * 4));
+            for (int sub = 0; sub < 4; ++sub) {
+                uint8_t idx6[16];
+                tvq4d_unpack16_6bit(w[sub * 3 + 0], w[sub * 3 + 1], w[sub * 3 + 2], idx6);
+                const uint32_t s16 = is_signed ? ((w[12 + (sub >> 1)] >> ((sub & 1) << 4)) & 0xFFFFu) : 0u;
+                int8_t * dst = out_K + static_cast<size_t>(b) * 256 + static_cast<size_t>(sub) * 64;
+                for (int j = 0; j < 16; ++j) {
+                    const int sgn = (is_signed && ((s16 >> j) & 1u)) ? -1 : 1;
+                    const int8_t * c = W.codebook + static_cast<int>(idx6[j]) * 4;
+                    dst[j * 4 + 0] = static_cast<int8_t>(static_cast<int>(c[0]) * sgn);
+                    dst[j * 4 + 1] = static_cast<int8_t>(static_cast<int>(c[1]) * sgn);
+                    dst[j * 4 + 2] = static_cast<int8_t>(static_cast<int>(c[2]) * sgn);
+                    dst[j * 4 + 3] = static_cast<int8_t>(static_cast<int>(c[3]) * sgn);
+                }
+            }
+        }
+        return;
+    }
+
     const int s  = row >> 2;
     const int lr = row & 3;
     const int n_kb = W.K / sp.k_block;
@@ -350,6 +603,28 @@ inline void decode_tvq_row_i8(const TarkhVqMatrixView & W, int row, int8_t * __r
                 dst[32 + 2 * j + 1] = lut1[ihi0];
                 dst[48 + 2 * j + 0] = lut0[ihi1];
                 dst[48 + 2 * j + 1] = lut1[ihi1];
+            }
+        }
+    } else if (W.code == TvqCode::TVQ1p5_2D) {
+        const int8_t * lut0 = W.codebook;
+        const int8_t * lut1 = W.codebook + 8;
+        for (int kb = 0; kb < n_kb; ++kb) {
+            const uint8_t * p = strip + static_cast<size_t>(kb) * 48 + static_cast<size_t>(lr) * 12;
+            int8_t * dst = out_K + static_cast<size_t>(kb) * 64;
+            const uint8_t b8 = p[8], b9 = p[9], b10 = p[10], b11 = p[11];
+            for (int j = 0; j < 8; ++j) {
+                const uint8_t i0 = static_cast<uint8_t>(((p[j] >> 0) & 3u) | (((b8  >> j) & 1u) << 2));
+                const uint8_t i1 = static_cast<uint8_t>(((p[j] >> 2) & 3u) | (((b9  >> j) & 1u) << 2));
+                const uint8_t i2 = static_cast<uint8_t>(((p[j] >> 4) & 3u) | (((b10 >> j) & 1u) << 2));
+                const uint8_t i3 = static_cast<uint8_t>(((p[j] >> 6) & 3u) | (((b11 >> j) & 1u) << 2));
+                dst[ 0 + 2 * j + 0] = lut0[i0];
+                dst[ 0 + 2 * j + 1] = lut1[i0];
+                dst[16 + 2 * j + 0] = lut0[i1];
+                dst[16 + 2 * j + 1] = lut1[i1];
+                dst[32 + 2 * j + 0] = lut0[i2];
+                dst[32 + 2 * j + 1] = lut1[i2];
+                dst[48 + 2 * j + 0] = lut0[i3];
+                dst[48 + 2 * j + 1] = lut1[i3];
             }
         }
     } else { // TvqCode::TVQ4
@@ -499,7 +774,32 @@ inline void pack_tvq_from_indices(TvqCode code, int N, int K,
                 }
             }
         }
-    } else { // TvqCode::TVQ4
+    } else if (code == TvqCode::TVQ1p5_2D) {
+        const int row_pairs = K / 2;
+        for (int s = 0; s < n_strips; ++s) {
+            uint8_t * sp_ptr = packed_out.data() + static_cast<size_t>(s) * static_cast<size_t>(n_kb) * 48;
+            for (int kb = 0; kb < n_kb; ++kb) {
+                uint8_t * bp = sp_ptr + static_cast<size_t>(kb) * 48;
+                for (int lr = 0; lr < 4; ++lr) {
+                    const uint8_t * idx = indices + static_cast<size_t>(s * 4 + lr) * static_cast<size_t>(row_pairs) + static_cast<size_t>(kb) * 32;
+                    uint8_t * p = bp + static_cast<size_t>(lr) * 12;
+                    uint8_t b8 = 0, b9 = 0, b10 = 0, b11 = 0;
+                    for (int j = 0; j < 8; ++j) {
+                        const uint8_t v0 = idx[ 0 + j] & 7u;
+                        const uint8_t v1 = idx[ 8 + j] & 7u;
+                        const uint8_t v2 = idx[16 + j] & 7u;
+                        const uint8_t v3 = idx[24 + j] & 7u;
+                        p[j] = static_cast<uint8_t>((v0 & 3u) | ((v1 & 3u) << 2) | ((v2 & 3u) << 4) | ((v3 & 3u) << 6));
+                        b8  |= static_cast<uint8_t>(((v0 >> 2) & 1u) << j);
+                        b9  |= static_cast<uint8_t>(((v1 >> 2) & 1u) << j);
+                        b10 |= static_cast<uint8_t>(((v2 >> 2) & 1u) << j);
+                        b11 |= static_cast<uint8_t>(((v3 >> 2) & 1u) << j);
+                    }
+                    p[8] = b8; p[9] = b9; p[10] = b10; p[11] = b11;
+                }
+            }
+        }
+    } else if (code == TvqCode::TVQ4) {
         for (int s = 0; s < n_strips; ++s) {
             uint8_t * sp_ptr = packed_out.data() + static_cast<size_t>(s) * static_cast<size_t>(n_kb) * 64;
             for (int kb = 0; kb < n_kb; ++kb) {
@@ -511,6 +811,38 @@ inline void pack_tvq_from_indices(TvqCode code, int N, int K,
                         p[j] = static_cast<uint8_t>((idx[j] & 0x0Fu) | ((idx[16 + j] & 0x0Fu) << 4));
                     }
                 }
+            }
+        }
+    } else if (code == TvqCode::STVQ2_4D) {
+        // Row-major [N, K/4] u8 where bit7=sign, bits0..6=idx7
+        const size_t nbytes = static_cast<size_t>(N) * static_cast<size_t>(K / 4);
+        packed_out.assign(indices, indices + nbytes);
+    } else if (code == TvqCode::STVQ1p75_4D || code == TvqCode::TVQ1p5_4D) {
+        const bool is_signed = (code == TvqCode::STVQ1p75_4D);
+        const int n_blk = K / 256;
+        const int wpb = is_signed ? 14 : 12;
+        const int row_g = K / 4;
+        for (int r = 0; r < N; ++r) {
+            const uint8_t * src = indices + static_cast<size_t>(r) * static_cast<size_t>(row_g);
+            uint8_t * dst = packed_out.data() + static_cast<size_t>(r) * static_cast<size_t>(n_blk) * static_cast<size_t>(wpb * 4);
+            for (int b = 0; b < n_blk; ++b) {
+                const uint8_t * blk = src + static_cast<size_t>(b) * 64;
+                uint32_t w[14]{};
+                for (int sub = 0; sub < 4; ++sub) {
+                    uint8_t b6[16];
+                    for (int j = 0; j < 16; ++j) b6[j] = static_cast<uint8_t>(blk[sub * 16 + j] & 0x3Fu);
+                    tvq4d_pack16_6bit(b6, w[sub * 3 + 0], w[sub * 3 + 1], w[sub * 3 + 2]);
+                }
+                if (is_signed) {
+                    uint32_t s_lo = 0, s_hi = 0;
+                    for (int j = 0; j < 32; ++j) {
+                        s_lo |= (static_cast<uint32_t>((blk[j] >> 6) & 1u) << j);
+                        s_hi |= (static_cast<uint32_t>((blk[32 + j] >> 6) & 1u) << j);
+                    }
+                    w[12] = s_lo;
+                    w[13] = s_hi;
+                }
+                std::memcpy(dst + static_cast<size_t>(b) * static_cast<size_t>(wpb * 4), w, static_cast<size_t>(wpb * 4));
             }
         }
     }
@@ -546,6 +878,38 @@ inline void tvq_strip_i64_scalar(const uint8_t * __restrict W,
                     const uint8_t ihi = p[j] >> 4;
                     we0[j] = lut0[ilo]; wo0[j] = lut1[ilo];
                     we1[j] = lut0[ihi]; wo1[j] = lut1[ihi];
+                }
+                for (int b = 0; b < B; ++b) {
+                    const int8_t * xb = xs[b] + static_cast<size_t>(kb) * 64;
+                    int32_t s = 0;
+                    for (int j = 0; j < 16; ++j) {
+                        s += static_cast<int32_t>(we0[j]) * static_cast<int32_t>(xb[ 0 + j])
+                           + static_cast<int32_t>(wo0[j]) * static_cast<int32_t>(xb[16 + j])
+                           + static_cast<int32_t>(we1[j]) * static_cast<int32_t>(xb[32 + j])
+                           + static_cast<int32_t>(wo1[j]) * static_cast<int32_t>(xb[48 + j]);
+                    }
+                    acc[b][r] += s;
+                }
+            }
+        }
+    } else if constexpr (C == TvqCode::TVQ1p5_2D) {
+        const int8_t * lut0 = cb;
+        const int8_t * lut1 = cb + 8;
+        for (int kb = 0; kb < n_kb; ++kb) {
+            const uint8_t * wp = W + static_cast<size_t>(kb) * 48;
+            for (int r = 0; r < 4; ++r) {
+                const uint8_t * p = wp + r * 12;
+                const uint8_t b8 = p[8], b9 = p[9], b10 = p[10], b11 = p[11];
+                int8_t we0[16], wo0[16], we1[16], wo1[16];
+                for (int j = 0; j < 8; ++j) {
+                    const uint8_t i0 = static_cast<uint8_t>(((p[j] >> 0) & 3u) | (((b8  >> j) & 1u) << 2));
+                    const uint8_t i1 = static_cast<uint8_t>(((p[j] >> 2) & 3u) | (((b9  >> j) & 1u) << 2));
+                    const uint8_t i2 = static_cast<uint8_t>(((p[j] >> 4) & 3u) | (((b10 >> j) & 1u) << 2));
+                    const uint8_t i3 = static_cast<uint8_t>(((p[j] >> 6) & 3u) | (((b11 >> j) & 1u) << 2));
+                    we0[j]     = lut0[i0]; wo0[j]     = lut1[i0];
+                    we0[8 + j] = lut0[i1]; wo0[8 + j] = lut1[i1];
+                    we1[j]     = lut0[i2]; wo1[j]     = lut1[i2];
+                    we1[8 + j] = lut0[i3]; wo1[8 + j] = lut1[i3];
                 }
                 for (int b = 0; b < B; ++b) {
                     const int8_t * xb = xs[b] + static_cast<size_t>(kb) * 64;
@@ -624,7 +988,7 @@ inline void tvq_strip_i64_scalar(const uint8_t * __restrict W,
                 }
             }
         }
-    } else { // TvqCode::TVQ4
+    } else if constexpr (C == TvqCode::TVQ4) {
         const int8_t * lut = cb;
         for (int kb = 0; kb < n_kb; ++kb) {
             const uint8_t * wp = W + static_cast<size_t>(kb) * 64;
@@ -643,6 +1007,55 @@ inline void tvq_strip_i64_scalar(const uint8_t * __restrict W,
                            + static_cast<int32_t>(w1[j]) * static_cast<int32_t>(xb[16 + j]);
                     }
                     acc[b][r] += s;
+                }
+            }
+        }
+    } else if constexpr (C == TvqCode::STVQ2_4D) {
+        // Row-major: W points to row 4*s, row stride = n_kb * 16 bytes (K/4 bytes)
+        const int n_g = n_kb * 16;
+        const size_t rstride = static_cast<size_t>(n_g);
+        for (int r = 0; r < 4; ++r) {
+            const uint8_t * p = W + static_cast<size_t>(r) * rstride;
+            for (int g = 0; g < n_g; ++g) {
+                const uint8_t raw = p[g];
+                const int8_t * c = cb + static_cast<int>(raw & 0x7Fu) * 4;
+                const bool neg = (raw & 0x80u) != 0u;
+                const int c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3];
+                const size_t xoff = static_cast<size_t>(g) * 4;
+                for (int b = 0; b < B; ++b) {
+                    const int8_t * x4 = xs[b] + xoff;
+                    const int32_t d = c0 * static_cast<int32_t>(x4[0]) + c1 * static_cast<int32_t>(x4[1])
+                                    + c2 * static_cast<int32_t>(x4[2]) + c3 * static_cast<int32_t>(x4[3]);
+                    acc[b][r] += neg ? -d : d;
+                }
+            }
+        }
+    } else if constexpr (C == TvqCode::STVQ1p75_4D || C == TvqCode::TVQ1p5_4D) {
+        constexpr bool is_signed = (C == TvqCode::STVQ1p75_4D);
+        constexpr int wpb = is_signed ? 14 : 12;
+        const size_t rstride = static_cast<size_t>(n_kb) * static_cast<size_t>(wpb * 4);
+        for (int r = 0; r < 4; ++r) {
+            const uint8_t * rp = W + static_cast<size_t>(r) * rstride;
+            for (int blk = 0; blk < n_kb; ++blk) {
+                uint32_t w[14];
+                std::memcpy(w, rp + static_cast<size_t>(blk) * static_cast<size_t>(wpb * 4), static_cast<size_t>(wpb * 4));
+                for (int sub = 0; sub < 4; ++sub) {
+                    uint8_t idx6[16];
+                    tvq4d_unpack16_6bit(w[sub * 3 + 0], w[sub * 3 + 1], w[sub * 3 + 2], idx6);
+                    const uint32_t s16 = is_signed ? ((w[12 + (sub >> 1)] >> ((sub & 1) << 4)) & 0xFFFFu) : 0u;
+                    const size_t xbase = static_cast<size_t>(blk) * 256 + static_cast<size_t>(sub) * 64;
+                    for (int j = 0; j < 16; ++j) {
+                        const int8_t * c = cb + static_cast<int>(idx6[j]) * 4;
+                        const bool neg = is_signed && (((s16 >> j) & 1u) != 0u);
+                        const int c0 = c[0], c1 = c[1], c2 = c[2], c3 = c[3];
+                        const size_t xoff = xbase + static_cast<size_t>(j) * 4;
+                        for (int b = 0; b < B; ++b) {
+                            const int8_t * x4 = xs[b] + xoff;
+                            const int32_t d = c0 * static_cast<int32_t>(x4[0]) + c1 * static_cast<int32_t>(x4[1])
+                                            + c2 * static_cast<int32_t>(x4[2]) + c3 * static_cast<int32_t>(x4[3]);
+                            acc[b][r] += neg ? -d : d;
+                        }
+                    }
                 }
             }
         }
@@ -881,6 +1294,236 @@ inline void tvq2_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                         for (int k = kc0; k < kc1; ++k) {
                             const uint8_t * wp = W + static_cast<size_t>(k) * 64;
                             if (pair == 0 && k + 4 < kc1) __builtin_prefetch(wp + 256, 0, 0);
+                            const size_t xoff = static_cast<size_t>(k) * 64;
+                            do_2rows8(wp + off_a, wp + off_b, xoff,
+                                      c00, c10, c20, c30, c40, c50, c60, c70,
+                                      c01, c11, c21, c31, c41, c51, c61, c71);
+                        }
+                        const int rb = pair * 2;
+                        flush2(0, rb, c00, c01); flush2(1, rb, c10, c11);
+                        flush2(2, rb, c20, c21); flush2(3, rb, c30, c31);
+                        flush2(4, rb, c40, c41); flush2(5, rb, c50, c51);
+                        flush2(6, rb, c60, c61);
+                        if constexpr (BF >= 8) flush2(7, rb, c70, c71);
+                    }
+                }
+            }
+        }
+        int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+        for (int b = 0; b < BF; ++b) {
+            for (int r = 0; r < 4; ++r) dst[b * 4 + r] = tot[b][r];
+        }
+    }
+}
+
+// ---------- TVQ1p5_2D (Kc=8, 2D pairs, 1-reg vqtbl1q_s8 + vdotq_s32, 48B/strip/k64) ----------
+
+template <int BF>
+__attribute__((noinline))
+inline void tvq1p5_2d_strips_i64_neon_bf(const uint8_t * __restrict W_base,
+                                         int s_begin, int s_end,
+                                         int n_k64,
+                                         const int8_t * const * __restrict xs,
+                                         const int8_t * __restrict cb,
+                                         int64_t * __restrict out_b4) {
+    static constexpr uint8_t kBitMask[16] = { 1,2,4,8,16,32,64,128, 1,2,4,8,16,32,64,128 };
+    const int8x16_t lut0 = vld1q_s8(cb);
+    const int8x16_t lut1 = vextq_s8(lut0, lut0, 8);
+    const uint8x16_t m03 = vdupq_n_u8(0x03u);
+    const uint8x16_t m04 = vdupq_n_u8(0x04u);
+    const uint8x16_t bitmask = vld1q_u8(kBitMask);
+    const size_t strip_bytes = static_cast<size_t>(n_k64) * 48;
+
+    auto b2_lo = [&](const uint8_t * rp) __attribute__((always_inline)) {
+        return vtstq_u8(vcombine_u8(vld1_dup_u8(rp + 8), vld1_dup_u8(rp + 9)), bitmask);
+    };
+    auto b2_hi = [&](const uint8_t * rp) __attribute__((always_inline)) {
+        return vtstq_u8(vcombine_u8(vld1_dup_u8(rp + 10), vld1_dup_u8(rp + 11)), bitmask);
+    };
+
+    for (int s = s_begin; s < s_end; ++s) {
+        const uint8_t * W = W_base + static_cast<size_t>(s) * strip_bytes;
+        if (s + 1 < s_end && n_k64 <= 16) __builtin_prefetch(W + strip_bytes, 0, 0);
+        int64_t tot[BF][4]{};
+        for (int k0 = 0; k0 < n_k64; k0 += 1024) {
+            const int k1 = std::min(n_k64, k0 + 1024);
+            if constexpr (BF == 1) {
+                int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
+                const int8_t * X = xs[0];
+                for (int k = k0; k < k1; ++k) {
+                    const uint8_t * wp = W + static_cast<size_t>(k) * 48;
+                    if (k + 4 < k1) __builtin_prefetch(wp + 192, 0, 0);
+                    const int8x16_t xe0 = vld1q_s8(X + static_cast<size_t>(k) * 64 +  0);
+                    const int8x16_t xo0 = vld1q_s8(X + static_cast<size_t>(k) * 64 + 16);
+                    const int8x16_t xe1 = vld1q_s8(X + static_cast<size_t>(k) * 64 + 32);
+                    const int8x16_t xo1 = vld1q_s8(X + static_cast<size_t>(k) * 64 + 48);
+
+                    // Paired 16B loads + 4-row ZIP-tree bit-2 broadcast (8 loads total vs 20, 0 TBL contention!)
+                    const uint8x16_t lo01 = vcombine_u8(vld1_u8(wp +  0), vld1_u8(wp + 12));
+                    const uint8x16_t lo23 = vcombine_u8(vld1_u8(wp + 24), vld1_u8(wp + 36));
+                    uint32_t h0, h1, h2, h3;
+                    std::memcpy(&h0, wp +  8, 4); std::memcpy(&h1, wp + 20, 4);
+                    std::memcpy(&h2, wp + 32, 4); std::memcpy(&h3, wp + 44, 4);
+                    uint32x4_t hb4 = vdupq_n_u32(h0);
+                    hb4 = vsetq_lane_u32(h1, hb4, 1);
+                    hb4 = vsetq_lane_u32(h2, hb4, 2);
+                    hb4 = vsetq_lane_u32(h3, hb4, 3);
+                    const uint8x16_t hb   = vreinterpretq_u8_u32(hb4);
+                    const uint16x8_t z1l  = vreinterpretq_u16_u8(vzip1q_u8(hb, hb));
+                    const uint16x8_t z1h  = vreinterpretq_u16_u8(vzip2q_u8(hb, hb));
+                    const uint32x4_t z2_0 = vreinterpretq_u32_u16(vzip1q_u16(z1l, z1l));
+                    const uint32x4_t z2_1 = vreinterpretq_u32_u16(vzip2q_u16(z1l, z1l));
+                    const uint32x4_t z2_2 = vreinterpretq_u32_u16(vzip1q_u16(z1h, z1h));
+                    const uint32x4_t z2_3 = vreinterpretq_u32_u16(vzip2q_u16(z1h, z1h));
+
+                    const uint64x2_t m01_0 = vreinterpretq_u64_u8(vandq_u8(lo01, m03));
+                    const uint64x2_t m01_2 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo01, 2), m03));
+                    const uint64x2_t m23_0 = vreinterpretq_u64_u8(vandq_u8(lo23, m03));
+                    const uint64x2_t m23_2 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo23, 2), m03));
+
+                    const uint8x16_t i0_0 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip1q_u32(z2_0, z2_0)), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m01_0, m01_2)));
+                    const uint8x16_t i0_1 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip1q_u32(z2_1, z2_1)), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m01_0, m01_2)));
+                    const uint8x16_t i0_2 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip1q_u32(z2_2, z2_2)), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m23_0, m23_2)));
+                    const uint8x16_t i0_3 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip1q_u32(z2_3, z2_3)), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m23_0, m23_2)));
+                    a0 = vdotq_s32(a0, vqtbl1q_s8(lut0, i0_0), xe0); a0 = vdotq_s32(a0, vqtbl1q_s8(lut1, i0_0), xo0);
+                    a1 = vdotq_s32(a1, vqtbl1q_s8(lut0, i0_1), xe0); a1 = vdotq_s32(a1, vqtbl1q_s8(lut1, i0_1), xo0);
+                    a2 = vdotq_s32(a2, vqtbl1q_s8(lut0, i0_2), xe0); a2 = vdotq_s32(a2, vqtbl1q_s8(lut1, i0_2), xo0);
+                    a3 = vdotq_s32(a3, vqtbl1q_s8(lut0, i0_3), xe0); a3 = vdotq_s32(a3, vqtbl1q_s8(lut1, i0_3), xo0);
+
+                    const uint64x2_t m01_4 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo01, 4), m03));
+                    const uint64x2_t m01_6 = vreinterpretq_u64_u8(vshrq_n_u8(lo01, 6));
+                    const uint64x2_t m23_4 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo23, 4), m03));
+                    const uint64x2_t m23_6 = vreinterpretq_u64_u8(vshrq_n_u8(lo23, 6));
+
+                    const uint8x16_t i1_0 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip2q_u32(z2_0, z2_0)), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m01_4, m01_6)));
+                    const uint8x16_t i1_1 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip2q_u32(z2_1, z2_1)), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m01_4, m01_6)));
+                    const uint8x16_t i1_2 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip2q_u32(z2_2, z2_2)), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m23_4, m23_6)));
+                    const uint8x16_t i1_3 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip2q_u32(z2_3, z2_3)), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m23_4, m23_6)));
+                    a0 = vdotq_s32(a0, vqtbl1q_s8(lut0, i1_0), xe1); a0 = vdotq_s32(a0, vqtbl1q_s8(lut1, i1_0), xo1);
+                    a1 = vdotq_s32(a1, vqtbl1q_s8(lut0, i1_1), xe1); a1 = vdotq_s32(a1, vqtbl1q_s8(lut1, i1_1), xo1);
+                    a2 = vdotq_s32(a2, vqtbl1q_s8(lut0, i1_2), xe1); a2 = vdotq_s32(a2, vqtbl1q_s8(lut1, i1_2), xo1);
+                    a3 = vdotq_s32(a3, vqtbl1q_s8(lut0, i1_3), xe1); a3 = vdotq_s32(a3, vqtbl1q_s8(lut1, i1_3), xo1);
+                }
+                int32_t tmp[4];
+                vst1q_s32(tmp, vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3)));
+                for (int r = 0; r < 4; ++r) tot[0][r] += tmp[r];
+            } else if constexpr (BF <= 6) {
+                auto do_2rows6 = [&](const uint8_t * ra, const uint8_t * rb, size_t xoff,
+                                     int32x4_t & a0, int32x4_t & a1, int32x4_t & a2,
+                                     int32x4_t & a3, int32x4_t & a4, int32x4_t & a5,
+                                     int32x4_t & b0, int32x4_t & b1, int32x4_t & b2,
+                                     int32x4_t & b3, int32x4_t & b4, int32x4_t & b5) __attribute__((always_inline)) {
+                    (void)a2; (void)a3; (void)a4; (void)a5; (void)b2; (void)b3; (void)b4; (void)b5;
+                    const uint8x8_t lo8a = vld1_u8(ra), lo8b = vld1_u8(rb);
+                    auto step2 = [&](int8x16_t wa, int8x16_t wb, size_t xo) __attribute__((always_inline)) {
+                        const int8x16_t x0 = vld1q_s8(xs[0] + xoff + xo); a0 = vdotq_s32(a0, wa, x0); b0 = vdotq_s32(b0, wb, x0);
+                        const int8x16_t x1 = vld1q_s8(xs[1] + xoff + xo); a1 = vdotq_s32(a1, wa, x1); b1 = vdotq_s32(b1, wb, x1);
+                        if constexpr (BF >= 3) { const int8x16_t x2 = vld1q_s8(xs[2] + xoff + xo); a2 = vdotq_s32(a2, wa, x2); b2 = vdotq_s32(b2, wb, x2); }
+                        if constexpr (BF >= 4) { const int8x16_t x3 = vld1q_s8(xs[3] + xoff + xo); a3 = vdotq_s32(a3, wa, x3); b3 = vdotq_s32(b3, wb, x3); }
+                        if constexpr (BF >= 5) { const int8x16_t x4 = vld1q_s8(xs[4] + xoff + xo); a4 = vdotq_s32(a4, wa, x4); b4 = vdotq_s32(b4, wb, x4); }
+                        if constexpr (BF >= 6) { const int8x16_t x5 = vld1q_s8(xs[5] + xoff + xo); a5 = vdotq_s32(a5, wa, x5); b5 = vdotq_s32(b5, wb, x5); }
+                    };
+                    {
+                        const uint8x16_t i0a = vbslq_u8(m04, b2_lo(ra), vandq_u8(vcombine_u8(lo8a, vshr_n_u8(lo8a, 2)), m03));
+                        const uint8x16_t i0b = vbslq_u8(m04, b2_lo(rb), vandq_u8(vcombine_u8(lo8b, vshr_n_u8(lo8b, 2)), m03));
+                        step2(vqtbl1q_s8(lut0, i0a), vqtbl1q_s8(lut0, i0b),  0);
+                        step2(vqtbl1q_s8(lut1, i0a), vqtbl1q_s8(lut1, i0b), 16);
+                    }
+                    {
+                        const uint8x16_t i1a = vbslq_u8(m04, b2_hi(ra), vandq_u8(vcombine_u8(vshr_n_u8(lo8a, 4), vshr_n_u8(lo8a, 6)), m03));
+                        const uint8x16_t i1b = vbslq_u8(m04, b2_hi(rb), vandq_u8(vcombine_u8(vshr_n_u8(lo8b, 4), vshr_n_u8(lo8b, 6)), m03));
+                        step2(vqtbl1q_s8(lut0, i1a), vqtbl1q_s8(lut0, i1b), 32);
+                        step2(vqtbl1q_s8(lut1, i1a), vqtbl1q_s8(lut1, i1b), 48);
+                    }
+                };
+                auto flush2 = [&](int b, int r_base, int32x4_t a0, int32x4_t a1) {
+                    const int32x4_t z = vdupq_n_s32(0);
+                    int32_t tmp[4];
+                    vst1q_s32(tmp, vpaddq_s32(vpaddq_s32(a0, a1), z));
+                    tot[b][r_base + 0] += tmp[0];
+                    tot[b][r_base + 1] += tmp[1];
+                };
+                for (int kc0 = k0; kc0 < k1; kc0 += 64) {
+                    const int kc1 = std::min(k1, kc0 + 64);
+                    for (int pair = 0; pair < 2; ++pair) {
+                        const int off_a = pair * 24, off_b = pair * 24 + 12;
+                        int32x4_t c00 = vdupq_n_s32(0), c01 = vdupq_n_s32(0);
+                        int32x4_t c10 = vdupq_n_s32(0), c11 = vdupq_n_s32(0);
+                        int32x4_t c20 = vdupq_n_s32(0), c21 = vdupq_n_s32(0);
+                        int32x4_t c30 = vdupq_n_s32(0), c31 = vdupq_n_s32(0);
+                        int32x4_t c40 = vdupq_n_s32(0), c41 = vdupq_n_s32(0);
+                        int32x4_t c50 = vdupq_n_s32(0), c51 = vdupq_n_s32(0);
+                        #pragma GCC unroll 1
+                        for (int k = kc0; k < kc1; ++k) {
+                            const uint8_t * wp = W + static_cast<size_t>(k) * 48;
+                            if (pair == 0 && k + 4 < kc1) __builtin_prefetch(wp + 192, 0, 0);
+                            const size_t xoff = static_cast<size_t>(k) * 64;
+                            do_2rows6(wp + off_a, wp + off_b, xoff,
+                                      c00, c10, c20, c30, c40, c50,
+                                      c01, c11, c21, c31, c41, c51);
+                        }
+                        const int rb = pair * 2;
+                        flush2(0, rb, c00, c01); flush2(1, rb, c10, c11);
+                        if constexpr (BF >= 3) flush2(2, rb, c20, c21);
+                        if constexpr (BF >= 4) flush2(3, rb, c30, c31);
+                        if constexpr (BF >= 5) flush2(4, rb, c40, c41);
+                        if constexpr (BF >= 6) flush2(5, rb, c50, c51);
+                    }
+                }
+            } else { // BF == 7 or BF == 8
+                auto do_2rows8 = [&](const uint8_t * ra, const uint8_t * rb, size_t xoff,
+                                     int32x4_t & a0, int32x4_t & a1, int32x4_t & a2, int32x4_t & a3,
+                                     int32x4_t & a4, int32x4_t & a5, int32x4_t & a6, int32x4_t & a7,
+                                     int32x4_t & b0, int32x4_t & b1, int32x4_t & b2, int32x4_t & b3,
+                                     int32x4_t & b4, int32x4_t & b5, int32x4_t & b6, int32x4_t & b7) __attribute__((always_inline)) {
+                    (void)a7; (void)b7;
+                    const uint8x8_t lo8a = vld1_u8(ra), lo8b = vld1_u8(rb);
+                    auto step2 = [&](int8x16_t wa, int8x16_t wb, size_t xo) __attribute__((always_inline)) {
+                        const int8x16_t x0 = vld1q_s8(xs[0] + xoff + xo); a0 = vdotq_s32(a0, wa, x0); b0 = vdotq_s32(b0, wb, x0);
+                        const int8x16_t x1 = vld1q_s8(xs[1] + xoff + xo); a1 = vdotq_s32(a1, wa, x1); b1 = vdotq_s32(b1, wb, x1);
+                        const int8x16_t x2 = vld1q_s8(xs[2] + xoff + xo); a2 = vdotq_s32(a2, wa, x2); b2 = vdotq_s32(b2, wb, x2);
+                        const int8x16_t x3 = vld1q_s8(xs[3] + xoff + xo); a3 = vdotq_s32(a3, wa, x3); b3 = vdotq_s32(b3, wb, x3);
+                        const int8x16_t x4 = vld1q_s8(xs[4] + xoff + xo); a4 = vdotq_s32(a4, wa, x4); b4 = vdotq_s32(b4, wb, x4);
+                        const int8x16_t x5 = vld1q_s8(xs[5] + xoff + xo); a5 = vdotq_s32(a5, wa, x5); b5 = vdotq_s32(b5, wb, x5);
+                        const int8x16_t x6 = vld1q_s8(xs[6] + xoff + xo); a6 = vdotq_s32(a6, wa, x6); b6 = vdotq_s32(b6, wb, x6);
+                        if constexpr (BF >= 8) { const int8x16_t x7 = vld1q_s8(xs[7] + xoff + xo); a7 = vdotq_s32(a7, wa, x7); b7 = vdotq_s32(b7, wb, x7); }
+                    };
+                    {
+                        const uint8x16_t i0a = vbslq_u8(m04, b2_lo(ra), vandq_u8(vcombine_u8(lo8a, vshr_n_u8(lo8a, 2)), m03));
+                        const uint8x16_t i0b = vbslq_u8(m04, b2_lo(rb), vandq_u8(vcombine_u8(lo8b, vshr_n_u8(lo8b, 2)), m03));
+                        step2(vqtbl1q_s8(lut0, i0a), vqtbl1q_s8(lut0, i0b),  0);
+                        step2(vqtbl1q_s8(lut1, i0a), vqtbl1q_s8(lut1, i0b), 16);
+                    }
+                    {
+                        const uint8x16_t i1a = vbslq_u8(m04, b2_hi(ra), vandq_u8(vcombine_u8(vshr_n_u8(lo8a, 4), vshr_n_u8(lo8a, 6)), m03));
+                        const uint8x16_t i1b = vbslq_u8(m04, b2_hi(rb), vandq_u8(vcombine_u8(vshr_n_u8(lo8b, 4), vshr_n_u8(lo8b, 6)), m03));
+                        step2(vqtbl1q_s8(lut0, i1a), vqtbl1q_s8(lut0, i1b), 32);
+                        step2(vqtbl1q_s8(lut1, i1a), vqtbl1q_s8(lut1, i1b), 48);
+                    }
+                };
+                auto flush2 = [&](int b, int r_base, int32x4_t a0, int32x4_t a1) {
+                    const int32x4_t z = vdupq_n_s32(0);
+                    int32_t tmp[4];
+                    vst1q_s32(tmp, vpaddq_s32(vpaddq_s32(a0, a1), z));
+                    tot[b][r_base + 0] += tmp[0];
+                    tot[b][r_base + 1] += tmp[1];
+                };
+                for (int kc0 = k0; kc0 < k1; kc0 += 64) {
+                    const int kc1 = std::min(k1, kc0 + 64);
+                    for (int pair = 0; pair < 2; ++pair) {
+                        const int off_a = pair * 24, off_b = pair * 24 + 12;
+                        int32x4_t c00 = vdupq_n_s32(0), c01 = vdupq_n_s32(0);
+                        int32x4_t c10 = vdupq_n_s32(0), c11 = vdupq_n_s32(0);
+                        int32x4_t c20 = vdupq_n_s32(0), c21 = vdupq_n_s32(0);
+                        int32x4_t c30 = vdupq_n_s32(0), c31 = vdupq_n_s32(0);
+                        int32x4_t c40 = vdupq_n_s32(0), c41 = vdupq_n_s32(0);
+                        int32x4_t c50 = vdupq_n_s32(0), c51 = vdupq_n_s32(0);
+                        int32x4_t c60 = vdupq_n_s32(0), c61 = vdupq_n_s32(0);
+                        int32x4_t c70 = vdupq_n_s32(0), c71 = vdupq_n_s32(0);
+                        #pragma GCC unroll 1
+                        for (int k = kc0; k < kc1; ++k) {
+                            const uint8_t * wp = W + static_cast<size_t>(k) * 48;
+                            if (pair == 0 && k + 4 < kc1) __builtin_prefetch(wp + 192, 0, 0);
                             const size_t xoff = static_cast<size_t>(k) * 64;
                             do_2rows8(wp + off_a, wp + off_b, xoff,
                                       c00, c10, c20, c30, c40, c50, c60, c70,
@@ -1519,6 +2162,26 @@ inline void tvq_pack_xpair_i8mm(const int8_t * __restrict xa,
     }
 }
 
+// Planar 4-channel deinterleaved i8mm pair pack for 4D-VQ (STVQ2_4D / STVQ1p75_4D / TVQ1p5_4D):
+// Eliminates 100% of weight interleaving (zero vzip on weights!) inside the hot inner loop.
+inline void tvq_pack_xpair_i8mm_4d(const int8_t * __restrict xa,
+                                   const int8_t * __restrict xb,
+                                   int8_t * __restrict dst,
+                                   int K) {
+    for (int i = 0; i < K; i += 64) {
+        const int8x16x4_t qa = vld4q_s8(xa + i);
+        const int8x16x4_t qb = vld4q_s8(xb + i);
+        int8_t * d = dst + static_cast<size_t>(i) * 2;
+        #pragma GCC unroll 4
+        for (int ch = 0; ch < 4; ++ch) {
+            const int64x2_t va = vreinterpretq_s64_s8(qa.val[ch]);
+            const int64x2_t vb = vreinterpretq_s64_s8(qb.val[ch]);
+            vst1q_s8(d + ch * 32 +  0, vreinterpretq_s8_s64(vzip1q_s64(va, vb)));
+            vst1q_s8(d + ch * 32 + 16, vreinterpretq_s8_s64(vzip2q_s64(va, vb)));
+        }
+    }
+}
+
 template <int BF>
 __attribute__((always_inline))
 inline void tvq_i8mm_step4(int8x16_t w0, int8x16_t w1, int8x16_t w2, int8x16_t w3,
@@ -1623,6 +2286,95 @@ inline void tvq2_strips_i64_i8mm_bf(const uint8_t * __restrict W_base,
                                        xp, xbase + 64, c01_0, c23_0, c01_1, c23_1, c01_2, c23_2, c01_3, c23_3);
                     tvq_i8mm_step4<BF>(vqtbl1q_s8(lut1, h0), vqtbl1q_s8(lut1, h1),
                                        vqtbl1q_s8(lut1, h2), vqtbl1q_s8(lut1, h3),
+                                       xp, xbase + 96, c01_0, c23_0, c01_1, c23_1, c01_2, c23_2, c01_3, c23_3);
+                }
+            }
+            tvq_i8mm_flush_pair<BF, 0>(tot, c01_0, c23_0);
+            if constexpr (BF >= 3) tvq_i8mm_flush_pair<BF, 1>(tot, c01_1, c23_1);
+            if constexpr (BF >= 5) tvq_i8mm_flush_pair<BF, 2>(tot, c01_2, c23_2);
+            if constexpr (BF >= 7) tvq_i8mm_flush_pair<BF, 3>(tot, c01_3, c23_3);
+        }
+        int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+        for (int b = 0; b < BF; ++b)
+            for (int r = 0; r < 4; ++r) dst[b * 4 + r] = tot[b][r];
+    }
+}
+
+template <int BF>
+__attribute__((noinline))
+inline void tvq1p5_2d_strips_i64_i8mm_bf(const uint8_t * __restrict W_base,
+                                         int s_begin, int s_end, int n_k64,
+                                         const int8_t * const * __restrict xp,
+                                         const int8_t * __restrict cb,
+                                         int64_t * __restrict out_b4) {
+    static constexpr uint8_t kBitMask[16] = { 1,2,4,8,16,32,64,128, 1,2,4,8,16,32,64,128 };
+    const int8x16_t lut0 = vld1q_s8(cb);
+    const int8x16_t lut1 = vextq_s8(lut0, lut0, 8);
+    const uint8x16_t m03 = vdupq_n_u8(0x03u);
+    const uint8x16_t m04 = vdupq_n_u8(0x04u);
+    const uint8x16_t bitmask = vld1q_u8(kBitMask);
+    const size_t strip_bytes = static_cast<size_t>(n_k64) * 48;
+    for (int s = s_begin; s < s_end; ++s) {
+        const uint8_t * W = W_base + static_cast<size_t>(s) * strip_bytes;
+        int64_t tot[BF][4]{};
+        for (int k0 = 0; k0 < n_k64; k0 += 512) {
+            const int k1 = std::min(n_k64, k0 + 512);
+            int32x4_t c01_0 = vdupq_n_s32(0), c23_0 = vdupq_n_s32(0);
+            int32x4_t c01_1 = vdupq_n_s32(0), c23_1 = vdupq_n_s32(0);
+            int32x4_t c01_2 = vdupq_n_s32(0), c23_2 = vdupq_n_s32(0);
+            int32x4_t c01_3 = vdupq_n_s32(0), c23_3 = vdupq_n_s32(0);
+            #pragma GCC unroll 1
+            for (int k = k0; k < k1; ++k) {
+                const uint8_t * wp = W + static_cast<size_t>(k) * 48;
+                if (k + 4 < k1) __builtin_prefetch(wp + 192, 0, 0);
+                // Paired 16B loads + 4-row ZIP-tree bit-2 broadcast (8 loads vs 20, 0 ADD/LD1R storm!)
+                const uint8x16_t lo01 = vcombine_u8(vld1_u8(wp +  0), vld1_u8(wp + 12));
+                const uint8x16_t lo23 = vcombine_u8(vld1_u8(wp + 24), vld1_u8(wp + 36));
+                uint32_t h0, h1, h2, h3;
+                std::memcpy(&h0, wp +  8, 4); std::memcpy(&h1, wp + 20, 4);
+                std::memcpy(&h2, wp + 32, 4); std::memcpy(&h3, wp + 44, 4);
+                uint32x4_t hb4 = vdupq_n_u32(h0);
+                hb4 = vsetq_lane_u32(h1, hb4, 1);
+                hb4 = vsetq_lane_u32(h2, hb4, 2);
+                hb4 = vsetq_lane_u32(h3, hb4, 3);
+                const uint8x16_t hb   = vreinterpretq_u8_u32(hb4);
+                const uint16x8_t z1l  = vreinterpretq_u16_u8(vzip1q_u8(hb, hb));
+                const uint16x8_t z1h  = vreinterpretq_u16_u8(vzip2q_u8(hb, hb));
+                const uint32x4_t z2_0 = vreinterpretq_u32_u16(vzip1q_u16(z1l, z1l));
+                const uint32x4_t z2_1 = vreinterpretq_u32_u16(vzip2q_u16(z1l, z1l));
+                const uint32x4_t z2_2 = vreinterpretq_u32_u16(vzip1q_u16(z1h, z1h));
+                const uint32x4_t z2_3 = vreinterpretq_u32_u16(vzip2q_u16(z1h, z1h));
+                const size_t xbase = static_cast<size_t>(k) * 128;
+                {
+                    const uint64x2_t m01_0 = vreinterpretq_u64_u8(vandq_u8(lo01, m03));
+                    const uint64x2_t m01_2 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo01, 2), m03));
+                    const uint64x2_t m23_0 = vreinterpretq_u64_u8(vandq_u8(lo23, m03));
+                    const uint64x2_t m23_2 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo23, 2), m03));
+                    const uint8x16_t i0 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip1q_u32(z2_0, z2_0)), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m01_0, m01_2)));
+                    const uint8x16_t i1 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip1q_u32(z2_1, z2_1)), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m01_0, m01_2)));
+                    const uint8x16_t i2 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip1q_u32(z2_2, z2_2)), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m23_0, m23_2)));
+                    const uint8x16_t i3 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip1q_u32(z2_3, z2_3)), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m23_0, m23_2)));
+                    tvq_i8mm_step4<BF>(vqtbl1q_s8(lut0, i0), vqtbl1q_s8(lut0, i1),
+                                       vqtbl1q_s8(lut0, i2), vqtbl1q_s8(lut0, i3),
+                                       xp, xbase +  0, c01_0, c23_0, c01_1, c23_1, c01_2, c23_2, c01_3, c23_3);
+                    tvq_i8mm_step4<BF>(vqtbl1q_s8(lut1, i0), vqtbl1q_s8(lut1, i1),
+                                       vqtbl1q_s8(lut1, i2), vqtbl1q_s8(lut1, i3),
+                                       xp, xbase + 32, c01_0, c23_0, c01_1, c23_1, c01_2, c23_2, c01_3, c23_3);
+                }
+                {
+                    const uint64x2_t m01_4 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo01, 4), m03));
+                    const uint64x2_t m01_6 = vreinterpretq_u64_u8(vshrq_n_u8(lo01, 6));
+                    const uint64x2_t m23_4 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo23, 4), m03));
+                    const uint64x2_t m23_6 = vreinterpretq_u64_u8(vshrq_n_u8(lo23, 6));
+                    const uint8x16_t i0 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip2q_u32(z2_0, z2_0)), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m01_4, m01_6)));
+                    const uint8x16_t i1 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip2q_u32(z2_1, z2_1)), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m01_4, m01_6)));
+                    const uint8x16_t i2 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip2q_u32(z2_2, z2_2)), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m23_4, m23_6)));
+                    const uint8x16_t i3 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip2q_u32(z2_3, z2_3)), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m23_4, m23_6)));
+                    tvq_i8mm_step4<BF>(vqtbl1q_s8(lut0, i0), vqtbl1q_s8(lut0, i1),
+                                       vqtbl1q_s8(lut0, i2), vqtbl1q_s8(lut0, i3),
+                                       xp, xbase + 64, c01_0, c23_0, c01_1, c23_1, c01_2, c23_2, c01_3, c23_3);
+                    tvq_i8mm_step4<BF>(vqtbl1q_s8(lut1, i0), vqtbl1q_s8(lut1, i1),
+                                       vqtbl1q_s8(lut1, i2), vqtbl1q_s8(lut1, i3),
                                        xp, xbase + 96, c01_0, c23_0, c01_1, c23_1, c01_2, c23_2, c01_3, c23_3);
                 }
             }
@@ -1823,6 +2575,567 @@ inline void tvq4_strips_i64_i8mm_bf(const uint8_t * __restrict W_base,
 }
 #endif
 
+// ---------- 4D-VQ (STVQ2_4D, STVQ1p75_4D, TVQ1p5_4D) Pure-Register ARM64 NEON vqtbl4q_s8 / vqtbx4q_s8 ----------
+inline std::vector<int8_t> & tvq_tl_x4d() {
+    thread_local std::vector<int8_t> buf;
+    return buf;
+}
+
+inline void tvq_pack_x_4d(const int8_t * __restrict x, int8_t * __restrict dst, int K) {
+    for (int i = 0; i < K; i += 64) {
+        const int8x16x4_t q = vld4q_s8(x + i);
+        int8_t * d = dst + i;
+        vst1q_s8(d +  0, q.val[0]);
+        vst1q_s8(d + 16, q.val[1]);
+        vst1q_s8(d + 32, q.val[2]);
+        vst1q_s8(d + 48, q.val[3]);
+    }
+}
+
+template <int K_base, bool CheckNeg128>
+__attribute__((always_inline))
+inline bool tvq4d_transpose_cb_neon(const int8_t * __restrict cb, int8_t cb_p[4][K_base]) {
+    static_assert(K_base == 64 || K_base == 128, "4D-VQ K_base must be 64 or 128");
+    const int8x16_t vneg128 = vdupq_n_s8(-128);
+    uint8x16_t hit128 = vdupq_n_u8(0);
+    for (int i = 0; i < K_base; i += 16) {
+        const int8x16x4_t t = vld4q_s8(cb + i * 4);
+        if constexpr (CheckNeg128) {
+            hit128 = vorrq_u8(hit128, vceqq_s8(t.val[0], vneg128));
+            hit128 = vorrq_u8(hit128, vceqq_s8(t.val[1], vneg128));
+            hit128 = vorrq_u8(hit128, vceqq_s8(t.val[2], vneg128));
+            hit128 = vorrq_u8(hit128, vceqq_s8(t.val[3], vneg128));
+        }
+        vst1q_s8(cb_p[0] + i, t.val[0]);
+        vst1q_s8(cb_p[1] + i, t.val[1]);
+        vst1q_s8(cb_p[2] + i, t.val[2]);
+        vst1q_s8(cb_p[3] + i, t.val[3]);
+    }
+    if constexpr (CheckNeg128) {
+        return vmaxvq_u8(hit128) == 0u;
+    } else {
+        return true;
+    }
+}
+
+static constexpr uint8_t kTvq4dIdxLo[16]   = {   0,  0,  1,  2,   3,  3,  4,  5,   6,  6,  7,  8,   9,  9, 10, 11 };
+static constexpr uint8_t kTvq4dIdxHi[16]   = { 255,  1,  2,255, 255,  4,  5,255, 255,  7,  8,255, 255, 10, 11,255 };
+static constexpr int8_t  kTvq4dShLo[16]    = {   0, -6, -4, -2,   0, -6, -4, -2,   0, -6, -4, -2,   0, -6, -4, -2 };
+static constexpr int8_t  kTvq4dShHi[16]    = {   0,  2,  4,  0,   0,  2,  4,  0,   0,  2,  4,  0,   0,  2,  4,  0 };
+static constexpr uint8_t kTvq4d3to4[16]    = {   0,  1,  2,255,   3,  4,  5,255,   6,  7,  8,255,   9, 10, 11,255 };
+static constexpr uint8_t kTvq4dBitMask[16] = {   1,  2,  4,  8,  16, 32, 64,128,   1,  2,  4,  8,  16, 32, 64,128 };
+
+__attribute__((always_inline))
+inline uint8x16_t tvq4d_unpack16_6bit_neon(uint8x16_t c,
+                                           uint8x16_t idx_lo, uint8x16_t idx_hi,
+                                           int8x16_t sh_lo, int8x16_t sh_hi,
+                                           uint8x16_t m3f) {
+    const uint8x16_t lo = vshlq_u8(vqtbl1q_u8(c, idx_lo), sh_lo);
+    const uint8x16_t hi = vshlq_u8(vqtbl1q_u8(c, idx_hi), sh_hi);
+    return vandq_u8(vorrq_u8(lo, hi), m3f);
+}
+
+// Low-register-pressure 6-bit unpack (3 const regs vs 5, zero ushl variable shifts -> zero stack spills in B=1!)
+__attribute__((always_inline))
+inline uint8x16_t tvq4d_unpack16_6bit_v4_neon(uint8x16_t raw, uint8x16_t k3to4,
+                                              uint32x4_t m_lo16, uint32x4_t m_ev8) {
+    const uint32x4_t w  = vreinterpretq_u32_u8(vqtbl1q_u8(raw, k3to4));
+    const uint32x4_t t0 = vbslq_u32(m_lo16, w, vshlq_n_u32(w, 4));
+    const uint32x4_t t1 = vbslq_u32(m_ev8, t0, vshlq_n_u32(t0, 2));
+    return vbicq_u8(vreinterpretq_u8_u32(t1), vdupq_n_u8(0xC0u));
+}
+
+__attribute__((always_inline))
+inline int8x16_t tvq4d_expand_s16_neon(const uint8_t * sp, uint8x16_t bitmask) {
+    const uint8x16_t sb = vcombine_u8(vld1_dup_u8(sp + 0), vld1_dup_u8(sp + 1));
+    return vreinterpretq_s8_u8(vtstq_u8(sb, bitmask));
+}
+
+// Expand 16-bit sign mask directly into {+1, -1} lanes for 1-instruction conditional negate via vmulq_s8!
+__attribute__((always_inline))
+inline int8x16_t tvq4d_expand_pm1_neon(const uint8_t * sp, uint8x16_t bitmask, int8x16_t vone) {
+    return vorrq_s8(tvq4d_expand_s16_neon(sp, bitmask), vone);
+}
+
+// Vectorized NEON builder for STVQ2_4D signed 32-bit LUT (cb_lut[0..127]=+cb, cb_lut[128..255]=-cb) in ~5 ns!
+__attribute__((always_inline))
+inline bool tvq4d_build_signed_cb32_neon(const int8_t * __restrict cb, uint32_t * __restrict out) {
+    const int8x16_t vneg128 = vdupq_n_s8(-128);
+    uint8x16_t hit128 = vdupq_n_u8(0);
+    int8_t * pos = reinterpret_cast<int8_t *>(out);
+    int8_t * neg = reinterpret_cast<int8_t *>(out + 128);
+    for (int i = 0; i < 512; i += 16) {
+        const int8x16_t v = vld1q_s8(cb + i);
+        hit128 = vorrq_u8(hit128, vceqq_s8(v, vneg128));
+        vst1q_s8(pos + i, v);
+        vst1q_s8(neg + i, vnegq_s8(v));
+    }
+    return vmaxvq_u8(hit128) == 0u;
+}
+
+template <TvqCode C, int BF>
+__attribute__((noinline))
+inline void tvq4d_strips_i64_neon_bf_pre(const uint8_t * __restrict W_base,
+                                         int s_begin, int s_end, int n_kb,
+                                         const int8_t * const * __restrict xs_or_x4d,
+                                         const void * __restrict cb_pre,
+                                         int64_t * __restrict out_b4) {
+    constexpr int kStep = kTvqCodeSpecs[static_cast<size_t>(C)].strip_step;
+    constexpr int kRowB = kTvqCodeSpecs[static_cast<size_t>(C)].row_bytes;
+    constexpr bool is_signed = (C != TvqCode::TVQ1p5_4D);
+    const size_t strip_bytes = static_cast<size_t>(n_kb) * static_cast<size_t>(kStep);
+    const size_t rstride = static_cast<size_t>(n_kb) * static_cast<size_t>(kRowB);
+
+    if constexpr (C == TvqCode::STVQ2_4D) {
+        const uint32_t * __restrict cb_lut = static_cast<const uint32_t *>(cb_pre);
+        auto load16_lut = [&](uint32_t idx4) __attribute__((always_inline)) -> int8x16_t {
+            const uint64_t lo = static_cast<uint64_t>(cb_lut[idx4 & 0xFFu]) |
+                                (static_cast<uint64_t>(cb_lut[(idx4 >> 8) & 0xFFu]) << 32);
+            const uint64_t hi = static_cast<uint64_t>(cb_lut[(idx4 >> 16) & 0xFFu]) |
+                                (static_cast<uint64_t>(cb_lut[idx4 >> 24]) << 32);
+            return vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(lo), vcreate_u64(hi)));
+        };
+        const int n_g4 = n_kb * 4;
+        for (int s = s_begin; s < s_end; ++s) {
+            const uint8_t * W = W_base + static_cast<size_t>(s) * strip_bytes;
+            int64_t tot[BF][4]{};
+            if constexpr (BF == 1) {
+                const uint8_t * r0 = W + 0 * rstride, * r1 = W + 1 * rstride;
+                const uint8_t * r2 = W + 2 * rstride, * r3 = W + 3 * rstride;
+                const int8_t * X0 = xs_or_x4d[0];
+                for (int g0 = 0; g0 < n_g4; g0 += 256) {
+                    const int g1 = std::min(n_g4, g0 + 256);
+                    int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
+                    const uint8_t * p0 = r0 + static_cast<size_t>(g0) * 4;
+                    const uint8_t * p1 = r1 + static_cast<size_t>(g0) * 4;
+                    const uint8_t * p2 = r2 + static_cast<size_t>(g0) * 4;
+                    const uint8_t * p3 = r3 + static_cast<size_t>(g0) * 4;
+                    const int8_t  * px = X0 + static_cast<size_t>(g0) * 16;
+                    const int cnt = g1 - g0;
+                    #pragma GCC unroll 1
+                    for (int i = 0; i < cnt; ++i) {
+                        const int8x16_t xv = vld1q_s8(px);
+                        uint32_t i0, i1, i2, i3;
+                        std::memcpy(&i0, p0, 4); std::memcpy(&i1, p1, 4);
+                        std::memcpy(&i2, p2, 4); std::memcpy(&i3, p3, 4);
+                        a0 = vdotq_s32(a0, load16_lut(i0), xv);
+                        a1 = vdotq_s32(a1, load16_lut(i1), xv);
+                        a2 = vdotq_s32(a2, load16_lut(i2), xv);
+                        a3 = vdotq_s32(a3, load16_lut(i3), xv);
+                        p0 += 4; p1 += 4; p2 += 4; p3 += 4; px += 16;
+                    }
+                    int32_t tmp[4];
+                    vst1q_s32(tmp, vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3)));
+                    for (int r = 0; r < 4; ++r) tot[0][r] += tmp[r];
+                }
+            } else {
+                for (int r = 0; r < 4; ++r) {
+                    const uint8_t * rp = W + static_cast<size_t>(r) * rstride;
+                    for (int g0 = 0; g0 < n_g4; g0 += 256) {
+                        const int g1 = std::min(n_g4, g0 + 256);
+                        int32x4_t acc[BF];
+                        for (int b = 0; b < BF; ++b) acc[b] = vdupq_n_s32(0);
+                        #pragma GCC unroll 1
+                        for (int g = g0; g < g1; ++g) {
+                            uint32_t idx4;
+                            std::memcpy(&idx4, rp + static_cast<size_t>(g) * 4, 4);
+                            const int8x16_t wv = load16_lut(idx4);
+                            const size_t xoff = static_cast<size_t>(g) * 16;
+                            for (int b = 0; b < BF; ++b) {
+                                acc[b] = vdotq_s32(acc[b], wv, vld1q_s8(xs_or_x4d[b] + xoff));
+                            }
+                        }
+                        for (int b = 0; b < BF; ++b) tot[b][r] += vaddvq_s32(acc[b]);
+                    }
+                }
+            }
+            int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+            for (int b = 0; b < BF; ++b)
+                for (int r = 0; r < 4; ++r) dst[b * 4 + r] = tot[b][r];
+        }
+    } else { // STVQ1p75_4D or TVQ1p5_4D (K_base = 64 -> ALL 4 planar LUTs pinned in 16 NEON regs, ZERO spills!)
+        constexpr int blk_bytes = is_signed ? 56 : 48;
+        const int8_t * __restrict cb_p = static_cast<const int8_t *>(cb_pre);
+        const uint8x16_t k3to4   = vld1q_u8(kTvq4d3to4);
+        const uint32x4_t m_lo16  = vdupq_n_u32(0x0000FFFFu);
+        const uint32x4_t m_ev8   = vdupq_n_u32(0x00FF00FFu);
+        const uint8x16_t bitmask = vld1q_u8(kTvq4dBitMask);
+        const int8x16_t  vone    = vdupq_n_s8(1);
+        const int8x16x4_t lut0 = vld1q_s8_x4(cb_p +   0);
+        const int8x16x4_t lut1 = vld1q_s8_x4(cb_p +  64);
+        const int8x16x4_t lut2 = vld1q_s8_x4(cb_p + 128);
+        const int8x16x4_t lut3 = vld1q_s8_x4(cb_p + 192);
+
+        for (int s = s_begin; s < s_end; ++s) {
+            const uint8_t * W = W_base + static_cast<size_t>(s) * strip_bytes;
+            int64_t tot[BF][4]{};
+            if constexpr (BF == 1) {
+                const uint8_t * r0 = W + 0 * rstride, * r1 = W + 1 * rstride;
+                const uint8_t * r2 = W + 2 * rstride, * r3 = W + 3 * rstride;
+                const int8_t * X0 = xs_or_x4d[0];
+                for (int blk0 = 0; blk0 < n_kb; blk0 += 16) {
+                    const int blk1 = std::min(n_kb, blk0 + 16);
+                    int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
+                    #pragma GCC unroll 1
+                    for (int blk = blk0; blk < blk1; ++blk) {
+                        const size_t boff = static_cast<size_t>(blk) * blk_bytes;
+                        const uint8_t * b0 = r0 + boff, * b1 = r1 + boff, * b2 = r2 + boff, * b3 = r3 + boff;
+                        const int8_t * xb = X0 + static_cast<size_t>(blk) * 256;
+                        #pragma GCC unroll 1
+                        for (int sub = 0; sub < 4; ++sub) {
+                            const int8_t * xp = xb + static_cast<size_t>(sub) * 64;
+                            const int8x16_t x0 = vld1q_s8(xp +  0);
+                            const int8x16_t x1 = vld1q_s8(xp + 16);
+                            const int8x16_t x2 = vld1q_s8(xp + 32);
+                            const int8x16_t x3 = vld1q_s8(xp + 48);
+                            auto do_r = [&](const uint8_t * bp, int32x4_t & acc) __attribute__((always_inline)) {
+                                uint8x16_t raw;
+                                if constexpr (!is_signed) {
+                                    if (sub == 3) {
+                                        const uint8x16_t t = vld1q_u8(bp + 32);
+                                        raw = vextq_u8(t, t, 4);
+                                    } else {
+                                        raw = vld1q_u8(bp + sub * 12);
+                                    }
+                                } else {
+                                    raw = vld1q_u8(bp + sub * 12);
+                                }
+                                const uint8x16_t vi = tvq4d_unpack16_6bit_v4_neon(raw, k3to4, m_lo16, m_ev8);
+                                if constexpr (is_signed) {
+                                    const int8x16_t pm1 = tvq4d_expand_pm1_neon(bp + 48 + sub * 2, bitmask, vone);
+                                    acc = vdotq_s32(acc, vmulq_s8(vqtbl4q_s8(lut0, vi), pm1), x0);
+                                    acc = vdotq_s32(acc, vmulq_s8(vqtbl4q_s8(lut1, vi), pm1), x1);
+                                    acc = vdotq_s32(acc, vmulq_s8(vqtbl4q_s8(lut2, vi), pm1), x2);
+                                    acc = vdotq_s32(acc, vmulq_s8(vqtbl4q_s8(lut3, vi), pm1), x3);
+                                } else {
+                                    acc = vdotq_s32(acc, vqtbl4q_s8(lut0, vi), x0);
+                                    acc = vdotq_s32(acc, vqtbl4q_s8(lut1, vi), x1);
+                                    acc = vdotq_s32(acc, vqtbl4q_s8(lut2, vi), x2);
+                                    acc = vdotq_s32(acc, vqtbl4q_s8(lut3, vi), x3);
+                                }
+                            };
+                            do_r(b0, a0);
+                            do_r(b1, a1);
+                            do_r(b2, a2);
+                            do_r(b3, a3);
+                        }
+                    }
+                    int32_t tmp[4];
+                    vst1q_s32(tmp, vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3)));
+                    for (int r = 0; r < 4; ++r) tot[0][r] += tmp[r];
+                }
+            } else {
+                for (int r = 0; r < 4; ++r) {
+                    const uint8_t * rp = W + static_cast<size_t>(r) * rstride;
+                    for (int blk0 = 0; blk0 < n_kb; blk0 += 16) {
+                        const int blk1 = std::min(n_kb, blk0 + 16);
+                        int32x4_t acc[BF];
+                        for (int b = 0; b < BF; ++b) acc[b] = vdupq_n_s32(0);
+                        #pragma GCC unroll 1
+                        for (int blk = blk0; blk < blk1; ++blk) {
+                            const uint8_t * bp = rp + static_cast<size_t>(blk) * blk_bytes;
+                            const size_t xblk = static_cast<size_t>(blk) * 256;
+                            #pragma GCC unroll 1
+                            for (int sub = 0; sub < 4; ++sub) {
+                                uint8x16_t raw;
+                                if constexpr (!is_signed) {
+                                    if (sub == 3) {
+                                        const uint8x16_t t = vld1q_u8(bp + 32);
+                                        raw = vextq_u8(t, t, 4);
+                                    } else {
+                                        raw = vld1q_u8(bp + sub * 12);
+                                    }
+                                } else {
+                                    raw = vld1q_u8(bp + sub * 12);
+                                }
+                                const uint8x16_t vi = tvq4d_unpack16_6bit_v4_neon(raw, k3to4, m_lo16, m_ev8);
+                                int8x16_t pm1{};
+                                if constexpr (is_signed) pm1 = tvq4d_expand_pm1_neon(bp + 48 + sub * 2, bitmask, vone);
+                                const size_t xbase = xblk + static_cast<size_t>(sub) * 64;
+                                #pragma GCC unroll 1
+                                for (int ch = 0; ch < 4; ++ch) {
+                                    const int8x16x4_t lut_ch = vld1q_s8_x4(cb_p + ch * 64);
+                                    int8x16_t wv = vqtbl4q_s8(lut_ch, vi);
+                                    if constexpr (is_signed) wv = vmulq_s8(wv, pm1);
+                                    const size_t xoff = xbase + static_cast<size_t>(ch) * 16;
+                                    for (int b = 0; b < BF; ++b) acc[b] = vdotq_s32(acc[b], wv, vld1q_s8(xs_or_x4d[b] + xoff));
+                                }
+                            }
+                        }
+                        for (int b = 0; b < BF; ++b) tot[b][r] += vaddvq_s32(acc[b]);
+                    }
+                }
+            }
+            int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+            for (int b = 0; b < BF; ++b)
+                for (int r = 0; r < 4; ++r) dst[b * 4 + r] = tot[b][r];
+        }
+    }
+}
+
+template <TvqCode C, int BF>
+__attribute__((noinline))
+inline void tvq4d_strips_i64_neon_bf(const uint8_t * __restrict W_base,
+                                     int s_begin, int s_end, int n_kb,
+                                     const int8_t * const * __restrict xs,
+                                     const int8_t * __restrict cb,
+                                     int64_t * __restrict out_b4) {
+    constexpr int kBlk  = kTvqCodeSpecs[static_cast<size_t>(C)].k_block;
+    constexpr int kStep = kTvqCodeSpecs[static_cast<size_t>(C)].strip_step;
+    constexpr int kBase = (C == TvqCode::STVQ2_4D) ? 128 : 64;
+    constexpr bool is_signed = (C != TvqCode::TVQ1p5_4D);
+    const size_t strip_bytes = static_cast<size_t>(n_kb) * static_cast<size_t>(kStep);
+
+    if constexpr (C == TvqCode::STVQ2_4D) {
+        alignas(64) uint32_t cb_lut[256];
+        if (!tvq4d_build_signed_cb32_neon(cb, cb_lut)) {
+            for (int s = s_begin; s < s_end; ++s) {
+                tvq_strip_i64_scalar<C>(W_base + static_cast<size_t>(s) * strip_bytes,
+                                        n_kb, xs, BF, cb,
+                                        out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4));
+            }
+            return;
+        }
+        tvq4d_strips_i64_neon_bf_pre<C, BF>(W_base, s_begin, s_end, n_kb, xs, cb_lut, out_b4);
+    } else {
+        alignas(64) int8_t cb_p[4][kBase];
+        if (!tvq4d_transpose_cb_neon<kBase, is_signed>(cb, cb_p)) {
+            for (int s = s_begin; s < s_end; ++s) {
+                tvq_strip_i64_scalar<C>(W_base + static_cast<size_t>(s) * strip_bytes,
+                                        n_kb, xs, BF, cb,
+                                        out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4));
+            }
+            return;
+        }
+        const int K = n_kb * kBlk;
+        auto & tl_x4d = tvq_tl_x4d();
+        const size_t need_x = static_cast<size_t>(BF) * static_cast<size_t>(K);
+        if (tl_x4d.size() < need_x) tl_x4d.resize(need_x);
+        const int8_t * x4d[BF];
+        for (int b = 0; b < BF; ++b) {
+            int8_t * dst_x = tl_x4d.data() + static_cast<size_t>(b) * static_cast<size_t>(K);
+            tvq_pack_x_4d(xs[b], dst_x, K);
+            x4d[b] = dst_x;
+        }
+        tvq4d_strips_i64_neon_bf_pre<C, BF>(W_base, s_begin, s_end, n_kb, x4d, cb_p, out_b4);
+    }
+}
+
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+template <TvqCode C, int BF>
+__attribute__((noinline))
+inline void tvq4d_strips_i64_i8mm_bf_pre(const uint8_t * __restrict W_base,
+                                         int s_begin, int s_end, int n_kb,
+                                         const int8_t * const * __restrict xp,
+                                         const void * __restrict cb_pre,
+                                         int64_t * __restrict out_b4) {
+    constexpr int kStep = kTvqCodeSpecs[static_cast<size_t>(C)].strip_step;
+    constexpr int kRowB = kTvqCodeSpecs[static_cast<size_t>(C)].row_bytes;
+    constexpr bool is_signed = (C != TvqCode::TVQ1p5_4D);
+    const size_t strip_bytes = static_cast<size_t>(n_kb) * static_cast<size_t>(kStep);
+    const size_t rstride = static_cast<size_t>(n_kb) * static_cast<size_t>(kRowB);
+
+    if constexpr (C == TvqCode::STVQ2_4D) {
+        const uint32_t * __restrict cb_lut = static_cast<const uint32_t *>(cb_pre);
+        const int n_g4 = n_kb * 4;
+        for (int s = s_begin; s < s_end; ++s) {
+            const uint8_t * W = W_base + static_cast<size_t>(s) * strip_bytes;
+            const uint8_t * r0 = W + 0 * rstride, * r1 = W + 1 * rstride;
+            const uint8_t * r2 = W + 2 * rstride, * r3 = W + 3 * rstride;
+            int64_t tot[BF][4]{};
+            for (int g0 = 0; g0 < n_g4; g0 += 256) {
+                const int g1 = std::min(n_g4, g0 + 256);
+                int32x4_t c01_0 = vdupq_n_s32(0), c23_0 = vdupq_n_s32(0);
+                int32x4_t c01_1 = vdupq_n_s32(0), c23_1 = vdupq_n_s32(0);
+                int32x4_t c01_2 = vdupq_n_s32(0), c23_2 = vdupq_n_s32(0);
+                int32x4_t c01_3 = vdupq_n_s32(0), c23_3 = vdupq_n_s32(0);
+                const uint8_t * p0 = r0 + static_cast<size_t>(g0) * 4;
+                const uint8_t * p1 = r1 + static_cast<size_t>(g0) * 4;
+                const uint8_t * p2 = r2 + static_cast<size_t>(g0) * 4;
+                const uint8_t * p3 = r3 + static_cast<size_t>(g0) * 4;
+                const int8_t * x0 = xp[0] + static_cast<size_t>(g0) * 32;
+                const int8_t * x1 = (BF >= 3) ? (xp[1] + static_cast<size_t>(g0) * 32) : nullptr;
+                const int8_t * x2 = (BF >= 5) ? (xp[2] + static_cast<size_t>(g0) * 32) : nullptr;
+                const int8_t * x3 = (BF >= 7) ? (xp[3] + static_cast<size_t>(g0) * 32) : nullptr;
+                const int cnt = g1 - g0;
+                #pragma GCC unroll 1
+                for (int gi = 0; gi < cnt; ++gi) {
+                    uint32_t i0, i1, i2, i3;
+                    std::memcpy(&i0, p0, 4);
+                    std::memcpy(&i1, p1, 4);
+                    std::memcpy(&i2, p2, 4);
+                    std::memcpy(&i3, p3, 4);
+                    const uint64_t r0l = static_cast<uint64_t>(cb_lut[i0 & 0xFFu]) | (static_cast<uint64_t>(cb_lut[(i0 >> 8) & 0xFFu]) << 32);
+                    const uint64_t r1l = static_cast<uint64_t>(cb_lut[i1 & 0xFFu]) | (static_cast<uint64_t>(cb_lut[(i1 >> 8) & 0xFFu]) << 32);
+                    const uint64_t r0h = static_cast<uint64_t>(cb_lut[(i0 >> 16) & 0xFFu]) | (static_cast<uint64_t>(cb_lut[i0 >> 24]) << 32);
+                    const uint64_t r1h = static_cast<uint64_t>(cb_lut[(i1 >> 16) & 0xFFu]) | (static_cast<uint64_t>(cb_lut[i1 >> 24]) << 32);
+                    const uint64_t r2l = static_cast<uint64_t>(cb_lut[i2 & 0xFFu]) | (static_cast<uint64_t>(cb_lut[(i2 >> 8) & 0xFFu]) << 32);
+                    const uint64_t r3l = static_cast<uint64_t>(cb_lut[i3 & 0xFFu]) | (static_cast<uint64_t>(cb_lut[(i3 >> 8) & 0xFFu]) << 32);
+                    const uint64_t r2h = static_cast<uint64_t>(cb_lut[(i2 >> 16) & 0xFFu]) | (static_cast<uint64_t>(cb_lut[i2 >> 24]) << 32);
+                    const uint64_t r3h = static_cast<uint64_t>(cb_lut[(i3 >> 16) & 0xFFu]) | (static_cast<uint64_t>(cb_lut[i3 >> 24]) << 32);
+                    const int8x16_t w01_l = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(r0l), vcreate_u64(r1l)));
+                    const int8x16_t w01_h = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(r0h), vcreate_u64(r1h)));
+                    const int8x16_t w23_l = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(r2l), vcreate_u64(r3l)));
+                    const int8x16_t w23_h = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(r2h), vcreate_u64(r3h)));
+                    {
+                        const int8x16_t xl = vld1q_s8(x0 +  0);
+                        const int8x16_t xh = vld1q_s8(x0 + 16);
+                        c01_0 = vmmlaq_s32(vmmlaq_s32(c01_0, w01_l, xl), w01_h, xh);
+                        c23_0 = vmmlaq_s32(vmmlaq_s32(c23_0, w23_l, xl), w23_h, xh);
+                        x0 += 32;
+                    }
+                    if constexpr (BF >= 3) {
+                        const int8x16_t xl = vld1q_s8(x1 +  0);
+                        const int8x16_t xh = vld1q_s8(x1 + 16);
+                        c01_1 = vmmlaq_s32(vmmlaq_s32(c01_1, w01_l, xl), w01_h, xh);
+                        c23_1 = vmmlaq_s32(vmmlaq_s32(c23_1, w23_l, xl), w23_h, xh);
+                        x1 += 32;
+                    }
+                    if constexpr (BF >= 5) {
+                        const int8x16_t xl = vld1q_s8(x2 +  0);
+                        const int8x16_t xh = vld1q_s8(x2 + 16);
+                        c01_2 = vmmlaq_s32(vmmlaq_s32(c01_2, w01_l, xl), w01_h, xh);
+                        c23_2 = vmmlaq_s32(vmmlaq_s32(c23_2, w23_l, xl), w23_h, xh);
+                        x2 += 32;
+                    }
+                    if constexpr (BF >= 7) {
+                        const int8x16_t xl = vld1q_s8(x3 +  0);
+                        const int8x16_t xh = vld1q_s8(x3 + 16);
+                        c01_3 = vmmlaq_s32(vmmlaq_s32(c01_3, w01_l, xl), w01_h, xh);
+                        c23_3 = vmmlaq_s32(vmmlaq_s32(c23_3, w23_l, xl), w23_h, xh);
+                        x3 += 32;
+                    }
+                    p0 += 4; p1 += 4; p2 += 4; p3 += 4;
+                }
+                tvq_i8mm_flush_pair<BF, 0>(tot, c01_0, c23_0);
+                if constexpr (BF >= 3) tvq_i8mm_flush_pair<BF, 1>(tot, c01_1, c23_1);
+                if constexpr (BF >= 5) tvq_i8mm_flush_pair<BF, 2>(tot, c01_2, c23_2);
+                if constexpr (BF >= 7) tvq_i8mm_flush_pair<BF, 3>(tot, c01_3, c23_3);
+            }
+            int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+            for (int b = 0; b < BF; ++b)
+                for (int r = 0; r < 4; ++r) dst[b * 4 + r] = tot[b][r];
+        }
+    } else { // STVQ1p75_4D or TVQ1p5_4D: pure NEON 6-bit unpack + vqtbl4q_s8 + 1-insn vmulq_s8 sign + i8mm SMMLA
+        constexpr int blk_bytes = is_signed ? 56 : 48;
+        const int8_t * __restrict cb_p = static_cast<const int8_t *>(cb_pre);
+        const uint8x16_t idx_lo  = vld1q_u8(kTvq4dIdxLo);
+        const uint8x16_t idx_hi  = vld1q_u8(kTvq4dIdxHi);
+        const int8x16_t  sh_lo   = vld1q_s8(kTvq4dShLo);
+        const int8x16_t  sh_hi   = vld1q_s8(kTvq4dShHi);
+        const uint8x16_t m3f     = vdupq_n_u8(0x3Fu);
+        const uint8x16_t bitmask = vld1q_u8(kTvq4dBitMask);
+        const int8x16_t  vone    = vdupq_n_s8(1);
+
+        for (int s = s_begin; s < s_end; ++s) {
+            const uint8_t * W = W_base + static_cast<size_t>(s) * strip_bytes;
+            const uint8_t * r0 = W + 0 * rstride, * r1 = W + 1 * rstride;
+            const uint8_t * r2 = W + 2 * rstride, * r3 = W + 3 * rstride;
+            int64_t tot[BF][4]{};
+            for (int blk0 = 0; blk0 < n_kb; blk0 += 16) {
+                const int blk1 = std::min(n_kb, blk0 + 16);
+                int32x4_t c01_0 = vdupq_n_s32(0), c23_0 = vdupq_n_s32(0);
+                int32x4_t c01_1 = vdupq_n_s32(0), c23_1 = vdupq_n_s32(0);
+                int32x4_t c01_2 = vdupq_n_s32(0), c23_2 = vdupq_n_s32(0);
+                int32x4_t c01_3 = vdupq_n_s32(0), c23_3 = vdupq_n_s32(0);
+
+                #pragma GCC unroll 1
+                for (int blk = blk0; blk < blk1; ++blk) {
+                    const size_t boff = static_cast<size_t>(blk) * blk_bytes;
+                    if (blk + 2 < blk1) {
+                        __builtin_prefetch(r0 + boff + 2 * blk_bytes, 0, 0);
+                        __builtin_prefetch(r1 + boff + 2 * blk_bytes, 0, 0);
+                        __builtin_prefetch(r2 + boff + 2 * blk_bytes, 0, 0);
+                        __builtin_prefetch(r3 + boff + 2 * blk_bytes, 0, 0);
+                    }
+                    const uint8_t * b0 = r0 + boff, * b1 = r1 + boff, * b2 = r2 + boff, * b3 = r3 + boff;
+                    const size_t xblk = static_cast<size_t>(blk) * 512;
+                    #pragma GCC unroll 1
+                    for (int sub = 0; sub < 4; ++sub) {
+                        auto load12 = [&](const uint8_t * bp) __attribute__((always_inline)) -> uint8x16_t {
+                            if constexpr (!is_signed) {
+                                if (sub == 3) {
+                                    const uint8x16_t raw = vld1q_u8(bp + 32);
+                                    return vextq_u8(raw, raw, 4);
+                                }
+                            }
+                            return vld1q_u8(bp + sub * 12);
+                        };
+                        const uint8x16_t i0 = tvq4d_unpack16_6bit_neon(load12(b0), idx_lo, idx_hi, sh_lo, sh_hi, m3f);
+                        const uint8x16_t i1 = tvq4d_unpack16_6bit_neon(load12(b1), idx_lo, idx_hi, sh_lo, sh_hi, m3f);
+                        const uint8x16_t i2 = tvq4d_unpack16_6bit_neon(load12(b2), idx_lo, idx_hi, sh_lo, sh_hi, m3f);
+                        const uint8x16_t i3 = tvq4d_unpack16_6bit_neon(load12(b3), idx_lo, idx_hi, sh_lo, sh_hi, m3f);
+                        int8x16_t s0{}, s1{}, s2{}, s3{};
+                        if constexpr (is_signed) {
+                            s0 = tvq4d_expand_pm1_neon(b0 + 48 + sub * 2, bitmask, vone);
+                            s1 = tvq4d_expand_pm1_neon(b1 + 48 + sub * 2, bitmask, vone);
+                            s2 = tvq4d_expand_pm1_neon(b2 + 48 + sub * 2, bitmask, vone);
+                            s3 = tvq4d_expand_pm1_neon(b3 + 48 + sub * 2, bitmask, vone);
+                        }
+                        const size_t xbase = xblk + static_cast<size_t>(sub) * 128;
+                        #pragma GCC unroll 1
+                        for (int ch = 0; ch < 4; ++ch) {
+                            const int8x16x4_t lut = vld1q_s8_x4(cb_p + ch * 64);
+                            int8x16_t w0 = vqtbl4q_s8(lut, i0);
+                            int8x16_t w1 = vqtbl4q_s8(lut, i1);
+                            int8x16_t w2 = vqtbl4q_s8(lut, i2);
+                            int8x16_t w3 = vqtbl4q_s8(lut, i3);
+                            if constexpr (is_signed) {
+                                w0 = vmulq_s8(w0, s0);
+                                w1 = vmulq_s8(w1, s1);
+                                w2 = vmulq_s8(w2, s2);
+                                w3 = vmulq_s8(w3, s3);
+                            }
+                            tvq_i8mm_step4<BF>(w0, w1, w2, w3, xp, xbase + static_cast<size_t>(ch) * 32,
+                                               c01_0, c23_0, c01_1, c23_1, c01_2, c23_2, c01_3, c23_3);
+                        }
+                    }
+                }
+                tvq_i8mm_flush_pair<BF, 0>(tot, c01_0, c23_0);
+                if constexpr (BF >= 3) tvq_i8mm_flush_pair<BF, 1>(tot, c01_1, c23_1);
+                if constexpr (BF >= 5) tvq_i8mm_flush_pair<BF, 2>(tot, c01_2, c23_2);
+                if constexpr (BF >= 7) tvq_i8mm_flush_pair<BF, 3>(tot, c01_3, c23_3);
+            }
+            int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+            for (int b = 0; b < BF; ++b)
+                for (int r = 0; r < 4; ++r) dst[b * 4 + r] = tot[b][r];
+        }
+    }
+}
+
+template <TvqCode C, int BF>
+__attribute__((noinline))
+inline void tvq4d_strips_i64_i8mm_bf(const uint8_t * __restrict W_base,
+                                     int s_begin, int s_end, int n_kb,
+                                     const int8_t * const * __restrict xp,
+                                     const int8_t * __restrict cb,
+                                     int64_t * __restrict out_b4) {
+    constexpr int kBase = (C == TvqCode::STVQ2_4D) ? 128 : 64;
+    constexpr bool is_signed = (C != TvqCode::TVQ1p5_4D);
+    if constexpr (C == TvqCode::STVQ2_4D) {
+        alignas(64) uint32_t cb_lut[256];
+        if (!tvq4d_build_signed_cb32_neon(cb, cb_lut)) {
+            for (int s = s_begin; s < s_end; ++s) {
+                int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+                std::memset(dst, 0, static_cast<size_t>(BF * 4) * sizeof(int64_t));
+            }
+            return;
+        }
+        tvq4d_strips_i64_i8mm_bf_pre<C, BF>(W_base, s_begin, s_end, n_kb, xp, cb_lut, out_b4);
+    } else {
+        alignas(64) int8_t cb_p[4][kBase];
+        if (!tvq4d_transpose_cb_neon<kBase, is_signed>(cb, cb_p)) {
+            for (int s = s_begin; s < s_end; ++s) {
+                int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+                std::memset(dst, 0, static_cast<size_t>(BF * 4) * sizeof(int64_t));
+            }
+            return;
+        }
+        tvq4d_strips_i64_i8mm_bf_pre<C, BF>(W_base, s_begin, s_end, n_kb, xp, cb_p, out_b4);
+    }
+}
+#endif
+
 // Direct-to-fp32 fused strip-range kernel (zero intermediate int64 buffer allocation!)
 template <TvqCode C, int BF>
 __attribute__((noinline))
@@ -1831,21 +3144,39 @@ inline void tvq_strips_f32_neon_bf(const TarkhVqMatrixView & W,
                                    const int8_t * const * __restrict xs,
                                    const float * __restrict x_scales,
                                    float * const * __restrict ys,
-                                   const int8_t * const * __restrict xp_pre = nullptr) {
+                                   const int8_t * const * __restrict xp_pre = nullptr,
+                                   const void * __restrict cb4d_pre_in = nullptr) {
     constexpr int kBlk = kTvqCodeSpecs[static_cast<size_t>(C)].k_block;
     const int n_kb = W.K / kBlk;
     const float unit = W.unit;
 
+    // Hoist 4D-VQ LUT preparation (+ planar X pack for B=1/non-i8mm STVQ1p75/TVQ1p5) ONCE per matrix slice
+    // (or reuse caller-hoisted cb4d_pre_in across parallel_steal grains!).
+    alignas(64) uint32_t cb4d_lut_storage[256];
+    alignas(64) int8_t   cb4d_p_storage[4][64];
+    const void * cb4d_pre = cb4d_pre_in;
+    bool cb4d_ok = true;
+    const int8_t * x4d_local[BF]{};
+    const int8_t * const * xs_4d_use = xs;
+    if constexpr (tvq_is_4d(C)) {
+        if (!cb4d_pre) {
+            if constexpr (C == TvqCode::STVQ2_4D) {
+                cb4d_ok = tvq4d_build_signed_cb32_neon(W.codebook, cb4d_lut_storage);
+                cb4d_pre = cb4d_lut_storage;
+            } else {
+                constexpr bool is_s = (C == TvqCode::STVQ1p75_4D);
+                cb4d_ok = tvq4d_transpose_cb_neon<64, is_s>(W.codebook, cb4d_p_storage);
+                cb4d_pre = cb4d_p_storage;
+            }
+        }
+    }
+
 #if defined(__ARM_FEATURE_MATMUL_INT8)
-    // Tarkh-Turbo v2.1: Use i8mm SMMLA for BF>=2 whenever >=8 strips (>=32 rows) or xp_pre is hoisted!
-    //   - BF == 2: NP=1 pair, 0 wasted lanes, 2x MACs/cycle vs SDOT (huge win for MoE speculative verify!)
-    //   - BF == 3: NP=2 pairs, 3x fewer dot instructions than SDOT
-    //   - BF == 1 or tiny <8-strip unhoisted tails: keep zero-overhead SDOT
     const int8_t * xp_local[4]{};
     const int8_t * const * xp_use = nullptr;
     bool use_i8mm = false;
     if constexpr (BF >= 2) {
-        use_i8mm = ((s_end - s_begin) >= 8 || xp_pre != nullptr);
+        use_i8mm = ((s_end - s_begin) >= 8 || xp_pre != nullptr) && cb4d_ok;
         xp_use = xp_pre;
         if (use_i8mm && !xp_use) {
             constexpr int NP = (BF + 1) / 2;
@@ -1856,7 +3187,11 @@ inline void tvq_strips_f32_neon_bf(const TarkhVqMatrixView & W,
             }
             for (int p = 0; p < NP; ++p) {
                 int8_t * dst_p = tl_xp.data() + static_cast<size_t>(p) * pair_bytes;
-                tvq_pack_xpair_i8mm(xs[2 * p], xs[(2 * p + 1 < BF) ? (2 * p + 1) : (2 * p)], dst_p, W.K);
+                if constexpr (tvq_is_4d_planar_x(C)) {
+                    tvq_pack_xpair_i8mm_4d(xs[2 * p], xs[(2 * p + 1 < BF) ? (2 * p + 1) : (2 * p)], dst_p, W.K);
+                } else {
+                    tvq_pack_xpair_i8mm(xs[2 * p], xs[(2 * p + 1 < BF) ? (2 * p + 1) : (2 * p)], dst_p, W.K);
+                }
                 xp_local[p] = dst_p;
             }
             xp_use = xp_local;
@@ -1868,8 +3203,25 @@ inline void tvq_strips_f32_neon_bf(const TarkhVqMatrixView & W,
         (void)use_i8mm;
     }
 #else
+    const bool use_i8mm = false;
     (void)xp_pre;
 #endif
+
+    if constexpr (tvq_is_4d_planar_x(C)) {
+        if (cb4d_ok && !use_i8mm) {
+            auto & tl_x4d = tvq_tl_x4d();
+            const size_t need_x = static_cast<size_t>(BF) * static_cast<size_t>(W.K);
+            if (tl_x4d.size() < need_x) tl_x4d.resize(need_x);
+            for (int b = 0; b < BF; ++b) {
+                int8_t * dst_x = tl_x4d.data() + static_cast<size_t>(b) * static_cast<size_t>(W.K);
+                tvq_pack_x_4d(xs[b], dst_x, W.K);
+                x4d_local[b] = dst_x;
+            }
+            xs_4d_use = x4d_local;
+        }
+    } else {
+        (void)x4d_local;
+    }
 
     // Process in L1-friendly strip chunks of 16 strips (64 rows) so LUTs stay hot and stack stays tiny
     int64_t buf[16 * BF * 4];
@@ -1884,8 +3236,12 @@ inline void tvq_strips_f32_neon_bf(const TarkhVqMatrixView & W,
                     tvq2p5_strips_i64_i8mm_bf<BF>(W.packed, s0, s1, n_kb, xp_use, W.codebook, buf);
                 } else if constexpr (C == TvqCode::TVQ3) {
                     tvq3_strips_i64_i8mm_bf<BF>(W.packed, s0, s1, n_kb, xp_use, W.codebook, buf);
-                } else {
+                } else if constexpr (C == TvqCode::TVQ4) {
                     tvq4_strips_i64_i8mm_bf<BF>(W.packed, s0, s1, n_kb, xp_use, W.codebook, buf);
+                } else if constexpr (C == TvqCode::TVQ1p5_2D) {
+                    tvq1p5_2d_strips_i64_i8mm_bf<BF>(W.packed, s0, s1, n_kb, xp_use, W.codebook, buf);
+                } else {
+                    tvq4d_strips_i64_i8mm_bf_pre<C, BF>(W.packed, s0, s1, n_kb, xp_use, cb4d_pre, buf);
                 }
             } else {
                 if constexpr (C == TvqCode::TVQ2) {
@@ -1894,8 +3250,14 @@ inline void tvq_strips_f32_neon_bf(const TarkhVqMatrixView & W,
                     tvq2p5_strips_i64_neon_bf<BF>(W.packed, s0, s1, n_kb, xs, W.codebook, buf);
                 } else if constexpr (C == TvqCode::TVQ3) {
                     tvq3_strips_i64_neon_bf<BF>(W.packed, s0, s1, n_kb, xs, W.codebook, buf);
-                } else {
+                } else if constexpr (C == TvqCode::TVQ4) {
                     tvq4_strips_i64_neon_bf<BF>(W.packed, s0, s1, n_kb, xs, W.codebook, buf);
+                } else if constexpr (C == TvqCode::TVQ1p5_2D) {
+                    tvq1p5_2d_strips_i64_neon_bf<BF>(W.packed, s0, s1, n_kb, xs, W.codebook, buf);
+                } else if (cb4d_ok) {
+                    tvq4d_strips_i64_neon_bf_pre<C, BF>(W.packed, s0, s1, n_kb, xs_4d_use, cb4d_pre, buf);
+                } else {
+                    tvq4d_strips_i64_neon_bf<C, BF>(W.packed, s0, s1, n_kb, xs, W.codebook, buf);
                 }
             }
         } else
@@ -1907,8 +3269,14 @@ inline void tvq_strips_f32_neon_bf(const TarkhVqMatrixView & W,
                 tvq2p5_strips_i64_neon_bf<BF>(W.packed, s0, s1, n_kb, xs, W.codebook, buf);
             } else if constexpr (C == TvqCode::TVQ3) {
                 tvq3_strips_i64_neon_bf<BF>(W.packed, s0, s1, n_kb, xs, W.codebook, buf);
-            } else {
+            } else if constexpr (C == TvqCode::TVQ4) {
                 tvq4_strips_i64_neon_bf<BF>(W.packed, s0, s1, n_kb, xs, W.codebook, buf);
+            } else if constexpr (C == TvqCode::TVQ1p5_2D) {
+                tvq1p5_2d_strips_i64_neon_bf<BF>(W.packed, s0, s1, n_kb, xs, W.codebook, buf);
+            } else if (cb4d_ok) {
+                tvq4d_strips_i64_neon_bf_pre<C, BF>(W.packed, s0, s1, n_kb, xs_4d_use, cb4d_pre, buf);
+            } else {
+                tvq4d_strips_i64_neon_bf<C, BF>(W.packed, s0, s1, n_kb, xs, W.codebook, buf);
             }
         }
         for (int s = s0; s < s1; ++s) {
@@ -1949,6 +3317,17 @@ inline void tvq_strips_i64_simd(const uint8_t * __restrict W_base,
             case 7: tvq2_strips_i64_neon_bf<7>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
             default: tvq2_strips_i64_neon_bf<8>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
         }
+    } else if constexpr (C == TvqCode::TVQ1p5_2D) {
+        switch (B) {
+            case 1: tvq1p5_2d_strips_i64_neon_bf<1>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            case 2: tvq1p5_2d_strips_i64_neon_bf<2>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            case 3: tvq1p5_2d_strips_i64_neon_bf<3>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            case 4: tvq1p5_2d_strips_i64_neon_bf<4>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            case 5: tvq1p5_2d_strips_i64_neon_bf<5>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            case 6: tvq1p5_2d_strips_i64_neon_bf<6>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            case 7: tvq1p5_2d_strips_i64_neon_bf<7>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            default: tvq1p5_2d_strips_i64_neon_bf<8>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+        }
     } else if constexpr (C == TvqCode::TVQ2p5) {
         switch (B) {
             case 1: tvq2p5_strips_i64_neon_bf<1>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
@@ -1971,7 +3350,7 @@ inline void tvq_strips_i64_simd(const uint8_t * __restrict W_base,
             case 7: tvq3_strips_i64_neon_bf<7>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
             default: tvq3_strips_i64_neon_bf<8>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
         }
-    } else {
+    } else if constexpr (C == TvqCode::TVQ4) {
         switch (B) {
             case 1: tvq4_strips_i64_neon_bf<1>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
             case 2: tvq4_strips_i64_neon_bf<2>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
@@ -1981,6 +3360,17 @@ inline void tvq_strips_i64_simd(const uint8_t * __restrict W_base,
             case 6: tvq4_strips_i64_neon_bf<6>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
             case 7: tvq4_strips_i64_neon_bf<7>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
             default: tvq4_strips_i64_neon_bf<8>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+        }
+    } else {
+        switch (B) {
+            case 1: tvq4d_strips_i64_neon_bf<C, 1>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            case 2: tvq4d_strips_i64_neon_bf<C, 2>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            case 3: tvq4d_strips_i64_neon_bf<C, 3>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            case 4: tvq4d_strips_i64_neon_bf<C, 4>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            case 5: tvq4d_strips_i64_neon_bf<C, 5>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            case 6: tvq4d_strips_i64_neon_bf<C, 6>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            case 7: tvq4d_strips_i64_neon_bf<C, 7>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
+            default: tvq4d_strips_i64_neon_bf<C, 8>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
         }
     }
 }
@@ -1992,23 +3382,78 @@ inline void tvq_strips_f32_simd(const TarkhVqMatrixView & W,
                                 const float * __restrict x_scales,
                                 int B,
                                 float * const * __restrict ys,
-                                const int8_t * const * __restrict xp_pre = nullptr) {
+                                const int8_t * const * __restrict xp_pre = nullptr,
+                                const void * __restrict cb4d_pre_in = nullptr) {
     switch (B) {
-        case 1: tvq_strips_f32_neon_bf<C, 1>(W, s_begin, s_end, xs, x_scales, ys, xp_pre); return;
-        case 2: tvq_strips_f32_neon_bf<C, 2>(W, s_begin, s_end, xs, x_scales, ys, xp_pre); return;
-        case 3: tvq_strips_f32_neon_bf<C, 3>(W, s_begin, s_end, xs, x_scales, ys, xp_pre); return;
-        case 4: tvq_strips_f32_neon_bf<C, 4>(W, s_begin, s_end, xs, x_scales, ys, xp_pre); return;
-        case 5: tvq_strips_f32_neon_bf<C, 5>(W, s_begin, s_end, xs, x_scales, ys, xp_pre); return;
-        case 6: tvq_strips_f32_neon_bf<C, 6>(W, s_begin, s_end, xs, x_scales, ys, xp_pre); return;
-        case 7: tvq_strips_f32_neon_bf<C, 7>(W, s_begin, s_end, xs, x_scales, ys, xp_pre); return;
-        default: tvq_strips_f32_neon_bf<C, 8>(W, s_begin, s_end, xs, x_scales, ys, xp_pre); return;
+        case 1: tvq_strips_f32_neon_bf<C, 1>(W, s_begin, s_end, xs, x_scales, ys, xp_pre, cb4d_pre_in); return;
+        case 2: tvq_strips_f32_neon_bf<C, 2>(W, s_begin, s_end, xs, x_scales, ys, xp_pre, cb4d_pre_in); return;
+        case 3: tvq_strips_f32_neon_bf<C, 3>(W, s_begin, s_end, xs, x_scales, ys, xp_pre, cb4d_pre_in); return;
+        case 4: tvq_strips_f32_neon_bf<C, 4>(W, s_begin, s_end, xs, x_scales, ys, xp_pre, cb4d_pre_in); return;
+        case 5: tvq_strips_f32_neon_bf<C, 5>(W, s_begin, s_end, xs, x_scales, ys, xp_pre, cb4d_pre_in); return;
+        case 6: tvq_strips_f32_neon_bf<C, 6>(W, s_begin, s_end, xs, x_scales, ys, xp_pre, cb4d_pre_in); return;
+        case 7: tvq_strips_f32_neon_bf<C, 7>(W, s_begin, s_end, xs, x_scales, ys, xp_pre, cb4d_pre_in); return;
+        default: tvq_strips_f32_neon_bf<C, 8>(W, s_begin, s_end, xs, x_scales, ys, xp_pre, cb4d_pre_in); return;
     }
 }
 
 // ============================================================================
-// 4B. x86_64 AVX2 Exact 0-ULP TVQ Strip-Range Kernels (PSHUFB + VPMADDUBSW)
+// 4B. x86_64 AVX2 + Runtime CPUID AVX-VNNI / AVX-512-VNNI 0-ULP TVQ Kernels
 // ============================================================================
 #elif defined(__AVX2__)
+
+#if defined(__x86_64__) && ((defined(__clang__) && __clang_major__ >= 15) || (!defined(__clang__) && defined(__GNUC__) && __GNUC__ >= 12))
+#define QC_X86_RUNTIME_VNNI 1
+#else
+#define QC_X86_RUNTIME_VNNI 0
+#endif
+
+// Runtime CPUID dispatch level on x86_64 (cached once, zero overhead per call):
+//   0 = portable AVX2+FMA+BMI2+F16C (-march=x86-64-v3 baseline)
+//   1 = AVX-VNNI (_mm256_dpbusd_epi32: Intel 12th-15th Gen / AMD Zen 5)
+//   2 = AVX-512-VNNI (_mm512_dpbusd_epi32: AMD Zen 4/5 / Intel Ice/Tiger/Sapphire/Granite)
+inline int tvq_x86_vnni_level() noexcept {
+#if QC_X86_RUNTIME_VNNI
+    static const int lvl = []() noexcept -> int {
+        if (const char * env = std::getenv("TARKH_X86_ISA")) {
+            if (std::strcmp(env, "avx2") == 0) return 0;
+            if (std::strcmp(env, "avxvnni") == 0 &&
+                __builtin_cpu_supports("avx2") && __builtin_cpu_supports("avxvnni")) return 1;
+        }
+        if (__builtin_cpu_supports("avx512f") &&
+            __builtin_cpu_supports("avx512bw") &&
+            __builtin_cpu_supports("avx512vl") &&
+            __builtin_cpu_supports("avx512vnni")) {
+            return 2;
+        }
+        if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("avxvnni")) {
+            return 1;
+        }
+        return 0;
+    }();
+    return lvl;
+#else
+    return 0;
+#endif
+}
+
+// Exact signed byte sum: sum_{i=0..n-1} int64_t(x[i]) in ~8 ns via vpxor(0x80) + vpsadbw.
+// Used for 0-ULP bias correction of unsigned*signed vpdpbusd: sum((w+128)*x) - 128*sum(x) == sum(w*x).
+inline int64_t tvq_avx2_sum_s8(const int8_t * __restrict x, size_t n) {
+    const __m256i sign80 = _mm256_set1_epi8(static_cast<char>(0x80));
+    const __m256i zero   = _mm256_setzero_si256();
+    __m256i acc64 = _mm256_setzero_si256();
+    size_t i = 0;
+    for (; i + 32 <= n; i += 32) {
+        const __m256i xv = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(x + i));
+        const __m256i xu = _mm256_xor_si256(xv, sign80); // x + 128 in [0, 255]
+        acc64 = _mm256_add_epi64(acc64, _mm256_sad_epu8(xu, zero));
+    }
+    alignas(32) int64_t lanes[4];
+    _mm256_store_si256(reinterpret_cast<__m256i *>(lanes), acc64);
+    int64_t sum = (lanes[0] + lanes[1] + lanes[2] + lanes[3]) - static_cast<int64_t>(i) * 128LL;
+    for (; i < n; ++i) sum += static_cast<int64_t>(x[i]);
+    return sum;
+}
 
 inline __m256i tvq_avx2_dot256_acc(__m256i acc, __m256i w_s8, __m256i x_s8, __m256i ones16) {
     // Exact for ALL w_s8 in [-128, 127] and x_s8 in [-127, 127] (max pair = 2*128*127 = 32512 < 32767)
@@ -2056,6 +3501,131 @@ inline __m256i tvq3_avx2_hi2_256(const uint8_t * p16_23, __m256i m30) {
     return _mm256_and_si256(_mm256_inserti128_si256(_mm256_castsi128_si256(lo16), hi16, 1), m30);
 }
 
+// Unpack 12 bytes p[0..11] into 32 bytes of 3-bit indices (0..7) for TVQ1p5_2D (zero over-read beyond 12B!)
+inline __m256i tvq1p5_2d_avx2_idx_256(const uint8_t * rp, __m256i shuf, __m256i bitmask, __m256i m03, __m256i m04) {
+    const __m128i p8   = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(rp));
+    const __m128i q0   = p8;
+    const __m128i q1   = _mm_srli_epi16(p8, 2);
+    const __m128i q2   = _mm_srli_epi16(p8, 4);
+    const __m128i q3   = _mm_srli_epi16(p8, 6);
+    const __m128i lo16 = _mm_unpacklo_epi64(q0, q1);
+    const __m128i hi16 = _mm_unpacklo_epi64(q2, q3);
+    const __m256i lo2  = _mm256_and_si256(_mm256_inserti128_si256(_mm256_castsi128_si256(lo16), hi16, 1), m03);
+    uint32_t hb = 0;
+    std::memcpy(&hb, rp + 8, 4);
+    const __m256i hv   = _mm256_set1_epi32(static_cast<int32_t>(hb));
+    const __m256i bb   = _mm256_shuffle_epi8(hv, shuf);
+    const __m256i nz   = _mm256_cmpeq_epi8(_mm256_and_si256(bb, bitmask), bitmask);
+    return _mm256_or_si256(lo2, _mm256_and_si256(nz, m04));
+}
+
+template <TvqCode C, int BF>
+inline void tvq4d_strips_i64_avx2_bf(const uint8_t * __restrict W_base,
+                                     int s_begin, int s_end,
+                                     int n_kb,
+                                     const int8_t * const * __restrict xs,
+                                     const int8_t * __restrict cb,
+                                     int64_t * __restrict out_b4) {
+    constexpr int kStep = kTvqCodeSpecs[static_cast<size_t>(C)].strip_step;
+    constexpr int kRowB = kTvqCodeSpecs[static_cast<size_t>(C)].row_bytes;
+    const size_t strip_bytes = static_cast<size_t>(n_kb) * static_cast<size_t>(kStep);
+    const size_t rstride = static_cast<size_t>(n_kb) * static_cast<size_t>(kRowB);
+    const __m256i ones16 = _mm256_set1_epi16(1);
+
+    alignas(64) uint32_t cb_lut[256];
+    bool lut_ok = true;
+    if constexpr (C == TvqCode::STVQ2_4D) {
+        lut_ok = tvq4d_build_signed_cb32(cb, 128, cb_lut);
+    } else if constexpr (C == TvqCode::STVQ1p75_4D) {
+        lut_ok = tvq4d_build_signed_cb32(cb, 64, cb_lut);
+    } else {
+        std::memcpy(cb_lut, cb, 256);
+    }
+    if (!lut_ok) {
+        for (int s = s_begin; s < s_end; ++s) {
+            tvq_strip_i64_scalar<C>(W_base + static_cast<size_t>(s) * strip_bytes,
+                                    n_kb, xs, BF, cb,
+                                    out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4));
+        }
+        return;
+    }
+
+    for (int s = s_begin; s < s_end; ++s) {
+        const uint8_t * W = W_base + static_cast<size_t>(s) * strip_bytes;
+        int64_t tot[BF][4]{};
+        if constexpr (C == TvqCode::STVQ2_4D) {
+            const int n_g8 = n_kb * 2; // groups of 8 x 4D = 32 weights
+            for (int r = 0; r < 4; ++r) {
+                const uint8_t * rp = W + static_cast<size_t>(r) * rstride;
+                for (int g0 = 0; g0 < n_g8; g0 += 128) {
+                    const int g1 = std::min(n_g8, g0 + 128);
+                    __m256i acc[BF];
+                    for (int b = 0; b < BF; ++b) acc[b] = _mm256_setzero_si256();
+                    for (int g = g0; g < g1; ++g) {
+                        const uint8_t * p = rp + static_cast<size_t>(g) * 8;
+                        const __m256i wv = _mm256_setr_epi32(
+                            static_cast<int32_t>(cb_lut[p[0]]), static_cast<int32_t>(cb_lut[p[1]]),
+                            static_cast<int32_t>(cb_lut[p[2]]), static_cast<int32_t>(cb_lut[p[3]]),
+                            static_cast<int32_t>(cb_lut[p[4]]), static_cast<int32_t>(cb_lut[p[5]]),
+                            static_cast<int32_t>(cb_lut[p[6]]), static_cast<int32_t>(cb_lut[p[7]]));
+                        const size_t xoff = static_cast<size_t>(g) * 32;
+                        for (int b = 0; b < BF; ++b) {
+                            const __m256i xv = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(xs[b] + xoff));
+                            acc[b] = tvq_avx2_dot256_acc(acc[b], wv, xv, ones16);
+                        }
+                    }
+                    for (int b = 0; b < BF; ++b) tot[b][r] += tvq_avx2_hsum_epi32(acc[b]);
+                }
+            }
+        } else { // STVQ1p75_4D or TVQ1p5_4D
+            constexpr bool is_signed = (C == TvqCode::STVQ1p75_4D);
+            constexpr int wpb = is_signed ? 14 : 12;
+            for (int r = 0; r < 4; ++r) {
+                const uint8_t * rp = W + static_cast<size_t>(r) * rstride;
+                for (int blk0 = 0; blk0 < n_kb; blk0 += 16) {
+                    const int blk1 = std::min(n_kb, blk0 + 16);
+                    __m256i acc[BF];
+                    for (int b = 0; b < BF; ++b) acc[b] = _mm256_setzero_si256();
+                    for (int blk = blk0; blk < blk1; ++blk) {
+                        uint32_t w[14];
+                        std::memcpy(w, rp + static_cast<size_t>(blk) * static_cast<size_t>(wpb * 4), static_cast<size_t>(wpb * 4));
+                        for (int sub = 0; sub < 4; ++sub) {
+                            uint8_t idx[16];
+                            tvq4d_unpack16_6bit(w[sub * 3 + 0], w[sub * 3 + 1], w[sub * 3 + 2], idx);
+                            if constexpr (is_signed) {
+                                const uint32_t s16 = (w[12 + (sub >> 1)] >> ((sub & 1) << 4)) & 0xFFFFu;
+                                for (int j = 0; j < 16; ++j) idx[j] |= static_cast<uint8_t>(((s16 >> j) & 1u) << 6);
+                            }
+                            const size_t xbase = static_cast<size_t>(blk) * 256 + static_cast<size_t>(sub) * 64;
+                            const __m256i wv0 = _mm256_setr_epi32(
+                                static_cast<int32_t>(cb_lut[idx[0]]), static_cast<int32_t>(cb_lut[idx[1]]),
+                                static_cast<int32_t>(cb_lut[idx[2]]), static_cast<int32_t>(cb_lut[idx[3]]),
+                                static_cast<int32_t>(cb_lut[idx[4]]), static_cast<int32_t>(cb_lut[idx[5]]),
+                                static_cast<int32_t>(cb_lut[idx[6]]), static_cast<int32_t>(cb_lut[idx[7]]));
+                            const __m256i wv1 = _mm256_setr_epi32(
+                                static_cast<int32_t>(cb_lut[idx[8]]),  static_cast<int32_t>(cb_lut[idx[9]]),
+                                static_cast<int32_t>(cb_lut[idx[10]]), static_cast<int32_t>(cb_lut[idx[11]]),
+                                static_cast<int32_t>(cb_lut[idx[12]]), static_cast<int32_t>(cb_lut[idx[13]]),
+                                static_cast<int32_t>(cb_lut[idx[14]]), static_cast<int32_t>(cb_lut[idx[15]]));
+                            for (int b = 0; b < BF; ++b) {
+                                const __m256i xv0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(xs[b] + xbase +  0));
+                                const __m256i xv1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(xs[b] + xbase + 32));
+                                acc[b] = tvq_avx2_dot256_acc(acc[b], wv0, xv0, ones16);
+                                acc[b] = tvq_avx2_dot256_acc(acc[b], wv1, xv1, ones16);
+                            }
+                        }
+                    }
+                    for (int b = 0; b < BF; ++b) tot[b][r] += tvq_avx2_hsum_epi32(acc[b]);
+                }
+            }
+        }
+        int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+        for (int b = 0; b < BF; ++b) {
+            for (int r = 0; r < 4; ++r) dst[b * 4 + r] = tot[b][r];
+        }
+    }
+}
+
 template <TvqCode C, int BF>
 inline void tvq_strips_i64_avx2_bf(const uint8_t * __restrict W_base,
                                    int s_begin, int s_end,
@@ -2063,6 +3633,10 @@ inline void tvq_strips_i64_avx2_bf(const uint8_t * __restrict W_base,
                                    const int8_t * const * __restrict xs,
                                    const int8_t * __restrict cb,
                                    int64_t * __restrict out_b4) {
+    if constexpr (tvq_is_4d(C)) {
+        tvq4d_strips_i64_avx2_bf<C, BF>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4);
+        return;
+    }
     const __m128i m0f_128 = _mm_set1_epi8(0x0F);
     const __m256i m0f_256 = _mm256_set1_epi8(0x0F);
     const __m256i ones16  = _mm256_set1_epi16(1);
@@ -2078,6 +3652,8 @@ inline void tvq_strips_i64_avx2_bf(const uint8_t * __restrict W_base,
     const __m256i bmask2p5 = _mm256_setr_epi8(
         1,2,4,8,16,32,64,static_cast<char>(128), 1,2,4,8,16,32,64,static_cast<char>(128),
         1,2,4,8,16,32,64,static_cast<char>(128), 1,2,4,8,16,32,64,static_cast<char>(128));
+    const __m256i m03 = _mm256_set1_epi8(0x03);
+    const __m256i m04 = _mm256_set1_epi8(0x04);
     const __m256i m10 = _mm256_set1_epi8(0x10);
     const __m256i m20 = _mm256_set1_epi8(0x20);
     const __m256i m30 = _mm256_set1_epi8(0x30);
@@ -2085,6 +3661,9 @@ inline void tvq_strips_i64_avx2_bf(const uint8_t * __restrict W_base,
     if constexpr (C == TvqCode::TVQ2) {
         l0_0 = _mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  0)));
         l1_0 = _mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb + 16)));
+    } else if constexpr (C == TvqCode::TVQ1p5_2D) {
+        l0_0 = _mm256_broadcastsi128_si256(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(cb + 0)));
+        l1_0 = _mm256_broadcastsi128_si256(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(cb + 8)));
     } else if constexpr (C == TvqCode::TVQ2p5) {
         l0_0 = _mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  0)));
         l0_1 = _mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb + 16)));
@@ -2142,26 +3721,32 @@ inline void tvq_strips_i64_avx2_bf(const uint8_t * __restrict W_base,
                         }
                         for (int r = 0; r < 4; ++r) {
                             const uint8_t * rp = wp + r * kRowB;
-                            const __m256i lo4 = tvq_avx2_unpack_nibbles_256(rp, m0f_128);
                             __m256i we{}, wo{};
-                            if constexpr (C == TvqCode::TVQ2) {
-                                we = _mm256_shuffle_epi8(l0_0, lo4);
-                                wo = _mm256_shuffle_epi8(l1_0, lo4);
-                            } else if constexpr (C == TvqCode::TVQ2p5) {
-                                const __m256i b4  = tvq2p5_avx2_bit4_mask(rp + 16, shuf2p5, bmask2p5, m10);
-                                const __m256i sel = _mm256_slli_epi16(b4, 3);
-                                we = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel);
-                                wo = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel);
-                            } else { // TVQ3
-                                const __m256i hi2  = tvq3_avx2_hi2_256(rp + 16, m30);
-                                const __m256i sel4 = _mm256_slli_epi16(_mm256_and_si256(hi2, m10), 3);
-                                const __m256i sel5 = _mm256_slli_epi16(_mm256_and_si256(hi2, m20), 2);
-                                const __m256i e01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel4);
-                                const __m256i e23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_2, lo4), _mm256_shuffle_epi8(l0_3, lo4), sel4);
-                                we = _mm256_blendv_epi8(e01, e23, sel5);
-                                const __m256i o01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel4);
-                                const __m256i o23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_2, lo4), _mm256_shuffle_epi8(l1_3, lo4), sel4);
-                                wo = _mm256_blendv_epi8(o01, o23, sel5);
+                            if constexpr (C == TvqCode::TVQ1p5_2D) {
+                                const __m256i idx = tvq1p5_2d_avx2_idx_256(rp, shuf2p5, bmask2p5, m03, m04);
+                                we = _mm256_shuffle_epi8(l0_0, idx);
+                                wo = _mm256_shuffle_epi8(l1_0, idx);
+                            } else {
+                                const __m256i lo4 = tvq_avx2_unpack_nibbles_256(rp, m0f_128);
+                                if constexpr (C == TvqCode::TVQ2) {
+                                    we = _mm256_shuffle_epi8(l0_0, lo4);
+                                    wo = _mm256_shuffle_epi8(l1_0, lo4);
+                                } else if constexpr (C == TvqCode::TVQ2p5) {
+                                    const __m256i b4  = tvq2p5_avx2_bit4_mask(rp + 16, shuf2p5, bmask2p5, m10);
+                                    const __m256i sel = _mm256_slli_epi16(b4, 3);
+                                    we = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel);
+                                    wo = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel);
+                                } else { // TVQ3
+                                    const __m256i hi2  = tvq3_avx2_hi2_256(rp + 16, m30);
+                                    const __m256i sel4 = _mm256_slli_epi16(_mm256_and_si256(hi2, m10), 3);
+                                    const __m256i sel5 = _mm256_slli_epi16(_mm256_and_si256(hi2, m20), 2);
+                                    const __m256i e01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel4);
+                                    const __m256i e23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_2, lo4), _mm256_shuffle_epi8(l0_3, lo4), sel4);
+                                    we = _mm256_blendv_epi8(e01, e23, sel5);
+                                    const __m256i o01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel4);
+                                    const __m256i o23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_2, lo4), _mm256_shuffle_epi8(l1_3, lo4), sel4);
+                                    wo = _mm256_blendv_epi8(o01, o23, sel5);
+                                }
                             }
                             for (int b = 0; b < BF; ++b) {
                                 acc[b][r] = tvq_avx2_dot256_acc(acc[b][r], we, xe[b], ones16);
@@ -2192,26 +3777,32 @@ inline void tvq_strips_i64_avx2_bf(const uint8_t * __restrict W_base,
                                     acc[b] = tvq_avx2_dot256_acc(acc[b], wv, xv, ones16);
                                 }
                             } else {
-                                const __m256i lo4 = tvq_avx2_unpack_nibbles_256(rp, m0f_128);
                                 __m256i we{}, wo{};
-                                if constexpr (C == TvqCode::TVQ2) {
-                                    we = _mm256_shuffle_epi8(l0_0, lo4);
-                                    wo = _mm256_shuffle_epi8(l1_0, lo4);
-                                } else if constexpr (C == TvqCode::TVQ2p5) {
-                                    const __m256i b4  = tvq2p5_avx2_bit4_mask(rp + 16, shuf2p5, bmask2p5, m10);
-                                    const __m256i sel = _mm256_slli_epi16(b4, 3);
-                                    we = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel);
-                                    wo = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel);
-                                } else { // TVQ3
-                                    const __m256i hi2  = tvq3_avx2_hi2_256(rp + 16, m30);
-                                    const __m256i sel4 = _mm256_slli_epi16(_mm256_and_si256(hi2, m10), 3);
-                                    const __m256i sel5 = _mm256_slli_epi16(_mm256_and_si256(hi2, m20), 2);
-                                    const __m256i e01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel4);
-                                    const __m256i e23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_2, lo4), _mm256_shuffle_epi8(l0_3, lo4), sel4);
-                                    we = _mm256_blendv_epi8(e01, e23, sel5);
-                                    const __m256i o01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel4);
-                                    const __m256i o23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_2, lo4), _mm256_shuffle_epi8(l1_3, lo4), sel4);
-                                    wo = _mm256_blendv_epi8(o01, o23, sel5);
+                                if constexpr (C == TvqCode::TVQ1p5_2D) {
+                                    const __m256i idx = tvq1p5_2d_avx2_idx_256(rp, shuf2p5, bmask2p5, m03, m04);
+                                    we = _mm256_shuffle_epi8(l0_0, idx);
+                                    wo = _mm256_shuffle_epi8(l1_0, idx);
+                                } else {
+                                    const __m256i lo4 = tvq_avx2_unpack_nibbles_256(rp, m0f_128);
+                                    if constexpr (C == TvqCode::TVQ2) {
+                                        we = _mm256_shuffle_epi8(l0_0, lo4);
+                                        wo = _mm256_shuffle_epi8(l1_0, lo4);
+                                    } else if constexpr (C == TvqCode::TVQ2p5) {
+                                        const __m256i b4  = tvq2p5_avx2_bit4_mask(rp + 16, shuf2p5, bmask2p5, m10);
+                                        const __m256i sel = _mm256_slli_epi16(b4, 3);
+                                        we = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel);
+                                        wo = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel);
+                                    } else { // TVQ3
+                                        const __m256i hi2  = tvq3_avx2_hi2_256(rp + 16, m30);
+                                        const __m256i sel4 = _mm256_slli_epi16(_mm256_and_si256(hi2, m10), 3);
+                                        const __m256i sel5 = _mm256_slli_epi16(_mm256_and_si256(hi2, m20), 2);
+                                        const __m256i e01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel4);
+                                        const __m256i e23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_2, lo4), _mm256_shuffle_epi8(l0_3, lo4), sel4);
+                                        we = _mm256_blendv_epi8(e01, e23, sel5);
+                                        const __m256i o01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel4);
+                                        const __m256i o23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_2, lo4), _mm256_shuffle_epi8(l1_3, lo4), sel4);
+                                        wo = _mm256_blendv_epi8(o01, o23, sel5);
+                                    }
                                 }
                                 const size_t xoff = static_cast<size_t>(kb) * 64;
                                 for (int b = 0; b < BF; ++b) {
@@ -2240,14 +3831,833 @@ inline void tvq_strips_i64_avx2_bf(const uint8_t * __restrict W_base,
     (void)m0f_256;
 }
 
+#if QC_X86_RUNTIME_VNNI
+
+// Local target-safe macros (expanded strictly inside target-attributed VNNI functions -> zero target mismatch & zero call overhead!)
+#define QC_TVQ_HSUM256_I32(V, OUT_I32) do { \
+    const __m128i _lo = _mm256_castsi256_si128((V)); \
+    const __m128i _hi = _mm256_extracti128_si256((V), 1); \
+    __m128i _s = _mm_add_epi32(_lo, _hi); \
+    _s = _mm_add_epi32(_s, _mm_shuffle_epi32(_s, 0x4E)); \
+    _s = _mm_add_epi32(_s, _mm_shuffle_epi32(_s, 0xB1)); \
+    (OUT_I32) = _mm_cvtsi128_si32(_s); \
+} while (0)
+
+#define QC_TVQ_UNPACK_NIB256(P, M0F, OUT_V) do { \
+    const __m128i _raw = _mm_loadu_si128(reinterpret_cast<const __m128i *>(P)); \
+    const __m128i _lo  = _mm_and_si128(_raw, (M0F)); \
+    const __m128i _hi  = _mm_and_si128(_mm_srli_epi16(_raw, 4), (M0F)); \
+    (OUT_V) = _mm256_inserti128_si256(_mm256_castsi128_si256(_lo), _hi, 1); \
+} while (0)
+
+#define QC_TVQ2P5_BIT4_256(P16, SHUF, BMASK, M10, OUT_V) do { \
+    uint32_t _hb = 0; \
+    std::memcpy(&_hb, (P16), 4); \
+    const __m256i _hv = _mm256_set1_epi32(static_cast<int32_t>(_hb)); \
+    const __m256i _b  = _mm256_shuffle_epi8(_hv, (SHUF)); \
+    const __m256i _nz = _mm256_cmpeq_epi8(_mm256_and_si256(_b, (BMASK)), (BMASK)); \
+    (OUT_V) = _mm256_and_si256(_nz, (M10)); \
+} while (0)
+
+#define QC_TVQ3_HI2_256(P16, M30, OUT_V) do { \
+    const __m128i _h     = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(P16)); \
+    const __m128i _h_lo0 = _mm_slli_epi16(_h, 4); \
+    const __m128i _h_lo1 = _mm_slli_epi16(_h, 2); \
+    const __m128i _h_hi0 = _h; \
+    const __m128i _h_hi1 = _mm_srli_epi16(_h, 2); \
+    const __m128i _lo16  = _mm_unpacklo_epi64(_h_lo0, _h_lo1); \
+    const __m128i _hi16  = _mm_unpacklo_epi64(_h_hi0, _h_hi1); \
+    (OUT_V) = _mm256_and_si256(_mm256_inserti128_si256(_mm256_castsi128_si256(_lo16), _hi16, 1), (M30)); \
+} while (0)
+
+#define QC_TVQ1P5_2D_IDX_256(RP, SHUF, BMASK, M03, M04, OUT_V) do { \
+    const __m128i _p8   = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(RP)); \
+    const __m128i _q0   = _p8; \
+    const __m128i _q1   = _mm_srli_epi16(_p8, 2); \
+    const __m128i _q2   = _mm_srli_epi16(_p8, 4); \
+    const __m128i _q3   = _mm_srli_epi16(_p8, 6); \
+    const __m128i _lo16 = _mm_unpacklo_epi64(_q0, _q1); \
+    const __m128i _hi16 = _mm_unpacklo_epi64(_q2, _q3); \
+    const __m256i _lo2  = _mm256_and_si256(_mm256_inserti128_si256(_mm256_castsi128_si256(_lo16), _hi16, 1), (M03)); \
+    uint32_t _hb = 0; \
+    std::memcpy(&_hb, (RP) + 8, 4); \
+    const __m256i _hv   = _mm256_set1_epi32(static_cast<int32_t>(_hb)); \
+    const __m256i _bb   = _mm256_shuffle_epi8(_hv, (SHUF)); \
+    const __m256i _nz   = _mm256_cmpeq_epi8(_mm256_and_si256(_bb, (BMASK)), (BMASK)); \
+    (OUT_V) = _mm256_or_si256(_lo2, _mm256_and_si256(_nz, (M04))); \
+} while (0)
+
+// --- AVX-VNNI (256-bit {vex} vpdpbusd: 1 instruction per 32 weights, 0-ULP via LUT^0x80 - 128*sum_x!) ---
+
+template <TvqCode C, int BF>
+__attribute__((noinline, target("avx2,fma,avxvnni")))
+inline void tvq4d_strips_i64_avxvnni_bf(const uint8_t * __restrict W_base,
+                                        int s_begin, int s_end,
+                                        int n_kb,
+                                        const int8_t * const * __restrict xs,
+                                        const int8_t * __restrict cb,
+                                        const int64_t * __restrict sum_x,
+                                        int64_t * __restrict out_b4) {
+    constexpr int kStep = kTvqCodeSpecs[static_cast<size_t>(C)].strip_step;
+    constexpr int kRowB = kTvqCodeSpecs[static_cast<size_t>(C)].row_bytes;
+    const size_t strip_bytes = static_cast<size_t>(n_kb) * static_cast<size_t>(kStep);
+    const size_t rstride = static_cast<size_t>(n_kb) * static_cast<size_t>(kRowB);
+
+    alignas(64) uint32_t cb_lut[256];
+    bool lut_ok = true;
+    if constexpr (C == TvqCode::STVQ2_4D) {
+        lut_ok = tvq4d_build_signed_cb32(cb, 128, cb_lut);
+    } else if constexpr (C == TvqCode::STVQ1p75_4D) {
+        lut_ok = tvq4d_build_signed_cb32(cb, 64, cb_lut);
+    } else {
+        std::memcpy(cb_lut, cb, 256);
+    }
+    if (!lut_ok) {
+        for (int s = s_begin; s < s_end; ++s) {
+            tvq_strip_i64_scalar<C>(W_base + static_cast<size_t>(s) * strip_bytes,
+                                    n_kb, xs, BF, cb,
+                                    out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4));
+        }
+        return;
+    }
+    // Pre-bias LUT bytes w_u8 = w_s8 + 128 (0 extra inner-loop instructions!)
+    const int lut_cnt = (C == TvqCode::STVQ2_4D) ? 256 : ((C == TvqCode::STVQ1p75_4D) ? 128 : 64);
+    for (int i = 0; i < lut_cnt; ++i) cb_lut[i] ^= 0x80808080u;
+
+    for (int s = s_begin; s < s_end; ++s) {
+        const uint8_t * W = W_base + static_cast<size_t>(s) * strip_bytes;
+        int64_t tot[BF][4]{};
+        if constexpr (C == TvqCode::STVQ2_4D) {
+            const int n_g8 = n_kb * 2;
+            for (int r = 0; r < 4; ++r) {
+                const uint8_t * rp = W + static_cast<size_t>(r) * rstride;
+                for (int g0 = 0; g0 < n_g8; g0 += 128) {
+                    const int g1 = std::min(n_g8, g0 + 128);
+                    __m256i acc[BF];
+                    for (int b = 0; b < BF; ++b) acc[b] = _mm256_setzero_si256();
+                    for (int g = g0; g < g1; ++g) {
+                        const uint8_t * p = rp + static_cast<size_t>(g) * 8;
+                        const __m256i wv = _mm256_setr_epi32(
+                            static_cast<int32_t>(cb_lut[p[0]]), static_cast<int32_t>(cb_lut[p[1]]),
+                            static_cast<int32_t>(cb_lut[p[2]]), static_cast<int32_t>(cb_lut[p[3]]),
+                            static_cast<int32_t>(cb_lut[p[4]]), static_cast<int32_t>(cb_lut[p[5]]),
+                            static_cast<int32_t>(cb_lut[p[6]]), static_cast<int32_t>(cb_lut[p[7]]));
+                        const size_t xoff = static_cast<size_t>(g) * 32;
+                        for (int b = 0; b < BF; ++b) {
+                            const __m256i xv = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(xs[b] + xoff));
+                            acc[b] = _mm256_dpbusd_epi32(acc[b], wv, xv);
+                        }
+                    }
+                    for (int b = 0; b < BF; ++b) {
+                        int32_t hs = 0;
+                        QC_TVQ_HSUM256_I32(acc[b], hs);
+                        tot[b][r] += hs;
+                    }
+                }
+            }
+        } else { // STVQ1p75_4D or TVQ1p5_4D
+            constexpr bool is_signed = (C == TvqCode::STVQ1p75_4D);
+            constexpr int wpb = is_signed ? 14 : 12;
+            for (int r = 0; r < 4; ++r) {
+                const uint8_t * rp = W + static_cast<size_t>(r) * rstride;
+                for (int blk0 = 0; blk0 < n_kb; blk0 += 16) {
+                    const int blk1 = std::min(n_kb, blk0 + 16);
+                    __m256i acc[BF];
+                    for (int b = 0; b < BF; ++b) acc[b] = _mm256_setzero_si256();
+                    for (int blk = blk0; blk < blk1; ++blk) {
+                        uint32_t w[14];
+                        std::memcpy(w, rp + static_cast<size_t>(blk) * static_cast<size_t>(wpb * 4), static_cast<size_t>(wpb * 4));
+                        for (int sub = 0; sub < 4; ++sub) {
+                            uint8_t idx[16];
+                            tvq4d_unpack16_6bit(w[sub * 3 + 0], w[sub * 3 + 1], w[sub * 3 + 2], idx);
+                            if constexpr (is_signed) {
+                                const uint32_t s16 = (w[12 + (sub >> 1)] >> ((sub & 1) << 4)) & 0xFFFFu;
+                                for (int j = 0; j < 16; ++j) idx[j] |= static_cast<uint8_t>(((s16 >> j) & 1u) << 6);
+                            }
+                            const size_t xbase = static_cast<size_t>(blk) * 256 + static_cast<size_t>(sub) * 64;
+                            const __m256i wv0 = _mm256_setr_epi32(
+                                static_cast<int32_t>(cb_lut[idx[0]]), static_cast<int32_t>(cb_lut[idx[1]]),
+                                static_cast<int32_t>(cb_lut[idx[2]]), static_cast<int32_t>(cb_lut[idx[3]]),
+                                static_cast<int32_t>(cb_lut[idx[4]]), static_cast<int32_t>(cb_lut[idx[5]]),
+                                static_cast<int32_t>(cb_lut[idx[6]]), static_cast<int32_t>(cb_lut[idx[7]]));
+                            const __m256i wv1 = _mm256_setr_epi32(
+                                static_cast<int32_t>(cb_lut[idx[8]]),  static_cast<int32_t>(cb_lut[idx[9]]),
+                                static_cast<int32_t>(cb_lut[idx[10]]), static_cast<int32_t>(cb_lut[idx[11]]),
+                                static_cast<int32_t>(cb_lut[idx[12]]), static_cast<int32_t>(cb_lut[idx[13]]),
+                                static_cast<int32_t>(cb_lut[idx[14]]), static_cast<int32_t>(cb_lut[idx[15]]));
+                            for (int b = 0; b < BF; ++b) {
+                                const __m256i xv0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(xs[b] + xbase +  0));
+                                const __m256i xv1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(xs[b] + xbase + 32));
+                                acc[b] = _mm256_dpbusd_epi32(acc[b], wv0, xv0);
+                                acc[b] = _mm256_dpbusd_epi32(acc[b], wv1, xv1);
+                            }
+                        }
+                    }
+                    for (int b = 0; b < BF; ++b) {
+                        int32_t hs = 0;
+                        QC_TVQ_HSUM256_I32(acc[b], hs);
+                        tot[b][r] += hs;
+                    }
+                }
+            }
+        }
+        int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+        for (int b = 0; b < BF; ++b) {
+            const int64_t bias = 128LL * sum_x[b];
+            for (int r = 0; r < 4; ++r) dst[b * 4 + r] = tot[b][r] - bias;
+        }
+    }
+}
+
+template <TvqCode C, int BF>
+__attribute__((noinline, target("avx2,fma,avxvnni")))
+inline void tvq_strips_i64_avxvnni_bf(const uint8_t * __restrict W_base,
+                                      int s_begin, int s_end,
+                                      int n_kb,
+                                      const int8_t * const * __restrict xs,
+                                      const int8_t * __restrict cb,
+                                      const int64_t * __restrict sum_x,
+                                      int64_t * __restrict out_b4) {
+    if constexpr (tvq_is_4d(C)) {
+        tvq4d_strips_i64_avxvnni_bf<C, BF>(W_base, s_begin, s_end, n_kb, xs, cb, sum_x, out_b4);
+        return;
+    }
+    const __m128i m0f_128 = _mm_set1_epi8(0x0F);
+    const __m256i sign80  = _mm256_set1_epi8(static_cast<char>(0x80));
+    constexpr int kStep = kTvqCodeSpecs[static_cast<size_t>(C)].strip_step;
+    constexpr int kRowB = kTvqCodeSpecs[static_cast<size_t>(C)].row_bytes;
+    const size_t strip_bytes = static_cast<size_t>(n_kb) * static_cast<size_t>(kStep);
+
+    __m256i l0_0{}, l0_1{}, l0_2{}, l0_3{}, l1_0{}, l1_1{}, l1_2{}, l1_3{};
+    const __m256i shuf2p5 = _mm256_setr_epi8(
+        0,0,0,0,0,0,0,0, 1,1,1,1,1,1,1,1,
+        2,2,2,2,2,2,2,2, 3,3,3,3,3,3,3,3);
+    const __m256i bmask2p5 = _mm256_setr_epi8(
+        1,2,4,8,16,32,64,static_cast<char>(128), 1,2,4,8,16,32,64,static_cast<char>(128),
+        1,2,4,8,16,32,64,static_cast<char>(128), 1,2,4,8,16,32,64,static_cast<char>(128));
+    const __m256i m03 = _mm256_set1_epi8(0x03);
+    const __m256i m04 = _mm256_set1_epi8(0x04);
+    const __m256i m10 = _mm256_set1_epi8(0x10);
+    const __m256i m20 = _mm256_set1_epi8(0x20);
+    const __m256i m30 = _mm256_set1_epi8(0x30);
+
+    // Pre-XOR codebook LUTs by 0x80 -> pshufb yields unsigned w_u8 = w_s8 + 128 directly!
+    if constexpr (C == TvqCode::TVQ2) {
+        l0_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  0))), sign80);
+        l1_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb + 16))), sign80);
+    } else if constexpr (C == TvqCode::TVQ1p5_2D) {
+        l0_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(cb + 0))), sign80);
+        l1_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(cb + 8))), sign80);
+    } else if constexpr (C == TvqCode::TVQ2p5) {
+        l0_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  0))), sign80);
+        l0_1 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb + 16))), sign80);
+        l1_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb + 32))), sign80);
+        l1_1 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb + 48))), sign80);
+    } else if constexpr (C == TvqCode::TVQ3) {
+        l0_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +   0))), sign80);
+        l0_1 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  16))), sign80);
+        l0_2 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  32))), sign80);
+        l0_3 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  48))), sign80);
+        l1_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  64))), sign80);
+        l1_1 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  80))), sign80);
+        l1_2 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  96))), sign80);
+        l1_3 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb + 112))), sign80);
+    } else { // TVQ4
+        l0_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb))), sign80);
+    }
+
+    const int chunk_k = (C == TvqCode::TVQ4) ? 2048 : 1024;
+    for (int s = s_begin; s < s_end; ++s) {
+        const uint8_t * W = W_base + static_cast<size_t>(s) * strip_bytes;
+        int64_t tot[BF][4]{};
+        for (int k0 = 0; k0 < n_kb; k0 += chunk_k) {
+            const int k1 = std::min(n_kb, k0 + chunk_k);
+            if constexpr (BF <= 4) {
+                __m256i acc[BF][4];
+                for (int b = 0; b < BF; ++b) {
+                    for (int r = 0; r < 4; ++r) acc[b][r] = _mm256_setzero_si256();
+                }
+                for (int kb = k0; kb < k1; ++kb) {
+                    const uint8_t * wp = W + static_cast<size_t>(kb) * static_cast<size_t>(kStep);
+                    if (kb + 4 < k1) __builtin_prefetch(wp + 4 * kStep, 0, 0);
+                    if constexpr (C == TvqCode::TVQ4) {
+                        __m256i xv[BF];
+                        for (int b = 0; b < BF; ++b) {
+                            xv[b] = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(xs[b] + static_cast<size_t>(kb) * 32));
+                        }
+                        for (int r = 0; r < 4; ++r) {
+                            __m256i idx;
+                            QC_TVQ_UNPACK_NIB256(wp + r * 16, m0f_128, idx);
+                            const __m256i wv = _mm256_shuffle_epi8(l0_0, idx);
+                            for (int b = 0; b < BF; ++b) {
+                                acc[b][r] = _mm256_dpbusd_epi32(acc[b][r], wv, xv[b]);
+                            }
+                        }
+                    } else {
+                        __m256i xe[BF], xo[BF];
+                        for (int b = 0; b < BF; ++b) {
+                            const int8_t * xb = xs[b] + static_cast<size_t>(kb) * 64;
+                            const __m128i e0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb +  0));
+                            const __m128i o0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb + 16));
+                            const __m128i e1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb + 32));
+                            const __m128i o1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb + 48));
+                            xe[b] = _mm256_inserti128_si256(_mm256_castsi128_si256(e0), e1, 1);
+                            xo[b] = _mm256_inserti128_si256(_mm256_castsi128_si256(o0), o1, 1);
+                        }
+                        for (int r = 0; r < 4; ++r) {
+                            const uint8_t * rp = wp + r * kRowB;
+                            __m256i we{}, wo{};
+                            if constexpr (C == TvqCode::TVQ1p5_2D) {
+                                __m256i idx;
+                                QC_TVQ1P5_2D_IDX_256(rp, shuf2p5, bmask2p5, m03, m04, idx);
+                                we = _mm256_shuffle_epi8(l0_0, idx);
+                                wo = _mm256_shuffle_epi8(l1_0, idx);
+                            } else {
+                                __m256i lo4;
+                                QC_TVQ_UNPACK_NIB256(rp, m0f_128, lo4);
+                                if constexpr (C == TvqCode::TVQ2) {
+                                    we = _mm256_shuffle_epi8(l0_0, lo4);
+                                    wo = _mm256_shuffle_epi8(l1_0, lo4);
+                                } else if constexpr (C == TvqCode::TVQ2p5) {
+                                    __m256i b4;
+                                    QC_TVQ2P5_BIT4_256(rp + 16, shuf2p5, bmask2p5, m10, b4);
+                                    const __m256i sel = _mm256_slli_epi16(b4, 3);
+                                    we = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel);
+                                    wo = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel);
+                                } else { // TVQ3
+                                    __m256i hi2;
+                                    QC_TVQ3_HI2_256(rp + 16, m30, hi2);
+                                    const __m256i sel4 = _mm256_slli_epi16(_mm256_and_si256(hi2, m10), 3);
+                                    const __m256i sel5 = _mm256_slli_epi16(_mm256_and_si256(hi2, m20), 2);
+                                    const __m256i e01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel4);
+                                    const __m256i e23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_2, lo4), _mm256_shuffle_epi8(l0_3, lo4), sel4);
+                                    we = _mm256_blendv_epi8(e01, e23, sel5);
+                                    const __m256i o01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel4);
+                                    const __m256i o23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_2, lo4), _mm256_shuffle_epi8(l1_3, lo4), sel4);
+                                    wo = _mm256_blendv_epi8(o01, o23, sel5);
+                                }
+                            }
+                            for (int b = 0; b < BF; ++b) {
+                                acc[b][r] = _mm256_dpbusd_epi32(acc[b][r], we, xe[b]);
+                                acc[b][r] = _mm256_dpbusd_epi32(acc[b][r], wo, xo[b]);
+                            }
+                        }
+                    }
+                }
+                for (int b = 0; b < BF; ++b) {
+                    for (int r = 0; r < 4; ++r) {
+                        int32_t hs = 0;
+                        QC_TVQ_HSUM256_I32(acc[b][r], hs);
+                        tot[b][r] += hs;
+                    }
+                }
+            } else { // BF in 5..8
+                for (int kc0 = k0; kc0 < k1; kc0 += 64) {
+                    const int kc1 = std::min(k1, kc0 + 64);
+                    for (int r = 0; r < 4; ++r) {
+                        __m256i acc[BF];
+                        for (int b = 0; b < BF; ++b) acc[b] = _mm256_setzero_si256();
+                        for (int kb = kc0; kb < kc1; ++kb) {
+                            const uint8_t * wp = W + static_cast<size_t>(kb) * static_cast<size_t>(kStep);
+                            if (r == 0 && kb + 4 < kc1) __builtin_prefetch(wp + 4 * kStep, 0, 0);
+                            const uint8_t * rp = wp + r * kRowB;
+                            if constexpr (C == TvqCode::TVQ4) {
+                                __m256i idx;
+                                QC_TVQ_UNPACK_NIB256(rp, m0f_128, idx);
+                                const __m256i wv = _mm256_shuffle_epi8(l0_0, idx);
+                                const size_t xoff = static_cast<size_t>(kb) * 32;
+                                for (int b = 0; b < BF; ++b) {
+                                    const __m256i xv = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(xs[b] + xoff));
+                                    acc[b] = _mm256_dpbusd_epi32(acc[b], wv, xv);
+                                }
+                            } else {
+                                __m256i we{}, wo{};
+                                if constexpr (C == TvqCode::TVQ1p5_2D) {
+                                    __m256i idx;
+                                    QC_TVQ1P5_2D_IDX_256(rp, shuf2p5, bmask2p5, m03, m04, idx);
+                                    we = _mm256_shuffle_epi8(l0_0, idx);
+                                    wo = _mm256_shuffle_epi8(l1_0, idx);
+                                } else {
+                                    __m256i lo4;
+                                    QC_TVQ_UNPACK_NIB256(rp, m0f_128, lo4);
+                                    if constexpr (C == TvqCode::TVQ2) {
+                                        we = _mm256_shuffle_epi8(l0_0, lo4);
+                                        wo = _mm256_shuffle_epi8(l1_0, lo4);
+                                    } else if constexpr (C == TvqCode::TVQ2p5) {
+                                        __m256i b4;
+                                        QC_TVQ2P5_BIT4_256(rp + 16, shuf2p5, bmask2p5, m10, b4);
+                                        const __m256i sel = _mm256_slli_epi16(b4, 3);
+                                        we = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel);
+                                        wo = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel);
+                                    } else { // TVQ3
+                                        __m256i hi2;
+                                        QC_TVQ3_HI2_256(rp + 16, m30, hi2);
+                                        const __m256i sel4 = _mm256_slli_epi16(_mm256_and_si256(hi2, m10), 3);
+                                        const __m256i sel5 = _mm256_slli_epi16(_mm256_and_si256(hi2, m20), 2);
+                                        const __m256i e01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel4);
+                                        const __m256i e23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_2, lo4), _mm256_shuffle_epi8(l0_3, lo4), sel4);
+                                        we = _mm256_blendv_epi8(e01, e23, sel5);
+                                        const __m256i o01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel4);
+                                        const __m256i o23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_2, lo4), _mm256_shuffle_epi8(l1_3, lo4), sel4);
+                                        wo = _mm256_blendv_epi8(o01, o23, sel5);
+                                    }
+                                }
+                                const size_t xoff = static_cast<size_t>(kb) * 64;
+                                for (int b = 0; b < BF; ++b) {
+                                    const int8_t * xb = xs[b] + xoff;
+                                    const __m128i e0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb +  0));
+                                    const __m128i o0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb + 16));
+                                    const __m128i e1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb + 32));
+                                    const __m128i o1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb + 48));
+                                    const __m256i xe = _mm256_inserti128_si256(_mm256_castsi128_si256(e0), e1, 1);
+                                    const __m256i xo = _mm256_inserti128_si256(_mm256_castsi128_si256(o0), o1, 1);
+                                    acc[b] = _mm256_dpbusd_epi32(acc[b], we, xe);
+                                    acc[b] = _mm256_dpbusd_epi32(acc[b], wo, xo);
+                                }
+                            }
+                        }
+                        for (int b = 0; b < BF; ++b) {
+                            int32_t hs = 0;
+                            QC_TVQ_HSUM256_I32(acc[b], hs);
+                            tot[b][r] += hs;
+                        }
+                    }
+                }
+            }
+        }
+        int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+        for (int b = 0; b < BF; ++b) {
+            const int64_t bias = 128LL * sum_x[b];
+            for (int r = 0; r < 4; ++r) dst[b * 4 + r] = tot[b][r] - bias;
+        }
+    }
+}
+
+// --- AVX-512-VNNI (512-bit EVEX vpdpbusd: 1 instruction per 64 weights, 32 ZMM regs, 0-ULP!) ---
+
+template <TvqCode C, int BF>
+__attribute__((noinline, target("avx512f,avx512bw,avx512vl,avx512vnni")))
+inline void tvq4d_strips_i64_avx512vnni_bf(const uint8_t * __restrict W_base,
+                                           int s_begin, int s_end,
+                                           int n_kb,
+                                           const int8_t * const * __restrict xs,
+                                           const int8_t * __restrict cb,
+                                           const int64_t * __restrict sum_x,
+                                           int64_t * __restrict out_b4) {
+    constexpr int kStep = kTvqCodeSpecs[static_cast<size_t>(C)].strip_step;
+    constexpr int kRowB = kTvqCodeSpecs[static_cast<size_t>(C)].row_bytes;
+    const size_t strip_bytes = static_cast<size_t>(n_kb) * static_cast<size_t>(kStep);
+    const size_t rstride = static_cast<size_t>(n_kb) * static_cast<size_t>(kRowB);
+
+    alignas(64) uint32_t cb_lut[256];
+    bool lut_ok = true;
+    if constexpr (C == TvqCode::STVQ2_4D) {
+        lut_ok = tvq4d_build_signed_cb32(cb, 128, cb_lut);
+    } else if constexpr (C == TvqCode::STVQ1p75_4D) {
+        lut_ok = tvq4d_build_signed_cb32(cb, 64, cb_lut);
+    } else {
+        std::memcpy(cb_lut, cb, 256);
+    }
+    if (!lut_ok) {
+        for (int s = s_begin; s < s_end; ++s) {
+            tvq_strip_i64_scalar<C>(W_base + static_cast<size_t>(s) * strip_bytes,
+                                    n_kb, xs, BF, cb,
+                                    out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4));
+        }
+        return;
+    }
+    const int lut_cnt = (C == TvqCode::STVQ2_4D) ? 256 : ((C == TvqCode::STVQ1p75_4D) ? 128 : 64);
+    for (int i = 0; i < lut_cnt; ++i) cb_lut[i] ^= 0x80808080u;
+
+    for (int s = s_begin; s < s_end; ++s) {
+        const uint8_t * W = W_base + static_cast<size_t>(s) * strip_bytes;
+        int64_t tot[BF][4]{};
+        if constexpr (C == TvqCode::STVQ2_4D) {
+            for (int r = 0; r < 4; ++r) {
+                const uint8_t * rp = W + static_cast<size_t>(r) * rstride;
+                for (int blk0 = 0; blk0 < n_kb; blk0 += 64) {
+                    const int blk1 = std::min(n_kb, blk0 + 64);
+                    __m512i acc[BF];
+                    for (int b = 0; b < BF; ++b) acc[b] = _mm512_setzero_si512();
+                    for (int blk = blk0; blk < blk1; ++blk) {
+                        const uint8_t * p = rp + static_cast<size_t>(blk) * 16;
+                        const __m512i wv = _mm512_setr_epi32(
+                            static_cast<int32_t>(cb_lut[p[0]]),  static_cast<int32_t>(cb_lut[p[1]]),
+                            static_cast<int32_t>(cb_lut[p[2]]),  static_cast<int32_t>(cb_lut[p[3]]),
+                            static_cast<int32_t>(cb_lut[p[4]]),  static_cast<int32_t>(cb_lut[p[5]]),
+                            static_cast<int32_t>(cb_lut[p[6]]),  static_cast<int32_t>(cb_lut[p[7]]),
+                            static_cast<int32_t>(cb_lut[p[8]]),  static_cast<int32_t>(cb_lut[p[9]]),
+                            static_cast<int32_t>(cb_lut[p[10]]), static_cast<int32_t>(cb_lut[p[11]]),
+                            static_cast<int32_t>(cb_lut[p[12]]), static_cast<int32_t>(cb_lut[p[13]]),
+                            static_cast<int32_t>(cb_lut[p[14]]), static_cast<int32_t>(cb_lut[p[15]]));
+                        const size_t xoff = static_cast<size_t>(blk) * 64;
+                        for (int b = 0; b < BF; ++b) {
+                            const __m512i xv = _mm512_loadu_si512(reinterpret_cast<const void *>(xs[b] + xoff));
+                            acc[b] = _mm512_dpbusd_epi32(acc[b], wv, xv);
+                        }
+                    }
+                    for (int b = 0; b < BF; ++b) tot[b][r] += _mm512_reduce_add_epi32(acc[b]);
+                }
+            }
+        } else { // STVQ1p75_4D or TVQ1p5_4D
+            constexpr bool is_signed = (C == TvqCode::STVQ1p75_4D);
+            constexpr int wpb = is_signed ? 14 : 12;
+            for (int r = 0; r < 4; ++r) {
+                const uint8_t * rp = W + static_cast<size_t>(r) * rstride;
+                for (int blk0 = 0; blk0 < n_kb; blk0 += 16) {
+                    const int blk1 = std::min(n_kb, blk0 + 16);
+                    __m512i acc[BF];
+                    for (int b = 0; b < BF; ++b) acc[b] = _mm512_setzero_si512();
+                    for (int blk = blk0; blk < blk1; ++blk) {
+                        uint32_t w[14];
+                        std::memcpy(w, rp + static_cast<size_t>(blk) * static_cast<size_t>(wpb * 4), static_cast<size_t>(wpb * 4));
+                        for (int sub = 0; sub < 4; ++sub) {
+                            uint8_t idx[16];
+                            tvq4d_unpack16_6bit(w[sub * 3 + 0], w[sub * 3 + 1], w[sub * 3 + 2], idx);
+                            if constexpr (is_signed) {
+                                const uint32_t s16 = (w[12 + (sub >> 1)] >> ((sub & 1) << 4)) & 0xFFFFu;
+                                for (int j = 0; j < 16; ++j) idx[j] |= static_cast<uint8_t>(((s16 >> j) & 1u) << 6);
+                            }
+                            const size_t xbase = static_cast<size_t>(blk) * 256 + static_cast<size_t>(sub) * 64;
+                            const __m512i wv = _mm512_setr_epi32(
+                                static_cast<int32_t>(cb_lut[idx[0]]),  static_cast<int32_t>(cb_lut[idx[1]]),
+                                static_cast<int32_t>(cb_lut[idx[2]]),  static_cast<int32_t>(cb_lut[idx[3]]),
+                                static_cast<int32_t>(cb_lut[idx[4]]),  static_cast<int32_t>(cb_lut[idx[5]]),
+                                static_cast<int32_t>(cb_lut[idx[6]]),  static_cast<int32_t>(cb_lut[idx[7]]),
+                                static_cast<int32_t>(cb_lut[idx[8]]),  static_cast<int32_t>(cb_lut[idx[9]]),
+                                static_cast<int32_t>(cb_lut[idx[10]]), static_cast<int32_t>(cb_lut[idx[11]]),
+                                static_cast<int32_t>(cb_lut[idx[12]]), static_cast<int32_t>(cb_lut[idx[13]]),
+                                static_cast<int32_t>(cb_lut[idx[14]]), static_cast<int32_t>(cb_lut[idx[15]]));
+                            for (int b = 0; b < BF; ++b) {
+                                const __m512i xv = _mm512_loadu_si512(reinterpret_cast<const void *>(xs[b] + xbase));
+                                acc[b] = _mm512_dpbusd_epi32(acc[b], wv, xv);
+                            }
+                        }
+                    }
+                    for (int b = 0; b < BF; ++b) tot[b][r] += _mm512_reduce_add_epi32(acc[b]);
+                }
+            }
+        }
+        int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+        for (int b = 0; b < BF; ++b) {
+            const int64_t bias = 128LL * sum_x[b];
+            for (int r = 0; r < 4; ++r) dst[b * 4 + r] = tot[b][r] - bias;
+        }
+    }
+}
+
+template <TvqCode C, int BF>
+__attribute__((noinline, target("avx512f,avx512bw,avx512vl,avx512vnni")))
+inline void tvq_strips_i64_avx512vnni_bf(const uint8_t * __restrict W_base,
+                                         int s_begin, int s_end,
+                                         int n_kb,
+                                         const int8_t * const * __restrict xs,
+                                         const int8_t * __restrict cb,
+                                         const int64_t * __restrict sum_x,
+                                         int64_t * __restrict out_b4) {
+    if constexpr (tvq_is_4d(C)) {
+        tvq4d_strips_i64_avx512vnni_bf<C, BF>(W_base, s_begin, s_end, n_kb, xs, cb, sum_x, out_b4);
+        return;
+    }
+    const __m128i m0f_128 = _mm_set1_epi8(0x0F);
+    const __m256i sign80  = _mm256_set1_epi8(static_cast<char>(0x80));
+    constexpr int kStep = kTvqCodeSpecs[static_cast<size_t>(C)].strip_step;
+    constexpr int kRowB = kTvqCodeSpecs[static_cast<size_t>(C)].row_bytes;
+    const size_t strip_bytes = static_cast<size_t>(n_kb) * static_cast<size_t>(kStep);
+
+    __m256i l0_0{}, l0_1{}, l0_2{}, l0_3{}, l1_0{}, l1_1{}, l1_2{}, l1_3{};
+    const __m256i shuf2p5 = _mm256_setr_epi8(
+        0,0,0,0,0,0,0,0, 1,1,1,1,1,1,1,1,
+        2,2,2,2,2,2,2,2, 3,3,3,3,3,3,3,3);
+    const __m256i bmask2p5 = _mm256_setr_epi8(
+        1,2,4,8,16,32,64,static_cast<char>(128), 1,2,4,8,16,32,64,static_cast<char>(128),
+        1,2,4,8,16,32,64,static_cast<char>(128), 1,2,4,8,16,32,64,static_cast<char>(128));
+    const __m256i m03 = _mm256_set1_epi8(0x03);
+    const __m256i m04 = _mm256_set1_epi8(0x04);
+    const __m256i m10 = _mm256_set1_epi8(0x10);
+    const __m256i m20 = _mm256_set1_epi8(0x20);
+    const __m256i m30 = _mm256_set1_epi8(0x30);
+
+    if constexpr (C == TvqCode::TVQ2) {
+        l0_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  0))), sign80);
+        l1_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb + 16))), sign80);
+    } else if constexpr (C == TvqCode::TVQ1p5_2D) {
+        l0_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(cb + 0))), sign80);
+        l1_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(cb + 8))), sign80);
+    } else if constexpr (C == TvqCode::TVQ2p5) {
+        l0_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  0))), sign80);
+        l0_1 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb + 16))), sign80);
+        l1_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb + 32))), sign80);
+        l1_1 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb + 48))), sign80);
+    } else if constexpr (C == TvqCode::TVQ3) {
+        l0_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +   0))), sign80);
+        l0_1 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  16))), sign80);
+        l0_2 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  32))), sign80);
+        l0_3 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  48))), sign80);
+        l1_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  64))), sign80);
+        l1_1 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  80))), sign80);
+        l1_2 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb +  96))), sign80);
+        l1_3 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb + 112))), sign80);
+    } else { // TVQ4
+        l0_0 = _mm256_xor_si256(_mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(cb))), sign80);
+    }
+
+    const int chunk_k = (C == TvqCode::TVQ4) ? 2048 : 1024;
+    for (int s = s_begin; s < s_end; ++s) {
+        const uint8_t * W = W_base + static_cast<size_t>(s) * strip_bytes;
+        int64_t tot[BF][4]{};
+        for (int k0 = 0; k0 < n_kb; k0 += chunk_k) {
+            const int k1 = std::min(n_kb, k0 + chunk_k);
+            if constexpr (BF <= 4) {
+                __m512i acc[BF][4];
+                for (int b = 0; b < BF; ++b) {
+                    for (int r = 0; r < 4; ++r) acc[b][r] = _mm512_setzero_si512();
+                }
+                if constexpr (C == TvqCode::TVQ4) {
+                    int kb = k0;
+                    for (; kb + 1 < k1; kb += 2) {
+                        const uint8_t * wp0 = W + static_cast<size_t>(kb) * static_cast<size_t>(kStep);
+                        const uint8_t * wp1 = wp0 + kStep;
+                        if (kb + 6 < k1) __builtin_prefetch(wp0 + 6 * kStep, 0, 0);
+                        __m512i xv[BF];
+                        for (int b = 0; b < BF; ++b) {
+                            xv[b] = _mm512_loadu_si512(reinterpret_cast<const void *>(xs[b] + static_cast<size_t>(kb) * 32));
+                        }
+                        for (int r = 0; r < 4; ++r) {
+                            __m256i idx0, idx1;
+                            QC_TVQ_UNPACK_NIB256(wp0 + r * 16, m0f_128, idx0);
+                            QC_TVQ_UNPACK_NIB256(wp1 + r * 16, m0f_128, idx1);
+                            const __m256i wv0 = _mm256_shuffle_epi8(l0_0, idx0);
+                            const __m256i wv1 = _mm256_shuffle_epi8(l0_0, idx1);
+                            const __m512i wv5 = _mm512_inserti64x4(_mm512_castsi256_si512(wv0), wv1, 1);
+                            for (int b = 0; b < BF; ++b) {
+                                acc[b][r] = _mm512_dpbusd_epi32(acc[b][r], wv5, xv[b]);
+                            }
+                        }
+                    }
+                    if (kb < k1) {
+                        const uint8_t * wp = W + static_cast<size_t>(kb) * static_cast<size_t>(kStep);
+                        for (int r = 0; r < 4; ++r) {
+                            __m256i idx;
+                            QC_TVQ_UNPACK_NIB256(wp + r * 16, m0f_128, idx);
+                            const __m512i wv5 = _mm512_zextsi256_si512(_mm256_shuffle_epi8(l0_0, idx));
+                            for (int b = 0; b < BF; ++b) {
+                                const __m512i xv5 = _mm512_zextsi256_si512(
+                                    _mm256_loadu_si256(reinterpret_cast<const __m256i *>(xs[b] + static_cast<size_t>(kb) * 32)));
+                                acc[b][r] = _mm512_dpbusd_epi32(acc[b][r], wv5, xv5);
+                            }
+                        }
+                    }
+                } else {
+                    for (int kb = k0; kb < k1; ++kb) {
+                        const uint8_t * wp = W + static_cast<size_t>(kb) * static_cast<size_t>(kStep);
+                        if (kb + 4 < k1) __builtin_prefetch(wp + 4 * kStep, 0, 0);
+                        __m512i xeo[BF];
+                        for (int b = 0; b < BF; ++b) {
+                            const int8_t * xb = xs[b] + static_cast<size_t>(kb) * 64;
+                            const __m128i e0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb +  0));
+                            const __m128i o0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb + 16));
+                            const __m128i e1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb + 32));
+                            const __m128i o1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb + 48));
+                            const __m256i xe = _mm256_inserti128_si256(_mm256_castsi128_si256(e0), e1, 1);
+                            const __m256i xo = _mm256_inserti128_si256(_mm256_castsi128_si256(o0), o1, 1);
+                            xeo[b] = _mm512_inserti64x4(_mm512_castsi256_si512(xe), xo, 1);
+                        }
+                        for (int r = 0; r < 4; ++r) {
+                            const uint8_t * rp = wp + r * kRowB;
+                            __m256i we{}, wo{};
+                            if constexpr (C == TvqCode::TVQ1p5_2D) {
+                                __m256i idx;
+                                QC_TVQ1P5_2D_IDX_256(rp, shuf2p5, bmask2p5, m03, m04, idx);
+                                we = _mm256_shuffle_epi8(l0_0, idx);
+                                wo = _mm256_shuffle_epi8(l1_0, idx);
+                            } else {
+                                __m256i lo4;
+                                QC_TVQ_UNPACK_NIB256(rp, m0f_128, lo4);
+                                if constexpr (C == TvqCode::TVQ2) {
+                                    we = _mm256_shuffle_epi8(l0_0, lo4);
+                                    wo = _mm256_shuffle_epi8(l1_0, lo4);
+                                } else if constexpr (C == TvqCode::TVQ2p5) {
+                                    __m256i b4;
+                                    QC_TVQ2P5_BIT4_256(rp + 16, shuf2p5, bmask2p5, m10, b4);
+                                    const __m256i sel = _mm256_slli_epi16(b4, 3);
+                                    we = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel);
+                                    wo = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel);
+                                } else { // TVQ3
+                                    __m256i hi2;
+                                    QC_TVQ3_HI2_256(rp + 16, m30, hi2);
+                                    const __m256i sel4 = _mm256_slli_epi16(_mm256_and_si256(hi2, m10), 3);
+                                    const __m256i sel5 = _mm256_slli_epi16(_mm256_and_si256(hi2, m20), 2);
+                                    const __m256i e01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel4);
+                                    const __m256i e23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_2, lo4), _mm256_shuffle_epi8(l0_3, lo4), sel4);
+                                    we = _mm256_blendv_epi8(e01, e23, sel5);
+                                    const __m256i o01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel4);
+                                    const __m256i o23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_2, lo4), _mm256_shuffle_epi8(l1_3, lo4), sel4);
+                                    wo = _mm256_blendv_epi8(o01, o23, sel5);
+                                }
+                            }
+                            const __m512i weo = _mm512_inserti64x4(_mm512_castsi256_si512(we), wo, 1);
+                            for (int b = 0; b < BF; ++b) {
+                                acc[b][r] = _mm512_dpbusd_epi32(acc[b][r], weo, xeo[b]);
+                            }
+                        }
+                    }
+                }
+                for (int b = 0; b < BF; ++b) {
+                    for (int r = 0; r < 4; ++r) tot[b][r] += _mm512_reduce_add_epi32(acc[b][r]);
+                }
+            } else { // BF in 5..8
+                for (int kc0 = k0; kc0 < k1; kc0 += 64) {
+                    const int kc1 = std::min(k1, kc0 + 64);
+                    for (int r = 0; r < 4; ++r) {
+                        __m512i acc[BF];
+                        for (int b = 0; b < BF; ++b) acc[b] = _mm512_setzero_si512();
+                        if constexpr (C == TvqCode::TVQ4) {
+                            int kb = kc0;
+                            for (; kb + 1 < kc1; kb += 2) {
+                                const uint8_t * rp0 = W + static_cast<size_t>(kb) * static_cast<size_t>(kStep) + r * kRowB;
+                                const uint8_t * rp1 = rp0 + kStep;
+                                __m256i idx0, idx1;
+                                QC_TVQ_UNPACK_NIB256(rp0, m0f_128, idx0);
+                                QC_TVQ_UNPACK_NIB256(rp1, m0f_128, idx1);
+                                const __m512i wv5 = _mm512_inserti64x4(
+                                    _mm512_castsi256_si512(_mm256_shuffle_epi8(l0_0, idx0)),
+                                    _mm256_shuffle_epi8(l0_0, idx1), 1);
+                                const size_t xoff = static_cast<size_t>(kb) * 32;
+                                for (int b = 0; b < BF; ++b) {
+                                    const __m512i xv5 = _mm512_loadu_si512(reinterpret_cast<const void *>(xs[b] + xoff));
+                                    acc[b] = _mm512_dpbusd_epi32(acc[b], wv5, xv5);
+                                }
+                            }
+                            if (kb < kc1) {
+                                const uint8_t * rp = W + static_cast<size_t>(kb) * static_cast<size_t>(kStep) + r * kRowB;
+                                __m256i idx;
+                                QC_TVQ_UNPACK_NIB256(rp, m0f_128, idx);
+                                const __m512i wv5 = _mm512_zextsi256_si512(_mm256_shuffle_epi8(l0_0, idx));
+                                const size_t xoff = static_cast<size_t>(kb) * 32;
+                                for (int b = 0; b < BF; ++b) {
+                                    const __m512i xv5 = _mm512_zextsi256_si512(
+                                        _mm256_loadu_si256(reinterpret_cast<const __m256i *>(xs[b] + xoff)));
+                                    acc[b] = _mm512_dpbusd_epi32(acc[b], wv5, xv5);
+                                }
+                            }
+                        } else {
+                            for (int kb = kc0; kb < kc1; ++kb) {
+                                const uint8_t * wp = W + static_cast<size_t>(kb) * static_cast<size_t>(kStep);
+                                if (r == 0 && kb + 4 < kc1) __builtin_prefetch(wp + 4 * kStep, 0, 0);
+                                const uint8_t * rp = wp + r * kRowB;
+                                __m256i we{}, wo{};
+                                if constexpr (C == TvqCode::TVQ1p5_2D) {
+                                    __m256i idx;
+                                    QC_TVQ1P5_2D_IDX_256(rp, shuf2p5, bmask2p5, m03, m04, idx);
+                                    we = _mm256_shuffle_epi8(l0_0, idx);
+                                    wo = _mm256_shuffle_epi8(l1_0, idx);
+                                } else {
+                                    __m256i lo4;
+                                    QC_TVQ_UNPACK_NIB256(rp, m0f_128, lo4);
+                                    if constexpr (C == TvqCode::TVQ2) {
+                                        we = _mm256_shuffle_epi8(l0_0, lo4);
+                                        wo = _mm256_shuffle_epi8(l1_0, lo4);
+                                    } else if constexpr (C == TvqCode::TVQ2p5) {
+                                        __m256i b4;
+                                        QC_TVQ2P5_BIT4_256(rp + 16, shuf2p5, bmask2p5, m10, b4);
+                                        const __m256i sel = _mm256_slli_epi16(b4, 3);
+                                        we = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel);
+                                        wo = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel);
+                                    } else { // TVQ3
+                                        __m256i hi2;
+                                        QC_TVQ3_HI2_256(rp + 16, m30, hi2);
+                                        const __m256i sel4 = _mm256_slli_epi16(_mm256_and_si256(hi2, m10), 3);
+                                        const __m256i sel5 = _mm256_slli_epi16(_mm256_and_si256(hi2, m20), 2);
+                                        const __m256i e01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_0, lo4), _mm256_shuffle_epi8(l0_1, lo4), sel4);
+                                        const __m256i e23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l0_2, lo4), _mm256_shuffle_epi8(l0_3, lo4), sel4);
+                                        we = _mm256_blendv_epi8(e01, e23, sel5);
+                                        const __m256i o01  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_0, lo4), _mm256_shuffle_epi8(l1_1, lo4), sel4);
+                                        const __m256i o23  = _mm256_blendv_epi8(_mm256_shuffle_epi8(l1_2, lo4), _mm256_shuffle_epi8(l1_3, lo4), sel4);
+                                        wo = _mm256_blendv_epi8(o01, o23, sel5);
+                                    }
+                                }
+                                const __m512i weo = _mm512_inserti64x4(_mm512_castsi256_si512(we), wo, 1);
+                                const size_t xoff = static_cast<size_t>(kb) * 64;
+                                for (int b = 0; b < BF; ++b) {
+                                    const int8_t * xb = xs[b] + xoff;
+                                    const __m128i e0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb +  0));
+                                    const __m128i o0 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb + 16));
+                                    const __m128i e1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb + 32));
+                                    const __m128i o1 = _mm_loadu_si128(reinterpret_cast<const __m128i *>(xb + 48));
+                                    const __m256i xe = _mm256_inserti128_si256(_mm256_castsi128_si256(e0), e1, 1);
+                                    const __m256i xo = _mm256_inserti128_si256(_mm256_castsi128_si256(o0), o1, 1);
+                                    const __m512i xeo = _mm512_inserti64x4(_mm512_castsi256_si512(xe), xo, 1);
+                                    acc[b] = _mm512_dpbusd_epi32(acc[b], weo, xeo);
+                                }
+                            }
+                        }
+                        for (int b = 0; b < BF; ++b) tot[b][r] += _mm512_reduce_add_epi32(acc[b]);
+                    }
+                }
+            }
+        }
+        int64_t * dst = out_b4 + static_cast<size_t>(s - s_begin) * static_cast<size_t>(BF * 4);
+        for (int b = 0; b < BF; ++b) {
+            const int64_t bias = 128LL * sum_x[b];
+            for (int r = 0; r < 4; ++r) dst[b * 4 + r] = tot[b][r] - bias;
+        }
+    }
+}
+
+#undef QC_TVQ_HSUM256_I32
+#undef QC_TVQ_UNPACK_NIB256
+#undef QC_TVQ2P5_BIT4_256
+#undef QC_TVQ3_HI2_256
+#endif // QC_X86_RUNTIME_VNNI
+
 template <TvqCode C>
-inline void tvq_strips_i64_simd(const uint8_t * __restrict W_base,
-                                int s_begin, int s_end,
-                                int n_kb,
-                                const int8_t * const * __restrict xs,
-                                int B,
-                                const int8_t * __restrict cb,
-                                int64_t * __restrict out_b4) {
+inline void tvq_strips_i64_simd_with_sum(const uint8_t * __restrict W_base,
+                                         int s_begin, int s_end,
+                                         int n_kb,
+                                         const int8_t * const * __restrict xs,
+                                         int B,
+                                         const int8_t * __restrict cb,
+                                         const int64_t * __restrict sum_x_opt,
+                                         int64_t * __restrict out_b4) {
+#if QC_X86_RUNTIME_VNNI
+    const int vnni = tvq_x86_vnni_level();
+    if (vnni > 0) {
+        int64_t local_sum[8];
+        const int64_t * sx = sum_x_opt;
+        if (!sx) {
+            constexpr int kBlk = kTvqCodeSpecs[static_cast<size_t>(C)].k_block;
+            const size_t k_len = static_cast<size_t>(n_kb) * static_cast<size_t>(kBlk);
+            for (int b = 0; b < B; ++b) local_sum[b] = tvq_avx2_sum_s8(xs[b], k_len);
+            sx = local_sum;
+        }
+        if (vnni >= 2) {
+            switch (B) {
+                case 1: tvq_strips_i64_avx512vnni_bf<C, 1>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                case 2: tvq_strips_i64_avx512vnni_bf<C, 2>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                case 3: tvq_strips_i64_avx512vnni_bf<C, 3>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                case 4: tvq_strips_i64_avx512vnni_bf<C, 4>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                case 5: tvq_strips_i64_avx512vnni_bf<C, 5>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                case 6: tvq_strips_i64_avx512vnni_bf<C, 6>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                case 7: tvq_strips_i64_avx512vnni_bf<C, 7>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                default: tvq_strips_i64_avx512vnni_bf<C, 8>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+            }
+        } else {
+            switch (B) {
+                case 1: tvq_strips_i64_avxvnni_bf<C, 1>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                case 2: tvq_strips_i64_avxvnni_bf<C, 2>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                case 3: tvq_strips_i64_avxvnni_bf<C, 3>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                case 4: tvq_strips_i64_avxvnni_bf<C, 4>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                case 5: tvq_strips_i64_avxvnni_bf<C, 5>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                case 6: tvq_strips_i64_avxvnni_bf<C, 6>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                case 7: tvq_strips_i64_avxvnni_bf<C, 7>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+                default: tvq_strips_i64_avxvnni_bf<C, 8>(W_base, s_begin, s_end, n_kb, xs, cb, sx, out_b4); return;
+            }
+        }
+    }
+#else
+    (void)sum_x_opt;
+#endif
     switch (B) {
         case 1: tvq_strips_i64_avx2_bf<C, 1>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
         case 2: tvq_strips_i64_avx2_bf<C, 2>(W_base, s_begin, s_end, n_kb, xs, cb, out_b4); return;
@@ -2261,6 +4671,17 @@ inline void tvq_strips_i64_simd(const uint8_t * __restrict W_base,
 }
 
 template <TvqCode C>
+inline void tvq_strips_i64_simd(const uint8_t * __restrict W_base,
+                                int s_begin, int s_end,
+                                int n_kb,
+                                const int8_t * const * __restrict xs,
+                                int B,
+                                const int8_t * __restrict cb,
+                                int64_t * __restrict out_b4) {
+    tvq_strips_i64_simd_with_sum<C>(W_base, s_begin, s_end, n_kb, xs, B, cb, nullptr, out_b4);
+}
+
+template <TvqCode C>
 inline void tvq_strips_f32_simd(const TarkhVqMatrixView & W,
                                 int s_begin, int s_end,
                                 const int8_t * const * __restrict xs,
@@ -2270,10 +4691,21 @@ inline void tvq_strips_f32_simd(const TarkhVqMatrixView & W,
     constexpr int kBlk = kTvqCodeSpecs[static_cast<size_t>(C)].k_block;
     const int n_kb = W.K / kBlk;
     const float unit = W.unit;
+    int64_t sum_x_arr[8];
+    const int64_t * sum_x_ptr = nullptr;
+#if QC_X86_RUNTIME_VNNI
+    if (tvq_x86_vnni_level() > 0) {
+        const size_t k_len = static_cast<size_t>(n_kb) * static_cast<size_t>(kBlk);
+        for (int b = 0; b < B; ++b) sum_x_arr[b] = tvq_avx2_sum_s8(xs[b], k_len);
+        sum_x_ptr = sum_x_arr;
+    }
+#else
+    (void)sum_x_arr;
+#endif
     int64_t buf[16 * 8 * 4];
     for (int s0 = s_begin; s0 < s_end; s0 += 16) {
         const int s1 = std::min(s_end, s0 + 16);
-        tvq_strips_i64_simd<C>(W.packed, s0, s1, n_kb, xs, B, W.codebook, buf);
+        tvq_strips_i64_simd_with_sum<C>(W.packed, s0, s1, n_kb, xs, B, W.codebook, sum_x_ptr, buf);
         for (int s = s0; s < s1; ++s) {
             const int r0 = s * 4;
             const float sru0 = f16_to_f32(W.s_row[r0 + 0]) * unit;
@@ -2393,10 +4825,14 @@ inline void matmul_tvq_i64(const TarkhVqMatrixView & W,
             for (int s = 0; s < n_strips; ++s) {
                 const uint8_t * sw = W.packed + static_cast<size_t>(s) * strip_bytes;
                 switch (W.code) {
-                    case TvqCode::TVQ2:   detail::tvq_strip_i64_scalar<TvqCode::TVQ2>  (sw, n_kb, xs + b0, bs, W.codebook, buf); break;
-                    case TvqCode::TVQ2p5: detail::tvq_strip_i64_scalar<TvqCode::TVQ2p5>(sw, n_kb, xs + b0, bs, W.codebook, buf); break;
-                    case TvqCode::TVQ3:   detail::tvq_strip_i64_scalar<TvqCode::TVQ3>  (sw, n_kb, xs + b0, bs, W.codebook, buf); break;
-                    case TvqCode::TVQ4:   detail::tvq_strip_i64_scalar<TvqCode::TVQ4>  (sw, n_kb, xs + b0, bs, W.codebook, buf); break;
+                    case TvqCode::TVQ2:        detail::tvq_strip_i64_scalar<TvqCode::TVQ2>       (sw, n_kb, xs + b0, bs, W.codebook, buf); break;
+                    case TvqCode::TVQ2p5:      detail::tvq_strip_i64_scalar<TvqCode::TVQ2p5>     (sw, n_kb, xs + b0, bs, W.codebook, buf); break;
+                    case TvqCode::TVQ3:        detail::tvq_strip_i64_scalar<TvqCode::TVQ3>       (sw, n_kb, xs + b0, bs, W.codebook, buf); break;
+                    case TvqCode::TVQ4:        detail::tvq_strip_i64_scalar<TvqCode::TVQ4>       (sw, n_kb, xs + b0, bs, W.codebook, buf); break;
+                    case TvqCode::STVQ2_4D:    detail::tvq_strip_i64_scalar<TvqCode::STVQ2_4D>   (sw, n_kb, xs + b0, bs, W.codebook, buf); break;
+                    case TvqCode::STVQ1p75_4D: detail::tvq_strip_i64_scalar<TvqCode::STVQ1p75_4D>(sw, n_kb, xs + b0, bs, W.codebook, buf); break;
+                    case TvqCode::TVQ1p5_4D:   detail::tvq_strip_i64_scalar<TvqCode::TVQ1p5_4D>  (sw, n_kb, xs + b0, bs, W.codebook, buf); break;
+                    case TvqCode::TVQ1p5_2D:   detail::tvq_strip_i64_scalar<TvqCode::TVQ1p5_2D>  (sw, n_kb, xs + b0, bs, W.codebook, buf); break;
                     default: throw std::runtime_error("TARKH: unknown TvqCode");
                 }
                 for (int b = 0; b < bs; ++b) {
@@ -2407,10 +4843,14 @@ inline void matmul_tvq_i64(const TarkhVqMatrixView & W,
         } else {
             std::vector<int64_t> buf(static_cast<size_t>(n_strips) * static_cast<size_t>(bs * 4));
             switch (W.code) {
-                case TvqCode::TVQ2:   detail::tvq_strips_i64_simd<TvqCode::TVQ2>  (W.packed, 0, n_strips, n_kb, xs + b0, bs, W.codebook, buf.data()); break;
-                case TvqCode::TVQ2p5: detail::tvq_strips_i64_simd<TvqCode::TVQ2p5>(W.packed, 0, n_strips, n_kb, xs + b0, bs, W.codebook, buf.data()); break;
-                case TvqCode::TVQ3:   detail::tvq_strips_i64_simd<TvqCode::TVQ3>  (W.packed, 0, n_strips, n_kb, xs + b0, bs, W.codebook, buf.data()); break;
-                case TvqCode::TVQ4:   detail::tvq_strips_i64_simd<TvqCode::TVQ4>  (W.packed, 0, n_strips, n_kb, xs + b0, bs, W.codebook, buf.data()); break;
+                case TvqCode::TVQ2:        detail::tvq_strips_i64_simd<TvqCode::TVQ2>       (W.packed, 0, n_strips, n_kb, xs + b0, bs, W.codebook, buf.data()); break;
+                case TvqCode::TVQ2p5:      detail::tvq_strips_i64_simd<TvqCode::TVQ2p5>     (W.packed, 0, n_strips, n_kb, xs + b0, bs, W.codebook, buf.data()); break;
+                case TvqCode::TVQ3:        detail::tvq_strips_i64_simd<TvqCode::TVQ3>       (W.packed, 0, n_strips, n_kb, xs + b0, bs, W.codebook, buf.data()); break;
+                case TvqCode::TVQ4:        detail::tvq_strips_i64_simd<TvqCode::TVQ4>       (W.packed, 0, n_strips, n_kb, xs + b0, bs, W.codebook, buf.data()); break;
+                case TvqCode::STVQ2_4D:    detail::tvq_strips_i64_simd<TvqCode::STVQ2_4D>   (W.packed, 0, n_strips, n_kb, xs + b0, bs, W.codebook, buf.data()); break;
+                case TvqCode::STVQ1p75_4D: detail::tvq_strips_i64_simd<TvqCode::STVQ1p75_4D>(W.packed, 0, n_strips, n_kb, xs + b0, bs, W.codebook, buf.data()); break;
+                case TvqCode::TVQ1p5_4D:   detail::tvq_strips_i64_simd<TvqCode::TVQ1p5_4D>  (W.packed, 0, n_strips, n_kb, xs + b0, bs, W.codebook, buf.data()); break;
+                case TvqCode::TVQ1p5_2D:   detail::tvq_strips_i64_simd<TvqCode::TVQ1p5_2D>  (W.packed, 0, n_strips, n_kb, xs + b0, bs, W.codebook, buf.data()); break;
                 default: throw std::runtime_error("TARKH: unknown TvqCode");
             }
             for (int s = 0; s < n_strips; ++s) {
@@ -2537,7 +4977,8 @@ inline void matmul_batch_q8(const TarkhVqMatrixView & W,
                 int8_t * dst_p = tl_hoist_xp.data() + static_cast<size_t>(po + p) * pair_bytes;
                 const int i0 = cb0 + 2 * p;
                 const int i1 = (2 * p + 1 < ch_bs[c]) ? (i0 + 1) : i0;
-                detail::tvq_pack_xpair_i8mm(all_x[i0], all_x[i1], dst_p, W.K);
+                if (tvq_is_4d_planar_x(W.code)) detail::tvq_pack_xpair_i8mm_4d(all_x[i0], all_x[i1], dst_p, W.K);
+                else                            detail::tvq_pack_xpair_i8mm(all_x[i0], all_x[i1], dst_p, W.K);
                 hoist_xp_ptrs[po + p] = dst_p;
             }
         }
@@ -2553,18 +4994,26 @@ inline void matmul_batch_q8(const TarkhVqMatrixView & W,
 #if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
             const int8_t * const * xp0 = (total_pairs > 0 && total_pairs <= 32) ? hoist_xp_ptrs : nullptr;
             switch (W.code) {
-                case TvqCode::TVQ2:   detail::tvq_strips_f32_simd<TvqCode::TVQ2>  (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
-                case TvqCode::TVQ2p5: detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>(W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
-                case TvqCode::TVQ3:   detail::tvq_strips_f32_simd<TvqCode::TVQ3>  (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
-                case TvqCode::TVQ4:   detail::tvq_strips_f32_simd<TvqCode::TVQ4>  (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::TVQ3:        detail::tvq_strips_f32_simd<TvqCode::TVQ3>       (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::TVQ4:        detail::tvq_strips_f32_simd<TvqCode::TVQ4>       (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::STVQ2_4D:    detail::tvq_strips_f32_simd<TvqCode::STVQ2_4D>   (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::STVQ1p75_4D: detail::tvq_strips_f32_simd<TvqCode::STVQ1p75_4D>(W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::TVQ1p5_4D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_4D>  (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::TVQ1p5_2D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_2D>  (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
                 default: throw std::runtime_error("TARKH: unknown TvqCode");
             }
 #else
             switch (W.code) {
-                case TvqCode::TVQ2:   detail::tvq_strips_f32_simd<TvqCode::TVQ2>  (W, s_start, s_end, all_x, all_sc, B, ys); break;
-                case TvqCode::TVQ2p5: detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>(W, s_start, s_end, all_x, all_sc, B, ys); break;
-                case TvqCode::TVQ3:   detail::tvq_strips_f32_simd<TvqCode::TVQ3>  (W, s_start, s_end, all_x, all_sc, B, ys); break;
-                case TvqCode::TVQ4:   detail::tvq_strips_f32_simd<TvqCode::TVQ4>  (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::TVQ3:        detail::tvq_strips_f32_simd<TvqCode::TVQ3>       (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::TVQ4:        detail::tvq_strips_f32_simd<TvqCode::TVQ4>       (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::STVQ2_4D:    detail::tvq_strips_f32_simd<TvqCode::STVQ2_4D>   (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::STVQ1p75_4D: detail::tvq_strips_f32_simd<TvqCode::STVQ1p75_4D>(W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::TVQ1p5_4D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_4D>  (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::TVQ1p5_2D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_2D>  (W, s_start, s_end, all_x, all_sc, B, ys); break;
                 default: throw std::runtime_error("TARKH: unknown TvqCode");
             }
 #endif
@@ -2578,19 +5027,27 @@ inline void matmul_batch_q8(const TarkhVqMatrixView & W,
                     const int8_t * const * xpc = (total_pairs > 0 && total_pairs <= 32 && ci < n_chunks && bs >= 2)
                                                  ? (hoist_xp_ptrs + ch_poff[ci]) : nullptr;
                     switch (W.code) {
-                        case TvqCode::TVQ2:   detail::tvq_strips_f32_simd<TvqCode::TVQ2>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
-                        case TvqCode::TVQ2p5: detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>(W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
-                        case TvqCode::TVQ3:   detail::tvq_strips_f32_simd<TvqCode::TVQ3>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
-                        case TvqCode::TVQ4:   detail::tvq_strips_f32_simd<TvqCode::TVQ4>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::TVQ3:        detail::tvq_strips_f32_simd<TvqCode::TVQ3>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::TVQ4:        detail::tvq_strips_f32_simd<TvqCode::TVQ4>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::STVQ2_4D:    detail::tvq_strips_f32_simd<TvqCode::STVQ2_4D>   (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::STVQ1p75_4D: detail::tvq_strips_f32_simd<TvqCode::STVQ1p75_4D>(W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::TVQ1p5_4D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_4D>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::TVQ1p5_2D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_2D>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
                         default: throw std::runtime_error("TARKH: unknown TvqCode");
                     }
 #else
                     (void)ci;
                     switch (W.code) {
-                        case TvqCode::TVQ2:   detail::tvq_strips_f32_simd<TvqCode::TVQ2>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
-                        case TvqCode::TVQ2p5: detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>(W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
-                        case TvqCode::TVQ3:   detail::tvq_strips_f32_simd<TvqCode::TVQ3>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
-                        case TvqCode::TVQ4:   detail::tvq_strips_f32_simd<TvqCode::TVQ4>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::TVQ3:        detail::tvq_strips_f32_simd<TvqCode::TVQ3>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::TVQ4:        detail::tvq_strips_f32_simd<TvqCode::TVQ4>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::STVQ2_4D:    detail::tvq_strips_f32_simd<TvqCode::STVQ2_4D>   (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::STVQ1p75_4D: detail::tvq_strips_f32_simd<TvqCode::STVQ1p75_4D>(W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::TVQ1p5_4D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_4D>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::TVQ1p5_2D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_2D>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
                         default: throw std::runtime_error("TARKH: unknown TvqCode");
                     }
 #endif
@@ -2719,7 +5176,8 @@ inline void matmul_batch_q8_ptrs(const TarkhVqMatrixView & W,
                 int8_t * dst_p = tl_hoist_xp.data() + static_cast<size_t>(po + p) * pair_bytes;
                 const int i0 = cb0 + 2 * p;
                 const int i1 = (2 * p + 1 < ch_bs[c]) ? (i0 + 1) : i0;
-                detail::tvq_pack_xpair_i8mm(all_x[i0], all_x[i1], dst_p, W.K);
+                if (tvq_is_4d_planar_x(W.code)) detail::tvq_pack_xpair_i8mm_4d(all_x[i0], all_x[i1], dst_p, W.K);
+                else                            detail::tvq_pack_xpair_i8mm(all_x[i0], all_x[i1], dst_p, W.K);
                 hoist_xp_ptrs[po + p] = dst_p;
             }
         }
@@ -2735,18 +5193,26 @@ inline void matmul_batch_q8_ptrs(const TarkhVqMatrixView & W,
 #if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
             const int8_t * const * xp0 = (total_pairs > 0 && total_pairs <= 32) ? hoist_xp_ptrs : nullptr;
             switch (W.code) {
-                case TvqCode::TVQ2:   detail::tvq_strips_f32_simd<TvqCode::TVQ2>  (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
-                case TvqCode::TVQ2p5: detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>(W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
-                case TvqCode::TVQ3:   detail::tvq_strips_f32_simd<TvqCode::TVQ3>  (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
-                case TvqCode::TVQ4:   detail::tvq_strips_f32_simd<TvqCode::TVQ4>  (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::TVQ3:        detail::tvq_strips_f32_simd<TvqCode::TVQ3>       (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::TVQ4:        detail::tvq_strips_f32_simd<TvqCode::TVQ4>       (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::STVQ2_4D:    detail::tvq_strips_f32_simd<TvqCode::STVQ2_4D>   (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::STVQ1p75_4D: detail::tvq_strips_f32_simd<TvqCode::STVQ1p75_4D>(W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::TVQ1p5_4D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_4D>  (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
+                case TvqCode::TVQ1p5_2D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_2D>  (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
                 default: throw std::runtime_error("TARKH: unknown TvqCode");
             }
 #else
             switch (W.code) {
-                case TvqCode::TVQ2:   detail::tvq_strips_f32_simd<TvqCode::TVQ2>  (W, s_start, s_end, all_x, all_sc, B, ys); break;
-                case TvqCode::TVQ2p5: detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>(W, s_start, s_end, all_x, all_sc, B, ys); break;
-                case TvqCode::TVQ3:   detail::tvq_strips_f32_simd<TvqCode::TVQ3>  (W, s_start, s_end, all_x, all_sc, B, ys); break;
-                case TvqCode::TVQ4:   detail::tvq_strips_f32_simd<TvqCode::TVQ4>  (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::TVQ3:        detail::tvq_strips_f32_simd<TvqCode::TVQ3>       (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::TVQ4:        detail::tvq_strips_f32_simd<TvqCode::TVQ4>       (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::STVQ2_4D:    detail::tvq_strips_f32_simd<TvqCode::STVQ2_4D>   (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::STVQ1p75_4D: detail::tvq_strips_f32_simd<TvqCode::STVQ1p75_4D>(W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::TVQ1p5_4D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_4D>  (W, s_start, s_end, all_x, all_sc, B, ys); break;
+                case TvqCode::TVQ1p5_2D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_2D>  (W, s_start, s_end, all_x, all_sc, B, ys); break;
                 default: throw std::runtime_error("TARKH: unknown TvqCode");
             }
 #endif
@@ -2760,19 +5226,27 @@ inline void matmul_batch_q8_ptrs(const TarkhVqMatrixView & W,
                     const int8_t * const * xpc = (total_pairs > 0 && total_pairs <= 32 && ci < n_chunks && bs >= 2)
                                                  ? (hoist_xp_ptrs + ch_poff[ci]) : nullptr;
                     switch (W.code) {
-                        case TvqCode::TVQ2:   detail::tvq_strips_f32_simd<TvqCode::TVQ2>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
-                        case TvqCode::TVQ2p5: detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>(W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
-                        case TvqCode::TVQ3:   detail::tvq_strips_f32_simd<TvqCode::TVQ3>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
-                        case TvqCode::TVQ4:   detail::tvq_strips_f32_simd<TvqCode::TVQ4>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::TVQ3:        detail::tvq_strips_f32_simd<TvqCode::TVQ3>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::TVQ4:        detail::tvq_strips_f32_simd<TvqCode::TVQ4>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::STVQ2_4D:    detail::tvq_strips_f32_simd<TvqCode::STVQ2_4D>   (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::STVQ1p75_4D: detail::tvq_strips_f32_simd<TvqCode::STVQ1p75_4D>(W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::TVQ1p5_4D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_4D>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                        case TvqCode::TVQ1p5_2D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_2D>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
                         default: throw std::runtime_error("TARKH: unknown TvqCode");
                     }
 #else
                     (void)ci;
                     switch (W.code) {
-                        case TvqCode::TVQ2:   detail::tvq_strips_f32_simd<TvqCode::TVQ2>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
-                        case TvqCode::TVQ2p5: detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>(W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
-                        case TvqCode::TVQ3:   detail::tvq_strips_f32_simd<TvqCode::TVQ3>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
-                        case TvqCode::TVQ4:   detail::tvq_strips_f32_simd<TvqCode::TVQ4>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::TVQ3:        detail::tvq_strips_f32_simd<TvqCode::TVQ3>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::TVQ4:        detail::tvq_strips_f32_simd<TvqCode::TVQ4>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::STVQ2_4D:    detail::tvq_strips_f32_simd<TvqCode::STVQ2_4D>   (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::STVQ1p75_4D: detail::tvq_strips_f32_simd<TvqCode::STVQ1p75_4D>(W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::TVQ1p5_4D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_4D>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                        case TvqCode::TVQ1p5_2D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_2D>  (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0); break;
                         default: throw std::runtime_error("TARKH: unknown TvqCode");
                     }
 #endif
@@ -2818,6 +5292,155 @@ inline void matmul_batch(const TarkhVqMatrixView & W, const float * const * xs, 
     matmul_batch_q8(W, xqs.data(), B, ys, pool);
 }
 
+// Hoisted read-only batch context for fused parallel_steal loops (HC, DeltaNet, FullAttn, PLE):
+// Prepares i8mm packed X pairs + 4D-VQ LUTs ONCE before parallel_steal instead of 48-128x per layer!
+struct TvqPreparedBatch {
+    const QuantInputA8 * xqs_ = nullptr;
+    int B_ = 0;
+    bool fast_ok_ = false;
+    const int8_t * all_x_[64]{};
+    float all_sc_[64]{};
+    int first_bs_ = 0;
+#if defined(__aarch64__)
+    alignas(64) uint32_t cb4d_lut_[256];
+    alignas(64) int8_t   cb4d_p_[4][64];
+    const void * cb4d_pre_ = nullptr;
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+    alignas(64) int8_t xp_inline_[16384];
+    std::vector<int8_t> xp_buf_;
+    const int8_t * xp_ptrs_[32]{};
+    int n_chunks_ = 0;
+    int ch_b0_[16]{}, ch_bs_[16]{}, ch_poff_[16]{};
+    int total_pairs_ = 0;
+#endif
+#endif
+
+    void prepare(const TarkhVqMatrixView & W, const QuantInputA8 * xqs, int B) {
+        xqs_ = xqs;
+        B_ = B;
+        fast_ok_ = false;
+        if (!xqs || B <= 0 || B > 64 || W.rot_out > 1 || W.N <= 0 || W.K <= 0) return;
+        const bool need_2d = W.is_2d();
+        const size_t pad_k = static_cast<size_t>((W.K + 63) & ~63);
+        for (int b = 0; b < B; ++b) {
+            if (need_2d && (!xqs[b].has_tvq2d || xqs[b].q_tvq2d.size() < pad_k)) return;
+            all_x_[b] = need_2d ? xqs[b].q_tvq2d.data() : xqs[b].q.data();
+            all_sc_[b] = xqs[b].scale;
+        }
+        first_bs_ = detail::tvq_next_batch_chunk(W.code, B);
+#if defined(__aarch64__)
+        cb4d_pre_ = nullptr;
+        if (W.code == TvqCode::STVQ2_4D) {
+            if (detail::tvq4d_build_signed_cb32_neon(W.codebook, cb4d_lut_)) cb4d_pre_ = cb4d_lut_;
+            else return;
+        } else if (W.code == TvqCode::STVQ1p75_4D) {
+            if (detail::tvq4d_transpose_cb_neon<64, true>(W.codebook, cb4d_p_)) cb4d_pre_ = cb4d_p_;
+            else return;
+        } else if (W.code == TvqCode::TVQ1p5_4D) {
+            if (detail::tvq4d_transpose_cb_neon<64, false>(W.codebook, cb4d_p_)) cb4d_pre_ = cb4d_p_;
+            else return;
+        }
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+        n_chunks_ = 0;
+        total_pairs_ = 0;
+        if (B >= 2) {
+            int tb0 = 0;
+            while (tb0 < B && n_chunks_ < 16) {
+                const int tbs = detail::tvq_next_batch_chunk(W.code, B - tb0);
+                ch_b0_[n_chunks_] = tb0;
+                ch_bs_[n_chunks_] = tbs;
+                ch_poff_[n_chunks_] = total_pairs_;
+                if (tbs >= 2) total_pairs_ += (tbs + 1) / 2;
+                tb0 += tbs;
+                ++n_chunks_;
+            }
+            if (total_pairs_ > 0 && total_pairs_ <= 32) {
+                const size_t pair_bytes = static_cast<size_t>(W.K) * 2;
+                const size_t need_bytes = static_cast<size_t>(total_pairs_) * pair_bytes;
+                int8_t * xp_base = xp_inline_;
+                if (need_bytes > sizeof(xp_inline_)) {
+                    xp_buf_.resize(need_bytes);
+                    xp_base = xp_buf_.data();
+                }
+                for (int c = 0; c < n_chunks_; ++c) {
+                    if (ch_bs_[c] < 2) continue;
+                    const int np = (ch_bs_[c] + 1) / 2;
+                    const int po = ch_poff_[c];
+                    const int cb0 = ch_b0_[c];
+                    for (int p = 0; p < np; ++p) {
+                        int8_t * dst_p = xp_base + static_cast<size_t>(po + p) * pair_bytes;
+                        const int i0 = cb0 + 2 * p;
+                        const int i1 = (2 * p + 1 < ch_bs_[c]) ? (i0 + 1) : i0;
+                        if (tvq_is_4d_planar_x(W.code)) detail::tvq_pack_xpair_i8mm_4d(all_x_[i0], all_x_[i1], dst_p, W.K);
+                        else                            detail::tvq_pack_xpair_i8mm(all_x_[i0], all_x_[i1], dst_p, W.K);
+                        xp_ptrs_[po + p] = dst_p;
+                    }
+                }
+            }
+        }
+#endif
+        fast_ok_ = true;
+#endif
+    }
+
+    void eval_rows(const TarkhVqMatrixView & W, int r_lo, int r_hi, float * const * ys) const {
+        if (r_hi <= r_lo) return;
+#if defined(__aarch64__)
+        if (fast_ok_ && (r_lo & 3) == 0 && (r_hi & 3) == 0) {
+            const int s_start = r_lo >> 2;
+            const int s_end   = r_hi >> 2;
+            if (first_bs_ == B_) {
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+                const int8_t * const * xp0 = (total_pairs_ > 0 && total_pairs_ <= 32) ? xp_ptrs_ : nullptr;
+#else
+                const int8_t * const * xp0 = nullptr;
+#endif
+                switch (W.code) {
+                    case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s_start, s_end, all_x_, all_sc_, B_, ys, xp0, cb4d_pre_); return;
+                    case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, s_start, s_end, all_x_, all_sc_, B_, ys, xp0, cb4d_pre_); return;
+                    case TvqCode::TVQ3:        detail::tvq_strips_f32_simd<TvqCode::TVQ3>       (W, s_start, s_end, all_x_, all_sc_, B_, ys, xp0, cb4d_pre_); return;
+                    case TvqCode::TVQ4:        detail::tvq_strips_f32_simd<TvqCode::TVQ4>       (W, s_start, s_end, all_x_, all_sc_, B_, ys, xp0, cb4d_pre_); return;
+                    case TvqCode::STVQ2_4D:    detail::tvq_strips_f32_simd<TvqCode::STVQ2_4D>   (W, s_start, s_end, all_x_, all_sc_, B_, ys, xp0, cb4d_pre_); return;
+                    case TvqCode::STVQ1p75_4D: detail::tvq_strips_f32_simd<TvqCode::STVQ1p75_4D>(W, s_start, s_end, all_x_, all_sc_, B_, ys, xp0, cb4d_pre_); return;
+                    case TvqCode::TVQ1p5_4D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_4D>  (W, s_start, s_end, all_x_, all_sc_, B_, ys, xp0, cb4d_pre_); return;
+                    case TvqCode::TVQ1p5_2D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_2D>  (W, s_start, s_end, all_x_, all_sc_, B_, ys, xp0, cb4d_pre_); return;
+                    default: break;
+                }
+            } else {
+                for (int s0 = s_start; s0 < s_end; s0 += 16) {
+                    const int s1 = std::min(s_end, s0 + 16);
+                    int b0 = 0, ci = 0;
+                    while (b0 < B_) {
+                        const int bs = detail::tvq_next_batch_chunk(W.code, B_ - b0);
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+                        const int8_t * const * xpc = (total_pairs_ > 0 && total_pairs_ <= 32 && ci < n_chunks_ && bs >= 2)
+                                                     ? (xp_ptrs_ + ch_poff_[ci]) : nullptr;
+#else
+                        const int8_t * const * xpc = nullptr;
+#endif
+                        switch (W.code) {
+                            case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s0, s1, all_x_ + b0, all_sc_ + b0, bs, ys + b0, xpc, cb4d_pre_); break;
+                            case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, s0, s1, all_x_ + b0, all_sc_ + b0, bs, ys + b0, xpc, cb4d_pre_); break;
+                            case TvqCode::TVQ3:        detail::tvq_strips_f32_simd<TvqCode::TVQ3>       (W, s0, s1, all_x_ + b0, all_sc_ + b0, bs, ys + b0, xpc, cb4d_pre_); break;
+                            case TvqCode::TVQ4:        detail::tvq_strips_f32_simd<TvqCode::TVQ4>       (W, s0, s1, all_x_ + b0, all_sc_ + b0, bs, ys + b0, xpc, cb4d_pre_); break;
+                            case TvqCode::STVQ2_4D:    detail::tvq_strips_f32_simd<TvqCode::STVQ2_4D>   (W, s0, s1, all_x_ + b0, all_sc_ + b0, bs, ys + b0, xpc, cb4d_pre_); break;
+                            case TvqCode::STVQ1p75_4D: detail::tvq_strips_f32_simd<TvqCode::STVQ1p75_4D>(W, s0, s1, all_x_ + b0, all_sc_ + b0, bs, ys + b0, xpc, cb4d_pre_); break;
+                            case TvqCode::TVQ1p5_4D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_4D>  (W, s0, s1, all_x_ + b0, all_sc_ + b0, bs, ys + b0, xpc, cb4d_pre_); break;
+                            case TvqCode::TVQ1p5_2D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_2D>  (W, s0, s1, all_x_ + b0, all_sc_ + b0, bs, ys + b0, xpc, cb4d_pre_); break;
+                            default: throw std::runtime_error("TARKH: unknown TvqCode");
+                        }
+                        b0 += bs;
+                        ++ci;
+                    }
+                }
+                return;
+            }
+        }
+#endif
+        matmul_batch_q8(W, xqs_, B_, ys, nullptr, r_lo, r_hi);
+    }
+};
+
 // ============================================================================
 // 6. Exact 0-ULP Bound-Certified & Speculative-Pruned LM-Head Engine (Tarkh v2.0)
 // ============================================================================
@@ -2855,7 +5478,45 @@ inline float exact_row_dot_q8(const TarkhVqMatrixView & W, int row, const QuantI
     const int8_t * q = xq.q.data();
     int64_t dot = 0;
 
-    if (W.code == TvqCode::TVQ4) {
+    if (W.code == TvqCode::STVQ2_4D) {
+        const int n_g = W.K / 4;
+        const uint8_t * p = W.packed + static_cast<size_t>(row) * static_cast<size_t>(n_g);
+        for (int g = 0; g < n_g; ++g) {
+            const uint8_t raw = p[g];
+            const int8_t * c = W.codebook + static_cast<int>(raw & 0x7Fu) * 4;
+            const bool neg = (raw & 0x80u) != 0u;
+            const int8_t * x4 = q + static_cast<size_t>(g) * 4;
+            const int32_t d = static_cast<int32_t>(c[0]) * static_cast<int32_t>(x4[0])
+                            + static_cast<int32_t>(c[1]) * static_cast<int32_t>(x4[1])
+                            + static_cast<int32_t>(c[2]) * static_cast<int32_t>(x4[2])
+                            + static_cast<int32_t>(c[3]) * static_cast<int32_t>(x4[3]);
+            dot += neg ? -d : d;
+        }
+    } else if (W.code == TvqCode::STVQ1p75_4D || W.code == TvqCode::TVQ1p5_4D) {
+        const bool is_signed = (W.code == TvqCode::STVQ1p75_4D);
+        const int wpb = is_signed ? 14 : 12;
+        const int n_blk = W.K / 256;
+        const uint8_t * rp = W.packed + static_cast<size_t>(row) * static_cast<size_t>(n_blk) * static_cast<size_t>(wpb * 4);
+        for (int blk = 0; blk < n_blk; ++blk) {
+            uint32_t w[14];
+            std::memcpy(w, rp + static_cast<size_t>(blk) * static_cast<size_t>(wpb * 4), static_cast<size_t>(wpb * 4));
+            for (int sub = 0; sub < 4; ++sub) {
+                uint8_t idx6[16];
+                tvq4d_unpack16_6bit(w[sub * 3 + 0], w[sub * 3 + 1], w[sub * 3 + 2], idx6);
+                const uint32_t s16 = is_signed ? ((w[12 + (sub >> 1)] >> ((sub & 1) << 4)) & 0xFFFFu) : 0u;
+                const int8_t * xb = q + static_cast<size_t>(blk) * 256 + static_cast<size_t>(sub) * 64;
+                for (int j = 0; j < 16; ++j) {
+                    const int8_t * c = W.codebook + static_cast<int>(idx6[j]) * 4;
+                    const bool neg = is_signed && (((s16 >> j) & 1u) != 0u);
+                    const int32_t d = static_cast<int32_t>(c[0]) * static_cast<int32_t>(xb[j * 4 + 0])
+                                    + static_cast<int32_t>(c[1]) * static_cast<int32_t>(xb[j * 4 + 1])
+                                    + static_cast<int32_t>(c[2]) * static_cast<int32_t>(xb[j * 4 + 2])
+                                    + static_cast<int32_t>(c[3]) * static_cast<int32_t>(xb[j * 4 + 3]);
+                    dot += neg ? -d : d;
+                }
+            }
+        }
+    } else if (W.code == TvqCode::TVQ4) {
         const int8_t * lut = W.codebook;
         for (int kb = 0; kb < n_kb; ++kb) {
             const uint8_t * p = strip + static_cast<size_t>(kb) * 64 + static_cast<size_t>(lr) * 16;
@@ -2905,6 +5566,30 @@ inline float exact_row_dot_q8(const TarkhVqMatrixView & W, int row, const QuantI
                 s32 += static_cast<int32_t>(lut1[ihi0]) * static_cast<int32_t>(xk[32 + 2 * j + 1]);
                 s32 += static_cast<int32_t>(lut0[ihi1]) * static_cast<int32_t>(xk[48 + 2 * j + 0]);
                 s32 += static_cast<int32_t>(lut1[ihi1]) * static_cast<int32_t>(xk[48 + 2 * j + 1]);
+            }
+            dot += s32;
+        }
+    } else if (W.code == TvqCode::TVQ1p5_2D) {
+        const int8_t * lut0 = W.codebook;
+        const int8_t * lut1 = W.codebook + 8;
+        for (int kb = 0; kb < n_kb; ++kb) {
+            const uint8_t * p = strip + static_cast<size_t>(kb) * 48 + static_cast<size_t>(lr) * 12;
+            const int8_t * xk = q + static_cast<size_t>(kb) * 64;
+            const uint8_t b8 = p[8], b9 = p[9], b10 = p[10], b11 = p[11];
+            int32_t s32 = 0;
+            for (int j = 0; j < 8; ++j) {
+                const uint8_t i0 = static_cast<uint8_t>(((p[j] >> 0) & 3u) | (((b8  >> j) & 1u) << 2));
+                const uint8_t i1 = static_cast<uint8_t>(((p[j] >> 2) & 3u) | (((b9  >> j) & 1u) << 2));
+                const uint8_t i2 = static_cast<uint8_t>(((p[j] >> 4) & 3u) | (((b10 >> j) & 1u) << 2));
+                const uint8_t i3 = static_cast<uint8_t>(((p[j] >> 6) & 3u) | (((b11 >> j) & 1u) << 2));
+                s32 += static_cast<int32_t>(lut0[i0]) * static_cast<int32_t>(xk[ 0 + 2 * j + 0]);
+                s32 += static_cast<int32_t>(lut1[i0]) * static_cast<int32_t>(xk[ 0 + 2 * j + 1]);
+                s32 += static_cast<int32_t>(lut0[i1]) * static_cast<int32_t>(xk[16 + 2 * j + 0]);
+                s32 += static_cast<int32_t>(lut1[i1]) * static_cast<int32_t>(xk[16 + 2 * j + 1]);
+                s32 += static_cast<int32_t>(lut0[i2]) * static_cast<int32_t>(xk[32 + 2 * j + 0]);
+                s32 += static_cast<int32_t>(lut1[i2]) * static_cast<int32_t>(xk[32 + 2 * j + 1]);
+                s32 += static_cast<int32_t>(lut0[i3]) * static_cast<int32_t>(xk[48 + 2 * j + 0]);
+                s32 += static_cast<int32_t>(lut1[i3]) * static_cast<int32_t>(xk[48 + 2 * j + 1]);
             }
             dot += s32;
         }
@@ -3004,8 +5689,15 @@ struct ExactLmHeadIndex {
             const TvqCodeSpec & sp = tvq_code_spec(tvq.code);
             const int n_kb = tvq.K / sp.k_block;
             const size_t strip_bytes = static_cast<size_t>(n_kb) * static_cast<size_t>(sp.strip_step);
-            uint32_t cb_sq[64]{};
-            if (tvq.code == TvqCode::TVQ4) {
+            uint32_t cb_sq[128]{};
+            if (tvq.is_4d()) {
+                const int Kc = sp.Kc;
+                for (int i = 0; i < Kc; ++i) {
+                    const int32_t c0 = tvq.codebook[i * 4 + 0], c1 = tvq.codebook[i * 4 + 1];
+                    const int32_t c2 = tvq.codebook[i * 4 + 2], c3 = tvq.codebook[i * 4 + 3];
+                    cb_sq[i] = static_cast<uint32_t>(c0 * c0 + c1 * c1 + c2 * c2 + c3 * c3);
+                }
+            } else if (tvq.code == TvqCode::TVQ4) {
                 for (int i = 0; i < 16; ++i) {
                     const int32_t v = static_cast<int32_t>(tvq.codebook[i]);
                     cb_sq[i] = static_cast<uint32_t>(v * v);
@@ -3024,7 +5716,32 @@ struct ExactLmHeadIndex {
                 for (int s = s0; s < s1; ++s) {
                     const uint8_t * st = tvq.packed + static_cast<size_t>(s) * strip_bytes;
                     uint64_t sq[4] = { 0, 0, 0, 0 };
-                    if (tvq.code == TvqCode::TVQ4 || tvq.code == TvqCode::TVQ2) {
+                    if (tvq.code == TvqCode::STVQ2_4D) {
+                        const int n_g = tvq.K / 4;
+                        for (int lr = 0; lr < 4; ++lr) {
+                            const uint8_t * p = st + static_cast<size_t>(lr) * static_cast<size_t>(n_g);
+                            uint64_t acc = 0;
+                            for (int g = 0; g < n_g; ++g) acc += cb_sq[p[g] & 0x7Fu];
+                            sq[lr] = acc;
+                        }
+                    } else if (tvq.code == TvqCode::STVQ1p75_4D || tvq.code == TvqCode::TVQ1p5_4D) {
+                        const int wpb = (tvq.code == TvqCode::STVQ1p75_4D) ? 14 : 12;
+                        const size_t rstride = static_cast<size_t>(n_kb) * static_cast<size_t>(wpb * 4);
+                        for (int lr = 0; lr < 4; ++lr) {
+                            const uint8_t * rp = st + static_cast<size_t>(lr) * rstride;
+                            uint64_t acc = 0;
+                            for (int blk = 0; blk < n_kb; ++blk) {
+                                uint32_t w[14];
+                                std::memcpy(w, rp + static_cast<size_t>(blk) * static_cast<size_t>(wpb * 4), static_cast<size_t>(wpb * 4));
+                                for (int sub = 0; sub < 4; ++sub) {
+                                    uint8_t idx6[16];
+                                    tvq4d_unpack16_6bit(w[sub * 3 + 0], w[sub * 3 + 1], w[sub * 3 + 2], idx6);
+                                    for (int j = 0; j < 16; ++j) acc += cb_sq[idx6[j]];
+                                }
+                            }
+                            sq[lr] = acc;
+                        }
+                    } else if (tvq.code == TvqCode::TVQ4 || tvq.code == TvqCode::TVQ2) {
                         for (int kb = 0; kb < n_kb; ++kb) {
                             const uint8_t * bp = st + static_cast<size_t>(kb) * 64;
                             for (int lr = 0; lr < 4; ++lr) {
@@ -3048,6 +5765,22 @@ struct ExactLmHeadIndex {
                                     acc += cb_sq[(p[8 + j] & 0x0Fu) | (((b17 >> j) & 1u) << 4)];
                                     acc += cb_sq[(p[j]     >> 4)    | (((b18 >> j) & 1u) << 4)];
                                     acc += cb_sq[(p[8 + j] >> 4)    | (((b19 >> j) & 1u) << 4)];
+                                }
+                                sq[lr] += acc;
+                            }
+                        }
+                    } else if (tvq.code == TvqCode::TVQ1p5_2D) {
+                        for (int kb = 0; kb < n_kb; ++kb) {
+                            const uint8_t * bp = st + static_cast<size_t>(kb) * 48;
+                            for (int lr = 0; lr < 4; ++lr) {
+                                const uint8_t * p = bp + lr * 12;
+                                const uint8_t b8 = p[8], b9 = p[9], b10 = p[10], b11 = p[11];
+                                uint32_t acc = 0;
+                                for (int j = 0; j < 8; ++j) {
+                                    acc += cb_sq[((p[j] >> 0) & 3u) | (((b8  >> j) & 1u) << 2)];
+                                    acc += cb_sq[((p[j] >> 2) & 3u) | (((b9  >> j) & 1u) << 2)];
+                                    acc += cb_sq[((p[j] >> 4) & 3u) | (((b10 >> j) & 1u) << 2)];
+                                    acc += cb_sq[((p[j] >> 6) & 3u) | (((b11 >> j) & 1u) << 2)];
                                 }
                                 sq[lr] += acc;
                             }
@@ -3262,7 +5995,8 @@ inline void matmul_batch_q8_ptrs_bound_pruned(const TarkhVqMatrixView & W,
                 int8_t * dst_p = tl_bp_xp.data() + static_cast<size_t>(ch_poff[c] + p) * pair_bytes;
                 const int i0 = ch_b0[c] + 2 * p;
                 const int i1 = (2 * p + 1 < ch_bs[c]) ? (i0 + 1) : i0;
-                detail::tvq_pack_xpair_i8mm(all_x[i0], all_x[i1], dst_p, W.K);
+                if (tvq_is_4d_planar_x(W.code)) detail::tvq_pack_xpair_i8mm_4d(all_x[i0], all_x[i1], dst_p, W.K);
+                else                            detail::tvq_pack_xpair_i8mm(all_x[i0], all_x[i1], dst_p, W.K);
                 hoist_xp_ptrs[ch_poff[c] + p] = dst_p;
             }
         }
@@ -3280,19 +6014,27 @@ inline void matmul_batch_q8_ptrs_bound_pruned(const TarkhVqMatrixView & W,
             const int8_t * const * xpc = (total_pairs > 0 && total_pairs <= 32 && ci < n_chunks && bs >= 2)
                                          ? (hoist_xp_ptrs + ch_poff[ci]) : nullptr;
             switch (W.code) {
-                case TvqCode::TVQ2:   detail::tvq_strips_f32_simd<TvqCode::TVQ2>  (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
-                case TvqCode::TVQ2p5: detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>(W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
-                case TvqCode::TVQ3:   detail::tvq_strips_f32_simd<TvqCode::TVQ3>  (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
-                case TvqCode::TVQ4:   detail::tvq_strips_f32_simd<TvqCode::TVQ4>  (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                case TvqCode::TVQ3:        detail::tvq_strips_f32_simd<TvqCode::TVQ3>       (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                case TvqCode::TVQ4:        detail::tvq_strips_f32_simd<TvqCode::TVQ4>       (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                case TvqCode::STVQ2_4D:    detail::tvq_strips_f32_simd<TvqCode::STVQ2_4D>   (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                case TvqCode::STVQ1p75_4D: detail::tvq_strips_f32_simd<TvqCode::STVQ1p75_4D>(W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                case TvqCode::TVQ1p5_4D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_4D>  (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
+                case TvqCode::TVQ1p5_2D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_2D>  (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
                 default: throw std::runtime_error("TARKH: unknown TvqCode");
             }
 #else
             (void)ci;
             switch (W.code) {
-                case TvqCode::TVQ2:   detail::tvq_strips_f32_simd<TvqCode::TVQ2>  (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0); break;
-                case TvqCode::TVQ2p5: detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>(W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0); break;
-                case TvqCode::TVQ3:   detail::tvq_strips_f32_simd<TvqCode::TVQ3>  (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0); break;
-                case TvqCode::TVQ4:   detail::tvq_strips_f32_simd<TvqCode::TVQ4>  (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                case TvqCode::TVQ3:        detail::tvq_strips_f32_simd<TvqCode::TVQ3>       (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                case TvqCode::TVQ4:        detail::tvq_strips_f32_simd<TvqCode::TVQ4>       (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                case TvqCode::STVQ2_4D:    detail::tvq_strips_f32_simd<TvqCode::STVQ2_4D>   (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                case TvqCode::STVQ1p75_4D: detail::tvq_strips_f32_simd<TvqCode::STVQ1p75_4D>(W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                case TvqCode::TVQ1p5_4D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_4D>  (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0); break;
+                case TvqCode::TVQ1p5_2D:   detail::tvq_strips_f32_simd<TvqCode::TVQ1p5_2D>  (W, sa, sb, all_x + b0, all_sc + b0, bs, ys + b0); break;
                 default: throw std::runtime_error("TARKH: unknown TvqCode");
             }
 #endif

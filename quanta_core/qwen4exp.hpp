@@ -21,6 +21,8 @@
 #include "pool.hpp"
 #include "prompt_lookup.hpp"
 #include "quanta_expert_pool.hpp"
+#include "qwen4_vk_decode.hpp"
+#include "tarkh_device_profile.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -88,6 +90,7 @@ struct TarkhLinear {
         if (kind == qc::tarkh::StorageKind::TarkhVQ) {
             if (!vk_prefill->tarkh_tvq_active() || B < 32 || (N & 3) != 0) return false;
             if (!tvq.packed || !tvq.codebook || !tvq.s_row || tvq.code == qc::tarkh::TvqCode::Unknown) return false;
+            if (tvq.is_4d()) return false; // 4D-VQ uses fast SIMD CPU prefill & native Qwen4VkDecode
             if (tvq.rot_out > 64 || (tvq.rot_out > 1 && (N % std::max(64, tvq.rot_out)) != 0)) return false;
             const int kb = (tvq.code == qc::tarkh::TvqCode::TVQ4) ? 32 : 64;
             return (K % kb) == 0;
@@ -269,12 +272,15 @@ struct TarkhLinear {
         } else if (kind == qc::tarkh::StorageKind::Exact) {
             exact_f32 = file.decode_rotated_f32(name);
             // Tarkh v2.1: Pre-quantize Exact MoE routers ([256, 2048]), DeltaNet in_proj_a/b ([32, 2048]),
-            // and HC head_mixer/down ([16, 8192]) to per-row symmetric INT8 (-43 MiB/tok DRAM traffic, SDOT!).
-            // Keep tiny N<=8 HC block_inject_weight ([4, 8192]) in FP32 for L1D-hot do_norm_inj_q.
+            // HC head_mixer/down ([16, 8192]), AND HC block_inject_weight ([4, 8192], -7.87 MB/tok!)
+            // to per-row symmetric INT8 (SDOT/AVX2, -51 MiB/tok DRAM traffic!).
             const bool is_lm_head = (name.find("lm_head") != std::string::npos ||
                                      name.find("output.weight") != std::string::npos);
+            const bool is_hc_inject = (name.find("block_inject_weight") != std::string::npos);
             if (!is_lm_head &&
-                ((N >= 128 && K <= 4096) || (N >= 16 && N <= 1024 && K >= 2048 && K <= 8192)) && (K % 16 == 0)) {
+                ((N >= 128 && K <= 4096) ||
+                 (N >= 16 && N <= 1024 && K >= 2048 && K <= 8192) ||
+                 (is_hc_inject && N >= 4 && K >= 512 && K <= 8192)) && (K % 16 == 0)) {
                 exact_i8.resize(static_cast<size_t>(N) * static_cast<size_t>(K));
                 exact_i8_scale.resize(static_cast<size_t>(N));
                 for (int r = 0; r < N; ++r) {
@@ -438,6 +444,83 @@ struct TarkhLinear {
 
     static inline float quantize_row_i8(const float * x, int K, int8_t * q) {
         float amax = 0.0f;
+#if defined(__AVX2__)
+        __m256 vmax = _mm256_setzero_ps();
+        const __m256 vabs_mask = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
+        int c = 0;
+        for (; c + 15 < K; c += 16) {
+            const __m256 a0 = _mm256_and_ps(_mm256_loadu_ps(x + c),     vabs_mask);
+            const __m256 a1 = _mm256_and_ps(_mm256_loadu_ps(x + c + 8), vabs_mask);
+            vmax = _mm256_max_ps(vmax, _mm256_max_ps(a0, a1));
+        }
+        for (; c + 7 < K; c += 8) {
+            vmax = _mm256_max_ps(vmax, _mm256_and_ps(_mm256_loadu_ps(x + c), vabs_mask));
+        }
+        __m128 m128 = _mm_max_ps(_mm256_castps256_ps128(vmax), _mm256_extractf128_ps(vmax, 1));
+        m128 = _mm_max_ps(m128, _mm_movehl_ps(m128, m128));
+        m128 = _mm_max_ss(m128, _mm_shuffle_ps(m128, m128, 1));
+        amax = _mm_cvtss_f32(m128);
+        for (; c < K; ++c) {
+            const float av = std::fabs(x[c]);
+            if (av > amax) amax = av;
+        }
+        const float sc = (amax > 0.0f) ? (amax / 127.0f) : 0.0f;
+        const float inv = (sc > 0.0f) ? (1.0f / sc) : 0.0f;
+        const __m256 vinv = _mm256_set1_ps(inv);
+        const __m256 vlo = _mm256_set1_ps(-127.0f);
+        const __m256 vhi = _mm256_set1_ps(127.0f);
+        c = 0;
+        for (; c + 15 < K; c += 16) {
+            const __m256 f0 = _mm256_min_ps(vhi, _mm256_max_ps(vlo, _mm256_mul_ps(_mm256_loadu_ps(x + c),     vinv)));
+            const __m256 f1 = _mm256_min_ps(vhi, _mm256_max_ps(vlo, _mm256_mul_ps(_mm256_loadu_ps(x + c + 8), vinv)));
+            const __m256i i0 = _mm256_cvtps_epi32(f0);
+            const __m256i i1 = _mm256_cvtps_epi32(f1);
+            const __m128i p0 = _mm_packs_epi32(_mm256_castsi256_si128(i0), _mm256_extracti128_si256(i0, 1));
+            const __m128i p1 = _mm_packs_epi32(_mm256_castsi256_si128(i1), _mm256_extracti128_si256(i1, 1));
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(q + c), _mm_packs_epi16(p0, p1));
+        }
+        for (; c < K; ++c) {
+            int v = static_cast<int>(std::lrintf(x[c] * inv));
+            if (v > 127) v = 127;
+            else if (v < -127) v = -127;
+            q[c] = static_cast<int8_t>(v);
+        }
+        return sc;
+#elif defined(__aarch64__)
+        float32x4_t vmax0 = vdupq_n_f32(0.0f), vmax1 = vdupq_n_f32(0.0f);
+        int c = 0;
+        for (; c + 7 < K; c += 8) {
+            vmax0 = vmaxq_f32(vmax0, vabsq_f32(vld1q_f32(x + c)));
+            vmax1 = vmaxq_f32(vmax1, vabsq_f32(vld1q_f32(x + c + 4)));
+        }
+        amax = vmaxvq_f32(vmaxq_f32(vmax0, vmax1));
+        for (; c < K; ++c) {
+            const float av = std::fabs(x[c]);
+            if (av > amax) amax = av;
+        }
+        const float sc = (amax > 0.0f) ? (amax / 127.0f) : 0.0f;
+        const float inv = (sc > 0.0f) ? (1.0f / sc) : 0.0f;
+        const float32x4_t vinv = vdupq_n_f32(inv);
+        const float32x4_t vlo = vdupq_n_f32(-127.0f);
+        const float32x4_t vhi = vdupq_n_f32(127.0f);
+        c = 0;
+        for (; c + 15 < K; c += 16) {
+            const int32x4_t i0 = vcvtnq_s32_f32(vminq_f32(vhi, vmaxq_f32(vlo, vmulq_f32(vld1q_f32(x + c +  0), vinv))));
+            const int32x4_t i1 = vcvtnq_s32_f32(vminq_f32(vhi, vmaxq_f32(vlo, vmulq_f32(vld1q_f32(x + c +  4), vinv))));
+            const int32x4_t i2 = vcvtnq_s32_f32(vminq_f32(vhi, vmaxq_f32(vlo, vmulq_f32(vld1q_f32(x + c +  8), vinv))));
+            const int32x4_t i3 = vcvtnq_s32_f32(vminq_f32(vhi, vmaxq_f32(vlo, vmulq_f32(vld1q_f32(x + c + 12), vinv))));
+            const int16x8_t h0 = vcombine_s16(vqmovn_s32(i0), vqmovn_s32(i1));
+            const int16x8_t h1 = vcombine_s16(vqmovn_s32(i2), vqmovn_s32(i3));
+            vst1q_s8(q + c, vcombine_s8(vqmovn_s16(h0), vqmovn_s16(h1)));
+        }
+        for (; c < K; ++c) {
+            int v = static_cast<int>(std::lrintf(x[c] * inv));
+            if (v > 127) v = 127;
+            else if (v < -127) v = -127;
+            q[c] = static_cast<int8_t>(v);
+        }
+        return sc;
+#else
         for (int c = 0; c < K; ++c) {
             const float av = std::fabs(x[c]);
             if (av > amax) amax = av;
@@ -451,6 +534,149 @@ struct TarkhLinear {
             q[c] = static_cast<int8_t>(v);
         }
         return sc;
+#endif
+    }
+
+    static inline float quantize_row_i8_with_amax(const float * x, int K, float amax, int8_t * q) {
+        const float sc = (amax > 0.0f) ? (amax / 127.0f) : 0.0f;
+        const float inv = (sc > 0.0f) ? (1.0f / sc) : 0.0f;
+#if defined(__AVX2__)
+        const __m256 vinv = _mm256_set1_ps(inv);
+        const __m256 vlo = _mm256_set1_ps(-127.0f);
+        const __m256 vhi = _mm256_set1_ps(127.0f);
+        int c = 0;
+        for (; c + 15 < K; c += 16) {
+            const __m256 f0 = _mm256_min_ps(vhi, _mm256_max_ps(vlo, _mm256_mul_ps(_mm256_loadu_ps(x + c),     vinv)));
+            const __m256 f1 = _mm256_min_ps(vhi, _mm256_max_ps(vlo, _mm256_mul_ps(_mm256_loadu_ps(x + c + 8), vinv)));
+            const __m256i i0 = _mm256_cvtps_epi32(f0);
+            const __m256i i1 = _mm256_cvtps_epi32(f1);
+            const __m128i p0 = _mm_packs_epi32(_mm256_castsi256_si128(i0), _mm256_extracti128_si256(i0, 1));
+            const __m128i p1 = _mm_packs_epi32(_mm256_castsi256_si128(i1), _mm256_extracti128_si256(i1, 1));
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(q + c), _mm_packs_epi16(p0, p1));
+        }
+        for (; c < K; ++c) {
+            int v = static_cast<int>(std::lrintf(x[c] * inv));
+            if (v > 127) v = 127;
+            else if (v < -127) v = -127;
+            q[c] = static_cast<int8_t>(v);
+        }
+        return sc;
+#elif defined(__aarch64__)
+        const float32x4_t vinv = vdupq_n_f32(inv);
+        const float32x4_t vlo = vdupq_n_f32(-127.0f);
+        const float32x4_t vhi = vdupq_n_f32(127.0f);
+        int c = 0;
+        for (; c + 15 < K; c += 16) {
+            const int32x4_t i0 = vcvtnq_s32_f32(vminq_f32(vhi, vmaxq_f32(vlo, vmulq_f32(vld1q_f32(x + c +  0), vinv))));
+            const int32x4_t i1 = vcvtnq_s32_f32(vminq_f32(vhi, vmaxq_f32(vlo, vmulq_f32(vld1q_f32(x + c +  4), vinv))));
+            const int32x4_t i2 = vcvtnq_s32_f32(vminq_f32(vhi, vmaxq_f32(vlo, vmulq_f32(vld1q_f32(x + c +  8), vinv))));
+            const int32x4_t i3 = vcvtnq_s32_f32(vminq_f32(vhi, vmaxq_f32(vlo, vmulq_f32(vld1q_f32(x + c + 12), vinv))));
+            const int16x8_t h0 = vcombine_s16(vqmovn_s32(i0), vqmovn_s32(i1));
+            const int16x8_t h1 = vcombine_s16(vqmovn_s32(i2), vqmovn_s32(i3));
+            vst1q_s8(q + c, vcombine_s8(vqmovn_s16(h0), vqmovn_s16(h1)));
+        }
+        for (; c < K; ++c) {
+            int v = static_cast<int>(std::lrintf(x[c] * inv));
+            if (v > 127) v = 127;
+            else if (v < -127) v = -127;
+            q[c] = static_cast<int8_t>(v);
+        }
+        return sc;
+#else
+        for (int c = 0; c < K; ++c) {
+            int v = static_cast<int>(std::lrintf(x[c] * inv));
+            if (v > 127) v = 127;
+            else if (v < -127) v = -127;
+            q[c] = static_cast<int8_t>(v);
+        }
+        return sc;
+#endif
+    }
+
+    static inline int32_t dot_i8_i8_exact(const int8_t * w, const int8_t * x, int K) noexcept {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+        int32x4_t acc0 = vdupq_n_s32(0), acc1 = vdupq_n_s32(0);
+        int c = 0;
+        for (; c + 31 < K; c += 32) {
+            acc0 = vdotq_s32(acc0, vld1q_s8(w + c),      vld1q_s8(x + c));
+            acc1 = vdotq_s32(acc1, vld1q_s8(w + c + 16), vld1q_s8(x + c + 16));
+        }
+        for (; c + 15 < K; c += 16) acc0 = vdotq_s32(acc0, vld1q_s8(w + c), vld1q_s8(x + c));
+        int32_t s = vaddvq_s32(vaddq_s32(acc0, acc1));
+        for (; c < K; ++c) s += static_cast<int32_t>(w[c]) * static_cast<int32_t>(x[c]);
+        return s;
+#elif defined(__AVX2__)
+        __m256i acc0 = _mm256_setzero_si256();
+        __m256i acc1 = _mm256_setzero_si256();
+        int c = 0;
+        for (; c + 31 < K; c += 32) {
+            const __m256i w0 = _mm256_cvtepi8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(w + c)));
+            const __m256i x0 = _mm256_cvtepi8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(x + c)));
+            const __m256i w1 = _mm256_cvtepi8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(w + c + 16)));
+            const __m256i x1 = _mm256_cvtepi8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(x + c + 16)));
+            acc0 = _mm256_add_epi32(acc0, _mm256_madd_epi16(w0, x0));
+            acc1 = _mm256_add_epi32(acc1, _mm256_madd_epi16(w1, x1));
+        }
+        for (; c + 15 < K; c += 16) {
+            const __m256i w0 = _mm256_cvtepi8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(w + c)));
+            const __m256i x0 = _mm256_cvtepi8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(x + c)));
+            acc0 = _mm256_add_epi32(acc0, _mm256_madd_epi16(w0, x0));
+        }
+        const __m256i sum = _mm256_add_epi32(acc0, acc1);
+        const __m128i hi = _mm256_extracti128_si256(sum, 1);
+        const __m128i lo = _mm256_castsi256_si128(sum);
+        __m128i s4 = _mm_add_epi32(lo, hi);
+        s4 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, _MM_SHUFFLE(1, 0, 3, 2)));
+        s4 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, _MM_SHUFFLE(2, 3, 0, 1)));
+        int32_t s = _mm_cvtsi128_si32(s4);
+        for (; c < K; ++c) s += static_cast<int32_t>(w[c]) * static_cast<int32_t>(x[c]);
+        return s;
+#else
+        int32_t s = 0;
+        for (int c = 0; c < K; ++c) s += static_cast<int32_t>(w[c]) * static_cast<int32_t>(x[c]);
+        return s;
+#endif
+    }
+
+    static inline void dot_i8_i8_4rows_exact(const int8_t * w_base, const int8_t * x, int K, int32_t out[4]) noexcept {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+        const int8_t * w0 = w_base + static_cast<size_t>(0) * K;
+        const int8_t * w1 = w_base + static_cast<size_t>(1) * K;
+        const int8_t * w2 = w_base + static_cast<size_t>(2) * K;
+        const int8_t * w3 = w_base + static_cast<size_t>(3) * K;
+        int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
+        int32x4_t b0 = vdupq_n_s32(0), b1 = vdupq_n_s32(0), b2 = vdupq_n_s32(0), b3 = vdupq_n_s32(0);
+        int c = 0;
+        for (; c + 31 < K; c += 32) {
+            const int8x16_t x0 = vld1q_s8(x + c);
+            const int8x16_t x1 = vld1q_s8(x + c + 16);
+            a0 = vdotq_s32(a0, vld1q_s8(w0 + c), x0); b0 = vdotq_s32(b0, vld1q_s8(w0 + c + 16), x1);
+            a1 = vdotq_s32(a1, vld1q_s8(w1 + c), x0); b1 = vdotq_s32(b1, vld1q_s8(w1 + c + 16), x1);
+            a2 = vdotq_s32(a2, vld1q_s8(w2 + c), x0); b2 = vdotq_s32(b2, vld1q_s8(w2 + c + 16), x1);
+            a3 = vdotq_s32(a3, vld1q_s8(w3 + c), x0); b3 = vdotq_s32(b3, vld1q_s8(w3 + c + 16), x1);
+        }
+        for (; c + 15 < K; c += 16) {
+            const int8x16_t x0 = vld1q_s8(x + c);
+            a0 = vdotq_s32(a0, vld1q_s8(w0 + c), x0);
+            a1 = vdotq_s32(a1, vld1q_s8(w1 + c), x0);
+            a2 = vdotq_s32(a2, vld1q_s8(w2 + c), x0);
+            a3 = vdotq_s32(a3, vld1q_s8(w3 + c), x0);
+        }
+        a0 = vaddq_s32(a0, b0); a1 = vaddq_s32(a1, b1);
+        a2 = vaddq_s32(a2, b2); a3 = vaddq_s32(a3, b3);
+        vst1q_s32(out, vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3)));
+        for (; c < K; ++c) {
+            const int32_t xv = static_cast<int32_t>(x[c]);
+            out[0] += static_cast<int32_t>(w0[c]) * xv;
+            out[1] += static_cast<int32_t>(w1[c]) * xv;
+            out[2] += static_cast<int32_t>(w2[c]) * xv;
+            out[3] += static_cast<int32_t>(w3[c]) * xv;
+        }
+#else
+        for (int r = 0; r < 4; ++r) {
+            out[r] = dot_i8_i8_exact(w_base + static_cast<size_t>(r) * K, x, K);
+        }
+#endif
     }
 
 private:
@@ -462,23 +688,11 @@ private:
             auto work = [&](int r0, int r1) {
                 for (int r = r0; r < r1; ++r) {
                     const int8_t * w = exact_i8.data() + static_cast<size_t>(r) * static_cast<size_t>(K);
-#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
-                    int32x4_t acc0 = vdupq_n_s32(0), acc1 = vdupq_n_s32(0);
-                    int c = 0;
-                    for (; c + 31 < K; c += 32) {
-                        acc0 = vdotq_s32(acc0, vld1q_s8(w + c),      vld1q_s8(xq + c));
-                        acc1 = vdotq_s32(acc1, vld1q_s8(w + c + 16), vld1q_s8(xq + c + 16));
-                    }
-                    for (; c < K; c += 16) acc0 = vdotq_s32(acc0, vld1q_s8(w + c), vld1q_s8(xq + c));
-                    const int32_t s = vaddvq_s32(vaddq_s32(acc0, acc1));
-#else
-                    int32_t s = 0;
-                    for (int c = 0; c < K; ++c) s += static_cast<int32_t>(w[c]) * static_cast<int32_t>(xq[c]);
-#endif
+                    const int32_t s = dot_i8_i8_exact(w, xq, K);
                     y[r] = static_cast<float>(s) * (exact_i8_scale[static_cast<size_t>(r)] * xsc);
                 }
             };
-            if (pool && pool->n_threads() > 1 && N >= 4 && static_cast<int64_t>(N) * K >= 16384) {
+            if (pool && pool->n_threads() > 1 && N >= 16 && static_cast<int64_t>(N) * K >= 16384) {
                 pool->parallel_steal(N, std::max(1, N / (pool->n_threads() * 4)), work);
             } else {
                 work(0, N);
@@ -537,6 +751,27 @@ private:
                         }
                         for (int b = 0; b < nb; ++b) {
                             ys[b0 + b][r] = static_cast<float>(vaddvq_s32(acc[b])) * (wsc * xsc[b]);
+                        }
+#elif defined(__AVX2__)
+                        __m256i acc[8];
+                        for (int b = 0; b < nb; ++b) acc[b] = _mm256_setzero_si256();
+                        int c = 0;
+                        for (; c + 15 < K; c += 16) {
+                            const __m256i vw = _mm256_cvtepi8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(w + c)));
+                            for (int b = 0; b < nb; ++b) {
+                                const __m256i vx = _mm256_cvtepi8_epi16(_mm_loadu_si128(reinterpret_cast<const __m128i *>(xp[b] + c)));
+                                acc[b] = _mm256_add_epi32(acc[b], _mm256_madd_epi16(vw, vx));
+                            }
+                        }
+                        for (int b = 0; b < nb; ++b) {
+                            const __m128i hi = _mm256_extracti128_si256(acc[b], 1);
+                            const __m128i lo = _mm256_castsi256_si128(acc[b]);
+                            __m128i s4 = _mm_add_epi32(lo, hi);
+                            s4 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, _MM_SHUFFLE(1, 0, 3, 2)));
+                            s4 = _mm_add_epi32(s4, _mm_shuffle_epi32(s4, _MM_SHUFFLE(2, 3, 0, 1)));
+                            int32_t s = _mm_cvtsi128_si32(s4);
+                            for (int r2 = c; r2 < K; ++r2) s += static_cast<int32_t>(w[r2]) * static_cast<int32_t>(xp[b][r2]);
+                            ys[b0 + b][r] = static_cast<float>(s) * (wsc * xsc[b]);
                         }
 #else
                         int32_t acc[8] = {};
@@ -778,23 +1013,42 @@ struct TarkhTableShard {
                     return;
                 }
             } else if (kind == qc::tarkh::StorageKind::TarkhVQ && tvq.rot_in <= 1 && tvq.rot_out <= 1 && !tvq.perm_ptr) {
-                const size_t sb = qc::tarkh::tvq_strip_bytes(tvq.code, dim);
-                if (sb <= 1024u) {
-                    uint8_t sbuf[1024];
-                    uint16_t sc_h = 0;
-                    const uint64_t s = static_cast<uint64_t>(row >> 2);
-                    const int lr = row & 3;
-                    const off_t off = static_cast<off_t>(data_file_off + s * static_cast<uint64_t>(sb));
-                    const off_t soff = static_cast<off_t>(scale_file_off + static_cast<uint64_t>(row) * 2u);
-                    if (::pread(file_fd, sbuf, sb, off) == static_cast<ssize_t>(sb) &&
-                        ::pread(file_fd, &sc_h, 2, soff) == 2) {
-                        uint16_t sc4[4] = { sc_h, sc_h, sc_h, sc_h };
-                        qc::tarkh::TarkhVqMatrixView lv = tvq;
-                        lv.N = 4;
-                        lv.packed = sbuf;
-                        lv.s_row = sc4;
-                        qc::tarkh::decode_tvq_row_rotated_f32(lv, lr, dst);
-                        return;
+                if (tvq.is_4d()) {
+                    const size_t rb = qc::tarkh::tvq_row_bytes(tvq.code, dim);
+                    if (rb <= 1024u) {
+                        uint8_t rbuf[1024];
+                        uint16_t sc_h = 0;
+                        const off_t off = static_cast<off_t>(data_file_off + static_cast<uint64_t>(row) * static_cast<uint64_t>(rb));
+                        const off_t soff = static_cast<off_t>(scale_file_off + static_cast<uint64_t>(row) * 2u);
+                        if (::pread(file_fd, rbuf, rb, off) == static_cast<ssize_t>(rb) &&
+                            ::pread(file_fd, &sc_h, 2, soff) == 2) {
+                            qc::tarkh::TarkhVqMatrixView lv = tvq;
+                            lv.N = 1;
+                            lv.packed = rbuf;
+                            lv.s_row = &sc_h;
+                            qc::tarkh::decode_tvq_row_rotated_f32(lv, 0, dst);
+                            return;
+                        }
+                    }
+                } else {
+                    const size_t sb = qc::tarkh::tvq_strip_bytes(tvq.code, dim);
+                    if (sb <= 1024u) {
+                        uint8_t sbuf[1024];
+                        uint16_t sc_h = 0;
+                        const uint64_t s = static_cast<uint64_t>(row >> 2);
+                        const int lr = row & 3;
+                        const off_t off = static_cast<off_t>(data_file_off + s * static_cast<uint64_t>(sb));
+                        const off_t soff = static_cast<off_t>(scale_file_off + static_cast<uint64_t>(row) * 2u);
+                        if (::pread(file_fd, sbuf, sb, off) == static_cast<ssize_t>(sb) &&
+                            ::pread(file_fd, &sc_h, 2, soff) == 2) {
+                            uint16_t sc4[4] = { sc_h, sc_h, sc_h, sc_h };
+                            qc::tarkh::TarkhVqMatrixView lv = tvq;
+                            lv.N = 4;
+                            lv.packed = sbuf;
+                            lv.s_row = sc4;
+                            qc::tarkh::decode_tvq_row_rotated_f32(lv, lr, dst);
+                            return;
+                        }
                     }
                 }
             }
@@ -1984,10 +2238,122 @@ public:
             preload_kv_reserve = std::max<size_t>(preload_kv_reserve, mf_max + binkv_work + (size_t(128) << 20));
         }
 
-        // Initialize Quanta Explicit Hot-Expert RAM Pool (RssAnon) + Zero-Pollution ::pread() bypass
-        // when file_size > 0.78 * safe_usable_ram (zero overhead Full-RAM mmap on >=16 GB hosts).
-        init_quanta_expert_pool(qpool_mem_at_load, qpool_kv_working);
-        if (!quanta_pool_.active()) {
+        // Tarkh v2.1 Sprint-5A: Zero-Opt-In Law #3 Universal Silicon Profile Probe (<50 ms) + 2 ms GPU Canary!
+        // Auto-selects Vulkan 1.2 BDA+DP4A decode when probe + 0-ULP canary pass (and neither --no-vk-decode,
+        // --compute-mode cpu, nor TARKH_NO_VK=1 is active). Initialized BEFORE CPU QuantaPool so 12 GB UMA
+        // phones never double-allocate a 2.9 GiB CPU expert pool. Falls back silently to CPU with ZERO crash.
+        {
+            const bool env_no_vk = qc::env_tarkh_no_vk();
+            const bool explicit_off = opts_.vk_decode_disable || env_no_vk ||
+                                      (!opts_.vk_decode && opts_.compute_mode == "cpu");
+            const bool want_vk = !explicit_off && (opts_.vk_decode || opts_.vk_decode_auto);
+
+            if (!want_vk) {
+                device_profile_ = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
+                device_profile_.silicon_profile = qc::default_cpu_silicon_profile();
+                device_profile_.vk_decode_active = false;
+                device_profile_.vk_canary_pass = false;
+                if (env_no_vk) {
+                    device_profile_.vk_fallback_reason = "env_tarkh_no_vk";
+                } else if (opts_.vk_decode_disable || opts_.compute_mode == "cpu") {
+                    device_profile_.vk_fallback_reason = "forced_cpu_cli";
+                } else {
+                    device_profile_.vk_fallback_reason = "vk_decode_not_requested";
+                }
+                if (opts_.vk_decode_disable || env_no_vk || opts_.compute_mode == "cpu") {
+                    std::fprintf(stderr,
+                        "[tarkh-profile] profile=%s isa=%s cores=%dP/%dT gpu=\"%s\" -> CPU (%s)\n",
+                        device_profile_.silicon_profile_str(), device_profile_.cpu_isa.c_str(),
+                        device_profile_.physical_cores, device_profile_.logical_threads,
+                        device_profile_.gpu_name.c_str(), device_profile_.vk_fallback_reason.c_str());
+                }
+            } else if (use_paged_kv_ || use_mflash_kv_) {
+                device_profile_ = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
+                device_profile_.silicon_profile = qc::default_cpu_silicon_profile();
+                device_profile_.vk_decode_active = false;
+                device_profile_.vk_canary_pass = false;
+                device_profile_.vk_fallback_reason = "incompatible_paged_or_mflash_kv";
+                std::fprintf(stderr,
+                    "[tarkh-profile] profile=%s isa=%s cores=%dP/%dT -> CPU fallback (reason=%s)\n",
+                    device_profile_.silicon_profile_str(), device_profile_.cpu_isa.c_str(),
+                    device_profile_.physical_cores, device_profile_.logical_threads,
+                    device_profile_.vk_fallback_reason.c_str());
+            } else {
+                // First run fast <5 ms hardware capability probe (no GPU canary yet) so mobile UMA
+                // profiles that auto-route to hybrid (CPU i8mm decode + Vulkan prefill) pay 0 ms canary tax!
+                device_profile_ = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/opts_.vk_decode);
+                std::string route_reason;
+                const bool auto_vk_ok = opts_.vk_decode ||
+                    device_profile_.should_auto_vk_decode(tarkh_file_bytes_, &route_reason);
+
+                if (!auto_vk_ok) {
+                    device_profile_.vk_decode_active = false;
+                    device_profile_.vk_canary_pass = false;
+                    device_profile_.vk_fallback_reason = route_reason.empty() ? device_profile_.vk_fallback_reason : route_reason;
+                    if (vk_tarkh_active_) {
+                        std::fprintf(stderr,
+                            "[tarkh-profile] profile=%s isa=%s cores=%dP/%dT gpu=\"%s\" (%s, sg=%u, dp4a=%d, uma=%d) -> hybrid (CPU %s decode + Vulkan prefill; reason=%s, probe=%.1fms)\n",
+                            device_profile_.silicon_profile_str(), device_profile_.cpu_isa.c_str(),
+                            device_profile_.physical_cores, device_profile_.logical_threads,
+                            device_profile_.gpu_name.c_str(), device_profile_.gpu_vendor_hex().c_str(),
+                            device_profile_.subgroup_size, device_profile_.dp4a_hw ? 1 : 0,
+                            device_profile_.is_uma ? 1 : 0,
+                            device_profile_.cpu_isa.c_str(), device_profile_.vk_fallback_reason.c_str(),
+                            device_profile_.probe_ms);
+                    } else {
+                        std::fprintf(stderr,
+                            "[tarkh-profile] profile=%s isa=%s cores=%dP/%dT gpu=\"%s\" (sg=%u, dp4a=%d) -> CPU fallback (reason=%s, probe=%.1fms)\n",
+                            device_profile_.silicon_profile_str(), device_profile_.cpu_isa.c_str(),
+                            device_profile_.physical_cores, device_profile_.logical_threads,
+                            device_profile_.gpu_name.c_str(), device_profile_.subgroup_size,
+                            device_profile_.dp4a_hw ? 1 : 0, device_profile_.vk_fallback_reason.c_str(),
+                            device_profile_.probe_ms);
+                    }
+                } else {
+                    device_profile_ = qc::cached_device_profile(/*run_canary=*/true, /*force_vk=*/opts_.vk_decode);
+                    if (device_profile_.vk_canary_pass) {
+                        init_vk_decode();
+                        if (vk_decode_active_) {
+                            device_profile_.vk_decode_active = true;
+                            device_profile_.vk_fallback_reason = "none";
+                            std::fprintf(stderr,
+                                "[tarkh-profile] profile=%s isa=%s cores=%dP/%dT gpu=\"%s\" (%s, sg=%u, dp4a=%d, uma=%d) canary=PASS(%.2fms, probe=%.1fms) -> vk-decode ACTIVE\n",
+                                device_profile_.silicon_profile_str(), device_profile_.cpu_isa.c_str(),
+                                device_profile_.physical_cores, device_profile_.logical_threads,
+                                device_profile_.gpu_name.c_str(), device_profile_.gpu_vendor_hex().c_str(),
+                                device_profile_.subgroup_size, device_profile_.dp4a_hw ? 1 : 0,
+                                device_profile_.is_uma ? 1 : 0,
+                                device_profile_.canary_ms, device_profile_.probe_ms);
+                        } else {
+                            device_profile_.vk_decode_active = false;
+                            device_profile_.silicon_profile = qc::default_cpu_silicon_profile();
+                            device_profile_.vk_fallback_reason = "vk_init_weights_failed";
+                            std::fprintf(stderr,
+                                "[tarkh-profile] profile=%s isa=%s cores=%dP/%dT gpu=\"%s\" -> CPU fallback (reason=%s)\n",
+                                device_profile_.silicon_profile_str(), device_profile_.cpu_isa.c_str(),
+                                device_profile_.physical_cores, device_profile_.logical_threads,
+                                device_profile_.gpu_name.c_str(), device_profile_.vk_fallback_reason.c_str());
+                        }
+                    } else {
+                        device_profile_.vk_decode_active = false;
+                        std::fprintf(stderr,
+                            "[tarkh-profile] profile=%s isa=%s cores=%dP/%dT gpu=\"%s\" (sg=%u, dp4a=%d) -> CPU fallback (reason=%s, probe=%.1fms)\n",
+                            device_profile_.silicon_profile_str(), device_profile_.cpu_isa.c_str(),
+                            device_profile_.physical_cores, device_profile_.logical_threads,
+                            device_profile_.gpu_name.c_str(), device_profile_.subgroup_size,
+                            device_profile_.dp4a_hw ? 1 : 0, device_profile_.vk_fallback_reason.c_str(),
+                            device_profile_.probe_ms);
+                    }
+                }
+            }
+        }
+
+        if (!vk_decode_active_) {
+            // Initialize Quanta Explicit Hot-Expert RAM Pool (RssAnon) + Zero-Pollution ::pread() bypass
+            // when file_size > 0.78 * safe_usable_ram (zero overhead Full-RAM mmap on >=16 GB hosts).
+            init_quanta_expert_pool(qpool_mem_at_load, qpool_kv_working);
+        }
+        if (!quanta_pool_.active() && !vk_decode_active_) {
             tarkh_zipf_pin_active_ = tarkh_zipf_pin_enabled_ &&
                 (mem_avail_at_load_mib_ > 0) &&
                 (tarkh_file_bytes_ > static_cast<uint64_t>(mem_avail_at_load_mib_) * 1048576ULL * 4ULL / 5ULL);
@@ -2000,8 +2366,10 @@ public:
         } else {
             tarkh_zipf_pin_active_ = false;
         }
-        tarkh_file_.start_budget_preload(preload_kv_reserve, "qwen4", /*bg_experts=*/true,
-                                         /*skip_experts=*/quanta_pool_.active());
+        if (!vk_decode_active_) {
+            tarkh_file_.start_budget_preload(preload_kv_reserve, "qwen4", /*bg_experts=*/true,
+                                             /*skip_experts=*/quanta_pool_.active());
+        }
 
         const auto t1 = std::chrono::steady_clock::now();
         const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
@@ -2018,10 +2386,24 @@ public:
     }
 
     bool vk_prefill_active() const { return vk_tarkh_active_; }
+    bool vk_decode_active() const { return vk_decode_active_; }
+    bool preload_in_progress() const { return tarkh_mode_ && tarkh_file_.preload_in_progress(); }
+    qc::Qwen4VkDecode & vk_decode() { return vk_decode_; }
+    const qc::TarkhDeviceProfile & device_profile() const { return device_profile_; }
     bool vk_prefill_fp16() const { return vk_tarkh_active_ && vk_.tarkh_fp16_active(); }
-    std::string active_compute_mode_name() const { return vk_tarkh_active_ ? "hybrid" : "cpu"; }
-    std::string gpu_device_name() const { return vk_gpu_name_.empty() ? "none" : vk_gpu_name_; }
+    std::string active_compute_mode_name() const {
+        if (vk_decode_active_) return "vk-decode";
+        return vk_tarkh_active_ ? "hybrid" : "cpu";
+    }
+    std::string gpu_device_name() const {
+        if (vk_decode_active_) return vk_decode_.device_name();
+        if (!vk_gpu_name_.empty()) return vk_gpu_name_;
+        return device_profile_.gpu_name.empty() ? "none" : device_profile_.gpu_name;
+    }
     std::string compute_mode_summary() const {
+        if (vk_decode_active_) {
+            return std::string("vk-decode(Vulkan 1.2 BDA+DP4A: ") + vk_decode_.device_name() + ")";
+        }
         if (vk_tarkh_active_) {
             const char * kind = vk_.tarkh_tvq_active()
                 ? "DP4A+TVQ+SplitN"
@@ -2065,9 +2447,9 @@ public:
         const int sp_lo = (V > 248040) ? 248032 : std::max(0, V - 64);
         const bool ok = qc::tarkh::build_hot_vocab_head(tarkh_lm_head_, shortlist, V, sp_lo,
                                                         tarkh_hot_head_, stage1_n, max_total);
-        // Only evict full cold lm_head pages on RAM-tight devices (file > 70% MemAvailable);
-        // on desktop / high-RAM hosts keeping cold lm_head warm prevents majflt spikes on cold fallback.
-        if (ok) {
+        // Only evict full cold lm_head pages on RAM-tight devices for large Plain8/Int8Row heads (> 300 MiB);
+        // compact TVQ3 lm_head (~190 MiB) must stay warm so cold fallbacks don't thrash UFS!
+        if (ok && tarkh_lm_head_.kind != qc::tarkh::StorageKind::TarkhVQ) {
             int64_t mt = 0, ma = 0;
             qc::read_host_meminfo_mib(mt, ma);
             if (ma > 0 && static_cast<double>(tarkh_file_.file_size()) > 0.70 * static_cast<double>(ma) * 1048576.0) {
@@ -2176,6 +2558,8 @@ public:
         return true;
     }
     int hot_head_tarkh_size() const { return tarkh_hot_head_.n_valid; }
+    int64_t hot_head_hits() const { return tarkh_hot_hits_; }
+    int64_t hot_head_fallbacks() const { return tarkh_cold_fallbacks_; }
     void set_exact_spec_greedy(bool g) { exact_spec_greedy_ = g; }
     void set_exact_probe_ids(const std::vector<int32_t> & ids) { exact_probe_ids_ = ids; }
     int64_t exact_head_pruned_tokens() const { return tarkh_exact_pruned_tokens_; }
@@ -2544,8 +2928,14 @@ public:
     bool prepacked_q4() const { return prepacked_q4_active_; }
     int packed_q4_count() const { return static_cast<int>(packed_q4_.size()); }
     int packed_q4k_count() const { return static_cast<int>(packed_q4k_.size()); }
-    void begin_active() { pool_->begin_active(); }
-    void end_active() { pool_->end_active(); }
+    void begin_active() {
+        if (tarkh_mode_) tarkh_file_.pause_preload();
+        pool_->begin_active();
+    }
+    void end_active() {
+        pool_->end_active();
+        if (tarkh_mode_) tarkh_file_.resume_preload();
+    }
     bool embd_cache_enabled() const { return embd_cache_.enabled(); }
     bool latin_active() const { return latin_active_; }
     int dense_pinned_mib() const { return dense_pin_arena_.pinned_mib(); }
@@ -2748,6 +3138,9 @@ public:
             }
         }
         last_tap_.assign(static_cast<size_t>(df2_n_taps_) * cfg_.n_embd, 0.0f);
+        if (vk_decode_active_) {
+            vk_decode_.set_df2_taps(df2_n_taps_, df2_tap_block_input_, df2_tap_slot_);
+        }
     }
     int df2_n_taps() const { return df2_n_taps_; }
     const std::vector<float> & last_tap() const { return last_tap_; }
@@ -2845,6 +3238,27 @@ public:
                 kv_mrope_pos_[static_cast<size_t>(spec_pos_ + k)] = {rp, rp, rp};
             }
         }
+        // Tarkh v2.1 Sprint-3A: Zero-stall GPU deferred spec commit (0.00 ms CPU work!)
+        if (vk_spec_verified_on_gpu_ && !was_tree) {
+            vk_spec_verified_on_gpu_ = false;
+            tok_history_.resize(spec_tok_len_ + static_cast<size_t>(n_acc));
+            if (cfg_.has_ple) ple_hist_pos_ = spec_ple_hist_pos_ + n_acc;
+            if (n_acc > 0) {
+                vk_decode_.queue_spec_commit(n_acc, spec_ple_hist_pos_);
+                vk_gpu_state_ahead_ = true;
+                const int last_node = acc_nodes[n_acc - 1];
+                if (last_node >= 0 && static_cast<size_t>(last_node) < batch_res_hc_.size() &&
+                    batch_res_hc_[static_cast<size_t>(last_node)].size() == res_hc_.size()) {
+                    res_hc_ = batch_res_hc_[static_cast<size_t>(last_node)];
+                }
+                if (last_node >= 0 && static_cast<size_t>(last_node) < batch_hidden_.size() &&
+                    batch_hidden_[static_cast<size_t>(last_node)].size() == last_hidden_.size()) {
+                    last_hidden_ = batch_hidden_[static_cast<size_t>(last_node)];
+                }
+            }
+            return;
+        }
+        vk_spec_verified_on_gpu_ = false;
         if (was_tree) {
             tok_history_.resize(spec_tok_len_);
             for (int k = 0; k < n_acc; ++k) {
@@ -2912,63 +3326,76 @@ public:
         const int kv_dim = k_dim + v_dim;
         const int K = cfg_.ssm_conv_k;
         const int H_conv = K - 1;
+        int recr_layers[128];
+        int n_recr = 0;
+        for (int l = 0; l < cfg_.n_layer && n_recr < 128; ++l) {
+            if (cfg_.is_recr[l]) recr_layers[n_recr++] = l;
+        }
+        const int items_per_layer = nv + 1; // [0..nv-1] DeltaNet heads, [nv] conv1d history shift
+        const int total_items = n_recr * items_per_layer;
         pool_->begin_active();
-        pool_->parallel_steal(cfg_.n_layer, 1, [&](int l0, int l1) {
-            for (int l = l0; l < l1; ++l) {
-                if (!cfg_.is_recr[l]) continue;
-                const auto & ly = layers_[l];
-                // 1. Shift conv1d history directly from the last min(n_acc, K-1) accepted path nodes
-                float * cstate = ssm_conv_state_[l].data();
-                const float * raw_c = spec_rec_conv_[l].data();
+        if (total_items > 0) {
+            const int grain = std::max(4, total_items / (pool_->n_threads() * 8));
+            pool_->parallel_steal(total_items, grain, [&](int i0, int i1) {
+                const int r_v = std::max(1, nv / nk);
                 const int take = std::min(n_acc, H_conv);
                 const int keep = H_conv - take;
                 const int k_start = n_acc - take;
-                for (int ch = 0; ch < c_dim; ++ch) {
-                    float * h = cstate + ch * H_conv;
-                    for (int j = 0; j < keep; ++j) h[j] = h[j + take];
-                    for (int j = 0; j < take; ++j) {
-                        const int node = acc_nodes[k_start + j];
-                        h[keep + j] = raw_c[static_cast<size_t>(node) * c_dim + ch];
-                    }
-                }
-                // 2. State-only DeltaNet update along accepted path nodes:
-                // Single-pass Chunkwise WY for n_acc >= 2 (reads & writes 32KB S ONCE instead of n_acc times -> 3x-5x less DRAM!)
-                const float * kv_b   = spec_rec_kv_[l].data();
-                const float * ba_b   = spec_rec_ba_[l].data();
-                const float * ssm_a  = ly.ssm_a_f32();
-                const float * ssm_dt = ly.ssm_dt_f32();
-                const int r_v = std::max(1, nv / nk);
-                for (int hv = 0; hv < nv; ++hv) {
-                    const int hk = tarkh_mode_ ? (hv / r_v) : (hv % nk);
-                    SsmElem * S = ssm_state_[l].data() + static_cast<size_t>(hv) * dk * dk;
-                    if (n_acc >= 2 && n_acc <= 32 && dk <= 128 && (dk & 15) == 0) {
-                        const float * kp[32], * vp[32];
-                        float beta_c[32], g_c[32];
-                        for (int k = 0; k < n_acc; ++k) {
-                            const int node = acc_nodes[k];
-                            const float * kv = kv_b + static_cast<size_t>(node) * kv_dim;
-                            const float * ba = ba_b + static_cast<size_t>(node) * 2 * nv;
-                            kp[k] = kv + hk * dk;
-                            vp[k] = kv + k_dim + hv * dk;
-                            beta_c[k] = sigmoid_f(ba[hv]);
-                            g_c[k] = ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv]);
+                for (int idx = i0; idx < i1; ++idx) {
+                    const int rl = idx / items_per_layer;
+                    const int sub = idx - rl * items_per_layer;
+                    const int l = recr_layers[rl];
+                    if (sub == nv) {
+                        // 1. Shift conv1d history directly from the last min(n_acc, K-1) accepted path nodes
+                        float * cstate = ssm_conv_state_[l].data();
+                        const float * raw_c = spec_rec_conv_[l].data();
+                        for (int ch = 0; ch < c_dim; ++ch) {
+                            float * h = cstate + ch * H_conv;
+                            for (int j = 0; j < keep; ++j) h[j] = h[j + take];
+                            for (int j = 0; j < take; ++j) {
+                                const int node = acc_nodes[k_start + j];
+                                h[keep + j] = raw_c[static_cast<size_t>(node) * c_dim + ch];
+                            }
                         }
-                        deltanet_head_chunk_wy_state_only(dk, n_acc, S, kp, vp, beta_c, g_c);
                     } else {
-                        for (int k = 0; k < n_acc; ++k) {
-                            const int node = acc_nodes[k];
-                            const float * kv = kv_b + static_cast<size_t>(node) * kv_dim;
-                            const float * ba = ba_b + static_cast<size_t>(node) * 2 * nv;
-                            deltanet_state_only(
-                                dk, S,
-                                kv + hk * dk, kv + k_dim + hv * dk,
-                                sigmoid_f(ba[hv]),
-                                std::exp(ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv])));
+                        // 2. State-only DeltaNet update along accepted path nodes (0-ULP bit-exact, balanced across big.LITTLE!)
+                        const int hv = sub;
+                        const auto & ly = layers_[l];
+                        const float * kv_b   = spec_rec_kv_[l].data();
+                        const float * ba_b   = spec_rec_ba_[l].data();
+                        const float * ssm_a  = ly.ssm_a_f32();
+                        const float * ssm_dt = ly.ssm_dt_f32();
+                        const int hk = tarkh_mode_ ? (hv / r_v) : (hv % nk);
+                        SsmElem * S = ssm_state_[l].data() + static_cast<size_t>(hv) * dk * dk;
+                        if (n_acc >= 2 && n_acc <= 32 && dk <= 128 && (dk & 15) == 0) {
+                            const float * kp[32], * vp[32];
+                            float beta_c[32], g_c[32];
+                            for (int k = 0; k < n_acc; ++k) {
+                                const int node = acc_nodes[k];
+                                const float * kv = kv_b + static_cast<size_t>(node) * kv_dim;
+                                const float * ba = ba_b + static_cast<size_t>(node) * 2 * nv;
+                                kp[k] = kv + hk * dk;
+                                vp[k] = kv + k_dim + hv * dk;
+                                beta_c[k] = sigmoid_f(ba[hv]);
+                                g_c[k] = ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv]);
+                            }
+                            deltanet_head_chunk_wy_state_only(dk, n_acc, S, kp, vp, beta_c, g_c);
+                        } else {
+                            for (int k = 0; k < n_acc; ++k) {
+                                const int node = acc_nodes[k];
+                                const float * kv = kv_b + static_cast<size_t>(node) * kv_dim;
+                                const float * ba = ba_b + static_cast<size_t>(node) * 2 * nv;
+                                deltanet_state_only(
+                                    dk, S,
+                                    kv + hk * dk, kv + k_dim + hv * dk,
+                                    sigmoid_f(ba[hv]),
+                                    std::exp(ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv])));
+                            }
                         }
                     }
                 }
-            }
-        });
+            });
+        }
         pool_->end_active();
         const int last_node = acc_nodes[n_acc - 1];
         if (last_node >= 0 && static_cast<size_t>(last_node) < batch_res_hc_.size() &&
@@ -3002,6 +3429,10 @@ public:
         spec_recording_ = false;
         spec_tree_mode_ = false;
         vk_prefill_ran_ = false;
+        vk_gpu_state_ahead_ = false;
+        vk_spec_verified_on_gpu_ = false;
+        vk_kv_synced_pos_ = 0;
+        if (vk_decode_active_) vk_decode_.mark_state_dirty();
         std::fill(decode_layer_steps_.begin(), decode_layer_steps_.end(), 0);
         for (auto & row : decode_exp_hits_) std::fill(row.begin(), row.end(), static_cast<uint16_t>(0));
         cached_decode_mem_avail_mib_ = -1;
@@ -3092,6 +3523,7 @@ public:
 
     void save_prefix_checkpoint(PrefixCheckpoint & ckpt, const std::vector<int32_t> & ids, uint64_t media_hash = 0) const {
         if (pos_ <= 0 || static_cast<int>(ids.size()) != pos_ || spec_recording_) return;
+        if (vk_gpu_state_ahead_) const_cast<Qwen4ExpEngine *>(this)->flush_vk_decode_to_cpu();
         ckpt.pos = pos_;
         ckpt.rope_pos = rope_pos_;
         ckpt.ple_hist_pos = ple_hist_pos_;
@@ -3144,6 +3576,10 @@ public:
                             ckpt.ssm_state[l].size() * sizeof(SsmElem));
             }
         }
+        vk_gpu_state_ahead_ = false;
+        vk_spec_verified_on_gpu_ = false;
+        vk_kv_synced_pos_ = 0;
+        if (vk_decode_active_) vk_decode_.mark_state_dirty();
     }
 
     // Explicit Speculative State Snapshot for full DeltaNet + PLE + KV position rollback!
@@ -3179,6 +3615,7 @@ public:
     };
 
     void save_spec_state(SpecSnapshot & snap) const {
+        if (vk_gpu_state_ahead_) const_cast<Qwen4ExpEngine *>(this)->flush_vk_decode_to_cpu();
         snap.pos = pos_;
         snap.rope_pos = rope_pos_;
         snap.ple_hist_pos = ple_hist_pos_;
@@ -3232,6 +3669,9 @@ public:
                             snap.ssm_state[l].size() * sizeof(SsmElem));
             }
         }
+        vk_gpu_state_ahead_ = false;
+        vk_spec_verified_on_gpu_ = false;
+        if (vk_decode_active_) vk_decode_.mark_state_dirty();
     }
 
     // Truncate KV cache / sequence position to `new_pos`.
@@ -3243,8 +3683,11 @@ public:
             commit_spec_verify(n_acc);
             return;
         }
+        if (vk_gpu_state_ahead_) flush_vk_decode_to_cpu();
         new_pos = std::max(0, std::min(new_pos, pos_));
         pos_ = new_pos;
+        if (vk_kv_synced_pos_ > new_pos) vk_kv_synced_pos_ = new_pos;
+        if (vk_decode_active_) vk_decode_.mark_state_dirty();
         if (!kv_mrope_pos_.empty()) {
             kv_mrope_pos_.resize(static_cast<size_t>(new_pos));
             rope_pos_ = (new_pos > 0) ? (kv_mrope_pos_.back().t + 1) : 0;
@@ -3305,6 +3748,7 @@ public:
         if (final_path.empty() || pos_ <= 0 || static_cast<int>(tokens.size()) != pos_ || spec_recording_) {
             return false;
         }
+        if (vk_gpu_state_ahead_) const_cast<Qwen4ExpEngine *>(this)->flush_vk_decode_to_cpu();
         const std::string tmp_path = final_path + ".tmp." + std::to_string(::getpid());
         struct FileCloser {
             FILE * fp = nullptr;
@@ -3550,6 +3994,10 @@ public:
         ple_hist_pos_ = static_cast<int>(hdr.ple_hist_pos);
         spec_recording_ = false;
         spec_tree_mode_ = false;
+        vk_gpu_state_ahead_ = false;
+        vk_spec_verified_on_gpu_ = false;
+        vk_kv_synced_pos_ = 0;
+        if (vk_decode_active_) vk_decode_.mark_state_dirty();
         out_tokens = std::move(toks);
         if (out_exact_logits) *out_exact_logits = got_logits;
         return true;
@@ -3671,6 +4119,12 @@ public:
 
     // Ultra-fast single-token decode step (Zero-LUT Q2_0/Q1_0 NEON + Fused Single-Pass DeltaNet + Zero-RAM pread PLE!)
     void step(int32_t token_id, bool compute_logits = true) {
+        struct PreloadPauseGuard {
+            qc::tarkh::TarkhFile & f;
+            bool active;
+            PreloadPauseGuard(qc::tarkh::TarkhFile & file, bool en) : f(file), active(en) { if (active) f.pause_preload(); }
+            ~PreloadPauseGuard() { if (active) f.resume_preload(); }
+        } preload_guard(tarkh_file_, tarkh_mode_);
         if (pos_ >= opts_.max_ctx) {
             throw std::runtime_error("Qwen4ExpEngine::step: context length exceeded max_ctx");
         }
@@ -3678,6 +4132,56 @@ public:
         using Clock = std::chrono::steady_clock;
         const int H = cfg_.n_embd;
         const int HC = cfg_.hc_count;
+
+        // Tarkh v2.1 Sprint-3A: 1-Submit Full-40L Vulkan 1.2 BDA+DP4A GPU Decode (B=1)
+        if (can_use_vk_decode(1, /*is_spec=*/false)) {
+            if (vk_decode_.state_dirty()) sync_vk_decode_from_cpu();
+            read_tok_embd(token_id, buf_emb_.data());
+            for (int c = 0; c < HC; ++c) {
+                std::memcpy(res_hc_.data() + c * H, buf_emb_.data(), H * sizeof(float));
+            }
+            if (cfg_.has_ple) {
+                pool_->begin_active();
+                read_ple_embedding_tarkh(token_id, ple_emb_.data());
+                pool_->end_active();
+            }
+            tok_history_.push_back(token_id);
+            if (!kv_mrope_pos_.empty()) {
+                if (static_cast<int>(kv_mrope_pos_.size()) <= pos_) kv_mrope_pos_.resize(static_cast<size_t>(pos_ + 1));
+                const int32_t rp = static_cast<int32_t>(rope_pos_);
+                kv_mrope_pos_[static_cast<size_t>(pos_)] = {rp, rp, rp};
+            }
+            const int base_K = (opts_.override_k > 0) ? std::min(opts_.override_k, cfg_.n_expert)
+                                                      : std::min(cfg_.n_expert_used, cfg_.n_expert);
+            qc::Qwen4VkDecode::RunParams rp {};
+            rp.B = 1;
+            rp.pos0 = pos_;
+            rp.rope_pos0 = rope_pos_;
+            rp.ple_hist_pos0 = ple_hist_pos_;
+            rp.moe_k = base_K;
+            rp.moe_eq4 = opts_.moe_eq4;
+            rp.moe_spec_budget = 0;
+            rp.spec_read_only = false;
+            rp.compute_logits = compute_logits;
+            rp.stop_after_layer = vk_debug_stop_layer_;
+
+            if (vk_decode_.run_forward(rp, res_hc_.data(), cfg_.has_ple ? ple_emb_.data() : nullptr,
+                                       res_hc_.data(), last_hidden_.data(),
+                                       compute_logits ? logits_.data() : nullptr,
+                                       (df2_n_taps_ > 0) ? last_tap_.data() : nullptr)) {
+                prof_.tokens += 1;
+                pos_ += 1;
+                rope_pos_ += 1;
+                if (cfg_.has_ple) ple_hist_pos_ += 1;
+                vk_gpu_state_ahead_ = true;
+                return;
+            }
+            // Fallback cleanly to CPU if GPU dispatch ever fails
+            vk_decode_active_ = false;
+            tok_history_.pop_back();
+        }
+
+        if (vk_gpu_state_ahead_) flush_vk_decode_to_cpu();
         pool_->begin_active();
 
         // 1. Token embedding (via lazy pread() + EmbdRowCache -> -250 MiB RssFile) -> broadcast across HC streams
@@ -3767,6 +4271,12 @@ public:
                     dst[i] = s * inv_hc;
                 }
             }
+            if (vk_debug_stop_layer_ == l) {
+                pos_ += 1;
+                rope_pos_ += 1;
+                pool_->end_active();
+                return;
+            }
         }
 
         // 3. Final HC Head + LM Head (supports optional Two-Stage Hot-32K fast path via --hot-head-tau!)
@@ -3799,6 +4309,12 @@ public:
 
     // Ultra-Fast Batched Prefill (Token-Sorted Grouped MoE GEMM using ARMv8.6 i8mm SMMLA!)
     void step_batch(const int32_t * tokens, int n_tokens, int logits_from = -1, bool save_all_res_hc = false) {
+        struct PreloadPauseGuard {
+            qc::tarkh::TarkhFile & f;
+            bool active;
+            PreloadPauseGuard(qc::tarkh::TarkhFile & file, bool en) : f(file), active(en) { if (active) f.pause_preload(); }
+            ~PreloadPauseGuard() { if (active) f.resume_preload(); }
+        } preload_guard(tarkh_file_, tarkh_mode_);
         step_batch_impl(tokens, n_tokens, logits_from, save_all_res_hc, nullptr, nullptr, -1);
     }
 
@@ -3893,6 +4409,112 @@ private:
         const int H = cfg_.n_embd;
         const int HC = cfg_.hc_count;
         const int HC_DIM = HC * H;
+
+        // Tarkh v2.1 Sprint-3A: 1-Submit Full-40L Vulkan 1.2 BDA+DP4A GPU Decode / Spec Verify (B=1..8)!
+        if (!emb_override && !mrope_pos && !spec_tree_mode_ &&
+            can_use_vk_decode(n_tokens, spec_recording_)) {
+            if (vk_decode_.state_dirty()) sync_vk_decode_from_cpu();
+            const int B = n_tokens;
+            ba_.ensure(B, cfg_, pool_->n_threads(), tarkh_mode_);
+            if (batch_logits_.size() < static_cast<size_t>(B)) batch_logits_.resize(static_cast<size_t>(B));
+            if (batch_hidden_.size() < static_cast<size_t>(B)) batch_hidden_.resize(static_cast<size_t>(B));
+            if (batch_res_hc_.size() < static_cast<size_t>(B)) batch_res_hc_.resize(static_cast<size_t>(B));
+            if (df2_n_taps_ > 0) {
+                const size_t need = static_cast<size_t>(B) * static_cast<size_t>(df2_n_taps_) * H;
+                if (batch_taps_.size() < need) batch_taps_.resize(need);
+            }
+
+            float * res_b = ba_.res_b.data();
+            float * ple_b = ba_.ple_b.data();
+            const size_t hist_base = tok_history_.size();
+            for (int t = 0; t < B; ++t) {
+                read_tok_embd(tokens[t], buf_emb_.data());
+                for (int c = 0; c < HC; ++c) {
+                    std::memcpy(res_b + static_cast<size_t>(t) * HC_DIM + c * H, buf_emb_.data(), H * sizeof(float));
+                }
+                tok_history_.push_back(tokens[t]);
+            }
+            if (!kv_mrope_pos_.empty()) {
+                if (static_cast<int>(kv_mrope_pos_.size()) < pos_ + B) kv_mrope_pos_.resize(static_cast<size_t>(pos_ + B));
+                for (int t = 0; t < B; ++t) {
+                    const int32_t rp = static_cast<int32_t>(rope_pos_ + t);
+                    kv_mrope_pos_[static_cast<size_t>(pos_ + t)] = {rp, rp, rp};
+                }
+            }
+            if (cfg_.has_ple) {
+                pool_->begin_active();
+                read_ple_batch_tarkh(tokens, B, hist_base, ple_b);
+                pool_->end_active();
+            }
+
+            const int base_K = (opts_.override_k > 0) ? std::min(opts_.override_k, cfg_.n_expert)
+                                                      : std::min(cfg_.n_expert_used, cfg_.n_expert);
+            const int eff_bud = (opts_.moe_spec_budget > 0) ? opts_.moe_spec_budget
+                              : ((opts_.moe_spec_budget == 0) ? 14 : 0);
+            const bool want_logits = (logits_from < B);
+            if (want_logits && vk_batch_logits_flat_.size() < static_cast<size_t>(B) * cfg_.n_vocab) {
+                vk_batch_logits_flat_.resize(static_cast<size_t>(B) * cfg_.n_vocab);
+            }
+            if (vk_batch_hid_flat_.size() < static_cast<size_t>(B) * H) {
+                vk_batch_hid_flat_.resize(static_cast<size_t>(B) * H);
+            }
+
+            qc::Qwen4VkDecode::RunParams rp {};
+            rp.B = B;
+            rp.pos0 = pos_;
+            rp.rope_pos0 = rope_pos_;
+            rp.ple_hist_pos0 = ple_hist_pos_;
+            rp.moe_k = base_K;
+            rp.moe_k_min = std::max(3, opts_.moe_k_min);
+            rp.moe_eq4 = opts_.moe_eq4;
+            rp.moe_spec_budget = spec_recording_ ? eff_bud : 0;
+            rp.spec_read_only = spec_recording_;
+            rp.compute_logits = want_logits;
+            rp.stop_after_layer = vk_debug_stop_layer_;
+
+            if (vk_decode_.run_forward(rp, res_b, cfg_.has_ple ? ple_b : nullptr,
+                                       res_b, vk_batch_hid_flat_.data(),
+                                       want_logits ? vk_batch_logits_flat_.data() : nullptr,
+                                       (df2_n_taps_ > 0) ? batch_taps_.data() : nullptr)) {
+                for (int t = 0; t < B; ++t) {
+                    if (save_all_res_hc || t >= logits_from || t == B - 1) {
+                        batch_res_hc_[t].assign(res_b + static_cast<size_t>(t) * HC_DIM,
+                                                res_b + static_cast<size_t>(t + 1) * HC_DIM);
+                    }
+                    batch_hidden_[t].assign(vk_batch_hid_flat_.data() + static_cast<size_t>(t) * H,
+                                            vk_batch_hid_flat_.data() + static_cast<size_t>(t + 1) * H);
+                    if (want_logits && t >= logits_from) {
+                        batch_logits_[t].assign(vk_batch_logits_flat_.data() + static_cast<size_t>(t) * cfg_.n_vocab,
+                                                vk_batch_logits_flat_.data() + static_cast<size_t>(t + 1) * cfg_.n_vocab);
+                    }
+                }
+                std::memcpy(res_hc_.data(), res_b + static_cast<size_t>(B - 1) * HC_DIM, static_cast<size_t>(HC_DIM) * 4u);
+                std::memcpy(last_hidden_.data(), vk_batch_hid_flat_.data() + static_cast<size_t>(B - 1) * H, static_cast<size_t>(H) * 4u);
+                if (want_logits) {
+                    std::memcpy(logits_.data(), vk_batch_logits_flat_.data() + static_cast<size_t>(B - 1) * cfg_.n_vocab,
+                                static_cast<size_t>(cfg_.n_vocab) * 4u);
+                }
+                if (df2_n_taps_ > 0) {
+                    std::memcpy(last_tap_.data(),
+                                batch_taps_.data() + static_cast<size_t>(B - 1) * df2_n_taps_ * H,
+                                static_cast<size_t>(df2_n_taps_) * H * 4u);
+                }
+                pos_ += B;
+                rope_pos_ += B;
+                if (spec_recording_) {
+                    vk_spec_verified_on_gpu_ = true;
+                } else {
+                    if (cfg_.has_ple) ple_hist_pos_ += B;
+                    vk_gpu_state_ahead_ = true;
+                }
+                return;
+            }
+            vk_decode_active_ = false;
+            tok_history_.resize(hist_base);
+        }
+
+        if (vk_gpu_state_ahead_) flush_vk_decode_to_cpu();
+
         // During speculative verification, never split across chunks so spec_rec_* covers all n_tokens cleanly!
         // Wave 15 / v2.0.3: B=512 MoE prefill chunks in TARKH mode cut 256E UFS scans in half and double m_e (8 -> 16)!
         const int env_prefill_ch = qc::read_tarkh_prefill_chunk_env(64, 1024);
@@ -3949,10 +4571,15 @@ private:
                     // so short/medium prompts run at full 60+ t/s with zero eviction AND long prompts never
                     // hit the blind kswapd LRU cliff!
                     const int64_t rss_now_mib = read_linux_self_rss_mib();
-                    const int64_t rss_cap_mib = (mem_tot_mib > 0) ? (mem_tot_mib * 60 / 100) : -1;
+                    // Compute dynamic kswapd-safe RSS cap from MemAvailable-at-load (avoids premature
+                    // 60% MemTotal eviction when 7+ GiB is free, while protecting dirty phones & 128K KV!).
+                    const int64_t tot_cap_mib = (mem_tot_mib > 0) ? (mem_tot_mib * 67 / 100) : -1;
+                    const int64_t rss_cap_mib = (mem_avail_at_load_mib_ > 1200)
+                        ? ((tot_cap_mib > 0) ? std::min<int64_t>(mem_avail_at_load_mib_ - 350, tot_cap_mib) : (mem_avail_at_load_mib_ - 350))
+                        : tot_cap_mib;
                     const bool low_ram_drop =
                         (rss_now_mib > 0 && rss_cap_mib > 0 && rss_now_mib >= rss_cap_mib) ||
-                        (mem_avail_mib > 0 && ((mem_avail_mib < 1800) || (B >= 256 && mem_avail_mib < 2200)));
+                        (mem_avail_mib > 0 && ((mem_avail_mib < 1600) || (B >= 256 && mem_avail_mib < 2000)));
                     if (env_dc == 0) {
                         prefill_drop_cold_explicit_ = false;
                         prefill_drop_cold_auto_allow_ = false;
@@ -4020,9 +4647,35 @@ private:
             }
 
             // 2. Layers 0..39
+            // Tarkh v2.1 L1: Defer post-MoE hc_combine_inplace (do_comb2 + optional DF2 tap) into
+            // the next layer's run_hc_mix_batch_tarkh do_norm_inj_q (-39 barriers/rd & L1D-hot res_b!).
+            bool pending_comb2 = false;
+            float * pending_tap_dst = nullptr;
+            size_t pending_tap_stride = 0;
             for (int l = 0; l < cfg_.n_layer; ++l) {
                 const auto & ly = layers_[l];
                 if (ly.is_ple && cfg_.has_ple) {
+                    if (pending_comb2) {
+                        auto do_flush = [&](int t0, int t1) {
+                            const float inv_hc = 1.0f / static_cast<float>(HC);
+                            for (int t = t0; t < t1; ++t) {
+                                float * rt = res_b + static_cast<size_t>(t) * HC_DIM;
+                                hc_combine_inplace(rt, out_b + static_cast<size_t>(t) * H, inj_b + static_cast<size_t>(t) * HC);
+                                if (pending_tap_dst) {
+                                    float * dst = pending_tap_dst + static_cast<size_t>(t) * pending_tap_stride;
+                                    for (int i = 0; i < H; ++i) {
+                                        float s = 0.0f;
+                                        for (int c = 0; c < HC; ++c) s += rt[static_cast<size_t>(c) * H + i];
+                                        dst[i] = s * inv_hc;
+                                    }
+                                }
+                            }
+                        };
+                        if (B >= 4) pool_->parallel_steal(B, 1, do_flush);
+                        else do_flush(0, B);
+                        pending_comb2 = false;
+                        pending_tap_dst = nullptr;
+                    }
                     auto tp0 = pdet ? PClk::now() : PClk::time_point{};
                     if (tarkh_mode_) run_ple_batch_tarkh(ly, B, ple_b, res_b);
                     else            run_ple_batch(ly, B, ple_b, res_b);
@@ -4033,7 +4686,13 @@ private:
                 auto th0 = pdet ? PClk::now() : PClk::time_point{};
                 if (tarkh_mode_) {
                     run_hc_mix_batch_tarkh(B, res_b, ly.f_hc_attn_norm.data(), ly.f_hc_attn_down,
-                                          &ly.f_hc_attn_inject, ly.f_hc_attn_up, cur_b, inj_b);
+                                          &ly.f_hc_attn_inject, ly.f_hc_attn_up, cur_b, inj_b,
+                                          pending_comb2 ? res_b : nullptr,
+                                          pending_comb2 ? out_b : nullptr,
+                                          pending_comb2 ? inj_b : nullptr,
+                                          pending_tap_dst, pending_tap_stride);
+                    pending_comb2 = false;
+                    pending_tap_dst = nullptr;
                 } else {
                     run_hc_mix_batch(B, res_b, ly.hc_attn_norm, ly.hc_attn_down_inject,
                                      ly.hc_attn_down, ly.hc_attn_inject, ly.hc_attn_up,
@@ -4081,27 +4740,40 @@ private:
                 if (tarkh_mode_) run_moe_batch_tarkh(l, ly, B, cur_b, out_b, is_last_prefill_chunk);
                 else            run_moe_batch_grouped(l, ly, B, cur_b, out_b);
 
-                auto th2 = pdet ? PClk::now() : PClk::time_point{};
-                auto do_comb2 = [&](int t0, int t1) {
-                    for (int t = t0; t < t1; ++t) {
-                        hc_combine_inplace(res_b + static_cast<size_t>(t) * HC_DIM, out_b + static_cast<size_t>(t) * H, inj_b + static_cast<size_t>(t) * HC);
+                const bool want_post_tap = (df2_n_taps_ > 0 && !df2_tap_block_input_ && df2_tap_slot_[l] >= 0);
+                if (tarkh_mode_ && l + 1 < cfg_.n_layer) {
+                    pending_comb2 = true;
+                    if (want_post_tap) {
+                        const int slot = df2_tap_slot_[l];
+                        pending_tap_stride = static_cast<size_t>(df2_n_taps_) * H;
+                        pending_tap_dst = batch_taps_.data() + static_cast<size_t>(b0) * pending_tap_stride + static_cast<size_t>(slot) * H;
+                    } else {
+                        pending_tap_dst = nullptr;
+                        pending_tap_stride = 0;
                     }
-                };
-                if (B >= 4) pool_->parallel_steal(B, 1, do_comb2);
-                else do_comb2(0, B);
-                if (pdet) prof_.b_hc_ms += pms(th2);
+                } else {
+                    auto th2 = pdet ? PClk::now() : PClk::time_point{};
+                    auto do_comb2 = [&](int t0, int t1) {
+                        for (int t = t0; t < t1; ++t) {
+                            hc_combine_inplace(res_b + static_cast<size_t>(t) * HC_DIM, out_b + static_cast<size_t>(t) * H, inj_b + static_cast<size_t>(t) * HC);
+                        }
+                    };
+                    if (B >= 4) pool_->parallel_steal(B, 1, do_comb2);
+                    else do_comb2(0, B);
+                    if (pdet) prof_.b_hc_ms += pms(th2);
 
-                if (df2_n_taps_ > 0 && !df2_tap_block_input_ && df2_tap_slot_[l] >= 0) {
-                    const int slot = df2_tap_slot_[l];
-                    const size_t row_stride = static_cast<size_t>(df2_n_taps_) * H;
-                    const float inv_hc = 1.0f / static_cast<float>(HC);
-                    for (int t = 0; t < B; ++t) {
-                        const float * rb = res_b + static_cast<size_t>(t) * HC_DIM;
-                        float * dst = batch_taps_.data() + static_cast<size_t>(b0 + t) * row_stride + static_cast<size_t>(slot) * H;
-                        for (int i = 0; i < H; ++i) {
-                            float s = 0.0f;
-                            for (int c = 0; c < HC; ++c) s += rb[static_cast<size_t>(c) * H + i];
-                            dst[i] = s * inv_hc;
+                    if (want_post_tap) {
+                        const int slot = df2_tap_slot_[l];
+                        const size_t row_stride = static_cast<size_t>(df2_n_taps_) * H;
+                        const float inv_hc = 1.0f / static_cast<float>(HC);
+                        for (int t = 0; t < B; ++t) {
+                            const float * rb = res_b + static_cast<size_t>(t) * HC_DIM;
+                            float * dst = batch_taps_.data() + static_cast<size_t>(b0 + t) * row_stride + static_cast<size_t>(slot) * H;
+                            for (int i = 0; i < H; ++i) {
+                                float s = 0.0f;
+                                for (int c = 0; c < HC; ++c) s += rb[static_cast<size_t>(c) * H + i];
+                                dst[i] = s * inv_hc;
+                            }
                         }
                     }
                 }
@@ -4255,6 +4927,10 @@ private:
             vk_moe_scratch_.release();
             vk_prefill_ran_ = false;
         }
+        if (vk_decode_active_) {
+            vk_decode_.mark_state_dirty();
+            vk_kv_synced_pos_ = pos_;
+        }
     }
 
     const GgufFile * gguf_ = nullptr;
@@ -4280,6 +4956,8 @@ private:
     bool exact_spec_greedy_ = true;
     int64_t tarkh_exact_pruned_tokens_ = 0;
     int64_t tarkh_exact_skipped_strips_ = 0;
+    int64_t tarkh_hot_hits_ = 0;
+    int64_t tarkh_cold_fallbacks_ = 0;
     std::vector<float> tarkh_logits_tmp_;
     std::vector<float> tarkh_moe_gu_tmp_;
     std::vector<float> tarkh_idx_qk_tmp_;
@@ -4936,6 +5614,87 @@ private:
     AdrenoVk vk_;
     bool vk_tarkh_active_ = false;
     bool vk_prefill_ran_ = false;
+    qc::Qwen4VkDecode vk_decode_;
+    qc::TarkhDeviceProfile device_profile_;
+    bool vk_decode_active_ = false;
+    bool vk_gpu_state_ahead_ = false;
+    bool vk_spec_verified_on_gpu_ = false;
+    int vk_kv_synced_pos_ = 0;
+    int vk_debug_stop_layer_ = -1;
+    std::vector<float> vk_batch_logits_flat_, vk_batch_hid_flat_;
+
+    bool can_use_vk_decode(int B, bool is_spec) const {
+        (void)is_spec;
+        if (!vk_decode_active_ || !tarkh_mode_) return false;
+        if (B <= 0 || B > qc::Qwen4VkDecode::kMaxB) return false;
+        if (use_paged_kv_ || use_mflash_kv_) return false;
+        if (opts_.moe_top_p > 0.0f && opts_.moe_top_p < 1.0f) return false;
+        return true;
+    }
+
+    void evict_tarkh_cpu_pages_for_vk() {
+#if defined(__linux__)
+        if (!vk_decode_active_) return;
+        const uint8_t * base = tarkh_file_.file_bytes();
+        const size_t fsz = tarkh_file_.file_size();
+        if (base && fsz > 0u) {
+            const size_t pg = 4096u;
+            const uintptr_t p0 = (reinterpret_cast<uintptr_t>(base) + pg - 1u) & ~(pg - 1u);
+            const uintptr_t p1 = (reinterpret_cast<uintptr_t>(base) + fsz) & ~(pg - 1u);
+            if (p1 > p0) {
+                (void)::madvise(reinterpret_cast<void *>(p0), static_cast<size_t>(p1 - p0), MADV_DONTNEED);
+            }
+        }
+#if defined(POSIX_FADV_DONTNEED)
+        if (tarkh_file_.fd() >= 0) {
+            (void)::posix_fadvise(tarkh_file_.fd(), 0, 0, POSIX_FADV_DONTNEED);
+        }
+#endif
+#endif
+    }
+
+    void init_vk_decode() {
+        vk_decode_active_ = false;
+        if (!tarkh_mode_ || use_paged_kv_ || use_mflash_kv_) return;
+        const bool kv_v_q4 = (!kv_caches_.empty() && kv_caches_[0].v_q4);
+        if (vk_decode_.init_weights(cfg_, layers_, rope_inv_freq_,
+                                    tarkh_has_hc_head_, tarkh_hc_head_norm_,
+                                    tarkh_hc_head_down_, tarkh_hc_head_up_,
+                                    tarkh_lm_head_, opts_.max_ctx, kv_v_q4,
+                                    df2_n_taps_, df2_tap_block_input_, df2_tap_slot_,
+                                    tarkh_file_.file_bytes(), tarkh_file_.file_size(),
+                                    tarkh_file_.fd())) {
+            vk_decode_active_ = true;
+            vk_gpu_state_ahead_ = false;
+            vk_spec_verified_on_gpu_ = false;
+            vk_kv_synced_pos_ = 0;
+            evict_tarkh_cpu_pages_for_vk();
+        }
+    }
+
+    void sync_vk_decode_from_cpu() {
+        if (!vk_decode_active_) return;
+        vk_decode_.sync_state_from_cpu(pos_, ple_hist_pos_, ple_conv_hist_,
+                                       ssm_state_, ssm_conv_state_,
+                                       cfg_.is_recr, full_attn_idx_, kv_caches_);
+        vk_kv_synced_pos_ = pos_;
+        // Drop CPU mmap pages warmed by prefill so GPU UMA VkQuantaPool owns RAM cleanly without kswapd pressure!
+        evict_tarkh_cpu_pages_for_vk();
+    }
+
+    void flush_vk_decode_to_cpu() {
+        if (!vk_decode_active_ || !vk_gpu_state_ahead_) return;
+        ensure_kv_capacity(pos_);
+        vk_decode_.sync_state_to_cpu(vk_kv_synced_pos_, pos_, ple_conv_hist_,
+                                     ssm_state_, ssm_conv_state_,
+                                     cfg_.is_recr, full_attn_idx_, kv_caches_);
+        vk_kv_synced_pos_ = pos_;
+        vk_gpu_state_ahead_ = false;
+    }
+
+public:
+    void set_vk_debug_stop_layer(int l) { vk_debug_stop_layer_ = l; }
+private:
     bool prefill_drop_cold_active_ = false;
     bool prefill_drop_cold_explicit_ = false;
     bool prefill_drop_cold_auto_allow_ = false;
@@ -6462,6 +7221,56 @@ private:
 #endif
     }
 
+    static inline float rmsnorm_1d_amax(const float * x, const float * __restrict w,
+                                        float * out, int n, float eps) {
+#if defined(__aarch64__)
+        float32x4_t s0 = vdupq_n_f32(0), s1 = vdupq_n_f32(0), s2 = vdupq_n_f32(0), s3 = vdupq_n_f32(0);
+        int i = 0;
+        for (; i + 15 < n; i += 16) {
+            float32x4_t a0 = vld1q_f32(x + i +  0), a1 = vld1q_f32(x + i +  4);
+            float32x4_t a2 = vld1q_f32(x + i +  8), a3 = vld1q_f32(x + i + 12);
+            s0 = vfmaq_f32(s0, a0, a0); s1 = vfmaq_f32(s1, a1, a1);
+            s2 = vfmaq_f32(s2, a2, a2); s3 = vfmaq_f32(s3, a3, a3);
+        }
+        float ss = vaddvq_f32(vaddq_f32(vaddq_f32(s0, s1), vaddq_f32(s2, s3)));
+        for (; i < n; ++i) ss += x[i] * x[i];
+        const float inv = 1.0f / std::sqrt(ss / n + eps);
+        const float32x4_t vinv = vdupq_n_f32(inv);
+        float32x4_t m0 = vdupq_n_f32(0), m1 = vdupq_n_f32(0), m2 = vdupq_n_f32(0), m3 = vdupq_n_f32(0);
+        i = 0;
+        for (; i + 15 < n; i += 16) {
+            float32x4_t y0 = vmulq_f32(vmulq_f32(vld1q_f32(x + i +  0), vinv), vld1q_f32(w + i +  0));
+            float32x4_t y1 = vmulq_f32(vmulq_f32(vld1q_f32(x + i +  4), vinv), vld1q_f32(w + i +  4));
+            float32x4_t y2 = vmulq_f32(vmulq_f32(vld1q_f32(x + i +  8), vinv), vld1q_f32(w + i +  8));
+            float32x4_t y3 = vmulq_f32(vmulq_f32(vld1q_f32(x + i + 12), vinv), vld1q_f32(w + i + 12));
+            vst1q_f32(out + i +  0, y0); vst1q_f32(out + i +  4, y1);
+            vst1q_f32(out + i +  8, y2); vst1q_f32(out + i + 12, y3);
+            m0 = vmaxq_f32(m0, vabsq_f32(y0)); m1 = vmaxq_f32(m1, vabsq_f32(y1));
+            m2 = vmaxq_f32(m2, vabsq_f32(y2)); m3 = vmaxq_f32(m3, vabsq_f32(y3));
+        }
+        float am = vmaxvq_f32(vmaxq_f32(vmaxq_f32(m0, m1), vmaxq_f32(m2, m3)));
+        for (; i < n; ++i) {
+            const float y = x[i] * inv * w[i];
+            out[i] = y;
+            const float ay = std::fabs(y);
+            if (ay > am) am = ay;
+        }
+        return am;
+#else
+        float ss = 0.0f;
+        for (int i = 0; i < n; ++i) ss += x[i] * x[i];
+        const float inv = 1.0f / std::sqrt(ss / n + eps);
+        float am = 0.0f;
+        for (int i = 0; i < n; ++i) {
+            const float y = x[i] * inv * w[i];
+            out[i] = y;
+            const float ay = std::fabs(y);
+            if (ay > am) am = ay;
+        }
+        return am;
+#endif
+    }
+
     // Wave 8: Cached Direct pread() PLE lookup (16 MiB RAM cache hits -> 0 syscalls; misses read 36B/72B from UFS!)
     void read_ple_embedding_pread(int32_t token_id, float * out_emb) {
         const int n_gram = cfg_.ple_ngram_size;
@@ -7281,14 +8090,70 @@ private:
         alignas(64) float s_r[kMaxDk];
 
         // Sweep 1 (READ-ONLY): load S[r] ONCE for all C tokens -> P[t][r]=dot(S[r], k_t) & Q_s[t][r]=dot(S[r], q_t)!
+        // Tarkh v2.1 Sprint-6B: Zero-s_r 4-token register-fused FP16->FP32 sweep (0-ULP bit-exact to 2-way ak0+ak1!).
         for (int r = 0; r < dk; ++r) {
 #if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
             const __fp16 * srow = S + r * dk;
-            for (int i = 0; i < dk; i += 8) {
-                const float16x8_t h = vld1q_f16(srow + i);
-                vst1q_f32(s_r + i + 0, vcvt_f32_f16(vget_low_f16(h)));
-                vst1q_f32(s_r + i + 4, vcvt_f32_f16(vget_high_f16(h)));
+            if (r + 2 < dk) __builtin_prefetch(S + (r + 2) * dk, 0, 0);
+            int t0 = 0;
+            for (; t0 + 3 < C; t0 += 4) {
+                const float * k0 = k_ptrs[t0 + 0], * q0 = q_ptrs[t0 + 0];
+                const float * k1 = k_ptrs[t0 + 1], * q1 = q_ptrs[t0 + 1];
+                const float * k2 = k_ptrs[t0 + 2], * q2 = q_ptrs[t0 + 2];
+                const float * k3 = k_ptrs[t0 + 3], * q3 = q_ptrs[t0 + 3];
+                float32x4_t ak00 = vdupq_n_f32(0), ak01 = vdupq_n_f32(0), aq00 = vdupq_n_f32(0), aq01 = vdupq_n_f32(0);
+                float32x4_t ak10 = vdupq_n_f32(0), ak11 = vdupq_n_f32(0), aq10 = vdupq_n_f32(0), aq11 = vdupq_n_f32(0);
+                float32x4_t ak20 = vdupq_n_f32(0), ak21 = vdupq_n_f32(0), aq20 = vdupq_n_f32(0), aq21 = vdupq_n_f32(0);
+                float32x4_t ak30 = vdupq_n_f32(0), ak31 = vdupq_n_f32(0), aq30 = vdupq_n_f32(0), aq31 = vdupq_n_f32(0);
+                for (int i = 0; i < dk; i += 8) {
+                    const float16x8_t h = vld1q_f16(srow + i);
+                    const float32x4_t sv0 = vcvt_f32_f16(vget_low_f16(h));
+                    const float32x4_t sv1 = vcvt_f32_f16(vget_high_f16(h));
+                    ak00 = vfmaq_f32(ak00, sv0, vld1q_f32(k0 + i)); ak01 = vfmaq_f32(ak01, sv1, vld1q_f32(k0 + i + 4));
+                    aq00 = vfmaq_f32(aq00, sv0, vld1q_f32(q0 + i)); aq01 = vfmaq_f32(aq01, sv1, vld1q_f32(q0 + i + 4));
+                    ak10 = vfmaq_f32(ak10, sv0, vld1q_f32(k1 + i)); ak11 = vfmaq_f32(ak11, sv1, vld1q_f32(k1 + i + 4));
+                    aq10 = vfmaq_f32(aq10, sv0, vld1q_f32(q1 + i)); aq11 = vfmaq_f32(aq11, sv1, vld1q_f32(q1 + i + 4));
+                    ak20 = vfmaq_f32(ak20, sv0, vld1q_f32(k2 + i)); ak21 = vfmaq_f32(ak21, sv1, vld1q_f32(k2 + i + 4));
+                    aq20 = vfmaq_f32(aq20, sv0, vld1q_f32(q2 + i)); aq21 = vfmaq_f32(aq21, sv1, vld1q_f32(q2 + i + 4));
+                    ak30 = vfmaq_f32(ak30, sv0, vld1q_f32(k3 + i)); ak31 = vfmaq_f32(ak31, sv1, vld1q_f32(k3 + i + 4));
+                    aq30 = vfmaq_f32(aq30, sv0, vld1q_f32(q3 + i)); aq31 = vfmaq_f32(aq31, sv1, vld1q_f32(q3 + i + 4));
+                }
+                U[t0 + 0][r] = vaddvq_f32(vaddq_f32(ak00, ak01)); Q_s[t0 + 0][r] = vaddvq_f32(vaddq_f32(aq00, aq01));
+                U[t0 + 1][r] = vaddvq_f32(vaddq_f32(ak10, ak11)); Q_s[t0 + 1][r] = vaddvq_f32(vaddq_f32(aq10, aq11));
+                U[t0 + 2][r] = vaddvq_f32(vaddq_f32(ak20, ak21)); Q_s[t0 + 2][r] = vaddvq_f32(vaddq_f32(aq20, aq21));
+                U[t0 + 3][r] = vaddvq_f32(vaddq_f32(ak30, ak31)); Q_s[t0 + 3][r] = vaddvq_f32(vaddq_f32(aq30, aq31));
             }
+            if (t0 + 1 < C) {
+                const float * k0 = k_ptrs[t0 + 0], * q0 = q_ptrs[t0 + 0];
+                const float * k1 = k_ptrs[t0 + 1], * q1 = q_ptrs[t0 + 1];
+                float32x4_t ak00 = vdupq_n_f32(0), ak01 = vdupq_n_f32(0), aq00 = vdupq_n_f32(0), aq01 = vdupq_n_f32(0);
+                float32x4_t ak10 = vdupq_n_f32(0), ak11 = vdupq_n_f32(0), aq10 = vdupq_n_f32(0), aq11 = vdupq_n_f32(0);
+                for (int i = 0; i < dk; i += 8) {
+                    const float16x8_t h = vld1q_f16(srow + i);
+                    const float32x4_t sv0 = vcvt_f32_f16(vget_low_f16(h));
+                    const float32x4_t sv1 = vcvt_f32_f16(vget_high_f16(h));
+                    ak00 = vfmaq_f32(ak00, sv0, vld1q_f32(k0 + i)); ak01 = vfmaq_f32(ak01, sv1, vld1q_f32(k0 + i + 4));
+                    aq00 = vfmaq_f32(aq00, sv0, vld1q_f32(q0 + i)); aq01 = vfmaq_f32(aq01, sv1, vld1q_f32(q0 + i + 4));
+                    ak10 = vfmaq_f32(ak10, sv0, vld1q_f32(k1 + i)); ak11 = vfmaq_f32(ak11, sv1, vld1q_f32(k1 + i + 4));
+                    aq10 = vfmaq_f32(aq10, sv0, vld1q_f32(q1 + i)); aq11 = vfmaq_f32(aq11, sv1, vld1q_f32(q1 + i + 4));
+                }
+                U[t0 + 0][r] = vaddvq_f32(vaddq_f32(ak00, ak01)); Q_s[t0 + 0][r] = vaddvq_f32(vaddq_f32(aq00, aq01));
+                U[t0 + 1][r] = vaddvq_f32(vaddq_f32(ak10, ak11)); Q_s[t0 + 1][r] = vaddvq_f32(vaddq_f32(aq10, aq11));
+                t0 += 2;
+            }
+            if (t0 < C) {
+                const float * kt = k_ptrs[t0], * qt = q_ptrs[t0];
+                float32x4_t ak0 = vdupq_n_f32(0), ak1 = vdupq_n_f32(0), aq0 = vdupq_n_f32(0), aq1 = vdupq_n_f32(0);
+                for (int i = 0; i < dk; i += 8) {
+                    const float16x8_t h = vld1q_f16(srow + i);
+                    const float32x4_t sv0 = vcvt_f32_f16(vget_low_f16(h));
+                    const float32x4_t sv1 = vcvt_f32_f16(vget_high_f16(h));
+                    ak0 = vfmaq_f32(ak0, sv0, vld1q_f32(kt + i)); ak1 = vfmaq_f32(ak1, sv1, vld1q_f32(kt + i + 4));
+                    aq0 = vfmaq_f32(aq0, sv0, vld1q_f32(qt + i)); aq1 = vfmaq_f32(aq1, sv1, vld1q_f32(qt + i + 4));
+                }
+                U[t0][r] = vaddvq_f32(vaddq_f32(ak0, ak1)); Q_s[t0][r] = vaddvq_f32(vaddq_f32(aq0, aq1));
+            }
+            continue;
 #else
             const float * srow = S + r * dk;
             std::memcpy(s_r, srow, static_cast<size_t>(dk) * sizeof(float));
@@ -7439,23 +8304,19 @@ private:
         for (int r = 0; r < dk; ++r) {
 #if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
             __fp16 * srow = S + r * dk;
+            if (r + 2 < dk) __builtin_prefetch(S + (r + 2) * dk, 1, 0);
             const float32x4_t vg = vdupq_n_f32(g_end);
             for (int i = 0; i < dk; i += 8) {
                 const float16x8_t h = vld1q_f16(srow + i);
-                vst1q_f32(s_r + i + 0, vmulq_f32(vcvt_f32_f16(vget_low_f16(h)), vg));
-                vst1q_f32(s_r + i + 4, vmulq_f32(vcvt_f32_f16(vget_high_f16(h)), vg));
-            }
-            for (int j = 0; j < C; ++j) {
-                const float32x4_t vw = vdupq_n_f32(U[j][r]);
-                const float * kj = k_ptrs[j];
-                for (int i = 0; i < dk; i += 8) {
-                    vst1q_f32(s_r + i + 0, vfmaq_f32(vld1q_f32(s_r + i + 0), vw, vld1q_f32(kj + i + 0)));
-                    vst1q_f32(s_r + i + 4, vfmaq_f32(vld1q_f32(s_r + i + 4), vw, vld1q_f32(kj + i + 4)));
+                float32x4_t v0 = vmulq_f32(vcvt_f32_f16(vget_low_f16(h)), vg);
+                float32x4_t v1 = vmulq_f32(vcvt_f32_f16(vget_high_f16(h)), vg);
+                for (int j = 0; j < C; ++j) {
+                    const float32x4_t vw = vdupq_n_f32(U[j][r]);
+                    const float * kj = k_ptrs[j] + i;
+                    v0 = vfmaq_f32(v0, vw, vld1q_f32(kj));
+                    v1 = vfmaq_f32(v1, vw, vld1q_f32(kj + 4));
                 }
-            }
-            for (int i = 0; i < dk; i += 8) {
-                vst1q_f16(srow + i, vcombine_f16(vcvt_f16_f32(vld1q_f32(s_r + i + 0)),
-                                                 vcvt_f16_f32(vld1q_f32(s_r + i + 4))));
+                vst1q_f16(srow + i, vcombine_f16(vcvt_f16_f32(v0), vcvt_f16_f32(v1)));
             }
 #elif defined(__aarch64__)
             float * srow = S + r * dk;
@@ -7688,11 +8549,50 @@ private:
         for (int r = 0; r < dk; ++r) {
 #if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
             const __fp16 * srow = S + r * dk;
-            for (int i = 0; i < dk; i += 8) {
-                const float16x8_t h = vld1q_f16(srow + i);
-                vst1q_f32(s_r + i + 0, vcvt_f32_f16(vget_low_f16(h)));
-                vst1q_f32(s_r + i + 4, vcvt_f32_f16(vget_high_f16(h)));
+            if (r + 2 < dk) __builtin_prefetch(S + (r + 2) * dk, 0, 0);
+            int t0 = 0;
+            for (; t0 + 3 < C; t0 += 4) {
+                const float * k0 = k_ptrs[t0 + 0], * k1 = k_ptrs[t0 + 1];
+                const float * k2 = k_ptrs[t0 + 2], * k3 = k_ptrs[t0 + 3];
+                float32x4_t a00 = vdupq_n_f32(0), a01 = vdupq_n_f32(0), a02 = vdupq_n_f32(0), a03 = vdupq_n_f32(0);
+                float32x4_t a10 = vdupq_n_f32(0), a11 = vdupq_n_f32(0), a12 = vdupq_n_f32(0), a13 = vdupq_n_f32(0);
+                float32x4_t a20 = vdupq_n_f32(0), a21 = vdupq_n_f32(0), a22 = vdupq_n_f32(0), a23 = vdupq_n_f32(0);
+                float32x4_t a30 = vdupq_n_f32(0), a31 = vdupq_n_f32(0), a32 = vdupq_n_f32(0), a33 = vdupq_n_f32(0);
+                for (int i = 0; i < dk; i += 16) {
+                    const float16x8_t h0 = vld1q_f16(srow + i);
+                    const float16x8_t h1 = vld1q_f16(srow + i + 8);
+                    const float32x4_t sv0 = vcvt_f32_f16(vget_low_f16(h0));
+                    const float32x4_t sv1 = vcvt_f32_f16(vget_high_f16(h0));
+                    const float32x4_t sv2 = vcvt_f32_f16(vget_low_f16(h1));
+                    const float32x4_t sv3 = vcvt_f32_f16(vget_high_f16(h1));
+                    a00 = vfmaq_f32(a00, sv0, vld1q_f32(k0 + i +  0)); a01 = vfmaq_f32(a01, sv1, vld1q_f32(k0 + i +  4));
+                    a02 = vfmaq_f32(a02, sv2, vld1q_f32(k0 + i +  8)); a03 = vfmaq_f32(a03, sv3, vld1q_f32(k0 + i + 12));
+                    a10 = vfmaq_f32(a10, sv0, vld1q_f32(k1 + i +  0)); a11 = vfmaq_f32(a11, sv1, vld1q_f32(k1 + i +  4));
+                    a12 = vfmaq_f32(a12, sv2, vld1q_f32(k1 + i +  8)); a13 = vfmaq_f32(a13, sv3, vld1q_f32(k1 + i + 12));
+                    a20 = vfmaq_f32(a20, sv0, vld1q_f32(k2 + i +  0)); a21 = vfmaq_f32(a21, sv1, vld1q_f32(k2 + i +  4));
+                    a22 = vfmaq_f32(a22, sv2, vld1q_f32(k2 + i +  8)); a23 = vfmaq_f32(a23, sv3, vld1q_f32(k2 + i + 12));
+                    a30 = vfmaq_f32(a30, sv0, vld1q_f32(k3 + i +  0)); a31 = vfmaq_f32(a31, sv1, vld1q_f32(k3 + i +  4));
+                    a32 = vfmaq_f32(a32, sv2, vld1q_f32(k3 + i +  8)); a33 = vfmaq_f32(a33, sv3, vld1q_f32(k3 + i + 12));
+                }
+                U[t0 + 0][r] = vaddvq_f32(vaddq_f32(vaddq_f32(a00, a01), vaddq_f32(a02, a03)));
+                U[t0 + 1][r] = vaddvq_f32(vaddq_f32(vaddq_f32(a10, a11), vaddq_f32(a12, a13)));
+                U[t0 + 2][r] = vaddvq_f32(vaddq_f32(vaddq_f32(a20, a21), vaddq_f32(a22, a23)));
+                U[t0 + 3][r] = vaddvq_f32(vaddq_f32(vaddq_f32(a30, a31), vaddq_f32(a32, a33)));
             }
+            for (; t0 < C; ++t0) {
+                const float * kt = k_ptrs[t0];
+                float32x4_t ak0 = vdupq_n_f32(0), ak1 = vdupq_n_f32(0), ak2 = vdupq_n_f32(0), ak3 = vdupq_n_f32(0);
+                for (int i = 0; i < dk; i += 16) {
+                    const float16x8_t h0 = vld1q_f16(srow + i);
+                    const float16x8_t h1 = vld1q_f16(srow + i + 8);
+                    ak0 = vfmaq_f32(ak0, vcvt_f32_f16(vget_low_f16(h0)),  vld1q_f32(kt + i +  0));
+                    ak1 = vfmaq_f32(ak1, vcvt_f32_f16(vget_high_f16(h0)), vld1q_f32(kt + i +  4));
+                    ak2 = vfmaq_f32(ak2, vcvt_f32_f16(vget_low_f16(h1)),  vld1q_f32(kt + i +  8));
+                    ak3 = vfmaq_f32(ak3, vcvt_f32_f16(vget_high_f16(h1)), vld1q_f32(kt + i + 12));
+                }
+                U[t0][r] = vaddvq_f32(vaddq_f32(vaddq_f32(ak0, ak1), vaddq_f32(ak2, ak3)));
+            }
+            continue;
 #else
             const float * srow = S + r * dk;
             std::memcpy(s_r, srow, static_cast<size_t>(dk) * sizeof(float));
@@ -7785,23 +8685,19 @@ private:
         for (int r = 0; r < dk; ++r) {
 #if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
             __fp16 * srow = S + r * dk;
+            if (r + 2 < dk) __builtin_prefetch(S + (r + 2) * dk, 1, 0);
             const float32x4_t vg = vdupq_n_f32(g_end);
             for (int i = 0; i < dk; i += 8) {
                 const float16x8_t h = vld1q_f16(srow + i);
-                vst1q_f32(s_r + i + 0, vmulq_f32(vcvt_f32_f16(vget_low_f16(h)), vg));
-                vst1q_f32(s_r + i + 4, vmulq_f32(vcvt_f32_f16(vget_high_f16(h)), vg));
-            }
-            for (int j = 0; j < C; ++j) {
-                const float32x4_t vw = vdupq_n_f32(U[j][r]);
-                const float * kj = k_ptrs[j];
-                for (int i = 0; i < dk; i += 8) {
-                    vst1q_f32(s_r + i + 0, vfmaq_f32(vld1q_f32(s_r + i + 0), vw, vld1q_f32(kj + i + 0)));
-                    vst1q_f32(s_r + i + 4, vfmaq_f32(vld1q_f32(s_r + i + 4), vw, vld1q_f32(kj + i + 4)));
+                float32x4_t v0 = vmulq_f32(vcvt_f32_f16(vget_low_f16(h)), vg);
+                float32x4_t v1 = vmulq_f32(vcvt_f32_f16(vget_high_f16(h)), vg);
+                for (int j = 0; j < C; ++j) {
+                    const float32x4_t vw = vdupq_n_f32(U[j][r]);
+                    const float * kj = k_ptrs[j] + i;
+                    v0 = vfmaq_f32(v0, vw, vld1q_f32(kj));
+                    v1 = vfmaq_f32(v1, vw, vld1q_f32(kj + 4));
                 }
-            }
-            for (int i = 0; i < dk; i += 8) {
-                vst1q_f16(srow + i, vcombine_f16(vcvt_f16_f32(vld1q_f32(s_r + i + 0)),
-                                                 vcvt_f16_f32(vld1q_f32(s_r + i + 4))));
+                vst1q_f16(srow + i, vcombine_f16(vcvt_f16_f32(v0), vcvt_f16_f32(v1)));
             }
 #elif defined(__aarch64__)
             float * srow = S + r * dk;
@@ -8697,16 +9593,15 @@ private:
 
             if (use_binkv_sparse) {
                 std::vector<GroupQ> gqs(static_cast<size_t>(n_groups));
-                if (static_cast<int>(mflash_step_sel_.size()) < n_groups) mflash_step_sel_.resize(static_cast<size_t>(n_groups));
-                mflash_step_sel_ok_.assign(static_cast<size_t>(n_groups), 0u);
+                std::vector<BinKvQueryQ8> q_bk_all(static_cast<size_t>(nh));
+                if (static_cast<int>(mflash_step_sel_.size()) < nkv) mflash_step_sel_.resize(static_cast<size_t>(nkv));
+                mflash_step_sel_ok_.assign(static_cast<size_t>(nkv), 0u);
                 const int bnw = kv.binkv.n_words;
 
-                // Stage 1: parallel Q-norm + RoPE + BinKV query encode + Top-K selection
+                // Stage 1a: parallel Q-norm + RoPE + BinKV query encode across all Q groups
                 pool_->parallel_steal(n_groups, 1, [&](int g0, int g1) {
-                    static thread_local BinKvQueryQ8 q_bk[4];
                     for (int gr = g0; gr < g1; ++gr) {
                         const int hbase = gr * 4;
-                        const int hk = hbase / gqa;
                         auto & gq = gqs[static_cast<size_t>(gr)];
                         for (int q = 0; q < 4; ++q) {
                             float * qh = attn_q_full_.data() + (hbase + q) * (2 * dh);
@@ -8717,30 +9612,50 @@ private:
                                 qh[i]        = x0 * c_tab[i] - x1 * s_tab[i];
                                 qh[i + half] = x0 * s_tab[i] + x1 * c_tab[i];
                             }
-                            binkv_encode_query_q8(qh, dh, q_bk[q], opts_.kv_binkv_q4);
+                            binkv_encode_query_q8(qh, dh, q_bk_all[static_cast<size_t>(hbase + q)], opts_.kv_binkv_q4);
                             quantize_q8_0(qh, gq.qq[q], dh);
                             for (int b = 0; b < nb_d; ++b) gq.dq[q][b] = fp16_to_fp32(gq.qq[q][b].d) * scale;
-                        }
-                        const bool ok_sel = mflash_blk_select_
-                            ? binkv_select_topk_blocks16_group(kv.binkv.head_bits(hk), kv.binkv.head_meta(hk),
-                                                               q_bk, 4, dh, bnw, seq_len, opts_.kv_sparse_k,
-                                                               mflash_step_sel_[static_cast<size_t>(gr)])
-                            : binkv_select_topk_tokens_group(kv.binkv.head_bits(hk), kv.binkv.head_meta(hk),
-                                                             q_bk, 4, dh, bnw, seq_len, opts_.kv_sparse_k,
-                                                             mflash_step_sel_[static_cast<size_t>(gr)]);
-                        if (ok_sel) {
-                            mflash_step_sel_ok_[static_cast<size_t>(gr)] = 1u;
                         }
                     }
                 });
 
-                // Stage 2: union all unique blocks across all groups
+                // Stage 1b (Tarkh v2.1 L1): Deduplicated BinKV scan ONCE per KV head hk across all gqa Q heads
+                // (cuts 128K B=1 BinKV scan traffic in half: 189 MB -> 94 MB!)
+                if (pool_ && pool_->n_threads() > 1 && nkv < pool_->n_threads()) {
+                    for (int hk = 0; hk < nkv; ++hk) {
+                        const BinKvQueryQ8 * q_hk = q_bk_all.data() + static_cast<size_t>(hk * gqa);
+                        const bool ok_sel = mflash_blk_select_
+                            ? binkv_select_topk_blocks16_group_parallel(kv.binkv.head_bits(hk), kv.binkv.head_meta(hk),
+                                                                        q_hk, gqa, dh, bnw, seq_len, opts_.kv_sparse_k,
+                                                                        mflash_step_sel_[static_cast<size_t>(hk)], pool_)
+                            : binkv_select_topk_tokens_group_parallel(kv.binkv.head_bits(hk), kv.binkv.head_meta(hk),
+                                                                      q_hk, gqa, dh, bnw, seq_len, opts_.kv_sparse_k,
+                                                                      mflash_step_sel_[static_cast<size_t>(hk)], pool_);
+                        if (ok_sel) mflash_step_sel_ok_[static_cast<size_t>(hk)] = 1u;
+                    }
+                } else {
+                    pool_->parallel_steal(nkv, 1, [&](int hk0, int hk1) {
+                        for (int hk = hk0; hk < hk1; ++hk) {
+                            const BinKvQueryQ8 * q_hk = q_bk_all.data() + static_cast<size_t>(hk * gqa);
+                            const bool ok_sel = mflash_blk_select_
+                                ? binkv_select_topk_blocks16_group(kv.binkv.head_bits(hk), kv.binkv.head_meta(hk),
+                                                                   q_hk, gqa, dh, bnw, seq_len, opts_.kv_sparse_k,
+                                                                   mflash_step_sel_[static_cast<size_t>(hk)])
+                                : binkv_select_topk_tokens_group(kv.binkv.head_bits(hk), kv.binkv.head_meta(hk),
+                                                                 q_hk, gqa, dh, bnw, seq_len, opts_.kv_sparse_k,
+                                                                 mflash_step_sel_[static_cast<size_t>(hk)]);
+                            if (ok_sel) mflash_step_sel_ok_[static_cast<size_t>(hk)] = 1u;
+                        }
+                    });
+                }
+
+                // Stage 2: union all unique blocks across all KV heads
                 bool all_ok = true;
                 const uint32_t ep = mflash_next_seen_epoch();
                 mflash_req_blks_.clear();
-                for (int gr = 0; gr < n_groups; ++gr) {
-                    if (!mflash_step_sel_ok_[static_cast<size_t>(gr)]) { all_ok = false; break; }
-                    const auto & sel = mflash_step_sel_[static_cast<size_t>(gr)];
+                for (int hk = 0; hk < nkv; ++hk) {
+                    if (!mflash_step_sel_ok_[static_cast<size_t>(hk)]) { all_ok = false; break; }
+                    const auto & sel = mflash_step_sel_[static_cast<size_t>(hk)];
                     mflash_add_tok_blocks(sel.data(), static_cast<int>(sel.size()), ep, mflash_req_blks_);
                 }
 
@@ -8757,7 +9672,7 @@ private:
                             for (int q = 0; q < 4; ++q) std::memset(acc[q], 0, static_cast<size_t>(dh) * sizeof(float));
                             float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
                             float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                            for (int t : mflash_step_sel_[static_cast<size_t>(gr)]) {
+                            for (int t : mflash_step_sel_[static_cast<size_t>(hk)]) {
                                 float sc[4];
                                 dot_q8_0_q8_0_nb_4q(nb_d, kv_mflash_.k_ptr_resident(kv_idx, t, hk),
                                                     gq.qq[0], gq.qq[1], gq.qq[2], gq.qq[3],
@@ -8790,20 +9705,26 @@ private:
                     // single-group slice streaming only if a single group alone exceeds max_hot_blks.
                     std::vector<int> probe_blks;
                     for (int gr_beg = 0; gr_beg < n_groups; ) {
-                        if (mflash_step_sel_ok_[static_cast<size_t>(gr_beg)]) {
+                        const int hk_beg = (gr_beg * 4) / gqa;
+                        if (mflash_step_sel_ok_[static_cast<size_t>(hk_beg)]) {
                             const uint32_t ep_g = mflash_next_seen_epoch();
                             mflash_req_blks_.clear();
-                            const auto & sel0 = mflash_step_sel_[static_cast<size_t>(gr_beg)];
+                            const auto & sel0 = mflash_step_sel_[static_cast<size_t>(hk_beg)];
                             mflash_add_tok_blocks(sel0.data(), static_cast<int>(sel0.size()), ep_g, mflash_req_blks_);
                             if (static_cast<int>(mflash_req_blks_.size()) <= max_hot_blks) {
                                 int gr_end = gr_beg + 1;
                                 const int cap = static_cast<int>(mflash_blk_seen_.size());
-                                while (gr_end < n_groups && mflash_step_sel_ok_[static_cast<size_t>(gr_end)]) {
+                                while (gr_end < n_groups && mflash_step_sel_ok_[static_cast<size_t>((gr_end * 4) / gqa)]) {
+                                    const int hk_end = (gr_end * 4) / gqa;
+                                    if (hk_end == ((gr_end - 1) * 4) / gqa) {
+                                        ++gr_end;
+                                        continue;
+                                    }
                                     const size_t prev_sz = mflash_req_blks_.size();
                                     probe_blks.clear();
                                     bool ovf = false;
                                     int prev_b = -1;
-                                    for (int t : mflash_step_sel_[static_cast<size_t>(gr_end)]) {
+                                    for (int t : mflash_step_sel_[static_cast<size_t>(hk_end)]) {
                                         const int b = t >> MFlashKvStore::kBlockShift;
                                         if (b == prev_b || b < 0 || b >= cap) continue;
                                         prev_b = b;
@@ -8834,7 +9755,7 @@ private:
                                         for (int q = 0; q < 4; ++q) std::memset(acc[q], 0, static_cast<size_t>(dh) * sizeof(float));
                                         float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
                                         float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                                        for (int t : mflash_step_sel_[static_cast<size_t>(gr)]) {
+                                        for (int t : mflash_step_sel_[static_cast<size_t>(hk)]) {
                                             float sc[4];
                                             dot_q8_0_q8_0_nb_4q(nb_d, kv_mflash_.k_ptr_resident(kv_idx, t, hk),
                                                                 gq.qq[0], gq.qq[1], gq.qq[2], gq.qq[3],
@@ -8898,8 +9819,8 @@ private:
                             if (v_q4) accum_q4_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv_mflash_.v4_ptr_resident(kv_idx, t, hk), w[0], w[1], w[2], w[3]);
                             else      accum_q8_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv_mflash_.v8_ptr_resident(kv_idx, t, hk), w[0], w[1], w[2], w[3]);
                         };
-                        if (mflash_step_sel_ok_[static_cast<size_t>(gr)]) {
-                            const auto & sel = mflash_step_sel_[static_cast<size_t>(gr)];
+                        if (mflash_step_sel_ok_[static_cast<size_t>(hk)]) {
+                            const auto & sel = mflash_step_sel_[static_cast<size_t>(hk)];
                             mflash_for_each_token_slice(kv_idx, sel.data(), static_cast<int>(sel.size()), max_hot_blks,
                                 [&](int i0, int i1) { for (int i = i0; i < i1; ++i) attend_t(sel[static_cast<size_t>(i)]); });
                         } else {
@@ -10343,10 +11264,38 @@ private:
         const float * knw = nullptr;
         int tarkh_a8_n = 0;
         if (tarkh_mode_) {
-            // Shared QuantInputA8 across q_proj, k_proj, v_proj (+ optional indexer.index_qk_proj)
-            tarkh_proj_1(ly.f_wq, x, attn_q_full_.data(), tarkh_a8_n);
-            tarkh_proj_1(ly.f_wk, x, attn_k_.data(),      tarkh_a8_n);
-            tarkh_proj_1(ly.f_wv, x, attn_v_.data(),      tarkh_a8_n);
+            // Tarkh v2.1 L1: Single-quantization + single-barrier fused Q+K+V dispatch (-20 barriers/tok!)
+            const bool can_fuse_qkv = pool_ && pool_->n_threads() > 1 &&
+                ly.f_wq.kind == qc::tarkh::StorageKind::TarkhVQ &&
+                ly.f_wk.kind == qc::tarkh::StorageKind::TarkhVQ &&
+                ly.f_wv.kind == qc::tarkh::StorageKind::TarkhVQ &&
+                ly.f_wq.tvq.rot_out <= 1 && ly.f_wk.tvq.rot_out <= 1 && ly.f_wv.tvq.rot_out <= 1 &&
+                (ly.f_wq.N & 3) == 0 && (ly.f_wk.N & 3) == 0 && (ly.f_wv.N & 3) == 0;
+            if (can_fuse_qkv) {
+                const qc::tarkh::QuantInputA8 * xq_q = tarkh_get_a8(ly.f_wq, x, tarkh_a8_n);
+                const qc::tarkh::QuantInputA8 * xq_k = tarkh_get_a8(ly.f_wk, x, tarkh_a8_n);
+                const qc::tarkh::QuantInputA8 * xq_v = tarkh_get_a8(ly.f_wv, x, tarkh_a8_n);
+                float * yq[1] = { attn_q_full_.data() };
+                float * yk[1] = { attn_k_.data() };
+                float * yv[1] = { attn_v_.data() };
+                const int uq = ly.f_wq.N / 4;
+                const int uk = ly.f_wk.N / 4;
+                const int uv = ly.f_wv.N / 4;
+                const int total_u = uq + uk + uv;
+                const int grain = std::max(4, total_u / (pool_->n_threads() * 8));
+                pool_->parallel_steal(total_u, grain, [&](int i0, int i1) {
+                    const int q0 = std::max(0, i0), q1 = std::min(uq, i1);
+                    if (q1 > q0) qc::tarkh::matmul_batch_q8(ly.f_wq.tvq, xq_q, 1, yq, nullptr, q0 * 4, q1 * 4);
+                    const int k0 = std::max(0, i0 - uq), k1 = std::min(uk, i1 - uq);
+                    if (k1 > k0) qc::tarkh::matmul_batch_q8(ly.f_wk.tvq, xq_k, 1, yk, nullptr, k0 * 4, k1 * 4);
+                    const int v0 = std::max(0, i0 - uq - uk), v1 = std::min(uv, i1 - uq - uk);
+                    if (v1 > v0) qc::tarkh::matmul_batch_q8(ly.f_wv.tvq, xq_v, 1, yv, nullptr, v0 * 4, v1 * 4);
+                });
+            } else {
+                tarkh_proj_1(ly.f_wq, x, attn_q_full_.data(), tarkh_a8_n);
+                tarkh_proj_1(ly.f_wk, x, attn_k_.data(),      tarkh_a8_n);
+                tarkh_proj_1(ly.f_wv, x, attn_v_.data(),      tarkh_a8_n);
+            }
             qnw = ly.f_q_norm.data();
             knw = ly.f_k_norm.data();
         } else {
@@ -10494,37 +11443,74 @@ private:
         } else if ((gqa & 3) == 0 && dh <= 256) {
             const int n_groups = nh / 4;
             if (use_binkv_sparse) {
-                pool_->parallel_steal(n_groups, 1, [&](int g0, int g1) {
+                // Tarkh v2.1 L1: Deduplicated BinKV scan ONCE per KV head hk across all gqa Q heads
+                // (cuts 128K B=1 BinKV scan traffic in half: 189 MB -> 94 MB!)
+                struct DenseGroupQ {
                     alignas(64) BlockQ8_0 qq[4][8];
                     float dq[4][8];
-                    alignas(64) float acc[4][256];
-                    static thread_local std::vector<int> tl_sel;
-                    const int bnw = kv.binkv.n_words;
+                    const float * gh[4];
+                };
+                std::vector<DenseGroupQ> gqs(static_cast<size_t>(n_groups));
+                std::vector<BinKvQueryQ8> q_bk_all(static_cast<size_t>(nh));
+                std::vector<std::vector<int>> kv_sels(static_cast<size_t>(nkv));
+                std::vector<uint8_t> kv_sel_ok(static_cast<size_t>(nkv), 0u);
+                const int bnw = kv.binkv.n_words;
+
+                pool_->parallel_steal(n_groups, 1, [&](int g0, int g1) {
                     for (int gr = g0; gr < g1; ++gr) {
                         const int hbase = gr * 4;
-                        const int hk = hbase / gqa;
-                        const float * gh[4];
-                        static thread_local BinKvQueryQ8 q_bk[4];
+                        auto & gq = gqs[static_cast<size_t>(gr)];
                         for (int q = 0; q < 4; ++q) {
                             float * qh = attn_q_full_.data() + (hbase + q) * (2 * dh);
-                            gh[q] = qh + dh;
+                            gq.gh[q] = qh + dh;
                             rmsnorm_1d(qh, qnw, qh, dh, cfg_.rms_eps);
                             for (int i = 0; i < half; ++i) {
                                 const float x0 = qh[i], x1 = qh[i + half];
                                 qh[i]        = x0 * c_tab[i] - x1 * s_tab[i];
                                 qh[i + half] = x0 * s_tab[i] + x1 * c_tab[i];
                             }
-                            binkv_encode_query_q8(qh, dh, q_bk[q], opts_.kv_binkv_q4);
-                            quantize_q8_0(qh, qq[q], dh);
-                            for (int b = 0; b < nb_d; ++b) dq[q][b] = fp16_to_fp32(qq[q][b].d) * scale;
-                            std::memset(acc[q], 0, static_cast<size_t>(dh) * sizeof(float));
+                            binkv_encode_query_q8(qh, dh, q_bk_all[static_cast<size_t>(hbase + q)], opts_.kv_binkv_q4);
+                            quantize_q8_0(qh, gq.qq[q], dh);
+                            for (int b = 0; b < nb_d; ++b) gq.dq[q][b] = fp16_to_fp32(gq.qq[q][b].d) * scale;
                         }
+                    }
+                });
+
+                if (pool_ && pool_->n_threads() > 1 && nkv < pool_->n_threads()) {
+                    for (int hk = 0; hk < nkv; ++hk) {
+                        if (binkv_select_topk_tokens_group_parallel(
+                                kv.binkv.head_bits(hk), kv.binkv.head_meta(hk),
+                                q_bk_all.data() + static_cast<size_t>(hk * gqa), gqa, dh, bnw,
+                                seq_len, opts_.kv_sparse_k, kv_sels[static_cast<size_t>(hk)], pool_)) {
+                            kv_sel_ok[static_cast<size_t>(hk)] = 1u;
+                        }
+                    }
+                } else {
+                    pool_->parallel_steal(nkv, 1, [&](int hk0, int hk1) {
+                        for (int hk = hk0; hk < hk1; ++hk) {
+                            if (binkv_select_topk_tokens_group(
+                                    kv.binkv.head_bits(hk), kv.binkv.head_meta(hk),
+                                    q_bk_all.data() + static_cast<size_t>(hk * gqa), gqa, dh, bnw,
+                                    seq_len, opts_.kv_sparse_k, kv_sels[static_cast<size_t>(hk)])) {
+                                kv_sel_ok[static_cast<size_t>(hk)] = 1u;
+                            }
+                        }
+                    });
+                }
+
+                pool_->parallel_steal(n_groups, 1, [&](int g0, int g1) {
+                    alignas(64) float acc[4][256];
+                    for (int gr = g0; gr < g1; ++gr) {
+                        const int hbase = gr * 4;
+                        const int hk = hbase / gqa;
+                        const auto & gq = gqs[static_cast<size_t>(gr)];
+                        for (int q = 0; q < 4; ++q) std::memset(acc[q], 0, static_cast<size_t>(dh) * sizeof(float));
                         float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
                         float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
                         auto attend_t = [&](int t) {
                             float sc[4];
-                            dot_q8_0_q8_0_nb_4q(nb_d, kv.k_ptr(t, hk), qq[0], qq[1], qq[2], qq[3],
-                                                dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
+                            dot_q8_0_q8_0_nb_4q(nb_d, kv.k_ptr(t, hk), gq.qq[0], gq.qq[1], gq.qq[2], gq.qq[3],
+                                                gq.dq[0], gq.dq[1], gq.dq[2], gq.dq[3], sc[0], sc[1], sc[2], sc[3]);
                             float w[4];
                             for (int q = 0; q < 4; ++q) {
                                 if (sc[q] > m[q]) {
@@ -10543,9 +11529,8 @@ private:
                             if (kv.v_q4) accum_q4_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v4_ptr(t, hk), w[0], w[1], w[2], w[3]);
                             else         accum_q8_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv.v_ptr(t, hk),  w[0], w[1], w[2], w[3]);
                         };
-                        if (binkv_select_topk_tokens_group(kv.binkv.head_bits(hk), kv.binkv.head_meta(hk),
-                                                           q_bk, 4, dh, bnw, seq_len, opts_.kv_sparse_k, tl_sel)) {
-                            for (int t : tl_sel) attend_t(t);
+                        if (kv_sel_ok[static_cast<size_t>(hk)]) {
+                            for (int t : kv_sels[static_cast<size_t>(hk)]) attend_t(t);
                         } else {
                             for (int t = 0; t < seq_len; ++t) attend_t(t);
                         }
@@ -10555,10 +11540,10 @@ private:
 #if defined(__aarch64__)
                             const float32x4_t vi = vdupq_n_f32(inv_e);
                             for (int i = 0; i < dh; i += 4) {
-                                vst1q_f32(oh + i, vmulq_f32(vmulq_f32(vld1q_f32(acc[q] + i), vi), neon_sigmoid_f32x4(vld1q_f32(gh[q] + i))));
+                                vst1q_f32(oh + i, vmulq_f32(vmulq_f32(vld1q_f32(acc[q] + i), vi), neon_sigmoid_f32x4(vld1q_f32(gq.gh[q] + i))));
                             }
 #else
-                            for (int i = 0; i < dh; ++i) oh[i] = acc[q][i] * inv_e * sigmoid_f(gh[q][i]);
+                            for (int i = 0; i < dh; ++i) oh[i] = acc[q][i] * inv_e * sigmoid_f(gq.gh[q][i]);
 #endif
                         }
                     }
@@ -10890,9 +11875,54 @@ private:
         const float * knw = nullptr;
         int tarkh_a8_n = 0;
         if (tarkh_mode_) {
-            tarkh_proj_batch(ly.f_wq, B, cur_b, H, q_b, q_dim,  tarkh_a8_n);
-            tarkh_proj_batch(ly.f_wk, B, cur_b, H, k_b, kv_dim, tarkh_a8_n);
-            tarkh_proj_batch(ly.f_wv, B, cur_b, H, v_b, kv_dim, tarkh_a8_n);
+            // Tarkh v2.1 L1: Single-quantization + single-barrier fused Q+K+V dispatch (-20 barriers/rd!)
+            const bool can_fuse_qkv = pool_ && pool_->n_threads() > 1 &&
+                !(B >= 32 && ly.f_wq.vk_prefill) &&
+                ly.f_wq.kind == qc::tarkh::StorageKind::TarkhVQ &&
+                ly.f_wk.kind == qc::tarkh::StorageKind::TarkhVQ &&
+                ly.f_wv.kind == qc::tarkh::StorageKind::TarkhVQ &&
+                ly.f_wq.tvq.rot_out <= 1 && ly.f_wk.tvq.rot_out <= 1 && ly.f_wv.tvq.rot_out <= 1 &&
+                (ly.f_wq.N & 3) == 0 && (ly.f_wk.N & 3) == 0 && (ly.f_wv.N & 3) == 0;
+            if (can_fuse_qkv) {
+                const qc::tarkh::QuantInputA8 * xqs_q = tarkh_get_a8_batch(ly.f_wq, B, cur_b, H, tarkh_a8_n);
+                const qc::tarkh::QuantInputA8 * xqs_k = tarkh_get_a8_batch(ly.f_wk, B, cur_b, H, tarkh_a8_n);
+                const qc::tarkh::QuantInputA8 * xqs_v = tarkh_get_a8_batch(ly.f_wv, B, cur_b, H, tarkh_a8_n);
+                float * yq_stack[64], * yk_stack[64], * yv_stack[64];
+                std::vector<float *> yq_heap, yk_heap, yv_heap;
+                float ** yq = yq_stack, ** yk = yk_stack, ** yv = yv_stack;
+                if (B > 64) {
+                    yq_heap.resize(static_cast<size_t>(B));
+                    yk_heap.resize(static_cast<size_t>(B));
+                    yv_heap.resize(static_cast<size_t>(B));
+                    yq = yq_heap.data(); yk = yk_heap.data(); yv = yv_heap.data();
+                }
+                for (int t = 0; t < B; ++t) {
+                    yq[t] = q_b + static_cast<size_t>(t) * q_dim;
+                    yk[t] = k_b + static_cast<size_t>(t) * kv_dim;
+                    yv[t] = v_b + static_cast<size_t>(t) * kv_dim;
+                }
+                qc::tarkh::TvqPreparedBatch pq, pk, pv;
+                pq.prepare(ly.f_wq.tvq, xqs_q, B);
+                pk.prepare(ly.f_wk.tvq, xqs_k, B);
+                pv.prepare(ly.f_wv.tvq, xqs_v, B);
+                const int uq = ly.f_wq.N / 4;
+                const int uk = ly.f_wk.N / 4;
+                const int uv = ly.f_wv.N / 4;
+                const int total_u = uq + uk + uv;
+                const int grain = std::max(4, total_u / (pool_->n_threads() * 8));
+                pool_->parallel_steal(total_u, grain, [&](int i0, int i1) {
+                    const int q0 = std::max(0, i0), q1 = std::min(uq, i1);
+                    if (q1 > q0) pq.eval_rows(ly.f_wq.tvq, q0 * 4, q1 * 4, yq);
+                    const int k0 = std::max(0, i0 - uq), k1 = std::min(uk, i1 - uq);
+                    if (k1 > k0) pk.eval_rows(ly.f_wk.tvq, k0 * 4, k1 * 4, yk);
+                    const int v0 = std::max(0, i0 - uq - uk), v1 = std::min(uv, i1 - uq - uk);
+                    if (v1 > v0) pv.eval_rows(ly.f_wv.tvq, v0 * 4, v1 * 4, yv);
+                });
+            } else {
+                tarkh_proj_batch(ly.f_wq, B, cur_b, H, q_b, q_dim,  tarkh_a8_n);
+                tarkh_proj_batch(ly.f_wk, B, cur_b, H, k_b, kv_dim, tarkh_a8_n);
+                tarkh_proj_batch(ly.f_wv, B, cur_b, H, v_b, kv_dim, tarkh_a8_n);
+            }
             qnw = ly.f_q_norm.data();
             knw = ly.f_k_norm.data();
         } else {
@@ -13836,10 +14866,13 @@ private:
                     ykp[t] = key_b + static_cast<size_t>(t) * HC_DIM;
                     yvp[t] = val_b + static_cast<size_t>(t) * H;
                 }
+                qc::tarkh::TvqPreparedBatch pk, pv;
+                pk.prepare(ly.f_ple_key.tvq, xqs, B);
+                pv.prepare(ly.f_ple_value.tvq, xqs, B);
                 const int nk = ly.f_ple_key.N, nv = ly.f_ple_value.N;
                 pool_->parallel_steal(nk + nv, 64, [&](int r0, int r1) {
-                    if (r0 < nk) qc::tarkh::matmul_batch_q8(ly.f_ple_key.tvq, xqs, B, ykp, nullptr, r0, std::min(r1, nk));
-                    if (r1 > nk) qc::tarkh::matmul_batch_q8(ly.f_ple_value.tvq, xqs, B, yvp, nullptr, std::max(0, r0 - nk), r1 - nk);
+                    if (r0 < nk) pk.eval_rows(ly.f_ple_key.tvq, r0, std::min(r1, nk), ykp);
+                    if (r1 > nk) pv.eval_rows(ly.f_ple_value.tvq, std::max(0, r0 - nk), r1 - nk, yvp);
                 });
             } else {
                 tarkh_proj_batch(ly.f_ple_key,   B, emb_b, ple_dim, key_b, HC_DIM, n_a8);
@@ -13860,16 +14893,21 @@ private:
         const int ring_len = (kern - 1) * dil + 1;
 
         if (spec_recording_) spec_rec_ple_.resize(static_cast<size_t>(B) * HC_DIM);
-        std::vector<float> gated_b(static_cast<size_t>(B) * HC_DIM);
-        std::vector<float> normed_b(static_cast<size_t>(B) * HC_DIM);
+        static thread_local std::vector<float> tl_gated_b, tl_normed_b;
+        const size_t need_ple_b = static_cast<size_t>(B) * static_cast<size_t>(HC_DIM);
+        if (tl_gated_b.size() < need_ple_b) tl_gated_b.resize(need_ple_b);
+        if (tl_normed_b.size() < need_ple_b) tl_normed_b.resize(need_ple_b);
+        float * gated_b_ptr = tl_gated_b.data();
+        float * normed_b_ptr = tl_normed_b.data();
         auto do_ple_gate = [&](int t0, int t1) {
-            std::vector<float> qry(static_cast<size_t>(HC_DIM));
+            static thread_local std::vector<float> qry;
+            if (static_cast<int>(qry.size()) < HC_DIM) qry.resize(static_cast<size_t>(HC_DIM));
             for (int t = t0; t < t1; ++t) {
                 float * key = key_b + static_cast<size_t>(t) * HC_DIM;
                 const float * val = val_b + static_cast<size_t>(t) * H;
                 const float * res_hc = res_b + static_cast<size_t>(t) * HC_DIM;
-                float * gated = gated_b.data() + static_cast<size_t>(t) * HC_DIM;
-                float * normed = normed_b.data() + static_cast<size_t>(t) * HC_DIM;
+                float * gated = gated_b_ptr + static_cast<size_t>(t) * HC_DIM;
+                float * normed = normed_b_ptr + static_cast<size_t>(t) * HC_DIM;
                 for (int c = 0; c < HC; ++c) {
                     rmsnorm_1d(key + c * H,    wk + c * H, key + c * H,        H, cfg_.rms_eps);
                     rmsnorm_1d(res_hc + c * H, wq + c * H, qry.data() + c * H, H, cfg_.rms_eps);
@@ -13890,8 +14928,8 @@ private:
 
         for (int t = 0; t < B; ++t) {
             float * res_hc = res_b + static_cast<size_t>(t) * HC_DIM;
-            const float * gated = gated_b.data() + static_cast<size_t>(t) * HC_DIM;
-            const float * normed = normed_b.data() + static_cast<size_t>(t) * HC_DIM;
+            const float * gated = gated_b_ptr + static_cast<size_t>(t) * HC_DIM;
+            const float * normed = normed_b_ptr + static_cast<size_t>(t) * HC_DIM;
             if (spec_tree_mode_) {
                 const int dep = tree_depth_[static_cast<size_t>(t)];
                 const int * ancs = tree_anc_list_.data() + static_cast<size_t>(t) * 64u;
@@ -13909,6 +14947,28 @@ private:
                         }
                     }
                 }
+#if defined(__aarch64__)
+                int ch = 0;
+                for (; ch + 3 < HC_DIM; ch += 4) {
+                    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+                    for (int k = 0; k < kern; ++k) {
+                        if (tap_ptr[k]) {
+                            a0 += wconv[(ch + 0) * kern + k] * tap_ptr[k][ch + 0];
+                            a1 += wconv[(ch + 1) * kern + k] * tap_ptr[k][ch + 1];
+                            a2 += wconv[(ch + 2) * kern + k] * tap_ptr[k][ch + 2];
+                            a3 += wconv[(ch + 3) * kern + k] * tap_ptr[k][ch + 3];
+                        }
+                    }
+                    const float tmp[4] = { a0, a1, a2, a3 };
+                    const float32x4_t sv = neon_silu_f32x4(vld1q_f32(tmp));
+                    vst1q_f32(res_hc + ch, vaddq_f32(vld1q_f32(res_hc + ch), vaddq_f32(vld1q_f32(gated + ch), sv)));
+                }
+                for (; ch < HC_DIM; ++ch) {
+                    float acc = 0.0f;
+                    for (int k = 0; k < kern; ++k) if (tap_ptr[k]) acc += wconv[ch * kern + k] * tap_ptr[k][ch];
+                    res_hc[ch] += gated[ch] + silu_f(acc);
+                }
+#else
                 for (int ch = 0; ch < HC_DIM; ++ch) {
                     float acc = 0.0f;
                     for (int k = 0; k < kern; ++k) {
@@ -13916,21 +14976,49 @@ private:
                     }
                     res_hc[ch] += gated[ch] + silu_f(acc);
                 }
+#endif
             } else {
                 const int cur_slot = ple_hist_pos_ % ring_len;
                 std::memcpy(ple_conv_hist_.data() + static_cast<size_t>(cur_slot) * HC_DIM, normed,
                             static_cast<size_t>(HC_DIM) * sizeof(float));
+                const float * tap_ptr[8] = {};
+                for (int k = 0; k < kern; ++k) {
+                    const int back = (kern - 1 - k) * dil;
+                    if (ple_hist_pos_ >= back) {
+                        const int slot = (ple_hist_pos_ - back) % ring_len;
+                        tap_ptr[k] = ple_conv_hist_.data() + static_cast<size_t>(slot) * HC_DIM;
+                    }
+                }
+#if defined(__aarch64__)
+                int ch = 0;
+                for (; ch + 3 < HC_DIM; ch += 4) {
+                    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+                    for (int k = 0; k < kern; ++k) {
+                        if (tap_ptr[k]) {
+                            a0 += wconv[(ch + 0) * kern + k] * tap_ptr[k][ch + 0];
+                            a1 += wconv[(ch + 1) * kern + k] * tap_ptr[k][ch + 1];
+                            a2 += wconv[(ch + 2) * kern + k] * tap_ptr[k][ch + 2];
+                            a3 += wconv[(ch + 3) * kern + k] * tap_ptr[k][ch + 3];
+                        }
+                    }
+                    const float tmp[4] = { a0, a1, a2, a3 };
+                    const float32x4_t sv = neon_silu_f32x4(vld1q_f32(tmp));
+                    vst1q_f32(res_hc + ch, vaddq_f32(vld1q_f32(res_hc + ch), vaddq_f32(vld1q_f32(gated + ch), sv)));
+                }
+                for (; ch < HC_DIM; ++ch) {
+                    float acc = 0.0f;
+                    for (int k = 0; k < kern; ++k) if (tap_ptr[k]) acc += wconv[ch * kern + k] * tap_ptr[k][ch];
+                    res_hc[ch] += gated[ch] + silu_f(acc);
+                }
+#else
                 for (int ch = 0; ch < HC_DIM; ++ch) {
                     float acc = 0.0f;
                     for (int k = 0; k < kern; ++k) {
-                        const int back = (kern - 1 - k) * dil;
-                        if (ple_hist_pos_ >= back) {
-                            const int slot = (ple_hist_pos_ - back) % ring_len;
-                            acc += wconv[ch * kern + k] * ple_conv_hist_[static_cast<size_t>(slot) * HC_DIM + ch];
-                        }
+                        if (tap_ptr[k]) acc += wconv[ch * kern + k] * tap_ptr[k][ch];
                     }
                     res_hc[ch] += gated[ch] + silu_f(acc);
                 }
+#endif
                 ple_hist_pos_ += 1;
             }
         }
@@ -13943,19 +15031,91 @@ private:
                          float * out_mixed, float * out_inj) {
         const int H = cfg_.n_embd;
         const int HC = cfg_.hc_count;
+        const int HC_DIM = HC * H;
         const float inv_hc = 1.0f / static_cast<float>(HC);
 
         for (int c = 0; c < HC; ++c) {
             rmsnorm_1d(res_hc + c * H, wn + c * H, hc_xn_.data() + c * H, H, cfg_.rms_eps);
         }
         int n_a8 = 0;
-        tarkh_proj_1(w_down, hc_xn_.data(), hc_lo_inj_.data(), n_a8);
-        for (int i = 0; i < cfg_.hc_lr; ++i) hc_lo_inj_[static_cast<size_t>(i)] = silu_f(hc_lo_inj_[static_cast<size_t>(i)] * inv_hc);
-        if (out_inj && w_inj && w_inj->valid()) {
-            tarkh_proj_1(*w_inj, hc_xn_.data(), out_inj, n_a8);
-            for (int c = 0; c < HC; ++c) out_inj[c] *= inv_hc;
+        const bool do_inj = (out_inj && w_inj && w_inj->valid());
+        // Tarkh v2.1 L1: Fuse w_down ([16, 8192]) + w_inj ([4, 8192]) exact_i8 into ONE quantize_row_i8
+        // and ONE parallel_steal barrier (-80 barriers/tok & -80 redundant quantize_row_i8 calls in B=1!).
+        const bool can_fuse_down_inj_i8 = do_inj && HC_DIM <= 16384 &&
+            w_down.kind == qc::tarkh::StorageKind::Exact && !w_down.exact_i8.empty() &&
+            w_inj->kind == qc::tarkh::StorageKind::Exact && !w_inj->exact_i8.empty() &&
+            w_down.K == HC_DIM && w_inj->K == HC_DIM;
+        if (can_fuse_down_inj_i8) {
+            alignas(64) int8_t xq[16384];
+            const float xsc = qwen4_tarkh_detail::TarkhLinear::quantize_row_i8(hc_xn_.data(), HC_DIM, xq);
+            const int nd = w_down.N;
+            const int ni = w_inj->N;
+            const int total_r = nd + ni;
+            auto work = [&](int r0, int r1) {
+                for (int r = r0; r < r1; ++r) {
+                    if (r < nd) {
+                        const int8_t * w = w_down.exact_i8.data() + static_cast<size_t>(r) * static_cast<size_t>(HC_DIM);
+                        const int32_t s = qwen4_tarkh_detail::TarkhLinear::dot_i8_i8_exact(w, xq, HC_DIM);
+                        hc_lo_inj_[static_cast<size_t>(r)] = silu_f((static_cast<float>(s) * (w_down.exact_i8_scale[static_cast<size_t>(r)] * xsc)) * inv_hc);
+                    } else {
+                        const int c = r - nd;
+                        const int8_t * w = w_inj->exact_i8.data() + static_cast<size_t>(c) * static_cast<size_t>(HC_DIM);
+                        const int32_t s = qwen4_tarkh_detail::TarkhLinear::dot_i8_i8_exact(w, xq, HC_DIM);
+                        out_inj[c] = (static_cast<float>(s) * (w_inj->exact_i8_scale[static_cast<size_t>(c)] * xsc)) * inv_hc;
+                    }
+                }
+            };
+            if (pool_ && pool_->n_threads() > 1 && total_r >= 16) {
+                pool_->parallel_steal(total_r, std::max(1, total_r / (pool_->n_threads() * 4)), work);
+            } else {
+                work(0, total_r);
+            }
+        } else {
+            tarkh_proj_1(w_down, hc_xn_.data(), hc_lo_inj_.data(), n_a8);
+            for (int i = 0; i < cfg_.hc_lr; ++i) hc_lo_inj_[static_cast<size_t>(i)] = silu_f(hc_lo_inj_[static_cast<size_t>(i)] * inv_hc);
+            if (do_inj) {
+                tarkh_proj_1(*w_inj, hc_xn_.data(), out_inj, n_a8);
+                for (int c = 0; c < HC; ++c) out_inj[c] *= inv_hc;
+            }
         }
         int n_a8_up = 0;
+        // Tarkh v2.1 L1: Port single-barrier fused HC w_up + parallel sigmoid*xn mix to B=1
+        // (parallelizes 655K sigmoid_f/tok across all cores while hc_gate_ stays L1-hot!).
+        const bool can_fuse_up_mix = pool_ && pool_->n_threads() > 1 && HC == 4 && (H & 3) == 0 &&
+            w_up.kind == qc::tarkh::StorageKind::TarkhVQ && w_up.N == HC_DIM && w_up.tvq.rot_out <= 1;
+        if (can_fuse_up_mix) {
+            if (const qc::tarkh::QuantInputA8 * xq_up = tarkh_get_a8(w_up, hc_lo_inj_.data(), n_a8_up)) {
+                float * yg[1] = { hc_gate_.data() };
+                const float * xn = hc_xn_.data();
+                const float * gt = hc_gate_.data();
+                qc::tarkh::TvqPreparedBatch pup;
+                pup.prepare(w_up.tvq, xq_up, 1);
+                pool_->parallel_steal(H, 64, [&](int i0, int i1) {
+                    for (int c = 0; c < 4; ++c) {
+                        pup.eval_rows(w_up.tvq, c * H + i0, c * H + i1, yg);
+                    }
+#if defined(__aarch64__)
+                    const float32x4_t v_inv = vdupq_n_f32(inv_hc);
+                    for (int i = i0; i < i1; i += 4) {
+                        float32x4_t s = vmulq_f32(vld1q_f32(xn + 0 * H + i), neon_sigmoid_f32x4(vld1q_f32(gt + 0 * H + i)));
+                        s = vfmaq_f32(s, vld1q_f32(xn + 1 * H + i), neon_sigmoid_f32x4(vld1q_f32(gt + 1 * H + i)));
+                        s = vfmaq_f32(s, vld1q_f32(xn + 2 * H + i), neon_sigmoid_f32x4(vld1q_f32(gt + 2 * H + i)));
+                        s = vfmaq_f32(s, vld1q_f32(xn + 3 * H + i), neon_sigmoid_f32x4(vld1q_f32(gt + 3 * H + i)));
+                        vst1q_f32(out_mixed + i, vmulq_f32(s, v_inv));
+                    }
+#else
+                    for (int i = i0; i < i1; ++i) {
+                        float s = xn[0 * H + i] * sigmoid_f(gt[0 * H + i])
+                                + xn[1 * H + i] * sigmoid_f(gt[1 * H + i])
+                                + xn[2 * H + i] * sigmoid_f(gt[2 * H + i])
+                                + xn[3 * H + i] * sigmoid_f(gt[3 * H + i]);
+                        out_mixed[i] = s * inv_hc;
+                    }
+#endif
+                });
+                return;
+            }
+        }
         tarkh_proj_1(w_up, hc_lo_inj_.data(), hc_gate_.data(), n_a8_up);
 #if defined(__aarch64__)
         if (HC == 4 && (H & 3) == 0) {
@@ -13990,7 +15150,8 @@ private:
                                const qwen4_tarkh_detail::TarkhLinear & w_up,
                                float * out_mixed_b, float * out_inj_b,
                                float * mut_res_b = nullptr, const float * add_out_b = nullptr,
-                               const float * add_inj_b = nullptr) {
+                               const float * add_inj_b = nullptr,
+                               float * pre_tap_dst = nullptr, size_t pre_tap_stride = 0) {
         const int H = cfg_.n_embd;
         const int HC = cfg_.hc_count;
         const int HC_DIM = HC * H;
@@ -14014,42 +15175,95 @@ private:
         }
         const bool down_need_2d = down_a8 && w_down.needs_tvq2d();
         const bool down_need_hbcq = down_a8 && w_down.needs_hbcq();
-        // Tarkh-Turbo v16.14: Fuse optional hc_combine_inplace + HC RMSNorm + inline INT8/FP32 block_inject
-        // + w_down A8 rotation/quantize per token while res_b[t] & xn_b[t] (32 KB) stay 100% L1D-resident!
+        // Tarkh-Turbo v16.14 + v2.1 L1: Fuse optional hc_combine_inplace (+ optional DF2 tap) + HC RMSNorm
+        // + inline INT8/FP32 block_inject + w_down A8 rotation/quantize while res_b[t] & xn_b[t] stay 100% L1D-hot!
         auto do_norm_inj_q = [&](int t0, int t1) {
             alignas(64) int8_t xq_inj[16384];
             for (int t = t0; t < t1; ++t) {
-                if (do_pre_comb) {
-                    hc_combine_inplace(mut_res_b + static_cast<size_t>(t) * HC_DIM,
-                                       add_out_b + static_cast<size_t>(t) * H,
-                                       add_inj_b + static_cast<size_t>(t) * HC);
-                }
-                const float * rt = do_pre_comb ? (mut_res_b + static_cast<size_t>(t) * HC_DIM)
-                                               : (res_b + static_cast<size_t>(t) * HC_DIM);
                 float * xt = xn_b + static_cast<size_t>(t) * HC_DIM;
-                for (int c = 0; c < HC; ++c) {
-                    rmsnorm_1d(rt + c * H, wn + c * H, xt + c * H, H, cfg_.rms_eps);
+                float amax_xt = 0.0f;
+#if defined(__aarch64__)
+                if (do_pre_comb && HC == 4 && (H & 15) == 0 && !pre_tap_dst) {
+                    float * rt_mut = mut_res_b + static_cast<size_t>(t) * HC_DIM;
+                    const float * bo = add_out_b + static_cast<size_t>(t) * H;
+                    const float * a_inj = add_inj_b + static_cast<size_t>(t) * HC;
+                    float32x4_t m0 = vdupq_n_f32(0), m1 = vdupq_n_f32(0), m2 = vdupq_n_f32(0), m3 = vdupq_n_f32(0);
+                    for (int c = 0; c < 4; ++c) {
+                        const float32x4_t wc = vdupq_n_f32(2.0f * sigmoid_f(a_inj[c]));
+                        float * dc = rt_mut + c * H;
+                        float32x4_t s0 = vdupq_n_f32(0), s1 = vdupq_n_f32(0), s2 = vdupq_n_f32(0), s3 = vdupq_n_f32(0);
+                        for (int i = 0; i < H; i += 16) {
+                            float32x4_t r0 = vfmaq_f32(vld1q_f32(dc + i +  0), vld1q_f32(bo + i +  0), wc);
+                            float32x4_t r1 = vfmaq_f32(vld1q_f32(dc + i +  4), vld1q_f32(bo + i +  4), wc);
+                            float32x4_t r2 = vfmaq_f32(vld1q_f32(dc + i +  8), vld1q_f32(bo + i +  8), wc);
+                            float32x4_t r3 = vfmaq_f32(vld1q_f32(dc + i + 12), vld1q_f32(bo + i + 12), wc);
+                            vst1q_f32(dc + i +  0, r0); vst1q_f32(dc + i +  4, r1);
+                            vst1q_f32(dc + i +  8, r2); vst1q_f32(dc + i + 12, r3);
+                            s0 = vfmaq_f32(s0, r0, r0); s1 = vfmaq_f32(s1, r1, r1);
+                            s2 = vfmaq_f32(s2, r2, r2); s3 = vfmaq_f32(s3, r3, r3);
+                        }
+                        const float ss = vaddvq_f32(vaddq_f32(vaddq_f32(s0, s1), vaddq_f32(s2, s3)));
+                        const float inv = 1.0f / std::sqrt(ss / H + cfg_.rms_eps);
+                        const float32x4_t vinv = vdupq_n_f32(inv);
+                        const float * wc_n = wn + c * H;
+                        float * xtc = xt + c * H;
+                        for (int i = 0; i < H; i += 16) {
+                            float32x4_t y0 = vmulq_f32(vmulq_f32(vld1q_f32(dc + i +  0), vinv), vld1q_f32(wc_n + i +  0));
+                            float32x4_t y1 = vmulq_f32(vmulq_f32(vld1q_f32(dc + i +  4), vinv), vld1q_f32(wc_n + i +  4));
+                            float32x4_t y2 = vmulq_f32(vmulq_f32(vld1q_f32(dc + i +  8), vinv), vld1q_f32(wc_n + i +  8));
+                            float32x4_t y3 = vmulq_f32(vmulq_f32(vld1q_f32(dc + i + 12), vinv), vld1q_f32(wc_n + i + 12));
+                            vst1q_f32(xtc + i +  0, y0); vst1q_f32(xtc + i +  4, y1);
+                            vst1q_f32(xtc + i +  8, y2); vst1q_f32(xtc + i + 12, y3);
+                            m0 = vmaxq_f32(m0, vabsq_f32(y0)); m1 = vmaxq_f32(m1, vabsq_f32(y1));
+                            m2 = vmaxq_f32(m2, vabsq_f32(y2)); m3 = vmaxq_f32(m3, vabsq_f32(y3));
+                        }
+                    }
+                    amax_xt = vmaxvq_f32(vmaxq_f32(vmaxq_f32(m0, m1), vmaxq_f32(m2, m3)));
+                } else
+#endif
+                {
+                    if (do_pre_comb) {
+                        float * rt_mut = mut_res_b + static_cast<size_t>(t) * HC_DIM;
+                        hc_combine_inplace(rt_mut,
+                                           add_out_b + static_cast<size_t>(t) * H,
+                                           add_inj_b + static_cast<size_t>(t) * HC);
+                        if (pre_tap_dst) {
+                            float * dst = pre_tap_dst + static_cast<size_t>(t) * pre_tap_stride;
+                            for (int i = 0; i < H; ++i) {
+                                float s = 0.0f;
+                                for (int c = 0; c < HC; ++c) s += rt_mut[static_cast<size_t>(c) * H + i];
+                                dst[i] = s * inv_hc;
+                            }
+                        }
+                    }
+                    const float * rt = do_pre_comb ? (mut_res_b + static_cast<size_t>(t) * HC_DIM)
+                                                   : (res_b + static_cast<size_t>(t) * HC_DIM);
+                    if (inj_exact_i8) {
+                        for (int c = 0; c < HC; ++c) {
+                            const float cm = rmsnorm_1d_amax(rt + c * H, wn + c * H, xt + c * H, H, cfg_.rms_eps);
+                            if (cm > amax_xt) amax_xt = cm;
+                        }
+                    } else {
+                        for (int c = 0; c < HC; ++c) {
+                            rmsnorm_1d(rt + c * H, wn + c * H, xt + c * H, H, cfg_.rms_eps);
+                        }
+                    }
                 }
                 if (inj_exact_i8) {
-                    const float xsc = qwen4_tarkh_detail::TarkhLinear::quantize_row_i8(xt, HC_DIM, xq_inj);
+                    const float xsc = qwen4_tarkh_detail::TarkhLinear::quantize_row_i8_with_amax(xt, HC_DIM, amax_xt, xq_inj);
                     float * oinj = out_inj_b + static_cast<size_t>(t) * HC;
-                    for (int c = 0; c < HC; ++c) {
-                        const int8_t * wi = w_inj->exact_i8.data() + static_cast<size_t>(c) * static_cast<size_t>(HC_DIM);
-#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
-                        int32x4_t acc0 = vdupq_n_s32(0), acc1 = vdupq_n_s32(0);
-                        int k = 0;
-                        for (; k + 31 < HC_DIM; k += 32) {
-                            acc0 = vdotq_s32(acc0, vld1q_s8(wi + k),      vld1q_s8(xq_inj + k));
-                            acc1 = vdotq_s32(acc1, vld1q_s8(wi + k + 16), vld1q_s8(xq_inj + k + 16));
+                    if (HC == 4) {
+                        int32_t s4[4];
+                        qwen4_tarkh_detail::TarkhLinear::dot_i8_i8_4rows_exact(w_inj->exact_i8.data(), xq_inj, HC_DIM, s4);
+                        for (int c = 0; c < 4; ++c) {
+                            oinj[c] = (static_cast<float>(s4[c]) * (w_inj->exact_i8_scale[static_cast<size_t>(c)] * xsc)) * inv_hc;
                         }
-                        for (; k + 15 < HC_DIM; k += 16) acc0 = vdotq_s32(acc0, vld1q_s8(wi + k), vld1q_s8(xq_inj + k));
-                        int32_t s = vaddvq_s32(vaddq_s32(acc0, acc1));
-                        for (; k < HC_DIM; ++k) s += static_cast<int32_t>(wi[k]) * static_cast<int32_t>(xq_inj[k]);
-#else
-                        int32_t s = 0;
-                        for (int k = 0; k < HC_DIM; ++k) s += static_cast<int32_t>(wi[k]) * static_cast<int32_t>(xq_inj[k]);
-#endif
-                        oinj[c] = static_cast<float>(s) * (w_inj->exact_i8_scale[static_cast<size_t>(c)] * xsc * inv_hc);
+                    } else {
+                        for (int c = 0; c < HC; ++c) {
+                            const int8_t * wi = w_inj->exact_i8.data() + static_cast<size_t>(c) * static_cast<size_t>(HC_DIM);
+                            const int32_t s = qwen4_tarkh_detail::TarkhLinear::dot_i8_i8_exact(wi, xq_inj, HC_DIM);
+                            oinj[c] = (static_cast<float>(s) * (w_inj->exact_i8_scale[static_cast<size_t>(c)] * xsc)) * inv_hc;
+                        }
                     }
                 } else if (inj_exact_f32) {
                     float * oinj = out_inj_b + static_cast<size_t>(t) * HC;
@@ -14097,9 +15311,11 @@ private:
             if (const qc::tarkh::QuantInputA8 * xqs_up = tarkh_get_a8_batch(w_up, B, lo_b, LR, n_a8_up)) {
                 float * yg_ptrs[64];
                 for (int t = 0; t < B; ++t) yg_ptrs[t] = gate_b + static_cast<size_t>(t) * HC_DIM;
+                qc::tarkh::TvqPreparedBatch pup;
+                pup.prepare(w_up.tvq, xqs_up, B);
                 pool_->parallel_steal(H, 64, [&](int i0, int i1) {
                     for (int c = 0; c < 4; ++c) {
-                        qc::tarkh::matmul_batch_q8(w_up.tvq, xqs_up, B, yg_ptrs, nullptr, c * H + i0, c * H + i1);
+                        pup.eval_rows(w_up.tvq, c * H + i0, c * H + i1, yg_ptrs);
                     }
                     for (int t = 0; t < B; ++t) {
                         const float * xn = xn_b + static_cast<size_t>(t) * HC_DIM;
@@ -14169,12 +15385,41 @@ private:
         const int c_dim = 2 * k_dim + v_dim;
         const int K = cfg_.ssm_conv_k;
 
-        // Shared QuantInputA8 across in_proj_qkv, in_proj_z, in_proj_b, in_proj_a
+        // Tarkh v2.1 L1: Port fused qkv+z+b+a single-barrier dispatch to B=1 (-90 barriers/tok!)
         int n_a8 = 0;
-        tarkh_proj_1(ly.f_in_proj_qkv, x, qkvz_buf_.data(),         n_a8);
-        tarkh_proj_1(ly.f_in_proj_z,   x, qkvz_buf_.data() + c_dim, n_a8);
-        tarkh_proj_1(ly.f_in_proj_b,   x, ba_buf_.data(),           n_a8);
-        tarkh_proj_1(ly.f_in_proj_a,   x, ba_buf_.data() + nv,      n_a8);
+        const bool can_fuse_dn = pool_ && pool_->n_threads() > 1 &&
+                                 ly.f_in_proj_qkv.kind == qc::tarkh::StorageKind::TarkhVQ &&
+                                 ly.f_in_proj_z.kind   == qc::tarkh::StorageKind::TarkhVQ &&
+                                 ly.f_in_proj_qkv.tvq.rot_out <= 1 && ly.f_in_proj_z.tvq.rot_out <= 1 &&
+                                 ly.f_in_proj_b.kind == qc::tarkh::StorageKind::Exact &&
+                                 ly.f_in_proj_a.kind == qc::tarkh::StorageKind::Exact;
+        if (can_fuse_dn) {
+            const qc::tarkh::QuantInputA8 * xq_qkv = tarkh_get_a8(ly.f_in_proj_qkv, x, n_a8);
+            const qc::tarkh::QuantInputA8 * xq_z   = tarkh_get_a8(ly.f_in_proj_z,   x, n_a8);
+            float * yqkv[1] = { qkvz_buf_.data() };
+            float * yz[1]   = { qkvz_buf_.data() + c_dim };
+            const int u_qkv = (ly.f_in_proj_qkv.N + 3) / 4;
+            const int u_z   = (ly.f_in_proj_z.N   + 3) / 4;
+            const int total_u = u_qkv + u_z + 2;
+            const int grain = std::max(4, total_u / (pool_->n_threads() * 8));
+            pool_->parallel_steal(total_u, grain, [&](int i0, int i1) {
+                const int q0 = std::max(0, i0), q1 = std::min(u_qkv, i1);
+                if (q1 > q0) qc::tarkh::matmul_batch_q8(ly.f_in_proj_qkv.tvq, xq_qkv, 1, yqkv, nullptr, q0 * 4, q1 * 4);
+                const int z0 = std::max(0, i0 - u_qkv), z1 = std::min(u_z, i1 - u_qkv);
+                if (z1 > z0) qc::tarkh::matmul_batch_q8(ly.f_in_proj_z.tvq, xq_z, 1, yz, nullptr, z0 * 4, z1 * 4);
+                if (i0 <= u_qkv + u_z && i1 > u_qkv + u_z) {
+                    ly.f_in_proj_b.matvec_f32(x, ba_buf_.data(), nullptr);
+                }
+                if (i0 <= u_qkv + u_z + 1 && i1 > u_qkv + u_z + 1) {
+                    ly.f_in_proj_a.matvec_f32(x, ba_buf_.data() + nv, nullptr);
+                }
+            });
+        } else {
+            tarkh_proj_1(ly.f_in_proj_qkv, x, qkvz_buf_.data(),         n_a8);
+            tarkh_proj_1(ly.f_in_proj_z,   x, qkvz_buf_.data() + c_dim, n_a8);
+            tarkh_proj_1(ly.f_in_proj_b,   x, ba_buf_.data(),           n_a8);
+            tarkh_proj_1(ly.f_in_proj_a,   x, ba_buf_.data() + nv,      n_a8);
+        }
         if (ly.lora_wqkv_z.enabled()) apply_dense_lora(ly.lora_wqkv_z, x, nullptr, cfg_.n_embd, qkvz_buf_.data(), c_dim + v_dim);
         if (ly.lora_ssm_qkv.enabled()) apply_dense_lora(ly.lora_ssm_qkv, x, nullptr, cfg_.n_embd, qkvz_buf_.data(), c_dim);
         if (ly.lora_ssm_z.enabled())  apply_dense_lora(ly.lora_ssm_z,  x, nullptr, cfg_.n_embd, qkvz_buf_.data() + c_dim, v_dim);
@@ -14268,28 +15513,38 @@ private:
             const qc::tarkh::QuantInputA8 * xqs_qkv = tarkh_get_a8_batch(ly.f_in_proj_qkv, B, cur_b, H, n_a8);
             const qc::tarkh::QuantInputA8 * xqs_z   = tarkh_get_a8_batch(ly.f_in_proj_z,   B, cur_b, H, n_a8);
             if (static_cast<int>(tarkh_xs_tmp_.size()) < B) tarkh_xs_tmp_.resize(static_cast<size_t>(B));
-            std::vector<float *> yqkv(static_cast<size_t>(B)), yz(static_cast<size_t>(B)), yb(static_cast<size_t>(B)), ya(static_cast<size_t>(B));
+            float * yqkv_st[64], * yz_st[64], * yb_st[64], * ya_st[64];
+            std::vector<float *> yqkv_v, yz_v, yb_v, ya_v;
+            float ** yqkv = yqkv_st, ** yz = yz_st, ** yb = yb_st, ** ya = ya_st;
+            if (B > 64) {
+                yqkv_v.resize(static_cast<size_t>(B)); yz_v.resize(static_cast<size_t>(B));
+                yb_v.resize(static_cast<size_t>(B));   ya_v.resize(static_cast<size_t>(B));
+                yqkv = yqkv_v.data(); yz = yz_v.data(); yb = yb_v.data(); ya = ya_v.data();
+            }
             for (int t = 0; t < B; ++t) {
                 tarkh_xs_tmp_[static_cast<size_t>(t)] = cur_b  + static_cast<size_t>(t) * H;
-                yqkv[static_cast<size_t>(t)]         = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
-                yz[static_cast<size_t>(t)]           = qkvz_b + static_cast<size_t>(t) * qkvz_dim + c_dim;
-                yb[static_cast<size_t>(t)]           = ba_b   + static_cast<size_t>(t) * (2 * nv);
-                ya[static_cast<size_t>(t)]           = ba_b   + static_cast<size_t>(t) * (2 * nv) + nv;
+                yqkv[t] = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
+                yz[t]   = qkvz_b + static_cast<size_t>(t) * qkvz_dim + c_dim;
+                yb[t]   = ba_b   + static_cast<size_t>(t) * (2 * nv);
+                ya[t]   = ba_b   + static_cast<size_t>(t) * (2 * nv) + nv;
             }
+            qc::tarkh::TvqPreparedBatch pqkv, pz;
+            pqkv.prepare(ly.f_in_proj_qkv.tvq, xqs_qkv, B);
+            pz.prepare(ly.f_in_proj_z.tvq, xqs_z, B);
             const int u_qkv = (ly.f_in_proj_qkv.N + 3) / 4;
             const int u_z   = (ly.f_in_proj_z.N   + 3) / 4;
             const int total_u = u_qkv + u_z + 2; // +2 items for tiny 32-row in_proj_b & in_proj_a!
             const int grain = std::max(4, total_u / (pool_->n_threads() * 8));
             pool_->parallel_steal(total_u, grain, [&](int i0, int i1) {
                 const int q0 = std::max(0, i0), q1 = std::min(u_qkv, i1);
-                if (q1 > q0) qc::tarkh::matmul_batch_q8(ly.f_in_proj_qkv.tvq, xqs_qkv, B, yqkv.data(), nullptr, q0 * 4, q1 * 4);
+                if (q1 > q0) pqkv.eval_rows(ly.f_in_proj_qkv.tvq, q0 * 4, q1 * 4, yqkv);
                 const int z0 = std::max(0, i0 - u_qkv), z1 = std::min(u_z, i1 - u_qkv);
-                if (z1 > z0) qc::tarkh::matmul_batch_q8(ly.f_in_proj_z.tvq, xqs_z, B, yz.data(), nullptr, z0 * 4, z1 * 4);
+                if (z1 > z0) pz.eval_rows(ly.f_in_proj_z.tvq, z0 * 4, z1 * 4, yz);
                 if (i0 <= u_qkv + u_z && i1 > u_qkv + u_z) {
-                    ly.f_in_proj_b.matmul_batch_f32(tarkh_xs_tmp_.data(), B, yb.data(), nullptr);
+                    ly.f_in_proj_b.matmul_batch_f32(tarkh_xs_tmp_.data(), B, yb, nullptr);
                 }
                 if (i0 <= u_qkv + u_z + 1 && i1 > u_qkv + u_z + 1) {
-                    ly.f_in_proj_a.matmul_batch_f32(tarkh_xs_tmp_.data(), B, ya.data(), nullptr);
+                    ly.f_in_proj_a.matmul_batch_f32(tarkh_xs_tmp_.data(), B, ya, nullptr);
                 }
             });
         } else {
@@ -14310,24 +15565,31 @@ private:
         auto td1 = pdet ? PClk::now() : PClk::time_point{};
         if (pdet) prof_.b_dn_proj_ms += std::chrono::duration<double, std::milli>(td1 - td0).count();
 
-        if (spec_recording_) {
+        const bool ro_spec = spec_recording_;
+        const bool ro_tree = spec_tree_mode_;
+        const int kv_dim = k_dim + v_dim;
+        if (ro_spec) {
             spec_rec_conv_[static_cast<size_t>(l)].resize(static_cast<size_t>(B) * c_dim);
-            for (int t = 0; t < B; ++t) {
-                std::memcpy(spec_rec_conv_[static_cast<size_t>(l)].data() + static_cast<size_t>(t) * c_dim,
-                            qkvz_b + static_cast<size_t>(t) * qkvz_dim, static_cast<size_t>(c_dim) * sizeof(float));
-            }
             spec_rec_ba_[static_cast<size_t>(l)].resize(static_cast<size_t>(B) * 2 * nv);
             std::memcpy(spec_rec_ba_[static_cast<size_t>(l)].data(), ba_b,
                         static_cast<size_t>(B) * 2 * nv * sizeof(float));
+            spec_rec_kv_[static_cast<size_t>(l)].resize(static_cast<size_t>(B) * kv_dim);
         }
 
         float * cstate = ssm_conv_state_[static_cast<size_t>(l)].data();
         const float * wconv = ly.f_ssm_conv1d.data();
-        const bool ro_spec = spec_recording_;
-        const bool ro_tree = spec_tree_mode_;
-        const float * raw_conv = ro_spec ? spec_rec_conv_[static_cast<size_t>(l)].data() : nullptr;
+        float * raw_conv = ro_spec ? spec_rec_conv_[static_cast<size_t>(l)].data() : nullptr;
+        float * rec_kv   = ro_spec ? spec_rec_kv_[static_cast<size_t>(l)].data()   : nullptr;
         const int H_conv = K - 1;
+        const bool fuse_l2_in_conv = (dk > 0 && (256 % dk) == 0 && (k_dim & 255) == 0 && (c_dim & 255) == 0);
         auto do_conv = [&](int ch0, int ch1) {
+            if (ro_spec) {
+                const size_t nbytes = static_cast<size_t>(ch1 - ch0) * sizeof(float);
+                for (int t = 0; t < B; ++t) {
+                    std::memcpy(raw_conv + static_cast<size_t>(t) * c_dim + ch0,
+                                qkvz_b + static_cast<size_t>(t) * qkvz_dim + ch0, nbytes);
+                }
+            }
             if (!ro_spec) {
                 for (int t = 0; t < B; ++t) {
                     float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
@@ -14371,56 +15633,134 @@ private:
                         }
                         qkv[ch] = acc;
                     }
+#if defined(__aarch64__)
+                    int ch = ch0;
+                    for (; ch + 3 < ch1; ch += 4) vst1q_f32(qkv + ch, neon_silu_f32x4(vld1q_f32(qkv + ch)));
+                    for (; ch < ch1; ++ch) qkv[ch] = silu_f(qkv[ch]);
+#else
                     for (int ch = ch0; ch < ch1; ++ch) qkv[ch] = silu_f(qkv[ch]);
+#endif
                 }
             } else {
-                for (int ch = ch0; ch < ch1; ++ch) {
-                    float h[8];
-                    const float * src_h = cstate + ch * H_conv;
-                    for (int k = 0; k < H_conv; ++k) h[k] = src_h[k];
-                    const float * wc = wconv + ch * K;
-                    for (int t = 0; t < B; ++t) {
-                        float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
-                        const float cur_v = qkv[ch];
-                        float acc = wc[H_conv] * cur_v;
-                        for (int k = 0; k < H_conv; ++k) acc += wc[k] * h[k];
-                        for (int k = 0; k < H_conv - 1; ++k) h[k] = h[k + 1];
-                        h[H_conv - 1] = cur_v;
-                        qkv[ch] = acc;
+#if defined(__aarch64__)
+                if (K == 4) {
+                    int ch = ch0;
+                    for (; ch + 3 < ch1; ch += 4) {
+                        const float32x4x4_t wc = vld4q_f32(wconv + ch * 4);
+                        const float32x4x3_t hs = vld3q_f32(cstate + ch * 3);
+                        float32x4_t h0 = hs.val[0], h1 = hs.val[1], h2 = hs.val[2];
+                        for (int t = 0; t < B; ++t) {
+                            const float32x4_t cur = vld1q_f32(raw_conv + static_cast<size_t>(t) * c_dim + ch);
+                            float32x4_t acc = vmulq_f32(wc.val[3], cur);
+                            acc = vfmaq_f32(acc, wc.val[0], h0);
+                            acc = vfmaq_f32(acc, wc.val[1], h1);
+                            acc = vfmaq_f32(acc, wc.val[2], h2);
+                            h0 = h1; h1 = h2; h2 = cur;
+                            vst1q_f32(qkvz_b + static_cast<size_t>(t) * qkvz_dim + ch, acc);
+                        }
+                    }
+                    for (; ch < ch1; ++ch) {
+                        float h[3] = { cstate[ch * 3 + 0], cstate[ch * 3 + 1], cstate[ch * 3 + 2] };
+                        const float * wc = wconv + ch * 4;
+                        for (int t = 0; t < B; ++t) {
+                            const float cur_v = raw_conv[static_cast<size_t>(t) * c_dim + ch];
+                            const float acc = wc[3] * cur_v + wc[0] * h[0] + wc[1] * h[1] + wc[2] * h[2];
+                            h[0] = h[1]; h[1] = h[2]; h[2] = cur_v;
+                            qkvz_b[static_cast<size_t>(t) * qkvz_dim + ch] = acc;
+                        }
+                    }
+                } else
+#endif
+                {
+                    for (int ch = ch0; ch < ch1; ++ch) {
+                        float h[8];
+                        const float * src_h = cstate + ch * H_conv;
+                        for (int k = 0; k < H_conv; ++k) h[k] = src_h[k];
+                        const float * wc = wconv + ch * K;
+                        for (int t = 0; t < B; ++t) {
+                            float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
+                            const float cur_v = qkv[ch];
+                            float acc = wc[H_conv] * cur_v;
+                            for (int k = 0; k < H_conv; ++k) acc += wc[k] * h[k];
+                            for (int k = 0; k < H_conv - 1; ++k) h[k] = h[k + 1];
+                            h[H_conv - 1] = cur_v;
+                            qkv[ch] = acc;
+                        }
                     }
                 }
                 for (int t = 0; t < B; ++t) {
                     float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
+#if defined(__aarch64__)
+                    int ch = ch0;
+                    for (; ch + 3 < ch1; ch += 4) vst1q_f32(qkv + ch, neon_silu_f32x4(vld1q_f32(qkv + ch)));
+                    for (; ch < ch1; ++ch) qkv[ch] = silu_f(qkv[ch]);
+#else
                     for (int ch = ch0; ch < ch1; ++ch) qkv[ch] = silu_f(qkv[ch]);
+#endif
+                }
+            }
+            if (fuse_l2_in_conv && ch0 < 2 * k_dim) {
+                const int l2_end = std::min(ch1, 2 * k_dim);
+                for (int t = 0; t < B; ++t) {
+                    float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
+                    for (int base = ch0; base < l2_end; base += dk) {
+                        float * vh = qkv + base;
+#if defined(__aarch64__)
+                        float32x4_t vs0 = vdupq_n_f32(0.0f), vs1 = vdupq_n_f32(0.0f);
+                        for (int i = 0; i < dk; i += 8) {
+                            const float32x4_t v0 = vld1q_f32(vh + i), v1 = vld1q_f32(vh + i + 4);
+                            vs0 = vfmaq_f32(vs0, v0, v0);
+                            vs1 = vfmaq_f32(vs1, v1, v1);
+                        }
+                        const float sq = vaddvq_f32(vaddq_f32(vs0, vs1));
+                        const float32x4_t vinv = vdupq_n_f32(1.0f / std::sqrt(sq + cfg_.rms_eps));
+                        for (int i = 0; i < dk; i += 8) {
+                            vst1q_f32(vh + i,     vmulq_f32(vld1q_f32(vh + i),     vinv));
+                            vst1q_f32(vh + i + 4, vmulq_f32(vld1q_f32(vh + i + 4), vinv));
+                        }
+#else
+                        float sq = 0.0f;
+                        for (int i = 0; i < dk; ++i) sq += vh[i] * vh[i];
+                        const float inv = 1.0f / std::sqrt(sq + cfg_.rms_eps);
+                        for (int i = 0; i < dk; ++i) vh[i] *= inv;
+#endif
+                    }
+                }
+            }
+            if (ro_spec && fuse_l2_in_conv && ch1 > k_dim) {
+                const int kv0 = std::max(ch0, k_dim);
+                const size_t nbytes = static_cast<size_t>(ch1 - kv0) * sizeof(float);
+                for (int t = 0; t < B; ++t) {
+                    std::memcpy(rec_kv + static_cast<size_t>(t) * kv_dim + (kv0 - k_dim),
+                                qkvz_b + static_cast<size_t>(t) * qkvz_dim + kv0, nbytes);
                 }
             }
         };
         if (B >= 4) pool_->parallel_steal(c_dim, 256, do_conv);
         else do_conv(0, c_dim);
 
-        auto do_l2norm = [&](int t0, int t1) {
-            for (int t = t0; t < t1; ++t) {
-                float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
-                for (int h = 0; h < nk; ++h) {
-                    float * qh = qkv + h * dk;
-                    float * kh = qkv + k_dim + h * dk;
-                    float sq = 0.0f, sk = 0.0f;
-                    for (int i = 0; i < dk; ++i) { sq += qh[i] * qh[i]; sk += kh[i] * kh[i]; }
-                    const float invq = 1.0f / std::sqrt(sq + cfg_.rms_eps);
-                    const float invk = 1.0f / std::sqrt(sk + cfg_.rms_eps);
-                    for (int i = 0; i < dk; ++i) { qh[i] *= invq; kh[i] *= invk; }
+        if (!fuse_l2_in_conv) {
+            auto do_l2norm = [&](int t0, int t1) {
+                for (int t = t0; t < t1; ++t) {
+                    float * qkv = qkvz_b + static_cast<size_t>(t) * qkvz_dim;
+                    for (int h = 0; h < nk; ++h) {
+                        float * qh = qkv + h * dk;
+                        float * kh = qkv + k_dim + h * dk;
+                        float sq = 0.0f, sk = 0.0f;
+                        for (int i = 0; i < dk; ++i) { sq += qh[i] * qh[i]; sk += kh[i] * kh[i]; }
+                        const float invq = 1.0f / std::sqrt(sq + cfg_.rms_eps);
+                        const float invk = 1.0f / std::sqrt(sk + cfg_.rms_eps);
+                        for (int i = 0; i < dk; ++i) { qh[i] *= invq; kh[i] *= invk; }
+                    }
                 }
-            }
-        };
-        if (B >= 16) pool_->parallel_steal(B, 4, do_l2norm);
-        else do_l2norm(0, B);
-
-        if (ro_spec) {
-            const int kv_dim = k_dim + v_dim;
-            spec_rec_kv_[static_cast<size_t>(l)].resize(static_cast<size_t>(B) * kv_dim);
-            for (int t = 0; t < B; ++t) {
-                std::memcpy(spec_rec_kv_[static_cast<size_t>(l)].data() + static_cast<size_t>(t) * kv_dim,
-                            qkvz_b + static_cast<size_t>(t) * qkvz_dim + k_dim, static_cast<size_t>(kv_dim) * sizeof(float));
+            };
+            if (B >= 16) pool_->parallel_steal(B, 4, do_l2norm);
+            else do_l2norm(0, B);
+            if (ro_spec) {
+                for (int t = 0; t < B; ++t) {
+                    std::memcpy(rec_kv + static_cast<size_t>(t) * kv_dim,
+                                qkvz_b + static_cast<size_t>(t) * qkvz_dim + k_dim, static_cast<size_t>(kv_dim) * sizeof(float));
+                }
             }
         }
 
@@ -14570,7 +15910,7 @@ private:
         if (pdet) prof_.b_dn_proj_ms += std::chrono::duration<double, std::milli>(PClk::now() - td2).count();
     }
 
-    int tarkh_route_topk(const float * logits, int E, int K, int * top_e, float * top_w) const {
+    int tarkh_route_topk(int l, const float * logits, int E, int K, int * top_e, float * top_w) const {
         float max_l = logits[0];
         for (int e = 1; e < E; ++e) {
             if (logits[e] > max_l) max_l = logits[e];
@@ -14593,10 +15933,13 @@ private:
 
         // Top-K by router logits with deterministic lowest-index tie-breaking.
         // EMNLP 2026 "Watch Your Norms" (arXiv:2612.13386) Eq. 4 (`token_alpha`):
-        // when inference K != training top-K (K_train=8), normalize by sum(top_{K_train}(p))
-        // instead of sum(top_K(p)) so w_i = p_i / sum(top_{K_train}(p)) preserves the training residual norm!
+        // when inference K != training top-K (K_train=8) or dynamic Top-p shrinks K_eff < K_train,
+        // normalize by sum(top_{K_train}(p)) so w_i = p_i / sum(top_{K_train}(p)) preserves the residual norm!
         const int K_train = std::clamp(cfg_.n_expert_used_train > 0 ? cfg_.n_expert_used_train : K, 1, E);
-        const bool use_eq4 = opts_.moe_eq4 && cfg_.norm_topk_prob && (K != K_train);
+        // Protect first 2 and last 2 layers at full K when SLaMES/ACE Top-p dynamic routing is enabled.
+        const bool protect_layer = (l >= 0 && (l < 2 || l >= cfg_.n_layer - 2));
+        const bool top_p_active = !protect_layer && (opts_.moe_top_p > 0.0f && opts_.moe_top_p < 1.0f);
+        const bool use_eq4 = opts_.moe_eq4 && cfg_.norm_topk_prob && (K != K_train || top_p_active);
         const int K_sort = use_eq4 ? std::max(K, K_train) : K;
         std::partial_sort(idx, idx + K_sort, idx + E, [&](int a, int b) {
             if (logits[a] != logits[b]) return logits[a] > logits[b];
@@ -14610,8 +15953,8 @@ private:
             w_sum += top_w[k];
         }
         int ka = K;
-        // Tarkh-Turbo v16.7: Dynamic ACE (--moe-top-p / --moe-k-min) for Qwen4 TARKH MoE!
-        if (opts_.moe_top_p > 0.0f && opts_.moe_top_p < 1.0f && w_sum > 0.0f) {
+        // Tarkh v2.1 L1b: Dynamic SLaMES/ACE (--moe-top-p / --moe-min-k) + Exact Eq. 4 norm preservation!
+        if (top_p_active && w_sum > 0.0f) {
             const int k_min = std::clamp(opts_.moe_k_min > 0 ? opts_.moe_k_min : 1, 1, K);
             const float target = opts_.moe_top_p * w_sum;
             float cum = 0.0f;
@@ -14663,13 +16006,13 @@ private:
         ly.f_router.matvec_f32(x, router_logits_.data(), pool_);
         int top_e[64];
         float top_w[64];
-        tarkh_route_topk(router_logits_.data(), E, K, top_e, top_w);
+        const int ka = tarkh_route_topk(l, router_logits_.data(), E, K, top_e, top_w);
 
         const bool fused_gu = !ly.f_exp_gate_up.empty();
         const bool qpool_active = quanta_pool_.active();
 
         // v2.0.5 Qwen4-35B Zipf-Pin Rocket Opt #1: Parallel non-blocking UFS 4.0 QD=32 MADV_WILLNEED
-        // across all K routed experts BEFORE shared_expert compute (skipped when Quanta Pool owns experts!).
+        // across all ka active routed experts BEFORE shared_expert compute (skipped when Quanta Pool owns experts!).
         const bool zipf_pin = !qpool_active && tarkh_zipf_pin_active_;
         const uint8_t * fbase = zipf_pin ? tarkh_file_.file_bytes() : nullptr;
         const size_t fsize = zipf_pin ? tarkh_file_.file_size() : 0u;
@@ -14709,7 +16052,7 @@ private:
                     ::madvise(reinterpret_cast<void *>(a0), a1 - a0, MADV_WILLNEED);
                 }
             };
-            for (int k = 0; k < K; ++k) {
+            for (int k = 0; k < ka; ++k) {
                 const int e = top_e[k];
                 if (fused_gu) {
                     willneed_lin(ly.f_exp_gate_up[static_cast<size_t>(e)]);
@@ -14725,7 +16068,7 @@ private:
         int n_a8 = 0;
         const qc::tarkh::QuantInputA8 * exp_a8_g[64] = {};
         const qc::tarkh::QuantInputA8 * exp_a8_u[64] = {};
-        for (int k = 0; k < K; ++k) {
+        for (int k = 0; k < ka; ++k) {
             const int e = top_e[k];
             if (fused_gu) {
                 exp_a8_g[k] = tarkh_get_a8(ly.f_exp_gate_up[static_cast<size_t>(e)], x, n_a8);
@@ -14738,19 +16081,41 @@ private:
         const qc::tarkh::QuantInputA8 * sh_a8_u = ly.f_has_shexp ? tarkh_get_a8(ly.f_sh_up,   x, n_a8) : nullptr;
 
         if (qpool_active) {
-            quanta_pool_.plan_layer(l, top_e, nullptr, K, /*is_prefill=*/false, qpool_plan_);
+            quanta_pool_.plan_layer(l, top_e, nullptr, ka, /*is_prefill=*/false, qpool_plan_);
         }
 
         float sh_g = 1.0f;
         auto run_shexp_step = [&](ThreadPool * sh_pool) {
             if (!ly.f_has_shexp) return;
-            if (sh_a8_g) ly.f_sh_gate.matvec_preq(*sh_a8_g, x, sh_gate_.data(), sh_pool);
-            else         ly.f_sh_gate.matvec_f32(x, sh_gate_.data(), sh_pool);
-            if (sh_a8_u) ly.f_sh_up.matvec_preq(*sh_a8_u, x, sh_up_.data(), sh_pool);
-            else         ly.f_sh_up.matvec_f32(x, sh_up_.data(), sh_pool);
+            // Tarkh v2.1 L1: Fuse sh_gate + sh_up (+ SiLU*mul when no LoRA) into ONE barrier (-40 barriers/tok!)
+            const bool can_fuse_sh_gu = sh_pool && sh_pool->n_threads() > 1 && sh_a8_g && sh_a8_u &&
+                ly.f_sh_gate.kind == qc::tarkh::StorageKind::TarkhVQ &&
+                ly.f_sh_up.kind   == qc::tarkh::StorageKind::TarkhVQ &&
+                ly.f_sh_gate.tvq.rot_out <= 1 && ly.f_sh_up.tvq.rot_out <= 1 &&
+                ly.f_sh_gate.N == SI && ly.f_sh_up.N == SI && (SI & 3) == 0;
+            bool silu_done = false;
+            if (can_fuse_sh_gu) {
+                float * yg[1] = { sh_gate_.data() };
+                float * yu[1] = { sh_up_.data() };
+                const int u_si = SI / 4;
+                const int grain = std::max(4, u_si / (sh_pool->n_threads() * 4));
+                const bool fuse_silu = !ly.lora_sh_gate.enabled() && !ly.lora_sh_up.enabled();
+                sh_pool->parallel_steal(u_si, grain, [&](int u0, int u1) {
+                    const int r0 = u0 * 4, r1 = u1 * 4;
+                    qc::tarkh::matmul_batch_q8(ly.f_sh_gate.tvq, sh_a8_g, 1, yg, nullptr, r0, r1);
+                    qc::tarkh::matmul_batch_q8(ly.f_sh_up.tvq,   sh_a8_u, 1, yu, nullptr, r0, r1);
+                    if (fuse_silu) silu_mul_vec(sh_gate_.data() + r0, sh_gate_.data() + r0, sh_up_.data() + r0, r1 - r0);
+                });
+                silu_done = fuse_silu;
+            } else {
+                if (sh_a8_g) ly.f_sh_gate.matvec_preq(*sh_a8_g, x, sh_gate_.data(), sh_pool);
+                else         ly.f_sh_gate.matvec_f32(x, sh_gate_.data(), sh_pool);
+                if (sh_a8_u) ly.f_sh_up.matvec_preq(*sh_a8_u, x, sh_up_.data(), sh_pool);
+                else         ly.f_sh_up.matvec_f32(x, sh_up_.data(), sh_pool);
+            }
             if (ly.lora_sh_gate.enabled()) apply_dense_lora(ly.lora_sh_gate, x, nullptr, H, sh_gate_.data(), SI);
             if (ly.lora_sh_up.enabled())   apply_dense_lora(ly.lora_sh_up,   x, nullptr, H, sh_up_.data(),   SI);
-            silu_mul_vec(sh_gate_.data(), sh_gate_.data(), sh_up_.data(), SI);
+            if (!silu_done) silu_mul_vec(sh_gate_.data(), sh_gate_.data(), sh_up_.data(), SI);
             ly.f_sh_down.matvec_f32(sh_gate_.data(), sh_out_.data(), sh_pool);
             if (ly.lora_sh_down.enabled()) apply_dense_lora(ly.lora_sh_down, sh_gate_.data(), nullptr, SI, sh_out_.data(), H);
             if (ly.f_sh_gate_inp.valid()) {
@@ -14819,16 +16184,18 @@ private:
             ly.f_exp_down[static_cast<size_t>(e)].matvec_f32(mid, eo, inner_pool);
         };
 
-        if (qpool_active && qpool_plan_.n_cold_pread > 0 && pool_ && pool_->n_threads() > 1) {
+        const int n_t = pool_ ? pool_->n_threads() : 1;
+        const int n_tot = ka + (ly.f_has_shexp ? 1 : 0);
+        if (qpool_active && qpool_plan_.n_cold_pread > 0 && pool_ && n_t > 1) {
             // Overlap concurrent cold ::pread() (launched FIRST at t=0 across UFS queues)
             // with Shared Expert + HOT RAM-resident experts in one lock-free parallel_dynamic wave!
             int order[65];
             int n_tasks = 0;
-            for (int k = 0; k < K; ++k) {
+            for (int k = 0; k < ka; ++k) {
                 if (qpool_plan_.items[static_cast<size_t>(k)].needs_pread) order[n_tasks++] = k;
             }
             if (ly.f_has_shexp) order[n_tasks++] = -1;
-            for (int k = 0; k < K; ++k) {
+            for (int k = 0; k < ka; ++k) {
                 if (!qpool_plan_.items[static_cast<size_t>(k)].needs_pread) order[n_tasks++] = k;
             }
             pool_->parallel_dynamic(n_tasks, [&](int a0, int a1) {
@@ -14838,15 +16205,24 @@ private:
                     else         run_one_exp(tag, nullptr);
                 }
             });
+        } else if (!zipf_pin && pool_ && n_t > 1 && ly.f_has_shexp && n_tot <= n_t && n_tot * 2 >= n_t) {
+            // Tarkh v2.1 L1: Single-wave parallel dispatch of shared_expert + all ka routed experts
+            // (e.g. 7 tasks on 8T -> 1 barrier/layer instead of 15 = -560 barriers/tok, 0 Wave-2 tail!)
+            pool_->parallel_dynamic(n_tot, [&](int a0, int a1) {
+                for (int a = a0; a < a1; ++a) {
+                    if (a == 0) run_shexp_step(nullptr);
+                    else        run_one_exp(a - 1, nullptr);
+                }
+            });
         } else {
-            // Compute shared_expert BEFORE the K routed experts (or when all K are HOT RAM hits).
+            // Compute shared_expert BEFORE the ka routed experts (overlaps UFS MADV_WILLNEED when zipf_pin).
             run_shexp_step(pool_);
-            if (pool_ && pool_->n_threads() > 1 && K >= pool_->n_threads()) {
-                pool_->parallel_steal(K, 1, [&](int k0, int k1) {
+            if (pool_ && n_t > 1 && ka >= n_t) {
+                pool_->parallel_steal(ka, 1, [&](int k0, int k1) {
                     for (int k = k0; k < k1; ++k) run_one_exp(k, nullptr);
                 });
             } else {
-                for (int k = 0; k < K; ++k) run_one_exp(k, pool_);
+                for (int k = 0; k < ka; ++k) run_one_exp(k, pool_);
             }
         }
         if (const int err = qpool_io_err.load(std::memory_order_relaxed); err != 0) {
@@ -14856,7 +16232,7 @@ private:
 
         // Accumulate in exact top-K order, then shared_expert -> 0.0f bit-exact determinism (1T == 4T, B=1 == B>1)
         std::memset(out, 0, static_cast<size_t>(H) * sizeof(float));
-        for (int k = 0; k < K; ++k) {
+        for (int k = 0; k < ka; ++k) {
             const float w = top_w[k];
             const float * eo = exp_outs_.data() + static_cast<size_t>(k) * H;
             fma_add_scaled_vec(out, eo, w, H);
@@ -14929,7 +16305,7 @@ private:
 #endif
                 }
             };
-            for (int k = 0; k < K; ++k) {
+            for (int k = 0; k < ka; ++k) {
                 const int e = top_e[k];
                 if (l_hits[static_cast<size_t>(e)] < 65535u) {
                     ++l_hits[static_cast<size_t>(e)];
@@ -14993,15 +16369,13 @@ private:
         for (int t = 0; t < B; ++t) {
             int * te = ba_.top_e_all.data() + static_cast<size_t>(t) * K;
             float * tw = ba_.top_w_all.data() + static_cast<size_t>(t) * K;
-            ba_.top_k_act[static_cast<size_t>(t)] = tarkh_route_topk(ba_.rlog_b.data() + static_cast<size_t>(t) * E, E, K, te, tw);
+            ba_.top_k_act[static_cast<size_t>(t)] = tarkh_route_topk(l, ba_.rlog_b.data() + static_cast<size_t>(t) * E, E, K, te, tw);
         }
 
         // Root-Protected MoE-Spec Expert Budgeting (`--moe-spec-budget`) for TARKH Speculative Verify!
-        // Locks 100% of Node 0 (Root) (+ Node 1 Top-1 draft when B >= 3) -> lossless primary path;
-        // caps unique experts on draft nodes to budget with safety floor!
-        // Auto-default = 14 experts for Qwen4 top-8 when opts_.moe_spec_budget == 0 (<0 forces unlimited).
-        const int eff_moe_budget = (opts_.moe_spec_budget > 0) ? opts_.moe_spec_budget
-                                 : ((opts_.moe_spec_budget == 0) ? 14 : 0);
+        // Sprint-6B Law #1/Law #3 default: 0 (exact lossless verification, zero draft-node pruning ->
+        // 100% Math10 parity AND faster acceptance at spec_k=5!). Pass explicit --moe-spec-budget > 0 to cap.
+        const int eff_moe_budget = (opts_.moe_spec_budget > 0) ? opts_.moe_spec_budget : 0;
         if (eff_moe_budget > 0 && spec_recording_ && B >= 2 && B <= 16 && E <= 512) {
             uint8_t locked[512] = {};
             uint8_t kept[512] = {};
@@ -15180,7 +16554,14 @@ private:
                         ::madvise(reinterpret_cast<void *>(a0), a1 - a0, MADV_WILLNEED);
                     }
                 };
+                // Sprint-6B: Skip redundant MADV_WILLNEED syscalls for experts already hot in RAM (hits > 2),
+                // eliminating ~1,100 serial mmap_lock/PTE-walk syscalls per speculative round while keeping 100%
+                // of UFS readahead overlap for genuinely cold experts!
+                const bool has_hits = (l < static_cast<int>(decode_exp_hits_.size()) &&
+                                       static_cast<int>(decode_exp_hits_[static_cast<size_t>(l)].size()) >= E);
+                const uint16_t * l_hits_ptr = has_hits ? decode_exp_hits_[static_cast<size_t>(l)].data() : nullptr;
                 for (int eid : ba_.active_exps) {
+                    if (l_hits_ptr && l_hits_ptr[static_cast<size_t>(eid)] > 2u) continue;
                     if (fused_gu) {
                         willneed_lin(ly.f_exp_gate_up[static_cast<size_t>(eid)]);
                     } else {
@@ -15189,6 +16570,15 @@ private:
                     }
                     willneed_lin(ly.f_exp_down[static_cast<size_t>(eid)]);
                 }
+            }
+            // Tarkh v2.1 L1: Run hot-in-RAM experts + shared_expert first inside parallel_dynamic so
+            // MADV_WILLNEED readahead completes for cold experts without breaking fuse_shexp!
+            if (l < static_cast<int>(decode_exp_hits_.size()) &&
+                static_cast<int>(decode_exp_hits_[static_cast<size_t>(l)].size()) >= E) {
+                const auto & l_hits = decode_exp_hits_[static_cast<size_t>(l)];
+                std::stable_partition(ba_.active_exps.begin(), ba_.active_exps.end(), [&](int eid) {
+                    return l_hits[static_cast<size_t>(eid)] > 2u;
+                });
             }
         }
         if (fused_gu) {
@@ -15371,10 +16761,11 @@ private:
             }
         };
 
-        // Fuse shared_expert concurrently into the same parallel_dynamic dispatch (kills 120 barriers/rd + hides moe_sh!)
-        // When spec_willneed_active is true, run shared_expert FIRST across pool_ to overlap UFS MADV_WILLNEED readahead!
-        const bool shexp_done_early = spec_willneed_active && ly.f_has_shexp;
-        const bool fuse_shexp = !shexp_done_early && ly.f_has_shexp && pool_ && pool_->n_threads() > 1 && n_act >= 2;
+        // Tarkh v2.1 L1: Keep shared_expert fused inside the routed-MoE parallel_dynamic wave even when
+        // spec_willneed_active is true (fixes 120-barrier trap on 12 GB phones!). Hot experts + shexp run
+        // first so MADV_WILLNEED readahead still overlaps cleanly; when un-fused, sh_gate + sh_up fuse in 1 barrier!
+        const bool shexp_done_early = false;
+        const bool fuse_shexp = ly.f_has_shexp && pool_ && pool_->n_threads() > 1 && n_act >= 2;
         auto exec_shexp = [&](ThreadPool * sh_pool = nullptr) {
             float * sg_b = ba_.sg_b.data();
             float * su_b = ba_.su_b.data();
@@ -15394,15 +16785,37 @@ private:
                 tl_cmid[static_cast<size_t>(t)] = sg_b  + static_cast<size_t>(t) * SI;
                 tl_yo[static_cast<size_t>(t)]   = so_b  + static_cast<size_t>(t) * H;
             }
-            if (const qc::tarkh::QuantInputA8 * bx = find_batch_a8(ly.f_sh_gate)) {
-                ly.f_sh_gate.matmul_batch_preq(bx, tl_xs.data(), B, tl_yg.data(), sh_pool);
+            const qc::tarkh::QuantInputA8 * bx_g = find_batch_a8(ly.f_sh_gate);
+            const qc::tarkh::QuantInputA8 * bx_u = find_batch_a8(ly.f_sh_up);
+            const bool can_fuse_sh_gu = sh_pool && sh_pool->n_threads() > 1 && bx_g && bx_u &&
+                !(B >= 32 && ly.f_sh_gate.vk_prefill) &&
+                ly.f_sh_gate.kind == qc::tarkh::StorageKind::TarkhVQ &&
+                ly.f_sh_up.kind   == qc::tarkh::StorageKind::TarkhVQ &&
+                ly.f_sh_gate.tvq.rot_out <= 1 && ly.f_sh_up.tvq.rot_out <= 1 &&
+                ly.f_sh_gate.N == SI && ly.f_sh_up.N == SI && (SI & 3) == 0;
+            bool silu_done = false;
+            if (can_fuse_sh_gu) {
+                const int u_si = SI / 4;
+                const int grain = std::max(4, u_si / (sh_pool->n_threads() * 4));
+                const bool fuse_silu = !ly.lora_sh_gate.enabled() && !ly.lora_sh_up.enabled();
+                sh_pool->parallel_steal(u_si, grain, [&](int u0, int u1) {
+                    const int r0 = u0 * 4, r1 = u1 * 4;
+                    qc::tarkh::matmul_batch_q8(ly.f_sh_gate.tvq, bx_g, B, tl_yg.data(), nullptr, r0, r1);
+                    qc::tarkh::matmul_batch_q8(ly.f_sh_up.tvq,   bx_u, B, tl_yu.data(), nullptr, r0, r1);
+                    if (fuse_silu) {
+                        for (int t = 0; t < B; ++t) {
+                            silu_mul_vec(tl_yg[static_cast<size_t>(t)] + r0,
+                                         tl_yg[static_cast<size_t>(t)] + r0,
+                                         tl_yu[static_cast<size_t>(t)] + r0, r1 - r0);
+                        }
+                    }
+                });
+                silu_done = fuse_silu;
             } else {
-                ly.f_sh_gate.matmul_batch_f32(tl_xs.data(), B, tl_yg.data(), sh_pool);
-            }
-            if (const qc::tarkh::QuantInputA8 * bx = find_batch_a8(ly.f_sh_up)) {
-                ly.f_sh_up.matmul_batch_preq(bx, tl_xs.data(), B, tl_yu.data(), sh_pool);
-            } else {
-                ly.f_sh_up.matmul_batch_f32(tl_xs.data(), B, tl_yu.data(), sh_pool);
+                if (bx_g) ly.f_sh_gate.matmul_batch_preq(bx_g, tl_xs.data(), B, tl_yg.data(), sh_pool);
+                else      ly.f_sh_gate.matmul_batch_f32(tl_xs.data(), B, tl_yg.data(), sh_pool);
+                if (bx_u) ly.f_sh_up.matmul_batch_preq(bx_u, tl_xs.data(), B, tl_yu.data(), sh_pool);
+                else      ly.f_sh_up.matmul_batch_f32(tl_xs.data(), B, tl_yu.data(), sh_pool);
             }
             if (ly.lora_sh_gate.enabled() || ly.lora_sh_up.enabled()) {
                 for (int t = 0; t < B; ++t) {
@@ -15411,8 +16824,10 @@ private:
                     if (ly.lora_sh_up.enabled())   apply_dense_lora(ly.lora_sh_up,   xt, nullptr, H, su_b + static_cast<size_t>(t) * SI, SI);
                 }
             }
-            const int n_sh = B * SI;
-            silu_mul_vec(sg_b, sg_b, su_b, n_sh);
+            if (!silu_done) {
+                const int n_sh = B * SI;
+                silu_mul_vec(sg_b, sg_b, su_b, n_sh);
+            }
             if (ly.f_sh_down.uses_a8()) {
                 if (static_cast<int>(tl_sd_xqs.size()) < B) tl_sd_xqs.resize(static_cast<size_t>(B));
                 const bool need_2d = ly.f_sh_down.needs_tvq2d();
@@ -15916,13 +17331,17 @@ private:
                 }
                 const int cur_dec_step = ++decode_layer_steps_[static_cast<size_t>(l)];
                 const int64_t dec_tot_mib = read_linux_mem_total_mib_cached();
-                const int64_t dec_rss_mib = (l == decode_mem_check_layer_ && ((decode_mem_check_steps_ & 3) == 1))
+                const int64_t dec_rss_mib = (l == decode_mem_check_layer_ && (((decode_mem_check_steps_ & 3) == 1) || cur_dec_step == 1))
                     ? read_linux_self_rss_mib() : -1;
                 static thread_local int64_t s_last_dec_rss_mib = -1;
                 if (dec_rss_mib > 0) s_last_dec_rss_mib = dec_rss_mib;
+                const int64_t dec_tot_cap = (dec_tot_mib > 0) ? (dec_tot_mib * 67 / 100) : -1;
+                const int64_t dec_rss_cap = (mem_avail_at_load_mib_ > 1200)
+                    ? ((dec_tot_cap > 0) ? std::min<int64_t>(mem_avail_at_load_mib_ - 350, dec_tot_cap) : (mem_avail_at_load_mib_ - 350))
+                    : dec_tot_cap;
                 const bool low_ram_evict =
-                    (dec_tot_mib > 0 && s_last_dec_rss_mib > 0 && s_last_dec_rss_mib >= (dec_tot_mib * 60 / 100)) ||
-                    (cached_decode_mem_avail_mib_ > 0 && cached_decode_mem_avail_mib_ < 1800);
+                    (dec_rss_cap > 0 && s_last_dec_rss_mib > 0 && s_last_dec_rss_mib >= dec_rss_cap) ||
+                    (cached_decode_mem_avail_mib_ > 0 && cached_decode_mem_avail_mib_ < 1600);
                 const uintptr_t fb_addr = reinterpret_cast<uintptr_t>(fbase);
                 const uintptr_t fe_addr = fb_addr + fsize;
                 const size_t ps = tarkh_page_size_;
@@ -15933,7 +17352,10 @@ private:
                     if (W.kind == qc::tarkh::StorageKind::TarkhBCQ) {
                         is_cold = (W.hbcq.is_mixed() || W.hbcq.uniform_k() == 1);
                     } else if (W.kind == qc::tarkh::StorageKind::TarkhVQ) {
-                        is_cold = (cur_dec_step > 6 && exp_hits <= 2u);
+                        // NEVER evict Top-64 Zipf hot STVQ2_4D experts!
+                        if (W.tvq.code != qc::tarkh::TvqCode::STVQ2_4D) {
+                            is_cold = (cur_dec_step > 6 && exp_hits <= 2u);
+                        }
                     }
                     if (!is_cold) return;
                     const uint8_t * ptr = nullptr;
@@ -15996,12 +17418,16 @@ private:
                 ? read_linux_self_rss_mib() : -1;
             static thread_local int64_t s_last_pf_rss_mib = -1;
             if (pf_rss_mib > 0) s_last_pf_rss_mib = pf_rss_mib;
+            const int64_t pf_tot_cap = (pf_tot_mib > 0) ? (pf_tot_mib * 67 / 100) : -1;
+            const int64_t pf_rss_cap = (mem_avail_at_load_mib_ > 1200)
+                ? ((pf_tot_cap > 0) ? std::min<int64_t>(mem_avail_at_load_mib_ - 350, pf_tot_cap) : (mem_avail_at_load_mib_ - 350))
+                : pf_tot_cap;
             const bool should_drop_now = prefill_drop_cold_explicit_
                 ? (is_last_prefill_chunk || prefill_drop_cold_mid_)
-                : ((pf_tot_mib > 0 && s_last_pf_rss_mib > 0 && s_last_pf_rss_mib >= (pf_tot_mib * 60 / 100)) ||
+                : ((pf_rss_cap > 0 && s_last_pf_rss_mib > 0 && s_last_pf_rss_mib >= pf_rss_cap) ||
                    (prefill_mem_avail_mib_ > 0 &&
-                    ((prefill_mem_avail_mib_ < 1800) ||
-                     (is_last_prefill_chunk && B >= 256 && prefill_mem_avail_mib_ < 2200))));
+                    ((prefill_mem_avail_mib_ < 1600) ||
+                     (is_last_prefill_chunk && B >= 256 && prefill_mem_avail_mib_ < 2000))));
             if (should_drop_now) {
                 const uint8_t * fbase = tarkh_file_.file_bytes();
                 const size_t fsize = tarkh_file_.file_size();
@@ -16046,9 +17472,17 @@ private:
                         }
                     };
                     // ba_.active_exps is already sorted by descending hit count (hottest first, coldest last).
-                    const int n_keep = std::max(K, (n_act + 1) / 2);
+                    // Protect Top-64 Zipf hot STVQ2_4D experts AND multi-hit prompt experts; only drop cold tail!
+                    const bool ram_critical = (prefill_mem_avail_mib_ > 0 && prefill_mem_avail_mib_ < 1400);
+                    const int n_keep = ram_critical ? std::max(K, (n_act + 1) / 2)
+                                                    : std::max(K * 2, (n_act * 3) / 4);
                     for (int idx = n_keep; idx < n_act; ++idx) {
                         const int eid = ba_.active_exps[static_cast<size_t>(idx)];
+                        if (!ram_critical && ba_.exp_counts[static_cast<size_t>(eid)] > 1) continue;
+                        const auto & w_chk = fused_gu ? ly.f_exp_gate_up[static_cast<size_t>(eid)]
+                                                      : ly.f_exp_gate[static_cast<size_t>(eid)];
+                        if (!ram_critical && w_chk.kind == qc::tarkh::StorageKind::TarkhVQ &&
+                            w_chk.tvq.code == qc::tarkh::TvqCode::STVQ2_4D) continue;
                         if (fused_gu) {
                             drop_lin(ly.f_exp_gate_up[static_cast<size_t>(eid)]);
                         } else {
@@ -16078,29 +17512,9 @@ private:
         if (pdet) prof_.b_moe_routed_ms += std::chrono::duration<double, std::milli>(tm2 - tm1).count();
 
         if (ly.f_has_shexp) {
-            float * sg_b = ba_.sg_b.data();
-            float * su_b = ba_.su_b.data();
             float * so_b = ba_.so_b.data();
             if (!fuse_shexp && !shexp_done_early) {
-                tarkh_proj_batch(ly.f_sh_gate, B, cur_b, H, sg_b, SI, n_a8);
-                tarkh_proj_batch(ly.f_sh_up,   B, cur_b, H, su_b, SI, n_a8);
-                if (ly.lora_sh_gate.enabled() || ly.lora_sh_up.enabled()) {
-                    for (int t = 0; t < B; ++t) {
-                        const float * xt = cur_b + static_cast<size_t>(t) * H;
-                        if (ly.lora_sh_gate.enabled()) apply_dense_lora(ly.lora_sh_gate, xt, nullptr, H, sg_b + static_cast<size_t>(t) * SI, SI);
-                        if (ly.lora_sh_up.enabled())   apply_dense_lora(ly.lora_sh_up,   xt, nullptr, H, su_b + static_cast<size_t>(t) * SI, SI);
-                    }
-                }
-                const int n_sh = B * SI;
-                silu_mul_vec(sg_b, sg_b, su_b, n_sh);
-                int n_a8_sd = 0;
-                tarkh_proj_batch(ly.f_sh_down, B, sg_b, SI, so_b, H, n_a8_sd);
-                if (ly.lora_sh_down.enabled()) {
-                    for (int t = 0; t < B; ++t) {
-                        apply_dense_lora(ly.lora_sh_down, sg_b + static_cast<size_t>(t) * SI, nullptr, SI,
-                                         so_b + static_cast<size_t>(t) * H, H);
-                    }
-                }
+                exec_shexp(pool_);
             }
             for (int t = 0; t < B; ++t) {
                 float sh_g = 1.0f;
@@ -16149,7 +17563,8 @@ private:
             const int * tp = (spec_tree_mode_ && static_cast<int>(tree_parent_.size()) == B) ? tree_parent_.data() : nullptr;
             qc::tarkh::hot_head_indexed_cascade_batch(
                 tarkh_lm_head_, tarkh_hot_head_, tarkh_xs_tmp_.data(), B, dst_ptrs, V,
-                opts_.hot_head_tau, sp_lo, sp_hi, pool_, nullptr, nullptr, tree_tokens, tp);
+                opts_.hot_head_tau, sp_lo, sp_hi, pool_, &tarkh_hot_hits_, &tarkh_cold_fallbacks_,
+                exact_spec_greedy_ ? tree_tokens : nullptr, tp);
             if (need_tmp) {
                 for (int t = 0; t < B; ++t) std::memcpy(y_ptrs[t], dst_ptrs[t], static_cast<size_t>(V) * sizeof(float));
             }

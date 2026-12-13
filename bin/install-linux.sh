@@ -6,11 +6,11 @@
 #   curl -fsSL https://raw.githubusercontent.com/RubenTorney/tarkh/main/bin/install-linux.sh | bash
 #
 # Usage:
-#   ./install-linux.sh [--check|--dry-run] [--from-source] [--version v2.0.1] [--prefix ~/.local/bin] [--no-models-dir]
+#   ./install-linux.sh [--check|--dry-run] [--from-source] [--version v2.1.0] [--prefix ~/.local/bin] [--no-models-dir]
 set -euo pipefail
 
 REPO="${TARKH_REPO:-RubenTorney/tarkh}"
-RELEASE_TAG="${TARKH_VERSION:-v2.0.1}"
+RELEASE_TAG="${TARKH_VERSION:-v2.1.0}"
 INSTALL_DIR="${TARKH_INSTALL_DIR:-${HOME}/.local/bin}"
 MODELS_DIR="${TARKH_MODELS_DIR:-${HOME}/models}"
 CHECK_ONLY=0
@@ -27,7 +27,7 @@ USAGE:
 OPTIONS:
   --check, --dry-run   Inspect host (OS, arch, physical cores, RAM, tools) and print install plan without modifying disk
   --from-source        Build quanta_core (g++/clang++) and tarkh-desktop (cargo) natively instead of downloading release binaries
-  --version <TAG>      Release tag to install (default: v2.0.1; override via TARKH_VERSION)
+  --version <TAG>      Release tag to install (default: v2.1.0; override via TARKH_VERSION)
   --prefix <DIR>       Install directory for binaries & launcher (default: ~/.local/bin)
   --no-models-dir      Do not create ~/models directory
   -h, --help           Show this help

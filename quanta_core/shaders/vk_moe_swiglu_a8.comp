@@ -1,0 +1,181 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Tarkh v2.1 Sprint-5C Real-Weight Fused SwiGLU + U16 PermIn + SignIn + Kronecker H256 FWHT + A8 (MI=512, BDA)!
+// Compile-time -DWAVE64={0,1} (Adreno 750 Law #6: tiny SPIR-V, zero dead wave branch, zero compiler spill!)
+// Used for BOTH:
+//   - Routed MoE experts (count == 0 -> reads RoutingMeta[1], uses layer experts.down perm/sign)
+//   - Shared Expert      (count == B -> uses shared_expert.down_proj perm/sign)
+// ZERO barriers & ZERO SMEM on Adreno 750 wave64; ONLY 1 barrier & 16B SMEM on RTX 3070 wave32!
+
+#ifndef WAVE64
+#define WAVE64 0
+#endif
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer UintPtr  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer UintOut  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer FloatOut { float v[]; };
+
+layout(push_constant) uniform PC {
+    uvec2    gu_ptr;    // float[N_items, 1024] (gate=[0..512), up=[512..1024))
+    uvec2    meta_ptr;  // RoutingMeta (when count == 0)
+    uvec2    perm_ptr;  // raw uint16[512] packed in uint32*
+    uvec2    sign_ptr;  // raw uint32[16]
+    uvec2    a8_ptr;    // uint32[N_items, 128]
+    uvec2    sx_ptr;    // float[N_items]
+    uint     count;     // >0 fixed (shared expert B); 0 read RoutingMeta[1]
+    uint     flags;     // bit1=perm, bit2=sign, bit3=fwht256
+} pc;
+
+shared float s_sg[4];
+
+precise float load_swiglu(uint base, uint dst_idx, bool do_perm, bool do_sign) {
+    uint src = dst_idx;
+    if (do_perm) {
+        const uint pw = UintPtr(pc.perm_ptr).v[dst_idx >> 1u];
+        src = (pw >> ((dst_idx & 1u) << 4u)) & 0xFFFFu;
+    }
+    FloatPtr GU = FloatPtr(pc.gu_ptr);
+    precise float g = GU.v[base + src];
+    precise float u = GU.v[base + 512u + src];
+    precise float s = (g < -80.0) ? 0.0 : ((g > 80.0) ? g : (g / (1.0 + exp(-g))));
+    precise float v = s * u;
+    if (do_sign) {
+        const uint sw = UintPtr(pc.sign_ptr).v[dst_idx >> 5u];
+        if (((sw >> (dst_idx & 31u)) & 1u) != 0u) v = -v;
+    }
+    return v;
+}
+
+#define FWHT32_REG(V, LANE) \
+    { \
+        precise float _p; \
+        _p = subgroupShuffleXor((V),  1u); (V) = (((LANE) &  1u) == 0u) ? ((V) + _p) : (_p - (V)); \
+        _p = subgroupShuffleXor((V),  2u); (V) = (((LANE) &  2u) == 0u) ? ((V) + _p) : (_p - (V)); \
+        _p = subgroupShuffleXor((V),  4u); (V) = (((LANE) &  4u) == 0u) ? ((V) + _p) : (_p - (V)); \
+        _p = subgroupShuffleXor((V),  8u); (V) = (((LANE) &  8u) == 0u) ? ((V) + _p) : (_p - (V)); \
+        _p = subgroupShuffleXor((V), 16u); (V) = (((LANE) & 16u) == 0u) ? ((V) + _p) : (_p - (V)); \
+    }
+
+#define FWHT64_REG(V, LANE) \
+    { \
+        FWHT32_REG((V), (LANE)) \
+        precise float _p32 = subgroupShuffleXor((V), 32u); \
+        (V) = (((LANE) & 32u) == 0u) ? ((V) + _p32) : (_p32 - (V)); \
+    }
+
+#define BFLY(A, B) { precise float _t0 = (A) + (B); precise float _t1 = (A) - (B); (A) = _t0; (B) = _t1; }
+
+#define PACK_STORE_REG(VAL, A8_OUT, A8_BASE, IDX, LANE, INV_S) \
+    { \
+        uint _q0 = uint(int(roundEven(clamp((VAL) * (INV_S), -127.0, 127.0)))) & 0xFFu; \
+        uint _q1 = subgroupShuffleXor(_q0, 1u); \
+        uint _q2 = subgroupShuffleXor(_q0, 2u); \
+        uint _q3 = subgroupShuffleXor(_q0, 3u); \
+        if (((LANE) & 3u) == 0u) { \
+            (A8_OUT).v[(A8_BASE) + ((IDX) >> 2u)] = _q0 | (_q1 << 8u) | (_q2 << 16u) | (_q3 << 24u); \
+        } \
+    }
+
+void main() {
+    const uint item    = gl_WorkGroupID.x;
+    const uint n_items = (pc.count > 0u) ? pc.count : UintPtr(pc.meta_ptr).v[1];
+    if (item >= n_items) return;
+
+    const uint tid  = gl_LocalInvocationID.x;
+    const uint sg   = gl_SubgroupID;
+    const uint lane = gl_SubgroupInvocationID;
+    const uint base    = item * 1024u;
+    const uint a8_base = item * 128u;
+
+    const bool do_perm = (pc.flags & 2u) != 0u;
+    const bool do_sign = (pc.flags & 4u) != 0u;
+    const bool do_fwht = (pc.flags & 8u) != 0u;
+
+    UintOut  A8 = UintOut(pc.a8_ptr);
+    FloatOut SC = FloatOut(pc.sx_ptr);
+
+#if WAVE64
+        precise float a0 = load_swiglu(base, lane +   0u, do_perm, do_sign);
+        precise float a1 = load_swiglu(base, lane +  64u, do_perm, do_sign);
+        precise float a2 = load_swiglu(base, lane + 128u, do_perm, do_sign);
+        precise float a3 = load_swiglu(base, lane + 192u, do_perm, do_sign);
+        if (do_fwht) {
+            FWHT64_REG(a0, lane) FWHT64_REG(a1, lane) FWHT64_REG(a2, lane) FWHT64_REG(a3, lane)
+            BFLY(a0, a1) BFLY(a2, a3) BFLY(a0, a2) BFLY(a1, a3)
+            a0 *= 0.0625; a1 *= 0.0625; a2 *= 0.0625; a3 *= 0.0625;
+        }
+
+        precise float b0 = load_swiglu(base, 256u + lane +   0u, do_perm, do_sign);
+        precise float b1 = load_swiglu(base, 256u + lane +  64u, do_perm, do_sign);
+        precise float b2 = load_swiglu(base, 256u + lane + 128u, do_perm, do_sign);
+        precise float b3 = load_swiglu(base, 256u + lane + 192u, do_perm, do_sign);
+        if (do_fwht) {
+            FWHT64_REG(b0, lane) FWHT64_REG(b1, lane) FWHT64_REG(b2, lane) FWHT64_REG(b3, lane)
+            BFLY(b0, b1) BFLY(b2, b3) BFLY(b0, b2) BFLY(b1, b3)
+            b0 *= 0.0625; b1 *= 0.0625; b2 *= 0.0625; b3 *= 0.0625;
+        }
+
+        float lm = max(max(max(abs(a0), abs(a1)), max(abs(a2), abs(a3))),
+                       max(max(abs(b0), abs(b1)), max(abs(b2), abs(b3))));
+        precise float gmax = max(1e-8, subgroupMax(lm));
+        precise float inv_s = 127.0 / gmax;
+        if (tid == 0u) SC.v[item] = gmax / 127.0;
+
+        PACK_STORE_REG(a0, A8, a8_base, lane +   0u, lane, inv_s)
+        PACK_STORE_REG(a1, A8, a8_base, lane +  64u, lane, inv_s)
+        PACK_STORE_REG(a2, A8, a8_base, lane + 128u, lane, inv_s)
+        PACK_STORE_REG(a3, A8, a8_base, lane + 192u, lane, inv_s)
+        PACK_STORE_REG(b0, A8, a8_base, 256u + lane +   0u, lane, inv_s)
+        PACK_STORE_REG(b1, A8, a8_base, 256u + lane +  64u, lane, inv_s)
+        PACK_STORE_REG(b2, A8, a8_base, 256u + lane + 128u, lane, inv_s)
+        PACK_STORE_REG(b3, A8, a8_base, 256u + lane + 192u, lane, inv_s)
+#else
+        const uint blk_base = (sg << 8u) + lane;
+        precise float r0 = load_swiglu(base, blk_base +   0u, do_perm, do_sign);
+        precise float r1 = load_swiglu(base, blk_base +  32u, do_perm, do_sign);
+        precise float r2 = load_swiglu(base, blk_base +  64u, do_perm, do_sign);
+        precise float r3 = load_swiglu(base, blk_base +  96u, do_perm, do_sign);
+        precise float r4 = load_swiglu(base, blk_base + 128u, do_perm, do_sign);
+        precise float r5 = load_swiglu(base, blk_base + 160u, do_perm, do_sign);
+        precise float r6 = load_swiglu(base, blk_base + 192u, do_perm, do_sign);
+        precise float r7 = load_swiglu(base, blk_base + 224u, do_perm, do_sign);
+
+        if (do_fwht) {
+            FWHT32_REG(r0, lane) FWHT32_REG(r1, lane) FWHT32_REG(r2, lane) FWHT32_REG(r3, lane)
+            FWHT32_REG(r4, lane) FWHT32_REG(r5, lane) FWHT32_REG(r6, lane) FWHT32_REG(r7, lane)
+            BFLY(r0, r1) BFLY(r2, r3) BFLY(r4, r5) BFLY(r6, r7)
+            BFLY(r0, r2) BFLY(r1, r3) BFLY(r4, r6) BFLY(r5, r7)
+            BFLY(r0, r4) BFLY(r1, r5) BFLY(r2, r6) BFLY(r3, r7)
+            r0 *= 0.0625; r1 *= 0.0625; r2 *= 0.0625; r3 *= 0.0625;
+            r4 *= 0.0625; r5 *= 0.0625; r6 *= 0.0625; r7 *= 0.0625;
+        }
+
+        float lm = max(max(max(abs(r0), abs(r1)), max(abs(r2), abs(r3))),
+                       max(max(abs(r4), abs(r5)), max(abs(r6), abs(r7))));
+        float sg_max = subgroupMax(lm);
+        if ((gl_SubgroupInvocationID == 0u)) s_sg[sg] = sg_max;
+        barrier();
+
+        precise float gmax = max(1e-8, max(s_sg[0], s_sg[1]));
+        precise float inv_s = 127.0 / gmax;
+        if (tid == 0u) SC.v[item] = gmax / 127.0;
+
+        PACK_STORE_REG(r0, A8, a8_base, blk_base +   0u, lane, inv_s)
+        PACK_STORE_REG(r1, A8, a8_base, blk_base +  32u, lane, inv_s)
+        PACK_STORE_REG(r2, A8, a8_base, blk_base +  64u, lane, inv_s)
+        PACK_STORE_REG(r3, A8, a8_base, blk_base +  96u, lane, inv_s)
+        PACK_STORE_REG(r4, A8, a8_base, blk_base + 128u, lane, inv_s)
+        PACK_STORE_REG(r5, A8, a8_base, blk_base + 160u, lane, inv_s)
+        PACK_STORE_REG(r6, A8, a8_base, blk_base + 192u, lane, inv_s)
+        PACK_STORE_REG(r7, A8, a8_base, blk_base + 224u, lane, inv_s)
+#endif
+}

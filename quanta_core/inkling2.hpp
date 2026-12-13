@@ -769,6 +769,9 @@ struct EngineOptions {
     float thermal_cap_c = 0.0f;     // Optional thermal throttle guard in Celsius (0 = disabled)
     std::string compute_mode = "auto"; // Tarkh v2.0.0 phase-split compute: cpu | hybrid | auto
     bool vk_fp32 = true;            // Exact Vulkan DP4A/FP32 prefill shaders (default ON; opt-in FP16 via TARKH_VK_FP16=1)
+    bool vk_decode = false;         // Explicit force-on (--vk-decode): 1-Submit Full-40L Vulkan 1.2 BDA+DP4A GPU Decode
+    bool vk_decode_auto = false;    // Tarkh v2.1 Sprint-5A: Zero-Opt-In Law #3 auto Vulkan decode (probe + 2ms canary)
+    bool vk_decode_disable = false; // Explicit force-off (--no-vk-decode or TARKH_NO_VK=1)
 #if defined(__ANDROID__)
     bool vk_lock = true;            // v1.3: Non-swappable Vulkan KGSL HOST_CACHED UMA lock (+12-18% CPU NEON BW, 0 kB ZRAM swap!)
 #else

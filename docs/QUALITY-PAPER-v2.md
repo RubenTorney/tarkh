@@ -57,6 +57,22 @@ All variants were scored on the **exact same frozen pack (`sha256=e5a5ec12...`)*
 - **`K=6 + EMNLP 2026 "Watch Your Norms" (Eq. 4)` Validation:** On `Qwen4-35B-Tarkh-v2`, Eq. 4 `token_alpha` router scaling at `K=6` achieves **`94.0%` on `GSM8K-50`** and **`26/26 (100% TC16 + Math10)`** (vs `25/26` naive) while cutting UFS reads by `-27%` and sustaining `17.0 t/s` @ `128K` and `11.2 t/s` @ `256K` on Galaxy S24 Ultra.
 - `*` Resident active weights: `8.79 GiB` (`2.15 bpw`) + `5.07 GiB` external TVQ2 PLE table read directly via zero-readahead `::pread()` (`13.86 GiB` total storage, **`2.48×` smaller active RAM** than `UD-IQ2_XXS`; turnkey 1-click bundle also ships `0.14 GiB` `DFLASH-2` ML-24K + `0.57 GiB` Lazy Vision `mmproj` at `0 ms` / `0 MiB` boot overhead).
 
+### 2.1b Tarkh v2.1 Preview — Qwen4-35B `L` (16 GB) & `XL` (24 GB) Verified Tiers + `~2×` Mobile Engine Speedup
+
+Tarkh v2.1 introduces higher-precision **`L` (`11.33 GiB`, 16 GB devices)** and **`XL` (`14.84 GiB`, 24–32 GB devices)** `TARKH001` tiers alongside a unified `quanta_core v2.1` runtime delivering up to **`~2×` faster multi-context decode** on the exact same `Qwen4-35B-A3B` weights — all verified on the exact same frozen deterministic pack (`sha256=e5a5ec12...`, exact full vocabulary, `0%` expert pruning):
+
+| Variant | Active Size | Target RAM | MMLU (`1,140`) | ARC-C (`1,172`) | HellaSwag (`1,000`) | WinoGrande (`1,267`) | **4-Bench Avg** | GSM8K (`200`) | HumanEval (`164`) | WT2 `60×512` PPL | **16-Task Tool-Call** |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **BF16 / `Q8_0` Ceiling** *(ref)* | `55.87 GiB` | 64+ GB | `81.49%` | `60.84%` | `83.90%` | `70.48%` | **`74.18%`** | `91.00%` | `84.76%` | `7.175` | — |
+| Unsloth `UD-IQ2_XXS` *(compact ref)* | `21.79 GiB` | 32 GB | `81.49%` | `58.28%` | `82.50%` | `72.45%` | **`73.68%`** | `89.50%` | `81.71%` | `6.744`† | `15/16 (93.8%)` |
+| `Qwen4-35B-Tarkh-v2.0` *(12 GB)* | `8.79 GiB*` | 12 GB | `76.32%` | `57.94%` | `80.90%` | `71.74%` | **`71.72%`** *(96.7% BF16)* | `73.00%` | `50.61%` | `8.111` | `15/16 (93.8%)` |
+| **`Qwen4-35B-Tarkh-v2.1-L`** *(TVQ3 + TVQ2.5)* | **`11.33 GiB*`** | **16 GB** | **`79.56 ± 1.19%`** | **`59.30 ± 1.44%`** | **`80.80 ± 1.25%`** | **`71.03 ± 1.27%`** | **`72.67%`** *(98.0% BF16)* | **`83.00 ± 2.66%`** (`+10.0 pp`) | **`72.56 ± 3.48%`** (`+22.0 pp`) | **`7.833`** | **`16/16 (100.0%)`** |
+| **`Qwen4-35B-Tarkh-v2.1-XL`** *(TVQ4 + TVQ3)* | **`14.84 GiB*`** | **24–32 GB** | **`79.91%`** | **`59.30%`** | **`82.60%`** | **`72.61%`** | **`73.60%`** *(**99.2% BF16**)* | **`85.50 ± 2.49%`** (`+12.5 pp`) | **`81.71 ± 3.02%`** (`+31.1 pp`) | **`7.486`** | **`16/16 (100.0%)`** |
+
+- **`v2.1-XL` (`14.84 GiB`)** retains **`99.2%` of full BF16 4-Bench accuracy (`73.60%` vs `74.18%`)**, matches **`21.79 GiB` Unsloth `UD-IQ2_XXS`** identically on full **HumanEval-164 (`81.71%`, `134/164`)** at **`-6.95 GiB` smaller active size**, and hits **`16/16 (100%)` Tool-Calling** and **`85.50%` GSM8K-200**.
+- **`v2.1` Mobile Runtime Speedup (`Qwen4-35B-A3B` on Galaxy S24 Ultra, `0%` throttle, `MFlashKV-Edge v2` auto, `0.5K → 256K`)**: **`39.6–50.2 t/s` @ `0.5K` → `34.1 t/s` @ `16K` → `29.3 t/s` @ `32K` → `34.5 t/s` @ `64K` (`1.98×`) → `30.0 t/s` @ `128K` (`170.5 MiB` KV) → `20.8 t/s` @ `256K` (`260.9 MiB` KV, `+85%`)**.
+- *`MiniCPM5-15B` and `Inkling-2-Mini` v2.1 tier benchmarks are coming next.*
+
 ---
 
 ### 2.2 Inkling-2-Mini (`26.1B` 3-Loop 48L Reasoning MoE · Exact `K=8`, `0%` Pruned)

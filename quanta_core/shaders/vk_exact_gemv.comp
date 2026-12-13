@@ -1,0 +1,225 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_EXT_spirv_intrinsics : require
+
+// Tarkh v2.1 Sprint-3C Exact Dense GEMV (BDA + Hardware OpSDot DP4A + Compile-Time -DMAX_B={1,5,8}!):
+//   mode=0: Per-row symmetric INT8 weights (exact_i8) x FP32 X
+//   mode=1: Exact FP32 weights (exact_f32) x FP32 X (shared_expert_gate [1, 2048])
+//   mode=2: Per-row symmetric INT8 weights (exact_i8) x Plain Symmetric INT8 X (A8) via OpSDot DP4A!
+//   Adreno 750 safe: strict subgroup & compile-time specialization hygiene.
+
+#ifndef MAX_B
+#define MAX_B 8
+#endif
+
+spirv_instruction(extensions = ["SPV_KHR_integer_dot_product"], capabilities = [6018, 6019], id = 4450)
+int sdot4x8(int x, int y, spirv_literal int packed_format);
+
+#define DP4A(w4, x4, acc) ((acc) + sdot4x8(int(w4), int(x4), 0))
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4)  readonly  buffer UintPtr  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly  buffer Uvec4Ptr { uvec4 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly  buffer Vec4Ptr  { vec4  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)  readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)  writeonly buffer FloatOut { float v[]; };
+
+layout(push_constant) uniform PC {
+    uvec2    w_ptr;     // mode 0/2: int8[N,K]; mode 1: float[N,K]
+    uvec2    ws_ptr;    // mode 0/2: float[N] row scales
+    uvec2    x_ptr;     // mode 0/1: float[B,K]; mode 2: int8[B,K] uvec4*
+    uvec2    sx_ptr;    // mode 2: float[B] activation scales
+    uvec2    y_ptr;     // float[B, y_stride]
+    uint     N;
+    uint     K;         // multiple of 16
+    uint     B;         // 1..8
+    uint     mode;      // 0=i8xf32, 1=f32xf32, 2=i8xi8_dp4a
+    uint     y_stride;  // 0 => N
+    uint     y_col_off;
+    uint     act_mode;  // 0=none, 1=silu, 2=sigmoid
+    float    out_scale; // e.g. 1.0 or 0.25 (inv_hc)
+} pc;
+
+shared float s_red[8][MAX_B];
+shared int   s_ired[8][MAX_B];
+
+float apply_act(float v, uint am) {
+    if (am == 1u) {
+        if (v < -80.0) return 0.0;
+        if (v >  80.0) return v;
+        return v / (1.0 + exp(-v));
+    } else if (am == 2u) {
+        if (v < -80.0) return 0.0;
+        if (v >  80.0) return 1.0;
+        return 1.0 / (1.0 + exp(-v));
+    }
+    return v;
+}
+
+void main() {
+    const uint row = gl_WorkGroupID.x;
+    if (row >= pc.N) return;
+
+    const uint tid = gl_LocalInvocationID.x;
+    const uint sg  = gl_SubgroupID;
+    const uint nsg = 128u / gl_SubgroupSize;
+#if MAX_B == 1
+    const uint B   = 1u;
+#else
+    const uint B   = pc.B;
+#endif
+
+    if (pc.mode == 2u) {
+        const uint K16 = pc.K >> 4u;
+        Uvec4Ptr W4 = Uvec4Ptr(pc.w_ptr);
+        Uvec4Ptr X4 = Uvec4Ptr(pc.x_ptr);
+        const uint w_row = row * K16;
+
+        int i0 = 0, i1 = 0, i2 = 0, i3 = 0;
+        int i4 = 0, i5 = 0, i6 = 0, i7 = 0;
+
+        for (uint c = tid; c < K16; c += 128u) {
+            const uvec4 wv = W4.v[w_row + c];
+            #define DO_I8(ACC, T) { \
+                const uvec4 xv = X4.v[(T) * K16 + c]; \
+                ACC = DP4A(wv.x, xv.x, ACC); ACC = DP4A(wv.y, xv.y, ACC); \
+                ACC = DP4A(wv.z, xv.z, ACC); ACC = DP4A(wv.w, xv.w, ACC); \
+            }
+            if (B > 0u) DO_I8(i0, 0u)
+            if (MAX_B > 1 && B > 1u) DO_I8(i1, 1u)
+            if (MAX_B > 2 && B > 2u) DO_I8(i2, 2u)
+            if (MAX_B > 3 && B > 3u) DO_I8(i3, 3u)
+            if (MAX_B > 4 && B > 4u) DO_I8(i4, 4u)
+            if (MAX_B > 5 && B > 5u) DO_I8(i5, 5u)
+            if (MAX_B > 6 && B > 6u) DO_I8(i6, 6u)
+            if (MAX_B > 7 && B > 7u) DO_I8(i7, 7u)
+            #undef DO_I8
+        }
+
+        #define SG_ISTORE(BI, VAL) \
+            if (B > uint(BI)) { \
+                const int s = subgroupAdd((VAL)); \
+                if (gl_SubgroupInvocationID == 0u) s_ired[sg][(BI)] = s; \
+            }
+        SG_ISTORE(0, i0)
+#if MAX_B > 1
+        SG_ISTORE(1, i1)
+#endif
+#if MAX_B > 2
+        SG_ISTORE(2, i2)
+#endif
+#if MAX_B > 3
+        SG_ISTORE(3, i3)
+#endif
+#if MAX_B > 4
+        SG_ISTORE(4, i4)
+#endif
+#if MAX_B > 5
+        SG_ISTORE(5, i5)
+#endif
+#if MAX_B > 6
+        SG_ISTORE(6, i6)
+#endif
+#if MAX_B > 7
+        SG_ISTORE(7, i7)
+#endif
+        #undef SG_ISTORE
+        barrier();
+
+        if (tid < B) {
+            int tot = 0;
+            for (uint s = 0u; s < nsg; ++s) tot += s_ired[s][tid];
+            const float ws = FloatPtr(pc.ws_ptr).v[row];
+            const float xs = FloatPtr(pc.sx_ptr).v[tid];
+            const float val = (float(tot) * (ws * xs)) * pc.out_scale;
+            const uint ys = (pc.y_stride > 0u) ? pc.y_stride : pc.N;
+            FloatOut(pc.y_ptr).v[tid * ys + pc.y_col_off + row] = apply_act(val, pc.act_mode);
+        }
+        return;
+    }
+
+    const uint K4 = pc.K >> 2u;
+    Vec4Ptr X4 = Vec4Ptr(pc.x_ptr);
+    float a0 = 0.0, a1 = 0.0, a2 = 0.0, a3 = 0.0;
+    float a4 = 0.0, a5 = 0.0, a6 = 0.0, a7 = 0.0;
+
+    if (pc.mode == 0u) {
+        UintPtr W = UintPtr(pc.w_ptr);
+        const uint w_row = row * K4;
+        for (uint c = tid; c < K4; c += 128u) {
+            const int wi = int(W.v[w_row + c]);
+            const vec4 wv = vec4(
+                float(bitfieldExtract(wi,  0, 8)),
+                float(bitfieldExtract(wi,  8, 8)),
+                float(bitfieldExtract(wi, 16, 8)),
+                float(bitfieldExtract(wi, 24, 8))
+            );
+            if (B > 0u) a0 += dot(wv, X4.v[0u * K4 + c]);
+            if (MAX_B > 1 && B > 1u) a1 += dot(wv, X4.v[1u * K4 + c]);
+            if (MAX_B > 2 && B > 2u) a2 += dot(wv, X4.v[2u * K4 + c]);
+            if (MAX_B > 3 && B > 3u) a3 += dot(wv, X4.v[3u * K4 + c]);
+            if (MAX_B > 4 && B > 4u) a4 += dot(wv, X4.v[4u * K4 + c]);
+            if (MAX_B > 5 && B > 5u) a5 += dot(wv, X4.v[5u * K4 + c]);
+            if (MAX_B > 6 && B > 6u) a6 += dot(wv, X4.v[6u * K4 + c]);
+            if (MAX_B > 7 && B > 7u) a7 += dot(wv, X4.v[7u * K4 + c]);
+        }
+    } else {
+        Vec4Ptr W4 = Vec4Ptr(pc.w_ptr);
+        const uint w_row = row * K4;
+        for (uint c = tid; c < K4; c += 128u) {
+            const vec4 wv = W4.v[w_row + c];
+            if (B > 0u) a0 += dot(wv, X4.v[0u * K4 + c]);
+            if (MAX_B > 1 && B > 1u) a1 += dot(wv, X4.v[1u * K4 + c]);
+            if (MAX_B > 2 && B > 2u) a2 += dot(wv, X4.v[2u * K4 + c]);
+            if (MAX_B > 3 && B > 3u) a3 += dot(wv, X4.v[3u * K4 + c]);
+            if (MAX_B > 4 && B > 4u) a4 += dot(wv, X4.v[4u * K4 + c]);
+            if (MAX_B > 5 && B > 5u) a5 += dot(wv, X4.v[5u * K4 + c]);
+            if (MAX_B > 6 && B > 6u) a6 += dot(wv, X4.v[6u * K4 + c]);
+            if (MAX_B > 7 && B > 7u) a7 += dot(wv, X4.v[7u * K4 + c]);
+        }
+    }
+
+    #define SG_STORE(BI, VAL) \
+        if (B > uint(BI)) { \
+            const float s = subgroupAdd((VAL)); \
+            if (gl_SubgroupInvocationID == 0u) s_red[sg][(BI)] = s; \
+        }
+    SG_STORE(0, a0)
+#if MAX_B > 1
+    SG_STORE(1, a1)
+#endif
+#if MAX_B > 2
+    SG_STORE(2, a2)
+#endif
+#if MAX_B > 3
+    SG_STORE(3, a3)
+#endif
+#if MAX_B > 4
+    SG_STORE(4, a4)
+#endif
+#if MAX_B > 5
+    SG_STORE(5, a5)
+#endif
+#if MAX_B > 6
+    SG_STORE(6, a6)
+#endif
+#if MAX_B > 7
+    SG_STORE(7, a7)
+#endif
+    #undef SG_STORE
+    barrier();
+
+    if (tid < B) {
+        float tot = 0.0;
+        for (uint s = 0u; s < nsg; ++s) tot += s_red[s][tid];
+        float sc = pc.out_scale;
+        if (pc.mode == 0u) sc *= FloatPtr(pc.ws_ptr).v[row];
+        const uint ys = (pc.y_stride > 0u) ? pc.y_stride : pc.N;
+        FloatOut(pc.y_ptr).v[tid * ys + pc.y_col_off + row] = apply_act(tot * sc, pc.act_mode);
+    }
+}
