@@ -68,7 +68,7 @@ Hugging Face から Pi 5 用モデルを直接ダウンロード：
 #### 1. `Qwen4-35B-A3B`（`256E-Unpruned`、`0%` プルーニング）— ピーク対決＆ `v6.3` Turbo の高速化
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Raspberry Pi 5 における 0% プルーニング Qwen4-35B-A3B の quanta_core v4 から v6.3 への速度推移" />
+  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Raspberry Pi 5 における 0% プルーニング Qwen4-35B-A3B の quanta_core v4 から v6.3 への速度推移" />
 </p>
 
 `v6.3` は `v5`（`TileQ4_K_4r` + `PackedQ2_0` NEON SDOT、2 スイープ DeltaNet WY コミット、ゼロ RAM 融合 `HC=4` ミックス）をベースに、全 344 個の `Q4_0` 密行列にわたる **連続ブロックインターリーブ ARMv8.2 DOTPROD カーネル**、**感度重み付け Flat-6 MoE ルーティング（`--moe-layer-k 6,6,6`）**、**3 段階遅延 `lm_head`（`16K → 64K → 248K`）**、および **完全な HTTP サーバー MTP プロンプト KV 同期 + アクティブスレッドプールスピニング** を追加しています：
@@ -85,7 +85,7 @@ Hugging Face から Pi 5 用モデルを直接ダウンロード：
 #### 2. `Nanbeige4.3-3B`（`22×2=44L` ループ、`0%` プルーニング）— `v4.1` Mobile-GSQ-Q4_0 + DFlash2（`0-ULP` ロスレス）
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Raspberry Pi 5 における Nanbeige4.3-3B Tarkh Boost の実測速度" />
+  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Raspberry Pi 5 における Nanbeige4.3-3B Tarkh Boost の実測速度" />
 </p>
 
 | モデル / モード（Pi 5 16 GB 上の `Nanbeige4.3-3B`） | プロンプトプリフィル | デコード (`tok/s`) | 検証時間 / ラウンド | RAM (`majflt`) |

@@ -22,7 +22,7 @@ mkdir -p "$out"
 build_variant() {
   local name="$1"
   local arch="$2"
-  "$cxx" -std=c++20 -O3 -flto=thin -march="$arch" -fno-math-errno -fno-trapping-math \
+  "$cxx" -std=c++20 -O3 -flto=thin -march="$arch" -DQC_HAS_VULKAN=1 -fno-math-errno -fno-trapping-math \
     -ffunction-sections -fdata-sections -fvisibility=hidden \
     -Wl,--gc-sections -Wl,--icf=all \
     -Wall -Wextra -static-libstdc++ -pthread \

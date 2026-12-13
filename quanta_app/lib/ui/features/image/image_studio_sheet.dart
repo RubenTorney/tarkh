@@ -237,7 +237,7 @@ class _ImageStudioSheetState extends State<ImageStudioSheet> {
                         Text(
                           'Ming-Image-0.2-Design · Turbo RGBA',
                           style: TextStyle(
-                            fontSize: 11.5,
+                            fontSize: 12,
                             color: qc.mutedText,
                             fontFeatures: const [FontFeature.tabularFigures()],
                           ),
@@ -331,7 +331,7 @@ class _ImageStudioSheetState extends State<ImageStudioSheet> {
                       visualDensity: VisualDensity.compact,
                       label: Text(
                         context.tr(preset.labelEn, preset.labelFr),
-                        style: const TextStyle(fontSize: 11.5),
+                        style: const TextStyle(fontSize: 12),
                       ),
                       onPressed: () {
                         setState(() {
@@ -371,7 +371,7 @@ class _ImageStudioSheetState extends State<ImageStudioSheet> {
                         Text(
                           context.tr('RESOLUTION', 'RÉSOLUTION'),
                           style: TextStyle(
-                            fontSize: 10,
+                            fontSize: 12,
                             fontWeight: FontWeight.w600,
                             letterSpacing: 0.7,
                             color: qc.mutedText,
@@ -405,7 +405,7 @@ class _ImageStudioSheetState extends State<ImageStudioSheet> {
                         Text(
                           context.tr('STEPS', 'ÉTAPES'),
                           style: TextStyle(
-                            fontSize: 10,
+                            fontSize: 12,
                             fontWeight: FontWeight.w600,
                             letterSpacing: 0.7,
                             color: qc.mutedText,
@@ -480,7 +480,7 @@ class _ImageStudioSheetState extends State<ImageStudioSheet> {
                     'Encoding prompt → Denoising ($_steps steps) → Decoding RGBA…',
                     'Encodage prompt → Débruitage ($_steps étapes) → Décodage RGBA…',
                   ),
-                  style: TextStyle(fontSize: 11.5, color: qc.mutedText),
+                  style: TextStyle(fontSize: 12, color: qc.mutedText),
                 ),
               ],
               if (_error != null) ...[
@@ -531,7 +531,7 @@ class _ImageStudioSheetState extends State<ImageStudioSheet> {
                       child: Text(
                         '${_result!.elapsedSeconds.toStringAsFixed(1)}s · ${_result!.width}×${_result!.height} · ${_result!.steps}s · ${_result!.backend}',
                         style: TextStyle(
-                          fontSize: 11.5,
+                          fontSize: 12,
                           color: qc.mutedText,
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
@@ -544,7 +544,7 @@ class _ImageStudioSheetState extends State<ImageStudioSheet> {
                         _showCheckerboard
                             ? context.tr('Solid BG', 'Fond uni')
                             : context.tr('Alpha Grid', 'Damier RGBA'),
-                        style: const TextStyle(fontSize: 11.5),
+                        style: const TextStyle(fontSize: 12),
                       ),
                     ),
                   ],
@@ -603,7 +603,7 @@ class _BackendPill extends StatelessWidget {
       child: Text(
         label,
         style: TextStyle(
-          fontSize: 10,
+          fontSize: 12,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.6,
           color: active ? scheme.surface : qc.mutedText,

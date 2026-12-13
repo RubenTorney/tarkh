@@ -1,0 +1,792 @@
+{
+  "meta": {
+    "arch": "nanbeige",
+    "binary_path": "./quanta_core_v70_bin",
+    "binary_sha256": "864a4dd681f1ece4f9a9656430daf72b2461dbba7a191bebda9b867e56a85f04",
+    "model_path": "/home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf",
+    "model_gib": 2.4601007401943207,
+    "model_sha256": "8ca84e907b0a4dd36c57ce45603d5787605ce6f5056a1bb8460b4cb314928056",
+    "drafter_path": "/home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack",
+    "drafter_mib": 468.5494079589844,
+    "drafter_sha256": "c56ccd852114e8192977618628cf2dec6dc380affff469f49c7eaa4ec718d7ae",
+    "threads": 4,
+    "ram_reserve_mib": 7500,
+    "decode_tokens": 128,
+    "ctx_decode_tokens": 96,
+    "repeats_a": 2,
+    "contexts": [
+      128,
+      512,
+      1024,
+      2048,
+      4096
+    ]
+  },
+  "hardware_before": {
+    "timestamp_utc": "2026-12-10T14:52:57Z",
+    "protocol_version": "1.0.0",
+    "hostname": "raspberrypi",
+    "os": "Linux-6.18.34+rpt-rpi-2712-aarch64-with-glibc2.41",
+    "uname": "Linux raspberrypi 6.18.34+rpt-rpi-2712 #1 SMP PREEMPT Debian 1:6.18.34-1+rpt1 (2026-06-09) aarch64 GNU/Linux",
+    "arch": "aarch64",
+    "device_model": "Raspberry Pi 5 Model B Rev 1.1",
+    "cpu_model": "CPU(s):                                  4;On-line CPU(s) list:                     0-3;Model name:                              Cortex-A76;CPU(s) scaling MHz:                      100%;CPU max MHz:                             2400.0000;CPU min MHz:                             1500.0000;NUMA node0 CPU(s):                       0-3;NUMA node1 CPU(s):                       0-3;NUMA node2 CPU(s):                       0-3;NUMA node3 CPU(s):                       0-3;NUMA node4 CPU(s):                       0-3;NUMA node5 CPU(s):                       0-3;NUMA node6 CPU(s):                       0-3;NUMA node7 CPU(s):                       0-3;",
+    "governor": "performance",
+    "cur_khz": "2400000",
+    "temp": "temp=56.5'C",
+    "throttled": "throttled=0x80000",
+    "free_h": "total        used        free      shared  buff/cache   available\nMem:            15Gi       3.4Gi       9.0Gi       129Mi       3.7Gi        12Gi\nSwap:          2.0Gi       1.8Gi       246Mi",
+    "mem_avail_mib": 12785.3,
+    "mem_total_mib": 16218.4,
+    "swap_used_mib": 1801.1,
+    "git_commit": "",
+    "compiler": "g++ (Debian 14.2.0-19) 14.2.0"
+  },
+  "hardware_after": {
+    "timestamp_utc": "2026-12-10T15:26:30Z",
+    "protocol_version": "1.0.0",
+    "hostname": "raspberrypi",
+    "os": "Linux-6.18.34+rpt-rpi-2712-aarch64-with-glibc2.41",
+    "uname": "Linux raspberrypi 6.18.34+rpt-rpi-2712 #1 SMP PREEMPT Debian 1:6.18.34-1+rpt1 (2026-06-09) aarch64 GNU/Linux",
+    "arch": "aarch64",
+    "device_model": "Raspberry Pi 5 Model B Rev 1.1",
+    "cpu_model": "CPU(s):                                  4;On-line CPU(s) list:                     0-3;Model name:                              Cortex-A76;CPU(s) scaling MHz:                      100%;CPU max MHz:                             2400.0000;CPU min MHz:                             1500.0000;NUMA node0 CPU(s):                       0-3;NUMA node1 CPU(s):                       0-3;NUMA node2 CPU(s):                       0-3;NUMA node3 CPU(s):                       0-3;NUMA node4 CPU(s):                       0-3;NUMA node5 CPU(s):                       0-3;NUMA node6 CPU(s):                       0-3;NUMA node7 CPU(s):                       0-3;",
+    "governor": "performance",
+    "cur_khz": "2400000",
+    "temp": "temp=69.7'C",
+    "throttled": "throttled=0x80000",
+    "free_h": "total        used        free      shared  buff/cache   available\nMem:            15Gi       4.0Gi       7.8Gi       128Mi       4.2Gi        11Gi\nSwap:          2.0Gi       1.8Gi       249Mi",
+    "mem_avail_mib": 12086.8,
+    "mem_total_mib": 16218.4,
+    "swap_used_mib": 1798.5,
+    "git_commit": "",
+    "compiler": "g++ (Debian 14.2.0-19) 14.2.0"
+  },
+  "suite_a": [
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, Dense K8V8 KV, full vocab)",
+      "workload_id": "W1_prose",
+      "result": {
+        "label": "plain_b1_k8v8 | W1_prose",
+        "rc": 0,
+        "wall_s": 123.97,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --no-spec --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Explain why tail latency at p99 degrades disproportionately when a distributed storage cluster transitions from 70% to 92% utilization, and describe two queueing-theory mitigations with concrete trade-offs.'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 0.97s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=0 | pack_q4k=0 pack_q6k=7 pack_q40=148 | codec=full"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige",
+            "run_idx": 1,
+            "pp_tps": 13.61,
+            "pp_tok": 57,
+            "pp_majflt": 0,
+            "tg_tps": 2.25,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[nanbeige] run 1: pp=13.61 t/s (57 tok, majflt=0) | tg=2.25 t/s (128 tok, majflt=0)"
+          },
+          {
+            "tag": "nanbeige",
+            "run_idx": 2,
+            "pp_tps": 13.58,
+            "pp_tok": 57,
+            "pp_majflt": 0,
+            "tg_tps": 2.22,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[nanbeige] run 2: pp=13.58 t/s (57 tok, majflt=0) | tg=2.22 t/s (128 tok, majflt=0)"
+          }
+        ],
+        "output_text": "### Part 1: Why Tail Latency at p99 Degrades Disproportionately During Utilization Transition (70% \u2192 92%)\n\nTail latency at **p99** degrades disproportionately when a distributed storage cluster transitions from **70% to 92% utilization** due to the mathematical and architectural characteristics of queueing systems and network contention:\n\n#### 1. Saturation of Buffer Capacity and Queueing Dynamics\n* **Queue Length Scaling:** In a standard queuing model (e.g., $M/M/c$ or $M/M/c/c$ for distributed nodes),"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, Dense K8V8 KV, full vocab)",
+      "workload_id": "W2_code",
+      "result": {
+        "label": "plain_b1_k8v8 | W2_code",
+        "rc": 0,
+        "wall_s": 129.85,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --no-spec --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Write a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking try_acquire(cost), and blocking acquire(cost, timeout) methods.'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.94s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=0 | pack_q4k=0 pack_q6k=7 pack_q40=148 | codec=full"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige",
+            "run_idx": 1,
+            "pp_tps": 12.81,
+            "pp_tok": 60,
+            "pp_majflt": 0,
+            "tg_tps": 2.18,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[nanbeige] run 1: pp=12.81 t/s (60 tok, majflt=0) | tg=2.18 t/s (128 tok, majflt=0)"
+          },
+          {
+            "tag": "nanbeige",
+            "run_idx": 2,
+            "pp_tps": 13.41,
+            "pp_tok": 60,
+            "pp_majflt": 0,
+            "tg_tps": 2.24,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[nanbeige] run 2: pp=13.41 t/s (60 tok, majflt=0) | tg=2.24 t/s (128 tok, majflt=0)"
+          }
+        ],
+        "output_text": "Here is a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking `try_acquire(cost)`, and blocking `acquire(cost, timeout)` methods.\n\n```python\nimport threading\nimport time\nfrom typing import Optional\n\n\nclass TokenBucketRateLimiter:\n    \"\"\"\n    Thread-safe Token-Bucket Rate Limiter with monotonic clock refill,\n    burst capacity, and non-blocking / blocking acquisition methods.\n\n    Attributes:\n        capacity (float): Maximum number of tokens the bucket can hold."
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, Dense K8V8 KV, full vocab)",
+      "workload_id": "W3_json",
+      "result": {
+        "label": "plain_b1_k8v8 | W3_json",
+        "rc": 0,
+        "wall_s": 125.22,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --no-spec --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Extract all metrics from this incident report into a single valid JSON object with keys service, region, p99_ms, error_rate_pct, root_cause, and mitigations (array of strings): At 14:22 UTC the eu-west-1 checkout-api service spiked to 842.5 ms p99 latency with a 4.18% HTTP 503 error rate caused by connection pool exhaustion after a Redis failover; operators doubled max_conns to 512 and enabled circuit breaking.'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.95s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=0 | pack_q4k=0 pack_q6k=7 pack_q40=148 | codec=full"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige",
+            "run_idx": 1,
+            "pp_tps": 13.29,
+            "pp_tok": 130,
+            "pp_majflt": 0,
+            "tg_tps": 2.19,
+            "tg_tok": 110,
+            "tg_majflt": 0,
+            "raw": "[nanbeige] run 1: pp=13.29 t/s (130 tok, majflt=0) | tg=2.19 t/s (110 tok, majflt=0)"
+          },
+          {
+            "tag": "nanbeige",
+            "run_idx": 2,
+            "pp_tps": 13.31,
+            "pp_tok": 130,
+            "pp_majflt": 0,
+            "tg_tps": 2.18,
+            "tg_tok": 110,
+            "tg_majflt": 0,
+            "raw": "[nanbeige] run 2: pp=13.31 t/s (130 tok, majflt=0) | tg=2.18 t/s (110 tok, majflt=0)"
+          }
+        ],
+        "output_text": "```json\n{\n  \"service\": \"checkout-api\",\n  \"region\": \"eu-west-1\",\n  \"p99_ms\": 842.5,\n  \"error_rate_pct\": 4.18,\n  \"root_cause\": \"connection pool exhaustion after a Redis failover\",\n  \"mitigations\": [\n    \"doubled max_conns to 512\",\n    \"enabled circuit breaking\"\n  ]\n}\n```"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, Dense K8V8 KV, full vocab)",
+      "workload_id": "W4_fr",
+      "result": {
+        "label": "plain_b1_k8v8 | W4_fr",
+        "rc": 0,
+        "wall_s": 132.37,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --no-spec --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Explique en francais pourquoi la bande passante memoire limite la vitesse de decodage d'\\''un modele de langage local sur Raspberry Pi 5, et comment le decodage speculatif amortit cette limite sans changer les tokens generes.'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.94s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=0 | pack_q4k=0 pack_q6k=7 pack_q40=148 | codec=full"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige",
+            "run_idx": 1,
+            "pp_tps": 13.31,
+            "pp_tok": 73,
+            "pp_majflt": 0,
+            "tg_tps": 2.24,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[nanbeige] run 1: pp=13.31 t/s (73 tok, majflt=0) | tg=2.24 t/s (128 tok, majflt=0)"
+          },
+          {
+            "tag": "nanbeige",
+            "run_idx": 2,
+            "pp_tps": 13.55,
+            "pp_tok": 73,
+            "pp_majflt": 0,
+            "tg_tps": 2.16,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[nanbeige] run 2: pp=13.55 t/s (73 tok, majflt=0) | tg=2.16 t/s (128 tok, majflt=0)"
+          }
+        ],
+        "output_text": "# Pourquoi la bande passante m\u00e9moire limite la vitesse de d\u00e9codage d'un mod\u00e8le de langage local sur Raspberry Pi 5 \u2014 et comment compenser sans changer les tokens g\u00e9n\u00e9r\u00e9s\n\n---\n\n## 1. Le lien m\u00e9moire \u2192 vitesse de d\u00e9codage sur Raspberry Pi 5\n\nSur un **Raspberry Pi 5**, le d\u00e9codage d'un mod\u00e8le de langage local (LLM) est un processus **memory-bandwidth-bound** : chaque nouveau token g\u00e9n\u00e9r\u00e9 n\u00e9cessite de lire et de stocker des matrices de calcul ("
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP DFlash2 (K8V4 KV, tau=12, full vocab)",
+      "workload_id": "W1_prose",
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | W1_prose",
+        "rc": 0,
+        "wall_s": 79.46,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --dflash2 /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack --kv-k8v4 --codec full --hot-head-tau 12 -n 128 --repeats 2 -p 'Explain why tail latency at p99 degrades disproportionately when a distributed storage cluster transitions from 70% to 92% utilization, and describe two queueing-theory mitigations with concrete trade-offs.'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.95s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=1 | pack_q4k=0 pack_q6k=6 pack_q40=148 | codec=full",
+          "quanta_core [nanbeige] loaded DFlash2 drafter /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack in 0.01s (B=8, spec_k=5, conf=0.35, tap=block-input, vocab=166144, head=shared-q6k-t1, prepack=1)"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige+DFlash2",
+            "run_idx": 1,
+            "pp_tps": 13.58,
+            "pp_tok": 57,
+            "pp_majflt": 0,
+            "tg_tps": 3.65,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[nanbeige+DFlash2] run 1: pp=13.58 t/s (57 tok, majflt=0) | tg=3.65 t/s (128 tok, majflt=0) | acc=76/167 (45.5%) mean_len=2.46 | draft=134.7ms ctx=5.9ms ver=531.6ms/rd",
+            "spec_accepted": 76,
+            "spec_drafted": 167,
+            "spec_acc_pct": 45.5,
+            "mean_len": 2.46,
+            "draft_ms": 134.7,
+            "ctx_ms": 5.9,
+            "ver_ms": 531.6
+          },
+          {
+            "tag": "nanbeige+DFlash2",
+            "run_idx": 2,
+            "pp_tps": 13.33,
+            "pp_tok": 57,
+            "pp_majflt": 0,
+            "tg_tps": 4.16,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[nanbeige+DFlash2] run 2: pp=13.33 t/s (57 tok, majflt=0) | tg=4.16 t/s (128 tok, majflt=0) | acc=76/167 (45.5%) mean_len=2.46 | draft=124.0ms ctx=4.6ms ver=462.0ms/rd",
+            "spec_accepted": 76,
+            "spec_drafted": 167,
+            "spec_acc_pct": 45.5,
+            "mean_len": 2.46,
+            "draft_ms": 124.0,
+            "ctx_ms": 4.6,
+            "ver_ms": 462.0
+          }
+        ],
+        "output_text": "### Part 1: Why Tail Latency at p99 Degrades Disproportionately During Utilization Transition (70% \u2192 92%)\n\nTail latency at **p99** degrades disproportionately when a distributed storage cluster transitions from **70% to 92% utilization** due to the mathematical and architectural characteristics of queueing systems and network contention:\n\n#### 1. Saturation of Buffer Capacity and Queueing Dynamics\n* **Queue Length Growth ($L$):** In a standard M/M/1 or multi-node queueing model, the average queue length scales non-linearly with arrival rate"
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP DFlash2 (K8V4 KV, tau=12, full vocab)",
+      "workload_id": "W2_code",
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | W2_code",
+        "rc": 0,
+        "wall_s": 59.77,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --dflash2 /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack --kv-k8v4 --codec full --hot-head-tau 12 -n 128 --repeats 2 -p 'Write a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking try_acquire(cost), and blocking acquire(cost, timeout) methods.'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.92s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=1 | pack_q4k=0 pack_q6k=6 pack_q40=148 | codec=full",
+          "quanta_core [nanbeige] loaded DFlash2 drafter /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack in 0.01s (B=8, spec_k=5, conf=0.35, tap=block-input, vocab=166144, head=shared-q6k-t1, prepack=1)"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige+DFlash2",
+            "run_idx": 1,
+            "pp_tps": 13.54,
+            "pp_tok": 60,
+            "pp_majflt": 0,
+            "tg_tps": 5.31,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[nanbeige+DFlash2] run 1: pp=13.54 t/s (60 tok, majflt=0) | tg=5.31 t/s (128 tok, majflt=0) | acc=95/144 (66.0%) mean_len=4.00 | draft=138.0ms ctx=5.4ms ver=607.4ms/rd",
+            "spec_accepted": 95,
+            "spec_drafted": 144,
+            "spec_acc_pct": 66.0,
+            "mean_len": 4.0,
+            "draft_ms": 138.0,
+            "ctx_ms": 5.4,
+            "ver_ms": 607.4
+          },
+          {
+            "tag": "nanbeige+DFlash2",
+            "run_idx": 2,
+            "pp_tps": 13.65,
+            "pp_tok": 60,
+            "pp_majflt": 0,
+            "tg_tps": 5.9,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[nanbeige+DFlash2] run 2: pp=13.65 t/s (60 tok, majflt=0) | tg=5.90 t/s (128 tok, majflt=0) | acc=95/144 (66.0%) mean_len=4.00 | draft=131.7ms ctx=5.5ms ver=538.4ms/rd",
+            "spec_accepted": 95,
+            "spec_drafted": 144,
+            "spec_acc_pct": 66.0,
+            "mean_len": 4.0,
+            "draft_ms": 131.7,
+            "ctx_ms": 5.5,
+            "ver_ms": 538.4
+          }
+        ],
+        "output_text": "Here is a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking `try_acquire(cost)`, and blocking `acquire(cost, timeout)` methods.\n\n```python\nimport threading\nimport time\nfrom typing import Optional\n\n\nclass TokenBucketRateLimiter:\n    \"\"\"\n    Thread-safe Token-Bucket Rate Limiter with monotonic clock refill,\n    burst capacity, and non-blocking / blocking acquisition methods.\n\n    Attributes:\n        capacity (int): Maximum number of tokens the bucket can hold."
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP DFlash2 (K8V4 KV, tau=12, full vocab)",
+      "workload_id": "W3_json",
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | W3_json",
+        "rc": 0,
+        "wall_s": 54.41,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --dflash2 /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack --kv-k8v4 --codec full --hot-head-tau 12 -n 128 --repeats 2 -p 'Extract all metrics from this incident report into a single valid JSON object with keys service, region, p99_ms, error_rate_pct, root_cause, and mitigations (array of strings): At 14:22 UTC the eu-west-1 checkout-api service spiked to 842.5 ms p99 latency with a 4.18% HTTP 503 error rate caused by connection pool exhaustion after a Redis failover; operators doubled max_conns to 512 and enabled circuit breaking.'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.94s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=1 | pack_q4k=0 pack_q6k=6 pack_q40=148 | codec=full",
+          "quanta_core [nanbeige] loaded DFlash2 drafter /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack in 0.01s (B=8, spec_k=5, conf=0.35, tap=block-input, vocab=166144, head=shared-q6k-t1, prepack=1)"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige+DFlash2",
+            "run_idx": 1,
+            "pp_tps": 12.47,
+            "pp_tok": 130,
+            "pp_majflt": 0,
+            "tg_tps": 7.31,
+            "tg_tok": 110,
+            "tg_majflt": 0,
+            "raw": "[nanbeige+DFlash2] run 1: pp=12.47 t/s (130 tok, majflt=0) | tg=7.31 t/s (110 tok, majflt=0) | acc=92/94 (97.9%) mean_len=5.79 | draft=149.0ms ctx=5.6ms ver=634.1ms/rd",
+            "spec_accepted": 92,
+            "spec_drafted": 94,
+            "spec_acc_pct": 97.9,
+            "mean_len": 5.79,
+            "draft_ms": 149.0,
+            "ctx_ms": 5.6,
+            "ver_ms": 634.1
+          },
+          {
+            "tag": "nanbeige+DFlash2",
+            "run_idx": 2,
+            "pp_tps": 12.41,
+            "pp_tok": 130,
+            "pp_majflt": 0,
+            "tg_tps": 8.36,
+            "tg_tok": 110,
+            "tg_majflt": 0,
+            "raw": "[nanbeige+DFlash2] run 2: pp=12.41 t/s (130 tok, majflt=0) | tg=8.36 t/s (110 tok, majflt=0) | acc=92/94 (97.9%) mean_len=5.79 | draft=137.2ms ctx=5.5ms ver=546.2ms/rd",
+            "spec_accepted": 92,
+            "spec_drafted": 94,
+            "spec_acc_pct": 97.9,
+            "mean_len": 5.79,
+            "draft_ms": 137.2,
+            "ctx_ms": 5.5,
+            "ver_ms": 546.2
+          }
+        ],
+        "output_text": "```json\n{\n  \"service\": \"checkout-api\",\n  \"region\": \"eu-west-1\",\n  \"p99_ms\": 842.5,\n  \"error_rate_pct\": 4.18,\n  \"root_cause\": \"connection pool exhaustion after a Redis failover\",\n  \"mitigations\": [\n    \"doubled max_conns to 512\",\n    \"enabled circuit breaking\"\n  ]\n}\n```"
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP DFlash2 (K8V4 KV, tau=12, full vocab)",
+      "workload_id": "W4_fr",
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | W4_fr",
+        "rc": 0,
+        "wall_s": 87.05,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --dflash2 /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack --kv-k8v4 --codec full --hot-head-tau 12 -n 128 --repeats 2 -p 'Explique en francais pourquoi la bande passante memoire limite la vitesse de decodage d'\\''un modele de langage local sur Raspberry Pi 5, et comment le decodage speculatif amortit cette limite sans changer les tokens generes.'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.97s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=1 | pack_q4k=0 pack_q6k=6 pack_q40=148 | codec=full",
+          "quanta_core [nanbeige] loaded DFlash2 drafter /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack in 0.01s (B=8, spec_k=5, conf=0.35, tap=block-input, vocab=166144, head=shared-q6k-t1, prepack=1)"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige+DFlash2",
+            "run_idx": 1,
+            "pp_tps": 13.26,
+            "pp_tok": 73,
+            "pp_majflt": 0,
+            "tg_tps": 3.5,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[nanbeige+DFlash2] run 1: pp=13.26 t/s (73 tok, majflt=0) | tg=3.50 t/s (128 tok, majflt=0) | acc=71/173 (41.0%) mean_len=2.29 | draft=139.9ms ctx=5.4ms ver=506.4ms/rd",
+            "spec_accepted": 71,
+            "spec_drafted": 173,
+            "spec_acc_pct": 41.0,
+            "mean_len": 2.29,
+            "draft_ms": 139.9,
+            "ctx_ms": 5.4,
+            "ver_ms": 506.4
+          },
+          {
+            "tag": "nanbeige+DFlash2",
+            "run_idx": 2,
+            "pp_tps": 13.04,
+            "pp_tok": 73,
+            "pp_majflt": 0,
+            "tg_tps": 3.75,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[nanbeige+DFlash2] run 2: pp=13.04 t/s (73 tok, majflt=0) | tg=3.75 t/s (128 tok, majflt=0) | acc=71/173 (41.0%) mean_len=2.29 | draft=126.1ms ctx=5.2ms ver=477.4ms/rd",
+            "spec_accepted": 71,
+            "spec_drafted": 173,
+            "spec_acc_pct": 41.0,
+            "mean_len": 2.29,
+            "draft_ms": 126.1,
+            "ctx_ms": 5.2,
+            "ver_ms": 477.4
+          }
+        ],
+        "output_text": "# Pourquoi la bande passante m\u00e9moire limite la vitesse de d\u00e9codage d'un mod\u00e8le de langage local sur Raspberry Pi 5\n\n## 1. Le lien m\u00e9moire \u2192 bande passante \u2192 d\u00e9codage\n\nSur un **Raspberry Pi 5**, le d\u00e9codage d'un mod\u00e8le de langage local (LLM) est un processus computationnel intensif qui d\u00e9pend de trois ressources critiques :\n\n1. **La m\u00e9moire (RAM / VRAM)** : Le mod\u00e8le embarque ses poids, les embeddings, les m\u00e9moires de context"
+      }
+    }
+  ],
+  "suite_b": [
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K8V8 KV)",
+      "target_ctx": 128,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~128",
+        "rc": 0,
+        "wall_s": 64.75,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --no-spec --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (586 chars)>'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.98s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=0 | pack_q4k=0 pack_q6k=7 pack_q40=148 | codec=full"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige",
+            "run_idx": 1,
+            "pp_tps": 11.6,
+            "pp_tok": 201,
+            "pp_majflt": 0,
+            "tg_tps": 2.27,
+            "tg_tok": 96,
+            "tg_majflt": 0,
+            "raw": "[nanbeige] run 1: pp=11.60 t/s (201 tok, majflt=0) | tg=2.27 t/s (96 tok, majflt=0)"
+          }
+        ],
+        "output_text": "## Exact Deployment Values (from `TARKH_BENCHMARK_AUDIT_RECORD`)\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n## Summary of the Surrounding C++ Code (two concise sentences)\n\nThe"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K8V8 KV)",
+      "target_ctx": 512,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~512",
+        "rc": 0,
+        "wall_s": 104.26,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --no-spec --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (1801 chars)>'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.95s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=0 | pack_q4k=0 pack_q6k=7 pack_q40=148 | codec=full"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige",
+            "run_idx": 1,
+            "pp_tps": 11.72,
+            "pp_tok": 629,
+            "pp_majflt": 0,
+            "tg_tps": 2.11,
+            "tg_tok": 96,
+            "tg_majflt": 0,
+            "raw": "[nanbeige] run 1: pp=11.72 t/s (629 tok, majflt=0) | tg=2.11 t/s (96 tok, majflt=0)"
+          }
+        ],
+        "output_text": "## Exact Deployment Values (from `TARKH_BENCHMARK_AUDIT_RECORD`)\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n---\n\n## Summary of the Surrounding C++ Code (two concise sentences)"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K8V8 KV)",
+      "target_ctx": 1024,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~1024",
+        "rc": 0,
+        "wall_s": 173.2,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --no-spec --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (3465 chars)>'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.96s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=0 | pack_q4k=0 pack_q6k=7 pack_q40=148 | codec=full"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige",
+            "run_idx": 1,
+            "pp_tps": 10.7,
+            "pp_tok": 1279,
+            "pp_majflt": 0,
+            "tg_tps": 1.98,
+            "tg_tok": 96,
+            "tg_majflt": 0,
+            "raw": "[nanbeige] run 1: pp=10.70 t/s (1279 tok, majflt=0) | tg=1.98 t/s (96 tok, majflt=0)"
+          }
+        ],
+        "output_text": "## Exact Deployment Values (from `TARKH_BENCHMARK_AUDIT_RECORD`)\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n## Summary of the Surrounding C++ Code\n\nThe code implements a **lazy"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K8V8 KV)",
+      "target_ctx": 2048,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~2048",
+        "rc": 0,
+        "wall_s": 328.07,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2816 --no-spec --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (6793 chars)>'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.98s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2816 k8v4=0 | pack_q4k=0 pack_q6k=7 pack_q40=148 | codec=full"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige",
+            "run_idx": 1,
+            "pp_tps": 9.18,
+            "pp_tok": 2468,
+            "pp_majflt": 0,
+            "tg_tps": 1.77,
+            "tg_tok": 96,
+            "tg_majflt": 0,
+            "raw": "[nanbeige] run 1: pp=9.18 t/s (2468 tok, majflt=0) | tg=1.77 t/s (96 tok, majflt=0)"
+          }
+        ],
+        "output_text": "## Exact Deployment Values (from `TARKH_BENCHMARK_AUDIT_RECORD`)\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n## Summary of the Surrounding C++ Code\n\nThe source defines `Paged"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K8V8 KV)",
+      "target_ctx": 4096,
+      "needle_score": 0,
+      "needle_hits": {
+        "codename": false,
+        "ring_bytes": false,
+        "failover_port": false
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~4096",
+        "rc": -6,
+        "wall_s": 5.0,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 4864 --no-spec --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (13449 chars)>'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.92s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=4864 k8v4=0 | pack_q4k=0 pack_q6k=7 pack_q40=148 | codec=full"
+        ],
+        "runs": [],
+        "output_text": "",
+        "error_tail": "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.92s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=4864 k8v4=0 | pack_q4k=0 pack_q6k=7 pack_q40=148 | codec=full\nterminate called after throwing an instance of 'std::runtime_error'\n  what():  NanbeigeEngine: max_ctx exceeded in step_batch"
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP DFlash2 (K8V4 KV, tau=12)",
+      "target_ctx": 128,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | ctx~128",
+        "rc": 0,
+        "wall_s": 37.22,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --dflash2 /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack --kv-k8v4 --codec full --hot-head-tau 12 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (586 chars)>'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.99s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=1 | pack_q4k=0 pack_q6k=6 pack_q40=148 | codec=full",
+          "quanta_core [nanbeige] loaded DFlash2 drafter /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack in 0.01s (B=8, spec_k=5, conf=0.35, tap=block-input, vocab=166144, head=shared-q6k-t1, prepack=1)"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige+DFlash2",
+            "run_idx": 1,
+            "pp_tps": 13.24,
+            "pp_tok": 201,
+            "pp_majflt": 0,
+            "tg_tps": 5.72,
+            "tg_tok": 96,
+            "tg_majflt": 0,
+            "raw": "[nanbeige+DFlash2] run 1: pp=13.24 t/s (201 tok, majflt=0) | tg=5.72 t/s (96 tok, majflt=0) | acc=76/96 (79.2%) mean_len=4.80 | draft=177.6ms ctx=29.8ms ver=627.9ms/rd",
+            "spec_accepted": 76,
+            "spec_drafted": 96,
+            "spec_acc_pct": 79.2,
+            "mean_len": 4.8,
+            "draft_ms": 177.6,
+            "ctx_ms": 29.8,
+            "ver_ms": 627.9
+          }
+        ],
+        "output_text": "## Exact Deployment Values (from `TARKH_BENCHMARK_AUDIT_RECORD`)\n\n- **`deployment_codename`**: `ALPINE-KESTREL-7492`\n- **`max_ring_buffer_bytes`**: `4194304`\n- **`failover_port`**: `18443`\n\n## Summary of the Surrounding C++ Code (two"
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP DFlash2 (K8V4 KV, tau=12)",
+      "target_ctx": 512,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | ctx~512",
+        "rc": 0,
+        "wall_s": 72.86,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --dflash2 /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack --kv-k8v4 --codec full --hot-head-tau 12 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (1801 chars)>'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.94s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=1 | pack_q4k=0 pack_q6k=6 pack_q40=148 | codec=full",
+          "quanta_core [nanbeige] loaded DFlash2 drafter /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack in 0.01s (B=8, spec_k=5, conf=0.35, tap=block-input, vocab=166144, head=shared-q6k-t1, prepack=1)"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige+DFlash2",
+            "run_idx": 1,
+            "pp_tps": 11.98,
+            "pp_tok": 629,
+            "pp_majflt": 0,
+            "tg_tps": 6.5,
+            "tg_tok": 96,
+            "tg_majflt": 0,
+            "raw": "[nanbeige+DFlash2] run 1: pp=11.98 t/s (629 tok, majflt=0) | tg=6.50 t/s (96 tok, majflt=0) | acc=77/90 (85.6%) mean_len=5.05 | draft=151.4ms ctx=5.0ms ver=617.6ms/rd",
+            "spec_accepted": 77,
+            "spec_drafted": 90,
+            "spec_acc_pct": 85.6,
+            "mean_len": 5.05,
+            "draft_ms": 151.4,
+            "ctx_ms": 5.0,
+            "ver_ms": 617.6
+          }
+        ],
+        "output_text": "## Exact Deployment Values (from `TARKH_BENCHMARK_AUDIT_RECORD`)\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n## Summary of the Surrounding C++ Code (two concise sentences)\n\nThe"
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP DFlash2 (K8V4 KV, tau=12)",
+      "target_ctx": 1024,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | ctx~1024",
+        "rc": 0,
+        "wall_s": 140.05,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2048 --dflash2 /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack --kv-k8v4 --codec full --hot-head-tau 12 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (3465 chars)>'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.94s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2048 k8v4=1 | pack_q4k=0 pack_q6k=6 pack_q40=148 | codec=full",
+          "quanta_core [nanbeige] loaded DFlash2 drafter /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack in 0.01s (B=8, spec_k=5, conf=0.35, tap=block-input, vocab=166144, head=shared-q6k-t1, prepack=1)"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige+DFlash2",
+            "run_idx": 1,
+            "pp_tps": 11.05,
+            "pp_tok": 1279,
+            "pp_majflt": 0,
+            "tg_tps": 5.32,
+            "tg_tok": 96,
+            "tg_majflt": 0,
+            "raw": "[nanbeige+DFlash2] run 1: pp=11.05 t/s (1279 tok, majflt=0) | tg=5.32 t/s (96 tok, majflt=0) | acc=75/101 (74.3%) mean_len=4.57 | draft=164.2ms ctx=5.0ms ver=686.7ms/rd",
+            "spec_accepted": 75,
+            "spec_drafted": 101,
+            "spec_acc_pct": 74.3,
+            "mean_len": 4.57,
+            "draft_ms": 164.2,
+            "ctx_ms": 5.0,
+            "ver_ms": 686.7
+          }
+        ],
+        "output_text": "## Exact Deployment Values (from `TARKH_BENCHMARK_AUDIT_RECORD`)\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n---\n\n## Summary of the Surrounding C++ Code (two concise sentences)"
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP DFlash2 (K8V4 KV, tau=12)",
+      "target_ctx": 2048,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | ctx~2048",
+        "rc": 0,
+        "wall_s": 283.66,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 2816 --dflash2 /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack --kv-k8v4 --codec full --hot-head-tau 12 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (6793 chars)>'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.94s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=2816 k8v4=1 | pack_q4k=0 pack_q6k=6 pack_q40=148 | codec=full",
+          "quanta_core [nanbeige] loaded DFlash2 drafter /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack in 0.01s (B=8, spec_k=5, conf=0.35, tap=block-input, vocab=166144, head=shared-q6k-t1, prepack=1)"
+        ],
+        "runs": [
+          {
+            "tag": "nanbeige+DFlash2",
+            "run_idx": 1,
+            "pp_tps": 9.74,
+            "pp_tok": 2468,
+            "pp_majflt": 0,
+            "tg_tps": 4.29,
+            "tg_tok": 96,
+            "tg_majflt": 0,
+            "raw": "[nanbeige+DFlash2] run 1: pp=9.74 t/s (2468 tok, majflt=0) | tg=4.29 t/s (96 tok, majflt=0) | acc=75/90 (83.3%) mean_len=4.80 | draft=193.6ms ctx=6.6ms ver=915.1ms/rd",
+            "spec_accepted": 75,
+            "spec_drafted": 90,
+            "spec_acc_pct": 83.3,
+            "mean_len": 4.8,
+            "draft_ms": 193.6,
+            "ctx_ms": 6.6,
+            "ver_ms": 915.1
+          }
+        ],
+        "output_text": "## Exact Deployment Values (from `TARKH_BENCHMARK_AUDIT_RECORD`)\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n## Summary of the Surrounding C++ Code\n\nThe code implements a **lazy"
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP DFlash2 (K8V4 KV, tau=12)",
+      "target_ctx": 4096,
+      "needle_score": 0,
+      "needle_hits": {
+        "codename": false,
+        "ring_bytes": false,
+        "failover_port": false
+      },
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | ctx~4096",
+        "rc": -6,
+        "wall_s": 5.01,
+        "cmd_display": "./quanta_core_v70_bin -m /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf -t 4 -c 4864 --dflash2 /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack --kv-k8v4 --codec full --hot-head-tau 12 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (13449 chars)>'",
+        "loaded_lines": [
+          "quanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.93s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=4864 k8v4=1 | pack_q4k=0 pack_q6k=6 pack_q40=148 | codec=full",
+          "quanta_core [nanbeige] loaded DFlash2 drafter /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack in 0.01s (B=8, spec_k=5, conf=0.35, tap=block-input, vocab=166144, head=shared-q6k-t1, prepack=1)"
+        ],
+        "runs": [],
+        "output_text": "",
+        "error_tail": "quanta_core [nanbeige] --codec full active: 166144/166144 tok (100.0%), compacted=399.3 MiB (TileQ6_K_4r)\nquanta_core [nanbeige] loaded /home/admin/models/nanbeige43-3b/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf (2.46 GiB) in 4.93s | threads=4 | L=22x2=44 H=3072 FF=10752 head=48/8 | skip_loop_norm=0 | ctx=4864 k8v4=1 | pack_q4k=0 pack_q6k=6 pack_q40=148 | codec=full\nquanta_core [nanbeige] loaded DFlash2 drafter /home/admin/models/nanbeige43-3b/nanbeige43-dflash2-q4.pack in 0.01s (B=8, spec_k=5, conf=0.35, tap=block-input, vocab=166144, head=shared-q6k-t1, prepack=1)\nterminate called after throwing an instance of 'std::runtime_error'\n  what():  NanbeigeEngine: max_ctx exceeded in step_batch"
+      }
+    }
+  ]
+}

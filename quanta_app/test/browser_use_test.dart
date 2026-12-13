@@ -55,6 +55,7 @@ class _SilentNative extends NativeEngine {
     void Function(String reason)? onRemoteShutdown,
     void Function(RemoteBridgeStatus status)? onBridgeChanged,
     void Function(String uri)? onDeepLink,
+    void Function(IncomingPairingRequest request)? onPairingRequest,
   }) {}
 
   @override
@@ -68,7 +69,7 @@ class _SilentNative extends NativeEngine {
       (running: false, error: null);
 
   @override
-  Future<EngineMemory> memory() async => (
+  Future<EngineMemory> memory() async => const EngineMemory(
     available: 6 * 1024 * 1024 * 1024,
     total: 12 * 1024 * 1024 * 1024,
     model: null,
@@ -83,6 +84,8 @@ class _SilentNative extends NativeEngine {
     quantaCoreIsa: 'i8mm',
     swapUsed: 0,
     vkLockedMib: 0,
+    batteryWatts: null,
+    batteryTempC: null,
   );
 
   @override

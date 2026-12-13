@@ -29,6 +29,7 @@ public final class TarkhPeerBridge: NSObject {
     private static let framePong: UInt8 = 5
     private static let frameHalfClose: UInt8 = 6
     private static let maxFrameLen: Int = 65536
+    private static let maxTxBufferBytes: Int = 4 * 1024 * 1024
 
     private let queue = DispatchQueue(label: "dev.quanta.tarkh.peer", qos: .userInitiated)
     private var browser: NWBrowser?
@@ -36,6 +37,9 @@ public final class TarkhPeerBridge: NSObject {
     private var discoveredPeripherals: [String: (peripheral: CBPeripheral, name: String, rssi: Int)] = [:]
     private var activePeripheral: CBPeripheral?
     private var activeChannel: CBL2CAPChannel?
+    /// Accessed exclusively on `DispatchQueue.main` (same RunLoop as scheduled streams).
+    private var mainChannel: CBL2CAPChannel?
+    private var txBuffer = Data()
     private var loopbackListener: NWListener?
     private var localPort: UInt16 = 0
     private var activePeerName: String?
@@ -181,8 +185,8 @@ public final class TarkhPeerBridge: NSObject {
 
     public func disconnect() -> [String: Any?] {
         queue.sync {
-            disconnectInternal()
             lastError = nil
+            disconnectInternal()
             return statusDict()
         }
     }
@@ -191,20 +195,42 @@ public final class TarkhPeerBridge: NSObject {
         queue.sync { statusDict() }
     }
 
+    private func completePendingConnect() {
+        guard let cb = pendingConnectCompletion else { return }
+        pendingConnectCompletion = nil
+        cb(statusDict())
+    }
+
     private func disconnectInternal() {
         loopbackListener?.cancel()
         loopbackListener = nil
         localPort = 0
         for conn in localStreams.values { conn.cancel() }
         localStreams.removeAll()
-        activeChannel?.inputStream.close()
-        activeChannel?.outputStream.close()
-        activeChannel = nil
-        if let p = activePeripheral { central?.cancelPeripheralConnection(p) }
+        if let ch = activeChannel {
+            activeChannel = nil
+            DispatchQueue.main.async { [weak self] in
+                if self?.mainChannel === ch {
+                    self?.mainChannel = nil
+                    self?.txBuffer.removeAll()
+                }
+                ch.inputStream.delegate = nil
+                ch.outputStream.delegate = nil
+                ch.inputStream.remove(from: .main, forMode: .common)
+                ch.outputStream.remove(from: .main, forMode: .common)
+                ch.inputStream.close()
+                ch.outputStream.close()
+            }
+        }
+        if let p = activePeripheral {
+            p.delegate = nil
+            central?.cancelPeripheralConnection(p)
+        }
         activePeripheral = nil
         activePeerName = nil
         activePeerAddress = nil
         rxBuffer.removeAll()
+        completePendingConnect()
     }
 
     private func statusDict() -> [String: Any?] {
@@ -221,21 +247,55 @@ public final class TarkhPeerBridge: NSObject {
     }
 
     private func sendFrame(type: UInt8, connId: UInt32, payload: Data? = nil) {
-        guard let out = activeChannel?.outputStream else { return }
-        var hdr = Data(capacity: 9 + (payload?.count ?? 0))
-        hdr.append(type)
+        guard let ch = activeChannel else { return }
+        var frame = Data(capacity: 9 + (payload?.count ?? 0))
+        frame.append(type)
         var cidBE = connId.bigEndian
         var lenBE = UInt32(payload?.count ?? 0).bigEndian
-        withUnsafeBytes(of: &cidBE) { hdr.append(contentsOf: $0) }
-        withUnsafeBytes(of: &lenBE) { hdr.append(contentsOf: $0) }
-        if let p = payload { hdr.append(p) }
-        hdr.withUnsafeBytes { raw in
-            guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return }
-            var sent = 0
-            while sent < hdr.count {
-                let n = out.write(ptr.advanced(by: sent), maxLength: hdr.count - sent)
-                if n <= 0 { break }
-                sent += n
+        withUnsafeBytes(of: &cidBE) { frame.append(contentsOf: $0) }
+        withUnsafeBytes(of: &lenBE) { frame.append(contentsOf: $0) }
+        if let p = payload { frame.append(p) }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.mainChannel === ch else { return }
+            if self.txBuffer.count + frame.count > Self.maxTxBufferBytes {
+                self.txBuffer.removeAll()
+                self.queue.async { [weak self] in
+                    guard let self, self.activeChannel === ch else { return }
+                    self.lastError = "BLE L2CAP transmit queue overflow."
+                    self.disconnectInternal()
+                }
+                return
+            }
+            self.txBuffer.append(frame)
+            self.drainTxBufferOnMain()
+        }
+    }
+
+    /// Runs strictly on `DispatchQueue.main` alongside the scheduled `OutputStream`.
+    private func drainTxBufferOnMain() {
+        guard let ch = mainChannel, let out = ch.outputStream else {
+            txBuffer.removeAll()
+            return
+        }
+        while !txBuffer.isEmpty && out.hasSpaceAvailable {
+            let written: Int = txBuffer.withUnsafeBytes { raw in
+                guard let ptr = raw.bindMemory(to: UInt8.self).baseAddress else { return 0 }
+                return out.write(ptr, maxLength: txBuffer.count)
+            }
+            if written > 0 {
+                txBuffer = Data(txBuffer.dropFirst(written))
+            } else if written == 0 {
+                // TX buffer momentarily full; `.hasSpaceAvailable` resumes draining without frame loss.
+                break
+            } else {
+                let errMsg = out.streamError?.localizedDescription ?? "BLE L2CAP write failed."
+                txBuffer.removeAll()
+                queue.async { [weak self] in
+                    guard let self, self.activeChannel === ch else { return }
+                    self.lastError = errMsg
+                    self.disconnectInternal()
+                }
+                break
             }
         }
     }
@@ -248,11 +308,19 @@ public final class TarkhPeerBridge: NSObject {
             self.loopbackListener = listener
             listener.stateUpdateHandler = { [weak self] state in
                 guard let self else { return }
-                if case .ready = state, let port = listener.port {
-                    self.localPort = port.rawValue
-                    let cb = self.pendingConnectCompletion
-                    self.pendingConnectCompletion = nil
-                    cb?(self.statusDict())
+                switch state {
+                case .ready:
+                    if let port = listener.port {
+                        self.localPort = port.rawValue
+                        self.completePendingConnect()
+                    }
+                case .failed(let err):
+                    self.lastError = err.localizedDescription
+                    self.disconnectInternal()
+                case .cancelled:
+                    self.completePendingConnect()
+                default:
+                    break
                 }
             }
             listener.newConnectionHandler = { [weak self] conn in
@@ -267,9 +335,7 @@ public final class TarkhPeerBridge: NSObject {
             listener.start(queue: queue)
         } catch {
             lastError = error.localizedDescription
-            let cb = pendingConnectCompletion
-            pendingConnectCompletion = nil
-            cb?(statusDict())
+            disconnectInternal()
         }
     }
 
@@ -297,16 +363,25 @@ public final class TarkhPeerBridge: NSObject {
 
     private func processRxBuffer() {
         while rxBuffer.count >= 9 {
-            let type = rxBuffer[0]
-            let cid = rxBuffer.subdata(in: 1..<5).withUnsafeBytes { $0.load(as: UInt32.self).bigEndian }
-            let len = Int(rxBuffer.subdata(in: 5..<9).withUnsafeBytes { $0.load(as: UInt32.self).bigEndian })
-            if len < 0 || len > Self.maxFrameLen {
+            let base = rxBuffer.startIndex
+            let type = rxBuffer[base]
+            let cid: UInt32 = (UInt32(rxBuffer[base + 1]) << 24)
+                | (UInt32(rxBuffer[base + 2]) << 16)
+                | (UInt32(rxBuffer[base + 3]) << 8)
+                | UInt32(rxBuffer[base + 4])
+            let lenU32: UInt32 = (UInt32(rxBuffer[base + 5]) << 24)
+                | (UInt32(rxBuffer[base + 6]) << 16)
+                | (UInt32(rxBuffer[base + 7]) << 8)
+                | UInt32(rxBuffer[base + 8])
+            if lenU32 > UInt32(Self.maxFrameLen) {
+                lastError = "Malformed BLE L2CAP frame length."
                 disconnectInternal()
                 return
             }
+            let len = Int(lenU32)
             guard rxBuffer.count >= 9 + len else { break }
-            let payload = len > 0 ? rxBuffer.subdata(in: 9..<(9 + len)) : Data()
-            rxBuffer.removeFirst(9 + len)
+            let payload = len > 0 ? Data(rxBuffer[(base + 9)..<(base + 9 + len)]) : Data()
+            rxBuffer = Data(rxBuffer.dropFirst(9 + len))
 
             switch type {
             case Self.frameData:
@@ -327,7 +402,12 @@ public final class TarkhPeerBridge: NSObject {
 }
 
 extension TarkhPeerBridge: CBCentralManagerDelegate, CBPeripheralDelegate, StreamDelegate {
-    public func centralManagerDidUpdateState(_ central: CBCentralManager) {}
+    public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if central.state != .poweredOn && (activePeripheral != nil || pendingConnectCompletion != nil) {
+            lastError = "Bluetooth powered off."
+            disconnectInternal()
+        }
+    }
 
     public func centralManager(
         _ central: CBCentralManager,
@@ -347,17 +427,23 @@ extension TarkhPeerBridge: CBCentralManagerDelegate, CBPeripheralDelegate, Strea
 
     public func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         lastError = error?.localizedDescription ?? "BLE connection failed."
-        let cb = pendingConnectCompletion
-        pendingConnectCompletion = nil
-        cb?(statusDict())
+        disconnectInternal()
+    }
+
+    public func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        guard activePeripheral?.identifier == peripheral.identifier else { return }
+        if let err = error {
+            lastError = err.localizedDescription
+        } else if pendingConnectCompletion != nil {
+            lastError = "BLE peripheral disconnected during handshake."
+        }
+        disconnectInternal()
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard error == nil, let svc = peripheral.services?.first(where: { $0.uuid == Self.bleServiceUUID }) else {
             lastError = "Tarkh BLE L2CAP service not found."
-            let cb = pendingConnectCompletion
-            pendingConnectCompletion = nil
-            cb?(statusDict())
+            disconnectInternal()
             return
         }
         peripheral.discoverCharacteristics([Self.blePsmCharUUID], for: svc)
@@ -367,9 +453,7 @@ extension TarkhPeerBridge: CBCentralManagerDelegate, CBPeripheralDelegate, Strea
         guard error == nil,
               let ch = service.characteristics?.first(where: { $0.uuid == Self.blePsmCharUUID }) else {
             lastError = "Tarkh BLE PSM characteristic missing."
-            let cb = pendingConnectCompletion
-            pendingConnectCompletion = nil
-            cb?(statusDict())
+            disconnectInternal()
             return
         }
         peripheral.readValue(for: ch)
@@ -378,40 +462,71 @@ extension TarkhPeerBridge: CBCentralManagerDelegate, CBPeripheralDelegate, Strea
     public func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard error == nil, let data = characteristic.value, data.count >= 2 else {
             lastError = "Invalid BLE L2CAP PSM."
-            let cb = pendingConnectCompletion
-            pendingConnectCompletion = nil
-            cb?(statusDict())
+            disconnectInternal()
             return
         }
-        let psm = UInt16(data[0]) | (UInt16(data[1]) << 8)
+        let base = data.startIndex
+        let psm = UInt16(data[base]) | (UInt16(data[base + 1]) << 8)
         peripheral.openL2CAPChannel(CBL2CAPPSM(psm))
     }
 
     public func peripheral(_ peripheral: CBPeripheral, didOpen channel: CBL2CAPChannel?, error: Error?) {
         guard error == nil, let ch = channel else {
             lastError = error?.localizedDescription ?? "Failed to open BLE L2CAP channel."
-            let cb = pendingConnectCompletion
-            pendingConnectCompletion = nil
-            cb?(statusDict())
+            disconnectInternal()
             return
         }
         activeChannel = ch
-        ch.inputStream.delegate = self
-        ch.inputStream.schedule(in: .main, forMode: .default)
-        ch.outputStream.schedule(in: .main, forMode: .default)
-        ch.inputStream.open()
-        ch.outputStream.open()
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.mainChannel = ch
+            self.txBuffer.removeAll()
+            ch.inputStream.delegate = self
+            ch.outputStream.delegate = self
+            ch.inputStream.schedule(in: .main, forMode: .common)
+            ch.outputStream.schedule(in: .main, forMode: .common)
+            ch.inputStream.open()
+            ch.outputStream.open()
+        }
         startLocalLoopbackProxy()
     }
 
     public func stream(_ aStream: Stream, handle eventCode: Stream.Event) {
-        guard eventCode == .hasBytesAvailable, let inp = aStream as? InputStream else { return }
-        var buf = [UInt8](repeating: 0, count: 16384)
-        let n = inp.read(&buf, maxLength: buf.count)
-        if n > 0 {
-            queue.async {
-                self.rxBuffer.append(buf, count: n)
-                self.processRxBuffer()
+        guard let ch = mainChannel,
+              (aStream === ch.inputStream || aStream === ch.outputStream) else {
+            return
+        }
+        if eventCode.contains(.hasBytesAvailable), let inp = aStream as? InputStream {
+            var buf = [UInt8](repeating: 0, count: 16384)
+            let n = inp.read(&buf, maxLength: buf.count)
+            if n > 0 {
+                let chunk = Data(buf[0..<n])
+                queue.async { [weak self] in
+                    guard let self, self.activeChannel === ch else { return }
+                    self.rxBuffer.append(chunk)
+                    self.processRxBuffer()
+                }
+            } else if n < 0 {
+                let errMsg = inp.streamError?.localizedDescription ?? "BLE L2CAP read failed."
+                queue.async { [weak self] in
+                    guard let self, self.activeChannel === ch else { return }
+                    self.lastError = errMsg
+                    self.disconnectInternal()
+                }
+            }
+        }
+        if eventCode.contains(.hasSpaceAvailable), aStream === ch.outputStream {
+            drainTxBufferOnMain()
+        }
+        if eventCode.contains(.errorOccurred) || eventCode.contains(.endEncountered) {
+            let errMsg = eventCode.contains(.errorOccurred)
+                ? (aStream.streamError?.localizedDescription ?? "BLE L2CAP stream error.")
+                : "BLE L2CAP channel closed."
+            txBuffer.removeAll()
+            queue.async { [weak self] in
+                guard let self, self.activeChannel === ch else { return }
+                self.lastError = errMsg
+                self.disconnectInternal()
             }
         }
     }

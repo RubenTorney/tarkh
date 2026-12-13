@@ -1,8 +1,10 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
 
 #include "kernels.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -49,8 +51,11 @@ public:
         page_blocks_ = static_cast<size_t>(kPageSize) * slot_blocks_;
         page_bytes_q8_ = page_blocks_ * sizeof(BlockQ8_0);
         page_bytes_q4_ = page_blocks_ * sizeof(BlockQ4_0);
-        spill_stride_q8_ = (page_bytes_q8_ + 4095u) & ~size_t(4095u);
-        spill_stride_q4_ = (page_bytes_q4_ + 4095u) & ~size_t(4095u);
+        const long sys_pg = ::sysconf(_SC_PAGESIZE);
+        os_page_sz_ = (sys_pg > 0) ? static_cast<size_t>(sys_pg) : size_t(4096);
+        const size_t align_mask = os_page_sz_ - 1u;
+        spill_stride_q8_ = (page_bytes_q8_ + align_mask) & ~align_mask;
+        spill_stride_q4_ = (page_bytes_q4_ + align_mask) & ~align_mask;
         ram_hot_pages_ = std::max(1, (ram_hot_tokens + kPageSize - 1) / kPageSize);
         spill_dir_ = spill_dir;
         cold_q4_ = cold_q4;
@@ -69,6 +74,7 @@ public:
         quest_cur_min_.assign(static_cast<size_t>(n_layer), std::vector<float>(static_cast<size_t>(n_head_kv * 128), 1e30f));
         quest_cur_max_.assign(static_cast<size_t>(n_layer), std::vector<float>(static_cast<size_t>(n_head_kv * 128), -1e30f));
 
+        size_t q_bytes = 0u;
         for (int il = 0; il < n_layer; ++il) {
             cap_[il] = is_swa[il] ? std::min(max_ctx, n_swa) : max_ctx;
             const int n_pages = (cap_[il] + kPageSize - 1) / kPageSize;
@@ -80,26 +86,34 @@ public:
             if (enable_quest_ && !is_swa[il] && n_head_dim == 128) {
                 const int n_qblks = (cap_[il] + kQuestSize - 1) / kQuestSize;
                 quest_lm_[il].resize(static_cast<size_t>(n_head_kv) * static_cast<size_t>(n_qblks));
+                q_bytes += quest_lm_[il].size() * sizeof(QuestLandmark);
             }
         }
+        quest_ram_bytes_cached_.store(q_bytes, std::memory_order_relaxed);
     }
 
     int cap(int il) const { return cap_[il]; }
     int n_layer() const { return n_layer_; }
     bool cold_q4() const { return cold_q4_; }
     bool quest_enabled() const { return enable_quest_; }
-    size_t ram_bytes() const { return ram_bytes_alloc_ + quest_ram_bytes(); }
-    size_t spill_bytes() const { return spill_bytes_alloc_; }
-    size_t quest_ram_bytes() const {
-        size_t tot = 0;
-        for (const auto & v : quest_lm_) tot += v.size() * sizeof(QuestLandmark);
-        return tot;
+    size_t ram_bytes() const noexcept {
+        return ram_bytes_alloc_.load(std::memory_order_relaxed) +
+               quest_ram_bytes_cached_.load(std::memory_order_relaxed);
+    }
+    size_t spill_bytes() const noexcept {
+        return spill_bytes_alloc_.load(std::memory_order_relaxed);
+    }
+    size_t quest_ram_bytes() const noexcept {
+        return quest_ram_bytes_cached_.load(std::memory_order_relaxed);
     }
 
     bool is_page_q4(int il, int pg) const { return page_is_q4_[il][pg]; }
 
     // Ensure the page containing `slot` is allocated (Hot RAM Q8_0 or Cold UFS spill Q8_0/Q4_0).
     void ensure_slot(int il, int slot) {
+        if (il < 0 || il >= n_layer_ || slot < 0 || slot >= cap_[il]) {
+            throw std::out_of_range("PagedKvStore::ensure_slot out of range");
+        }
         const int pg = slot >> kPageShift;
         if (pages_k_[il][pg] != nullptr) return;
         const bool is_cold = (!is_swa_[il] && pg >= ram_hot_pages_);
@@ -109,25 +123,24 @@ public:
 
         if (is_cold && !spill_dir_.empty() && open_spill_fd()) {
             void * pk = alloc_spill_page(stride);
-            void * pv = alloc_spill_page(stride);
+            void * pv = pk ? alloc_spill_page(stride) : nullptr;
             if (pk && pv) {
                 pages_k_[il][pg] = pk;
                 pages_v_[il][pg] = pv;
                 page_is_spill_[il][pg] = true;
                 page_is_q4_[il][pg] = use_q4;
                 page_stride_[il][pg] = stride;
-                spill_bytes_alloc_ += 2 * stride;
+                spill_bytes_alloc_.fetch_add(2 * stride, std::memory_order_relaxed);
                 return;
             }
-            if (pk) ::munmap(pk, stride);
-            if (pv) ::munmap(pv, stride);
+            // Note: slab-owned spill mappings are released cleanly in cleanup(); do not munmap sub-slices.
         }
         pages_k_[il][pg] = alloc_ram_page(pbytes);
         pages_v_[il][pg] = alloc_ram_page(pbytes);
         page_is_spill_[il][pg] = false;
         page_is_q4_[il][pg] = use_q4;
         page_stride_[il][pg] = pbytes;
-        ram_bytes_alloc_ += 2 * pbytes;
+        ram_bytes_alloc_.fetch_add(2 * pbytes, std::memory_order_relaxed);
     }
 
     // Head-major contiguous page pointers: [hkv][slot_in_page][blocks_per_head]
@@ -329,7 +342,8 @@ public:
                     std::free(pages_v_[il][pg]);
                     pages_k_[il][pg] = nullptr;
                     pages_v_[il][pg] = nullptr;
-                    if (ram_bytes_alloc_ >= 2 * pb) ram_bytes_alloc_ -= 2 * pb;
+                    const size_t cur_rb = ram_bytes_alloc_.load(std::memory_order_relaxed);
+                    ram_bytes_alloc_.store((cur_rb >= 2 * pb) ? (cur_rb - 2 * pb) : 0u, std::memory_order_relaxed);
                 }
             }
             std::fill(quest_cur_blk_[il].begin(), quest_cur_blk_[il].end(), -1);
@@ -397,14 +411,22 @@ private:
     size_t page_blocks_ = 0;
     size_t page_bytes_q8_ = 0;
     size_t page_bytes_q4_ = 0;
+    size_t os_page_sz_ = 4096;
     size_t spill_stride_q8_ = 0;
     size_t spill_stride_q4_ = 0;
-    size_t ram_bytes_alloc_ = 0;
-    size_t spill_bytes_alloc_ = 0;
+    std::atomic<size_t> ram_bytes_alloc_{0};
+    std::atomic<size_t> spill_bytes_alloc_{0};
+    std::atomic<size_t> quest_ram_bytes_cached_{0};
 
     std::string spill_dir_;
     int spill_fd_ = -1;
     off_t spill_next_off_ = 0;
+    struct SpillSlab {
+        void * base = nullptr;
+        size_t bytes = 0;
+        size_t used = 0;
+    };
+    std::vector<SpillSlab> spill_slabs_;
 
     std::vector<int> cap_;
     std::vector<bool> is_swa_;
@@ -432,6 +454,14 @@ private:
     bool open_spill_fd() {
         if (spill_fd_ >= 0) return true;
         if (spill_dir_.empty()) return false;
+        std::string cur;
+        cur.reserve(spill_dir_.size());
+        for (size_t i = 0; i < spill_dir_.size(); ++i) {
+            cur.push_back(spill_dir_[i]);
+            if (spill_dir_[i] == '/' && cur.size() > 1) {
+                ::mkdir(cur.c_str(), 0700);
+            }
+        }
         ::mkdir(spill_dir_.c_str(), 0700);
         std::string path = spill_dir_ + "/quanta_kv_" + std::to_string(::getpid()) + ".bin";
         spill_fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -441,29 +471,51 @@ private:
         return true;
     }
 
+    // Slab-mapped spill allocator: maps 32 MiB contiguous file slabs so 256K context uses
+    // ~80-110 kernel VMAs instead of 10,000-28,000 individual mmap calls (avoids vm.max_map_count!).
     void * alloc_spill_page(size_t stride) {
+        if (stride == 0) return nullptr;
+        if (!spill_slabs_.empty()) {
+            auto & cur = spill_slabs_.back();
+            if (cur.used + stride <= cur.bytes) {
+                void * p = static_cast<uint8_t *>(cur.base) + cur.used;
+                cur.used += stride;
+                return p;
+            }
+        }
+        constexpr size_t kTargetSlabBytes = 32ULL << 20; // 32 MiB
+        const size_t pages_per_slab = std::max<size_t>(2u, kTargetSlabBytes / stride);
+        size_t slab_bytes = pages_per_slab * stride;
         const off_t off = spill_next_off_;
-        const off_t new_end = off + static_cast<off_t>(stride);
-        if (::ftruncate(spill_fd_, new_end) != 0) return nullptr;
-        void * p = ::mmap(nullptr, stride, PROT_READ | PROT_WRITE, MAP_SHARED, spill_fd_, off);
-        if (p == MAP_FAILED) return nullptr;
-        spill_next_off_ = new_end;
-        return p;
+        if (::ftruncate(spill_fd_, off + static_cast<off_t>(slab_bytes)) != 0) {
+            // Tight disk fallback: try a 2-page slab
+            slab_bytes = 2u * stride;
+            if (::ftruncate(spill_fd_, off + static_cast<off_t>(slab_bytes)) != 0) return nullptr;
+        }
+        void * base = ::mmap(nullptr, slab_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, spill_fd_, off);
+        if (base == MAP_FAILED) return nullptr;
+        spill_next_off_ = off + static_cast<off_t>(slab_bytes);
+        spill_slabs_.push_back(SpillSlab{base, slab_bytes, stride});
+        return base;
     }
 
     void cleanup() {
         for (int il = 0; il < n_layer_; ++il) {
             for (size_t pg = 0; pg < pages_k_[il].size(); ++pg) {
-                if (pages_k_[il][pg]) {
-                    if (page_is_spill_[il][pg]) ::munmap(pages_k_[il][pg], page_stride_[il][pg]);
-                    else std::free(pages_k_[il][pg]);
+                if (pages_k_[il][pg] && !page_is_spill_[il][pg]) {
+                    std::free(pages_k_[il][pg]);
                 }
-                if (pages_v_[il][pg]) {
-                    if (page_is_spill_[il][pg]) ::munmap(pages_v_[il][pg], page_stride_[il][pg]);
-                    else std::free(pages_v_[il][pg]);
+                if (pages_v_[il][pg] && !page_is_spill_[il][pg]) {
+                    std::free(pages_v_[il][pg]);
                 }
             }
         }
+        for (const auto & sl : spill_slabs_) {
+            if (sl.base && sl.base != MAP_FAILED) {
+                ::munmap(sl.base, sl.bytes);
+            }
+        }
+        spill_slabs_.clear();
         pages_k_.clear();
         pages_v_.clear();
         page_is_spill_.clear();
@@ -474,8 +526,9 @@ private:
         quest_cur_min_.clear();
         quest_cur_max_.clear();
         cap_.clear();
-        ram_bytes_alloc_ = 0;
-        spill_bytes_alloc_ = 0;
+        ram_bytes_alloc_.store(0u, std::memory_order_relaxed);
+        spill_bytes_alloc_.store(0u, std::memory_order_relaxed);
+        quest_ram_bytes_cached_.store(0u, std::memory_order_relaxed);
         if (spill_fd_ >= 0) {
             ::close(spill_fd_);
             spill_fd_ = -1;

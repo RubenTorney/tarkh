@@ -11,6 +11,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.URL
 import java.util.ArrayDeque
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -48,7 +49,20 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             cpuFeaturesAllCores.isEmpty() && quantaCore.canExecute() -> quantaCore
             else -> null
         }
-    private fun allowedCpus(): List<Int>? = runCatching {
+    private fun hardwareCpus(): List<Int>? = runCatching {
+        val raw = File("/sys/devices/system/cpu/present").readText().trim()
+        raw.split(',').flatMap { range ->
+            val first = range.substringBefore('-').toInt()
+            val last = range.substringAfter('-', range).toInt()
+            require(first >= 0 && last >= first)
+            (first..last).toList()
+        }.distinct().also { require(it.isNotEmpty()) }
+    }.getOrNull() ?: runCatching {
+        val n = Runtime.getRuntime().availableProcessors()
+        if (n > 0) (0 until n).toList() else null
+    }.getOrNull()
+
+    private fun allowedCpus(): List<Int>? = hardwareCpus() ?: runCatching {
         File("/proc/self/status").useLines { lines ->
             val list = lines.first { it.startsWith("Cpus_allowed_list:") }.substringAfter(':').trim()
             list.split(',').flatMap { range ->
@@ -86,6 +100,29 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         freqs.map { it.first }
     }.getOrNull()
 
+    /**
+     * Ranks Big performance cores ahead of the single Prime thermal-spike core
+     * (e.g. Cortex-A720 ahead of Cortex-X4) for Eco power/thermal efficiency.
+     */
+    private fun bigNonPrimeCpus(allowed: List<Int>): List<Int>? = runCatching {
+        val freqs = allowed.map { cpu ->
+            val path = "/sys/devices/system/cpu/cpu$cpu/cpufreq/cpuinfo_max_freq"
+            val frequency = File(path).readText().trim().toLong()
+            require(frequency > 0)
+            cpu to frequency
+        }.sortedWith(compareByDescending<Pair<Int, Long>> { it.second }.thenBy { it.first })
+        val maxFreq = freqs.first().second
+        val minFreq = freqs.last().second
+        val nonPrime = freqs.filter { it.second < maxFreq }
+        val bigCores = nonPrime.filter { it.second > minFreq }.map { it.first }
+        if (bigCores.size >= 2) {
+            val littleCores = nonPrime.filter { it.second <= minFreq }.map { it.first }
+            val primeCores = freqs.filter { it.second == maxFreq }.map { it.first }
+            return@runCatching bigCores + littleCores + primeCores
+        }
+        freqs.map { it.first }
+    }.getOrNull()
+
     private fun affinityMask(ranked: List<Int>, threads: Int): String =
         "0x" + ranked.take(threads.coerceIn(1, ranked.size)).fold(java.math.BigInteger.ZERO) { mask, cpu ->
             mask.setBit(cpu)
@@ -97,7 +134,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
     private val workingDir = context.cacheDir
     private val promptCache = PromptCache(File(context.noBackupFilesDir, "prompt-cache"))
     private val apiKeyFile = File(context.noBackupFilesDir, "usb_api_key.txt")
-    private var session: Session? = null
+    @Volatile private var session: Session? = null
 
     fun ensureApiKey(): String = stableApiKey()
 
@@ -156,30 +193,59 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         codecSpec: String = "full",
         ramReserveGib: Int = -1,
         companionDirs: List<File> = emptyList(),
+        powerProfile: String = "sweetSpot",
+        cpuCapPercent: Int = 85,
+        gpuCapPercent: Int = 80,
     ): Map<String, Any?> {
         check(available) { strings.text("The embedded engine is unavailable for this device architecture.", "Le moteur embarqué est indisponible pour l’architecture de cet appareil.") }
         stop()
         val port = allocateLoopbackPort()
         val key = stableApiKey()
-        val isInkling = model.file.name.contains("inkling", ignoreCase = true)
-        val isQwen4 = model.file.name.contains("qwen4", ignoreCase = true) ||
-            model.file.name.contains("qwen-4", ignoreCase = true) ||
-            model.file.name.contains("qwen_4", ignoreCase = true)
-        val isMiniCpm5 = model.file.name.contains("minicpm5", ignoreCase = true) ||
-            model.file.name.contains("minicpm-5", ignoreCase = true) ||
-            model.file.name.contains("minicpm_5", ignoreCase = true)
-        val isNanbeige = model.file.name.contains("nanbeige", ignoreCase = true)
-        val requiresQuantaCore = isQwen4 || isMiniCpm5 || isNanbeige || ModelLibrary.requiresQuantaCore(model.file.name)
+        val modelLabel = model.displayName
+        val isTarkh = model.file.extension.equals("tarkh", ignoreCase = true)
+        val isInkling = modelLabel.contains("inkling", ignoreCase = true)
+        val isQwen4 = modelLabel.contains("qwen4", ignoreCase = true) ||
+            modelLabel.contains("qwen-4", ignoreCase = true) ||
+            modelLabel.contains("qwen_4", ignoreCase = true)
+        val isMiniCpm5 = modelLabel.contains("minicpm5", ignoreCase = true) ||
+            modelLabel.contains("minicpm-5", ignoreCase = true) ||
+            modelLabel.contains("minicpm_5", ignoreCase = true)
+        val isNanbeige = modelLabel.contains("nanbeige", ignoreCase = true)
+        val requiresQuantaCore = isTarkh || isQwen4 || isMiniCpm5 || isNanbeige || ModelLibrary.requiresQuantaCore(modelLabel)
+        val clampedCpuCap = cpuCapPercent.coerceIn(50, 100)
+        val clampedGpuCap = gpuCapPercent.coerceIn(0, 100)
+        val normalizedProfile = when (powerProfile.lowercase()) {
+            "eco" -> "eco"
+            "max" -> "max"
+            else -> "sweetSpot"
+        }
+        val profileThreadFactor = when (normalizedProfile) {
+            "eco" -> 0.60
+            else -> 1.0 // sweetSpot & max use all perf cores for full cold-start burst; thermal-cap-c guards sustained heat
+        }
+        val effectiveThreadFactor = if (normalizedProfile == "eco") {
+            minOf(profileThreadFactor, clampedCpuCap / 100.0)
+        } else if (clampedCpuCap < 85) {
+            clampedCpuCap / 100.0
+        } else {
+            1.0
+        }
         val allowed = allowedCpus()
         val rankedAll = allowed?.let(::fastestCpus)
+        val ecoRanked = allowed?.let(::bigNonPrimeCpus)
+        val preferredCores = if (normalizedProfile == "eco") (ecoRanked ?: rankedAll) else rankedAll
         val fastCores = allowed?.let(::fastPerformanceCpus)
         val fastCount = fastCores?.size
             ?: ((allowed?.size ?: Runtime.getRuntime().availableProcessors()) - 1).coerceAtLeast(1)
         val workerLimit = if (isInkling || isQwen4 || isMiniCpm5 || isNanbeige) fastCount else Int.MAX_VALUE
-        val decodeThreads = threads.coerceAtMost(workerLimit)
+        val rawDecodeThreads = threads.coerceAtMost(workerLimit)
+        val decodeThreads = kotlin.math.round(rawDecodeThreads * effectiveThreadFactor).toInt()
+            .coerceIn(if (rawDecodeThreads >= 2) 2 else 1, workerLimit)
         val batchThreads = if (prefillThreads > 0) prefillThreads else
             (threads * 2).coerceAtMost(fastCount)
-        val effectiveBatchThreads = batchThreads.coerceAtMost(workerLimit)
+        val effectiveBatchThreads = kotlin.math.round(batchThreads.coerceAtMost(workerLimit) * effectiveThreadFactor).toInt()
+            .coerceIn(decodeThreads, workerLimit)
+        val effectiveGpuPrefill = useGpuPrefill && clampedGpuCap > 0
         val cache = when (cacheFormat) {
             "f16" -> "f16"
             "q4" -> "q4_0"
@@ -194,8 +260,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 ),
             )
         }
-        // Always route Qwen4 / MiniCPM5 / Tarkh-Mobile builds to quanta_core (never falling back to
-        // legacy llama.cpp). Qwen4 natively consumes `--mmproj` via quanta_core/qwen4_vision.hpp!
+        // Always route .tarkh / Qwen4 / MiniCPM5 / Tarkh-Mobile builds to quanta_core (never falling back to
+        // legacy runtimes). Qwen4 natively consumes `--mmproj` via quanta_core/qwen4_vision.hpp!
         val effectiveProjector = if (requiresQuantaCore && !isQwen4) null else projector
         val useQuantaCore = (requiresQuantaCore || (isInkling && effectiveProjector == null)) && qcBinary != null
         val binary = when {
@@ -203,10 +269,97 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             useOptimized -> optimized
             else -> portable
         }
+        val memInfo = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
+        val modelBytes = model.parts.sumOf { it.length() }
+        val totalMemMib = (memInfo.totalMem / (1024L * 1024L)).toInt()
+        // Empirical two-phone zero-swap law (verified live on 6 GB S20 FE -> 2.2 GiB & 12 GB S24 Ultra -> 5.9 GiB):
+        // protects active weights in RssAnon with 0 MiB ZRAM swap and zero lmkd pressure.
+        val safeAutoMib = ((totalMemMib * 68) / 100 - 1600).coerceIn(1024, 6656)
+        val safeMaxMib = when {
+            totalMemMib < 7000 -> ((totalMemMib * 48) / 100).coerceAtLeast(1024)
+            totalMemMib >= 10000 -> ((totalMemMib * 72) / 100).coerceAtLeast(2048)
+            else -> ((totalMemMib * 60) / 100).coerceAtLeast(2048)
+        }
+        val effectiveRamReserveMib = when {
+            !useQuantaCore || (!isQwen4 && !isMiniCpm5) -> 0
+            ramReserveGib == 0 -> 0 // Explicitly OFF (standard OS mmap)
+            ramReserveGib > 0 -> (ramReserveGib * 1024).coerceAtMost(safeMaxMib)
+            else -> safeAutoMib
+        }
+        // Live S20 FE & S24 Ultra finding:
+        // - Monolithic GGUF Qwen4 (>14 GiB) embeds the 5.4 GB MADV_RANDOM PLE table on disk; subtract it from RAM.
+        // - Native .tarkh Qwen4 (<14 GiB) ALREADY keeps PLE in external qwen4_ple.tarkh, so the full .tarkh
+        //   weights + companion drafter (~220 MiB) stay hot in page cache and MUST NOT be underestimated or
+        //   clamped down to GGUF's ramReserveMib (otherwise ctx=131072 allocates 1 GiB KV -> 739 MiB ZRAM thrash!).
+        val drafterOverheadBytes = if (isTarkh) 256L * 1024L * 1024L else 0L
+        val activeModelBytes = when {
+            isQwen4 && isTarkh && modelBytes < 14_000_000_000L -> modelBytes + drafterOverheadBytes
+            isQwen4 && isTarkh && modelBytes >= 14_000_000_000L -> 10_700_000_000L
+            isQwen4 && modelBytes > 6_500_000_000L -> (modelBytes - 5_400_000_000L).coerceAtLeast(3_000_000_000L)
+            else -> modelBytes + drafterOverheadBytes
+        }
+        val activeWeightsForKv = if (!isTarkh && effectiveRamReserveMib > 0) {
+            minOf(activeModelBytes, effectiveRamReserveMib.toLong() * 1024L * 1024L)
+        } else {
+            activeModelBytes
+        }
+        // Exact per-model KV memory model & conservative Android LMKD / anti-ZRAM-swap RAM ceiling
+        // (os_reserve = max(2.2 GiB, 25% of total RAM); avail_kv_ram = max(128 MiB, total - reserve - weights - workspace))
+        val mibBytes = 1024L * 1024L
+        val useK8v4 = cache != "f16"
+        val kvBytesPerTok = when {
+            isQwen4 -> if (!useK8v4) 20480L else 8320L
+            isNanbeige -> if (!useK8v4) 180224L else 73216L
+            isMiniCpm5 -> if (useK8v4) 11648L else 28672L
+            isInkling -> 8L * 8L * 4L * 68L
+            else -> when (cache) {
+                "q4_0" -> 24576L
+                "q8_0" -> 36864L
+                else -> 65536L
+            }
+        }
+        val workspaceBytes = when {
+            isQwen4 -> 384L * mibBytes
+            isNanbeige || isMiniCpm5 -> 320L * mibBytes
+            isInkling -> 256L * mibBytes + (40L * 1024L * 8L * 4L * 68L)
+            else -> 256L * mibBytes
+        }
+        val osReserveBytes = maxOf((22L * 1024L * mibBytes) / 10L, (memInfo.totalMem * 25L) / 100L)
+        val nonKvBytes = osReserveBytes + activeWeightsForKv + workspaceBytes
+        val availKvBytes = if (memInfo.totalMem > nonKvBytes + 128L * mibBytes) {
+            memInfo.totalMem - nonKvBytes
+        } else {
+            128L * mibBytes
+        }
+        val rawSafeTokens = availKvBytes / kvBytesPerTok.coerceAtLeast(1L)
+        val supports256k = useQuantaCore && (isQwen4 || isMiniCpm5)
+        val maxSafeRamCtx = ((rawSafeTokens / 1024L) * 1024L).toInt()
+            .coerceIn(2048, if (supports256k) 262144 else 131072)
+
+        // Allow up to 256K (262144) on Qwen4 / MiniCPM5 via BinKV-Q4 + UFS KV spill
+        // so 128K–256K never OOMs on mobile DRAM, while keeping strict RAM ceilings elsewhere.
+        val effectiveContextSize = when {
+            !useQuantaCore -> contextSize.coerceAtMost(maxSafeRamCtx).let { clamped ->
+                when {
+                    modelBytes >= 1_800_000_000L && memInfo.availMem < 3_500_000_000L -> clamped.coerceAtMost(8192)
+                    modelBytes >= 1_800_000_000L && memInfo.availMem < 6_500_000_000L -> clamped.coerceAtMost(16384)
+                    modelBytes >= 900_000_000L && memInfo.availMem < 3_000_000_000L -> clamped.coerceAtMost(16384)
+                    else -> clamped
+                }
+            }
+            supports256k -> contextSize.coerceIn(512, 262144)
+            else -> contextSize.coerceIn(512, maxSafeRamCtx)
+        }
+        val enableKvSpill = useQuantaCore && (
+            (isQwen4 && effectiveContextSize >= 65536) ||
+                (isMiniCpm5 && (effectiveContextSize > maxSafeRamCtx || effectiveContextSize >= 131072))
+            )
+        val kvCacheDir = File(workingDir, "kv_cache").apply { mkdirs() }
+        val kvSpillDir = File(workingDir, "kv_spill").apply { mkdirs() }
         val safeCodec = codecSpec.lowercase().filter { it in 'a'..'z' || it == ',' }
             .split(',').filter { it.isNotEmpty() }.joinToString(",").ifEmpty { "full" }
         val cacheScope = PromptCache.digest(buildString {
-            append("v5:$contextSize:$cache:gpu=$useGpuPrefill:turbo=$longContextTurbo:codec=$safeCodec:ram=$ramReserveGib:${binary.name}:${binary.length()}:${binary.lastModified()}\n")
+            append("v7:$effectiveContextSize:$cache:gpu=$useGpuPrefill:turbo=$longContextTurbo:spill=$enableKvSpill:codec=$safeCodec:ram=$ramReserveGib:${binary.name}:${binary.length()}:${binary.lastModified()}\n")
             if (isInkling) append("k7:repack=0:b=64:ub=32\n")
             for (entry in listOfNotNull(model, effectiveProjector)) {
                 append(entry.id).append('\n')
@@ -216,12 +369,6 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 }
             }
         })
-        val kvSpillDir = File(workingDir, "kv-spill").apply {
-            mkdirs()
-            listFiles()?.forEach { it.delete() }
-        }
-        val memInfo = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
-        val modelBytes = model.parts.sumOf { it.length() }
         val allCompanionDirs = (companionDirs + listOfNotNull(model.file.parentFile) +
             model.file.parentFile?.parentFile?.listFiles()?.filter { it.isDirectory && !it.name.startsWith('.') }.orEmpty()).distinct()
         val allEagleFiles = allCompanionDirs.asSequence()
@@ -233,16 +380,16 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     it.name.endsWith(".bin", ignoreCase = true)
             }
             .toList()
-        val isReap80 = model.file.name.contains("reap-80", ignoreCase = true) ||
-            model.file.name.contains("reap80", ignoreCase = true)
-        val isInkTurbo = model.file.name.contains("turbo", ignoreCase = true)
-        val isInk48e = model.file.name.contains("48e", ignoreCase = true)
+        val isReap80 = modelLabel.contains("reap-80", ignoreCase = true) ||
+            modelLabel.contains("reap80", ignoreCase = true)
+        val isInkTurbo = modelLabel.contains("turbo", ignoreCase = true)
+        val isInk48e = modelLabel.contains("48e", ignoreCase = true)
         val isInk128e = isInkling && (
-            model.file.name.contains("128e", ignoreCase = true) ||
+            modelLabel.contains("128e", ignoreCase = true) ||
                 (!isReap80 && !isInk48e &&
-                    !model.file.name.contains("64e", ignoreCase = true) &&
-                    !model.file.name.contains("80e", ignoreCase = true) &&
-                    !model.file.name.contains("96e", ignoreCase = true))
+                    !modelLabel.contains("64e", ignoreCase = true) &&
+                    !modelLabel.contains("80e", ignoreCase = true) &&
+                    !modelLabel.contains("96e", ignoreCase = true))
             )
         val eagleCandidate = when {
             isReap80 -> allEagleFiles.firstOrNull { it.name.contains("reap80", ignoreCase = true) }
@@ -258,7 +405,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             } ?: allEagleFiles.firstOrNull()
         }
         val eagle3Qwen4Candidate = if (isQwen4) {
-            val modelLower = model.file.name.lowercase()
+            val modelLower = modelLabel.lowercase()
             allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
                 .filter {
@@ -280,25 +427,135 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     ),
                 )
         } else null
+        val qwen4PleCandidate = if (isQwen4 && isTarkh) {
+            allCompanionDirs.asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .filter {
+                    it.isFile &&
+                        it.name.contains("qwen4", ignoreCase = true) &&
+                        it.name.contains("ple", ignoreCase = true) &&
+                        it.name.endsWith(".tarkh", ignoreCase = true)
+                }
+                .maxWithOrNull(
+                    compareBy<File>(
+                        { it.parentFile == model.file.parentFile },
+                        { it.lastModified() },
+                    ),
+                )
+        } else null
+        // Prefer official multilingual+code drafters by default so non-chat workloads
+        // (code, JSON, tool-calling, bilingual prompts) never regress. Skip packs
+        // explicitly locked to a foreign language, and only fall back to a matching
+        // single-language pack when no general official drafter is present.
+        val activeLang = Locale.getDefault().language.lowercase(Locale.ROOT).take(2)
+        val knownDrafterLangs = listOf("fr", "en", "es", "de", "ja", "zh")
+        fun drafterLangTag(fileName: String): String? {
+            val low = fileName.lowercase(Locale.ROOT)
+            return knownDrafterLangs.firstOrNull { l ->
+                low.contains("-$l-8k") || low.contains("-$l-12k") ||
+                    low.contains("-$l-s8k") || low.contains("-$l.pack")
+            }
+        }
+        fun isCompatibleDrafterLang(fileName: String): Boolean {
+            val tag = drafterLangTag(fileName)
+            return tag == null || tag == activeLang
+        }
+        fun isOfficialGeneralDrafter(fileName: String): Boolean = drafterLangTag(fileName) == null
+        fun isDflash2Pack(fileName: String): Boolean {
+            val low = fileName.lowercase(Locale.ROOT)
+            return low.endsWith(".pack") &&
+                (low.contains("dflash2") || low.contains("df2") || low.contains("-5l-"))
+        }
+
+        val qwen4TarkhDf2Candidate = if (isQwen4 && isTarkh) {
+            val modelLower = modelLabel.lowercase()
+            allCompanionDirs.asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .filter {
+                    it.isFile &&
+                        isDflash2Pack(it.name) &&
+                        it.name.contains("qwen4", ignoreCase = true) &&
+                        isCompatibleDrafterLang(it.name)
+                }
+                .maxWithOrNull(
+                    compareBy<File>(
+                        { isOfficialGeneralDrafter(it.name) },
+                        { it.parentFile == model.file.parentFile },
+                        { modelLower.contains("turbo20") && it.name.contains("turbo20", ignoreCase = true) && it.name.contains("b8", ignoreCase = true) },
+                        { modelLower.contains("apex20") && it.name.contains("apex20", ignoreCase = true) && it.name.contains("5l", ignoreCase = true) },
+                        { !it.name.contains("block12", ignoreCase = true) && !it.name.contains("slim", ignoreCase = true) },
+                        { it.name.contains("aligned", ignoreCase = true) },
+                        { it.lastModified() },
+                    ),
+                )
+        } else null
         val df2Candidate = if (isQwen4 && eagle3Qwen4Candidate == null) {
             allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
-                .firstOrNull {
+                .filter {
                     it.isFile &&
-                        it.name.contains("dflash2", ignoreCase = true) &&
+                        isDflash2Pack(it.name) &&
                         it.name.contains("qwen4", ignoreCase = true) &&
-                        it.name.endsWith(".pack", ignoreCase = true)
+                        isCompatibleDrafterLang(it.name)
                 }
+                .maxWithOrNull(compareBy<File>({ isOfficialGeneralDrafter(it.name) }, { it.lastModified() }))
         } else null
         val nanbeigeDf2Candidate = if (isNanbeige) {
             allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
-                .firstOrNull {
+                .filter {
                     it.isFile &&
-                        it.name.contains("dflash2", ignoreCase = true) &&
+                        isDflash2Pack(it.name) &&
                         it.name.contains("nanbeige", ignoreCase = true) &&
-                        it.name.endsWith(".pack", ignoreCase = true)
+                        isCompatibleDrafterLang(it.name)
                 }
+                .maxWithOrNull(
+                    compareBy<File>(
+                        { isOfficialGeneralDrafter(it.name) },
+                        { it.parentFile == model.file.parentFile },
+                        { !it.name.contains("block16", ignoreCase = true) && !it.name.contains("block12", ignoreCase = true) },
+                        { it.name.contains("ultra20bnd-aligned-5l-q4", ignoreCase = true) },
+                        { it.name.contains("b8kd", ignoreCase = true) },
+                        { it.name.contains("aligned", ignoreCase = true) },
+                        { it.lastModified() },
+                    ),
+                )
+        } else null
+        val inklingDf2Candidate = if (isInkling && isTarkh) {
+            allCompanionDirs.asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .filter {
+                    it.isFile &&
+                        isDflash2Pack(it.name) &&
+                        it.name.contains("inkling", ignoreCase = true) &&
+                        isCompatibleDrafterLang(it.name)
+                }
+                .maxWithOrNull(
+                    compareBy<File>(
+                        { isOfficialGeneralDrafter(it.name) },
+                        { it.parentFile == model.file.parentFile },
+                        { it.name.contains("aligned", ignoreCase = true) },
+                        { it.lastModified() },
+                    ),
+                )
+        } else null
+        val minicpm5Df2Candidate = if (isMiniCpm5 && isTarkh) {
+            allCompanionDirs.asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .filter {
+                    it.isFile &&
+                        isDflash2Pack(it.name) &&
+                        it.name.contains("minicpm5", ignoreCase = true) &&
+                        isCompatibleDrafterLang(it.name)
+                }
+                .maxWithOrNull(
+                    compareBy<File>(
+                        { isOfficialGeneralDrafter(it.name) },
+                        { it.parentFile == model.file.parentFile },
+                        { it.name.contains("3l", ignoreCase = true) },
+                        { it.lastModified() },
+                    ),
+                )
         } else null
         val mtpCandidate = if (isQwen4) {
             allCompanionDirs.asSequence()
@@ -312,6 +569,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 .maxWithOrNull(
                     compareBy<File>(
                         { it.parentFile == model.file.parentFile },
+                        { it.name.contains("onpolicy", ignoreCase = true) || it.name.contains("v1.4", ignoreCase = true) },
                         { it.name.contains("dec7", ignoreCase = true) },
                         { it.name.contains("symq2", ignoreCase = true) },
                         { it.name.contains("stripped", ignoreCase = true) },
@@ -334,18 +592,23 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 ?: allPreds.firstOrNull()
         } else null
         val minicpm5Eagle3Candidate = if (isMiniCpm5) {
-            val modelLower = model.file.name.lowercase()
+            val modelLower = modelLabel.lowercase()
             allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
                 .filter {
                     it.isFile &&
                         it.name.contains("eagle3", ignoreCase = true) &&
                         it.name.contains("minicpm5", ignoreCase = true) &&
-                        it.name.endsWith(".pack", ignoreCase = true)
+                        it.name.endsWith(".pack", ignoreCase = true) &&
+                        isCompatibleDrafterLang(it.name)
                 }
                 .maxWithOrNull(
                     compareBy<File>(
+                        { isOfficialGeneralDrafter(it.name) },
                         { it.parentFile == model.file.parentFile },
+                        { isTarkh && (it.name.contains("v22", ignoreCase = true) || it.name.contains("v21", ignoreCase = true) || it.name.contains("v2-", ignoreCase = true) || it.name.contains("tarkh-v2", ignoreCase = true)) },
+                        { isTarkh && it.name.contains("apex20pro", ignoreCase = true) },
+                        { isTarkh && it.name.contains("v14", ignoreCase = true) },
                         { modelLower.contains("hybrid8l") && it.name.contains("hybrid8l", ignoreCase = true) },
                         { modelLower.contains("hybrid4l") && it.name.contains("hybrid4l", ignoreCase = true) },
                         { it.name.contains("chat", ignoreCase = true) || it.name.contains("v4", ignoreCase = true) },
@@ -364,46 +627,143 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         it.name.endsWith(".gguf", ignoreCase = true)
                 }
         } else null
-        val totalMemMib = (memInfo.totalMem / (1024L * 1024L)).toInt()
-        // Empirical two-phone zero-swap law (verified live on 6 GB S20 FE -> 2.2 GiB & 12 GB S24 Ultra -> 5.9 GiB):
-        // protects active weights in RssAnon with 0 MiB ZRAM swap and zero lmkd pressure.
-        val safeAutoMib = ((totalMemMib * 68) / 100 - 1600).coerceIn(1024, 6656)
-        val safeMaxMib = when {
-            totalMemMib < 7000 -> ((totalMemMib * 48) / 100).coerceAtLeast(1024)
-            totalMemMib >= 10000 -> ((totalMemMib * 72) / 100).coerceAtLeast(2048)
-            else -> ((totalMemMib * 60) / 100).coerceAtLeast(2048)
-        }
-        val effectiveRamReserveMib = when {
-            !useQuantaCore || (!isQwen4 && !isMiniCpm5) -> 0
-            ramReserveGib == 0 -> 0 // Explicitly OFF (standard OS mmap)
-            ramReserveGib > 0 -> (ramReserveGib * 1024).coerceAtMost(safeMaxMib)
-            else -> safeAutoMib
-        }
-        val quantaThreads = if (threads <= 0 || threads == 4) fastCount else decodeThreads
+        val rawQuantaThreads = if (threads <= 0 || threads == 4) fastCount else rawDecodeThreads
+        val quantaThreads = kotlin.math.round(rawQuantaThreads * effectiveThreadFactor).toInt()
+            .coerceIn(if (fastCount >= 2) 2 else 1, workerLimit)
         val command = if (useQuantaCore) {
             mutableListOf(
                 binary.path,
                 "--server",
                 "--host", "127.0.0.1", "--port", port.toString(),
                 "--model", model.file.path, "--alias", "quanta-local",
-                "--ctx-size", contextSize.toString(),
+                "--ctx-size", effectiveContextSize.toString(),
                 "--threads", quantaThreads.toString(),
                 "--slot-save-path", promptCache.directory.path,
-                "--kv-spill-dir", kvSpillDir.path,
             ).apply {
+                // Empirical S24 Ultra finding: Snapdragon 8 Gen 3 CPU die (`cpu-1-2-1`) hits 80–83 C during
+                // normal cold-battery (32–36 C) bursts, so passing --thermal-cap-c 78 caused PowerGovernor to
+                // sleep 40–60% of every token! Keep sweetSpot/max 100% unthrottled (hardware DVFS guards die
+                // natively) and reserve explicit duty + die ceiling strictly for eco or explicit <85% slider.
+                val effectiveDutyPct = when {
+                    normalizedProfile == "eco" -> clampedCpuCap.coerceAtMost(75)
+                    clampedCpuCap < 85 -> clampedCpuCap
+                    else -> 100
+                }
+                if (effectiveDutyPct < 100) {
+                    addAll(listOf("--cpu-duty-pct", effectiveDutyPct.toString()))
+                }
+                if (normalizedProfile == "eco") {
+                    addAll(listOf("--thermal-cap-c", "86"))
+                }
                 if (effectiveRamReserveMib > 0) {
                     addAll(listOf("--ram-reserve-mib", effectiveRamReserveMib.toString()))
                 }
-                // Live S20 FE & S24 Ultra finding: subtract Qwen4's ~5.36 GiB on-disk PLE table from active RAM estimate!
-                // When mostly RAM-resident (e.g. 4.4-5.6 GiB active RAM on 12 GB S24 Ultra), EAGLE-3 Tree-4 gives 1.5-2.5x speedup!
-                val activeModelBytes = if (isQwen4 && modelBytes > 6_500_000_000L) {
-                    (modelBytes - 5_400_000_000L).coerceAtLeast(3_000_000_000L)
-                } else {
-                    modelBytes
-                }
                 val fitsForSpec = effectiveRamReserveMib == 0 ||
                     activeModelBytes <= (effectiveRamReserveMib.toLong() * 1024L * 1024L * 3L) / 2L
-                if (isMiniCpm5) {
+                if (isTarkh) {
+                    // Persistent UFS 4.0 KV prefix caching enabled automatically for native .tarkh models.
+                    addAll(listOf("--kv-cache-dir", kvCacheDir.path))
+                    // TARKH-VQ v1 (.tarkh) Native Hardware-Prepacked Flagship Profiles (Tarkh-Turbo v17.4 i8mm/SDOT):
+                    // 100% EXACT full-vocab logits (no aggressive HotVocabHead shortlist) so multilingual text,
+                    // proper nouns, code identifiers, and JSON/XML tool-calling stay bit-exact lossless!
+                    if (isQwen4) {
+                        if (cache != "f16") {
+                            add("--kv-k8v4")
+                        }
+                        if (effectiveContextSize >= 16384 || longContextTurbo) {
+                            add("--kv-binkv-q4")
+                        }
+                        if (qwen4PleCandidate != null) {
+                            addAll(listOf("--ple-file", qwen4PleCandidate.path))
+                        }
+                        // EMNLP 2026 "Watch Your Norms" (Eq. 4 token_alpha) + exact HotVocabHead (tau=7.0,
+                        // auto-escalates full 248K whenever top1-top2 < 7.0) + exact draft verification (-1):
+                        // sweetSpot/eco uses K=6 + Eq. 4 (-25% experts, 100% TC16+Math10, ~20 t/s Q1, cooler);
+                        // max uses full K=8 exact + HotVocabHead (tau=7.0).
+                        add("--moe-eq4")
+                        if (normalizedProfile != "max") {
+                            addAll(listOf("--k", "6"))
+                        }
+                        if (qwen4TarkhDf2Candidate != null) {
+                            addAll(
+                                listOf(
+                                    "--dflash2", qwen4TarkhDf2Candidate.path,
+                                    "--hot-head-tau", "7.0",
+                                    "--moe-spec-budget", "-1",
+                                    "--spec-k", "4",
+                                    "--draft-conf", "0.50",
+                                ),
+                            )
+                        }
+                        if (effectiveProjector != null) {
+                            addAll(listOf("--mmproj", effectiveProjector.file.path))
+                        }
+                    } else if (isMiniCpm5) {
+                        // 100% EXACT 0-drop routing (NEVER --moe-spec-budget 20 on top-16 MoE!) & exact full-vocab head
+                        if (cache != "f16") {
+                            add("--kv-k8v4")
+                        }
+                        if (effectiveContextSize >= 8192 || longContextTurbo) {
+                            add("--kv-binkv-q4")
+                        }
+                        if (minicpm5Eagle3Candidate != null) {
+                            addAll(
+                                listOf(
+                                    "--eagle3", minicpm5Eagle3Candidate.path,
+                                    "--spec-tree",
+                                    "--tree-max-nodes", "5",
+                                    "--spec-k", "4",
+                                ),
+                            )
+                        } else if (minicpm5Df2Candidate != null) {
+                            addAll(
+                                listOf(
+                                    "--dflash2", minicpm5Df2Candidate.path,
+                                    "--spec-k", "4",
+                                    "--draft-conf", "0.45",
+                                    "--df2-vocab", "12288",
+                                ),
+                            )
+                        }
+                    } else if (isInkling) {
+                        // EXACT K=8 loop routing (no --loop-k-sched) + DFLASH-2 + exact full-vocab head
+                        if (cache != "f16") {
+                            add("--kv-k8v4")
+                        }
+                        if (effectiveContextSize >= 16384 || longContextTurbo) {
+                            add("--kv-binkv-q4")
+                        }
+                        if (inklingDf2Candidate != null) {
+                            addAll(
+                                listOf(
+                                    "--dflash2", inklingDf2Candidate.path,
+                                    "--spec-k", "5",
+                                    "--draft-conf", "0.35",
+                                ),
+                            )
+                        } else {
+                            add("--no-spec")
+                        }
+                    } else if (isNanbeige) {
+                        if (cache != "f16") {
+                            add("--kv-k8v4")
+                        }
+                        if (effectiveContextSize >= 16384 || longContextTurbo) {
+                            add("--kv-binkv-q4")
+                        }
+                        if (nanbeigeDf2Candidate != null) {
+                            addAll(
+                                listOf(
+                                    "--dflash2", nanbeigeDf2Candidate.path,
+                                    "--draft-tap", "output",
+                                    "--spec-k", "7",
+                                    "--draft-conf", "0.55",
+                                    "--df2-vocab", "8192",
+                                ),
+                            )
+                        }
+                    }
+                } else if (isMiniCpm5) {
                     // Dedicated MiniCPM5-15B-A2.5B engine: 4-row NEON SDOT/SMMLA Q4_K+Q6_K + T-MAC Q2_0_SYM + Two-Stage Hot-32K + RssAnon LRU slab cache!
                     // v1.3: Lossless K8V4 KV (-275 MiB @ 16K) + MiniMax MSA2 block-sparse (k=64 -> 2.14x decode & +52% prefill @ 16K, 100% needle!)
                     // Flagship default: --moe-top-p 0.90 --moe-k-min 8 for optimal mobile decode speed with lossless quality.
@@ -425,7 +785,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     if (cache != "f16") {
                         add("--kv-k8v4")
                     }
-                    if (contextSize >= 8192 || longContextTurbo) {
+                    if (effectiveContextSize >= 8192 || longContextTurbo) {
                         addAll(listOf("--kv-sparse-k", "64"))
                     }
                     if (minicpm5PredCandidate != null) {
@@ -441,12 +801,15 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 } else if (isNanbeige) {
                     // Dedicated Nanbeige4.3-3B Looped Transformer engine v3 (22 physical x 2 loops = 44L):
                     // TileQ4_K_4r + TileQ6_K_4r + TileQ4_0_4r (1-pass B=1..8 DOTPROD/i8mm), Shared-KV FlashAttention,
-                    // 44x hoisted RoPE, zero-copy shared TileQ6_K_4r DFlash2 draft head (-357 MiB RAM, 0-ULP lossless!).
+                    // 44x hoisted RoPE, lazy grow-on-demand KV cache, zero-copy shared TileQ6_K_4r DFlash2 draft head!
                     addAll(listOf("--codec", safeCodec, "--lookup-max-t", "24"))
                     if (cache != "f16") {
                         add("--kv-k8v4")
                     }
-                    if (nanbeigeDf2Candidate != null && memInfo.totalMem >= 5_500_000_000L) {
+                    if (nanbeigeDf2Candidate != null &&
+                        memInfo.totalMem >= 5_500_000_000L &&
+                        memInfo.availMem >= modelBytes + 550_000_000L
+                    ) {
                         addAll(
                             listOf(
                                 "--dflash2", nanbeigeDf2Candidate.path,
@@ -456,7 +819,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                             ),
                         )
                     }
-                    if (memInfo.totalMem <= 5_500_000_000L) {
+                    if (memInfo.totalMem <= 5_500_000_000L || memInfo.availMem < modelBytes + 850_000_000L) {
                         add("--no-pack-dense")
                     }
                 } else if (isQwen4) {
@@ -472,40 +835,50 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         addAll(listOf("--loop-k-sched", "6,4,4,6,8"))
                     }
                 }
-                if (isQwen4) {
+                if (!isTarkh && isQwen4) {
                     // Wave 12.5 + v1.3: Multi-script --codec + 4 MiB lazy pread() EmbdRowCache + Two-Stage Hot-64K + K8V4 KV + Native 40-Tensor QSA Sparse!
                     addAll(listOf("--codec", safeCodec, "--embd-cache-mib", "4", "--hot-head-tau", "4.5", "--kv-k8v4", "--no-prefault"))
                     if (effectiveProjector != null) {
                         addAll(listOf("--mmproj", effectiveProjector.file.path))
                     }
-                    if (contextSize >= 8192 || longContextTurbo) {
+                    if (effectiveContextSize >= 8192 || longContextTurbo) {
                         addAll(listOf("--kv-sparse-k", "64"))
                     }
                 }
-                if (isQwen4 && memInfo.totalMem <= 13_500_000_000L) {
+                if (!isTarkh && isQwen4 && memInfo.totalMem <= 13_500_000_000L) {
                     // On <=12 GB phones, attach pre-packed Q4_0 tiles read-only from mmap (0 MiB RssAnon, 0.06s load)
                     // so Qwen4 + DFlash2 stays completely swap-free alongside Android OneUI + Flutter UI.
                     add("--no-pack-dense")
                 }
-                if (useGpuPrefill) {
+                if (!isTarkh && effectiveGpuPrefill) {
                     add("--adreno-prefill")
                 }
-                if (cache == "q4_0" || longContextTurbo) {
+                if (!isTarkh && (cache == "q4_0" || longContextTurbo)) {
                     add("--kv-cold-q4")
                 }
-                if (longContextTurbo) {
+                if (!isTarkh && longContextTurbo) {
                     if (isQwen4) {
                         addAll(listOf("--moe-thresh", "0.06", "--moe-k-min", "5"))
                     } else if (!isMiniCpm5 && !isNanbeige) {
                         addAll(listOf("--attn-quest", "4096", "--moe-thresh", "0.50", "--moe-k-min", "4"))
                     }
                 }
-                if (!isQwen4 && !isMiniCpm5 && !isNanbeige && eagleCandidate != null) {
+                if (!isTarkh && !isQwen4 && !isMiniCpm5 && !isNanbeige && eagleCandidate != null) {
                     // Two-Stage Hot-16k lm_head saves ~228 MiB RAM (skips cold head packing) + 3-5x faster lm_head!
                     addAll(listOf("--hot-head", eagleCandidate.path, "--hot-head-tau", "1.5"))
                 }
+                // Auto-enable BinKV-Q4 + UFS KV spill for 64K–256K on Qwen4 (and 128K–256K / over-RAM on MiniCPM5)
+                // so ultra-long contexts never trigger Android OOM / LMKD kills.
+                if (enableKvSpill) {
+                    if (!contains("--kv-binkv-q4")) {
+                        add("--kv-binkv-q4")
+                    }
+                    if (!contains("--kv-spill-dir")) {
+                        addAll(listOf("--kv-spill-dir", kvSpillDir.path))
+                    }
+                }
                 // Guard: keep modelBytes referenced for future RAM telemetry
-                if (memInfo.availMem < modelBytes && !longContextTurbo) {
+                if (!isTarkh && memInfo.availMem < modelBytes && !longContextTurbo) {
                     add("--kv-cold-q4")
                 }
             }
@@ -513,7 +886,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             binary.path,
             "--host", "127.0.0.1", "--port", port.toString(),
             "--model", model.file.path, "--alias", "quanta-local",
-            "--ctx-size", contextSize.toString(), "--parallel", "1",
+            "--ctx-size", effectiveContextSize.toString(), "--parallel", "1",
             "--threads", decodeThreads.toString(), "--threads-batch", effectiveBatchThreads.toString(),
             "--poll", "0",
             "--n-gpu-layers", "0", "--fit", "off", "--jinja", "--no-webui", "--no-ui-mcp-proxy",
@@ -525,7 +898,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             command.addAll(listOf("-b", "64", "-ub", "32", "--no-warmup", "--no-repack"))
         }
         if (!useQuantaCore) {
-            rankedAll?.let { ranked ->
+            preferredCores?.let { ranked ->
                 command.addAll(listOf(
                     "--cpu-mask", affinityMask(ranked, decodeThreads), "--cpu-strict", "1",
                     "--cpu-mask-batch", affinityMask(ranked, effectiveBatchThreads), "--cpu-strict-batch", "1",
@@ -547,19 +920,24 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         ) + command
         val process = ProcessBuilder(launch).directory(workingDir).redirectErrorStream(true)
             .apply {
+                environment()["TMPDIR"] = workingDir.absolutePath
                 environment()["LLAMA_API_KEY"] = key
+                environment()["QUANTA_POWER_PROFILE"] = normalizedProfile
+                environment()["QUANTA_CPU_CAP_PCT"] = clampedCpuCap.toString()
+                environment()["QUANTA_GPU_CAP_PCT"] = clampedGpuCap.toString()
                 if (isInkling) environment()["QUANTA_INKLING_PREFETCH_DENSE"] = "1"
             }
             .start()
+        promptCache.registerScope(model.id, cacheScope)
         // Promote app + child engine to Foreground Service priority so lmkd protects Tarkh's RssAnon RAM reservation
         val fgBody = if (effectiveRamReserveMib > 0) {
             val gib = String.format(java.util.Locale.US, "%.1f", effectiveRamReserveMib / 1024.0)
             strings.text(
-                "${model.file.name} · ${gib} GiB RAM reserved",
-                "${model.file.name} · ${gib} Gio RAM réservée",
+                "${model.displayName} · ${gib} GiB RAM reserved",
+                "${model.displayName} · ${gib} Gio RAM réservée",
             )
         } else {
-            model.file.name
+            model.displayName
         }
         EngineForegroundService.start(appContext, "Tarkh", fgBody)
         val started = Session(process, model, effectiveProjector, port, key, cacheScope)
@@ -585,7 +963,12 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 }
             }
         }, "quanta-engine-log").apply { isDaemon = true; start() }
-        return mapOf("port" to port, "key" to key, "projector" to effectiveProjector?.file?.name)
+        return mapOf(
+            "port" to port,
+            "key" to key,
+            "projector" to effectiveProjector?.file?.name,
+            "engine" to (if (useQuantaCore) "quanta_core" else "llama.cpp"),
+        )
     }
 
     fun calibrate(): Map<String, Any?> {
@@ -600,12 +983,26 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             .directory(workingDir)
             .redirectErrorStream(true)
             .start()
-        val output = proc.inputStream.bufferedReader().readText()
+        val outputRef = java.util.concurrent.atomic.AtomicReference("")
+        val reader = Thread({
+            outputRef.set(
+                runCatching { proc.inputStream.bufferedReader().use { it.readText() } }
+                    .getOrDefault(""),
+            )
+        }, "quanta-calibrate-read").apply {
+            isDaemon = true
+            start()
+        }
         val finished = proc.waitFor(30, TimeUnit.SECONDS)
         if (!finished) {
             proc.destroyForcibly()
+            proc.waitFor(2, TimeUnit.SECONDS)
+            runCatching { proc.inputStream.close() }
+            reader.join(1_000)
             error(strings.text("Calibration timed out.", "Le calibrage a expiré."))
         }
+        reader.join(2_000)
+        val output = outputRef.get()
         val jsonLine = output.lineSequence().lastOrNull { it.trim().startsWith("{") }
             ?: error(strings.text("Invalid calibration output.", "Sortie de calibrage invalide."))
         val obj = JSONObject(jsonLine)
@@ -642,6 +1039,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
     }
 
     fun deleteChatCache(chat: String) = promptCache.deleteChat(chat)
+
+    fun deleteModelCache(modelId: String): Long = promptCache.deleteModel(modelId)
 
     fun purgeCache() {
         promptCache.clear()
@@ -714,6 +1113,10 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val swapTotalKb = memoryField(File("/proc/meminfo"), "SwapTotal") ?: 0L
         val swapFreeKb = memoryField(File("/proc/meminfo"), "SwapFree") ?: 0L
         val swapUsedBytes = ((swapTotalKb - swapFreeKb).coerceAtLeast(0L)) * 1024L
+        val battery = SystemTelemetry.readBatteryTelemetry(appContext)
+        val hw = SystemTelemetry.readHardwareSnapshot()
+        val (cpuMaxFreqMhz, cpuCurFreqMhz) = SystemTelemetry.readCpuFreqsMhz()
+        val cpuDieTempC = SystemTelemetry.readCpuDieTempC()
         return mapOf(
             "available" to info.availMem,
             "total" to info.totalMem,
@@ -729,6 +1132,18 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             "quantaCoreIsa" to isa,
             "swapUsed" to swapUsedBytes,
             "vkLockedMib" to (active?.vkLockedMib ?: 0),
+            "batteryWatts" to battery.watts,
+            "batteryTempC" to battery.tempC,
+            "deviceManufacturer" to hw.manufacturer,
+            "deviceModel" to hw.model,
+            "socModel" to hw.socModel,
+            "osVersion" to hw.osVersion,
+            "cpuCores" to hw.cpuCores,
+            "batteryPct" to battery.pct,
+            "isCharging" to battery.isCharging,
+            "cpuMaxFreqMhz" to cpuMaxFreqMhz,
+            "cpuCurFreqMhz" to cpuCurFreqMhz,
+            "cpuDieTempC" to cpuDieTempC,
         )
     }
 
@@ -789,9 +1204,20 @@ internal class EngineProcess(context: Context, private val strings: NativeString
 
     fun stop() {
         EngineForegroundService.stop(appContext)
-        val process = session?.process ?: return
-        session = null
-        process.destroyForcibly()
-        check(process.waitFor(5, TimeUnit.SECONDS)) { strings.text("Could not stop the previous engine.", "Impossible d’arrêter le moteur précédent.") }
+        val current = session ?: return
+        val process = current.process
+        try {
+            process.destroyForcibly()
+            check(process.waitFor(5, TimeUnit.SECONDS)) {
+                strings.text(
+                    "Could not stop the previous engine.",
+                    "Impossible d’arrêter le moteur précédent.",
+                )
+            }
+        } finally {
+            if (!process.isAlive && session === current) {
+                session = null
+            }
+        }
     }
 }

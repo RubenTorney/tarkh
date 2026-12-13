@@ -68,7 +68,7 @@ tarkh-desktop --host 0.0.0.0 --port 4173 --mode quanta --backend http://127.0.0.
 #### 1. `Qwen4-35B-A3B`（`256E-Unpruned`，`0%` 剪枝）— 峰值對決與 `v6.3` Turbo 加速效益
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="0% 剪枝 Qwen4-35B-A3B 在 Raspberry Pi 5 從 quanta_core v4 到 v6.3 的速度提升" />
+  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="0% 剪枝 Qwen4-35B-A3B 在 Raspberry Pi 5 從 quanta_core v4 到 v6.3 的速度提升" />
 </p>
 
 `v6.3` 建立在 `v5`（`TileQ4_K_4r` + `PackedQ2_0` NEON SDOT、雙掃描 DeltaNet WY 提交、零記憶體融合 `HC=4` 混合）之上，新增涵蓋所有 344 個 `Q4_0` 稠密矩陣的**連續區塊交錯 ARMv8.2 DOTPROD 核心**、**敏感度加權 Flat-6 MoE 路由（`--moe-layer-k 6,6,6`）**、**三階段延遲 `lm_head`（`16K → 64K → 248K`）**以及**完整 HTTP 伺服器 MTP 提示詞 KV 同步與活躍執行緒池自旋**：
@@ -85,7 +85,7 @@ tarkh-desktop --host 0.0.0.0 --port 4173 --mode quanta --backend http://127.0.0.
 #### 2. `Nanbeige4.3-3B`（`22×2=44L` 迴圈，`0%` 剪枝）— `v4.1` Mobile-GSQ-Q4_0 + DFlash2（`0-ULP` 無損）
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost 在 Raspberry Pi 5 的實測速度" />
+  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost 在 Raspberry Pi 5 的實測速度" />
 </p>
 
 | 模型 / 模式（Pi 5 16 GB 上的 `Nanbeige4.3-3B`） | Prompt Prefill | Decode (`tok/s`) | 驗證耗時 / 輪 | 記憶體（`majflt`） |

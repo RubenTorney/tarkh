@@ -25,7 +25,7 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           xcrun --sdk macosx --show-sdk-version
 
-      - name: Build QuantaCore.xcframework, macOS CLI, and run 14 kernel unit tests
+      - name: Build QuantaCore.xcframework, macOS CLI, and run kernel + TARKH-VQ unit tests
         run: |
           chmod +x bin/build-ios-experimental.sh
           ./bin/build-ios-experimental.sh
@@ -71,22 +71,147 @@ jobs:
           flutter analyze
           flutter test
 
-      - name: Scaffold iOS & macOS platforms and install Tarkh entitlements
+      - name: Scaffold iOS & macOS platforms, wire Swift bridges, Info.plist, and QuantaCoreApple pod
         working-directory: quanta_app
         run: |
           flutter create --platforms=ios,macos --org com.rubentorney --project-name quanta_app .
           cp apple/ios/Runner.entitlements ios/Runner/Runner.entitlements
           cp apple/macos/DebugProfile.entitlements macos/Runner/DebugProfile.entitlements
           cp apple/macos/Release.entitlements macos/Runner/Release.entitlements
-          mkdir -p ios/Frameworks macos/Frameworks
-          cp -R ../build/apple/QuantaCore.xcframework ios/Frameworks/
-          cp -R ../build/apple/QuantaCore.xcframework macos/Frameworks/
-          cp ../build/apple/macosx/libquanta_core.dylib macos/Frameworks/
 
-      - name: Build unsigned iOS arm64 app & package IPA
+          # 1. Install Tarkh iOS AppDelegate + Bonjour/BLE L2CAP Peer Bridge into ios/Runner/
+          cp apple/ios/AppDelegate.swift ios/Runner/AppDelegate.swift
+          cp apple/TarkhPeerBridge.swift ios/Runner/TarkhPeerBridge.swift
+
+          # Register TarkhPeerBridge.swift in ios/Runner.xcodeproj and align deployment target to iOS 16.0
+          ruby -e '
+            require "xcodeproj"
+            proj = Xcodeproj::Project.open("ios/Runner.xcodeproj")
+            target = proj.targets.find { |t| t.name == "Runner" } || raise("Runner target not found")
+            runner_group = proj.main_group.find_subpath("Runner", true)
+            unless runner_group.files.any? { |f| f.path == "TarkhPeerBridge.swift" }
+              ref = runner_group.new_file("TarkhPeerBridge.swift")
+              target.source_build_phase.add_file_reference(ref, true)
+            end
+            target.build_configurations.each do |cfg|
+              cfg.build_settings["IPHONEOS_DEPLOYMENT_TARGET"] = "16.0"
+              cfg.build_settings["CODE_SIGN_ENTITLEMENTS"] = "Runner/Runner.entitlements"
+            end
+            proj.save
+          '
+
+          # 2. Merge apple/ios/Info.plist.fragment cleanly into ios/Runner/Info.plist via plistlib
+          python3 -c '
+          import plistlib
+          with open("ios/Runner/Info.plist", "rb") as f:
+              base = plistlib.load(f)
+          with open("apple/ios/Info.plist.fragment", "rb") as f:
+              frag = plistlib.load(f)
+          base.update(frag)
+          with open("ios/Runner/Info.plist", "wb") as f:
+              plistlib.dump(base, f, sort_keys=False)
+          print("Merged Info.plist keys:", sorted(frag.keys()))
+          '
+
+          # 3. Stage QuantaCore.xcframework into local podspec directory + Frameworks and wire CocoaPods
+          rm -rf apple/ios/QuantaCore.xcframework ios/Frameworks/QuantaCore.xcframework macos/Frameworks/QuantaCore.xcframework
+          mkdir -p ios/Frameworks macos/Frameworks
+          cp -R ../build/apple/QuantaCore.xcframework apple/ios/QuantaCore.xcframework
+          cp -R ../build/apple/QuantaCore.xcframework ios/Frameworks/QuantaCore.xcframework
+          cp -R ../build/apple/QuantaCore.xcframework macos/Frameworks/QuantaCore.xcframework
+          cp ../build/apple/macosx/libquanta_core.dylib macos/Frameworks/
+          ls -la apple/ios/QuantaCore.xcframework
+
+          # Ensure ios/Podfile exists, set iOS 16.0 platform, and link QuantaCoreApple pod
+          flutter config --no-enable-swift-package-manager || true
+          flutter build ios --config-only --no-codesign || true
+          python3 -c '
+          import pathlib, re
+          podfile = pathlib.Path("ios/Podfile")
+          if not podfile.exists():
+              podfile.write_text("""platform :ios, '\''16.0'\''
+
+          ENV['\''COCOAPODS_DISABLE_STATS'\''] = '\''true'\''
+
+          project '\''Runner'\'', {
+            '\''Debug'\'' => :debug,
+            '\''Profile'\'' => :release,
+            '\''Release'\'' => :release,
+          }
+
+          def flutter_root
+            generated_xcode_build_settings_path = File.expand_path(File.join('\''..'\'', '\''Flutter'\'', '\''Generated.xcconfig'\''), __FILE__)
+            unless File.exist?(generated_xcode_build_settings_path)
+              raise "#{generated_xcode_build_settings_path} must exist. If you'\''re running pod install manually, make sure flutter pub get is executed first"
+            end
+            File.foreach(generated_xcode_build_settings_path) do |line|
+              matches = line.match(/FLUTTER_ROOT\=(.*)/)
+              return matches[1].strip if matches
+            end
+            raise "FLUTTER_ROOT not found in #{generated_xcode_build_settings_path}."
+          end
+
+          require File.expand_path(File.join('\''packages'\'', '\''flutter_tools'\'', '\''bin'\'', '\''podhelper'\''), flutter_root)
+
+          flutter_ios_podfile_setup
+
+          target '\''Runner'\'' do
+            use_frameworks!
+            pod '\''QuantaCoreApple'\'', :path => '\''../apple/ios'\''
+            flutter_install_all_ios_pods File.dirname(File.realpath(__FILE__))
+          end
+
+          post_install do |installer|
+            installer.pods_project.targets.each do |target|
+              flutter_additional_ios_build_settings(target)
+              target.build_configurations.each do |config|
+                config.build_settings['\''IPHONEOS_DEPLOYMENT_TARGET'\''] = '\''16.0'\''
+              end
+            end
+          end
+          """.replace("          ", ""), encoding="utf-8")
+              print("Generated standard Flutter ios/Podfile with QuantaCoreApple pod")
+          else:
+              txt = podfile.read_text(encoding="utf-8")
+              if re.search(r"^\s*#?\s*platform\s+:ios", txt, flags=re.M):
+                  txt = re.sub(r"^\s*#?\s*platform\s+:ios.*$", "platform :ios, '\''16.0'\''", txt, count=1, flags=re.M)
+              else:
+                  txt = "platform :ios, '\''16.0'\''\n" + txt
+              pod_line = "  pod '\''QuantaCoreApple'\'', :path => '\''../apple/ios'\''"
+              if "QuantaCoreApple" not in txt:
+                  m = re.search(r"(target\s+'\''Runner'\''\s+do\s*\n)", txt)
+                  if not m:
+                      raise SystemExit("FATAL: target '\''Runner'\'' block not found in ios/Podfile")
+                  txt = txt[:m.end()] + pod_line + "\n" + txt[m.end():]
+              podfile.write_text(txt, encoding="utf-8")
+              print("Updated ios/Podfile with QuantaCoreApple pod")
+          '
+          (cd ios && pod install)
+
+      - name: Build unsigned iOS arm64 app, verify quanta_* symbols, & package IPA
         working-directory: quanta_app
         run: |
           flutter build ios --release --no-codesign
+
+          echo "=== Verifying native quanta_* C-ABI symbols in iphoneos Runner Mach-O ==="
+          nm -gU build/ios/iphoneos/Runner.app/Runner | grep -E "quanta_"
+          for sym in quanta_start_server_embedded quanta_stop_server_embedded quanta_server_is_running quanta_server_port quanta_last_error quanta_engine_version; do
+            nm -gU build/ios/iphoneos/Runner.app/Runner | grep -Eq "_${sym}$" || {
+              echo "FATAL: Required native FFI symbol _${sym} missing or stripped from iphoneos Runner binary!"
+              exit 1
+            }
+          done
+          echo "PASS: All 6 native quanta_* FFI symbols present in iphoneos/Runner.app/Runner"
+
+          python3 -c '
+          import plistlib
+          with open("build/ios/iphoneos/Runner.app/Info.plist", "rb") as f:
+              info = plistlib.load(f)
+          for k in ("NSLocalNetworkUsageDescription", "NSBonjourServices", "NSBluetoothAlwaysUsageDescription"):
+              assert k in info, f"Missing merged Info.plist key: {k}"
+          print("PASS: Merged Info.plist keys verified in Runner.app")
+          '
+
           mkdir -p build/ios/ipa-unsigned/Payload
           cp -R build/ios/iphoneos/Runner.app build/ios/ipa-unsigned/Payload/
           (cd build/ios/ipa-unsigned && zip -qr ../Tarkh-iOS-arm64-unsigned.ipa Payload)
@@ -100,12 +225,22 @@ jobs:
           (cd build/macos/Build/Products/Release && zip -qr ../../../Tarkh-macOS-arm64.app.zip quanta_app.app)
           ls -lh build/macos/Tarkh-macOS-arm64.app.zip
 
-      - name: Build iOS Simulator target & verify Xcode Simulator runtime
+      - name: Build iOS Simulator target & verify native quanta_* symbols
         working-directory: quanta_app
         run: |
           xcrun simctl list devices available | head -n 25
           flutter build ios --simulator --debug
           ls -ld build/ios/iphonesimulator/Runner.app
+
+          echo "=== Verifying native quanta_* C-ABI symbols in iphonesimulator Runner Mach-O ==="
+          nm -gU build/ios/iphonesimulator/Runner.app/Runner | grep -E "quanta_"
+          for sym in quanta_start_server_embedded quanta_stop_server_embedded quanta_server_is_running quanta_server_port quanta_last_error quanta_engine_version; do
+            nm -gU build/ios/iphonesimulator/Runner.app/Runner | grep -Eq "_${sym}$" || {
+              echo "FATAL: Required native FFI symbol _${sym} missing or stripped from iphonesimulator Runner binary!"
+              exit 1
+            }
+          done
+          echo "PASS: All 6 native quanta_* FFI symbols present in iphonesimulator/Runner.app/Runner"
 
       - name: Upload Apple app bundles (unsigned iOS IPA + macOS .app)
         uses: actions/upload-artifact@v4

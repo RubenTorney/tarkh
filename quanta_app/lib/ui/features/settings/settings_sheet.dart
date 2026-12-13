@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/chat_settings.dart';
 import '../../core/quanta_motion.dart';
+import '../../widgets/tarkh_toast.dart';
 import '../chat/chat_view_model.dart';
 import 'language_picker_sheet.dart';
 
@@ -88,18 +89,35 @@ class SettingsSheet extends StatelessWidget {
                 Text(context.tr('Appearance', 'Apparence')),
                 const SizedBox(height: 8),
                 SegmentedButton<ThemeMode>(
+                  showSelectedIcon: false,
+                  style: SegmentedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                  ),
                   segments: [
                     ButtonSegment(
                       value: ThemeMode.system,
-                      label: Text(context.tr('System', 'Système')),
+                      label: Text(
+                        context.tr('System', 'Système'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                     ButtonSegment(
                       value: ThemeMode.light,
-                      label: Text(context.tr('Light', 'Clair')),
+                      label: Text(
+                        context.tr('Light', 'Clair'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                     ButtonSegment(
                       value: ThemeMode.dark,
-                      label: Text(context.tr('Dark', 'Sombre')),
+                      label: Text(
+                        context.tr('Dark', 'Sombre'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ],
                   selected: {settings.themeMode},
@@ -109,7 +127,7 @@ class SettingsSheet extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 Material(
-                  color: Theme.of(context).colorScheme.surfaceContainerLow,
+                  color: Theme.of(context).colorScheme.surfaceContainer,
                   borderRadius: BorderRadius.circular(12),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12),
@@ -125,10 +143,7 @@ class SettingsSheet extends StatelessWidget {
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: Theme.of(context)
-                              .colorScheme
-                              .outlineVariant
-                              .withValues(alpha: 0.65),
+                          color: Theme.of(context).colorScheme.outlineVariant,
                         ),
                       ),
                       child: Row(
@@ -156,6 +171,8 @@ class SettingsSheet extends StatelessWidget {
                                           settings.language.englishName
                                       ? settings.language.nativeName
                                       : '${settings.language.nativeName} · ${settings.language.englishName}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
                                   style: Theme.of(context)
                                       .textTheme
                                       .bodyMedium
@@ -164,7 +181,12 @@ class SettingsSheet extends StatelessWidget {
                               ],
                             ),
                           ),
-                          const Icon(Icons.chevron_right_rounded, size: 20),
+                          Icon(
+                            Directionality.of(context) == TextDirection.rtl
+                                ? Icons.chevron_left_rounded
+                                : Icons.chevron_right_rounded,
+                            size: 20,
+                          ),
                         ],
                       ),
                     ),
@@ -177,6 +199,18 @@ class SettingsSheet extends StatelessWidget {
                     viewModel.settings.copyWith(maxTokens: value),
                   ),
                 ),
+                if (thinkAvailable && settings.think && settings.maxTokens < 4096) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    context.tr(
+                      'Auto-boosted to 4096 while Thinking is on',
+                      'Relevé automatiquement à 4096 avec la réflexion active',
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Text(
                   context.tr(
@@ -223,6 +257,7 @@ class SettingsSheet extends StatelessWidget {
                 DropdownButtonFormField<String>(
                   key: ValueKey((request.effort, efforts.join(','))),
                   initialValue: request.effort,
+                  isExpanded: true,
                   decoration: InputDecoration(
                     labelText: context.tr(
                       'Reasoning effort',
@@ -231,7 +266,10 @@ class SettingsSheet extends StatelessWidget {
                   ),
                   items: [
                     for (final effort in efforts)
-                      DropdownMenuItem(value: effort, child: Text(effort)),
+                      DropdownMenuItem(
+                        value: effort,
+                        child: Text(effort, overflow: TextOverflow.ellipsis),
+                      ),
                   ],
                   onChanged: !settings.think || !thinkAvailable
                       ? null
@@ -273,10 +311,66 @@ class SettingsSheet extends StatelessWidget {
                     viewModel.settings.copyWith(systemPrompt: value),
                   ),
                 ),
+                const Divider(height: 24),
+                Text(
+                  context.tr(
+                    'Web Search & Memory',
+                    'Recherche Web & Mémoire',
+                  ),
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 4),
+                SwitchListTile(
+                  key: const Key('settings_deep_research_switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(context.tr('Deep Research', 'Deep Research')),
+                  subtitle: Text(
+                    context.tr(
+                      'Gather 12–16 federated sources with full-page reading.',
+                      'Rassemble 12 à 16 sources fédérées avec lecture complète des pages.',
+                    ),
+                  ),
+                  value: settings.deepResearch,
+                  onChanged: (value) => viewModel.updateSettings(
+                    settings.copyWith(
+                      deepResearch: value,
+                      webSearch: value ? true : settings.webSearch,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                _SearxngUrlField(
+                  value: settings.searxngUrl,
+                  onChanged: (value) => viewModel.updateSettings(
+                    viewModel.settings.copyWith(searxngUrl: value.trim()),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  key: const Key('settings_auto_compact_switch'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    context.tr(
+                      'Auto-compact context',
+                      'Auto-compaction du contexte',
+                    ),
+                  ),
+                  subtitle: Text(
+                    context.tr(
+                      'Summarize older turns automatically above 80% context.',
+                      'Résume automatiquement les anciens tours au-delà de 80 % du contexte.',
+                    ),
+                  ),
+                  value: settings.autoCompact,
+                  onChanged: (value) => viewModel.updateSettings(
+                    settings.copyWith(autoCompact: value),
+                  ),
+                ),
                 if (!settings.useEmbedded) ...[
                   const SizedBox(height: 8),
                   DropdownButtonFormField<ReasoningProtocol>(
                     initialValue: settings.reasoningProtocol,
+                    isExpanded: true,
                     decoration: InputDecoration(
                       labelText: context.tr(
                         'Server request format',
@@ -288,12 +382,14 @@ class SettingsSheet extends StatelessWidget {
                         value: ReasoningProtocol.automatic,
                         child: Text(
                           context.tr('Auto detect', 'Détection automatique'),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                       DropdownMenuItem(
                         value: ReasoningProtocol.standard,
                         child: Text(
                           context.tr('OpenAI-compatible', 'OpenAI compatible'),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                       DropdownMenuItem(
@@ -303,11 +399,18 @@ class SettingsSheet extends StatelessWidget {
                             'OpenAI with reasoning_effort',
                             'OpenAI avec reasoning_effort',
                           ),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                       DropdownMenuItem(
                         value: ReasoningProtocol.llamaCpp,
-                        child: Text('llama.cpp / Inkling'),
+                        child: Text(
+                          context.tr(
+                            'Tarkh Native / Inkling',
+                            'Tarkh Natif / Inkling',
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                     onChanged: (protocol) {
@@ -319,6 +422,85 @@ class SettingsSheet extends StatelessWidget {
                     },
                   ),
                 ],
+                const Divider(height: 28),
+                Text(
+                  context.tr(
+                    'Community & Feedback',
+                    'Communauté & Retours',
+                  ),
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  context.tr(
+                    '100% opt-in · Zero chats, prompts, API keys, or IPs shared.',
+                    '100 % volontaire · Zéro chat, prompt, clé API ou IP partagé.',
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const Key('settings_report_bug_btn'),
+                      onPressed: () async {
+                        HapticFeedback.selectionClick();
+                        final opened = await viewModel.reportBugToGitHub();
+                        if (!context.mounted) return;
+                        showTarkhToast(
+                          context,
+                          opened
+                              ? context.tr(
+                                  'Diagnostics copied · opening GitHub bug report…',
+                                  'Diagnostic copié · ouverture du signalement GitHub…',
+                                )
+                              : context.tr(
+                                  'Diagnostics copied to clipboard (open github.com/RubenTorney/tarkh/issues).',
+                                  'Diagnostic copié dans le presse-papiers (github.com/RubenTorney/tarkh/issues).',
+                                ),
+                        );
+                      },
+                      icon: const Icon(Icons.bug_report_outlined, size: 18),
+                      label: Text(
+                        context.tr(
+                          'Report a Bug (GitHub)',
+                          'Signaler un bug (GitHub)',
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('settings_share_bench_btn'),
+                      onPressed: () async {
+                        HapticFeedback.selectionClick();
+                        final res = await viewModel.shareBenchmarkToGitHub();
+                        if (!context.mounted) return;
+                        showTarkhToast(
+                          context,
+                          res.opened
+                              ? context.tr(
+                                  'Benchmark JSON copied · opening GitHub…',
+                                  'JSON benchmark copié · ouverture de GitHub…',
+                                )
+                              : context.tr(
+                                  'Benchmark JSON copied to clipboard.',
+                                  'JSON benchmark copié dans le presse-papiers.',
+                                ),
+                        );
+                      },
+                      icon: const Icon(Icons.ios_share_rounded, size: 18),
+                      label: Text(
+                        context.tr(
+                          'Share Benchmark',
+                          'Partager un benchmark',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             );
           },
@@ -466,6 +648,59 @@ class _TokenLimitFieldState extends State<_TokenLimitField> {
       final value = _parse(raw);
       if (value != null) widget.onChanged(value);
     },
+    onTapOutside: (_) => _focus.unfocus(),
+    textInputAction: TextInputAction.done,
+  );
+}
+
+class _SearxngUrlField extends StatefulWidget {
+  const _SearxngUrlField({required this.value, required this.onChanged});
+
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  @override
+  State<_SearxngUrlField> createState() => _SearxngUrlFieldState();
+}
+
+class _SearxngUrlFieldState extends State<_SearxngUrlField> {
+  final _focus = FocusNode();
+  late final _controller = TextEditingController(text: widget.value);
+
+  @override
+  void didUpdateWidget(covariant _SearxngUrlField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_focus.hasFocus && oldWidget.value != widget.value) {
+      _controller.text = widget.value;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextFormField(
+    key: const Key('settings_searxng_url_field'),
+    controller: _controller,
+    focusNode: _focus,
+    keyboardType: TextInputType.url,
+    decoration: InputDecoration(
+      labelText: context.tr(
+        'SearXNG instance URL (optional)',
+        'URL SearXNG (facultative)',
+      ),
+      hintText: 'https://searx.example.org',
+      helperText: context.tr(
+        'Zero API key · federated with DuckDuckGo & open APIs',
+        'Sans clé API · fédéré avec DuckDuckGo et API ouvertes',
+      ),
+      helperMaxLines: 2,
+    ),
+    onChanged: widget.onChanged,
     onTapOutside: (_) => _focus.unfocus(),
     textInputAction: TextInputAction.done,
   );

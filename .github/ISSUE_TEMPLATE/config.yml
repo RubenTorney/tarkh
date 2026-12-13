@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Tarkh Community Issues & Benchmarks (RubenTorney/tarkh)
+    url: https://github.com/RubenTorney/tarkh/issues
+    about: Browse community hardware reports, ask questions, or follow ongoing optimizations.
+  - name: Tarkh v2.0 Quality & Architecture Paper (docs/QUALITY-PAPER-v2.md)
+    url: https://github.com/RubenTorney/tarkh/blob/main/docs/QUALITY-PAPER-v2.md
+    about: Read full TARKH-VQ v1 benchmarks, 0-ULP kernel proofs, and mobile evaluation methodology.
+  - name: Tarkh Model Hub on Hugging Face (RTorney)
+    url: https://huggingface.co/RTorney
+    about: Download all official .tarkh and GGUF mobile bundles with full transparency cards.

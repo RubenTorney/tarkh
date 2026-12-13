@@ -1,0 +1,54 @@
+name: Bug Report
+description: Report a bug in Tarkh v2.0 (Android, iOS/iPadOS, Tarkh Desktop, Engine quanta_core, or Raspberry Pi 5).
+title: "[Bug] <Platform> — <Short description>"
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue with **Tarkh v2.0**!
+        **Privacy guarantee:** The 1-click **"Signaler un bug (GitHub)"** / **"Report Bug (GitHub)"** button in Tarkh Desktop and Tarkh Mobile never exports chat messages, prompts, or API keys — only sanitized hardware/version info and the last 30 local engine log lines.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Android (APK / ARM64)
+        - iOS / iPadOS
+        - Tarkh Desktop (Linux / macOS / Windows)
+        - Engine (quanta_core server)
+        - Raspberry Pi 5 / ARM64 SBC
+    validations:
+      required: true
+
+  - type: input
+    id: model
+    attributes:
+      label: Model & Format
+      description: Basename of the model you were running (never include private file paths).
+      placeholder: "Qwen4-35B-A3B-TARKH.tarkh / MiniCPM5-15B-A2.5B-TARKH.tarkh / Inkling-2-Mini.tarkh"
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction Steps & Expected vs Actual Behavior
+      description: Clear steps to reproduce the issue, what you expected, and what happened instead.
+      placeholder: |
+        1. Open Tarkh and load ...
+        2. Run ...
+        3. Expected: ...
+        4. Actual: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Privacy-Safe Diagnostics & Sanitized Engine Logs
+      description: Auto-filled by the Desktop/Mobile "Report Bug (GitHub)" button, or paste sanitized output from `quanta_core --version` and relevant error lines (no chat text, no API keys).
+      render: text
+    validations:
+      required: false

@@ -179,8 +179,8 @@ class _QrScanPageState extends State<QrScanPage> {
                   child: Text(
                     _hintError ??
                         context.tr(
-                          'Point at the QR code on the Tarkh server phone (Wi-Fi or Bluetooth)',
-                          'Visez le QR code affiché sur le téléphone serveur Tarkh (Wi-Fi ou Bluetooth)',
+                          'Point at the QR code on the Tarkh server phone (USB-C or Bluetooth)',
+                          'Visez le QR code affiché sur le téléphone serveur Tarkh (USB-C ou Bluetooth)',
                         ),
                     textAlign: TextAlign.center,
                     style: const TextStyle(

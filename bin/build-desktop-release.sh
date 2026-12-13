@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR_RAW="${1:-${ROOT_DIR}/dist/desktop-v1.3.0}"
+OUT_DIR_RAW="${1:-${ROOT_DIR}/dist/desktop-v2.0.0}"
 mkdir -p "$OUT_DIR_RAW"
 OUT_DIR="$(cd "$OUT_DIR_RAW" && pwd)"
 

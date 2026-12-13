@@ -24,7 +24,7 @@
 5. **معرض وكلاء Tarkh للأجهزة المحمولة (أكثر من 10 نماذج مدرَّبة دون 5B)** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF): ملفات GGUF محمولة مُقطَّرة ومدرَّبة بـ QAT (`0.40–5.03 GB`) عبر عائلات Qwen3 وQwen3.5 وMinistral-3 وGranite-4.0 وPhi-4-mini وLlama-3.2 وGemma-3 وSmolLM3 وLFM2.5 و`Tarkh-Slides-0.8B` (عروض PPTX دون إنترنت)، متفوقةً على Unsloth Dynamic 2.0 الرسمي بفارق **`+11.6` إلى `+35.6` نقطة TPAI** بالحجم نفسه أو أصغر.
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="أبرز مميزات إصدار Tarkh v1.3.1" />
+  <img src="../../archive/v1/reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="أبرز مميزات إصدار Tarkh v1.3.1" />
 </p>
 
 ---
@@ -55,7 +55,7 @@
 </p>
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="تسريع Qwen4-35B-A3B بتقليم 0% من quanta_core v4 إلى v6.3 على Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="تسريع Qwen4-35B-A3B بتقليم 0% من quanta_core v4 إلى v6.3 على Raspberry Pi 5" />
 </p>
 
 ### 2. واجهة الويب عبر USB-C دون تثبيت ومعرض النماذج المدمج (تُقدَّم مباشرةً من هاتفك)
@@ -114,16 +114,16 @@
 مدمج أصالةً داخل `quanta_core/nanbeige.hpp` (`22×2 = 44` طبقة متكررة، نواة `TileQ4_0_4r` + مُولِّد مسودة `DF2P` DFlash2 block-8، تقليم `0%`، حجم `2.46 GiB`):
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="اختبار Nanbeige4.3-3B Tarkh Boost مقابل النسخة الأساسية الرسمية على 5 معايير" />
+  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="اختبار Nanbeige4.3-3B Tarkh Boost مقابل النسخة الأساسية الرسمية على 5 معايير" />
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="سرعة Nanbeige4.3-3B Tarkh Boost على Samsung Galaxy S24 Ultra (19.9 tok/s)" />
+      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="سرعة Nanbeige4.3-3B Tarkh Boost على Samsung Galaxy S24 Ultra (19.9 tok/s)" />
     </td>
     <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="سرعة Nanbeige4.3-3B Tarkh Boost على Raspberry Pi 5 (6.61 tok/s)" />
+      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="سرعة Nanbeige4.3-3B Tarkh Boost على Raspberry Pi 5 (6.61 tok/s)" />
     </td>
   </tr>
 </table>
@@ -135,22 +135,22 @@
 كل وكيل مدمج في [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) مُدرَّب بخط معالجة Tarkh للتقطير المراعي للتكميم (QAT) ومزج النماذج (model-soup)، ومُختبَر وجهًا لوجه ضد ملفات GGUF الرسمية من Unsloth Dynamic 2.0 (شاهد أيضًا [`docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4`](../../../docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4)):
 
 <p align="center">
-  <img src="../../../reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="حدود باريتو لمعرض وكلاء Tarkh المحمول مقارنةً بـ Unsloth Dynamic 2.0 الرسمي" />
+  <img src="../../archive/v1/reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="حدود باريتو لمعرض وكلاء Tarkh المحمول مقارنةً بـ Unsloth Dynamic 2.0 الرسمي" />
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <img src="../../../reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="نتائج المقارنة المباشرة وجهًا لوجه مع Unsloth Dynamic 2.0" />
+      <img src="../../archive/v1/reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="نتائج المقارنة المباشرة وجهًا لوجه مع Unsloth Dynamic 2.0" />
     </td>
     <td width="50%">
-      <img src="../../../reports/tarkh_cross_architecture_proof.svg" width="100%" alt="إثبات التفوق عبر 10 عائلات معمارية للنماذج" />
+      <img src="../../archive/v1/reports/tarkh_cross_architecture_proof.svg" width="100%" alt="إثبات التفوق عبر 10 عائلات معمارية للنماذج" />
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../../reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="اختبار نموذج Tarkh-Slides المؤسسي لإنشاء PPTX دون إنترنت" />
+  <img src="../../archive/v1/reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="اختبار نموذج Tarkh-Slides المؤسسي لإنشاء PPTX دون إنترنت" />
 </p>
 
 ---
@@ -223,11 +223,11 @@
 ## معمارية Continuity والحوسبة (USB-C · Bluetooth · Raspberry Pi 5 · Tarkh Desktop)
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="معمارية الاستمرارية Tarkh v1.3.1 — واجهة ويب USB-C، اقتران الجهاز اللوحي عبر Bluetooth، Tarkh Desktop، وRaspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="معمارية الاستمرارية Tarkh v1.3.1 — واجهة ويب USB-C، اقتران الجهاز اللوحي عبر Bluetooth، Tarkh Desktop، وRaspberry Pi 5" />
 </p>
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="توسيع السياق الطويل عبر MSA-2 وQSA في Tarkh v1.3.1 على Samsung Galaxy S24 Ultra" />
+  <img src="../../archive/v1/reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="توسيع السياق الطويل عبر MSA-2 وQSA في Tarkh v1.3.1 على Samsung Galaxy S24 Ultra" />
 </p>
 
 - **دليل مستخدم التطبيق الكامل**: [docs/APP-GUIDE.md](../../../docs/APP-GUIDE.md)

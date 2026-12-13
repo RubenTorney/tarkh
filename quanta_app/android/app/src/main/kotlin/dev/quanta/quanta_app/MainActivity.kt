@@ -3,12 +3,17 @@ package dev.quanta.quanta_app
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.StatFs
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -16,30 +21,25 @@ import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 class MainActivity : FlutterActivity() {
     private val strings = NativeStrings()
     private val worker = Executors.newSingleThreadExecutor()
     private val imageWorker = Executors.newSingleThreadExecutor()
-    private val downloadWorker = Executors.newSingleThreadExecutor()
     private val library by lazy { ModelLibrary(applicationContext, strings) }
     private val engine by lazy { EngineProcess(applicationContext, strings) }
     private val imageEngine by lazy { ImageEngineProcess(applicationContext, library, strings) }
     private val bridge by lazy { RemoteBridge(applicationContext, strings) }
     private val peerClient by lazy { PeerClientBridge(applicationContext, strings) }
     private val cancelled = AtomicBoolean()
-    private val downloadCancelled = AtomicBoolean(false)
-    private val downloadActive = AtomicBoolean(false)
-    @Volatile private var downloadFileName: String = ""
-    private val downloadBytes = AtomicLong(0L)
-    private val downloadTotal = AtomicLong(0L)
-    @Volatile private var downloadError: String? = null
+    private val pendingDownloadResult = AtomicReference<MethodChannel.Result?>(null)
     @Volatile private var activeModelId: String? = null
     @Volatile private var activeModelName: String = ""
     private var importResult: MethodChannel.Result? = null
@@ -48,6 +48,14 @@ class MainActivity : FlutterActivity() {
     private var btDiscoverableResult: MethodChannel.Result? = null
     private var btDiscoverableDuration: Int = 120
     private var btEnableResult: MethodChannel.Result? = null
+    private data class PendingBundleStart(
+        val modelId: String,
+        val modelName: String,
+        val rawFiles: List<Map<String, Any?>>,
+        val result: MethodChannel.Result,
+    )
+    private var pendingNotifDownload: PendingBundleStart? = null
+    private var notifPermissionPrompted: Boolean = false
     private lateinit var channel: MethodChannel
     private var voice: VoiceInput? = null
     private var browserBridge: BrowserUseBridge? = null
@@ -83,6 +91,13 @@ class MainActivity : FlutterActivity() {
         channel = MethodChannel(messenger, "dev.quanta/native_engine")
         pendingDeepLink = extractDeepLink(intent)
         bridge.updateApiKey(engine.ensureApiKey())
+        ModelDownloadService.setProgressListener { event ->
+            runOnUiThread {
+                if (::channel.isInitialized && !isDestroyed) {
+                    channel.invokeMethod("bundleDownloadProgress", event.toMap())
+                }
+            }
+        }
         bridge.setCallbacks(
             onShutdown = { reason ->
                 worker.execute {
@@ -93,7 +108,7 @@ class MainActivity : FlutterActivity() {
                     activeModelName = ""
                     runOnUiThread {
                         setKeepAwake(false)
-                        if (::channel.isInitialized) {
+                        if (::channel.isInitialized && !isDestroyed) {
                             channel.invokeMethod("remoteShutdown", mapOf("reason" to reason))
                         }
                     }
@@ -101,7 +116,7 @@ class MainActivity : FlutterActivity() {
             },
             onChanged = { st ->
                 runOnUiThread {
-                    if (::channel.isInitialized) {
+                    if (::channel.isInitialized && !isDestroyed) {
                         channel.invokeMethod("bridgeChanged", st)
                     }
                 }
@@ -109,10 +124,14 @@ class MainActivity : FlutterActivity() {
             engineAlive = { engine.isRunning() },
             listModels = { buildRemoteModelsJson() },
             loadModel = { modelId, ctx, codec -> loadModelFromRemote(modelId, ctx, codec) },
-            downloadModel = { url, fileName -> startRemoteDownload(url, fileName) },
-            cancelDownload = {
-                downloadCancelled.set(true)
-                downloadActive.get()
+            downloadModel = { url, fileName -> startForegroundSingleDownload(url, fileName) },
+            cancelDownload = { ModelDownloadService.cancelActive() },
+            pairingRequest = { payload ->
+                runOnUiThread {
+                    if (::channel.isInitialized && !isDestroyed) {
+                        channel.invokeMethod("pairingRequest", payload)
+                    }
+                }
             },
         )
         worker.execute {
@@ -154,10 +173,87 @@ class MainActivity : FlutterActivity() {
                 "cancelImport" -> { cancelled.set(true); result.success(null) }
                 "list" -> run(result) { library.entries().map { it.toMap() } }
                 "modelDirectories" -> run(result) { library.directoryInfo() }
+                "storageStats" -> run(result) { library.storageStats() }
                 "delete" -> run(result) {
                     val id = requireNotNull(call.argument<String>("id"))
                     check(!engine.uses(id)) { strings.text("Unload the model before removing a file it uses.", "Déchargez le modèle avant de supprimer un fichier utilisé.") }
                     library.delete(id)
+                }
+                "deleteBundle" -> run(result) {
+                    val id = requireNotNull(call.argument<String>("id"))
+                    library.deleteBundle(
+                        id = id,
+                        inUseCheck = engine::uses,
+                        clearPromptCache = engine::deleteModelCache,
+                    )
+                }
+                "cleanupOrphans" -> run(result) {
+                    val dryRun = call.argument<Boolean>("dryRun") ?: false
+                    library.cleanupOrphans(
+                        dryRun = dryRun,
+                        activeDownloadFile = if (ModelDownloadService.isActive()) ModelDownloadService.currentFileName() else null,
+                        inUseCheck = engine::uses,
+                    )
+                }
+                "hasEnoughSpaceForBundle" -> run(result) {
+                    val totalBytes = (call.argument<Number>("totalBytes")?.toLong() ?: 0L).coerceAtLeast(0L)
+                    val fileNames = (call.argument<List<*>>("fileNames").orEmpty())
+                        .mapNotNull { it as? String }
+                    val dl = ResumableDownloader(
+                        strings = strings,
+                        freeBytesProvider = { dir ->
+                            runCatching { StatFs(dir.apply { mkdirs() }.path).availableBytes }.getOrDefault(0L)
+                        },
+                    )
+                    val check = dl.hasEnoughSpaceForBytes(library.dropRoot, totalBytes, fileNames)
+                    mapOf(
+                        "hasEnoughSpace" to check.hasEnoughSpace,
+                        "requiredBytes" to check.requiredBytes,
+                        "remainingBytes" to check.remainingBytes,
+                        "availableBytes" to check.availableBytes,
+                        "headroomBytes" to check.headroomBytes,
+                    )
+                }
+                "activeDownloadProgress" -> {
+                    result.success(ModelDownloadService.currentProgress()?.toMap())
+                }
+                "consumeTerminalDownloadState" -> {
+                    result.success(ModelDownloadService.consumeTerminalState(applicationContext)?.toMap())
+                }
+                "downloadBundle" -> {
+                    val modelId = call.argument<String>("modelId")?.trim().orEmpty()
+                    val modelName = call.argument<String>("modelName")?.trim().orEmpty()
+                    val rawFiles = call.argument<List<Map<String, Any?>>>("files").orEmpty()
+                    val needsNotifPerm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                        !notifPermissionPrompted &&
+                        pendingNotifDownload == null
+                    if (needsNotifPerm) {
+                        notifPermissionPrompted = true
+                        pendingNotifDownload = PendingBundleStart(modelId, modelName, rawFiles, result)
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIF_PERM_REQUEST)
+                    } else {
+                        startBundleDownload(modelId, modelName, rawFiles, result)
+                    }
+                }
+                "cancelBundleDownload" -> {
+                    result.success(ModelDownloadService.cancelActive())
+                }
+                "respondPairingRequest" -> run(result) {
+                    val requestId = requireNotNull(call.argument<String>("requestId"))
+                    val approved = call.argument<Boolean>("approved") ?: false
+                    val code = call.argument<String>("code")
+                    bridge.respondPairingRequest(requestId, approved, code)
+                }
+                "listPairedClients" -> run(result) {
+                    bridge.listPairedClients()
+                }
+                "revokePairedClient" -> run(result) {
+                    val id = requireNotNull(call.argument<String>("id"))
+                    bridge.revokePairedClient(id)
+                }
+                "revokePairedClients" -> run(result) {
+                    bridge.revokeAllPairedClients()
                 }
                 "start" -> run(result) {
                     val model = library.requireEntry(requireNotNull(call.argument<String>("id")), false)
@@ -168,7 +264,7 @@ class MainActivity : FlutterActivity() {
                     }
                     val started = engine.start(
                         model, projector,
-                        (call.argument<Int>("context") ?: 4096).coerceIn(512, 131072),
+                        (call.argument<Int>("context") ?: 4096).coerceIn(512, 262144),
                         (call.argument<Int>("threads") ?: 4).coerceIn(1, 16),
                         (call.argument<Int>("prefillThreads") ?: 0).coerceIn(0, 16),
                         call.argument<String>("kvCacheFormat"),
@@ -177,12 +273,15 @@ class MainActivity : FlutterActivity() {
                         call.argument<String>("codecSpec") ?: "full",
                         (call.argument<Int>("ramReserveGib") ?: -1).coerceIn(-1, 12),
                         library.companionSearchDirs(model),
+                        call.argument<String>("powerProfile") ?: "sweetSpot",
+                        (call.argument<Int>("cpuCapPercent") ?: 85).coerceIn(50, 100),
+                        (call.argument<Int>("gpuCapPercent") ?: 80).coerceIn(0, 100),
                     )
                     val p = (started["port"] as? Number)?.toInt() ?: 8080
                     val k = started["key"] as? String ?: ""
                     activeModelId = model.id
-                    activeModelName = model.file.nameWithoutExtension
-                    bridge.updateTarget(p, model.file.nameWithoutExtension, k)
+                    activeModelName = model.cleanStem
+                    bridge.updateTarget(p, model.cleanStem, k)
                     val bridgeSnap = bridge.status()
                     runOnUiThread {
                         if (::channel.isInitialized) {
@@ -402,6 +501,29 @@ class MainActivity : FlutterActivity() {
                     setKeepAwake(call.arguments == true)
                     result.success(null)
                 }
+                "requestNotificationPermission" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+                            PackageManager.PERMISSION_GRANTED
+                        if (!granted && !notifPermissionPrompted && pendingNotifDownload == null) {
+                            notifPermissionPrompted = true
+                            requestPermissions(
+                                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                                NOTIF_PERM_REQUEST,
+                            )
+                        }
+                        result.success(granted)
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "showResearchReadyNotification" -> {
+                    val title = call.argument<String>("title")?.trim().orEmpty()
+                        .ifEmpty { strings.text("Deep Research ready", "Deep Research terminée") }
+                    val body = call.argument<String>("body")?.trim().orEmpty()
+                        .ifEmpty { strings.text("Your answer is ready in Tarkh.", "Votre réponse est prête dans Tarkh.") }
+                    result.success(showResearchReadyNotification(title, body))
+                }
                 "imageEngineStatus" -> run(result) { imageEngine.status() }
                 "cancelImageGeneration" -> {
                     result.success(imageEngine.cancel())
@@ -590,6 +712,16 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == NOTIF_PERM_REQUEST) {
+            val pending = pendingNotifDownload
+            pendingNotifDownload = null
+            if (pending != null) {
+                // Gracefully proceed even if POST_NOTIFICATIONS was denied: the foreground
+                // download still runs; when granted, Android 13+ shows the live progress + Cancel action.
+                startBundleDownload(pending.modelId, pending.modelName, pending.rawFiles, pending.result)
+            }
+            return
+        }
         if (requestCode == BT_PERM_REQUEST) {
             val pending = btPermResult
             val action = btPermAction
@@ -682,10 +814,158 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::channel.isInitialized && !isDestroyed) {
+            runOnUiThread {
+                runCatching { channel.invokeMethod("appResumed", null) }
+            }
+        }
+    }
+
     override fun onStop() {
         voice?.cancelActive()
         super.onStop()
     }
+
+    private fun visionCompanionJsonFor(modelName: String): JSONObject? {
+        val norm = modelName.lowercase().replace(Regex("[^a-z0-9.]+"), " ").trim()
+        val spec = when {
+            norm.contains("qwen4") || norm.contains("qwen 4") -> Triple(
+                "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                0.57,
+            )
+            (norm.contains("qwen3.5") || norm.contains("qwen3 5")) && norm.contains("9b") -> Triple(
+                "mmproj-Qwen3.5-9B-F16.gguf",
+                "https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/mmproj-F16.gguf",
+                0.86,
+            )
+            (norm.contains("qwen3.5") || norm.contains("qwen3 5")) && norm.contains("4b") -> Triple(
+                "mmproj-Qwen3.5-4B-F16.gguf",
+                "https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/mmproj-F16.gguf",
+                0.63,
+            )
+            (norm.contains("qwen3.5") || norm.contains("qwen3 5")) && norm.contains("2b") -> Triple(
+                "mmproj-Qwen3.5-2B-F16.gguf",
+                "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/mmproj-F16.gguf",
+                0.62,
+            )
+            (norm.contains("gemma 4") || norm.contains("gemma4")) && norm.contains("e4b") -> Triple(
+                "mmproj-Gemma-4-E4B-F16.gguf",
+                "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/mmproj-F16.gguf",
+                0.92,
+            )
+            (norm.contains("gemma 4") || norm.contains("gemma4")) && norm.contains("e2b") -> Triple(
+                "mmproj-Gemma-4-E2B-F16.gguf",
+                "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/mmproj-F16.gguf",
+                0.92,
+            )
+            norm.contains("ministral 3") && norm.contains("3b") -> Triple(
+                "mmproj-Ministral-3-3B-F16.gguf",
+                "https://huggingface.co/unsloth/Ministral-3-3B-Instruct-2512-GGUF/resolve/main/mmproj-F16.gguf",
+                0.78,
+            )
+            else -> null
+        } ?: return null
+        return JSONObject()
+            .put("fileName", spec.first)
+            .put("url", spec.second)
+            .put("sizeGb", spec.third)
+    }
+
+    private data class RemoteCompanionSpec(
+        val fileName: String,
+        val url: String,
+        val sizeGb: Double,
+        val kind: String,
+        val label: String,
+    ) {
+        val expectedBytes: Long get() = (sizeGb * 1073741824.0).toLong()
+        fun toJson(): JSONObject = JSONObject()
+            .put("fileName", fileName)
+            .put("url", url)
+            .put("sizeGb", sizeGb)
+            .put("kind", kind)
+            .put("label", label)
+    }
+
+    private fun remoteBundleCompanionsById(): Map<String, List<RemoteCompanionSpec>> = mapOf(
+        "qwen4_35b_tarkh_v2" to listOf(
+            RemoteCompanionSpec(
+                fileName = "qwen4_ple.tarkh",
+                url = "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh",
+                sizeGb = 5.07,
+                kind = "ple",
+                label = "PLE pread Table",
+            ),
+            RemoteCompanionSpec(
+                fileName = "qwen4-35b-dflash2-tarkh-v2.pack",
+                url = "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.pack",
+                sizeGb = 0.14,
+                kind = "drafter",
+                label = "DFLASH-2 ML-24K Drafter",
+            ),
+            RemoteCompanionSpec(
+                fileName = "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                url = "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                sizeGb = 0.57,
+                kind = "vision",
+                label = "Vision module (mmproj Q8_0)",
+            ),
+        ),
+        "inkling_2_mini_tarkh_v2" to listOf(
+            RemoteCompanionSpec(
+                fileName = "inkling2-mini-dflash2-tarkh-v2.pack",
+                url = "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
+                sizeGb = 0.21,
+                kind = "drafter",
+                label = "DFLASH-2 16K QAT Drafter",
+            ),
+        ),
+        "minicpm5_15b_tarkh_v2" to listOf(
+            RemoteCompanionSpec(
+                fileName = "minicpm5-15b-eagle3-tarkh-v2.pack",
+                url = "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
+                sizeGb = 0.03,
+                kind = "drafter",
+                label = "EAGLE-3 Tree Drafter",
+            ),
+        ),
+        "nanbeige_4_3_tarkh_v2" to listOf(
+            RemoteCompanionSpec(
+                fileName = "nanbeige43-3b-dflash2-tarkh-v2.pack",
+                url = "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2/resolve/main/nanbeige43-3b-dflash2-tarkh-v2.pack",
+                sizeGb = 0.26,
+                kind = "drafter",
+                label = "DFLASH-2 16K Drafter",
+            ),
+        ),
+    )
+
+    private fun remoteBundleCatalogRows(): List<Array<String>> = listOf(
+        // Columns: id, name, provider, params, quant, sizeGb, minRamGb, badge, url, fileName, matchKey, tier, drafter
+        arrayOf("qwen4_35b_tarkh_v2", "Qwen4-35B-A3B · Tarkh v2.0", "Alibaba Qwen · Tarkh Native", "3.8B act./35B", "TARKH-VQ · 2.15 bpw", "8.79", "12", "0% pruned · Quanta Pool · 15/16 TC · 41.8 t/s", "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh", "Qwen4-35B-A3B-Tarkh-v2.tarkh", "qwen4-35b-a3b-tarkh", ModelLibrary.TIER_TARKH_NATIVE, "DFLASH-2"),
+        arrayOf("inkling_2_mini_tarkh_v2", "Inkling-2-Mini · Tarkh v2.0", "Thinking Machines · Tarkh Native", "26.1B 3-Loop", "TARKH-VQ · 2.18 bpw", "6.63", "12", "0% pruned · 14/16 TC · Exact K=8 · 27.2 t/s", "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh", "Inkling-2-Mini-Tarkh-v2.tarkh", "inkling-2-mini-tarkh", ModelLibrary.TIER_TARKH_NATIVE, "DFLASH-2"),
+        arrayOf("minicpm5_15b_tarkh_v2", "MiniCPM5-15B-A2.5B · Tarkh v2.0", "OpenBMB · Tarkh Native", "2.5B act./15B", "TARKH-VQ · 2.31 bpw", "4.04", "8", "58.6 t/s · 42.3 @ 128K · EAGLE-3", "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh", "MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh", "minicpm5-15b-a2.5b-tarkh", ModelLibrary.TIER_TARKH_NATIVE, "EAGLE-3"),
+        arrayOf("nanbeige_4_3_tarkh_v2", "Nanbeige4.3-3B · Tarkh v2.0", "Nanbeige · Tarkh Native", "4.17B (2×22L)", "TARKH-VQ · 3.40 bpw", "1.65", "6", "0% pruned · 16/16 TC (100%) · 22.6 t/s", "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2/resolve/main/Nanbeige4.3-3B-Tarkh-v2.tarkh", "Nanbeige4.3-3B-Tarkh-v2.tarkh", "nanbeige4.3-3b-tarkh", ModelLibrary.TIER_TARKH_NATIVE, "DFLASH-2"),
+        arrayOf("nanbeige_4_3_3b", "Nanbeige4.3-3B · Tarkh Boost", "Nanbeige · Tarkh Engine", "3B (2×22L)", "GSQ-Q4_0", "2.46", "6", "44L Looped · 0% pruned · DFlash2", "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf", "Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf", "nanbeige", ModelLibrary.TIER_TARKH_SAUCE, "DFLASH-2"),
+        arrayOf("qwen3_4b_tarkh_apex", "Qwen3-4B · Tarkh Apex RCO", "Alibaba Qwen · Tarkh", "4B", "RCO-Q4_0", "2.30", "6", "95.5 TPAI · +13.4 vs Unsloth", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-4B-Tarkh-Apex-Soup-RCO-Mobile-Q4_0.gguf", "Qwen3-4B-Tarkh-Apex-Soup-RCO-Mobile-Q4_0.gguf", "qwen3-4b", ModelLibrary.TIER_TARKH_SAUCE, ""),
+        arrayOf("qwen3_5_4b", "Qwen3.5-4B · Tarkh QAT-V5", "Alibaba Qwen · Tarkh", "4B", "Q4_0 QAT", "2.55", "8", "94.8 TPAI · PPL 8.40", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3.5-4B-Tarkh-QAT-DistillV5-Soup80-Q4_0.gguf", "Qwen3.5-4B-Tarkh-QAT-DistillV5-Soup80-Q4_0.gguf", "qwen3.5-4b", ModelLibrary.TIER_TARKH_SAUCE, ""),
+        arrayOf("ministral_3_3b", "Ministral-3-3B · Tarkh DistillV5", "Mistral AI · Tarkh", "3B", "Q4_K_M", "2.15", "6", "94.0 TPAI · Top FR & Agents", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Ministral-3-3B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf", "Ministral-3-3B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf", "ministral-3-3b", ModelLibrary.TIER_TARKH_SAUCE, ""),
+        arrayOf("qwen3_5_2b_omega", "Qwen3.5-2B · Tarkh Omega", "Alibaba Qwen · Tarkh", "2B", "Q4_K_M", "1.29", "6", "76.3 TPAI · 100% Browser", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3.5-2B-Tarkh-Omega-Hybrid-Soup-Q4_K_M.gguf", "Qwen3.5-2B-Tarkh-Omega-Hybrid-Soup-Q4_K_M.gguf", "qwen3.5-2b", ModelLibrary.TIER_TARKH_SAUCE, ""),
+        arrayOf("qwen3_1_7b_rco", "Qwen3-1.7B · Tarkh RCO-0.9G", "Alibaba Qwen · Tarkh", "1.7B", "RCO-IQ3", "0.84", "4", "74.5 TPAI · < 900 MB", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-1.7B-Tarkh-Ultra-Hybrid-Soup-RCO-Mobile-0.9GB.gguf", "Qwen3-1.7B-Tarkh-Ultra-Hybrid-Soup-RCO-Mobile-0.9GB.gguf", "qwen3-1.7b", ModelLibrary.TIER_TARKH_SAUCE, ""),
+        arrayOf("tarkh_slides_0_8b", "Tarkh-Slides-0.8B (PPTX)", "Tarkh Lab · Qwen3.5", "0.8B", "Q4_0", "0.50", "4", "89.2 PPTX · 48 tok/s", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Tarkh-Slides-0.8B-v1-Q4_0.gguf", "Tarkh-Slides-0.8B-v1-Q4_0.gguf", "tarkh-slides", ModelLibrary.TIER_TARKH_SAUCE, ""),
+        arrayOf("qwen3_0_6b", "Qwen3-0.6B · Tarkh Ultra-Hybrid", "Alibaba Qwen · Tarkh", "0.6B", "Q4_K_M", "0.40", "4", "68.8 TPAI · 62 tok/s", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-0.6B-Tarkh-Ultra-Hybrid-Soup-Q4_K_M.gguf", "Qwen3-0.6B-Tarkh-Ultra-Hybrid-Soup-Q4_K_M.gguf", "qwen3-0.6b", ModelLibrary.TIER_TARKH_SAUCE, ""),
+        arrayOf("minicpm5_15b", "MiniCPM5-15B-A2.5B", "OpenBMB · Tarkh MoE", "2.5B act./15B", "Hybrid8L · PV", "5.74", "12", "160E Unpruned · 24.1 tok/s", "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf", "MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf", "minicpm5", ModelLibrary.TIER_TARKH_SAUCE, "PREFETCH-2L"),
+        arrayOf("inkling_2_mini", "Inkling-2-Mini (128E)", "Tarkh Flagship MoE", "128E Unpruned", "Prism-Max · K6", "7.26", "12", "128E Unpruned · 89.6% Top-1", "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf", "Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf", "inkling", ModelLibrary.TIER_TARKH_SAUCE, "SELF-SPEC"),
+        arrayOf("qwen4_35b_a3b", "Qwen4-35B-A3B · 256E-Unpruned", "Alibaba Qwen · Tarkh MoE", "3.8B act./35B", "IQ4XS · SymQ2", "15.42", "16", "256E Unpruned · Native Vision + MTP", "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf", "Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf", "qwen4", ModelLibrary.TIER_TARKH_SAUCE, "MTP"),
+        arrayOf("gemma_4_e2b", "Gemma 4 E2B", "Google", "2B act./5B", "Q4_K_M", "2.80", "8", "Multimodal · Text + Vision + Audio", "https://huggingface.co/models?search=gemma-4-E2B+GGUF&sort=downloads", "", "gemma-4-e2b", ModelLibrary.TIER_GGUF_STANDARD, ""),
+        arrayOf("granite_4_h_tiny", "Granite-4.0-H-Tiny", "IBM", "1B act./7B", "Q4_K_M", "4.30", "8", "Hybrid Mamba-2 MoE · Tools", "https://huggingface.co/models?search=granite-4.0-h-tiny+GGUF&sort=downloads", "", "granite-4.0-h-tiny", ModelLibrary.TIER_GGUF_STANDARD, ""),
+        arrayOf("gemma_4_e4b", "Gemma 4 E4B", "Google", "4B act./7B", "Q4_K_M", "4.80", "12", "Multimodal · Text + Vision + Audio", "https://huggingface.co/models?search=gemma-4-E4B+GGUF&sort=downloads", "", "gemma-4-e4b", ModelLibrary.TIER_GGUF_STANDARD, ""),
+        arrayOf("qwen3_5_9b", "Qwen3.5-9B", "Alibaba Qwen", "9B", "Q4_K_M", "5.70", "12", "Dense 9B · Code & Reasoning", "https://huggingface.co/models?search=Qwen3.5-9B+GGUF&sort=downloads", "", "qwen3.5-9b", ModelLibrary.TIER_GGUF_STANDARD, ""),
+        arrayOf("qwen3_5_35b_a3b", "Qwen3.5-35B-A3B", "Alibaba Qwen", "3B act./35B", "IQ3 / Q4", "14.50", "20", "Sparse MoE 35B · Standard GGUF", "https://huggingface.co/models?search=Qwen3.5-35B-A3B+GGUF&sort=downloads", "", "qwen3.5-35b", ModelLibrary.TIER_GGUF_STANDARD, ""),
+    )
 
     private fun buildRemoteModelsJson(): String {
         val mem = runCatching { engine.memory() }.getOrDefault(emptyMap())
@@ -696,41 +976,75 @@ class MainActivity : FlutterActivity() {
         val entries = library.entries().filter { !it.projector && !it.companion }
         val projectors = library.entries().filter { it.projector && !it.companion }
 
-        val installedArr = JSONArray()
-        for (e in entries) {
+        val installedRows = entries.map { e ->
             val sizeBytes = e.parts.sumOf { it.length() }
             val proj = library.autoProjector(e)
-            installedArr.put(
+            val paired = library.pairedCompanions(e)
+            val drafterTag = ModelLibrary.detectDrafterTag(paired)
+            val tier = ModelLibrary.classifyTier(
+                displayName = e.displayName,
+                fileName = e.file.name,
+                parentDir = e.parentDirName,
+                hasDrafter = drafterTag.isNotEmpty(),
+            )
+            val reqQc = ModelLibrary.requiresQuantaCore(e.displayName)
+            val supportsLocalVision = !reqQc || ModelLibrary.isQwen4Model(e.displayName)
+            val missingVision = if (supportsLocalVision && proj == null) {
+                visionCompanionJsonFor(e.displayName)
+            } else {
+                null
+            }
+            Triple(
+                ModelLibrary.tierRank(tier),
+                e.cleanStem.lowercase(),
                 JSONObject()
                     .put("id", e.id)
-                    .put("name", e.file.nameWithoutExtension)
+                    .put("name", e.cleanStem)
+                    .put("displayName", e.displayName)
                     .put("fileName", e.file.name)
+                    .put("parentDir", e.parentDirName)
+                    .put("directory", e.file.parentFile?.path ?: "")
+                    .put("format", e.format)
+                    .put("tier", tier)
+                    .put("drafter", drafterTag)
                     .put("bytes", sizeBytes)
-                    .put("sizeGb", kotlin.math.round(sizeBytes / 10737418.24) / 100.0)
+                    .put("sizeGb", kotlin.math.round(sizeBytes / 107374182.4) / 100.0)
                     .put("source", e.source)
                     .put("active", alive && activeModelId == e.id)
-                    .put("tarkhNative", ModelLibrary.requiresQuantaCore(e.file.name))
-                    .put("hasVision", proj != null),
+                    .put("tarkhNative", reqQc)
+                    .put("hasVision", proj != null)
+                    .put("supportsLocalVision", supportsLocalVision)
+                    .put("missingVision", missingVision ?: JSONObject.NULL),
             )
+        }.sortedWith(compareBy({ it.first }, { it.second }))
+        val installedArr = JSONArray()
+        for (row in installedRows) {
+            installedArr.put(row.third)
         }
 
-        val catalog = listOf(
-            arrayOf("nanbeige_4_3_3b", "Nanbeige4.3-3B (Looped 44L)", "Nanbeige · Tarkh Engine", "3B (2×22L)", "Q4_K_M / GSQ-Q4_0", "2.46", "6", "44L Looped · 0% pruned · DFlash2", "https://huggingface.co/Nanbeige/Nanbeige4.3-3B-GGUF/resolve/main/Nanbeige4.3-3B-Q4_K_M.gguf", "Nanbeige4.3-3B-Q4_K_M.gguf", "nanbeige"),
-            arrayOf("qwen3_4b_tarkh_apex", "Qwen3-4B · Tarkh Apex RCO", "Alibaba Qwen · Tarkh", "4B", "RCO-Q4_0", "2.30", "6", "95.5 TPAI · +13.4 vs Unsloth", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-4B-Tarkh-Apex-Soup-RCO-Mobile-Q4_0.gguf", "Qwen3-4B-Tarkh-Apex-Soup-RCO-Mobile-Q4_0.gguf", "qwen3-4b"),
-            arrayOf("qwen3_5_4b", "Qwen3.5-4B · Tarkh QAT-V5", "Alibaba Qwen · Tarkh", "4B", "Q4_0 QAT", "2.55", "8", "94.8 TPAI · PPL 8.40", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3.5-4B-Tarkh-QAT-DistillV5-Soup80-Q4_0.gguf", "Qwen3.5-4B-Tarkh-QAT-DistillV5-Soup80-Q4_0.gguf", "qwen3.5-4b"),
-            arrayOf("ministral_3_3b", "Ministral-3-3B · Tarkh DistillV5", "Mistral AI · Tarkh", "3B", "Q4_K_M", "2.15", "6", "94.0 TPAI · Top FR & Agents", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Ministral-3-3B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf", "Ministral-3-3B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf", "ministral-3-3b"),
-            arrayOf("qwen3_5_2b_omega", "Qwen3.5-2B · Tarkh Omega", "Alibaba Qwen · Tarkh", "2B", "Q4_K_M", "1.29", "6", "Ultra-léger · Agents & Code", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3.5-2B-Tarkh-Omega-Q4_K_M.gguf", "Qwen3.5-2B-Tarkh-Omega-Q4_K_M.gguf", "qwen3.5-2b"),
-            arrayOf("qwen3_1_7b_rco", "Qwen3-1.7B · Tarkh RCO-0.9G", "Alibaba Qwen · Tarkh", "1.7B", "RCO-Q4_0", "0.84", "4", "Ultra-rapide · 4 Go RAM", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-1.7B-Tarkh-RCO-0.9G.gguf", "Qwen3-1.7B-Tarkh-RCO-0.9G.gguf", "qwen3-1.7b"),
-            arrayOf("tarkh_slides_0_8b", "Tarkh-Slides-0.8B (PPTX)", "Tarkh · Bureautique", "0.8B", "Q4_K_M", "0.50", "4", "Présentations PPTX · 4 Go RAM", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Tarkh-Slides-0.8B-Q4_K_M.gguf", "Tarkh-Slides-0.8B-Q4_K_M.gguf", "tarkh-slides"),
-            arrayOf("qwen3_0_6b", "Qwen3-0.6B · Tarkh Ultra-Hybrid", "Alibaba Qwen · Tarkh", "0.6B", "Q4_0", "0.40", "4", "Instantané · 4 Go RAM", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-0.6B-Tarkh-Ultra-Hybrid-Q4_0.gguf", "Qwen3-0.6B-Tarkh-Ultra-Hybrid-Q4_0.gguf", "qwen3-0.6b"),
-            arrayOf("minicpm5_15b", "MiniCPM5-15B-A2.5B", "OpenBMB · Tarkh MoE", "2.5B act./15B", "GEMQ / 2D-VQ16", "5.60", "12", "160E Non-pruné · MoE Tarkh", "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF", "", "minicpm5"),
-            arrayOf("inkling_2_mini", "Inkling-2-Mini (128E)", "Tarkh Flagship MoE", "128E Unpruned", "Q4Core · 2D-VQ16", "7.30", "12", "128E Non-pruné · 80.2% Top-1", "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile", "", "inkling"),
-            arrayOf("qwen4_35b_a3b", "Qwen4-35B-A3B (Flash-Next)", "Alibaba Qwen · Tarkh MoE", "3.8B act./35B", "IQ4XS / SymQ2", "12.50", "12", "256E Non-pruné · Vision Native + MTP", "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF", "", "qwen4"),
-        )
+        val catalog = remoteBundleCatalogRows()
+        val companionsById = remoteBundleCompanionsById()
         val catalogArr = JSONArray()
         for (c in catalog) {
             val matchKey = c[10].lowercase()
-            val matched = entries.firstOrNull { it.file.name.lowercase().replace('_', '-').contains(matchKey) }
+            val fileExt = if (c[9].endsWith(".tarkh", ignoreCase = true)) "tarkh" else "gguf"
+            val matched = entries.firstOrNull {
+                it.format.equals(fileExt, ignoreCase = true) &&
+                    (it.displayName.lowercase().replace('_', '-').contains(matchKey) ||
+                        it.cleanStem.lowercase().replace('_', '-').contains(matchKey))
+            }
+            val directOk = c[9].endsWith(".gguf", ignoreCase = true) ||
+                c[9].endsWith(".tarkh", ignoreCase = true)
+            val visionComp = visionCompanionJsonFor(c[1])
+            val bundleCompanions = companionsById[c[0]].orEmpty()
+            val companionsArr = JSONArray()
+            for (comp in bundleCompanions) {
+                companionsArr.put(comp.toJson())
+            }
+            val baseSizeGb = c[5].toDouble()
+            val totalBundleSizeGb = kotlin.math.round(
+                (baseSizeGb + bundleCompanions.sumOf { it.sizeGb }) * 100.0,
+            ) / 100.0
             catalogArr.put(
                 JSONObject()
                     .put("id", c[0])
@@ -738,24 +1052,32 @@ class MainActivity : FlutterActivity() {
                     .put("provider", c[2])
                     .put("params", c[3])
                     .put("quant", c[4])
-                    .put("sizeGb", c[5].toDouble())
+                    .put("sizeGb", baseSizeGb)
+                    .put("totalBundleSizeGb", totalBundleSizeGb)
                     .put("minRamGb", c[6].toInt())
                     .put("badge", c[7])
                     .put("url", c[8])
                     .put("fileName", c[9])
-                    .put("directDownload", c[9].endsWith(".gguf"))
+                    .put("format", fileExt)
+                    .put("tier", c[11])
+                    .put("drafter", c[12])
+                    .put("companions", companionsArr)
+                    .put("tarkhNative", c[11] != ModelLibrary.TIER_GGUF_STANDARD)
+                    .put("hasVision", visionComp != null || bundleCompanions.any { it.kind == "vision" })
+                    .put("visionCompanion", visionComp ?: JSONObject.NULL)
+                    .put("directDownload", directOk)
                     .put("installedId", matched?.id ?: JSONObject.NULL)
-                    .put("installedName", matched?.file?.nameWithoutExtension ?: JSONObject.NULL)
+                    .put("installedName", matched?.cleanStem ?: JSONObject.NULL)
                     .put("active", alive && matched != null && activeModelId == matched.id),
             )
         }
 
         val dlObj = JSONObject()
-            .put("active", downloadActive.get())
-            .put("fileName", downloadFileName)
-            .put("bytes", downloadBytes.get())
-            .put("total", downloadTotal.get())
-            .put("error", downloadError ?: JSONObject.NULL)
+            .put("active", ModelDownloadService.isActive())
+            .put("fileName", ModelDownloadService.currentFileName())
+            .put("bytes", ModelDownloadService.currentBytes())
+            .put("total", ModelDownloadService.currentTotal())
+            .put("error", ModelDownloadService.lastError() ?: JSONObject.NULL)
 
         return JSONObject()
             .put("running", alive)
@@ -774,111 +1096,210 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun loadModelFromRemote(modelId: String, contextSize: Int, codecSpec: String): Map<String, Any?> {
-        val model = library.requireEntry(modelId, false)
-        val projector = library.autoProjector(model)
-        val cores = Runtime.getRuntime().availableProcessors()
-        val defaultThreads = if (cores >= 8) 6 else 4
-        val started = engine.start(
-            model,
-            projector,
-            contextSize.coerceIn(512, 32768),
-            defaultThreads,
-            0,
-            null,
-            false,
-            false,
-            codecSpec,
-            -1,
-            library.companionSearchDirs(model),
+        return try {
+            worker.submit(
+                Callable<Map<String, Any?>> {
+                    val model = library.requireEntry(modelId, false)
+                    val projector = library.autoProjector(model)
+                    val cores = Runtime.getRuntime().availableProcessors()
+                    val defaultThreads = if (cores >= 8) 6 else 4
+                    val started = engine.start(
+                        model,
+                        projector,
+                        contextSize.coerceIn(512, 262144),
+                        defaultThreads,
+                        0,
+                        null,
+                        false,
+                        false,
+                        codecSpec,
+                        -1,
+                        library.companionSearchDirs(model),
+                        powerProfile = "sweetSpot",
+                        cpuCapPercent = 85,
+                        gpuCapPercent = 80,
+                    )
+                    val p = (started["port"] as? Number)?.toInt() ?: 8080
+                    val k = started["key"] as? String ?: ""
+                    val engineKind = (started["engine"] as? String)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: "quanta_core"
+                    // Wait for the spawned engine's local HTTP server to become ready before returning to Web UI/Desktop.
+                    val deadline = System.currentTimeMillis() + 30_000L
+                    var ready = false
+                    while (System.currentTimeMillis() < deadline) {
+                        if (!engine.isRunning()) {
+                            val st = engine.status()
+                            error((st["error"] as? String) ?: "Engine stopped while loading model")
+                        }
+                        val code = runCatching {
+                            val conn = (URL("http://127.0.0.1:$p/health").openConnection() as HttpURLConnection).apply {
+                                connectTimeout = 500
+                                readTimeout = 500
+                                setRequestProperty("Authorization", "Bearer $k")
+                            }
+                            try {
+                                conn.responseCode
+                            } finally {
+                                conn.disconnect()
+                            }
+                        }.getOrDefault(0)
+                        if (code == 200) {
+                            ready = true
+                            break
+                        }
+                        runCatching { Thread.sleep(250) }
+                    }
+                    if (!ready && !engine.isRunning()) {
+                        val st = engine.status()
+                        error((st["error"] as? String) ?: "Engine failed to start")
+                    }
+                    activeModelId = model.id
+                    activeModelName = model.cleanStem
+                    bridge.updateTarget(p, model.cleanStem, k)
+                    val bridgeSnap = bridge.status()
+                    runOnUiThread {
+                        setKeepAwake(true)
+                        if (::channel.isInitialized) {
+                            channel.invokeMethod("bridgeChanged", bridgeSnap)
+                        }
+                    }
+                    mapOf(
+                        "ok" to true,
+                        "id" to model.id,
+                        "model" to model.cleanStem,
+                        "port" to p,
+                        "engine" to engineKind,
+                    )
+                },
+            ).get()
+        } catch (e: ExecutionException) {
+            throw (e.cause ?: e)
+        }
+    }
+
+    private fun startBundleDownload(
+        modelId: String,
+        modelName: String,
+        rawFiles: List<Map<String, Any?>>,
+        result: MethodChannel.Result,
+    ) {
+        val items = rawFiles.mapNotNull { entry ->
+            val url = (entry["url"] as? String)?.trim().orEmpty()
+            val rawName = (entry["fileName"] as? String)?.trim().orEmpty()
+            val expectedBytes = (entry["expectedBytes"] as? Number)?.toLong() ?: -1L
+            val safeName = File(rawName).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            if ((url.startsWith("https://") || url.startsWith("http://")) &&
+                library.isSupportedBundleFileName(safeName)
+            ) {
+                DownloadFileSpec(url = url, safeName = safeName, expectedBytes = expectedBytes)
+            } else null
+        }
+        if (items.isEmpty()) {
+            result.error(
+                "invalid_bundle",
+                strings.text("No valid model files to download.", "Aucun fichier de modèle valide à télécharger."),
+                null,
+            )
+            return
+        }
+        pendingDownloadResult.set(result)
+        val startRes = ModelDownloadService.startBundleDownload(
+            context = applicationContext,
+            destDir = library.dropRoot,
+            modelId = modelId,
+            modelName = modelName.ifBlank { items.first().safeName },
+            languageCode = strings.langCode,
+            items = items,
+            onSuccess = { outcome ->
+                val pending = pendingDownloadResult.getAndSet(null)
+                runOnUiThread {
+                    if (pending != null && !isDestroyed) {
+                        runCatching {
+                            pending.success(
+                                mapOf(
+                                    "ok" to outcome.ok,
+                                    "downloadedCount" to outcome.downloadedCount,
+                                    "totalBytes" to outcome.totalBytes,
+                                ),
+                            )
+                        }
+                    }
+                }
+            },
+            onFailure = { code, message ->
+                val pending = pendingDownloadResult.getAndSet(null)
+                runOnUiThread {
+                    if (pending != null && !isDestroyed) {
+                        runCatching { pending.error(code, message, null) }
+                    }
+                }
+            },
         )
-        val p = (started["port"] as? Number)?.toInt() ?: 8080
-        val k = started["key"] as? String ?: ""
-        activeModelId = model.id
-        activeModelName = model.file.nameWithoutExtension
-        bridge.updateTarget(p, model.file.nameWithoutExtension, k)
-        val bridgeSnap = bridge.status()
-        runOnUiThread {
-            setKeepAwake(true)
-            if (::channel.isInitialized) {
-                channel.invokeMethod("bridgeChanged", bridgeSnap)
+        if (!startRes.started) {
+            pendingDownloadResult.compareAndSet(result, null)
+            result.error(
+                startRes.errorCode ?: "service_error",
+                startRes.errorMessage ?: strings.text(
+                    "Could not start background download service.",
+                    "Impossible de démarrer le service de téléchargement.",
+                ),
+                null,
+            )
+        }
+    }
+
+    private fun startForegroundSingleDownload(urlStr: String, rawFileName: String): Map<String, Any?> {
+        val safeName = File(rawFileName).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        require(library.isSupportedBundleFileName(safeName)) {
+            strings.text("Invalid model filename.", "Nom de fichier modèle invalide.")
+        }
+        val matchedRow = remoteBundleCatalogRows().firstOrNull { row ->
+            (row[9].isNotEmpty() && row[9].equals(safeName, ignoreCase = true)) ||
+                row[8].equals(urlStr.trim(), ignoreCase = true)
+        }
+        val companions = matchedRow?.let { remoteBundleCompanionsById()[it[0]] }.orEmpty()
+        val baseExpectedBytes = matchedRow?.get(5)?.toDoubleOrNull()?.let { (it * 1073741824.0).toLong() } ?: -1L
+        val items = buildList {
+            add(DownloadFileSpec(url = urlStr, safeName = safeName, expectedBytes = baseExpectedBytes))
+            for (comp in companions) {
+                val compSafeName = File(comp.fileName).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                if (library.isSupportedBundleFileName(compSafeName)) {
+                    add(
+                        DownloadFileSpec(
+                            url = comp.url,
+                            safeName = compSafeName,
+                            expectedBytes = comp.expectedBytes,
+                        ),
+                    )
+                }
             }
+        }
+        val startRes = ModelDownloadService.startBundleDownload(
+            context = applicationContext,
+            destDir = library.dropRoot,
+            modelId = matchedRow?.get(0) ?: safeName,
+            modelName = matchedRow?.get(1) ?: safeName,
+            languageCode = strings.langCode,
+            items = items,
+            onSuccess = {},
+            onFailure = { _, _ -> },
+        )
+        if (!startRes.started) {
+            return mapOf(
+                "ok" to false,
+                "error" to (startRes.errorMessage ?: strings.text(
+                    "Could not start download service.",
+                    "Impossible de démarrer le service de téléchargement.",
+                )),
+            )
         }
         return mapOf(
             "ok" to true,
-            "id" to model.id,
-            "model" to model.file.nameWithoutExtension,
-            "port" to p,
-            "engine" to (started["engine"] ?: "quanta_core"),
+            "fileName" to safeName,
+            "fileCount" to items.size,
+            "status" to "downloading",
         )
-    }
-
-    private fun startRemoteDownload(urlStr: String, rawFileName: String): Map<String, Any?> {
-        val safeName = File(rawFileName).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        require(safeName.endsWith(".gguf", ignoreCase = true) && safeName.length > 5) {
-            "Invalid GGUF filename"
-        }
-        if (!downloadActive.compareAndSet(false, true)) {
-            return mapOf("ok" to false, "error" to "A download is already in progress ($downloadFileName)")
-        }
-        downloadCancelled.set(false)
-        downloadFileName = safeName
-        downloadBytes.set(0L)
-        downloadTotal.set(0L)
-        downloadError = null
-        downloadWorker.execute {
-            val dest = File(library.dropRoot, safeName)
-            val part = File(library.dropRoot, ".$safeName.part")
-            try {
-                library.dropRoot.mkdirs()
-                var currentUrl = urlStr
-                var conn: HttpURLConnection? = null
-                for (hop in 0 until 6) {
-                    val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = false
-                        connectTimeout = 20_000
-                        readTimeout = 30_000
-                        setRequestProperty("User-Agent", "Tarkh/1.3.0")
-                    }
-                    val code = c.responseCode
-                    if (code in 300..399) {
-                        val loc = c.getHeaderField("Location") ?: error("Redirect missing Location")
-                        c.disconnect()
-                        currentUrl = URL(URL(currentUrl), loc).toString()
-                        continue
-                    }
-                    require(code == 200) { "HTTP $code" }
-                    conn = c
-                    break
-                }
-                val activeConn = requireNotNull(conn) { "Too many redirects" }
-                val total = activeConn.contentLengthLong
-                if (total > 0L) downloadTotal.set(total)
-                activeConn.inputStream.use { inp ->
-                    FileOutputStream(part).use { out ->
-                        val buf = ByteArray(256 * 1024)
-                        while (true) {
-                            if (downloadCancelled.get()) error("cancelled")
-                            val n = inp.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            downloadBytes.addAndGet(n.toLong())
-                        }
-                        out.fd.sync()
-                    }
-                }
-                activeConn.disconnect()
-                if (dest.exists()) dest.delete()
-                check(part.renameTo(dest)) { "Could not finalize $safeName" }
-            } catch (t: Throwable) {
-                runCatching { part.delete() }
-                if (!downloadCancelled.get()) {
-                    downloadError = t.message ?: t.toString()
-                }
-            } finally {
-                downloadActive.set(false)
-            }
-        }
-        return mapOf("ok" to true, "fileName" to safeName, "status" to "downloading")
     }
 
     override fun onDestroy() {
@@ -889,7 +1310,10 @@ class MainActivity : FlutterActivity() {
         browserBridge?.dispose()
         browserBridge = null
         cancelled.set(true)
-        downloadCancelled.set(true)
+        pendingNotifDownload = null
+        // Detach UI callbacks only — NEVER cancel active foreground downloads on Activity destroy!
+        pendingDownloadResult.set(null)
+        ModelDownloadService.setProgressListener(null)
         worker.execute {
             runCatching { imageEngine.cancel() }
             runCatching { peerClient.disconnect() }
@@ -898,8 +1322,56 @@ class MainActivity : FlutterActivity() {
         }
         worker.shutdown()
         imageWorker.shutdownNow()
-        downloadWorker.shutdownNow()
         super.onDestroy()
+    }
+
+    private fun showResearchReadyNotification(title: String, body: String): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        return runCatching {
+            val nm = applicationContext.getSystemService(NotificationManager::class.java)
+                ?: return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                nm.getNotificationChannel(RESEARCH_CHANNEL_ID) == null
+            ) {
+                val channel = NotificationChannel(
+                    RESEARCH_CHANNEL_ID,
+                    strings.text("Deep Research", "Deep Research"),
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = strings.text(
+                        "Notifies you when a Deep Research answer finishes.",
+                        "Vous avertit lorsqu'une réponse Deep Research est prête.",
+                    )
+                }
+                nm.createNotificationChannel(channel)
+            }
+            val launchIntent = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val pending = PendingIntent.getActivity(this, RESEARCH_NOTIF_ID, launchIntent, pendingFlags)
+            val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Notification.Builder(this, RESEARCH_CHANNEL_ID)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+            val notification = builder
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(Notification.BigTextStyle().bigText(body))
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setAutoCancel(true)
+                .setContentIntent(pending)
+                .build()
+            nm.notify(RESEARCH_NOTIF_ID, notification)
+            true
+        }.getOrDefault(false)
     }
 
     private companion object {
@@ -907,5 +1379,8 @@ class MainActivity : FlutterActivity() {
         const val BT_PERM_REQUEST = 5202
         const val BT_DISCOVERABLE_REQUEST = 5203
         const val BT_ENABLE_REQUEST = 5204
+        const val NOTIF_PERM_REQUEST = 5205
+        const val RESEARCH_CHANNEL_ID = "tarkh_research_ready"
+        const val RESEARCH_NOTIF_ID = 4111
     }
 }

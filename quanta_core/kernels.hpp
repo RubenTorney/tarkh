@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
 
 #include "gguf.hpp"
@@ -455,6 +456,15 @@ struct PackedQ6_K {
         const size_t n_groups = static_cast<size_t>((rows + 3) / 4);
         const size_t nb_v = static_cast<size_t>(cols / 256);
         return (n_groups * nb_v * sizeof(TileQ6_K_4r) + 63u) & ~size_t(63u);
+    }
+
+    void attach_external(void * ptr, int rows, int cols) {
+        if (!external_mem) std::free(tiles);
+        tiles = static_cast<TileQ6_K_4r *>(ptr);
+        n_rows = rows;
+        n_cols = cols;
+        nb = cols / 256;
+        external_mem = true;
     }
 
     void allocate(int rows, int cols) {
@@ -1435,6 +1445,85 @@ inline float quest_block_ub_3q_sdot(const QuestLandmark & __restrict lm, const Q
     const float u2 = static_cast<float>(vaddvq_s32(sp2)) * (lm.d_max * qp.d_pos[2]) +
                      static_cast<float>(vaddvq_s32(sn2)) * (lm.d_min * qp.d_neg[2]);
     return std::max(u0, std::max(u1, u2));
+}
+
+// Single-head / 4-head generalized Quest exact min/max bounding-box SDOT scorer (D=128)
+// Used by MiniCPM5 (32:2) & Nanbeige (48:8) for zero-RoPE-cancellation 16-tok block retrieval!
+struct alignas(16) QuestQueryPre1 {
+    float d_pos = 0.0f;
+    float d_neg = 0.0f;
+    int8_t pos[128] = {};
+    int8_t neg[128] = {};
+};
+
+inline void prepare_quest_query_1q(const float * q, QuestQueryPre1 & out) {
+    float mp = 0.0f, mn = 0.0f;
+    for (int i = 0; i < 128; ++i) {
+        const float v = q[i];
+        if (v > mp) mp = v;
+        if (-v > mn) mn = -v;
+    }
+    out.d_pos = mp / 127.0f;
+    out.d_neg = mn / 127.0f;
+    const float ip = mp > 1e-12f ? (127.0f / mp) : 0.0f;
+    const float in = mn > 1e-12f ? (127.0f / mn) : 0.0f;
+    for (int i = 0; i < 128; ++i) {
+        const float v = q[i];
+        out.pos[i] = v > 0.0f ? static_cast<int8_t>(std::min(127.0f, v * ip + 0.5f)) : 0;
+        out.neg[i] = v < 0.0f ? static_cast<int8_t>(-std::min(127.0f, (-v) * in + 0.5f)) : 0;
+    }
+}
+
+inline float quest_block_ub_1q_sdot(const QuestLandmark & __restrict lm, const QuestQueryPre1 & __restrict qp) {
+    int32x4_t sp = vdupq_n_s32(0), sn = vdupq_n_s32(0);
+    for (int i = 0; i < 128; i += 16) {
+        sp = vdotq_s32(sp, vld1q_s8(lm.kmax + i), vld1q_s8(qp.pos + i));
+        sn = vdotq_s32(sn, vld1q_s8(lm.kmin + i), vld1q_s8(qp.neg + i));
+    }
+    return static_cast<float>(vaddvq_s32(sp)) * (lm.d_max * qp.d_pos) +
+           static_cast<float>(vaddvq_s32(sn)) * (lm.d_min * qp.d_neg);
+}
+
+inline void quest_block_ub_4q_sdot_vec(const QuestLandmark & __restrict lm,
+                                       const QuestQueryPre1 & __restrict q0,
+                                       const QuestQueryPre1 & __restrict q1,
+                                       const QuestQueryPre1 & __restrict q2,
+                                       const QuestQueryPre1 & __restrict q3,
+                                       float & u0, float & u1, float & u2, float & u3) {
+    int32x4_t sp0 = vdupq_n_s32(0), sn0 = vdupq_n_s32(0);
+    int32x4_t sp1 = vdupq_n_s32(0), sn1 = vdupq_n_s32(0);
+    int32x4_t sp2 = vdupq_n_s32(0), sn2 = vdupq_n_s32(0);
+    int32x4_t sp3 = vdupq_n_s32(0), sn3 = vdupq_n_s32(0);
+    for (int i = 0; i < 128; i += 16) {
+        const int8x16_t mn = vld1q_s8(lm.kmin + i);
+        const int8x16_t mx = vld1q_s8(lm.kmax + i);
+        sp0 = vdotq_s32(sp0, mx, vld1q_s8(q0.pos + i));
+        sn0 = vdotq_s32(sn0, mn, vld1q_s8(q0.neg + i));
+        sp1 = vdotq_s32(sp1, mx, vld1q_s8(q1.pos + i));
+        sn1 = vdotq_s32(sn1, mn, vld1q_s8(q1.neg + i));
+        sp2 = vdotq_s32(sp2, mx, vld1q_s8(q2.pos + i));
+        sn2 = vdotq_s32(sn2, mn, vld1q_s8(q2.neg + i));
+        sp3 = vdotq_s32(sp3, mx, vld1q_s8(q3.pos + i));
+        sn3 = vdotq_s32(sn3, mn, vld1q_s8(q3.neg + i));
+    }
+    u0 = static_cast<float>(vaddvq_s32(sp0)) * (lm.d_max * q0.d_pos) +
+         static_cast<float>(vaddvq_s32(sn0)) * (lm.d_min * q0.d_neg);
+    u1 = static_cast<float>(vaddvq_s32(sp1)) * (lm.d_max * q1.d_pos) +
+         static_cast<float>(vaddvq_s32(sn1)) * (lm.d_min * q1.d_neg);
+    u2 = static_cast<float>(vaddvq_s32(sp2)) * (lm.d_max * q2.d_pos) +
+         static_cast<float>(vaddvq_s32(sn2)) * (lm.d_min * q2.d_neg);
+    u3 = static_cast<float>(vaddvq_s32(sp3)) * (lm.d_max * q3.d_pos) +
+         static_cast<float>(vaddvq_s32(sn3)) * (lm.d_min * q3.d_neg);
+}
+
+inline float quest_block_ub_4q_sdot(const QuestLandmark & __restrict lm,
+                                    const QuestQueryPre1 & __restrict q0,
+                                    const QuestQueryPre1 & __restrict q1,
+                                    const QuestQueryPre1 & __restrict q2,
+                                    const QuestQueryPre1 & __restrict q3) {
+    float u0, u1, u2, u3;
+    quest_block_ub_4q_sdot_vec(lm, q0, q1, q2, q3, u0, u1, u2, u3);
+    return std::max(std::max(u0, u1), std::max(u2, u3));
 }
 
 // Exact Fused GQA-3x Q4_0 K x F32 Q dot product for D=128 (4 blocks = 72 bytes, 47% less KV bandwidth!)
@@ -2941,6 +3030,47 @@ inline void prepare_quest_query_3q(const float * q0, const float * q1, const flo
 }
 inline float quest_block_ub_3q_sdot(const QuestLandmark & lm, const QuestQueryPre3 & qp) {
     return quest_block_ub_3q(lm, qp.q0, qp.q1, qp.q2);
+}
+struct alignas(16) QuestQueryPre1 {
+    float q[128] = {};
+};
+inline void prepare_quest_query_1q(const float * q, QuestQueryPre1 & out) {
+    std::memcpy(out.q, q, 128 * sizeof(float));
+}
+inline float quest_block_ub_1q_sdot(const QuestLandmark & lm, const QuestQueryPre1 & qp) {
+    float a = 0.0f;
+    for (int i = 0; i < 128; ++i) {
+        const float mn = lm.kmin[i] * lm.d_min;
+        const float mx = lm.kmax[i] * lm.d_max;
+        a += std::max(qp.q[i] * mn, qp.q[i] * mx);
+    }
+    return a;
+}
+inline void quest_block_ub_4q_sdot_vec(const QuestLandmark & lm,
+                                       const QuestQueryPre1 & q0,
+                                       const QuestQueryPre1 & q1,
+                                       const QuestQueryPre1 & q2,
+                                       const QuestQueryPre1 & q3,
+                                       float & u0, float & u1, float & u2, float & u3) {
+    float a0 = 0.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+    for (int i = 0; i < 128; ++i) {
+        const float mn = lm.kmin[i] * lm.d_min;
+        const float mx = lm.kmax[i] * lm.d_max;
+        a0 += std::max(q0.q[i] * mn, q0.q[i] * mx);
+        a1 += std::max(q1.q[i] * mn, q1.q[i] * mx);
+        a2 += std::max(q2.q[i] * mn, q2.q[i] * mx);
+        a3 += std::max(q3.q[i] * mn, q3.q[i] * mx);
+    }
+    u0 = a0; u1 = a1; u2 = a2; u3 = a3;
+}
+inline float quest_block_ub_4q_sdot(const QuestLandmark & lm,
+                                    const QuestQueryPre1 & q0,
+                                    const QuestQueryPre1 & q1,
+                                    const QuestQueryPre1 & q2,
+                                    const QuestQueryPre1 & q3) {
+    float u0, u1, u2, u3;
+    quest_block_ub_4q_sdot_vec(lm, q0, q1, q2, q3, u0, u1, u2, u3);
+    return std::max(std::max(u0, u1), std::max(u2, u3));
 }
 inline void dot_q4_0_f32_4blk_3q(const BlockQ4_0 * k, const float * q0, const float * q1, const float * q2,
                                  float & out0, float & out1, float & out2) {
@@ -5291,6 +5421,343 @@ inline void matvec_q2_0_vq16_pre(const uint8_t * base, size_t row_stride, int k,
     }
 }
 
+// ============================================================================
+// Tarkh v7.0: Antipodal 256-Centroid 4D Gaussian Vector Quantizer (Had-4D-VQ256)
+// Exact 18B/64w BlockQ2_0 layout (2.25 bpw, ZERO extra bytes!):
+//   - Byte qs[j] (j=0..15) indexes 4 contiguous weights w[4*j..4*j+3] via a 1 KB L1D LUT!
+//   - +2.10..+3.36 dB SQNR (-40% to -54% MSE) vs SymQ2 across Qwen4-35B & MiniCPM5-15B!
+//   - Zero bit-shifts, zero masks, zero PreQ8_0_64 deinterleave: reads contiguous BlockQ8_0!
+// ============================================================================
+static constexpr float kVq256_4D_InvI8Scale = 0.019657578f; // scale=50.870967, max_abs=2.496512, LUT SQNR=45.00 dB
+alignas(64) static constexpr int8_t kVq256_4D_I8[256][4] = {
+    {  88, -17, -45,  75}, {  36, -77, -48,  92}, {  35,  31, -39,  19}, {  27,  21,  -5, -10},
+    { 117, -21,  43, -39}, {   0,  15, -80, -29}, {  -8,  -3, -32,  30}, {  88,  64, -52, -47},
+    { 105,  44,   9,  59}, {  24,  20,   1,  32}, {  46, 113, -25,  40}, {  18,  87,  17, -58},
+    {  66, -42, -78, -47}, {  64,  21,  35,  45}, {  50,  24,  62,  89}, {  62, -98, -43,  -7},
+    {  61, -38,  96, -20}, {  70, -75, -12,  52}, {  17,  43,  46, -82}, {   6,  41,  20, -36},
+    {  18,  69,  43,  -9}, {  34,  16,   5, -64}, {  41, -59,   4, -18}, {  88,  20, -74,   7},
+    {  12,  -3,  65, -55}, {  -5,  31,  66, -10}, { -43,  34, -53, -56}, {  -4,  55, -86,  62},
+    {  80,  11,  -2, -51}, {  47, -95,  45,  53}, {  14,  63, -66, -65}, {  97, -83,  20,  -3},
+    { 105, -12, -41, -48}, {  44,  50,   6,  15}, {   4,   2, -37,  -8}, {   5, -54, -99,  50},
+    {   0,   9, -95, -89}, {  62, 103,   7, -20}, {  78, -66, -18, -62}, {  10,  69, -37,  29},
+    {  54,  22,-102, -46}, {  39, -11,  55,   3}, {  53,  84,  74, -38}, {  14, -11, -13, -36},
+    {  26, -30,  19, -57}, {   7,-127, -31,  24}, {  45,  56, -18, -53}, {  25, -67, -45,  32},
+    {  25, -98,  75, -14}, {  18, -56,   8,  68}, {  55,  46,  20, -28}, {  63, -40,  36, 107},
+    {   3,  12, -39, -84}, {  20, -43, -21,-116}, {   6,  31, -27, -42}, {  32,-114,  18, -29},
+    {  17,  64, -12, -13}, {  25, -99, -33, -69}, {  78, -32,   5, -22}, { 105, -41, -45,   6},
+    {  54,   7,  94, -80}, {  21,  26, -35,  61}, { -14,  55, -48, -16}, {  38,   1, -77,  43},
+    {   3,  77, -32,  89}, {  42, -28, -25, -64}, {  60, -68,  46, -64}, {  87,  29,  82,  -7},
+    {  66,  55, -65,  62}, {  21,  23,-122,  18}, {  53,  -5, 100,  41}, {  31, -13, -32,  24},
+    {  96, -30,  10,  39}, {  54,  -7,   9,  18}, {  13, -10,   2,  11}, { -10,  11,   6, -60},
+    {  33,  41, -49, -17}, {  43,  -5, -68,  -4}, {  -2,  93,  79,  18}, {  21, -36,-116, -20},
+    {  61,  -5,  47, -46}, { -17, -50, -41, -39}, { 111,  56,  21, -22}, {  11, -50, -74, -77},
+    {  22, -61, 105,  31}, {  -6,  22,   8,-120}, {  74,  50,  27, -85}, {   9, -58,  -6, -48},
+    {  32, -28, -40,  65}, {  68,  21, -21, -11}, {  35, -55, -48, -19}, {  33,  27,  41,   5},
+    {  45,  56,  -5,  57}, {  69,  77,  44,  23}, {  66, -45, -89,  29}, {  39,  71, -85,   3},
+    {  21, 108, -42, -28}, {  75,  66, -29,  10}, {  27,  12, 105, -14}, {  38,  31,  59, -35},
+    {  10,  92,  15,  22}, {  42,  -6,  16, -20}, {  39,  48,  89,  29}, {  46,  11, -48, -47},
+    {  24,   1,  41,  41}, {  51, -12,   4,  66}, {  19,  75, -22,-106}, {  71, -20,  21, -97},
+    {  15, -16,  32, -97}, {  61,  13, -41,-100}, {  41,  83,  36,  80}, {  26,   2, -78, 104},
+    {  66, -50,  47,   9}, {  54,  27,  -8, 110}, {   2,  25, -69,  15}, {  46, -16, -26, -16},
+    { -14, -25, -16, -74}, {  81,  14,  29,   1}, {  34, -40,  11,  26}, {   7, -41, -20,  -6},
+    {  24, -83,   5,  18}, {  33, -44,  48, -28}, {  11, -19, -59, -40}, { 121,  11, -17,   7},
+    {  70,  13, -25,  37}, {  61, -40, -27,  16}, {   6, -33,  20, -13}, { 107, -14,  62,  40},
+    { -88,  17,  45, -75}, { -36,  77,  48, -92}, { -35, -31,  39, -19}, { -27, -21,   5,  10},
+    {-117,  21, -43,  39}, {   0, -15,  80,  29}, {   8,   3,  32, -30}, { -88, -64,  52,  47},
+    {-105, -44,  -9, -59}, { -24, -20,  -1, -32}, { -46,-113,  25, -40}, { -18, -87, -17,  58},
+    { -66,  42,  78,  47}, { -64, -21, -35, -45}, { -50, -24, -62, -89}, { -62,  98,  43,   7},
+    { -61,  38, -96,  20}, { -70,  75,  12, -52}, { -17, -43, -46,  82}, {  -6, -41, -20,  36},
+    { -18, -69, -43,   9}, { -34, -16,  -5,  64}, { -41,  59,  -4,  18}, { -88, -20,  74,  -7},
+    { -12,   3, -65,  55}, {   5, -31, -66,  10}, {  43, -34,  53,  56}, {   4, -55,  86, -62},
+    { -80, -11,   2,  51}, { -47,  95, -45, -53}, { -14, -63,  66,  65}, { -97,  83, -20,   3},
+    {-105,  12,  41,  48}, { -44, -50,  -6, -15}, {  -4,  -2,  37,   8}, {  -5,  54,  99, -50},
+    {   0,  -9,  95,  89}, { -62,-103,  -7,  20}, { -78,  66,  18,  62}, { -10, -69,  37, -29},
+    { -54, -22, 102,  46}, { -39,  11, -55,  -3}, { -53, -84, -74,  38}, { -14,  11,  13,  36},
+    { -26,  30, -19,  57}, {  -7, 127,  31, -24}, { -45, -56,  18,  53}, { -25,  67,  45, -32},
+    { -25,  98, -75,  14}, { -18,  56,  -8, -68}, { -55, -46, -20,  28}, { -63,  40, -36,-107},
+    {  -3, -12,  39,  84}, { -20,  43,  21, 116}, {  -6, -31,  27,  42}, { -32, 114, -18,  29},
+    { -17, -64,  12,  13}, { -25,  99,  33,  69}, { -78,  32,  -5,  22}, {-105,  41,  45,  -6},
+    { -54,  -7, -94,  80}, { -21, -26,  35, -61}, {  14, -55,  48,  16}, { -38,  -1,  77, -43},
+    {  -3, -77,  32, -89}, { -42,  28,  25,  64}, { -60,  68, -46,  64}, { -87, -29, -82,   7},
+    { -66, -55,  65, -62}, { -21, -23, 122, -18}, { -53,   5,-100, -41}, { -31,  13,  32, -24},
+    { -96,  30, -10, -39}, { -54,   7,  -9, -18}, { -13,  10,  -2, -11}, {  10, -11,  -6,  60},
+    { -33, -41,  49,  17}, { -43,   5,  68,   4}, {   2, -93, -79, -18}, { -21,  36, 116,  20},
+    { -61,   5, -47,  46}, {  17,  50,  41,  39}, {-111, -56, -21,  22}, { -11,  50,  74,  77},
+    { -22,  61,-105, -31}, {   6, -22,  -8, 120}, { -74, -50, -27,  85}, {  -9,  58,   6,  48},
+    { -32,  28,  40, -65}, { -68, -21,  21,  11}, { -35,  55,  48,  19}, { -33, -27, -41,  -5},
+    { -45, -56,   5, -57}, { -69, -77, -44, -23}, { -66,  45,  89, -29}, { -39, -71,  85,  -3},
+    { -21,-108,  42,  28}, { -75, -66,  29, -10}, { -27, -12,-105,  14}, { -38, -31, -59,  35},
+    { -10, -92, -15, -22}, { -42,   6, -16,  20}, { -39, -48, -89, -29}, { -46, -11,  48,  47},
+    { -24,  -1, -41, -41}, { -51,  12,  -4, -66}, { -19, -75,  22, 106}, { -71,  20, -21,  97},
+    { -15,  16, -32,  97}, { -61, -13,  41, 100}, { -41, -83, -36, -80}, { -26,  -2,  78,-104},
+    { -66,  50, -47,  -9}, { -54, -27,   8,-110}, {  -2, -25,  69, -15}, { -46,  16,  26,  16},
+    {  14,  25,  16,  74}, { -81, -14, -29,  -1}, { -34,  40, -11, -26}, {  -7,  41,  20,   6},
+    { -24,  83,  -5, -18}, { -33,  44, -48,  28}, { -11,  19,  59,  40}, {-121, -11,  17,  -7},
+    { -70, -13,  25, -37}, { -61,  40,  27, -16}, {  -6,  33, -20,  13}, {-107,  14, -62, -40}
+};
+
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+inline int32x4_t vq256_4d_dot64_sdot(const uint8_t * __restrict qs,
+                                     int8x16_t y0_lo, int8x16_t y0_hi,
+                                     int8x16_t y1_lo, int8x16_t y1_hi) {
+    // Tarkh v7.0: Zero-stack-spill u64-packed 1 KB LUT gather (+10.5% measured on Pi 5 Cortex-A76!)
+    const uint32_t * __restrict lut = reinterpret_cast<const uint32_t *>(kVq256_4D_I8);
+    uint64_t qlo, qhi;
+    std::memcpy(&qlo, qs, 8);
+    std::memcpy(&qhi, qs + 8, 8);
+    const uint64_t a0 = uint64_t(lut[qlo & 255u])         | (uint64_t(lut[(qlo >>  8) & 255u]) << 32);
+    const uint64_t a1 = uint64_t(lut[(qlo >> 16) & 255u]) | (uint64_t(lut[(qlo >> 24) & 255u]) << 32);
+    const uint64_t a2 = uint64_t(lut[(qlo >> 32) & 255u]) | (uint64_t(lut[(qlo >> 40) & 255u]) << 32);
+    const uint64_t a3 = uint64_t(lut[(qlo >> 48) & 255u]) | (uint64_t(lut[ qlo >> 56        ]) << 32);
+    const uint64_t b0 = uint64_t(lut[qhi & 255u])         | (uint64_t(lut[(qhi >>  8) & 255u]) << 32);
+    const uint64_t b1 = uint64_t(lut[(qhi >> 16) & 255u]) | (uint64_t(lut[(qhi >> 24) & 255u]) << 32);
+    const uint64_t b2 = uint64_t(lut[(qhi >> 32) & 255u]) | (uint64_t(lut[(qhi >> 40) & 255u]) << 32);
+    const uint64_t b3 = uint64_t(lut[(qhi >> 48) & 255u]) | (uint64_t(lut[ qhi >> 56        ]) << 32);
+    const int8x16_t w0 = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(a0), vcreate_u64(a1)));
+    const int8x16_t w1 = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(a2), vcreate_u64(a3)));
+    const int8x16_t w2 = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(b0), vcreate_u64(b1)));
+    const int8x16_t w3 = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(b2), vcreate_u64(b3)));
+    int32x4_t p0 = vdotq_s32(vdupq_n_s32(0), w0, y0_lo);
+    p0           = vdotq_s32(p0,             w1, y0_hi);
+    int32x4_t p1 = vdotq_s32(vdupq_n_s32(0), w2, y1_lo);
+    p1           = vdotq_s32(p1,             w3, y1_hi);
+    return vpaddq_s32(p0, p1); // [p0_01, p0_23, p1_01, p1_23]
+}
+
+inline void dot_q2_0_vq256_4d_q8_8r(int n, float * __restrict dst,
+                                    const uint8_t * base, size_t rs,
+                                    const BlockQ8_0 * __restrict y) {
+    const auto * x0 = reinterpret_cast<const BlockQ2_0 *>(base + 0 * rs);
+    const auto * x1 = reinterpret_cast<const BlockQ2_0 *>(base + 1 * rs);
+    const auto * x2 = reinterpret_cast<const BlockQ2_0 *>(base + 2 * rs);
+    const auto * x3 = reinterpret_cast<const BlockQ2_0 *>(base + 3 * rs);
+    const auto * x4 = reinterpret_cast<const BlockQ2_0 *>(base + 4 * rs);
+    const auto * x5 = reinterpret_cast<const BlockQ2_0 *>(base + 5 * rs);
+    const auto * x6 = reinterpret_cast<const BlockQ2_0 *>(base + 6 * rs);
+    const auto * x7 = reinterpret_cast<const BlockQ2_0 *>(base + 7 * rs);
+    const int nb = n / 64;
+    float32x4_t a01 = vdupq_n_f32(0), a23 = vdupq_n_f32(0);
+    float32x4_t a45 = vdupq_n_f32(0), a67 = vdupq_n_f32(0);
+
+    for (int i = 0; i < nb; ++i) {
+        if (i + 4 < nb) {
+            prefetch_strm(x0 + i + 4); prefetch_strm(x1 + i + 4);
+            prefetch_strm(x2 + i + 4); prefetch_strm(x3 + i + 4);
+            prefetch_strm(x4 + i + 4); prefetch_strm(x5 + i + 4);
+            prefetch_strm(x6 + i + 4); prefetch_strm(x7 + i + 4);
+        }
+        const BlockQ8_0 & yb0 = y[2 * i + 0];
+        const BlockQ8_0 & yb1 = y[2 * i + 1];
+        const int8x16_t y0_lo = vld1q_s8(yb0.qs);
+        const int8x16_t y0_hi = vld1q_s8(yb0.qs + 16);
+        const int8x16_t y1_lo = vld1q_s8(yb1.qs);
+        const int8x16_t y1_hi = vld1q_s8(yb1.qs + 16);
+        const float dy0 = fp16_to_fp32(yb0.d);
+        const float dy1 = fp16_to_fp32(yb1.d);
+        const float dyp_arr[4] = { dy0, dy1, dy0, dy1 };
+        const float32x4_t dyp = vld1q_f32(dyp_arr);
+
+        const uint16_t hd0[4] = { x0[i].d, x1[i].d, x2[i].d, x3[i].d };
+        const uint16_t hd1[4] = { x4[i].d, x5[i].d, x6[i].d, x7[i].d };
+        const float32x4_t vd0 = vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(hd0)));
+        const float32x4_t vd1 = vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(hd1)));
+
+        const int32x4_t p01 = vpaddq_s32(vq256_4d_dot64_sdot(x0[i].qs, y0_lo, y0_hi, y1_lo, y1_hi),
+                                         vq256_4d_dot64_sdot(x1[i].qs, y0_lo, y0_hi, y1_lo, y1_hi));
+        const int32x4_t p23 = vpaddq_s32(vq256_4d_dot64_sdot(x2[i].qs, y0_lo, y0_hi, y1_lo, y1_hi),
+                                         vq256_4d_dot64_sdot(x3[i].qs, y0_lo, y0_hi, y1_lo, y1_hi));
+        const int32x4_t p45 = vpaddq_s32(vq256_4d_dot64_sdot(x4[i].qs, y0_lo, y0_hi, y1_lo, y1_hi),
+                                         vq256_4d_dot64_sdot(x5[i].qs, y0_lo, y0_hi, y1_lo, y1_hi));
+        const int32x4_t p67 = vpaddq_s32(vq256_4d_dot64_sdot(x6[i].qs, y0_lo, y0_hi, y1_lo, y1_hi),
+                                         vq256_4d_dot64_sdot(x7[i].qs, y0_lo, y0_hi, y1_lo, y1_hi));
+
+        a01 = vfmaq_f32(a01, vcvtq_f32_s32(p01), vmulq_f32(vzip1q_f32(vd0, vd0), dyp));
+        a23 = vfmaq_f32(a23, vcvtq_f32_s32(p23), vmulq_f32(vzip2q_f32(vd0, vd0), dyp));
+        a45 = vfmaq_f32(a45, vcvtq_f32_s32(p45), vmulq_f32(vzip1q_f32(vd1, vd1), dyp));
+        a67 = vfmaq_f32(a67, vcvtq_f32_s32(p67), vmulq_f32(vzip2q_f32(vd1, vd1), dyp));
+    }
+    const float32x4_t inv_sc = vdupq_n_f32(kVq256_4D_InvI8Scale);
+    vst1q_f32(dst + 0, vmulq_f32(vpaddq_f32(a01, a23), inv_sc));
+    vst1q_f32(dst + 4, vmulq_f32(vpaddq_f32(a45, a67), inv_sc));
+}
+
+inline void dot_q2_0_vq256_4d_q8_4r(int n, float * __restrict dst,
+                                    const void * vx0, const void * vx1,
+                                    const void * vx2, const void * vx3,
+                                    const BlockQ8_0 * __restrict y) {
+    const auto * x0 = static_cast<const BlockQ2_0 *>(vx0);
+    const auto * x1 = static_cast<const BlockQ2_0 *>(vx1);
+    const auto * x2 = static_cast<const BlockQ2_0 *>(vx2);
+    const auto * x3 = static_cast<const BlockQ2_0 *>(vx3);
+    const int nb = n / 64;
+    float32x4_t a01 = vdupq_n_f32(0), a23 = vdupq_n_f32(0);
+    for (int i = 0; i < nb; ++i) {
+        if ((i & 3) == 0 && i + 8 < nb) {
+            prefetch_strm(x0 + i + 8); prefetch_strm(x1 + i + 8);
+            prefetch_strm(x2 + i + 8); prefetch_strm(x3 + i + 8);
+        }
+        const BlockQ8_0 & yb0 = y[2 * i + 0];
+        const BlockQ8_0 & yb1 = y[2 * i + 1];
+        const int8x16_t y0_lo = vld1q_s8(yb0.qs);
+        const int8x16_t y0_hi = vld1q_s8(yb0.qs + 16);
+        const int8x16_t y1_lo = vld1q_s8(yb1.qs);
+        const int8x16_t y1_hi = vld1q_s8(yb1.qs + 16);
+        const float dy0 = fp16_to_fp32(yb0.d);
+        const float dy1 = fp16_to_fp32(yb1.d);
+        const float dyp_arr[4] = { dy0, dy1, dy0, dy1 };
+        const float32x4_t dyp = vld1q_f32(dyp_arr);
+        const uint16_t hd[4] = { x0[i].d, x1[i].d, x2[i].d, x3[i].d };
+        const float32x4_t vd = vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(hd)));
+        const int32x4_t p01 = vpaddq_s32(vq256_4d_dot64_sdot(x0[i].qs, y0_lo, y0_hi, y1_lo, y1_hi),
+                                         vq256_4d_dot64_sdot(x1[i].qs, y0_lo, y0_hi, y1_lo, y1_hi));
+        const int32x4_t p23 = vpaddq_s32(vq256_4d_dot64_sdot(x2[i].qs, y0_lo, y0_hi, y1_lo, y1_hi),
+                                         vq256_4d_dot64_sdot(x3[i].qs, y0_lo, y0_hi, y1_lo, y1_hi));
+        a01 = vfmaq_f32(a01, vcvtq_f32_s32(p01), vmulq_f32(vzip1q_f32(vd, vd), dyp));
+        a23 = vfmaq_f32(a23, vcvtq_f32_s32(p23), vmulq_f32(vzip2q_f32(vd, vd), dyp));
+    }
+    vst1q_f32(dst, vmulq_f32(vpaddq_f32(a01, a23), vdupq_n_f32(kVq256_4D_InvI8Scale)));
+}
+
+inline void dot_packed_q2_0_vq256_4d_q8_4r(int nb, float * __restrict dst,
+                                           const TileQ4_0_4r * __restrict t,
+                                           const BlockQ8_0 * __restrict y) {
+    float32x4_t a01 = vdupq_n_f32(0), a23 = vdupq_n_f32(0);
+    for (int i = 0; i < nb; ++i) {
+        if (i + 6 < nb) prefetch_strm(t + i + 6);
+        const BlockQ8_0 & yb0 = y[2 * i + 0];
+        const BlockQ8_0 & yb1 = y[2 * i + 1];
+        const int8x16_t y0_lo = vld1q_s8(yb0.qs);
+        const int8x16_t y0_hi = vld1q_s8(yb0.qs + 16);
+        const int8x16_t y1_lo = vld1q_s8(yb1.qs);
+        const int8x16_t y1_hi = vld1q_s8(yb1.qs + 16);
+        const float dy0 = fp16_to_fp32(yb0.d);
+        const float dy1 = fp16_to_fp32(yb1.d);
+        const float dyp_arr[4] = { dy0, dy1, dy0, dy1 };
+        const float32x4_t dyp = vld1q_f32(dyp_arr);
+        const float32x4_t vd = vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(t[i].d)));
+        const int32x4_t p01 = vpaddq_s32(vq256_4d_dot64_sdot(t[i].qs +  0, y0_lo, y0_hi, y1_lo, y1_hi),
+                                         vq256_4d_dot64_sdot(t[i].qs + 16, y0_lo, y0_hi, y1_lo, y1_hi));
+        const int32x4_t p23 = vpaddq_s32(vq256_4d_dot64_sdot(t[i].qs + 32, y0_lo, y0_hi, y1_lo, y1_hi),
+                                         vq256_4d_dot64_sdot(t[i].qs + 48, y0_lo, y0_hi, y1_lo, y1_hi));
+        a01 = vfmaq_f32(a01, vcvtq_f32_s32(p01), vmulq_f32(vzip1q_f32(vd, vd), dyp));
+        a23 = vfmaq_f32(a23, vcvtq_f32_s32(p23), vmulq_f32(vzip2q_f32(vd, vd), dyp));
+    }
+    vst1q_f32(dst, vmulq_f32(vpaddq_f32(a01, a23), vdupq_n_f32(kVq256_4D_InvI8Scale)));
+}
+#else
+inline void dot_q2_0_vq256_4d_q8_4r(int n, float * __restrict dst,
+                                    const void * vx0, const void * vx1,
+                                    const void * vx2, const void * vx3,
+                                    const BlockQ8_0 * __restrict y) {
+    const BlockQ2_0 * xs[4] = { static_cast<const BlockQ2_0 *>(vx0), static_cast<const BlockQ2_0 *>(vx1),
+                                static_cast<const BlockQ2_0 *>(vx2), static_cast<const BlockQ2_0 *>(vx3) };
+    const int nb = n / 64;
+    for (int r = 0; r < 4; ++r) {
+        float acc = 0.0f;
+        for (int i = 0; i < nb; ++i) {
+            const float dx = fp16_to_fp32(xs[r][i].d);
+            const uint8_t * qs = xs[r][i].qs;
+            const BlockQ8_0 & yb0 = y[2 * i + 0];
+            const BlockQ8_0 & yb1 = y[2 * i + 1];
+            int32_t s0 = 0, s1 = 0;
+            for (int j = 0; j < 8; ++j) {
+                const int8_t * c = kVq256_4D_I8[qs[j]];
+                const int8_t * qy = yb0.qs + j * 4;
+                s0 += int32_t(c[0]) * qy[0] + int32_t(c[1]) * qy[1] + int32_t(c[2]) * qy[2] + int32_t(c[3]) * qy[3];
+            }
+            for (int j = 0; j < 8; ++j) {
+                const int8_t * c = kVq256_4D_I8[qs[8 + j]];
+                const int8_t * qy = yb1.qs + j * 4;
+                s1 += int32_t(c[0]) * qy[0] + int32_t(c[1]) * qy[1] + int32_t(c[2]) * qy[2] + int32_t(c[3]) * qy[3];
+            }
+            acc += dx * (static_cast<float>(s0) * fp16_to_fp32(yb0.d) + static_cast<float>(s1) * fp16_to_fp32(yb1.d));
+        }
+        dst[r] = acc * kVq256_4D_InvI8Scale;
+    }
+}
+
+inline void dot_q2_0_vq256_4d_q8_8r(int n, float * __restrict dst,
+                                    const uint8_t * base, size_t rs,
+                                    const BlockQ8_0 * __restrict y) {
+    dot_q2_0_vq256_4d_q8_4r(n, dst + 0, base + 0 * rs, base + 1 * rs, base + 2 * rs, base + 3 * rs, y);
+    dot_q2_0_vq256_4d_q8_4r(n, dst + 4, base + 4 * rs, base + 5 * rs, base + 6 * rs, base + 7 * rs, y);
+}
+
+inline void dot_packed_q2_0_vq256_4d_q8_4r(int nb, float * __restrict dst,
+                                           const TileQ4_0_4r * __restrict t,
+                                           const BlockQ8_0 * __restrict y) {
+    for (int r = 0; r < 4; ++r) {
+        float acc = 0.0f;
+        for (int i = 0; i < nb; ++i) {
+            const float dx = fp16_to_fp32(t[i].d[r]);
+            const uint8_t * qs = t[i].qs + r * 16;
+            const BlockQ8_0 & yb0 = y[2 * i + 0];
+            const BlockQ8_0 & yb1 = y[2 * i + 1];
+            int32_t s0 = 0, s1 = 0;
+            for (int j = 0; j < 8; ++j) {
+                const int8_t * c = kVq256_4D_I8[qs[j]];
+                const int8_t * qy = yb0.qs + j * 4;
+                s0 += int32_t(c[0]) * qy[0] + int32_t(c[1]) * qy[1] + int32_t(c[2]) * qy[2] + int32_t(c[3]) * qy[3];
+            }
+            for (int j = 0; j < 8; ++j) {
+                const int8_t * c = kVq256_4D_I8[qs[8 + j]];
+                const int8_t * qy = yb1.qs + j * 4;
+                s1 += int32_t(c[0]) * qy[0] + int32_t(c[1]) * qy[1] + int32_t(c[2]) * qy[2] + int32_t(c[3]) * qy[3];
+            }
+            acc += dx * (static_cast<float>(s0) * fp16_to_fp32(yb0.d) + static_cast<float>(s1) * fp16_to_fp32(yb1.d));
+        }
+        dst[r] = acc * kVq256_4D_InvI8Scale;
+    }
+}
+#endif
+
+inline void matvec_q2_0_vq256_4d_q8(const uint8_t * base, size_t row_stride, int k,
+                                    int r0, int r1, const BlockQ8_0 * __restrict y, float * __restrict dst) {
+    int r = r0;
+    for (; r + 7 < r1; r += 8) {
+        const uint8_t * p = base + r * row_stride;
+        if (r + 15 < r1) {
+            prefetch_strm(p + 8 * row_stride);
+            prefetch_strm(p + 10 * row_stride);
+            prefetch_strm(p + 12 * row_stride);
+            prefetch_strm(p + 14 * row_stride);
+        }
+        dot_q2_0_vq256_4d_q8_8r(k, dst + r, p, row_stride, y);
+    }
+    for (; r + 3 < r1; r += 4) {
+        const uint8_t * p = base + r * row_stride;
+        if (r + 7 < r1) {
+            prefetch_strm(p + 4 * row_stride);
+            prefetch_strm(p + 5 * row_stride);
+            prefetch_strm(p + 6 * row_stride);
+            prefetch_strm(p + 7 * row_stride);
+        }
+        dot_q2_0_vq256_4d_q8_4r(k, dst + r, p, p + row_stride, p + 2 * row_stride, p + 3 * row_stride, y);
+    }
+    if (r < r1) {
+        float tmp[4];
+        const uint8_t * p0 = base + r * row_stride;
+        const uint8_t * p1 = base + std::min(r + 1, r1 - 1) * row_stride;
+        const uint8_t * p2 = base + std::min(r + 2, r1 - 1) * row_stride;
+        const uint8_t * p3 = base + std::min(r + 3, r1 - 1) * row_stride;
+        dot_q2_0_vq256_4d_q8_4r(k, tmp, p0, p1, p2, p3, y);
+        for (int j = 0; r + j < r1; ++j) dst[r + j] = tmp[j];
+    }
+}
+
+inline void matvec_packed_q2_0_vq256_4d_q8(const PackedQ4_0 & m, int r0, int r1,
+                                           const BlockQ8_0 * __restrict y, float * __restrict dst) {
+    int r = r0;
+    for (; r + 3 < r1; r += 4) {
+        dot_packed_q2_0_vq256_4d_q8_4r(m.nb, dst + r, m.tiles + static_cast<size_t>(r / 4) * m.nb, y);
+    }
+    if (r < r1) {
+        float tmp[4];
+        dot_packed_q2_0_vq256_4d_q8_4r(m.nb, tmp, m.tiles + static_cast<size_t>(r / 4) * m.nb, y);
+        for (int j = 0; r + j < r1; ++j) dst[r + j] = tmp[j];
+    }
+}
+
 inline void matvec_packed_q2_0_pre(const PackedQ4_0 & m, int r0, int r1,
                                    const PreQ8_0_64 * __restrict py, float * __restrict dst,
                                    bool q2_sym = false) {
@@ -6003,6 +6470,215 @@ inline void hadamard_rotate_128(const float * src, const float * __restrict sign
     }
     for (int off = 0; off + 128 <= n; off += 128) {
         fwht128_block_inplace(dst + off);
+    }
+}
+
+// ============================================================================
+// Tarkh v7.0: Multilingual-Safe Top-P Pinned + Unbiased-Weight Hot-Bias Router
+// Guarantees:
+//   1. True Top-P experts (unbiased selection score) are NEVER displaced by RAM bias.
+//   2. Hot-cache bias `hb` ONLY influences tail slots [P .. K-1].
+//   3. Routing weights `top_w[k]` ALWAYS come from TRUE unbiased probabilities (zero exp(+hb) distortion!).
+// Proven on 12 languages (EN/Code/Math/FR/ES/DE/RU/ZH/JA/KO/VI/AR): -57% cold misses at +0.66% macro PPL!
+// ============================================================================
+template <typename IsResidentFn>
+inline void select_topk_pinned_unbiased_scores(
+    const float * __restrict sel_scores,
+    const float * __restrict true_probs,
+    int E, int K, float hb, int pin_p,
+    IsResidentFn && is_resident,
+    int * __restrict top_e, float * __restrict top_w,
+    bool renormalize = true) {
+    if (E <= 0 || K <= 0) return;
+    uint8_t picked_stack[512];
+    std::vector<uint8_t> picked_heap;
+    uint8_t * picked = picked_stack;
+    if (E > 512) {
+        picked_heap.assign(static_cast<size_t>(E), 0);
+        picked = picked_heap.data();
+    } else {
+        std::memset(picked_stack, 0, static_cast<size_t>(E));
+    }
+
+    const int P = (hb > 0.0f) ? std::max(0, std::min(K, pin_p)) : K;
+    // Phase 1: Unconditionally pin true Top-P experts from unbiased selection scores
+    for (int k = 0; k < P; ++k) {
+        int best = -1;
+        float bv = -1e30f;
+        for (int e = 0; e < E; ++e) {
+            if (!picked[e] && sel_scores[e] > bv) {
+                bv = sel_scores[e];
+                best = e;
+            }
+        }
+        if (best < 0) best = 0;
+        picked[best] = 1;
+        top_e[k] = best;
+        top_w[k] = true_probs[best];
+    }
+    // Phase 2: Select remaining tail slots [P .. K-1] with hot-cache bias ONLY on selection score
+    for (int k = P; k < K; ++k) {
+        int best = -1;
+        float bv = -1e30f;
+        for (int e = 0; e < E; ++e) {
+            if (picked[e]) continue;
+            const float sc = sel_scores[e] + (is_resident(e) ? hb : 0.0f);
+            if (sc > bv) {
+                bv = sc;
+                best = e;
+            }
+        }
+        if (best < 0) best = 0;
+        picked[best] = 1;
+        top_e[k] = best;
+        top_w[k] = true_probs[best]; // TRUE UNBIASED probability!
+    }
+    if (renormalize) {
+        float wsum = 0.0f;
+        for (int k = 0; k < K; ++k) wsum += top_w[k];
+        const float inv_ws = 1.0f / std::max(wsum, 1e-12f);
+        for (int k = 0; k < K; ++k) top_w[k] *= inv_ws;
+    }
+}
+
+// ============================================================================
+// Tarkh v7.0: Optional Low-Rank Dense Compensation Adapter (~14 MiB Q8_0 / F16 / F32)
+// Computes y[0..out-1] += B @ (A @ x) with zero runtime overhead when disabled.
+// Supports BOTH:
+//   - Transposed B [ne0=out_dim, ne1=R] in Q8_0 / F16 / F32 (half RAM: ~14 MiB total!)
+//   - Standard   B [ne0=R, ne1=out_dim] in F16 / F32
+// ============================================================================
+struct DenseLoraPair {
+    const TensorInfo * a = nullptr;
+    const TensorInfo * b = nullptr;
+    int rank = 0;
+    bool b_transposed = false; // true when B is stored as [R, out_dim] (ne0=out_dim, ne1=R)
+    inline bool enabled() const { return a != nullptr && b != nullptr && rank > 0; }
+};
+
+inline DenseLoraPair find_dense_lora(const GgufFile & gguf, const std::string & base_name,
+                                     int in_dim, int out_dim) {
+    DenseLoraPair lp;
+    const TensorInfo * ta = gguf.find(base_name + ".lora_a");
+    const TensorInfo * tb = gguf.find(base_name + ".lora_b");
+    if (!ta || !tb) return lp;
+    if (ta->ne[0] != static_cast<uint64_t>(in_dim) || ta->ne[1] == 0 || ta->ne[1] > 64) return lp;
+    const int r = static_cast<int>(ta->ne[1]);
+    if (tb->ne[0] == static_cast<uint64_t>(out_dim) && tb->ne[1] == static_cast<uint64_t>(r)) {
+        lp.a = ta; lp.b = tb; lp.rank = r; lp.b_transposed = true;
+    } else if (tb->ne[0] == static_cast<uint64_t>(r) && tb->ne[1] == static_cast<uint64_t>(out_dim)) {
+        lp.a = ta; lp.b = tb; lp.rank = r; lp.b_transposed = false;
+    }
+    return lp;
+}
+
+inline void apply_dense_lora(const DenseLoraPair & lp, const float * __restrict x,
+                             const BlockQ8_0 * __restrict x_q8, int in_dim,
+                             float * __restrict y, int out_dim) {
+    if (!lp.enabled()) return;
+    const int R = lp.rank;
+    float tmp[64];
+    const size_t a_rs = lp.a->row_bytes();
+    if (lp.a->type == TensorType::Q8_0) {
+        BlockQ8_0 local_q8[256];
+        const BlockQ8_0 * q8p = x_q8;
+        if (!q8p) {
+            if (in_dim / 32 <= 256) {
+                quantize_q8_0(x, local_q8, in_dim);
+                q8p = local_q8;
+            } else {
+                std::vector<BlockQ8_0> heap_q8(static_cast<size_t>(in_dim / 32));
+                quantize_q8_0(x, heap_q8.data(), in_dim);
+                for (int r = 0; r < R; ++r) tmp[r] = dot_q8_0_q8_0_1r(in_dim, lp.a->data + r * a_rs, heap_q8.data());
+                q8p = nullptr;
+                goto apply_b;
+            }
+        }
+        for (int r = 0; r < R; ++r) tmp[r] = dot_q8_0_q8_0_1r(in_dim, lp.a->data + r * a_rs, q8p);
+    } else if (lp.a->type == TensorType::F16) {
+        for (int r = 0; r < R; ++r) {
+            const auto * row = reinterpret_cast<const uint16_t *>(lp.a->data + r * a_rs);
+            float s = 0.0f;
+            for (int i = 0; i < in_dim; ++i) s += fp16_to_fp32(row[i]) * x[i];
+            tmp[r] = s;
+        }
+    } else if (lp.a->type == TensorType::F32) {
+        for (int r = 0; r < R; ++r) {
+            const auto * row = reinterpret_cast<const float *>(lp.a->data + r * a_rs);
+            float s = 0.0f;
+            for (int i = 0; i < in_dim; ++i) s += row[i] * x[i];
+            tmp[r] = s;
+        }
+    } else {
+        return;
+    }
+apply_b:
+    const size_t b_rs = lp.b->row_bytes();
+    if (lp.b_transposed) {
+        // B stored as [R, out_dim]: AXPY y[0..out_dim-1] += tmp[r] * row_r(B)
+        if (lp.b->type == TensorType::Q8_0) {
+            const int nb = out_dim / 32;
+            for (int r = 0; r < R; ++r) {
+                const float tr = tmp[r];
+                if (tr == 0.0f) continue;
+                const auto * blks = reinterpret_cast<const BlockQ8_0 *>(lp.b->data + r * b_rs);
+                for (int b = 0; b < nb; ++b) {
+                    const float sc = tr * fp16_to_fp32(blks[b].d);
+                    float * yd = y + b * 32;
+                    const int8_t * qs = blks[b].qs;
+#if defined(__aarch64__)
+                    const float32x4_t vsc = vdupq_n_f32(sc);
+                    for (int j = 0; j < 32; j += 8) {
+                        const int16x8_t q16 = vmovl_s8(vld1_s8(qs + j));
+                        const float32x4_t f0 = vcvtq_f32_s32(vmovl_s16(vget_low_s16(q16)));
+                        const float32x4_t f1 = vcvtq_f32_s32(vmovl_s16(vget_high_s16(q16)));
+                        vst1q_f32(yd + j + 0, vfmaq_f32(vld1q_f32(yd + j + 0), f0, vsc));
+                        vst1q_f32(yd + j + 4, vfmaq_f32(vld1q_f32(yd + j + 4), f1, vsc));
+                    }
+#else
+                    for (int j = 0; j < 32; ++j) yd[j] += sc * static_cast<float>(qs[j]);
+#endif
+                }
+            }
+        } else if (lp.b->type == TensorType::F16) {
+            for (int r = 0; r < R; ++r) {
+                const float tr = tmp[r];
+                const auto * row = reinterpret_cast<const uint16_t *>(lp.b->data + r * b_rs);
+                for (int o = 0; o < out_dim; ++o) y[o] += tr * fp16_to_fp32(row[o]);
+            }
+        } else if (lp.b->type == TensorType::F32) {
+            for (int r = 0; r < R; ++r) {
+                const float tr = tmp[r];
+                const auto * row = reinterpret_cast<const float *>(lp.b->data + r * b_rs);
+                for (int o = 0; o < out_dim; ++o) y[o] += tr * row[o];
+            }
+        }
+    } else {
+        // Standard B stored as [out_dim, R] (F16 or F32)
+        if (lp.b->type == TensorType::F16) {
+            for (int o = 0; o < out_dim; ++o) {
+                const auto * row = reinterpret_cast<const uint16_t *>(lp.b->data + o * b_rs);
+                float s = 0.0f;
+                for (int r = 0; r < R; ++r) s += fp16_to_fp32(row[r]) * tmp[r];
+                y[o] += s;
+            }
+        } else if (lp.b->type == TensorType::F32) {
+            for (int o = 0; o < out_dim; ++o) {
+                const auto * row = reinterpret_cast<const float *>(lp.b->data + o * b_rs);
+                float s = 0.0f;
+                for (int r = 0; r < R; ++r) s += row[r] * tmp[r];
+                y[o] += s;
+            }
+        }
+    }
+}
+
+inline void apply_dense_lora_batch(const DenseLoraPair & lp, const float * const * xs,
+                                   const BlockQ8_0 * const * x_q8s, int B, int in_dim,
+                                   float * const * ys, int out_dim) {
+    if (!lp.enabled()) return;
+    for (int b = 0; b < B; ++b) {
+        apply_dense_lora(lp, xs ? xs[b] : nullptr, x_q8s ? x_q8s[b] : nullptr, in_dim, ys[b], out_dim);
     }
 }
 

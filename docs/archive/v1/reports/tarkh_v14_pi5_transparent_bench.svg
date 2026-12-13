@@ -1,0 +1,164 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 680" width="1240" height="680">
+  <defs>
+    <pattern id="grid24" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.8" opacity="0.65"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <rect width="1240" height="680" rx="18" fill="#F7F8FA"/>
+  <rect width="1240" height="680" rx="18" fill="url(#grid24)"/>
+  <rect x="0.75" y="0.75" width="1238.5" height="678.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
+
+  <!-- Top Pill & Brand -->
+  <rect x="32" y="24" width="760" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="48" cy="38" r="4.2" fill="#2D6A4F"/>
+  <text x="60" y="42" fill="#18181B" font-size="11.8" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">tarkh transparent benchmark protocol v1.0 · qwen4-35b-a3b (0% pruned 256e) · raspberry pi 5 16gb</text>
+  <text x="1208" y="42" fill="#71717A" font-size="12.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">rubentorney.com</text>
+
+  <!-- Title -->
+  <text x="32" y="88" fill="#111111" font-size="26.5" font-weight="800" letter-spacing="-0.8" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">Auditable Pi 5 Benchmark: Plain B=1 vs Lossless 0-ULP vs Turbo &amp; 8.7K Context</text>
+  <text x="32" y="112" fill="#52525B" font-size="13.2" font-weight="400" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">15.42 GiB GGUF (sha256:09258528) · 4× Cortex-A76 2.4 GHz · Greedy temp=0 · Separate pp/tg · Cold vs Warm · 0 Rejected Drafts Counted.</text>
+
+  <!-- KPI Cards Row -->
+  <rect x="32" y="132" width="280" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="52" y="178" fill="#111111" font-size="33" font-weight="800" letter-spacing="-1.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">4.64<tspan dx="3" font-size="14.5" font-weight="600" letter-spacing="0" fill="#52525B"> tok/s</tspan></text>
+  <rect x="206" y="146" width="90" height="23" rx="7" fill="#18181B"/>
+  <text x="251" y="161" fill="#FFFFFF" font-size="10.8" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">PLAIN B=1</text>
+  <rect x="52" y="196" width="240" height="22" rx="6" fill="#F4F4F5"/>
+  <text x="61" y="211" fill="#27272A" font-size="10.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">K=8 · K8V8 · NO SPEC · 0 MAJFLT</text>
+
+  <rect x="330" y="132" width="280" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="350" y="178" fill="#111111" font-size="33" font-weight="800" letter-spacing="-1.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">8.16<tspan dx="3" font-size="14.5" font-weight="600" letter-spacing="0" fill="#52525B"> tok/s</tspan></text>
+  <rect x="500" y="146" width="94" height="23" rx="7" fill="#2D6A4F"/>
+  <text x="547" y="161" fill="#FFFFFF" font-size="10.8" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">0-ULP 1.74×</text>
+  <rect x="350" y="196" width="240" height="22" rx="6" fill="#F4F4F5"/>
+  <text x="359" y="211" fill="#27272A" font-size="10.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">LOSSLESS K=8 · 1,535 TOK APP</text>
+
+  <rect x="628" y="132" width="280" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="648" y="178" fill="#111111" font-size="33" font-weight="800" letter-spacing="-1.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">12.29<tspan dx="3" font-size="14.5" font-weight="600" letter-spacing="0" fill="#52525B"> tok/s</tspan></text>
+  <rect x="798" y="146" width="94" height="23" rx="7" fill="#52525B"/>
+  <text x="845" y="161" fill="#FFFFFF" font-size="10.8" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">TURBO K=6</text>
+  <rect x="648" y="196" width="240" height="22" rx="6" fill="#F4F4F5"/>
+  <text x="657" y="211" fill="#27272A" font-size="10.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">10.30 AVG · 10.85 PY · 12.29 JSON</text>
+
+  <rect x="926" y="132" width="282" height="104" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="946" y="178" fill="#111111" font-size="33" font-weight="800" letter-spacing="-1.0" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', sans-serif">18 / 18<tspan dx="4" font-size="14.5" font-weight="600" letter-spacing="0" fill="#2D6A4F"> PASS</tspan></text>
+  <rect x="1102" y="146" width="90" height="23" rx="7" fill="#2D6A4F"/>
+  <text x="1147" y="161" fill="#FFFFFF" font-size="10.8" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">8,735 TOK</text>
+  <rect x="946" y="196" width="242" height="22" rx="6" fill="#F4F4F5"/>
+  <text x="955" y="211" fill="#27272A" font-size="10.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">3/3 NEEDLE RECALL · UNIQUE C++20</text>
+
+  <!-- Left Panel: Suite A + Mini-App Decode Comparison -->
+  <rect x="32" y="256" width="576" height="364" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="54" y="286" fill="#111111" font-size="12.8" font-weight="700" letter-spacing="0.4" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">SUITE A + 1,535-TOK APP · DECODE THROUGHPUT (TOK/S)</text>
+  <text x="54" y="305" fill="#71717A" font-size="11.2" font-family="Inter, -apple-system, sans-serif">Strict separation: Plain B=1 (zero spec) vs Lossless 0-ULP MTP vs Approx Turbo</text>
+
+  <!-- Scale: max = 14.0 tok/s -> bar width 225px (16.07 px per tok/s) -->
+  <text x="54" y="344" fill="#18181B" font-size="11.2" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace">Plain B=1 (K8V8, 4-dom avg)</text>
+  <rect x="292" y="331" width="225" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="292" y="331" width="74.6" height="18" rx="4" fill="#D4D4D8"/>
+  <text x="526" y="344" fill="#111111" font-size="11.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">4.64 t/s</text>
+
+  <text x="54" y="384" fill="#18181B" font-size="11.2" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace">Plain B=1 (K8V4+QSA64, avg)</text>
+  <rect x="292" y="371" width="225" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="292" y="371" width="73.8" height="18" rx="4" fill="#A1A1AA"/>
+  <text x="526" y="384" fill="#111111" font-size="11.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">4.59 t/s</text>
+
+  <text x="54" y="424" fill="#18181B" font-size="11.2" font-weight="600" font-family="'JetBrains Mono', ui-monospace, monospace">0-ULP MTP (K=8, 4-dom avg)</text>
+  <rect x="292" y="411" width="225" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="292" y="411" width="118.1" height="18" rx="4" fill="#2D6A4F" opacity="0.82"/>
+  <text x="526" y="424" fill="#2D6A4F" font-size="11.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">7.35 t/s</text>
+
+  <text x="54" y="464" fill="#18181B" font-size="11.2" font-weight="600" font-family="'JetBrains Mono', ui-monospace, monospace">0-ULP MTP (1,535-tok App)</text>
+  <rect x="292" y="451" width="225" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="292" y="451" width="131.1" height="18" rx="4" fill="#2D6A4F"/>
+  <text x="526" y="464" fill="#2D6A4F" font-size="11.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">8.16 t/s</text>
+
+  <text x="54" y="504" fill="#18181B" font-size="11.2" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace">Turbo K=5 (1,535-tok App)</text>
+  <rect x="292" y="491" width="225" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="292" y="491" width="149.0" height="18" rx="4" fill="#52525B"/>
+  <text x="526" y="504" fill="#111111" font-size="11.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">9.27 t/s</text>
+
+  <text x="54" y="544" fill="#18181B" font-size="11.2" font-weight="500" font-family="'JetBrains Mono', ui-monospace, monospace">Turbo K=6 (3-dom EN avg)</text>
+  <rect x="292" y="531" width="225" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="292" y="531" width="165.5" height="18" rx="4" fill="#27272A"/>
+  <text x="526" y="544" fill="#111111" font-size="11.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">10.30 t/s</text>
+
+  <text x="54" y="584" fill="#18181B" font-size="11.2" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">Turbo K=6 (JSON peak)</text>
+  <rect x="292" y="571" width="225" height="18" rx="4" fill="#F4F4F5"/>
+  <rect x="292" y="571" width="197.5" height="18" rx="4" fill="#111111"/>
+  <text x="526" y="584" fill="#111111" font-size="11.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">12.29 t/s</text>
+
+  <!-- Right Panel: Suite B Multi-Context Scaling 168 -> 8,735 Unique Tokens -->
+  <rect x="632" y="256" width="576" height="364" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="654" y="286" fill="#111111" font-size="12.8" font-weight="700" letter-spacing="0.4" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">SUITE B · MULTI-CONTEXT SCALING (UNIQUE C++20 TOKENS)</text>
+  <text x="654" y="305" fill="#71717A" font-size="11.2" font-family="Inter, -apple-system, sans-serif">Zero filler padding · 3/3 Needle Recall PASS at every single context length</text>
+
+  <!-- Table Header -->
+  <rect x="654" y="322" width="532" height="26" rx="6" fill="#F4F4F5"/>
+  <text x="666" y="339" fill="#27272A" font-size="10.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">ACTUAL CTX</text>
+  <text x="768" y="339" fill="#27272A" font-size="10.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">PP (t/s)</text>
+  <text x="854" y="339" fill="#27272A" font-size="10.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">B=1 K8V8</text>
+  <text x="942" y="339" fill="#27272A" font-size="10.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">B=1 K8V4</text>
+  <text x="1030" y="339" fill="#2D6A4F" font-size="10.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">0-ULP MTP</text>
+  <text x="1122" y="339" fill="#27272A" font-size="10.8" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">NEEDLE</text>
+
+  <!-- Rows: 168, 562, 1071, 2090, 4296, 8735 -->
+  <text x="666" y="374" fill="#111111" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', ui-monospace, monospace">168 tok</text>
+  <text x="768" y="374" fill="#52525B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">6.81</text>
+  <text x="854" y="374" fill="#18181B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">3.26 t/s</text>
+  <text x="942" y="374" fill="#18181B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">3.21 t/s</text>
+  <text x="1030" y="374" fill="#2D6A4F" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">3.98 t/s</text>
+  <text x="1122" y="374" fill="#2D6A4F" font-size="11.2" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">3/3 PASS</text>
+  <line x1="654" y1="386" x2="1186" y2="386" stroke="#F4F4F5" stroke-width="1"/>
+
+  <text x="666" y="410" fill="#111111" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', ui-monospace, monospace">562 tok</text>
+  <text x="768" y="410" fill="#52525B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">9.91</text>
+  <text x="854" y="410" fill="#18181B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">2.93 t/s</text>
+  <text x="942" y="410" fill="#18181B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">3.05 t/s</text>
+  <text x="1030" y="410" fill="#2D6A4F" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">4.97 t/s</text>
+  <text x="1122" y="410" fill="#2D6A4F" font-size="11.2" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">3/3 PASS</text>
+  <line x1="654" y1="422" x2="1186" y2="422" stroke="#F4F4F5" stroke-width="1"/>
+
+  <text x="666" y="446" fill="#111111" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', ui-monospace, monospace">1,071 tok</text>
+  <text x="768" y="446" fill="#52525B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">10.29</text>
+  <text x="854" y="446" fill="#18181B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">2.94 t/s</text>
+  <text x="942" y="446" fill="#18181B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">3.28 t/s</text>
+  <text x="1030" y="446" fill="#2D6A4F" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">4.61 t/s</text>
+  <text x="1122" y="446" fill="#2D6A4F" font-size="11.2" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">3/3 PASS</text>
+  <line x1="654" y1="458" x2="1186" y2="458" stroke="#F4F4F5" stroke-width="1"/>
+
+  <text x="666" y="482" fill="#111111" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', ui-monospace, monospace">2,090 tok</text>
+  <text x="768" y="482" fill="#52525B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">10.26</text>
+  <text x="854" y="482" fill="#18181B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">3.00 t/s</text>
+  <text x="942" y="482" fill="#18181B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">3.18 t/s</text>
+  <text x="1030" y="482" fill="#2D6A4F" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">3.75 t/s</text>
+  <text x="1122" y="482" fill="#2D6A4F" font-size="11.2" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">3/3 PASS</text>
+  <line x1="654" y1="494" x2="1186" y2="494" stroke="#F4F4F5" stroke-width="1"/>
+
+  <text x="666" y="518" fill="#111111" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', ui-monospace, monospace">4,296 tok</text>
+  <text x="768" y="518" fill="#52525B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">10.54</text>
+  <text x="854" y="518" fill="#18181B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">2.79 t/s</text>
+  <text x="942" y="518" fill="#18181B" font-size="11.5" font-family="'JetBrains Mono', ui-monospace, monospace">3.10 t/s</text>
+  <text x="1030" y="518" fill="#2D6A4F" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">3.07 t/s</text>
+  <text x="1122" y="518" fill="#2D6A4F" font-size="11.2" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">3/3 PASS</text>
+  <line x1="654" y1="530" x2="1186" y2="530" stroke="#F4F4F5" stroke-width="1"/>
+
+  <rect x="654" y="534" width="532" height="30" rx="6" fill="#F0FDF4" stroke="#BBF7D0" stroke-width="1"/>
+  <text x="666" y="554" fill="#111111" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">8,735 tok</text>
+  <text x="768" y="554" fill="#111111" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">10.56</text>
+  <text x="854" y="554" fill="#18181B" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', ui-monospace, monospace">3.45 t/s</text>
+  <text x="942" y="554" fill="#2D6A4F" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">3.53 t/s</text>
+  <text x="1030" y="554" fill="#52525B" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', ui-monospace, monospace">1.91 t/s*</text>
+  <text x="1122" y="554" fill="#2D6A4F" font-size="11.2" font-weight="700" font-family="'JetBrains Mono', ui-monospace, monospace">3/3 PASS</text>
+
+  <text x="654" y="592" fill="#71717A" font-size="10.4" font-family="Inter, -apple-system, sans-serif">*At 8,735 ctx, 0-ULP MTP hits 139 majflt under 7.8 GiB reserve; Plain B=1 K8V4 stays at 0 majflt &amp; 3.53 t/s.</text>
+  <text x="654" y="608" fill="#71717A" font-size="10.4" font-family="Inter, -apple-system, sans-serif">Single-file Pomodoro+Tasks app passed node --check (0 errors) at 8.16 t/s (0-ULP) &amp; 9.27 t/s (K=5).</text>
+
+  <!-- Footer -->
+  <text x="32" y="654" fill="#71717A" font-size="11.2" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Reproduce in 1 command: python3 benchmarks/run_transparent_bench.py --arch qwen4 · github.com/RubenTorney/tarkh</text>
+  <text x="1208" y="654" fill="#71717A" font-size="11.2" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', ui-monospace, Menlo, monospace">Temp 58.7°C → 73.6°C · Apache-2.0</text>
+</svg>

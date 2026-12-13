@@ -1,0 +1,1572 @@
+{
+  "meta": {
+    "arch": "qwen4",
+    "binary_path": "./quanta_core_bin",
+    "binary_sha256": "bdec78a3fdd101c611f42d82bbfe635985b33c990308d6d6f3b8a92e0137c7e8",
+    "model_path": "/home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf",
+    "model_gib": 15.419850647449493,
+    "model_sha256": "09258528842ba5edeb8f11a6e214638098501c8bc39f91b1de238228bfbd46a0",
+    "drafter_path": "/home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf",
+    "drafter_mib": 461.742431640625,
+    "drafter_sha256": "cd98ae1aba97bdd8f45c7f84cbe34bcc815cbb99252ab1ffa840e984f8f7a4d8",
+    "threads": 4,
+    "ram_reserve_mib": 7800,
+    "decode_tokens": 128,
+    "ctx_decode_tokens": 96,
+    "repeats_a": 2,
+    "contexts": [
+      128,
+      512,
+      1024,
+      2048,
+      4096,
+      8192
+    ]
+  },
+  "hardware_before": {
+    "timestamp_utc": "2026-12-10T12:14:42Z",
+    "protocol_version": "1.0.0",
+    "hostname": "raspberrypi",
+    "os": "Linux-6.18.34+rpt-rpi-2712-aarch64-with-glibc2.41",
+    "uname": "Linux raspberrypi 6.18.34+rpt-rpi-2712 #1 SMP PREEMPT Debian 1:6.18.34-1+rpt1 (2026-06-09) aarch64 GNU/Linux",
+    "arch": "aarch64",
+    "device_model": "Raspberry Pi 5 Model B Rev 1.1",
+    "cpu_model": "CPU(s):                                  4;On-line CPU(s) list:                     0-3;Model name:                              Cortex-A76;CPU(s) scaling MHz:                      100%;CPU max MHz:                             2400.0000;CPU min MHz:                             1500.0000;NUMA node0 CPU(s):                       0-3;NUMA node1 CPU(s):                       0-3;NUMA node2 CPU(s):                       0-3;NUMA node3 CPU(s):                       0-3;NUMA node4 CPU(s):                       0-3;NUMA node5 CPU(s):                       0-3;NUMA node6 CPU(s):                       0-3;NUMA node7 CPU(s):                       0-3;",
+    "governor": "performance",
+    "cur_khz": "2400000",
+    "temp": "temp=58.7'C",
+    "throttled": "throttled=0x80000",
+    "free_h": "total        used        free      shared  buff/cache   available\nMem:            15Gi       3.4Gi       7.0Gi       136Mi       5.6Gi        12Gi\nSwap:          2.0Gi       1.7Gi       271Mi",
+    "mem_avail_mib": 12736.1,
+    "mem_total_mib": 16218.4,
+    "swap_used_mib": 1776.4,
+    "git_commit": "",
+    "compiler": "g++ (Debian 14.2.0-19) 14.2.0"
+  },
+  "hardware_after": {
+    "timestamp_utc": "2026-12-10T14:06:35Z",
+    "protocol_version": "1.0.0",
+    "hostname": "raspberrypi",
+    "os": "Linux-6.18.34+rpt-rpi-2712-aarch64-with-glibc2.41",
+    "uname": "Linux raspberrypi 6.18.34+rpt-rpi-2712 #1 SMP PREEMPT Debian 1:6.18.34-1+rpt1 (2026-06-09) aarch64 GNU/Linux",
+    "arch": "aarch64",
+    "device_model": "Raspberry Pi 5 Model B Rev 1.1",
+    "cpu_model": "CPU(s):                                  4;On-line CPU(s) list:                     0-3;Model name:                              Cortex-A76;CPU(s) scaling MHz:                      100%;CPU max MHz:                             2400.0000;CPU min MHz:                             1500.0000;NUMA node0 CPU(s):                       0-3;NUMA node1 CPU(s):                       0-3;NUMA node2 CPU(s):                       0-3;NUMA node3 CPU(s):                       0-3;NUMA node4 CPU(s):                       0-3;NUMA node5 CPU(s):                       0-3;NUMA node6 CPU(s):                       0-3;NUMA node7 CPU(s):                       0-3;",
+    "governor": "performance",
+    "cur_khz": "2400000",
+    "temp": "temp=73.6'C",
+    "throttled": "throttled=0x80000",
+    "free_h": "total        used        free      shared  buff/cache   available\nMem:            15Gi       3.5Gi       7.8Gi       126Mi       4.8Gi        12Gi\nSwap:          2.0Gi       1.7Gi       273Mi",
+    "mem_avail_mib": 12598.9,
+    "mem_total_mib": 16218.4,
+    "swap_used_mib": 1774.4,
+    "git_commit": "",
+    "compiler": "g++ (Debian 14.2.0-19) 14.2.0"
+  },
+  "suite_a": [
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV, full vocab)",
+      "workload_id": "W1_prose",
+      "result": {
+        "label": "plain_b1_k8v8 | W1_prose",
+        "rc": 0,
+        "wall_s": 88.74,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Explain why tail latency at p99 degrades disproportionately when a distributed storage cluster transitions from 70% to 92% utilization, and describe two queueing-theory mitigations with concrete trade-offs.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 2.23s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=0 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 5.38,
+            "pp_tok": 56,
+            "pp_majflt": 0,
+            "tg_tps": 2.99,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=5.38 t/s (56 tok, majflt=0) | tg=2.99 t/s (127 tok, majflt=0) | attn=136.3ms moe=106.4ms ctrl=43.8ms head=36.4ms | lru=85.5% (pf=5.5%, miss=6508, io=442.0ms/tok, rd=8345MB)",
+            "attn_ms": 136.3,
+            "moe_ms": 106.4,
+            "lru_hit_pct": 85.5,
+            "lru_miss": 6508
+          },
+          {
+            "tag": "qwen4exp",
+            "run_idx": 2,
+            "pp_tps": 14.46,
+            "pp_tok": 56,
+            "pp_majflt": 0,
+            "tg_tps": 4.36,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 2: pp=14.46 t/s (56 tok, majflt=0) | tg=4.36 t/s (127 tok, majflt=0) | attn=114.0ms moe=41.0ms ctrl=30.9ms head=36.0ms | lru=91.9% (pf=2.8%, miss=7246, io=480.0ms/tok, rd=8967MB)",
+            "attn_ms": 114.0,
+            "moe_ms": 41.0,
+            "lru_hit_pct": 91.9,
+            "lru_miss": 7246
+          }
+        ],
+        "output_text": "The transition from 70% to 92% utilization in a distributed storage cluster is not merely a linear increase in load; it represents a crossing of a **non-linear stability threshold**. In queueing theory and systems engineering, this specific range is where the \"knee\" of the latency curve occurs.\n\nHere is an explanation of why this degradation happens, followed by two specific mitigations with their associated trade-offs.\n\n### Part 1: Why P99 Latency Degrades Disproportionately\n\nThe disproportionate degradation at high utilization is driven by the convergence of three factors: **Non-linear queuing dynamics**,"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV, full vocab)",
+      "workload_id": "W2_code",
+      "result": {
+        "label": "plain_b1_k8v8 | W2_code",
+        "rc": 0,
+        "wall_s": 82.06,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Write a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking try_acquire(cost), and blocking acquire(cost, timeout) methods.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.32s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=0 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 4.94,
+            "pp_tok": 53,
+            "pp_majflt": 0,
+            "tg_tps": 3.53,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=4.94 t/s (53 tok, majflt=0) | tg=3.53 t/s (127 tok, majflt=0) | attn=108.2ms moe=102.7ms ctrl=30.1ms head=33.2ms | lru=85.8% (pf=5.6%, miss=6322, io=427.6ms/tok, rd=8276MB)",
+            "attn_ms": 108.2,
+            "moe_ms": 102.7,
+            "lru_hit_pct": 85.8,
+            "lru_miss": 6322
+          },
+          {
+            "tag": "qwen4exp",
+            "run_idx": 2,
+            "pp_tps": 14.86,
+            "pp_tok": 53,
+            "pp_majflt": 0,
+            "tg_tps": 4.54,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 2: pp=14.86 t/s (53 tok, majflt=0) | tg=4.54 t/s (127 tok, majflt=0) | attn=107.0ms moe=43.3ms ctrl=29.5ms head=33.3ms | lru=92.1% (pf=2.8%, miss=6989, io=462.0ms/tok, rd=8839MB)",
+            "attn_ms": 107.0,
+            "moe_ms": 43.3,
+            "lru_hit_pct": 92.1,
+            "lru_miss": 6989
+          }
+        ],
+        "output_text": "```python\nimport threading\nimport time\nimport collections\n\n\nclass TokenBucketRateLimiter:\n    \"\"\"\n    Thread-safe token-bucket rate limiter.\n\n    Features:\n    - Monotonic clock refill (immune to wall-clock jumps)\n    - Burst capacity (bucket can hold more tokens than the refill rate)\n    - Non-blocking try_acquire(cost)\n    - Blocking acquire(cost, timeout)\n    \"\"\"\n\n    def __init__(self, rate, capacity, initial_tokens=None):\n        \"\"\"\n        Args:\n            rate:        Tokens per second (float).\n            capacity:    Maximum"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV, full vocab)",
+      "workload_id": "W3_json",
+      "result": {
+        "label": "plain_b1_k8v8 | W3_json",
+        "rc": 0,
+        "wall_s": 91.63,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Extract all metrics from this incident report into a single valid JSON object with keys service, region, p99_ms, error_rate_pct, root_cause, and mitigations (array of strings): At 14:22 UTC the eu-west-1 checkout-api service spiked to 842.5 ms p99 latency with a 4.18% HTTP 503 error rate caused by connection pool exhaustion after a Redis failover; operators doubled max_conns to 512 and enabled circuit breaking.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.27s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=0 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 7.81,
+            "pp_tok": 122,
+            "pp_majflt": 0,
+            "tg_tps": 3.23,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=7.81 t/s (122 tok, majflt=0) | tg=3.23 t/s (127 tok, majflt=0) | attn=111.4ms moe=115.9ms ctrl=37.0ms head=35.6ms | lru=81.9% (pf=6.1%, miss=8330, io=530.7ms/tok, rd=10084MB)",
+            "attn_ms": 111.4,
+            "moe_ms": 115.9,
+            "lru_hit_pct": 81.9,
+            "lru_miss": 8330
+          },
+          {
+            "tag": "qwen4exp",
+            "run_idx": 2,
+            "pp_tps": 17.16,
+            "pp_tok": 122,
+            "pp_majflt": 0,
+            "tg_tps": 4.96,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 2: pp=17.16 t/s (122 tok, majflt=0) | tg=4.96 t/s (127 tok, majflt=0) | attn=93.1ms moe=39.7ms ctrl=26.1ms head=33.3ms | lru=90.1% (pf=3.0%, miss=9099, io=569.4ms/tok, rd=10732MB)",
+            "attn_ms": 93.1,
+            "moe_ms": 39.7,
+            "lru_hit_pct": 90.1,
+            "lru_miss": 9099
+          }
+        ],
+        "output_text": "```json\n{\n  \"service\": \"checkout-api\",\n  \"region\": \"eu-west-1\",\n  \"p99_ms\": 842.5,\n  \"error_rate_pct\": 4.18,\n  \"root_cause\": \"connection pool exhaustion after a Redis failover\",\n  \"mitigations\": [\n    \"doubled max_conns to 512\",\n    \"enabled circuit breaking\"\n  ]\n}\n```<|im_end|>\n<|endoftext|># 1.3.3.3.3.3.3.3.3"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV, full vocab)",
+      "workload_id": "W4_fr",
+      "result": {
+        "label": "plain_b1_k8v8 | W4_fr",
+        "rc": 0,
+        "wall_s": 81.8,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Explique en francais pourquoi la bande passante memoire limite la vitesse de decodage d'\\''un modele de langage local sur Raspberry Pi 5, et comment le decodage speculatif amortit cette limite sans changer les tokens generes.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.25s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=0 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 6.05,
+            "pp_tok": 62,
+            "pp_majflt": 0,
+            "tg_tps": 3.5,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=6.05 t/s (62 tok, majflt=0) | tg=3.50 t/s (127 tok, majflt=0) | attn=112.5ms moe=94.9ms ctrl=35.1ms head=33.4ms | lru=87.2% (pf=4.7%, miss=5694, io=367.9ms/tok, rd=7352MB)",
+            "attn_ms": 112.5,
+            "moe_ms": 94.9,
+            "lru_hit_pct": 87.2,
+            "lru_miss": 5694
+          },
+          {
+            "tag": "qwen4exp",
+            "run_idx": 2,
+            "pp_tps": 13.52,
+            "pp_tok": 62,
+            "pp_majflt": 0,
+            "tg_tps": 4.72,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 2: pp=13.52 t/s (62 tok, majflt=0) | tg=4.72 t/s (127 tok, majflt=0) | attn=99.9ms moe=42.9ms ctrl=28.5ms head=33.3ms | lru=92.5% (pf=2.4%, miss=6631, io=415.8ms/tok, rd=8142MB)",
+            "attn_ms": 99.9,
+            "moe_ms": 42.9,
+            "lru_hit_pct": 92.5,
+            "lru_miss": 6631
+          }
+        ],
+        "output_text": "# Pourquoi la bande passante m\u00e9moire limite la vitesse de d\u00e9codage sur Raspberry Pi 5\n\n## Le probl\u00e8me fondamental : la g\u00e9n\u00e9ration de tokens est limit\u00e9e par la m\u00e9moire, pas par le calcul\n\nSur un Raspberry Pi 5, la g\u00e9n\u00e9ration de texte dans un mod\u00e8le de langage local est domin\u00e9e par un ph\u00e9nom\u00e8ne physique : **la lecture s\u00e9quentielle des poids du mod\u00e8le depuis la m\u00e9moire**.\n\nConcr\u00e8tement, pour produire chaque nouveau token, le syst\u00e8me doit :\n\n1. **Charger les poids** du mod\u00e8le depuis la RAM vers le cache L1/L2 du processeur.\n2. **Ex\u00e9cut"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64 KV, full vocab)",
+      "workload_id": "W1_prose",
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | W1_prose",
+        "rc": 0,
+        "wall_s": 82.55,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Explain why tail latency at p99 degrades disproportionately when a distributed storage cluster transitions from 70% to 92% utilization, and describe two queueing-theory mitigations with concrete trade-offs.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 4.30s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 5.44,
+            "pp_tok": 56,
+            "pp_majflt": 80,
+            "tg_tps": 3.58,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=5.44 t/s (56 tok, majflt=80) | tg=3.58 t/s (127 tok, majflt=0) | attn=104.8ms moe=101.4ms ctrl=30.5ms head=33.4ms | lru=85.5% (pf=5.5%, miss=6517, io=443.2ms/tok, rd=8357MB)",
+            "attn_ms": 104.8,
+            "moe_ms": 101.4,
+            "lru_hit_pct": 85.5,
+            "lru_miss": 6517
+          },
+          {
+            "tag": "qwen4exp",
+            "run_idx": 2,
+            "pp_tps": 14.46,
+            "pp_tok": 56,
+            "pp_majflt": 0,
+            "tg_tps": 4.51,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 2: pp=14.46 t/s (56 tok, majflt=0) | tg=4.51 t/s (127 tok, majflt=0) | attn=106.7ms moe=45.2ms ctrl=28.7ms head=33.9ms | lru=91.9% (pf=2.7%, miss=7249, io=481.0ms/tok, rd=8975MB)",
+            "attn_ms": 106.7,
+            "moe_ms": 45.2,
+            "lru_hit_pct": 91.9,
+            "lru_miss": 7249
+          }
+        ],
+        "output_text": "The transition from 70% to 92% utilization in a distributed storage cluster is not merely a linear increase in load; it represents a crossing of a critical non-linearity threshold. In queueing theory and systems engineering, this shift moves the system from a state of \"manageable variance\" to \"dominant variance,\" causing p99 latency to degrade disproportionately due to the physics of resource contention and head-of-line blocking.\n\nHere is the detailed explanation of why this happens, followed by two queueing-theory mitigations with their specific trade-offs.\n\n### Part 1: Why p99 Latency Degr"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64 KV, full vocab)",
+      "workload_id": "W2_code",
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | W2_code",
+        "rc": 0,
+        "wall_s": 81.74,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Write a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking try_acquire(cost), and blocking acquire(cost, timeout) methods.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.33s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 5.55,
+            "pp_tok": 53,
+            "pp_majflt": 0,
+            "tg_tps": 3.45,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=5.55 t/s (53 tok, majflt=0) | tg=3.45 t/s (127 tok, majflt=0) | attn=109.1ms moe=105.0ms ctrl=31.6ms head=34.3ms | lru=85.8% (pf=5.6%, miss=6297, io=429.8ms/tok, rd=8271MB)",
+            "attn_ms": 109.1,
+            "moe_ms": 105.0,
+            "lru_hit_pct": 85.8,
+            "lru_miss": 6297
+          },
+          {
+            "tag": "qwen4exp",
+            "run_idx": 2,
+            "pp_tps": 14.53,
+            "pp_tok": 53,
+            "pp_majflt": 0,
+            "tg_tps": 4.53,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 2: pp=14.53 t/s (53 tok, majflt=0) | tg=4.53 t/s (127 tok, majflt=0) | attn=105.1ms moe=45.3ms ctrl=29.3ms head=33.9ms | lru=92.2% (pf=2.8%, miss=6954, io=463.6ms/tok, rd=8825MB)",
+            "attn_ms": 105.1,
+            "moe_ms": 45.3,
+            "lru_hit_pct": 92.2,
+            "lru_miss": 6954
+          }
+        ],
+        "output_text": "```python\nimport threading\nimport time\nimport collections\n\n\nclass TokenBucketRateLimiter:\n    \"\"\"\n    Thread-safe token-bucket rate limiter.\n\n    Features:\n    - Monotonic clock refill (immune to wall-clock jumps)\n    - Burst capacity (bucket can hold more tokens than the refill rate)\n    - Non-blocking try_acquire(cost)\n    - Blocking acquire(cost, timeout)\n    \"\"\"\n\n    def __init__(self, rate, capacity, initial_tokens=None):\n        \"\"\"\n        Args:\n            rate:       Tokens per second (float).\n            capacity:   Maximum"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64 KV, full vocab)",
+      "workload_id": "W3_json",
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | W3_json",
+        "rc": 0,
+        "wall_s": 92.49,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Extract all metrics from this incident report into a single valid JSON object with keys service, region, p99_ms, error_rate_pct, root_cause, and mitigations (array of strings): At 14:22 UTC the eu-west-1 checkout-api service spiked to 842.5 ms p99 latency with a 4.18% HTTP 503 error rate caused by connection pool exhaustion after a Redis failover; operators doubled max_conns to 512 and enabled circuit breaking.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.27s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 7.59,
+            "pp_tok": 122,
+            "pp_majflt": 0,
+            "tg_tps": 3.25,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=7.59 t/s (122 tok, majflt=0) | tg=3.25 t/s (127 tok, majflt=0) | attn=113.8ms moe=117.1ms ctrl=35.1ms head=33.2ms | lru=82.0% (pf=6.1%, miss=8278, io=525.9ms/tok, rd=10094MB)",
+            "attn_ms": 113.8,
+            "moe_ms": 117.1,
+            "lru_hit_pct": 82.0,
+            "lru_miss": 8278
+          },
+          {
+            "tag": "qwen4exp",
+            "run_idx": 2,
+            "pp_tps": 16.48,
+            "pp_tok": 122,
+            "pp_majflt": 0,
+            "tg_tps": 4.86,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 2: pp=16.48 t/s (122 tok, majflt=0) | tg=4.86 t/s (127 tok, majflt=0) | attn=99.3ms moe=39.7ms ctrl=27.2ms head=33.0ms | lru=90.2% (pf=3.1%, miss=9002, io=563.2ms/tok, rd=10705MB)",
+            "attn_ms": 99.3,
+            "moe_ms": 39.7,
+            "lru_hit_pct": 90.2,
+            "lru_miss": 9002
+          }
+        ],
+        "output_text": "```json\n{\n  \"service\": \"checkout-api\",\n  \"region\": \"eu-west-1\",\n  \"p99_ms\": 842.5,\n  \"error_rate_pct\": 4.18,\n  \"root_cause\": \"connection pool exhaustion after a Redis failover\",\n  \"mitigations\": [\n    \"doubled max_conns to 512\",\n    \"enabled circuit breaking\"\n  ]\n}\n```<|im_end|>\n<|endoftext|># 14.22 UTC incident metrics extraction\n\n## Extracted JSON object\n\n```"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64 KV, full vocab)",
+      "workload_id": "W4_fr",
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | W4_fr",
+        "rc": 0,
+        "wall_s": 83.71,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Explique en francais pourquoi la bande passante memoire limite la vitesse de decodage d'\\''un modele de langage local sur Raspberry Pi 5, et comment le decodage speculatif amortit cette limite sans changer les tokens generes.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.27s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 5.52,
+            "pp_tok": 62,
+            "pp_majflt": 0,
+            "tg_tps": 3.56,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=5.52 t/s (62 tok, majflt=0) | tg=3.56 t/s (127 tok, majflt=0) | attn=109.8ms moe=94.4ms ctrl=31.4ms head=33.2ms | lru=87.1% (pf=5.0%, miss=5721, io=383.5ms/tok, rd=7496MB)",
+            "attn_ms": 109.8,
+            "moe_ms": 94.4,
+            "lru_hit_pct": 87.1,
+            "lru_miss": 5721
+          },
+          {
+            "tag": "qwen4exp",
+            "run_idx": 2,
+            "pp_tps": 13.09,
+            "pp_tok": 62,
+            "pp_majflt": 0,
+            "tg_tps": 4.47,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 2: pp=13.09 t/s (62 tok, majflt=0) | tg=4.47 t/s (127 tok, majflt=0) | attn=105.3ms moe=44.5ms ctrl=30.6ms head=34.0ms | lru=92.5% (pf=2.5%, miss=6675, io=432.2ms/tok, rd=8301MB)",
+            "attn_ms": 105.3,
+            "moe_ms": 44.5,
+            "lru_hit_pct": 92.5,
+            "lru_miss": 6675
+          }
+        ],
+        "output_text": "# Pourquoi la bande passante m\u00e9moire limite la vitesse de d\u00e9codage sur Raspberry Pi 5\n\n## Le probl\u00e8me : un mod\u00e8le de langage est un flux de donn\u00e9es, pas un calcul\n\nSur un Raspberry Pi 5 (4 \u00e0 8 Go de RAM LPDDR4/LPDDR5), la latence de d\u00e9codage d'un mod\u00e8le local est domin\u00e9e par **la lecture des poids**, pas par l'arithm\u00e9tique.\n\nConcr\u00e8tement, pour chaque token g\u00e9n\u00e9r\u00e9, le moteur d'inf\u00e9rence doit :\n\n1. **Charger les poids** de la matrice de projection (et des couches"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP Native MTP (K=8, K8V4 KV, full vocab)",
+      "workload_id": "W1_prose",
+      "result": {
+        "label": "spec_mtp_lossless_k8v4 | W1_prose",
+        "rc": 0,
+        "wall_s": 62.58,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --lookup-max-t 0 --kv-k8v4 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Explain why tail latency at p99 degrades disproportionately when a distributed storage cluster transitions from 70% to 92% utilization, and describe two queueing-theory mitigations with concrete trade-offs.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.14s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=8, hot_v=32768, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.26s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 5.44,
+            "pp_tok": 56,
+            "pp_majflt": 0,
+            "tg_tps": 4.89,
+            "tg_tok": 127,
+            "tg_majflt": 190,
+            "raw": "[qwen4exp+MTP] run 1: pp=5.44 t/s (56 tok, majflt=0) | tg=4.89 t/s (127 tok, majflt=190) | acc=83/167 (49.7%) | mean_len=2.82 | suf=0 df2=0 (draft=44.3ms ctx=7.0ms ver=519.9ms/rd) | lru=83.0% (pf=3.9%, miss=7666, io=407.3ms/tok, rd=8465MB)",
+            "spec_accepted": 83,
+            "spec_drafted": 167,
+            "spec_acc_pct": 49.7,
+            "mean_len": 2.82,
+            "draft_ms": 44.3,
+            "ctx_ms": 7.0,
+            "ver_ms": 519.9,
+            "lru_hit_pct": 83.0,
+            "lru_miss": 7666
+          },
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 2,
+            "pp_tps": 9.51,
+            "pp_tok": 56,
+            "pp_majflt": 0,
+            "tg_tps": 7.66,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp+MTP] run 2: pp=9.51 t/s (56 tok, majflt=0) | tg=7.66 t/s (127 tok, majflt=0) | acc=83/167 (49.7%) | mean_len=2.82 | suf=0 df2=0 (draft=38.1ms ctx=6.1ms ver=318.8ms/rd) | lru=90.7% (pf=2.0%, miss=8339, io=442.2ms/tok, rd=9033MB)",
+            "spec_accepted": 83,
+            "spec_drafted": 167,
+            "spec_acc_pct": 49.7,
+            "mean_len": 2.82,
+            "draft_ms": 38.1,
+            "ctx_ms": 6.1,
+            "ver_ms": 318.8,
+            "lru_hit_pct": 90.7,
+            "lru_miss": 8339
+          }
+        ],
+        "output_text": "The transition from 70% to 92% utilization in a distributed storage cluster is not merely a linear increase in load; it represents a crossing of a critical stability threshold. In queueing theory and systems engineering, this shift causes tail latency (p99) to degrade disproportionately due to the **non-linear nature of waiting times near saturation** and the onset of **resource contention**.\n\nHere is the explanation of why this happens, followed by two specific queueing-theory mitigations with their trade-offs.\n\n### Part 1: Why p99 Degrades Disproportionately\n\nThe disproportionate degradation is caused by"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP Native MTP (K=8, K8V4 KV, full vocab)",
+      "workload_id": "W2_code",
+      "result": {
+        "label": "spec_mtp_lossless_k8v4 | W2_code",
+        "rc": 0,
+        "wall_s": 58.19,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --lookup-max-t 0 --kv-k8v4 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Write a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking try_acquire(cost), and blocking acquire(cost, timeout) methods.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.19s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=8, hot_v=32768, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.17s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 5.57,
+            "pp_tok": 53,
+            "pp_majflt": 0,
+            "tg_tps": 5.31,
+            "tg_tok": 127,
+            "tg_majflt": 67,
+            "raw": "[qwen4exp+MTP] run 1: pp=5.57 t/s (53 tok, majflt=0) | tg=5.31 t/s (127 tok, majflt=67) | acc=91/162 (56.2%) | mean_len=3.53 | suf=0 df2=0 (draft=46.2ms ctx=9.9ms ver=599.2ms/rd) | lru=81.7% (pf=4.3%, miss=7461, io=398.8ms/tok, rd=8321MB)",
+            "spec_accepted": 91,
+            "spec_drafted": 162,
+            "spec_acc_pct": 56.2,
+            "mean_len": 3.53,
+            "draft_ms": 46.2,
+            "ctx_ms": 9.9,
+            "ver_ms": 599.2,
+            "lru_hit_pct": 81.7,
+            "lru_miss": 7461
+          },
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 2,
+            "pp_tps": 14.9,
+            "pp_tok": 53,
+            "pp_majflt": 0,
+            "tg_tps": 7.3,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp+MTP] run 2: pp=14.90 t/s (53 tok, majflt=0) | tg=7.30 t/s (127 tok, majflt=0) | acc=91/162 (56.2%) | mean_len=3.53 | suf=0 df2=0 (draft=58.2ms ctx=9.5ms ver=408.4ms/rd) | lru=90.1% (pf=2.2%, miss=8098, io=431.8ms/tok, rd=8858MB)",
+            "spec_accepted": 91,
+            "spec_drafted": 162,
+            "spec_acc_pct": 56.2,
+            "mean_len": 3.53,
+            "draft_ms": 58.2,
+            "ctx_ms": 9.5,
+            "ver_ms": 408.4,
+            "lru_hit_pct": 90.1,
+            "lru_miss": 8098
+          }
+        ],
+        "output_text": "```python\nimport threading\nimport time\nimport collections\n\n\nclass TokenBucketRateLimiter:\n    \"\"\"\n    Thread-safe token-bucket rate limiter.\n\n    Features:\n    - Monotonic clock refill (immune to wall-clock jumps)\n    - Burst capacity via bucket size\n    - Non-blocking try_acquire(cost)\n    - Blocking acquire(cost, timeout)\n    \"\"\"\n\n    def __init__(self, rate, capacity, initial_tokens=None):\n        \"\"\"\n        Args:\n            rate:      Tokens added per second (float).\n            capacity:  Maximum number of tokens the bucket can hold"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP Native MTP (K=8, K8V4 KV, full vocab)",
+      "workload_id": "W3_json",
+      "result": {
+        "label": "spec_mtp_lossless_k8v4 | W3_json",
+        "rc": 0,
+        "wall_s": 63.35,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --lookup-max-t 0 --kv-k8v4 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Extract all metrics from this incident report into a single valid JSON object with keys service, region, p99_ms, error_rate_pct, root_cause, and mitigations (array of strings): At 14:22 UTC the eu-west-1 checkout-api service spiked to 842.5 ms p99 latency with a 4.18% HTTP 503 error rate caused by connection pool exhaustion after a Redis failover; operators doubled max_conns to 512 and enabled circuit breaking.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.19s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=8, hot_v=32768, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.22s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 7.52,
+            "pp_tok": 122,
+            "pp_majflt": 0,
+            "tg_tps": 5.85,
+            "tg_tok": 127,
+            "tg_majflt": 55,
+            "raw": "[qwen4exp+MTP] run 1: pp=7.52 t/s (122 tok, majflt=0) | tg=5.85 t/s (127 tok, majflt=55) | acc=99/126 (78.6%) | mean_len=4.54 | suf=0 df2=0 (draft=42.3ms ctx=11.2ms ver=707.8ms/rd) | lru=73.1% (pf=5.2%, miss=9510, io=498.3ms/tok, rd=10032MB)",
+            "spec_accepted": 99,
+            "spec_drafted": 126,
+            "spec_acc_pct": 78.6,
+            "mean_len": 4.54,
+            "draft_ms": 42.3,
+            "ctx_ms": 11.2,
+            "ver_ms": 707.8,
+            "lru_hit_pct": 73.1,
+            "lru_miss": 9510
+          },
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 2,
+            "pp_tps": 16.05,
+            "pp_tok": 122,
+            "pp_majflt": 0,
+            "tg_tps": 9.09,
+            "tg_tok": 127,
+            "tg_majflt": 14,
+            "raw": "[qwen4exp+MTP] run 2: pp=16.05 t/s (122 tok, majflt=0) | tg=9.09 t/s (127 tok, majflt=14) | acc=99/126 (78.6%) | mean_len=4.54 | suf=0 df2=0 (draft=47.8ms ctx=12.2ms ver=425.1ms/rd) | lru=85.5% (pf=2.6%, miss=10262, io=536.8ms/tok, rd=10668MB)",
+            "spec_accepted": 99,
+            "spec_drafted": 126,
+            "spec_acc_pct": 78.6,
+            "mean_len": 4.54,
+            "draft_ms": 47.8,
+            "ctx_ms": 12.2,
+            "ver_ms": 425.1,
+            "lru_hit_pct": 85.5,
+            "lru_miss": 10262
+          }
+        ],
+        "output_text": "```json\n{\n  \"service\": \"checkout-api\",\n  \"region\": \"eu-west-1\",\n  \"p99_ms\": 842.5,\n  \"error_rate_pct\": 4.18,\n  \"root_cause\": \"Connection pool exhaustion after a Redis failover\",\n  \"mitigations\": [\n    \"Doubled max_conns to 512\",\n    \"Enabled circuit breaking\"\n  ]\n}\n```<|im_end|>\n<|endoftext|># 14.22 UTC eu-west-1 checkout-api incident metrics extraction\n\n##"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_lossless_k8v4",
+      "mode_label": "Lossless 0-ULP Native MTP (K=8, K8V4 KV, full vocab)",
+      "workload_id": "W4_fr",
+      "result": {
+        "label": "spec_mtp_lossless_k8v4 | W4_fr",
+        "rc": 0,
+        "wall_s": 71.86,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --lookup-max-t 0 --kv-k8v4 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p 'Explique en francais pourquoi la bande passante memoire limite la vitesse de decodage d'\\''un modele de langage local sur Raspberry Pi 5, et comment le decodage speculatif amortit cette limite sans changer les tokens generes.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.19s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=8, hot_v=32768, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.27s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 6.23,
+            "pp_tok": 62,
+            "pp_majflt": 0,
+            "tg_tps": 4.25,
+            "tg_tok": 127,
+            "tg_majflt": 83,
+            "raw": "[qwen4exp+MTP] run 1: pp=6.23 t/s (62 tok, majflt=0) | tg=4.25 t/s (127 tok, majflt=83) | acc=63/194 (32.5%) | mean_len=1.98 | suf=0 df2=0 (draft=36.5ms ctx=3.9ms ver=425.8ms/rd) | lru=86.2% (pf=3.4%, miss=6839, io=350.4ms/tok, rd=7760MB)",
+            "spec_accepted": 63,
+            "spec_drafted": 194,
+            "spec_acc_pct": 32.5,
+            "mean_len": 1.98,
+            "draft_ms": 36.5,
+            "ctx_ms": 3.9,
+            "ver_ms": 425.8,
+            "lru_hit_pct": 86.2,
+            "lru_miss": 6839
+          },
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 2,
+            "pp_tps": 14.16,
+            "pp_tok": 62,
+            "pp_majflt": 0,
+            "tg_tps": 5.34,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp+MTP] run 2: pp=14.16 t/s (62 tok, majflt=0) | tg=5.34 t/s (127 tok, majflt=0) | acc=63/194 (32.5%) | mean_len=1.98 | suf=0 df2=0 (draft=37.3ms ctx=3.8ms ver=329.4ms/rd) | lru=92.2% (pf=1.7%, miss=7672, io=392.8ms/tok, rd=8461MB)",
+            "spec_accepted": 63,
+            "spec_drafted": 194,
+            "spec_acc_pct": 32.5,
+            "mean_len": 1.98,
+            "draft_ms": 37.3,
+            "ctx_ms": 3.8,
+            "ver_ms": 329.4,
+            "lru_hit_pct": 92.2,
+            "lru_miss": 7672
+          }
+        ],
+        "output_text": "# Pourquoi la bande passante m\u00e9moire limite la vitesse de d\u00e9codage sur Raspberry Pi 5\n\n## Le probl\u00e8me : un mod\u00e8le de langage est un flux de donn\u00e9es, pas un calcul\n\nSur un PC ou un serveur, on peut avoir un GPU avec 800 Go/s de bande passante et des m\u00e9moires de 32 To/s. Sur un Raspberry Pi 5, on a :\n\n- **RAM LPDDR4X-4267** : ~64 Go/s th\u00e9orique (mais en pratique ~30-40 Go/s utiles)\n- **Pas de cache GPU d\u00e9di\u00e9** :"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_turbo_k6_approx",
+      "mode_label": "APPROX Turbo MTP (K=6, MTP-K=4, 16K draft, tau=4.5, latin)",
+      "workload_id": "W1_prose",
+      "result": {
+        "label": "spec_mtp_turbo_k6_approx | W1_prose",
+        "rc": 0,
+        "wall_s": 57.23,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --mtp-k 4 --mtp-draft-vocab 16384 --hot-head-tau 4.5 --moe-layer-k 6,6,6 --moe-top-p 0.90 --moe-k-min 6 --lookup-max-t 0 --kv-k8v4 --codec latin -n 128 --repeats 2 -p 'Explain why tail latency at p99 degrades disproportionately when a distributed storage cluster transitions from 70% to 92% utilization, and describe two queueing-theory mitigations with concrete trade-offs.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.13s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=4, hot_v=16384, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 4.43s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=latin | had=3 | k8v4=1 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 6.37,
+            "pp_tok": 56,
+            "pp_majflt": 0,
+            "tg_tps": 5.38,
+            "tg_tok": 127,
+            "tg_majflt": 90,
+            "raw": "[qwen4exp+MTP] run 1: pp=6.37 t/s (56 tok, majflt=0) | tg=5.38 t/s (127 tok, majflt=90) | acc=84/167 (50.3%) | mean_len=2.89 | suf=0 df2=0 (draft=36.0ms ctx=5.6ms ver=489.9ms/rd) | lru=82.2% (pf=6.0%, miss=6181, io=350.7ms/tok, rd=7746MB)",
+            "spec_accepted": 84,
+            "spec_drafted": 167,
+            "spec_acc_pct": 50.3,
+            "mean_len": 2.89,
+            "draft_ms": 36.0,
+            "ctx_ms": 5.6,
+            "ver_ms": 489.9,
+            "lru_hit_pct": 82.2,
+            "lru_miss": 6181
+          },
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 2,
+            "pp_tps": 16.56,
+            "pp_tok": 56,
+            "pp_majflt": 0,
+            "tg_tps": 7.75,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp+MTP] run 2: pp=16.56 t/s (56 tok, majflt=0) | tg=7.75 t/s (127 tok, majflt=0) | acc=84/167 (50.3%) | mean_len=2.89 | suf=0 df2=0 (draft=40.1ms ctx=8.1ms ver=319.3ms/rd) | lru=90.4% (pf=3.0%, miss=6690, io=377.0ms/tok, rd=8175MB)",
+            "spec_accepted": 84,
+            "spec_drafted": 167,
+            "spec_acc_pct": 50.3,
+            "mean_len": 2.89,
+            "draft_ms": 40.1,
+            "ctx_ms": 8.1,
+            "ver_ms": 319.3,
+            "lru_hit_pct": 90.4,
+            "lru_miss": 6690
+          }
+        ],
+        "output_text": "The transition from 70% to 92% utilization in a distributed storage cluster is not merely a linear increase in load; it is a **phase transition** from a stable, predictable system to an unstable, chaotic one.\n\nHere is the explanation of why p99 latency degrades disproportionately during this shift, followed by two queueing-theory mitigations with their specific trade-off analysis.\n\n---\n\n### Part 1: Why p99 Degrades Disproportionately (The Non-Linearity)\n\nIn queueing theory, latency is a function of utilization $\\rho$ (where $0 \\le"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_turbo_k6_approx",
+      "mode_label": "APPROX Turbo MTP (K=6, MTP-K=4, 16K draft, tau=4.5, latin)",
+      "workload_id": "W2_code",
+      "result": {
+        "label": "spec_mtp_turbo_k6_approx | W2_code",
+        "rc": 0,
+        "wall_s": 48.18,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --mtp-k 4 --mtp-draft-vocab 16384 --hot-head-tau 4.5 --moe-layer-k 6,6,6 --moe-top-p 0.90 --moe-k-min 6 --lookup-max-t 0 --kv-k8v4 --codec latin -n 128 --repeats 2 -p 'Write a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking try_acquire(cost), and blocking acquire(cost, timeout) methods.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.16s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=4, hot_v=16384, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.77s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=latin | had=3 | k8v4=1 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 6.26,
+            "pp_tok": 53,
+            "pp_majflt": 0,
+            "tg_tps": 6.31,
+            "tg_tok": 127,
+            "tg_majflt": 71,
+            "raw": "[qwen4exp+MTP] run 1: pp=6.26 t/s (53 tok, majflt=0) | tg=6.31 t/s (127 tok, majflt=71) | acc=93/149 (62.4%) | mean_len=3.74 | suf=0 df2=0 (draft=30.3ms ctx=6.3ms ver=548.9ms/rd) | lru=79.6% (pf=5.9%, miss=5967, io=331.4ms/tok, rd=7216MB)",
+            "spec_accepted": 93,
+            "spec_drafted": 149,
+            "spec_acc_pct": 62.4,
+            "mean_len": 3.74,
+            "draft_ms": 30.3,
+            "ctx_ms": 6.3,
+            "ver_ms": 548.9,
+            "lru_hit_pct": 79.6,
+            "lru_miss": 5967
+          },
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 2,
+            "pp_tps": 14.32,
+            "pp_tok": 53,
+            "pp_majflt": 0,
+            "tg_tps": 10.85,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp+MTP] run 2: pp=14.32 t/s (53 tok, majflt=0) | tg=10.85 t/s (127 tok, majflt=0) | acc=93/149 (62.4%) | mean_len=3.74 | suf=0 df2=0 (draft=29.4ms ctx=6.5ms ver=302.0ms/rd) | lru=88.8% (pf=2.9%, miss=6538, io=360.9ms/tok, rd=7696MB)",
+            "spec_accepted": 93,
+            "spec_drafted": 149,
+            "spec_acc_pct": 62.4,
+            "mean_len": 3.74,
+            "draft_ms": 29.4,
+            "ctx_ms": 6.5,
+            "ver_ms": 302.0,
+            "lru_hit_pct": 88.8,
+            "lru_miss": 6538
+          }
+        ],
+        "output_text": "```python\nimport time\nimport threading\n\n\nclass TokenBucketRateLimitter:\n    \"\"\"\n    Thread-safe token-bucket rate limiter with:\n    - Monotonic clock refill (time.monotonic)\n    - Configurable burst capacity\n    - Non-blocking try_acquire(cost)\n    - Blocking acquire(cost, timeout)\n    \"\"\"\n\n    def __init__(self, capacity, refill_rate, initial_tokens=None):\n        \"\"\"\n        Args:\n            capacity: Maximum number of tokens (burst capacity).\n            refill_rate: Tokens added per second (float).\n            initial_tokens: Starting token"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_turbo_k6_approx",
+      "mode_label": "APPROX Turbo MTP (K=6, MTP-K=4, 16K draft, tau=4.5, latin)",
+      "workload_id": "W3_json",
+      "result": {
+        "label": "spec_mtp_turbo_k6_approx | W3_json",
+        "rc": 0,
+        "wall_s": 55.98,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --mtp-k 4 --mtp-draft-vocab 16384 --hot-head-tau 4.5 --moe-layer-k 6,6,6 --moe-top-p 0.90 --moe-k-min 6 --lookup-max-t 0 --kv-k8v4 --codec latin -n 128 --repeats 2 -p 'Extract all metrics from this incident report into a single valid JSON object with keys service, region, p99_ms, error_rate_pct, root_cause, and mitigations (array of strings): At 14:22 UTC the eu-west-1 checkout-api service spiked to 842.5 ms p99 latency with a 4.18% HTTP 503 error rate caused by connection pool exhaustion after a Redis failover; operators doubled max_conns to 512 and enabled circuit breaking.'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.12s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=4, hot_v=16384, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.64s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=latin | had=3 | k8v4=1 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 7.96,
+            "pp_tok": 122,
+            "pp_majflt": 0,
+            "tg_tps": 6.57,
+            "tg_tok": 127,
+            "tg_majflt": 41,
+            "raw": "[qwen4exp+MTP] run 1: pp=7.96 t/s (122 tok, majflt=0) | tg=6.57 t/s (127 tok, majflt=41) | acc=99/126 (78.6%) | mean_len=4.54 | suf=0 df2=0 (draft=30.8ms ctx=7.7ms ver=640.3ms/rd) | lru=71.1% (pf=7.1%, miss=8100, io=442.9ms/tok, rd=9150MB)",
+            "spec_accepted": 99,
+            "spec_drafted": 126,
+            "spec_acc_pct": 78.6,
+            "mean_len": 4.54,
+            "draft_ms": 30.8,
+            "ctx_ms": 7.7,
+            "ver_ms": 640.3,
+            "lru_hit_pct": 71.1,
+            "lru_miss": 8100
+          },
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 2,
+            "pp_tps": 17.75,
+            "pp_tok": 122,
+            "pp_majflt": 0,
+            "tg_tps": 12.29,
+            "tg_tok": 127,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp+MTP] run 2: pp=17.75 t/s (122 tok, majflt=0) | tg=12.29 t/s (127 tok, majflt=0) | acc=99/126 (78.6%) | mean_len=4.54 | suf=0 df2=0 (draft=30.9ms ctx=7.8ms ver=318.3ms/rd) | lru=84.2% (pf=3.6%, miss=8852, io=481.5ms/tok, rd=9784MB)",
+            "spec_accepted": 99,
+            "spec_drafted": 126,
+            "spec_acc_pct": 78.6,
+            "mean_len": 4.54,
+            "draft_ms": 30.9,
+            "ctx_ms": 7.8,
+            "ver_ms": 318.3,
+            "lru_hit_pct": 84.2,
+            "lru_miss": 8852
+          }
+        ],
+        "output_text": "```json\n{\n  \"service\": \"checkout-api\",\n  \"region\": \"eu-west-1\",\n  \"p99_ms\": 842.5,\n  \"error_rate_pct\": 4.18,\n  \"root_cause\": \"connection pool exhaustion after a Redis failover\",\n  \"mitigations\": [\n    \"doubled max_conns to 512\",\n    \"enabled circuit breaking\"\n  ]\n}\n```<|im_end|>\n<|endoftext|>import json\nimport re\n\n# The incident report text\nreport = \"\"\"\nAt 1"
+      }
+    }
+  ],
+  "suite_b": [
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV)",
+      "target_ctx": 128,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~128",
+        "rc": 0,
+        "wall_s": 57.98,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (586 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.22s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=0 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 6.67,
+            "pp_tok": 168,
+            "pp_majflt": 0,
+            "tg_tps": 3.26,
+            "tg_tok": 95,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=6.67 t/s (168 tok, majflt=0) | tg=3.26 t/s (95 tok, majflt=0) | attn=105.6ms moe=128.2ms ctrl=30.1ms head=34.5ms | lru=70.2% (pf=6.4%, miss=11802, io=924.2ms/tok, rd=12856MB)",
+            "attn_ms": 105.6,
+            "moe_ms": 128.2,
+            "lru_hit_pct": 70.2,
+            "lru_miss": 11802
+          }
+        ],
+        "output_text": "Based on the provided source excerpt, the exact values from the `TARKH_BENCHMARK_AUDIT_RECORD` are:\n\n*   **deployment_codename**: \"ALPINE-KESTREL-7492\"\n*   **max_ring_buffer_bytes**: 4194304\n*   **failover_port**: 18443\n\nThe surrounding C++ code implements a key-value store interface by including the necessary standard library headers"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV)",
+      "target_ctx": 512,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~512",
+        "rc": 0,
+        "wall_s": 94.36,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (1801 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.26s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=0 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 9.65,
+            "pp_tok": 562,
+            "pp_majflt": 0,
+            "tg_tps": 2.93,
+            "tg_tok": 95,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=9.65 t/s (562 tok, majflt=0) | tg=2.93 t/s (95 tok, majflt=0) | attn=120.2ms moe=135.9ms ctrl=39.8ms head=34.7ms | lru=57.9% (pf=5.1%, miss=20189, io=1339.4ms/tok, rd=19882MB)",
+            "attn_ms": 120.2,
+            "moe_ms": 135.9,
+            "lru_hit_pct": 57.9,
+            "lru_miss": 20189
+          }
+        ],
+        "output_text": "Based strictly on the provided source code and the `TARKH_BENCHMARK_AUDIT_RECORD` comment, here are the requested details:\n\n**Audit Record Details:**\n*   **deployment_codename:** \"ALPINE-KESTREL-7492\"\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Summary of C++ Implementation:**\nThe"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV)",
+      "target_ctx": 1024,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~1024",
+        "rc": 0,
+        "wall_s": 138.17,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (3465 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.35s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=0 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 10.5,
+            "pp_tok": 1071,
+            "pp_majflt": 0,
+            "tg_tps": 2.94,
+            "tg_tok": 95,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=10.50 t/s (1071 tok, majflt=0) | tg=2.94 t/s (95 tok, majflt=0) | attn=122.2ms moe=135.2ms ctrl=36.6ms head=33.4ms | lru=46.2% (pf=4.2%, miss=32464, io=1936.4ms/tok, rd=30297MB)",
+            "attn_ms": 122.2,
+            "moe_ms": 135.2,
+            "lru_hit_pct": 46.2,
+            "lru_miss": 32464
+          }
+        ],
+        "output_text": "**TARKH_BENCHMARK_AUDIT_RECORD values:**\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n**Summary of the surrounding C++ code:**\n\nThe excerpt defines a `PagedKvStore` class within the `qc` namespace that implements a lazy"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV)",
+      "target_ctx": 2048,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~2048",
+        "rc": 0,
+        "wall_s": 236.58,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2816 --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (6793 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.29s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2816 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=0 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 10.39,
+            "pp_tok": 2090,
+            "pp_majflt": 0,
+            "tg_tps": 3.0,
+            "tg_tok": 95,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=10.39 t/s (2090 tok, majflt=0) | tg=3.00 t/s (95 tok, majflt=0) | attn=125.7ms moe=131.3ms ctrl=33.2ms head=34.4ms | lru=32.5% (pf=2.9%, miss=57714, io=3222.7ms/tok, rd=51567MB)",
+            "attn_ms": 125.7,
+            "moe_ms": 131.3,
+            "lru_hit_pct": 32.5,
+            "lru_miss": 57714
+          }
+        ],
+        "output_text": "**TARKH_BENCHMARK_AUDIT_RECORD values:**\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n**Summary of the surrounding C++ code:**\n\nThe excerpt defines a `PagedKvStore` class that manages a lazy, paged key-value cache"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV)",
+      "target_ctx": 4096,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~4096",
+        "rc": 0,
+        "wall_s": 454.32,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 4864 --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (13449 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.27s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=4864 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=0 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 10.32,
+            "pp_tok": 4296,
+            "pp_majflt": 0,
+            "tg_tps": 2.79,
+            "tg_tok": 95,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=10.32 t/s (4296 tok, majflt=0) | tg=2.79 t/s (95 tok, majflt=0) | attn=143.3ms moe=132.3ms ctrl=36.8ms head=33.7ms | lru=19.7% (pf=1.8%, miss=113548, io=6111.7ms/tok, rd=98707MB)",
+            "attn_ms": 143.3,
+            "moe_ms": 132.3,
+            "lru_hit_pct": 19.7,
+            "lru_miss": 113548
+          }
+        ],
+        "output_text": "**TARKH_BENCHMARK_AUDIT_RECORD values:**\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n**Summary of the surrounding C++ code:**\n\nThe excerpt implements a lazy paged KV cache (`PagedKvStore`) that manages per-layer,"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV)",
+      "target_ctx": 8192,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~8192",
+        "rc": 0,
+        "wall_s": 952.65,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 8960 --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (26761 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.31s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=8960 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=0 qsa_k=0 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 9.48,
+            "pp_tok": 8735,
+            "pp_majflt": 0,
+            "tg_tps": 3.45,
+            "tg_tok": 95,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=9.48 t/s (8735 tok, majflt=0) | tg=3.45 t/s (95 tok, majflt=0) | attn=137.1ms moe=80.8ms ctrl=30.0ms head=33.2ms | lru=11.4% (pf=0.4%, miss=226023, io=11858.6ms/tok, rd=192276MB)",
+            "attn_ms": 137.1,
+            "moe_ms": 80.8,
+            "lru_hit_pct": 11.4,
+            "lru_miss": 226023
+          }
+        ],
+        "output_text": "**Deployment codename:** `ALPINE-KESTREL-7492`\n**Max ring buffer bytes:** `4194304`\n**Failover port:** `18443`\n\nThe surrounding C++ code implements a lazy, paged Head-Major KV cache (`PagedKvStore`) that manages hot RAM pages in Q8_0 format and optional cold UFS/NVMe spill pages in Q8"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64)",
+      "target_ctx": 128,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | ctx~128",
+        "rc": 0,
+        "wall_s": 58.34,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (586 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.57s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 6.81,
+            "pp_tok": 168,
+            "pp_majflt": 0,
+            "tg_tps": 3.21,
+            "tg_tok": 95,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=6.81 t/s (168 tok, majflt=0) | tg=3.21 t/s (95 tok, majflt=0) | attn=107.3ms moe=131.8ms ctrl=30.1ms head=33.1ms | lru=70.2% (pf=6.4%, miss=11774, io=926.7ms/tok, rd=12814MB)",
+            "attn_ms": 107.3,
+            "moe_ms": 131.8,
+            "lru_hit_pct": 70.2,
+            "lru_miss": 11774
+          }
+        ],
+        "output_text": "Based strictly on the provided source code and audit record, here are the requested details:\n\n**Deployment Parameters:**\n*   **deployment_codename:** \"ALPINE-KESTREL-7492\"\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Summary of Surrounding C++ Code:**\nThe excerpt defines a header file named `kv_store"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64)",
+      "target_ctx": 512,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | ctx~512",
+        "rc": 0,
+        "wall_s": 92.38,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (1801 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.99s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 9.91,
+            "pp_tok": 562,
+            "pp_majflt": 0,
+            "tg_tps": 3.05,
+            "tg_tok": 95,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=9.91 t/s (562 tok, majflt=0) | tg=3.05 t/s (95 tok, majflt=0) | attn=120.0ms moe=128.4ms ctrl=35.3ms head=34.6ms | lru=57.8% (pf=5.3%, miss=20295, io=1328.8ms/tok, rd=20031MB)",
+            "attn_ms": 120.0,
+            "moe_ms": 128.4,
+            "lru_hit_pct": 57.8,
+            "lru_miss": 20295
+          }
+        ],
+        "output_text": "Based strictly on the provided source code and `TARKH_BENCHMARK_AUDIT_RECORD`, here are the exact values:\n\n*   **deployment_codename:** \"ALPINE-KESTREL-7492\"\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Summary of the surrounding C++ code:**\nThe code defines a `PagedK"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64)",
+      "target_ctx": 1024,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | ctx~1024",
+        "rc": 0,
+        "wall_s": 136.77,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (3465 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.27s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 10.29,
+            "pp_tok": 1071,
+            "pp_majflt": 0,
+            "tg_tps": 3.28,
+            "tg_tok": 95,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=10.29 t/s (1071 tok, majflt=0) | tg=3.28 t/s (95 tok, majflt=0) | attn=110.6ms moe=123.0ms ctrl=29.4ms head=33.2ms | lru=46.2% (pf=4.2%, miss=32453, io=1946.6ms/tok, rd=30278MB)",
+            "attn_ms": 110.6,
+            "moe_ms": 123.0,
+            "lru_hit_pct": 46.2,
+            "lru_miss": 32453
+          }
+        ],
+        "output_text": "**TARKH_BENCHMARK_AUDIT_RECORD values:**\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n**Summary of the surrounding C++ code:**\n\nThe excerpt defines a `PagedKvStore` class within the `qc` namespace that implements a lazy"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64)",
+      "target_ctx": 2048,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | ctx~2048",
+        "rc": 0,
+        "wall_s": 237.22,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2816 --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (6793 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.30s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2816 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 10.26,
+            "pp_tok": 2090,
+            "pp_majflt": 139,
+            "tg_tps": 3.18,
+            "tg_tok": 95,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=10.26 t/s (2090 tok, majflt=139) | tg=3.18 t/s (95 tok, majflt=0) | attn=118.7ms moe=125.1ms ctrl=28.9ms head=32.9ms | lru=32.4% (pf=2.9%, miss=57896, io=3234.5ms/tok, rd=51718MB)",
+            "attn_ms": 118.7,
+            "moe_ms": 125.1,
+            "lru_hit_pct": 32.4,
+            "lru_miss": 57896
+          }
+        ],
+        "output_text": "**TARKH_BENCHMARK_AUDIT_RECORD values:**\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n**Summary of the surrounding C++ code:**\n\nThe excerpt defines a `PagedKvStore` class that manages a lazy, paged Head-Major"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64)",
+      "target_ctx": 4096,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | ctx~4096",
+        "rc": 0,
+        "wall_s": 441.99,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 4864 --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (13449 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.31s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=4864 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 10.54,
+            "pp_tok": 4296,
+            "pp_majflt": 0,
+            "tg_tps": 3.1,
+            "tg_tok": 95,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=10.54 t/s (4296 tok, majflt=0) | tg=3.10 t/s (95 tok, majflt=0) | attn=121.2ms moe=125.8ms ctrl=33.5ms head=33.4ms | lru=19.7% (pf=1.8%, miss=113719, io=6098.8ms/tok, rd=98862MB)",
+            "attn_ms": 121.2,
+            "moe_ms": 125.8,
+            "lru_hit_pct": 19.7,
+            "lru_miss": 113719
+          }
+        ],
+        "output_text": "**TARKH_BENCHMARK_AUDIT_RECORD values:**\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n**Summary of the surrounding C++ code:**\n\nThe excerpt defines a `PagedKvStore` class that manages a lazy, paged Head-Major"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64)",
+      "target_ctx": 8192,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | ctx~8192",
+        "rc": 0,
+        "wall_s": 857.64,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 8960 --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (26761 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.39s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=8960 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp",
+            "run_idx": 1,
+            "pp_tps": 10.56,
+            "pp_tok": 8735,
+            "pp_majflt": 0,
+            "tg_tps": 3.53,
+            "tg_tok": 95,
+            "tg_majflt": 0,
+            "raw": "[qwen4exp] run 1: pp=10.56 t/s (8735 tok, majflt=0) | tg=3.53 t/s (95 tok, majflt=0) | attn=126.6ms moe=81.8ms ctrl=32.3ms head=33.5ms | lru=11.3% (pf=0.4%, miss=227259, io=11950.4ms/tok, rd=193266MB)",
+            "attn_ms": 126.6,
+            "moe_ms": 81.8,
+            "lru_hit_pct": 11.3,
+            "lru_miss": 227259
+          }
+        ],
+        "output_text": "**TARKH_BENCHMARK_AUDIT_RECORD values:**\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n**Summary of the surrounding C++ code:**\n\nThe `PagedKvStore` class implements a lazy, paged Head-Major KV cache for a"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_lossless_k8v4_qsa64",
+      "mode_label": "Lossless 0-ULP MTP (K=8, K8V4+QSA64)",
+      "target_ctx": 128,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_mtp_lossless_k8v4_qsa64 | ctx~128",
+        "rc": 0,
+        "wall_s": 51.99,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (586 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.21s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=8, hot_v=32768, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.26s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 6.95,
+            "pp_tok": 168,
+            "pp_majflt": 0,
+            "tg_tps": 3.98,
+            "tg_tok": 95,
+            "tg_majflt": 56,
+            "raw": "[qwen4exp+MTP] run 1: pp=6.95 t/s (168 tok, majflt=0) | tg=3.98 t/s (95 tok, majflt=56) | acc=69/122 (56.6%) | mean_len=3.52 | suf=0 df2=0 (draft=58.1ms ctx=9.5ms ver=800.2ms/rd) | lru=65.4% (pf=4.3%, miss=13036, io=893.5ms/tok, rd=12806MB)",
+            "spec_accepted": 69,
+            "spec_drafted": 122,
+            "spec_acc_pct": 56.6,
+            "mean_len": 3.52,
+            "draft_ms": 58.1,
+            "ctx_ms": 9.5,
+            "ver_ms": 800.2,
+            "lru_hit_pct": 65.4,
+            "lru_miss": 13036
+          }
+        ],
+        "output_text": "Based strictly on the provided source code and audit record, here are the requested details:\n\n**Deployment Parameters:**\n*   **deployment_codename:** \"ALPINE-KESTREL-7492\"\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Summary of Surrounding C++ Code:**\nThe excerpt defines a header file named `kv_store"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_lossless_k8v4_qsa64",
+      "mode_label": "Lossless 0-ULP MTP (K=8, K8V4+QSA64)",
+      "target_ctx": 512,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_mtp_lossless_k8v4_qsa64 | ctx~512",
+        "rc": 0,
+        "wall_s": 81.31,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (1801 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.19s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=8, hot_v=32768, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.20s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 9.63,
+            "pp_tok": 562,
+            "pp_majflt": 0,
+            "tg_tps": 4.97,
+            "tg_tok": 95,
+            "tg_majflt": 59,
+            "raw": "[qwen4exp+MTP] run 1: pp=9.63 t/s (562 tok, majflt=0) | tg=4.97 t/s (95 tok, majflt=59) | acc=74/99 (74.7%) | mean_len=4.52 | suf=0 df2=0 (draft=44.7ms ctx=10.0ms ver=794.0ms/rd) | lru=47.5% (pf=3.8%, miss=21432, io=1299.6ms/tok, rd=19816MB)",
+            "spec_accepted": 74,
+            "spec_drafted": 99,
+            "spec_acc_pct": 74.7,
+            "mean_len": 4.52,
+            "draft_ms": 44.7,
+            "ctx_ms": 10.0,
+            "ver_ms": 794.0,
+            "lru_hit_pct": 47.5,
+            "lru_miss": 21432
+          }
+        ],
+        "output_text": "Based strictly on the provided source code and `TARKH_BENCHMARK_AUDIT_RECORD`, here are the exact values:\n\n*   **deployment_codename:** \"ALPINE-KESTREL-7492\"\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Summary of the surrounding C++ code:**\nThe code defines a `PagedK"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_lossless_k8v4_qsa64",
+      "mode_label": "Lossless 0-ULP MTP (K=8, K8V4+QSA64)",
+      "target_ctx": 1024,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_mtp_lossless_k8v4_qsa64 | ctx~1024",
+        "rc": 0,
+        "wall_s": 127.74,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2048 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (3465 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.19s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=8, hot_v=32768, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.21s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2048 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 10.37,
+            "pp_tok": 1071,
+            "pp_majflt": 0,
+            "tg_tps": 4.61,
+            "tg_tok": 95,
+            "tg_majflt": 82,
+            "raw": "[qwen4exp+MTP] run 1: pp=10.37 t/s (1071 tok, majflt=0) | tg=4.61 t/s (95 tok, majflt=82) | acc=74/99 (74.7%) | mean_len=4.52 | suf=0 df2=0 (draft=49.2ms ctx=11.7ms ver=805.2ms/rd) | lru=38.2% (pf=3.1%, miss=33495, io=1911.5ms/tok, rd=30147MB)",
+            "spec_accepted": 74,
+            "spec_drafted": 99,
+            "spec_acc_pct": 74.7,
+            "mean_len": 4.52,
+            "draft_ms": 49.2,
+            "ctx_ms": 11.7,
+            "ver_ms": 805.2,
+            "lru_hit_pct": 38.2,
+            "lru_miss": 33495
+          }
+        ],
+        "output_text": "**TARKH_BENCHMARK_AUDIT_RECORD values:**\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n**Summary of the surrounding C++ code:**\n\nThe excerpt defines a `PagedKvStore` class within the `qc` namespace that manages a lazy"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_lossless_k8v4_qsa64",
+      "mode_label": "Lossless 0-ULP MTP (K=8, K8V4+QSA64)",
+      "target_ctx": 2048,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_mtp_lossless_k8v4_qsa64 | ctx~2048",
+        "rc": 0,
+        "wall_s": 232.11,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 2816 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (6793 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.18s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=8, hot_v=32768, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.23s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=2816 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 10.3,
+            "pp_tok": 2090,
+            "pp_majflt": 0,
+            "tg_tps": 3.75,
+            "tg_tok": 95,
+            "tg_majflt": 80,
+            "raw": "[qwen4exp+MTP] run 1: pp=10.30 t/s (2090 tok, majflt=0) | tg=3.75 t/s (95 tok, majflt=80) | acc=73/102 (71.6%) | mean_len=4.32 | suf=0 df2=0 (draft=51.9ms ctx=11.9ms ver=839.8ms/rd) | lru=26.4% (pf=2.1%, miss=58981, io=3183.6ms/tok, rd=51638MB)",
+            "spec_accepted": 73,
+            "spec_drafted": 102,
+            "spec_acc_pct": 71.6,
+            "mean_len": 4.32,
+            "draft_ms": 51.9,
+            "ctx_ms": 11.9,
+            "ver_ms": 839.8,
+            "lru_hit_pct": 26.4,
+            "lru_miss": 58981
+          }
+        ],
+        "output_text": "**TARKH_BENCHMARK_AUDIT_RECORD values:**\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n**Summary of the surrounding C++ code:**\n\nThe excerpt defines a `PagedKvStore` class that manages a lazy, paged Head-Major"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_lossless_k8v4_qsa64",
+      "mode_label": "Lossless 0-ULP MTP (K=8, K8V4+QSA64)",
+      "target_ctx": 4096,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_mtp_lossless_k8v4_qsa64 | ctx~4096",
+        "rc": 0,
+        "wall_s": 440.77,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 4864 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (13449 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.18s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=8, hot_v=32768, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.24s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=4864 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 10.58,
+            "pp_tok": 4296,
+            "pp_majflt": 0,
+            "tg_tps": 3.07,
+            "tg_tok": 95,
+            "tg_majflt": 86,
+            "raw": "[qwen4exp+MTP] run 1: pp=10.58 t/s (4296 tok, majflt=0) | tg=3.07 t/s (95 tok, majflt=86) | acc=73/102 (71.6%) | mean_len=4.32 | suf=0 df2=0 (draft=49.7ms ctx=13.7ms ver=798.4ms/rd) | lru=15.6% (pf=1.3%, miss=114797, io=6101.5ms/tok, rd=98751MB)",
+            "spec_accepted": 73,
+            "spec_drafted": 102,
+            "spec_acc_pct": 71.6,
+            "mean_len": 4.32,
+            "draft_ms": 49.7,
+            "ctx_ms": 13.7,
+            "ver_ms": 798.4,
+            "lru_hit_pct": 15.6,
+            "lru_miss": 114797
+          }
+        ],
+        "output_text": "**TARKH_BENCHMARK_AUDIT_RECORD values:**\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n**Summary of the surrounding C++ code:**\n\nThe excerpt defines a `PagedKvStore` class that manages a lazy, paged Head-Major"
+      }
+    },
+    {
+      "mode_id": "spec_mtp_lossless_k8v4_qsa64",
+      "mode_label": "Lossless 0-ULP MTP (K=8, K8V4+QSA64)",
+      "target_ctx": 8192,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_mtp_lossless_k8v4_qsa64 | ctx~8192",
+        "rc": 0,
+        "wall_s": 882.55,
+        "cmd_display": "./quanta_core_bin -m /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf --ram-reserve-mib 7800 --no-tmac -t 4 -c 8960 --draft-model /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf --spec-k 5 --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '<NON_REPETITIVE_CORPUS_PROMPT (26761 chars)>'",
+        "loaded_lines": [
+          "quanta_core [qwen4exp] loaded native MTP drafter /home/admin/models/qwen4-35b/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf in 0.19s (spec_k=5, min_p=0.35, q2_sym=0, vq16=0, had=0, k=8, hot_v=32768, packed=14)",
+          "quanta_core [qwen4exp] loaded /home/admin/models/qwen4-35b/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf (15.42 GiB) in 3.24s | threads=4 | L=40 E=256 K=8 | vq16=0 gemq=0 | ctx=8960 | pin=455M lru=7128M (8401 slots) vk_lock=0M | PLE=1 (16M) | embd=4M | codec=full | had=3 | k8v4=1 qsa_k=64 | lookup=0 | E3=0 | DF2=0 | prepack=0 pack_q4=344 | adreno=0"
+        ],
+        "runs": [
+          {
+            "tag": "qwen4exp+MTP",
+            "run_idx": 1,
+            "pp_tps": 10.54,
+            "pp_tok": 8735,
+            "pp_majflt": 0,
+            "tg_tps": 1.91,
+            "tg_tok": 95,
+            "tg_majflt": 139,
+            "raw": "[qwen4exp+MTP] run 1: pp=10.54 t/s (8735 tok, majflt=0) | tg=1.91 t/s (95 tok, majflt=139) | acc=74/99 (74.7%) | mean_len=4.52 | suf=0 df2=0 (draft=66.8ms ctx=21.9ms ver=708.6ms/rd) | lru=8.7% (pf=0.3%, miss=227797, io=11926.0ms/tok, rd=193171MB)",
+            "spec_accepted": 74,
+            "spec_drafted": 99,
+            "spec_acc_pct": 74.7,
+            "mean_len": 4.52,
+            "draft_ms": 66.8,
+            "ctx_ms": 21.9,
+            "ver_ms": 708.6,
+            "lru_hit_pct": 8.7,
+            "lru_miss": 227797
+          }
+        ],
+        "output_text": "**TARKH_BENCHMARK_AUDIT_RECORD values:**\n\n- **deployment_codename:** `ALPINE-KESTREL-7492`\n- **max_ring_buffer_bytes:** `4194304`\n- **failover_port:** `18443`\n\n**Summary of the surrounding C++ code:**\n\nThe `PagedKvStore` class implements a lazy, paged Head-Major KV cache for transformer"
+      }
+    }
+  ]
+}

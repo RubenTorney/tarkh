@@ -15,9 +15,12 @@ class ChatMessage {
     this.isStreaming = false,
     this.isError = false,
     this.inContext = false,
+    this.isCompacted = false,
     this.stats,
     this.cachedTokens,
     this.promptTokens,
+    this.completionTokens,
+    this.finishReason,
   });
 
   final String id;
@@ -33,8 +36,13 @@ class ChatMessage {
   final bool isStreaming;
   final bool isError;
   final bool inContext;
+  final bool isCompacted;
   final int? cachedTokens;
   final int? promptTokens;
+  final int? completionTokens;
+  final String? finishReason;
+
+  bool get isTruncated => finishReason == 'length';
 
   /// KV prompt cache hit ratio in [0.0, 1.0], or null if no tokens were reused.
   double? get cacheHitRatio {
@@ -64,9 +72,12 @@ class ChatMessage {
           .toList(),
       isError: map['isError'] as bool? ?? false,
       inContext: map['inContext'] as bool? ?? false,
+      isCompacted: map['isCompacted'] as bool? ?? false,
       stats: map['stats'] as String?,
       cachedTokens: (map['cachedTokens'] as num?)?.toInt(),
       promptTokens: (map['promptTokens'] as num?)?.toInt(),
+      completionTokens: (map['completionTokens'] as num?)?.toInt(),
+      finishReason: map['finishReason'] as String?,
     );
   }
 
@@ -83,11 +94,18 @@ class ChatMessage {
       'webSources': webSources.map((src) => src.toJson()).toList(),
     if (isError) 'isError': true,
     if (inContext) 'inContext': true,
+    if (isCompacted) 'isCompacted': true,
     if (stats != null) 'stats': stats,
     if (cachedTokens != null && cachedTokens! > 0) 'cachedTokens': cachedTokens,
     if (promptTokens != null && promptTokens! > 0) 'promptTokens': promptTokens,
+    if (completionTokens != null && completionTokens! > 0)
+      'completionTokens': completionTokens,
+    if (finishReason != null && finishReason!.isNotEmpty)
+      'finishReason': finishReason,
   };
   final String? stats;
+
+  static const _sentinel = Object();
 
   ChatMessage copyWith({
     String? text,
@@ -97,9 +115,12 @@ class ChatMessage {
     bool? isStreaming,
     bool? isError,
     bool? inContext,
+    bool? isCompacted,
     String? stats,
-    int? cachedTokens,
-    int? promptTokens,
+    Object? cachedTokens = _sentinel,
+    Object? promptTokens = _sentinel,
+    Object? completionTokens = _sentinel,
+    Object? finishReason = _sentinel,
   }) {
     return ChatMessage(
       id: id,
@@ -112,9 +133,20 @@ class ChatMessage {
       isStreaming: isStreaming ?? this.isStreaming,
       isError: isError ?? this.isError,
       inContext: inContext ?? this.inContext,
+      isCompacted: isCompacted ?? this.isCompacted,
       stats: stats ?? this.stats,
-      cachedTokens: cachedTokens ?? this.cachedTokens,
-      promptTokens: promptTokens ?? this.promptTokens,
+      cachedTokens: identical(cachedTokens, _sentinel)
+          ? this.cachedTokens
+          : cachedTokens as int?,
+      promptTokens: identical(promptTokens, _sentinel)
+          ? this.promptTokens
+          : promptTokens as int?,
+      completionTokens: identical(completionTokens, _sentinel)
+          ? this.completionTokens
+          : completionTokens as int?,
+      finishReason: identical(finishReason, _sentinel)
+          ? this.finishReason
+          : finishReason as String?,
     );
   }
 }

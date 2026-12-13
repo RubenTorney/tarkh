@@ -10,16 +10,20 @@ import '../../../data/services/speech_input.dart';
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/attachment.dart';
 import '../../../domain/models/chat_message.dart';
+import '../../../domain/models/chat_settings.dart';
+import '../../../domain/models/model_catalog.dart';
 import '../../../domain/models/peer_pairing.dart';
 import '../../core/markdown_view.dart';
 import '../../core/quanta_motion.dart';
 import '../../core/quanta_theme.dart';
+import '../../widgets/tarkh_toast.dart';
 import '../bench/bench_sheet.dart';
 import '../bench/context_bench_sheet.dart';
 import '../browser/browser_use_sheet.dart';
 import '../image/image_studio_sheet.dart';
 import '../models/engine_sheet.dart';
 import '../models/handoff_sheet.dart';
+import '../models/model_library_sheet.dart';
 import '../settings/language_picker_sheet.dart';
 import '../settings/settings_sheet.dart';
 import 'chat_view_model.dart';
@@ -165,25 +169,47 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         if (mounted) _showSnack(notice);
       });
     }
-    if (vm.messages.isNotEmpty) {
+    final compactNotice = vm.consumeCompactionNotice();
+    if (compactNotice != null && compactNotice.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!_scrollCtrl.hasClients) return;
+        if (mounted) _showSnack(compactNotice);
+      });
+    }
+    if (vm.messages.isEmpty) {
+      if (_showScrollDown) setState(() => _showScrollDown = false);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_scrollCtrl.hasClients) return;
         final dist = _scrollCtrl.position.maxScrollExtent - _scrollCtrl.offset;
         // Never yank the user away if they intentionally scrolled up to read earlier messages.
         if (dist < 140) {
+          if (_showScrollDown) setState(() => _showScrollDown = false);
           _scrollCtrl.animateTo(
             _scrollCtrl.position.maxScrollExtent,
             duration: const Duration(milliseconds: 160),
             curve: Curves.easeOutCubic,
           );
+        } else if (!_showScrollDown) {
+          setState(() => _showScrollDown = true);
         }
       });
     }
   }
 
-  void _showSnack(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+  void _showSnack(
+    String msg, {
+    bool isError = false,
+    String? actionLabel,
+    VoidCallback? onAction,
+    Duration? duration,
+  }) {
+    showTarkhToast(
+      context,
+      msg,
+      isError: isError,
+      actionLabel: actionLabel,
+      onAction: onAction,
+      duration: duration,
     );
   }
 
@@ -201,7 +227,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         _speechId = null;
         _speechStopping = false;
       });
-      if (update.error case final error?) _showSnack(error);
+      if (update.error case final error?) _showSnack(error, isError: true);
     }
   }
 
@@ -235,6 +261,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                 'Dictation is unavailable.',
                 'La dictée est indisponible.',
               ),
+          isError: true,
         );
       }
     }
@@ -303,7 +330,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         );
       }
     } catch (err) {
-      if (mounted) _showSnack(err.toString());
+      if (mounted) _showSnack(err.toString(), isError: true);
     } finally {
       _pickingAttachment = false;
     }
@@ -381,12 +408,13 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
               error is PlatformException
                   ? error.message ?? error.code
                   : error.toString(),
+              isError: true,
             );
           }
         }
       }
     } catch (error) {
-      if (mounted) _showSnack(error.toString());
+      if (mounted) _showSnack(error.toString(), isError: true);
     } finally {
       _pickingAttachment = false;
     }
@@ -396,14 +424,18 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     _cancelSpeech();
     HapticFeedback.selectionClick();
     final vm = widget.viewModel;
-    final visionStatus = vm.visionStatus;
-    final visionDisabled = !vm.effectiveVisionActive;
     showQuantaModalSheet<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
+        builder: (ctx, setSheetState) => ListenableBuilder(
+          listenable: vm,
+          builder: (ctx, _) {
           final qc = Theme.of(ctx).extension<QuantaColors>()!;
           final primary = Theme.of(ctx).colorScheme.primary;
+          final curVisionStatus = vm.visionStatus;
+          final curVisionDisabled = !vm.effectiveVisionActive;
+          final missingVision = vm.missingVisionCompanion;
+          final dlVision = vm.isDownloadingVision ? vm.bundleDownloadProgress : null;
           return SafeArea(
             top: false,
             child: Padding(
@@ -414,16 +446,21 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                 children: [
                   QuantaSheetHeader(
                     title: context.tr('Attach to message', 'Joindre au message'),
-                    subtitle: visionDisabled
-                        ? (visionStatus == VisionAvailability.availableOff
+                    subtitle: curVisionDisabled
+                        ? (curVisionStatus == VisionAvailability.availableOff
                             ? context.tr(
                                 'Vision paused — enable Vision to send photos',
                                 'Vision en pause — activez Vision pour envoyer des photos',
                               )
+                            : missingVision != null
+                            ? context.tr(
+                                'Vision module (${missingVision.sizeLabelFor(vm.settings.language)}) required for photos',
+                                'Module Vision (${missingVision.sizeLabelFor(vm.settings.language)}) requis pour les photos',
+                              )
                             : vm.isLocalQuantaCoreTextOnly
                             ? context.tr(
-                                'This Quanta Core model runs text-only — use Qwen4 + mmproj, a standard VLM GGUF, or a remote server',
-                                'Ce modèle Quanta Core tourne en texte seul — utilisez Qwen4 + mmproj, un VLM GGUF standard ou un serveur distant',
+                                'This model runs text-only — switch to Qwen4 + Vision or a VLM',
+                                'Ce modèle est texte seul — utilisez Qwen4 + Vision ou un VLM',
                               )
                             : context.tr(
                                 'Text-only model — import an mmproj projector for photos',
@@ -436,7 +473,109 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                     closeTooltip: context.tr('Close', 'Fermer'),
                   ),
                   const SizedBox(height: 14),
-                  if (!visionDisabled) ...[
+                  if (curVisionDisabled && missingVision != null) ...[
+                    Container(
+                      key: const Key('attach_download_vision_card'),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: qc.surfaceElevated,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: primary.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.visibility_outlined,
+                                size: 18,
+                                color: primary,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      context.tr(
+                                        'Install Vision module',
+                                        'Installer le module Vision',
+                                      ),
+                                      style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${missingVision.fileName} · ${missingVision.sizeLabelFor(vm.settings.language)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: 'monospace',
+                                        fontSize: 12,
+                                        color: qc.mutedText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          if (dlVision != null) ...[
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(99),
+                              child: LinearProgressIndicator(
+                                value: dlVision.overallFraction > 0
+                                    ? dlVision.overallFraction.clamp(0.0, 1.0)
+                                    : null,
+                                minHeight: 5,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '${(dlVision.overallFraction * 100).round()}%'
+                                    '${dlVision.bytesPerSecond != null && dlVision.bytesPerSecond! > 0 ? ' · ${(dlVision.bytesPerSecond! / (1024 * 1024)).toStringAsFixed(1)} MB/s' : ''}',
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 12,
+                                      color: qc.mutedText,
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () =>
+                                      unawaited(vm.cancelBundleDownload()),
+                                  child: Text(context.tr('Cancel', 'Annuler')),
+                                ),
+                              ],
+                            ),
+                          ] else
+                            FilledButton.icon(
+                              key: const Key('attach_download_vision_btn'),
+                              onPressed: vm.isDownloadingBundle || vm.isLoading
+                                  ? null
+                                  : () => unawaited(vm.downloadVisionModule()),
+                              icon: const Icon(Icons.download_rounded, size: 17),
+                              label: Text(
+                                context.tr(
+                                  'Download & enable (${missingVision.sizeLabelFor(vm.settings.language)})',
+                                  'Télécharger et activer (${missingVision.sizeLabelFor(vm.settings.language)})',
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (!curVisionDisabled) ...[
                     QuantaEntrance(
                       delay: const Duration(milliseconds: 20),
                       child: Container(
@@ -457,17 +596,21 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                   color: qc.ok,
                                 ),
                                 const SizedBox(width: 6),
-                                Text(
-                                  context.tr(
-                                    'ON-DEVICE PHOTO COMPRESSION',
-                                    'COMPRESSION PHOTO LOCALE',
-                                  ),
-                                  style: TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 0.4,
-                                    color: qc.mutedText,
+                                Expanded(
+                                  child: Text(
+                                    context.tr(
+                                      'ON-DEVICE PHOTO COMPRESSION',
+                                      'COMPRESSION PHOTO LOCALE',
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.4,
+                                      color: qc.mutedText,
+                                    ),
                                   ),
                                 ),
                               ],
@@ -485,6 +628,9 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                       ),
                                       child: QuantaPressScale(
                                         haptic: true,
+                                        semanticLabel: p.label(ctx),
+                                        semanticSelected: _photoPreset == p,
+                                        semanticToggled: _photoPreset == p,
                                         onTap: () {
                                           setState(() => _photoPreset = p);
                                           setSheetState(() {});
@@ -513,7 +659,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                             maxLines: 1,
                                             overflow: TextOverflow.ellipsis,
                                             style: TextStyle(
-                                              fontSize: 11,
+                                              fontSize: 12,
                                               fontWeight: FontWeight.w600,
                                               color: _photoPreset == p
                                                   ? Theme.of(ctx)
@@ -591,7 +737,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                   'Take a photo',
                                   'Photo / Caméra',
                                 ),
-                                subtitle: visionDisabled
+                                subtitle: curVisionDisabled
                                     ? context.tr(
                                         'Requires Vision',
                                         'Vision requise',
@@ -600,7 +746,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                         'Local vision',
                                         'Vision locale',
                                       ),
-                                enabled: !visionDisabled,
+                                enabled: !curVisionDisabled,
                                 onTap: () {
                                   Navigator.pop(ctx);
                                   _pickImage(ImageSource.camera);
@@ -635,25 +781,30 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                   QuantaEntrance(
                     delay: const Duration(milliseconds: 70),
                     child: _SheetActionCard(
-                      icon: visionStatus == VisionAvailability.active
+                      icon: curVisionStatus == VisionAvailability.active
                           ? Icons.photo_library_outlined
-                          : visionStatus == VisionAvailability.availableOff
+                          : curVisionStatus == VisionAvailability.availableOff
                           ? Icons.visibility_off_outlined
                           : Icons.hide_image_outlined,
                       title: context.tr(
                         'Choose from gallery',
                         'Image depuis la galerie',
                       ),
-                      subtitle: visionDisabled
-                          ? (visionStatus == VisionAvailability.availableOff
+                      subtitle: curVisionDisabled
+                          ? (curVisionStatus == VisionAvailability.availableOff
                               ? context.tr(
                                   'Tap Vision in the bar to enable',
                                   'Activez Vision dans la barre',
                                 )
+                              : missingVision != null
+                              ? context.tr(
+                                  'Download the Vision module above first',
+                                  'Téléchargez d’abord le module Vision ci-dessus',
+                                )
                               : vm.isLocalQuantaCoreTextOnly
                               ? context.tr(
-                                  'Requires a standard VLM GGUF or remote Vision server',
-                                  'Nécessite un VLM GGUF standard ou un serveur Vision distant',
+                                  'Requires Qwen4 + Vision, a VLM GGUF, or remote server',
+                                  'Nécessite Qwen4 + Vision, un VLM GGUF ou un serveur distant',
                                 )
                               : context.tr(
                                   'Import an mmproj projector in Models',
@@ -663,7 +814,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                               'Smart resize for fast local vision prefill',
                               'Redimensionnement rapide pour la vision locale',
                             ),
-                      enabled: !visionDisabled,
+                      enabled: !curVisionDisabled,
                       onTap: () {
                         Navigator.pop(ctx);
                         _pickImage(ImageSource.gallery);
@@ -683,13 +834,15 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                         selected: vm.settings.think,
                         label: Text(
                           vm.settings.think
-                              ? context.tr('Think: On', 'Réflexion : On')
-                              : context.tr('Think: Off', 'Réflexion : Off'),
+                              ? context.tr('Think: On', 'Réflexion : activée')
+                              : context.tr(
+                                  'Think: Off',
+                                  'Réflexion : désactivée',
+                                ),
                           style: const TextStyle(fontSize: 12),
                         ),
                         onSelected: (v) {
                           vm.updateSettings(vm.settings.copyWith(think: v));
-                          setSheetState(() {});
                         },
                       ),
                       FilterChip(
@@ -703,7 +856,29 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                         ),
                         onSelected: (v) {
                           vm.updateSettings(
-                            vm.settings.copyWith(webSearch: v),
+                            vm.settings.copyWith(
+                              webSearch: v,
+                              deepResearch: v ? vm.settings.deepResearch : false,
+                            ),
+                          );
+                          setSheetState(() {});
+                        },
+                      ),
+                      FilterChip(
+                        key: const Key('tool_strip_deep_research'),
+                        visualDensity: VisualDensity.compact,
+                        showCheckmark: false,
+                        selected: vm.settings.deepResearch,
+                        label: Text(
+                          context.tr('Deep Research', 'Deep Research'),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        onSelected: (v) {
+                          vm.updateSettings(
+                            vm.settings.copyWith(
+                              webSearch: v ? true : vm.settings.webSearch,
+                              deepResearch: v,
+                            ),
                           );
                           setSheetState(() {});
                         },
@@ -727,6 +902,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
             ),
           );
         },
+        ),
       ),
     );
   }
@@ -762,7 +938,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         );
       }
     } catch (err) {
-      if (mounted) _showSnack(err.toString());
+      if (mounted) _showSnack(err.toString(), isError: true);
     }
   }
 
@@ -886,6 +1062,37 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     );
   }
 
+  void _openQuickModelSwitcher() {
+    final vm = widget.viewModel;
+    final hasQuickLocal =
+        vm.settings.useEmbedded && vm.installedBaseModels.isNotEmpty;
+    final hasQuickRemote =
+        !vm.settings.useEmbedded && vm.remoteModels.length > 1;
+    if (!hasQuickLocal && !hasQuickRemote) {
+      _openModels();
+      return;
+    }
+    _cancelSpeech();
+    HapticFeedback.selectionClick();
+    showQuantaModalSheet<void>(
+      context: context,
+      builder: (_) => _QuickModelSwitcherSheet(
+        viewModel: vm,
+        onOpenFullHub: _openModels,
+      ),
+    );
+  }
+
+  Future<void> _downloadAndLoadBestModel(CatalogModel model) async {
+    final vm = widget.viewModel;
+    final res = await vm.downloadCatalogBundle(model);
+    if (!mounted || res == null || !res.ok) return;
+    final installed = model.matchInstalled(vm.localFiles);
+    if (installed != null) {
+      await vm.loadModel(installed);
+    }
+  }
+
   void _openHandoff() {
     _cancelSpeech();
     HapticFeedback.selectionClick();
@@ -1004,7 +1211,6 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     HapticFeedback.selectionClick();
     showQuantaModalSheet<void>(
       context: context,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       showDragHandle: widget.viewModel.canBenchmarkContext,
       builder: (_) => widget.viewModel.canBenchmarkContext
           ? ContextBenchSheet(viewModel: widget.viewModel)
@@ -1082,12 +1288,12 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                           child: Container(
                             width: 3,
                             decoration: BoxDecoration(
-                              color: const Color(0xFF2D6A4F).withValues(
+                              color: qc.ok.withValues(
                                 alpha: (1.0 - arriveT).clamp(0.0, 0.9),
                               ),
                               boxShadow: [
                                 BoxShadow(
-                                  color: const Color(0xFF2D6A4F).withValues(
+                                  color: qc.ok.withValues(
                                     alpha: 0.35 * (1.0 - arriveT),
                                   ),
                                   blurRadius: 16,
@@ -1108,354 +1314,568 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                 constraints: const BoxConstraints(maxWidth: 860),
                 child: Column(
               children: [
-                // Ultra-clean single-row Apple/ChatGPT top bar
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 4, 6, 4),
-                  child: Row(
-                    children: [
-                      if (vm.hasChatArchive)
-                        IconButton(
-                          tooltip: context.tr('Chats', 'Discussions'),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: _openHistory,
-                          icon: const Icon(Icons.menu_rounded, size: 22),
-                        ),
-                      Expanded(
-                        child: InkWell(
-                          onTap: vm.initialized ? _openModels : null,
-                          borderRadius: BorderRadius.circular(14),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 4,
-                            ),
-                            child: Row(
-                              children: [
-                                _TarkhAvatar(size: 28, radius: 8),
-                                const SizedBox(width: 9),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Flexible(
-                                            child: Text(
-                                              'Tarkh',
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 15.5,
-                                                fontWeight: FontWeight.w700,
-                                                letterSpacing: -0.3,
-                                                color: scheme.onSurface,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            width: 6.5,
-                                            height: 6.5,
-                                            decoration: BoxDecoration(
-                                              shape: BoxShape.circle,
-                                              color: vm.isLoading
-                                                  ? scheme.primary
-                                                  : isConnected
-                                                  ? qc.ok
-                                                  : qc.mutedText.withValues(
-                                                      alpha: 0.45,
-                                                    ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 2),
-                                          Icon(
-                                            Icons.keyboard_arrow_down_rounded,
-                                            size: 16,
-                                            color: qc.mutedText,
-                                          ),
-                                        ],
-                                      ),
-                                      Row(
-                                        children: [
-                                          Flexible(
-                                            child: Text(
-                                              vm.announcedModel,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                fontSize: 11.5,
-                                                color: qc.mutedText,
-                                                height: 1.15,
-                                              ),
-                                            ),
-                                          ),
-                                          if (isConnected) ...[
-                                            const SizedBox(width: 5),
-                                            _VisionStatusBadge(
-                                              status: vm.visionStatus,
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
+                // Breathable Swiss-monochrome header:
+                // - On compact screens (<640dp): 2 clean tiers so Brand + Actions never crush
+                //   the active model name into "Q…", and the full active model pill sits
+                //   comfortably on Row 2 with status dot, format tag, and model-picker chevron.
+                // - On wide screens (>=640dp): spacious single-row layout.
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final maxW = constraints.maxWidth;
+                    final isCompactTop = maxW < 640;
+                    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+                    final neededForExtras = vm.hasChatArchive ? 420.0 : 380.0;
+                    final showExtraTopActions =
+                        maxW >= neededForExtras && textScale <= 1.15;
+                    const iconSide = 44.0;
+                    final statusColor = vm.isLoading
+                        ? scheme.primary
+                        : isConnected
+                        ? qc.ok
+                        : vm.engineError != null
+                        ? qc.err
+                        : qc.mutedText.withValues(alpha: 0.45);
+                    final localModel = vm.settings.useEmbedded
+                        ? vm.localModel
+                        : null;
+                    final fmtExt = (localModel?.formatExtension ?? '')
+                        .toUpperCase();
+                    final isNativeFmt = fmtExt == '.TARKH';
+                    final showVisionInBar =
+                        isConnected &&
+                        vm.visionStatus == VisionAvailability.active;
+                    final cleanPillName = vm.settings.useEmbedded
+                        ? stripModelFileExtension(
+                            vm.isLoading
+                                ? (vm.localModel?.displayName ??
+                                      vm.announcedModel)
+                                : vm.announcedModel,
+                          )
+                        : vm.announcedModel;
+                    final modelPillLabel = isConnected
+                        ? '$cleanPillName · ${vm.activeContextLabel}'
+                        : vm.isLoading
+                        ? cleanPillName
+                        : vm.announcedModel;
+
+                    Widget buildBrandTitle() => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _TarkhAvatar(size: 26, radius: 7.5),
+                        const SizedBox(width: 7),
+                        Flexible(
+                          child: Text(
+                            'Tarkh',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.35,
+                              color: scheme.onSurface,
                             ),
                           ),
                         ),
-                      ),
-                      _ContinuityRolePill(
-                        key: const Key('continuity_role_pill'),
-                        role: vm.deviceRole,
-                        clients: vm.remoteBridge.continuityClients,
-                        hasSavedPeers: vm.savedPeers.isNotEmpty ||
-                            vm.suggestedHandoffTargetName != null,
-                        onTap: _openHandoff,
-                      ),
-                      const SizedBox(width: 2),
-                      if (MediaQuery.sizeOf(context).width >= 380)
-                        IconButton(
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints.tightFor(
-                            width: 34,
-                            height: 34,
-                          ),
-                          icon: AnimatedSwitcher(
-                            duration: QuantaMotion.fast,
-                            transitionBuilder: (child, anim) =>
-                                RotationTransition(
-                                  turns: Tween<double>(begin: 0.78, end: 1.0)
-                                      .animate(
-                                        CurvedAnimation(
-                                          parent: anim,
-                                          curve: QuantaMotion.spring,
-                                        ),
-                                      ),
-                                  child: FadeTransition(
-                                    opacity: anim,
-                                    child: child,
-                                  ),
-                                ),
-                            child: Icon(
-                              isDark
-                                  ? Icons.light_mode_outlined
-                                  : Icons.dark_mode_outlined,
-                              key: ValueKey(isDark),
-                              size: 19,
-                            ),
-                          ),
-                          tooltip: isDark
-                              ? context.tr('Light theme', 'Mode clair')
-                              : context.tr('Dark theme', 'Mode sombre'),
-                          onPressed: () {
-                            HapticFeedback.selectionClick();
-                            vm.toggleTheme(
-                              isDark ? Brightness.dark : Brightness.light,
-                            );
-                          },
+                      ],
+                    );
+
+                    Widget buildModelSelectorPill({required bool fullWidth}) {
+                      final inkStrong = scheme.primary;
+                      final inkOnStrong = scheme.onPrimary;
+                      final nameWidget = Text(
+                        modelPillLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.15,
+                          color: isConnected || vm.isLoading
+                              ? scheme.onSurface
+                              : qc.mutedText,
                         ),
-                      IconButton(
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 34,
-                          height: 34,
+                      );
+                      return Semantics(
+                        button: true,
+                        label: context.tr(
+                          'Active model: $modelPillLabel. Tap to switch.',
+                          'Modèle actif : $modelPillLabel. Appuyer pour changer.',
                         ),
-                        icon: const Icon(Icons.edit_note_rounded, size: 22),
-                        tooltip: context.tr('New chat', 'Nouvelle discussion'),
-                        onPressed: vm.messages.isEmpty && vm.attachments.isEmpty
-                            ? null
-                            : () {
-                                _cancelSpeech();
-                                vm.clearChat();
-                                _promptCtrl.clear();
-                              },
-                      ),
-                      if (MediaQuery.sizeOf(context).width >= 340)
-                        Tooltip(
-                          message: context.tr(
-                            'Switch language',
-                            'Changer de langue',
-                          ),
+                        child: Material(
+                          color: Colors.transparent,
                           child: InkWell(
-                            borderRadius: BorderRadius.circular(8),
-                            onTap: () {
-                              HapticFeedback.selectionClick();
-                              showLanguagePickerSheet(context, vm);
-                            },
+                            key: const Key('topbar_model_selector'),
+                            onTap: vm.initialized
+                                ? _openQuickModelSwitcher
+                                : null,
+                            borderRadius: BorderRadius.circular(12),
                             child: Container(
-                              height: 28,
-                              padding: const EdgeInsets.symmetric(horizontal: 7),
-                              alignment: Alignment.center,
+                              constraints: const BoxConstraints(minHeight: 44),
+                              width: fullWidth ? double.infinity : null,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 11,
+                                vertical: 8,
+                              ),
                               decoration: BoxDecoration(
-                                color: scheme.surfaceContainerHighest.withValues(
-                                  alpha: 0.72,
-                                ),
-                                borderRadius: BorderRadius.circular(8),
+                                color: qc.surfaceElevated,
+                                borderRadius: BorderRadius.circular(12),
                                 border: Border.all(
-                                  color: scheme.outlineVariant.withValues(
-                                    alpha: 0.55,
-                                  ),
+                                  color: isConnected
+                                      ? scheme.outlineVariant.withValues(
+                                          alpha: isDark ? 0.65 : 0.9,
+                                        )
+                                      : qc.border,
+                                  width: 1.0,
                                 ),
                               ),
                               child: Row(
-                                mainAxisSize: MainAxisSize.min,
+                                mainAxisSize: fullWidth
+                                    ? MainAxisSize.max
+                                    : MainAxisSize.min,
                                 children: [
-                                  Icon(
-                                    Icons.translate_rounded,
-                                    size: 13,
-                                    color: scheme.onSurface,
-                                  ),
-                                  const SizedBox(width: 3),
-                                  Text(
-                                    vm.settings.language.shortBadge,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall
-                                        ?.copyWith(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 10.5,
-                                          letterSpacing: 0.1,
+                                  if (vm.isLoading)
+                                    SizedBox(
+                                      width: 12,
+                                      height: 12,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 1.8,
+                                        color: scheme.primary,
+                                      ),
+                                    )
+                                  else
+                                    Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: statusColor,
+                                      ),
+                                    ),
+                                  const SizedBox(width: 8),
+                                  if (fullWidth)
+                                    Expanded(child: nameWidget)
+                                  else
+                                    Flexible(child: nameWidget),
+                                  if (isConnected && fmtExt.isNotEmpty) ...[
+                                    const SizedBox(width: 7),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: isNativeFmt
+                                            ? inkStrong
+                                            : scheme.surfaceContainerHighest
+                                                  .withValues(alpha: 0.7),
+                                        borderRadius: BorderRadius.circular(5),
+                                        border: Border.all(
+                                          color: isNativeFmt
+                                              ? inkStrong
+                                              : qc.border,
                                         ),
+                                      ),
+                                      child: Text(
+                                        isNativeFmt ? '⚡ $fmtExt' : 'GGUF',
+                                        style: TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: 0.2,
+                                          color: isNativeFmt
+                                              ? inkOnStrong
+                                              : qc.mutedText,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                  if (showVisionInBar) ...[
+                                    const SizedBox(width: 5),
+                                    _VisionStatusBadge(status: vm.visionStatus),
+                                  ],
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    Icons.unfold_more_rounded,
+                                    size: 16,
+                                    color: qc.mutedText,
                                   ),
                                 ],
                               ),
                             ),
                           ),
                         ),
+                      );
+                    }
+
+                    final actionRow = <Widget>[
+                      _ContinuityRolePill(
+                        key: const Key('continuity_role_pill'),
+                        role: vm.deviceRole,
+                        clients: vm.remoteBridge.continuityClients,
+                        hasSavedPeers:
+                            vm.savedPeers.isNotEmpty ||
+                            vm.suggestedHandoffTargetName != null,
+                        onTap: _openHandoff,
+                      ),
                       IconButton(
                         padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 34,
-                          height: 34,
+                        constraints: const BoxConstraints(
+                          minWidth: iconSide,
+                          minHeight: iconSide,
+                        ),
+                        icon: const Icon(Icons.edit_note_rounded, size: 21),
+                        tooltip: context.tr('New chat', 'Nouvelle discussion'),
+                        onPressed: vm.messages.isEmpty && vm.attachments.isEmpty
+                            ? null
+                            : () {
+                                _cancelSpeech();
+                                final hadMessages = vm.messages.isNotEmpty;
+                                vm.clearChat(allowUndo: true);
+                                _promptCtrl.clear();
+                                if (hadMessages && vm.canUndoClearChat) {
+                                  showTarkhToast(
+                                    context,
+                                    context.tr(
+                                      'Started a new chat',
+                                      'Nouvelle discussion démarrée',
+                                    ),
+                                    actionLabel: context.tr('Undo', 'Annuler'),
+                                    onAction: vm.undoClearChat,
+                                    duration: const Duration(seconds: 5),
+                                  );
+                                }
+                              },
+                      ),
+                      if (showExtraTopActions)
+                        Tooltip(
+                          message: context.tr(
+                            'Switch language',
+                            'Changer de langue',
+                          ),
+                          child: Semantics(
+                            button: true,
+                            label: context.tr(
+                              'Switch language',
+                              'Changer de langue',
+                            ),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                showLanguagePickerSheet(context, vm);
+                              },
+                              child: SizedBox(
+                                height: iconSide,
+                                child: Center(
+                                  child: Container(
+                                    height: 28,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                    ),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      color: scheme.surfaceContainerHighest
+                                          .withValues(alpha: 0.72),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(
+                                        color: scheme.outlineVariant.withValues(
+                                          alpha: 0.55,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.translate_rounded,
+                                          size: 13,
+                                          color: scheme.onSurface,
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          vm.settings.language.shortBadge,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelSmall
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w700,
+                                                fontSize: 12,
+                                                letterSpacing: 0.1,
+                                              ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      IconButton(
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: iconSide,
+                          minHeight: iconSide,
                         ),
                         onPressed: _openSettings,
                         tooltip: context.tr('Settings', 'Réglages'),
-                        icon: const Icon(Icons.tune_rounded, size: 20),
+                        icon: const Icon(Icons.tune_rounded, size: 19),
                       ),
                       SizedBox(
-                        width: 34,
-                        height: 34,
+                        width: iconSide,
+                        height: iconSide,
                         child: PopupMenuButton<String>(
                           padding: EdgeInsets.zero,
                           tooltip: context.tr('More options', 'Plus d’options'),
                           icon: const Icon(Icons.more_horiz_rounded, size: 21),
-                        onSelected: (option) {
-                          if (option == 'language') {
-                            showLanguagePickerSheet(context, vm);
-                          } else if (_kBrowserUseEnabled && option == 'browser') {
-                            _openBrowserUse();
-                          } else if (option == 'bench') {
-                            _openBench();
-                          } else if (option == 'cache') {
-                            final cleared = context.tr(
-                              'Chat cache cleared',
-                              'Cache du chat purgé',
-                            );
-                            unawaited(
-                              vm.purgeContextCache().then((_) {
-                                if (!mounted) return;
-                                _showSnack(vm.engineError ?? cleared);
-                              }),
-                            );
-                          } else {
-                            vm.toggleTheme(
-                              isDark ? Brightness.dark : Brightness.light,
-                            );
-                          }
-                        },
-                        itemBuilder: (_) => [
-                          PopupMenuItem(
-                            value: 'language',
-                            child: Row(
-                              children: [
-                                const Icon(Icons.translate_rounded, size: 18),
-                                const SizedBox(width: 10),
-                                Flexible(
-                                  child: Text(
-                                    '${context.tr('Language', 'Langue')} · ${vm.settings.language.nativeName}',
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (_kBrowserUseEnabled)
+                          onSelected: (option) {
+                            if (option == 'language') {
+                              showLanguagePickerSheet(context, vm);
+                            } else if (_kBrowserUseEnabled &&
+                                option == 'browser') {
+                              _openBrowserUse();
+                            } else if (option == 'bench') {
+                              _openBench();
+                            } else if (option == 'compact') {
+                              unawaited(vm.compactConversation());
+                            } else if (option == 'cache') {
+                              final cleared = context.tr(
+                                'Chat cache cleared',
+                                'Cache du chat purgé',
+                              );
+                              unawaited(
+                                vm.purgeContextCache().then((_) {
+                                  if (!mounted) return;
+                                  final err = vm.engineError;
+                                  _showSnack(
+                                    err ?? cleared,
+                                    isError: err != null,
+                                  );
+                                }),
+                              );
+                            } else {
+                              vm.toggleTheme(
+                                isDark ? Brightness.dark : Brightness.light,
+                              );
+                            }
+                          },
+                          itemBuilder: (_) => [
                             PopupMenuItem(
-                              value: 'browser',
+                              value: 'language',
                               child: Row(
                                 children: [
-                                  const Icon(
-                                    Icons.travel_explore_rounded,
-                                    size: 18,
-                                  ),
+                                  const Icon(Icons.translate_rounded, size: 18),
                                   const SizedBox(width: 10),
                                   Flexible(
                                     child: Text(
-                                      context.tr('Browser-Use', 'Browser-Use'),
+                                      '${context.tr('Language', 'Langue')} · ${vm.settings.language.nativeName}',
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                          PopupMenuItem(
-                            value: 'bench',
-                            child: Row(
-                              children: const [
-                                Icon(Icons.speed_rounded, size: 18),
-                                SizedBox(width: 10),
-                                Text('Benchmark'),
-                              ],
-                            ),
-                          ),
-                          if (vm.nativeAvailable)
+                            if (_kBrowserUseEnabled)
+                              PopupMenuItem(
+                                value: 'browser',
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.travel_explore_rounded,
+                                      size: 18,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Flexible(
+                                      child: Text(
+                                        context.tr(
+                                          'Browser-Use',
+                                          'Browser-Use',
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             PopupMenuItem(
-                              value: 'cache',
-                              enabled: vm.canPurgeContext,
+                              value: 'bench',
                               child: Row(
-                                children: [
-                                  const Icon(
-                                    Icons.cleaning_services_outlined,
-                                    size: 18,
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Text(
-                                    context.tr(
-                                      'Clear chat cache',
-                                      'Purger le cache du chat',
+                                children: const [
+                                  Icon(Icons.speed_rounded, size: 18),
+                                  SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      'Benchmark',
+                                      overflow: TextOverflow.ellipsis,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
-                          PopupMenuItem(
-                            value: 'theme',
+                            PopupMenuItem(
+                              value: 'compact',
+                              enabled: vm.canCompactConversation,
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.compress_rounded, size: 18),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      context.tr(
+                                        'Compact context',
+                                        'Compacter le contexte',
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (vm.nativeAvailable)
+                              PopupMenuItem(
+                                value: 'cache',
+                                enabled: vm.canPurgeContext,
+                                child: Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.cleaning_services_outlined,
+                                      size: 18,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Flexible(
+                                      child: Text(
+                                        context.tr(
+                                          'Clear chat cache',
+                                          'Purger le cache du chat',
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (!showExtraTopActions)
+                              PopupMenuItem(
+                                value: 'theme',
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      isDark
+                                          ? Icons.light_mode_outlined
+                                          : Icons.dark_mode_outlined,
+                                      size: 18,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Flexible(
+                                      child: Text(
+                                        isDark
+                                            ? context.tr(
+                                                'Light theme',
+                                                'Mode clair',
+                                              )
+                                            : context.tr(
+                                                'Dark theme',
+                                                'Mode sombre',
+                                              ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ];
+
+                    if (isCompactTop) {
+                      return Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(4, 2, 4, 2),
                             child: Row(
                               children: [
-                                Icon(
-                                  isDark
-                                      ? Icons.light_mode_outlined
-                                      : Icons.dark_mode_outlined,
-                                  size: 18,
+                                if (vm.hasChatArchive)
+                                  IconButton(
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: iconSide,
+                                      minHeight: iconSide,
+                                    ),
+                                    tooltip: context.tr('Chats', 'Discussions'),
+                                    onPressed: _openHistory,
+                                    icon: const Icon(
+                                      Icons.menu_rounded,
+                                      size: 21,
+                                    ),
+                                  ),
+                                Expanded(
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: InkWell(
+                                      onTap: vm.initialized
+                                          ? _openModels
+                                          : null,
+                                      borderRadius: BorderRadius.circular(10),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 4,
+                                          vertical: 6,
+                                        ),
+                                        child: buildBrandTitle(),
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                                const SizedBox(width: 10),
-                                Text(
-                                  isDark
-                                      ? context.tr('Light theme', 'Mode clair')
-                                      : context.tr('Dark theme', 'Mode sombre'),
-                                ),
+                                ...actionRow,
                               ],
                             ),
                           ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+                            child: buildModelSelectorPill(fullWidth: true),
+                          ),
                         ],
-                        ),
+                      );
+                    }
+
+                    return Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+                      child: Row(
+                        children: [
+                          if (vm.hasChatArchive) ...[
+                            IconButton(
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: iconSide,
+                                minHeight: iconSide,
+                              ),
+                              tooltip: context.tr('Chats', 'Discussions'),
+                              onPressed: _openHistory,
+                              icon: const Icon(Icons.menu_rounded, size: 22),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          buildBrandTitle(),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  maxWidth: 380,
+                                ),
+                                child: buildModelSelectorPill(fullWidth: false),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          ...actionRow,
+                        ],
                       ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
                 // Whisper-thin top separator
                 Container(
@@ -1475,13 +1895,135 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                     onOpenHub: _openHandoff,
                   ),
                 ),
+                // 1-Tap USB-C Pairing confirmation banner (highest priority)
+                AnimatedSize(
+                  duration: QuantaMotion.fast,
+                  curve: QuantaMotion.spring,
+                  alignment: Alignment.topCenter,
+                  child: vm.pendingPairingRequest != null
+                      ? Builder(
+                          builder: (context) {
+                            final req = vm.pendingPairingRequest!;
+                            return _PairingRequestBanner(
+                              key: const Key('chat_pairing_request_banner'),
+                              request: req,
+                              onAllow: () => unawaited(
+                                vm.respondToPairingRequest(
+                                  true,
+                                  requestId: req.requestId,
+                                  code: req.code.isNotEmpty
+                                      ? req.code
+                                      : req.displayCode,
+                                ),
+                              ),
+                              onDeny: () => unawaited(
+                                vm.respondToPairingRequest(
+                                  false,
+                                  requestId: req.requestId,
+                                ),
+                              ),
+                            );
+                          },
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                // Main-screen thermal warning banner (thermalStatus >= 2)
+                AnimatedSize(
+                  duration: QuantaMotion.fast,
+                  curve: QuantaMotion.spring,
+                  alignment: Alignment.topCenter,
+                  child: ((vm.memory?.thermalStatus ?? 0) >= 2 &&
+                          vm.settings.powerProfile != PowerProfile.eco)
+                      ? _ChatThermalBanner(
+                          key: const Key('chat_thermal_warning_banner'),
+                          thermalStatus: vm.memory!.thermalStatus,
+                          busy: vm.isLoading,
+                          onSwitchToEco: () {
+                            vm.applyPowerProfile(
+                              PowerProfile.eco,
+                              applyImmediately: true,
+                            );
+                            _showSnack(
+                              context.tr(
+                                'Switched to Eco profile.',
+                                'Passage en mode Éco activé.',
+                              ),
+                            );
+                          },
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                // Tap-to-load banner when startup auto-reload was skipped for RAM safety
+                AnimatedSize(
+                  duration: QuantaMotion.fast,
+                  curve: QuantaMotion.spring,
+                  alignment: Alignment.topCenter,
+                  child: (vm.skippedAutoReloadModel != null && !vm.isLoading)
+                      ? _SkippedAutoReloadBanner(
+                          key: const Key('chat_skipped_autoreload_banner'),
+                          modelName: vm.skippedAutoReloadModel!.displayName,
+                          onLoad: () =>
+                              unawaited(vm.loadSkippedAutoReloadModel()),
+                          onDismiss: vm.dismissSkippedAutoReload,
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                // Inline engine loading status or typed recoverable error banner
+                AnimatedSize(
+                  duration: QuantaMotion.fast,
+                  curve: QuantaMotion.spring,
+                  alignment: Alignment.topCenter,
+                  child: vm.isLoading
+                      ? _EngineLoadingBanner(
+                          key: const Key('chat_engine_loading_banner'),
+                          label: context.tr(
+                            'Preparing model on device…',
+                            'Préparation du modèle sur l’appareil…',
+                          ),
+                          onCancel: () => unawaited(vm.unloadModel()),
+                        )
+                      : vm.isDownloadingVision &&
+                            vm.bundleDownloadProgress != null
+                      ? _VisionDownloadBanner(
+                          key: const Key('chat_vision_download_banner'),
+                          progress: vm.bundleDownloadProgress!,
+                          onCancel: () => unawaited(vm.cancelBundleDownload()),
+                        )
+                      : (vm.uiError != null &&
+                            vm.uiError!.message.trim().isNotEmpty)
+                      ? _EngineErrorBanner(
+                          key: const Key('chat_engine_error_banner'),
+                          uiError: vm.uiError!,
+                          canRetry: switch (vm.uiError!.kind) {
+                            UiErrorKind.engineStart =>
+                              !vm.settings.useEmbedded ||
+                                  vm.lastAttemptedModel != null ||
+                                  vm.localModel != null ||
+                                  vm.installedBaseModels.isNotEmpty,
+                            UiErrorKind.download => true,
+                            UiErrorKind.share ||
+                            UiErrorKind.network => !vm.settings.useEmbedded,
+                            UiErrorKind.generation =>
+                              vm.canContinueLast || vm.canRegenerate,
+                            UiErrorKind.storage || UiErrorKind.general => false,
+                          },
+                          onRetry: () => unawaited(vm.retryCurrentError()),
+                          onChooseModel: _openModels,
+                          onDismiss: vm.dismissEngineError,
+                        )
+                      : const SizedBox.shrink(),
+                ),
                 // Spacious transcript viewport + floating Apple scroll-to-bottom pill
                 Expanded(
                   child: Stack(
                     children: [
                       vm.messages.isEmpty
                           ? _EmptyWelcome(
+                              viewModel: vm,
                               onChooseModel: vm.canSend ? null : _openModels,
+                              onInstallBestModel: (best) =>
+                                  unawaited(_downloadAndLoadBestModel(best)),
+                              onLoadModel: (m) => unawaited(vm.loadModel(m)),
                               onSelectPrompt: (p) {
                                 _promptCtrl.text = p;
                                 setState(() {});
@@ -1507,10 +2049,15 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                     'msg_${index}_${vm.messages[index].role.name}',
                                   ),
                                   message: vm.messages[index],
+                                  expertMode: vm.settings.expertMode,
                                   prefillProgress: vm.prefillProgress,
                                   isSearchingWeb:
                                       index == vm.messages.length - 1 &&
                                       vm.isSearchingWeb,
+                                  webSearchStatus:
+                                      index == vm.messages.length - 1
+                                      ? vm.webSearchStatus
+                                      : null,
                                   onExport: () => _showExportSheet(
                                     vm.messages[index].text,
                                   ),
@@ -1521,6 +2068,12 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                         content: code,
                                         language: lang,
                                       ),
+                                  onContinue:
+                                      index == vm.messages.length - 1 &&
+                                          vm.canContinueLast
+                                      ? () =>
+                                            unawaited(vm.continueLastResponse())
+                                      : null,
                                   onRegenerate:
                                       index == vm.messages.length - 1 &&
                                           vm.canRegenerate
@@ -1549,8 +2102,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                               ),
                             ),
                       if (vm.messages.isNotEmpty)
-                        Positioned(
-                          right: 16,
+                        PositionedDirectional(
+                          end: 16,
                           bottom: 10,
                           child: IgnorePointer(
                             ignoring: !_showScrollDown,
@@ -1565,6 +2118,11 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                 opacity: _showScrollDown ? 1.0 : 0.0,
                                 child: QuantaPressScale(
                                   haptic: true,
+                                  semanticLabel: context.tr(
+                                    'Scroll to bottom',
+                                    'Aller en bas',
+                                  ),
+                                  excludeSemantics: true,
                                   onTap: _scrollToBottom,
                                   child: Container(
                                     width: 36,
@@ -1612,9 +2170,13 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                             : Padding(
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: SizedBox(
-                                  height: 66,
+                                  height: 74,
                                   child: ListView.separated(
                                     scrollDirection: Axis.horizontal,
+                                    padding: const EdgeInsets.only(
+                                      top: 6,
+                                      right: 6,
+                                    ),
                                     itemCount: vm.attachments.length,
                                     separatorBuilder: (_, _) =>
                                         const SizedBox(width: 8),
@@ -1752,7 +2314,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                       },
                                     ),
                                   ],
-                                  const SizedBox(width: 6),
+                                  const SizedBox(width: 4),
                                   Expanded(
                                     child: SingleChildScrollView(
                                       scrollDirection: Axis.horizontal,
@@ -1760,8 +2322,15 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
                                           _ComposerToggle(
-                                            label:
-                                                'Think : ${s.think ? 'on' : 'off'}',
+                                            label: s.think
+                                                ? context.tr(
+                                                    'Think : on',
+                                                    'Penser : on',
+                                                  )
+                                                : context.tr(
+                                                    'Think : off',
+                                                    'Penser : off',
+                                                  ),
                                             icon: Icons.auto_awesome_rounded,
                                             active: s.think,
                                             onTap: () {
@@ -1778,9 +2347,37 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                             active: s.webSearch,
                                             onTap: () {
                                               HapticFeedback.selectionClick();
+                                              final nextWeb = !s.webSearch;
                                               vm.updateSettings(
                                                 s.copyWith(
-                                                  webSearch: !s.webSearch,
+                                                  webSearch: nextWeb,
+                                                  deepResearch: nextWeb
+                                                      ? s.deepResearch
+                                                      : false,
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                          const SizedBox(width: 4),
+                                          _ComposerToggle(
+                                            key: const Key(
+                                              'composer_deep_research_chip',
+                                            ),
+                                            label: context.tr(
+                                              'Deep',
+                                              'Deep',
+                                            ),
+                                            icon: Icons.manage_search_rounded,
+                                            active: s.deepResearch,
+                                            onTap: () {
+                                              HapticFeedback.selectionClick();
+                                              final nextDeep = !s.deepResearch;
+                                              vm.updateSettings(
+                                                s.copyWith(
+                                                  webSearch: nextDeep
+                                                      ? true
+                                                      : s.webSearch,
+                                                  deepResearch: nextDeep,
                                                 ),
                                               );
                                             },
@@ -1804,35 +2401,36 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                           const SizedBox(width: 4),
                                           _VisionComposerToggle(
                                             status: vm.visionStatus,
+                                            missingCompanion:
+                                                vm.missingVisionCompanion,
+                                            downloading: vm.isDownloadingVision,
                                             onTap: () {
                                               HapticFeedback.selectionClick();
                                               if (vm.visionStatus ==
                                                   VisionAvailability
                                                       .unavailable) {
-                                                ScaffoldMessenger.of(
-                                                  context,
-                                                ).showSnackBar(
-                                                  SnackBar(
-                                                    content: Text(
-                                                      vm.isLocalQuantaCoreTextOnly
-                                                          ? context.tr(
-                                                              'Vision (mmproj) is not active on this Quanta Core model yet. Use a standard VLM GGUF (Qwen3.5 / Gemma-3) or a remote Vision server.',
-                                                              'La Vision (mmproj) n’est pas encore active sur ce modèle Quanta Core. Utilisez un VLM GGUF standard (Qwen3.5 / Gemma-3) ou un serveur Vision distant.',
-                                                            )
-                                                          : context.tr(
-                                                              'Vision unavailable: import a matching mmproj file in Models.',
-                                                              'Vision indisponible : importez un fichier mmproj compatible dans Modèles.',
-                                                            ),
+                                                if (vm.missingVisionCompanion !=
+                                                    null) {
+                                                  _showAttachPicker();
+                                                } else {
+                                                  showTarkhToast(
+                                                    context,
+                                                    vm.isLocalQuantaCoreTextOnly
+                                                        ? context.tr(
+                                                            'This model is text-only — switch to Qwen4 + Vision or a VLM in Models.',
+                                                            'Ce modèle est texte seul — passez sur Qwen4 + Vision ou un VLM dans Modèles.',
+                                                          )
+                                                        : context.tr(
+                                                            'Vision unavailable: import or download a matching mmproj file in Models.',
+                                                            'Vision indisponible : téléchargez ou importez un fichier mmproj compatible dans Modèles.',
+                                                          ),
+                                                    actionLabel: context.tr(
+                                                      'Models',
+                                                      'Modèles',
                                                     ),
-                                                    action: SnackBarAction(
-                                                      label: context.tr(
-                                                        'Models',
-                                                        'Modèles',
-                                                      ),
-                                                      onPressed: _openModels,
-                                                    ),
-                                                  ),
-                                                );
+                                                    onAction: _openModels,
+                                                  );
+                                                }
                                               } else {
                                                 unawaited(vm.toggleVision());
                                               }
@@ -1854,54 +2452,90 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                               'Dictate a message',
                                               'Dicter un message',
                                             ),
-                                      child: InkWell(
-                                        onTap: _speechStopping
-                                            ? null
-                                            : _toggleSpeech,
-                                        borderRadius: BorderRadius.circular(99),
-                                        child: Container(
-                                          width: 34,
-                                          height: 34,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: _dictating
-                                                ? qc.err.withValues(alpha: 0.16)
-                                                : Colors.transparent,
+                                      child: Semantics(
+                                        button: true,
+                                        label: _dictating
+                                            ? context.tr(
+                                                'Stop dictation',
+                                                'Arrêter la dictée',
+                                              )
+                                            : context.tr(
+                                                'Dictate a message',
+                                                'Dicter un message',
+                                              ),
+                                        child: InkWell(
+                                          onTap: _speechStopping
+                                              ? null
+                                              : _toggleSpeech,
+                                          borderRadius: BorderRadius.circular(
+                                            99,
                                           ),
-                                          child: Icon(
-                                            _dictating
-                                                ? Icons.stop_circle_outlined
-                                                : Icons.mic_none_rounded,
-                                            size: 20,
-                                            color: _dictating
-                                                ? qc.err
-                                                : qc.mutedText,
+                                          child: SizedBox(
+                                            width: 44,
+                                            height: 44,
+                                            child: Center(
+                                              child: Container(
+                                                width: 36,
+                                                height: 36,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: _dictating
+                                                      ? qc.err.withValues(
+                                                          alpha: 0.16,
+                                                        )
+                                                      : Colors.transparent,
+                                                ),
+                                                child: Icon(
+                                                  _dictating
+                                                      ? Icons
+                                                            .stop_circle_outlined
+                                                      : Icons.mic_none_rounded,
+                                                  size: 20,
+                                                  color: _dictating
+                                                      ? qc.err
+                                                      : qc.mutedText,
+                                                ),
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 4),
                                   ],
                                   if (vm.isGenerating)
                                     Tooltip(
                                       message: context.tr('Stop', 'Arrêter'),
-                                      child: InkWell(
-                                        onTap: vm.stopGeneration,
-                                        borderRadius: BorderRadius.circular(99),
-                                        child: Container(
-                                          width: 36,
-                                          height: 36,
-                                          decoration: BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            color: qc.err.withValues(
-                                              alpha: 0.16,
-                                            ),
-                                            border: Border.all(color: qc.err),
+                                      child: Semantics(
+                                        button: true,
+                                        label: context.tr('Stop', 'Arrêter'),
+                                        child: InkWell(
+                                          onTap: vm.stopGeneration,
+                                          borderRadius: BorderRadius.circular(
+                                            99,
                                           ),
-                                          child: Icon(
-                                            Icons.stop_rounded,
-                                            size: 19,
-                                            color: qc.err,
+                                          child: SizedBox(
+                                            width: 44,
+                                            height: 44,
+                                            child: Center(
+                                              child: Container(
+                                                width: 38,
+                                                height: 38,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: qc.err.withValues(
+                                                    alpha: 0.16,
+                                                  ),
+                                                  border: Border.all(
+                                                    color: qc.err,
+                                                  ),
+                                                ),
+                                                child: Icon(
+                                                  Icons.stop_rounded,
+                                                  size: 19,
+                                                  color: qc.err,
+                                                ),
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -1918,6 +2552,20 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                           ],
                         ),
                       ),
+                      if (vm.messages.isNotEmpty || isConnected)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: _ContextUsageBar(
+                            key: const Key('chat_context_usage_bar'),
+                            usedTokens: vm.estimatedUsedContextTokens,
+                            maxTokens: vm.effectiveContextSize,
+                            ratio: vm.contextUsageRatio,
+                            nearLimit: vm.isContextNearLimit,
+                            canCompact: vm.canCompactConversation,
+                            isCompacting: vm.isCompacting,
+                            onCompact: () => unawaited(vm.compactConversation()),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -1953,7 +2601,7 @@ class _ContinuityRolePill extends StatelessWidget {
     final qc = Theme.of(context).extension<QuantaColors>()!;
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final emerald = isDark ? const Color(0xFF74C69D) : const Color(0xFF2D6A4F);
+    final emerald = qc.okBright;
     final active = role != TarkhDeviceRole.local;
     final label = switch (role) {
       TarkhDeviceRole.local =>
@@ -1963,7 +2611,7 @@ class _ContinuityRolePill extends StatelessWidget {
       TarkhDeviceRole.client => context.tr('CLIENT', 'CLIENT'),
     };
     final icon = switch (role) {
-      TarkhDeviceRole.local => Icons.swap_horiz_rounded,
+      TarkhDeviceRole.local => Icons.usb_rounded,
       TarkhDeviceRole.host => Icons.cast_connected_rounded,
       TarkhDeviceRole.client => Icons.tablet_mac_rounded,
     };
@@ -1971,59 +2619,75 @@ class _ContinuityRolePill extends StatelessWidget {
     final wide = MediaQuery.sizeOf(context).width >= 480;
     return Tooltip(
       message: context.tr(
-        'Tarkh Continuity (Host · Client)',
-        'Tarkh Continuity (Hôte · Client)',
+        'Connect PC (USB-C)',
+        'Connecter un PC (USB-C)',
       ),
-      child: Material(
-        color: active
-            ? emerald.withValues(alpha: isDark ? 0.16 : 0.13)
-            : qc.surfaceMuted,
-        shape: StadiumBorder(
-          side: BorderSide(
-            color: active ? emerald.withValues(alpha: 0.48) : qc.border,
-          ),
+      child: Semantics(
+        button: true,
+        label: context.tr(
+          'Connect PC (USB-C) ($label)',
+          'Connecter un PC (USB-C) ($label)',
         ),
         child: InkWell(
           onTap: onTap,
-          customBorder: const StadiumBorder(),
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: wide ? 8 : 7,
-              vertical: 5,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  icon,
-                  size: 14,
-                  color: active ? emerald : scheme.onSurface.withValues(alpha: 0.78),
+          borderRadius: BorderRadius.circular(99),
+          child: SizedBox(
+            height: 44,
+            child: Center(
+              child: Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: wide ? 9 : 8,
+                  vertical: 5,
                 ),
-                if (active && !wide) ...[
-                  const SizedBox(width: 3),
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: emerald,
+                decoration: ShapeDecoration(
+                  color: active
+                      ? emerald.withValues(alpha: isDark ? 0.16 : 0.13)
+                      : qc.surfaceMuted,
+                  shape: StadiumBorder(
+                    side: BorderSide(
+                      color: active ? emerald.withValues(alpha: 0.48) : qc.border,
                     ),
                   ),
-                ],
-                if (wide) ...[
-                  const SizedBox(width: 4),
-                  Text(
-                    label,
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0.2,
-                      color: active ? emerald : scheme.onSurface.withValues(alpha: 0.85),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 14,
+                      color: active
+                          ? emerald
+                          : scheme.onSurface.withValues(alpha: 0.78),
                     ),
-                  ),
-                ],
-              ],
+                    if (active && !wide) ...[
+                      const SizedBox(width: 3),
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: emerald,
+                        ),
+                      ),
+                    ],
+                    if (wide) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.2,
+                          color: active
+                              ? emerald
+                              : scheme.onSurface.withValues(alpha: 0.85),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
         ),
@@ -2051,7 +2715,7 @@ class _ContinuityDock extends StatelessWidget {
     final qc = Theme.of(context).extension<QuantaColors>()!;
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final emerald = isDark ? const Color(0xFF74C69D) : const Color(0xFF2D6A4F);
+    final emerald = qc.okBright;
     final role = viewModel.deviceRole;
     final bridge = viewModel.remoteBridge;
     final primaryPeer = viewModel.savedPeers.firstOrNull;
@@ -2284,22 +2948,29 @@ class _ComposerCircleIcon extends StatelessWidget {
       message: tooltip,
       child: QuantaPressScale(
         haptic: true,
+        semanticLabel: tooltip,
         onTap: onTap,
-        child: Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: qc.surfaceMuted,
-            border: Border.all(
-              color: qc.border.withValues(alpha: 0.65),
-              width: 0.7,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: qc.surfaceMuted,
+                border: Border.all(
+                  color: qc.border.withValues(alpha: 0.65),
+                  width: 0.7,
+                ),
+              ),
+              child: Icon(
+                icon,
+                size: 19.5,
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
             ),
-          ),
-          child: Icon(
-            icon,
-            size: 19.5,
-            color: Theme.of(context).colorScheme.onSurface,
           ),
         ),
       ),
@@ -2334,6 +3005,7 @@ class _ComposerPhotoCard extends StatelessWidget {
           Positioned.fill(
             child: QuantaPressScale(
               haptic: true,
+              semanticLabel: context.tr('Preview photo', 'Aperçu photo'),
               onTap: onTap,
               child: Container(
                 decoration: BoxDecoration(
@@ -2365,9 +3037,9 @@ class _ComposerPhotoCard extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontFamily: 'monospace',
-                            fontSize: 9.5,
+                            fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: Color(0xFFFAFAFA),
+                            color: Colors.white,
                           ),
                         ),
                       ),
@@ -2381,22 +3053,29 @@ class _ComposerPhotoCard extends StatelessWidget {
             top: -5,
             right: -5,
             child: QuantaPressScale(
+              semanticLabel: context.tr(
+                'Remove attachment',
+                'Retirer la pièce jointe',
+              ),
+              excludeSemantics: true,
               onTap: onRemove,
               child: Container(
                 width: 20,
                 height: 20,
                 decoration: BoxDecoration(
-                  color: const Color(0xFF111111),
+                  color: Theme.of(context).colorScheme.primary,
                   shape: BoxShape.circle,
                   border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.85),
+                    color: Theme.of(context).colorScheme.onPrimary.withValues(
+                      alpha: 0.85,
+                    ),
                     width: 1.2,
                   ),
                 ),
-                child: const Icon(
+                child: Icon(
                   Icons.close_rounded,
                   size: 12,
-                  color: Colors.white,
+                  color: Theme.of(context).colorScheme.onPrimary,
                 ),
               ),
             ),
@@ -2430,6 +3109,7 @@ class _SheetActionCard extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return QuantaPressScale(
       haptic: true,
+      semanticLabel: '$title. $subtitle',
       onTap: enabled ? onTap : null,
       child: Opacity(
         opacity: enabled ? 1.0 : 0.48,
@@ -2486,7 +3166,9 @@ class _SheetActionCard extends StatelessWidget {
                 ),
               ),
               Icon(
-                Icons.chevron_right_rounded,
+                Directionality.of(context) == TextDirection.rtl
+                    ? Icons.chevron_left_rounded
+                    : Icons.chevron_right_rounded,
                 size: 18,
                 color: qc.mutedText.withValues(alpha: 0.6),
               ),
@@ -2531,82 +3213,121 @@ class _VisionStatusBadge extends StatelessWidget {
 }
 
 class _VisionComposerToggle extends StatelessWidget {
-  const _VisionComposerToggle({required this.status, required this.onTap});
+  const _VisionComposerToggle({
+    required this.status,
+    required this.onTap,
+    this.missingCompanion,
+    this.downloading = false,
+  });
 
   final VisionAvailability status;
   final VoidCallback onTap;
+  final BundleCompanionFile? missingCompanion;
+  final bool downloading;
 
   @override
   Widget build(BuildContext context) {
     final qc = Theme.of(context).extension<QuantaColors>()!;
+    final scheme = Theme.of(context).colorScheme;
     final isActive = status == VisionAvailability.active;
-    final isUnavailable = status == VisionAvailability.unavailable;
-    final icon = switch (status) {
-      VisionAvailability.active => Icons.visibility_rounded,
-      VisionAvailability.availableOff => Icons.visibility_off_rounded,
-      VisionAvailability.unavailable => Icons.hide_image_outlined,
-    };
+    final isInstallable =
+        status == VisionAvailability.unavailable && missingCompanion != null;
+    final isUnavailable =
+        status == VisionAvailability.unavailable && !isInstallable;
+    final icon = downloading
+        ? Icons.downloading_rounded
+        : isInstallable
+        ? Icons.download_for_offline_outlined
+        : switch (status) {
+            VisionAvailability.active => Icons.visibility_rounded,
+            VisionAvailability.availableOff => Icons.visibility_off_rounded,
+            VisionAvailability.unavailable => Icons.hide_image_outlined,
+          };
     final accent = isActive
         ? qc.ok
+        : (downloading || isInstallable)
+        ? scheme.primary
         : isUnavailable
         ? qc.mutedText.withValues(alpha: 0.48)
         : qc.mutedText;
-    final tooltip = switch (status) {
-      VisionAvailability.active => context.tr(
-        'Vision active — tap to turn off',
-        'Vision active — appuyer pour désactiver',
-      ),
-      VisionAvailability.availableOff => context.tr(
-        'Vision paused — tap to enable',
-        'Vision en pause — appuyer pour activer',
-      ),
-      VisionAvailability.unavailable => context.tr(
-        'Vision unavailable (no mmproj projector)',
-        'Vision indisponible (aucun projecteur mmproj)',
-      ),
-    };
+    final tooltip = downloading
+        ? context.tr(
+            'Downloading Vision module…',
+            'Téléchargement du module Vision…',
+          )
+        : isInstallable
+        ? context.tr(
+            'Tap to download Vision module (mmproj)',
+            'Appuyer pour télécharger le module Vision (mmproj)',
+          )
+        : switch (status) {
+            VisionAvailability.active => context.tr(
+              'Vision active — tap to turn off',
+              'Vision active — appuyer pour désactiver',
+            ),
+            VisionAvailability.availableOff => context.tr(
+              'Vision paused — tap to enable',
+              'Vision en pause — appuyer pour activer',
+            ),
+            VisionAvailability.unavailable => context.tr(
+              'Vision unavailable (no mmproj projector)',
+              'Vision indisponible (aucun projecteur mmproj)',
+            ),
+          };
     return Tooltip(
       message: tooltip,
       child: QuantaPressScale(
+        semanticLabel: tooltip,
+        semanticSelected: isActive,
+        semanticToggled: isActive,
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: QuantaMotion.micro,
-          curve: QuantaMotion.snappy,
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(99),
-            color: isActive
-                ? qc.ok.withValues(alpha: 0.14)
-                : Colors.transparent,
-            border: Border.all(
-              color: isActive
-                  ? qc.ok.withValues(alpha: 0.65)
-                  : isUnavailable
-                  ? qc.border.withValues(alpha: 0.55)
-                  : qc.border,
-            ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 14, color: accent),
-              const SizedBox(width: 5),
-              Text(
-                'Vision',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
+        child: SizedBox(
+          height: 44,
+          child: Center(
+            child: AnimatedContainer(
+              duration: QuantaMotion.micro,
+              curve: QuantaMotion.snappy,
+              height: 34,
+              padding: const EdgeInsets.symmetric(horizontal: 7.5),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(99),
+                color: isActive
+                    ? qc.ok.withValues(alpha: 0.14)
+                    : isInstallable
+                    ? scheme.primary.withValues(alpha: 0.08)
+                    : Colors.transparent,
+                border: Border.all(
                   color: isActive
-                      ? qc.ok
+                      ? qc.ok.withValues(alpha: 0.65)
+                      : isInstallable
+                      ? scheme.primary.withValues(alpha: 0.45)
                       : isUnavailable
-                      ? qc.mutedText.withValues(alpha: 0.55)
-                      : Theme.of(
-                          context,
-                        ).colorScheme.onSurface.withValues(alpha: 0.78),
+                      ? qc.border.withValues(alpha: 0.55)
+                      : qc.border,
                 ),
               ),
-            ],
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 14, color: accent),
+                  const SizedBox(width: 3.5),
+                  Text(
+                    'Vision',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isActive
+                          ? qc.ok
+                          : (downloading || isInstallable)
+                          ? scheme.primary
+                          : isUnavailable
+                          ? qc.mutedText.withValues(alpha: 0.55)
+                          : scheme.onSurface.withValues(alpha: 0.78),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -2633,41 +3354,50 @@ class _ComposerToggle extends StatelessWidget {
     final qc = Theme.of(context).extension<QuantaColors>()!;
     final primary = Theme.of(context).colorScheme.primary;
     return QuantaPressScale(
+      semanticLabel: label,
+      semanticSelected: active,
+      semanticToggled: active,
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: QuantaMotion.micro,
-        curve: QuantaMotion.snappy,
-        height: 31,
-        padding: const EdgeInsets.symmetric(horizontal: 7.5),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(99),
-          color: active ? primary.withValues(alpha: 0.14) : Colors.transparent,
-          border: Border.all(
-            color: active ? primary.withValues(alpha: 0.65) : qc.border,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              icon,
-              size: 13.5,
-              color: active ? primary : qc.mutedText,
-            ),
-            const SizedBox(width: 3.5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: active
-                    ? primary
-                    : Theme.of(context).colorScheme.onSurface.withValues(
-                        alpha: 0.78,
-                      ),
+      child: SizedBox(
+        height: 44,
+        child: Center(
+          child: AnimatedContainer(
+            duration: QuantaMotion.micro,
+            curve: QuantaMotion.snappy,
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 7),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(99),
+              color:
+                  active ? primary.withValues(alpha: 0.14) : Colors.transparent,
+              border: Border.all(
+                color: active ? primary.withValues(alpha: 0.65) : qc.border,
               ),
             ),
-          ],
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 13.5,
+                  color: active ? primary : qc.mutedText,
+                ),
+                const SizedBox(width: 3),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: active
+                        ? primary
+                        : Theme.of(context).colorScheme.onSurface.withValues(
+                            alpha: 0.78,
+                          ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -2691,28 +3421,30 @@ class _SendCircleButton extends StatelessWidget {
     final qc = Theme.of(context).extension<QuantaColors>()!;
     return Tooltip(
       message: tooltip,
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        label: tooltip,
-        child: QuantaPressScale(
-          scale: 0.92,
-          onTap: enabled ? onTap : null,
-          child: AnimatedContainer(
-            duration: QuantaMotion.micro,
-            curve: QuantaMotion.snappy,
-            width: 36,
-            height: 36,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: enabled ? scheme.primary : qc.surfaceMuted,
-            ),
-            child: Icon(
-              Icons.arrow_upward_rounded,
-              size: 20,
-              color: enabled
-                  ? scheme.onPrimary
-                  : qc.mutedText.withValues(alpha: 0.55),
+      child: QuantaPressScale(
+        scale: 0.92,
+        semanticLabel: tooltip,
+        onTap: enabled ? onTap : null,
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(
+            child: AnimatedContainer(
+              duration: QuantaMotion.micro,
+              curve: QuantaMotion.snappy,
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: enabled ? scheme.primary : qc.surfaceMuted,
+              ),
+              child: Icon(
+                Icons.arrow_upward_rounded,
+                size: 20,
+                color: enabled
+                    ? scheme.onPrimary
+                    : qc.mutedText.withValues(alpha: 0.55),
+              ),
             ),
           ),
         ),
@@ -2722,42 +3454,60 @@ class _SendCircleButton extends StatelessWidget {
 }
 
 class _EmptyWelcome extends StatelessWidget {
-  const _EmptyWelcome({required this.onSelectPrompt, this.onChooseModel});
+  const _EmptyWelcome({
+    required this.viewModel,
+    required this.onSelectPrompt,
+    required this.onInstallBestModel,
+    required this.onLoadModel,
+    this.onChooseModel,
+  });
 
+  final ChatViewModel viewModel;
   final ValueChanged<String> onSelectPrompt;
+  final ValueChanged<CatalogModel> onInstallBestModel;
+  final ValueChanged<LocalModel> onLoadModel;
   final VoidCallback? onChooseModel;
 
   List<({IconData icon, String title, String sub, String prompt})> _starters(
     BuildContext context,
   ) => [
     (
-      icon: Icons.memory_rounded,
-      title: context.tr('GGUF quantization', 'Quantification GGUF'),
+      icon: Icons.edit_note_rounded,
+      title: context.tr('Draft a clear email', 'Rédiger un e-mail clair'),
       sub: context.tr(
-        'Clear explanation in five points',
-        'Explication claire en 5 points',
+        'Concise, polite & structured',
+        'Concis, poli et structuré',
       ),
       prompt: context.tr(
-        'Explain how Q4_K_M quantization works in a GGUF model in five simple points.',
-        'Explique en 5 points simples comment fonctionne la quantification Q4_K_M d’un modèle GGUF.',
-      ),
-    ),
-    (
-      icon: Icons.code_rounded,
-      title: context.tr('Quick Python script', 'Script Python rapide'),
-      sub: context.tr('Readable, commented code', 'Code propre et commenté'),
-      prompt: context.tr(
-        'Write a concise Python function to parse JSONL logs and summarize p50 and p95 latency.',
-        'Écris une fonction Python concise pour parser des logs JSONL et résumer les latences p50/p95.',
+        'Help me write a short, polite email rescheduling a meeting to next Thursday afternoon.',
+        'Aide-moi à rédiger un e-mail court et poli pour décaler une réunion à jeudi prochain après-midi.',
       ),
     ),
     (
-      icon: Icons.psychology_outlined,
-      title: context.tr('Reasoning test', 'Test de raisonnement'),
-      sub: context.tr('Try thinking mode', 'Évaluer le mode think'),
+      icon: Icons.auto_stories_outlined,
+      title: context.tr(
+        'Explain a topic simply',
+        'Expliquer un sujet simplement',
+      ),
+      sub: context.tr(
+        'Plain words & five key points',
+        'Mots simples en 5 points clés',
+      ),
       prompt: context.tr(
-        'Three switches control three bulbs in a closed room. Explain how to match each switch to its bulb in a single visit.',
-        'Résous ce casse-tête étape par étape : trois interrupteurs commandent trois ampoules dans une pièce fermée. Comment savoir lequel va avec laquelle en un seul passage ?',
+        'Explain how vaccines train the immune system in five short, easy-to-follow points.',
+        'Explique en 5 points simples et clairs comment un vaccin entraîne le système immunitaire.',
+      ),
+    ),
+    (
+      icon: Icons.lightbulb_outline_rounded,
+      title: context.tr('Plan a weekend trip', 'Organiser un week-end'),
+      sub: context.tr(
+        'Ideas, timing & walking routes',
+        'Idées, étapes et itinéraires',
+      ),
+      prompt: context.tr(
+        'Plan a relaxed two-day weekend itinerary in Lisbon with great local food spots and scenic walks.',
+        'Propose un itinéraire détendu de deux jours à Lisbonne avec de bonnes adresses locales et de belles balades à pied.',
       ),
     ),
   ];
@@ -2765,8 +3515,38 @@ class _EmptyWelcome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final qc = Theme.of(context).extension<QuantaColors>()!;
-    final primary = Theme.of(context).colorScheme.primary;
+    final scheme = Theme.of(context).colorScheme;
+    final primary = scheme.primary;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final lang = context.appLanguage;
     final starters = _starters(context);
+    final vm = viewModel;
+    final installed = vm.modelsSortedByLastUsed;
+    final showInstallBestCard =
+        onChooseModel != null &&
+        vm.settings.useEmbedded &&
+        vm.nativeAvailable &&
+        installed.isEmpty;
+    final showQuickLoadInstalled =
+        onChooseModel != null &&
+        vm.settings.useEmbedded &&
+        vm.nativeAvailable &&
+        installed.isNotEmpty;
+    final totalRamBytes = vm.memory?.total ?? 0;
+    final nominalRamGb = totalRamBytes > 0
+        ? RamTier.nominalDeviceRamGb(totalRamBytes)
+        : 12.0;
+    final ramTier = totalRamBytes > 0
+        ? RamTier.fromTotalBytes(totalRamBytes)
+        : null;
+    final bestBundle = ModelCatalog.bestTarkhV2ForRam(nominalRamGb);
+    final dlProgress = vm.bundleDownloadProgress;
+    final isDownloadingBest =
+        dlProgress != null &&
+        dlProgress.active &&
+        dlProgress.modelId == bestBundle.id;
+    final storage = vm.storageStats;
+    final lowStorage = !vm.hasEnoughSpaceForCatalogBundle(bestBundle);
 
     return Center(
       child: SingleChildScrollView(
@@ -2816,7 +3596,7 @@ class _EmptyWelcome extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontFamily: 'monospace',
-                            fontSize: 11.5,
+                            fontSize: 12,
                             color: qc.mutedText,
                             letterSpacing: 0.1,
                           ),
@@ -2848,9 +3628,14 @@ class _EmptyWelcome extends StatelessWidget {
                               '100% local inference · Ready',
                               'Inférence 100 % locale · Prêt',
                             )
+                          : showQuickLoadInstalled
+                          ? context.tr(
+                              'Load an installed model to start chatting offline.',
+                              'Chargez un modèle installé pour discuter hors-ligne.',
+                            )
                           : context.tr(
-                              'Import a GGUF model or connect a local server.',
-                              'Importez un modèle GGUF ou connectez un serveur local.',
+                              'Install a private on-device AI model — runs 100% offline.',
+                              'Installez un modèle IA privé sur votre appareil — 100 % hors-ligne.',
                             ),
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 13.5, color: qc.mutedText),
@@ -2858,28 +3643,244 @@ class _EmptyWelcome extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(height: 24),
-              if (onChooseModel != null)
+              const SizedBox(height: 22),
+              if (showInstallBestCard)
+                QuantaEntrance(
+                  delay: const Duration(milliseconds: 135),
+                  child: ModelTierCardShell(
+                    key: const Key('empty_install_best_card'),
+                    tier: ModelTier.tarkhNative,
+                    isHighlighted: true,
+                    highlightColor: qc.ok.withValues(alpha: 0.55),
+                    borderRadius: 18,
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: qc.ok.withValues(
+                                    alpha: isDark ? 0.18 : 0.12,
+                                  ),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  ramTier != null
+                                      ? context.tr(
+                                          'Recommended for ${ramTier.labelEn}',
+                                          'Recommandé pour ${ramTier.labelFr}',
+                                        )
+                                      : context.tr(
+                                          'Recommended for your phone',
+                                          'Recommandé pour votre téléphone',
+                                        ),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: qc.ok,
+                                  ),
+                                ),
+                              ),
+                              ...buildModelTierBadgePills(
+                                context,
+                                tier: bestBundle.tier,
+                                formatExtension: bestBundle.formatExtension,
+                                drafterLabel: bestBundle.drafterBadgeLabel,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            bestBundle.name,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.25,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            bestBundle.summary(lang),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: qc.mutedText,
+                              height: 1.35,
+                            ),
+                          ),
+                          if (storage != null && storage.availableBytes > 0) ...[
+                            const SizedBox(height: 8),
+                            Row(
+                              key: const Key('empty_storage_gauge'),
+                              children: [
+                                Icon(
+                                  Icons.storage_rounded,
+                                  size: 14,
+                                  color: lowStorage ? qc.warn : qc.mutedText,
+                                ),
+                                const SizedBox(width: 5),
+                                Expanded(
+                                  child: Text(
+                                    formatStorageFreeGb(
+                                      storage.availableBytes,
+                                      lang,
+                                    ),
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: lowStorage
+                                          ? qc.warn
+                                          : qc.mutedText,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  bestBundle.totalBundleSizeLabelFor(lang),
+                                  style: TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: scheme.onSurface,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                          const SizedBox(height: 12),
+                          if (isDownloadingBest) ...[
+                            _InlineDownloadProgressBox(
+                              progress: dlProgress,
+                              onCancel: vm.cancelBundleDownload,
+                            ),
+                          ] else ...[
+                            FilledButton.icon(
+                              key: const Key('empty_install_best_btn'),
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size.fromHeight(46),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              onPressed:
+                                  (vm.isDownloadingBundle || lowStorage)
+                                      ? null
+                                      : () => onInstallBestModel(bestBundle),
+                              icon: Icon(
+                                lowStorage
+                                    ? Icons.sd_storage_outlined
+                                    : Icons.download_rounded,
+                                size: 19,
+                              ),
+                              label: Text(
+                                lowStorage
+                                    ? context.tr(
+                                        'Not enough storage',
+                                        'Espace insuffisant',
+                                      )
+                                    : context.tr(
+                                        'Install best model · ${bestBundle.totalBundleSizeLabelFor(lang)}',
+                                        'Installer le meilleur modèle · ${bestBundle.totalBundleSizeLabelFor(lang)}',
+                                      ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            OutlinedButton(
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size.fromHeight(44),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
+                              onPressed: onChooseModel,
+                              child: Text(
+                                context.tr(
+                                  'Browse all models',
+                                  'Parcourir tous les modèles',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              else if (showQuickLoadInstalled)
+                QuantaEntrance(
+                  delay: const Duration(milliseconds: 135),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      FilledButton.icon(
+                        key: const Key('empty_load_recent_btn'),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(46),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: vm.isLoading
+                            ? null
+                            : () => onLoadModel(installed.first),
+                        icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                        label: Text(
+                          context.tr(
+                            'Load ${installed.first.displayName}',
+                            'Charger ${installed.first.displayName}',
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(44),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        onPressed: onChooseModel,
+                        icon: const Icon(Icons.memory_rounded, size: 18),
+                        label: Text(
+                          context.tr('Choose a model', 'Choisir un modèle'),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else if (onChooseModel != null)
                 QuantaEntrance(
                   delay: const Duration(milliseconds: 140),
-                  child: QuantaPressScale(
-                    haptic: true,
-                    onTap: onChooseModel,
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 20,
-                          vertical: 13,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(99),
-                        ),
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(180, 46),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 13,
                       ),
-                      onPressed: onChooseModel,
-                      icon: const Icon(Icons.memory_rounded, size: 19),
-                      label: Text(
-                        context.tr('Choose a model', 'Choisir un modèle'),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(99),
                       ),
+                    ),
+                    onPressed: onChooseModel,
+                    icon: const Icon(Icons.memory_rounded, size: 19),
+                    label: Text(
+                      context.tr('Choose a model', 'Choisir un modèle'),
                     ),
                   ),
                 ),
@@ -2891,6 +3892,7 @@ class _EmptyWelcome extends StatelessWidget {
                     offsetY: 10,
                     child: QuantaPressScale(
                       haptic: true,
+                      semanticLabel: starters[i].title,
                       onTap: () => onSelectPrompt(starters[i].prompt),
                       child: Container(
                         width: double.infinity,
@@ -2965,8 +3967,11 @@ class _MessageTile extends StatelessWidget {
   const _MessageTile({
     super.key,
     required this.message,
+    this.expertMode = false,
     this.prefillProgress,
     this.isSearchingWeb = false,
+    this.webSearchStatus,
+    this.onContinue,
     this.onRegenerate,
     this.onEditUser,
     this.onExport,
@@ -2974,18 +3979,95 @@ class _MessageTile extends StatelessWidget {
   });
 
   final ChatMessage message;
+  final bool expertMode;
   final ({int processed, int total})? prefillProgress;
   final bool isSearchingWeb;
+  final String? webSearchStatus;
+  final VoidCallback? onContinue;
   final VoidCallback? onRegenerate;
   final VoidCallback? onEditUser;
   final VoidCallback? onExport;
   final void Function(String language, String code)? onExportCode;
+
+  /// Concise chat speed summary visible in default mode: keeps live decode
+  /// speed (`tok/s`) and total duration (`s`) while leaving verbose TTFT/prefill
+  /// telemetry to Expert mode.
+  static String? _compactSpeedLabel(String rawStats) {
+    final parts = rawStats.split('·').map((p) => p.trim()).toList();
+    String? tps;
+    String? dur;
+    for (final p in parts) {
+      if (tps == null &&
+          RegExp(r'^[0-9]+(?:\.[0-9]+)?\s*(?:tok/s|t/s)$', caseSensitive: false)
+              .hasMatch(p)) {
+        tps = p;
+      } else if (RegExp(r'^[0-9]+(?:\.[0-9]+)?\s*s$').hasMatch(p)) {
+        dur = p;
+      }
+    }
+    if (tps != null && dur != null) return '$tps · $dur';
+    if (tps != null) return tps;
+    if (dur != null) return dur;
+    return rawStats.trim().isNotEmpty ? rawStats.trim() : null;
+  }
 
   @override
   Widget build(BuildContext context) {
     final qc = Theme.of(context).extension<QuantaColors>()!;
     final primary = Theme.of(context).colorScheme.primary;
     final isUser = message.role == ChatRole.user;
+
+    if (message.isCompacted) {
+      final cleanBody = message.text
+          .replaceFirst(
+            RegExp(r'^\[(?:Mémoire compactée|Compacted Context)\]\s*'),
+            '',
+          )
+          .trim();
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Material(
+          key: const Key('compacted_context_card'),
+          color: qc.surfaceElevated,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(color: qc.border),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: ExpansionTile(
+            initiallyExpanded: false,
+            minTileHeight: 40,
+            tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            leading: Icon(Icons.compress_rounded, size: 17, color: qc.mutedText),
+            title: Text(
+              context.tr(
+                'Compacted Context',
+                'Mémoire compactée',
+              ),
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+            ),
+            children: [
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: SelectableText(
+                  cleanBody.isNotEmpty ? cleanBody : message.text,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    height: 1.45,
+                    color: qc.mutedText,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
 
     if (isUser) {
       final maxBubbleWidth =
@@ -2994,7 +4076,7 @@ class _MessageTile extends StatelessWidget {
         duration: QuantaMotion.fast,
         offsetY: 8,
         child: Align(
-          alignment: Alignment.centerRight,
+          alignment: AlignmentDirectional.centerEnd,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
@@ -3007,11 +4089,11 @@ class _MessageTile extends StatelessWidget {
                 ),
                 decoration: BoxDecoration(
                   color: qc.userBubble,
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(22),
-                    topRight: Radius.circular(22),
-                    bottomLeft: Radius.circular(22),
-                    bottomRight: Radius.circular(6),
+                  borderRadius: const BorderRadiusDirectional.only(
+                    topStart: Radius.circular(22),
+                    topEnd: Radius.circular(22),
+                    bottomStart: Radius.circular(22),
+                    bottomEnd: Radius.circular(6),
                   ),
                   border: Border.all(color: qc.userBubbleBorder, width: 0.9),
                 ),
@@ -3056,7 +4138,7 @@ class _MessageTile extends StatelessWidget {
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
                                           fontFamily: 'monospace',
-                                          fontSize: 11.5,
+                                          fontSize: 12,
                                           color: qc.userBubbleText,
                                         ),
                                       ),
@@ -3128,12 +4210,23 @@ class _MessageTile extends StatelessWidget {
                 minTileHeight: 40,
                 tilePadding: const EdgeInsets.symmetric(horizontal: 12),
                 childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                leading: Icon(Icons.public_rounded, size: 17, color: primary),
+                leading: Icon(
+                  message.webSources.length > 8
+                      ? Icons.manage_search_rounded
+                      : Icons.public_rounded,
+                  size: 17,
+                  color: primary,
+                ),
                 title: Text(
-                  context.tr(
-                    'Web search · ${message.webSources.length} sources',
-                    'Recherche Web · ${message.webSources.length} sources',
-                  ),
+                  message.webSources.length > 8
+                      ? context.tr(
+                          'Deep Research · ${message.webSources.length} sources',
+                          'Deep Research · ${message.webSources.length} sources',
+                        )
+                      : context.tr(
+                          'Web search · ${message.webSources.length} sources',
+                          'Recherche Web · ${message.webSources.length} sources',
+                        ),
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -3149,15 +4242,11 @@ class _MessageTile extends StatelessWidget {
                           ClipboardData(text: message.webSources[i].url),
                         );
                         HapticFeedback.lightImpact();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              context.tr(
-                                'Source URL copied',
-                                'URL de la source copiée',
-                              ),
-                            ),
-                            duration: const Duration(seconds: 2),
+                        showTarkhToast(
+                          context,
+                          context.tr(
+                            'Source URL copied',
+                            'URL de la source copiée',
                           ),
                         );
                       },
@@ -3181,7 +4270,7 @@ class _MessageTile extends StatelessWidget {
                               child: Text(
                                 '${i + 1}',
                                 style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w700,
                                   color: primary,
                                 ),
@@ -3202,17 +4291,26 @@ class _MessageTile extends StatelessWidget {
                                     overflow: TextOverflow.ellipsis,
                                   ),
                                   Text(
-                                    message.webSources[i].domain,
+                                    [
+                                      message.webSources[i].domain,
+                                      if (message.webSources[i].source != null &&
+                                          message.webSources[i].source!.isNotEmpty)
+                                        message.webSources[i].source!,
+                                      if (message.webSources[i].hasFullText)
+                                        context.tr('Full page', 'Page lue'),
+                                    ].join(' · '),
                                     style: TextStyle(
-                                      fontSize: 11,
+                                      fontSize: 12,
                                       color: primary,
                                     ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                   if (message.webSources[i].snippet.isNotEmpty)
                                     Text(
                                       message.webSources[i].snippet,
                                       style: TextStyle(
-                                        fontSize: 11.5,
+                                        fontSize: 12,
                                         color: qc.mutedText,
                                       ),
                                       maxLines: 2,
@@ -3264,10 +4362,13 @@ class _MessageTile extends StatelessWidget {
                       Flexible(
                         child: Text(
                           isSearchingWeb
-                              ? context.tr(
-                                  'Searching the web…',
-                                  'Recherche sur le web…',
-                                )
+                              ? (webSearchStatus != null &&
+                                        webSearchStatus!.isNotEmpty
+                                    ? webSearchStatus!
+                                    : context.tr(
+                                        'Searching the web…',
+                                        'Recherche sur le web…',
+                                      ))
                               : switch (prefillProgress) {
                                   (
                                     processed: final processed,
@@ -3339,6 +4440,77 @@ class _MessageTile extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 2),
               child: bodyContent,
             ),
+          if (!message.isStreaming && message.isTruncated && !message.isError)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(top: 10, start: 2),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Container(
+                    key: Key('truncated_badge_${message.id}'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: qc.warn.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: qc.warn.withValues(alpha: 0.42),
+                        width: 0.8,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.short_text_rounded,
+                          size: 14,
+                          color: qc.warn,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          context.tr(
+                            'Response truncated',
+                            'Réponse tronquée',
+                          ),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: qc.warn,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (onContinue != null)
+                    FilledButton.tonalIcon(
+                      key: const Key('continue_generation_btn'),
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 40),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      onPressed: onContinue,
+                      icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                      label: Text(
+                        context.tr('Continue', 'Continuer'),
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           if (!message.isStreaming &&
               (message.stats != null ||
                   (!message.isError && message.text.isNotEmpty)))
@@ -3346,57 +4518,66 @@ class _MessageTile extends StatelessWidget {
               duration: QuantaMotion.fast,
               offsetY: 4,
               child: Padding(
-                padding: const EdgeInsets.only(top: 10, left: 2),
+                padding: const EdgeInsetsDirectional.only(top: 10, start: 2),
                 child: Wrap(
                   spacing: 10,
                   runSpacing: 6,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     if (message.stats != null)
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: qc.surfaceMuted,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: qc.border.withValues(alpha: 0.7),
-                            width: 0.7,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 5.5,
-                              height: 5.5,
-                              decoration: BoxDecoration(
-                                color: qc.ok,
-                                shape: BoxShape.circle,
+                      Builder(
+                        builder: (context) {
+                          final displayStats = expertMode
+                              ? message.stats!
+                              : (_compactSpeedLabel(message.stats!) ??
+                                    context.tr('Done', 'Terminé'));
+                          return Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: qc.surfaceMuted,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: qc.border.withValues(alpha: 0.7),
+                                width: 0.7,
                               ),
                             ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                message.stats!,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontFamily: 'monospace',
-                                  fontSize: 11,
-                                  color: qc.mutedText,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 5.5,
+                                  height: 5.5,
+                                  decoration: BoxDecoration(
+                                    color: qc.ok,
+                                    shape: BoxShape.circle,
+                                  ),
                                 ),
-                              ),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    displayStats,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontFamily: 'monospace',
+                                      fontSize: 12,
+                                      color: qc.mutedText,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ],
-                        ),
+                          );
+                        },
                       ),
                     if ((message.cachedTokens ?? 0) > 0)
                       _CacheHitPill(
                         cachedTokens: message.cachedTokens!,
                         promptTokens: message.promptTokens,
+                        expertMode: expertMode,
                       ),
                     if (!message.isError && message.text.isNotEmpty) ...[
                       _CopyMessageAction(text: message.text),
@@ -3436,6 +4617,10 @@ class _MessagePhotoThumb extends StatelessWidget {
     final sizeStr = formatCompactBytes(attachment.size);
     return QuantaPressScale(
       haptic: true,
+      semanticLabel: context.tr(
+        'View image ${attachment.name}',
+        'Voir l’image ${attachment.name}',
+      ),
       onTap: () => showQuantaPhotoLightbox(
         context: context,
         bytes: attachment.bytes!,
@@ -3471,9 +4656,9 @@ class _MessagePhotoThumb extends StatelessWidget {
                   sizeStr,
                   style: const TextStyle(
                     fontFamily: 'monospace',
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFFFAFAFA),
+                    color: Colors.white,
                   ),
                 ),
               ),
@@ -3615,10 +4800,12 @@ class _CacheHitPill extends StatelessWidget {
   const _CacheHitPill({
     required this.cachedTokens,
     this.promptTokens,
+    this.expertMode = false,
   });
 
   final int cachedTokens;
   final int? promptTokens;
+  final bool expertMode;
 
   static String _compactTok(int n) => n >= 1000
       ? '${(n / 1000).toStringAsFixed(n >= 10000 ? 0 : 1)}k'
@@ -3633,7 +4820,7 @@ class _CacheHitPill extends StatelessWidget {
         ? (cachedTokens / total).clamp(0.0, 1.0)
         : null;
     final pct = ratio != null ? (ratio * 100).round() : null;
-    final accent = isDark ? const Color(0xFF74C69D) : const Color(0xFF2D6A4F);
+    final accent = qc.okBright;
     final label = pct != null ? '$pct%' : _compactTok(cachedTokens);
     final tooltipText = pct != null
         ? context.tr(
@@ -3660,16 +4847,16 @@ class _CacheHitPill extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.bolt_rounded, size: 12.5, color: accent),
-            const SizedBox(width: 2.5),
+            Icon(Icons.bolt_rounded, size: 13, color: accent),
+            const SizedBox(width: 3),
             Text(
               label,
               style: TextStyle(
                 fontFamily: 'monospace',
-                fontSize: 10.5,
+                fontSize: 12,
                 fontWeight: FontWeight.w700,
                 color: accent,
-                letterSpacing: -0.2,
+                letterSpacing: -0.1,
               ),
             ),
             if (ratio != null) ...[
@@ -3721,6 +4908,9 @@ class _CopyMessageActionState extends State<_CopyMessageAction> {
   Widget build(BuildContext context) {
     final qc = Theme.of(context).extension<QuantaColors>()!;
     return QuantaPressScale(
+      semanticLabel: _copied
+          ? context.tr('Copied', 'Copié')
+          : context.tr('Copy message', 'Copier le message'),
       onTap: () {
         Clipboard.setData(ClipboardData(text: widget.text));
         HapticFeedback.lightImpact();
@@ -3825,7 +5015,7 @@ class _LocalToolTile extends StatelessWidget {
                   subtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: qc.mutedText),
+                  style: TextStyle(fontSize: 12, color: qc.mutedText),
                 ),
               ],
             ),
@@ -3855,9 +5045,10 @@ class _MessageAction extends StatelessWidget {
     final color = accent ? Theme.of(context).colorScheme.primary : qc.mutedText;
     return QuantaPressScale(
       haptic: true,
+      semanticLabel: label,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -3872,6 +5063,1205 @@ class _MessageAction extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EngineLoadingBanner extends StatelessWidget {
+  const _EngineLoadingBanner({
+    super.key,
+    required this.label,
+    required this.onCancel,
+  });
+
+  final String label;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+      padding: const EdgeInsets.fromLTRB(12, 6, 6, 8),
+      decoration: BoxDecoration(
+        color: qc.surfaceElevated,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: qc.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    color: qc.mutedText,
+                  ),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(44, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                onPressed: onCancel,
+                child: Text(
+                  context.tr('Cancel', 'Annuler'),
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              minHeight: 3,
+              backgroundColor: qc.surfaceMuted,
+              valueColor: AlwaysStoppedAnimation<Color>(scheme.primary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VisionDownloadBanner extends StatelessWidget {
+  const _VisionDownloadBanner({
+    super.key,
+    required this.progress,
+    required this.onCancel,
+  });
+
+  final BundleDownloadProgress progress;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final scheme = Theme.of(context).colorScheme;
+    final pct = (progress.overallFraction * 100).clamp(0, 100).round();
+    final mbps = progress.bytesPerSecond != null && progress.bytesPerSecond! > 0
+        ? ' · ${(progress.bytesPerSecond! / (1024 * 1024)).toStringAsFixed(1)} MB/s'
+        : '';
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+      padding: const EdgeInsets.fromLTRB(12, 6, 6, 8),
+      decoration: BoxDecoration(
+        color: qc.surfaceElevated,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: scheme.primary.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.visibility_outlined, size: 15, color: scheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${context.tr('Vision module', 'Module Vision')} · $pct%$mbps',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(44, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+                onPressed: onCancel,
+                child: Text(
+                  context.tr('Cancel', 'Annuler'),
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              value: progress.overallFraction > 0
+                  ? progress.overallFraction.clamp(0.0, 1.0)
+                  : null,
+              minHeight: 3,
+              backgroundColor: qc.surfaceMuted,
+              valueColor: AlwaysStoppedAnimation<Color>(scheme.primary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PairingRequestBanner extends StatelessWidget {
+  const _PairingRequestBanner({
+    super.key,
+    required this.request,
+    required this.onAllow,
+    required this.onDeny,
+  });
+
+  final IncomingPairingRequest request;
+  final VoidCallback onAllow;
+  final VoidCallback onDeny;
+
+  @override
+  Widget build(BuildContext context) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        decoration: BoxDecoration(
+          color: qc.ok.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: qc.okBright, width: 1.4),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.verified_user_outlined, size: 19, color: qc.okBright),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(
+                    context.tr(
+                      'Allow ${request.clientName} to connect? Code: ${request.displayCode}',
+                      'Autoriser ${request.clientName} à se connecter ? Code : ${request.displayCode}',
+                    ),
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                FilledButton.icon(
+                  key: const Key('pairing_allow_btn'),
+                  onPressed: onAllow,
+                  icon: const Icon(Icons.check_rounded, size: 17),
+                  label: Text(context.tr('Allow', 'Autoriser')),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('pairing_deny_btn'),
+                  onPressed: onDeny,
+                  icon: const Icon(Icons.close_rounded, size: 17),
+                  label: Text(context.tr('Deny', 'Refuser')),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChatThermalBanner extends StatelessWidget {
+  const _ChatThermalBanner({
+    super.key,
+    required this.thermalStatus,
+    required this.busy,
+    required this.onSwitchToEco,
+  });
+
+  final int thermalStatus;
+  final bool busy;
+  final VoidCallback onSwitchToEco;
+
+  @override
+  Widget build(BuildContext context) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final isSevere = thermalStatus >= 3;
+    final tint = isSevere ? qc.err : qc.warn;
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+        padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
+        decoration: BoxDecoration(
+          color: tint.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: tint.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              isSevere
+                  ? Icons.local_fire_department_rounded
+                  : Icons.device_thermostat_rounded,
+              size: 19,
+              color: tint,
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                isSevere
+                    ? context.tr(
+                        'Phone is very warm — switch to Eco to cool down.',
+                        'Téléphone très chaud — passez en Éco pour refroidir.',
+                      )
+                    : context.tr(
+                        'Phone is warm — Eco mode keeps speeds steady.',
+                        'Téléphone chaud — le mode Éco stabilise la température.',
+                      ),
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: tint,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonal(
+              key: const Key('chat_thermal_eco_btn'),
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              onPressed: busy ? null : onSwitchToEco,
+              child: Text(context.tr('Switch to Eco', 'Passer en Éco')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SkippedAutoReloadBanner extends StatelessWidget {
+  const _SkippedAutoReloadBanner({
+    super.key,
+    required this.modelName,
+    required this.onLoad,
+    required this.onDismiss,
+  });
+
+  final String modelName;
+  final VoidCallback onLoad;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+        decoration: BoxDecoration(
+          color: qc.surfaceElevated,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: qc.border),
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.memory_rounded, size: 18, color: qc.mutedText),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                context.tr(
+                  'Tap to load $modelName (skipped auto-reload to protect memory)',
+                  'Touchez pour charger $modelName (rechargement auto ignoré pour la mémoire)',
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            FilledButton.tonal(
+              key: const Key('skipped_autoreload_load_btn'),
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+              onPressed: onLoad,
+              child: Text(context.tr('Load', 'Charger')),
+            ),
+            IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+              tooltip: context.tr('Dismiss', 'Fermer'),
+              onPressed: onDismiss,
+              icon: Icon(Icons.close_rounded, size: 17, color: qc.mutedText),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EngineErrorBanner extends StatefulWidget {
+  const _EngineErrorBanner({
+    super.key,
+    required this.uiError,
+    required this.canRetry,
+    required this.onRetry,
+    required this.onChooseModel,
+    required this.onDismiss,
+  });
+
+  final UiError uiError;
+  final bool canRetry;
+  final VoidCallback onRetry;
+  final VoidCallback onChooseModel;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_EngineErrorBanner> createState() => _EngineErrorBannerState();
+}
+
+class _EngineErrorBannerState extends State<_EngineErrorBanner> {
+  bool _showDetails = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final scheme = Theme.of(context).colorScheme;
+    final rawError = widget.uiError.message;
+    final kind = widget.uiError.kind;
+    final firstLine = rawError
+        .split('\n')
+        .map((l) => l.trim())
+        .firstWhere((l) => l.isNotEmpty, orElse: () => rawError);
+
+    final title = switch (kind) {
+      UiErrorKind.engineStart => context.tr(
+        'Engine failed to start',
+        'Le moteur n’a pas pu démarrer',
+      ),
+      UiErrorKind.download => context.tr(
+        'Download failed',
+        'Échec du téléchargement',
+      ),
+      UiErrorKind.share => context.tr(
+        'Connection error',
+        'Erreur de connexion',
+      ),
+      UiErrorKind.generation => context.tr(
+        'Response interrupted',
+        'Réponse interrompue',
+      ),
+      UiErrorKind.storage => context.tr(
+        'Storage error',
+        'Erreur de stockage',
+      ),
+      UiErrorKind.network => context.tr(
+        'Network error',
+        'Erreur réseau',
+      ),
+      UiErrorKind.general => context.tr(
+        'Operation failed',
+        'Opération échouée',
+      ),
+    };
+
+    final (actionLabel, actionIcon, actionCallback) = switch (kind) {
+      UiErrorKind.engineStart => (
+        widget.canRetry
+            ? context.tr('Retry', 'Réessayer')
+            : context.tr('Choose a model', 'Choisir un modèle'),
+        Icons.refresh_rounded,
+        widget.canRetry ? widget.onRetry : widget.onChooseModel,
+      ),
+      UiErrorKind.download => (
+        context.tr('Retry download', 'Relancer le téléchargement'),
+        Icons.download_rounded,
+        widget.onRetry,
+      ),
+      UiErrorKind.share ||
+      UiErrorKind.network ||
+      UiErrorKind.generation ||
+      UiErrorKind.storage ||
+      UiErrorKind.general => (
+        widget.canRetry
+            ? context.tr('Retry', 'Réessayer')
+            : context.tr('Dismiss', 'Fermer'),
+        widget.canRetry ? Icons.refresh_rounded : Icons.close_rounded,
+        widget.canRetry ? widget.onRetry : widget.onDismiss,
+      ),
+    };
+
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+        padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+        decoration: BoxDecoration(
+          color: qc.err.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: qc.err.withValues(alpha: 0.45)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Icon(
+                    Icons.error_outline_rounded,
+                    size: 18,
+                    color: qc.err,
+                  ),
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        firstLine,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: qc.mutedText,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                  tooltip: context.tr('Dismiss', 'Fermer'),
+                  onPressed: widget.onDismiss,
+                  icon: Icon(Icons.close_rounded, size: 18, color: qc.mutedText),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton.tonalIcon(
+                  key: const Key('engine_error_retry_btn'),
+                  style: FilledButton.styleFrom(
+                    minimumSize: const Size(0, 40),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  onPressed: actionCallback,
+                  icon: Icon(actionIcon, size: 16),
+                  label: Text(
+                    actionLabel,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  key: const Key('engine_error_details_toggle'),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 40),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                  ),
+                  onPressed: () => setState(() => _showDetails = !_showDetails),
+                  icon: Icon(
+                    _showDetails
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    size: 16,
+                  ),
+                  label: Text(
+                    _showDetails
+                        ? context.tr('Hide details', 'Masquer détails')
+                        : context.tr('Technical details', 'Détails techniques'),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+            AnimatedSize(
+              duration: QuantaMotion.fast,
+              curve: QuantaMotion.spring,
+              alignment: Alignment.topCenter,
+              child: _showDetails
+                  ? Container(
+                      key: const Key('engine_error_details_box'),
+                      margin: const EdgeInsets.only(top: 6),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: qc.surfaceElevated,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: qc.border),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SelectableText(
+                            rawError,
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 12,
+                              color: scheme.onSurface,
+                              height: 1.35,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Align(
+                            alignment: AlignmentDirectional.centerEnd,
+                            child: TextButton.icon(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: () {
+                                Clipboard.setData(
+                                  ClipboardData(text: rawError),
+                                );
+                                HapticFeedback.lightImpact();
+                              },
+                              icon: const Icon(Icons.copy_rounded, size: 14),
+                              label: Text(
+                                context.tr('Copy error', 'Copier l’erreur'),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ContextUsageBar extends StatelessWidget {
+  const _ContextUsageBar({
+    super.key,
+    required this.usedTokens,
+    required this.maxTokens,
+    required this.ratio,
+    required this.nearLimit,
+    this.canCompact = false,
+    this.isCompacting = false,
+    this.onCompact,
+  });
+
+  final int usedTokens;
+  final int maxTokens;
+  final double ratio;
+  final bool nearLimit;
+  final bool canCompact;
+  final bool isCompacting;
+  final VoidCallback? onCompact;
+
+  @override
+  Widget build(BuildContext context) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final scheme = Theme.of(context).colorScheme;
+    final lang = context.appLanguage;
+    final useComma = lang == AppLanguage.fr ||
+        lang == AppLanguage.de ||
+        lang == AppLanguage.es ||
+        lang == AppLanguage.it ||
+        lang == AppLanguage.pt;
+    final usedStr = ChatViewModel.formatCompactTokens(
+      usedTokens,
+      useCommaDecimal: useComma,
+    );
+    final maxStr = ChatViewModel.formatCompactTokens(
+      maxTokens,
+      useCommaDecimal: useComma,
+    );
+    final label = context.tr(
+      'Context $usedStr / $maxStr',
+      'Contexte $usedStr / $maxStr',
+    );
+    final barColor = nearLimit
+        ? qc.warn
+        : scheme.onSurface.withValues(alpha: 0.45);
+    final textColor = nearLimit ? qc.warn : qc.mutedText;
+    final showCompactAction = (canCompact || isCompacting) && onCompact != null;
+
+    return Semantics(
+      label: label,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Row(
+          children: [
+            if (nearLimit) ...[
+              Icon(Icons.warning_amber_rounded, size: 13.5, color: qc.warn),
+              const SizedBox(width: 4),
+            ],
+            Flexible(
+              flex: 5,
+              fit: FlexFit.loose,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: showCompactAction ? 11 : 12,
+                  fontWeight: nearLimit ? FontWeight.w700 : FontWeight.w500,
+                  color: textColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              flex: 2,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(99),
+                child: LinearProgressIndicator(
+                  minHeight: 3.5,
+                  value: ratio.clamp(0.0, 1.0),
+                  backgroundColor: qc.border.withValues(alpha: 0.65),
+                  valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                ),
+              ),
+            ),
+            if (showCompactAction) ...[
+              const SizedBox(width: 6),
+              InkWell(
+                key: const Key('context_bar_compact_btn'),
+                borderRadius: BorderRadius.circular(99),
+                onTap: isCompacting ? null : onCompact,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 7,
+                    vertical: 2.5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: nearLimit
+                        ? qc.warn.withValues(alpha: 0.14)
+                        : qc.surfaceElevated,
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                      color: nearLimit
+                          ? qc.warn.withValues(alpha: 0.55)
+                          : qc.border,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (isCompacting)
+                        SizedBox(
+                          width: 11,
+                          height: 11,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.6,
+                            color: textColor,
+                          ),
+                        )
+                      else
+                        Icon(
+                          Icons.compress_rounded,
+                          size: 12,
+                          color: nearLimit ? qc.warn : scheme.onSurface,
+                        ),
+                      const SizedBox(width: 3),
+                      Text(
+                        context.tr('Compact', 'Compacter'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: nearLimit ? qc.warn : scheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InlineDownloadProgressBox extends StatelessWidget {
+  const _InlineDownloadProgressBox({
+    required this.progress,
+    required this.onCancel,
+  });
+
+  final BundleDownloadProgress progress;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final lang = context.appLanguage;
+    final pct = (progress.overallFraction * 100).round().clamp(0, 100);
+    final metaParts = <String>[
+      if (progress.bytesPerSecond != null && progress.bytesPerSecond! > 0)
+        formatTransferSpeed(progress.bytesPerSecond!, lang),
+      if (progress.etaSeconds != null && progress.etaSeconds! >= 0)
+        formatEtaDuration(progress.etaSeconds!, lang),
+      if (progress.resumedBytes > 0)
+        context.tr('Resumed', 'Reprise'),
+    ];
+    return Container(
+      key: const Key('empty_download_progress'),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: qc.ok.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: qc.ok.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: qc.ok,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  context.tr(
+                    'File ${progress.fileIndex}/${progress.fileCount} · ${progress.fileName}',
+                    'Fichier ${progress.fileIndex}/${progress.fileCount} · ${progress.fileName}',
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '$pct%',
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: qc.ok,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(99),
+            child: LinearProgressIndicator(
+              minHeight: 5,
+              value: progress.overallFraction > 0
+                  ? progress.overallFraction.clamp(0.0, 1.0)
+                  : null,
+              color: qc.ok,
+              backgroundColor: qc.border.withValues(alpha: 0.55),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  metaParts.isNotEmpty
+                      ? metaParts.join(' · ')
+                      : (progress.fileTotal > 0
+                            ? '${formatCompactBytes(progress.fileBytes)} / ${formatCompactBytes(progress.fileTotal)}'
+                            : context.tr('Starting download…', 'Démarrage…')),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    color: qc.mutedText,
+                  ),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  minimumSize: const Size(44, 36),
+                ),
+                onPressed: onCancel,
+                child: Text(context.tr('Cancel', 'Annuler')),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickModelSwitcherSheet extends StatelessWidget {
+  const _QuickModelSwitcherSheet({
+    required this.viewModel,
+    required this.onOpenFullHub,
+  });
+
+  final ChatViewModel viewModel;
+  final VoidCallback onOpenFullHub;
+
+  @override
+  Widget build(BuildContext context) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final scheme = Theme.of(context).colorScheme;
+    final lang = context.appLanguage;
+
+    return SafeArea(
+      top: false,
+      child: ListenableBuilder(
+        listenable: viewModel,
+        builder: (context, _) {
+          final isEmbedded = viewModel.settings.useEmbedded;
+          final localModels = viewModel.modelsSortedByLastUsed;
+          final remoteModels = viewModel.remoteModels;
+          final activeLocalId = viewModel.localModel?.id;
+          final isConnected =
+              viewModel.connectionState == EngineConnectionState.connected;
+
+          return Padding(
+            key: const Key('quick_model_switcher_sheet'),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                QuantaSheetHeader(
+                  title: context.tr('Switch model', 'Changer de modèle'),
+                  subtitle: isEmbedded
+                      ? context.tr(
+                          'Sorted by recently used · Context ${viewModel.activeContextLabel}',
+                          'Triés par usage récent · Contexte ${viewModel.activeContextLabel}',
+                        )
+                      : context.tr(
+                          'Remote server models · Context ${viewModel.activeContextLabel}',
+                          'Modèles du serveur distant · Contexte ${viewModel.activeContextLabel}',
+                        ),
+                  closeTooltip: context.tr('Close', 'Fermer'),
+                ),
+                const SizedBox(height: 10),
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (isEmbedded)
+                          for (final model in localModels) ...[
+                            _QuickModelRow(
+                              key: Key('quick_model_row_${model.id}'),
+                              model: model,
+                              active:
+                                  activeLocalId == model.id &&
+                                  (isConnected || viewModel.isLoading),
+                              recentlyUsed:
+                                  (viewModel.modelLastUsedMs[model.id] ?? 0) >
+                                  0,
+                              lang: lang,
+                              onTap: () {
+                                Navigator.pop(context);
+                                if (activeLocalId != model.id || !isConnected) {
+                                  unawaited(viewModel.loadModel(model));
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 8),
+                          ]
+                        else
+                          for (final remote in remoteModels) ...[
+                            Material(
+                              color: qc.surfaceElevated,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(14),
+                                side: BorderSide(
+                                  color: viewModel.settings.model == remote.id
+                                      ? qc.ok
+                                      : qc.border,
+                                ),
+                              ),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(14),
+                                onTap: () {
+                                  Navigator.pop(context);
+                                  viewModel.updateSettings(
+                                    viewModel.settings.copyWith(
+                                      model: remote.id,
+                                    ),
+                                  );
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 12,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        Icons.dns_outlined,
+                                        size: 18,
+                                        color:
+                                            viewModel.settings.model ==
+                                                remote.id
+                                            ? qc.ok
+                                            : qc.mutedText,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          remote.id,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13.5,
+                                          ),
+                                        ),
+                                      ),
+                                      if (viewModel.settings.model == remote.id)
+                                        Icon(
+                                          Icons.check_rounded,
+                                          size: 18,
+                                          color: qc.ok,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        key: const Key('quick_switcher_open_hub_btn'),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(44),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(context);
+                          onOpenFullHub();
+                        },
+                        icon: const Icon(Icons.tune_rounded, size: 17),
+                        label: Text(
+                          context.tr(
+                            'Manage models & library',
+                            'Gérer les modèles et la bibliothèque',
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    if (isEmbedded && (isConnected || viewModel.isLoading)) ...[
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(44, 44),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: () {
+                          Navigator.pop(context);
+                          unawaited(viewModel.unloadModel());
+                        },
+                        child: Text(
+                          context.tr('Unload', 'Décharger'),
+                          style: TextStyle(color: scheme.error),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _QuickModelRow extends StatelessWidget {
+  const _QuickModelRow({
+    super.key,
+    required this.model,
+    required this.active,
+    required this.recentlyUsed,
+    required this.lang,
+    required this.onTap,
+  });
+
+  final LocalModel model;
+  final bool active;
+  final bool recentlyUsed;
+  final AppLanguage lang;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final scheme = Theme.of(context).colorScheme;
+    final tier = model.tier();
+
+    return ModelTierCardShell(
+      tier: tier,
+      isHighlighted: active,
+      highlightColor: qc.ok.withValues(alpha: 0.65),
+      borderRadius: 14,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 56),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: active ? qc.ok : qc.border,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      model.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 5,
+                      runSpacing: 3,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        ...buildModelTierBadgePills(
+                          context,
+                          tier: tier,
+                          formatExtension: model.formatExtension,
+                        ),
+                        Text(
+                          model.sizeLabel(lang),
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                            color: qc.mutedText,
+                          ),
+                        ),
+                        if (recentlyUsed && !active)
+                          Text(
+                            context.tr('· Recent', '· Récent'),
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: qc.mutedText,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (active)
+                Icon(Icons.check_circle_rounded, size: 20, color: qc.ok)
+              else
+                Icon(
+                  Icons.play_arrow_rounded,
+                  size: 20,
+                  color: qc.mutedText,
+                ),
+            ],
+          ),
         ),
       ),
     );

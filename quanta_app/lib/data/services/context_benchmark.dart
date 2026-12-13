@@ -6,7 +6,17 @@ import 'package:http/http.dart' as http;
 import 'llama_client.dart';
 
 const int maxBenchmarkPrompt = 32768;
+const int maxExtendedBenchmarkPrompt = 262144;
 const List<int> benchmarkSpans = [128, 512, 2048, 8192, 16384, 32768];
+const List<int> extendedBenchmarkSpans = [
+  2048,
+  8192,
+  16384,
+  32768,
+  65536,
+  131072,
+  262144,
+];
 
 class ContextBenchResult {
   const ContextBenchResult({
@@ -14,14 +24,87 @@ class ContextBenchResult {
     this.decodeTokens,
     this.prefillRate,
     this.decodeRate,
+    this.cacheHitTokens = 0,
     this.detail,
+    this.ttftMs,
+    this.prefillMs,
+    this.decodeMs,
+    this.kvRamMib,
+    this.kvSpillMib,
+    this.tempC,
+    this.cpuDieTempC,
+    this.thermalStatus,
+    this.cpuMaxFreqMhz,
+    this.batteryPct,
+    this.specAccPct,
+    this.specMeanLen,
+    this.mflashHitPct,
   });
 
   final int promptTokens;
   final int? decodeTokens;
   final double? prefillRate;
   final double? decodeRate;
+  final int cacheHitTokens;
   final String? detail;
+  final double? ttftMs;
+  final double? prefillMs;
+  final double? decodeMs;
+  final double? kvRamMib;
+  final double? kvSpillMib;
+  final double? tempC;
+  final double? cpuDieTempC;
+  final int? thermalStatus;
+  final int? cpuMaxFreqMhz;
+  final int? batteryPct;
+  final double? specAccPct;
+  final double? specMeanLen;
+  final double? mflashHitPct;
+
+  double get cacheHitPercent =>
+      promptTokens > 0 ? (100.0 * cacheHitTokens / promptTokens) : 0.0;
+
+  ContextBenchResult copyWith({
+    int? promptTokens,
+    int? decodeTokens,
+    double? prefillRate,
+    double? decodeRate,
+    int? cacheHitTokens,
+    String? detail,
+    double? ttftMs,
+    double? prefillMs,
+    double? decodeMs,
+    double? kvRamMib,
+    double? kvSpillMib,
+    double? tempC,
+    double? cpuDieTempC,
+    int? thermalStatus,
+    int? cpuMaxFreqMhz,
+    int? batteryPct,
+    double? specAccPct,
+    double? specMeanLen,
+    double? mflashHitPct,
+  }) => ContextBenchResult(
+    promptTokens: promptTokens ?? this.promptTokens,
+    decodeTokens: decodeTokens ?? this.decodeTokens,
+    prefillRate: prefillRate ?? this.prefillRate,
+    decodeRate: decodeRate ?? this.decodeRate,
+    cacheHitTokens: cacheHitTokens ?? this.cacheHitTokens,
+    detail: detail ?? this.detail,
+    ttftMs: ttftMs ?? this.ttftMs,
+    prefillMs: prefillMs ?? this.prefillMs,
+    decodeMs: decodeMs ?? this.decodeMs,
+    kvRamMib: kvRamMib ?? this.kvRamMib,
+    kvSpillMib: kvSpillMib ?? this.kvSpillMib,
+    tempC: tempC ?? this.tempC,
+    cpuDieTempC: cpuDieTempC ?? this.cpuDieTempC,
+    thermalStatus: thermalStatus ?? this.thermalStatus,
+    cpuMaxFreqMhz: cpuMaxFreqMhz ?? this.cpuMaxFreqMhz,
+    batteryPct: batteryPct ?? this.batteryPct,
+    specAccPct: specAccPct ?? this.specAccPct,
+    specMeanLen: specMeanLen ?? this.specMeanLen,
+    mflashHitPct: mflashHitPct ?? this.mflashHitPct,
+  );
 }
 
 class ContextBenchmark {
@@ -31,6 +114,47 @@ class ContextBenchmark {
   final String base;
   final String key;
   final String model;
+
+  static const _domains = [
+    ('auth', 'TokenVerifier', 'session_ttl', 'revoke_jti'),
+    ('router', 'EdgeRouter', 'route_table', 'dispatch_req'),
+    ('storage', 'WalJournal', 'page_crc32', 'flush_batch'),
+    ('metrics', 'TelemetrySink', 'hist_buckets', 'emit_gauge'),
+    ('queue', 'PriorityBroker', 'dead_letter', 'enqueue_job'),
+    ('cache', 'LruSlabCache', 'slab_bytes', 'pin_hot_key'),
+    ('crypto', 'EnvelopeCipher', 'key_epoch', 'seal_payload'),
+    ('circuit', 'CircuitGuard', 'cooldown_ms', 'probe_half'),
+  ];
+
+  /// Builds a non-repetitive realistic multi-module code corpus (~targetTokens)
+  /// so speculative acceptance reflects real developer workloads instead of
+  /// repeating the same sentence hundreds of times.
+  static String buildRealisticCodeCorpus(int targetTokens) {
+    final targetChars = (targetTokens * 4.2).round().clamp(600, 1400000);
+    final buf = StringBuffer(
+      'Review the following multi-file Python service codebase and answer '
+      'concisely with a concrete code improvement.\n\n',
+    );
+    var idx = 1;
+    while (buf.length < targetChars) {
+      final (dom, cls, fld, fn) = _domains[(idx - 1) % _domains.length];
+      final port = 8100 + (idx * 7) % 1800;
+      final limit = 128 + (idx * 31) % 4096;
+      buf.writeln('# File: src/$dom/${dom}_svc_$idx.py (port=$port limit=$limit)');
+      buf.writeln('class ${cls}V$idx:');
+      buf.writeln('    def __init__(self, node_id: str, cap: int = $limit):');
+      buf.writeln('        self.node_id = node_id');
+      buf.writeln('        self.$fld = {}');
+      buf.writeln('        self.cap = cap');
+      buf.writeln('    def $fn(self, key: str, weight: int) -> int:');
+      buf.writeln('        prev = self.$fld.get(key, 0)');
+      buf.writeln('        self.$fld[key] = min(self.cap, prev + weight)');
+      buf.writeln('        return self.$fld[key]');
+      buf.writeln();
+      idx++;
+    }
+    return buf.toString();
+  }
 
   static const _sample =
       'The station opens early each morning. Local trains connect the small '
@@ -50,10 +174,13 @@ class ContextBenchmark {
     return context;
   }
 
-  Future<List<int>> tokens() async {
+  Future<List<int>> tokens({int? targetTokens}) async {
+    final content = targetTokens == null
+        ? _sample
+        : buildRealisticCodeCorpus(targetTokens);
     final data = await _request(
       'tokenize',
-      body: {'content': _sample, 'add_special': true},
+      body: {'content': content, 'add_special': true},
     );
     final tokens = data['tokens'];
     if (tokens is! List ||
@@ -71,6 +198,7 @@ class ContextBenchmark {
     List<int> source, {
     required int promptTokens,
     required int decodeTokens,
+    bool reuseCache = false,
   }) async {
     final prompt = List.generate(
       promptTokens,
@@ -83,16 +211,29 @@ class ContextBenchmark {
       body: {
         'prompt': prompt,
         'n_predict': decodeTokens,
-        'cache_prompt': false,
+        'cache_prompt': reuseCache,
         'ignore_eos': true,
         'temperature': 0,
         'stream': false,
       },
     );
     final timings = payload['timings'];
-    if (timings is! Map ||
-        timings['prompt_n'] != promptTokens ||
-        (timings['cache_n'] is num && timings['cache_n'] != 0)) {
+    final promptN = timings is Map ? (timings['prompt_n'] as num?)?.toInt() : null;
+    final cacheN = timings is Map ? ((timings['cache_n'] as num?)?.toInt() ?? 0) : 0;
+    if (timings is! Map || promptN == null) {
+      throw const LlamaException(
+        'The engine did not prefill all requested tokens.',
+        'Le moteur n’a pas prérempli tous les tokens demandés.',
+      );
+    }
+    if (reuseCache) {
+      if (promptN + cacheN < promptTokens - 2) {
+        throw const LlamaException(
+          'The engine did not process the full incremental context.',
+          'Le moteur n’a pas traité tout le contexte incrémental.',
+        );
+      }
+    } else if (promptN != promptTokens || cacheN != 0) {
       throw const LlamaException(
         'The engine did not prefill all requested tokens.',
         'Le moteur n’a pas prérempli tous les tokens demandés.',
@@ -120,12 +261,71 @@ class ContextBenchmark {
         'Les mesures de préremplissage et de décodage sont indisponibles.',
       );
     }
+    final prefillD = prefill.toDouble();
+    final decodeD = decode.toDouble();
+    final rawPromptMs = (timings['prompt_ms'] as num?)?.toDouble();
+    final prefillMs = (rawPromptMs != null && rawPromptMs.isFinite && rawPromptMs > 0)
+        ? rawPromptMs
+        : (promptN > 0 ? (promptN * 1000.0 / prefillD) : null);
+    final rawPredictedMs = (timings['predicted_ms'] as num?)?.toDouble();
+    final decodeMs =
+        (rawPredictedMs != null && rawPredictedMs.isFinite && rawPredictedMs > 0)
+        ? rawPredictedMs
+        : (generated * 1000.0 / decodeD);
+    final rawSpecAcc = (timings['spec_acc_pct'] as num?)?.toDouble();
+    final specDrafted = (timings['spec_drafted'] as num?)?.toInt();
+    final specAccepted = (timings['spec_accepted'] as num?)?.toInt();
+    final specAccPct =
+        (specDrafted != null && specDrafted > 0 && specAccepted != null)
+        ? (100.0 * specAccepted / specDrafted)
+        : (rawSpecAcc != null && rawSpecAcc.isFinite && rawSpecAcc >= 0
+              ? rawSpecAcc
+              : null);
+    final rawSpecMean = (timings['spec_mean_len'] as num?)?.toDouble();
+    final specMeanLen =
+        (rawSpecMean != null && rawSpecMean.isFinite && rawSpecMean > 0)
+        ? rawSpecMean
+        : null;
+    final rawKvRam = (timings['kv_ram_mib'] ?? timings['kv_ram_mb']) as num?;
+    final kvRamMib = (rawKvRam != null && rawKvRam.toDouble().isFinite && rawKvRam >= 0)
+        ? rawKvRam.toDouble()
+        : null;
+    final rawKvSpill = (timings['kv_spill_mib'] ?? timings['kv_spill_mb']) as num?;
+    final kvSpillMib =
+        (rawKvSpill != null && rawKvSpill.toDouble().isFinite && rawKvSpill >= 0)
+        ? rawKvSpill.toDouble()
+        : null;
+    final rawMflashHit = (timings['mflash_hit_pct'] as num?)?.toDouble();
+    final mflashHitPct =
+        (rawMflashHit != null && rawMflashHit.isFinite && rawMflashHit >= 0)
+        ? rawMflashHit
+        : null;
     return ContextBenchResult(
       promptTokens: promptTokens,
       decodeTokens: generated,
-      prefillRate: prefill.toDouble(),
-      decodeRate: decode.toDouble(),
+      prefillRate: prefillD,
+      decodeRate: decodeD,
+      cacheHitTokens: cacheN,
+      ttftMs: prefillMs,
+      prefillMs: prefillMs,
+      decodeMs: decodeMs,
+      kvRamMib: kvRamMib,
+      kvSpillMib: kvSpillMib,
+      specAccPct: specAccPct,
+      specMeanLen: specMeanLen,
+      mflashHitPct: mflashHitPct,
     );
+  }
+
+  /// Best-effort fetch of live runtime telemetry (`GET /tarkh/telemetry`).
+  /// Returns `null` cleanly if the server does not expose Tarkh telemetry.
+  Future<EngineTelemetry?> fetchTelemetry() async {
+    try {
+      final data = await _request('tarkh/telemetry');
+      return EngineTelemetry.fromJson(data);
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<Map<String, dynamic>> _request(

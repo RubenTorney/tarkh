@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +11,8 @@ import '../../../domain/models/model_catalog.dart';
 import '../../../domain/models/peer_pairing.dart';
 import '../../core/qr_code_view.dart';
 import '../../core/quanta_motion.dart';
+import '../../core/quanta_theme.dart';
+import '../../widgets/tarkh_toast.dart';
 import '../chat/chat_view_model.dart';
 import 'model_library_sheet.dart';
 import 'qr_scan_page.dart';
@@ -20,7 +24,7 @@ enum _ModelsSubTab { installed, library }
 
 enum _ShareRole { host, client }
 
-enum _HostTransport { bluetooth, usb, wifi }
+enum _HostTransport { usb, bluetooth }
 
 class EngineSheet extends StatefulWidget {
   const EngineSheet({
@@ -38,6 +42,7 @@ class EngineSheet extends StatefulWidget {
 
 class _EngineSheetState extends State<EngineSheet> {
   ChatViewModel get _vm => widget.viewModel;
+  bool get _expertMode => _vm.settings.expertMode;
   late EngineHubTab _hubTab = widget.initialTab ??
       (_vm.showLocalLibrary && _vm.settings.useEmbedded
           ? EngineHubTab.models
@@ -45,9 +50,8 @@ class _EngineSheetState extends State<EngineSheet> {
   _ModelsSubTab _modelsSubTab = _ModelsSubTab.installed;
   late _ShareRole _shareRole =
       _vm.settings.useEmbedded ? _ShareRole.host : _ShareRole.client;
-  _HostTransport _hostTransport = _HostTransport.bluetooth;
+  _HostTransport _hostTransport = _HostTransport.usb;
   bool _togglingBt = false;
-  bool _togglingWifi = false;
   bool _requestingDiscoverable = false;
   bool _showApiKey = false;
   bool _rotatingKey = false;
@@ -64,15 +68,13 @@ class _EngineSheetState extends State<EngineSheet> {
   );
   final _modelSearch = TextEditingController();
   String _modelQuery = '';
+  ModelTierFilter _installedTierFilter = ModelTierFilter.all;
 
-  // Tarkh-to-Tarkh Peer Client discovery state (Bluetooth + opt-in Wi-Fi LAN)
+  // Tarkh-to-Tarkh Peer Client discovery state (Bluetooth)
   bool _scanningBt = false;
   bool _connectingBt = false;
   bool _btScannedOnce = false;
   BluetoothPeersListing _btPeers = const BluetoothPeersListing();
-  bool _scanningWifi = false;
-  bool _wifiScannedOnce = false;
-  List<DiscoveredWifiPeer> _wifiPeers = const [];
   String? _peerNotice;
 
   @override
@@ -97,70 +99,349 @@ class _EngineSheetState extends State<EngineSheet> {
     super.dispose();
   }
 
-  String? _pairedCompanionLabel(LocalModel model, List<LocalModel> companions) {
-    final lower = model.name.toLowerCase();
+  List<LocalModel> _pairedBundleEntries(
+    LocalModel model,
+    List<LocalModel> allFiles,
+  ) {
+    final lower = model.displayName.toLowerCase();
+    final companions = allFiles.where((f) => f.isCompanion).toList();
+    final projectors = allFiles.where((f) => f.isProjector).toList();
+    final paired = <LocalModel>[];
+
     if (lower.contains('qwen4') ||
         lower.contains('qwen-4') ||
         lower.contains('qwen_4')) {
-      final mtp = companions
-          .where((c) => c.name.toLowerCase().contains('mtp') &&
-              c.name.toLowerCase().contains('qwen4'))
-          .firstOrNull;
-      if (mtp != null) {
-        return 'MTP · ${mtp.sizeLabel(_vm.settings.language)}';
-      }
-      final e3 = companions
-          .where((c) => c.name.toLowerCase().contains('eagle3') &&
-              c.name.toLowerCase().contains('qwen4'))
-          .firstOrNull;
-      if (e3 != null) {
-        return 'EAGLE-3 · ${e3.sizeLabel(_vm.settings.language)}';
-      }
+      paired.addAll(
+        companions.where((c) {
+          final cn = c.name.toLowerCase();
+          return cn.contains('qwen4') ||
+              cn.contains('qwen-4') ||
+              cn.contains('qwen_4');
+        }),
+      );
+      paired.addAll(
+        projectors.where((p) {
+          final pn = p.name.toLowerCase();
+          return pn.contains('qwen4') ||
+              pn.contains('qwen-4') ||
+              pn.contains('qwen_4');
+        }),
+      );
     } else if (lower.contains('minicpm5') ||
         lower.contains('minicpm-5') ||
         lower.contains('minicpm_5')) {
-      final pred = companions
-          .where((c) => c.name.toLowerCase().contains('prefetch'))
-          .firstOrNull;
-      if (pred != null) {
-        return 'Prefetch 2L · ${pred.sizeLabel(_vm.settings.language)}';
+      paired.addAll(
+        companions.where((c) {
+          final cn = c.name.toLowerCase();
+          return cn.contains('prefetch') ||
+              cn.contains('minicpm5') ||
+              cn.contains('dspark');
+        }),
+      );
+    } else if (lower.contains('nanbeige')) {
+      paired.addAll(
+        companions.where((c) => c.name.toLowerCase().contains('nanbeige')),
+      );
+    } else if (lower.contains('inkling')) {
+      paired.addAll(
+        companions.where((c) {
+          final cn = c.name.toLowerCase();
+          return cn.contains('inkling') ||
+              (cn.endsWith('.bin') &&
+                  (cn.contains('eagle3') || cn.contains('hot16k')));
+        }),
+      );
+    } else if (model.supportsLocalVision && model.directory.isNotEmpty) {
+      paired.addAll(
+        projectors.where((p) => p.directory == model.directory),
+      );
+    }
+    return paired;
+  }
+
+  String _companionKindLabel(BuildContext context, LocalModel item) {
+    final lower = item.name.toLowerCase();
+    if (item.isProjector) return context.tr('Vision', 'Vision');
+    if (lower.contains('mtp')) return 'MTP';
+    if (lower.contains('dflash2')) return 'DFlash2';
+    if (lower.contains('eagle3') || lower.contains('hot16k')) return 'EAGLE-3';
+    if (lower.contains('selfspec')) return 'Self-Spec';
+    if (lower.contains('prefetch')) {
+      return context.tr('Prefetch 2L', 'Préchargeur 2L');
+    }
+    return context.tr('Companion', 'Compagnon');
+  }
+
+  String? _drafterBadgeForPaired(List<LocalModel> paired) {
+    for (final item in paired) {
+      if (item.isProjector) continue;
+      final lower = item.name.toLowerCase();
+      if (lower.contains('dflash2') || lower.contains('df2')) return 'DFLASH-2';
+      if (lower.contains('eagle3') || lower.contains('hot16k')) {
+        return 'EAGLE-3';
       }
+      if (RegExp(r'(^|[^a-z])mtp([^a-z]|$)').hasMatch(lower)) return 'MTP';
+      if (lower.contains('selfspec')) return 'SELF-SPEC';
+      if (lower.contains('prefetch')) return 'PREFETCH-2L';
     }
     return null;
+  }
+
+  String? _matchedCatalogIdFor(LocalModel local) {
+    for (final item in ModelCatalog.all) {
+      if (item.matchInstalled([local]) != null) return item.id;
+    }
+    return null;
+  }
+
+  String? _pairedCompanionLabel(
+    BuildContext context,
+    LocalModel model,
+    List<LocalModel> paired,
+  ) {
+    if (paired.isEmpty) return null;
+    final lang = _vm.settings.language;
+    final parts = paired
+        .take(2)
+        .map((p) => '${_companionKindLabel(context, p)} · ${p.sizeLabel(lang)}')
+        .toList();
+    if (paired.length > 2) {
+      parts.add('+${paired.length - 2}');
+    }
+    return parts.join(' + ');
+  }
+
+  String _formatBytesLabel(int bytes) {
+    final lang = _vm.settings.language;
+    if (bytes >= 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} ${lang.text('GiB', 'Gio')}';
+    }
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} ${lang.text('MiB', 'Mio')}';
+    }
+    return '${(bytes / 1024).round()} ${lang.text('KiB', 'Kio')}';
+  }
+
+  Future<void> _showBundleInfo(
+    LocalModel model,
+    List<LocalModel> paired,
+  ) async {
+    final lang = _vm.settings.language;
+    final totalBytes =
+        model.bytes + paired.fold<int>(0, (sum, item) => sum + item.bytes);
+    final storageLabel = model.isFromFolder
+        ? context.tr('Zero-Copy USB Folder', 'Dossier USB (0 copie)')
+        : context.tr('Internal App Storage', 'Stockage interne de l’app');
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(context.tr('Model bundle info', 'Détails du pack modèle')),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                model.displayName,
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              if (model.pathCaption case final cap?) ...[
+                const SizedBox(height: 2),
+                Text(
+                  cap,
+                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 6),
+              Text(
+                '${context.tr('Storage', 'Stockage')}: $storageLabel',
+                style: Theme.of(ctx).textTheme.bodySmall,
+              ),
+              Text(
+                '${context.tr('Base GGUF', 'GGUF Base')}: ${model.sizeLabel(lang)}',
+                style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                  fontFamily: 'monospace',
+                ),
+              ),
+              if (paired.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  context.tr('Paired companions', 'Compagnons associés'),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12.5,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                for (final comp in paired)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      '• ${_companionKindLabel(ctx, comp)}: ${comp.name} (${comp.sizeLabel(lang)})',
+                      style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+              ] else ...[
+                const SizedBox(height: 8),
+                Text(
+                  context.tr(
+                    'No drafter or vision companion paired yet.',
+                    'Aucun drafter ou projecteur vision associé.',
+                  ),
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+              ],
+              const Divider(height: 16),
+              Text(
+                '${context.tr('Total bundle size', 'Taille totale du pack')}: ${_formatBytesLabel(totalBytes)}',
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(context.tr('Close', 'Fermer')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _deleteBundle(
+    LocalModel file,
+    List<LocalModel> paired,
+  ) async {
+    final totalBytes =
+        file.bytes + paired.fold<int>(0, (sum, item) => sum + item.bytes);
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          context.tr('Delete full bundle?', 'Supprimer le pack complet ?'),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              file.displayName,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+            if (paired.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              for (final p in paired)
+                Text(
+                  '+ ${p.name}',
+                  style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                  ),
+                ),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              context.tr(
+                'Frees ~${_formatBytesLabel(totalBytes)} plus its saved prompt cache.',
+                'Libère ~${_formatBytesLabel(totalBytes)} ainsi que son cache de prompt.',
+              ),
+              style: Theme.of(ctx).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(context.tr('Cancel', 'Annuler')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(context.tr('Delete bundle', 'Supprimer le pack')),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    final res = await _vm.deleteBundle(file);
+    if (!mounted || res == null) return;
+    showTarkhToast(
+      context,
+      context.tr(
+        'Deleted ${res.deletedCount} file(s) · Freed ${_formatBytesLabel(res.freedBytes)}',
+        '${res.deletedCount} fichier(s) supprimé(s) · ${_formatBytesLabel(res.freedBytes)} libérés',
+      ),
+    );
+  }
+
+  Future<void> _cleanupOrphans() async {
+    final res = await _vm.cleanupOrphans();
+    if (!mounted || res == null) return;
+    showTarkhToast(
+      context,
+      res.removedCount > 0
+          ? context.tr(
+              'Cleaned ${res.removedCount} orphan file(s) · Freed ${_formatBytesLabel(res.freedBytes)}',
+              '${res.removedCount} fichier(s) orphelin(s) nettoyé(s) · ${_formatBytesLabel(res.freedBytes)} libérés',
+            )
+          : context.tr(
+              'Library is clean — no orphan or partial files found.',
+              'Bibliothèque propre — aucun fichier orphelin ou incomplet.',
+            ),
+    );
+  }
+
+  Future<void> _downloadCatalogBundle(CatalogModel model) async {
+    final res = await _vm.downloadCatalogBundle(model);
+    if (!mounted || res == null) return;
+    if (res.ok) {
+      showTarkhToast(
+        context,
+        context.tr(
+          'Downloaded ${model.name} (${res.downloadedCount} file(s) · ${_formatBytesLabel(res.totalBytes)})',
+          '${model.name} téléchargé (${res.downloadedCount} fichier(s) · ${_formatBytesLabel(res.totalBytes)})',
+        ),
+      );
+    }
   }
 
   Future<void> _purgeRam() async {
     final res = await _vm.purgeRam();
     if (!mounted) return;
     if (res == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.tr(
-              'RAM purge unavailable on this device.',
-              'Purge RAM indisponible sur cet appareil.',
-            ),
-          ),
+      showTarkhToast(
+        context,
+        context.tr(
+          'RAM purge unavailable on this device.',
+          'Purge RAM indisponible sur cet appareil.',
         ),
+        isError: true,
       );
       return;
     }
     final freedMib = (res.freedBytes / (1024 * 1024)).round();
     final availGib = (res.afterBytes / 1073741824).toStringAsFixed(2);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          freedMib > 0
-              ? context.tr(
-                  'Freed +$freedMib MiB · $availGib GiB RAM available (${res.killedCount} bg apps trimmed)',
-                  '+$freedMib Mio libérés · $availGib Gio RAM dispo (${res.killedCount} apps arrière-plan)',
-                )
-              : context.tr(
-                  'Background apps trimmed · $availGib GiB RAM available',
-                  'Arrière-plan purgé · $availGib Gio RAM disponible',
-                ),
-        ),
-      ),
+    showTarkhToast(
+      context,
+      freedMib > 0
+          ? context.tr(
+              'Freed +$freedMib MiB · $availGib GiB RAM available (${res.killedCount} bg apps trimmed)',
+              '+$freedMib Mio libérés · $availGib Gio RAM dispo (${res.killedCount} apps arrière-plan)',
+            )
+          : context.tr(
+              'Background apps trimmed · $availGib GiB RAM available',
+              'Arrière-plan purgé · $availGib Gio RAM disponible',
+            ),
     );
   }
 
@@ -172,14 +453,11 @@ class _EngineSheetState extends State<EngineSheet> {
     final companions = files.where((file) => file.isCompanion).toList();
     if (companions.isNotEmpty && mounted) {
       final names = companions.map((f) => f.name).join(', ');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.tr(
-              'Imported drafter: $names (auto-paired on next load)',
-              'Drafter importé : $names (associé au prochain chargement)',
-            ),
-          ),
+      showTarkhToast(
+        context,
+        context.tr(
+          'Imported drafter: $names (auto-paired on next load)',
+          'Drafter importé : $names (associé au prochain chargement)',
         ),
       );
     }
@@ -232,7 +510,7 @@ class _EngineSheetState extends State<EngineSheet> {
             'Retirer de la bibliothèque ?',
           ),
         ),
-        content: Text(file.name),
+        content: Text(file.displayName),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -259,24 +537,6 @@ class _EngineSheetState extends State<EngineSheet> {
       ),
     );
     _vm.refreshModel();
-  }
-
-  Future<void> _scanWifiPeers() async {
-    if (_scanningWifi) return;
-    setState(() {
-      _scanningWifi = true;
-      _peerNotice = null;
-    });
-    try {
-      final res = await _vm.discoverWifiPeers();
-      if (!mounted) return;
-      setState(() {
-        _wifiPeers = res;
-        _wifiScannedOnce = true;
-      });
-    } finally {
-      if (mounted) setState(() => _scanningWifi = false);
-    }
   }
 
   Future<void> _scanBtPeers() async {
@@ -349,15 +609,13 @@ class _EngineSheetState extends State<EngineSheet> {
     final parsed = TarkhPeerPairing.tryParse(raw);
     if (!mounted) return;
     if (parsed == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.tr(
-              'Copy a tarkh://pair link (or http:// IP) from the server device first.',
-              'Copiez d’abord un lien tarkh://pair (ou une adresse http://) depuis l’appareil serveur.',
-            ),
-          ),
+      showTarkhToast(
+        context,
+        context.tr(
+          'Copy a tarkh://pair link (or http:// IP) from the server device first.',
+          'Copiez d’abord un lien tarkh://pair (ou une adresse http://) depuis l’appareil serveur.',
         ),
+        isError: true,
       );
       return;
     }
@@ -372,8 +630,8 @@ class _EngineSheetState extends State<EngineSheet> {
       _endpoint.text = parsed.wifiEndpoint!;
       setState(() {
         _peerNotice = context.tr(
-          'Synced Wi-Fi peer ${parsed.deviceName.isNotEmpty ? parsed.deviceName : parsed.wifiEndpoint!}',
-          'Pair Wi-Fi synchronisé : ${parsed.deviceName.isNotEmpty ? parsed.deviceName : parsed.wifiEndpoint!}',
+          'Synced peer ${parsed.deviceName.isNotEmpty ? parsed.deviceName : parsed.wifiEndpoint!}',
+          'Pair synchronisé : ${parsed.deviceName.isNotEmpty ? parsed.deviceName : parsed.wifiEndpoint!}',
         );
       });
       _connect(model: parsed.model);
@@ -497,19 +755,20 @@ class _EngineSheetState extends State<EngineSheet> {
 
   Widget _hubSegmentedBar(BuildContext context) {
     final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
     final isDark = theme.brightness == Brightness.dark;
-    final accent = isDark ? const Color(0xFF74C69D) : const Color(0xFF2D6A4F);
+    final accent = qc?.okBright ?? theme.colorScheme.primary;
     final isSharing =
         _vm.remoteBridge.btEnabled ||
-        _vm.remoteBridge.wifiEnabled ||
+        _vm.remoteBridge.pairedClientsCount > 0 ||
         _vm.peerTunnel.connected;
     return Container(
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF141416) : const Color(0xFFF4F4F5),
+        color: qc?.surfaceMuted ?? theme.colorScheme.surfaceContainer,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: isDark ? const Color(0xFF27272A) : const Color(0xFFE4E4E7),
+          color: qc?.border ?? theme.dividerColor,
         ),
       ),
       child: Row(
@@ -526,7 +785,7 @@ class _EngineSheetState extends State<EngineSheet> {
           ),
           _pillTab(
             key: const Key('hub_tab_share'),
-            label: context.tr('Share', 'Partager'),
+            label: context.tr('Connect PC', 'Connecter PC'),
             selected: _hubTab == EngineHubTab.share,
             isDark: isDark,
             dotColor: isSharing ? accent : null,
@@ -560,54 +819,60 @@ class _EngineSheetState extends State<EngineSheet> {
     Color? dotColor,
     required VoidCallback onTap,
   }) => Expanded(
-    child: InkWell(
-      key: key,
-      borderRadius: BorderRadius.circular(9),
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: QuantaMotion.fast,
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
-        decoration: BoxDecoration(
-          color: selected
-              ? (isDark ? const Color(0xFF27272A) : Colors.white)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(9),
-          boxShadow: selected && !isDark
-              ? [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.06),
-                    blurRadius: 4,
-                    offset: const Offset(0, 1),
+    child: Semantics(
+      button: true,
+      selected: selected,
+      toggled: selected,
+      label: label,
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(9),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: QuantaMotion.fast,
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+          decoration: BoxDecoration(
+            color: selected
+                ? Theme.of(context).colorScheme.surfaceContainerLowest
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+            boxShadow: selected && !isDark
+                ? [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.06),
+                      blurRadius: 4,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (dotColor != null) ...[
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: dotColor,
+                    shape: BoxShape.circle,
                   ),
-                ]
-              : null,
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (dotColor != null) ...[
-              Container(
-                width: 6,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: dotColor,
-                  shape: BoxShape.circle,
+                ),
+                const SizedBox(width: 5),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
                 ),
               ),
-              const SizedBox(width: 5),
             ],
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     ),
@@ -625,29 +890,70 @@ class _EngineSheetState extends State<EngineSheet> {
       ];
     }
     final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
     final isDark = theme.brightness == Brightness.dark;
-    final accent = isDark ? const Color(0xFF74C69D) : const Color(0xFF2D6A4F);
-    final busy = _vm.isLoading || _vm.isImporting || _vm.isBenchmarking;
+    final accent = qc?.okBright ?? theme.colorScheme.primary;
+    final busy =
+        _vm.isLoading ||
+        _vm.isImporting ||
+        _vm.isBenchmarking ||
+        _vm.bundleOpBusy;
     final active = _vm.localModel;
     final allModels = _vm.localFiles
         .where((file) => !file.isProjector && !file.isCompanion)
         .toList();
     final mq = _modelQuery.trim().toLowerCase();
-    final models = mq.isEmpty
-        ? allModels
-        : allModels.where((f) => f.name.toLowerCase().contains(mq)).toList();
-    final companions = _vm.localFiles
-        .where((file) => file.isCompanion)
-        .toList();
+    final lang = context.appLanguage;
+    final installedEntries = allModels.map((file) {
+      final paired = _pairedBundleEntries(file, _vm.localFiles);
+      final drafter = _drafterBadgeForPaired(paired);
+      final tier = file.tier(
+        hasDrafter: paired.any((p) => !p.isProjector),
+      );
+      final catId = _matchedCatalogIdFor(file);
+      final starred = _vm.isFavoriteModel(file.id, linkedKey: catId);
+      return (
+        file: file,
+        paired: paired,
+        drafter: drafter,
+        tier: tier,
+        catalogId: catId,
+        starred: starred,
+      );
+    }).toList();
+    final favInstalledCount = installedEntries.where((e) => e.starred).length;
+    final filteredEntries = installedEntries.where((e) {
+      if (_installedTierFilter == ModelTierFilter.favorites) {
+        if (!e.starred) return false;
+      } else if (!_installedTierFilter.matchesTier(e.tier)) {
+        return false;
+      }
+      if (mq.isEmpty) return true;
+      final hay =
+          '${e.file.displayName} ${e.file.name} ${e.file.fileName} ${e.file.parentDir} ${e.file.formatExtension} ${e.drafter ?? ''}'
+              .toLowerCase();
+      return hay.contains(mq);
+    }).toList()
+      ..sort((a, b) {
+        final tc = a.tier.sortOrder.compareTo(b.tier.sortOrder);
+        if (tc != 0) return tc;
+        return a.file.displayName.toLowerCase().compareTo(
+          b.file.displayName.toLowerCase(),
+        );
+      });
+    final pinnedFavorites =
+        filteredEntries.where((e) => e.starred).toList();
+    final remainingEntries =
+        filteredEntries.where((e) => !e.starred).toList();
     final progress = _vm.importProgress;
     final dirs = _vm.modelDirectories;
 
     return [
-      // Sub-toggle: Installed | RAM Library (Mockup 1)
+      // Sub-toggle: Installed | Catalog (or RAM Library in Expert mode)
       Container(
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF141416) : const Color(0xFFF4F4F5),
+          color: qc?.surfaceMuted ?? theme.colorScheme.surfaceContainer,
           borderRadius: BorderRadius.circular(10),
         ),
         child: Row(
@@ -665,7 +971,9 @@ class _EngineSheetState extends State<EngineSheet> {
             ),
             _pillTab(
               key: const Key('models_subtab_library'),
-              label: context.tr('RAM Library', 'Bibliothèque RAM'),
+              label: _expertMode
+                  ? context.tr('RAM Library', 'Bibliothèque RAM')
+                  : context.tr('Catalog', 'Catalogue'),
               selected: _modelsSubTab == _ModelsSubTab.library,
               isDark: isDark,
               onTap: () =>
@@ -679,8 +987,14 @@ class _EngineSheetState extends State<EngineSheet> {
         ModelLibrarySheet(
           embedded: true,
           memory: _vm.memory,
+          storageStats: _vm.storageStats,
           installedModels: _vm.localFiles,
+          favoriteModelIds: _vm.favoriteModels,
+          onToggleFavorite: _vm.toggleFavoriteModel,
           onOpenUrl: _vm.openUrl,
+          onDownloadBundle: _downloadCatalogBundle,
+          bundleDownloadProgress: _vm.bundleDownloadProgress,
+          onCancelBundleDownload: _vm.cancelBundleDownload,
           onLoadInstalled: (m) async {
             if (!_vm.settings.useEmbedded) {
               _vm.updateSettings(_vm.settings.copyWith(useEmbedded: true));
@@ -698,7 +1012,7 @@ class _EngineSheetState extends State<EngineSheet> {
             margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF141416) : Colors.white,
+              color: qc?.cardSurface ?? theme.colorScheme.surfaceContainerLow,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: accent.withValues(alpha: 0.45)),
             ),
@@ -777,11 +1091,72 @@ class _EngineSheetState extends State<EngineSheet> {
                           _hubTab = EngineHubTab.share;
                           _shareRole = _ShareRole.host;
                         }),
-                        icon: const Icon(Icons.share_outlined, size: 17),
-                        label: Text(context.tr('Share', 'Partager')),
+                        icon: const Icon(Icons.usb_rounded, size: 17),
+                        label: Text(
+                          context.tr('Connect PC', 'Connecter PC'),
+                        ),
                       ),
                     ],
                   ),
+                  if (_vm.supportsVision != true &&
+                      _vm.missingVisionCompanion != null) ...[
+                    const SizedBox(height: 8),
+                    Builder(
+                      builder: (context) {
+                        final comp = _vm.missingVisionCompanion!;
+                        final dl = _vm.isDownloadingVision
+                            ? _vm.bundleDownloadProgress
+                            : null;
+                        if (dl != null) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(99),
+                                child: LinearProgressIndicator(
+                                  value: dl.overallFraction > 0
+                                      ? dl.overallFraction.clamp(0.0, 1.0)
+                                      : null,
+                                  minHeight: 4,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${context.tr('Downloading Vision module', 'Téléchargement Vision')} · ${(dl.overallFraction * 100).round()}%',
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () =>
+                                        unawaited(_vm.cancelBundleDownload()),
+                                    child: Text(
+                                      context.tr('Cancel', 'Annuler'),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          );
+                        }
+                        return OutlinedButton.icon(
+                          key: const Key('active_download_vision_btn'),
+                          onPressed: _vm.isDownloadingBundle
+                              ? null
+                              : () => unawaited(_vm.downloadVisionModule()),
+                          icon: const Icon(Icons.visibility_outlined, size: 17),
+                          label: Text(
+                            context.tr(
+                              'Download Vision module (${comp.sizeLabelFor(_vm.settings.language)})',
+                              'Télécharger le module Vision (${comp.sizeLabelFor(_vm.settings.language)})',
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
                 ],
               ],
             ),
@@ -863,10 +1238,15 @@ class _EngineSheetState extends State<EngineSheet> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  context.tr(
-                    'Import a .gguf file or browse our RAM Library to pick a fast model matched to your phone.',
-                    'Importez un fichier .gguf ou ouvrez la Bibliothèque RAM pour choisir un modèle rapide adapté à votre appareil.',
-                  ),
+                  _expertMode
+                      ? context.tr(
+                          'Import a .gguf file or browse our RAM Library to pick a fast model matched to your phone.',
+                          'Importez un fichier .gguf ou ouvrez la Bibliothèque RAM pour choisir un modèle rapide adapté à votre appareil.',
+                        )
+                      : context.tr(
+                          'Import a model file or browse the catalog to pick a fast model for your phone.',
+                          'Importez un fichier modèle ou ouvrez le catalogue pour choisir un modèle adapté à votre téléphone.',
+                        ),
                   style: theme.textTheme.bodySmall,
                 ),
                 const SizedBox(height: 8),
@@ -878,10 +1258,15 @@ class _EngineSheetState extends State<EngineSheet> {
                     size: 17,
                   ),
                   label: Text(
-                    context.tr(
-                      'Browse RAM Library',
-                      'Ouvrir la Bibliothèque RAM',
-                    ),
+                    _expertMode
+                        ? context.tr(
+                            'Browse RAM Library',
+                            'Ouvrir la Bibliothèque RAM',
+                          )
+                        : context.tr(
+                            'Browse model catalog',
+                            'Ouvrir le catalogue',
+                          ),
                   ),
                 ),
               ],
@@ -889,30 +1274,117 @@ class _EngineSheetState extends State<EngineSheet> {
           ),
           const SizedBox(height: 10),
         ] else ...[
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text(
-              context.tr('AVAILABLE ON DEVICE', 'MODÈLES DISPONIBLES (LOCAL)'),
-              style: theme.textTheme.labelSmall?.copyWith(
-                letterSpacing: 0.6,
-                color: theme.colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+          ModelTierFilterStrip(
+            selected: _installedTierFilter,
+            favoriteCount: favInstalledCount,
+            keyPrefix: 'installed_tier_chip',
+            onChanged: (next) => setState(() => _installedTierFilter = next),
           ),
-          for (final file in models)
-            _modelTile(
-              file,
-              busy,
-              active?.id == file.id &&
-                  (_vm.isLoading ||
-                      _vm.connectionState == EngineConnectionState.connected),
-              _pairedCompanionLabel(file, companions),
-            ),
           const SizedBox(height: 8),
+          if (filteredEntries.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.25,
+                ),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: theme.dividerColor.withValues(alpha: 0.6),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _installedTierFilter == ModelTierFilter.favorites
+                        ? context.tr(
+                            'No favorite models yet. Tap ☆ on any model to pin it here.',
+                            'Aucun modèle favori. Touchez ☆ sur un modèle pour l’épingler ici.',
+                          )
+                        : context.tr(
+                            'No models match these filters.',
+                            'Aucun modèle ne correspond à ces filtres.',
+                          ),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 4),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => setState(() {
+                      _installedTierFilter = ModelTierFilter.all;
+                      _modelQuery = '';
+                      _modelSearch.clear();
+                    }),
+                    child: Text(context.tr('Reset filters', 'Réinitialiser')),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            if (pinnedFavorites.isNotEmpty) ...[
+              ModelTierSectionHeader(
+                key: const Key('installed_tier_header_favorites'),
+                title: context.tr('★ FAVORITES', '★ FAVORIS'),
+                count: pinnedFavorites.length,
+                isFavorites: true,
+              ),
+              const SizedBox(height: 6),
+              for (final entry in pinnedFavorites) ...[
+                _modelTile(
+                  entry.file,
+                  busy,
+                  active?.id == entry.file.id &&
+                      (_vm.isLoading ||
+                          _vm.connectionState ==
+                              EngineConnectionState.connected),
+                  entry.paired,
+                  tier: entry.tier,
+                  drafterLabel: entry.drafter,
+                  starred: entry.starred,
+                  catalogId: entry.catalogId,
+                ),
+                const SizedBox(height: 8),
+              ],
+            ],
+            if (_installedTierFilter != ModelTierFilter.favorites)
+              for (final tier in ModelTier.values) ...[
+                if (remainingEntries.any((e) => e.tier == tier)) ...[
+                  ModelTierSectionHeader(
+                    key: Key('installed_tier_header_${tier.name}'),
+                    title: tier.sectionHeader(lang),
+                    count:
+                        remainingEntries.where((e) => e.tier == tier).length,
+                    tier: tier,
+                  ),
+                  const SizedBox(height: 6),
+                  for (final entry
+                      in remainingEntries.where((e) => e.tier == tier)) ...[
+                    _modelTile(
+                      entry.file,
+                      busy,
+                      active?.id == entry.file.id &&
+                          (_vm.isLoading ||
+                              _vm.connectionState ==
+                                  EngineConnectionState.connected),
+                      entry.paired,
+                      tier: entry.tier,
+                      drafterLabel: entry.drafter,
+                      starred: entry.starred,
+                      catalogId: entry.catalogId,
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                ],
+              ],
+          ],
+          const SizedBox(height: 4),
         ],
 
-        // Clean bottom Import CTA (Mockup 1)
+        // Clean bottom Import / Cleanup / Rescan CTA
         Row(
           children: [
             Expanded(
@@ -921,10 +1393,22 @@ class _EngineSheetState extends State<EngineSheet> {
                 icon: const Icon(Icons.file_open_outlined, size: 18),
                 label: Text(
                   context.tr('Import GGUF / .pack', 'Importer GGUF / .pack'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 6),
+            IconButton.filledTonal(
+              key: const Key('clean_orphans_btn'),
+              tooltip: context.tr(
+                'Clean orphan & partial files',
+                'Nettoyer les fichiers orphelins',
+              ),
+              onPressed: busy ? null : _cleanupOrphans,
+              icon: const Icon(Icons.cleaning_services_outlined, size: 19),
+            ),
+            const SizedBox(width: 4),
             IconButton.filledTonal(
               tooltip: context.tr(
                 'Rescan model folders',
@@ -958,48 +1442,60 @@ class _EngineSheetState extends State<EngineSheet> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  hasMem && tier != null
-                      ? context.tr(
-                          '${tier.labelEn} · ${freeGib!.toStringAsFixed(1)} GiB free',
-                          '${tier.labelFr} · ${freeGib.toStringAsFixed(1)} Gio libres',
-                        )
-                      : context.tr('Device RAM', 'Mémoire appareil'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              if (tier != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
+          LayoutBuilder(
+            builder: (ctx, constraints) => Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: constraints.maxWidth),
                   child: Text(
-                    lang.text(
-                      'Budget ≤ ${tier.safeModelBudgetGb.toStringAsFixed(1)} GB',
-                      'Budget ≤ ${tier.safeModelBudgetGb.toStringAsFixed(1)} Go',
-                    ),
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: accent,
+                    hasMem && tier != null
+                        ? context.tr(
+                            '${tier.labelEn} · ${freeGib!.toStringAsFixed(1)} GiB free',
+                            '${tier.labelFr} · ${freeGib.toStringAsFixed(1)} Gio libres',
+                          )
+                        : context.tr('Device RAM', 'Mémoire appareil'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),
-            ],
+                if (tier != null)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: constraints.maxWidth),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        lang.text(
+                          'Budget ≤ ${tier.safeModelBudgetGb.toStringAsFixed(1)} GB',
+                          'Budget ≤ ${tier.safeModelBudgetGb.toStringAsFixed(1)} Go',
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: accent,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
           if (hasMem) ...[
             const SizedBox(height: 6),
@@ -1015,26 +1511,55 @@ class _EngineSheetState extends State<EngineSheet> {
               ),
             ),
           ],
+          if (_vm.storageStats case final st? when st.availableBytes > 0) ...[
+            const SizedBox(height: 7),
+            Row(
+              key: const Key('installed_storage_gauge'),
+              children: [
+                Icon(
+                  Icons.storage_rounded,
+                  size: 13.5,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    formatStorageFreeGb(st.availableBytes, lang),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );
   }
 
   List<Widget> _shareTab(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
+    final isDark = theme.brightness == Brightness.dark;
     return [
-      // 2-role switcher: Share this phone | Connect (Mockup 2)
+      // 2-role switcher: Connect PC (USB-C) | Connect to Server
       Container(
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF141416) : const Color(0xFFF4F4F5),
+          color: qc?.surfaceMuted ?? theme.colorScheme.surfaceContainer,
           borderRadius: BorderRadius.circular(10),
         ),
         child: Row(
           children: [
             _pillTab(
               key: const Key('share_role_host'),
-              label: context.tr('Share this phone', 'Partager ce tél.'),
+              label: context.tr('Connect PC (USB-C)', 'Connecter PC (USB-C)'),
               selected: _shareRole == _ShareRole.host,
               isDark: isDark,
               onTap: () => setState(() => _shareRole = _ShareRole.host),
@@ -1067,16 +1592,6 @@ class _EngineSheetState extends State<EngineSheet> {
     }
   }
 
-  Future<void> _toggleHostWifi(bool enabled) async {
-    if (_togglingWifi) return;
-    setState(() => _togglingWifi = true);
-    try {
-      await _vm.setWifiBridge(enabled);
-    } finally {
-      if (mounted) setState(() => _togglingWifi = false);
-    }
-  }
-
   Future<void> _requestBtDiscoverable() async {
     if (_requestingDiscoverable) return;
     setState(() => _requestingDiscoverable = true);
@@ -1084,15 +1599,13 @@ class _EngineSheetState extends State<EngineSheet> {
       final ok = await _vm.requestBluetoothDiscoverable(durationSeconds: 120);
       if (!mounted) return;
       if (ok) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              context.tr(
-                'Phone visible to PCs via Bluetooth for 120s — pair it in PC Bluetooth settings now.',
-                'Téléphone visible par votre PC en Bluetooth pendant 120 s — appairez-le depuis le PC.',
-              ),
-            ),
+        showTarkhToast(
+          context,
+          context.tr(
+            'Phone visible to PCs via Bluetooth for 120s — pair it in PC Bluetooth settings now.',
+            'Téléphone visible par votre PC en Bluetooth pendant 120 s — appairez-le depuis le PC.',
           ),
+          duration: const Duration(milliseconds: 3500),
         );
       }
     } finally {
@@ -1108,23 +1621,20 @@ class _EngineSheetState extends State<EngineSheet> {
       if (fresh != null && mounted) {
         setState(() => _pendingRotatedKey = fresh);
         final activeModel = _vm.localModel;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              context.tr(
-                'New API key saved. Current key stays active until model reload.',
-                'Nouvelle clé enregistrée. La clé actuelle reste active jusqu’au rechargement.',
-              ),
-            ),
-            action: activeModel == null
-                ? null
-                : SnackBarAction(
-                    label: context.tr('Reload now', 'Recharger'),
-                    onPressed: () {
-                      _vm.loadModel(activeModel);
-                    },
-                  ),
+        showTarkhToast(
+          context,
+          context.tr(
+            'New API key saved. Current key stays active until model reload.',
+            'Nouvelle clé enregistrée. La clé actuelle reste active jusqu’au rechargement.',
           ),
+          actionLabel: activeModel == null
+              ? null
+              : context.tr('Reload now', 'Recharger'),
+          onAction: activeModel == null
+              ? null
+              : () {
+                  _vm.loadModel(activeModel);
+                },
         );
       }
     } finally {
@@ -1132,22 +1642,40 @@ class _EngineSheetState extends State<EngineSheet> {
     }
   }
 
+  String _formatPairedTimestamp(
+    BuildContext context, {
+    required int createdAtMs,
+    required int lastUsedAtMs,
+  }) {
+    final ts = lastUsedAtMs > 0 ? lastUsedAtMs : createdAtMs;
+    if (ts <= 0) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch(ts);
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    final stamp = '${dt.month.toString().padLeft(2, '0')}/${dt.day.toString().padLeft(2, '0')} $hh:$mm';
+    if (lastUsedAtMs > createdAtMs && lastUsedAtMs > 0) {
+      return context.tr('Last used $stamp', 'Dernière utilisation $stamp');
+    }
+    return context.tr('Paired $stamp', 'Appairé le $stamp');
+  }
+
   void _copySnack(String label, String value) {
     Clipboard.setData(ClipboardData(text: value));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(context.tr('$label copied', '$label copié')),
-        duration: const Duration(seconds: 2),
-      ),
+    showTarkhToast(
+      context,
+      context.tr('$label copied', '$label copié'),
     );
   }
 
   List<Widget> _shareHostPane(BuildContext context) {
     final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
     final isDark = theme.brightness == Brightness.dark;
-    final accent = isDark ? const Color(0xFF74C69D) : const Color(0xFF2D6A4F);
+    final accent = qc?.okBright ?? theme.colorScheme.primary;
+    final cardBg = qc?.cardSurface ?? theme.colorScheme.surfaceContainerLow;
     final session = _vm.usbSession;
     final bridge = _vm.remoteBridge;
+    final pendingPair = _vm.pendingPairingRequest;
 
     if (session == null) {
       return [
@@ -1167,16 +1695,16 @@ class _EngineSheetState extends State<EngineSheet> {
             children: [
               Text(
                 context.tr(
-                  'Load a local model first to share this phone',
-                  'Chargez un modèle local pour partager ce téléphone',
+                  'Load a local model first to connect your PC',
+                  'Chargez un modèle local pour connecter votre PC',
                 ),
                 style: const TextStyle(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 4),
               Text(
                 context.tr(
-                  'Once a model is running, share it over Bluetooth (Classic SPP), USB-C, or opt-in home Wi-Fi LAN.',
-                  'Une fois un modèle actif, partagez-le en Bluetooth (SPP), USB-C ou Wi-Fi LAN (box) à la demande.',
+                  'Once a model is running, connect your PC over USB-C with 1-Tap Pairing or link a tablet over Bluetooth.',
+                  'Une fois un modèle actif, connectez votre PC par USB-C avec appairage 1-tap ou reliez une tablette en Bluetooth.',
                 ),
                 style: theme.textTheme.bodySmall,
               ),
@@ -1189,11 +1717,24 @@ class _EngineSheetState extends State<EngineSheet> {
             ],
           ),
         ),
+        if (bridge.pairedClientsCount > 0) ...[
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
+            key: const Key('engine_revoke_paired_pcs_button'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: theme.colorScheme.error,
+            ),
+            onPressed: _vm.revokePairedClients,
+            icon: const Icon(Icons.link_off_rounded, size: 17),
+            label: Text(
+              context.tr('Revoke paired PCs', 'Révoquer les PC appairés'),
+            ),
+          ),
+        ],
       ];
     }
 
     final usbPort = bridge.usbPort > 0 ? bridge.usbPort : session.port;
-    // Always keep the displayed/copied key strictly synchronized with the running engine's LLAMA_API_KEY.
     final key = session.key;
     final hasPendingKey =
         _pendingRotatedKey != null && _pendingRotatedKey != session.key;
@@ -1201,18 +1742,9 @@ class _EngineSheetState extends State<EngineSheet> {
     final usbWatchCmd =
         'python3 bin/tarkh-bridge.py --usb --phone-port $usbPort --port 8080';
     const localWebUiUrl = 'http://127.0.0.1:8080/';
-    const localEndpoint = 'http://127.0.0.1:8080/v1';
+    const activeEndpoint = 'http://127.0.0.1:8080/v1';
     const btCmd = 'python3 bin/tarkh-bridge.py --bt auto --port 8080';
     const serialCmd = 'python3 bin/tarkh-bridge.py --serial auto --port 8080';
-    final wifiWebUrl = bridge.wifiWebUrl;
-    final wifiApiUrl = bridge.wifiEndpoint;
-    final wifiQrUrl = bridge.webHandoffUrl(key);
-    final activeEndpoint =
-        (_hostTransport == _HostTransport.wifi &&
-                bridge.wifiEnabled &&
-                wifiApiUrl != null)
-            ? wifiApiUrl
-            : localEndpoint;
     final btPairingQr = TarkhPeerPairing(
       deviceName: bridge.btDeviceName ?? 'Tarkh',
       model: 'quanta-local',
@@ -1222,11 +1754,66 @@ class _EngineSheetState extends State<EngineSheet> {
     ).encode();
 
     return [
+      if (pendingPair != null) ...[
+        Semantics(
+          liveRegion: true,
+          child: Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: accent, width: 1.5),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  context.tr(
+                    'Allow ${pendingPair.clientName} to connect? Code: ${pendingPair.displayCode}',
+                    'Autoriser ${pendingPair.clientName} à se connecter ? Code : ${pendingPair.displayCode}',
+                  ),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      key: const Key('engine_pair_allow_btn'),
+                      onPressed: () => _vm.respondToPairingRequest(
+                        true,
+                        requestId: pendingPair.requestId,
+                        code: pendingPair.code.isNotEmpty
+                            ? pendingPair.code
+                            : pendingPair.displayCode,
+                      ),
+                      icon: const Icon(Icons.check_rounded, size: 17),
+                      label: Text(context.tr('Allow', 'Autoriser')),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('engine_pair_deny_btn'),
+                      onPressed: () => _vm.respondToPairingRequest(
+                        false,
+                        requestId: pendingPair.requestId,
+                      ),
+                      icon: const Icon(Icons.close_rounded, size: 17),
+                      label: Text(context.tr('Deny', 'Refuser')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+
       // Hero status card
       Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF141416) : const Color(0xFFF8F8FA),
+          color: cardBg,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: accent.withValues(alpha: 0.45)),
         ),
@@ -1253,12 +1840,12 @@ class _EngineSheetState extends State<EngineSheet> {
                   ),
                   Text(
                     context.tr(
-                      'USB :$usbPort · Secured Bearer key',
-                      'USB :$usbPort · Clé Bearer sécurisée',
+                      'USB-C :$usbPort · 1-Tap Pairing & Bearer Auth',
+                      'USB-C :$usbPort · Appairage 1-tap & jeton Bearer',
                     ),
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontFamily: 'monospace',
-                      fontSize: 11.5,
+                      fontSize: 12,
                     ),
                   ),
                 ],
@@ -1269,24 +1856,15 @@ class _EngineSheetState extends State<EngineSheet> {
       ),
       const SizedBox(height: 10),
 
-      // 3-transport pill: Bluetooth | USB-C | Wi-Fi LAN (Wi-Fi strictly opt-in, OFF by default)
+      // 2-transport pill: USB-C | Bluetooth (Wi-Fi LAN removed from UI)
       Container(
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF141416) : const Color(0xFFF4F4F5),
+          color: qc?.surfaceMuted ?? theme.colorScheme.surfaceContainer,
           borderRadius: BorderRadius.circular(10),
         ),
         child: Row(
           children: [
-            _pillTab(
-              key: const Key('host_transport_bt'),
-              label: 'Bluetooth',
-              selected: _hostTransport == _HostTransport.bluetooth,
-              isDark: isDark,
-              dotColor: bridge.btEnabled ? accent : null,
-              onTap: () =>
-                  setState(() => _hostTransport = _HostTransport.bluetooth),
-            ),
             _pillTab(
               key: const Key('host_transport_usb'),
               label: 'USB-C',
@@ -1296,21 +1874,248 @@ class _EngineSheetState extends State<EngineSheet> {
               onTap: () => setState(() => _hostTransport = _HostTransport.usb),
             ),
             _pillTab(
-              key: const Key('host_transport_wifi'),
-              label: 'Wi-Fi LAN',
-              selected: _hostTransport == _HostTransport.wifi,
+              key: const Key('host_transport_bt'),
+              label: 'Bluetooth',
+              selected: _hostTransport == _HostTransport.bluetooth,
               isDark: isDark,
-              dotColor: bridge.wifiEnabled ? accent : null,
-              onTap: () => setState(() => _hostTransport = _HostTransport.wifi),
+              dotColor: bridge.btEnabled ? accent : null,
+              onTap: () =>
+                  setState(() => _hostTransport = _HostTransport.bluetooth),
             ),
           ],
         ),
       ),
       const SizedBox(height: 10),
 
-      if (_hostTransport == _HostTransport.bluetooth) ...[
+      if (_hostTransport == _HostTransport.usb) ...[
         Material(
-          color: isDark ? const Color(0xFF141416) : Colors.white,
+          color: cardBg,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: BorderSide(
+              color: theme.dividerColor.withValues(alpha: 0.65),
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.verified_user_outlined, size: 18, color: accent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        context.tr(
+                          '1-Tap USB-C Pairing',
+                          'Appairage USB-C en 1 tap',
+                        ),
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    Text(
+                      context.tr(
+                        '${bridge.pairedClientsCount} paired',
+                        '${bridge.pairedClientsCount} appairé(s)',
+                      ),
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: bridge.pairedClientsCount > 0
+                            ? accent
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  context.tr(
+                    'Plug USB-C and open Tarkh Desktop. Tap Allow on the 6-digit pairing prompt to issue a dedicated per-PC token.',
+                    'Branchez le câble USB-C et ouvrez Tarkh Desktop. Touchez Autoriser sur le code à 6 chiffres pour délivrer un jeton dédié par PC.',
+                  ),
+                  style: theme.textTheme.bodySmall,
+                ),
+                if (bridge.pairedClients.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  for (final pc in bridge.pairedClients)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          Icon(Icons.laptop_mac_rounded, size: 16, color: accent),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  pc.clientName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (pc.lastUsedAtMs > 0 || pc.createdAtMs > 0)
+                                  Text(
+                                    _formatPairedTimestamp(
+                                      context,
+                                      createdAtMs: pc.createdAtMs,
+                                      lastUsedAtMs: pc.lastUsedAtMs,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: theme.colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          TextButton(
+                            key: Key('engine_revoke_pc_${pc.id}'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: theme.colorScheme.error,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () async {
+                              await _vm.revokePairedClient(
+                                pc.id,
+                                clientName: pc.clientName,
+                              );
+                              if (!context.mounted) return;
+                              showTarkhToast(
+                                context,
+                                context.tr(
+                                  'Revoked ${pc.clientName}.',
+                                  '${pc.clientName} révoqué.',
+                                ),
+                              );
+                            },
+                            child: Text(context.tr('Revoke', 'Révoquer')),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  key: const Key('engine_revoke_paired_pcs_button'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error,
+                  ),
+                  onPressed: bridge.pairedClientsCount == 0
+                      ? null
+                      : () async {
+                          await _vm.revokePairedClients();
+                          if (!context.mounted) return;
+                          showTarkhToast(
+                            context,
+                            context.tr(
+                              'All paired PCs have been revoked.',
+                              'Tous les PC appairés ont été révoqués.',
+                            ),
+                          );
+                        },
+                  icon: const Icon(Icons.link_off_rounded, size: 17),
+                  label: Text(
+                    context.tr('Revoke all', 'Tout révoquer'),
+                  ),
+                ),
+                const Divider(height: 18),
+                Text(
+                  context.tr(
+                    '1-command USB-C tunnel (Web UI + OpenAI API):',
+                    'Tunnel USB-C en 1 commande (Web UI + API OpenAI) :',
+                  ),
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 6),
+                SelectableText(
+                  adbCmd,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: const Key('host_copy_adb_cmd'),
+                        onPressed: () => _copySnack('ADB forward', adbCmd),
+                        icon: const Icon(Icons.copy_rounded, size: 17),
+                        label: Text(
+                          context.tr('Copy ADB command', 'Copier commande ADB'),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.language_rounded, size: 19, color: accent),
+                  title: Text(
+                    context.tr('Zero-install PC Web UI', 'Web UI PC (0-install)'),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: const SelectableText(
+                    localWebUiUrl,
+                    style: TextStyle(fontFamily: 'monospace', fontSize: 12),
+                  ),
+                  trailing: IconButton(
+                    key: const Key('host_copy_usb_webui'),
+                    tooltip: context.tr('Copy Web UI URL', 'Copier URL Web UI'),
+                    icon: const Icon(Icons.copy_outlined, size: 18),
+                    onPressed: () => _copySnack('Web UI URL', localWebUiUrl),
+                  ),
+                ),
+                const Divider(height: 14),
+                Text(
+                  context.tr(
+                    'Auto-reconnect watchdog (optional):',
+                    'Pont auto-reconnecté (optionnel) :',
+                  ),
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 4),
+                SelectableText(
+                  usbWatchCmd,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const Key('host_copy_usb_cmd'),
+                  onPressed: () => _copySnack(
+                    context.tr('USB bridge command', 'Commande pont USB'),
+                    usbWatchCmd,
+                  ),
+                  icon: const Icon(Icons.copy_rounded, size: 16),
+                  label: Text(
+                    context.tr('Copy watchdog command', 'Copier commande watchdog'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ] else ...[
+        Material(
+          color: cardBg,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
             side: BorderSide(
@@ -1342,8 +2147,8 @@ class _EngineSheetState extends State<EngineSheet> {
                             'SPP Classique + BLE prêt · PC & Tablette',
                           ))
                     : context.tr(
-                        'Low-battery Classic SPP + BLE · Zero Wi-Fi needed',
-                        'SPP Classique + BLE basse conso · Sans Wi-Fi',
+                        'Low-battery Classic SPP + BLE · Direct device link',
+                        'SPP Classique + BLE basse conso · Liaison directe',
                       ),
                 style: theme.textTheme.bodySmall,
               ),
@@ -1403,7 +2208,7 @@ class _EngineSheetState extends State<EngineSheet> {
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
-            color: isDark ? const Color(0xFF141416) : Colors.white,
+            color: cardBg,
             borderRadius: BorderRadius.circular(14),
             border: Border.all(
               color: theme.dividerColor.withValues(alpha: 0.65),
@@ -1426,7 +2231,7 @@ class _EngineSheetState extends State<EngineSheet> {
               const SizedBox(height: 8),
               const SelectableText(
                 '$btCmd\n# Windows / macOS:\n$serialCmd',
-                style: TextStyle(fontFamily: 'monospace', fontSize: 11),
+                style: TextStyle(fontFamily: 'monospace', fontSize: 12),
               ),
               const SizedBox(height: 10),
               Wrap(
@@ -1465,7 +2270,7 @@ class _EngineSheetState extends State<EngineSheet> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF141416) : Colors.white,
+              color: cardBg,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(
                 color: theme.dividerColor.withValues(alpha: 0.7),
@@ -1486,242 +2291,6 @@ class _EngineSheetState extends State<EngineSheet> {
                   ),
                 ),
               ],
-            ),
-          ),
-        ],
-      ] else if (_hostTransport == _HostTransport.usb) ...[
-        Material(
-          color: isDark ? const Color(0xFF141416) : Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(
-              color: theme.dividerColor.withValues(alpha: 0.65),
-            ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  context.tr(
-                    '1-command USB-C tunnel (Web UI + OpenAI API + non-blocking /health):',
-                    'Tunnel USB-C en 1 commande (Web UI + API OpenAI + /health instantané) :',
-                  ),
-                  style: theme.textTheme.bodySmall,
-                ),
-                const SizedBox(height: 8),
-                SelectableText(
-                  adbCmd,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        key: const Key('host_copy_adb_cmd'),
-                        onPressed: () => _copySnack('ADB forward', adbCmd),
-                        icon: const Icon(Icons.copy_rounded, size: 17),
-                        label: Text(
-                          context.tr('Copy ADB command', 'Copier commande ADB'),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.language_rounded, size: 19, color: accent),
-                  title: Text(
-                    context.tr('Zero-install PC Web UI', 'Web UI PC (0-install)'),
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  subtitle: const SelectableText(
-                    localWebUiUrl,
-                    style: TextStyle(fontFamily: 'monospace', fontSize: 12),
-                  ),
-                  trailing: IconButton(
-                    key: const Key('host_copy_usb_webui'),
-                    tooltip: context.tr('Copy Web UI URL', 'Copier URL Web UI'),
-                    icon: const Icon(Icons.copy_outlined, size: 18),
-                    onPressed: () => _copySnack('Web UI URL', localWebUiUrl),
-                  ),
-                ),
-                const Divider(height: 14),
-                Text(
-                  context.tr(
-                    'Auto-reconnect watchdog (optional):',
-                    'Pont auto-reconnecté (optionnel) :',
-                  ),
-                  style: theme.textTheme.bodySmall,
-                ),
-                const SizedBox(height: 4),
-                SelectableText(
-                  usbWatchCmd,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  key: const Key('host_copy_usb_cmd'),
-                  onPressed: () => _copySnack(
-                    context.tr('USB bridge command', 'Commande pont USB'),
-                    usbWatchCmd,
-                  ),
-                  icon: const Icon(Icons.copy_rounded, size: 16),
-                  label: Text(
-                    context.tr('Copy watchdog command', 'Copier commande watchdog'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ] else ...[
-        Material(
-          color: isDark ? const Color(0xFF141416) : Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: BorderSide(
-              color: bridge.wifiEnabled
-                  ? accent.withValues(alpha: 0.45)
-                  : theme.dividerColor.withValues(alpha: 0.65),
-            ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            child: SwitchListTile.adaptive(
-              key: const Key('host_wifi_switch'),
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                context.tr('Wi-Fi LAN (Home Box / Router)', 'Wi-Fi LAN (Box / Routeur)'),
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              subtitle: Text(
-                bridge.wifiEnabled
-                    ? context.tr(
-                        'Active on ${bridge.wifiHost ?? bridge.lanIp}:${bridge.wifiPort} · Local router only',
-                        'Actif sur ${bridge.wifiHost ?? bridge.lanIp}:${bridge.wifiPort} · Réseau local box',
-                      )
-                    : context.tr(
-                        'Opt-in OFF by default (0 mW battery drain when OFF). Same home box LAN only.',
-                        'Optionnel (désactivé par défaut, 0 impact batterie). Même box Wi-Fi uniquement.',
-                      ),
-                style: theme.textTheme.bodySmall,
-              ),
-              value: bridge.wifiEnabled,
-              onChanged: _togglingWifi ? null : _toggleHostWifi,
-            ),
-          ),
-        ),
-        if (bridge.wifiError != null) ...[
-          const SizedBox(height: 6),
-          Text(
-            bridge.wifiError!,
-            style: TextStyle(color: theme.colorScheme.error, fontSize: 12),
-          ),
-        ],
-        if (bridge.wifiEnabled && wifiWebUrl != null) ...[
-          const SizedBox(height: 10),
-          Material(
-            color: isDark ? const Color(0xFF141416) : Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(color: accent.withValues(alpha: 0.45)),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(Icons.language_rounded, size: 19, color: accent),
-                    title: Text(
-                      context.tr('Direct Web UI (Same Box)', 'Web UI directe (Même box)'),
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    subtitle: SelectableText(
-                      wifiWebUrl,
-                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                    ),
-                    trailing: IconButton(
-                      icon: const Icon(Icons.copy_outlined, size: 18),
-                      onPressed: () => _copySnack('Wi-Fi Web URL', wifiWebUrl),
-                    ),
-                  ),
-                  if (wifiApiUrl != null)
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.api_rounded, size: 18),
-                      title: Text(
-                        context.tr('OpenAI LAN API', 'API OpenAI LAN'),
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      subtitle: SelectableText(
-                        wifiApiUrl,
-                        style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                      ),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.copy_outlined, size: 18),
-                        onPressed: () => _copySnack('Wi-Fi API URL', wifiApiUrl),
-                      ),
-                    ),
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.key_rounded, size: 18),
-                    title: Text(context.tr('Bearer API key', 'Clé API Bearer')),
-                    subtitle: SelectableText(
-                      _showApiKey
-                          ? key
-                          : '••••••••${key.length > 6 ? key.substring(key.length - 6) : ''}',
-                      style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-                    ),
-                    trailing: IconButton(
-                      tooltip: context.tr('Copy API key', 'Copier la clé'),
-                      icon: const Icon(Icons.copy_outlined, size: 18),
-                      onPressed: () => _copySnack('API key', key),
-                    ),
-                  ),
-                  if (wifiQrUrl != null) ...[
-                    const SizedBox(height: 8),
-                    Center(child: QrCodeView(data: wifiQrUrl, size: 156)),
-                    const SizedBox(height: 8),
-                    Text(
-                      context.tr(
-                        'Scan from any laptop, tablet, or iPad on the same Wi-Fi box (0-install Web UI)',
-                        'Scannez depuis un PC, tablette ou iPad sur la même box Wi-Fi (Web UI sans install)',
-                      ),
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
             ),
           ),
         ],
@@ -1788,12 +2357,25 @@ class _EngineSheetState extends State<EngineSheet> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 34,
+                    height: 34,
+                  ),
                   tooltip: context.tr('Rotate API key', 'Renouveler la clé'),
                   icon: const Icon(Icons.refresh_rounded, size: 18),
                   onPressed: _rotatingKey ? null : _rotateHostKey,
                 ),
                 IconButton(
-                  tooltip: context.tr('Show or hide API key', 'Afficher ou masquer la clé'),
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 34,
+                    height: 34,
+                  ),
+                  tooltip: context.tr(
+                    'Show or hide API key',
+                    'Afficher ou masquer la clé',
+                  ),
                   icon: Icon(
                     _showApiKey
                         ? Icons.visibility_off_outlined
@@ -1803,6 +2385,11 @@ class _EngineSheetState extends State<EngineSheet> {
                   onPressed: () => setState(() => _showApiKey = !_showApiKey),
                 ),
                 IconButton(
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 34,
+                    height: 34,
+                  ),
                   tooltip: context.tr('Copy API key', 'Copier la clé'),
                   icon: const Icon(Icons.copy_outlined, size: 18),
                   onPressed: () => _copySnack('API key', key),
@@ -1829,7 +2416,7 @@ class _EngineSheetState extends State<EngineSheet> {
             title: const Text('ADB forward'),
             subtitle: SelectableText(
               adbCmd,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
             ),
             trailing: IconButton(
               icon: const Icon(Icons.copy_outlined, size: 18),
@@ -1872,7 +2459,14 @@ class _EngineSheetState extends State<EngineSheet> {
   }
 
   List<Widget> _advancedTab(BuildContext context) {
-    final busy = _vm.isLoading || _vm.isImporting || _vm.isBenchmarking;
+    final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
+    final isDark = theme.brightness == Brightness.dark;
+    final busy =
+        _vm.isLoading ||
+        _vm.isImporting ||
+        _vm.isBenchmarking ||
+        _vm.bundleOpBusy;
     final companions = _vm.localFiles
         .where((file) => file.isCompanion)
         .toList();
@@ -1880,125 +2474,182 @@ class _EngineSheetState extends State<EngineSheet> {
         .where((file) => file.isProjector)
         .toList();
     final dirs = _vm.modelDirectories;
+    final thermalStatus = _vm.memory?.thermalStatus ?? 0;
 
     return [
-      _memoryPanel(context),
-      const SizedBox(height: 8),
-      _calibrationPanel(context, busy),
-      const SizedBox(height: 8),
-      if (dirs != null && dirs.dropFolder.isNotEmpty) ...[
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surfaceContainerHighest
-                .withValues(alpha: 0.45),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: Theme.of(context).dividerColor.withValues(alpha: 0.5),
-            ),
-          ),
-          child: Row(
-            children: [
-              const Icon(Icons.drive_file_move_outline, size: 18),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      context.tr(
-                        'Zero-copy USB / Files drop folder',
-                        'Dossier direct USB / Fichiers (0 copie)',
-                      ),
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    Text(
-                      dirs.dropFolder.replaceFirst('/storage/emulated/0', ''),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                visualDensity: VisualDensity.compact,
-                tooltip: context.tr('Copy folder path', 'Copier le chemin'),
-                icon: const Icon(Icons.copy_outlined, size: 17),
-                onPressed: () => _copySnack(
-                  context.tr('Model folder path', 'Chemin du dossier modèles'),
-                  dirs.dropFolder,
-                ),
-              ),
-            ],
+      // Persisted Simple / Expert mode toggle (saved in PrefsStore)
+      Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: qc?.surfaceMuted ?? theme.colorScheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: qc?.border ?? theme.dividerColor,
           ),
         ),
+        child: Row(
+          children: [
+            _pillTab(
+              key: const Key('advanced_mode_simple'),
+              label: context.tr('Simple', 'Simple'),
+              selected: !_expertMode,
+              isDark: isDark,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                _vm.updateSettings(_vm.settings.copyWith(expertMode: false));
+              },
+            ),
+            _pillTab(
+              key: const Key('advanced_mode_expert'),
+              label: context.tr('Expert', 'Expert'),
+              selected: _expertMode,
+              isDark: isDark,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                _vm.updateSettings(_vm.settings.copyWith(expertMode: true));
+              },
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 10),
+      if (thermalStatus >= 2) ...[
+        _thermalStatusBanner(context, thermalStatus, busy),
         const SizedBox(height: 8),
       ],
-      if (companions.isNotEmpty)
-        ExpansionTile(
-          title: Text(
-            context.tr(
-              'Drafters & companions (${companions.length})',
-              'Drafters & compagnons (${companions.length})',
-            ),
-          ),
-          subtitle: Text(
-            context.tr(
-              'Auto-paired with matching models on load',
-              'Associés automatiquement au chargement',
-            ),
-          ),
-          children: [
-            for (final file in companions)
-              ListTile(
-                leading: const Icon(Icons.bolt_outlined),
-                title: Text(file.name),
-                subtitle: Text(file.sizeLabel(_vm.settings.language)),
-                trailing: IconButton(
-                  tooltip: context.tr(
-                    'Remove this companion',
-                    'Retirer ce fichier compagnon',
-                  ),
-                  onPressed: busy ? null : () => _delete(file),
-                  icon: const Icon(Icons.delete_outline),
-                ),
+      _memoryPanel(context),
+      const SizedBox(height: 8),
+      _powerThermalPanel(context, busy, expertMode: _expertMode),
+      const SizedBox(height: 8),
+      if (_expertMode) ...[
+        _calibrationPanel(context, busy),
+        const SizedBox(height: 8),
+        if (dirs != null && dirs.dropFolder.isNotEmpty) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest.withValues(
+                alpha: 0.45,
               ),
-          ],
-        ),
-      if (projectors.isNotEmpty)
-        ExpansionTile(
-          title: Text(
-            context.tr(
-              'Vision projectors (${projectors.length})',
-              'Projecteurs de vision (${projectors.length})',
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: theme.dividerColor.withValues(alpha: 0.5),
+              ),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.drive_file_move_outline, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        context.tr(
+                          'Zero-copy USB / Files drop folder',
+                          'Dossier direct USB / Fichiers (0 copie)',
+                        ),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      Text(
+                        dirs.dropFolder.replaceFirst('/storage/emulated/0', ''),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  visualDensity: VisualDensity.compact,
+                  tooltip: context.tr('Copy folder path', 'Copier le chemin'),
+                  icon: const Icon(Icons.copy_outlined, size: 17),
+                  onPressed: () => _copySnack(
+                    context.tr(
+                      'Model folder path',
+                      'Chemin du dossier modèles',
+                    ),
+                    dirs.dropFolder,
+                  ),
+                ),
+              ],
             ),
           ),
-          children: [
-            for (final file in projectors)
-              ListTile(
-                leading: const Icon(Icons.visibility_outlined),
-                title: Text(file.name),
-                subtitle: Text(file.sizeLabel(_vm.settings.language)),
-                trailing: IconButton(
-                  tooltip: context.tr(
-                    'Remove this projector',
-                    'Retirer ce projecteur',
-                  ),
-                  onPressed: busy ? null : () => _delete(file),
-                  icon: const Icon(Icons.delete_outline),
-                ),
+          const SizedBox(height: 8),
+        ],
+        if (companions.isNotEmpty)
+          ExpansionTile(
+            title: Text(
+              context.tr(
+                'Drafters & companions (${companions.length})',
+                'Drafters & compagnons (${companions.length})',
               ),
-          ],
-        ),
+            ),
+            subtitle: Text(
+              context.tr(
+                'Auto-paired with matching models on load',
+                'Associés automatiquement au chargement',
+              ),
+            ),
+            children: [
+              for (final file in companions)
+                ListTile(
+                  leading: const Icon(Icons.bolt_outlined),
+                  title: Text(file.name),
+                  subtitle: Text(file.sizeLabel(_vm.settings.language)),
+                  trailing: IconButton(
+                    tooltip: context.tr(
+                      'Remove this companion',
+                      'Retirer ce fichier compagnon',
+                    ),
+                    onPressed: busy ? null : () => _delete(file),
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+                ),
+            ],
+          ),
+        if (projectors.isNotEmpty)
+          ExpansionTile(
+            title: Text(
+              context.tr(
+                'Vision projectors (${projectors.length})',
+                'Projecteurs de vision (${projectors.length})',
+              ),
+            ),
+            children: [
+              for (final file in projectors)
+                ListTile(
+                  leading: const Icon(Icons.visibility_outlined),
+                  title: Text(file.name),
+                  subtitle: Text(file.sizeLabel(_vm.settings.language)),
+                  trailing: IconButton(
+                    tooltip: context.tr(
+                      'Remove this projector',
+                      'Retirer ce projecteur',
+                    ),
+                    onPressed: busy ? null : () => _delete(file),
+                    icon: const Icon(Icons.delete_outline),
+                  ),
+                ),
+            ],
+          ),
+      ],
       ExpansionTile(
-        title: Text(context.tr('Load settings', 'Paramètres de chargement')),
+        key: const Key('load_settings_tile'),
+        title: Text(
+          _expertMode
+              ? context.tr('Load settings', 'Paramètres de chargement')
+              : context.tr(
+                  'Performance & memory',
+                  'Performance et mémoire',
+                ),
+        ),
         subtitle: Text(
           context.tr(
             'Apply on the next load',
@@ -2008,16 +2659,26 @@ class _EngineSheetState extends State<EngineSheet> {
         children: [
           SwitchListTile(
             title: Text(
-              context.tr(
-                'Simultaneous Hybrid CPU + Vulkan GPU',
-                'Mode hybride simultané CPU + GPU Vulkan',
-              ),
+              _expertMode
+                  ? context.tr(
+                      'Simultaneous Hybrid CPU + Vulkan GPU',
+                      'Mode hybride simultané CPU + GPU Vulkan',
+                    )
+                  : context.tr(
+                      'Faster reading of long messages',
+                      'Lecture accélérée des longs textes',
+                    ),
             ),
             subtitle: Text(
-              context.tr(
-                'Zero-penalty HOST_CACHED UMA: keeps ~20 tok/s CPU decode while running CPU + Adreno/Vulkan GPU in parallel during prefill (+37%).',
-                'HOST_CACHED sans perte : garde le décodage CPU (~20 tok/s) et exécute CPU + GPU Vulkan en simultané pendant le prefill (+37 %).',
-              ),
+              _expertMode
+                  ? context.tr(
+                      'Zero-penalty HOST_CACHED UMA: keeps ~20 tok/s CPU decode while running CPU + Adreno/Vulkan GPU in parallel during prefill (+37%).',
+                      'HOST_CACHED sans perte : garde le décodage CPU (~20 tok/s) et exécute CPU + GPU Vulkan en simultané pendant le prefill (+37 %).',
+                    )
+                  : context.tr(
+                      'Uses your phone’s graphics chip to read long documents faster.',
+                      'Utilise la puce graphique du téléphone pour lire plus vite les longs documents.',
+                    ),
             ),
             value: _vm.settings.useGpuPrefill,
             onChanged: busy
@@ -2026,200 +2687,572 @@ class _EngineSheetState extends State<EngineSheet> {
                     _vm.settings.copyWith(useGpuPrefill: value),
                   ),
           ),
-          SwitchListTile(
-            title: Text(
-              context.tr(
-                'Long-Context Turbo (128k ~10 tok/s · Approximate)',
-                'Turbo Long-Contexte (128k ~10 tok/s · Approximatif)',
+          ..._contextCeilingControls(context, busy, expertMode: _expertMode),
+          if (_expertMode) ...[
+            SwitchListTile(
+              key: const Key('expert_long_context_turbo_switch'),
+              title: Text(
+                context.tr(
+                  'Long-Context Turbo (128k ~10 tok/s · Approximate)',
+                  'Turbo Long-Contexte (128k ~10 tok/s · Approximatif)',
+                ),
+              ),
+              subtitle: Text(
+                context.tr(
+                  'Opt-in sparse mode for 32k–128k: Quest 4k exact bounding-box retrieval + Cold Q4_0 KV (-47% spill) + Dynamic MoE skip (K≥4). Leave OFF for 100% exact dense attention.',
+                  'Mode sparse optionnel pour 32k–128k : Quest 4k (bounding-box exact) + KV Q4_0 froid (-47 % spill) + MoE skip dynamique (K≥4). Laisser désactivé pour une attention dense 100 % exacte.',
+                ),
+              ),
+              value: _vm.settings.longContextTurbo,
+              onChanged: busy
+                  ? null
+                  : (value) => _vm.updateSettings(
+                      _vm.settings.copyWith(longContextTurbo: value),
+                    ),
+            ),
+            _threadSetting(
+              context,
+              title: context.tr('Decode threads', 'Threads de décodage'),
+              current: _vm.settings.threads,
+              busy: busy,
+              update: (value) => _vm.settings.copyWith(threads: value),
+            ),
+            _threadSetting(
+              context,
+              title: context.tr('Prefill threads', 'Threads de préremplissage'),
+              current: _vm.settings.prefillThreads,
+              busy: busy,
+              automatic: true,
+              update: (value) => _vm.settings.copyWith(prefillThreads: value),
+            ),
+            ListTile(
+              title: Text(context.tr('KV cache format', 'Format du cache KV')),
+              subtitle: Text(
+                context.tr(
+                  'Q8 saves memory. Q4 uses a smaller cache.',
+                  'Q8 économise la mémoire. Q4 réduit encore le cache.',
+                ),
+              ),
+              trailing: DropdownButton<KvCacheFormat>(
+                value: _vm.settings.kvCacheFormat,
+                items: const [
+                  DropdownMenuItem(value: KvCacheFormat.f16, child: Text('FP16')),
+                  DropdownMenuItem(value: KvCacheFormat.q8, child: Text('Q8')),
+                  DropdownMenuItem(value: KvCacheFormat.q4, child: Text('Q4')),
+                ],
+                onChanged: busy
+                    ? null
+                    : (value) {
+                        if (value != null) {
+                          _vm.updateSettings(
+                            _vm.settings.copyWith(kvCacheFormat: value),
+                          );
+                        }
+                      },
               ),
             ),
-            subtitle: Text(
-              context.tr(
-                'Opt-in sparse mode for 32k–128k: Quest 4k exact bounding-box retrieval + Cold Q4_0 KV (-47% spill) + Dynamic MoE skip (K≥4). Leave OFF for 100% exact dense attention.',
-                'Mode sparse optionnel pour 32k–128k : Quest 4k (bounding-box exact) + KV Q4_0 froid (-47 % spill) + MoE skip dynamique (K≥4). Laisser désactivé pour une attention dense 100 % exacte.',
+            ListTile(
+              title: Text(
+                context.tr(
+                  'Alphabet / language codec',
+                  'Alphabet / langue du modèle',
+                ),
               ),
-            ),
-            value: _vm.settings.longContextTurbo,
-            onChanged: busy
-                ? null
-                : (value) => _vm.updateSettings(
-                    _vm.settings.copyWith(longContextTurbo: value),
-                  ),
-          ),
-          ListTile(
-            title: Text(context.tr('Context window', 'Fenêtre de contexte')),
-            subtitle: Text(
-              context.tr(
-                'Up to 128k via paged UFS NAND spill beyond hot RAM.',
-                'Jusqu’à 128k grâce au débordement paginé sur stockage UFS.',
+              subtitle: Text(
+                context.tr(
+                  'Evicts unused script weights from RAM on the same GGUF (reload to apply).',
+                  'Évince les alphabets inutilisés de la RAM sur le même GGUF (rechargez pour appliquer).',
+                ),
               ),
-            ),
-            trailing: DropdownButton<int>(
-              value: const [
-                512,
-                1024,
-                2048,
-                4096,
-                8192,
-                12288,
-                16384,
-                32768,
-                33792,
-                65536,
-                131072,
-              ].contains(_vm.settings.contextSize)
-                  ? _vm.settings.contextSize
-                  : 4096,
-              items:
-                  const [
-                        512,
-                        1024,
-                        2048,
-                        4096,
-                        8192,
-                        12288,
-                        16384,
-                        32768,
-                        33792,
-                        65536,
-                        131072,
-                      ]
+              trailing: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 142),
+                child: DropdownButton<String>(
+                  isExpanded: true,
+                  value: CodecProfile.presets.any(
+                    (p) => p.spec == _vm.settings.codecSpec,
+                  )
+                      ? _vm.settings.codecSpec
+                      : 'full',
+                  items: CodecProfile.presets
                       .map(
-                        (size) => DropdownMenuItem(
-                          value: size,
-                          child: Text(size == 131072 ? '128k (131072)' : '$size'),
+                        (preset) => DropdownMenuItem<String>(
+                          value: preset.spec,
+                          child: Text(
+                            context.tr(preset.labelEn, preset.labelFr),
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       )
                       .toList(),
-              onChanged: busy
-                  ? null
-                  : (value) {
-                      if (value != null) {
-                        _vm.updateSettings(
-                          _vm.settings.copyWith(contextSize: value),
-                        );
-                      }
-                    },
-            ),
-          ),
-          _threadSetting(
-            context,
-            title: context.tr('Decode threads', 'Threads de décodage'),
-            current: _vm.settings.threads,
-            busy: busy,
-            update: (value) => _vm.settings.copyWith(threads: value),
-          ),
-          _threadSetting(
-            context,
-            title: context.tr('Prefill threads', 'Threads de préremplissage'),
-            current: _vm.settings.prefillThreads,
-            busy: busy,
-            automatic: true,
-            update: (value) => _vm.settings.copyWith(prefillThreads: value),
-          ),
-          ListTile(
-            title: Text(context.tr('KV cache format', 'Format du cache KV')),
-            subtitle: Text(
-              context.tr(
-                'Q8 saves memory. Q4 uses a smaller cache.',
-                'Q8 économise la mémoire. Q4 réduit encore le cache.',
+                  onChanged: busy
+                      ? null
+                      : (value) {
+                          if (value != null) {
+                            _vm.updateSettings(
+                              _vm.settings.copyWith(codecSpec: value),
+                            );
+                          }
+                        },
+                ),
               ),
             ),
-            trailing: DropdownButton<KvCacheFormat>(
-              value: _vm.settings.kvCacheFormat,
-              items: const [
-                DropdownMenuItem(value: KvCacheFormat.f16, child: Text('FP16')),
-                DropdownMenuItem(value: KvCacheFormat.q8, child: Text('Q8')),
-                DropdownMenuItem(value: KvCacheFormat.q4, child: Text('Q4')),
-              ],
-              onChanged: busy
-                  ? null
-                  : (value) {
-                      if (value != null) {
-                        _vm.updateSettings(
-                          _vm.settings.copyWith(kvCacheFormat: value),
-                        );
-                      }
-                    },
-            ),
-          ),
-          ListTile(
-            title: Text(
-              context.tr('Alphabet / language codec', 'Alphabet / langue du modèle'),
-            ),
-            subtitle: Text(
-              context.tr(
-                'Evicts unused script weights from RAM on the same GGUF (reload to apply).',
-                'Évince les alphabets inutilisés de la RAM sur le même GGUF (rechargez pour appliquer).',
+            ListTile(
+              title: Text(
+                context.tr(
+                  'RAM reservation (Priority mode)',
+                  'Réservation RAM (Mode prioritaire)',
+                ),
               ),
-            ),
-            trailing: DropdownButton<String>(
-              value: CodecProfile.presets.any((p) => p.spec == _vm.settings.codecSpec)
-                  ? _vm.settings.codecSpec
-                  : 'full',
-              items: CodecProfile.presets
-                  .map(
-                    (preset) => DropdownMenuItem<String>(
-                      value: preset.spec,
+              subtitle: Text(
+                context.tr(
+                  'Pins hot model weights in protected anonymous RAM so Android/OneUI stops evicting them to flash (reload to apply).',
+                  'Épingle les poids chauds en RAM anonyme protégée pour empêcher Android/OneUI de les évincer vers le flash (rechargez pour appliquer).',
+                ),
+              ),
+              trailing: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 142),
+                child: DropdownButton<int>(
+                  isExpanded: true,
+                  value: const [-1, 0, 2, 3, 4, 5, 6, 8].contains(
+                    _vm.settings.ramReserveGib,
+                  )
+                      ? _vm.settings.ramReserveGib
+                      : -1,
+                  items: [
+                    DropdownMenuItem<int>(
+                      value: -1,
                       child: Text(
-                        context.tr(preset.labelEn, preset.labelFr),
+                        context.tr('Auto (zero-swap)', 'Auto (zéro swap)'),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                  )
-                  .toList(),
-              onChanged: busy
-                  ? null
-                  : (value) {
-                      if (value != null) {
-                        _vm.updateSettings(
-                          _vm.settings.copyWith(codecSpec: value),
-                        );
-                      }
-                    },
-            ),
-          ),
-          ListTile(
-            title: Text(
-              context.tr('RAM reservation (Priority mode)', 'Réservation RAM (Mode prioritaire)'),
-            ),
-            subtitle: Text(
-              context.tr(
-                'Pins hot model weights in protected anonymous RAM so Android/OneUI stops evicting them to flash (reload to apply).',
-                'Épingle les poids chauds en RAM anonyme protégée pour empêcher Android/OneUI de les évincer vers le flash (rechargez pour appliquer).',
+                    DropdownMenuItem<int>(
+                      value: 0,
+                      child: Text(
+                        context.tr('Off (OS mmap)', 'Désactivé (mmap)'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    for (final gib in const [2, 3, 4, 5, 6, 8])
+                      DropdownMenuItem<int>(
+                        value: gib,
+                        child: Text(
+                          '$gib ${context.tr('GiB', 'Gio')}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: busy
+                      ? null
+                      : (value) {
+                          if (value != null) {
+                            _vm.updateSettings(
+                              _vm.settings.copyWith(ramReserveGib: value),
+                            );
+                          }
+                        },
+                ),
               ),
             ),
-            trailing: DropdownButton<int>(
-              value: const [-1, 0, 2, 3, 4, 5, 6, 8].contains(_vm.settings.ramReserveGib)
-                  ? _vm.settings.ramReserveGib
-                  : -1,
-              items: [
-                DropdownMenuItem<int>(
-                  value: -1,
-                  child: Text(context.tr('Auto (zero-swap)', 'Auto (zéro swap)')),
+          ],
+          if (_vm.localModel != null &&
+              _vm.connectionState == EngineConnectionState.connected)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+              child: FilledButton.tonalIcon(
+                onPressed: busy ? null : () => _vm.loadModel(_vm.localModel!),
+                icon: const Icon(Icons.refresh_rounded, size: 17),
+                label: Text(
+                  context.tr('Reload model now', 'Recharger le modèle'),
                 ),
-                DropdownMenuItem<int>(
-                  value: 0,
-                  child: Text(context.tr('Off (OS mmap)', 'Désactivé (mmap)')),
-                ),
-                for (final gib in const [2, 3, 4, 5, 6, 8])
-                  DropdownMenuItem<int>(
-                    value: gib,
-                    child: Text('$gib ${context.tr('GiB', 'Gio')}'),
+              ),
+            ),
+        ],
+      ),
+    ];
+  }
+
+  Widget _thermalStatusBanner(
+    BuildContext context,
+    int thermalStatus,
+    bool busy,
+  ) {
+    final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
+    final isSevere = thermalStatus >= 3;
+    final tint = isSevere
+        ? theme.colorScheme.error
+        : (qc?.warn ?? theme.colorScheme.error);
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        key: const Key('thermal_status_banner'),
+        padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+        decoration: BoxDecoration(
+          color: tint.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: tint.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              isSevere
+                  ? Icons.local_fire_department_rounded
+                  : Icons.device_thermostat_rounded,
+              size: 19,
+              color: tint,
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    isSevere
+                        ? context.tr(
+                            'Thermal throttling: severe heat detected',
+                            'Bridé thermiquement : forte chauffe détectée',
+                          )
+                        : context.tr(
+                            'Phone is warm: speed may decrease',
+                            'Téléphone chaud : le débit peut baisser',
+                          ),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: tint,
+                    ),
                   ),
-              ],
-              onChanged: busy
-                  ? null
-                  : (value) {
-                      if (value != null) {
-                        _vm.updateSettings(
-                          _vm.settings.copyWith(ramReserveGib: value),
+                  Text(
+                    context.tr(
+                      'Eco profile keeps the phone cooler on long chats.',
+                      'Le profil Éco limite la chauffe sur les longues sessions.',
+                    ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_vm.settings.powerProfile != PowerProfile.eco) ...[
+              const SizedBox(width: 6),
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () {
+                        _vm.applyPowerProfile(
+                          PowerProfile.eco,
+                          applyImmediately: true,
                         );
-                      }
-                    },
+                        showTarkhToast(
+                          context,
+                          context.tr(
+                            'Switched to Eco profile.',
+                            'Passage en mode Éco activé.',
+                          ),
+                        );
+                      },
+                child: Text(context.tr('Switch to Eco', 'Passer en Éco')),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _fmtCtxShort(int ctx) =>
+      (ctx >= 1024 && ctx % 1024 == 0) ? '${ctx ~/ 1024}K' : '$ctx';
+
+  KvRamBudget _currentKvBudget() {
+    final totalBytes = _vm.memory?.total ?? 0;
+    final totalRamMb = totalBytes > 0 ? totalBytes ~/ (1024 * 1024) : 8192;
+    final activeModel =
+        _vm.localModel ??
+        _vm.localFiles
+            .where((f) => !f.isProjector && !f.isCompanion)
+            .firstOrNull;
+    return KvRamBudget.compute(
+      deviceTotalRamMb: totalRamMb,
+      modelName: activeModel?.name ?? _vm.settings.model,
+      modelFileBytes: activeModel?.bytes ?? 0,
+      kvCacheFormat: _vm.settings.kvCacheFormat,
+      ramReserveGib: _vm.settings.ramReserveGib,
+      isAndroid: true,
+    );
+  }
+
+  List<Widget> _contextCeilingControls(
+    BuildContext context,
+    bool busy, {
+    required bool expertMode,
+  }) {
+    final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
+    final budget = _currentKvBudget();
+    final maxSafe = budget.maxSafeRamCtx;
+    final maxSelectable = budget.maxAllowedCtx;
+    final maxSafeLabel = _fmtCtxShort(maxSafe);
+
+    const baseSizes = <int>[
+      512,
+      1024,
+      2048,
+      4096,
+      8192,
+      12288,
+      16384,
+      32768,
+      33792,
+      65536,
+      131072,
+      262144,
+    ];
+    final allSizes = <int>{...baseSizes, maxSafe, maxSelectable}.toList()..sort();
+    final visibleSizes = allSizes.where((s) => s <= maxSelectable).toList();
+    if (visibleSizes.isEmpty) visibleSizes.add(2048);
+
+    int effectiveSelected = _vm.settings.contextSize;
+    if (effectiveSelected > maxSelectable) {
+      effectiveSelected = maxSelectable;
+    }
+    if (!visibleSizes.contains(effectiveSelected)) {
+      effectiveSelected = visibleSizes.lastWhere(
+        (s) => s <= effectiveSelected,
+        orElse: () => visibleSizes.first,
+      );
+    }
+
+    final isUfsSpillSelected = budget.usesUfsSpill(effectiveSelected);
+    final spillGib = budget.estimatedSpillGibForContext(effectiveSelected);
+    final hotTokens = effectiveSelected < maxSafe ? effectiveSelected : maxSafe;
+    final kvHotMib = budget.kvMibForContext(hotTokens);
+    final totalMib = budget.totalRamMib > 0 ? budget.totalRamMib.toDouble() : 8192.0;
+    final freeMib = (totalMib -
+            budget.osReserveMib -
+            budget.activeWeightsMib -
+            kvHotMib)
+        .clamp(0.0, totalMib);
+
+    final osFlex = ((budget.osReserveMib / totalMib) * 1000).round().clamp(1, 1000);
+    final wFlex = ((budget.activeWeightsMib / totalMib) * 1000).round().clamp(1, 1000);
+    final kvFlex = ((kvHotMib / totalMib) * 1000).round().clamp(kvHotMib > 0 ? 12 : 0, 1000);
+    final freeFlex = ((freeMib / totalMib) * 1000).round().clamp(1, 1000);
+    final safeAccent = qc?.okBright ?? theme.colorScheme.primary;
+
+    return [
+      if (expertMode)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+          child: Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: qc?.cardSurface ?? theme.colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: qc?.border ?? theme.dividerColor,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        context.tr('RAM Context Ceiling', 'Plafond contexte RAM'),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: safeAccent.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(
+                          color: safeAccent.withValues(alpha: 0.40),
+                        ),
+                      ),
+                      child: Text(
+                        context.tr(
+                          'Max Safe RAM: $maxSafeLabel',
+                          'Max RAM sûr : $maxSafeLabel',
+                        ),
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: safeAccent,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: SizedBox(
+                    height: 7,
+                    child: Row(
+                      children: [
+                        Flexible(
+                          flex: osFlex,
+                          child: Container(
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.25,
+                            ),
+                          ),
+                        ),
+                        Flexible(
+                          flex: wFlex,
+                          child: Container(
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.78,
+                            ),
+                          ),
+                        ),
+                        if (kvFlex > 0)
+                          Flexible(
+                            flex: kvFlex,
+                            child: Container(color: safeAccent),
+                          ),
+                        Flexible(
+                          flex: freeFlex,
+                          child: Container(
+                            color: qc?.border ?? theme.dividerColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${context.tr('Weights', 'Poids')} ${(budget.activeWeightsMib / 1024).toStringAsFixed(1)}G · '
+                  '${context.tr('Free', 'Libre')} ${(freeMib / 1024).toStringAsFixed(1)}G',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                  ),
+                ),
+              ],
             ),
           ),
-        ],
+        ),
+      ListTile(
+        title: Text(
+          expertMode
+              ? context.tr('Context window', 'Fenêtre de contexte')
+              : context.tr('Conversation memory', 'Mémoire de discussion'),
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              budget.supportsUfsSpill && maxSelectable >= 262144
+                  ? context.tr(
+                      'Pure RAM up to $maxSafeLabel · 128K–256K auto-enables BinKV-Q4 + UFS KV spill.',
+                      'RAM pure jusqu’à $maxSafeLabel · 128K–256K active BinKV-Q4 + spill KV UFS.',
+                    )
+                  : context.tr(
+                      'Longer context remembers more of your chat (capped at $maxSafeLabel for stability).',
+                      'Un contexte plus grand garde plus d’historique (plafonné à $maxSafeLabel pour la stabilité).',
+                    ),
+            ),
+            if (effectiveSelected >= 131072 || isUfsSpillSelected) ...[
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  Container(
+                    key: const Key('ctx_spill_badge'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: (isUfsSpillSelected ? (qc?.warn ?? theme.colorScheme.secondary) : safeAccent)
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(99),
+                      border: Border.all(
+                        color: (isUfsSpillSelected ? (qc?.warn ?? theme.colorScheme.secondary) : safeAccent)
+                            .withValues(alpha: 0.42),
+                      ),
+                    ),
+                    child: Text(
+                      isUfsSpillSelected
+                          ? (spillGib >= 0.05
+                                ? context.tr(
+                                    'RAM + UFS Spill (~${spillGib.toStringAsFixed(1)} GiB) · BinKV-Q4',
+                                    'RAM + Spill UFS (~${spillGib.toStringAsFixed(1)} Gio) · BinKV-Q4',
+                                  )
+                                : context.tr(
+                                    'RAM + UFS Spill · BinKV-Q4',
+                                    'RAM + Spill UFS · BinKV-Q4',
+                                  ))
+                          : context.tr('Pure RAM · BinKV-Q4', 'RAM pure · BinKV-Q4'),
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: isUfsSpillSelected
+                            ? (qc?.warn ?? theme.colorScheme.secondary)
+                            : safeAccent,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+        trailing: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 158),
+          child: DropdownButton<int>(
+            key: const Key('engine_context_dropdown'),
+            isExpanded: true,
+            value: effectiveSelected,
+            items: visibleSizes
+                .map(
+                  (size) {
+                    final usesSpill = budget.usesUfsSpill(size);
+                    final label = size >= 131072
+                        ? (usesSpill
+                              ? '${_fmtCtxShort(size)} · UFS'
+                              : '${_fmtCtxShort(size)} · RAM')
+                        : size == maxSafe
+                        ? '${_fmtCtxShort(size)} · Max'
+                        : _fmtCtxShort(size);
+                    return DropdownMenuItem<int>(
+                      value: size,
+                      child: Text(
+                        label,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    );
+                  },
+                )
+                .toList(),
+            onChanged: busy
+                ? null
+                : (value) {
+                    if (value != null) {
+                      final safeVal =
+                          value > maxSelectable ? maxSelectable : value;
+                      _vm.updateSettings(
+                        _vm.settings.copyWith(contextSize: safeVal),
+                      );
+                    }
+                  },
+          ),
+        ),
       ),
     ];
   }
@@ -2248,6 +3281,250 @@ class _EngineSheetState extends State<EngineSheet> {
             },
     ),
   );
+
+  Widget _powerThermalPanel(
+    BuildContext context,
+    bool busy, {
+    required bool expertMode,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final qc = theme.extension<QuantaColors>();
+    final accent = qc?.okBright ?? scheme.primary;
+    final s = _vm.settings;
+    final mem = _vm.memory;
+    final tempText = mem?.batteryTempC != null
+        ? '${mem!.batteryTempC!.toStringAsFixed(1)} °C'
+        : '—';
+    final wattsText = mem?.batteryWatts != null
+        ? '${mem!.batteryWatts!.toStringAsFixed(1)} W'
+        : '—';
+    final headroomText = mem?.thermalHeadroom != null
+        ? '${(mem!.thermalHeadroom! * 100).clamp(0, 150).toStringAsFixed(0)}%'
+        : '—';
+    final profileDescription = switch (s.powerProfile) {
+      PowerProfile.eco => context.tr(
+        'Coolest phone & longest battery life on extended chats.',
+        'Téléphone plus frais et meilleure autonomie sur les longues discussions.',
+      ),
+      PowerProfile.sweetSpot => context.tr(
+        'Best balance of speed, battery life, and low heat.',
+        'Meilleur équilibre entre vitesse, autonomie et faible chauffe.',
+      ),
+      PowerProfile.max => context.tr(
+        'Fastest answers using full processor performance.',
+        'Réponses les plus rapides à pleine puissance.',
+      ),
+    };
+
+    Widget metricPill(String label, String value, IconData icon) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: theme.dividerColor.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13.5, color: accent),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              '$label: ',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                fontSize: 12,
+              ),
+            ),
+          ),
+          Text(
+            value,
+            style: TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return Card(
+      key: const Key('power_thermal_card'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.bolt_rounded, size: 20, color: accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    context.tr(
+                      'Power & Thermal Efficiency',
+                      'Efficacité Énergétique & Thermique',
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                metricPill(
+                  context.tr('Temp', 'Temp.'),
+                  tempText,
+                  Icons.thermostat_outlined,
+                ),
+                metricPill(
+                  context.tr('Power', 'Puissance'),
+                  wattsText,
+                  Icons.electric_bolt_outlined,
+                ),
+                metricPill(
+                  context.tr('Thermal headroom', 'Marge thermique'),
+                  headroomText,
+                  Icons.speed_rounded,
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SegmentedButton<PowerProfile>(
+              key: const Key('power_profile_segmented'),
+              showSelectedIcon: false,
+              style: SegmentedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+              ),
+              segments: [
+                ButtonSegment(
+                  value: PowerProfile.eco,
+                  label: Text(
+                    context.tr('Eco', 'Éco'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                ButtonSegment(
+                  value: PowerProfile.sweetSpot,
+                  label: Text(
+                    expertMode
+                        ? context.tr('Sweet-Spot', 'Sweet-Spot')
+                        : context.tr('Balanced', 'Équilibré'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                ButtonSegment(
+                  value: PowerProfile.max,
+                  label: Text(
+                    context.tr('Max', 'Max'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+              selected: {s.powerProfile},
+              onSelectionChanged: busy
+                  ? null
+                  : (sel) {
+                      HapticFeedback.selectionClick();
+                      _vm.applyPowerProfile(sel.single);
+                    },
+            ),
+            const SizedBox(height: 6),
+            Text(
+              profileDescription,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            if (expertMode) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      context.tr('CPU limit', 'Limite CPU'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${s.cpuCapPercent}%',
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              Slider(
+                key: const Key('cpu_cap_slider'),
+                value: s.cpuCapPercent.clamp(50, 100).toDouble(),
+                min: 50,
+                max: 100,
+                divisions: 10,
+                label: '${s.cpuCapPercent}%',
+                onChanged: busy
+                    ? null
+                    : (value) => _vm.updateSettings(
+                        s.copyWith(cpuCapPercent: value.round()),
+                      ),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      context.tr('GPU limit', 'Limite GPU'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${s.gpuCapPercent}%',
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              Slider(
+                key: const Key('gpu_cap_slider'),
+                value: s.gpuCapPercent.clamp(0, 100).toDouble(),
+                min: 0,
+                max: 100,
+                divisions: 20,
+                label: '${s.gpuCapPercent}%',
+                onChanged: busy
+                    ? null
+                    : (value) => _vm.updateSettings(
+                        s.copyWith(gpuCapPercent: value.round()),
+                      ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _calibrationPanel(BuildContext context, bool busy) {
     final cal = _vm.calibration;
@@ -2313,14 +3590,11 @@ class _EngineSheetState extends State<EngineSheet> {
                         ? null
                         : () {
                             _vm.applyCalibration(cal);
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  context.tr(
-                                    'Optimal settings applied (reload model to activate)',
-                                    'Réglages optimaux appliqués (rechargez le modèle)',
-                                  ),
-                                ),
+                            showTarkhToast(
+                              context,
+                              context.tr(
+                                'Optimal settings applied (reload model to activate)',
+                                'Réglages optimaux appliqués (rechargez le modèle)',
                               ),
                             );
                           },
@@ -2340,6 +3614,9 @@ class _EngineSheetState extends State<EngineSheet> {
 
   Widget _memoryPanel(BuildContext context) {
     final memory = _vm.memory;
+    final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
+    final accent = qc?.okBright ?? theme.colorScheme.primary;
     String size(int bytes) => context.tr(
       '${(bytes / 1073741824).toStringAsFixed(2)} GiB',
       '${(bytes / 1073741824).toStringAsFixed(2)} Gio',
@@ -2364,30 +3641,30 @@ class _EngineSheetState extends State<EngineSheet> {
                       context.tr('Phone memory', 'Mémoire du téléphone'),
                     ),
                   ),
-                  if ((memory?.vkLockedMib ?? 0) > 0)
+                  if (_expertMode && (memory?.vkLockedMib ?? 0) > 0)
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 7,
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF2D6A4F).withValues(alpha: 0.14),
+                        color: accent.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
                         'Vulkan ${(memory!.vkLockedMib / 1024).toStringAsFixed(1)}G',
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontFamily: 'monospace',
-                          fontSize: 10.5,
+                          fontSize: 12,
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFF2D6A4F),
+                          color: accent,
                         ),
                       ),
                     ),
                 ],
               ),
               subtitle: Text(
-                memory != null && memory.swapUsed > 64 * 1024 * 1024
+                _expertMode && memory != null && memory.swapUsed > 64 * 1024 * 1024
                     ? context.tr(
                         '$available free of $total · ZRAM ${size(memory.swapUsed)}',
                         '$available dispo sur $total · ZRAM ${size(memory.swapUsed)}',
@@ -2455,18 +3732,19 @@ class _EngineSheetState extends State<EngineSheet> {
                 ),
               ),
             if (memory?.optimized == true)
-              Row(
+              Wrap(
+                spacing: 6,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   Text(
                     context.tr('Optimized ARM engine', 'Moteur ARM optimisé'),
                   ),
-                  if (memory!.quantaCoreIsa != 'portable') ...[
-                    const SizedBox(width: 6),
+                  if (_expertMode && memory!.quantaCoreIsa != 'portable')
                     Text(
                       '(${memory.quantaCoreIsa})',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
-                  ],
                 ],
               ),
             if (memory?.thermalHeadroom case final hr?)
@@ -2505,10 +3783,15 @@ class _EngineSheetState extends State<EngineSheet> {
                           'Active — protected from OS throttling & sleep',
                           'Active — protégée contre le bridage et la mise en veille',
                         )
-                      : context.tr(
-                          'Exempt Tarkh from battery throttling for max tok/s',
-                          'Exclure Tarkh des restrictions batterie pour un débit maximal',
-                        ),
+                      : (_expertMode
+                            ? context.tr(
+                                'Exempt Tarkh from battery throttling for max tok/s',
+                                'Exclure Tarkh des restrictions batterie pour un débit maximal',
+                              )
+                            : context.tr(
+                                'Keep full speed without battery throttling',
+                                'Maintenir toute la vitesse sans bridage batterie',
+                              )),
                 ),
                 trailing: memory.ignoringBatteryOptimizations
                     ? Icon(
@@ -2520,25 +3803,6 @@ class _EngineSheetState extends State<EngineSheet> {
                         onPressed: _vm.requestBatteryPriority,
                         child: Text(context.tr('Enable', 'Activer')),
                       ),
-              ),
-            if ((memory?.thermalStatus ?? 0) >= 2)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  memory!.thermalStatus >= 3
-                      ? context.tr(
-                          'Thermal throttling: severe heat detected',
-                          'Bridé thermiquement : forte chauffe détectée',
-                        )
-                      : context.tr(
-                          'Phone is warm: speed may decrease',
-                          'Téléphone chaud : le débit peut baisser',
-                        ),
-                  style: TextStyle(
-                    color: Theme.of(context).colorScheme.error,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
               ),
             if (memory != null && memory.cacheLimit > 0) ...[
               SwitchListTile(
@@ -2562,7 +3826,25 @@ class _EngineSheetState extends State<EngineSheet> {
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton.icon(
-                  onPressed: _vm.canPurgeContext ? _vm.purgeContextCache : null,
+                  onPressed: _vm.canPurgeContext
+                      ? () {
+                          final cleared = context.tr(
+                            'Chat cache cleared',
+                            'Cache du chat purgé',
+                          );
+                          unawaited(
+                            _vm.purgeContextCache().then((_) {
+                              if (!context.mounted) return;
+                              final err = _vm.engineError;
+                              showTarkhToast(
+                                context,
+                                err ?? cleared,
+                                isError: err != null,
+                              );
+                            }),
+                          );
+                        }
+                      : null,
                   icon: const Icon(Icons.delete_sweep_outlined),
                   label: Text(
                     context.tr('Clear chat cache', 'Purger le cache du chat'),
@@ -2591,8 +3873,17 @@ class _EngineSheetState extends State<EngineSheet> {
     LocalModel file,
     bool busy,
     bool active,
-    String? pairedDrafter,
-  ) {
+    List<LocalModel> paired, {
+    required ModelTier tier,
+    String? drafterLabel,
+    bool starred = false,
+    String? catalogId,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final qc = theme.extension<QuantaColors>();
+    final accent = qc?.okBright ?? scheme.primary;
+    final pairedLabel = _pairedCompanionLabel(context, file, paired);
     final sizeText = file.parts > 1
         ? context.tr(
             '${file.sizeLabel(_vm.settings.language)} · ${file.parts} shards',
@@ -2601,60 +3892,218 @@ class _EngineSheetState extends State<EngineSheet> {
         : file.sizeLabel(_vm.settings.language);
     final srcBadge = file.isFromFolder
         ? context.tr('USB Folder', 'Dossier USB')
-        : context.tr('Imported', 'Importé');
-    return ListTile(
-      selected: active,
-      leading: Icon(active ? Icons.memory_rounded : Icons.memory_outlined),
-      title: Text(file.name),
-      subtitle: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('$sizeText · $srcBadge'),
-          if (pairedDrafter != null)
-            Text(
-              '⚡ $pairedDrafter',
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF2D6A4F),
-              ),
-            ),
-        ],
-      ),
-      onTap: busy || active ? null : () => _vm.loadModel(file),
-      trailing: PopupMenuButton<String>(
-        tooltip: context.tr('Model options', 'Options du modèle'),
-        enabled: !busy,
-        onSelected: (action) {
-          if (action == 'vision') {
-            _chooseProjector(file);
-          } else {
-            _delete(file);
-          }
-        },
-        itemBuilder: (_) => [
-          if (file.supportsLocalVision)
-            PopupMenuItem(
-              value: 'vision',
-              child: Text(
-                context.tr(
-                  'Load with a projector…',
-                  'Charger avec un projecteur…',
+        : context.tr('App Storage', 'Stockage App');
+    final pathCap = file.pathCaption;
+
+    return ModelTierCardShell(
+      key: Key('installed_card_${file.id}'),
+      tier: tier,
+      isHighlighted: active,
+      highlightColor: accent.withValues(alpha: 0.65),
+      borderRadius: 12,
+      child: InkWell(
+        onTap: busy || active ? null : () => _vm.loadModel(file),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(10, 9, 4, 9),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  active ? Icons.memory_rounded : Icons.memory_outlined,
+                  size: 19,
+                  color: active ? accent : scheme.onSurfaceVariant,
                 ),
               ),
-            ),
-          PopupMenuItem(
-            value: 'delete',
-            enabled: !active,
-            child: Text(
-              file.isFromFolder
-                  ? context.tr('Delete file', 'Supprimer le fichier')
-                  : context.tr('Remove the copy', 'Retirer la copie'),
-            ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      file.displayName,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        height: 1.25,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    ModelTierBadgesWrap(
+                      tier: tier,
+                      formatExtension: file.formatExtension,
+                      drafterLabel: drafterLabel,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '$sizeText · $srcBadge',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 12,
+                      ),
+                    ),
+                    if (pathCap != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 1),
+                        child: Text(
+                          pathCap,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant.withValues(
+                              alpha: 0.85,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (pairedLabel != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          '⚡ $pairedLabel',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: accent,
+                          ),
+                        ),
+                      ),
+                    if (_vm.visionCompanionForModel(file) != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Builder(
+                          builder: (context) {
+                            final vComp = _vm.visionCompanionForModel(file)!;
+                            return ActionChip(
+                              key: Key('installed_download_vision_${file.id}'),
+                              visualDensity: VisualDensity.compact,
+                              avatar: Icon(
+                                Icons.visibility_outlined,
+                                size: 15,
+                                color: scheme.primary,
+                              ),
+                              label: Text(
+                                context.tr(
+                                  '+ Vision (${vComp.sizeLabelFor(_vm.settings.language)})',
+                                  '+ Vision (${vComp.sizeLabelFor(_vm.settings.language)})',
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              onPressed: busy || _vm.isDownloadingBundle
+                                  ? null
+                                  : () => unawaited(
+                                      _vm.downloadVisionModule(forModel: file),
+                                    ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ModelStarButton(
+                    key: Key('installed_star_${file.id}'),
+                    starred: starred,
+                    onToggle: () => _vm.toggleFavoriteModel(
+                      file.id,
+                      linkedKey: catalogId,
+                    ),
+                  ),
+                  PopupMenuButton<String>(
+                    key: Key('model_menu_${file.id}'),
+                    tooltip: context.tr('Model options', 'Options du modèle'),
+                    enabled: !busy,
+                    padding: EdgeInsets.zero,
+                    iconSize: 19,
+                    onSelected: (action) {
+                      switch (action) {
+                        case 'info':
+                          _showBundleInfo(file, paired);
+                        case 'download_vision':
+                          unawaited(_vm.downloadVisionModule(forModel: file));
+                        case 'vision':
+                          _chooseProjector(file);
+                        case 'delete':
+                          _deleteBundle(file, paired);
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'info',
+                        child: Text(
+                          context.tr(
+                            paired.isNotEmpty
+                                ? 'Bundle info (${paired.length + 1} files)'
+                                : 'Bundle info',
+                            paired.isNotEmpty
+                                ? 'Infos du pack (${paired.length + 1} fichiers)'
+                                : 'Infos du pack',
+                          ),
+                        ),
+                      ),
+                      if (_vm.visionCompanionForModel(file) != null)
+                        PopupMenuItem(
+                          value: 'download_vision',
+                          enabled: !_vm.isDownloadingBundle,
+                          child: Text(
+                            context.tr(
+                              'Download Vision module (mmproj)',
+                              'Télécharger le module Vision (mmproj)',
+                            ),
+                          ),
+                        ),
+                      if (file.supportsLocalVision)
+                        PopupMenuItem(
+                          value: 'vision',
+                          child: Text(
+                            context.tr(
+                              'Load with a projector…',
+                              'Charger avec un projecteur…',
+                            ),
+                          ),
+                        ),
+                      PopupMenuItem(
+                        value: 'delete',
+                        enabled: !active,
+                        child: Text(
+                          paired.isNotEmpty
+                              ? context.tr(
+                                  'Delete full bundle',
+                                  'Supprimer le pack complet',
+                                )
+                              : (file.isFromFolder
+                                    ? context.tr(
+                                        'Delete file',
+                                        'Supprimer le fichier',
+                                      )
+                                    : context.tr(
+                                        'Remove the copy',
+                                        'Retirer la copie',
+                                      )),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -2664,15 +4113,15 @@ class _EngineSheetState extends State<EngineSheet> {
     final selected = _model.text.trim();
     final tunnel = _vm.peerTunnel;
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    const forestGreen = Color(0xFF2D6A4F);
+    final qc = theme.extension<QuantaColors>();
+    final forestGreen = qc?.okBright ?? theme.colorScheme.primary;
 
     return [
-      // Tarkh-to-Tarkh Peer Compute Client Card (Mockup 2: QR + Bluetooth first!)
+      // Tarkh-to-Tarkh Peer Compute Client Card (QR + Bluetooth)
       Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF141416) : const Color(0xFFF8F8FA),
+          color: qc?.cardSurface ?? theme.colorScheme.surfaceContainerLow,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: tunnel.connected
@@ -2711,9 +4160,9 @@ class _EngineSheetState extends State<EngineSheet> {
                     ),
                     child: Text(
                       tunnel.transport == 'ble_l2cap' ? '● BLE' : '● BT',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontFamily: 'monospace',
-                        fontSize: 11,
+                        fontSize: 12,
                         fontWeight: FontWeight.w700,
                         color: forestGreen,
                       ),
@@ -2761,62 +4210,15 @@ class _EngineSheetState extends State<EngineSheet> {
                         : const Icon(Icons.bluetooth_searching_rounded, size: 16),
                     label: Text(context.tr('Bluetooth', 'Bluetooth')),
                   ),
-                  OutlinedButton.icon(
-                    onPressed: _scanningWifi ? null : _scanWifiPeers,
-                    icon: _scanningWifi
-                        ? const SizedBox.square(
-                            dimension: 14,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.wifi_find_rounded, size: 16),
-                    label: const Text('Wi-Fi LAN'),
-                  ),
                 ],
               ],
             ),
-            if (_wifiScannedOnce) ...[
-              const SizedBox(height: 8),
-              if (_wifiPeers.isEmpty)
-                Text(
-                  context.tr(
-                    'No Wi-Fi LAN Tarkh server found on this box. Enable Wi-Fi LAN on the host phone first.',
-                    'Aucun serveur Tarkh détecté sur cette box Wi-Fi. Activez le Wi-Fi LAN sur le téléphone hôte.',
-                  ),
-                  style: theme.textTheme.bodySmall,
-                )
-              else
-                Column(
-                  children: [
-                    for (final peer in _wifiPeers.take(6))
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.wifi_rounded, size: 18),
-                        title: Text(peer.name),
-                        subtitle: Text(
-                          '${peer.endpoint}${peer.model.isNotEmpty ? " · ${peer.model}" : ""}',
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 11,
-                          ),
-                        ),
-                        trailing: FilledButton.tonal(
-                          onPressed: () {
-                            _endpoint.text = peer.endpoint;
-                            _connect();
-                          },
-                          child: Text(context.tr('Connect', 'Connecter')),
-                        ),
-                      ),
-                  ],
-                ),
-            ],
             if (tunnel.connected) ...[
               const SizedBox(height: 8),
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(
+                leading: Icon(
                   Icons.bluetooth_connected_rounded,
                   color: forestGreen,
                   size: 20,
@@ -2827,7 +4229,7 @@ class _EngineSheetState extends State<EngineSheet> {
                 ),
                 subtitle: Text(
                   '${tunnel.transport == "ble_l2cap" ? "BLE L2CAP" : "RFCOMM"} · ${tunnel.endpoint ?? ""}',
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                 ),
                 trailing: TextButton(
                   onPressed: () => _vm.disconnectPeerTunnel(),
@@ -2842,7 +4244,7 @@ class _EngineSheetState extends State<EngineSheet> {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w500,
-                  color: isDark ? const Color(0xFF74C69D) : forestGreen,
+                  color: forestGreen,
                 ),
               ),
             ],
@@ -2908,7 +4310,7 @@ class _EngineSheetState extends State<EngineSheet> {
                               : '${peer.address} · ${peer.transport == "ble_l2cap" ? "BLE" : "RFCOMM"}',
                           style: const TextStyle(
                             fontFamily: 'monospace',
-                            fontSize: 11,
+                            fontSize: 12,
                           ),
                         ),
                         trailing: FilledButton.tonal(
@@ -2945,7 +4347,7 @@ class _EngineSheetState extends State<EngineSheet> {
           child: ListTile(
             dense: true,
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(
+            leading: Icon(
               Icons.check_circle_outline,
               color: forestGreen,
             ),
@@ -2980,7 +4382,7 @@ class _EngineSheetState extends State<EngineSheet> {
         ),
         children: [
           Align(
-            alignment: Alignment.centerLeft,
+            alignment: AlignmentDirectional.centerStart,
             child: Wrap(
               spacing: 8,
               runSpacing: 6,

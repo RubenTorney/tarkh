@@ -24,7 +24,7 @@
 5. **Tarkh Mobile Agent Gallery (10+ Model Terlatih di Bawah 5B)** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF): GGUF seluler hasil distilasi & pelatihan QAT (`0.40–5.03 GB`) di seluruh lini Qwen3, Qwen3.5, Ministral-3, Granite-4.0, Phi-4-mini, Llama-3.2, Gemma-3, SmolLM3, LFM2.5, serta `Tarkh-Slides-0.8B` (PPTX luring), mengalahkan Unsloth Dynamic 2.0 resmi sebesar **`+11.6` hingga `+35.6` poin TPAI** pada ukuran setara atau lebih kecil.
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Sorotan Rilis Tarkh v1.3.1" />
+  <img src="../../archive/v1/reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Sorotan Rilis Tarkh v1.3.1" />
 </p>
 
 ---
@@ -55,7 +55,7 @@
 </p>
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Peningkatan Kecepatan Qwen4-35B-A3B 0% Pruned quanta_core v4 ke v6.3 pada Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Peningkatan Kecepatan Qwen4-35B-A3B 0% Pruned quanta_core v4 ke v6.3 pada Raspberry Pi 5" />
 </p>
 
 ### 2. USB-C Web UI Tanpa Instalasi & Galeri Model Tertanam (Disajikan Langsung oleh Ponsel Anda)
@@ -114,16 +114,16 @@
 Dibangun secara native ke dalam `quanta_core/nanbeige.hpp` (`22×2 = 44` lapisan berulang, `TileQ4_0_4r` + drafter `DF2P` DFlash2 block-8, `0%` pemangkasan, `2.46 GiB`):
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="Perbandingan Nanbeige4.3-3B Tarkh Boost vs Basis Resmi pada 5 Tolok Ukur" />
+  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="Perbandingan Nanbeige4.3-3B Tarkh Boost vs Basis Resmi pada 5 Tolok Ukur" />
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Kecepatan Nanbeige4.3-3B Tarkh Boost pada Samsung Galaxy S24 Ultra (19.9 tok/s)" />
+      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Kecepatan Nanbeige4.3-3B Tarkh Boost pada Samsung Galaxy S24 Ultra (19.9 tok/s)" />
     </td>
     <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Kecepatan Nanbeige4.3-3B Tarkh Boost pada Raspberry Pi 5 (6.61 tok/s)" />
+      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Kecepatan Nanbeige4.3-3B Tarkh Boost pada Raspberry Pi 5 (6.61 tok/s)" />
     </td>
   </tr>
 </table>
@@ -135,22 +135,22 @@ Dibangun secara native ke dalam `quanta_core/nanbeige.hpp` (`22×2 = 44` lapisan
 Setiap agen ringkas di [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) dilatih menggunakan alur distilasi sadar-kuantisasi (QAT) & model-soup milik Tarkh serta diuji secara langsung head-to-head melawan GGUF Unsloth Dynamic 2.0 resmi (tonton juga [`docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4`](../../../docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4)):
 
 <p align="center">
-  <img src="../../../reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Kurva Pareto Tarkh Mobile Agent Gallery vs Unsloth Dynamic 2.0 Resmi" />
+  <img src="../../archive/v1/reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Kurva Pareto Tarkh Mobile Agent Gallery vs Unsloth Dynamic 2.0 Resmi" />
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <img src="../../../reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="Skor Tolok Ukur Head-to-Head Langsung vs Unsloth Dynamic 2.0" />
+      <img src="../../archive/v1/reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="Skor Tolok Ukur Head-to-Head Langsung vs Unsloth Dynamic 2.0" />
     </td>
     <td width="50%">
-      <img src="../../../reports/tarkh_cross_architecture_proof.svg" width="100%" alt="Pembuktian Lintas Arsitektur pada 10 Keluarga Model" />
+      <img src="../../archive/v1/reports/tarkh_cross_architecture_proof.svg" width="100%" alt="Pembuktian Lintas Arsitektur pada 10 Keluarga Model" />
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../../reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Tolok Ukur Model PPTX Perusahaan Luring Tarkh-Slides" />
+  <img src="../../archive/v1/reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Tolok Ukur Model PPTX Perusahaan Luring Tarkh-Slides" />
 </p>
 
 ---
@@ -223,11 +223,11 @@ Setiap agen ringkas di [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.c
 ## Arsitektur Continuity & Compute (USB-C · Bluetooth · Raspberry Pi 5 · Tarkh Desktop)
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Arsitektur Continuity Tarkh v1.3.1 — USB-C Web UI, Pairing Tablet Bluetooth, Tarkh Desktop, dan Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Arsitektur Continuity Tarkh v1.3.1 — USB-C Web UI, Pairing Tablet Bluetooth, Tarkh Desktop, dan Raspberry Pi 5" />
 </p>
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Penskalaan Konteks Panjang MSA-2 dan QSA Tarkh v1.3.1 pada Samsung Galaxy S24 Ultra" />
+  <img src="../../archive/v1/reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Penskalaan Konteks Panjang MSA-2 dan QSA Tarkh v1.3.1 pada Samsung Galaxy S24 Ultra" />
 </p>
 
 - **Panduan Pengguna Aplikasi Lengkap**: [docs/APP-GUIDE.md](../../../docs/APP-GUIDE.md)

@@ -1,269 +1,191 @@
 <p align="center">
-  <img src="../../../docs/screenshots/app-icon.png" width="88" alt="Tarkh 单色极简应用图标" />
+  <img src="../../screenshots/app-icon.png" width="84" alt="Tarkh 单色极简应用图标" />
 </p>
 
-<h1 align="center">Tarkh — 端侧隐私 AI 推理引擎、移动应用、桌面客户端与树莓派 5 完整方案</h1>
-
-<p align="center"><a href="../../../README.md">English</a> · <b>简体中文</b> · <a href="../zh-TW/README.md">繁體中文</a> · <a href="../ja/README.md">日本語</a> · <a href="../ko/README.md">한국어</a> · <a href="../fr/README.md">Français</a> · <a href="../es/README.md">Español</a> · <a href="../pt/README.md">Português</a> · <a href="../ru/README.md">Русский</a> · <a href="../de/README.md">Deutsch</a> · <a href="../it/README.md">Italiano</a> · <a href="../vi/README.md">Tiếng Việt</a> · <a href="../id/README.md">Bahasa Indonesia</a> · <a href="../th/README.md">ไทย</a> · <a href="../hi/README.md">हिन्दी</a> · <a href="../ar/README.md">العربية</a></p>
+<h1 align="center">Tarkh v2.0 — 原生端侧 AI 推理引擎、移动端、桌面端与树莓派 5 生态</h1>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.3.0%20ARM64%20(19.9%20MB)-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="下载 Tarkh v1.3.1 Android APK"/></a>
-  <a href="https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF"><img src="https://img.shields.io/badge/HF-Nanbeige4.3--3B%20Boost-111111?style=for-the-badge" alt="Nanbeige4.3-3B Tarkh Boost"/></a>
-  <a href="https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Tarkh%20Agent%20Gallery-111111?style=for-the-badge" alt="Tarkh Agent Mobile Gallery"/></a>
-  <a href="https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Qwen4--35B--A3B%20(256E)-111111?style=for-the-badge" alt="Qwen4-35B-A3B 移动端模型"/></a>
-  <a href="https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-MiniCPM5--15B%20(Hybrid8L)-111111?style=for-the-badge" alt="MiniCPM5-15B 移动端模型"/></a>
-  <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/HF-Inkling--2--Mini%20(128K)-111111?style=for-the-badge" alt="Inkling-2-Mini 移动端模型"/></a>
+  <a href="../../../README.md">English</a> ·
+  <a href="../fr/README.md">Français</a> ·
+  <strong>简体中文</strong> ·
+  <a href="../zh-TW/README.md">繁體中文</a> ·
+  <a href="../ja/README.md">日本語</a> ·
+  <a href="../ko/README.md">한국어</a> ·
+  <a href="../es/README.md">Español</a> ·
+  <a href="../pt/README.md">Português</a> ·
+  <a href="../ru/README.md">Русский</a> ·
+  <a href="../de/README.md">Deutsch</a> ·
+  <a href="../it/README.md">Italiano</a> ·
+  <a href="../vi/README.md">Tiếng Việt</a> ·
+  <a href="../id/README.md">Bahasa Indonesia</a> ·
+  <a href="../th/README.md">ไทย</a> ·
+  <a href="../hi/README.md">हिन्दी</a> ·
+  <a href="../ar/README.md">العربية</a>
 </p>
 
-**Tarkh `v1.3.1`** 是一套完全自包含的本地隐私 AI 生态体系，核心由零依赖 C++20 ARM64 推理引擎（`quanta_core/`，仅 `2.2 MiB`）、瑞士极简风 Android 应用（`quanta_app/`，`19.68 MB` 精简 ARM64 APK）、免安装内置 **USB-C Web UI**、**纯 Rust 编写的 `tarkh-desktop`（`700–747 KB` 静态二进制文件）**以及**原生树莓派 5（16 GB）**加速支持共同构成——具备**四大原生 C++20 架构**、全面领先官方 Unsloth Dynamic 2.0 的精选**移动端模型库**、**Vulkan KGSL 不可换出 UMA 内存锁定（`0.0 MiB` swap）**、**USB-C / 蓝牙接力（Continuity）**，**全程零云端请求、零 API 密钥**：
+<p align="center">
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.0-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="下载 Tarkh v2.0 Android APK"/></a>
+  <a href="../../IOS-EXPERIMENTAL.md"><img src="https://img.shields.io/badge/iPhone%20%2F%20iOS-XCFramework%20Beta-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS 测试版"/></a>
+  <a href="../../DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
+  <a href="../../ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-%E6%95%AC%E8%AF%B7%E6%9C%9F%E5%BE%85%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI — 敬请期待 (TBA)"/></a>
+  <a href="../../../benchmarks/PROTOCOL.md"><img src="https://img.shields.io/badge/Benchmarks-%E9%80%8F%E6%98%8E%E5%9F%BA%E5%87%86%E5%8D%8F%E8%AE%AE%20v2.0-2D6A4F?style=for-the-badge" alt="透明基准协议 v2.0"/></a>
+  <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20%E4%B8%8B%E8%BD%BD-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ 下载"/></a>
+</p>
 
-1. **`Nanbeige4.3-3B`（全新原生 44 层循环引擎 + Tarkh Boost）** — [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF)：零剪枝 `2.46 GiB` `Mobile-GSQ-Q4_0` + `469 MiB` 预打包 DFlash2 block-8 草稿模型（`0.01 s` 冷启动，`0-ULP` 无损精度），达到 **`80.42%` 综合平均分**（**`100%` 工具调用**、**`84.2%` MBPP+**、**`87.3%` GSM8K**），Galaxy S24 Ultra 实测 **`19.9 tok/s`**，树莓派 5 实测 **`6.61 tok/s`**。
-2. **`Qwen4-35B-A3B`（0% 剪枝 `256E-Unpruned-v2` + 原生视觉 + 树莓派 5 `v6.3` Turbo）** — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF)：在原厂 **12 GB Galaxy S24 Ultra** 上达到 **`8.9 / 10`** 实测生成质量（`6.06 GiB` Vulkan KGSL 锁存 + `246 MiB` Dec-7 `SymQ2` MTP → Python **`10.91 tok/s`** / 代码编辑 **`15.08 tok/s`** `2.21×`），在**树莓派 5（16 GB）**原生运行达 **`15.20 tok/s` CLI / `14.41 tok/s` 实时 SSE**（较 `v4` 提升 `+95%`，`0` swap），并支持原生 `quanta_core --mmproj` **Qwen4 视觉**开关（`Fixes #6`）。
-3. **`MiniCPM5-15B-A2.5B`（0% 剪枝 `160E-Hybrid8L-1KChat-v13PV`）** — [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF)：`5.74 GiB` 权重 100% 锁定于 Vulkan KGSL 内存中（KLD 降低 `-31.0%`，**`8.8 / 10`**），通过 MSA-2 + `K8V4` 实现短文本 **`24.13 tok/s`** · **`16K` 上下文 `15.69 tok/s`**（`3.23×`） · **`32K` 上下文 `12.84 tok/s`**。
-4. **`Inkling-2-Mini`（`128K` 常驻内存 `Q4_0` KV）** — [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile)：紧凑型 `3.17–3.27 GiB` 循环 MoE 模型（`B=1` 达 `28.5 tok/s`，**`128K` 上下文仍达 `19.3 tok/s`** 且磁盘溢出 `0 MiB`）+ 可选单步 LoRA 自投机包（`89.5%–92.6%` 精确接受率）。
-5. **Tarkh 移动端智能体模型库（10+ 专为端侧训练的 5B 以下模型）** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF)：涵盖 Qwen3、Qwen3.5、Ministral-3、Granite-4.0、Phi-4-mini、Llama-3.2、Gemma-3、SmolLM3、LFM2.5 及 `Tarkh-Slides-0.8B`（离线生成 PPTX）的蒸馏与 QAT 量化移动端 GGUF 模型（`0.40–5.03 GB`），在同等或更小体积下，比官方 Unsloth Dynamic 2.0 高出 **`+11.6` 至 `+35.6` TPAI 分**。
+> ***"把前沿级本地智能装进你口袋里的手机与面前的桌面——无需独立显卡，无需云端，无需 DGX B200。"***
+
+**Tarkh v2.0** 是一套开源、零外部依赖的 C++20 本地 AI 推理引擎（`quanta_core`）与多设备端侧生态，核心基于自包含硬件预打包权重格式 **`.tarkh`（`TARKH001`，`TVQ + PV-Tuning`）**——让 **0% 专家剪枝的 35B MoE、26.1B 循环推理模型、15B MoE 以及 4.17B 稠密模型**在 **Android 手机**、**iPhone（iOS Beta）**、**树莓派 5（8 GB 与 16 GB）** 与 **Tarkh Desktop（Linux / macOS / Windows / 树莓派 5）** 上实现 100% 离线原生运行。*（交互式 **Tarkh CLI** — **敬请期待 (TBA)**，将于后续版本回归。）*
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 发布亮点" />
+  <img src="../../../reports/v2/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 统一本地推理生态架构（Tarkh CLI — 敬请期待）" /><br/>
+  <sub><i>说明：架构图中的交互式 <b>Tarkh CLI</b> 为 <b>敬请期待 (TBA)</b> — 暂不随 v2.0 首发，计划在后续更新中推出。</i></sub>
 </p>
 
 ---
 
-## `v1.3.0` 新特性一览
+## Tarkh v2.0 核心升级亮点
 
-- **原生 `Nanbeige4.3-3B` 44 层循环引擎（`quanta_core/nanbeige.hpp`）+ Tarkh Boost**：完整实现 22×2 循环 Transformer（`44` 个逻辑层），集成 `148× TileQ4_0_4r` NEON SDOT / `i8mm` 计算内核与预打包 `DF2P` DFlash2 block-8 投机解码（`0.01 s` 启动，`0-ULP` 无损）——Galaxy S24 Ultra 实测 **`19.9 tok/s`**（较 `B=1` 提速 `3.67×`），树莓派 5 实测 **`6.61 tok/s`**（提速 `3.46×`）。
-- **原生树莓派 5（16 GB）支持与 `v6.3` Turbo 引擎**：在原厂树莓派 5 ARM Cortex-A76（`2.4 GHz`）上，通过块交错 DOTPROD 内核、Flat-6 MoE 路由、三阶段惰性 `lm_head` 以及完整的服务端 MTP prompt KV 同步，`Qwen4-35B-A3B 256E-Unpruned`（`0%` 剪枝）实现 CLI 峰值 **`15.20 tok/s`** 与实时 HTTP SSE **`14.41 tok/s`**（`0.32 s` TTFT，`77.5%–87.5%` MTP 接受率，`0` swap）。内置一键安装脚本 [`bin/install-raspberry-pi.sh`](../../../bin/install-raspberry-pi.sh) 以及预编译静态 musl `aarch64`（`684 KB`）与 `armv7`（`659 KB`）二进制文件。
-- **纯 Rust 编写的 `tarkh-desktop v1.3.1`（`700 KB` Linux 静态二进制文件，零第三方 crate 依赖）**：三栏式瑞士单色极简桌面工作区与 OpenAI 网关，具备**实时 `⚡ KV Cache %` 遥测**、默认关闭 Think 模式、`@file` 上下文固定、干净的临时文件夹工作区隔离，以及一键连接手机（USB-C / 蓝牙）、树莓派 5 或本地 `quanta_core`。
-- **全面升级的内置 USB-C Web UI 与模型库**：用 USB-C 线将手机连到任意电脑，直接打开 `http://127.0.0.1:8080/` 即可使用——无需安装任何客户端，支持圆角浮动瑞士单色极简横幅、完整深/浅色模式切换，以及内置 **11 款模型的模型库**，可直接从电脑浏览器查看并切换模型。
-- **极简双模式 Tarkh 接力 Continuity（`[ Host | Client ]`）**：通过 **经典蓝牙 SPP / BLE** 连接两台 Android 设备（如 Galaxy S24 Ultra → Galaxy Tab）——功耗极低、零 Wi-Fi 热点耗电，甚至在飞行模式下也能正常运行。
-- **`Qwen4-35B` 原生视觉支持（`quanta_core/qwen4_vision.hpp`，`Fixes #6`）**：`quanta_core` 直接内置 27 层 ViT `mmproj-Qwen4-35B-A3B-Q8_0.gguf` 视觉编码支持（树莓派 5 图像编码耗时 `2.93 s`），输入栏提供一键视觉“眼睛”开关。
-- **Vulkan KGSL 不可换出 UMA 内存锁定（`--vk-lock`）**：在未 Root 的 Android 设备上，将 `4.5–6.06 GiB` 模型权重锁定至 GPU 驱动的 `HOST_CACHED` UMA 内存中（`VmSwap = 0.0 MiB`，吞吐量提升 `+31.5%` 至 `+53.4%`，TTFT 提速 `2.8×–4.5×`）。
-- **多轮上下文与联网搜索记忆留存**：在后续多轮追问中完整保留联网搜索事实、KV 前缀检查点与已中断生成的上下文，避免重复无效检索。
-- **Apple Silicon（macOS / iOS — *实验性构建 · 现已可测*）**：进程内 C-ABI（`QuantaCore.xcframework`）已在 `macos-15` CI 上完成四大引擎（`Qwen4`、`MiniCPM5`、`Inkling-2`、`Nanbeige4.3`）的编译与验证。详见 [docs/IOS-EXPERIMENTAL.md](../../../docs/IOS-EXPERIMENTAL.md)。
+- **原生自包含 `.tarkh`（`TARKH001`，`TVQ + PV-Tuning`）格式**：单文件内嵌硬件预打包矢量量化权重（`TVQ2 / TVQ2.5 / TVQ3 / TVQ4`）、`INT8` 词嵌入、`BF16/FP32` 精确归一化与路由层、分词器及模型配置。原生 `NEON / SDOT / i8mm`（ARM64）、**Adreno 750 Vulkan 1.1 DP4A 混合 Prefill** 与 `AVX2`（x86-64）算子均通过 `0-ULP` 精度一致性校验。四大旗舰模型全部做到 **0% 专家剪枝**与 **100% 完整词表精确 Logits**。详见 [`docs/TARKH-FORMAT.md`](../../TARKH-FORMAT.md)。
+- **全自动 `TARKH-MFlashKV-Edge v2`（`Block-16 BinKV-Q4` + `4 KiB` 对齐原生 `f2fs` / `APFS` 无链接溢出）— 零开关直达 `256K`**：在四大旗舰模型以及 Android、iOS、树莓派 5 与 Tarkh Desktop 上 **100% 默认自动启用**——四大 `.tarkh` 模型全部通过 **`0-ULP`（`0.000000e+00`）比特级精确校验**（涵盖全新 `MFlashKV`、`.kvcache` 存读互通、截断恢复与 `128K`）；**Vault-7 `6,146` token 大海捞针（67% 溢出至闪存）**精准召回 `AMBER-FALCON-9421`，读放大暴降 **`95.6×`**（`1,559.23 → 16.30 MiB`）。将 `128K–256K` KV 内存直降 **`-84.1%` 至 `-90.3%`**——首次在 12 GB 手机上跑通 **`256K` 35B MoE**（`Qwen4-35B`：`pp 49.9 / tg 11.2 t/s`，`260.9 vs 2,260 MiB`，**节省 `-2.0 GiB` 内存**），`128K` 达 **`pp 59.9 / tg 17.0 t/s`**（`170.5 MiB`）且在 **树莓派 5 16 GB** 上达 **`7.96 t/s` JSON**（`70.6 MiB`，`0` swap），`Nanbeige4.3-3B` `128K` 更是狂省 **`-8.84 GiB`（`-90.3%`）**！叠加 **Lazy Geometric KV**、持久化 `.kvcache`（S24 Ultra `159 ms`、树莓派 5 `34.9 ms`）与 **Auto-Compact（`80%` + `/compact`）**。
+- **全自动 Quanta 热专家内存池与 Qwen4 v2.0 运行时加速（零命令行开关、零质量损失）**：在 `8–12 GB` 手机与 `8 GB` 树莓派 5 上自动将热专家固定于匿名内存（`RssAnon`），冷专家经零污染 `::pread()` 旁路读取（Linux/Android `POSIX_FADV_DONTNEED`，iOS `F_NOCACHE` + `os_proc_available_memory()` Jetsam 下限），配合 **20/80 工作窃取 `ThreadPool`**、**原生 `.tarkh` PLE 内存缓存 + `QD=6` 并行 `::pread()`** 及 **EMNLP 2026《Watch Your Norms》（公式 4）`token_alpha`**（`K=6` 下 `GSM8K-50 = 94.0%`、`26/26` `100%` `TC16 + Math10`）。
+- **一键交钥匙模型库套装 + 惰性视觉（Lazy Vision，启动 `0 ms` / 空闲 `0 MiB`）**：在 **Tarkh 移动端** 与 **Tarkh Desktop / USB-C 远程桥接** 内一键下载完整套装——**`Qwen4-35B-A3B` 一键套装**完整打包 Base（`8.79 GiB`）+ PLE（`5.07 GiB`）+ `DFLASH-2` ML-24K（`0.14 GiB`）+ **惰性视觉 `mmproj`（`0.57 GiB`，27 层 ViT）**，纯文本对话下 **启动 `0 ms` 延迟、空闲 `0 MiB` 内存**，直到发送首张图片才按需加载！全部套装自动配套无损草稿模型与 **无损 Prompt-Lookup**（S24 Ultra `+38.0%`，树莓派 5 `+87.5%`）。
+- **联网搜索与深度研究引擎 V2（零 API 密钥、严格 SSRF 防护）**：联邦多源检索（快速 `8` 源 / 深度 `12–16` 源），实体保留查询清洗、按主题门控开发/科研来源（GitHub、HN、arXiv）、Readability 正文重排及 Android/Desktop 原生完成通知。
+- **Tarkh Desktop（`1.7 MiB` 纯 Rust）与 16 语言全平台体验**：简洁 **`节能 / 均衡 / 性能`** 三档、**一键 USB-C 配对**、**桌面端干净退出清理**（零残留孤儿进程）、**远程 `256K` 上下文支持**、Android **`ForegroundService` 后台断点续传**、iOS `QuantaCore.xcframework` Beta 与 **可选社区硬件基准（`hardware-bench.yml`）**。*（**Tarkh CLI** — **敬请期待 (TBA)**。）*
 
 ---
 
-## 全新界面与 `1.0×` 原速实机录屏
-
-### 1. 原生树莓派 5（16 GB）— `Qwen4-35B-A3B`（`256E-Unpruned`，`0%` 剪枝）达 `15.20 tok/s` CLI / `14.41 tok/s` 实时 SSE
-
-<p align="center">
-  <a href="../../../docs/screenshots/tarkh-pi5-qwen4-v6-live-1x.mp4">
-    <img src="../../../docs/screenshots/tarkh-pi5-qwen4-v6-preview.png" width="76%" alt="树莓派 5 16GB 运行 0% 剪枝 Qwen4-35B-A3B 实时流式输出达 14.41 tok/s（1.0x 原速，quanta_core v6.3）" />
-  </a><br/>
-  <sub><b>树莓派 5（16 GB）· 1.0× 原速实时 SSE</b> — <code>Qwen4-35B-A3B 256E-Unpruned</code> 服务端实时输出 <code>14.41 tok/s</code>（<code>0.32 s</code> TTFT，<code>77.5%</code> MTP 接受率，<code>15.20 tok/s</code> CLI 峰值，<code>0</code> swap，<code>2400 MHz</code>） · <a href="../../../docs/screenshots/tarkh-pi5-qwen4-v6-live-1x.mp4">观看 1.0× 遥测实录 MP4</a> · <a href="../../../docs/screenshots/tarkh-v13-launch-x-square.mp4">观看 v1.3.0 完整发布宣传片</a></sub>
-</p>
-
-<p align="center">
-  <img src="../../../reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="0% 剪枝 Qwen4-35B-A3B 在树莓派 5 上从 quanta_core v4 到 v6.3 的提速对比" />
-</p>
-
-### 2. 免安装 USB-C Web UI 与内置模型库（直接由手机端提供服务）
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI 浅色模式及圆角浮动横幅" /></a><br/>
-      <sub><b>USB-C Web UI（浅色模式）</b> — 通过 USB-C 即插即用的免安装浏览器工作区 · <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">观看 1.0× 实录 MP4</a></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI 内置模型库" /><br/>
-      <sub><b>内置 Web 模型库</b> — 直接在电脑浏览器中浏览并切换 Tarkh 移动端模型（<a href="../../../docs/screenshots/v13-webui-usbc-dark.png">深色模式截图</a>）</sub>
-    </td>
-  </tr>
-</table>
-
-### 3. 纯 Rust 桌面客户端 `tarkh-desktop v1.3.1`（`700 KB` 静态二进制，`⚡ KV Cache %` 遥测）
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4"><img src="../../../docs/screenshots/v13-tarkh-desktop-light.png" width="100%" alt="Tarkh Desktop v1.3.0 浅色模式与 KV Cache 遥测" /></a><br/>
-      <sub><b>Tarkh Desktop（浅色模式）</b> — 三栏工作区 + 实时 <code>⚡ KV Cache %</code> · <a href="../../../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4">观看 1.0× 实录 MP4</a></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-tarkh-desktop-dark.png" width="100%" alt="Tarkh Desktop v1.3.0 曜石黑深色模式" /><br/>
-      <sub><b>Tarkh Desktop（曜石黑深色模式）</b> — 纯 Rust std 实现，x86_64 仅 <code>700 KB</code> / 树莓派 5 aarch64 仅 <code>684 KB</code>（<a href="../../../tarkh_desktop/README.md">桌面端文档</a>）</sub>
-    </td>
-  </tr>
-</table>
-
-### 4. 全新 Tarkh Android 应用界面（`19.68 MB` 精简 ARM64 APK）
+## v2.0 实机界面预览
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.1 Android 模型中心与内存感知模型库" /><br/>
-      <sub><b>内存感知模型中心</b> — 针对 6–24 GB 机型自动适配，附带实时能力徽章</sub>
+      <img src="../../assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android 简体中文实机界面" /><br/>
+      <sub><b>移动端实机（简体中文）</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Tarkh v1.3.1 通过 USB-C 与蓝牙共享算力" /><br/>
-      <sub><b>共享算力（USB-C 与蓝牙）</b> — 一键配置 OpenCode、Cline、Claude Code 与 Web UI</sub>
+      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android 英文实机界面" /><br/>
+      <sub><b>移动端实机（English）</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.1 曜石黑对话工作区界面" /><br/>
-      <sub><b>曜石黑对话工作区</b> — 离线对话、视觉开关、PDF/PPTX 导出与 Continuity 接力</sub>
+      <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android 法语实机界面" /><br/>
+      <sub><b>移动端实机（Français）</b></sub>
     </td>
   </tr>
-</table>
-
----
-
-## `Nanbeige4.3-3B` Tarkh Boost — 质量与速度基准测试
-
-直接内置于 `quanta_core/nanbeige.hpp`（`22×2 = 44` 个循环层，`TileQ4_0_4r` + `DF2P` DFlash2 block-8 草稿模型，`0%` 剪枝，`2.46 GiB`）：
-
-<p align="center">
-  <img src="../../../reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost 与官方基础版 5 项基准测试对比" />
-</p>
-
-<table>
   <tr>
-    <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost 在 Samsung Galaxy S24 Ultra 上的速度表现（19.9 tok/s）" />
-    </td>
-    <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost 在树莓派 5 上的速度表现（6.61 tok/s）" />
+    <td align="center" colspan="3">
+      <img src="../../assets/screenshots/desktop-live.png" width="92%" alt="Tarkh Desktop v2.0 桌面工作区与实时诊断面板" /><br/>
+      <sub><b>Tarkh Desktop v2.0（纯 Rust · 1.7 MiB · Linux / macOS / Windows / 树莓派 5）</b> · <i>Tarkh CLI — 敬请期待 (TBA)</i></sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## Tarkh 移动端智能体模型库 vs. 官方 Unsloth Dynamic 2.0
+## 1. 四大冻结版 Tarkh v2.0 旗舰模型
 
-[`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) 中的每一款轻量智能体模型，均采用 Tarkh 量化感知蒸馏与模型融合（model-soup）流程训练，并与官方 Unsloth Dynamic 2.0 GGUF 进行同台对比测试（亦可观看 [`docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4`](../../../docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4)）：
+四款旗舰模型全部采用 **0% 专家剪枝**、**100% 完整词表精确输出** 以及统一的 **`TARKH001`（`TVQ + PV-Tuning`）** 原生格式：
 
-<p align="center">
-  <img src="../../../reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Tarkh 移动端智能体模型库与官方 Unsloth Dynamic 2.0 帕累托前沿对比" />
-</p>
+| 旗舰模型 | 架构 | 一键交钥匙套装 | 等效 bpw | 配套无损草稿模型 | 6 域相对 BF16 保真度 | **16 项多语言工具调用** | Hugging Face v2 |
+|---|---|---|---:|---|---:|---:|---|
+| **`Qwen4-35B-A3B`** | 35.0B MoE（`256E`，0% 剪枝） | **`8.79 GiB`** `.tarkh` + `5.07 GiB` `pread` PLE + `0.14 GiB` `DFLASH-2` + **`0.57 GiB` Lazy Vision `mmproj`** | `2.15` | `DFLASH-2` 5L ML-24K（`0.14 GiB`） | `KL 0.2769` · `Top-1 82.3%` · `ΔPPL +3.71%` | **`15/16 (93.8%)`** *（持平 21.79 GiB `UD-IQ2_XXS`）* | [`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2) |
+| **`Inkling-2-Mini`** | 26.1B 三循环 48 层（精确 `K=8`） | **`6.63 GiB`** `.tarkh` + `0.21 GiB` `DFLASH-2` | `2.18` | `DFLASH-2` 5L 16K（`0.21 GiB`） | `KL 0.1353` · `Top-1 88.1%` · `0% JSON 翻转` | **`14/16 (87.5%)`** *（优于 7.90 GiB `UD-IQ2_XXS` 的 12/16）* | [`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2) |
+| **`MiniCPM5-15B-A2.5B`** | 15.0B MoE（`160E`，top-16，0% 剪枝） | **`4.04 GiB`** `.tarkh` + `0.03 GiB` `EAGLE-3` | `2.31` | `EAGLE-3` Tree-5（`0.03 GiB`） | `KL 0.2300` · `Top-1 83.7%` · `ΔPPL +7.35%` | **`12/16 (75.0%)`** *（持平 5.41 GiB `IQ2_M`，100% 正确拒答）* | [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2) |
+| **`Nanbeige4.3-3B`** | 4.17B 双循环 44 层稠密模型 | **`1.65 GiB`** `.tarkh` + `0.26 GiB` `DFLASH-2` | `3.40` | `DFLASH-2` 3L 16K（`0.26 GiB`） | `ΔPPL +0.79%` · `KL 0.4373` | **`16/16 (100.0%)`** *（对比 `BF16` 与 `Q4_K_M`：15/16）* | [`RTorney/Nanbeige4.3-3B-Tarkh-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2) |
 
-<table>
-  <tr>
-    <td width="50%">
-      <img src="../../../reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="与 Unsloth Dynamic 2.0 直接对比柱状图得分" />
-    </td>
-    <td width="50%">
-      <img src="../../../reports/tarkh_cross_architecture_proof.svg" width="100%" alt="跨越 10 个模型家族的跨架构验证" />
-    </td>
-  </tr>
-</table>
+> **关于 Qwen4-35B 体积与质量取舍的透明说明：** 在质量审计中，我们将非代码冷门专家压缩至 1-bit 的 `7.52 GiB` `Qwen4-S` 实验版导致 `GSM8K` 从 `73.0%` 骤降至 `10.0%`，因此已将其从 v2.0 隔离撤回。秉持 Tarkh **零质量退化**原则，v2.0 正式版仅发布完整 `TVQ2 + PV-Tuning` 的 **`8.79 GiB` `Qwen4-35B-A3B-Tarkh-v2`**，通过全自动 **Quanta 热专家内存池**在 12 GB 手机与 8–16 GB 树莓派 5 上实现零质量损失流畅运行；**8 GB 手机**用户推荐首选 100% 全内存常驻的 **`MiniCPM5-15B-A2.5B`（`4.04 GiB`）**。后续 v2.1 面向小内存机型的紧凑版 `S` 将采用 `>=1.5 bpw`（`TVQ1.5`）保护代码与数学专家并通过严格的 `GSM8K >= 70%` 门禁。
 
 <p align="center">
-  <img src="../../../reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Tarkh-Slides 离线企业级 PPTX 模型基准测试" />
+  <img src="../../../reports/v2/tarkh_v2_quantization_anatomy.svg" width="100%" alt="Tarkh v2.0 按层角色分配的混合精度量化结构" />
 </p>
 
 ---
 
-## 模型阵容（与 Hugging Face 100% 同步）
+## 2. 多基准质量评测与帕累托前沿（对比 BF16 与社区参考 GGUF）
 
-### 1. `Nanbeige4.3-3B`（44 层循环架构）— [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF) *（`v1.3.0` 新增）*
-
-| HF 线上文件 | 体积 | 剪枝率 | 5 项测试质量（`Macro` / `Tool-Call` / `MBPP+`） | Galaxy S24 Ultra（`--vk-lock`） | 树莓派 5（16 GB） |
-|---|---:|---:|---:|---:|---:|
-| [**`Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf`**](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf) | **`2.46 GiB`** | **`0%`** (`44L`) | **`80.42%`** / **`100%`** / **`84.2%`** | **`19.9 tok/s`** *(+DFlash2, `3.67×`)* | **`6.61 tok/s`** *(+DFlash2, `3.46×`)* |
-| [**`nanbeige43-dflash2-q4.pack`**](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/nanbeige43-dflash2-q4.pack) | **`469 MiB`** | — | **100% `0-ULP` 无损** | `0.01 s` 启动 · `acc 66–77%` | `0.01 s` 启动 · `520 ms` 校验 |
-
----
-
-### 2. `Qwen4-35B-A3B` — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF)
-
-35B 混合 MoE + Gated DeltaNet + Flash 流式 PLE（1.6 亿行 n-gram 表占用 `0 MiB` 内存）+ 原生 Dec-7 MTP / DFlash2 / 原生视觉（`quanta_core/qwen4_vision.hpp`）：
-
-| 模型 / 配套文件（HF 线上） | 磁盘占用 / 活跃内存 | 剪枝率 | 质量（`Live` / `Blind PPL`） | S24 Ultra（`quanta_core v1.3.0`） | 树莓派 5（`v6.3` Turbo） |
-|---|---:|---:|---:|---:|---:|
-| [**`256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf) | `15.42` / **`6.06 GiB`** *(`--vk-lock`)* | **`0%`** (`256E`) | **`8.9 / 10`** *(0% 剪枝)* | **`10.91`** Python · **`15.08`** 代码编辑 (`2.21×`) | **`15.20 tok/s`** CLI · **`14.41`** 实时 SSE (`0` swap) |
-| [**`96E-BF16-BalREAP-Q4Core-SymQ2-PerBlockPV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-BF16-BalREAP-Q4Core-SymQ2-PerBlockPV.gguf) | `10.10` / **`4.54 GiB`** *(`--vk-lock`)* | `62.5%` (`96E`) | `EN 12.29` / `ML-6 15.31` | **`18.8–20.9`** `B=1` · **`15.0` @ `64K`** | 适配 8–16 GB ARM64 |
-| [**`96E-Turbo-Q4Core-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf) | `10.10` / **`4.74 GiB`** | `62.5%` (`96E`) | `12.78` / `0.850` | **`21.3`** `B=1` · **`30.7`** Suf32 · **`58.0`** `pp` | **`13.10 tok/s`** (`+MTP`, `3.53 GiB` 内存) |
-| [**`128E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-128E-Q2-PV.gguf) / [**`256E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Q2-PV.gguf) | `11.92` / `21.63 GiB` | `50%` / `0%` | `10.91` / **`9.71`** | 16 GB 手机 / GPU / Apple Silicon | RTX 3090 达 `132.6–168.0 tok/s` |
-| [**`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40Core-SymQ2-Stripped.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40Core-SymQ2-Stripped.gguf) | **`245.7 MiB`** | — | **100% 比特精确** | **`10.91`** Python · **`15.08`** 代码编辑 (`-218 MiB`) | 移动端推荐 MTP 草稿模型 |
-| [**`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf) / [**`Q4K`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q4K-Stripped.gguf) | `462` / `464 MiB` | — | **100% 比特精确** | `1.92×` CPU | 树莓派 5 达 **`15.20 tok/s`** (`87.5%` 接受率 · `23.6 ms` 草稿) |
-| [**`mmproj-Qwen4-35B-A3B-Q8_0.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf) / [**`qwen4-dflash2-q4.pack`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/qwen4-dflash2-q4.pack) | `586` / `212 MiB` | — | 原生视觉 / DF2 | 一键视觉开关 (`Fixes #6`) · `2.02×` DF2 | 树莓派 5 256×256 ViT 编码 **`2.93 s`** |
-
----
-
-### 3. `MiniCPM5-15B-A2.5B` — [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF)
-
-| 模型 / 配套文件（HF 线上） | 体积 / 活跃内存 | 剪枝率 / `K` | 盲测 KLD | S24 Ultra 短文本 / `16K` / `32K`（`0` swap） | 实测质量 | 目标设备 |
-|---|---:|---:|---:|---:|---:|---|
-| [**`160E-Hybrid8L-1KChat-v13PV.gguf`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf) | **`5.74 GiB`** *(`5.88` `--vk-lock`)* | **`0%`** (`160E`, `K=16`) | **`0.2332`** *(`-31%`)* | **`24.13`** / **`15.69`** / **`12.84 tok/s`** | **`8.8 / 10`** | **12 GB 旗舰手机 — 编程与 `32K` 长文本主力** |
-| [**`160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf) | **`5.10 GiB`** | **`0%`** (`160E`, `K=16`) | `0.3380` | **`27.5–29.5`** / **`25.5`** / **`23.9 tok/s`** | **`8.1 / 10`** | **12 GB 手机 — 极致裸速度** |
-| [**`MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8-v2.safetensors`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8-v2.safetensors) | `32.5 MiB` | — | 前瞻预取 | 2 层专家预取器 | 无损 | 可选流式预取器 |
-
----
-
-### 4. `Inkling-2-Mini` — [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile)
-
-| 模型 / 配套文件（HF 线上） | 体积 | 剪枝率 / `K` | 盲测 KLD / Top-1 | S24 Ultra `4K`（`B=1` / `pp256`） | S24 Ultra `128K`（`0` 磁盘溢出） | 目标设备 |
-|---|---:|---:|---:|---:|---:|---|
-| [**`Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf) | **`3.17 GiB`** | `62.5%` (`48E`, `K=4`) | `0.597` / `70.9%` | **`28.5`** / **`36.1 tok/s`** | **`19.3 tok/s`** *(剩余 `5.18 GiB`)* | **6–12 GB 手机（`128K` 极速）** |
-| [**`Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf) | **`3.27 GiB`** | `62.5%` (`48E`, `K=4`) | **`0.483`** / **`74.1%`** | **`24.3`** / **`37.1 tok/s`** | **`16.2 tok/s`** *(剩余 `4.97 GiB`)* | **8–12 GB 手机（紧凑高质量）** |
-| [**`Tarkh-Prism-Max-K6.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf) | **`7.26 GiB`** | **`0%`** (`128E`, `K=6`) | **`0.098`** / **`89.6%`** | RTX 3090 达 `61.7 tok/s` | *仅限 16 GB+* | **16 GB+ 手机、树莓派 5、桌面 GPU** |
-| [**`inkling-selfspec-p1-q8.pack`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/inkling-selfspec-p1-q8.pack) / [**`q4.pack`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/inkling-selfspec-p1-q4.pack) | `31.3` / `16.6 MiB` | — | **100% 无损** (`@tarat_211`) | CPU 接受率 **`89.5%–92.6%`** · S24U **`83.5%`** | 比特精确 SWA KV 回滚 | 可选 `--self-spec-lora` |
-
----
-
-### 5. 精选 5B 以下移动端智能体模型库 — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) *（`v1.3.0` 新增）*
-
-| 模型（Tarkh 模型中心与 USB-C Web 模型库内一键下载） | 体积 | 对比 Unsloth Dynamic 2.0 核心成绩 | 内存档位 |
-|---|---:|---|---:|
-| **`Qwen3-0.6B · Tarkh Ultra-Hybrid`** (`Q4_K_M`) | `0.40 GB` | **`68.8 TPAI`**（较 Unsloth 0.6B 高 `+35.6` — 反超 Unsloth 2B！）· S24U `62 tok/s` | `4–6 GB` |
-| **`Tarkh-Slides-0.8B (PPTX)`** (`Q4_0`) | `0.50 GB` | **`89.2 / 100`** Eval-20（`98.5` FR）· S24U `47.9 tok/s` | `4–6 GB` |
-| **`LFM2.5-1.2B · Tarkh DistillV4`** (`Q4_0`) | `0.70 GB` | **`70.4 TPAI`** · S24U `37 tok/s` | `4–6 GB` |
-| **`Qwen3-1.7B · Tarkh Ultra-Hybrid`** (`RCO-0.9G` / `Q4_0`) | `0.84–1.05 GB` | **`74.5–80.2 TPAI`** · S24U `22 tok/s` | `6 GB` |
-| **`Qwen3.5-2B · Tarkh Omega`** (`Q4_K_M`) | `1.29 GB` | **`76.3 TPAI`** · 紧凑型混合智能体 | `6–8 GB` |
-| **`SmolLM3-3B` / `Llama-3.2-3B` / `Granite-4.0-Micro` · DistillV5** | `1.81–2.10 GB` | **`79.1–87.0 TPAI`**（较 Unsloth 高 `+11.6` 至 `+26.2`） | `8 GB` |
-| **`Ministral-3-3B · Tarkh DistillV5`** (`Q4_K_M`) | `2.15 GB` | **`94.0 TPAI`** · `PPL 8.07` | `8 GB` |
-| **`Qwen3-4B · Tarkh Apex RCO`** (`Q4_0`) | `2.30 GB` | **`95.5 TPAI`**（较 Unsloth 高 `+13.4`） | `8–12 GB` |
-| **`Qwen3.5-4B · Tarkh QAT-V5`** / **`Phi-4-mini`** / **`Gemma-3-4B`** | `2.49–2.55 GB` | **`77.6–94.8 TPAI`** · HumanEval `90%`（`Phi-4-mini`） | `8–12 GB` |
-| **`Qwen3-8B · Tarkh DistillV5`** (`Q4_K_M`) | `5.03 GB` | **`93.2 TPAI`** · `PPL 7.84` | `12 GB` |
-
----
-
-## Continuity 接力与算力协同架构（USB-C · 蓝牙 · 树莓派 5 · Tarkh Desktop）
+> **评测理念：** 我们的目标**不是**去“击败” Unsloth、Bartowski 或 `llama.cpp`，而是将原版 **BF16 / Q8_0** 与成熟社区 GGUF（`UD-Q4_K_M`、`UD-IQ2_XXS`、`IQ2_M`、`Q4_K_M`、`Q3_K_M`）作为**可信赖的基准参照系**，在同一份固定测试集（`seed=42`，`sha256=e5a5ec12...`）上公开呈现 Tarkh v2.0 在手机与树莓派内存预算内保留了多少原生智能。完整论文与 `± SE` 数据见 **[`docs/QUALITY-PAPER-v2.md`](../../QUALITY-PAPER-v2.md)**，开源复现脚本见 **[`benchmarks/QUALITY-PROTOCOL.md`](../../../benchmarks/QUALITY-PROTOCOL.md)**。
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity 协同架构 — USB-C Web UI、蓝牙平板配对、Tarkh Desktop 与树莓派 5" />
+  <img src="../../../reports/v2/tarkh_v2_pareto_quality_vs_size.svg" width="100%" alt="Tarkh v2.0 移动端帕累托前沿：4 项基准质量对比活跃内存占用" />
 </p>
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Tarkh v1.3.1 MSA-2 与 QSA 在 Samsung Galaxy S24 Ultra 上的长上下文扩展表现" />
+  <img src="../../../reports/v2/tarkh_v2_quality_paper_benchmarks.svg" width="100%" alt="Tarkh v2.0 多基准质量对比 BF16 与社区 GGUF" />
 </p>
 
-- **应用完整用户指南**：[docs/APP-GUIDE.md](./APP-GUIDE.md)
-- **移动算力服务端指南（USB-C Web UI、蓝牙 RFCOMM、OpenCode / Claude Code / Cline）**：[docs/USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md)
-- **树莓派 5 / Linux ARM64 指南（原生 `15.20 tok/s` Qwen4 + `6.61 tok/s` Nanbeige + 网关）**：[docs/RASPBERRY-PI.md](./RASPBERRY-PI.md)
-- **纯 Rust 桌面重客户端（`tarkh-desktop`）**：[tarkh_desktop/README.md](../../../tarkh_desktop/README.md)
-- **Apple Silicon（iOS / iPadOS / macOS — *实验性构建 · 现已可测*）**：[docs/IOS-EXPERIMENTAL.md](../../../docs/IOS-EXPERIMENTAL.md)
+Tarkh v2.0 的生成类指标（`GSM8K`、`HumanEval`、`16 项多语言工具调用`）全部直接在真实 C++20 **`quanta_core`** 引擎加载冻结版 `.tarkh` 文件执行（`temp=0.0, top_k=1`，零模拟器误差）：
+
+| 模型家族 | 版本 | 活跃体积 | MMLU (`1,140`) | 4 项均分 | GSM8K (`200`) | HumanEval (`164`) | WT2 `60×512` PPL | **16 项工具调用** |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **Qwen4-35B-A3B** | BF16 / `Q8_0` *（上限参考）* | `55.87 GiB` | `81.49%` | `74.18%` | `91.00%` | `84.76%` | `7.175` | — |
+| Qwen4-35B-A3B | Unsloth `UD-Q4_K_M` *（参考）* | `32.77 GiB` | `81.75%` | `74.75%` | `89.50%` | `86.59%` | `7.166` | `16/16 (100.0%)` |
+| Qwen4-35B-A3B | Unsloth `UD-IQ2_XXS` *（紧凑参考）* | `21.79 GiB` | `81.49%` | `73.68%` | `89.50%` | `81.71%` | `6.744`† | `15/16 (93.8%)` |
+| **Qwen4-35B-A3B** | **`Tarkh v2.0` (`.tarkh`)** | **`8.79 GiB*`** | **`76.32%`** | **`71.72%`** *(保留 96.7% BF16)* | **`73.00%`** | **`50.61%`** | **`8.111`** | **`15/16 (93.8%)`** |
+| **Inkling-2-Mini** | BF16 / `UD-Q8_K_XL` *（上限参考）* | `21.30 GiB` | `80.26%` | `74.96%` | `90.50%` | `63.41%` | `7.212` | — |
+| Inkling-2-Mini | Unsloth `UD-Q4_K_M` *（参考）* | `15.47 GiB` | `80.53%` | `75.04%` | `90.00%` | `67.07%` | `7.224` | `15/16 (93.8%)` |
+| Inkling-2-Mini | Unsloth `UD-IQ2_XXS` *（紧凑参考）* | `7.90 GiB` | `78.77%` | `73.03%` | `90.00%` | `57.93%` | `7.742` | `12/16 (75.0%)` |
+| **Inkling-2-Mini** | **`Tarkh v2.0` (`.tarkh`)** | **`6.63 GiB`** | **`73.60%`** | **`69.54%`** *(保留 92.8% BF16)* | **`76.50%`** | **`57.93%`** | **`9.033`** | **`14/16 (87.5%)`** |
+| **MiniCPM5-15B** | 官方 `BF16` *（上限参考）* | `27.97 GiB` | `77.46%` | `68.80%` | `83.00%` | `76.83%` | `9.664` | — |
+| MiniCPM5-15B | 官方 `Q4_K_M` *（参考）* | `8.49 GiB` | `78.33%` | `69.02%` | `81.50%` | `75.00%` | `9.668` | `14/16 (87.5%)` |
+| MiniCPM5-15B | Bartowski `IQ2_M` *（紧凑参考）* | `5.41 GiB` | `75.09%` | `65.90%` | `73.50%` | `71.95%` | `10.859` | `12/16 (75.0%)` |
+| **MiniCPM5-15B** | **`Tarkh v2.0` (`.tarkh`)** | **`4.04 GiB`** | **`69.21%`** | **`63.66%`** *(保留 92.5% BF16)* | **`68.00%`** | **`53.05%`** | **`12.871`** | **`12/16 (75.0%)`** |
+| **Nanbeige4.3-3B** | 官方 `BF16` *（上限参考）* | `7.77 GiB` | `59.74%` | `56.82%` | `67.00%` | `15.85%` | `34.987`‡ | `15/16 (93.8%)` |
+| Nanbeige4.3-3B | 官方 `Q4_K_M` *（参考）* | `2.60 GiB` | `58.16%` | `56.39%` | `62.50%` | `14.02%` | `30.806`‡ | `15/16 (93.8%)` |
+| Nanbeige4.3-3B | 社区 `Q3_K_M` *（紧凑参考）* | `2.02 GiB` | `52.02%` | `52.35%` | `51.00%` | `15.85%` | `33.649`‡ | `14/16 (87.5%)` |
+| **Nanbeige4.3-3B** | **`Tarkh v2.0` (`.tarkh`)** | **`1.65 GiB`** | **`42.72%`** | **`48.89%`** *(保留 86.0% BF16)* | **`35.00%`** | **`15.24%`** | **`37.931`**‡ | **`16/16 (100.0%)`** |
 
 ---
 
-## 60 秒快速安装与运行
+## 3. 可复现硬件性能实测（`透明基准协议 v2.0` 与真实多轮对话）
 
-1. **Android 应用（`19.68 MB` 精简 ARM64 APK）**：前往 [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) 下载 `Tarkh-v1.3.1-arm64.apk`（支持双 ISA `i8mm` + 通用 ARM64 自动调度）。
-2. **添加模型（内置模型库或零拷贝拖放目录）**：进入 **Tarkh → Models**，从内存感知模型库中下载（`Nanbeige4.3-3B Tarkh Boost`、`Tarkh-Agent-Mobile-GGUF`、`Qwen4-35B`、`MiniCPM5-15B`、`Inkling-2-Mini`），或将 `.gguf` 文件直接拷贝至 `/Android/media/dev.quanta.quanta_app/models/` 并点击 **Rescan（重新扫描）**。
-3. **连接电脑、平板或树莓派 5**：
-   - **USB-C Web UI（免安装）**：用 USB-C 数据线连接手机，运行 `adb forward tcp:8080 tcp:8080`，然后在任意桌面浏览器打开 `http://127.0.0.1:8080/`。
-   - **Tarkh Desktop（`700 KB` Linux 静态二进制）**：`./tarkh-desktop-linux-x86_64 --backend http://127.0.0.1:8080 --workspace .`
-   - **蓝牙接力（手机 ↔ 平板 / 电脑）**：打开 **Tarkh Continuity (`Host | Client`)**，或在电脑端运行 `python3 bin/tarkh-bridge.py --bt auto --port 8080`。
-   - **树莓派 5（16 GB）**：运行 `./bin/install-raspberry-pi.sh`，或原生启动 `quanta_core`（Qwen4-35B 达 `15.20 tok/s` CLI / `14.41 tok/s` 实时 SSE，Nanbeige4.3-3B 达 `6.61 tok/s`）。
+<p align="center">
+  <img src="../../../reports/v2/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Tarkh v2.0 Galaxy S24 Ultra 与树莓派 5 多上下文透明基准" />
+</p>
+
+### A. 四大旗舰 Galaxy S24 Ultra（`12 GB`）汇总表 — `TARKH-MFlashKV-Edge v2`（零命令行开关全自动）
+
+于 **双主动风扇散热 Galaxy S24 Ultra（`12 GB`，4 传感器冷启动门禁 `batt 27.0–31.4 °C`）** 实测，四大 `.tarkh` 模型全部通过 **`0-ULP`（`0.000000e+00`）比特级精确校验**，**Vault-7 `6,146` token 大海捞针（67% 磁盘溢出）**精准召回 `AMBER-FALCON-9421` 且读放大直降 **`95.6×`**（`1,559.23 → 16.30 MiB`）：
+
+| 旗舰模型（`0%` 剪枝，一键套装） | `0.5K`（`pp \| tg`） | `16K`（`pp \| tg`） | `64K`（`pp \| tg`） | `128K`（`pp \| tg` · KV 内存） | `256K`（`pp \| tg` · KV 内存） |
+|---|---|---|---|---|---|
+| **`Qwen4-35B-A3B`**（`8.79 GiB` + PLE + `DFLASH-2` + Lazy Vision，Vulkan + `K=6+Eq.4`） | **`69.8 \| 22.0 t/s`**（`6.1 MiB`）· `4K`: **`67.1 \| 20.1`**（`41.1 MiB`） | **`66.6 \| 19.5 t/s`**（`91.8 MiB`，`-35%`）· `32K`: **`65.4 \| 19.6`**（`103.0 MiB`，`-64%`） | **`60.6 \| 17.4 t/s`**（`125.5 MiB`，`-78%`，`2.0×`） | **`59.9 \| 17.0 t/s`**（`170.5 vs 1,130 MiB`，**`-85.0%` / `-960 MiB`**） | **`49.9 \| 11.2 t/s`**（`260.9 vs 2,260 MiB`，**`-88.5%` / `-2.0 GiB`** — 首次 12 GB 手机 256K 35B MoE！） |
+| **`MiniCPM5-15B-A2.5B`**（`4.04 GiB` + `EAGLE-3` Tree-5） | **`136.8 (峰) / 79.0 \| 41.5 (39.9) t/s`**（`13.2 MiB`） | **`87.8 \| 49.3 t/s`**（`acc 89.0%`，`130.9 MiB`） | **`63.5 \| 32.8 t/s`**（`acc 88.0%`，`183.4 MiB`，`-77%`） | **`46.8 \| 11.7 t/s`**（`253.4 vs 1,597 MiB`，**`-84.1%` / `-1.31 GiB`**，`+13.9×` Block-16） | **`28.6 \| 8.2 t/s`**（`394.5 vs 3,194 MiB`，**`-87.6%` / `-2.73 GiB`**） |
+| **`Inkling-2-Mini`**（`6.63 GiB` + `DFLASH-2` 16K，精确 `K=8`） | **`22.9 \| 23.1 t/s`**（`acc 68.8%`，`56.3 MiB`） | **`36.0 \| 13.9 t/s`**（`244.6 MiB`） | **`22.7 \| 14.9 t/s`**（`304.6 MiB`，`-77%`） | **`31.9 \| 9.9 t/s`**（`384.6 vs 2,464 MiB`，**`-84.4%` / `-2.03 GiB`**） | — |
+| **`Nanbeige4.3-3B`**（`1.65 GiB` + `DFLASH-2` 16K，Vulkan） | **`72.3 \| 16.0 t/s`**（`72.5 MiB`） | **`43.1 \| 7.1 t/s`**（`208.1 MiB`） | **`27.8 \| 2.8 t/s`**（`538.1 MiB`） | **`19.1 \| 1.5 t/s`**（`978.1 vs 10,032 MiB`，**`-90.3%` / `-8.84 GiB`** — 此前在 12 GB 手机根本无法运行！） | — |
+
+- **Galaxy S24 Ultra 实机领域峰值（`Qwen4-35B`）**：结构化 JSON **`28.4 t/s`** / 代码 **`22.7 t/s`**；`K=6 + EMNLP 2026 Eq. 4` 验证 **`GSM8K-50 = 94.0%`** 与 **`26/26（100% TC16 + Math10）`**。
+- **树莓派 5（`16 GB`，`128K` `MFlashKV-Edge v2`）**：**`Qwen4-35B-A3B`** 在 **`128K`** 达 **`7.96 t/s` JSON**，KV 内存仅 **`70.6 MiB`（`0` swap）**！
+
+### B. 树莓派 5（`8 GB` & `16 GB`）、纯 `B=1` 基线与真实多轮对话
+
+| 旗舰模型（`0%` 剪枝，完整词表） | 设备 | 纯 `B=1` 解码 / Prefill (`t/s`) | 无损投机 / 实机亮点 | 长上下文与大海捞针 `3/3` | 原始报告 |
+|---|---|---:|---:|---|---|
+| **Qwen4-35B-A3B**（`8.79 GiB*`） | **Galaxy S24 Ultra**（`6T+Vk`） | **`19.43`** · `pp 77.2` | **`28.4`** 实机 JSON / **`22.7`** 代码 | **`256K`** @ **`11.2 t/s`**（`128K` **`17.0 t/s`**，`kv 170.5 MiB`） | [JSON/MD](../../../benchmarks/results/s24ultra-12gb-qwen4-35b-tarkh-v2-boosted.md) |
+| **Qwen4-35B-A3B**（`8.79 GiB*`） | **树莓派 5**（`4T`） | **`6.48`** *(K=6+Eq.4 `7.19`)* · `pp 24.2` | **`9.93`** 代码 / **`10.58`** Desktop 总结 | **`128K`** @ **`7.96 t/s` JSON**（`kv 70.6 MiB`，`0` swap；`pp 20.9` 平直） | [JSON/MD](../../../benchmarks/results/pi5-16gb-qwen4-35b-tarkh-v2-boosted.md) |
+| **MiniCPM5-15B-A2.5B**（`4.04 GiB`） | **Galaxy S24 Ultra**（`6T+Vk`） | **`21.91`** · **`pp 136.8`** | **`49.3`** @ `16K` · **`31.20`** App 首轮 | **`256K`** @ **`8.2 t/s`**（`128K` `11.7`，`64K` **`32.8 t/s`**） | — |
+| **MiniCPM5-15B-A2.5B**（`4.04 GiB`） | **树莓派 5**（`4T`） | **`12.04`** · **`pp 45.6`** | **`17.84`** 持续 · **`9.32`** Desktop 平稳 | **`4K`** @ **`17.84 t/s`**（`pp 31.9`，`3/3` PASS） | — |
+| **Inkling-2-Mini**（`6.63 GiB`） | **Galaxy S24 Ultra**（`6T`） | **`14.62`** *(峰 `16.47`)* · `pp 64.0` | **`23.1`** @ `0.5K`（`27.16` JSON 峰） | **`128K`** @ **`9.9 t/s`**（`kv 384.6 MiB`，`-84.4%`） | [JSON/MD](../../../benchmarks/results/s24ultra-12gb-inkling2-mini-tarkh-v2-pv-boosted.md) |
+| **Inkling-2-Mini**（`6.63 GiB`） | **树莓派 5**（`4T`） | **`5.18`** · `pp 20.4` | **`5.76`**（接受率 `72%`，`0 majflt`） | `216` tok @ `5.76 t/s`（`3/3` PASS） | — |
+| **Nanbeige4.3-3B**（`1.65 GiB`） | **Galaxy S24 Ultra**（`6T+Vk`） | **`9.95`** *(峰 `10.52`)* · **`pp 72.3`** | **`22.59`** JSON / **`17.73`** 代码 | **`128K`** @ **`1.5 t/s`**（`kv 978.1 MiB`，`-90.3%` / `-8.84 GiB`） | [JSON/MD](../../../benchmarks/results/s24ultra-12gb-nanbeige43-3b-tarkh-v2-pv-boosted.md) |
+| **Nanbeige4.3-3B**（`1.65 GiB`） | **树莓派 5**（`4T`） | **`4.61`** · `pp 19.3` | **`6.21`** JSON（`0 majflt`） | **`2,468`** tok @ `2.46 t/s`（`3/3` PASS） | [JSON/MD](../../../benchmarks/results/pi5-16gb-nanbeige43-3b-tarkh-v2-pv-boosted.md) |
+
+> **EMNLP 2026《Watch Your Norms》（公式 4 `token_alpha`）`K=6` 实测验证（`Qwen4-35B-A3B`）：** 达到 **`GSM8K-50 = 94.0%`** 与 **`26/26（100% TC16 + Math10）`**（对比朴素版 `25/26`）——**Galaxy S24 Ultra** 实现 `128K` **`pp 59.9 / tg 17.0 t/s`**、`256K` **`pp 49.9 / tg 11.2 t/s`**（UFS 读取减少 `-27%`）；**树莓派 5（`16 GB`）**实现 **`24.00 t/s` Q1 `pp`（`+48%`）/ `7.19 t/s` 纯 `B=1` / `7.96 t/s` `128K` JSON**。
 
 ---
 
-## 从源码构建与验证门禁
+## 4. 快速上手与各平台指南
 
-```bash
-# 1. 构建双 ISA ARM64 Android 推理引擎（libquanta_core.so + libquanta_core_i8mm.so，NDK 28）
-./bin/build-quanta-core.sh
+- **Android 手机与 iPhone（iOS Beta）**：前往 [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) 下载 **`Tarkh-v2.0-arm64.apk`**，进入 **模型 → Tarkh v2 旗舰** 安装**一键交钥匙套装**（`Qwen4-35B` 一键套装完整包含 Base + PLE + `DFLASH-2` + **Lazy Vision `mmproj`**，纯文本启动 `0 ms` / `0 MiB`；全平台零开关自动启用 `TARKH-MFlashKV-Edge v2`）。详见 **[移动端完整指南](./APP-GUIDE.md)** 与 [iOS Beta 构建指南](../../IOS-EXPERIMENTAL.md)。
+- **Tarkh Desktop v2.0（`1.7 MiB` 纯 Rust，零依赖）**：支持 **Linux / macOS / Windows / 树莓派 5（8 GB & 16 GB）**，内置**一键套装库**（含 USB-C 远程下发）、**远程 `256K` 上下文支持**、**干净退出清理**（零残留进程）、一键 USB-C 配对、深度研究引擎 V2 + 完成通知、自动压缩（`80%` + `/compact`）、实时诊断面板与隔离工作区 `~/TarkhWorkspace`。详见 **[Tarkh Desktop 指南](../../DESKTOP-GUIDE.md)** 与 **[USB-C / 蓝牙算力服务指南](./USB-COMPUTE-SERVER.md)**。
+- **树莓派 5（8 GB & 16 GB）**：零开关自动启用 `TARKH-MFlashKV-Edge v2`（`Qwen4-35B` `128K` 达 **`7.96 t/s` JSON**，`kv 70.6 MiB`，`0` swap），详见 **[树莓派 5 原生指南](./RASPBERRY-PI.md)**。
+- **Tarkh CLI — 敬请期待 (TBA)**：交互式终端界面暂未随 v2.0 首发，计划在后续版本推出（详见 [`docs/ROADMAP.md`](../../ROADMAP.md)）。
+- **自愿参与社区硬件基准共建**：运行 `quanta_core --model <model.tarkh> --bench-report` 或在 App/Desktop 内一键点击**分享我的基准测试（GitHub）**，提交零隐私匿名 JSON 到 [`hardware-bench.yml`](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml)，帮助我们为更多机型自动推送最佳默认参数。
 
-# 2. 运行宿主机 C++20 单元测试（35/35 算子内核 + Nanbeige 44 层循环 + BPE + Qwen4 视觉 + Inkling 自投机）
-g++ -std=c++20 -O3 -Iquanta_core quanta_core/test_kernels.cpp -o /tmp/test_kernels -lpthread -ldl && /tmp/test_kernels
+---
 
-# 3. 验证 Apple Silicon C-ABI 语法、蓝牙 TKBT 桥接及纯 Rust Tarkh Desktop 自检
-g++ -std=c++20 -DQUANTA_APPLE_EMBEDDED=1 -fsyntax-only -Iquanta_core quanta_core/quanta_c_api.cpp
-python3 bin/tarkh-bridge.py --self-test
-./bin/build-desktop-release.sh dist/desktop-v1.3.1 && ./dist/desktop-v1.3.1/tarkh-desktop-linux-x86_64 --self-test
+## 开源与商业双许可
 
-# 4. 运行 Flutter 静态分析（0 问题）、测试套件（75/75 PASS）及 <20 MB 精简 ARM64 APK 构建
-cd quanta_app && flutter analyze && flutter test && flutter build apk --release --split-per-abi --target-platform android-arm64
-```
+Tarkh v2.0 采用透明的 **开源 + 商业双许可**（Copyright © 2026 [Ruben Torney](https://rubentorney.com)）：
+
+- **引擎、移动端与桌面端（`quanta_core/`、`quanta_app/`、`tarkh_desktop/`）**：采用 **[GNU AGPL-3.0-or-later](../../../LICENSE)**（个人、科研与 AGPL 开源项目 100% 免费开源）**或** **[Tarkh 商业 / OEM 许可](../../../COMMERCIAL-LICENSE.md)**。
+- **透明基准协议、文档与 `TARKH001` 格式规范（`benchmarks/`、`docs/`）**：采用宽松的 **[Apache-2.0](../../../benchmarks/LICENSE)** 许可。
+- **模型权重（Hugging Face `RTorney/*`）**：沿用对应上游模型原始许可协议。

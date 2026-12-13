@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
 
 #include "gguf.hpp"
@@ -161,10 +162,61 @@ public:
         single_digit_ = (pre_type_ == "qwen2" || pre_type_ == "qwen4" || pre_type_ == "qwen35" || pre_type_ == "deepseek-r1-qwen");
         gpt4o_mode_ = (pre_type_ == "inkling2" || pre_type_ == "gpt-4o" || pre_type_ == "o200k");
         ignore_merges_ = (pre_type_ == "qwen4" || pre_type_ == "minicpm5" || pre_type_ == "inkling2" || pre_type_ == "gpt-4o" || pre_type_ == "o200k");
+
+        // Auto-detect SentencePiece / HF Metaspace+ByteFallback BPE (e.g. Nanbeige4.3-3B, Llama-SPM, Gemma)
+        auto hex_n = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            return -1;
+        };
+        auto parse_spm_byte = [&](const std::string & s, uint8_t & out_b) -> bool {
+            if (s.size() != 6 || s[0] != '<' || s[1] != '0' || s[2] != 'x' || s[5] != '>') return false;
+            const int hi = hex_n(s[3]), lo = hex_n(s[4]);
+            if (hi < 0 || lo < 0) return false;
+            out_b = static_cast<uint8_t>((hi << 4) | lo);
+            return true;
+        };
+        const bool has_spm_nl = (token_to_id_.find("<0x0A>") != token_to_id_.end());
+        const bool has_metaspace = (token_to_id_.find("\xE2\x96\x81") != token_to_id_.end());
+        is_spm_ = has_spm_nl && has_metaspace;
+        add_space_prefix_ = is_spm_;
+        prepend_scheme_ = is_spm_ ? "first" : "always";
+        spm_unk_id_ = 0;
+        spm_byte_ids_.fill(-1);
+        scores_.clear();
+        token_types_.clear();
+        if (is_spm_) {
+            for (size_t i = 0; i < tokens_.size(); ++i) {
+                uint8_t b = 0;
+                if (parse_spm_byte(tokens_[i], b)) {
+                    spm_byte_ids_[static_cast<size_t>(b)] = static_cast<int32_t>(i);
+                }
+            }
+            if (auto it = token_to_id_.find("<unk>"); it != token_to_id_.end()) spm_unk_id_ = it->second;
+        }
+        if (auto it = token_to_id_.find("<|im_end|>"); it != token_to_id_.end()) eos_id_ = it->second;
+        else if (auto it2 = token_to_id_.find("</s>"); it2 != token_to_id_.end()) eos_id_ = it2->second;
+        else if (auto it3 = token_to_id_.find("<|endoftext|>"); it3 != token_to_id_.end()) eos_id_ = it3->second;
+        if (auto it = token_to_id_.find("<s>"); it != token_to_id_.end()) bos_id_ = it->second;
+
         special_first_chars_.fill(0);
         for (const auto & [sp, id] : specials_) { (void)id; if (!sp.empty()) special_first_chars_[static_cast<uint8_t>(sp[0])] = 1; }
         decoded_.resize(tokens_.size());
-        for (size_t i = 0; i < tokens_.size(); ++i) decoded_[i] = is_special_[i] ? tokens_[i] : gpt2_unicode_to_bytes(tokens_[i]);
+        for (size_t i = 0; i < tokens_.size(); ++i) {
+            if (is_special_[i]) {
+                decoded_[i] = tokens_[i];
+            } else if (is_spm_) {
+                uint8_t b = 0;
+                if (parse_spm_byte(tokens_[i], b)) {
+                    decoded_[i].assign(1, static_cast<char>(b));
+                } else {
+                    decoded_[i] = spm_unescape(tokens_[i]);
+                }
+            } else {
+                decoded_[i] = gpt2_unicode_to_bytes(tokens_[i]);
+            }
+        }
     }
 
     int32_t eos_id() const { return eos_id_; }
@@ -456,6 +508,7 @@ private:
             auto it = token_to_id_.find(esc.substr(pos, len));
             if (it == token_to_id_.end()) return -1;
             const int32_t id = it->second;
+            if (static_cast<size_t>(id) < is_special_.size() && is_special_[static_cast<size_t>(id)]) return -1;
             if (static_cast<size_t>(id) < token_types_.size()) {
                 const int64_t tt = token_types_[static_cast<size_t>(id)];
                 if (tt == 3 || tt == 5 || tt == 6) return -1;
@@ -479,9 +532,21 @@ private:
             const size_t comb = syms[l].len + syms[r].len;
             const int32_t id = lookup_normal(syms[l].pos, comb);
             if (id < 0) return;
-            const float sc = (static_cast<size_t>(id) < scores_.size())
-                ? scores_[static_cast<size_t>(id)]
-                : -static_cast<float>(id);
+            float sc = 0.0f;
+            if (!merges_.empty()) {
+                std::string pair;
+                pair.reserve(comb + 1);
+                pair.append(esc, syms[l].pos, syms[l].len);
+                pair.push_back(' ');
+                pair.append(esc, syms[r].pos, syms[r].len);
+                auto mit = merges_.find(pair);
+                if (mit == merges_.end()) return;
+                sc = -static_cast<float>(mit->second);
+            } else {
+                sc = (static_cast<size_t>(id) < scores_.size())
+                    ? scores_[static_cast<size_t>(id)]
+                    : -static_cast<float>(id);
+            }
             pq.push(Bigram{l, r, sc, comb});
         };
         for (int i = 1; i < static_cast<int>(syms.size()); ++i) {
@@ -796,15 +861,30 @@ private:
         while (syms.size() > 1) {
             int32_t best_rank = std::numeric_limits<int32_t>::max();
             size_t best_idx = std::string::npos;
-            for (size_t i = 0; i + 1 < syms.size(); ++i) {
-                pair.clear();
-                pair.append(syms[i]);
-                pair.push_back(' ');
-                pair.append(syms[i + 1]);
-                auto it = merges_.find(pair);
-                if (it != merges_.end() && it->second < best_rank) {
-                    best_rank = it->second;
-                    best_idx = i;
+            if (!merges_.empty()) {
+                for (size_t i = 0; i + 1 < syms.size(); ++i) {
+                    pair.clear();
+                    pair.append(syms[i]);
+                    pair.push_back(' ');
+                    pair.append(syms[i + 1]);
+                    auto it = merges_.find(pair);
+                    if (it != merges_.end() && it->second < best_rank) {
+                        best_rank = it->second;
+                        best_idx = i;
+                    }
+                }
+            } else {
+                // Exact tiktoken byte_pair_merge: lowest non-special token rank wins!
+                for (size_t i = 0; i + 1 < syms.size(); ++i) {
+                    pair.clear();
+                    pair.append(syms[i]);
+                    pair.append(syms[i + 1]);
+                    auto it = token_to_id_.find(pair);
+                    if (it != token_to_id_.end() && it->second < best_rank &&
+                        (static_cast<size_t>(it->second) >= is_special_.size() || !is_special_[static_cast<size_t>(it->second)])) {
+                        best_rank = it->second;
+                        best_idx = i;
+                    }
                 }
             }
             if (best_idx == std::string::npos) break;

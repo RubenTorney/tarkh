@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
 
 #include <cstdint>
@@ -457,6 +458,34 @@ inline int64_t read_linux_mem_field_mib(const char * key_prefix) {
 
 inline int64_t read_linux_mem_avail_mib() { return read_linux_mem_field_mib("MemAvailable:"); }
 inline int64_t read_linux_mem_total_mib() { return read_linux_mem_field_mib("MemTotal:"); }
+inline int64_t read_linux_mem_free_mib()  { return read_linux_mem_field_mib("MemFree:"); }
+
+inline int64_t read_linux_mem_total_mib_cached() {
+    static const int64_t kTot = read_linux_mem_total_mib();
+    return kTot;
+}
+
+inline int64_t read_linux_self_rss_mib() {
+#if defined(__linux__) || defined(__ANDROID__)
+    FILE * f = std::fopen("/proc/self/status", "r");
+    if (!f) return -1;
+    char line[256];
+    int64_t val_mib = -1;
+    while (std::fgets(line, sizeof(line), f)) {
+        if (std::strncmp(line, "VmRSS:", 6) == 0) {
+            long long kb = 0;
+            if (std::sscanf(line + 6, "%lld", &kb) == 1) {
+                val_mib = static_cast<int64_t>(kb / 1024);
+            }
+            break;
+        }
+    }
+    std::fclose(f);
+    return val_mib;
+#else
+    return -1;
+#endif
+}
 
 inline void evict_mmap_range(const GgufFile & gguf, const TensorInfo * t) {
     if (!t || !t->data) return;

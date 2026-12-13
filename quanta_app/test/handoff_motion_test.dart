@@ -117,6 +117,7 @@ class _FakeContinuityNative extends NativeEngine {
     void Function(String reason)? onRemoteShutdown,
     void Function(RemoteBridgeStatus status)? onBridgeChanged,
     void Function(String uri)? onDeepLink,
+    void Function(IncomingPairingRequest request)? onPairingRequest,
   }) {
     _onRemoteShutdown = onRemoteShutdown;
   }
@@ -145,6 +146,9 @@ class _FakeContinuityNative extends NativeEngine {
     bool longContextTurbo = false,
     String codecSpec = 'full',
     int ramReserveGib = -1,
+    PowerProfile powerProfile = PowerProfile.sweetSpot,
+    int cpuCapPercent = 85,
+    int gpuCapPercent = 80,
   }) async => (port: 18080, key: 'tk-fake-session-key-1234', projector: null);
 
   @override
@@ -155,7 +159,7 @@ class _FakeContinuityNative extends NativeEngine {
       (running: true, error: null);
 
   @override
-  Future<EngineMemory> memory() async => (
+  Future<EngineMemory> memory() async => const EngineMemory(
     available: 6 * 1024 * 1024 * 1024,
     total: 12 * 1024 * 1024 * 1024,
     model: null,
@@ -170,6 +174,8 @@ class _FakeContinuityNative extends NativeEngine {
     quantaCoreIsa: 'i8mm',
     swapUsed: 0,
     vkLockedMib: 0,
+    batteryWatts: null,
+    batteryTempC: null,
   );
 
   @override

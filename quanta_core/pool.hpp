@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
 
 #include <algorithm>
@@ -6,6 +7,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <mutex>
@@ -221,16 +223,33 @@ public:
         }
 #endif
         cpus_ = detect_fast_cpus(n_threads);
-        n_threads_ = static_cast<int>(cpus_.size());
+        max_threads_ = static_cast<int>(cpus_.size());
+        requested_threads_ = max_threads_;
+        n_threads_ = max_threads_;
+        eff_cpus_ = cpus_;
+        active_threads_.store(n_threads_, std::memory_order_relaxed);
+        cur_active_threads_.store(n_threads_, std::memory_order_relaxed);
         tids_.assign(static_cast<size_t>(n_threads_), 0);
         tids_[0] = current_tid();
+#if !defined(__APPLE__)
+        // Build a fast-cores-only fallback mask (excluding slow A520 little cores!) so even if Qualcomm
+        // core_ctl or Samsung GOS temporarily parks 1 core and single-CPU pinning fails with EINVAL,
+        // worker threads stay strictly on big/prime performance cores instead of falling back to 0-7.
+        CPU_ZERO(&fast_mask_);
+        for (int c : cpus_) {
+            if (c >= 0 && c < CPU_SETSIZE) CPU_SET(c, &fast_mask_);
+        }
+        has_fast_mask_ = !cpus_.empty();
+        eff_mask_ = fast_mask_;
+        has_eff_mask_ = has_fast_mask_;
+#endif
         // IMPORTANT: Spawn workers BEFORE pinning main thread so workers never inherit a 1-CPU mask!
         workers_.reserve(static_cast<size_t>(n_threads_ - 1));
         for (int t = 1; t < n_threads_; ++t) {
             workers_.emplace_back(&ThreadPool::worker_loop, this, t, cpus_[t]);
         }
 #if !defined(__APPLE__)
-        pin_current_thread(cpus_[0], has_orig_mask_ ? &orig_mask_ : nullptr);
+        pin_current_thread(cpus_[0], has_fast_mask_ ? &fast_mask_ : (has_orig_mask_ ? &orig_mask_ : nullptr));
 #else
         pin_current_thread(cpus_[0]);
 #endif
@@ -259,15 +278,119 @@ public:
     }
 
     int n_threads() const { return n_threads_; }
+    int max_threads() const { return max_threads_; }
     const std::vector<int> & cpus() const { return cpus_; }
+
+    // Probe the kernel's LIVE cpuset mask cleanly via sched_setaffinity(all) -> sched_getaffinity():
+    // Unlike /proc/self/status (which reflects our own 1-CPU pin!) and /dev/cpuset (which SELinux
+    // may hide from untrusted_app), setting an all-CPUs mask lets the Linux kernel intersect it with
+    // task_cs(p)->effective_cpus and return the exact live allowed CPUs (<1 us, zero file I/O!).
+    static std::vector<int> read_cpuset_allowed_cpus() {
+        std::vector<int> out;
+#if defined(__ANDROID__) || defined(__linux__)
+        cpu_set_t all_set;
+        CPU_ZERO(&all_set);
+        for (int c = 0; c < 64 && c < CPU_SETSIZE; ++c) CPU_SET(c, &all_set);
+        (void)sched_setaffinity(0, sizeof(all_set), &all_set);
+        cpu_set_t live_set;
+        CPU_ZERO(&live_set);
+        if (sched_getaffinity(0, sizeof(live_set), &live_set) == 0) {
+            for (int c = 0; c < 64 && c < CPU_SETSIZE; ++c) {
+                if (CPU_ISSET(c, &live_set)) out.push_back(c);
+            }
+        }
+#endif
+        return out;
+    }
+
+    // Dynamically adjust active worker count (1..max_threads_) between turns/requests.
+    // Inactive workers stay cleanly asleep on condvar (0% CPU). Must not be called during run().
+    void set_active_threads(int n) {
+        const int clamped = std::max(1, std::min(max_threads_, n));
+        std::lock_guard<std::mutex> lk(mu_);
+        requested_threads_ = clamped;
+        n_threads_ = clamped;
+        active_threads_.store(clamped, std::memory_order_release);
+        if (active_.load(std::memory_order_relaxed)) {
+            cv_.notify_all();
+        }
+    }
+
+    // Adapt active worker count + per-thread affinity to the live Linux/Android cpuset.
+    // Prevents CFS spin-barrier livelock when Samsung OneUI/Android moves a backgrounded
+    // app into /foreground (2-6) or /moderate (0-1,5-6), and immediately restores full
+    // speed when returning to /top-app (0-7).
+    void sync_cpuset_topology() {
+#if defined(__ANDROID__)
+        const int req = std::max(1, std::min(max_threads_, requested_threads_));
+        auto allowed = read_cpuset_allowed_cpus();
+        if (allowed.empty()) return;
+        std::vector<int> active_cpus;
+        active_cpus.reserve(static_cast<size_t>(req));
+        // 1) Prefer fast performance cores (cpus_ is already sorted fastest-first!)
+        for (int c : cpus_) {
+            if (std::find(allowed.begin(), allowed.end(), c) != allowed.end()) {
+                active_cpus.push_back(c);
+            }
+        }
+        // 2) If OEM cpuset restricted us to <=2 fast cores (e.g. /moderate 0-1,5-6),
+        //    also allow remaining cores in the cpuset instead of stacking threads on 2 cores.
+        if (static_cast<int>(active_cpus.size()) < req && active_cpus.size() <= 2) {
+            for (int c : allowed) {
+                if (std::find(active_cpus.begin(), active_cpus.end(), c) == active_cpus.end()) {
+                    active_cpus.push_back(c);
+                }
+            }
+        }
+        const int eff = std::max(1, std::min(req, static_cast<int>(active_cpus.size())));
+        cpu_set_t new_mask;
+        CPU_ZERO(&new_mask);
+        for (int i = 0; i < eff; ++i) CPU_SET(active_cpus[static_cast<size_t>(i)], &new_mask);
+        bool changed = (eff != n_threads_) || (active_cpus != eff_cpus_);
+        if (changed) {
+            std::lock_guard<std::mutex> lk(mu_);
+            eff_cpus_ = std::move(active_cpus);
+            eff_mask_ = new_mask;
+            has_eff_mask_ = true;
+            n_threads_ = eff;
+            active_threads_.store(eff, std::memory_order_release);
+            repin_epoch_.fetch_add(1, std::memory_order_release);
+            if (active_.load(std::memory_order_relaxed)) {
+                cv_.notify_all();
+            }
+        }
+        // Always re-pin main thread after probing all_set above!
+        main_pinned_ = false;
+#endif
+    }
+
+    // Inter-step power-pacing sleep: immediately drops workers into C-state condvar sleep
+    // (skipping spin grace) for `sleep_us` microseconds, then restores active spin state.
+    void pause_for_pacing(int64_t sleep_us) {
+        if (sleep_us <= 0) return;
+        const bool was_active = (sleep_us >= 250) && active_.exchange(false, std::memory_order_acq_rel);
+        if (was_active) {
+            pacing_sleep_.store(true, std::memory_order_release);
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(sleep_us));
+        if (was_active) {
+            std::lock_guard<std::mutex> lk(mu_);
+            pacing_sleep_.store(false, std::memory_order_release);
+            active_.store(true, std::memory_order_release);
+            cv_.notify_all();
+        }
+    }
 
     void begin_active() {
         if (++active_depth_ > 1) return;
+        sync_cpuset_topology();
         const bool was_idle = !active_.load(std::memory_order_relaxed);
         const int32_t cur_tid = current_tid();
         if (was_idle || !main_pinned_ || main_pinned_tid_ != cur_tid) {
 #if !defined(__APPLE__)
-            pin_current_thread(cpus_[0], has_orig_mask_ ? &orig_mask_ : nullptr);
+            const int pin_cpu = !eff_cpus_.empty() ? eff_cpus_[0] : cpus_[0];
+            const cpu_set_t * fb = has_eff_mask_ ? &eff_mask_ : (has_fast_mask_ ? &fast_mask_ : (has_orig_mask_ ? &orig_mask_ : nullptr));
+            pin_current_thread(pin_cpu, fb);
 #else
             pin_current_thread(cpus_[0]);
 #endif
@@ -304,18 +427,20 @@ public:
 
     // Run fn(ctx, tid, n_threads) across all threads with a single spin-barrier.
     void run(TaskFn fn, void * ctx) {
-        if (n_threads_ == 1) {
+        const int nth = n_threads_;
+        if (nth == 1) {
             fn(ctx, 0, 1);
             return;
         }
         cur_fn_ = fn;
         cur_ctx_ = ctx;
+        cur_active_threads_.store(nth, std::memory_order_relaxed);
         done_count_.store(0, std::memory_order_relaxed);
         gen_.fetch_add(1, std::memory_order_release);
 
-        fn(ctx, 0, n_threads_);
+        fn(ctx, 0, nth);
 
-        const int expected = n_threads_ - 1;
+        const int expected = nth - 1;
         int wait_spins = 0;
         constexpr int kMaxWaitSpins = 8192;
         while (done_count_.load(std::memory_order_acquire) < expected) {
@@ -355,9 +480,13 @@ public:
             }, &sctx);
             return;
         }
-        // 50% static contiguous + 50% dynamic work-stealing: keeps L2/DRAM prefetch streaming
-        // while letting fast Prime cores (Cortex-X4 / A77@2.84G) absorb heterogeneous tail work!
+#if defined(__ANDROID__) || (defined(__APPLE__) && defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE)
+        // Mobile big.LITTLE (Cortex-X4/A720 DVFS, Apple P/E): 20% static + 80% dynamic steal eliminates straggler tail stalls.
+        const int static_per_t = n_chunks / (5 * n_threads_);
+#else
+        // Homogeneous SMP (Raspberry Pi 5 4x A76, Linux/Desktop): 50% static + 50% steal avoids L3 atomic fetch_add contention.
         const int static_per_t = n_chunks / (2 * n_threads_);
+#endif
         const int static_total = static_per_t * n_threads_ * grain;
         struct StealCtx {
             std::atomic<int> next;
@@ -413,16 +542,24 @@ public:
 
 private:
     std::vector<int> cpus_;
+    std::vector<int> eff_cpus_;
+    int max_threads_ = 1;
+    int requested_threads_ = 1;
     int n_threads_ = 1;
     std::vector<std::thread> workers_;
     std::vector<int32_t> tids_;
     std::atomic<int> tids_ready_{0};
+    std::atomic<uint64_t> repin_epoch_{0};
     bool main_pinned_ = false;
     int32_t main_pinned_tid_ = 0;
     int active_depth_ = 0;
 #if !defined(__APPLE__)
     cpu_set_t orig_mask_{};
     bool has_orig_mask_ = false;
+    cpu_set_t fast_mask_{};
+    bool has_fast_mask_ = false;
+    cpu_set_t eff_mask_{};
+    bool has_eff_mask_ = false;
 #endif
 #if defined(__ANDROID__)
     AdpfHintSession adpf_;
@@ -434,15 +571,18 @@ private:
     std::condition_variable cv_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> active_{false};
+    std::atomic<bool> pacing_sleep_{false};
+    std::atomic<int> active_threads_{1};
 
     alignas(64) std::atomic<uint64_t> gen_{0};
     alignas(64) TaskFn cur_fn_ = nullptr;
     void * cur_ctx_ = nullptr;
+    std::atomic<int> cur_active_threads_{1};
     alignas(64) std::atomic<int> done_count_{0};
 
     void worker_loop(int tid, int cpu) {
 #if !defined(__APPLE__)
-        pin_current_thread(cpu, has_orig_mask_ ? &orig_mask_ : nullptr);
+        pin_current_thread(cpu, has_fast_mask_ ? &fast_mask_ : (has_orig_mask_ ? &orig_mask_ : nullptr));
 #else
         pin_current_thread(cpu);
 #endif
@@ -451,47 +591,81 @@ private:
             tids_ready_.fetch_add(1, std::memory_order_release);
         }
         uint64_t seen = 0;
+        uint64_t seen_repin = 0;
         // Post-active spin grace (~150-300 us) keeps workers hot across back-to-back
         // token decode / EAGLE-3 draft / verify calls (zero futex wake jitter!),
         // then sleeps cleanly on condvar (0% idle CPU between requests).
         constexpr int kIdleSpinGrace = 4000;
+        constexpr int kActiveYieldSpins = 8192;
         int idle_spins = 0;
+        int active_spins = 0;
+        auto repin_self = [&]() {
+#if !defined(__APPLE__)
+            int target_cpu = cpu;
+            const cpu_set_t * fb = has_fast_mask_ ? &fast_mask_ : (has_orig_mask_ ? &orig_mask_ : nullptr);
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                if (tid >= 0 && tid < static_cast<int>(eff_cpus_.size())) {
+                    target_cpu = eff_cpus_[static_cast<size_t>(tid)];
+                }
+                if (has_eff_mask_) fb = &eff_mask_;
+            }
+            pin_current_thread(target_cpu, fb);
+#else
+            pin_current_thread(cpu);
+#endif
+        };
         while (!stop_.load(std::memory_order_acquire)) {
+            uint64_t ep = repin_epoch_.load(std::memory_order_acquire);
+            if (ep != seen_repin) {
+                seen_repin = ep;
+                repin_self();
+            }
             uint64_t cur = gen_.load(std::memory_order_acquire);
             if (cur != seen) {
                 seen = cur;
                 idle_spins = 0;
+                active_spins = 0;
                 if (stop_.load(std::memory_order_acquire)) break;
-                cur_fn_(cur_ctx_, tid, n_threads_);
-                done_count_.fetch_add(1, std::memory_order_release);
+                const int cur_nth = cur_active_threads_.load(std::memory_order_relaxed);
+                if (tid < cur_nth) {
+                    cur_fn_(cur_ctx_, tid, cur_nth);
+                    done_count_.fetch_add(1, std::memory_order_release);
+                }
                 continue;
             }
-            if (active_.load(std::memory_order_acquire)) {
-                idle_spins = 0;
-                cpu_relax();
-                continue;
-            }
-            if (idle_spins < kIdleSpinGrace) {
-                ++idle_spins;
-                cpu_relax();
-                continue;
+            if (tid < active_threads_.load(std::memory_order_acquire)) {
+                if (active_.load(std::memory_order_acquire)) {
+                    idle_spins = 0;
+                    if (++active_spins < kActiveYieldSpins) {
+                        cpu_relax();
+                    } else {
+                        // Prevents CFS spin-convoy livelock if OEM cpuset / core_ctl parks a core mid-burst!
+                        std::this_thread::yield();
+                    }
+                    continue;
+                }
+                if (!pacing_sleep_.load(std::memory_order_relaxed) && idle_spins < kIdleSpinGrace) {
+                    ++idle_spins;
+                    cpu_relax();
+                    continue;
+                }
             }
             {
                 std::unique_lock<std::mutex> lk(mu_);
                 cv_.wait(lk, [&] {
-                    return stop_.load(std::memory_order_relaxed) ||
-                           active_.load(std::memory_order_relaxed) ||
+                    if (stop_.load(std::memory_order_relaxed)) return true;
+                    if (tid >= active_threads_.load(std::memory_order_relaxed)) return false;
+                    return active_.load(std::memory_order_relaxed) ||
                            gen_.load(std::memory_order_relaxed) != seen;
                 });
                 if (stop_.load(std::memory_order_acquire)) break;
                 idle_spins = 0;
-                // Re-pin on wakeup (Android OneUI can reset cpuset while idle!)
-#if !defined(__APPLE__)
-                pin_current_thread(cpu, has_orig_mask_ ? &orig_mask_ : nullptr);
-#else
-                pin_current_thread(cpu);
-#endif
+                active_spins = 0;
+                seen_repin = repin_epoch_.load(std::memory_order_acquire);
             }
+            // Re-pin on wakeup (Android OneUI can reset cpuset while idle!)
+            repin_self();
         }
     }
 };

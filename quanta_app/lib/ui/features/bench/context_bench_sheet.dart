@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../data/services/context_benchmark.dart';
 import '../../../domain/models/app_language.dart';
+import '../../widgets/tarkh_toast.dart';
 import '../chat/chat_view_model.dart';
 
 class ContextBenchSheet extends StatefulWidget {
@@ -15,8 +16,9 @@ class ContextBenchSheet extends StatefulWidget {
 }
 
 class _ContextBenchSheetState extends State<ContextBenchSheet> {
-  final _selected = benchmarkSpans.toSet();
-  final _decode = TextEditingController(text: '64');
+  final _selected = {2048, 8192, 16384, 32768};
+  final _decode = TextEditingController(text: '96');
+  bool _reuseCache = true;
 
   @override
   void dispose() {
@@ -27,29 +29,31 @@ class _ContextBenchSheetState extends State<ContextBenchSheet> {
   void _start() {
     final decode = int.tryParse(_decode.text);
     if (decode == null || decode < 1 || decode > 2048) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            context.tr(
-              'Enter 1 to 2,048 output tokens.',
-              'Saisissez entre 1 et 2 048 tokens de sortie.',
-            ),
-          ),
+      showTarkhToast(
+        context,
+        context.tr(
+          'Enter 1 to 2,048 output tokens.',
+          'Saisissez entre 1 et 2 048 tokens de sortie.',
         ),
+        isError: true,
       );
       return;
     }
     FocusScope.of(context).unfocus();
-    widget.viewModel.runContextBenchmark(_selected.toList(), decode);
+    widget.viewModel.runContextBenchmark(
+      _selected.toList(),
+      decode,
+      reuseCache: _reuseCache,
+    );
   }
 
   void _copy(List<ContextBenchResult> results) {
     final rows = [
-      'prompt_tokens,decode_tokens,prefill_tokens_per_second,decode_tokens_per_second',
+      'prompt_tokens,cache_hit_tokens,decode_tokens,prefill_tokens_per_second,decode_tokens_per_second',
     ];
     for (final row in results.where((row) => row.prefillRate != null)) {
       rows.add(
-        '${row.promptTokens},${row.decodeTokens},${row.prefillRate},${row.decodeRate}',
+        '${row.promptTokens},${row.cacheHitTokens},${row.decodeTokens},${row.prefillRate},${row.decodeRate}',
       );
     }
     Clipboard.setData(ClipboardData(text: rows.join('\n')));
@@ -102,17 +106,49 @@ class _ContextBenchSheetState extends State<ContextBenchSheet> {
                   ],
                 ),
                 Text(
-                  context.tr(
-                    'Select input lengths. Each run starts with an empty prompt cache and reports both rates in tokens/s.',
-                    'Choisissez les longueurs d’entrée. Chaque essai repart avec un cache de prompt vide et affiche les deux débits en tokens/s.',
-                  ),
+                  _reuseCache
+                      ? context.tr(
+                          'Real coding session (non-repetitive modules, warm KV cache across turns — matches everyday phone usage).',
+                          'Session de code réelle (modules non-répétitifs, cache KV chaud entre les tours — reflète l’usage réel sur téléphone).',
+                        )
+                      : context.tr(
+                          'Cold lab stress (non-repetitive modules, empty KV cache on every span).',
+                          'Stress froid labo (modules non-répétitifs, cache KV vidé à chaque palier).',
+                        ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    ChoiceChip(
+                      key: const Key('context_bench_mode_real'),
+                      label: Text(
+                        context.tr('Real Session (KV)', 'Session réelle (KV)'),
+                      ),
+                      selected: _reuseCache,
+                      onSelected: running
+                          ? null
+                          : (_) => setState(() => _reuseCache = true),
+                    ),
+                    ChoiceChip(
+                      key: const Key('context_bench_mode_cold'),
+                      label: Text(
+                        context.tr('Cold Lab Stress', 'Stress froid labo'),
+                      ),
+                      selected: !_reuseCache,
+                      onSelected: running
+                          ? null
+                          : (_) => setState(() => _reuseCache = false),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 7,
                   runSpacing: 4,
                   children: [
-                    for (final point in benchmarkSpans)
+                    for (final point in extendedBenchmarkSpans)
                       FilterChip(
                         label: Text(
                           point >= 1024 ? '${point ~/ 1024}k' : '$point',
@@ -194,6 +230,7 @@ class _ContextBenchSheetState extends State<ContextBenchSheet> {
                   Row(
                     children: [
                       _Cell(context.tr('Input', 'Entrée')),
+                      _Cell(context.tr('KV Hit', 'Cache')),
                       _Cell(context.tr('Prefill', 'Prérempl.')),
                       _Cell(context.tr('Decode', 'Décodage')),
                     ],
@@ -203,6 +240,11 @@ class _ContextBenchSheetState extends State<ContextBenchSheet> {
                     Row(
                       children: [
                         _Cell('${result.promptTokens}'),
+                        _Cell(
+                          result.cacheHitTokens > 0
+                              ? '${result.cacheHitPercent.toStringAsFixed(0)}%'
+                              : '0%',
+                        ),
                         _Cell(result.prefillRate?.toStringAsFixed(1) ?? '—'),
                         _Cell(result.decodeRate?.toStringAsFixed(1) ?? '—'),
                       ],
@@ -214,15 +256,48 @@ class _ContextBenchSheetState extends State<ContextBenchSheet> {
                       ),
                   ],
                   if (results.any((result) => result.prefillRate != null))
-                    TextButton.icon(
-                      onPressed: () => _copy(results),
-                      icon: const Icon(Icons.content_copy_outlined),
-                      label: Text(
-                        context.tr(
-                          'Copy results as CSV',
-                          'Copier les résultats en CSV',
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        TextButton.icon(
+                          onPressed: () => _copy(results),
+                          icon: const Icon(Icons.content_copy_outlined),
+                          label: Text(
+                            context.tr(
+                              'Copy results as CSV',
+                              'Copier les résultats en CSV',
+                            ),
+                          ),
                         ),
-                      ),
+                        TextButton.icon(
+                          key: const Key('context_bench_share_github_btn'),
+                          onPressed: () async {
+                            HapticFeedback.selectionClick();
+                            final res = await vm.shareBenchmarkToGitHub();
+                            if (!context.mounted) return;
+                            showTarkhToast(
+                              context,
+                              res.opened
+                                  ? context.tr(
+                                      'Benchmark JSON copied · opening GitHub…',
+                                      'JSON benchmark copié · ouverture de GitHub…',
+                                    )
+                                  : context.tr(
+                                      'Benchmark JSON copied to clipboard.',
+                                      'JSON benchmark copié dans le presse-papiers.',
+                                    ),
+                            );
+                          },
+                          icon: const Icon(Icons.ios_share_rounded),
+                          label: Text(
+                            context.tr(
+                              'Share Benchmark (GitHub)',
+                              'Partager mon benchmark (GitHub)',
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                 ],
                 const SizedBox(height: 8),

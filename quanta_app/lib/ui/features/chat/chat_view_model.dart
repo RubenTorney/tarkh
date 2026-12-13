@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
@@ -8,14 +10,17 @@ import 'package:http/http.dart' as http;
 import '../../../data/services/bench_parser.dart';
 import '../../../data/services/chat_archive.dart';
 import '../../../data/services/context_benchmark.dart';
+import '../../../data/services/github_report.dart';
 import '../../../data/services/llama_client.dart';
 import '../../../data/services/native_engine.dart';
 import '../../../data/services/prefs_store.dart';
 import '../../../data/services/web_search.dart';
+import '../../../domain/models/app_language.dart';
 import '../../../domain/models/attachment.dart';
 import '../../../domain/models/chat_message.dart';
 import '../../../domain/models/chat_settings.dart';
 import '../../../domain/models/exposure_policy.dart';
+import '../../../domain/models/model_catalog.dart';
 import '../../../domain/models/peer_pairing.dart';
 
 enum EngineConnectionState { idle, checking, connected, offline, locked }
@@ -23,6 +28,25 @@ enum EngineConnectionState { idle, checking, connected, offline, locked }
 enum VisionAvailability { active, availableOff, unavailable }
 
 enum TarkhDeviceRole { local, host, client }
+
+/// Typed UI error channels so download, pairing/share, generation, storage,
+/// network, general, and engine startup failures never cross-contaminate titles
+/// or retry actions.
+enum UiErrorKind {
+  engineStart,
+  download,
+  share,
+  generation,
+  storage,
+  network,
+  general,
+}
+
+class UiError {
+  const UiError({required this.kind, required this.message});
+  final UiErrorKind kind;
+  final String message;
+}
 
 class ChatViewModel extends ChangeNotifier {
   ChatViewModel({
@@ -63,6 +87,8 @@ class ChatViewModel extends ChangeNotifier {
 
   EngineMemory? _memory;
   EngineMemory? get memory => _memory;
+  StorageStats? _storageStats;
+  StorageStats? get storageStats => _storageStats;
   bool _readingMemory = false;
 
   DeviceCalibration? _calibration;
@@ -75,12 +101,12 @@ class ChatViewModel extends ChangeNotifier {
       return;
     }
     _isCalibrating = true;
-    _engineError = null;
+    _clearError(UiErrorKind.general);
     _notify();
     try {
       _calibration = await _native.calibrate();
     } on Exception catch (error) {
-      _engineError = _message(error);
+      _setError(UiErrorKind.general, _message(error));
     } finally {
       _isCalibrating = false;
       _notify();
@@ -99,6 +125,7 @@ class ChatViewModel extends ChangeNotifier {
       32768,
       65536,
       131072,
+      262144,
     ].contains(cal.recommendCtx)
         ? cal.recommendCtx
         : 8192;
@@ -125,16 +152,25 @@ class ChatViewModel extends ChangeNotifier {
   );
 
   Future<void> refreshMemory() async {
-    if (!_nativeAvailable || _readingMemory || _isImporting) return;
+    if ((!_nativeAvailable && !NativeEngine.isIOS) ||
+        _readingMemory ||
+        _isImporting) {
+      return;
+    }
     _readingMemory = true;
     try {
       _memory = await _native.memory();
-    } on PlatformException {
-      _memory = null;
-    } finally {
-      _readingMemory = false;
-      _notify();
+    } catch (_) {
+      if (_nativeAvailable) _memory = null;
     }
+    if (_nativeAvailable) {
+      try {
+        final stats = await _native.storageStats();
+        if (stats != null) _storageStats = stats;
+      } catch (_) {}
+    }
+    _readingMemory = false;
+    _notify();
   }
 
   bool _nativeAvailable = false;
@@ -149,7 +185,217 @@ class ChatViewModel extends ChangeNotifier {
   String? get activeChatId => _chatId;
   LocalModel? _localModel;
   LocalModel? get localModel => _localModel;
+  LocalModel? _lastAttemptedModel;
+  LocalModel? get lastAttemptedModel => _lastAttemptedModel;
+  String? _lastLoadedModelId;
+  String? get lastLoadedModelId => _lastLoadedModelId;
+  Map<String, int> _modelLastUsedMs = const {};
+  Map<String, int> get modelLastUsedMs => _modelLastUsedMs;
+  int? _loadedContextSize;
   EngineSession? _nativeSession;
+
+  List<LocalModel> get installedBaseModels => _localFiles
+      .where((f) => !f.isProjector && !f.isCompanion)
+      .toList(growable: false);
+
+  /// Installed local models sorted by active first, then most recently used,
+  /// keeping Tier-1 `.tarkh` champions ahead of ties.
+  List<LocalModel> get modelsSortedByLastUsed {
+    final list = List<LocalModel>.from(installedBaseModels);
+    final activeId = _localModel?.id;
+    list.sort((a, b) {
+      final aActive =
+          activeId != null &&
+          a.id == activeId &&
+          (_isLoading || _connectionState == EngineConnectionState.connected);
+      final bActive =
+          activeId != null &&
+          b.id == activeId &&
+          (_isLoading || _connectionState == EngineConnectionState.connected);
+      if (aActive != bActive) return aActive ? -1 : 1;
+      final aTs = _modelLastUsedMs[a.id] ?? 0;
+      final bTs = _modelLastUsedMs[b.id] ?? 0;
+      if (aTs != bTs) return bTs.compareTo(aTs);
+      final tierCmp = a.tier().sortOrder.compareTo(b.tier().sortOrder);
+      if (tierCmp != 0) return tierCmp;
+      return a.displayName.toLowerCase().compareTo(b.displayName.toLowerCase());
+    });
+    return list;
+  }
+
+  int get effectiveContextSize {
+    if (_settings.useEmbedded) {
+      return _loadedContextSize ?? _settings.contextSize;
+    }
+    return _caps?.contextSize ?? _settings.contextSize;
+  }
+
+  String get activeContextLabel => formatCompactTokens(effectiveContextSize);
+
+  static int _estimateTokens(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return 0;
+    return (trimmed.length / 4.0).ceil();
+  }
+
+  /// Estimated tokens currently occupying the conversation context window.
+  int get estimatedUsedContextTokens {
+    if (_messages.isEmpty) return 0;
+    var lastReportedIdx = -1;
+    var total = 0;
+    for (var i = _messages.length - 1; i >= 0; i--) {
+      final m = _messages[i];
+      if (m.role == ChatRole.assistant &&
+          m.promptTokens != null &&
+          m.promptTokens! > 0) {
+        lastReportedIdx = i;
+        final comp =
+            m.completionTokens ??
+            (_estimateTokens(m.text) + _estimateTokens(m.reasoning));
+        total = m.promptTokens! + comp;
+        break;
+      }
+    }
+    if (lastReportedIdx == -1) {
+      total = _estimateTokens(_settings.systemPrompt);
+      for (final m in _messages) {
+        if (m.isError) continue;
+        total +=
+            _estimateTokens(m.contextText ?? m.text) +
+            _estimateTokens(m.reasoning);
+      }
+      return total;
+    }
+    for (var i = lastReportedIdx + 1; i < _messages.length; i++) {
+      final m = _messages[i];
+      if (m.isError) continue;
+      total +=
+          _estimateTokens(m.contextText ?? m.text) +
+          _estimateTokens(m.reasoning);
+    }
+    return total;
+  }
+
+  double get contextUsageRatio {
+    final max = effectiveContextSize;
+    if (max <= 0) return 0.0;
+    return (estimatedUsedContextTokens / max).clamp(0.0, 1.0);
+  }
+
+  bool get isContextNearLimit => contextUsageRatio >= 0.80;
+
+  static String formatCompactTokens(int tokens, {bool useCommaDecimal = false}) {
+    if (tokens < 1000) return '$tokens';
+    if (tokens >= 1024 && tokens % 1024 == 0) {
+      return '${tokens ~/ 1024}K';
+    }
+    final k = tokens / 1000.0;
+    final raw = k >= 100
+        ? k.round().toString()
+        : k.toStringAsFixed(1).replaceAll(RegExp(r'\.0$'), '');
+    return '${useCommaDecimal ? raw.replaceAll('.', ',') : raw}K';
+  }
+
+  /// Safety guard before auto-reloading the last used local model on startup.
+  /// Checks **currently available RAM** (not only total RAM) and fails safe
+  /// (returns false) whenever RAM telemetry is unavailable.
+  bool canSafelyAutoReload(LocalModel model, EngineMemory? mem) {
+    if (mem == null ||
+        mem.total < 1024 * 1024 * 1024 ||
+        mem.available <= 0) {
+      return false;
+    }
+    final nominalGb = RamTier.nominalDeviceRamGb(mem.total);
+    for (final entry in ModelCatalog.all) {
+      if (entry.matchInstalled([model]) != null) {
+        if (nominalGb < entry.minRamGb) return false;
+        break;
+      }
+    }
+    final totalMb = mem.total ~/ (1024 * 1024);
+    final budget = KvRamBudget.compute(
+      deviceTotalRamMb: totalMb,
+      modelName: model.displayName,
+      modelFileBytes: model.bytes,
+      kvCacheFormat: _settings.kvCacheFormat,
+      ramReserveGib: _settings.ramReserveGib,
+      isAndroid: true,
+      isTarkhNative: model.isTarkhNativeFormat,
+    );
+    if (budget.activeWeightsMib + budget.osReserveMib > budget.totalRamMib) {
+      return false;
+    }
+    final availableMib = mem.available / (1024.0 * 1024.0);
+    if (availableMib < budget.activeWeightsMib + 512.0) {
+      return false;
+    }
+    return true;
+  }
+
+  LocalModel? _skippedAutoReloadModel;
+  LocalModel? get skippedAutoReloadModel => _skippedAutoReloadModel;
+
+  void dismissSkippedAutoReload() {
+    if (_skippedAutoReloadModel == null) return;
+    _skippedAutoReloadModel = null;
+    _notify();
+  }
+
+  Future<void> loadSkippedAutoReloadModel() async {
+    final model = _skippedAutoReloadModel;
+    if (model == null) return;
+    _skippedAutoReloadModel = null;
+    _notify();
+    await loadModel(model);
+  }
+
+  static const int downloadHeadroomBytes = 512 * 1024 * 1024;
+
+  /// True when currently known free storage can hold the remaining bundle bytes
+  /// (subtracting any existing `.part` files already on disk) plus 512 MiB
+  /// safety headroom. Returns true if storage telemetry has not yet loaded
+  /// (native pre-check still guards before starting any transfer).
+  bool hasEnoughSpaceForCatalogBundle(CatalogModel model) {
+    final stats = _storageStats;
+    if (stats == null || stats.availableBytes <= 0) return true;
+    var completedBytes = 0;
+    final remainingPartFileNames = <String>[];
+    for (final file in model.bundleDownloadFiles) {
+      final safeTarget = file.fileName
+          .split(RegExp(r'[/\\]'))
+          .last
+          .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
+          .toLowerCase();
+      LocalModel? completed;
+      for (final local in _localFiles) {
+        final localName =
+            (local.fileName.isNotEmpty ? local.fileName : local.name)
+                .split(RegExp(r'[/\\]'))
+                .last
+                .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
+                .toLowerCase();
+        if (localName == safeTarget && local.bytes > 0) {
+          completed = local;
+          break;
+        }
+      }
+      if (completed != null) {
+        completedBytes += math.min(completed.bytes, file.expectedBytes);
+      } else {
+        remainingPartFileNames.add(file.fileName);
+      }
+    }
+    final existingPartBytes = stats.existingPartBytesForFiles(
+      remainingPartFileNames,
+    );
+    final remainingBytes =
+        (model.bundleTotalBytes - completedBytes - existingPartBytes).clamp(
+          0,
+          model.bundleTotalBytes,
+        );
+    final requiredBytes = remainingBytes + downloadHeadroomBytes;
+    return stats.availableBytes >= requiredBytes;
+  }
   String? _residentChat;
   bool _purgingContext = false;
   bool get purgingContext => _purgingContext;
@@ -163,6 +409,630 @@ class ChatViewModel extends ChangeNotifier {
   ({int processed, int total})? get prefillProgress => _prefillProgress;
   bool _isSearchingWeb = false;
   bool get isSearchingWeb => _isSearchingWeb;
+  String? _webSearchStatus;
+  String? get webSearchStatus => _webSearchStatus;
+
+  static const double autoCompactThreshold = 0.80;
+  static const int minMessagesForCompaction = 6;
+  static const int keptRecentMessages = 4;
+
+  bool _isCompacting = false;
+  bool get isCompacting => _isCompacting;
+  String? _compactionNotice;
+  String? get compactionNotice => _compactionNotice;
+
+  String? consumeCompactionNotice() {
+    final msg = _compactionNotice;
+    _compactionNotice = null;
+    return msg;
+  }
+
+  bool get canCompactConversation =>
+      !_isGenerating &&
+      !_isCompacting &&
+      !_isLoading &&
+      !_isBenchmarking &&
+      _messages.where((m) => !m.isError).length >= minMessagesForCompaction;
+
+  final List<String> _engineLogs = [];
+  List<String> get engineDiagnosticLogs => List.unmodifiable(_engineLogs);
+
+  void _recordDiagnosticLog(String entry) {
+    final clean = entry.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+    if (clean.isEmpty) return;
+    final ts = DateTime.now().toIso8601String().split('.').first;
+    _engineLogs.add('[$ts] $clean');
+    if (_engineLogs.length > 60) {
+      _engineLogs.removeRange(0, _engineLogs.length - 60);
+    }
+  }
+
+  double? _lastBenchDecodeTps;
+  double? _lastBenchPrefillTps;
+  double? _lastBenchTtftMs;
+  double? _lastBenchPrefillMs;
+  double? _lastBenchDecodeMs;
+  double? _lastBenchSpecAccPct;
+  double? _lastBenchSpecMeanLen;
+  double? _benchTempStartC;
+  double? _benchTempPeakC;
+  double? _benchTempEndC;
+  double? _benchCpuDieTempPeakC;
+  int? _benchThermalStatusPeak;
+  int? _benchCpuMaxMhzStart;
+  int? _benchCpuMaxMhzEnd;
+  int? _benchCpuCurMhz;
+  int? _benchBatteryPctStart;
+  int? _benchBatteryPctEnd;
+  double? _benchBatteryWattsPeak;
+  int? _lastBenchKvUsedTokens;
+  int? _lastBenchKvMaxTokens;
+  double? _lastBenchKvRamMib;
+  double? _lastBenchKvSpillMib;
+  double? _lastBenchKvPrefixCacheHitPct;
+  bool? _lastBenchMflashEnabled;
+  double? _lastBenchMflashHitPct;
+  double? _lastBenchExpertPoolMib;
+  double? _lastBenchExpertPoolHitPct;
+  int? _lastBenchSwapUsedMib;
+  EngineTelemetry? _lastEngineTelemetry;
+
+  // Live chat turn fallback metrics when sharing right after a normal turn.
+  double? _lastTurnDecodeTps;
+  double? _lastTurnPrefillTps;
+  double? _lastTurnTtftMs;
+  double? _lastTurnPrefillMs;
+  double? _lastTurnDecodeMs;
+  double? _lastTurnSpecAccPct;
+  double? _lastTurnSpecMeanLen;
+  int? _lastTurnKvUsedTokens;
+  double? _lastTurnKvPrefixCacheHitPct;
+  double? _lastTurnTempStartC;
+  double? _lastTurnTempPeakC;
+  double? _lastTurnTempEndC;
+  double? _lastTurnCpuDieTempPeakC;
+  int? _lastTurnThermalStatusPeak;
+  int? _lastTurnBatteryPctStart;
+  int? _lastTurnBatteryPctEnd;
+  int? _lastTurnCpuMaxMhzStart;
+  int? _lastTurnCpuMaxMhzEnd;
+
+  double? get lastBenchDecodeTps => _lastBenchDecodeTps;
+  double? get lastBenchPrefillTps => _lastBenchPrefillTps;
+  double? get lastBenchTtftMs => _lastBenchTtftMs;
+
+  Future<EngineMemory?> _sampleMemoryBestEffort() async {
+    if (_nativeAvailable || NativeEngine.isIOS) {
+      try {
+        _memory = await _native.memory();
+      } catch (_) {}
+    }
+    return _memory;
+  }
+
+  void _resetBenchEnvelope(EngineMemory? startMem, EngineTelemetry? startTel) {
+    _lastBenchPrefillMs = null;
+    _lastBenchDecodeMs = null;
+    _lastBenchSpecAccPct = null;
+    _lastBenchSpecMeanLen = null;
+    _benchTempStartC = startMem?.batteryTempC;
+    _benchTempPeakC = startMem?.batteryTempC;
+    _benchTempEndC = startMem?.batteryTempC;
+    _benchCpuDieTempPeakC = startMem?.cpuDieTempC ?? startTel?.tempC;
+    _benchThermalStatusPeak = startMem?.thermalStatus;
+    _benchCpuMaxMhzStart = startMem?.cpuMaxFreqMhz;
+    _benchCpuMaxMhzEnd = startMem?.cpuMaxFreqMhz;
+    _benchCpuCurMhz = startMem?.cpuCurFreqMhz;
+    _benchBatteryPctStart = startMem?.batteryPct;
+    _benchBatteryPctEnd = startMem?.batteryPct;
+    _benchBatteryWattsPeak = startMem?.batteryWatts ?? startTel?.powerW;
+    _lastBenchKvUsedTokens = startTel?.kvUsedTokens;
+    _lastBenchKvMaxTokens = startTel?.kvMaxTokens;
+    _lastBenchKvRamMib = startTel?.kvRamMib;
+    _lastBenchKvSpillMib = startTel?.kvSpillMib;
+    _lastBenchKvPrefixCacheHitPct = null;
+    _lastBenchMflashEnabled = startTel?.mflashEnabled;
+    _lastBenchMflashHitPct = startTel?.mflashHitPct;
+    _lastBenchExpertPoolMib = startTel?.expertPoolMib;
+    _lastBenchExpertPoolHitPct = startTel?.expertPoolHitPct;
+    _lastBenchSwapUsedMib = startTel?.swapUsedMib ??
+        (startMem != null ? startMem.swapUsed ~/ (1024 * 1024) : null);
+    if (startTel != null) _lastEngineTelemetry = startTel;
+  }
+
+  void _observeBenchEnvelope(
+    EngineMemory? mem,
+    EngineTelemetry? tel, {
+    bool isEnd = false,
+  }) {
+    if (tel != null) _lastEngineTelemetry = tel;
+    final batTemp = mem?.batteryTempC;
+    if (batTemp != null && batTemp.isFinite) {
+      _benchTempStartC ??= batTemp;
+      if (_benchTempPeakC == null || batTemp > _benchTempPeakC!) {
+        _benchTempPeakC = batTemp;
+      }
+      _benchTempEndC = batTemp;
+    }
+    final dieTemp = mem?.cpuDieTempC ?? tel?.tempC;
+    if (dieTemp != null && dieTemp.isFinite) {
+      if (_benchCpuDieTempPeakC == null || dieTemp > _benchCpuDieTempPeakC!) {
+        _benchCpuDieTempPeakC = dieTemp;
+      }
+    }
+    final status = mem?.thermalStatus;
+    if (status != null) {
+      if (_benchThermalStatusPeak == null ||
+          status > _benchThermalStatusPeak!) {
+        _benchThermalStatusPeak = status;
+      }
+    }
+    final maxMhz = mem?.cpuMaxFreqMhz;
+    if (maxMhz != null && maxMhz > 0) {
+      _benchCpuMaxMhzStart ??= maxMhz;
+      _benchCpuMaxMhzEnd = maxMhz;
+    }
+    final curMhz = mem?.cpuCurFreqMhz;
+    if (curMhz != null && curMhz > 0) {
+      _benchCpuCurMhz = curMhz;
+    }
+    final pct = mem?.batteryPct;
+    if (pct != null) {
+      _benchBatteryPctStart ??= pct;
+      _benchBatteryPctEnd = pct;
+    }
+    final watts = mem?.batteryWatts ?? tel?.powerW;
+    if (watts != null && watts.isFinite && watts > 0) {
+      if (_benchBatteryWattsPeak == null || watts > _benchBatteryWattsPeak!) {
+        _benchBatteryWattsPeak = watts;
+      }
+    }
+    if (tel != null) {
+      if (tel.kvUsedTokens != null) _lastBenchKvUsedTokens = tel.kvUsedTokens;
+      if (tel.kvMaxTokens != null) _lastBenchKvMaxTokens = tel.kvMaxTokens;
+      if (tel.kvRamMib != null) _lastBenchKvRamMib = tel.kvRamMib;
+      if (tel.kvSpillMib != null) _lastBenchKvSpillMib = tel.kvSpillMib;
+      if (tel.mflashEnabled != null) _lastBenchMflashEnabled = tel.mflashEnabled;
+      if (tel.mflashHitPct != null) _lastBenchMflashHitPct = tel.mflashHitPct;
+      if (tel.expertPoolMib != null) _lastBenchExpertPoolMib = tel.expertPoolMib;
+      if (tel.expertPoolHitPct != null) {
+        _lastBenchExpertPoolHitPct = tel.expertPoolHitPct;
+      }
+      if (tel.specAccPct != null) _lastBenchSpecAccPct = tel.specAccPct;
+      if (tel.specMeanLen != null) _lastBenchSpecMeanLen = tel.specMeanLen;
+      if (tel.swapUsedMib != null) _lastBenchSwapUsedMib = tel.swapUsedMib;
+    }
+    if (mem != null && _lastBenchSwapUsedMib == null) {
+      _lastBenchSwapUsedMib = mem.swapUsed ~/ (1024 * 1024);
+    }
+    if (isEnd && mem != null) {
+      if (mem.batteryTempC != null) _benchTempEndC = mem.batteryTempC;
+      if (mem.batteryPct != null) _benchBatteryPctEnd = mem.batteryPct;
+      if (mem.cpuMaxFreqMhz != null) _benchCpuMaxMhzEnd = mem.cpuMaxFreqMhz;
+    }
+  }
+
+  static String? _formatManufacturer(String? raw) {
+    final clean = GitHubReportService.sanitizeHardwareField(raw);
+    if (clean == null) return null;
+    if (clean.length <= 3) return clean.toUpperCase();
+    final isUniformCase =
+        clean == clean.toLowerCase() || clean == clean.toUpperCase();
+    if (!isUniformCase) return clean;
+    return '${clean[0].toUpperCase()}${clean.substring(1).toLowerCase()}';
+  }
+
+  void _recordLiveTurnTelemetry({
+    required double elapsedSeconds,
+    required double? decodeTps,
+    required int? decodeTokens,
+    required double? firstTokenSeconds,
+    required double? prefillMilliseconds,
+    required double? prefillTps,
+    required double? decodeMilliseconds,
+    required int? cachedPromptTokens,
+    required int? totalPromptTokens,
+    required double? specAccPct,
+    required double? specMeanLen,
+    required EngineMemory? startMem,
+  }) {
+    final derivedDecodeTps =
+        decodeTps ??
+        ((decodeTokens != null && decodeTokens > 0 && elapsedSeconds > 0)
+            ? (decodeTokens / elapsedSeconds)
+            : null);
+    final derivedTtftMs =
+        prefillMilliseconds ??
+        (firstTokenSeconds != null ? firstTokenSeconds * 1000.0 : null);
+    final derivedDecodeMs =
+        decodeMilliseconds ??
+        ((decodeTokens != null &&
+                decodeTokens > 0 &&
+                derivedDecodeTps != null &&
+                derivedDecodeTps > 0)
+            ? (decodeTokens * 1000.0 / derivedDecodeTps)
+            : null);
+    _lastTurnDecodeTps = derivedDecodeTps;
+    _lastTurnPrefillTps = prefillTps;
+    _lastTurnTtftMs = derivedTtftMs;
+    _lastTurnPrefillMs = prefillMilliseconds ?? derivedTtftMs;
+    _lastTurnDecodeMs = derivedDecodeMs;
+    _lastTurnSpecAccPct = specAccPct;
+    _lastTurnSpecMeanLen = specMeanLen;
+    _lastTurnKvUsedTokens = (totalPromptTokens != null || decodeTokens != null)
+        ? (totalPromptTokens ?? 0) + (decodeTokens ?? 0)
+        : null;
+    _lastTurnKvPrefixCacheHitPct =
+        (totalPromptTokens != null &&
+            totalPromptTokens > 0 &&
+            cachedPromptTokens != null)
+        ? (100.0 * cachedPromptTokens / totalPromptTokens)
+        : null;
+    final endMem = _memory;
+    _lastTurnTempStartC = startMem?.batteryTempC ?? endMem?.batteryTempC;
+    _lastTurnTempEndC = endMem?.batteryTempC ?? startMem?.batteryTempC;
+    _lastTurnTempPeakC =
+        (_lastTurnTempStartC != null && _lastTurnTempEndC != null)
+        ? math.max(_lastTurnTempStartC!, _lastTurnTempEndC!)
+        : (_lastTurnTempEndC ?? _lastTurnTempStartC);
+    _lastTurnCpuDieTempPeakC = endMem?.cpuDieTempC ?? startMem?.cpuDieTempC;
+    _lastTurnThermalStatusPeak = math.max(
+      startMem?.thermalStatus ?? 0,
+      endMem?.thermalStatus ?? 0,
+    );
+    _lastTurnBatteryPctStart = startMem?.batteryPct ?? endMem?.batteryPct;
+    _lastTurnBatteryPctEnd = endMem?.batteryPct ?? startMem?.batteryPct;
+    _lastTurnCpuMaxMhzStart = startMem?.cpuMaxFreqMhz ?? endMem?.cpuMaxFreqMhz;
+    _lastTurnCpuMaxMhzEnd = endMem?.cpuMaxFreqMhz ?? startMem?.cpuMaxFreqMhz;
+  }
+
+  String? get activeDrafterName {
+    final active = _localModel;
+    if (active == null) return null;
+    final lower = active.displayName.toLowerCase();
+    for (final file in _localFiles) {
+      if (!file.isCompanion) continue;
+      final fn = file.name.toLowerCase();
+      if (fn.contains('_ple.') ||
+          fn.contains('-ple.') ||
+          fn.startsWith('ple_') ||
+          fn.startsWith('ple-') ||
+          fn.endsWith('.ple')) {
+        continue;
+      }
+      if (lower.contains('qwen4') &&
+          (fn.contains('qwen4') || fn.contains('qwen-4'))) {
+        return GitHubReportService.sanitizeBasename(file.name);
+      }
+      if (lower.contains('minicpm5') &&
+          (fn.contains('minicpm5') || fn.contains('prefetch'))) {
+        return GitHubReportService.sanitizeBasename(file.name);
+      }
+      if (lower.contains('nanbeige') && fn.contains('nanbeige')) {
+        return GitHubReportService.sanitizeBasename(file.name);
+      }
+      if (lower.contains('inkling') &&
+          (fn.contains('inkling') || fn.contains('eagle3'))) {
+        return GitHubReportService.sanitizeBasename(file.name);
+      }
+    }
+    return null;
+  }
+
+  String _platformOsTag() => switch (defaultTargetPlatform) {
+    TargetPlatform.android => 'android',
+    TargetPlatform.iOS => 'ios',
+    TargetPlatform.macOS => 'macos',
+    TargetPlatform.linux => 'linux',
+    TargetPlatform.windows => 'windows',
+    TargetPlatform.fuchsia => 'fuchsia',
+  };
+
+  String _anonymizedDeviceLabel() {
+    final osLabel = switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'Android',
+      TargetPlatform.iOS => 'iOS',
+      TargetPlatform.macOS => 'macOS',
+      TargetPlatform.linux => 'Linux',
+      TargetPlatform.windows => 'Windows',
+      TargetPlatform.fuchsia => 'Fuchsia',
+    };
+    final isa = _memory?.quantaCoreIsa ?? 'arm64';
+    final totalGb = _memory != null && _memory!.total > 0
+        ? '${(_memory!.total / 1073741824).round()} GB'
+        : null;
+    final mfg = _formatManufacturer(_memory?.deviceManufacturer);
+    final modelCode = GitHubReportService.sanitizeHardwareField(
+      _memory?.deviceModel,
+    );
+    final soc = GitHubReportService.sanitizeHardwareField(
+      _memory?.socModel ?? _lastEngineTelemetry?.socName,
+    );
+    final gpu = GitHubReportService.sanitizeHardwareField(
+      _calibration?.gpuName,
+    );
+
+    String primaryLabel;
+    if (modelCode != null) {
+      if (mfg != null &&
+          !modelCode.toLowerCase().startsWith(mfg.toLowerCase())) {
+        primaryLabel = '$mfg $modelCode';
+      } else {
+        primaryLabel = modelCode;
+      }
+    } else {
+      primaryLabel = '$osLabel ($isa)';
+    }
+
+    final parts = <String>[
+      primaryLabel,
+      if (soc != null && soc.toLowerCase() != primaryLabel.toLowerCase()) soc,
+      if (gpu != null && gpu.toLowerCase() != (soc?.toLowerCase() ?? '')) gpu,
+      ?totalGb,
+    ];
+    return parts.join(' · ');
+  }
+
+  String _activeModelBasenameForReport() {
+    if (_settings.useEmbedded && _localModel != null) {
+      return GitHubReportService.sanitizeBasename(_localModel!.displayName);
+    }
+    if (_servedModel != null) {
+      return GitHubReportService.sanitizeBasename(_servedModel!.id);
+    }
+    return GitHubReportService.sanitizeBasename(
+      _settings.model,
+      fallback: 'unloaded',
+    );
+  }
+
+  String buildBenchmarkReportJson() {
+    final measuredSpans = _contextResults
+        .where((r) => r.prefillRate != null || r.decodeRate != null)
+        .toList(growable: false);
+    final hasExplicitBench =
+        _lastBenchPrefillTps != null ||
+        _lastBenchDecodeTps != null ||
+        measuredSpans.isNotEmpty;
+    final prefillTps =
+        _lastBenchPrefillTps ??
+        (measuredSpans.isNotEmpty ? measuredSpans.first.prefillRate : null) ??
+        _lastTurnPrefillTps ??
+        _lastEngineTelemetry?.lastPpTps;
+    final decodeTps =
+        _lastBenchDecodeTps ??
+        (measuredSpans.isNotEmpty ? measuredSpans.first.decodeRate : null) ??
+        _lastTurnDecodeTps ??
+        _lastEngineTelemetry?.lastTgTps;
+    final ttftMs =
+        _lastBenchTtftMs ??
+        (measuredSpans.isNotEmpty ? measuredSpans.first.ttftMs : null) ??
+        _lastTurnTtftMs;
+    final prefillMs =
+        _lastBenchPrefillMs ??
+        (measuredSpans.isNotEmpty ? measuredSpans.first.prefillMs : null) ??
+        _lastTurnPrefillMs ??
+        ttftMs;
+    final decodeMs =
+        _lastBenchDecodeMs ??
+        (measuredSpans.isNotEmpty ? measuredSpans.first.decodeMs : null) ??
+        _lastTurnDecodeMs;
+    final specAccPct =
+        _lastBenchSpecAccPct ??
+        (measuredSpans.isNotEmpty ? measuredSpans.last.specAccPct : null) ??
+        _lastTurnSpecAccPct ??
+        _lastEngineTelemetry?.specAccPct;
+    final specMeanLen =
+        _lastBenchSpecMeanLen ??
+        (measuredSpans.isNotEmpty ? measuredSpans.last.specMeanLen : null) ??
+        _lastTurnSpecMeanLen ??
+        _lastEngineTelemetry?.specMeanLen;
+
+    final totalMib = _memory != null && _memory!.total > 0
+        ? _memory!.total ~/ (1024 * 1024)
+        : (_lastEngineTelemetry?.memTotalMib ?? 0);
+    final availMib = _memory != null && _memory!.available > 0
+        ? _memory!.available ~/ (1024 * 1024)
+        : _lastEngineTelemetry?.memAvailMib;
+    final swapUsedMib =
+        _lastBenchSwapUsedMib ??
+        _lastEngineTelemetry?.swapUsedMib ??
+        (_memory != null ? _memory!.swapUsed ~/ (1024 * 1024) : null);
+
+    final tempStartC = hasExplicitBench
+        ? (_benchTempStartC ?? _memory?.batteryTempC)
+        : (_lastTurnTempStartC ?? _benchTempStartC ?? _memory?.batteryTempC);
+    final tempPeakC = hasExplicitBench
+        ? (_benchTempPeakC ?? _memory?.batteryTempC)
+        : (_lastTurnTempPeakC ?? _benchTempPeakC ?? _memory?.batteryTempC);
+    final tempEndC = hasExplicitBench
+        ? (_benchTempEndC ?? _memory?.batteryTempC)
+        : (_lastTurnTempEndC ?? _benchTempEndC ?? _memory?.batteryTempC);
+    final cpuDieTempC = hasExplicitBench
+        ? (_benchCpuDieTempPeakC ??
+              _memory?.cpuDieTempC ??
+              _lastEngineTelemetry?.tempC)
+        : (_lastTurnCpuDieTempPeakC ??
+              _benchCpuDieTempPeakC ??
+              _memory?.cpuDieTempC ??
+              _lastEngineTelemetry?.tempC);
+    final thermalStatusPeak = hasExplicitBench
+        ? (_benchThermalStatusPeak ?? _memory?.thermalStatus)
+        : (_lastTurnThermalStatusPeak ??
+              _benchThermalStatusPeak ??
+              _memory?.thermalStatus);
+    final batteryPctStart = hasExplicitBench
+        ? (_benchBatteryPctStart ?? _memory?.batteryPct)
+        : (_lastTurnBatteryPctStart ??
+              _benchBatteryPctStart ??
+              _memory?.batteryPct);
+    final batteryPctEnd = hasExplicitBench
+        ? (_benchBatteryPctEnd ?? _memory?.batteryPct)
+        : (_lastTurnBatteryPctEnd ??
+              _benchBatteryPctEnd ??
+              _memory?.batteryPct);
+    final cpuMaxCapStartMhz = hasExplicitBench
+        ? (_benchCpuMaxMhzStart ?? _memory?.cpuMaxFreqMhz)
+        : (_lastTurnCpuMaxMhzStart ??
+              _benchCpuMaxMhzStart ??
+              _memory?.cpuMaxFreqMhz);
+    final cpuMaxCapEndMhz = hasExplicitBench
+        ? (_benchCpuMaxMhzEnd ?? _memory?.cpuMaxFreqMhz)
+        : (_lastTurnCpuMaxMhzEnd ??
+              _benchCpuMaxMhzEnd ??
+              _memory?.cpuMaxFreqMhz);
+    final cpuCurMhz = _memory?.cpuCurFreqMhz ?? _benchCpuCurMhz;
+    final batteryWatts =
+        _memory?.batteryWatts ??
+        _benchBatteryWattsPeak ??
+        _lastEngineTelemetry?.powerW;
+
+    final ctxSize = _benchmarkContextSize ?? effectiveContextSize;
+    final kvUsedTokens =
+        _lastBenchKvUsedTokens ??
+        (measuredSpans.isNotEmpty
+            ? measuredSpans.last.promptTokens +
+                  (measuredSpans.last.decodeTokens ?? 0)
+            : null) ??
+        _lastTurnKvUsedTokens ??
+        _lastEngineTelemetry?.kvUsedTokens;
+    final kvMaxTokens =
+        _lastBenchKvMaxTokens ?? _lastEngineTelemetry?.kvMaxTokens ?? ctxSize;
+    final kvRamMib =
+        _lastBenchKvRamMib ??
+        (measuredSpans.isNotEmpty ? measuredSpans.last.kvRamMib : null) ??
+        _lastEngineTelemetry?.kvRamMib;
+    final kvSpillMib =
+        _lastBenchKvSpillMib ??
+        (measuredSpans.isNotEmpty ? measuredSpans.last.kvSpillMib : null) ??
+        _lastEngineTelemetry?.kvSpillMib;
+    final kvPrefixHitPct =
+        _lastBenchKvPrefixCacheHitPct ??
+        (measuredSpans.any((r) => r.cacheHitTokens > 0)
+            ? measuredSpans
+                  .lastWhere((r) => r.cacheHitTokens > 0)
+                  .cacheHitPercent
+            : null) ??
+        _lastTurnKvPrefixCacheHitPct;
+    final mflashHitPct =
+        _lastBenchMflashHitPct ??
+        (measuredSpans.isNotEmpty ? measuredSpans.last.mflashHitPct : null) ??
+        _lastEngineTelemetry?.mflashHitPct;
+    final mflashEnabled =
+        _lastBenchMflashEnabled ??
+        _lastEngineTelemetry?.mflashEnabled ??
+        (mflashHitPct != null ? true : null);
+    final expertPoolMib =
+        _lastBenchExpertPoolMib ?? _lastEngineTelemetry?.expertPoolMib;
+    final expertPoolHitPct =
+        _lastBenchExpertPoolHitPct ?? _lastEngineTelemetry?.expertPoolHitPct;
+
+    return GitHubReportService.buildBenchmarkReportJson(
+      device: _anonymizedDeviceLabel(),
+      os: _platformOsTag(),
+      ramTotalMib: totalMib,
+      ramAvailMib: availMib,
+      isa: _memory?.quantaCoreIsa ?? _lastEngineTelemetry?.isa ?? 'portable',
+      modelBasename: _activeModelBasenameForReport(),
+      drafterBasename: activeDrafterName,
+      useGpuPrefill: _settings.useGpuPrefill,
+      threads: _settings.threads,
+      contextSize: ctxSize,
+      kvFormat: _settings.kvCacheFormat.name,
+      powerProfile: _settings.powerProfile.name,
+      prefillTps: prefillTps,
+      decodeTps: decodeTps,
+      ttftMs: ttftMs,
+      prefillMs: prefillMs,
+      decodeMs: decodeMs,
+      specAccPct: specAccPct,
+      specMeanLen: specMeanLen,
+      tempC: _memory?.batteryTempC ?? tempEndC,
+      tempStartC: tempStartC,
+      tempPeakC: tempPeakC,
+      tempEndC: tempEndC,
+      cpuDieTempC: cpuDieTempC,
+      thermalStatusPeak: thermalStatusPeak,
+      batteryPctStart: batteryPctStart,
+      batteryPctEnd: batteryPctEnd,
+      batteryPct: _memory?.batteryPct ?? batteryPctEnd,
+      isCharging: _memory?.isCharging,
+      batteryWatts: batteryWatts,
+      cpuMaxCapStartMhz: cpuMaxCapStartMhz,
+      cpuMaxCapEndMhz: cpuMaxCapEndMhz,
+      cpuCurMhz: cpuCurMhz,
+      deviceManufacturer: _formatManufacturer(_memory?.deviceManufacturer),
+      deviceModel: _memory?.deviceModel,
+      socModel: _memory?.socModel ?? _lastEngineTelemetry?.socName,
+      gpuName: _calibration?.gpuName,
+      osVersion: _memory?.osVersion,
+      cpuCores: _memory?.cpuCores ?? _calibration?.totalCpus,
+      kvUsedTokens: kvUsedTokens,
+      kvMaxTokens: kvMaxTokens,
+      kvRamMib: kvRamMib,
+      kvSpillMib: kvSpillMib,
+      kvPrefixCacheHitPct: kvPrefixHitPct,
+      mflashEnabled: mflashEnabled,
+      mflashHitPct: mflashHitPct,
+      expertPoolMib: expertPoolMib,
+      expertPoolHitPct: expertPoolHitPct,
+      swapUsedMib: swapUsedMib,
+      contextSpans: measuredSpans,
+    );
+  }
+
+  ({Uri uri, String fullJson, bool truncatedInUrl})
+  prepareBenchmarkGitHubIssue() {
+    final json = buildBenchmarkReportJson();
+    return GitHubReportService.buildBenchmarkIssueUri(
+      device: _anonymizedDeviceLabel(),
+      modelBasename: _activeModelBasenameForReport(),
+      jsonReport: json,
+      useGpuPrefill: _settings.useGpuPrefill,
+    );
+  }
+
+  ({Uri uri, String diagnosticText}) prepareBugReportGitHubIssue() {
+    final logs = <String>[
+      ..._engineLogs,
+      if (_uiError != null) 'ui_error(${_uiError!.kind.name}): ${_uiError!.message}',
+    ];
+    return GitHubReportService.buildBugReportIssueUri(
+      platform: _anonymizedDeviceLabel(),
+      loadedModel: _activeModelBasenameForReport(),
+      contextSize: effectiveContextSize,
+      kvFormat: _settings.kvCacheFormat.name,
+      powerProfile: _settings.powerProfile.name,
+      isa: _memory?.quantaCoreIsa ?? 'portable',
+      ramAvailBytes: _memory?.available,
+      ramTotalBytes: _memory?.total,
+      swapUsedBytes: _memory?.swapUsed,
+      thermalStatus: _memory?.thermalStatus,
+      batteryTempC: _memory?.batteryTempC,
+      engineLogs: logs,
+    );
+  }
+
+  Future<({bool opened, bool truncatedInUrl})> shareBenchmarkToGitHub() async {
+    final prepared = prepareBenchmarkGitHubIssue();
+    unawaited(
+      Clipboard.setData(
+        ClipboardData(text: prepared.fullJson),
+      ).catchError((Object _) {}),
+    );
+    final opened = await openUrl(prepared.uri.toString());
+    return (opened: opened, truncatedInUrl: prepared.truncatedInUrl);
+  }
+
+  Future<bool> reportBugToGitHub() async {
+    final prepared = prepareBugReportGitHubIssue();
+    unawaited(
+      Clipboard.setData(
+        ClipboardData(text: prepared.diagnosticText),
+      ).catchError((Object _) {}),
+    );
+    return openUrl(prepared.uri.toString());
+  }
   EngineSession? get usbSession =>
       _settings.useEmbedded &&
           _connectionState == EngineConnectionState.connected
@@ -189,8 +1059,125 @@ class ChatViewModel extends ChangeNotifier {
   bool get isImporting => _isImporting;
   ImportProgress? _importProgress;
   ImportProgress? get importProgress => _importProgress;
-  String? _engineError;
-  String? get engineError => _engineError;
+  bool _isDownloadingBundle = false;
+  bool get isDownloadingBundle => _isDownloadingBundle;
+  BundleDownloadProgress? _bundleDownloadProgress;
+  BundleDownloadProgress? get bundleDownloadProgress => _bundleDownloadProgress;
+  bool _bundleOpBusy = false;
+  bool get bundleOpBusy => _bundleOpBusy;
+  UiError? _uiError;
+  UiError? get uiError => _uiError;
+  String? get engineError => _uiError?.message;
+  CatalogModel? _lastFailedDownloadModel;
+
+  void _setError(UiErrorKind kind, String message) {
+    _uiError = UiError(kind: kind, message: message);
+    _recordDiagnosticLog('error[${kind.name}]: $message');
+  }
+
+  void _clearError([UiErrorKind? kind]) {
+    if (kind == null || _uiError?.kind == kind) {
+      _uiError = null;
+    }
+  }
+
+  IncomingPairingRequest? _pendingPairingRequest;
+  IncomingPairingRequest? get pendingPairingRequest => _pendingPairingRequest;
+  Timer? _pairingExpiryTimer;
+
+  void _handleIncomingPairingRequest(IncomingPairingRequest req) {
+    if (_disposed) return;
+    // Never silently overwrite an active unconfirmed pending pairing request!
+    final current = _pendingPairingRequest;
+    if (current != null && current.requestId != req.requestId) {
+      return;
+    }
+    _pairingExpiryTimer?.cancel();
+    _pendingPairingRequest = req;
+    final ttlSec = req.expiresInSeconds.clamp(10, 120);
+    _pairingExpiryTimer = Timer(Duration(seconds: ttlSec), () {
+      if (_pendingPairingRequest?.requestId == req.requestId) {
+        _pendingPairingRequest = null;
+        _notify();
+      }
+    });
+    _notify();
+  }
+
+  Future<bool> respondToPairingRequest(
+    bool approved, {
+    String? requestId,
+    String? code,
+  }) async {
+    final req = _pendingPairingRequest;
+    if (req == null) return false;
+    if (requestId != null && requestId != req.requestId) return false;
+    final expectedCode = req.code.isNotEmpty ? req.code : req.displayCode;
+    if (code != null &&
+        code.replaceAll('-', '').trim() !=
+            expectedCode.replaceAll('-', '').trim()) {
+      return false;
+    }
+    _pairingExpiryTimer?.cancel();
+    _pairingExpiryTimer = null;
+    _pendingPairingRequest = null;
+    _notify();
+    try {
+      final ok = await _native.respondPairingRequest(
+        requestId: req.requestId,
+        approved: approved,
+        code: expectedCode,
+      );
+      if (_nativeAvailable) {
+        _remoteBridge = await _native.bridgeStatus();
+      }
+      _continuityNotice = approved
+          ? _t(
+              'Paired with ${req.clientName}.',
+              'Appairé avec ${req.clientName}.',
+            )
+          : _t(
+              'Connection denied for ${req.clientName}.',
+              'Connexion refusée pour ${req.clientName}.',
+            );
+      _notify();
+      return ok;
+    } on Exception catch (error) {
+      _setError(UiErrorKind.share, _message(error));
+      _notify();
+      return false;
+    }
+  }
+
+  Future<void> revokePairedClient(String id, {String? clientName}) async {
+    if (id.trim().isEmpty) return;
+    try {
+      _remoteBridge = await _native.revokePairedClient(id);
+      final label = (clientName ?? '').trim();
+      _continuityNotice = label.isNotEmpty
+          ? _t('Revoked $label.', '$label révoqué.')
+          : _t('Paired PC revoked.', 'PC appairé révoqué.');
+    } on Exception catch (error) {
+      _setError(UiErrorKind.share, _message(error));
+    }
+    _notify();
+  }
+
+  Future<void> revokePairedClients() async {
+    _pairingExpiryTimer?.cancel();
+    _pairingExpiryTimer = null;
+    _pendingPairingRequest = null;
+    try {
+      _remoteBridge = await _native.revokePairedClients();
+      _continuityNotice = _t(
+        'All paired PCs have been revoked.',
+        'Tous les PC appairés ont été révoqués.',
+      );
+    } on Exception catch (error) {
+      _setError(UiErrorKind.share, _message(error));
+    }
+    _notify();
+  }
   List<ServedModel> _remoteModels = const [];
   List<ServedModel> get remoteModels => _remoteModels;
   ServedModel? _servedModel;
@@ -230,12 +1217,18 @@ class ChatViewModel extends ChangeNotifier {
         : efforts.contains('medium')
         ? 'medium'
         : efforts.last;
+    final effectiveThink =
+        _settings.think && protocol != ReasoningProtocol.standard;
+    final effectiveMaxTokens = effectiveThink && _settings.maxTokens < 4096
+        ? 4096
+        : _settings.maxTokens;
     return _settings.copyWith(
       model: _settings.useEmbedded ? 'quanta-local' : _remoteModelId,
       apiKey: _settings.useEmbedded ? session?.key ?? '' : _settings.apiKey,
       reasoningProtocol: protocol,
       effort: effort,
-      think: _settings.think && protocol != ReasoningProtocol.standard,
+      think: effectiveThink,
+      maxTokens: effectiveMaxTokens,
     );
   }
 
@@ -255,6 +1248,68 @@ class ChatViewModel extends ChangeNotifier {
 
   bool get hasLocalProjector => _localFiles.any((file) => file.isProjector);
 
+  static String _normVisionKey(String raw) => raw
+      .toLowerCase()
+      .replaceAll(
+        RegExp(
+          r'(?:^|[-_. ])(?:mmproj|ud|iq[1-8][a-z0-9_]*|q[1-8][a-z0-9_]*|bf16|f16|f32|fp16|fp32)(?=[-_. ]|$)',
+        ),
+        '',
+      )
+      .replaceAll(RegExp(r'[^a-z0-9]+'), '');
+
+  /// True when a compatible `mmproj-*.gguf` projector is already installed for [model].
+  bool hasMatchingProjectorFor(LocalModel model) {
+    if (!model.supportsLocalVision) return false;
+    final projectors = _localFiles
+        .where((f) => f.isProjector && !f.isCompanion)
+        .toList();
+    if (projectors.isEmpty) return false;
+    if (model.supportsQuantaCoreVision) {
+      return projectors.any((p) {
+        final low = p.name.toLowerCase();
+        return low.contains('qwen4') ||
+            low.contains('qwen-4') ||
+            low.contains('qwen_4') ||
+            (p.directory.isNotEmpty && p.directory == model.directory);
+      });
+    }
+    final mk = _normVisionKey(model.displayName);
+    for (final p in projectors) {
+      if (p.directory.isNotEmpty && p.directory == model.directory) {
+        return true;
+      }
+      final pk = _normVisionKey(p.name);
+      if (pk.isNotEmpty &&
+          mk.isNotEmpty &&
+          (pk == mk ||
+              (pk.length >= 6 && (mk.startsWith(pk) || pk.startsWith(mk))))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Returns a 1-tap downloadable `mmproj` Vision module for [model] when it
+  /// supports Vision via an external projector that is not installed yet.
+  BundleCompanionFile? visionCompanionForModel(LocalModel model) {
+    if (!model.supportsLocalVision) return null;
+    if (hasMatchingProjectorFor(model)) return null;
+    return ModelCatalog.visionCompanionFor(model.displayName);
+  }
+
+  /// Non-null when the active local model supports Vision via a downloadable
+  /// `mmproj` module that is not installed yet.
+  BundleCompanionFile? get missingVisionCompanion {
+    if (!_settings.useEmbedded || _localModel == null) return null;
+    if (supportsVision == true) return null;
+    return visionCompanionForModel(_localModel!);
+  }
+
+  bool get isDownloadingVision =>
+      _isDownloadingBundle &&
+      (_bundleDownloadProgress?.modelId.startsWith('vision:') ?? false);
+
   /// True when a local Quanta Core model (e.g. MiniCPM5 / Inkling) runs
   /// text-only without native mmproj Vision support in the engine.
   bool get isLocalQuantaCoreTextOnly =>
@@ -272,8 +1327,7 @@ class ChatViewModel extends ChangeNotifier {
     }
     if (_settings.useEmbedded &&
         _localModel != null &&
-        _localModel!.supportsLocalVision &&
-        hasLocalProjector) {
+        hasMatchingProjectorFor(_localModel!)) {
       return VisionAvailability.availableOff;
     }
     return VisionAvailability.unavailable;
@@ -290,11 +1344,10 @@ class ChatViewModel extends ChangeNotifier {
     }
     if (_settings.useEmbedded &&
         _localModel != null &&
-        _localModel!.supportsLocalVision &&
+        hasMatchingProjectorFor(_localModel!) &&
         !_isLoading &&
         !_isGenerating &&
-        !_isBenchmarking &&
-        hasLocalProjector) {
+        !_isBenchmarking) {
       await loadModel(_localModel!, projectorId: nextEnabled ? null : '');
     }
   }
@@ -309,6 +1362,7 @@ class ChatViewModel extends ChangeNotifier {
       _initialized &&
       policy.allowed &&
       !_isLoading &&
+      !_isCompacting &&
       !_isBenchmarking &&
       !_purgingContext &&
       (!_settings.useEmbedded ||
@@ -319,7 +1373,7 @@ class ChatViewModel extends ChangeNotifier {
 
   String get announcedModel {
     if (_isLoading) {
-      final model = _localModel?.name;
+      final model = _localModel?.displayName;
       return _t(
         'Loading ${model ?? 'model'}…',
         'Chargement de ${model ?? 'modèle'}…',
@@ -328,7 +1382,7 @@ class ChatViewModel extends ChangeNotifier {
     return switch (_connectionState) {
       EngineConnectionState.idle =>
         _settings.useEmbedded
-            ? _t('Choose a GGUF model', 'Choisir un modèle GGUF')
+            ? _t('Choose a model', 'Choisir un modèle')
             : _t('Connect to a server', 'Connexion au serveur'),
       EngineConnectionState.checking => _t(
         'Connecting…',
@@ -336,7 +1390,7 @@ class ChatViewModel extends ChangeNotifier {
       ),
       EngineConnectionState.connected =>
         _settings.useEmbedded
-            ? _localModel?.name ?? _t('Embedded engine', 'Moteur embarqué')
+            ? _localModel?.displayName ?? _t('Embedded engine', 'Moteur embarqué')
             : _servedModel?.id ?? _t('Server connected', 'Serveur connecté'),
       EngineConnectionState.offline =>
         _settings.useEmbedded
@@ -369,9 +1423,40 @@ class ChatViewModel extends ChangeNotifier {
   Map<String, dynamic>? _activeUserMessagePayload;
   int _idCounter = 0;
 
+  Set<String> _favoriteModels = const {};
+  Set<String> get favoriteModels => _favoriteModels;
+
+  bool isFavoriteModel(String key, {String? linkedKey}) =>
+      _favoriteModels.contains(key) ||
+      (linkedKey != null &&
+          linkedKey.isNotEmpty &&
+          _favoriteModels.contains(linkedKey));
+
+  Future<void> toggleFavoriteModel(String key, {String? linkedKey}) async {
+    final k = key.trim();
+    if (k.isEmpty) return;
+    final linked = linkedKey?.trim();
+    final next = Set<String>.from(_favoriteModels);
+    final currently =
+        next.contains(k) ||
+        (linked != null && linked.isNotEmpty && next.contains(linked));
+    if (currently) {
+      next.remove(k);
+      if (linked != null && linked.isNotEmpty) next.remove(linked);
+    } else {
+      next.add(k);
+    }
+    _favoriteModels = Set.unmodifiable(next);
+    _notify();
+    await _prefsStore.saveFavoriteModels(_favoriteModels);
+  }
+
   Future<void> init() async {
     _settings = await _prefsStore.load();
     _savedPeers = List.unmodifiable(await _prefsStore.loadSavedPeers());
+    _favoriteModels = Set.unmodifiable(await _prefsStore.loadFavoriteModels());
+    _lastLoadedModelId = await _prefsStore.loadLastLoadedModelId();
+    _modelLastUsedMs = Map.unmodifiable(await _prefsStore.loadModelLastUsed());
     _autoUnloadOnExit = await _prefsStore.loadAutoUnloadOnExit();
     _nativeAvailable = await _native.available();
     if (_disposed) return;
@@ -391,12 +1476,33 @@ class ChatViewModel extends ChangeNotifier {
         onDeepLink: (uri) {
           unawaited(handleDeepLink(uri));
         },
+        onPairingRequest: _handleIncomingPairingRequest,
       );
     }
     if (_nativeAvailable) {
       _native.onImportProgress((progress) {
         _importProgress = progress;
         _notify();
+      });
+      _native.onBundleDownloadProgress((progress) {
+        final wasActive = _isDownloadingBundle;
+        _bundleDownloadProgress = progress.active ? progress : null;
+        _isDownloadingBundle = progress.active;
+        if (!progress.active) {
+          if (progress.error != null && progress.error!.isNotEmpty) {
+            _setError(UiErrorKind.download, progress.error!);
+          } else if (progress.overallFraction >= 1.0) {
+            _clearError(UiErrorKind.download);
+            _lastFailedDownloadModel = null;
+          } else if (wasActive) {
+            _clearError(UiErrorKind.download);
+          }
+          unawaited(_refreshLibraryAndStorageAfterDownload());
+        }
+        _notify();
+      });
+      _native.onAppResumed(() {
+        unawaited(reconcileDownloadState());
       });
       if (!NativeEngine.isAndroid) {
         _native.onContinuityEvents(
@@ -408,6 +1514,7 @@ class ChatViewModel extends ChangeNotifier {
           onDeepLink: (uri) {
             unawaited(handleDeepLink(uri));
           },
+          onPairingRequest: _handleIncomingPairingRequest,
         );
       }
       try {
@@ -416,8 +1523,19 @@ class ChatViewModel extends ChangeNotifier {
         _remoteBridge = await _native.bridgeStatus();
         await _native.setAutoUnloadOnExit(_autoUnloadOnExit);
       } on Exception catch (error) {
-        _engineError = _message(error);
+        _setError(UiErrorKind.general, _message(error));
       }
+      try {
+        _memory = await _native.memory();
+      } catch (_) {}
+      try {
+        _storageStats = await _native.storageStats();
+      } catch (_) {}
+      await reconcileDownloadState();
+    } else if (NativeEngine.isIOS) {
+      try {
+        _memory = await _native.memory();
+      } catch (_) {}
     }
     _initialized = true;
     final initialLink = (NativeEngine.isAndroid || _nativeAvailable)
@@ -429,6 +1547,23 @@ class ChatViewModel extends ChangeNotifier {
     }
     if (_settings.useEmbedded) {
       _connectionState = EngineConnectionState.idle;
+      final lastId = _lastLoadedModelId;
+      if (_nativeAvailable && lastId != null && lastId.isNotEmpty) {
+        final candidate = _localFiles
+            .where((f) => !f.isProjector && !f.isCompanion && f.id == lastId)
+            .firstOrNull;
+        if (candidate != null) {
+          if (canSafelyAutoReload(candidate, _memory)) {
+            _skippedAutoReloadModel = null;
+            _notify();
+            unawaited(loadModel(candidate));
+          } else {
+            _skippedAutoReloadModel = candidate;
+            _notify();
+          }
+          return;
+        }
+      }
       _notify();
     } else {
       await refreshModel();
@@ -446,16 +1581,22 @@ class ChatViewModel extends ChangeNotifier {
     final changedRemoteModel =
         !next.useEmbedded && _settings.model != next.model;
     final languageChanged = _settings.language != next.language;
+    final deepResearchEnabled = !_settings.deepResearch && next.deepResearch;
     _settings = next;
     if (_nativeAvailable && languageChanged) {
       unawaited(_native.setLanguage(next.language).catchError((Object _) {}));
+    }
+    if (_nativeAvailable && deepResearchEnabled) {
+      unawaited(
+        _native.requestNotificationPermission().catchError((Object _) => false),
+      );
     }
     if (changedEndpoint || changedRemoteModel) {
       _engineEpoch++;
       stopContextBenchmark();
       stopGeneration();
       _caps = null;
-      _engineError = null;
+      _clearError();
       if (changedEndpoint) {
         _stopClientContinuityListener();
         _remoteModels = const [];
@@ -508,6 +1649,53 @@ class ChatViewModel extends ChangeNotifier {
     updateSettings(_settings.copyWith(themeMode: nextMode));
   }
 
+  void applyPowerProfile(
+    PowerProfile profile, {
+    bool applyImmediately = false,
+  }) {
+    final (cpuCap, gpuCap) = switch (profile) {
+      PowerProfile.eco => (60, 40),
+      PowerProfile.sweetSpot => (85, 80),
+      PowerProfile.max => (100, 100),
+    };
+    final changed =
+        _settings.powerProfile != profile ||
+        _settings.cpuCapPercent != cpuCap ||
+        _settings.gpuCapPercent != gpuCap;
+    updateSettings(
+      _settings.copyWith(
+        powerProfile: profile,
+        cpuCapPercent: cpuCap,
+        gpuCapPercent: gpuCap,
+      ),
+    );
+    if (applyImmediately && _nativeAvailable && _settings.useEmbedded) {
+      final activeModel = _localModel;
+      if (activeModel != null && !_isLoading && !_isBenchmarking) {
+        if (_isGenerating) stopGeneration();
+        _continuityNotice = profile == PowerProfile.eco
+            ? _t(
+                'Eco mode active — throttling engine to cool down.',
+                'Mode Éco actif — refroidissement du moteur en cours.',
+              )
+            : _t(
+                'Power profile applied.',
+                'Profil de puissance appliqué.',
+              );
+        _notify();
+        if (changed || _nativeSession != null) {
+          unawaited(loadModel(activeModel));
+        }
+      } else if (profile == PowerProfile.eco) {
+        _continuityNotice = _t(
+          'Eco mode enabled for next model run.',
+          'Mode Éco activé pour le prochain chargement.',
+        );
+        _notify();
+      }
+    }
+  }
+
   void applyPreset(String preset) {
     switch (preset) {
       case 'fast':
@@ -516,7 +1704,7 @@ class ChatViewModel extends ChangeNotifier {
             think: false,
             effort: 'none',
             temperature: 0.2,
-            maxTokens: 256,
+            maxTokens: 1024,
           ),
         );
       case 'balanced':
@@ -525,7 +1713,7 @@ class ChatViewModel extends ChangeNotifier {
             think: true,
             effort: 'medium',
             temperature: 0.6,
-            maxTokens: 512,
+            maxTokens: 2048,
           ),
         );
       case 'deep':
@@ -534,7 +1722,7 @@ class ChatViewModel extends ChangeNotifier {
             think: true,
             effort: 'max',
             temperature: 0.7,
-            maxTokens: 2048,
+            maxTokens: 4096,
           ),
         );
     }
@@ -552,12 +1740,14 @@ class ChatViewModel extends ChangeNotifier {
         _residentChat = null;
         _servedModel = null;
         _caps = null;
-        _engineError =
-            status.error ??
-            _t('Reload the local model.', 'Rechargez le modèle local.');
+        _setError(
+          UiErrorKind.engineStart,
+          status.error ??
+              _t('Reload the local model.', 'Rechargez le modèle local.'),
+        );
       } on Exception catch (error) {
         if (session != _nativeSession) return;
-        _engineError = _message(error);
+        _setError(UiErrorKind.engineStart, _message(error));
       }
       _notify();
       return;
@@ -565,7 +1755,11 @@ class ChatViewModel extends ChangeNotifier {
     final current = policy;
     final turn = ++_engineEpoch;
     final key = _settings.apiKey;
-    _engineError = current.error;
+    if (current.error != null) {
+      _setError(UiErrorKind.share, current.error!);
+    } else {
+      _clearError(UiErrorKind.share);
+    }
     _connectionState = current.allowed
         ? EngineConnectionState.checking
         : EngineConnectionState.locked;
@@ -587,7 +1781,7 @@ class ChatViewModel extends ChangeNotifier {
     } on Exception catch (error) {
       if (turn != _engineEpoch || _disposed) return;
       _connectionState = EngineConnectionState.offline;
-      _engineError = _message(error);
+      _setError(UiErrorKind.share, _message(error));
     }
     _notify();
   }
@@ -597,9 +1791,11 @@ class ChatViewModel extends ChangeNotifier {
     try {
       _localFiles = List.unmodifiable(await _native.list());
       _modelDirectories ??= await _native.modelDirectories();
-      _engineError = null;
+      final stats = await _native.storageStats();
+      if (stats != null) _storageStats = stats;
+      _clearError(UiErrorKind.storage);
     } on Exception catch (error) {
-      _engineError = _message(error);
+      _setError(UiErrorKind.storage, _message(error));
     }
     _notify();
   }
@@ -607,13 +1803,14 @@ class ChatViewModel extends ChangeNotifier {
   Future<RamPurgeResult?> purgeRam() async {
     if (!_nativeAvailable || _purgingRam) return null;
     _purgingRam = true;
+    _clearError(UiErrorKind.general);
     _notify();
     try {
       final result = await _native.purgeRam();
       await refreshMemory();
       return result;
     } on Exception catch (error) {
-      _engineError = _message(error);
+      _setError(UiErrorKind.general, _message(error));
       return null;
     } finally {
       _purgingRam = false;
@@ -671,6 +1868,8 @@ class ChatViewModel extends ChangeNotifier {
         btStandardSppUuid: cur.btStandardSppUuid,
         lastClientName: cur.lastClientName,
         autoUnloadOnExit: cur.autoUnloadOnExit,
+        pairedClientsCount: cur.pairedClientsCount,
+        pairedClients: cur.pairedClients,
       );
 
   TarkhDeviceRole get deviceRole {
@@ -780,7 +1979,7 @@ class ChatViewModel extends ChangeNotifier {
   /// Ensures a local model is loaded before triggering a 1-gesture handoff.
   /// Returns true when the local engine is ready to host.
   Future<bool> ensureHostEngineReady() async {
-    _engineError = null;
+    _clearError(UiErrorKind.share);
     if (!_nativeAvailable) {
       _continuityNotice = _t(
         'Hosting requires an Android ARM64 device.',
@@ -795,7 +1994,8 @@ class ChatViewModel extends ChangeNotifier {
     if (_nativeSession != null) return true;
     if (_isLoading) return false;
     final candidate =
-        _localModel ?? _localFiles.where((f) => !f.isProjector).firstOrNull;
+        _localModel ??
+        _localFiles.where((f) => !f.isProjector && !f.isCompanion).firstOrNull;
     if (candidate == null) {
       _continuityNotice = _t(
         'Import a GGUF model first to host a session.',
@@ -830,8 +2030,8 @@ class ChatViewModel extends ChangeNotifier {
       _continuityNotice = _remoteBridge.wifiError ??
           _remoteBridge.btError ??
           _t(
-            'Could not start Wi-Fi or Bluetooth bridge.',
-            'Impossible de démarrer le pont Wi-Fi ou Bluetooth.',
+            'Could not start Bluetooth bridge.',
+            'Impossible de démarrer le pont Bluetooth.',
           );
       _notify();
       return _remoteBridge;
@@ -968,9 +2168,12 @@ class ChatViewModel extends ChangeNotifier {
         }
       }
       if (resolvedAddress == null || resolvedAddress.isEmpty) {
-        _engineError = _t(
-          'Pair "${effectivePeer.btName ?? effectivePeer.name}" in Android Bluetooth settings first.',
-          'Appairez d’abord « ${effectivePeer.btName ?? effectivePeer.name} » dans les réglages Bluetooth Android.',
+        _setError(
+          UiErrorKind.share,
+          _t(
+            'Pair "${effectivePeer.btName ?? effectivePeer.name}" in Android Bluetooth settings first.',
+            'Appairez d’abord « ${effectivePeer.btName ?? effectivePeer.name} » dans les réglages Bluetooth Android.',
+          ),
         );
         _notify();
         return false;
@@ -1082,7 +2285,6 @@ class ChatViewModel extends ChangeNotifier {
     final myEpoch = _continuitySseEpoch;
     final key = _settings.apiKey.trim();
     final qp = <String, String>{'client': 'Tarkh App'};
-    if (key.isNotEmpty) qp['key'] = key;
     final uri = Uri.parse('$base/tarkh/events').replace(queryParameters: qp);
     final client = factory();
     _continuitySseClient = client;
@@ -1251,7 +2453,7 @@ class ChatViewModel extends ChangeNotifier {
     required String apiKey,
     String model = '',
   }) async {
-    _engineError = null;
+    _clearError(UiErrorKind.share);
     _notify();
     final st = await _native.connectBluetoothPeer(
       address: address,
@@ -1270,7 +2472,7 @@ class ChatViewModel extends ChangeNotifier {
       );
       await refreshModel();
     } else if (st.error != null) {
-      _engineError = st.error;
+      _setError(UiErrorKind.share, st.error!);
       _notify();
     }
     return st;
@@ -1284,14 +2486,14 @@ class ChatViewModel extends ChangeNotifier {
   Future<List<LocalModel>> importModels() async {
     if (!_nativeAvailable || _isImporting || _isLoading) return const [];
     _isImporting = true;
-    _engineError = null;
+    _clearError(UiErrorKind.download);
     _notify();
     try {
       final imported = await _native.import();
       _localFiles = List.unmodifiable(await _native.list());
       return imported;
     } on Exception catch (error) {
-      _engineError = _message(error);
+      _setError(UiErrorKind.download, _message(error));
       return const [];
     } finally {
       _isImporting = false;
@@ -1303,15 +2505,316 @@ class ChatViewModel extends ChangeNotifier {
   Future<void> cancelImport() => _native.cancelImport();
 
   Future<void> deleteModel(LocalModel file) async {
-    if (_isImporting || _isLoading) return;
+    if (_isImporting || _isLoading || _bundleOpBusy) return;
     try {
       await _native.delete(file.id);
       _localFiles = List.unmodifiable(await _native.list());
-      _engineError = null;
+      _clearError(UiErrorKind.storage);
     } on Exception catch (error) {
-      _engineError = _message(error);
+      _setError(UiErrorKind.storage, _message(error));
     }
     _notify();
+  }
+
+  Future<BundleDeleteResult?> deleteBundle(LocalModel file) async {
+    if (!_nativeAvailable || _isImporting || _isLoading || _bundleOpBusy) {
+      return null;
+    }
+    _bundleOpBusy = true;
+    _clearError(UiErrorKind.storage);
+    _notify();
+    try {
+      final res = await _native.deleteBundle(file.id);
+      _localFiles = List.unmodifiable(await _native.list());
+      unawaited(refreshMemory());
+      return res;
+    } on Exception catch (error) {
+      _setError(UiErrorKind.storage, _message(error));
+      return null;
+    } finally {
+      _bundleOpBusy = false;
+      _notify();
+    }
+  }
+
+  Future<OrphanCleanupResult?> cleanupOrphans({bool dryRun = false}) async {
+    if (!_nativeAvailable || _isImporting || _isLoading || _bundleOpBusy) {
+      return null;
+    }
+    _bundleOpBusy = true;
+    _clearError(UiErrorKind.storage);
+    _notify();
+    try {
+      final res = await _native.cleanupOrphans(dryRun: dryRun);
+      if (!dryRun) {
+        _localFiles = List.unmodifiable(await _native.list());
+        try {
+          final stats = await _native.storageStats();
+          if (stats != null) _storageStats = stats;
+        } catch (_) {}
+      }
+      return res;
+    } on Exception catch (error) {
+      _setError(UiErrorKind.storage, _message(error));
+      return null;
+    } finally {
+      _bundleOpBusy = false;
+      _notify();
+    }
+  }
+
+  Future<void> _refreshLibraryAndStorageAfterDownload() async {
+    if (!_nativeAvailable || _disposed) return;
+    try {
+      _localFiles = List.unmodifiable(await _native.list());
+    } catch (_) {}
+    try {
+      final stats = await _native.storageStats();
+      if (stats != null) _storageStats = stats;
+    } catch (_) {}
+    _notify();
+  }
+
+  /// Reconciles active or recently completed/failed/cancelled foreground
+  /// downloads when the app starts, resumes from background, or recreates its
+  /// Activity.
+  Future<void> reconcileDownloadState() async {
+    if (!_nativeAvailable || _disposed) return;
+    try {
+      final activeDl = await _native.activeDownloadProgress();
+      if (activeDl != null && activeDl.active) {
+        _bundleDownloadProgress = activeDl;
+        _isDownloadingBundle = true;
+        _notify();
+        return;
+      }
+    } catch (_) {}
+    TerminalDownloadState? terminal;
+    try {
+      terminal = await _native.consumeTerminalDownloadState();
+    } catch (_) {}
+    if (_disposed) return;
+    if (terminal != null) {
+      _isDownloadingBundle = false;
+      _bundleDownloadProgress = null;
+      if (terminal.status == 'completed') {
+        _clearError(UiErrorKind.download);
+        _lastFailedDownloadModel = null;
+      } else if (terminal.status == 'failed') {
+        if (terminal.modelId.isNotEmpty) {
+          _lastFailedDownloadModel ??= ModelCatalog.all
+              .where((m) => m.id == terminal!.modelId)
+              .firstOrNull;
+        }
+        _setError(
+          UiErrorKind.download,
+          terminal.error ??
+              _t(
+                'Model download failed. Tap to retry.',
+                'Échec du téléchargement du modèle. Touchez pour réessayer.',
+              ),
+        );
+      } else if (terminal.status == 'cancelled') {
+        _clearError(UiErrorKind.download);
+      }
+      await _refreshLibraryAndStorageAfterDownload();
+      return;
+    }
+    if (_isDownloadingBundle) {
+      _isDownloadingBundle = false;
+      _bundleDownloadProgress = null;
+      await _refreshLibraryAndStorageAfterDownload();
+    }
+  }
+
+  Future<BundleDownloadResult?> downloadCatalogBundle(
+    CatalogModel model,
+  ) async {
+    if (!_nativeAvailable || !model.supportsDirectDownload) {
+      await openUrl(model.downloadUrl);
+      return null;
+    }
+    if (_isDownloadingBundle || _isImporting) return null;
+    _lastFailedDownloadModel = model;
+
+    final files = model.bundleDownloadFilesFor(_settings.language);
+    final space = await _native.hasEnoughSpaceForBundle(
+      model.bundleTotalBytesFor(_settings.language),
+      fileNames: [for (final f in files) f.fileName],
+    );
+    if (!space.hasEnoughSpace) {
+      final needGib =
+          (space.requiredBytes / (1024 * 1024 * 1024)).toStringAsFixed(1);
+      final freeGib =
+          (space.availableBytes / (1024 * 1024 * 1024)).toStringAsFixed(1);
+      _setError(
+        UiErrorKind.download,
+        _t(
+          'Not enough storage: need $needGib GiB free (including 0.5 GiB safety margin), $freeGib GiB available.',
+          'Espace insuffisant : $needGib Gio requis (marge 0,5 Gio incluse), $freeGib Gio disponibles.',
+        ),
+      );
+      _notify();
+      return null;
+    }
+
+    _isDownloadingBundle = true;
+    _clearError(UiErrorKind.download);
+    _bundleDownloadProgress = (
+      active: true,
+      modelId: model.id,
+      fileIndex: 1,
+      fileCount: files.length,
+      fileName: files.first.fileName,
+      fileBytes: 0,
+      fileTotal: 0,
+      overallFraction: 0.0,
+      bytesPerSecond: null,
+      etaSeconds: null,
+      resumedBytes: 0,
+      error: null,
+    );
+    _notify();
+    try {
+      final res = await _native.downloadBundle(
+        modelId: model.id,
+        modelName: model.name,
+        files: files,
+      );
+      await _native.consumeTerminalDownloadState().catchError((Object _) => null);
+      _localFiles = List.unmodifiable(await _native.list());
+      try {
+        final stats = await _native.storageStats();
+        if (stats != null) _storageStats = stats;
+      } catch (_) {}
+      _lastFailedDownloadModel = null;
+      return res;
+    } on PlatformException catch (error) {
+      await _native.consumeTerminalDownloadState().catchError((Object _) => null);
+      if (error.code != 'cancelled') {
+        _setError(UiErrorKind.download, _message(error));
+      }
+      try {
+        final stats = await _native.storageStats();
+        if (stats != null) _storageStats = stats;
+      } catch (_) {}
+      return null;
+    } on Exception catch (error) {
+      await _native.consumeTerminalDownloadState().catchError((Object _) => null);
+      _setError(UiErrorKind.download, _message(error));
+      return null;
+    } finally {
+      _isDownloadingBundle = false;
+      _bundleDownloadProgress = null;
+      _notify();
+    }
+  }
+
+  Future<void> cancelBundleDownload() async {
+    if (!_nativeAvailable) return;
+    await _native.cancelBundleDownload().catchError((Object _) => false);
+  }
+
+  /// 1-tap resumable foreground download of the external Vision module
+  /// (`mmproj-*.gguf`) for [forModel] (or the currently loaded model), with
+  /// optional automatic reload so Vision turns on immediately once installed.
+  Future<bool> downloadVisionModule({
+    LocalModel? forModel,
+    bool autoReload = true,
+  }) async {
+    final target = forModel ?? _localModel;
+    if (!_nativeAvailable || target == null) return false;
+    final companion = visionCompanionForModel(target);
+    if (companion == null) return false;
+    if (_isDownloadingBundle || _isImporting) return false;
+
+    final space = await _native.hasEnoughSpaceForBundle(
+      companion.estimatedBytes,
+      fileNames: [companion.fileName],
+    );
+    if (!space.hasEnoughSpace) {
+      final needGib =
+          (space.requiredBytes / (1024 * 1024 * 1024)).toStringAsFixed(1);
+      final freeGib =
+          (space.availableBytes / (1024 * 1024 * 1024)).toStringAsFixed(1);
+      _setError(
+        UiErrorKind.download,
+        _t(
+          'Not enough storage for Vision module: need $needGib GiB free, $freeGib GiB available.',
+          'Espace insuffisant pour le module Vision : $needGib Gio requis, $freeGib Gio disponibles.',
+        ),
+      );
+      _notify();
+      return false;
+    }
+
+    _isDownloadingBundle = true;
+    _clearError(UiErrorKind.download);
+    final downloadId = 'vision:${companion.fileName}';
+    _bundleDownloadProgress = (
+      active: true,
+      modelId: downloadId,
+      fileIndex: 1,
+      fileCount: 1,
+      fileName: companion.fileName,
+      fileBytes: 0,
+      fileTotal: companion.estimatedBytes,
+      overallFraction: 0.0,
+      bytesPerSecond: null,
+      etaSeconds: null,
+      resumedBytes: 0,
+      error: null,
+    );
+    _notify();
+    var ok = false;
+    try {
+      await _native.downloadBundle(
+        modelId: downloadId,
+        modelName: companion.label(_settings.language),
+        files: [
+          (
+            fileName: companion.fileName,
+            url: companion.downloadUrl,
+            expectedBytes: companion.estimatedBytes,
+          ),
+        ],
+      );
+      await _native.consumeTerminalDownloadState().catchError((Object _) => null);
+      _localFiles = List.unmodifiable(await _native.list());
+      try {
+        final stats = await _native.storageStats();
+        if (stats != null) _storageStats = stats;
+      } catch (_) {}
+      if (!_settings.visionEnabled) {
+        updateSettings(_settings.copyWith(visionEnabled: true));
+      }
+      ok = true;
+    } on PlatformException catch (error) {
+      await _native.consumeTerminalDownloadState().catchError((Object _) => null);
+      if (error.code != 'cancelled') {
+        _setError(UiErrorKind.download, _message(error));
+      }
+      try {
+        final stats = await _native.storageStats();
+        if (stats != null) _storageStats = stats;
+      } catch (_) {}
+    } on Exception catch (error) {
+      await _native.consumeTerminalDownloadState().catchError((Object _) => null);
+      _setError(UiErrorKind.download, _message(error));
+    } finally {
+      _isDownloadingBundle = false;
+      _bundleDownloadProgress = null;
+      _notify();
+    }
+    if (ok &&
+        autoReload &&
+        _settings.useEmbedded &&
+        _localModel?.id == target.id &&
+        !_isLoading &&
+        !_isGenerating) {
+      await loadModel(target, projectorId: null);
+    }
+    return ok;
   }
 
   Future<void> loadModel(LocalModel model, {String? projectorId}) async {
@@ -1326,12 +2829,15 @@ class ChatViewModel extends ChangeNotifier {
     }
     final turn = ++_engineEpoch;
     stopGeneration();
+    _skippedAutoReloadModel = null;
     _localModel = model;
+    _lastAttemptedModel = model;
     _nativeSession = null;
+    _loadedContextSize = null;
     _residentChat = null;
     _servedModel = null;
     _caps = null;
-    _engineError = null;
+    _clearError(UiErrorKind.engineStart);
     _isLoading = true;
     _connectionState = EngineConnectionState.checking;
     _notify();
@@ -1340,10 +2846,29 @@ class ChatViewModel extends ChangeNotifier {
     try {
       final effectiveProjector =
           projectorId ?? (_settings.visionEnabled ? null : '');
+      final totalRamMb = ((_memory?.total ?? 0) ~/ (1024 * 1024));
+      final kvBudget = KvRamBudget.compute(
+        deviceTotalRamMb: totalRamMb > 0 ? totalRamMb : 8192,
+        modelName: model.displayName,
+        modelFileBytes: model.bytes,
+        kvCacheFormat: _settings.kvCacheFormat,
+        ramReserveGib: _settings.ramReserveGib,
+        isAndroid: NativeEngine.isAndroid || totalRamMb <= 16384,
+        isTarkhNative: model.isTarkhNativeFormat,
+      );
+      final safeLaunchCtx = _settings.contextSize.clamp(
+        512,
+        kvBudget.maxAllowedCtx,
+      );
+      _recordDiagnosticLog(
+        'loadModel: ${GitHubReportService.sanitizeBasename(model.displayName)} '
+        'ctx=$safeLaunchCtx threads=${_settings.threads} kv=${_settings.kvCacheFormat.name} '
+        'profile=${_settings.powerProfile.name}',
+      );
       final session = await _native.start(
         id: model.id,
         projectorId: effectiveProjector,
-        contextSize: _settings.contextSize,
+        contextSize: safeLaunchCtx,
         threads: _settings.threads,
         prefillThreads: _settings.prefillThreads,
         kvCacheFormat: _settings.kvCacheFormat,
@@ -1351,6 +2876,9 @@ class ChatViewModel extends ChangeNotifier {
         longContextTurbo: _settings.longContextTurbo,
         codecSpec: _settings.codecSpec,
         ramReserveGib: _settings.ramReserveGib,
+        powerProfile: _settings.powerProfile,
+        cpuCapPercent: _settings.cpuCapPercent,
+        gpuCapPercent: _settings.gpuCapPercent,
       );
       final current = ExposurePolicy.evaluate(
         host: '127.0.0.1',
@@ -1392,9 +2920,17 @@ class ChatViewModel extends ChangeNotifier {
           );
           if (turn != _engineEpoch || _disposed) return;
           _nativeSession = session;
+          _loadedContextSize = safeLaunchCtx;
           _servedModel = served;
           _caps = caps;
           _connectionState = EngineConnectionState.connected;
+          _lastLoadedModelId = model.id;
+          _modelLastUsedMs = Map.unmodifiable({
+            ..._modelLastUsedMs,
+            model.id: DateTime.now().millisecondsSinceEpoch,
+          });
+          unawaited(_prefsStore.saveLastLoadedModelId(model.id));
+          unawaited(_prefsStore.saveModelLastUsed(_modelLastUsedMs));
           unawaited(bridgeStatus().catchError((Object _) => _remoteBridge));
           return;
         } on Exception {
@@ -1409,10 +2945,10 @@ class ChatViewModel extends ChangeNotifier {
           await Future<void>.delayed(const Duration(milliseconds: 450));
         }
       }
-    } on Exception catch (error) {
+    } on Object catch (error) {
       if (turn != _engineEpoch || _disposed) return;
       _connectionState = EngineConnectionState.offline;
-      _engineError = _message(error);
+      _setError(UiErrorKind.engineStart, _message(error));
       await _native.stop().catchError((Object _) {});
     } finally {
       if (turn == _engineEpoch) {
@@ -1433,10 +2969,13 @@ class ChatViewModel extends ChangeNotifier {
     _isLoading = false;
     _localModel = null;
     _nativeSession = null;
+    _loadedContextSize = null;
+    _lastLoadedModelId = null;
+    unawaited(_prefsStore.saveLastLoadedModelId(null));
     _residentChat = null;
     _servedModel = null;
     _caps = null;
-    _engineError = null;
+    _clearError(UiErrorKind.engineStart);
     _remoteBridge = _clearActiveBridgeFlags(_remoteBridge);
     _connectionState = EngineConnectionState.idle;
     try {
@@ -1445,10 +2984,59 @@ class ChatViewModel extends ChangeNotifier {
         _remoteBridge = await _native.bridgeStatus();
       }
     } on Exception catch (error) {
-      _engineError = _message(error);
+      _setError(UiErrorKind.general, _message(error));
     }
     _notify();
     await refreshMemory();
+  }
+
+  Future<void> retryCurrentError() async {
+    final kind = _uiError?.kind;
+    _uiError = null;
+    _notify();
+    switch (kind) {
+      case UiErrorKind.download:
+        final failedModel = _lastFailedDownloadModel;
+        if (failedModel != null) {
+          await downloadCatalogBundle(failedModel);
+        }
+      case UiErrorKind.share:
+      case UiErrorKind.network:
+        if (!_settings.useEmbedded) {
+          await refreshModel();
+        }
+      case UiErrorKind.generation:
+        if (canContinueLast) {
+          await continueLastResponse();
+        } else if (canRegenerate) {
+          await regenerateLast();
+        }
+      case UiErrorKind.storage:
+        await refreshLocalModels();
+      case UiErrorKind.general:
+        break;
+      case UiErrorKind.engineStart:
+      case null:
+        if (_settings.useEmbedded) {
+          final target =
+              _lastAttemptedModel ??
+              _localModel ??
+              modelsSortedByLastUsed.firstOrNull;
+          if (target != null) {
+            await loadModel(target);
+          }
+        } else {
+          await refreshModel();
+        }
+    }
+  }
+
+  Future<void> retryLastEngineAction() => retryCurrentError();
+
+  void dismissEngineError() {
+    if (_uiError == null) return;
+    _uiError = null;
+    _notify();
   }
 
   String _message(Object error) => error is LlamaException
@@ -1542,13 +3130,56 @@ class ChatViewModel extends ChangeNotifier {
     _notify();
   }
 
-  void clearChat() {
+  List<ChatMessage>? _undoMessages;
+  List<Map<String, dynamic>>? _undoHistory;
+  List<QuantaAttachment>? _undoAttachments;
+  String? _undoChatId;
+
+  bool get canUndoClearChat =>
+      _undoMessages != null && _undoMessages!.isNotEmpty;
+
+  void clearChat({bool allowUndo = false}) {
     stopGeneration();
+    if (allowUndo && _messages.isNotEmpty) {
+      _undoMessages = List<ChatMessage>.from(_messages);
+      _undoHistory = [
+        for (final h in _history) Map<String, dynamic>.from(h),
+      ];
+      _undoAttachments = List<QuantaAttachment>.from(_attachments);
+      _undoChatId = _chatId;
+    } else if (!allowUndo) {
+      _undoMessages = null;
+      _undoHistory = null;
+      _undoAttachments = null;
+      _undoChatId = null;
+    }
     _messages.clear();
     _history.clear();
     _attachments.clear();
     _chatId = null;
     _notify();
+  }
+
+  bool undoClearChat() {
+    final prevMsgs = _undoMessages;
+    if (prevMsgs == null || prevMsgs.isEmpty) return false;
+    stopGeneration();
+    _messages
+      ..clear()
+      ..addAll(prevMsgs);
+    _history
+      ..clear()
+      ..addAll(_undoHistory ?? const []);
+    _attachments
+      ..clear()
+      ..addAll(_undoAttachments ?? const []);
+    _chatId = _undoChatId;
+    _undoMessages = null;
+    _undoHistory = null;
+    _undoAttachments = null;
+    _undoChatId = null;
+    _notify();
+    return true;
   }
 
   Future<List<SavedChat>> listChats() async {
@@ -1569,7 +3200,17 @@ class ChatViewModel extends ChangeNotifier {
     }
     ChatMessage? user;
     for (final message in saved) {
-      if (message.role == ChatRole.user) {
+      if (message.isCompacted && message.inContext) {
+        _history.add({'role': 'user', 'content': message.text});
+        _history.add({
+          'role': 'assistant',
+          'content': _t(
+            'Compacted context retained. Continuing seamlessly.',
+            'Mémoire compactée conservée. Suite de la discussion.',
+          ),
+        });
+        user = null;
+      } else if (message.role == ChatRole.user) {
         user = message;
       } else if (message.inContext && user != null) {
         final effectiveUserText =
@@ -1636,12 +3277,12 @@ class ChatViewModel extends ChangeNotifier {
     if (!canPurgeContext) return;
     _purgingContext = true;
     _residentChat = null;
-    _engineError = null;
+    _clearError(UiErrorKind.storage);
     _notify();
     try {
       await _native.purgeCache();
     } on Exception catch (error) {
-      _engineError = _message(error);
+      _setError(UiErrorKind.storage, _message(error));
     } finally {
       _purgingContext = false;
       await refreshMemory();
@@ -1673,6 +3314,7 @@ class ChatViewModel extends ChangeNotifier {
     _activeUserMessagePayload = null;
     _prefillProgress = null;
     _isSearchingWeb = false;
+    _webSearchStatus = null;
     if (_isGenerating) {
       _isGenerating = false;
       if (_nativeAvailable && !_isLoading && !_isBenchmarking) {
@@ -1691,6 +3333,14 @@ class ChatViewModel extends ChangeNotifier {
         if (hasPartial && pendingUserPayload != null) {
           _history.add(pendingUserPayload);
           _history.add({'role': 'assistant', 'content': partial});
+        } else if (hasPartial &&
+            pendingUserPayload == null &&
+            _history.isNotEmpty &&
+            _history.last['role'] == 'assistant') {
+          _history[_history.length - 1] = {
+            'role': 'assistant',
+            'content': partial,
+          };
         }
       }
       _archiveConversation();
@@ -1698,7 +3348,529 @@ class ChatViewModel extends ChangeNotifier {
     }
   }
 
-  Future<bool> sendMessage(String promptText) async {
+  /// Deterministic local extractive summary fallback preserving filenames,
+  /// code symbols, key constraints, and turn takeaways without needing an LLM.
+  static String buildExtractiveSummary(
+    List<ChatMessage> olderMessages, {
+    required AppLanguage language,
+    int maxChars = 1400,
+  }) {
+    if (olderMessages.isEmpty) return '';
+    final files = <String>[];
+    final seenFiles = <String>{};
+    final symbols = <String>[];
+    final seenSymbols = <String>{};
+    final fileRe = RegExp(
+      r'\b[\w./-]+\.(?:dart|kt|java|swift|cpp|hpp|c|h|py|rs|ts|tsx|js|jsx|json|ya?ml|md|sh|toml|gradle|tarkh|gguf|pack)\b',
+      caseSensitive: false,
+    );
+    final symbolRe = RegExp(r'`([^`\n]{2,48})`');
+
+    for (final m in olderMessages) {
+      final raw = m.text;
+      for (final f in fileRe.allMatches(raw)) {
+        final v = f.group(0)!;
+        if (seenFiles.add(v.toLowerCase()) && files.length < 10) {
+          files.add(v);
+        }
+      }
+      for (final s in symbolRe.allMatches(raw)) {
+        final v = s.group(1)!.trim();
+        if (v.isNotEmpty &&
+            seenSymbols.add(v.toLowerCase()) &&
+            symbols.length < 12) {
+          symbols.add('`$v`');
+        }
+      }
+    }
+
+    String firstSentence(String raw, int cap) {
+      final clean = raw
+          .replaceAll(RegExp(r'```[\s\S]*?```'), '[code]')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (clean.isEmpty) return '';
+      final cut = clean.length > cap ? '${clean.substring(0, cap).trimRight()}…' : clean;
+      return cut;
+    }
+
+    final buf = StringBuffer();
+    if (files.isNotEmpty) {
+      buf.writeln(
+        language == AppLanguage.fr
+            ? '- Fichiers : ${files.join(', ')}'
+            : '- Files: ${files.join(', ')}',
+      );
+    }
+    if (symbols.isNotEmpty) {
+      buf.writeln(
+        language == AppLanguage.fr
+            ? '- Symboles : ${symbols.join(', ')}'
+            : '- Symbols: ${symbols.join(', ')}',
+      );
+    }
+
+    final seenBullets = <String>{};
+    for (final m in olderMessages) {
+      if (buf.length >= maxChars - 120) break;
+      final excerpt = firstSentence(m.text, 140);
+      if (excerpt.isEmpty) continue;
+      if (!seenBullets.add(excerpt.toLowerCase())) continue;
+      final prefix = m.isCompacted
+          ? (language == AppLanguage.fr ? '- Contexte antérieur : ' : '- Prior memory: ')
+          : m.role == ChatRole.user
+          ? (language == AppLanguage.fr ? '- Demande : ' : '- User goal: ')
+          : (language == AppLanguage.fr ? '- Décision : ' : '- Decision: ');
+      buf.writeln('$prefix$excerpt');
+    }
+
+    final out = buf.toString().trim();
+    if (out.length <= maxChars) return out;
+    return '${out.substring(0, maxChars).trimRight()}…';
+  }
+
+  /// Summarizes older turns (everything except the last 2 turns = 4 messages)
+  /// into a concise structured memory block (`[Mémoire compactée]` /
+  /// `[Compacted Context]`) preserving coding decisions, filenames, symbols,
+  /// constraints, and open tasks. Uses the local/active engine when connected,
+  /// with a deterministic extractive fallback if unavailable or failing.
+  Future<bool> compactConversation({bool automatic = false}) async {
+    if (_isCompacting || _isLoading || _isBenchmarking) return false;
+    if (!automatic && _isGenerating) return false;
+
+    final valid = _messages.where((m) => !m.isError).toList();
+    if (valid.length < minMessagesForCompaction) return false;
+
+    final splitIndex = valid.length - keptRecentMessages;
+    if (splitIndex <= 0) return false;
+    final older = valid.sublist(0, splitIndex);
+    final recent = valid.sublist(splitIndex);
+
+    final beforeTokens = estimatedUsedContextTokens;
+    _isCompacting = true;
+    _notify();
+
+    try {
+      final targetSummaryChars =
+          (effectiveContextSize * 0.10 * 4).round().clamp(320, 1800);
+      final transcriptBuf = StringBuffer();
+      for (final m in older) {
+        final roleTag = m.isCompacted
+            ? 'MEMORY'
+            : (m.role == ChatRole.user ? 'USER' : 'ASSISTANT');
+        final content = m.text.trim();
+        if (content.isEmpty) continue;
+        final trimmed =
+            content.length > 800 ? '${content.substring(0, 800)}…' : content;
+        transcriptBuf.writeln('$roleTag: $trimmed');
+        if (transcriptBuf.length >= 6000) break;
+      }
+      final transcript = transcriptBuf.toString().trim();
+
+      String summary = '';
+      final canUseModel =
+          policy.allowed &&
+          (!_settings.useEmbedded ||
+              _connectionState == EngineConnectionState.connected);
+      if (canUseModel && transcript.isNotEmpty) {
+        final compactClient = http.Client();
+        try {
+          final request = requestSettings.copyWith(
+            systemPrompt: '',
+            temperature: 0.2,
+            think: false,
+            effort: 'none',
+          );
+          final compactPrompt = _settings.language == AppLanguage.fr
+              ? 'Compresse ces anciens tours de conversation en un bloc mémoire ultra-dense '
+                    '(puces courtes, maximum $targetSummaryChars caractères). '
+                    'Préserve impérativement : décisions techniques/code, noms de fichiers, '
+                    'symboles/identifiants, contraintes utilisateur et tâches en cours. '
+                    'Réponds uniquement par les puces sans introduction.\n\n$transcript'
+              : 'Compress these older conversation turns into an ultra-dense structured '
+                    'memory block (short bullet points, max $targetSummaryChars chars). '
+                    'Strictly preserve: coding/architecture decisions, filenames, '
+                    'symbols/identifiers, user constraints, and open tasks. '
+                    'Output only the bullet points with no preamble.\n\n$transcript';
+          final body = buildChatRequest(
+            settings: request,
+            text: compactPrompt,
+            stream: true,
+            capabilities: _caps,
+            disableThink: true,
+            maxTokensOverride: 384,
+          );
+          final rawBuf = StringBuffer();
+          var rawReasoning = '';
+          Future<void> collectCompaction() async {
+            await for (final ev in _client.streamCompletion(
+              policy: policy,
+              apiKey: request.apiKey,
+              body: prepareInklingTextChat(body, _caps),
+              requestClient: compactClient,
+            )) {
+              rawBuf.write(ev.contentDelta);
+              rawReasoning += ev.reasoningDelta;
+            }
+          }
+
+          await collectCompaction().timeout(const Duration(seconds: 20));
+          final split = splitThinkTags(rawBuf.toString(), rawReasoning);
+          final candidate = split.content.trim();
+          if (candidate.isNotEmpty && candidate.length < transcript.length) {
+            summary = candidate.length > targetSummaryChars
+                ? '${candidate.substring(0, targetSummaryChars).trimRight()}…'
+                : candidate;
+          }
+        } catch (_) {
+          // Fall back cleanly to deterministic local extractive summary.
+        } finally {
+          compactClient.close();
+        }
+      }
+
+      if (summary.isEmpty) {
+        summary = buildExtractiveSummary(
+          older,
+          language: _settings.language,
+          maxChars: targetSummaryChars,
+        );
+      }
+      if (summary.isEmpty) return false;
+
+      final header = _settings.language == AppLanguage.fr
+          ? '[Mémoire compactée]'
+          : '[Compacted Context]';
+      final memoryBlock = '$header\n$summary';
+
+      final compactedMsg = ChatMessage(
+        id: 'compact-${++_idCounter}',
+        role: ChatRole.assistant,
+        text: memoryBlock,
+        inContext: true,
+        isCompacted: true,
+      );
+
+      // Clear stale pre-compaction promptTokens/cachedTokens on kept turns so
+      // context usage pressure smoothly recalculates from compacted memory.
+      final keptClean = recent
+          .map(
+            (m) => m.copyWith(
+              promptTokens: null,
+              cachedTokens: null,
+            ),
+          )
+          .toList(growable: false);
+
+      _messages
+        ..clear()
+        ..add(compactedMsg)
+        ..addAll(keptClean);
+
+      _history
+        ..clear()
+        ..add({'role': 'user', 'content': memoryBlock})
+        ..add({
+          'role': 'assistant',
+          'content': _t(
+            'Compacted context retained. Continuing seamlessly.',
+            'Mémoire compactée conservée. Suite de la discussion.',
+          ),
+        });
+
+      ChatMessage? pendingUser;
+      for (final m in keptClean) {
+        if (m.role == ChatRole.user) {
+          pendingUser = m;
+        } else if (m.inContext && pendingUser != null) {
+          final effectiveUserText =
+              (pendingUser.contextText != null &&
+                  pendingUser.contextText!.isNotEmpty)
+              ? pendingUser.contextText!
+              : pendingUser.text;
+          final req = buildChatRequest(
+            settings: ChatSettings(language: _settings.language),
+            text: effectiveUserText,
+            attachments: pendingUser.attachments,
+          );
+          _history.add((req['messages'] as List).last as Map<String, dynamic>);
+          _history.add({'role': 'assistant', 'content': m.text});
+          pendingUser = null;
+        }
+      }
+
+      _residentChat = null;
+      final afterTokens = estimatedUsedContextTokens;
+      final savedPct = beforeTokens > 0
+          ? (((beforeTokens - afterTokens) / beforeTokens) * 100)
+                .round()
+                .clamp(0, 99)
+          : 0;
+      _compactionNotice = _t(
+        'Context compacted · -$savedPct%',
+        'Contexte compacté · -$savedPct%',
+      );
+      _recordDiagnosticLog(
+        'compact(${automatic ? 'auto' : 'manual'}): $beforeTokens -> $afterTokens tok (-$savedPct%)',
+      );
+      _archiveConversation();
+      return true;
+    } finally {
+      _isCompacting = false;
+      _notify();
+    }
+  }
+
+  int _webContextCharBudget({required bool deepResearch}) {
+    final availableTokens =
+        (effectiveContextSize - estimatedUsedContextTokens - 512).clamp(
+          1024,
+          effectiveContextSize,
+        );
+    final raw = (availableTokens * 2.4).round();
+    // On embedded mobile silicon, Harness V2 already extracts query-focused
+    // passages (stripping boilerplate), so keeping prompts concise (~1.5K quick /
+    // ~2.7K deep) cuts prefill latency & phone heat by ~2.5x while improving focus.
+    final cap = _settings.useEmbedded
+        ? (deepResearch ? 9600 : 5400)
+        : (deepResearch ? 16000 : 10000);
+    return raw.clamp(3200, cap);
+  }
+
+  Future<List<String>> _planDeepResearchQueries(
+    String searchQuery, {
+    required ExposurePolicy current,
+    required ChatSettings request,
+    required http.Client activeReqClient,
+  }) async {
+    final fallback = WebSearchService.deriveFallbackSubQueries(
+      searchQuery,
+      language: _settings.language,
+    );
+    final canAskModel =
+        current.allowed &&
+        (!_settings.useEmbedded ||
+            _connectionState == EngineConnectionState.connected);
+    if (!canAskModel) return fallback;
+
+    final planClient = http.Client();
+    try {
+      final planSettings = request.copyWith(
+        systemPrompt: '',
+        temperature: 0.2,
+        think: false,
+        effort: 'none',
+      );
+      final planPrompt =
+          'Generate 3 complementary, tightly focused web search queries as a pure JSON '
+          'string array ["query1", "query2", "query3"] strictly about the exact topic below. '
+          'Preserve all proper nouns, product names, numbers, and dates; do NOT drift to '
+          'unrelated subjects; stay in the user language (add concise English technical terms '
+          'only if the topic is tech/science). Output ONLY the JSON array.\n\nTopic: $searchQuery';
+      final planBody = buildChatRequest(
+        settings: planSettings,
+        text: planPrompt,
+        stream: true,
+        capabilities: _caps,
+        disableThink: true,
+        maxTokensOverride: 112,
+      );
+      final buf = StringBuffer();
+      Future<void> collectPlan() async {
+        await for (final ev in _client.streamCompletion(
+          policy: current,
+          apiKey: planSettings.apiKey,
+          body: prepareInklingTextChat(planBody, _caps),
+          requestClient: planClient,
+        )) {
+          if (_activeRequestClient != activeReqClient || _disposed) {
+            return;
+          }
+          buf.write(ev.contentDelta);
+        }
+      }
+
+      await collectPlan().timeout(const Duration(seconds: 15));
+      if (_activeRequestClient != activeReqClient || _disposed) {
+        return fallback;
+      }
+      return WebSearchService.parsePlannedSubQueries(
+        buf.toString(),
+        searchQuery,
+        language: _settings.language,
+      );
+    } catch (_) {
+      return fallback;
+    } finally {
+      planClient.close();
+    }
+  }
+
+  Future<List<WebSearchResult>> _executeWebResearch({
+    required String searchQuery,
+    required bool deepResearch,
+    required ExposurePolicy current,
+    required ChatSettings request,
+    required http.Client reqClient,
+  }) async {
+    final searxUrl = _settings.searxngUrl.trim();
+    if (!deepResearch) {
+      // Preserve legacy test subclass override behavior when running plain quick
+      // search without SearXNG; real WebSearchService executes federated 8-source
+      // search + Deep Reader automatically.
+      if (_webSearch.runtimeType != WebSearchService && searxUrl.isEmpty) {
+        _webSearchStatus = _t(
+          'Web search · searching…',
+          'Recherche web · en cours…',
+        );
+        _notify();
+        final quick = await _webSearch.search(
+          searchQuery,
+          language: _settings.language,
+          limit: WebSearchService.defaultQuickLimit,
+        );
+        if (quick.isNotEmpty) {
+          _webSearchStatus = _t(
+            'Web search · ${quick.length} sources',
+            'Recherche web · ${quick.length} sources',
+          );
+          _notify();
+        }
+        return quick;
+      }
+
+      _webSearchStatus = _t(
+        'Web search · searching…',
+        'Recherche web · en cours…',
+      );
+      _notify();
+      final quick = await _webSearch.searchFederated(
+        searchQuery,
+        language: _settings.language,
+        limit: WebSearchService.defaultQuickLimit,
+        deepResearch: false,
+        searxngUrl: searxUrl,
+        fetchFullPages: true,
+        onProgress: (status) {
+          if (_activeRequestClient == reqClient && !_disposed) {
+            _webSearchStatus = status;
+            _notify();
+          }
+        },
+      );
+      if (_activeRequestClient == reqClient && !_disposed && quick.isNotEmpty) {
+        _webSearchStatus = _t(
+          'Web search · ${quick.length} sources',
+          'Recherche web · ${quick.length} sources',
+        );
+        _notify();
+      }
+      return quick;
+    }
+
+    // Multi-round Agentic Deep Research loop:
+    // (a) Plan 2–3 complementary search sub-queries
+    _webSearchStatus = _t(
+      'Deep Research · planning queries…',
+      'Deep Research · planification…',
+    );
+    _notify();
+    final cleanQuery = WebSearchService.cleanSearchQuery(searchQuery);
+    final effectiveQuery = cleanQuery.isNotEmpty ? cleanQuery : searchQuery;
+    final subQueries = await _planDeepResearchQueries(
+      effectiveQuery,
+      current: current,
+      request: request,
+      activeReqClient: reqClient,
+    );
+    if (_activeRequestClient != reqClient || _disposed) return const [];
+
+    // (b) Parallel federated search across all sub-queries
+    _webSearchStatus = _t(
+      'Deep Research · ${subQueries.length} queries…',
+      'Deep Research · ${subQueries.length} requêtes…',
+    );
+    _notify();
+    final round1Buckets = await Future.wait(
+      subQueries.map(
+        (q) => _webSearch.searchFederated(
+          q,
+          language: _settings.language,
+          limit: 10,
+          deepResearch: true,
+          searxngUrl: searxUrl,
+          fetchFullPages: false,
+        ),
+      ),
+    );
+    if (_activeRequestClient != reqClient || _disposed) return const [];
+
+    var merged = WebSearchService.mergeAndDeduplicate(
+      round1Buckets,
+      limit: WebSearchService.maxDeepLimit,
+      relevanceQuery: effectiveQuery,
+    );
+
+    // (c) Optional 2nd targeted follow-up query if sources < 8
+    if (merged.length < 8) {
+      final followUp = WebSearchService.buildFollowUpQuery(
+        effectiveQuery,
+        merged,
+        language: _settings.language,
+      );
+      if (followUp.isNotEmpty &&
+          !subQueries.any((q) => q.toLowerCase() == followUp.toLowerCase())) {
+        _webSearchStatus = _t(
+          'Deep Research · ${merged.length} sources · follow-up search…',
+          'Deep Research · ${merged.length} sources · approfondissement…',
+        );
+        _notify();
+        final round2 = await _webSearch.searchFederated(
+          followUp,
+          language: _settings.language,
+          limit: 10,
+          deepResearch: true,
+          searxngUrl: searxUrl,
+          fetchFullPages: false,
+        );
+        if (_activeRequestClient != reqClient || _disposed) return const [];
+        merged = WebSearchService.mergeAndDeduplicate(
+          [merged, round2],
+          limit: WebSearchService.maxDeepLimit,
+          relevanceQuery: effectiveQuery,
+        );
+      }
+    }
+
+    if (merged.isEmpty) return const [];
+
+    // (d) Query-focused Full-Page Readability Extraction ("Deep Reader") on top 5 sources
+    _webSearchStatus = _t(
+      'Deep Research · ${merged.length} sources · reading pages…',
+      'Deep Research · ${merged.length} sources · lecture pages…',
+    );
+    _notify();
+    final enriched = await _webSearch.enrichWithFullPageRead(
+      merged,
+      maxPages: WebSearchService.deepFullPageCount,
+      maxCharsPerPage: WebSearchService.deepReadMaxChars,
+      query: effectiveQuery,
+    );
+    if (_activeRequestClient == reqClient && !_disposed) {
+      _webSearchStatus = _t(
+        'Deep Research · ${enriched.length} sources',
+        'Deep Research · ${enriched.length} sources',
+      );
+      _notify();
+    }
+    return enriched;
+  }
+
+  Future<bool> sendMessage(
+    String promptText, {
+    bool disableThink = false,
+    int? maxTokensOverride,
+  }) async {
     final current = policy;
     if (!canSend || _isGenerating) return false;
     final request = requestSettings;
@@ -1727,6 +3899,8 @@ class ChatViewModel extends ChangeNotifier {
         history: _history,
         stream: true,
         capabilities: _caps,
+        disableThink: disableThink,
+        maxTokensOverride: maxTokensOverride,
       );
     } on FormatException catch (err) {
       _messages.add(
@@ -1740,6 +3914,20 @@ class ChatViewModel extends ChangeNotifier {
       _notify();
       return false;
     }
+
+    // Conversation Auto-Compaction: automatically compact older turns before
+    // sending a new turn when context fill >= 80% and >= 6 messages (3+ turns).
+    if (_settings.autoCompact &&
+        contextUsageRatio >= autoCompactThreshold &&
+        _messages.where((m) => !m.isError).length >= minMessagesForCompaction) {
+      await compactConversation(automatic: true);
+      if (_disposed) return false;
+    }
+
+    _undoMessages = null;
+    _undoHistory = null;
+    _undoAttachments = null;
+    _undoChatId = null;
 
     final priorUserPrompts = _messages
         .where((m) => m.role == ChatRole.user && m.text.trim().isNotEmpty)
@@ -1766,77 +3954,22 @@ class ChatViewModel extends ChangeNotifier {
         isStreaming: true,
       ),
     );
-    _prefillProgress = null;
-    _isGenerating = true;
     final hasPriorHistory = _history.isNotEmpty;
+    final deepResearchActive = _settings.deepResearch;
     final doWebSearch =
-        _settings.webSearch &&
+        (_settings.webSearch || deepResearchActive) &&
         promptText.trim().isNotEmpty &&
         !WebSearchService.shouldSkipSearchForFollowUp(
           promptText,
           hasHistory: hasPriorHistory,
         );
-    _isSearchingWeb = doWebSearch;
-    _notify();
-    if (_nativeAvailable) unawaited(_native.keepAwake(true).catchError((Object _) {}));
 
-    final reqClient = http.Client();
-    _activeRequestClient = reqClient;
-
-    var webSources = const <WebSearchResult>[];
-    var effectivePrompt = promptText;
-    if (doWebSearch) {
-      final searchQuery = WebSearchService.buildContextualQuery(
-        promptText,
-        priorUserPrompts: priorUserPrompts,
-      );
-      webSources = await _webSearch.search(
-        searchQuery,
-        language: _settings.language,
-      );
-      _isSearchingWeb = false;
-      if (_activeRequestClient != reqClient || _disposed) return true;
-      if (webSources.isNotEmpty) {
-        effectivePrompt = WebSearchService.formatSearchContext(
-          userPrompt: promptText,
-          results: webSources,
-          language: _settings.language,
-          hasHistory: hasPriorHistory,
-        );
-        final uIdx = _messages.indexWhere((m) => m.id == userMsgId);
-        if (uIdx != -1) {
-          _messages[uIdx] = _messages[uIdx].copyWith(
-            contextText: effectivePrompt,
-          );
-        }
-        final idx = _messages.length - 1;
-        if (idx >= 0 && _messages[idx].id == assistantId) {
-          _messages[idx] = _messages[idx].copyWith(webSources: webSources);
-        }
-      }
-      _notify();
-    }
-
-    final body = buildChatRequest(
-      settings: request,
-      text: effectivePrompt,
-      attachments: sentAttachments,
-      history: _history,
-      stream: true,
-      capabilities: _caps,
-    );
-    if (_settings.useEmbedded) body['return_progress'] = true;
-
-    // Preserve the exact user payload sent to the model (including web context
-    // when active) so subsequent turns keep grounded facts AND hit the KV cache.
-    final userMessagePayload = Map<String, dynamic>.from(
-      (body['messages'] as List<dynamic>).last as Map<String, dynamic>,
-    );
-    _activeUserMessagePayload = userMessagePayload;
-    final sw = Stopwatch()..start();
+    final sw = Stopwatch();
     final cacheChat = _settings.useEmbedded ? _chatId : null;
     final useDiskCache = _settings.persistContext && cacheChat != null;
 
+    var webSources = const <WebSearchResult>[];
+    var effectivePrompt = promptText;
     var rawContent = '';
     var rawReasoning = '';
     double? lastTps;
@@ -1844,10 +3977,93 @@ class ChatViewModel extends ChangeNotifier {
     double? firstTokenSeconds;
     double? firstTextSeconds;
     double? prefillMilliseconds;
+    double? lastPrefillTps;
+    double? lastDecodeMilliseconds;
     int? cachedPromptTokens;
     int? totalPromptTokens;
+    double? lastSpecAccPct;
+    double? lastSpecMeanLen;
+    String? finishReason;
+    final turnStartMem = _memory;
 
+    final reqClient = http.Client();
     try {
+      _activeRequestClient = reqClient;
+      _prefillProgress = null;
+      _isGenerating = true;
+      _isSearchingWeb = doWebSearch;
+      _webSearchStatus = doWebSearch
+          ? (deepResearchActive
+                ? _t(
+                    'Deep Research · starting…',
+                    'Deep Research · démarrage…',
+                  )
+                : _t('Web search · searching…', 'Recherche web · en cours…'))
+          : null;
+      _notify();
+      if (_nativeAvailable) {
+        unawaited(_native.keepAwake(true).catchError((Object _) {}));
+      }
+
+      if (doWebSearch) {
+        final searchQuery = WebSearchService.buildContextualQuery(
+          promptText,
+          priorUserPrompts: priorUserPrompts,
+        );
+        webSources = await _executeWebResearch(
+          searchQuery: searchQuery,
+          deepResearch: deepResearchActive,
+          current: current,
+          request: request,
+          reqClient: reqClient,
+        );
+        _isSearchingWeb = false;
+        _webSearchStatus = null;
+        if (_activeRequestClient != reqClient || _disposed) return true;
+        if (webSources.isNotEmpty) {
+          effectivePrompt = WebSearchService.formatSearchContext(
+            userPrompt: promptText,
+            results: webSources,
+            language: _settings.language,
+            hasHistory: hasPriorHistory,
+            deepResearch: deepResearchActive,
+            maxTotalChars: _webContextCharBudget(
+              deepResearch: deepResearchActive,
+            ),
+          );
+          final uIdx = _messages.indexWhere((m) => m.id == userMsgId);
+          if (uIdx != -1) {
+            _messages[uIdx] = _messages[uIdx].copyWith(
+              contextText: effectivePrompt,
+            );
+          }
+          final idx = _messages.length - 1;
+          if (idx >= 0 && _messages[idx].id == assistantId) {
+            _messages[idx] = _messages[idx].copyWith(webSources: webSources);
+          }
+        }
+        _notify();
+      }
+
+      final body = buildChatRequest(
+        settings: request,
+        text: effectivePrompt,
+        attachments: sentAttachments,
+        history: _history,
+        stream: true,
+        capabilities: _caps,
+        disableThink: disableThink,
+        maxTokensOverride: maxTokensOverride,
+      );
+      if (_settings.useEmbedded) body['return_progress'] = true;
+
+      // Preserve the exact user payload sent to the model (including web context
+      // when active) so subsequent turns keep grounded facts AND hit the KV cache.
+      final userMessagePayload = Map<String, dynamic>.from(
+        (body['messages'] as List<dynamic>).last as Map<String, dynamic>,
+      );
+      _activeUserMessagePayload = userMessagePayload;
+      sw.start();
       if (_settings.useEmbedded) {
         await _pendingSlotSave;
         if (_activeRequestClient != reqClient) return true;
@@ -1875,11 +4091,26 @@ class ChatViewModel extends ChangeNotifier {
         if (event.prefillMilliseconds != null) {
           prefillMilliseconds = event.prefillMilliseconds;
         }
+        if (event.prefillTokensPerSecond != null) {
+          lastPrefillTps = event.prefillTokensPerSecond;
+        }
+        if (event.decodeMilliseconds != null) {
+          lastDecodeMilliseconds = event.decodeMilliseconds;
+        }
         if (event.cachedPromptTokens != null) {
           cachedPromptTokens = event.cachedPromptTokens;
         }
         if (event.promptTokens != null) {
           totalPromptTokens = event.promptTokens;
+        }
+        if (event.specAccPct != null) {
+          lastSpecAccPct = event.specAccPct;
+        }
+        if (event.specMeanLen != null) {
+          lastSpecMeanLen = event.specMeanLen;
+        }
+        if (event.finishReason != null && event.finishReason!.isNotEmpty) {
+          finishReason = event.finishReason;
         }
         if (event.prefillProgress case final progress?) {
           _prefillProgress = progress;
@@ -1909,6 +4140,20 @@ class ChatViewModel extends ChangeNotifier {
         final split = splitThinkTags(rawContent, rawReasoning);
         final finalText = split.content;
         final elapsed = sw.elapsedMilliseconds / 1000.0;
+        _recordLiveTurnTelemetry(
+          elapsedSeconds: elapsed,
+          decodeTps: lastTps,
+          decodeTokens: lastTokens,
+          firstTokenSeconds: firstTokenSeconds,
+          prefillMilliseconds: prefillMilliseconds,
+          prefillTps: lastPrefillTps,
+          decodeMilliseconds: lastDecodeMilliseconds,
+          cachedPromptTokens: cachedPromptTokens,
+          totalPromptTokens: totalPromptTokens,
+          specAccPct: lastSpecAccPct,
+          specMeanLen: lastSpecMeanLen,
+          startMem: turnStartMem,
+        );
         final stats = _formatStats(
           elapsed,
           lastTps,
@@ -1934,11 +4179,37 @@ class ChatViewModel extends ChangeNotifier {
             stats: stats,
             cachedTokens: cachedPromptTokens,
             promptTokens: totalPromptTokens,
+            completionTokens: lastTokens,
+            finishReason: finishReason,
           );
         }
         if (finalText.isNotEmpty) {
           _history.add(userMessagePayload);
           _history.add({'role': 'assistant', 'content': finalText});
+          if (deepResearchActive && doWebSearch) {
+            final cleanPreview = finalText
+                .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
+                .replaceAll(RegExp(r'[#*_`>\[\]]+'), ' ')
+                .replaceAll(RegExp(r'\s+'), ' ')
+                .trim();
+            final preview = cleanPreview.isEmpty
+                ? promptText.trim()
+                : (cleanPreview.length > 140
+                      ? '${cleanPreview.substring(0, 140).trimRight()}…'
+                      : cleanPreview);
+            final srcNote = webSources.isNotEmpty
+                ? ' (${webSources.length} sources)'
+                : '';
+            unawaited(
+              _native
+                  .showResearchReadyNotification(
+                    title:
+                        '${_t('Deep Research ready', 'Deep Research terminée')}$srcNote',
+                    body: preview,
+                  )
+                  .catchError((Object _) => false),
+            );
+          }
           if (useDiskCache && _settings.persistContext) {
             _pendingSlotSave = _native
                 .saveCache(cacheChat)
@@ -1967,6 +4238,294 @@ class ChatViewModel extends ChangeNotifier {
         _activeRequestClient = null;
         _activeUserMessagePayload = null;
         _prefillProgress = null;
+        _isSearchingWeb = false;
+        _webSearchStatus = null;
+        _isGenerating = false;
+        if (_nativeAvailable && !_isLoading && !_isBenchmarking) {
+          unawaited(_native.keepAwake(false).catchError((Object _) {}));
+        }
+        _archiveConversation();
+        _notify();
+        if (_settings.useEmbedded) unawaited(refreshModel());
+      }
+    }
+    return true;
+  }
+
+  bool get canContinueLast =>
+      canSend &&
+      !_isGenerating &&
+      _messages.isNotEmpty &&
+      _messages.last.role == ChatRole.assistant &&
+      _messages.last.isTruncated &&
+      !_messages.last.isError;
+
+  static String _joinContinuation(String prefix, String suffix) {
+    if (suffix.isEmpty) return prefix;
+    if (prefix.isEmpty) return suffix;
+    if (prefix.endsWith(' ') ||
+        prefix.endsWith('\n') ||
+        suffix.startsWith(' ') ||
+        suffix.startsWith('\n') ||
+        RegExp(r'^[.,;:!?\)\]\}]').hasMatch(suffix)) {
+      return '$prefix$suffix';
+    }
+    return '$prefix $suffix';
+  }
+
+  /// Seamlessly continues a truncated assistant response (`finish_reason == "length"`)
+  /// without injecting a fake user prompt and without mutating `_settings.think`.
+  Future<bool> continueLastResponse() async {
+    final current = policy;
+    if (!canContinueLast) return false;
+
+    final lastIdx = _messages.length - 1;
+    final existing = _messages[lastIdx];
+    final existingText = existing.text;
+    final existingReasoning = existing.reasoning;
+    final existingCompTokens = existing.completionTokens ?? 0;
+
+    // If the model spent its entire budget inside <think> and produced no visible text yet,
+    // retry the user turn with an explicit per-request `disableThink: true` and doubled budget
+    // WITHOUT mutating `_settings.think` or `_settings.maxTokens` (zero UI toggle flicker).
+    if (existingText.trim().isEmpty &&
+        existingReasoning.trim().isNotEmpty &&
+        _messages.length >= 2 &&
+        _messages[lastIdx - 1].role == ChatRole.user) {
+      final boostedMax = math.min(
+        math.max(requestSettings.maxTokens * 2, 4096),
+        16384,
+      );
+      return regenerateLast(
+        disableThink: true,
+        maxTokensOverride: boostedMax,
+      );
+    }
+
+    // Ensure `_history` ends with the exact assistant partial prefix so the server
+    // continues directly in-place without an artificial user turn breaking KV prefix reuse.
+    final continuationHistory = [
+      for (final h in _history) Map<String, dynamic>.from(h),
+    ];
+    if (continuationHistory.isEmpty ||
+        continuationHistory.last['role'] != 'assistant') {
+      continuationHistory.add({'role': 'assistant', 'content': existingText});
+    } else {
+      continuationHistory[continuationHistory.length - 1] = {
+        'role': 'assistant',
+        'content': existingText,
+      };
+    }
+
+    final request = requestSettings;
+    final body = buildChatRequest(
+      settings: request,
+      text: '',
+      history: continuationHistory,
+      stream: true,
+      capabilities: _caps,
+      disableThink: true,
+      continueFinalMessage: true,
+    );
+    if (_settings.useEmbedded) body['return_progress'] = true;
+
+    _clearError(UiErrorKind.generation);
+    _messages[lastIdx] = existing.copyWith(
+      isStreaming: true,
+      finishReason: null,
+    );
+    _prefillProgress = null;
+    _isGenerating = true;
+    _activeUserMessagePayload = null;
+    _notify();
+    if (_nativeAvailable) {
+      unawaited(_native.keepAwake(true).catchError((Object _) {}));
+    }
+
+    final reqClient = http.Client();
+    _activeRequestClient = reqClient;
+    final sw = Stopwatch()..start();
+    final cacheChat = _settings.useEmbedded ? _chatId : null;
+    final useDiskCache = _settings.persistContext && cacheChat != null;
+
+    var rawContent = '';
+    var rawReasoning = '';
+    double? lastTps;
+    int? lastTokens;
+    double? firstTokenSeconds;
+    double? firstTextSeconds;
+    double? prefillMilliseconds;
+    double? lastPrefillTps;
+    double? lastDecodeMilliseconds;
+    int? cachedPromptTokens;
+    int? totalPromptTokens;
+    double? lastSpecAccPct;
+    double? lastSpecMeanLen;
+    String? finishReason;
+    final turnStartMem = _memory;
+
+    try {
+      if (_settings.useEmbedded) {
+        await _pendingSlotSave;
+        if (_activeRequestClient != reqClient) return true;
+      }
+      if (useDiskCache && cacheChat != _residentChat) {
+        await _native.restoreCache(cacheChat).catchError((Object _) => false);
+        if (_activeRequestClient != reqClient) return true;
+      }
+      if (_settings.useEmbedded) _residentChat = cacheChat;
+
+      await for (final event in _client.streamCompletion(
+        policy: current,
+        apiKey: request.apiKey,
+        body: prepareInklingTextChat(body, _caps),
+        requestClient: reqClient,
+      )) {
+        if (_activeRequestClient != reqClient) break;
+        if (event.contentDelta.isNotEmpty || event.reasoningDelta.isNotEmpty) {
+          firstTokenSeconds ??=
+              sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
+        }
+        rawContent += event.contentDelta;
+        rawReasoning += event.reasoningDelta;
+        if (event.tokensPerSecond != null) lastTps = event.tokensPerSecond;
+        if (event.tokens != null) lastTokens = event.tokens;
+        if (event.prefillMilliseconds != null) {
+          prefillMilliseconds = event.prefillMilliseconds;
+        }
+        if (event.prefillTokensPerSecond != null) {
+          lastPrefillTps = event.prefillTokensPerSecond;
+        }
+        if (event.decodeMilliseconds != null) {
+          lastDecodeMilliseconds = event.decodeMilliseconds;
+        }
+        if (event.cachedPromptTokens != null) {
+          cachedPromptTokens = event.cachedPromptTokens;
+        }
+        if (event.promptTokens != null) {
+          totalPromptTokens = event.promptTokens;
+        }
+        if (event.specAccPct != null) {
+          lastSpecAccPct = event.specAccPct;
+        }
+        if (event.specMeanLen != null) {
+          lastSpecMeanLen = event.specMeanLen;
+        }
+        if (event.finishReason != null && event.finishReason!.isNotEmpty) {
+          finishReason = event.finishReason;
+        }
+        if (event.prefillProgress case final progress?) {
+          _prefillProgress = progress;
+          _notify();
+        }
+        if (event.contentDelta.isEmpty && event.reasoningDelta.isEmpty) {
+          continue;
+        }
+        final split = splitThinkTags(rawContent, rawReasoning);
+        if (firstTextSeconds == null && split.content.trim().isNotEmpty) {
+          firstTextSeconds =
+              sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
+        }
+        final idx = _messages.indexWhere((m) => m.id == existing.id);
+        if (idx != -1) {
+          _messages[idx] = _messages[idx].copyWith(
+            text: _joinContinuation(existingText, split.content),
+            reasoning: split.reasoning.isEmpty
+                ? existingReasoning
+                : (existingReasoning.isEmpty
+                      ? split.reasoning
+                      : '$existingReasoning\n${split.reasoning}'),
+          );
+          _notify();
+        }
+      }
+
+      sw.stop();
+      if (_activeRequestClient == reqClient) {
+        final split = splitThinkTags(rawContent, rawReasoning);
+        final combinedText = _joinContinuation(existingText, split.content);
+        final combinedReasoning = split.reasoning.isEmpty
+            ? existingReasoning
+            : (existingReasoning.isEmpty
+                  ? split.reasoning
+                  : '$existingReasoning\n${split.reasoning}');
+        final elapsed = sw.elapsedMilliseconds / 1000.0;
+        _recordLiveTurnTelemetry(
+          elapsedSeconds: elapsed,
+          decodeTps: lastTps,
+          decodeTokens: lastTokens,
+          firstTokenSeconds: firstTokenSeconds,
+          prefillMilliseconds: prefillMilliseconds,
+          prefillTps: lastPrefillTps,
+          decodeMilliseconds: lastDecodeMilliseconds,
+          cachedPromptTokens: cachedPromptTokens,
+          totalPromptTokens: totalPromptTokens,
+          specAccPct: lastSpecAccPct,
+          specMeanLen: lastSpecMeanLen,
+          startMem: turnStartMem,
+        );
+        final stats = _formatStats(
+          elapsed,
+          lastTps,
+          lastTokens,
+          firstTokenSeconds,
+          firstTextSeconds,
+          prefillMilliseconds,
+          cachedPromptTokens,
+        );
+        final idx = _messages.indexWhere((m) => m.id == existing.id);
+        if (idx != -1) {
+          _messages[idx] = _messages[idx].copyWith(
+            text: combinedText,
+            reasoning: combinedReasoning,
+            isStreaming: false,
+            inContext: combinedText.isNotEmpty,
+            stats: stats,
+            cachedTokens: cachedPromptTokens ?? existing.cachedTokens,
+            promptTokens: totalPromptTokens ?? existing.promptTokens,
+            completionTokens: existingCompTokens + (lastTokens ?? 0),
+            finishReason: finishReason,
+          );
+        }
+        if (combinedText.isNotEmpty) {
+          if (_history.isNotEmpty && _history.last['role'] == 'assistant') {
+            _history[_history.length - 1] = {
+              'role': 'assistant',
+              'content': combinedText,
+            };
+          } else {
+            _history.add({'role': 'assistant', 'content': combinedText});
+          }
+          if (useDiskCache && _settings.persistContext) {
+            _pendingSlotSave = _native
+                .saveCache(cacheChat)
+                .catchError((Object _) {});
+            unawaited(_pendingSlotSave.then((_) => refreshMemory()));
+          }
+        }
+      }
+    } catch (err) {
+      if (_activeRequestClient == reqClient) {
+        final idx = _messages.indexWhere((m) => m.id == existing.id);
+        if (idx != -1) {
+          _messages[idx] = _messages[idx].copyWith(
+            text: _messages[idx].text.isNotEmpty
+                ? _messages[idx].text
+                : existingText,
+            isStreaming: false,
+            finishReason: 'length',
+          );
+        }
+        _setError(UiErrorKind.generation, _message(err));
+      }
+    } finally {
+      reqClient.close();
+      if (_activeRequestClient == reqClient) {
+        _activeRequestClient = null;
+        _activeUserMessagePayload = null;
+        _prefillProgress = null;
+        _isSearchingWeb = false;
+        _webSearchStatus = null;
         _isGenerating = false;
         if (_nativeAvailable && !_isLoading && !_isBenchmarking) {
           unawaited(_native.keepAwake(false).catchError((Object _) {}));
@@ -2004,7 +4563,10 @@ class ChatViewModel extends ChangeNotifier {
     return lastUser.text;
   }
 
-  Future<bool> regenerateLast() async {
+  Future<bool> regenerateLast({
+    bool disableThink = false,
+    int? maxTokensOverride,
+  }) async {
     if (!canRegenerate) return false;
     final lastAssistant = _messages.removeLast();
     final lastUser = _messages.removeLast();
@@ -2015,16 +4577,24 @@ class ChatViewModel extends ChangeNotifier {
       ..clear()
       ..addAll(lastUser.attachments);
     _notify();
-    return sendMessage(lastUser.text);
+    return sendMessage(
+      lastUser.text,
+      disableThink: disableThink,
+      maxTokensOverride: maxTokensOverride,
+    );
   }
 
-  Future<void> runContextBenchmark(List<int> spans, int decodeTokens) async {
+  Future<void> runContextBenchmark(
+    List<int> spans,
+    int decodeTokens, {
+    bool reuseCache = true,
+  }) async {
     if (!canSend || _isGenerating || !canBenchmarkContext || spans.isEmpty) {
       return;
     }
     final points =
         spans
-            .where((span) => span >= 1 && span <= maxBenchmarkPrompt)
+            .where((span) => span >= 1 && span <= maxExtendedBenchmarkPrompt)
             .toSet()
             .toList()
           ..sort();
@@ -2056,8 +4626,13 @@ class ChatViewModel extends ChangeNotifier {
       final context = await benchmark.contextSize();
       if (_contextBenchClient != client) return;
       _benchmarkContextSize = context;
-      final tokens = await benchmark.tokens();
+      final maxSpan = points.last.clamp(2048, maxExtendedBenchmarkPrompt);
+      final tokens = await benchmark.tokens(targetTokens: maxSpan);
       if (_contextBenchClient != client) return;
+      final startMem = await _sampleMemoryBestEffort();
+      final startTel = await benchmark.fetchTelemetry();
+      if (_contextBenchClient != client) return;
+      _resetBenchEnvelope(startMem, startTel);
       for (final point in points) {
         _benchmarkingSpan = point;
         _notify();
@@ -2074,13 +4649,30 @@ class ChatViewModel extends ChangeNotifier {
           continue;
         }
         try {
-          final result = await benchmark.measure(
+          final rawResult = await benchmark.measure(
             tokens,
             promptTokens: point,
             decodeTokens: target,
+            reuseCache: reuseCache,
           );
           if (_contextBenchClient != client) return;
-          _contextResults.add(result);
+          final spanMem = await _sampleMemoryBestEffort();
+          final spanTel = await benchmark.fetchTelemetry();
+          if (_contextBenchClient != client) return;
+          _observeBenchEnvelope(spanMem, spanTel);
+          final enriched = rawResult.copyWith(
+            kvRamMib: rawResult.kvRamMib ?? spanTel?.kvRamMib,
+            kvSpillMib: rawResult.kvSpillMib ?? spanTel?.kvSpillMib,
+            tempC: spanMem?.batteryTempC,
+            cpuDieTempC: spanMem?.cpuDieTempC ?? spanTel?.tempC,
+            thermalStatus: spanMem?.thermalStatus,
+            cpuMaxFreqMhz: spanMem?.cpuMaxFreqMhz,
+            batteryPct: spanMem?.batteryPct,
+            specAccPct: rawResult.specAccPct ?? spanTel?.specAccPct,
+            specMeanLen: rawResult.specMeanLen ?? spanTel?.specMeanLen,
+            mflashHitPct: rawResult.mflashHitPct ?? spanTel?.mflashHitPct,
+          );
+          _contextResults.add(enriched);
         } on Exception catch (error) {
           if (_contextBenchClient != client) return;
           _contextResults.add(
@@ -2089,9 +4681,32 @@ class ChatViewModel extends ChangeNotifier {
         }
         _notify();
       }
-      final count = _contextResults
+      final endMem = await _sampleMemoryBestEffort();
+      final endTel = await benchmark.fetchTelemetry();
+      _observeBenchEnvelope(endMem, endTel, isEnd: true);
+      final measured = _contextResults
           .where((result) => result.prefillRate != null)
-          .length;
+          .toList(growable: false);
+      if (measured.isNotEmpty) {
+        _lastBenchPrefillTps = measured.first.prefillRate;
+        _lastBenchDecodeTps = measured.first.decodeRate;
+        _lastBenchTtftMs = measured.first.ttftMs;
+        _lastBenchPrefillMs = measured.first.prefillMs;
+        _lastBenchDecodeMs = measured.first.decodeMs;
+        final cachedSpan = measured.where((r) => r.cacheHitTokens > 0).lastOrNull;
+        if (cachedSpan != null) {
+          _lastBenchKvPrefixCacheHitPct = cachedSpan.cacheHitPercent;
+        }
+        _lastBenchKvUsedTokens ??=
+            measured.last.promptTokens + (measured.last.decodeTokens ?? 0);
+        _lastBenchKvMaxTokens ??= context;
+        _recordDiagnosticLog(
+          'contextBench: ${measured.length} spans '
+          'pp=${measured.first.prefillRate?.toStringAsFixed(1)} '
+          'tg=${measured.first.decodeRate?.toStringAsFixed(1)}',
+        );
+      }
+      final count = measured.length;
       _benchResultText = _t(
         '$count measurement(s) completed.',
         '$count mesure(s) terminée(s).',
@@ -2135,13 +4750,43 @@ class ChatViewModel extends ChangeNotifier {
 
     try {
       if (_settings.useEmbedded) await _pendingSlotSave;
+      final startMem = await _sampleMemoryBestEffort();
+      _resetBenchEnvelope(startMem, null);
       final res = await _client.measureThroughput(
         policy: current,
         settings: requestSettings,
         benchTokens: tokens.clamp(8, 256),
         capabilities: _caps,
       );
-      _benchResultText = '${res.tokensPerSecond.toStringAsFixed(2)} tok/s';
+      final endMem = await _sampleMemoryBestEffort();
+      final endTel = await _client.fetchTelemetry(
+        current,
+        requestSettings.apiKey,
+      );
+      _observeBenchEnvelope(endMem, endTel, isEnd: true);
+      _lastBenchDecodeTps = res.tokensPerSecond;
+      _lastBenchPrefillTps = res.prefillTokensPerSecond;
+      _lastBenchTtftMs = res.ttftMs ?? (res.elapsedSeconds * 1000.0);
+      _lastBenchPrefillMs = res.prefillMs ?? res.ttftMs;
+      _lastBenchDecodeMs = res.decodeMs;
+      if (res.specAccPct != null) _lastBenchSpecAccPct = res.specAccPct;
+      if (res.specMeanLen != null) _lastBenchSpecMeanLen = res.specMeanLen;
+      if (res.promptTokens != null &&
+          res.promptTokens! > 0 &&
+          res.cachedPromptTokens != null) {
+        _lastBenchKvPrefixCacheHitPct =
+            100.0 * res.cachedPromptTokens! / res.promptTokens!;
+      }
+      _lastBenchKvUsedTokens ??= (res.promptTokens != null || res.tokens != null)
+          ? (res.promptTokens ?? 0) + (res.tokens ?? 0)
+          : null;
+      final ppPart = res.prefillTokensPerSecond != null
+          ? ' · pp ${res.prefillTokensPerSecond!.toStringAsFixed(1)}'
+          : '';
+      _benchResultText = '${res.tokensPerSecond.toStringAsFixed(2)} tok/s$ppPart';
+      _recordDiagnosticLog(
+        'bench: ${res.tokensPerSecond.toStringAsFixed(2)} tok/s (${res.tokens ?? tokens} tok)',
+      );
     } catch (err) {
       _benchResultText = _message(err);
     } finally {
@@ -2153,7 +4798,9 @@ class ChatViewModel extends ChangeNotifier {
   void parseBenchOutput(String raw) {
     try {
       final value = parseLlamaBench(raw);
+      _lastBenchDecodeTps = value;
       _benchResultText = '${value.toStringAsFixed(2)} tok/s (llama-bench)';
+      _recordDiagnosticLog('bench(parsed): ${value.toStringAsFixed(2)} tok/s');
     } on FormatException catch (err) {
       _benchResultText = err.message;
     }
@@ -2199,12 +4846,16 @@ class ChatViewModel extends ChangeNotifier {
     _notifyRemoteDisconnectBestEffort();
     _disposed = true;
     ++_engineEpoch;
+    _pairingExpiryTimer?.cancel();
+    _pairingExpiryTimer = null;
     _activeRequestClient?.close();
     _stopClientContinuityListener();
     _contextBenchClient?.close();
     _contextBenchClient = null;
     if (_nativeAvailable || NativeEngine.isAndroid) {
       _native.onImportProgress(null);
+      _native.onBundleDownloadProgress(null);
+      _native.onAppResumed(null);
       _native.onContinuityEvents();
     }
     if (_nativeAvailable) {

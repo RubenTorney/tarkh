@@ -8,6 +8,7 @@ import '../../../domain/models/app_language.dart';
 import '../../../domain/models/peer_pairing.dart';
 import '../../core/qr_code_view.dart';
 import '../../core/quanta_motion.dart';
+import '../../core/quanta_theme.dart';
 import '../chat/chat_view_model.dart';
 import 'qr_scan_page.dart';
 
@@ -84,8 +85,9 @@ class _TarkhSwipeHandoffTrackState extends State<TarkhSwipeHandoffTrack> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
     final isDark = theme.brightness == Brightness.dark;
-    final emerald = isDark ? const Color(0xFF74C69D) : const Color(0xFF2D6A4F);
+    final emerald = qc?.okBright ?? theme.colorScheme.primary;
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final h = widget.compact ? 38.0 : 48.0;
     final knobSize = widget.compact ? 30.0 : 38.0;
@@ -118,7 +120,7 @@ class _TarkhSwipeHandoffTrackState extends State<TarkhSwipeHandoffTrack> {
               height: h,
               decoration: BoxDecoration(
                 color: Color.lerp(
-                  isDark ? const Color(0xFF161619) : const Color(0xFFF3F3F5),
+                  qc?.surfaceMuted ?? theme.colorScheme.surfaceContainer,
                   emerald.withValues(alpha: isDark ? 0.24 : 0.16),
                   _progress,
                 ),
@@ -230,7 +232,6 @@ class _HandoffSheetState extends State<HandoffSheet> {
   late TarkhDeviceRole _tab = _vm.deviceRole == TarkhDeviceRole.client
       ? TarkhDeviceRole.client
       : TarkhDeviceRole.host;
-  bool _qrWebMode = false; // Bluetooth App pairing QR (Wi-Fi sharing disabled)
   bool _busy = false;
   bool _scanningBt = false;
   BluetoothPeersListing _btPeers = const BluetoothPeersListing();
@@ -266,8 +267,8 @@ class _HandoffSheetState extends State<HandoffSheet> {
         setState(() {
           _statusMsg = _vm.engineError ??
               context.tr(
-                'Could not reach peer. Check Wi-Fi or Bluetooth.',
-                'Appareil injoignable. Vérifiez le Wi-Fi ou le Bluetooth.',
+                'Could not reach peer. Check USB-C or Bluetooth.',
+                'Appareil injoignable. Vérifiez le câble USB-C ou le Bluetooth.',
               );
         });
       }
@@ -400,8 +401,8 @@ class _HandoffSheetState extends State<HandoffSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final emerald = isDark ? const Color(0xFF74C69D) : const Color(0xFF2D6A4F);
+    final qc = theme.extension<QuantaColors>();
+    final emerald = qc?.okBright ?? theme.colorScheme.primary;
 
     return AnimatedBuilder(
       animation: _vm,
@@ -409,14 +410,12 @@ class _HandoffSheetState extends State<HandoffSheet> {
         final bridge = _vm.remoteBridge;
         final session = _vm.usbSession;
         final apiKey = session?.key ?? '';
-        final webUrl = bridge.webHandoffUrl(apiKey);
-        final appPairingUrl = bridge.isHosting
+        final appPairingUrl = bridge.btEnabled && apiKey.isNotEmpty
             ? TarkhPeerPairing(
                 deviceName: bridge.btDeviceName ?? 'Tarkh',
                 model: _vm.localModel?.name ?? 'quanta-local',
-                wifiEndpoint: bridge.wifiEnabled ? bridge.wifiEndpoint : null,
-                btName: bridge.btEnabled ? bridge.btDeviceName : null,
-                btBlePsm: bridge.btEnabled ? bridge.btBlePsm : 0,
+                btName: bridge.btDeviceName,
+                btBlePsm: bridge.btBlePsm,
                 apiKey: apiKey,
                 isHandoff: true,
               ).encode().replaceFirst('tarkh://pair', 'tarkh://handoff')
@@ -435,7 +434,10 @@ class _HandoffSheetState extends State<HandoffSheet> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 QuantaSheetHeader(
-                  title: context.tr('Tarkh Continuity', 'Tarkh Continuity'),
+                  title: context.tr(
+                    'Connect PC (USB-C)',
+                    'Connecter un PC (USB-C)',
+                  ),
                   closeTooltip: context.tr('Close', 'Fermer'),
                 ),
                 const SizedBox(height: 10),
@@ -444,12 +446,20 @@ class _HandoffSheetState extends State<HandoffSheet> {
                   segments: [
                     ButtonSegment(
                       value: TarkhDeviceRole.host,
-                      label: Text(context.tr('Host', 'Hôte')),
-                      icon: const Icon(Icons.cast_connected_rounded, size: 17),
+                      label: Text(
+                        context.tr('Host', 'Hôte'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      icon: const Icon(Icons.usb_rounded, size: 17),
                     ),
                     ButtonSegment(
                       value: TarkhDeviceRole.client,
-                      label: Text(context.tr('Client', 'Client')),
+                      label: Text(
+                        context.tr('Client', 'Client'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                       icon: const Icon(Icons.tablet_mac_rounded, size: 17),
                     ),
                   ],
@@ -470,27 +480,24 @@ class _HandoffSheetState extends State<HandoffSheet> {
                   child: KeyedSubtree(
                     key: ValueKey(_tab),
                     child: _tab == TarkhDeviceRole.client
-                        ? _buildClientPane(
-                            context,
-                            isDark,
-                            emerald,
-                          )
+                        ? _buildClientPane(context, emerald)
                         : _buildHostPane(
                             context,
-                            isDark,
                             emerald,
                             bridge,
-                            webUrl,
                             appPairingUrl,
                           ),
                   ),
                 ),
                 if (_statusMsg != null) ...[
                   const SizedBox(height: 10),
-                  Text(
-                    _statusMsg!,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _statusMsg!,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
                   ),
                 ],
@@ -504,40 +511,268 @@ class _HandoffSheetState extends State<HandoffSheet> {
 
   Widget _buildHostPane(
     BuildContext context,
-    bool isDark,
     Color emerald,
     RemoteBridgeStatus bridge,
-    String? webUrl,
     String? appPairingUrl,
   ) {
     final theme = Theme.of(context);
-    // Web QR is strictly available ONLY when opt-in Wi-Fi LAN is active!
-    final hasWebQr = bridge.wifiEnabled && webUrl != null;
-    final effectiveWebMode = hasWebQr && _qrWebMode;
-    final activeQr = effectiveWebMode ? webUrl : (appPairingUrl ?? (hasWebQr ? webUrl : null));
+    final pendingPair = _vm.pendingPairingRequest;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (pendingPair != null) ...[
+          Semantics(
+            liveRegion: true,
+            child: _SurfaceCard(
+              borderColor: emerald,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.verified_user_outlined, size: 18, color: emerald),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          context.tr(
+                            'Allow ${pendingPair.clientName} to connect?',
+                            'Autoriser ${pendingPair.clientName} à se connecter ?',
+                          ),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    context.tr(
+                      'Code: ${pendingPair.displayCode}',
+                      'Code : ${pendingPair.displayCode}',
+                    ),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.5,
+                      color: emerald,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        key: const Key('handoff_pair_allow_btn'),
+                        onPressed: () => _vm.respondToPairingRequest(
+                          true,
+                          requestId: pendingPair.requestId,
+                          code: pendingPair.code.isNotEmpty
+                              ? pendingPair.code
+                              : pendingPair.displayCode,
+                        ),
+                        icon: const Icon(Icons.check_rounded, size: 17),
+                        label: Text(context.tr('Allow', 'Autoriser')),
+                      ),
+                      OutlinedButton.icon(
+                        key: const Key('handoff_pair_deny_btn'),
+                        onPressed: () => _vm.respondToPairingRequest(
+                          false,
+                          requestId: pendingPair.requestId,
+                        ),
+                        icon: const Icon(Icons.close_rounded, size: 17),
+                        label: Text(context.tr('Deny', 'Refuser')),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+
+        // Primary USB-C 1-Tap Pairing card
         _SurfaceCard(
-          isDark: isDark,
-          borderColor: bridge.isHosting ? emerald.withValues(alpha: 0.55) : null,
+          borderColor: bridge.pairedClientsCount > 0
+              ? emerald.withValues(alpha: 0.55)
+              : null,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
                 children: [
                   Icon(
-                    Icons.cast_connected_rounded,
+                    Icons.usb_rounded,
                     size: 18,
-                    color: bridge.isHosting ? emerald : null,
+                    color: bridge.pairedClientsCount > 0 ? emerald : null,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       context.tr(
-                        'Share this device as AI Server',
-                        'Partager cet appareil comme serveur IA',
+                        'USB-C Desktop (1-Tap Pairing)',
+                        'PC via USB-C (Appairage 1-tap)',
+                      ),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: (bridge.pairedClientsCount > 0
+                              ? emerald
+                              : theme.colorScheme.onSurfaceVariant)
+                          .withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      context.tr(
+                        '${bridge.pairedClientsCount} paired',
+                        '${bridge.pairedClientsCount} appairé(s)',
+                      ),
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: bridge.pairedClientsCount > 0
+                            ? emerald
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                context.tr(
+                  'Plug USB-C and launch Tarkh Desktop. Every PC requires your 1-tap approval with a 6-digit code and gets its own revocable token.',
+                  'Branchez le câble USB-C et ouvrez Tarkh Desktop. Chaque PC demande votre validation 1-tap avec code à 6 chiffres et reçoit un jeton révocable.',
+                ),
+                style: theme.textTheme.bodySmall,
+              ),
+              if (bridge.pairedClients.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                for (final pc in bridge.pairedClients)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Row(
+                      children: [
+                        Icon(Icons.laptop_mac_rounded, size: 16, color: emerald),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            pc.clientName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        TextButton(
+                          key: Key('handoff_revoke_pc_${pc.id}'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: theme.colorScheme.error,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () async {
+                            await _vm.revokePairedClient(
+                              pc.id,
+                              clientName: pc.clientName,
+                            );
+                            if (mounted) {
+                              setState(() {
+                                _statusMsg = context.tr(
+                                  'Revoked ${pc.clientName}.',
+                                  '${pc.clientName} révoqué.',
+                                );
+                              });
+                            }
+                          },
+                          child: Text(context.tr('Revoke', 'Révoquer')),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    key: const Key('revoke_paired_pcs_button'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: theme.colorScheme.error,
+                    ),
+                    onPressed: bridge.pairedClientsCount == 0
+                        ? null
+                        : () async {
+                            await _vm.revokePairedClients();
+                            if (mounted) {
+                              setState(() {
+                                _statusMsg = context.tr(
+                                  'All paired PCs revoked.',
+                                  'Tous les PC appairés ont été révoqués.',
+                                );
+                              });
+                            }
+                          },
+                    icon: const Icon(Icons.link_off_rounded, size: 16),
+                    label: Text(
+                      context.tr('Revoke all', 'Tout révoquer'),
+                    ),
+                  ),
+                  if (_vm.usbSession != null)
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await _vm.unloadModel();
+                        if (context.mounted) Navigator.of(context).pop();
+                      },
+                      icon: const Icon(Icons.power_settings_new_rounded, size: 16),
+                      label: Text(
+                        context.tr('Stop & free RAM', 'Éteindre & libérer RAM'),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Secondary Bluetooth Continuity card
+        _SurfaceCard(
+          borderColor: bridge.btEnabled ? emerald.withValues(alpha: 0.55) : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.bluetooth_rounded,
+                    size: 18,
+                    color: bridge.btEnabled ? emerald : null,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      context.tr(
+                        'Bluetooth Continuity (Tablet / Phone)',
+                        'Continuité Bluetooth (Tablette / Tél.)',
                       ),
                       style: const TextStyle(
                         fontWeight: FontWeight.w700,
@@ -559,7 +794,7 @@ class _HandoffSheetState extends State<HandoffSheet> {
                         '● ${bridge.continuityClients}',
                         style: TextStyle(
                           fontFamily: 'monospace',
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: FontWeight.w700,
                           color: emerald,
                         ),
@@ -582,17 +817,6 @@ class _HandoffSheetState extends State<HandoffSheet> {
                             await _vm.setBluetoothBridge(v);
                           },
                   ),
-                  FilterChip(
-                    key: const Key('handoff_host_wifi_chip'),
-                    selected: bridge.wifiEnabled,
-                    avatar: const Icon(Icons.wifi_rounded, size: 16),
-                    label: Text(context.tr('Wi-Fi LAN (opt-in)', 'Wi-Fi LAN (box)')),
-                    onSelected: !_vm.nativeAvailable
-                        ? null
-                        : (v) async {
-                            await _vm.setWifiBridge(v);
-                          },
-                  ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -603,8 +827,8 @@ class _HandoffSheetState extends State<HandoffSheet> {
                 onChanged: (v) => _vm.setAutoUnloadOnExit(v),
                 title: Text(
                   context.tr(
-                    'Auto-unload RAM when web tab closes',
-                    'Libérer la RAM dès qu’on ferme le web',
+                    'Auto-unload RAM when client disconnects',
+                    'Libérer la RAM quand le client se déconnecte',
                   ),
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
@@ -616,23 +840,19 @@ class _HandoffSheetState extends State<HandoffSheet> {
                   style: theme.textTheme.bodySmall,
                 ),
               ),
-              const SizedBox(height: 8),
-              if (bridge.wifiError != null || bridge.btError != null) ...[
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    [bridge.wifiError, bridge.btError]
-                        .whereType<String>()
-                        .join(' · '),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: theme.colorScheme.error,
-                      fontWeight: FontWeight.w500,
-                    ),
+              if (bridge.btError != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  bridge.btError!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: theme.colorScheme.error,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
               ],
-              if (bridge.isHosting)
+              if (bridge.btEnabled) ...[
+                const SizedBox(height: 8),
                 OutlinedButton.icon(
                   onPressed: _busy
                       ? null
@@ -645,92 +865,35 @@ class _HandoffSheetState extends State<HandoffSheet> {
                     context.tr('Stop sharing', 'Arrêter le partage'),
                   ),
                 ),
+              ],
             ],
           ),
         ),
-        if (activeQr != null) ...[
+        if (appPairingUrl != null) ...[
           const SizedBox(height: 12),
           _SurfaceCard(
-            isDark: isDark,
             child: Column(
               children: [
-                if (hasWebQr && appPairingUrl != null) ...[
-                  SegmentedButton<bool>(
-                    key: const Key('handoff_qr_mode_switcher'),
-                    segments: [
-                      ButtonSegment(
-                        value: true,
-                        label: Text(context.tr('Web (0-install)', 'Web (0-install)')),
-                      ),
-                      ButtonSegment(
-                        value: false,
-                        label: Text(context.tr('Tarkh App', 'App Tarkh')),
-                      ),
-                    ],
-                    selected: {effectiveWebMode},
-                    showSelectedIcon: false,
-                    onSelectionChanged: (s) => setState(() => _qrWebMode = s.single),
-                  ),
-                  const SizedBox(height: 12),
-                ],
-                QrCodeView(data: activeQr, size: 168),
+                QrCodeView(data: appPairingUrl, size: 168),
                 const SizedBox(height: 8),
                 Text(
-                  effectiveWebMode
-                      ? context.tr(
-                          'Scan with iPad / Tablet camera — sessions save directly on this phone.',
-                          'Scannez avec l’iPad / Tablette — conversations sauvegardées sur ce téléphone.',
-                        )
-                      : context.tr(
-                          'Scan from Tarkh App — sessions save directly on the client device.',
-                          'Scannez depuis l’app Tarkh — conversations sauvegardées sur le client.',
-                        ),
+                  context.tr(
+                    'Scan from Tarkh App — sessions save directly on the client device.',
+                    'Scannez depuis l’app Tarkh — conversations sauvegardées sur le client.',
+                  ),
                   textAlign: TextAlign.center,
                   style: theme.textTheme.bodySmall,
                 ),
-                if (!hasWebQr) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    context.tr(
-                      'Enable Wi-Fi LAN above to unlock the 0-install Web QR for browsers/iPads.',
-                      'Activez Wi-Fi LAN ci-dessus pour afficher le QR Web (0-install) pour navigateurs/iPad.',
-                    ),
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
                 const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: () {
-                        Clipboard.setData(ClipboardData(text: activeQr));
-                        setState(() {
-                          _statusMsg = context.tr('Link copied.', 'Lien copié.');
-                        });
-                      },
-                      icon: const Icon(Icons.copy_rounded, size: 15),
-                      label: Text(context.tr('Copy link', 'Copier lien')),
-                    ),
-                    if (_vm.usbSession != null)
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: theme.colorScheme.error,
-                        ),
-                        onPressed: () async {
-                          await _vm.unloadModel();
-                          if (context.mounted) Navigator.of(context).pop();
-                        },
-                        icon: const Icon(Icons.power_settings_new_rounded, size: 15),
-                        label: Text(
-                          context.tr('Stop & free RAM', 'Éteindre & libérer RAM'),
-                        ),
-                      ),
-                  ],
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: appPairingUrl));
+                    setState(() {
+                      _statusMsg = context.tr('Link copied.', 'Lien copié.');
+                    });
+                  },
+                  icon: const Icon(Icons.copy_rounded, size: 15),
+                  label: Text(context.tr('Copy link', 'Copier lien')),
                 ),
               ],
             ),
@@ -742,7 +905,6 @@ class _HandoffSheetState extends State<HandoffSheet> {
 
   Widget _buildClientPane(
     BuildContext context,
-    bool isDark,
     Color emerald,
   ) {
     final theme = Theme.of(context);
@@ -754,7 +916,6 @@ class _HandoffSheetState extends State<HandoffSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _SurfaceCard(
-          isDark: isDark,
           borderColor: isClientConnected ? emerald.withValues(alpha: 0.55) : null,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -865,13 +1026,12 @@ class _HandoffSheetState extends State<HandoffSheet> {
             (peer) => Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: _SurfaceCard(
-                isDark: isDark,
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 child: Row(
                   children: [
                     Icon(
-                      peer.transport == 'wifi'
-                          ? Icons.wifi_rounded
+                      peer.transport == 'usb'
+                          ? Icons.usb_rounded
                           : Icons.bluetooth_rounded,
                       size: 18,
                     ),
@@ -882,24 +1042,31 @@ class _HandoffSheetState extends State<HandoffSheet> {
                         children: [
                           Text(
                             peer.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontWeight: FontWeight.w600,
                               fontSize: 13.5,
                             ),
                           ),
                           Text(
-                            peer.wifiEndpoint ?? peer.btAddress ?? peer.transport,
+                            peer.btAddress ?? peer.wifiEndpoint ?? peer.transport,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall?.copyWith(
                               fontFamily: 'monospace',
-                              fontSize: 11,
+                              fontSize: 12,
                             ),
                           ),
                         ],
                       ),
                     ),
+                    const SizedBox(width: 6),
                     FilledButton.tonal(
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
                       onPressed: _busy
                           ? null
                           : () async {
@@ -934,7 +1101,6 @@ class _HandoffSheetState extends State<HandoffSheet> {
             (p) => Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: _SurfaceCard(
-                isDark: isDark,
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                 child: Row(
                   children: [
@@ -974,26 +1140,25 @@ class _HandoffSheetState extends State<HandoffSheet> {
 
 class _SurfaceCard extends StatelessWidget {
   const _SurfaceCard({
-    required this.isDark,
     required this.child,
     this.borderColor,
     this.padding = const EdgeInsets.all(13),
   });
 
-  final bool isDark;
   final Widget child;
   final Color? borderColor;
   final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
     return Material(
-      color: isDark ? const Color(0xFF141417) : const Color(0xFFF7F7F9),
+      color: qc?.cardSurface ?? theme.colorScheme.surfaceContainerLow,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
         side: BorderSide(
-          color: borderColor ??
-              Theme.of(context).dividerColor.withValues(alpha: 0.65),
+          color: borderColor ?? theme.dividerColor.withValues(alpha: 0.65),
         ),
       ),
       child: Padding(padding: padding, child: child),

@@ -1,7 +1,9 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
 
 #include "adreno_vk.hpp"
 #include "pool.hpp"
+#include "tarkh_telemetry.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -10,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -30,6 +33,15 @@ struct CalibrationReport {
     uint64_t mem_avail_mib = 0;
     int recommend_ctx = 8192;
     int recommend_kv_hot = 4096;
+    // Tarkh hardware telemetry & 3-point Efficiency Knee sweep
+    std::string soc_name;
+    std::string isa;
+    double temp_c = -1.0;
+    double power_w = -1.0;
+    int efficiency_knee_threads = 1;
+    int efficiency_knee_duty_pct = 100;
+    std::vector<EfficiencyPoint> efficiency_curve;
+    std::string recommend_power_mode = "max";
 };
 
 inline void read_meminfo_mib(uint64_t & total_mib, uint64_t & avail_mib) {
@@ -61,6 +73,8 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
     rep.total_cpus = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
     auto fast = detect_fast_cpus(0);
     rep.fast_cpus = static_cast<int>(fast.size());
+    rep.soc_name = read_soc_name();
+    rep.isa = active_isa();
     read_meminfo_mib(rep.mem_total_mib, rep.mem_avail_mib);
 
     // 1) Sweep CPU thread counts on a real 21.2 MiB PackedQ4_0 matvec (M=16384, K=2304)
@@ -69,6 +83,8 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
     constexpr int kCalK = 2304;
     const size_t kBytes = PackedQ4_0::required_bytes(kCalM, kCalK, 32);
     void * buf = nullptr;
+    std::map<int, double> measured_gbs;
+    std::map<int, double> measured_w;
     if (posix_memalign(&buf, 64, kBytes) == 0 && buf) {
         std::memset(buf, 0x3C, kBytes);
         PackedQ4_0 pcal;
@@ -77,6 +93,43 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
         std::vector<BlockQ8_0> xq(kCalK / 32);
         quantize_q8_0(xf.data(), xq.data(), kCalK);
         std::vector<float> yf(kCalM, 0.0f);
+
+        auto probe_threads = [&](int t, int reps, bool log_line) -> double {
+            auto it = measured_gbs.find(t);
+            if (it != measured_gbs.end()) return it->second;
+            ThreadPool pool(t);
+            pool.begin_active();
+            auto sweep = [&]() {
+                pool.parallel_steal(kCalM, 128, [&](int r0, int r1) {
+                    matvec_packed_q4_0(pcal, r0, r1, xq.data(), yf.data());
+                });
+            };
+            sweep(); // warmup DVFS + TLB + worker wakeup
+            sweep();
+            EnergySampler es;
+            es.start();
+            std::vector<double> times_s(static_cast<size_t>(reps));
+            for (int r = 0; r < reps; ++r) {
+                auto t0 = std::chrono::steady_clock::now();
+                sweep();
+                times_s[static_cast<size_t>(r)] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            }
+            const double avg_w = es.stop_avg_watts();
+            pool.end_active();
+            std::sort(times_s.begin(), times_s.end());
+            const double dt = times_s[static_cast<size_t>(reps / 2)]; // median immune to OS preemption spikes
+            const double gbs = (static_cast<double>(kBytes) / 1e9) / std::max(1e-6, dt);
+            measured_gbs[t] = gbs;
+            if (avg_w > 0.05) measured_w[t] = avg_w;
+            if (log_line && !json_out) {
+                if (avg_w > 0.05) {
+                    std::printf("  [cal] threads=%d -> %.2f GB/s (%.2f W, PackedQ4_0 median)\n", t, gbs, avg_w);
+                } else {
+                    std::printf("  [cal] threads=%d -> %.2f GB/s (PackedQ4_0 median)\n", t, gbs);
+                }
+            }
+            return gbs;
+        };
 
         std::vector<int> candidates;
         for (int t : {2, 4, rep.fast_cpus, rep.total_cpus}) {
@@ -87,37 +140,54 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
         std::sort(candidates.begin(), candidates.end());
 
         for (int t : candidates) {
-            ThreadPool pool(t);
-            pool.begin_active();
-            auto sweep = [&]() {
-                pool.parallel_steal(kCalM, 128, [&](int r0, int r1) {
-                    matvec_packed_q4_0(pcal, r0, r1, xq.data(), yf.data());
-                });
-            };
-            sweep(); // warmup DVFS + TLB + worker wakeup
-            sweep();
-            constexpr int kReps = 7;
-            std::vector<double> times_s(kReps);
-            for (int r = 0; r < kReps; ++r) {
-                auto t0 = std::chrono::steady_clock::now();
-                sweep();
-                times_s[r] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-            }
-            pool.end_active();
-            std::sort(times_s.begin(), times_s.end());
-            double dt = times_s[kReps / 2]; // median immune to OS preemption spikes
-            double gbs = (double(kBytes) / 1e9) / std::max(1e-6, dt);
-            if (!json_out) {
-                std::printf("  [cal] threads=%d -> %.2f GB/s (PackedQ4_0 median)\n", t, gbs);
-            }
+            const double gbs = probe_threads(t, 7, true);
             if (gbs > rep.peak_cpu_gbs) {
                 rep.peak_cpu_gbs = gbs;
                 rep.best_threads = t;
             }
         }
+
+        // 1b) Fast 3-point Efficiency Knee Sweep (100%, 85%, 70% threads/duty bandwidth probe)
+        const int base_t = std::max(1, rep.best_threads);
+        const int knee_specs[3][2] = {
+            { base_t, 100 },
+            { std::max(1, (base_t * 85 + 50) / 100), 85 },
+            { std::max(1, (base_t * 70 + 50) / 100), 70 }
+        };
+        std::vector<EfficiencyPoint> knee_pts;
+        knee_pts.reserve(3);
+        for (int i = 0; i < 3; ++i) {
+            const int pt_t = knee_specs[i][0];
+            const int pt_duty = knee_specs[i][1];
+            const double raw_gbs = probe_threads(pt_t, 5, false);
+            EfficiencyPoint ep;
+            ep.threads = pt_t;
+            ep.duty_pct = pt_duty;
+            ep.gbs = raw_gbs * (static_cast<double>(pt_duty) / 100.0);
+            ep.est_rel_power = estimate_relative_power(pt_t, base_t, pt_duty);
+            knee_pts.push_back(ep);
+        }
+
+        rep.temp_c = read_cpu_temp_c();
+        if (auto itw = measured_w.find(base_t); itw != measured_w.end() && itw->second > 0.1) {
+            rep.power_w = itw->second;
+        } else {
+            rep.power_w = read_live_power_w(/*allow_short_wait=*/true);
+        }
+        auto knee = select_efficiency_knee(std::move(knee_pts), rep.temp_c, rep.power_w);
+        rep.efficiency_knee_threads = knee.knee_threads;
+        rep.efficiency_knee_duty_pct = knee.knee_duty_pct;
+        rep.efficiency_curve = std::move(knee.curve);
+        rep.recommend_power_mode = std::move(knee.recommend_power_mode);
+
         std::free(buf);
     } else {
         rep.best_threads = rep.fast_cpus;
+        rep.temp_c = read_cpu_temp_c();
+        rep.power_w = read_live_power_w(/*allow_short_wait=*/true);
+        rep.efficiency_knee_threads = rep.best_threads;
+        rep.efficiency_knee_duty_pct = 100;
+        rep.recommend_power_mode = (rep.temp_c >= 65.0) ? "eco" : "max";
     }
 
     // 2) Probe Vulkan GPU (Adreno / Mali / Xclipse / PowerVR) + B=32 Q4_0 GEMM speedup vs CPU!
@@ -181,31 +251,59 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
     }
 
     if (json_out) {
+        const std::string gpu_esc = telemetry_json_escape(rep.gpu_name);
+        const std::string soc_esc = telemetry_json_escape(rep.soc_name);
+        const std::string isa_esc = telemetry_json_escape(rep.isa);
+        const std::string pm_esc  = telemetry_json_escape(rep.recommend_power_mode);
         std::printf(
             "{\"total_cpus\":%d,\"fast_cpus\":%d,\"best_threads\":%d,\"peak_cpu_gbs\":%.2f,"
             "\"gpu_name\":\"%s\",\"gpu_vulkan\":%s,\"gpu_uma\":%s,\"gpu_b32_speedup\":%.2f,"
             "\"recommend_gpu_prefill\":%s,\"mem_total_mib\":%llu,\"mem_avail_mib\":%llu,"
-            "\"recommend_ctx\":%d,\"recommend_kv_hot\":%d}\n",
+            "\"recommend_ctx\":%d,\"recommend_kv_hot\":%d,"
+            "\"soc_name\":\"%s\",\"isa\":\"%s\",\"temp_c\":%.2f,\"power_w\":%.2f,"
+            "\"efficiency_knee_threads\":%d,\"efficiency_knee_duty_pct\":%d,"
+            "\"recommend_power_mode\":\"%s\",\"efficiency_curve\":[",
             rep.total_cpus, rep.fast_cpus, rep.best_threads, rep.peak_cpu_gbs,
-            rep.gpu_name.c_str(), rep.gpu_vulkan ? "true" : "false", rep.gpu_uma ? "true" : "false",
+            gpu_esc.c_str(), rep.gpu_vulkan ? "true" : "false", rep.gpu_uma ? "true" : "false",
             rep.gpu_b32_speedup, rep.recommend_gpu_prefill ? "true" : "false",
             static_cast<unsigned long long>(rep.mem_total_mib),
             static_cast<unsigned long long>(rep.mem_avail_mib),
-            rep.recommend_ctx, rep.recommend_kv_hot
+            rep.recommend_ctx, rep.recommend_kv_hot,
+            soc_esc.c_str(), isa_esc.c_str(), rep.temp_c, rep.power_w,
+            rep.efficiency_knee_threads, rep.efficiency_knee_duty_pct,
+            pm_esc.c_str()
         );
+        for (size_t i = 0; i < rep.efficiency_curve.size(); ++i) {
+            const auto & ep = rep.efficiency_curve[i];
+            std::printf(
+                "%s{\"threads\":%d,\"duty_pct\":%d,\"gbs\":%.2f,\"est_rel_power\":%.3f,\"gbs_per_w\":%.3f}",
+                i ? "," : "", ep.threads, ep.duty_pct, ep.gbs, ep.est_rel_power, ep.gbs_per_w
+            );
+        }
+        std::printf("]}\n");
     } else {
         std::printf(
-            "=== Quanta Auto-Calibration ===\n"
+            "=== Tarkh / Quanta Auto-Calibration ===\n"
+            "SoC: %s | ISA: %s | temp=%.1f C | power=%.2f W\n"
             "CPU: %d total / %d fast cores | optimal threads=%d (%.2f GB/s DRAM)\n"
             "GPU: %s | vulkan=%d uma=%d | B=32 GEMM speedup=%.2fx | recommend_gpu_prefill=%d\n"
-            "RAM: %llu MiB total / %llu MiB avail | recommend ctx=%d (hot KV=%d, spill->128k)\n",
+            "RAM: %llu MiB total / %llu MiB avail | recommend ctx=%d (hot KV=%d, spill->128k)\n"
+            "Knee: threads=%d duty=%d%% | recommend_power_mode=%s\n",
+            rep.soc_name.c_str(), rep.isa.c_str(), rep.temp_c, rep.power_w,
             rep.total_cpus, rep.fast_cpus, rep.best_threads, rep.peak_cpu_gbs,
             rep.gpu_name.c_str(), rep.gpu_vulkan ? 1 : 0, rep.gpu_uma ? 1 : 0,
             rep.gpu_b32_speedup, rep.recommend_gpu_prefill ? 1 : 0,
             static_cast<unsigned long long>(rep.mem_total_mib),
             static_cast<unsigned long long>(rep.mem_avail_mib),
-            rep.recommend_ctx, rep.recommend_kv_hot
+            rep.recommend_ctx, rep.recommend_kv_hot,
+            rep.efficiency_knee_threads, rep.efficiency_knee_duty_pct,
+            rep.recommend_power_mode.c_str()
         );
+        for (const auto & ep : rep.efficiency_curve) {
+            std::printf("  [knee] %dT @ %d%% duty -> %.2f GB/s | rel_p=%.3f | eff=%.3f GB/s/%s\n",
+                        ep.threads, ep.duty_pct, ep.gbs, ep.est_rel_power, ep.gbs_per_w,
+                        (rep.power_w > 0.1) ? "W" : "relW");
+        }
     }
     std::fflush(stdout);
     return rep;

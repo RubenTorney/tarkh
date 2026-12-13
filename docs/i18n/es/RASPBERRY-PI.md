@@ -68,7 +68,7 @@ Descarga los modelos para Pi 5 directamente desde Hugging Face:
 #### 1. `Qwen4-35B-A3B` (`256E-Unpruned`, `0%` podado) — Comparativa de pico y mejoras Turbo `v6.3`
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Qwen4-35B-A3B 0% Pruned quanta_core v4 to v6.3 Speed on Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Qwen4-35B-A3B 0% Pruned quanta_core v4 to v6.3 Speed on Raspberry Pi 5" />
 </p>
 
 `v6.3` se apoya en `v5` (`TileQ4_K_4r` + `PackedQ2_0` NEON SDOT, commit WY DeltaNet de 2 pasadas, mezcla fusionada sin RAM `HC=4`) con **kernels ARMv8.2 DOTPROD contiguos de bloques intercalados** en las 344 matrices densas `Q4_0`, **enrutamiento MoE Flat-6 ponderado por sensibilidad (`--moe-layer-k 6,6,6`)**, **`lm_head` perezoso en 3 etapas (`16K → 64K → 248K`)** y **sincronización completa de caché KV de prompts MTP en el servidor HTTP + giro activo del pool de hilos**:
@@ -85,7 +85,7 @@ Descarga los modelos para Pi 5 directamente desde Hugging Face:
 #### 2. `Nanbeige4.3-3B` (Bucle `22×2=44L`, `0%` podado) — `v4.1` Mobile-GSQ-Q4_0 + DFlash2 (`0-ULP` sin pérdida)
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost Measured Speed on Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost Measured Speed on Raspberry Pi 5" />
 </p>
 
 | Modelo / Modo (`Nanbeige4.3-3B` en Pi 5 16 GB) | Prefill de prompt | Decodificación (`tok/s`) | Verif. / ronda | RAM (`majflt`) |

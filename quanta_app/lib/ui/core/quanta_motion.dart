@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../domain/models/app_language.dart';
 import 'quanta_theme.dart';
 
 /// Apple-calibrated motion primitives designed for 120Hz zero-jank rendering.
@@ -25,7 +26,7 @@ class QuantaMotion {
 }
 
 /// Unified Apple-grade modal bottom sheet with spring curve, crisp hairline
-/// border, refined drag pill, and zero-jank GPU transition.
+/// border, refined drag pill, and live theme reactivity (Light / Dark / System).
 Future<T?> showQuantaModalSheet<T>({
   required BuildContext context,
   required WidgetBuilder builder,
@@ -33,50 +34,62 @@ Future<T?> showQuantaModalSheet<T>({
   bool showDragHandle = true,
   Color? backgroundColor,
 }) {
-  final theme = Theme.of(context);
-  final qc = theme.extension<QuantaColors>();
-  final bg =
-      backgroundColor ??
-      theme.bottomSheetTheme.backgroundColor ??
-      theme.scaffoldBackgroundColor;
-  final isDark = theme.brightness == Brightness.dark;
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: isScrollControlled,
     showDragHandle: false,
     useSafeArea: true,
-    backgroundColor: bg,
-    barrierColor: Colors.black.withValues(alpha: isDark ? 0.62 : 0.36),
+    backgroundColor: backgroundColor,
+    elevation: 0,
+    barrierColor: Colors.black.withValues(alpha: 0.48),
     sheetAnimationStyle: QuantaMotion.sheetStyle,
-    shape: RoundedRectangleBorder(
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-      side: qc == null
-          ? BorderSide.none
-          : BorderSide(color: qc.border.withValues(alpha: 0.85), width: 0.8),
-    ),
     clipBehavior: Clip.antiAlias,
-    builder: (ctx) => Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (showDragHandle)
-          Padding(
-            padding: const EdgeInsets.only(top: 10, bottom: 6),
-            child: Container(
-              width: 38,
-              height: 4.5,
-              decoration: BoxDecoration(
-                color: (qc?.mutedText ?? Colors.grey).withValues(alpha: 0.32),
-                borderRadius: BorderRadius.circular(99),
+    builder: (ctx) {
+      final theme = Theme.of(ctx);
+      final qc = theme.extension<QuantaColors>();
+      final bg =
+          backgroundColor ??
+          theme.bottomSheetTheme.modalBackgroundColor ??
+          theme.bottomSheetTheme.backgroundColor ??
+          theme.colorScheme.surfaceContainerLow;
+      final borderColor = (qc?.border ?? theme.dividerColor).withValues(
+        alpha: 0.85,
+      );
+      final pillColor = (qc?.mutedText ?? theme.colorScheme.onSurfaceVariant)
+          .withValues(alpha: 0.36);
+
+      return Material(
+        color: bg,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          side: BorderSide(color: borderColor, width: 0.8),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (showDragHandle)
+              Padding(
+                padding: const EdgeInsets.only(top: 10, bottom: 6),
+                child: Container(
+                  width: 38,
+                  height: 4.5,
+                  decoration: BoxDecoration(
+                    color: pillColor,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
               ),
-            ),
-          ),
-        Flexible(child: builder(ctx)),
-      ],
-    ),
+            Flexible(child: builder(ctx)),
+          ],
+        ),
+      );
+    },
   );
 }
 
-/// Tactile Apple-style press-down spring micro-interaction.
+/// Tactile Apple-style press-down spring micro-interaction with built-in button semantics.
 class QuantaPressScale extends StatefulWidget {
   const QuantaPressScale({
     super.key,
@@ -85,6 +98,10 @@ class QuantaPressScale extends StatefulWidget {
     this.onLongPress,
     this.scale = 0.968,
     this.haptic = false,
+    this.semanticLabel,
+    this.semanticSelected,
+    this.semanticToggled,
+    this.excludeSemantics = false,
   });
 
   final Widget child;
@@ -92,6 +109,10 @@ class QuantaPressScale extends StatefulWidget {
   final VoidCallback? onLongPress;
   final double scale;
   final bool haptic;
+  final String? semanticLabel;
+  final bool? semanticSelected;
+  final bool? semanticToggled;
+  final bool excludeSemantics;
 
   @override
   State<QuantaPressScale> createState() => _QuantaPressScaleState();
@@ -108,23 +129,33 @@ class _QuantaPressScaleState extends State<QuantaPressScale> {
   @override
   Widget build(BuildContext context) {
     final enabled = widget.onTap != null || widget.onLongPress != null;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: enabled ? (_) => _setPressed(true) : null,
-      onTapUp: enabled ? (_) => _setPressed(false) : null,
-      onTapCancel: enabled ? () => _setPressed(false) : null,
-      onTap: widget.onTap == null
-          ? null
-          : () {
-              if (widget.haptic) HapticFeedback.selectionClick();
-              widget.onTap!();
-            },
-      onLongPress: widget.onLongPress,
-      child: AnimatedScale(
-        scale: _pressed ? widget.scale : 1.0,
-        duration: _pressed ? const Duration(milliseconds: 90) : QuantaMotion.fast,
-        curve: _pressed ? Curves.easeOutCubic : QuantaMotion.spring,
-        child: widget.child,
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      selected: widget.semanticSelected,
+      toggled: widget.semanticToggled,
+      label: widget.semanticLabel,
+      excludeSemantics: widget.excludeSemantics,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: enabled ? (_) => _setPressed(true) : null,
+        onTapUp: enabled ? (_) => _setPressed(false) : null,
+        onTapCancel: enabled ? () => _setPressed(false) : null,
+        onTap: widget.onTap == null
+            ? null
+            : () {
+                if (widget.haptic) HapticFeedback.selectionClick();
+                widget.onTap!();
+              },
+        onLongPress: widget.onLongPress,
+        child: AnimatedScale(
+          scale: _pressed ? widget.scale : 1.0,
+          duration: _pressed
+              ? const Duration(milliseconds: 90)
+              : QuantaMotion.fast,
+          curve: _pressed ? Curves.easeOutCubic : QuantaMotion.spring,
+          child: widget.child,
+        ),
       ),
     );
   }
@@ -281,7 +312,11 @@ class QuantaSheetHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final qc = Theme.of(context).extension<QuantaColors>()!;
+    final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
+    final mutedText = qc?.mutedText ?? theme.colorScheme.onSurfaceVariant;
+    final surfaceMuted = qc?.surfaceMuted ?? theme.colorScheme.surfaceContainer;
+    final border = qc?.border ?? theme.dividerColor;
     return Row(
       children: [
         Expanded(
@@ -291,11 +326,13 @@ class QuantaSheetHeader extends StatelessWidget {
             children: [
               Text(
                 title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w700,
                   letterSpacing: -0.45,
-                  color: Theme.of(context).colorScheme.onSurface,
+                  color: theme.colorScheme.onSurface,
                 ),
               ),
               if (subtitle != null) ...[
@@ -304,7 +341,7 @@ class QuantaSheetHeader extends StatelessWidget {
                   subtitle!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12.5, color: qc.mutedText),
+                  style: TextStyle(fontSize: 12.5, color: mutedText),
                 ),
               ],
             ],
@@ -313,21 +350,28 @@ class QuantaSheetHeader extends StatelessWidget {
         if (trailing != null) ...[trailing!, const SizedBox(width: 6)],
         QuantaPressScale(
           haptic: true,
+          semanticLabel: closeTooltip,
           onTap: () => Navigator.pop(context),
           child: Tooltip(
             message: closeTooltip,
-            child: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: qc.surfaceMuted,
-                shape: BoxShape.circle,
-                border: Border.all(color: qc.border.withValues(alpha: 0.7)),
-              ),
-              child: Icon(
-                Icons.close_rounded,
-                size: 17,
-                color: qc.mutedText,
+            child: SizedBox(
+              width: 44,
+              height: 44,
+              child: Center(
+                child: Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: surfaceMuted,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: border.withValues(alpha: 0.7)),
+                  ),
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 17,
+                    color: mutedText,
+                  ),
+                ),
               ),
             ),
           ),
@@ -423,7 +467,7 @@ Future<void> showQuantaPhotoLightbox({
                                   subtitle,
                                   style: TextStyle(
                                     fontFamily: 'monospace',
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     color: Colors.white.withValues(alpha: 0.65),
                                   ),
                                 ),
@@ -435,6 +479,8 @@ Future<void> showQuantaPhotoLightbox({
                       const SizedBox(width: 10),
                       QuantaPressScale(
                         haptic: true,
+                        semanticLabel: 'Close',
+                        excludeSemantics: true,
                         onTap: () => Navigator.pop(ctx),
                         child: Container(
                           width: 38,
@@ -468,5 +514,49 @@ Future<void> showQuantaPhotoLightbox({
 String formatCompactBytes(int bytes) {
   if (bytes < 1024) return '$bytes B';
   if (bytes < 1024 * 1024) return '${(bytes / 1024).round()} KB';
-  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  if (bytes < 1024 * 1024 * 1024) {
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}
+
+String formatStorageFreeGb(int availableBytes, AppLanguage lang) {
+  final gb = availableBytes / 1073741824.0;
+  final numStr = gb >= 100 ? gb.toStringAsFixed(0) : gb.toStringAsFixed(1);
+  return lang.text(
+    '$numStr GB free',
+    '${numStr.replaceAll('.', ',')} Go libres',
+  );
+}
+
+String formatTransferSpeed(double bytesPerSecond, AppLanguage lang) {
+  final mbps = bytesPerSecond / (1024.0 * 1024.0);
+  if (mbps < 1.0) {
+    final kbps = (bytesPerSecond / 1024.0).round();
+    return lang.text('$kbps KB/s', '$kbps Ko/s');
+  }
+  final numStr = mbps >= 100
+      ? mbps.toStringAsFixed(0)
+      : mbps.toStringAsFixed(1);
+  return lang.text(
+    '$numStr MB/s',
+    '${numStr.replaceAll('.', ',')} Mo/s',
+  );
+}
+
+String formatEtaDuration(int seconds, AppLanguage lang) {
+  if (seconds < 0) return '';
+  if (seconds < 60) {
+    return lang.text('${seconds}s left', '${seconds}s');
+  }
+  final mins = seconds ~/ 60;
+  final secs = seconds % 60;
+  if (mins < 60) {
+    return secs > 0
+        ? lang.text('${mins}m ${secs}s left', '${mins}m ${secs}s')
+        : lang.text('${mins}m left', '${mins}m');
+  }
+  final hrs = mins ~/ 60;
+  final remMins = mins % 60;
+  return lang.text('${hrs}h ${remMins}m left', '${hrs}h ${remMins}m');
 }

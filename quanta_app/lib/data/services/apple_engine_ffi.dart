@@ -42,6 +42,8 @@ class CodecProfile {
 }
 
 /// Configuration for the in-process Apple (iOS/macOS) C-ABI embedded HTTP server.
+///
+/// Maps 1:1 to `QuantaEmbeddedConfig` in `quanta_core/quanta_c_api.hpp` (Tarkh-Turbo v17.4).
 class AppleEmbeddedConfig {
   const AppleEmbeddedConfig({
     required this.modelPath,
@@ -58,6 +60,12 @@ class AppleEmbeddedConfig {
     this.kvK8v4 = true,
     this.specTree = true,
     this.hotHeadTau = 2.5,
+    this.plePath = '',
+    this.hotHeadPath = '',
+    this.df2Vocab = 0,
+    this.moeSpecBudget = 0,
+    this.draftConf = 0.35,
+    this.kvSparseK = 0,
   });
 
   final String modelPath;
@@ -74,6 +82,56 @@ class AppleEmbeddedConfig {
   final bool kvK8v4;
   final bool specTree;
   final double hotHeadTau;
+  final String plePath;
+  final String hotHeadPath;
+  final int df2Vocab;
+  final int moeSpecBudget;
+  final double draftConf;
+  final int kvSparseK;
+
+  AppleEmbeddedConfig copyWith({
+    String? modelPath,
+    String? draftPath,
+    String? codecSpec,
+    String? alias,
+    String? apiKey,
+    int? port,
+    int? threads,
+    int? maxCtx,
+    int? pleCacheMib,
+    int? embdCacheMib,
+    int? specK,
+    bool? kvK8v4,
+    bool? specTree,
+    double? hotHeadTau,
+    String? plePath,
+    String? hotHeadPath,
+    int? df2Vocab,
+    int? moeSpecBudget,
+    double? draftConf,
+    int? kvSparseK,
+  }) => AppleEmbeddedConfig(
+    modelPath: modelPath ?? this.modelPath,
+    draftPath: draftPath ?? this.draftPath,
+    codecSpec: codecSpec ?? this.codecSpec,
+    alias: alias ?? this.alias,
+    apiKey: apiKey ?? this.apiKey,
+    port: port ?? this.port,
+    threads: threads ?? this.threads,
+    maxCtx: maxCtx ?? this.maxCtx,
+    pleCacheMib: pleCacheMib ?? this.pleCacheMib,
+    embdCacheMib: embdCacheMib ?? this.embdCacheMib,
+    specK: specK ?? this.specK,
+    kvK8v4: kvK8v4 ?? this.kvK8v4,
+    specTree: specTree ?? this.specTree,
+    hotHeadTau: hotHeadTau ?? this.hotHeadTau,
+    plePath: plePath ?? this.plePath,
+    hotHeadPath: hotHeadPath ?? this.hotHeadPath,
+    df2Vocab: df2Vocab ?? this.df2Vocab,
+    moeSpecBudget: moeSpecBudget ?? this.moeSpecBudget,
+    draftConf: draftConf ?? this.draftConf,
+    kvSparseK: kvSparseK ?? this.kvSparseK,
+  );
 }
 
 /// Cross-platform facade over the `quanta_c_api.hpp` in-process C-ABI.
@@ -85,6 +143,9 @@ class AppleEngineFfi {
 
   bool get isSupported => impl.isAppleFfiSupported();
 
+  /// Size in bytes of the native FFI `_QuantaEmbeddedConfigC` struct (112 on 64-bit).
+  int get nativeConfigStructSize => impl.nativeConfigStructSize();
+
   String engineVersion() => impl.engineVersion();
 
   bool isRunning() => impl.isRunning();
@@ -92,6 +153,14 @@ class AppleEngineFfi {
   int boundPort() => impl.boundPort();
 
   String lastError() => impl.lastError();
+
+  /// Auto-discovers Tarkh-Turbo v17.4 companion files (`qwen4_ple.tarkh`,
+  /// DFLASH-2 / EAGLE-3 `.pack` / `.bin` drafters, and `HotVocabHead`) and
+  /// applies per-model `.tarkh` defaults without overriding explicit caller paths.
+  AppleEmbeddedConfig resolveConfig(
+    AppleEmbeddedConfig config, {
+    List<String> extraSearchDirs = const [],
+  }) => impl.resolveEmbeddedConfig(config, extraSearchDirs: extraSearchDirs);
 
   /// Starts `QuantaHttpServer` on an internal C++ `std::thread` (zero `fork`/`exec`).
   /// Returns the bound loopback port (> 0), or throws [StateError] on load error.

@@ -3,7 +3,7 @@
 **Tarkh `v1.3.1`** convierte cualquier smartphone Android moderno en un **servidor móvil de cómputo y agentes 100 % privado, sin nube y compatible con OpenAI** (puerto fijo `:8080`, clave API Bearer persistente y rotable, **`tools`/`tool_calls` nativos de OpenAI**, **Web UI + galería de modelos integrada sin instalación** y **bloqueo en RAM no intercambiable Vulkan KGSL de hasta `6.06 GiB` sin root**) en **4 motores móviles nativos (`Nanbeige4.3-3B`, `Qwen4-35B-A3B`, `MiniCPM5-15B-A2.5B`, `Inkling-2-Mini`)** además de toda la **galería de agentes móviles Tarkh**.
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity & Compute Server Architecture — USB-C Web UI, Tarkh Desktop, Bluetooth Tablet Pairing, and Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity & Compute Server Architecture — USB-C Web UI, Tarkh Desktop, Bluetooth Tablet Pairing, and Raspberry Pi 5" />
 </p>
 
 ---

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
 
 #include "batch_kernels.hpp"
@@ -38,7 +39,7 @@ struct SpecTree {
 // ============================================================================
 // Wave 9: Native ARM64 i8mm Qwen4 DFlash2 Parallel Block Drafter (DF2P v1)
 //
-// Reads Strata's 213 MiB `qwen4-dflash2-q4.pack` (5 dense Qwen3 layers +
+// Reads the 213 MiB `qwen4-dflash2-q4.pack` (5 dense Qwen3 layers +
 // dynamic 2-tap grouped conv + sliding 2048-token ring KV + rank-256 Q4_0/BF16
 // candidate selector). Generates up to 7 draft tokens IN ONE PARALLEL PASS
 // (B=8 via ARMv8.6 i8mm SMMLA 4x4 tiles, sharing Qwen4's tok_embd & Hot-32K
@@ -48,8 +49,8 @@ struct SpecTree {
 class Qwen4Dflash2Drafter {
 public:
     static constexpr int kRing = 2064;
-    static constexpr int kMaxRows = 8;
-    static constexpr int kMaxDrafts = 7;
+    static constexpr int kMaxRows = 16;
+    static constexpr int kMaxDrafts = 15;
     static constexpr int kTopK = 16;
 
     ~Qwen4Dflash2Drafter() { unload(); }
@@ -69,13 +70,23 @@ public:
 
     bool load(const std::string & path, const TensorInfo * tok_embd, const TensorInfo * output_w,
               ThreadPool & pool, int draft_vocab = 131072,
-              std::function<void(int32_t, float *)> read_embd = {}) {
+              std::function<void(int32_t, float *)> read_embd = {},
+              std::function<void(int32_t, float *)> decode_head_row = {},
+              bool force_full_vocab = false) {
         unload();
-        if (!tok_embd || !output_w) return false;
+        if ((!tok_embd && !read_embd) || (!output_w && !decode_head_row)) return false;
         pool_ = &pool;
         tok_embd_ = tok_embd;
         output_w_ = output_w;
         read_embd_ = std::move(read_embd);
+        decode_head_row_ = std::move(decode_head_row);
+        post_softcap_ = 0.0f;
+        no_selector_ = false;
+        shortlist_n_ = 0;
+        packed_draft_vocab_ = 0;
+        embedded_shortlist_.clear();
+        p_draft_head_ = PackedQ4_0{};
+        draft_head_ids_.clear();
 
         fd_ = ::open(path.c_str(), O_RDONLY);
         if (fd_ < 0) {
@@ -94,6 +105,14 @@ public:
             unload();
             return false;
         }
+        // Pre-touch compact drafter pack (~43-266 MiB) so speculative decode has 0 majflt from token #1
+        if (!std::getenv("QUANTA_PRELOAD") || std::getenv("QUANTA_PRELOAD")[0] != '0') {
+            ::madvise(mmap_ptr_, mmap_size_, MADV_WILLNEED);
+            const uint8_t * pp = static_cast<const uint8_t *>(mmap_ptr_);
+            volatile uint8_t acc = 0;
+            for (size_t off = 0; off < mmap_size_; off += 4096) acc ^= pp[off];
+            (void)acc;
+        }
         const uint8_t * base = static_cast<const uint8_t *>(mmap_ptr_);
         if (std::memcmp(base, "DF2P", 4) != 0) {
             std::fprintf(stderr, "dflash2: %s is not a DF2P pack\n", path.c_str());
@@ -103,7 +122,7 @@ public:
         uint32_t ver = 0, idx_len = 0;
         std::memcpy(&ver, base + 4, 4);
         std::memcpy(&idx_len, base + 8, 4);
-        if (ver != 1 || 12ull + idx_len > mmap_size_) {
+        if ((ver != 1 && ver != 2) || 12ull + idx_len > mmap_size_) {
             std::fprintf(stderr, "dflash2: unsupported DF2P version %u\n", ver);
             unload();
             return false;
@@ -154,6 +173,9 @@ public:
                 else if (k == "rank") rank_ = std::atoi(v.c_str());
                 else if (k == "top_k") top_k_ = std::atoi(v.c_str());
                 else if (k == "vocab") vocab_ = std::atoi(v.c_str());
+                else if (k == "shortlist_n") shortlist_n_ = std::atoi(v.c_str());
+                else if (k == "softcap") post_softcap_ = static_cast<float>(std::atof(v.c_str()));
+                else if (k == "no_selector") no_selector_ = (std::atoi(v.c_str()) != 0);
                 else if (k == "taps") {
                     std::istringstream ts(v);
                     std::string item;
@@ -179,8 +201,14 @@ public:
             unload();
             return false;
         }
-        vocab_ = std::min(vocab_ > 0 ? vocab_ : static_cast<int>(output_w_->ne[1]),
-                          static_cast<int>(output_w_->ne[1]));
+        if (output_w_) {
+            vocab_ = std::min(vocab_ > 0 ? vocab_ : static_cast<int>(output_w_->ne[1]),
+                              static_cast<int>(output_w_->ne[1]));
+        } else if (vocab_ <= 0) {
+            std::fprintf(stderr, "dflash2: missing vocab size when output_w is null\n");
+            unload();
+            return false;
+        }
         draft_vocab_ = (draft_vocab > 0 && draft_vocab < vocab_) ? draft_vocab : vocab_;
 
         // Bind all active Q4_0 dense matrices: Zero-RAM attach_external when pre-packed, else pack into RAM + evict file cache!
@@ -246,11 +274,15 @@ public:
             ly.base_m   = req_f32(p + "mlp_conv.base_kernel");
             ok = ok && ly.input_ln && ly.post_ln && ly.q_norm && ly.k_norm && ly.base_a && ly.base_m;
         }
-        ok = ok && pack_mat("candidate_selector.hidden_projection.weight", p_sel_proj_);
         auto it_pred = tensors_.find("candidate_selector.predecessor_codebook");
         auto it_succ = tensors_.find("candidate_selector.successor_codebook");
-        if (it_pred == tensors_.end() || it_succ == tensors_.end()) ok = false;
-        else {
+        if (no_selector_ || it_pred == tensors_.end() || it_succ == tensors_.end() ||
+            tensors_.find("candidate_selector.hidden_projection.weight") == tensors_.end()) {
+            no_selector_ = true;
+            pred_cb_ = nullptr;
+            succ_cb_ = nullptr;
+        } else {
+            ok = ok && pack_mat("candidate_selector.hidden_projection.weight", p_sel_proj_);
             pred_cb_ = it_pred->second.ptr;
             succ_cb_ = it_succ->second.ptr;
             sel_cb_q4_ = (it_pred->second.dtype == "q4_0");
@@ -275,8 +307,10 @@ public:
 #endif
             }
         };
-        advise_cb_random(it_pred->second);
-        advise_cb_random(it_succ->second);
+        if (!no_selector_) {
+            advise_cb_random(it_pred->second);
+            advise_cb_random(it_succ->second);
+        }
 
         // Precompute RoPE inv_freq for HD=128 + cache mask token embedding ONCE!
         rope_inv_.resize(HD_ / 2);
@@ -335,7 +369,7 @@ public:
         b_q8k_pairs_.resize(static_cast<size_t>((kMaxDrafts + 1) / 2) * (H_ / 256 + 2));
         q8k_pair_ptrs_.resize(static_cast<size_t>((kMaxDrafts + 1) / 2));
 #elif defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
-        b_pre32_blk_.resize(static_cast<size_t>(8) * (max_k / 32 + 2));
+        b_pre32_blk_.resize(static_cast<size_t>(max_b) * (max_k / 32 + 2));
         pre32_blk_ready_ = false;
 #endif
         xf_ptrs_.resize(max_b);
@@ -344,6 +378,31 @@ public:
         y3_ptrs_.resize(max_b);
 
         loaded_ = true;
+
+        // DF2P v2: Optional embedded frequency-ranked multilingual draft shortlist (`shortlist_ids` u32)
+        // Auto-packs a compact TileQ4_0_4r draft head unless caller explicitly forced full vocab (--df2-vocab 0).
+        if (auto it_sl = tensors_.find("shortlist_ids"); it_sl != tensors_.end() && it_sl->second.dtype == "u32") {
+            const auto & pt = it_sl->second;
+            const size_t n_u32 = pt.bytes / sizeof(uint32_t);
+            const size_t want_n = (shortlist_n_ > 0 && static_cast<size_t>(shortlist_n_) <= n_u32)
+                                  ? static_cast<size_t>(shortlist_n_) : n_u32;
+            if (want_n > 0) {
+                embedded_shortlist_.resize(want_n);
+                for (size_t i = 0; i < want_n; ++i) {
+                    uint32_t tid = 0;
+                    std::memcpy(&tid, pt.ptr + i * sizeof(uint32_t), sizeof(uint32_t));
+                    embedded_shortlist_[i] = static_cast<int32_t>(tid);
+                }
+                if (!force_full_vocab) {
+                    const int cap_n = (draft_vocab > 0 && draft_vocab < vocab_) ? draft_vocab : 0;
+                    const int kept = load_hot_vocab_ids(embedded_shortlist_, cap_n);
+                    if (kept > 0) {
+                        packed_draft_vocab_ = kept;
+                        draft_vocab_ = kept;
+                    }
+                }
+            }
+        }
         return true;
     }
 
@@ -354,6 +413,12 @@ public:
     int max_drafts() const { return std::min(kMaxDrafts, block_size_ - 1); }
     int n_taps() const { return static_cast<int>(taps_.size()); }
     int draft_vocab() const { return draft_vocab_; }
+    bool has_embedded_shortlist() const { return !embedded_shortlist_.empty(); }
+    const std::vector<int32_t> & embedded_shortlist() const { return embedded_shortlist_; }
+    bool has_packed_draft_head() const { return p_draft_head_.valid(); }
+    int packed_draft_vocab() const { return packed_draft_vocab_; }
+    // Once p_draft_head_ is packed, output_w_ is never read again; detaching allows freeing 286 MiB RssAnon.
+    void detach_output_w() { if (p_draft_head_.valid()) output_w_ = nullptr; }
     void set_codec_mask(const uint8_t * mask, int n, bool pack_draft_head = false) {
         codec_mask_ = mask;
         codec_mask_n_ = n;
@@ -366,6 +431,78 @@ public:
         shared_q6k_head_ = pk;
         shared_q6k_ids_ = ids;
         shared_q6k_n_ = n_active;
+    }
+
+    // Load frequency-ranked Hot-Vocab binary (uint32_t IDs) and pack into contiguous TileQ4_0_4r sub-head
+    // (cuts DFlash2 draft lm_head latency 5-10x on SentencePiece models like Nanbeige with ~97% coverage & 0-ULP exact target verify!)
+    int load_hot_vocab_ids(const std::vector<int32_t> & ids, int max_n = 0) {
+        if (!loaded_ || (!output_w_ && !decode_head_row_) || !pool_ || (H_ & 31) != 0) return 0;
+        if (ids.empty()) return 0;
+        const size_t take = (max_n > 0 && static_cast<size_t>(max_n) < ids.size()) ? static_cast<size_t>(max_n) : ids.size();
+        std::vector<uint8_t> mask(static_cast<size_t>(vocab_), 0u);
+        int kept = 0;
+        for (size_t i = 0; i < take; ++i) {
+            const int32_t id = ids[i];
+            if (id >= 0 && id < vocab_ && !mask[static_cast<size_t>(id)]) { mask[static_cast<size_t>(id)] = 1u; ++kept; }
+        }
+        const int sp_lo = (vocab_ == 166144) ? 166100
+                        : (vocab_ == 201024) ? 199984
+                        : (vocab_ == 248320) ? 248032
+                        : (vocab_ == 130560) ? 129984
+                        : std::max(0, vocab_ - 64);
+        const int sp_hi = (vocab_ == 201024) ? 200064
+                        : (vocab_ == 248320) ? 248080
+                        : vocab_;
+        for (int id = sp_lo; id < sp_hi && id < vocab_; ++id) {
+            if (!mask[static_cast<size_t>(id)]) { mask[static_cast<size_t>(id)] = 1u; ++kept; }
+        }
+        build_packed_draft_head(mask.data(), vocab_);
+        if (p_draft_head_.valid()) {
+            packed_draft_vocab_ = kept;
+            draft_vocab_ = kept;
+            return kept;
+        }
+        return 0;
+    }
+
+    int load_hot_vocab(const std::string & path, int max_n = 0) {
+        if (!loaded_ || (!output_w_ && !decode_head_row_) || !pool_ || (H_ & 31) != 0) return 0;
+        FILE * fp = std::fopen(path.c_str(), "rb");
+        if (!fp) return 0;
+        std::fseek(fp, 0, SEEK_END);
+        const long fsz = std::ftell(fp);
+        std::fseek(fp, 0, SEEK_SET);
+        const int n_file = static_cast<int>(fsz / static_cast<long>(sizeof(uint32_t)));
+        if (n_file <= 0) { std::fclose(fp); return 0; }
+        const int take = (max_n > 0 && max_n < n_file) ? max_n : n_file;
+        std::vector<uint32_t> raw(static_cast<size_t>(take));
+        const size_t got = std::fread(raw.data(), sizeof(uint32_t), static_cast<size_t>(take), fp);
+        std::fclose(fp);
+        std::vector<uint8_t> mask(static_cast<size_t>(vocab_), 0u);
+        int kept = 0;
+        for (size_t i = 0; i < got; ++i) {
+            const uint32_t id = raw[i];
+            if (id < static_cast<uint32_t>(vocab_) && !mask[id]) { mask[id] = 1u; ++kept; }
+        }
+        // Always include special tokens so EOS / chat tags are never missed
+        const int sp_lo = (vocab_ == 166144) ? 166100
+                        : (vocab_ == 201024) ? 199984
+                        : (vocab_ == 248320) ? 248032
+                        : (vocab_ == 130560) ? 129984
+                        : std::max(0, vocab_ - 64);
+        const int sp_hi = (vocab_ == 201024) ? 200064
+                        : (vocab_ == 248320) ? 248080
+                        : vocab_;
+        for (int id = sp_lo; id < sp_hi && id < vocab_; ++id) {
+            if (!mask[static_cast<size_t>(id)]) { mask[static_cast<size_t>(id)] = 1u; ++kept; }
+        }
+        build_packed_draft_head(mask.data(), vocab_);
+        if (p_draft_head_.valid()) {
+            packed_draft_vocab_ = kept;
+            draft_vocab_ = kept;
+            return kept;
+        }
+        return 0;
     }
 
     // Reversible Zero-RAM in-place TileQ4_0_4r repack/unpack for DF2P packs (all dense q4_0 matrices except *_codebook)
@@ -385,7 +522,7 @@ public:
         uint32_t ver = 0, idx_len = 0;
         std::memcpy(&ver, hdr + 4, 4);
         std::memcpy(&idx_len, hdr + 8, 4);
-        if (ver != 1 || 12ull + idx_len > fsize) { ::close(fd); return 1; }
+        if ((ver != 1 && ver != 2) || 12ull + idx_len > fsize) { ::close(fd); return 1; }
         bool already_packed = false;
         if (fsize > 12ull + idx_len + sizeof(GgufFile::PrepackFooter)) {
             GgufFile::PrepackFooter ft {};
@@ -669,18 +806,43 @@ public:
 
         // 3. Draft Head (rows 1..nd -> streaming Top-16 over Hot-32K + special tokens, ZERO 7 MiB logits buffer!)
         //    + Candidate Selector projection hsel = hidden_projection @ fn[1..nd]
+        const bool skip_sel = no_selector_ || (std::getenv("TARKH_DF2_NO_SEL") != nullptr);
         const float * fn_d = fn_buf_.data() + H_; // skip row 0 (anchor)!
         quant_prepare_pre32(fn_d, H_, H_, nd);
-        for (int i = 0; i < nd; ++i) y_ptrs_[i] = hsel_buf_.data() + static_cast<size_t>(i) * rank_;
-        pool_->parallel_steal(rank_, 32, [&](int r0, int r1) {
-            mv_q40_batch(p_sel_proj_, r0, r1, nd, y_ptrs_.data());
-        });
+        if (!skip_sel) {
+            for (int i = 0; i < nd; ++i) y_ptrs_[i] = hsel_buf_.data() + static_cast<size_t>(i) * rank_;
+            pool_->parallel_steal(rank_, 32, [&](int r0, int r1) {
+                mv_q40_batch(p_sel_proj_, r0, r1, nd, y_ptrs_.data());
+            });
+        }
 
         float topval[kMaxDrafts][kTopK];
         int32_t toptok[kMaxDrafts][kTopK];
         compute_draft_head_topk(fn_d, nd, topval, toptok);
 
         pool_->end_active();
+
+        if (skip_sel) {
+            int produced = 0;
+            for (int i = 0; i < nd; ++i) {
+                float sc[kTopK];
+                int bj = 0;
+                float bv = -1e30f;
+                for (int j = 0; j < kTopK; ++j) {
+                    sc[j] = topval[i][j];
+                    if (post_softcap_ > 0.0f) sc[j] = post_softcap_ * std::tanh(sc[j] / post_softcap_);
+                    if (sc[j] > bv) { bv = sc[j]; bj = j; }
+                }
+                float z = 0.0f;
+                for (int j = 0; j < kTopK; ++j) z += fast_exp_neg(sc[j] - bv);
+                const float prob = 1.0f / std::max(z, 1e-12f);
+                if (i > 0 && conf_thresh > 0.0f && prob < conf_thresh) break;
+                out_toks[produced] = toptok[i][bj];
+                if (out_probs) out_probs[produced] = prob;
+                ++produced;
+            }
+            return produced;
+        }
 
         // 4. Candidate Selector sequential walk (rank=256, Q4_0/BF16 codebooks gathered directly from mmap -> ~2.3 KB!)
         alignas(64) float pred_row[256];
@@ -712,6 +874,7 @@ public:
                 for (int d = 0; d < rank_; ++d) dot += succ_row[d] * vp[d];
 #endif
                 sc[j] = topval[i][j] + dot;
+                if (post_softcap_ > 0.0f) sc[j] = post_softcap_ * std::tanh(sc[j] / post_softcap_);
                 if (sc[j] > bv) { bv = sc[j]; bj = j; }
             }
             float z = 0.0f;
@@ -879,6 +1042,7 @@ public:
                 for (int d = 0; d < rank_; ++d) dot += succ_row[d] * vp[d];
 #endif
                 sc[j] = topval[i][j] + dot;
+                if (post_softcap_ > 0.0f) sc[j] = post_softcap_ * std::tanh(sc[j] / post_softcap_);
                 if (sc[j] > bv) bv = sc[j];
             }
             float z = 0.0f, p[kTopK];
@@ -1016,10 +1180,15 @@ private:
     const TensorInfo * tok_embd_ = nullptr;
     const TensorInfo * output_w_ = nullptr;
     std::function<void(int32_t, float *)> read_embd_;
+    std::function<void(int32_t, float *)> decode_head_row_;
 
     int H_ = 2048, L_ = 5, NH_ = 16, NKV_ = 2, HD_ = 128, I_ = 6144;
     int window_ = 2048, block_size_ = 8, group_ = 16, mask_token_ = 248077;
     int rank_ = 256, top_k_ = 16, vocab_ = 248320, draft_vocab_ = 32768;
+    int shortlist_n_ = 0, packed_draft_vocab_ = 0;
+    std::vector<int32_t> embedded_shortlist_;
+    float post_softcap_ = 0.0f;
+    bool no_selector_ = false;
     const uint8_t * codec_mask_ = nullptr;
     int codec_mask_n_ = 0;
     double rope_theta_ = 10000000.0;
@@ -1289,8 +1458,14 @@ private:
         if (np >= 2) pool_->parallel_steal(np, 1, work_pairs);
         else work_pairs(0, np);
 #if defined(__aarch64__) && !defined(__ARM_FEATURE_MATMUL_INT8) && defined(__ARM_FEATURE_DOTPROD)
-        if (B >= 2 && B <= 8) {
-            pack_pre32_blk_dotprod(nb, pre32_ptrs_.data(), B, b_pre32_blk_.data());
+        if (B >= 2) {
+            for (int b0 = 0; b0 < B; b0 += 8) {
+                const int bn = std::min(8, B - b0);
+                if (bn >= 2) {
+                    pack_pre32_blk_dotprod(nb, pre32_ptrs_.data() + b0, bn,
+                                           b_pre32_blk_.data() + static_cast<size_t>(b0) * nb);
+                }
+            }
             pre32_blk_ready_ = true;
         } else {
             pre32_blk_ready_ = false;
@@ -1504,7 +1679,8 @@ private:
                 for (int r = 0; r < 4; ++r) {
                     const int32_t tid = draft_head_ids_[static_cast<size_t>(g * 4 + r)];
                     if (tid >= 0) {
-                        dequant_row(*output_w_, tid, frow.data());
+                        if (decode_head_row_) decode_head_row_(tid, frow.data());
+                        else dequant_row(*output_w_, tid, frow.data());
                         quantize_q4_0(frow.data(), qrow.data(), H_);
                         for (int b = 0; b < nb; ++b) {
                             dst_g[b].d[r] = qrow[b].d;

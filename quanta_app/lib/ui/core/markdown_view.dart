@@ -596,7 +596,7 @@ class _CodeCardState extends State<_CodeCard> {
                       widget.language.toLowerCase(),
                       style: TextStyle(
                         fontFamily: 'monospace',
-                        fontSize: 11,
+                        fontSize: 12,
                         fontWeight: FontWeight.w600,
                         color: qc.codeText.withValues(alpha: 0.88),
                       ),
@@ -608,7 +608,7 @@ class _CodeCardState extends State<_CodeCard> {
                       '$lineCount L',
                       style: TextStyle(
                         fontFamily: 'monospace',
-                        fontSize: 10.5,
+                        fontSize: 12,
                         color: qc.codeText.withValues(alpha: 0.45),
                       ),
                     ),
@@ -617,6 +617,7 @@ class _CodeCardState extends State<_CodeCard> {
                   if (widget.onExportCode != null) ...[
                     QuantaPressScale(
                       haptic: true,
+                      semanticLabel: context.tr('Export code', 'Exporter le code'),
                       onTap: () =>
                           widget.onExportCode!(widget.language, widget.code),
                       child: Padding(
@@ -636,7 +637,7 @@ class _CodeCardState extends State<_CodeCard> {
                             Text(
                               context.tr('Export', 'Exporter'),
                               style: TextStyle(
-                                fontSize: 11.5,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w600,
                                 color: qc.codeText.withValues(alpha: 0.86),
                               ),
@@ -648,6 +649,9 @@ class _CodeCardState extends State<_CodeCard> {
                     const SizedBox(width: 4),
                   ],
                   QuantaPressScale(
+                    semanticLabel: _copied
+                        ? context.tr('Copied', 'Copié')
+                        : context.tr('Copy code', 'Copier le code'),
                     onTap: _copyCode,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
@@ -676,7 +680,7 @@ class _CodeCardState extends State<_CodeCard> {
                                   Text(
                                     context.tr('Copied', 'Copié'),
                                     style: TextStyle(
-                                      fontSize: 11.5,
+                                      fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                       color: qc.ok,
                                     ),
@@ -696,7 +700,7 @@ class _CodeCardState extends State<_CodeCard> {
                                   Text(
                                     context.tr('Copy', 'Copier'),
                                     style: TextStyle(
-                                      fontSize: 11.5,
+                                      fontSize: 12,
                                       fontWeight: FontWeight.w600,
                                       color: qc.codeText,
                                     ),
