@@ -117,6 +117,21 @@
   .model-pill:hover { border-color: var(--ink); background: var(--surface-muted); }
   .model-pill-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .model-pill-ctx { color: var(--muted); font-size: 12px; flex-shrink: 0; }
+  .model-pill-spec {
+    font-family: var(--mono); font-size: 12px; font-weight: 600; letter-spacing: 0.02em;
+    padding: 1px 5px; border-radius: 4px; flex-shrink: 0;
+    background: var(--ok-bg); color: var(--ok);
+    border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent);
+  }
+  .autotune-pill {
+    font-family: var(--mono); font-size: 12px; color: var(--ok);
+    background: var(--ok-bg); border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent);
+    border-radius: 6px; padding: 5px 8px; line-height: 1.35;
+  }
+  .autotune-pill.err {
+    color: var(--err); background: var(--err-bg);
+    border-color: color-mix(in srgb, var(--err) 35%, transparent);
+  }
   .model-pill-caret { color: var(--muted); font-size: 12px; flex-shrink: 0; }
 
   /* Subtle Status / Reconnecting / Auth Banner */
@@ -916,6 +931,20 @@
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px;
   }
   .catalog-desc { font-size: 12px; color: var(--muted); line-height: 1.45; }
+  .ram-fit-pill {
+    display: inline-flex; align-items: center; font-family: var(--mono); font-size: 12px; font-weight: 600;
+    padding: 2px 6px; border-radius: 4px; white-space: nowrap; flex-shrink: 0; letter-spacing: 0.01em;
+  }
+  .ram-fit-pill.fit-ram { background: var(--ok-bg); color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 35%, transparent); }
+  .ram-fit-pill.fit-stream { background: var(--surface-muted); color: var(--ink-2); border: 1px solid var(--border); }
+  .ram-fit-pill.fit-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); }
+  .hf-mini-link { min-width: auto; padding: 0 8px; color: var(--muted); text-decoration: none; flex-shrink: 0; }
+  .hf-mini-link:hover { color: var(--ink); }
+  .dl-progress-wrap { display: flex; flex-direction: column; gap: 4px; margin-top: 2px; }
+  .dl-progress { width: 100%; height: 5px; border-radius: 99px; background: var(--surface-muted); overflow: hidden; border: 1px solid var(--border); }
+  .dl-progress-fill { height: 100%; background: var(--ink); border-radius: 99px; transition: width 0.25s ease; }
+  .dl-sub { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dl-err { font-family: var(--mono); font-size: 12px; color: var(--err); line-height: 1.35; overflow-wrap: anywhere; }
 
   /* Quick Command & Model Palette (Ctrl+K) */
   .cmd-list { display: flex; flex-direction: column; gap: 4px; max-height: 52vh; overflow-y: auto; }
@@ -1095,6 +1124,7 @@
         <span class="dot" id="topDot"></span>
         <span class="model-pill-name" id="modelBadgeName">auto</span>
         <span class="model-pill-ctx" id="modelBadgeCtx" style="display:none"></span>
+        <span class="model-pill-spec" id="modelBadgeSpec" style="display:none"></span>
         <span class="model-pill-caret" aria-hidden="true">▾</span>
       </button>
     </div>
@@ -1220,7 +1250,7 @@
 
     <div class="sp-foot">
       <span id="spGatewayUrl" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">127.0.0.1:4173/v1</span>
-      <span style="flex-shrink:0">v2.0.0 · Rust</span>
+      <span style="flex-shrink:0">v2.0.1 · Rust</span>
     </div>
   </div>
 
@@ -1690,13 +1720,20 @@
 
           <div style="border-top:1px solid var(--border);padding-top:9px;display:flex;flex-direction:column;gap:8px">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-              <span style="font-size:12px;font-weight:600;color:var(--ink)" data-i18n="Power & Efficiency">Power &amp; Efficiency</span>
-              <div class="seg" id="powerModeSeg">
-                <button type="button" data-pmode="eco" data-i18n="Eco">Eco</button>
-                <button type="button" data-pmode="sweetspot" class="active" data-i18n="Balanced">Balanced</button>
-                <button type="button" data-pmode="max" data-i18n="Max">Max</button>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span style="font-size:12px;font-weight:600;color:var(--ink)" data-i18n="Power & Efficiency">Power &amp; Efficiency</span>
+                <span class="tag ok" id="quantaSpecBadge" style="display:none"></span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn xs" id="quantaAutoTuneBtn" title="Run hardware bandwidth & physical-core calibration"><span class="btn-lbl" data-i18n="Auto-Tune">Auto-Tune</span></button>
+                <div class="seg" id="powerModeSeg">
+                  <button type="button" data-pmode="eco" data-i18n="Eco">Eco</button>
+                  <button type="button" data-pmode="sweetspot" class="active" data-i18n="Balanced">Balanced</button>
+                  <button type="button" data-pmode="max" data-i18n="Max">Max</button>
+                </div>
               </div>
             </div>
+            <div class="autotune-pill" id="quantaAutoTuneStatus" style="display:none"></div>
             <div class="slider-row expert-only">
               <span style="font-size:12px;color:var(--ink-2);min-width:60px" data-i18n="CPU Cap">CPU Cap</span>
               <input type="range" id="cfgCpuCap" min="30" max="100" step="5" value="85" />
@@ -2231,6 +2268,9 @@ const state = {
   catalog: [],
   remoteModels: null,
   bundlesLoaded: false,
+  bundleDownloads: {},
+  bundleDownloadPollTimer: null,
+  bundleCompletedIds: {},
   tierFilter: 'all',   // all | tarkh | gguf | installed
   modelSearch: '',
   mruModels: loadMruModels(),
@@ -2708,17 +2748,19 @@ function renderCockpitTelemetry(t) {
     $('ckPowerSrc').textContent = '—';
   }
 
+  const thermalBounds = resolveThermalBounds(t);
   if (typeof t.temp_c === 'number') {
     $('ckTemp').textContent = `${t.temp_c.toFixed(0)}°C`;
-    $('ckTemp').style.color = t.temp_c >= 75 ? 'var(--warn)' : 'var(--ink)';
+    $('ckTemp').style.color = t.temp_c >= thermalBounds.crit ? 'var(--err)' : (t.temp_c >= thermalBounds.warn ? 'var(--warn)' : 'var(--ink)');
     $('ckTempSub').textContent = typeof t.engine_temp_c === 'number' && t.engine_temp_c !== t.temp_c
       ? `${t.engine_temp_c.toFixed(0)}°C`
-      : (t.temp_c >= 75 ? tr('Warm') : tr('Normal'));
+      : (t.temp_c >= thermalBounds.warn ? tr('Warm') : tr('Normal'));
   } else {
     $('ckTemp').textContent = '—';
     $('ckTemp').style.color = 'var(--ink)';
     $('ckTempSub').textContent = '—';
   }
+  renderSpecBadges();
 
   $('ckCpuPct').textContent = `${Number(t.cpu_pct || 0).toFixed(0)}%`;
   const th = t.threads || t.eff_threads || t.cpu_cores || '';
@@ -3090,21 +3132,34 @@ function renderModelSelector(s) {
   sel.value = activeId;
 }
 
+function resolveThermalBounds(t) {
+  const mode = (state.status && state.status.mode) || state.selectedMode || '';
+  const arch = String((t && t.arch) || '').toLowerCase();
+  const isLocalX86 = (arch === 'x86_64' || arch === 'x86') && mode !== 'usb' && mode !== 'bt';
+  const warn = (t && typeof t.thermal_warn_c === 'number' && t.thermal_warn_c > 0)
+    ? t.thermal_warn_c
+    : (isLocalX86 ? 92 : 75);
+  const crit = (t && typeof t.thermal_crit_c === 'number' && t.thermal_crit_c > 0)
+    ? t.thermal_crit_c
+    : (isLocalX86 ? 97 : 85);
+  return { warn, crit };
+}
+
 function updateThermalBanner(t) {
   const bar = $('thermalBanner');
   if (!bar || !t) return;
+  const { warn: warnC, crit: critC } = resolveThermalBounds(t);
   const temps = [t.temp_c, t.engine_temp_c, t.gpu_temp_c].filter(v => typeof v === 'number' && v > 0);
   const maxTemp = temps.length ? Math.max(...temps) : 0;
   const mobileThermal = typeof t.thermal_status === 'number' ? t.thermal_status : (typeof t.thermalStatus === 'number' ? t.thermalStatus : 0);
 
-  // Hysteresis (trigger >= 75°C / level >= 2, clear only once <= 70°C and level < 2)
-  // prevents flicker & preserves dismissal across minor sensor oscillations.
-  const triggerHot = maxTemp >= 75 || mobileThermal >= 2;
-  const cooledDown = maxTemp < 70 && mobileThermal < 2;
+  // Platform-aware hysteresis (x86 desktop/laptop: 92/97 C; mobile/ARM64: 75/85 C or level >= 2)
+  const triggerHot = maxTemp >= warnC || mobileThermal >= 2;
+  const cooledDown = maxTemp < (warnC - 5) && mobileThermal < 2;
   if (triggerHot) state.thermalAlertActive = true;
   else if (cooledDown) state.thermalAlertActive = false;
 
-  const isCritical = maxTemp >= 85 || mobileThermal >= 3;
+  const isCritical = maxTemp >= critC || mobileThermal >= 3;
 
   if (!state.thermalAlertActive) {
     if (bar.className !== 'thermal-banner') bar.className = 'thermal-banner';
@@ -3128,7 +3183,7 @@ function updateThermalBanner(t) {
   const dotClass = isCritical ? 'dot err' : 'dot warn';
   if ($('thermalBannerDot').className !== dotClass) $('thermalBannerDot').className = dotClass;
 
-  const tempTxt = maxTemp >= 70 ? `${Math.round(maxTemp)}°C` : `Level ${mobileThermal}`;
+  const tempTxt = maxTemp >= (warnC - 5) ? `${Math.round(maxTemp)}°C` : `Level ${mobileThermal}`;
   const msg = `${tr('Thermal warning')} (${tempTxt}) — ${tr('Device is running hot. Consider switching to Eco mode.')}`;
   const textEl = $('thermalBannerText');
   if (textEl.textContent !== msg) textEl.textContent = msg;
@@ -3162,10 +3217,11 @@ function updateThermalBanner(t) {
     dismissBtn.textContent = tr('Dismiss');
     dismissBtn.onclick = () => {
       const curT = state.telemetry || {};
+      const curBounds = resolveThermalBounds(curT);
       const curTemps = [curT.temp_c, curT.engine_temp_c, curT.gpu_temp_c].filter(v => typeof v === 'number' && v > 0);
       const curMax = curTemps.length ? Math.max(...curTemps) : 0;
       const curMob = typeof curT.thermal_status === 'number' ? curT.thermal_status : (typeof curT.thermalStatus === 'number' ? curT.thermalStatus : 0);
-      state.thermalDismissedAtTemp = Math.max(75, curMax);
+      state.thermalDismissedAtTemp = Math.max(curBounds.warn, curMax);
       if (curMob >= 2) state.thermalDismissedLevel = curMob;
       bar.className = 'thermal-banner';
       bar.setAttribute('aria-hidden', 'true');
@@ -3332,7 +3388,35 @@ function updateModelBadge(s) {
       ctxEl.style.display = 'none';
     }
   }
+  renderSpecBadges(s);
   renderModelSelector(s);
+}
+
+function renderSpecBadges(sArg) {
+  const s = sArg || state.status || {};
+  const t = state.telemetry || {};
+  const rawSpec = (t.spec_mode && t.spec_mode !== 'none' ? t.spec_mode : '')
+    || (s.spec_mode && s.spec_mode !== 'none' ? s.spec_mode : '');
+  const isAuto = Boolean(t.spec_mode && t.spec_mode !== 'none' ? t.spec_auto : s.spec_auto);
+  const label = rawSpec ? (isAuto ? `${rawSpec} · AUTO` : rawSpec) : '';
+  const topSpec = $('modelBadgeSpec');
+  if (topSpec) {
+    if (label) {
+      topSpec.textContent = label;
+      topSpec.style.display = 'inline-flex';
+    } else {
+      topSpec.style.display = 'none';
+    }
+  }
+  const modalSpec = $('quantaSpecBadge');
+  if (modalSpec) {
+    if (label) {
+      modalSpec.textContent = label;
+      modalSpec.style.display = 'inline-flex';
+    } else {
+      modalSpec.style.display = 'none';
+    }
+  }
 }
 
 async function refreshStatus() {
@@ -6307,6 +6391,7 @@ function setModalMode(m) {
   $('cfgBackendUrl').placeholder = m === 'wifi' ? 'http://192.168.1.42:8080' : 'http://127.0.0.1:8080';
   if (m === 'usb' && !$('cfgBackendUrl').value) $('cfgBackendUrl').value = 'http://127.0.0.1:8080';
   syncApiKeyFieldPlaceholder();
+  if (state.bundlesLoaded) renderBundles();
 }
 
 function openServerModal() {
@@ -6774,6 +6859,77 @@ $('btStartBtn').onclick = async () => {
 };
 $('btStopBtn').onclick = async () => { await api('/api/action/bt-stop', { method: 'POST' }); toast(tr('BT bridge stopped')); await refreshStatus(); };
 $('quantaStartBtn').onclick = () => startLocalEngine($('quantaStartBtn'), true);
+if ($('quantaAutoTuneBtn')) {
+  $('quantaAutoTuneBtn').onclick = async () => {
+    const btn = $('quantaAutoTuneBtn');
+    const lbl = btn.querySelector('.btn-lbl');
+    const stEl = $('quantaAutoTuneStatus');
+    const prevTxt = lbl ? lbl.textContent : 'Auto-Tune';
+    btn.disabled = true;
+    btn.classList.add('is-loading');
+    if (lbl) lbl.textContent = tr('Tuning…');
+    if (stEl) {
+      stEl.className = 'autotune-pill';
+      stEl.style.display = 'none';
+    }
+    try {
+      const binVal = ($('cfgQuantaBin') && $('cfgQuantaBin').value || '').trim();
+      const res = await api('/api/quanta/calibrate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(binVal ? { quanta_bin: binVal } : {}),
+      });
+      if (!res || res.ok === false || res.auth_required || res.session_required) {
+        const errMsg = (res && (res.message || res.error)) || tr('Auto-Tune failed (check quanta_core binary path)');
+        if (stEl) {
+          stEl.className = 'autotune-pill err';
+          stEl.textContent = errMsg;
+          stEl.style.display = 'block';
+        }
+        toast(errMsg);
+        return;
+      }
+      if (res.best_threads) $('cfgQuantaThreads').value = res.best_threads;
+      if (res.recommend_power_mode) setPowerMode(res.recommend_power_mode, true);
+      if (typeof res.cpu_cap_pct === 'number') $('cfgCpuCap').value = res.cpu_cap_pct;
+      updateGovernorReadout();
+      const cores = res.physical_cores || res.best_threads || 4;
+      const isaShort = String(res.isa || 'CPU').replace(/^x86_64-|^arm64-/i, '').toUpperCase();
+      const bwStr = (typeof res.peak_cpu_gbs === 'number' && res.peak_cpu_gbs > 0)
+        ? `${res.peak_cpu_gbs.toFixed(1)} GB/s`
+        : '';
+      const pmLbl = res.recommend_power_mode === 'eco'
+        ? tr('Eco')
+        : (res.recommend_power_mode === 'max' ? tr('Max') : tr('Balanced'));
+      const parts = [
+        `${cores} ${tr('physical cores')}`,
+        isaShort,
+        bwStr,
+        pmLbl,
+      ].filter(Boolean);
+      const summary = `${tr('Auto-tuned')}: ${parts.join(' · ')}`;
+      if (stEl) {
+        stEl.className = 'autotune-pill';
+        stEl.textContent = summary;
+        stEl.style.display = 'block';
+      }
+      toast(summary);
+      await refreshStatus();
+    } catch (e) {
+      const msg = String(e && e.message ? e.message : e);
+      if (stEl) {
+        stEl.className = 'autotune-pill err';
+        stEl.textContent = msg;
+        stEl.style.display = 'block';
+      }
+      toast(msg);
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove('is-loading');
+      if (lbl) lbl.textContent = prevTxt;
+    }
+  };
+}
 $('quantaStopBtn').onclick = async () => {
   state.waitingEngineReady = false;
   await api('/api/action/quanta-stop', { method: 'POST' });
@@ -7072,23 +7228,84 @@ function buildRemoteModelCard(entry) {
   return card;
 }
 
+function computeRamFitBadge(c) {
+  const ramTotalMib = (state.telemetry && state.telemetry.ram_total_mib)
+    || (state.status && state.status.ram_total_mib)
+    || 0;
+  if (!ramTotalMib || ramTotalMib <= 0) return null;
+  const hostRamGb = ramTotalMib / 1024.0;
+  const effectiveRamGb = hostRamGb + 0.85;
+  const minRam = Number(c.min_ram_gb || 0);
+  const sizeGb = Number(c.size_gb || 0);
+  const isTarkhMoe = (c.format === 'tarkh' || String(c.file_name || '').toLowerCase().endsWith('.tarkh'))
+    && /moe|loop/i.test(String(c.params || ''));
+  if (effectiveRamGb >= minRam && hostRamGb >= (sizeGb + 3.0)) {
+    return { cls: 'fit-ram', label: tr('Fits 100% in RAM') };
+  }
+  if (effectiveRamGb >= minRam || (isTarkhMoe && hostRamGb >= 7.0 && minRam <= 12)) {
+    return { cls: 'fit-stream', label: tr('Streaming Hot-Pool') };
+  }
+  const reqGb = minRam || Math.ceil(sizeGb + 2);
+  return { cls: 'fit-warn', label: `${tr('Needs')} >${reqGb} GB RAM` };
+}
+
 function buildCatalogModelCard(entry) {
   const { c, displayName, fmt, tier, drafters, mruTs } = entry;
-  const isAct = isLocalModelActive(c.installed_path);
+  const dl = (state.bundleDownloads && c.id) ? state.bundleDownloads[c.id] : null;
+  const effectiveInstalledPath = c.installed_path || (dl && dl.status === 'completed' ? dl.installed_path : '') || '';
+  const effectiveInstalledDrafter = c.installed_drafter || (dl && dl.status === 'completed' ? dl.installed_drafter : '') || '';
+  const isAct = isLocalModelActive(effectiveInstalledPath);
   const card = document.createElement('div');
   card.className = `bundle-card tier-${tier}${isAct ? ' active' : ''}`;
   const extraBadges = [];
   if (c.is_unpruned) extraBadges.push('0%-pruned');
   if (c.has_vision) extraBadges.push('vision');
   const badgesHtml = renderTierBadgesHtml(tier, fmt, drafters, extraBadges, mruTs > 0);
+  const ramFit = computeRamFitBadge(c);
+  const ramFitHtml = ramFit
+    ? `<span class="ram-fit-pill ${ramFit.cls}">${escapeHtml(ramFit.label)}</span>`
+    : '';
+  const totalGb = typeof c.total_bundle_size_gb === 'number' && c.total_bundle_size_gb > 0
+    ? c.total_bundle_size_gb
+    : (typeof c.size_gb === 'number' ? c.size_gb : 0);
   const sizeStr = typeof c.size_gb === 'number' ? `${c.size_gb.toFixed(2)} GiB` : '';
   const ramStr = c.min_ram_gb ? `${c.min_ram_gb} GB RAM` : '';
   const metaParts = state.expertMode
     ? [c.provider, c.params, c.quant, ramStr].filter(Boolean).join(' · ')
     : [c.provider, ramStr].filter(Boolean).join(' · ');
-  const loadBtn = c.installed_path
-    ? `<button type="button" class="btn sm ${isAct ? 'ok' : 'primary'} model-act-btn" data-cat-load-path="${escapeHtml(c.installed_path)}" data-cat-load-drafter="${escapeHtml(c.installed_drafter || '')}" data-cat-load-name="${escapeHtml(displayName)}"><span class="btn-lbl">${escapeHtml(isAct ? (tr('Active') + ' ✓') : tr('Load in Local Engine'))}</span></button><span class="tag ok">${escapeHtml(tr('Installed locally'))}</span>`
-    : `<a href="${escapeHtml(c.url || '#')}" target="_blank" rel="noopener" style="text-decoration:none;flex-shrink:0"><button type="button" class="btn sm model-act-btn"><span class="btn-lbl">Hugging Face ↗</span></button></a>`;
+  const isLocalQuanta = state.selectedMode === 'quanta' || (state.status && state.status.mode === 'quanta');
+  const canLocalInstall = Boolean(isLocalQuanta && c.supports_direct_download && c.id);
+  const hfMiniHtml = c.url
+    ? `<a href="${escapeHtml(c.url)}" target="_blank" rel="noopener" class="btn sm hf-mini-link" title="Hugging Face">HF ↗</a>`
+    : '';
+
+  let actionHtml = '';
+  let progressHtml = '';
+  if (effectiveInstalledPath) {
+    actionHtml = `<button type="button" class="btn sm ${isAct ? 'ok' : 'primary'} model-act-btn" data-cat-load-path="${escapeHtml(effectiveInstalledPath)}" data-cat-load-drafter="${escapeHtml(effectiveInstalledDrafter)}" data-cat-load-name="${escapeHtml(displayName)}"><span class="btn-lbl">${escapeHtml(isAct ? (tr('Active') + ' ✓') : tr('Load in Local Engine'))}</span></button><span class="tag ok">${escapeHtml(tr('Installed locally'))}</span>`;
+  } else if (canLocalInstall && dl && dl.status === 'downloading') {
+    const dlGb = Number(dl.downloaded_bytes || 0) / 1073741824;
+    const totBytes = Number(dl.total_bytes || 0);
+    const dispTotGb = totBytes > 0 ? (totBytes / 1073741824) : totalGb;
+    const pct = Math.max(0, Math.min(99.9, Number(dl.percent || 0)));
+    const progLbl = dispTotGb > 0
+      ? `${tr('Downloading')} ${dlGb.toFixed(2)} / ${dispTotGb.toFixed(2)} GiB…`
+      : `${tr('Downloading')} ${formatBytes(dl.downloaded_bytes || 0)}…`;
+    const fileStep = (dl.files_total || 1) > 1
+      ? `${Math.min((dl.files_done || 0) + 1, dl.files_total)}/${dl.files_total} · ${dl.current_file || ''}`
+      : (dl.current_file || '');
+    actionHtml = `<button type="button" class="btn sm model-act-btn is-loading" disabled><span class="btn-lbl">${escapeHtml(progLbl)}</span></button>${hfMiniHtml}`;
+    progressHtml = `<div class="dl-progress-wrap"><div class="dl-progress"><div class="dl-progress-fill" style="width:${pct.toFixed(1)}%"></div></div><div class="dl-sub">${escapeHtml(fileStep)}${fileStep ? ' · ' : ''}${pct.toFixed(0)}%</div></div>`;
+  } else if (canLocalInstall) {
+    const isErr = Boolean(dl && dl.status === 'error');
+    const btnLbl = isErr ? tr('Retry Install') : tr('Install');
+    actionHtml = `<button type="button" class="btn sm primary model-act-btn" data-install-bundle-id="${escapeHtml(c.id)}" data-install-bundle-name="${escapeHtml(displayName)}"><span class="btn-lbl">${escapeHtml(btnLbl)}</span></button>${hfMiniHtml}`;
+    if (isErr && dl.error) {
+      progressHtml = `<div class="dl-err">${escapeHtml(dl.error)}</div>`;
+    }
+  } else {
+    actionHtml = `<a href="${escapeHtml(c.url || '#')}" target="_blank" rel="noopener" style="text-decoration:none;flex-shrink:0"><button type="button" class="btn sm model-act-btn"><span class="btn-lbl">Hugging Face ↗</span></button></a>`;
+  }
 
   card.innerHTML = `
     <div class="bundle-top">
@@ -7100,9 +7317,10 @@ function buildCatalogModelCard(entry) {
         ${sizeStr ? `<span class="tag">${escapeHtml(sizeStr)}</span>` : ''}
       </div>
     </div>
-    <div class="bundle-badges">${badgesHtml}</div>
+    <div class="bundle-badges">${badgesHtml}${ramFitHtml}</div>
     ${c.badge && state.expertMode ? `<div class="catalog-desc">${escapeHtml(c.badge)}</div>` : ''}
-    <div class="bundle-actions">${loadBtn}</div>`;
+    <div class="bundle-actions">${actionHtml}</div>
+    ${progressHtml}`;
   return card;
 }
 
@@ -7127,8 +7345,52 @@ function appendTieredGroup(container, entries, buildCardFn) {
   }
 }
 
+function stopBundleDownloadPolling() {
+  if (state.bundleDownloadPollTimer) {
+    clearInterval(state.bundleDownloadPollTimer);
+    state.bundleDownloadPollTimer = null;
+  }
+}
+
+async function refreshBundleDownloadStatus(fromPoll = false) {
+  try {
+    const data = await api('/api/models/download-status');
+    if (!data || data.auth_required || data.session_required || !data.ok) return;
+    const prev = state.bundleDownloads || {};
+    const next = data.downloads || {};
+    state.bundleDownloads = next;
+    let newlyCompleted = false;
+    for (const [id, info] of Object.entries(next)) {
+      if (info && info.status === 'completed' && !state.bundleCompletedIds[id]) {
+        state.bundleCompletedIds[id] = true;
+        if (prev[id] && prev[id].status === 'downloading') {
+          toast(`${tr('Installed')}: ${info.name || id}`);
+        }
+        newlyCompleted = true;
+      }
+    }
+    if (newlyCompleted) {
+      await loadLocalBundles(true);
+    } else if (state.bundlesLoaded) {
+      renderBundles();
+    }
+    if (Number(data.active_count || 0) > 0) {
+      ensureBundleDownloadPolling();
+    } else if (fromPoll) {
+      stopBundleDownloadPolling();
+    }
+  } catch {}
+}
+
+function ensureBundleDownloadPolling() {
+  if (state.bundleDownloadPollTimer) return;
+  state.bundleDownloadPollTimer = setInterval(() => {
+    refreshBundleDownloadStatus(true);
+  }, 1000);
+}
+
 // Local Model Bundles & 3-Tier Gallery Manager (MRU-sorted)
-async function loadLocalBundles() {
+async function loadLocalBundles(skipStatusProbe = false) {
   const dir = $('cfgModelsDir').value.trim();
   const q = dir ? ('?dir=' + encodeURIComponent(dir)) : '';
   const data = await api('/api/models/local' + q);
@@ -7145,6 +7407,9 @@ async function loadLocalBundles() {
     ? `${tr('Scanned')}: ${dirs.join(' · ')}`
     : tr('Tip: Set a Models Directory above or place models in ~/models or ./models.');
   renderBundles();
+  if (!skipStatusProbe) {
+    refreshBundleDownloadStatus(false);
+  }
 
   // Opportunistically fetch Tarkh Phone remote gallery when connected & authenticated to a phone server
   const cs = getConnState(state.status);
@@ -7361,6 +7626,54 @@ async function loadModelInLocalEngine(modelPath, drafterPath, label, triggerBtn)
 }
 
 $('bundleList').onclick = async e => {
+  const inst = e.target.closest('[data-install-bundle-id]');
+  if (inst) {
+    const id = inst.dataset.installBundleId;
+    const label = inst.dataset.installBundleName || id;
+    if (!id) return;
+    inst.disabled = true;
+    inst.classList.add('is-loading');
+    try {
+      const r = await api('/api/models/download-bundle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ catalog_id: id }),
+      });
+      if (!r || r.auth_required || r.session_required) return;
+      if (r.ok && r.status === 'already_installed') {
+        toast(`${tr('Installed locally')}: ${label}`);
+        await loadLocalBundles(true);
+      } else if (r.ok) {
+        delete state.bundleCompletedIds[id];
+        state.bundleDownloads[id] = {
+          id,
+          name: label,
+          status: 'downloading',
+          downloaded_bytes: 0,
+          total_bytes: Number(r.total_bytes || 0),
+          percent: 0,
+          files_done: 0,
+          files_total: Number(r.files_total || 1),
+          current_file: '',
+          error: '',
+        };
+        renderBundles();
+        ensureBundleDownloadPolling();
+        toast(`${tr('Downloading')} ${label}…`);
+      } else if (r.status === 'already_in_progress') {
+        ensureBundleDownloadPolling();
+        await refreshBundleDownloadStatus(false);
+      } else {
+        toast((r && r.error) || tr('Download failed'));
+      }
+    } catch (err) {
+      toast(`${tr('Download error')}: ${err.message}`);
+    } finally {
+      inst.disabled = false;
+      inst.classList.remove('is-loading');
+    }
+    return;
+  }
   const dv = e.target.closest('[data-dl-vision-url]');
   if (dv) {
     dv.disabled = true;
@@ -7614,7 +7927,7 @@ function buildBenchReportV2Json() {
   const deviceModel = t.engine_device_model || t.device_model || null;
   const deviceDisplay = deviceModel || socName;
   const gpuName = (typeof t.gpu_name === 'string' && t.gpu_name.trim()) ? t.gpu_name.trim() : 'none';
-  const engineVer = s.desktop_version || '2.0.0';
+  const engineVer = s.desktop_version || '2.0.1';
   const ramTotalMib = Math.round(t.ram_total_mib || s.ram_total_mib || 0);
   const ramAvailMib = Math.round(t.ram_avail_mib || 0);
   const swapUsedMib = Math.round(t.swap_used_mib || 0);
@@ -7857,7 +8170,7 @@ async function reportBugOnGithub() {
     : 'unknown';
   const osArch = `${t.os || s.os || 'unknown'}/${t.arch || 'unknown'} (${t.cpu_model || 'unknown'})`;
   const diagBlock = [
-    `Tarkh Desktop: v${s.desktop_version || '2.0.0'}`,
+    `Tarkh Desktop: v${s.desktop_version || '2.0.1'}`,
     `OS / Arch / CPU: ${osArch}`,
     `Connection State: ${s.connection_state || 'unknown'} (mode: ${s.mode || 'unknown'})`,
     `Active Model: ${modelBase}`,
@@ -7874,7 +8187,7 @@ async function reportBugOnGithub() {
   const platformVal = isPi ? 'Raspberry Pi 5 / ARM64 SBC' : 'Tarkh Desktop (Linux / macOS / Windows)';
   const params = new URLSearchParams({
     template: 'bug_report.yml',
-    title: `[Bug] Tarkh Desktop v${s.desktop_version || '2.0.0'} — `,
+    title: `[Bug] Tarkh Desktop v${s.desktop_version || '2.0.1'} — `,
     platform: platformVal,
     model: modelBase,
     diagnostics: diagBlock.slice(0, 3400),

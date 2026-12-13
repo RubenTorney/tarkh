@@ -368,6 +368,8 @@ struct ManagedChild {
     child: Option<Child>,
     port: u16,
     has_mmproj: bool,
+    active_spec_mode: Option<String>,
+    spec_auto: bool,
     log: Arc<Mutex<LogRing>>,
 }
 
@@ -377,6 +379,8 @@ impl ManagedChild {
             child: None,
             port,
             has_mmproj: false,
+            active_spec_mode: None,
+            spec_auto: false,
             log: Arc::new(Mutex::new(LogRing::new(120))),
         }
     }
@@ -917,6 +921,161 @@ impl Drop for InFlightGuard {
     }
 }
 
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Clone)]
+struct BundleDownloadTask {
+    id: String,
+    name: String,
+    status: String, // "downloading" | "completed" | "error" | "cancelled"
+    error: String,
+    dest_dir: PathBuf,
+    installed_path: String,
+    installed_drafter: String,
+    current_file: String,
+    files_total: usize,
+    files_done: usize,
+    completed_files_bytes: u64,
+    current_part_path: Option<PathBuf>,
+    total_bytes: u64,
+    started_at_ms: u64,
+    updated_at_ms: u64,
+}
+
+impl BundleDownloadTask {
+    fn live_downloaded_bytes(&self) -> u64 {
+        if self.status == "completed" {
+            return self.total_bytes.max(self.completed_files_bytes);
+        }
+        let part_len = self
+            .current_part_path
+            .as_ref()
+            .and_then(|p| fs::metadata(p).ok())
+            .map(|m| m.len())
+            .unwrap_or(0);
+        self.completed_files_bytes.saturating_add(part_len)
+    }
+
+    fn to_json(&self) -> Json {
+        let dl_bytes = self.live_downloaded_bytes();
+        let total = self.total_bytes.max(dl_bytes);
+        let pct = if self.status == "completed" {
+            100.0
+        } else if total > 0 {
+            let raw = (dl_bytes as f64 / total as f64) * 100.0;
+            let capped = if self.status == "downloading" {
+                raw.min(99.9)
+            } else {
+                raw.min(100.0)
+            };
+            (capped * 10.0).round() / 10.0
+        } else {
+            0.0
+        };
+        Json::obj(vec![
+            ("id", Json::Str(self.id.clone())),
+            ("name", Json::Str(self.name.clone())),
+            ("status", Json::Str(self.status.clone())),
+            ("error", Json::Str(self.error.clone())),
+            ("dest_dir", Json::Str(self.dest_dir.to_string_lossy().into_owned())),
+            ("installed_path", Json::Str(self.installed_path.clone())),
+            ("installed_drafter", Json::Str(self.installed_drafter.clone())),
+            ("current_file", Json::Str(self.current_file.clone())),
+            ("files_total", Json::Num(self.files_total as f64)),
+            ("files_done", Json::Num(self.files_done as f64)),
+            ("downloaded_bytes", Json::Num(dl_bytes as f64)),
+            ("total_bytes", Json::Num(total as f64)),
+            ("percent", Json::Num(pct)),
+            ("started_at_ms", Json::Num(self.started_at_ms as f64)),
+            ("updated_at_ms", Json::Num(self.updated_at_ms as f64)),
+        ])
+    }
+}
+
+#[derive(Default)]
+struct BundleDownloadManager {
+    tasks: HashMap<String, BundleDownloadTask>,
+    active_children: HashMap<String, Arc<Mutex<Option<Child>>>>,
+    shutting_down: bool,
+}
+
+impl BundleDownloadManager {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn kill_all_active(&mut self) {
+        self.shutting_down = true;
+        let active: Vec<(String, Arc<Mutex<Option<Child>>>)> = self.active_children.drain().collect();
+        for (_id, slot) in active {
+            if let Ok(mut guard) = slot.lock() {
+                if let Some(mut ch) = guard.take() {
+                    let _ = ch.kill();
+                    let _ = ch.wait();
+                }
+            }
+        }
+        let now = now_epoch_ms();
+        for task in self.tasks.values_mut() {
+            if task.status == "downloading" {
+                task.status = "cancelled".into();
+                task.error = "Interrupted by server shutdown".into();
+                task.updated_at_ms = now;
+            }
+        }
+    }
+
+    fn to_status_json(
+        &self,
+        filter_id: Option<&str>,
+        vision_map: &HashMap<String, (String, String)>,
+    ) -> Json {
+        let mut active_count = 0usize;
+        let mut downloads_map: BTreeMap<String, Json> = BTreeMap::new();
+        for (id, task) in &self.tasks {
+            if task.status == "downloading" {
+                active_count += 1;
+            }
+            if let Some(f) = filter_id {
+                if !f.is_empty() && id != f {
+                    continue;
+                }
+            }
+            downloads_map.insert(id.clone(), task.to_json());
+        }
+        let mut vision_json: BTreeMap<String, Json> = BTreeMap::new();
+        for (fname, (st, err)) in vision_map {
+            if st == "downloading" {
+                active_count += 1;
+            }
+            vision_json.insert(
+                fname.clone(),
+                Json::obj(vec![
+                    ("status", Json::Str(st.clone())),
+                    ("error", Json::Str(err.clone())),
+                ]),
+            );
+        }
+        Json::obj(vec![
+            ("ok", Json::Bool(true)),
+            ("active_count", Json::Num(active_count as f64)),
+            ("downloads", Json::Obj(downloads_map)),
+            ("vision_downloads", Json::Obj(vision_json)),
+        ])
+    }
+}
+
+impl Drop for BundleDownloadManager {
+    fn drop(&mut self) {
+        self.kill_all_active();
+    }
+}
+
 struct AppState {
     cfg: Mutex<AppConfig>,
     api_auth_token: Option<String>,
@@ -932,6 +1091,7 @@ struct AppState {
     engine_probe_in_flight: AtomicBool,
     vision_downloads_in_flight: Arc<Mutex<HashSet<String>>>,
     vision_download_status: Arc<Mutex<HashMap<String, (String, String)>>>,
+    bundle_downloads: Arc<Mutex<BundleDownloadManager>>,
     req_count: AtomicU64,
     last_ttft_ms: AtomicU64,
 }
@@ -943,6 +1103,9 @@ impl AppState {
         }
         if let Ok(mut bt) = self.bt_proc.lock() {
             stop_proc(&mut bt);
+        }
+        if let Ok(mut bdm) = self.bundle_downloads.lock() {
+            bdm.kill_all_active();
         }
     }
     fn config_dir() -> PathBuf {
@@ -1105,10 +1268,10 @@ impl AppState {
                 }
                 if let Some(b) = j.get("quanta_bin").and_then(|x| x.as_str()) {
                     let bt = b.trim();
-                    if bt.is_empty() {
-                        cfg.quanta_bin.clear();
-                    } else if let Ok(canon) = validate_quanta_bin(bt) {
-                        cfg.quanta_bin = canon.to_string_lossy().into_owned();
+                    if !bt.is_empty() {
+                        if let Ok(canon) = validate_quanta_bin(bt) {
+                            cfg.quanta_bin = canon.to_string_lossy().into_owned();
+                        }
                     }
                 }
                 if let Some(m) = j.get("quanta_model").and_then(|x| x.as_str()) {
@@ -1374,10 +1537,113 @@ fn is_headless_linux() -> bool {
     }
 }
 
+fn parse_cpu_id_list(raw: &str) -> HashSet<u32> {
+    let mut ids = HashSet::new();
+    for part in raw.trim().split(',') {
+        let tok = part.trim();
+        if tok.is_empty() {
+            continue;
+        }
+        if let Some((start_s, end_s)) = tok.split_once('-') {
+            if let (Ok(start), Ok(end)) = (start_s.trim().parse::<u32>(), end_s.trim().parse::<u32>()) {
+                if start <= end && (end - start) <= 4096 {
+                    for id in start..=end {
+                        ids.insert(id);
+                    }
+                }
+            }
+        } else if let Ok(id) = tok.parse::<u32>() {
+            ids.insert(id);
+        }
+    }
+    ids
+}
+
+/// Counts unique physical CPU cores from a Linux sysfs directory (`/sys/devices/system/cpu`),
+/// respecting `online` CPU lists and deduplicating SMT/Hyper-Threading siblings via
+/// `(physical_package_id, die_id, core_id)`.
+fn detect_physical_cores_from_sysfs(sysfs_cpu_dir: &Path) -> Option<usize> {
+    let online_set: Option<HashSet<u32>> = fs::read_to_string(sysfs_cpu_dir.join("online"))
+        .ok()
+        .map(|raw| parse_cpu_id_list(&raw))
+        .filter(|set| !set.is_empty());
+
+    let entries = fs::read_dir(sysfs_cpu_dir).ok()?;
+    let mut unique_cores: HashSet<(i64, i64, u32)> = HashSet::new();
+
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name.strip_prefix("cpu") else {
+            continue;
+        };
+        if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(cpu_id) = rest.parse::<u32>() else {
+            continue;
+        };
+        if let Some(ref online) = online_set {
+            if !online.contains(&cpu_id) {
+                continue;
+            }
+        }
+        let cpu_path = entry.path();
+        if let Ok(cpu_online) = fs::read_to_string(cpu_path.join("online")) {
+            if cpu_online.trim() == "0" {
+                continue;
+            }
+        }
+        let topo = cpu_path.join("topology");
+        let Ok(core_raw) = fs::read_to_string(topo.join("core_id")) else {
+            continue;
+        };
+        let Ok(core_id) = core_raw.trim().parse::<u32>() else {
+            continue;
+        };
+        let pkg_id = fs::read_to_string(topo.join("physical_package_id"))
+            .ok()
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        let die_id = fs::read_to_string(topo.join("die_id"))
+            .ok()
+            .and_then(|s| s.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        unique_cores.insert((pkg_id, die_id, core_id));
+    }
+
+    if unique_cores.is_empty() {
+        None
+    } else {
+        Some(unique_cores.len())
+    }
+}
+
+fn detect_physical_cpu_cores() -> Option<usize> {
+    #[cfg(target_os = "linux")]
+    {
+        detect_physical_cores_from_sysfs(Path::new("/sys/devices/system/cpu"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("sysctl")
+            .args(["-n", "hw.physicalcpu"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<usize>().ok())
+            .filter(|&n| n > 0)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        None
+    }
+}
+
 fn default_quanta_threads() -> u32 {
-    thread::available_parallelism()
-        .map(|n| n.get().clamp(1, 16) as u32)
-        .unwrap_or(4)
+    let cores = detect_physical_cpu_cores()
+        .or_else(|| thread::available_parallelism().ok().map(|n| n.get()))
+        .unwrap_or(4);
+    cores.clamp(1, 16) as u32
 }
 
 fn is_proc_alive(mc: &mut ManagedChild) -> bool {
@@ -1387,6 +1653,8 @@ fn is_proc_alive(mc: &mut ManagedChild) -> bool {
             _ => {
                 mc.child = None;
                 mc.has_mmproj = false;
+                mc.active_spec_mode = None;
+                mc.spec_auto = false;
                 false
             }
         }
@@ -1405,10 +1673,164 @@ fn proc_pid_if_alive(mc: &mut ManagedChild) -> Option<u32> {
 
 fn stop_proc(mc: &mut ManagedChild) {
     mc.has_mmproj = false;
+    mc.active_spec_mode = None;
+    mc.spec_auto = false;
     if let Some(mut ch) = mc.child.take() {
         let _ = ch.kill();
         let _ = ch.wait();
     }
+}
+
+const THERMAL_THROTTLE_C: f64 = telemetry::THERMAL_THROTTLE_C;
+
+/// Platform-aware thermal warning/critical/throttle thresholds in Celsius:
+/// - Local x86/x86_64 desktop or laptop (Intel/AMD TJmax = 100 C): warn 92 C, crit 97 C, throttle 95 C
+/// - USB-C/BT tethered phone or ARM64 SBC/mobile (Raspberry Pi 5 / Android): warn 75 C, crit 85 C, throttle 80 C
+fn resolve_thermal_thresholds(
+    host_is_x86: bool,
+    mode: &str,
+    engine_isa: &str,
+    thermal_status: Option<f64>,
+) -> (f64, f64, f64) {
+    let isa_low = engine_isa.to_ascii_lowercase();
+    let engine_is_arm = isa_low.contains("arm")
+        || isa_low.contains("neon")
+        || isa_low.contains("dotprod")
+        || isa_low.contains("i8mm");
+    let is_mobile_or_arm =
+        mode == "usb" || mode == "bt" || thermal_status.is_some() || engine_is_arm;
+    if host_is_x86 && !is_mobile_or_arm {
+        (92.0, 97.0, THERMAL_THROTTLE_C.max(95.0))
+    } else {
+        (75.0, 85.0, 80.0)
+    }
+}
+
+fn infer_spec_mode_from_drafter_path(path: &str) -> Option<&'static str> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    match models::drafter_flag_for_path(trimmed) {
+        "--eagle3" => Some("EAGLE-3"),
+        "--dflash2" => Some("DFlash-2"),
+        "--selfspec-lora" => Some("SelfSpec"),
+        _ => {
+            let low = trimmed.to_ascii_lowercase();
+            if low.contains("eagle3") {
+                Some("EAGLE-3")
+            } else if low.contains("dflash2") || low.contains("df2") {
+                Some("DFlash-2")
+            } else if low.contains("dspark") {
+                Some("DSpark")
+            } else {
+                Some("MTP")
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct CalibrateResult {
+    best_threads: u32,
+    physical_cores: u32,
+    recommend_power_mode: String,
+    cpu_cap_pct: u32,
+    peak_cpu_gbs: f64,
+    isa: String,
+    gpu_name: String,
+    soc_name: String,
+    recommend_ctx: Option<u32>,
+    recommend_spec: String,
+}
+
+fn parse_calibrate_json(raw: &str) -> Result<CalibrateResult, String> {
+    let start = raw
+        .find('{')
+        .ok_or_else(|| "quanta_core --calibrate-json returned no JSON object".to_string())?;
+    let end = raw
+        .rfind('}')
+        .ok_or_else(|| "quanta_core --calibrate-json returned truncated JSON".to_string())?;
+    if end < start {
+        return Err("quanta_core --calibrate-json returned malformed JSON".to_string());
+    }
+    let j = json::parse(&raw[start..=end])
+        .map_err(|e| format!("failed parsing calibrate JSON: {}", e))?;
+    let fast_cpus = j
+        .get("fast_cpus")
+        .and_then(|x| x.as_u64())
+        .unwrap_or(0) as u32;
+    let physical_cores = j
+        .get("physical_cores")
+        .and_then(|x| x.as_u64())
+        .map(|v| v as u32)
+        .filter(|&v| v > 0)
+        .or_else(|| if fast_cpus > 0 { Some(fast_cpus) } else { None })
+        .unwrap_or_else(|| default_quanta_threads());
+    let best_threads = j
+        .get("best_threads")
+        .and_then(|x| x.as_u64())
+        .map(|v| (v as u32).clamp(1, 128))
+        .unwrap_or(physical_cores.clamp(1, 128));
+    let raw_pm = j
+        .get("recommend_power_mode")
+        .and_then(|x| x.as_str())
+        .unwrap_or("sweetspot")
+        .trim()
+        .to_ascii_lowercase();
+    let recommend_power_mode = match raw_pm.as_str() {
+        "eco" | "low" | "cool" => "eco".to_string(),
+        "max" | "turbo" | "high" => "max".to_string(),
+        _ => "sweetspot".to_string(),
+    };
+    let cpu_cap_pct = match recommend_power_mode.as_str() {
+        "eco" => 50,
+        "sweetspot" => 85,
+        _ => 100,
+    };
+    let peak_cpu_gbs = j
+        .get("peak_cpu_gbs")
+        .and_then(|x| x.as_f64())
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .map(round2_f64)
+        .unwrap_or(0.0);
+    let isa = j
+        .get("isa")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let gpu_name = j
+        .get("gpu_name")
+        .and_then(|x| x.as_str())
+        .unwrap_or("none")
+        .to_string();
+    let soc_name = j
+        .get("soc_name")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let recommend_ctx = j
+        .get("recommend_ctx")
+        .and_then(|x| x.as_u64())
+        .map(|v| (v as u32).clamp(1024, 262144));
+    let recommend_spec = j
+        .get("recommend_spec")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("auto")
+        .to_string();
+    Ok(CalibrateResult {
+        best_threads,
+        physical_cores,
+        recommend_power_mode,
+        cpu_cap_pct,
+        peak_cpu_gbs,
+        isa,
+        gpu_name,
+        soc_name,
+        recommend_ctx,
+        recommend_spec,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2770,25 +3192,115 @@ fn probe_backend_connection(backend_url: &str, api_key: &str) -> BackendProbeRes
     }
 }
 
-fn validate_vision_download_url(raw_url: &str, require_hf_host: bool, resolve_dns: bool) -> Result<web_search::ValidatedUrl, String> {
+fn is_safe_bundle_filename(name: &str) -> bool {
+    let n = name.trim();
+    if n.is_empty() || n.len() > 200 || n.starts_with('.') {
+        return false;
+    }
+    if n.contains('/') || n.contains('\\') || n.contains("..") || n.contains('\0') {
+        return false;
+    }
+    if !n
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+    {
+        return false;
+    }
+    let low = n.to_ascii_lowercase();
+    low.ends_with(".tarkh") || low.ends_with(".pack") || low.ends_with(".gguf")
+}
+
+fn is_safe_bundle_subdir(subdir: &str) -> bool {
+    let s = subdir.trim();
+    if s.is_empty() {
+        return true;
+    }
+    if s.len() > 120 || s.starts_with('.') || s.starts_with('/') || s.starts_with('\\') {
+        return false;
+    }
+    if s.contains('/') || s.contains('\\') || s.contains("..") || s.contains('\0') {
+        return false;
+    }
+    s.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+/// Hardened SSRF/HTTPS/HuggingFace validator shared by vision & local `.tarkh`/`.gguf` bundle downloads.
+/// - Always requires `https://` and rejects private/loopback/link-local/metadata IPs, userinfo, and path traversal.
+/// - When `require_hf_host` is true, enforces exact host `huggingface.co`.
+/// - When `require_rtorney_or_catalog` is also true, enforces either `https://huggingface.co/RTorney/.../resolve/...`
+///   or an exact URL registered in `models::DESKTOP_CATALOG`.
+fn validate_hf_download_url(
+    raw_url: &str,
+    require_hf_host: bool,
+    require_rtorney_or_catalog: bool,
+    resolve_dns: bool,
+) -> Result<web_search::ValidatedUrl, String> {
     let trimmed = raw_url.trim();
     if !trimmed.to_ascii_lowercase().starts_with("https://") {
-        return Err("Vision download URL must use https://".into());
+        return Err("Download URL must use https://".into());
     }
     let validated = web_search::validate_public_url(trimmed, resolve_dns)?;
     if validated.scheme != "https" {
-        return Err("Vision download URL must use https://".into());
+        return Err("Download URL must use https://".into());
+    }
+    let rest = &trimmed[8..];
+    let path_and_query = match rest.find('/') {
+        Some(idx) => &rest[idx..],
+        None => "/",
+    };
+    let path_only = path_and_query
+        .split(|c| c == '?' || c == '#')
+        .next()
+        .unwrap_or("/");
+    let path_low = path_only.to_ascii_lowercase();
+    if path_only.contains("..")
+        || path_only.contains('\\')
+        || path_low.contains("%2e%2e")
+        || path_low.contains("%2f")
+        || path_low.contains("%5c")
+    {
+        return Err("Download URL contains forbidden path traversal sequence".into());
     }
     if require_hf_host && validated.host != "huggingface.co" {
-        return Err("Vision download URL must originate from https://huggingface.co/".into());
+        return Err("Download URL must originate from https://huggingface.co/".into());
+    }
+    if require_hf_host && require_rtorney_or_catalog {
+        let is_catalog = models::is_validated_catalog_download_url(trimmed);
+        let is_rtorney_resolve =
+            path_only.starts_with("/RTorney/") && path_only.contains("/resolve/");
+        if !is_catalog && !is_rtorney_resolve {
+            return Err(
+                "Bundle download URL must be a verified catalog URL or https://huggingface.co/RTorney/.../resolve/..."
+                    .into(),
+            );
+        }
     }
     Ok(validated)
 }
 
-fn resolve_safe_vision_redirect_url(initial_url: &str, max_hops: usize) -> Result<String, String> {
+fn validate_vision_download_url(
+    raw_url: &str,
+    require_hf_host: bool,
+    resolve_dns: bool,
+) -> Result<web_search::ValidatedUrl, String> {
+    validate_hf_download_url(raw_url, require_hf_host, false, resolve_dns)
+}
+
+fn resolve_safe_hf_redirect_url(
+    initial_url: &str,
+    max_hops: usize,
+    require_rtorney_or_catalog: bool,
+) -> Result<(String, web_search::ValidatedUrl, Option<u64>), String> {
     let mut cur_url = initial_url.trim().to_string();
+    let mut last_validated: Option<web_search::ValidatedUrl> = None;
     for hop in 0..=max_hops {
-        let v = validate_vision_download_url(&cur_url, hop == 0, true)?;
+        let v = validate_hf_download_url(
+            &cur_url,
+            hop == 0,
+            hop == 0 && require_rtorney_or_catalog,
+            true,
+        )?;
         let mut cmd = Command::new("curl");
         cmd.args([
             "--silent",
@@ -2820,7 +3332,7 @@ fn resolve_safe_vision_redirect_url(initial_url: &str, max_hops: usize) -> Resul
         let (status, headers, _) = web_search::parse_http_headers_and_body(&out.stdout);
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             if hop == max_hops {
-                return Err(format!("Too many redirects (>{}) for vision download", max_hops));
+                return Err(format!("Too many redirects (>{}) for download", max_hops));
             }
             let Some(loc) = headers.get("location") else {
                 return Err(format!("HTTP {} redirect missing Location header", status));
@@ -2828,14 +3340,30 @@ fn resolve_safe_vision_redirect_url(initial_url: &str, max_hops: usize) -> Resul
             let Some(next) = web_search::resolve_redirect_url(&cur_url, loc) else {
                 return Err("Invalid redirect Location header".into());
             };
-            // Validate target before following
-            validate_vision_download_url(&next, false, true)?;
+            // Validate redirect target against SSRF + HTTPS-only before following
+            let next_v = validate_hf_download_url(&next, false, false, true)?;
+            last_validated = Some(next_v);
             cur_url = next;
             continue;
         }
-        return Ok(cur_url);
+        if status >= 400 {
+            return Err(format!("Remote server returned HTTP {}", status));
+        }
+        let content_length = headers
+            .get("content-length")
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .filter(|&n| n > 0);
+        return Ok((cur_url, v, content_length));
     }
-    Ok(cur_url)
+    let v = match last_validated {
+        Some(v) => v,
+        None => validate_hf_download_url(&cur_url, false, false, true)?,
+    };
+    Ok((cur_url, v, None))
+}
+
+fn resolve_safe_vision_redirect_url(initial_url: &str, max_hops: usize) -> Result<String, String> {
+    resolve_safe_hf_redirect_url(initial_url, max_hops, false).map(|(u, _, _)| u)
 }
 
 fn build_vision_download_curl_args(dest_part: &Path, url: &str) -> Vec<String> {
@@ -2860,6 +3388,90 @@ fn build_vision_download_curl_args(dest_part: &Path, url: &str) -> Vec<String> {
         dest_part.to_string_lossy().into_owned(),
         url.to_string(),
     ]
+}
+
+fn build_bundle_download_curl_args(
+    dest_part: &Path,
+    url: &str,
+    validated: Option<&web_search::ValidatedUrl>,
+) -> Vec<String> {
+    let mut args = vec![
+        "--fail".into(),
+        "--silent".into(),
+        "--show-error".into(),
+        "--proto".into(),
+        "=https".into(),
+        "--proto-redir".into(),
+        "=https".into(),
+        "--max-redirs".into(),
+        "0".into(),
+        "--connect-timeout".into(),
+        "15".into(),
+        "--speed-time".into(),
+        "60".into(),
+        "--speed-limit".into(),
+        "1024".into(),
+        "--retry".into(),
+        "3".into(),
+        "--retry-delay".into(),
+        "2".into(),
+        "-C".into(),
+        "-".into(),
+    ];
+    if let Some(v) = validated {
+        if let Some(ip) = v.resolved_ips.first() {
+            if v.host.parse::<IpAddr>().is_err() {
+                let ip_s = match ip {
+                    IpAddr::V4(a) => a.to_string(),
+                    IpAddr::V6(a) => format!("[{}]", a),
+                };
+                args.push("--resolve".into());
+                args.push(format!("{}:{}:{}", v.host, v.port, ip_s));
+            }
+        }
+    }
+    args.push("-o".into());
+    args.push(dest_part.to_string_lossy().into_owned());
+    args.push(url.to_string());
+    args
+}
+
+fn resolve_bundle_dest_dir(cfg: &AppConfig, bundle_subdir: &str) -> Result<PathBuf, (u16, String)> {
+    let sub = bundle_subdir.trim();
+    if !is_safe_bundle_subdir(sub) {
+        return Err((400, "invalid bundle_subdir".into()));
+    }
+    let base_dir = if !cfg.models_dir.trim().is_empty() {
+        PathBuf::from(cfg.models_dir.trim())
+    } else if let Ok(home) = env::var("HOME") {
+        let h = home.trim();
+        if !h.is_empty() {
+            PathBuf::from(h).join("models")
+        } else {
+            cfg.workspace.join("models")
+        }
+    } else {
+        cfg.workspace.join("models")
+    };
+    fs::create_dir_all(&base_dir)
+        .map_err(|e| (500, format!("Failed creating models directory: {}", e)))?;
+    let canon_base = fs::canonicalize(&base_dir)
+        .map_err(|e| (500, format!("Failed resolving models directory: {}", e)))?;
+    if !canon_base.is_dir() {
+        return Err((400, "models directory is not a directory".into()));
+    }
+    if sub.is_empty() {
+        return Ok(canon_base);
+    }
+    let dest = canon_base.join(sub);
+    fs::create_dir_all(&dest)
+        .map_err(|e| (500, format!("Failed creating bundle directory: {}", e)))?;
+    let canon_dest = fs::canonicalize(&dest)
+        .map_err(|e| (500, format!("Failed resolving bundle directory: {}", e)))?;
+    if !canon_dest.starts_with(&canon_base) {
+        return Err((403, "bundle directory escapes models root".into()));
+    }
+    Ok(canon_dest)
 }
 
 fn build_quanta_cli_args(
@@ -3240,6 +3852,18 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
             let cfg = state.cfg.lock().unwrap().clone();
             let probe = probe_backend_connection(&cfg.backend_url, &cfg.api_key);
             let is_ready = probe.state == ConnectionState::Ready;
+            let probe_spec_mode = probe
+                .health_json
+                .as_ref()
+                .and_then(|h| h.get("spec_mode"))
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+                .map(|s| s.to_string());
+            let probe_spec_auto = probe
+                .health_json
+                .as_ref()
+                .and_then(|h| h.get("spec_auto"))
+                .and_then(|x| x.as_bool());
             if let Ok(mut guard) = state.engine_health.lock() {
                 guard.backend_url = cfg.backend_url.clone();
                 guard.online = is_ready;
@@ -3255,12 +3879,20 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                     }
                 }
             }
-            let (quanta_running, quanta_has_mmproj, quanta_log) = {
+            let (quanta_running, quanta_has_mmproj, quanta_spec_mode, quanta_spec_auto, quanta_log) = {
                 let mut qp = state.quanta_proc.lock().unwrap();
                 let alive = is_proc_alive(&mut qp);
                 let has_mm = alive && qp.has_mmproj;
+                let sm = if alive { qp.active_spec_mode.clone() } else { None };
+                let sa = alive && qp.spec_auto;
                 let log = qp.log.lock().map(|g| g.as_string()).unwrap_or_default();
-                (alive, has_mm, log)
+                (alive, has_mm, sm, sa, log)
+            };
+            let resolved_spec_mode = probe_spec_mode.or(quanta_spec_mode);
+            let resolved_spec_auto = if resolved_spec_mode.is_some() {
+                probe_spec_auto.unwrap_or(quanta_spec_auto)
+            } else {
+                false
             };
             let (bt_running, bt_log) = {
                 let mut bt = state.bt_proc.lock().unwrap();
@@ -3339,6 +3971,11 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                 ("quanta_bin", Json::Str(cfg.quanta_bin)),
                 ("quanta_model", Json::Str(cfg.quanta_model)),
                 ("quanta_drafter", Json::Str(cfg.quanta_drafter)),
+                (
+                    "spec_mode",
+                    resolved_spec_mode.map(Json::Str).unwrap_or(Json::Null),
+                ),
+                ("spec_auto", Json::Bool(resolved_spec_auto)),
                 ("quanta_threads", Json::Num(cfg.quanta_threads as f64)),
                 ("quanta_eff_threads", Json::Num(eff_threads as f64)),
                 ("quanta_eff_duty_pct", Json::Num(eff_duty_pct as f64)),
@@ -3452,11 +4089,14 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
             }
             let mut snap = state.telemetry.snapshot();
             let cfg = state.cfg.lock().unwrap().clone();
-            let (quanta_running, quanta_pid, quanta_log) = {
+            let (quanta_running, quanta_pid, quanta_spec_mode, quanta_spec_auto, quanta_log) = {
                 let mut qp = state.quanta_proc.lock().unwrap();
                 let pid = proc_pid_if_alive(&mut qp);
+                let alive = pid.is_some();
+                let sm = if alive { qp.active_spec_mode.clone() } else { None };
+                let sa = alive && qp.spec_auto;
                 let log = qp.log.lock().map(|g| g.as_string()).unwrap_or_default();
-                (pid.is_some(), pid, log)
+                (alive, pid, sm, sa, log)
             };
             let quanta_rss_mib = quanta_pid.and_then(|p| telemetry::read_proc_rss_mib(Some(p)));
             let desktop_rss_mib = telemetry::read_proc_rss_mib(None);
@@ -3577,11 +4217,25 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                 .or_else(|| json_num_opt(ej, "thermal_status"))
                 .map(|v| v.round());
             let eng_throttled = json_bool_opt(ej, "thermal_throttled").unwrap_or(false);
+            let (thermal_warn_c, thermal_crit_c, thermal_throttle_c) = resolve_thermal_thresholds(
+                cfg!(any(target_arch = "x86_64", target_arch = "x86")),
+                &cfg.mode,
+                &isa,
+                thermal_status,
+            );
             snap.thermal_throttled = snap.thermal_throttled
                 || eng_throttled
-                || snap.temp_c.map(|t| t >= 80.0).unwrap_or(false)
-                || eng_temp_c.map(|t| t >= 80.0).unwrap_or(false)
+                || snap.temp_c.map(|t| t >= thermal_throttle_c).unwrap_or(false)
+                || eng_temp_c.map(|t| t >= thermal_throttle_c).unwrap_or(false)
                 || thermal_status.map(|s| s >= 2.0).unwrap_or(false);
+            let spec_mode = json_str_opt(ej, "spec_mode")
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+                .or(quanta_spec_mode);
+            let spec_auto = if spec_mode.is_some() {
+                json_bool_opt(ej, "spec_auto").unwrap_or(quanta_spec_auto)
+            } else {
+                false
+            };
 
             // Merge remote tethered phone battery telemetry when available (prefer remote phone if !quanta_running).
             let eng_battery_pct = json_num_opt(ej, "battery_pct")
@@ -3610,6 +4264,13 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
             let mut entries = snap.to_json_entries();
             entries.extend(vec![
                 ("thermal_status", thermal_status.map(Json::Num).unwrap_or(Json::Null)),
+                ("thermal_warn_c", Json::Num(thermal_warn_c)),
+                ("thermal_crit_c", Json::Num(thermal_crit_c)),
+                (
+                    "spec_mode",
+                    spec_mode.map(Json::Str).unwrap_or(Json::Null),
+                ),
+                ("spec_auto", Json::Bool(spec_auto)),
                 ("engine_online", Json::Bool(engine_online)),
                 ("quanta_running", Json::Bool(quanta_running)),
                 (
@@ -4106,23 +4767,92 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                             key: inflight_key,
                         };
                         let status_map = Arc::clone(&state.vision_download_status);
+                        let bdm_arc = Arc::clone(&state.bundle_downloads);
                         let dest_bg = dest.clone();
                         let part_bg = part.clone();
                         let url_bg = url.clone();
                         let fname_bg = file_name.clone();
+                        let child_key = format!("vision:{}", fname_bg);
                         thread::spawn(move || {
                             let _guard = guard;
                             let res: Result<(), String> = (|| {
                                 let safe_url = resolve_safe_vision_redirect_url(&url_bg, 5)?;
                                 let curl_args = build_vision_download_curl_args(&part_bg, &safe_url);
-                                let out = Command::new("curl")
+                                let mut child = Command::new("curl")
                                     .args(&curl_args)
-                                    .output()
+                                    .stdin(Stdio::null())
+                                    .stdout(Stdio::null())
+                                    .stderr(Stdio::piped())
+                                    .spawn()
                                     .map_err(|e| format!("failed spawning curl: {}", e))?;
-                                if !out.status.success() {
-                                    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                                let err_reader = child
+                                    .stderr
+                                    .take()
+                                    .map(|p| spawn_capped_reader(p, 8192));
+                                let child_slot = Arc::new(Mutex::new(Some(child)));
+                                {
+                                    let mut bdm = bdm_arc.lock().unwrap();
+                                    if bdm.shutting_down {
+                                        if let Ok(mut g) = child_slot.lock() {
+                                            if let Some(mut ch) = g.take() {
+                                                let _ = ch.kill();
+                                                let _ = ch.wait();
+                                            }
+                                        }
+                                        return Err("Interrupted by server shutdown".into());
+                                    }
+                                    bdm.active_children
+                                        .insert(child_key.clone(), Arc::clone(&child_slot));
+                                }
+                                let exit_opt = loop {
+                                    if signal_guard::shutdown_requested()
+                                        || bdm_arc.lock().map(|g| g.shutting_down).unwrap_or(true)
+                                    {
+                                        if let Ok(mut g) = child_slot.lock() {
+                                            if let Some(mut ch) = g.take() {
+                                                let _ = ch.kill();
+                                                let _ = ch.wait();
+                                            }
+                                        }
+                                        break None;
+                                    }
+                                    let step = {
+                                        let mut g = child_slot.lock().unwrap();
+                                        match g.as_mut() {
+                                            Some(ch) => match ch.try_wait() {
+                                                Ok(Some(st)) => {
+                                                    *g = None;
+                                                    Some(Ok(st))
+                                                }
+                                                Ok(None) => None,
+                                                Err(e) => {
+                                                    *g = None;
+                                                    Some(Err(e.to_string()))
+                                                }
+                                            },
+                                            None => Some(Err("Interrupted by server shutdown".into())),
+                                        }
+                                    };
+                                    if let Some(done) = step {
+                                        break Some(done);
+                                    }
+                                    thread::sleep(Duration::from_millis(120));
+                                };
+                                if let Ok(mut bdm) = bdm_arc.lock() {
+                                    bdm.active_children.remove(&child_key);
+                                }
+                                let stderr = err_reader
+                                    .and_then(|h| h.join().ok())
+                                    .map(|(b, _)| String::from_utf8_lossy(&b).trim().to_string())
+                                    .unwrap_or_default();
+                                let status = match exit_opt {
+                                    None => return Err("Interrupted by server shutdown".into()),
+                                    Some(Err(e)) => return Err(e),
+                                    Some(Ok(st)) => st,
+                                };
+                                if !status.success() {
                                     return Err(if stderr.is_empty() {
-                                        format!("curl exited with {}", out.status)
+                                        format!("curl exited with {}", status)
                                     } else {
                                         format!("curl failed: {}", stderr)
                                     });
@@ -4160,6 +4890,496 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                             .encode(),
                         );
                     }
+                }
+                Err(e) => {
+                    let _ = http::write_json(&mut stream, 400, &Json::obj(vec![("error", Json::Str(e))]).encode());
+                }
+            }
+        }
+
+        ("GET", "/api/models/download-status") => {
+            let filter_id = req.query.get("id").map(|s| s.as_str());
+            let vision_snap = state
+                .vision_download_status
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default();
+            let resp = state
+                .bundle_downloads
+                .lock()
+                .unwrap()
+                .to_status_json(filter_id, &vision_snap)
+                .encode();
+            let _ = http::write_json(&mut stream, 200, &resp);
+        }
+
+        ("POST", "/api/models/download-bundle") => {
+            let body_s = String::from_utf8_lossy(&req.body);
+            match json::parse(&body_s) {
+                Ok(j) => {
+                    let catalog_id = j
+                        .get("catalog_id")
+                        .or_else(|| j.get("id"))
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .trim();
+                    let include_optional = j
+                        .get("include_optional")
+                        .and_then(|x| x.as_bool())
+                        .unwrap_or(false);
+
+                    let plan = if !catalog_id.is_empty() {
+                        match models::catalog_download_plan(catalog_id, include_optional) {
+                            Some(p) => p,
+                            None => {
+                                let _ = http::write_json(
+                                    &mut stream,
+                                    400,
+                                    &Json::obj(vec![
+                                        ("ok", Json::Bool(false)),
+                                        (
+                                            "error",
+                                            Json::Str("unknown_or_non_downloadable_catalog_id".into()),
+                                        ),
+                                    ])
+                                    .encode(),
+                                );
+                                return;
+                            }
+                        }
+                    } else {
+                        let url = j
+                            .get("url")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        let file_name = j
+                            .get("file_name")
+                            .or_else(|| j.get("fileName"))
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        let bundle_subdir = j
+                            .get("bundle_subdir")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        let display_name = j
+                            .get("name")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or(&file_name)
+                            .trim()
+                            .to_string();
+                        let expected_bytes = j
+                            .get("expected_bytes")
+                            .and_then(|x| x.as_u64())
+                            .unwrap_or(0);
+                        if !is_safe_bundle_filename(&file_name)
+                            || !is_safe_bundle_subdir(&bundle_subdir)
+                            || validate_hf_download_url(&url, true, true, false).is_err()
+                        {
+                            let _ = http::write_json(
+                                &mut stream,
+                                400,
+                                &Json::obj(vec![
+                                    ("ok", Json::Bool(false)),
+                                    ("error", Json::Str("invalid_bundle_download_request".into())),
+                                ])
+                                .encode(),
+                            );
+                            return;
+                        }
+                        models::BundleDownloadPlan {
+                            catalog_id: file_name.clone(),
+                            name: display_name,
+                            bundle_subdir,
+                            primary_file_name: file_name.clone(),
+                            files: vec![models::BundleDownloadFile {
+                                file_name,
+                                url,
+                                expected_bytes,
+                                kind: "model".into(),
+                            }],
+                            total_expected_bytes: expected_bytes,
+                        }
+                    };
+
+                    // Defense-in-depth validation on every planned file & destination subdir
+                    if plan.files.is_empty()
+                        || !is_safe_bundle_subdir(&plan.bundle_subdir)
+                        || plan.files.iter().any(|f| {
+                            !is_safe_bundle_filename(&f.file_name)
+                                || validate_hf_download_url(&f.url, true, true, false).is_err()
+                        })
+                    {
+                        let _ = http::write_json(
+                            &mut stream,
+                            400,
+                            &Json::obj(vec![
+                                ("ok", Json::Bool(false)),
+                                ("error", Json::Str("invalid_bundle_download_plan".into())),
+                            ])
+                            .encode(),
+                        );
+                        return;
+                    }
+
+                    let cfg = state.cfg.lock().unwrap().clone();
+                    let dest_dir = match resolve_bundle_dest_dir(&cfg, &plan.bundle_subdir) {
+                        Ok(d) => d,
+                        Err((code, msg)) => {
+                            let _ = http::write_json(
+                                &mut stream,
+                                code,
+                                &Json::obj(vec![("ok", Json::Bool(false)), ("error", Json::Str(msg))]).encode(),
+                            );
+                            return;
+                        }
+                    };
+
+                    // Short-circuit if every file in the bundle is already installed on disk
+                    let all_present = plan.files.iter().all(|f| {
+                        let p = dest_dir.join(&f.file_name);
+                        p.is_file() && fs::metadata(&p).map(|m| m.len() > 0).unwrap_or(false)
+                    });
+                    if all_present {
+                        let prim_path = dest_dir.join(&plan.primary_file_name);
+                        let _ = http::write_json(
+                            &mut stream,
+                            200,
+                            &Json::obj(vec![
+                                ("ok", Json::Bool(true)),
+                                ("status", Json::Str("already_installed".into())),
+                                ("id", Json::Str(plan.catalog_id)),
+                                ("dest_dir", Json::Str(dest_dir.to_string_lossy().into_owned())),
+                                (
+                                    "installed_path",
+                                    Json::Str(prim_path.to_string_lossy().into_owned()),
+                                ),
+                            ])
+                            .encode(),
+                        );
+                        return;
+                    }
+
+                    let task_id = plan.catalog_id.clone();
+                    let now_ms = now_epoch_ms();
+                    {
+                        let mut bdm = state.bundle_downloads.lock().unwrap();
+                        if bdm.shutting_down {
+                            let _ = http::write_json(
+                                &mut stream,
+                                503,
+                                &Json::obj(vec![
+                                    ("ok", Json::Bool(false)),
+                                    ("error", Json::Str("server_shutting_down".into())),
+                                ])
+                                .encode(),
+                            );
+                            return;
+                        }
+                        if let Some(existing) = bdm.tasks.get(&task_id) {
+                            if existing.status == "downloading" {
+                                let _ = http::write_json(
+                                    &mut stream,
+                                    409,
+                                    &Json::obj(vec![
+                                        ("ok", Json::Bool(false)),
+                                        ("status", Json::Str("already_in_progress".into())),
+                                        ("id", Json::Str(task_id)),
+                                        (
+                                            "error",
+                                            Json::Str(format!("Download already in progress for {}", plan.name)),
+                                        ),
+                                    ])
+                                    .encode(),
+                                );
+                                return;
+                            }
+                        }
+                        bdm.tasks.insert(
+                            task_id.clone(),
+                            BundleDownloadTask {
+                                id: task_id.clone(),
+                                name: plan.name.clone(),
+                                status: "downloading".into(),
+                                error: String::new(),
+                                dest_dir: dest_dir.clone(),
+                                installed_path: String::new(),
+                                installed_drafter: String::new(),
+                                current_file: plan
+                                    .files
+                                    .first()
+                                    .map(|f| f.file_name.clone())
+                                    .unwrap_or_default(),
+                                files_total: plan.files.len(),
+                                files_done: 0,
+                                completed_files_bytes: 0,
+                                current_part_path: None,
+                                total_bytes: plan.total_expected_bytes,
+                                started_at_ms: now_ms,
+                                updated_at_ms: now_ms,
+                            },
+                        );
+                    }
+
+                    let bdm_arc = Arc::clone(&state.bundle_downloads);
+                    let dest_bg = dest_dir.clone();
+                    let plan_bg = plan.clone();
+                    let task_id_bg = task_id.clone();
+                    thread::spawn(move || {
+                        let mut installed_primary = String::new();
+                        let mut installed_drafter = String::new();
+                        let mut completed_bytes: u64 = 0;
+                        let mut done_count: usize = 0;
+                        let mut dynamic_total: u64 = plan_bg.total_expected_bytes;
+
+                        let run_res: Result<(), String> = (|| {
+                            for f in &plan_bg.files {
+                                if signal_guard::shutdown_requested()
+                                    || bdm_arc.lock().map(|g| g.shutting_down).unwrap_or(true)
+                                {
+                                    return Err("Interrupted by server shutdown".into());
+                                }
+                                let dest_file = dest_bg.join(&f.file_name);
+                                if dest_file.is_file() {
+                                    if let Ok(md) = fs::metadata(&dest_file) {
+                                        if md.len() > 0 {
+                                            completed_bytes = completed_bytes.saturating_add(md.len());
+                                            done_count += 1;
+                                            if f.kind == "model" {
+                                                installed_primary = dest_file.to_string_lossy().into_owned();
+                                            } else if f.kind == "drafter" {
+                                                installed_drafter = dest_file.to_string_lossy().into_owned();
+                                            }
+                                            if let Ok(mut bdm) = bdm_arc.lock() {
+                                                if let Some(t) = bdm.tasks.get_mut(&task_id_bg) {
+                                                    t.files_done = done_count;
+                                                    t.completed_files_bytes = completed_bytes;
+                                                    t.installed_path = installed_primary.clone();
+                                                    t.installed_drafter = installed_drafter.clone();
+                                                    t.updated_at_ms = now_epoch_ms();
+                                                }
+                                            }
+                                            continue;
+                                        }
+                                    }
+                                }
+
+                                // Deterministic sibling .tarkh_part enables curl -C - resume across retries!
+                                let part_path = dest_bg.join(format!(".{}.tarkh_part", f.file_name));
+                                if let Ok(mut bdm) = bdm_arc.lock() {
+                                    if let Some(t) = bdm.tasks.get_mut(&task_id_bg) {
+                                        t.current_file = f.file_name.clone();
+                                        t.current_part_path = Some(part_path.clone());
+                                        t.updated_at_ms = now_epoch_ms();
+                                    }
+                                }
+
+                                let (safe_url, validated, remote_len_opt) =
+                                    resolve_safe_hf_redirect_url(&f.url, 5, true)?;
+                                if let Some(remote_len) = remote_len_opt {
+                                    dynamic_total = dynamic_total
+                                        .saturating_sub(f.expected_bytes)
+                                        .saturating_add(remote_len);
+                                    if let Ok(mut bdm) = bdm_arc.lock() {
+                                        if let Some(t) = bdm.tasks.get_mut(&task_id_bg) {
+                                            t.total_bytes = dynamic_total;
+                                            t.updated_at_ms = now_epoch_ms();
+                                        }
+                                    }
+                                }
+
+                                // If stale partial file exceeds remote size, clear it before resuming
+                                if let (Some(remote_len), Ok(md)) = (remote_len_opt, fs::metadata(&part_path)) {
+                                    if md.len() > remote_len {
+                                        let _ = fs::remove_file(&part_path);
+                                    }
+                                }
+
+                                let curl_args =
+                                    build_bundle_download_curl_args(&part_path, &safe_url, Some(&validated));
+                                let mut child = Command::new("curl")
+                                    .args(&curl_args)
+                                    .stdin(Stdio::null())
+                                    .stdout(Stdio::null())
+                                    .stderr(Stdio::piped())
+                                    .spawn()
+                                    .map_err(|e| format!("failed spawning curl: {}", e))?;
+                                let err_reader = child
+                                    .stderr
+                                    .take()
+                                    .map(|p| spawn_capped_reader(p, 8192));
+
+                                let child_slot = Arc::new(Mutex::new(Some(child)));
+                                {
+                                    let mut bdm = bdm_arc.lock().unwrap();
+                                    if bdm.shutting_down {
+                                        if let Ok(mut g) = child_slot.lock() {
+                                            if let Some(mut ch) = g.take() {
+                                                let _ = ch.kill();
+                                                let _ = ch.wait();
+                                            }
+                                        }
+                                        return Err("Interrupted by server shutdown".into());
+                                    }
+                                    bdm.active_children
+                                        .insert(task_id_bg.clone(), Arc::clone(&child_slot));
+                                }
+
+                                let status_opt = loop {
+                                    if signal_guard::shutdown_requested()
+                                        || bdm_arc.lock().map(|g| g.shutting_down).unwrap_or(true)
+                                    {
+                                        if let Ok(mut g) = child_slot.lock() {
+                                            if let Some(mut ch) = g.take() {
+                                                let _ = ch.kill();
+                                                let _ = ch.wait();
+                                            }
+                                        }
+                                        break None;
+                                    }
+                                    let wait_step = {
+                                        let mut g = child_slot.lock().unwrap();
+                                        match g.as_mut() {
+                                            Some(ch) => match ch.try_wait() {
+                                                Ok(Some(st)) => {
+                                                    *g = None;
+                                                    Some(Ok(st))
+                                                }
+                                                Ok(None) => None,
+                                                Err(e) => {
+                                                    *g = None;
+                                                    Some(Err(e.to_string()))
+                                                }
+                                            },
+                                            None => Some(Err("Interrupted by server shutdown".into())),
+                                        }
+                                    };
+                                    if let Some(done) = wait_step {
+                                        break Some(done);
+                                    }
+                                    if let Ok(mut bdm) = bdm_arc.lock() {
+                                        if let Some(t) = bdm.tasks.get_mut(&task_id_bg) {
+                                            t.updated_at_ms = now_epoch_ms();
+                                        }
+                                    }
+                                    thread::sleep(Duration::from_millis(120));
+                                };
+
+                                if let Ok(mut bdm) = bdm_arc.lock() {
+                                    bdm.active_children.remove(&task_id_bg);
+                                }
+                                let stderr_txt = err_reader
+                                    .and_then(|h| h.join().ok())
+                                    .map(|(b, _)| String::from_utf8_lossy(&b).trim().to_string())
+                                    .unwrap_or_default();
+
+                                let exit_status = match status_opt {
+                                    None => return Err("Interrupted by server shutdown".into()),
+                                    Some(Err(e)) => return Err(e),
+                                    Some(Ok(st)) => st,
+                                };
+                                if !exit_status.success() {
+                                    // Clear stale part file on HTTP 416 range error so retry starts clean
+                                    if stderr_txt.contains("416") || stderr_txt.contains("range") {
+                                        let _ = fs::remove_file(&part_path);
+                                    }
+                                    return Err(if stderr_txt.is_empty() {
+                                        format!("curl exited with {}", exit_status)
+                                    } else {
+                                        format!("curl failed: {}", stderr_txt)
+                                    });
+                                }
+
+                                let final_len = fs::metadata(&part_path)
+                                    .map(|m| m.len())
+                                    .unwrap_or(0);
+                                if final_len == 0 {
+                                    let _ = fs::remove_file(&part_path);
+                                    return Err(format!("Downloaded file {} is empty", f.file_name));
+                                }
+                                if let Some(expected) = remote_len_opt {
+                                    if final_len < expected {
+                                        return Err(format!(
+                                            "Incomplete download for {} ({} / {} bytes) — click Retry to resume",
+                                            f.file_name, final_len, expected
+                                        ));
+                                    }
+                                }
+                                fs::rename(&part_path, &dest_file)
+                                    .map_err(|e| format!("failed finalizing {}: {}", f.file_name, e))?;
+
+                                completed_bytes = completed_bytes.saturating_add(final_len);
+                                done_count += 1;
+                                if f.kind == "model" {
+                                    installed_primary = dest_file.to_string_lossy().into_owned();
+                                } else if f.kind == "drafter" {
+                                    installed_drafter = dest_file.to_string_lossy().into_owned();
+                                }
+                                if let Ok(mut bdm) = bdm_arc.lock() {
+                                    if let Some(t) = bdm.tasks.get_mut(&task_id_bg) {
+                                        t.files_done = done_count;
+                                        t.completed_files_bytes = completed_bytes;
+                                        t.current_part_path = None;
+                                        t.installed_path = installed_primary.clone();
+                                        t.installed_drafter = installed_drafter.clone();
+                                        t.updated_at_ms = now_epoch_ms();
+                                    }
+                                }
+                            }
+                            Ok(())
+                        })();
+
+                        if let Ok(mut bdm) = bdm_arc.lock() {
+                            bdm.active_children.remove(&task_id_bg);
+                            let is_shutdown = bdm.shutting_down;
+                            if let Some(t) = bdm.tasks.get_mut(&task_id_bg) {
+                                t.current_part_path = None;
+                                t.updated_at_ms = now_epoch_ms();
+                                match run_res {
+                                    Ok(()) => {
+                                        t.status = "completed".into();
+                                        t.error.clear();
+                                        t.files_done = plan_bg.files.len();
+                                        t.completed_files_bytes = completed_bytes;
+                                        t.total_bytes = completed_bytes.max(t.total_bytes);
+                                        t.installed_path = installed_primary;
+                                        t.installed_drafter = installed_drafter;
+                                    }
+                                    Err(err_msg) => {
+                                        if is_shutdown {
+                                            t.status = "cancelled".into();
+                                        } else {
+                                            t.status = "error".into();
+                                        }
+                                        eprintln!(
+                                            "[tarkh-desktop] bundle download error ({}): {}",
+                                            task_id_bg, err_msg
+                                        );
+                                        t.error = err_msg;
+                                    }
+                                }
+                            }
+                        }
+                    });
+
+                    let _ = http::write_json(
+                        &mut stream,
+                        200,
+                        &Json::obj(vec![
+                            ("ok", Json::Bool(true)),
+                            ("status", Json::Str("started".into())),
+                            ("id", Json::Str(task_id)),
+                            ("dest_dir", Json::Str(dest_dir.to_string_lossy().into_owned())),
+                            ("files_total", Json::Num(plan.files.len() as f64)),
+                            ("total_bytes", Json::Num(plan.total_expected_bytes as f64)),
+                        ])
+                        .encode(),
+                    );
                 }
                 Err(e) => {
                     let _ = http::write_json(&mut stream, 400, &Json::obj(vec![("error", Json::Str(e))]).encode());
@@ -4633,6 +5853,10 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                         qp.child = Some(ch);
                         qp.port = port;
                         qp.has_mmproj = !active_mmproj.is_empty();
+                        qp.active_spec_mode = infer_spec_mode_from_drafter_path(&active_drafter)
+                            .map(|s| s.to_string());
+                        qp.spec_auto = qp.active_spec_mode.is_some()
+                            && cfg_snap.quanta_drafter.trim().is_empty();
                         Arc::clone(&qp.log)
                     }
                     Err(e) => {
@@ -4756,6 +5980,148 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
         ("POST", "/api/action/quanta-stop") => {
             stop_proc(&mut state.quanta_proc.lock().unwrap());
             let _ = http::write_json(&mut stream, 200, r#"{"ok":true}"#);
+        }
+
+        ("POST", "/api/quanta/calibrate") | ("POST", "/api/action/quanta-calibrate") => {
+            let mut bin_override: Option<String> = None;
+            if !req.body.is_empty() {
+                if let Ok(j) = json::parse(&String::from_utf8_lossy(&req.body)) {
+                    if let Some(b) = j.get("quanta_bin").and_then(|x| x.as_str()) {
+                        if !b.trim().is_empty() {
+                            bin_override = Some(b.trim().to_string());
+                        }
+                    }
+                }
+            }
+            let raw_bin = {
+                let cfg_snap = state.cfg.lock().unwrap().clone();
+                if let Some(b) = bin_override {
+                    b
+                } else if !cfg_snap.quanta_bin.trim().is_empty() {
+                    cfg_snap.quanta_bin
+                } else {
+                    default_quanta_bin_path()
+                }
+            };
+            let validated_bin = match validate_quanta_bin(&raw_bin) {
+                Ok(p) => p,
+                Err((code, msg)) => {
+                    let _ = http::write_json(
+                        &mut stream,
+                        code,
+                        &Json::obj(vec![("ok", Json::Bool(false)), ("message", Json::Str(msg))])
+                            .encode(),
+                    );
+                    return;
+                }
+            };
+            let mut child = match Command::new(&validated_bin)
+                .arg("--calibrate-json")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = http::write_json(
+                        &mut stream,
+                        500,
+                        &Json::obj(vec![
+                            ("ok", Json::Bool(false)),
+                            ("message", Json::Str(format!("failed running calibrate: {}", e))),
+                        ])
+                        .encode(),
+                    );
+                    return;
+                }
+            };
+            let out_reader = child.stdout.take().map(|p| spawn_capped_reader(p, 65536));
+            let err_reader = child.stderr.take().map(|p| spawn_capped_reader(p, 16384));
+            let deadline = Instant::now() + Duration::from_secs(20);
+            let exit_status = loop {
+                match child.try_wait() {
+                    Ok(Some(st)) => break Ok(st),
+                    Ok(None) => {
+                        if Instant::now() >= deadline {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            break Err("quanta_core --calibrate-json timed out after 20s".to_string());
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    Err(e) => break Err(format!("wait failed: {}", e)),
+                }
+            };
+            let stdout_str = out_reader
+                .and_then(|h| h.join().ok())
+                .map(|(b, _)| String::from_utf8_lossy(&b).to_string())
+                .unwrap_or_default();
+            let stderr_str = err_reader
+                .and_then(|h| h.join().ok())
+                .map(|(b, _)| String::from_utf8_lossy(&b).trim().to_string())
+                .unwrap_or_default();
+            match exit_status {
+                Err(msg) => {
+                    let _ = http::write_json(
+                        &mut stream,
+                        504,
+                        &Json::obj(vec![("ok", Json::Bool(false)), ("message", Json::Str(msg))])
+                            .encode(),
+                    );
+                }
+                Ok(st) if !st.success() => {
+                    let msg = if stderr_str.is_empty() {
+                        format!("quanta_core --calibrate-json exited with {}", st)
+                    } else {
+                        stderr_str
+                    };
+                    let _ = http::write_json(
+                        &mut stream,
+                        500,
+                        &Json::obj(vec![("ok", Json::Bool(false)), ("message", Json::Str(msg))])
+                            .encode(),
+                    );
+                }
+                Ok(_) => match parse_calibrate_json(&stdout_str) {
+                    Ok(cal) => {
+                        {
+                            let mut cfg = state.cfg.lock().unwrap();
+                            cfg.quanta_threads = cal.best_threads;
+                            cfg.power_mode = cal.recommend_power_mode.clone();
+                            cfg.cpu_cap_pct = cal.cpu_cap_pct;
+                            if cfg.quanta_bin.trim().is_empty() {
+                                cfg.quanta_bin = validated_bin.to_string_lossy().into_owned();
+                            }
+                        }
+                        state.save_config();
+                        let mut resp = vec![
+                            ("ok", Json::Bool(true)),
+                            ("best_threads", Json::Num(cal.best_threads as f64)),
+                            ("physical_cores", Json::Num(cal.physical_cores as f64)),
+                            ("recommend_power_mode", Json::Str(cal.recommend_power_mode)),
+                            ("cpu_cap_pct", Json::Num(cal.cpu_cap_pct as f64)),
+                            ("peak_cpu_gbs", Json::Num(cal.peak_cpu_gbs)),
+                            ("isa", Json::Str(cal.isa)),
+                            ("gpu_name", Json::Str(cal.gpu_name)),
+                            ("soc_name", Json::Str(cal.soc_name)),
+                            ("recommend_spec", Json::Str(cal.recommend_spec)),
+                        ];
+                        if let Some(rc) = cal.recommend_ctx {
+                            resp.push(("recommend_ctx", Json::Num(rc as f64)));
+                        }
+                        let _ = http::write_json(&mut stream, 200, &Json::obj(resp).encode());
+                    }
+                    Err(e) => {
+                        let _ = http::write_json(
+                            &mut stream,
+                            500,
+                            &Json::obj(vec![("ok", Json::Bool(false)), ("message", Json::Str(e))])
+                                .encode(),
+                        );
+                    }
+                },
+            }
         }
 
         _ => {
@@ -5026,6 +6392,7 @@ fn run_self_test() -> Result<(), String> {
         engine_probe_in_flight: AtomicBool::new(false),
         vision_downloads_in_flight: Arc::new(Mutex::new(HashSet::new())),
         vision_download_status: Arc::new(Mutex::new(HashMap::new())),
+        bundle_downloads: Arc::new(Mutex::new(BundleDownloadManager::new())),
         req_count: AtomicU64::new(0),
         last_ttft_ms: AtomicU64::new(0),
     });
@@ -5222,8 +6589,26 @@ fn run_self_test() -> Result<(), String> {
         ));
     }
     let (c, cat_res) = self_test_get_session(desk_port, "/api/models/catalog", &sess_tok)?;
-    if c != 200 || !cat_res.contains("\"tarkh_tier\":\"tarkh_sauce\"") || !cat_res.contains("\"tarkh_tier\":\"gguf_standard\"") {
+    if c != 200
+        || !cat_res.contains("\"tarkh_tier\":\"tarkh_sauce\"")
+        || !cat_res.contains("\"tarkh_tier\":\"gguf_standard\"")
+        || !cat_res.contains("\"supports_direct_download\":true")
+        || !cat_res.contains("\"download_url\":\"https://huggingface.co/RTorney/")
+    {
         return Err(format!("models/catalog failed: HTTP {} {}", c, cat_res));
+    }
+    let (c, dl_st) = self_test_get_session(desk_port, "/api/models/download-status", &sess_tok)?;
+    if c != 200 || !dl_st.contains("\"ok\":true") || !dl_st.contains("\"downloads\":{") {
+        return Err(format!("models/download-status failed: HTTP {} {}", c, dl_st));
+    }
+    let (c, _) = self_test_post_session(
+        desk_port,
+        "/api/models/download-bundle",
+        r#"{"url":"https://huggingface.co/evil/repo/resolve/main/pwn.tarkh","file_name":"../evil.tarkh"}"#,
+        &sess_tok,
+    )?;
+    if c != 400 {
+        return Err(format!("invalid download-bundle request was not rejected (HTTP {})", c));
     }
     // Verify default workspace directory targets ~/TarkhWorkspace (not current_dir)
     let def_ws = default_workspace_dir();
@@ -5387,16 +6772,105 @@ fn default_workspace_dir() -> PathBuf {
     env::temp_dir().join("TarkhWorkspace")
 }
 
-fn default_quanta_bin_path() -> String {
-    let cand = Path::new("./quanta_core/quanta_core");
-    if cand.is_file() {
-        fs::canonicalize(cand)
-            .unwrap_or_else(|_| cand.to_path_buf())
-            .to_string_lossy()
-            .into_owned()
-    } else {
-        String::new()
+fn is_executable_file(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        (meta.permissions().mode() & 0o111) != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Multi-path auto-discovery for `quanta_core` in strict priority order:
+/// 1. Sibling of current executable (`quanta_core`, `quanta_core-linux-<arch>`, `quanta_core-linux-x86_64`, `quanta_core.exe`)
+/// 2. `./quanta_core/quanta_core`
+/// 3. `$HOME/.local/bin/quanta_core`
+/// 4. `/usr/local/bin/quanta_core`
+/// 5. First `quanta_core` executable found in `$PATH`
+/// Every candidate is checked for executable permission AND `validate_quanta_bin()` security rules.
+fn discover_quanta_bin_path(
+    exe_path: Option<&Path>,
+    cwd: Option<&Path>,
+    home_dir: Option<&Path>,
+    system_bin_dir: Option<&Path>,
+    path_env: Option<&std::ffi::OsStr>,
+) -> String {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+
+    // 1. Sibling of current executable
+    if let Some(exe_dir) = exe_path.and_then(|p| p.parent()).filter(|d| !d.as_os_str().is_empty()) {
+        candidates.push(exe_dir.join("quanta_core"));
+        let arch_name = format!("quanta_core-linux-{}", env::consts::ARCH);
+        candidates.push(exe_dir.join(&arch_name));
+        if arch_name != "quanta_core-linux-x86_64" {
+            candidates.push(exe_dir.join("quanta_core-linux-x86_64"));
+        }
+        candidates.push(exe_dir.join("quanta_core.exe"));
+    }
+
+    // 2. ./quanta_core/quanta_core
+    match cwd {
+        Some(dir) => candidates.push(dir.join("quanta_core").join("quanta_core")),
+        None => candidates.push(PathBuf::from("./quanta_core/quanta_core")),
+    }
+
+    // 3. $HOME/.local/bin/quanta_core
+    if let Some(home) = home_dir.filter(|h| !h.as_os_str().is_empty()) {
+        candidates.push(home.join(".local").join("bin").join("quanta_core"));
+    }
+
+    // 4. /usr/local/bin/quanta_core
+    if let Some(sys_bin) = system_bin_dir.filter(|d| !d.as_os_str().is_empty()) {
+        candidates.push(sys_bin.join("quanta_core"));
+    }
+
+    // 5. First executable `quanta_core` in $PATH
+    if let Some(raw_path) = path_env {
+        for dir in env::split_paths(raw_path) {
+            if dir.as_os_str().is_empty() {
+                continue;
+            }
+            candidates.push(dir.join("quanta_core"));
+            #[cfg(windows)]
+            candidates.push(dir.join("quanta_core.exe"));
+        }
+    }
+
+    for cand in candidates {
+        if !is_executable_file(&cand) {
+            continue;
+        }
+        let Some(cand_str) = cand.to_str() else {
+            continue;
+        };
+        if let Ok(canon) = validate_quanta_bin(cand_str) {
+            return canon.to_string_lossy().into_owned();
+        }
+    }
+    String::new()
+}
+
+fn default_quanta_bin_path() -> String {
+    let exe = env::current_exe().ok();
+    let cwd = env::current_dir().ok();
+    let home = env::var_os("HOME").map(PathBuf::from);
+    let path_env = env::var_os("PATH");
+    discover_quanta_bin_path(
+        exe.as_deref(),
+        cwd.as_deref(),
+        home.as_deref(),
+        Some(Path::new("/usr/local/bin")),
+        path_env.as_deref(),
+    )
 }
 
 fn print_help() {
@@ -5573,6 +7047,7 @@ fn main() {
         engine_probe_in_flight: AtomicBool::new(false),
         vision_downloads_in_flight: Arc::new(Mutex::new(HashSet::new())),
         vision_download_status: Arc::new(Mutex::new(HashMap::new())),
+        bundle_downloads: Arc::new(Mutex::new(BundleDownloadManager::new())),
         req_count: AtomicU64::new(0),
         last_ttft_ms: AtomicU64::new(0),
     });
@@ -5765,6 +7240,7 @@ mod tests {
             engine_probe_in_flight: AtomicBool::new(false),
             vision_downloads_in_flight: Arc::new(Mutex::new(HashSet::new())),
             vision_download_status: Arc::new(Mutex::new(HashMap::new())),
+            bundle_downloads: Arc::new(Mutex::new(BundleDownloadManager::new())),
             req_count: AtomicU64::new(0),
             last_ttft_ms: AtomicU64::new(0),
         });
@@ -7301,5 +8777,498 @@ mod tests {
         assert!(j.get("swap_used_mib").is_some());
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn physical_core_smt_dedup_on_host_and_synthetic_sysfs() {
+        // 1. Range list parser covers ranges, singles, and discontiguous lists
+        let ids = parse_cpu_id_list("0-3,8-11,14");
+        assert_eq!(ids.len(), 9);
+        assert!(ids.contains(&0) && ids.contains(&3) && ids.contains(&8) && ids.contains(&11) && ids.contains(&14));
+        assert!(!ids.contains(&4) && !ids.contains(&7));
+
+        // 2. Synthetic 4C/8T laptop (e.g. Intel i5-10310U) deduplicates 8 logical threads -> 4 physical cores
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let fake_sysfs = env::temp_dir().join(format!("tarkh_sysfs_smt_{}", ts));
+        fs::create_dir_all(&fake_sysfs).unwrap();
+        fs::write(fake_sysfs.join("online"), "0-7\n").unwrap();
+        for logical in 0u32..8 {
+            let topo = fake_sysfs.join(format!("cpu{}", logical)).join("topology");
+            fs::create_dir_all(&topo).unwrap();
+            fs::write(topo.join("physical_package_id"), "0\n").unwrap();
+            fs::write(topo.join("core_id"), format!("{}\n", logical % 4)).unwrap();
+        }
+        assert_eq!(
+            detect_physical_cores_from_sysfs(&fake_sysfs),
+            Some(4),
+            "4C/8T SMT topology must deduplicate to 4 physical cores"
+        );
+
+        // 3. Respects `online` list when cores are offlined
+        fs::write(fake_sysfs.join("online"), "0-1,4-5\n").unwrap();
+        assert_eq!(
+            detect_physical_cores_from_sysfs(&fake_sysfs),
+            Some(2),
+            "offlined CPUs must be excluded from physical core count"
+        );
+
+        // 4. Dual-socket topology distinguishes identical core_id across physical packages
+        let dual_sysfs = env::temp_dir().join(format!("tarkh_sysfs_dual_{}", ts));
+        fs::create_dir_all(&dual_sysfs).unwrap();
+        fs::write(dual_sysfs.join("online"), "0-7\n").unwrap();
+        for logical in 0u32..8 {
+            let pkg = if logical < 4 { 0 } else { 1 };
+            let core = logical % 2;
+            let topo = dual_sysfs.join(format!("cpu{}", logical)).join("topology");
+            fs::create_dir_all(&topo).unwrap();
+            fs::write(topo.join("physical_package_id"), format!("{}\n", pkg)).unwrap();
+            fs::write(topo.join("core_id"), format!("{}\n", core)).unwrap();
+        }
+        assert_eq!(detect_physical_cores_from_sysfs(&dual_sysfs), Some(4));
+
+        let _ = fs::remove_dir_all(&fake_sysfs);
+        let _ = fs::remove_dir_all(&dual_sysfs);
+
+        // 5. Verify on this real Linux workstation: physical cores == 6 (NOT 12 logical SMT threads!)
+        #[cfg(target_os = "linux")]
+        {
+            let phys = detect_physical_cpu_cores().expect("Linux sysfs must report physical cores");
+            let logical = thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
+            assert!(
+                phys >= 1 && phys <= logical,
+                "physical cores ({}) must be in 1..={}",
+                phys,
+                logical
+            );
+            assert_eq!(
+                phys, 6,
+                "Expected 6 physical cores on this workstation (NOT 12 logical SMT threads), got {}",
+                phys
+            );
+            assert_eq!(
+                default_quanta_threads(),
+                6,
+                "default_quanta_threads() must return 6 physical cores, not 12"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn quanta_bin_multi_path_discovery_priority_and_symlink_rejection() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = env::temp_dir().join(format!("tarkh_quanta_discover_{}", ts));
+        let exe_dir = root.join("exe_dir");
+        let cwd_dir = root.join("cwd");
+        let cwd_qc_dir = cwd_dir.join("quanta_core");
+        let home_dir = root.join("home");
+        let home_local_bin = home_dir.join(".local").join("bin");
+        let sys_bin = root.join("usr_local_bin");
+        let path_dir = root.join("custom_path");
+
+        for d in [&exe_dir, &cwd_qc_dir, &home_local_bin, &sys_bin, &path_dir] {
+            fs::create_dir_all(d).unwrap();
+        }
+
+        let mk_exec = |p: &Path| {
+            fs::write(p, "#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::canonicalize(p).unwrap().to_string_lossy().into_owned()
+        };
+
+        let exe_path = exe_dir.join("tarkh-desktop");
+        let p1_sibling = exe_dir.join("quanta_core");
+        let p1_arch = exe_dir.join(format!("quanta_core-linux-{}", env::consts::ARCH));
+        let p1_exe = exe_dir.join("quanta_core.exe");
+        let p2_cwd = cwd_qc_dir.join("quanta_core");
+        let p3_home = home_local_bin.join("quanta_core");
+        let p4_sys = sys_bin.join("quanta_core");
+        let p5_path = path_dir.join("quanta_core");
+
+        let c1_sibling = mk_exec(&p1_sibling);
+        let c1_arch = mk_exec(&p1_arch);
+        let c1_exe = mk_exec(&p1_exe);
+        let c2_cwd = mk_exec(&p2_cwd);
+        let c3_home = mk_exec(&p3_home);
+        let c4_sys = mk_exec(&p4_sys);
+        let c5_path = mk_exec(&p5_path);
+
+        // validate_quanta_bin must accept all quanta_core* variants
+        for ok_bin in [&c1_sibling, &c1_arch, &c1_exe] {
+            assert!(validate_quanta_bin(ok_bin).is_ok(), "must allow {}", ok_bin);
+        }
+
+        let path_os = std::ffi::OsString::from(path_dir.as_os_str());
+        let run_disc = || {
+            discover_quanta_bin_path(
+                Some(&exe_path),
+                Some(&cwd_dir),
+                Some(&home_dir),
+                Some(&sys_bin),
+                Some(path_os.as_os_str()),
+            )
+        };
+
+        // Strict priority order 1a -> 1b -> 1c -> 2 -> 3 -> 4 -> 5
+        assert_eq!(run_disc(), c1_sibling);
+        fs::remove_file(&p1_sibling).unwrap();
+        assert_eq!(run_disc(), c1_arch);
+        fs::remove_file(&p1_arch).unwrap();
+        assert_eq!(run_disc(), c1_exe);
+        fs::remove_file(&p1_exe).unwrap();
+        assert_eq!(run_disc(), c2_cwd);
+        fs::remove_file(&p2_cwd).unwrap();
+        assert_eq!(run_disc(), c3_home);
+        fs::remove_file(&p3_home).unwrap();
+        assert_eq!(run_disc(), c4_sys);
+        fs::remove_file(&p4_sys).unwrap();
+        assert_eq!(run_disc(), c5_path);
+
+        // Security: symlink named `quanta_core -> /bin/sh` MUST be rejected by validate_quanta_bin
+        // AND skipped by discover_quanta_bin_path so it falls through to legitimate $PATH binary!
+        if Path::new("/bin/sh").exists() {
+            symlink("/bin/sh", &p1_sibling).unwrap();
+            let err = validate_quanta_bin(p1_sibling.to_str().unwrap()).unwrap_err();
+            assert_eq!(err.0, 403, "symlink quanta_core -> /bin/sh must return 403, got {:?}", err);
+            assert_eq!(
+                run_disc(),
+                c5_path,
+                "discovery must ignore symlinked /bin/sh and fall through to legitimate binary"
+            );
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bundle_download_security_ssrf_traversal_auth_progress_and_teardown() {
+        // 1. Hardened HuggingFace URL validation (HTTPS-only, RTorney/catalog whitelist, SSRF & traversal blocked)
+        assert!(validate_hf_download_url(
+            "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh",
+            true,
+            true,
+            false
+        )
+        .is_ok());
+        assert!(validate_hf_download_url(
+            "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh",
+            true,
+            true,
+            false
+        )
+        .is_ok());
+
+        for bad in [
+            "http://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/model.tarkh",
+            "https://huggingface.co/eviluser/repo/resolve/main/model.tarkh",
+            "https://huggingface.co/RTorney/repo/blob/main/model.tarkh",
+            "https://huggingface.co.evil.com/RTorney/repo/resolve/main/model.tarkh",
+            "https://user:pass@huggingface.co/RTorney/repo/resolve/main/model.tarkh",
+            "https://127.0.0.1/RTorney/repo/resolve/main/model.tarkh",
+            "https://169.254.169.254/latest/meta-data",
+            "https://10.0.0.1/RTorney/repo/resolve/main/model.tarkh",
+            "https://[::1]/RTorney/repo/resolve/main/model.tarkh",
+            "https://huggingface.co/RTorney/../../etc/passwd",
+            "https://huggingface.co/RTorney/repo/resolve/main/%2e%2e/evil.tarkh",
+            "file:///etc/passwd",
+        ] {
+            assert!(
+                validate_hf_download_url(bad, true, true, false).is_err(),
+                "must reject unsafe bundle download URL: {}",
+                bad
+            );
+        }
+
+        // 2. Safe filename & bundle_subdir whitelist
+        for good_fn in [
+            "MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh",
+            "minicpm5-15b-eagle3-tarkh-v2.pack",
+            "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        ] {
+            assert!(is_safe_bundle_filename(good_fn), "expected valid filename: {}", good_fn);
+        }
+        for bad_fn in [
+            "",
+            "../evil.tarkh",
+            "sub/evil.tarkh",
+            "sub\\evil.tarkh",
+            ".hidden.tarkh",
+            "payload.sh",
+            "binary.exe",
+            "model.tarkh;id",
+            "model.tarkh\0.gguf",
+        ] {
+            assert!(!is_safe_bundle_filename(bad_fn), "must reject unsafe filename: {}", bad_fn);
+        }
+        assert!(is_safe_bundle_subdir(""));
+        assert!(is_safe_bundle_subdir("MiniCPM5-15B-A2.5B-Tarkh-v2"));
+        for bad_sub in ["../escape", "/etc", "a/b", ".ssh", "bad\\dir", "dir;rm"] {
+            assert!(!is_safe_bundle_subdir(bad_sub), "must reject unsafe subdir: {}", bad_sub);
+        }
+
+        // 3. Resumable curl args include -C -, HTTPS-only, max-redirs 0
+        let cargs = build_bundle_download_curl_args(
+            Path::new("/tmp/.MiniCPM5.tarkh.tarkh_part"),
+            "https://cas-bridge.xethub.hf.co/blob",
+            None,
+        );
+        assert!(cargs.windows(2).any(|w| w == ["-C", "-"]));
+        assert!(cargs.windows(2).any(|w| w == ["--proto", "=https"]));
+        assert!(cargs.windows(2).any(|w| w == ["--proto-redir", "=https"]));
+        assert!(cargs.windows(2).any(|w| w == ["--max-redirs", "0"]));
+
+        // 4. Live HTTP tests: auth gate, path traversal/URL rejection, live progress polling, 409 guard, already_installed, clean shutdown kill!
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let tmp = env::temp_dir().join(format!("tarkh_bundle_dl_test_{}", ts));
+        let models_dir = tmp.join("models");
+        fs::create_dir_all(&models_dir).unwrap();
+
+        let mut cfg = sample_cfg();
+        cfg.mode = "quanta".into();
+        cfg.workspace = tmp.clone();
+        cfg.models_dir = models_dir.to_string_lossy().into_owned();
+        let (port, state) = spawn_test_desktop_server(cfg, None, &tmp);
+        let sess = state.session_token.clone();
+
+        // 4a. Unauthenticated requests MUST get 401
+        let (c, _, _) = self_test_request(port, "GET", "/api/models/download-status", "", &[]).unwrap();
+        assert_eq!(c, 401, "download-status without session token must return 401");
+        let (c, _, _) = self_test_request(
+            port,
+            "POST",
+            "/api/models/download-bundle",
+            r#"{"catalog_id":"minicpm5_15b_tarkh_v2"}"#,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(c, 401, "download-bundle without session token must return 401");
+
+        // 4b. Authenticated bad payloads MUST get 400
+        for bad_payload in [
+            r#"{"catalog_id":"gemma_4_e2b"}"#,
+            r#"{"catalog_id":"nonexistent_id"}"#,
+            r#"{"url":"https://huggingface.co/evil/repo/resolve/main/x.tarkh","file_name":"x.tarkh"}"#,
+            r#"{"url":"https://huggingface.co/RTorney/repo/resolve/main/x.tarkh","file_name":"../x.tarkh"}"#,
+            r#"{"url":"https://huggingface.co/RTorney/repo/resolve/main/x.sh","file_name":"x.sh"}"#,
+            r#"{"url":"https://huggingface.co/RTorney/repo/resolve/main/x.tarkh","file_name":"x.tarkh","bundle_subdir":"../escape"}"#,
+        ] {
+            let (c, body) = self_test_post_session(port, "/api/models/download-bundle", bad_payload, &sess).unwrap();
+            assert_eq!(c, 400, "expected 400 for payload {}, got HTTP {} {}", bad_payload, c, body);
+        }
+
+        // 4c. Live progress polling reads real bytes from active .tarkh_part file + 409 in-flight guard
+        let part_file = models_dir.join(".MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh.tarkh_part");
+        fs::write(&part_file, vec![0u8; 2500]).unwrap();
+        {
+            let mut bdm = state.bundle_downloads.lock().unwrap();
+            bdm.tasks.insert(
+                "minicpm5_15b_tarkh_v2".into(),
+                BundleDownloadTask {
+                    id: "minicpm5_15b_tarkh_v2".into(),
+                    name: "MiniCPM5-15B-A2.5B · Tarkh v2.0".into(),
+                    status: "downloading".into(),
+                    error: String::new(),
+                    dest_dir: models_dir.clone(),
+                    installed_path: String::new(),
+                    installed_drafter: String::new(),
+                    current_file: "MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh".into(),
+                    files_total: 2,
+                    files_done: 0,
+                    completed_files_bytes: 500,
+                    current_part_path: Some(part_file.clone()),
+                    total_bytes: 10_000,
+                    started_at_ms: 1,
+                    updated_at_ms: 2,
+                },
+            );
+        }
+        let (c, st_body) = self_test_get_session(port, "/api/models/download-status?id=minicpm5_15b_tarkh_v2", &sess).unwrap();
+        assert_eq!(c, 200);
+        let st_j = json::parse(&st_body).unwrap();
+        assert_eq!(st_j.get("active_count").and_then(|x| x.as_u64()), Some(1));
+        let dl_j = st_j
+            .get("downloads")
+            .and_then(|d| d.get("minicpm5_15b_tarkh_v2"))
+            .expect("task missing from download-status");
+        assert_eq!(dl_j.get("downloaded_bytes").and_then(|x| x.as_u64()), Some(3000));
+        assert_eq!(dl_j.get("percent").and_then(|x| x.as_f64()), Some(30.0));
+
+        // Duplicate concurrent request MUST return 409
+        let (c, dup_body) = self_test_post_session(
+            port,
+            "/api/models/download-bundle",
+            r#"{"catalog_id":"minicpm5_15b_tarkh_v2"}"#,
+            &sess,
+        )
+        .unwrap();
+        assert_eq!(c, 409, "duplicate bundle download must return 409, got HTTP {} {}", c, dup_body);
+        assert!(dup_body.contains("already_in_progress"));
+
+        // 4d. Already-installed bundle short-circuits cleanly with 200 already_installed
+        let cpm_dir = models_dir.join("MiniCPM5-15B-A2.5B-Tarkh-v2");
+        fs::create_dir_all(&cpm_dir).unwrap();
+        fs::write(cpm_dir.join("MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh"), b"TARKH001").unwrap();
+        fs::write(cpm_dir.join("minicpm5-15b-eagle3-tarkh-v2.pack"), b"EAGLE3").unwrap();
+        state.bundle_downloads.lock().unwrap().tasks.clear();
+        let (c, done_body) = self_test_post_session(
+            port,
+            "/api/models/download-bundle",
+            r#"{"catalog_id":"minicpm5_15b_tarkh_v2"}"#,
+            &sess,
+        )
+        .unwrap();
+        assert_eq!(c, 200, "already installed bundle must return 200, got HTTP {} {}", c, done_body);
+        assert!(done_body.contains("\"status\":\"already_installed\""));
+
+        // 4e. Clean shutdown teardown kills active download child process immediately (zero orphans!)
+        #[cfg(unix)]
+        {
+            let sleeper = Command::new("sleep")
+                .arg("30")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn sleep");
+            let slot = Arc::new(Mutex::new(Some(sleeper)));
+            {
+                let mut bdm = state.bundle_downloads.lock().unwrap();
+                bdm.tasks.insert(
+                    "qwen4_35b_tarkh_v2".into(),
+                    BundleDownloadTask {
+                        id: "qwen4_35b_tarkh_v2".into(),
+                        name: "Qwen4".into(),
+                        status: "downloading".into(),
+                        error: String::new(),
+                        dest_dir: models_dir.clone(),
+                        installed_path: String::new(),
+                        installed_drafter: String::new(),
+                        current_file: "Qwen4-35B-A3B-Tarkh-v2.tarkh".into(),
+                        files_total: 3,
+                        files_done: 0,
+                        completed_files_bytes: 0,
+                        current_part_path: None,
+                        total_bytes: 1000,
+                        started_at_ms: 1,
+                        updated_at_ms: 1,
+                    },
+                );
+                bdm.active_children
+                    .insert("qwen4_35b_tarkh_v2".into(), Arc::clone(&slot));
+            }
+            state.shutdown_children();
+            assert!(
+                slot.lock().unwrap().is_none(),
+                "shutdown_children() must kill and reap active download child"
+            );
+            let bdm = state.bundle_downloads.lock().unwrap();
+            assert!(bdm.active_children.is_empty());
+            assert_eq!(
+                bdm.tasks.get("qwen4_35b_tarkh_v2").map(|t| t.status.as_str()),
+                Some("cancelled")
+            );
+        }
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn x86_and_arm_thermal_thresholds_and_pi5_status() {
+        // Local x86_64 desktop/laptop (TJmax = 100 C): warn 92 C, crit 97 C, throttle 95 C
+        let (warn_x86, crit_x86, th_x86) = resolve_thermal_thresholds(true, "quanta", "x86_64-avx2", None);
+        assert_eq!((warn_x86, crit_x86, th_x86), (92.0, 97.0, 95.0));
+        assert!(80.0 < th_x86, "80 C on Intel/AMD laptop must NOT trigger thermal_throttled");
+        assert!(96.0 >= th_x86, "96 C on Intel/AMD laptop MUST trigger thermal_throttled");
+
+        // USB-C tethered phone from x86_64 host: keep mobile 75 / 85 / 80 C thresholds
+        let (warn_usb, crit_usb, th_usb) = resolve_thermal_thresholds(true, "usb", "arm64-i8mm", None);
+        assert_eq!((warn_usb, crit_usb, th_usb), (75.0, 85.0, 80.0));
+
+        // ARM64 host or Raspberry Pi 5 (dotprod + thermal_status >= 2): 75 / 85 / 80 C
+        let (warn_arm, crit_arm, th_arm) = resolve_thermal_thresholds(false, "quanta", "dotprod", Some(2.0));
+        assert_eq!((warn_arm, crit_arm, th_arm), (75.0, 85.0, 80.0));
+        assert!(81.5 >= th_arm);
+
+        // Compile-time telemetry constant sanity check on host arch
+        #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
+        {
+            assert_eq!(telemetry::THERMAL_THROTTLE_C, 95.0);
+        }
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "x86")))]
+        {
+            assert_eq!(telemetry::THERMAL_THROTTLE_C, 80.0);
+        }
+    }
+
+    #[test]
+    fn calibrate_json_parser_and_endpoint() {
+        let sample = r#"{"total_cpus":8,"physical_cores":4,"fast_cpus":4,"best_threads":4,"peak_cpu_gbs":28.45,"gpu_name":"none","gpu_vulkan":false,"gpu_uma":false,"gpu_b32_speedup":0.00,"recommend_gpu_prefill":false,"mem_total_mib":15580,"mem_avail_mib":11608,"recommend_ctx":32768,"recommend_kv_hot":16384,"soc_name":"Intel(R) Core(TM) i5-10310U","isa":"x86_64-avx2","temp_c":72.00,"power_w":14.50,"efficiency_knee_threads":4,"efficiency_knee_duty_pct":85,"recommend_power_mode":"sweetspot","recommend_spec":"auto","efficiency_curve":[]}"#;
+        let parsed = parse_calibrate_json(sample).expect("valid calibrate json");
+        assert_eq!(parsed.best_threads, 4);
+        assert_eq!(parsed.physical_cores, 4);
+        assert_eq!(parsed.recommend_power_mode, "sweetspot");
+        assert_eq!(parsed.cpu_cap_pct, 85);
+        assert_eq!(parsed.peak_cpu_gbs, 28.45);
+        assert_eq!(parsed.isa, "x86_64-avx2");
+        assert_eq!(parsed.gpu_name, "none");
+        assert_eq!(parsed.recommend_spec, "auto");
+        assert_eq!(parsed.recommend_ctx, Some(32768));
+
+        // End-to-end HTTP test for POST /api/quanta/calibrate with a mock quanta_core script
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let tmp = env::temp_dir().join(format!("tarkh_cal_test_{}", std::process::id()));
+            let _ = fs::remove_dir_all(&tmp);
+            fs::create_dir_all(&tmp).unwrap();
+            let mock_bin = tmp.join("quanta_core_mock_cal");
+            fs::write(
+                &mock_bin,
+                format!("#!/usr/bin/env sh\necho '{}'\n", sample),
+            )
+            .unwrap();
+            fs::set_permissions(&mock_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let mut cfg = sample_cfg();
+            cfg.mode = "quanta".into();
+            cfg.backend_url = "http://127.0.0.1:18081".into();
+            cfg.workspace = tmp.clone();
+            cfg.quanta_bin = mock_bin.to_string_lossy().into_owned();
+            cfg.quanta_threads = 8;
+            cfg.power_mode = "max".into();
+            cfg.cpu_cap_pct = 100;
+            cfg.models_dir = tmp.to_string_lossy().into_owned();
+            let (port, state) = spawn_test_desktop_server(cfg, None, &tmp);
+            let sess = state.session_token.clone();
+
+            // Unauthenticated request must fail with 401
+            let (c_unauth, _, _) =
+                self_test_request(port, "POST", "/api/quanta/calibrate", "{}", &[]).unwrap();
+            assert_eq!(c_unauth, 401);
+
+            // Authenticated request runs calibrate and persists optimal threads + power_mode
+            let (c_ok, body) =
+                self_test_post_session(port, "/api/quanta/calibrate", "{}", &sess).unwrap();
+            assert_eq!(c_ok, 200, "unexpected body: {}", body);
+            let j = json::parse(&body).expect("json response");
+            assert_eq!(j.get("ok").and_then(|x| x.as_bool()), Some(true));
+            assert_eq!(j.get("best_threads").and_then(|x| x.as_u64()), Some(4));
+            assert_eq!(j.get("physical_cores").and_then(|x| x.as_u64()), Some(4));
+            assert_eq!(
+                j.get("recommend_power_mode").and_then(|x| x.as_str()),
+                Some("sweetspot")
+            );
+            assert_eq!(j.get("peak_cpu_gbs").and_then(|x| x.as_f64()), Some(28.45));
+            assert_eq!(j.get("recommend_spec").and_then(|x| x.as_str()), Some("auto"));
+
+            let saved = state.cfg.lock().unwrap().clone();
+            assert_eq!(saved.quanta_threads, 4);
+            assert_eq!(saved.power_mode, "sweetspot");
+            assert_eq!(saved.cpu_cap_pct, 85);
+
+            let _ = fs::remove_dir_all(&tmp);
+        }
     }
 }

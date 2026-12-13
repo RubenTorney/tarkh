@@ -21,6 +21,7 @@ namespace qc {
 
 struct CalibrationReport {
     int total_cpus = 1;
+    int physical_cores = 1;
     int fast_cpus = 1;
     int best_threads = 1;
     double peak_cpu_gbs = 0.0;
@@ -70,9 +71,15 @@ inline void read_meminfo_mib(uint64_t & total_mib, uint64_t & avail_mib) {
 
 inline CalibrationReport run_device_calibration(bool json_out = false) {
     CalibrationReport rep;
-    rep.total_cpus = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+    const auto topo = detect_cpu_topology();
+    rep.total_cpus = topo.logical_threads;
     auto fast = detect_fast_cpus(0);
-    rep.fast_cpus = static_cast<int>(fast.size());
+    rep.fast_cpus = std::max(1, static_cast<int>(fast.size()));
+#if defined(__x86_64__) || defined(__i386__)
+    rep.physical_cores = std::max(rep.fast_cpus, topo.physical_cores);
+#else
+    rep.physical_cores = topo.physical_cores;
+#endif
     rep.soc_name = read_soc_name();
     rep.isa = active_isa();
     read_meminfo_mib(rep.mem_total_mib, rep.mem_avail_mib);
@@ -132,11 +139,21 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
         };
 
         std::vector<int> candidates;
+#if defined(__x86_64__) || defined(__i386__)
+        // On x86_64, cap sweep to physical cores so Hyper-Threading / SMT siblings never pollute best_threads.
+        const int max_cal_t = std::max(1, std::min(rep.total_cpus, rep.physical_cores));
+        for (int t : {2, 4, rep.fast_cpus, max_cal_t}) {
+            if (t >= 1 && t <= max_cal_t && std::find(candidates.begin(), candidates.end(), t) == candidates.end()) {
+                candidates.push_back(t);
+            }
+        }
+#else
         for (int t : {2, 4, rep.fast_cpus, rep.total_cpus}) {
             if (t >= 1 && t <= rep.total_cpus && std::find(candidates.begin(), candidates.end(), t) == candidates.end()) {
                 candidates.push_back(t);
             }
         }
+#endif
         std::sort(candidates.begin(), candidates.end());
 
         for (int t : candidates) {
@@ -187,7 +204,11 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
         rep.power_w = read_live_power_w(/*allow_short_wait=*/true);
         rep.efficiency_knee_threads = rep.best_threads;
         rep.efficiency_knee_duty_pct = 100;
+#if defined(__x86_64__) || defined(__i386__)
+        rep.recommend_power_mode = (rep.temp_c >= 88.0) ? "eco" : ((rep.temp_c >= 78.0) ? "sweetspot" : "max");
+#else
         rep.recommend_power_mode = (rep.temp_c >= 65.0) ? "eco" : "max";
+#endif
     }
 
     // 2) Probe Vulkan GPU (Adreno / Mali / Xclipse / PowerVR) + B=32 Q4_0 GEMM speedup vs CPU!
@@ -256,14 +277,14 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
         const std::string isa_esc = telemetry_json_escape(rep.isa);
         const std::string pm_esc  = telemetry_json_escape(rep.recommend_power_mode);
         std::printf(
-            "{\"total_cpus\":%d,\"fast_cpus\":%d,\"best_threads\":%d,\"peak_cpu_gbs\":%.2f,"
+            "{\"total_cpus\":%d,\"physical_cores\":%d,\"fast_cpus\":%d,\"best_threads\":%d,\"peak_cpu_gbs\":%.2f,"
             "\"gpu_name\":\"%s\",\"gpu_vulkan\":%s,\"gpu_uma\":%s,\"gpu_b32_speedup\":%.2f,"
             "\"recommend_gpu_prefill\":%s,\"mem_total_mib\":%llu,\"mem_avail_mib\":%llu,"
             "\"recommend_ctx\":%d,\"recommend_kv_hot\":%d,"
             "\"soc_name\":\"%s\",\"isa\":\"%s\",\"temp_c\":%.2f,\"power_w\":%.2f,"
             "\"efficiency_knee_threads\":%d,\"efficiency_knee_duty_pct\":%d,"
-            "\"recommend_power_mode\":\"%s\",\"efficiency_curve\":[",
-            rep.total_cpus, rep.fast_cpus, rep.best_threads, rep.peak_cpu_gbs,
+            "\"recommend_power_mode\":\"%s\",\"recommend_spec\":\"auto\",\"efficiency_curve\":[",
+            rep.total_cpus, rep.physical_cores, rep.fast_cpus, rep.best_threads, rep.peak_cpu_gbs,
             gpu_esc.c_str(), rep.gpu_vulkan ? "true" : "false", rep.gpu_uma ? "true" : "false",
             rep.gpu_b32_speedup, rep.recommend_gpu_prefill ? "true" : "false",
             static_cast<unsigned long long>(rep.mem_total_mib),

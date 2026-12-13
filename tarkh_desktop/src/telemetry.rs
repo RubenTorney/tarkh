@@ -12,6 +12,15 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// Platform-aware static temperature throttle threshold:
+/// Intel/AMD x86 CPUs have TJmax = 100 C (normal load 70-88 C -> throttle at 95 C);
+/// ARM64 mobile SoCs and Raspberry Pi 5 throttle at 80 C.
+pub const THERMAL_THROTTLE_C: f64 = if cfg!(any(target_arch = "x86_64", target_arch = "x86")) {
+    95.0
+} else {
+    80.0
+};
+
 #[derive(Debug, Clone)]
 pub struct CoreFreq {
     pub core: u32,
@@ -182,7 +191,7 @@ impl TelemetryMonitor {
         let mem = read_mem_info();
         let temp_c = read_sysfs_temp_c();
         let batt = read_battery_info();
-        let thermal_throttled = temp_c.map(|t| t >= 80.0).unwrap_or(false);
+        let thermal_throttled = temp_c.map(|t| t >= THERMAL_THROTTLE_C).unwrap_or(false);
 
         let initial = TelemetrySnapshot {
             cpu_pct: 0.0,
@@ -418,7 +427,7 @@ fn sampler_loop(snap: Arc<Mutex<TelemetrySnapshot>>, fast_until_ms: Arc<AtomicU6
             temp_c = gpu_temp_c;
         }
         let thermal_throttled = cached_vc_throttled
-            || temp_c.map(|t| t >= 80.0).unwrap_or(false);
+            || temp_c.map(|t| t >= THERMAL_THROTTLE_C).unwrap_or(false);
 
         if let Ok(mut guard) = snap.lock() {
             guard.cpu_pct = cpu_pct;

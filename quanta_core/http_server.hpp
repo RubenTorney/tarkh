@@ -694,6 +694,8 @@ public:
         shutdown_active_clients();
     }
 
+    void set_spec_auto(bool v) noexcept { spec_auto_ = v; }
+
     int bound_port() const { return bound_port_.load(std::memory_order_acquire); }
 
     int run(const std::string & host, int port, std::function<void(int)> on_listening = {}) {
@@ -1036,6 +1038,7 @@ private:
     float tree_branch_thresh_ = 0.14f;
     int lookup_max_t_ = 32;
     float selfspec_tau_ = 3.0f;
+    bool spec_auto_ = false;
     int cpu_duty_pct_ = 100;
     float thermal_cap_c_ = 0.0f;
     std::string power_mode_ = "max";
@@ -1061,6 +1064,15 @@ private:
     std::vector<int32_t> cached_ids_;
     std::vector<int32_t> draft_cached_ids_;
     uint64_t cached_media_hash_ = 0;
+
+    const char * active_spec_mode() const noexcept {
+        if (spec_k_ <= 0) return "none";
+        if ((q4_e3_ && q4_e3_->loaded()) || (eagle_ && eagle_->loaded())) return "EAGLE-3";
+        if (q4_df2_ && q4_df2_->loaded()) return "DFlash-2";
+        if (q4_mtp_ && q4_mtp_->loaded()) return "MTP";
+        if (cpm_dspark_ && cpm_dspark_->loaded()) return "DSpark";
+        return "none";
+    }
 
     bool vision_enabled() const {
         if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
@@ -3206,20 +3218,23 @@ private:
         const int64_t majflt_dec = telemetry_last_majflt_decode_.load(std::memory_order_relaxed);
         const int prefix_hit_x10 = telemetry_last_prefix_hit_x10_.load(std::memory_order_relaxed);
         const bool throttled = read_thermal_throttled(temp_c);
+        const char * spec_mode_str = active_spec_mode();
+        const bool spec_auto_on = spec_auto_ && (std::strcmp(spec_mode_str, "none") != 0);
 
-        char buf[1280];
+        char buf[1536];
         if (!full) {
             std::snprintf(
                 buf, sizeof(buf),
-                "{\"status\":\"ok\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
+                "{\"status\":\"ok\",\"engine_version\":\"2.0.1\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
                 "\"isa\":\"%s\",\"threads\":%d,\"cpu_duty_pct\":%d,"
                 "\"kv_used\":%d,\"kv_max\":%d,\"max_ctx\":%d,\"max_safe_ram_ctx\":%d,"
                 "\"kv_ram_mb\":%.1f,\"kv_ram_mib\":%.1f,\"kv_spill_mb\":%.1f,\"kv_spill_mib\":%.1f,"
-                "\"kv_spill_enabled\":%s,\"mflash_enabled\":%s,\"spec_acc\":%.1f}",
+                "\"kv_spill_enabled\":%s,\"mflash_enabled\":%s,\"spec_mode\":\"%s\",\"spec_auto\":%s,\"spec_acc\":%.1f}",
                 temp_c, throttled ? "true" : "false", power_w, rss_mib, active_isa(), threads, cpu_duty_pct_,
                 kv_used, max_ctx_, max_ctx_, max_safe_ctx,
                 kv_ram_mb, kv_ram_mb, kv_spill_mb, kv_spill_mb,
-                kv_info_.kv_spill_enabled ? "true" : "false", mflash_on ? "true" : "false", spec_acc
+                kv_info_.kv_spill_enabled ? "true" : "false", mflash_on ? "true" : "false",
+                spec_mode_str, spec_auto_on ? "true" : "false", spec_acc
             );
             return std::string(buf);
         }
@@ -3233,6 +3248,7 @@ private:
 
         std::ostringstream oss;
         oss << "{\"status\":\"ok\""
+            << ",\"engine_version\":\"2.0.1\""
             << ",\"soc_name\":\"" << json_escape(soc_name_) << "\"";
         if (!device_model_.empty()) {
             oss << ",\"device_model\":\"" << json_escape(device_model_) << "\"";
@@ -3276,7 +3292,9 @@ private:
         else oss << ",\"expert_pool_mib\":null";
         if (prefix_hit_x10 >= 0) oss << ",\"kv_prefix_cache_hit_pct\":" << (prefix_hit_x10 / 10.0);
         else oss << ",\"kv_prefix_cache_hit_pct\":null";
-        oss << ",\"spec_acc\":" << spec_acc
+        oss << ",\"spec_mode\":\"" << spec_mode_str << "\""
+            << ",\"spec_auto\":" << (spec_auto_on ? "true" : "false")
+            << ",\"spec_acc\":" << spec_acc
             << ",\"spec_accepted\":" << sa
             << ",\"spec_drafted\":" << sd;
         if (spec_mean_len > 0.0) oss << ",\"spec_mean_len\":" << spec_mean_len;

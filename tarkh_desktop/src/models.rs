@@ -1004,6 +1004,8 @@ struct CatalogEntryDef {
     min_ram_gb: u32,
     badge: &'static str,
     url: &'static str,
+    download_url: &'static str,
+    bundle_subdir: &'static str,
     drafter_kind: &'static str,
     has_vision: bool,
     is_unpruned: bool,
@@ -1024,6 +1026,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 12,
         badge: "0% pruned · Auto Quanta Pool · 15/16 TC · Vision · 41.8 t/s",
         url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2",
+        download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh",
+        bundle_subdir: "Qwen4-35B-A3B-Tarkh-v2",
         drafter_kind: "DFLASH-2",
         has_vision: true,
         is_unpruned: true,
@@ -1066,6 +1070,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 12,
         badge: "0% pruned · 14/16 TC · KL 0.135 · 27.2 t/s",
         url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2",
+        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh",
+        bundle_subdir: "Inkling-2-Mini-Tarkh-v2",
         drafter_kind: "DFLASH-2",
         has_vision: false,
         is_unpruned: true,
@@ -1090,6 +1096,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 8,
         badge: "0% pruned · 58.6 t/s · 42.3 @ 128K · EAGLE-3",
         url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2",
+        download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh",
+        bundle_subdir: "MiniCPM5-15B-A2.5B-Tarkh-v2",
         drafter_kind: "EAGLE-3",
         has_vision: false,
         is_unpruned: true,
@@ -1114,6 +1122,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 6,
         badge: "0% pruned · 16/16 TC (100%) · 22.6 t/s",
         url: "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2",
+        download_url: "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2/resolve/main/Nanbeige4.3-3B-Tarkh-v2.tarkh",
+        bundle_subdir: "Nanbeige4.3-3B-Tarkh-v2",
         drafter_kind: "DFLASH-2",
         has_vision: false,
         is_unpruned: true,
@@ -1139,6 +1149,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 16,
         badge: "8.9/10 Live · 17.8 t/s (S24U) · 15.2 t/s (Pi 5)",
         url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF",
+        download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf",
+        bundle_subdir: "Qwen4-35B-A3B-Tarkh-Mobile-GGUF",
         drafter_kind: "MTP",
         has_vision: true,
         is_unpruned: true,
@@ -1163,6 +1175,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 12,
         badge: "160E Unpruned · 24.1 t/s · 15.7 t/s @ 16K",
         url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF",
+        download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf",
+        bundle_subdir: "MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF",
         drafter_kind: "",
         has_vision: false,
         is_unpruned: true,
@@ -1180,6 +1194,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 12,
         badge: "128E Unpruned · 28.5 t/s · 19.3 t/s @ 128K",
         url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile",
+        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf",
+        bundle_subdir: "Inkling-2-Mini-Tarkh-Mobile",
         drafter_kind: "SELF-SPEC",
         has_vision: false,
         is_unpruned: true,
@@ -1197,6 +1213,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 6,
         badge: "80.4% Macro · 19.9 tok/s (+DFlash2)",
         url: "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF",
+        download_url: "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf",
+        bundle_subdir: "Nanbeige4.3-3B-Tarkh-Boost-GGUF",
         drafter_kind: "DFLASH-2",
         has_vision: false,
         is_unpruned: true,
@@ -1214,6 +1232,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 6,
         badge: "95.5 TPAI · +13.4 vs Unsloth",
         url: "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF",
+        download_url: "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-4B-Tarkh-Apex-Soup-RCO-Mobile-Q4_0.gguf",
+        bundle_subdir: "",
         drafter_kind: "",
         has_vision: false,
         is_unpruned: false,
@@ -1231,6 +1251,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 8,
         badge: "94.8 TPAI · PPL 8.40",
         url: "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF",
+        download_url: "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3.5-4B-Tarkh-QAT-DistillV5-Soup80-Q4_0.gguf",
+        bundle_subdir: "",
         drafter_kind: "",
         has_vision: false,
         is_unpruned: false,
@@ -1248,6 +1270,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 6,
         badge: "94.0 TPAI · PPL 8.07",
         url: "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF",
+        download_url: "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Ministral-3-3B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf",
+        bundle_subdir: "",
         drafter_kind: "",
         has_vision: false,
         is_unpruned: false,
@@ -1265,6 +1289,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 12,
         badge: "93.2 TPAI · PPL 7.84",
         url: "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF",
+        download_url: "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-8B-Tarkh-DistillV5-Soup50-Q4_K_M.gguf",
+        bundle_subdir: "",
         drafter_kind: "",
         has_vision: false,
         is_unpruned: false,
@@ -1274,7 +1300,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
     CatalogEntryDef {
         id: "qwen3_1_7b_rco_09g",
         name: "Qwen3-1.7B · Tarkh RCO-0.9G",
-        file_name: "Qwen3-1.7B-Tarkh-RCO-0.9G.gguf",
+        file_name: "Qwen3-1.7B-Tarkh-Ultra-Hybrid-Soup-RCO-Mobile-0.9GB.gguf",
         provider: "Alibaba Qwen · Tarkh",
         params: "1.7B Dense",
         quant: "RCO-IQ3",
@@ -1282,6 +1308,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 4,
         badge: "74.5 TPAI · 841 MB",
         url: "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF",
+        download_url: "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-1.7B-Tarkh-Ultra-Hybrid-Soup-RCO-Mobile-0.9GB.gguf",
+        bundle_subdir: "",
         drafter_kind: "",
         has_vision: false,
         is_unpruned: false,
@@ -1291,7 +1319,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
     CatalogEntryDef {
         id: "qwen3_5_0_8b",
         name: "Qwen3-0.6B · Tarkh Ultra-Hybrid",
-        file_name: "Qwen3-0.6B-Tarkh-Ultra-Hybrid-Q4_K_M.gguf",
+        file_name: "Qwen3-0.6B-Tarkh-Ultra-Hybrid-Soup-Q4_K_M.gguf",
         provider: "Alibaba Qwen · Tarkh",
         params: "0.6B Dense",
         quant: "Q4_K_M",
@@ -1299,6 +1327,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 4,
         badge: "68.8 TPAI · 62 t/s (S24U)",
         url: "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF",
+        download_url: "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-0.6B-Tarkh-Ultra-Hybrid-Soup-Q4_K_M.gguf",
+        bundle_subdir: "",
         drafter_kind: "",
         has_vision: false,
         is_unpruned: false,
@@ -1317,6 +1347,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 8,
         badge: "Community GGUF · 8 GB+",
         url: "https://huggingface.co/models?search=gemma-4-E2B+GGUF&sort=downloads",
+        download_url: "",
+        bundle_subdir: "",
         drafter_kind: "",
         has_vision: false,
         is_unpruned: false,
@@ -1334,6 +1366,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 12,
         badge: "Community GGUF · 12 GB+",
         url: "https://huggingface.co/models?search=gemma-4-E4B+GGUF&sort=downloads",
+        download_url: "",
+        bundle_subdir: "",
         drafter_kind: "",
         has_vision: false,
         is_unpruned: false,
@@ -1351,6 +1385,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 12,
         badge: "Community GGUF · 12 GB+",
         url: "https://huggingface.co/models?search=Ministral-3-8B+GGUF&sort=downloads",
+        download_url: "",
+        bundle_subdir: "",
         drafter_kind: "",
         has_vision: false,
         is_unpruned: false,
@@ -1368,6 +1404,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 12,
         badge: "Community GGUF · 12 GB+",
         url: "https://huggingface.co/models?search=Qwen3.5-9B+GGUF&sort=downloads",
+        download_url: "",
+        bundle_subdir: "",
         drafter_kind: "",
         has_vision: false,
         is_unpruned: false,
@@ -1385,6 +1423,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         min_ram_gb: 20,
         badge: "Community GGUF · 20 GB+",
         url: "https://huggingface.co/models?search=Qwen3.5-35B-A3B+GGUF&sort=downloads",
+        download_url: "",
+        bundle_subdir: "",
         drafter_kind: "",
         has_vision: false,
         is_unpruned: false,
@@ -1392,6 +1432,80 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         companions: &[],
     },
 ];
+
+#[derive(Debug, Clone)]
+pub struct BundleDownloadFile {
+    pub file_name: String,
+    pub url: String,
+    pub expected_bytes: u64,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct BundleDownloadPlan {
+    pub catalog_id: String,
+    pub name: String,
+    pub bundle_subdir: String,
+    pub primary_file_name: String,
+    pub files: Vec<BundleDownloadFile>,
+    pub total_expected_bytes: u64,
+}
+
+pub fn catalog_download_plan(catalog_id: &str, include_optional: bool) -> Option<BundleDownloadPlan> {
+    let entry = DESKTOP_CATALOG.iter().find(|e| e.id == catalog_id.trim())?;
+    if entry.download_url.is_empty() {
+        return None;
+    }
+    const GIB: f64 = 1073741824.0;
+    let primary_bytes = (entry.size_gb * GIB).round().max(1.0) as u64;
+    let mut files = vec![BundleDownloadFile {
+        file_name: entry.file_name.to_string(),
+        url: entry.download_url.to_string(),
+        expected_bytes: primary_bytes,
+        kind: "model".to_string(),
+    }];
+    for c in entry.companions {
+        if c.optional && !include_optional {
+            continue;
+        }
+        if c.url.is_empty() {
+            continue;
+        }
+        files.push(BundleDownloadFile {
+            file_name: c.file_name.to_string(),
+            url: c.url.to_string(),
+            expected_bytes: (c.size_gb * GIB).round().max(1.0) as u64,
+            kind: c.kind.to_string(),
+        });
+    }
+    let total_expected_bytes = files.iter().map(|f| f.expected_bytes).sum();
+    Some(BundleDownloadPlan {
+        catalog_id: entry.id.to_string(),
+        name: entry.name.to_string(),
+        bundle_subdir: entry.bundle_subdir.to_string(),
+        primary_file_name: entry.file_name.to_string(),
+        files,
+        total_expected_bytes,
+    })
+}
+
+pub fn is_validated_catalog_download_url(raw_url: &str) -> bool {
+    let trimmed = raw_url.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    for entry in DESKTOP_CATALOG {
+        if !entry.download_url.is_empty() && entry.download_url == trimmed {
+            return true;
+        }
+        for c in entry.companions {
+            if !c.url.is_empty() && c.url == trimmed {
+                return true;
+            }
+        }
+    }
+    false
+}
 
 pub fn build_catalog_json(bundles: &[ModelBundle]) -> Vec<Json> {
     let mut rows: Vec<(u8, u32, &str, Json)> = DESKTOP_CATALOG
@@ -1442,6 +1556,13 @@ pub fn build_catalog_json(bundles: &[ModelBundle]) -> Vec<Json> {
                     ])
                 })
                 .collect();
+            let req_comp_gb: f64 = entry
+                .companions
+                .iter()
+                .filter(|c| !c.optional)
+                .map(|c| c.size_gb)
+                .sum();
+            let total_bundle_size_gb = ((entry.size_gb + req_comp_gb) * 100.0).round() / 100.0;
             let obj = Json::obj(vec![
                 ("id", Json::Str(entry.id.to_string())),
                 ("name", Json::Str(entry.name.to_string())),
@@ -1450,9 +1571,13 @@ pub fn build_catalog_json(bundles: &[ModelBundle]) -> Vec<Json> {
                 ("params", Json::Str(entry.params.to_string())),
                 ("quant", Json::Str(entry.quant.to_string())),
                 ("size_gb", Json::Num(entry.size_gb)),
+                ("total_bundle_size_gb", Json::Num(total_bundle_size_gb)),
                 ("min_ram_gb", Json::Num(entry.min_ram_gb as f64)),
                 ("badge", Json::Str(entry.badge.to_string())),
                 ("url", Json::Str(entry.url.to_string())),
+                ("download_url", Json::Str(entry.download_url.to_string())),
+                ("bundle_subdir", Json::Str(entry.bundle_subdir.to_string())),
+                ("supports_direct_download", Json::Bool(!entry.download_url.is_empty())),
                 ("format", Json::Str(format.to_string())),
                 ("tarkh_tier", Json::Str(tier.to_string())),
                 ("tarkh_tier_rank", Json::Num(rank as f64)),
@@ -2228,5 +2353,36 @@ mod tests {
         assert_ne!(b, c);
         assert!(a.file_name().unwrap().to_string_lossy().contains("foo.tarkh"));
         assert!(b.file_name().unwrap().to_string_lossy().contains("foo.gguf"));
+    }
+
+    #[test]
+    fn catalog_download_plans_expose_direct_hf_urls_and_companions() {
+        let cpm = catalog_download_plan("minicpm5_15b_tarkh_v2", false)
+            .expect("minicpm5_15b_tarkh_v2 must have a direct bundle download plan");
+        assert_eq!(cpm.bundle_subdir, "MiniCPM5-15B-A2.5B-Tarkh-v2");
+        assert_eq!(cpm.files.len(), 2);
+        assert_eq!(cpm.files[0].file_name, "MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh");
+        assert!(cpm.files[0].url.starts_with("https://huggingface.co/RTorney/"));
+        assert_eq!(cpm.files[1].file_name, "minicpm5-15b-eagle3-tarkh-v2.pack");
+        assert!(is_validated_catalog_download_url(&cpm.files[0].url));
+        assert!(is_validated_catalog_download_url(&cpm.files[1].url));
+
+        let q4_req = catalog_download_plan("qwen4_35b_tarkh_v2", false).unwrap();
+        assert_eq!(q4_req.files.len(), 3, "Qwen4 v2 required bundle = model + PLE + DFLASH-2");
+        let q4_all = catalog_download_plan("qwen4_35b_tarkh_v2", true).unwrap();
+        assert_eq!(q4_all.files.len(), 4, "include_optional=true adds vision mmproj");
+
+        // Community Tier-3 search entry must NOT expose a direct download plan
+        assert!(catalog_download_plan("gemma_4_e2b", false).is_none());
+        assert!(!is_validated_catalog_download_url("https://huggingface.co/evil/repo/resolve/main/a.tarkh"));
+
+        let cat = build_catalog_json(&[]);
+        let cpm_j = cat
+            .iter()
+            .find(|j| j.get("id").and_then(|x| x.as_str()) == Some("minicpm5_15b_tarkh_v2"))
+            .unwrap();
+        assert_eq!(cpm_j.get("supports_direct_download").and_then(|x| x.as_bool()), Some(true));
+        assert_eq!(cpm_j.get("bundle_subdir").and_then(|x| x.as_str()), Some("MiniCPM5-15B-A2.5B-Tarkh-v2"));
+        assert_eq!(cpm_j.get("total_bundle_size_gb").and_then(|x| x.as_f64()), Some(4.07));
     }
 }
