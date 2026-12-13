@@ -1,269 +1,289 @@
 <p align="center">
-  <img src="../../../docs/screenshots/app-icon.png" width="88" alt="Biểu tượng đơn sắc ứng dụng Tarkh" />
+  <img src="../../screenshots/app-icon.png" width="84" alt="Biểu tượng đơn sắc ứng dụng Tarkh" />
 </p>
 
-<h1 align="center">Tarkh — Engine AI Riêng Tư Trên Thiết Bị, Ứng Dụng Di Động, Máy Tính Để Bàn &amp; Raspberry Pi 5</h1>
-
-<p align="center"><a href="../../../README.md">English</a> · <a href="../zh-CN/README.md">简体中文</a> · <a href="../zh-TW/README.md">繁體中文</a> · <a href="../ja/README.md">日本語</a> · <a href="../ko/README.md">한국어</a> · <a href="../fr/README.md">Français</a> · <a href="../es/README.md">Español</a> · <a href="../pt/README.md">Português</a> · <a href="../ru/README.md">Русский</a> · <a href="../de/README.md">Deutsch</a> · <a href="../it/README.md">Italiano</a> · <b>Tiếng Việt</b> · <a href="../id/README.md">Bahasa Indonesia</a> · <a href="../th/README.md">ไทย</a> · <a href="../hi/README.md">हिन्दी</a> · <a href="../ar/README.md">العربية</a></p>
+<h1 align="center">Tarkh v2.0 — Engine AI Cục Bộ Bản Địa, Di Động, Máy Tính Để Bàn &amp; Raspberry Pi 5</h1>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.3.0%20ARM64%20(19.9%20MB)-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v1.3.1 Android APK"/></a>
-  <a href="https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF"><img src="https://img.shields.io/badge/HF-Nanbeige4.3--3B%20Boost-111111?style=for-the-badge" alt="Nanbeige4.3-3B Tarkh Boost"/></a>
-  <a href="https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Tarkh%20Agent%20Gallery-111111?style=for-the-badge" alt="Tarkh Agent Mobile Gallery"/></a>
-  <a href="https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Qwen4--35B--A3B%20(256E)-111111?style=for-the-badge" alt="Qwen4-35B-A3B Mobile Models"/></a>
-  <a href="https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-MiniCPM5--15B%20(Hybrid8L)-111111?style=for-the-badge" alt="MiniCPM5-15B Mobile Models"/></a>
-  <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/HF-Inkling--2--Mini%20(128K)-111111?style=for-the-badge" alt="Inkling-2-Mini Mobile Models"/></a>
+  <a href="../../../README.md">English</a> ·
+  <a href="../fr/README.md">Français</a> ·
+  <a href="../zh-CN/README.md">简体中文</a> ·
+  <a href="../zh-TW/README.md">繁體中文</a> ·
+  <a href="../ja/README.md">日本語</a> ·
+  <a href="../ko/README.md">한국어</a> ·
+  <a href="../es/README.md">Español</a> ·
+  <a href="../pt/README.md">Português</a> ·
+  <a href="../ru/README.md">Русский</a> ·
+  <a href="../de/README.md">Deutsch</a> ·
+  <a href="../it/README.md">Italiano</a> ·
+  <strong>Tiếng Việt</strong> ·
+  <a href="../id/README.md">Bahasa Indonesia</a> ·
+  <a href="../th/README.md">ไทย</a> ·
+  <a href="../hi/README.md">हिन्दी</a> ·
+  <a href="../ar/README.md">العربية</a>
 </p>
 
-**Tarkh `v1.3.1`** là hệ sinh thái AI riêng tư hoàn chỉnh, chạy hoàn toàn độc lập dựa trên engine suy luận C++20 ARM64 không phụ thuộc thư viện ngoài (`quanta_core/`, `2.2 MiB`), ứng dụng Android đơn sắc phong cách Thụy Sĩ (`quanta_app/`, APK ARM64 tinh gọn `19.68 MB`), **giao diện web USB-C** nhúng không cần cài đặt, **ứng dụng desktop thuần Rust `tarkh-desktop` (file nhị phân tĩnh `700–747 KB`)**, cùng tăng tốc **thuần bản địa trên Raspberry Pi 5 (16 GB)** — với **bốn kiến trúc C++20 bản địa**, **kho mô hình di động (Mobile Model Gallery) được tuyển chọn vượt qua Unsloth Dynamic 2.0**, **khóa RAM UMA không tráo đổi qua Vulkan KGSL (`0.0 MiB` swap)**, **tính năng Continuity qua USB-C / Bluetooth**, **không gọi đám mây và không cần API key**:
+<p align="center">
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.0-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Tải xuống Tarkh v2.0 Android APK"/></a>
+  <a href="../../IOS-EXPERIMENTAL.md"><img src="https://img.shields.io/badge/iPhone%20%2F%20iOS-XCFramework%20Beta-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS Beta"/></a>
+  <a href="../../DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
+  <a href="../../ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-To%20Be%20Announced%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI — Sắp công bố (TBA)"/></a>
+  <a href="../../../benchmarks/PROTOCOL.md"><img src="https://img.shields.io/badge/Benchmarks-Transparent%20Protocol%20v2.0-2D6A4F?style=for-the-badge" alt="Giao thức Kiểm chuẩn Minh bạch v2.0"/></a>
+  <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20Downloads-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ Lượt tải"/></a>
+</p>
 
-1. **`Nanbeige4.3-3B` (MỚI: Engine Looped 44L bản địa + Tarkh Boost)** — [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF): Mô hình không cắt tỉa `2.46 GiB` `Mobile-GSQ-Q4_0` + drafter block-8 DFlash2 đóng gói sẵn `469 MiB` (khởi động `0.01 s`, không suy hao `0-ULP`) đạt điểm **`80.42%` macro** (**`100%` Tool-Call**, **`84.2%` MBPP+**, **`87.3%` GSM8K**), tốc độ **`19.9 tok/s`** trên Galaxy S24 Ultra và **`6.61 tok/s`** trên Raspberry Pi 5.
-2. **`Qwen4-35B-A3B` (`256E-Unpruned-v2` 0% cắt tỉa + Vision bản địa + Raspberry Pi 5 `v6.3` Turbo)** — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF): Chất lượng thực tế **`8.9 / 10`** trên **Galaxy S24 Ultra 12 GB** nguyên bản (khóa Vulkan KGSL `6.06 GiB` + MTP Dec-7 `SymQ2` `246 MiB` → **`10.91 tok/s`** Python / **`15.08 tok/s`** chỉnh sửa mã `2.21×`), **`15.20 tok/s` CLI / `14.41 tok/s` SSE trực tiếp bản địa trên Raspberry Pi 5 (16 GB)** (`+95%` so với `v4`, `0` swap), kèm công tắc **Qwen4 Vision** bản địa qua `quanta_core --mmproj` (`Fixes #6`).
-3. **`MiniCPM5-15B-A2.5B` (`160E-Hybrid8L-1KChat-v13PV` 0% cắt tỉa)** — [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF): Khóa 100% `5.74 GiB` trong RAM Vulkan KGSL (`-31.0%` KLD, **`8.8 / 10`**) đạt **`24.13 tok/s`** ngữ cảnh ngắn · **`15.69 tok/s` @ `16K`** (`3.23×`) · **`12.84 tok/s` @ `32K`** nhờ MSA-2 + `K8V4`.
-4. **`Inkling-2-Mini` (KV Cache `Q4_0` `128K` thường trú trong RAM)** — [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile): Mô hình MoE dạng lặp nhỏ gọn `3.17–3.27 GiB` (`28.5 tok/s` `B=1`, **`19.3 tok/s` @ `128K`** với `0 MiB` tràn ra đĩa) + các gói LoRA Self-Speculative 1-pass tùy chọn (tỷ lệ chấp nhận chính xác `89.5%–92.6%`).
-5. **Tarkh Mobile Agent Gallery (10+ mô hình dưới 5B đã huấn luyện)** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF): Các GGUF di động được chưng cất & huấn luyện QAT (`0.40–5.03 GB`) thuộc các dòng Qwen3, Qwen3.5, Ministral-3, Granite-4.0, Phi-4-mini, Llama-3.2, Gemma-3, SmolLM3, LFM2.5 và `Tarkh-Slides-0.8B` (tạo PPTX ngoại tuyến), vượt qua Unsloth Dynamic 2.0 chính thức **`+11.6` đến `+35.6` điểm TPAI** ở dung lượng bằng hoặc nhỏ hơn.
+> ***"Mang trí tuệ cục bộ đẳng cấp tiên phong vào chiếc điện thoại trong túi và bàn làm việc trước mặt bạn — không cần GPU rời, không cần đám mây, không cần DGX B200."***
+
+**Tarkh v2.0** là engine suy luận AI cục bộ C++20 mã nguồn mở không phụ thuộc thư viện ngoài (`quanta_core`) cùng hệ sinh thái đa thiết bị được xây dựng quanh định dạng trọng số tự chứa đóng gói sẵn cho phần cứng **`.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)** — chạy ngoại tuyến bản địa các mô hình **35B MoE, 26.1B suy luận lặp, 15B MoE và 4.17B dense với 0% cắt tỉa** trên **Android**, **iPhone (iOS Beta)**, **Raspberry Pi 5 (`8 GB` & `16 GB`)** và **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**. *(**Tarkh CLI** tương tác — **Sắp công bố (TBA)** trong phiên bản tương lai.)*
 
 <p align="center">
-  <img src="../../archive/v1/reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 Release Highlights" />
+  <img src="../../../reports/v2/i18n/vi/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 Hệ sinh thái AI cục bộ thống nhất (Tarkh CLI — Sắp công bố)" /><br/>
+  <sub><i>Lưu ý: Giao diện dòng lệnh tương tác <b>Tarkh CLI</b> trong sơ đồ hệ sinh thái đang ở trạng thái <b>Sắp công bố (TBA)</b> — được dời lại sau bản phát hành v2.0 để ra mắt ở bản cập nhật tiếp theo.</i></sub>
 </p>
 
 ---
 
-## Có Gì Mới Trong `v1.3.0`
+## Điểm Mới Trong Tarkh v2.0
 
-- **Engine `Nanbeige4.3-3B` Looped 44L bản địa (`quanta_core/nanbeige.hpp`) + Tarkh Boost**: Kiến trúc Transformer lặp 22×2 đầy đủ (`44` tầng logic) với kernel `148× TileQ4_0_4r` NEON SDOT / `i8mm` + giải mã suy đoán DFlash2 block-8 đóng gói sẵn `DF2P` (khởi động `0.01 s`, không suy hao `0-ULP`) — đạt **`19.9 tok/s`** trên Galaxy S24 Ultra (`3.67×` so với `B=1`) và **`6.61 tok/s`** trên Raspberry Pi 5 (`3.46×`).
-- **Hỗ trợ bản địa Raspberry Pi 5 (16 GB) & Engine Turbo `v6.3`**: `Qwen4-35B-A3B 256E-Unpruned` (cắt tỉa `0%`) đạt đỉnh **`15.20 tok/s`** trên CLI và **`14.41 tok/s`** qua HTTP SSE trực tiếp (`0.32 s` TTFT, tỷ lệ chấp nhận MTP `77.5%–87.5%`, `0` swap) trên CPU ARM Cortex-A76 tiêu chuẩn của Pi 5 (`2.4 GHz`) nhờ kernel DOTPROD xen kẽ theo khối, định tuyến Flat-6 MoE, `lm_head` lười 3 giai đoạn và đồng bộ KV toàn bộ prompt cho MTP phía server. Bao gồm trình cài đặt 1 lệnh [`bin/install-raspberry-pi.sh`](../../../bin/install-raspberry-pi.sh) và file nhị phân tĩnh musl biên dịch sẵn cho `aarch64` (`684 KB`) & `armv7` (`659 KB`).
-- **`tarkh-desktop v1.3.1` thuần Rust (file nhị phân Linux tĩnh `700 KB`, không dùng crate ngoài)**: Không gian làm việc desktop 3 khung đơn sắc phong cách Thụy Sĩ & cổng OpenAI tích hợp **đo lường `⚡ KV Cache %` theo thời gian thực**, tắt Think mặc định, ghim ngữ cảnh `@file`, cô lập thư mục làm việc tạm thời sạch sẽ, và kết nối 1 lần bấm tới điện thoại (USB-C / Bluetooth), Raspberry Pi 5 hoặc `quanta_core` cục bộ.
-- **Giao diện Web USB-C nhúng nâng cấp + Kho mô hình tích hợp**: Cắm điện thoại vào bất kỳ máy tính nào qua USB-C và mở `http://127.0.0.1:8080/` — không cần cài đặt, biểu ngữ bo tròn nổi đơn sắc phong cách Thụy Sĩ, chuyển đổi đầy đủ chế độ sáng/tối và **kho 11 mô hình** nhúng để xem/chuyển mô hình trực tiếp từ trình duyệt.
-- **Tarkh Continuity 2 chế độ tinh gọn (`[ Host | Client ]`)**: Kết nối hai thiết bị Android (ví dụ Galaxy S24 Ultra → Galaxy Tab) qua **Bluetooth Classic SPP / BLE** — tiết kiệm pin, không hao pin phát hotspot Wi-Fi, hoạt động ngay cả ở chế độ Máy bay.
-- **Qwen4-35B Vision bản địa (`quanta_core/qwen4_vision.hpp`, `Fixes #6`)**: Tích hợp sẵn hỗ trợ ViT 27L `mmproj-Qwen4-35B-A3B-Q8_0.gguf` trực tiếp bên trong `quanta_core` (`2.93 s` mã hóa ảnh trên Pi 5) với nút bật/tắt Vision một chạm trong khung soạn thảo.
-- **Khóa RAM UMA không tráo đổi qua Vulkan KGSL (`--vk-lock`)**: Khóa `4.5–6.06 GiB` vào bộ nhớ UMA `HOST_CACHED` của trình điều khiển GPU trên Android chưa root (`VmSwap = 0.0 MiB`, thông lượng tăng `+31.5%` đến `+53.4%`, TTFT nhanh hơn `2.8×–4.5×`).
-- **Bảo toàn ngữ cảnh đa lượt & kết quả tìm kiếm web**: Giữ nguyên thông tin tìm kiếm web, điểm kiểm tra tiền tố KV và các lượt bị dừng xuyên suốt các câu hỏi tiếp nối mà không phải tìm kiếm lại thừa thãi.
-- **Apple Silicon (macOS / iOS — *Bản dựng thử nghiệm · sẵn sàng kiểm thử*)**: C-ABI chạy nội tiến trình (`QuantaCore.xcframework`) đã được biên dịch và xác minh trên CI `macos-15` cho cả bốn engine (`Qwen4`, `MiniCPM5`, `Inkling-2`, `Nanbeige4.3`). Xem [docs/IOS-EXPERIMENTAL.md](../../../docs/IOS-EXPERIMENTAL.md).
+- **Định dạng bản địa tự chứa `.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)**: Gói một tệp duy nhất tích hợp trọng số lượng tử hóa vector đóng gói sẵn cho phần cứng (`TVQ2 / TVQ2.5 / TVQ3 / TVQ4`), embedding `INT8`, norm và router chuẩn `BF16/FP32`, tokenizer cùng cấu hình mô hình. Kernel bản địa `NEON / SDOT / i8mm` (ARM64), **Prefill Lai Adreno 750 Vulkan 1.1 DP4A** (tự động chuyển CPU/GPU nhận biết RAM) và `AVX2` (x86-64) được kiểm chứng tương đương `0-ULP`. Cả bốn mô hình chủ lực đều có **0% cắt tỉa expert** và **logit đủ từ vựng chính xác 100%**. Xem [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md).
+- **`TARKH-MFlashKV-Edge v2` tự động (`Block-16 BinKV-Q4` + tràn đĩa ẩn căn chỉnh `4 KiB` bản địa `f2fs` / `APFS`) — Tự động 100% tới `256K`**: Bật **tự động 100%** trên cả 4 mô hình chủ lực và Android, iOS, Raspberry Pi 5, Tarkh Desktop — đã chứng minh **chính xác từng bit `0-ULP` (`0.000000e+00`)** trên `MFlashKV` mới, tương thích lưu/khôi phục `.kvcache`, cắt ngắn/khôi phục một phần và `128K`, với bài kiểm tra **Vault-7 Needle-in-a-Haystack `6,146` token** (`67%` tràn ra đĩa) truy hồi chính xác `AMBER-FALCON-9421` ở mức **giảm `95.6×` khuếch đại đọc** (`1,559.23 → 16.30 MiB`). Giảm RAM KV `128K–256K` từ **`-84.1%` đến `-90.3%`** — mở khóa **mô hình 35B MoE `256K` đầu tiên trên điện thoại 12 GB** (`Qwen4-35B`: `pp 49.9 / tg 11.2 t/s`, `260.9 MiB` so với `2,260 MiB`, **`-2.0 GiB` RAM**), `128K` `Qwen4-35B` đạt **`pp 59.9 / tg 17.0 t/s`** (`170.5 MiB`) và **`7.96 t/s` JSON** (`70.6 MiB`, `0` swap) trên **Raspberry Pi 5 16 GB**, và `128K` `Nanbeige4.3-3B` tiết kiệm **`-8.84 GiB` RAM** (`978.1 vs 10,032 MiB`). Kết hợp cùng **Lazy Geometric KV**, `.kvcache` bền vững (`159 ms` S24 Ultra, `34.9 ms` Pi 5) và **Auto-Compact (`80%` + `/compact`)**.
+- **Quanta Hot-Expert RAM Pool tự động & Tăng tốc Runtime Qwen4 v2.0 (không cờ bật, không giảm chất lượng)**: Trên thiết bị giới hạn bộ nhớ (`8–12 GB` Android/iPhone, Raspberry Pi 5 `8 GB`), `quanta_core` tự động ghim các expert MoE nóng trong RAM ẩn danh (`RssAnon`) và đọc luồng các expert lạnh qua nhánh `::pread()` không làm bẩn bộ đệm (`POSIX_FADV_DONTNEED` trên Linux/Android, `F_NOCACHE` + ngưỡng an toàn Jetsam chặt `os_proc_available_memory()` trên iOS). Kết hợp với **`ThreadPool` work-stealing 20/80**, **bộ đệm RAM PLE `.tarkh` bản địa với `::pread()` song song `QD=6`** và **chuẩn hóa router `token_alpha` EMNLP 2026 *"Watch Your Norms"* (Eq. 4)** (`GSM8K-50 = 94.0%`, `26/26` `100%` `TC16 + Math10` tại `K=6`). Trên thiết bị `>=16 GB`, mô hình nằm hoàn toàn trong RAM mà không tốn chi phí phụ. **Không cần cờ CLI.**
+- **Gói Mô Hình Trọn Bộ 1-Chạm + Vision Tải Lười (`0 ms` / `0 MiB` khi khởi động)**: Cài đặt gói sẵn sàng chạy chỉ với một chạm từ **Tarkh Mobile** hoặc **Tarkh Desktop / Cầu nối USB-C từ xa** — **Gói 1-Chạm `Qwen4-35B-A3B`** gồm Bản chính (`8.79 GiB`) + PLE `pread` (`5.07 GiB`) + `DFLASH-2` ML-24K (`0.14 GiB`) + **Lazy Vision `mmproj` (`0.57 GiB`, ViT 27 tầng)** với **`0 ms` độ trễ khởi động và `0 MiB` RAM nhàn rỗi** cho tới khi bạn đính kèm ảnh đầu tiên. Cả 4 gói đều kèm bộ dự đoán không suy hao tương ứng (`DFLASH-2` / `EAGLE-3`) và **Prompt-Lookup không suy hao** tự động (`+38.0%` S24 Ultra, `+87.5%` Pi 5, chính xác từng bit `100%`).
+- **Tìm Kiếm Web & Deep Research Harness V2 (không cần API key, chống SSRF)**: Tìm kiếm liên hợp đa nguồn (`8` nguồn Nhanh / `12–16` nguồn Deep Research) với làm sạch truy vấn giữ nguyên thực thể, lọc nguồn lập trình/nghiên cứu theo chủ đề nghiêm ngặt (chỉ gọi GitHub, Hacker News, arXiv khi phù hợp), xếp hạng lại đoạn trích toàn trang Readability bám sát câu hỏi và thông báo hoàn tất Deep Research gốc trên Android lẫn Tarkh Desktop.
+- **Tarkh Desktop (`1.7 MiB` Thuần Rust) & Nâng cấp Di động (16 ngôn ngữ)**: Ứng dụng desktop thuần Rust không dùng crate ngoài cho **Linux, macOS, Windows & Raspberry Pi 5 (`8 GB` & `16 GB`)** với **Ghép đôi USB-C 1 chạm**, **dọn dẹp tiến trình Desktop sạch sẽ** (không để lại tiến trình mồ côi), **hỗ trợ ngữ cảnh từ xa `256K`**, bảng điều khiển chẩn đoán trực tiếp, trình tải Android **`ForegroundService`** hỗ trợ tiếp tục, iOS `QuantaCore.xcframework` Beta, cấu hình năng lượng gọn gàng **`Eco / Balanced / Max`**, và **Đo kiểm Phần cứng Cộng đồng tự nguyện (`hardware-bench.yml`)**. *(**Tarkh CLI** tương tác — **Sắp công bố (TBA)**.)*
 
 ---
 
-## Giao Diện Mới & Bản Ghi Thời Gian Thực `1.0×`
-
-### 1. Raspberry Pi 5 (16 GB) bản địa — `Qwen4-35B-A3B` (`256E-Unpruned`, `0%` cắt tỉa) ở `15.20 tok/s` CLI / `14.41 tok/s` SSE trực tiếp
-
-<p align="center">
-  <a href="../../../docs/screenshots/tarkh-pi5-qwen4-v6-live-1x.mp4">
-    <img src="../../../docs/screenshots/tarkh-pi5-qwen4-v6-preview.png" width="76%" alt="Raspberry Pi 5 16GB phát trực tiếp Qwen4-35B-A3B không cắt tỉa ở 14.41 tok/s (thời gian thực 1.0x, quanta_core v6.3)" />
-  </a><br/>
-  <sub><b>Raspberry Pi 5 (16 GB) · SSE Trực Tiếp Thời Gian Thực 1.0×</b> — <code>Qwen4-35B-A3B 256E-Unpruned</code> phát trực tiếp từ server ở tốc độ <code>14.41 tok/s</code> (<code>0.32 s</code> TTFT, <code>77.5%</code> chấp nhận MTP, đỉnh CLI <code>15.20 tok/s</code>, <code>0</code> swap, <code>2400 MHz</code>) · <a href="../../../docs/screenshots/tarkh-pi5-qwen4-v6-live-1x.mp4">Xem MP4 Telemetry 1.0×</a> · <a href="../../../docs/screenshots/tarkh-v13-launch-x-square.mp4">Xem Trọn Bộ Video Ra Mắt v1.3.0</a></sub>
-</p>
-
-<p align="center">
-  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Tăng tốc Qwen4-35B-A3B 0% Pruned từ quanta_core v4 lên v6.3 trên Raspberry Pi 5" />
-</p>
-
-### 2. Giao Diện Web USB-C Không Cần Cài Đặt & Kho Mô Hình Nhúng (Phục Vụ Trực Tiếp Từ Điện Thoại)
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Giao diện Web USB-C Tarkh v1.3.1 Chế độ Sáng với các biểu ngữ bo tròn nổi" /></a><br/>
-      <sub><b>Giao Diện Web USB-C (Chế Độ Sáng)</b> — Không gian làm việc trên trình duyệt không cần cài đặt qua USB-C · <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">Xem MP4 Trực Tiếp 1.0×</a></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Kho Mô Hình Tích Hợp trong Giao Diện Web USB-C Tarkh v1.3.1" /><br/>
-      <sub><b>Kho Mô Hình Web Tích Hợp</b> — Duyệt &amp; chuyển đổi các mô hình di động Tarkh trực tiếp từ trình duyệt PC (<a href="../../../docs/screenshots/v13-webui-usbc-dark.png">Chế Độ Tối</a>)</sub>
-    </td>
-  </tr>
-</table>
-
-### 3. `tarkh-desktop v1.3.1` Thuần Rust (File Nhị Phân Tĩnh `700 KB`, Đo Lường `⚡ KV Cache %`)
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4"><img src="../../../docs/screenshots/v13-tarkh-desktop-light.png" width="100%" alt="Tarkh Desktop v1.3.0 Chế độ Sáng với đo lường KV Cache" /></a><br/>
-      <sub><b>Tarkh Desktop (Chế Độ Sáng)</b> — Không gian làm việc 3 khung + <code>⚡ KV Cache %</code> thời gian thực · <a href="../../../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4">Xem MP4 Trực Tiếp 1.0×</a></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-tarkh-desktop-dark.png" width="100%" alt="Tarkh Desktop v1.3.0 Chế độ Tối Obsidian" /><br/>
-      <sub><b>Tarkh Desktop (Obsidian Dark)</b> — Thuần Rust std, <code>700 KB</code> x86_64 / <code>684 KB</code> Pi 5 aarch64 (<a href="../../../tarkh_desktop/README.md">Tài liệu Desktop</a>)</sub>
-    </td>
-  </tr>
-</table>
-
-### 4. Giao Diện Ứng Dụng Android Tarkh Mới (APK ARM64 Tinh Gọn `19.68 MB`)
+## Thư Viện Ảnh Chụp Thực Tế (v2.0)
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Trung tâm Mô hình Android Tarkh v1.3.1 và Kho nhận biết RAM" /><br/>
-      <sub><b>Models Hub Nhận Biết RAM</b> — Tự động khớp thiết bị 6–24 GB với huy hiệu năng lực trực quan</sub>
+      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android Giao Diện Trực Tiếp (English)" /><br/>
+      <sub><b>Di động trực tiếp (English)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Chia sẻ sức mạnh tính toán qua USB-C và Bluetooth trên Tarkh v1.3.1" /><br/>
-      <sub><b>Chia Sẻ Compute (USB-C &amp; BT)</b> — Kết nối 1 chạm tới OpenCode, Cline, Claude Code &amp; Web UI</sub>
+      <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android Giao Diện Trực Tiếp (Français)" /><br/>
+      <sub><b>Di động trực tiếp (Français)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Giao diện trò chuyện Obsidian Dark trên Tarkh v1.3.1" /><br/>
-      <sub><b>Không Gian Obsidian Dark</b> — Trò chuyện ngoại tuyến, bật/tắt Vision, xuất PDF/PPTX &amp; Continuity</sub>
+      <img src="../../assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android Giao Diện Trực Tiếp (简体中文)" /><br/>
+      <sub><b>Di động trực tiếp (简体中文)</b></sub>
     </td>
   </tr>
-</table>
-
----
-
-## `Nanbeige4.3-3B` Tarkh Boost — Đánh Giá Chất Lượng & Tốc Độ
-
-Tích hợp sẵn trong `quanta_core/nanbeige.hpp` (`22×2 = 44` tầng lặp, `TileQ4_0_4r` + drafter `DF2P` DFlash2 block-8, cắt tỉa `0%`, `2.46 GiB`):
-
-<p align="center">
-  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost so với bản gốc chính thức trên 5 bộ kiểm chuẩn" />
-</p>
-
-<table>
   <tr>
-    <td width="50%">
-      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Tốc độ Nanbeige4.3-3B Tarkh Boost trên Samsung Galaxy S24 Ultra (19.9 tok/s)" />
-    </td>
-    <td width="50%">
-      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Tốc độ Nanbeige4.3-3B Tarkh Boost trên Raspberry Pi 5 (6.61 tok/s)" />
+    <td align="center" colspan="3">
+      <img src="../../assets/screenshots/i18n/desktop-vi-live.png" width="92%" alt="Tarkh Desktop v2.0 Không Gian Làm Việc Trực Tiếp &amp; Bảng Chẩn Đoán (Tiếng Việt)" /><br/>
+      <sub><b>Tarkh Desktop v2.0 (Thuần Rust · 1.7 MiB · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI — Sắp công bố (TBA)</i></sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## Tarkh Mobile Agent Gallery so với Unsloth Dynamic 2.0 Chính Thức
+## 1. Bốn Mô Hình Chủ Lực Tarkh v2.0 Cố Định
 
-Mỗi mô hình tác tử nhỏ gọn trong [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) đều được huấn luyện bằng quy trình chưng cất nhận biết lượng tử hóa (QAT distillation) & model-soup của Tarkh và đo kiểm đối đầu trực tiếp với các bản GGUF Unsloth Dynamic 2.0 chính thức (xem thêm [`docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4`](../../../docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4)):
+Cả bốn mô hình chủ lực đều dùng **0% cắt tỉa expert**, **logit đủ từ vựng chính xác 100%** (không cắt bớt từ vựng gây suy hao) và trọng số thống nhất **`TARKH001` (`TVQ + PV-Tuning`)**:
+
+| Mô Hình Chủ Lực | Kiến Trúc | Gói Trọn Bộ 1-Chạm | bpw hiệu dụng | Drafter đi kèm | Độ trung thực 6-Miền vs BF16 | **Gọi Công Cụ Trực Tiếp (16 Tác Vụ)** | Hugging Face v2 |
+|---|---|---|---:|---|---:|---:|---|
+| **`Qwen4-35B-A3B`** | 35.0B MoE (`256E`, 0% cắt tỉa) | **`8.79 GiB`** `.tarkh` + `5.07 GiB` `pread` PLE + `0.14 GiB` `DFLASH-2` + **`0.57 GiB` Lazy Vision `mmproj`** | `2.15` | `DFLASH-2` 5L ML-24K (`0.14 GiB`) | `KL 0.2769` · `Top-1 82.3%` · `ΔPPL +3.71%` | **`15/16 (93.8%)`** *(ngang `UD-IQ2_XXS` 21.79 GiB)* | [`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2) |
+| **`Inkling-2-Mini`** | 26.1B 3-Loop 48L (`K=8` chuẩn) | **`6.63 GiB`** `.tarkh` + `0.21 GiB` `DFLASH-2` | `2.18` | `DFLASH-2` 5L 16K (`0.21 GiB`) | `KL 0.1353` · `Top-1 88.1%` · `0% JSON flip` | **`14/16 (87.5%)`** *(so với `UD-IQ2_XXS` 7.90 GiB: 12/16)* | [`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2) |
+| **`MiniCPM5-15B-A2.5B`** | 15.0B MoE (`160E`, top-16, 0% cắt tỉa) | **`4.04 GiB`** `.tarkh` + `0.03 GiB` `EAGLE-3` | `2.31` | `EAGLE-3` Tree-5 (`0.03 GiB`) | `KL 0.2300` · `Top-1 83.7%` · `ΔPPL +7.35%` | **`12/16 (75.0%)`** *(ngang `IQ2_M` 5.41 GiB; `92.3%` JSON, `100%` từ chối)* | [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2) |
+| **`Nanbeige4.3-3B`** | 4.17B 2-Loop 44L Dense | **`1.65 GiB`** `.tarkh` + `0.26 GiB` `DFLASH-2` | `3.40` | `DFLASH-2` 3L 16K (`0.26 GiB`) | `ΔPPL +0.79%` · `KL 0.4373` | **`16/16 (100.0%)`** *(so với `BF16` & `Q4_K_M`: 15/16)* | [`RTorney/Nanbeige4.3-3B-Tarkh-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2) |
+
+> **Vì sao Tarkh v2.0 chỉ phát hành bản full-TVQ `8.79 GiB` cho `Qwen4-35B-A3B` (không phát hành bản `S` 1-bit gây suy hao):** Trong đợt kiểm định chất lượng, thử nghiệm `Qwen4-S` (`7.52 GiB`) nén expert lạnh xuống 1-bit đã làm `GSM8K` sụt từ `73.0%` xuống `10.0%` và bị loại khỏi v2.0. Thay vì đánh đổi chất lượng, Tarkh v2.0 cung cấp duy nhất bản Qwen4 **`8.79 GiB` `TVQ2 + PV-Tuning`** không thỏa hiệp kết hợp **Quanta Hot-Expert RAM Pool** tự động (`0%` suy hao chất lượng) cho điện thoại 12 GB và Pi 5 8–16 GB, đồng thời khuyến nghị **`MiniCPM5-15B-A2.5B` (`4.04 GiB`)** cho điện thoại 8 GB. Một biến thể gọn `S` qua cổng kiểm chất lượng (`>=1.5 bpw` `TVQ1.5`, bảo vệ expert lập trình & toán học) được nhắm cho v2.1; xem [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md).
+
+### Cấu trúc lượng tử hóa hỗn hợp chính xác theo vai trò
+
+Vì mỗi vai trò tensor có độ nhạy khác nhau, Tarkh v2.0 phân bổ độ chính xác tường minh theo vai trò — công bố đầy đủ trực tiếp từ phần header `TARKH001` của từng tệp:
 
 <p align="center">
-  <img src="../../archive/v1/reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Đường biên Pareto của Tarkh Mobile Agent Gallery so với Unsloth Dynamic 2.0 chính thức" />
+  <img src="../../../reports/v2/i18n/vi/tarkh_v2_quantization_anatomy.svg" width="100%" alt="Tarkh v2.0 Cấu trúc lượng tử hóa hỗn hợp chính xác theo vai trò" />
 </p>
 
-<table>
-  <tr>
-    <td width="50%">
-      <img src="../../archive/v1/reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="Điểm kiểm chuẩn đối đầu trực tiếp với Unsloth Dynamic 2.0" />
-    </td>
-    <td width="50%">
-      <img src="../../archive/v1/reports/tarkh_cross_architecture_proof.svg" width="100%" alt="Kiểm chứng đa kiến trúc trên 10 họ mô hình" />
-    </td>
-  </tr>
-</table>
+---
+
+## 2. Chất Lượng Đa Kiểm Chuẩn, Đường Biên Pareto & Gọi Công Cụ So Với Mốc Tham Chiếu Tin Cậy
+
+> **Triết lý đánh giá:** Mục tiêu của chúng tôi **không phải** là "đánh bại" Unsloth, Bartowski hay llama.cpp. Chúng tôi sử dụng các bản gốc độ chính xác cao **BF16 / Q8_0** cùng các bản GGUF cộng đồng uy tín (**Unsloth Dynamic `UD-Q4_K_M` / `UD-IQ2_XXS`**, **Bartowski `IQ2_M`**, bản chính thức **`Q4_K_M` / `Q3_K_M`**) làm **mốc tham chiếu chất lượng tin cậy** trên cùng một bộ kiểm chuẩn cố định tất định (`seed=42`, `sha256=e5a5ec12...`) — mang lại thước đo trung thực, dễ kiểm chứng về mức độ trung thực mà Tarkh v2.0 giữ lại trong giới hạn RAM của smartphone và Raspberry Pi. Báo cáo đa kiểm chuẩn đầy đủ & bảng `± SE` chi tiết: **[docs/QUALITY-PAPER-v2.md](../../QUALITY-PAPER-v2.md)** · Bộ công cụ tái lập mở: **[benchmarks/QUALITY-PROTOCOL.md](../../../benchmarks/QUALITY-PROTOCOL.md)**.
 
 <p align="center">
-  <img src="../../archive/v1/reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Kiểm chuẩn mô hình PPTX doanh nghiệp ngoại tuyến Tarkh-Slides" />
-</p>
-
----
-
-## Danh Sách Mô Hình (Đồng Bộ 100% Với Hugging Face)
-
-### 1. `Nanbeige4.3-3B` (Looped 44L) — [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF) *(Mới trong `v1.3.0`)*
-
-| Tệp phát hành (Trực tiếp trên HF) | Dung lượng | Cắt tỉa | Chất lượng 5-Bench (`Macro` / `Tool-Call` / `MBPP+`) | Galaxy S24 Ultra (`--vk-lock`) | Raspberry Pi 5 (16 GB) |
-|---|---:|---:|---:|---:|---:|
-| [**`Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf`**](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf) | **`2.46 GiB`** | **`0%`** (`44L`) | **`80.42%`** / **`100%`** / **`84.2%`** | **`19.9 tok/s`** *(+DFlash2, `3.67×`)* | **`6.61 tok/s`** *(+DFlash2, `3.46×`)* |
-| [**`nanbeige43-dflash2-q4.pack`**](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/nanbeige43-dflash2-q4.pack) | **`469 MiB`** | — | **100% `0-ULP` không suy hao** | Khởi động `0.01 s` · `acc 66–77%` | Khởi động `0.01 s` · xác minh `520 ms` |
-
----
-
-### 2. `Qwen4-35B-A3B` — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF)
-
-35B Hybrid MoE + Gated DeltaNet + PLE truyền luồng Flash (`0 MiB` RAM cho bảng n-gram 160 triệu dòng) + Dec-7 MTP bản địa / DFlash2 / Vision bản địa (`quanta_core/qwen4_vision.hpp`):
-
-| Mô hình / Tệp đi kèm (Trực tiếp trên HF) | Đĩa / RAM hoạt động | Cắt tỉa | Chất lượng (`Thực tế` / `Blind PPL`) | S24 Ultra (`quanta_core v1.3.0`) | Raspberry Pi 5 (`v6.3` Turbo) |
-|---|---:|---:|---:|---:|---:|
-| [**`256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf) | `15.42` / **`6.06 GiB`** *(`--vk-lock`)* | **`0%` (`256E`)** | **`8.9 / 10`** *(cắt tỉa 0%)* | **`10.91`** Python · **`15.08`** Edit (`2.21×`) | **`15.20 tok/s`** CLI · **`14.41`** SSE trực tiếp (`0` swap) |
-| [**`96E-BF16-BalREAP-Q4Core-SymQ2-PerBlockPV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-BF16-BalREAP-Q4Core-SymQ2-PerBlockPV.gguf) | `10.10` / **`4.54 GiB`** *(`--vk-lock`)* | `62.5%` (`96E`) | `EN 12.29` / `ML-6 15.31` | **`18.8–20.9`** `B=1` · **`15.0` @ `64K`** | Phù hợp ARM64 8–16 GB |
-| [**`96E-Turbo-Q4Core-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf) | `10.10` / **`4.74 GiB`** | `62.5%` (`96E`) | `12.78` / `0.850` | **`21.3`** `B=1` · **`30.7`** Suf32 · **`58.0`** `pp` | **`13.10 tok/s`** (`+MTP`, RAM `3.53 GiB`) |
-| [**`128E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-128E-Q2-PV.gguf) / [**`256E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Q2-PV.gguf) | `11.92` / `21.63 GiB` | `50%` / `0%` | `10.91` / **`9.71`** | Điện thoại 16 GB / GPU / Apple Silicon | `132.6–168.0 tok/s` trên RTX 3090 |
-| [**`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40Core-SymQ2-Stripped.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40Core-SymQ2-Stripped.gguf) | **`245.7 MiB`** | — | **100% chính xác từng bit** | **`10.91`** Python · **`15.08`** Edit (`-218 MiB`) | MTP Drafter khuyên dùng cho di động |
-| [**`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf) / [**`Q4K`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q4K-Stripped.gguf) | `462` / `464 MiB` | — | **100% chính xác từng bit** | `1.92×` CPU | **`15.20 tok/s`** Pi 5 (`87.5%` acc · nháp `23.6 ms`) |
-| [**`mmproj-Qwen4-35B-A3B-Q8_0.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf) / [**`qwen4-dflash2-q4.pack`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/qwen4-dflash2-q4.pack) | `586` / `212 MiB` | — | Vision bản địa / DF2 | Vision 1 chạm (`Fixes #6`) · `2.02×` DF2 | **`2.93 s`** mã hóa ViT 256×256 trên Pi 5 |
-
----
-
-### 3. `MiniCPM5-15B-A2.5B` — [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF)
-
-| Mô hình / Tệp đi kèm (Trực tiếp trên HF) | Dung lượng / RAM hoạt động | Cắt tỉa / `K` | Blind KLD | S24 Ultra Ngắn / `16K` / `32K` (`0` swap) | Chất lượng thực tế | Thiết bị mục tiêu |
-|---|---:|---:|---:|---:|---:|---|
-| [**`160E-Hybrid8L-1KChat-v13PV.gguf`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf) | **`5.74 GiB`** *(`5.88` `--vk-lock`)* | **`0%`** (`160E`, `K=16`) | **`0.2332`** *(`-31%`)* | **`24.13`** / **`15.69`** / **`12.84 tok/s`** | **`8.8 / 10`** | **Flagship 12 GB — Vô địch Lập trình & `32K`** |
-| [**`160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf) | **`5.10 GiB`** | **`0%`** (`160E`, `K=16`) | `0.3380` | **`27.5–29.5`** / **`25.5`** / **`23.9 tok/s`** | **`8.1 / 10`** | **Điện thoại 12 GB — Tốc độ thô tối đa** |
-| [**`MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8-v2.safetensors`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8-v2.safetensors) | `32.5 MiB` | — | Lookahead | Bộ nạp trước expert 2 tầng | Không suy hao | Bộ nạp trước truyền luồng tùy chọn |
-
----
-
-### 4. `Inkling-2-Mini` — [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile)
-
-| Mô hình / Tệp đi kèm (Trực tiếp trên HF) | Dung lượng | Cắt tỉa / `K` | Blind KLD / Top-1 | S24 Ultra `4K` (`B=1` / `pp256`) | S24 Ultra `128K` (`0` tràn) | Thiết bị mục tiêu |
-|---|---:|---:|---:|---:|---:|---|
-| [**`Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf) | **`3.17 GiB`** | `62.5%` (`48E`, `K=4`) | `0.597` / `70.9%` | **`28.5`** / **`36.1 tok/s`** | **`19.3 tok/s`** *(trống `5.18 GiB`)* | **Điện thoại 6–12 GB (Tốc độ `128K`)** |
-| [**`Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf) | **`3.27 GiB`** | `62.5%` (`48E`, `K=4`) | **`0.483`** / **`74.1%`** | **`24.3`** / **`37.1 tok/s`** | **`16.2 tok/s`** *(trống `4.97 GiB`)* | **Điện thoại 8–12 GB (Chất lượng gọn nhẹ)** |
-| [**`Tarkh-Prism-Max-K6.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf) | **`7.26 GiB`** | **`0%`** (`128E`, `K=6`) | **`0.098`** / **`89.6%`** | `61.7 tok/s` trên RTX 3090 | *Chỉ 16 GB+* | **Điện thoại 16 GB+, Pi 5, GPU Desktop** |
-| [**`inkling-selfspec-p1-q8.pack`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/inkling-selfspec-p1-q8.pack) / [**`q4.pack`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/inkling-selfspec-p1-q4.pack) | `31.3` / `16.6 MiB` | — | **100% không suy hao** (`@tarat_211`) | **`89.5%–92.6%`** acc CPU · **`83.5%`** S24U | Khôi phục SWA KV chính xác từng bit | Tùy chọn `--self-spec-lora` |
-
----
-
-### 5. Kho Tác Tử Di Động Dưới 5B Tuyển Chọn — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) *(Mới trong `v1.3.0`)*
-
-| Mô hình (1-chạm trong Tarkh Models Hub &amp; Kho Web USB-C) | Dung lượng | Điểm nổi bật so với Unsloth Dynamic 2.0 | Mức RAM |
-|---|---:|---|---:|
-| **`Qwen3-0.6B · Tarkh Ultra-Hybrid`** (`Q4_K_M`) | `0.40 GB` | **`68.8 TPAI`** (`+35.6` so với Unsloth 0.6B — vượt cả Unsloth 2B!) · `62 tok/s` S24U | `4–6 GB` |
-| **`Tarkh-Slides-0.8B (PPTX)`** (`Q4_0`) | `0.50 GB` | **`89.2 / 100`** Eval-20 (`98.5` FR) · `47.9 tok/s` S24U | `4–6 GB` |
-| **`LFM2.5-1.2B · Tarkh DistillV4`** (`Q4_0`) | `0.70 GB` | **`70.4 TPAI`** · `37 tok/s` S24U | `4–6 GB` |
-| **`Qwen3-1.7B · Tarkh Ultra-Hybrid`** (`RCO-0.9G` / `Q4_0`) | `0.84–1.05 GB` | **`74.5–80.2 TPAI`** · `22 tok/s` S24U | `6 GB` |
-| **`Qwen3.5-2B · Tarkh Omega`** (`Q4_K_M`) | `1.29 GB` | **`76.3 TPAI`** · tác tử lai nhỏ gọn | `6–8 GB` |
-| **`SmolLM3-3B` / `Llama-3.2-3B` / `Granite-4.0-Micro` · DistillV5** | `1.81–2.10 GB` | **`79.1–87.0 TPAI`** (`+11.6` đến `+26.2` so với Unsloth) | `8 GB` |
-| **`Ministral-3-3B · Tarkh DistillV5`** (`Q4_K_M`) | `2.15 GB` | **`94.0 TPAI`** · `PPL 8.07` | `8 GB` |
-| **`Qwen3-4B · Tarkh Apex RCO`** (`Q4_0`) | `2.30 GB` | **`95.5 TPAI`** (`+13.4` so với Unsloth) | `8–12 GB` |
-| **`Qwen3.5-4B · Tarkh QAT-V5`** / **`Phi-4-mini`** / **`Gemma-3-4B`** | `2.49–2.55 GB` | **`77.6–94.8 TPAI`** · `90%` HumanEval (`Phi-4-mini`) | `8–12 GB` |
-| **`Qwen3-8B · Tarkh DistillV5`** (`Q4_K_M`) | `5.03 GB` | **`93.2 TPAI`** · `PPL 7.84` | `12 GB` |
-
----
-
-## Kiến Trúc Continuity & Compute (USB-C · Bluetooth · Raspberry Pi 5 · Tarkh Desktop)
-
-<p align="center">
-  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Kiến trúc Continuity Tarkh v1.3.1 — Giao diện Web USB-C, ghép đôi máy tính bảng Bluetooth, Tarkh Desktop và Raspberry Pi 5" />
+  <img src="../../../reports/v2/i18n/vi/tarkh_v2_pareto_quality_vs_size.svg" width="100%" alt="Tarkh v2.0 Đường biên Pareto Di động: Chất lượng 4-Bench vs Dung lượng RAM hoạt động" />
 </p>
 
 <p align="center">
-  <img src="../../archive/v1/reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Mở rộng ngữ cảnh dài MSA-2 và QSA của Tarkh v1.3.1 trên Samsung Galaxy S24 Ultra" />
+  <img src="../../../reports/v2/i18n/vi/tarkh_v2_quality_paper_benchmarks.svg" width="100%" alt="Tarkh v2.0 Chất lượng Đa Kiểm Chuẩn vs BF16 và GGUF Cộng đồng" />
 </p>
 
-- **Hướng Dẫn Sử Dụng Ứng Dụng Đầy Đủ**: [docs/APP-GUIDE.md](../../../docs/APP-GUIDE.md)
-- **Compute Server (Giao diện Web USB-C, Bluetooth RFCOMM, OpenCode / Claude Code / Cline)**: [docs/USB-COMPUTE-SERVER.md](../../../docs/USB-COMPUTE-SERVER.md)
-- **Raspberry Pi 5 / Linux ARM64 (Qwen4 `15.20 tok/s` + Nanbeige `6.61 tok/s` bản địa + Gateway)**: [docs/RASPBERRY-PI.md](../../../docs/RASPBERRY-PI.md)
-- **Client Nặng Thuần Rust (`tarkh-desktop`)**: [tarkh_desktop/README.md](../../../tarkh_desktop/README.md)
-- **Apple Silicon (iOS / iPadOS / macOS — *Bản dựng thử nghiệm · sẵn sàng kiểm thử*)**: [docs/IOS-EXPERIMENTAL.md](../../../docs/IOS-EXPERIMENTAL.md)
+### Bảng Tổng Hợp Chất Lượng (`Bộ cố định seed=42`, `temp=0.0`, Đủ từ vựng chuẩn)
+
+Các tác vụ sinh (`GSM8K`, `HumanEval`, `Gọi Công Cụ 16 Tác Vụ`) cho Tarkh v2.0 được chạy trực tiếp trên runtime C++20 **`quanta_core`** thực tế đọc các tệp `.tarkh` cố định:
+
+| Họ Mô Hình | Biến Thể | Dung Lượng Hoạt Động | MMLU (`1,140`) | TB 4-Bench | GSM8K (`200`) | HumanEval (`164`) | WT2 `60×512` PPL | **Tool-Call 16 Tác Vụ** |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **Qwen4-35B-A3B** | BF16 / `Q8_0` *(trần)* | `55.87 GiB` | `81.49%` | `74.18%` | `91.00%` | `84.76%` | `7.175` | — |
+| Qwen4-35B-A3B | Unsloth `UD-Q4_K_M` *(mốc)* | `32.77 GiB` | `81.75%` | `74.75%` | `89.50%` | `86.59%` | `7.166` | `16/16 (100.0%)` |
+| Qwen4-35B-A3B | Unsloth `UD-IQ2_XXS` *(mốc gọn)* | `21.79 GiB` | `81.49%` | `73.68%` | `89.50%` | `81.71%` | `6.744`† | `15/16 (93.8%)` |
+| **Qwen4-35B-A3B** | **`Tarkh v2.0` (`.tarkh`)** | **`8.79 GiB*`** | **`76.32%`** | **`71.72%`** *(96.7% BF16)* | **`73.00%`** | **`50.61%`** | **`8.111`** | **`15/16 (93.8%)`** |
+| **Inkling-2-Mini** | BF16 / `UD-Q8_K_XL` *(trần)* | `21.30 GiB` | `80.26%` | `74.96%` | `90.50%` | `63.41%` | `7.212` | — |
+| Inkling-2-Mini | Unsloth `UD-Q4_K_M` *(mốc)* | `15.47 GiB` | `80.53%` | `75.04%` | `90.00%` | `67.07%` | `7.224` | `15/16 (93.8%)` |
+| Inkling-2-Mini | Unsloth `UD-IQ2_XXS` *(mốc gọn)* | `7.90 GiB` | `78.77%` | `73.03%` | `90.00%` | `57.93%` | `7.742` | `12/16 (75.0%)` |
+| **Inkling-2-Mini** | **`Tarkh v2.0` (`.tarkh`)** | **`6.63 GiB`** | **`73.60%`** | **`69.54%`** *(92.8% BF16)* | **`76.50%`** | **`57.93%`** | **`9.033`** | **`14/16 (87.5%)`** |
+| **MiniCPM5-15B** | Chính thức `BF16` *(trần)* | `27.97 GiB` | `77.46%` | `68.80%` | `83.00%` | `76.83%` | `9.664` | — |
+| MiniCPM5-15B | Chính thức `Q4_K_M` *(mốc)* | `8.49 GiB` | `78.33%` | `69.02%` | `81.50%` | `75.00%` | `9.668` | `14/16 (87.5%)` |
+| MiniCPM5-15B | Bartowski `IQ2_M` *(mốc gọn)* | `5.41 GiB` | `75.09%` | `65.90%` | `73.50%` | `71.95%` | `10.859` | `12/16 (75.0%)` |
+| **MiniCPM5-15B** | **`Tarkh v2.0` (`.tarkh`)** | **`4.04 GiB`** | **`69.21%`** | **`63.66%`** *(92.5% BF16)* | **`68.00%`** | **`53.05%`** | **`12.871`** | **`12/16 (75.0%)`** |
+| **Nanbeige4.3-3B** | Chính thức `BF16` *(trần)* | `7.77 GiB` | `59.74%` | `56.82%` | `67.00%` | `15.85%` | `34.987`‡ | `15/16 (93.8%)` |
+| Nanbeige4.3-3B | Chính thức `Q4_K_M` *(mốc)* | `2.60 GiB` | `58.16%` | `56.39%` | `62.50%` | `14.02%` | `30.806`‡ | `15/16 (93.8%)` |
+| Nanbeige4.3-3B | Cộng đồng `Q3_K_M` *(mốc gọn)* | `2.02 GiB` | `52.02%` | `52.35%` | `51.00%` | `15.85%` | `33.649`‡ | `14/16 (87.5%)` |
+| **Nanbeige4.3-3B** | **`Tarkh v2.0` (`.tarkh`)** | **`1.65 GiB`** | **`42.72%`** | **`48.89%`** *(86.0% BF16)* | **`35.00%`** | **`15.24%`** | **`37.931`**‡ | **`16/16 (100.0%)`** |
+
+> *Đầy đủ các tập `ARC-Challenge (1,172)`, `HellaSwag (1,000)`, `WinoGrande (1,267)`, sai số `± SE`, tỷ lệ trùng khớp phương án và ghi chú phương pháp (`†` sắc nét hóa imatrix trên WikiText-2, `‡` căn chỉnh BOS theo khối) được công bố tại [docs/QUALITY-PAPER-v2.md](../../QUALITY-PAPER-v2.md) và [docs/EVALUATION-PROTOCOL.md](../../EVALUATION-PROTOCOL.md).*
+
+<p align="center">
+  <img src="../../../reports/v2/i18n/vi/tarkh_v2_quality_toolcalling_vs_gguf.svg" width="100%" alt="Tarkh v2.0 Gọi Công Cụ Đa Ngôn Ngữ Trực Tiếp và Dung Lượng vs Các Mốc Tham Chiếu" />
+</p>
+
+<!-- KL_TABLE_START -->
+### Độ Trung Thực Phân Phối (`KL Divergence` vs Mốc `BF16` / `Q8_0`)
+
+Để đo lường độ trung thực của nén trọng số một cách minh bạch không chọn lọc kết quả có lợi, chúng tôi công bố **KL Divergence** (`KL(P_ref || P_quant)`) và **Top-1 Match** trên văn bản kiểm thử cùng các mốc GGUF cộng đồng uy tín (`llama-perplexity --kl-divergence` trên tập kiểm thử `wikitext-2-raw-v1`):
+
+| Họ Mô Hình | Biến Thể | Dung Lượng | Mốc So Sánh | KL Divergence (`↓` nhỏ hơn là sát hơn) | Top-1 Match | Gọi Công Cụ 16 Tác Vụ |
+|---|---|---:|---|---:|---:|---:|
+| **Qwen4-35B-A3B** | **Tarkh v2.0 (`.tarkh`)** | **`8.79 GiB*`** | `BF16` *(6-dom)* | **`0.2769`** *(ΔPPL `+3.71%`)* | **`82.3%`** | **`15/16 (93.8%)`** |
+| Qwen4-35B-A3B | Unsloth `UD-Q4_K_M` *(mốc)* | `32.77 GiB` | `Q8_0` *(WT2)* | `0.0476 ± 0.0032` | `91.6%` | `16/16 (100.0%)` |
+| Qwen4-35B-A3B | Unsloth `UD-IQ2_XXS` *(mốc gọn)* | `21.79 GiB` | `Q8_0` *(WT2)* | `0.2342 ± 0.0089` | `80.4%` | `15/16 (93.8%)` |
+| **Inkling-2-Mini** | **Tarkh v2.0 (`.tarkh`)** | **`6.63 GiB`** | `BF16` *(6-dom)* | **`0.1353`** *(0% JSON HC-flip)* | **`88.1%`** | **`14/16 (87.5%)`** |
+| Inkling-2-Mini | Unsloth `UD-Q4_K_M` *(mốc)* | `15.47 GiB` | `UD-Q8_K_XL` *(WT2)* | `0.0028 ± 0.0003` | `97.8%` | `15/16 (93.8%)` |
+| Inkling-2-Mini | Unsloth `UD-IQ2_XXS` *(mốc gọn)* | `7.90 GiB` | `UD-Q8_K_XL` *(WT2)* | `0.0921 ± 0.0030` | `87.1%` | `12/16 (75.0%)` |
+| **MiniCPM5-15B** | **Tarkh v2.0 (`.tarkh`)** | **`4.04 GiB`** | `BF16` *(6-dom)* | **`0.2300`** *(ΔPPL `+7.35%`, Top-5 `97.6%`)* | **`83.7%`** | **`12/16 (75.0%)`** |
+| MiniCPM5-15B | Chính thức `Q4_K_M` *(mốc)* | `8.49 GiB` | `Q8_0` *(WT2)* | `0.0368 ± 0.0009` | `91.2%` | `14/16 (87.5%)` |
+| MiniCPM5-15B | Bartowski `IQ2_M` *(mốc gọn)* | `5.41 GiB` | `Q8_0` *(WT2)* | `0.1799 ± 0.0052` | `81.8%` | `12/16 (75.0%)` |
+| **Nanbeige4.3-3B** | **Tarkh v2.0 (`.tarkh`)** | **`1.65 GiB`** | `BF16` *(6-dom)* | **`0.4373`** *(ΔPPL `+0.79%`)* | **`76.1%`** | **`16/16 (100.0%)`** |
+| Nanbeige4.3-3B | Chính thức `Q4_K_M` *(mốc)* | `2.60 GiB` | `BF16` *(WT2)* | `0.0749 ± 0.0060` | `89.0%` | `15/16 (93.8%)` |
+| Nanbeige4.3-3B | Cộng đồng `Q3_K_M` *(mốc gọn)* | `2.02 GiB` | `BF16` *(WT2)* | `0.3596 ± 0.0127` | `73.2%` | `14/16 (87.5%)` |
+
+> *Ghi chú: KL `6-dom` được đo so với `BF16` đầy đủ trên 6 miền kiểm thử độc lập (văn xuôi, mã nguồn, toán học, JSON, gọi công cụ, đa ngôn ngữ) có mô phỏng kích hoạt `INT8` khi chạy (`a8=True`). KL `WT2` được đo trên tập test `wikitext-2-raw-v1` (khối `512` token, tính điểm nửa sau, khớp với `llama-perplexity --kl-divergence`). `*` Trọng số thường trú của Qwen4-35B là `8.79 GiB` + `5.07 GiB` bảng PLE `::pread()` không đọc trước.*
+<!-- KL_TABLE_END -->
 
 ---
 
-## Cài Đặt & Chạy Trong 60 Giây
+## 3. Kiểm Chuẩn Phần Cứng Tái Lập Được (`Giao thức Minh bạch v2.0` & Phiên Chạy Thực Tế)
 
-1. **Ứng Dụng Android (APK ARM64 Tinh Gọn `19.68 MB`)**: Tải xuống `Tarkh-v1.3.1-arm64.apk` từ [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) (tự động điều phối Dual-ISA `i8mm` + ARM64 phổ thông).
-2. **Thêm Mô Hình (Kho Tải Hoặc Thư Mục Kéo Thả Zero-Copy)**: Duyệt **Tarkh → Models** để tải từ kho nhận biết RAM (`Nanbeige4.3-3B Tarkh Boost`, `Tarkh-Agent-Mobile-GGUF`, `Qwen4-35B`, `MiniCPM5-15B`, `Inkling-2-Mini`), hoặc thả trực tiếp file `.gguf` vào `/Android/media/dev.quanta.quanta_app/models/` và chạm **Rescan**.
-3. **Kết Nối PC, Máy Tính Bảng Hoặc Raspberry Pi 5**:
-   - **Giao Diện Web USB-C (Không Cần Cài Đặt)**: Cắm điện thoại qua USB-C, chạy `adb forward tcp:8080 tcp:8080` và mở `http://127.0.0.1:8080/` trên bất kỳ trình duyệt máy tính nào.
-   - **Tarkh Desktop (File nhị phân Linux tĩnh `700 KB`)**: `./tarkh-desktop-linux-x86_64 --backend http://127.0.0.1:8080 --workspace .`
-   - **Bluetooth Continuity (Điện thoại ↔ Máy tính bảng / PC)**: Mở **Tarkh Continuity (`Host | Client`)** hoặc chạy `python3 bin/tarkh-bridge.py --bt auto --port 8080`.
-   - **Raspberry Pi 5 (16 GB)**: Chạy `./bin/install-raspberry-pi.sh` hoặc khởi chạy `quanta_core` trực tiếp (`15.20 tok/s` CLI / `14.41 tok/s` SSE trực tiếp Qwen4-35B, `6.61 tok/s` Nanbeige4.3-3B).
+Mọi kết quả đo dưới đây đều tách bạch nghiêm ngặt prefill (`pp`) khỏi giải mã (`tg`), tuyệt đối không đếm token nháp bị từ chối, công bố chính xác SHA256 của nhị phân/mô hình, RAM/swap, thông số nhiệt, so sánh Plain `B=1` vs Giải mã suy đoán không suy hao, và **mở rộng đa ngữ cảnh không lặp kèm cổng kiểm tra truy hồi sự kiện Needle-in-a-Haystack 3 trường**.
 
----
+<p align="center">
+  <img src="../../../reports/v2/i18n/vi/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Kiểm chuẩn Đa Ngữ Cảnh Minh Bạch Tarkh v2.0 trên Galaxy S24 Ultra và Raspberry Pi 5" />
+</p>
 
-## Biên Dịch Từ Mã Nguồn & Các Cổng Kiểm Chứng
+<!-- HW_TABLE_START -->
+### A. Bảng Tổng Hợp 4 Mô Hình Trên Galaxy S24 Ultra (`12 GB`) — `TARKH-MFlashKV-Edge v2` (Tự Động Không Cần Cờ)
+
+Đo trên **Galaxy S24 Ultra làm mát quạt (`12 GB`, 2× Quạt chủ động, Cổng nhiệt nguội 4 cảm biến `batt 27.0–31.4 °C`)** với **không cần cờ opt-in**: tự động `TARKH-MFlashKV-Edge v2` (`Block-16 BinKV-Q4` + tràn đĩa ẩn căn chỉnh `4 KiB` bản địa `f2fs`/`APFS`), **tương đương chính xác từng bit `0-ULP` (`0.000000e+00`)** đã kiểm chứng trên cả 4 mô hình `.tarkh`, và **Vault-7 Needle-in-a-Haystack `6,146` token (`67%` tràn ra đĩa)** truy hồi chính xác `AMBER-FALCON-9421` với **khuếch đại đọc giảm `95.6×`** (`1,559.23 → 16.30 MiB`):
+
+| Mô Hình Chủ Lực (`0%` cắt tỉa, Gói 1-Chạm) | `0.5K` (`pp \| tg`) | `16K` (`pp \| tg`) | `64K` (`pp \| tg`) | `128K` (`pp \| tg` · RAM KV) | `256K` (`pp \| tg` · RAM KV) |
+|---|---|---|---|---|---|
+| **`Qwen4-35B-A3B`** (`8.79 GiB` + PLE + `DFLASH-2` + Lazy Vision, Adreno 750 Vulkan + `K=6+Eq.4`) | **`69.8 \| 22.0 t/s`** (`kv 6.1 MiB`, `0` tràn) · `4K`: **`67.1 \| 20.1`** (`41.1 MiB`) | **`66.6 \| 19.5 t/s`** (`kv 91.8 MiB`, `-35%`) · `32K`: **`65.4 \| 19.6`** (`103.0 MiB`, `-64%`) | **`60.6 \| 17.4 t/s`** (`kv 125.5 MiB`, `-78%`, `2.0×`) | **`59.9 \| 17.0 t/s`** (`170.5 vs 1,130 MiB`, **`-85.0%` / `-960 MiB`**) | **`49.9 \| 11.2 t/s`** (`260.9 vs 2,260 MiB`, **`-88.5%` / `-2.0 GiB`** — 35B MoE 256K đầu tiên trên ĐT 12 GB!) |
+| **`MiniCPM5-15B-A2.5B`** (`4.04 GiB` + `EAGLE-3` Tree-5) | **`136.8 (peak) / 79.0 \| 41.5 (39.9) t/s`** (`kv 13.2 MiB`, `0` tràn) | **`87.8 \| 49.3 t/s`** (`acc 89.0%`, `kv 130.9 MiB`) | **`63.5 \| 32.8 t/s`** (`acc 88.0%`, `kv 183.4 MiB`, `-77%`) | **`46.8 \| 11.7 t/s`** (`253.4 vs 1,597 MiB`, **`-84.1%` / `-1.31 GiB`**, `+13.9×` Block-16) | **`28.6 \| 8.2 t/s`** (`394.5 vs 3,194 MiB`, **`-87.6%` / `-2.73 GiB`**) |
+| **`Inkling-2-Mini`** (`6.63 GiB` + `DFLASH-2` 16K, `K=8` chuẩn) | **`22.9 \| 23.1 t/s`** (`acc 68.8%`, `kv 56.3 MiB`, `0` tràn) | **`36.0 \| 13.9 t/s`** (`kv 244.6 MiB`) | **`22.7 \| 14.9 t/s`** (`kv 304.6 MiB`, `-77%`) | **`31.9 \| 9.9 t/s`** (`384.6 vs 2,464 MiB`, **`-84.4%` / `-2.03 GiB`**) | — |
+| **`Nanbeige4.3-3B`** (`1.65 GiB` + `DFLASH-2` 16K, Adreno 750 Vulkan) | **`72.3 \| 16.0 t/s`** (`kv 72.5 MiB`, `0` tràn) | **`43.1 \| 7.1 t/s`** (`kv 208.1 MiB`) | **`27.8 \| 2.8 t/s`** (`kv 538.1 MiB`) | **`19.1 \| 1.5 t/s`** (`978.1 vs 10,032 MiB`, **`-90.3%` / `-8.84 GiB`** — trước đây bất khả thi trên 12 GB!) | — |
+
+- **Đỉnh Tốc Độ Thực Tế Theo Miền Trên Galaxy S24 Ultra (`Qwen4-35B`)**: **`28.4 t/s`** JSON cấu trúc / **`22.7 t/s`** Mã nguồn; **`GSM8K-50 = 94.0%`** & **`26/26 (100% TC16 + Math10)`** với `K=6 + EMNLP 2026 Eq. 4`.
+- **Raspberry Pi 5 (`16 GB`, `0.5K → 256K` `MFlashKV-Edge v2` Tự động)**: **`Qwen4-35B-A3B`** duy trì **`7.8 → 7.4 t/s @ 128K → 6.3 t/s @ 256K`** (`pp 22.8 → 22.2 → 19.5`, `170.5–260.9 MiB` KV, `0` swap); **`MiniCPM5-15B`** đạt **`13.1 → 13.3 @ 64K → 10.3 @ 128K → 6.0 t/s @ 256K`** (`pp 32.9 → 19.8 → 14.0`); **`Inkling-2-Mini`** giữ vững **`5.2 → 3.8 t/s @ 128K`** (`pp 21.1 → 15.5`, `384.6 MiB` KV)!
+
+### B. Raspberry Pi 5 (`16 GB` / `8 GB`), Mốc Cơ Sở Plain `B=1` & Phiên Đa Lượt Thực Tế
+
+| Mô Hình Chủ Lực (`0%` cắt tỉa, đủ từ vựng chuẩn) | Thiết Bị | Giải mã / Prefill Plain `B=1` (t/s) | Suy đoán Không Suy Hao / Điểm Nổi Bật | Đa Ngữ Cảnh Kiểm Chứng + Needle `3/3` | Báo Cáo |
+|---|---|---:|---:|---|---|
+| **Qwen4-35B-A3B** (`8.79 GiB*`) | **Galaxy S24 Ultra** (`6T+Vk`) | **`19.43`** · `pp 77.2` | **`28.4`** JSON thực tế / **`22.7`** Mã nguồn (`41.76` đỉnh giao thức) | **`256K` tok** @ **`11.2 t/s`** (`128K` @ **`17.0 t/s`**, `kv 170.5 MiB`) | [JSON/MD](../../../benchmarks/results/s24ultra-12gb-qwen4-35b-tarkh-v2-boosted.md) |
+| **Qwen4-35B-A3B** (`8.79 GiB*`) | **Raspberry Pi 5** (`4T`) | **`6.48`** *(K=6+Eq.4 `7.19`)* · `pp 24.2` | **`9.93`** Mã nguồn / **`10.58`** tóm tắt Desktop trực tiếp | **`256K` tok** @ **`6.3 t/s`** (`128K` @ **`7.4 t/s`**, `pp 22.2` phẳng, `0` swap) | [JSON/MD](../../../benchmarks/results/pi5-16gb-qwen4-35b-tarkh-v2-boosted.md) |
+| **MiniCPM5-15B-A2.5B** (`4.04 GiB`) | **Galaxy S24 Ultra** (`6T+Vk`) | **`21.91`** · **`pp 136.8`** | **`49.3`** @ `16K` (`acc 89%`) · **`31.20`** Lượt 1 ứng dụng thực tế | **`256K` tok** @ **`8.2 t/s`** (`128K` @ `11.7`, `64K` @ **`32.8 t/s`**) | — |
+| **MiniCPM5-15B-A2.5B** (`4.04 GiB`) | **Raspberry Pi 5** (`4T`) | **`12.04`** · **`pp 45.6`** | **`17.84`** ổn định (`EAGLE-3`) · **`13.3`** @ `64K` | **`256K` tok** @ **`6.0 t/s`** (`128K` @ **`10.3 t/s`**, `kv 253.4 MiB`) | — |
+| **Inkling-2-Mini** (`6.63 GiB`) | **Galaxy S24 Ultra** (`6T`) | **`14.62`** *(đỉnh `16.47`)* · `pp 64.0` | **`23.1`** @ `0.5K` (`27.16` đỉnh JSON, `acc 69%`) | **`128K` tok** @ **`9.8 t/s`** (`kv 384.6 MiB`, `-84.4%`) | [JSON/MD](../../../benchmarks/results/s24ultra-12gb-inkling2-mini-tarkh-v2-pv-boosted.md) |
+| **Inkling-2-Mini** (`6.63 GiB`) | **Raspberry Pi 5** (`4T`) | **`5.18`** · `pp 20.4` | **`5.76`** (`acc 72%`, `0 majflt`) | **`128K` tok** @ **`3.8 t/s`** (`pp 15.5`, `kv 384.6 MiB`) | — |
+| **Nanbeige4.3-3B** (`1.65 GiB`) | **Galaxy S24 Ultra** (`6T+Vk`) | **`9.95`** *(đỉnh `10.52`)* · **`pp 72.3`** | **`22.59`** JSON / **`17.73`** Mã nguồn (`16.0` @ `0.5K`) | **`128K` tok** @ **`1.5 t/s`** (`kv 978.1 MiB`, `-90.3%` / `-8.84 GiB`) | [JSON/MD](../../../benchmarks/results/s24ultra-12gb-nanbeige43-3b-tarkh-v2-pv-boosted.md) |
+| **Nanbeige4.3-3B** (`1.65 GiB`) | **Raspberry Pi 5** (`4T`) | **`4.61`** · `pp 19.3` | **`6.21`** JSON (`0 majflt`) | **`2,468` tok** @ `2.46 t/s` (`3/3` Needle) | [JSON/MD](../../../benchmarks/results/pi5-16gb-nanbeige43-3b-tarkh-v2-pv-boosted.md) |
+<!-- HW_TABLE_END -->
+
+> **Kiểm chứng EMNLP 2026 *"Watch Your Norms"* (Eq. 4 `token_alpha`) `K=6` (`Qwen4-35B-A3B`):** Đạt **`94.0%` trên `GSM8K-50`** và **`26/26 (100% TC16 + Math10)`** so với `25/26` thông thường — giảm `-27%` lượng đọc UFS trong khi duy trì **`pp 59.9 / tg 17.0 t/s` ở `128K`** và **`pp 49.9 / tg 11.2 t/s` ở `256K`** trên **Galaxy S24 Ultra**, cùng **`24.00 t/s` Q1 `pp` (`+48%`) / `7.19 t/s` thuần `B=1` / `7.96 t/s` JSON `128K`** trên **Raspberry Pi 5 (`16 GB`)**.
+
+### Tái Lập Trên Thiết Bị Của Bạn (1 Lệnh)
 
 ```bash
-# 1. Biên dịch engine Android Dual-ISA ARM64 (libquanta_core.so + libquanta_core_i8mm.so, NDK 28)
-./bin/build-quanta-core.sh
+# Raspberry Pi 5 / Linux ARM64 / x86-64
+python3 benchmarks/run_transparent_bench.py \
+  --binary ./quanta_core --arch qwen4 \
+  --model Qwen4-35B-A3B-Tarkh-v2.tarkh --ple-file qwen4_ple.tarkh \
+  --dflash2 qwen4-35b-dflash2-tarkh-v2.pack \
+  --threads 4 --contexts 128,2048,4096,8192,16384
 
-# 2. Chạy unit test C++20 trên máy chủ (35/35 kernel + Nanbeige looped 44L + BPE + Qwen4 Vision + Inkling self-spec)
-g++ -std=c++20 -O3 -Iquanta_core quanta_core/test_kernels.cpp -o /tmp/test_kernels -lpthread -ldl && /tmp/test_kernels
-
-# 3. Kiểm tra cú pháp C-ABI Apple Silicon, cầu nối Bluetooth TKBT & tự kiểm thử Tarkh Desktop thuần Rust
-g++ -std=c++20 -DQUANTA_APPLE_EMBEDDED=1 -fsyntax-only -Iquanta_core quanta_core/quanta_c_api.cpp
-python3 bin/tarkh-bridge.py --self-test
-./bin/build-desktop-release.sh dist/desktop-v1.3.1 && ./dist/desktop-v1.3.1/tarkh-desktop-linux-x86_64 --self-test
-
-# 4. Chạy phân tích tĩnh Flutter (0 lỗi), bộ kiểm thử (75/75 ĐẠT) và biên dịch APK ARM64 tinh gọn <20 MB
-cd quanta_app && flutter analyze && flutter test && flutter build apk --release --split-per-abi --target-platform android-arm64
+# Điện thoại Android qua USB-C (ví dụ Galaxy S24 Ultra)
+python3 benchmarks/run_transparent_bench.py \
+  --adb-serial <DEVICE_SERIAL> \
+  --binary /data/local/tmp/libquanta_core_i8mm.so --arch qwen4 \
+  --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v2.tarkh \
+  --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh \
+  --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4-35b-dflash2-tarkh-v2.pack \
+  --threads 6 --contexts 128,2048,4096,8192,16384
 ```
+
+### Đo Kiểm Phần Cứng Cộng Đồng Tự Nguyện & Hồ Sơ Thiết Bị Tự Động
+
+Chạy `./quanta_core --model <model.tarkh> --bench-report` (hoặc chạm **Chia sẻ benchmark của tôi (GitHub)** trong Tarkh Mobile / Desktop) để gửi báo cáo JSON ẩn danh (`tarkh-bench-report-v2` — thiết bị/SoC chính xác, cảm biến nhiệt, giới hạn xung nhịp CPU, mức pin, hồ sơ đệm KV/MFlashKV & thời gian đo; không chứa prompt, không chứa dữ liệu cá nhân) qua [GitHub Benchmark Report Issue](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml). Dữ liệu đo cộng đồng giúp tự động tinh chỉnh hồ sơ mặc định cho từng dòng máy Android cao cấp, iPhone, Pixel, Raspberry Pi 5 và Chromebook — giữ giao diện điều khiển tinh gọn (**`Eco / Balanced / Max`**) mà không rối rắm cờ CLI.
+
+---
+
+## 4. Giao Diện & Khởi Chạy Nhanh
+
+### A. Tarkh Desktop v2.0 (Thuần Rust · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5)
+
+Tệp nhị phân thuần Rust **`1.7 MiB`** không phụ thuộc ngoài, kết nối qua USB-C (Ghép đôi 1 chạm) tới điện thoại, qua LAN tới Raspberry Pi 5 (`8 GB` & `16 GB`), hoặc trực tiếp tới `quanta_core` cục bộ — kèm `~/TarkhWorkspace` cô lập, **Gói Mô Hình Trọn Bộ 1-Chạm** (bao gồm tải từ xa lên điện thoại qua USB-C), **hỗ trợ ngữ cảnh từ xa `256K`**, **tắt Desktop sạch sẽ** (không tiến trình con mồ côi), **Web Search & Deep Research Harness V2**, **Auto-Compact (`80%` + `/compact`)**, gửi benchmark & báo lỗi GitHub 1 chạm, bảng điều khiển chẩn đoán trực tiếp (biểu đồ decode, MHz từng nhân, RAM KV, Watt/°C), **Lazy Vision (`mmproj`, khởi động `0 ms`/`0 MiB`)**, và giao diện 16 ngôn ngữ + STT tùy chọn:
+
+```bash
+cd tarkh_desktop && cargo build --release
+./target/release/tarkh-desktop --backend http://127.0.0.1:8080 --mode usb
+```
+
+Hướng dẫn Desktop đầy đủ (Linux / macOS / Windows / Pi 5): **[docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md)**.
+
+### B. Ứng Dụng Android, iPhone / iOS Beta & Raspberry Pi 5
+
+- **Android (`quanta_app/`)**: Tải xuống **`Tarkh-v2.0-arm64.apk`** từ [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest), mở **Mô hình → Chủ lực Tarkh v2**, rồi chạm **Tải Gói** để cài **Gói Mô Hình Trọn Bộ 1-Chạm** (tải nền tiếp tục được bằng `ForegroundService` — gói Qwen4 tự động gồm Bản chính + PLE + `DFLASH-2` + **Lazy Vision `mmproj`** với `0 ms`/`0 MiB` nhàn rỗi). Xem [docs/APP-GUIDE.md](../../APP-GUIDE.md) và [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md).
+- **iPhone / iOS (Beta)**: Biên dịch `QuantaCore.xcframework` bản địa qua `bin/build-ios-experimental.sh` — hỗ trợ đầy đủ engine `.tarkh` với Quanta Hot-Expert RAM Pool tự động (ngưỡng an toàn Jetsam chặt `os_proc_available_memory()`) và **`TARKH-MFlashKV-Edge v2`** tự động (tràn đĩa ẩn căn chỉnh `4 KiB` trên `APFS`). Xem [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md).
+- **Raspberry Pi 5 (`8 GB` & `16 GB`)**: Trình cài đặt 1 lệnh `bash bin/install-raspberry-pi.sh` hoặc chạy cục bộ `quanta_core --serve` + `tarkh-desktop` (tự động bật `TARKH-MFlashKV-Edge v2` — **`7.96 t/s` JSON @ `128K`**, `kv 70.6 MiB`, `0` swap trên Pi 5 16 GB). Xem [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md).
+
+### C. Tarkh CLI — Sắp Công Bố (TBA)
+
+Giao diện trò chuyện dòng lệnh tương tác (**Tarkh CLI**) được dời lại khỏi Tarkh v2.0 và sẽ trở lại trong phiên bản tương lai (**Sắp công bố / TBA**). Ở bản v2.0, hãy dùng **Tarkh Mobile**, **Tarkh Desktop**, hoặc máy chủ cục bộ tương thích OpenAI (`quanta_core --serve`). Xem [docs/ROADMAP.md](../../ROADMAP.md).
+
+---
+
+## Mục Lục Tài Liệu
+
+| Tài Liệu | Mô Tả |
+|---|---|
+| [docs/QUALITY-PAPER-v2.md](../../QUALITY-PAPER-v2.md) | **Báo Cáo Chất Lượng Đa Kiểm Chuẩn & Pareto Di Động** (`MMLU`, `ARC-C`, `HellaSwag`, `WinoGrande`, `GSM8K`, `HumanEval`, `WT2 KLD/PPL`) |
+| [benchmarks/QUALITY-PROTOCOL.md](../../../benchmarks/QUALITY-PROTOCOL.md) | Giao thức đánh giá chất lượng tất định mở (`seed=42`, `run_quality_eval_v2.py`) |
+| [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md) | Định dạng `TARKH001` (`TVQ + PV-Tuning`), Quanta Hot-Expert RAM Pool & kiến trúc KV 256K |
+| [docs/EVALUATION-PROTOCOL.md](../../EVALUATION-PROTOCOL.md) | Giao thức đầy đủ về chất lượng, phân kỳ KL, gọi công cụ 16 tác vụ & kiểm chuẩn tốc độ minh bạch |
+| [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) | Hướng dẫn Tarkh Desktop v2.0 (Linux, macOS, Windows & Raspberry Pi 5 8 GB / 16 GB) |
+| [docs/APP-GUIDE.md](../../APP-GUIDE.md) | Hướng dẫn ứng dụng di động Android (16 ngôn ngữ, Deep Research V2, Auto-Compact, Vision 1-chạm, cấu hình) |
+| [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md) | Biến điện thoại thành máy chủ AI ghép nối 1 chạm qua USB-C / LAN / Bluetooth |
+| [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md) | Cài đặt bản địa Raspberry Pi 5 (8 GB & 16 GB), số liệu thực tế & tinh chỉnh Cortex-A76 |
+| [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) | Hướng dẫn biên dịch `QuantaCore.xcframework` `.tarkh` bản địa cho iPhone / iOS & an toàn Jetsam |
+| [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) | Hướng dẫn tản nhiệt thụ động/chủ động thực tế trên bàn cho suy luận dài trên smartphone |
+| [benchmarks/PROTOCOL.md](../../../benchmarks/PROTOCOL.md) | Đặc tả Giao thức Kiểm chuẩn Minh bạch Tarkh v2.0 |
+| [docs/ROADMAP.md](../../ROADMAP.md) | Lộ trình Tarkh v2.x (`Tarkh CLI` TBA, tăng tốc v2.1 & biến thể gọn đạt chuẩn chất lượng, hồ sơ tự động) |
+
+---
+
+## Giấy Phép
+
+Tarkh v2.0 sử dụng mô hình **Giấy phép Kép Mã Nguồn Mở + Thương Mại** minh bạch (Copyright (c) 2026 [Ruben Torney](https://rubentorney.com)):
+
+- **Engine, Di Động & Desktop (`quanta_core/`, `quanta_app/`, `tarkh_desktop/`)**: Cấp phép kép theo **[GNU AGPL-3.0-or-later](../../../LICENSE)** (100% miễn phí và mã nguồn mở cho cá nhân, nhà nghiên cứu và các dự án mã nguồn mở tương thích AGPL) **HOẶC** **[Giấy phép Thương mại & OEM Tarkh](../../../COMMERCIAL-LICENSE.md)** (dành cho ứng dụng mã nguồn đóng, nhúng lên iOS/Android App Store, cài đặt sẵn OEM/SoC hoặc tích hợp SDK thương mại).
+- **Giao Thức Kiểm Chuẩn Minh Bạch, Tài Liệu & Đặc Tả `TARKH001` (`benchmarks/`, `docs/`)**: Cấp phép thoáng theo **[Apache-2.0](../../../benchmarks/LICENSE)** để bất kỳ ai cũng có thể tự do kiểm toán, tái lập và xây dựng công cụ tương thích.
+- **Trọng Số Mô Hình (`RTorney/*` trên Hugging Face)**: Các trọng số lượng tử hóa phái sinh giữ nguyên giấy phép gốc từ nhà phát hành mô hình thượng nguồn (`Qwen4`, `Inkling-2`, `MiniCPM5`, `Nanbeige4.3`).
+- **Đóng Góp & Ghi Công**: Xem [CLA.md](../../../CLA.md) và [NOTICE](../../../NOTICE).

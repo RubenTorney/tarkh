@@ -13,7 +13,8 @@ Pod::Spec.new do |s|
   s.source           = { :path => '.' }
 
   s.ios.deployment_target = '16.0'
-  s.vendored_frameworks   = 'QuantaCore.xcframework'
+  s.source_files          = 'QuantaCore.xcframework/ios-arm64/Headers/*.h'
+  s.public_header_files   = 'QuantaCore.xcframework/ios-arm64/Headers/*.h'
   s.preserve_paths        = 'QuantaCore.xcframework/**/*'
   s.libraries             = 'c++'
   s.static_framework      = true
@@ -32,9 +33,7 @@ Pod::Spec.new do |s|
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
     'DEAD_CODE_STRIPPING' => 'NO',
-    'STRIP_STYLE' => 'non-global',
-    'OTHER_LDFLAGS[sdk=iphoneos*]' => "$(inherited) -lc++ -force_load \"${PODS_TARGET_SRCROOT}/QuantaCore.xcframework/ios-arm64/libquanta_core.a\" #{quanta_keep_syms}",
-    'OTHER_LDFLAGS[sdk=iphonesimulator*]' => "$(inherited) -lc++ -force_load \"${PODS_TARGET_SRCROOT}/QuantaCore.xcframework/ios-arm64-simulator/libquanta_core.a\" #{quanta_keep_syms}"
+    'STRIP_STYLE' => 'non-global'
   }
 
   s.user_target_xcconfig = {

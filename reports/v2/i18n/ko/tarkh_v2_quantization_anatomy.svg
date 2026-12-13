@@ -1,0 +1,87 @@
+<svg xml:lang="ko" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 668" width="1240" height="668">
+  <defs>
+    <pattern id="grid24" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.8" opacity="0.65"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+  <rect width="1240" height="668" rx="18" fill="#F7F8FA"/>
+  <rect width="1240" height="668" rx="18" fill="url(#grid24)"/>
+  <rect x="0.75" y="0.75" width="1238.5" height="666.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
+  <rect x="32" y="22" width="469" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="48" cy="36" r="4.2" fill="#2D6A4F"/>
+  <text x="60" y="40" fill="#18181B" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">tarkh v2.0.0 · 역할별 양자화 구조 · 0% 프루닝</text>
+  <rect x="1048" y="22" width="160" height="28" rx="8" fill="#2D6A4F"/>
+  <text x="1128.0" y="40" fill="#FFFFFF" font-size="11.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">전문가 프루닝 0%</text>
+  <text x="32" y="84" fill="#111111" font-size="26" font-weight="800" letter-spacing="-0.7" font-family="'Inter', 'Apple SD Gothic Neo', 'Noto Sans CJK KR', 'Malgun Gothic', sans-serif">Tarkh v2.0 — 역할별 혼합 정밀도 양자화 구조</text>
+  <text x="32" y="108" fill="#52525B" font-size="13" font-weight="400" font-family="'Inter', 'Apple SD Gothic Neo', 'Noto Sans CJK KR', 'Malgun Gothic', sans-serif">TARKH001 .tarkh 파일 내 모든 텐서 역할 완전 공개 · 4개 챔피언 전체 어휘 정밀 로짓</text>
+  <rect x="32" y="128" width="1176" height="36" rx="10" fill="#FFFFFF" stroke="#E4E4E7"/>
+  <rect x="50" y="139" width="14" height="14" rx="3" fill="#111111"/>
+  <text x="71" y="150" fill="#18181B" font-size="11" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">TVQ2 (2비트)</text>
+  <rect x="180" y="139" width="14" height="14" rx="3" fill="#3F3F46"/>
+  <text x="201" y="150" fill="#18181B" font-size="11" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">TVQ2.5 (2.5비트)</text>
+  <rect x="339" y="139" width="14" height="14" rx="3" fill="#71717A"/>
+  <text x="360" y="150" fill="#18181B" font-size="11" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">TVQ3 (3비트)</text>
+  <rect x="469" y="139" width="14" height="14" rx="3" fill="#A1A1AA"/>
+  <text x="490" y="150" fill="#18181B" font-size="11" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">TVQ4 (4비트)</text>
+  <rect x="599" y="139" width="14" height="14" rx="3" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="1.2"/>
+  <text x="620" y="150" fill="#18181B" font-size="11" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">INT8 (임베딩)</text>
+  <rect x="729" y="139" width="14" height="14" rx="3" fill="#FFFFFF" stroke="#18181B" stroke-width="1.2"/>
+  <text x="750" y="150" fill="#18181B" font-size="11" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">BF16 / FP32 (정밀 정규화 &amp; 라우터)</text>
+  <rect x="32" y="180" width="1176" height="96" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="52" y="207" fill="#111111" font-size="15" font-weight="700" font-family="'Inter', 'Apple SD Gothic Neo', 'Noto Sans CJK KR', 'Malgun Gothic', sans-serif">Qwen4-35B-A3B-Tarkh-v2</text>
+  <text x="314" y="207" fill="#52525B" font-size="10.8" font-weight="500" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">35.04B 파라미터 · 0% 프루닝 (256E) · 8.79 GiB (+5.07 GiB PLE) · 2.15 bpw</text>
+  <rect x="1003" y="191" width="185" height="23" rx="6" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="1095.5" y="206" fill="#111111" font-size="10.6" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">KL 0.2769 · dPPL +3.71%</text>
+  <rect x="52" y="220" width="1049" height="24" rx="4" fill="#111111"/>
+  <text x="576.5" y="236" fill="#FFFFFF" font-size="10.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">92.8% MoE 전문가 (256E × 40L) · TVQ2</text>
+  <rect x="1103" y="220" width="47" height="24" rx="4" fill="#3F3F46"/>
+  <text x="1126.5" y="236" fill="#FFFFFF" font-size="10.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">4.2%</text>
+  <rect x="1152" y="220" width="17" height="24" rx="4" fill="#71717A"/>
+  <rect x="1171" y="220" width="17" height="24" rx="4" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="1"/>
+  <text x="52" y="262" fill="#52525B" font-size="11.6" font-family="'Inter', 'Apple SD Gothic Neo', 'Noto Sans CJK KR', 'Malgun Gothic', sans-serif">전문가: TVQ2 (92.8%)  ·  Attn+공유+DeltaNet: TVQ2.5 (4.2%)  ·  LM헤드: TVQ3 (1.5%)  ·  임베딩: INT8 (1.5%)  ·  라우터/정규화: BF16 (0.1%)</text>
+  <rect x="32" y="288" width="1176" height="96" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="52" y="315" fill="#111111" font-size="14.62" font-weight="700" font-family="'Inter', 'Apple SD Gothic Neo', 'Noto Sans CJK KR', 'Malgun Gothic', sans-serif">Inkling-2-Mini-Tarkh-v2</text>
+  <text x="314" y="315" fill="#52525B" font-size="10.8" font-weight="500" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">26.1B 파라미터 · 3루프 48L · 정밀 K=8 · 6.63 GiB · 2.18 bpw</text>
+  <rect x="1003" y="299" width="185" height="23" rx="6" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="1095.5" y="314" fill="#111111" font-size="10.6" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">KL 0.1353 · Top-1 88.1%</text>
+  <rect x="52" y="328" width="1074" height="24" rx="4" fill="#111111"/>
+  <text x="589.0" y="344" fill="#FFFFFF" font-size="10.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">96.3% MoE 전문가 + Attn/공유 (정밀 K=8) · TVQ2</text>
+  <rect x="1128" y="328" width="20" height="24" rx="4" fill="#A1A1AA"/>
+  <rect x="1150" y="328" width="20" height="24" rx="4" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="1"/>
+  <rect x="1172" y="328" width="16" height="24" rx="4" fill="#FFFFFF" stroke="#18181B" stroke-width="1"/>
+  <text x="52" y="370" fill="#52525B" font-size="11.6" font-family="'Inter', 'Apple SD Gothic Neo', 'Noto Sans CJK KR', 'Malgun Gothic', sans-serif">전문가 (93.7%) + Attn/공유 (2.6%): TVQ2 통합 보정  ·  LM헤드: TVQ4 (1.8%)  ·  임베딩: INT8 (1.8%)  ·  루프 게이트/정규화: BF16 (0.2%)</text>
+  <rect x="32" y="396" width="1176" height="96" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="52" y="423" fill="#111111" font-size="15" font-weight="700" font-family="'Inter', 'Apple SD Gothic Neo', 'Noto Sans CJK KR', 'Malgun Gothic', sans-serif">MiniCPM5-15B-A2.5B-Tarkh-v2</text>
+  <text x="314" y="423" fill="#52525B" font-size="10.8" font-weight="500" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">15.00B 파라미터 · 0% 프루닝 (160E, top-16) · 4.04 GiB · 2.31 bpw</text>
+  <rect x="1003" y="407" width="185" height="23" rx="6" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="1095.5" y="422" fill="#111111" font-size="10.6" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">KL 0.2300 · dPPL +7.35%</text>
+  <rect x="52" y="436" width="758" height="24" rx="4" fill="#111111"/>
+  <text x="431.0" y="452" fill="#FFFFFF" font-size="10.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">67.1% 전문가 · TVQ2</text>
+  <rect x="812" y="436" width="265" height="24" rx="4" fill="#3F3F46"/>
+  <text x="944.5" y="452" fill="#FFFFFF" font-size="10.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">23.5% · TVQ2.5</text>
+  <rect x="1079" y="436" width="65" height="24" rx="4" fill="#71717A"/>
+  <text x="1111.5" y="452" fill="#FFFFFF" font-size="10.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">5.8%</text>
+  <rect x="1146" y="436" width="20" height="24" rx="4" fill="#A1A1AA"/>
+  <rect x="1168" y="436" width="20" height="24" rx="4" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="1"/>
+  <text x="52" y="478" fill="#52525B" font-size="11.6" font-family="'Inter', 'Apple SD Gothic Neo', 'Noto Sans CJK KR', 'Malgun Gothic', sans-serif">전문가: TVQ2 (67.1%) + TVQ2.5 (23.5%)  ·  Attn+공유+선두 밀집: TVQ3 (5.8%)  ·  LM헤드: TVQ4 (1.8%)  ·  임베딩: INT8 (1.8%)  ·  정규화: BF16</text>
+  <rect x="32" y="504" width="1176" height="96" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="52" y="531" fill="#111111" font-size="15" font-weight="700" font-family="'Inter', 'Apple SD Gothic Neo', 'Noto Sans CJK KR', 'Malgun Gothic', sans-serif">Nanbeige4.3-3B-Tarkh-v2</text>
+  <text x="314" y="531" fill="#52525B" font-size="10.8" font-weight="500" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">4.17B 파라미터 · 2루프 44L 밀집 · 1.65 GiB · 3.40 bpw</text>
+  <rect x="996" y="515" width="192" height="23" rx="6" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="1092.0" y="530" fill="#111111" font-size="10.6" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">dPPL +0.79% · 도구 16/16</text>
+  <rect x="52" y="544" width="430" height="24" rx="4" fill="#111111"/>
+  <text x="267.0" y="560" fill="#FFFFFF" font-size="10.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">38.0% 코어 MLP · TVQ2</text>
+  <rect x="484" y="544" width="424" height="24" rx="4" fill="#71717A"/>
+  <text x="696.0" y="560" fill="#FFFFFF" font-size="10.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">37.5% Attn + 보호 MLP · TVQ3</text>
+  <rect x="910" y="544" width="138" height="24" rx="4" fill="#A1A1AA"/>
+  <text x="979.0" y="560" fill="#111111" font-size="10.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">12.2% TVQ4</text>
+  <rect x="1050" y="544" width="138" height="24" rx="4" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="1"/>
+  <text x="1119.0" y="560" fill="#18181B" font-size="10.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">12.2% INT8</text>
+  <text x="52" y="586" fill="#52525B" font-size="11.6" font-family="'Inter', 'Apple SD Gothic Neo', 'Noto Sans CJK KR', 'Malgun Gothic', sans-serif">코어 MLP: TVQ2 보정 (38.0%)  ·  Attn+보호 MLP: TVQ3 (37.5%)  ·  LM헤드: TVQ4 (12.2%)  ·  임베딩: INT8 (12.2%)  ·  정규화: BF16 (&lt;0.1%)</text>
+  <line x1="32" y1="624" x2="1208" y2="624" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="32" y="650" fill="#71717A" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">TARKH001 파일 헤더에서 추출 · Tarkh 투명 프로토콜 v2.0으로 재현 가능</text>
+  <text x="1208" y="650" fill="#52525B" font-size="11.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono CJK KR', 'Apple SD Gothic Neo', monospace">Ruben Torney · rubentorney.com</text>
+</svg>

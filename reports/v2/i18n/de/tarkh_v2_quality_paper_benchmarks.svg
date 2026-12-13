@@ -1,0 +1,253 @@
+<svg xml:lang="de" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 840" width="1240" height="840">
+  <defs>
+    <pattern id="grid24" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.8" opacity="0.65"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+  <rect width="1240" height="840" rx="18" fill="#F7F8FA"/>
+  <rect width="1240" height="840" rx="18" fill="url(#grid24)"/>
+  <rect x="0.75" y="0.75" width="1238.5" height="838.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
+  <rect x="32" y="22" width="454" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="48" cy="36" r="4.2" fill="#2D6A4F"/>
+  <text x="60" y="40" fill="#18181B" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">tarkh v2.0.0 · multi-benchmark-qualitätsbericht · seed=42</text>
+  <rect x="939" y="22" width="269" height="28" rx="8" fill="#2D6A4F"/>
+  <text x="1073.5" y="40" fill="#FFFFFF" font-size="11.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">BF16 + UNSLOTH + BARTOWSKI REFS</text>
+  <text x="32" y="84" fill="#111111" font-size="26" font-weight="800" letter-spacing="-0.7" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Tarkh v2.0 — Multi-Benchmark-Qualität vs. BF16 &amp; GGUFs</text>
+  <text x="32" y="108" fill="#52525B" font-size="13" font-weight="400" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Fixierter determinist. Satz (sha256=e5a5ec12) · MMLU (1,140), ARC-C (1,172), HellaSwag (1,000), WinoGrande (1,267), GSM8K (200), HumanEval (164)</text>
+  <rect x="32" y="128" width="1176" height="36" rx="10" fill="#FFFFFF" stroke="#E4E4E7"/>
+  <rect x="52" y="139" width="14" height="14" rx="3" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="1.2"/>
+  <text x="74" y="150" fill="#18181B" font-size="11.2" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">BF16 / Q8 Limit</text>
+  <rect x="231" y="139" width="14" height="14" rx="3" fill="#A1A1AA"/>
+  <text x="253" y="150" fill="#18181B" font-size="11.2" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Q4_K_M / UD-Q4_K_M Ref</text>
+  <rect x="447" y="139" width="14" height="14" rx="3" fill="#71717A"/>
+  <text x="469" y="150" fill="#18181B" font-size="11.2" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Komp. 2–3b GGUF Ref</text>
+  <rect x="656" y="139" width="14" height="14" rx="3" fill="#111111"/>
+  <text x="678" y="150" fill="#18181B" font-size="11.2" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Tarkh v2.0 (.tarkh, Mobil)</text>
+  <text x="1188" y="150" fill="#71717A" font-size="10.4" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Wert = Tarkh v2.0 %</text>
+  <rect x="32" y="178" width="576" height="298" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="52" y="208" fill="#111111" font-size="16" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Qwen4-35B-A3B</text>
+  <rect x="348" y="191" width="240" height="23" rx="6" fill="#2D6A4F"/>
+  <text x="468.0" y="206" fill="#FFFFFF" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">8.79 GiB* · 96.7% BF16 (4-Bench)</text>
+  <line x1="52" y1="222" x2="588" y2="222" stroke="#F1F2F4" stroke-width="1.2"/>
+  <line x1="80" y1="406.0" x2="588" y2="406.0" stroke="#D4D4D8" stroke-width="1"/>
+  <text x="73" y="409.5" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">0%</text>
+  <line x1="80" y1="365.5" x2="588" y2="365.5" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="73" y="369.0" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">25%</text>
+  <line x1="80" y1="325.0" x2="588" y2="325.0" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="73" y="328.5" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">50%</text>
+  <line x1="80" y1="284.5" x2="588" y2="284.5" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="73" y="288.0" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">75%</text>
+  <line x1="80" y1="244.0" x2="588" y2="244.0" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="73" y="247.5" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">100%</text>
+  <rect x="93.1" y="274.0" width="12.0" height="132.0" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="108.6" y="273.6" width="12.0" height="132.4" rx="2.5" fill="#A1A1AA"/>
+  <rect x="124.1" y="274.0" width="12.0" height="132.0" rx="2.5" fill="#71717A"/>
+  <rect x="139.6" y="282.4" width="12.0" height="123.6" rx="2.5" fill="#111111"/>
+  <text x="148.1" y="277.9" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">76.3</text>
+  <text x="122.3" y="422" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">MMLU</text>
+  <rect x="177.8" y="307.4" width="12.0" height="98.6" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="193.2" y="307.4" width="12.0" height="98.6" rx="2.5" fill="#A1A1AA"/>
+  <rect x="208.8" y="311.6" width="12.0" height="94.4" rx="2.5" fill="#71717A"/>
+  <rect x="224.2" y="312.1" width="12.0" height="93.9" rx="2.5" fill="#111111"/>
+  <text x="232.8" y="307.6" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">57.9</text>
+  <text x="207.0" y="422" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">ARC-C</text>
+  <rect x="262.4" y="270.1" width="12.0" height="135.9" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="277.9" y="269.1" width="12.0" height="136.9" rx="2.5" fill="#A1A1AA"/>
+  <rect x="293.4" y="272.4" width="12.0" height="133.7" rx="2.5" fill="#71717A"/>
+  <rect x="308.9" y="274.9" width="12.0" height="131.1" rx="2.5" fill="#111111"/>
+  <text x="317.4" y="270.4" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">80.9</text>
+  <text x="291.7" y="422" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">HellaS</text>
+  <rect x="347.1" y="291.8" width="12.0" height="114.2" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="362.6" y="289.5" width="12.0" height="116.5" rx="2.5" fill="#A1A1AA"/>
+  <rect x="378.1" y="288.6" width="12.0" height="117.4" rx="2.5" fill="#71717A"/>
+  <rect x="393.6" y="289.8" width="12.0" height="116.2" rx="2.5" fill="#111111"/>
+  <text x="402.1" y="285.3" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">71.7</text>
+  <text x="376.3" y="422" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">WinoG</text>
+  <rect x="431.8" y="258.6" width="12.0" height="147.4" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="447.2" y="261.0" width="12.0" height="145.0" rx="2.5" fill="#A1A1AA"/>
+  <rect x="462.8" y="261.0" width="12.0" height="145.0" rx="2.5" fill="#71717A"/>
+  <rect x="478.2" y="287.7" width="12.0" height="118.3" rx="2.5" fill="#111111"/>
+  <text x="486.8" y="283.2" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">73.0</text>
+  <text x="461.0" y="422" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">GSM8K</text>
+  <rect x="516.4" y="268.7" width="12.0" height="137.3" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="531.9" y="265.7" width="12.0" height="140.3" rx="2.5" fill="#A1A1AA"/>
+  <rect x="547.4" y="273.6" width="12.0" height="132.4" rx="2.5" fill="#71717A"/>
+  <rect x="562.9" y="324.0" width="12.0" height="82.0" rx="2.5" fill="#111111"/>
+  <text x="571.4" y="319.5" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">50.6</text>
+  <text x="545.7" y="422" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">HumanE</text>
+  <rect x="48" y="434" width="544" height="28" rx="8" fill="#F4F4F5"/>
+  <circle cx="60" cy="448" r="3.4" fill="#2D6A4F"/>
+  <text x="71" y="452" fill="#18181B" font-size="10.6" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">4-Bench-Ø: 71.7% vs 74.2% BF16 (-2.5 Pp)</text>
+  <text x="582" y="452" fill="#52525B" font-size="10.0" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">2.48x weniger Aktiv-RAM vs UD-IQ2_XXS</text>
+  <rect x="632" y="178" width="576" height="298" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="652" y="208" fill="#111111" font-size="16" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Inkling-2-Mini</text>
+  <rect x="955" y="191" width="233" height="23" rx="6" fill="#2D6A4F"/>
+  <text x="1071.5" y="206" fill="#FFFFFF" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">6.63 GiB · 92.8% BF16 (4-Bench)</text>
+  <line x1="652" y1="222" x2="1188" y2="222" stroke="#F1F2F4" stroke-width="1.2"/>
+  <line x1="680" y1="406.0" x2="1188" y2="406.0" stroke="#D4D4D8" stroke-width="1"/>
+  <text x="673" y="409.5" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">0%</text>
+  <line x1="680" y1="365.5" x2="1188" y2="365.5" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="673" y="369.0" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">25%</text>
+  <line x1="680" y1="325.0" x2="1188" y2="325.0" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="673" y="328.5" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">50%</text>
+  <line x1="680" y1="284.5" x2="1188" y2="284.5" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="673" y="288.0" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">75%</text>
+  <line x1="680" y1="244.0" x2="1188" y2="244.0" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="673" y="247.5" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">100%</text>
+  <rect x="693.1" y="276.0" width="12.0" height="130.0" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="708.6" y="275.5" width="12.0" height="130.5" rx="2.5" fill="#A1A1AA"/>
+  <rect x="724.1" y="278.4" width="12.0" height="127.6" rx="2.5" fill="#71717A"/>
+  <rect x="739.6" y="286.8" width="12.0" height="119.2" rx="2.5" fill="#111111"/>
+  <text x="748.1" y="282.3" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">73.6</text>
+  <text x="722.3" y="422" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">MMLU</text>
+  <rect x="777.8" y="293.5" width="12.0" height="112.5" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="793.2" y="294.2" width="12.0" height="111.8" rx="2.5" fill="#A1A1AA"/>
+  <rect x="808.8" y="297.2" width="12.0" height="108.8" rx="2.5" fill="#71717A"/>
+  <rect x="824.2" y="306.8" width="12.0" height="99.2" rx="2.5" fill="#111111"/>
+  <text x="832.8" y="302.3" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">61.3</text>
+  <text x="807.0" y="422" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">ARC-C</text>
+  <rect x="862.4" y="279.6" width="12.0" height="126.4" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="877.9" y="280.3" width="12.0" height="125.7" rx="2.5" fill="#A1A1AA"/>
+  <rect x="893.4" y="282.1" width="12.0" height="123.9" rx="2.5" fill="#71717A"/>
+  <rect x="908.9" y="285.0" width="12.0" height="121.0" rx="2.5" fill="#111111"/>
+  <text x="917.4" y="280.5" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">74.7</text>
+  <text x="891.7" y="422" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">HellaS</text>
+  <rect x="947.1" y="289.1" width="12.0" height="116.9" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="962.6" y="287.7" width="12.0" height="118.3" rx="2.5" fill="#A1A1AA"/>
+  <rect x="978.1" y="293.1" width="12.0" height="112.9" rx="2.5" fill="#71717A"/>
+  <rect x="993.6" y="294.9" width="12.0" height="111.1" rx="2.5" fill="#111111"/>
+  <text x="1002.1" y="290.4" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">68.6</text>
+  <text x="976.3" y="422" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">WinoG</text>
+  <rect x="1031.8" y="259.4" width="12.0" height="146.6" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="1047.2" y="260.2" width="12.0" height="145.8" rx="2.5" fill="#A1A1AA"/>
+  <rect x="1062.8" y="260.2" width="12.0" height="145.8" rx="2.5" fill="#71717A"/>
+  <rect x="1078.2" y="282.1" width="12.0" height="123.9" rx="2.5" fill="#111111"/>
+  <text x="1086.8" y="277.6" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">76.5</text>
+  <text x="1061.0" y="422" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">GSM8K</text>
+  <rect x="1116.4" y="303.3" width="12.0" height="102.7" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="1131.9" y="297.3" width="12.0" height="108.7" rx="2.5" fill="#A1A1AA"/>
+  <rect x="1147.4" y="312.2" width="12.0" height="93.8" rx="2.5" fill="#71717A"/>
+  <rect x="1162.9" y="312.2" width="12.0" height="93.8" rx="2.5" fill="#111111"/>
+  <text x="1171.4" y="307.7" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">57.9</text>
+  <text x="1145.7" y="422" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">HumanE</text>
+  <rect x="648" y="434" width="544" height="28" rx="8" fill="#F4F4F5"/>
+  <circle cx="660" cy="448" r="3.4" fill="#2D6A4F"/>
+  <text x="671" y="452" fill="#18181B" font-size="10.6" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">4-Bench-Ø: 69.5% vs 75.0% BF16 (-5.4 Pp)</text>
+  <text x="1182" y="452" fill="#52525B" font-size="10.0" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">-16% vs UD-IQ2_XXS · -57% vs UD-Q4_K_M</text>
+  <rect x="32" y="490" width="576" height="298" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="52" y="520" fill="#111111" font-size="16" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">MiniCPM5-15B-A2.5B</text>
+  <rect x="355" y="503" width="233" height="23" rx="6" fill="#2D6A4F"/>
+  <text x="471.5" y="518" fill="#FFFFFF" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">4.04 GiB · 92.5% BF16 (4-Bench)</text>
+  <line x1="52" y1="534" x2="588" y2="534" stroke="#F1F2F4" stroke-width="1.2"/>
+  <line x1="80" y1="718.0" x2="588" y2="718.0" stroke="#D4D4D8" stroke-width="1"/>
+  <text x="73" y="721.5" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">0%</text>
+  <line x1="80" y1="677.5" x2="588" y2="677.5" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="73" y="681.0" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">25%</text>
+  <line x1="80" y1="637.0" x2="588" y2="637.0" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="73" y="640.5" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">50%</text>
+  <line x1="80" y1="596.5" x2="588" y2="596.5" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="73" y="600.0" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">75%</text>
+  <line x1="80" y1="556.0" x2="588" y2="556.0" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="73" y="559.5" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">100%</text>
+  <rect x="93.1" y="592.5" width="12.0" height="125.5" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="108.6" y="591.1" width="12.0" height="126.9" rx="2.5" fill="#A1A1AA"/>
+  <rect x="124.1" y="596.4" width="12.0" height="121.6" rx="2.5" fill="#71717A"/>
+  <rect x="139.6" y="605.9" width="12.0" height="112.1" rx="2.5" fill="#111111"/>
+  <text x="148.1" y="601.4" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">69.2</text>
+  <text x="122.3" y="734" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">MMLU</text>
+  <rect x="177.8" y="634.2" width="12.0" height="83.8" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="193.2" y="633.0" width="12.0" height="85.0" rx="2.5" fill="#A1A1AA"/>
+  <rect x="208.8" y="639.9" width="12.0" height="78.1" rx="2.5" fill="#71717A"/>
+  <rect x="224.2" y="641.0" width="12.0" height="77.0" rx="2.5" fill="#111111"/>
+  <text x="232.8" y="636.5" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">47.5</text>
+  <text x="207.0" y="734" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">ARC-C</text>
+  <rect x="262.4" y="593.6" width="12.0" height="124.4" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="277.9" y="593.9" width="12.0" height="124.1" rx="2.5" fill="#A1A1AA"/>
+  <rect x="293.4" y="599.4" width="12.0" height="118.6" rx="2.5" fill="#71717A"/>
+  <rect x="308.9" y="602.2" width="12.0" height="115.8" rx="2.5" fill="#111111"/>
+  <text x="317.4" y="597.7" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">71.5</text>
+  <text x="291.7" y="734" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">HellaS</text>
+  <rect x="347.1" y="605.9" width="12.0" height="112.1" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="362.6" y="606.8" width="12.0" height="111.2" rx="2.5" fill="#A1A1AA"/>
+  <rect x="378.1" y="609.3" width="12.0" height="108.7" rx="2.5" fill="#71717A"/>
+  <rect x="393.6" y="610.5" width="12.0" height="107.5" rx="2.5" fill="#111111"/>
+  <text x="402.1" y="606.0" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">66.4</text>
+  <text x="376.3" y="734" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">WinoG</text>
+  <rect x="431.8" y="583.5" width="12.0" height="134.5" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="447.2" y="586.0" width="12.0" height="132.0" rx="2.5" fill="#A1A1AA"/>
+  <rect x="462.8" y="598.9" width="12.0" height="119.1" rx="2.5" fill="#71717A"/>
+  <rect x="478.2" y="607.8" width="12.0" height="110.2" rx="2.5" fill="#111111"/>
+  <text x="486.8" y="603.3" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">68.0</text>
+  <text x="461.0" y="734" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">GSM8K</text>
+  <rect x="516.4" y="593.5" width="12.0" height="124.5" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="531.9" y="596.5" width="12.0" height="121.5" rx="2.5" fill="#A1A1AA"/>
+  <rect x="547.4" y="601.4" width="12.0" height="116.6" rx="2.5" fill="#71717A"/>
+  <rect x="562.9" y="632.1" width="12.0" height="85.9" rx="2.5" fill="#111111"/>
+  <text x="571.4" y="627.6" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">53.0</text>
+  <text x="545.7" y="734" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">HumanE</text>
+  <rect x="48" y="746" width="544" height="28" rx="8" fill="#F4F4F5"/>
+  <circle cx="60" cy="760" r="3.4" fill="#2D6A4F"/>
+  <text x="71" y="764" fill="#18181B" font-size="10.6" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">4-Bench-Ø: 63.7% vs 68.8% BF16 (-5.1 Pp)</text>
+  <text x="582" y="764" fill="#52525B" font-size="10.0" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">-25% vs IQ2_M · -52% vs Q4_K_M</text>
+  <rect x="632" y="490" width="576" height="298" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="652" y="520" fill="#111111" font-size="16" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Nanbeige4.3-3B</text>
+  <rect x="955" y="503" width="233" height="23" rx="6" fill="#18181B"/>
+  <text x="1071.5" y="518" fill="#FFFFFF" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">1.65 GiB · 86.0% BF16 (4-Bench)</text>
+  <line x1="652" y1="534" x2="1188" y2="534" stroke="#F1F2F4" stroke-width="1.2"/>
+  <line x1="680" y1="718.0" x2="1188" y2="718.0" stroke="#D4D4D8" stroke-width="1"/>
+  <text x="673" y="721.5" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">0%</text>
+  <line x1="680" y1="677.5" x2="1188" y2="677.5" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="673" y="681.0" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">25%</text>
+  <line x1="680" y1="637.0" x2="1188" y2="637.0" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="673" y="640.5" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">50%</text>
+  <line x1="680" y1="596.5" x2="1188" y2="596.5" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="673" y="600.0" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">75%</text>
+  <line x1="680" y1="556.0" x2="1188" y2="556.0" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="673" y="559.5" fill="#71717A" font-size="9.5" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">100%</text>
+  <rect x="693.1" y="621.2" width="12.0" height="96.8" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="708.6" y="623.8" width="12.0" height="94.2" rx="2.5" fill="#A1A1AA"/>
+  <rect x="724.1" y="633.7" width="12.0" height="84.3" rx="2.5" fill="#71717A"/>
+  <rect x="739.6" y="648.8" width="12.0" height="69.2" rx="2.5" fill="#111111"/>
+  <text x="748.1" y="644.3" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">42.7</text>
+  <text x="722.3" y="734" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">MMLU</text>
+  <rect x="777.8" y="640.7" width="12.0" height="77.3" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="793.2" y="640.3" width="12.0" height="77.7" rx="2.5" fill="#A1A1AA"/>
+  <rect x="808.8" y="652.3" width="12.0" height="65.7" rx="2.5" fill="#71717A"/>
+  <rect x="824.2" y="651.0" width="12.0" height="67.0" rx="2.5" fill="#111111"/>
+  <text x="832.8" y="646.5" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">41.4</text>
+  <text x="807.0" y="734" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">ARC-C</text>
+  <rect x="862.4" y="618.2" width="12.0" height="99.8" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="877.9" y="619.5" width="12.0" height="98.5" rx="2.5" fill="#A1A1AA"/>
+  <rect x="893.4" y="623.1" width="12.0" height="94.9" rx="2.5" fill="#71717A"/>
+  <rect x="908.9" y="631.2" width="12.0" height="86.8" rx="2.5" fill="#111111"/>
+  <text x="917.4" y="626.7" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">53.6</text>
+  <text x="891.7" y="734" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">HellaS</text>
+  <rect x="947.1" y="623.6" width="12.0" height="94.4" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="962.6" y="623.0" width="12.0" height="95.0" rx="2.5" fill="#A1A1AA"/>
+  <rect x="978.1" y="623.6" width="12.0" height="94.4" rx="2.5" fill="#71717A"/>
+  <rect x="993.6" y="624.3" width="12.0" height="93.7" rx="2.5" fill="#111111"/>
+  <text x="1002.1" y="619.8" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">57.9</text>
+  <text x="976.3" y="734" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">WinoG</text>
+  <rect x="1031.8" y="609.5" width="12.0" height="108.5" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="1047.2" y="616.8" width="12.0" height="101.2" rx="2.5" fill="#A1A1AA"/>
+  <rect x="1062.8" y="635.4" width="12.0" height="82.6" rx="2.5" fill="#71717A"/>
+  <rect x="1078.2" y="661.3" width="12.0" height="56.7" rx="2.5" fill="#111111"/>
+  <text x="1086.8" y="656.8" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">35.0</text>
+  <text x="1061.0" y="734" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">GSM8K</text>
+  <rect x="1116.4" y="692.3" width="12.0" height="25.7" rx="2.5" fill="#E4E4E7" stroke="#A1A1AA" stroke-width="0.9"/>
+  <rect x="1131.9" y="695.3" width="12.0" height="22.7" rx="2.5" fill="#A1A1AA"/>
+  <rect x="1147.4" y="692.3" width="12.0" height="25.7" rx="2.5" fill="#71717A"/>
+  <rect x="1162.9" y="693.3" width="12.0" height="24.7" rx="2.5" fill="#111111"/>
+  <text x="1171.4" y="688.8" fill="#111111" stroke="#FFFFFF" stroke-width="3.2" paint-order="stroke" font-size="9.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">15.2</text>
+  <text x="1145.7" y="734" fill="#27272A" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">HumanE</text>
+  <rect x="648" y="746" width="544" height="28" rx="8" fill="#F4F4F5"/>
+  <circle cx="660" cy="760" r="3.4" fill="#2D6A4F"/>
+  <text x="671" y="764" fill="#18181B" font-size="10.6" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">4-Bench-Ø: 48.9% vs 56.8% BF16 (-7.9 Pp)</text>
+  <text x="1182" y="764" fill="#52525B" font-size="10.0" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">-18% vs Q3_K_M · -37% vs Q4_K_M</text>
+  <line x1="32" y1="796" x2="1208" y2="796" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="32" y="822" fill="#71717A" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Echter C++20 quanta_core (GSM8K/HumanEval) &amp; llama.cpp b13171 Refs · docs/QUALITY-PAPER-v2.md</text>
+  <text x="1208" y="822" fill="#52525B" font-size="11.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Ruben Torney · rubentorney.com</text>
+</svg>

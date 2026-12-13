@@ -3,7 +3,7 @@
 **Tarkh v2.0** 可将任意现代 Android 旗舰手机变成 **100% 隐私、零云端、兼容 OpenAI 协议的便携算力与智能体服务器**（仅监听本地回环 `:8080`，通过 **一键 USB-C 配对** 颁发独立可撤销 Bearer 令牌，原生支持 OpenAI `tools`/`tool_calls`、**惰性视觉 Lazy Vision `--mmproj`（启动 `0 ms`/`0 MiB`）**、全自动 **Quanta 热专家内存池**、**全自动 `TARKH-MFlashKV-Edge v2`（支持 `256K` 远程上下文）**，以及可通过 Tarkh Desktop USB-C 远程桥接管理的**一键交钥匙模型套装**），流畅运行四大 0% 剪枝 **`.tarkh`（`TARKH001`）** 旗舰模型。
 
 <p align="center">
-  <img src="../../../reports/v2/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 统一算力服务与多设备协同架构（Tarkh CLI — 敬请期待）" /><br/>
+  <img src="../../../reports/v2/i18n/zh-CN/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 统一算力服务与多设备协同架构（Tarkh CLI — 敬请期待）" /><br/>
   <sub><i>说明：图中的 <b>Tarkh CLI</b> 为 <b>敬请期待 (TBA)</b>，计划在后续版本推出。</i></sub>
 </p>
 
@@ -33,7 +33,7 @@
 5. 点击 **允许** 后，Tarkh 自动签发该电脑专属的 256 位 Bearer 令牌，随时可在手机端 **模型 → 连接电脑（USB-C）** 单独撤销或一键 **全部撤销**。
 
 <p align="center">
-  <img src="../../assets/screenshots/desktop-live.png" width="90%" alt="Tarkh Desktop v2.0 通过 USB-C 连接手机运行" />
+  <img src="../../assets/screenshots/i18n/desktop-zh-CN-live.png" width="90%" alt="Tarkh Desktop v2.0 通过 USB-C 连接手机运行" />
 </p>
 
 ---

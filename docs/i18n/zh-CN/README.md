@@ -37,7 +37,7 @@
 **Tarkh v2.0** 是一套开源、零外部依赖的 C++20 本地 AI 推理引擎（`quanta_core`）与多设备端侧生态，核心基于自包含硬件预打包权重格式 **`.tarkh`（`TARKH001`，`TVQ + PV-Tuning`）**——让 **0% 专家剪枝的 35B MoE、26.1B 循环推理模型、15B MoE 以及 4.17B 稠密模型**在 **Android 手机**、**iPhone（iOS Beta）**、**树莓派 5（8 GB 与 16 GB）** 与 **Tarkh Desktop（Linux / macOS / Windows / 树莓派 5）** 上实现 100% 离线原生运行。*（交互式 **Tarkh CLI** — **敬请期待 (TBA)**，将于后续版本回归。）*
 
 <p align="center">
-  <img src="../../../reports/v2/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 统一本地推理生态架构（Tarkh CLI — 敬请期待）" /><br/>
+  <img src="../../../reports/v2/i18n/zh-CN/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 统一本地推理生态架构（Tarkh CLI — 敬请期待）" /><br/>
   <sub><i>说明：架构图中的交互式 <b>Tarkh CLI</b> 为 <b>敬请期待 (TBA)</b> — 暂不随 v2.0 首发，计划在后续更新中推出。</i></sub>
 </p>
 
@@ -73,7 +73,7 @@
   </tr>
   <tr>
     <td align="center" colspan="3">
-      <img src="../../assets/screenshots/desktop-live.png" width="92%" alt="Tarkh Desktop v2.0 桌面工作区与实时诊断面板" /><br/>
+      <img src="../../assets/screenshots/i18n/desktop-zh-CN-live.png" width="92%" alt="Tarkh Desktop v2.0 桌面工作区与实时诊断面板" /><br/>
       <sub><b>Tarkh Desktop v2.0（纯 Rust · 1.7 MiB · Linux / macOS / Windows / 树莓派 5）</b> · <i>Tarkh CLI — 敬请期待 (TBA)</i></sub>
     </td>
   </tr>
@@ -95,7 +95,7 @@
 > **关于 Qwen4-35B 体积与质量取舍的透明说明：** 在质量审计中，我们将非代码冷门专家压缩至 1-bit 的 `7.52 GiB` `Qwen4-S` 实验版导致 `GSM8K` 从 `73.0%` 骤降至 `10.0%`，因此已将其从 v2.0 隔离撤回。秉持 Tarkh **零质量退化**原则，v2.0 正式版仅发布完整 `TVQ2 + PV-Tuning` 的 **`8.79 GiB` `Qwen4-35B-A3B-Tarkh-v2`**，通过全自动 **Quanta 热专家内存池**在 12 GB 手机与 8–16 GB 树莓派 5 上实现零质量损失流畅运行；**8 GB 手机**用户推荐首选 100% 全内存常驻的 **`MiniCPM5-15B-A2.5B`（`4.04 GiB`）**。后续 v2.1 面向小内存机型的紧凑版 `S` 将采用 `>=1.5 bpw`（`TVQ1.5`）保护代码与数学专家并通过严格的 `GSM8K >= 70%` 门禁。
 
 <p align="center">
-  <img src="../../../reports/v2/tarkh_v2_quantization_anatomy.svg" width="100%" alt="Tarkh v2.0 按层角色分配的混合精度量化结构" />
+  <img src="../../../reports/v2/i18n/zh-CN/tarkh_v2_quantization_anatomy.svg" width="100%" alt="Tarkh v2.0 按层角色分配的混合精度量化结构" />
 </p>
 
 ---
@@ -105,11 +105,11 @@
 > **评测理念：** 我们的目标**不是**去“击败” Unsloth、Bartowski 或 `llama.cpp`，而是将原版 **BF16 / Q8_0** 与成熟社区 GGUF（`UD-Q4_K_M`、`UD-IQ2_XXS`、`IQ2_M`、`Q4_K_M`、`Q3_K_M`）作为**可信赖的基准参照系**，在同一份固定测试集（`seed=42`，`sha256=e5a5ec12...`）上公开呈现 Tarkh v2.0 在手机与树莓派内存预算内保留了多少原生智能。完整论文与 `± SE` 数据见 **[`docs/QUALITY-PAPER-v2.md`](../../QUALITY-PAPER-v2.md)**，开源复现脚本见 **[`benchmarks/QUALITY-PROTOCOL.md`](../../../benchmarks/QUALITY-PROTOCOL.md)**。
 
 <p align="center">
-  <img src="../../../reports/v2/tarkh_v2_pareto_quality_vs_size.svg" width="100%" alt="Tarkh v2.0 移动端帕累托前沿：4 项基准质量对比活跃内存占用" />
+  <img src="../../../reports/v2/i18n/zh-CN/tarkh_v2_pareto_quality_vs_size.svg" width="100%" alt="Tarkh v2.0 移动端帕累托前沿：4 项基准质量对比活跃内存占用" />
 </p>
 
 <p align="center">
-  <img src="../../../reports/v2/tarkh_v2_quality_paper_benchmarks.svg" width="100%" alt="Tarkh v2.0 多基准质量对比 BF16 与社区 GGUF" />
+  <img src="../../../reports/v2/i18n/zh-CN/tarkh_v2_quality_paper_benchmarks.svg" width="100%" alt="Tarkh v2.0 多基准质量对比 BF16 与社区 GGUF" />
 </p>
 
 Tarkh v2.0 的生成类指标（`GSM8K`、`HumanEval`、`16 项多语言工具调用`）全部直接在真实 C++20 **`quanta_core`** 引擎加载冻结版 `.tarkh` 文件执行（`temp=0.0, top_k=1`，零模拟器误差）：
@@ -133,12 +133,18 @@ Tarkh v2.0 的生成类指标（`GSM8K`、`HumanEval`、`16 项多语言工具�
 | Nanbeige4.3-3B | 社区 `Q3_K_M` *（紧凑参考）* | `2.02 GiB` | `52.02%` | `52.35%` | `51.00%` | `15.85%` | `33.649`‡ | `14/16 (87.5%)` |
 | **Nanbeige4.3-3B** | **`Tarkh v2.0` (`.tarkh`)** | **`1.65 GiB`** | **`42.72%`** | **`48.89%`** *(保留 86.0% BF16)* | **`35.00%`** | **`15.24%`** | **`37.931`**‡ | **`16/16 (100.0%)`** |
 
+> *完整 `ARC-Challenge (1,172)`、`HellaSwag (1,000)`、`WinoGrande (1,267)`、`± SE` 误差界、选项一致率及方法说明（`†` imatrix WikiText-2 锐化、`‡` 逐块 BOS 对齐）详见 [docs/QUALITY-PAPER-v2.md](../../QUALITY-PAPER-v2.md) 与 [docs/EVALUATION-PROTOCOL.md](../../EVALUATION-PROTOCOL.md)。*
+
+<p align="center">
+  <img src="../../../reports/v2/i18n/zh-CN/tarkh_v2_quality_toolcalling_vs_gguf.svg" width="100%" alt="Tarkh v2.0 16 项多语言工具调用与体积对比参考基准" />
+</p>
+
 ---
 
 ## 3. 可复现硬件性能实测（`透明基准协议 v2.0` 与真实多轮对话）
 
 <p align="center">
-  <img src="../../../reports/v2/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Tarkh v2.0 Galaxy S24 Ultra 与树莓派 5 多上下文透明基准" />
+  <img src="../../../reports/v2/i18n/zh-CN/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Tarkh v2.0 Galaxy S24 Ultra 与树莓派 5 多上下文透明基准" />
 </p>
 
 ### A. 四大旗舰 Galaxy S24 Ultra（`12 GB`）汇总表 — `TARKH-MFlashKV-Edge v2`（零命令行开关全自动）

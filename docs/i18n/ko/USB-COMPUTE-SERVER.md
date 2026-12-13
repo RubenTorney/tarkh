@@ -1,115 +1,84 @@
-# 스마트폰을 컴퓨트 서버로 활용하기 — USB-C Web UI, Tarkh Desktop 및 Bluetooth Continuity (`v1.3.1`)
+# 스마트폰을 AI 컴퓨트 서버로 사용하기 — 원탭 USB-C 페어링, Tarkh Desktop & 블루투스 연속성 (`v2.0`)
 
-**Tarkh `v1.3.1`**은 최신 Android 스마트폰을 **100% 프라이빗 · 제로 클라우드 · OpenAI 호환 모바일 컴퓨트 및 에이전트 서버**로 탈바꿈시킵니다(고정 포트 `:8080`, 영구 및 교체 가능한 Bearer API 키, **네이티브 OpenAI `tools`/`tool_calls`**, 내장 **무설치 Web UI + 모델 갤러리**, **루팅 없이 최대 `6.06 GiB` Vulkan KGSL 스왑 불가 RAM 고정**). **4가지 네이티브 모바일 엔진(`Nanbeige4.3-3B`, `Qwen4-35B-A3B`, `MiniCPM5-15B-A2.5B`, `Inkling-2-Mini`)**과 전체 **Tarkh 모바일 에이전트 갤러리**를 지원합니다.
+**Tarkh v2.0**은 최신 Android 스마트폰을 **100% 프라이빗, 무클라우드, OpenAI 호환 모바일 연산 및 에이전트 서버**(루프백 `:8080`, **원탭 USB-C 페어링** 기반 PC별 엄격한 Bearer 인증, 네이티브 OpenAI `tools`/`tool_calls`, **Lazy Vision `--mmproj` (부팅 `0 ms`/`0 MiB`)**, 자동 **Quanta Hot-Expert RAM Pool**, 최대 **`256K` 원격 컨텍스트** 자동 **`TARKH-MFlashKV-Edge v2`**, USB-C 원격 브리지로 Tarkh Desktop에서 바로 관리 가능한 **원클릭 턴키 갤러리 번들**)로 전환하여 전문가 프루닝 `0%`인 동결 **`.tarkh` (`TARKH001`)** 챔피언 4종(**`Qwen4-35B-A3B`**, **`MiniCPM5-15B-A2.5B`**, **`Inkling-2-Mini`**, **`Nanbeige4.3-3B`**)을 실행합니다.
 
 <p align="center">
-  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity 및 컴퓨트 서버 아키텍처 — USB-C Web UI, Tarkh Desktop, Bluetooth 태블릿 페어링, Raspberry Pi 5" />
+  <img src="../../../reports/v2/i18n/ko/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 통합 컴퓨트 서버 및 멀티 디바이스 연속성 아키텍처 (Tarkh CLI — 추후 공개 예정)" /><br/>
+  <sub><i>참고: 개요에 표시된 대화형 <b>Tarkh CLI</b>는 향후 릴리스에서 <b>추후 공개 예정(TBA)</b>입니다.</i></sub>
 </p>
 
 ---
 
-## 모드 선택 (모델 재로드 없이 전환!)
+## 1. 연결 모드 선택 (모델 재로드 없음)
 
-Tarkh `v1.3.1`에서 `quanta_core`는 **항상 `127.0.0.1:8080`에만 엄격히 바인딩**되며, 모든 `/v1/*` 호출에 대해 Bearer API 키 인증을 적용합니다.
+Tarkh v2.0에서 `quanta_core`는 **항상 `127.0.0.1:8080`에만 엄격히 바인딩**되며 루프백을 포함한 모든 `/v1/*` 및 `/tarkh/*` 엔드포인트에 `Authorization: Bearer <token>`을 강제하므로, 명시적 승인 없이는 스마트폰 내 다른 어떤 앱도 로컬 엔진에 접근할 수 없습니다.
 
-| 모드 | 접속 위치 | 지연 시간 / 배터리 | 추천 용도 |
+| 모드 | 접속 위치 | 지연 / 배터리 | 최적 용도 |
 |---|---|---|---|
-| **모드 1 · USB-C Web UI + 갤러리** | `adb forward` 후 PC 브라우저에서 `http://127.0.0.1:8080/` | `<0.3 ms` · 무설치 | 즉시 브라우저 채팅 + PC에서 스마트폰 모델 전환 |
-| **모드 2 · `tarkh-desktop` 헤비 클라이언트** | `./tarkh-desktop-linux-x86_64` (`700 KB` 정적 Rust) | `<0.3 ms` · `⚡ KV Cache %` | 멀티 파일 로컬 코드 에디터 + `@file` 컨텍스트 고정 + LAN 게이트웨이 |
-| **모드 3 · Bluetooth Continuity (스마트폰 ↔ 태블릿 / PC)** | **Tarkh Continuity (`Host \| Client`)** 또는 `bin/tarkh-bridge.py --bt` | `~15 ms` · 저전력, **Wi-Fi 소모 없음** | 스마트폰을 주머니에 두거나 45W PD 충전 중 삼성 태블릿/노트북 구동 |
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI 라이트 모드" /></a><br/>
-      <sub><b>USB-C Web UI (무설치)</b> — 둥근 플로팅 배너 + 실시간 스트리밍 채팅 · <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">1.0× MP4 보기</a></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI 모델 갤러리" /><br/>
-      <sub><b>내장 Web 모델 갤러리</b> — PC 브라우저에서 로드된 모델을 바로 전환</sub>
-    </td>
-  </tr>
-</table>
+| **모드 1 · `tarkh-desktop v2.0` (원탭 USB-C 페어링)** | `./tarkh-desktop` (`1.7 MiB` 순수 Rust; Linux / macOS / Windows / Pi 5) | `< 0.3 ms` · 라이브 콕핏 + 웹 검색 V2 | 다중 파일 로컬 코드 편집, Deep Research V2, 자동 압축, `@file` 컨텍스트 & IDE 게이트웨이 |
+| **모드 2 · 무설치 USB-C 웹 UI** | `adb forward` 후 데스크톱 브라우저에서 `http://127.0.0.1:8080/` | `< 0.3 ms` · 설치 불필요 | 즉시 브라우저 채팅 및 스마트폰 모델 전환 |
+| **모드 3 · 블루투스 연속성 (폰 ↔ 태블릿 / PC)** | **Tarkh Continuity (`Host \| Client`)** 또는 `bin/tarkh-bridge.py --bt` | `~15 ms` · 저전력, **Wi-Fi 소모 없음** | 주머니 속 스마트폰으로 태블릿·노트북을 100% 오프라인 구동 |
 
 ---
 
-## 빠른 시작 (30초)
+## 2. 빠른 시작 (30초)
 
-### 1단계 — 스마트폰에 모델 로드하기
-1. *(선택 사항 — +1.5 ~ +2.5 GiB 추가 RAM 확보!)* **Models → Engine → Purge background RAM**을 탭하거나, USB로 다음 명령을 실행합니다:
+### 1단계 — 스마트폰(또는 Tarkh Desktop 원격)에서 원클릭 턴키 Tarkh v2.0 번들 불러오기
+1. *(12 GB 스마트폰 선택 권장)* **모델 → 고급 → 휴대폰 메모리 → 백그라운드 RAM 정리**를 누르거나 USB 연결 상태에서 아래 명령을 실행합니다:
    ```bash
    ./bin/tarkh-usb-boost.sh --aggressive
    ```
-2. 원하는 `v1.3.0` 모델을 로드합니다(**Models → Gallery**에서 다운로드하거나 `/Android/media/dev.quanta.quanta_app/models/`에 제로 카피로 복사):
-   - **`Nanbeige4.3-3B Tarkh Boost`** (`2.46 GiB`, `0%` 프루닝, `80.4%` macro, `nanbeige43-dflash2-q4.pack` 적용 시 S24U에서 **`19.9 tok/s`**).
-   - **`Qwen4-35B-A3B 256E-Unpruned-v2`** (`15.42 GiB` / `--vk-lock` 고정 `6.06 GiB`, `8.9/10`, `246 MiB` Dec-7 `SymQ2` MTP 적용 시 **`10.91–15.08 tok/s`**).
-   - **`MiniCPM5-15B-A2.5B 160E-Hybrid8L-1KChat-v13PV`** (`5.74 GiB`, 스왑 `0`, 단문 **`24.13 tok/s`** / **`16K` 구간 `15.69 tok/s`**).
-   - **`Inkling-2-Mini v3-Turbo`** (`3.17 GiB`, **`4K` 구간 `28.5 tok/s`** / **`128K` 구간 `19.3 tok/s`**).
-3. 스마트폰에서 **Models → Share(모델 → 공유)**를 열어 영구 API 키를 복사하고 **USB-C** 또는 **Bluetooth**를 선택합니다.
+2. 스마트폰의 **모델 → 카탈로그** 또는 **Tarkh Desktop** 내 **USB-C 원격 브리지**에서 원하는 **원클릭 턴키 Tarkh v2.0 번들**을 설치·로드하세요(`TARKH-MFlashKV-Edge v2`가 `256K`까지 `0-ULP` 동등성과 `-84.1%`~`-90.3%` KV RAM 절감으로 **100% 자동 활성화**됩니다):
+   - **`Qwen4-35B-A3B-Tarkh-v2`** (`8.79 GiB` `.tarkh` + `5.07 GiB` `pread` PLE + `0.14 GiB` `DFLASH-2` ML-24K + **`0.57 GiB` Lazy Vision `mmproj`**, 첫 이미지 전 `0 ms`/`0 MiB` 유휴) — 팬 쿨링 S24 Ultra: `0.5K` **`69.8 | 22.0 t/s`**, `16K` **`66.6 | 19.5`**, `64K` **`60.6 | 17.4`**, `128K` **`59.9 | 17.0 t/s`** (`-85.0%` KV), **`256K` `49.9 | 11.2 t/s`** (`-88.5%` / `-2.0 GiB` KV), 라이브 JSON **`28.4 t/s`** / 코드 **`22.7 t/s`**, `15/16 (93.8%)` 도구 호출, `GSM8K-50 94.0%`.
+   - **`MiniCPM5-15B-A2.5B-Tarkh-v2`** (`4.04 GiB` + `0.03 GiB` `EAGLE-3` Tree-5) — `0.5K` **`136.8(pk) / 79.0 | 41.5 (39.9) t/s`**, `16K` **`87.8 | 49.3 t/s`**, `64K` **`63.5 | 32.8 t/s`**, `128K` **`46.8 | 11.7 t/s`** (`-84.1%` KV), **`256K` `28.6 | 8.2 t/s`** (`-87.6%` / `-2.73 GiB` KV).
+   - **`Inkling-2-Mini-Tarkh-v2`** (`6.63 GiB` + `0.21 GiB` `DFLASH-2` 16K, 정밀 `K=8`) — `KL 0.135`, `14/16 (87.5%)` 도구 호출, `0.5K` **`22.9 | 23.1 t/s`**, `64K` **`22.7 | 14.9`**, `128K` **`31.9 | 9.9 t/s`** (`-84.4%` KV).
+   - **`Nanbeige4.3-3B-Tarkh-v2`** (`1.65 GiB` + `0.26 GiB` `DFLASH-2` 16K) — `16/16 (100%)` 도구 호출, `0.5K` **`72.3 | 16.0 t/s`**, `128K` **`19.1 | 1.5 t/s`** (`-90.3%` / `-8.84 GiB` KV), 4–6 GB 스마트폰 적합.
 
----
-
-### 모드 1 — USB-C (Web UI + OpenAI API + 모델 갤러리)
-
-```bash
-# 일회성 USB 터널 연결 (자동 재연결이 필요하면 ./bin/tarkh-usb-connect.sh 8080 사용)
-adb -d forward tcp:8080 tcp:8080
-
-# 아무 브라우저에서 무설치 Web UI 및 모델 갤러리 열기:
-#   http://127.0.0.1:8080/
-
-# OpenAI API 직접 확인:
-curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <API_KEY>"
-```
-
----
-
-### 모드 2 — `tarkh-desktop v1.3.1` (순수 Rust 헤비 클라이언트, `700 KB`)
-
-스마트폰에 직접 연결되는 초경량 스위스 모노크롬 데스크톱 워크스페이스를 실행합니다(실시간 **`⚡ KV Cache %`** 텔레메트리, `@file` 컨텍스트 고정, Think OFF 기본값 및 라이트/다크 테마 지원):
-
-```bash
-./tarkh-desktop-linux-x86_64 \
-  --workspace /path/to/your/project \
-  --backend http://127.0.0.1:8080 \
-  --api-key "<PERSISTENT_API_KEY>"
-```
+### 2단계 — 원탭 USB-C 페어링으로 PC 연결 (권장)
+1. **USB 디버깅**을 한 번 활성화한 Android 스마트폰을 USB-C로 PC에 연결하고 **`tarkh-desktop`**을 실행합니다:
+   ```bash
+   ./tarkh-desktop --backend http://127.0.0.1:8080 --mode usb
+   ```
+2. Tarkh Desktop에서 **폰 페어링**을 클릭합니다 (`POST /tarkh/pair/request`).
+3. 스마트폰 화면에 6자리 확인 코드가 표시됩니다:
+   **`<PC name>의 연결을 허용할까요? 코드: 123-456` `[허용]` `[거부]`**
+4. **허용**을 누르면 PC 전용 256비트 Bearer 토큰이 발급되어 데스크톱 클라이언트에 1회 전달됩니다. **모델 → PC 연결 (USB-C)**에서 개별 PC를 철회하거나 **`모두 철회`**를 언제든 실행할 수 있습니다.
 
 <p align="center">
-  <a href="../../../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4"><img src="../../../docs/screenshots/v13-tarkh-desktop-dark.png" width="88%" alt="USB-C로 연결된 Tarkh Desktop v1.3.0 옵시디언 다크 모드 및 실시간 KV Cache 텔레메트리" /></a><br/>
-  <sub><b>USB-C로 연결된 Tarkh Desktop `v1.3.0`</b> — 실시간 <code>⚡ KV Cache %</code> 텔레메트리 + 코드 워크스페이스 · <a href="../../../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4">1.0× MP4 보기</a></sub>
+  <img src="../../assets/screenshots/i18n/desktop-ko-live.png" width="90%" alt="실시간 진단 콕핏이 포함된 USB-C 연결 Tarkh Desktop v2.0 (한국어)" />
 </p>
 
----
+### 수동 USB-C 터널 (브라우저 웹 UI 또는 직접 `curl`)
+```bash
+# USB-C로 8080 포트 포워딩 (자동 재연결은 ./bin/tarkh-usb-connect.sh 8080 사용)
+adb -d forward tcp:8080 tcp:8080
 
-### 모드 3 — Bluetooth Classic SPP / RFCOMM (`TKBT` v1) — 스마트폰 ↔ 태블릿 및 스마트폰 ↔ PC
+# 브라우저에서 무설치 웹 UI 열기:
+#   http://127.0.0.1:8080/
 
-기차, 비행기 또는 네트워크가 제한된 환경에서도 완전 오프라인으로 작동하며, 스마트폰을 USB-PD로 고속 충전하면서 **배터리 소모를 최소화**합니다:
-
-#### 스마트폰 ↔ Android 태블릿 (Tarkh Continuity)
-1. Android Bluetooth 설정에서 스마트폰과 태블릿을 한 번만 페어링합니다.
-2. **스마트폰**(연산 호스트)에서: **Continuity(`⇄`)** 아이콘 → **`Host`** → **Bluetooth / BLE 켜기**.
-3. **태블릿**(클라이언트)에서: **Continuity(`⇄`)** → **`Client`** → 내 스마트폰 선택(또는 페어링 QR 스캔). 이제 태블릿에서 보내는 모든 채팅 메시지가 스마트폰의 로컬 엔진에서 실행되어 암호화된 Bluetooth를 통해 실시간 스트리밍됩니다! 언제든 **Use local(로컬 사용)**을 탭하면 태블릿 자체 실행으로 전환됩니다.
-
-#### 스마트폰 ↔ PC / 노트북 / Raspberry Pi (`bin/tarkh-bridge.py`)
-1. OS Bluetooth 설정에서 스마트폰과 컴퓨터를 한 번만 페어링합니다.
-2. 스마트폰에서: **Models → Share → Bluetooth**를 열고 **Bluetooth RFCOMM Bridge**를 켭니다(필요시 **Make visible (Pair PC)** 탭).
-3. PC에서 실행합니다(서드파티 의존성 제로 — 순수 Python 3.9+ 표준 라이브러리 사용, Linux에서는 최신 BlueZ 5 D-Bus `ProfileManager1` 사용):
-   ```bash
-   python3 bin/tarkh-bridge.py --bt auto --port 8080
-   # 또는 스마트폰의 Bluetooth MAC 주소를 직접 지정:
-   python3 bin/tarkh-bridge.py --bt AA:BB:CC:DD:EE:FF --port 8080
-   ```
-4. **Web UI (`http://127.0.0.1:8080/`)**와 **OpenAI API (`http://127.0.0.1:8080/v1`)** 모두 다중화된 `TKBT` v1 프레임 스트림 위에서 동일하게 동작합니다(`python3 bin/tarkh-bridge.py --self-test`).
+# Bearer 토큰으로 OpenAI API 직접 검증:
+curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <PAIRING_TOKEN>"
+```
 
 ---
 
-## OpenCode 연결하기 (VS Code 통합 터미널 또는 CLI)
+## 3. 블루투스 Classic SPP / RFCOMM (`TKBT` v1) — 폰 ↔ 태블릿 & 폰 ↔ PC
 
-> **모바일 속도 향상 팁 (`v1.3.0` 네이티브 Tool Calling):** `"tool_call": true`와 핵심 도구(`shell`, `write`, `read`, `edit`, `webfetch`)만 활성화한 경량 `"tarkh-builder"` 에이전트를 정의하면, 완전한 자율 도구 실행 기능을 유지하면서도 프롬프트 오버헤드를 **약 `7×` 줄일 수 있습니다**! (또는 **Models → Share** 내부에서 **OpenCode**를 탭해 미리 채워진 JSON을 바로 복사할 수 있습니다.)
+열차, 비행기, 제한된 Wi-Fi 환경에서도 최소 배터리 소모로 100% 오프라인 동작합니다:
 
-`~/.config/opencode/opencode.json`에 `tarkh-phone`을 추가하세요:
+- **폰 ↔ Android 태블릿 (Tarkh Continuity)**: Android 블루투스 설정에서 1회 페어링 → 폰에서 **연속성 (`⇄`) → `Host`** → 태블릿에서 **연속성 (`⇄`) → `Client`**를 눌러 폰을 선택(또는 페어링 QR 스캔)합니다. 언제든 **로컬 사용**으로 전환할 수 있습니다.
+- **폰 ↔ PC / 노트북 / Raspberry Pi (`bin/tarkh-bridge.py`)**: OS 블루투스 설정에서 1회 페어링 → 폰에서 **블루투스 RFCOMM 브리지 ON** → PC에서 실행(순수 Python 3 표준 라이브러리):
+  ```bash
+  python3 bin/tarkh-bridge.py --bt auto --port 8080
+  ```
 
+---
+
+## 4. 코딩 에이전트 연결 (`OpenCode`, `Claude Code`, `Cline / Roo`)
+
+> **팁:** 스마트폰의 **모델 → PC 연결 (USB-C)**(또는 Tarkh Desktop의 **서버 & IDE**)에서 완성된 설정을 원탭으로 복사할 수 있습니다. 장시간 데스크 작업 시 [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)(80% USB-C 바이패스 충전 + 화면 끄기)를 참고하세요.
+
+### OpenCode (`~/.config/opencode/opencode.json`)
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
@@ -120,65 +89,36 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <API_KEY>"
       "name": "Tarkh Phone Compute",
       "options": {
         "baseURL": "http://127.0.0.1:8080/v1",
-        "apiKey": "<PERSISTENT_API_KEY>"
+        "apiKey": "<PAIRING_TOKEN>"
       },
       "models": {
         "quanta-local": {
-          "name": "Tarkh On-Device Engine",
+          "name": "Tarkh v2.0 On-Device Engine (MFlashKV-Edge v2)",
           "tool_call": true,
-          "limit": { "context": 16384, "output": 4096 }
+          "limit": { "context": 262144, "output": 4096 }
         }
-      }
-    }
-  },
-  "agent": {
-    "tarkh-builder": {
-      "description": "Lean autonomous coding agent powered by Tarkh (USB-C / Bluetooth)",
-      "mode": "primary",
-      "model": "tarkh-phone/quanta-local",
-      "prompt": "You are Tarkh, an expert coding agent running locally on a smartphone. Use tools concisely and write clean, complete code.",
-      "tools": {
-        "*": false,
-        "shell": true,
-        "bash": true,
-        "read": true,
-        "write": true,
-        "edit": true,
-        "webfetch": true
       }
     }
   }
 }
 ```
 
-```bash
-opencode --agent tarkh-builder
-```
-
----
-
-## Claude Code, Cline, Roo Code, Aider 또는 Continue.dev 연결하기
-
+### Claude Code / Cline / Roo Code / Aider
 ```bash
 export OPENAI_BASE_URL="http://127.0.0.1:8080/v1"
-export OPENAI_API_KEY="<PERSISTENT_API_KEY>"
+export OPENAI_API_KEY="<PAIRING_TOKEN>"
 export OPENAI_MODEL="quanta-local"
-```
 
-**Claude Code** 연결 (로컬 LiteLLM 브리지 사용):
-```bash
-litellm --model openai/quanta-local \
-  --api_base "$OPENAI_BASE_URL" \
-  --api_key "$OPENAI_API_KEY" \
-  --port 4000
-
+# 로컬 LiteLLM 브리지를 통한 Claude Code 연결:
+litellm --model openai/quanta-local --api_base "$OPENAI_BASE_URL" --api_key "$OPENAI_API_KEY" --port 4000
 ANTHROPIC_BASE_URL=http://127.0.0.1:4000 claude
 ```
 
 ---
 
-## 보안 아키텍처
+## 5. 보안 아키텍처
 
-- **`quanta_core`는 외부 공개 소켓을 절대 열지 않습니다**: 항상 `127.0.0.1:8080`에만 바인딩되며, 모든 `/v1/*` 요청에서 `Authorization: Bearer <tk-...>` 헤더를 필수 검증합니다.
-- **Bluetooth RFCOMM 브리지는 선택형(opt-in)입니다**: OS 수준의 암호화된 Bluetooth 페어링(Android 12+에서 `BLUETOOTH_CONNECT` 권한 필요)을 요구하며, 종단 간 Bearer API 키를 일관되게 강제 검증합니다.
-- **Stop sharing(공유 중지)**을 탭하거나, 모델을 언로드하거나, Tarkh를 종료하면 모든 원격 브리지가 자동으로 즉시 종료됩니다.
+- **루프백 전용 엔진 + 필수 Bearer 인증**: `quanta_core`는 오직 `127.0.0.1:8080`에만 바인딩되며 모든 요청에 `Authorization: Bearer <token>`을 요구합니다.
+- **PC별 철회 가능한 페어링 토큰**: 페어링된 각 데스크톱은 스마트폰 화면의 6자리 명시적 승인 후 전용 256비트 토큰을 받으며, PC 철회 시 즉시 무효화됩니다.
+- **암호화 블루투스 브리지**: 명시적 활성화(opt-in) 전용이며 OS 수준 블루투스 페어링(`BLUETOOTH_CONNECT`)과 종단간 Bearer 인증을 강제합니다.
+- **깔끔한 종료 & Desktop 정리**: **공유 중지**, 모델 언로드 또는 Tarkh Desktop 종료 시 모든 USB-C/블루투스 브리지와 관리 하위 프로세스가 고아 프로세스나 잔여 잠금 없이 깔끔하게 종료됩니다. *(참고: 대화형 **Tarkh CLI**는 향후 릴리스에서 **추후 공개 예정(TBA)**입니다.)*

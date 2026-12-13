@@ -1,0 +1,121 @@
+<svg xml:lang="de" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 744" width="1240" height="744">
+  <defs>
+    <pattern id="grid24" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.8" opacity="0.65"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+  <rect width="1240" height="744" rx="18" fill="#F7F8FA"/>
+  <rect width="1240" height="744" rx="18" fill="url(#grid24)"/>
+  <rect x="0.75" y="0.75" width="1238.5" height="742.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
+  <rect x="32" y="22" width="469" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="48" cy="36" r="4.2" fill="#2D6A4F"/>
+  <text x="60" y="40" fill="#18181B" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">tarkh v2.0.0 · 16-task tool-calling &amp; referenztreue</text>
+  <rect x="1056" y="22" width="152" height="28" rx="8" fill="#2D6A4F"/>
+  <text x="1132.0" y="40" fill="#FFFFFF" font-size="11.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">EXAKT VOLLVOKAB.</text>
+  <text x="32" y="84" fill="#111111" font-size="26" font-weight="800" letter-spacing="-0.7" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Tarkh v2.0 — 16-Task Tool-Calling vs. Referenz-Ziele</text>
+  <text x="32" y="108" fill="#52525B" font-size="13" font-weight="400" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">BF16 &amp; Unsloth / Bartowski GGUFs als Qualitätsziele · Greedy (temp=0.0) · Native HF-Templates · EN / FR / ZH / JA</text>
+  <rect x="32" y="134" width="576" height="268" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="52" y="164" fill="#111111" font-size="16" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Qwen4-35B-A3B</text>
+  <text x="588" y="164" fill="#71717A" font-size="10.6" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">35B MoE · 0% Pruning (256E) · KL 0.277</text>
+  <line x1="52" y1="178" x2="588" y2="178" stroke="#F1F2F4" stroke-width="1.2"/>
+  <text x="52" y="210" fill="#111111" font-size="12" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Tarkh v2.0 (.tarkh)</text>
+  <text x="52" y="224" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">8.79 GiB* · 2.15 bpw</text>
+  <rect x="242" y="200" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="242" y="200" width="210.1" height="20" rx="5" fill="#111111"/>
+  <text x="588" y="214" fill="#111111" font-size="11" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">93.8% (15/16)</text>
+  <text x="52" y="259" fill="#3F3F46" font-size="12" font-weight="500" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">GGUF UD-IQ2_XXS</text>
+  <text x="52" y="273" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">23.4 GB · Unsloth Ref</text>
+  <rect x="242" y="249" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="242" y="249" width="210.1" height="20" rx="5" fill="#A1A1AA"/>
+  <text x="588" y="263" fill="#52525B" font-size="11" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">93.8% (15/16)</text>
+  <text x="52" y="308" fill="#3F3F46" font-size="12" font-weight="500" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">GGUF UD-Q4_K_M</text>
+  <text x="52" y="322" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">35.2 GB · Unsloth Ref</text>
+  <rect x="242" y="298" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="242" y="298" width="224.0" height="20" rx="5" fill="#A1A1AA"/>
+  <text x="588" y="312" fill="#52525B" font-size="11" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">100.0% (16/16)</text>
+  <rect x="48" y="358" width="544" height="30" rx="8" fill="#F4F4F5"/>
+  <circle cx="60" cy="373" r="3.4" fill="#2D6A4F"/>
+  <text x="71" y="377" fill="#18181B" font-size="11" font-weight="600" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Erreicht UD-IQ2_XXS (15/16) bei -62% RAM · dPPL +3.71% vs BF16</text>
+  <rect x="632" y="134" width="576" height="268" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="652" y="164" fill="#111111" font-size="16" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Inkling-2-Mini</text>
+  <text x="1188" y="164" fill="#71717A" font-size="10.6" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">26.1B 3-Loop 48L · KL 0.135 · 0% JSON-Flip</text>
+  <line x1="652" y1="178" x2="1188" y2="178" stroke="#F1F2F4" stroke-width="1.2"/>
+  <text x="652" y="210" fill="#111111" font-size="12" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Tarkh v2.0 (.tarkh)</text>
+  <text x="652" y="224" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">6.63 GiB · 2.18 bpw</text>
+  <rect x="842" y="200" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="842" y="200" width="196.0" height="20" rx="5" fill="#111111"/>
+  <text x="1188" y="214" fill="#111111" font-size="11" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">87.5% (14/16)</text>
+  <text x="652" y="259" fill="#3F3F46" font-size="12" font-weight="500" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">GGUF UD-IQ2_XXS</text>
+  <text x="652" y="273" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">8.49 GB · Unsloth Ref</text>
+  <rect x="842" y="249" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="842" y="249" width="168.0" height="20" rx="5" fill="#A1A1AA"/>
+  <text x="1188" y="263" fill="#52525B" font-size="11" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">75.0% (12/16)</text>
+  <text x="652" y="308" fill="#3F3F46" font-size="12" font-weight="500" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">GGUF UD-Q4_K_M</text>
+  <text x="652" y="322" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">16.61 GB · Unsloth Ref</text>
+  <rect x="842" y="298" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="842" y="298" width="210.1" height="20" rx="5" fill="#A1A1AA"/>
+  <text x="1188" y="312" fill="#52525B" font-size="11" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">93.8% (15/16)</text>
+  <rect x="648" y="358" width="544" height="30" rx="8" fill="#F4F4F5"/>
+  <circle cx="660" cy="373" r="3.4" fill="#2D6A4F"/>
+  <text x="671" y="377" fill="#18181B" font-size="11" font-weight="600" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">14/16 bei 6.63 GiB (-60% vs Q4_K_M 15/16) · Komp. UD-IQ2_XXS (8.49 GB): 12/16</text>
+  <rect x="32" y="420" width="576" height="268" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="52" y="450" fill="#111111" font-size="16" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">MiniCPM5-15B-A2.5B</text>
+  <text x="588" y="450" fill="#71717A" font-size="10.6" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">15B MoE · 0% Pruning (160E) · KL 0.230</text>
+  <line x1="52" y1="464" x2="588" y2="464" stroke="#F1F2F4" stroke-width="1.2"/>
+  <text x="52" y="488" fill="#111111" font-size="12" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Tarkh v2.0 (.tarkh)</text>
+  <text x="52" y="502" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">4.04 GiB · 2.31 bpw</text>
+  <rect x="242" y="478" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="242" y="478" width="168.0" height="20" rx="5" fill="#111111"/>
+  <text x="588" y="492" fill="#111111" font-size="11" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">75.0% (12/16)</text>
+  <text x="52" y="527" fill="#3F3F46" font-size="12" font-weight="500" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">GGUF IQ2_M</text>
+  <text x="52" y="541" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">5.81 GB · Bartowski Ref</text>
+  <rect x="242" y="517" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="242" y="517" width="168.0" height="20" rx="5" fill="#A1A1AA"/>
+  <text x="588" y="531" fill="#52525B" font-size="11" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">75.0% (12/16)</text>
+  <text x="52" y="566" fill="#3F3F46" font-size="12" font-weight="500" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">GGUF Q2_K</text>
+  <text x="52" y="580" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">6.01 GB · Bartowski Ref</text>
+  <rect x="242" y="556" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="242" y="556" width="196.0" height="20" rx="5" fill="#A1A1AA"/>
+  <text x="588" y="570" fill="#52525B" font-size="11" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">87.5% (14/16)</text>
+  <text x="52" y="605" fill="#3F3F46" font-size="12" font-weight="500" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">GGUF Q4_K_M</text>
+  <text x="52" y="619" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">9.12 GB · OpenBMB Ref</text>
+  <rect x="242" y="595" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="242" y="595" width="196.0" height="20" rx="5" fill="#A1A1AA"/>
+  <text x="588" y="609" fill="#52525B" font-size="11" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">87.5% (14/16)</text>
+  <rect x="48" y="644" width="544" height="30" rx="8" fill="#F4F4F5"/>
+  <circle cx="60" cy="659" r="3.4" fill="#2D6A4F"/>
+  <text x="71" y="663" fill="#18181B" font-size="11" font-weight="600" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Erreicht IQ2_M (12/16, 92.3% JSON, 100% Enth.) bei -30% · KL 0.230 vs BF16</text>
+  <rect x="632" y="420" width="576" height="268" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="652" y="450" fill="#111111" font-size="16" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Nanbeige4.3-3B</text>
+  <text x="1188" y="450" fill="#71717A" font-size="10.6" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">4.17B 2-Loop 44L Dense · dPPL +0.79%</text>
+  <line x1="652" y1="464" x2="1188" y2="464" stroke="#F1F2F4" stroke-width="1.2"/>
+  <text x="652" y="488" fill="#111111" font-size="12" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Tarkh v2.0 (.tarkh)</text>
+  <text x="652" y="502" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">1.65 GiB · 3.40 bpw</text>
+  <rect x="842" y="478" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="842" y="478" width="224.0" height="20" rx="5" fill="#111111"/>
+  <text x="1188" y="492" fill="#111111" font-size="11" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">100.0% (16/16)</text>
+  <text x="652" y="527" fill="#3F3F46" font-size="12" font-weight="500" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">GGUF Q3_K_M</text>
+  <text x="652" y="541" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">2.17 GB · Community Ref</text>
+  <rect x="842" y="517" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="842" y="517" width="196.0" height="20" rx="5" fill="#A1A1AA"/>
+  <text x="1188" y="531" fill="#52525B" font-size="11" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">87.5% (14/16)</text>
+  <text x="652" y="566" fill="#3F3F46" font-size="12" font-weight="500" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">GGUF Q4_K_M</text>
+  <text x="652" y="580" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">2.79 GB · Nanbeige Ref</text>
+  <rect x="842" y="556" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="842" y="556" width="210.1" height="20" rx="5" fill="#A1A1AA"/>
+  <text x="1188" y="570" fill="#52525B" font-size="11" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">93.8% (15/16)</text>
+  <text x="652" y="605" fill="#3F3F46" font-size="12" font-weight="500" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Original BF16</text>
+  <text x="652" y="619" fill="#71717A" font-size="10.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">8.30 GB · Volle Präz.</text>
+  <rect x="842" y="595" width="224" height="20" rx="5" fill="#F4F4F5"/>
+  <rect x="842" y="595" width="210.1" height="20" rx="5" fill="#A1A1AA"/>
+  <text x="1188" y="609" fill="#52525B" font-size="11" font-weight="500" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">93.8% (15/16)</text>
+  <rect x="648" y="644" width="544" height="30" rx="8" fill="#F4F4F5"/>
+  <circle cx="660" cy="659" r="3.4" fill="#2D6A4F"/>
+  <text x="671" y="663" fill="#18181B" font-size="11" font-weight="600" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">16/16 (100%) bei 1.65 GiB (-37% vs Q4_K_M 15/16, -80% vs BF16 15/16) · +0.79% dPPL</text>
+  <line x1="32" y1="700" x2="1208" y2="700" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="32" y="726" fill="#71717A" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">*Qwen4: 8.79 GiB Haupt + 5.07 GiB pread PLE · Community-GGUFs auf llama.cpp CUDA als Referenzziele</text>
+  <text x="1208" y="726" fill="#52525B" font-size="11.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Ruben Torney · rubentorney.com</text>
+</svg>

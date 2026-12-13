@@ -1,141 +1,125 @@
-# Raspberry Pi 上での Tarkh（Pi 5 ネイティブ 16 GB + Pi 4 / Pi 3 / Pi 2 / Zero 2 W クライアント）
+# Raspberry Pi 5 で動かす Tarkh v2.0（`8 GB` & `16 GB` ネイティブ実行 + Pi 4 / 3 / Zero 2 W ゲートウェイ）
 
-**16 GB Raspberry Pi 5** 上で **`Qwen4-35B-A3B`（`0%` プルーニング `256E-Unpruned`）を最大 `15.20 tok/s`**、**`Nanbeige4.3-3B Tarkh Boost`（`44L` ループ + DFlash2）を `6.61 tok/s`** でネイティブ実行できます。あるいは、あらゆる Raspberry Pi（`512 MB` の Pi Zero 2 W まで対応）を、**USB-C** または **Bluetooth Classic SPP** 経由で Tarkh スマートフォンから計算資源の供給を受ける **24/7 ヘッドレス LAN AI ワークスペース＆ OpenAI ゲートウェイ** として活用できます。
+**Raspberry Pi 5（`8 GB` または `16 GB`、4× ARM Cortex-A76 `DOTPROD` @ `2.4 GHz`）** 上で、**Tarkh v2.0** ネイティブ `.tarkh`（`TARKH001`、エキスパート剪定 `0%`、厳密全語彙、**設定不要の自動 `TARKH-MFlashKV-Edge v2`**）をローカル実行できます。**Qwen4-35B-A3B（256E 剪定なし）** は **`128K` コンテキストで KV RAM わずか `70.6 MiB`（スワップ `0`）のまま `7.96 t/s` JSON** を叩き出し、ライブ Desktop では **`pp 21.6 t/s`・`10.58 t/s` 要約** を記録。**MiniCPM5-15B-A2.5B** は持続 **`17.84 tok/s`**（ライブ Desktop **`9.32 t/s` フラット**）を達成します。さらに旧型 Raspberry Pi（`512 MB` の Pi Zero 2 W まで対応）を、Tarkh スマホから **USB-C** または **Bluetooth** で駆動する **24 時間稼働ヘッドレス LAN AI ワークスペース & OpenAI ゲートウェイ**（**`256K` リモートコンテキスト**・**クリーン終了処理**対応）に変えることもできます。
 
 <p align="center">
-  <a href="../../../docs/screenshots/tarkh-pi5-qwen4-v6-live-1x.mp4">
-    <img src="../../../docs/screenshots/tarkh-pi5-qwen4-v6-preview.png" width="76%" alt="Raspberry Pi 5 16GB で 0% プルーニング Qwen4-35B-A3B を 14.41 tok/s でライブストリーミングする様子（quanta_core v6.3）" />
-  </a><br/>
-  <sub><b>Raspberry Pi 5（16 GB）· 1.0× ライブ SSE キャプチャ</b> — <code>Qwen4-35B-A3B 256E-Unpruned</code> + ネイティブ MTP がライブ HTTP SSE で <code>14.41 tok/s</code> ストリーミング（TTFT <code>0.32 s</code>、MTP 受容率 <code>77.5%</code>、CLI ピーク <code>15.20 tok/s</code>、スワップ <code>0</code>、<code>2400 MHz</code>） · <a href="../../../docs/screenshots/tarkh-pi5-qwen4-v6-live-1x.mp4">1.0× テレメトリ MP4 を再生</a></sub>
+  <img src="../../../reports/v2/i18n/ja/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Tarkh v2.0 Raspberry Pi 5 および Galaxy S24 Ultra マルチコンテキスト速度ベンチマーク" />
 </p>
 
 ---
 
-## 対応ボードとプリビルド済み静的バイナリ（`v1.3.0`）
+## 1. Raspberry Pi 5 `8 GB` 対 `16 GB` 互換性ガイド
 
-`tarkh-desktop v1.3.1` は Pure Rust `std`（外部クレートゼロ）で記述されており、ライブ **`⚡ KV Cache %`** テレメトリを備えつつ glibc バージョン依存のない **100% 静的 musl `<700 KB` バイナリ（約 `6 MiB RSS`）** にコンパイルされます：
+Tarkh v2.0 は **Quanta ホットエキスパート RAM プール** と **`TARKH-MFlashKV-Edge v2`**（`Block-16 BinKV-Q4` + `4 KiB` アライン非リンク退避 + **Lazy Geometric KV**、`0-ULP` ビット厳密）によりボードの実 `MemAvailable` へ自動適応します——**CLI フラグは一切不要です**：
 
-| Raspberry Pi OS | アーキテクチャ | プリビルドバイナリ | サイズ |
-|---|---|---|---:|
-| **64-bit**（Pi 5、Pi 4、Pi 3、Zero 2 W） | `aarch64` | `tarkh-desktop-linux-aarch64` | `684 KB` |
-| **32-bit**（Pi 2、Pi 3、Pi 4、Zero 2 W） | `armv7l` | `tarkh-desktop-linux-armv7` | `659 KB` |
-| **ブリッジ（全 Pi 対応）** | Pure Python 3 | `bin/tarkh-bridge.py` (`tarkh-bridge`) | `69 KB` |
+| ボード | 推奨 Tarkh v2.0 `.tarkh` 主力モデル | メモリ動作 | ハイライト |
+|---|---|---|---|
+| **Raspberry Pi 5（`8 GB`）** | **`MiniCPM5-15B-A2.5B-Tarkh-v2`**（`4.04 GiB`）· **`Nanbeige4.3-3B-Tarkh-v2`**（`1.65 GiB`） | MiniCPM5 と Nanbeige は **100% RAM 常駐**（スワップ `0`）；自動 **Quanta ホットエキスパート RAM プール** + **`TARKH-MFlashKV-Edge v2`**（KV RAM `-84%` 〜 `-90.3%`）により `Inkling-2-Mini`（`6.63 GiB`）や `Qwen4-35B`（`8.79 GiB`）も OOM スラッシングなしで安全稼働 | **`12.04–17.84 t/s`**（`MiniCPM5`）· **`9.32 t/s`** フラット実機 Desktop · **`16/16`** ツール呼出（`Nanbeige`） |
+| **Raspberry Pi 5（`16 GB`）** | **全 4 凍結主力モデル対応**：**`Qwen4-35B-A3B`**（`8.79 GiB` + `5.07 GiB` PLE + `0.14 GiB` `DFLASH-2` + `0.57 GiB` Lazy Vision `mmproj`）、**`Inkling-2-Mini`**（`6.63 GiB`）、**`MiniCPM5-15B`**（`4.04 GiB`）、**`Nanbeige4.3-3B`**（`1.65 GiB`） | **100% RAM 常駐**（スワップ `0`、Quanta プール自動バイパス）+ 自動 **`TARKH-MFlashKV-Edge v2`** + NVMe/SD `.kvcache` プレフィックスキャッシュ（**`34.9 ms` 復元**、TTFT `49.2×` 高速化） | **`Qwen4-35B`**：**`7.96 t/s` JSON @ `128K`（`kv 70.6 MiB`、スワップ `0`）** · `pp 21.6 t/s`、**`10.58 t/s`** ライブ要約 · `128K` まで `pp 20.9` フラット · Prompt-Lookup **`19.93 t/s`**（`+87.5%`） |
+| **Pi 4 / Pi 3 / Pi 2 / Zero 2 W** | ヘッドレス **`tarkh-desktop v2.0`** + `tarkh-bridge` クライアント（Tarkh スマホと USB-C / Bluetooth 接続） | `< 6 MiB` RSS（`1.7 MiB` 静的 musl Rust バイナリ）· クリーン終了処理 | スマホ駆動のフル Web UI + `256K` リモートコンテキスト + LAN OpenAI ゲートウェイ（`:4173` / `:8081`） |
 
 ---
 
-## オプション A — Raspberry Pi 5（16 GB）での `Qwen4-35B-A3B` & `Nanbeige4.3-3B` ネイティブローカル推論
+## 2. 検証済み Raspberry Pi 5 ベンチマーク（`Tarkh v2.0`、`Cortex-A76 2.4 GHz`、`4T DOTPROD`）
 
-**16 GB Raspberry Pi 5**（4× ARM Cortex-A76 `armv8.2-a+fp16+dotprod` @ `2.4 GHz`、`performance` ガバナー）上で、**`quanta_core`** と `tarkh-desktop v1.3.1` を直接コンパイルして実行します — **スマートフォンも Bluetooth も不要です**：
+### A. 実機 Tarkh Desktop ストリーミング & `MFlashKV-Edge v2`（`128K`）
 
+| モデル（剪定 `0%` `.tarkh`） | 検証済みライブ & `MFlashKV-Edge v2` スループット | 備考 |
+|---|---|---|
+| **`Qwen4-35B-A3B-Tarkh-v2`**（`8.79 GiB*`） | **`128K` `MFlashKV-Edge v2`：`7.96 t/s` JSON（`kv 70.6 MiB`、スワップ `0`）** · ライブ Desktop **`pp 21.6 t/s`** / **`10.58 t/s`** 要約 | 剪定 0% 256E · `0-ULP` 一致 · Vault-7 `pread` `95.6×` 削減 · Lazy Vision 起動 `0 ms`/`0 MiB` |
+| **`Qwen4-35B-A3B-Tarkh-v2`**（`K=6 + EMNLP 2026 Eq. 4`） | **`24.00 t/s`** Q1 `pp`（`+48%`）· **`25.53 t/s`** KV-Sum `pp` · **`7.19 t/s`** 純 `B=1` デコード | **`GSM8K-50 = 94.0%`** & **`26/26（100% TC16 + Math10）`** を検証（ナイーブ版 `25/26`） |
+| **`MiniCPM5-15B-A2.5B-Tarkh-v2`**（`4.04 GiB`） | **`9.32 t/s` フラット** | 滑らかなライブ Desktop UI ストリーミング（**8 GB** & **16 GB** Pi 5 の両方に適合！） |
+
+### B. 透明ベンチマーク規約 v2.0 スイート（`temp=0.0`、厳密全語彙、`3/3` Needle）
+
+| 主力モデル（`.tarkh`、剪定 `0%`） | 通常 `B=1` デコード / プリフィル | ロスレス投機ピーク / 持続 | マルチコンテキスト拡張（`3/3` Needle） | レポート |
+|---|---:|---:|---|---|
+| **`MiniCPM5-15B-A2.5B`**（`4.04 GiB`） | **`12.04 t/s`** · **`pp 45.6`** | **`17.84 t/s`** 持続（`EAGLE-3 Tree-5`、`0 majflt`） | **`4K` tok** @ **`17.84 t/s`**（`pp 31.9`、`3/3` PASS） | — |
+| **`Qwen4-35B-A3B`**（`8.79 GiB*`） | **`6.48 t/s`** *(K=6+Eq.4 `7.19`)* · `pp 24.2` | **`9.93 t/s`** コード / **`9.17 t/s`** JSON（`DF2` / `E3`） | **`128K` tok** @ **`7.96 t/s` JSON**（`kv 70.6 MiB`、スワップ `0`；MFlashKV 前 `4.87 t/s`；**`pp 20.9` 100% フラット**） | [JSON/MD](../../../benchmarks/results/pi5-16gb-qwen4-35b-tarkh-v2-boosted.md) |
+| **`Inkling-2-Mini`**（`6.63 GiB`） | **`5.18 t/s`** · `pp 20.4` | **`5.76 t/s`**（`acc 72%`、`0 majflt`） | `216` tok @ `5.76 t/s`（`3/3` PASS） | — |
+| **`Nanbeige4.3-3B`**（`1.65 GiB`） | **`4.61 t/s`** · `pp 19.3` | **`6.21 t/s`** JSON（`0 majflt`） | **`2,468` tok** @ `2.46 t/s`（`3/3` PASS） | [JSON/MD](../../../benchmarks/results/pi5-16gb-nanbeige43-3b-tarkh-v2-pv-boosted.md) |
+
+- **ロスレス Prompt-Lookup サフィックス照合（コード編集・リファクタリング）**：Raspberry Pi 5 上で **`10.63 → 19.93 tok/s`（`+87.5%`、`100%` ビット厳密）**！
+- **永続 `.kvcache` プレフィックス復元（`TKVC0001`）**：NVMe/SD から **`34.9 ms`** でマルチターン文脈を復元（**TTFT `49.2×` 高速化**、`TARKH-MFlashKV-Edge v2` との `0-ULP` 相互運用を検証済み）。
+- **ネイティブ Qwen4 Lazy Vision（`mmproj-Qwen4-35B-A3B-Q8_0.gguf`、`0.57 GiB`、27L ViT）**：初回画像送信まで **起動・待機 `0 ms` / `0 MiB`**（Pi 5 での `256×256` 画像エンコードは `2.93 s`）。
+
+---
+
+## 3. 方式 A — Raspberry Pi 5（`8 GB` & `16 GB`）ネイティブローカル推論
+
+### ステップ 1 — `quanta_core` をネイティブコンパイル（`Cortex-A76 DOTPROD`）
 ```bash
-# 1. Pi 5 上でネイティブ ARMv8.2+DOTPROD quanta_core（v6.3 エンジン）をコンパイル
-g++ -O3 -flto=auto -ffast-math -fno-finite-math-only -fno-math-errno -std=c++20 \
-  -march=armv8.2-a+fp16+dotprod -mtune=cortex-a76 -fno-plt -pthread -Iquanta_core \
-  quanta_core/main.cpp -o /usr/local/bin/quanta_core
-
-# 2a. ピーク速度重視：0% プルーニング Qwen4-35B-A3B-256E + ネイティブ MTP（CLI ピーク 15.20 tok/s · v6.3）
-quanta_core --server --host 127.0.0.1 --port 8080 --alias Qwen4-35B-A3B-256E-Pi5 \
-  -m Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf \
-  --draft-model mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf \
-  --spec-k 5 --mtp-k 4 --mtp-draft-vocab 16384 --hot-head-tau 4.5 \
-  --moe-layer-k 6,6,6 --moe-top-p 0.90 --moe-k-min 6 \
-  --ram-reserve-mib 11500 --no-tmac --kv-k8v4 --codec latin -t 4 -c 4096
-
-# 2b. または Tier-1 0-ULP ロスレス Qwen4-35B-A3B-256E（フル K=8、最大 11.69 tok/s）
-quanta_core --server --host 127.0.0.1 --port 8080 --alias Qwen4-35B-A3B-256E-Pi5 \
-  -m Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf \
-  --draft-model mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf \
-  --ram-reserve-mib 10240 --no-tmac --kv-k8v4 --codec latin -t 4 -c 4096
-
-# 2c. または Nanbeige4.3-3B Tarkh Boost（44 層ループ、0% プルーニング、2.46 GiB）+ DFlash2（6.61 tok/s、0-ULP）を起動
-quanta_core --server --host 127.0.0.1 --port 8080 --alias Nanbeige4.3-3B-Tarkh-Boost \
-  -m Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf \
-  --dflash2 nanbeige43-dflash2-q4.pack --draft-tap output --spec-k 5 --draft-conf 0.20 \
-  --kv-k8v4 --codec latin -t 4 -c 4096
-
-# 3. Tarkh Desktop v1.3.0 UI + LAN OpenAI ゲートウェイを起動（684 KB 静的 musl バイナリ）
-tarkh-desktop --host 0.0.0.0 --port 4173 --mode quanta --backend http://127.0.0.1:8080 --no-open
+g++ -std=c++20 -O3 -mcpu=cortex-a76 -fno-math-errno -fno-trapping-math \
+  -pthread -Iquanta_core quanta_core/main.cpp -o /usr/local/bin/quanta_core -lm
 ```
 
-Hugging Face から Pi 5 用モデルを直接ダウンロード：
-- **`Qwen4-35B-A3B`（`256E-Unpruned-v2` + `Dec-7 Q40All` MTP）**：[`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF)
-- **`Nanbeige4.3-3B Tarkh Boost`（`Mobile-GSQ-Q4_0` + `nanbeige43-dflash2-q4.pack`）**：[`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF)
+*（ヒント：`echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor` で CPU ガバナを `performance` に設定し、公式 Raspberry Pi Active Cooler の装着を推奨します。）*
+
+### ステップ 2 — Hugging Face から Tarkh v2.0 `.tarkh` 主力モデルを取得
+- **Qwen4-35B-A3B**（`8.79 GiB` + `5.07 GiB` `qwen4_ple.tarkh` + `144 MiB` `DFLASH-2` + 任意 `586 MiB` `mmproj`）：[`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2)
+- **MiniCPM5-15B-A2.5B**（`4.04 GiB` + `29 MiB` `EAGLE-3`、**8 GB & 16 GB** Pi 5 に最適）：[`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2)
+- **Inkling-2-Mini**（`6.63 GiB` + `210 MiB` `DFLASH-2`）：[`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2)
+- **Nanbeige4.3-3B**（`1.65 GiB` + `264 MiB` `DFLASH-2`、`16/16` ツール呼出）：[`RTorney/Nanbeige4.3-3B-Tarkh-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2)
+
+### ステップ 3 — `quanta_core --serve` + `tarkh-desktop v2.0` を起動
+*（`TARKH-MFlashKV-Edge v2` と Quanta ホットエキスパート RAM プールは **100% 自動有効化**されます——KV 退避フラグは不要です！対話型 **Tarkh CLI** は **近日公開 (TBA)** のため、v2.0 では `quanta_core --serve` と `tarkh-desktop` または任意の OpenAI クライアントを組み合わせてご利用ください。）*
+```bash
+# 例 1：MiniCPM5-15B-A2.5B（Pi 5 8 GB・16 GB の両方で 100% RAM 常駐）
+quanta_core --serve --host 127.0.0.1 --port 8080 \
+  --model MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh \
+  --eagle3 minicpm5-15b-eagle3-tarkh-v2.pack \
+  --spec-tree --tree-max-nodes 5 --spec-k 4 \
+  --kv-cache-dir ~/.cache/tarkh-kv -t 4 -c 131072
+
+# 例 2：Qwen4-35B-A3B（Pi 5 16 GB で全 RAM 常駐、8 GB では自動 Quanta Pool + MFlashKV-Edge v2）
+quanta_core --serve --host 127.0.0.1 --port 8080 \
+  --model Qwen4-35B-A3B-Tarkh-v2.tarkh \
+  --ple-file qwen4_ple.tarkh \
+  --dflash2 qwen4-35b-dflash2-tarkh-v2.pack \
+  --kv-cache-dir ~/.cache/tarkh-kv -t 4 -c 131072
+
+# Tarkh Desktop v2.0 を起動（1.7 MiB Pure Rust UI + 1 クリックバンドル + Web 検索 V2 + LAN OpenAI ゲートウェイ）：
+tarkh-desktop --host 0.0.0.0 --port 4173 --gateway-port 8081 \
+  --mode quanta --backend http://127.0.0.1:8080 --no-open
+```
+
+<p align="center">
+  <img src="../../assets/screenshots/i18n/desktop-ja-live.png" width="90%" alt="Raspberry Pi 5 上で動作する Tarkh Desktop v2.0" />
+</p>
+
+- **ワークスペース UI**：`http://raspberrypi.local:4173/`（LAN バインド時は自動生成された `--server-token` で保護）
+- **OpenAI ゲートウェイ**：`http://raspberrypi.local:8081/v1` — **OpenCode、Claude Code、Cline / Roo、Home Assistant** およびあらゆる OpenAI SDK に対応。
 
 ---
 
-### Raspberry Pi 5 実測ベンチマーク（16 GB、`2.4 GHz`、ページフォルト `0`、`throttled=0x0`）
+## 4. 方式 B — 1 コマンド導入ヘッドレスクライアント & LAN ゲートウェイ（Pi 2 / 3 / 4 / 5 / Zero 2 W）
 
-#### 1. `Qwen4-35B-A3B`（`256E-Unpruned`、`0%` プルーニング）— ピーク対決＆ `v6.3` Turbo の高速化
-
-<p align="center">
-  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Raspberry Pi 5 における 0% プルーニング Qwen4-35B-A3B の quanta_core v4 から v6.3 への速度推移" />
-</p>
-
-`v6.3` は `v5`（`TileQ4_K_4r` + `PackedQ2_0` NEON SDOT、2 スイープ DeltaNet WY コミット、ゼロ RAM 融合 `HC=4` ミックス）をベースに、全 344 個の `Q4_0` 密行列にわたる **連続ブロックインターリーブ ARMv8.2 DOTPROD カーネル**、**感度重み付け Flat-6 MoE ルーティング（`--moe-layer-k 6,6,6`）**、**3 段階遅延 `lm_head`（`16K → 64K → 248K`）**、および **完全な HTTP サーバー MTP プロンプト KV 同期 + アクティブスレッドプールスピニング** を追加しています：
-
-| 構成（Pi 5 16 GB 上の `Qwen4-35B-A3B`） | プルーニング | プリフィル | デコード (`tok/s`) | 投機 / 受容率 | RAM (`majflt`) |
-|---|---:|---:|---:|---:|---|
-| **`256E-Unpruned` + `v6.3` MTP（`--spec-k 5 --mtp-k 4 --mtp-draft-vocab 16384 --moe-layer-k 6,6,6`）** | **`0%`** | **`22.51 t/s`** | **`15.20 tok/s`** *(CLI ピーク · `v4` 比 `+95%`)* · **`14.41 tok/s`** *(ライブ SSE)* · **`12.67 tok/s`** *(Python)* | `acc 77.5–87.5%` · `draft 23.6–27.7 ms` | `9.1 GiB` (`0` スワップ) |
-| **`256E-Unpruned` + `v5` MTP Tier-2（`--spec-k 5 --hot-head-tau 4.5 --moe-top-p 0.90 --moe-k-min 6`）** | **`0%`** | `22.35 t/s` | **`13.30 tok/s`** *(CLI)* · **`10.59 tok/s`** *(ライブデスクトップ)* | `acc 84.7%` · `mean 5.21` | `10.0 GiB` (`0` majflt) |
-| **`96E-Turbo` + MTP Tier-2（`--spec-k 5 --hot-head-tau 4.5 --moe-top-p 0.90 --moe-k-min 6`）** | `62.5%` | `23.80 t/s` | **`13.10 tok/s`** | `acc 82.9%` | `3.53 GiB` (`0` majflt) |
-| **`256E-Unpruned` Tier-1 `0-ULP`（`P3_JSON`、フル `K=8`）** | **`0%`** | `20.95 t/s` | **`11.69 tok/s`** *(`v4` 比 `+18.1%`)* | `302.5 ms/rd` | `10.0 GiB` (`0` majflt) |
-| **`256E-Unpruned` Tier-1 `0-ULP`（英語 4 プロンプト平均、フル `K=8`）** | **`0%`** | `22.52 t/s` | **`9.35 tok/s`** *(`v4` `7.78` 比 `+20.2%`)* | `309.6 ms/rd` | `10.0 GiB` (`0` majflt) |
-| **ネイティブ Vision `mmproj-Qwen4-35B-A3B-Q8_0`** (`256×256`, 27L ViT) | — | — | **`2.93 s`** *(`4.64 s` から短縮、`1.58×`)* | — | `+586 MiB` |
-
-#### 2. `Nanbeige4.3-3B`（`22×2=44L` ループ、`0%` プルーニング）— `v4.1` Mobile-GSQ-Q4_0 + DFlash2（`0-ULP` ロスレス）
-
-<p align="center">
-  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Raspberry Pi 5 における Nanbeige4.3-3B Tarkh Boost の実測速度" />
-</p>
-
-| モデル / モード（Pi 5 16 GB 上の `Nanbeige4.3-3B`） | プロンプトプリフィル | デコード (`tok/s`) | 検証時間 / ラウンド | RAM (`majflt`) |
-|---|---:|---:|---:|---|
-| **`Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0 + DFlash2`** (`v4.1`, Code, EMA `spec-k 5`, `0-ULP`) | **`13.68 t/s`** | **`6.61 tok/s`** *(ウォーム, `acc=66.4%`, `v1 B=1` 比 **`3.46×`**)* | **`520.0 ms`** | `2.55 GiB` (`0` majflt, `0.01 s` df2 起動) |
-| **`Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0 + DFlash2`** (`v4.1`, JSON, EMA `spec-k 7`, `0-ULP`) | `13.20 t/s` | **`6.47 tok/s`** *(`acc=65.0%`, `mean_len=4.92`)* | `633.3 ms` | `2.55 GiB` (`0` majflt) |
-| **`Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0 + DFlash2`** (`v4.1`, 高難度散文, EMA `spec-k 7`, `0-ULP`) | `13.71 t/s` | **`4.45 tok/s`** *(ウォーム `acc=40.0%`, 固定 `k=7` 比 **`+66%`**)* | `423–486 ms` | `2.55 GiB` (`0` majflt) |
-| **`Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0`** (`v4.1` `B=1` ベースライン, `148× TileQ4_0_4r`) | `13.60 t/s` | **`2.48 tok/s`** *(`v1` 比 `+29.8%`)* | — | `2.46 GiB` (`0` majflt) |
-
----
-
-## オプション B — 1 コマンドでのクライアント＆ LAN ゲートウェイ導入（Pi 2 / 3 / 4 / 5 / Zero 2 W）
-
-**USB-C**（Pi 上で Bluetooth を無効のままにしたい場合に推奨）または **Bluetooth Classic SPP** を介して Tarkh スマートフォンと接続し、任意の Raspberry Pi を **ヘッドレス LAN OpenAI ゲートウェイ + `tarkh-desktop` ワークスペース** に変えます：
+任意の Raspberry Pi を、Tarkh スマホから **USB-C**（推奨）または **Bluetooth Classic SPP** で駆動する **24 時間 LAN AI ゲートウェイ & `tarkh-desktop` ワークスペース** に変えます：
 
 ```bash
-# USB-C プラグ＆プレイ（スマホを挿すたびに自動再接続；Bluetooth 不要）
+# USB-C プラグ＆プレイ（スマホ接続時に自動再接続・Bluetooth 不要）
 ./bin/install-raspberry-pi.sh --mode usb --host 0.0.0.0 --port 8080 --enable-systemd
 
-# または Bluetooth Classic SPP（BlueZ を明示的に有効化している Pi のみ）
+# または Bluetooth Classic SPP（BlueZ 有効時）
 ./bin/install-raspberry-pi.sh --mode bt --host 0.0.0.0 --port 8080 --enable-systemd
-```
 
-インストール後すぐに動作検証を行います：
-
-```bash
+# インストール確認
 tarkh-bridge --self-test
 tarkh-desktop --self-test
 ```
 
-### USB-C 有線モード（最小レイテンシ＆無線オーバーヘッドゼロ）
-
-Android スマートフォンを Raspberry Pi の任意の USB ポートに接続します（初回のみスマートフォン側で **USB デバッグ** を有効にし、RSA 許可プロンプトを承認してください）：
-
+### 任意の Linux PC から Raspberry Pi 用静的バイナリをクロスビルド
 ```bash
-# 組み込みのゼロバッファリング SSE TCP リレー経由でスマートフォンの計算力を LAN 全体に公開：
-tarkh-bridge --usb --host 0.0.0.0 --port 8080
-
-# Tarkh Desktop UI + LAN OpenAI ゲートウェイを起動：
-tarkh-desktop --host 0.0.0.0 --port 4173 --gateway-port 8081 --backend http://127.0.0.1:8080 --no-open
+./bin/build-desktop-release.sh dist/desktop-v2.0
 ```
+`rustup`（`rustc` + 同梱 `rust-lld`）のみで `x86_64`、`aarch64`（Pi 5/4/3 64-bit）、`armv7`（Pi 2/3/Zero 2 W 32-bit）向けの Pure Rust 静的 musl バイナリ（`~1.7 MiB`、外部クレートゼロ）を生成します。
 
-- **ワークスペース UI**：`http://raspberrypi.local:4173/`
-- **OpenAI API**：`http://raspberrypi.local:8080/v1`（直接ブリッジ）または `http://raspberrypi.local:8081/v1`（ゲートウェイ）
-- **OpenCode、Claude Code、Cline、Home Assistant Extended OpenAI Conversation、curl**、およびあらゆる OpenAI SDK と互換性があります。
+---
 
-### 任意の Linux PC からプリビルド済み静的 Pi バイナリをビルドする
+## 5. Raspberry Pi ベンチマークを共有する
 
+各種 Pi 5 冷却構成・NVMe HAT・8 GB / 16 GB ボード向けの Tarkh v2.0 自動プロファイル較正にご協力ください：
 ```bash
-./bin/build-desktop-release.sh dist/desktop-v1.3.1
+quanta_core --model MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh --bench-report
 ```
-
-必要なのは `rustup`（`rustc` + 同梱 `rust-lld`）のみで、外部の C クロスコンパイルツールチェーンなしに `x86_64`（`700 KB`）、`aarch64`（`684 KB`）、`armv7`（`659 KB`）向けの静的 musl バイナリを生成できます。
+出力された匿名化 JSON を [ハードウェアベンチマーク報告フォーム](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml) へ送信してください。

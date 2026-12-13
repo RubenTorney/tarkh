@@ -1,100 +1,102 @@
-# Tarkh 모바일 앱 가이드 — 설치, 설정 및 일상 활용 (`v1.3.1`)
+# Tarkh 모바일 앱 가이드 — 설치, 설정 및 일상 활용 (`v2.0`)
 
-**Tarkh**는 무의존성 C++20 ARM64 추론 엔진(`quanta_core`, `2.2 MB`)으로 구동되는 100% 프라이빗 오프라인 우선 Android 워크스페이스 앱(`quanta_app/`, **`19.68 MB` 슬림 ARM64 APK**)입니다. **4가지 네이티브 C++20 아키텍처** — **`Nanbeige4.3-3B` (루프 44L)**, **`Qwen4-35B-A3B`**, **`MiniCPM5-15B-A2.5B`**, **`Inkling-2-Mini`** — 와 엄선된 **Tarkh 모바일 에이전트 갤러리**를 클라우드 계정, 텔레메트리, API 키 없이 전적으로 온디바이스에서 실행합니다.
+**Tarkh v2.0**은 100% 프라이빗·오프라인 우선 모바일 AI 워크스페이스(`quanta_app/`, **16개 언어** 네이티브 지원 및 상단 바 즉시 전환)로, 무의존 C++20 ARM64 추론 엔진(`quanta_core` + 독립형 **`.tarkh` (`TARKH001`)** 네이티브 포맷)으로 구동됩니다. 전문가 프루닝 `0%`인 Tarkh v2.0 동결 챔피언 4종 — **`Qwen4-35B-A3B` (`8.79 GiB`)**, **`Inkling-2-Mini` (`6.63 GiB`)**, **`MiniCPM5-15B-A2.5B` (`4.04 GiB`)**, **`Nanbeige4.3-3B` (`1.65 GiB`)** — 을 클라우드 계정, 텔레메트리, API 키 없이 전적으로 기기 내에서 실행합니다.
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.1 모바일 모델 허브" /><br/>
-      <sub><b>RAM 인식 모델 허브</b></sub>
+      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android 라이브 워크스페이스 (English)" /><br/>
+      <sub><b>모바일 라이브 워크스페이스 (EN)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="USB-C 및 Bluetooth를 통한 Tarkh v1.3.1 연산 공유" /><br/>
-      <sub><b>연산 공유 (USB-C &amp; BT)</b></sub>
+      <img src="../../assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android 라이브 워크스페이스 (简体中文)" /><br/>
+      <sub><b>모바일 워크스페이스 (简体中文)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.1 옵시디언 다크 채팅" /><br/>
-      <sub><b>옵시디언 다크 워크스페이스</b></sub>
+      <img src="../../assets/screenshots/mobile-ja-live.png" width="100%" alt="Tarkh v2.0 Android 라이브 워크스페이스 (日本語)" /><br/>
+      <sub><b>모바일 워크스페이스 (日本語)</b></sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## 1. 시스템 요구 사항 및 하드웨어 디스패치
+## 1. RAM별 모델 선택 가이드 & 자동 기기 튜닝
 
-| 등급 | 권장 RAM | 최적의 `v1.3.0` 모델 | 실측 속도 (Galaxy S24 Ultra, `--vk-lock`) |
-|---|---:|---|---:|
-| **4–6 GB 스마트폰** | 4–6 GB | **`Qwen3-0.6B Tarkh Ultra-Hybrid`** (`0.40 GB`, `68.8 TPAI`), **`Tarkh-Slides-0.8B`** (`0.50 GB`, PPTX), **`LFM2.5-1.2B`** (`0.70 GB`), **`Qwen3-1.7B Ultra-Hybrid`** (`0.84–1.05 GB`) | **`22–62 tok/s`** |
-| **8 GB 스마트폰** | 8 GB | **`Nanbeige4.3-3B Tarkh Boost`** (`2.46 GiB`, `80.4%` macro, `100%` Tool-Call) + `DFlash2`, **`Ministral-3-3B`** (`94.0 TPAI`), **`Qwen3-4B Apex`** (`95.5 TPAI`), **`Inkling-2-Mini v3-Turbo`** (`3.17 GiB`, `128K`) | **`19.9 tok/s`** (`Nanbeige + DF2`), **`28.5 tok/s`** (`Inkling`) |
-| **12 GB 플래그십** *(S24 Ultra, SD8 Gen 2/3/Elite)* | 12 GB | **`MiniCPM5-15B-A2.5B 160E Hybrid8L-1KChat`** (`5.74 GiB`, 0% 프루닝), **`Qwen4-35B 96E`** (`4.54 GiB` 고정), 또는 **`Qwen4-35B 256E-Unpruned-v2`** (`15.42 GiB`, 0% 프루닝, `6.06 GiB` Vulkan 고정!) | **`24.1–29.5 tok/s`** (`MiniCPM5`), **`15.9–20.9 tok/s`** (`Qwen4-96E`), **`10.9–15.1 tok/s`** (`Qwen4-256E`) |
-| **16 GB+ 스마트폰 / 태블릿 / Pi 5 (16 GB) / Mac** | 16 GB+ | **`Qwen4-35B 256E-Unpruned-v2`** + **`Dec-7 MTP`**, **`Inkling-2-Mini Prism-Max-K6`** (`7.26 GiB`, 0% 프루닝) | Pi 5 **`15.20 tok/s`** CLI (`14.41` 라이브) · 모바일 `15–30+ tok/s` |
+Tarkh v2.0은 **옵션 플래그가 필요 없는 UX**를 제공합니다. **`TARKH-MFlashKV-Edge v2`**(`Block-16 BinKV-Q4` + `4 KiB` 정렬 네이티브 `f2fs` / `APFS` 비연결 스필, `0-ULP` 비트 정밀), **Lazy Geometric KV**, **Lazy Vision (부팅·유휴 `0 ms` / `0 MiB`)**, **Quanta Hot-Expert RAM Pool**, 무손실 **Prompt-Lookup**, **영구 `.kvcache` 프리픽스 캐싱**, **Adreno 750 Vulkan 하이브리드 프리필**, **적응형 추측 가드**가 깔끔한 **`에코 / 균형 / 최대`** 전력 프로필 아래 **100% 기본 자동 활성화**됩니다.
 
-- **Vulkan KGSL 스왑 불가 UMA RAM 고정(`--vk-lock`)**: 루팅 없이 Android GPU 드라이버의 `HOST_CACHED | HOST_COHERENT` (`DEVICE_LOCAL | HOST_VISIBLE`) 영역에 핫 모델 슬랩(`4.5–6.1 GiB`)을 할당하여 `RssAnon`을 약 95% 줄이고 **`VmSwap = 0.0 MiB`**를 유지하며, 멀티턴 처리량을 **`+31.5%` ~ `+53.4%`** 끌어올리고 TTFT를 **`2.8×–4.5×`** 단축합니다.
-- **자동 Dual-ISA 디스패치**: `libquanta_core.so`(범용 ARMv8.2-A `dotprod+fp16`)와 `libquanta_core_i8mm.so`(ARMv8.6-A `i8mm SMMLA`)를 모두 내장하여 기기에서 안전하게 동작하는 가장 빠른 바이너리를 자동 선택합니다.
-- **ADPF PowerHAL 부스트**: 고성능 코어 워커 스레드를 Android `ADynamicPerformanceHintManager`(`target=10 ms`)에 등록해 최고 클럭을 안정적으로 유지합니다.
+| 기기 RAM 등급 | 권장 Tarkh v2.0 원클릭 턴키 번들 | 번들 구성 & 아키텍처 | 검증된 팬 쿨링 S24 Ultra (`12 GB`, 팬 2×, `배터리 27.0–31.4 °C`, 무설정) |
+|---|---|---|---|
+| **4–6 GB Android & 6 GB iPhone** | **`Nanbeige4.3-3B · Tarkh v2.0`** *(+ 선택형 소형 GGUF 에이전트 `0.40–1.29 GB`)* | **`1.65 GiB`** `.tarkh` (`3.40 bpw`, 4.17B 2×22L 밀집) + `0.26 GiB` `DFLASH-2` 16K | **`16/16 (100%)`** 도구 호출 · `0.5K`: **`pp 72.3 \| tg 16.0 t/s`** (`kv 72.5 MiB`) · `16K`: **`43.1 \| 7.1`** · `64K`: **`27.8 \| 2.8`** · `128K`: **`19.1 \| 1.5 t/s`** (`978.1 vs 10,032 MiB`, **`-90.3%` / `-8.84 GiB`**) |
+| **8 GB Android & 8 GB iPhone** | **`MiniCPM5-15B-A2.5B · Tarkh v2.0`** | **`4.04 GiB`** `.tarkh` (`2.31 bpw`, 15B MoE `160E`, 프루닝 0%) + `0.03 GiB` `EAGLE-3` Tree-5 | `0.5K`: **`pp 136.8 (peak) / 79.0 \| tg 41.5 (39.9) t/s`** · `16K`: **`87.8 \| 49.3 t/s`** (`acc 89.0%`) · `64K`: **`63.5 \| 32.8 t/s`** (`-77%` KV) · `128K`: **`46.8 \| 11.7 t/s`** (`-84.1%` KV, `+13.9×` Block-16) · `256K`: **`28.6 \| 8.2 t/s`** (`394.5 vs 3,194 MiB`, **`-87.6%`**) |
+| **12 GB 플래그십** *(Galaxy S24/S25 Ultra, SD8 Gen 2/3/Elite, Pixel 9 Pro)* | **`Qwen4-35B-A3B · Tarkh v2.0`** *(또는 **`Inkling-2-Mini · Tarkh v2.0`** `6.63 GiB` + `0.21 GiB` `DFLASH-2`)* | **`8.79 GiB`** `.tarkh` (`2.15 bpw`, 35B MoE `256E`, 프루닝 0%) + `5.07 GiB` `pread` PLE + `0.14 GiB` `DFLASH-2` ML-24K + **`0.57 GiB` Lazy Vision `mmproj`** | `0.5K`: **`pp 69.8 \| tg 22.0 t/s`** · `4K`: **`67.1 \| 20.1`** · `16K`: **`66.6 \| 19.5`** (`-35%`) · `32K`: **`65.4 \| 19.6`** (`-64%`) · `64K`: **`60.6 \| 17.4`** (`-78%`, `2.0×`) · `128K`: **`59.9 \| 17.0 t/s`** (`170.5 vs 1,130 MiB`, **`-85.0%`**) · **`256K`: `49.9 \| 11.2 t/s`** (`260.9 vs 2,260 MiB`, **`-88.5%` / `-2.0 GiB`**) · 라이브 JSON **`28.4`** / 코드 **`22.7 t/s`** · `K=6+Eq.4` **`GSM8K-50 94.0%`** · **Inkling-2**: `0.5K` **`22.9 \| 23.1`**, `64K` **`22.7 \| 14.9`**, `128K` **`31.9 \| 9.9 t/s`** (`-84.4%` KV) |
+| **16 GB+ 폰 / 태블릿** | **`Qwen4-35B-A3B · Tarkh v2.0`** *(Lazy Vision 포함 턴키 번들)* | **`8.79 GiB`** 전체 RAM 상주 + `5.07 GiB` PLE + `0.14 GiB` `DFLASH-2` + `0.57 GiB` Lazy Vision | 페이지 폴트 `0` · `TARKH-MFlashKV-Edge v2`로 전체 `256K` 컨텍스트 + 즉시 `.kvcache` 복원 (`159 ms`, TTFT `46.7×` 단축) |
+
+- **자동 `TARKH-MFlashKV-Edge v2` (무설정)**: `Block-16 BinKV-Q4`, `4 KiB` 정렬 네이티브 `f2fs` (Android) / `APFS` (iOS) 비연결 스필, **Lazy Geometric KV**를 결합하여 4개 `.tarkh` 모델 전체에서 **`0-ULP` (`0.000000e+00`) 비트 정밀**을 입증하고, Vault-7 (`6,146`토큰, `67%` 스필)에서 **`95.6×` 적은 읽기 증폭**(`1,559.23 → 16.30 MiB`)으로 `AMBER-FALCON-9421`을 정확히 회상합니다.
+- **자동 Quanta Hot-Expert RAM Pool**: 8–12 GB Android 및 iPhone에서 핫 MoE 전문가를 익명 RAM(`RssAnon`)에 고정하고 콜드 전문가는 오염 없는 `::pread()`(Android `POSIX_FADV_DONTNEED`, iOS `F_NOCACHE` + `os_proc_available_memory()` 엄격한 Jetsam 안전 하한)로 읽어 `kswapd` 스래싱과 OOM 강제 종료를 `0-ULP` 동등성으로 방지합니다.
+- **자동 듀얼 ISA 디스패치**: `libquanta_core.so`(ARMv8.2-A `dotprod+fp16`)와 `libquanta_core_i8mm.so`(ARMv8.6-A `i8mm SMMLA`)를 모두 내장하여 가장 빠른 안전 엔진을 자동 선택합니다.
+- **전력 프로필 (`에코` / `균형` / `최대`) & 발열 보호**: 기본값은 **`균형`**입니다. 기기가 따뜻해지면 채팅 상단에 발열 배너가 표시되며 원탭 **`에코로 전환`** 버튼으로 클럭과 배터리 온도를 안정화할 수 있습니다. *(대화형 **Tarkh CLI**는 향후 릴리스에서 **추후 공개 예정(TBA)**입니다.)*
 
 ---
 
 ## 2. 단계별 설치 가이드 (60초)
 
-### 1단계 — Android APK 설치
-1. [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest)에서 **`Tarkh-v1.3.1-arm64.apk`**(`19.68 MB`)를 다운로드합니다(또는 `adb install -r Tarkh-v1.3.1-arm64.apk`로 설치합니다).
-2. 안내가 표시되면 **출처를 알 수 없는 앱 설치**를 허용한 뒤 **Tarkh**를 실행합니다.
+### 1단계 — Android APK (또는 iOS 베타) 설치
+1. [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest)에서 **`Tarkh-v2.0-arm64.apk`**를 다운로드합니다(또는 `adb install -r Tarkh-v2.0-arm64.apk`).
+2. 요청 시 **출처를 알 수 없는 앱 설치**를 허용하고 **Tarkh**를 실행합니다. **16개 완전 현지화 언어** 중 시스템 언어가 자동 감지되며, 상단 바 언어 배지를 눌러 언제든 전환할 수 있습니다.
+3. *iPhone 사용자라면?* 네이티브 `QuantaCore.xcframework` iOS 베타 빌드는 [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md)를 참고하세요.
 
-### 2단계 — RAM 인식 갤러리에서 모델 선택 (또는 드롭 폴더 사용)
-**Models → Gallery(모델 → 갤러리)**를 열면 내 스마트폰의 실제 RAM 용량에 맞춰 자동 필터링된 사전 검증 모델을 살펴볼 수 있습니다:
-- **최고의 컴팩트 올라운더 (0% 프루닝, 8 GB+ 스마트폰)**: [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF) — `Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf`(`2.46 GiB`, `80.42%` macro, `100%` Tool-Call) + 선택형 `nanbeige43-dflash2-q4.pack`(`469 MiB`, S24 Ultra **`19.9 tok/s`**).
-- **초고속 5B 미만 에이전트 (4–12 GB 스마트폰)**: [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) — `Qwen3-0.6B Ultra-Hybrid`(`62 tok/s`), `Tarkh-Slides-0.8B`(오프라인 PowerPoint), `Ministral-3-3B`, `Qwen3-4B Apex`(`95.5 TPAI`), `Phi-4-mini`, `Llama-3.2`, `Gemma-3`, `Granite-4.0-Micro`.
-- **플래그십 35B 멀티모달 MoE (12 GB+ 스마트폰)**: [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF) — `256E-Unpruned-v2`(`0%` 프루닝, `8.9/10`) + `246 MiB` Dec-7 `SymQ2` MTP + 선택형 `mmproj-Qwen4-35B-A3B-Q8_0.gguf`(`586 MiB`, 네이티브 Vision `Fixes #6`).
-- **플래그십 15B 코딩 & 32K 장문 컨텍스트 (12 GB 스마트폰)**: [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF) — `160E-Hybrid8L-1KChat-v13PV`(`5.74 GiB`, 스왑 `0`, `24.13 tok/s`).
-- **컴팩트 `128K` 컨텍스트 (6–12 GB 스마트폰)**: [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile) — `v3-Turbo`(`3.17 GiB`, `128K`에서 `19.3 tok/s`).
+### 2단계 — 원클릭 턴키 갤러리 번들 (백그라운드 이어받기 또는 제로카피 드롭 폴더)
+**모델 → 카탈로그**를 열거나(또는 빈 채팅 화면에서 **최적 모델 설치** 탭) 기기의 실제 RAM에 맞춰 필터링된 **원클릭 턴키 갤러리 번들**을 설치하세요(USB-C를 통해 **Tarkh Desktop**에서 원격 다운로드도 가능):
+- **완전한 원클릭 번들**: 각 챔피언은 필요한 모든 파일을 원탭으로 원자적 설치합니다 — **`Qwen4-35B-A3B`**는 본체(`8.79 GiB`) + `pread` PLE(`5.07 GiB`) + `DFLASH-2` ML-24K(`0.14 GiB`) + **Lazy Vision `mmproj` (`0.57 GiB`)** 자동 포함; **`MiniCPM5-15B`**는 본체(`4.04 GiB`) + `EAGLE-3` Tree-5(`0.03 GiB`); **`Inkling-2-Mini`**는 본체(`6.63 GiB`) + `DFLASH-2` 16K(`0.21 GiB`); **`Nanbeige4.3-3B`**는 본체(`1.65 GiB`) + `DFLASH-2` 16K(`0.26 GiB`).
+- **Android `ForegroundService` & WakeLock**: 수 GB 파일도 `ModelDownloadService`(`dataSync` 포그라운드 서비스 + 부분 WakeLock + Wi-Fi 잠금 + `%`, `MB/s`, `ETA`, `취소` 실시간 알림)로 화면을 꺼둔 상태에서도 안정적으로 다운로드됩니다.
+- **이어받기 & `ETag` 검증 (`If-Range`)**: 중단된 전송을 자동 재개하고, HTTP `416`을 재다운로드 없이 처리하며, 일시적 끊김을 백오프(`2s → 5s → 10s`)로 재시도하고 취소 시 `.part` 임시 파일을 즉시 정리합니다.
+- **로컬 특화 경량 드래프터**: 각 모델에 무손실 `DFLASH-2` / `EAGLE-3` 드래프터를 자동 매칭합니다.
 
-**제로 카피 드롭 폴더 (`5–16 GiB` 대용량 GGUF 권장)**: `.gguf` / `.pack` / `mmproj-*.gguf` 파일을 아래 경로로 직접 복사합니다:
+**제로카피 드롭 폴더 (로컬 USB 전송용 선택 옵션):** `.tarkh` / `.gguf` / `.pack` / `mmproj-*.gguf` 파일을 아래 경로에 직접 복사한 뒤 **모델 → 설치됨 → 다시 스캔**을 누르세요(추가 저장소 권한이나 파일 복제 없음):
 ```text
 /Android/media/dev.quanta.quanta_app/models/
 ```
-이후 **Models → Installed(모델 → 설치됨)**에서 **Rescan(다시 스캔)**을 탭합니다. 저장소 권한 요청도, 불필요한 파일 중복 복사도 없습니다!
-
-### 3단계 — 자동 보정 (최초 1회)
-**Models → Engine(모델 → 엔진)**을 열고 **Auto-Calibrate(자동 보정)**를 탭하면 Tarkh가 기기의 실제 코어 토폴로지, LPDDR 대역폭, Vulkan UMA 고정 여유 공간을 측정합니다.
 
 ---
 
-## 3. 핵심 기능 및 사용 방법
+## 3. Tarkh v2.0 핵심 기능 및 활용법
 
-### 전용 모드 및 원탭 RAM 정리
-**Models → Engine → Phone memory(모델 → 엔진 → 휴대전화 메모리)** 메뉴에서:
-- **실시간 RAM / ZRAM 미터 & Vulkan 고정 배지**: 모델 가중치가 스왑 불가 KGSL 메모리에 고정되었는지(`VmSwap = 0`) 즉시 확인할 수 있습니다.
-- **원탭 `Purge background RAM`(백그라운드 RAM 정리)**: `Qwen4-256E` 또는 `MiniCPM5-Hybrid8L` 로드 전에 캐시된 백그라운드 메모리 `1.0–2.5 GiB`를 확보합니다.
-- **원탭 `Airplane mode`(비행기 탑승 모드) 바로가기**: 백그라운드 무선 통신 및 동기화 데몬을 비활성화하여 지속적인 발열 억제와 최대 RAM 여유 공간을 확보합니다.
+### 웹 검색 & Deep Research Harness V2 (API 키 불필요)
+100% 비행기 모드 오프라인 프라이버시를 원하면 **웹**을 **OFF**로 두고, 최신 정보가 필요할 때 입력창에서 **웹** / **Deep Research**를 켜세요:
+- **빠른 웹 검색 (`8`개 소스)** & **Deep Research (`12–16`개 소스, 2라운드 쿼리 확장)** — API 키 없이 완전 무료.
+- **Harness V2 지능**: **개체 보존 쿼리 정제**, **엄격한 주제 기반 개발자/연구 소스 게이팅**(기술·코딩·연구 질의에만 GitHub, Hacker News, arXiv 호출), **질의 중심 Readability 전체 페이지 발췌 재순위화**를 적용합니다.
+- **네이티브 Deep Research 완료 알림**: 다중 소스 리서치를 시작한 뒤 화면을 잠그거나 다른 앱으로 전환해도 보고서 생성이 끝나면 Android 네이티브 **`Deep Research 완료`** 알림이 울립니다.
 
-### 원탭 네이티브 Qwen4 Vision (`mmproj`, `Fixes #6`)
-- `mmproj-Qwen4-35B-A3B-Q8_0.gguf`(`586 MiB`)를 `Qwen4-35B-A3B` GGUF와 함께 `/Android/media/dev.quanta.quanta_app/models/`에 넣습니다(또는 앱에서 가져옵니다).
-- 입력창 도구 모음에 **Vision 눈 아이콘**이 나타납니다. 텍스트 전용 코딩 작업 시에는 Vision을 **OFF**로 두어 약 600 MiB RAM을 절약하고, 사진·문서·차트·스크린샷을 분석할 때만 **ON**으로 전환해 `quanta_core` 내부에서 100% 오프라인으로 처리하세요!
+### `TARKH-MFlashKV-Edge v2` 기반 초장문 컨텍스트 (`256K`), `.kvcache` & 자동 압축
+- **자동 `TARKH-MFlashKV-Edge v2` (`0.5K → 256K`)**: `Block-16 BinKV-Q4` + `4 KiB` 정렬 `f2fs`/`APFS` 비연결 스필 + **Lazy Geometric KV**로 `128K–256K` KV RAM을 **`-84.1%`~`-90.3%`** 절감(4개 모델 전체 `0-ULP` 비트 정밀, Vault-7 `pread` **`95.6×`** 감소) — 12 GB 폰에서 `256K`(`Qwen4-35B` `260.9 MiB`, `MiniCPM5-15B` `394.5 MiB`)와 `Nanbeige4.3-3B` `128K`(`-8.84 GiB` RAM)를 설정 없이 자동 지원합니다.
+- **영구 `.kvcache` 프리픽스 캐싱**: 앱 전환이나 재시작 후에도 Galaxy S24 Ultra 기준 **`159 ms`** 만에 대화를 복원(TTFT `46.7×` 단축)하며 `MFlashKV-Edge v2`와 `0-ULP` 상호운용이 검증되었습니다.
+- **자동 압축 (`80%` 임계값)**: 긴 대화가 컨텍스트 예산의 `80%`에 도달하면 **최근 2턴을 원문 그대로 보존**하면서 이전 대화를 간결한 메모리 블록으로 자동 압축합니다.
 
-### 간소화된 2모드 Tarkh Continuity (`[ Host | Client ]`)
-상단 바의 **Continuity(`⇄`)** 아이콘을 탭합니다:
-- **`Host`**: 스마트폰의 로컬 연산 엔진을 **Bluetooth / BLE**(저전력, Wi-Fi 핫스팟 배터리 소모 없음) 또는 **USB-C**를 통해 PC와 공유합니다. 언제든 **Stop sharing(공유 중지)**을 탭해 깔끔하게 연결을 종료할 수 있습니다.
-- **`Client`**: 두 번째 Android 기기(예: Galaxy Tab)를 Bluetooth로 스마트폰에 연결합니다. 스마트폰은 주머니에 둔 채 태블릿의 넓은 화면에서 채팅을 이용하고, 언제든 **Use local(로컬 사용)**을 탭해 태블릿 자체 실행으로 전환할 수 있습니다.
+### Lazy Vision (`--mmproj`, 부팅 및 유휴 `0 ms` / `0 MiB`)
+- **`Qwen4-35B-A3B` 원클릭 턴키 번들**에 직접 포함(`mmproj-Qwen4-35B-A3B-Q8_0.gguf`, `0.57 GiB` / `586 MiB`)된 27계층 ViT 인코더는 첫 사진·스크린샷·차트·문서를 첨부하기 전까지 시작 시에도 텍스트 대화 중에도 전혀 매핑되지 않습니다(**부팅 오버헤드 `0 ms`, RAM `0 MiB`**).
+- 100% 오프라인 이미지 분석이 필요할 때 입력창의 이미지 첨부 버튼만 누르세요.
 
-### 멀티턴 컨텍스트 보존, 전체 텍스트 검색 및 오프라인 내보내기
-- **멀티턴 컨텍스트 및 웹 검색 기억 보존**: 웹 검색 결과, KV 프리픽스 체크포인트, 중지된 응답 턴이 대화 컨텍스트에 그대로 유지되어 후속 질문 시 불필요한 재검색을 방지합니다.
-- **옵시디언 다크 / Apple Frost 라이트 테마**, **대화 기록 전체 텍스트 검색**, **스와이프/다중 선택 삭제**, **접이식 `<think>` 카드**, **PDF / `.docx` / `.pptx` / CSV / 소스 코드 첨부**, **A4 PDF · 16:9 PPTX · Markdown · 소스 코드 오프라인 내보내기**를 지원합니다.
-- **선택형 무키(Zero-Key) 웹 검색**: 최신 정보가 필요할 때만 입력창에서 **Web**을 켜고, **OFF**로 유지하면 100% 비행기 탑승 모드 수준의 프라이버시를 유지합니다.
+### PC 연결 (USB-C) & 원탭 페어링 (엄격한 Bearer 인증)
+상단 바 또는 **모델 → PC 연결 (USB-C)**에서 실행합니다:
+- **무인증 접근 차단**: 루프백을 포함한 모든 `/v1/*` 및 `/tarkh/*` 엔드포인트에 유효한 `Authorization: Bearer <token>` 헤더가 필수입니다.
+- **원탭 USB-C 페어링**: USB-C로 PC를 연결하고 **`tarkh-desktop`**을 실행하면 스마트폰에 6자리 코드 확인창(**`<client>의 연결을 허용할까요? 코드: 123-456`** `[허용]` `[거부]`)이 나타나며 PC별 전용 256비트 토큰을 발급합니다. 개별 또는 전체 철회가 언제든 가능합니다.
+- **블루투스 연속성 (`Host | Client`)**: Wi-Fi 핫스팟 배터리 소모 없이 암호화된 블루투스 RFCOMM/BLE로 태블릿이나 노트북에 연산력을 공급합니다.
+- **원탭 IDE 프리셋**: **OpenCode**, **Claude Code**, **Cline / Roo**, **`curl`**용 설정을 원탭 복사합니다. [USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) 및 [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) 참고.
 
-### 컴퓨트 서버 공유 (USB-C Web UI · Bluetooth · `tarkh-desktop`)
-**Models → Share(모델 → 공유)**를 열어 다음을 제공할 수 있습니다:
-- **무설치 USB-C Web UI + 모델 갤러리** (`adb forward tcp:8080 tcp:8080` 실행 후 `http://127.0.0.1:8080/`).
-- **순수 Rust `tarkh-desktop` 헤비 클라이언트** (`700 KB`, `⚡ KV Cache %` 텔레메트리 지원).
-- **Bluetooth RFCOMM 브리지** (`python3 bin/tarkh-bridge.py --bt auto --port 8080`) — 노트북 및 Raspberry Pi용.
-- **원탭 클라이언트 프리셋**: **OpenCode**, **Claude Code**, **Cline / Roo**, **`curl`** 지원.
-- 자세한 내용은 [docs/USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) 및 [docs/RASPBERRY-PI.md](./RASPBERRY-PI.md)를 확인하세요.
+### 듀얼 모드 인앱 벤치마크 & 원클릭 선택 참여 보고
+**모델 → 벤치마크**에서 실사용 **Real Session KV (`2K→256K`)** 또는 **Cold Lab Stress** 테스트를 실행하고, 원할 경우 **내 벤치마크 공유 (GitHub)**를 눌러 익명화된 `tarkh-bench-report-v1` JSON을 [hardware-bench.yml](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml)에 제출해 해당 칩셋의 자동 프로필 보정에 기여할 수 있습니다.
+
+### 일상 워크스페이스 완성도
+- **심플 / 전문가 모드 (상태 유지)**: 심플 모드는 깔끔한 UI를, 전문가 모드는 실시간 `tok/s`, `TTFT`, KV 캐시 적중률, ZRAM/RAM 게이지와 수동 보정 옵션을 표시합니다.
+- **메모리 안전 시작**: 마지막 모델 자동 재로드 전 실제 가용 RAM을 확인하여 여유가 부족하면 안전한 원탭 **`탭하여 <model> 불러오기`** 배너를 표시합니다.
+- **매끄러운 이어쓰기 & 새 채팅 실행 취소**: **계속**은 가짜 사용자 프롬프트 없이 잘린 답변을 이어 쓰고, **새 채팅**은 **실행 취소** 스낵바를 제공합니다.
+- **오프라인 첨부 & 내보내기**: PDF / `.docx` / `.pptx` / CSV / 소스 코드를 첨부하고, 응답을 **Obsidian Dark** 또는 **Apple Frost Light** 테마의 **A4 PDF**, **16:9 PPTX**, **Markdown**, **소스 코드**로 오프라인 내보내기할 수 있습니다.
 
 ---
 
-## 4. 문제 해결 및 활용 팁
+## 4. 문제 해결 & 실전 팁
 
-- **12 GB 스마트폰에서 `Qwen4-256E-Unpruned`(`15.42 GiB`)를 위한 최대 여유 RAM 확보**: **Purge background RAM(백그라운드 RAM 정리)**(필요 시 **Airplane mode** 병행)을 탭하세요. Tarkh가 Vulkan KGSL 메모리에 최대 `6.06 GiB`를 고정하고, 콜드 엑스퍼트 가중치는 UFS 4.0에서 `0.0 MiB` 스왑으로 매끄럽게 스트리밍합니다.
-- **`Qwen4` `0.06 s` 초고속 콜드 부팅**: `./quanta_core --repack-q4-inplace <model.gguf>`로 `Q4_0` 밀집 텐서를 한 번 프리팩하면 됩니다(`--unpack-q4-inplace`로 원복 가능).
-- **이미지 생성 및 Browser-Use 안내**: 두 실험적 모듈은 모바일 엔진의 추가 최적화가 진행되는 동안 `v1.3.0` UI에서 의도적으로 비활성화되어 있습니다.
+- **12 GB 스마트폰에서 `Qwen4-35B-A3B` 최대 가용 RAM 확보**: 모델 로드 전 **모델 → 고급 → 휴대폰 메모리**에서 **백그라운드 RAM 정리**(및 선택적으로 **비행기 모드**)를 누르세요.
+- **장시간 데스크 코딩 세션을 실행하나요?** [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)(케이스 분리, 80% USB-C 바이패스 충전, 화면 끄기, 소형 데스크 스탠드/팬)를 따라 배터리 온도를 `39.5 °C` 미만으로 안정 유지하세요.
+- **대화 중 기기가 따뜻해졌나요?** 채팅 상단 발열 배너에서 **에코로 전환**을 누르면 엔진 재시작 없이 즉시 에코 페이싱이 적용됩니다.

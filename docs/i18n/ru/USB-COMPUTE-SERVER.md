@@ -1,115 +1,84 @@
-# Использование смартфона как вычислительного сервера — USB-C Web UI, Tarkh Desktop и Bluetooth Continuity (`v1.3.1`)
+# Смартфон как вычислительный сервер — Сопряжение USB-C в 1 клик, Tarkh Desktop и Bluetooth Continuity (`v2.0`)
 
-**Tarkh `v1.3.1`** превращает любой современный Android-смартфон в **на 100 % приватный, безоблачный, совместимый с OpenAI мобильный сервер вычислений и агентов** (фиксированный порт `:8080`, постоянный ротируемый Bearer API-ключ, **нативные `tools`/`tool_calls` OpenAI**, встроенный **Web UI + галерея моделей без установки** и **фиксация в невыгружаемой памяти Vulkan KGSL до `6.06 GiB` без root-прав**) на базе **4 нативных мобильных движков (`Nanbeige4.3-3B`, `Qwen4-35B-A3B`, `MiniCPM5-15B-A2.5B`, `Inkling-2-Mini`)** и полной **галереи мобильных агентов Tarkh**.
+**Tarkh v2.0** превращает любой современный Android-смартфон в **100% приватный, бесоблачный OpenAI-совместимый мобильный сервер вычислений и агентов** (loopback `:8080`, строгая Bearer-авторизация на каждый ПК через **сопряжение USB-C в 1 клик**, нативные OpenAI `tools`/`tool_calls`, **Ленивое зрение `--mmproj` (`0 ms`/`0 MiB` при старте)**, автоматический **Quanta Hot-Expert RAM Pool**, автоматический **`TARKH-MFlashKV-Edge v2`** до **`256K` удалённого контекста** и **готовые бандлы галереи в 1 клик**, управляемые прямо из Tarkh Desktop через USB-C Remote Bridge), запускающий всех четырёх замороженных чемпионов **`.tarkh` (`TARKH001`)** с 0% прунинга (**`Qwen4-35B-A3B`**, **`MiniCPM5-15B-A2.5B`**, **`Inkling-2-Mini`**, **`Nanbeige4.3-3B`**).
 
 <p align="center">
-  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity & Compute Server Architecture — USB-C Web UI, Tarkh Desktop, Bluetooth Tablet Pairing, and Raspberry Pi 5" />
+  <img src="../../../reports/v2/i18n/ru/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 — Единая архитектура вычислительного сервера и мультиустройств (Tarkh CLI — Будет объявлен)" /><br/>
+  <sub><i>Примечание: показанный на схеме интерактивный <b>Tarkh CLI</b> имеет статус <b>Будет объявлен (TBA)</b> для будущего обновления.</i></sub>
 </p>
 
 ---
 
-## Выберите режим (без перезагрузки модели!)
+## 1. Выберите режим подключения (без перезагрузки модели)
 
-В Tarkh `v1.3.1` `quanta_core` **всегда слушает строго на `127.0.0.1:8080`** с обязательной аутентификацией по Bearer API-ключу для каждого запроса `/v1/*`.
+В Tarkh v2.0 движок `quanta_core` **всегда слушает строго `127.0.0.1:8080`** и требует `Authorization: Bearer <token>` на каждом эндпоинте `/v1/*` и `/tarkh/*` — даже на loopback — поэтому ни одно стороннее приложение на телефоне не получит доступ к локальному движку без вашего явного согласия.
 
-| Режим | Где открыть | Задержка / Батарея | Для чего лучше всего подходит |
+| Режим | Где открыть | Задержка / Батарея | Лучше всего подходит для |
 |---|---|---|---|
-| **Режим 1 · USB-C Web UI + Галерея** | `http://127.0.0.1:8080/` в любом браузере на ПК после `adb forward` | `<0.3 ms` · Без установки | Мгновенный чат в браузере + переключение моделей на телефоне |
-| **Режим 2 · Толстый клиент `tarkh-desktop`** | `./tarkh-desktop-linux-x86_64` (`700 KB` статический Rust) | `<0.3 ms` · `⚡ KV Cache %` | Локальный многофайловый редактор кода + `@file` контекст + LAN-шлюз |
-| **Режим 3 · Bluetooth Continuity (Телефон ↔ Планшет / ПК)** | **Tarkh Continuity (`Host \| Client`)** или `bin/tarkh-bridge.py --bt` | `~15 ms` · Минимальный расход батареи, **без разряда от Wi-Fi** | Телефон в кармане питает планшет Samsung или ноутбук на 45W PD |
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI Light Mode" /></a><br/>
-      <sub><b>USB-C Web UI (Без установки)</b> — Плавающие скруглённые баннеры + потоковый чат · <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">Смотреть MP4 1.0×</a></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI Model Gallery" /><br/>
-      <sub><b>Встроенная веб-галерея моделей</b> — Переключайте загруженные модели прямо из браузера ПК</sub>
-    </td>
-  </tr>
-</table>
+| **Режим 1 · `tarkh-desktop v2.0` (USB-C в 1 клик)** | `./tarkh-desktop` (`1.7 MiB` чистый Rust; Linux / macOS / Windows / Pi 5) | `< 0.3 ms` · Живой кокпит + Веб-поиск V2 | Локальный редактор кода с множеством файлов, Deep Research V2, автосжатие, контекст `@file` и шлюз IDE |
+| **Режим 2 · USB-C Web UI без установки** | `http://127.0.0.1:8080/` в любом браузере на ПК после `adb forward` | `< 0.3 ms` · Без установки | Мгновенный чат в браузере и переключение моделей на телефоне |
+| **Режим 3 · Bluetooth Continuity (Телефон ↔ Планшет / ПК)** | **Tarkh Continuity (`Host \| Client`)** или `bin/tarkh-bridge.py --bt` | `~15 ms` · Низкий расход, **без расхода Wi-Fi** | Телефон в кармане питает планшет или ноутбук полностью офлайн |
 
 ---
 
-## Быстрый старт (30 секунд)
+## 2. Быстрый старт (30 секунд)
 
-### Шаг 1 — Загрузите модель на телефоне
-1. *(Опционально — от +1.5 до +2.5 GiB дополнительной ОЗУ!)* Нажмите **Models → Engine → Purge background RAM**, либо выполните по USB:
+### Шаг 1 — Загрузите готовый бандл Tarkh v2.0 на телефон (или удалённо из Tarkh Desktop)
+1. *(Опционально для 12 GB смартфонов)* Нажмите **Модели → Дополнительно → Память телефона → Очистить фоновую RAM**, либо по USB выполните:
    ```bash
    ./bin/tarkh-usb-boost.sh --aggressive
    ```
-2. Загрузите любую модель `v1.3.0` (через **Models → Gallery** или прямым копированием в `/Android/media/dev.quanta.quanta_app/models/`):
-   - **`Nanbeige4.3-3B Tarkh Boost`** (`2.46 GiB`, `0%` прунинга, `80.4%` macro, **`19.9 tok/s`** на S24U с `nanbeige43-dflash2-q4.pack`).
-   - **`Qwen4-35B-A3B 256E-Unpruned-v2`** (`15.42 GiB` / `6.06 GiB` `--vk-lock`, `8.9/10`, **`10.91–15.08 tok/s`** с `246 MiB` Dec-7 `SymQ2` MTP).
-   - **`MiniCPM5-15B-A2.5B 160E-Hybrid8L-1KChat-v13PV`** (`5.74 GiB`, `0` swap, **`24.13 tok/s`** короткий / **`15.69 tok/s` @ `16K`**).
-   - **`Inkling-2-Mini v3-Turbo`** (`3.17 GiB`, **`28.5 tok/s` @ `4K`** / **`19.3 tok/s` @ `128K`**).
-3. Откройте **Models → Share** на телефоне, чтобы скопировать постоянный API-ключ и выбрать **USB-C** или **Bluetooth**.
+2. Установите и загрузите любой **готовый бандл Tarkh v2.0 в 1 клик** из **Модели → Каталог** на смартфоне ИЛИ напрямую через **USB-C Remote Bridge** в **Tarkh Desktop** (`TARKH-MFlashKV-Edge v2` включается **100% автоматически** до `256K` с точностью `0-ULP` и экономией `-84.1%` – `-90.3%` KV RAM):
+   - **`Qwen4-35B-A3B-Tarkh-v2`** (`8.79 GiB` `.tarkh` + `5.07 GiB` `pread` PLE + `0.14 GiB` `DFLASH-2` ML-24K + **`0.57 GiB` Lazy Vision `mmproj`**, `0 ms`/`0 MiB` до первого изображения) — S24 Ultra с охлаждением: `0.5K` **`69.8 | 22.0 t/s`**, `16K` **`66.6 | 19.5`**, `64K` **`60.6 | 17.4`**, `128K` **`59.9 | 17.0 t/s`** (`-85.0%` KV), **`256K` `49.9 | 11.2 t/s`** (`-88.5%` / `-2.0 GiB` KV), живой JSON **`28.4 t/s`** / Код **`22.7 t/s`**, `15/16 (93.8%)` Инструменты, `GSM8K-50 94.0%`.
+   - **`MiniCPM5-15B-A2.5B-Tarkh-v2`** (`4.04 GiB` + `0.03 GiB` `EAGLE-3` Tree-5) — `0.5K` **`136.8 (пик) / 79.0 | 41.5 (39.9) t/s`**, `16K` **`87.8 | 49.3 t/s`**, `64K` **`63.5 | 32.8 t/s`**, `128K` **`46.8 | 11.7 t/s`** (`-84.1%` KV), **`256K` `28.6 | 8.2 t/s`** (`-87.6%` / `-2.73 GiB` KV).
+   - **`Inkling-2-Mini-Tarkh-v2`** (`6.63 GiB` + `0.21 GiB` `DFLASH-2` 16K, Точный `K=8`) — `KL 0.135`, `14/16 (87.5%)` Инструменты, `0.5K` **`22.9 | 23.1 t/s`**, `64K` **`22.7 | 14.9`**, `128K` **`31.9 | 9.9 t/s`** (`-84.4%` KV).
+   - **`Nanbeige4.3-3B-Tarkh-v2`** (`1.65 GiB` + `0.26 GiB` `DFLASH-2` 16K) — `16/16 (100%)` Инструменты, `0.5K` **`72.3 | 16.0 t/s`**, `128K` **`19.1 | 1.5 t/s`** (`-90.3%` / `-8.84 GiB` KV), подходит для смартфонов с 4–6 GB.
 
----
-
-### Режим 1 — USB-C (Web UI + OpenAI API + Галерея моделей)
-
-```bash
-# Одноразовый USB-туннель (или используйте ./bin/tarkh-usb-connect.sh 8080 для автопереподключения)
-adb -d forward tcp:8080 tcp:8080
-
-# Откройте Web UI без установки и галерею моделей в любом браузере:
-#   http://127.0.0.1:8080/
-
-# Проверьте OpenAI API напрямую:
-curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <API_KEY>"
-```
-
----
-
-### Режим 2 — `tarkh-desktop v1.3.1` (Толстый клиент на чистом Rust, `700 KB`)
-
-Запустите сверхлёгкую настольную среду в швейцарской монохромной эстетике с прямым подключением к телефону (отображает живую телеметрию **`⚡ KV Cache %`**, поддерживает закрепление контекста `@file`, выключенный по умолчанию режим Think и светлую/тёмную темы):
-
-```bash
-./tarkh-desktop-linux-x86_64 \
-  --workspace /path/to/your/project \
-  --backend http://127.0.0.1:8080 \
-  --api-key "<PERSISTENT_API_KEY>"
-```
+### Шаг 2 — Сопрягите ПК через USB-C в 1 клик (рекомендуется)
+1. Подключите Android-смартфон к ПК по USB-C (однократно включив **Отладку по USB**) и запустите **`tarkh-desktop`**:
+   ```bash
+   ./tarkh-desktop --backend http://127.0.0.1:8080 --mode usb
+   ```
+2. Нажмите **Сопрячь телефон** в Tarkh Desktop (`POST /tarkh/pair/request`).
+3. На экране телефона появится подтверждение с 6-значным кодом:
+   **`Разрешить подключение <имя ПК>? Код: 123-456` `[Разрешить]` `[Отклонить]`**
+4. Нажмите **Разрешить** — Tarkh создаст выделенный 256-битный Bearer-токен для этого ПК и один раз передаст его десктопному клиенту. Любой ПК можно отозвать по отдельности или нажать **`Отозвать все`** в **Модели → Подключить ПК (USB-C)**.
 
 <p align="center">
-  <a href="../../../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4"><img src="../../../docs/screenshots/v13-tarkh-desktop-dark.png" width="88%" alt="Tarkh Desktop v1.3.0 Obsidian Dark connected over USB-C with live KV Cache telemetry" /></a><br/>
-  <sub><b>Tarkh Desktop `v1.3.0` по USB-C</b> — Живая телеметрия <code>⚡ KV Cache %</code> + рабочая среда кода · <a href="../../../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4">Смотреть MP4 1.0×</a></sub>
+  <img src="../../assets/screenshots/i18n/desktop-ru-live.png" width="90%" alt="Tarkh Desktop v2.0 подключён по USB-C с живым диагностическим кокпитом (Русский)" />
 </p>
 
----
+### Ручной USB-C туннель (браузерный Web UI или прямой `curl`)
+```bash
+# Пробросьте порт 8080 по USB-C (или используйте ./bin/tarkh-usb-connect.sh 8080 для автопереподключения)
+adb -d forward tcp:8080 tcp:8080
 
-### Режим 3 — Bluetooth Classic SPP / RFCOMM (`TKBT` v1) — Телефон ↔ Планшет и Телефон ↔ ПК
+# Откройте Web UI без установки в браузере:
+#   http://127.0.0.1:8080/
 
-Работает полностью автономно (в поездах, самолётах, при ограниченном Wi-Fi) с **минимальным расходом заряда телефона**, пока телефон быстро заряжается по USB-PD:
-
-#### Телефон ↔ Android-планшет (Tarkh Continuity)
-1. Один раз свяжите телефон и планшет в настройках Bluetooth Android.
-2. На **телефоне** (вычислительный хост): нажмите значок **Continuity (`⇄`)** → **`Host`** → включите **Bluetooth / BLE ON**.
-3. На **планшете** (клиент): нажмите **Continuity (`⇄`)** → **`Client`** → выберите ваш телефон (или отсканируйте QR-код сопряжения). Теперь каждое сообщение в чате на планшете выполняется на локальном движке вашего телефона и передаётся в реальном времени по зашифрованному Bluetooth! Нажмите **Use local** в любой момент, чтобы вернуться к локальному выполнению.
-
-#### Телефон ↔ ПК / Ноутбук / Raspberry Pi (`bin/tarkh-bridge.py`)
-1. Один раз выполните сопряжение телефона и компьютера в настройках Bluetooth операционной системы.
-2. На телефоне: откройте **Models → Share → Bluetooth**, включите **Bluetooth RFCOMM Bridge ON** (и при необходимости нажмите **Make visible (Pair PC)**).
-3. На ПК (ноль сторонних зависимостей — только стандартная библиотека Python 3.9+, в Linux используется современный BlueZ 5 D-Bus `ProfileManager1`):
-   ```bash
-   python3 bin/tarkh-bridge.py --bt auto --port 8080
-   # Либо укажите Bluetooth MAC-адрес телефона явно:
-   python3 bin/tarkh-bridge.py --bt AA:BB:CC:DD:EE:FF --port 8080
-   ```
-4. И **Web UI (`http://127.0.0.1:8080/`)**, и **OpenAI API (`http://127.0.0.1:8080/v1`)** работают абсолютно одинаково поверх мультиплексированных фреймированных потоков `TKBT` v1 (`python3 bin/tarkh-bridge.py --self-test`).
+# Проверьте OpenAI API напрямую со своим Bearer-токеном:
+curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <PAIRING_TOKEN>"
+```
 
 ---
 
-## Подключение к OpenCode (встроенный терминал VS Code или CLI)
+## 3. Bluetooth Classic SPP / RFCOMM (`TKBT` v1) — Телефон ↔ Планшет и Телефон ↔ ПК
 
-> **Совет по ускорению на мобильных (`v1.3.0` Native Tool Calling):** Задайте компактного агента `"tarkh-builder"` с `"tool_call": true` и базовыми инструментами (`shell`, `write`, `read`, `edit`, `webfetch`) — это сокращает накладные расходы промпта в `~7×`, сохраняя полноценное автономное выполнение инструментов! (Либо нажмите **OpenCode** в **Models → Share**, чтобы скопировать уже заполненный JSON.)
+Работает на 100% офлайн (в поездах, самолётах, при ограниченном Wi-Fi) с минимальным расходом батареи:
 
-Добавьте `tarkh-phone` в `~/.config/opencode/opencode.json`:
+- **Телефон ↔ Android-планшет (Tarkh Continuity)**: Один раз выполните сопряжение в настройках Bluetooth Android → нажмите **Continuity (`⇄`) → `Host`** на телефоне → нажмите **Continuity (`⇄`) → `Client`** на планшете и выберите телефон (или отсканируйте QR-код). Нажмите **Использовать локально**, чтобы вернуться обратно.
+- **Телефон ↔ ПК / Ноутбук / Raspberry Pi (`bin/tarkh-bridge.py`)**: Сопрягите устройства в Bluetooth-настройках ОС → включите **Bluetooth RFCOMM Bridge** на телефоне → запустите на ПК (чистый stdlib Python 3):
+  ```bash
+  python3 bin/tarkh-bridge.py --bt auto --port 8080
+  ```
 
+---
+
+## 4. Подключение кодинг-агентов (`OpenCode`, `Claude Code`, `Cline / Roo`)
+
+> **Совет:** Откройте **Модели → Подключить ПК (USB-C)** на смартфоне (или **Сервер и IDE** в Tarkh Desktop), чтобы скопировать готовые конфиги в 1 клик. Для многочасовых сессий за столом см. [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) (USB-C bypass-зарядка 80% + выключенный экран).
+
+### OpenCode (`~/.config/opencode/opencode.json`)
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
@@ -120,65 +89,36 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <API_KEY>"
       "name": "Tarkh Phone Compute",
       "options": {
         "baseURL": "http://127.0.0.1:8080/v1",
-        "apiKey": "<PERSISTENT_API_KEY>"
+        "apiKey": "<PAIRING_TOKEN>"
       },
       "models": {
         "quanta-local": {
-          "name": "Tarkh On-Device Engine",
+          "name": "Tarkh v2.0 On-Device Engine (MFlashKV-Edge v2)",
           "tool_call": true,
-          "limit": { "context": 16384, "output": 4096 }
+          "limit": { "context": 262144, "output": 4096 }
         }
-      }
-    }
-  },
-  "agent": {
-    "tarkh-builder": {
-      "description": "Lean autonomous coding agent powered by Tarkh (USB-C / Bluetooth)",
-      "mode": "primary",
-      "model": "tarkh-phone/quanta-local",
-      "prompt": "You are Tarkh, an expert coding agent running locally on a smartphone. Use tools concisely and write clean, complete code.",
-      "tools": {
-        "*": false,
-        "shell": true,
-        "bash": true,
-        "read": true,
-        "write": true,
-        "edit": true,
-        "webfetch": true
       }
     }
   }
 }
 ```
 
-```bash
-opencode --agent tarkh-builder
-```
-
----
-
-## Подключение к Claude Code, Cline, Roo Code, Aider или Continue.dev
-
+### Claude Code / Cline / Roo Code / Aider
 ```bash
 export OPENAI_BASE_URL="http://127.0.0.1:8080/v1"
-export OPENAI_API_KEY="<PERSISTENT_API_KEY>"
+export OPENAI_API_KEY="<PAIRING_TOKEN>"
 export OPENAI_MODEL="quanta-local"
-```
 
-Для **Claude Code** (через локальный мост LiteLLM):
-```bash
-litellm --model openai/quanta-local \
-  --api_base "$OPENAI_BASE_URL" \
-  --api_key "$OPENAI_API_KEY" \
-  --port 4000
-
+# Для Claude Code через локальный мост LiteLLM:
+litellm --model openai/quanta-local --api_base "$OPENAI_BASE_URL" --api_key "$OPENAI_API_KEY" --port 4000
 ANTHROPIC_BASE_URL=http://127.0.0.1:4000 claude
 ```
 
 ---
 
-## Архитектура безопасности
+## 5. Архитектура безопасности
 
-- **`quanta_core` никогда не открывает публичный сокет**: он всегда привязывается к `127.0.0.1:8080` и требует `Authorization: Bearer <tk-...>` для каждого запроса `/v1/*`.
-- **Мост Bluetooth RFCOMM** включается **только явно (opt-in)**, требует зашифрованного Bluetooth-сопряжения на уровне ОС (`BLUETOOTH_CONNECT` в Android 12+) и проверяет Bearer API-ключ сквозным образом.
-- Все удалённые мосты автоматически закрываются при нажатии **Stop sharing**, выгрузке модели или закрытии Tarkh.
+- **Движок только на loopback + обязательная Bearer-авторизация**: `quanta_core` привязан исключительно к `127.0.0.1:8080` и требует `Authorization: Bearer <token>` для каждого запроса.
+- **Отзываемые токены сопряжения на каждый ПК**: Каждый компьютер получает отдельный 256-битный токен после явного подтверждения 6-значного кода на экране смартфона; отзыв ПК мгновенно аннулирует токен.
+- **Шифрованный мост Bluetooth**: Включается только вручную, требует системного Bluetooth-сопряжения (`BLUETOOTH_CONNECT`) и применяет сквозную Bearer-авторизацию.
+- **Чистое выключение и завершение Desktop**: Все USB-C/Bluetooth-мосты и управляемые процессы Desktop корректно завершаются при нажатии **Остановить доступ**, выгрузке модели или выходе из Tarkh Desktop — без осиротевших процессов и зависших блокировок. *(Примечание: интерактивный **Tarkh CLI** — **Будет объявлен (TBA)** в будущем релизе.)*
