@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
 
 #include "batch_kernels.hpp"
@@ -12,6 +13,72 @@
 #include <vector>
 
 namespace qc {
+
+// ============================================================================
+// 0) Adaptive Speculative Depth Controller (--spec-adaptive)
+//    Tracks EMA of accepted draft length (ema_mean_len = committed toks/round).
+//    When ctx_len >= 2048:
+//      - ema_mean_len < 1.25 -> switch cleanly to pure B=1 (re-probe every 16 toks)
+//      - ema_mean_len < 1.80 -> shrink spec_k -> min(spec_k, 3) (B <= 4)
+//    Eliminates wasted B=8 attention/MoE verify bandwidth on low-acceptance long ctx!
+// ============================================================================
+
+struct AdaptiveSpecCtrl {
+    bool enabled = false;
+    int base_k = 7;
+    double ema_mean_len = 2.5;
+    int rounds = 0;
+    int cooldown_b1 = 0;
+    bool reprobe_pending = false;
+    int shrink_steps = 0;
+    int b1_steps = 0;
+
+    void reset(bool en, int k) {
+        enabled = en;
+        base_k = k;
+        ema_mean_len = std::max(2.0, std::min(3.5, static_cast<double>(std::max(1, k)) * 0.5));
+        rounds = 0;
+        cooldown_b1 = 0;
+        reprobe_pending = false;
+        shrink_steps = 0;
+        b1_steps = 0;
+    }
+
+    int effective_k(int ctx_len) {
+        if (!enabled || base_k <= 0) return base_k;
+        if (ctx_len < 2048 || rounds < 6) return base_k;
+        if (cooldown_b1 > 0) {
+            --cooldown_b1;
+            ++b1_steps;
+            return 0;
+        }
+        if (reprobe_pending) {
+            reprobe_pending = false;
+            return std::min(base_k, 3);
+        }
+        if (ema_mean_len < 1.25) {
+            cooldown_b1 = 15; // 16 B=1 steps then 1 genuine re-probe round
+            reprobe_pending = true;
+            ++b1_steps;
+            ++shrink_steps;
+            return 0;
+        }
+        if (ema_mean_len < 1.80) {
+            const int k_s = std::min(base_k, 3);
+            if (k_s < base_k) ++shrink_steps;
+            return k_s;
+        }
+        return base_k;
+    }
+
+    void observe_round(int committed_tokens) {
+        if (!enabled) return;
+        constexpr double alpha = 0.25;
+        if (rounds == 0) ema_mean_len = static_cast<double>(committed_tokens);
+        else             ema_mean_len = (1.0 - alpha) * ema_mean_len + alpha * static_cast<double>(committed_tokens);
+        ++rounds;
+    }
+};
 
 // ============================================================================
 // 1) Zero-RAM Prompt Lookup / N-gram Speculative Drafter (PLD)
@@ -50,7 +117,7 @@ public:
 };
 
 // ============================================================================
-// 1b) Wave 8: Strata-style O(1) SuffixDrafter v5 (128K-ready, Wide-16/32, ~1 MiB)
+// 1b) Wave 8: Quanta O(1) SuffixDrafter v5 (128K-ready, Wide-16/32, ~1 MiB)
 // Hash-indexed 3-gram suffix matcher (4 newest slots/bucket) with adaptive window
 // sizing by match depth: match>=6 -> up to 32 drafts, >=4 -> 16, ==3 -> 8, ==2 -> 4.
 // ============================================================================
@@ -69,7 +136,7 @@ public:
         last_acc_ = 0;
     }
 
-    // Feed accepted token count from previous suffix round to enable Strata-style streak promotion
+    // Feed accepted token count from previous suffix round to enable Quanta streak promotion
     void note_accept(int n_acc) { last_acc_ = n_acc; }
 
     // Incrementally index all tokens in `history` up to history.size() (O(new_tokens), zero malloc!)
@@ -139,7 +206,7 @@ public:
 
         if (best_pos < 0 || best_pos + 1 >= n || best_mlen < min_mlen) return 0;
 
-        // Strata-style streak-aware adaptive window cap:
+        // Quanta streak-aware adaptive window cap:
         // Avoid over-drafting on accidental 4-tok prose repeats, while scaling straight to Wide-16/32 on code edits!
         int cap = 3;
         if (best_mlen >= 8) cap = max_draft;
@@ -311,6 +378,104 @@ public:
         pool.end_active();
 
         // Allocate lightweight KV cache + scratch + precomputed RoPE tables (zero pow/cos/sin at runtime!)
+        init_runtime_buffers(S);
+        return true;
+    }
+
+    // Native TARKH overload: loads QE3M0001 drafter directly from a TARKH Inkling-2-Mini engine (0 GGUF needed!)
+    bool load_tarkh(const std::string & path,
+                   std::function<void(int32_t, float *)> read_embd_fn,
+                   const float * tok_norm_ptr,
+                   std::function<void(int32_t, float *)> decode_head_row_fn,
+                   ThreadPool & pool, int max_ctx = 4096) {
+        if (!read_embd_fn || !tok_norm_ptr || !decode_head_row_fn) return false;
+        FILE * fp = std::fopen(path.c_str(), "rb");
+        if (!fp) return false;
+        Eagle3Header hdr {};
+        if (std::fread(&hdr, sizeof(hdr), 1, fp) != 1 ||
+            std::memcmp(hdr.magic, "QE3M0001", 8) != 0 || hdr.version != 1) {
+            std::fclose(fp);
+            return false;
+        }
+        E_ = static_cast<int>(hdr.n_embd);
+        H_ = static_cast<int>(hdr.n_head);
+        Hkv_ = static_cast<int>(hdr.n_head_kv);
+        D_ = static_cast<int>(hdr.head_dim);
+        F_ = static_cast<int>(hdr.n_ff);
+        rope_theta_ = hdr.rope_theta;
+        rms_eps_ = hdr.rms_eps;
+        max_ctx_ = std::min(max_ctx, 4096);
+
+        d2t_.resize(hdr.shortlist);
+        if (std::fread(d2t_.data(), sizeof(int32_t), hdr.shortlist, fp) != hdr.shortlist) {
+            std::fclose(fp); return false;
+        }
+        auto read_f32 = [&](std::vector<float> & v, size_t n) -> bool {
+            v.resize(n);
+            return std::fread(v.data(), sizeof(float), n, fp) == n;
+        };
+        if (!read_f32(h_norm_, E_) || !read_f32(e_norm_, E_) ||
+            !read_f32(attn_norm_, E_) || !read_f32(ffn_norm_, E_) || !read_f32(out_norm_, E_)) {
+            std::fclose(fp); return false;
+        }
+        auto read_pack_q4 = [&](PackedQ4_0 & dst, int rows, int cols) -> bool {
+            const size_t row_bytes = static_cast<size_t>(cols / 32) * sizeof(BlockQ4_0);
+            std::vector<uint8_t> raw(static_cast<size_t>(rows) * row_bytes);
+            if (std::fread(raw.data(), 1, raw.size(), fp) != raw.size()) return false;
+            TensorInfo ti;
+            ti.ne[0] = cols; ti.ne[1] = rows; ti.type = TensorType::Q4_0; ti.data = raw.data();
+            dst.allocate(rows, cols, 32);
+            const int ng = (rows + 3) / 4;
+            pool.parallel_steal(ng, 16, [&](int g0, int g1) {
+                for (int g = g0; g < g1; ++g) dst.pack_row_group(ti, g * 4);
+            });
+            return true;
+        };
+        pool.begin_active();
+        bool ok =
+            read_pack_q4(p_fc_, E_, 2 * E_) &&
+            read_pack_q4(p_wq_, H_ * D_, E_) &&
+            read_pack_q4(p_wk_, Hkv_ * D_, E_) &&
+            read_pack_q4(p_wv_, Hkv_ * D_, E_) &&
+            read_pack_q4(p_wo_, E_, H_ * D_) &&
+            read_pack_q4(p_wgate_, F_, E_) &&
+            read_pack_q4(p_wup_, F_, E_) &&
+            read_pack_q4(p_wdown_, E_, F_);
+        std::fclose(fp);
+        if (!ok) { pool.end_active(); return false; }
+
+        tok_embd_ = nullptr;
+        read_embd_fn_ = std::move(read_embd_fn);
+        tok_norm_ = tok_norm_ptr;
+
+        const int S = static_cast<int>(d2t_.size());
+        p_head_.allocate(S, E_, 32);
+        const int ng = (S + 3) / 4;
+        pool.parallel_steal(ng, 32, [&](int g0, int g1) {
+            const int nb = E_ / 32;
+            std::vector<float> frow(static_cast<size_t>(E_));
+            std::vector<BlockQ4_0> qrow(static_cast<size_t>(nb));
+            for (int g = g0; g < g1; ++g) {
+                const int r4 = g * 4;
+                TileQ4_0_4r * dst = p_head_.tiles + static_cast<size_t>(g) * nb;
+                for (int lr = 0; lr < 4; ++lr) {
+                    const int32_t tid = d2t_[std::min(r4 + lr, S - 1)];
+                    decode_head_row_fn(tid, frow.data());
+                    quantize_q4_0(frow.data(), qrow.data(), E_);
+                    for (int i = 0; i < nb; ++i) {
+                        dst[i].d[lr] = qrow[i].d;
+                        std::memcpy(dst[i].qs + lr * 16, qrow[i].qs, 16);
+                    }
+                }
+            }
+        });
+        pool.end_active();
+        init_runtime_buffers(S);
+        return true;
+    }
+
+private:
+    void init_runtime_buffers(int S) {
         kv_k_.resize(static_cast<size_t>(max_ctx_) * Hkv_ * (D_ / 32));
         kv_v_.resize(static_cast<size_t>(max_ctx_) * Hkv_ * (D_ / 32));
         const int half = D_ / 2;
@@ -348,8 +513,9 @@ public:
         short_logits_.resize(S);
         kv_len_ = 0;
         loaded_ = true;
-        return true;
     }
+
+public:
 
     void reset() { kv_len_ = 0; }
     int kv_len() const { return kv_len_; }
@@ -407,6 +573,7 @@ private:
     std::vector<float> rope_cos_, rope_sin_;
     PackedQ4_0 p_fc_, p_wq_, p_wk_, p_wv_, p_wo_, p_wgate_, p_wup_, p_wdown_, p_head_;
     const TensorInfo * tok_embd_ = nullptr;
+    std::function<void(int32_t, float *)> read_embd_fn_;
     const float * tok_norm_ = nullptr;
 
     std::vector<BlockQ8_0> kv_k_, kv_v_, fc_q8_, x_q8_, wo_q8_, ff_q8_;
@@ -432,7 +599,8 @@ private:
     int32_t draft_step(const float * h_in, int32_t tok_id, int pos, bool compute_logits, ThreadPool & pool,
                        float * out_conf = nullptr) {
         // 1) Fuse [rms_norm(h_in), rms_norm(tok_embd(tok_id))] -> fc -> h_cur_ (PreQ8_0_32 + 8-row tile!)
-        dequant_row(*tok_embd_, tok_id, embd_tmp_.data());
+        if (read_embd_fn_) read_embd_fn_(tok_id, embd_tmp_.data());
+        else dequant_row(*tok_embd_, tok_id, embd_tmp_.data());
         rms_norm(embd_tmp_.data(), embd_tmp_.data(), tok_norm_, E_, rms_eps_);
         rms_norm(fc_in_.data(),      h_in,            h_norm_.data(), E_, rms_eps_);
         rms_norm(fc_in_.data() + E_, embd_tmp_.data(), e_norm_.data(), E_, rms_eps_);

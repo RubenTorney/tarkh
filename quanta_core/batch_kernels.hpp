@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
 
 #include "kernels.hpp"
@@ -1133,31 +1134,34 @@ inline void matvec_packed_q4_0_pre_batch_pairs(const PackedQ4_0 & m, int r0, int
         }
         return;
     }
-    const int bstep = (B <= 8) ? B : 4;
-    for (int b0 = 0; b0 < B; b0 += bstep) {
-        const int bn = std::min(bstep, B - b0);
-        if (bn == 1) {
-            matvec_packed_q4_0_pre(m, r0, r1, pys[b0], dsts[b0]);
-            continue;
-        }
-        const PreQ8_0_32_Pair * const * pptr = pair_ptrs + (b0 / 2);
-        int rr = r0;
-        for (; rr + 3 < r1; rr += 4) {
-            const TileQ4_0_4r * t = m.tiles + static_cast<size_t>(rr / 4) * m.nb;
-            dot_packed_q4_0_pre_4r_bn_i8mm_pairs(m.nb, bn, dsts + b0, rr, t, pptr);
-        }
-        if (rr < r1) {
-            const TileQ4_0_4r * t = m.tiles + static_cast<size_t>(rr / 4) * m.nb;
-            float tmp[8][4];
-            float * tptrs[8] = { tmp[0], tmp[1], tmp[2], tmp[3], tmp[4], tmp[5], tmp[6], tmp[7] };
-            dot_packed_q4_0_pre_4r_bn_i8mm_pairs(m.nb, bn, tptrs, 0, t, pptr);
-            for (int b = 0; b < bn; ++b)
-                for (int j = 0; rr + j < r1; ++j) dsts[b0 + b][rr + j] = tmp[b][j];
+    const int bstep = (B <= 8) ? B : 8;
+    for (int rb = r0; rb < r1; rb += 64) {
+        const int re = std::min(r1, rb + 64);
+        for (int b0 = 0; b0 < B; b0 += bstep) {
+            const int bn = std::min(bstep, B - b0);
+            if (bn == 1) {
+                matvec_packed_q4_0_pre(m, rb, re, pys[b0], dsts[b0]);
+                continue;
+            }
+            const PreQ8_0_32_Pair * const * pptr = pair_ptrs + (b0 / 2);
+            int rr = rb;
+            for (; rr + 3 < re; rr += 4) {
+                const TileQ4_0_4r * t = m.tiles + static_cast<size_t>(rr / 4) * m.nb;
+                dot_packed_q4_0_pre_4r_bn_i8mm_pairs(m.nb, bn, dsts + b0, rr, t, pptr);
+            }
+            if (rr < re) {
+                const TileQ4_0_4r * t = m.tiles + static_cast<size_t>(rr / 4) * m.nb;
+                float tmp[8][4];
+                float * tptrs[8] = { tmp[0], tmp[1], tmp[2], tmp[3], tmp[4], tmp[5], tmp[6], tmp[7] };
+                dot_packed_q4_0_pre_4r_bn_i8mm_pairs(m.nb, bn, tptrs, 0, t, pptr);
+                for (int b = 0; b < bn; ++b)
+                    for (int j = 0; rr + j < re; ++j) dsts[b0 + b][rr + j] = tmp[b][j];
+            }
         }
     }
 }
 #elif defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
-// Contiguous block-interleaved dispatcher for DOTPROD (Pi 5, B=2..8): single sequential stream for ys_blk[i * B + b]!
+// Contiguous block-interleaved dispatcher for DOTPROD (Pi 5, B>=2 chunked in L1/L2-hot 64-row strips x <=8 tokens!)
 inline void matvec_packed_q4_0_pre_batch_blk(const PackedQ4_0 & m, int r0, int r1,
                                              const PreQ8_0_32 * const * pys,
                                              const PreQ8_0_32 * ys_blk, int B, float * const * dsts) {
@@ -1165,22 +1169,49 @@ inline void matvec_packed_q4_0_pre_batch_blk(const PackedQ4_0 & m, int r0, int r
         matvec_packed_q4_0_pre(m, r0, r1, pys[0], dsts[0]);
         return;
     }
-    if (B > 8 || !ys_blk) {
+    if (!ys_blk) {
         matvec_packed_q4_0_pre_batch(m, r0, r1, pys, B, dsts);
         return;
     }
-    int r = r0;
-    for (; r + 3 < r1; r += 4) {
-        const TileQ4_0_4r * t = m.tiles + static_cast<size_t>(r / 4) * m.nb;
-        dot_packed_q4_0_pre_4r_bn_blk(m.nb, B, dsts, r, t, ys_blk);
+    if (B <= 8) {
+        int r = r0;
+        for (; r + 3 < r1; r += 4) {
+            const TileQ4_0_4r * t = m.tiles + static_cast<size_t>(r / 4) * m.nb;
+            dot_packed_q4_0_pre_4r_bn_blk(m.nb, B, dsts, r, t, ys_blk);
+        }
+        if (r < r1) {
+            const TileQ4_0_4r * t = m.tiles + static_cast<size_t>(r / 4) * m.nb;
+            float tmp[8][4];
+            float * tptrs[8] = { tmp[0], tmp[1], tmp[2], tmp[3], tmp[4], tmp[5], tmp[6], tmp[7] };
+            dot_packed_q4_0_pre_4r_bn_blk(m.nb, B, tptrs, 0, t, ys_blk);
+            for (int b = 0; b < B; ++b)
+                for (int j = 0; r + j < r1; ++j) dsts[b][r + j] = tmp[b][j];
+        }
+        return;
     }
-    if (r < r1) {
-        const TileQ4_0_4r * t = m.tiles + static_cast<size_t>(r / 4) * m.nb;
-        float tmp[8][4];
-        float * tptrs[8] = { tmp[0], tmp[1], tmp[2], tmp[3], tmp[4], tmp[5], tmp[6], tmp[7] };
-        dot_packed_q4_0_pre_4r_bn_blk(m.nb, B, tptrs, 0, t, ys_blk);
-        for (int b = 0; b < B; ++b)
-            for (int j = 0; r + j < r1; ++j) dsts[b][r + j] = tmp[b][j];
+    for (int rb = r0; rb < r1; rb += 64) {
+        const int re = std::min(r1, rb + 64);
+        for (int b0 = 0; b0 < B; b0 += 8) {
+            const int bn = std::min(8, B - b0);
+            if (bn == 1) {
+                matvec_packed_q4_0_pre(m, rb, re, pys[b0], dsts[b0]);
+                continue;
+            }
+            const PreQ8_0_32 * yblk = ys_blk + static_cast<size_t>(b0) * m.nb;
+            int r = rb;
+            for (; r + 3 < re; r += 4) {
+                const TileQ4_0_4r * t = m.tiles + static_cast<size_t>(r / 4) * m.nb;
+                dot_packed_q4_0_pre_4r_bn_blk(m.nb, bn, dsts + b0, r, t, yblk);
+            }
+            if (r < re) {
+                const TileQ4_0_4r * t = m.tiles + static_cast<size_t>(r / 4) * m.nb;
+                float tmp[8][4];
+                float * tptrs[8] = { tmp[0], tmp[1], tmp[2], tmp[3], tmp[4], tmp[5], tmp[6], tmp[7] };
+                dot_packed_q4_0_pre_4r_bn_blk(m.nb, bn, tptrs, 0, t, yblk);
+                for (int b = 0; b < bn; ++b)
+                    for (int j = 0; r + j < re; ++j) dsts[b0 + b][r + j] = tmp[b][j];
+            }
+        }
     }
 }
 #endif
@@ -1544,6 +1575,243 @@ inline void matvec_q2_0_vq16_pre_batch(const uint8_t * base, size_t row_stride, 
             float tmp[4][4];
             float * tptrs[4] = { tmp[0], tmp[1], tmp[2], tmp[3] };
             dot_q2_0_vq16_pre_4r_bn(k, bn, tptrs, 0, p0, p1, p2, p3, pys + b0);
+            for (int b = 0; b < bn; ++b)
+                for (int j = 0; r + j < r1; ++j) dsts[b0 + b][r + j] = tmp[b][j];
+        }
+    }
+}
+
+// ============================================================================
+// Tarkh v7.0: Batched 4-Row x B (1..4) Tokens 4D-VQ256 x BlockQ8_0
+// Unpacks 4D-VQ256 1 KB LUT ONCE per row and reuses across all B tokens!
+// ============================================================================
+inline void dot_q2_0_vq256_4d_q8_4r_bn(int n, int B, float * const * dsts, int row_off,
+                                       const void * vx0, const void * vx1,
+                                       const void * vx2, const void * vx3,
+                                       const BlockQ8_0 * const * ys) {
+    if (B == 1) {
+        dot_q2_0_vq256_4d_q8_4r(n, dsts[0] + row_off, vx0, vx1, vx2, vx3, ys[0]);
+        return;
+    }
+    const BlockQ2_0 * xs[4] = {
+        static_cast<const BlockQ2_0 *>(vx0), static_cast<const BlockQ2_0 *>(vx1),
+        static_cast<const BlockQ2_0 *>(vx2), static_cast<const BlockQ2_0 *>(vx3)
+    };
+    const int nb = n / 64;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+    const float32x4_t inv_sc = vdupq_n_f32(kVq256_4D_InvI8Scale);
+    float32x4_t a01[4], a23[4];
+    for (int b = 0; b < B; ++b) {
+        a01[b] = vdupq_n_f32(0);
+        a23[b] = vdupq_n_f32(0);
+    }
+    for (int i = 0; i < nb; ++i) {
+        if ((i & 3) == 0 && i + 8 < nb) {
+            prefetch_l1(xs[0] + i + 8); prefetch_l1(xs[1] + i + 8);
+            prefetch_l1(xs[2] + i + 8); prefetch_l1(xs[3] + i + 8);
+        }
+        const uint16_t hd[4] = { xs[0][i].d, xs[1][i].d, xs[2][i].d, xs[3][i].d };
+        const float32x4_t vd = vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(hd)));
+        const float32x4_t vd01 = vzip1q_f32(vd, vd);
+        const float32x4_t vd23 = vzip2q_f32(vd, vd);
+
+        int8x16_t y0_lo[4], y0_hi[4], y1_lo[4], y1_hi[4];
+        float32x4_t dyp[4];
+        for (int b = 0; b < B; ++b) {
+            const BlockQ8_0 & yb0 = ys[b][2 * i + 0];
+            const BlockQ8_0 & yb1 = ys[b][2 * i + 1];
+            y0_lo[b] = vld1q_s8(yb0.qs);
+            y0_hi[b] = vld1q_s8(yb0.qs + 16);
+            y1_lo[b] = vld1q_s8(yb1.qs);
+            y1_hi[b] = vld1q_s8(yb1.qs + 16);
+            const float dy0 = fp16_to_fp32(yb0.d);
+            const float dy1 = fp16_to_fp32(yb1.d);
+            const float darr[4] = { dy0, dy1, dy0, dy1 };
+            dyp[b] = vld1q_f32(darr);
+        }
+
+        int32x4_t p_row[4][4];
+        const uint32_t * __restrict ulut = reinterpret_cast<const uint32_t *>(kVq256_4D_I8);
+        for (int r = 0; r < 4; ++r) {
+            const uint8_t * qs = xs[r][i].qs;
+            uint64_t qlo, qhi;
+            std::memcpy(&qlo, qs, 8);
+            std::memcpy(&qhi, qs + 8, 8);
+            const uint64_t a0 = uint64_t(ulut[qlo & 255u])         | (uint64_t(ulut[(qlo >>  8) & 255u]) << 32);
+            const uint64_t a1 = uint64_t(ulut[(qlo >> 16) & 255u]) | (uint64_t(ulut[(qlo >> 24) & 255u]) << 32);
+            const uint64_t a2 = uint64_t(ulut[(qlo >> 32) & 255u]) | (uint64_t(ulut[(qlo >> 40) & 255u]) << 32);
+            const uint64_t a3 = uint64_t(ulut[(qlo >> 48) & 255u]) | (uint64_t(ulut[ qlo >> 56        ]) << 32);
+            const uint64_t b0 = uint64_t(ulut[qhi & 255u])         | (uint64_t(ulut[(qhi >>  8) & 255u]) << 32);
+            const uint64_t b1 = uint64_t(ulut[(qhi >> 16) & 255u]) | (uint64_t(ulut[(qhi >> 24) & 255u]) << 32);
+            const uint64_t b2 = uint64_t(ulut[(qhi >> 32) & 255u]) | (uint64_t(ulut[(qhi >> 40) & 255u]) << 32);
+            const uint64_t b3 = uint64_t(ulut[(qhi >> 48) & 255u]) | (uint64_t(ulut[ qhi >> 56        ]) << 32);
+            const int8x16_t w0 = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(a0), vcreate_u64(a1)));
+            const int8x16_t w1 = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(a2), vcreate_u64(a3)));
+            const int8x16_t w2 = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(b0), vcreate_u64(b1)));
+            const int8x16_t w3 = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(b2), vcreate_u64(b3)));
+            for (int b = 0; b < B; ++b) {
+                int32x4_t p0 = vdotq_s32(vdupq_n_s32(0), w0, y0_lo[b]);
+                p0           = vdotq_s32(p0,             w1, y0_hi[b]);
+                int32x4_t p1 = vdotq_s32(vdupq_n_s32(0), w2, y1_lo[b]);
+                p1           = vdotq_s32(p1,             w3, y1_hi[b]);
+                p_row[r][b]  = vpaddq_s32(p0, p1);
+            }
+        }
+        for (int b = 0; b < B; ++b) {
+            a01[b] = vfmaq_f32(a01[b], vcvtq_f32_s32(vpaddq_s32(p_row[0][b], p_row[1][b])), vmulq_f32(vd01, dyp[b]));
+            a23[b] = vfmaq_f32(a23[b], vcvtq_f32_s32(vpaddq_s32(p_row[2][b], p_row[3][b])), vmulq_f32(vd23, dyp[b]));
+        }
+    }
+    for (int b = 0; b < B; ++b) {
+        vst1q_f32(dsts[b] + row_off, vmulq_f32(vpaddq_f32(a01[b], a23[b]), inv_sc));
+    }
+#else
+    for (int b = 0; b < B; ++b) {
+        dot_q2_0_vq256_4d_q8_4r(n, dsts[b] + row_off, vx0, vx1, vx2, vx3, ys[b]);
+    }
+#endif
+}
+
+inline void dot_packed_q2_0_vq256_4d_q8_4r_bn(int nb, int B, float * const * dsts, int row_off,
+                                              const TileQ4_0_4r * __restrict t,
+                                              const BlockQ8_0 * const * ys) {
+    if (B == 1) {
+        dot_packed_q2_0_vq256_4d_q8_4r(nb, dsts[0] + row_off, t, ys[0]);
+        return;
+    }
+#if defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+    const float32x4_t inv_sc = vdupq_n_f32(kVq256_4D_InvI8Scale);
+    float32x4_t a01[4], a23[4];
+    for (int b = 0; b < B; ++b) {
+        a01[b] = vdupq_n_f32(0);
+        a23[b] = vdupq_n_f32(0);
+    }
+    for (int i = 0; i < nb; ++i) {
+        if (i + 6 < nb) prefetch_l1(t + i + 6);
+        const float32x4_t vd = vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(t[i].d)));
+        const float32x4_t vd01 = vzip1q_f32(vd, vd);
+        const float32x4_t vd23 = vzip2q_f32(vd, vd);
+        int8x16_t y0_lo[4], y0_hi[4], y1_lo[4], y1_hi[4];
+        float32x4_t dyp[4];
+        for (int b = 0; b < B; ++b) {
+            const BlockQ8_0 & yb0 = ys[b][2 * i + 0];
+            const BlockQ8_0 & yb1 = ys[b][2 * i + 1];
+            y0_lo[b] = vld1q_s8(yb0.qs);
+            y0_hi[b] = vld1q_s8(yb0.qs + 16);
+            y1_lo[b] = vld1q_s8(yb1.qs);
+            y1_hi[b] = vld1q_s8(yb1.qs + 16);
+            const float dy0 = fp16_to_fp32(yb0.d);
+            const float dy1 = fp16_to_fp32(yb1.d);
+            const float darr[4] = { dy0, dy1, dy0, dy1 };
+            dyp[b] = vld1q_f32(darr);
+        }
+        int32x4_t p_row[4][4];
+        const uint32_t * __restrict ulut = reinterpret_cast<const uint32_t *>(kVq256_4D_I8);
+        for (int r = 0; r < 4; ++r) {
+            const uint8_t * qs = t[i].qs + r * 16;
+            uint64_t qlo, qhi;
+            std::memcpy(&qlo, qs, 8);
+            std::memcpy(&qhi, qs + 8, 8);
+            const uint64_t a0 = uint64_t(ulut[qlo & 255u])         | (uint64_t(ulut[(qlo >>  8) & 255u]) << 32);
+            const uint64_t a1 = uint64_t(ulut[(qlo >> 16) & 255u]) | (uint64_t(ulut[(qlo >> 24) & 255u]) << 32);
+            const uint64_t a2 = uint64_t(ulut[(qlo >> 32) & 255u]) | (uint64_t(ulut[(qlo >> 40) & 255u]) << 32);
+            const uint64_t a3 = uint64_t(ulut[(qlo >> 48) & 255u]) | (uint64_t(ulut[ qlo >> 56        ]) << 32);
+            const uint64_t b0 = uint64_t(ulut[qhi & 255u])         | (uint64_t(ulut[(qhi >>  8) & 255u]) << 32);
+            const uint64_t b1 = uint64_t(ulut[(qhi >> 16) & 255u]) | (uint64_t(ulut[(qhi >> 24) & 255u]) << 32);
+            const uint64_t b2 = uint64_t(ulut[(qhi >> 32) & 255u]) | (uint64_t(ulut[(qhi >> 40) & 255u]) << 32);
+            const uint64_t b3 = uint64_t(ulut[(qhi >> 48) & 255u]) | (uint64_t(ulut[ qhi >> 56        ]) << 32);
+            const int8x16_t w0 = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(a0), vcreate_u64(a1)));
+            const int8x16_t w1 = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(a2), vcreate_u64(a3)));
+            const int8x16_t w2 = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(b0), vcreate_u64(b1)));
+            const int8x16_t w3 = vreinterpretq_s8_u64(vcombine_u64(vcreate_u64(b2), vcreate_u64(b3)));
+            for (int b = 0; b < B; ++b) {
+                int32x4_t p0 = vdotq_s32(vdupq_n_s32(0), w0, y0_lo[b]);
+                p0           = vdotq_s32(p0,             w1, y0_hi[b]);
+                int32x4_t p1 = vdotq_s32(vdupq_n_s32(0), w2, y1_lo[b]);
+                p1           = vdotq_s32(p1,             w3, y1_hi[b]);
+                p_row[r][b]  = vpaddq_s32(p0, p1);
+            }
+        }
+        for (int b = 0; b < B; ++b) {
+            a01[b] = vfmaq_f32(a01[b], vcvtq_f32_s32(vpaddq_s32(p_row[0][b], p_row[1][b])), vmulq_f32(vd01, dyp[b]));
+            a23[b] = vfmaq_f32(a23[b], vcvtq_f32_s32(vpaddq_s32(p_row[2][b], p_row[3][b])), vmulq_f32(vd23, dyp[b]));
+        }
+    }
+    for (int b = 0; b < B; ++b) {
+        vst1q_f32(dsts[b] + row_off, vmulq_f32(vpaddq_f32(a01[b], a23[b]), inv_sc));
+    }
+#else
+    for (int b = 0; b < B; ++b) {
+        dot_packed_q2_0_vq256_4d_q8_4r(nb, dsts[b] + row_off, t, ys[b]);
+    }
+#endif
+}
+
+inline void matvec_q2_0_vq256_4d_q8_batch(const uint8_t * base, size_t row_stride, int k,
+                                          int r0, int r1, const BlockQ8_0 * const * ys, int B,
+                                          float * const * dsts) {
+    if (B == 1) {
+        matvec_q2_0_vq256_4d_q8(base, row_stride, k, r0, r1, ys[0], dsts[0]);
+        return;
+    }
+    if (B > 32) {
+        for (int bt0 = 0; bt0 < B; bt0 += 32) {
+            matvec_q2_0_vq256_4d_q8_batch(base, row_stride, k, r0, r1, ys + bt0, std::min(32, B - bt0), dsts + bt0);
+        }
+        return;
+    }
+    int r = r0;
+    for (; r + 3 < r1; r += 4) {
+        const uint8_t * p = base + r * row_stride;
+        if (r + 7 < r1) {
+            prefetch_l1(p + 4 * row_stride);
+            prefetch_l1(p + 5 * row_stride);
+            prefetch_l1(p + 6 * row_stride);
+            prefetch_l1(p + 7 * row_stride);
+        }
+        for (int b0 = 0; b0 < B; b0 += 4) {
+            const int bn = std::min(4, B - b0);
+            dot_q2_0_vq256_4d_q8_4r_bn(k, bn, dsts + b0, r, p, p + row_stride, p + 2 * row_stride, p + 3 * row_stride, ys + b0);
+        }
+    }
+    if (r < r1) {
+        const uint8_t * p0 = base + r * row_stride;
+        const uint8_t * p1 = base + std::min(r + 1, r1 - 1) * row_stride;
+        const uint8_t * p2 = base + std::min(r + 2, r1 - 1) * row_stride;
+        const uint8_t * p3 = base + std::min(r + 3, r1 - 1) * row_stride;
+        for (int b0 = 0; b0 < B; b0 += 4) {
+            const int bn = std::min(4, B - b0);
+            float tmp[4][4];
+            float * tptrs[4] = { tmp[0], tmp[1], tmp[2], tmp[3] };
+            dot_q2_0_vq256_4d_q8_4r_bn(k, bn, tptrs, 0, p0, p1, p2, p3, ys + b0);
+            for (int b = 0; b < bn; ++b)
+                for (int j = 0; r + j < r1; ++j) dsts[b0 + b][r + j] = tmp[b][j];
+        }
+    }
+}
+
+inline void matvec_packed_q2_0_vq256_4d_q8_batch(const PackedQ4_0 & m, int r0, int r1,
+                                                 const BlockQ8_0 * const * ys, int B,
+                                                 float * const * dsts) {
+    if (B == 1) {
+        matvec_packed_q2_0_vq256_4d_q8(m, r0, r1, ys[0], dsts[0]);
+        return;
+    }
+    int r = r0;
+    for (; r + 3 < r1; r += 4) {
+        const TileQ4_0_4r * t = m.tiles + static_cast<size_t>(r / 4) * m.nb;
+        for (int b0 = 0; b0 < B; b0 += 4) {
+            const int bn = std::min(4, B - b0);
+            dot_packed_q2_0_vq256_4d_q8_4r_bn(m.nb, bn, dsts + b0, r, t, ys + b0);
+        }
+    }
+    if (r < r1) {
+        const TileQ4_0_4r * t = m.tiles + static_cast<size_t>(r / 4) * m.nb;
+        for (int b0 = 0; b0 < B; b0 += 4) {
+            const int bn = std::min(4, B - b0);
+            float tmp[4][4];
+            float * tptrs[4] = { tmp[0], tmp[1], tmp[2], tmp[3] };
+            dot_packed_q2_0_vq256_4d_q8_4r_bn(m.nb, bn, tptrs, 0, t, ys + b0);
             for (int b = 0; b < bn; ++b)
                 for (int j = 0; r + j < r1; ++j) dsts[b0 + b][r + j] = tmp[b][j];
         }

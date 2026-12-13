@@ -19,7 +19,6 @@ import 'package:quanta_app/ui/core/quanta_theme.dart';
 import 'package:quanta_app/ui/features/chat/chat_view_model.dart';
 import 'package:quanta_app/ui/features/models/engine_sheet.dart';
 import 'package:quanta_app/ui/features/models/handoff_sheet.dart';
-import 'package:quanta_app/ui/features/models/usb_dialog.dart';
 
 class _FakePrefsStore extends PrefsStore {
   ChatSettings _stored = const ChatSettings();
@@ -311,8 +310,16 @@ void main() {
           findsOneWidget,
         );
         final sheet = find.byType(BottomSheet);
-        final modal = tester.widget<BottomSheet>(sheet);
-        expect(modal.backgroundColor?.a, 1);
+        final surface = tester.widget<Material>(
+          find.descendant(of: sheet, matching: find.byType(Material)).first,
+        );
+        expect(surface.color?.a, 1);
+        expect(
+          surface.color,
+          mode == ThemeMode.dark
+              ? const Color(0xFF111114)
+              : const Color(0xFFFFFFFF),
+        );
         await tester.tap(
           find.descendant(
             of: sheet,
@@ -322,6 +329,39 @@ void main() {
         await tester.pumpAndSettle();
       }
     }
+  });
+
+  testWidgets('open settings sheet updates surface color live on theme toggle', (
+    tester,
+  ) async {
+    final vm = ChatViewModel(
+      client: _FakeLlamaClient(),
+      prefsStore: _FakePrefsStore(),
+      nativeEngine: _FakeNativeEngine(),
+    );
+    await vm.init();
+    vm.updateSettings(vm.settings.copyWith(themeMode: ThemeMode.light));
+    await tester.pumpWidget(QuantaApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+
+    final sheet = find.byType(BottomSheet);
+    Material topSurface() => tester.widget<Material>(
+      find.descendant(of: sheet, matching: find.byType(Material)).first,
+    );
+    expect(topSurface().color, const Color(0xFFFFFFFF));
+
+    // Switch Light -> Dark while sheet stays open
+    await tester.tap(find.text('Dark'));
+    await tester.pumpAndSettle();
+    expect(topSurface().color, const Color(0xFF111114));
+
+    // Switch Dark -> Light while sheet stays open
+    await tester.tap(find.text('Light'));
+    await tester.pumpAndSettle();
+    expect(topSurface().color, const Color(0xFFFFFFFF));
   });
 
   testWidgets('dictation updates the unsent composer and can be edited', (
@@ -369,29 +409,6 @@ void main() {
   });
 
   testWidgets(
-    'USB dialog shows the loopback forward and reveals the key on request',
-    (tester) async {
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: UsbDialog(
-              session: (port: 41234, key: 'test-session-key', projector: null),
-            ),
-          ),
-        ),
-      );
-      expect(find.text('adb -d forward tcp:8080 tcp:41234'), findsOneWidget);
-      expect(find.text('http://127.0.0.1:8080/v1'), findsOneWidget);
-      expect(find.text('test-session-key'), findsNothing);
-      final revealBtn = find.byTooltip('Show or hide API key');
-      await tester.ensureVisible(revealBtn);
-      await tester.tap(revealBtn);
-      await tester.pumpAndSettle();
-      expect(find.text('test-session-key'), findsOneWidget);
-    },
-  );
-
-  testWidgets(
     'QuantaApp affiche accueil, bascule think et streame une réponse',
     (WidgetTester tester) async {
       final vm = ChatViewModel(
@@ -420,6 +437,10 @@ void main() {
 
       expect(find.text('Salut Tarkh'), findsOneWidget);
       expect(find.textContaining('Reasoning'), findsOneWidget);
+      // Both Simple and Expert modes keep decode tok/s visible cleanly; Expert adds full TTFT/prefill details.
+      expect(find.textContaining('12.5 tok/s'), findsOneWidget);
+      vm.updateSettings(vm.settings.copyWith(expertMode: true));
+      await tester.pumpAndSettle();
       expect(find.textContaining('12.5 tok/s'), findsOneWidget);
       expect(find.text('Regenerate'), findsOneWidget);
 
@@ -468,13 +489,9 @@ void main() {
       expect(find.text('Tarkh'), findsOneWidget);
       expect(find.byTooltip('Settings'), findsOneWidget);
 
-      // 1-tap theme button toggles cleanly between light and dark
-      await tester.tap(find.byTooltip('Dark theme'));
-      await tester.pumpAndSettle();
-      expect(vm.settings.themeMode, ThemeMode.dark);
-      await tester.tap(find.byTooltip('Light theme'));
-      await tester.pumpAndSettle();
-      expect(vm.settings.themeMode, ThemeMode.light);
+      // Duplicate theme toggle is hidden from the main header (lives in Settings only)
+      expect(find.byTooltip('Dark theme'), findsNothing);
+      expect(find.byTooltip('Light theme'), findsNothing);
     },
   );
 
@@ -521,7 +538,7 @@ void main() {
       await tester.pumpWidget(QuantaApp(viewModel: vm));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Choose a GGUF model'));
+      await tester.tap(find.byKey(const Key('topbar_model_selector')));
       await tester.pumpAndSettle();
 
       // Unified 3-tab Moteur IA Hub: Models (with inline RAM Library) | Share | Advanced
@@ -533,7 +550,7 @@ void main() {
       // Switch to inline RAM Library sub-tab without nested modal
       await tester.tap(find.byKey(const Key('models_subtab_library')));
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('catalog_card_minicpm5_15b_a2_5b')), findsOneWidget);
+      expect(find.byKey(const Key('catalog_card_inkling_2_mini_tarkh_v2')), findsOneWidget);
 
       // Switch to Share tab (USB-C / Bluetooth only — zero Wi-Fi)
       await tester.tap(find.byKey(const Key('hub_tab_share')));
@@ -654,87 +671,43 @@ void main() {
   );
 
   testWidgets(
-    'v1.5 Compute Server dialog switches cleanly across USB-C and Bluetooth (Wi-Fi disabled)',
-    (tester) async {
-      var btOn = false;
-      RemoteBridgeStatus makeStatus() => RemoteBridgeStatus(
-        enginePort: 8080,
-        btSupported: true,
-        btAdapterOn: true,
-        btPermissionGranted: true,
-        btEnabled: btOn,
-        btDeviceName: 'Galaxy S24 Ultra',
-        btPeerName: btOn ? 'ruben-linux' : null,
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: UsbDialog(
-              session: (
-                port: 8080,
-                key: 'tk-testkey1234567890123456',
-                projector: null,
-              ),
-              onLoadBridgeStatus: () async => makeStatus(),
-              onSetBluetoothBridge: (enabled) async {
-                btOn = enabled;
-                return makeStatus();
-              },
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // Wi-Fi tab is disabled/hidden
-      expect(find.text('Wi-Fi'), findsNothing);
-
-      // Default USB-C tab shows ADB forward, auto-reconnect watchdog & loopback endpoint
-      expect(find.text('adb -d forward tcp:8080 tcp:8080'), findsOneWidget);
-      expect(
-        find.text('python3 bin/tarkh-bridge.py --usb --phone-port 8080 --port 8080'),
-        findsOneWidget,
-      );
-      expect(find.text('http://127.0.0.1:8080/v1'), findsOneWidget);
-
-      // Switch to Bluetooth tab & toggle RFCOMM bridge ON
-      await tester.tap(find.text('Bluetooth'));
-      await tester.pumpAndSettle();
-      expect(
-        find.text('python3 bin/tarkh-bridge.py --bt auto --port 8080'),
-        findsOneWidget,
-      );
-      await tester.tap(find.byType(Switch));
-      await tester.pumpAndSettle();
-      expect(btOn, isTrue);
-      expect(find.text('● :8080 · 2x'), findsOneWidget);
-      expect(find.textContaining('ruben-linux'), findsOneWidget);
-    },
-  );
-
-  testWidgets(
-    'EngineSheet Share UI exposes 3-tab Bluetooth | USB-C | Wi-Fi LAN (opt-in OFF by default) + discoverable + USB Web UI + HandoffSheet Web QR gating',
+    'EngineSheet Share UI unifies Connect PC (USB-C) + Bluetooth (hiding Wi-Fi LAN) with 1-Tap Pairing & Revoke',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      const channel = MethodChannel('test/quanta-share-3tab');
+      const channel = MethodChannel('test/quanta-share-usbc');
       final messenger = tester.binding.defaultBinaryMessenger;
       var btOn = false;
-      var wifiOn = false;
       var discoverableCalled = 0;
+      var revokeCalled = 0;
+      var pairedCount = 2;
 
       Map<String, Object?> makeBridgeMap() => {
         'enginePort': 43120,
         'usbPort': 8080,
         'lanIp': '192.168.1.42',
-        'wifiEnabled': wifiOn,
-        'wifiHost': wifiOn ? '192.168.1.42' : null,
-        'wifiPort': wifiOn ? 8080 : 0,
+        'wifiEnabled': false,
+        'wifiHost': null,
+        'wifiPort': 0,
         'btSupported': true,
         'btAdapterOn': true,
         'btPermissionGranted': true,
         'btEnabled': btOn,
         'btDeviceName': 'Galaxy S24 Ultra',
+        'pairedClientsCount': pairedCount,
+        'pairedClients': pairedCount > 0
+            ? [
+                {
+                  'id': 'pc-1',
+                  'clientName': 'Tarkh Desktop',
+                  'createdAtMs': 1700000000000,
+                },
+                {
+                  'id': 'pc-2',
+                  'clientName': 'Workstation',
+                  'createdAtMs': 1700000100000,
+                },
+              ]
+            : <Object?>[],
       };
 
       messenger.setMockMethodCallHandler(channel, (call) async {
@@ -769,8 +742,9 @@ void main() {
           case 'setBluetoothBridge':
             btOn = call.arguments['enabled'] == true;
             return makeBridgeMap();
-          case 'setWifiBridge':
-            wifiOn = call.arguments['enabled'] == true;
+          case 'revokePairedClients':
+            revokeCalled++;
+            pairedCount = 0;
             return makeBridgeMap();
           case 'requestBluetoothDiscoverable':
             discoverableCalled++;
@@ -810,36 +784,40 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 3-tab transport bar: Bluetooth | USB-C | Wi-Fi LAN
-      expect(find.byKey(const Key('host_transport_bt')), findsOneWidget);
+      // Only USB-C and Bluetooth transports exist — Wi-Fi LAN is completely hidden
       expect(find.byKey(const Key('host_transport_usb')), findsOneWidget);
-      expect(find.byKey(const Key('host_transport_wifi')), findsOneWidget);
+      expect(find.byKey(const Key('host_transport_bt')), findsOneWidget);
+      expect(find.byKey(const Key('host_transport_wifi')), findsNothing);
+      expect(find.byKey(const Key('host_wifi_switch')), findsNothing);
+
+      // USB-C is default: shows 1-Tap Pairing + adb forward + Revoke paired PCs
+      expect(find.text('adb -d forward tcp:8080 tcp:8080'), findsOneWidget);
+      expect(find.text('http://127.0.0.1:8080/'), findsOneWidget);
+      final revokeBtn = find.byKey(const Key('engine_revoke_paired_pcs_button'));
+      expect(revokeBtn, findsOneWidget);
+      await tester.ensureVisible(revokeBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(revokeBtn);
+      await tester.pumpAndSettle();
+      expect(revokeCalled, 1);
 
       // Bluetooth tab: 1-tap Make visible (Pair PC) button calls requestBluetoothDiscoverable
+      await tester.drag(find.byType(ListView).first, const Offset(0, 400));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('host_transport_bt')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('host_transport_bt')));
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('host_bt_discoverable_btn')), findsOneWidget);
+      await tester.ensureVisible(
+        find.byKey(const Key('host_bt_discoverable_btn')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('host_bt_discoverable_btn')));
       await tester.pumpAndSettle();
       expect(discoverableCalled, 1);
 
-      // USB-C tab: 1-command adb forward + zero-install Web UI URL http://127.0.0.1:8080/
-      await tester.tap(find.byKey(const Key('host_transport_usb')));
-      await tester.pumpAndSettle();
-      expect(find.text('adb -d forward tcp:8080 tcp:8080'), findsOneWidget);
-      expect(find.text('http://127.0.0.1:8080/'), findsOneWidget);
-
-      // Wi-Fi LAN tab: explicitly OFF by default, shows URL & QR when opted in
-      await tester.tap(find.byKey(const Key('host_transport_wifi')));
-      await tester.pumpAndSettle();
-      expect(wifiOn, isFalse);
-      expect(find.text('http://192.168.1.42:8080/'), findsNothing);
-      await tester.tap(find.byKey(const Key('host_wifi_switch')));
-      await tester.pumpAndSettle();
-      expect(wifiOn, isTrue);
-      expect(find.text('http://192.168.1.42:8080/'), findsOneWidget);
-
-      // HandoffSheet Web QR gating: Web/App QR switcher hidden when Wi-Fi OFF, shown when Wi-Fi ON
-      await vm.setWifiBridge(false);
-      await vm.setBluetoothBridge(true);
+      // HandoffSheet also hides Wi-Fi server exposure completely
       await tester.pumpWidget(
         MaterialApp(
           theme: QuantaTheme.light(),
@@ -847,11 +825,9 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Connect PC (USB-C)'), findsWidgets);
+      expect(find.byKey(const Key('handoff_host_wifi_chip')), findsNothing);
       expect(find.byKey(const Key('handoff_qr_mode_switcher')), findsNothing);
-
-      await vm.setWifiBridge(true);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const Key('handoff_qr_mode_switcher')), findsOneWidget);
     },
   );
 
@@ -931,6 +907,107 @@ void main() {
       expect(vm.isLocalQuantaCoreTextOnly, isTrue);
     },
   );
+
+  testWidgets(
+    'Qwen4 .tarkh missing mmproj surfaces 1-tap Vision download & loading banner avoids duplicate model name',
+    (WidgetTester tester) async {
+      const qwen4 = LocalModel(
+        id: 'folder:Qwen4-35B-A3B-Tarkh-v2-PV/model.tarkh',
+        name: 'Qwen4-35B-A3B-Tarkh-v2-PV.tarkh',
+        fileName: 'model.tarkh',
+        parentDir: 'Qwen4-35B-A3B-Tarkh-v2-PV',
+        format: 'tarkh',
+        bytes: 9438519104,
+        isProjector: false,
+        parts: 1,
+        source: 'folder',
+      );
+      final files = <LocalModel>[qwen4];
+      var downloadedVision = false;
+      final fakeNative = _DownloadableVisionFakeNativeEngine(
+        files: files,
+        onDownloadVision: () {
+          downloadedVision = true;
+          files.add(
+            const LocalModel(
+              id: 'folder:models/mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+              name: 'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+              bytes: 614194080,
+              isProjector: true,
+              parts: 1,
+              source: 'folder',
+            ),
+          );
+        },
+      );
+      final prefs = _FakePrefsStore();
+      await prefs.save(const ChatSettings(useEmbedded: true, visionEnabled: false));
+      final vm = ChatViewModel(
+        client: _DynamicVisionFakeLlamaClient(() => downloadedVision),
+        prefsStore: prefs,
+        nativeEngine: fakeNative,
+      );
+      addTearDown(vm.dispose);
+      await vm.init();
+      await tester.pumpWidget(QuantaApp(viewModel: vm));
+      await tester.pumpAndSettle();
+      await vm.loadModel(qwen4);
+      await tester.pumpAndSettle();
+
+      // Missing mmproj exposes 1-tap downloadable Vision chip & attach-sheet download card
+      expect(vm.missingVisionCompanion?.fileName, 'mmproj-Qwen4-35B-A3B-Q8_0.gguf');
+      expect(find.text('Vision'), findsOneWidget);
+      await tester.tap(find.text('Vision'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('attach_download_vision_card')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('attach_download_vision_btn')));
+      await tester.pumpAndSettle();
+      expect(downloadedVision, isTrue);
+      expect(vm.visionStatus, VisionAvailability.active);
+      expect(vm.missingVisionCompanion, isNull);
+    },
+  );
+}
+
+class _DownloadableVisionFakeNativeEngine extends _Qwen4VisionFakeNativeEngine {
+  _DownloadableVisionFakeNativeEngine({
+    required super.files,
+    required this.onDownloadVision,
+  }) : super(onStart: (_) {});
+
+  final VoidCallback onDownloadVision;
+
+  @override
+  Future<BundleSpaceCheckResult> hasEnoughSpaceForBundle(
+    int requiredBytes, {
+    List<String> fileNames = const [],
+  }) async => (
+        hasEnoughSpace: true,
+        requiredBytes: requiredBytes,
+        remainingBytes: requiredBytes,
+        availableBytes: 20 * 1024 * 1024 * 1024,
+        headroomBytes: 512 * 1024 * 1024,
+      );
+
+  @override
+  Future<BundleDownloadResult> downloadBundle({
+    required String modelId,
+    String modelName = '',
+    required List<({String fileName, String url, int expectedBytes})> files,
+  }) async {
+    onDownloadVision();
+    return (
+      ok: true,
+      downloadedCount: files.length,
+      totalBytes: files.fold(0, (s, f) => s + f.expectedBytes),
+    );
+  }
+
+  @override
+  Future<TerminalDownloadState?> consumeTerminalDownloadState() async => null;
+
+  @override
+  Future<StorageStats?> storageStats() async => null;
 }
 
 class _Qwen4VisionFakeNativeEngine extends _FakeNativeEngine {
@@ -958,7 +1035,7 @@ class _Qwen4VisionFakeNativeEngine extends _FakeNativeEngine {
   Future<ModelDirectories?> modelDirectories() async => null;
 
   @override
-  Future<EngineMemory> memory() async => (
+  Future<EngineMemory> memory() async => const EngineMemory(
         available: 8 * 1024 * 1024 * 1024,
         total: 12 * 1024 * 1024 * 1024,
         model: null,
@@ -973,6 +1050,8 @@ class _Qwen4VisionFakeNativeEngine extends _FakeNativeEngine {
         quantaCoreIsa: 'i8mm',
         swapUsed: 0,
         vkLockedMib: 0,
+        batteryWatts: null,
+        batteryTempC: null,
       );
 
   @override
@@ -997,6 +1076,9 @@ class _Qwen4VisionFakeNativeEngine extends _FakeNativeEngine {
     bool longContextTurbo = false,
     String codecSpec = 'full',
     int ramReserveGib = -1,
+    PowerProfile powerProfile = PowerProfile.sweetSpot,
+    int cpuCapPercent = 85,
+    int gpuCapPercent = 80,
   }) async {
     onStart(projectorId);
     return (

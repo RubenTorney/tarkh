@@ -1,0 +1,48 @@
+name: Feature, Model, or Hardware Request (v2.1+)
+description: Propose a new feature, model architecture, quantization codec, or hardware backend optimization for Tarkh v2.1+.
+title: "[Feature] <Short title>"
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea for **Tarkh v2.1+** — a new model family, mobile/desktop UX improvement, or SoC kernel optimization? Fill out the details below so we can prioritize it.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - New Model Architecture (.tarkh / GGUF)
+        - Hardware Kernel Optimization (NEON / SVE / AVX2 / AVX-512 / Vulkan / Metal)
+        - Tarkh Desktop (Rust UI / OpenAI Gateway / Research)
+        - Tarkh Mobile (Android / iOS / iPadOS)
+        - Quantization, KV Cache, or Speculative Decoding
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: target_hardware
+    attributes:
+      label: Target Hardware / Platform (optional)
+      placeholder: "e.g. Raspberry Pi 5 (8 GB), Pixel 9 (Tensor G4), iPhone 16 Pro, Linux x86_64"
+    validations:
+      required: false
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Motivation
+      description: What workflow, model, or hardware bottleneck would this solve?
+      placeholder: "Describe the use case and why it matters for offline/local AI..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution or Model Link
+      description: Outline how it should work (or link to the open-weights model / paper / ISA spec).
+    validations:
+      required: true

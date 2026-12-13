@@ -3,7 +3,7 @@
 **Tarkh `v1.3.1`** は、現代の Android スマートフォンを **100% プライベート・ゼロクラウド・OpenAI 互換のモバイルコンピュート＆エージェントサーバー** へと変貌させます（固定ポート `:8080`、永続・ローテーション可能な Bearer API キー、**ネイティブ OpenAI `tools`/`tool_calls`**、組み込み **インストール不要 Web UI + モデルギャラリー**、**root 化不要で最大 `6.06 GiB` までの Vulkan KGSL スワップ不可 RAM ロック**）。**4 つのネイティブモバイルエンジン（`Nanbeige4.3-3B`、`Qwen4-35B-A3B`、`MiniCPM5-15B-A2.5B`、`Inkling-2-Mini`）** とフルラインナップの **Tarkh モバイルエージェントギャラリー** に対応しています。
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity＆コンピュートサーバーアーキテクチャ — USB-C Web UI、Tarkh Desktop、Bluetooth タブレットペアリング、Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity＆コンピュートサーバーアーキテクチャ — USB-C Web UI、Tarkh Desktop、Bluetooth タブレットペアリング、Raspberry Pi 5" />
 </p>
 
 ---

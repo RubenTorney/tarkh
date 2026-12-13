@@ -192,8 +192,9 @@ enum AppLanguage {
     return null;
   }
 
-  static AppLanguage fromLocale(Locale locale) {
+  static AppLanguage? tryFromLocale(Locale locale) {
     final lang = locale.languageCode.toLowerCase();
+    if (lang.isEmpty || lang == 'und') return null;
     if (lang == 'zh') {
       final script = locale.scriptCode?.toLowerCase() ?? '';
       final country = locale.countryCode?.toUpperCase() ?? '';
@@ -205,7 +206,26 @@ enum AppLanguage {
       }
       return AppLanguage.zh;
     }
-    return fromCode(lang) ?? AppLanguage.en;
+    return fromCode(lang);
+  }
+
+  static AppLanguage fromLocale(Locale locale) =>
+      tryFromLocale(locale) ?? AppLanguage.en;
+
+  /// Resolves the first supported language from the device's ordered preferred
+  /// locale list, falling back to [fallback] and finally English.
+  static AppLanguage fromLocales(
+    Iterable<Locale> locales, {
+    Locale? fallback,
+  }) {
+    for (final locale in locales) {
+      final matched = tryFromLocale(locale);
+      if (matched != null) return matched;
+    }
+    if (fallback != null) {
+      return fromLocale(fallback);
+    }
+    return AppLanguage.en;
   }
 
   /// Resolves a localized string cleanly across all 16 languages:
@@ -262,7 +282,11 @@ final List<_DynamicRule> _kDynamicRules = [
   _DynamicRule(RegExp(r'^Imported drafter: (.+) \(auto-paired on next load\)$'), 'Imported drafter: {0} (auto-paired on next load)'),
   _DynamicRule(RegExp(r'^Bluetooth tunnel open \((.+)\)! Paste the server API key below and tap Connect\.$'), 'Bluetooth tunnel open ({0})! Paste the server API key below and tap Connect.'),
   _DynamicRule(RegExp(r'^Connected via Bluetooth \((.+)\) to (.+)!$'), 'Connected via Bluetooth ({0}) to {1}!'),
-  _DynamicRule(RegExp(r'^Synced Wi-Fi peer (.+)$'), 'Synced Wi-Fi peer {0}'),
+  _DynamicRule(RegExp(r'^Synced peer (.+)$'), 'Synced peer {0}'),
+  _DynamicRule(RegExp(r'^Revoked (.+)\.$'), 'Revoked {0}.'),
+  _DynamicRule(RegExp(r'^Paired (.+)$'), 'Paired {0}'),
+  _DynamicRule(RegExp(r'^Last used (.+)$'), 'Last used {0}'),
+  _DynamicRule(RegExp(r'^Resume \((.+) GB left\)$'), 'Resume ({0} GB left)'),
   _DynamicRule(RegExp(r'^Key synced for (.+)\. Connecting over Bluetooth…$'), 'Key synced for {0}. Connecting over Bluetooth…'),
   _DynamicRule(RegExp(r'^API key loaded for (.+)\. Tap it below once paired in Bluetooth\.$'), 'API key loaded for {0}. Tap it below once paired in Bluetooth.'),
   _DynamicRule(RegExp(r'^Installed \((.+)\)$'), 'Installed ({0})'),
@@ -278,6 +302,10 @@ final List<_DynamicRule> _kDynamicRules = [
   _DynamicRule(RegExp(r'^Drafters & companions \((.+)\)$'), 'Drafters & companions ({0})'),
   _DynamicRule(RegExp(r'^Vision projectors \((.+)\)$'), 'Vision projectors ({0})'),
   _DynamicRule(RegExp(r'^CPU: (.+)/(.+) optimal threads \((.+) GB/s DRAM\)$'), 'CPU: {0}/{1} optimal threads ({2} GB/s DRAM)'),
+  _DynamicRule(
+    RegExp(r'^CPU: (.+)/(.+) optimal threads \((.+) GB/s DRAM\)\nGPU: (.+) \((.+)\)\nRAM: (.+) / (.+) GiB · Recommended ctx: (.+)$'),
+    'CPU: {0}/{1} optimal threads ({2} GB/s DRAM)\nGPU: {3} ({4})\nRAM: {5} / {6} GiB · Recommended ctx: {7}',
+  ),
   _DynamicRule(RegExp(r'^(.+) free of (.+) · ZRAM (.+)$'), '{0} free of {1} · ZRAM {2}'),
   _DynamicRule(RegExp(r'^(.+) available of (.+)$'), '{0} available of {1}'),
   _DynamicRule(RegExp(r'^Model process: (.+)$'), 'Model process: {0}'),
@@ -302,6 +330,55 @@ final List<_DynamicRule> _kDynamicRules = [
   _DynamicRule(RegExp(r'^Temperature · (.+)$'), 'Temperature · {0}'),
   _DynamicRule(RegExp(r'^~(.+) MB$'), '~{0} MB'),
   _DynamicRule(RegExp(r'^~(.+) GB$'), '~{0} GB'),
+  _DynamicRule(RegExp(r'^Context (.+) / (.+)$'), 'Context {0} / {1}'),
+  _DynamicRule(RegExp(r'^Install best model · (.+)$'), 'Install best model · {0}'),
+  _DynamicRule(RegExp(r'^(.+) GB free$'), '{0} GB free'),
+  _DynamicRule(RegExp(r'^Loading (.+)…$'), 'Loading {0}…'),
+  _DynamicRule(RegExp(r'^Load (.+)$'), 'Load {0}'),
+  _DynamicRule(RegExp(r'^Recommended for (.+)$'), 'Recommended for {0}'),
+  _DynamicRule(RegExp(r'^(.+) measurement\(s\) completed\.$'), '{0} measurement(s) completed.'),
+  _DynamicRule(RegExp(r'^(.+) KB/s$'), '{0} KB/s'),
+  _DynamicRule(RegExp(r'^(.+) MB/s$'), '{0} MB/s'),
+  _DynamicRule(RegExp(r'^(.+) paired$'), '{0} paired'),
+  _DynamicRule(RegExp(r'^(.+)h (.+)m left$'), '{0}h {1}m left'),
+  _DynamicRule(RegExp(r'^(.+)m (.+)s left$'), '{0}m {1}s left'),
+  _DynamicRule(RegExp(r'^(.+)m left$'), '{0}m left'),
+  _DynamicRule(RegExp(r'^(.+)s left$'), '{0}s left'),
+  _DynamicRule(RegExp(r'^1-Tap Bundle \((.+)\)$'), '1-Tap Bundle ({0})'),
+  _DynamicRule(RegExp(r'^Active model: (.+)\. Tap to switch\.$'), 'Active model: {0}. Tap to switch.'),
+  _DynamicRule(RegExp(r'^Allow (.+) to connect\? Code: (.+)$'), 'Allow {0} to connect? Code: {1}'),
+  _DynamicRule(RegExp(r'^Allow (.+) to connect\?$'), 'Allow {0} to connect?'),
+  _DynamicRule(RegExp(r'^Base \.TARKH · (.+)$'), 'Base .TARKH · {0}'),
+  _DynamicRule(RegExp(r'^Base GGUF · (.+)$'), 'Base GGUF · {0}'),
+  _DynamicRule(RegExp(r'^Budget ≤ (.+) GB$'), 'Budget ≤ {0} GB'),
+  _DynamicRule(RegExp(r'^Bundle info \((.+) files\)$'), 'Bundle info ({0} files)'),
+  _DynamicRule(RegExp(r'^Cleaned (.+) orphan file\(s\) · Freed (.+)$'), 'Cleaned {0} orphan file(s) · Freed {1}'),
+  _DynamicRule(RegExp(r'^Code: (.+)$'), 'Code: {0}'),
+  _DynamicRule(RegExp(r'^Connect PC \(USB-C\) \((.+)\)$'), 'Connect PC (USB-C) ({0})'),
+  _DynamicRule(RegExp(r'^Connected via Bluetooth \((.+)\) to (.+)$'), 'Connected via Bluetooth ({0}) to {1}'),
+  _DynamicRule(RegExp(r'^Connection denied for (.+)\.$'), 'Connection denied for {0}.'),
+  _DynamicRule(RegExp(r'^Deleted (.+) file\(s\) · Freed (.+)$'), 'Deleted {0} file(s) · Freed {1}'),
+  _DynamicRule(RegExp(r'^Download \((.+)\)$'), 'Download ({0})'),
+  _DynamicRule(RegExp(r'^Downloaded (.+) \((.+) file\(s\) · (.+)\)$'), 'Downloaded {0} ({1} file(s) · {2})'),
+  _DynamicRule(RegExp(r'^File (.+)/(.+) · (.+)$'), 'File {0}/{1} · {2}'),
+  _DynamicRule(RegExp(r'^Frees ~(.+) plus its saved prompt cache\.$'), 'Frees ~{0} plus its saved prompt cache.'),
+  _DynamicRule(RegExp(r'^Longer context remembers more of your chat \(capped at (.+) for stability\)\.$'), 'Longer context remembers more of your chat (capped at {0} for stability).'),
+  _DynamicRule(RegExp(r'^Max Safe RAM: (.+)$'), 'Max Safe RAM: {0}'),
+  _DynamicRule(RegExp(r'^Not enough storage: need (.+) GiB free \(including 0\.5 GiB safety margin\), (.+) GiB available\.$'), 'Not enough storage: need {0} GiB free (including 0.5 GiB safety margin), {1} GiB available.'),
+  _DynamicRule(RegExp(r'^Pair "(.+)" in Android Bluetooth settings first\.$'), 'Pair "{0}" in Android Bluetooth settings first.'),
+  _DynamicRule(RegExp(r'^Paired with (.+)\.$'), 'Paired with {0}.'),
+  _DynamicRule(RegExp(r'^Received session from (.+) \(saved locally\)\.$'), 'Received session from {0} (saved locally).'),
+  _DynamicRule(RegExp(r'^Remote server models · Context (.+)$'), 'Remote server models · Context {0}'),
+  _DynamicRule(RegExp(r'^Sent to (.+) · phone hosting ready$'), 'Sent to {0} · phone hosting ready'),
+  _DynamicRule(RegExp(r'^Session reclaimed on (.+)\.$'), 'Session reclaimed on {0}.'),
+  _DynamicRule(RegExp(r'^Sorted by recently used · Context (.+)$'), 'Sorted by recently used · Context {0}'),
+  _DynamicRule(RegExp(r'^Tap to load (.+) \(skipped auto-reload to protect memory\)$'), 'Tap to load {0} (skipped auto-reload to protect memory)'),
+  _DynamicRule(RegExp(r'^USB-C :(.+) · 1-Tap Pairing & Bearer Auth$'), 'USB-C :{0} · 1-Tap Pairing & Bearer Auth'),
+  _DynamicRule(RegExp(r'^View image (.+)$'), 'View image {0}'),
+  _DynamicRule(RegExp(r'^≤ (.+) GB$'), '≤ {0} GB'),
+  _DynamicRule(RegExp(r'^(.+) GiB$'), '{0} GiB'),
+  _DynamicRule(RegExp(r'^(.+) GB$'), '{0} GB'),
+  _DynamicRule(RegExp(r'^(.+) MB$'), '{0} MB'),
 ];
 
 String? _translateTemplate(String english, Map<String, String> table) {

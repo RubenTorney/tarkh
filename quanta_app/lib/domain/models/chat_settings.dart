@@ -6,6 +6,8 @@ enum ReasoningProtocol { automatic, standard, openAi, llamaCpp }
 
 enum KvCacheFormat { f16, q8, q4 }
 
+enum PowerProfile { eco, sweetSpot, max }
+
 const List<String> effortLevels = [
   'none',
   'minimal',
@@ -27,6 +29,9 @@ class ChatSettings {
     this.longContextTurbo = false,
     this.codecSpec = 'full',
     this.ramReserveGib = -1,
+    this.powerProfile = PowerProfile.sweetSpot,
+    this.cpuCapPercent = 85,
+    this.gpuCapPercent = 80,
     this.kvCacheFormat = KvCacheFormat.q8,
     this.persistContext = true,
     this.reasoningProtocol = ReasoningProtocol.automatic,
@@ -34,14 +39,18 @@ class ChatSettings {
     this.port = 8080,
     this.model = 'local',
     this.apiKey = '',
-    this.maxTokens = 512,
+    this.maxTokens = 2048,
     this.temperature = 0.6,
     this.topP = 0.95,
     this.systemPrompt = '',
     this.effort = 'high',
     this.think = true,
     this.webSearch = false,
+    this.deepResearch = false,
+    this.searxngUrl = '',
+    this.autoCompact = true,
     this.visionEnabled = true,
+    this.expertMode = false,
     this.themeMode = ThemeMode.system,
     this.language = AppLanguage.en,
   });
@@ -55,6 +64,9 @@ class ChatSettings {
   final bool longContextTurbo;
   final String codecSpec;
   final int ramReserveGib;
+  final PowerProfile powerProfile;
+  final int cpuCapPercent;
+  final int gpuCapPercent;
   final KvCacheFormat kvCacheFormat;
   final bool persistContext;
   final ReasoningProtocol reasoningProtocol;
@@ -69,7 +81,11 @@ class ChatSettings {
   final String effort;
   final bool think;
   final bool webSearch;
+  final bool deepResearch;
+  final String searxngUrl;
+  final bool autoCompact;
   final bool visionEnabled;
+  final bool expertMode;
   final ThemeMode themeMode;
   final AppLanguage language;
 
@@ -83,6 +99,9 @@ class ChatSettings {
     bool? longContextTurbo,
     String? codecSpec,
     int? ramReserveGib,
+    PowerProfile? powerProfile,
+    int? cpuCapPercent,
+    int? gpuCapPercent,
     KvCacheFormat? kvCacheFormat,
     bool? persistContext,
     ReasoningProtocol? reasoningProtocol,
@@ -97,7 +116,11 @@ class ChatSettings {
     String? effort,
     bool? think,
     bool? webSearch,
+    bool? deepResearch,
+    String? searxngUrl,
+    bool? autoCompact,
     bool? visionEnabled,
+    bool? expertMode,
     ThemeMode? themeMode,
     AppLanguage? language,
   }) {
@@ -111,6 +134,9 @@ class ChatSettings {
       longContextTurbo: longContextTurbo ?? this.longContextTurbo,
       codecSpec: codecSpec ?? this.codecSpec,
       ramReserveGib: ramReserveGib ?? this.ramReserveGib,
+      powerProfile: powerProfile ?? this.powerProfile,
+      cpuCapPercent: cpuCapPercent ?? this.cpuCapPercent,
+      gpuCapPercent: gpuCapPercent ?? this.gpuCapPercent,
       kvCacheFormat: kvCacheFormat ?? this.kvCacheFormat,
       persistContext: persistContext ?? this.persistContext,
       reasoningProtocol: reasoningProtocol ?? this.reasoningProtocol,
@@ -125,7 +151,11 @@ class ChatSettings {
       effort: effort ?? this.effort,
       think: think ?? this.think,
       webSearch: webSearch ?? this.webSearch,
+      deepResearch: deepResearch ?? this.deepResearch,
+      searxngUrl: searxngUrl ?? this.searxngUrl,
+      autoCompact: autoCompact ?? this.autoCompact,
       visionEnabled: visionEnabled ?? this.visionEnabled,
+      expertMode: expertMode ?? this.expertMode,
       themeMode: themeMode ?? this.themeMode,
       language: language ?? this.language,
     );

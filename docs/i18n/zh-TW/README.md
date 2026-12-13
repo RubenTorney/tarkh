@@ -24,7 +24,7 @@
 5. **Tarkh 行動端 Agent 模型庫（10+ 專為行動裝置訓練的 5B 以下模型）** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF)：涵蓋 Qwen3、Qwen3.5、Ministral-3、Granite-4.0、Phi-4-mini、Llama-3.2、Gemma-3、SmolLM3、LFM2.5 與 `Tarkh-Slides-0.8B`（離線製作 PPTX）的蒸餾與 QAT 訓練行動端 GGUF（`0.40–5.03 GB`），在相同或更小檔案體積下超越官方 Unsloth Dynamic 2.0 達 **`+11.6` 至 `+35.6` TPAI 分**。
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 發行重點" />
+  <img src="../../archive/v1/reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 發行重點" />
 </p>
 
 ---
@@ -55,7 +55,7 @@
 </p>
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="0% 剪枝 Qwen4-35B-A3B 於 Raspberry Pi 5 從 quanta_core v4 到 v6.3 的加速表現" />
+  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="0% 剪枝 Qwen4-35B-A3B 於 Raspberry Pi 5 從 quanta_core v4 到 v6.3 的加速表現" />
 </p>
 
 ### 2. 免安裝 USB-C Web UI 與內建模型庫（直接由手機端提供服務）
@@ -114,16 +114,16 @@
 原生內建於 `quanta_core/nanbeige.hpp`（`22×2 = 44` 個迴圈層，`TileQ4_0_4r` + `DF2P` DFlash2 block-8 草稿模型，`0%` 剪枝，`2.46 GiB`）：
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost 與官方基礎版在 5 項基準測試的比較" />
+  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost 與官方基礎版在 5 項基準測試的比較" />
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost 在 Samsung Galaxy S24 Ultra 的實測速度（19.9 tok/s）" />
+      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost 在 Samsung Galaxy S24 Ultra 的實測速度（19.9 tok/s）" />
     </td>
     <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost 在 Raspberry Pi 5 的實測速度（6.61 tok/s）" />
+      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost 在 Raspberry Pi 5 的實測速度（6.61 tok/s）" />
     </td>
   </tr>
 </table>
@@ -135,22 +135,22 @@
 [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) 中的每一個精簡 Agent 模型皆採用 Tarkh 量化感知蒸餾與模型融合（model-soup）管線訓練，並與官方 Unsloth Dynamic 2.0 GGUF 進行直接對比測試（亦可觀看 [`docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4`](../../../docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4)）：
 
 <p align="center">
-  <img src="../../../reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Tarkh 行動端 Agent 模型庫與官方 Unsloth Dynamic 2.0 柏拉圖前緣比較" />
+  <img src="../../archive/v1/reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Tarkh 行動端 Agent 模型庫與官方 Unsloth Dynamic 2.0 柏拉圖前緣比較" />
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <img src="../../../reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="與 Unsloth Dynamic 2.0 直接對比長條圖分數" />
+      <img src="../../archive/v1/reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="與 Unsloth Dynamic 2.0 直接對比長條圖分數" />
     </td>
     <td width="50%">
-      <img src="../../../reports/tarkh_cross_architecture_proof.svg" width="100%" alt="橫跨 10 個模型家族的跨架構驗證" />
+      <img src="../../archive/v1/reports/tarkh_cross_architecture_proof.svg" width="100%" alt="橫跨 10 個模型家族的跨架構驗證" />
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../../reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Tarkh-Slides 離線企業級 PPTX 模型基準測試" />
+  <img src="../../archive/v1/reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Tarkh-Slides 離線企業級 PPTX 模型基準測試" />
 </p>
 
 ---
@@ -223,11 +223,11 @@
 ## Continuity 接力與運算架構（USB-C · 藍牙 · Raspberry Pi 5 · Tarkh Desktop）
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity 架構 — USB-C Web UI、藍牙平板配對、Tarkh Desktop 與 Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity 架構 — USB-C Web UI、藍牙平板配對、Tarkh Desktop 與 Raspberry Pi 5" />
 </p>
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Tarkh v1.3.1 MSA-2 與 QSA 於 Samsung Galaxy S24 Ultra 的長上下文擴展效能" />
+  <img src="../../archive/v1/reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Tarkh v1.3.1 MSA-2 與 QSA 於 Samsung Galaxy S24 Ultra 的長上下文擴展效能" />
 </p>
 
 - **完整應用程式使用者指南**：[docs/APP-GUIDE.md](./APP-GUIDE.md)

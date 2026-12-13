@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:quanta_app/domain/models/app_language.dart';
+import 'package:quanta_app/domain/models/app_translations.dart';
 import 'package:quanta_app/main.dart';
 import 'package:quanta_app/ui/features/chat/chat_view_model.dart';
 
@@ -71,6 +72,74 @@ void main() {
         lang.text('Temperature · 0.70', 'Température · 0.70'),
         contains('0.70'),
       );
+    }
+  });
+
+  test('All 14 non-EN/FR languages have 100% keyset parity & translate Tarkh v2.0 UX/Security strings (incl. German)', () {
+    final nonEnFr = AppLanguage.values
+        .where((l) => l != AppLanguage.en && l != AppLanguage.fr)
+        .toList();
+    expect(nonEnFr.length, 14);
+    final deKeys = kAppTranslations[AppLanguage.de]!.keys.toSet();
+    expect(deKeys.length, greaterThanOrEqualTo(800));
+    for (final lang in nonEnFr) {
+      final table = kAppTranslations[lang];
+      expect(table, isNotNull, reason: 'Missing table for ${lang.code}');
+      expect(
+        table!.keys.toSet(),
+        equals(deKeys),
+        reason: 'Keyset drift detected for ${lang.code}',
+      );
+    }
+
+    final v2Samples = <String>[
+      'Engine failed to start',
+      'Download failed',
+      'Retry download',
+      'Connection error',
+      'Not enough storage',
+      'Switch to Eco',
+      'Revoke paired PCs',
+      'Connect PC (USB-C)',
+      'Started a new chat',
+      'Undo',
+      'Allow Tarkh Desktop to connect? Code: 123-456',
+      'Tap to load Qwen4 (skipped auto-reload to protect memory)',
+      'Balanced',
+      'Catalog',
+    ];
+    for (final lang in nonEnFr) {
+      for (final en in v2Samples) {
+        final out = lang.text(en, en);
+        expect(
+          out.trim(),
+          isNotEmpty,
+          reason: '${lang.code} returned empty translation for "$en"',
+        );
+        expect(
+          out,
+          isNot(contains('{0}')),
+          reason: '${lang.code} left raw {0} placeholder for "$en"',
+        );
+        expect(
+          out,
+          isNot(contains('{1}')),
+          reason: '${lang.code} left raw {1} placeholder for "$en"',
+        );
+      }
+      // Explicitly verify German translates key security & UX strings away from English
+      if (lang == AppLanguage.de) {
+        expect(lang.text('Engine failed to start', ''), isNot('Engine failed to start'));
+        expect(lang.text('Download failed', ''), isNot('Download failed'));
+        expect(lang.text('Not enough storage', ''), isNot('Not enough storage'));
+        expect(lang.text('Revoke paired PCs', ''), isNot('Revoke paired PCs'));
+        expect(lang.text('Switch to Eco', ''), isNot('Switch to Eco'));
+        expect(lang.text('Started a new chat', ''), isNot('Started a new chat'));
+        expect(
+          lang.text('Allow Tarkh Desktop to connect? Code: 123-456', ''),
+          allOf(contains('Tarkh Desktop'), contains('123-456'), isNot(startsWith('Allow '))),
+        );
+      }
     }
   });
 

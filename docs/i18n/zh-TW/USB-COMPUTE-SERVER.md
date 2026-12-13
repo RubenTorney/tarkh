@@ -3,7 +3,7 @@
 **Tarkh `v1.3.1`** 可將任何現代化 Android 智慧型手機化身為 **100% 隱私、零雲端、相容 OpenAI 的行動運算與 Agent 伺服器**（固定連接埠 `:8080`、支援持久可輪換 Bearer API 金鑰、**原生 OpenAI `tools`/`tool_calls`**、內建**免安裝 Web UI + 模型庫**，以及**免 Root 最高可達 `6.06 GiB` 的 Vulkan KGSL 不可置換記憶體鎖定**），完整支援**四大原生行動引擎（`Nanbeige4.3-3B`、`Qwen4-35B-A3B`、`MiniCPM5-15B-A2.5B`、`Inkling-2-Mini`）**與完整的 **Tarkh 行動端 Agent 模型庫**。
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity 與運算伺服器架構 — USB-C Web UI、Tarkh Desktop、藍牙平板配對與 Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity 與運算伺服器架構 — USB-C Web UI、Tarkh Desktop、藍牙平板配對與 Raspberry Pi 5" />
 </p>
 
 ---

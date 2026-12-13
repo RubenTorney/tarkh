@@ -24,7 +24,7 @@
 5. **Tarkh モバイルエージェントギャラリー（10 種類以上の学習済み 5B 未満モデル）** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF)：Qwen3、Qwen3.5、Ministral-3、Granite-4.0、Phi-4-mini、Llama-3.2、Gemma-3、SmolLM3、LFM2.5 および `Tarkh-Slides-0.8B`（オフライン PPTX 生成）にわたる蒸留・QAT 学習済みモバイル GGUF（`0.40–5.03 GB`）を収録。同等以下のサイズで公式 Unsloth Dynamic 2.0 を **`+11.6` 〜 `+35.6` TPAI ポイント**上回ります。
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 リリースハイライト" />
+  <img src="../../archive/v1/reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 リリースハイライト" />
 </p>
 
 ---
@@ -55,7 +55,7 @@
 </p>
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Raspberry Pi 5 における 0% プルーニング Qwen4-35B-A3B の quanta_core v4 から v6.3 への高速化" />
+  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Raspberry Pi 5 における 0% プルーニング Qwen4-35B-A3B の quanta_core v4 から v6.3 への高速化" />
 </p>
 
 ### 2. インストール不要 USB-C Web UI & 組み込みモデルギャラリー（スマートフォンから直接配信）
@@ -114,16 +114,16 @@
 `quanta_core/nanbeige.hpp` にネイティブ実装（`22×2 = 44` ループ層、`TileQ4_0_4r` + `DF2P` DFlash2 block-8 ドラフター、プルーニング `0%`、`2.46 GiB`）：
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost と公式ベースモデルの 5 ベンチマーク比較" />
+  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost と公式ベースモデルの 5 ベンチマーク比較" />
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Samsung Galaxy S24 Ultra における Nanbeige4.3-3B Tarkh Boost の速度（19.9 tok/s）" />
+      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Samsung Galaxy S24 Ultra における Nanbeige4.3-3B Tarkh Boost の速度（19.9 tok/s）" />
     </td>
     <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Raspberry Pi 5 における Nanbeige4.3-3B Tarkh Boost の速度（6.61 tok/s）" />
+      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Raspberry Pi 5 における Nanbeige4.3-3B Tarkh Boost の速度（6.61 tok/s）" />
     </td>
   </tr>
 </table>
@@ -135,22 +135,22 @@
 [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) に収録された各コンパクトエージェントは、Tarkh 独自の量子化認識蒸留＆モデルスープパイプラインで学習され、公式 Unsloth Dynamic 2.0 GGUF と直接ベンチマーク比較されています（[`docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4`](../../../docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4) もあわせてご覧ください）：
 
 <p align="center">
-  <img src="../../../reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Tarkh モバイルエージェントギャラリーと公式 Unsloth Dynamic 2.0 のパレートフロンティア比較" />
+  <img src="../../archive/v1/reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Tarkh モバイルエージェントギャラリーと公式 Unsloth Dynamic 2.0 のパレートフロンティア比較" />
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <img src="../../../reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="Unsloth Dynamic 2.0 との直接対決ベンチマークスコア" />
+      <img src="../../archive/v1/reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="Unsloth Dynamic 2.0 との直接対決ベンチマークスコア" />
     </td>
     <td width="50%">
-      <img src="../../../reports/tarkh_cross_architecture_proof.svg" width="100%" alt="10 モデルファミリー横断でのクロスアーキテクチャ検証" />
+      <img src="../../archive/v1/reports/tarkh_cross_architecture_proof.svg" width="100%" alt="10 モデルファミリー横断でのクロスアーキテクチャ検証" />
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../../reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Tarkh-Slides オフライン・エンタープライズ PPTX モデルベンチマーク" />
+  <img src="../../archive/v1/reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Tarkh-Slides オフライン・エンタープライズ PPTX モデルベンチマーク" />
 </p>
 
 ---
@@ -223,11 +223,11 @@
 ## Continuity & コンピュートアーキテクチャ（USB-C · Bluetooth · Raspberry Pi 5 · Tarkh Desktop）
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity アーキテクチャ — USB-C Web UI、Bluetooth タブレットペアリング、Tarkh Desktop、Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity アーキテクチャ — USB-C Web UI、Bluetooth タブレットペアリング、Tarkh Desktop、Raspberry Pi 5" />
 </p>
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Samsung Galaxy S24 Ultra における Tarkh v1.3.1 MSA-2 および QSA 長コンテキストスケーリング" />
+  <img src="../../archive/v1/reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Samsung Galaxy S24 Ultra における Tarkh v1.3.1 MSA-2 および QSA 長コンテキストスケーリング" />
 </p>
 
 - **アプリ総合ユーザーガイド**：[docs/APP-GUIDE.md](./APP-GUIDE.md)

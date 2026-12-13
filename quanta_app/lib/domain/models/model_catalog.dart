@@ -111,6 +111,52 @@ enum ModelFit {
   tooLarge,
 }
 
+/// Spotlight discovery filters for the RAM-aware Model Library.
+enum CatalogSpotlightFilter {
+  all,
+  recommended,
+  withDrafter,
+  unpruned,
+  vision,
+}
+
+/// Companion artifact bundled with a base GGUF model (speculative drafter,
+/// vision projector, or MoE layer prefetcher).
+class BundleCompanionFile {
+  const BundleCompanionFile({
+    required this.fileName,
+    required this.downloadUrl,
+    required this.sizeGb,
+    required this.kind,
+    required this.labelEn,
+    required this.labelFr,
+  });
+
+  final String fileName;
+  final String downloadUrl;
+  final double sizeGb;
+
+  /// One of `'drafter'`, `'vision'`, or `'predictor'`.
+  final String kind;
+  final String labelEn;
+  final String labelFr;
+
+  int get estimatedBytes => (sizeGb * 1073741824.0).round();
+
+  String label(AppLanguage lang) => lang.text(labelEn, labelFr);
+
+  String sizeLabelFor(AppLanguage lang) {
+    if (sizeGb < 1.0) {
+      final mb = (sizeGb * 1000).round();
+      return lang.text('$mb MB', '$mb Mo');
+    }
+    final formatted = sizeGb.toStringAsFixed(2);
+    return lang.text('$formatted GB', '$formatted Go');
+  }
+}
+
+typedef ModelCatalogEntry = CatalogModel;
+
 class CatalogModel {
   const CatalogModel({
     required this.id,
@@ -130,6 +176,12 @@ class CatalogModel {
     this.benchmarkBadgeEn,
     this.benchmarkBadgeFr,
     this.tarkhNative = false,
+    this.companions = const [],
+    this.languageDrafters = const {},
+    this.optionalVisionCompanion,
+    this.rankBadgeEn,
+    this.rankBadgeFr,
+    this.isUnpruned = false,
   });
 
   final String id;
@@ -149,6 +201,137 @@ class CatalogModel {
   final String? benchmarkBadgeEn;
   final String? benchmarkBadgeFr;
   final bool tarkhNative;
+  final List<BundleCompanionFile> companions;
+
+  /// Optional compact per-language speculative drafters (keyed by ISO-639-1
+  /// language code such as `'fr'`, `'en'`, `'es'`, `'de'`, `'ja'`, `'zh'`).
+  /// When the user's active UI language matches a key, the compact 8K drafter
+  /// replaces the default multilingual drafter to save RAM & boost acceptance.
+  final Map<String, BundleCompanionFile> languageDrafters;
+  final BundleCompanionFile? optionalVisionCompanion;
+  final String? rankBadgeEn;
+  final String? rankBadgeFr;
+  final bool isUnpruned;
+
+  bool get hasDrafter =>
+      companions.any((c) => c.kind == 'drafter' || c.kind == 'predictor');
+
+  bool get hasVisionCompanion =>
+      optionalVisionCompanion != null ||
+      companions.any((c) => c.kind == 'vision');
+
+  BundleCompanionFile? get visionCompanion {
+    if (optionalVisionCompanion != null) return optionalVisionCompanion;
+    for (final c in companions) {
+      if (c.kind == 'vision') return c;
+    }
+    return null;
+  }
+
+  String get formatExtension => detectModelFormatExtension(
+    fileName: baseFileName,
+    name: name,
+    id: id,
+    url: downloadUrl,
+    quantLabel: quantLabel,
+  );
+
+  ModelTier get tier => classifyModelTier(
+    name: name,
+    id: id,
+    fileName: baseFileName,
+    provider: provider,
+    quantLabel: quantLabel,
+    url: downloadUrl,
+    explicitTarkhNative: tarkhNative,
+    hasDrafter: hasDrafter,
+  );
+
+  String? get drafterBadgeLabel {
+    for (final c in companions) {
+      if (c.kind == 'vision' || c.kind == 'ple') continue;
+      final low = '${c.fileName} ${c.labelEn}'.toLowerCase();
+      if (low.contains('dflash2') || low.contains('df2')) return 'DFLASH-2';
+      if (low.contains('eagle3') || low.contains('eagle-3')) return 'EAGLE-3';
+      if (RegExp(r'(^|[^a-z])mtp([^a-z]|$)').hasMatch(low)) return 'MTP';
+      if (low.contains('selfspec') || low.contains('self-spec')) {
+        return 'SELF-SPEC';
+      }
+      if (low.contains('prefetch')) return 'PREFETCH-2L';
+    }
+    return null;
+  }
+
+  bool get supportsDirectDownload {
+    final lower = downloadUrl.toLowerCase();
+    return lower.contains('/resolve/') &&
+        (lower.endsWith('.gguf') || lower.endsWith('.tarkh'));
+  }
+
+  String get baseFileName {
+    final segs = Uri.tryParse(downloadUrl)?.pathSegments;
+    if (segs != null && segs.isNotEmpty && segs.last.isNotEmpty) {
+      return segs.last;
+    }
+    return '$id.gguf';
+  }
+
+  double get totalBundleSizeGb =>
+      sizeGb + companions.fold(0.0, (sum, c) => sum + c.sizeGb);
+
+  int get baseEstimatedBytes => (sizeGb * 1073741824.0).round();
+
+  /// Resolves the companion list for [lang], substituting the compact
+  /// language-matched speculative drafter when available.
+  List<BundleCompanionFile> companionsForLanguage(AppLanguage lang) {
+    final langDrafter = languageDrafters[lang.wikiLangCode];
+    if (langDrafter == null) return companions;
+    return [
+      for (final c in companions) c.kind == 'drafter' ? langDrafter : c,
+    ];
+  }
+
+  /// Per-file download descriptors for a specific UI [lang], automatically
+  /// selecting the compact language-matched drafter when available.
+  List<({String fileName, String url, int expectedBytes})>
+  bundleDownloadFilesFor(AppLanguage lang) => [
+    (
+      fileName: baseFileName,
+      url: downloadUrl,
+      expectedBytes: baseEstimatedBytes,
+    ),
+    for (final c in companionsForLanguage(lang))
+      (
+        fileName: c.fileName,
+        url: c.downloadUrl,
+        expectedBytes: c.estimatedBytes,
+      ),
+  ];
+
+  int bundleTotalBytesFor(AppLanguage lang) =>
+      bundleDownloadFilesFor(lang).fold(0, (sum, f) => sum + f.expectedBytes);
+
+  /// Per-file download descriptors with each file's own estimated byte size
+  /// (never assigning the full bundle total to file 0).
+  List<({String fileName, String url, int expectedBytes})>
+  get bundleDownloadFiles => [
+    (
+      fileName: baseFileName,
+      url: downloadUrl,
+      expectedBytes: baseEstimatedBytes,
+    ),
+    for (final c in companions)
+      (
+        fileName: c.fileName,
+        url: c.downloadUrl,
+        expectedBytes: c.estimatedBytes,
+      ),
+  ];
+
+  /// Conservative total bundle size in bytes (base weights + all companions)
+  /// computed as the exact sum of per-file estimates.
+  int get bundleTotalBytes =>
+      bundleDownloadFiles.fold(0, (sum, file) => sum + file.expectedBytes);
 
   String sizeLabel(bool isFrench) {
     if (sizeGb < 1.0) {
@@ -164,8 +347,18 @@ class CatalogModel {
       final mb = (sizeGb * 1000).round();
       return lang.text('~$mb MB', '~$mb Mo');
     }
-    final formatted = sizeGb.toStringAsFixed(1);
-    return lang.text('~$formatted GB', '~$formatted Go');
+    final formatted = sizeGb.toStringAsFixed(2);
+    return lang.text('$formatted GB', '$formatted Go');
+  }
+
+  String totalBundleSizeLabelFor(AppLanguage lang) {
+    final total = totalBundleSizeGb;
+    if (total < 1.0) {
+      final mb = (total * 1000).round();
+      return lang.text('$mb MB', '$mb Mo');
+    }
+    final formatted = total.toStringAsFixed(2);
+    return lang.text('$formatted GB', '$formatted Go');
   }
 
   String summary(AppLanguage lang) => lang.text(summaryEn, summaryFr);
@@ -174,6 +367,12 @@ class CatalogModel {
     final en = benchmarkBadgeEn;
     if (en == null) return null;
     return lang.text(en, benchmarkBadgeFr ?? en);
+  }
+
+  String? rankBadge(AppLanguage lang) {
+    final en = rankBadgeEn;
+    if (en == null) return null;
+    return lang.text(en, rankBadgeFr ?? en);
   }
 
   /// Evaluates how comfortably this model runs on a device with [nominalRamGb].
@@ -197,12 +396,25 @@ class CatalogModel {
 
   /// Returns the matching installed [LocalModel] if the user already imported it.
   LocalModel? matchInstalled(List<LocalModel> localModels) {
+    final expectTarkh = formatExtension == '.tarkh';
     for (final local in localModels) {
       if (local.isProjector || local.isCompanion) continue;
-      final normalized = local.name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ');
+      if (expectTarkh != local.isTarkhNativeFormat) continue;
+      final normalized = '${local.displayName} ${local.name}'
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-z0-9]+'), ' ');
       for (final token in matchTokens) {
         final parts = token.toLowerCase().split('+');
-        if (parts.every((p) => normalized.contains(p))) {
+        if (parts.every((p) {
+          if (p == '!tarkh' || p == '!.tarkh') {
+            return !local.isTarkhNativeFormat &&
+                !normalized.contains('tarkh v2') &&
+                !normalized.contains('tarkh v1');
+          }
+          return p.startsWith('!')
+              ? !normalized.contains(p.substring(1))
+              : normalized.contains(p);
+        })) {
           return local;
         }
       }
@@ -222,7 +434,324 @@ class CatalogModel {
 class ModelCatalog {
   const ModelCatalog._();
 
+  /// Verified direct-download Vision projector (`mmproj-*.gguf`) companions for
+  /// models whose Vision encoder is distributed separately from base weights.
+  static const BundleCompanionFile qwen4VisionCompanion = BundleCompanionFile(
+    fileName: 'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+    downloadUrl:
+        'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+    sizeGb: 0.57,
+    kind: 'vision',
+    labelEn: 'Vision module (mmproj Q8_0)',
+    labelFr: 'Module Vision (mmproj Q8_0)',
+  );
+
+  static const BundleCompanionFile qwen35_9bVisionCompanion =
+      BundleCompanionFile(
+        fileName: 'mmproj-Qwen3.5-9B-F16.gguf',
+        downloadUrl:
+            'https://huggingface.co/unsloth/Qwen3.5-9B-GGUF/resolve/main/mmproj-F16.gguf',
+        sizeGb: 0.86,
+        kind: 'vision',
+        labelEn: 'Vision module (mmproj F16)',
+        labelFr: 'Module Vision (mmproj F16)',
+      );
+
+  static const BundleCompanionFile qwen35_4bVisionCompanion =
+      BundleCompanionFile(
+        fileName: 'mmproj-Qwen3.5-4B-F16.gguf',
+        downloadUrl:
+            'https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/mmproj-F16.gguf',
+        sizeGb: 0.63,
+        kind: 'vision',
+        labelEn: 'Vision module (mmproj F16)',
+        labelFr: 'Module Vision (mmproj F16)',
+      );
+
+  static const BundleCompanionFile qwen35_2bVisionCompanion =
+      BundleCompanionFile(
+        fileName: 'mmproj-Qwen3.5-2B-F16.gguf',
+        downloadUrl:
+            'https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/mmproj-F16.gguf',
+        sizeGb: 0.62,
+        kind: 'vision',
+        labelEn: 'Vision module (mmproj F16)',
+        labelFr: 'Module Vision (mmproj F16)',
+      );
+
+  static const BundleCompanionFile gemma4E4bVisionCompanion =
+      BundleCompanionFile(
+        fileName: 'mmproj-Gemma-4-E4B-F16.gguf',
+        downloadUrl:
+            'https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/mmproj-F16.gguf',
+        sizeGb: 0.92,
+        kind: 'vision',
+        labelEn: 'Vision module (mmproj F16)',
+        labelFr: 'Module Vision (mmproj F16)',
+      );
+
+  static const BundleCompanionFile gemma4E2bVisionCompanion =
+      BundleCompanionFile(
+        fileName: 'mmproj-Gemma-4-E2B-F16.gguf',
+        downloadUrl:
+            'https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/main/mmproj-F16.gguf',
+        sizeGb: 0.92,
+        kind: 'vision',
+        labelEn: 'Vision module (mmproj F16)',
+        labelFr: 'Module Vision (mmproj F16)',
+      );
+
+  static const BundleCompanionFile ministral3_3bVisionCompanion =
+      BundleCompanionFile(
+        fileName: 'mmproj-Ministral-3-3B-F16.gguf',
+        downloadUrl:
+            'https://huggingface.co/unsloth/Ministral-3-3B-Instruct-2512-GGUF/resolve/main/mmproj-F16.gguf',
+        sizeGb: 0.78,
+        kind: 'vision',
+        labelEn: 'Vision module (mmproj F16)',
+        labelFr: 'Module Vision (mmproj F16)',
+      );
+
+  /// Resolves a 1-tap downloadable `mmproj` Vision module for [modelName] when
+  /// the model architecture supports Vision via an external projector.
+  static BundleCompanionFile? visionCompanionFor(String modelName) {
+    final norm = modelName
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9.]+'), ' ')
+        .trim();
+    if (norm.contains('qwen4') || norm.contains('qwen 4')) {
+      return qwen4VisionCompanion;
+    }
+    if (norm.contains('qwen3.5') || norm.contains('qwen3 5')) {
+      if (norm.contains('9b')) return qwen35_9bVisionCompanion;
+      if (norm.contains('4b')) return qwen35_4bVisionCompanion;
+      if (norm.contains('2b')) return qwen35_2bVisionCompanion;
+    }
+    if (norm.contains('gemma 4') || norm.contains('gemma4')) {
+      if (norm.contains('e4b')) return gemma4E4bVisionCompanion;
+      if (norm.contains('e2b')) return gemma4E2bVisionCompanion;
+    }
+    if (norm.contains('ministral 3') && norm.contains('3b')) {
+      return ministral3_3bVisionCompanion;
+    }
+    for (final entry in all) {
+      final comp = entry.visionCompanion;
+      if (comp == null) continue;
+      for (final token in entry.matchTokens) {
+        final parts = token.toLowerCase().split('+');
+        if (parts.every((p) {
+          if (p == '!tarkh' || p == '!.tarkh') {
+            return !norm.endsWith('.tarkh') &&
+                !norm.contains('tarkh v2') &&
+                !norm.contains('tarkh v1');
+          }
+          return p.startsWith('!')
+              ? !norm.contains(p.substring(1).replaceAll('-', ' '))
+              : norm.contains(p.replaceAll('-', ' '));
+        })) {
+          return comp;
+        }
+      }
+    }
+    return null;
+  }
+
   static const List<CatalogModel> all = [
+    // ── Tier 1: Tarkh v2.0 Native (.tarkh) Champions (0% pruned, full vocab) ─
+    CatalogModel(
+      id: 'qwen4_35b_tarkh_v2',
+      name: 'Qwen4-35B-A3B · Tarkh v2.0',
+      provider: 'Alibaba Qwen · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '3.8B act. / 35B',
+      quantLabel: 'TARKH-VQ · 2.15 bpw',
+      sizeGb: 8.79,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          '0%-pruned 256E 35B MoE in native .tarkh (8.79 GiB + auto Quanta Hot-Expert Pool + pread PLE + native Vision mmproj): 15/16 multilingual Tool-Calling, 73% GSM8K, up to 41.8 tok/s on S24 Ultra.',
+      summaryFr:
+          'MoE 35B 256E non-pruné natif .tarkh (8,79 Gio + Quanta Hot-Expert Pool auto + PLE pread + Vision mmproj native) : 15/16 Tool-Calling multilingue, 73 % GSM8K, jusqu’à 41,8 tok/s sur S24 Ultra.',
+      benchmarkBadgeEn: '15/16 TC · Vision · 41.8 t/s (S24U)',
+      benchmarkBadgeFr: '15/16 TC · Vision · 41,8 t/s (S24U)',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh',
+      matchTokens: [
+        'qwen4+tarkh v2',
+        'qwen4 35b a3b tarkh v2',
+        'qwen4+tarkh v1',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Flagship 12 GB+ · 0% pruned',
+      rankBadgeFr: 'Flagship 12 Go+ · 0 % pruné',
+      isUnpruned: true,
+      optionalVisionCompanion: qwen4VisionCompanion,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'qwen4_ple.tarkh',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh',
+          sizeGb: 5.07,
+          kind: 'ple',
+          labelEn: 'PLE pread Table',
+          labelFr: 'Table PLE pread',
+        ),
+        BundleCompanionFile(
+          fileName: 'qwen4-35b-dflash2-tarkh-v2.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.pack',
+          sizeGb: 0.14,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 ML-24K Drafter',
+          labelFr: 'Drafter DFLASH-2 ML-24K',
+        ),
+        qwen4VisionCompanion,
+      ],
+    ),
+    CatalogModel(
+      id: 'inkling_2_mini_tarkh_v2',
+      name: 'Inkling-2-Mini · Tarkh v2.0',
+      provider: 'Thinking Machines · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '26.1B 3-Loop MoE',
+      quantLabel: 'TARKH-VQ · 2.18 bpw',
+      sizeGb: 6.63,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          '26.1B 3-loop 48L MoE (exact K=8, 0% pruned) in 6.63 GiB .tarkh: KL 0.135 vs BF16, 14/16 Tool-Calling, 27.2 t/s on S24 Ultra.',
+      summaryFr:
+          'MoE 26,1B 3-boucles 48L (K=8 exact, 0 % pruné) en 6,63 Gio .tarkh : KL 0,135 vs BF16, 14/16 Tool-Calling, 27,2 t/s sur S24 Ultra.',
+      benchmarkBadgeEn: '14/16 TC · KL 0.135 · 27.2 t/s',
+      benchmarkBadgeFr: '14/16 TC · KL 0,135 · 27,2 t/s',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh',
+      matchTokens: [
+        'inkling 2 mini+tarkh v2',
+        'inkling 2 mini tarkh v2',
+        'inkling 2 mini+tarkh v1',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Top 12 GB Reasoning · 0% pruned',
+      rankBadgeFr: 'Top 12 Go Raisonnement · 0 % pruné',
+      isUnpruned: true,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'inkling2-mini-dflash2-tarkh-v2.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack',
+          sizeGb: 0.21,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 16K QAT Drafter',
+          labelFr: 'Drafter DFLASH-2 16K QAT',
+        ),
+      ],
+    ),
+    CatalogModel(
+      id: 'minicpm5_15b_tarkh_v2',
+      name: 'MiniCPM5-15B-A2.5B · Tarkh v2.0',
+      provider: 'OpenBMB · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '2.5B act. / 15B',
+      quantLabel: 'TARKH-VQ · 2.31 bpw',
+      sizeGb: 4.04,
+      minRamGb: 8,
+      recommendedTier: RamTier.ram8,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          '0%-pruned 160E 15B MoE in 4.04 GiB .tarkh with 29 MiB EAGLE-3 tree drafter: 58.6 t/s peak (42.3 t/s @ 128K) & 131.5 t/s Hybrid prefill on S24 Ultra.',
+      summaryFr:
+          'MoE 15B 160E non-pruné en 4,04 Gio .tarkh avec drafter EAGLE-3 29 Mio : 58,6 t/s pic (42,3 t/s à 128K) et 131,5 t/s prefill Hybride sur S24 Ultra.',
+      benchmarkBadgeEn: '58.6 t/s · 42.3 @ 128K · EAGLE-3',
+      benchmarkBadgeFr: '58,6 t/s · 42,3 à 128K · EAGLE-3',
+      downloadUrl:
+          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh',
+      matchTokens: [
+        'minicpm5+tarkh v2',
+        'minicpm5 15b a2 5b tarkh v2',
+        'minicpm5+tarkh v1',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Best 8 GB MoE · 0% pruned',
+      rankBadgeFr: 'Top MoE 8 Go · 0 % pruné',
+      isUnpruned: true,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'minicpm5-15b-eagle3-tarkh-v2.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack',
+          sizeGb: 0.03,
+          kind: 'drafter',
+          labelEn: 'EAGLE-3 Tree Drafter',
+          labelFr: 'Drafter EAGLE-3 Tree',
+        ),
+      ],
+    ),
+    CatalogModel(
+      id: 'nanbeige_4_3_tarkh_v2',
+      name: 'Nanbeige4.3-3B · Tarkh v2.0',
+      provider: 'Nanbeige · Tarkh Native',
+      architecture: ModelArchitecture.hybrid,
+      paramsLabel: '4.17B (2×22L Looped)',
+      quantLabel: 'TARKH-VQ · 3.40 bpw',
+      sizeGb: 1.65,
+      minRamGb: 6,
+      recommendedTier: RamTier.ram6,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.browserUse,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Compact 1.65 GiB native .tarkh Looped 44L champion: 16/16 (100%) Tool-Calling, +0.79% PPL drift vs BF16, 22.6 t/s on S24 Ultra.',
+      summaryFr:
+          'Champion compact 1,65 Gio .tarkh 44L bouclé : 16/16 (100 %) Tool-Calling, +0,79 % PPL vs BF16, 22,6 t/s sur S24 Ultra.',
+      benchmarkBadgeEn: '16/16 TC (100%) · 1.65 GiB',
+      benchmarkBadgeFr: '16/16 TC (100 %) · 1,65 Gio',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2/resolve/main/Nanbeige4.3-3B-Tarkh-v2.tarkh',
+      matchTokens: [
+        'nanbeige+tarkh v2',
+        'nanbeige4 3 3b tarkh v2',
+        'nanbeige+tarkh v1',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Best 6 GB · Exact BF16 TC',
+      rankBadgeFr: 'Top 6 Go · Parité BF16',
+      isUnpruned: true,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'nanbeige43-3b-dflash2-tarkh-v2.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2/resolve/main/nanbeige43-3b-dflash2-tarkh-v2.pack',
+          sizeGb: 0.26,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 16K Drafter',
+          labelFr: 'Drafter DFLASH-2 16K',
+        ),
+      ],
+    ),
+
     // ── 6 GB RAM (0.4 – 2.0 GB GGUF) ────────────────────────────────────────
     CatalogModel(
       id: 'qwen3_5_0_8b',
@@ -250,6 +779,9 @@ class ModelCatalog {
         'qwen3 5 0 8b',
       ],
       tarkhNative: true,
+      rankBadgeEn: 'Fastest 4 GB',
+      rankBadgeFr: 'Plus rapide 4 Go',
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'tarkh_slides_0_8b',
@@ -272,6 +804,9 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Tarkh-Slides-0.8B-v1-Q4_0.gguf',
       matchTokens: ['tarkh slides 0 8b', 'tarkh slides 2b', 'tarkh slides'],
       tarkhNative: true,
+      rankBadgeEn: 'Best Offline PPTX',
+      rankBadgeFr: 'Top PPTX hors-ligne',
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'lfm2_5_1_2b',
@@ -294,6 +829,7 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/LFM2.5-1.2B-Tarkh-DistillV4-Q4_0.gguf',
       matchTokens: ['lfm2 5 1 2b tarkh', 'lfm2 5 1 2b', 'lfm3 1 7b'],
       tarkhNative: true,
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'gemma_3_1b_tarkh',
@@ -316,6 +852,7 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Gemma-3-1B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf',
       matchTokens: ['gemma 3 1b tarkh', 'gemma 3 1b'],
       tarkhNative: true,
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'llama_3_2_1b_tarkh',
@@ -338,6 +875,7 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Llama-3.2-1B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf',
       matchTokens: ['llama 3 2 1b tarkh', 'llama 3 2 1b'],
       tarkhNative: true,
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'qwen3_1_7b_rco_09g',
@@ -360,6 +898,9 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-1.7B-Tarkh-Ultra-Hybrid-Soup-RCO-Mobile-0.9GB.gguf',
       matchTokens: ['qwen3 1 7b tarkh ultra hybrid soup rco', '1 7b rco'],
       tarkhNative: true,
+      rankBadgeEn: 'Best 4 GB · <1 GB',
+      rankBadgeFr: 'Top 4 Go · <1 Go',
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'qwen3_5_2b',
@@ -386,11 +927,14 @@ class ModelCatalog {
       downloadUrl:
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-1.7B-Tarkh-Ultra-Hybrid-Soup-Q4_0.gguf',
       matchTokens: [
-        'qwen3 1 7b tarkh ultra hybrid',
-        'qwen3 1 7b tarkh',
-        'qwen3 1 7b',
+        'qwen3 1 7b tarkh ultra hybrid+!rco',
+        'qwen3 1 7b tarkh+!rco',
+        'qwen3 1 7b+!rco',
       ],
       tarkhNative: true,
+      rankBadgeEn: 'Best 6 GB · 80+ TPAI',
+      rankBadgeFr: 'Top 6 Go · 80+ TPAI',
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'qwen3_5_2b_omega',
@@ -418,6 +962,7 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3.5-2B-Tarkh-Omega-Hybrid-Soup-Q4_K_M.gguf',
       matchTokens: ['qwen3 5 2b tarkh omega', 'qwen3 5 2b tarkh', 'qwen3 5 2b'],
       tarkhNative: true,
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'smollm3_3b_tarkh',
@@ -445,6 +990,7 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/SmolLM3-3B-Tarkh-DistillV5-Q4_0.gguf',
       matchTokens: ['smollm3 3b tarkh', 'smollm3 3b'],
       tarkhNative: true,
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'llama_3_2_3b_tarkh',
@@ -472,6 +1018,7 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Llama-3.2-3B-Tarkh-DistillV5-Q4_K_M.gguf',
       matchTokens: ['llama 3 2 3b tarkh', 'llama 3 2 3b'],
       tarkhNative: true,
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'granite_4_micro',
@@ -498,6 +1045,7 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Granite-4.0-Micro-Tarkh-DistillV5-Soup75-Q4_K_M.gguf',
       matchTokens: ['granite 4+micro', 'granite 4 0 micro'],
       tarkhNative: true,
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'ministral_3_3b',
@@ -525,6 +1073,9 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Ministral-3-3B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf',
       matchTokens: ['ministral 3 3b', 'ministral 3b'],
       tarkhNative: true,
+      rankBadgeEn: 'Best 6 GB French',
+      rankBadgeFr: 'Top 6 Go Français',
+      isUnpruned: true,
     ),
 
     // ── 8 GB RAM (2.3 – 4.7 GB GGUF) ────────────────────────────────────────
@@ -550,8 +1101,26 @@ class ModelCatalog {
       benchmarkBadgeFr: '80,4 % Macro · 19,9 tok/s',
       downloadUrl:
           'https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf',
-      matchTokens: ['nanbeige4 3 3b', 'nanbeige 4 3', 'nanbeige'],
+      matchTokens: [
+        'nanbeige4 3 3b+!tarkh',
+        'nanbeige 4 3+!tarkh',
+        'nanbeige+!tarkh',
+      ],
       tarkhNative: true,
+      rankBadgeEn: 'Best 6–8 GB · 0% pruned',
+      rankBadgeFr: 'Top 6–8 Go · 0 % pruné',
+      isUnpruned: true,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'nanbeige43-dflash2-q4.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/nanbeige43-dflash2-q4.pack',
+          sizeGb: 0.47,
+          kind: 'drafter',
+          labelEn: 'DFlash2 Drafter',
+          labelFr: 'Drafter DFlash2',
+        ),
+      ],
     ),
     CatalogModel(
       id: 'qwen3_4b_tarkh_apex',
@@ -579,6 +1148,9 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-4B-Tarkh-Apex-Soup-RCO-Mobile-Q4_0.gguf',
       matchTokens: ['qwen3 4b tarkh apex', 'qwen3 4b tarkh', 'qwen3 4b'],
       tarkhNative: true,
+      rankBadgeEn: 'Best 8 GB Agent',
+      rankBadgeFr: 'Top Agent 8 Go',
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'qwen3_5_4b',
@@ -607,6 +1179,9 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3.5-4B-Tarkh-QAT-DistillV5-Soup80-Q4_0.gguf',
       matchTokens: ['qwen3 5 4b tarkh', 'qwen3 5 4b'],
       tarkhNative: true,
+      rankBadgeEn: 'Best 8 GB Vision',
+      rankBadgeFr: 'Top Vision 8 Go',
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'phi_4_mini_tarkh',
@@ -633,6 +1208,7 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Phi-4-mini-Tarkh-DistillV5-Soup75-Q4_K_M.gguf',
       matchTokens: ['phi 4 mini tarkh', 'phi 4 mini', 'phi4 mini'],
       tarkhNative: true,
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'gemma_3_4b_tarkh',
@@ -660,6 +1236,7 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Gemma-3-4B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf',
       matchTokens: ['gemma 3 4b tarkh', 'gemma 3 4b'],
       tarkhNative: true,
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'gemma_4_e2b',
@@ -759,6 +1336,9 @@ class ModelCatalog {
           'https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-8B-Tarkh-DistillV5-Soup50-Q4_K_M.gguf',
       matchTokens: ['qwen3 8b tarkh', 'qwen3 8b'],
       tarkhNative: true,
+      rankBadgeEn: 'Best 12 GB Dense',
+      rankBadgeFr: 'Top Dense 12 Go',
+      isUnpruned: true,
     ),
     CatalogModel(
       id: 'minicpm5_15b_a2_5b',
@@ -766,8 +1346,8 @@ class ModelCatalog {
       provider: 'OpenBMB · Tarkh',
       architecture: ModelArchitecture.moe,
       paramsLabel: '2.5B act. / 15B',
-      quantLabel: 'GEMQ / 2D-VQ16',
-      sizeGb: 5.6,
+      quantLabel: 'Hybrid8L · PV',
+      sizeGb: 5.74,
       minRamGb: 12,
       recommendedTier: RamTier.ram12,
       capabilities: {
@@ -777,15 +1357,29 @@ class ModelCatalog {
         ModelCapability.coding,
       },
       summaryEn:
-          'Tarkh-tuned 15B MoE (160E unpruned) running at 2.5B speed with native ACE top-p & 2L drafter.',
+          'Tarkh-tuned 15B MoE (160E unpruned) running at 2.5B speed (24.1 tok/s short · 15.7 tok/s @ 16K) with native ACE top-p & 2L prefetcher.',
       summaryFr:
-          'MoE 15B non-pruné (160E) optimisé Tarkh : vitesse 2,5B avec ACE top-p natif et drafter 2L.',
-      benchmarkBadgeEn: '160E Unpruned · Tarkh MoE',
-      benchmarkBadgeFr: '160E Non-pruné · MoE Tarkh',
+          'MoE 15B non-pruné (160E) optimisé Tarkh : 24,1 tok/s court · 15,7 tok/s à 16K avec ACE top-p natif et préchargeur 2L.',
+      benchmarkBadgeEn: '160E Unpruned · 24.1 t/s',
+      benchmarkBadgeFr: '160E Non-pruné · 24,1 t/s',
       downloadUrl:
-          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF',
-      matchTokens: ['minicpm5', 'minicpm 5'],
+          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf',
+      matchTokens: ['minicpm5+!tarkh', 'minicpm 5+!tarkh'],
       tarkhNative: true,
+      rankBadgeEn: 'Best 12 GB · 0% pruned',
+      rankBadgeFr: 'Top 12 Go · 0 % pruné',
+      isUnpruned: true,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8-v2.safetensors',
+          downloadUrl:
+              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8-v2.safetensors',
+          sizeGb: 0.03,
+          kind: 'predictor',
+          labelEn: '2L Prefetcher',
+          labelFr: 'Préchargeur 2L',
+        ),
+      ],
     ),
     CatalogModel(
       id: 'inkling_2_mini',
@@ -793,8 +1387,8 @@ class ModelCatalog {
       provider: 'Tarkh Flagship MoE',
       architecture: ModelArchitecture.moe,
       paramsLabel: '128E Unpruned',
-      quantLabel: 'Q4Core · 2D-VQ16',
-      sizeGb: 7.3,
+      quantLabel: 'Prism-Max · K6',
+      sizeGb: 7.26,
       minRamGb: 12,
       recommendedTier: RamTier.ram12,
       capabilities: {
@@ -807,11 +1401,26 @@ class ModelCatalog {
           '128E unpruned Tarkh flagship MoE with native looped-K adaptive schedule & PerBlock-PV tuning.',
       summaryFr:
           'Flagship MoE 128E non-pruné Tarkh avec schedule adaptatif looped-K et tuning PerBlock-PV.',
-      benchmarkBadgeEn: '128E Unpruned · 80.2% Top-1',
-      benchmarkBadgeFr: '128E Non-pruné · 80,2 % Top-1',
-      downloadUrl: 'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile',
-      matchTokens: ['inkling 2 mini', 'inkling2'],
+      benchmarkBadgeEn: '128E Unpruned · 89.6% Top-1',
+      benchmarkBadgeFr: '128E Non-pruné · 89,6 % Top-1',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf',
+      matchTokens: ['inkling 2 mini+!tarkh', 'inkling2+!tarkh'],
       tarkhNative: true,
+      rankBadgeEn: '128E · 0% pruned',
+      rankBadgeFr: '128E · 0 % pruné',
+      isUnpruned: true,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'inkling-selfspec-p1-q8.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/inkling-selfspec-p1-q8.pack',
+          sizeGb: 0.03,
+          kind: 'drafter',
+          labelEn: 'Self-Spec Drafter',
+          labelFr: 'Drafter Self-Spec',
+        ),
+      ],
     ),
     CatalogModel(
       id: 'gemma_4_e4b',
@@ -926,12 +1535,12 @@ class ModelCatalog {
     ),
     CatalogModel(
       id: 'qwen4_35b_a3b',
-      name: 'Qwen4-35B-A3B (Flash-Next)',
+      name: 'Qwen4-35B-A3B · 256E-Unpruned',
       provider: 'Alibaba Qwen · Tarkh',
       architecture: ModelArchitecture.moe,
       paramsLabel: '3.8B act. / 35B',
-      quantLabel: 'IQ3 / IQ4',
-      sizeGb: 12.5,
+      quantLabel: 'IQ4XS · SymQ2',
+      sizeGb: 15.42,
       minRamGb: 16,
       recommendedTier: RamTier.ram24,
       capabilities: {
@@ -942,15 +1551,38 @@ class ModelCatalog {
         ModelCapability.coding,
       },
       summaryEn:
-          'Frontier 35B MoE with native quanta_core Vision (--mmproj), MTP speculative drafting, QSA & SSD PLE offload.',
+          'Frontier 0%-pruned 256E 35B MoE (5.90 GiB active RAM) with native quanta_core Vision (--mmproj), Dec-7 MTP drafting & SSD PLE offload.',
       summaryFr:
-          'Roi absolu 16–24 Go : MoE 35B avec Vision native quanta_core (--mmproj), MTP natif, contexte 1M et PLE SSD.',
-      benchmarkBadgeEn: '100% Web Gym (8/8 unseen)',
-      benchmarkBadgeFr: '100 % Web Gym (8/8 inédites)',
+          'MoE 35B 256E non-pruné (5,90 Gio RAM active) avec Vision native quanta_core (--mmproj), drafter MTP Dec-7 et PLE SSD.',
+      benchmarkBadgeEn: '8.9/10 Live · 17.8 t/s (S24U)',
+      benchmarkBadgeFr: '8,9/10 Live · 17,8 t/s (S24U)',
       downloadUrl:
-          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF',
-      matchTokens: ['qwen4', 'qwen 4', 'flash next'],
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf',
+      matchTokens: ['qwen4+!tarkh', 'qwen 4+!tarkh', 'flash next+!tarkh'],
       tarkhNative: true,
+      rankBadgeEn: 'Best 16–24 GB · 0% pruned',
+      rankBadgeFr: 'Top 16–24 Go · 0 % pruné',
+      isUnpruned: true,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf',
+          sizeGb: 0.46,
+          kind: 'drafter',
+          labelEn: 'MTP Drafter',
+          labelFr: 'Drafter MTP',
+        ),
+        BundleCompanionFile(
+          fileName: 'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+          sizeGb: 0.59,
+          kind: 'vision',
+          labelEn: 'Vision mmproj',
+          labelFr: 'Vision mmproj',
+        ),
+      ],
     ),
     CatalogModel(
       id: 'qwen3_5_35b_a3b',
@@ -978,13 +1610,42 @@ class ModelCatalog {
     ),
   ];
 
-  /// Filters and sorts catalog entries by fit quality (recommended first,
-  /// installed first within same fit, then lightest size).
+  /// Returns the single best Tier-1 Tarkh v2.0 `.tarkh` flagship bundle for a
+  /// phone with [nominalRamGb] (`6 / 8 / 12 / 16 GB`).
+  static CatalogModel bestTarkhV2ForRam(double nominalRamGb) {
+    final targetId = nominalRamGb >= 15.0
+        ? 'qwen4_35b_tarkh_v2'
+        : nominalRamGb >= 11.0
+        ? 'inkling_2_mini_tarkh_v2'
+        : nominalRamGb >= 7.5
+        ? 'minicpm5_15b_tarkh_v2'
+        : 'nanbeige_4_3_tarkh_v2';
+    return all.firstWhere(
+      (m) => m.id == targetId,
+      orElse: () => all.first,
+    );
+  }
+
+  /// Returns the single flagship recommendation for a phone with [nominalRamGb].
+  static CatalogModel? bestForRam(double nominalRamGb) {
+    final candidates = filter(
+      deviceNominalRamGb: nominalRamGb,
+      fitOnlyMyRam: true,
+      spotlight: CatalogSpotlightFilter.recommended,
+    );
+    return candidates.firstOrNull ?? bestTarkhV2ForRam(nominalRamGb);
+  }
+
+  /// Filters and sorts catalog entries by tier (Tarkh Native -> Tarkh Sauce ->
+  /// Classic GGUF), fit quality, installed status, companions, then size.
   static List<CatalogModel> filter({
     required double? deviceNominalRamGb,
     RamTier? selectedTier,
     bool fitOnlyMyRam = true,
     ModelCapability? capability,
+    CatalogSpotlightFilter spotlight = CatalogSpotlightFilter.all,
+    ModelTierFilter tierFilter = ModelTierFilter.all,
+    Set<String> favoriteIds = const {},
     String query = '',
     List<LocalModel> installed = const [],
   }) {
@@ -994,6 +1655,15 @@ class ModelCatalog {
     final q = query.trim().toLowerCase();
 
     final list = all.where((m) {
+      if (tierFilter == ModelTierFilter.favorites) {
+        final matchedLocal = m.matchInstalled(installed);
+        final isFav =
+            favoriteIds.contains(m.id) ||
+            (matchedLocal != null && favoriteIds.contains(matchedLocal.id));
+        if (!isFav) return false;
+      } else if (!tierFilter.matchesTier(m.tier)) {
+        return false;
+      }
       if (selectedTier != null) {
         if (m.recommendedTier != selectedTier) return false;
       } else if (fitOnlyMyRam) {
@@ -1004,9 +1674,26 @@ class ModelCatalog {
       if (capability != null && !m.capabilities.contains(capability)) {
         return false;
       }
+      switch (spotlight) {
+        case CatalogSpotlightFilter.recommended:
+          if (m.fitForNominalRam(effectiveRamGb) != ModelFit.recommended) {
+            return false;
+          }
+        case CatalogSpotlightFilter.withDrafter:
+          if (!m.hasDrafter) return false;
+        case CatalogSpotlightFilter.unpruned:
+          if (!m.isUnpruned) return false;
+        case CatalogSpotlightFilter.vision:
+          if (!m.capabilities.contains(ModelCapability.multimodal) &&
+              !m.hasVisionCompanion) {
+            return false;
+          }
+        case CatalogSpotlightFilter.all:
+          break;
+      }
       if (q.isNotEmpty) {
         final hay =
-            '${m.name} ${m.provider} ${m.paramsLabel} ${m.summaryEn} ${m.summaryFr}'
+            '${m.name} ${m.provider} ${m.paramsLabel} ${m.quantLabel} ${m.drafterBadgeLabel ?? ''} ${m.summaryEn} ${m.summaryFr} ${m.rankBadgeEn ?? ''} ${m.rankBadgeFr ?? ''}'
                 .toLowerCase();
         if (!hay.contains(q)) return false;
       }
@@ -1021,6 +1708,9 @@ class ModelCatalog {
     };
 
     list.sort((a, b) {
+      final ta = a.tier.sortOrder;
+      final tb = b.tier.sortOrder;
+      if (ta != tb) return ta.compareTo(tb);
       final fa = fitRank(a.fitForNominalRam(effectiveRamGb));
       final fb = fitRank(b.fitForNominalRam(effectiveRamGb));
       if (fa != fb) return fa.compareTo(fb);
@@ -1028,6 +1718,9 @@ class ModelCatalog {
       final ib = b.matchInstalled(installed) != null ? 0 : 1;
       if (ia != ib) return ia.compareTo(ib);
       if (a.tarkhNative != b.tarkhNative) return a.tarkhNative ? -1 : 1;
+      if (a.companions.isNotEmpty != b.companions.isNotEmpty) {
+        return a.companions.isNotEmpty ? -1 : 1;
+      }
       return a.sizeGb.compareTo(b.sizeGb);
     });
     return list;

@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:quanta_app/data/services/web_search.dart';
 import 'package:quanta_app/domain/models/app_language.dart';
 
@@ -145,5 +147,263 @@ void main() {
     expect(prompt, contains('historique complet de la conversation'));
     expect(prompt, contains('[1] Tarifs 2026 (example.com)'));
     expect(prompt, contains('Question : Et son prix ?'));
+  });
+
+  test('Harness V2: cleans FR/EN conversational filler from search queries', () {
+    final fr = WebSearchService.cleanSearchQuery(
+      'Est-ce que tu peux me dire le prix du Samsung Galaxy S24 Ultra s\'il te plaît ?',
+    );
+    expect(fr.toLowerCase(), isNot(contains('est-ce que')));
+    expect(fr.toLowerCase(), isNot(contains('plaît')));
+    expect(fr, contains('Samsung Galaxy S24 Ultra'));
+
+    final en = WebSearchService.cleanSearchQuery(
+      'Can you please tell me how Raspberry Pi 5 PCIe works thanks?',
+    );
+    expect(en.toLowerCase(), isNot(startsWith('can you')));
+    expect(en.toLowerCase(), isNot(contains('thanks')));
+    expect(en, contains('Raspberry Pi 5 PCIe'));
+  });
+
+  test('Harness V2: non-tech FR Deep Research never queries HN/GitHub/arXiv', () async {
+    final requestedHosts = <String>[];
+    final mockClient = MockClient((req) async {
+      requestedHosts.add(req.url.host);
+      if (req.url.host.contains('wikipedia.org')) {
+        return http.Response(
+          '{"query":{"search":[{"title":"Blanquette de veau","snippet":"La blanquette de veau est un plat traditionnel français."}]}}',
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('<html><body></body></html>', 200);
+    });
+    final svc = WebSearchService(client: mockClient);
+    final results = await svc.searchFederated(
+      'Recette de la blanquette de veau traditionnelle',
+      language: AppLanguage.fr,
+      deepResearch: true,
+      fetchFullPages: false,
+    );
+    expect(results, isNotEmpty);
+    expect(requestedHosts, isNot(contains('hn.algolia.com')));
+    expect(requestedHosts, isNot(contains('api.github.com')));
+    expect(requestedHosts, isNot(contains('api.stackexchange.com')));
+    expect(requestedHosts, isNot(contains('export.arxiv.org')));
+  });
+
+  test('Harness V2: mergeAndDeduplicate ranks entity matches first and drops zero-overlap noise', () {
+    final merged = WebSearchService.mergeAndDeduplicate(
+      const [
+        [
+          WebSearchResult(
+            title: 'Random Crypto Promo Spam',
+            url: 'https://noise.example/crypto',
+            snippet: 'Buy coins now with instant rewards.',
+            domain: 'noise.example',
+            source: 'ddg',
+          ),
+          WebSearchResult(
+            title: 'Recette blanquette de veau traditionnelle à l\'ancienne',
+            url: 'https://cuisine.example/blanquette-veau',
+            snippet: 'Épaule de veau, carottes, poireaux, crème fraîche et jaune d\'œuf.',
+            domain: 'cuisine.example',
+            source: 'ddg',
+          ),
+          WebSearchResult(
+            title: 'Blanquette de veau — Wikipedia',
+            url: 'https://fr.wikipedia.org/wiki/Blanquette_de_veau',
+            snippet: 'La blanquette de veau est une recette traditionnelle française.',
+            domain: 'fr.wikipedia.org',
+            source: 'wikipedia',
+          ),
+          WebSearchResult(
+            title: 'Ingrédients blanquette de veau facile',
+            url: 'https://recettes.example/blanquette',
+            snippet: 'Cuisson mijotée de la blanquette de veau traditionnelle en 2h.',
+            domain: 'recettes.example',
+            source: 'bing',
+          ),
+        ],
+      ],
+      limit: 8,
+      relevanceQuery: 'recette blanquette de veau traditionnelle',
+    );
+    expect(merged.map((r) => r.domain), isNot(contains('noise.example')));
+    expect(merged.first.title.toLowerCase(), contains('blanquette'));
+  });
+
+  test('Harness V2: extractReadableText skips cookie banners and extracts query-matching paragraphs', () {
+    final filler = List.generate(
+      14,
+      (i) => '<p>Paragraphe générique numéro $i sur le design éditorial et les archives du site web.</p>',
+    ).join('\n');
+    final html = '''
+<html><body>
+  <p>We use cookies and privacy policy settings. Accept all cookies to continue browsing.</p>
+  $filler
+  <p>Le Snapdragon 8 Gen 3 intègre un GPU Adreno 750 et une mémoire LPDDR5X à 76.8 GB/s.</p>
+  <p>Subscribe to our newsletter for weekly updates.</p>
+</body></html>
+''';
+    final excerpt = WebSearchService.extractReadableText(
+      html,
+      maxChars: 420,
+      query: 'Snapdragon 8 Gen 3 Adreno 750 LPDDR5X',
+    );
+    expect(excerpt, contains('Adreno 750'));
+    expect(excerpt, contains('76.8 GB/s'));
+    expect(excerpt.toLowerCase(), isNot(contains('accept all cookies')));
+  });
+
+  test('skips redundant web search for natural FR/EN summary follow-up phrasing', () {
+    expect(
+      WebSearchService.shouldSkipSearchForFollowUp('Fais un résumé', hasHistory: true),
+      isTrue,
+    );
+    expect(
+      WebSearchService.shouldSkipSearchForFollowUp('Peux-tu faire un résumé ?', hasHistory: true),
+      isTrue,
+    );
+    expect(
+      WebSearchService.shouldSkipSearchForFollowUp('Donne-moi un résumé en 5 points', hasHistory: true),
+      isTrue,
+    );
+    expect(
+      WebSearchService.shouldSkipSearchForFollowUp('Give me a summary of that', hasHistory: true),
+      isTrue,
+    );
+  });
+
+  test('SSRF validator rejects private, loopback, link-local, CGNAT, ULA, local & non-HTTP URIs', () {
+    const blocked = [
+      'http://127.0.0.1/admin',
+      'http://127.255.0.1:8080/v1/models',
+      'http://localhost:8080/',
+      'http://sub.localhost/test',
+      'http://0.0.0.0/',
+      'http://10.0.0.1/',
+      'http://172.16.0.1/',
+      'http://172.31.255.254/',
+      'http://192.168.1.1/',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://100.64.0.1/',
+      'http://[::1]/',
+      'http://[fe80::1]/',
+      'http://[fc00::1]/',
+      'http://[fd12:3456::1]/',
+      'http://[::ffff:127.0.0.1]/',
+      'http://router.local/status',
+      'http://metadata.google.internal/',
+      'http://2130706433/',
+      'file:///etc/passwd',
+      'ftp://example.org/file.txt',
+    ];
+    for (final raw in blocked) {
+      expect(
+        WebSearchService.isSafePublicHttpUri(Uri.parse(raw)),
+        isFalse,
+        reason: 'Expected SSRF validator to reject $raw',
+      );
+    }
+
+    const allowed = [
+      'https://example.org/article',
+      'http://93.184.216.34/page',
+      'https://172.32.0.1/public',
+      'https://100.128.0.1/public',
+      'https://[2606:2800:220:1:248:1893:25c8:1946]/',
+    ];
+    for (final raw in allowed) {
+      expect(
+        WebSearchService.isSafePublicHttpUri(Uri.parse(raw)),
+        isTrue,
+        reason: 'Expected SSRF validator to allow $raw',
+      );
+    }
+  });
+
+  test('bounded page fetch blocks SSRF redirects, DNS rebinding, binary content-types & caps body at 512 KB', () async {
+    final hitUrls = <String>[];
+    final mockClient = MockClient.streaming((req, _) async {
+      hitUrls.add(req.url.toString());
+      if (req.url.host == 'redir-ssrf.example.org') {
+        return http.StreamedResponse(
+          const Stream.empty(),
+          302,
+          headers: {'location': 'http://169.254.169.254/latest/meta-data/'},
+        );
+      }
+      if (req.url.host == 'binary.example.org') {
+        return http.StreamedResponse(
+          Stream.value(List<int>.filled(4096, 0)),
+          200,
+          headers: {'content-type': 'application/octet-stream'},
+        );
+      }
+      if (req.url.host == 'huge.example.org') {
+        // Stream > 2 MB in 64 KB chunks; client must cancel after 512 KB.
+        Stream<List<int>> hugeStream() async* {
+          yield '<html><body><article><p>Tarkh bounded streaming guard works properly on huge pages.</p>'.codeUnits;
+          final chunk = ('A' * 65536).codeUnits;
+          for (var i = 0; i < 40; i++) {
+            yield chunk;
+          }
+          yield '</article></body></html>'.codeUnits;
+        }
+        return http.StreamedResponse(
+          hugeStream(),
+          200,
+          headers: {'content-type': 'text/html; charset=utf-8'},
+        );
+      }
+      return http.StreamedResponse(const Stream.empty(), 404);
+    });
+
+    final svc = WebSearchService(
+      client: mockClient,
+      dnsLookup: (host) async {
+        if (host == 'rebind.example.org') return const ['127.0.0.1'];
+        return const ['93.184.216.34'];
+      },
+    );
+
+    final enriched = await svc.enrichWithFullPageRead(
+      const [
+        WebSearchResult(
+          title: 'SSRF Redirect',
+          url: 'https://redir-ssrf.example.org/start',
+          snippet: 's',
+          domain: 'redir-ssrf.example.org',
+        ),
+        WebSearchResult(
+          title: 'DNS Rebind',
+          url: 'https://rebind.example.org/secret',
+          snippet: 's',
+          domain: 'rebind.example.org',
+        ),
+        WebSearchResult(
+          title: 'Binary Blob',
+          url: 'https://binary.example.org/blob',
+          snippet: 's',
+          domain: 'binary.example.org',
+        ),
+        WebSearchResult(
+          title: 'Huge Page',
+          url: 'https://huge.example.org/stream',
+          snippet: 's',
+          domain: 'huge.example.org',
+        ),
+      ],
+      maxPages: 4,
+    );
+
+    expect(enriched[0].hasFullText, isFalse);
+    expect(enriched[1].hasFullText, isFalse);
+    expect(enriched[2].hasFullText, isFalse);
+    expect(enriched[3].hasFullText, isTrue);
+    expect(enriched[3].fullText, contains('Tarkh bounded streaming guard'));
+    expect(hitUrls.any((u) => u.contains('169.254.169.254')), isFalse);
+    expect(hitUrls.any((u) => u.contains('rebind.example.org')), isFalse);
   });
 }

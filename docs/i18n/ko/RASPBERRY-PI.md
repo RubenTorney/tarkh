@@ -68,7 +68,7 @@ Hugging Face에서 Pi 5용 모델을 바로 다운로드하세요:
 #### 1. `Qwen4-35B-A3B` (`256E-Unpruned`, `0%` 프루닝) — 최고 성능 대결 및 `v6.3` Turbo 향상
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Raspberry Pi 5에서 0% 프루닝 Qwen4-35B-A3B의 quanta_core v4 대비 v6.3 속도 그래프" />
+  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Raspberry Pi 5에서 0% 프루닝 Qwen4-35B-A3B의 quanta_core v4 대비 v6.3 속도 그래프" />
 </p>
 
 `v6.3`은 `v5`(`TileQ4_K_4r` + `PackedQ2_0` NEON SDOT, 2-sweep DeltaNet WY 커밋, 제로 RAM 융합 `HC=4` 믹스)를 기반으로 344개 `Q4_0` 밀집 행렬 전체에 적용되는 **연속 블록 인터리브 ARMv8.2 DOTPROD 커널**, **민감도 가중 Flat-6 MoE 라우팅(`--moe-layer-k 6,6,6`)**, **3단계 지연 `lm_head`(`16K → 64K → 248K`)**, 그리고 **완전한 HTTP 서버 MTP 프롬프트 KV 동기화 + 활성 스레드 풀 스피닝**을 추가했습니다:
@@ -85,7 +85,7 @@ Hugging Face에서 Pi 5용 모델을 바로 다운로드하세요:
 #### 2. `Nanbeige4.3-3B` (`22×2=44L` 루프, `0%` 프루닝) — `v4.1` Mobile-GSQ-Q4_0 + DFlash2 (`0-ULP` 무손실)
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Raspberry Pi 5에서 Nanbeige4.3-3B Tarkh Boost 실측 속도" />
+  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Raspberry Pi 5에서 Nanbeige4.3-3B Tarkh Boost 실측 속도" />
 </p>
 
 | 모델 / 모드 (Pi 5 16 GB에서의 `Nanbeige4.3-3B`) | 프롬프트 프리필 | 디코드 (`tok/s`) | 검증 시간 / 라운드 | RAM (`majflt`) |

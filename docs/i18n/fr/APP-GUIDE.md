@@ -1,100 +1,89 @@
-# Guide de l'application mobile Tarkh — Installation, configuration et usage quotidien (`v1.3.1`)
+# Guide de l'application mobile Tarkh — Installation, configuration et usage quotidien (`v2.0`)
 
-**Tarkh** est un espace de travail Android 100 % privé et hors ligne par conception (`quanta_app/`, **APK ARM64 allégé de `19.68 MB`**), propulsé par notre moteur d'inférence C++20 ARM64 sans dépendance (`quanta_core`, `2.2 MB`). Il exécute **quatre architectures natives C++20** — **`Nanbeige4.3-3B` (Bouclé 44L)**, **`Qwen4-35B-A3B`**, **`MiniCPM5-15B-A2.5B`** et **`Inkling-2-Mini`** — ainsi que la **galerie d'agents mobiles Tarkh** entièrement sur l'appareil, sans compte cloud, sans télémétrie et sans clé API.
+**Tarkh v2.0** est un espace de travail IA mobile 100 % privé et hors-ligne par conception (`quanta_app/`, **16 langues** entièrement localisées dont **Français, English et 简体中文** avec changement instantané depuis la barre supérieure), propulsé par notre moteur C++20 ARM64 sans dépendance (`quanta_core` + format natif **`.tarkh` (`TARKH001`)**). Il exécute nos quatre champions v2.0 non-prunés (`0 %`) — **`Qwen4-35B-A3B` (`8,79 Gio`)**, **`Inkling-2-Mini` (`6,63 Gio`)**, **`MiniCPM5-15B-A2.5B` (`4,04 Gio`)** et **`Nanbeige4.3-3B` (`1,65 Gio`)** — entièrement sur l'appareil, sans compte cloud, sans télémétrie et sans clé API.
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.1 Mobile Models Hub" /><br/>
-      <sub><b>Hub Modèles adapté à la RAM</b></sub>
+      <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android en direct (Français)" /><br/>
+      <sub><b>Espace Mobile (Français)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Tarkh v1.3.1 Share Compute via USB-C and Bluetooth" /><br/>
-      <sub><b>Partage de calcul (USB-C &amp; BT)</b></sub>
+      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android en direct (English)" /><br/>
+      <sub><b>Live Workspace (English)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.1 Obsidian Dark Chat" /><br/>
-      <sub><b>Espace Obsidian Dark</b></sub>
+      <img src="../../assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android en direct (简体中文)" /><br/>
+      <sub><b>移动端工作区 (简体中文)</b></sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## 1. Configuration requise et répartition matérielle
+## 1. Choix du modèle par RAM & réglages automatiques (zéro flag CLI)
 
-| Palier | RAM recommandée | Meilleurs modèles `v1.3.0` | Vitesse mesurée (Galaxy S24 Ultra, `--vk-lock`) |
-|---|---:|---|---:|
-| **Téléphones 4–6 GB** | 4–6 GB | **`Qwen3-0.6B Tarkh Ultra-Hybrid`** (`0.40 GB`, `68.8 TPAI`), **`Tarkh-Slides-0.8B`** (`0.50 GB`, PPTX), **`LFM2.5-1.2B`** (`0.70 GB`), **`Qwen3-1.7B Ultra-Hybrid`** (`0.84–1.05 GB`) | **`22–62 tok/s`** |
-| **Téléphones 8 GB** | 8 GB | **`Nanbeige4.3-3B Tarkh Boost`** (`2.46 GiB`, `80.4%` macro, `100%` Tool-Call) + `DFlash2`, **`Ministral-3-3B`** (`94.0 TPAI`), **`Qwen3-4B Apex`** (`95.5 TPAI`), **`Inkling-2-Mini v3-Turbo`** (`3.17 GiB`, `128K`) | **`19.9 tok/s`** (`Nanbeige + DF2`), **`28.5 tok/s`** (`Inkling`) |
-| **Flagships 12 GB** *(S24 Ultra, SD8 Gen 2/3/Elite)* | 12 GB | **`MiniCPM5-15B-A2.5B 160E Hybrid8L-1KChat`** (`5.74 GiB`, 0% élagué), **`Qwen4-35B 96E`** (`4.54 GiB` verrouillés), ou **`Qwen4-35B 256E-Unpruned-v2`** (`15.42 GiB`, 0% élagué, `6.06 GiB` verrouillés sous Vulkan !) | **`24.1–29.5 tok/s`** (`MiniCPM5`), **`15.9–20.9 tok/s`** (`Qwen4-96E`), **`10.9–15.1 tok/s`** (`Qwen4-256E`) |
-| **Téléphones 16 GB+ / Tablettes / Pi 5 (16 GB) / Mac** | 16 GB+ | **`Qwen4-35B 256E-Unpruned-v2`** + **`Dec-7 MTP`**, **`Inkling-2-Mini Prism-Max-K6`** (`7.26 GiB`, 0% élagué) | **`15.20 tok/s`** CLI (`14.41` en direct) sur Pi 5 · `15–30+ tok/s` mobile |
+Dans Tarkh v2.0, toutes les percées moteur — **`TARKH-MFlashKV-Edge v2`** (`Block-16 BinKV-Q4` + débordement natif non lié `4 Kio` `f2fs` / `APFS`, parité `0-ULP`), **Lazy Geometric KV**, **Lazy Vision (`0 ms` / `0 Mio` au démarrage)**, **Quanta Hot-Expert RAM Pool**, **Prompt-Lookup lossless**, **cache persistant `.kvcache`**, **prefill hybride Vulkan** et **garde spéculative adaptative** — sont **100 % automatiques par défaut**, pilotées par trois profils simples : **`Éco / Équilibré / Max`**.
 
-- **Verrouillage en RAM UMA non swappable Vulkan KGSL (`--vk-lock`)** : Alloue le bloc chaud du modèle (`4.5–6.1 GiB`) en mémoire pilote GPU `DEVICE_LOCAL | HOST_VISIBLE | HOST_CACHED | HOST_COHERENT` sur Android sans root — réduisant `RssAnon` d'environ 95 %, maintenant **`VmSwap = 0.0 MiB`** et augmentant le débit multi-tours de **`+31.5%` à `+53.4%`** avec un TTFT **`2.8×–4.5×` plus rapide**.
-- **Répartition automatique Dual-ISA** : Embarque à la fois `libquanta_core.so` (ARMv8.2-A `dotprod+fp16` portable) et `libquanta_core_i8mm.so` (ARMv8.6-A `i8mm SMMLA`) et sélectionne automatiquement le binaire sûr le plus rapide.
-- **Boost ADPF PowerHAL** : Enregistre les threads travailleurs des cœurs haute performance auprès d'`ADynamicPerformanceHintManager` d'Android (`target=10 ms`) pour maintenir des fréquences d'horloge maximales.
+| Palier RAM | Bundle Clé en Main 1-Clic recommandé | Contenu & Architecture | Performances S24 Ultra ventilé (`12 Go`, 2× ventilateurs, `batt 27,0–31,4 °C`, zéro option) |
+|---|---|---|---|
+| **Téléphones 4–6 Go & iPhone 6 Go** | **`Nanbeige4.3-3B · Tarkh v2.0`** *(+ agents GGUF compacts)* | **`1,65 Gio`** `.tarkh` (`3,40 bpw`) + `0,26 Gio` `DFLASH-2` 16K | **`16/16 (100 %)`** TC · `0.5K`: **`pp 72,3 \| tg 16,0 t/s`** · `16K`: **`43,1 \| 7,1`** · `64K`: **`27,8 \| 2,8`** · `128K`: **`19,1 \| 1,5 t/s`** (`978,1` vs `10 032 Mio`, **`-90,3 %` / `-8,84 Gio`**) |
+| **Téléphones 8 Go & iPhone 8 Go** | **`MiniCPM5-15B-A2.5B · Tarkh v2.0`** | **`4,04 Gio`** `.tarkh` (`2,31 bpw`, 0 % pruné) + `0,03 Gio` `EAGLE-3` Tree-5 | `0.5K`: **`pp 136,8 (pic) / 79,0 \| tg 41,5 (39,9) t/s`** · `16K`: **`87,8 \| 49,3 t/s`** (`acc 89 %`) · `64K`: **`63,5 \| 32,8 t/s`** (`-77 %` KV) · `128K`: **`46,8 \| 11,7 t/s`** (`-84,1 %`, `+13,9×` Block-16) · **`256K`: `28,6 \| 8,2 t/s`** (`-87,6 %`) |
+| **Flagships 12 Go** *(Galaxy S24/S25 Ultra, Pixel 9 Pro)* | **`Qwen4-35B-A3B · Tarkh v2.0`** *(ou **`Inkling-2-Mini`** `6,63 Gio` + `0,21 Gio` `DFLASH-2`)* | **`8,79 Gio`** `.tarkh` (`2,15 bpw`, 0 % pruné) + `5,07 Gio` PLE `pread` + `0,14 Gio` `DFLASH-2` ML-24K + **`0,57 Gio` Lazy Vision `mmproj`** | `0.5K`: **`69,8 \| 22,0 t/s`** · `4K`: **`67,1 \| 20,1`** · `16K`: **`66,6 \| 19,5`** · `32K`: **`65,4 \| 19,6`** · `64K`: **`60,6 \| 17,4`** (`2,0×`) · `128K`: **`59,9 \| 17,0 t/s`** (`-85,0 %` KV) · **`256K`: `49,9 \| 11,2 t/s`** (`260,9` vs `2 260 Mio`, **`-88,5 %` / `-2,0 Gio`**) · Live JSON **`28,4`** / Code **`22,7 t/s`** · `GSM8K-50 94,0 %` · **Inkling-2** : `0.5K` **`22,9 \| 23,1`**, `128K` **`31,9 \| 9,9 t/s`** (`-84,4 %`) |
+| **Téléphones / Tablettes 16 Go+** | **`Qwen4-35B-A3B · Tarkh v2.0`** *(Bundle Clé en Main + Lazy Vision)* | **`8,79 Gio`** résident plein + PLE + `DFLASH-2` + Lazy Vision | `0` page fault · Contexte `256K` via `TARKH-MFlashKV-Edge v2` + restauration `.kvcache` en **`159 ms`** (`46,7×` plus rapide) |
+
+- **Quanta Hot-Expert RAM Pool automatique** : Sur Android/iOS `8–12 Go`, épingle les experts MoE chauds en RAM anonyme (`RssAnon`) et lit les experts froids via `::pread()` sans pollution du cache de pages (`POSIX_FADV_DONTNEED` sur Android ; `F_NOCACHE` + garde Jetsam `os_proc_available_memory()` sur iOS).
+- **Double-ISA automatique** : Embarque `libquanta_core.so` (`dotprod+fp16`) et `libquanta_core_i8mm.so` (`i8mm SMMLA`) et sélectionne automatiquement le binaire optimal.
+- **Profils `Éco / Équilibré / Max` & alerte thermique** : Par défaut sur **`Équilibré`**. En cas de chauffe prolongée, une bannière discrète propose un bouton **`Passer en Éco`** en 1 appui.
 
 ---
 
 ## 2. Installation étape par étape (60 secondes)
 
-### Étape 1 — Installer l'APK Android
-1. Téléchargez **`Tarkh-v1.3.1-arm64.apk`** (`19.68 MB`) depuis [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) (ou installez-le via `adb install -r Tarkh-v1.3.1-arm64.apk`).
-2. Autorisez l'installation d'applications inconnues (**Install unknown apps**) si demandé, puis ouvrez **Tarkh**.
+### Étape 1 — Installer l'APK Android (ou iOS Bêta)
+1. Téléchargez **`Tarkh-v2.0-arm64.apk`** depuis [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) (ou `adb install -r Tarkh-v2.0-arm64.apk`).
+2. Autorisez l'installation d'applications inconnues si nécessaire puis lancez **Tarkh** (votre langue est détectée automatiquement parmi 16 langues ; le sélecteur en haut permet d'en changer à tout moment).
+3. *Sur iPhone ?* Consultez [`docs/IOS-EXPERIMENTAL.md`](../../IOS-EXPERIMENTAL.md).
 
-### Étape 2 — Choisir des modèles dans la galerie adaptée à la RAM (ou le dossier de dépôt)
-Ouvrez **Models → Gallery** pour parcourir des modèles pré-testés filtrés automatiquement selon la RAM réelle de votre téléphone :
-- **Meilleur modèle compact polyvalent (0% élagué, téléphones 8 GB+)** : [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF) — `Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf` (`2.46 GiB`, `80.42%` macro, `100%` Tool-Call) + `nanbeige43-dflash2-q4.pack` optionnel (`469 MiB`, **`19.9 tok/s`** sur S24 Ultra).
-- **Agents sous les 5B ultra-rapides (téléphones 4–12 GB)** : [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) — `Qwen3-0.6B Ultra-Hybrid` (`62 tok/s`), `Tarkh-Slides-0.8B` (PowerPoint hors ligne), `Ministral-3-3B`, `Qwen3-4B Apex` (`95.5 TPAI`), `Phi-4-mini`, `Llama-3.2`, `Gemma-3`, `Granite-4.0-Micro`.
-- **MoE multimodal phare 35B (téléphones 12 GB+)** : [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF) — `256E-Unpruned-v2` (`0%` élagué, `8.9/10`) + MTP Dec-7 `SymQ2` de `246 MiB` + `mmproj-Qwen4-35B-A3B-Q8_0.gguf` optionnel (`586 MiB`, Vision native `Fixes #6`).
-- **Phare 15B pour le code et le contexte long 32K (téléphones 12 GB)** : [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF) — `160E-Hybrid8L-1KChat-v13PV` (`5.74 GiB`, `0` swap, `24.13 tok/s`).
-- **Contexte compact `128K` (téléphones 6–12 GB)** : [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile) — `v3-Turbo` (`3.17 GiB`, `19.3 tok/s @ 128K`).
-
-**Dossier de dépôt sans copie (recommandé pour les GGUF de `5–16 GiB`)** : Copiez directement les fichiers `.gguf` / `.pack` / `mmproj-*.gguf` dans :
-```text
-/Android/media/dev.quanta.quanta_app/models/
-```
-Puis appuyez sur **Rescan** dans **Models → Installed**. Zéro permission de stockage requise, zéro duplication de fichier !
-
-### Étape 3 — Auto-calibration (une seule fois)
-Ouvrez **Models → Engine** et appuyez sur **Auto-Calibrate** afin que Tarkh mesure la topologie réelle de vos cœurs, votre bande passante LPDDR et la marge disponible pour le verrouillage UMA Vulkan.
+### Étape 2 — Bundles Galerie Clé en Main 1-Clic (ou dossier sans copie)
+Ouvrez **Modèles → Catalogue** (ou déclenchez le téléchargement à distance depuis **Tarkh Desktop** via le pont USB-C) pour installer en 1 clic les bundles complets filtrés selon la RAM réelle :
+- **Bundles complets 1-Clic** : **`Qwen4-35B-A3B`** installe automatiquement Base (`8,79 Gio`) + PLE (`5,07 Gio`) + `DFLASH-2` ML-24K (`0,14 Gio`) + **Lazy Vision `mmproj` (`0,57 Gio`)** ; **`MiniCPM5-15B`** inclut `EAGLE-3` Tree-5 (`0,03 Gio`) ; **`Inkling-2-Mini`** inclut `DFLASH-2` 16K (`0,21 Gio`) ; **`Nanbeige4.3-3B`** inclut `DFLASH-2` 16K (`0,26 Gio`).
+- **`ForegroundService` Android & WakeLock** : Les téléchargements continuent écran éteint dans `ModelDownloadService` avec notification temps réel (`%`, `Mo/s`, `ETA`, `Annuler`).
+- **Reprise fiable & vérification `ETag` (`If-Range`)** : Reprend automatiquement après une coupure réseau, gère HTTP `416` sans re-télécharger, et libère instantanément les fichiers `.part` en cas d'annulation.
+- **Dossier de dépôt sans copie (transfert USB local)** : Copiez vos fichiers `.tarkh` / `.pack` / `mmproj-*.gguf` dans `/Android/media/dev.quanta.quanta_app/models/` puis appuyez sur **Rescanner** dans **Modèles → Installés**.
 
 ---
 
-## 3. Fonctionnalités principales et mode d'emploi
+## 3. Fonctionnalités clés v2.0
 
-### Mode dédié et purge de RAM en 1 appui
-Dans **Models → Engine → Phone memory** :
-- **Jauge RAM / ZRAM en direct et pilule Vulkan Lock** : Confirme que les poids de votre modèle sont épinglés en mémoire KGSL non swappable (`VmSwap = 0`).
-- **Bouton `Purge background RAM` en 1 appui** : Libère `1.0–2.5 GiB` de mémoire mise en cache en arrière-plan avant de charger `Qwen4-256E` ou `MiniCPM5-Hybrid8L`.
-- **Raccourci `Airplane mode` en 1 appui** : Coupe les radios en arrière-plan et les démons de synchronisation pour obtenir la marge thermique et mémoire maximale en continu.
+### Recherche Web & Deep Research Harness V2 (zéro clé API)
+Laissez **Web** sur **OFF** pour un fonctionnement 100 % hors-ligne, ou activez **Web** (`8` sources) / **Deep Research** (`12–16` sources, expansion en 2 tours) :
+- **Nettoyage de requête préservant les entités**, **filtrage thématique strict** (GitHub, Hacker News, arXiv interrogés uniquement sur les sujets tech/code/recherche), et **re-classement d'extraits de pages complètes Readability**.
+- **Notification native Android de fin de Deep Research** : Vous pouvez verrouiller l'écran ou changer d'application pendant la synthèse — Android vous avertit (`Deep Research terminée`) dès que la réponse sourcée est prête.
 
-### Vision native Qwen4 en 1 appui (`mmproj`, `Fixes #6`)
-- Placez `mmproj-Qwen4-35B-A3B-Q8_0.gguf` (`586 MiB`) aux côtés de votre GGUF `Qwen4-35B-A3B` dans `/Android/media/dev.quanta.quanta_app/models/` (ou importez-le).
-- Un **pictogramme œil Vision** apparaît dans la barre d'outils de l'éditeur de message — gardez Vision sur **OFF** pour le code texte pur afin d'économiser ~600 MiB de RAM, ou activez **ON** pour analyser des photos, documents, graphiques et captures d'écran 100 % hors ligne dans `quanta_core` !
+### Contexte `256K` (`TARKH-MFlashKV-Edge v2`), `.kvcache` persistant & Auto-Compactage (`80 %`)
+- **`TARKH-MFlashKV-Edge v2` automatique (`0.5K → 256K`)** : `Block-16 BinKV-Q4` + débordement natif non lié `4 Kio` `f2fs`/`APFS` + **Lazy Geometric KV** réduisent la RAM KV de **`-84,1 %` à `-90,3 %`** (parité **`0-ULP`** sur les 4 modèles, **`95,6×`** moins de lectures sur Vault-7).
+- **Cache KV persistant `.kvcache`** : Restaure une conversation après redémarrage en **`159 ms`** sur Galaxy S24 Ultra (`46,7×` plus rapide en TTFT), interopérable `0-ULP` avec `MFlashKV-Edge v2`.
+- **Auto-Compactage à `80 %`** : Compresse automatiquement les anciens tours en résumé mémoire tout en **conservant les 2 derniers tours verbatim**.
 
-### Continuité Tarkh simplifiée à 2 modes (`[ Host | Client ]`)
-Appuyez sur l'icône **Continuity (`⇄`)** dans la barre supérieure :
-- **`Host`** : Partagez le moteur de calcul local de votre téléphone via **Bluetooth / BLE** (faible consommation batterie, zéro drainage de point d'accès Wi-Fi) ou **USB-C** vers votre PC. Appuyez sur **Stop sharing** à tout moment pour déconnecter proprement.
-- **`Client`** : Connectez un second appareil Android (par ex. Galaxy Tab) à votre téléphone via Bluetooth — discutez sur le grand écran de la tablette en vous appuyant sur le téléphone dans votre poche, et appuyez sur **Use local** à tout moment pour revenir à l'exécution locale.
+### Lazy Vision (`--mmproj`, `0 ms` / `0 Mio` au démarrage)
+Inclus directement dans le **bundle 1-Clic `Qwen4-35B-A3B`** (`0,57 Gio`), l'encodeur ViT 27 couches reste totalement non mappé (`0 ms` de démarrage, `0 Mio` de RAM) tant que vous n'envoyez aucune image — il se charge automatiquement à la première photo, capture ou document joint 100 % hors-ligne. *(**Tarkh CLI** : **À venir (TBA)**.)*
 
-### Préservation du contexte multi-tours, recherche plein texte et export hors ligne
-- **Contexte multi-tours et rappel de recherche Web préservés** : Les résultats de recherche Web, les points de contrôle de préfixe KV et les tours interrompus restent intacts dans le contexte de la conversation au fil des messages suivants, évitant des recherches inutiles.
-- **Obsidian Dark / Apple Frost Light**, **recherche plein texte dans l'historique**, **suppression par glissement / sélection multiple**, **cartes `<think>` repliables**, **pièces jointes PDF / `.docx` / `.pptx` / CSV / Code** et **export hors ligne vers PDF A4, PPTX 16:9, Markdown ou code source**.
-- **Recherche Web optionnelle sans clé API** : Activez **Web** dans l'éditeur lorsque vous avez besoin de faits récents ; laissez-le sur **OFF** pour une confidentialité à 100 % en mode Avion.
+### Connecter un PC (USB-C) & Appairage 1-tap (authentification Bearer stricte)
+Appuyez sur **Connecter PC (USB-C)** :
+- Chaque endpoint `/v1/*` et `/tarkh/*` exige un jeton `Authorization: Bearer <token>` même en boucle locale.
+- En lançant **`tarkh-desktop`** en USB-C, votre téléphone affiche une confirmation explicite avec code à 6 chiffres (`Autoriser <PC> à se connecter ? Code : 123-456`) et génère un jeton 256 bits révocable par PC (`Tout révoquer` en 1 clic).
+- **Continuité Bluetooth (`Host | Client`)** pour alimenter une tablette ou un PC sans hotspot Wi-Fi. Voir [`USB-COMPUTE-SERVER.md`](./USB-COMPUTE-SERVER.md).
 
-### Partage du serveur de calcul (Web UI USB-C · Bluetooth · `tarkh-desktop`)
-Ouvrez **Models → Share** pour servir :
-- **Interface Web USB-C sans installation + Galerie de modèles** (`http://127.0.0.1:8080/` après `adb forward tcp:8080 tcp:8080`).
-- **Client lourd `tarkh-desktop` en Rust pur** (`700 KB`, télémétrie `⚡ KV Cache %`).
-- **Pont Bluetooth RFCOMM** (`python3 bin/tarkh-bridge.py --bt auto --port 8080`) pour ordinateurs portables et Raspberry Pi.
-- **Préréglages clients en 1 appui** pour **OpenCode**, **Claude Code**, **Cline / Roo** et **`curl`**.
-- Consultez [USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) et [RASPBERRY-PI.md](./RASPBERRY-PI.md).
+### Benchmark intégré double mode & partage communautaire opt-in
+Dans **Modèles → Benchmark**, lancez un test **Session Réelle KV (`2K→256K`)** ou **Stress Froid**, puis utilisez éventuellement **Partager mon benchmark (GitHub)** pour envoyer un JSON anonymisé (`tarkh-bench-report-v1`, zéro prompt, zéro donnée personnelle) sur [hardware-bench.yml](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml) afin d'affiner les profils automatiques de votre puce.
+
+### Confort quotidien & confidentialité
+- **Mode Simple / Expert (mémorisé)**, **démarrage anti-OOM** (`Appuyer pour charger <modèle>` si la RAM libre est basse), **Continuer** sans faux prompt utilisateur, **Annuler** après *Nouveau chat*, pièces jointes **PDF / `.docx` / `.pptx` / CSV / code**, et **export hors-ligne en PDF A4, PPTX 16:9, Markdown ou code source**.
 
 ---
 
-## 4. Dépannage et conseils avancés
+## 4. Dépannage & conseils
 
-- **RAM libre maximale pour `Qwen4-256E-Unpruned` (`15.42 GiB`) sur un téléphone de 12 GB** : Appuyez sur **Purge background RAM** (et éventuellement **Airplane mode**). Tarkh verrouille jusqu'à `6.06 GiB` en mémoire Vulkan KGSL tout en diffusant les experts froids avec fluidité depuis l'UFS 4.0 avec `0.0 MiB` de swap.
-- **Démarrage à froid instantané en `0.06 s` sur `Qwen4`** : Pré-empaquetez une fois les tenseurs denses `Q4_0` avec `./quanta_core --repack-q4-inplace <model.gguf>` (réversible via `--unpack-q4-inplace`).
-- **Remarque sur la génération d'images et Browser-Use** : Ces deux modules expérimentaux restent volontairement désactivés dans l'interface `v1.3.0` pendant que leurs moteurs mobiles poursuivent leur optimisation.
+- **Libérer un maximum de RAM pour `Qwen4-35B-A3B` sur 12 Go** : Appuyez sur **Purger la RAM en arrière-plan** (et éventuellement **Mode Avion**) dans **Modèles → Avancé → Mémoire du téléphone**.
+- **Sessions prolongées sur bureau ?** Consultez notre [Guide de refroidissement téléphone](../../PHONE-COOLING-GUIDE.md) (coque retirée, limite de charge bypass 80 % USB-C, écran éteint, petit support ventilé) pour rester sous `39,5 °C`.

@@ -307,7 +307,7 @@ class _BrowserUseSheetState extends State<BrowserUseSheet> {
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontFamily: 'monospace',
-                        fontSize: 11,
+                        fontSize: 12,
                         color: qc.mutedText,
                       ),
                     ),
@@ -480,7 +480,7 @@ class _BrowserUseSheetState extends State<BrowserUseSheet> {
                     : context.tr('Ready · tap Go or start Agent', 'Prêt · Ouvrez une URL ou lancez l’agent'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontFamily: 'monospace', fontSize: 11, color: qc.mutedText),
+                style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: qc.mutedText),
               ),
             ),
             TextButton.icon(
@@ -521,7 +521,7 @@ class _BrowserUseSheetState extends State<BrowserUseSheet> {
         if (_snapshot.url.isNotEmpty)
           Text(
             _snapshot.url,
-            style: TextStyle(fontFamily: 'monospace', fontSize: 11, color: emerald),
+            style: TextStyle(fontFamily: 'monospace', fontSize: 12, color: emerald),
           ),
         const SizedBox(height: 6),
         for (final el in _snapshot.elements)
@@ -536,7 +536,7 @@ class _BrowserUseSheetState extends State<BrowserUseSheet> {
               ),
               child: Text(
                 el.toCompactLine(),
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
               ),
             ),
           ),
@@ -544,7 +544,7 @@ class _BrowserUseSheetState extends State<BrowserUseSheet> {
           const SizedBox(height: 8),
           Text(
             _snapshot.textSummary,
-            style: TextStyle(fontSize: 11.5, color: qc.mutedText),
+            style: TextStyle(fontSize: 12, color: qc.mutedText),
           ),
         ],
       ],
@@ -605,7 +605,7 @@ class _BrowserUseSheetState extends State<BrowserUseSheet> {
             for (final preset in presets)
               ActionChip(
                 visualDensity: VisualDensity.compact,
-                label: Text(preset.$1, style: const TextStyle(fontSize: 11.5)),
+                label: Text(preset.$1, style: const TextStyle(fontSize: 12)),
                 onPressed: _running
                     ? null
                     : () {
@@ -666,7 +666,7 @@ class _BrowserUseSheetState extends State<BrowserUseSheet> {
                       value: n,
                       child: Text(
                         '$n×',
-                        style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+                        style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                       ),
                     ),
                   )
@@ -789,7 +789,7 @@ class _StepCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     fontFamily: 'monospace',
-                    fontSize: 11.5,
+                    fontSize: 12,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -798,7 +798,7 @@ class _StepCard extends StatelessWidget {
                 '${(step.elapsedMs / 1000).toStringAsFixed(1)}s${tokTotal > 0 ? " · ${tokTotal}t" : ""}',
                 style: TextStyle(
                   fontFamily: 'monospace',
-                  fontSize: 10.5,
+                  fontSize: 12,
                   color: qc.mutedText,
                 ),
               ),
@@ -810,7 +810,7 @@ class _StepCard extends StatelessWidget {
               step.observation,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11.5, color: qc.mutedText),
+              style: TextStyle(fontSize: 12, color: qc.mutedText),
             ),
           ],
         ],
@@ -870,7 +870,7 @@ class _ResultCard extends StatelessWidget {
                 '${result.steps.length} steps · ${(result.totalElapsedMs / 1000).toStringAsFixed(1)}s',
                 style: TextStyle(
                   fontFamily: 'monospace',
-                  fontSize: 10.5,
+                  fontSize: 12,
                   color: qc.mutedText,
                 ),
               ),

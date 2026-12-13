@@ -1,0 +1,21 @@
+Tarkh — On-Device AI Inference Engine, CLI, Mobile & Desktop Ecosystem
+Copyright (c) 2026 Ruben Torney (https://rubentorney.com)
+
+Licensing Scope (Tarkh v2.0 Smart Split):
+- Runtime engine (`quanta_core/`), mobile application (`quanta_app/`), and
+  desktop companion (`tarkh_desktop/`):
+    Dual-licensed under GNU Affero General Public License v3.0 or later
+    (`AGPL-3.0-or-later`, see `LICENSE`) OR a Tarkh Commercial License
+    (`LicenseRef-Tarkh-Commercial`, see `COMMERCIAL-LICENSE.md`).
+- Transparent Benchmark Protocol (`benchmarks/`), documentation (`docs/`),
+  and the `TARKH001` file format specification:
+    Licensed under the Apache License, Version 2.0 (`Apache-2.0`, see
+    `benchmarks/LICENSE`).
+- Published quantized model checkpoints on Hugging Face (`RTorney/*`):
+    Derived works subject to the respective upstream model licenses.
+
+Third-Party Attributions:
+- `quanta_core/stb_image.h`: Public Domain / MIT License,
+  Copyright (c) 2017 Sean Barrett and contributors.
+- Flutter/Dart and Rust crate dependencies retain their respective open-source
+  licenses (MIT, BSD, Apache-2.0) as declared in `pubspec.yaml` and `Cargo.toml`.

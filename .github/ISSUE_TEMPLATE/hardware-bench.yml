@@ -1,0 +1,47 @@
+name: Hardware Benchmark Report (Opt-in)
+description: Share anonymized Tarkh v2.0 speed, timings, memory/KV cache, battery, CPU frequency, and thermal profiling (tarkh-bench-report-v2) from your phone, Raspberry Pi, laptop, or desktop.
+title: "[Bench] <Device / SoC> — <Model>"
+labels: ["benchmark", "hardware-telemetry"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping optimize **Tarkh v2.0** across real-world hardware!
+        **Privacy guarantee (`tarkh-bench-report-v2`):** Both `quanta_core --bench-report` and the 1-click **"Share Benchmark (GitHub)" / "Partager mon benchmark (GitHub)"** button in Tarkh Mobile / Tarkh Desktop never include prompts, chat text, API keys, IP/MAC addresses, user device names, full local paths, or serial/IMEI/UDID identifiers — only anonymous hardware model/SoC/GPU/ISA specs, model basename, detailed timings (`ttft_ms`, `prefill_ms`, `decode_ms`, `ms_per_tok`), thermal/battery/CPU-frequency envelope (`start/peak/end` & throttling), and per-span KV / MFlashKV / cache counters.
+
+  - type: input
+    id: device
+    attributes:
+      label: Device & SoC
+      description: e.g. Samsung SM-S928B · Qualcomm SM8650 · Adreno 750 · 12 GB, Apple iPhone16,2 · 8 GB, Pixel 9 Pro (Tensor G4, 16 GB), Raspberry Pi 5 (16 GB), MacBook Pro (M4 Pro), Linux Laptop (Ryzen 7 / AVX2)
+      placeholder: "Samsung SM-S928B · Qualcomm SM8650 · Adreno 750 · 12 GB"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: compute_mode
+    attributes:
+      label: Compute Mode
+      options:
+        - cpu (Pure CPU — NEON TBL / AVX2)
+        - hybrid (GPU Prefill + CPU Decode)
+        - auto
+    validations:
+      required: true
+
+  - type: textarea
+    id: json_report
+    attributes:
+      label: Benchmark JSON (`tarkh-bench-report-v2`)
+      description: Auto-filled by the 1-click button in Tarkh Mobile / Desktop (includes anonymous device/SoC, thermal start/peak/end & CPU-cap throttling, battery drain, detailed timings, and per-span KV/MFlashKV/cache profiling), or paste the JSON block printed by `quanta_core --bench-report --model <model.tarkh>`.
+      render: json
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Optional Notes (cooling, ambient temp, charger/battery, subjective feel)
+      placeholder: "Unplugged at 22C room temp, smooth streaming, 0 majflt..."
+    validations:
+      required: false

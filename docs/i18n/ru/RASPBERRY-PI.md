@@ -68,7 +68,7 @@ tarkh-desktop --host 0.0.0.0 --port 4173 --mode quanta --backend http://127.0.0.
 #### 1. `Qwen4-35B-A3B` (`256E-Unpruned`, `0%` прунинга) — пиковые показатели и ускорение Turbo `v6.3`
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Qwen4-35B-A3B 0% Pruned quanta_core v4 to v6.3 Speed on Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Qwen4-35B-A3B 0% Pruned quanta_core v4 to v6.3 Speed on Raspberry Pi 5" />
 </p>
 
 `v6.3` развивает `v5` (`TileQ4_K_4r` + `PackedQ2_0` NEON SDOT, 2-проходный WY-коммит DeltaNet, объединённое микширование `HC=4` без доп. ОЗУ) за счёт **смежных блочно-чередующихся ядер ARMv8.2 DOTPROD** для всех 344 плотных матриц `Q4_0`, **чувствительно-взвешенной MoE-маршрутизации Flat-6 (`--moe-layer-k 6,6,6`)**, **3-этапной ленивой `lm_head` (`16K → 64K → 248K`)** и **полной серверной синхронизации KV-кэша промптов MTP + активного спиннинга пула потоков**:
@@ -85,7 +85,7 @@ tarkh-desktop --host 0.0.0.0 --port 4173 --mode quanta --backend http://127.0.0.
 #### 2. `Nanbeige4.3-3B` (Цикл `22×2=44L`, `0%` прунинга) — `v4.1` Mobile-GSQ-Q4_0 + DFlash2 (`0-ULP` без потерь)
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost Measured Speed on Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost Measured Speed on Raspberry Pi 5" />
 </p>
 
 | Модель / Режим (`Nanbeige4.3-3B` на Pi 5 16 GB) | Предзаполнение промпта | Декодирование (`tok/s`) | Проверка / раунд | ОЗУ (`majflt`) |

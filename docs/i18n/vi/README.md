@@ -24,7 +24,7 @@
 5. **Tarkh Mobile Agent Gallery (10+ mô hình dưới 5B đã huấn luyện)** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF): Các GGUF di động được chưng cất & huấn luyện QAT (`0.40–5.03 GB`) thuộc các dòng Qwen3, Qwen3.5, Ministral-3, Granite-4.0, Phi-4-mini, Llama-3.2, Gemma-3, SmolLM3, LFM2.5 và `Tarkh-Slides-0.8B` (tạo PPTX ngoại tuyến), vượt qua Unsloth Dynamic 2.0 chính thức **`+11.6` đến `+35.6` điểm TPAI** ở dung lượng bằng hoặc nhỏ hơn.
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 Release Highlights" />
+  <img src="../../archive/v1/reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 Release Highlights" />
 </p>
 
 ---
@@ -55,7 +55,7 @@
 </p>
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Tăng tốc Qwen4-35B-A3B 0% Pruned từ quanta_core v4 lên v6.3 trên Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Tăng tốc Qwen4-35B-A3B 0% Pruned từ quanta_core v4 lên v6.3 trên Raspberry Pi 5" />
 </p>
 
 ### 2. Giao Diện Web USB-C Không Cần Cài Đặt & Kho Mô Hình Nhúng (Phục Vụ Trực Tiếp Từ Điện Thoại)
@@ -114,16 +114,16 @@
 Tích hợp sẵn trong `quanta_core/nanbeige.hpp` (`22×2 = 44` tầng lặp, `TileQ4_0_4r` + drafter `DF2P` DFlash2 block-8, cắt tỉa `0%`, `2.46 GiB`):
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost so với bản gốc chính thức trên 5 bộ kiểm chuẩn" />
+  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="Nanbeige4.3-3B Tarkh Boost so với bản gốc chính thức trên 5 bộ kiểm chuẩn" />
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Tốc độ Nanbeige4.3-3B Tarkh Boost trên Samsung Galaxy S24 Ultra (19.9 tok/s)" />
+      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Tốc độ Nanbeige4.3-3B Tarkh Boost trên Samsung Galaxy S24 Ultra (19.9 tok/s)" />
     </td>
     <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Tốc độ Nanbeige4.3-3B Tarkh Boost trên Raspberry Pi 5 (6.61 tok/s)" />
+      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Tốc độ Nanbeige4.3-3B Tarkh Boost trên Raspberry Pi 5 (6.61 tok/s)" />
     </td>
   </tr>
 </table>
@@ -135,22 +135,22 @@ Tích hợp sẵn trong `quanta_core/nanbeige.hpp` (`22×2 = 44` tầng lặp, `
 Mỗi mô hình tác tử nhỏ gọn trong [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) đều được huấn luyện bằng quy trình chưng cất nhận biết lượng tử hóa (QAT distillation) & model-soup của Tarkh và đo kiểm đối đầu trực tiếp với các bản GGUF Unsloth Dynamic 2.0 chính thức (xem thêm [`docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4`](../../../docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4)):
 
 <p align="center">
-  <img src="../../../reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Đường biên Pareto của Tarkh Mobile Agent Gallery so với Unsloth Dynamic 2.0 chính thức" />
+  <img src="../../archive/v1/reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Đường biên Pareto của Tarkh Mobile Agent Gallery so với Unsloth Dynamic 2.0 chính thức" />
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <img src="../../../reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="Điểm kiểm chuẩn đối đầu trực tiếp với Unsloth Dynamic 2.0" />
+      <img src="../../archive/v1/reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="Điểm kiểm chuẩn đối đầu trực tiếp với Unsloth Dynamic 2.0" />
     </td>
     <td width="50%">
-      <img src="../../../reports/tarkh_cross_architecture_proof.svg" width="100%" alt="Kiểm chứng đa kiến trúc trên 10 họ mô hình" />
+      <img src="../../archive/v1/reports/tarkh_cross_architecture_proof.svg" width="100%" alt="Kiểm chứng đa kiến trúc trên 10 họ mô hình" />
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../../reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Kiểm chuẩn mô hình PPTX doanh nghiệp ngoại tuyến Tarkh-Slides" />
+  <img src="../../archive/v1/reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Kiểm chuẩn mô hình PPTX doanh nghiệp ngoại tuyến Tarkh-Slides" />
 </p>
 
 ---
@@ -223,11 +223,11 @@ Mỗi mô hình tác tử nhỏ gọn trong [`RTorney/Tarkh-Agent-Mobile-GGUF`](
 ## Kiến Trúc Continuity & Compute (USB-C · Bluetooth · Raspberry Pi 5 · Tarkh Desktop)
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Kiến trúc Continuity Tarkh v1.3.1 — Giao diện Web USB-C, ghép đôi máy tính bảng Bluetooth, Tarkh Desktop và Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Kiến trúc Continuity Tarkh v1.3.1 — Giao diện Web USB-C, ghép đôi máy tính bảng Bluetooth, Tarkh Desktop và Raspberry Pi 5" />
 </p>
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Mở rộng ngữ cảnh dài MSA-2 và QSA của Tarkh v1.3.1 trên Samsung Galaxy S24 Ultra" />
+  <img src="../../archive/v1/reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Mở rộng ngữ cảnh dài MSA-2 và QSA của Tarkh v1.3.1 trên Samsung Galaxy S24 Ultra" />
 </p>
 
 - **Hướng Dẫn Sử Dụng Ứng Dụng Đầy Đủ**: [docs/APP-GUIDE.md](../../../docs/APP-GUIDE.md)

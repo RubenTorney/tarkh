@@ -2,13 +2,21 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
+
+pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+pub const DEFAULT_PROBE_READ_TIMEOUT: Duration = Duration::from_secs(8);
+pub const DEFAULT_STREAM_READ_TIMEOUT: Duration = Duration::from_secs(600);
+pub const DEFAULT_WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub const MAIN_PAGE_CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:*; frame-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 #[derive(Debug)]
 pub struct HttpRequest {
     pub method: String,
     pub path: String,
+    pub raw_target: String,
     pub query: HashMap<String, String>,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
@@ -51,10 +59,10 @@ pub fn read_request(stream: &mut TcpStream) -> io::Result<Option<HttpRequest>> {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "malformed HTTP request line"));
     }
     let method = parts[0].to_string();
-    let raw_target = parts[1];
+    let raw_target = parts[1].to_string();
     let (path_raw, q_raw) = match raw_target.split_once('?') {
         Some((p, q)) => (p, Some(q)),
-        None => (raw_target, None),
+        None => (raw_target.as_str(), None),
     };
     let path = url_decode(path_raw);
     let mut query = HashMap::new();
@@ -94,16 +102,59 @@ pub fn read_request(stream: &mut TcpStream) -> io::Result<Option<HttpRequest>> {
         reader.read_exact(&mut body)?;
     }
 
-    Ok(Some(HttpRequest { method, path, query, headers, body }))
+    Ok(Some(HttpRequest { method, path, raw_target, query, headers, body }))
 }
 
 pub fn write_response(stream: &mut TcpStream, status: u16, reason: &str, content_type: &str, body: &[u8]) -> io::Result<()> {
+    write_response_ext(stream, status, reason, content_type, body, false, None)
+}
+
+pub fn write_preflight_same_origin(stream: &mut TcpStream, origin: &str) -> io::Result<()> {
     let head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\nConnection: close\r\n\r\n",
-        status, reason, content_type, body.len()
+        "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: {}\r\nVary: Origin\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, X-Tarkh-Session, X-Tarkh-Token\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE, HEAD, OPTIONS\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        origin
     );
     stream.write_all(head.as_bytes())?;
-    stream.write_all(body)?;
+    stream.flush()
+}
+
+pub fn write_response_ext(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    body: &[u8],
+    head_only: bool,
+    cache_control: Option<&str>,
+) -> io::Result<()> {
+    write_response_with_headers(stream, status, reason, content_type, body, head_only, cache_control, &[])
+}
+
+pub fn write_response_with_headers(
+    stream: &mut TcpStream,
+    status: u16,
+    reason: &str,
+    content_type: &str,
+    body: &[u8],
+    head_only: bool,
+    cache_control: Option<&str>,
+    extra_headers: &[(&str, &str)],
+) -> io::Result<()> {
+    let mut head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n",
+        status, reason, content_type, body.len()
+    );
+    if let Some(cc) = cache_control {
+        head.push_str(&format!("Cache-Control: {}\r\n", cc));
+    }
+    for (k, v) in extra_headers {
+        head.push_str(&format!("{}: {}\r\n", k, v));
+    }
+    head.push_str("Connection: close\r\n\r\n");
+    stream.write_all(head.as_bytes())?;
+    if !head_only && !body.is_empty() {
+        stream.write_all(body)?;
+    }
     stream.flush()
 }
 
@@ -138,12 +189,86 @@ pub fn parse_http_url(raw: &str) -> Result<ParsedUrl, String> {
         Some((hp, p)) => (hp, format!("/{}", p.trim_matches('/'))),
         None => (rest, String::new()),
     };
-    let (host, port) = match hostport.rsplit_once(':') {
-        Some((h, p)) => (h.to_string(), p.parse::<u16>().map_err(|_| "invalid port")?),
-        None => (hostport.to_string(), 80),
+    let (host, port) = if hostport.starts_with('[') {
+        if let Some((h, after)) = hostport.split_once(']') {
+            let bracketed = format!("{}]", h);
+            if let Some(p_str) = after.strip_prefix(':') {
+                (bracketed, p_str.parse::<u16>().map_err(|_| "invalid port")?)
+            } else if after.is_empty() {
+                (bracketed, 80)
+            } else {
+                return Err("invalid IPv6 host:port".into());
+            }
+        } else {
+            return Err("unclosed IPv6 host bracket".into());
+        }
+    } else {
+        match hostport.rsplit_once(':') {
+            Some((h, p)) => (h.to_string(), p.parse::<u16>().map_err(|_| "invalid port")?),
+            None => (hostport.to_string(), 80),
+        }
     };
+    if host.is_empty() {
+        return Err("empty host".into());
+    }
     let base_path = base_path.strip_suffix("/v1").unwrap_or(&base_path).to_string();
     Ok(ParsedUrl { host, port, base_path })
+}
+
+/// Connects to `addr` (`host:port`) enforcing an explicit `connect_timeout` across resolved
+/// socket addresses so a dead LAN IP can never block the UI, status poller, or gateway threads.
+pub fn connect_with_timeout(addr: &str, timeout: Duration) -> Result<TcpStream, String> {
+    let budget = timeout.max(Duration::from_millis(10));
+    let addrs: Vec<SocketAddr> = addr
+        .to_socket_addrs()
+        .map_err(|e| format!("cannot resolve {} ({})", addr, e))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!("cannot resolve {}", addr));
+    }
+    let deadline = Instant::now() + budget;
+    let mut last_err: Option<io::Error> = None;
+    for sock_addr in addrs {
+        let now = Instant::now();
+        if now >= deadline {
+            break;
+        }
+        let remaining = deadline.saturating_duration_since(now).max(Duration::from_millis(1));
+        match TcpStream::connect_timeout(&sock_addr, remaining) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(format!(
+        "cannot connect to backend {} ({})",
+        addr,
+        last_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "connection timed out".into())
+    ))
+}
+
+/// Selects read timeout for proxied upstream requests: generous streaming window for
+/// chat/completion/model-load endpoints, crisp 10s bound for quick status/models probes.
+pub fn proxy_read_timeout_for_path(path: &str) -> Duration {
+    let p = path.split('?').next().unwrap_or(path);
+    if p.contains("/chat/completions")
+        || p.contains("/completions")
+        || p.contains("/responses")
+        || p.contains("/models/load")
+        || p.contains("/embeddings")
+    {
+        DEFAULT_STREAM_READ_TIMEOUT
+    } else if p == "/health"
+        || p == "/props"
+        || p == "/v1/models"
+        || p == "/tarkh/models"
+        || p == "/tarkh/telemetry"
+    {
+        Duration::from_secs(10)
+    } else {
+        Duration::from_secs(30)
+    }
 }
 
 #[allow(dead_code)]
@@ -168,10 +293,10 @@ pub fn proxy_stream(
     let parsed = parse_http_url(backend_url)?;
     let addr = format!("{}:{}", parsed.host, parsed.port);
     let t0 = Instant::now();
-    let mut upstream = TcpStream::connect(&addr)
-        .map_err(|e| format!("cannot connect to backend {} ({})", addr, e))?;
+    let mut upstream = connect_with_timeout(&addr, DEFAULT_CONNECT_TIMEOUT)?;
     upstream.set_nodelay(true).ok();
-    upstream.set_read_timeout(Some(Duration::from_secs(600))).ok();
+    upstream.set_read_timeout(Some(proxy_read_timeout_for_path(req_path))).ok();
+    upstream.set_write_timeout(Some(DEFAULT_WRITE_TIMEOUT)).ok();
 
     let full_path = if parsed.base_path.is_empty() {
         req_path.to_string()
@@ -245,7 +370,7 @@ pub fn proxy_stream(
     }
 
     let mut out_head = format!(
-        "{}Content-Type: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: Authorization, Content-Type\r\nConnection: close\r\n",
+        "{}Content-Type: {}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n",
         status_line, content_type
     );
     if is_sse {
@@ -292,13 +417,21 @@ pub fn proxy_stream(
     })
 }
 
-/// Quick HTTP GET probe (used for /health and /v1/models checks).
-pub fn probe_get(backend_url: &str, api_key: &str, path: &str, timeout_ms: u64) -> Result<(u16, String), String> {
+/// HTTP GET probe with separate `connect_timeout` and `read_timeout`.
+pub fn probe_get_with_timeouts(
+    backend_url: &str,
+    api_key: &str,
+    path: &str,
+    connect_timeout: Duration,
+    read_timeout: Duration,
+) -> Result<(u16, String), String> {
     let parsed = parse_http_url(backend_url)?;
     let addr = format!("{}:{}", parsed.host, parsed.port);
-    let mut stream = TcpStream::connect(&addr).map_err(|e| e.to_string())?;
-    stream.set_read_timeout(Some(Duration::from_millis(timeout_ms))).ok();
-    stream.set_write_timeout(Some(Duration::from_millis(timeout_ms))).ok();
+    let c_to = connect_timeout.max(Duration::from_millis(10));
+    let r_to = read_timeout.max(Duration::from_millis(10));
+    let mut stream = connect_with_timeout(&addr, c_to)?;
+    stream.set_read_timeout(Some(r_to)).ok();
+    stream.set_write_timeout(Some(c_to.max(Duration::from_secs(2)))).ok();
     let full_path = if parsed.base_path.is_empty() {
         path.to_string()
     } else {
@@ -314,7 +447,13 @@ pub fn probe_get(backend_url: &str, api_key: &str, path: &str, timeout_ms: u64) 
     req.push_str("\r\n");
     stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
     let mut raw = Vec::new();
-    let _ = stream.read_to_end(&mut raw);
+    let read_res = stream.read_to_end(&mut raw);
+    if raw.is_empty() {
+        if let Err(e) = read_res {
+            return Err(format!("upstream read timeout/error on {} ({})", path, e));
+        }
+        return Err(format!("empty response from upstream on {}", path));
+    }
     let txt = String::from_utf8_lossy(&raw);
     let (head, body) = txt.split_once("\r\n\r\n").unwrap_or((&txt, ""));
     let code = head
@@ -323,5 +462,99 @@ pub fn probe_get(backend_url: &str, api_key: &str, path: &str, timeout_ms: u64) 
         .and_then(|l| l.split_whitespace().nth(1))
         .and_then(|s| s.parse::<u16>().ok())
         .unwrap_or(0);
+    if code == 0 {
+        return Err(format!("invalid HTTP status from upstream on {}", path));
+    }
     Ok((code, body.to_string()))
+}
+
+/// Quick HTTP GET probe (used for /health, /tarkh/telemetry, and /v1/models checks).
+pub fn probe_get(backend_url: &str, api_key: &str, path: &str, timeout_ms: u64) -> Result<(u16, String), String> {
+    let timeout = Duration::from_millis(timeout_ms.max(10));
+    probe_get_with_timeouts(
+        backend_url,
+        api_key,
+        path,
+        timeout.min(DEFAULT_CONNECT_TIMEOUT),
+        timeout,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    use std::thread;
+
+    #[test]
+    fn parse_http_url_handles_ipv4_ipv6_and_base_path() {
+        let u1 = parse_http_url("http://127.0.0.1:8080/v1/").unwrap();
+        assert_eq!(u1.host, "127.0.0.1");
+        assert_eq!(u1.port, 8080);
+        assert_eq!(u1.base_path, "");
+
+        let u2 = parse_http_url("http://[::1]:8080").unwrap();
+        assert_eq!(u2.host, "[::1]");
+        assert_eq!(u2.port, 8080);
+
+        let u3 = parse_http_url("http://[::1]").unwrap();
+        assert_eq!(u3.host, "[::1]");
+        assert_eq!(u3.port, 80);
+
+        let u4 = parse_http_url("http://192.168.1.50:9000/api/v1").unwrap();
+        assert_eq!(u4.host, "192.168.1.50");
+        assert_eq!(u4.port, 9000);
+        assert_eq!(u4.base_path, "/api");
+    }
+
+    #[test]
+    fn proxy_read_timeout_separates_streaming_from_probes() {
+        assert_eq!(proxy_read_timeout_for_path("/v1/chat/completions"), DEFAULT_STREAM_READ_TIMEOUT);
+        assert_eq!(proxy_read_timeout_for_path("/tarkh/models/load"), DEFAULT_STREAM_READ_TIMEOUT);
+        assert_eq!(proxy_read_timeout_for_path("/v1/models"), Duration::from_secs(10));
+        assert_eq!(proxy_read_timeout_for_path("/health"), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn connect_timeout_fails_fast_without_blocking() {
+        // RFC 5737 TEST-NET-1 (unroutable) or immediately refused; either way must fail fast within budget.
+        let t0 = Instant::now();
+        let res = connect_with_timeout("192.0.2.1:81", Duration::from_millis(180));
+        let elapsed = t0.elapsed();
+        assert!(res.is_err(), "expected connection error for dead TEST-NET IP");
+        assert!(
+            elapsed < Duration::from_millis(900),
+            "connect_with_timeout blocked too long: {:?}",
+            elapsed
+        );
+    }
+
+    #[test]
+    fn probe_read_timeout_prevents_blocking_on_stalled_upstream() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            if let Ok((_sock, _)) = listener.accept() {
+                // Deliberately hold socket open without writing any HTTP response
+                thread::sleep(Duration::from_secs(3));
+            }
+        });
+
+        let url = format!("http://127.0.0.1:{}", port);
+        let t0 = Instant::now();
+        let res = probe_get_with_timeouts(
+            &url,
+            "",
+            "/health",
+            Duration::from_millis(500),
+            Duration::from_millis(180),
+        );
+        let elapsed = t0.elapsed();
+        assert!(res.is_err(), "expected read timeout error on stalled upstream, got {:?}", res);
+        assert!(
+            elapsed < Duration::from_millis(900),
+            "probe_get_with_timeouts blocked too long: {:?}",
+            elapsed
+        );
+    }
 }

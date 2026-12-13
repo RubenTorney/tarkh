@@ -1,0 +1,1044 @@
+{
+  "meta": {
+    "arch": "qwen4",
+    "binary_path": "/data/local/tmp/libquanta_core_v20_i8mm.so",
+    "binary_sha256": "4f7583ac6aed4ffe23cf1cb4674db98ebb0f449133efd4853bc6c5fbf7aa3916",
+    "model_path": "/sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh",
+    "model_gib": 8.79030591249466,
+    "model_sha256": "29db93e3430826716dc44353aa0ce1223ffaf0a87cd5136b0f90dd739341e5e4",
+    "drafter_path": "/sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/qwen4-35b-dflash2-v2-sl16k-5l-q4.pack",
+    "drafter_mib": 212.40097045898438,
+    "drafter_sha256": "e6cf06d606675a62e8fb1497208d91f0e4a9ddf55423d636debf787c63051eb9",
+    "threads": 6,
+    "ram_reserve_mib": 7500,
+    "decode_tokens": 128,
+    "ctx_decode_tokens": 96,
+    "repeats_a": 2,
+    "contexts": [
+      128,
+      2048,
+      4096,
+      8192,
+      16384
+    ]
+  },
+  "hardware_before": {
+    "timestamp_utc": "2026-12-11T15:26:45Z",
+    "protocol_version": "2.0.0",
+    "hostname": "SM-S928B",
+    "os": "Android 17 (adb:R3CX809HD3T)",
+    "uname": "Linux localhost 6.1.162-android14-11-34343818-abS928BXXU6EZIF #1 SMP PREEMPT Sat Sep 19 08:12:04 UTC 2026 aarch64 Toybox",
+    "arch": "aarch64",
+    "device_model": "SM-S928B (SM8650)",
+    "cpu_model": "SM8650 \u00b7 cores=0-7 \u00b7 max_khz=3398400",
+    "governor": "walt",
+    "cur_khz": "2304000",
+    "temp": "48.1'C (cpuss-0)",
+    "throttled": "android-thermal",
+    "free_h": "total        used        free      shared     buffers\nMem:              11G        9.4G        1.4G         34M        1.9M\n-/+ buffers/cache:           9.4G        1.4G\nSwap:             16G        1.4G         15G",
+    "mem_avail_mib": 6416.6,
+    "mem_total_mib": 11084.5,
+    "swap_used_mib": 1511.6,
+    "git_commit": "e39c436",
+    "compiler": "Android NDK clang++ (armv8.2-a+dotprod+fp16+i8mm)"
+  },
+  "hardware_after": {
+    "timestamp_utc": "2026-12-11T15:54:54Z",
+    "protocol_version": "2.0.0",
+    "hostname": "SM-S928B",
+    "os": "Android 17 (adb:R3CX809HD3T)",
+    "uname": "Linux localhost 6.1.162-android14-11-34343818-abS928BXXU6EZIF #1 SMP PREEMPT Sat Sep 19 08:12:04 UTC 2026 aarch64 Toybox",
+    "arch": "aarch64",
+    "device_model": "SM-S928B (SM8650)",
+    "cpu_model": "SM8650 \u00b7 cores=0-7 \u00b7 max_khz=3398400",
+    "governor": "walt",
+    "cur_khz": "672000",
+    "temp": "52.4'C (cpuss-0)",
+    "throttled": "android-thermal",
+    "free_h": "total        used        free      shared     buffers\nMem:              11G         10G        766M         19M        2.0M\n-/+ buffers/cache:            10G        768M\nSwap:             16G        2.9G         13G",
+    "mem_avail_mib": 7774.1,
+    "mem_total_mib": 11084.5,
+    "swap_used_mib": 3043.1,
+    "git_commit": "e39c436",
+    "compiler": "Android NDK clang++ (armv8.2-a+dotprod+fp16+i8mm)"
+  },
+  "suite_a": [
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV, full vocab)",
+      "workload_id": "W1_prose",
+      "result": {
+        "label": "plain_b1_k8v8 | W1_prose",
+        "rc": 0,
+        "wall_s": 30.99,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p '\\''Explain why tail latency at p99 degrades disproportionately when a distributed storage cluster transitions from 70% to 92% utilization, and describe two queueing-theory mitigations with concrete trade-offs.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 23.56,
+            "pp_tok": 56,
+            "pp_majflt": 4992,
+            "tg_tps": 10.65,
+            "tg_tok": 128,
+            "tg_majflt": 1569,
+            "raw": "[tarkh-qwen4] run 1/2: pp=23.56 tok/s (56 tok, 2377.2 ms, majflt=4992) | tg=10.65 tok/s (128 tok, 11924.1 ms, majflt=1569) | kv=21.2 MiB"
+          },
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 2,
+            "pp_tps": 49.06,
+            "pp_tok": 56,
+            "pp_majflt": 2666,
+            "tg_tps": 14.52,
+            "tg_tok": 128,
+            "tg_majflt": 230,
+            "raw": "[tarkh-qwen4] run 2/2: pp=49.06 tok/s (56 tok, 1141.6 ms, majflt=2666) | tg=14.52 tok/s (128 tok, 8746.3 ms, majflt=230) | kv=21.2 MiB"
+          }
+        ],
+        "output_text": "# Why p99 degrades disproportionately between 70% and 92% utilization\n\n## The core mechanism: nonlinear queue growth\n\nIn queueing theory, latency is governed by the **utilization ratio \u03c1 = \u03bb/\u03bc** (arrival rate / service rate). As \u03c1 approaches 1, latency grows hyperbolically:\n\n$$L \\approx \\frac{1}{1 - \\rho}$$\n\nAt \u03c1 = 0.70, the denominator is 0.30. At \u03c1 = 0.92, the denominator is 0.08 \u2014 a **3"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV, full vocab)",
+      "workload_id": "W2_code",
+      "result": {
+        "label": "plain_b1_k8v8 | W2_code",
+        "rc": 0,
+        "wall_s": 24.17,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p '\\''Write a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking try_acquire(cost), and blocking acquire(cost, timeout) methods.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 36.67,
+            "pp_tok": 53,
+            "pp_majflt": 1852,
+            "tg_tps": 11.69,
+            "tg_tok": 128,
+            "tg_majflt": 2227,
+            "raw": "[tarkh-qwen4] run 1/2: pp=36.67 tok/s (53 tok, 1445.5 ms, majflt=1852) | tg=11.69 tok/s (128 tok, 10860.0 ms, majflt=2227) | kv=21.2 MiB"
+          },
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 2,
+            "pp_tps": 63.18,
+            "pp_tok": 53,
+            "pp_majflt": 42,
+            "tg_tps": 18.18,
+            "tg_tok": 128,
+            "tg_majflt": 8,
+            "raw": "[tarkh-qwen4] run 2/2: pp=63.18 tok/s (53 tok, 838.9 ms, majflt=42) | tg=18.18 tok/s (128 tok, 6984.1 ms, majflt=8) | kv=21.2 MiB"
+          }
+        ],
+        "output_text": "```python\nimport threading\nimport time\n\n\nclass TokenBucketRateLimiter:\n    \"\"\"\n    A thread-safe token-bucket rate limiter.\n\n    Tokens refill at a constant rate using the monotonic clock,\n    supporting burst capacity and both non-blocking and blocking acquisition.\n    \"\"\"\n\n    def __init__(self, rate: float, capacity: int):\n        \"\"\"\n        Args:\n            rate: Tokens replenished per second.\n            capacity: Maximum number of tokens the bucket can hold.\n        \"\"\"\n        if rate <= 0:\n            raise ValueError(\"rate must be positive\")"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV, full vocab)",
+      "workload_id": "W3_json",
+      "result": {
+        "label": "plain_b1_k8v8 | W3_json",
+        "rc": 0,
+        "wall_s": 29.78,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p '\\''Extract all metrics from this incident report into a single valid JSON object with keys service, region, p99_ms, error_rate_pct, root_cause, and mitigations (array of strings): At 14:22 UTC the eu-west-1 checkout-api service spiked to 842.5 ms p99 latency with a 4.18% HTTP 503 error rate caused by connection pool exhaustion after a Redis failover; operators doubled max_conns to 512 and enabled circuit breaking.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 40.45,
+            "pp_tok": 122,
+            "pp_majflt": 3806,
+            "tg_tps": 10.77,
+            "tg_tok": 128,
+            "tg_majflt": 2883,
+            "raw": "[tarkh-qwen4] run 1/2: pp=40.45 tok/s (122 tok, 3015.8 ms, majflt=3806) | tg=10.77 tok/s (128 tok, 11795.2 ms, majflt=2883) | kv=21.2 MiB"
+          },
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 2,
+            "pp_tps": 48.67,
+            "pp_tok": 122,
+            "pp_majflt": 2070,
+            "tg_tps": 12.72,
+            "tg_tok": 128,
+            "tg_majflt": 1344,
+            "raw": "[tarkh-qwen4] run 2/2: pp=48.67 tok/s (122 tok, 2506.8 ms, majflt=2070) | tg=12.72 tok/s (128 tok, 9985.0 ms, majflt=1344) | kv=21.2 MiB"
+          }
+        ],
+        "output_text": "```json\n{\n  \"service\": \"checkout-api\",\n  \"region\": \"eu-west-1\",\n  \"p99_ms\": 842.5,\n  \"error_rate_pct\": 4.18,\n  \"root_cause\": \"Connection pool exhaustion following a Redis failover\",\n  \"mitigations\": [\n    \"Doubled max_conns to 512\",\n    \"Enabled circuit breaking\"\n  ]\n}\n```\n\n**Notes:**\n- `p99_ms` and `error_rate_pct` are numeric (not"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV, full vocab)",
+      "workload_id": "W4_fr",
+      "result": {
+        "label": "plain_b1_k8v8 | W4_fr",
+        "rc": 0,
+        "wall_s": 24.42,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p '\\''Explique en francais pourquoi la bande passante memoire limite la vitesse de decodage d'\\''\\'\\'''\\''un modele de langage local sur Raspberry Pi 5, et comment le decodage speculatif amortit cette limite sans changer les tokens generes.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 39.16,
+            "pp_tok": 62,
+            "pp_majflt": 1509,
+            "tg_tps": 12.22,
+            "tg_tok": 128,
+            "tg_majflt": 985,
+            "raw": "[tarkh-qwen4] run 1/2: pp=39.16 tok/s (62 tok, 1583.4 ms, majflt=1509) | tg=12.22 tok/s (128 tok, 10389.1 ms, majflt=985) | kv=21.2 MiB"
+          },
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 2,
+            "pp_tps": 60.06,
+            "pp_tok": 62,
+            "pp_majflt": 78,
+            "tg_tps": 16.58,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-qwen4] run 2/2: pp=60.06 tok/s (62 tok, 1032.3 ms, majflt=78) | tg=16.58 tok/s (128 tok, 7659.4 ms, majflt=0) | kv=21.2 MiB"
+          }
+        ],
+        "output_text": "# La bande passante m\u00e9moire et le d\u00e9codage sur Raspberry Pi 5\n\n## Pourquoi la bande passante limite la vitesse\n\nLe d\u00e9codage d'un mod\u00e8le de langage est domin\u00e9 par des lectures de poids. Pour chaque token g\u00e9n\u00e9r\u00e9, il faut charger les matrices de poids depuis la RAM vers le processeur. Sur un Raspberry Pi 5, la bande passante m\u00e9moire est limit\u00e9e (environ 12 GB/s pour la LPDDR4), ce qui cr\u00e9e un goulot d'\u00e9tranglement : le processeur attend les donn\u00e9es, et c'est cette attente qui dicte la vitesse.\n\nContra"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64 KV, full vocab)",
+      "workload_id": "W1_prose",
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | W1_prose",
+        "rc": 0,
+        "wall_s": 23.26,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p '\\''Explain why tail latency at p99 degrades disproportionately when a distributed storage cluster transitions from 70% to 92% utilization, and describe two queueing-theory mitigations with concrete trade-offs.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 40.1,
+            "pp_tok": 56,
+            "pp_majflt": 2024,
+            "tg_tps": 11.5,
+            "tg_tok": 128,
+            "tg_majflt": 1679,
+            "raw": "[tarkh-qwen4] run 1/2: pp=40.10 tok/s (56 tok, 1396.7 ms, majflt=2024) | tg=11.50 tok/s (128 tok, 11039.6 ms, majflt=1679) | kv=19.6 MiB"
+          },
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 2,
+            "pp_tps": 61.85,
+            "pp_tok": 56,
+            "pp_majflt": 67,
+            "tg_tps": 16.76,
+            "tg_tok": 128,
+            "tg_majflt": 7,
+            "raw": "[tarkh-qwen4] run 2/2: pp=61.85 tok/s (56 tok, 905.4 ms, majflt=67) | tg=16.76 tok/s (128 tok, 7576.0 ms, majflt=7) | kv=19.6 MiB"
+          }
+        ],
+        "output_text": "# Why p99 degrades disproportionately between 70% and 92% utilization\n\n## The core mechanism: nonlinear queue growth\n\nIn queueing theory, latency is governed by the ratio \u03c1 = \u03bb/\u03bc (arrival rate \u00f7 service rate). As \u03c1 approaches 1, wait time scales as:\n\n$$W \\approx \\frac{1}{1 - \\rho}$$\n\nThis function is **convex** \u2014 it grows slowly at low \u03c1 but accelerates sharply as \u03c1 approaches 1. Concretely:\n\n| \u03c1 | Relative wait time |\n|----|-------------------"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64 KV, full vocab)",
+      "workload_id": "W2_code",
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | W2_code",
+        "rc": 0,
+        "wall_s": 23.16,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p '\\''Write a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking try_acquire(cost), and blocking acquire(cost, timeout) methods.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 38.81,
+            "pp_tok": 53,
+            "pp_majflt": 1088,
+            "tg_tps": 11.71,
+            "tg_tok": 128,
+            "tg_majflt": 1179,
+            "raw": "[tarkh-qwen4] run 1/2: pp=38.81 tok/s (53 tok, 1365.8 ms, majflt=1088) | tg=11.71 tok/s (128 tok, 10845.4 ms, majflt=1179) | kv=19.6 MiB"
+          },
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 2,
+            "pp_tps": 63.2,
+            "pp_tok": 53,
+            "pp_majflt": 53,
+            "tg_tps": 16.32,
+            "tg_tok": 128,
+            "tg_majflt": 4,
+            "raw": "[tarkh-qwen4] run 2/2: pp=63.20 tok/s (53 tok, 838.7 ms, majflt=53) | tg=16.32 tok/s (128 tok, 7781.2 ms, majflt=4) | kv=19.6 MiB"
+          }
+        ],
+        "output_text": "```python\nimport threading\nimport time\n\n\nclass TokenBucketRateLimiter:\n    \"\"\"\n    A thread-safe token-bucket rate limiter.\n\n    Tokens refill at a constant rate (tokens per second) up to a burst capacity.\n    Supports non-blocking try_acquire(cost) and blocking acquire(cost, timeout).\n    Uses monotonic clock for refill timing.\n    \"\"\"\n\n    def __init__(self, rate: float, capacity: int):\n        \"\"\"\n        Args:\n            rate: Tokens replenished per second.\n            capacity: Maximum tokens the bucket can hold.\n        \"\"\"\n        if"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64 KV, full vocab)",
+      "workload_id": "W3_json",
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | W3_json",
+        "rc": 0,
+        "wall_s": 31.81,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p '\\''Extract all metrics from this incident report into a single valid JSON object with keys service, region, p99_ms, error_rate_pct, root_cause, and mitigations (array of strings): At 14:22 UTC the eu-west-1 checkout-api service spiked to 842.5 ms p99 latency with a 4.18% HTTP 503 error rate caused by connection pool exhaustion after a Redis failover; operators doubled max_conns to 512 and enabled circuit breaking.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 34.61,
+            "pp_tok": 122,
+            "pp_majflt": 2088,
+            "tg_tps": 9.24,
+            "tg_tok": 128,
+            "tg_majflt": 2635,
+            "raw": "[tarkh-qwen4] run 1/2: pp=34.61 tok/s (122 tok, 3525.4 ms, majflt=2088) | tg=9.24 tok/s (128 tok, 13745.3 ms, majflt=2635) | kv=19.6 MiB"
+          },
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 2,
+            "pp_tps": 50.01,
+            "pp_tok": 122,
+            "pp_majflt": 3236,
+            "tg_tps": 13.5,
+            "tg_tok": 128,
+            "tg_majflt": 1056,
+            "raw": "[tarkh-qwen4] run 2/2: pp=50.01 tok/s (122 tok, 2439.4 ms, majflt=3236) | tg=13.50 tok/s (128 tok, 9409.4 ms, majflt=1056) | kv=19.6 MiB"
+          }
+        ],
+        "output_text": "```json\n{\n  \"service\": \"checkout-api\",\n  \"region\": \"eu-west-1\",\n  \"p99_ms\": 842.5,\n  \"error_rate_pct\": 4.18,\n  \"root_cause\": \"Connection pool exhaustion following a Redis failover\",\n  \"mitigations\": [\n    \"Doubled max_conns to 512\",\n    \"Enabled circuit breaking\"\n  ]\n}\n```\n\n**Notes on extraction:**\n- `p99_ms` and `error_rate_pct` are numeric"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64 KV, full vocab)",
+      "workload_id": "W4_fr",
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | W4_fr",
+        "rc": 0,
+        "wall_s": 24.62,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 128 --repeats 2 -p '\\''Explique en francais pourquoi la bande passante memoire limite la vitesse de decodage d'\\''\\'\\'''\\''un modele de langage local sur Raspberry Pi 5, et comment le decodage speculatif amortit cette limite sans changer les tokens generes.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 41.65,
+            "pp_tok": 62,
+            "pp_majflt": 1496,
+            "tg_tps": 12.27,
+            "tg_tok": 128,
+            "tg_majflt": 921,
+            "raw": "[tarkh-qwen4] run 1/2: pp=41.65 tok/s (62 tok, 1488.7 ms, majflt=1496) | tg=12.27 tok/s (128 tok, 10354.6 ms, majflt=921) | kv=19.6 MiB"
+          },
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 2,
+            "pp_tps": 64.21,
+            "pp_tok": 62,
+            "pp_majflt": 67,
+            "tg_tps": 17.02,
+            "tg_tok": 128,
+            "tg_majflt": 2,
+            "raw": "[tarkh-qwen4] run 2/2: pp=64.21 tok/s (62 tok, 965.6 ms, majflt=67) | tg=17.02 tok/s (128 tok, 7460.9 ms, majflt=2) | kv=19.6 MiB"
+          }
+        ],
+        "output_text": "# Bande passante m\u00e9moire et d\u00e9codage sur Raspberry Pi 5\n\n## Le probl\u00e8me de la bande passante\n\nSur un Raspberry Pi 5, le d\u00e9codage d'un mod\u00e8le de langage est limit\u00e9 par la bande passante m\u00e9moire. Voici pourquoi :\n\n### Pourquoi la bande passante est le goulot d'\u00e9tranglement\n\nLors du d\u00e9codage d'un mod\u00e8le de langage, chaque token g\u00e9n\u00e9r\u00e9 n\u00e9cessite de charger les poids du mod\u00e8le depuis la m\u00e9moire RAM vers le processeur. Le d\u00e9codage est essentiellement une succession de produits matriciels (matrices de poids), et le d\u00e9bit de transfert m\u00e9moire devient"
+      }
+    },
+    {
+      "mode_id": "spec_df2_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K=8, K8V4 KV, conf=0.35, bud=EXACT)",
+      "workload_id": "W1_prose",
+      "result": {
+        "label": "spec_df2_k8v4 | W1_prose",
+        "rc": 0,
+        "wall_s": 24.4,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/qwen4-35b-dflash2-v2-sl16k-5l-q4.pack --spec-k 7 --draft-conf 0.35 --df2-vocab 8192 --lookup-max-t 0 --kv-k8v4 --codec full -n 128 --repeats 2 -p '\\''Explain why tail latency at p99 degrades disproportionately when a distributed storage cluster transitions from 70% to 92% utilization, and describe two queueing-theory mitigations with concrete trade-offs.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4+DF2",
+            "run_idx": 1,
+            "pp_tps": 39.96,
+            "pp_tok": 56,
+            "pp_majflt": 874,
+            "tg_tps": 11.79,
+            "tg_tok": 128,
+            "tg_majflt": 3128,
+            "raw": "[tarkh-qwen4+DF2] run 1/2: pp=39.96 tok/s (56 tok, 1401.3 ms, majflt=874) | tg=11.79 tok/s (128 tok, 10772.0 ms, majflt=3128) | acc=74/236 (31.4%) | mean_len=2.40 | suf=0 (draft=21.0ms ctx=0.8ms ver=179.9ms/rd) | kv=16.2 MiB",
+            "spec_accepted": 74,
+            "spec_drafted": 236,
+            "spec_acc_pct": 31.4,
+            "mean_len": 2.4,
+            "draft_ms": 21.0,
+            "ctx_ms": 0.8,
+            "ver_ms": 179.9
+          },
+          {
+            "tag": "tarkh-qwen4+DF2",
+            "run_idx": 2,
+            "pp_tps": 63.34,
+            "pp_tok": 56,
+            "pp_majflt": 55,
+            "tg_tps": 15.88,
+            "tg_tok": 128,
+            "tg_majflt": 449,
+            "raw": "[tarkh-qwen4+DF2] run 2/2: pp=63.34 tok/s (56 tok, 884.2 ms, majflt=55) | tg=15.88 tok/s (128 tok, 7998.5 ms, majflt=449) | acc=74/236 (31.4%) | mean_len=2.40 | suf=0 (draft=12.9ms ctx=0.7ms ver=135.9ms/rd) | kv=16.2 MiB",
+            "spec_accepted": 74,
+            "spec_drafted": 236,
+            "spec_acc_pct": 31.4,
+            "mean_len": 2.4,
+            "draft_ms": 12.9,
+            "ctx_ms": 0.7,
+            "ver_ms": 135.9
+          }
+        ],
+        "output_text": "# Why p99 degrades disproportionately between 70% and 92% utilization\n\n## The core mechanism: nonlinear queue growth\n\nIn queueing theory, latency is governed by the ratio \u03c1 = \u03bb/\u03bc (arrival rate \u00f7 service rate). As \u03c1 approaches 1, wait time scales as:\n\n$$W \\approx \\frac{1}{1 - \\rho}$$\n\nThis function is **convex** \u2014 it grows hyperbolically, not linearly. At \u03c1 = 0.70, the denominator is 0.30; at \u03c1 = 0.9"
+      }
+    },
+    {
+      "mode_id": "spec_df2_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K=8, K8V4 KV, conf=0.35, bud=EXACT)",
+      "workload_id": "W2_code",
+      "result": {
+        "label": "spec_df2_k8v4 | W2_code",
+        "rc": 0,
+        "wall_s": 28.17,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/qwen4-35b-dflash2-v2-sl16k-5l-q4.pack --spec-k 7 --draft-conf 0.35 --df2-vocab 8192 --lookup-max-t 0 --kv-k8v4 --codec full -n 128 --repeats 2 -p '\\''Write a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking try_acquire(cost), and blocking acquire(cost, timeout) methods.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4+DF2",
+            "run_idx": 1,
+            "pp_tps": 39.09,
+            "pp_tok": 53,
+            "pp_majflt": 948,
+            "tg_tps": 10.08,
+            "tg_tok": 128,
+            "tg_majflt": 3733,
+            "raw": "[tarkh-qwen4+DF2] run 1/2: pp=39.09 tok/s (53 tok, 1355.7 ms, majflt=948) | tg=10.08 tok/s (128 tok, 12600.7 ms, majflt=3733) | acc=71/290 (24.5%) | mean_len=2.27 | suf=0 (draft=20.0ms ctx=0.9ms ver=202.6ms/rd) | kv=16.2 MiB",
+            "spec_accepted": 71,
+            "spec_drafted": 290,
+            "spec_acc_pct": 24.5,
+            "mean_len": 2.27,
+            "draft_ms": 20.0,
+            "ctx_ms": 0.9,
+            "ver_ms": 202.6
+          },
+          {
+            "tag": "tarkh-qwen4+DF2",
+            "run_idx": 2,
+            "pp_tps": 45.08,
+            "pp_tok": 53,
+            "pp_majflt": 914,
+            "tg_tps": 13.15,
+            "tg_tok": 128,
+            "tg_majflt": 1310,
+            "raw": "[tarkh-qwen4+DF2] run 2/2: pp=45.08 tok/s (53 tok, 1175.7 ms, majflt=914) | tg=13.15 tok/s (128 tok, 9655.3 ms, majflt=1310) | acc=71/290 (24.5%) | mean_len=2.27 | suf=0 (draft=13.7ms ctx=0.9ms ver=156.4ms/rd) | kv=16.2 MiB",
+            "spec_accepted": 71,
+            "spec_drafted": 290,
+            "spec_acc_pct": 24.5,
+            "mean_len": 2.27,
+            "draft_ms": 13.7,
+            "ctx_ms": 0.9,
+            "ver_ms": 156.4
+          }
+        ],
+        "output_text": "```python\nimport threading\nimport time\n\n\nclass TokenBucketRateLimiter:\n    \"\"\"\n    A thread-safe token-bucket rate limiter.\n\n    Tokens refill at a constant rate using the monotonic clock, so the\n    limiter is unaffected by wall-clock adjustments.\n\n    Parameters\n    ----------\n    rate : float\n        Tokens added per second.\n    capacity : float\n        Maximum number of tokens the bucket can hold (burst capacity).\n    initial_tokens : float, optional\n        Starting token count. Defaults to capacity.\n    \"\"\"\n\n    def __init__(self, rate, capacity, initial_tokens"
+      }
+    },
+    {
+      "mode_id": "spec_df2_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K=8, K8V4 KV, conf=0.35, bud=EXACT)",
+      "workload_id": "W3_json",
+      "result": {
+        "label": "spec_df2_k8v4 | W3_json",
+        "rc": 0,
+        "wall_s": 28.85,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/qwen4-35b-dflash2-v2-sl16k-5l-q4.pack --spec-k 7 --draft-conf 0.35 --df2-vocab 8192 --lookup-max-t 0 --kv-k8v4 --codec full -n 128 --repeats 2 -p '\\''Extract all metrics from this incident report into a single valid JSON object with keys service, region, p99_ms, error_rate_pct, root_cause, and mitigations (array of strings): At 14:22 UTC the eu-west-1 checkout-api service spiked to 842.5 ms p99 latency with a 4.18% HTTP 503 error rate caused by connection pool exhaustion after a Redis failover; operators doubled max_conns to 512 and enabled circuit breaking.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4+DF2",
+            "run_idx": 1,
+            "pp_tps": 41.84,
+            "pp_tok": 122,
+            "pp_majflt": 2850,
+            "tg_tps": 12.15,
+            "tg_tok": 128,
+            "tg_majflt": 6050,
+            "raw": "[tarkh-qwen4+DF2] run 1/2: pp=41.84 tok/s (122 tok, 2915.9 ms, majflt=2850) | tg=12.15 tok/s (128 tok, 10455.4 ms, majflt=6050) | acc=82/229 (35.8%) | mean_len=2.82 | suf=0 (draft=20.9ms ctx=1.0ms ver=208.5ms/rd) | kv=16.2 MiB",
+            "spec_accepted": 82,
+            "spec_drafted": 229,
+            "spec_acc_pct": 35.8,
+            "mean_len": 2.82,
+            "draft_ms": 20.9,
+            "ctx_ms": 1.0,
+            "ver_ms": 208.5
+          },
+          {
+            "tag": "tarkh-qwen4+DF2",
+            "run_idx": 2,
+            "pp_tps": 56.39,
+            "pp_tok": 122,
+            "pp_majflt": 1094,
+            "tg_tps": 14.04,
+            "tg_tok": 128,
+            "tg_majflt": 2489,
+            "raw": "[tarkh-qwen4+DF2] run 2/2: pp=56.39 tok/s (122 tok, 2163.7 ms, majflt=1094) | tg=14.04 tok/s (128 tok, 9044.1 ms, majflt=2489) | acc=82/229 (35.8%) | mean_len=2.82 | suf=0 (draft=14.7ms ctx=1.0ms ver=183.4ms/rd) | kv=16.2 MiB",
+            "spec_accepted": 82,
+            "spec_drafted": 229,
+            "spec_acc_pct": 35.8,
+            "mean_len": 2.82,
+            "draft_ms": 14.7,
+            "ctx_ms": 1.0,
+            "ver_ms": 183.4
+          }
+        ],
+        "output_text": "```json\n{\n  \"service\": \"checkout-api\",\n  \"region\": \"eu-west-1\",\n  \"p99_ms\": 842.5,\n  \"error_rate_pct\": 4.18,\n  \"root_cause\": \"Connection pool exhaustion following a Redis failover\",\n  \"mitigations\": [\n    \"Doubled max_conns to 512\",\n    \"Enabled circuit breaking\"\n  ]\n}\n```\n\n**Notes on extraction:**\n- `p99_ms` and `error_rate_pct` are numeric"
+      }
+    },
+    {
+      "mode_id": "spec_df2_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K=8, K8V4 KV, conf=0.35, bud=EXACT)",
+      "workload_id": "W4_fr",
+      "result": {
+        "label": "spec_df2_k8v4 | W4_fr",
+        "rc": 0,
+        "wall_s": 30.57,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/qwen4-35b-dflash2-v2-sl16k-5l-q4.pack --spec-k 7 --draft-conf 0.35 --df2-vocab 8192 --lookup-max-t 0 --kv-k8v4 --codec full -n 128 --repeats 2 -p '\\''Explique en francais pourquoi la bande passante memoire limite la vitesse de decodage d'\\''\\'\\'''\\''un modele de langage local sur Raspberry Pi 5, et comment le decodage speculatif amortit cette limite sans changer les tokens generes.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4+DF2",
+            "run_idx": 1,
+            "pp_tps": 41.24,
+            "pp_tok": 62,
+            "pp_majflt": 1305,
+            "tg_tps": 9.64,
+            "tg_tok": 128,
+            "tg_majflt": 2136,
+            "raw": "[tarkh-qwen4+DF2] run 1/2: pp=41.24 tok/s (62 tok, 1503.4 ms, majflt=1305) | tg=9.64 tok/s (128 tok, 13172.9 ms, majflt=2136) | acc=56/279 (20.1%) | mean_len=1.79 | suf=0 (draft=19.5ms ctx=0.7ms ver=165.5ms/rd) | kv=16.2 MiB",
+            "spec_accepted": 56,
+            "spec_drafted": 279,
+            "spec_acc_pct": 20.1,
+            "mean_len": 1.79,
+            "draft_ms": 19.5,
+            "ctx_ms": 0.7,
+            "ver_ms": 165.5
+          },
+          {
+            "tag": "tarkh-qwen4+DF2",
+            "run_idx": 2,
+            "pp_tps": 64.53,
+            "pp_tok": 62,
+            "pp_majflt": 65,
+            "tg_tps": 12.81,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-qwen4+DF2] run 2/2: pp=64.53 tok/s (62 tok, 960.8 ms, majflt=65) | tg=12.81 tok/s (128 tok, 9910.7 ms, majflt=0) | acc=56/279 (20.1%) | mean_len=1.79 | suf=0 (draft=11.9ms ctx=0.7ms ver=126.9ms/rd) | kv=16.2 MiB",
+            "spec_accepted": 56,
+            "spec_drafted": 279,
+            "spec_acc_pct": 20.1,
+            "mean_len": 1.79,
+            "draft_ms": 11.9,
+            "ctx_ms": 0.7,
+            "ver_ms": 126.9
+          }
+        ],
+        "output_text": "# La bande passante m\u00e9moire et le d\u00e9codage sur Raspberry Pi 5\n\n## Le probl\u00e8me : la bande passante m\u00e9moire comme goulot d'\u00e9tranglement\n\nSur un Raspberry Pi 5, le d\u00e9codage d'un mod\u00e8le de langage est domin\u00e9 par le transfert des poids du mod\u00e8le depuis la m\u00e9moire vers le processeur. Voici pourquoi :\n\n### Le d\u00e9codage autoregressif est limit\u00e9 par la m\u00e9moire\n\nPour chaque token g\u00e9n\u00e9r\u00e9, le mod\u00e8le doit :\n- Charger les poids des couches d'attention (matrices de projection)\n- Charger les poids des couches feed-forward\n- Charger les embeddings et"
+      }
+    }
+  ],
+  "suite_b": [
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV)",
+      "target_ctx": 128,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~128",
+        "rc": 0,
+        "wall_s": 15.42,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (586 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 43.25,
+            "pp_tok": 171,
+            "pp_majflt": 2286,
+            "tg_tps": 10.77,
+            "tg_tok": 96,
+            "tg_majflt": 793,
+            "raw": "[tarkh-qwen4] run 1/1: pp=43.25 tok/s (171 tok, 3954.2 ms, majflt=2286) | tg=10.77 tok/s (96 tok, 8821.8 ms, majflt=793) | kv=21.2 MiB"
+          }
+        ],
+        "output_text": "Based on the provided C++20 source excerpt, here are the requested values from the `TARKH_BENCHMARK_AUDIT_RECORD`:\n\n*   **deployment_codename:** \"ALPINE-KESTREL-7492\"\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Summary of Implementation:**\nThe code defines a header file for a"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV)",
+      "target_ctx": 2048,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~2048",
+        "rc": 0,
+        "wall_s": 56.42,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 3379 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (6793 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 47.99,
+            "pp_tok": 2092,
+            "pp_majflt": 29799,
+            "tg_tps": 9.67,
+            "tg_tok": 96,
+            "tg_majflt": 2502,
+            "raw": "[tarkh-qwen4] run 1/1: pp=47.99 tok/s (2092 tok, 43593.7 ms, majflt=29799) | tg=9.67 tok/s (96 tok, 9819.9 ms, majflt=2502) | kv=35.1 MiB"
+          }
+        ],
+        "output_text": "Based on the provided source code and the `TARKH_BENCHMARK_AUDIT_RECORD` comment, here are the requested details:\n\n**Deployment Configuration:**\n*   **deployment_codename:** ALPINE-KESTREL-7492\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Code Summary:**\nThe C++ code implements a `P"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV)",
+      "target_ctx": 4096,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~4096",
+        "rc": 0,
+        "wall_s": 111.88,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 6246 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (13449 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 44.81,
+            "pp_tok": 4286,
+            "pp_majflt": 63477,
+            "tg_tps": 8.4,
+            "tg_tok": 96,
+            "tg_majflt": 4102,
+            "raw": "[tarkh-qwen4] run 1/1: pp=44.81 tok/s (4286 tok, 95649.9 ms, majflt=63477) | tg=8.40 tok/s (96 tok, 11309.9 ms, majflt=4102) | kv=64.8 MiB"
+          }
+        ],
+        "output_text": "The TARKH_BENCHMARK_AUDIT_RECORD embedded in the source specifies:\n\n- **deployment_codename**: \"ALPINE-KESTREL-7492\"\n- **max_ring_buffer_bytes**: 4194304\n- **failover_port**: 18443\n\nThe surrounding C++ code implements a paged key-value (KV) cache store for transformer inference, managing hot RAM pages in Q8_0 quant"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV)",
+      "target_ctx": 8192,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~8192",
+        "rc": 0,
+        "wall_s": 253.62,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 11980 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (26761 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 36.96,
+            "pp_tok": 8730,
+            "pp_majflt": 150564,
+            "tg_tps": 7.64,
+            "tg_tok": 96,
+            "tg_majflt": 2890,
+            "raw": "[tarkh-qwen4] run 1/1: pp=36.96 tok/s (8730 tok, 236177.1 ms, majflt=150564) | tg=7.64 tok/s (96 tok, 12435.5 ms, majflt=2890) | kv=124.3 MiB"
+          }
+        ],
+        "output_text": "Based on the provided source code, here are the requested details and summary:\n\n**Deployment Details:**\n*   **deployment_codename:** ALPINE-KESTREL-7492\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Summary:**\nThe C++ code implements a `PagedKvStore` class that manages a lazy, p"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V8 KV)",
+      "target_ctx": 16384,
+      "needle_score": 0,
+      "needle_hits": {
+        "codename": false,
+        "ring_bytes": false,
+        "failover_port": false
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~16384",
+        "rc": 1,
+        "wall_s": 4.52,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 23449 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (53385 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [],
+        "output_text": "",
+        "error_tail": "[tarkh-guard] WARNING: requested --ctx 23449 exceeds max_safe_ram_ctx=12288 (arch=qwen4_tarkh, RAM=11084 MiB, weights=9001 MiB, kv=10.6 KiB/tok); clamping ctx to 12288 to prevent OOM/LMKD crash. Pass --kv-spill-dir <dir> for SSD/UFS offload.\n[adpf] active for 6 threads (target=10.0ms)\n[tarkh-qwen4] attached external PLE table: /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh (5188.2 MiB, pread=on)\n[tarkh-qwen4] PLE format=tvq2 (128 shards, 160003584 rows x 128)\n[tarkh-qwen4] loaded /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh (40L, HC=4, H=2048, Q=16/2 D=256 rot=64, SSM=16/32 D=128, 256E top-8 MI=512 SI=512, PLE=on(128 shards), V=248320, 9001.3 MiB, 6 threads, verify=off) in 996.4 ms\n[tarkh-qwen4] ready: ctx=12288 | k8v4=0 qsa_k=0 paged=0 | kv_ram=127.5 MiB | moe_spec_budget=0 | lora=0 | e3=0 df2=0 mtp=0 | lookup=0\n[tarkh-qwen4] FATAL: prompt length (18607) >= max_ctx (12288)"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64)",
+      "target_ctx": 128,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | ctx~128",
+        "rc": 0,
+        "wall_s": 14.15,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (586 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 43.26,
+            "pp_tok": 171,
+            "pp_majflt": 3069,
+            "tg_tps": 12.55,
+            "tg_tok": 96,
+            "tg_majflt": 851,
+            "raw": "[tarkh-qwen4] run 1/1: pp=43.26 tok/s (171 tok, 3953.0 ms, majflt=3069) | tg=12.55 tok/s (96 tok, 7570.1 ms, majflt=851) | kv=19.6 MiB"
+          }
+        ],
+        "output_text": "Based on the provided C++20 source excerpt, here are the requested parameters and a summary of the code.\n\n**Deployment Parameters:**\n*   **deployment_codename:** \"ALPINE-KESTREL-7492\"\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Summary of Implementation:**\nThe code defines a header file for a"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64)",
+      "target_ctx": 2048,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | ctx~2048",
+        "rc": 0,
+        "wall_s": 54.9,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 3379 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (6793 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 49.67,
+            "pp_tok": 2092,
+            "pp_majflt": 27843,
+            "tg_tps": 9.61,
+            "tg_tok": 96,
+            "tg_majflt": 3154,
+            "raw": "[tarkh-qwen4] run 1/1: pp=49.67 tok/s (2092 tok, 42115.0 ms, majflt=27843) | tg=9.61 tok/s (96 tok, 9882.4 ms, majflt=3154) | kv=32.3 MiB"
+          }
+        ],
+        "output_text": "Based on the provided source code excerpt, here are the requested parameters and summary:\n\n**Deployment Parameters:**\n*   **deployment_codename:** \"ALPINE-KESTREL-7492\"\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Code Summary:**\nThe C++ code implements a `PagedKvStore` class designed to"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64)",
+      "target_ctx": 4096,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | ctx~4096",
+        "rc": 0,
+        "wall_s": 104.71,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 6246 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (13449 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 47.59,
+            "pp_tok": 4286,
+            "pp_majflt": 49565,
+            "tg_tps": 9.8,
+            "tg_tok": 96,
+            "tg_majflt": 3611,
+            "raw": "[tarkh-qwen4] run 1/1: pp=47.59 tok/s (4286 tok, 90064.7 ms, majflt=49565) | tg=9.80 tok/s (96 tok, 9698.8 ms, majflt=3611) | kv=59.7 MiB"
+          }
+        ],
+        "output_text": "The TARKH_BENCHMARK_AUDIT_RECORD comment embedded in `ensure_slot` specifies:\n\n- **deployment_codename**: \"ALPINE-KESTREL-7492\"\n- **max_ring_buffer_bytes**: 4194304\n- **failover_port**: 18443\n\nThe C++ code implements a paged KV cache store (`PagedKvStore`) for transformer inference that manages head-major KV pages"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64)",
+      "target_ctx": 8192,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | ctx~8192",
+        "rc": 0,
+        "wall_s": 202.12,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 11980 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (26761 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4",
+            "run_idx": 1,
+            "pp_tps": 46.94,
+            "pp_tok": 8730,
+            "pp_majflt": 119305,
+            "tg_tps": 8.58,
+            "tg_tok": 96,
+            "tg_majflt": 4433,
+            "raw": "[tarkh-qwen4] run 1/1: pp=46.94 tok/s (8730 tok, 185977.3 ms, majflt=119305) | tg=8.58 tok/s (96 tok, 11072.5 ms, majflt=4433) | kv=114.5 MiB"
+          }
+        ],
+        "output_text": "Based on the `TARKH_BENCHMARK_AUDIT_RECORD` comment found within the `populate_synthetic` function of `kv_store.hpp`, here are the exact values requested:\n\n*   **deployment_codename:** \"ALPINE-KESTREL-7492\"\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Summary of the C++"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v4_qsa64",
+      "mode_label": "Plain B=1 (NO spec, K=8, K8V4+QSA64)",
+      "target_ctx": 16384,
+      "needle_score": 0,
+      "needle_hits": {
+        "codename": false,
+        "ring_bytes": false,
+        "failover_port": false
+      },
+      "result": {
+        "label": "plain_b1_k8v4_qsa64 | ctx~16384",
+        "rc": 1,
+        "wall_s": 4.7,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 23449 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --no-spec --lookup-max-t 0 --kv-k8v4 --kv-sparse-k 64 --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (53385 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [],
+        "output_text": "",
+        "error_tail": "[tarkh-guard] WARNING: requested --ctx 23449 exceeds max_safe_ram_ctx=13312 (arch=qwen4_tarkh, RAM=11084 MiB, weights=9001 MiB, kv=9.8 KiB/tok); clamping ctx to 13312 to prevent OOM/LMKD crash. Pass --kv-spill-dir <dir> for SSD/UFS offload.\n[adpf] active for 6 threads (target=10.0ms)\n[tarkh-qwen4] attached external PLE table: /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh (5188.2 MiB, pread=on)\n[tarkh-qwen4] PLE format=tvq2 (128 shards, 160003584 rows x 128)\n[tarkh-qwen4] loaded /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh (40L, HC=4, H=2048, Q=16/2 D=256 rot=64, SSM=16/32 D=128, 256E top-8 MI=512 SI=512, PLE=on(128 shards), V=248320, 9001.3 MiB, 6 threads, verify=off) in 1053.3 ms\n[tarkh-qwen4] ready: ctx=13312 | k8v4=1 qsa_k=64 paged=0 | kv_ram=127.2 MiB | moe_spec_budget=0 | lora=0 | e3=0 df2=0 mtp=0 | lookup=0\n[tarkh-qwen4] FATAL: prompt length (18607) >= max_ctx (13312)"
+      }
+    },
+    {
+      "mode_id": "spec_df2_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K=8, K8V4 KV, conf=0.35)",
+      "target_ctx": 128,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_df2_k8v4 | ctx~128",
+        "rc": 0,
+        "wall_s": 18.63,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 2048 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/qwen4-35b-dflash2-v2-sl16k-5l-q4.pack --spec-k 7 --draft-conf 0.35 --df2-vocab 8192 --lookup-max-t 0 --kv-k8v4 --codec full -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (586 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4+DF2",
+            "run_idx": 1,
+            "pp_tps": 36.83,
+            "pp_tok": 171,
+            "pp_majflt": 5476,
+            "tg_tps": 9.13,
+            "tg_tok": 96,
+            "tg_majflt": 4800,
+            "raw": "[tarkh-qwen4+DF2] run 1/1: pp=36.83 tok/s (171 tok, 4643.0 ms, majflt=5476) | tg=9.13 tok/s (96 tok, 10400.1 ms, majflt=4800) | acc=53/206 (25.7%) | mean_len=2.26 | suf=0 (draft=23.0ms ctx=0.8ms ver=225.9ms/rd) | kv=16.2 MiB",
+            "spec_accepted": 53,
+            "spec_drafted": 206,
+            "spec_acc_pct": 25.7,
+            "mean_len": 2.26,
+            "draft_ms": 23.0,
+            "ctx_ms": 0.8,
+            "ver_ms": 225.9
+          }
+        ],
+        "output_text": "Based on the provided source excerpt, here are the requested parameters and a summary of the code:\n\n**Deployment Parameters:**\n*   **deployment_codename:** \"ALPINE-KESTREL-7492\"\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Summary:**\nThe excerpt defines a header file for a key-value store that incorporates benchmark"
+      }
+    },
+    {
+      "mode_id": "spec_df2_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K=8, K8V4 KV, conf=0.35)",
+      "target_ctx": 2048,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_df2_k8v4 | ctx~2048",
+        "rc": 0,
+        "wall_s": 60.85,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 3379 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/qwen4-35b-dflash2-v2-sl16k-5l-q4.pack --spec-k 7 --draft-conf 0.35 --df2-vocab 8192 --lookup-max-t 0 --kv-k8v4 --codec full -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (6793 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4+DF2",
+            "run_idx": 1,
+            "pp_tps": 47.44,
+            "pp_tok": 2092,
+            "pp_majflt": 73743,
+            "tg_tps": 7.66,
+            "tg_tok": 96,
+            "tg_majflt": 9470,
+            "raw": "[tarkh-qwen4+DF2] run 1/1: pp=47.44 tok/s (2092 tok, 44102.4 ms, majflt=73743) | tg=7.66 tok/s (96 tok, 12399.4 ms, majflt=9470) | acc=56/209 (26.8%) | mean_len=2.44 | suf=0 (draft=42.9ms ctx=0.8ms ver=277.8ms/rd) | kv=26.8 MiB",
+            "spec_accepted": 56,
+            "spec_drafted": 209,
+            "spec_acc_pct": 26.8,
+            "mean_len": 2.44,
+            "draft_ms": 42.9,
+            "ctx_ms": 0.8,
+            "ver_ms": 277.8
+          }
+        ],
+        "output_text": "Based on the provided C++ source code and the embedded audit record, here are the requested details:\n\n**Deployment Configuration:**\n*   **deployment_codename:** ALPINE-KESTREL-7492\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Code Summary:**\nThe code implements a `PagedKvStore` class designed to"
+      }
+    },
+    {
+      "mode_id": "spec_df2_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K=8, K8V4 KV, conf=0.35)",
+      "target_ctx": 4096,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_df2_k8v4 | ctx~4096",
+        "rc": 0,
+        "wall_s": 126.57,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 6246 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/qwen4-35b-dflash2-v2-sl16k-5l-q4.pack --spec-k 7 --draft-conf 0.35 --df2-vocab 8192 --lookup-max-t 0 --kv-k8v4 --codec full -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (13449 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4+DF2",
+            "run_idx": 1,
+            "pp_tps": 41.41,
+            "pp_tok": 4286,
+            "pp_majflt": 156525,
+            "tg_tps": 5.82,
+            "tg_tok": 96,
+            "tg_majflt": 14070,
+            "raw": "[tarkh-qwen4+DF2] run 1/1: pp=41.41 tok/s (4286 tok, 103506.6 ms, majflt=156525) | tg=5.82 tok/s (96 tok, 16319.2 ms, majflt=14070) | acc=44/205 (21.5%) | mean_len=1.86 | suf=0 (draft=37.9ms ctx=1.1ms ver=283.5ms/rd) | kv=49.6 MiB",
+            "spec_accepted": 44,
+            "spec_drafted": 205,
+            "spec_acc_pct": 21.5,
+            "mean_len": 1.86,
+            "draft_ms": 37.9,
+            "ctx_ms": 1.1,
+            "ver_ms": 283.5
+          }
+        ],
+        "output_text": "The TARKH_BENCHMARK_AUDIT_RECORD specifies deployment_codename = \"ALPINE-KESTREL-7492\", max_ring_buffer_bytes = 4194304, and failover_port = 18443.\n\nThe code implements a paged KV cache for transformer inference, storing quantized K/V tensors in Q8_0 (hot RAM) or Q4_0 (cold spill) pages, with Quest landmarks"
+      }
+    },
+    {
+      "mode_id": "spec_df2_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K=8, K8V4 KV, conf=0.35)",
+      "target_ctx": 8192,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "spec_df2_k8v4 | ctx~8192",
+        "rc": 0,
+        "wall_s": 280.26,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 11980 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/qwen4-35b-dflash2-v2-sl16k-5l-q4.pack --spec-k 7 --draft-conf 0.35 --df2-vocab 8192 --lookup-max-t 0 --kv-k8v4 --codec full -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (26761 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-qwen4+DF2",
+            "run_idx": 1,
+            "pp_tps": 34.55,
+            "pp_tok": 8730,
+            "pp_majflt": 313469,
+            "tg_tps": 4.63,
+            "tg_tok": 96,
+            "tg_majflt": 15779,
+            "raw": "[tarkh-qwen4+DF2] run 1/1: pp=34.55 tok/s (8730 tok, 252642.4 ms, majflt=313469) | tg=4.63 tok/s (96 tok, 20511.8 ms, majflt=15779) | acc=45/209 (21.5%) | mean_len=1.90 | suf=0 (draft=41.5ms ctx=1.0ms ver=372.3ms/rd) | kv=95.1 MiB",
+            "spec_accepted": 45,
+            "spec_drafted": 209,
+            "spec_acc_pct": 21.5,
+            "mean_len": 1.9,
+            "draft_ms": 41.5,
+            "ctx_ms": 1.0,
+            "ver_ms": 372.3
+          }
+        ],
+        "output_text": "Based on the `TARKH_BENCHMARK_AUDIT_RECORD` comment found within the `populate_synthetic` function in `kv_store.hpp`, here are the requested details:\n\n*   **deployment_codename:** ALPINE-KESTREL-7492\n*   **max_ring_buffer_bytes:** 4194304\n*   **failover_port:** 18443\n\n**Summary of the C++ code:**"
+      }
+    },
+    {
+      "mode_id": "spec_df2_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K=8, K8V4 KV, conf=0.35)",
+      "target_ctx": 16384,
+      "needle_score": 0,
+      "needle_hits": {
+        "codename": false,
+        "ring_bytes": false,
+        "failover_port": false
+      },
+      "result": {
+        "label": "spec_df2_k8v4 | ctx~16384",
+        "rc": 1,
+        "wall_s": 5.58,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh -t 6 -c 23449 --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/qwen4-35b-dflash2-v2-sl16k-5l-q4.pack --spec-k 7 --draft-conf 0.35 --df2-vocab 8192 --lookup-max-t 0 --kv-k8v4 --codec full -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (53385 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [],
+        "output_text": "",
+        "error_tail": "[tarkh-guard] WARNING: requested --ctx 23449 exceeds max_safe_ram_ctx=15360 (arch=qwen4_tarkh, RAM=11084 MiB, weights=9001 MiB, kv=8.1 KiB/tok); clamping ctx to 15360 to prevent OOM/LMKD crash. Pass --kv-spill-dir <dir> for SSD/UFS offload.\n[adpf] active for 6 threads (target=10.0ms)\n[tarkh-qwen4] attached external PLE table: /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh (5188.2 MiB, pread=on)\n[tarkh-qwen4] PLE format=tvq2 (128 shards, 160003584 rows x 128)\n[tarkh-qwen4] loaded /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v1-Turbo20-HQ/model.tarkh (40L, HC=4, H=2048, Q=16/2 D=256 rot=64, SSM=16/32 D=128, 256E top-8 MI=512 SI=512, PLE=on(128 shards), V=248320, 9001.3 MiB, 6 threads, verify=off) in 811.3 ms\n[tarkh-qwen4] loaded DFlash2 drafter /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/qwen4-35b-dflash2-v2-sl16k-5l-q4.pack in 0.86s (B=8, spec_k=7, conf=0.35, hot_v=8204, emb_sl=16384)\n[tarkh-qwen4] ready: ctx=15360 | k8v4=1 qsa_k=0 paged=0 | kv_ram=121.9 MiB | moe_spec_budget=0 | lora=0 | e3=0 df2=1 mtp=0 | lookup=0\n[tarkh-qwen4] FATAL: prompt length (18607) >= max_ctx (15360)"
+      }
+    }
+  ]
+}

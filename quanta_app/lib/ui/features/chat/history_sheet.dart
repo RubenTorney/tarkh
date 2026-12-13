@@ -5,6 +5,7 @@ import '../../../data/services/chat_archive.dart';
 import '../../../domain/models/app_language.dart';
 import '../../core/quanta_motion.dart';
 import '../../core/quanta_theme.dart';
+import '../../widgets/tarkh_toast.dart';
 import 'chat_view_model.dart';
 
 class HistorySheet extends StatefulWidget {
@@ -58,6 +59,7 @@ class _HistorySheetState extends State<HistorySheet> {
             'Could not open this chat.',
             'Impossible d’ouvrir cette discussion.',
           ),
+          isError: true,
         );
       }
     }
@@ -96,6 +98,7 @@ class _HistorySheetState extends State<HistorySheet> {
             'Could not delete this chat.',
             'Impossible de supprimer cette discussion.',
           ),
+          isError: true,
         );
       }
     }
@@ -150,6 +153,7 @@ class _HistorySheetState extends State<HistorySheet> {
             'Could not delete selected chats.',
             'Impossible de supprimer la sélection.',
           ),
+          isError: true,
         );
       }
     }
@@ -206,15 +210,14 @@ class _HistorySheetState extends State<HistorySheet> {
             'Could not purge chats.',
             'Impossible de purger les discussions.',
           ),
+          isError: true,
         );
       }
     }
   }
 
-  void _showSnack(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
-    );
+  void _showSnack(String message, {bool isError = false}) {
+    showTarkhToast(context, message, isError: isError);
   }
 
   @override
@@ -257,18 +260,28 @@ class _HistorySheetState extends State<HistorySheet> {
                     if (!_selecting)
                       QuantaPressScale(
                         haptic: true,
+                        semanticLabel: context.tr(
+                          'New chat',
+                          'Nouvelle discussion',
+                        ),
                         onTap: _busy
                             ? null
                             : () {
-                                widget.viewModel.clearChat();
+                                widget.viewModel.clearChat(allowUndo: true);
                                 Navigator.pop(context);
                               },
                         child: FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                            ),
+                          ),
                           onPressed: _busy
                               ? null
                               : () {
                                   HapticFeedback.selectionClick();
-                                  widget.viewModel.clearChat();
+                                  widget.viewModel.clearChat(allowUndo: true);
                                   Navigator.pop(context);
                                 },
                           icon: const Icon(Icons.add_rounded, size: 17),
@@ -278,7 +291,11 @@ class _HistorySheetState extends State<HistorySheet> {
                     if (allChats != null && allChats.isNotEmpty) ...[
                       const SizedBox(width: 2),
                       IconButton(
-                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 34,
+                          height: 34,
+                        ),
                         tooltip: _selecting
                             ? context.tr(
                                 'Cancel selection',
@@ -305,7 +322,11 @@ class _HistorySheetState extends State<HistorySheet> {
                               },
                       ),
                       IconButton(
-                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 34,
+                          height: 34,
+                        ),
                         tooltip: context.tr('Purge all chats', 'Tout purger'),
                         icon: const Icon(Icons.delete_sweep_outlined, size: 20),
                         onPressed: _busy
@@ -318,7 +339,11 @@ class _HistorySheetState extends State<HistorySheet> {
               ),
               if (_selecting && allChats != null && allChats.isNotEmpty) ...[
                 const SizedBox(height: 6),
-                Row(
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
                   children: [
                     TextButton.icon(
                       onPressed: () => setState(() {
@@ -334,7 +359,6 @@ class _HistorySheetState extends State<HistorySheet> {
                       icon: const Icon(Icons.select_all_rounded, size: 18),
                       label: Text(context.tr('Toggle all', 'Tout cocher')),
                     ),
-                    const Spacer(),
                     FilledButton.icon(
                       onPressed: _selected.isEmpty || _busy
                           ? null
@@ -416,8 +440,8 @@ class _HistorySheetState extends State<HistorySheet> {
                             ? DismissDirection.none
                             : DismissDirection.endToStart,
                         background: Container(
-                          alignment: Alignment.centerRight,
-                          padding: const EdgeInsets.only(right: 20),
+                          alignment: AlignmentDirectional.centerEnd,
+                          padding: const EdgeInsetsDirectional.only(end: 20),
                           decoration: BoxDecoration(
                             color: Theme.of(context).colorScheme.errorContainer,
                             borderRadius: BorderRadius.circular(14),
@@ -430,13 +454,16 @@ class _HistorySheetState extends State<HistorySheet> {
                         ),
                         onDismissed: (_) =>
                             _deleteSingle(chats[idx], confirm: false),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: activeId == chats[idx].id && !_selecting
-                                ? qc?.surfaceMuted
-                                : qc?.surfaceElevated,
+                        child: Material(
+                          color: activeId == chats[idx].id && !_selecting
+                              ? (qc?.surfaceMuted ??
+                                    Theme.of(context).colorScheme.surface)
+                              : (qc?.surfaceElevated ??
+                                    Theme.of(context).colorScheme.surface),
+                          clipBehavior: Clip.antiAlias,
+                          shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
+                            side: BorderSide(
                               color: activeId == chats[idx].id && !_selecting
                                   ? Theme.of(context)
                                       .colorScheme

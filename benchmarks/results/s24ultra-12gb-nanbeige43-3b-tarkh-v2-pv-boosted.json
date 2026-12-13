@@ -1,0 +1,484 @@
+{
+  "meta": {
+    "arch": "nanbeige",
+    "binary_path": "/data/local/tmp/libquanta_core_v20_i8mm.so",
+    "binary_sha256": "4f7583ac6aed4ffe23cf1cb4674db98ebb0f449133efd4853bc6c5fbf7aa3916",
+    "model_path": "/sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh",
+    "model_gib": 1.6488170623779297,
+    "model_sha256": "48b77df364a4b51d96610a90f710fe0046c1fc4342dcbfd6c7db5ab44e60ee51",
+    "drafter_path": "/sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/nanbeige43-3b-dflash2-v2-sl16k-3l-q4.pack",
+    "drafter_mib": 309.7486877441406,
+    "drafter_sha256": "05cee2d0f71aa1918d993ae25bf6d9fe4ae916888ccf28a6ea4a9cf389c57a0f",
+    "threads": 6,
+    "ram_reserve_mib": 7500,
+    "decode_tokens": 128,
+    "ctx_decode_tokens": 96,
+    "repeats_a": 2,
+    "contexts": [
+      128,
+      2048,
+      4096,
+      8192,
+      16384,
+      32768,
+      65536
+    ]
+  },
+  "hardware_before": {
+    "timestamp_utc": "2026-12-11T15:07:33Z",
+    "protocol_version": "2.0.0",
+    "hostname": "SM-S928B",
+    "os": "Android 17 (adb:R3CX809HD3T)",
+    "uname": "Linux localhost 6.1.162-android14-11-34343818-abS928BXXU6EZIF #1 SMP PREEMPT Sat Sep 19 08:12:04 UTC 2026 aarch64 Toybox",
+    "arch": "aarch64",
+    "device_model": "SM-S928B (SM8650)",
+    "cpu_model": "SM8650 \u00b7 cores=0-7 \u00b7 max_khz=3398400",
+    "governor": "walt",
+    "cur_khz": "2304000",
+    "temp": "44.6'C (cpuss-0)",
+    "throttled": "android-thermal",
+    "free_h": "total        used        free      shared     buffers\nMem:              11G        8.7G        2.0G         24M        1.8M\n-/+ buffers/cache:           8.7G        2.0G\nSwap:             16G        1.8G         14G",
+    "mem_avail_mib": 7019.1,
+    "mem_total_mib": 11084.5,
+    "swap_used_mib": 1937.4,
+    "git_commit": "e39c436",
+    "compiler": "Android NDK clang++ (armv8.2-a+dotprod+fp16+i8mm)"
+  },
+  "hardware_after": {
+    "timestamp_utc": "2026-12-11T15:20:17Z",
+    "protocol_version": "2.0.0",
+    "hostname": "adb: device 'R3CX809HD3T' not found",
+    "os": "Android adb: device 'R3CX809HD3T' not found (adb:R3CX809HD3T)",
+    "uname": "adb: device 'R3CX809HD3T' not found",
+    "arch": "adb: device 'R3CX809HD3T' not found",
+    "device_model": "adb: device 'R3CX809HD3T' not found (adb: device 'R3CX809HD3T' not found, adb: device 'R3CX809HD3T' not found)",
+    "cpu_model": "adb: device 'R3CX809HD3T' not found \u00b7 cores=adb: device 'R3CX809HD3T' not found \u00b7 max_khz=adb: device 'R3CX809HD3T' not found",
+    "governor": "adb: device 'R3CX809HD3T' not found",
+    "cur_khz": "adb: device 'R3CX809HD3T' not found",
+    "temp": "adb: device 'R3CX809HD3T' not found",
+    "throttled": "android-thermal",
+    "free_h": "adb: device 'R3CX809HD3T' not found",
+    "mem_avail_mib": 0,
+    "mem_total_mib": 0,
+    "swap_used_mib": 0,
+    "git_commit": "e39c436",
+    "compiler": "Android NDK clang++ (armv8.2-a+dotprod+fp16+i8mm)"
+  },
+  "suite_a": [
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, Dense K8V8 KV, full vocab)",
+      "workload_id": "W1_prose",
+      "result": {
+        "label": "plain_b1_k8v8 | W1_prose",
+        "rc": 0,
+        "wall_s": 24.59,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh -t 6 -c 2048 --no-spec --codec full --hot-head-tau 0 -n 128 --repeats 2 -p '\\''Explain why tail latency at p99 degrades disproportionately when a distributed storage cluster transitions from 70% to 92% utilization, and describe two queueing-theory mitigations with concrete trade-offs.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-nanbeige",
+            "run_idx": 1,
+            "pp_tps": 64.81,
+            "pp_tok": 57,
+            "pp_majflt": 0,
+            "tg_tps": 13.2,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige] run 1/2: pp=64.81 tok/s (57 tok, 879.5 ms, majflt=0) | tg=13.20 tok/s (128 tok, 9620.5 ms, majflt=0) | kv=187.0 MiB"
+          },
+          {
+            "tag": "tarkh-nanbeige",
+            "run_idx": 2,
+            "pp_tps": 55.85,
+            "pp_tok": 57,
+            "pp_majflt": 0,
+            "tg_tps": 10.52,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige] run 2/2: pp=55.85 tok/s (57 tok, 1020.6 ms, majflt=0) | tg=10.52 tok/s (128 tok, 12068.0 ms, majflt=0) | kv=187.0 MiB"
+          }
+        ],
+        "output_text": "### Why Tail Latency at p99 Degrades Disproportionately at 70% \u2192 92% Utilization\n\nWhen a distributed storage cluster transitions from **70% to 92% utilization**, tail latency at p99 degrades disproportionately due to the fundamental physics and constraints of distributed storage architectures. The degradation is not merely a simple increase in average latency; it manifests as an **asymmetric, severe tail-latency blowout**. Here is the technical breakdown:\n\n---\n\n#### 1. **Resource Contention and Resource Saturation**\n* **At 70% utilization:** The cluster"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, Dense K8V8 KV, full vocab)",
+      "workload_id": "W2_code",
+      "result": {
+        "label": "plain_b1_k8v8 | W2_code",
+        "rc": 0,
+        "wall_s": 28.2,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh -t 6 -c 2048 --no-spec --codec full --hot-head-tau 0 -n 128 --repeats 2 -p '\\''Write a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking try_acquire(cost), and blocking acquire(cost, timeout) methods.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-nanbeige",
+            "run_idx": 1,
+            "pp_tps": 57.74,
+            "pp_tok": 60,
+            "pp_majflt": 0,
+            "tg_tps": 11.17,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige] run 1/2: pp=57.74 tok/s (60 tok, 1039.1 ms, majflt=0) | tg=11.17 tok/s (128 tok, 11371.5 ms, majflt=0) | kv=187.0 MiB"
+          },
+          {
+            "tag": "tarkh-nanbeige",
+            "run_idx": 2,
+            "pp_tps": 48.67,
+            "pp_tok": 60,
+            "pp_majflt": 0,
+            "tg_tps": 9.3,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige] run 2/2: pp=48.67 tok/s (60 tok, 1232.8 ms, majflt=0) | tg=9.30 tok/s (128 tok, 13649.9 ms, majflt=0) | kv=187.0 MiB"
+          }
+        ],
+        "output_text": "Here is a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking `try_acquire(cost)`, and blocking `acquire(cost, timeout)`.\n\n### Implementation Details:\n- **Thread-Safety**: Uses a `threading.Lock` to synchronize access to bucket states and refill calculations.\n- **Monotonic Clock Refill**: Uses `time.monotonic()` to track elapsed time and refill tokens based on a fixed rate.\n- **Burst Capacity**: Allows an initial burst of tokens beyond the standard steady-rate limit before refilling"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, Dense K8V8 KV, full vocab)",
+      "workload_id": "W3_json",
+      "result": {
+        "label": "plain_b1_k8v8 | W3_json",
+        "rc": 0,
+        "wall_s": 32.35,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh -t 6 -c 2048 --no-spec --codec full --hot-head-tau 0 -n 128 --repeats 2 -p '\\''Extract all metrics from this incident report into a single valid JSON object with keys service, region, p99_ms, error_rate_pct, root_cause, and mitigations (array of strings): At 14:22 UTC the eu-west-1 checkout-api service spiked to 842.5 ms p99 latency with a 4.18% HTTP 503 error rate caused by connection pool exhaustion after a Redis failover; operators doubled max_conns to 512 and enabled circuit breaking.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-nanbeige",
+            "run_idx": 1,
+            "pp_tps": 49.78,
+            "pp_tok": 130,
+            "pp_majflt": 0,
+            "tg_tps": 9.85,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige] run 1/2: pp=49.78 tok/s (130 tok, 2611.4 ms, majflt=0) | tg=9.85 tok/s (128 tok, 12890.8 ms, majflt=0) | kv=187.0 MiB"
+          },
+          {
+            "tag": "tarkh-nanbeige",
+            "run_idx": 2,
+            "pp_tps": 42.64,
+            "pp_tok": 130,
+            "pp_majflt": 0,
+            "tg_tps": 10.01,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige] run 2/2: pp=42.64 tok/s (130 tok, 3049.1 ms, majflt=0) | tg=10.01 tok/s (128 tok, 12690.2 ms, majflt=0) | kv=187.0 MiB"
+          }
+        ],
+        "output_text": "```json\n{\n  \"service\": \"checkout-api\",\n  \"region\": \"eu-west-1\",\n  \"p99_ms\": 842.5,\n  \"error_rate_pct\": 4.18,\n  \"root_cause\": \"Connection pool exhaustion after a Redis failover\",\n  \"mitigations\": [\n    \"Doubled max_conns to 512\",\n    \"Enabled circuit breaking\"\n  ]\n}\n```\n\n### Summary & Extraction Notes\n\n| Field | Value | Context / Source |"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, Dense K8V8 KV, full vocab)",
+      "workload_id": "W4_fr",
+      "result": {
+        "label": "plain_b1_k8v8 | W4_fr",
+        "rc": 0,
+        "wall_s": 30.53,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh -t 6 -c 2048 --no-spec --codec full --hot-head-tau 0 -n 128 --repeats 2 -p '\\''Explique en francais pourquoi la bande passante memoire limite la vitesse de decodage d'\\''\\'\\'''\\''un modele de langage local sur Raspberry Pi 5, et comment le decodage speculatif amortit cette limite sans changer les tokens generes.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-nanbeige",
+            "run_idx": 1,
+            "pp_tps": 41.66,
+            "pp_tok": 73,
+            "pp_majflt": 0,
+            "tg_tps": 9.57,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige] run 1/2: pp=41.66 tok/s (73 tok, 1752.4 ms, majflt=0) | tg=9.57 tok/s (128 tok, 13264.5 ms, majflt=0) | kv=187.0 MiB"
+          },
+          {
+            "tag": "tarkh-nanbeige",
+            "run_idx": 2,
+            "pp_tps": 42.68,
+            "pp_tok": 73,
+            "pp_majflt": 0,
+            "tg_tps": 9.95,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige] run 2/2: pp=42.68 tok/s (73 tok, 1710.4 ms, majflt=0) | tg=9.95 tok/s (128 tok, 12759.1 ms, majflt=0) | kv=187.0 MiB"
+          }
+        ],
+        "output_text": "# \ud83d\udd0d **Pourquoi la bande passante limite la vitesse de d\u00e9codage d'un mod\u00e8le de langage local sur Raspberry Pi 5, et comment le d\u00e9codage sp\u00e9cifique amortit cette limite**\n\nVoici une explication d\u00e9taill\u00e9e en fran\u00e7ais, structur\u00e9e autour de deux axes : **la limite technique** (bande passante + compute) et **la strat\u00e9gie de d\u00e9codage sp\u00e9cifique**.\n\n---\n\n## \ud83d\udccc **1. Pourquoi la bande passante limite la vitesse de d\u00e9"
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K8V4 KV, full vocab)",
+      "workload_id": "W1_prose",
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | W1_prose",
+        "rc": 0,
+        "wall_s": 29.72,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh -t 6 -c 2048 --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/nanbeige43-3b-dflash2-v2-sl16k-3l-q4.pack --spec-k 7 --draft-conf 0.55 --df2-vocab 8192 --kv-k8v4 --codec full --draft-tap output -n 128 --repeats 2 -p '\\''Explain why tail latency at p99 degrades disproportionately when a distributed storage cluster transitions from 70% to 92% utilization, and describe two queueing-theory mitigations with concrete trade-offs.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-nanbeige+DF2",
+            "run_idx": 1,
+            "pp_tps": 40.19,
+            "pp_tok": 57,
+            "pp_majflt": 24,
+            "tg_tps": 10.53,
+            "tg_tok": 128,
+            "tg_majflt": 818,
+            "raw": "[tarkh-nanbeige+DF2] run 1/2: pp=40.19 tok/s (57 tok, 1418.1 ms, majflt=24) | tg=10.53 tok/s (128 tok, 12063.7 ms, majflt=818) | acc=51/149 (34.2%) mean_len=1.67 (draft=21.9ms ver=134.8ms/rd) | kv=143.0 MiB",
+            "spec_accepted": 51,
+            "spec_drafted": 149,
+            "spec_acc_pct": 34.2,
+            "mean_len": 1.67
+          },
+          {
+            "tag": "tarkh-nanbeige+DF2",
+            "run_idx": 2,
+            "pp_tps": 42.23,
+            "pp_tok": 57,
+            "pp_majflt": 6,
+            "tg_tps": 10.49,
+            "tg_tok": 128,
+            "tg_majflt": 17,
+            "raw": "[tarkh-nanbeige+DF2] run 2/2: pp=42.23 tok/s (57 tok, 1349.7 ms, majflt=6) | tg=10.49 tok/s (128 tok, 12106.5 ms, majflt=17) | acc=51/149 (34.2%) mean_len=1.67 (draft=20.8ms ver=135.8ms/rd) | kv=143.0 MiB",
+            "spec_accepted": 51,
+            "spec_drafted": 149,
+            "spec_acc_pct": 34.2,
+            "mean_len": 1.67
+          }
+        ],
+        "output_text": "### Why Tail Latency at p99 Degrades Disproportionately at 70% \u2192 92% Utilization in a Distributed Storage Cluster\n\nWhen a distributed storage cluster transitions from **70% to 92% utilization**, tail latency at p99 degrades disproportionately due to the fundamental shift in resource contention, network topology, and failure propagation mechanisms inherent in high-load regimes.\n\n---\n\n#### 1. Resource Saturation & Node-Level Contention\n* **Resource Exhaustion:** At 70% utilization, resources (disk I/O, network bandwidth, CPU, cache) are"
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K8V4 KV, full vocab)",
+      "workload_id": "W2_code",
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | W2_code",
+        "rc": 0,
+        "wall_s": 32.53,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh -t 6 -c 2048 --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/nanbeige43-3b-dflash2-v2-sl16k-3l-q4.pack --spec-k 7 --draft-conf 0.55 --df2-vocab 8192 --kv-k8v4 --codec full --draft-tap output -n 128 --repeats 2 -p '\\''Write a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking try_acquire(cost), and blocking acquire(cost, timeout) methods.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-nanbeige+DF2",
+            "run_idx": 1,
+            "pp_tps": 38.57,
+            "pp_tok": 60,
+            "pp_majflt": 25,
+            "tg_tps": 10.81,
+            "tg_tok": 128,
+            "tg_majflt": 731,
+            "raw": "[tarkh-nanbeige+DF2] run 1/2: pp=38.57 tok/s (60 tok, 1555.5 ms, majflt=25) | tg=10.81 tok/s (128 tok, 11748.3 ms, majflt=731) | acc=52/140 (37.1%) mean_len=1.69 (draft=19.2ms ver=135.2ms/rd) | kv=143.0 MiB",
+            "spec_accepted": 52,
+            "spec_drafted": 140,
+            "spec_acc_pct": 37.1,
+            "mean_len": 1.69
+          },
+          {
+            "tag": "tarkh-nanbeige+DF2",
+            "run_idx": 2,
+            "pp_tps": 41.18,
+            "pp_tok": 60,
+            "pp_majflt": 0,
+            "tg_tps": 10.23,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige+DF2] run 2/2: pp=41.18 tok/s (60 tok, 1457.2 ms, majflt=0) | tg=10.23 tok/s (128 tok, 12412.4 ms, majflt=0) | acc=52/140 (37.1%) mean_len=1.69 (draft=19.9ms ver=143.6ms/rd) | kv=143.0 MiB",
+            "spec_accepted": 52,
+            "spec_drafted": 140,
+            "spec_acc_pct": 37.1,
+            "mean_len": 1.69
+          }
+        ],
+        "output_text": "Here is a self-contained Python 3 class implementing a thread-safe token-bucket rate limiter with monotonic clock refill, burst capacity, non-blocking `try_acquire(cost)`, and blocking `acquire(cost, timeout)`.\n\n### Implementation Details:\n- **Thread-Safety**: Uses a `threading.Lock` to synchronize access to bucket states and refill calculations.\n- **Monotonic Clock Refill**: Uses `time.monotonic()` to track elapsed time since initialization, ensuring refill calculations are strictly monotonic and immune to wall-clock adjustments.\n- **Burst Capacity**: Allows an initial burst of tokens within a"
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K8V4 KV, full vocab)",
+      "workload_id": "W3_json",
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | W3_json",
+        "rc": 0,
+        "wall_s": 29.05,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh -t 6 -c 2048 --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/nanbeige43-3b-dflash2-v2-sl16k-3l-q4.pack --spec-k 7 --draft-conf 0.55 --df2-vocab 8192 --kv-k8v4 --codec full --draft-tap output -n 128 --repeats 2 -p '\\''Extract all metrics from this incident report into a single valid JSON object with keys service, region, p99_ms, error_rate_pct, root_cause, and mitigations (array of strings): At 14:22 UTC the eu-west-1 checkout-api service spiked to 842.5 ms p99 latency with a 4.18% HTTP 503 error rate caused by connection pool exhaustion after a Redis failover; operators doubled max_conns to 512 and enabled circuit breaking.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-nanbeige+DF2",
+            "run_idx": 1,
+            "pp_tps": 42.79,
+            "pp_tok": 130,
+            "pp_majflt": 0,
+            "tg_tps": 13.65,
+            "tg_tok": 128,
+            "tg_majflt": 193,
+            "raw": "[tarkh-nanbeige+DF2] run 1/2: pp=42.79 tok/s (130 tok, 3038.2 ms, majflt=0) | tg=13.65 tok/s (128 tok, 9302.9 ms, majflt=193) | acc=75/152 (49.3%) mean_len=2.44 (draft=19.9ms ver=156.5ms/rd) | kv=143.0 MiB",
+            "spec_accepted": 75,
+            "spec_drafted": 152,
+            "spec_acc_pct": 49.3,
+            "mean_len": 2.44
+          },
+          {
+            "tag": "tarkh-nanbeige+DF2",
+            "run_idx": 2,
+            "pp_tps": 40.47,
+            "pp_tok": 130,
+            "pp_majflt": 0,
+            "tg_tps": 12.72,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige+DF2] run 2/2: pp=40.47 tok/s (130 tok, 3211.9 ms, majflt=0) | tg=12.72 tok/s (128 tok, 9985.7 ms, majflt=0) | acc=75/152 (49.3%) mean_len=2.44 (draft=21.4ms ver=167.4ms/rd) | kv=143.0 MiB",
+            "spec_accepted": 75,
+            "spec_drafted": 152,
+            "spec_acc_pct": 49.3,
+            "mean_len": 2.44
+          }
+        ],
+        "output_text": "```json\n{\n  \"service\": \"checkout-api\",\n  \"region\": \"eu-west-1\",\n  \"p99_ms\": 842.5,\n  \"error_rate_pct\": 4.18,\n  \"root_cause\": \"Connection pool exhaustion after a Redis failover\",\n  \"mitigations\": [\n    \"Doubled max_conns to 512\",\n    \"Enabled circuit breaking\"\n  ]\n}\n```\n\n### Extraction Notes & Mapping\n\n| Field | Value | Source / Derivation"
+      }
+    },
+    {
+      "mode_id": "spec_df2_lossless_k8v4",
+      "mode_label": "Tarkh v2 DFlash2 (K8V4 KV, full vocab)",
+      "workload_id": "W4_fr",
+      "result": {
+        "label": "spec_df2_lossless_k8v4 | W4_fr",
+        "rc": 0,
+        "wall_s": 35.61,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh -t 6 -c 2048 --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/drafters/v2/nanbeige43-3b-dflash2-v2-sl16k-3l-q4.pack --spec-k 7 --draft-conf 0.55 --df2-vocab 8192 --kv-k8v4 --codec full --draft-tap output -n 128 --repeats 2 -p '\\''Explique en francais pourquoi la bande passante memoire limite la vitesse de decodage d'\\''\\'\\'''\\''un modele de langage local sur Raspberry Pi 5, et comment le decodage speculatif amortit cette limite sans changer les tokens generes.'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-nanbeige+DF2",
+            "run_idx": 1,
+            "pp_tps": 40.36,
+            "pp_tok": 73,
+            "pp_majflt": 0,
+            "tg_tps": 9.2,
+            "tg_tok": 128,
+            "tg_majflt": 134,
+            "raw": "[tarkh-nanbeige+DF2] run 1/2: pp=40.36 tok/s (73 tok, 1808.8 ms, majflt=0) | tg=9.20 tok/s (128 tok, 13800.0 ms, majflt=134) | acc=40/133 (30.1%) mean_len=1.44 (draft=19.3ms ver=135.7ms/rd) | kv=143.0 MiB",
+            "spec_accepted": 40,
+            "spec_drafted": 133,
+            "spec_acc_pct": 30.1,
+            "mean_len": 1.44
+          },
+          {
+            "tag": "tarkh-nanbeige+DF2",
+            "run_idx": 2,
+            "pp_tps": 36.92,
+            "pp_tok": 73,
+            "pp_majflt": 0,
+            "tg_tps": 8.33,
+            "tg_tok": 128,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige+DF2] run 2/2: pp=36.92 tok/s (73 tok, 1977.2 ms, majflt=0) | tg=8.33 tok/s (128 tok, 15250.8 ms, majflt=0) | acc=40/133 (30.1%) mean_len=1.44 (draft=21.2ms ver=150.1ms/rd) | kv=143.0 MiB",
+            "spec_accepted": 40,
+            "spec_drafted": 133,
+            "spec_acc_pct": 30.1,
+            "mean_len": 1.44
+          }
+        ],
+        "output_text": "# \ud83d\udd0d **Pourquoi la bande passante limite la vitesse de d\u00e9codage d'un mod\u00e8le de langage local sur Raspberry Pi 5, et comment le d\u00e9codage sp\u00e9cifique le r\u00e9sorger**\n\nVoici une explication d\u00e9taill\u00e9e en fran\u00e7ais, structur\u00e9e en deux sections : d'abord, le **cas limit\u00e9 par la bande passante**, puis le **commentaire sur le d\u00e9codage sp\u00e9cifique et son amortissement**.\n\n---\n\n## \ud83d\udfe1 **Partie 1 \u2014 Pourquoi la bande passante"
+      }
+    }
+  ],
+  "suite_b": [
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K8V8 KV)",
+      "target_ctx": 128,
+      "needle_score": 3,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": true
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~128",
+        "rc": 0,
+        "wall_s": 17.86,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh -t 6 -c 2048 --no-spec --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (586 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-nanbeige",
+            "run_idx": 1,
+            "pp_tps": 34.79,
+            "pp_tok": 204,
+            "pp_majflt": 0,
+            "tg_tps": 8.85,
+            "tg_tok": 96,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige] run 1/1: pp=34.79 tok/s (204 tok, 5863.1 ms, majflt=0) | tg=8.85 tok/s (96 tok, 10735.0 ms, majflt=0) | kv=187.0 MiB"
+          }
+        ],
+        "output_text": "## Exact Deployment Values (from `TARKH_BENCHMARK_AUDIT_RECORD`)\n\n| Field | Value |\n|---|---|\n| **deployment_codename** | `ALPINE-KESTREL-7492` |\n| **max_ring_buffer_bytes** | `4194304` |\n| **failover_port** | `18443` |\n\n---"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K8V8 KV)",
+      "target_ctx": 2048,
+      "needle_score": 2,
+      "needle_hits": {
+        "codename": true,
+        "ring_bytes": true,
+        "failover_port": false
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~2048",
+        "rc": 0,
+        "wall_s": 133.66,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh -t 6 -c 3379 --no-spec --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (6793 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [
+          {
+            "tag": "tarkh-nanbeige",
+            "run_idx": 1,
+            "pp_tps": 21.19,
+            "pp_tok": 2476,
+            "pp_majflt": 0,
+            "tg_tps": 6.08,
+            "tg_tok": 96,
+            "tg_majflt": 0,
+            "raw": "[tarkh-nanbeige] run 1/1: pp=21.19 tok/s (2476 tok, 116826.0 ms, majflt=0) | tg=6.08 tok/s (96 tok, 15619.7 ms, majflt=0) | kv=308.5 MiB"
+          }
+        ],
+        "output_text": "## Exact Deployment Audit Values\n\nBased strictly on the `TARKH_BENCHMARK_AUDIT_RECORD` embedded in the source excerpt:\n\n| Field | Value |\n|---|---|\n| **deployment_codename** | `ALPINE-KESTREL-7492` |\n| **max_ring_buffer_bytes** | `4194304` |\n| **failover_port** | `"
+      }
+    },
+    {
+      "mode_id": "plain_b1_k8v8",
+      "mode_label": "Plain B=1 (NO spec, K8V8 KV)",
+      "target_ctx": 4096,
+      "needle_score": 0,
+      "needle_hits": {
+        "codename": false,
+        "ring_bytes": false,
+        "failover_port": false
+      },
+      "result": {
+        "label": "plain_b1_k8v8 | ctx~4096",
+        "rc": 255,
+        "wall_s": 356.0,
+        "cmd_display": "adb -s R3CX809HD3T shell '/data/local/tmp/libquanta_core_v20_i8mm.so --model /sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh -t 6 -c 6246 --no-spec --codec full --hot-head-tau 0 -n 96 --repeats 1 -p '\\''<NON_REPETITIVE_CORPUS_PROMPT (13449 chars)>'\\'''",
+        "loaded_lines": [],
+        "runs": [],
+        "output_text": "",
+        "error_tail": "[adpf] active for 6 threads (target=10.0ms)\n[tarkh-nanbeige] loaded /sdcard/Android/media/dev.quanta.quanta_app/models/Nanbeige4.3-3B-Tarkh-v2-PV/model.tarkh (22x2=44L, H=3072, FF=10752, Q=48/8 D=128, skip_loop_norm=0, V=166144, 1688.4 MiB, 6 threads, verify=off) in 814.2 ms\n[tarkh-nanbeige] ready: ctx=6246 | k8v4=0 paged=0 | kv_ram=187.0 MiB | e3=0 dflash2=0"
+      }
+    }
+  ]
+}

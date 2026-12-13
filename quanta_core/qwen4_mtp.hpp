@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
 
 #include "batch_kernels.hpp"
@@ -17,8 +18,8 @@
 namespace qc {
 
 // Ultra-lightweight Native Qwen4-35B-A3B Multi-Token Prediction (MTP) Drafter
-// Bit-exact to llama.cpp/src/models/qwen4exp.cpp::graph_mtp, with ZERO duplicate tok_embd/output RAM
-// and Hot-32K fast draft vocab (~85 MB/draft tok vs ~2,348 MB trunk -> ~28x cheaper per token!).
+// Tarkh Native Qwen4 Multi-Token Prediction (MTP) Drafter (0 duplicate tok_embd/output RAM,
+// Script-Adaptive Multilingual Hot Vocab, and FreeLong O(1) 4K Sliding-Sink KV for 128K context).
 class Qwen4MtpDrafter {
 public:
     bool load(const std::string & mtp_path,
@@ -130,8 +131,9 @@ public:
             rope_inv_freq_[i] = 1.0f / std::pow(rope_theta_, (2.0f * i) / n_rot_);
         }
         kv_n_blk_ = n_head_dim_ / 32;
-        kv_k_.resize(static_cast<size_t>(max_ctx_) * n_head_kv_ * kv_n_blk_);
-        kv_v_.resize(static_cast<size_t>(max_ctx_) * n_head_kv_ * kv_n_blk_);
+        kv_win_ = std::max(1, std::min(max_ctx_, kMtpKvCap));
+        kv_k_.resize(static_cast<size_t>(kv_win_) * n_head_kv_ * kv_n_blk_);
+        kv_v_.resize(static_cast<size_t>(kv_win_) * n_head_kv_ * kv_n_blk_);
 
         e_buf_.resize(H);
         h_norm_.resize(HC_DIM);
@@ -146,7 +148,7 @@ public:
         attn_k_.resize(n_head_kv_ * n_head_dim_);
         attn_v_.resize(n_head_kv_ * n_head_dim_);
         attn_out_.resize(n_head_ * n_head_dim_);
-        attn_scores_.assign(n_head_, std::vector<float>(max_ctx_));
+        attn_scores_.assign(n_head_, std::vector<float>(kv_win_));
         router_logits_.resize(n_expert_);
         exp_outs_.resize(static_cast<size_t>(n_expert_used_) * H);
         exp_tg_.assign(n_expert_used_, std::vector<float>(n_ff_exp_));
@@ -189,16 +191,40 @@ public:
             if (id >= 0 && id < static_cast<int32_t>(in_prompt_extra_.size())) in_prompt_extra_[id] = 0;
         }
         prompt_extra_ids_.clear();
+        prompt_cjk_hits_ = 0;
+        prompt_multi_hits_ = 0;
+        prompt_total_seen_ = 0;
+        use_cjk_slab_ = false;
+        use_multi_slab_ = false;
     }
 
-    // v1.4 Dynamic Prompt/Context Token Injection: scores up to 1,024 unique non-hot tokens from the active
-    // conversation/code directly against trunk_output alongside Hot-16K Q4_0 -> +27..35% FR/code recall!
+    // v1.4 Dynamic Prompt/Context Token Injection + Script-Adaptive Multilingual Hot Vocab:
+    // - English/Code/European turns pay 0 extra RAM / 0 extra ms (staying strictly on base 32K hot_lm_q4_).
+    // - CJK turns (>=2 tokens in [95K..145K)) lazily activate a cached 32K Q4_0 CJK slab ([98K..130K)) -> +33.6% ZH tok/s.
+    // - Cyrillic/Arabic/Indic/Thai turns (>=6 tokens AND >=20% of tokens in [140K..248040)) lazily activate cached 40K slab.
     void register_prompt_tokens(const int32_t * toks, int n) {
         if (!hot_lm_q4_.valid() || !toks || n <= 0) return;
+        const bool adaptive_ok = (n_vocab_ >= 248000 && static_cast<int>(hot_vocab_ids_.size()) < 90000);
+        prompt_total_seen_ += n;
         for (int i = 0; i < n; ++i) {
             const int32_t id = toks[i];
             if (id < 0 || id >= n_vocab_) continue;
+            if (adaptive_ok) {
+                if (id >= 95000 && id < 145000) {
+                    if (++prompt_cjk_hits_ >= 2 && !use_cjk_slab_) {
+                        ensure_script_slab(cjk_vocab_ids_, cjk_lm_q4_, cjk_logits_, 98000, 130000);
+                        if (cjk_lm_q4_.valid()) use_cjk_slab_ = true;
+                    }
+                } else if (id >= 140000 && id < 248040) {
+                    if (++prompt_multi_hits_ >= 6 && prompt_multi_hits_ * 5 >= prompt_total_seen_ && !use_multi_slab_) {
+                        ensure_script_slab(multi_vocab_ids_, multi_lm_q4_, multi_logits_, 140000, 180000);
+                        if (multi_lm_q4_.valid()) use_multi_slab_ = true;
+                    }
+                }
+            }
             if (in_hot_vocab_[id] || in_prompt_extra_[id]) continue;
+            if (use_cjk_slab_ && id >= 98000 && id < 130000) continue;
+            if (use_multi_slab_ && id >= 140000 && id < 180000) continue;
             if (prompt_extra_ids_.size() >= kMaxPromptExtra) break;
             in_prompt_extra_[id] = 1;
             prompt_extra_ids_.push_back(id);
@@ -212,8 +238,11 @@ public:
     void truncate_kv(int new_len) { kv_len_ = std::max(0, std::min(new_len, max_ctx_)); }
     const std::vector<float> & last_res_hc() const { return res_hc_; }
 
-    // v1.3m: Batched MTP KV + Hidden-State Resync (reads eh_proj, QKV/O, shared expert, and deduplicated MoE
-    // weights ONCE for all B accepted/prompt tokens instead of B sequential passes -> 2x-6x faster MTP sync!).
+    int kv_window() const { return kv_win_; }
+
+    // v1.3m + FreeLong O(1) 128K sync: Batched MTP KV + Hidden-State Resync.
+    // On >4K prompts starting at 0, only populates sinks [0..63] + recent local tail [B-(kv_win-64)..B-1]
+    // so 128K prefill MTP sync stays O(4096) instead of O(128K)!
     void step_batch_sync(const int32_t * tokens, const float * const * hs, int B, int start_pos) {
         if (!loaded_ || B <= 0) return;
         register_prompt_tokens(tokens, B);
@@ -221,15 +250,25 @@ public:
             step(tokens[0], hs[0], start_pos, false);
             return;
         }
-        constexpr int kChunk = 16;
-        for (int off = 0; off < B; off += kChunk) {
-            const int C = std::min(kChunk, B - off);
-            if (C == 1) {
-                step(tokens[off], hs[off], start_pos + off, false);
-            } else {
-                step_batch_sync_chunk(tokens + off, hs + off, C, start_pos + off);
+        auto run_range = [&](int lo, int hi) {
+            constexpr int kChunk = 16;
+            for (int off = lo; off < hi; off += kChunk) {
+                const int C = std::min(kChunk, hi - off);
+                if (C == 1) {
+                    step(tokens[off], hs[off], start_pos + off, false);
+                } else {
+                    step_batch_sync_chunk(tokens + off, hs + off, C, start_pos + off);
+                }
             }
+        };
+        if (start_pos == 0 && B > kv_win_) {
+            const int sinks = std::min(kMtpKvSinks, kv_win_ / 2);
+            const int tail_len = kv_win_ - sinks;
+            run_range(0, sinks);
+            run_range(B - tail_len, B);
+            return;
         }
+        run_range(0, B);
     }
 
     // Advance MTP KV cache + predict next draft token from (token_id, h_in[8192]) at position `pos`!
@@ -323,6 +362,18 @@ public:
             pool_->parallel_steal(hot_n, 256, [&](int r0, int r1) {
                 matvec_packed_q4_0_pre(hot_lm_q4_, r0, r1, x_pre32_.data(), hot_logits_.data());
             });
+            const int cjk_n = (use_cjk_slab_ && cjk_lm_q4_.valid()) ? static_cast<int>(cjk_vocab_ids_.size()) : 0;
+            if (cjk_n > 0) {
+                pool_->parallel_steal(cjk_n, 256, [&](int r0, int r1) {
+                    matvec_packed_q4_0_pre(cjk_lm_q4_, r0, r1, x_pre32_.data(), cjk_logits_.data());
+                });
+            }
+            const int multi_n = (use_multi_slab_ && multi_lm_q4_.valid()) ? static_cast<int>(multi_vocab_ids_.size()) : 0;
+            if (multi_n > 0) {
+                pool_->parallel_steal(multi_n, 256, [&](int r0, int r1) {
+                    matvec_packed_q4_0_pre(multi_lm_q4_, r0, r1, x_pre32_.data(), multi_logits_.data());
+                });
+            }
             if (n_extra > 0) {
                 auto score_extra = [&](int j0, int j1) {
                     for (int j = j0; j < j1; ++j) {
@@ -342,12 +393,20 @@ public:
             for (int i = 1; i < hot_n; ++i) {
                 if (hot_logits_[i] > m1) { m1 = hot_logits_[i]; best = hot_vocab_ids_[i]; }
             }
+            for (int i = 0; i < cjk_n; ++i) {
+                if (cjk_logits_[i] > m1) { m1 = cjk_logits_[i]; best = cjk_vocab_ids_[i]; }
+            }
+            for (int i = 0; i < multi_n; ++i) {
+                if (multi_logits_[i] > m1) { m1 = multi_logits_[i]; best = multi_vocab_ids_[i]; }
+            }
             for (int j = 0; j < n_extra; ++j) {
                 if (prompt_logits_[j] > m1) { m1 = prompt_logits_[j]; best = prompt_extra_ids_[j]; }
             }
             if (out_conf) {
                 float se = 0.0f;
                 for (int i = 0; i < hot_n; ++i) se += fast_exp_neg(hot_logits_[i] - m1);
+                for (int i = 0; i < cjk_n; ++i) se += fast_exp_neg(cjk_logits_[i] - m1);
+                for (int i = 0; i < multi_n; ++i) se += fast_exp_neg(multi_logits_[i] - m1);
                 for (int j = 0; j < n_extra; ++j) se += fast_exp_neg(prompt_logits_[j] - m1);
                 *out_conf = 1.0f / std::max(se, 1e-12f);
             }
@@ -392,6 +451,8 @@ public:
 
 private:
     static constexpr size_t kMaxPromptExtra = 1024;
+    static constexpr int kMtpKvCap = 4096;
+    static constexpr int kMtpKvSinks = 64;
     bool loaded_ = false;
     bool q2_sym_ = false;
     bool q2_vq16_ = false;
@@ -402,7 +463,7 @@ private:
     const TensorInfo * tok_embd_ = nullptr;
     const TensorInfo * output_ = nullptr;
 
-    int max_ctx_ = 2048, kv_len_ = 0, kv_n_blk_ = 8;
+    int max_ctx_ = 2048, kv_win_ = 2048, kv_len_ = 0, kv_n_blk_ = 8;
     int n_embd_ = 2048, n_head_ = 16, n_head_kv_ = 2, n_head_dim_ = 256, n_rot_ = 64;
     int n_ff_exp_ = 512, n_ff_shexp_ = 512, n_expert_ = 256, n_expert_used_ = 8;
     int hc_count_ = 4, hc_lr_ = 256, n_vocab_ = 248320, draft_vocab_ = 32768;
@@ -435,9 +496,13 @@ private:
     std::vector<TmacLut64> x_tmac_;
     std::vector<std::vector<TmacLut64>> exp_mtmac_;
     std::vector<int32_t> hot_vocab_ids_, prompt_extra_ids_;
+    std::vector<int32_t> cjk_vocab_ids_, multi_vocab_ids_;
     std::vector<uint8_t> in_hot_vocab_, in_prompt_extra_;
     std::vector<float> hot_logits_, prompt_logits_;
-    PackedQ4_0 hot_lm_q4_;
+    std::vector<float> cjk_logits_, multi_logits_;
+    PackedQ4_0 hot_lm_q4_, cjk_lm_q4_, multi_lm_q4_;
+    int prompt_cjk_hits_ = 0, prompt_multi_hits_ = 0, prompt_total_seen_ = 0;
+    bool use_cjk_slab_ = false, use_multi_slab_ = false;
     std::unordered_map<const TensorInfo *, PackedQ4_0> packed_q4_;
 
     inline const PackedQ4_0 * find_packed(const TensorInfo * t) const {
@@ -579,6 +644,61 @@ private:
         prompt_logits_.resize(kMaxPromptExtra);
     }
 
+    void ensure_script_slab(std::vector<int32_t> & ids_out, PackedQ4_0 & q4_out,
+                            std::vector<float> & logits_out, int id_begin, int id_end) {
+        if (q4_out.valid() || !output_ || !pool_) return;
+        const int lo = std::max(0, std::min(id_begin, n_vocab_));
+        const int hi = std::max(lo, std::min(id_end, n_vocab_));
+        if (hi <= lo) return;
+        ids_out.clear();
+        ids_out.reserve(static_cast<size_t>(hi - lo));
+        for (int32_t id = lo; id < hi; ++id) {
+            if (!in_hot_vocab_[id]) ids_out.push_back(id);
+        }
+        const int n = static_cast<int>(ids_out.size());
+        if (n <= 0) return;
+        const int cols = static_cast<int>(output_->ne[0]);
+        if ((cols & 31) != 0) return;
+        const int nb = cols / 32;
+        q4_out.allocate(n, cols, 32);
+        const int ng = (n + 3) / 4;
+        pool_->begin_active();
+        if (output_->type == TensorType::Q4_0) {
+            pool_->parallel_steal(ng, 32, [&](int g0, int g1) {
+                for (int g = g0; g < g1; ++g) {
+                    q4_out.pack_indexed_row_group(*output_, g, ids_out.data(), n);
+                }
+            });
+        } else {
+            pool_->parallel_steal(ng, 16, [&](int g0, int g1) {
+                std::vector<float> frow(static_cast<size_t>(cols));
+                std::vector<BlockQ4_0> q4[4];
+                for (int j = 0; j < 4; ++j) q4[j].resize(static_cast<size_t>(nb));
+                for (int g = g0; g < g1; ++g) {
+                    const int r4 = g * 4;
+                    for (int j = 0; j < 4; ++j) {
+                        const int32_t id = (r4 + j < n) ? ids_out[r4 + j] : ids_out[n - 1];
+                        dequant_row(*output_, id, frow.data());
+                        quantize_q4_0(frow.data(), q4[j].data(), cols);
+                    }
+                    TileQ4_0_4r * dst = q4_out.tiles + static_cast<size_t>(g) * nb;
+                    for (int i = 0; i < nb; ++i) {
+                        dst[i].d[0] = q4[0][i].d;
+                        dst[i].d[1] = q4[1][i].d;
+                        dst[i].d[2] = q4[2][i].d;
+                        dst[i].d[3] = q4[3][i].d;
+                        std::memcpy(dst[i].qs +  0, q4[0][i].qs, 16);
+                        std::memcpy(dst[i].qs + 16, q4[1][i].qs, 16);
+                        std::memcpy(dst[i].qs + 32, q4[2][i].qs, 16);
+                        std::memcpy(dst[i].qs + 48, q4[3][i].qs, 16);
+                    }
+                }
+            });
+        }
+        pool_->end_active();
+        logits_out.resize(static_cast<size_t>(n) + 4);
+    }
+
     static inline float silu_f(float x) {
         if (x < -80.0f) return 0.0f;
         if (x >  80.0f) return x;
@@ -651,8 +771,14 @@ private:
             }
         });
     }
-    BlockQ8_0 * kv_k_ptr(int p, int h) { return kv_k_.data() + (static_cast<size_t>(p) * n_head_kv_ + h) * kv_n_blk_; }
-    BlockQ8_0 * kv_v_ptr(int p, int h) { return kv_v_.data() + (static_cast<size_t>(p) * n_head_kv_ + h) * kv_n_blk_; }
+    int kv_slot(int p) const {
+        if (p < kv_win_) return p;
+        const int sinks = std::min(kMtpKvSinks, kv_win_ / 2);
+        const int ring = std::max(1, kv_win_ - sinks);
+        return sinks + ((p - sinks) % ring);
+    }
+    BlockQ8_0 * kv_k_ptr(int p, int h) { return kv_k_.data() + (static_cast<size_t>(kv_slot(p)) * n_head_kv_ + h) * kv_n_blk_; }
+    BlockQ8_0 * kv_v_ptr(int p, int h) { return kv_v_.data() + (static_cast<size_t>(kv_slot(p)) * n_head_kv_ + h) * kv_n_blk_; }
 
     void run_hc_mix(const float * res_hc, const TensorInfo * w_norm, const TensorInfo * w_down_inj,
                     const TensorInfo * w_down, const TensorInfo * w_inj, const TensorInfo * w_up,
@@ -729,6 +855,9 @@ private:
             quantize_q8_0(attn_v_.data() + hk * dh, kv_v_ptr(pos, hk), dh);
         }
         const int seq_len = pos + 1, gqa = nh / nkv;
+        const int sinks = std::min(kMtpKvSinks, kv_win_ / 2);
+        const int win_start = (seq_len > kv_win_) ? (seq_len - (kv_win_ - sinks)) : 0;
+        const int active_len = (seq_len > kv_win_) ? kv_win_ : seq_len;
         const float scale = 1.0f / std::sqrt(static_cast<float>(dh));
         const int nb_d = dh / 32;
         if ((gqa & 3) == 0 && dh <= 256) {
@@ -755,7 +884,7 @@ private:
                     }
                     float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
                     float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                    for (int t = 0; t < seq_len; ++t) {
+                    auto attend_pos = [&](int t) {
                         float sc[4];
                         dot_q8_0_q8_0_nb_4q(nb_d, kv_k_ptr(t, hk), qq[0], qq[1], qq[2], qq[3],
                                             dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
@@ -775,6 +904,12 @@ private:
                             }
                         }
                         accum_q8_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv_v_ptr(t, hk), w[0], w[1], w[2], w[3]);
+                    };
+                    if (seq_len <= kv_win_) {
+                        for (int t = 0; t < seq_len; ++t) attend_pos(t);
+                    } else {
+                        for (int t = 0; t < sinks; ++t) attend_pos(t);
+                        for (int t = win_start; t < seq_len; ++t) attend_pos(t);
                     }
                     for (int q = 0; q < 4; ++q) {
                         const float inv_e = 1.0f / std::max(se[q], 1e-12f);
@@ -796,16 +931,34 @@ private:
                     }
                     const int hk = h / gqa;
                     float ms = -1e30f;
-                    for (int t = 0; t < seq_len; ++t) {
-                        const float sc = dot_q8_0_f32_1r(dh, kv_k_ptr(t, hk), qh) * scale;
-                        scores[t] = sc; if (sc > ms) ms = sc;
+                    int idx_s = 0;
+                    if (seq_len <= kv_win_) {
+                        for (int t = 0; t < seq_len; ++t) {
+                            const float sc = dot_q8_0_f32_1r(dh, kv_k_ptr(t, hk), qh) * scale;
+                            scores[idx_s++] = sc; if (sc > ms) ms = sc;
+                        }
+                    } else {
+                        for (int t = 0; t < sinks; ++t) {
+                            const float sc = dot_q8_0_f32_1r(dh, kv_k_ptr(t, hk), qh) * scale;
+                            scores[idx_s++] = sc; if (sc > ms) ms = sc;
+                        }
+                        for (int t = win_start; t < seq_len; ++t) {
+                            const float sc = dot_q8_0_f32_1r(dh, kv_k_ptr(t, hk), qh) * scale;
+                            scores[idx_s++] = sc; if (sc > ms) ms = sc;
+                        }
                     }
                     float se = 0.0f;
-                    for (int t = 0; t < seq_len; ++t) { scores[t] = fast_exp_neg(scores[t] - ms); se += scores[t]; }
+                    for (int t = 0; t < active_len; ++t) { scores[t] = fast_exp_neg(scores[t] - ms); se += scores[t]; }
                     const float inv_e = 1.0f / se;
                     float * oh = attn_out_.data() + h * dh;
                     std::memset(oh, 0, dh * sizeof(float));
-                    for (int t = 0; t < seq_len; ++t) accum_q8_0_v(oh, kv_v_ptr(t, hk), dh, scores[t] * inv_e);
+                    idx_s = 0;
+                    if (seq_len <= kv_win_) {
+                        for (int t = 0; t < seq_len; ++t) accum_q8_0_v(oh, kv_v_ptr(t, hk), dh, scores[idx_s++] * inv_e);
+                    } else {
+                        for (int t = 0; t < sinks; ++t) accum_q8_0_v(oh, kv_v_ptr(t, hk), dh, scores[idx_s++] * inv_e);
+                        for (int t = win_start; t < seq_len; ++t) accum_q8_0_v(oh, kv_v_ptr(t, hk), dh, scores[idx_s++] * inv_e);
+                    }
                     for (int i = 0; i < dh; ++i) oh[i] *= sigmoid_f(gh[i]);
                 }
             });
@@ -1124,7 +1277,9 @@ private:
                     }
                     float m[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
                     float se[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-                    for (int s = 0; s < seq_len; ++s) {
+                    const int sinks = std::min(kMtpKvSinks, kv_win_ / 2);
+                    const int win_start = (seq_len > kv_win_) ? (seq_len - (kv_win_ - sinks)) : 0;
+                    auto attend_pos = [&](int s) {
                         float sc[4];
                         dot_q8_0_q8_0_nb_4q(nb_d, kv_k_ptr(s, hk), qq[0], qq[1], qq[2], qq[3],
                                             dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
@@ -1142,6 +1297,12 @@ private:
                             }
                         }
                         accum_q8_0_v_4q(nb_d, acc[0], acc[1], acc[2], acc[3], kv_v_ptr(s, hk), w[0], w[1], w[2], w[3]);
+                    };
+                    if (seq_len <= kv_win_) {
+                        for (int s = 0; s < seq_len; ++s) attend_pos(s);
+                    } else {
+                        for (int s = 0; s < sinks; ++s) attend_pos(s);
+                        for (int s = win_start; s < seq_len; ++s) attend_pos(s);
                     }
                     for (int q = 0; q < 4; ++q) {
                         const float inv_e = 1.0f / std::max(se[q], 1e-12f);
@@ -1156,7 +1317,10 @@ private:
                 for (int idx = idx0; idx < idx1; ++idx) {
                     const int t = idx / nh, h = idx % nh;
                     const int seq_len = p0 + t + 1;
-                    scores.resize(static_cast<size_t>(seq_len));
+                    const int sinks = std::min(kMtpKvSinks, kv_win_ / 2);
+                    const int win_start = (seq_len > kv_win_) ? (seq_len - (kv_win_ - sinks)) : 0;
+                    const int active_len = (seq_len > kv_win_) ? kv_win_ : seq_len;
+                    scores.resize(static_cast<size_t>(active_len));
                     const float * ct = c_all.data() + static_cast<size_t>(t) * half;
                     const float * st = s_all.data() + static_cast<size_t>(t) * half;
                     float * qh = b_q.data() + static_cast<size_t>(t) * q_dim + h * (2 * dh);
@@ -1168,16 +1332,34 @@ private:
                     }
                     const int hk = h / gqa;
                     float ms = -1e30f;
-                    for (int s = 0; s < seq_len; ++s) {
-                        const float sc = dot_q8_0_f32_1r(dh, kv_k_ptr(s, hk), qh) * scale;
-                        scores[s] = sc; if (sc > ms) ms = sc;
+                    int idx_s = 0;
+                    if (seq_len <= kv_win_) {
+                        for (int s = 0; s < seq_len; ++s) {
+                            const float sc = dot_q8_0_f32_1r(dh, kv_k_ptr(s, hk), qh) * scale;
+                            scores[idx_s++] = sc; if (sc > ms) ms = sc;
+                        }
+                    } else {
+                        for (int s = 0; s < sinks; ++s) {
+                            const float sc = dot_q8_0_f32_1r(dh, kv_k_ptr(s, hk), qh) * scale;
+                            scores[idx_s++] = sc; if (sc > ms) ms = sc;
+                        }
+                        for (int s = win_start; s < seq_len; ++s) {
+                            const float sc = dot_q8_0_f32_1r(dh, kv_k_ptr(s, hk), qh) * scale;
+                            scores[idx_s++] = sc; if (sc > ms) ms = sc;
+                        }
                     }
                     float se = 0.0f;
-                    for (int s = 0; s < seq_len; ++s) { scores[s] = fast_exp_neg(scores[s] - ms); se += scores[s]; }
+                    for (int s = 0; s < active_len; ++s) { scores[s] = fast_exp_neg(scores[s] - ms); se += scores[s]; }
                     const float inv_e = 1.0f / se;
                     float * oh = b_aout.data() + static_cast<size_t>(t) * o_dim + h * dh;
                     std::memset(oh, 0, static_cast<size_t>(dh) * sizeof(float));
-                    for (int s = 0; s < seq_len; ++s) accum_q8_0_v(oh, kv_v_ptr(s, hk), dh, scores[s] * inv_e);
+                    idx_s = 0;
+                    if (seq_len <= kv_win_) {
+                        for (int s = 0; s < seq_len; ++s) accum_q8_0_v(oh, kv_v_ptr(s, hk), dh, scores[idx_s++] * inv_e);
+                    } else {
+                        for (int s = 0; s < sinks; ++s) accum_q8_0_v(oh, kv_v_ptr(s, hk), dh, scores[idx_s++] * inv_e);
+                        for (int s = win_start; s < seq_len; ++s) accum_q8_0_v(oh, kv_v_ptr(s, hk), dh, scores[idx_s++] * inv_e);
+                    }
                     for (int i = 0; i < dh; ++i) oh[i] *= sigmoid_f(gh[i]);
                 }
             });

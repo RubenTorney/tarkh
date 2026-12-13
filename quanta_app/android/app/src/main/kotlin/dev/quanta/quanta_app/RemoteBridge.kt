@@ -63,9 +63,23 @@ import org.json.JSONObject
  *     over a single encrypted paired Bluetooth RFCOMM socket with zero Wi-Fi or USB-C needed.
  */
 internal class RemoteBridge(
-    private val context: Context,
+    private val context: Context?,
     private val strings: NativeStrings,
+    private val pairedStore: PairedClientStore = SharedPreferencesPairedClientStore(requireNotNull(context)),
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val deviceNameProvider: () -> String = { Build.MODEL ?: "Android" },
+    private val sessionsDirProvider: () -> File = {
+        File(requireNotNull(context).noBackupFilesDir, "chats")
+    },
+    private val preferredUsbPort: Int = 8080,
+    private val maxPairRequestsPerMinute: Int = 5,
 ) {
+    constructor(context: Context, strings: NativeStrings) : this(
+        context = context,
+        strings = strings,
+        pairedStore = SharedPreferencesPairedClientStore(context),
+    )
+
     companion object {
         // Standard Bluetooth SIG Serial Port Profile UUID (creates COMx on Windows, /dev/cu.* on macOS,
         // and works natively with Linux BlueZ 5 ProfileManager1 without --compat / sdptool).
@@ -88,9 +102,26 @@ internal class RemoteBridge(
         internal const val BT_WRITE_QUEUE_CAPACITY = 128
         internal const val BT_KEEPALIVE_PING_MS = 20_000L
         internal const val BT_IDLE_TIMEOUT_MS = 55_000L
-        // Opt-in Wi-Fi LAN (same home box / router only; strictly OFF by default with 0 battery impact when OFF).
-        internal const val WIFI_SHARING_ENABLED = true
+        internal const val PAIR_REQUEST_TTL_MS = 60_000L
+        internal const val PAIR_RATE_WINDOW_MS = 60_000L
+        // Wi-Fi server exposure is disabled in v2.0 (USB-C with 1-Tap Pairing + Bluetooth only).
+        internal const val WIFI_SHARING_ENABLED = false
+        private val LOCAL_ORIGIN_REGEX = Regex(
+            "^https?://(127\\.0\\.0\\.1|localhost|\\[::1\\])(:\\d+)?$",
+            RegexOption.IGNORE_CASE,
+        )
     }
+
+    private class PendingPairing(
+        val requestId: String,
+        val clientName: String,
+        val rawCode: String,
+        val displayCode: String,
+        var expiresAtMs: Long,
+        var status: String = "pending",
+        var oneTimeToken: String? = null,
+        var tokenDelivered: Boolean = false,
+    )
 
     private sealed class BtWriteOp {
         class Data(val bytes: ByteArray) : BtWriteOp()
@@ -121,7 +152,7 @@ internal class RemoteBridge(
     @Volatile private var engineApiKey: String = ""
 
     // Continuity / Handoff control plane state
-    private val autoUnloadOnExit = AtomicBoolean(true)
+    private val autoUnloadOnExit = AtomicBoolean(false)
     private val handoffActive = AtomicBoolean(false)
     private val hadConnectedClient = AtomicBoolean(false)
     private val handoffSeq = AtomicLong(0)
@@ -132,11 +163,16 @@ internal class RemoteBridge(
     @Volatile private var pendingUnloadTask: ScheduledFuture<*>? = null
     @Volatile private var onRemoteShutdown: ((String) -> Unit)? = null
     @Volatile private var onContinuityChanged: ((Map<String, Any?>) -> Unit)? = null
+    @Volatile private var onPairingRequest: ((Map<String, Any?>) -> Unit)? = null
     @Volatile private var isEngineAlive: (() -> Boolean)? = null
     @Volatile private var onListModels: (() -> String)? = null
     @Volatile private var onLoadModel: ((String, Int, String) -> Map<String, Any?>)? = null
     @Volatile private var onDownloadModel: ((String, String) -> Map<String, Any?>)? = null
     @Volatile private var onCancelDownload: (() -> Boolean)? = null
+
+    private val pairingLock = Any()
+    private val pendingPairings = LinkedHashMap<String, PendingPairing>()
+    private val pairRequestWindowMs = ArrayDeque<Long>()
 
     private class SseClient(
         val id: Long,
@@ -165,7 +201,7 @@ internal class RemoteBridge(
     private val sseClients = CopyOnWriteArrayList<SseClient>()
     private val sessionFileLock = Any()
     private val sessionsFile by lazy {
-        File(File(context.noBackupFilesDir, "chats").apply { mkdirs() }, "peer_web_sessions.json")
+        File(sessionsDirProvider().apply { mkdirs() }, "peer_web_sessions.json")
     }
 
     // Lightweight loopback USB-C proxy on 127.0.0.1:8080 (fallback if busy) so `adb -d forward tcp:8080 tcp:8080`
@@ -208,6 +244,7 @@ internal class RemoteBridge(
         loadModel: ((String, Int, String) -> Map<String, Any?>)? = null,
         downloadModel: ((String, String) -> Map<String, Any?>)? = null,
         cancelDownload: (() -> Boolean)? = null,
+        pairingRequest: ((Map<String, Any?>) -> Unit)? = null,
     ) {
         onRemoteShutdown = onShutdown
         onContinuityChanged = onChanged
@@ -216,6 +253,117 @@ internal class RemoteBridge(
         if (loadModel != null) onLoadModel = loadModel
         if (downloadModel != null) onDownloadModel = downloadModel
         if (cancelDownload != null) onCancelDownload = cancelDownload
+        if (pairingRequest != null) onPairingRequest = pairingRequest
+    }
+
+    fun respondPairingRequest(
+        requestId: String,
+        approved: Boolean,
+        code: String? = null,
+    ): Map<String, Any?> {
+        val now = clockMs()
+        val outcome: Map<String, Any?> = synchronized(pairingLock) {
+            pruneExpiredPairingsLocked(now)
+            val entry = pendingPairings[requestId]
+            if (entry == null || entry.status != "pending" || now > entry.expiresAtMs) {
+                if (entry != null && entry.status == "pending") {
+                    entry.status = "expired"
+                }
+                mapOf("ok" to false, "status" to "expired", "requestId" to requestId)
+            } else if (!approved) {
+                entry.status = "denied"
+                entry.oneTimeToken = null
+                mapOf("ok" to true, "status" to "denied", "requestId" to requestId)
+            } else {
+                val normalizedCode = code?.replace("-", "")?.replace(" ", "")?.trim().orEmpty()
+                val codeMatches = normalizedCode.isNotEmpty() &&
+                    MessageDigest.isEqual(
+                        entry.rawCode.toByteArray(Charsets.UTF_8),
+                        normalizedCode.toByteArray(Charsets.UTF_8),
+                    )
+                if (!codeMatches) {
+                    mapOf("ok" to false, "status" to "code_mismatch", "requestId" to requestId)
+                } else {
+                    val token = TokenCrypto.generatePairedToken()
+                    val tokenHash = TokenCrypto.sha256Hex(token)
+                    pairedStore.add(
+                        PairedClientRecord(
+                            id = requestId,
+                            clientName = entry.clientName,
+                            createdAtMs = now,
+                            tokenHash = tokenHash,
+                            lastUsedAtMs = now,
+                        ),
+                    )
+                    entry.oneTimeToken = token
+                    entry.tokenDelivered = false
+                    entry.status = "approved"
+                    entry.expiresAtMs = now + PAIR_REQUEST_TTL_MS
+                    mapOf(
+                        "ok" to true,
+                        "status" to "approved",
+                        "requestId" to requestId,
+                        "clientName" to entry.clientName,
+                    )
+                }
+            }
+        }
+        onContinuityChanged?.invoke(status())
+        return outcome
+    }
+
+    fun listPairedClients(): List<Map<String, Any>> =
+        pairedStore.list().map { it.toPublicMap() }
+
+    fun revokePairedClient(id: String): Map<String, Any?> {
+        val trimmed = id.trim()
+        synchronized(pairingLock) {
+            if (trimmed.isNotEmpty()) {
+                pairedStore.remove(trimmed)
+                pendingPairings[trimmed]?.let { entry ->
+                    entry.oneTimeToken = null
+                    if (entry.status == "pending" || entry.status == "approved") {
+                        entry.status = "denied"
+                    }
+                }
+            }
+        }
+        val st = status()
+        onContinuityChanged?.invoke(st)
+        return st
+    }
+
+    fun revokeAllPairedClients(): Map<String, Any?> {
+        synchronized(pairingLock) {
+            pairedStore.clearAll()
+            for (entry in pendingPairings.values) {
+                entry.oneTimeToken = null
+                if (entry.status == "pending" || entry.status == "approved") {
+                    entry.status = "denied"
+                }
+            }
+            pendingPairings.clear()
+        }
+        val st = status()
+        onContinuityChanged?.invoke(st)
+        return st
+    }
+
+    private fun pruneExpiredPairingsLocked(now: Long) {
+        val iter = pendingPairings.entries.iterator()
+        while (iter.hasNext()) {
+            val e = iter.next().value
+            if (now > e.expiresAtMs) {
+                e.oneTimeToken = null
+                if (e.status == "pending") {
+                    e.status = "expired"
+                }
+                // Keep recently expired/denied entries for 60s so polling clients see exact status.
+                if (now > e.expiresAtMs + PAIR_REQUEST_TTL_MS) {
+                    iter.remove()
+                }
+            }
+        }
     }
 
     fun ensureUsbReady(): Int = synchronized(lock) { ensureUsbProxyLocked() }
@@ -230,7 +378,7 @@ internal class RemoteBridge(
         broadcastSse(
             "ready",
             JSONObject()
-                .put("deviceName", Build.MODEL)
+                .put("deviceName", deviceNameProvider())
                 .put("model", modelAlias)
                 .put("running", port > 0)
                 .put("autoUnloadOnExit", autoUnloadOnExit.get())
@@ -266,7 +414,7 @@ internal class RemoteBridge(
         autoUnloadOnExit.set(autoUnload)
         cancelPendingUnload()
         val seq = handoffSeq.incrementAndGet()
-        val now = System.currentTimeMillis()
+        val now = clockMs()
         handoffTimestampMs = now
         handoffTargetName = targetName?.trim()?.takeIf { it.isNotEmpty() }
         handoffActive.set(true)
@@ -274,7 +422,7 @@ internal class RemoteBridge(
         val payload = JSONObject()
             .put("seq", seq)
             .put("direction", "right-to-left")
-            .put("deviceName", Build.MODEL)
+            .put("deviceName", deviceNameProvider())
             .put("model", engineModelAlias)
             .put("title", title)
             .put("targetName", handoffTargetName ?: "")
@@ -294,7 +442,7 @@ internal class RemoteBridge(
         hadConnectedClient.set(false)
         handoffTargetName = null
         cancelPendingUnload()
-        broadcastSse("reclaimed", JSONObject().put("deviceName", Build.MODEL).toString())
+        broadcastSse("reclaimed", JSONObject().put("deviceName", deviceNameProvider()).toString())
         val st = status()
         onContinuityChanged?.invoke(st)
         return st
@@ -332,21 +480,28 @@ internal class RemoteBridge(
     private fun ensureUsbProxyLocked(): Int {
         if (usbServer?.isClosed == false && usbPort > 0) return usbPort
         val loopback = InetAddress.getByName("127.0.0.1")
-        val srv = runCatching {
+        val srv = if (preferredUsbPort <= 0) {
             ServerSocket().apply {
                 reuseAddress = true
-                bind(InetSocketAddress(loopback, 8080), 32)
+                bind(InetSocketAddress(loopback, 0), 32)
             }
-        }.getOrElse {
+        } else {
             runCatching {
                 ServerSocket().apply {
                     reuseAddress = true
-                    bind(InetSocketAddress(loopback, 8081), 32)
+                    bind(InetSocketAddress(loopback, preferredUsbPort), 32)
                 }
             }.getOrElse {
-                ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress(loopback, 0), 32)
+                runCatching {
+                    ServerSocket().apply {
+                        reuseAddress = true
+                        bind(InetSocketAddress(loopback, preferredUsbPort + 1), 32)
+                    }
+                }.getOrElse {
+                    ServerSocket().apply {
+                        reuseAddress = true
+                        bind(InetSocketAddress(loopback, 0), 32)
+                    }
                 }
             }
         }
@@ -359,14 +514,14 @@ internal class RemoteBridge(
                 } catch (_: IOException) {
                     break
                 }
-                pool.execute { proxyTcpClient(c, countAsWifi = false) }
+                pool.execute { proxyTcpClient(c, countAsWifi = false, isUsbLoopback = true) }
             }
         }
         return usbPort
     }
 
     private fun ensureBtMuxLocked(): Int {
-        if (usbServer?.isClosed == false && usbPort > 0) return usbPort
+        // Keep Bluetooth mux strictly separate from usbServer so Bluetooth/BLE ALWAYS enforces Bearer API key auth!
         if (btMuxServer?.isClosed == false && btMuxPort > 0) return btMuxPort
         val mux = ServerSocket().apply {
             reuseAddress = true
@@ -381,21 +536,23 @@ internal class RemoteBridge(
                 } catch (_: IOException) {
                     break
                 }
-                pool.execute { proxyTcpClient(c, countAsWifi = false) }
+                pool.execute { proxyTcpClient(c, countAsWifi = false, isUsbLoopback = false) }
             }
         }
         return btMuxPort
     }
 
     fun hasBluetoothPermission(): Boolean {
+        val ctx = context ?: return false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
-        return context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
+        return ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
             PackageManager.PERMISSION_GRANTED
     }
 
     fun hasBluetoothAdvertisePermission(): Boolean {
+        val ctx = context ?: return false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
-        return context.checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) ==
+        return ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) ==
             PackageManager.PERMISSION_GRANTED
     }
 
@@ -442,8 +599,9 @@ internal class RemoteBridge(
     }
 
     private fun acquireWifiLockLocked() {
+        val ctx = context ?: return
         runCatching {
-            val wm = context.applicationContext.getSystemService(WifiManager::class.java) ?: return
+            val wm = ctx.applicationContext.getSystemService(WifiManager::class.java) ?: return
             @Suppress("DEPRECATION")
             val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 WifiManager.WIFI_MODE_FULL_LOW_LATENCY
@@ -524,10 +682,11 @@ internal class RemoteBridge(
 
     private fun registerMdnsLocked(port: Int) {
         unregisterMdnsLocked()
+        val ctx = context ?: return
         runCatching {
-            val nsd = context.getSystemService(NsdManager::class.java) ?: return
+            val nsd = ctx.getSystemService(NsdManager::class.java) ?: return
             val info = NsdServiceInfo().apply {
-                serviceName = "Tarkh-${Build.MODEL.replace(" ", "-")}"
+                serviceName = "Tarkh-${deviceNameProvider().replace(" ", "-")}"
                 serviceType = NSD_TYPE
                 setPort(port)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -549,8 +708,9 @@ internal class RemoteBridge(
     private fun unregisterMdnsLocked() {
         val listener = nsdListener ?: return
         nsdListener = null
+        val ctx = context ?: return
         runCatching {
-            context.getSystemService(NsdManager::class.java)?.unregisterService(listener)
+            ctx.getSystemService(NsdManager::class.java)?.unregisterService(listener)
         }
     }
 
@@ -571,8 +731,42 @@ internal class RemoteBridge(
         }
     }
 
-    private fun proxyTcpClient(client: Socket, countAsWifi: Boolean = true) {
+    private fun allowedLocalOrigin(origin: String?): String? {
+        val trimmed = origin?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        return if (LOCAL_ORIGIN_REGEX.matches(trimmed)) trimmed else null
+    }
+
+    private fun isTokenAuthorized(provided: String): Boolean {
+        if (provided.isBlank()) return false
+        val expected = engineApiKey
+        if (expected.isNotEmpty() &&
+            MessageDigest.isEqual(
+                expected.toByteArray(Charsets.UTF_8),
+                provided.toByteArray(Charsets.UTF_8),
+            )
+        ) {
+            return true
+        }
+        return pairedStore.matchesToken(provided, clockMs())
+    }
+
+    private fun extractBearerToken(headers: Map<String, String>): String {
+        val auth = headers["authorization"].orEmpty().trim()
+        return if (auth.startsWith("Bearer ", ignoreCase = true)) {
+            auth.substring(7).trim()
+        } else {
+            ""
+        }
+    }
+
+    private fun proxyTcpClient(
+        client: Socket,
+        countAsWifi: Boolean = true,
+        isUsbLoopback: Boolean = false,
+    ) {
         if (countAsWifi) wifiActiveClients.incrementAndGet()
+        val isLoopback = isUsbLoopback && client.inetAddress.isLoopbackAddress
         var upstream: Socket? = null
         try {
             client.tcpNoDelay = true
@@ -584,63 +778,118 @@ internal class RemoteBridge(
                 val rawTarget = parts[1]
                 val path = rawTarget.substringBefore('?')
                 if (method == "OPTIONS") {
-                    readHttpHeadersAndBody(clientIn, maxBodyBytes = 0)
-                    writeHttpResponse(client.getOutputStream(), "204 No Content", "text/plain", ByteArray(0))
+                    val (reqHeaders, _) = readHttpHeadersAndBody(clientIn, maxBodyBytes = 0)
+                    val origin = reqHeaders["origin"]
+                    val corsOrigin = if (path.startsWith("/tarkh/pair/")) null else allowedLocalOrigin(origin)
+                    writeHttpResponse(
+                        client.getOutputStream(),
+                        "204 No Content",
+                        "text/plain",
+                        ByteArray(0),
+                        corsOrigin = corsOrigin,
+                    )
                     return
                 }
                 if (maybeServeWebApp(firstLine, clientIn, client.getOutputStream())) {
                     return
                 }
                 if (method == "GET" && path == "/health") {
-                    readHttpHeadersAndBody(clientIn, maxBodyBytes = 0)
+                    val (reqHeaders, _) = readHttpHeadersAndBody(clientIn, maxBodyBytes = 0)
+                    val corsOrigin = allowedLocalOrigin(reqHeaders["origin"])
                     val alive = (isEngineAlive?.invoke() ?: true) && enginePort > 0
                     if (alive) {
                         val payload = JSONObject()
                             .put("status", "ok")
                             .put("engine", "tarkh")
-                            .put("model", engineModelAlias)
                             .toString()
-                        writeJsonResponse(client.getOutputStream(), "200 OK", payload)
+                        writeJsonResponse(client.getOutputStream(), "200 OK", payload, corsOrigin = corsOrigin)
                     } else {
                         writeJsonResponse(
                             client.getOutputStream(),
                             "503 Service Unavailable",
                             """{"status":"stopped"}""",
+                            corsOrigin = corsOrigin,
                         )
                     }
                     return
                 }
                 if (path.startsWith("/tarkh/")) {
-                    handleTarkhControlRequest(method, rawTarget, clientIn, client)
+                    handleTarkhControlRequest(method, rawTarget, clientIn, client, isLoopback)
                     return
                 }
             }
 
-            // Forward non-/tarkh/ HTTP request to local quanta_core, forcing Connection: close so
-            // browsers and Dart never reuse an inference Keep-Alive socket for /tarkh/* requests.
+            // Enforce Bearer authentication on ALL forwarded routes (/v1/*, /props, etc.)
+            // on EVERY transport including USB-C loopback — zero unauthenticated access!
             val headerBlock = StringBuilder(firstLine).append("\r\n")
+            val incomingHeaders = mutableMapOf<String, String>()
             while (true) {
                 val line = readAsciiLine(clientIn, 8192) ?: break
                 if (line.isEmpty()) break
                 val colon = line.indexOf(':')
                 val lowerName = if (colon > 0) line.substring(0, colon).trim().lowercase() else ""
-                if (lowerName == "connection" || lowerName == "keep-alive" || lowerName == "proxy-connection") {
+                if (colon > 0) {
+                    incomingHeaders[lowerName] = line.substring(colon + 1).trim()
+                }
+                if (lowerName == "connection" || lowerName == "keep-alive" || lowerName == "proxy-connection" || lowerName == "authorization") {
                     continue
                 }
                 headerBlock.append(line).append("\r\n")
             }
+            val corsOrigin = allowedLocalOrigin(incomingHeaders["origin"])
+            val providedToken = extractBearerToken(incomingHeaders)
+            if (!isTokenAuthorized(providedToken)) {
+                writeJsonResponse(
+                    client.getOutputStream(),
+                    "401 Unauthorized",
+                    """{"error":{"message":"Unauthorized. Pair this client or provide a valid Bearer token.","type":"authentication_error"}}""",
+                    corsOrigin = corsOrigin,
+                )
+                return
+            }
+            // Client is authenticated (either via engineApiKey or an approved per-PC paired token).
+            // Translate to the local quanta_core LLAMA_API_KEY when forwarding upstream.
+            if (engineApiKey.isNotEmpty()) {
+                headerBlock.append("Authorization: Bearer ").append(engineApiKey).append("\r\n")
+            }
             headerBlock.append("Connection: close\r\n\r\n")
 
-            upstream = Socket().apply {
-                tcpNoDelay = true
-                connect(InetSocketAddress("127.0.0.1", enginePort), 3000)
+            val targetPort = enginePort
+            if (targetPort <= 0) {
+                writeJsonResponse(
+                    client.getOutputStream(),
+                    "503 Service Unavailable",
+                    """{"error":{"message":"No model loaded on phone yet.","type":"engine_stopped"}}""",
+                    corsOrigin = corsOrigin,
+                )
+                return
+            }
+
+            upstream = try {
+                Socket().apply {
+                    tcpNoDelay = true
+                    connect(InetSocketAddress("127.0.0.1", targetPort), 3000)
+                }
+            } catch (_: IOException) {
+                writeJsonResponse(
+                    client.getOutputStream(),
+                    "503 Service Unavailable",
+                    """{"error":{"message":"Engine is starting or unavailable.","type":"engine_unavailable"}}""",
+                    corsOrigin = corsOrigin,
+                )
+                return
             }
             val up = upstream
             val upOut = up.getOutputStream()
             upOut.write(headerBlock.toString().toByteArray(Charsets.ISO_8859_1))
             upOut.flush()
             val t1 = pool.submit { copyStream(clientIn, upOut, up) }
-            proxyUpstreamResponseWithCors(up.getInputStream(), client.getOutputStream(), client)
+            proxyUpstreamResponseWithCors(
+                up.getInputStream(),
+                client.getOutputStream(),
+                client,
+                corsOrigin = corsOrigin,
+            )
             // Upstream closed after sending full response (Connection: close).
             // Do NOT block indefinitely on t1.get(): HTTP/1.1 clients rarely half-close
             // their write side before reading EOF, which previously hung Bluetooth streams!
@@ -662,6 +911,7 @@ internal class RemoteBridge(
         rawIn: java.io.InputStream,
         dstOut: java.io.OutputStream,
         dstSock: Socket,
+        corsOrigin: String? = null,
     ) {
         val upIn = BufferedInputStream(rawIn, 16384)
         val statusLine = readAsciiLine(upIn, 8192) ?: return
@@ -672,25 +922,27 @@ internal class RemoteBridge(
             return
         }
         val respHeaders = StringBuilder(statusLine).append("\r\n")
-        var hasOrigin = false
-        var hasAllowHeaders = false
-        var hasAllowMethods = false
         while (true) {
             val line = readAsciiLine(upIn, 8192) ?: break
             if (line.isEmpty()) break
             val colon = line.indexOf(':')
             if (colon > 0) {
-                when (line.substring(0, colon).trim().lowercase()) {
-                    "access-control-allow-origin" -> hasOrigin = true
-                    "access-control-allow-headers" -> hasAllowHeaders = true
-                    "access-control-allow-methods" -> hasAllowMethods = true
+                val hName = line.substring(0, colon).trim().lowercase()
+                if (hName == "access-control-allow-origin" ||
+                    hName == "access-control-allow-headers" ||
+                    hName == "access-control-allow-methods"
+                ) {
+                    continue
                 }
             }
             respHeaders.append(line).append("\r\n")
         }
-        if (!hasOrigin) respHeaders.append("Access-Control-Allow-Origin: *\r\n")
-        if (!hasAllowHeaders) respHeaders.append("Access-Control-Allow-Headers: Authorization, Content-Type\r\n")
-        if (!hasAllowMethods) respHeaders.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
+        if (corsOrigin != null) {
+            respHeaders.append("Access-Control-Allow-Origin: ").append(corsOrigin).append("\r\n")
+            respHeaders.append("Vary: Origin\r\n")
+            respHeaders.append("Access-Control-Allow-Headers: Authorization, Content-Type\r\n")
+            respHeaders.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
+        }
         respHeaders.append("\r\n")
         dstOut.write(respHeaders.toString().toByteArray(Charsets.ISO_8859_1))
         dstOut.flush()
@@ -736,19 +988,18 @@ internal class RemoteBridge(
         return null
     }
 
-    private fun isControlAuthorized(headers: Map<String, String>, rawTarget: String): Boolean {
-        val expected = engineApiKey
-        if (expected.isEmpty()) return false
-        val auth = headers["authorization"].orEmpty().trim()
-        val provided = when {
-            auth.startsWith("Bearer ", ignoreCase = true) -> auth.substring(7).trim()
-            else -> extractQueryParam(rawTarget, "key").orEmpty().trim()
+    private fun isControlAuthorized(
+        headers: Map<String, String>,
+        rawTarget: String,
+        allowQueryKey: Boolean = false,
+    ): Boolean {
+        val bearer = extractBearerToken(headers)
+        if (bearer.isNotEmpty()) return isTokenAuthorized(bearer)
+        if (allowQueryKey) {
+            val queryKey = extractQueryParam(rawTarget, "key").orEmpty().trim()
+            if (queryKey.isNotEmpty()) return isTokenAuthorized(queryKey)
         }
-        if (provided.isEmpty()) return false
-        return MessageDigest.isEqual(
-            expected.toByteArray(Charsets.UTF_8),
-            provided.toByteArray(Charsets.UTF_8),
-        )
+        return false
     }
 
     private fun writeHttpResponse(
@@ -756,24 +1007,197 @@ internal class RemoteBridge(
         status: String,
         contentType: String,
         body: ByteArray,
+        corsOrigin: String? = null,
     ) {
-        val headers = (
-            "HTTP/1.1 $status\r\n" +
-                "Content-Type: $contentType\r\n" +
-                "Content-Length: ${body.size}\r\n" +
-                "Cache-Control: no-store\r\n" +
-                "Access-Control-Allow-Origin: *\r\n" +
-                "Access-Control-Allow-Headers: Authorization, Content-Type\r\n" +
-                "Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n" +
-                "Connection: close\r\n\r\n"
-            ).toByteArray(Charsets.US_ASCII)
-        out.write(headers)
+        val sb = StringBuilder()
+            .append("HTTP/1.1 ").append(status).append("\r\n")
+            .append("Content-Type: ").append(contentType).append("\r\n")
+            .append("Content-Length: ").append(body.size).append("\r\n")
+            .append("Cache-Control: no-store\r\n")
+        if (corsOrigin != null) {
+            sb.append("Access-Control-Allow-Origin: ").append(corsOrigin).append("\r\n")
+            sb.append("Vary: Origin\r\n")
+            sb.append("Access-Control-Allow-Headers: Authorization, Content-Type\r\n")
+            sb.append("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\n")
+        }
+        sb.append("Connection: close\r\n\r\n")
+        out.write(sb.toString().toByteArray(Charsets.US_ASCII))
         if (body.isNotEmpty()) out.write(body)
         out.flush()
     }
 
-    private fun writeJsonResponse(out: java.io.OutputStream, status: String, json: String) {
-        writeHttpResponse(out, status, "application/json; charset=utf-8", json.toByteArray(Charsets.UTF_8))
+    private fun writeJsonResponse(
+        out: java.io.OutputStream,
+        status: String,
+        json: String,
+        corsOrigin: String? = null,
+    ) {
+        writeHttpResponse(
+            out,
+            status,
+            "application/json; charset=utf-8",
+            json.toByteArray(Charsets.UTF_8),
+            corsOrigin = corsOrigin,
+        )
+    }
+
+    private fun handlePairRequest(
+        method: String,
+        headers: Map<String, String>,
+        bodyBytes: ByteArray,
+        out: java.io.OutputStream,
+        isLoopback: Boolean,
+    ) {
+        if (!isLoopback) {
+            writeJsonResponse(out, "403 Forbidden", """{"error":"loopback_only"}""")
+            return
+        }
+        if (method != "POST") {
+            writeJsonResponse(out, "405 Method Not Allowed", """{"error":"method_not_allowed"}""")
+            return
+        }
+        val origin = headers["origin"]?.trim().orEmpty()
+        if (origin.isNotEmpty() && allowedLocalOrigin(origin) == null) {
+            writeJsonResponse(out, "403 Forbidden", """{"error":"forbidden_origin"}""")
+            return
+        }
+        val now = clockMs()
+        val parsed = runCatching { JSONObject(String(bodyBytes, Charsets.UTF_8)) }.getOrNull()
+        val rawName = parsed?.optString("client_name", "")
+            ?.replace(Regex("[\\p{Cntrl}]"), "")
+            ?.trim()
+            .orEmpty()
+        val clientName = rawName.ifEmpty { "Desktop Client" }.take(48)
+
+        var conflictRetryAfterSec = 0L
+        var rateLimited = false
+        val created: PendingPairing? = synchronized(pairingLock) {
+            pruneExpiredPairingsLocked(now)
+            val activePending = pendingPairings.values.firstOrNull {
+                it.status == "pending" && now <= it.expiresAtMs
+            }
+            if (activePending != null) {
+                conflictRetryAfterSec = ((activePending.expiresAtMs - now + 999L) / 1000L).coerceAtLeast(1L)
+                null
+            } else {
+                while (pairRequestWindowMs.isNotEmpty() && now - pairRequestWindowMs.first() >= PAIR_RATE_WINDOW_MS) {
+                    pairRequestWindowMs.removeFirst()
+                }
+                if (pairRequestWindowMs.size >= maxPairRequestsPerMinute) {
+                    rateLimited = true
+                    null
+                } else {
+                    pairRequestWindowMs.addLast(now)
+                    val requestId = TokenCrypto.generateRequestId()
+                    val (rawCode, displayCode) = TokenCrypto.generateSixDigitCode()
+                    val entry = PendingPairing(
+                        requestId = requestId,
+                        clientName = clientName,
+                        rawCode = rawCode,
+                        displayCode = displayCode,
+                        expiresAtMs = now + PAIR_REQUEST_TTL_MS,
+                    )
+                    pendingPairings[requestId] = entry
+                    entry
+                }
+            }
+        }
+        if (conflictRetryAfterSec > 0L) {
+            writeJsonResponse(
+                out,
+                "409 Conflict",
+                """{"error":"pairing_busy","retry_after":$conflictRetryAfterSec}""",
+            )
+            return
+        }
+        if (rateLimited || created == null) {
+            writeJsonResponse(
+                out,
+                "429 Too Many Requests",
+                """{"error":"rate_limited","retry_after":60}""",
+            )
+            return
+        }
+        val eventPayload = mapOf<String, Any?>(
+            "requestId" to created.requestId,
+            "clientName" to created.clientName,
+            "code" to created.rawCode,
+            "displayCode" to created.displayCode,
+            "expiresAtMs" to created.expiresAtMs,
+            "expiresInSeconds" to (PAIR_REQUEST_TTL_MS / 1000L).toInt(),
+        )
+        runCatching { onPairingRequest?.invoke(eventPayload) }
+        val resp = JSONObject()
+            .put("request_id", created.requestId)
+            .put("client_name", created.clientName)
+            .put("code", created.displayCode)
+            .put("raw_code", created.rawCode)
+            .put("status", "pending")
+            .put("expires_in", (PAIR_REQUEST_TTL_MS / 1000L).toInt())
+            .toString()
+        writeJsonResponse(out, "200 OK", resp)
+    }
+
+    private fun handlePairStatus(
+        method: String,
+        rawTarget: String,
+        headers: Map<String, String>,
+        out: java.io.OutputStream,
+        isLoopback: Boolean,
+    ) {
+        if (!isLoopback) {
+            writeJsonResponse(out, "403 Forbidden", """{"error":"loopback_only"}""")
+            return
+        }
+        if (method != "GET") {
+            writeJsonResponse(out, "405 Method Not Allowed", """{"error":"method_not_allowed"}""")
+            return
+        }
+        val origin = headers["origin"]?.trim().orEmpty()
+        if (origin.isNotEmpty() && allowedLocalOrigin(origin) == null) {
+            writeJsonResponse(out, "403 Forbidden", """{"error":"forbidden_origin"}""")
+            return
+        }
+        val requestId = extractQueryParam(rawTarget, "id")?.trim().orEmpty()
+        if (requestId.isEmpty()) {
+            writeJsonResponse(out, "400 Bad Request", """{"error":"missing_id"}""")
+            return
+        }
+        val now = clockMs()
+        val respJson: String = synchronized(pairingLock) {
+            pruneExpiredPairingsLocked(now)
+            val entry = pendingPairings[requestId]
+            if (entry == null) {
+                JSONObject().put("status", "expired").toString()
+            } else {
+                when (entry.status) {
+                    "pending" -> {
+                        if (now > entry.expiresAtMs) {
+                            entry.status = "expired"
+                            JSONObject().put("status", "expired").toString()
+                        } else {
+                            JSONObject().put("status", "pending").toString()
+                        }
+                    }
+                    "approved" -> {
+                        val tok = entry.oneTimeToken
+                        if (tok != null) {
+                            entry.oneTimeToken = null
+                            entry.tokenDelivered = true
+                            JSONObject()
+                                .put("status", "approved")
+                                .put("token", tok)
+                                .toString()
+                        } else {
+                            JSONObject().put("status", "approved").toString()
+                        }
+                    }
+                    "denied" -> JSONObject().put("status", "denied").toString()
+                    else -> JSONObject().put("status", "expired").toString()
+                }
+            }
+        }
+        writeJsonResponse(out, "200 OK", respJson)
     }
 
     private fun handleTarkhControlRequest(
@@ -781,17 +1205,37 @@ internal class RemoteBridge(
         rawTarget: String,
         inp: BufferedInputStream,
         client: Socket,
+        isLoopback: Boolean = false,
     ) {
         val out = client.getOutputStream()
         val path = rawTarget.substringBefore('?')
         val (headers, bodyBytes) = readHttpHeadersAndBody(inp)
+        val corsOrigin = if (path.startsWith("/tarkh/pair/")) null else allowedLocalOrigin(headers["origin"])
 
         if (method == "OPTIONS") {
-            writeHttpResponse(out, "204 No Content", "text/plain", ByteArray(0))
+            writeHttpResponse(out, "204 No Content", "text/plain", ByteArray(0), corsOrigin = corsOrigin)
             return
         }
-        if (!isControlAuthorized(headers, rawTarget)) {
-            writeJsonResponse(out, "401 Unauthorized", """{"error":"unauthorized"}""")
+
+        // Unauthenticated loopback-only 1-Tap Pairing endpoints
+        if (path == "/tarkh/pair/request") {
+            handlePairRequest(method, headers, bodyBytes, out, isLoopback)
+            return
+        }
+        if (path == "/tarkh/pair/status") {
+            handlePairStatus(method, rawTarget, headers, out, isLoopback)
+            return
+        }
+
+        // Strict Bearer authentication on ALL other /tarkh/* routes — even on USB-C loopback!
+        val allowQueryKey = (method == "GET" && path == "/tarkh/events")
+        if (!isControlAuthorized(headers, rawTarget, allowQueryKey = allowQueryKey)) {
+            writeJsonResponse(
+                out,
+                "401 Unauthorized",
+                """{"error":"unauthorized"}""",
+                corsOrigin = corsOrigin,
+            )
             return
         }
 
@@ -799,7 +1243,7 @@ internal class RemoteBridge(
             method == "GET" && path == "/tarkh/events" -> {
                 val clientName = extractQueryParam(rawTarget, "client")?.trim()?.takeIf { it.isNotEmpty() }
                     ?: summarizeUserAgent(headers["user-agent"])
-                handleSseStream(client, out, clientName)
+                handleSseStream(client, out, clientName, corsOrigin = corsOrigin)
             }
 
             method == "GET" && path == "/tarkh/control/status" -> {
@@ -808,31 +1252,34 @@ internal class RemoteBridge(
                     .put("ok", true)
                     .put("running", alive)
                     .put("idle", !alive)
-                    .put("deviceName", Build.MODEL)
+                    .put("usbNoAuth", false)
+                    .put("pairingSupported", true)
+                    .put("deviceName", deviceNameProvider())
                     .put("model", if (alive) engineModelAlias else "")
                     .put("enginePort", enginePort)
                     .put("usbPort", usbPort)
                     .put("activeClients", sseClients.size)
+                    .put("pairedClientsCount", pairedStore.list().size)
                     .put("handoffActive", handoffActive.get())
                     .put("handoffSeq", handoffSeq.get())
                     .put("autoUnloadOnExit", autoUnloadOnExit.get())
                     .put("storageMode", "server")
-                writeJsonResponse(out, "200 OK", obj.toString())
+                writeJsonResponse(out, "200 OK", obj.toString(), corsOrigin = corsOrigin)
             }
 
             method == "GET" && path == "/tarkh/models" -> {
                 val json = runCatching { onListModels?.invoke() }.getOrNull()
                     ?: """{"installed":[],"catalog":[],"running":false}"""
-                writeJsonResponse(out, "200 OK", json)
+                writeJsonResponse(out, "200 OK", json, corsOrigin = corsOrigin)
             }
 
             method == "POST" && path == "/tarkh/models/load" -> {
                 val obj = runCatching { JSONObject(String(bodyBytes, Charsets.UTF_8)) }.getOrNull()
                 val modelId = obj?.optString("id", "")?.trim().orEmpty()
-                val ctx = (obj?.optInt("context", 4096) ?: 4096).coerceIn(512, 32768)
+                val ctx = (obj?.optInt("context", 4096) ?: 4096).coerceIn(512, 262144)
                 val codec = obj?.optString("codec", "latin")?.trim()?.ifEmpty { "latin" } ?: "latin"
                 if (modelId.isEmpty() || onLoadModel == null) {
-                    writeJsonResponse(out, "400 Bad Request", """{"ok":false,"error":"missing_model_id"}""")
+                    writeJsonResponse(out, "400 Bad Request", """{"ok":false,"error":"missing_model_id"}""", corsOrigin = corsOrigin)
                 } else {
                     try {
                         val started = onLoadModel!!.invoke(modelId, ctx, codec)
@@ -841,12 +1288,12 @@ internal class RemoteBridge(
                             .put("model", started["model"] ?: engineModelAlias)
                             .put("port", started["port"] ?: enginePort)
                             .put("engine", started["engine"] ?: "quanta_core")
-                        writeJsonResponse(out, "200 OK", resp.toString())
+                        writeJsonResponse(out, "200 OK", resp.toString(), corsOrigin = corsOrigin)
                     } catch (t: Throwable) {
                         val err = JSONObject()
                             .put("ok", false)
                             .put("error", t.message ?: t.toString())
-                        writeJsonResponse(out, "500 Internal Server Error", err.toString())
+                        writeJsonResponse(out, "500 Internal Server Error", err.toString(), corsOrigin = corsOrigin)
                     }
                 }
             }
@@ -856,18 +1303,19 @@ internal class RemoteBridge(
                 val url = obj?.optString("url", "")?.trim().orEmpty()
                 val fileName = obj?.optString("fileName", "")?.trim().orEmpty()
                 if (!url.startsWith("https://huggingface.co/") || fileName.isEmpty() || onDownloadModel == null) {
-                    writeJsonResponse(out, "400 Bad Request", """{"ok":false,"error":"invalid_download_request"}""")
+                    writeJsonResponse(out, "400 Bad Request", """{"ok":false,"error":"invalid_download_request"}""", corsOrigin = corsOrigin)
                 } else {
                     try {
                         val res = onDownloadModel!!.invoke(url, fileName)
                         val resp = JSONObject()
                         for ((k, v) in res) resp.put(k, v)
-                        writeJsonResponse(out, "200 OK", resp.toString())
+                        writeJsonResponse(out, "200 OK", resp.toString(), corsOrigin = corsOrigin)
                     } catch (t: Throwable) {
                         writeJsonResponse(
                             out,
                             "500 Internal Server Error",
                             JSONObject().put("ok", false).put("error", t.message ?: t.toString()).toString(),
+                            corsOrigin = corsOrigin,
                         )
                     }
                 }
@@ -875,13 +1323,13 @@ internal class RemoteBridge(
 
             method == "DELETE" && path == "/tarkh/models/download" -> {
                 val cancelled = runCatching { onCancelDownload?.invoke() ?: false }.getOrDefault(false)
-                writeJsonResponse(out, "200 OK", JSONObject().put("ok", true).put("cancelled", cancelled).toString())
+                writeJsonResponse(out, "200 OK", JSONObject().put("ok", true).put("cancelled", cancelled).toString(), corsOrigin = corsOrigin)
             }
 
             method == "POST" && path == "/tarkh/control/shutdown" -> {
                 cancelPendingUnload()
                 handoffActive.set(false)
-                writeJsonResponse(out, "200 OK", """{"ok":true,"status":"unloading"}""")
+                writeJsonResponse(out, "200 OK", """{"ok":true,"status":"unloading"}""", corsOrigin = corsOrigin)
                 broadcastSse("shutdown", JSONObject().put("reason", "remote_user").toString())
                 pool.execute {
                     runCatching { Thread.sleep(150) }
@@ -899,6 +1347,7 @@ internal class RemoteBridge(
                         .put("autoUnloadOnExit", autoUnloadOnExit.get())
                         .put("graceSeconds", grace)
                         .toString(),
+                    corsOrigin = corsOrigin,
                 )
                 if (autoUnloadOnExit.get()) {
                     scheduleGraceUnload("web_closed", grace)
@@ -913,11 +1362,12 @@ internal class RemoteBridge(
                     out,
                     "200 OK",
                     JSONObject().put("ok", true).put("autoUnloadOnExit", enabled).toString(),
+                    corsOrigin = corsOrigin,
                 )
             }
 
             method == "GET" && path == "/tarkh/sessions" -> {
-                writeJsonResponse(out, "200 OK", loadServerSessionsJson())
+                writeJsonResponse(out, "200 OK", loadServerSessionsJson(), corsOrigin = corsOrigin)
             }
 
             (method == "PUT" || method == "POST") && path == "/tarkh/sessions" -> {
@@ -927,6 +1377,7 @@ internal class RemoteBridge(
                     out,
                     "200 OK",
                     JSONObject().put("ok", true).put("count", count).toString(),
+                    corsOrigin = corsOrigin,
                 )
             }
 
@@ -938,11 +1389,12 @@ internal class RemoteBridge(
                     out,
                     "200 OK",
                     JSONObject().put("ok", true).put("count", count).toString(),
+                    corsOrigin = corsOrigin,
                 )
             }
 
             else -> {
-                writeJsonResponse(out, "404 Not Found", """{"error":"not_found"}""")
+                writeJsonResponse(out, "404 Not Found", """{"error":"not_found"}""", corsOrigin = corsOrigin)
             }
         }
     }
@@ -966,15 +1418,20 @@ internal class RemoteBridge(
         client: Socket,
         out: java.io.OutputStream,
         clientName: String? = null,
+        corsOrigin: String? = null,
     ) {
-        val sseHeaders = (
-            "HTTP/1.1 200 OK\r\n" +
-                "Content-Type: text/event-stream; charset=utf-8\r\n" +
-                "Cache-Control: no-cache, no-store\r\n" +
-                "Connection: keep-alive\r\n" +
-                "X-Accel-Buffering: no\r\n" +
-                "Access-Control-Allow-Origin: *\r\n\r\n"
-            ).toByteArray(Charsets.US_ASCII)
+        val sseHeaders = buildString {
+            append("HTTP/1.1 200 OK\r\n")
+            append("Content-Type: text/event-stream; charset=utf-8\r\n")
+            append("Cache-Control: no-cache, no-store\r\n")
+            append("Connection: keep-alive\r\n")
+            append("X-Accel-Buffering: no\r\n")
+            if (corsOrigin != null) {
+                append("Access-Control-Allow-Origin: ").append(corsOrigin).append("\r\n")
+                append("Vary: Origin\r\n")
+            }
+            append("\r\n")
+        }.toByteArray(Charsets.US_ASCII)
         out.write(sseHeaders)
         out.flush()
 
@@ -989,7 +1446,7 @@ internal class RemoteBridge(
 
         try {
             val ready = JSONObject()
-                .put("deviceName", Build.MODEL)
+                .put("deviceName", deviceNameProvider())
                 .put("model", engineModelAlias)
                 .put("autoUnloadOnExit", autoUnloadOnExit.get())
                 .put("handoffActive", handoffActive.get())
@@ -998,7 +1455,7 @@ internal class RemoteBridge(
             if (!entry.sendEvent("ready", ready)) return
 
             val latest = handoffPayloadJson
-            val ageMs = System.currentTimeMillis() - handoffTimestampMs
+            val ageMs = clockMs() - handoffTimestampMs
             if (handoffActive.get() && latest != null && ageMs < 180_000L) {
                 if (!entry.sendEvent("handoff", latest)) return
             }
@@ -1031,6 +1488,22 @@ internal class RemoteBridge(
         }.getOrDefault("[]")
     }
 
+    private fun writeSessionsFileAtomic(json: String): Boolean {
+        val tmp = File(sessionsFile.parentFile, "${sessionsFile.name}.tmp")
+        return try {
+            tmp.writeText(json, Charsets.UTF_8)
+            if (!tmp.renameTo(sessionsFile)) {
+                runCatching { tmp.delete() }
+                false
+            } else {
+                true
+            }
+        } catch (_: Throwable) {
+            runCatching { tmp.delete() }
+            false
+        }
+    }
+
     private fun upsertServerSession(rawJson: String): Int = synchronized(sessionFileLock) {
         val incoming = runCatching { JSONObject(rawJson) }.getOrNull() ?: return 0
         val id = incoming.optString("id", "").trim()
@@ -1041,13 +1514,11 @@ internal class RemoteBridge(
             val obj = existing.optJSONObject(i) ?: continue
             if (obj.optString("id") != id) list.add(obj)
         }
-        incoming.put("updatedAt", System.currentTimeMillis())
+        incoming.put("updatedAt", clockMs())
         list.add(0, incoming)
         val capped = JSONArray()
         for (item in list.take(50)) capped.put(item)
-        val tmp = File(sessionsFile.parentFile, "${sessionsFile.name}.tmp")
-        tmp.writeText(capped.toString(), Charsets.UTF_8)
-        tmp.renameTo(sessionsFile)
+        if (!writeSessionsFileAtomic(capped.toString())) return existing.length()
         capped.length()
     }
 
@@ -1058,9 +1529,7 @@ internal class RemoteBridge(
             val obj = existing.optJSONObject(i) ?: continue
             if (obj.optString("id") != id) kept.put(obj)
         }
-        val tmp = File(sessionsFile.parentFile, "${sessionsFile.name}.tmp")
-        tmp.writeText(kept.toString(), Charsets.UTF_8)
-        tmp.renameTo(sessionsFile)
+        if (!writeSessionsFileAtomic(kept.toString())) return existing.length()
         kept.length()
     }
 
@@ -1082,13 +1551,33 @@ internal class RemoteBridge(
         inp: BufferedInputStream,
         out: java.io.OutputStream,
     ): Boolean {
+        val ctx = context ?: return false
         val parts = requestLine.split(' ')
-        if (parts.size < 2 || parts[0] != "GET") return false
+        if (parts.size < 2) return false
+        val method = parts[0].uppercase()
+        if (method != "GET" && method != "HEAD") return false
         val path = parts[1].substringBefore('?')
-        val (contentType, payload) = when (path) {
-            "/", "/index.html" -> "text/html; charset=utf-8" to TarkhWebApp.indexHtmlBytes(context)
-            "/manifest.webmanifest" ->
-                "application/manifest+json; charset=utf-8" to TarkhWebApp.MANIFEST_JSON.toByteArray(Charsets.UTF_8)
+        val (contentType, payload, cacheHeader) = when (path) {
+            "/", "/index.html" -> Triple(
+                "text/html; charset=utf-8",
+                TarkhWebApp.indexHtmlBytes(ctx),
+                "no-store",
+            )
+            "/manifest.webmanifest" -> Triple(
+                "application/manifest+json; charset=utf-8",
+                TarkhWebApp.MANIFEST_JSON.toByteArray(Charsets.UTF_8),
+                "no-store",
+            )
+            "/favicon.svg" -> Triple(
+                "image/svg+xml; charset=utf-8",
+                TarkhWebApp.faviconSvgBytes(),
+                "public, max-age=3600",
+            )
+            "/favicon.png", "/favicon.ico", "/apple-touch-icon.png" -> Triple(
+                "image/png",
+                TarkhWebApp.faviconPngBytes(ctx),
+                "public, max-age=3600",
+            )
             else -> return false
         }
         // Drain incoming HTTP request headers cleanly to avoid kernel TCP RST on close.
@@ -1097,11 +1586,13 @@ internal class RemoteBridge(
             "HTTP/1.1 200 OK\r\n" +
                 "Content-Type: $contentType\r\n" +
                 "Content-Length: ${payload.size}\r\n" +
-                "Cache-Control: no-store\r\n" +
+                "Cache-Control: $cacheHeader\r\n" +
                 "Connection: close\r\n\r\n"
             ).toByteArray(Charsets.US_ASCII)
         out.write(headers)
-        out.write(payload)
+        if (method != "HEAD") {
+            out.write(payload)
+        }
         out.flush()
         return true
     }
@@ -1211,8 +1702,9 @@ internal class RemoteBridge(
      */
     @SuppressLint("MissingPermission")
     private fun startBleL2capLocked(adapter: BluetoothAdapter) {
+        val ctx = context ?: return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
-        val mgr = context.getSystemService(BluetoothManager::class.java) ?: return
+        val mgr = ctx.getSystemService(BluetoothManager::class.java) ?: return
         runCatching {
             val l2Server = runCatching {
                 adapter.listenUsingInsecureL2capChannel()
@@ -1248,7 +1740,7 @@ internal class RemoteBridge(
                     }
                 }
             }
-            val gatt = mgr.openGattServer(context, gattCb)
+            val gatt = mgr.openGattServer(ctx, gattCb)
             if (gatt != null) {
                 val service = BluetoothGattService(BT_BLE_SERVICE_UUID, BluetoothGattService.SERVICE_TYPE_PRIMARY)
                 val psmChar = BluetoothGattCharacteristic(
@@ -1288,7 +1780,7 @@ internal class RemoteBridge(
 
     @SuppressLint("MissingPermission")
     private fun bluetoothAdapter(): BluetoothAdapter? =
-        context.getSystemService(BluetoothManager::class.java)?.adapter
+        context?.getSystemService(BluetoothManager::class.java)?.adapter
 
     private fun refreshBtPeerName() {
         val names = btActiveSockets.values.filter { it.isNotBlank() }.distinct()
@@ -1570,11 +2062,13 @@ internal class RemoteBridge(
         val adapter = runCatching { bluetoothAdapter() }.getOrNull()
         val btSupported = adapter != null
         val btOn = runCatching { adapter?.isEnabled == true }.getOrDefault(false)
+        val devName = deviceNameProvider()
         val btDeviceName = if (hasBluetoothPermission()) {
-            runCatching { adapter?.name }.getOrNull() ?: Build.MODEL
+            runCatching { adapter?.name }.getOrNull() ?: devName
         } else {
-            Build.MODEL
+            devName
         }
+        val paired = pairedStore.list()
         return mapOf(
             "enginePort" to enginePort,
             "usbPort" to usbPort,
@@ -1601,6 +2095,8 @@ internal class RemoteBridge(
             "lastClientName" to lastConnectedClientName,
             "handoffSeq" to handoffSeq.get(),
             "autoUnloadOnExit" to autoUnloadOnExit.get(),
+            "pairedClientsCount" to paired.size,
+            "pairedClients" to paired.map { it.toPublicMap() },
         )
     }
 }

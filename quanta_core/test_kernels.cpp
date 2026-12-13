@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #include "batch_kernels.hpp"
 #include "bpe.hpp"
 #include "http_server.hpp"
@@ -6,6 +7,8 @@
 #include "kv_store.hpp"
 #include "minicpm5.hpp"
 #include "speculate.hpp"
+#include "tarkh_cli.hpp"
+#include "tarkh_telemetry.hpp"
 
 #include <cassert>
 #include <cmath>
@@ -354,7 +357,7 @@ int main() {
         }
     }
 
-    // 11) Wave 8: Test Strata-style O(1) SuffixDrafterV5 (Wide-32, adaptive depth, 2-gram fallback, reset)
+    // 11) Wave 8: Test O(1) SuffixDrafterV5 (Wide-32, adaptive depth, 2-gram fallback, reset)
     {
         qc::SuffixDrafterV5 suf;
         std::vector<int32_t> hist;
@@ -1943,6 +1946,558 @@ int main() {
             return 1;
         }
         std::printf("  [35] v4.1 Hoisted-Pairs/Blk & B=1..35 (bn==1!) PASS (q40=%.2e q4k=%.2e q6k=%.2e)\n", max_d40, max_d4k, max_d6k);
+    }
+
+    // [36] Tarkh v7.0: 4D-VQ256 (1 KB INT8 LUT) unpacked 8r/4r/tail + packed 4r + batched B=1..8 exact parity!
+    {
+        for (int c = 0; c < 128; ++c) {
+            for (int d = 0; d < 4; ++d) {
+                if (qc::kVq256_4D_I8[c][d] != -qc::kVq256_4D_I8[c + 128][d]) {
+                    std::fprintf(stderr, "4D-VQ256 antipodal check failed at c=%d d=%d\n", c, d);
+                    return 1;
+                }
+            }
+        }
+        const int M = 27, Mp = 24, K = 512;
+        const int nb = K / 64;
+        const size_t rs = static_cast<size_t>(nb) * sizeof(qc::BlockQ2_0);
+        std::vector<uint8_t> raw(static_cast<size_t>(M) * rs);
+        auto * blks = reinterpret_cast<qc::BlockQ2_0 *>(raw.data());
+        for (int r = 0; r < M; ++r) {
+            for (int b = 0; b < nb; ++b) {
+                auto & bk = blks[r * nb + b];
+                bk.d = qc::fp32_to_fp16(0.04f + 0.005f * static_cast<float>((r + b) % 7));
+                for (int j = 0; j < 16; ++j) bk.qs[j] = static_cast<uint8_t>((r * 37 + b * 19 + j * 13) & 0xFFu);
+            }
+        }
+        // Packed 4-row copy for first Mp=24 rows
+        std::vector<uint8_t> packed_buf(raw.begin(), raw.begin() + static_cast<size_t>(Mp) * rs);
+        qc::pack_q2_0_to_4r_inplace(packed_buf.data(), Mp, K);
+        qc::PackedQ4_0 pk;
+        pk.attach_external(packed_buf.data(), Mp, K, 64);
+
+        const int test_Bs[] = {1, 2, 3, 4, 5, 8};
+        constexpr int kMaxB = 8;
+        std::vector<std::vector<qc::BlockQ8_0>> xq8(kMaxB, std::vector<qc::BlockQ8_0>(static_cast<size_t>(K / 32)));
+        std::vector<const qc::BlockQ8_0 *> xq8p(kMaxB);
+        for (int b = 0; b < kMaxB; ++b) {
+            std::vector<float> xf(static_cast<size_t>(K));
+            for (int j = 0; j < K; ++j) xf[static_cast<size_t>(j)] = std::sin(0.031f * j + 0.41f * b);
+            qc::quantize_q8_0(xf.data(), xq8[b].data(), K);
+            xq8p[b] = xq8[b].data();
+        }
+        // Reference float32 computation from exact BlockQ2_0 + kVq256_4D_I8 + BlockQ8_0
+        std::vector<std::vector<float>> ref(kMaxB, std::vector<float>(M, 0.0f));
+        for (int b = 0; b < kMaxB; ++b) {
+            for (int r = 0; r < M; ++r) {
+                double acc = 0.0;
+                for (int i = 0; i < nb; ++i) {
+                    const auto & bk = blks[r * nb + i];
+                    const double dx = qc::fp16_to_fp32(bk.d);
+                    for (int h = 0; h < 2; ++h) {
+                        const auto & yb = xq8[b][2 * i + h];
+                        const double dy = qc::fp16_to_fp32(yb.d);
+                        int32_t s = 0;
+                        for (int j = 0; j < 8; ++j) {
+                            const int8_t * c = qc::kVq256_4D_I8[bk.qs[h * 8 + j]];
+                            for (int q = 0; q < 4; ++q) s += int32_t(c[q]) * int32_t(yb.qs[j * 4 + q]);
+                        }
+                        acc += dx * dy * static_cast<double>(s);
+                    }
+                }
+                ref[b][r] = static_cast<float>(acc * qc::kVq256_4D_InvI8Scale);
+            }
+        }
+        float max_d_unp = 0.0f, max_d_pk = 0.0f;
+        for (int B : test_Bs) {
+            std::vector<std::vector<float>> out_u(B, std::vector<float>(M, 0.0f));
+            std::vector<std::vector<float>> out_p(B, std::vector<float>(Mp, 0.0f));
+            std::vector<float *> pu(B), pp(B);
+            for (int b = 0; b < B; ++b) { pu[b] = out_u[b].data(); pp[b] = out_p[b].data(); }
+            qc::matvec_q2_0_vq256_4d_q8_batch(raw.data(), rs, K, 0, M, xq8p.data(), B, pu.data());
+            qc::matvec_packed_q2_0_vq256_4d_q8_batch(pk, 0, Mp, xq8p.data(), B, pp.data());
+            for (int b = 0; b < B; ++b) {
+                for (int r = 0; r < M; ++r)  max_d_unp = std::max(max_d_unp, std::fabs(ref[b][r] - out_u[b][r]));
+                for (int r = 0; r < Mp; ++r) max_d_pk  = std::max(max_d_pk,  std::fabs(ref[b][r] - out_p[b][r]));
+            }
+        }
+        if (max_d_unp > 1e-4f || max_d_pk > 1e-4f) {
+            std::fprintf(stderr, "4D-VQ256 parity mismatch: unp=%.6f pk=%.6f\n", max_d_unp, max_d_pk);
+            return 1;
+        }
+        std::printf("  [36] v7.0 Had-4D-VQ256 (1 KB LUT, 8r/4r/tail + packed + B=1..8) PASS (unp=%.2e pk=%.2e)\n", max_d_unp, max_d_pk);
+    }
+
+    // [37] Tarkh v7.0: Multilingual-Safe Top-P Pinned + Unbiased-Weight Hot-Bias Router invariants!
+    {
+        const int E = 256, K = 8;
+        std::vector<float> logits(E), probs(E);
+        for (int e = 0; e < E; ++e) logits[e] = -3.0f + 0.01f * static_cast<float>(e);
+        // Make non-resident experts 7 and 42 the true Top-2, while resident experts 100..115 sit slightly below
+        logits[7]  = 5.00f; // Cold Top-1
+        logits[42] = 4.80f; // Cold Top-2
+        logits[10] = 4.60f; // Cold #3
+        logits[11] = 4.55f; // Cold #4
+        for (int e = 100; e < 110; ++e) logits[e] = 4.40f - 0.02f * static_cast<float>(e - 100); // Resident!
+        float mx = *std::max_element(logits.begin(), logits.end());
+        float se = 0.0f;
+        for (int e = 0; e < E; ++e) { probs[e] = std::exp(logits[e] - mx); se += probs[e]; }
+        for (int e = 0; e < E; ++e) probs[e] /= se;
+
+        auto is_res = [](int e) { return e >= 100 && e < 110; };
+        int top_e[8]; float top_w[8];
+        qc::select_topk_pinned_unbiased_scores(logits.data(), probs.data(), E, K, 0.60f, 2, is_res, top_e, top_w, true);
+        // Invariant 1: Cold Top-2 (7 and 42) MUST be pinned in slots 0 and 1 even though resident 100 has 4.40+0.60=5.00!
+        if (top_e[0] != 7 || top_e[1] != 42) {
+            std::fprintf(stderr, "Pinned Top-2 violated: got (%d, %d) expected (7, 42)\n", top_e[0], top_e[1]);
+            return 1;
+        }
+        // Invariant 2: Resident experts 100..105 MUST fill tail slots 2..7 (4.40+0.60 > 4.60)
+        for (int k = 2; k < K; ++k) {
+            if (!is_res(top_e[k])) {
+                std::fprintf(stderr, "Expected resident expert in tail slot %d, got %d\n", k, top_e[k]);
+                return 1;
+            }
+        }
+        // Invariant 3: Weights MUST equal exact unbiased softmax renormalized (ZERO exp(+hb) distortion!)
+        float wsum = 0.0f;
+        for (int k = 0; k < K; ++k) wsum += probs[top_e[k]];
+        float max_werr = 0.0f;
+        for (int k = 0; k < K; ++k) max_werr = std::max(max_werr, std::fabs(top_w[k] - probs[top_e[k]] / wsum));
+        if (max_werr > 1e-6f) {
+            std::fprintf(stderr, "Unbiased router weight error=%.6e\n", max_werr);
+            return 1;
+        }
+        std::printf("  [37] v7.0 Top-P Pinned + Unbiased-Weight Hot-Bias Router PASS (max_werr=%.2e)\n", max_werr);
+    }
+
+    // [38] Tarkh v7.0: DenseLoraPair (Q8_0 transposed ~14 MiB layout + F16 + F32 + Batch) parity!
+    {
+        const int in_d = 256, out_d = 128, R = 16;
+        std::vector<float> a_f32(static_cast<size_t>(R) * in_d);
+        std::vector<float> bt_f32(static_cast<size_t>(R) * out_d); // [R, out_d]
+        std::vector<float> b_f32(static_cast<size_t>(out_d) * R);  // [out_d, R]
+        for (int r = 0; r < R; ++r) {
+            for (int i = 0; i < in_d; ++i)  a_f32[r * in_d + i]  = 0.1f * std::sin(0.13f * i + 0.7f * r);
+            for (int o = 0; o < out_d; ++o) {
+                const float v = 0.1f * std::cos(0.11f * o + 0.5f * r);
+                bt_f32[r * out_d + o] = v;
+                b_f32[o * R + r] = v;
+            }
+        }
+        std::vector<qc::BlockQ8_0> a_q8(static_cast<size_t>(R) * (in_d / 32));
+        std::vector<qc::BlockQ8_0> bt_q8(static_cast<size_t>(R) * (out_d / 32));
+        for (int r = 0; r < R; ++r) {
+            qc::quantize_q8_0(a_f32.data() + r * in_d, a_q8.data() + r * (in_d / 32), in_d);
+            qc::quantize_q8_0(bt_f32.data() + r * out_d, bt_q8.data() + r * (out_d / 32), out_d);
+        }
+        std::vector<uint16_t> a_f16(a_f32.size()), b_f16(b_f32.size());
+        for (size_t i = 0; i < a_f32.size(); ++i) a_f16[i] = qc::fp32_to_fp16(a_f32[i]);
+        for (size_t i = 0; i < b_f32.size(); ++i) b_f16[i] = qc::fp32_to_fp16(b_f32[i]);
+
+        qc::TensorInfo ta_f32{}, tb_f32{}, ta_f16{}, tb_f16{}, ta_q8{}, tbt_q8{};
+        ta_f32.type = qc::TensorType::F32; ta_f32.ne[0] = in_d;  ta_f32.ne[1] = R;     ta_f32.data = reinterpret_cast<const uint8_t *>(a_f32.data());
+        tb_f32.type = qc::TensorType::F32; tb_f32.ne[0] = R;     tb_f32.ne[1] = out_d; tb_f32.data = reinterpret_cast<const uint8_t *>(b_f32.data());
+        ta_f16.type = qc::TensorType::F16; ta_f16.ne[0] = in_d;  ta_f16.ne[1] = R;     ta_f16.data = reinterpret_cast<const uint8_t *>(a_f16.data());
+        tb_f16.type = qc::TensorType::F16; tb_f16.ne[0] = R;     tb_f16.ne[1] = out_d; tb_f16.data = reinterpret_cast<const uint8_t *>(b_f16.data());
+        ta_q8.type  = qc::TensorType::Q8_0; ta_q8.ne[0] = in_d;  ta_q8.ne[1] = R;     ta_q8.data  = reinterpret_cast<const uint8_t *>(a_q8.data());
+        tbt_q8.type = qc::TensorType::Q8_0; tbt_q8.ne[0] = out_d; tbt_q8.ne[1] = R;   tbt_q8.data = reinterpret_cast<const uint8_t *>(bt_q8.data());
+
+        qc::DenseLoraPair lp_f32{&ta_f32, &tb_f32, R, false};
+        qc::DenseLoraPair lp_f16{&ta_f16, &tb_f16, R, false};
+        qc::DenseLoraPair lp_q8 {&ta_q8,  &tbt_q8, R, true};
+
+        std::vector<float> x(in_d), y_ref(out_d, 1.0f), y_f32(out_d, 1.0f), y_f16(out_d, 1.0f), y_q8(out_d, 1.0f);
+        for (int i = 0; i < in_d; ++i) x[i] = std::sin(0.07f * i);
+        for (int o = 0; o < out_d; ++o) {
+            float acc = 0.0f;
+            for (int r = 0; r < R; ++r) {
+                float d = 0.0f;
+                for (int i = 0; i < in_d; ++i) d += a_f32[r * in_d + i] * x[i];
+                acc += b_f32[o * R + r] * d;
+            }
+            y_ref[o] += acc;
+        }
+        qc::apply_dense_lora(lp_f32, x.data(), nullptr, in_d, y_f32.data(), out_d);
+        qc::apply_dense_lora(lp_f16, x.data(), nullptr, in_d, y_f16.data(), out_d);
+        qc::apply_dense_lora(lp_q8,  x.data(), nullptr, in_d, y_q8.data(),  out_d);
+        float ef32 = 0.0f, ef16 = 0.0f, eq8 = 0.0f;
+        for (int o = 0; o < out_d; ++o) {
+            ef32 = std::max(ef32, std::fabs(y_ref[o] - y_f32[o]));
+            ef16 = std::max(ef16, std::fabs(y_ref[o] - y_f16[o]));
+            eq8  = std::max(eq8,  std::fabs(y_ref[o] - y_q8[o]));
+        }
+        if (ef32 > 1e-5f || ef16 > 5e-3f || eq8 > 2e-2f) {
+            std::fprintf(stderr, "DenseLoraPair mismatch: f32=%.2e f16=%.2e q8=%.2e\n", ef32, ef16, eq8);
+            return 1;
+        }
+        std::printf("  [38] v7.0 DenseLoraPair (F32/F16/Q8_0-Transposed) PASS (f32=%.2e f16=%.2e q8=%.2e)\n", ef32, ef16, eq8);
+    }
+
+    // [39] Tarkh Hardware Telemetry & Sensor Parsing (ISA, /proc/meminfo, RSS, thermal zones, battery/RAPL power)
+    {
+        const std::string isa = qc::active_isa();
+        const std::string sisa = qc::short_isa();
+        assert(!isa.empty() && !sisa.empty());
+
+        uint64_t mt = 0, ma = 0, st = 0, su = 0;
+        const std::string sample_meminfo =
+            "MemTotal:       16384000 kB\n"
+            "MemFree:         2048000 kB\n"
+            "MemAvailable:    8192000 kB\n"
+            "SwapTotal:       4096000 kB\n"
+            "SwapFree:        3072000 kB\n";
+        qc::parse_meminfo_text(sample_meminfo, mt, ma, st, su);
+        assert(mt == 16000 && ma == 8000 && st == 4000 && su == 1000);
+
+        const std::string sample_status =
+            "Name:\tquanta_core\n"
+            "VmSize:\t 4194304 kB\n"
+            "VmRSS:\t 2516582 kB\n";
+        const double rss = qc::parse_proc_status_rss_mib(sample_status);
+        assert(near(static_cast<float>(rss), 2457.6f, 0.2f));
+
+        assert(near(static_cast<float>(qc::normalize_temp_c(61200)), 61.2f, 1e-3f));
+        assert(near(static_cast<float>(qc::normalize_temp_c(585)), 58.5f, 1e-3f));
+        assert(near(static_cast<float>(qc::normalize_temp_c(49)), 49.0f, 1e-3f));
+        assert(qc::normalize_temp_c(-100) < 0.0);
+        assert(qc::normalize_temp_c(0) < 0.0);
+        assert(qc::normalize_temp_c(300000) < 0.0);
+
+        assert(qc::is_cpu_thermal_zone_type("cpu-0-0-usr"));
+        assert(qc::is_cpu_thermal_zone_type("k10temp"));
+        assert(qc::is_cpu_thermal_zone_type("tsens_tz_sensor1"));
+        assert(qc::is_ignored_thermal_zone_type("battery"));
+        assert(qc::is_ignored_thermal_zone_type("nvme"));
+
+        // Qualcomm uV/uA & OEM mV/mA battery power parsing
+        const double w_qcom = qc::compute_battery_power_w(4100000.0, -950000.0);
+        assert(near(static_cast<float>(w_qcom), 3.895f, 1e-3f));
+        const double w_ma = qc::compute_battery_power_w(4000.0, 1000.0);
+        assert(near(static_cast<float>(w_ma), 4.0f, 1e-3f));
+        assert(qc::compute_battery_power_w(0.0, 500000.0) < 0.0);
+
+        // Intel/AMD RAPL power delta + wraparound handling
+        const double w_rapl = qc::compute_rapl_power_w(1000000ULL, 11000000ULL, 100000000ULL, 0.5);
+        assert(near(static_cast<float>(w_rapl), 20.0f, 1e-3f));
+        const double w_wrap = qc::compute_rapl_power_w(95000000ULL, 5000000ULL, 100000000ULL, 0.5);
+        assert(near(static_cast<float>(w_wrap), 20.0f, 1e-3f));
+
+        // Live host hardware telemetry sanity check
+        const auto hw = qc::read_hardware_telemetry(false);
+        assert(!hw.soc_name.empty());
+        assert(hw.total_cpus >= 1 && hw.fast_cpus >= 1);
+        assert(hw.mem_total_mib > 0 && hw.mem_avail_mib > 0);
+        assert(hw.rss_mib > 0.0);
+        std::printf("  [39] Tarkh Telemetry & Sensor Parsing PASS (isa=%s, soc=\"%s\", rss=%.1f MiB, temp=%.1f C)\n",
+                    hw.isa.c_str(), hw.soc_name.c_str(), hw.rss_mib, hw.temp_c);
+    }
+
+    // [40] Tarkh Power Mode Mapping & 3-Point Efficiency Knee Math
+    {
+        const auto p_eco4 = qc::resolve_power_mode("eco", 4);
+        assert(p_eco4.mode == "eco" && p_eco4.threads == 2 && p_eco4.duty_pct == 75);
+        const auto p_sw4 = qc::resolve_power_mode("sweetspot", 4);
+        assert(p_sw4.mode == "sweetspot" && p_sw4.threads == 4 && p_sw4.duty_pct == 85);
+        const auto p_max4 = qc::resolve_power_mode("max", 4);
+        assert(p_max4.mode == "max" && p_max4.threads == 4 && p_max4.duty_pct == 100);
+
+        const auto p_eco8 = qc::resolve_power_mode("eco", 8);
+        assert(p_eco8.threads == 5 && p_eco8.duty_pct == 75);
+        const auto p_sw8 = qc::resolve_power_mode("sweetspot", 8);
+        assert(p_sw8.threads == 7 && p_sw8.duty_pct == 85);
+
+        const double pr100 = qc::estimate_relative_power(4, 4, 100);
+        const double pr85  = qc::estimate_relative_power(3, 4, 85);
+        const double pr70  = qc::estimate_relative_power(3, 4, 70);
+        assert(near(static_cast<float>(pr100), 1.0f, 1e-5f));
+        assert(pr85 < pr100 && pr70 < pr85 && pr70 > 0.2);
+
+        // Realistic DRAM-saturated mobile 4-core sweep: 3T@85% beats 4T@100% on GB/s/W!
+        std::vector<qc::EfficiencyPoint> pts = {
+            {4, 100, 30.0, pr100, 0.0},
+            {3,  85, 24.5, pr85,  0.0},
+            {3,  70, 20.0, pr70,  0.0}
+        };
+        const auto knee_cool = qc::select_efficiency_knee(pts, 40.0, 5.0);
+        assert(knee_cool.curve.size() == 3);
+        assert(knee_cool.curve[1].gbs_per_w > knee_cool.curve[0].gbs_per_w);
+        assert(knee_cool.knee_duty_pct < 100);
+        assert(knee_cool.recommend_power_mode == "sweetspot" || knee_cool.recommend_power_mode == "eco");
+
+        // Overheated SoC (>65 C) always recommends eco mode
+        const auto knee_hot = qc::select_efficiency_knee(pts, 68.5, 5.0);
+        assert(knee_hot.recommend_power_mode == "eco");
+        std::printf("  [40] Tarkh Efficiency Knee & Power Mode Math PASS (knee=%dT@%d%%, cool=%s, hot=%s)\n",
+                    knee_cool.knee_threads, knee_cool.knee_duty_pct,
+                    knee_cool.recommend_power_mode.c_str(), knee_hot.recommend_power_mode.c_str());
+    }
+
+    // [41] Tarkh PowerGovernor Micro-Pacing, Thermal Guard, Dynamic ThreadPool & CLI HUD Format
+    {
+        // Zero-overhead fast path + exact pacing duration math
+        assert(qc::PowerGovernor::compute_sleep_us(10000, 100) == 0);
+        assert(qc::PowerGovernor::compute_sleep_us(10000, 75) == 3333);
+        assert(qc::PowerGovernor::compute_sleep_us(10000, 50) == 10000);
+        assert(qc::PowerGovernor::compute_sleep_us(500000, 30) == 250000); // safe cap
+
+        // Thermal throttle guard
+        assert(qc::PowerGovernor::compute_thermal_duty_pct(100, 42.0, 45.0f) == 100);
+        assert(qc::PowerGovernor::compute_thermal_duty_pct(100, 47.0, 45.0f) == 84);
+        assert(qc::PowerGovernor::compute_thermal_duty_pct(100, 70.0, 45.0f) == 30);
+
+        qc::ThreadPool pool(std::min(4, std::max(1, static_cast<int>(std::thread::hardware_concurrency()))));
+        // Verify dynamic set_active_threads down & up without races or stale work
+        const int max_t = pool.max_threads();
+        for (int target_t : {max_t, 1, std::max(1, max_t / 2), max_t}) {
+            pool.set_active_threads(target_t);
+            assert(pool.n_threads() == target_t);
+            std::vector<int> marks(1024, 0);
+            pool.begin_active();
+            pool.parallel_steal(1024, 32, [&](int r0, int r1) {
+                for (int i = r0; i < r1; ++i) marks[static_cast<size_t>(i)] += 1;
+            });
+            pool.end_active();
+            for (int v : marks) assert(v == 1);
+        }
+
+        // Disabled governor: 0 sleep
+        qc::PowerGovernor gov_off(100, 0.0f, &pool);
+        assert(!gov_off.enabled());
+        gov_off.begin_step();
+        gov_off.end_step();
+        assert(gov_off.total_sleep_us() == 0);
+
+        // Active governor: paces cleanly with ThreadPool C-state pause
+        qc::PowerGovernor gov_on(75, 0.0f, &pool);
+        assert(gov_on.enabled());
+        pool.begin_active();
+        gov_on.begin_step();
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+        gov_on.end_step();
+        pool.end_active();
+        assert(gov_on.total_sleep_us() >= 500);
+
+        // Swiss-monochrome CLI HUD formatting exactness
+        qc::TurnHudStats hs;
+        hs.pp_tps = 18.4; hs.pp_tokens = 96;
+        hs.tg_tps = 9.2;  hs.tg_tokens = 240;
+        hs.kv_used = 336; hs.kv_max = 4096; hs.kv_k8v4 = true;
+        hs.spec_accepted = 642; hs.spec_drafted = 1000; hs.spec_tau = 3.8;
+        hs.threads = 4; hs.duty_pct = 100; hs.isa_short = "i8mm";
+        hs.temp_c = 61.2; hs.power_w = 3.8; hs.rss_mib = 2457.6;
+        const std::string hud = qc::format_hud_line(hs, /*use_ansi=*/false);
+        const std::string expected_hud =
+            "[pp: 18.4 t/s (96 tok) \xC2\xB7 tg: 9.2 t/s (240 tok) \xC2\xB7 kv: 336/4096 (K8V4) \xC2\xB7 "
+            "spec: 64.2% (3.8x) \xC2\xB7 4T i8mm \xC2\xB7 61.2\xC2\xB0" "C \xC2\xB7 3.8W \xC2\xB7 2.42 t/s/W \xC2\xB7 rss: 2.4 GiB]";
+        if (hud != expected_hud) {
+            std::fprintf(stderr, "HUD mismatch!\n  got: %s\n  exp: %s\n", hud.c_str(), expected_hud.c_str());
+            return 1;
+        }
+        std::printf("  [41] Tarkh PowerGovernor + Thermal Guard + Dynamic Pool + HUD PASS (slept=%lld us)\n",
+                    static_cast<long long>(gov_on.total_sleep_us()));
+    }
+
+    // [42] Anti-Crash Hard RAM Context Ceiling (`max_safe_ram_ctx`) + PagedKvStore SSD Spill Round-Trip
+    {
+        // 42a. Exact per-model kv_bytes_per_token formulas
+        const uint64_t q4_k8v4 = qc::compute_kv_bytes_per_token(10, 2, 256, /*kv_k8v4=*/true, /*is_fp16=*/false);
+        const uint64_t q4_q8v8 = qc::compute_kv_bytes_per_token(10, 2, 256, /*kv_k8v4=*/false, /*is_fp16=*/false);
+        const uint64_t nb_k8v4 = qc::compute_kv_bytes_per_token(44, 8, 128, /*kv_k8v4=*/true, /*is_fp16=*/false);
+        const uint64_t nb_fp16 = qc::compute_kv_bytes_per_token(44, 8, 128, /*kv_k8v4=*/false, /*is_fp16=*/true);
+        const uint64_t cpm_k8v4 = qc::compute_kv_bytes_per_token(28, 2, 128, /*kv_k8v4=*/true, /*is_fp16=*/false);
+        const uint64_t cpm_fp16 = qc::compute_kv_bytes_per_token(28, 2, 128, /*kv_k8v4=*/false, /*is_fp16=*/true);
+        const uint64_t ink_swa = qc::compute_inkling_fixed_swa_kv_bytes(40, 1024, 8, 128);
+        assert(q4_k8v4 == 8320ULL);   // 8.125 KiB/tok (10 full-attn layers, 30 O(1) DeltaNet)
+        assert(q4_q8v8 == 10880ULL);  // 10.625 KiB/tok
+        assert(nb_k8v4 == 73216ULL);  // exactly 71.5 KiB/tok (44 logical full-attn layers)
+        assert(nb_fp16 == 180224ULL); // 176 KiB/tok FP16
+        assert(cpm_k8v4 == 11648ULL); // 11.375 KiB/tok
+        assert(cpm_fp16 == 28672ULL); // 28.0 KiB/tok
+        assert(ink_swa == 40ULL * 1024ULL * 8ULL * 4ULL * 68ULL);
+
+        // 42b. Hard RAM ceiling clamping on 6 GB Android (Nanbeige4.3-3B) vs 16 GB Linux Desktop (Qwen4)
+        constexpr uint64_t kGiB = 1024ULL * 1024ULL * 1024ULL;
+        qc::KvRamBudgetInput nb_6gb;
+        nb_6gb.total_ram_bytes = 6ULL * kGiB;
+        nb_6gb.active_weights_bytes = (23ULL * kGiB) / 10ULL; // 2.3 GiB
+        nb_6gb.workspace_bytes = 320ULL * 1024ULL * 1024ULL;
+        nb_6gb.kv_bytes_per_token = nb_k8v4;
+        nb_6gb.model_max_ctx = 131072;
+        nb_6gb.is_android = true;
+        const auto res_nb6 = qc::compute_max_safe_ram_ctx(nb_6gb);
+        assert(res_nb6.os_reserve_bytes >= (22ULL * kGiB) / 10ULL);
+        assert(res_nb6.max_safe_ram_ctx >= 2048 && res_nb6.max_safe_ram_ctx <= 18432);
+        assert((res_nb6.max_safe_ram_ctx % 1024) == 0);
+        // Requesting 128K without spill MUST clamp down well below 128K!
+        assert(std::min(131072, res_nb6.max_safe_ram_ctx) == res_nb6.max_safe_ram_ctx);
+
+        // Starved 4 GB Android phone: never underflows, clamps cleanly to 2048 floor
+        qc::KvRamBudgetInput starved = nb_6gb;
+        starved.total_ram_bytes = 4ULL * kGiB;
+        starved.active_weights_bytes = 3ULL * kGiB;
+        const auto res_starved = qc::compute_max_safe_ram_ctx(starved);
+        assert(res_starved.avail_kv_ram_bytes == 128ULL * 1024ULL * 1024ULL);
+        assert(res_starved.max_safe_ram_ctx == 2048);
+
+        // 16 GB Linux Desktop with Qwen4-35B-A3B (10 full-attn layers, 8.125 KiB/tok) -> fits 131072!
+        qc::KvRamBudgetInput q4_desk;
+        q4_desk.total_ram_bytes = 16ULL * kGiB;
+        q4_desk.active_weights_bytes = 8ULL * kGiB;
+        q4_desk.workspace_bytes = 384ULL * 1024ULL * 1024ULL;
+        q4_desk.kv_bytes_per_token = q4_k8v4;
+        q4_desk.model_max_ctx = 131072;
+        q4_desk.is_android = false;
+        const auto res_q4d = qc::compute_max_safe_ram_ctx(q4_desk);
+        assert(res_q4d.os_reserve_bytes == (16ULL * kGiB * 15ULL) / 100ULL);
+        assert(res_q4d.max_safe_ram_ctx == 131072);
+
+        // 42c. PagedKvStore SSD spill round-trip for both D=128 (Nanbeige) and D=256 (Qwen4), Q8_0 & cold Q4_0!
+        const std::string spill_dir = "/tmp/quanta_test_kv_spill_" + std::to_string(::getpid());
+        for (int head_dim : {128, 256}) {
+            for (bool cold_q4 : {false, true}) {
+                qc::PagedKvStore store;
+                std::vector<bool> is_swa = {false, false};
+                store.init(2, is_swa, /*max_ctx=*/1536, /*n_swa=*/0, /*n_head_kv=*/2, head_dim,
+                           spill_dir, /*ram_hot_tokens=*/512, cold_q4, /*enable_quest=*/false);
+                std::vector<float> kf_hot(static_cast<size_t>(head_dim)), vf_hot(static_cast<size_t>(head_dim));
+                std::vector<float> kf_cold(static_cast<size_t>(head_dim)), vf_cold(static_cast<size_t>(head_dim));
+                std::vector<float> qf(static_cast<size_t>(head_dim));
+                for (int i = 0; i < head_dim; ++i) {
+                    kf_hot[i]  = std::sin(0.13f * (i + 1));
+                    vf_hot[i]  = std::cos(0.17f * (i + 1));
+                    kf_cold[i] = std::sin(0.29f * (i + 1)) * 1.2f;
+                    vf_cold[i] = std::cos(0.31f * (i + 1)) * 0.8f;
+                    qf[i]      = std::sin(0.19f * (i + 1));
+                }
+                // Write hot page (slot 0..511) and cold spilled page (slot 512..1023)
+                store.ensure_slot(0, 7);
+                store.ensure_slot(0, 600);
+                store.ensure_slot(1, 1024);
+                const size_t ram_after_hot_and_cold = store.ram_bytes();
+                assert(ram_after_hot_and_cold > 0);
+                assert(store.spill_bytes() > 0);
+                // Hot page is Q8_0 (not Q4_0), cold pages match cold_q4
+                assert(!store.is_page_q4(0, 0));
+                assert(store.is_page_q4(0, 1) == cold_q4);
+                assert(store.is_page_q4(1, 2) == cold_q4);
+
+                store.write_kv(0, 7, 1, kf_hot.data(), vf_hot.data());
+                store.write_kv(0, 600, 1, kf_cold.data(), vf_cold.data());
+                store.write_kv(1, 1024, 0, kf_cold.data(), vf_cold.data());
+                // Ensure hot RAM stays bounded when allocating another cold page!
+                store.ensure_slot(1, 512);
+                assert(store.ram_bytes() == ram_after_hot_and_cold);
+
+                store.release_cold_spill_cache();
+
+                // Round-trip verify dot(q, k) and V accumulation for both hot RAM and cold SSD-spilled slots!
+                std::vector<qc::BlockQ8_0> qq(static_cast<size_t>(head_dim / 32));
+                qc::quantize_q8_0(qf.data(), qq.data(), head_dim);
+                float ref_hot_dot = 0.0f, ref_cold_dot = 0.0f;
+                for (int i = 0; i < head_dim; ++i) {
+                    ref_hot_dot  += qf[i] * kf_hot[i];
+                    ref_cold_dot += qf[i] * kf_cold[i];
+                }
+                const float got_hot_dot = qc::dot_q8_0_q8_0_1r(head_dim, store.k_ptr(0, 7, 1), qq.data());
+                const float got_cold_dot = cold_q4
+                    ? qc::dot_q4_0_q8_0_1r(head_dim, store.k_ptr_q4(0, 600, 1), qq.data())
+                    : qc::dot_q8_0_q8_0_1r(head_dim, store.k_ptr(0, 600, 1), qq.data());
+                const float got_cold_dot_l1 = cold_q4
+                    ? qc::dot_q4_0_q8_0_1r(head_dim, store.k_ptr_q4(1, 1024, 0), qq.data())
+                    : qc::dot_q8_0_q8_0_1r(head_dim, store.k_ptr(1, 1024, 0), qq.data());
+                assert(std::fabs(got_hot_dot - ref_hot_dot) < 0.35f);
+                assert(std::fabs(got_cold_dot - ref_cold_dot) < (cold_q4 ? 2.5f : 0.45f));
+                assert(std::fabs(got_cold_dot_l1 - ref_cold_dot) < (cold_q4 ? 2.5f : 0.45f));
+
+                std::vector<float> acc_v(static_cast<size_t>(head_dim), 0.0f);
+                if (cold_q4) qc::accum_q4_0_v(acc_v.data(), store.v_ptr_q4(0, 600, 1), head_dim, 1.0f);
+                else         qc::accum_q8_0_v(acc_v.data(), store.v_ptr(0, 600, 1),    head_dim, 1.0f);
+                float max_v_err = 0.0f;
+                for (int i = 0; i < head_dim; ++i) {
+                    max_v_err = std::max(max_v_err, std::fabs(acc_v[i] - vf_cold[i]));
+                }
+                assert(max_v_err < (cold_q4 ? 0.15f : 0.02f));
+            }
+        }
+        ::rmdir(spill_dir.c_str());
+        std::printf("  [42] Anti-Crash max_safe_ram_ctx + PagedKvStore SSD Spill Round-Trip PASS (nb6g_max=%d, q4desk_max=%d)\n",
+                    res_nb6.max_safe_ram_ctx, res_q4d.max_safe_ram_ctx);
+    }
+
+    // 43) TARKH-VQ v1 (tvq2/tvq2p5/tvq3/tvq4) 0-ULP SIMD vs Scalar Parity (B=1 & B=5)
+    {
+        using namespace qc::tarkh;
+        auto ulp_dist = [](float a, float b) -> int32_t {
+            if (a == b) return 0;
+            uint32_t ua = 0, ub = 0;
+            std::memcpy(&ua, &a, 4);
+            std::memcpy(&ub, &b, 4);
+            auto to_ord = [](uint32_t u) -> int64_t {
+                return (u & 0x80000000u) ? -static_cast<int64_t>(u & 0x7FFFFFFFu) : static_cast<int64_t>(u);
+            };
+            const int64_t d = std::llabs(to_ord(ua) - to_ord(ub));
+            return (d > INT32_MAX) ? INT32_MAX : static_cast<int32_t>(d);
+        };
+        std::mt19937 tvq_rng(0x7A481704u);
+        const TvqCode codes[4] = { TvqCode::TVQ2, TvqCode::TVQ2p5, TvqCode::TVQ3, TvqCode::TVQ4 };
+        const int batches[2] = { 1, 5 };
+        for (TvqCode c : codes) {
+            const TvqCodeSpec & sp = tvq_code_spec(c);
+            const int tvq_N = 64;
+            const int tvq_K = 256;
+            const int n_idx = sp.is_2d() ? (tvq_K / 2) : tvq_K;
+            std::vector<int8_t> cb(static_cast<size_t>(sp.cb_bytes));
+            for (size_t i = 0; i < cb.size(); ++i) {
+                cb[i] = (i == 0) ? int8_t(-128) : (i == 1 ? int8_t(127)
+                       : static_cast<int8_t>(static_cast<int>(tvq_rng() % 256u) - 128));
+            }
+            std::vector<uint8_t> idx(static_cast<size_t>(tvq_N) * static_cast<size_t>(n_idx));
+            for (auto & v : idx) v = static_cast<uint8_t>(tvq_rng() % static_cast<uint32_t>(sp.Kc));
+            std::vector<uint8_t> packed;
+            pack_tvq_from_indices(c, tvq_N, tvq_K, idx.data(), packed);
+            std::vector<uint16_t> s_row(static_cast<size_t>(tvq_N));
+            std::uniform_real_distribution<float> sdist(0.05f, 2.0f);
+            for (int r = 0; r < tvq_N; ++r) s_row[static_cast<size_t>(r)] = f32_to_f16_rne(sdist(tvq_rng));
+
+            TarkhVqMatrixView W{};
+            W.code = c; W.N = tvq_N; W.K = tvq_K; W.unit = 0.015625f;
+            W.packed = packed.data(); W.codebook = cb.data(); W.s_row = s_row.data();
+
+            for (int B : batches) {
+                std::vector<QuantInputA8> xqs(static_cast<size_t>(B));
+                std::vector<const int8_t *> x_ptrs(static_cast<size_t>(B));
+                for (int b = 0; b < B; ++b) {
+                    std::vector<int8_t> q(static_cast<size_t>(tvq_K));
+                    for (int j = 0; j < tvq_K; ++j) {
+                        q[static_cast<size_t>(j)] = static_cast<int8_t>(static_cast<int>(tvq_rng() % 255u) - 127);
+                    }
+                    xqs[static_cast<size_t>(b)] = make_quant_input_a8_tvq(q.data(), tvq_K, 0.03125f * (b + 1), sp.is_2d());
+                    x_ptrs[static_cast<size_t>(b)] = sp.is_2d() ? xqs[static_cast<size_t>(b)].q_tvq2d.data()
+                                                                : xqs[static_cast<size_t>(b)].q.data();
+                }
+                std::vector<int64_t> out_simd(static_cast<size_t>(B) * static_cast<size_t>(tvq_N));
+                std::vector<int64_t> out_scal(static_cast<size_t>(B) * static_cast<size_t>(tvq_N));
+                matmul_tvq_i64(W, x_ptrs.data(), B, out_simd.data(), /*force_scalar=*/false);
+                matmul_tvq_i64(W, x_ptrs.data(), B, out_scal.data(), /*force_scalar=*/true);
+                for (size_t i = 0; i < out_simd.size(); ++i) {
+                    assert(out_simd[i] == out_scal[i]);
+                }
+                std::vector<float> y_out(static_cast<size_t>(B) * static_cast<size_t>(tvq_N), -999.0f);
+                std::vector<float *> y_ptrs(static_cast<size_t>(B));
+                for (int b = 0; b < B; ++b) y_ptrs[static_cast<size_t>(b)] = y_out.data() + static_cast<size_t>(b) * static_cast<size_t>(tvq_N);
+                matmul_batch_q8(W, xqs.data(), B, y_ptrs.data(), nullptr);
+                for (int b = 0; b < B; ++b) {
+                    const float xsc = xqs[static_cast<size_t>(b)].scale;
+                    for (int r = 0; r < tvq_N; ++r) {
+                        const size_t o = static_cast<size_t>(b) * static_cast<size_t>(tvq_N) + static_cast<size_t>(r);
+                        const float ref = static_cast<float>(out_scal[o]) * (f16_to_f32(s_row[static_cast<size_t>(r)]) * W.unit * xsc);
+                        assert(ulp_dist(y_out[o], ref) == 0);
+                    }
+                }
+            }
+        }
+        std::printf("  [43] TARKH-VQ v1 (tvq2/tvq2p5/tvq3/tvq4) 0-ULP SIMD vs Scalar Parity PASS (B=1,5)\n");
     }
 
     std::printf("ALL QUANTA_CORE KERNEL & PARSER UNIT TESTS PASSED!\n");

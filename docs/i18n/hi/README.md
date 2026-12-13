@@ -24,7 +24,7 @@
 5. **Tarkh Mobile Agent Gallery (5B से छोटे 10+ प्रशिक्षित मॉडल)** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF): Qwen3, Qwen3.5, Ministral-3, Granite-4.0, Phi-4-mini, Llama-3.2, Gemma-3, SmolLM3, LFM2.5 और `Tarkh-Slides-0.8B` (ऑफ़लाइन PPTX) के डिस्टिल्ड और QAT-प्रशिक्षित मोबाइल GGUF (`0.40–5.03 GB`), जो समान या छोटे आकार में आधिकारिक Unsloth Dynamic 2.0 को **`+11.6` से `+35.6` TPAI अंकों** से पछाड़ते हैं।
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 रिलीज़ की मुख्य विशेषताएं" />
+  <img src="../../archive/v1/reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 रिलीज़ की मुख्य विशेषताएं" />
 </p>
 
 ---
@@ -55,7 +55,7 @@
 </p>
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Raspberry Pi 5 पर Qwen4-35B-A3B 0% Pruned quanta_core v4 से v6.3 स्पीडअप" />
+  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Raspberry Pi 5 पर Qwen4-35B-A3B 0% Pruned quanta_core v4 से v6.3 स्पीडअप" />
 </p>
 
 ### 2. ज़ीरो-इंस्टॉल USB-C Web UI और एम्बेडेड मॉडल गैलरी (सीधे आपके फ़ोन से सेवित)
@@ -114,16 +114,16 @@
 `quanta_core/nanbeige.hpp` में नेटिव रूप से निर्मित (`22×2 = 44` लूप्ड लेयर्स, `TileQ4_0_4r` + `DF2P` DFlash2 block-8 ड्राफ़्टर, `0%` प्रून्ड, `2.46 GiB`):
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="5 बेंचमार्क पर Nanbeige4.3-3B Tarkh Boost बनाम आधिकारिक बेस" />
+  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="5 बेंचमार्क पर Nanbeige4.3-3B Tarkh Boost बनाम आधिकारिक बेस" />
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Samsung Galaxy S24 Ultra पर Nanbeige4.3-3B Tarkh Boost की गति (19.9 tok/s)" />
+      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Samsung Galaxy S24 Ultra पर Nanbeige4.3-3B Tarkh Boost की गति (19.9 tok/s)" />
     </td>
     <td width="50%">
-      <img src="../../../reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Raspberry Pi 5 पर Nanbeige4.3-3B Tarkh Boost की गति (6.61 tok/s)" />
+      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Raspberry Pi 5 पर Nanbeige4.3-3B Tarkh Boost की गति (6.61 tok/s)" />
     </td>
   </tr>
 </table>
@@ -135,22 +135,22 @@
 [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) में प्रत्येक कॉम्पैक्ट एजेंट Tarkh की क्वांटाइज़ेशन-अवेयर डिस्टिलेशन और मॉडल-सूप पाइपलाइन से प्रशिक्षित है और आधिकारिक Unsloth Dynamic 2.0 GGUF के साथ सीधे आमने-सामने बेंचमार्क किया गया है ([`docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4`](../../../docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4) भी देखें):
 
 <p align="center">
-  <img src="../../../reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Tarkh Mobile Agent Gallery पारेतो फ्रंटियर बनाम आधिकारिक Unsloth Dynamic 2.0" />
+  <img src="../../archive/v1/reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Tarkh Mobile Agent Gallery पारेतो फ्रंटियर बनाम आधिकारिक Unsloth Dynamic 2.0" />
 </p>
 
 <table>
   <tr>
     <td width="50%">
-      <img src="../../../reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="Unsloth Dynamic 2.0 के मुकाबले सीधा आमने-सामने बेंचमार्क स्कोर" />
+      <img src="../../archive/v1/reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="Unsloth Dynamic 2.0 के मुकाबले सीधा आमने-सामने बेंचमार्क स्कोर" />
     </td>
     <td width="50%">
-      <img src="../../../reports/tarkh_cross_architecture_proof.svg" width="100%" alt="10 मॉडल परिवारों में क्रॉस-आर्किटेक्चर प्रमाण" />
+      <img src="../../archive/v1/reports/tarkh_cross_architecture_proof.svg" width="100%" alt="10 मॉडल परिवारों में क्रॉस-आर्किटेक्चर प्रमाण" />
     </td>
   </tr>
 </table>
 
 <p align="center">
-  <img src="../../../reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Tarkh-Slides ऑफ़लाइन एंटरप्राइज़ PPTX मॉडल बेंचमार्क" />
+  <img src="../../archive/v1/reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Tarkh-Slides ऑफ़लाइन एंटरप्राइज़ PPTX मॉडल बेंचमार्क" />
 </p>
 
 ---
@@ -223,11 +223,11 @@
 ## Continuity और कंप्यूट आर्किटेक्चर (USB-C · Bluetooth · Raspberry Pi 5 · Tarkh Desktop)
 
 <p align="center">
-  <img src="../../../reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity आर्किटेक्चर — USB-C Web UI, Bluetooth टैबलेट पेयरिंग, Tarkh Desktop और Raspberry Pi 5" />
+  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity आर्किटेक्चर — USB-C Web UI, Bluetooth टैबलेट पेयरिंग, Tarkh Desktop और Raspberry Pi 5" />
 </p>
 
 <p align="center">
-  <img src="../../../reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Samsung Galaxy S24 Ultra पर Tarkh v1.3.1 MSA-2 और QSA लॉन्ग-कॉन्टेक्स्ट स्केलिंग" />
+  <img src="../../archive/v1/reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Samsung Galaxy S24 Ultra पर Tarkh v1.3.1 MSA-2 और QSA लॉन्ग-कॉन्टेक्स्ट स्केलिंग" />
 </p>
 
 - **पूर्ण ऐप उपयोगकर्ता गाइड**: [docs/APP-GUIDE.md](../../../docs/APP-GUIDE.md)

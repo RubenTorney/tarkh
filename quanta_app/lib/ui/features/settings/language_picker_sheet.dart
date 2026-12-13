@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../domain/models/app_language.dart';
+import '../../core/quanta_motion.dart';
 import '../chat/chat_view_model.dart';
 
 /// Opens a sleek Swiss-monochrome quick language selector sheet supporting all
@@ -10,11 +11,8 @@ Future<void> showLanguagePickerSheet(
   BuildContext context,
   ChatViewModel viewModel,
 ) {
-  return showModalBottomSheet<void>(
+  return showQuantaModalSheet<void>(
     context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: true,
     builder: (_) => _LanguagePickerSheet(viewModel: viewModel),
   );
 }
@@ -132,7 +130,7 @@ class _LanguagePickerSheet extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
                                   fontWeight: FontWeight.w700,
-                                  fontSize: 10.5,
+                                  fontSize: 12,
                                   color: selected
                                       ? scheme.onPrimary
                                       : scheme.onSurface,

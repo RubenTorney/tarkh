@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
 
 #include "batch_kernels.hpp"
@@ -366,13 +367,52 @@ class Qwen4Vision {
 public:
     Qwen4Vision() = default;
 
-    bool loaded() const { return loaded_; }
+    bool loaded() const { return loaded_ || !lazy_path_.empty(); }
+    bool resident() const { return loaded_; }
     const Qwen4VisionConfig & config() const { return cfg_; }
     void set_max_pixels(int64_t max_px) {
         if (max_px >= cfg_.min_pixels) cfg_.max_pixels = max_px;
+        if (!lazy_path_.empty() && max_px >= cfg_.min_pixels) lazy_max_pixels_ = max_px;
     }
 
-    bool load(const std::string & mmproj_path, int64_t max_pixels_override = 0) {
+    // Tarkh v2.1 Zero-RAM-Overhead Lazy Vision:
+    // Validates the mmproj file exists (0 bytes mmap/RSS!) and defers loading the ~586 MiB ViT
+    // until an actual image attachment arrives, then immediately munmap()s it after projection.
+    bool configure_lazy(const std::string & mmproj_path, int64_t max_pixels_override = 0) {
+        unload();
+        std::ifstream test_f(mmproj_path, std::ios::binary);
+        if (!test_f.good()) {
+            throw std::runtime_error("Qwen4Vision: cannot open lazy mmproj file: " + mmproj_path);
+        }
+        lazy_path_ = mmproj_path;
+        lazy_max_pixels_ = max_pixels_override;
+        if (max_pixels_override > 0) cfg_.max_pixels = std::max(cfg_.min_pixels, max_pixels_override);
+        return true;
+    }
+
+    // Immediately unmaps mmproj GGUF and releases all ViT weight buffers back to the OS (+586 MiB).
+    void unload() const {
+        loaded_ = false;
+        layers_.clear();
+        layers_.shrink_to_fit();
+        patch_w_merged_.clear();
+        patch_w_merged_.shrink_to_fit();
+        patch_bias_.clear();
+        patch_bias_.shrink_to_fit();
+        pos_embd_owned_.clear();
+        pos_embd_owned_.shrink_to_fit();
+        pos_embd_ptr_ = nullptr;
+        post_ln_w_.clear();
+        post_ln_b_.clear();
+        mm0_w_ = nullptr;
+        mm0_b_.clear();
+        mm2_w_ = nullptr;
+        mm2_b_.clear();
+        rope_inv_freq_.clear();
+        gguf_.close();
+    }
+
+    bool load(const std::string & mmproj_path, int64_t max_pixels_override = 0) const {
         loaded_ = false;
         gguf_.open(mmproj_path);
 
@@ -496,7 +536,7 @@ public:
 
     // Encode raw image file bytes (JPEG/PNG/BMP/GIF) -> [n_tokens, projection_dim]
     Qwen4EncodedImage encode_bytes(const uint8_t * data, size_t len, ThreadPool & pool) const {
-        if (!loaded_) throw std::runtime_error("Qwen4Vision: not loaded");
+        if (!loaded()) throw std::runtime_error("Qwen4Vision: not loaded");
         if (!data || len == 0) throw std::runtime_error("Qwen4Vision: empty image bytes");
 
         int orig_w = 0, orig_h = 0, comp = 0;
@@ -534,6 +574,19 @@ public:
     Qwen4EncodedImage encode_rgb(const uint8_t * rgb, int orig_w, int orig_h, ThreadPool & pool) const {
         using Clock = std::chrono::steady_clock;
         const auto t0 = Clock::now();
+
+        struct LazyEvictGuard {
+            const Qwen4Vision * self;
+            bool should_unload;
+            ~LazyEvictGuard() {
+                if (should_unload && self) self->unload();
+            }
+        };
+        const bool was_lazy = (!loaded_ && !lazy_path_.empty());
+        LazyEvictGuard evict_guard{this, was_lazy};
+        if (was_lazy) {
+            load(lazy_path_, lazy_max_pixels_);
+        }
 
         if (!loaded_) throw std::runtime_error("Qwen4Vision: not loaded");
         const int ps = cfg_.patch_size;
@@ -807,22 +860,24 @@ private:
         std::vector<float *> y_ptrs;
     };
 
-    bool loaded_ = false;
-    GgufFile gguf_;
-    Qwen4VisionConfig cfg_;
-    std::vector<float> patch_w_merged_;
-    std::vector<float> patch_bias_;
-    int pos_grid_side_ = 48;
-    const float * pos_embd_ptr_ = nullptr;
-    std::vector<float> pos_embd_owned_;
-    std::vector<ViTLayer> layers_;
-    bool has_post_ln_ = false;
-    std::vector<float> post_ln_w_, post_ln_b_;
-    const TensorInfo * mm0_w_ = nullptr;
-    std::vector<float> mm0_b_;
-    const TensorInfo * mm2_w_ = nullptr;
-    std::vector<float> mm2_b_;
-    std::vector<float> rope_inv_freq_;
+    std::string lazy_path_;
+    int64_t lazy_max_pixels_ = 0;
+    mutable bool loaded_ = false;
+    mutable GgufFile gguf_;
+    mutable Qwen4VisionConfig cfg_;
+    mutable std::vector<float> patch_w_merged_;
+    mutable std::vector<float> patch_bias_;
+    mutable int pos_grid_side_ = 48;
+    mutable const float * pos_embd_ptr_ = nullptr;
+    mutable std::vector<float> pos_embd_owned_;
+    mutable std::vector<ViTLayer> layers_;
+    mutable bool has_post_ln_ = false;
+    mutable std::vector<float> post_ln_w_, post_ln_b_;
+    mutable const TensorInfo * mm0_w_ = nullptr;
+    mutable std::vector<float> mm0_b_;
+    mutable const TensorInfo * mm2_w_ = nullptr;
+    mutable std::vector<float> mm2_b_;
+    mutable std::vector<float> rope_inv_freq_;
 
     static void read_tensor_f32(const TensorInfo & t, float * dst, size_t n) {
         if (t.type == TensorType::F32) {

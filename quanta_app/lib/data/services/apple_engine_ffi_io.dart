@@ -1,10 +1,10 @@
 import 'dart:convert';
 import 'dart:ffi';
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, File, FileSystemEntity, Platform;
 
 import 'apple_engine_ffi.dart';
 
-// Exact C-ABI struct layout matching `quanta_core/quanta_c_api.hpp`:
+// Exact C-ABI struct layout matching `quanta_core/quanta_c_api.hpp` (Tarkh-Turbo v17.4):
 // typedef struct QuantaEmbeddedConfig {
 //   const char * model_path;
 //   const char * draft_path;
@@ -13,6 +13,11 @@ import 'apple_engine_ffi.dart';
 //   const char * api_key;
 //   int32_t port, threads, max_ctx, ple_cache_mib, embd_cache_mib, spec_k, kv_k8v4, spec_tree;
 //   float hot_head_tau;
+//   const char * ple_path;
+//   const char * hot_head_path;
+//   int32_t df2_vocab, moe_spec_budget;
+//   float draft_conf;
+//   int32_t kv_sparse_k;
 // } QuantaEmbeddedConfig;
 final class _QuantaEmbeddedConfigC extends Struct {
   external Pointer<Uint8> modelPath;
@@ -47,6 +52,21 @@ final class _QuantaEmbeddedConfigC extends Struct {
 
   @Float()
   external double hotHeadTau;
+
+  external Pointer<Uint8> plePath;
+  external Pointer<Uint8> hotHeadPath;
+
+  @Int32()
+  external int df2Vocab;
+
+  @Int32()
+  external int moeSpecBudget;
+
+  @Float()
+  external double draftConf;
+
+  @Int32()
+  external int kvSparseK;
 }
 
 typedef _MallocNative = Pointer<Void> Function(IntPtr size);
@@ -148,6 +168,8 @@ _NativeBindings? _bindings() {
 
 bool isAppleFfiSupported() => _bindings() != null;
 
+int nativeConfigStructSize() => sizeOf<_QuantaEmbeddedConfigC>();
+
 String engineVersion() {
   final b = _bindings();
   return b == null ? '' : b.readCString(b.version());
@@ -170,11 +192,419 @@ String lastError() {
       : b.readCString(b.lastError());
 }
 
+String _baseName(String path) {
+  final cleaned = path.replaceAll('\\', '/');
+  final parts = cleaned.split('/').where((s) => s.isNotEmpty).toList();
+  return parts.isEmpty ? cleaned : parts.last;
+}
+
+bool _isSameDir(String filePath, String dirPath) {
+  return File(filePath).parent.path == dirPath;
+}
+
+List<File> _collectCompanionFiles(
+  String modelDirPath,
+  List<String> extraSearchDirs,
+) {
+  final dirs = <String>[];
+  final seenDirs = <String>{};
+  void addDir(Directory d) {
+    final p = d.path;
+    if (p.isEmpty || !seenDirs.add(p)) return;
+    try {
+      if (d.existsSync()) dirs.add(p);
+    } catch (_) {}
+  }
+
+  final modelDir = Directory(modelDirPath);
+  addDir(modelDir);
+  final parent = modelDir.parent;
+  if (parent.path != modelDir.path) {
+    addDir(parent);
+    try {
+      if (parent.existsSync()) {
+        for (final ent in parent.listSync(followLinks: false)) {
+          if (ent is Directory && !_baseName(ent.path).startsWith('.')) {
+            addDir(ent);
+          }
+        }
+      }
+    } catch (_) {}
+  }
+  for (final extra in extraSearchDirs) {
+    if (extra.isNotEmpty) addDir(Directory(extra));
+  }
+
+  final files = <File>[];
+  final seenFiles = <String>{};
+  for (final d in dirs) {
+    try {
+      for (final ent in Directory(d).listSync(followLinks: false)) {
+        if (ent is File && seenFiles.add(ent.path)) {
+          files.add(ent);
+        }
+      }
+    } catch (_) {}
+  }
+  return files;
+}
+
+File? _pickBest(
+  Iterable<File> candidates,
+  List<int> Function(File f) scoreFn,
+) {
+  File? best;
+  List<int>? bestScore;
+  for (final f in candidates) {
+    final sc = scoreFn(f);
+    if (best == null) {
+      best = f;
+      bestScore = sc;
+      continue;
+    }
+    var better = false;
+    for (var i = 0; i < sc.length && i < bestScore!.length; i++) {
+      if (sc[i] != bestScore[i]) {
+        better = sc[i] > bestScore[i];
+        break;
+      }
+    }
+    if (better) {
+      best = f;
+      bestScore = sc;
+    }
+  }
+  return best;
+}
+
+int _mtimeMs(File f) {
+  try {
+    return f.lastModifiedSync().millisecondsSinceEpoch;
+  } catch (_) {
+    return 0;
+  }
+}
+
+/// Auto-discovers `qwen4_ple.tarkh`, `.tarkh` drafters (`DFLASH-2` / `EAGLE-3`),
+/// and `HotVocabHead` companions on iOS/macOS and applies Tarkh-Turbo v17.4
+/// per-model defaults without clobbering explicitly supplied caller paths.
+AppleEmbeddedConfig resolveEmbeddedConfig(
+  AppleEmbeddedConfig config, {
+  List<String> extraSearchDirs = const [],
+}) {
+  final rawPath = config.modelPath.trim();
+  if (rawPath.isEmpty) return config;
+
+  // Resolve directory path to its model.tarkh if passed as folder.
+  var resolvedModelPath = rawPath;
+  var modelDirPath = File(rawPath).parent.path;
+  try {
+    if (FileSystemEntity.isDirectorySync(rawPath)) {
+      modelDirPath = Directory(rawPath).path;
+      final prefTarkh = File('$modelDirPath/model.tarkh');
+      if (prefTarkh.existsSync()) {
+        resolvedModelPath = prefTarkh.path;
+      } else {
+        for (final ent in Directory(modelDirPath).listSync(followLinks: false)) {
+          if (ent is! File) continue;
+          final low = _baseName(ent.path).toLowerCase();
+          if (low.endsWith('.tarkh') && !low.contains('ple')) {
+            resolvedModelPath = ent.path;
+            break;
+          }
+        }
+      }
+    }
+  } catch (_) {}
+
+  final fileName = _baseName(resolvedModelPath).toLowerCase();
+  final parentName = _baseName(modelDirPath).toLowerCase();
+  final modelLower = '$parentName/$fileName ${config.alias.toLowerCase()}';
+  final isTarkh =
+      fileName.endsWith('.tarkh') ||
+      modelLower.contains('tarkh-v1');
+  final isQwen4 =
+      modelLower.contains('qwen4') ||
+      modelLower.contains('qwen-4') ||
+      modelLower.contains('qwen_4');
+  final isMiniCpm5 =
+      modelLower.contains('minicpm5') ||
+      modelLower.contains('minicpm-5') ||
+      modelLower.contains('minicpm_5');
+  final isInkling = modelLower.contains('inkling');
+  final isNanbeige = modelLower.contains('nanbeige');
+
+  final companions = _collectCompanionFiles(modelDirPath, extraSearchDirs);
+  final parentDirPath = Directory(modelDirPath).parent.path;
+
+  var plePath = config.plePath;
+  var draftPath = config.draftPath;
+  var hotHeadPath = config.hotHeadPath;
+  var df2Vocab = config.df2Vocab;
+  var moeSpecBudget = config.moeSpecBudget;
+  var draftConf = config.draftConf;
+  var kvSparseK = config.kvSparseK;
+  var hotHeadTau = config.hotHeadTau;
+  var specK = config.specK;
+
+  if (isTarkh && isQwen4) {
+    if (plePath.isEmpty) {
+      final pleCand = _pickBest(
+        companions.where((f) {
+          final n = _baseName(f.path).toLowerCase();
+          return n.contains('qwen4') && n.contains('ple') && n.endsWith('.tarkh');
+        }),
+        (f) => [
+          _isSameDir(f.path, modelDirPath) ? 2 : (_isSameDir(f.path, parentDirPath) ? 1 : 0),
+          _mtimeMs(f),
+        ],
+      );
+      if (pleCand != null) plePath = pleCand.path;
+    }
+    if (draftPath.isEmpty && specK > 0) {
+      final df2Cand = _pickBest(
+        companions.where((f) {
+          final n = _baseName(f.path).toLowerCase();
+          return n.contains('dflash2') && n.contains('qwen4') && n.endsWith('.pack');
+        }),
+        (f) {
+          final n = _baseName(f.path).toLowerCase();
+          return [
+            _isSameDir(f.path, modelDirPath) ? 1 : 0,
+            (modelLower.contains('turbo20') && n.contains('turbo20') && n.contains('b8')) ? 1 : 0,
+            (modelLower.contains('apex20') && n.contains('apex20') && n.contains('5l')) ? 1 : 0,
+            (!n.contains('block12') && !n.contains('slim')) ? 1 : 0,
+            n.contains('aligned') ? 1 : 0,
+            _mtimeMs(f),
+          ];
+        },
+      );
+      final e3Cand = df2Cand ??
+          _pickBest(
+            companions.where((f) {
+              final n = _baseName(f.path).toLowerCase();
+              return n.contains('eagle3') && n.contains('qwen4') && n.endsWith('.pack');
+            }),
+            (f) {
+              final n = _baseName(f.path).toLowerCase();
+              return [
+                _isSameDir(f.path, modelDirPath) ? 1 : 0,
+                (modelLower.contains('256e') && n.contains('256e')) ? 1 : 0,
+                (n.contains('chat') || n.contains('v5')) ? 1 : 0,
+                n.contains('s12k') ? 1 : 0,
+                _mtimeMs(f),
+              ];
+            },
+          );
+      if (e3Cand != null) draftPath = e3Cand.path;
+    }
+    if (hotHeadPath.isEmpty) {
+      final hotCand = _pickBest(
+        companions.where((f) {
+          final n = _baseName(f.path).toLowerCase();
+          final isE3 = n.contains('eagle3') && n.contains('qwen4') && n.endsWith('.pack');
+          final isBin = n.contains('qwen4') && n.contains('hot') && n.endsWith('.bin');
+          return isE3 || isBin;
+        }),
+        (f) {
+          final n = _baseName(f.path).toLowerCase();
+          return [
+            _isSameDir(f.path, modelDirPath) ? 1 : 0,
+            (n.contains('s8k') || n.contains('v7')) ? 1 : 0,
+            n.contains('slim') ? 1 : 0,
+            _mtimeMs(f),
+          ];
+        },
+      );
+      if (hotCand != null) hotHeadPath = hotCand.path;
+    }
+    if (df2Vocab <= 0) df2Vocab = 32768;
+    // Preserve Qwen4 lossless defaults matching EngineProcess.kt & quanta_c_api.cpp:
+    // exact draft verification (-1), specK=4, draftConf=0.50.
+    if (moeSpecBudget == 0) moeSpecBudget = -1;
+    if (specK == 5) specK = 4;
+    if (draftConf == 0.35 || draftConf <= 0) draftConf = 0.50;
+    if (hotHeadTau == 2.5 || hotHeadTau < 0) {
+      hotHeadTau = 0.0;
+    }
+  } else if (isTarkh && isMiniCpm5) {
+    final e3Cand = _pickBest(
+      companions.where((f) {
+        final n = _baseName(f.path).toLowerCase();
+        return n.contains('eagle3') && n.contains('minicpm5') && n.endsWith('.pack');
+      }),
+      (f) {
+        final n = _baseName(f.path).toLowerCase();
+        return [
+          _isSameDir(f.path, modelDirPath) ? 1 : 0,
+          (n.contains('v22') || n.contains('v21')) ? 1 : 0,
+          n.contains('apex20pro') ? 1 : 0,
+          n.contains('v14') ? 1 : 0,
+          (n.contains('chat') || n.contains('v4')) ? 1 : 0,
+          n.contains('s12k') ? 1 : 0,
+          _mtimeMs(f),
+        ];
+      },
+    );
+    if (draftPath.isEmpty && specK > 0) {
+      final df2Cand = _pickBest(
+        companions.where((f) {
+          final n = _baseName(f.path).toLowerCase();
+          return n.contains('dflash2') && n.contains('minicpm5') && n.endsWith('.pack');
+        }),
+        (f) {
+          final n = _baseName(f.path).toLowerCase();
+          return [
+            _isSameDir(f.path, modelDirPath) ? 1 : 0,
+            n.contains('3l') ? 1 : 0,
+            _mtimeMs(f),
+          ];
+        },
+      );
+      if (df2Cand != null) {
+        draftPath = df2Cand.path;
+      } else if (e3Cand != null) {
+        draftPath = e3Cand.path;
+        if (specK == 5) specK = 4;
+      }
+    }
+    if (hotHeadPath.isEmpty) {
+      final hotBin = _pickBest(
+        companions.where((f) {
+          final n = _baseName(f.path).toLowerCase();
+          return n.contains('minicpm5') && n.contains('hot') && n.endsWith('.bin');
+        }),
+        (f) => [_isSameDir(f.path, modelDirPath) ? 1 : 0, _mtimeMs(f)],
+      );
+      if (e3Cand != null) {
+        hotHeadPath = e3Cand.path;
+      } else if (hotBin != null) {
+        hotHeadPath = hotBin.path;
+      }
+    }
+    if (df2Vocab <= 0) df2Vocab = 12288;
+    // STRICTLY 0 EXACT on MiniCPM5 top-16 MoE — NEVER moe_spec_budget=20!
+    moeSpecBudget = 0;
+    if (kvSparseK == 0 && config.maxCtx >= 8192) kvSparseK = 64;
+    if (hotHeadTau == 2.5 || hotHeadTau < 0) {
+      hotHeadTau = 0.0;
+    }
+  } else if (isTarkh && isInkling) {
+    if (draftPath.isEmpty && specK > 0) {
+      final df2Cand = _pickBest(
+        companions.where((f) {
+          final n = _baseName(f.path).toLowerCase();
+          return n.contains('dflash2') && n.contains('inkling') && n.endsWith('.pack');
+        }),
+        (f) {
+          final n = _baseName(f.path).toLowerCase();
+          return [
+            _isSameDir(f.path, modelDirPath) ? 1 : 0,
+            n.contains('aligned') ? 1 : 0,
+            _mtimeMs(f),
+          ];
+        },
+      );
+      if (df2Cand != null) draftPath = df2Cand.path;
+    }
+    if (hotHeadPath.isEmpty) {
+      final hotCand = _pickBest(
+        companions.where((f) {
+          final n = _baseName(f.path).toLowerCase();
+          final isE3 =
+              n.contains('eagle3') &&
+              n.contains('inkling') &&
+              (n.endsWith('.bin') || n.endsWith('.pack'));
+          final isBin = n.contains('inkling') && n.contains('hot') && n.endsWith('.bin');
+          return isE3 || isBin;
+        }),
+        (f) {
+          final n = _baseName(f.path).toLowerCase();
+          return [
+            _isSameDir(f.path, modelDirPath) ? 1 : 0,
+            (n.contains('s12k') || n.contains('v7')) ? 1 : 0,
+            _mtimeMs(f),
+          ];
+        },
+      );
+      if (hotCand != null) hotHeadPath = hotCand.path;
+    }
+    if (df2Vocab <= 0 && hotHeadPath.isNotEmpty) df2Vocab = 12288;
+    if (moeSpecBudget == 0) moeSpecBudget = 14;
+    if (hotHeadTau == 2.5 || hotHeadTau < 0) {
+      hotHeadTau = 0.0;
+    }
+  } else if (isTarkh && isNanbeige) {
+    if (draftPath.isEmpty && specK > 0) {
+      final df2Cand = _pickBest(
+        companions.where((f) {
+          final n = _baseName(f.path).toLowerCase();
+          return n.contains('dflash2') && n.contains('nanbeige') && n.endsWith('.pack');
+        }),
+        (f) {
+          final n = _baseName(f.path).toLowerCase();
+          return [
+            _isSameDir(f.path, modelDirPath) ? 1 : 0,
+            (!n.contains('block16') && !n.contains('block12')) ? 1 : 0,
+            n.contains('ultra20bnd-aligned-5l-q4') ? 1 : 0,
+            n.contains('b8kd') ? 1 : 0,
+            n.contains('aligned') ? 1 : 0,
+            _mtimeMs(f),
+          ];
+        },
+      );
+      if (df2Cand != null) {
+        draftPath = df2Cand.path;
+        if (specK == 5) specK = 7;
+        if (draftConf == 0.35 || draftConf <= 0) draftConf = 0.55;
+      }
+    }
+    if (hotHeadPath.isEmpty) {
+      final hotCand = _pickBest(
+        companions.where((f) {
+          final n = _baseName(f.path).toLowerCase();
+          final isE3 = n.contains('eagle3') && n.contains('nanbeige') && n.endsWith('.pack');
+          final isBin = n.contains('nanbeige') && n.contains('hot') && n.endsWith('.bin');
+          return isE3 || isBin;
+        }),
+        (f) {
+          final n = _baseName(f.path).toLowerCase();
+          return [
+            _isSameDir(f.path, modelDirPath) ? 1 : 0,
+            (n.contains('freqs8k') || n.contains('v5')) ? 1 : 0,
+            _mtimeMs(f),
+          ];
+        },
+      );
+      if (hotCand != null) hotHeadPath = hotCand.path;
+    }
+    if (df2Vocab <= 0) df2Vocab = 8192;
+    moeSpecBudget = 0;
+    if (hotHeadTau == 2.5 || hotHeadTau < 0) {
+      hotHeadTau = 0.0;
+    }
+  }
+
+  return config.copyWith(
+    modelPath: resolvedModelPath,
+    draftPath: draftPath,
+    plePath: plePath,
+    hotHeadPath: hotHeadPath,
+    df2Vocab: df2Vocab,
+    moeSpecBudget: moeSpecBudget,
+    draftConf: draftConf,
+    kvSparseK: kvSparseK,
+    hotHeadTau: hotHeadTau,
+    specK: specK,
+  );
+}
+
 int startEmbedded(AppleEmbeddedConfig config) {
   final b = _bindings();
   if (b == null) {
     throw StateError('quanta_core Apple C-ABI library is not available.');
   }
+  final resolved = resolveEmbeddedConfig(config);
   final pool = <Pointer<Void>>[];
   try {
     final cfgMem = b.malloc(sizeOf<_QuantaEmbeddedConfigC>());
@@ -184,27 +614,37 @@ int startEmbedded(AppleEmbeddedConfig config) {
     pool.add(cfgMem);
     final cfgPtr = cfgMem.cast<_QuantaEmbeddedConfigC>();
     final cfg = cfgPtr.ref;
-    cfg.modelPath = b.allocUtf8(config.modelPath, pool);
-    cfg.draftPath = config.draftPath.isEmpty
+    cfg.modelPath = b.allocUtf8(resolved.modelPath, pool);
+    cfg.draftPath = resolved.draftPath.isEmpty
         ? nullptr
-        : b.allocUtf8(config.draftPath, pool);
+        : b.allocUtf8(resolved.draftPath, pool);
     cfg.codecSpec = b.allocUtf8(
-      CodecProfile.normalizeSpec(config.codecSpec),
+      CodecProfile.normalizeSpec(resolved.codecSpec),
       pool,
     );
-    cfg.alias = b.allocUtf8(config.alias, pool);
-    cfg.apiKey = config.apiKey.isEmpty
+    cfg.alias = b.allocUtf8(resolved.alias, pool);
+    cfg.apiKey = resolved.apiKey.isEmpty
         ? nullptr
-        : b.allocUtf8(config.apiKey, pool);
-    cfg.port = config.port;
-    cfg.threads = config.threads;
-    cfg.maxCtx = config.maxCtx;
-    cfg.pleCacheMib = config.pleCacheMib;
-    cfg.embdCacheMib = config.embdCacheMib;
-    cfg.specK = config.specK;
-    cfg.kvK8v4 = config.kvK8v4 ? 1 : 0;
-    cfg.specTree = config.specTree ? 1 : 0;
-    cfg.hotHeadTau = config.hotHeadTau;
+        : b.allocUtf8(resolved.apiKey, pool);
+    cfg.port = resolved.port;
+    cfg.threads = resolved.threads;
+    cfg.maxCtx = resolved.maxCtx;
+    cfg.pleCacheMib = resolved.pleCacheMib;
+    cfg.embdCacheMib = resolved.embdCacheMib;
+    cfg.specK = resolved.specK;
+    cfg.kvK8v4 = resolved.kvK8v4 ? 1 : 0;
+    cfg.specTree = resolved.specTree ? 1 : 0;
+    cfg.hotHeadTau = resolved.hotHeadTau;
+    cfg.plePath = resolved.plePath.isEmpty
+        ? nullptr
+        : b.allocUtf8(resolved.plePath, pool);
+    cfg.hotHeadPath = resolved.hotHeadPath.isEmpty
+        ? nullptr
+        : b.allocUtf8(resolved.hotHeadPath, pool);
+    cfg.df2Vocab = resolved.df2Vocab;
+    cfg.moeSpecBudget = resolved.moeSpecBudget;
+    cfg.draftConf = resolved.draftConf;
+    cfg.kvSparseK = resolved.kvSparseK;
 
     final bound = b.start(cfgPtr);
     if (bound <= 0) {

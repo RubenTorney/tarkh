@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../domain/models/app_language.dart';
 import '../../core/quanta_theme.dart';
+import '../../widgets/tarkh_toast.dart';
 import '../chat/chat_view_model.dart';
 
 class BenchSheet extends StatefulWidget {
@@ -14,7 +16,7 @@ class BenchSheet extends StatefulWidget {
 }
 
 class _BenchSheetState extends State<BenchSheet> {
-  final _tokensCtrl = TextEditingController(text: '32');
+  final _tokensCtrl = TextEditingController(text: '96');
   final _pasteCtrl = TextEditingController();
 
   @override
@@ -106,6 +108,61 @@ class _BenchSheetState extends State<BenchSheet> {
                         ),
                       ],
                     ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        key: const Key('bench_copy_json_btn'),
+                        onPressed: () {
+                          final json = widget.viewModel
+                              .buildBenchmarkReportJson();
+                          Clipboard.setData(ClipboardData(text: json));
+                          HapticFeedback.selectionClick();
+                          showTarkhToast(
+                            context,
+                            context.tr(
+                              'Benchmark JSON copied',
+                              'JSON benchmark copié',
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.content_copy_outlined, size: 17),
+                        label: Text(
+                          context.tr('Copy JSON', 'Copier JSON'),
+                        ),
+                      ),
+                      OutlinedButton.icon(
+                        key: const Key('bench_share_github_btn'),
+                        onPressed: () async {
+                          HapticFeedback.selectionClick();
+                          final res = await widget.viewModel
+                              .shareBenchmarkToGitHub();
+                          if (!context.mounted) return;
+                          showTarkhToast(
+                            context,
+                            res.opened
+                                ? context.tr(
+                                    'Benchmark JSON copied · opening GitHub…',
+                                    'JSON benchmark copié · ouverture de GitHub…',
+                                  )
+                                : context.tr(
+                                    'Benchmark JSON copied to clipboard.',
+                                    'JSON benchmark copié dans le presse-papiers.',
+                                  ),
+                          );
+                        },
+                        icon: const Icon(Icons.ios_share_rounded, size: 17),
+                        label: Text(
+                          context.tr(
+                            'Share Benchmark (GitHub)',
+                            'Partager mon benchmark (GitHub)',
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 14),
                   Row(
