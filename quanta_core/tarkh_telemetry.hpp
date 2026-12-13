@@ -630,11 +630,21 @@ inline BatteryTelemetry read_battery_telemetry() {
     return bt;
 }
 
+inline double thermal_throttle_threshold_c() noexcept {
+#if defined(__x86_64__) || defined(__i386__)
+    // Intel/AMD x86 desktop & laptop CPUs run up to TJmax = 100 C (normal load 70-88 C).
+    return 95.0;
+#else
+    // ARM64 mobile SoCs & SBCs (Raspberry Pi 5 throttles at 80 C).
+    return 80.0;
+#endif
+}
+
 inline bool read_thermal_throttled(double temp_peak_c,
                                    const std::vector<int> & caps_start = {},
                                    const std::vector<int> & caps_end = {},
                                    bool allow_vcgencmd = false) {
-    if (std::isfinite(temp_peak_c) && temp_peak_c >= 80.0) return true;
+    if (std::isfinite(temp_peak_c) && temp_peak_c >= thermal_throttle_threshold_c()) return true;
     // Detect active scaling_max_freq clamping (>8% cap drop across run)
     if (!caps_start.empty() && caps_start.size() == caps_end.size()) {
         for (size_t i = 0; i < caps_start.size(); ++i) {
@@ -1138,6 +1148,17 @@ inline EfficiencyKneeResult select_efficiency_knee(std::vector<EfficiencyPoint> 
     res.curve = std::move(points);
 
     const double gain = (max_eff > 1e-9) ? (knee.gbs_per_w / max_eff) : 1.0;
+#if defined(__x86_64__) || defined(__i386__)
+    if (temp_c >= 88.0) {
+        res.recommend_power_mode = "eco";
+    } else if (temp_c >= 78.0) {
+        res.recommend_power_mode = "sweetspot";
+    } else if (knee.duty_pct < 100 && gain >= 1.06) {
+        res.recommend_power_mode = "sweetspot";
+    } else {
+        res.recommend_power_mode = "max";
+    }
+#else
     if (temp_c >= 65.0) {
         res.recommend_power_mode = "eco";
     } else if (knee.duty_pct <= 75 && gain >= 1.15) {
@@ -1149,6 +1170,7 @@ inline EfficiencyKneeResult select_efficiency_knee(std::vector<EfficiencyPoint> 
     } else {
         res.recommend_power_mode = "max";
     }
+#endif
     return res;
 }
 

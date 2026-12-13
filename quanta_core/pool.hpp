@@ -26,6 +26,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace qc {
@@ -35,7 +36,9 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
     int pcores = 0;
     size_t sz = sizeof(pcores);
     if (sysctlbyname("hw.perflevel0.physicalcpu", &pcores, &sz, nullptr, 0) != 0 || pcores <= 0) {
-        pcores = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+        if (sysctlbyname("hw.physicalcpu", &pcores, &sz, nullptr, 0) != 0 || pcores <= 0) {
+            pcores = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+        }
     }
     int n = (requested > 0) ? requested : pcores;
     n = std::max(1, std::min(n, std::max(1, static_cast<int>(std::thread::hardware_concurrency()))));
@@ -44,34 +47,127 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
     for (int i = 0; i < n; ++i) out.push_back(i);
     return out;
 #else
-    struct CpuFreq { int cpu; long freq; };
-    std::vector<CpuFreq> cpus;
-    for (int i = 0; i < 64; ++i) {
-        std::string p = "/sys/devices/system/cpu/cpu" + std::to_string(i) + "/cpufreq/cpuinfo_max_freq";
-        std::ifstream f(p);
+    struct CpuInfo {
+        int  cpu      = 0;
+        long freq     = 0;
+        int  pkg      = 0;
+        int  core     = -1;
+        bool has_topo = false;
+    };
+    const int hw_conc = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+    const int scan_max = std::min(256, std::max(64, hw_conc * 2));
+    std::vector<CpuInfo> cpus;
+    cpus.reserve(static_cast<size_t>(hw_conc));
+    for (int i = 0; i < scan_max; ++i) {
+        const std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(i);
+        {
+            std::ifstream fon(base + "/online");
+            int on = 1;
+            if (fon >> on && on == 0) continue;
+        }
         long freq = 0;
-        if (f >> freq && freq > 0) cpus.push_back({i, freq});
+        bool have_freq = false;
+        {
+            std::ifstream ff(base + "/cpufreq/cpuinfo_max_freq");
+            if (ff >> freq && freq > 0) have_freq = true;
+        }
+        int pkg = 0, core = -1;
+        bool have_topo = false;
+        {
+            std::ifstream fc(base + "/topology/core_id");
+            if (fc >> core && core >= 0) {
+                have_topo = true;
+                std::ifstream fp(base + "/topology/physical_package_id");
+                int p = 0;
+                if (fp >> p && p >= 0) pkg = p;
+            }
+        }
+        if (have_freq || have_topo) {
+            cpus.push_back({ i, freq, pkg, core, have_topo });
+        }
     }
     if (cpus.empty()) {
-        int n = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+        int n = hw_conc;
         if (requested > 0) n = std::min(n, requested);
         std::vector<int> out;
+        out.reserve(static_cast<size_t>(n));
         for (int i = 0; i < n; ++i) out.push_back(i);
         return out;
     }
-    std::sort(cpus.begin(), cpus.end(), [](const CpuFreq & a, const CpuFreq & b) {
+    std::sort(cpus.begin(), cpus.end(), [](const CpuInfo & a, const CpuInfo & b) {
         return a.freq != b.freq ? a.freq > b.freq : a.cpu < b.cpu;
     });
-    long max_f = cpus.front().freq;
-    long min_f = cpus.back().freq;
+    const long max_f = cpus.front().freq;
+    const long min_f = cpus.back().freq;
+    std::vector<CpuInfo> fast_cluster;
+    fast_cluster.reserve(cpus.size());
+    if (max_f > 0 && min_f > 0 && min_f * 5 < max_f * 4) {
+        for (const auto & c : cpus) {
+            if (c.freq > min_f) fast_cluster.push_back(c);
+        }
+    }
+    if (fast_cluster.size() < 2) {
+        fast_cluster = cpus;
+    }
+
+#if defined(__linux__) && (defined(__x86_64__) || defined(__i386__))
+    // Tarkh v2.0.1: x86_64 Physical-Core SMT Auto-Deduplication.
+    // Pick 1 logical CPU per unique (physical_package_id, core_id) to eliminate AVX2/VNNI port contention
+    // across Hyper-Threading / SMT siblings. Explicit `-t N > fast_phys` can still opt into E-cores & SMT.
+    auto seen_pair = [](const std::vector<std::pair<int, int>> & seen, int pkg, int core) -> bool {
+        for (const auto & kv : seen) {
+            if (kv.first == pkg && kv.second == core) return true;
+        }
+        return false;
+    };
+    std::vector<std::pair<int, int>> seen_cores;
+    seen_cores.reserve(cpus.size());
+    std::vector<int> fast_phys;
+    std::vector<int> fast_smt;
+    fast_phys.reserve(fast_cluster.size());
+    for (const auto & c : fast_cluster) {
+        if (!c.has_topo || !seen_pair(seen_cores, c.pkg, c.core)) {
+            if (c.has_topo) seen_cores.emplace_back(c.pkg, c.core);
+            fast_phys.push_back(c.cpu);
+        } else {
+            fast_smt.push_back(c.cpu);
+        }
+    }
+    if (requested <= 0) {
+        return fast_phys;
+    }
+    if (requested <= static_cast<int>(fast_phys.size())) {
+        fast_phys.resize(static_cast<size_t>(requested));
+        return fast_phys;
+    }
+    // User explicitly requested more threads than physical fast cores:
+    // add remaining physical cores (e.g. Intel E-cores) first, then fast SMT siblings, then any remaining CPUs.
+    std::vector<int> out = fast_phys;
+    out.reserve(static_cast<size_t>(std::min<int>(requested, static_cast<int>(cpus.size()))));
+    auto in_vec = [](const std::vector<int> & v, int cpu) -> bool {
+        return std::find(v.begin(), v.end(), cpu) != v.end();
+    };
+    for (const auto & c : cpus) {
+        if (static_cast<int>(out.size()) >= requested) break;
+        if (in_vec(out, c.cpu)) continue;
+        if (!c.has_topo || !seen_pair(seen_cores, c.pkg, c.core)) {
+            if (c.has_topo) seen_cores.emplace_back(c.pkg, c.core);
+            out.push_back(c.cpu);
+        }
+    }
+    for (int cpu : fast_smt) {
+        if (static_cast<int>(out.size()) >= requested) break;
+        if (!in_vec(out, cpu)) out.push_back(cpu);
+    }
+    for (const auto & c : cpus) {
+        if (static_cast<int>(out.size()) >= requested) break;
+        if (!in_vec(out, c.cpu)) out.push_back(c.cpu);
+    }
+    return out;
+#else
     std::vector<int> fast;
-    if (min_f * 5 < max_f * 4) {
-        for (auto & c : cpus) if (c.freq > min_f) fast.push_back(c.cpu);
-    }
-    if (fast.size() < 2) {
-        fast.clear();
-        for (auto & c : cpus) fast.push_back(c.cpu);
-    }
+    fast.reserve(fast_cluster.size());
+    for (const auto & c : fast_cluster) fast.push_back(c.cpu);
     if (requested > 0 && requested < static_cast<int>(fast.size())) {
         fast.resize(static_cast<size_t>(requested));
     } else if (requested > static_cast<int>(fast.size())) {
@@ -83,6 +179,57 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
     }
     return fast;
 #endif
+#endif
+}
+
+struct CpuTopologySummary {
+    int physical_cores      = 1;
+    int logical_threads     = 1;
+    int fast_physical_cores = 1;
+};
+
+inline CpuTopologySummary detect_cpu_topology() {
+    CpuTopologySummary s;
+    s.logical_threads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+#if defined(__APPLE__)
+    int pcores = 0, pfast = 0;
+    size_t sz = sizeof(pcores);
+    if (sysctlbyname("hw.physicalcpu", &pcores, &sz, nullptr, 0) != 0 || pcores <= 0) pcores = s.logical_threads;
+    sz = sizeof(pfast);
+    if (sysctlbyname("hw.perflevel0.physicalcpu", &pfast, &sz, nullptr, 0) != 0 || pfast <= 0) pfast = pcores;
+    s.physical_cores = pcores;
+    s.fast_physical_cores = pfast;
+#elif defined(__linux__) && (defined(__x86_64__) || defined(__i386__))
+    std::vector<std::pair<int, int>> seen;
+    const int scan_max = std::min(256, std::max(64, s.logical_threads * 2));
+    for (int i = 0; i < scan_max; ++i) {
+        const std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(i);
+        {
+            std::ifstream fon(base + "/online");
+            int on = 1;
+            if (fon >> on && on == 0) continue;
+        }
+        int core = -1, pkg = 0;
+        std::ifstream fc(base + "/topology/core_id");
+        if (fc >> core && core >= 0) {
+            std::ifstream fp(base + "/topology/physical_package_id");
+            int p = 0;
+            if (fp >> p && p >= 0) pkg = p;
+            bool dup = false;
+            for (const auto & kv : seen) {
+                if (kv.first == pkg && kv.second == core) { dup = true; break; }
+            }
+            if (!dup) seen.emplace_back(pkg, core);
+        }
+    }
+    s.physical_cores = seen.empty() ? s.logical_threads : static_cast<int>(seen.size());
+    s.fast_physical_cores = std::max(1, static_cast<int>(detect_fast_cpus(0).size()));
+#else
+    // ARM64 big.LITTLE Linux/Android: no SMT; topology/core_id repeats across clusters!
+    s.physical_cores = s.logical_threads;
+    s.fast_physical_cores = std::max(1, static_cast<int>(detect_fast_cpus(0).size()));
+#endif
+    return s;
 }
 
 inline int32_t current_tid() {

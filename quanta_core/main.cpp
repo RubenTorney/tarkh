@@ -28,6 +28,7 @@
 #include <string>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 static long read_majflt() {
@@ -320,8 +321,8 @@ static void emit_tarkh_bench_report_v2(const TarkhBenchReportV2 & rep) {
     std::printf("\n=== TARKH_BENCH_REPORT_V2_JSON ===\n");
     std::printf("{\n");
     std::printf("  \"schema_version\": \"tarkh-bench-report-v2\",\n");
-    std::printf("  \"engine_version\": \"2.0.0\",\n");
-    std::printf("  \"client\": \"quanta_core-cli-2.0.0\",\n");
+    std::printf("  \"engine_version\": \"2.0.1\",\n");
+    std::printf("  \"client\": \"quanta_core-cli-2.0.1\",\n");
     std::printf("  \"os\": \"%s\",\n", bench_report_os());
     std::printf("  \"os_version\": \"%s\",\n", qc::telemetry_json_escape(os_version).c_str());
     std::printf("  \"arch\": \"%s\",\n", bench_report_arch());
@@ -562,6 +563,145 @@ struct SpecGuard {
     }
 };
 
+// Zero-Opt-In Native Auto-Drafter Discovery (Tarkh v2.0.1):
+// Scans model_dir/, model_dir/drafters/, and model_dir/../drafters/ for a matching
+// EAGLE-3 / DFlash-2 (.pack) or MTP (.gguf) drafter whenever no explicit drafter or
+// --no-spec was provided. Works identically across CLI, --server, and --bench-report.
+static bool auto_discover_drafter(const std::string & model_path,
+                                  const std::string & model_type_hint,
+                                  std::string & dflash2_path,
+                                  std::string & eagle3_path,
+                                  std::string & draft_model_path) {
+    if (!dflash2_path.empty() || !eagle3_path.empty() || !draft_model_path.empty()) {
+        return false;
+    }
+    const std::string hint = qc::telemetry_lower(model_type_hint);
+    const size_t slash = model_path.find_last_of("/\\");
+    const std::string base = qc::telemetry_lower(
+        (slash == std::string::npos) ? model_path : model_path.substr(slash + 1));
+    const std::string dir = (slash == std::string::npos)
+        ? "."
+        : (slash == 0 ? "/" : model_path.substr(0, slash));
+
+    std::string family;
+    if (hint.find("minicpm5") != std::string::npos || base.find("minicpm5") != std::string::npos) {
+        family = "minicpm5";
+    } else if (hint.find("qwen4") != std::string::npos || base.find("qwen4") != std::string::npos) {
+        family = "qwen4";
+    } else if (hint.find("inkling") != std::string::npos || base.find("inkling") != std::string::npos) {
+        family = "inkling";
+    } else if (hint.find("nanbeige") != std::string::npos || base.find("nanbeige") != std::string::npos) {
+        family = "nanbeige";
+    } else {
+        return false;
+    }
+
+    auto has_suffix = [](const std::string & s, const char * suf) -> bool {
+        const size_t n = std::strlen(suf);
+        return s.size() >= n && s.compare(s.size() - n, n, suf) == 0;
+    };
+    auto match_tokens = [&](const std::string & low_name,
+                            const char * tok1,
+                            const char * tok2,
+                            const char * ext) -> bool {
+        if (!has_suffix(low_name, ext)) return false;
+        const size_t p1 = low_name.find(tok1);
+        if (p1 == std::string::npos) return false;
+        if (tok2 && tok2[0] != '\0') {
+            if (low_name.find(tok2, p1 + std::strlen(tok1)) == std::string::npos) return false;
+        }
+        return true;
+    };
+
+    const std::vector<std::string> search_dirs = {
+        dir,
+        dir + "/drafters",
+        dir + "/../drafters"
+    };
+
+    auto scan_first = [&](const char * tok1, const char * tok2, const char * ext) -> std::string {
+        for (const auto & sd : search_dirs) {
+            DIR * dp = ::opendir(sd.c_str());
+            if (!dp) continue;
+            std::vector<std::string> matches;
+            while (struct dirent * ent = ::readdir(dp)) {
+                const std::string name = ent->d_name;
+                if (name.empty() || name[0] == '.') continue;
+                const std::string low = qc::telemetry_lower(name);
+                if (has_suffix(low, ".part") || has_suffix(low, ".tmp")) continue;
+                if (!match_tokens(low, tok1, tok2, ext)) continue;
+                const std::string full = sd + "/" + name;
+                struct stat st {};
+                if (::stat(full.c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+                    ::access(full.c_str(), R_OK) == 0) {
+                    matches.push_back(full);
+                }
+            }
+            ::closedir(dp);
+            if (!matches.empty()) {
+                std::sort(matches.begin(), matches.end());
+                for (const auto & m : matches) {
+                    const std::string lm = qc::telemetry_lower(m);
+                    if (lm.find("tarkh-v2.pack") != std::string::npos ||
+                        lm.find("tarkh_v2.pack") != std::string::npos) {
+                        return m;
+                    }
+                }
+                return matches.front();
+            }
+        }
+        return {};
+    };
+
+    std::string chosen;
+    if (family == "minicpm5") {
+        chosen = scan_first("minicpm5", "eagle3", ".pack");
+        if (!chosen.empty()) {
+            eagle3_path = chosen;
+        } else {
+            chosen = scan_first("minicpm5", "dflash2", ".pack");
+            if (!chosen.empty()) dflash2_path = chosen;
+        }
+    } else if (family == "qwen4") {
+        chosen = scan_first("qwen4", "dflash2", ".pack");
+        if (!chosen.empty()) {
+            dflash2_path = chosen;
+        } else {
+            chosen = scan_first("qwen4", "eagle3", ".pack");
+            if (!chosen.empty()) {
+                eagle3_path = chosen;
+            } else {
+                chosen = scan_first("mtp", "qwen4", ".gguf");
+                if (chosen.empty()) chosen = scan_first("qwen4", "mtp", ".gguf");
+                if (!chosen.empty()) draft_model_path = chosen;
+            }
+        }
+    } else if (family == "inkling") {
+        chosen = scan_first("inkling", "dflash2", ".pack");
+        if (!chosen.empty()) {
+            dflash2_path = chosen;
+        } else {
+            chosen = scan_first("inkling", "eagle3", ".pack");
+            if (!chosen.empty()) eagle3_path = chosen;
+        }
+    } else if (family == "nanbeige") {
+        chosen = scan_first("nanbeige", "dflash2", ".pack");
+        if (!chosen.empty()) {
+            dflash2_path = chosen;
+        } else {
+            chosen = scan_first("nanbeige", "eagle3", ".pack");
+            if (!chosen.empty()) eagle3_path = chosen;
+        }
+    }
+
+    if (!chosen.empty()) {
+        std::fprintf(stderr, "[tarkh-auto] attached drafter %s (pass --no-spec to disable)\n", chosen.c_str());
+        std::fflush(stderr);
+        return true;
+    }
+    return false;
+}
+
 int main(int argc, char ** argv) {
     std::string model_path;
     std::string host = "127.0.0.1";
@@ -604,6 +744,9 @@ int main(int argc, char ** argv) {
     bool repeats_set = false;
     int spec_k = 4;
     bool spec_k_set = false;
+    bool no_spec = false;
+    bool spec_auto_attached = false;
+    bool hot_head_tau_set = false;
     bool spec_adaptive = false;
     float spec_min_p = 0.50f;
     bool spec_min_p_set = false;
@@ -770,13 +913,13 @@ int main(int argc, char ** argv) {
         else if (a == "--df2-vocab" && i + 1 < argc) { df2_vocab = std::atoi(argv[++i]); df2_vocab_set = true; }
         else if (a == "--df2-q4-head") df2_q4_head = true;
         else if (a == "--hot-head" && i + 1 < argc) hot_head_path = argv[++i];
-        else if (a == "--hot-head-tau" && i + 1 < argc) opts.hot_head_tau = std::atof(argv[++i]);
+        else if (a == "--hot-head-tau" && i + 1 < argc) { opts.hot_head_tau = std::atof(argv[++i]); hot_head_tau_set = true; }
         else if (a == "--mlock") lock_ram = true;
         else if (a == "--spec-k" && i + 1 < argc) { spec_k = std::atoi(argv[++i]); spec_k_set = true; }
         else if (a == "--spec-adaptive") spec_adaptive = true;
         else if (a == "--prefill-drop-cold") opts.prefill_drop_cold = true;
         else if (a == "--spec-min-p" && i + 1 < argc) { spec_min_p = std::atof(argv[++i]); spec_min_p_set = true; }
-        else if (a == "--no-spec") { spec_k = 0; spec_k_set = true; }
+        else if (a == "--no-spec") { no_spec = true; spec_k = 0; spec_k_set = true; }
         else if (a == "--test-batch-parity") test_batch_parity = true;
         else if (a == "--loop-spec") loop_spec = true;
         else if (a == "--think") cli_think = true;
@@ -839,12 +982,13 @@ int main(int argc, char ** argv) {
             "  --server, --serve, --port P     OpenAI-compatible HTTP/SSE server (default port 8080)\n"
             "  --decode N, -n N                Tokens to generate in benchmark mode (or max/turn in --cli)\n"
             "\n"
-            "Speculative Decoding:\n"
+            "Speculative Decoding (auto-attaches matching .pack/MTP drafter next to model):\n"
             "  --dflash2 <path.pack>           DFLASH-2 parallel block-diffusion drafter\n"
             "  --eagle3 <path.pack|.bin>       EAGLE-3 speculative drafter (tree/chain)\n"
             "  --draft-model <path.gguf>       Native MTP drafter (Qwen4) or EAGLE-3 (Inkling2)\n"
             "  --dspark <path.gguf|auto|off>   DSpark drafter (MiniCPM5 GGUF)\n"
-            "  --spec-k N                      Max draft tokens per round (--no-spec to disable)\n"
+            "  --no-spec                       Disable automatic & explicit speculative decoding\n"
+            "  --spec-k N                      Max draft tokens per round\n"
             "  --spec-adaptive                 Auto-shrink spec_k / fall back to B=1 on low-acceptance >=2K ctx\n"
             "  --draft-conf F                  DFLASH-2 confidence threshold (default 0.35)\n"
             "  --spec-tree                     Enable speculative tree verification\n"
@@ -1061,6 +1205,17 @@ int main(int argc, char ** argv) {
                 std::fprintf(stderr, "[tarkh] FATAL: unsupported model_type '%s' (supported: qwen4/minicpm5/inkling2/nanbeige/qwen3/qwen2/llama)\n",
                              raw_model_type.c_str());
                 return 1;
+            }
+
+            if (!no_spec && spec_k != 0 && dflash2_path.empty() && eagle3_path.empty() && draft_model_path.empty()) {
+                if (auto_discover_drafter(tarkh_path, mt, dflash2_path, eagle3_path, draft_model_path)) {
+                    spec_auto_attached = true;
+                    if (is_qwen4_tarkh && !dflash2_path.empty()) {
+                        if (!hot_head_tau_set) opts.hot_head_tau = 7.0f;
+                        if (!spec_k_set) { spec_k = 4; spec_k_set = true; }
+                        if (!draft_conf_set) { draft_conf = 0.35f; draft_conf_set = true; }
+                    }
+                }
             }
 
             auto make_tarkh_cli_cfg = [&](const std::string & arch, int max_ctx_val, bool k8v4_val,
@@ -1406,6 +1561,7 @@ int main(int argc, char ** argv) {
                         e3.loaded() ? &e3 : nullptr, nullptr, 3.0f,
                         srv_vision.loaded() ? &srv_vision : nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel, kv_cache_dir);
+                    server.set_spec_auto(spec_auto_attached);
                     return server.run(host, port);
                 }
 
@@ -2117,6 +2273,7 @@ int main(int argc, char ** argv) {
                         nb_df2.loaded() ? &nb_df2 : nullptr, draft_conf, false,
                         12, 0.14f, nb_e3.loaded() ? &nb_e3 : nullptr, nullptr, 3.0f, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
+                    srv.set_spec_auto(spec_auto_attached);
                     return srv.run(host, port);
                 }
 
@@ -2701,6 +2858,7 @@ int main(int argc, char ** argv) {
                         false, tree_max_nodes, tree_branch_thresh,
                         cpm_e3.loaded() ? &cpm_e3 : nullptr, nullptr, 3.0f, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel, kv_cache_dir);
+                    server.set_spec_auto(spec_auto_attached);
                     return server.run(host, port);
                 }
 
@@ -3312,6 +3470,7 @@ int main(int argc, char ** argv) {
                         false, 12, 0.14f, nullptr, nullptr,
                         selfspec_tau, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
+                    server.set_spec_auto(spec_auto_attached);
                     return server.run(host, port);
                 }
                 std::vector<int32_t> ids;
@@ -3685,6 +3844,16 @@ int main(int argc, char ** argv) {
     qc::GgufFile gguf;
     gguf.open(model_path);
     const std::string arch_name = gguf.get_str("general.architecture");
+    if (!no_spec && spec_k != 0 && dflash2_path.empty() && eagle3_path.empty() && draft_model_path.empty()) {
+        if (auto_discover_drafter(model_path, arch_name, dflash2_path, eagle3_path, draft_model_path)) {
+            spec_auto_attached = true;
+            if (arch_name == "qwen4exp" && !dflash2_path.empty()) {
+                if (!hot_head_tau_set) opts.hot_head_tau = 7.0f;
+                if (!spec_k_set) { spec_k = 4; spec_k_set = true; }
+                if (!draft_conf_set) { draft_conf = 0.35f; draft_conf_set = true; }
+            }
+        }
+    }
     // Auto-size MiniCPM5 LRU expert cache when model > 70% of currently available RAM (prevents 8-12 GB phone thrashing!)
     if (arch_name == "minicpm5_moe" && expert_cache_mib < 0 && opts.ram_reserve_mib <= 0) {
         size_t avail_mib = 0;
@@ -4201,6 +4370,7 @@ int main(int argc, char ** argv) {
                                                             dspark.loaded() ? &dspark : nullptr,
                                                             3.0f, nullptr,
                                                             opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
+            server.set_spec_auto(spec_auto_attached);
             return server.run(host, port);
         }
 
@@ -4620,6 +4790,7 @@ int main(int argc, char ** argv) {
                 nb_df2.loaded() ? &nb_df2 : nullptr, draft_conf, false,
                 12, 0.14f, nullptr, nullptr, 3.0f, nullptr,
                 opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
+            srv.set_spec_auto(spec_auto_attached);
             return srv.run(host, port);
         }
         if (cli_mode) {
@@ -5075,6 +5246,7 @@ int main(int argc, char ** argv) {
                                                             nullptr, 3.0f,
                                                             srv_vision.loaded() ? &srv_vision : nullptr,
                                                             opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
+            server.set_spec_auto(spec_auto_attached);
             return server.run(host, port);
         }
         qc::BpeTokenizer cli_tok;
@@ -5872,6 +6044,7 @@ int main(int argc, char ** argv) {
                                     nullptr, opts.lookup_max_t, nullptr, draft_conf, false, 12, 0.14f, nullptr, nullptr,
                                     selfspec_tau, nullptr,
                                     opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
+        server.set_spec_auto(spec_auto_attached);
         return server.run(host, port);
     }
 

@@ -2225,9 +2225,19 @@ int main() {
         assert(knee_cool.knee_duty_pct < 100);
         assert(knee_cool.recommend_power_mode == "sweetspot" || knee_cool.recommend_power_mode == "eco");
 
-        // Overheated SoC (>65 C) always recommends eco mode
+        // Platform-aware overheated SoC threshold: >=88 C on x86_64, >=65 C on ARM64
+#if defined(__x86_64__) || defined(__i386__)
+        const auto knee_warm = qc::select_efficiency_knee(pts, 68.5, 5.0);
+        assert(knee_warm.recommend_power_mode == "sweetspot");
+        const auto knee_hot = qc::select_efficiency_knee(pts, 90.0, 5.0);
+        assert(knee_hot.recommend_power_mode == "eco");
+        assert(!qc::read_thermal_throttled(80.0));
+        assert(qc::read_thermal_throttled(95.5));
+#else
         const auto knee_hot = qc::select_efficiency_knee(pts, 68.5, 5.0);
         assert(knee_hot.recommend_power_mode == "eco");
+        assert(qc::read_thermal_throttled(80.0));
+#endif
         std::printf("  [40] Tarkh Efficiency Knee & Power Mode Math PASS (knee=%dT@%d%%, cool=%s, hot=%s)\n",
                     knee_cool.knee_threads, knee_cool.knee_duty_pct,
                     knee_cool.recommend_power_mode.c_str(), knee_hot.recommend_power_mode.c_str());
