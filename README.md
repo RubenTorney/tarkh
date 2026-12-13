@@ -2,7 +2,7 @@
   <img src="docs/screenshots/app-icon.png" width="84" alt="Tarkh Monochrome App Icon" />
 </p>
 
-<h1 align="center">Tarkh v2.0 — Native On-Device AI Engine, Mobile, Desktop &amp; Raspberry Pi 5</h1>
+<h1 align="center">Tarkh v2.1 — Native On-Device AI Engine, Mobile, Desktop &amp; Raspberry Pi 5</h1>
 
 <p align="center">
   <strong>English</strong> ·
@@ -24,17 +24,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.0-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v2.0 Android APK"/></a>
-  <a href="docs/IOS-EXPERIMENTAL.md"><img src="https://img.shields.io/badge/iPhone%20%2F%20iOS-XCFramework%20Beta-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS Beta"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.1-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v2.1 Android APK"/></a>
+  <a href="#installing-tarkh-on-iphone--ipad-ipa"><img src="https://img.shields.io/badge/iPhone%20%2F%20iPad-Unsigned%20.ipa%20Release-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS .ipa"/></a>
   <a href="docs/DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
-  <a href="docs/ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-To%20Be%20Announced%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI — To Be Announced (TBA)"/></a>
+  <a href="docs/FAQ.md"><img src="https://img.shields.io/badge/FAQ-Tiers%20%C2%B7%20Drafters%20%C2%B7%20iOS%20.ipa-18181B?style=for-the-badge" alt="Tarkh FAQ"/></a>
   <a href="benchmarks/PROTOCOL.md"><img src="https://img.shields.io/badge/Benchmarks-Transparent%20Protocol%20v2.0-2D6A4F?style=for-the-badge" alt="Transparent Benchmark Protocol v2.0"/></a>
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20Downloads-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ Downloads"/></a>
 </p>
 
 > ***"Bring frontier-class local intelligence to the phone in your pocket and the desk in front of you — no discrete GPU, no cloud, no DGX B200 required."***
 
-**Tarkh v2.0** is an open-source, zero-dependency C++20 local AI inference engine (`quanta_core`) and multi-device ecosystem built around the self-contained **`.tarkh` (`TARKH001`)** hardware-prepacked weight format (`TVQ + PV-Tuning`) — running **0%-pruned 35B MoE, 26.1B looped reasoning, 15B MoE, and 4.17B dense models** natively offline on **Android**, **iPhone (iOS Beta)**, **Raspberry Pi 5 (8 GB & 16 GB)**, and **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**. *(Interactive **Tarkh CLI** — **To Be Announced (TBA)** for a future release.)*
+**Tarkh v2.1** is an open-source, zero-dependency C++20 local AI inference engine (`quanta_core`) and multi-device ecosystem built around the self-contained **`.tarkh` (`TARKH001`)** hardware-prepacked weight format — running **0%-pruned 35B MoE, 26.1B looped reasoning, and 15B MoE models** natively offline on **Android**, **iPhone / iPad (`.ipa`)**, **Raspberry Pi 5 (8 GB & 16 GB)**, and **Tarkh Desktop (Linux / macOS Apple Silicon / Windows / Pi 5)**. New to Tarkh? Read **[docs/FAQ.md](docs/FAQ.md)** for a clear guide to `S/M/L/XL` tiers, `qwen4_ple.tarkh`, lossless speculative drafters, `256K` context, and 2-minute iPhone `.ipa` installation. *(Interactive **Tarkh CLI** — **To Be Announced (TBA)** for a future release.)*
 
 <p align="center">
   <img src="reports/v2/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 Unified Local Inference Ecosystem (Tarkh CLI — To Be Announced)" /><br/>
@@ -43,7 +43,31 @@
 
 ---
 
-## What’s New in Tarkh v2.0
+## What’s New in Tarkh v2.1 (Unified Engine & Multi-Tier Preview)
+
+- **`~2×` Mobile Multi-Context Speedup (`Qwen4-35B-A3B` on Galaxy S24 Ultra, Zero Quality Loss) & `+62%` on Raspberry Pi 5**: Unified `quanta_core v2.1` runtime (`spec_k=5` 6-slot `i8mm SMMLA` alignment, FP16 register-fused DeltaNet state, hot-expert `madvise` skip, demand-aware Phase-2 preload, exact `0-ULP` full-vocab verify, and built-in `0 MiB` Suffix Automaton `SAM` drafter) pushes **`Qwen4-35B-A3B`** on a 12 GB Galaxy S24 Ultra from **`22.0 → 39.6–50.2 t/s` @ `0.5K`**, **`19.5 → 34.1 t/s` @ `16K`**, **`19.6 → 29.3 t/s` @ `32K`**, **`17.4 → 34.5 t/s` @ `64K` (`1.98×`)**, **`17.0 → 30.0 t/s` @ `128K`**, and **`11.2 → 20.8 t/s` @ `256K` (`+85%`, `260.9 MiB` KV)** — and on **Raspberry Pi 5 16 GB (Cortex-A76)** boosts **`Qwen4-35B`** from **`7.8 → 12.7–13.0 t/s` (`+62%`)**, **`MiniCPM5-15B`** to **`12.4–14.4 t/s`**, and **`Inkling-2-Mini`** from **`5.2 → 5.6–7.3 t/s`** (`0-ULP` verified)!
+- **Zero-Opt-In Vulkan 1.2 GPU Decode & Runtime CPUID x86 Acceleration**: Automatic hardware capability probe + live `<1 ms` `0-ULP` Vulkan 1.2 GPU canary (`122` validated SPIR-V shaders covering `TVQ1.5_2D`, `TVQ2..TVQ4`, and `4D-VQ`, plus GPU-resident `DFlash-2` on capable desktop/workstation GPUs) with automatic silent fallback; portable x86-64 binaries gain runtime CPUID `AVX-VNNI` & `AVX-512-VNNI` dispatch, physical-core SMT deduplication, platform-aware thermal thresholds, 1-click **Auto-Tune**, native auto-drafter discovery, and a 1-line Linux installer (`bin/install-linux.sh`).
+- **Tarkh v2.1 Multi-Tier Models (Rolling Out Progressively on Hugging Face)**: **`Qwen4-35B-A3B-Tarkh-v2.tarkh` (`8.79 GiB`) + updated `qwen4-35b-dflash2-tarkh-v2.1.pack` are live now** on [`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2). On the exact same frozen quality pack (`sha256=e5a5ec12`), **`v2.1-L` (`11.33 GiB`)** reaches **`72.67%` 4-Bench**, **`83.00%` GSM8K-200**, **`72.56%` HumanEval-164**, and **`16/16` Tool-Calling**; **`v2.1-XL` (`14.84 GiB`)** reaches **`73.60%` 4-Bench (`99.2%` BF16)**, **`85.50%` GSM8K-200**, **`81.71%` HumanEval-164** (matching `21.79 GiB` `UD-IQ2_XXS` at `-6.95 GiB` smaller), and **`16/16` Tool-Calling**. *(`v2.1-L` & `v2.1-XL` are currently uploading into `RTorney/Qwen4-35B-A3B-Tarkh-v2`, followed by compact `Qwen4-35B v2.1-M`, `MiniCPM5-15B v2.1 S/L`, and `Inkling-2-Mini v2.1` — full multi-model updated benchmarks coming in `v2.1.1`!)*
+- **Downloadable iPhone / iPad `.ipa` & macOS Apple Silicon Binaries on GitHub Releases**: Every GitHub Release automatically ships **`Tarkh-iOS-arm64-unsigned.ipa`** (2-minute sideload via AltStore / SideStore / Sideloadly with a free Apple ID), **`Tarkh-macOS-arm64.app.zip`**, **`quanta_core-macos-arm64`**, and **`tarkh-desktop-macos-arm64`** alongside Android ARM64 APK and Linux binaries!
+
+<p align="center">
+  <img src="reports/v2/tarkh_v21_s24u_qwen4_multicontext_gain.svg" width="100%" alt="Tarkh v2.0 vs v2.1 Galaxy S24 Ultra Qwen4-35B Multi-Context Speedup (0.5K to 256K)" />
+</p>
+
+### Tarkh v2.1 — Qwen4-35B `L` (16 GB) & `XL` (24 GB) Verified Quality Tiers *(Uploading Now on HF)*
+
+| Model Tier (`0%` pruned, exact full vocab) | Active Size | Target RAM | 4-Bench Avg | GSM8K (`200`) | HumanEval (`164`) | WT2 PPL | **16-Task Tool-Call** |
+|---|---:|---|---:|---:|---:|---:|---:|
+| `BF16` / `Q8_0` *(ceiling)* | `55.87 GiB` | 64+ GB | `74.18%` | `91.00%` | `84.76%` | `7.175` | — |
+| `Qwen4-35B-Tarkh-v2.0` *(live now on HF)* | `8.79 GiB*` | 12 GB | `71.72%` *(96.7% BF16)* | `73.00%` | `50.61%` | `8.111` | `15/16 (93.8%)` |
+| **`Qwen4-35B-Tarkh-v2.1-L`** *(uploading now)* | **`11.33 GiB*`** | **16 GB** | **`72.67%`** *(98.0% BF16)* | **`83.00%`** | **`72.56%`** | **`7.833`** | **`16/16 (100.0%)`** |
+| **`Qwen4-35B-Tarkh-v2.1-XL`** *(uploading now)* | **`14.84 GiB*`** | **24–32 GB** | **`73.60%`** *(**99.2% BF16**)* | **`85.50%`** | **`81.71%`** | **`7.486`** | **`16/16 (100.0%)`** |
+
+> *Full per-benchmark breakdowns (`MMLU`, `ARC-C`, `HellaSwag`, `WinoGrande`, `± SE`) in [docs/QUALITY-PAPER-v2.md](docs/QUALITY-PAPER-v2.md). New `Qwen4-35B v2.1-M`, `MiniCPM5-15B v2.1 (S/L)`, and `Inkling-2-Mini v2.1` tiers are quantizing and rolling out progressively inside existing `RTorney/*-Tarkh-v2` repos (full updated benchmarks in `v2.1.1`).*
+
+---
+
+## Core Foundation (Tarkh v2.0+)
 
 - **Self-Contained `.tarkh` (`TARKH001`, `TVQ + PV-Tuning`) Native Format**: Single-file bundles embedding hardware-prepacked vector-quantized weights (`TVQ2 / TVQ2.5 / TVQ3 / TVQ4`), `INT8` embeddings, `BF16/FP32` exact norms & routers, tokenizer, and model config. Native `NEON / SDOT / i8mm` (ARM64), **Adreno 750 Vulkan 1.1 DP4A Hybrid Prefill** (RAM-aware auto CPU/GPU switch), and `AVX2` (x86-64) kernels verified to `0-ULP` parity. All four champions ship with **0% expert pruning** and **100% exact full-vocabulary logits**. See [docs/TARKH-FORMAT.md](docs/TARKH-FORMAT.md).
 - **Automatic `TARKH-MFlashKV-Edge v2` (`Block-16 BinKV-Q4` + `4 KiB`-Aligned Native `f2fs` / `APFS` Unlinked Spill) — Zero Opt-In up to `256K`**: Enabled **100% automatically** across all 4 champions and Android, iOS, Raspberry Pi 5, and Tarkh Desktop — proven **`0-ULP` (`0.000000e+00`) bit-exact** across fresh `MFlashKV`, `.kvcache` save/restore interop, truncate/partial restore, and `128K`, with **Vault-7 `6,146`-token Needle-in-a-Haystack** (`67%` spilled to disk) recalling exact `AMBER-FALCON-9421` at **`95.6×` lower read amplification** (`1,559.23 → 16.30 MiB`). Cuts `128K–256K` KV RAM by **`-84.1%` to `-90.3%`** — unlocking the **first-ever `256K` 35B MoE on a 12 GB phone** (`Qwen4-35B`: `pp 49.9 / tg 11.2 t/s`, `260.9 MiB` vs `2,260 MiB`, **`-2.0 GiB` RAM**), `128K` `Qwen4-35B` at **`pp 59.9 / tg 17.0 t/s`** (`170.5 MiB`) and **`7.96 t/s` JSON** (`70.6 MiB`, `0` swap) on **Raspberry Pi 5 16 GB**, and `128K` `Nanbeige4.3-3B` at **`-8.84 GiB` RAM** (`978.1 vs 10,032 MiB`)! Paired with **Lazy Geometric KV**, persistent `.kvcache` (`159 ms` S24 Ultra, `34.9 ms` Pi 5), and **Auto-Compact (`80%` + `/compact`)**.
@@ -237,22 +261,34 @@ Run `./quanta_core --model <model.tarkh> --bench-report` (or tap **Share my benc
 
 ## 4. Interfaces & Quickstart
 
-### A. Tarkh Desktop v2.0 (Pure Rust · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5)
+### A. Tarkh Desktop v2.1 (Pure Rust · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5)
 
-Zero-dependency **`1.7 MiB`** pure-Rust binary connecting over USB-C (1-Tap Pairing) to your phone, LAN to Raspberry Pi 5 (`8 GB` & `16 GB`), or directly to local `quanta_core` — with isolated `~/TarkhWorkspace`, **1-Click Turnkey Gallery Bundles** (including remote USB-C phone downloads), **`256K` remote context support**, **clean Desktop teardown** (zero orphan child processes), **Web Search & Deep Research Harness V2**, **Auto-Compact (`80%` + `/compact`)**, 1-Click GitHub Benchmark & Bug Reporting, live diagnostic cockpit (decode sparkline, per-core MHz, KV RAM, Watts/°C), **Lazy Vision (`mmproj`, `0 ms`/`0 MiB` boot)**, and 16-language UI + optional STT:
+Zero-dependency **`1.7 MiB`** pure-Rust binary connecting over USB-C (1-Tap Pairing) to your phone, LAN to Raspberry Pi 5 (`8 GB` & `16 GB`), or directly to local `quanta_core` — with 1-click **Auto-Tune**, isolated `~/TarkhWorkspace`, **1-Click Turnkey Gallery Bundles** (including remote USB-C phone downloads), **`256K` remote context support**, **clean Desktop teardown** (zero orphan child processes), **Web Search & Deep Research Harness V2**, **Auto-Compact (`80%` + `/compact`)**, 1-Click GitHub Benchmark & Bug Reporting, live diagnostic cockpit (decode sparkline, per-core MHz, KV RAM, Watts/°C), **Lazy Vision (`mmproj`, `0 ms`/`0 MiB` boot)**, and 16-language UI + optional STT:
 
 ```bash
+# 1-Line Linux Installer (x86_64 & ARM64 — prebuilt SHA-256 verified + native fallback)
+curl -fsSL https://raw.githubusercontent.com/RubenTorney/tarkh/main/bin/install-linux.sh | bash
+
+# Or build from source on Linux / macOS / Windows / Pi 5
 cd tarkh_desktop && cargo build --release
 ./target/release/tarkh-desktop --backend http://127.0.0.1:8080 --mode usb
 ```
 
-Full Desktop guide (Linux / macOS / Windows / Pi 5): **[docs/DESKTOP-GUIDE.md](docs/DESKTOP-GUIDE.md)**.
+Prebuilt **macOS Apple Silicon** binaries (`Tarkh-macOS-arm64.app.zip`, `quanta_core-macos-arm64`, `tarkh-desktop-macos-arm64`) are attached directly to [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest). Full Desktop guide: **[docs/DESKTOP-GUIDE.md](docs/DESKTOP-GUIDE.md)**.
 
-### B. Android App, iPhone / iOS Beta & Raspberry Pi 5
+### B. Android App, Installing Tarkh on iPhone / iPad (`.ipa`) & Raspberry Pi 5
 
-- **Android (`quanta_app/`)**: Download **`Tarkh-v2.0-arm64.apk`** from [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest), open **Models → Tarkh v2 Champions**, and tap **Download Bundle** for a **1-Click Turnkey Gallery Bundle** (`ForegroundService` resumable downloads — Qwen4's turnkey bundle automatically includes Base + PLE + `DFLASH-2` + **Lazy Vision `mmproj`** at `0 ms`/`0 MiB` idle). See [docs/APP-GUIDE.md](docs/APP-GUIDE.md) and [docs/USB-COMPUTE-SERVER.md](docs/USB-COMPUTE-SERVER.md).
-- **iPhone / iOS (Beta)**: Build `QuantaCore.xcframework` natively via `bin/build-ios-experimental.sh` — full `.tarkh` engine support with automatic Quanta Hot-Expert RAM Pool (`os_proc_available_memory()` strict Jetsam guard) and automatic **`TARKH-MFlashKV-Edge v2`** (`APFS` `4 KiB`-aligned unlinked spill). See [docs/IOS-EXPERIMENTAL.md](docs/IOS-EXPERIMENTAL.md).
+- **Android (`quanta_app/`)**: Download the arm64 APK from [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest), open **Models → Tarkh v2 Champions**, and tap **Download Bundle** for a **1-Click Turnkey Gallery Bundle** (`ForegroundService` resumable downloads — Qwen4's turnkey bundle automatically includes Base + PLE + `DFLASH-2` + **Lazy Vision `mmproj`** at `0 ms`/`0 MiB` idle). See [docs/APP-GUIDE.md](docs/APP-GUIDE.md) and [docs/USB-COMPUTE-SERVER.md](docs/USB-COMPUTE-SERVER.md).
 - **Raspberry Pi 5 (`8 GB` & `16 GB`)**: 1-command installer `bash bin/install-raspberry-pi.sh` or local `quanta_core --serve` + `tarkh-desktop` (including automatic `TARKH-MFlashKV-Edge v2` — **`7.96 t/s` JSON @ `128K`**, `kv 70.6 MiB`, `0` swap on Pi 5 16 GB). See [docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md).
+
+#### Installing Tarkh on iPhone / iPad (`.ipa`)
+
+Every GitHub Release attaches **`Tarkh-iOS-arm64-unsigned.ipa`** (built natively on Apple Silicon via Xcode with `QuantaCore.xcframework`, Jetsam-safe `os_proc_available_memory()` hot-expert pooling, and automatic `APFS` `TARKH-MFlashKV-Edge v2`):
+
+1. Download **`Tarkh-iOS-arm64-unsigned.ipa`** from [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest).
+2. Sideload in ~2 minutes using **[AltStore](https://altstore.io/)**, **[SideStore](https://sidestore.io/)**, or **[Sideloadly](https://sideloadly.io/)** with a **free Apple ID** (no jailbreak and no paid Apple Developer account required).
+3. Trust your Apple ID certificate in **Settings → General → VPN & Device Management** (and enable Developer Mode on iOS 16+ if prompted).
+4. **Recommended models by iOS RAM**: **`MiniCPM5-15B-A2.5B` (`4.04 GiB`)** fits **8 GB iPhones** (iPhone 15 Pro / 16 / 16 Pro); **`Qwen4-35B-A3B`** requires **12+ GB RAM devices** (iPhone 17 Pro / M-series iPads). Full details & Xcode build instructions: [docs/FAQ.md](docs/FAQ.md#6-installing-tarkh-on-iphone--ipad-ipa) and [docs/IOS-EXPERIMENTAL.md](docs/IOS-EXPERIMENTAL.md).
 
 ### C. Tarkh CLI — To Be Announced (TBA)
 
@@ -264,7 +300,8 @@ Interactive terminal chat (**Tarkh CLI**) is deferred from Tarkh v2.0 and will r
 
 | Guide | Description |
 |---|---|
-| [docs/QUALITY-PAPER-v2.md](docs/QUALITY-PAPER-v2.md) | **Multi-Benchmark Quality & Mobile Pareto Report** (`MMLU`, `ARC-C`, `HellaSwag`, `WinoGrande`, `GSM8K`, `HumanEval`, `WT2 KLD/PPL`) |
+| **[docs/FAQ.md](docs/FAQ.md)** | **Frequently Asked Questions** (`S/M/L/XL` tiers, `qwen4_ple.tarkh`, lossless drafters, `256K` KV, iPhone `.ipa` install, thermals) |
+| [docs/QUALITY-PAPER-v2.md](docs/QUALITY-PAPER-v2.md) | **Multi-Benchmark Quality & Mobile Pareto Report** (`MMLU`, `ARC-C`, `HellaSwag`, `WinoGrande`, `GSM8K`, `HumanEval`, `WT2 KLD/PPL`, v2.1 `L`/`XL`) |
 | [benchmarks/QUALITY-PROTOCOL.md](benchmarks/QUALITY-PROTOCOL.md) | Open deterministic quality evaluation protocol (`seed=42`, `run_quality_eval_v2.py`) |
 | [docs/TARKH-FORMAT.md](docs/TARKH-FORMAT.md) | `TARKH001` (`TVQ + PV-Tuning`) format, Quanta Hot-Expert RAM Pool & 256K KV architecture |
 | [docs/EVALUATION-PROTOCOL.md](docs/EVALUATION-PROTOCOL.md) | Complete quality, KL divergence, 16-task tool-calling & transparent speed protocol |

@@ -1,0 +1,48 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+// Tarkh v2.1 Sprint-3A MoE Deterministic Top-K Order Reduce + Shared Expert Combine (BDA)!
+// Accumulates DownPartials[tok_slot[t*8 + k]] for k=0..ka-1 in exact Top-K order,
+// then adds sh_out[t, i] * sh_gate_scalar[t] -> writes block_out[t, i]!
+// Dispatch: wg_x = B * 8 (local_size_x = 256 -> 2048 dims).
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer UintPtr  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer FloatOut { float v[]; };
+
+layout(push_constant) uniform PC {
+    uvec2    partials_ptr; // float[total_assign, H]
+    uvec2    meta_ptr;     // RoutingMeta ([600..663]=tok_slot, [664..671]=tok_ka)
+    uvec2    sh_out_ptr;   // float[B, H]
+    uvec2    sh_g_ptr;     // float[B] (sigmoid(shared_expert_gate(x)))
+    uvec2    out_ptr;      // float[B, H]
+    uint     B;
+    uint     H;            // 2048
+    uint     has_shexp;    // 1
+} pc;
+
+void main() {
+    const uint wg_per_tok = (pc.H + 255u) >> 8u;
+    const uint t = gl_WorkGroupID.x / wg_per_tok;
+    const uint i = (gl_WorkGroupID.x % wg_per_tok) * 256u + gl_LocalInvocationID.x;
+    if (t >= pc.B || i >= pc.H) return;
+
+    UintPtr  Meta = UintPtr(pc.meta_ptr);
+    FloatPtr Part = FloatPtr(pc.partials_ptr);
+
+    const uint ka = Meta.v[664u + t];
+    float acc = 0.0;
+    for (uint k = 0u; k < ka; ++k) {
+        const uint slot = Meta.v[600u + t * 8u + k];
+        acc += Part.v[slot * pc.H + i];
+    }
+    if (pc.has_shexp != 0u) {
+        const float sh_g = FloatPtr(pc.sh_g_ptr).v[t];
+        acc += FloatPtr(pc.sh_out_ptr).v[t * pc.H + i] * sh_g;
+    }
+    FloatOut(pc.out_ptr).v[t * pc.H + i] = acc;
+}

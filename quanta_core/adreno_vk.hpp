@@ -228,8 +228,9 @@ public:
         if (!w.packed || !w.codebook || !w.s_row || w.N <= 0 || (w.N & 3) != 0 || w.K <= 0 || w.rot_out > 1) {
             return false;
         }
+        if (qc::tarkh::tvq_is_4d(w.code)) return false;
         const size_t cidx = static_cast<size_t>(w.code);
-        if (cidx >= qc::tarkh::kTvqCodeSpecs.size()) return false;
+        if (cidx >= 4u) return false;
         return (w.K % qc::tarkh::kTvqCodeSpecs[cidx].k_block) == 0;
     }
 
@@ -1206,8 +1207,9 @@ public:
                                    uint32_t B, float * const * ys, ThreadPool * pool,
                                    CpuTailFn && cpu_tail_fn) {
         if (!tarkh_tvq_active() || !W.packed || !W.codebook || !W.s_row || !xq_ptrs || !sx_arr || !ys) return false;
+        if (qc::tarkh::tvq_is_4d(W.code)) return false;
         const size_t cidx = static_cast<size_t>(W.code);
-        if (cidx >= qc::tarkh::kTvqCodeSpecs.size()) return false;
+        if (cidx >= 4u) return false;
         const auto & sp = qc::tarkh::kTvqCodeSpecs[cidx];
         const uint32_t N = static_cast<uint32_t>(W.N);
         const uint32_t K = static_cast<uint32_t>(W.K);

@@ -58,10 +58,22 @@ inline const char * active_isa() noexcept {
 #elif defined(__x86_64__) || defined(_M_X64)
 #if defined(__AVX512VNNI__)
     return "x86_64-avx512vnni";
+#elif defined(__AVX2__)
+#if (defined(__clang__) && __clang_major__ >= 15) || (!defined(__clang__) && defined(__GNUC__) && __GNUC__ >= 12)
+    static const char * rt_isa = []() noexcept -> const char * {
+        if (__builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
+            __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512vnni"))
+            return "x86_64-avx512vnni";
+        if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("avxvnni"))
+            return "x86_64-avxvnni";
+        return "x86_64-avx2";
+    }();
+    return rt_isa;
+#else
+    return "x86_64-avx2";
+#endif
 #elif defined(__AVX512F__)
     return "x86_64-avx512";
-#elif defined(__AVX2__)
-    return "x86_64-avx2";
 #else
     return "x86_64-sse";
 #endif
@@ -82,10 +94,22 @@ inline const char * short_isa() noexcept {
 #elif defined(__x86_64__) || defined(_M_X64)
 #if defined(__AVX512VNNI__)
     return "avx512vnni";
+#elif defined(__AVX2__)
+#if (defined(__clang__) && __clang_major__ >= 15) || (!defined(__clang__) && defined(__GNUC__) && __GNUC__ >= 12)
+    static const char * rt_short = []() noexcept -> const char * {
+        if (__builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
+            __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512vnni"))
+            return "avx512vnni";
+        if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("avxvnni"))
+            return "avxvnni";
+        return "avx2";
+    }();
+    return rt_short;
+#else
+    return "avx2";
+#endif
 #elif defined(__AVX512F__)
     return "avx512";
-#elif defined(__AVX2__)
-    return "avx2";
 #else
     return "sse";
 #endif

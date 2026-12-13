@@ -1,0 +1,150 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Tarkh v2.1 Sprint-3B DFlash-2 Q/K RMSNorm (HD=128) + Exact NeoX RoPE + FP16 Ring Write / Truncate!
+// Modes:
+//   mode=0: Block Q/K RMSNorm + NeoX RoPE in-place (dispatch: gx = B * (NH + NKV))
+//   mode=1: Context K RMSNorm + NeoX RoPE + FP16 ring write K & V + ring_pos (dispatch: gx = B * NKV)
+//   mode=2: Ring reset (flags&1) or truncate (ring_pos >= pos0 -> -1) (dispatch: gx = (kRing + 127) / 128)
+// Exact angle range reduction via 12-bit integer split: matches CPU double compute_rope_cs to ~1e-6 even at pos=128K!
+// 100% wave32 & wave64 safe (HD=128, local_size_x=128).
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)           buffer FloatRW  { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer UintPtr  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer UintOut  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer IntPtr   { int   v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)           buffer IntRW    { int   v[]; };
+
+layout(push_constant) uniform PC {
+    uvec2    q_ptr;       // mode 0: q_buf[B, NH, 128]; mode 1: ctx_k[B, NKV, 128]
+    uvec2    k_ptr;       // mode 0: k_buf[B, NKV, 128]; mode 1: ctx_v[B, NKV, 128]
+    uvec2    qnorm_ptr;   // mode 0: q_norm[128]; mode 1: kring_layer[NKV * kRing * 64] (u32 fp16x2)
+    uvec2    knorm_ptr;   // mode 0/1: k_norm[128]
+    uvec2    vring_ptr;   // mode 1: vring_layer[NKV * kRing * 64] (u32 fp16x2)
+    uvec2    rpos_ptr;    // mode 1/2: ring_pos[kRing] (int32)
+    uvec2    rope_m_ptr;  // uint32[64]: floor(inv_freq / (2*pi) * 4096)
+    uvec2    rope_r_ptr;  // float[64]:  inv_freq / (2*pi) - rope_m / 4096
+    uvec2    pos_arr_ptr; // mode 1: optional int32[B] positions (0 => pos0 + r)
+    uint     B;
+    uint     NH;
+    uint     NKV;
+    uint     pos0;        // mode 0: anchor_pos; mode 1: base pos0; mode 2: trunc_pos
+    uint     mode;        // 0=blk_qk_rope, 1=ctx_kv_ring, 2=ring_reset_trunc
+    uint     flags;       // mode 1 bit0: write ring_pos; mode 2 bit0: full reset
+    uint     kRing;       // 2064
+    float    eps;
+} pc;
+uint64_t pc_u64(uvec2 v) { return uint64_t(v.x) | (uint64_t(v.y) << 32); }
+
+
+shared float s_x[128];
+shared float s_sg[8];
+
+float rope_angle(uint pos, uint idx) {
+    // inv_freq / (2*pi) = m / 4096.0 + r => (pos * m mod 4096)/4096 + fract(pos * r)
+    const uint m = UintPtr(pc.rope_m_ptr).v[idx];
+    const float r = FloatPtr(pc.rope_r_ptr).v[idx];
+    const uint frac_m = ((pos & 4095u) * m) & 4095u;
+    const float cycles = float(frac_m) * (1.0 / 4096.0) + fract(float(pos) * r);
+    return cycles * 6.28318530717958647692;
+}
+
+void main() {
+    const uint tid = gl_LocalInvocationID.x; // 0..127
+
+    if (pc.mode == 2u) {
+        const uint slot = gl_WorkGroupID.x * 128u + tid;
+        if (slot >= pc.kRing) return;
+        IntRW RP = IntRW(pc.rpos_ptr);
+        if ((pc.flags & 1u) != 0u) {
+            RP.v[slot] = -1;
+        } else {
+            if (RP.v[slot] >= int(pc.pos0)) RP.v[slot] = -1;
+        }
+        return;
+    }
+
+    const uint wg  = gl_WorkGroupID.x;
+    const uint sg  = gl_SubgroupID;
+    const uint nsg = 128u / gl_SubgroupSize;
+
+    if (pc.mode == 0u) {
+        const uint n_q_wgs = pc.B * pc.NH;
+        const bool is_q = (wg < n_q_wgs);
+        const uint b = is_q ? (wg / pc.NH) : ((wg - n_q_wgs) / pc.NKV);
+        const uint h = is_q ? (wg % pc.NH) : ((wg - n_q_wgs) % pc.NKV);
+        if (b >= pc.B) return;
+
+        FloatRW Buf = FloatRW(is_q ? pc_u64(pc.q_ptr) : pc_u64(pc.k_ptr));
+        const uint off = (b * (is_q ? pc.NH : pc.NKV) + h) * 128u;
+        const float x = Buf.v[off + tid];
+
+        const float ss_sg = subgroupAdd(x * x);
+        if (gl_SubgroupInvocationID == 0u) s_sg[sg] = ss_sg;
+        barrier();
+        float ss = 0.0;
+        for (uint s = 0u; s < nsg; ++s) ss += s_sg[s];
+        const float inv = 1.0 / sqrt(ss * (1.0 / 128.0) + pc.eps);
+        const float wn  = FloatPtr(is_q ? pc_u64(pc.qnorm_ptr) : pc_u64(pc.knorm_ptr)).v[tid];
+        s_x[tid] = (x * inv) * wn;
+        barrier();
+
+        const uint idx = tid & 63u;
+        const float ang = rope_angle(pc.pos0 + b, idx);
+        const float c = cos(ang), s = sin(ang);
+        const float x0 = s_x[idx];
+        const float x1 = s_x[idx + 64u];
+        Buf.v[off + tid] = (tid < 64u) ? (x0 * c - x1 * s) : (x1 * c + x0 * s);
+        return;
+    }
+
+    // mode == 1: Context K RMSNorm + NeoX RoPE + FP16 ring write (K & V) + optional ring_pos
+    const uint r = wg / pc.NKV;
+    const uint h = wg % pc.NKV;
+    if (r >= pc.B) return;
+
+    const int pos = (pc_u64(pc.pos_arr_ptr) != 0ul) ? IntPtr(pc.pos_arr_ptr).v[r] : int(pc.pos0 + r);
+    if (pos < 0) return;
+    const uint slot = uint(pos) % pc.kRing;
+    const uint kv_off = (r * pc.NKV + h) * 128u;
+
+    const float x = FloatPtr(pc.q_ptr).v[kv_off + tid];
+    const float ss_sg = subgroupAdd(x * x);
+    if (gl_SubgroupInvocationID == 0u) s_sg[sg] = ss_sg;
+    barrier();
+    float ss = 0.0;
+    for (uint s = 0u; s < nsg; ++s) ss += s_sg[s];
+    const float inv = 1.0 / sqrt(ss * (1.0 / 128.0) + pc.eps);
+    const float wn  = FloatPtr(pc.knorm_ptr).v[tid];
+    s_x[tid] = (x * inv) * wn;
+    barrier();
+
+    const uint idx = tid & 63u;
+    const float ang = rope_angle(uint(pos), idx);
+    const float c = cos(ang), s = sin(ang);
+    const float x0 = s_x[idx];
+    const float x1 = s_x[idx + 64u];
+    const float krot = (tid < 64u) ? (x0 * c - x1 * s) : (x1 * c + x0 * s);
+    barrier();
+    s_x[tid] = krot;
+    barrier();
+
+    if (tid < 64u) {
+        const uint rbase = (h * pc.kRing + slot) * 64u + tid;
+        UintOut(pc.qnorm_ptr).v[rbase] = packHalf2x16(vec2(s_x[tid * 2u], s_x[tid * 2u + 1u]));
+        FloatPtr Vin = FloatPtr(pc.k_ptr);
+        const float v0 = Vin.v[kv_off + tid * 2u];
+        const float v1 = Vin.v[kv_off + tid * 2u + 1u];
+        UintOut(pc.vring_ptr).v[rbase] = packHalf2x16(vec2(v0, v1));
+    }
+    if ((pc.flags & 1u) != 0u && h == 0u && tid == 0u) {
+        IntRW(pc.rpos_ptr).v[slot] = pos;
+    }
+}

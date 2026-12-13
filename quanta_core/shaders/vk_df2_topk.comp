@@ -1,0 +1,133 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Tarkh v2.1 Sprint-3B DFlash-2 Exact 2-Pass Top-16 Reduction!
+//   mode=0 (tile pass):  dispatch gx = n_tiles (<= 64), gy = nd.
+//                        Each WG covers <= 1024 rows of logits[i, 0..N-1], extracts exact Top-16.
+//   mode=1 (merge pass): dispatch gx = nd, gy = 1.
+//                        Each WG merges n_tiles * 16 (<= 1024) candidates into final exact Top-16!
+// 100% deterministic tie-breaking, 100% wave32 & wave64 safe (ZERO subgroupElect!).
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer FloatOut { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer IntPtr   { int   v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer IntOut   { int   v[]; };
+
+layout(push_constant) uniform PC {
+    uvec2    in_v_ptr;  // mode 0: float[nd, N]; mode 1: partials_v[nd, n_tiles, 16]
+    uvec2    in_t_ptr;  // mode 0: int32[N] (0 => identity); mode 1: partials_t[nd, n_tiles, 16]
+    uvec2    out_v_ptr; // mode 0: partials_v[nd, n_tiles, 16]; mode 1: topval[nd, 16]
+    uvec2    out_t_ptr; // mode 0: partials_t[nd, n_tiles, 16]; mode 1: toptok[nd, 16]
+    uint     N;         // mode 0: vocab/shortlist rows (<= 65536); mode 1: n_tiles * 16 (<= 1024)
+    uint     nd;        // number of draft positions (1..15)
+    uint     n_tiles;   // number of tiles in mode 0 (<= 64)
+    uint     mode;      // 0=tile_topk, 1=final_topk
+} pc;
+uint64_t pc_u64(uvec2 v) { return uint64_t(v.x) | (uint64_t(v.y) << 32); }
+
+
+shared float s_v[1024];
+shared int   s_t[1024];
+shared float s_sg_v[8];
+shared uint  s_sg_i[8];
+
+void main() {
+    const uint tid = gl_LocalInvocationID.x; // 0..127
+    const uint sg  = gl_SubgroupID;
+    const uint nsg = 128u / gl_SubgroupSize;
+
+    uint d_idx = 0u;
+    uint out_base = 0u;
+    uint count = 0u;
+
+    if (pc.mode == 0u) {
+        const uint ti = gl_WorkGroupID.x;
+        d_idx = gl_WorkGroupID.y;
+        if (ti >= pc.n_tiles || d_idx >= pc.nd) return;
+        const uint tile_rows = (pc.N + pc.n_tiles - 1u) / pc.n_tiles;
+        const uint r0 = ti * tile_rows;
+        const uint r1 = min(pc.N, r0 + tile_rows);
+        count = (r1 > r0) ? (r1 - r0) : 0u;
+        const uint in_base = d_idx * pc.N + r0;
+        FloatPtr IV = FloatPtr(pc.in_v_ptr);
+        for (uint j = tid; j < 1024u; j += 128u) {
+            if (j < count) {
+                int tok = (pc_u64(pc.in_t_ptr) != 0ul) ? IntPtr(pc.in_t_ptr).v[r0 + j] : int(r0 + j);
+                s_v[j] = (tok >= 0) ? IV.v[in_base + j] : -1e30;
+                s_t[j] = (tok >= 0) ? tok : 0;
+            } else {
+                s_v[j] = -1e30;
+                s_t[j] = 0;
+            }
+        }
+        out_base = (d_idx * pc.n_tiles + ti) * 16u;
+    } else {
+        d_idx = gl_WorkGroupID.x;
+        if (d_idx >= pc.nd) return;
+        count = min(pc.N, 1024u);
+        const uint in_base = d_idx * pc.N;
+        FloatPtr IV = FloatPtr(pc.in_v_ptr);
+        IntPtr   IT = IntPtr(pc.in_t_ptr);
+        for (uint j = tid; j < 1024u; j += 128u) {
+            if (j < count) {
+                s_v[j] = IV.v[in_base + j];
+                s_t[j] = IT.v[in_base + j];
+            } else {
+                s_v[j] = -1e30;
+                s_t[j] = 0;
+            }
+        }
+        out_base = d_idx * 16u;
+    }
+    barrier();
+
+    // Extract exact sorted Top-16 via 16 rounds of subgroupMax + deterministic index tie-break
+    const uint n_slots = ((count + 127u) >> 7u) << 7u;
+    FloatOut OV = FloatOut(pc.out_v_ptr);
+    IntOut   OT = IntOut(pc.out_t_ptr);
+
+    for (uint k = 0u; k < 16u; ++k) {
+        float bv = -1e30;
+        uint  bi = 0xFFFFFFFFu;
+        for (uint j = tid; j < n_slots; j += 128u) {
+            const float vj = s_v[j];
+            if (vj > bv) {
+                bv = vj;
+                bi = j;
+            }
+        }
+        const float sg_max = subgroupMax(bv);
+        const uint  cand_i = (bv == sg_max) ? bi : 0xFFFFFFFFu;
+        const uint  sg_bi  = subgroupMin(cand_i);
+        if (gl_SubgroupInvocationID == 0u) {
+            s_sg_v[sg] = sg_max;
+            s_sg_i[sg] = sg_bi;
+        }
+        barrier();
+        if (tid == 0u) {
+            float best_v = -1e30;
+            uint  best_i = 0xFFFFFFFFu;
+            for (uint s = 0u; s < nsg; ++s) {
+                if (s_sg_v[s] > best_v || (s_sg_v[s] == best_v && s_sg_i[s] < best_i)) {
+                    best_v = s_sg_v[s];
+                    best_i = s_sg_i[s];
+                }
+            }
+            if (best_i < 1024u && best_v > -1e29) {
+                OV.v[out_base + k] = best_v;
+                OT.v[out_base + k] = s_t[best_i];
+                s_v[best_i] = -1e30;
+            } else {
+                OV.v[out_base + k] = -1e30;
+                OT.v[out_base + k] = 0;
+            }
+        }
+        barrier();
+    }
+}

@@ -2284,7 +2284,12 @@ private:
                 const bool has_neural = (has_e3 || has_df2 || has_mtp);
                 const bool pl_on = prompt_lookup_enabled(has_neural, spec_k_, lookup_max_t_);
                 if (pl_on && max_rem > 0) {
+                    int vk_max_draft = PromptLookup::kDefaultMaxDraft;
+                    if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                        if (engine_.vk_decode_active()) vk_max_draft = qc::Qwen4VkDecode::kMaxB - 1;
+                    }
                     const int max_lookup = std::min({
+                        vk_max_draft,
                         PromptLookup::kDefaultMaxDraft,
                         lookup_max_t_ > 0 ? lookup_max_t_ : PromptLookup::kDefaultMaxDraft,
                         max_rem});
@@ -2545,7 +2550,12 @@ private:
                 const bool has_neural = (cpm_e3_allow || has_df2 || has_dspark);
                 const bool pl_on = prompt_lookup_enabled(has_neural, spec_k_, lookup_max_t_);
                 if (pl_on && max_rem > 0) {
+                    int vk_max_draft = PromptLookup::kDefaultMaxDraft;
+                    if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                        if (engine_.vk_decode_active()) vk_max_draft = qc::Qwen4VkDecode::kMaxB - 1;
+                    }
                     const int max_lookup = std::min({
+                        vk_max_draft,
                         PromptLookup::kDefaultMaxDraft,
                         lookup_max_t_ > 0 ? lookup_max_t_ : PromptLookup::kDefaultMaxDraft,
                         max_rem});
@@ -3225,7 +3235,7 @@ private:
         if (!full) {
             std::snprintf(
                 buf, sizeof(buf),
-                "{\"status\":\"ok\",\"engine_version\":\"2.0.1\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
+                "{\"status\":\"ok\",\"engine_version\":\"2.1.0\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
                 "\"isa\":\"%s\",\"threads\":%d,\"cpu_duty_pct\":%d,"
                 "\"kv_used\":%d,\"kv_max\":%d,\"max_ctx\":%d,\"max_safe_ram_ctx\":%d,"
                 "\"kv_ram_mb\":%.1f,\"kv_ram_mib\":%.1f,\"kv_spill_mb\":%.1f,\"kv_spill_mib\":%.1f,"
@@ -3248,7 +3258,7 @@ private:
 
         std::ostringstream oss;
         oss << "{\"status\":\"ok\""
-            << ",\"engine_version\":\"2.0.1\""
+            << ",\"engine_version\":\"2.1.0\""
             << ",\"soc_name\":\"" << json_escape(soc_name_) << "\"";
         if (!device_model_.empty()) {
             oss << ",\"device_model\":\"" << json_escape(device_model_) << "\"";

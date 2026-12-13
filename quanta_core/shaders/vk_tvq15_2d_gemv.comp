@@ -1,0 +1,459 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_EXT_spirv_intrinsics : require
+
+// Tarkh v2.1 Sprint-6B TVQ1p5_2D (2D-VQ8, dtype_id=13, 1.50 bpw) BDA 4-Reg REGLUT DP4A Shader:
+//   - Codebook: 16B = lut0[8] + lut1[8] packed into ONLY 4 registers (ZERO SMEM, ZERO barriers!)
+//   - Strip layout: [N/4][K/64][4 rows x 12B] = 3 u32 words/row/k64: (w0, w1, hb)
+//   - Compile-time -DMAX_B={1,5,8}, -DK512={0,1}, -DK256={0,1}, -DWAVE64={0,1} (ZERO OpSpecConstantOp!)
+//   - Supports BOTH dense (mode 0/3) AND heterogeneous multi-tier MoE indirect (mode 1/2, e.g. TVQ2 + TVQ1p5_2D)!
+//   - Adreno 750 safe: zero 64-bit push constants, zero forbidden subgroup ops.
+
+#ifndef MAX_B
+#define MAX_B 8
+#endif
+#ifndef K512
+#define K512 0
+#endif
+#ifndef K256
+#define K256 0
+#endif
+#ifndef WAVE64
+#define WAVE64 0
+#endif
+
+spirv_instruction(extensions = ["SPV_KHR_integer_dot_product"], capabilities = [6018, 6019], id = 4450)
+int sdot4x8(int x, int y, spirv_literal int packed_format);
+
+#define DP4A(w4, x4, acc) ((acc) + sdot4x8(int(w4), int(x4), 0))
+
+uint tvq15_2d_pack2(uint a, uint b, uint s0, uint s1) {
+    const uint p0 = ((a >> s0) & 0xFFu) | (((b >> s0) & 0xFFu) << 8u);
+    const uint p1 = ((a >> s1) & 0xFFu) | (((b >> s1) & 0xFFu) << 8u);
+    return p0 | (p1 << 16u);
+}
+
+uint tvq15_2d_lut(uint idx, uint r0, uint r1, uint r2, uint r3) {
+    const uint w01 = ((idx & 2u) == 0u) ? r0 : r1;
+    const uint w23 = ((idx & 2u) == 0u) ? r2 : r3;
+    const uint w   = ((idx & 4u) == 0u) ? w01 : w23;
+    return ((idx & 1u) == 0u) ? (w & 0xFFFFu) : (w >> 16u);
+}
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4)  readonly  buffer UintPtr  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly  buffer Uvec4Ptr { uvec4 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)  readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)  writeonly buffer FloatOut { float v[]; };
+
+struct ExpertDesc {
+    uint64_t gu_w;
+    uint64_t gu_cb;
+    uint64_t gu_sr;
+    uint64_t dn_w;
+    uint64_t dn_cb;
+    uint64_t dn_sr;
+    float    gu_unit;
+    float    dn_unit;
+    uint     gu_code;
+    uint     dn_code;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer ExpTablePtr {
+    ExpertDesc e[];
+};
+
+layout(push_constant) uniform PC {
+    uvec2    w_ptr;     // mode 0/3: packed TVQ1p5_2D (uint32*, 12B/row/kb); mode 1/2: ExpTablePtr
+    uvec2    cb_ptr;    // mode 0/3: raw codebook[16] (4 u32); mode 1/2: ActiveExperts (u32*)
+    uvec2    sr_ptr;    // mode 0/3: raw s_row fp16 (u32*); mode 1/2: RoutingMeta (u32*)
+    uvec2    x_ptr;     // A8 [*, K/16] uvec4*
+    uvec2    sx_ptr;    // float* activation scales
+    uvec2    y_ptr;     // float* output
+    uvec2    rw_ptr;    // mode 2: float* RoutingWeight
+    uint     N;
+    uint     K;
+    uint     B;         // mode 0/3: batch 1..8; mode 1/2: layer_exp_base
+    uint     mode;      // 0=dense, 1=moe_gu, 2=moe_dn, 3=dense_raw_i32
+    uint     y_stride;  // mode 0/3: stride in floats per token (0 => N)
+    uint     y_col_off; // mode 0/3: col offset; mode 1/2: RoutingMeta bucket offset (0 => direct wg_y)
+    float    unit;      // mode 0: matrix unit
+} pc;
+uint64_t pc_u64(uvec2 v) { return uint64_t(v.x) | (uint64_t(v.y) << 32); }
+
+void store_row(uint row, uint64_t sr_addr, float m_unit, uint m_tok, uint tok_off,
+               uint t0, uint t1, uint t2, uint t3, uint t4, uint t5, uint t6, uint t7,
+               int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7) {
+    FloatOut Y = FloatOut(pc.y_ptr);
+    if (pc.mode == 3u) {
+        const uint ys = (pc.y_stride > 0u) ? pc.y_stride : pc.N;
+        if (m_tok > 0u) Y.v[0u * ys + pc.y_col_off + row] = intBitsToFloat(a0);
+        if (MAX_B > 1 && m_tok > 1u) Y.v[1u * ys + pc.y_col_off + row] = intBitsToFloat(a1);
+        if (MAX_B > 2 && m_tok > 2u) Y.v[2u * ys + pc.y_col_off + row] = intBitsToFloat(a2);
+        if (MAX_B > 3 && m_tok > 3u) Y.v[3u * ys + pc.y_col_off + row] = intBitsToFloat(a3);
+        if (MAX_B > 4 && m_tok > 4u) Y.v[4u * ys + pc.y_col_off + row] = intBitsToFloat(a4);
+        if (MAX_B > 5 && m_tok > 5u) Y.v[5u * ys + pc.y_col_off + row] = intBitsToFloat(a5);
+        if (MAX_B > 6 && m_tok > 6u) Y.v[6u * ys + pc.y_col_off + row] = intBitsToFloat(a6);
+        if (MAX_B > 7 && m_tok > 7u) Y.v[7u * ys + pc.y_col_off + row] = intBitsToFloat(a7);
+        return;
+    }
+    const vec2 sr2 = unpackHalf2x16(UintPtr(sr_addr).v[row >> 1u]);
+    const float sr = (((row & 1u) == 0u) ? sr2.x : sr2.y) * m_unit;
+    FloatPtr SX = FloatPtr(pc.sx_ptr);
+
+    if (pc.mode == 0u) {
+        const uint ys = (pc.y_stride > 0u) ? pc.y_stride : pc.N;
+        if (m_tok > 0u) Y.v[0u * ys + pc.y_col_off + row] = float(a0) * (SX.v[0u] * sr);
+        if (MAX_B > 1 && m_tok > 1u) Y.v[1u * ys + pc.y_col_off + row] = float(a1) * (SX.v[1u] * sr);
+        if (MAX_B > 2 && m_tok > 2u) Y.v[2u * ys + pc.y_col_off + row] = float(a2) * (SX.v[2u] * sr);
+        if (MAX_B > 3 && m_tok > 3u) Y.v[3u * ys + pc.y_col_off + row] = float(a3) * (SX.v[3u] * sr);
+        if (MAX_B > 4 && m_tok > 4u) Y.v[4u * ys + pc.y_col_off + row] = float(a4) * (SX.v[4u] * sr);
+        if (MAX_B > 5 && m_tok > 5u) Y.v[5u * ys + pc.y_col_off + row] = float(a5) * (SX.v[5u] * sr);
+        if (MAX_B > 6 && m_tok > 6u) Y.v[6u * ys + pc.y_col_off + row] = float(a6) * (SX.v[6u] * sr);
+        if (MAX_B > 7 && m_tok > 7u) Y.v[7u * ys + pc.y_col_off + row] = float(a7) * (SX.v[7u] * sr);
+    } else if (pc.mode == 1u) {
+        if (m_tok > 0u) Y.v[(tok_off + 0u) * pc.N + row] = float(a0) * (SX.v[t0] * sr);
+        if (MAX_B > 1 && m_tok > 1u) Y.v[(tok_off + 1u) * pc.N + row] = float(a1) * (SX.v[t1] * sr);
+        if (MAX_B > 2 && m_tok > 2u) Y.v[(tok_off + 2u) * pc.N + row] = float(a2) * (SX.v[t2] * sr);
+        if (MAX_B > 3 && m_tok > 3u) Y.v[(tok_off + 3u) * pc.N + row] = float(a3) * (SX.v[t3] * sr);
+        if (MAX_B > 4 && m_tok > 4u) Y.v[(tok_off + 4u) * pc.N + row] = float(a4) * (SX.v[t4] * sr);
+        if (MAX_B > 5 && m_tok > 5u) Y.v[(tok_off + 5u) * pc.N + row] = float(a5) * (SX.v[t5] * sr);
+        if (MAX_B > 6 && m_tok > 6u) Y.v[(tok_off + 6u) * pc.N + row] = float(a6) * (SX.v[t6] * sr);
+        if (MAX_B > 7 && m_tok > 7u) Y.v[(tok_off + 7u) * pc.N + row] = float(a7) * (SX.v[t7] * sr);
+    } else {
+        FloatPtr RW = FloatPtr(pc.rw_ptr);
+        if (m_tok > 0u) Y.v[(tok_off + 0u) * pc.N + row] = float(a0) * (SX.v[t0] * sr) * RW.v[tok_off + 0u];
+        if (MAX_B > 1 && m_tok > 1u) Y.v[(tok_off + 1u) * pc.N + row] = float(a1) * (SX.v[t1] * sr) * RW.v[tok_off + 1u];
+        if (MAX_B > 2 && m_tok > 2u) Y.v[(tok_off + 2u) * pc.N + row] = float(a2) * (SX.v[t2] * sr) * RW.v[tok_off + 2u];
+        if (MAX_B > 3 && m_tok > 3u) Y.v[(tok_off + 3u) * pc.N + row] = float(a3) * (SX.v[t3] * sr) * RW.v[tok_off + 3u];
+        if (MAX_B > 4 && m_tok > 4u) Y.v[(tok_off + 4u) * pc.N + row] = float(a4) * (SX.v[t4] * sr) * RW.v[tok_off + 4u];
+        if (MAX_B > 5 && m_tok > 5u) Y.v[(tok_off + 5u) * pc.N + row] = float(a5) * (SX.v[t5] * sr) * RW.v[tok_off + 5u];
+        if (MAX_B > 6 && m_tok > 6u) Y.v[(tok_off + 6u) * pc.N + row] = float(a6) * (SX.v[t6] * sr) * RW.v[tok_off + 6u];
+        if (MAX_B > 7 && m_tok > 7u) Y.v[(tok_off + 7u) * pc.N + row] = float(a7) * (SX.v[t7] * sr) * RW.v[tok_off + 7u];
+    }
+}
+
+// Decode 8 pairs (16 weights = 4 packed uint32 DP4A quads) for quarter Q in {0,1,2,3}:
+//   S = 2*Q (bit shift inside each byte of w0, w1), B0 = 8*Q (bit offset inside hb)
+#define DEC_Q16(W0, W1, HB, S, B0, Q0, Q1, Q2, Q3) \
+    const uint Q0 = LUT((((W0) >> ( 0u + (S))) & 3u) | (bitfieldExtract((HB), (B0) + 0, 1) << 2u)) \
+                  | (LUT((((W0) >> ( 8u + (S))) & 3u) | (bitfieldExtract((HB), (B0) + 1, 1) << 2u)) << 16u); \
+    const uint Q1 = LUT((((W0) >> (16u + (S))) & 3u) | (bitfieldExtract((HB), (B0) + 2, 1) << 2u)) \
+                  | (LUT((((W0) >> (24u + (S))) & 3u) | (bitfieldExtract((HB), (B0) + 3, 1) << 2u)) << 16u); \
+    const uint Q2 = LUT((((W1) >> ( 0u + (S))) & 3u) | (bitfieldExtract((HB), (B0) + 4, 1) << 2u)) \
+                  | (LUT((((W1) >> ( 8u + (S))) & 3u) | (bitfieldExtract((HB), (B0) + 5, 1) << 2u)) << 16u); \
+    const uint Q3 = LUT((((W1) >> (16u + (S))) & 3u) | (bitfieldExtract((HB), (B0) + 6, 1) << 2u)) \
+                  | (LUT((((W1) >> (24u + (S))) & 3u) | (bitfieldExtract((HB), (B0) + 7, 1) << 2u)) << 16u);
+
+#define _DQ_R2(AA, BB, T, QOFF) \
+    { \
+        const uvec4 xv = X4.v[(T) * K16 + kb4 + (QOFF)]; \
+        (AA) = DP4A(qa0, xv.x, (AA)); (AA) = DP4A(qa1, xv.y, (AA)); \
+        (AA) = DP4A(qa2, xv.z, (AA)); (AA) = DP4A(qa3, xv.w, (AA)); \
+        (BB) = DP4A(qb0, xv.x, (BB)); (BB) = DP4A(qb1, xv.y, (BB)); \
+        (BB) = DP4A(qb2, xv.z, (BB)); (BB) = DP4A(qb3, xv.w, (BB)); \
+    }
+
+#define _DQ_R1(AA, T, QOFF) \
+    { \
+        const uvec4 xv = X4.v[(T) * K16 + kb4 + (QOFF)]; \
+        (AA) = DP4A(q0, xv.x, (AA)); (AA) = DP4A(q1, xv.y, (AA)); \
+        (AA) = DP4A(q2, xv.z, (AA)); (AA) = DP4A(q3, xv.w, (AA)); \
+    }
+
+void main() {
+    const uint tid = gl_LocalInvocationID.x;
+
+    uint64_t w_addr  = pc_u64(pc.w_ptr);
+    uint64_t cb_addr = pc_u64(pc.cb_ptr);
+    uint64_t sr_addr = pc_u64(pc.sr_ptr);
+    float    m_unit  = pc.unit;
+#if MAX_B == 1
+    const uint m_tok = 1u;
+#else
+    uint     m_tok   = pc.B;
+#endif
+    uint     tok_off = 0u;
+    uint     t0 = 0u, t1 = 1u, t2 = 2u, t3 = 3u, t4 = 4u, t5 = 5u, t6 = 6u, t7 = 7u;
+
+    if (pc.mode == 1u || pc.mode == 2u) {
+        UintPtr meta = UintPtr(pc.sr_ptr);
+        const uint aidx = (pc.y_col_off != 0u) ? meta.v[pc.y_col_off + gl_WorkGroupID.y] : gl_WorkGroupID.y;
+        const uint eid  = UintPtr(pc.cb_ptr).v[aidx];
+        const ExpertDesc ed = ExpTablePtr(pc.w_ptr).e[pc.B + eid];
+        if (pc.mode == 1u) {
+            w_addr  = ed.gu_w;
+            cb_addr = ed.gu_cb;
+            sr_addr = ed.gu_sr;
+            m_unit  = ed.gu_unit;
+        } else {
+            w_addr  = ed.dn_w;
+            cb_addr = ed.dn_cb;
+            sr_addr = ed.dn_sr;
+            m_unit  = ed.dn_unit;
+        }
+#if MAX_B != 1
+        m_tok   = meta.v[2u + aidx];
+#endif
+        tok_off = meta.v[258u + aidx];
+        if (pc.mode == 1u) {
+            t0 = meta.v[514u + tok_off + 0u];
+            if (MAX_B > 1 && m_tok > 1u) t1 = meta.v[514u + tok_off + 1u];
+            if (MAX_B > 2 && m_tok > 2u) t2 = meta.v[514u + tok_off + 2u];
+            if (MAX_B > 3 && m_tok > 3u) t3 = meta.v[514u + tok_off + 3u];
+            if (MAX_B > 4 && m_tok > 4u) t4 = meta.v[514u + tok_off + 4u];
+            if (MAX_B > 5 && m_tok > 5u) t5 = meta.v[514u + tok_off + 5u];
+            if (MAX_B > 6 && m_tok > 6u) t6 = meta.v[514u + tok_off + 6u];
+            if (MAX_B > 7 && m_tok > 7u) t7 = meta.v[514u + tok_off + 7u];
+        } else {
+            t0 = tok_off + 0u; t1 = tok_off + 1u; t2 = tok_off + 2u; t3 = tok_off + 3u;
+            t4 = tok_off + 4u; t5 = tok_off + 5u; t6 = tok_off + 6u; t7 = tok_off + 7u;
+        }
+    }
+
+    // Load raw 16-byte TVQ1p5_2D codebook (lut0[8] + lut1[8]) into 4 registers — ZERO SMEM, ZERO barriers!
+    UintPtr cb_buf = UintPtr(cb_addr);
+    const uint c0 = cb_buf.v[0u], c1 = cb_buf.v[1u], c2 = cb_buf.v[2u], c3 = cb_buf.v[3u];
+    const uint reg0 = tvq15_2d_pack2(c0, c2,  0u,  8u);
+    const uint reg1 = tvq15_2d_pack2(c0, c2, 16u, 24u);
+    const uint reg2 = tvq15_2d_pack2(c1, c3,  0u,  8u);
+    const uint reg3 = tvq15_2d_pack2(c1, c3, 16u, 24u);
+    #define LUT(I) tvq15_2d_lut((I), reg0, reg1, reg2, reg3)
+
+    UintPtr  W  = UintPtr(w_addr);
+    Uvec4Ptr X4 = Uvec4Ptr(pc.x_ptr);
+
+#define RUN_R2_QUARTER(S, B0, QOFF) \
+    { \
+        DEC_Q16(wa0, wa1, hba, (S), (B0), qa0, qa1, qa2, qa3) \
+        DEC_Q16(wb0, wb1, hbb, (S), (B0), qb0, qb1, qb2, qb3) \
+        if (m_tok > 0u) _DQ_R2(acc0, bcc0, t0, (QOFF)) \
+        if (MAX_B > 1 && m_tok > 1u) _DQ_R2(acc1, bcc1, t1, (QOFF)) \
+        if (MAX_B > 2 && m_tok > 2u) _DQ_R2(acc2, bcc2, t2, (QOFF)) \
+        if (MAX_B > 3 && m_tok > 3u) _DQ_R2(acc3, bcc3, t3, (QOFF)) \
+        if (MAX_B > 4 && m_tok > 4u) _DQ_R2(acc4, bcc4, t4, (QOFF)) \
+        if (MAX_B > 5 && m_tok > 5u) _DQ_R2(acc5, bcc5, t5, (QOFF)) \
+        if (MAX_B > 6 && m_tok > 6u) _DQ_R2(acc6, bcc6, t6, (QOFF)) \
+        if (MAX_B > 7 && m_tok > 7u) _DQ_R2(acc7, bcc7, t7, (QOFF)) \
+    }
+
+#define RUN_R2_QUARTER_VALID(S, B0, QOFF) \
+    { \
+        DEC_Q16(wa0, wa1, hba, (S), (B0), qa0, qa1, qa2, qa3) \
+        DEC_Q16(wb0, wb1, hbb, (S), (B0), qb0, qb1, qb2, qb3) \
+        if (valid) { \
+            if (m_tok > 0u) _DQ_R2(acc0, bcc0, t0, (QOFF)) \
+            if (MAX_B > 1 && m_tok > 1u) _DQ_R2(acc1, bcc1, t1, (QOFF)) \
+            if (MAX_B > 2 && m_tok > 2u) _DQ_R2(acc2, bcc2, t2, (QOFF)) \
+            if (MAX_B > 3 && m_tok > 3u) _DQ_R2(acc3, bcc3, t3, (QOFF)) \
+            if (MAX_B > 4 && m_tok > 4u) _DQ_R2(acc4, bcc4, t4, (QOFF)) \
+            if (MAX_B > 5 && m_tok > 5u) _DQ_R2(acc5, bcc5, t5, (QOFF)) \
+            if (MAX_B > 6 && m_tok > 6u) _DQ_R2(acc6, bcc6, t6, (QOFF)) \
+            if (MAX_B > 7 && m_tok > 7u) _DQ_R2(acc7, bcc7, t7, (QOFF)) \
+        } \
+    }
+
+#define RUN_R1_QUARTER(S, B0, QOFF) \
+    { \
+        DEC_Q16(w0, w1, hb, (S), (B0), q0, q1, q2, q3) \
+        if (m_tok > 0u) _DQ_R1(acc0, t0, (QOFF)) \
+        if (MAX_B > 1 && m_tok > 1u) _DQ_R1(acc1, t1, (QOFF)) \
+        if (MAX_B > 2 && m_tok > 2u) _DQ_R1(acc2, t2, (QOFF)) \
+        if (MAX_B > 3 && m_tok > 3u) _DQ_R1(acc3, t3, (QOFF)) \
+        if (MAX_B > 4 && m_tok > 4u) _DQ_R1(acc4, t4, (QOFF)) \
+        if (MAX_B > 5 && m_tok > 5u) _DQ_R1(acc5, t5, (QOFF)) \
+        if (MAX_B > 6 && m_tok > 6u) _DQ_R1(acc6, t6, (QOFF)) \
+        if (MAX_B > 7 && m_tok > 7u) _DQ_R1(acc7, t7, (QOFF)) \
+    }
+
+#if K256
+    // Zero-loop K=256 R=2 (64 rows/WG = 16 strips/WG, 4 K-lanes, RED4!)
+    const uint K16    = 16u;
+    const uint g16    = tid >> 4u;
+    const uint t16    = tid & 15u;
+    const uint lr     = t16 & 3u;
+    const uint kb     = t16 >> 2u;
+    const uint strip0 = gl_WorkGroupID.x * 16u + (g16 << 1u);
+    const uint strip1 = strip0 + 1u;
+    const uint r0     = (strip0 << 2u) + lr;
+    const uint r1     = (strip1 << 2u) + lr;
+    const bool ok0    = (r0 < pc.N);
+    const bool ok1    = (r1 < pc.N);
+    const uint wba    = (ok0 ? strip0 : 0u) * 48u + kb * 12u + lr * 3u;
+    const uint wbb    = (ok1 ? strip1 : (ok0 ? strip0 : 0u)) * 48u + kb * 12u + lr * 3u;
+    const uint kb4    = kb << 2u;
+
+    const uint wa0 = W.v[wba + 0u], wa1 = W.v[wba + 1u], hba = W.v[wba + 2u];
+    const uint wb0 = W.v[wbb + 0u], wb1 = W.v[wbb + 1u], hbb = W.v[wbb + 2u];
+
+    int acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, acc5 = 0, acc6 = 0, acc7 = 0;
+    int bcc0 = 0, bcc1 = 0, bcc2 = 0, bcc3 = 0, bcc4 = 0, bcc5 = 0, bcc6 = 0, bcc7 = 0;
+
+    RUN_R2_QUARTER(0u,  0, 0u)
+    RUN_R2_QUARTER(2u,  8, 1u)
+    RUN_R2_QUARTER(4u, 16, 2u)
+    RUN_R2_QUARTER(6u, 24, 3u)
+
+    #define RED4(A) { (A) += subgroupShuffleXor((A), 4u); (A) += subgroupShuffleXor((A), 8u); }
+    RED4(acc0) RED4(bcc0)
+    if (MAX_B > 1 && m_tok > 1u) { RED4(acc1) RED4(bcc1) }
+    if (MAX_B > 2 && m_tok > 2u) { RED4(acc2) RED4(bcc2) }
+    if (MAX_B > 3 && m_tok > 3u) { RED4(acc3) RED4(bcc3) }
+    if (MAX_B > 4 && m_tok > 4u) { RED4(acc4) RED4(bcc4) }
+    if (MAX_B > 5 && m_tok > 5u) { RED4(acc5) RED4(bcc5) }
+    if (MAX_B > 6 && m_tok > 6u) { RED4(acc6) RED4(bcc6) }
+    if (MAX_B > 7 && m_tok > 7u) { RED4(acc7) RED4(bcc7) }
+    #undef RED4
+
+    if (kb == 0u) {
+        if (ok0) store_row(r0, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+        if (ok1) store_row(r1, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, bcc0, bcc1, bcc2, bcc3, bcc4, bcc5, bcc6, bcc7);
+    }
+#elif K512
+    // Zero-loop K=512 R=2 (32 rows/WG = 8 strips/WG, 8 K-lanes, RED8!)
+    const uint K16    = 32u;
+    const uint g32    = tid >> 5u;
+    const uint t32    = tid & 31u;
+    const uint lr     = t32 & 3u;
+    const uint kb     = t32 >> 2u;
+    const uint strip0 = gl_WorkGroupID.x * 8u + (g32 << 1u);
+    const uint strip1 = strip0 + 1u;
+    const uint r0     = (strip0 << 2u) + lr;
+    const uint r1     = (strip1 << 2u) + lr;
+    const bool ok0    = (r0 < pc.N);
+    const bool ok1    = (r1 < pc.N);
+    const uint wba    = (ok0 ? strip0 : 0u) * 96u + kb * 12u + lr * 3u;
+    const uint wbb    = (ok1 ? strip1 : (ok0 ? strip0 : 0u)) * 96u + kb * 12u + lr * 3u;
+    const uint kb4    = kb << 2u;
+
+    const uint wa0 = W.v[wba + 0u], wa1 = W.v[wba + 1u], hba = W.v[wba + 2u];
+    const uint wb0 = W.v[wbb + 0u], wb1 = W.v[wbb + 1u], hbb = W.v[wbb + 2u];
+
+    int acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, acc5 = 0, acc6 = 0, acc7 = 0;
+    int bcc0 = 0, bcc1 = 0, bcc2 = 0, bcc3 = 0, bcc4 = 0, bcc5 = 0, bcc6 = 0, bcc7 = 0;
+
+    RUN_R2_QUARTER(0u,  0, 0u)
+    RUN_R2_QUARTER(2u,  8, 1u)
+    RUN_R2_QUARTER(4u, 16, 2u)
+    RUN_R2_QUARTER(6u, 24, 3u)
+
+    #define RED8(A) { (A) += subgroupShuffleXor((A), 4u); (A) += subgroupShuffleXor((A), 8u); (A) += subgroupShuffleXor((A), 16u); }
+    RED8(acc0) RED8(bcc0)
+    if (MAX_B > 1 && m_tok > 1u) { RED8(acc1) RED8(bcc1) }
+    if (MAX_B > 2 && m_tok > 2u) { RED8(acc2) RED8(bcc2) }
+    if (MAX_B > 3 && m_tok > 3u) { RED8(acc3) RED8(bcc3) }
+    if (MAX_B > 4 && m_tok > 4u) { RED8(acc4) RED8(bcc4) }
+    if (MAX_B > 5 && m_tok > 5u) { RED8(acc5) RED8(bcc5) }
+    if (MAX_B > 6 && m_tok > 6u) { RED8(acc6) RED8(bcc6) }
+    if (MAX_B > 7 && m_tok > 7u) { RED8(acc7) RED8(bcc7) }
+    #undef RED8
+
+    if (kb == 0u) {
+        if (ok0) store_row(r0, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+        if (ok1) store_row(r1, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, bcc0, bcc1, bcc2, bcc3, bcc4, bcc5, bcc6, bcc7);
+    }
+#else
+    const uint K64 = pc.K >> 6u;
+    const uint K16 = pc.K >> 4u;
+
+#if WAVE64
+    if (K64 >= 16u) {
+        const uint strip0 = gl_WorkGroupID.x * 4u + (tid >> 6u) * 2u;
+        const uint strip1 = strip0 + 1u;
+        const uint lr     = tid & 3u;
+        const uint k_lane = (tid >> 2u) & 15u;
+        const uint r0     = (strip0 << 2u) + lr;
+        const uint r1     = (strip1 << 2u) + lr;
+        const bool ok0    = (r0 < pc.N);
+        const bool ok1    = (r1 < pc.N);
+        if (!ok0) return;
+
+        const uint s0_base = strip0 * K64 * 12u;
+        const uint s1_base = (ok1 ? strip1 : strip0) * K64 * 12u;
+        const uint n_iters = (K64 + 15u) >> 4u;
+
+        int acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, acc5 = 0, acc6 = 0, acc7 = 0;
+        int bcc0 = 0, bcc1 = 0, bcc2 = 0, bcc3 = 0, bcc4 = 0, bcc5 = 0, bcc6 = 0, bcc7 = 0;
+
+        for (uint it = 0u; it < n_iters; ++it) {
+            const uint kb      = (it << 4u) + k_lane;
+            const bool valid   = (kb < K64);
+            const uint kb_safe = valid ? kb : 0u;
+            const uint wba     = s0_base + kb_safe * 12u + lr * 3u;
+            const uint wbb     = s1_base + kb_safe * 12u + lr * 3u;
+            const uint kb4     = kb << 2u;
+
+            const uint wa0 = W.v[wba + 0u], wa1 = W.v[wba + 1u], hba = W.v[wba + 2u];
+            const uint wb0 = W.v[wbb + 0u], wb1 = W.v[wbb + 1u], hbb = W.v[wbb + 2u];
+
+            RUN_R2_QUARTER_VALID(0u,  0, 0u)
+            RUN_R2_QUARTER_VALID(2u,  8, 1u)
+            RUN_R2_QUARTER_VALID(4u, 16, 2u)
+            RUN_R2_QUARTER_VALID(6u, 24, 3u)
+        }
+
+        #define RED16(A) { (A) += subgroupShuffleXor((A), 32u); (A) += subgroupShuffleXor((A), 16u); (A) += subgroupShuffleXor((A), 8u); (A) += subgroupShuffleXor((A), 4u); }
+        RED16(acc0) RED16(bcc0)
+        if (MAX_B > 1 && m_tok > 1u) { RED16(acc1) RED16(bcc1) }
+        if (MAX_B > 2 && m_tok > 2u) { RED16(acc2) RED16(bcc2) }
+        if (MAX_B > 3 && m_tok > 3u) { RED16(acc3) RED16(bcc3) }
+        if (MAX_B > 4 && m_tok > 4u) { RED16(acc4) RED16(bcc4) }
+        if (MAX_B > 5 && m_tok > 5u) { RED16(acc5) RED16(bcc5) }
+        if (MAX_B > 6 && m_tok > 6u) { RED16(acc6) RED16(bcc6) }
+        if (MAX_B > 7 && m_tok > 7u) { RED16(acc7) RED16(bcc7) }
+        #undef RED16
+
+        if (k_lane == 0u) {
+            store_row(r0, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+            if (ok1) store_row(r1, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, bcc0, bcc1, bcc2, bcc3, bcc4, bcc5, bcc6, bcc7);
+        }
+        return;
+    }
+#endif
+
+    const uint strip_local    = tid >> 5u; // 0..3
+    const uint t32            = tid & 31u; // 0..31
+    const uint lr             = t32 & 3u;  // 0..3
+    const uint kb_lane        = t32 >> 2u; // 0..7
+    const uint strip          = gl_WorkGroupID.x * 4u + strip_local;
+    const uint row            = (strip << 2u) + lr;
+    const bool row_valid      = (row < pc.N);
+    const uint safe_strip     = row_valid ? strip : 0u;
+    const uint strip_u32_base = safe_strip * K64 * 12u;
+
+    int acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, acc5 = 0, acc6 = 0, acc7 = 0;
+
+    for (uint kb = kb_lane; kb < K64; kb += 8u) {
+        const uint wb  = strip_u32_base + kb * 12u + lr * 3u;
+        const uint w0  = W.v[wb + 0u];
+        const uint w1  = W.v[wb + 1u];
+        const uint hb  = W.v[wb + 2u];
+        const uint kb4 = kb << 2u;
+
+        RUN_R1_QUARTER(0u,  0, 0u)
+        RUN_R1_QUARTER(2u,  8, 1u)
+        RUN_R1_QUARTER(4u, 16, 2u)
+        RUN_R1_QUARTER(6u, 24, 3u)
+    }
+
+    #define RED8(A) { (A) += subgroupShuffleXor((A), 4u); (A) += subgroupShuffleXor((A), 8u); (A) += subgroupShuffleXor((A), 16u); }
+    RED8(acc0)
+    if (MAX_B > 1 && m_tok > 1u) RED8(acc1)
+    if (MAX_B > 2 && m_tok > 2u) RED8(acc2)
+    if (MAX_B > 3 && m_tok > 3u) RED8(acc3)
+    if (MAX_B > 4 && m_tok > 4u) RED8(acc4)
+    if (MAX_B > 5 && m_tok > 5u) RED8(acc5)
+    if (MAX_B > 6 && m_tok > 6u) RED8(acc6)
+    if (MAX_B > 7 && m_tok > 7u) RED8(acc7)
+    #undef RED8
+
+    if (kb_lane == 0u && row_valid) {
+        store_row(row, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+    }
+#endif
+}

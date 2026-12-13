@@ -476,10 +476,12 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     opts.kv_mflash_disable = (mf_env == 0);
                     opts.kv_mflash = (mf_env != 0) &&
                         (mf_env == 1 || (mf_auto && opts.max_ctx >= 32768 && opts.kv_binkv_q4));
-                    // Tarkh v2.1: EMNLP 2026 Eq.4 exact norm preservation + exact HotVocabHead (tau=7.0) + lossless verify (-1).
+                    // Tarkh v2.1: EMNLP 2026 Eq.4 exact norm preservation + 0-ULP exact_lm_head_batch (tau=0 default) + lossless verify (-1) + Zero-Opt-In auto Vulkan decode.
                     opts.moe_eq4 = true;
                     opts.moe_spec_budget = (cfg_moe_spec_budget > 0) ? cfg_moe_spec_budget : -1;
-                    opts.hot_head_tau = (raw_hot_head_tau > 0.0f) ? raw_hot_head_tau : 7.0f;
+                    opts.hot_head_tau = (raw_hot_head_tau > 0.0f) ? raw_hot_head_tau : 0.0f;
+                    opts.vk_decode_auto = (opts.compute_mode != "cpu") && !qc::env_tarkh_no_vk();
+                    opts.vk_decode_disable = (opts.compute_mode == "cpu") || qc::env_tarkh_no_vk();
 
                     qc::ThreadPool pool(threads);
                     qc::Qwen4ExpEngine eng(tarkh_path, pool, opts, /*verify_hashes=*/false);
@@ -501,7 +503,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                         if (has_file_magic(draft_path, "QE3Q4001", 8)) {
                             if (e3.load(draft_path, eng.tok_embd_tensor(), eng.output_tensor(), pool, eng.max_ctx(), emb_fn)) {
                                 eng.set_df2_taps(e3.tap_layers(), /*block_input=*/false);
-                                if (opts.hot_head_tau > 0.0f && hot_head_path.empty()) {
+                                if (opts.hot_head_tau > 0.0f && hot_head_path.empty() && !eng.vk_decode_active()) {
                                     eng.set_hot_head_tarkh(e3.shortlist(), opts.hot_head_tau, 16384, 32768);
                                 }
                             }
@@ -515,13 +517,16 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                                     attach_df2_hot_vocab(df2, hot_head_path, q4_df2_v > 0 ? q4_df2_v : 8192);
                                 } else if (df2.has_embedded_shortlist()) {
                                     eng.set_exact_probe_ids(df2.embedded_shortlist());
-                                    if (opts.hot_head_tau > 0.0f && hot_head_path.empty()) {
+                                    if (opts.hot_head_tau > 0.0f && hot_head_path.empty() && !eng.vk_decode_active()) {
                                         eng.set_hot_head_tarkh(df2.embedded_shortlist(), opts.hot_head_tau, 16384, 32768);
                                     }
                                 }
                                 if (df2.packed_draft_vocab() > 0) {
                                     df2.detach_output_w();
                                     eng.release_tarkh_mtp_out();
+                                }
+                                if (eng.vk_decode_active()) {
+                                    df2.attach_vk_decode(&eng.vk_decode());
                                 }
                             } else {
                                 eng.release_tarkh_mtp_out();
@@ -555,9 +560,9 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     kv_tel.kv_spill_dir = eng.mflash_kv_enabled() ? eng.mflash_kv_store().active_spill_dir() : "";
                     kv_tel.kv_hot_tokens = eng.mflash_kv_enabled() ? eng.mflash_kv_store().hot_tokens() : eng.max_ctx();
 
-                    // Empirically verified Qwen4 DFlash-2 default: spec_k=4, draft_conf=0.50.
-                    const int eff_q4_k = (cfg_spec_k >= 0) ? spec_k : (df2.loaded() ? 4 : spec_k);
-                    const float eff_q4_conf = (cfg_draft_conf > 0.0f) ? cfg_draft_conf : (df2.loaded() ? 0.50f : eff_draft_conf);
+                    // Sprint-6B empirically verified Qwen4 DFlash-2 Law #3 default: spec_k=5 (free 6th i8mm slot), draft_conf=0.35, exact verify (-1).
+                    const int eff_q4_k = (cfg_spec_k >= 0) ? spec_k : (df2.loaded() ? 5 : spec_k);
+                    const float eff_q4_conf = (cfg_draft_conf > 0.0f) ? cfg_draft_conf : (df2.loaded() ? 0.35f : eff_draft_conf);
                     qc::QuantaHttpServer<qc::Qwen4ExpEngine> srv(
                         eng, eng.tokenizer(), alias, eng.max_ctx(), api_key, "", nullptr, &pool,
                         eff_q4_k, 0.35f,

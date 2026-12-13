@@ -5,6 +5,7 @@
 #include "gguf.hpp"
 #include "kernels.hpp"
 #include "pool.hpp"
+#include "qwen4_vk_dflash2.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -56,6 +57,7 @@ public:
     ~Qwen4Dflash2Drafter() { unload(); }
 
     void unload() {
+        vk_df2_.shutdown();
         if (mmap_ptr_ && mmap_ptr_ != MAP_FAILED) {
             ::munmap(mmap_ptr_, mmap_size_);
             mmap_ptr_ = nullptr;
@@ -408,6 +410,54 @@ public:
 
     bool loaded() const { return loaded_; }
     bool prepacked() const { return prepacked_; }
+    bool vk_active() const { return vk_df2_.ready(); }
+    int num_layers() const { return L_; }
+    int hidden_size() const { return H_; }
+    int draft_head_rows() const { return p_draft_head_.valid() ? p_draft_head_.n_rows : 0; }
+    const std::vector<int32_t> & draft_head_ids() const { return draft_head_ids_; }
+
+    // Attach GPU-resident Vulkan 1.2 DFlash-2 engine onto the SAME VkDevice/VkQueue as Qwen4VkDecode!
+    // Automatically enabled whenever --vk-decode is active (disable only with TARKH_VK_DF2=0).
+    bool attach_vk_decode(Qwen4VkDecode * vk) {
+#if QC_HAS_VULKAN
+        if (!loaded_ || !vk) return false;
+        if (const char * e = std::getenv("TARKH_VK_DF2"); e && e[0] == '0') return false;
+        Qwen4VkDflash2::InitParams ip {};
+        ip.H = H_; ip.L = L_; ip.NH = NH_; ip.NKV = NKV_; ip.HD = HD_; ip.I = I_;
+        ip.window = window_; ip.block_size = block_size_; ip.group = group_;
+        ip.rank = rank_; ip.n_taps = static_cast<int>(taps_.size());
+        ip.rope_theta = rope_theta_; ip.eps = eps_;
+        ip.no_selector = no_selector_;
+        ip.prepacked = prepacked_;
+        ip.mmap_ptr = mmap_ptr_;
+        ip.mmap_size = mmap_size_;
+        ip.p_fc = &p_fc_;
+        ip.p_sel_proj = (!no_selector_ && p_sel_proj_.valid()) ? &p_sel_proj_ : nullptr;
+        ip.p_draft_head = p_draft_head_.valid() ? &p_draft_head_ : nullptr;
+        ip.draft_head_ids = p_draft_head_.valid() ? &draft_head_ids_ : nullptr;
+        ip.hidden_norm = hidden_norm_;
+        ip.final_norm = final_norm_;
+        ip.mask_emb = mask_emb_.data();
+        ip.rope_inv = &rope_inv_;
+        ip.layers.resize(static_cast<size_t>(L_));
+        for (int l = 0; l < L_; ++l) {
+            const auto & s = layers_[static_cast<size_t>(l)];
+            auto & d = ip.layers[static_cast<size_t>(l)];
+            d.wq = &s.wq; d.wk = &s.wk; d.wv = &s.wv; d.wo = &s.wo;
+            d.wgate = &s.wgate; d.wup = &s.wup; d.wdown = &s.wdown;
+            d.akp = &s.akp; d.mkp = &s.mkp;
+            d.input_ln = s.input_ln; d.post_ln = s.post_ln;
+            d.q_norm = s.q_norm; d.k_norm = s.k_norm;
+            d.base_a = s.base_a; d.base_m = s.base_m;
+        }
+        return vk_df2_.init(vk, ip);
+#else
+        (void)vk;
+        return false;
+#endif
+    }
+
+    void detach_vk_decode() { vk_df2_.shutdown(); }
     const std::vector<int> & tap_layers() const { return taps_; }
     int block_size() const { return block_size_; }
     int max_drafts() const { return std::min(kMaxDrafts, block_size_ - 1); }
@@ -599,6 +649,7 @@ public:
     void reset() {
         std::fill(ring_pos_.begin(), ring_pos_.end(), -1);
         ring_hi_ = 0;
+        if (vk_df2_.ready()) vk_df2_.reset();
     }
 
     // Truncate logical context above `new_pos` (slots remain tagged; invalidating >= new_pos ensures exact rewind!)
@@ -607,11 +658,17 @@ public:
             if (ring_pos_[s] >= new_pos) ring_pos_[s] = -1;
         }
         ring_hi_ = std::min(ring_hi_, new_pos);
+        if (vk_df2_.ready()) vk_df2_.truncate(new_pos);
     }
 
-    // Feed target model tap rows [n_rows][n_taps * H] at positions [pos0 .. pos0 + n_rows - 1] into the 5-layer KV ring!
+    // Feed target model tap rows [n_rows][n_taps * H] at positions [pos0 .. pos0 + n_rows - 1] into the L-layer KV ring!
     void update_context(const float * taps, int n_rows, int pos0) {
         if (!loaded_ || n_rows <= 0) return;
+        if (vk_df2_.ready()) {
+            vk_df2_.update_context(taps, n_rows, pos0);
+            ring_hi_ = std::max(ring_hi_, pos0 + n_rows);
+            return;
+        }
         const int tap_k = static_cast<int>(taps_.size()) * H_;
         const int kv_dim = NKV_ * HD_;
         // Skip rows older than sliding window when prefilling very long prompts
@@ -676,17 +733,44 @@ public:
         pool_->end_active();
     }
 
-    // Parallel block draft: runs ONE 5-layer B=8 forward pass and produces `n_drafts` (1..7) tokens + confidences!
+    // Parallel block draft: runs ONE 5-layer B=(nd+1) forward pass and produces `n_drafts` (1..7) tokens + confidences!
     int draft(int32_t anchor_tok, int anchor_pos, int n_drafts, int32_t * out_toks,
               float * out_probs = nullptr, float conf_thresh = 0.0f) {
         if (!loaded_ || n_drafts <= 0) return 0;
-        const int B = block_size_; // 8
-        const int nd = std::min(n_drafts, B - 1);
+        const int nd = std::min(n_drafts, block_size_ - 1);
+        if (nd <= 0) return 0;
+        static const bool force_full_blk = (std::getenv("TARKH_DF2_FULL_BLOCK") != nullptr &&
+                                            std::getenv("TARKH_DF2_FULL_BLOCK")[0] == '1');
+        const int B = force_full_blk ? block_size_ : (nd + 1); // Tarkh v2.1 L1: clamp active rows to [anchor + nd] (-37.5% FLOPs at spec-k=4!)
         const int dyn_cols = 4 * (H_ / group_);
         const int dyn_half = dyn_cols / 2;
         const int q_dim = NH_ * HD_;
         const int kv_dim = NKV_ * HD_;
+        const bool skip_sel = no_selector_ || (std::getenv("TARKH_DF2_NO_SEL") != nullptr);
 
+        float topval[kMaxDrafts][kTopK];
+        int32_t toptok[kMaxDrafts][kTopK];
+        bool used_gpu = false;
+
+        if (vk_df2_.ready()) {
+            if (read_embd_) read_embd_(anchor_tok, h_buf_.data());
+            else dequant_row(*tok_embd_, anchor_tok, h_buf_.data());
+            used_gpu = vk_df2_.draft_forward(
+                h_buf_.data(), anchor_pos, B, nd, skip_sel,
+                topval, toptok,
+                (!skip_sel ? hsel_buf_.data() : nullptr),
+                (!vk_df2_.has_gpu_draft_head() ? fn_buf_.data() : nullptr),
+                nullptr);
+            if (used_gpu && !vk_df2_.has_gpu_draft_head()) {
+                pool_->begin_active();
+                const float * fn_d = fn_buf_.data() + H_;
+                quant_prepare_pre32(fn_d, H_, H_, nd);
+                compute_draft_head_topk(fn_d, nd, topval, toptok);
+                pool_->end_active();
+            }
+        }
+
+        if (!used_gpu) {
         pool_->begin_active();
 
         // 1. Embed block [anchor_tok, MASK, MASK, ..., MASK] + input_layernorm(layer 0)
@@ -806,7 +890,6 @@ public:
 
         // 3. Draft Head (rows 1..nd -> streaming Top-16 over Hot-32K + special tokens, ZERO 7 MiB logits buffer!)
         //    + Candidate Selector projection hsel = hidden_projection @ fn[1..nd]
-        const bool skip_sel = no_selector_ || (std::getenv("TARKH_DF2_NO_SEL") != nullptr);
         const float * fn_d = fn_buf_.data() + H_; // skip row 0 (anchor)!
         quant_prepare_pre32(fn_d, H_, H_, nd);
         if (!skip_sel) {
@@ -816,11 +899,10 @@ public:
             });
         }
 
-        float topval[kMaxDrafts][kTopK];
-        int32_t toptok[kMaxDrafts][kTopK];
         compute_draft_head_topk(fn_d, nd, topval, toptok);
 
         pool_->end_active();
+        } // !used_gpu
 
         if (skip_sel) {
             int produced = 0;
@@ -898,14 +980,37 @@ public:
                    float conf_thresh = 0.35f, float branch_thresh = 0.14f, int max_nodes = 12) {
         tree.n_nodes = 0;
         if (!loaded_ || max_depth <= 0 || max_nodes < 2) return 0;
-        const int B = block_size_; // 8
-        const int nd = std::min(max_depth, B - 1);
+        const int nd = std::min(max_depth, block_size_ - 1);
+        if (nd <= 0) return 0;
+        const int B = nd + 1; // Tarkh v2.1 L1: clamp active rows to [anchor + nd]
         const int dyn_cols = 4 * (H_ / group_);
         const int dyn_half = dyn_cols / 2;
         const int q_dim = NH_ * HD_;
         const int kv_dim = NKV_ * HD_;
         const int cap = std::min(max_nodes, SpecTree::kMaxNodes);
 
+        float topval[kMaxDrafts][kTopK];
+        int32_t toptok[kMaxDrafts][kTopK];
+        bool used_gpu = false;
+        if (vk_df2_.ready()) {
+            if (read_embd_) read_embd_(anchor_tok, h_buf_.data());
+            else dequant_row(*tok_embd_, anchor_tok, h_buf_.data());
+            used_gpu = vk_df2_.draft_forward(
+                h_buf_.data(), anchor_pos, B, nd, no_selector_,
+                topval, toptok,
+                (!no_selector_ ? hsel_buf_.data() : nullptr),
+                (!vk_df2_.has_gpu_draft_head() ? fn_buf_.data() : nullptr),
+                nullptr);
+            if (used_gpu && !vk_df2_.has_gpu_draft_head()) {
+                pool_->begin_active();
+                const float * fn_d = fn_buf_.data() + H_;
+                quant_prepare_pre32(fn_d, H_, H_, nd);
+                compute_draft_head_topk(fn_d, nd, topval, toptok);
+                pool_->end_active();
+            }
+        }
+
+        if (!used_gpu) {
         pool_->begin_active();
         if (read_embd_) read_embd_(anchor_tok, h_buf_.data());
         else dequant_row(*tok_embd_, anchor_tok, h_buf_.data());
@@ -1010,10 +1115,9 @@ public:
             mv_q40_batch(p_sel_proj_, r0, r1, nd, y_ptrs_.data());
         });
 
-        float topval[kMaxDrafts][kTopK];
-        int32_t toptok[kMaxDrafts][kTopK];
         compute_draft_head_topk(fn_d, nd, topval, toptok);
         pool_->end_active();
+        } // !used_gpu
 
         // Candidate selector helper: returns top-3 (tok, prob) conditioned on (step i, prev_tok)
         alignas(64) float pred_row[256];
@@ -1140,6 +1244,45 @@ public:
         return tree.n_nodes - 1;
     }
 
+    // Diagnostic/parity helper: runs one draft forward pass (GPU if vk_active(), else CPU)
+    // and returns final hidden rows fn_out[B * H], full shortlist logits[nd * draft_head_rows], topval & toptok!
+    bool debug_draft_dump(int32_t anchor_tok, int anchor_pos, int n_drafts,
+                          std::vector<float> & out_fn,
+                          std::vector<float> & out_logits,
+                          float topval[kMaxDrafts][kTopK],
+                          int32_t toptok[kMaxDrafts][kTopK]) {
+        if (!loaded_ || n_drafts <= 0 || !p_draft_head_.valid()) return false;
+        const int nd = std::min(n_drafts, block_size_ - 1);
+        const int B = nd + 1;
+        const int rows = p_draft_head_.n_rows;
+        out_fn.assign(static_cast<size_t>(B) * H_, 0.0f);
+        out_logits.assign(static_cast<size_t>(nd) * rows, 0.0f);
+
+        if (vk_df2_.ready()) {
+            if (read_embd_) read_embd_(anchor_tok, h_buf_.data());
+            else dequant_row(*tok_embd_, anchor_tok, h_buf_.data());
+            return vk_df2_.draft_forward(
+                h_buf_.data(), anchor_pos, B, nd, /*skip_sel=*/true,
+                topval, toptok, nullptr, out_fn.data(), out_logits.data());
+        }
+
+        // CPU path: run draft() to populate fn_buf_, then compute full shortlist logits!
+        int32_t dummy_toks[kMaxDrafts] = {};
+        draft(anchor_tok, anchor_pos, nd, dummy_toks, nullptr, 0.0f);
+        std::memcpy(out_fn.data(), fn_buf_.data(), static_cast<size_t>(B) * H_ * sizeof(float));
+        pool_->begin_active();
+        const float * fn_d = fn_buf_.data() + H_;
+        quant_prepare_pre32(fn_d, H_, H_, nd);
+        float * dsts[kMaxDrafts];
+        for (int i = 0; i < nd; ++i) dsts[i] = out_logits.data() + static_cast<size_t>(i) * rows;
+        pool_->parallel_steal(rows, 64, [&](int r0, int r1) {
+            mv_q40_batch(p_draft_head_, r0, r1, nd, dsts);
+        });
+        compute_draft_head_topk(fn_d, nd, topval, toptok);
+        pool_->end_active();
+        return true;
+    }
+
 private:
 #if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
     using RingElem = __fp16;
@@ -1169,6 +1312,7 @@ private:
         const float * base_m = nullptr; // [4][H]
     };
 
+    Qwen4VkDflash2 vk_df2_;
     int fd_ = -1;
     void * mmap_ptr_ = nullptr;
     size_t mmap_size_ = 0;
@@ -1697,6 +1841,9 @@ private:
         });
         pool_->end_active();
         p_draft_head_ = std::move(pk);
+        if (vk_df2_.ready()) {
+            vk_df2_.sync_draft_head(p_draft_head_, draft_head_ids_);
+        }
     }
 
     // Streaming Top-16 draft head over Hot-32K + special tokens (or contiguous TileQ4_0_4r active-codec head!)

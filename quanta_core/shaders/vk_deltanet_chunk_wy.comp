@@ -1,0 +1,742 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Tarkh v2.1 Sprint-3C Ultra-Fast 32-Head DeltaNet Chunk-WY Recurrence + Single-Pass Commit (BDA, WG=256):
+//   Compile-time -D variants (ZERO OpSpecConstantOp -> 100% Adreno 750 safe!):
+//     - SPEC_MODE=0, SPEC_B=1, SPEC_UPD=1: 16 lanes/row, 2 rows/iter, single-pass FP16 State R+W (58 GB/s Adreno roofline!)
+//     - SPEC_MODE=0, SPEC_B=5, SPEC_UPD=0: 8 lanes/row (128B contiguous!), 4 rows/group, 8x8 butterfly reduce-scatter
+//                                          (0.875 shfl/dot, 4x K4/Q4 L1 reuse, ZERO sY -> 864B SMEM, 4.75x faster on Adreno 750!)
+//     - SPEC_MODE=0, SPEC_B=0, SPEC_UPD=2: Dynamic B=1..8, upd=0/1, WG=256 single-pass 16 lanes/row, 2 rows/iter
+//     - SPEC_MODE=1, SPEC_B=0, SPEC_UPD=1: Batched 30-layer State-Only Commit (wg_x=32, wg_y=30), WG=256 single-pass!
+//   Adreno 750 safe: strict subgroup & compile-time specialization hygiene.
+
+#ifndef SPEC_B
+#define SPEC_B 0
+#endif
+#ifndef SPEC_UPD
+#define SPEC_UPD 2
+#endif
+#ifndef SPEC_MODE
+#define SPEC_MODE 0
+#endif
+
+#define DN_WG_SIZE 256u
+#define DN_N_GRPS  16u
+#define DN_N_ITERS 4u
+
+layout(local_size_x = DN_WG_SIZE, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4)  readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)  writeonly buffer FloatOut { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly  buffer Vec4Ptr  { vec4  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16)           buffer Uvec4RW  { uvec4 v[]; };
+
+struct DnLayerDesc {
+    uint64_t wconv;
+    uint64_t ssm_a;
+    uint64_t ssm_dt;
+    uint64_t ssm_nw;
+    uint64_t conv_state;
+    uint64_t spec_rec_conv;
+    uint64_t spec_rec_kv;
+    uint64_t spec_rec_ba;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer DnTablePtr {
+    DnLayerDesc d[];
+};
+
+layout(push_constant) uniform PC {
+    uvec2    dn_table;
+    uvec2    qkv_conv;    // float[B, 8192] = vec4[B, 2048] (Q=[0..512), K=[512..1024), V=[4096..8192) floats)
+    uvec2    z_buf;       // float[B, 4096]
+    uvec2    beta_buf;    // float[B, 32]
+    uvec2    g_buf;       // float[B, 32]
+    uvec2    state_buf;   // uvec4[30 * 32 * 128 * 16]
+    uvec2    y_buf;       // float[B, 4096]
+    uint     dn_idx;      // 0..29 (mode 0)
+    uint     B;           // 1..8 (or n_acc in mode 1)
+    uint     mode;        // 0=full, 1=state_only_commit_all
+    uint     update_state;// mode 0: 0=read-only spec verify, 1=commit
+    float    rms_eps;     // 1e-6
+} pc;
+
+shared float sM[8][8];      // 256 B
+#if SPEC_MODE == 0
+shared float sC[8][8];      // 256 B
+#endif
+shared float sG[8];         //  32 B
+shared float sExpG[8];      //  32 B
+shared float sBeta[8];      //  32 B
+#if !(SPEC_MODE == 0 && SPEC_UPD == 0)
+shared float sWd[8];        //  32 B
+#endif
+#if SPEC_MODE == 0
+shared float sRed[8][8];    // 256 B (WG=256 -> max 8 subgroups on wave32, 4 on wave64, 2 on wave128)
+#endif
+#if SPEC_MODE == 0 && !((SPEC_B == 5 || SPEC_B == 6) && SPEC_UPD == 0)
+#if SPEC_B == 1
+shared float sY[1][128];    // 512 B (ultra-lean B=1 occupancy!)
+#else
+shared float sY[8][128];    // 4096 B (dynamic B=1..8 path)
+#endif
+#endif
+
+float sigmoid_safe(float x) {
+    if (x < -80.0) return 0.0;
+    if (x >  80.0) return 1.0;
+    return 1.0 / (1.0 + exp(-x));
+}
+
+#if SPEC_MODE == 0 && (SPEC_B == 5 || SPEC_B == 6) && SPEC_UPD == 0
+// Perfect 8x8 reduce-scatter across lx = 0..7 in ONLY 7 subgroupShuffleXor ops (0.875 shfl/dot!):
+// Output lane lx receives sum_{j=0..7} d_{lx}[j] (even lx -> ak of row lx/2, odd lx -> aq of row lx/2).
+float red8x8(float d0, float d1, float d2, float d3,
+             float d4, float d5, float d6, float d7,
+             bool b2, bool b1, bool b0) {
+    float a0 = (b2 ? d4 : d0) + subgroupShuffleXor(b2 ? d0 : d4, 4u);
+    float a1 = (b2 ? d5 : d1) + subgroupShuffleXor(b2 ? d1 : d5, 4u);
+    float a2 = (b2 ? d6 : d2) + subgroupShuffleXor(b2 ? d2 : d6, 4u);
+    float a3 = (b2 ? d7 : d3) + subgroupShuffleXor(b2 ? d3 : d7, 4u);
+
+    float c0 = (b1 ? a2 : a0) + subgroupShuffleXor(b1 ? a0 : a2, 2u);
+    float c1 = (b1 ? a3 : a1) + subgroupShuffleXor(b1 ? a1 : a3, 2u);
+
+    return (b0 ? c1 : c0) + subgroupShuffleXor(b0 ? c0 : c1, 1u);
+}
+#endif
+
+void main() {
+    const uint hv = gl_WorkGroupID.x;
+    if (hv >= 32u) return;
+
+    const uint tid  = gl_LocalInvocationID.x;
+    const uint sgsz = gl_SubgroupSize;
+    const uint sg   = gl_SubgroupID;
+    const uint nsg  = DN_WG_SIZE / sgsz; // Adreno 750 safe subgroup count
+    const uint lane = gl_SubgroupInvocationID;
+    const uint hk   = hv >> 1u;          // nv=32, nk=16 -> r_v=2
+
+#if SPEC_B != 0
+    const uint B = uint(SPEC_B);
+#else
+    const uint B = pc.B;
+#endif
+
+#if SPEC_MODE == 1
+    // =========================================================================
+    // MODE 1: Batched 30-Layer Single-Pass State-Only Commit (wg_x=32, wg_y=30)
+    // =========================================================================
+    const uint dn_i = gl_WorkGroupID.y;
+    const DnLayerDesc desc = DnTablePtr(pc.dn_table).d[dn_i];
+    Uvec4RW  State4 = Uvec4RW(pc.state_buf);
+    Vec4Ptr  RecK4  = Vec4Ptr(desc.spec_rec_kv);
+    FloatPtr RecKvF = FloatPtr(desc.spec_rec_kv);
+    FloatPtr RecBa  = FloatPtr(desc.spec_rec_ba);
+
+    if (tid == 0u) {
+        float g_acc = 0.0;
+        for (uint t = 0u; t < B; ++t) {
+            sBeta[t] = RecBa.v[t * 64u + hv];
+            g_acc   += RecBa.v[t * 64u + 32u + hv];
+            sG[t]    = g_acc;
+            sExpG[t] = exp(g_acc);
+        }
+        const float g_last = sG[B - 1u];
+        for (uint t = 0u; t < B; ++t) {
+            sWd[t] = exp(g_last - sG[t]);
+        }
+    }
+
+    // Parallel K-Gram matrix (only strictly lower triangle j < t needed!)
+    if (B > 1u) {
+        if (sgsz == 32u) {
+            uint pid = 0u;
+            for (uint t = 1u; t < B; ++t) {
+                const vec4 kt = RecK4.v[t * 1536u + hk * 32u + lane];
+                for (uint j = 0u; j < t; ++j) {
+                    if ((pid % nsg) == sg) {
+                        const vec4 kj = RecK4.v[j * 1536u + hk * 32u + lane];
+                        const float dk = subgroupAdd(dot(kj, kt));
+                        if (lane == 0u) sM[t][j] = dk;
+                    }
+                    ++pid;
+                }
+            }
+        } else if (sgsz == 64u) {
+            const uint v4_off = lane >> 1u;
+            const bool hi_h   = ((lane & 1u) != 0u);
+            uint pid = 0u;
+            for (uint t = 1u; t < B; ++t) {
+                const vec4 kvt = RecK4.v[t * 1536u + hk * 32u + v4_off];
+                const vec2 kt  = hi_h ? kvt.zw : kvt.xy;
+                for (uint j = 0u; j < t; ++j) {
+                    if ((pid % nsg) == sg) {
+                        const vec4 kvj = RecK4.v[j * 1536u + hk * 32u + v4_off];
+                        const vec2 kj  = hi_h ? kvj.zw : kvj.xy;
+                        const float dk = subgroupAdd(dot(kj, kt));
+                        if (lane == 0u) sM[t][j] = dk;
+                    }
+                    ++pid;
+                }
+            }
+        } else {
+            uint pid = 0u;
+            for (uint t = 1u; t < B; ++t) {
+                const float kt = (lane < 128u) ? RecKvF.v[t * 6144u + hk * 128u + lane] : 0.0;
+                for (uint j = 0u; j < t; ++j) {
+                    if ((pid % nsg) == sg) {
+                        const float kj = (lane < 128u) ? RecKvF.v[j * 6144u + hk * 128u + lane] : 0.0;
+                        const float dk = subgroupAdd(kj * kt);
+                        if (lane == 0u) sM[t][j] = dk;
+                    }
+                    ++pid;
+                }
+            }
+        }
+    }
+    barrier();
+
+    if (B > 1u) {
+        const uint n_pairs = (B * (B - 1u)) >> 1u;
+        if (tid < n_pairs) {
+            uint t_i = 1u, rem = tid;
+            while (rem >= t_i) { rem -= t_i; ++t_i; }
+            const uint j_i = rem;
+            sM[t_i][j_i] = sBeta[t_i] * exp(sG[t_i] - sG[j_i]) * sM[t_i][j_i];
+        }
+        barrier();
+    }
+
+    const uint head_u4_base = (dn_i * 32u + hv) * 2048u;
+    const uint grp      = tid >> 4u;
+    const uint lx       = tid & 15u;
+    const bool hi8      = ((lx & 8u) != 0u);
+    const bool is_owner = ((lx & 7u) == 0u);
+    const uint col_v4   = lx << 1u;
+    const float eg_last = sExpG[B - 1u];
+
+    for (uint it = 0u; it < DN_N_ITERS; ++it) {
+        const uint rA   = grp + it * (2u * DN_N_GRPS);
+        const uint rB   = rA + DN_N_GRPS;
+        const uint idxA = head_u4_base + (rA << 4u) + lx;
+        const uint idxB = head_u4_base + (rB << 4u) + lx;
+
+        const uvec4 rawA = State4.v[idxA];
+        const uvec4 rawB = State4.v[idxB];
+        const vec4 sa0 = vec4(unpackHalf2x16(rawA.x), unpackHalf2x16(rawA.y));
+        const vec4 sa1 = vec4(unpackHalf2x16(rawA.z), unpackHalf2x16(rawA.w));
+        const vec4 sb0 = vec4(unpackHalf2x16(rawB.x), unpackHalf2x16(rawB.y));
+        const vec4 sb1 = vec4(unpackHalf2x16(rawB.z), unpackHalf2x16(rawB.w));
+
+        const uint r_own = hi8 ? rB : rA;
+        float u_reg[8];
+
+        for (uint t = 0u; t < B; ++t) {
+            const uint k_v4 = t * 1536u + hk * 32u + col_v4;
+            const vec4 k0 = RecK4.v[k_v4 + 0u];
+            const vec4 k1 = RecK4.v[k_v4 + 1u];
+            const float akA = dot(sa0, k0) + dot(sa1, k1);
+            const float akB = dot(sb0, k0) + dot(sb1, k1);
+
+            const float p = subgroupShuffleXor(hi8 ? akA : akB, 8u);
+            float w = (hi8 ? akB : akA) + p;
+            w += subgroupShuffleXor(w, 4u);
+            w += subgroupShuffleXor(w, 2u);
+            w += subgroupShuffleXor(w, 1u);
+
+            if (is_owner) {
+                const float vt = RecKvF.v[t * 6144u + 2048u + hv * 128u + r_own];
+                float ut = sBeta[t] * (vt - sExpG[t] * w);
+                for (uint j = 0u; j < t; ++j) ut -= sM[t][j] * u_reg[j];
+                u_reg[t] = ut;
+            }
+        }
+
+        precise vec4 sa0_n = sa0 * eg_last;
+        precise vec4 sa1_n = sa1 * eg_last;
+        precise vec4 sb0_n = sb0 * eg_last;
+        precise vec4 sb1_n = sb1 * eg_last;
+
+        for (uint j = 0u; j < B; ++j) {
+            float uv = is_owner ? (u_reg[j] * sWd[j]) : 0.0;
+            uv += subgroupShuffleXor(uv, 1u);
+            uv += subgroupShuffleXor(uv, 2u);
+            uv += subgroupShuffleXor(uv, 4u);
+            const float up = subgroupShuffleXor(uv, 8u);
+            const precise float uA = hi8 ? up : uv;
+            const precise float uB = hi8 ? uv : up;
+            const uint k_v4 = j * 1536u + hk * 32u + col_v4;
+            const vec4 kj0 = RecK4.v[k_v4 + 0u];
+            const vec4 kj1 = RecK4.v[k_v4 + 1u];
+            sa0_n = sa0_n + (uA * kj0); sa1_n = sa1_n + (uA * kj1);
+            sb0_n = sb0_n + (uB * kj0); sb1_n = sb1_n + (uB * kj1);
+        }
+
+        State4.v[idxA] = uvec4(packHalf2x16(sa0_n.xy), packHalf2x16(sa0_n.zw),
+                               packHalf2x16(sa1_n.xy), packHalf2x16(sa1_n.zw));
+        State4.v[idxB] = uvec4(packHalf2x16(sb0_n.xy), packHalf2x16(sb0_n.zw),
+                               packHalf2x16(sb1_n.xy), packHalf2x16(sb1_n.zw));
+    }
+    return;
+#else
+    // =========================================================================
+    // MODE 0: Full 32-Head DeltaNet Chunk-WY Forward + RMSNorm + sigmoid(z)
+    // =========================================================================
+#if SPEC_UPD != 2
+    const uint upd = uint(SPEC_UPD);
+#else
+    const uint upd = pc.update_state;
+#endif
+    const uint dn_i = pc.dn_idx;
+    const DnLayerDesc desc = DnTablePtr(pc.dn_table).d[dn_i];
+
+    Vec4Ptr  QKV4   = Vec4Ptr(pc.qkv_conv);
+    FloatPtr QKVF   = FloatPtr(pc.qkv_conv);
+    FloatPtr ZBuf   = FloatPtr(pc.z_buf);
+    FloatPtr BIn    = FloatPtr(pc.beta_buf);
+    FloatPtr GIn    = FloatPtr(pc.g_buf);
+    FloatPtr SsmNw  = FloatPtr(desc.ssm_nw);
+    Uvec4RW  State4 = Uvec4RW(pc.state_buf);
+    FloatOut YOut   = FloatOut(pc.y_buf);
+
+    const float scale = 0.08838834764831845; // 1.0 / sqrt(128.0)
+
+    // 1. Decay + parallel Gram matrices
+    if (tid == 0u) {
+        float g_acc = 0.0;
+        for (uint t = 0u; t < B; ++t) {
+            const uint bv_idx = t * 32u + hv;
+            g_acc   += GIn.v[bv_idx];
+            sG[t]    = g_acc;
+            sExpG[t] = exp(g_acc);
+            sBeta[t] = BIn.v[bv_idx];
+        }
+#if !(SPEC_MODE == 0 && SPEC_UPD == 0)
+        const float g_last = sG[B - 1u];
+        for (uint t = 0u; t < B; ++t) {
+            sWd[t] = exp(g_last - sG[t]);
+        }
+#endif
+    }
+
+    if (sgsz == 32u) {
+        uint pid = 0u;
+        for (uint t = 0u; t < B; ++t) {
+            const uint q_base_t = t * 2048u + hk * 32u + lane;
+            const vec4 qt = QKV4.v[q_base_t];
+            const vec4 kt = QKV4.v[q_base_t + 512u];
+            for (uint j = 0u; j <= t; ++j) {
+                if ((pid % nsg) == sg) {
+                    const vec4 kj = QKV4.v[j * 2048u + 512u + hk * 32u + lane];
+                    const float dk = subgroupAdd(dot(kj, kt));
+                    const float dq = subgroupAdd(dot(kj, qt));
+                    if (lane == 0u) {
+                        sM[t][j] = dk;
+                        sC[t][j] = dq;
+                    }
+                }
+                ++pid;
+            }
+        }
+    } else if (sgsz == 64u) {
+        const uint v4_off = lane >> 1u;
+        const bool hi_h   = ((lane & 1u) != 0u);
+        uint pid = 0u;
+        for (uint t = 0u; t < B; ++t) {
+            const uint q_base_t = t * 2048u + hk * 32u + v4_off;
+            const vec4 qvt = QKV4.v[q_base_t];
+            const vec4 kvt = QKV4.v[q_base_t + 512u];
+            const vec2 qt  = hi_h ? qvt.zw : qvt.xy;
+            const vec2 kt  = hi_h ? kvt.zw : kvt.xy;
+            for (uint j = 0u; j <= t; ++j) {
+                if ((pid % nsg) == sg) {
+                    const vec4 kvj = QKV4.v[j * 2048u + 512u + hk * 32u + v4_off];
+                    const vec2 kj  = hi_h ? kvj.zw : kvj.xy;
+                    const float dk = subgroupAdd(dot(kj, kt));
+                    const float dq = subgroupAdd(dot(kj, qt));
+                    if (lane == 0u) {
+                        sM[t][j] = dk;
+                        sC[t][j] = dq;
+                    }
+                }
+                ++pid;
+            }
+        }
+    } else {
+        uint pid = 0u;
+        for (uint t = 0u; t < B; ++t) {
+            const float qt = (lane < 128u) ? QKVF.v[t * 8192u + hk * 128u + lane] : 0.0;
+            const float kt = (lane < 128u) ? QKVF.v[t * 8192u + 2048u + hk * 128u + lane] : 0.0;
+            for (uint j = 0u; j <= t; ++j) {
+                if ((pid % nsg) == sg) {
+                    const float kj = (lane < 128u) ? QKVF.v[j * 8192u + 2048u + hk * 128u + lane] : 0.0;
+                    const float dk = subgroupAdd(kj * kt);
+                    const float dq = subgroupAdd(kj * qt);
+                    if (lane == 0u) {
+                        sM[t][j] = dk;
+                        sC[t][j] = dq;
+                    }
+                }
+                ++pid;
+            }
+        }
+    }
+    barrier();
+
+#if SPEC_B != 1
+    if (B > 1u) {
+        const uint n_pairs = (B * (B + 1u)) >> 1u;
+        if (tid < n_pairs) {
+            uint t_i = 0u, rem = tid;
+            while (rem > t_i) { rem -= (t_i + 1u); ++t_i; }
+            const uint j_i = rem;
+            const float eg_tj = (j_i == t_i) ? 1.0 : exp(sG[t_i] - sG[j_i]);
+            sM[t_i][j_i] = sBeta[t_i] * eg_tj * sM[t_i][j_i];
+            sC[t_i][j_i] = eg_tj * sC[t_i][j_i];
+        }
+        barrier();
+    }
+#endif
+
+    const uint head_u4_base = (dn_i * 32u + hv) * 2048u;
+
+#if (SPEC_B == 5 || SPEC_B == 6) && SPEC_UPD == 0
+    // 2A. SPEC_B in {5, 6} && SPEC_UPD == 0: 8 lanes/row (128B contiguous!), 4 rows/group, 8x8 butterfly bijection!
+    const uint grp8 = tid >> 3u;           // 0..31 (32 groups x 4 rows = 128 rows!)
+    const uint lx8  = tid & 7u;            // 0..7
+    const bool b2   = ((lx8 & 4u) != 0u);
+    const bool b1   = ((lx8 & 2u) != 0u);
+    const bool b0   = ((lx8 & 1u) != 0u);
+    const uint r0   = grp8 +  0u;
+    const uint r1   = grp8 + 32u;
+    const uint r2   = grp8 + 64u;
+    const uint r3   = grp8 + 96u;
+
+    float res0 = 0.0, res1 = 0.0, res2 = 0.0, res3 = 0.0, res4 = 0.0;
+#if SPEC_B == 6
+    float res5 = 0.0;
+#endif
+
+    for (uint h = 0u; h < 2u; ++h) {
+        const uint col_u4 = (h << 3u) + lx8;
+        const uvec4 raw0 = State4.v[head_u4_base + (r0 << 4u) + col_u4];
+        const uvec4 raw1 = State4.v[head_u4_base + (r1 << 4u) + col_u4];
+        const uvec4 raw2 = State4.v[head_u4_base + (r2 << 4u) + col_u4];
+        const uvec4 raw3 = State4.v[head_u4_base + (r3 << 4u) + col_u4];
+        const uint base_q = hk * 32u + (col_u4 << 1u);
+
+        #define STEP_8X8(T, RES) \
+        { \
+            const uint qv = (T) * 2048u + base_q; \
+            const vec4 q0 = QKV4.v[qv + 0u];        const vec4 q1 = QKV4.v[qv + 1u]; \
+            const vec4 k0 = QKV4.v[qv + 512u + 0u]; const vec4 k1 = QKV4.v[qv + 512u + 1u]; \
+            vec4 s0, s1; \
+            s0 = vec4(unpackHalf2x16(raw0.x), unpackHalf2x16(raw0.y)); \
+            s1 = vec4(unpackHalf2x16(raw0.z), unpackHalf2x16(raw0.w)); \
+            const float ak0 = dot(s0, k0) + dot(s1, k1); \
+            const float aq0 = dot(s0, q0) + dot(s1, q1); \
+            s0 = vec4(unpackHalf2x16(raw1.x), unpackHalf2x16(raw1.y)); \
+            s1 = vec4(unpackHalf2x16(raw1.z), unpackHalf2x16(raw1.w)); \
+            const float ak1 = dot(s0, k0) + dot(s1, k1); \
+            const float aq1 = dot(s0, q0) + dot(s1, q1); \
+            s0 = vec4(unpackHalf2x16(raw2.x), unpackHalf2x16(raw2.y)); \
+            s1 = vec4(unpackHalf2x16(raw2.z), unpackHalf2x16(raw2.w)); \
+            const float ak2 = dot(s0, k0) + dot(s1, k1); \
+            const float aq2 = dot(s0, q0) + dot(s1, q1); \
+            s0 = vec4(unpackHalf2x16(raw3.x), unpackHalf2x16(raw3.y)); \
+            s1 = vec4(unpackHalf2x16(raw3.z), unpackHalf2x16(raw3.w)); \
+            const float ak3 = dot(s0, k0) + dot(s1, k1); \
+            const float aq3 = dot(s0, q0) + dot(s1, q1); \
+            (RES) += red8x8(ak0, aq0, ak1, aq1, ak2, aq2, ak3, aq3, b2, b1, b0); \
+        }
+        STEP_8X8(0u, res0)
+        STEP_8X8(1u, res1)
+        STEP_8X8(2u, res2)
+        STEP_8X8(3u, res3)
+        STEP_8X8(4u, res4)
+#if SPEC_B == 6
+        STEP_8X8(5u, res5)
+#endif
+        #undef STEP_8X8
+    }
+
+    // Even lanes lx8 in {0, 2, 4, 6} own rows {r0, r1, r2, r3} 1-to-1!
+    const float sq0 = subgroupShuffleXor(res0, 1u);
+    const float sq1 = subgroupShuffleXor(res1, 1u);
+    const float sq2 = subgroupShuffleXor(res2, 1u);
+    const float sq3 = subgroupShuffleXor(res3, 1u);
+    const float sq4 = subgroupShuffleXor(res4, 1u);
+#if SPEC_B == 6
+    const float sq5 = subgroupShuffleXor(res5, 1u);
+#endif
+
+    const uint r_own = grp8 + ((lx8 >> 1u) << 5u);
+    float yr0 = 0.0, yr1 = 0.0, yr2 = 0.0, yr3 = 0.0, yr4 = 0.0;
+#if SPEC_B == 6
+    float yr5 = 0.0;
+#endif
+    if (!b0) {
+        const uint v_base = 4096u + hv * 128u + r_own;
+        const float u0 = sBeta[0u] * (QKVF.v[0u * 8192u + v_base] - sExpG[0u] * res0);
+        const float u1 = sBeta[1u] * (QKVF.v[1u * 8192u + v_base] - sExpG[1u] * res1) - sM[1u][0u] * u0;
+        const float u2 = sBeta[2u] * (QKVF.v[2u * 8192u + v_base] - sExpG[2u] * res2) - sM[2u][0u] * u0 - sM[2u][1u] * u1;
+        const float u3 = sBeta[3u] * (QKVF.v[3u * 8192u + v_base] - sExpG[3u] * res3) - sM[3u][0u] * u0 - sM[3u][1u] * u1 - sM[3u][2u] * u2;
+        const float u4 = sBeta[4u] * (QKVF.v[4u * 8192u + v_base] - sExpG[4u] * res4) - sM[4u][0u] * u0 - sM[4u][1u] * u1 - sM[4u][2u] * u2 - sM[4u][3u] * u3;
+#if SPEC_B == 6
+        const float u5 = sBeta[5u] * (QKVF.v[5u * 8192u + v_base] - sExpG[5u] * res5) - sM[5u][0u] * u0 - sM[5u][1u] * u1 - sM[5u][2u] * u2 - sM[5u][3u] * u3 - sM[5u][4u] * u4;
+#endif
+
+        yr0 = (sExpG[0u] * sq0 + sC[0u][0u] * u0) * scale;
+        yr1 = (sExpG[1u] * sq1 + sC[1u][0u] * u0 + sC[1u][1u] * u1) * scale;
+        yr2 = (sExpG[2u] * sq2 + sC[2u][0u] * u0 + sC[2u][1u] * u1 + sC[2u][2u] * u2) * scale;
+        yr3 = (sExpG[3u] * sq3 + sC[3u][0u] * u0 + sC[3u][1u] * u1 + sC[3u][2u] * u2 + sC[3u][3u] * u3) * scale;
+        yr4 = (sExpG[4u] * sq4 + sC[4u][0u] * u0 + sC[4u][1u] * u1 + sC[4u][2u] * u2 + sC[4u][3u] * u3 + sC[4u][4u] * u4) * scale;
+#if SPEC_B == 6
+        yr5 = (sExpG[5u] * sq5 + sC[5u][0u] * u0 + sC[5u][1u] * u1 + sC[5u][2u] * u2 + sC[5u][3u] * u3 + sC[5u][4u] * u4 + sC[5u][5u] * u5) * scale;
+#endif
+    }
+
+    const float s0 = subgroupAdd((!b0) ? (yr0 * yr0) : 0.0); if (lane == 0u) sRed[0u][sg] = s0;
+    const float s1 = subgroupAdd((!b0) ? (yr1 * yr1) : 0.0); if (lane == 0u) sRed[1u][sg] = s1;
+    const float s2 = subgroupAdd((!b0) ? (yr2 * yr2) : 0.0); if (lane == 0u) sRed[2u][sg] = s2;
+    const float s3 = subgroupAdd((!b0) ? (yr3 * yr3) : 0.0); if (lane == 0u) sRed[3u][sg] = s3;
+    const float s4 = subgroupAdd((!b0) ? (yr4 * yr4) : 0.0); if (lane == 0u) sRed[4u][sg] = s4;
+#if SPEC_B == 6
+    const float s5 = subgroupAdd((!b0) ? (yr5 * yr5) : 0.0); if (lane == 0u) sRed[5u][sg] = s5;
+#endif
+    barrier();
+
+    if (!b0) {
+        const float nw = SsmNw.v[r_own];
+        const uint yz_base = hv * 128u + r_own;
+        #define B5_OUT(T, YR) \
+        { \
+            float ss = 0.0; \
+            for (uint s = 0u; s < nsg; ++s) ss += sRed[(T)][s]; \
+            const float inv = 1.0 / sqrt(ss * (1.0 / 128.0) + pc.rms_eps); \
+            const uint yz = (T) * 4096u + yz_base; \
+            YOut.v[yz] = (YR) * inv * nw * sigmoid_safe(ZBuf.v[yz]); \
+        }
+        B5_OUT(0u, yr0)
+        B5_OUT(1u, yr1)
+        B5_OUT(2u, yr2)
+        B5_OUT(3u, yr3)
+        B5_OUT(4u, yr4)
+#if SPEC_B == 6
+        B5_OUT(5u, yr5)
+#endif
+        #undef B5_OUT
+    }
+    return;
+#else
+    // 2B. SPEC_B == 1 (58 GB/s Adreno roofline!) & Generic dynamic B=1..8 (16 lanes/row, 256B contiguous!)
+    const uint grp      = tid >> 4u;
+    const uint lx       = tid & 15u;
+    const bool hi8      = ((lx & 8u) != 0u);
+    const bool hi4      = ((lx & 4u) != 0u);
+    const bool is_owner = ((lx & 7u) == 0u);
+    const uint col_v4   = lx << 1u;
+
+    float ss0 = 0.0;
+#if SPEC_B != 1
+    float ss1 = 0.0, ss2 = 0.0, ss3 = 0.0;
+    float ss4 = 0.0, ss5 = 0.0, ss6 = 0.0, ss7 = 0.0;
+#endif
+
+#if SPEC_B == 1
+    const uint q_v4 = hk * 32u + col_v4;
+    const vec4 q0   = QKV4.v[q_v4 + 0u];
+    const vec4 q1   = QKV4.v[q_v4 + 1u];
+    const vec4 k0   = QKV4.v[q_v4 + 512u + 0u];
+    const vec4 k1   = QKV4.v[q_v4 + 512u + 1u];
+    const float eg0 = sExpG[0u];
+    const float bt0 = sBeta[0u];
+    const float c00 = sC[0u][0u];
+
+    for (uint it = 0u; it < DN_N_ITERS; ++it) {
+        const uint rA   = grp + it * (2u * DN_N_GRPS);
+        const uint rB   = rA + DN_N_GRPS;
+        const uint idxA = head_u4_base + (rA << 4u) + lx;
+        const uint idxB = head_u4_base + (rB << 4u) + lx;
+
+        const uvec4 rawA = State4.v[idxA];
+        const uvec4 rawB = State4.v[idxB];
+        const vec4 sa0 = vec4(unpackHalf2x16(rawA.x), unpackHalf2x16(rawA.y));
+        const vec4 sa1 = vec4(unpackHalf2x16(rawA.z), unpackHalf2x16(rawA.w));
+        const vec4 sb0 = vec4(unpackHalf2x16(rawB.x), unpackHalf2x16(rawB.y));
+        const vec4 sb1 = vec4(unpackHalf2x16(rawB.z), unpackHalf2x16(rawB.w));
+
+        const float akA = dot(sa0, k0) + dot(sa1, k1);
+        const float aqA = dot(sa0, q0) + dot(sa1, q1);
+        const float akB = dot(sb0, k0) + dot(sb1, k1);
+        const float aqB = dot(sb0, q0) + dot(sb1, q1);
+
+        const float p0 = subgroupShuffleXor(hi8 ? akA : akB, 8u);
+        const float p1 = subgroupShuffleXor(hi8 ? aqA : aqB, 8u);
+        const float u0 = (hi8 ? akB : akA) + p0;
+        const float u1 = (hi8 ? aqB : aqA) + p1;
+        const float qx = subgroupShuffleXor(hi4 ? u0 : u1, 4u);
+        float w        = (hi4 ? u1 : u0) + qx;
+        w += subgroupShuffleXor(w, 2u);
+        w += subgroupShuffleXor(w, 1u);
+        const float w_other = subgroupShuffleXor(w, 4u);
+
+        const uint r_own = hi8 ? rB : rA;
+        float u_own = 0.0;
+        if (is_owner) {
+            const float vt = QKVF.v[4096u + hv * 128u + r_own];
+            u_own = bt0 * (vt - eg0 * w);
+            float yr = eg0 * w_other;
+            yr += c00 * u_own;
+            yr *= scale;
+            sY[0u][r_own] = yr;
+            ss0 += yr * yr;
+        }
+
+        if (upd != 0u) {
+            float uv = u_own;
+            uv += subgroupShuffleXor(uv, 1u);
+            uv += subgroupShuffleXor(uv, 2u);
+            uv += subgroupShuffleXor(uv, 4u);
+            const float up = subgroupShuffleXor(uv, 8u);
+            const precise float uA = hi8 ? up : uv;
+            const precise float uB = hi8 ? uv : up;
+
+            precise vec4 sa0_n = sa0 * eg0;
+            precise vec4 sa1_n = sa1 * eg0;
+            precise vec4 sb0_n = sb0 * eg0;
+            precise vec4 sb1_n = sb1 * eg0;
+            sa0_n = sa0_n + (uA * k0);
+            sa1_n = sa1_n + (uA * k1);
+            sb0_n = sb0_n + (uB * k0);
+            sb1_n = sb1_n + (uB * k1);
+
+            State4.v[idxA] = uvec4(packHalf2x16(sa0_n.xy), packHalf2x16(sa0_n.zw),
+                                   packHalf2x16(sa1_n.xy), packHalf2x16(sa1_n.zw));
+            State4.v[idxB] = uvec4(packHalf2x16(sb0_n.xy), packHalf2x16(sb0_n.zw),
+                                   packHalf2x16(sb1_n.xy), packHalf2x16(sb1_n.zw));
+        }
+    }
+#else
+    const float eg_last = sExpG[B - 1u];
+    for (uint it = 0u; it < DN_N_ITERS; ++it) {
+        const uint rA   = grp + it * (2u * DN_N_GRPS);
+        const uint rB   = rA + DN_N_GRPS;
+        const uint idxA = head_u4_base + (rA << 4u) + lx;
+        const uint idxB = head_u4_base + (rB << 4u) + lx;
+
+        const uvec4 rawA = State4.v[idxA];
+        const uvec4 rawB = State4.v[idxB];
+        const vec4 sa0 = vec4(unpackHalf2x16(rawA.x), unpackHalf2x16(rawA.y));
+        const vec4 sa1 = vec4(unpackHalf2x16(rawA.z), unpackHalf2x16(rawA.w));
+        const vec4 sb0 = vec4(unpackHalf2x16(rawB.x), unpackHalf2x16(rawB.y));
+        const vec4 sb1 = vec4(unpackHalf2x16(rawB.z), unpackHalf2x16(rawB.w));
+
+        const uint r_own = hi8 ? rB : rA;
+        float u_reg[8];
+
+        for (uint t = 0u; t < B; ++t) {
+            const uint q_v4 = t * 2048u + hk * 32u + col_v4;
+            vec4 v0 = QKV4.v[q_v4 + 512u + 0u]; vec4 v1 = QKV4.v[q_v4 + 512u + 1u];
+            const float akA = dot(sa0, v0) + dot(sa1, v1);
+            const float akB = dot(sb0, v0) + dot(sb1, v1);
+            v0 = QKV4.v[q_v4 + 0u]; v1 = QKV4.v[q_v4 + 1u];
+            const float aqA = dot(sa0, v0) + dot(sa1, v1);
+            const float aqB = dot(sb0, v0) + dot(sb1, v1);
+
+            const float p0 = subgroupShuffleXor(hi8 ? akA : akB, 8u);
+            const float p1 = subgroupShuffleXor(hi8 ? aqA : aqB, 8u);
+            const float u0 = (hi8 ? akB : akA) + p0;
+            const float u1 = (hi8 ? aqB : aqA) + p1;
+            const float qx = subgroupShuffleXor(hi4 ? u0 : u1, 4u);
+            float w        = (hi4 ? u1 : u0) + qx;
+            w += subgroupShuffleXor(w, 2u);
+            w += subgroupShuffleXor(w, 1u);
+            const float w_other = subgroupShuffleXor(w, 4u);
+
+            if (is_owner) {
+                const float vt = QKVF.v[t * 8192u + 4096u + hv * 128u + r_own];
+                float ut = sBeta[t] * (vt - sExpG[t] * w);
+                for (uint j = 0u; j < t; ++j) ut -= sM[t][j] * u_reg[j];
+                u_reg[t] = ut;
+
+                float yr = sExpG[t] * w_other;
+                for (uint j = 0u; j <= t; ++j) yr += sC[t][j] * u_reg[j];
+                yr *= scale;
+                sY[t][r_own] = yr;
+                const float y2 = yr * yr;
+                if      (t == 0u) ss0 += y2;
+                else if (t == 1u) ss1 += y2;
+                else if (t == 2u) ss2 += y2;
+                else if (t == 3u) ss3 += y2;
+                else if (t == 4u) ss4 += y2;
+                else if (t == 5u) ss5 += y2;
+                else if (t == 6u) ss6 += y2;
+                else              ss7 += y2;
+            }
+        }
+
+        if (upd != 0u) {
+            precise vec4 sa0_n = sa0 * eg_last;
+            precise vec4 sa1_n = sa1 * eg_last;
+            precise vec4 sb0_n = sb0 * eg_last;
+            precise vec4 sb1_n = sb1 * eg_last;
+
+            for (uint j = 0u; j < B; ++j) {
+                float uv = is_owner ? (u_reg[j] * sWd[j]) : 0.0;
+                uv += subgroupShuffleXor(uv, 1u);
+                uv += subgroupShuffleXor(uv, 2u);
+                uv += subgroupShuffleXor(uv, 4u);
+                const float up = subgroupShuffleXor(uv, 8u);
+                const precise float uA = hi8 ? up : uv;
+                const precise float uB = hi8 ? uv : up;
+                const uint k_v4 = j * 2048u + 512u + hk * 32u + col_v4;
+                const vec4 kj0 = QKV4.v[k_v4 + 0u];
+                const vec4 kj1 = QKV4.v[k_v4 + 1u];
+                sa0_n = sa0_n + (uA * kj0); sa1_n = sa1_n + (uA * kj1);
+                sb0_n = sb0_n + (uB * kj0); sb1_n = sb1_n + (uB * kj1);
+            }
+
+            State4.v[idxA] = uvec4(packHalf2x16(sa0_n.xy), packHalf2x16(sa0_n.zw),
+                                   packHalf2x16(sa1_n.xy), packHalf2x16(sa1_n.zw));
+            State4.v[idxB] = uvec4(packHalf2x16(sb0_n.xy), packHalf2x16(sb0_n.zw),
+                                   packHalf2x16(sb1_n.xy), packHalf2x16(sb1_n.zw));
+        }
+    }
+#endif
+
+    // 3. Single-barrier RMSNorm + sigmoid(z) coalesced output store
+    {
+        const float s0 = subgroupAdd(ss0); if (lane == 0u) sRed[0u][sg] = s0;
+#if SPEC_B != 1
+        if (B > 1u) { const float s1 = subgroupAdd(ss1); if (lane == 0u) sRed[1u][sg] = s1; }
+        if (B > 2u) { const float s2 = subgroupAdd(ss2); if (lane == 0u) sRed[2u][sg] = s2; }
+        if (B > 3u) { const float s3 = subgroupAdd(ss3); if (lane == 0u) sRed[3u][sg] = s3; }
+        if (B > 4u) { const float s4 = subgroupAdd(ss4); if (lane == 0u) sRed[4u][sg] = s4; }
+        if (B > 5u) { const float s5 = subgroupAdd(ss5); if (lane == 0u) sRed[5u][sg] = s5; }
+        if (B > 6u) { const float s6 = subgroupAdd(ss6); if (lane == 0u) sRed[6u][sg] = s6; }
+        if (B > 7u) { const float s7 = subgroupAdd(ss7); if (lane == 0u) sRed[7u][sg] = s7; }
+#endif
+    }
+    barrier();
+
+    const uint r_out    = tid & 127u;
+    const uint t_lane   = tid >> 7u;
+    const uint t_stride = DN_WG_SIZE >> 7u;
+    const float nw      = SsmNw.v[r_out];
+    for (uint t = t_lane; t < B; t += t_stride) {
+        float ss = 0.0;
+        for (uint s = 0u; s < nsg; ++s) ss += sRed[t][s];
+        const float inv = 1.0 / sqrt(ss * (1.0 / 128.0) + pc.rms_eps);
+        const uint yz_idx = t * 4096u + hv * 128u + r_out;
+        YOut.v[yz_idx] = sY[t][r_out] * inv * nw * sigmoid_safe(ZBuf.v[yz_idx]);
+    }
+#endif // SPEC_B == 5 && SPEC_UPD == 0
+#endif // SPEC_MODE == 1
+}

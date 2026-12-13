@@ -1,0 +1,223 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Tarkh v2.1 Sprint-5C Adreno-750-Safe Compile-Time Wave32/Wave64 Kronecker H256 FWHT + U16 PermIn + SignIn + A8 Quant!
+// Adreno 750 Driver Law #6: NEVER pack dynamic sgsz==32/64/128 unrolled megabranches (203 KB SPIR-V) into one shader —
+// QGPU miscompiles OpGroupNonUniformFMax & conditional loads! Compile-time -DWAVE64={0,1} keeps SPIR-V tiny (~16 KB),
+// ZERO SMEM spill (64B s_sg only!), ZERO barriers for K==256, and strict 0-ULP (max_qdiff=0) on RTX 3070 + Adreno 750!
+// flags:
+//   bit 1 = apply U16 perm_in
+//   bit 2 = apply sign_in bitmask
+//   bit 3 = apply Block-256 normalized Sylvester FWHT
+//   bit 4 = apply pre-activation silu(x * pre_scale) BEFORE perm/sign/fwht (for zero-barrier HC lo K=256!)
+
+#ifndef WAVE64
+#define WAVE64 0
+#endif
+
+layout(local_size_x = 512, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer UintPtr  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer UintOut  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer FloatOut { float v[]; };
+
+layout(push_constant) uniform PC {
+    uvec2    x_ptr;      // float[B, K]
+    uvec2    perm_ptr;   // raw uint16[K] packed in uint32*
+    uvec2    sign_ptr;   // raw uint32[K/32]
+    uvec2    a8_ptr;     // uint32[B, K/4]
+    uvec2    scale_ptr;  // float[B]
+    uint     B;
+    uint     K;
+    uint     flags;
+    float    pre_scale;  // used when bit4 set (e.g. 0.25f)
+} pc;
+
+shared float s_sg[16]; // 64B only!
+
+precise float load_elem(uint x_base, uint dst_idx, bool do_perm, bool do_sign, bool do_silu) {
+    uint src_idx = dst_idx;
+    if (do_perm) {
+        const uint pw = UintPtr(pc.perm_ptr).v[dst_idx >> 1u];
+        src_idx = (pw >> ((dst_idx & 1u) << 4u)) & 0xFFFFu;
+    }
+    precise float v = FloatPtr(pc.x_ptr).v[x_base + src_idx];
+    if (do_silu) {
+        precise float vs = v * pc.pre_scale;
+        v = (vs < -80.0) ? 0.0 : ((vs > 80.0) ? vs : (vs / (1.0 + exp(-vs))));
+    }
+    if (do_sign) {
+        const uint sw = UintPtr(pc.sign_ptr).v[dst_idx >> 5u];
+        if (((sw >> (dst_idx & 31u)) & 1u) != 0u) v = -v;
+    }
+    return v;
+}
+
+#define FWHT32_REG(V, LANE) \
+    { \
+        precise float _p; \
+        _p = subgroupShuffleXor((V),  1u); (V) = (((LANE) &  1u) == 0u) ? ((V) + _p) : (_p - (V)); \
+        _p = subgroupShuffleXor((V),  2u); (V) = (((LANE) &  2u) == 0u) ? ((V) + _p) : (_p - (V)); \
+        _p = subgroupShuffleXor((V),  4u); (V) = (((LANE) &  4u) == 0u) ? ((V) + _p) : (_p - (V)); \
+        _p = subgroupShuffleXor((V),  8u); (V) = (((LANE) &  8u) == 0u) ? ((V) + _p) : (_p - (V)); \
+        _p = subgroupShuffleXor((V), 16u); (V) = (((LANE) & 16u) == 0u) ? ((V) + _p) : (_p - (V)); \
+    }
+
+#define FWHT64_REG(V, LANE) \
+    { \
+        FWHT32_REG((V), (LANE)) \
+        precise float _p32 = subgroupShuffleXor((V), 32u); \
+        (V) = (((LANE) & 32u) == 0u) ? ((V) + _p32) : (_p32 - (V)); \
+    }
+
+#define BFLY(A, B) { precise float _t0 = (A) + (B); precise float _t1 = (A) - (B); (A) = _t0; (B) = _t1; }
+
+#define FWHT256_WAVE32(R0, R1, R2, R3, R4, R5, R6, R7, LANE) \
+    { \
+        FWHT32_REG(R0, LANE) FWHT32_REG(R1, LANE) FWHT32_REG(R2, LANE) FWHT32_REG(R3, LANE) \
+        FWHT32_REG(R4, LANE) FWHT32_REG(R5, LANE) FWHT32_REG(R6, LANE) FWHT32_REG(R7, LANE) \
+        BFLY(R0, R1) BFLY(R2, R3) BFLY(R4, R5) BFLY(R6, R7) \
+        BFLY(R0, R2) BFLY(R1, R3) BFLY(R4, R6) BFLY(R5, R7) \
+        BFLY(R0, R4) BFLY(R1, R5) BFLY(R2, R6) BFLY(R3, R7) \
+        R0 *= 0.0625; R1 *= 0.0625; R2 *= 0.0625; R3 *= 0.0625; \
+        R4 *= 0.0625; R5 *= 0.0625; R6 *= 0.0625; R7 *= 0.0625; \
+    }
+
+#define FWHT256_WAVE64(R0, R1, R2, R3, LANE) \
+    { \
+        FWHT64_REG(R0, LANE) FWHT64_REG(R1, LANE) FWHT64_REG(R2, LANE) FWHT64_REG(R3, LANE) \
+        BFLY(R0, R1) BFLY(R2, R3) \
+        BFLY(R0, R2) BFLY(R1, R3) \
+        R0 *= 0.0625; R1 *= 0.0625; R2 *= 0.0625; R3 *= 0.0625; \
+    }
+
+#define PACK_STORE_REG(VAL, A8_OUT, A8_BASE, IDX, LANE, INV_S) \
+    { \
+        uint _q0 = uint(int(roundEven(clamp((VAL) * (INV_S), -127.0, 127.0)))) & 0xFFu; \
+        uint _q1 = subgroupShuffleXor(_q0, 1u); \
+        uint _q2 = subgroupShuffleXor(_q0, 2u); \
+        uint _q3 = subgroupShuffleXor(_q0, 3u); \
+        if (((LANE) & 3u) == 0u) { \
+            (A8_OUT).v[(A8_BASE) + ((IDX) >> 2u)] = _q0 | (_q1 << 8u) | (_q2 << 16u) | (_q3 << 24u); \
+        } \
+    }
+
+void main() {
+    const uint tok = gl_WorkGroupID.x;
+    if (tok >= pc.B) return;
+
+    const uint tid  = gl_LocalInvocationID.x;
+    const uint sg   = gl_SubgroupID;
+    const uint lane = gl_SubgroupInvocationID;
+
+    const uint K       = pc.K;
+    const uint n_blks  = K >> 8u;
+    const uint x_base  = tok * K;
+    const uint a8_base = tok * (K >> 2u);
+
+    const bool do_perm = (pc.flags & 2u) != 0u;
+    const bool do_sign = (pc.flags & 4u) != 0u;
+    const bool do_fwht = (pc.flags & 8u) != 0u;
+    const bool do_silu = (pc.flags & 16u) != 0u;
+
+    UintOut  A8 = UintOut(pc.a8_ptr);
+    FloatOut SC = FloatOut(pc.scale_ptr);
+
+#if WAVE64
+    // Adreno 750 / RDNA wave64 (8 waves x 64 lanes, up to 4 blocks/wave = K <= 8192 in 16 regs, 64B SMEM!)
+    const uint nsg = 8u;
+    precise float regs[16];
+    float lm = 0.0;
+    for (uint it = 0u; it < 4u; ++it) {
+        const uint blk = sg + it * 8u;
+        if (blk < n_blks) {
+            const uint b = (blk << 8u) + lane;
+            precise float r0 = load_elem(x_base, b +   0u, do_perm, do_sign, do_silu);
+            precise float r1 = load_elem(x_base, b +  64u, do_perm, do_sign, do_silu);
+            precise float r2 = load_elem(x_base, b + 128u, do_perm, do_sign, do_silu);
+            precise float r3 = load_elem(x_base, b + 192u, do_perm, do_sign, do_silu);
+            if (do_fwht) { FWHT256_WAVE64(r0, r1, r2, r3, lane) }
+            regs[it * 4u + 0u] = r0;
+            regs[it * 4u + 1u] = r1;
+            regs[it * 4u + 2u] = r2;
+            regs[it * 4u + 3u] = r3;
+            lm = max(lm, max(max(abs(r0), abs(r1)), max(abs(r2), abs(r3))));
+        }
+    }
+
+    float sg_max = subgroupMax(lm);
+    if (lane == 0u) s_sg[sg] = sg_max;
+    barrier();
+    precise float gmax = 1e-8;
+    for (uint s = 0u; s < nsg; ++s) gmax = max(gmax, s_sg[s]);
+    precise float inv_s = 127.0 / gmax;
+    if (tid == 0u) SC.v[tok] = gmax / 127.0;
+
+    for (uint it = 0u; it < 4u; ++it) {
+        const uint blk = sg + it * 8u;
+        if (blk < n_blks) {
+            const uint b = (blk << 8u) + lane;
+            PACK_STORE_REG(regs[it * 4u + 0u], A8, a8_base, b +   0u, lane, inv_s)
+            PACK_STORE_REG(regs[it * 4u + 1u], A8, a8_base, b +  64u, lane, inv_s)
+            PACK_STORE_REG(regs[it * 4u + 2u], A8, a8_base, b + 128u, lane, inv_s)
+            PACK_STORE_REG(regs[it * 4u + 3u], A8, a8_base, b + 192u, lane, inv_s)
+        }
+    }
+#else
+    // NVIDIA / Intel / RDNA wave32 (16 waves x 32 lanes, up to 2 blocks/wave = K <= 8192 in 16 regs, 64B SMEM!)
+    // Single unified loop (ZERO early return before barrier -> 100% NVIDIA + Adreno convergence safe, ~17 KB SPIR-V!)
+    const uint nsg = 16u;
+    precise float regs[16];
+    float lm = 0.0;
+    for (uint it = 0u; it < 2u; ++it) {
+        const uint blk = sg + it * 16u;
+        if (blk < n_blks) {
+            const uint b = (blk << 8u) + lane;
+            precise float r0 = load_elem(x_base, b +   0u, do_perm, do_sign, do_silu);
+            precise float r1 = load_elem(x_base, b +  32u, do_perm, do_sign, do_silu);
+            precise float r2 = load_elem(x_base, b +  64u, do_perm, do_sign, do_silu);
+            precise float r3 = load_elem(x_base, b +  96u, do_perm, do_sign, do_silu);
+            precise float r4 = load_elem(x_base, b + 128u, do_perm, do_sign, do_silu);
+            precise float r5 = load_elem(x_base, b + 160u, do_perm, do_sign, do_silu);
+            precise float r6 = load_elem(x_base, b + 192u, do_perm, do_sign, do_silu);
+            precise float r7 = load_elem(x_base, b + 224u, do_perm, do_sign, do_silu);
+            if (do_fwht) { FWHT256_WAVE32(r0, r1, r2, r3, r4, r5, r6, r7, lane) }
+            regs[it * 8u + 0u] = r0; regs[it * 8u + 1u] = r1;
+            regs[it * 8u + 2u] = r2; regs[it * 8u + 3u] = r3;
+            regs[it * 8u + 4u] = r4; regs[it * 8u + 5u] = r5;
+            regs[it * 8u + 6u] = r6; regs[it * 8u + 7u] = r7;
+            lm = max(lm, max(max(max(abs(r0), abs(r1)), max(abs(r2), abs(r3))),
+                             max(max(abs(r4), abs(r5)), max(abs(r6), abs(r7)))));
+        }
+    }
+
+    float sg_max = subgroupMax(lm);
+    if (lane == 0u) s_sg[sg] = sg_max;
+    barrier();
+    precise float gmax = 1e-8;
+    for (uint s = 0u; s < nsg; ++s) gmax = max(gmax, s_sg[s]);
+    precise float inv_s = 127.0 / gmax;
+    if (tid == 0u) SC.v[tok] = gmax / 127.0;
+
+    for (uint it = 0u; it < 2u; ++it) {
+        const uint blk = sg + it * 16u;
+        if (blk < n_blks) {
+            const uint b = (blk << 8u) + lane;
+            PACK_STORE_REG(regs[it * 8u + 0u], A8, a8_base, b +   0u, lane, inv_s)
+            PACK_STORE_REG(regs[it * 8u + 1u], A8, a8_base, b +  32u, lane, inv_s)
+            PACK_STORE_REG(regs[it * 8u + 2u], A8, a8_base, b +  64u, lane, inv_s)
+            PACK_STORE_REG(regs[it * 8u + 3u], A8, a8_base, b +  96u, lane, inv_s)
+            PACK_STORE_REG(regs[it * 8u + 4u], A8, a8_base, b + 128u, lane, inv_s)
+            PACK_STORE_REG(regs[it * 8u + 5u], A8, a8_base, b + 160u, lane, inv_s)
+            PACK_STORE_REG(regs[it * 8u + 6u], A8, a8_base, b + 192u, lane, inv_s)
+            PACK_STORE_REG(regs[it * 8u + 7u], A8, a8_base, b + 224u, lane, inv_s)
+        }
+    }
+#endif
+}

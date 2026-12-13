@@ -1,0 +1,514 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_EXT_spirv_intrinsics : require
+
+// Tarkh v2.1 Sprint-4D Real-Weight TVQ3 (2D-VQ64, 3.0 bpw) BDA DP4A Shader (Dense + LM Head + MoE Indirect!):
+//   - Compile-time -DMAX_B={1,5,8}, -DK512={0,1}, -DK256={0,1}, -DWAVE64={0,1} (ZERO OpSpecConstantOp!)
+//   - 256B SMEM s_cb[64] 1-cycle LDS LUT -> 100% Adreno 750 & RTX safe!
+//   - K256==1: zero-loop K=256 R=2 (64 rows/WG = 16 strips/WG, 4 K-lanes, RED4) for hc_up!
+//   - K512==1: zero-loop K=512 R=2 (32 rows/WG = 8 strips/WG, 8 K-lanes, RED8) for MoE down_proj & shared down!
+//   - K>=1024 WAVE64==1: 16 rows/WG R=2 RED16 (16 K-lanes, 2x X4 reuse) for Adreno 750!
+//   - K>=1024 WAVE64==0: 16 rows/WG R=1 RED8  (8 K-lanes, half-split low reg pressure) for RTX 3070!
+//   - Supports BOTH dense/lm_head (mode 0/3) AND multi-tier heterogeneous MoE indirect (mode 1/2, L/XL tiers)!
+
+#ifndef MAX_B
+#define MAX_B 8
+#endif
+#ifndef K512
+#define K512 0
+#endif
+#ifndef K256
+#define K256 0
+#endif
+#ifndef WAVE64
+#define WAVE64 0
+#endif
+
+spirv_instruction(extensions = ["SPV_KHR_integer_dot_product"], capabilities = [6018, 6019], id = 4450)
+int sdot4x8(int x, int y, spirv_literal int packed_format);
+
+#define DP4A(w4, x4, acc) ((acc) + sdot4x8(int(w4), int(x4), 0))
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4)  readonly  buffer UintPtr  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly  buffer Uvec4Ptr { uvec4 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)  readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)  writeonly buffer FloatOut { float v[]; };
+
+struct ExpertDesc {
+    uint64_t gu_w;
+    uint64_t gu_cb;
+    uint64_t gu_sr;
+    uint64_t dn_w;
+    uint64_t dn_cb;
+    uint64_t dn_sr;
+    float    gu_unit;
+    float    dn_unit;
+    uint     gu_code;
+    uint     dn_code;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer ExpTablePtr {
+    ExpertDesc e[];
+};
+
+layout(push_constant) uniform PC {
+    uvec2    w_ptr;     // mode 0/3: packed TVQ3 (uint32*, 24B/row/kb = 6 u32/row/kb); mode 1/2: ExpTablePtr
+    uvec2    cb_ptr;    // mode 0/3: raw codebook[128] (32 u32: lut0[64], lut1[64]); mode 1/2: ActiveExperts
+    uvec2    sr_ptr;    // mode 0/3: raw s_row fp16 (u32*); mode 1/2: RoutingMeta (u32*)
+    uvec2    x_ptr;     // A8 [*, K/16] uvec4*
+    uvec2    sx_ptr;    // float* activation scales
+    uvec2    y_ptr;     // float* output
+    uvec2    rw_ptr;    // mode 2: float* RoutingWeight
+    uint     N;
+    uint     K;
+    uint     B;         // mode 0/3: batch 1..8; mode 1/2: layer_exp_base
+    uint     mode;      // 0=dense, 1=moe_gu, 2=moe_dn, 3=dense_raw_i32
+    uint     y_stride;  // mode 0/3: stride in floats per token (0 => N)
+    uint     y_col_off; // mode 0/3: col/row offset (lm_head split); mode 1/2: RoutingMeta bucket offset
+    float    unit;      // mode 0: matrix unit
+} pc;
+uint64_t pc_u64(uvec2 v) { return uint64_t(v.x) | (uint64_t(v.y) << 32); }
+
+
+shared uint s_cb[64]; // 256 bytes ONLY!
+
+#define DECODE_TVQ3_LO(W, H, SH, D0, D1) \
+    const uint D0 = s_cb[((W)        & 0xFu) | (bitfieldExtract((H),  0 + (SH), 2) << 4u)] \
+                  | (s_cb[(((W) >>  8u) & 0xFu) | (bitfieldExtract((H),  8 + (SH), 2) << 4u)] << 16u); \
+    const uint D1 = s_cb[(((W) >> 16u) & 0xFu) | (bitfieldExtract((H), 16 + (SH), 2) << 4u)] \
+                  | (s_cb[(((W) >> 24u) & 0xFu) | (bitfieldExtract((H), 24 + (SH), 2) << 4u)] << 16u);
+
+#define DECODE_TVQ3_HI(W, H, SH, D0, D1) \
+    const uint D0 = s_cb[(((W) >>  4u) & 0xFu) | (bitfieldExtract((H),  0 + (SH), 2) << 4u)] \
+                  | (s_cb[(((W) >> 12u) & 0xFu) | (bitfieldExtract((H),  8 + (SH), 2) << 4u)] << 16u); \
+    const uint D1 = s_cb[(((W) >> 20u) & 0xFu) | (bitfieldExtract((H), 16 + (SH), 2) << 4u)] \
+                  | (s_cb[(((W) >> 28u) & 0xFu) | (bitfieldExtract((H), 24 + (SH), 2) << 4u)] << 16u);
+
+#define _DH_R2(AA, BB, T, HOFF) \
+    { \
+        const uint _xk = (T) * K16 + kb4 + (HOFF); \
+        const uvec4 xl = X4.v[_xk]; const uvec4 xh = X4.v[_xk + 2u]; \
+        (AA)=DP4A(la0,xl.x,(AA)); (AA)=DP4A(la1,xl.y,(AA)); (AA)=DP4A(la2,xl.z,(AA)); (AA)=DP4A(la3,xl.w,(AA)); \
+        (AA)=DP4A(ha0,xh.x,(AA)); (AA)=DP4A(ha1,xh.y,(AA)); (AA)=DP4A(ha2,xh.z,(AA)); (AA)=DP4A(ha3,xh.w,(AA)); \
+        (BB)=DP4A(lb0,xl.x,(BB)); (BB)=DP4A(lb1,xl.y,(BB)); (BB)=DP4A(lb2,xl.z,(BB)); (BB)=DP4A(lb3,xl.w,(BB)); \
+        (BB)=DP4A(hb0,xh.x,(BB)); (BB)=DP4A(hb1,xh.y,(BB)); (BB)=DP4A(hb2,xh.z,(BB)); (BB)=DP4A(hb3,xh.w,(BB)); \
+    }
+
+#define _DH_R1(AA, T, HOFF) \
+    { \
+        const uint _xk = (T) * K16 + kb4 + (HOFF); \
+        const uvec4 xl = X4.v[_xk]; const uvec4 xh = X4.v[_xk + 2u]; \
+        (AA)=DP4A(lo0,xl.x,(AA)); (AA)=DP4A(lo1,xl.y,(AA)); (AA)=DP4A(lo2,xl.z,(AA)); (AA)=DP4A(lo3,xl.w,(AA)); \
+        (AA)=DP4A(hi0,xh.x,(AA)); (AA)=DP4A(hi1,xh.y,(AA)); (AA)=DP4A(hi2,xh.z,(AA)); (AA)=DP4A(hi3,xh.w,(AA)); \
+    }
+
+void store_row(uint row, uint64_t sr_addr, float m_unit, uint m_tok, uint tok_off,
+               uint t0, uint t1, uint t2, uint t3, uint t4, uint t5, uint t6, uint t7,
+               int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7) {
+    FloatOut Y = FloatOut(pc.y_ptr);
+    if (pc.mode == 3u) {
+        const uint ys = (pc.y_stride > 0u) ? pc.y_stride : pc.N;
+        if (m_tok > 0u) Y.v[0u * ys + pc.y_col_off + row] = intBitsToFloat(a0);
+        if (MAX_B > 1 && m_tok > 1u) Y.v[1u * ys + pc.y_col_off + row] = intBitsToFloat(a1);
+        if (MAX_B > 2 && m_tok > 2u) Y.v[2u * ys + pc.y_col_off + row] = intBitsToFloat(a2);
+        if (MAX_B > 3 && m_tok > 3u) Y.v[3u * ys + pc.y_col_off + row] = intBitsToFloat(a3);
+        if (MAX_B > 4 && m_tok > 4u) Y.v[4u * ys + pc.y_col_off + row] = intBitsToFloat(a4);
+        if (MAX_B > 5 && m_tok > 5u) Y.v[5u * ys + pc.y_col_off + row] = intBitsToFloat(a5);
+        if (MAX_B > 6 && m_tok > 6u) Y.v[6u * ys + pc.y_col_off + row] = intBitsToFloat(a6);
+        if (MAX_B > 7 && m_tok > 7u) Y.v[7u * ys + pc.y_col_off + row] = intBitsToFloat(a7);
+        return;
+    }
+    const vec2 sr2 = unpackHalf2x16(UintPtr(sr_addr).v[row >> 1u]);
+    const float sr = (((row & 1u) == 0u) ? sr2.x : sr2.y) * m_unit;
+    FloatPtr SX = FloatPtr(pc.sx_ptr);
+
+    if (pc.mode == 0u) {
+        const uint ys = (pc.y_stride > 0u) ? pc.y_stride : pc.N;
+        if (m_tok > 0u) Y.v[0u * ys + pc.y_col_off + row] = float(a0) * (SX.v[0u] * sr);
+        if (MAX_B > 1 && m_tok > 1u) Y.v[1u * ys + pc.y_col_off + row] = float(a1) * (SX.v[1u] * sr);
+        if (MAX_B > 2 && m_tok > 2u) Y.v[2u * ys + pc.y_col_off + row] = float(a2) * (SX.v[2u] * sr);
+        if (MAX_B > 3 && m_tok > 3u) Y.v[3u * ys + pc.y_col_off + row] = float(a3) * (SX.v[3u] * sr);
+        if (MAX_B > 4 && m_tok > 4u) Y.v[4u * ys + pc.y_col_off + row] = float(a4) * (SX.v[4u] * sr);
+        if (MAX_B > 5 && m_tok > 5u) Y.v[5u * ys + pc.y_col_off + row] = float(a5) * (SX.v[5u] * sr);
+        if (MAX_B > 6 && m_tok > 6u) Y.v[6u * ys + pc.y_col_off + row] = float(a6) * (SX.v[6u] * sr);
+        if (MAX_B > 7 && m_tok > 7u) Y.v[7u * ys + pc.y_col_off + row] = float(a7) * (SX.v[7u] * sr);
+    } else if (pc.mode == 1u) {
+        if (m_tok > 0u) Y.v[(tok_off + 0u) * pc.N + row] = float(a0) * (SX.v[t0] * sr);
+        if (MAX_B > 1 && m_tok > 1u) Y.v[(tok_off + 1u) * pc.N + row] = float(a1) * (SX.v[t1] * sr);
+        if (MAX_B > 2 && m_tok > 2u) Y.v[(tok_off + 2u) * pc.N + row] = float(a2) * (SX.v[t2] * sr);
+        if (MAX_B > 3 && m_tok > 3u) Y.v[(tok_off + 3u) * pc.N + row] = float(a3) * (SX.v[t3] * sr);
+        if (MAX_B > 4 && m_tok > 4u) Y.v[(tok_off + 4u) * pc.N + row] = float(a4) * (SX.v[t4] * sr);
+        if (MAX_B > 5 && m_tok > 5u) Y.v[(tok_off + 5u) * pc.N + row] = float(a5) * (SX.v[t5] * sr);
+        if (MAX_B > 6 && m_tok > 6u) Y.v[(tok_off + 6u) * pc.N + row] = float(a6) * (SX.v[t6] * sr);
+        if (MAX_B > 7 && m_tok > 7u) Y.v[(tok_off + 7u) * pc.N + row] = float(a7) * (SX.v[t7] * sr);
+    } else {
+        FloatPtr RW = FloatPtr(pc.rw_ptr);
+        if (m_tok > 0u) Y.v[(tok_off + 0u) * pc.N + row] = float(a0) * (SX.v[t0] * sr) * RW.v[tok_off + 0u];
+        if (MAX_B > 1 && m_tok > 1u) Y.v[(tok_off + 1u) * pc.N + row] = float(a1) * (SX.v[t1] * sr) * RW.v[tok_off + 1u];
+        if (MAX_B > 2 && m_tok > 2u) Y.v[(tok_off + 2u) * pc.N + row] = float(a2) * (SX.v[t2] * sr) * RW.v[tok_off + 2u];
+        if (MAX_B > 3 && m_tok > 3u) Y.v[(tok_off + 3u) * pc.N + row] = float(a3) * (SX.v[t3] * sr) * RW.v[tok_off + 3u];
+        if (MAX_B > 4 && m_tok > 4u) Y.v[(tok_off + 4u) * pc.N + row] = float(a4) * (SX.v[t4] * sr) * RW.v[tok_off + 4u];
+        if (MAX_B > 5 && m_tok > 5u) Y.v[(tok_off + 5u) * pc.N + row] = float(a5) * (SX.v[t5] * sr) * RW.v[tok_off + 5u];
+        if (MAX_B > 6 && m_tok > 6u) Y.v[(tok_off + 6u) * pc.N + row] = float(a6) * (SX.v[t6] * sr) * RW.v[tok_off + 6u];
+        if (MAX_B > 7 && m_tok > 7u) Y.v[(tok_off + 7u) * pc.N + row] = float(a7) * (SX.v[t7] * sr) * RW.v[tok_off + 7u];
+    }
+}
+
+void main() {
+    const uint tid = gl_LocalInvocationID.x;
+
+    uint64_t w_addr  = pc_u64(pc.w_ptr);
+    uint64_t cb_addr = pc_u64(pc.cb_ptr);
+    uint64_t sr_addr = pc_u64(pc.sr_ptr);
+    float    m_unit  = pc.unit;
+#if MAX_B == 1
+    const uint m_tok = 1u;
+#else
+    uint     m_tok   = pc.B;
+#endif
+    uint     tok_off = 0u;
+    uint     t0 = 0u, t1 = 1u, t2 = 2u, t3 = 3u, t4 = 4u, t5 = 5u, t6 = 6u, t7 = 7u;
+
+    if (pc.mode == 1u || pc.mode == 2u) {
+        UintPtr meta = UintPtr(pc.sr_ptr);
+        const uint aidx = (pc.y_col_off != 0u) ? meta.v[pc.y_col_off + gl_WorkGroupID.y] : gl_WorkGroupID.y;
+        const uint eid  = UintPtr(pc.cb_ptr).v[aidx];
+        const ExpertDesc ed = ExpTablePtr(pc.w_ptr).e[pc.B + eid];
+        if (pc.mode == 1u) {
+            w_addr  = ed.gu_w;
+            cb_addr = ed.gu_cb;
+            sr_addr = ed.gu_sr;
+            m_unit  = ed.gu_unit;
+        } else {
+            w_addr  = ed.dn_w;
+            cb_addr = ed.dn_cb;
+            sr_addr = ed.dn_sr;
+            m_unit  = ed.dn_unit;
+        }
+#if MAX_B != 1
+        m_tok   = meta.v[2u + aidx];
+#endif
+        tok_off = meta.v[258u + aidx];
+        if (pc.mode == 1u) {
+            t0 = meta.v[514u + tok_off + 0u];
+            if (MAX_B > 1 && m_tok > 1u) t1 = meta.v[514u + tok_off + 1u];
+            if (MAX_B > 2 && m_tok > 2u) t2 = meta.v[514u + tok_off + 2u];
+            if (MAX_B > 3 && m_tok > 3u) t3 = meta.v[514u + tok_off + 3u];
+            if (MAX_B > 4 && m_tok > 4u) t4 = meta.v[514u + tok_off + 4u];
+            if (MAX_B > 5 && m_tok > 5u) t5 = meta.v[514u + tok_off + 5u];
+            if (MAX_B > 6 && m_tok > 6u) t6 = meta.v[514u + tok_off + 6u];
+            if (MAX_B > 7 && m_tok > 7u) t7 = meta.v[514u + tok_off + 7u];
+        } else {
+            t0 = tok_off + 0u; t1 = tok_off + 1u; t2 = tok_off + 2u; t3 = tok_off + 3u;
+            t4 = tok_off + 4u; t5 = tok_off + 5u; t6 = tok_off + 6u; t7 = tok_off + 7u;
+        }
+    }
+
+    if (tid < 64u) {
+        UintPtr cb_buf = UintPtr(cb_addr);
+        const uint b0 = (cb_buf.v[tid >> 2u]         >> ((tid & 3u) << 3u)) & 0xFFu;
+        const uint b1 = (cb_buf.v[16u + (tid >> 2u)] >> ((tid & 3u) << 3u)) & 0xFFu;
+        s_cb[tid] = b0 | (b1 << 8u);
+    }
+    barrier();
+
+    UintPtr  W  = UintPtr(w_addr);
+    Uvec4Ptr X4 = Uvec4Ptr(pc.x_ptr);
+
+#if K256
+    // Zero-loop K=256 R=2 (64 rows/WG = 16 strips/WG, 4 K-lanes, RED4!)
+    const uint K16    = 16u;
+    const uint g16    = tid >> 4u; // 0..7
+    const uint t16    = tid & 15u; // 0..15
+    const uint lr     = t16 & 3u;  // 0..3
+    const uint kb     = t16 >> 2u; // 0..3
+    const uint strip0 = gl_WorkGroupID.x * 16u + (g16 << 1u);
+    const uint strip1 = strip0 + 1u;
+    const uint r0     = (strip0 << 2u) + lr;
+    const uint r1     = (strip1 << 2u) + lr;
+    const bool ok0    = (r0 < pc.N);
+    const bool ok1    = (r1 < pc.N);
+    const uint wba    = (ok0 ? strip0 : 0u) * 96u + kb * 24u + lr * 6u;
+    const uint wbb    = (ok1 ? strip1 : (ok0 ? strip0 : 0u)) * 96u + kb * 24u + lr * 6u;
+    const uint kb4    = kb << 2u;
+
+    const uint wa0 = W.v[wba + 0u], wa1 = W.v[wba + 1u], wa2 = W.v[wba + 2u], wa3 = W.v[wba + 3u];
+    const uint ha0_w = W.v[wba + 4u], ha1_w = W.v[wba + 5u];
+    const uint wb0 = W.v[wbb + 0u], wb1 = W.v[wbb + 1u], wb2 = W.v[wbb + 2u], wb3 = W.v[wbb + 3u];
+    const uint hb0_w = W.v[wbb + 4u], hb1_w = W.v[wbb + 5u];
+
+    int acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, acc5 = 0, acc6 = 0, acc7 = 0;
+    int bcc0 = 0, bcc1 = 0, bcc2 = 0, bcc3 = 0, bcc4 = 0, bcc5 = 0, bcc6 = 0, bcc7 = 0;
+
+    {
+        DECODE_TVQ3_LO(wa0, ha0_w, 0, la0, la1) DECODE_TVQ3_LO(wa1, ha1_w, 0, la2, la3)
+        DECODE_TVQ3_HI(wa0, ha0_w, 4, ha0, ha1) DECODE_TVQ3_HI(wa1, ha1_w, 4, ha2, ha3)
+        DECODE_TVQ3_LO(wb0, hb0_w, 0, lb0, lb1) DECODE_TVQ3_LO(wb1, hb1_w, 0, lb2, lb3)
+        DECODE_TVQ3_HI(wb0, hb0_w, 4, hb0, hb1) DECODE_TVQ3_HI(wb1, hb1_w, 4, hb2, hb3)
+        if (m_tok > 0u) _DH_R2(acc0, bcc0, t0, 0u)
+        if (MAX_B > 1 && m_tok > 1u) _DH_R2(acc1, bcc1, t1, 0u)
+        if (MAX_B > 2 && m_tok > 2u) _DH_R2(acc2, bcc2, t2, 0u)
+        if (MAX_B > 3 && m_tok > 3u) _DH_R2(acc3, bcc3, t3, 0u)
+        if (MAX_B > 4 && m_tok > 4u) _DH_R2(acc4, bcc4, t4, 0u)
+        if (MAX_B > 5 && m_tok > 5u) _DH_R2(acc5, bcc5, t5, 0u)
+        if (MAX_B > 6 && m_tok > 6u) _DH_R2(acc6, bcc6, t6, 0u)
+        if (MAX_B > 7 && m_tok > 7u) _DH_R2(acc7, bcc7, t7, 0u)
+    }
+    {
+        DECODE_TVQ3_LO(wa2, ha0_w, 2, la0, la1) DECODE_TVQ3_LO(wa3, ha1_w, 2, la2, la3)
+        DECODE_TVQ3_HI(wa2, ha0_w, 6, ha0, ha1) DECODE_TVQ3_HI(wa3, ha1_w, 6, ha2, ha3)
+        DECODE_TVQ3_LO(wb2, hb0_w, 2, lb0, lb1) DECODE_TVQ3_LO(wb3, hb1_w, 2, lb2, lb3)
+        DECODE_TVQ3_HI(wb2, hb0_w, 6, hb0, hb1) DECODE_TVQ3_HI(wb3, hb1_w, 6, hb2, hb3)
+        if (m_tok > 0u) _DH_R2(acc0, bcc0, t0, 1u)
+        if (MAX_B > 1 && m_tok > 1u) _DH_R2(acc1, bcc1, t1, 1u)
+        if (MAX_B > 2 && m_tok > 2u) _DH_R2(acc2, bcc2, t2, 1u)
+        if (MAX_B > 3 && m_tok > 3u) _DH_R2(acc3, bcc3, t3, 1u)
+        if (MAX_B > 4 && m_tok > 4u) _DH_R2(acc4, bcc4, t4, 1u)
+        if (MAX_B > 5 && m_tok > 5u) _DH_R2(acc5, bcc5, t5, 1u)
+        if (MAX_B > 6 && m_tok > 6u) _DH_R2(acc6, bcc6, t6, 1u)
+        if (MAX_B > 7 && m_tok > 7u) _DH_R2(acc7, bcc7, t7, 1u)
+    }
+
+    #define RED4(A) { (A) += subgroupShuffleXor((A), 4u); (A) += subgroupShuffleXor((A), 8u); }
+    RED4(acc0) RED4(bcc0)
+    if (MAX_B > 1 && m_tok > 1u) { RED4(acc1) RED4(bcc1) }
+    if (MAX_B > 2 && m_tok > 2u) { RED4(acc2) RED4(bcc2) }
+    if (MAX_B > 3 && m_tok > 3u) { RED4(acc3) RED4(bcc3) }
+    if (MAX_B > 4 && m_tok > 4u) { RED4(acc4) RED4(bcc4) }
+    if (MAX_B > 5 && m_tok > 5u) { RED4(acc5) RED4(bcc5) }
+    if (MAX_B > 6 && m_tok > 6u) { RED4(acc6) RED4(bcc6) }
+    if (MAX_B > 7 && m_tok > 7u) { RED4(acc7) RED4(bcc7) }
+    #undef RED4
+
+    if (kb == 0u) {
+        if (ok0) store_row(r0, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+        if (ok1) store_row(r1, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, bcc0, bcc1, bcc2, bcc3, bcc4, bcc5, bcc6, bcc7);
+    }
+#elif K512
+    // Zero-loop K=512 R=2 (32 rows/WG = 8 strips/WG, 8 K-lanes, 2x X4 reuse, RED8 -> wg_dn=64!)
+    const uint K16    = 32u;
+    const uint g32    = tid >> 5u; // 0..3
+    const uint t32    = tid & 31u; // 0..31
+    const uint lr     = t32 & 3u;  // 0..3
+    const uint kb     = t32 >> 2u; // 0..7
+    const uint strip0 = gl_WorkGroupID.x * 8u + (g32 << 1u);
+    const uint strip1 = strip0 + 1u;
+    const uint r0     = (strip0 << 2u) + lr;
+    const uint r1     = (strip1 << 2u) + lr;
+    const bool ok0    = (r0 < pc.N);
+    const bool ok1    = (r1 < pc.N);
+    const uint wba    = (ok0 ? strip0 : 0u) * 192u + kb * 24u + lr * 6u;
+    const uint wbb    = (ok1 ? strip1 : (ok0 ? strip0 : 0u)) * 192u + kb * 24u + lr * 6u;
+    const uint kb4    = kb << 2u;
+
+    const uint wa0 = W.v[wba + 0u], wa1 = W.v[wba + 1u], wa2 = W.v[wba + 2u], wa3 = W.v[wba + 3u];
+    const uint ha0_w = W.v[wba + 4u], ha1_w = W.v[wba + 5u];
+    const uint wb0 = W.v[wbb + 0u], wb1 = W.v[wbb + 1u], wb2 = W.v[wbb + 2u], wb3 = W.v[wbb + 3u];
+    const uint hb0_w = W.v[wbb + 4u], hb1_w = W.v[wbb + 5u];
+
+    int acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, acc5 = 0, acc6 = 0, acc7 = 0;
+    int bcc0 = 0, bcc1 = 0, bcc2 = 0, bcc3 = 0, bcc4 = 0, bcc5 = 0, bcc6 = 0, bcc7 = 0;
+
+    {
+        DECODE_TVQ3_LO(wa0, ha0_w, 0, la0, la1) DECODE_TVQ3_LO(wa1, ha1_w, 0, la2, la3)
+        DECODE_TVQ3_HI(wa0, ha0_w, 4, ha0, ha1) DECODE_TVQ3_HI(wa1, ha1_w, 4, ha2, ha3)
+        DECODE_TVQ3_LO(wb0, hb0_w, 0, lb0, lb1) DECODE_TVQ3_LO(wb1, hb1_w, 0, lb2, lb3)
+        DECODE_TVQ3_HI(wb0, hb0_w, 4, hb0, hb1) DECODE_TVQ3_HI(wb1, hb1_w, 4, hb2, hb3)
+        if (m_tok > 0u) _DH_R2(acc0, bcc0, t0, 0u)
+        if (MAX_B > 1 && m_tok > 1u) _DH_R2(acc1, bcc1, t1, 0u)
+        if (MAX_B > 2 && m_tok > 2u) _DH_R2(acc2, bcc2, t2, 0u)
+        if (MAX_B > 3 && m_tok > 3u) _DH_R2(acc3, bcc3, t3, 0u)
+        if (MAX_B > 4 && m_tok > 4u) _DH_R2(acc4, bcc4, t4, 0u)
+        if (MAX_B > 5 && m_tok > 5u) _DH_R2(acc5, bcc5, t5, 0u)
+        if (MAX_B > 6 && m_tok > 6u) _DH_R2(acc6, bcc6, t6, 0u)
+        if (MAX_B > 7 && m_tok > 7u) _DH_R2(acc7, bcc7, t7, 0u)
+    }
+    {
+        DECODE_TVQ3_LO(wa2, ha0_w, 2, la0, la1) DECODE_TVQ3_LO(wa3, ha1_w, 2, la2, la3)
+        DECODE_TVQ3_HI(wa2, ha0_w, 6, ha0, ha1) DECODE_TVQ3_HI(wa3, ha1_w, 6, ha2, ha3)
+        DECODE_TVQ3_LO(wb2, hb0_w, 2, lb0, lb1) DECODE_TVQ3_LO(wb3, hb1_w, 2, lb2, lb3)
+        DECODE_TVQ3_HI(wb2, hb0_w, 6, hb0, hb1) DECODE_TVQ3_HI(wb3, hb1_w, 6, hb2, hb3)
+        if (m_tok > 0u) _DH_R2(acc0, bcc0, t0, 1u)
+        if (MAX_B > 1 && m_tok > 1u) _DH_R2(acc1, bcc1, t1, 1u)
+        if (MAX_B > 2 && m_tok > 2u) _DH_R2(acc2, bcc2, t2, 1u)
+        if (MAX_B > 3 && m_tok > 3u) _DH_R2(acc3, bcc3, t3, 1u)
+        if (MAX_B > 4 && m_tok > 4u) _DH_R2(acc4, bcc4, t4, 1u)
+        if (MAX_B > 5 && m_tok > 5u) _DH_R2(acc5, bcc5, t5, 1u)
+        if (MAX_B > 6 && m_tok > 6u) _DH_R2(acc6, bcc6, t6, 1u)
+        if (MAX_B > 7 && m_tok > 7u) _DH_R2(acc7, bcc7, t7, 1u)
+    }
+
+    #define RED8(A) { (A) += subgroupShuffleXor((A), 4u); (A) += subgroupShuffleXor((A), 8u); (A) += subgroupShuffleXor((A), 16u); }
+    RED8(acc0) RED8(bcc0)
+    if (MAX_B > 1 && m_tok > 1u) { RED8(acc1) RED8(bcc1) }
+    if (MAX_B > 2 && m_tok > 2u) { RED8(acc2) RED8(bcc2) }
+    if (MAX_B > 3 && m_tok > 3u) { RED8(acc3) RED8(bcc3) }
+    if (MAX_B > 4 && m_tok > 4u) { RED8(acc4) RED8(bcc4) }
+    if (MAX_B > 5 && m_tok > 5u) { RED8(acc5) RED8(bcc5) }
+    if (MAX_B > 6 && m_tok > 6u) { RED8(acc6) RED8(bcc6) }
+    if (MAX_B > 7 && m_tok > 7u) { RED8(acc7) RED8(bcc7) }
+    #undef RED8
+
+    if (kb == 0u) {
+        if (ok0) store_row(r0, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+        if (ok1) store_row(r1, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, bcc0, bcc1, bcc2, bcc3, bcc4, bcc5, bcc6, bcc7);
+    }
+#else
+    const uint K64 = pc.K >> 6u;
+    const uint K16 = pc.K >> 4u;
+
+#if WAVE64
+    if (K64 >= 16u) {
+        // Adreno 750 wave64 R=2 RED16 path (16 K-lanes, 2x X4 reuse, same 16 rows/WG!)
+        const uint strip0 = gl_WorkGroupID.x * 4u + (tid >> 6u) * 2u;
+        const uint strip1 = strip0 + 1u;
+        const uint lr     = tid & 3u;
+        const uint k_lane = (tid >> 2u) & 15u;
+        const uint r0     = (strip0 << 2u) + lr;
+        const uint r1     = (strip1 << 2u) + lr;
+        const bool ok0    = (r0 < pc.N);
+        const bool ok1    = (r1 < pc.N);
+        if (!ok0) return;
+
+        const uint s0_base = strip0 * K64 * 24u;
+        const uint s1_base = (ok1 ? strip1 : strip0) * K64 * 24u;
+        const uint n_iters = (K64 + 15u) >> 4u;
+
+        int acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, acc5 = 0, acc6 = 0, acc7 = 0;
+        int bcc0 = 0, bcc1 = 0, bcc2 = 0, bcc3 = 0, bcc4 = 0, bcc5 = 0, bcc6 = 0, bcc7 = 0;
+
+        for (uint it = 0u; it < n_iters; ++it) {
+            const uint kb      = (it << 4u) + k_lane;
+            const bool valid   = (kb < K64);
+            const uint kb_safe = valid ? kb : 0u;
+            const uint wba     = s0_base + kb_safe * 24u + lr * 6u;
+            const uint wbb     = s1_base + kb_safe * 24u + lr * 6u;
+            const uint kb4     = kb << 2u;
+
+            const uint wa0 = W.v[wba + 0u], wa1 = W.v[wba + 1u], wa2 = W.v[wba + 2u], wa3 = W.v[wba + 3u];
+            const uint ha0_w = W.v[wba + 4u], ha1_w = W.v[wba + 5u];
+            const uint wb0 = W.v[wbb + 0u], wb1 = W.v[wbb + 1u], wb2 = W.v[wbb + 2u], wb3 = W.v[wbb + 3u];
+            const uint hb0_w = W.v[wbb + 4u], hb1_w = W.v[wbb + 5u];
+
+            {
+                DECODE_TVQ3_LO(wa0, ha0_w, 0, la0, la1) DECODE_TVQ3_LO(wa1, ha1_w, 0, la2, la3)
+                DECODE_TVQ3_HI(wa0, ha0_w, 4, ha0, ha1) DECODE_TVQ3_HI(wa1, ha1_w, 4, ha2, ha3)
+                DECODE_TVQ3_LO(wb0, hb0_w, 0, lb0, lb1) DECODE_TVQ3_LO(wb1, hb1_w, 0, lb2, lb3)
+                DECODE_TVQ3_HI(wb0, hb0_w, 4, hb0, hb1) DECODE_TVQ3_HI(wb1, hb1_w, 4, hb2, hb3)
+                if (valid) {
+                    if (m_tok > 0u) _DH_R2(acc0, bcc0, t0, 0u)
+                    if (MAX_B > 1 && m_tok > 1u) _DH_R2(acc1, bcc1, t1, 0u)
+                    if (MAX_B > 2 && m_tok > 2u) _DH_R2(acc2, bcc2, t2, 0u)
+                    if (MAX_B > 3 && m_tok > 3u) _DH_R2(acc3, bcc3, t3, 0u)
+                    if (MAX_B > 4 && m_tok > 4u) _DH_R2(acc4, bcc4, t4, 0u)
+                    if (MAX_B > 5 && m_tok > 5u) _DH_R2(acc5, bcc5, t5, 0u)
+                    if (MAX_B > 6 && m_tok > 6u) _DH_R2(acc6, bcc6, t6, 0u)
+                    if (MAX_B > 7 && m_tok > 7u) _DH_R2(acc7, bcc7, t7, 0u)
+                }
+            }
+            {
+                DECODE_TVQ3_LO(wa2, ha0_w, 2, la0, la1) DECODE_TVQ3_LO(wa3, ha1_w, 2, la2, la3)
+                DECODE_TVQ3_HI(wa2, ha0_w, 6, ha0, ha1) DECODE_TVQ3_HI(wa3, ha1_w, 6, ha2, ha3)
+                DECODE_TVQ3_LO(wb2, hb0_w, 2, lb0, lb1) DECODE_TVQ3_LO(wb3, hb1_w, 2, lb2, lb3)
+                DECODE_TVQ3_HI(wb2, hb0_w, 6, hb0, hb1) DECODE_TVQ3_HI(wb3, hb1_w, 6, hb2, hb3)
+                if (valid) {
+                    if (m_tok > 0u) _DH_R2(acc0, bcc0, t0, 1u)
+                    if (MAX_B > 1 && m_tok > 1u) _DH_R2(acc1, bcc1, t1, 1u)
+                    if (MAX_B > 2 && m_tok > 2u) _DH_R2(acc2, bcc2, t2, 1u)
+                    if (MAX_B > 3 && m_tok > 3u) _DH_R2(acc3, bcc3, t3, 1u)
+                    if (MAX_B > 4 && m_tok > 4u) _DH_R2(acc4, bcc4, t4, 1u)
+                    if (MAX_B > 5 && m_tok > 5u) _DH_R2(acc5, bcc5, t5, 1u)
+                    if (MAX_B > 6 && m_tok > 6u) _DH_R2(acc6, bcc6, t6, 1u)
+                    if (MAX_B > 7 && m_tok > 7u) _DH_R2(acc7, bcc7, t7, 1u)
+                }
+            }
+        }
+
+        #define RED16(A) { (A) += subgroupShuffleXor((A), 32u); (A) += subgroupShuffleXor((A), 16u); (A) += subgroupShuffleXor((A), 8u); (A) += subgroupShuffleXor((A), 4u); }
+        RED16(acc0) RED16(bcc0)
+        if (MAX_B > 1 && m_tok > 1u) { RED16(acc1) RED16(bcc1) }
+        if (MAX_B > 2 && m_tok > 2u) { RED16(acc2) RED16(bcc2) }
+        if (MAX_B > 3 && m_tok > 3u) { RED16(acc3) RED16(bcc3) }
+        if (MAX_B > 4 && m_tok > 4u) { RED16(acc4) RED16(bcc4) }
+        if (MAX_B > 5 && m_tok > 5u) { RED16(acc5) RED16(bcc5) }
+        if (MAX_B > 6 && m_tok > 6u) { RED16(acc6) RED16(bcc6) }
+        if (MAX_B > 7 && m_tok > 7u) { RED16(acc7) RED16(bcc7) }
+        #undef RED16
+
+        if (k_lane == 0u) {
+            store_row(r0, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+            if (ok1) store_row(r1, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, bcc0, bcc1, bcc2, bcc3, bcc4, bcc5, bcc6, bcc7);
+        }
+        return;
+    }
+#endif
+
+    const uint strip_local    = tid >> 5u; // 0..3
+    const uint t32            = tid & 31u; // 0..31
+    const uint lr             = t32 & 3u;  // 0..3
+    const uint kb_lane        = t32 >> 2u; // 0..7
+    const uint strip          = gl_WorkGroupID.x * 4u + strip_local;
+    const uint row            = (strip << 2u) + lr;
+    const bool row_valid      = (row < pc.N);
+    const uint safe_strip     = row_valid ? strip : 0u;
+    const uint strip_u32_base = safe_strip * K64 * 24u;
+
+    int acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, acc5 = 0, acc6 = 0, acc7 = 0;
+
+    for (uint kb = kb_lane; kb < K64; kb += 8u) {
+        const uint wb  = strip_u32_base + kb * 24u + lr * 6u;
+        const uint w0  = W.v[wb + 0u];
+        const uint w1  = W.v[wb + 1u];
+        const uint w2  = W.v[wb + 2u];
+        const uint w3  = W.v[wb + 3u];
+        const uint h0  = W.v[wb + 4u];
+        const uint h1  = W.v[wb + 5u];
+        const uint kb4 = kb << 2u;
+        {
+            DECODE_TVQ3_LO(w0, h0, 0, lo0, lo1) DECODE_TVQ3_LO(w1, h1, 0, lo2, lo3)
+            DECODE_TVQ3_HI(w0, h0, 4, hi0, hi1) DECODE_TVQ3_HI(w1, h1, 4, hi2, hi3)
+            if (m_tok > 0u) _DH_R1(acc0, t0, 0u)
+            if (MAX_B > 1 && m_tok > 1u) _DH_R1(acc1, t1, 0u)
+            if (MAX_B > 2 && m_tok > 2u) _DH_R1(acc2, t2, 0u)
+            if (MAX_B > 3 && m_tok > 3u) _DH_R1(acc3, t3, 0u)
+            if (MAX_B > 4 && m_tok > 4u) _DH_R1(acc4, t4, 0u)
+            if (MAX_B > 5 && m_tok > 5u) _DH_R1(acc5, t5, 0u)
+            if (MAX_B > 6 && m_tok > 6u) _DH_R1(acc6, t6, 0u)
+            if (MAX_B > 7 && m_tok > 7u) _DH_R1(acc7, t7, 0u)
+        }
+        {
+            DECODE_TVQ3_LO(w2, h0, 2, lo0, lo1) DECODE_TVQ3_LO(w3, h1, 2, lo2, lo3)
+            DECODE_TVQ3_HI(w2, h0, 6, hi0, hi1) DECODE_TVQ3_HI(w3, h1, 6, hi2, hi3)
+            if (m_tok > 0u) _DH_R1(acc0, t0, 1u)
+            if (MAX_B > 1 && m_tok > 1u) _DH_R1(acc1, t1, 1u)
+            if (MAX_B > 2 && m_tok > 2u) _DH_R1(acc2, t2, 1u)
+            if (MAX_B > 3 && m_tok > 3u) _DH_R1(acc3, t3, 1u)
+            if (MAX_B > 4 && m_tok > 4u) _DH_R1(acc4, t4, 1u)
+            if (MAX_B > 5 && m_tok > 5u) _DH_R1(acc5, t5, 1u)
+            if (MAX_B > 6 && m_tok > 6u) _DH_R1(acc6, t6, 1u)
+            if (MAX_B > 7 && m_tok > 7u) _DH_R1(acc7, t7, 1u)
+        }
+    }
+
+    #define RED8(A) { (A) += subgroupShuffleXor((A), 4u); (A) += subgroupShuffleXor((A), 8u); (A) += subgroupShuffleXor((A), 16u); }
+    RED8(acc0)
+    if (MAX_B > 1 && m_tok > 1u) RED8(acc1)
+    if (MAX_B > 2 && m_tok > 2u) RED8(acc2)
+    if (MAX_B > 3 && m_tok > 3u) RED8(acc3)
+    if (MAX_B > 4 && m_tok > 4u) RED8(acc4)
+    if (MAX_B > 5 && m_tok > 5u) RED8(acc5)
+    if (MAX_B > 6 && m_tok > 6u) RED8(acc6)
+    if (MAX_B > 7 && m_tok > 7u) RED8(acc7)
+    #undef RED8
+
+    if (kb_lane == 0u && row_valid) {
+        store_row(row, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+    }
+#endif
+}

@@ -1,0 +1,436 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_EXT_spirv_intrinsics : require
+
+// Tarkh v2.1 Sprint-4B Real-Weight TVQ1.5-4D (Unsigned 4D-VQ6, 1.50 bpw, dtype_id=12) BDA DP4A Shader:
+//   - DIRECT on-disk TarkhWriter4D row-major layout [N, K/256, 12] <u4 (pure LE 6-bit stream) — ZERO repacking!
+//   - Compile-time -DMAX_B={1,5,8}, -DK512={0,1}, -DK256={0,1}, -DWAVE64={0,1} -> ZERO OpSpecConstantOp!
+//   - 256B SMEM s_cb[64] 1-cycle LDS LUT -> 100% Adreno 750 & RTX safe (only subgroupShuffleXor)!
+//   - Exact IEEE-754 association: float(a) * (SX * sr) -> 0-ULP bit-exact with C++ CPU!
+
+#ifndef MAX_B
+#define MAX_B 8
+#endif
+#ifndef K512
+#define K512 0
+#endif
+#ifndef K256
+#define K256 0
+#endif
+#ifndef WAVE64
+#define WAVE64 0
+#endif
+
+spirv_instruction(extensions = ["SPV_KHR_integer_dot_product"], capabilities = [6018, 6019], id = 4450)
+int sdot4x8(int x, int y, spirv_literal int packed_format);
+
+#define DP4A(w4, x4, acc) ((acc) + sdot4x8(int(w4), int(x4), 0))
+
+layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly  buffer Uvec4Ptr { uvec4 v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)  readonly  buffer UintPtr  { uint  v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)  readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)  writeonly buffer FloatOut { float v[]; };
+
+struct ExpertDesc {
+    uint64_t gu_w;
+    uint64_t gu_cb;
+    uint64_t gu_sr;
+    uint64_t dn_w;
+    uint64_t dn_cb;
+    uint64_t dn_sr;
+    float    gu_unit;
+    float    dn_unit;
+    uint     gu_code;
+    uint     dn_code;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer ExpTablePtr {
+    ExpertDesc e[];
+};
+
+layout(push_constant) uniform PC {
+    uvec2    w_ptr;
+    uvec2    cb_ptr;
+    uvec2    sr_ptr;
+    uvec2    x_ptr;
+    uvec2    sx_ptr;
+    uvec2    y_ptr;
+    uvec2    rw_ptr;
+    uint     N;
+    uint     K;
+    uint     B;
+    uint     mode;
+    uint     y_stride;
+    uint     y_col_off;
+    float    unit;
+} pc;
+uint64_t pc_u64(uvec2 v) { return uint64_t(v.x) | (uint64_t(v.y) << 32); }
+
+
+shared uint s_cb[64]; // 256 bytes ONLY (1-cycle LDS LUT, ZERO subgroupShuffle!)
+
+#define _R2_TOK_15(AA, BB, TVAR, CI, QA0,QA1,QA2,QA3, QB0,QB1,QB2,QB3) \
+    { \
+        const uvec4 xv = X4.v[(TVAR) * K16 + kb4 + (CI)]; \
+        (AA)=DP4A((QA0),xv.x,(AA)); (AA)=DP4A((QA1),xv.y,(AA)); (AA)=DP4A((QA2),xv.z,(AA)); (AA)=DP4A((QA3),xv.w,(AA)); \
+        (BB)=DP4A((QB0),xv.x,(BB)); (BB)=DP4A((QB1),xv.y,(BB)); (BB)=DP4A((QB2),xv.z,(BB)); (BB)=DP4A((QB3),xv.w,(BB)); \
+    }
+
+#define STEP_R2_15(CI, QA0,QA1,QA2,QA3, QB0,QB1,QB2,QB3) \
+    if (valid) { \
+        if (m_tok > 0u) _R2_TOK_15(acc0, bcc0, t0, CI, QA0,QA1,QA2,QA3, QB0,QB1,QB2,QB3) \
+        if (MAX_B > 1 && m_tok > 1u) _R2_TOK_15(acc1, bcc1, t1, CI, QA0,QA1,QA2,QA3, QB0,QB1,QB2,QB3) \
+        if (MAX_B > 2 && m_tok > 2u) _R2_TOK_15(acc2, bcc2, t2, CI, QA0,QA1,QA2,QA3, QB0,QB1,QB2,QB3) \
+        if (MAX_B > 3 && m_tok > 3u) _R2_TOK_15(acc3, bcc3, t3, CI, QA0,QA1,QA2,QA3, QB0,QB1,QB2,QB3) \
+        if (MAX_B > 4 && m_tok > 4u) _R2_TOK_15(acc4, bcc4, t4, CI, QA0,QA1,QA2,QA3, QB0,QB1,QB2,QB3) \
+        if (MAX_B > 5 && m_tok > 5u) _R2_TOK_15(acc5, bcc5, t5, CI, QA0,QA1,QA2,QA3, QB0,QB1,QB2,QB3) \
+        if (MAX_B > 6 && m_tok > 6u) _R2_TOK_15(acc6, bcc6, t6, CI, QA0,QA1,QA2,QA3, QB0,QB1,QB2,QB3) \
+        if (MAX_B > 7 && m_tok > 7u) _R2_TOK_15(acc7, bcc7, t7, CI, QA0,QA1,QA2,QA3, QB0,QB1,QB2,QB3) \
+    }
+
+#define _R1_TOK_15(AA, TVAR, CI, Q0,Q1,Q2,Q3) \
+    { \
+        const uvec4 xv = X4.v[(TVAR) * K16 + kb4 + (CI)]; \
+        (AA)=DP4A((Q0),xv.x,(AA)); (AA)=DP4A((Q1),xv.y,(AA)); (AA)=DP4A((Q2),xv.z,(AA)); (AA)=DP4A((Q3),xv.w,(AA)); \
+    }
+
+#define STEP_R1_15(CI, Q0,Q1,Q2,Q3) \
+    { \
+        if (m_tok > 0u) _R1_TOK_15(acc0, t0, CI, Q0,Q1,Q2,Q3) \
+        if (MAX_B > 1 && m_tok > 1u) _R1_TOK_15(acc1, t1, CI, Q0,Q1,Q2,Q3) \
+        if (MAX_B > 2 && m_tok > 2u) _R1_TOK_15(acc2, t2, CI, Q0,Q1,Q2,Q3) \
+        if (MAX_B > 3 && m_tok > 3u) _R1_TOK_15(acc3, t3, CI, Q0,Q1,Q2,Q3) \
+        if (MAX_B > 4 && m_tok > 4u) _R1_TOK_15(acc4, t4, CI, Q0,Q1,Q2,Q3) \
+        if (MAX_B > 5 && m_tok > 5u) _R1_TOK_15(acc5, t5, CI, Q0,Q1,Q2,Q3) \
+        if (MAX_B > 6 && m_tok > 6u) _R1_TOK_15(acc6, t6, CI, Q0,Q1,Q2,Q3) \
+        if (MAX_B > 7 && m_tok > 7u) _R1_TOK_15(acc7, t7, CI, Q0,Q1,Q2,Q3) \
+    }
+
+#define DO_BLOCK_R2_15(WA0,WA1,WA2, WB0,WB1,WB2) \
+    { \
+        const uint qa0 = s_cb[bitfieldExtract((WA0),  0, 6)], qa1 = s_cb[bitfieldExtract((WA0),  6, 6)]; \
+        const uint qa2 = s_cb[bitfieldExtract((WA0), 12, 6)], qa3 = s_cb[bitfieldExtract((WA0), 18, 6)]; \
+        const uint qb0 = s_cb[bitfieldExtract((WB0),  0, 6)], qb1 = s_cb[bitfieldExtract((WB0),  6, 6)]; \
+        const uint qb2 = s_cb[bitfieldExtract((WB0), 12, 6)], qb3 = s_cb[bitfieldExtract((WB0), 18, 6)]; \
+        STEP_R2_15(0u, qa0,qa1,qa2,qa3, qb0,qb1,qb2,qb3) \
+    } \
+    { \
+        const uint qa0 = s_cb[bitfieldExtract((WA0), 24, 6)], qa1 = s_cb[((WA0)>>30u)|(((WA1)&0xFu)<<2u)]; \
+        const uint qa2 = s_cb[bitfieldExtract((WA1),  4, 6)], qa3 = s_cb[bitfieldExtract((WA1), 10, 6)]; \
+        const uint qb0 = s_cb[bitfieldExtract((WB0), 24, 6)], qb1 = s_cb[((WB0)>>30u)|(((WB1)&0xFu)<<2u)]; \
+        const uint qb2 = s_cb[bitfieldExtract((WB1),  4, 6)], qb3 = s_cb[bitfieldExtract((WB1), 10, 6)]; \
+        STEP_R2_15(1u, qa0,qa1,qa2,qa3, qb0,qb1,qb2,qb3) \
+    } \
+    { \
+        const uint qa0 = s_cb[bitfieldExtract((WA1), 16, 6)], qa1 = s_cb[bitfieldExtract((WA1), 22, 6)]; \
+        const uint qa2 = s_cb[((WA1)>>28u)|(((WA2)&0x3u)<<4u)], qa3 = s_cb[bitfieldExtract((WA2),  2, 6)]; \
+        const uint qb0 = s_cb[bitfieldExtract((WB1), 16, 6)], qb1 = s_cb[bitfieldExtract((WB1), 22, 6)]; \
+        const uint qb2 = s_cb[((WB1)>>28u)|(((WB2)&0x3u)<<4u)], qb3 = s_cb[bitfieldExtract((WB2),  2, 6)]; \
+        STEP_R2_15(2u, qa0,qa1,qa2,qa3, qb0,qb1,qb2,qb3) \
+    } \
+    { \
+        const uint qa0 = s_cb[bitfieldExtract((WA2),  8, 6)], qa1 = s_cb[bitfieldExtract((WA2), 14, 6)]; \
+        const uint qa2 = s_cb[bitfieldExtract((WA2), 20, 6)], qa3 = s_cb[bitfieldExtract((WA2), 26, 6)]; \
+        const uint qb0 = s_cb[bitfieldExtract((WB2),  8, 6)], qb1 = s_cb[bitfieldExtract((WB2), 14, 6)]; \
+        const uint qb2 = s_cb[bitfieldExtract((WB2), 20, 6)], qb3 = s_cb[bitfieldExtract((WB2), 26, 6)]; \
+        STEP_R2_15(3u, qa0,qa1,qa2,qa3, qb0,qb1,qb2,qb3) \
+    }
+
+#define DO_BLOCK_R1_15(W0,W1,W2) \
+    { \
+        const uint q0 = s_cb[bitfieldExtract((W0),  0, 6)], q1 = s_cb[bitfieldExtract((W0),  6, 6)]; \
+        const uint q2 = s_cb[bitfieldExtract((W0), 12, 6)], q3 = s_cb[bitfieldExtract((W0), 18, 6)]; \
+        STEP_R1_15(0u, q0,q1,q2,q3) \
+    } \
+    { \
+        const uint q0 = s_cb[bitfieldExtract((W0), 24, 6)], q1 = s_cb[((W0)>>30u)|(((W1)&0xFu)<<2u)]; \
+        const uint q2 = s_cb[bitfieldExtract((W1),  4, 6)], q3 = s_cb[bitfieldExtract((W1), 10, 6)]; \
+        STEP_R1_15(1u, q0,q1,q2,q3) \
+    } \
+    { \
+        const uint q0 = s_cb[bitfieldExtract((W1), 16, 6)], q1 = s_cb[bitfieldExtract((W1), 22, 6)]; \
+        const uint q2 = s_cb[((W1)>>28u)|(((W2)&0x3u)<<4u)], q3 = s_cb[bitfieldExtract((W2),  2, 6)]; \
+        STEP_R1_15(2u, q0,q1,q2,q3) \
+    } \
+    { \
+        const uint q0 = s_cb[bitfieldExtract((W2),  8, 6)], q1 = s_cb[bitfieldExtract((W2), 14, 6)]; \
+        const uint q2 = s_cb[bitfieldExtract((W2), 20, 6)], q3 = s_cb[bitfieldExtract((W2), 26, 6)]; \
+        STEP_R1_15(3u, q0,q1,q2,q3) \
+    }
+
+void store_row(uint row, uint64_t sr_addr, float m_unit, uint m_tok, uint tok_off,
+               uint t0, uint t1, uint t2, uint t3, uint t4, uint t5, uint t6, uint t7,
+               int a0, int a1, int a2, int a3, int a4, int a5, int a6, int a7) {
+    FloatOut Y = FloatOut(pc.y_ptr);
+    if (pc.mode == 3u) {
+        const uint ys = (pc.y_stride > 0u) ? pc.y_stride : pc.N;
+        if (m_tok > 0u) Y.v[0u * ys + pc.y_col_off + row] = intBitsToFloat(a0);
+        if (MAX_B > 1 && m_tok > 1u) Y.v[1u * ys + pc.y_col_off + row] = intBitsToFloat(a1);
+        if (MAX_B > 2 && m_tok > 2u) Y.v[2u * ys + pc.y_col_off + row] = intBitsToFloat(a2);
+        if (MAX_B > 3 && m_tok > 3u) Y.v[3u * ys + pc.y_col_off + row] = intBitsToFloat(a3);
+        if (MAX_B > 4 && m_tok > 4u) Y.v[4u * ys + pc.y_col_off + row] = intBitsToFloat(a4);
+        if (MAX_B > 5 && m_tok > 5u) Y.v[5u * ys + pc.y_col_off + row] = intBitsToFloat(a5);
+        if (MAX_B > 6 && m_tok > 6u) Y.v[6u * ys + pc.y_col_off + row] = intBitsToFloat(a6);
+        if (MAX_B > 7 && m_tok > 7u) Y.v[7u * ys + pc.y_col_off + row] = intBitsToFloat(a7);
+        return;
+    }
+    const vec2 sr2 = unpackHalf2x16(UintPtr(sr_addr).v[row >> 1u]);
+    const float sr = (((row & 1u) == 0u) ? sr2.x : sr2.y) * m_unit;
+    FloatPtr SX = FloatPtr(pc.sx_ptr);
+
+    if (pc.mode == 0u) {
+        const uint ys = (pc.y_stride > 0u) ? pc.y_stride : pc.N;
+        if (m_tok > 0u) Y.v[0u * ys + pc.y_col_off + row] = float(a0) * (SX.v[0u] * sr);
+        if (MAX_B > 1 && m_tok > 1u) Y.v[1u * ys + pc.y_col_off + row] = float(a1) * (SX.v[1u] * sr);
+        if (MAX_B > 2 && m_tok > 2u) Y.v[2u * ys + pc.y_col_off + row] = float(a2) * (SX.v[2u] * sr);
+        if (MAX_B > 3 && m_tok > 3u) Y.v[3u * ys + pc.y_col_off + row] = float(a3) * (SX.v[3u] * sr);
+        if (MAX_B > 4 && m_tok > 4u) Y.v[4u * ys + pc.y_col_off + row] = float(a4) * (SX.v[4u] * sr);
+        if (MAX_B > 5 && m_tok > 5u) Y.v[5u * ys + pc.y_col_off + row] = float(a5) * (SX.v[5u] * sr);
+        if (MAX_B > 6 && m_tok > 6u) Y.v[6u * ys + pc.y_col_off + row] = float(a6) * (SX.v[6u] * sr);
+        if (MAX_B > 7 && m_tok > 7u) Y.v[7u * ys + pc.y_col_off + row] = float(a7) * (SX.v[7u] * sr);
+    } else if (pc.mode == 1u) {
+        if (m_tok > 0u) Y.v[(tok_off + 0u) * pc.N + row] = float(a0) * (SX.v[t0] * sr);
+        if (MAX_B > 1 && m_tok > 1u) Y.v[(tok_off + 1u) * pc.N + row] = float(a1) * (SX.v[t1] * sr);
+        if (MAX_B > 2 && m_tok > 2u) Y.v[(tok_off + 2u) * pc.N + row] = float(a2) * (SX.v[t2] * sr);
+        if (MAX_B > 3 && m_tok > 3u) Y.v[(tok_off + 3u) * pc.N + row] = float(a3) * (SX.v[t3] * sr);
+        if (MAX_B > 4 && m_tok > 4u) Y.v[(tok_off + 4u) * pc.N + row] = float(a4) * (SX.v[t4] * sr);
+        if (MAX_B > 5 && m_tok > 5u) Y.v[(tok_off + 5u) * pc.N + row] = float(a5) * (SX.v[t5] * sr);
+        if (MAX_B > 6 && m_tok > 6u) Y.v[(tok_off + 6u) * pc.N + row] = float(a6) * (SX.v[t6] * sr);
+        if (MAX_B > 7 && m_tok > 7u) Y.v[(tok_off + 7u) * pc.N + row] = float(a7) * (SX.v[t7] * sr);
+    } else {
+        FloatPtr RW = FloatPtr(pc.rw_ptr);
+        if (m_tok > 0u) Y.v[(tok_off + 0u) * pc.N + row] = float(a0) * (SX.v[t0] * sr) * RW.v[tok_off + 0u];
+        if (MAX_B > 1 && m_tok > 1u) Y.v[(tok_off + 1u) * pc.N + row] = float(a1) * (SX.v[t1] * sr) * RW.v[tok_off + 1u];
+        if (MAX_B > 2 && m_tok > 2u) Y.v[(tok_off + 2u) * pc.N + row] = float(a2) * (SX.v[t2] * sr) * RW.v[tok_off + 2u];
+        if (MAX_B > 3 && m_tok > 3u) Y.v[(tok_off + 3u) * pc.N + row] = float(a3) * (SX.v[t3] * sr) * RW.v[tok_off + 3u];
+        if (MAX_B > 4 && m_tok > 4u) Y.v[(tok_off + 4u) * pc.N + row] = float(a4) * (SX.v[t4] * sr) * RW.v[tok_off + 4u];
+        if (MAX_B > 5 && m_tok > 5u) Y.v[(tok_off + 5u) * pc.N + row] = float(a5) * (SX.v[t5] * sr) * RW.v[tok_off + 5u];
+        if (MAX_B > 6 && m_tok > 6u) Y.v[(tok_off + 6u) * pc.N + row] = float(a6) * (SX.v[t6] * sr) * RW.v[tok_off + 6u];
+        if (MAX_B > 7 && m_tok > 7u) Y.v[(tok_off + 7u) * pc.N + row] = float(a7) * (SX.v[t7] * sr) * RW.v[tok_off + 7u];
+    }
+}
+
+void main() {
+    const uint tid = gl_LocalInvocationID.x;
+
+    uint64_t w_addr  = pc_u64(pc.w_ptr);
+    uint64_t cb_addr = pc_u64(pc.cb_ptr);
+    uint64_t sr_addr = pc_u64(pc.sr_ptr);
+    float    m_unit  = pc.unit;
+#if MAX_B == 1
+    const uint m_tok = 1u;
+#else
+    uint     m_tok   = pc.B;
+#endif
+    uint     tok_off = 0u;
+    uint     t0 = 0u, t1 = 1u, t2 = 2u, t3 = 3u, t4 = 4u, t5 = 5u, t6 = 6u, t7 = 7u;
+
+    if (pc.mode == 1u || pc.mode == 2u) {
+        UintPtr meta = UintPtr(pc.sr_ptr);
+        const uint aidx = (pc.y_col_off != 0u) ? meta.v[pc.y_col_off + gl_WorkGroupID.y] : gl_WorkGroupID.y;
+        const uint eid  = UintPtr(pc.cb_ptr).v[aidx];
+        const ExpertDesc ed = ExpTablePtr(pc.w_ptr).e[pc.B + eid];
+        if (pc.mode == 1u) {
+            w_addr  = ed.gu_w;
+            cb_addr = ed.gu_cb;
+            sr_addr = ed.gu_sr;
+            m_unit  = ed.gu_unit;
+        } else {
+            w_addr  = ed.dn_w;
+            cb_addr = ed.dn_cb;
+            sr_addr = ed.dn_sr;
+            m_unit  = ed.dn_unit;
+        }
+#if MAX_B != 1
+        m_tok   = meta.v[2u + aidx];
+#endif
+        tok_off = meta.v[258u + aidx];
+        if (pc.mode == 1u) {
+            t0 = meta.v[514u + tok_off + 0u];
+            if (MAX_B > 1 && m_tok > 1u) t1 = meta.v[514u + tok_off + 1u];
+            if (MAX_B > 2 && m_tok > 2u) t2 = meta.v[514u + tok_off + 2u];
+            if (MAX_B > 3 && m_tok > 3u) t3 = meta.v[514u + tok_off + 3u];
+            if (MAX_B > 4 && m_tok > 4u) t4 = meta.v[514u + tok_off + 4u];
+            if (MAX_B > 5 && m_tok > 5u) t5 = meta.v[514u + tok_off + 5u];
+            if (MAX_B > 6 && m_tok > 6u) t6 = meta.v[514u + tok_off + 6u];
+            if (MAX_B > 7 && m_tok > 7u) t7 = meta.v[514u + tok_off + 7u];
+        } else {
+            t0 = tok_off + 0u; t1 = tok_off + 1u; t2 = tok_off + 2u; t3 = tok_off + 3u;
+            t4 = tok_off + 4u; t5 = tok_off + 5u; t6 = tok_off + 6u; t7 = tok_off + 7u;
+        }
+    }
+
+    if (tid < 64u) s_cb[tid] = UintPtr(cb_addr).v[tid];
+    barrier();
+
+    UintPtr  W  = UintPtr(w_addr);
+    Uvec4Ptr X4 = Uvec4Ptr(pc.x_ptr);
+
+#if K256
+    const uint K16 = 16u;
+    const uint g4  = tid >> 2u;
+    const uint kb  = tid & 3u;
+    const uint r0  = gl_WorkGroupID.x * 64u + (g4 << 1u);
+    const uint r1  = r0 + 1u;
+    const bool ok0 = (r0 < pc.N);
+    const bool ok1 = (r1 < pc.N);
+    const uint ba  = (ok0 ? r0 : 0u) * 12u;
+    const uint bb  = (ok1 ? r1 : (ok0 ? r0 : 0u)) * 12u;
+    const uint wa0 = W.v[ba + kb * 3u + 0u], wa1 = W.v[ba + kb * 3u + 1u], wa2 = W.v[ba + kb * 3u + 2u];
+    const uint wb0 = W.v[bb + kb * 3u + 0u], wb1 = W.v[bb + kb * 3u + 1u], wb2 = W.v[bb + kb * 3u + 2u];
+    const uint kb4 = kb << 2u;
+    const bool valid = true;
+
+    int acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, acc5 = 0, acc6 = 0, acc7 = 0;
+    int bcc0 = 0, bcc1 = 0, bcc2 = 0, bcc3 = 0, bcc4 = 0, bcc5 = 0, bcc6 = 0, bcc7 = 0;
+
+    DO_BLOCK_R2_15(wa0, wa1, wa2, wb0, wb1, wb2)
+
+    #define RED4(A) { (A) += subgroupShuffleXor((A), 1u); (A) += subgroupShuffleXor((A), 2u); }
+    RED4(acc0) RED4(bcc0)
+    if (MAX_B > 1 && m_tok > 1u) { RED4(acc1) RED4(bcc1) }
+    if (MAX_B > 2 && m_tok > 2u) { RED4(acc2) RED4(bcc2) }
+    if (MAX_B > 3 && m_tok > 3u) { RED4(acc3) RED4(bcc3) }
+    if (MAX_B > 4 && m_tok > 4u) { RED4(acc4) RED4(bcc4) }
+    if (MAX_B > 5 && m_tok > 5u) { RED4(acc5) RED4(bcc5) }
+    if (MAX_B > 6 && m_tok > 6u) { RED4(acc6) RED4(bcc6) }
+    if (MAX_B > 7 && m_tok > 7u) { RED4(acc7) RED4(bcc7) }
+    #undef RED4
+
+    if (kb == 0u) {
+        if (ok0) store_row(r0, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+        if (ok1) store_row(r1, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, bcc0, bcc1, bcc2, bcc3, bcc4, bcc5, bcc6, bcc7);
+    }
+#elif K512
+    const uint K16 = 32u;
+    const uint g8  = tid >> 3u;
+    const uint kb  = tid & 7u;
+    const uint blk = kb >> 2u;
+    const uint sub = kb & 3u;
+    const uint r0  = gl_WorkGroupID.x * 32u + (g8 << 1u);
+    const uint r1  = r0 + 1u;
+    const bool ok0 = (r0 < pc.N);
+    const bool ok1 = (r1 < pc.N);
+    const uint ba  = (ok0 ? r0 : 0u) * 24u + blk * 12u;
+    const uint bb  = (ok1 ? r1 : (ok0 ? r0 : 0u)) * 24u + blk * 12u;
+    const uint wa0 = W.v[ba + sub * 3u + 0u], wa1 = W.v[ba + sub * 3u + 1u], wa2 = W.v[ba + sub * 3u + 2u];
+    const uint wb0 = W.v[bb + sub * 3u + 0u], wb1 = W.v[bb + sub * 3u + 1u], wb2 = W.v[bb + sub * 3u + 2u];
+    const uint kb4 = kb << 2u;
+    const bool valid = true;
+
+    int acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, acc5 = 0, acc6 = 0, acc7 = 0;
+    int bcc0 = 0, bcc1 = 0, bcc2 = 0, bcc3 = 0, bcc4 = 0, bcc5 = 0, bcc6 = 0, bcc7 = 0;
+
+    DO_BLOCK_R2_15(wa0, wa1, wa2, wb0, wb1, wb2)
+
+    #define RED8(A) { (A) += subgroupShuffleXor((A), 1u); (A) += subgroupShuffleXor((A), 2u); (A) += subgroupShuffleXor((A), 4u); }
+    RED8(acc0) RED8(bcc0)
+    if (MAX_B > 1 && m_tok > 1u) { RED8(acc1) RED8(bcc1) }
+    if (MAX_B > 2 && m_tok > 2u) { RED8(acc2) RED8(bcc2) }
+    if (MAX_B > 3 && m_tok > 3u) { RED8(acc3) RED8(bcc3) }
+    if (MAX_B > 4 && m_tok > 4u) { RED8(acc4) RED8(bcc4) }
+    if (MAX_B > 5 && m_tok > 5u) { RED8(acc5) RED8(bcc5) }
+    if (MAX_B > 6 && m_tok > 6u) { RED8(acc6) RED8(bcc6) }
+    if (MAX_B > 7 && m_tok > 7u) { RED8(acc7) RED8(bcc7) }
+    #undef RED8
+
+    if (kb == 0u) {
+        if (ok0) store_row(r0, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+        if (ok1) store_row(r1, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, bcc0, bcc1, bcc2, bcc3, bcc4, bcc5, bcc6, bcc7);
+    }
+#else
+    const uint K64       = pc.K >> 6u;
+    const uint K16       = pc.K >> 4u;
+    const uint row_words = (pc.K >> 8u) * 12u;
+
+#if WAVE64
+    if (K64 >= 16u) {
+        const uint g16    = tid >> 4u;
+        const uint k_lane = tid & 15u;
+        const uint r0     = gl_WorkGroupID.x * 16u + (g16 << 1u);
+        const uint r1     = r0 + 1u;
+        const bool ok0    = (r0 < pc.N);
+        const bool ok1    = (r1 < pc.N);
+        if (!ok0) return;
+
+        const uint r0_base = r0 * row_words;
+        const uint r1_base = (ok1 ? r1 : r0) * row_words;
+        const uint n_iters = (K64 + 15u) >> 4u;
+
+        int acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, acc5 = 0, acc6 = 0, acc7 = 0;
+        int bcc0 = 0, bcc1 = 0, bcc2 = 0, bcc3 = 0, bcc4 = 0, bcc5 = 0, bcc6 = 0, bcc7 = 0;
+
+        for (uint it = 0u; it < n_iters; ++it) {
+            const uint kb      = (it << 4u) + k_lane;
+            const bool valid   = (kb < K64);
+            const uint kb_safe = valid ? kb : 0u;
+            const uint blk     = kb_safe >> 2u;
+            const uint sub     = kb_safe & 3u;
+            const uint ba      = r0_base + blk * 12u;
+            const uint bb      = r1_base + blk * 12u;
+            const uint wa0 = W.v[ba + sub * 3u + 0u], wa1 = W.v[ba + sub * 3u + 1u], wa2 = W.v[ba + sub * 3u + 2u];
+            const uint wb0 = W.v[bb + sub * 3u + 0u], wb1 = W.v[bb + sub * 3u + 1u], wb2 = W.v[bb + sub * 3u + 2u];
+            const uint kb4 = kb << 2u;
+            DO_BLOCK_R2_15(wa0, wa1, wa2, wb0, wb1, wb2)
+        }
+
+        #define RED16(A) { (A) += subgroupShuffleXor((A), 1u); (A) += subgroupShuffleXor((A), 2u); (A) += subgroupShuffleXor((A), 4u); (A) += subgroupShuffleXor((A), 8u); }
+        RED16(acc0) RED16(bcc0)
+        if (MAX_B > 1 && m_tok > 1u) { RED16(acc1) RED16(bcc1) }
+        if (MAX_B > 2 && m_tok > 2u) { RED16(acc2) RED16(bcc2) }
+        if (MAX_B > 3 && m_tok > 3u) { RED16(acc3) RED16(bcc3) }
+        if (MAX_B > 4 && m_tok > 4u) { RED16(acc4) RED16(bcc4) }
+        if (MAX_B > 5 && m_tok > 5u) { RED16(acc5) RED16(bcc5) }
+        if (MAX_B > 6 && m_tok > 6u) { RED16(acc6) RED16(bcc6) }
+        if (MAX_B > 7 && m_tok > 7u) { RED16(acc7) RED16(bcc7) }
+        #undef RED16
+
+        if (k_lane == 0u) {
+            store_row(r0, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+            if (ok1) store_row(r1, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, bcc0, bcc1, bcc2, bcc3, bcc4, bcc5, bcc6, bcc7);
+        }
+        return;
+    }
+#endif
+
+    const uint g8        = tid >> 3u;
+    const uint kb_lane   = tid & 7u;
+    const uint row       = gl_WorkGroupID.x * 16u + g8;
+    const bool row_valid = (row < pc.N);
+    const uint row_base  = (row_valid ? row : 0u) * row_words;
+
+    int acc0 = 0, acc1 = 0, acc2 = 0, acc3 = 0, acc4 = 0, acc5 = 0, acc6 = 0, acc7 = 0;
+
+    for (uint kb = kb_lane; kb < K64; kb += 8u) {
+        const uint blk = kb >> 2u;
+        const uint sub = kb & 3u;
+        const uint ba  = row_base + blk * 12u;
+        const uint w0  = W.v[ba + sub * 3u + 0u];
+        const uint w1  = W.v[ba + sub * 3u + 1u];
+        const uint w2  = W.v[ba + sub * 3u + 2u];
+        const uint kb4 = kb << 2u;
+        DO_BLOCK_R1_15(w0, w1, w2)
+    }
+
+    #define RED8(A) { (A) += subgroupShuffleXor((A), 1u); (A) += subgroupShuffleXor((A), 2u); (A) += subgroupShuffleXor((A), 4u); }
+    RED8(acc0)
+    if (MAX_B > 1 && m_tok > 1u) RED8(acc1)
+    if (MAX_B > 2 && m_tok > 2u) RED8(acc2)
+    if (MAX_B > 3 && m_tok > 3u) RED8(acc3)
+    if (MAX_B > 4 && m_tok > 4u) RED8(acc4)
+    if (MAX_B > 5 && m_tok > 5u) RED8(acc5)
+    if (MAX_B > 6 && m_tok > 6u) RED8(acc6)
+    if (MAX_B > 7 && m_tok > 7u) RED8(acc7)
+    #undef RED8
+
+    if (kb_lane == 0u && row_valid) {
+        store_row(row, sr_addr, m_unit, m_tok, tok_off, t0, t1, t2, t3, t4, t5, t6, t7, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+    }
+#endif
+}

@@ -1,0 +1,615 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+
+// Tarkh v2.1 Sprint-5C Ultra-Fast MoE Router Softmax + Top-K + EXACT EMNLP 2026 Eq. 4
+// + 0-Barrier Single-Subgroup Root-Protected Budget-14 Dedup
+// + Deterministic Top-K Slot Map + 4/6-Bucket Multi/Single GPU-Indirect Commands (BDA)!
+//   Adreno 750 safe: compile-time -DWAVE64={0,1} (Law #6) + UMA prior-miss instant abort (zero bogus misses!).
+
+#ifndef WAVE64
+#define WAVE64 0
+#endif
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer FloatOut { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)           buffer UintRW   { uint  v[]; };
+
+struct ExpertDesc {
+    uint64_t gu_w;
+    uint64_t gu_cb;
+    uint64_t gu_sr;
+    uint64_t dn_w;
+    uint64_t dn_cb;
+    uint64_t dn_sr;
+    float    gu_unit;
+    float    dn_unit;
+    uint     gu_code;
+    uint     dn_code;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer ExpTablePtr {
+    ExpertDesc e[];
+};
+
+layout(push_constant) uniform PC {
+    uvec2    logits_ptr;    // float[B, 256]
+    uvec2    act_exp_ptr;   // uint[256] ActiveExperts
+    uvec2    meta_ptr;      // uint[1280] RoutingMeta:
+                            //   [0]=num_active, [1]=total_assign, [2..257]=cnt, [258..513]=tok_off,
+                            //   [514..577]=slot_tok, [590]=n_hot, [591]=n_cold,
+                            //   [600..663]=tok_slot[t*8+k], [664..671]=tok_ka[t],
+                            //   [704..767]=bkt0(multi_t0), [768..831]=bkt1(single_t0),
+                            //   [832..895]=bkt2(multi_t1), [896..959]=bkt3(single_t1),
+                            //   [960..1023]=bkt4(multi_t2), [1024..1087]=bkt5(single_t2)
+    uvec2    rw_ptr;        // float[64] RoutingWeight[slot]
+    uvec2    ind_ptr;       // uint[64] IndirectCmd:
+                            //   [0..3]=gu_all, [4..7]=dn_all, [8..11]=swiglu,
+                            //   [12..27]=gu_bkt0..3 (byte 48,64,80,96),
+                            //   [28..43]=dn_bkt0..3 (byte 112,128,144,160),
+                            //   [44..51]=gu_bkt4..5 (byte 176,192),
+                            //   [52..59]=dn_bkt4..5 (byte 208,224)
+    uvec2    hit_ptr;       // optional uint[40*256] expert hit counters (0 = disabled)
+    uvec2    exp_table_ptr; // optional ExpTablePtr (flags bit3=UMA miss, bit4=tier_by_code)
+    uvec2    miss_ptr;      // optional uint[512]: [0]=miss_count, [1]=first_miss_layer, [2+2*i]={layer, eid}
+    uint     B;             // 1..8
+    uint     K;             // 6 or 8
+    uint     K_train;       // 8
+    uint     budget;        // 0 or 14
+    uint     flags;         // bit0=use_eq4, bit1=norm_topk, bit2=emit_bucket_indirect, bit3=check_uma_miss, bit4=tier_by_code
+    uint     min_ka;        // low16=safety floor (default 3), high16=hot_cutoff (0=uniform)
+    uint     n_wg_x;        // low16=gate_up wg_x (64), high16=down wg_x (64 for K512 R=2!)
+    uint     layer_base;    // layer * 256 (for hit_ptr & exp_table_ptr)
+    uint     tier_codes;    // dynamic per-layer 3-tier code map: byte0=tier0 code, byte1=tier1 code, byte2=tier2 code
+} pc;
+uint64_t pc_u64(uvec2 v) { return uint64_t(v.x) | (uint64_t(v.y) << 32); }
+
+
+shared float s_sg_f[16];
+shared uint  s_sg_u[16];
+shared uint  s_sg_u2[16];
+shared uint  s_sg3_u[16];
+shared uint  s_sg3_u2[16];
+shared uint  s_sg3_h[16];
+shared uint  s_sg_miss[16];
+shared uvec4 s_sg4[16];
+shared uvec2 s_sg2[16];
+shared uint  s_taken[256];
+
+shared uint  s_cand_e[64];
+shared float s_cand_m[64];
+
+shared uint  s_top_e[8][8];
+shared float s_top_w[8][8];
+shared uint  s_top_k_act[8];
+
+shared uint  s_kept[256];
+shared float s_mass[256];
+shared uint  s_orig_e[8][8];
+shared float s_orig_w[8][8];
+shared uint  s_prior_miss;
+
+uint argmax256(float val, bool avail, uint e, uint sg, uint nsg) {
+    const float v = avail ? val : -3.4e38;
+    const float sm = subgroupMax(v);
+    const uvec4 eq_mask = subgroupBallot(avail && (v == sm));
+    const bool any_eq = (eq_mask.x | eq_mask.y | eq_mask.z | eq_mask.w) != 0u;
+    const uint best_lane = any_eq ? subgroupBallotFindLSB(eq_mask) : 0xFFFFFFFFu;
+    const uint sg_base = e - gl_SubgroupInvocationID;
+    if (gl_SubgroupInvocationID == 0u) {
+        s_sg_f[sg] = sm;
+        s_sg_u[sg] = any_eq ? (sg_base + best_lane) : 0xFFFFFFFFu;
+    }
+    barrier();
+    float bv = -3.4e38;
+    uint  bi = 0xFFFFFFFFu;
+    for (uint s = 0u; s < nsg; ++s) {
+        const float cv = s_sg_f[s];
+        const uint  ci = s_sg_u[s];
+        if (ci != 0xFFFFFFFFu && ((cv > bv) || (cv == bv && ci < bi))) {
+            bv = cv;
+            bi = ci;
+        }
+    }
+    return bi;
+}
+
+void main() {
+    const uint e    = gl_LocalInvocationID.x;
+    const uint sgsz = gl_SubgroupSize;
+    const uint sg   = gl_SubgroupID;
+    const uint nsg  = 256u / sgsz; // Adreno 750 safe subgroup count
+    const uint lane = gl_SubgroupInvocationID;
+
+    const uint B       = pc.B;
+    const uint E       = 256u;
+    const uint K       = pc.K;
+    const uint K_train = pc.K_train;
+    const bool use_eq4   = ((pc.flags & 1u) != 0u) && ((pc.flags & 2u) != 0u) && (K != K_train);
+    const bool norm_topk = (pc.flags & 2u) != 0u;
+    const bool emit_bkt  = (pc.flags & 4u) != 0u;
+    const uint K_sort    = use_eq4 ? max(K, K_train) : K;
+
+    FloatPtr Logits = FloatPtr(pc.logits_ptr);
+
+    // 1. ZERO-WORKGROUP-BARRIER Parallel Multi-Token Softmax + Top-K_sort + Exact Eq. 4!
+#if WAVE64
+    {
+        // Lean Adreno 750 wave64 path: only 4 elements/lane (2x less work, zero dead i4..i7 regs!)
+        for (uint t = sg; t < B; t += nsg) {
+            const uint base_t = t * E;
+            const uint i0 = lane, i1 = lane + 64u, i2 = lane + 128u, i3 = lane + 192u;
+            const float l0 = Logits.v[base_t + i0];
+            const float l1 = Logits.v[base_t + i1];
+            const float l2 = Logits.v[base_t + i2];
+            const float l3 = Logits.v[base_t + i3];
+
+            const float max_l = subgroupMax(max(max(l0, l1), max(l2, l3)));
+            const float e0 = exp(l0 - max_l);
+            const float e1 = exp(l1 - max_l);
+            const float e2 = exp(l2 - max_l);
+            const float e3 = exp(l3 - max_l);
+            const float inv_p = 1.0 / max(subgroupAdd((e0 + e1) + (e2 + e3)), 1e-30);
+            const float p0 = e0 * inv_p, p1 = e1 * inv_p, p2 = e2 * inv_p, p3 = e3 * inv_p;
+
+            uint used_mask = 0u;
+            float top_p_sum_k = 0.0;
+            float top_p_sum_tr = 0.0;
+
+            for (uint rank = 0u; rank < K_sort; ++rank) {
+                float lv = -3.4e38;
+                uint  li = 0xFFFFFFFFu;
+                float lp = 0.0;
+                uint  lbit = 0u;
+                #define TRY4(BIT, II, LL, PP) \
+                    if (((used_mask & (1u << (BIT))) == 0u) && ((LL) > lv || ((LL) == lv && (II) < li))) { \
+                        lv = (LL); li = (II); lp = (PP); lbit = (BIT); \
+                    }
+                TRY4(0u, i0, l0, p0) TRY4(1u, i1, l1, p1)
+                TRY4(2u, i2, l2, p2) TRY4(3u, i3, l3, p3)
+                #undef TRY4
+
+                const float gmax = subgroupMax(lv);
+                const uint  tie_idx = (lv == gmax && li != 0xFFFFFFFFu) ? li : 0xFFFFFFFFu;
+                const uint  best_e  = subgroupMin(tie_idx);
+                const uint  owner_lane = best_e & 63u;
+                const float best_p  = subgroupAdd((lane == owner_lane) ? lp : 0.0);
+
+                if (lane == owner_lane) used_mask |= (1u << lbit);
+                if (rank < K)       top_p_sum_k  += best_p;
+                if (rank < K_train) top_p_sum_tr += best_p;
+
+                if (lane == 0u && rank < K) {
+                    s_top_e[t][rank] = best_e;
+                    s_top_w[t][rank] = best_p;
+                }
+            }
+            if (lane == 0u) {
+                const float denom = use_eq4 ? top_p_sum_tr : top_p_sum_k;
+                const float inv_w = (norm_topk && denom > 0.0) ? (1.0 / denom) : 1.0;
+                for (uint k = 0u; k < K; ++k) s_top_w[t][k] *= inv_w;
+                s_top_k_act[t] = K;
+            }
+        }
+    }
+#else
+    {
+        for (uint t = sg; t < B; t += nsg) {
+            const uint base_t = t * E;
+            const uint stride = sgsz;
+            const uint i0 = lane + 0u * stride, i1 = lane + 1u * stride;
+            const uint i2 = lane + 2u * stride, i3 = lane + 3u * stride;
+            const uint i4 = lane + 4u * stride, i5 = lane + 5u * stride;
+            const uint i6 = lane + 6u * stride, i7 = lane + 7u * stride;
+
+            const float l0 = (i0 < E) ? Logits.v[base_t + i0] : -3.4e38;
+            const float l1 = (i1 < E) ? Logits.v[base_t + i1] : -3.4e38;
+            const float l2 = (i2 < E) ? Logits.v[base_t + i2] : -3.4e38;
+            const float l3 = (i3 < E) ? Logits.v[base_t + i3] : -3.4e38;
+            const float l4 = (i4 < E) ? Logits.v[base_t + i4] : -3.4e38;
+            const float l5 = (i5 < E) ? Logits.v[base_t + i5] : -3.4e38;
+            const float l6 = (i6 < E) ? Logits.v[base_t + i6] : -3.4e38;
+            const float l7 = (i7 < E) ? Logits.v[base_t + i7] : -3.4e38;
+
+            const float max_l = subgroupMax(max(max(max(l0, l1), max(l2, l3)), max(max(l4, l5), max(l6, l7))));
+            const float e0 = (i0 < E) ? exp(l0 - max_l) : 0.0;
+            const float e1 = (i1 < E) ? exp(l1 - max_l) : 0.0;
+            const float e2 = (i2 < E) ? exp(l2 - max_l) : 0.0;
+            const float e3 = (i3 < E) ? exp(l3 - max_l) : 0.0;
+            const float e4 = (i4 < E) ? exp(l4 - max_l) : 0.0;
+            const float e5 = (i5 < E) ? exp(l5 - max_l) : 0.0;
+            const float e6 = (i6 < E) ? exp(l6 - max_l) : 0.0;
+            const float e7 = (i7 < E) ? exp(l7 - max_l) : 0.0;
+
+            const float inv_p = 1.0 / max(subgroupAdd((e0 + e1) + (e2 + e3) + (e4 + e5) + (e6 + e7)), 1e-30);
+            const float p0 = e0 * inv_p, p1 = e1 * inv_p, p2 = e2 * inv_p, p3 = e3 * inv_p;
+            const float p4 = e4 * inv_p, p5 = e5 * inv_p, p6 = e6 * inv_p, p7 = e7 * inv_p;
+
+            uint used_mask = 0u;
+            float top_p_sum_k = 0.0;
+            float top_p_sum_tr = 0.0;
+
+            for (uint rank = 0u; rank < K_sort; ++rank) {
+                float lv = -3.4e38;
+                uint  li = 0xFFFFFFFFu;
+                float lp = 0.0;
+                uint  lbit = 0u;
+                #define TRY_CAND(BIT, II, LL, PP) \
+                    if (((used_mask & (1u << (BIT))) == 0u) && ((II) < E) && ((LL) > lv || ((LL) == lv && (II) < li))) { \
+                        lv = (LL); li = (II); lp = (PP); lbit = (BIT); \
+                    }
+                TRY_CAND(0u, i0, l0, p0) TRY_CAND(1u, i1, l1, p1)
+                TRY_CAND(2u, i2, l2, p2) TRY_CAND(3u, i3, l3, p3)
+                TRY_CAND(4u, i4, l4, p4) TRY_CAND(5u, i5, l5, p5)
+                TRY_CAND(6u, i6, l6, p6) TRY_CAND(7u, i7, l7, p7)
+                #undef TRY_CAND
+
+                const float gmax = subgroupMax(lv);
+                const uint  tie_idx = (lv == gmax && li != 0xFFFFFFFFu) ? li : 0xFFFFFFFFu;
+                const uint  best_e  = subgroupMin(tie_idx);
+                const uint  owner_lane = best_e & (sgsz - 1u);
+                const float best_p  = subgroupAdd((lane == owner_lane) ? lp : 0.0);
+
+                if (lane == owner_lane) used_mask |= (1u << lbit);
+                if (rank < K)       top_p_sum_k  += best_p;
+                if (rank < K_train) top_p_sum_tr += best_p;
+
+                if (lane == 0u && rank < K) {
+                    s_top_e[t][rank] = best_e;
+                    s_top_w[t][rank] = best_p;
+                }
+            }
+
+            if (lane == 0u) {
+                const float denom = use_eq4 ? top_p_sum_tr : top_p_sum_k;
+                const float inv_w = (norm_topk && denom > 0.0) ? (1.0 / denom) : 1.0;
+                for (uint k = 0u; k < K; ++k) s_top_w[t][k] *= inv_w;
+                s_top_k_act[t] = K;
+            }
+        }
+    }
+#endif
+    const bool check_miss = ((pc.flags & 8u) != 0u) && (pc_u64(pc.exp_table_ptr) != 0ul) && (pc_u64(pc.miss_ptr) != 0ul);
+    if (e == 0u) {
+        s_prior_miss = (check_miss && (UintRW(pc.miss_ptr).v[0] > 0u)) ? 1u : 0u;
+    }
+    barrier();
+
+    // 2. 0-Barrier Single-Subgroup Root-Protected Budget-14 Deduplication!
+    if (pc.budget > 0u && B >= 2u) {
+        const uint lock_nodes = (B >= 3u) ? 2u : 1u;
+        uint locked = 0u, kept = 0u;
+        for (uint t = 0u; t < lock_nodes; ++t) {
+            const uint ka = s_top_k_act[t];
+            for (uint k = 0u; k < ka; ++k) {
+                if (s_top_e[t][k] == e) { locked = 1u; kept = 1u; }
+            }
+        }
+        float mass = 0.0;
+        uint is_cand = 0u;
+        if (locked == 0u && e < E) {
+            for (uint t = lock_nodes; t < B; ++t) {
+                const uint ka = s_top_k_act[t];
+                for (uint k = 0u; k < ka; ++k) {
+                    if (s_top_e[t][k] == e) { mass += s_top_w[t][k]; is_cand = 1u; }
+                }
+            }
+        }
+        s_kept[e] = kept;
+        s_mass[e] = mass;
+
+        const uint sub_cd = subgroupExclusiveAdd(is_cand);
+        const uint sg_lk  = subgroupAdd(locked);
+        const uint sg_cd  = subgroupAdd(is_cand);
+        if (lane == 0u) { s_sg_u[sg] = sg_lk; s_sg_u2[sg] = sg_cd; }
+        barrier();
+        uint n_locked = 0u, n_cand = 0u, pre_cd = 0u;
+        for (uint s = 0u; s < nsg; ++s) {
+            if (s < sg) pre_cd += s_sg_u2[s];
+            n_locked += s_sg_u[s];
+            n_cand   += s_sg_u2[s];
+        }
+        const uint eff_budget = max(pc.budget, n_locked);
+
+        if (n_locked + n_cand > eff_budget) {
+            const uint allow = eff_budget - n_locked;
+            if (n_cand <= 64u) {
+                if (is_cand != 0u) {
+                    const uint ci = pre_cd + sub_cd;
+                    s_cand_e[ci] = e;
+                    s_cand_m[ci] = mass;
+                }
+                barrier();
+                // Single-subgroup zero-barrier selection (s_cand_e is strictly ascending -> lowest lane == lowest e!)
+                if (sg == 0u) {
+#if WAVE64
+                    {
+                        bool avail = (lane < n_cand);
+                        const uint  my_e = avail ? s_cand_e[lane] : 0xFFFFFFFFu;
+                        const float my_m = avail ? s_cand_m[lane] : -3.4e38;
+                        for (uint r = 0u; r < allow; ++r) {
+                            const float v  = avail ? my_m : -3.4e38;
+                            const float gm = subgroupMax(v);
+                            const uvec4 eq = subgroupBallot(avail && (v == gm));
+                            if ((eq.x | eq.y | eq.z | eq.w) != 0u) {
+                                const uint bl = subgroupBallotFindLSB(eq);
+                                if (lane == bl) {
+                                    avail = false;
+                                    s_kept[my_e] = 1u;
+                                }
+                            }
+                        }
+                    }
+#else
+                    {
+                        // wave32: 2 candidates per lane (lane, lane+32)
+                        bool av0 = (lane < n_cand);
+                        bool av1 = ((lane + 32u) < n_cand);
+                        const uint  e0 = av0 ? s_cand_e[lane] : 0xFFFFFFFFu;
+                        const uint  e1 = av1 ? s_cand_e[lane + 32u] : 0xFFFFFFFFu;
+                        const float m0 = av0 ? s_cand_m[lane] : -3.4e38;
+                        const float m1 = av1 ? s_cand_m[lane + 32u] : -3.4e38;
+                        for (uint r = 0u; r < allow; ++r) {
+                            const float v0 = av0 ? m0 : -3.4e38;
+                            const float v1 = av1 ? m1 : -3.4e38;
+                            const float gm = subgroupMax(max(v0, v1));
+                            const uvec4 eq0 = subgroupBallot(av0 && (v0 == gm));
+                            if ((eq0.x | eq0.y | eq0.z | eq0.w) != 0u) {
+                                const uint bl = subgroupBallotFindLSB(eq0);
+                                if (lane == bl) { av0 = false; s_kept[e0] = 1u; }
+                            } else {
+                                const uvec4 eq1 = subgroupBallot(av1 && (v1 == gm));
+                                if ((eq1.x | eq1.y | eq1.z | eq1.w) != 0u) {
+                                    const uint bl = subgroupBallotFindLSB(eq1);
+                                    if (lane == bl) { av1 = false; s_kept[e1] = 1u; }
+                                }
+                            }
+                        }
+                    }
+#endif
+                }
+                barrier();
+            } else {
+                s_taken[e] = (is_cand == 0u) ? 1u : 0u;
+                barrier();
+                for (uint r = 0u; r < allow; ++r) {
+                    const bool avail = (s_taken[e] == 0u);
+                    const uint best_e = argmax256(s_mass[e], avail, e, sg, nsg);
+                    if (e == 0u && best_e < 256u) {
+                        s_taken[best_e] = 1u;
+                        s_kept[best_e]  = 1u;
+                    }
+                    barrier();
+                }
+            }
+
+            if (e >= lock_nodes && e < B) {
+                const uint t = e;
+                const uint orig_ka = s_top_k_act[t];
+                const uint min_ka = min(orig_ka, max(3u, pc.min_ka & 0xFFFFu));
+                for (uint k = 0u; k < orig_ka; ++k) {
+                    s_orig_e[t][k] = s_top_e[t][k];
+                    s_orig_w[t][k] = s_top_w[t][k];
+                }
+                uint new_ka = 0u;
+                float wsum = 0.0;
+                for (uint k = 0u; k < orig_ka; ++k) {
+                    const uint oe = s_orig_e[t][k];
+                    if (s_kept[oe] != 0u) {
+                        s_top_e[t][new_ka] = oe;
+                        s_top_w[t][new_ka] = s_orig_w[t][k];
+                        wsum += s_orig_w[t][k];
+                        ++new_ka;
+                    }
+                }
+                if (new_ka < min_ka) {
+                    for (uint k = 0u; k < orig_ka && new_ka < min_ka; ++k) {
+                        const uint oe = s_orig_e[t][k];
+                        if (s_kept[oe] == 0u) {
+                            s_top_e[t][new_ka] = oe;
+                            s_top_w[t][new_ka] = s_orig_w[t][k];
+                            wsum += s_orig_w[t][k];
+                            ++new_ka;
+                        }
+                    }
+                }
+                if ((pc.flags & 1u) == 0u && wsum > 0.0) {
+                    const float inv_w = 1.0 / max(wsum, 1e-12);
+                    for (uint k = 0u; k < new_ka; ++k) s_top_w[t][k] *= inv_w;
+                }
+                s_top_k_act[t] = new_ka;
+            }
+            barrier();
+        }
+    }
+
+    // 3. Single-Barrier Prefix Sums -> ActiveExperts, RoutingMeta, RoutingWeight, 4-Bucket IndirectCmd, HitCounter!
+    uint cnt = 0u;
+    if (e < E) {
+        for (uint t = 0u; t < B; ++t) {
+            const uint ka = s_top_k_act[t];
+            for (uint k = 0u; k < ka; ++k) {
+                if (s_top_e[t][k] == e) ++cnt;
+            }
+        }
+    }
+    const uint flg        = (cnt > 0u) ? 1u : 0u;
+    const uint hot_cutoff = pc.min_ka >> 16u;
+    const uint hot_flg    = (cnt > 0u && (hot_cutoff == 0u || e < hot_cutoff)) ? 1u : 0u;
+
+    // Optional UMA VkQuantaPool cold-miss detection + per-expert heterogeneous code tier lookup
+    // (Single 64B cache-line read of ExpTablePtr when bit3 or bit4 is set; ZERO global load otherwise!)
+    // CRITICAL: If an earlier layer in this chunk ALREADY missed (Miss.v[0] > 0), abort immediately
+    // WITHOUT logging bogus downstream misses or polluting LFU hit counters!
+    uint is_miss = 0u;
+    uint exp_tier = 0u; // 0=TVQ2/STVQ2_4D, 1=STVQ1p75_4D, 2=TVQ1p5_4D
+    const bool prior_miss = (s_prior_miss != 0u);
+    const bool tier_by_code = ((pc.flags & 16u) != 0u) && (pc_u64(pc.exp_table_ptr) != 0ul);
+    if (!prior_miss && (check_miss || tier_by_code) && cnt > 0u) {
+        const ExpertDesc ed = ExpTablePtr(pc.exp_table_ptr).e[pc.layer_base + e];
+        if (tier_by_code) {
+            const uint c = ed.gu_code;
+            const uint tc0 = pc.tier_codes & 0xFFu;
+            const uint tc1 = (pc.tier_codes >> 8u) & 0xFFu;
+            exp_tier = (c == tc0) ? 0u : ((c == tc1) ? 1u : 2u);
+        }
+        if (check_miss && ed.gu_w == 0ul) {
+            is_miss = 1u;
+            UintRW Miss = UintRW(pc.miss_ptr);
+            const uint l_idx = pc.layer_base >> 8u;
+            atomicMin(Miss.v[1], l_idx);
+            const uint mslot = atomicAdd(Miss.v[0], 1u);
+            if (mslot < 250u) {
+                Miss.v[2u + mslot * 2u]      = l_idx;
+                Miss.v[2u + mslot * 2u + 1u] = e;
+            }
+        }
+    }
+
+    const uint sub_aidx = subgroupExclusiveAdd(flg);
+    const uint sub_off  = subgroupExclusiveAdd(cnt);
+    const uint sg_tot_a = subgroupAdd(flg);
+    const uint sg_tot_o = subgroupAdd(cnt);
+    const uint sg_tot_h = subgroupAdd(hot_flg);
+    const uint sg_miss  = check_miss ? subgroupAdd(is_miss) : 0u;
+
+    // Optional 4/6-bucket Multi (cnt > 1) vs Single (cnt == 1) x Tier split (zero extra barrier!)
+    uvec4 bflg = uvec4(0u);
+    uvec4 bsub = uvec4(0u);
+    uvec2 bflg2 = uvec2(0u);
+    uvec2 bsub2 = uvec2(0u);
+    if (emit_bkt) {
+        if (tier_by_code) {
+            bflg = uvec4(
+                (cnt > 1u  && exp_tier == 0u) ? 1u : 0u,
+                (cnt == 1u && exp_tier == 0u) ? 1u : 0u,
+                (cnt > 1u  && exp_tier == 1u) ? 1u : 0u,
+                (cnt == 1u && exp_tier == 1u) ? 1u : 0u
+            );
+            bflg2 = uvec2(
+                (cnt > 1u  && exp_tier == 2u) ? 1u : 0u,
+                (cnt == 1u && exp_tier == 2u) ? 1u : 0u
+            );
+        } else {
+            const bool is_h = (hot_cutoff > 0u) ? (e < hot_cutoff) : true;
+            bflg = uvec4(
+                (cnt > 1u  &&  is_h) ? 1u : 0u,
+                (cnt == 1u &&  is_h) ? 1u : 0u,
+                (cnt > 1u  && !is_h) ? 1u : 0u,
+                (cnt == 1u && !is_h) ? 1u : 0u
+            );
+        }
+        bsub = subgroupExclusiveAdd(bflg);
+        const uvec4 btot = subgroupAdd(bflg);
+        bsub2 = subgroupExclusiveAdd(bflg2);
+        const uvec2 btot2 = subgroupAdd(bflg2);
+        if (lane == 0u) {
+            s_sg4[sg] = btot;
+            s_sg2[sg] = btot2;
+        }
+    }
+
+    if (lane == 0u) {
+        s_sg3_u[sg]   = sg_tot_a;
+        s_sg3_u2[sg]  = sg_tot_o;
+        s_sg3_h[sg]   = sg_tot_h;
+        s_sg_miss[sg] = sg_miss;
+    }
+    barrier();
+
+    uint prefix_a = 0u, prefix_o = 0u, num_active = 0u, total_assign = 0u, n_hot = 0u, layer_misses = 0u;
+    uvec4 bpre = uvec4(0u), btot_all = uvec4(0u);
+    uvec2 bpre2 = uvec2(0u), btot_all2 = uvec2(0u);
+    for (uint s = 0u; s < nsg; ++s) {
+        if (s < sg) { prefix_a += s_sg3_u[s]; prefix_o += s_sg3_u2[s]; }
+        num_active   += s_sg3_u[s];
+        total_assign += s_sg3_u2[s];
+        n_hot        += s_sg3_h[s];
+        layer_misses += s_sg_miss[s];
+        if (emit_bkt) {
+            if (s < sg) { bpre += s_sg4[s]; bpre2 += s_sg2[s]; }
+            btot_all  += s_sg4[s];
+            btot_all2 += s_sg2[s];
+        }
+    }
+    const uint my_aidx = prefix_a + sub_aidx;
+    const uint my_off  = prefix_o + sub_off;
+
+    UintRW   Act  = UintRW(pc.act_exp_ptr);
+    UintRW   Meta = UintRW(pc.meta_ptr);
+    FloatOut RW   = FloatOut(pc.rw_ptr);
+
+    if (cnt > 0u) {
+        Act.v[my_aidx]         = e;
+        Meta.v[2u + my_aidx]   = cnt;
+        Meta.v[258u + my_aidx] = my_off;
+        uint j = 0u;
+        for (uint t = 0u; t < B; ++t) {
+            const uint ka = s_top_k_act[t];
+            for (uint k = 0u; k < ka; ++k) {
+                if (s_top_e[t][k] == e) {
+                    const uint slot = my_off + j;
+                    Meta.v[514u + slot]       = t;
+                    Meta.v[600u + t * 8u + k] = slot; // exact Top-K order slot for vk_moe_reduce!
+                    RW.v[slot]                = s_top_w[t][k];
+                    ++j;
+                }
+            }
+        }
+        if (emit_bkt) {
+            if (bflg.x  != 0u) Meta.v[704u  + bpre.x  + bsub.x]  = my_aidx;
+            if (bflg.y  != 0u) Meta.v[768u  + bpre.y  + bsub.y]  = my_aidx;
+            if (bflg.z  != 0u) Meta.v[832u  + bpre.z  + bsub.z]  = my_aidx;
+            if (bflg.w  != 0u) Meta.v[896u  + bpre.w  + bsub.w]  = my_aidx;
+            if (bflg2.x != 0u) Meta.v[960u  + bpre2.x + bsub2.x] = my_aidx;
+            if (bflg2.y != 0u) Meta.v[1024u + bpre2.y + bsub2.y] = my_aidx;
+        }
+        if (!prior_miss && pc_u64(pc.hit_ptr) != 0ul) {
+            UintRW(pc.hit_ptr).v[pc.layer_base + e] += cnt;
+        }
+    }
+
+    const bool abort_layer = prior_miss || (layer_misses > 0u);
+    if (e < B) {
+        Meta.v[664u + e] = abort_layer ? 0u : s_top_k_act[e];
+    }
+
+    if (e == 0u) {
+        const uint eff_na = abort_layer ? 0u : num_active;
+        const uint eff_ta = abort_layer ? 0u : total_assign;
+        Meta.v[0]   = eff_na;
+        Meta.v[1]   = eff_ta;
+        Meta.v[590] = n_hot;
+        Meta.v[591] = num_active - n_hot;
+        const uint wg_x0 = pc.n_wg_x & 0xFFFFu;
+        const uint wg_x1 = pc.n_wg_x >> 16u;
+        UintRW Ind = UintRW(pc.ind_ptr);
+        Ind.v[0] = wg_x0;  Ind.v[1] = eff_na; Ind.v[2]  = 1u; Ind.v[3]  = 0u; // gate_up all (byte 0)
+        Ind.v[4] = wg_x1;  Ind.v[5] = eff_na; Ind.v[6]  = 1u; Ind.v[7]  = 0u; // down all    (byte 16)
+        Ind.v[8] = eff_ta; Ind.v[9] = 1u;     Ind.v[10] = 1u; Ind.v[11] = 0u; // swiglu all  (byte 32)
+        if (emit_bkt) {
+            const uvec4 eb  = abort_layer ? uvec4(0u) : btot_all;
+            const uvec2 eb2 = abort_layer ? uvec2(0u) : btot_all2;
+            // Byte offsets: 48, 64, 80, 96 (gu b0..b3), 112, 128, 144, 160 (dn b0..b3), 176, 192 (gu b4..5), 208, 224 (dn b4..5)
+            Ind.v[12] = wg_x0; Ind.v[13] = eb.x;  Ind.v[14] = 1u; Ind.v[15] = 0u;
+            Ind.v[16] = wg_x0; Ind.v[17] = eb.y;  Ind.v[18] = 1u; Ind.v[19] = 0u;
+            Ind.v[20] = wg_x0; Ind.v[21] = eb.z;  Ind.v[22] = 1u; Ind.v[23] = 0u;
+            Ind.v[24] = wg_x0; Ind.v[25] = eb.w;  Ind.v[26] = 1u; Ind.v[27] = 0u;
+            Ind.v[28] = wg_x1; Ind.v[29] = eb.x;  Ind.v[30] = 1u; Ind.v[31] = 0u;
+            Ind.v[32] = wg_x1; Ind.v[33] = eb.y;  Ind.v[34] = 1u; Ind.v[35] = 0u;
+            Ind.v[36] = wg_x1; Ind.v[37] = eb.z;  Ind.v[38] = 1u; Ind.v[39] = 0u;
+            Ind.v[40] = wg_x1; Ind.v[41] = eb.w;  Ind.v[42] = 1u; Ind.v[43] = 0u;
+            Ind.v[44] = wg_x0; Ind.v[45] = eb2.x; Ind.v[46] = 1u; Ind.v[47] = 0u;
+            Ind.v[48] = wg_x0; Ind.v[49] = eb2.y; Ind.v[50] = 1u; Ind.v[51] = 0u;
+            Ind.v[52] = wg_x1; Ind.v[53] = eb2.x; Ind.v[54] = 1u; Ind.v[55] = 0u;
+            Ind.v[56] = wg_x1; Ind.v[57] = eb2.y; Ind.v[58] = 1u; Ind.v[59] = 0u;
+        }
+    }
+}

@@ -1024,7 +1024,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         quant: "TARKH-VQ · 2.15 bpw",
         size_gb: 8.79,
         min_ram_gb: 12,
-        badge: "0% pruned · Auto Quanta Pool · 15/16 TC · Vision · 41.8 t/s",
+        badge: "0% pruned · Auto Vulkan + Quanta Pool · 15/16 TC · Vision · up to 50.2 t/s",
         url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2",
         download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh",
         bundle_subdir: "Qwen4-35B-A3B-Tarkh-v2",

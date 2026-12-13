@@ -16,7 +16,9 @@
 #include "qwen4exp.hpp"
 #include "kv_disk_cache.hpp"
 #include "prompt_lookup.hpp"
+#include "sam_drafter.hpp"
 #include "tarkh_cli.hpp"
+#include "tarkh_device_profile.hpp"
 #include "tarkh_telemetry.hpp"
 
 #include <chrono>
@@ -212,6 +214,16 @@ struct TarkhBenchReportV2 {
     std::vector<int> cpu_freqs_end_mhz;
     std::vector<int> cpu_max_cap_start_mhz;
     std::vector<int> cpu_max_cap_end_mhz;
+    bool has_device_profile = false;
+    qc::TarkhDeviceProfile dev_profile;
+
+    void apply_device_profile(const qc::TarkhDeviceProfile & p) {
+        has_device_profile = true;
+        dev_profile = p;
+        if ((gpu_name.empty() || gpu_name == "none") && !p.gpu_name.empty()) {
+            gpu_name = p.gpu_name;
+        }
+    }
 
     void apply_thermal(const BenchThermalProbe & p) {
         temp_start_c = p.temp_start_c;
@@ -256,6 +268,9 @@ static void fill_engine_cache_metrics(TarkhBenchReportV2 & rep, const EngineT & 
             rep.expert_pool_mib = static_cast<double>(eng.quanta_pool().pool_bytes()) / 1048576.0;
         }
     }
+    if constexpr (requires { eng.device_profile(); }) {
+        rep.apply_device_profile(eng.device_profile());
+    }
 }
 
 static void print_json_int_array(const std::vector<int> & arr) {
@@ -276,12 +291,22 @@ static void print_json_opt_f(double v, int decimals) {
 }
 
 static void emit_tarkh_bench_report_v2(const TarkhBenchReportV2 & rep) {
+    qc::TarkhDeviceProfile dp;
+    if (rep.has_device_profile) {
+        dp = rep.dev_profile;
+    } else {
+        dp = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
+        dp.silicon_profile = qc::default_cpu_silicon_profile();
+        dp.vk_decode_active = (rep.compute_mode == "vk-decode");
+        dp.vk_canary_pass = false;
+        if (!dp.vk_decode_active && dp.vk_fallback_reason == "none") {
+            dp.vk_fallback_reason = "model_uses_cpu_or_hybrid_vk";
+        }
+    }
     std::string gpu = rep.gpu_name;
     if (gpu.empty() || gpu == "none") {
-        qc::AdrenoVk probe_vk;
-        if (probe_vk.init(/*create_compute_pipelines=*/false)) {
-            gpu = probe_vk.device_name();
-            probe_vk.shutdown();
+        if (!dp.gpu_name.empty() && dp.gpu_name != "none") {
+            gpu = dp.gpu_name;
         } else {
             const std::string fast_gpu = qc::read_gpu_name_fast();
             gpu = fast_gpu.empty() ? "none" : fast_gpu;
@@ -321,8 +346,8 @@ static void emit_tarkh_bench_report_v2(const TarkhBenchReportV2 & rep) {
     std::printf("\n=== TARKH_BENCH_REPORT_V2_JSON ===\n");
     std::printf("{\n");
     std::printf("  \"schema_version\": \"tarkh-bench-report-v2\",\n");
-    std::printf("  \"engine_version\": \"2.0.1\",\n");
-    std::printf("  \"client\": \"quanta_core-cli-2.0.1\",\n");
+    std::printf("  \"engine_version\": \"2.1.0\",\n");
+    std::printf("  \"client\": \"quanta_core-cli-2.1.0\",\n");
     std::printf("  \"os\": \"%s\",\n", bench_report_os());
     std::printf("  \"os_version\": \"%s\",\n", qc::telemetry_json_escape(os_version).c_str());
     std::printf("  \"arch\": \"%s\",\n", bench_report_arch());
@@ -333,7 +358,19 @@ static void emit_tarkh_bench_report_v2(const TarkhBenchReportV2 & rep) {
         std::printf("  \"device_model\": null,\n");
     }
     std::printf("  \"cpu_model\": \"%s\",\n", qc::telemetry_json_escape(cpu_model).c_str());
+    std::printf("  \"silicon_profile\": \"%s\",\n", dp.silicon_profile_str());
+    std::printf("  \"cpu_isa\": \"%s\",\n", qc::telemetry_json_escape(dp.cpu_isa).c_str());
+    std::printf("  \"physical_cores\": %d,\n", dp.physical_cores);
+    std::printf("  \"logical_threads\": %d,\n", dp.logical_threads);
+    std::printf("  \"gpu_vendor_id\": \"%s\",\n", dp.gpu_vendor_hex().c_str());
     std::printf("  \"gpu_name\": \"%s\",\n", qc::telemetry_json_escape(gpu).c_str());
+    std::printf("  \"gpu_driver_ver\": \"%s\",\n", qc::telemetry_json_escape(dp.gpu_driver_ver_str).c_str());
+    std::printf("  \"subgroup_size\": %u,\n", dp.subgroup_size);
+    std::printf("  \"dp4a_hw\": %s,\n", dp.dp4a_hw ? "true" : "false");
+    std::printf("  \"is_uma\": %s,\n", dp.is_uma ? "true" : "false");
+    std::printf("  \"vk_decode_active\": %s,\n", dp.vk_decode_active ? "true" : "false");
+    std::printf("  \"vk_canary_pass\": %s,\n", dp.vk_canary_pass ? "true" : "false");
+    std::printf("  \"vk_fallback_reason\": \"%s\",\n", qc::telemetry_json_escape(dp.vk_fallback_reason).c_str());
     std::printf("  \"isa\": \"%s\",\n", qc::short_isa());
     std::printf("  \"ram_total_mib\": %llu,\n", static_cast<unsigned long long>(ram_total_mib));
     std::printf("  \"ram_avail_mib\": %llu,\n", static_cast<unsigned long long>(ram_avail_mib));
@@ -373,7 +410,19 @@ static void emit_tarkh_bench_report_v2(const TarkhBenchReportV2 & rep) {
         std::printf("    \"device_model\": null,\n");
     }
     std::printf("    \"soc_name\": \"%s\",\n", qc::telemetry_json_escape(cpu_model).c_str());
+    std::printf("    \"silicon_profile\": \"%s\",\n", dp.silicon_profile_str());
+    std::printf("    \"cpu_isa\": \"%s\",\n", qc::telemetry_json_escape(dp.cpu_isa).c_str());
+    std::printf("    \"physical_cores\": %d,\n", dp.physical_cores);
+    std::printf("    \"logical_threads\": %d,\n", dp.logical_threads);
+    std::printf("    \"gpu_vendor_id\": \"%s\",\n", dp.gpu_vendor_hex().c_str());
     std::printf("    \"gpu_name\": \"%s\",\n", qc::telemetry_json_escape(gpu).c_str());
+    std::printf("    \"gpu_driver_ver\": \"%s\",\n", qc::telemetry_json_escape(dp.gpu_driver_ver_str).c_str());
+    std::printf("    \"subgroup_size\": %u,\n", dp.subgroup_size);
+    std::printf("    \"dp4a_hw\": %s,\n", dp.dp4a_hw ? "true" : "false");
+    std::printf("    \"is_uma\": %s,\n", dp.is_uma ? "true" : "false");
+    std::printf("    \"vk_decode_active\": %s,\n", dp.vk_decode_active ? "true" : "false");
+    std::printf("    \"vk_canary_pass\": %s,\n", dp.vk_canary_pass ? "true" : "false");
+    std::printf("    \"vk_fallback_reason\": \"%s\",\n", qc::telemetry_json_escape(dp.vk_fallback_reason).c_str());
     std::printf("    \"isa\": \"%s\",\n", qc::short_isa());
     std::printf("    \"cpu_cores\": %u,\n", cpu_cores);
     std::printf("    \"ram_total_mib\": %llu,\n", static_cast<unsigned long long>(ram_total_mib));
@@ -497,9 +546,10 @@ static inline bool read_tarkh_spec_guard_enabled() {
     return !(std::strcmp(s, "0") == 0 || std::strcmp(s, "false") == 0 || std::strcmp(s, "off") == 0);
 }
 
-// Zero-Decode-Regression Speculative Circuit-Breaker (v2.0.5):
-// After 4 DFlash-2 rounds, if cumulative mean_len < 1.35 OR spec ms/tok > 1.15 * b1_est_ms,
-// automatically disables DFlash-2 for the remainder of the generation so decode speed never regresses below B=1.
+// Zero-Decode-Regression Speculative Circuit-Breaker (v2.1):
+// Never counts cold rounds (background preload-qwen4, UMA expert-promotion replay, or early
+// post-load major-page-fault bursts) toward tripping or B=1 probing. Requires at least 8 warm
+// post-preload rounds before deciding, and supports bounded B=1 cooldown re-enabling.
 struct SpecGuard {
     bool enabled = true;
     bool tripped = false;
@@ -508,6 +558,8 @@ struct SpecGuard {
     double spec_ms = 0.0;
     double b1_est_ms = 0.0;
     bool b1_probed = false;
+    int tripped_b1_steps = 0;
+    int reprobes = 0;
 
     void reset(bool en) {
         enabled = en;
@@ -517,19 +569,33 @@ struct SpecGuard {
         spec_ms = 0.0;
         b1_est_ms = 0.0;
         b1_probed = false;
+        tripped_b1_steps = 0;
+        reprobes = 0;
     }
 
-    bool want_b1_probe() const {
-        if (!enabled || tripped || b1_probed) return false;
-        if (spec_rounds == 6) {
+    bool want_b1_probe(bool cold_round = false) const {
+        if (!enabled || tripped || b1_probed || cold_round) return false;
+        if (spec_rounds == 7) {
             const double mean_len = static_cast<double>(spec_tokens) / static_cast<double>(std::max(1, spec_rounds - 1));
             return mean_len < 2.5;
         }
         return false;
     }
 
-    void observe_b1(double step_ms) {
-        if (step_ms <= 0.0) return;
+    void observe_b1(double step_ms, bool cold_round = false) {
+        if (cold_round || step_ms <= 0.0) return;
+        if (tripped) {
+            ++tripped_b1_steps;
+            if (tripped_b1_steps >= 32 && reprobes < 2) {
+                tripped = false;
+                spec_rounds = 0;
+                spec_tokens = 0;
+                spec_ms = 0.0;
+                tripped_b1_steps = 0;
+                ++reprobes;
+            }
+            return;
+        }
         if (!b1_probed) {
             b1_est_ms = step_ms;
             b1_probed = true;
@@ -538,14 +604,17 @@ struct SpecGuard {
         }
     }
 
-    bool observe_spec_round(int committed_tokens, double round_ms) {
+    bool observe_spec_round(int committed_tokens, double round_ms, bool cold_round = false) {
+        // Ignore cold background preload, UMA VkQuantaPool promotion replay, or early majflt-burst
+        // rounds so UFS/RAM warmup NEVER pollutes spec timing or false-trips SpecGuard!
+        if (cold_round) return false;
         ++spec_rounds;
-        // Skip round 1 cold page-fault spike so initial mmap faults never false-trip SpecGuard.
+        // Skip warm round 1 spike right after load/preload, then require >= 8 warm rounds (spec_rounds >= 9).
         if (spec_rounds > 1) {
             spec_tokens += std::max(1, committed_tokens);
             spec_ms += std::max(0.0, round_ms);
         }
-        if (!enabled || tripped || spec_rounds < 8) return false;
+        if (!enabled || tripped || spec_rounds < 9) return false;
         const int warm_rounds = spec_rounds - 1;
         const double mean_len = static_cast<double>(spec_tokens) / static_cast<double>(std::max(1, warm_rounds));
         const double spec_ms_per_tok = spec_ms / static_cast<double>(std::max(1, spec_tokens));
@@ -553,6 +622,7 @@ struct SpecGuard {
         const bool slow_vs_b1 = (b1_probed && b1_est_ms > 0.0 && spec_ms_per_tok > 1.25 * b1_est_ms);
         if (low_acc || slow_vs_b1) {
             tripped = true;
+            tripped_b1_steps = 0;
             std::fprintf(stderr,
                 "\n[spec-guard] auto-fallback to B=1 (zero decode regression: spec=%.1f ms/tok > b1=%.1f ms/tok, mean_len=%.2f)\n",
                 spec_ms_per_tok, b1_probed ? b1_est_ms : 0.0, mean_len);
@@ -563,7 +633,7 @@ struct SpecGuard {
     }
 };
 
-// Zero-Opt-In Native Auto-Drafter Discovery (Tarkh v2.0.1):
+// Zero-Opt-In Native Auto-Drafter Discovery (Tarkh v2.1):
 // Scans model_dir/, model_dir/drafters/, and model_dir/../drafters/ for a matching
 // EAGLE-3 / DFlash-2 (.pack) or MTP (.gguf) drafter whenever no explicit drafter or
 // --no-spec was provided. Works identically across CLI, --server, and --bench-report.
@@ -746,7 +816,6 @@ int main(int argc, char ** argv) {
     bool spec_k_set = false;
     bool no_spec = false;
     bool spec_auto_attached = false;
-    bool hot_head_tau_set = false;
     bool spec_adaptive = false;
     float spec_min_p = 0.50f;
     bool spec_min_p_set = false;
@@ -766,6 +835,7 @@ int main(int argc, char ** argv) {
     bool df2_q4_head = false;
     bool cli_think = false;
     bool spec_tree = false;
+    bool spec_sam = true;
     int tree_max_nodes = 12;
     float tree_branch_thresh = 0.14f;
     bool bench_adreno = false;
@@ -789,6 +859,7 @@ int main(int argc, char ** argv) {
     bool lookup_max_t_set = false;
     bool verify_tarkh = false;
     qc::EngineOptions opts;
+    opts.vk_decode_auto = true; // Tarkh v2.1 Sprint-5A: Zero-Opt-In Law #3 (probe + 2 ms 0-ULP GPU canary!)
     std::vector<int32_t> prompt_ids;
 
     for (int i = 1; i < argc; ++i) {
@@ -801,8 +872,13 @@ int main(int argc, char ** argv) {
         else if (a == "--server" || a == "--serve") server_mode = true;
         else if (a == "--cli" || a == "--chat") cli_mode = true;
         else if (a == "--power-mode" && i + 1 < argc) { opts.power_mode = qc::normalize_power_mode(argv[++i]); power_mode_set = true; }
-        else if (a == "--compute-mode" && i + 1 < argc) { opts.compute_mode = qc::normalize_compute_mode(argv[++i]); }
+        else if (a == "--compute-mode" && i + 1 < argc) {
+            opts.compute_mode = qc::normalize_compute_mode(argv[++i]);
+            if (opts.compute_mode == "cpu") { opts.vk_decode_auto = false; opts.vk_decode_disable = true; }
+        }
         else if (a == "--vk-fp32") { opts.vk_fp32 = true; }
+        else if (a == "--vk-decode") { opts.vk_decode = true; opts.vk_decode_auto = false; opts.vk_decode_disable = false; }
+        else if (a == "--no-vk-decode") { opts.vk_decode = false; opts.vk_decode_auto = false; opts.vk_decode_disable = true; }
         else if (a == "--bench-report") { bench_report = true; }
         else if (a == "--cpu-duty-pct" && i + 1 < argc) { opts.cpu_duty_pct = std::clamp(std::atoi(argv[++i]), 30, 100); cpu_duty_set = true; }
         else if (a == "--thermal-cap-c" && i + 1 < argc) { opts.thermal_cap_c = std::max(0.0f, static_cast<float>(std::atof(argv[++i]))); }
@@ -862,6 +938,8 @@ int main(int argc, char ** argv) {
         }
         else if (a == "--codec" && i + 1 < argc) opts.codec_spec = argv[++i];
         else if (a == "--spec-tree") spec_tree = true;
+        else if (a == "--spec-sam") spec_sam = true;
+        else if (a == "--no-spec-sam") spec_sam = false;
         else if (a == "--tree-max-nodes" && i + 1 < argc) tree_max_nodes = std::atoi(argv[++i]);
         else if (a == "--tree-branch-thresh" && i + 1 < argc) tree_branch_thresh = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--test-tree-parity") test_tree_parity = true;
@@ -869,7 +947,7 @@ int main(int argc, char ** argv) {
         else if (a == "--attn-quest" && i + 1 < argc) opts.attn_quest_budget = std::atoi(argv[++i]);
         else if (a == "--moe-thresh" && i + 1 < argc) opts.moe_drop_thresh = std::atof(argv[++i]);
         else if (a == "--moe-top-p" && i + 1 < argc) opts.moe_top_p = static_cast<float>(std::atof(argv[++i]));
-        else if (a == "--moe-k-min" && i + 1 < argc) { opts.moe_k_min = std::atoi(argv[++i]); moe_k_min_set = true; }
+        else if ((a == "--moe-k-min" || a == "--moe-min-k") && i + 1 < argc) { opts.moe_k_min = std::atoi(argv[++i]); moe_k_min_set = true; }
         else if (a == "--moe-eq4") opts.moe_eq4 = true;
         else if (a == "--no-moe-eq4") opts.moe_eq4 = false;
         else if (a == "--moe-layer-k" && i + 1 < argc) {
@@ -913,7 +991,7 @@ int main(int argc, char ** argv) {
         else if (a == "--df2-vocab" && i + 1 < argc) { df2_vocab = std::atoi(argv[++i]); df2_vocab_set = true; }
         else if (a == "--df2-q4-head") df2_q4_head = true;
         else if (a == "--hot-head" && i + 1 < argc) hot_head_path = argv[++i];
-        else if (a == "--hot-head-tau" && i + 1 < argc) { opts.hot_head_tau = std::atof(argv[++i]); hot_head_tau_set = true; }
+        else if (a == "--hot-head-tau" && i + 1 < argc) { opts.hot_head_tau = std::atof(argv[++i]); }
         else if (a == "--mlock") lock_ram = true;
         else if (a == "--spec-k" && i + 1 < argc) { spec_k = std::atoi(argv[++i]); spec_k_set = true; }
         else if (a == "--spec-adaptive") spec_adaptive = true;
@@ -1012,6 +1090,7 @@ int main(int argc, char ** argv) {
             "  --power-mode eco|sweetspot|max  Power/thread/duty profile\n"
             "  --compute-mode cpu|hybrid|auto  Phase-split compute (default: auto; GPU prefill on UMA + CPU decode)\n"
             "  --vk-fp32                       Force Vulkan 1.1 FP32 prefill shaders (A/B test vs FP16)\n"
+            "  --vk-decode / --no-vk-decode    Auto-enabled on capable Vulkan 1.2 GPUs after 2ms 0-ULP canary (or TARKH_NO_VK=1)\n"
             "  --bench-report                  Emit privacy-safe tarkh-bench-report-v2 JSON after benchmark run\n"
             "  --cpu-duty-pct 30..100          Inter-step CPU duty cycle\n"
             "  --thermal-cap-c C               Thermal ceiling in Celsius\n"
@@ -1210,9 +1289,9 @@ int main(int argc, char ** argv) {
             if (!no_spec && spec_k != 0 && dflash2_path.empty() && eagle3_path.empty() && draft_model_path.empty()) {
                 if (auto_discover_drafter(tarkh_path, mt, dflash2_path, eagle3_path, draft_model_path)) {
                     spec_auto_attached = true;
+                    // Law #3 Qwen4 DFlash-2 defaults: spec_k=5, draft_conf=0.35, exact lm_head (hot_head_tau=0.0f).
                     if (is_qwen4_tarkh && !dflash2_path.empty()) {
-                        if (!hot_head_tau_set) opts.hot_head_tau = 7.0f;
-                        if (!spec_k_set) { spec_k = 4; spec_k_set = true; }
+                        if (!spec_k_set) { spec_k = 5; spec_k_set = true; }
                         if (!draft_conf_set) { draft_conf = 0.35f; draft_conf_set = true; }
                     }
                 }
@@ -1412,7 +1491,9 @@ int main(int argc, char ** argv) {
                             "[tarkh-qwen4] loaded EAGLE-3 drafter %s in %.2fs (S=%d, taps=%d, tree=%d, spec_k=%d, prepack=%d)\n",
                             eagle3_path.c_str(), e3_s, e3.shortlist_size(), e3.n_taps(),
                             tree_max_nodes, spec_k, e3.prepacked() ? 1 : 0);
-                        if (opts.hot_head_tau > 0.0f && q4_hot_path.empty()) {
+                        // Keep 0-ULP exact_lm_head_batch (tau=0) by default (Law #1: heuristic tau=7.0 flipped a greedy token
+                        // on Qwen4 v2.0 JSON and regressed speed on compact TVQ3 lm_head). Pack HotVocabHead only on explicit --hot-head-tau > 0.
+                        if (opts.hot_head_tau > 0.0f && q4_hot_path.empty() && !eng.vk_decode_active()) {
                             if (eng.set_hot_head_tarkh(e3.shortlist(), opts.hot_head_tau, 16384, 32768)) {
                                 std::fprintf(stderr, "[tarkh-qwen4] packed Hot-%d TARKH lm_head from EAGLE-3 shortlist (tau=%.2f)\n",
                                              eng.hot_head_tarkh_size(), opts.hot_head_tau);
@@ -1422,10 +1503,10 @@ int main(int argc, char ** argv) {
                         std::fprintf(stderr, "[tarkh-qwen4] WARN: failed to load EAGLE-3 drafter %s\n", eagle3_path.c_str());
                     }
                 } else if (!dflash2_path.empty() && spec_k > 0) {
-                    // Empirically verified on 256E Qwen4 MoE: strict 0.50 gating prevents
-                    // low-confidence tail drafts from expanding routed expert union on open prose.
-                    if (!spec_k_set) spec_k = 4;
-                    if (!draft_conf_set) draft_conf = 0.50f;
+                    // Sprint-6B Law #3 default on 256E Qwen4 MoE: spec_k=5 (free 6th i8mm slot, B=6 = 3 pairs)
+                    // + draft_conf=0.35 + exact verify (moe_spec_budget=-1) -> 50+ tok/s JSON, +11.8% Math, 0 quality loss!
+                    if (!spec_k_set) spec_k = 5;
+                    if (!draft_conf_set) draft_conf = 0.35f;
                     const auto td0 = Clock::now();
                     eng.ensure_tarkh_mtp_tensors(false, true);
                     const int q4_df2_v = df2_vocab_set ? df2_vocab : 0;
@@ -1447,7 +1528,9 @@ int main(int argc, char ** argv) {
                             }
                         } else if (df2.has_embedded_shortlist()) {
                             eng.set_exact_probe_ids(df2.embedded_shortlist());
-                            if (opts.hot_head_tau > 0.0f && q4_hot_path.empty()) {
+                            // Keep 0-ULP exact_lm_head_batch (tau=0) by default (Law #1: heuristic tau=7.0 flipped a greedy token
+                            // on Qwen4 v2.0 JSON and regressed speed on compact TVQ3 lm_head). Pack HotVocabHead only on explicit --hot-head-tau > 0.
+                            if (opts.hot_head_tau > 0.0f && q4_hot_path.empty() && !eng.vk_decode_active()) {
                                 if (eng.set_hot_head_tarkh(df2.embedded_shortlist(), opts.hot_head_tau, 16384, 32768)) {
                                     std::fprintf(stderr, "[tarkh-qwen4] packed Hot-%d TARKH lm_head from DFlash2 shortlist (tau=%.2f)\n",
                                                  eng.hot_head_tarkh_size(), opts.hot_head_tau);
@@ -1458,11 +1541,15 @@ int main(int argc, char ** argv) {
                             df2.detach_output_w();
                             eng.release_tarkh_mtp_out();
                         }
+                        if (eng.vk_decode_active()) {
+                            df2.attach_vk_decode(&eng.vk_decode());
+                        }
                         const double df2_s = std::chrono::duration<double>(Clock::now() - td0).count();
                         std::fprintf(stderr,
-                            "[tarkh-qwen4] loaded DFlash2 drafter %s in %.2fs (B=%d, spec_k=%d, conf=%.2f, hot_v=%d, emb_sl=%d)\n",
-                            dflash2_path.c_str(), df2_s, df2.block_size(), spec_k, draft_conf, hot_packed,
-                            df2.has_embedded_shortlist() ? static_cast<int>(df2.embedded_shortlist().size()) : 0);
+                            "[tarkh-qwen4] loaded DFlash2 drafter %s in %.2fs (L=%d, B=%d, spec_k=%d, conf=%.2f, hot_v=%d, emb_sl=%d, vk=%d)\n",
+                            dflash2_path.c_str(), df2_s, df2.num_layers(), df2.block_size(), spec_k, draft_conf, hot_packed,
+                            df2.has_embedded_shortlist() ? static_cast<int>(df2.embedded_shortlist().size()) : 0,
+                            df2.vk_active() ? 1 : 0);
                     } else {
                         eng.release_tarkh_mtp_out();
                         std::fprintf(stderr, "[tarkh-qwen4] WARN: failed to load DFlash2 drafter %s\n", dflash2_path.c_str());
@@ -1519,6 +1606,7 @@ int main(int argc, char ** argv) {
                     }
                 }
 
+                const auto q4_load_done_tp = Clock::now();
                 std::fprintf(stderr,
                     "[tarkh-qwen4] ready: ctx=%d | compute=%s | k8v4=%d kv_sparse=%s(%d) paged=%d mflash=%d | kv_ram=%.1f MiB | moe_spec_budget=%d | lora=%d | e3=%d df2=%d mtp=%d | vision=%d | lookup=%d\n",
                     eng.max_ctx(), eng.compute_mode_summary().c_str(), eng.kv_k8v4_enabled() ? 1 : 0,
@@ -1600,9 +1688,11 @@ int main(int argc, char ** argv) {
                 const int max_gen = decode_steps_set ? std::max(1, decode_steps) : 128;
                 const int n_reps = repeats_set ? std::max(1, repeats) : 1;
                 const bool has_neural_q4 = (spec_k > 0) && (e3.loaded() || df2.loaded() || mtp.loaded());
-                const bool pl_on_q4 = qc::prompt_lookup_enabled(has_neural_q4, spec_k, opts.lookup_max_t, lookup_max_t_set);
-                const bool use_spec = has_neural_q4 || pl_on_q4;
+                const bool sam_on_q4 = spec_sam && (opts.lookup_max_t != 0);
+                const bool pl_on_q4 = !sam_on_q4 && qc::prompt_lookup_enabled(has_neural_q4, spec_k, opts.lookup_max_t, lookup_max_t_set);
+                const bool use_spec = has_neural_q4 || pl_on_q4 || sam_on_q4;
                 qc::PromptLookup pl_q4;
+                qc::SamDrafter sam_q4;
                 const int32_t q4_eos_tok = eng.has_tokenizer() ? eng.tokenizer().eos_id() : -1;
                 auto is_q4_pl_structured = [&](int32_t tok_id, const std::vector<int32_t> & h) -> bool {
                     if (!eng.has_tokenizer()) return false;
@@ -1615,6 +1705,7 @@ int main(int argc, char ** argv) {
                     eng.reset();
                     eng.reset_profile();
                     pl_q4.reset();
+                    sam_q4.reset();
                     if (e3.loaded()) e3.reset();
                     if (df2.loaded()) df2.reset();
                     if (mtp.loaded()) mtp.reset();
@@ -1728,10 +1819,31 @@ int main(int argc, char ** argv) {
                                 bool mtp_pos_synced = false;
                                 double rd_draft_ms = 0.0;
                                 const int eff_k = adapt.effective_k(base_pos);
-                                const bool df2_probe_b1 = df2.loaded() && !df2_guard.tripped && df2_guard.want_b1_probe();
+                                const uint64_t uma_rep_before = eng.vk_decode_active() ? eng.vk_decode().uma_chunk_replays() : 0ull;
+                                const long rd_flt_before = read_majflt();
+                                const bool preload_busy_pre = eng.preload_in_progress();
+                                const bool df2_probe_b1 = df2.loaded() && !df2_guard.tripped && df2_guard.want_b1_probe(preload_busy_pre);
 
-                                if (!df2_probe_b1 && pl_on_q4 && rem > 1 && ctx_left > 1) {
+                                const int vk_max_draft = eng.vk_decode_active() ? (qc::Qwen4VkDecode::kMaxB - 1) : 63;
+                                if (!df2_probe_b1 && sam_on_q4 && rem > 1 && ctx_left > 1) {
                                     const int max_lookup = std::min({
+                                        vk_max_draft,
+                                        qc::SamDrafter::kDefaultMaxDraft,
+                                        opts.lookup_max_t > 0 ? opts.lookup_max_t : qc::SamDrafter::kDefaultMaxDraft,
+                                        rem - 1, ctx_left - 1});
+                                    int mlen = 0;
+                                    const int s_n = sam_q4.propose(
+                                        hist, next, max_lookup, cand + 1, &mlen,
+                                        is_q4_pl_structured(next, hist), has_neural_q4,
+                                        248000, q4_eos_tok, 248046);
+                                    if (s_n > 0) {
+                                        n_draft = s_n;
+                                        used_suffix = true;
+                                        ++suffix_rds;
+                                    }
+                                } else if (!df2_probe_b1 && pl_on_q4 && rem > 1 && ctx_left > 1) {
+                                    const int max_lookup = std::min({
+                                        vk_max_draft,
                                         qc::PromptLookup::kDefaultMaxDraft,
                                         opts.lookup_max_t > 0 ? opts.lookup_max_t : qc::PromptLookup::kDefaultMaxDraft,
                                         rem - 1, ctx_left - 1});
@@ -1794,19 +1906,24 @@ int main(int argc, char ** argv) {
                                     const auto tb1_0 = Clock::now();
                                     eng.forward_token(next, true);
                                     const double tb1_ms = std::chrono::duration<double, std::milli>(Clock::now() - tb1_0).count();
-                                    if (df2.loaded() && !df2_guard.tripped) df2_guard.observe_b1(tb1_ms);
+                                    const bool uma_cold_b1 = eng.vk_decode_active() && (eng.vk_decode().uma_chunk_replays() > uma_rep_before);
+                                    const double since_load_b1 = std::chrono::duration<double>(Clock::now() - q4_load_done_tp).count();
+                                    const bool cold_b1 = preload_busy_pre || eng.preload_in_progress() || uma_cold_b1 ||
+                                                         (since_load_b1 < 10.0 && (read_majflt() - rd_flt_before) >= 32);
+                                    if (df2.loaded()) df2_guard.observe_b1(tb1_ms, cold_b1);
                                     if (e3.loaded()) {
                                         const auto tc0 = Clock::now();
                                         e3.commit_accepted(eng.last_tap().data(), &next, 1);
                                         ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
-                                    } else if (df2.loaded() && !df2_guard.tripped) {
+                                    } else if (df2.loaded() && (!df2_guard.tripped || df2_guard.reprobes < 2)) {
                                         const auto tc0 = Clock::now();
                                         df2.update_context(eng.last_tap().data(), 1, base_pos);
                                         ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                                     }
                                     ++plain_steps;
                                     hist.push_back(next);
-                                    pl_q4.note_neural_round();
+                                    if (sam_on_q4) sam_q4.note_neural_round();
+                                    else pl_q4.note_neural_round();
                                     if (mtp.loaded()) cur_h = eng.last_res_hc();
                                     next = argmax_v(eng.logits());
                                     if (is_eos_tok(next)) break;
@@ -1870,7 +1987,8 @@ int main(int argc, char ** argv) {
                                         e3.commit_accepted(gtaps.data(), gtoks, n_acc_path);
                                         ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                                     }
-                                    pl_q4.note_neural_round();
+                                    if (sam_on_q4) sam_q4.note_neural_round();
+                                    else pl_q4.note_neural_round();
                                     adapt.observe_round(n_acc_path);
                                     if (hit_eos || n_gen >= max_gen) break;
                                     next = (bonus >= 0) ? bonus : argmax_v(eng.batch_logits()[static_cast<size_t>(cur)]);
@@ -1924,16 +2042,25 @@ int main(int argc, char ** argv) {
                                     e3.commit_accepted(eng.batch_taps().data(), cand, 1 + n_acc);
                                     rd_ctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                                     ctx_ms += rd_ctx_ms;
-                                } else if (df2.loaded() && !df2_guard.tripped) {
+                                } else if (df2.loaded() && (!df2_guard.tripped || df2_guard.reprobes < 2)) {
                                     const auto tc0 = Clock::now();
                                     df2.update_context(eng.batch_taps().data(), 1 + n_acc, base_pos);
                                     rd_ctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                                     ctx_ms += rd_ctx_ms;
                                 }
-                                if (used_suffix) pl_q4.note_result(n_draft, n_acc);
-                                else pl_q4.note_neural_round();
+                                if (sam_on_q4) {
+                                    if (used_suffix) sam_q4.note_result(n_draft, n_acc);
+                                    else sam_q4.note_neural_round();
+                                } else {
+                                    if (used_suffix) pl_q4.note_result(n_draft, n_acc);
+                                    else pl_q4.note_neural_round();
+                                }
                                 if (!used_suffix) adapt.observe_round(1 + n_acc);
-                                if (used_df2) df2_guard.observe_spec_round(1 + n_acc, rd_draft_ms + rd_ver_ms + rd_ctx_ms);
+                                const bool uma_cold_rd = eng.vk_decode_active() && (eng.vk_decode().uma_chunk_replays() > uma_rep_before);
+                                const double since_load_rd = std::chrono::duration<double>(Clock::now() - q4_load_done_tp).count();
+                                const bool cold_spec_rd = preload_busy_pre || eng.preload_in_progress() || uma_cold_rd ||
+                                                          (since_load_rd < 10.0 && (read_majflt() - rd_flt_before) >= 32);
+                                if (used_df2) df2_guard.observe_spec_round(1 + n_acc, rd_draft_ms + rd_ver_ms + rd_ctx_ms, cold_spec_rd);
 
                                 if (hit_eos || n_gen >= max_gen) break;
 
@@ -1985,9 +2112,11 @@ int main(int argc, char ** argv) {
                     const int gen_steps = std::max(0, n_gen - 1);
                     const double tg_tps = (gen_steps > 0) ? (gen_steps / std::max(1e-6, tg_ms * 1e-3)) : 0.0;
                     if (verify_steps > 0) {
-                        const char * tag = e3.loaded() ? (suffix_rds > 0 ? "E3+SUF" : "E3")
-                                         : (df2.loaded() ? (suffix_rds > 0 ? "DF2+SUF" : "DF2")
-                                         : (mtp.loaded() ? (suffix_rds > 0 ? "MTP+SUF" : "MTP") : "SUF"));
+                        const char * suf_lbl = sam_on_q4 ? "SAM" : "SUF";
+                        std::string tag_s = e3.loaded() ? (suffix_rds > 0 ? std::string("E3+") + suf_lbl : std::string("E3"))
+                                          : (df2.loaded() ? (suffix_rds > 0 ? std::string("DF2+") + suf_lbl : std::string("DF2"))
+                                          : (mtp.loaded() ? (suffix_rds > 0 ? std::string("MTP+") + suf_lbl : std::string("MTP")) : std::string(suf_lbl)));
+                        const char * tag = tag_s.c_str();
                         std::fprintf(stderr,
                             "\n[tarkh-qwen4+%s] run %d/%d: pp=%.2f tok/s (%zu tok, %.1f ms, majflt=%ld) | tg=%.2f tok/s (%d tok, %.1f ms, majflt=%ld) | acc=%d/%d (%.1f%%) | mean_len=%.2f | suf=%d (draft=%.1fms ctx=%.1fms ver=%.1fms/rd) | kv=%.1f MiB%s\n",
                             tag, r + 1, n_reps, pp_tps, ids.size(), pp_ms, flt1 - flt0,
@@ -2001,7 +2130,8 @@ int main(int argc, char ** argv) {
                             eng.kv_ram_bytes() / 1048576.0,
                             format_kv_binkv_suffix(eng.kv_binkv_enabled(), eng.kv_binkv_q4_enabled()));
                         std::fflush(stderr);
-                        pl_q4.log_summary(stderr);
+                        if (sam_on_q4) sam_q4.log_summary(stderr);
+                        else pl_q4.log_summary(stderr);
                         const auto & pr = eng.profile();
                         if (opts.profile_detail && pr.b_rounds > 0) {
                             const double inv_r = 1.0 / pr.b_rounds;
@@ -2011,13 +2141,15 @@ int main(int argc, char ** argv) {
                             std::fprintf(stderr,
                                 "  [profile-detail] rounds=%d | sum=%.1fms/rd | uniq_exps=%.1f/layer (avg_tok/exp=%.2f)\n"
                                 "    ple=%.1fms  hc=%.1fms  dn_proj=%.1fms  dn_state=%.1fms  fa_proj=%.1fms  fa_attn=%.1fms\n"
-                                "    moe_rtr=%.1fms  moe_exp=%.1fms  moe_sh=%.1fms  lm_head=%.1fms\n",
+                                "    moe_rtr=%.1fms  moe_exp=%.1fms  moe_sh=%.1fms  lm_head=%.1fms  (hot=%lld cold=%lld)\n",
                                 pr.b_rounds, sum_b * inv_r,
                                 static_cast<double>(pr.b_unique_exps) / std::max(1, pr.b_rounds * eng.config().n_layer),
                                 static_cast<double>(pr.b_tot_exp_toks) / std::max<int64_t>(1, pr.b_unique_exps),
                                 pr.b_ple_ms * inv_r, pr.b_hc_ms * inv_r, pr.b_dn_proj_ms * inv_r, pr.b_dn_state_ms * inv_r,
                                 pr.b_fa_proj_ms * inv_r, pr.b_fa_attn_ms * inv_r, pr.b_moe_router_ms * inv_r,
-                                pr.b_moe_routed_ms * inv_r, pr.b_moe_shexp_ms * inv_r, pr.b_head_ms * inv_r);
+                                pr.b_moe_routed_ms * inv_r, pr.b_moe_shexp_ms * inv_r, pr.b_head_ms * inv_r,
+                                static_cast<long long>(eng.hot_head_hits()),
+                                static_cast<long long>(eng.hot_head_fallbacks()));
                         }
                     } else {
                         std::fprintf(stderr,
@@ -3848,8 +3980,7 @@ int main(int argc, char ** argv) {
         if (auto_discover_drafter(model_path, arch_name, dflash2_path, eagle3_path, draft_model_path)) {
             spec_auto_attached = true;
             if (arch_name == "qwen4exp" && !dflash2_path.empty()) {
-                if (!hot_head_tau_set) opts.hot_head_tau = 7.0f;
-                if (!spec_k_set) { spec_k = 4; spec_k_set = true; }
+                if (!spec_k_set) { spec_k = 5; spec_k_set = true; }
                 if (!draft_conf_set) { draft_conf = 0.35f; draft_conf_set = true; }
             }
         }
@@ -5455,6 +5586,7 @@ int main(int argc, char ** argv) {
                     bool mtp_pos_synced = false;
                     double rd_draft_ms = 0.0;
                     qc::SpecTree tree {};
+                    const uint64_t uma_rep_before = q4.vk_decode_active() ? q4.vk_decode().uma_chunk_replays() : 0ull;
                     const bool df2_probe_b1 = df2.loaded() && !q4_df2_guard.tripped && q4_df2_guard.want_b1_probe();
 
                     if (!df2_probe_b1 && opts.lookup_max_t > 0 && rem > 1) {
@@ -5522,8 +5654,9 @@ int main(int argc, char ** argv) {
                         auto tb1_0 = Clock::now();
                         q4.step(next_id, true);
                         const double tb1_ms = std::chrono::duration<double, std::milli>(Clock::now() - tb1_0).count();
+                        const bool uma_cold_b1 = q4.vk_decode_active() && (q4.vk_decode().uma_chunk_replays() > uma_rep_before);
                         if (df2.loaded() && !q4_df2_guard.tripped) {
-                            q4_df2_guard.observe_b1(tb1_ms);
+                            if (!uma_cold_b1) q4_df2_guard.observe_b1(tb1_ms);
                             auto tc0 = Clock::now();
                             df2.update_context(q4.last_tap().data(), 1, base_pos);
                             df2_ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
@@ -5598,7 +5731,8 @@ int main(int argc, char ** argv) {
                             rd_ctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                             df2_ctx_ms += rd_ctx_ms;
                         }
-                        if (used_df2) q4_df2_guard.observe_spec_round(n_acc_path, rd_draft_ms + rd_ver_ms + rd_ctx_ms);
+                        const bool uma_cold_tr = q4.vk_decode_active() && (q4.vk_decode().uma_chunk_replays() > uma_rep_before);
+                        if (used_df2) q4_df2_guard.observe_spec_round(n_acc_path, rd_draft_ms + rd_ver_ms + rd_ctx_ms, uma_cold_tr);
                         suffix.note_accept(0);
                         next_id = (bonus >= 0) ? bonus : q4.argmax_vec(q4.batch_logits()[cur]);
                         continue;
@@ -5644,7 +5778,8 @@ int main(int argc, char ** argv) {
                         rd_ctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                         df2_ctx_ms += rd_ctx_ms;
                     }
-                    if (used_df2) q4_df2_guard.observe_spec_round(1 + n_acc, rd_draft_ms + rd_ver_ms + rd_ctx_ms);
+                    const bool uma_cold_rd = q4.vk_decode_active() && (q4.vk_decode().uma_chunk_replays() > uma_rep_before);
+                    if (used_df2) q4_df2_guard.observe_spec_round(1 + n_acc, rd_draft_ms + rd_ver_ms + rd_ctx_ms, uma_cold_rd);
                     if (e3.loaded()) {
                         auto tc0 = Clock::now();
                         e3.commit_accepted(q4.batch_taps().data(), cand, 1 + n_acc);

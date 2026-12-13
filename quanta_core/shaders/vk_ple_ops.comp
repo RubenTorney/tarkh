@@ -1,0 +1,192 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Tarkh v2.1 Sprint-3A Layer-1 PLE Block Ops (BDA):
+//   Exact match with run_ple_block_tarkh / run_ple_batch_tarkh in qwen4exp.hpp!
+//   mode=0 (gate_norm): wg_x = B * 4 (1 WG of 256 threads per (t, stream c)):
+//     - key_n = rmsnorm(key[t,c], wk[c]); qry_n = rmsnorm(res_hc[t,c], wq[c])
+//     - s = dot(key_n, qry_n) / sqrt(H); g = sigmoid(sign(s) * sqrt(max(|s|, 1e-6)))
+//     - gated[t,c,i] = val[t,i] * g; normed[t,c,i] = rmsnorm(gated[t,c], wc[c])
+//   mode=1 (dilated_conv): wg_x = 32 (256 threads/WG -> 8192 channels):
+//     - Causal dilated conv1d (kern=4, dil=3, ring_len=10) + res_hc += gated + silu(conv)
+//     - If update_state != 0: updates ple_conv_hist ring in-place
+//     - If update_state == 0: spec verify read-only! Reads normed[t-back] for back<=t and hist for back>t
+//   mode=2 (commit_ring): wg_x = 32 (256 threads/WG -> 8192 channels):
+//     - Writes normed[0..B-1] (n_acc tokens from spec_rec_ple) into ple_conv_hist[(hist_pos + k) % ring_len]
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)           buffer FloatRW  { float v[]; };
+
+layout(push_constant) uniform PC {
+    uvec2    p0; // mode0: key[B,8192]  | mode1: res_hc[B,8192] | mode2: normed[B,8192]
+    uvec2    p1; // mode0: val[B,2048]  | mode1: gated[B,8192]  | mode2: hist[ring,8192]
+    uvec2    p2; // mode0: res_hc       | mode1: normed[B,8192] | mode2: unused
+    uvec2    p3; // mode0: gated[B,8192]| mode1: hist[ring,8192]| mode2: unused
+    uvec2    p4; // mode0: normed[B,8192]|mode1: wconv[8192,4]  | mode2: unused
+    uvec2    p5; // mode0: wk[8192]
+    uvec2    p6; // mode0: wq[8192]
+    uvec2    p7; // mode0: wc[8192]
+    uint     B;
+    uint     H;           // 2048
+    uint     mode;        // 0, 1, 2
+    uint     hist_pos;    // ple_hist_pos_ at start of batch
+    uint     kern;        // 4
+    uint     dil;         // 3
+    uint     update_state;// 0=spec read-only, 1=commit
+    float    rms_eps;     // 1e-6
+} pc;
+
+shared float s_sg[16];
+shared float s_sg2[16];
+
+float sigmoid_safe(float x) {
+    if (x < -80.0) return 0.0;
+    if (x >  80.0) return 1.0;
+    return 1.0 / (1.0 + exp(-x));
+}
+
+float silu_safe(float x) {
+    if (x < -80.0) return 0.0;
+    if (x >  80.0) return x;
+    return x / (1.0 + exp(-x));
+}
+
+void main() {
+    const uint H = pc.H;
+    const uint HC_DIM = H * 4u;
+
+    if (pc.mode == 0u) {
+        const uint idx = gl_WorkGroupID.x;
+        const uint t = idx >> 2u;
+        const uint c = idx & 3u;
+        if (t >= pc.B) return;
+
+        const uint tid = gl_LocalInvocationID.x;
+        const uint sg  = gl_SubgroupID;
+        const uint nsg = 256u / gl_SubgroupSize;
+        const uint base = t * HC_DIM + c * H;
+        const uint wbase = c * H;
+
+        FloatPtr Key = FloatPtr(pc.p0);
+        FloatPtr Val = FloatPtr(pc.p1);
+        FloatPtr Res = FloatPtr(pc.p2);
+        FloatRW  Gat = FloatRW(pc.p3);
+        FloatRW  Nrm = FloatRW(pc.p4);
+        FloatPtr Wk  = FloatPtr(pc.p5);
+        FloatPtr Wq  = FloatPtr(pc.p6);
+        FloatPtr Wc  = FloatPtr(pc.p7);
+
+        // Pass 1: sum-of-squares for key and res_hc
+        float sk = 0.0, sq = 0.0;
+        for (uint i = tid; i < H; i += 256u) {
+            float kv = Key.v[base + i];
+            float qv = Res.v[base + i];
+            sk += kv * kv;
+            sq += qv * qv;
+        }
+        float sg_sk = subgroupAdd(sk);
+        float sg_sq = subgroupAdd(sq);
+        if ((gl_SubgroupInvocationID == 0u)) { s_sg[sg] = sg_sk; s_sg2[sg] = sg_sq; }
+        barrier();
+        float tk = 0.0, tq = 0.0;
+        for (uint s = 0u; s < nsg; ++s) { tk += s_sg[s]; tq += s_sg2[s]; }
+        barrier(); // prevent WAR hazard on s_sg before Pass 2 writes it!
+        const float inv_k = 1.0 / sqrt(tk / float(H) + pc.rms_eps);
+        const float inv_q = 1.0 / sqrt(tq / float(H) + pc.rms_eps);
+
+        // Pass 2: dot(norm(key), norm(qry))
+        float dp = 0.0;
+        for (uint i = tid; i < H; i += 256u) {
+            float kn = Key.v[base + i] * inv_k * Wk.v[wbase + i];
+            float qn = Res.v[base + i] * inv_q * Wq.v[wbase + i];
+            dp += kn * qn;
+        }
+        float sg_dp = subgroupAdd(dp);
+        if ((gl_SubgroupInvocationID == 0u)) s_sg[sg] = sg_dp;
+        barrier();
+        float dot_tot = 0.0;
+        for (uint s = 0u; s < nsg; ++s) dot_tot += s_sg[s];
+        barrier(); // prevent WAR hazard on s_sg before Pass 3 writes it!
+        const float sc_val = dot_tot / sqrt(float(H));
+        const float mag = sqrt(max(abs(sc_val), 1e-6));
+        const float g = sigmoid_safe(((sc_val >= 0.0) ? 1.0 : -1.0) * mag);
+
+        // Pass 3: gated = val * g, compute sum-of-squares for rmsnorm(gated)
+        float sgat = 0.0;
+        for (uint i = tid; i < H; i += 256u) {
+            float gv = Val.v[t * H + i] * g;
+            Gat.v[base + i] = gv;
+            sgat += gv * gv;
+        }
+        float sg_ga = subgroupAdd(sgat);
+        if ((gl_SubgroupInvocationID == 0u)) s_sg[sg] = sg_ga;
+        barrier();
+        float tga = 0.0;
+        for (uint s = 0u; s < nsg; ++s) tga += s_sg[s];
+        const float inv_c = 1.0 / sqrt(tga / float(H) + pc.rms_eps);
+
+        // Pass 4: normed = rmsnorm(gated, wc)
+        for (uint i = tid; i < H; i += 256u) {
+            Nrm.v[base + i] = Gat.v[base + i] * inv_c * Wc.v[wbase + i];
+        }
+    } else if (pc.mode == 1u) {
+        const uint ch = gl_WorkGroupID.x * 256u + gl_LocalInvocationID.x;
+        if (ch >= HC_DIM) return;
+
+        FloatRW  Res  = FloatRW(pc.p0);
+        FloatPtr Gat  = FloatPtr(pc.p1);
+        FloatPtr Nrm  = FloatPtr(pc.p2);
+        FloatRW  Hist = FloatRW(pc.p3);
+        FloatPtr Wc   = FloatPtr(pc.p4);
+
+        const uint kern = pc.kern;
+        const uint dil  = pc.dil;
+        const uint ring_len = (kern - 1u) * dil + 1u;
+
+        for (uint t = 0u; t < pc.B; ++t) {
+            const uint hpos = pc.hist_pos + t;
+            if (pc.update_state != 0u) {
+                const uint cslot = hpos % ring_len;
+                Hist.v[cslot * HC_DIM + ch] = Nrm.v[t * HC_DIM + ch];
+                float acc = 0.0;
+                for (uint k = 0u; k < kern; ++k) {
+                    const uint back = (kern - 1u - k) * dil;
+                    if (hpos >= back) {
+                        const uint slot = (hpos - back) % ring_len;
+                        acc += Wc.v[ch * kern + k] * Hist.v[slot * HC_DIM + ch];
+                    }
+                }
+                Res.v[t * HC_DIM + ch] += Gat.v[t * HC_DIM + ch] + silu_safe(acc);
+            } else {
+                // Spec verify read-only: never touch Hist!
+                float acc = 0.0;
+                for (uint k = 0u; k < kern; ++k) {
+                    const uint back = (kern - 1u - k) * dil;
+                    if (back <= t) {
+                        acc += Wc.v[ch * kern + k] * Nrm.v[(t - back) * HC_DIM + ch];
+                    } else if (hpos >= back) {
+                        const uint slot = (hpos - back) % ring_len;
+                        acc += Wc.v[ch * kern + k] * Hist.v[slot * HC_DIM + ch];
+                    }
+                }
+                Res.v[t * HC_DIM + ch] += Gat.v[t * HC_DIM + ch] + silu_safe(acc);
+            }
+        }
+    } else {
+        const uint ch = gl_WorkGroupID.x * 256u + gl_LocalInvocationID.x;
+        if (ch >= HC_DIM) return;
+        FloatPtr Nrm  = FloatPtr(pc.p0);
+        FloatRW  Hist = FloatRW(pc.p1);
+        const uint ring_len = (pc.kern - 1u) * pc.dil + 1u;
+        for (uint k = 0u; k < pc.B; ++k) {
+            const uint slot = (pc.hist_pos + k) % ring_len;
+            Hist.v[slot * HC_DIM + ch] = Nrm.v[k * HC_DIM + ch];
+        }
+    }
+}

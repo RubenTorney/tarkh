@@ -1,0 +1,223 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Tarkh v2.1 Sprint-3C Fused DeltaNet Conv1D + SiLU + Inline Per-Head L2-Norm(Q,K) + Beta/G + Spec Commit (BDA):
+//   mode=0 (fused conv_silu_l2norm_bg): wg_x = 32 (256 threads/WG -> c_dim=8192 channels, 2 heads of 128/WG!):
+//     - Exact causal conv1d (K=4, H_conv=3) on qkv_raw[B, 8192] -> SiLU(conv)
+//     - For wg_x < 16 (Q=[0..2048), K=[2048..4096)): FUSES exact per-head 128-dim L2-norm IN-REGISTER!
+//       Eliminates 30 dispatches + 30 GPU barriers + 60 global passes over Q & K per forward pass!
+//     - If update_state != 0: updates conv_state[dn_idx, 8192, 3] in-place
+//     - If update_state == 0: leaves conv_state untouched, saves raw qkv_raw -> spec_rec_conv[dn_idx],
+//                             saves L2-normed K -> spec_rec_kv[dn_idx, t, 0..2048),
+//                             and saves SiLU V  -> spec_rec_kv[dn_idx, t, 2048..6144)
+//     - Threads 0..31 of WG 0 also compute beta = sigmoid(b_raw) & g = ssm_a * softplus(a_raw + ssm_dt)
+//       into beta_out[B, 32] & g_out[B, 32] (and into spec_rec_ba[dn_idx] when update_state == 0!)
+//   mode=2 (conv_commit_all): wg_x = 32, wg_y = n_dn_layers (30):
+//     - Shifts conv_state[dn_idx] by n_acc (= pc.B) tokens from spec_rec_conv[dn_idx] across ALL 30 layers!
+//   Adreno 750 safe: strict subgroup & compile-time specialization hygiene.
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)           buffer FloatRW  { float v[]; };
+
+struct DnLayerDesc {
+    uint64_t wconv;          // float[8192 * 4]
+    uint64_t ssm_a;          // float[32] (-exp(A_log))
+    uint64_t ssm_dt;         // float[32]
+    uint64_t ssm_nw;         // float[128]
+    uint64_t conv_state;     // float[8192 * 3]
+    uint64_t spec_rec_conv;  // float[max_B * 8192]
+    uint64_t spec_rec_kv;    // float[max_B * (2048 + 4096)]
+    uint64_t spec_rec_ba;    // float[max_B * 2 * 32] (stores [beta(32), g(32)] per token!)
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer DnTablePtr {
+    DnLayerDesc d[];
+};
+
+layout(push_constant) uniform PC {
+    uvec2    dn_table;    // DnTablePtr
+    uvec2    qkv_raw;     // float[B, 8192]
+    uvec2    qkv_conv;    // float[B, 8192] (Q=[0..2048), K=[2048..4096), V=[4096..8192))
+    uvec2    ba_raw;      // float[B, 64] ([0..32)=b_raw, [32..64)=a_raw)
+    uvec2    beta_out;    // float[B, 32]
+    uvec2    g_out;       // float[B, 32]
+    uint     dn_idx;      // 0..29 (for mode 0)
+    uint     B;           // 1..8 (or n_acc for mode 2)
+    uint     mode;        // 0=fused conv+silu+l2norm+bg, 2=conv_commit_all
+    uint     update_state;// 0=spec read-only, 1=commit
+    float    rms_eps;     // 1e-6
+    uint     reserved;
+} pc;
+
+// Ping-pong subgroup reduction buffers (max 8 subgroups for WG=256, wave32/64/128)
+shared float s_sg0[16];
+shared float s_sg1[16];
+
+float silu_safe(float x) {
+    if (x < -80.0) return 0.0;
+    if (x >  80.0) return x;
+    return x / (1.0 + exp(-x));
+}
+
+float sigmoid_safe(float x) {
+    if (x < -80.0) return 0.0;
+    if (x >  80.0) return 1.0;
+    return 1.0 / (1.0 + exp(-x));
+}
+
+float softplus_safe(float x) {
+    if (x > 20.0) return x;
+    if (x < -20.0) return exp(x);
+    return log(1.0 + exp(x));
+}
+
+void main() {
+    const uint C_DIM  = 8192u;
+    const uint K_DIM  = 2048u;
+    const uint KV_DIM = 6144u;
+    const uint NV     = 32u;
+
+    if (pc.mode == 0u) {
+        const uint wgx = gl_WorkGroupID.x;
+        if (wgx >= 32u) return;
+        const uint tid = gl_LocalInvocationID.x;
+        const uint ch  = wgx * 256u + tid;
+        const DnLayerDesc desc = DnTablePtr(pc.dn_table).d[pc.dn_idx];
+
+        FloatPtr Raw  = FloatPtr(pc.qkv_raw);
+        FloatRW  Out  = FloatRW(pc.qkv_conv);
+        FloatPtr Wc   = FloatPtr(desc.wconv);
+        FloatRW  Cst  = FloatRW(desc.conv_state);
+        FloatRW  RecC = FloatRW(desc.spec_rec_conv);
+        FloatRW  RecV = FloatRW(desc.spec_rec_kv);
+
+        const float w0 = Wc.v[ch * 4u + 0u];
+        const float w1 = Wc.v[ch * 4u + 1u];
+        const float w2 = Wc.v[ch * 4u + 2u];
+        const float w3 = Wc.v[ch * 4u + 3u];
+
+        float h0 = Cst.v[ch * 3u + 0u];
+        float h1 = Cst.v[ch * 3u + 1u];
+        float h2 = Cst.v[ch * 3u + 2u];
+
+        if (wgx < 16u) {
+            // Q (wgx 0..7) and K (wgx 8..15): fused causal conv1d + SiLU + per-head 128-dim L2-norm!
+            // Uniform across entire workgroup -> 100% barrier-safe on wave32, wave64, wave128!
+            const uint sg       = gl_SubgroupID;
+            const uint lane     = gl_SubgroupInvocationID;
+            const uint nsg_half = max(1u, 128u / gl_SubgroupSize);
+            const uint sg_base  = (tid >> 7u) * nsg_half;
+            const bool is_k     = (wgx >= 8u);
+
+            for (uint t = 0u; t < pc.B; ++t) {
+                const float cur = Raw.v[t * C_DIM + ch];
+                if (pc.update_state == 0u) {
+                    RecC.v[t * C_DIM + ch] = cur;
+                }
+                const float acc = w0 * h0 + w1 * h1 + w2 * h2 + w3 * cur;
+                h0 = h1; h1 = h2; h2 = cur;
+                const float y = silu_safe(acc);
+
+                const float sq_sg = subgroupAdd(y * y);
+                if ((t & 1u) == 0u) {
+                    if (lane == 0u) s_sg0[sg] = sq_sg;
+                    barrier();
+                    float sq = 0.0;
+                    for (uint s = 0u; s < nsg_half; ++s) sq += s_sg0[sg_base + s];
+                    const float yn = y * (1.0 / sqrt(sq + pc.rms_eps));
+                    Out.v[t * C_DIM + ch] = yn;
+                    if (pc.update_state == 0u && is_k) {
+                        RecV.v[t * KV_DIM + (ch - K_DIM)] = yn;
+                    }
+                } else {
+                    if (lane == 0u) s_sg1[sg] = sq_sg;
+                    barrier();
+                    float sq = 0.0;
+                    for (uint s = 0u; s < nsg_half; ++s) sq += s_sg1[sg_base + s];
+                    const float yn = y * (1.0 / sqrt(sq + pc.rms_eps));
+                    Out.v[t * C_DIM + ch] = yn;
+                    if (pc.update_state == 0u && is_k) {
+                        RecV.v[t * KV_DIM + (ch - K_DIM)] = yn;
+                    }
+                }
+            }
+        } else {
+            // V (wgx 16..31): causal conv1d + SiLU only (ZERO barriers!)
+            for (uint t = 0u; t < pc.B; ++t) {
+                const float cur = Raw.v[t * C_DIM + ch];
+                if (pc.update_state == 0u) {
+                    RecC.v[t * C_DIM + ch] = cur;
+                }
+                const float acc = w0 * h0 + w1 * h1 + w2 * h2 + w3 * cur;
+                h0 = h1; h1 = h2; h2 = cur;
+                const float y = silu_safe(acc);
+                Out.v[t * C_DIM + ch] = y;
+                if (pc.update_state == 0u) {
+                    RecV.v[t * KV_DIM + K_DIM + (ch - 2u * K_DIM)] = y;
+                }
+            }
+        }
+
+        if (pc.update_state != 0u) {
+            Cst.v[ch * 3u + 0u] = h0;
+            Cst.v[ch * 3u + 1u] = h1;
+            Cst.v[ch * 3u + 2u] = h2;
+        }
+
+        // Threads 0..31 of WG 0 compute beta and g for all B tokens!
+        if (wgx == 0u && tid < NV) {
+            const uint hv = tid;
+            FloatPtr BaRaw = FloatPtr(pc.ba_raw);
+            FloatPtr SsmA  = FloatPtr(desc.ssm_a);
+            FloatPtr SsmDt = FloatPtr(desc.ssm_dt);
+            FloatRW  BOut  = FloatRW(pc.beta_out);
+            FloatRW  GOut  = FloatRW(pc.g_out);
+            FloatRW  RecBa = FloatRW(desc.spec_rec_ba);
+
+            const float a_coeff = SsmA.v[hv];
+            const float dt_b    = SsmDt.v[hv];
+            for (uint t = 0u; t < pc.B; ++t) {
+                const float bv = sigmoid_safe(BaRaw.v[t * 64u + hv]);
+                const float gv = a_coeff * softplus_safe(BaRaw.v[t * 64u + NV + hv] + dt_b);
+                BOut.v[t * NV + hv] = bv;
+                GOut.v[t * NV + hv] = gv;
+                if (pc.update_state == 0u) {
+                    RecBa.v[t * 64u + hv]      = bv;
+                    RecBa.v[t * 64u + NV + hv] = gv;
+                }
+            }
+        }
+    } else {
+        // mode=2: Batched 30-layer conv_state commit for n_acc = pc.B tokens!
+        const uint ch = gl_WorkGroupID.x * 256u + gl_LocalInvocationID.x;
+        const uint dn_i = gl_WorkGroupID.y;
+        if (ch >= C_DIM) return;
+        const DnLayerDesc desc = DnTablePtr(pc.dn_table).d[dn_i];
+        FloatRW  Cst  = FloatRW(desc.conv_state);
+        FloatPtr RecC = FloatPtr(desc.spec_rec_conv);
+
+        const uint n_acc = pc.B;
+        const uint take = min(n_acc, 3u);
+        const uint keep = 3u - take;
+        const uint k_start = n_acc - take;
+
+        float h[3];
+        h[0] = Cst.v[ch * 3u + 0u];
+        h[1] = Cst.v[ch * 3u + 1u];
+        h[2] = Cst.v[ch * 3u + 2u];
+
+        const float nh0 = (keep > 0u) ? h[take] : RecC.v[(k_start + 0u) * C_DIM + ch];
+        const float nh1 = (keep > 1u) ? h[take + 1u] : RecC.v[(k_start + (1u - keep)) * C_DIM + ch];
+        const float nh2 = RecC.v[(k_start + (2u - keep)) * C_DIM + ch];
+
+        Cst.v[ch * 3u + 0u] = nh0;
+        Cst.v[ch * 3u + 1u] = nh1;
+        Cst.v[ch * 3u + 2u] = nh2;
+    }
+}

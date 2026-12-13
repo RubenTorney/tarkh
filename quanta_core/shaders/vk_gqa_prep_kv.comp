@@ -1,0 +1,199 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_shuffle : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+
+// Tarkh v2.1 Sprint-3A GQA Q/K RMSNorm + Partial RoPE + Exact Q8_0 K / (Q8_0 or Q4_0) V Cache Write + Q8_0 Q Prep!
+// Exact 0-ULP match with kernels.hpp quantize_q8_0 / quantize_q4_0 & qwen4exp.hpp run_full_attn_step!
+// Architecture: nh=16, nkv=2, dh=256 (8 blocks of 32), nrot=64 (half=32).
+// Dispatch: wg_x = B * 18 (first B*2 WGs = KV heads (t, hk); next B*16 WGs = Q heads (t, h)).
+// local_size_x = 256 (1 thread per dim i in 0..255 -> 8 blocks of 32 aligned with subgroups!).
+
+layout(local_size_x = 256, local_size_y = 1, local_size_z = 1) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly  buffer FloatPtr { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4)           buffer FloatRW  { float v[]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer UintOut  { uint  v[]; };
+
+struct GqaLayerDesc {
+    uint64_t q_norm;  // float[256]
+    uint64_t k_norm;  // float[256]
+    uint64_t kv_kd;   // uint32[max_ctx * 2 * 4] (packHalf2x16 of 8 fp16 block scales per head)
+    uint64_t kv_kq;   // uint32[max_ctx * 2 * 64] (256 int8 per head)
+    uint64_t kv_vd;   // uint32[max_ctx * 2 * 4]
+    uint64_t kv_vq;   // uint32[max_ctx * 2 * 64] (Q8_0) or [max_ctx * 2 * 32] (Q4_0)
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer GqaTablePtr {
+    GqaLayerDesc g[];
+};
+
+layout(push_constant) uniform PC {
+    uvec2    gqa_table;
+    uvec2    rope_inv;   // float[32]
+    uvec2    q_full;     // float[B, 16 * 512] (each head: Q[0..255], gate[256..511])
+    uvec2    k_in;       // float[B, 2 * 256]
+    uvec2    v_in;       // float[B, 2 * 256]
+    uvec2    q_qd;       // float[B, 16, 8] (Q8_0 block scales * 1/sqrt(256))
+    uvec2    q_qq;       // uint32[B, 16, 64] (Q8_0 quantized Q)
+    uint     kv_idx;     // 0..9
+    uint     B;          // 1..8
+    uint     pos0;       // KV write start position
+    uint     rope_pos0;  // RoPE start position
+    uint     v_q4;       // 0=Q8_0 V, 1=Q4_0 V (k8v4)
+    float    rms_eps;    // 1e-6
+} pc;
+
+shared float s_vec[256];
+shared float s_sg[16];
+shared uint  s_d16[8];   // 8 fp16 block scales (packed as uint16 in low bits)
+
+void main() {
+    const uint tid = gl_LocalInvocationID.x; // 0..255
+    const uint sg  = gl_SubgroupID;
+    const uint nsg = 256u / gl_SubgroupSize;
+    const uint blk = tid >> 5u;  // 0..7 (block of 32)
+    const uint bi  = tid & 31u;  // 0..31 within block
+
+    const GqaLayerDesc desc = GqaTablePtr(pc.gqa_table).g[pc.kv_idx];
+    const uint wg = gl_WorkGroupID.x;
+    const uint n_kv_wgs = pc.B * 2u;
+    const bool is_kv = (wg < n_kv_wgs);
+
+    const uint t = is_kv ? (wg >> 1u) : ((wg - n_kv_wgs) >> 4u);
+    const uint h = is_kv ? (wg & 1u)  : ((wg - n_kv_wgs) & 15u);
+    if (t >= pc.B) return;
+
+    // 1. Load Q or K + RMSNorm(256)
+    float x = is_kv
+        ? FloatPtr(pc.k_in).v[(t * 2u + h) * 256u + tid]
+        : FloatPtr(pc.q_full).v[(t * 16u + h) * 512u + tid];
+
+    const float ss_sg = subgroupAdd(x * x);
+    if ((gl_SubgroupInvocationID == 0u)) s_sg[sg] = ss_sg;
+    barrier();
+    float ss = 0.0;
+    for (uint s = 0u; s < nsg; ++s) ss += s_sg[s];
+    const float inv_rms = 1.0 / sqrt(ss * (1.0 / 256.0) + pc.rms_eps);
+    const float wn = is_kv ? FloatPtr(desc.k_norm).v[tid] : FloatPtr(desc.q_norm).v[tid];
+    s_vec[tid] = (x * inv_rms) * wn;
+    barrier();
+
+    // 2. Partial RoPE (nrot=64, half=32)
+    float val = s_vec[tid];
+    if (tid < 32u) {
+        const float ang = float(pc.rope_pos0 + t) * FloatPtr(pc.rope_inv).v[tid];
+        const float c = cos(ang), s = sin(ang);
+        const float x0 = s_vec[tid];
+        const float x1 = s_vec[tid + 32u];
+        val = x0 * c - x1 * s;
+    } else if (tid < 64u) {
+        const uint idx = tid - 32u;
+        const float ang = float(pc.rope_pos0 + t) * FloatPtr(pc.rope_inv).v[idx];
+        const float c = cos(ang), s = sin(ang);
+        const float x0 = s_vec[idx];
+        const float x1 = s_vec[tid];
+        val = x0 * s + x1 * c;
+    }
+    s_vec[tid] = val;
+    barrier();
+
+    // 3. Exact per-block-32 Q8_0 quantization (works identically on wave32 AND wave64!)
+    // Compute block-32 amax using XOR shuffles of stride 1,2,4,8,16 (stays strictly inside each 32-elem block!)
+    float am = abs(val);
+    am = max(am, subgroupShuffleXor(am, 1u));
+    am = max(am, subgroupShuffleXor(am, 2u));
+    am = max(am, subgroupShuffleXor(am, 4u));
+    am = max(am, subgroupShuffleXor(am, 8u));
+    am = max(am, subgroupShuffleXor(am, 16u));
+
+    const float d  = am * (1.0 / 127.0);
+    const float id = (d != 0.0) ? (127.0 / am) : 0.0;
+    const uint q0 = uint(int(roundEven(clamp(val * id, -127.0, 127.0)))) & 0xFFu;
+    const uint q1 = subgroupShuffleXor(q0, 1u);
+    const uint q2 = subgroupShuffleXor(q0, 2u);
+    const uint q3 = subgroupShuffleXor(q0, 3u);
+    const uint packed_q4 = q0 | (q1 << 8u) | (q2 << 16u) | (q3 << 24u);
+
+    if (!is_kv) {
+        // Store Q8_0 Q into scratch q_qd / q_qq (scale already fp16-rounded * 1/sqrt(256) to match CPU 0-ULP!)
+        if ((tid & 3u) == 0u) {
+            UintOut(pc.q_qq).v[(t * 16u + h) * 64u + (tid >> 2u)] = packed_q4;
+        }
+        if (bi == 0u) {
+            const float d_fp16 = unpackHalf2x16(packHalf2x16(vec2(d, 0.0))).x;
+            FloatRW(pc.q_qd).v[(t * 16u + h) * 8u + blk] = d_fp16 * (1.0 / 16.0); // 1/sqrt(256) = 1/16
+        }
+        return;
+    }
+
+    // Store Q8_0 K into KV cache slot (pos0 + t, h)
+    const uint kv_slot = (pc.pos0 + t) * 2u + h;
+    if ((tid & 3u) == 0u) {
+        UintOut(desc.kv_kq).v[kv_slot * 64u + (tid >> 2u)] = packed_q4;
+    }
+    if (bi == 0u) {
+        s_d16[blk] = packHalf2x16(vec2(d, 0.0)) & 0xFFFFu;
+    }
+    barrier();
+    if (tid < 4u) {
+        UintOut(desc.kv_kd).v[kv_slot * 4u + tid] = s_d16[tid * 2u] | (s_d16[tid * 2u + 1u] << 16u);
+    }
+    barrier(); // prevent WAR hazard on s_d16 before V quantization overwrites it on Adreno 750!
+
+    // 4. Quantize & Store V into KV cache slot (pos0 + t, h): Q8_0 or Q4_0!
+    const float vv = FloatPtr(pc.v_in).v[(t * 2u + h) * 256u + tid];
+    if (pc.v_q4 == 0u) {
+        float vam = abs(vv);
+        vam = max(vam, subgroupShuffleXor(vam, 1u));
+        vam = max(vam, subgroupShuffleXor(vam, 2u));
+        vam = max(vam, subgroupShuffleXor(vam, 4u));
+        vam = max(vam, subgroupShuffleXor(vam, 8u));
+        vam = max(vam, subgroupShuffleXor(vam, 16u));
+        const float vd  = vam * (1.0 / 127.0);
+        const float vid = (vd != 0.0) ? (127.0 / vam) : 0.0;
+        const uint vq0 = uint(int(roundEven(clamp(vv * vid, -127.0, 127.0)))) & 0xFFu;
+        const uint vq1 = subgroupShuffleXor(vq0, 1u);
+        const uint vq2 = subgroupShuffleXor(vq0, 2u);
+        const uint vq3 = subgroupShuffleXor(vq0, 3u);
+        if ((tid & 3u) == 0u) {
+            UintOut(desc.kv_vq).v[kv_slot * 64u + (tid >> 2u)] = vq0 | (vq1 << 8u) | (vq2 << 16u) | (vq3 << 24u);
+        }
+        if (bi == 0u) s_d16[blk] = packHalf2x16(vec2(vd, 0.0)) & 0xFFFFu;
+        barrier();
+        if (tid < 4u) {
+            UintOut(desc.kv_vd).v[kv_slot * 4u + tid] = s_d16[tid * 2u] | (s_d16[tid * 2u + 1u] << 16u);
+        }
+    } else {
+        // Exact kernels.hpp quantize_q4_0: d = maxv / -8.0, qs[j] = (q[j]+8) | ((q[j+16]+8)<<4)
+        float vam = abs(vv);
+        float vmaxv = vv;
+        #define MAXV_STEP(STEP) { \
+            float oa = subgroupShuffleXor(vam, (STEP)); \
+            float ov = subgroupShuffleXor(vmaxv, (STEP)); \
+            if (oa > vam) { vam = oa; vmaxv = ov; } \
+        }
+        MAXV_STEP(1u) MAXV_STEP(2u) MAXV_STEP(4u) MAXV_STEP(8u) MAXV_STEP(16u)
+        #undef MAXV_STEP
+        const float vd  = vmaxv * (-0.125);
+        const float vid = (vd != 0.0) ? (1.0 / vd) : 0.0;
+        const uint q4_me = uint(clamp(int(roundEven(vv * vid)) + 8, 0, 15));
+        const uint q4_hi = subgroupShuffleXor(q4_me, 16u);
+        const uint byte_v = q4_me | (q4_hi << 4u); // valid for bi in 0..15!
+        const uint b1 = subgroupShuffleXor(byte_v, 1u);
+        const uint b2 = subgroupShuffleXor(byte_v, 2u);
+        const uint b3 = subgroupShuffleXor(byte_v, 3u);
+        if (bi < 16u && (bi & 3u) == 0u) {
+            UintOut(desc.kv_vq).v[kv_slot * 32u + blk * 4u + (bi >> 2u)] =
+                byte_v | (b1 << 8u) | (b2 << 16u) | (b3 << 24u);
+        }
+        if (bi == 0u) s_d16[blk] = packHalf2x16(vec2(vd, 0.0)) & 0xFFFFu;
+        barrier();
+        if (tid < 4u) {
+            UintOut(desc.kv_vd).v[kv_slot * 4u + tid] = s_d16[tid * 2u] | (s_d16[tid * 2u + 1u] << 16u);
+        }
+    }
+}
