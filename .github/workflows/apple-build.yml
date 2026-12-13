@@ -93,9 +93,13 @@ jobs:
               ref = runner_group.new_file("TarkhPeerBridge.swift")
               target.source_build_phase.add_file_reference(ref, true)
             end
+            proj.build_configurations.each do |cfg|
+              cfg.build_settings["EXCLUDED_ARCHS[sdk=iphonesimulator*]"] = "x86_64"
+            end
             target.build_configurations.each do |cfg|
               cfg.build_settings["IPHONEOS_DEPLOYMENT_TARGET"] = "16.0"
               cfg.build_settings["CODE_SIGN_ENTITLEMENTS"] = "Runner/Runner.entitlements"
+              cfg.build_settings["EXCLUDED_ARCHS[sdk=iphonesimulator*]"] = "x86_64"
             end
             proj.save
           '
@@ -162,10 +166,14 @@ jobs:
           end
 
           post_install do |installer|
+            installer.pods_project.build_configurations.each do |config|
+              config.build_settings['\''EXCLUDED_ARCHS[sdk=iphonesimulator*]'\''] = '\''x86_64'\''
+            end
             installer.pods_project.targets.each do |target|
               flutter_additional_ios_build_settings(target)
               target.build_configurations.each do |config|
                 config.build_settings['\''IPHONEOS_DEPLOYMENT_TARGET'\''] = '\''16.0'\''
+                config.build_settings['\''EXCLUDED_ARCHS[sdk=iphonesimulator*]'\''] = '\''x86_64'\''
               end
             end
           end
@@ -183,8 +191,22 @@ jobs:
                   if not m:
                       raise SystemExit("FATAL: target '\''Runner'\'' block not found in ios/Podfile")
                   txt = txt[:m.end()] + pod_line + "\n" + txt[m.end():]
+              if "EXCLUDED_ARCHS[sdk=iphonesimulator*]" not in txt:
+                  excl_block = """    target.build_configurations.each do |config|
+                config.build_settings['\''IPHONEOS_DEPLOYMENT_TARGET'\''] = '\''16.0'\''
+                config.build_settings['\''EXCLUDED_ARCHS[sdk=iphonesimulator*]'\''] = '\''x86_64'\''
+              end
+          """.replace("          ", "")
+                  txt = txt.replace(
+                      "flutter_additional_ios_build_settings(target)",
+                      "flutter_additional_ios_build_settings(target)\n" + excl_block,
+                  )
+                  txt = txt.replace(
+                      "post_install do |installer|",
+                      "post_install do |installer|\n  installer.pods_project.build_configurations.each do |c|\n    c.build_settings['\''EXCLUDED_ARCHS[sdk=iphonesimulator*]'\''] = '\''x86_64'\''\n  end",
+                  )
               podfile.write_text(txt, encoding="utf-8")
-              print("Updated ios/Podfile with QuantaCoreApple pod")
+              print("Updated ios/Podfile with QuantaCoreApple pod + arm64 simulator arch alignment")
           '
           (cd ios && pod install)
 
