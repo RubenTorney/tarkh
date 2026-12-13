@@ -3,7 +3,7 @@
 在 **树莓派 5（`8 GB` 或 `16 GB`，4 核 ARM Cortex-A76 `DOTPROD` @ `2.4 GHz`）** 上直接原生运行 **Tarkh v2.0** `.tarkh`（`TARKH001`，0% 专家剪枝，完整词表，**零开关自动启用 `TARKH-MFlashKV-Edge v2`**）——**Qwen4-35B-A3B（256E 零剪枝）**在 **`128K` 上下文下达 `7.96 t/s` JSON 且仅占 `70.6 MiB` KV 内存（`0` swap）**（Tarkh Desktop 实测 `pp 21.6 t/s`、`10.58 t/s` 总结），**MiniCPM5-15B-A2.5B** 持续推理高达 **`17.84 tok/s`**（Tarkh Desktop **`9.32 t/s` 平稳持续**）；也可将任意老款树莓派（低至 `512 MB` 的 Pi Zero 2 W）变成支持 **`256K` 远程上下文** 与 **桌面端干净退出清理** 的 **7×24 小时局域网 AI 工作区与 OpenAI 网关**。
 
 <p align="center">
-  <img src="../../../reports/v2/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Tarkh v2.0 树莓派 5 与 Galaxy S24 Ultra 多上下文性能基准" />
+  <img src="../../../reports/v2/i18n/zh-CN/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Tarkh v2.0 树莓派 5 与 Galaxy S24 Ultra 多上下文性能基准" />
 </p>
 
 ---
@@ -58,5 +58,9 @@ quanta_core --serve --host 127.0.0.1 --port 8080 \
 tarkh-desktop --host 0.0.0.0 --port 4173 --gateway-port 8081 \
   --mode quanta --backend http://127.0.0.1:8080 --no-open
 ```
+
+<p align="center">
+  <img src="../../assets/screenshots/i18n/desktop-zh-CN-live.png" width="90%" alt="Tarkh Desktop v2.0 运行于树莓派 5" />
+</p>
 
 若使用老款树莓派连接手机构建 USB-C / 蓝牙网关，运行：`./bin/install-raspberry-pi.sh --mode usb --host 0.0.0.0 --port 8080 --enable-systemd`。

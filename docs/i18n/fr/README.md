@@ -37,7 +37,7 @@
 **Tarkh v2.0** est un moteur d’inférence IA local C++20 open-source et sans dépendance (`quanta_core`) accompagné d’un écosystème multi-appareils construit autour du format natif **`.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)** — faisant tourner des modèles **35B MoE, 26,1B bouclés, 15B MoE et 4,17B denses (`0 %` prunés, vocabulaire complet exact)** 100 % hors-ligne sur **Android**, **iPhone (iOS Bêta)**, **Raspberry Pi 5 (`8 Go` & `16 Go`)** et **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**. *(**Tarkh CLI** interactif — **À venir (TBA)** dans une prochaine version.)*
 
 <p align="center">
-  <img src="../../../reports/v2/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Écosystème unifié d'inférence locale Tarkh v2.0 (Tarkh CLI — À venir)" /><br/>
+  <img src="../../../reports/v2/i18n/fr/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Écosystème unifié d'inférence locale Tarkh v2.0 (Tarkh CLI — À venir)" /><br/>
   <sub><i>Note : l'interface terminale <b>Tarkh CLI</b> présente sur le schéma est <b>À venir (TBA)</b> — volontairement reportée au-delà de la sortie initiale v2.0.</i></sub>
 </p>
 
@@ -73,7 +73,7 @@
   </tr>
   <tr>
     <td align="center" colspan="3">
-      <img src="../../assets/screenshots/desktop-live.png" width="92%" alt="Tarkh Desktop v2.0 en direct avec cockpit diagnostic" /><br/>
+      <img src="../../assets/screenshots/i18n/desktop-fr-live.png" width="92%" alt="Tarkh Desktop v2.0 en direct avec cockpit diagnostic (Français)" /><br/>
       <sub><b>Tarkh Desktop v2.0 (Rust pur · 1,7 Mio · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI — À venir (TBA)</i></sub>
     </td>
   </tr>
@@ -93,7 +93,7 @@
 > **Pourquoi Tarkh v2.0 livre uniquement la version complète `8,79 Gio` de `Qwen4-35B-A3B` (sans variante `S` 1-bit) :** Lors de notre audit qualité, une expérimentation `Qwen4-S` (`7,52 Gio`) compressant les experts froids en 1-bit a fait chuter `GSM8K` de `73,0 %` à `10,0 %` et a été mise en quarantaine pour la v2.0. Fidèle à notre règle **zéro régression qualité**, Tarkh v2.0 conserve 100 % des 256 experts en `TVQ2 + PV-Tuning` avec le **Quanta Hot-Expert RAM Pool** automatique (`0 %` de perte qualité) sur téléphones 12 Go et Pi 5, et recommande **`MiniCPM5-15B-A2.5B` (`4,04 Gio`)** comme champion MoE sur téléphones 8 Go. Une future variante compacte `S` en v2.1 visera `>=1,5 bpw` (`TVQ1.5`, protégeant code & maths) avec un seuil strict `GSM8K >= 70 %`.
 
 <p align="center">
-  <img src="../../../reports/v2/tarkh_v2_quantization_anatomy.svg" width="100%" alt="Anatomie de quantification mixte par rôle Tarkh v2.0" />
+  <img src="../../../reports/v2/i18n/fr/tarkh_v2_quantization_anatomy.svg" width="100%" alt="Anatomie de quantification mixte par rôle Tarkh v2.0" />
 </p>
 
 ---
@@ -103,7 +103,11 @@
 Toutes les variantes sont évaluées sur le même pack gelé (`sha256=e5a5ec12...`, `temp=0.0`, vocabulaire complet). Les benchmarks génératifs (`GSM8K`, `HumanEval`, `Tool-Calling 16 tâches`) de Tarkh v2.0 tournent directement sur le moteur natif C++20 `quanta_core`. Rapport complet & intervalles `± SE` : **[`docs/QUALITY-PAPER-v2.md`](../../QUALITY-PAPER-v2.md)** · Protocole : **[`benchmarks/QUALITY-PROTOCOL.md`](../../../benchmarks/QUALITY-PROTOCOL.md)**.
 
 <p align="center">
-  <img src="../../../reports/v2/tarkh_v2_pareto_quality_vs_size.svg" width="100%" alt="Frontière de Pareto Mobile Tarkh v2.0" />
+  <img src="../../../reports/v2/i18n/fr/tarkh_v2_pareto_quality_vs_size.svg" width="100%" alt="Frontière de Pareto Mobile Tarkh v2.0" />
+</p>
+
+<p align="center">
+  <img src="../../../reports/v2/i18n/fr/tarkh_v2_quality_paper_benchmarks.svg" width="100%" alt="Qualité multi-benchmarks Tarkh v2.0 face aux références BF16 et GGUF" />
 </p>
 
 | Famille | Variante | Taille active | MMLU (`1 140`) | Moy. 4-Bench | GSM8K (`200`) | HumanEval (`164`) | WT2 `60×512` PPL | **Tool-Calling (16)** |
@@ -125,12 +129,16 @@ Toutes les variantes sont évaluées sur le même pack gelé (`sha256=e5a5ec12..
 | Nanbeige4.3-3B | Communauté `Q3_K_M` *(compacte)* | `2,02 Gio` | `52,02 %` | `52,35 %` | `51,00 %` | `15,85 %` | `33,649`‡ | `14/16 (87,5 %)` |
 | **Nanbeige4.3-3B** | **`Tarkh v2.0` (`.tarkh`)** | **`1,65 Gio`** | **`42,72 %`** | **`48,89 %`** *(86,0 % BF16)* | **`35,00 %`** | **`15,24 %`** | **`37,931`**‡ | **`16/16 (100,0 %)`** |
 
+<p align="center">
+  <img src="../../../reports/v2/i18n/fr/tarkh_v2_quality_toolcalling_vs_gguf.svg" width="100%" alt="Tool-Calling multilingue en direct et taille Tarkh v2.0 face aux références" />
+</p>
+
 ---
 
 ## 3. Benchmarks matériels vérifiés (`Protocole Transparent v2.0` & Sessions réelles)
 
 <p align="center">
-  <img src="../../../reports/v2/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Benchmarks Tarkh v2.0 Galaxy S24 Ultra et Raspberry Pi 5" />
+  <img src="../../../reports/v2/i18n/fr/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Benchmarks Tarkh v2.0 Galaxy S24 Ultra et Raspberry Pi 5" />
 </p>
 
 ### A. Tableau consolidé 4 modèles sur Galaxy S24 Ultra (`12 Go`) — `TARKH-MFlashKV-Edge v2` (Zéro option)

@@ -3,7 +3,7 @@
 **Tarkh v2.0** transforme votre smartphone Android en **serveur d'inférence IA local compatible OpenAI, 100 % privé et sans cloud** (port boucle locale `:8080`, authentification Bearer par PC via **appairage USB-C 1-tap**, appels d'outils OpenAI natifs, **Lazy Vision `--mmproj` (`0 ms`/`0 Mio` au démarrage)**, **Quanta Hot-Expert RAM Pool** auto, **`TARKH-MFlashKV-Edge v2` automatique jusqu'à `256K` en contexte distant** et **Bundles Clé en Main 1-Clic** gérables depuis Tarkh Desktop via le pont USB-C) sur nos quatre champions **`.tarkh` (`TARKH001`)** non-prunés.
 
 <p align="center">
-  <img src="../../../reports/v2/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Architecture de continuité et serveur de calcul Tarkh v2.0 (Tarkh CLI — À venir)" /><br/>
+  <img src="../../../reports/v2/i18n/fr/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Architecture de continuité et serveur de calcul Tarkh v2.0 (Tarkh CLI — À venir)" /><br/>
   <sub><i>Note : <b>Tarkh CLI</b> est <b>À venir (TBA)</b> dans une version ultérieure.</i></sub>
 </p>
 
@@ -33,7 +33,7 @@ Dans Tarkh v2.0, `quanta_core` écoute strictement sur **`127.0.0.1:8080`** et i
 5. Appuyez sur **Autoriser** : un jeton Bearer 256 bits dédié à ce PC est généré automatiquement (révocable individuellement ou via **Tout révoquer** dans **Modèles → Connecter PC (USB-C)**).
 
 <p align="center">
-  <img src="../../assets/screenshots/desktop-live.png" width="90%" alt="Tarkh Desktop v2.0 connecté en USB-C" />
+  <img src="../../assets/screenshots/i18n/desktop-fr-live.png" width="90%" alt="Tarkh Desktop v2.0 connecté en USB-C (Français)" />
 </p>
 
 ---

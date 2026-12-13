@@ -1,269 +1,285 @@
 <p align="center">
-  <img src="../../../docs/screenshots/app-icon.png" width="88" alt="Tarkh 모노크롬 앱 아이콘" />
+  <img src="../../screenshots/app-icon.png" width="84" alt="Tarkh 모노크롬 앱 아이콘" />
 </p>
 
-<h1 align="center">Tarkh — 프라이빗 온디바이스 AI 추론 엔진, 모바일 앱, 데스크톱 및 Raspberry Pi 5</h1>
-
-<p align="center"><a href="../../../README.md">English</a> · <a href="../zh-CN/README.md">简体中文</a> · <a href="../zh-TW/README.md">繁體中文</a> · <a href="../ja/README.md">日本語</a> · <b>한국어</b> · <a href="../fr/README.md">Français</a> · <a href="../es/README.md">Español</a> · <a href="../pt/README.md">Português</a> · <a href="../ru/README.md">Русский</a> · <a href="../de/README.md">Deutsch</a> · <a href="../it/README.md">Italiano</a> · <a href="../vi/README.md">Tiếng Việt</a> · <a href="../id/README.md">Bahasa Indonesia</a> · <a href="../th/README.md">ไทย</a> · <a href="../hi/README.md">हिन्दी</a> · <a href="../ar/README.md">العربية</a></p>
+<h1 align="center">Tarkh v2.0 — 네이티브 온디바이스 AI 엔진, 모바일, 데스크톱 &amp; Raspberry Pi 5</h1>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Android%20APK-v1.3.0%20ARM64%20(19.9%20MB)-2D6A4F?style=for-the-badge&logo=android&logoColor=white" alt="Tarkh v1.3.1 Android APK 다운로드"/></a>
-  <a href="https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF"><img src="https://img.shields.io/badge/HF-Nanbeige4.3--3B%20Boost-111111?style=for-the-badge" alt="Nanbeige4.3-3B Tarkh Boost"/></a>
-  <a href="https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Tarkh%20Agent%20Gallery-111111?style=for-the-badge" alt="Tarkh Agent Mobile Gallery"/></a>
-  <a href="https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-Qwen4--35B--A3B%20(256E)-111111?style=for-the-badge" alt="Qwen4-35B-A3B 모바일 모델"/></a>
-  <a href="https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF"><img src="https://img.shields.io/badge/HF-MiniCPM5--15B%20(Hybrid8L)-111111?style=for-the-badge" alt="MiniCPM5-15B 모바일 모델"/></a>
-  <a href="https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile"><img src="https://img.shields.io/badge/HF-Inkling--2--Mini%20(128K)-111111?style=for-the-badge" alt="Inkling-2-Mini 모바일 모델"/></a>
+  <a href="../../../README.md">English</a> ·
+  <a href="../fr/README.md">Français</a> ·
+  <a href="../zh-CN/README.md">简体中文</a> ·
+  <a href="../zh-TW/README.md">繁體中文</a> ·
+  <a href="../ja/README.md">日本語</a> ·
+  <strong>한국어</strong> ·
+  <a href="../es/README.md">Español</a> ·
+  <a href="../pt/README.md">Português</a> ·
+  <a href="../ru/README.md">Русский</a> ·
+  <a href="../de/README.md">Deutsch</a> ·
+  <a href="../it/README.md">Italiano</a> ·
+  <a href="../vi/README.md">Tiếng Việt</a> ·
+  <a href="../id/README.md">Bahasa Indonesia</a> ·
+  <a href="../th/README.md">ไทย</a> ·
+  <a href="../hi/README.md">हिन्दी</a> ·
+  <a href="../ar/README.md">العربية</a>
 </p>
 
-**Tarkh `v1.3.1`**은 무의존성 C++20 ARM64 추론 엔진(`quanta_core/`, `2.2 MiB`), 스위스 모노크롬 스타일의 Android 앱(`quanta_app/`, `19.68 MB` 슬림 ARM64 APK), 무설치 내장 **USB-C Web UI**, **순수 Rust 기반 `tarkh-desktop`(`700–747 KB` 정적 바이너리)**, 그리고 **네이티브 Raspberry Pi 5(16 GB)** 가속을 하나로 통합한 완전 독립형 프라이빗 AI 생태계입니다. **4가지 네이티브 C++20 아키텍처**, 공식 Unsloth Dynamic 2.0을 앞서는 엄선된 **모바일 모델 갤러리**, **Vulkan KGSL 스왑 불가 UMA RAM 고정(`0.0 MiB` 스왑)**, **USB-C / Bluetooth Continuity**를 제공하며, **클라우드 호출도 API 키도 전혀 필요하지 않습니다**:
+<p align="center">
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.0-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Tarkh v2.0 Android APK 다운로드"/></a>
+  <a href="../../IOS-EXPERIMENTAL.md"><img src="https://img.shields.io/badge/iPhone%20%2F%20iOS-XCFramework%20Beta-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS 베타"/></a>
+  <a href="../../DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
+  <a href="../../ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-%EC%B6%94%ED%9B%84%20%EA%B3%B5%EA%B0%9C%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI — 추후 공개 (TBA)"/></a>
+  <a href="../../../benchmarks/PROTOCOL.md"><img src="https://img.shields.io/badge/Benchmarks-Transparent%20Protocol%20v2.0-2D6A4F?style=for-the-badge" alt="투명 벤치마크 프로토콜 v2.0"/></a>
+  <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20Downloads-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ 다운로드"/></a>
+</p>
 
-1. **`Nanbeige4.3-3B` (신규 네이티브 44레이어 루프 엔진 + Tarkh Boost)** — [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF): 프루닝 없는 `2.46 GiB` `Mobile-GSQ-Q4_0` + `469 MiB` 프리팩 DFlash2 block-8 드래프터(`0.01 s` 부팅, `0-ULP` 무손실)로 **매크로 평균 `80.42%`**(**Tool-Call `100%`**, **MBPP+ `84.2%`**, **GSM8K `87.3%`**)를 달성하며, Galaxy S24 Ultra에서 **`19.9 tok/s`**, Raspberry Pi 5에서 **`6.61 tok/s`**의 속도를 발휘합니다.
-2. **`Qwen4-35B-A3B` (0% 프루닝 `256E-Unpruned-v2` + 네이티브 Vision + Raspberry Pi 5 `v6.3` Turbo)** — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF): 순정 **12 GB Galaxy S24 Ultra**에서 라이브 품질 **`8.9 / 10`**(`6.06 GiB` Vulkan KGSL 고정 + `246 MiB` Dec-7 `SymQ2` MTP → Python **`10.91 tok/s`** / 코드 편집 **`15.08 tok/s`** `2.21×`)을 달성하고, **Raspberry Pi 5(16 GB)** 네이티브 환경에서는 **`15.20 tok/s` CLI / `14.41 tok/s` 실시간 SSE**(`v4` 대비 `+95%`, 스왑 `0`)를 기록하며, 네이티브 `quanta_core --mmproj` **Qwen4 Vision** 토글(`Fixes #6`)도 지원합니다.
-3. **`MiniCPM5-15B-A2.5B` (0% 프루닝 `160E-Hybrid8L-1KChat-v13PV`)** — [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF): `5.74 GiB` 가중치를 Vulkan KGSL RAM에 100% 고정(KLD `-31.0%`, **`8.8 / 10`**)하여 MSA-2 + `K8V4`를 통해 단문 **`24.13 tok/s`** · **`16K` 구간 `15.69 tok/s`**(`3.23×`) · **`32K` 구간 `12.84 tok/s`**를 달성합니다.
-4. **`Inkling-2-Mini` (`128K` RAM 상주 `Q4_0` KV)** — [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile): 컴팩트한 `3.17–3.27 GiB` 루프 MoE 모델(`B=1` 기준 `28.5 tok/s`, **`128K`에서도 디스크 스필 `0 MiB`로 `19.3 tok/s`**)과 선택형 1-pass LoRA Self-Speculative 팩(`89.5%–92.6%` 정확 수락률)을 제공합니다.
-5. **Tarkh 모바일 에이전트 갤러리 (학습된 5B 미만 모델 10종 이상)** — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF): Qwen3, Qwen3.5, Ministral-3, Granite-4.0, Phi-4-mini, Llama-3.2, Gemma-3, SmolLM3, LFM2.5 및 `Tarkh-Slides-0.8B`(오프라인 PPTX) 전반에 걸친 증류 및 QAT 학습 모바일 GGUF(`0.40–5.03 GB`)로, 동일하거나 더 작은 용량에서 공식 Unsloth Dynamic 2.0 대비 **`+11.6` ~ `+35.6` TPAI 점수**를 앞섭니다.
+> ***"주머니 속 스마트폰과 책상 위 컴퓨터에 프론티어급 로컬 지능을 — 외장 GPU도, 클라우드도, DGX B200도 필요 없습니다."***
+
+**Tarkh v2.0**은 외부 의존성이 전혀 없는 오픈소스 C++20 로컬 AI 추론 엔진(`quanta_core`)과 하드웨어 사전 패킹 단일 가중치 포맷 **`.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)** 기반 멀티 디바이스 생태계입니다. **전문가 프루닝 `0%`, 전체 어휘 정밀 로짓**을 유지하는 **35B MoE, 26.1B 루프 추론, 15B MoE, 4.17B 밀집 모델**을 **Android**, **iPhone (iOS 베타)**, **Raspberry Pi 5 (`8 GB` & `16 GB`)**, **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**에서 100% 오프라인으로 네이티브 실행합니다. *(대화형 **Tarkh CLI**는 향후 릴리스에서 **추후 공개 예정(TBA)**입니다.)*
 
 <p align="center">
-  <img src="../../archive/v1/reports/v13/tarkh_v13_release_highlights.svg" width="100%" alt="Tarkh v1.3.1 릴리스 주요 하이라이트" />
+  <img src="../../../reports/v2/i18n/ko/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 통합 로컬 추론 생태계 (Tarkh CLI — 추후 공개 예정)" /><br/>
+  <sub><i>참고: 생태계 개요에 표시된 대화형 <b>Tarkh CLI</b>는 <b>추후 공개 예정(TBA)</b>이며 v2.0 초기 릴리스 이후 업데이트로 제공됩니다.</i></sub>
 </p>
 
 ---
 
-## `v1.3.0`의 새로운 기능
+## Tarkh v2.0의 주요 신기능
 
-- **네이티브 `Nanbeige4.3-3B` 44레이어 루프 엔진(`quanta_core/nanbeige.hpp`) + Tarkh Boost**: `148× TileQ4_0_4r` NEON SDOT / `i8mm` 커널과 프리팩된 `DF2P` DFlash2 block-8 투기적 디코딩(`0.01 s` 부팅, `0-ULP` 무손실)을 탑재한 22×2 루프 Transformer(`44` 논리 레이어)를 네이티브 구현하여 Galaxy S24 Ultra에서 **`19.9 tok/s`**(`B=1` 대비 `3.67×`), Raspberry Pi 5에서 **`6.61 tok/s`**(`3.46×`)를 기록합니다.
-- **네이티브 Raspberry Pi 5(16 GB) 지원 및 `v6.3` Turbo 엔진**: 순정 Pi 5 ARM Cortex-A76(`2.4 GHz`)에서 블록 인터리브 DOTPROD 커널, Flat-6 MoE 라우팅, 3단계 지연 `lm_head`, 전체 서버 MTP 프롬프트 KV 동기화를 통해 `Qwen4-35B-A3B 256E-Unpruned`(`0%` 프루닝)가 CLI 최고 **`15.20 tok/s`** 및 실시간 HTTP SSE **`14.41 tok/s`**(`0.32 s` TTFT, MTP 수락률 `77.5%–87.5%`, 스왑 `0`)를 달성합니다. 원커맨드 설치 스크립트 [`bin/install-raspberry-pi.sh`](../../../bin/install-raspberry-pi.sh) 및 프리빌드 정적 musl `aarch64`(`684 KB`)·`armv7`(`659 KB`) 바이너리가 포함되어 있습니다.
-- **순수 Rust `tarkh-desktop v1.3.1`(`700 KB` 정적 Linux 바이너리, 외부 크레이트 제로)**: **실시간 `⚡ KV Cache %` 텔레메트리**, Think OFF 기본값, `@file` 컨텍스트 고정, 깔끔한 임시 폴더 워크스페이스 격리를 갖춘 3분할 스위스 모노크롬 데스크톱 워크스페이스 및 OpenAI 게이트웨이로, 스마트폰(USB-C / Bluetooth), Raspberry Pi 5 또는 로컬 `quanta_core`에 원클릭으로 연결됩니다.
-- **업그레이드된 내장 USB-C Web UI + 내장 모델 갤러리**: USB-C로 스마트폰을 PC에 연결하고 `http://127.0.0.1:8080/`을 열기만 하면 됩니다. 별도 설치 없이 둥근 플로팅 스위스 모노크롬 배너, 다크/라이트 전체 테마 전환, 브라우저에서 바로 모델을 확인·전환할 수 있는 **11개 모델 내장 갤러리**를 즉시 사용할 수 있습니다.
-- **간소화된 2모드 Tarkh Continuity(`[ Host | Client ]`)**: 두 대의 Android 기기(예: Galaxy S24 Ultra → Galaxy Tab)를 **Bluetooth Classic SPP / BLE**로 연결합니다. 배터리 소모가 적고 Wi-Fi 핫스팟 전력 낭비가 없으며, 비행기 탑승 모드에서도 동작합니다.
-- **`Qwen4-35B` 네이티브 Vision(`quanta_core/qwen4_vision.hpp`, `Fixes #6`)**: 27레이어 ViT `mmproj-Qwen4-35B-A3B-Q8_0.gguf`를 `quanta_core` 내부에 직접 내장했으며(Pi 5 이미지 인코딩 `2.93 s`), 입력창에서 원탭 Vision 눈 아이콘 토글을 제공합니다.
-- **Vulkan KGSL 스왑 불가 UMA RAM 고정(`--vk-lock`)**: 루팅되지 않은 Android 기기에서도 GPU 드라이버의 `HOST_CACHED` UMA 메모리에 `4.5–6.06 GiB`를 고정합니다(`VmSwap = 0.0 MiB`, 처리량 `+31.5%` ~ `+53.4%` 향상, TTFT `2.8×–4.5×` 단축).
-- **멀티턴 컨텍스트 및 웹 검색 기억 보존**: 후속 프롬프트에서도 불필요한 재검색 없이 웹 검색 사실, KV 프리픽스 체크포인트, 중단된 응답 턴을 그대로 유지합니다.
-- **Apple Silicon(macOS / iOS — *실험적 빌드 · 테스트 준비 완료*)**: 인프로세스 C-ABI(`QuantaCore.xcframework`)가 `macos-15` CI에서 4개 엔진(`Qwen4`, `MiniCPM5`, `Inkling-2`, `Nanbeige4.3`) 모두에 대해 컴파일 및 검증되었습니다. 자세한 내용은 [docs/IOS-EXPERIMENTAL.md](../../../docs/IOS-EXPERIMENTAL.md)를 참조하세요.
+- **단일 독립 네이티브 포맷 `.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)**: 하드웨어 사전 패킹 벡터 양자화 가중치(`TVQ2 / TVQ2.5 / TVQ3 / TVQ4`), `INT8` 임베딩, `BF16/FP32` 정밀 정규화 및 라우터, 토크나이저, 모델 설정을 단일 파일에 통합했습니다. 네이티브 `NEON / SDOT / i8mm` (ARM64), **Adreno 750 Vulkan 1.1 DP4A 하이브리드 프리필**(RAM 인식 자동 CPU/GPU 전환), `AVX2` (x86-64) 커널 모두 `0-ULP` 동등성 검증을 통과했습니다. 4개 챔피언 모두 **전문가 프루닝 `0%`** 및 **100% 전체 어휘 정밀 로짓**을 제공합니다. 자세한 내용은 [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md)를 참고하세요.
+- **자동 `TARKH-MFlashKV-Edge v2` (`Block-16 BinKV-Q4` + `4 KiB` 정렬 네이티브 `f2fs` / `APFS` 비연결 스필) — `256K`까지 설정 불필요**: 4개 챔피언과 Android, iOS, Raspberry Pi 5, Tarkh Desktop 전체에서 **100% 자동 활성화**됩니다. 신규 `MFlashKV`, `.kvcache` 저장/복원 상호운용, 절단/부분 복원 및 `128K` 전반에서 **`0-ULP` (`0.000000e+00`) 비트 정밀 동등성**을 입증했으며, **Vault-7 `6,146`토큰 Needle-in-a-Haystack**(`67%` 디스크 스필)에서 **`95.6×` 낮은 읽기 증폭**(`1,559.23 → 16.30 MiB`)으로 `AMBER-FALCON-9421`을 정확히 재현했습니다. `128K–256K` KV RAM을 **`-84.1%`~`-90.3%`** 절감하여 **12 GB 스마트폰 최초의 `256K` 35B MoE**(`Qwen4-35B`: `pp 49.9 / tg 11.2 t/s`, `260.9 MiB` vs `2,260 MiB`, **`-2.0 GiB` RAM**), **Galaxy S24 Ultra** `128K` `Qwen4-35B` **`pp 59.9 / tg 17.0 t/s`** (`170.5 MiB`), **Raspberry Pi 5 16 GB** **`7.96 t/s` JSON** (`70.6 MiB`, 스왑 `0`), `128K` `Nanbeige4.3-3B` **`-8.84 GiB` RAM**(`978.1 vs 10,032 MiB`)을 구현합니다. **Lazy Geometric KV**, 영구 `.kvcache`(`159 ms` S24 Ultra, `34.9 ms` Pi 5), **자동 압축(`80%` + `/compact`)**과 결합됩니다.
+- **자동 Quanta Hot-Expert RAM Pool & Qwen4 v2.0 런타임 부스트 (옵션 불필요, 품질 손실 0%)**: 메모리 제약 기기(`8–12 GB` Android/iPhone, `8 GB` Raspberry Pi 5)에서 `quanta_core`가 핫 MoE 전문가를 익명 RAM(`RssAnon`)에 자동 고정하고, 콜드 전문가는 페이지 캐시 오염 없는 `::pread()` 경로(Linux/Android `POSIX_FADV_DONTNEED`, iOS `F_NOCACHE` + `os_proc_available_memory()` 엄격한 Jetsam 안전 하한)로 스트리밍합니다. **20/80 work-stealing `ThreadPool`**, **병렬 `QD=6` `::pread()` 네이티브 `.tarkh` PLE RAM 캐시**, **EMNLP 2026 *"Watch Your Norms"* (Eq. 4) `token_alpha` 라우터 스케일링**(`GSM8K-50 = 94.0%`, `K=6`에서 `26/26` `100%` `TC16 + Math10`)과 결합되며, `>=16 GB` 기기에서는 오버헤드 없이 100% 전체 RAM 상주로 동작합니다. **CLI 플래그가 필요 없습니다.**
+- **원클릭 턴키 갤러리 번들 + Lazy Vision (부팅 `0 ms` / `0 MiB`)**: **Tarkh Mobile** 또는 **Tarkh Desktop / USB-C 원격 브리지**에서 원탭으로 완전한 번들을 설치합니다. **`Qwen4-35B-A3B` 원클릭 턴키 번들**은 본체(`8.79 GiB`) + `pread` PLE(`5.07 GiB`) + `DFLASH-2` ML-24K(`0.14 GiB`) + **Lazy Vision `mmproj` (`0.57 GiB`, 27계층 ViT)**를 포함하며 첫 이미지를 첨부하기 전까지 **부팅 지연 `0 ms`, 유휴 RAM `0 MiB`**를 유지합니다. 모든 4종 번들은 무손실 드래프터(`DFLASH-2` / `EAGLE-3`) 및 자동 **무손실 Prompt-Lookup**(`+38.0%` S24 Ultra, `+87.5%` Pi 5, `100%` 비트 동일)을 기본 제공합니다.
+- **웹 검색 & Deep Research Harness V2 (API 키 불필요, SSRF 강화)**: **개체 보존 쿼리 정제**, **엄격한 주제 기반 개발자/연구 소스 게이팅**(GitHub, Hacker News, arXiv는 관련 질의에만 호출), **질의 중심 Readability 전체 페이지 발췌 재순위화**, Android 및 Tarkh Desktop **네이티브 Deep Research 완료 알림**을 지원하는 연합 다중 검색(빠른 검색 `8`개 소스 / Deep Research `12–16`개 소스)을 제공합니다.
+- **Tarkh Desktop (`1.7 MiB` 순수 Rust) & 모바일 전면 개편 (16개 언어)**: **Linux, macOS, Windows, Raspberry Pi 5 (`8 GB` & `16 GB`)**용 무의존 순수 Rust 클라이언트, **원탭 USB-C 페어링**, **깔끔한 Desktop 종료**(고아 프로세스 0), **`256K` 원격 컨텍스트**, 실시간 진단 콕핏, Android **`ForegroundService`** 이어받기 다운로더, 네이티브 iOS `QuantaCore.xcframework` 베타, 간편한 **`에코 / 균형 / 최대`** 전력 프로필 및 **선택 참여형 커뮤니티 하드웨어 벤치마크(`hardware-bench.yml`)**를 지원합니다. *(대화형 **Tarkh CLI** — **추후 공개 예정(TBA)**.)*
 
 ---
 
-## 새로운 인터페이스 및 `1.0×` 실시간 구동 캡처
-
-### 1. 네이티브 Raspberry Pi 5(16 GB) — `Qwen4-35B-A3B`(`256E-Unpruned`, `0%` 프루닝) CLI `15.20 tok/s` / 실시간 SSE `14.41 tok/s`
-
-<p align="center">
-  <a href="../../../docs/screenshots/tarkh-pi5-qwen4-v6-live-1x.mp4">
-    <img src="../../../docs/screenshots/tarkh-pi5-qwen4-v6-preview.png" width="76%" alt="Raspberry Pi 5 16GB에서 0% 프루닝 Qwen4-35B-A3B를 14.41 tok/s로 실시간 스트리밍하는 화면 (1.0x 등배속, quanta_core v6.3)" />
-  </a><br/>
-  <sub><b>Raspberry Pi 5 (16 GB) · 1.0× 실시간 라이브 SSE</b> — <code>Qwen4-35B-A3B 256E-Unpruned</code> 서버 실시간 <code>14.41 tok/s</code> 스트리밍(TTFT <code>0.32 s</code>, MTP 수락률 <code>77.5%</code>, CLI 최고 <code>15.20 tok/s</code>, 스왑 <code>0</code>, <code>2400 MHz</code>) · <a href="../../../docs/screenshots/tarkh-pi5-qwen4-v6-live-1x.mp4">1.0× 텔레메트리 MP4 보기</a> · <a href="../../../docs/screenshots/tarkh-v13-launch-x-square.mp4">v1.3.0 전체 런칭 영상 보기</a></sub>
-</p>
-
-<p align="center">
-  <img src="../../archive/v1/reports/tarkh_v13_qwen4_pi5_v6_speed.svg" width="100%" alt="Raspberry Pi 5에서 0% 프루닝 Qwen4-35B-A3B의 quanta_core v4 대비 v6.3 속도 향상" />
-</p>
-
-### 2. 무설치 USB-C Web UI 및 내장 모델 갤러리 (스마트폰에서 직접 서빙)
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4"><img src="../../../docs/screenshots/v13-webui-usbc-light.png" width="100%" alt="둥근 플로팅 배너가 적용된 Tarkh v1.3.1 USB-C Web UI 라이트 모드" /></a><br/>
-      <sub><b>USB-C Web UI (라이트 모드)</b> — USB-C로 제공되는 무설치 브라우저 워크스페이스 · <a href="../../../docs/screenshots/tarkh-s24-usbc-webui-gallery-live-1x.mp4">1.0× 라이브 MP4 보기</a></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-webui-model-gallery.png" width="100%" alt="Tarkh v1.3.1 USB-C Web UI 내장 모델 갤러리" /><br/>
-      <sub><b>내장 Web 모델 갤러리</b> — PC 브라우저에서 Tarkh 모바일 모델을 바로 탐색하고 전환 (<a href="../../../docs/screenshots/v13-webui-usbc-dark.png">다크 모드 보기</a>)</sub>
-    </td>
-  </tr>
-</table>
-
-### 3. 순수 Rust `tarkh-desktop v1.3.1` (`700 KB` 정적 바이너리, `⚡ KV Cache %` 텔레메트리)
-
-<table>
-  <tr>
-    <td align="center" width="50%">
-      <a href="../../../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4"><img src="../../../docs/screenshots/v13-tarkh-desktop-light.png" width="100%" alt="KV Cache 텔레메트리가 표시된 Tarkh Desktop v1.3.0 라이트 모드" /></a><br/>
-      <sub><b>Tarkh Desktop (라이트 모드)</b> — 3분할 워크스페이스 + 실시간 <code>⚡ KV Cache %</code> · <a href="../../../docs/screenshots/tarkh-s24-usbc-desktop-live-1x.mp4">1.0× 라이브 MP4 보기</a></sub>
-    </td>
-    <td align="center" width="50%">
-      <img src="../../../docs/screenshots/v13-tarkh-desktop-dark.png" width="100%" alt="Tarkh Desktop v1.3.0 다크 모드" /><br/>
-      <sub><b>Tarkh Desktop (옵시디언 다크)</b> — 순수 Rust std, x86_64 <code>700 KB</code> / Pi 5 aarch64 <code>684 KB</code> (<a href="../../../tarkh_desktop/README.md">데스크톱 문서</a>)</sub>
-    </td>
-  </tr>
-</table>
-
-### 4. 신규 Tarkh Android 앱 UI (`19.68 MB` 슬림 ARM64 APK)
+## 라이브 스크린샷 갤러리 (v2.0)
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.1 Android 모델 허브 및 RAM 인식 갤러리" /><br/>
-      <sub><b>RAM 인식 모델 허브</b> — 6–24 GB 기기에 자동 맞춤 필터링 및 실시간 기능 배지 표시</sub>
+      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android 라이브 워크스페이스 (English)" /><br/>
+      <sub><b>모바일 라이브 (English)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="USB-C 및 Bluetooth를 통한 Tarkh v1.3.1 연산 공유" /><br/>
-      <sub><b>연산 공유 (USB-C &amp; BT)</b> — 원탭 OpenCode, Cline, Claude Code 및 Web UI 연결</sub>
+      <img src="../../assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android 라이브 워크스페이스 (简体中文)" /><br/>
+      <sub><b>모바일 라이브 (简体中文)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.1 옵시디언 다크 채팅 UI" /><br/>
-      <sub><b>옵시디언 다크 워크스페이스</b> — 오프라인 채팅, Vision 토글, PDF/PPTX 내보내기 및 Continuity</sub>
+      <img src="../../assets/screenshots/mobile-ja-live.png" width="100%" alt="Tarkh v2.0 Android 라이브 워크스페이스 (日本語)" /><br/>
+      <sub><b>모바일 라이브 (日本語)</b></sub>
     </td>
   </tr>
-</table>
-
----
-
-## `Nanbeige4.3-3B` Tarkh Boost — 품질 및 속도 벤치마크
-
-`quanta_core/nanbeige.hpp`에 네이티브 내장(`22×2 = 44` 루프 레이어, `TileQ4_0_4r` + `DF2P` DFlash2 block-8 드래프터, 프루닝 `0%`, `2.46 GiB`):
-
-<p align="center">
-  <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_boost_bench.svg" width="100%" alt="5개 벤치마크에서 Nanbeige4.3-3B Tarkh Boost와 공식 베이스 모델 비교" />
-</p>
-
-<table>
   <tr>
-    <td width="50%">
-      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_s24_speed.svg" width="100%" alt="Samsung Galaxy S24 Ultra에서 Nanbeige4.3-3B Tarkh Boost 속도 (19.9 tok/s)" />
-    </td>
-    <td width="50%">
-      <img src="../../archive/v1/reports/tarkh_v13_nanbeige43_pi5_speed.svg" width="100%" alt="Raspberry Pi 5에서 Nanbeige4.3-3B Tarkh Boost 속도 (6.61 tok/s)" />
+    <td align="center" colspan="3">
+      <img src="../../assets/screenshots/i18n/desktop-ko-live.png" width="92%" alt="Tarkh Desktop v2.0 라이브 워크스페이스 및 진단 콕핏 (한국어)" /><br/>
+      <sub><b>Tarkh Desktop v2.0 (순수 Rust · 1.7 MiB · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI — 추후 공개 예정 (TBA)</i></sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## Tarkh 모바일 에이전트 갤러리 vs. 공식 Unsloth Dynamic 2.0
+## 1. 동결된 Tarkh v2.0 챔피언 모델 4종
 
-[`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF)의 모든 경량 에이전트 모델은 Tarkh의 양자화 인식 증류 및 모델 수프(model-soup) 파이프라인으로 학습되었으며, 공식 Unsloth Dynamic 2.0 GGUF와 정면 비교 벤치마크되었습니다([`docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4`](../../../docs/screenshots/tarkh-v13-models-benchmark-showcase.mp4) 영상도 함께 확인해 보세요):
+4개 챔피언 모두 **전문가 프루닝 `0%`**, **100% 전체 어휘 정밀 로짓**(손실형 어휘 절삭 없음), 통합 **`TARKH001` (`TVQ + PV-Tuning`)** 가중치를 사용합니다:
+
+| 플래그십 모델 | 아키텍처 | 원클릭 턴키 번들 | 유효 bpw | 동반 드래프터 | BF16 대비 6-도메인 충실도 | **라이브 도구 호출 (16종)** | Hugging Face v2 |
+|---|---|---|---:|---|---:|---:|---|
+| **`Qwen4-35B-A3B`** | 35.0B MoE (`256E`, 프루닝 0%) | **`8.79 GiB`** `.tarkh` + `5.07 GiB` `pread` PLE + `0.14 GiB` `DFLASH-2` + **`0.57 GiB` Lazy Vision `mmproj`** | `2.15` | `DFLASH-2` 5L ML-24K (`0.14 GiB`) | `KL 0.2769` · `Top-1 82.3%` · `ΔPPL +3.71%` | **`15/16 (93.8%)`** *(`UD-IQ2_XXS` 21.79 GiB와 동등)* | [`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2) |
+| **`Inkling-2-Mini`** | 26.1B 3-Loop 48L (정밀 `K=8`) | **`6.63 GiB`** `.tarkh` + `0.21 GiB` `DFLASH-2` | `2.18` | `DFLASH-2` 5L 16K (`0.21 GiB`) | `KL 0.1353` · `Top-1 88.1%` · `0% JSON flip` | **`14/16 (87.5%)`** *(`UD-IQ2_XXS` 7.90 GiB 12/16 상회)* | [`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2) |
+| **`MiniCPM5-15B-A2.5B`** | 15.0B MoE (`160E`, top-16, 프루닝 0%) | **`4.04 GiB`** `.tarkh` + `0.03 GiB` `EAGLE-3` | `2.31` | `EAGLE-3` Tree-5 (`0.03 GiB`) | `KL 0.2300` · `Top-1 83.7%` · `ΔPPL +7.35%` | **`12/16 (75.0%)`** *(`IQ2_M` 5.41 GiB와 동등; `92.3%` JSON, `100%` 기권)* | [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2) |
+| **`Nanbeige4.3-3B`** | 4.17B 2-Loop 44L 밀집 | **`1.65 GiB`** `.tarkh` + `0.26 GiB` `DFLASH-2` | `3.40` | `DFLASH-2` 3L 16K (`0.26 GiB`) | `ΔPPL +0.79%` · `KL 0.4373` | **`16/16 (100.0%)`** *(`BF16` & `Q4_K_M`: 15/16)* | [`RTorney/Nanbeige4.3-3B-Tarkh-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2) |
+
+> **Tarkh v2.0이 손실형 1비트 `S` 변형 대신 풀-TVQ `8.79 GiB` `Qwen4-35B-A3B`를 제공하는 이유:** 내부 품질 감사에서 콜드 전문가를 1비트로 압축한 `Qwen4-S`(`7.52 GiB`) 실험은 `GSM8K`가 `73.0%`에서 `10.0%`로 급락하여 v2.0에서 즉시 제외되었습니다. 품질 타협 없이 Tarkh v2.0은 12 GB 스마트폰과 8–16 GB Pi 5에 자동 **Quanta Hot-Expert RAM Pool**(품질 손실 `0%`)과 결합된 단일 **`8.79 GiB` `TVQ2 + PV-Tuning`** Qwen4 빌드를 제공하며, 8 GB 스마트폰에는 **`MiniCPM5-15B-A2.5B` (`4.04 GiB`)**를 권장합니다. 코드/수학 전문가를 보호하는 품질 게이트 통과형 경량 `S` 변형(`>=1.5 bpw` `TVQ1.5`)은 v2.1 목표입니다. 자세한 내용은 [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md)를 참고하세요.
+
+### 역할별 혼합 정밀도 양자화 구조
+
+텐서 역할마다 민감도가 다르므로 Tarkh v2.0은 각 역할에 정밀도를 명시적으로 배분하며, 모든 수치는 `TARKH001` 파일 헤더에서 직접 공개됩니다:
 
 <p align="center">
-  <img src="../../archive/v1/reports/tarkh_vs_unsloth_pareto_frontier.svg" width="100%" alt="Tarkh 모바일 에이전트 갤러리와 공식 Unsloth Dynamic 2.0 파레토 프론티어 비교" />
+  <img src="../../../reports/v2/i18n/ko/tarkh_v2_quantization_anatomy.svg" width="100%" alt="Tarkh v2.0 역할별 혼합 정밀도 양자화 구조" />
 </p>
 
-<table>
-  <tr>
-    <td width="50%">
-      <img src="../../archive/v1/reports/tarkh_vs_unsloth_head2head_bars.svg" width="100%" alt="Unsloth Dynamic 2.0 대비 일대일 벤치마크 점수 막대 그래프" />
-    </td>
-    <td width="50%">
-      <img src="../../archive/v1/reports/tarkh_cross_architecture_proof.svg" width="100%" alt="10개 모델 패밀리 전반에 걸친 크로스 아키텍처 검증" />
-    </td>
-  </tr>
-</table>
+---
+
+## 2. 신뢰 기준 대비 다중 벤치마크 품질, 파레토 프론티어 & 도구 호출
+
+> **평가 철학:** 목표는 Unsloth, Bartowski 또는 llama.cpp를 "이기는" 것이 아닙니다. 완전 정밀 **BF16 / Q8_0** 체크포인트와 검증된 커뮤니티 GGUF(**Unsloth Dynamic `UD-Q4_K_M` / `UD-IQ2_XXS`**, **Bartowski `IQ2_M`**, 공식 **`Q4_K_M` / `Q3_K_M`**)를 동일한 고정 결정론 팩(`seed=42`, `sha256=e5a5ec12...`)의 **신뢰 품질 기준**으로 삼아, 스마트폰과 Raspberry Pi RAM 한계 내에서 Tarkh v2.0이 얼마나 충실도를 보존하는지 투명하게 공개합니다. 전체 논문 및 `± SE` 표: **[docs/QUALITY-PAPER-v2.md](../../QUALITY-PAPER-v2.md)** · 오픈 재현 하네스: **[benchmarks/QUALITY-PROTOCOL.md](../../../benchmarks/QUALITY-PROTOCOL.md)**.
 
 <p align="center">
-  <img src="../../archive/v1/reports/tarkh_slides_2b_benchmark.svg" width="78%" alt="Tarkh-Slides 오프라인 엔터프라이즈 PPTX 모델 벤치마크" />
-</p>
-
----
-
-## 모델 라인업 (Hugging Face와 100% 일치)
-
-### 1. `Nanbeige4.3-3B` (루프 44L) — [`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF) *(`v1.3.0` 신규)*
-
-| 아티팩트 (HF 배포 중) | 용량 | 프루닝 | 5종 벤치 품질 (`Macro` / `Tool-Call` / `MBPP+`) | Galaxy S24 Ultra (`--vk-lock`) | Raspberry Pi 5 (16 GB) |
-|---|---:|---:|---:|---:|---:|
-| [**`Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf`**](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf) | **`2.46 GiB`** | **`0%`** (`44L`) | **`80.42%`** / **`100%`** / **`84.2%`** | **`19.9 tok/s`** *(+DFlash2, `3.67×`)* | **`6.61 tok/s`** *(+DFlash2, `3.46×`)* |
-| [**`nanbeige43-dflash2-q4.pack`**](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/nanbeige43-dflash2-q4.pack) | **`469 MiB`** | — | **100% `0-ULP` 무손실** | `0.01 s` 부팅 · `acc 66–77%` | `0.01 s` 부팅 · `520 ms` 검증 |
-
----
-
-### 2. `Qwen4-35B-A3B` — [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF)
-
-35B 하이브리드 MoE + Gated DeltaNet + Flash 스트리밍 PLE(1억 6천만 행 n-gram 테이블이 RAM `0 MiB` 점유) + 네이티브 Dec-7 MTP / DFlash2 / 네이티브 Vision(`quanta_core/qwen4_vision.hpp`):
-
-| 모델 / 동반 파일 (HF 배포 중) | 디스크 / 활성 RAM | 프루닝 | 품질 (`Live` / `Blind PPL`) | S24 Ultra (`quanta_core v1.3.0`) | Raspberry Pi 5 (`v6.3` Turbo) |
-|---|---:|---:|---:|---:|---:|
-| [**`256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf) | `15.42` / **`6.06 GiB`** *(`--vk-lock`)* | **`0%`** (`256E`) | **`8.9 / 10`** *(0% 프루닝)* | **`10.91`** Python · **`15.08`** 편집 (`2.21×`) | **`15.20 tok/s`** CLI · **`14.41`** 라이브 SSE (`0` 스왑) |
-| [**`96E-BF16-BalREAP-Q4Core-SymQ2-PerBlockPV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-BF16-BalREAP-Q4Core-SymQ2-PerBlockPV.gguf) | `10.10` / **`4.54 GiB`** *(`--vk-lock`)* | `62.5%` (`96E`) | `EN 12.29` / `ML-6 15.31` | **`18.8–20.9`** `B=1` · **`15.0` @ `64K`** | 8–16 GB ARM64 지원 |
-| [**`96E-Turbo-Q4Core-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-96E-Turbo-Q4Core-Q2-PV.gguf) | `10.10` / **`4.74 GiB`** | `62.5%` (`96E`) | `12.78` / `0.850` | **`21.3`** `B=1` · **`30.7`** Suf32 · **`58.0`** `pp` | **`13.10 tok/s`** (`+MTP`, `3.53 GiB` RAM) |
-| [**`128E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-128E-Q2-PV.gguf) / [**`256E-Q2-PV.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Q2-PV.gguf) | `11.92` / `21.63 GiB` | `50%` / `0%` | `10.91` / **`9.71`** | 16 GB 스마트폰 / GPU / Apple Silicon | RTX 3090에서 `132.6–168.0 tok/s` |
-| [**`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40Core-SymQ2-Stripped.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40Core-SymQ2-Stripped.gguf) | **`245.7 MiB`** | — | **100% 비트 일치** | **`10.91`** Python · **`15.08`** 편집 (`-218 MiB`) | 권장 모바일 MTP 드래프터 |
-| [**`mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf) / [**`Q4K`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q4K-Stripped.gguf) | `462` / `464 MiB` | — | **100% 비트 일치** | `1.92×` CPU | Pi 5 **`15.20 tok/s`** (`87.5%` 수락 · `23.6 ms` 드래프트) |
-| [**`mmproj-Qwen4-35B-A3B-Q8_0.gguf`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf) / [**`qwen4-dflash2-q4.pack`**](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/qwen4-dflash2-q4.pack) | `586` / `212 MiB` | — | 네이티브 Vision / DF2 | 원탭 Vision (`Fixes #6`) · `2.02×` DF2 | Pi 5 256×256 ViT 인코딩 **`2.93 s`** |
-
----
-
-### 3. `MiniCPM5-15B-A2.5B` — [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF)
-
-| 모델 / 동반 파일 (HF 배포 중) | 용량 / 활성 RAM | 프루닝 / `K` | 블라인드 KLD | S24 Ultra 단문 / `16K` / `32K` (`0` 스왑) | 라이브 품질 | 대상 기기 |
-|---|---:|---:|---:|---:|---:|---|
-| [**`160E-Hybrid8L-1KChat-v13PV.gguf`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf) | **`5.74 GiB`** *(`5.88` `--vk-lock`)* | **`0%`** (`160E`, `K=16`) | **`0.2332`** *(`-31%`)* | **`24.13`** / **`15.69`** / **`12.84 tok/s`** | **`8.8 / 10`** | **12 GB 플래그십 — 코딩 & `32K` 챔피언** |
-| [**`160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid4L-Q4Core-Q2SymExp-PV.gguf) | **`5.10 GiB`** | **`0%`** (`160E`, `K=16`) | `0.3380` | **`27.5–29.5`** / **`25.5`** / **`23.9 tok/s`** | **`8.1 / 10`** | **12 GB 스마트폰 — 순수 최고 속도** |
-| [**`MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8-v2.safetensors`**](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8-v2.safetensors) | `32.5 MiB` | — | 룩어헤드 | 2레이어 엑스퍼트 프리페처 | 무손실 | 선택형 스트리밍 프리페처 |
-
----
-
-### 4. `Inkling-2-Mini` — [`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile)
-
-| 모델 / 동반 파일 (HF 배포 중) | 용량 | 프루닝 / `K` | 블라인드 KLD / Top-1 | S24 Ultra `4K` (`B=1` / `pp256`) | S24 Ultra `128K` (`0` 스필) | 대상 기기 |
-|---|---:|---:|---:|---:|---:|---|
-| [**`Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Turbo-48E-AllQ2Core-K4-PV2.gguf) | **`3.17 GiB`** | `62.5%` (`48E`, `K=4`) | `0.597` / `70.9%` | **`28.5`** / **`36.1 tok/s`** | **`19.3 tok/s`** *(여유 `5.18 GiB`)* | **6–12 GB 스마트폰 (`128K` 최고 속도)** |
-| [**`Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-v3-Mobile-48E-PureQ2-Q4-K4-PV2.gguf) | **`3.27 GiB`** | `62.5%` (`48E`, `K=4`) | **`0.483`** / **`74.1%`** | **`24.3`** / **`37.1 tok/s`** | **`16.2 tok/s`** *(여유 `4.97 GiB`)* | **8–12 GB 스마트폰 (컴팩트 고품질)** |
-| [**`Tarkh-Prism-Max-K6.gguf`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf) | **`7.26 GiB`** | **`0%`** (`128E`, `K=6`) | **`0.098`** / **`89.6%`** | RTX 3090에서 `61.7 tok/s` | *16 GB+ 전용* | **16 GB+ 스마트폰, Pi 5, 데스크톱 GPU** |
-| [**`inkling-selfspec-p1-q8.pack`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/inkling-selfspec-p1-q8.pack) / [**`q4.pack`**](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/inkling-selfspec-p1-q4.pack) | `31.3` / `16.6 MiB` | — | **100% 무손실** (`@tarat_211`) | CPU **`89.5%–92.6%`** 수락 · S24U **`83.5%`** | 비트 정밀 SWA KV 롤백 | 선택형 `--self-spec-lora` |
-
----
-
-### 5. 엄선된 5B 미만 모바일 에이전트 갤러리 — [`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) *(`v1.3.0` 신규)*
-
-| 모델 (Tarkh 모델 허브 및 USB-C Web 갤러리 내 원탭 설치) | 용량 | Unsloth Dynamic 2.0 대비 주요 점수 | RAM 등급 |
-|---|---:|---|---:|
-| **`Qwen3-0.6B · Tarkh Ultra-Hybrid`** (`Q4_K_M`) | `0.40 GB` | **`68.8 TPAI`** (Unsloth 0.6B 대비 `+35.6` — Unsloth 2B까지 능가!) · S24U `62 tok/s` | `4–6 GB` |
-| **`Tarkh-Slides-0.8B (PPTX)`** (`Q4_0`) | `0.50 GB` | **`89.2 / 100`** Eval-20 (`98.5` FR) · S24U `47.9 tok/s` | `4–6 GB` |
-| **`LFM2.5-1.2B · Tarkh DistillV4`** (`Q4_0`) | `0.70 GB` | **`70.4 TPAI`** · S24U `37 tok/s` | `4–6 GB` |
-| **`Qwen3-1.7B · Tarkh Ultra-Hybrid`** (`RCO-0.9G` / `Q4_0`) | `0.84–1.05 GB` | **`74.5–80.2 TPAI`** · S24U `22 tok/s` | `6 GB` |
-| **`Qwen3.5-2B · Tarkh Omega`** (`Q4_K_M`) | `1.29 GB` | **`76.3 TPAI`** · 컴팩트 하이브리드 에이전트 | `6–8 GB` |
-| **`SmolLM3-3B` / `Llama-3.2-3B` / `Granite-4.0-Micro` · DistillV5** | `1.81–2.10 GB` | **`79.1–87.0 TPAI`** (Unsloth 대비 `+11.6` ~ `+26.2`) | `8 GB` |
-| **`Ministral-3-3B · Tarkh DistillV5`** (`Q4_K_M`) | `2.15 GB` | **`94.0 TPAI`** · `PPL 8.07` | `8 GB` |
-| **`Qwen3-4B · Tarkh Apex RCO`** (`Q4_0`) | `2.30 GB` | **`95.5 TPAI`** (Unsloth 대비 `+13.4`) | `8–12 GB` |
-| **`Qwen3.5-4B · Tarkh QAT-V5`** / **`Phi-4-mini`** / **`Gemma-3-4B`** | `2.49–2.55 GB` | **`77.6–94.8 TPAI`** · HumanEval `90%` (`Phi-4-mini`) | `8–12 GB` |
-| **`Qwen3-8B · Tarkh DistillV5`** (`Q4_K_M`) | `5.03 GB` | **`93.2 TPAI`** · `PPL 7.84` | `12 GB` |
-
----
-
-## Continuity 및 연산 아키텍처 (USB-C · Bluetooth · Raspberry Pi 5 · Tarkh Desktop)
-
-<p align="center">
-  <img src="../../archive/v1/reports/tarkh_v13_continuity_architecture.svg" width="100%" alt="Tarkh v1.3.1 Continuity 아키텍처 — USB-C Web UI, Bluetooth 태블릿 페어링, Tarkh Desktop 및 Raspberry Pi 5" />
+  <img src="../../../reports/v2/i18n/ko/tarkh_v2_pareto_quality_vs_size.svg" width="100%" alt="Tarkh v2.0 모바일 파레토 프론티어: 활성 메모리 대비 4종 벤치마크 품질" />
 </p>
 
 <p align="center">
-  <img src="../../archive/v1/reports/v13/tarkh_v13_msa2_qsa_long_context.svg" width="100%" alt="Samsung Galaxy S24 Ultra에서 Tarkh v1.3.1 MSA-2 및 QSA 장문 컨텍스트 확장성" />
+  <img src="../../../reports/v2/i18n/ko/tarkh_v2_quality_paper_benchmarks.svg" width="100%" alt="Tarkh v2.0 BF16 및 커뮤니티 GGUF 대비 다중 벤치마크 품질" />
 </p>
 
-- **전체 앱 사용자 가이드**: [docs/APP-GUIDE.md](./APP-GUIDE.md)
-- **컴퓨트 서버 (USB-C Web UI, Bluetooth RFCOMM, OpenCode / Claude Code / Cline)**: [docs/USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md)
-- **Raspberry Pi 5 / Linux ARM64 (네이티브 `15.20 tok/s` Qwen4 + `6.61 tok/s` Nanbeige + 게이트웨이)**: [docs/RASPBERRY-PI.md](./RASPBERRY-PI.md)
-- **순수 Rust 헤비 클라이언트 (`tarkh-desktop`)**: [tarkh_desktop/README.md](../../../tarkh_desktop/README.md)
-- **Apple Silicon (iOS / iPadOS / macOS — *실험적 빌드 · 테스트 준비 완료*)**: [docs/IOS-EXPERIMENTAL.md](../../../docs/IOS-EXPERIMENTAL.md)
+### 종합 품질 요약 (`고정 팩 seed=42`, `temp=0.0`, 전체 어휘 정밀)
+
+Tarkh v2.0의 생성형 과제(`GSM8K`, `HumanEval`, `16종 도구 호출`)는 동결된 `.tarkh` 파일을 읽는 실제 C++20 **`quanta_core`** 런타임에서 직접 실행되었습니다:
+
+| 모델군 | 변형 | 활성 크기 | MMLU (`1,140`) | 4-Bench 평균 | GSM8K (`200`) | HumanEval (`164`) | WT2 `60×512` PPL | **16종 도구 호출** |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **Qwen4-35B-A3B** | BF16 / `Q8_0` *(상한)* | `55.87 GiB` | `81.49%` | `74.18%` | `91.00%` | `84.76%` | `7.175` | — |
+| Qwen4-35B-A3B | Unsloth `UD-Q4_K_M` *(기준)* | `32.77 GiB` | `81.75%` | `74.75%` | `89.50%` | `86.59%` | `7.166` | `16/16 (100.0%)` |
+| Qwen4-35B-A3B | Unsloth `UD-IQ2_XXS` *(소형 기준)* | `21.79 GiB` | `81.49%` | `73.68%` | `89.50%` | `81.71%` | `6.744`† | `15/16 (93.8%)` |
+| **Qwen4-35B-A3B** | **`Tarkh v2.0` (`.tarkh`)** | **`8.79 GiB*`** | **`76.32%`** | **`71.72%`** *(BF16의 96.7%)* | **`73.00%`** | **`50.61%`** | **`8.111`** | **`15/16 (93.8%)`** |
+| **Inkling-2-Mini** | BF16 / `UD-Q8_K_XL` *(상한)* | `21.30 GiB` | `80.26%` | `74.96%` | `90.50%` | `63.41%` | `7.212` | — |
+| Inkling-2-Mini | Unsloth `UD-Q4_K_M` *(기준)* | `15.47 GiB` | `80.53%` | `75.04%` | `90.00%` | `67.07%` | `7.224` | `15/16 (93.8%)` |
+| Inkling-2-Mini | Unsloth `UD-IQ2_XXS` *(소형 기준)* | `7.90 GiB` | `78.77%` | `73.03%` | `90.00%` | `57.93%` | `7.742` | `12/16 (75.0%)` |
+| **Inkling-2-Mini** | **`Tarkh v2.0` (`.tarkh`)** | **`6.63 GiB`** | **`73.60%`** | **`69.54%`** *(BF16의 92.8%)* | **`76.50%`** | **`57.93%`** | **`9.033`** | **`14/16 (87.5%)`** |
+| **MiniCPM5-15B** | 공식 `BF16` *(상한)* | `27.97 GiB` | `77.46%` | `68.80%` | `83.00%` | `76.83%` | `9.664` | — |
+| MiniCPM5-15B | 공식 `Q4_K_M` *(기준)* | `8.49 GiB` | `78.33%` | `69.02%` | `81.50%` | `75.00%` | `9.668` | `14/16 (87.5%)` |
+| MiniCPM5-15B | Bartowski `IQ2_M` *(소형 기준)* | `5.41 GiB` | `75.09%` | `65.90%` | `73.50%` | `71.95%` | `10.859` | `12/16 (75.0%)` |
+| **MiniCPM5-15B** | **`Tarkh v2.0` (`.tarkh`)** | **`4.04 GiB`** | **`69.21%`** | **`63.66%`** *(BF16의 92.5%)* | **`68.00%`** | **`53.05%`** | **`12.871`** | **`12/16 (75.0%)`** |
+| **Nanbeige4.3-3B** | 공식 `BF16` *(상한)* | `7.77 GiB` | `59.74%` | `56.82%` | `67.00%` | `15.85%` | `34.987`‡ | `15/16 (93.8%)` |
+| Nanbeige4.3-3B | 공식 `Q4_K_M` *(기준)* | `2.60 GiB` | `58.16%` | `56.39%` | `62.50%` | `14.02%` | `30.806`‡ | `15/16 (93.8%)` |
+| Nanbeige4.3-3B | 커뮤니티 `Q3_K_M` *(소형 기준)* | `2.02 GiB` | `52.02%` | `52.35%` | `51.00%` | `15.85%` | `33.649`‡ | `14/16 (87.5%)` |
+| **Nanbeige4.3-3B** | **`Tarkh v2.0` (`.tarkh`)** | **`1.65 GiB`** | **`42.72%`** | **`48.89%`** *(BF16의 86.0%)* | **`35.00%`** | **`15.24%`** | **`37.931`**‡ | **`16/16 (100.0%)`** |
+
+> *전체 `ARC-Challenge (1,172)`, `HellaSwag (1,000)`, `WinoGrande (1,267)`, `± SE` 신뢰구간, 선택지 일치율 및 방법론 주석(`†` imatrix WikiText-2, `‡` 청크별 BOS 정렬)은 [docs/QUALITY-PAPER-v2.md](../../QUALITY-PAPER-v2.md)와 [docs/EVALUATION-PROTOCOL.md](../../EVALUATION-PROTOCOL.md)에 공개되어 있습니다.*
+
+<p align="center">
+  <img src="../../../reports/v2/i18n/ko/tarkh_v2_quality_toolcalling_vs_gguf.svg" width="100%" alt="Tarkh v2.0 라이브 다국어 도구 호출 및 기준 대비 크기" />
+</p>
+
+### 분포 충실도 (`BF16` / `Q8_0` 기준 대비 `KL Divergence`)
+
+선별 편향 없이 가중치 압축 충실도를 투명하게 측정하기 위해 보류 테스트셋의 **KL 발산(`KL(P_ref || P_quant)`)**과 **Top-1 일치율**을 커뮤니티 GGUF 기준(`llama-perplexity --kl-divergence`, `wikitext-2-raw-v1` test)과 나란히 보고합니다:
+
+| 모델군 | 변형 | 크기 | 기준 베이스 | KL 발산 (`↓` 낮을수록 근접) | Top-1 일치율 | 16종 도구 호출 |
+|---|---|---:|---|---:|---:|---:|
+| **Qwen4-35B-A3B** | **Tarkh v2.0 (`.tarkh`)** | **`8.79 GiB*`** | `BF16` *(6-dom)* | **`0.2769`** *(ΔPPL `+3.71%`)* | **`82.3%`** | **`15/16 (93.8%)`** |
+| Qwen4-35B-A3B | Unsloth `UD-Q4_K_M` *(기준)* | `32.77 GiB` | `Q8_0` *(WT2)* | `0.0476 ± 0.0032` | `91.6%` | `16/16 (100.0%)` |
+| Qwen4-35B-A3B | Unsloth `UD-IQ2_XXS` *(소형 기준)* | `21.79 GiB` | `Q8_0` *(WT2)* | `0.2342 ± 0.0089` | `80.4%` | `15/16 (93.8%)` |
+| **Inkling-2-Mini** | **Tarkh v2.0 (`.tarkh`)** | **`6.63 GiB`** | `BF16` *(6-dom)* | **`0.1353`** *(0% JSON HC-flip)* | **`88.1%`** | **`14/16 (87.5%)`** |
+| Inkling-2-Mini | Unsloth `UD-Q4_K_M` *(기준)* | `15.47 GiB` | `UD-Q8_K_XL` *(WT2)* | `0.0028 ± 0.0003` | `97.8%` | `15/16 (93.8%)` |
+| Inkling-2-Mini | Unsloth `UD-IQ2_XXS` *(소형 기준)* | `7.90 GiB` | `UD-Q8_K_XL` *(WT2)* | `0.0921 ± 0.0030` | `87.1%` | `12/16 (75.0%)` |
+| **MiniCPM5-15B** | **Tarkh v2.0 (`.tarkh`)** | **`4.04 GiB`** | `BF16` *(6-dom)* | **`0.2300`** *(ΔPPL `+7.35%`, Top-5 `97.6%`)* | **`83.7%`** | **`12/16 (75.0%)`** |
+| MiniCPM5-15B | 공식 `Q4_K_M` *(기준)* | `8.49 GiB` | `Q8_0` *(WT2)* | `0.0368 ± 0.0009` | `91.2%` | `14/16 (87.5%)` |
+| MiniCPM5-15B | Bartowski `IQ2_M` *(소형 기준)* | `5.41 GiB` | `Q8_0` *(WT2)* | `0.1799 ± 0.0052` | `81.8%` | `12/16 (75.0%)` |
+| **Nanbeige4.3-3B** | **Tarkh v2.0 (`.tarkh`)** | **`1.65 GiB`** | `BF16` *(6-dom)* | **`0.4373`** *(ΔPPL `+0.79%`)* | **`76.1%`** | **`16/16 (100.0%)`** |
+| Nanbeige4.3-3B | 공식 `Q4_K_M` *(기준)* | `2.60 GiB` | `BF16` *(WT2)* | `0.0749 ± 0.0060` | `89.0%` | `15/16 (93.8%)` |
+| Nanbeige4.3-3B | 커뮤니티 `Q3_K_M` *(소형 기준)* | `2.02 GiB` | `BF16` *(WT2)* | `0.3596 ± 0.0127` | `73.2%` | `14/16 (87.5%)` |
+
+> *참고: `6-dom` KL은 6개 보류 도메인(산문, 코드, 수학, JSON, 도구, 다국어)에서 런타임 `INT8` 활성화 시뮬레이션(`a8=True`)으로 전체 `BF16` 대비 측정되었습니다. `WT2` KL은 `wikitext-2-raw-v1` test(`512`토큰 청크, 후반부 채점)에서 측정되었습니다. `*` Qwen4-35B 상주 가중치는 `8.79 GiB` + `5.07 GiB` 제로 리드어헤드 `::pread()` PLE 테이블입니다.*
 
 ---
 
-## 60초 만에 설치 및 실행하기
+## 3. 재현 가능한 하드웨어 벤치마크 (`투명 프로토콜 v2.0` & 실제 라이브 세션)
 
-1. **Android 앱 (`19.68 MB` 슬림 ARM64 APK)**: [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest)에서 `Tarkh-v1.3.1-arm64.apk`를 다운로드합니다(Dual-ISA `i8mm` + 포터블 ARM64 자동 디스패치).
-2. **모델 추가 (갤러리 또는 제로 카피 드롭 폴더)**: **Tarkh → Models**에서 RAM 인식 갤러리(`Nanbeige4.3-3B Tarkh Boost`, `Tarkh-Agent-Mobile-GGUF`, `Qwen4-35B`, `MiniCPM5-15B`, `Inkling-2-Mini`)를 통해 다운로드하거나, `.gguf` 파일을 `/Android/media/dev.quanta.quanta_app/models/`에 바로 복사한 뒤 **Rescan(다시 스캔)**을 탭합니다.
-3. **PC, 태블릿 또는 Raspberry Pi 5 연결**:
-   - **USB-C Web UI (무설치)**: USB-C로 스마트폰을 연결하고 `adb forward tcp:8080 tcp:8080`을 실행한 다음, 데스크톱 브라우저에서 `http://127.0.0.1:8080/`을 엽니다.
-   - **Tarkh Desktop (`700 KB` 정적 Linux 바이너리)**: `./tarkh-desktop-linux-x86_64 --backend http://127.0.0.1:8080 --workspace .`
-   - **Bluetooth Continuity (스마트폰 ↔ 태블릿 / PC)**: **Tarkh Continuity (`Host | Client`)**를 열거나 `python3 bin/tarkh-bridge.py --bt auto --port 8080`을 실행합니다.
-   - **Raspberry Pi 5 (16 GB)**: `./bin/install-raspberry-pi.sh`를 실행하거나 `quanta_core`를 네이티브로 구동합니다(Qwen4-35B `15.20 tok/s` CLI / `14.41 tok/s` 라이브 SSE, Nanbeige4.3-3B `6.61 tok/s`).
+아래 모든 벤치마크는 프리필(`pp`)과 디코드(`tg`)를 엄격히 분리하고, 거부된 드래프트 토큰은 절대 합산하지 않으며, 바이너리/모델 SHA256, RAM/스왑, 온도 측정값, 기본 `B=1` 대 무손실 추측 디코딩, 그리고 **3개 필드 Needle-in-a-Haystack 사실 회상 검증이 포함된 비반복 멀티 컨텍스트 확장성**을 투명하게 공개합니다.
 
----
+<p align="center">
+  <img src="../../../reports/v2/i18n/ko/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Tarkh v2.0 Galaxy S24 Ultra 및 Raspberry Pi 5 투명 멀티 컨텍스트 벤치마크" />
+</p>
 
-## 소스에서 빌드 및 검증 게이트
+### A. Galaxy S24 Ultra (`12 GB`) 4개 모델 통합 확장성 — `TARKH-MFlashKV-Edge v2` (자동·무설정)
+
+**팬 쿨링 Galaxy S24 Ultra (`12 GB`, 능동 팬 2×, 4센서 콜드 게이트 `배터리 27.0–31.4 °C`)**에서 **옵션 플래그 없이** 측정: 자동 `TARKH-MFlashKV-Edge v2`(`Block-16 BinKV-Q4` + `4 KiB` 정렬 네이티브 `f2fs`/`APFS` 비연결 스필), 4개 `.tarkh` 모델 전체 **`0-ULP` (`0.000000e+00`) 비트 정밀 동등성** 입증, **Vault-7 `6,146`토큰 Needle-in-a-Haystack (`67%` 스필)**에서 **`95.6×` 낮은 읽기 증폭**(`1,559.23 → 16.30 MiB`)으로 `AMBER-FALCON-9421` 정확 재현:
+
+| 챔피언 (`0%` 프루닝, 원클릭 번들) | `0.5K` (`pp \| tg`) | `16K` (`pp \| tg`) | `64K` (`pp \| tg`) | `128K` (`pp \| tg` · KV RAM) | `256K` (`pp \| tg` · KV RAM) |
+|---|---|---|---|---|---|
+| **`Qwen4-35B-A3B`** (`8.79 GiB` + PLE + `DFLASH-2` + Lazy Vision, Adreno 750 Vulkan + `K=6+Eq.4`) | **`69.8 \| 22.0 t/s`** (`kv 6.1 MiB`, 스필 `0`) · `4K`: **`67.1 \| 20.1`** (`41.1 MiB`) | **`66.6 \| 19.5 t/s`** (`kv 91.8 MiB`, `-35%`) · `32K`: **`65.4 \| 19.6`** (`103.0 MiB`, `-64%`) | **`60.6 \| 17.4 t/s`** (`kv 125.5 MiB`, `-78%`, `2.0×`) | **`59.9 \| 17.0 t/s`** (`170.5 vs 1,130 MiB`, **`-85.0%` / `-960 MiB`**) | **`49.9 \| 11.2 t/s`** (`260.9 vs 2,260 MiB`, **`-88.5%` / `-2.0 GiB`** — 12 GB 폰 최초 256K 35B MoE!) |
+| **`MiniCPM5-15B-A2.5B`** (`4.04 GiB` + `EAGLE-3` Tree-5) | **`136.8 (peak) / 79.0 \| 41.5 (39.9) t/s`** (`kv 13.2 MiB`, 스필 `0`) | **`87.8 \| 49.3 t/s`** (`acc 89.0%`, `kv 130.9 MiB`) | **`63.5 \| 32.8 t/s`** (`acc 88.0%`, `kv 183.4 MiB`, `-77%`) | **`46.8 \| 11.7 t/s`** (`253.4 vs 1,597 MiB`, **`-84.1%` / `-1.31 GiB`**, `+13.9×` Block-16) | **`28.6 \| 8.2 t/s`** (`394.5 vs 3,194 MiB`, **`-87.6%` / `-2.73 GiB`**) |
+| **`Inkling-2-Mini`** (`6.63 GiB` + `DFLASH-2` 16K, 정밀 `K=8`) | **`22.9 \| 23.1 t/s`** (`acc 68.8%`, `kv 56.3 MiB`, 스필 `0`) | **`36.0 \| 13.9 t/s`** (`kv 244.6 MiB`) | **`22.7 \| 14.9 t/s`** (`kv 304.6 MiB`, `-77%`) | **`31.9 \| 9.9 t/s`** (`384.6 vs 2,464 MiB`, **`-84.4%` / `-2.03 GiB`**) | — |
+| **`Nanbeige4.3-3B`** (`1.65 GiB` + `DFLASH-2` 16K, Adreno 750 Vulkan) | **`72.3 \| 16.0 t/s`** (`kv 72.5 MiB`, 스필 `0`) | **`43.1 \| 7.1 t/s`** (`kv 208.1 MiB`) | **`27.8 \| 2.8 t/s`** (`kv 538.1 MiB`) | **`19.1 \| 1.5 t/s`** (`978.1 vs 10,032 MiB`, **`-90.3%` / `-8.84 GiB`** — 기존 12 GB 폰 구동 불가 영역!) | — |
+
+- **Galaxy S24 Ultra 라이브 도메인 피크 (`Qwen4-35B`)**: 구조화 JSON **`28.4 t/s`** / 코드 **`22.7 t/s`** · `K=6 + EMNLP 2026 Eq. 4`로 **`GSM8K-50 = 94.0%`** 및 **`26/26 (100% TC16 + Math10)`** 검증.
+- **Raspberry Pi 5 (`16 GB`, `0.5K → 256K` `MFlashKV-Edge v2` 자동)**: **`Qwen4-35B-A3B`**는 **`7.8 → 7.4 t/s @ 128K → 6.3 t/s @ 256K`**(`pp 22.8 → 22.2 → 19.5`, `170.5–260.9 MiB` KV, 스왑 `0`) 유지 · **`MiniCPM5-15B`**는 **`13.1 → 13.3 @ 64K → 10.3 @ 128K → 6.0 t/s @ 256K`**(`pp 32.9 → 19.8 → 14.0`) 달성 · **`Inkling-2-Mini`**는 **`5.2 → 3.8 t/s @ 128K`**(`pp 21.1 → 15.5`, `384.6 MiB` KV) 유지!
+
+### B. Raspberry Pi 5 (`16 GB` / `8 GB`), 기본 `B=1` 기준 및 라이브 멀티턴 세션
+
+| 챔피언 (`0%` 프루닝, 전체 어휘) | 기기 | 기본 `B=1` Decode / Prefill (t/s) | 무손실 추측 / 라이브 하이라이트 | 검증된 멀티 컨텍스트 + Needle `3/3` | 보고서 |
+|---|---|---:|---:|---|---|
+| **Qwen4-35B-A3B** (`8.79 GiB*`) | **Galaxy S24 Ultra** (`6T+Vk`) | **`19.43`** · `pp 77.2` | **`28.4`** 라이브 JSON / **`22.7`** 코드 (`41.76` 프로토콜 피크) | **`256K` tok** @ **`11.2 t/s`** (`128K` @ **`17.0 t/s`**, `kv 170.5 MiB`) | [JSON/MD](../../../benchmarks/results/s24ultra-12gb-qwen4-35b-tarkh-v2-boosted.md) |
+| **Qwen4-35B-A3B** (`8.79 GiB*`) | **Raspberry Pi 5** (`4T`) | **`6.48`** *(K=6+Eq.4 `7.19`)* · `pp 24.2` | **`9.93`** 코드 / **`10.58`** 라이브 Desktop 요약 | **`256K` tok** @ **`6.3 t/s`** (`128K` @ **`7.4 t/s`**, `pp 22.2` 평탄, 스왑 `0`) | [JSON/MD](../../../benchmarks/results/pi5-16gb-qwen4-35b-tarkh-v2-boosted.md) |
+| **MiniCPM5-15B-A2.5B** (`4.04 GiB`) | **Galaxy S24 Ultra** (`6T+Vk`) | **`21.91`** · **`pp 136.8`** | **`49.3`** @ `16K` (`acc 89%`) · **`31.20`** Turn 1 라이브 앱 | **`256K` tok** @ **`8.2 t/s`** (`128K` @ `11.7`, `64K` @ **`32.8 t/s`**) | — |
+| **MiniCPM5-15B-A2.5B** (`4.04 GiB`) | **Raspberry Pi 5** (`4T`) | **`12.04`** · **`pp 45.6`** | **`17.84`** 지속 (`EAGLE-3`) · **`13.3`** @ `64K` | **`256K` tok** @ **`6.0 t/s`** (`128K` @ **`10.3 t/s`**, `kv 253.4 MiB`) | — |
+| **Inkling-2-Mini** (`6.63 GiB`) | **Galaxy S24 Ultra** (`6T`) | **`14.62`** *(peak `16.47`)* · `pp 64.0` | **`23.1`** @ `0.5K` (`27.16` JSON 피크, `acc 69%`) | **`128K` tok** @ **`9.8 t/s`** (`kv 384.6 MiB`, `-84.4%`) | [JSON/MD](../../../benchmarks/results/s24ultra-12gb-inkling2-mini-tarkh-v2-pv-boosted.md) |
+| **Inkling-2-Mini** (`6.63 GiB`) | **Raspberry Pi 5** (`4T`) | **`5.18`** · `pp 20.4` | **`5.76`** (`acc 72%`, `0 majflt`) | **`128K` tok** @ **`3.8 t/s`** (`pp 15.5`, `kv 384.6 MiB`) | — |
+| **Nanbeige4.3-3B** (`1.65 GiB`) | **Galaxy S24 Ultra** (`6T+Vk`) | **`9.95`** *(peak `10.52`)* · **`pp 72.3`** | **`22.59`** JSON / **`17.73`** 코드 (`16.0` @ `0.5K`) | **`128K` tok** @ **`1.5 t/s`** (`kv 978.1 MiB`, `-90.3%` / `-8.84 GiB`) | [JSON/MD](../../../benchmarks/results/s24ultra-12gb-nanbeige43-3b-tarkh-v2-pv-boosted.md) |
+| **Nanbeige4.3-3B** (`1.65 GiB`) | **Raspberry Pi 5** (`4T`) | **`4.61`** · `pp 19.3` | **`6.21`** JSON (`0 majflt`) | **`2,468` tok** @ `2.46 t/s` (`3/3` Needle) | [JSON/MD](../../../benchmarks/results/pi5-16gb-nanbeige43-3b-tarkh-v2-pv-boosted.md) |
+
+> **EMNLP 2026 *"Watch Your Norms"* (Eq. 4 `token_alpha`) `K=6` 검증 (`Qwen4-35B-A3B`):** **`GSM8K-50 = 94.0%`** 및 **`26/26 (100% TC16 + Math10)`**(기본 `25/26` 대비) 검증을 통과하며 UFS 읽기를 `-27%` 절감했습니다. **Galaxy S24 Ultra**에서 `128K` **`pp 59.9 / tg 17.0 t/s`**, `256K` **`pp 49.9 / tg 11.2 t/s`**, **Raspberry Pi 5 (`16 GB`)**에서 Q1 `pp` **`24.00 t/s` (`+48%`)** / 순수 `B=1` **`7.19 t/s`** / `128K` JSON **`7.96 t/s`**를 유지합니다.
+
+### 직접 기기에서 재현하기 (명령 1줄)
 
 ```bash
-# 1. Dual-ISA ARM64 Android 엔진 빌드 (libquanta_core.so + libquanta_core_i8mm.so, NDK 28)
-./bin/build-quanta-core.sh
+# Raspberry Pi 5 / Linux ARM64 / x86-64
+python3 benchmarks/run_transparent_bench.py \
+  --binary ./quanta_core --arch qwen4 \
+  --model Qwen4-35B-A3B-Tarkh-v2.tarkh --ple-file qwen4_ple.tarkh \
+  --dflash2 qwen4-35b-dflash2-tarkh-v2.pack \
+  --threads 4 --contexts 128,2048,4096,8192,16384
 
-# 2. 호스트 C++20 유닛 테스트 실행 (35/35 커널 + Nanbeige 루프 44L + BPE + Qwen4 Vision + Inkling 셀프 스펙)
-g++ -std=c++20 -O3 -Iquanta_core quanta_core/test_kernels.cpp -o /tmp/test_kernels -lpthread -ldl && /tmp/test_kernels
-
-# 3. Apple Silicon C-ABI 문법, Bluetooth TKBT 브리지 및 순수 Rust Tarkh Desktop 자가 테스트 검증
-g++ -std=c++20 -DQUANTA_APPLE_EMBEDDED=1 -fsyntax-only -Iquanta_core quanta_core/quanta_c_api.cpp
-python3 bin/tarkh-bridge.py --self-test
-./bin/build-desktop-release.sh dist/desktop-v1.3.1 && ./dist/desktop-v1.3.1/tarkh-desktop-linux-x86_64 --self-test
-
-# 4. Flutter 정적 분석 (이슈 0건), 테스트 스위트 (75/75 PASS) 및 <20 MB 슬림 ARM64 APK 빌드 실행
-cd quanta_app && flutter analyze && flutter test && flutter build apk --release --split-per-abi --target-platform android-arm64
+# USB-C 연결 Android 스마트폰 (예: Galaxy S24 Ultra)
+python3 benchmarks/run_transparent_bench.py \
+  --adb-serial <DEVICE_SERIAL> \
+  --binary /data/local/tmp/libquanta_core_i8mm.so --arch qwen4 \
+  --model /sdcard/Android/media/dev.quanta.quanta_app/models/Qwen4-35B-A3B-Tarkh-v2.tarkh \
+  --ple-file /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4_ple.tarkh \
+  --dflash2 /sdcard/Android/media/dev.quanta.quanta_app/models/qwen4-35b-dflash2-tarkh-v2.pack \
+  --threads 6 --contexts 128,2048,4096,8192,16384
 ```
+
+### 선택 참여형 커뮤니티 하드웨어 벤치마크 & 자동 기기 프로필
+
+`./quanta_core --model <model.tarkh> --bench-report`를 실행하거나 Tarkh 모바일/데스크톱에서 **내 벤치마크 공유 (GitHub)**를 눌러 익명화된 JSON 보고서(`tarkh-bench-report-v2` — 기기/SoC, 온도 센서, CPU 클럭 상한, 배터리, KV/MFlashKV 프로필 및 타이밍; 프롬프트·개인정보 없음)를 [GitHub 벤치마크 보고서 이슈](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml)로 제출할 수 있습니다. 커뮤니티 데이터는 Android 플래그십, iPhone, Pixel, Raspberry Pi 5, Chromebook별 자동 기본 튜닝 프로필 개선에 활용됩니다.
+
+---
+
+## 4. 인터페이스 & 빠른 시작
+
+### A. Tarkh Desktop v2.0 (순수 Rust · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5)
+
+USB-C(원탭 페어링)로 스마트폰에, LAN으로 Raspberry Pi 5(`8 GB` & `16 GB`)에, 또는 로컬 `quanta_core`에 직접 연결되는 무의존 **`1.7 MiB`** 순수 Rust 바이너리입니다. 격리된 `~/TarkhWorkspace`, **원클릭 턴키 갤러리 번들**(USB-C 스마트폰 원격 다운로드 포함), **`256K` 원격 컨텍스트**, **깔끔한 Desktop 종료**(고아 프로세스 0), **웹 검색 & Deep Research Harness V2**, **자동 압축(`80%` + `/compact`)**, 실시간 진단 콕핏, **Lazy Vision (`mmproj`, 부팅 `0 ms`/`0 MiB`)**, 16개 언어 UI 및 선택형 STT를 제공합니다:
+
+```bash
+cd tarkh_desktop && cargo build --release
+./target/release/tarkh-desktop --backend http://127.0.0.1:8080 --mode usb
+```
+
+전체 Desktop 가이드 (Linux / macOS / Windows / Pi 5): **[docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md)**.
+
+### B. Android 앱, iPhone / iOS 베타 & Raspberry Pi 5
+
+- **Android (`quanta_app/`)**: [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest)에서 **`Tarkh-v2.0-arm64.apk`**를 다운로드하고 **모델 → Tarkh v2 챔피언**에서 **번들 다운로드**를 누르세요(`ForegroundService` 이어받기 지원 — Qwen4 턴키 번들은 본체 + PLE + `DFLASH-2` + **Lazy Vision `mmproj`**를 자동 포함). 상세 안내: [모바일 앱 가이드 (KO)](./APP-GUIDE.md) · [USB-C 컴퓨트 서버 가이드 (KO)](./USB-COMPUTE-SERVER.md).
+- **iPhone / iOS (베타)**: `bin/build-ios-experimental.sh`로 `QuantaCore.xcframework`를 네이티브 빌드하세요. 자동 Quanta Hot-Expert RAM Pool(`os_proc_available_memory()` 엄격한 Jetsam 가드) 및 자동 **`TARKH-MFlashKV-Edge v2`**(`APFS` `4 KiB` 정렬 비연결 스필)를 지원합니다. [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) 참고.
+- **Raspberry Pi 5 (`8 GB` & `16 GB`)**: 1줄 설치 `bash bin/install-raspberry-pi.sh` 또는 로컬 `quanta_core --serve` + `tarkh-desktop`(자동 `TARKH-MFlashKV-Edge v2` 포함 — Pi 5 16 GB에서 **`7.96 t/s` JSON @ `128K`**, `kv 70.6 MiB`, 스왑 `0`). [Raspberry Pi 5 가이드 (KO)](./RASPBERRY-PI.md) 참고.
+
+### C. Tarkh CLI — 추후 공개 예정 (TBA)
+
+대화형 터미널 채팅(**Tarkh CLI**)은 Tarkh v2.0에서는 제외되었으며 향후 업데이트로 출시될 예정(**추후 공개 / TBA**)입니다. v2.0에서는 **Tarkh Mobile**, **Tarkh Desktop**, 또는 로컬 OpenAI 호환 서버(`quanta_core --serve`)를 사용해 주세요. [docs/ROADMAP.md](../../ROADMAP.md) 참고.
+
+---
+
+## 문서 색인
+
+| 가이드 | 설명 |
+|---|---|
+| [docs/QUALITY-PAPER-v2.md](../../QUALITY-PAPER-v2.md) | **다중 벤치마크 품질 & 모바일 파레토 보고서** (`MMLU`, `ARC-C`, `HellaSwag`, `WinoGrande`, `GSM8K`, `HumanEval`, `WT2 KLD/PPL`) |
+| [benchmarks/QUALITY-PROTOCOL.md](../../../benchmarks/QUALITY-PROTOCOL.md) | 오픈 결정론 품질 평가 프로토콜 (`seed=42`, `run_quality_eval_v2.py`) |
+| [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md) | `TARKH001` (`TVQ + PV-Tuning`) 포맷, Quanta Hot-Expert RAM Pool & 256K KV 아키텍처 |
+| [docs/EVALUATION-PROTOCOL.md](../../EVALUATION-PROTOCOL.md) | 전체 품질, KL 발산, 16종 도구 호출 & 투명 속도 평가 프로토콜 |
+| [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) | Tarkh Desktop v2.0 가이드 (Linux, macOS, Windows & Raspberry Pi 5 8 GB / 16 GB) |
+| [APP-GUIDE.md](./APP-GUIDE.md) | Android 모바일 앱 가이드 (16개 언어, Deep Research V2, 자동 압축, Lazy Vision, 프로필) |
+| [USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) | 스마트폰을 원탭 USB-C / LAN / 블루투스 AI 서버로 활용하기 |
+| [RASPBERRY-PI.md](./RASPBERRY-PI.md) | Raspberry Pi 5 (8 GB & 16 GB) 네이티브 설치, 실측 성능 & Cortex-A76 튜닝 |
+| [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) | iPhone / iOS `QuantaCore.xcframework` 네이티브 `.tarkh` 빌드 & Jetsam 안전 가이드 |
+| [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) | 장시간 스마트폰 추론을 위한 패시브/액티브 데스크 쿨링 가이드 |
+| [benchmarks/PROTOCOL.md](../../../benchmarks/PROTOCOL.md) | Tarkh 투명 벤치마크 프로토콜 v2.0 명세 |
+| [docs/ROADMAP.md](../../ROADMAP.md) | Tarkh v2.x 로드맵 (`Tarkh CLI` TBA, v2.1 속도 및 품질 게이트 경량 변형, 자동 프로필) |
+
+---
+
+## 라이선스
+
+Tarkh v2.0은 투명한 **오픈소스 + 상업용 듀얼 라이선스**를 채택합니다 (Copyright (c) 2026 [Ruben Torney](https://rubentorney.com)):
+
+- **엔진, 모바일 & 데스크톱 (`quanta_core/`, `quanta_app/`, `tarkh_desktop/`)**: **[GNU AGPL-3.0-or-later](../../../LICENSE)**(개인, 연구자 및 AGPL 호환 오픈소스 프로젝트에 100% 무료 오픈소스) **또는** **[Tarkh 상업용 & OEM 라이선스](../../../COMMERCIAL-LICENSE.md)**(비공개 소스 앱, App Store/Play Store 임베딩, OEM/SoC 프리인스톨, 상업용 SDK 통합).
+- **투명 벤치마크 프로토콜, 문서 & `TARKH001` 명세 (`benchmarks/`, `docs/`)**: 누구나 자유롭게 감사, 재현 및 호환 도구를 개발할 수 있도록 **[Apache-2.0](../../../benchmarks/LICENSE)**로 제공됩니다.
+- **모델 가중치 (Hugging Face `RTorney/*`)**: 파생 양자화 가중치는 각 원본 업스트림 모델 라이선스(`Qwen4`, `Inkling-2`, `MiniCPM5`, `Nanbeige4.3`)를 따릅니다.
+- **기여 및 고지**: [CLA.md](../../../CLA.md) 및 [NOTICE](../../../NOTICE)를 참고하세요.

@@ -129,7 +129,7 @@ jobs:
           import pathlib, re
           podfile = pathlib.Path("ios/Podfile")
           if not podfile.exists():
-              podfile.write_text("""platform :ios, '\''16.0'\''
+              podfile.write_text(r"""platform :ios, '\''16.0'\''
 
           ENV['\''COCOAPODS_DISABLE_STATS'\''] = '\''true'\''
 

@@ -1,100 +1,103 @@
-# Tarkh 行動應用程式指南 — 安裝、設定與日常使用（`v1.3.0`）
+# Tarkh 行動應用指南 — 安裝、設定與日常使用（`v2.0`）
 
-**Tarkh** 是一款 100% 隱私、離線優先的 Android 工作區應用程式（`quanta_app/`，**`19.68 MB` 輕量 ARM64 APK**），由我們零相依性的 C++20 ARM64 推論引擎（`quanta_core`，`2.2 MB`）驅動。它可在裝置端完整執行**四大原生 C++20 模型架構**——**`Nanbeige4.3-3B`（44 層迴圈）**、**`Qwen4-35B-A3B`**、**`MiniCPM5-15B-A2.5B`** 與 **`Inkling-2-Mini`**——並整合精選 **Tarkh 行動端 Agent 模型庫**，全程零雲端帳號、零遙測傳輸、零 API 金鑰。
+**Tarkh v2.0** 是一款 100% 注重隱私、離線優先的行動端 AI 工作區應用程式（`quanta_app/`，完整提供 **16 種語言原生在地化**，涵蓋 **繁體中文、简体中文、English、Français、日本語** 並支援頂部列即時切換），由零相依性 C++20 ARM64 推論引擎（`quanta_core` + 單檔自包含 **`.tarkh`（`TARKH001`）** 原生格式）驅動。它可在裝置本機完整運作四大 0% 專家剪枝的 Tarkh v2.0 旗艦模型——**`Qwen4-35B-A3B`（`8.79 GiB`）**、**`Inkling-2-Mini`（`6.63 GiB`）**、**`MiniCPM5-15B-A2.5B`（`4.04 GiB`）** 與 **`Nanbeige4.3-3B`（`1.65 GiB`）**——無需雲端帳號、零遙測回傳、零 API 金鑰。
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-models-gallery.png" width="100%" alt="Tarkh v1.3.1 行動端模型中心" /><br/>
-      <sub><b>記憶體感知模型中心</b></sub>
+      <img src="../../assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android 中文實機工作區" /><br/>
+      <sub><b>行動端工作區（中文）</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-share-usbc.png" width="100%" alt="Tarkh v1.3.1 透過 USB-C 與藍牙共享運算資源" /><br/>
-      <sub><b>共享算力（USB-C 與藍牙）</b></sub>
+      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android 英文實機工作區" /><br/>
+      <sub><b>Live Mobile Workspace (EN)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="../../../docs/screenshots/v13-mobile-chat-dark.png" width="100%" alt="Tarkh v1.3.1 曜石黑對話介面" /><br/>
-      <sub><b>曜石黑工作區</b></sub>
+      <img src="../../assets/screenshots/mobile-ja-live.png" width="100%" alt="Tarkh v2.0 Android 日文實機工作區" /><br/>
+      <sub><b>モバイルワークスペース（JA）</b></sub>
     </td>
   </tr>
 </table>
 
 ---
 
-## 1. 系統需求與硬體調度
+## 1. 依裝置記憶體選型與全自動裝置調校
 
-| 裝置等級 | 建議記憶體 | 最佳 `v1.3.0` 模型 | 實測速度（Galaxy S24 Ultra，`--vk-lock`） |
-|---|---:|---|---:|
-| **4–6 GB 手機** | 4–6 GB | **`Qwen3-0.6B Tarkh Ultra-Hybrid`** (`0.40 GB`, `68.8 TPAI`)、**`Tarkh-Slides-0.8B`** (`0.50 GB`, PPTX)、**`LFM2.5-1.2B`** (`0.70 GB`)、**`Qwen3-1.7B Ultra-Hybrid`** (`0.84–1.05 GB`) | **`22–62 tok/s`** |
-| **8 GB 手機** | 8 GB | **`Nanbeige4.3-3B Tarkh Boost`** (`2.46 GiB`, `80.4%` macro, `100%` 工具呼叫) + `DFlash2`、**`Ministral-3-3B`** (`94.0 TPAI`)、**`Qwen3-4B Apex`** (`95.5 TPAI`)、**`Inkling-2-Mini v3-Turbo`** (`3.17 GiB`, `128K`) | **`19.9 tok/s`** (`Nanbeige + DF2`)、**`28.5 tok/s`** (`Inkling`) |
-| **12 GB 旗艦機** *（S24 Ultra、Snapdragon 8 Gen 2/3/Elite）* | 12 GB | **`MiniCPM5-15B-A2.5B 160E Hybrid8L-1KChat`** (`5.74 GiB`, 0% 剪枝)、**`Qwen4-35B 96E`** (`4.54 GiB` 鎖定) 或 **`Qwen4-35B 256E-Unpruned-v2`** (`15.42 GiB`, 0% 剪枝, `6.06 GiB` Vulkan 鎖定！) | **`24.1–29.5 tok/s`** (`MiniCPM5`)、**`15.9–20.9 tok/s`** (`Qwen4-96E`)、**`10.9–15.1 tok/s`** (`Qwen4-256E`) |
-| **16 GB+ 手機 / 平板 / Pi 5 (16 GB) / Mac** | 16 GB+ | **`Qwen4-35B 256E-Unpruned-v2`** + **`Dec-7 MTP`**、**`Inkling-2-Mini Prism-Max-K6`** (`7.26 GiB`, 0% 剪枝) | Pi 5 達 **`15.20 tok/s`** CLI（`14.41` 即時）· 行動裝置 `15–30+ tok/s` |
+Tarkh v2.0 堅持 **零參數開關體驗**：**`TARKH-MFlashKV-Edge v2`**（`Block-16 BinKV-Q4` + `4 KiB` 對齊原生 `f2fs` / `APFS` 無連結溢寫，`0-ULP` 位元精確）、**Lazy Geometric KV**、**Lazy Vision（啟動與閒置 `0 ms` / `0 MiB`）**、**Quanta 熱專家記憶體池**、無損 **Prompt-Lookup**、**持久化 `.kvcache` 前綴快取**、**Adreno 750 Vulkan 混合 Prefill** 以及 **自適應推測守衛** 皆預設 **100% 自動運作**，使用者介面僅保留簡潔的 **`省電 / 平衡 / 極致`（`Eco / Balanced / Max`）** 效能檔位。
 
-- **Vulkan KGSL 不可置換 UMA 記憶體鎖定（`--vk-lock`）**：在未 Root 的 Android 裝置上將熱門模型記憶體區段（`4.5–6.1 GiB`）配置於 `DEVICE_LOCAL | HOST_VISIBLE | HOST_CACHED | HOST_COHERENT` GPU 驅動程式記憶體中——將 `RssAnon` 大幅削減約 95%、維持 **`VmSwap = 0.0 MiB`**，並使多輪吞吐量提升 **`+31.5%` 至 `+53.4%`**，TTFT 加速 **`2.8×–4.5×`**。
-- **自動雙 ISA 調度**：套件內同時封裝 `libquanta_core.so`（通用 ARMv8.2-A `dotprod+fp16`）與 `libquanta_core_i8mm.so`（ARMv8.6-A `i8mm SMMLA`），自動挑選最快速且安全相容的二進位執行檔。
-- **ADPF PowerHAL 效能加速**：將效能核心工作執行緒註冊至 Android `ADynamicPerformanceHintManager`（`target=10 ms`），以維持持續穩定的峰值時脈。
+| 裝置記憶體等級 | 推薦 Tarkh v2.0 一鍵交鑰匙套組 | 套組內容與架構 | 雙風扇散熱 S24 Ultra 實測（`12 GB`，2× 風扇，`batt 27.0–31.4 °C`，零開關） |
+|---|---|---|---|
+| **4–6 GB 手機與 6 GB iPhone** | **`Nanbeige4.3-3B · Tarkh v2.0`** *（另可選精巧 Agent GGUF `0.40–1.29 GB`）* | **`1.65 GiB`** `.tarkh`（`3.40 bpw`，4.17B 2×22L 稠密）+ `0.26 GiB` `DFLASH-2` 16K | **`16/16 (100%)`** 工具呼叫 · `0.5K`: **`pp 72.3 \| tg 16.0 t/s`**（`kv 72.5 MiB`）· `16K`: **`43.1 \| 7.1`** · `64K`: **`27.8 \| 2.8`** · `128K`: **`19.1 \| 1.5 t/s`**（`978.1 vs 10,032 MiB`，**`-90.3%` / `-8.84 GiB`**） |
+| **8 GB 手機與 8 GB iPhone** | **`MiniCPM5-15B-A2.5B · Tarkh v2.0`** | **`4.04 GiB`** `.tarkh`（`2.31 bpw`，15B MoE `160E`，0% 剪枝）+ `0.03 GiB` `EAGLE-3` Tree-5 | `0.5K`: **`pp 136.8 (峰) / 79.0 \| tg 41.5 (39.9) t/s`** · `16K`: **`87.8 \| 49.3 t/s`**（`acc 89.0%`）· `64K`: **`63.5 \| 32.8 t/s`**（`-77%` KV）· `128K`: **`46.8 \| 11.7 t/s`**（`-84.1%` KV，`+13.9×` Block-16）· `256K`: **`28.6 \| 8.2 t/s`**（`394.5 vs 3,194 MiB`，**`-87.6%`**） |
+| **12 GB 旗艦機** *（Galaxy S24/S25 Ultra、SD8 Gen 2/3/Elite、Pixel 9 Pro）* | **`Qwen4-35B-A3B · Tarkh v2.0`** *（或 **`Inkling-2-Mini · Tarkh v2.0`** `6.63 GiB` + `0.21 GiB` `DFLASH-2`）* | **`8.79 GiB`** `.tarkh`（`2.15 bpw`，35B MoE `256E`，0% 剪枝）+ `5.07 GiB` `pread` PLE + `0.14 GiB` `DFLASH-2` ML-24K + **`0.57 GiB` Lazy Vision `mmproj`** | `0.5K`: **`pp 69.8 \| tg 22.0 t/s`** · `4K`: **`67.1 \| 20.1`** · `16K`: **`66.6 \| 19.5`**（`-35%`）· `32K`: **`65.4 \| 19.6`**（`-64%`）· `64K`: **`60.6 \| 17.4`**（`-78%`，`2.0×`）· `128K`: **`59.9 \| 17.0 t/s`**（`170.5 vs 1,130 MiB`，**`-85.0%`**）· **`256K`: `49.9 \| 11.2 t/s`**（`260.9 vs 2,260 MiB`，**`-88.5%` / `-2.0 GiB`**）· 實機 JSON **`28.4`** / 程式碼 **`22.7 t/s`** · `K=6+Eq.4` **`GSM8K-50 94.0%`** · **Inkling-2**：`0.5K` **`22.9 \| 23.1`**、`64K` **`22.7 \| 14.9`**、`128K` **`31.9 \| 9.9 t/s`**（`-84.4%` KV） |
+| **16 GB+ 手機 / 平板** | **`Qwen4-35B-A3B · Tarkh v2.0`** *（含 Lazy Vision 交鑰匙套組）* | **`8.79 GiB`** 全記憶體常駐 + `5.07 GiB` PLE + `0.14 GiB` `DFLASH-2` + `0.57 GiB` Lazy Vision | `0` 缺頁中斷 · 透過 `TARKH-MFlashKV-Edge v2` 跑滿 `256K` 上下文 + 即時 `.kvcache` 還原（`159 ms`，TTFT 加速 `46.7×`） |
+
+- **全自動 `TARKH-MFlashKV-Edge v2`（零開關）**：結合 `Block-16 BinKV-Q4`、`4 KiB` 對齊原生 `f2fs`（Android）／`APFS`（iOS）無連結溢寫與 **Lazy Geometric KV**——四大 `.tarkh` 模型皆通過 **`0-ULP`（`0.000000e+00`）位元精確驗證**，於 Vault-7（`6,146` tokens，`67%` 溢寫）精準召回 `AMBER-FALCON-9421` 並使讀取放大降低 **`95.6×`**（`1,559.23 → 16.30 MiB`）。
+- **全自動 Quanta 熱專家記憶體池**：在 8–12 GB Android 手機與 iPhone 上，將熱門 MoE 專家釘選於匿名記憶體（`RssAnon`），並透過零快取汙染 `::pread()` 讀取冷門專家（Android 使用 `POSIX_FADV_DONTNEED`；iOS 使用 `F_NOCACHE` + `os_proc_available_memory()` 嚴格 Jetsam 安全下限），杜絕 `kswapd` 抖動與 OOM 閃退，維持 `0-ULP` 精確一致。
+- **全自動雙 ISA 排程**：同時打包 `libquanta_core.so`（ARMv8.2-A `dotprod+fp16`）與 `libquanta_core_i8mm.so`（ARMv8.6-A `i8mm SMMLA`），自動選用晶片支援的最快安全引擎。
+- **效能設定檔（`省電 / 平衡 / 極致`）與溫控保護**：預設採用 **`平衡`**（最佳能效甜點）。手機溫度升高時，對話畫面會顯示溫控橫幅並提供一鍵 **`切換至省電`** 按鈕，平穩控頻並保持電池溫度舒適。*（互動式 **Tarkh CLI** 為 **敬請期待 (TBA)**，將於後續版本推出。）*
 
 ---
 
-## 2. 逐步安裝教學（60 秒完成）
+## 2. 分步安裝教學（60 秒完成）
 
-### 步驟 1 — 安裝 Android APK
-1. 從 [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) 下載 **`Tarkh-v1.3.1-arm64.apk`**（`19.68 MB`）（或使用 `adb install -r Tarkh-v1.3.1-arm64.apk` 安裝）。
-2. 若系統出現提示，請允許**安裝未知應用程式**，接著開啟 **Tarkh**。
+### 步驟 1 — 安裝 Android APK（或 iOS Beta）
+1. 前往 [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) 下載 **`Tarkh-v2.0-arm64.apk`**（或執行 `adb install -r Tarkh-v2.0-arm64.apk`）。
+2. 若系統提示請允許**安裝未知應用程式**，接著啟動 **Tarkh**。應用程式會自動偵測系統語系（支援 **16 種完整在地化語言**，隨時點擊頂部語言徽章即可切換繁體中文、English、日本語等）。
+3. *使用 iPhone？* 請見 [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) 取得原生 `QuantaCore.xcframework` iOS Beta 建置說明。
 
-### 步驟 2 — 從記憶體感知模型庫挑選模型（或使用零複製資料夾）
-開啟 **Models → Gallery（模型 → 模型庫）**，即可瀏覽依據你手機實際記憶體自動篩選並通過測試的模型：
-- **最佳精巧全能首選（0% 剪枝，8 GB+ 手機）**：[`RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF) — `Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf`（`2.46 GiB`，`80.42%` 綜合評分，`100%` 工具呼叫）+ 可選 `nanbeige43-dflash2-q4.pack`（`469 MiB`，S24 Ultra 達 **`19.9 tok/s`**）。
-- **極速 5B 以下 Agent（4–12 GB 手機）**：[`RTorney/Tarkh-Agent-Mobile-GGUF`](https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF) — `Qwen3-0.6B Ultra-Hybrid`（`62 tok/s`）、`Tarkh-Slides-0.8B`（離線 PowerPoint）、`Ministral-3-3B`、`Qwen3-4B Apex`（`95.5 TPAI`）、`Phi-4-mini`、`Llama-3.2`、`Gemma-3`、`Granite-4.0-Micro`。
-- **旗艦級 35B 多模態 MoE（12 GB+ 手機）**：[`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF) — `256E-Unpruned-v2`（`0%` 剪枝，`8.9/10`）+ `246 MiB` Dec-7 `SymQ2` MTP + 可選 `mmproj-Qwen4-35B-A3B-Q8_0.gguf`（`586 MiB`，原生視覺 `Fixes #6`）。
-- **旗艦級 15B 程式設計與 32K 長上下文模型（12 GB 手機）**：[`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF) — `160E-Hybrid8L-1KChat-v13PV`（`5.74 GiB`，`0` swap，`24.13 tok/s`）。
-- **精巧 `128K` 上下文（6–12 GB 手機）**：[`RTorney/Inkling-2-Mini-Tarkh-Mobile`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile) — `v3-Turbo`（`3.17 GiB`，`128K` 下仍達 `19.3 tok/s`）。
+### 步驟 2 — 一鍵交鑰匙模型庫套組（穩定背景續傳或零複製拖放資料夾）
+開啟 **模型 → 目錄（Models → Catalog）**（或在空白對話頁點擊 **安裝最佳模型**），即可依裝置真實記憶體安裝完整 **一鍵交鑰匙模型庫套組**（亦可透過 USB-C 從 **Tarkh Desktop** 遠端觸發！）：
+- **完整一鍵套組**：每款旗艦皆原子化一次拉取全部必備檔案——**`Qwen4-35B-A3B`** 自動下載 Base（`8.79 GiB`）+ `pread` PLE（`5.07 GiB`）+ `DFLASH-2` ML-24K（`0.14 GiB`）+ **Lazy Vision `mmproj`（`0.57 GiB`）**；**`MiniCPM5-15B`** 下載 Base（`4.04 GiB`）+ `EAGLE-3` Tree-5（`0.03 GiB`）；**`Inkling-2-Mini`** 下載 Base（`6.63 GiB`）+ `DFLASH-2` 16K（`0.21 GiB`）；**`Nanbeige4.3-3B`** 下載 Base（`1.65 GiB`）+ `DFLASH-2` 16K（`0.26 GiB`）。
+- **Android `ForegroundService` 與 WakeLock**：大型模型透過 `ModelDownloadService`（`dataSync` 前景服務搭配局部 WakeLock、Wi-Fi 鎖定與即時通知列 `%`、`MB/s`、`ETA`、`取消`）穩定下載，關閉螢幕依然順暢執行。
+- **斷點續傳與 `ETag` 驗證（`If-Range`）**：自動接續中斷的傳輸、妥善處理 HTTP `416` 不重複下載、遇暫時斷線自動退避重試（`2s → 5s → 10s`），取消時立即釋放 `.part` 暫存空間。
+- **語系配對精巧草稿模型**：自動為模型配對無損 `DFLASH-2` / `EAGLE-3` 草稿模型（並依當前語言選用精巧 8K 語系專用草稿包）。
 
-**零複製拖放資料夾（強烈建議用於 `5–16 GiB` GGUF）**：直接將 `.gguf` / `.pack` / `mmproj-*.gguf` 檔案複製到以下路徑：
+**零複製拖放資料夾（適合本機 USB 傳輸）：** 直接將 `.tarkh` / `.gguf` / `.pack` / `mmproj-*.gguf` 檔案複製到：
 ```text
 /Android/media/dev.quanta.quanta_app/models/
 ```
-然後在 **Models → Installed（模型 → 已安裝）** 點擊 **Rescan（重新掃描）**。無須儲存空間權限，也完全不會重複複製檔案！
-
-### 步驟 3 — 自動校準（僅需執行一次）
-進入 **Models → Engine（模型 → 引擎）** 並點擊 **Auto-Calibrate（自動校準）**，讓 Tarkh 量測裝置實際的核心拓撲、LPDDR 頻寬與 Vulkan UMA 鎖定可用餘裕。
+接著在 **模型 → 已安裝** 點擊 **重新掃描（Rescan）**——無需額外儲存權限、零檔案重複複製。
 
 ---
 
-## 3. 核心功能與操作方式
+## 3. Tarkh v2.0 核心功能與使用方式
 
-### 專屬模式與一鍵記憶體清理
-進入 **Models → Engine → Phone memory（模型 → 引擎 → 手機記憶體）**：
-- **即時 RAM / ZRAM 儀表與 Vulkan 鎖定狀態**：確認模型權重已確實鎖定於不可置換的 KGSL 記憶體中（`VmSwap = 0`）。
-- **一鍵 `Purge background RAM`（清理背景記憶體）**：在載入 `Qwen4-256E` 或 `MiniCPM5-Hybrid8L` 前先回收 `1.0–2.5 GiB` 背景快取記憶體。
-- **一鍵 `Airplane mode`（飛航模式）捷徑**：關閉背景無線電與同步常駐服務，爭取最大的持續散熱與記憶體餘裕。
+### 網路搜尋與深度研究引擎 V2（零 API 金鑰）
+將 **Web** 保持**關閉**即可享有 100% 飛航模式離線隱私；需要即時資訊時，在輸入列開啟 **Web** 或 **深度研究**：
+- **快速網路搜尋（`8` 來源）** 與 **深度研究（`12–16` 來源，雙輪查詢擴展）**——完全免費且無需任何 API 金鑰。
+- **引擎 V2 智慧檢索**：採用**保留實體之查詢清理**、**嚴格依主題門控之開發／科研來源**（僅於技術、程式與科研提問查詢 GitHub、Hacker News 與 arXiv，避免干擾一般搜尋），並於頂部結果執行**以查詢為焦點的 Readability 全文摘錄重排**。
+- **原生深度研究完成通知**：啟動多來源深度研究後即可鎖定螢幕或切換其他 App，附引用的完整報告一產生完畢，Android 立即推播原生 **`深度研究已完成`** 通知。
 
-### 一鍵原生 Qwen4 視覺（`mmproj`，`Fixes #6`）
-- 將 `mmproj-Qwen4-35B-A3B-Q8_0.gguf`（`586 MiB`）與你的 `Qwen4-35B-A3B` GGUF 一併放置於 `/Android/media/dev.quanta.quanta_app/models/`（或透過 App 匯入）。
-- 輸入工具列會顯示一個**視覺眼睛圖示**——純文字寫程式時將視覺維持**關閉**可省下約 600 MiB 記憶體；需要分析照片、文件、圖表或螢幕截圖時再切換**開啟**，即可在 `quanta_core` 內部 100% 離線處理！
+### `256K` 長上下文（`TARKH-MFlashKV-Edge v2`）、`.kvcache` 與自動壓縮
+- **全自動 `TARKH-MFlashKV-Edge v2`（`0.5K → 256K`）**：結合 `Block-16 BinKV-Q4` + `4 KiB` 對齊原生 `f2fs`/`APFS` 無連結溢寫 + **Lazy Geometric KV**，將 `128K–256K` KV 記憶體縮減 **`-84.1%` 至 `-90.3%`**（四大模型全數 `0-ULP` 位元精確，Vault-7 `pread` 降低 **`95.6×`**）——免設定即於 12 GB 手機解鎖 `256K`（`Qwen4-35B` `260.9 MiB`、`MiniCPM5-15B` `394.5 MiB`）並讓 `Nanbeige4.3-3B` 支援 `128K`（`-8.84 GiB` RAM）。
+- **持久化 `.kvcache` 前綴快取**：切換 App 或重啟後，於 Galaxy S24 Ultra 僅需 **`159 ms`** 即可恢復多輪對話（TTFT 提速 `46.7×`），並與 `MFlashKV-Edge v2` 達成 `0-ULP` 互通。
+- **自動壓縮（`80%` 門檻）**：當長對話達到上下文額度 `80%` 時，Tarkh 會自動將較早輪次濃縮為精簡記憶區塊，同時**逐字保留最近 2 輪對話**，避免中途爆窗崩潰。
 
-### 簡化雙模式 Tarkh Continuity 接力（`[ Host | Client ]`）
-點擊頂部工具列的 **Continuity（`⇄`）** 圖示：
-- **`Host`（算力主機）**：透過**藍牙 / BLE**（低耗電、零 Wi-Fi 熱點耗電）或 **USB-C** 將手機的本機運算引擎分享給你的電腦。隨時點擊 **Stop sharing（停止共享）** 即可俐落中斷連線。
-- **`Client`（用戶端）**：將第二台 Android 裝置（例如 Galaxy Tab）透過藍牙連線至手機——在平板大螢幕上聊天，運算則完全交由口袋裡的手機執行；隨時點擊 **Use local（使用本機）** 即可切回本機執行。
+### Lazy Vision 惰性視覺（`--mmproj`，啟動與閒置 `0 ms` / `0 MiB`）
+- 直接內附於 **`Qwen4-35B-A3B` 一鍵套組**（`mmproj-Qwen4-35B-A3B-Q8_0.gguf`，`0.57 GiB` / `586 MiB`），27 層 ViT 編碼器於啟動及純文字對話期間完全不映射記憶體（**`0 ms` 啟動開銷、`0 MiB` RAM**），直到你附加第一張相片、截圖、圖表或文件才即時載入。
+- 隨時點擊輸入列的圖片附件圖示即可 100% 離線視覺分析——零手動開關、不浪費記憶體。
 
-### 多輪上下文保留、全文搜尋與離線匯出
-- **保留多輪上下文與網路搜尋記憶**：網路搜尋結果、KV 前綴檢查點以及中途停止的回應都會完整保留於對話上下文中，後續追問無須浪費時間重新搜尋。
-- **曜石黑 / Apple Frost 淺色主題**、**全文歷史搜尋**、**滑動/多選刪除**、**可摺疊 `<think>` 思考卡片**、**附加 PDF / `.docx` / `.pptx` / CSV / 程式碼檔案**，以及**離線匯出為 A4 PDF、16:9 PPTX、Markdown 或原始碼**。
-- **選用免金鑰網路搜尋**：需要最新資訊時在輸入列開啟 **Web**；維持**關閉**即可保持 100% 飛航模式級別隱私。
+### 連接電腦（USB-C）與一鍵安全配對（嚴格 Bearer 驗證）
+從頂部列或 **模型 → 連接電腦（USB-C）** 進入：
+- **零未授權存取**：每個 `/v1/*` 與 `/tarkh/*` 端點一律要求有效 `Authorization: Bearer <token>` 標頭——即使於本機回環亦然。
+- **一鍵 USB-C 配對**：以 USB-C 連接電腦並啟動 **`tarkh-desktop`**，手機將顯示 6 位驗證碼確認對話框（**`允許 <client> 連線？驗證碼：123-456`** `[允許]` `[拒絕]`），核准後簽發該電腦專屬的 256-bit 權杖，並可隨時單獨撤銷或全部撤銷。
+- **藍牙接力（`主機 | 用戶端`）**：透過加密藍牙 RFCOMM/BLE 驅動平板或筆電，完全無 Wi-Fi 熱點耗電。
+- **一鍵 IDE 預設組態**：內建 **OpenCode**、**Claude Code**、**Cline / Roo** 與 **`curl`** 預設範本。詳見 **[USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md)** 與 **[docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md)**。
 
-### 共享運算伺服器（USB-C Web UI · 藍牙 · `tarkh-desktop`）
-開啟 **Models → Share（模型 → 共享）** 即可啟用以下服務：
-- **免安裝 USB-C Web UI + 模型庫**（執行 `adb forward tcp:8080 tcp:8080` 後開啟 `http://127.0.0.1:8080/`）。
-- **純 Rust `tarkh-desktop` 重用戶端**（`700 KB`，提供 `⚡ KV Cache %` 遙測）。
-- **藍牙 RFCOMM 橋接**（`python3 bin/tarkh-bridge.py --bt auto --port 8080`），適用於筆記型電腦與 Raspberry Pi。
-- **一鍵用戶端預設配置**：支援 **OpenCode**、**Claude Code**、**Cline / Roo** 與 **`curl`**。
-- 詳見 [docs/USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) 與 [docs/RASPBERRY-PI.md](./RASPBERRY-PI.md)。
+### 雙模式內建基準測試與一鍵社群匿名回報
+前往 **模型 → 基準測試**，可直接於手機執行貼近實境的 **真實工作階段 KV（`2K→256K`）** 或 **冷機壓力測試**，並可自願點擊 **分享我的基準測試（GitHub）** 上傳匿名化 `tarkh-bench-report-v1` JSON 至 [hardware-bench.yml](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml)（零提示詞、零序號、零私密資料），協助 Tarkh 針對你的晶片推送自動調校設定檔。
+
+### 日常工作區細節打磨
+- **簡潔／專家模式（自動記憶）**：簡潔模式保持畫面清爽；專家模式顯示即時 `tok/s`、`TTFT`、KV 命中率、ZRAM/RAM 儀表與手動校準。
+- **記憶體安全啟動**：自動重新載入上次模型前檢查真實可用記憶體，若背景 App 佔用過高則改以安全的一鍵 **`點擊載入 <model>`** 橫幅提示。
+- **無縫續寫與復原新對話**：**繼續**可無痕接續截斷回覆而不插入假使用者訊息；點擊**新對話**時提供**復原**提示條。
+- **離線附件與匯出**：支援附加 PDF / `.docx` / `.pptx` / CSV / 原始碼，並將回覆離線匯出為 **A4 PDF**、**16:9 PPTX**、**Markdown** 或 **原始碼**，提供 **Obsidian Dark** 與 **Apple Frost Light** 雙主題。
 
 ---
 
 ## 4. 疑難排解與進階技巧
 
-- **為 12 GB 手機釋放最大可用記憶體以執行 `Qwen4-256E-Unpruned`（`15.42 GiB`）**：點擊 **Purge background RAM（清理背景記憶體）**（亦可搭配 **Airplane mode（飛航模式）**）。Tarkh 會在 Vulkan KGSL 記憶體中鎖定高達 `6.06 GiB`，同時以 `0.0 MiB` swap 從 UFS 4.0 順暢串流讀取冷門專家權重。
-- **`Qwen4` 實現 `0.06 s` 極速冷啟動**：使用 `./quanta_core --repack-q4-inplace <model.gguf>` 一次性預先打包 `Q4_0` 稠密張量（可隨時以 `--unpack-q4-inplace` 還原）。
-- **關於影像生成與 Browser-Use 的說明**：在 `v1.3.0` 使用者介面中，這兩個實驗性模組仍暫時保持停用狀態，以待行動端引擎進一步最佳化。
+- **於 12 GB 手機為 `Qwen4-35B-A3B` 騰出最大可用 RAM**：載入前開啟 **模型 → 進階 → 手機記憶體**，點擊 **清理背景 RAM**（亦可選開 **飛航模式**）。
+- **進行數小時桌面開發工作階段？** 請參閱 [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)（拆保護殼、80% USB-C 旁路充電、關閉螢幕、小型桌面立架／風扇），輕鬆維持電池溫度遠低於 `39.5 °C`。
+- **對話中手機升溫？** 直接點擊對話內溫控橫幅的 **切換至省電**，無需重啟引擎即可平穩降溫。

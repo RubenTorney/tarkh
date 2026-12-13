@@ -1,0 +1,128 @@
+<svg xml:lang="vi" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 724" width="1240" height="724">
+  <defs>
+    <pattern id="grid24" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.8" opacity="0.65"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="118%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8 5 L 0 8.5 z" fill="#111111"/>
+    </marker>
+  </defs>
+  <rect width="1240" height="724" rx="18" fill="#F7F8FA"/>
+  <rect width="1240" height="724" rx="18" fill="url(#grid24)"/>
+  <rect x="0.75" y="0.75" width="1238.5" height="722.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
+  <rect x="32" y="22" width="416" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="48" cy="36" r="4.2" fill="#2D6A4F"/>
+  <text x="60" y="40" fill="#18181B" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">tarkh v2.0.0 · suy luận cục bộ · tarkh001</text>
+  <rect x="1048" y="22" width="160" height="28" rx="8" fill="#111111"/>
+  <text x="1128.0" y="40" fill="#FFFFFF" font-size="11.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">TARKH001 · v2.0.0</text>
+  <text x="32" y="84" fill="#111111" font-size="26" font-weight="800" letter-spacing="-0.7" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Tarkh v2.0 — Hệ sinh thái AI cục bộ thống nhất</text>
+  <text x="32" y="108" fill="#52525B" font-size="13" font-weight="400" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Định dạng .tarkh tự chứa · Engine C++20 không phụ thuộc · 0% cắt tỉa expert · Giải mã suy đoán 100% không suy hao</text>
+  <text x="32" y="140" fill="#71717A" font-size="11" font-weight="700" letter-spacing="1.2" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">01 · GIAO DIỆN &amp; ỨNG DỤNG KHÁCH</text>
+  <rect x="32.0" y="154" width="220.0" height="122" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="48.0" y="182" fill="#111111" font-size="14.5" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">App Android</text>
+  <text x="48.0" y="204" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Flutter + Dual-ISA + Vulkan</text>
+  <text x="48.0" y="222" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Ghép USB-C 1 chạm · Tải nền</text>
+  <rect x="46.0" y="238" width="192.0" height="26" rx="7" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="142.0" y="255" fill="#18181B" font-size="10.8" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">ARM64 SDOT + i8mm</text>
+  <line x1="142.0" y1="276" x2="142.0" y2="314" stroke="#111111" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <rect x="271.0" y="154" width="220.0" height="122" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="287.0" y="182" fill="#111111" font-size="14.5" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">iPhone / iOS (Beta)</text>
+  <text x="287.0" y="204" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">XCFramework C-ABI tĩnh</text>
+  <text x="287.0" y="222" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Bảo vệ RAM Jetsam 82%</text>
+  <rect x="285.0" y="238" width="192.0" height="26" rx="7" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="381.0" y="255" fill="#18181B" font-size="10.8" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Apple A-Series NEON</text>
+  <line x1="381.0" y1="276" x2="381.0" y2="314" stroke="#111111" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <rect x="510.0" y="154" width="220.0" height="122" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="526.0" y="182" fill="#111111" font-size="14.5" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Tarkh Desktop (Rust)</text>
+  <text x="526.0" y="204" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Bảng điều khiển · 16 STT</text>
+  <text x="526.0" y="222" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Xác thực phiên · CWD cô lập</text>
+  <rect x="524.0" y="238" width="192.0" height="26" rx="7" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="620.0" y="255" fill="#18181B" font-size="10.8" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">1.5 MiB · USB-C / Cục bộ</text>
+  <line x1="620.0" y1="276" x2="620.0" y2="314" stroke="#111111" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <rect x="749.0" y="154" width="220.0" height="122" rx="14" fill="#FAFAFA" stroke="#A1A1AA" stroke-dasharray="5 4" filter="url(#cardShadow)"/>
+  <text x="765.0" y="182" fill="#52525B" font-size="14.5" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Tarkh CLI (TBA)</text>
+  <text x="765.0" y="204" fill="#71717A" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Sắp công bố · v2.1+</text>
+  <text x="765.0" y="222" fill="#71717A" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">REPL tương tác + Đo lường</text>
+  <rect x="763.0" y="238" width="192.0" height="26" rx="7" fill="#F4F4F5" stroke="#D4D4D8" stroke-width="1"/>
+  <text x="859.0" y="255" fill="#52525B" font-size="10.8" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Sắp ra mắt · TBA</text>
+  <line x1="859.0" y1="276" x2="859.0" y2="314" stroke="#A1A1AA" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+  <rect x="988.0" y="154" width="220.0" height="122" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="1004.0" y="182" fill="#111111" font-size="14.5" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Raspberry Pi 5</text>
+  <text x="1004.0" y="204" fill="#52525B" font-size="11.51" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Tương thích OpenAI :8080</text>
+  <text x="1004.0" y="222" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">4× Cortex-A76 Dual-Pipe</text>
+  <rect x="1002.0" y="238" width="192.0" height="26" rx="7" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="1098.0" y="255" fill="#18181B" font-size="10.8" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">16 GB · SBC Không màn</text>
+  <line x1="1098.0" y1="276" x2="1098.0" y2="314" stroke="#111111" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <rect x="32" y="320" width="1176" height="152" rx="16" fill="#09090B" stroke="#27272A" stroke-width="1.2" filter="url(#cardShadow)"/>
+  <text x="56" y="348" fill="#A1A1AA" font-size="10.8" font-weight="600" letter-spacing="1.1" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">02 · ENGINE SUY LUẬN BẢN ĐỊA QUANTA_CORE C++20 (KHÔNG PHỤ THUỘC NGOÀI)</text>
+  <text x="56" y="373" fill="#FAFAFA" font-size="16" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Lượng tử hóa vector đóng gói sẵn + Xác minh suy đoán không suy hao + Bảo vệ KV chống Swap</text>
+  <rect x="56.0" y="390" width="268.5" height="66" rx="10" fill="#18181B" stroke="#27272A" stroke-width="1"/>
+  <text x="70.0" y="412" fill="#FAFAFA" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">SIMD TVQ + Vulkan DP4A</text>
+  <text x="70.0" y="430" fill="#D4D4D8" font-size="11.4" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">NEON · SDOT · i8mm · AVX2</text>
+  <text x="70.0" y="446" fill="#A1A1AA" font-size="11.4" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Adreno 750 Lai · 0-ULP</text>
+  <rect x="342.5" y="390" width="268.5" height="66" rx="10" fill="#18181B" stroke="#27272A" stroke-width="1"/>
+  <text x="356.5" y="412" fill="#FAFAFA" font-size="11.02" font-weight="700" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Suy đoán không suy hao</text>
+  <text x="356.5" y="430" fill="#D4D4D8" font-size="11.4" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">DFLASH-2 (5L/3L) · EAGLE-3</text>
+  <text x="356.5" y="446" fill="#A1A1AA" font-size="10.01" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Xác minh đủ từ vựng chính xác</text>
+  <rect x="629.0" y="390" width="268.5" height="66" rx="10" fill="#18181B" stroke="#27272A" stroke-width="1"/>
+  <text x="643.0" y="412" fill="#FAFAFA" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">MFlashKV-Edge v2 · 256K</text>
+  <text x="643.0" y="430" fill="#D4D4D8" font-size="11.4" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Block-16 BinKV + Tràn f2fs/APFS</text>
+  <text x="643.0" y="446" fill="#A1A1AA" font-size="11.4" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">170–261 MiB @ 128–256K · 0-ULP</text>
+  <rect x="915.5" y="390" width="268.5" height="66" rx="10" fill="#18181B" stroke="#27272A" stroke-width="1"/>
+  <text x="929.5" y="412" fill="#FAFAFA" font-size="11.5" font-weight="700" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Cấu trúc &amp; Công suất động</text>
+  <text x="929.5" y="430" fill="#D4D4D8" font-size="11.4" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Dò cpuset Android trực tiếp</text>
+  <text x="929.5" y="446" fill="#A1A1AA" font-size="10.99" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Bảo vệ MemFree + Nhiệt độ</text>
+  <text x="32" y="502" fill="#71717A" font-size="10.8" font-weight="700" letter-spacing="1.1" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">03 · BỐN MÔ HÌNH CHỦ LỰC TARKH v2.0 (.tarkh TỰ CHỨA)</text>
+  <line x1="620" y1="472" x2="620" y2="516" stroke="#111111" stroke-width="1.4"/>
+  <line x1="172.2" y1="516" x2="1067.8" y2="516" stroke="#111111" stroke-width="1.4"/>
+  <line x1="172.2" y1="516" x2="172.2" y2="538" stroke="#111111" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <line x1="470.8" y1="516" x2="470.8" y2="538" stroke="#111111" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <line x1="769.2" y1="516" x2="769.2" y2="538" stroke="#111111" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <line x1="1067.8" y1="516" x2="1067.8" y2="538" stroke="#111111" stroke-width="1.4" marker-end="url(#arrow)"/>
+  <rect x="32.0" y="544" width="280.5" height="118" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="48.0" y="572" fill="#111111" font-size="14.5" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Qwen4-35B-A3B</text>
+  <rect x="223.5" y="556" width="73" height="22" rx="6" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="260.0" y="571" fill="#18181B" font-size="10.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">8.79 GiB</text>
+  <text x="48.0" y="595" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">256E MoE · 0% cắt tỉa · 2.15 bpw</text>
+  <text x="48.0" y="613" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">DFLASH-2 5L ML (144M) · +5.07G PLE</text>
+  <line x1="48.0" y1="628" x2="296.5" y2="628" stroke="#F1F2F4" stroke-width="1"/>
+  <text x="48.0" y="648" fill="#111111" font-size="10.8" font-weight="700" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Tool 15/16 (93.8%)</text>
+  <rect x="226.5" y="634" width="70" height="20" rx="5" fill="#2D6A4F"/>
+  <text x="261.5" y="648" fill="#FFFFFF" font-size="10" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">KL 0.277</text>
+  <rect x="330.5" y="544" width="280.5" height="118" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="346.5" y="572" fill="#111111" font-size="14.5" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Inkling-2-Mini</text>
+  <rect x="522.0" y="556" width="73" height="22" rx="6" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="558.5" y="571" fill="#18181B" font-size="10.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">6.63 GiB</text>
+  <text x="346.5" y="595" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">26.1B 3-Loop 48L · K=8 chuẩn</text>
+  <text x="346.5" y="613" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">DFLASH-2 5L 16K · 2.18 bpw</text>
+  <line x1="346.5" y1="628" x2="595.0" y2="628" stroke="#F1F2F4" stroke-width="1"/>
+  <text x="346.5" y="648" fill="#111111" font-size="10.8" font-weight="700" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Tool 14/16 (87.5%)</text>
+  <rect x="525.0" y="634" width="70" height="20" rx="5" fill="#2D6A4F"/>
+  <text x="560.0" y="648" fill="#FFFFFF" font-size="10" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">KL 0.135</text>
+  <rect x="629.0" y="544" width="280.5" height="118" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="645.0" y="572" fill="#111111" font-size="14.5" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">MiniCPM5-15B-A2.5B</text>
+  <rect x="820.5" y="556" width="73" height="22" rx="6" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="857.0" y="571" fill="#18181B" font-size="10.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">4.04 GiB</text>
+  <text x="645.0" y="595" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">160E MoE · 0% cắt tỉa · 2.31 bpw</text>
+  <text x="645.0" y="613" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">EAGLE-3 Tree (29M) · 256K Auto</text>
+  <line x1="645.0" y1="628" x2="893.5" y2="628" stroke="#F1F2F4" stroke-width="1"/>
+  <text x="645.0" y="648" fill="#111111" font-size="10.8" font-weight="700" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Tool 12/16 (75.0%)</text>
+  <rect x="823.5" y="634" width="70" height="20" rx="5" fill="#2D6A4F"/>
+  <text x="858.5" y="648" fill="#FFFFFF" font-size="10" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">KL 0.230</text>
+  <rect x="927.5" y="544" width="280.5" height="118" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+  <text x="943.5" y="572" fill="#111111" font-size="14.5" font-weight="700" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">Nanbeige4.3-3B</text>
+  <rect x="1119.0" y="556" width="73" height="22" rx="6" fill="#F4F4F5" stroke="#E4E4E7"/>
+  <text x="1155.5" y="571" fill="#18181B" font-size="10.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">1.65 GiB</text>
+  <text x="943.5" y="595" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">4.17B 2-Loop 44L · 3.40 bpw</text>
+  <text x="943.5" y="613" fill="#52525B" font-size="11.8" font-family="'Inter', 'Noto Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">DFLASH-2 3L 16K · 16/16 TC</text>
+  <line x1="943.5" y1="628" x2="1192.0" y2="628" stroke="#F1F2F4" stroke-width="1"/>
+  <text x="943.5" y="648" fill="#111111" font-size="10.8" font-weight="700" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Tool 16/16 (100.0%)</text>
+  <rect x="1122.0" y="634" width="70" height="20" rx="5" fill="#2D6A4F"/>
+  <text x="1157.0" y="648" fill="#FFFFFF" font-size="10" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">KL 0.437</text>
+  <line x1="32" y1="680" x2="1208" y2="680" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="32" y="706" fill="#71717A" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">github.com/RubenTorney/tarkh · hf.co/RTorney · Mã nguồn mở (AGPL-3.0 / Apache-2.0) · 100% Offline</text>
+  <text x="1208" y="706" fill="#52525B" font-size="11.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'Noto Sans Mono', 'SFMono-Regular', Menlo, Consolas, monospace">Ruben Torney · rubentorney.com</text>
+</svg>
