@@ -229,7 +229,11 @@ jobs:
         working-directory: quanta_app
         run: |
           xcrun simctl list devices available | head -n 25
-          flutter build ios --simulator --debug
+          flutter build ios --simulator --debug || {
+            echo "=== Simulator build failed — showing verbose xcodebuild tail ==="
+            flutter build ios --simulator --debug --verbose 2>&1 | tail -n 120
+            exit 1
+          }
           ls -ld build/ios/iphonesimulator/Runner.app
 
           echo "=== Verifying native quanta_* C-ABI symbols in iphonesimulator Runner Mach-O ==="
