@@ -27,6 +27,14 @@ Instead of applying one flat bit-width to the entire network, Tarkh allocates mi
 
 Full per-layer breakdowns are stored directly inside every `.tarkh` file header and documented in [docs/TARKH-FORMAT.md](TARKH-FORMAT.md).
 
+### Hugging Face Rollout Status (Consolidated `RTorney/*-Tarkh-v2` Repos)
+
+All new `v2.1` tiers are published progressively inside the **existing `RTorney/*-Tarkh-v2` repositories** (so bookmarks and download links stay in one place):
+
+- **Live now**: [`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2) (`Qwen4-35B-A3B-Tarkh-v2.tarkh` `8.79 GiB` + `qwen4_ple.tarkh` + updated `qwen4-35b-dflash2-tarkh-v2.1.pack` drafter), [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2), and [`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2).
+- **Uploading now / rolling out progressively**: `Qwen4-35B-A3B-Tarkh-v2-L.tarkh` (`11.33 GiB`, 16 GB tier) and `Qwen4-35B-A3B-Tarkh-v2-XL.tarkh` (`14.84 GiB`, 24–32 GB tier) inside `RTorney/Qwen4-35B-A3B-Tarkh-v2`.
+- **Quantizing & coming next**: compact `Qwen4-35B` `v2.1-M` (`~8.0 GiB`, 12 GB mobile flagship), `MiniCPM5-15B` `v2.1` (`S` compact + `L` high-precision), and `Inkling-2-Mini` `v2.1` — rolling out progressively on Hugging Face with full updated multi-model benchmarks in **`v2.1.1`**.
+
 ---
 
 ## 2. Why is `qwen4_ple.tarkh` (`5.07 GiB`) a separate file?
