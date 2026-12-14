@@ -11,6 +11,7 @@
 //   - Unpadded vocab slicing (unembed padded N > unpadded_vocab_size) + logit softcap + log-scaling tau
 //   - HF tokenizer.json loading with `pre_type = "inkling2"`
 //   - Multi-token prefill + autoregressive forward_token parity vs direct FP32 reference
+//   - Short dense GQA-3x verification vs sequential decode with full acceptance and rollback (--verify-only)
 //   - Exact 1T vs 4T determinism + planted-fault layout checks + flat config / generic GQA fallback check
 
 #include "inkling2.hpp"
@@ -946,6 +947,7 @@ struct SynthSpec {
     int vocab_unpadded = 53;
     int log_floor = 4;
     float log_alpha = 0.25f;
+    float sink_scale = 1.5f;
     bool flat_config_schema = false; // false -> nested loop_config + layer_types; true -> flat loop_layer_index_* + local_layer_ids
     uint32_t seed = 20261210u;
 };
@@ -1109,7 +1111,7 @@ static void build_synthetic_inkling2_tarkh(const std::string & dir, const SynthS
 
         const float inv_sqE = 1.0f / std::sqrt(static_cast<float>(E));
         fb.add_exact(p + "attn.attn_sink_proj.weight", l, "linear_gate", {H, E},
-                     rand_vec(static_cast<size_t>(H * E), -1.5f * inv_sqE, 1.5f * inv_sqE, rng), "BF16");
+                     rand_vec(static_cast<size_t>(H * E), -sp.sink_scale * inv_sqE, sp.sink_scale * inv_sqE, rng), "BF16");
         fb.add_exact(p + "attn.q_l2_clip.scale", l, "exact_misc", {H, D},
                      rand_vec(static_cast<size_t>(H * D), 0.7f, 1.3f, rng), "F32");
         fb.add_exact(p + "attn.rel_l2_clip.scale", l, "exact_misc", {H, sp.n_rel},
@@ -1227,13 +1229,50 @@ static void cleanup_dir(const std::string & dir) {
     ::rmdir(dir.c_str());
 }
 
+// Exercise scores between the decode and prefill cutoffs.
+// Larger sink logits give even a tiny checkpoint a wide attention score range.
+static void check_short_verification(const std::string & dir) {
+    SynthSpec spec;
+    spec.sink_scale = 16.0f;
+    build_synthetic_inkling2_tarkh(dir, spec);
+    qc::Inkling2Engine engine;
+    engine.load_tarkh(dir, /*max_ctx=*/64, /*n_threads=*/1, /*verify_hashes=*/true);
+    constexpr int batch = 6;
+    const std::vector<int32_t> tokens = {3, 10, 17, 25, 41, 7, 52, 12, 9, 18, 28, 33};
+    std::vector<std::vector<float>> hidden;
+    for (int32_t token : tokens) {
+        engine.step(token, true);
+        hidden.push_back(engine.last_hidden());
+    }
+    for (int keep : {batch, 1}) {
+        engine.reset();
+        for (int i = 0; i + batch <= static_cast<int>(tokens.size()); i += keep) {
+            engine.step_batch(tokens.data() + i, batch, 0);
+            // The LM head may skip later logits after a rejected draft.
+            for (int j = 0; j < batch; ++j) {
+                if (hidden[i + j].empty() || engine.batch_hidden().at(j) != hidden[i + j]) {
+                    std::printf("  Verification FAIL: keep=%d token=%d max_abs_diff=%.8g\n",
+                                keep, i + j, max_abs_diff(engine.batch_hidden().at(j), hidden[i + j]));
+                    throw std::runtime_error("short dense verification diverged from decode");
+                }
+            }
+            engine.restore_batch_step(keep - 1);
+        }
+    }
+    std::printf("[PASS] Verification: Short dense verification matches decode before and after rollback\n");
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char ** argv) {
     const std::string tmp_dir_1 = "/tmp/tarkh_test_inkling2_" + std::to_string(::getpid());
     const std::string tmp_dir_2 = "/tmp/tarkh_test_inkling2_gen_" + std::to_string(::getpid());
     try {
         std::printf("=== Native TARKH Inkling-2-Mini (`inkling2_loop`) Verification Suite ===\n");
+
+        check_short_verification(tmp_dir_1);
+        cleanup_dir(tmp_dir_1);
+        if (argc == 2 && std::strcmp(argv[1], "--verify-only") == 0) return 0;
 
         // ------------------------------------------------------------------
         // TEST SUITE A: Production GQA-3x (H=6, Hkv=2, D=128) + Looped Core
