@@ -1,8 +1,7 @@
-import 'dart:math' as math;
-
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../data/services/dynamic_catalog_service.dart';
 import '../../../data/services/native_engine.dart';
 import '../../../data/services/prefs_store.dart';
 import '../../../domain/models/app_language.dart';
@@ -496,6 +495,7 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
   CatalogSpotlightFilter _spotlight = CatalogSpotlightFilter.all;
   ModelCapability? _capability;
   Set<String> _localFavorites = const {};
+  bool _refreshingCatalog = false;
 
   @override
   void initState() {
@@ -505,6 +505,45 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
         if (!mounted || loaded.isEmpty) return;
         setState(() => _localFavorites = loaded);
       });
+    }
+    _refreshCatalogSilently();
+  }
+
+  Future<void> _refreshCatalogSilently({bool force = false}) async {
+    if (_refreshingCatalog) return;
+    if (force && mounted) {
+      setState(() => _refreshingCatalog = true);
+    }
+    try {
+      final res = await DynamicCatalogService.instance.fetchCatalog(
+        forceRefresh: force,
+      );
+      if (!mounted) return;
+      if (force) {
+        final msg = res.source == DynamicCatalogSource.networkPrimary ||
+                res.source == DynamicCatalogSource.networkMirror
+            ? context.tr(
+                'Catalog updated (${res.models.length} verified models)',
+                'Catalogue mis à jour (${res.models.length} modèles vérifiés)',
+              )
+            : res.source == DynamicCatalogSource.cache
+            ? context.tr(
+                'Catalog up to date (verified cache)',
+                'Catalogue à jour (cache vérifié)',
+              )
+            : context.tr(
+                'Offline mode · using built-in catalog',
+                'Hors-ligne · catalogue intégré utilisé',
+              );
+        showTarkhToast(context, msg);
+      }
+      setState(() {});
+    } catch (_) {
+      // Offline / unreachable: built-in catalog remains active without blocking UI.
+    } finally {
+      if (force && mounted) {
+        setState(() => _refreshingCatalog = false);
+      }
     }
   }
 
@@ -707,6 +746,37 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                       ),
                     ),
                   ],
+                  const SizedBox(width: 4),
+                  SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: IconButton(
+                      key: const Key('catalog_refresh_button'),
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
+                      tooltip: context.tr(
+                        'Refresh signed model catalog',
+                        'Actualiser le catalogue signé',
+                      ),
+                      onPressed: _refreshingCatalog
+                          ? null
+                          : () => _refreshCatalogSilently(force: true),
+                      icon: _refreshingCatalog
+                          ? SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.8,
+                                color: accent,
+                              ),
+                            )
+                          : Icon(
+                              Icons.refresh_rounded,
+                              size: 16,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                    ),
+                  ),
                 ],
               ),
               if (hasMem) ...[
@@ -1369,6 +1439,18 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
     final qc = theme.extension<QuantaColors>();
     final fit = item.fitForNominalRam(_effectiveEvalRamGb);
     final installed = item.matchInstalled(widget.installedModels);
+    final missingComps = item.missingCompanions(
+      widget.installedModels,
+      lang: lang,
+    );
+    final missingFiles = item.missingBundleFiles(
+      widget.installedModels,
+      lang: lang,
+    );
+    final missingFilesTotalBytes = missingFiles.fold<int>(
+      0,
+      (sum, f) => sum + f.expectedBytes,
+    );
     final archLabel = item.architecture.label(lang);
     final dl = widget.bundleDownloadProgress;
     final isDownloadingThis =
@@ -1377,39 +1459,12 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
     final rankLabel = item.rankBadge(lang);
     final st = widget.storageStats;
     const headroomBytes = 512 * 1024 * 1024;
-    var completedBytes = 0;
-    final remainingPartFileNames = <String>[];
-    for (final file in item.bundleDownloadFiles) {
-      final safeTarget = file.fileName
-          .split(RegExp(r'[/\\]'))
-          .last
-          .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
-          .toLowerCase();
-      LocalModel? completed;
-      for (final local in widget.installedModels) {
-        final localName =
-            (local.fileName.isNotEmpty ? local.fileName : local.name)
-                .split(RegExp(r'[/\\]'))
-                .last
-                .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_')
-                .toLowerCase();
-        if (localName == safeTarget && local.bytes > 0) {
-          completed = local;
-          break;
-        }
-      }
-      if (completed != null) {
-        completedBytes += math.min(completed.bytes, file.expectedBytes);
-      } else {
-        remainingPartFileNames.add(file.fileName);
-      }
-    }
+    final remainingPartFileNames = [for (final f in missingFiles) f.fileName];
     final existingPartBytes =
         st?.existingPartBytesForFiles(remainingPartFileNames) ?? 0;
-    final alreadyOnDiskBytes = completedBytes + existingPartBytes;
-    final remainingBytes = (item.bundleTotalBytes - alreadyOnDiskBytes).clamp(
+    final remainingBytes = (missingFilesTotalBytes - existingPartBytes).clamp(
       0,
-      item.bundleTotalBytes,
+      missingFilesTotalBytes,
     );
     final hasEnoughStorage =
         st == null ||
@@ -1680,6 +1735,32 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                   icon: const Icon(Icons.play_arrow_rounded, size: 17),
                   label: Text(context.tr('Load installed', 'Charger')),
                 ),
+                if (missingComps.isNotEmpty &&
+                    widget.onDownloadBundle != null &&
+                    item.supportsDirectDownload)
+                  FilledButton.tonalIcon(
+                    key: Key('catalog_complete_bundle_${item.id}'),
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: (widget.busy || isAnyDownloading || !hasEnoughStorage)
+                        ? null
+                        : () => widget.onDownloadBundle!(item),
+                    icon: const Icon(Icons.upgrade_rounded, size: 17),
+                    label: Text(
+                      missingComps.length == 1
+                          ? context.tr(
+                              'Install ${missingComps.first.label(lang)} (${missingComps.first.sizeLabelFor(lang)})',
+                              'Installer ${missingComps.first.label(lang)} (${missingComps.first.sizeLabelFor(lang)})',
+                            )
+                          : context.tr(
+                              'Complete bundle (${(missingComps.fold<double>(0.0, (s, c) => s + c.sizeGb)).toStringAsFixed(2)} GB)',
+                              'Compléter le pack (${(missingComps.fold<double>(0.0, (s, c) => s + c.sizeGb)).toStringAsFixed(2)} Go)',
+                            ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 200),
                   child: Text(

@@ -2637,9 +2637,22 @@ class ChatViewModel extends ChangeNotifier {
     if (_isDownloadingBundle || _isImporting) return null;
     _lastFailedDownloadModel = model;
 
-    final files = model.bundleDownloadFilesFor(_settings.language);
+    // Strictly idempotent 1-click install / upgrade: skip any base or companion
+    // file already present & complete locally so we NEVER overwrite or re-download!
+    final files = model.missingBundleFiles(
+      _localFiles,
+      lang: _settings.language,
+    );
+    if (files.isEmpty) {
+      _lastFailedDownloadModel = null;
+      return (ok: true, downloadedCount: 0, totalBytes: 0);
+    }
+    final remainingEstimatedBytes = files.fold<int>(
+      0,
+      (sum, f) => sum + f.expectedBytes,
+    );
     final space = await _native.hasEnoughSpaceForBundle(
-      model.bundleTotalBytesFor(_settings.language),
+      remainingEstimatedBytes,
       fileNames: [for (final f in files) f.fileName],
     );
     if (!space.hasEnoughSpace) {

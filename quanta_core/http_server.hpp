@@ -503,19 +503,44 @@ struct SamplingParams {
     float temperature = 0.7f;
     float top_p = 0.95f;
     int top_k = 64;
+    float min_p = 0.05f;
     float repeat_penalty = 1.0f;
+    bool repeat_penalty_explicit = false;
     int repeat_last_n = 64;
     float frequency_penalty = 0.0f;
     float presence_penalty = 0.0f;
     bool has_seed = false;
     uint64_t seed = 0;
 
-    bool has_penalties() const {
+    bool has_penalties(bool /*greedy*/ = false) const {
         return std::abs(repeat_penalty - 1.0f) > 1e-5f ||
                std::abs(frequency_penalty) > 1e-5f ||
                std::abs(presence_penalty) > 1e-5f;
     }
 };
+
+inline SamplingParams parse_sampling_params_json(const Json & req, float default_temp) {
+    SamplingParams sp;
+    sp.temperature       = static_cast<float>(req.get("temperature") ? req.get("temperature")->as_num(default_temp) : default_temp);
+    sp.top_p             = static_cast<float>(req.get("top_p") ? req.get("top_p")->as_num(0.95) : 0.95);
+    sp.top_k             = static_cast<int>(req.get("top_k") ? req.get("top_k")->as_num(64) : 64);
+    sp.min_p             = static_cast<float>(req.get("min_p") ? req.get("min_p")->as_num(0.05) : 0.05);
+    if (const auto * rp = req.get("repeat_penalty"); rp && rp->type == Json::Number) {
+        sp.repeat_penalty = static_cast<float>(rp->num);
+        sp.repeat_penalty_explicit = true;
+    } else {
+        sp.repeat_penalty = (sp.temperature <= 1e-5f) ? 1.0f : 1.05f;
+        sp.repeat_penalty_explicit = false;
+    }
+    sp.repeat_last_n     = static_cast<int>(req.get("repeat_last_n") ? req.get("repeat_last_n")->as_num(64) : 64);
+    sp.frequency_penalty = static_cast<float>(req.get("frequency_penalty") ? req.get("frequency_penalty")->as_num(0.0) : 0.0);
+    sp.presence_penalty  = static_cast<float>(req.get("presence_penalty") ? req.get("presence_penalty")->as_num(0.0) : 0.0);
+    if (const auto * sd = req.get("seed"); sd && sd->type == Json::Number) {
+        sp.has_seed = true;
+        sp.seed = static_cast<uint64_t>(static_cast<int64_t>(sd->num));
+    }
+    return sp;
+}
 
 inline int32_t sample_logits(const float * logits, int V,
                              const SamplingParams & sp,
@@ -527,7 +552,10 @@ inline int32_t sample_logits(const float * logits, int V,
     // Build compact sorted override list for ONLY touched token IDs (bias + recent window).
     // Avoids O(V log N) map lookups or O(V) 1 MiB logit copies on 248K vocabularies!
     std::vector<std::pair<int32_t, float>> overrides;
-    const bool use_pen = sp.has_penalties() && recent != nullptr && n_recent > 0;
+    const bool is_greedy = (sp.temperature <= 1e-5f);
+    const bool apply_rep = std::abs(sp.repeat_penalty - 1.0f) > 1e-5f &&
+                           sp.repeat_last_n != 0;
+    const bool use_pen = sp.has_penalties(is_greedy) && recent != nullptr && n_recent > 0;
     if (!bias.empty() || use_pen) {
         struct TokStat {
             float bias_v = 0.0f;
@@ -539,7 +567,7 @@ inline int32_t sample_logits(const float * logits, int V,
             if (id >= 0 && id < V) stats[id].bias_v = b;
         }
         if (use_pen) {
-            if (std::abs(sp.repeat_penalty - 1.0f) > 1e-5f && sp.repeat_last_n != 0) {
+            if (apply_rep) {
                 const int r0 = (sp.repeat_last_n < 0) ? 0 : std::max(0, n_recent - sp.repeat_last_n);
                 for (int i = r0; i < n_recent; ++i) {
                     const int32_t id = recent[i];
@@ -557,7 +585,7 @@ inline int32_t sample_logits(const float * logits, int V,
         overrides.reserve(stats.size());
         for (const auto & [id, st] : stats) {
             float v = logits[id] + st.bias_v;
-            if (st.in_rep && std::abs(sp.repeat_penalty - 1.0f) > 1e-5f) {
+            if (st.in_rep && apply_rep) {
                 const float rp = std::max(1e-4f, sp.repeat_penalty);
                 v = (v <= 0.0f) ? (v * rp) : (v / rp);
             }
@@ -569,7 +597,7 @@ inline int32_t sample_logits(const float * logits, int V,
     }
 
     const size_t ov_n = overrides.size();
-    if (sp.temperature <= 1e-5f) {
+    if (is_greedy) {
         int32_t best = 0;
         float best_v = -1e30f;
         size_t oi = 0;
@@ -583,7 +611,7 @@ inline int32_t sample_logits(const float * logits, int V,
         return best;
     }
 
-    // Top-K pre-filter then temperature + top-p nucleus sampling
+    // Top-K pre-filter then temperature + min-p + top-p nucleus sampling
     const int k_top = std::max(1, std::min(sp.top_k > 0 ? sp.top_k : 64, std::min(V, 1024)));
     std::vector<std::pair<float, int32_t>> cand;
     cand.reserve(static_cast<size_t>(k_top) + 1);
@@ -610,6 +638,17 @@ inline int32_t sample_logits(const float * logits, int V,
     for (auto & [v, id] : cand) {
         v = std::exp((v - max_l) * inv_t);
         sum += v;
+    }
+    // Min-P filter: keep candidates with p >= min_p * p_max (always preserving Top-1!)
+    if (sp.min_p > 0.0f && sp.min_p < 1.0f && cand.size() > 1) {
+        const float thresh = sp.min_p * cand[0].first;
+        size_t keep_minp = 1;
+        while (keep_minp < cand.size() && cand[keep_minp].first >= thresh) {
+            ++keep_minp;
+        }
+        cand.resize(keep_minp);
+        sum = 0.0f;
+        for (const auto & [v, id] : cand) sum += v;
     }
     const float top_p = std::max(0.0f, std::min(1.0f, sp.top_p));
     float cum = 0.0f;
@@ -1342,19 +1381,7 @@ private:
     }
 
     static SamplingParams parse_sampling_params(const Json & req, float default_temp) {
-        SamplingParams sp;
-        sp.temperature       = static_cast<float>(req.get("temperature") ? req.get("temperature")->as_num(default_temp) : default_temp);
-        sp.top_p             = static_cast<float>(req.get("top_p") ? req.get("top_p")->as_num(0.95) : 0.95);
-        sp.top_k             = static_cast<int>(req.get("top_k") ? req.get("top_k")->as_num(64) : 64);
-        sp.repeat_penalty    = static_cast<float>(req.get("repeat_penalty") ? req.get("repeat_penalty")->as_num(1.0) : 1.0);
-        sp.repeat_last_n     = static_cast<int>(req.get("repeat_last_n") ? req.get("repeat_last_n")->as_num(64) : 64);
-        sp.frequency_penalty = static_cast<float>(req.get("frequency_penalty") ? req.get("frequency_penalty")->as_num(0.0) : 0.0);
-        sp.presence_penalty  = static_cast<float>(req.get("presence_penalty") ? req.get("presence_penalty")->as_num(0.0) : 0.0);
-        if (const auto * sd = req.get("seed"); sd && sd->type == Json::Number) {
-            sp.has_seed = true;
-            sp.seed = static_cast<uint64_t>(static_cast<int64_t>(sd->num));
-        }
-        return sp;
+        return parse_sampling_params_json(req, default_temp);
     }
 
     KvDiskSaveResult try_save_kv_disk(const char * reason, bool force = false) {
@@ -1610,8 +1637,9 @@ private:
         const double prompt_tps = (prompt_eval_n > 0) ? (prompt_eval_n / (prompt_ms / 1000.0)) : 0.0;
 
         const std::map<int32_t, float> no_bias;
+        const bool sp_greedy = (sp.temperature <= 1e-5f);
         std::vector<int32_t> recent_toks;
-        if (sp.has_penalties()) {
+        if (sp.has_penalties(sp_greedy)) {
             const size_t tail_keep = (sp.repeat_last_n < 0)
                 ? prompt_ids.size()
                 : std::min<size_t>(prompt_ids.size(), static_cast<size_t>(std::max(0, sp.repeat_last_n)));
@@ -1646,7 +1674,7 @@ private:
                 break;
             }
             ++predicted_n;
-            if (sp.has_penalties()) recent_toks.push_back(next_id);
+            if (sp.has_penalties(sp_greedy)) recent_toks.push_back(next_id);
             content += tok_.decode_piece(next_id);
             if (predicted_n >= n_predict || engine_.pos() >= max_ctx_ - 1) break;
             gov.begin_step();
@@ -2092,8 +2120,9 @@ private:
         std::string full_content, full_reasoning;
         std::string pending_utf8;
 
+        const bool sp_greedy = (sp.temperature <= 1e-5f);
         std::vector<int32_t> recent_toks;
-        if (sp.has_penalties()) {
+        if (sp.has_penalties(sp_greedy)) {
             const size_t tail_keep = (sp.repeat_last_n < 0)
                 ? prompt_ids.size()
                 : std::min<size_t>(prompt_ids.size(), static_cast<size_t>(std::max(0, sp.repeat_last_n)));
@@ -2125,7 +2154,7 @@ private:
             ~ScopedExactGreedy() {
                 if constexpr (requires { eng.set_exact_spec_greedy(true); }) eng.set_exact_spec_greedy(true);
             }
-        } exact_greedy_guard(engine_, sp.temperature <= 0.0f && !sp.has_penalties() && logit_bias.empty());
+        } exact_greedy_guard(engine_, sp_greedy && !sp.has_penalties(true) && logit_bias.empty());
         auto tg0 = Clock::now();
         int32_t next_id = sample_cur();
         std::vector<float> cur_hidden = engine_.last_hidden();
@@ -2149,7 +2178,7 @@ private:
         };
         auto emit_accepted = [&](int32_t tok_id, bool & stop_now) -> bool {
             ++predicted_n;
-            if (sp.has_penalties()) recent_toks.push_back(tok_id);
+            if (sp.has_penalties(sp_greedy)) recent_toks.push_back(tok_id);
             if (tok_id == id_end_samp || (id_im_end >= 0 && tok_id == id_im_end)) { stop_now = true; return false; }
             bool emit = false;
             stop_now = false;
@@ -2547,8 +2576,11 @@ private:
                     (base_pos + tree_max_nodes_ < max_ctx_ - 2) &&
                     q4_e3_->is_synced(base_pos) &&
                     (cpm_e3_rounds < 6 || cpm_e3_acc_ema >= 0.45f);
-                const bool has_neural = (cpm_e3_allow || has_df2 || has_dspark);
-                const bool pl_on = prompt_lookup_enabled(has_neural, spec_k_, lookup_max_t_);
+                // Decouple lossless PromptLookup from adaptive EAGLE-3 pause (keep active whenever lookup_max_t_ > 0)
+                const bool has_neural = (has_e3 || has_df2 || has_dspark);
+                const bool has_neural_active = (cpm_e3_allow || has_df2 || has_dspark);
+                const bool pl_on = prompt_lookup_enabled(has_neural, spec_k_, lookup_max_t_,
+                                                         /*allow_standalone_default=*/(lookup_max_t_ > 0));
                 if (pl_on && max_rem > 0) {
                     int vk_max_draft = PromptLookup::kDefaultMaxDraft;
                     if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
@@ -2562,7 +2594,7 @@ private:
                     int mlen = 0;
                     const int s_n = prompt_lookup_.propose(
                         cached_ids_, next_id, max_lookup, verify + 1, &mlen,
-                        is_pl_structured(next_id), has_neural, 130000, id_end_samp, id_im_end);
+                        is_pl_structured(next_id), has_neural_active, 130000, id_end_samp, id_im_end);
                     if (s_n > 0) {
                         n_draft = s_n;
                         used_suffix = true;
@@ -2724,7 +2756,7 @@ private:
                                     if (!used_suffix) cpm_dspark_->record_accepted(n_acc);
                                     cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                                 }
-                                if (has_e3) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
+                                if (cpm_e3_allow) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
                                 if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                                 if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc);
                                 else prompt_lookup_.note_neural_round();
@@ -2740,7 +2772,7 @@ private:
                                     if (!used_suffix) cpm_dspark_->record_accepted(n_acc);
                                     cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                                 }
-                                if (has_e3) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
+                                if (cpm_e3_allow) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
                                 if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                                 if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc);
                                 else prompt_lookup_.note_neural_round();
@@ -2759,7 +2791,7 @@ private:
                     if (!used_suffix) cpm_dspark_->record_accepted(n_acc);
                     cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                 }
-                if (has_e3) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
+                if (cpm_e3_allow) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
                 if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                 if (used_suffix) {
                     prompt_lookup_.note_result(n_draft, n_acc);
@@ -3235,7 +3267,7 @@ private:
         if (!full) {
             std::snprintf(
                 buf, sizeof(buf),
-                "{\"status\":\"ok\",\"engine_version\":\"2.1.0\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
+                "{\"status\":\"ok\",\"engine_version\":\"2.1.2\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
                 "\"isa\":\"%s\",\"threads\":%d,\"cpu_duty_pct\":%d,"
                 "\"kv_used\":%d,\"kv_max\":%d,\"max_ctx\":%d,\"max_safe_ram_ctx\":%d,"
                 "\"kv_ram_mb\":%.1f,\"kv_ram_mib\":%.1f,\"kv_spill_mb\":%.1f,\"kv_spill_mib\":%.1f,"
@@ -3258,7 +3290,7 @@ private:
 
         std::ostringstream oss;
         oss << "{\"status\":\"ok\""
-            << ",\"engine_version\":\"2.1.0\""
+            << ",\"engine_version\":\"2.1.2\""
             << ",\"soc_name\":\"" << json_escape(soc_name_) << "\"";
         if (!device_model_.empty()) {
             oss << ",\"device_model\":\"" << json_escape(device_model_) << "\"";

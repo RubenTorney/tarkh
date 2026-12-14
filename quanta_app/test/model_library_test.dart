@@ -75,8 +75,8 @@ void main() {
       const installed = [
         LocalModel(
           id: 'm1',
-          name: 'MiniCPM5-15B-A2.5B-IQ3_XXS.gguf',
-          bytes: 5400000000,
+          name: 'MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh',
+          bytes: 6066641305,
           isProjector: false,
           parts: 1,
         ),
@@ -87,13 +87,15 @@ void main() {
         installed: installed,
       );
       expect(list.first.tier, ModelTier.tarkhNative);
-      final cpm = list.firstWhere((m) => m.id == 'minicpm5_15b_a2_5b');
+      final cpm = list.firstWhere((m) => m.id == 'minicpm5_15b_tarkh_v2_l');
       expect(cpm.matchInstalled(installed)?.id, 'm1');
       expect(list.any((m) => m.id == 'qwen4_35b_tarkh_v2'), isTrue);
       expect(list.any((m) => m.id == 'qwen4_35b_a3b'), isFalse);
+      expect(list.any((m) => m.id == 'minicpm5_15b_a2_5b'), isFalse);
+      expect(list.any((m) => m.id == 'inkling_2_mini'), isFalse);
     });
 
-    test('24 GB flagship includes Qwen4-35B-A3B and Gemma 4 26B-A4B', () {
+    test('24 GB flagship includes Qwen4-35B-A3B Tarkh v2.1 tiers and Gemma 4 26B-A4B', () {
       final list = ModelCatalog.filter(
         deviceNominalRamGb: 24.0,
         fitOnlyMyRam: true,
@@ -101,12 +103,14 @@ void main() {
       );
       final ids = list.map((m) => m.id).toSet();
       expect(ids.contains('qwen4_35b_tarkh_v2'), isTrue);
-      expect(ids.contains('qwen4_35b_a3b'), isTrue);
+      expect(ids.contains('qwen4_35b_tarkh_v2_l'), isTrue);
+      expect(ids.contains('qwen4_35b_tarkh_v2_xl'), isTrue);
+      expect(ids.contains('qwen4_35b_a3b'), isFalse);
       expect(ids.contains('gemma_4_26b_a4b'), isTrue);
       expect(list.first.tier, ModelTier.tarkhNative);
     });
 
-    test('isolates Tarkh v2 .tarkh cards from legacy GGUF cards with zero matchTokens collisions', () {
+    test('isolates Tarkh v2 .tarkh cards across S/M/L/XL tiers with zero matchTokens collisions', () {
       final byId = {for (final m in ModelCatalog.all) m.id: m};
       const installed = [
         LocalModel(
@@ -120,6 +124,20 @@ void main() {
           id: 't2',
           name: 'MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh',
           bytes: 4337916969,
+          isProjector: false,
+          parts: 1,
+        ),
+        LocalModel(
+          id: 't2s',
+          name: 'MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh',
+          bytes: 3929894912,
+          isProjector: false,
+          parts: 1,
+        ),
+        LocalModel(
+          id: 't2l',
+          name: 'MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh',
+          bytes: 6066641305,
           isProjector: false,
           parts: 1,
         ),
@@ -147,17 +165,18 @@ void main() {
       ];
 
       expect(byId['qwen4_35b_tarkh_v2']!.matchInstalled(installed)?.id, 't1');
-      expect(byId['qwen4_35b_a3b']!.matchInstalled(installed), isNull);
+      expect(byId['qwen4_35b_tarkh_v2_l']!.matchInstalled(installed), isNull);
+      expect(byId['qwen4_35b_tarkh_v2_xl']!.matchInstalled(installed), isNull);
       expect(byId['minicpm5_15b_tarkh_v2']!.matchInstalled(installed)?.id, 't2');
-      expect(byId['minicpm5_15b_a2_5b']!.matchInstalled(installed), isNull);
+      expect(byId['minicpm5_15b_tarkh_v2_s']!.matchInstalled(installed)?.id, 't2s');
+      expect(byId['minicpm5_15b_tarkh_v2_l']!.matchInstalled(installed)?.id, 't2l');
       expect(byId['inkling_2_mini_tarkh_v2']!.matchInstalled(installed)?.id, 't3');
-      expect(byId['inkling_2_mini']!.matchInstalled(installed), isNull);
       expect(byId['nanbeige_4_3_tarkh_v2']!.matchInstalled(installed)?.id, 't4');
       expect(byId['nanbeige_4_3_3b']!.matchInstalled(installed), isNull);
       expect(byId['qwen3_1_7b_rco_09g']!.matchInstalled(installed)?.id, 'rco');
       expect(byId['qwen3_5_2b']!.matchInstalled(installed), isNull);
 
-      // Legacy GGUF bundles still match their own cards cleanly
+      // Legacy GGUF files do not collide with native .tarkh cards
       const legacyInstalled = [
         LocalModel(
           id: 'g1',
@@ -174,7 +193,6 @@ void main() {
           parts: 1,
         ),
       ];
-      expect(byId['qwen4_35b_a3b']!.matchInstalled(legacyInstalled)?.id, 'g1');
       expect(byId['qwen4_35b_tarkh_v2']!.matchInstalled(legacyInstalled), isNull);
       expect(byId['nanbeige_4_3_3b']!.matchInstalled(legacyInstalled)?.id, 'g2');
       expect(byId['nanbeige_4_3_tarkh_v2']!.matchInstalled(legacyInstalled), isNull);
@@ -251,13 +269,13 @@ void main() {
       );
 
       expect(tester.takeException(), isNull);
-      expect(find.byKey(const Key('catalog_card_inkling_2_mini_tarkh_v2')), findsOneWidget);
+      expect(find.byKey(const Key('catalog_card_minicpm5_15b_tarkh_v2_l')), findsOneWidget);
 
       // Tap 6 GB tier chip and verify small models appear
       await tester.tap(find.byKey(const Key('tier_chip_ram6')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('catalog_card_nanbeige_4_3_tarkh_v2')), findsOneWidget);
-      expect(find.byKey(const Key('catalog_card_inkling_2_mini_tarkh_v2')), findsNothing);
+      expect(find.byKey(const Key('catalog_card_minicpm5_15b_tarkh_v2_l')), findsNothing);
 
       final dlBtn = find.byKey(const Key('catalog_download_nanbeige_4_3_tarkh_v2'));
       await tester.ensureVisible(dlBtn);
@@ -328,7 +346,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('tier_header_tarkhNative')), findsOneWidget);
       expect(find.byKey(const Key('tier_header_ggufStandard')), findsNothing);
-      expect(find.byKey(const Key('catalog_card_inkling_2_mini_tarkh_v2')), findsOneWidget);
+      final inklingCard = find.byKey(const Key('catalog_card_inkling_2_mini_tarkh_v2'));
+      await tester.scrollUntilVisible(
+        inklingCard,
+        220,
+        scrollable: find.byType(Scrollable).last,
+      );
+      expect(inklingCard, findsOneWidget);
 
       // Tap ☆ star on Inkling-2 Tarkh v2: must NOT trigger download & must pin ★ FAVORITES at very top!
       final starBtn = find.byKey(const Key('catalog_star_inkling_2_mini_tarkh_v2'));
@@ -338,7 +362,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(openedUrl, isNull);
       // Scroll catalog list back to top so ★ FAVORITES header is visible
-      await tester.drag(find.byKey(const Key('catalog_card_inkling_2_mini_tarkh_v2')), const Offset(0, 600));
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('tier_header_favorites')),
+        -300,
+        scrollable: find.byType(Scrollable).last,
+      );
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('tier_header_favorites')), findsOneWidget);
 
@@ -447,7 +475,8 @@ void main() {
 
       // Catalog models match exact tiers too
       final byId = {for (final m in ModelCatalog.all) m.id: m};
-      expect(byId['qwen4_35b_a3b']!.tier, ModelTier.tarkhSauce);
+      expect(byId['qwen4_35b_tarkh_v2']!.tier, ModelTier.tarkhNative);
+      expect(byId['minicpm5_15b_tarkh_v2_s']!.tier, ModelTier.tarkhNative);
       expect(byId['nanbeige_4_3_3b']!.tier, ModelTier.tarkhSauce);
       expect(byId['gemma_4_e4b']!.tier, ModelTier.ggufStandard);
       expect(byId['qwen3_5_9b']!.tier, ModelTier.ggufStandard);

@@ -388,6 +388,10 @@ Map<String, dynamic> buildChatRequest({
     'model': model,
     'temperature': settings.temperature,
     'top_p': settings.topP,
+    if (settings.temperature > 0) ...{
+      'min_p': 0.05,
+      'repeat_penalty': 1.05,
+    },
     'max_tokens': effectiveMaxTokens,
     'stream': stream,
     'messages': messagesPayload,

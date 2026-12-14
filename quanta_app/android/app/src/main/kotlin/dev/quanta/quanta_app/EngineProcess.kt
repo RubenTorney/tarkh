@@ -534,6 +534,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 .maxWithOrNull(
                     compareBy<File>(
                         { isOfficialGeneralDrafter(it.name) },
+                        { it.name.contains("v2.1", ignoreCase = true) || it.name.contains("v21", ignoreCase = true) },
                         { it.parentFile == model.file.parentFile },
                         { it.name.contains("aligned", ignoreCase = true) },
                         { it.lastModified() },
@@ -607,7 +608,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     compareBy<File>(
                         { isOfficialGeneralDrafter(it.name) },
                         { it.parentFile == model.file.parentFile },
-                        { isTarkh && (it.name.contains("v22", ignoreCase = true) || it.name.contains("v21", ignoreCase = true) || it.name.contains("v2-", ignoreCase = true) || it.name.contains("tarkh-v2", ignoreCase = true)) },
+                        { isTarkh && (it.name.contains("v2.1", ignoreCase = true) || it.name.contains("v22", ignoreCase = true) || it.name.contains("v21", ignoreCase = true) || it.name.contains("v2-", ignoreCase = true) || it.name.contains("tarkh-v2", ignoreCase = true)) },
                         { isTarkh && it.name.contains("apex20pro", ignoreCase = true) },
                         { isTarkh && it.name.contains("v14", ignoreCase = true) },
                         { modelLower.contains("hybrid8l") && it.name.contains("hybrid8l", ignoreCase = true) },
@@ -706,11 +707,13 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                             add("--kv-binkv-q4")
                         }
                         if (minicpm5Eagle3Candidate != null) {
+                            // B=8 SMMLA pair alignment on ARM64 i8mm (+44.9% on v2.1-L); B=5 optimal on non-i8mm SDOT.
+                            val cpmTreeNodes = if (binary.name.contains("i8mm", ignoreCase = true)) "8" else "5"
                             addAll(
                                 listOf(
                                     "--eagle3", minicpm5Eagle3Candidate.path,
                                     "--spec-tree",
-                                    "--tree-max-nodes", "5",
+                                    "--tree-max-nodes", cpmTreeNodes,
                                     "--spec-k", "4",
                                 ),
                             )

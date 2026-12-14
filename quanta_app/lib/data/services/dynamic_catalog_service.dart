@@ -1,0 +1,359 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../domain/models/model_catalog.dart';
+import 'ed25519_verify.dart';
+
+/// Hardcoded Ed25519 public key (32 bytes raw, hex) for Tarkh signed catalogs.
+const String kTarkhCatalogPublicKeyHex =
+    'd2bade84fb18c074fbd0e3b629b4b57e88f45512c1cf87e79f1d09341bde8aa5';
+
+const String kTarkhCatalogEngineVersion = '2.1.2';
+
+enum DynamicCatalogSource {
+  bakedIn,
+  cache,
+  networkPrimary,
+  networkMirror,
+}
+
+class DynamicCatalogResult {
+  const DynamicCatalogResult({
+    required this.models,
+    required this.source,
+    this.updatedAt,
+    this.skippedIncompatibleCount = 0,
+    this.skippedDeprecatedCount = 0,
+    this.errorReason,
+  });
+
+  final List<CatalogModel> models;
+  final DynamicCatalogSource source;
+  final String? updatedAt;
+  final int skippedIncompatibleCount;
+  final int skippedDeprecatedCount;
+  final String? errorReason;
+}
+
+/// Zero-backend Ed25519-signed dynamic model catalog client.
+///
+/// Enforces 5-layer defense-in-depth:
+/// 1. Ed25519 verification over exact raw UTF-8 response bytes BEFORE JSON parsing or caching.
+/// 2. Strict HTTPS URL allowlist (trusted HF org prefixes only; rejects http:// and `..`).
+/// 3. `minEngineVersion` semver gating against the running engine version.
+/// 4. `ETag` conditional GET + `SharedPreferences` 6h TTL cache (re-verified on read) + offline fallback.
+/// 5. Filters out `deprecated: true` entries and merges cleanly with RAM-aware ranking.
+class DynamicCatalogService {
+  DynamicCatalogService({
+    this.httpClient,
+    this.publicKeyHex = kTarkhCatalogPublicKeyHex,
+    this.currentEngineVersion = kTarkhCatalogEngineVersion,
+    this.primaryJsonUrl =
+        'https://raw.githubusercontent.com/RubenTorney/tarkh/main/catalog/tarkh-catalog-v2.json',
+    this.primarySigUrl =
+        'https://raw.githubusercontent.com/RubenTorney/tarkh/main/catalog/tarkh-catalog-v2.sig',
+    this.mirrorJsonUrl =
+        'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/tarkh-catalog-v2.json',
+    this.mirrorSigUrl =
+        'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/tarkh-catalog-v2.sig',
+    this.cacheTtl = const Duration(hours: 6),
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
+
+  static final DynamicCatalogService instance = DynamicCatalogService();
+
+  static const List<String> allowedUrlPrefixes = [
+    'https://huggingface.co/RTorney/',
+    'https://huggingface.co/Qwen/',
+    'https://huggingface.co/unsloth/',
+    'https://huggingface.co/bartowski/',
+    'https://huggingface.co/OpenBMB/',
+  ];
+
+  static const String _prefJsonKey = 'tarkh_dynamic_catalog_json_v2';
+  static const String _prefSigKey = 'tarkh_dynamic_catalog_sig_v2';
+  static const String _prefEtagKey = 'tarkh_dynamic_catalog_etag_v2';
+  static const String _prefTsKey = 'tarkh_dynamic_catalog_ts_v2';
+
+  final http.Client? httpClient;
+  final String publicKeyHex;
+  final String currentEngineVersion;
+  final String primaryJsonUrl;
+  final String primarySigUrl;
+  final String mirrorJsonUrl;
+  final String mirrorSigUrl;
+  final Duration cacheTtl;
+  final DateTime Function() _clock;
+
+  /// Strict HTTPS URL allowlist check (Layer 2).
+  static bool isAllowedUrl(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return false;
+    if (trimmed.contains('..') || trimmed.contains('\\')) return false;
+    for (var i = 0; i < trimmed.length; i++) {
+      final cu = trimmed.codeUnitAt(i);
+      if (cu <= 0x20 || cu == 0x7F) return false;
+    }
+    if (!allowedUrlPrefixes.any(trimmed.startsWith)) return false;
+    final uri = Uri.tryParse(trimmed);
+    if (uri == null || uri.scheme != 'https' || uri.host != 'huggingface.co') {
+      return false;
+    }
+    return true;
+  }
+
+  /// Compares dotted numeric semver strings (`major.minor.patch`).
+  /// Returns `< 0` if `a < b`, `0` if equal, `> 0` if `a > b`.
+  static int compareSemver(String a, String b) {
+    List<int> parse(String v) {
+      final core = v.trim().replaceFirst(RegExp(r'^v'), '').split(RegExp(r'[-+]')).first;
+      final parts = core.split('.');
+      return [
+        for (var i = 0; i < 3; i++)
+          i < parts.length ? (int.tryParse(parts[i]) ?? 0) : 0,
+      ];
+    }
+
+    final pa = parse(a);
+    final pb = parse(b);
+    for (var i = 0; i < 3; i++) {
+      if (pa[i] != pb[i]) return pa[i].compareTo(pb[i]);
+    }
+    return 0;
+  }
+
+  /// Verifies Ed25519 signature over raw UTF-8 bytes, enforces URL allowlist,
+  /// filters deprecated and incompatible `minEngineVersion` entries, and parses
+  /// schema v2 into [CatalogModel] entries.
+  DynamicCatalogResult? verifyAndParse({
+    required Uint8List rawJsonBytes,
+    required String signatureHex,
+    required DynamicCatalogSource source,
+  }) {
+    // Layer 1: Ed25519 signature over exact raw UTF-8 bytes BEFORE JSON decode!
+    final sigOk = Ed25519Verifier.verifyHex(
+      message: rawJsonBytes,
+      signatureHex: signatureHex,
+      publicKeyHex: publicKeyHex,
+    );
+    if (!sigOk) return null;
+
+    Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(rawJsonBytes));
+    } catch (_) {
+      return null;
+    }
+    if (decoded is! Map<String, dynamic>) return null;
+    if (decoded['schemaVersion'] != 2) return null;
+    final rawModels = decoded['models'];
+    if (rawModels is! List || rawModels.isEmpty) return null;
+
+    final parsed = <CatalogModel>[];
+    var skippedIncompatible = 0;
+    var skippedDeprecated = 0;
+
+    for (final item in rawModels) {
+      if (item is! Map<String, dynamic>) return null;
+
+      // Layer 2: Fail closed if ANY URL in the signed manifest violates allowlist.
+      final dlUrl = (item['downloadUrl'] as String?) ?? '';
+      if (!isAllowedUrl(dlUrl)) return null;
+
+      final rawCompanions = item['companions'];
+      if (rawCompanions is List) {
+        for (final c in rawCompanions) {
+          if (c is! Map<String, dynamic>) return null;
+          final cUrl = (c['downloadUrl'] as String?) ?? '';
+          if (!isAllowedUrl(cUrl)) return null;
+        }
+      }
+      final optVis = item['optionalVisionCompanion'];
+      if (optVis is Map<String, dynamic>) {
+        final vUrl = (optVis['downloadUrl'] as String?) ?? '';
+        if (!isAllowedUrl(vUrl)) return null;
+      }
+
+      // Layer 5: Skip deprecated entries.
+      if (item['deprecated'] == true) {
+        skippedDeprecated++;
+        continue;
+      }
+
+      // Layer 3: Semver `minEngineVersion` gating.
+      final minEngine = item['minEngineVersion'] as String?;
+      if (minEngine != null &&
+          minEngine.trim().isNotEmpty &&
+          compareSemver(minEngine, currentEngineVersion) > 0) {
+        skippedIncompatible++;
+        continue;
+      }
+
+      final model = CatalogModel.fromJson(item);
+      if (model == null) return null;
+      parsed.add(model);
+    }
+
+    return DynamicCatalogResult(
+      models: List.unmodifiable(parsed),
+      source: source,
+      updatedAt: decoded['updatedAt'] as String?,
+      skippedIncompatibleCount: skippedIncompatible,
+      skippedDeprecatedCount: skippedDeprecated,
+    );
+  }
+
+  /// Loads cached verified catalog if fresh, otherwise fetches from primary GitHub
+  /// raw URL with HF mirror fallback, updating [ModelCatalog] when verified.
+  Future<DynamicCatalogResult> fetchCatalog({
+    bool forceRefresh = false,
+    bool applyToGlobalCatalog = true,
+  }) async {
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+    } catch (_) {
+      prefs = null;
+    }
+
+    final cachedJsonStr = prefs?.getString(_prefJsonKey);
+    final cachedSigStr = prefs?.getString(_prefSigKey);
+    final cachedEtag = prefs?.getString(_prefEtagKey);
+    final cachedTsMs = prefs?.getInt(_prefTsKey) ?? 0;
+
+    DynamicCatalogResult? cachedResult;
+    if (cachedJsonStr != null && cachedSigStr != null) {
+      cachedResult = verifyAndParse(
+        rawJsonBytes: Uint8List.fromList(utf8.encode(cachedJsonStr)),
+        signatureHex: cachedSigStr,
+        source: DynamicCatalogSource.cache,
+      );
+    }
+
+    final nowMs = _clock().millisecondsSinceEpoch;
+    final cacheFresh =
+        cachedResult != null &&
+        cachedTsMs > 0 &&
+        (nowMs - cachedTsMs) < cacheTtl.inMilliseconds;
+
+    if (!forceRefresh && cacheFresh) {
+      if (applyToGlobalCatalog) {
+        ModelCatalog.setDynamicModels(cachedResult.models);
+      }
+      return cachedResult;
+    }
+
+    final ownClient = httpClient == null;
+    final client = httpClient ?? http.Client();
+    try {
+      final primary = await _tryFetchEndpoint(
+        client: client,
+        jsonUrl: primaryJsonUrl,
+        sigUrl: primarySigUrl,
+        source: DynamicCatalogSource.networkPrimary,
+        etag: forceRefresh ? null : cachedEtag,
+        cachedResult: cachedResult,
+        prefs: prefs,
+        nowMs: nowMs,
+      );
+      if (primary != null) {
+        if (applyToGlobalCatalog) {
+          ModelCatalog.setDynamicModels(primary.models);
+        }
+        return primary;
+      }
+
+      final mirror = await _tryFetchEndpoint(
+        client: client,
+        jsonUrl: mirrorJsonUrl,
+        sigUrl: mirrorSigUrl,
+        source: DynamicCatalogSource.networkMirror,
+        etag: null,
+        cachedResult: cachedResult,
+        prefs: prefs,
+        nowMs: nowMs,
+      );
+      if (mirror != null) {
+        if (applyToGlobalCatalog) {
+          ModelCatalog.setDynamicModels(mirror.models);
+        }
+        return mirror;
+      }
+    } finally {
+      if (ownClient) client.close();
+    }
+
+    if (cachedResult != null) {
+      if (applyToGlobalCatalog) {
+        ModelCatalog.setDynamicModels(cachedResult.models);
+      }
+      return cachedResult;
+    }
+
+    return DynamicCatalogResult(
+      models: ModelCatalog.bakedIn,
+      source: DynamicCatalogSource.bakedIn,
+      errorReason: 'offline_or_unverified',
+    );
+  }
+
+  Future<DynamicCatalogResult?> _tryFetchEndpoint({
+    required http.Client client,
+    required String jsonUrl,
+    required String sigUrl,
+    required DynamicCatalogSource source,
+    required String? etag,
+    required DynamicCatalogResult? cachedResult,
+    required SharedPreferences? prefs,
+    required int nowMs,
+  }) async {
+    try {
+      final headers = <String, String>{
+        'Accept': 'application/json',
+        if (etag != null && etag.isNotEmpty) 'If-None-Match': etag,
+      };
+      final jsonResp = await client
+          .get(Uri.parse(jsonUrl), headers: headers)
+          .timeout(const Duration(seconds: 10));
+
+      if (jsonResp.statusCode == 304 && cachedResult != null) {
+        await prefs?.setInt(_prefTsKey, nowMs);
+        return cachedResult;
+      }
+      if (jsonResp.statusCode != 200 || jsonResp.bodyBytes.isEmpty) {
+        return null;
+      }
+
+      final sigResp = await client
+          .get(Uri.parse(sigUrl))
+          .timeout(const Duration(seconds: 10));
+      if (sigResp.statusCode != 200 || sigResp.body.trim().isEmpty) {
+        return null;
+      }
+
+      final sigHex = sigResp.body.trim();
+      final verified = verifyAndParse(
+        rawJsonBytes: jsonResp.bodyBytes,
+        signatureHex: sigHex,
+        source: source,
+      );
+      if (verified == null) return null;
+
+      if (prefs != null) {
+        await prefs.setString(_prefJsonKey, utf8.decode(jsonResp.bodyBytes));
+        await prefs.setString(_prefSigKey, sigHex);
+        await prefs.setInt(_prefTsKey, nowMs);
+        final newEtag = jsonResp.headers['etag'];
+        if (newEtag != null && newEtag.isNotEmpty) {
+          await prefs.setString(_prefEtagKey, newEtag);
+        }
+      }
+      return verified;
+    } catch (_) {
+      return null;
+    }
+  }
+}

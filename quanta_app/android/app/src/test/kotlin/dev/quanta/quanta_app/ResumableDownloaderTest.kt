@@ -1078,4 +1078,97 @@ class ResumableDownloaderTest {
             bridge.destroy()
         }
     }
+
+    @Test
+    fun idempotentBundleDownloadSkipsCompleteFilesAcrossSubfoldersWithoutOverwrite() {
+        val basePayload = randomBytes(100_000, seed = 42L)
+        val plePayload = randomBytes(50_000, seed = 43L)
+        val drafterPayload = randomBytes(16_384, seed = 44L)
+        val baseHits = AtomicInteger(0)
+        val pleHits = AtomicInteger(0)
+        val drafterHits = AtomicInteger(0)
+
+        val server = startServer()
+        try {
+            server.createContext("/base.tarkh") { ex ->
+                baseHits.incrementAndGet()
+                ex.sendResponseHeaders(500, 0)
+                ex.close()
+            }
+            server.createContext("/ple.tarkh") { ex ->
+                pleHits.incrementAndGet()
+                ex.sendResponseHeaders(500, 0)
+                ex.close()
+            }
+            server.createContext("/drafter.pack") { ex ->
+                drafterHits.incrementAndGet()
+                ex.responseHeaders.add("Content-Length", drafterPayload.size.toString())
+                ex.sendResponseHeaders(200, drafterPayload.size.toLong())
+                if (ex.requestMethod != "HEAD") {
+                    ex.responseBody.write(drafterPayload)
+                }
+                ex.close()
+            }
+
+            val destDir = tempFolder.newFolder("idempotent-bundle")
+            // Base model already complete in destDir (rounded expectedBytes slightly differs, >= 90%).
+            val existingBase = File(destDir, "Qwen4-35B-A3B-Tarkh-v2.tarkh")
+            existingBase.writeBytes(basePayload)
+            // PLE already complete inside a 1-level model subfolder.
+            val subDir = File(destDir, "qwen4_bundle").apply { mkdirs() }
+            val existingPle = File(subDir, "qwen4_ple.tarkh")
+            existingPle.writeBytes(plePayload)
+
+            val downloader = ResumableDownloader(
+                strings = NativeStrings(),
+                freeBytesProvider = { 100L * 1024L * 1024L },
+                retryBackoffsMs = longArrayOf(),
+                safetyHeadroomBytes = 1024L * 1024L,
+            )
+            val port = server.port
+            val items = listOf(
+                DownloadFileSpec(
+                    url = "http://127.0.0.1:$port/base.tarkh",
+                    safeName = "Qwen4-35B-A3B-Tarkh-v2.tarkh",
+                    expectedBytes = 102_400L, // rounded size ~2.4% above actual
+                ),
+                DownloadFileSpec(
+                    url = "http://127.0.0.1:$port/ple.tarkh",
+                    safeName = "qwen4_ple.tarkh",
+                    expectedBytes = 51_200L,
+                ),
+                DownloadFileSpec(
+                    url = "http://127.0.0.1:$port/drafter.pack",
+                    safeName = "qwen4-35b-dflash2-tarkh-v2.1.pack",
+                    expectedBytes = drafterPayload.size.toLong(),
+                ),
+            )
+
+            // Space check must count only the missing drafter!
+            val space = downloader.checkBundleSpace(destDir, items, probeHeadWhenUnknown = false)
+            assertTrue(space.hasEnoughSpace)
+            assertEquals(drafterPayload.size.toLong(), space.remainingBytes)
+
+            val result = downloader.downloadBundle(
+                destDir = destDir,
+                modelId = "qwen4_35b_tarkh_v2",
+                modelName = "Qwen4-35B-A3B · Tarkh v2.1",
+                items = items,
+                cancelled = AtomicBoolean(false),
+                onProgress = {},
+            )
+            assertEquals(0, baseHits.get())
+            assertEquals(0, pleHits.get())
+            assertEquals(1, drafterHits.get())
+            assertArrayEquals(basePayload, existingBase.readBytes())
+            assertArrayEquals(plePayload, existingPle.readBytes())
+            val downloadedDrafter = File(destDir, "qwen4-35b-dflash2-tarkh-v2.1.pack")
+            assertTrue(downloadedDrafter.isFile)
+            assertArrayEquals(drafterPayload, downloadedDrafter.readBytes())
+            assertTrue(result.ok)
+            assertEquals(3, result.downloadedCount)
+        } finally {
+            server.stop()
+        }
+    }
 }

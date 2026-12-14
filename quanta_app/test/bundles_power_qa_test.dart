@@ -105,14 +105,21 @@ void main() {
     test('declares verified HF companions, rank badges & unpruned flags for flagships', () {
       final byId = {for (final m in ModelCatalog.all) m.id: m};
 
-      final qwen4 = byId['qwen4_35b_a3b']!;
+      // Legacy v1.3 GGUFs removed in v2.1.2
+      expect(byId.containsKey('qwen4_35b_a3b'), isFalse);
+      expect(byId.containsKey('minicpm5_15b_a2_5b'), isFalse);
+      expect(byId.containsKey('inkling_2_mini'), isFalse);
+
+      final qwen4 = byId['qwen4_35b_tarkh_v2']!;
       expect(qwen4.isUnpruned, isTrue);
       expect(qwen4.supportsDirectDownload, isTrue);
-      expect(qwen4.companions.length, 2);
+      expect(qwen4.tier, ModelTier.tarkhNative);
+      expect(qwen4.drafterBadgeLabel, 'DFLASH-2');
+      expect(qwen4.companions.length, 3);
       expect(
         qwen4.companions.any(
           (c) =>
-              c.fileName == 'mtp-Qwen4-35B-A3B-Tarkh-Dec7-Q40All-Stripped.gguf' &&
+              c.fileName == 'qwen4-35b-dflash2-tarkh-v2.1.pack' &&
               c.kind == 'drafter' &&
               c.downloadUrl.startsWith('https://huggingface.co/RTorney/'),
         ),
@@ -127,6 +134,10 @@ void main() {
         ),
         isTrue,
       );
+      expect(
+        qwen4.optionalVisionCompanion?.fileName,
+        'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+      );
 
       final nanbeige = byId['nanbeige_4_3_3b']!;
       expect(nanbeige.isUnpruned, isTrue);
@@ -135,34 +146,31 @@ void main() {
       expect(nanbeige.companions.single.kind, 'drafter');
       expect(nanbeige.totalBundleSizeGb, closeTo(2.93, 0.01));
 
-      final minicpm5 = byId['minicpm5_15b_a2_5b']!;
-      expect(minicpm5.isUnpruned, isTrue);
-      expect(minicpm5.rankBadgeEn, contains('12 GB'));
-      expect(minicpm5.companions.single.kind, 'predictor');
-      expect(
-        minicpm5.companions.single.fileName,
-        'MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8-v2.safetensors',
-      );
+      final minicpm5S = byId['minicpm5_15b_tarkh_v2_s']!;
+      expect(minicpm5S.isUnpruned, isTrue);
+      expect(minicpm5S.companions.single.kind, 'drafter');
+      expect(minicpm5S.companions.single.fileName, 'minicpm5-15b-eagle3-tarkh-v2.pack');
+
+      final minicpm5L = byId['minicpm5_15b_tarkh_v2_l']!;
+      expect(minicpm5L.isUnpruned, isTrue);
+      expect(minicpm5L.companions.single.fileName, 'minicpm5-15b-eagle3-tarkh-v2.pack');
+
+      final inklingS = byId['inkling_2_mini_tarkh_v2_s']!;
+      expect(inklingS.isUnpruned, isTrue);
+      expect(inklingS.sizeGb, closeTo(5.79, 0.01));
+      expect(inklingS.minEngineVersion, '2.1.2');
+      expect(inklingS.companions.single.fileName, 'inkling2-mini-dflash2-tarkh-v2.pack');
+
+      final inklingL = byId['inkling_2_mini_tarkh_v2_l']!;
+      expect(inklingL.isUnpruned, isTrue);
+      expect(inklingL.sizeGb, closeTo(9.36, 0.01));
+      expect(inklingL.minEngineVersion, '2.1.2');
+      expect(inklingL.companions.single.fileName, 'inkling2-mini-dflash2-tarkh-v2.pack');
 
       expect(ModelCatalog.bestForRam(6.0)?.id, 'nanbeige_4_3_tarkh_v2');
-      expect(ModelCatalog.bestForRam(8.0)?.id, 'minicpm5_15b_tarkh_v2');
-      expect(ModelCatalog.bestForRam(12.0)?.id, 'inkling_2_mini_tarkh_v2');
-      expect(ModelCatalog.bestForRam(24.0)?.id, 'qwen4_35b_tarkh_v2_l');
-      expect(byId['qwen4_35b_tarkh_v2']!.tier, ModelTier.tarkhNative);
-      expect(byId['qwen4_35b_tarkh_v2']!.drafterBadgeLabel, 'DFLASH-2');
-      expect(byId['qwen4_35b_tarkh_v2']!.companions.length, 3);
-      expect(
-        byId['qwen4_35b_tarkh_v2']!.companions.any(
-          (c) =>
-              c.fileName == 'mmproj-Qwen4-35B-A3B-Q8_0.gguf' &&
-              c.kind == 'vision',
-        ),
-        isTrue,
-      );
-      expect(
-        byId['qwen4_35b_tarkh_v2']!.optionalVisionCompanion?.fileName,
-        'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
-      );
+      expect(ModelCatalog.bestForRam(8.0)?.id, 'minicpm5_15b_tarkh_v2_s');
+      expect(ModelCatalog.bestForRam(12.0)?.id, 'minicpm5_15b_tarkh_v2_l');
+      expect(ModelCatalog.bestForRam(24.0)?.id, 'inkling_2_mini_tarkh_v2_l');
     });
 
     testWidgets(
@@ -193,17 +201,17 @@ void main() {
           await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
 
-          // Best for your phone badge + Bundle contents strip on MiniCPM5 Tarkh v2.0 (.tarkh)
+          // Best for your phone badge + Bundle contents strip on MiniCPM5 Tarkh v2.1-S (.tarkh)
           expect(
-            find.byKey(const Key('best_for_phone_badge_minicpm5_15b_tarkh_v2')),
+            find.byKey(const Key('best_for_phone_badge_minicpm5_15b_tarkh_v2_s')),
             findsOneWidget,
           );
           expect(
-            find.byKey(const Key('bundle_contents_minicpm5_15b_tarkh_v2')),
+            find.byKey(const Key('bundle_contents_minicpm5_15b_tarkh_v2_s')),
             findsOneWidget,
           );
-          expect(find.textContaining('EAGLE-3 Tree Drafter'), findsOneWidget);
-          expect(find.textContaining('4.07 GB'), findsWidgets);
+          expect(find.textContaining('EAGLE-3 Tree Drafter'), findsWidgets);
+          expect(find.textContaining('3.69 GB'), findsWidgets);
 
           // Verify all flagship bundles resolve to official multilingual+code drafters
           // (no single-language regression on Code/JSON/EN/ES/JA) and compact sizes.
@@ -233,7 +241,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(
-            find.byKey(const Key('catalog_card_minicpm5_15b_tarkh_v2')),
+            find.byKey(const Key('catalog_card_minicpm5_15b_tarkh_v2_s')),
             findsOneWidget,
           );
           expect(
@@ -249,19 +257,19 @@ void main() {
           await tester.tap(find.byKey(const Key('spotlight_chip_unpruned')));
           await tester.pumpAndSettle();
           expect(
-            find.byKey(const Key('catalog_card_minicpm5_15b_tarkh_v2')),
+            find.byKey(const Key('catalog_card_minicpm5_15b_tarkh_v2_s')),
             findsOneWidget,
           );
 
           // Trigger 1-tap bundle download
           final dlBtn = find.byKey(
-            const Key('catalog_download_minicpm5_15b_tarkh_v2'),
+            const Key('catalog_download_minicpm5_15b_tarkh_v2_s'),
           );
           await tester.ensureVisible(dlBtn);
           await tester.pumpAndSettle();
           await tester.tap(dlBtn);
           await tester.pumpAndSettle();
-          expect(downloaded?.id, 'minicpm5_15b_tarkh_v2');
+          expect(downloaded?.id, 'minicpm5_15b_tarkh_v2_s');
           expect(tester.takeException(), isNull);
         }
 

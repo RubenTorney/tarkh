@@ -346,8 +346,8 @@ static void emit_tarkh_bench_report_v2(const TarkhBenchReportV2 & rep) {
     std::printf("\n=== TARKH_BENCH_REPORT_V2_JSON ===\n");
     std::printf("{\n");
     std::printf("  \"schema_version\": \"tarkh-bench-report-v2\",\n");
-    std::printf("  \"engine_version\": \"2.1.0\",\n");
-    std::printf("  \"client\": \"quanta_core-cli-2.1.0\",\n");
+    std::printf("  \"engine_version\": \"2.1.2\",\n");
+    std::printf("  \"client\": \"quanta_core-cli-2.1.2\",\n");
     std::printf("  \"os\": \"%s\",\n", bench_report_os());
     std::printf("  \"os_version\": \"%s\",\n", qc::telemetry_json_escape(os_version).c_str());
     std::printf("  \"arch\": \"%s\",\n", bench_report_arch());
@@ -837,6 +837,7 @@ int main(int argc, char ** argv) {
     bool spec_tree = false;
     bool spec_sam = true;
     int tree_max_nodes = 12;
+    bool tree_max_nodes_explicit = false;
     float tree_branch_thresh = 0.14f;
     bool bench_adreno = false;
     bool bench_report = false;
@@ -940,7 +941,7 @@ int main(int argc, char ** argv) {
         else if (a == "--spec-tree") spec_tree = true;
         else if (a == "--spec-sam") spec_sam = true;
         else if (a == "--no-spec-sam") spec_sam = false;
-        else if (a == "--tree-max-nodes" && i + 1 < argc) tree_max_nodes = std::atoi(argv[++i]);
+        else if (a == "--tree-max-nodes" && i + 1 < argc) { tree_max_nodes = std::atoi(argv[++i]); tree_max_nodes_explicit = true; }
         else if (a == "--tree-branch-thresh" && i + 1 < argc) tree_branch_thresh = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--test-tree-parity") test_tree_parity = true;
         else if (a == "--lookup-max-t" && i + 1 < argc) { opts.lookup_max_t = std::atoi(argv[++i]); lookup_max_t_set = true; }
@@ -2874,6 +2875,16 @@ int main(int argc, char ** argv) {
                 apply_cli_pool_threads(pool);
                 qc::MiniCpm5Engine cpm(tarkh_path, pool, mopts, verify_tarkh);
 
+                if (!tree_max_nodes_explicit) {
+                    const auto & prof = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
+                    if (prof.silicon_profile == qc::TarkhSiliconProfile::CPU_ARM64_LOWEND_SBC) {
+                        tree_max_nodes = 5;
+                    } else if (prof.cpu_isa == "arm64_i8mm") {
+                        // Exact B=8 SMMLA pair alignment on ARM64 i8mm (+44.9% on MiniCPM5 v2.1-L).
+                        tree_max_nodes = 8;
+                    }
+                }
+
                 qc::Qwen4Eagle3Drafter cpm_e3;
                 if (!eagle3_path.empty() && spec_k > 0) {
                     if (!spec_k_set) spec_k = 4;
@@ -3488,7 +3499,11 @@ int main(int argc, char ** argv) {
                 qc::Qwen4Dflash2Drafter ink_df2;
                 const std::string e3_file = !eagle3_path.empty() ? eagle3_path : draft_model_path;
                 if (!dflash2_path.empty() && spec_k > 0) {
-                    if (!spec_k_set) spec_k = 7;
+                    if (!spec_k_set) {
+                        const auto & prof = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
+                        // Pi 5 / low-end ARM64 SBC: spec_k=5 eliminates [spec-guard] fallback cleanly.
+                        spec_k = (prof.silicon_profile == qc::TarkhSiliconProfile::CPU_ARM64_LOWEND_SBC) ? 5 : 7;
+                    }
                     const auto td0 = Clock::now();
                     // Inkling-2 uses o200k/Tiktoken whose token IDs are NOT frequency-ordered in 0..16383:
                     // unless a frequency shortlist (--hot-head / --eagle3) is supplied, use full vocab so
@@ -4317,6 +4332,15 @@ int main(int argc, char ** argv) {
         qc::BpeTokenizer tok;
         tok.load(gguf);
         cpm.configure_codec(tok);
+
+        if (!tree_max_nodes_explicit) {
+            const auto & prof = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
+            if (prof.silicon_profile == qc::TarkhSiliconProfile::CPU_ARM64_LOWEND_SBC) {
+                tree_max_nodes = 5;
+            } else if (prof.cpu_isa == "arm64_i8mm") {
+                tree_max_nodes = 8;
+            }
+        }
 
         // Optional Tarkh EAGLE-3 64 MiB Tree Drafter (takes priority over DSpark when provided!)
         qc::Qwen4Eagle3Drafter cpm_e3;

@@ -686,15 +686,17 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     kv_tel.kv_spill_dir = cpm.mflash_kv_enabled() ? cpm.mflash_kv_store().active_spill_dir() : "";
                     kv_tel.kv_hot_tokens = cpm.mflash_kv_enabled() ? cpm.mflash_kv_store().hot_tokens() : cpm.config().max_ctx;
 
-                    // EAGLE-3 uses tree_max_nodes=5 (EXACT 0-drop, defaulting spec_tree=true); DFLASH-2 uses linear parallel verify.
+                    // EAGLE-3 uses tree_max_nodes=8 on arm64_i8mm (B=8 SMMLA pair alignment) and 5 on SDOT/SBC (EXACT 0-drop, defaulting spec_tree=true); DFLASH-2 uses linear parallel verify.
                     const int eff_k = cpm_e3.loaded() ? std::min(spec_k, 4) : spec_k;
                     const bool cpm_spec_tree = (cfg_spec_tree > 0) ? true
                                              : ((cfg_spec_tree < 0) ? false : cpm_e3.loaded());
+                    const auto & cpm_prof = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
+                    const int cpm_tree_nodes = (cpm_prof.cpu_isa == "arm64_i8mm") ? 8 : 5;
                     qc::QuantaHttpServer<qc::MiniCpm5Engine> srv(
                         cpm, cpm.tokenizer(), alias, cpm.config().max_ctx, api_key, "", nullptr, &pool,
                         eff_k, 0.50f, nullptr, opts.lookup_max_t,
                         cpm_df2.loaded() ? &cpm_df2 : nullptr, eff_draft_conf,
-                        cpm_spec_tree, /*tree_max_nodes=*/5, 0.14f,
+                        cpm_spec_tree, cpm_tree_nodes, 0.14f,
                         cpm_e3.loaded() ? &cpm_e3 : nullptr, nullptr, 3.0f, nullptr,
                         100, 0.0f, "max", kv_tel);
                     run_embedded_server(srv, req_port, "MiniCPM5 (.tarkh)", st);

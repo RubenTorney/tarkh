@@ -2,13 +2,18 @@
 //! auto-companion detector, and safe delete/move manager.
 //! Zero external crates.
 
-use crate::json::Json;
+use crate::ed25519;
+use crate::json::{self, Json};
+use std::cmp::Ordering as CmpOrdering;
 use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 static MOVING_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -1150,28 +1155,54 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         ],
     },
     CatalogEntryDef {
-        id: "inkling_2_mini_tarkh_v2",
-        name: "Inkling-2-Mini · Tarkh v2.0",
-        file_name: "Inkling-2-Mini-Tarkh-v2.tarkh",
-        provider: "Thinking Machines · Tarkh Native",
-        params: "26.1B 3-Loop MoE",
-        quant: "TARKH-VQ · 2.18 bpw",
-        size_gb: 6.63,
-        min_ram_gb: 12,
-        badge: "0% pruned · 14/16 TC · KL 0.135 · 27.2 t/s",
-        url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2",
-        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh",
-        bundle_subdir: "Inkling-2-Mini-Tarkh-v2",
-        drafter_kind: "DFLASH-2",
+        id: "minicpm5_15b_tarkh_v2_s",
+        name: "MiniCPM5-15B-A2.5B · Tarkh v2.1-S",
+        file_name: "MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh",
+        provider: "OpenBMB · Tarkh Native",
+        params: "15B-A2.5B MoE",
+        quant: "TARKH-VQ S · 1.98 bpw",
+        size_gb: 3.66,
+        min_ram_gb: 6,
+        badge: "40.4 t/s S24U (153 pp) · 25.5 t/s Pi 5 · 0% pruned · EAGLE-3",
+        url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2",
+        download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh",
+        bundle_subdir: "MiniCPM5-15B-A2.5B-Tarkh-v2",
+        drafter_kind: "EAGLE-3",
         has_vision: false,
         is_unpruned: true,
-        match_tokens: &["inkling", "tarkh-v2"],
+        match_tokens: &["minicpm5", "tarkh-v2-s"],
         companions: &[CatalogCompanionDef {
-            file_name: "inkling2-mini-dflash2-tarkh-v2.pack",
-            url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
-            size_gb: 0.21,
+            file_name: "minicpm5-15b-eagle3-tarkh-v2.pack",
+            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
+            size_gb: 0.03,
             kind: "drafter",
-            label: "DFLASH-2 16K QAT Drafter",
+            label: "EAGLE-3 Tree Drafter",
+            optional: false,
+        }],
+    },
+    CatalogEntryDef {
+        id: "minicpm5_15b_tarkh_v2_l",
+        name: "MiniCPM5-15B-A2.5B · Tarkh v2.1-L",
+        file_name: "MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh",
+        provider: "OpenBMB · Tarkh Native",
+        params: "15B-A2.5B MoE",
+        quant: "TARKH-VQ L · 3.12 bpw",
+        size_gb: 5.65,
+        min_ram_gb: 8,
+        badge: "36.3 t/s S24U · 66.6% 4-Bench (96.8% BF16) · 0% pruned · EAGLE-3",
+        url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2",
+        download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh",
+        bundle_subdir: "MiniCPM5-15B-A2.5B-Tarkh-v2",
+        drafter_kind: "EAGLE-3",
+        has_vision: false,
+        is_unpruned: true,
+        match_tokens: &["minicpm5", "tarkh-v2-l"],
+        companions: &[CatalogCompanionDef {
+            file_name: "minicpm5-15b-eagle3-tarkh-v2.pack",
+            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
+            size_gb: 0.03,
+            kind: "drafter",
+            label: "EAGLE-3 Tree Drafter",
             optional: false,
         }],
     },
@@ -1191,13 +1222,91 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         drafter_kind: "EAGLE-3",
         has_vision: false,
         is_unpruned: true,
-        match_tokens: &["minicpm5", "tarkh-v2"],
+        match_tokens: &["minicpm5", "tarkh-v2", "!tarkh-v2-s", "!tarkh-v2-l"],
         companions: &[CatalogCompanionDef {
             file_name: "minicpm5-15b-eagle3-tarkh-v2.pack",
             url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
             size_gb: 0.03,
             kind: "drafter",
             label: "EAGLE-3 Tree Drafter",
+            optional: false,
+        }],
+    },
+    CatalogEntryDef {
+        id: "inkling_2_mini_tarkh_v2_s",
+        name: "Inkling-2-Mini · Tarkh v2.1-S",
+        file_name: "Inkling-2-Mini-Tarkh-v2-S.tarkh",
+        provider: "Thinking Machines · Tarkh Native",
+        params: "26.1B 3-Loop MoE",
+        quant: "TARKH-VQ S · 1.85 bpw",
+        size_gb: 5.79,
+        min_ram_gb: 8,
+        badge: "5.79 GiB · 69.7% 4-Bench · WT2 8.11 · 6.58 t/s Pi 5 · DFLASH-2",
+        url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2",
+        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-S.tarkh",
+        bundle_subdir: "Inkling-2-Mini-Tarkh-v2",
+        drafter_kind: "DFLASH-2",
+        has_vision: false,
+        is_unpruned: true,
+        match_tokens: &["inkling", "tarkh-v2-s"],
+        companions: &[CatalogCompanionDef {
+            file_name: "inkling2-mini-dflash2-tarkh-v2.pack",
+            url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
+            size_gb: 0.21,
+            kind: "drafter",
+            label: "DFLASH-2 16K QAT Drafter",
+            optional: false,
+        }],
+    },
+    CatalogEntryDef {
+        id: "inkling_2_mini_tarkh_v2_l",
+        name: "Inkling-2-Mini · Tarkh v2.1-L",
+        file_name: "Inkling-2-Mini-Tarkh-v2-L.tarkh",
+        provider: "Thinking Machines · Tarkh Native",
+        params: "26.1B 3-Loop MoE",
+        quant: "TARKH-VQ L · 3.00 bpw",
+        size_gb: 9.36,
+        min_ram_gb: 16,
+        badge: "98.75% BF16 · 74.0% 4-Bench · 5.84 t/s Pi 5 · DFLASH-2",
+        url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2",
+        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-L.tarkh",
+        bundle_subdir: "Inkling-2-Mini-Tarkh-v2",
+        drafter_kind: "DFLASH-2",
+        has_vision: false,
+        is_unpruned: true,
+        match_tokens: &["inkling", "tarkh-v2-l"],
+        companions: &[CatalogCompanionDef {
+            file_name: "inkling2-mini-dflash2-tarkh-v2.pack",
+            url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
+            size_gb: 0.21,
+            kind: "drafter",
+            label: "DFLASH-2 16K QAT Drafter",
+            optional: false,
+        }],
+    },
+    CatalogEntryDef {
+        id: "inkling_2_mini_tarkh_v2",
+        name: "Inkling-2-Mini · Tarkh v2.0",
+        file_name: "Inkling-2-Mini-Tarkh-v2.tarkh",
+        provider: "Thinking Machines · Tarkh Native",
+        params: "26.1B 3-Loop MoE",
+        quant: "TARKH-VQ · 2.18 bpw",
+        size_gb: 6.63,
+        min_ram_gb: 12,
+        badge: "0% pruned · 14/16 TC · KL 0.135 · 27.2 t/s",
+        url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2",
+        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh",
+        bundle_subdir: "Inkling-2-Mini-Tarkh-v2",
+        drafter_kind: "DFLASH-2",
+        has_vision: false,
+        is_unpruned: true,
+        match_tokens: &["inkling", "tarkh-v2", "!tarkh-v2-s", "!tarkh-v2-l"],
+        companions: &[CatalogCompanionDef {
+            file_name: "inkling2-mini-dflash2-tarkh-v2.pack",
+            url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
+            size_gb: 0.21,
+            kind: "drafter",
+            label: "DFLASH-2 16K QAT Drafter",
             optional: false,
         }],
     },
@@ -1227,71 +1336,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
             optional: false,
         }],
     },
-    // Tier 2: Tarkh Sauce — Verified RTorney flagship & mobile-optimized GGUF bundles
-    CatalogEntryDef {
-        id: "qwen4_35b_a3b",
-        name: "Qwen4-35B-A3B · 256E-Unpruned",
-        file_name: "Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf",
-        provider: "Alibaba Qwen · Tarkh",
-        params: "35B-A3B MoE",
-        quant: "IQ4XS · SymQ2",
-        size_gb: 15.42,
-        min_ram_gb: 16,
-        badge: "8.9/10 Live · 17.8 t/s (S24U) · 15.2 t/s (Pi 5)",
-        url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF",
-        download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf",
-        bundle_subdir: "Qwen4-35B-A3B-Tarkh-Mobile-GGUF",
-        drafter_kind: "MTP",
-        has_vision: true,
-        is_unpruned: true,
-        match_tokens: &["qwen4", "256e"],
-        companions: &[CatalogCompanionDef {
-            file_name: "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
-            url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
-            size_gb: 0.57,
-            kind: "vision",
-            label: "Vision module (mmproj Q8_0)",
-            optional: true,
-        }],
-    },
-    CatalogEntryDef {
-        id: "minicpm5_15b_a2_5b",
-        name: "MiniCPM5-15B-A2.5B",
-        file_name: "MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf",
-        provider: "OpenBMB · Tarkh",
-        params: "15B-A2.5B MoE",
-        quant: "Hybrid8L · PV",
-        size_gb: 5.74,
-        min_ram_gb: 12,
-        badge: "160E Unpruned · 24.1 t/s · 15.7 t/s @ 16K",
-        url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF",
-        download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf",
-        bundle_subdir: "MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF",
-        drafter_kind: "",
-        has_vision: false,
-        is_unpruned: true,
-        match_tokens: &["minicpm5"],
-        companions: &[],
-    },
-    CatalogEntryDef {
-        id: "inkling_2_mini",
-        name: "Inkling-2-Mini (128E)",
-        file_name: "Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf",
-        provider: "Tarkh Flagship MoE",
-        params: "128E Looped MoE",
-        quant: "Prism-Max · K6",
-        size_gb: 7.26,
-        min_ram_gb: 12,
-        badge: "128E Unpruned · 28.5 t/s · 19.3 t/s @ 128K",
-        url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile",
-        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf",
-        bundle_subdir: "Inkling-2-Mini-Tarkh-Mobile",
-        drafter_kind: "SELF-SPEC",
-        has_vision: false,
-        is_unpruned: true,
-        match_tokens: &["inkling"],
-        companions: &[],
-    },
+    // Tier 2: Tarkh Sauce — Verified RTorney compact & agentic GGUF bundles
     CatalogEntryDef {
         id: "nanbeige_4_3_3b",
         name: "Nanbeige4.3-3B · Tarkh Boost",
@@ -1523,6 +1568,511 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
     },
 ];
 
+pub const TARKH_CATALOG_PUBKEY_HEX: &str =
+    "d2bade84fb18c074fbd0e3b629b4b57e88f45512c1cf87e79f1d09341bde8aa5";
+pub const TARKH_CATALOG_PRIMARY_JSON_URL: &str =
+    "https://raw.githubusercontent.com/RubenTorney/tarkh/main/catalog/tarkh-catalog-v2.json";
+pub const TARKH_CATALOG_PRIMARY_SIG_URL: &str =
+    "https://raw.githubusercontent.com/RubenTorney/tarkh/main/catalog/tarkh-catalog-v2.sig";
+pub const TARKH_CATALOG_MIRROR_JSON_URL: &str =
+    "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/tarkh-catalog-v2.json";
+pub const TARKH_CATALOG_MIRROR_SIG_URL: &str =
+    "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/tarkh-catalog-v2.sig";
+pub const TARKH_DESKTOP_ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+const CATALOG_CACHE_TTL_SECS: u64 = 6 * 3600;
+const ALLOWED_CATALOG_URL_PREFIXES: &[&str] = &[
+    "https://huggingface.co/RTorney/",
+    "https://huggingface.co/Qwen/",
+    "https://huggingface.co/unsloth/",
+    "https://huggingface.co/bartowski/",
+    "https://huggingface.co/OpenBMB/",
+];
+
+#[derive(Debug, Clone)]
+pub struct DynamicCatalogCompanion {
+    pub file_name: String,
+    pub url: String,
+    pub size_gb: f64,
+    pub kind: String,
+    pub label: String,
+    pub optional: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct DynamicCatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub file_name: String,
+    pub provider: String,
+    pub params: String,
+    pub quant: String,
+    pub size_gb: f64,
+    pub min_ram_gb: u32,
+    pub badge: String,
+    pub url: String,
+    pub download_url: String,
+    pub bundle_subdir: String,
+    pub drafter_kind: String,
+    pub has_vision: bool,
+    pub is_unpruned: bool,
+    pub tarkh_native: bool,
+    pub match_tokens: Vec<String>,
+    pub companions: Vec<DynamicCatalogCompanion>,
+}
+
+impl DynamicCatalogEntry {
+    fn from_static(def: &CatalogEntryDef) -> Self {
+        Self {
+            id: def.id.to_string(),
+            name: def.name.to_string(),
+            file_name: def.file_name.to_string(),
+            provider: def.provider.to_string(),
+            params: def.params.to_string(),
+            quant: def.quant.to_string(),
+            size_gb: def.size_gb,
+            min_ram_gb: def.min_ram_gb,
+            badge: def.badge.to_string(),
+            url: def.url.to_string(),
+            download_url: def.download_url.to_string(),
+            bundle_subdir: def.bundle_subdir.to_string(),
+            drafter_kind: def.drafter_kind.to_string(),
+            has_vision: def.has_vision,
+            is_unpruned: def.is_unpruned,
+            tarkh_native: def.file_name.to_ascii_lowercase().ends_with(".tarkh"),
+            match_tokens: def.match_tokens.iter().map(|s| s.to_string()).collect(),
+            companions: def
+                .companions
+                .iter()
+                .map(|c| DynamicCatalogCompanion {
+                    file_name: c.file_name.to_string(),
+                    url: c.url.to_string(),
+                    size_gb: c.size_gb,
+                    kind: c.kind.to_string(),
+                    label: c.label.to_string(),
+                    optional: c.optional,
+                })
+                .collect(),
+        }
+    }
+}
+
+static DYNAMIC_CATALOG_OVERRIDE: OnceLock<Mutex<Option<Vec<DynamicCatalogEntry>>>> = OnceLock::new();
+
+fn dynamic_store() -> &'static Mutex<Option<Vec<DynamicCatalogEntry>>> {
+    DYNAMIC_CATALOG_OVERRIDE.get_or_init(|| Mutex::new(None))
+}
+
+/// Layer 2: Strict HTTPS URL allowlist for signed dynamic catalog entries.
+pub fn is_allowed_catalog_url(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains("..") || trimmed.contains('\\') {
+        return false;
+    }
+    if trimmed.bytes().any(|b| b <= 0x20 || b == 0x7F) {
+        return false;
+    }
+    ALLOWED_CATALOG_URL_PREFIXES
+        .iter()
+        .any(|prefix| trimmed.starts_with(prefix))
+}
+
+/// Layer 3: Semver comparison (`major.minor.patch`) for `minEngineVersion` gating.
+pub fn compare_semver(a: &str, b: &str) -> CmpOrdering {
+    let parse = |v: &str| -> [u64; 3] {
+        let clean = v
+            .trim()
+            .trim_start_matches('v')
+            .split(|c| c == '-' || c == '+')
+            .next()
+            .unwrap_or("");
+        let mut out = [0u64; 3];
+        for (i, part) in clean.split('.').take(3).enumerate() {
+            out[i] = part.parse::<u64>().unwrap_or(0);
+        }
+        out
+    };
+    parse(a).cmp(&parse(b))
+}
+
+fn infer_repo_url_from_download(dl_url: &str) -> String {
+    if let Some(idx) = dl_url.find("/resolve/") {
+        dl_url[..idx].to_string()
+    } else {
+        dl_url.to_string()
+    }
+}
+
+fn infer_bundle_subdir_from_download(dl_url: &str, file_name: &str) -> String {
+    let repo_url = infer_repo_url_from_download(dl_url);
+    if let Some(repo_name) = repo_url.rsplit('/').next() {
+        if !repo_name.is_empty()
+            && repo_name != "Tarkh-Agent-Mobile-GGUF"
+            && file_name.to_ascii_lowercase().ends_with(".tarkh")
+        {
+            return repo_name.to_string();
+        }
+    }
+    String::new()
+}
+
+fn infer_drafter_kind(companions: &[DynamicCatalogCompanion]) -> String {
+    for c in companions {
+        if c.kind == "drafter" {
+            let low = format!("{} {}", c.file_name, c.label).to_ascii_lowercase();
+            if low.contains("dflash2") || low.contains("df2") {
+                return "DFLASH-2".to_string();
+            }
+            if low.contains("eagle3") || low.contains("eagle-3") {
+                return "EAGLE-3".to_string();
+            }
+            return "SPEC".to_string();
+        }
+    }
+    String::new()
+}
+
+/// Verifies Ed25519 signature over exact raw UTF-8 catalog bytes, enforces strict
+/// HTTPS URL allowlist, filters deprecated entries, and gates `minEngineVersion`.
+pub fn verify_and_parse_dynamic_catalog(
+    raw_json_bytes: &[u8],
+    sig_hex: &str,
+    pubkey_hex: &str,
+    engine_version: &str,
+) -> Result<(Vec<DynamicCatalogEntry>, usize), String> {
+    // Layer 1: Verify Ed25519 signature over raw bytes BEFORE JSON parsing.
+    if !ed25519::verify_ed25519_hex(raw_json_bytes, sig_hex, pubkey_hex) {
+        return Err("ed25519_signature_invalid".into());
+    }
+    let text = std::str::from_utf8(raw_json_bytes).map_err(|_| "invalid_utf8".to_string())?;
+    let root = json::parse(text).map_err(|e| format!("invalid_json: {}", e))?;
+    let schema = root.get("schemaVersion").and_then(|x| x.as_u64()).unwrap_or(0);
+    if schema != 2 {
+        return Err(format!("unsupported_schema_version: {}", schema));
+    }
+    let models_arr = match root.get("models") {
+        Some(Json::Arr(a)) if !a.is_empty() => a,
+        _ => return Err("missing_or_empty_models".into()),
+    };
+
+    let mut parsed = Vec::new();
+    let mut skipped_incompatible = 0usize;
+
+    for m in models_arr {
+        let id = m.get("id").and_then(|x| x.as_str()).unwrap_or("").trim();
+        let name = m.get("name").and_then(|x| x.as_str()).unwrap_or("").trim();
+        let dl_url = m.get("downloadUrl").and_then(|x| x.as_str()).unwrap_or("").trim();
+        if id.is_empty() || name.is_empty() || !is_allowed_catalog_url(dl_url) {
+            return Err(format!("disallowed_or_invalid_entry: {}", id));
+        }
+
+        let mut comps = Vec::new();
+        if let Some(Json::Arr(c_arr)) = m.get("companions") {
+            for c in c_arr {
+                let c_fname = c.get("fileName").and_then(|x| x.as_str()).unwrap_or("").trim();
+                let c_url = c.get("downloadUrl").and_then(|x| x.as_str()).unwrap_or("").trim();
+                let c_kind = c.get("kind").and_then(|x| x.as_str()).unwrap_or("").trim();
+                let c_label = c.get("labelEn").and_then(|x| x.as_str()).unwrap_or(c_fname).trim();
+                let c_size = c.get("sizeGb").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                if c_fname.is_empty() || !is_allowed_catalog_url(c_url) {
+                    return Err(format!("disallowed_companion_url: {}", c_fname));
+                }
+                comps.push(DynamicCatalogCompanion {
+                    file_name: c_fname.to_string(),
+                    url: c_url.to_string(),
+                    size_gb: c_size,
+                    kind: c_kind.to_string(),
+                    label: c_label.to_string(),
+                    optional: c_kind == "vision",
+                });
+            }
+        }
+        if let Some(opt_vis) = m.get("optionalVisionCompanion") {
+            let v_url = opt_vis.get("downloadUrl").and_then(|x| x.as_str()).unwrap_or("").trim();
+            if !v_url.is_empty() && !is_allowed_catalog_url(v_url) {
+                return Err("disallowed_optional_vision_url".into());
+            }
+        }
+
+        // Layer 5: Skip deprecated entries.
+        if m.get("deprecated").and_then(|x| x.as_bool()).unwrap_or(false) {
+            continue;
+        }
+
+        // Layer 3: Semver minEngineVersion gating.
+        if let Some(min_eng) = m.get("minEngineVersion").and_then(|x| x.as_str()) {
+            if !min_eng.trim().is_empty()
+                && compare_semver(min_eng, engine_version) == CmpOrdering::Greater
+            {
+                skipped_incompatible += 1;
+                continue;
+            }
+        }
+
+        let file_name = dl_url.rsplit('/').next().unwrap_or("").to_string();
+        if file_name.is_empty() {
+            return Err(format!("missing_filename_in_url: {}", id));
+        }
+        let provider = m.get("provider").and_then(|x| x.as_str()).unwrap_or("Tarkh").to_string();
+        let params = m.get("paramsLabel").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let quant = m.get("quantLabel").and_then(|x| x.as_str()).unwrap_or("").to_string();
+        let size_gb = m.get("sizeGb").and_then(|x| x.as_f64()).unwrap_or(0.0);
+        let min_ram_gb = m.get("minRamGb").and_then(|x| x.as_u64()).unwrap_or(8) as u32;
+        let badge = m
+            .get("benchmarkBadgeEn")
+            .or_else(|| m.get("summaryEn"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let has_vision = comps.iter().any(|c| c.kind == "vision")
+            || m.get("optionalVisionCompanion").is_some();
+        let is_unpruned = m.get("isUnpruned").and_then(|x| x.as_bool()).unwrap_or(false);
+        let tarkh_native = m.get("tarkhNative").and_then(|x| x.as_bool()).unwrap_or(false);
+        let mut match_tokens = Vec::new();
+        if let Some(Json::Arr(mt)) = m.get("matchTokens") {
+            for t in mt {
+                if let Some(s) = t.as_str() {
+                    // Use the first token rule split on '+' so simple AND matching works cleanly
+                    if match_tokens.is_empty() {
+                        for p in s.split('+') {
+                            let pt = p.trim();
+                            if !pt.is_empty() {
+                                match_tokens.push(pt.to_ascii_lowercase());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if match_tokens.is_empty() {
+            match_tokens.push(file_name.to_ascii_lowercase());
+        }
+        let bundle_subdir = infer_bundle_subdir_from_download(dl_url, &file_name);
+        let drafter_kind = infer_drafter_kind(&comps);
+
+        parsed.push(DynamicCatalogEntry {
+            id: id.to_string(),
+            name: name.to_string(),
+            file_name,
+            provider,
+            params,
+            quant,
+            size_gb,
+            min_ram_gb,
+            badge,
+            url: infer_repo_url_from_download(dl_url),
+            download_url: dl_url.to_string(),
+            bundle_subdir,
+            drafter_kind,
+            has_vision,
+            is_unpruned,
+            tarkh_native,
+            match_tokens,
+            companions: comps,
+        });
+    }
+
+    Ok((parsed, skipped_incompatible))
+}
+
+fn catalog_cache_dir() -> Option<PathBuf> {
+    if let Ok(xdg) = env::var("XDG_CACHE_HOME") {
+        let t = xdg.trim();
+        if !t.is_empty() {
+            return Some(PathBuf::from(t).join("tarkh"));
+        }
+    }
+    env::var("HOME")
+        .ok()
+        .map(|h| PathBuf::from(h.trim()).join(".cache").join("tarkh"))
+}
+
+fn curl_fetch_bytes(url: &str) -> Option<Vec<u8>> {
+    let out = Command::new("curl")
+        .args(["-sSL", "--fail", "--max-time", "8", url])
+        .output()
+        .ok()?;
+    if out.status.success() && !out.stdout.is_empty() {
+        Some(out.stdout)
+    } else {
+        None
+    }
+}
+
+pub fn set_dynamic_catalog_override(entries: Option<Vec<DynamicCatalogEntry>>) {
+    if let Ok(mut g) = dynamic_store().lock() {
+        *g = entries.filter(|v| !v.is_empty());
+    }
+}
+
+/// Loads cached signed catalog (~/.cache/tarkh/catalog-v2.json) if fresh,
+/// otherwise fetches & verifies via Ed25519 from GitHub raw with HF mirror fallback.
+pub fn refresh_dynamic_catalog(force: bool) -> bool {
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let cache_dir = catalog_cache_dir();
+
+    // Try verified cache first when not forced and within 6h TTL.
+    if let Some(ref cdir) = cache_dir {
+        let json_p = cdir.join("catalog-v2.json");
+        let sig_p = cdir.join("catalog-v2.sig");
+        let ts_p = cdir.join("catalog-v2.ts");
+        if let (Ok(raw), Ok(sig)) = (fs::read(&json_p), fs::read_to_string(&sig_p)) {
+            if let Ok((entries, _)) = verify_and_parse_dynamic_catalog(
+                &raw,
+                sig.trim(),
+                TARKH_CATALOG_PUBKEY_HEX,
+                TARKH_DESKTOP_ENGINE_VERSION,
+            ) {
+                let ts = fs::read_to_string(&ts_p)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .unwrap_or(0);
+                set_dynamic_catalog_override(Some(entries));
+                if !force && ts > 0 && now_secs.saturating_sub(ts) < CATALOG_CACHE_TTL_SECS {
+                    return true;
+                }
+            }
+        }
+    }
+
+    for (j_url, s_url) in [
+        (TARKH_CATALOG_PRIMARY_JSON_URL, TARKH_CATALOG_PRIMARY_SIG_URL),
+        (TARKH_CATALOG_MIRROR_JSON_URL, TARKH_CATALOG_MIRROR_SIG_URL),
+    ] {
+        let (Some(raw), Some(sig_bytes)) = (curl_fetch_bytes(j_url), curl_fetch_bytes(s_url)) else {
+            continue;
+        };
+        let sig_str = match std::str::from_utf8(&sig_bytes) {
+            Ok(s) => s.trim(),
+            Err(_) => continue,
+        };
+        if let Ok((entries, _)) = verify_and_parse_dynamic_catalog(
+            &raw,
+            sig_str,
+            TARKH_CATALOG_PUBKEY_HEX,
+            TARKH_DESKTOP_ENGINE_VERSION,
+        ) {
+            if let Some(ref cdir) = cache_dir {
+                if fs::create_dir_all(cdir).is_ok() {
+                    let _ = fs::write(cdir.join("catalog-v2.json"), &raw);
+                    let _ = fs::write(cdir.join("catalog-v2.sig"), sig_str);
+                    let _ = fs::write(cdir.join("catalog-v2.ts"), now_secs.to_string());
+                }
+            }
+            set_dynamic_catalog_override(Some(entries));
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns effective catalog entries: verified signed dynamic catalog merged with
+/// general Tier-3 community search entries, or instant offline `DESKTOP_CATALOG` fallback.
+pub fn active_catalog_entries() -> Vec<DynamicCatalogEntry> {
+    if let Ok(g) = dynamic_store().lock() {
+        if let Some(ref dyn_entries) = *g {
+            let mut out = dyn_entries.clone();
+            let seen: HashSet<String> = out.iter().map(|e| e.id.clone()).collect();
+            for def in DESKTOP_CATALOG {
+                if !seen.contains(def.id) && def.download_url.is_empty() {
+                    out.push(DynamicCatalogEntry::from_static(def));
+                }
+            }
+            return out;
+        }
+    }
+    DESKTOP_CATALOG
+        .iter()
+        .map(DynamicCatalogEntry::from_static)
+        .collect()
+}
+
+/// Checks whether a bundle file is already present and plausibly complete (`>= 90%` of
+/// expected size, with no active `.tarkh_part` sibling) in `bundle_dest`, `models_root`,
+/// `models_root/drafters`, or a direct 1-level subfolder of `models_root`.
+pub fn find_existing_complete_bundle_file(
+    models_root: &Path,
+    bundle_dest: &Path,
+    file_name: &str,
+    expected_bytes: u64,
+) -> Option<PathBuf> {
+    if file_name.is_empty() {
+        return None;
+    }
+    let min_complete = if expected_bytes > 0 {
+        ((expected_bytes as u128 * 90) / 100).max(1) as u64
+    } else {
+        1
+    };
+    let is_complete = |p: &Path| -> bool {
+        if !p.is_file() {
+            return false;
+        }
+        let Ok(md) = fs::metadata(p) else {
+            return false;
+        };
+        if md.len() < min_complete {
+            return false;
+        }
+        if let Some(parent) = p.parent() {
+            let part = parent.join(format!(".{}.tarkh_part", file_name));
+            if part.is_file() {
+                return false;
+            }
+        }
+        true
+    };
+
+    let direct = bundle_dest.join(file_name);
+    if is_complete(&direct) {
+        return Some(direct);
+    }
+    let in_root = models_root.join(file_name);
+    if is_complete(&in_root) {
+        return Some(in_root);
+    }
+    let in_drafters = models_root.join("drafters").join(file_name);
+    if is_complete(&in_drafters) {
+        return Some(in_drafters);
+    }
+    if let Ok(rd) = fs::read_dir(models_root) {
+        for entry in rd.flatten() {
+            let sub = entry.path();
+            if sub.is_dir() {
+                let cand = sub.join(file_name);
+                if is_complete(&cand) {
+                    return Some(cand);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Strictly idempotent filter returning ONLY missing/incomplete files from a download plan.
+pub fn filter_missing_bundle_files(
+    plan: &BundleDownloadPlan,
+    models_root: &Path,
+    bundle_dest: &Path,
+) -> Vec<BundleDownloadFile> {
+    plan.files
+        .iter()
+        .filter(|f| {
+            find_existing_complete_bundle_file(
+                models_root,
+                bundle_dest,
+                &f.file_name,
+                f.expected_bytes,
+            )
+            .is_none()
+        })
+        .cloned()
+        .collect()
+}
+
 #[derive(Debug, Clone)]
 pub struct BundleDownloadFile {
     pub file_name: String,
@@ -1542,19 +2092,20 @@ pub struct BundleDownloadPlan {
 }
 
 pub fn catalog_download_plan(catalog_id: &str, include_optional: bool) -> Option<BundleDownloadPlan> {
-    let entry = DESKTOP_CATALOG.iter().find(|e| e.id == catalog_id.trim())?;
+    let entries = active_catalog_entries();
+    let entry = entries.iter().find(|e| e.id == catalog_id.trim())?;
     if entry.download_url.is_empty() {
         return None;
     }
     const GIB: f64 = 1073741824.0;
     let primary_bytes = (entry.size_gb * GIB).round().max(1.0) as u64;
     let mut files = vec![BundleDownloadFile {
-        file_name: entry.file_name.to_string(),
-        url: entry.download_url.to_string(),
+        file_name: entry.file_name.clone(),
+        url: entry.download_url.clone(),
         expected_bytes: primary_bytes,
         kind: "model".to_string(),
     }];
-    for c in entry.companions {
+    for c in &entry.companions {
         if c.optional && !include_optional {
             continue;
         }
@@ -1562,18 +2113,18 @@ pub fn catalog_download_plan(catalog_id: &str, include_optional: bool) -> Option
             continue;
         }
         files.push(BundleDownloadFile {
-            file_name: c.file_name.to_string(),
-            url: c.url.to_string(),
+            file_name: c.file_name.clone(),
+            url: c.url.clone(),
             expected_bytes: (c.size_gb * GIB).round().max(1.0) as u64,
-            kind: c.kind.to_string(),
+            kind: c.kind.clone(),
         });
     }
     let total_expected_bytes = files.iter().map(|f| f.expected_bytes).sum();
     Some(BundleDownloadPlan {
-        catalog_id: entry.id.to_string(),
-        name: entry.name.to_string(),
-        bundle_subdir: entry.bundle_subdir.to_string(),
-        primary_file_name: entry.file_name.to_string(),
+        catalog_id: entry.id.clone(),
+        name: entry.name.clone(),
+        bundle_subdir: entry.bundle_subdir.clone(),
+        primary_file_name: entry.file_name.clone(),
         files,
         total_expected_bytes,
     })
@@ -1584,11 +2135,11 @@ pub fn is_validated_catalog_download_url(raw_url: &str) -> bool {
     if trimmed.is_empty() {
         return false;
     }
-    for entry in DESKTOP_CATALOG {
+    for entry in active_catalog_entries() {
         if !entry.download_url.is_empty() && entry.download_url == trimmed {
             return true;
         }
-        for c in entry.companions {
+        for c in &entry.companions {
             if !c.url.is_empty() && c.url == trimmed {
                 return true;
             }
@@ -1598,13 +2149,14 @@ pub fn is_validated_catalog_download_url(raw_url: &str) -> bool {
 }
 
 pub fn build_catalog_json(bundles: &[ModelBundle]) -> Vec<Json> {
-    let mut rows: Vec<(u8, u32, &str, Json)> = DESKTOP_CATALOG
-        .iter()
+    let entries = active_catalog_entries();
+    let mut rows: Vec<(u8, u32, String, Json)> = entries
+        .into_iter()
         .map(|entry| {
-            let format = detect_model_format(entry.file_name);
+            let format = detect_model_format(&entry.file_name);
             let has_drafter = !entry.drafter_kind.is_empty();
             let extra = format!("{} {} {}", entry.id, entry.provider, entry.url);
-            let tier = classify_tarkh_tier(format, entry.name, entry.file_name, &extra, has_drafter);
+            let tier = classify_tarkh_tier(format, &entry.name, &entry.file_name, &extra, has_drafter);
             let rank = tier_rank(tier);
             let matched = bundles.iter().find(|b| {
                 if b.format != format {
@@ -1614,12 +2166,17 @@ pub fn build_catalog_json(bundles: &[ModelBundle]) -> Vec<Json> {
                     "{} {}",
                     b.name.to_ascii_lowercase(),
                     b.file_name.to_ascii_lowercase()
-                );
+                )
+                .replace(|c: char| !c.is_ascii_alphanumeric(), " ");
                 entry.match_tokens.iter().all(|tok| {
-                    if let Some(neg) = tok.strip_prefix('!') {
-                        !hay.contains(neg)
+                    let norm_tok = tok
+                        .trim_start_matches('!')
+                        .to_ascii_lowercase()
+                        .replace(|c: char| !c.is_ascii_alphanumeric(), " ");
+                    if tok.starts_with('!') {
+                        !hay.contains(&norm_tok)
                     } else {
-                        hay.contains(tok)
+                        hay.contains(&norm_tok)
                     }
                 })
             });
@@ -1643,11 +2200,11 @@ pub fn build_catalog_json(bundles: &[ModelBundle]) -> Vec<Json> {
                 .iter()
                 .map(|c| {
                     Json::obj(vec![
-                        ("file_name", Json::Str(c.file_name.to_string())),
-                        ("url", Json::Str(c.url.to_string())),
+                        ("file_name", Json::Str(c.file_name.clone())),
+                        ("url", Json::Str(c.url.clone())),
                         ("size_gb", Json::Num(c.size_gb)),
-                        ("kind", Json::Str(c.kind.to_string())),
-                        ("label", Json::Str(c.label.to_string())),
+                        ("kind", Json::Str(c.kind.clone())),
+                        ("label", Json::Str(c.label.clone())),
                         ("optional", Json::Bool(c.optional)),
                     ])
                 })
@@ -1659,38 +2216,40 @@ pub fn build_catalog_json(bundles: &[ModelBundle]) -> Vec<Json> {
                 .map(|c| c.size_gb)
                 .sum();
             let total_bundle_size_gb = ((entry.size_gb + req_comp_gb) * 100.0).round() / 100.0;
+            let sort_name = entry.name.clone();
             let obj = Json::obj(vec![
-                ("id", Json::Str(entry.id.to_string())),
-                ("name", Json::Str(entry.name.to_string())),
-                ("file_name", Json::Str(entry.file_name.to_string())),
-                ("provider", Json::Str(entry.provider.to_string())),
-                ("params", Json::Str(entry.params.to_string())),
-                ("quant", Json::Str(entry.quant.to_string())),
+                ("id", Json::Str(entry.id)),
+                ("name", Json::Str(entry.name)),
+                ("file_name", Json::Str(entry.file_name)),
+                ("provider", Json::Str(entry.provider)),
+                ("params", Json::Str(entry.params)),
+                ("quant", Json::Str(entry.quant)),
                 ("size_gb", Json::Num(entry.size_gb)),
                 ("total_bundle_size_gb", Json::Num(total_bundle_size_gb)),
                 ("min_ram_gb", Json::Num(entry.min_ram_gb as f64)),
-                ("badge", Json::Str(entry.badge.to_string())),
-                ("url", Json::Str(entry.url.to_string())),
-                ("download_url", Json::Str(entry.download_url.to_string())),
-                ("bundle_subdir", Json::Str(entry.bundle_subdir.to_string())),
+                ("badge", Json::Str(entry.badge)),
+                ("url", Json::Str(entry.url)),
+                ("download_url", Json::Str(entry.download_url.clone())),
+                ("bundle_subdir", Json::Str(entry.bundle_subdir)),
                 ("supports_direct_download", Json::Bool(!entry.download_url.is_empty())),
                 ("format", Json::Str(format.to_string())),
                 ("tarkh_tier", Json::Str(tier.to_string())),
                 ("tarkh_tier_rank", Json::Num(rank as f64)),
-                ("drafter_kind", Json::Str(entry.drafter_kind.to_string())),
+                ("drafter_kind", Json::Str(entry.drafter_kind)),
                 ("has_drafter", Json::Bool(has_drafter)),
                 ("has_vision", Json::Bool(entry.has_vision)),
                 ("is_unpruned", Json::Bool(entry.is_unpruned)),
+                ("tarkh_native", Json::Bool(entry.tarkh_native)),
                 ("installed_path", Json::Str(installed_path)),
                 ("installed_drafter", Json::Str(installed_drafter)),
                 ("installed_ple", Json::Str(installed_ple)),
                 ("installed_mmproj", Json::Str(installed_mmproj)),
                 ("companions", Json::Arr(companions_json)),
             ]);
-            (rank, entry.min_ram_gb, entry.name, obj)
+            (rank, entry.min_ram_gb, sort_name, obj)
         })
         .collect();
-    rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(b.2)));
+    rows.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
     rows.into_iter().map(|(_, _, _, j)| j).collect()
 }
 
@@ -2490,5 +3049,157 @@ mod tests {
         assert_eq!(cpm_j.get("supports_direct_download").and_then(|x| x.as_bool()), Some(true));
         assert_eq!(cpm_j.get("bundle_subdir").and_then(|x| x.as_str()), Some("MiniCPM5-15B-A2.5B-Tarkh-v2"));
         assert_eq!(cpm_j.get("total_bundle_size_gb").and_then(|x| x.as_f64()), Some(4.07));
+
+        // New v2.1 MiniCPM5 S/L & Inkling-2-Mini S/L tiers must be present with companions; legacy v1.3 GGUFs removed
+        for new_id in ["minicpm5_15b_tarkh_v2_s", "minicpm5_15b_tarkh_v2_l"] {
+            let p = catalog_download_plan(new_id, false).expect("MiniCPM5 v2.1 tier must be downloadable");
+            assert_eq!(p.files.len(), 2);
+            assert_eq!(p.files[1].file_name, "minicpm5-15b-eagle3-tarkh-v2.pack");
+        }
+        for new_id in ["inkling_2_mini_tarkh_v2_s", "inkling_2_mini_tarkh_v2_l"] {
+            let p = catalog_download_plan(new_id, false).expect("Inkling-2-Mini v2.1 tier must be downloadable");
+            assert_eq!(p.files.len(), 2);
+            assert_eq!(p.files[1].file_name, "inkling2-mini-dflash2-tarkh-v2.pack");
+        }
+        for legacy_id in ["qwen4_35b_a3b", "minicpm5_15b_a2_5b", "inkling_2_mini"] {
+            assert!(catalog_download_plan(legacy_id, false).is_none(), "legacy v1.3 GGUF {} must be removed", legacy_id);
+        }
+    }
+
+    #[test]
+    fn dynamic_signed_catalog_verifies_gates_and_supports_idempotent_bundle_install() {
+        let raw_json = fs::read("../catalog/tarkh-catalog-v2.json")
+            .expect("catalog/tarkh-catalog-v2.json must exist");
+        let sig_hex = fs::read_to_string("../catalog/tarkh-catalog-v2.sig")
+            .expect("catalog/tarkh-catalog-v2.sig must exist");
+
+        // 1. Real signed catalog parses cleanly on 2.1.2 with all Tarkh Native models & companions
+        let (entries, skipped) = verify_and_parse_dynamic_catalog(
+            &raw_json,
+            sig_hex.trim(),
+            TARKH_CATALOG_PUBKEY_HEX,
+            "2.1.2",
+        )
+        .expect("real signed catalog must verify and parse");
+        assert_eq!(skipped, 0);
+        assert!(entries.iter().any(|e| e.id == "qwen4_35b_tarkh_v2"));
+        assert!(entries.iter().any(|e| e.id == "minicpm5_15b_tarkh_v2_s"));
+        assert!(entries.iter().any(|e| e.id == "minicpm5_15b_tarkh_v2_l"));
+        for e in &entries {
+            assert!(is_allowed_catalog_url(&e.download_url));
+            for c in &e.companions {
+                assert!(is_allowed_catalog_url(&c.url));
+            }
+        }
+
+        // 2. Older engine version (2.0.0) gates out entries requiring minEngineVersion 2.1.0
+        let (gated, skipped_old) = verify_and_parse_dynamic_catalog(
+            &raw_json,
+            sig_hex.trim(),
+            TARKH_CATALOG_PUBKEY_HEX,
+            "2.0.0",
+        )
+        .expect("older engine parse must still verify signature");
+        assert!(gated.is_empty());
+        assert!(skipped_old > 0);
+
+        // 3. Tampered byte rejected before parsing
+        let mut tampered = raw_json.clone();
+        tampered[16] ^= 0x01;
+        assert!(verify_and_parse_dynamic_catalog(
+            &tampered,
+            sig_hex.trim(),
+            TARKH_CATALOG_PUBKEY_HEX,
+            "2.1.2"
+        )
+        .is_err());
+
+        // 4. Allowlist rejects evil domains, http://, and path traversal
+        assert!(!is_allowed_catalog_url("http://huggingface.co/RTorney/a.tarkh"));
+        assert!(!is_allowed_catalog_url("https://evil.example/RTorney/a.tarkh"));
+        assert!(!is_allowed_catalog_url("https://huggingface.co/RTorney/../evil/a.tarkh"));
+
+        // 5. Strictly idempotent bundle skip: when base model + qwen4_ple.tarkh already exist
+        //    (even in sibling root/drafters!), ONLY missing qwen4-35b-dflash2-tarkh-v2.1.pack is queued!
+        let tmp = env::temp_dir().join(format!("tarkh_idempotent_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let subdir = tmp.join("Qwen4-35B-A3B-Tarkh-v2");
+        fs::create_dir_all(&subdir).unwrap();
+        let plan = BundleDownloadPlan {
+            catalog_id: "qwen4_35b_tarkh_v2".into(),
+            name: "Qwen4-35B-A3B · Tarkh v2.1".into(),
+            bundle_subdir: "Qwen4-35B-A3B-Tarkh-v2".into(),
+            primary_file_name: "Qwen4-35B-A3B-Tarkh-v2.tarkh".into(),
+            files: vec![
+                BundleDownloadFile {
+                    file_name: "Qwen4-35B-A3B-Tarkh-v2.tarkh".into(),
+                    url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh".into(),
+                    expected_bytes: 1000,
+                    kind: "model".into(),
+                },
+                BundleDownloadFile {
+                    file_name: "qwen4_ple.tarkh".into(),
+                    url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh".into(),
+                    expected_bytes: 1000,
+                    kind: "ple".into(),
+                },
+                BundleDownloadFile {
+                    file_name: "qwen4-35b-dflash2-tarkh-v2.1.pack".into(),
+                    url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack".into(),
+                    expected_bytes: 1000,
+                    kind: "drafter".into(),
+                },
+            ],
+            total_expected_bytes: 3000,
+        };
+        // Write 950-byte base in subdir and 980-byte PLE in root models/ (>= 90% complete!)
+        fs::write(subdir.join("Qwen4-35B-A3B-Tarkh-v2.tarkh"), vec![0u8; 950]).unwrap();
+        fs::write(tmp.join("qwen4_ple.tarkh"), vec![0u8; 980]).unwrap();
+
+        let missing = filter_missing_bundle_files(&plan, &tmp, &subdir);
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].file_name, "qwen4-35b-dflash2-tarkh-v2.1.pack");
+
+        // Once drafter is present in drafters/, 0 files are queued!
+        fs::create_dir_all(tmp.join("drafters")).unwrap();
+        fs::write(tmp.join("drafters").join("qwen4-35b-dflash2-tarkh-v2.1.pack"), vec![0u8; 990]).unwrap();
+        let missing_done = filter_missing_bundle_files(&plan, &tmp, &subdir);
+        assert!(missing_done.is_empty());
+
+        // 6. Dynamically injected future model works seamlessly through catalog_download_plan!
+        set_dynamic_catalog_override(Some(vec![DynamicCatalogEntry {
+            id: "future_moe_40b_v22".into(),
+            name: "FutureMoE-40B · Tarkh v2.2".into(),
+            file_name: "FutureMoE-40B-Tarkh-v2.tarkh".into(),
+            provider: "OpenLab · Tarkh Native".into(),
+            params: "40B-A3B MoE".into(),
+            quant: "TARKH-VQ · 2.0 bpw".into(),
+            size_gb: 9.5,
+            min_ram_gb: 12,
+            badge: "Future Dynamic Bundle".into(),
+            url: "https://huggingface.co/RTorney/FutureMoE-40B-Tarkh-v2".into(),
+            download_url: "https://huggingface.co/RTorney/FutureMoE-40B-Tarkh-v2/resolve/main/FutureMoE-40B-Tarkh-v2.tarkh".into(),
+            bundle_subdir: "FutureMoE-40B-Tarkh-v2".into(),
+            drafter_kind: "DFLASH-2".into(),
+            has_vision: false,
+            is_unpruned: true,
+            tarkh_native: true,
+            match_tokens: vec!["futuremoe".into()],
+            companions: vec![DynamicCatalogCompanion {
+                file_name: "futuremoe-40b-dflash2-tarkh-v2.pack".into(),
+                url: "https://huggingface.co/RTorney/FutureMoE-40B-Tarkh-v2/resolve/main/futuremoe-40b-dflash2-tarkh-v2.pack".into(),
+                size_gb: 0.15,
+                kind: "drafter".into(),
+                label: "DFLASH-2 Drafter".into(),
+                optional: false,
+            }],
+        }]));
+        let fplan = catalog_download_plan("future_moe_40b_v22", false)
+            .expect("dynamic future bundle must resolve via catalog_download_plan");
+        assert_eq!(fplan.files.len(), 2);
+        assert!(is_validated_catalog_download_url(&fplan.files[1].url));
+        set_dynamic_catalog_override(None);
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }
