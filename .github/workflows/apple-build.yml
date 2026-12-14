@@ -12,6 +12,7 @@ on:
       - 'quanta_app/pubspec.*'
       - 'tarkh_desktop/**'
       - 'bin/build-ios-experimental.sh'
+      - 'scripts/stamp_apple_icons.py'
       - '.github/workflows/apple-build.yml'
   release:
     types: [published]
@@ -87,6 +88,7 @@ jobs:
         working-directory: quanta_app
         run: |
           flutter create --platforms=ios,macos --org com.rubentorney --project-name quanta_app .
+          python3 ../scripts/stamp_apple_icons.py --quanta-app .
           cp apple/ios/Runner.entitlements ios/Runner/Runner.entitlements
           cp apple/macos/DebugProfile.entitlements macos/Runner/DebugProfile.entitlements
           cp apple/macos/Release.entitlements macos/Runner/Release.entitlements
@@ -241,10 +243,13 @@ jobs:
           import plistlib
           with open("build/ios/iphoneos/Runner.app/Info.plist", "rb") as f:
               info = plistlib.load(f)
-          for k in ("NSLocalNetworkUsageDescription", "NSBonjourServices", "NSBluetoothAlwaysUsageDescription"):
+          for k in ("CFBundleDisplayName", "NSLocalNetworkUsageDescription", "NSBonjourServices", "NSBluetoothAlwaysUsageDescription"):
               assert k in info, f"Missing merged Info.plist key: {k}"
-          print("PASS: Merged Info.plist keys verified in Runner.app")
+          disp = info["CFBundleDisplayName"]
+          assert disp == "Tarkh", f"Unexpected CFBundleDisplayName: {disp}"
+          print("PASS: Merged Info.plist keys & Tarkh display name verified in Runner.app")
           '
+          ls -la build/ios/iphoneos/Runner.app/AppIcon* build/ios/iphoneos/Runner.app/Assets.car || true
 
           mkdir -p build/ios/ipa-unsigned/Payload
           cp -R build/ios/iphoneos/Runner.app build/ios/ipa-unsigned/Payload/
@@ -255,8 +260,11 @@ jobs:
         working-directory: quanta_app
         run: |
           flutter build macos --release
-          cp ../build/apple/macosx/libquanta_core.dylib build/macos/Build/Products/Release/quanta_app.app/Contents/Frameworks/
-          (cd build/macos/Build/Products/Release && zip -qr ../../../Tarkh-macOS-arm64.app.zip quanta_app.app)
+          APP_BUNDLE="build/macos/Build/Products/Release/Tarkh.app"
+          test -d "${APP_BUNDLE}" || { echo "FATAL: Expected ${APP_BUNDLE}"; ls -la build/macos/Build/Products/Release; exit 1; }
+          test -f "${APP_BUNDLE}/Contents/Resources/AppIcon.icns" || { echo "FATAL: Missing Tarkh AppIcon.icns inside macOS bundle"; exit 1; }
+          cp ../build/apple/macosx/libquanta_core.dylib "${APP_BUNDLE}/Contents/Frameworks/"
+          (cd build/macos/Build/Products/Release && zip -qr ../../../Tarkh-macOS-arm64.app.zip Tarkh.app)
           ls -lh build/macos/Tarkh-macOS-arm64.app.zip
 
       - name: Build iOS Simulator target & verify native quanta_* symbols

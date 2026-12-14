@@ -1,11 +1,11 @@
 {
-    "name": "quanta_app",
-    "short_name": "quanta_app",
+    "name": "Tarkh",
+    "short_name": "Tarkh",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#0E0E11",
+    "theme_color": "#0E0E11",
+    "description": "Tarkh — On-Device Local AI Engine",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

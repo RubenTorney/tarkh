@@ -3,6 +3,10 @@
 <plist version="1.0">
 <dict>
 	<!-- Merge these keys into ios/Runner/Info.plist for iPadOS / iOS builds -->
+	<key>CFBundleDisplayName</key>
+	<string>Tarkh</string>
+	<key>CFBundleName</key>
+	<string>Tarkh</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Tarkh discovers nearby Tarkh compute servers on your local Wi-Fi or Hotspot network.</string>
 	<key>NSBonjourServices</key>

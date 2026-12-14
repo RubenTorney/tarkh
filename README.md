@@ -47,23 +47,27 @@
 
 - **`~2×` Mobile Multi-Context Speedup (`Qwen4-35B-A3B` on Galaxy S24 Ultra, Zero Quality Loss) & `+62%` on Raspberry Pi 5**: Unified `quanta_core v2.1` runtime (`spec_k=5` 6-slot `i8mm SMMLA` alignment, FP16 register-fused DeltaNet state, hot-expert `madvise` skip, demand-aware Phase-2 preload, exact `0-ULP` full-vocab verify, and built-in `0 MiB` Suffix Automaton `SAM` drafter) pushes **`Qwen4-35B-A3B`** on a 12 GB Galaxy S24 Ultra from **`22.0 → 39.6–50.2 t/s` @ `0.5K`**, **`19.5 → 34.1 t/s` @ `16K`**, **`19.6 → 29.3 t/s` @ `32K`**, **`17.4 → 34.5 t/s` @ `64K` (`1.98×`)**, **`17.0 → 30.0 t/s` @ `128K`**, and **`11.2 → 20.8 t/s` @ `256K` (`+85%`, `260.9 MiB` KV)** — and on **Raspberry Pi 5 16 GB (Cortex-A76)** boosts **`Qwen4-35B`** from **`7.8 → 12.7–13.0 t/s` (`+62%`)**, **`MiniCPM5-15B`** to **`12.4–14.4 t/s`**, and **`Inkling-2-Mini`** from **`5.2 → 5.6–7.3 t/s`** (`0-ULP` verified)!
 - **Zero-Opt-In Vulkan 1.2 GPU Decode & Runtime CPUID x86 Acceleration**: Automatic hardware capability probe + live `<1 ms` `0-ULP` Vulkan 1.2 GPU canary (`122` validated SPIR-V shaders covering `TVQ1.5_2D`, `TVQ2..TVQ4`, and `4D-VQ`, plus GPU-resident `DFlash-2` on capable desktop/workstation GPUs) with automatic silent fallback; portable x86-64 binaries gain runtime CPUID `AVX-VNNI` & `AVX-512-VNNI` dispatch, physical-core SMT deduplication, platform-aware thermal thresholds, 1-click **Auto-Tune**, native auto-drafter discovery, and a 1-line Linux installer (`bin/install-linux.sh`).
-- **Tarkh v2.1 Multi-Tier Models (Rolling Out Progressively on Hugging Face)**: **`Qwen4-35B-A3B-Tarkh-v2.tarkh` (`8.79 GiB`) + updated `qwen4-35b-dflash2-tarkh-v2.1.pack` are live now** on [`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2). On the exact same frozen quality pack (`sha256=e5a5ec12`), **`v2.1-L` (`11.33 GiB`)** reaches **`72.67%` 4-Bench**, **`83.00%` GSM8K-200**, **`72.56%` HumanEval-164**, and **`16/16` Tool-Calling**; **`v2.1-XL` (`14.84 GiB`)** reaches **`73.60%` 4-Bench (`99.2%` BF16)**, **`85.50%` GSM8K-200**, **`81.71%` HumanEval-164** (matching `21.79 GiB` `UD-IQ2_XXS` at `-6.95 GiB` smaller), and **`16/16` Tool-Calling**. *(`v2.1-L` & `v2.1-XL` are currently uploading into `RTorney/Qwen4-35B-A3B-Tarkh-v2`, followed by compact `Qwen4-35B v2.1-M`, `MiniCPM5-15B v2.1 S/L`, and `Inkling-2-Mini v2.1` — full multi-model updated benchmarks coming in `v2.1.1`!)*
+- **Tarkh v2.1 Multi-Tier Models (All Live Now on Hugging Face)**: Every Edge MoE champion now ships complete **`S / M-Compact / M / L / XL`** `TARKH001` tiers (`0%` expert pruning, exact full vocab) inside [`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2), [`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2), and [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2) — spanning **`3.66 GiB`** (`6–8 GB` phones) up to **`14.84 GiB`** (**`99.2%` of BF16** on `Qwen4-35B v2.1-XL`, **`98.8%` of BF16** on `Inkling-2 v2.1-L`, **`96.8%` of BF16** on `MiniCPM5 v2.1-L`, and **`16/16 (100%)`** live tool-calling across all `Qwen4` `v2.1` tiers!).
 - **Downloadable iPhone / iPad `.ipa` & macOS Apple Silicon Binaries on GitHub Releases**: Every GitHub Release automatically ships **`Tarkh-iOS-arm64-unsigned.ipa`** (2-minute sideload via AltStore / SideStore / Sideloadly with a free Apple ID), **`Tarkh-macOS-arm64.app.zip`**, **`quanta_core-macos-arm64`**, and **`tarkh-desktop-macos-arm64`** alongside Android ARM64 APK and Linux binaries!
 
 <p align="center">
   <img src="reports/v2/tarkh_v21_s24u_qwen4_multicontext_gain.svg" width="100%" alt="Tarkh v2.0 vs v2.1 Galaxy S24 Ultra Qwen4-35B Multi-Context Speedup (0.5K to 256K)" />
 </p>
 
-### Tarkh v2.1 — Qwen4-35B `L` (16 GB) & `XL` (24 GB) Verified Quality Tiers *(Uploading Now on HF)*
+### Tarkh v2.1 — Complete Verified Multi-Tier Quality Matrix (`S / M / L / XL` — All Live on HF)
 
-| Model Tier (`0%` pruned, exact full vocab) | Active Size | Target RAM | 4-Bench Avg | GSM8K (`200`) | HumanEval (`164`) | WT2 PPL | **16-Task Tool-Call** |
-|---|---:|---|---:|---:|---:|---:|---:|
-| `BF16` / `Q8_0` *(ceiling)* | `55.87 GiB` | 64+ GB | `74.18%` | `91.00%` | `84.76%` | `7.175` | — |
-| `Qwen4-35B-Tarkh-v2.0` *(live now on HF)* | `8.79 GiB*` | 12 GB | `71.72%` *(96.7% BF16)* | `73.00%` | `50.61%` | `8.111` | `15/16 (93.8%)` |
-| **`Qwen4-35B-Tarkh-v2.1-L`** *(uploading now)* | **`11.33 GiB*`** | **16 GB** | **`72.67%`** *(98.0% BF16)* | **`83.00%`** | **`72.56%`** | **`7.833`** | **`16/16 (100.0%)`** |
-| **`Qwen4-35B-Tarkh-v2.1-XL`** *(uploading now)* | **`14.84 GiB*`** | **24–32 GB** | **`73.60%`** *(**99.2% BF16**)* | **`85.50%`** | **`81.71%`** | **`7.486`** | **`16/16 (100.0%)`** |
+| Model Family & Tier (`0%` pruned, exact full vocab) | Active Size | Target RAM | 4-Bench Avg | % of BF16 | GSM8K (`200`) | HumanEval (`164`) | WT2 PPL | **16-Task Tool-Call** |
+|---|---:|---|---:|---:|---:|---:|---:|---:|
+| **`Qwen4-35B-Tarkh-v2.1-M`** *(M-Compact, 1-reg NEON)* | **`7.96 GiB*`** | **8–12 GB** | `70.31%` | `94.8%` | `72.50%` | **`61.59%`** | **`7.435`** | **`16/16 (100.0%)`** |
+| `Qwen4-35B-Tarkh-v2.0` *(Tier M baseline)* | `8.79 GiB*` | 12 GB | `71.72%` | `96.7%` | `73.00%` | `50.61%` | `8.111` | `15/16 (93.8%)` |
+| **`Qwen4-35B-Tarkh-v2.1-L`** *(TVQ3 + TVQ2.5)* | **`11.33 GiB*`** | **16 GB** | **`72.67%`** | **`98.0%`** | **`83.00%`** | **`72.56%`** | **`7.833`** | **`16/16 (100.0%)`** |
+| **`Qwen4-35B-Tarkh-v2.1-XL`** *(TVQ4 + TVQ3)* | **`14.84 GiB*`** | **24–32 GB** | **`73.60%`** | **`99.2%`** | **`85.50%`** | **`81.71%`** | **`7.486`** | **`16/16 (100.0%)`** |
+| **`Inkling-2-Tarkh-v2.1-S`** *(1-reg NEON, beats v2.0)* | **`5.79 GiB`** | **8–12 GB** | **`69.72%`** | `93.0%` | *queued* | *queued* | **`8.105`** | *queued* |
+| **`Inkling-2-Tarkh-v2.1-L`** *(beats `UD-IQ2_XXS` +1.0 pp)* | **`9.36 GiB`** | **16 GB** | **`74.02%`** | **`98.8%`** | *queued* | *queued* | **`7.405`** | *queued* |
+| **`MiniCPM5-15B-Tarkh-v2.1-S`** *(1-reg NEON, iPhone/Pi 5)* | **`3.66 GiB`** | **6–8 GB** | `62.69%` | `91.1%` | *queued* | *queued* | **`11.335`** | *queued* |
+| **`MiniCPM5-15B-Tarkh-v2.1-L`** *(beats `IQ2_M` +0.7 pp)* | **`5.65 GiB`** | **8–16 GB** | **`66.60%`** | **`96.8%`** | *queued* | *queued* | **`10.263`** | *queued* |
 
-> *Full per-benchmark breakdowns (`MMLU`, `ARC-C`, `HellaSwag`, `WinoGrande`, `± SE`) in [docs/QUALITY-PAPER-v2.md](docs/QUALITY-PAPER-v2.md). New `Qwen4-35B v2.1-M`, `MiniCPM5-15B v2.1 (S/L)`, and `Inkling-2-Mini v2.1` tiers are quantizing and rolling out progressively inside existing `RTorney/*-Tarkh-v2` repos (full updated benchmarks in `v2.1.1`).*
+> *Full 22-checkpoint tables (`MMLU`, `ARC-C`, `HellaSwag`, `WinoGrande`, `± SE`, BF16 / Unsloth / Bartowski references, exact SHA-256 fingerprints, and upgraded Pareto/quality charts) in [docs/QUALITY-PAPER-v2.md](docs/QUALITY-PAPER-v2.md).*
 
 ---
 
