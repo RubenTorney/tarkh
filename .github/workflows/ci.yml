@@ -40,8 +40,11 @@ jobs:
           echo "=== Syntax-checking main.cpp ==="
           g++ -std=c++20 -O2 -fsyntax-only -I. main.cpp
 
-      - name: Run tarkh-bridge.py self-tests
-        run: python3 bin/tarkh-bridge.py --self-test
+      - name: Run tarkh-bridge.py & Apple icon stamping self-tests
+        run: |
+          python3 bin/tarkh-bridge.py --self-test
+          python3 -c "import PIL" 2>/dev/null || command -v magick >/dev/null 2>&1 || command -v convert >/dev/null 2>&1 || (sudo apt-get -qq update && sudo apt-get -qq install -y python3-pil)
+          python3 scripts/stamp_apple_icons.py --self-test
 
       - name: Setup Flutter (stable)
         uses: subosito/flutter-action@v2

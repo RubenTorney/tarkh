@@ -1,143 +1,166 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 720" width="1240" height="720">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 760" width="1280" height="760">
   <defs>
     <pattern id="grid24" width="24" height="24" patternUnits="userSpaceOnUse">
       <path d="M 24 0 L 0 0 0 24" fill="none" stroke="#E4E4E7" stroke-width="0.8" opacity="0.65"/>
     </pattern>
-    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="118%">
+    <filter id="cardShadow" x="-3%" y="-4%" width="106%" height="112%">
       <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.06"/>
     </filter>
   </defs>
-  <rect width="1240" height="720" rx="18" fill="#F7F8FA"/>
-  <rect width="1240" height="720" rx="18" fill="url(#grid24)"/>
-  <rect x="0.75" y="0.75" width="1238.5" height="718.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
-  <rect x="32" y="22" width="507" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <rect width="1280" height="760" rx="18" fill="#F7F8FA"/>
+  <rect width="1280" height="760" rx="18" fill="url(#grid24)"/>
+  <rect x="0.75" y="0.75" width="1278.5" height="758.5" rx="17.5" fill="none" stroke="#E4E4E7" stroke-width="1.5"/>
+
+  <!-- Top Pill & Right Badge -->
+  <rect x="32" y="22" width="512" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
   <circle cx="48" cy="36" r="4.2" fill="#2D6A4F"/>
-  <text x="60" y="40" fill="#18181B" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">tarkh v2.0.0 · mobile pareto frontier · active ram vs quality</text>
-  <rect x="1024" y="22" width="184" height="28" rx="8" fill="#2D6A4F"/>
-  <text x="1116.0" y="40" fill="#FFFFFF" font-size="11.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">12 GB PHONE FEASIBLE</text>
-  <text x="32" y="84" fill="#111111" font-size="26" font-weight="800" letter-spacing="-0.7" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Liberation Sans', 'DejaVu Sans', sans-serif">Tarkh v2.0 — Quality Retention vs Active Footprint (Mobile Pareto Frontier)</text>
-  <text x="32" y="108" fill="#52525B" font-size="13" font-weight="400" font-family="Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Liberation Sans', 'DejaVu Sans', sans-serif">4-Benchmark Average Accuracy (MMLU + ARC-C + HellaSwag + WinoGrande, N = 4,579) vs Active Model Footprint (GiB, log scale)</text>
-  <rect x="32" y="130" width="1176" height="528" rx="16" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
-  <rect x="114" y="174" width="535.9" height="420" fill="#2D6A4F" fill-opacity="0.045"/>
-  <line x1="114" y1="594.0" x2="1170" y2="594.0" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
-  <text x="102" y="598.0" fill="#71717A" font-size="10.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">45%</text>
-  <line x1="114" y1="536.5" x2="1170" y2="536.5" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
-  <text x="102" y="540.5" fill="#71717A" font-size="10.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">50%</text>
-  <line x1="114" y1="478.9" x2="1170" y2="478.9" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
-  <text x="102" y="482.9" fill="#71717A" font-size="10.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">55%</text>
-  <line x1="114" y1="421.4" x2="1170" y2="421.4" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
-  <text x="102" y="425.4" fill="#71717A" font-size="10.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">60%</text>
-  <line x1="114" y1="363.9" x2="1170" y2="363.9" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
-  <text x="102" y="367.9" fill="#71717A" font-size="10.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">65%</text>
-  <line x1="114" y1="306.3" x2="1170" y2="306.3" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
-  <text x="102" y="310.3" fill="#71717A" font-size="10.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">70%</text>
-  <line x1="114" y1="248.8" x2="1170" y2="248.8" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
-  <text x="102" y="252.8" fill="#71717A" font-size="10.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">75%</text>
-  <line x1="114" y1="191.3" x2="1170" y2="191.3" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3,3"/>
-  <text x="102" y="195.3" fill="#71717A" font-size="10.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">80%</text>
-  <line x1="162.2" y1="174" x2="162.2" y2="594" stroke="#F1F2F4" stroke-width="1"/>
-  <text x="162.2" y="614" fill="#71717A" font-size="10.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">1.5</text>
-  <line x1="238.2" y1="174" x2="238.2" y2="594" stroke="#F1F2F4" stroke-width="1"/>
-  <text x="238.2" y="614" fill="#71717A" font-size="10.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">2 GiB</text>
-  <line x1="345.3" y1="174" x2="345.3" y2="594" stroke="#F1F2F4" stroke-width="1"/>
-  <text x="345.3" y="614" fill="#71717A" font-size="10.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">3</text>
-  <line x1="421.4" y1="174" x2="421.4" y2="594" stroke="#F1F2F4" stroke-width="1"/>
-  <text x="421.4" y="614" fill="#71717A" font-size="10.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">4 GiB</text>
-  <line x1="528.5" y1="174" x2="528.5" y2="594" stroke="#F1F2F4" stroke-width="1"/>
-  <text x="528.5" y="614" fill="#71717A" font-size="10.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">6</text>
-  <line x1="604.5" y1="174" x2="604.5" y2="594" stroke="#F1F2F4" stroke-width="1"/>
-  <text x="604.5" y="614" fill="#71717A" font-size="10.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">8 GiB</text>
-  <line x1="711.6" y1="174" x2="711.6" y2="594" stroke="#F1F2F4" stroke-width="1"/>
-  <text x="711.6" y="614" fill="#71717A" font-size="10.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">12</text>
-  <line x1="787.7" y1="174" x2="787.7" y2="594" stroke="#F1F2F4" stroke-width="1"/>
-  <text x="787.7" y="614" fill="#71717A" font-size="10.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">16 GiB</text>
-  <line x1="894.8" y1="174" x2="894.8" y2="594" stroke="#F1F2F4" stroke-width="1"/>
-  <text x="894.8" y="614" fill="#71717A" font-size="10.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">24</text>
-  <line x1="970.8" y1="174" x2="970.8" y2="594" stroke="#F1F2F4" stroke-width="1"/>
-  <text x="970.8" y="614" fill="#71717A" font-size="10.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">32 GiB</text>
-  <line x1="1078.0" y1="174" x2="1078.0" y2="594" stroke="#F1F2F4" stroke-width="1"/>
-  <text x="1078.0" y="614" fill="#71717A" font-size="10.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">48</text>
-  <line x1="1154.0" y1="174" x2="1154.0" y2="594" stroke="#F1F2F4" stroke-width="1"/>
-  <text x="1154.0" y="614" fill="#71717A" font-size="10.5" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">64 GiB</text>
-  <line x1="480.3" y1="174" x2="480.3" y2="594" stroke="#A1A1AA" stroke-width="1.2" stroke-dasharray="4,4"/>
-  <text x="472.3" y="216" fill="#71717A" font-size="9.6" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">8 GB PHONE (~5 GiB)</text>
-  <line x1="649.9" y1="174" x2="649.9" y2="594" stroke="#2D6A4F" stroke-width="1.8" stroke-dasharray="6,4"/>
-  <rect x="453.9" y="180" width="188" height="20" rx="5" fill="#2D6A4F"/>
-  <text x="547.9" y="193.5" fill="#FFFFFF" font-size="9.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">12 GB PHONE LIMIT (~9.5 GiB)</text>
-  <line x1="761.7" y1="174" x2="761.7" y2="594" stroke="#D4D4D8" stroke-width="1.2" stroke-dasharray="4,4"/>
-  <text x="769.7" y="192" fill="#71717A" font-size="9.6" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">DESKTOP / WORKSTATION GPU ONLY (&gt;14.5 GiB)</text>
-  <line x1="114" y1="594" x2="1170" y2="594" stroke="#A1A1AA" stroke-width="1.4"/>
-  <line x1="114" y1="174" x2="114" y2="594" stroke="#A1A1AA" stroke-width="1.4"/>
-  <text x="642.0" y="638" fill="#52525B" font-size="11.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">ACTIVE RESIDENT MODEL FOOTPRINT (GiB, LOG SCALE · LOWER IS SMALLER)</text>
-  <text x="56" y="384.0" fill="#52525B" font-size="11.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace" transform="rotate(-90 56 384.0)">4-BENCHMARK AVG ACCURACY (%)</text>
-  <polyline points="629.4,286.5 869.3,264.0 977.1,251.7 1118.1,258.2" fill="none" stroke="#A1A1AA" stroke-width="1.6"/>
-  <polyline points="554.9,311.6 601.2,271.5 778.8,248.3 863.3,249.3" fill="none" stroke="#A1A1AA" stroke-width="1.6" stroke-dasharray="6,3"/>
-  <polyline points="424.0,379.3 501.1,353.5 620.2,317.6 935.3,320.1" fill="none" stroke="#A1A1AA" stroke-width="1.6" stroke-dasharray="3,3"/>
-  <polyline points="187.4,549.2 240.8,509.4 307.5,462.9 596.8,458.0" fill="none" stroke="#A1A1AA" stroke-width="1.6" stroke-dasharray="2,2"/>
-  <polyline points="187.4,549.2 424.0,379.3 554.9,311.6 629.4,286.5" fill="none" stroke="#2D6A4F" stroke-width="2.4" stroke-opacity="0.55"/>
-  <rect x="1112.5" y="252.7" width="11.2" height="11.2" rx="2" fill="#FFFFFF" stroke="#52525B" stroke-width="2.0"/>
-  <text x="1114.1" y="244.2" fill="#52525B" stroke="#FFFFFF" stroke-width="3.0" paint-order="stroke" font-size="9.4" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4 BF16/Q8 (55.9G)</text>
-  <rect x="971.7" y="246.3" width="10.8" height="10.8" rx="2" fill="#A1A1AA" stroke="#3F3F46" stroke-width="1.4"/>
-  <text x="983.1" y="271.7" fill="#52525B" stroke="#FFFFFF" stroke-width="3.0" paint-order="stroke" font-size="9.4" font-weight="600" text-anchor="start" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4 UD-Q4_K_M (32.8G)</text>
-  <rect x="863.7" y="258.4" width="11.2" height="11.2" rx="2" fill="#52525B" stroke="#18181B" stroke-width="1.4"/>
-  <text x="879.3" y="280.0" fill="#52525B" stroke="#FFFFFF" stroke-width="3.0" paint-order="stroke" font-size="9.4" font-weight="600" text-anchor="start" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4 UD-IQ2_XXS (21.8G)</text>
-  <circle cx="863.3" cy="249.3" r="6.2" fill="#FFFFFF" stroke="#52525B" stroke-width="2.0"/>
-  <text x="867.3" y="235.3" fill="#52525B" stroke="#FFFFFF" stroke-width="3.0" paint-order="stroke" font-size="9.4" font-weight="600" text-anchor="start" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Inkling-2 BF16/Q8 (21.3G)</text>
-  <circle cx="778.8" cy="248.3" r="6.0" fill="#A1A1AA" stroke="#3F3F46" stroke-width="1.4"/>
-  <text x="774.8" y="234.3" fill="#52525B" stroke="#FFFFFF" stroke-width="3.0" paint-order="stroke" font-size="9.4" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Inkling-2 UD-Q4_K_M (15.5G)</text>
-  <circle cx="601.2" cy="271.5" r="6.2" fill="#52525B" stroke="#18181B" stroke-width="1.4"/>
-  <text x="591.2" y="259.5" fill="#52525B" stroke="#FFFFFF" stroke-width="3.0" paint-order="stroke" font-size="9.4" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Inkling-2 UD-IQ2_XXS (7.9G)</text>
-  <polygon points="935.3,312.4 943.0,320.1 935.3,327.9 927.5,320.1" fill="#FFFFFF" stroke="#52525B" stroke-width="2.0"/>
-  <text x="935.3" y="339.1" fill="#52525B" stroke="#FFFFFF" stroke-width="3.0" paint-order="stroke" font-size="9.4" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">MiniCPM5 BF16 (28.0G)</text>
-  <polygon points="620.2,310.1 627.7,317.6 620.2,325.1 612.7,317.6" fill="#A1A1AA" stroke="#3F3F46" stroke-width="1.4"/>
-  <text x="630.2" y="331.6" fill="#52525B" stroke="#FFFFFF" stroke-width="3.0" paint-order="stroke" font-size="9.4" font-weight="600" text-anchor="start" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">MiniCPM5 Q4_K_M (8.5G)</text>
-  <polygon points="501.1,345.8 508.9,353.5 501.1,361.3 493.4,353.5" fill="#52525B" stroke="#18181B" stroke-width="1.4"/>
-  <text x="511.1" y="358.5" fill="#52525B" stroke="#FFFFFF" stroke-width="3.0" paint-order="stroke" font-size="9.4" font-weight="600" text-anchor="start" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">MiniCPM5 IQ2_M (5.4G)</text>
-  <polygon points="596.8,450.2 604.6,464.6 589.1,464.6" fill="#FFFFFF" stroke="#52525B" stroke-width="2.0"/>
-  <text x="606.8" y="462.0" fill="#52525B" stroke="#FFFFFF" stroke-width="3.0" paint-order="stroke" font-size="9.4" font-weight="600" text-anchor="start" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Nanbeige BF16 (7.8G)</text>
-  <polygon points="307.5,455.4 315.0,469.3 300.0,469.3" fill="#A1A1AA" stroke="#3F3F46" stroke-width="1.4"/>
-  <text x="317.5" y="466.9" fill="#52525B" stroke="#FFFFFF" stroke-width="3.0" paint-order="stroke" font-size="9.4" font-weight="600" text-anchor="start" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Nanbeige Q4_K_M (2.6G)</text>
-  <polygon points="240.8,501.7 248.6,516.0 233.1,516.0" fill="#52525B" stroke="#18181B" stroke-width="1.4"/>
-  <text x="250.8" y="513.4" fill="#52525B" stroke="#FFFFFF" stroke-width="3.0" paint-order="stroke" font-size="9.4" font-weight="600" text-anchor="start" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Nanbeige Q3_K_M (2.0G)</text>
-  <circle cx="187.4" cy="549.2" r="11.5" fill="#2D6A4F" fill-opacity="0.14"/>
-  <polygon points="187.4,539.7 196.9,557.3 177.9,557.3" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2.0"/>
-  <line x1="187.4" y1="549.2" x2="203.4" y2="567.2" stroke="#2D6A4F" stroke-width="1.1" stroke-opacity="0.7"/>
-  <rect x="203.4" y="556.2" width="230" height="22" rx="6" fill="#09090B" stroke="#2D6A4F" stroke-width="1.2"/>
-  <text x="318.4" y="570.7" fill="#FFFFFF" font-size="9.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Nanbeige4.3 Tarkh · 1.65G · 48.9%</text>
-  <circle cx="424.0" cy="379.3" r="11.5" fill="#2D6A4F" fill-opacity="0.14"/>
-  <polygon points="424.0,369.8 433.5,379.3 424.0,388.8 414.5,379.3" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2.0"/>
-  <line x1="424.0" y1="379.3" x2="408.0" y2="377.3" stroke="#2D6A4F" stroke-width="1.1" stroke-opacity="0.7"/>
-  <rect x="197.0" y="366.3" width="211" height="22" rx="6" fill="#09090B" stroke="#2D6A4F" stroke-width="1.2"/>
-  <text x="302.5" y="380.8" fill="#FFFFFF" font-size="9.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">MiniCPM5 Tarkh · 4.04G · 63.7%</text>
-  <circle cx="554.9" cy="311.6" r="11.5" fill="#2D6A4F" fill-opacity="0.14"/>
-  <circle cx="554.9" cy="311.6" r="7.6" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2.0"/>
-  <line x1="554.9" y1="311.6" x2="538.9" y2="309.6" stroke="#2D6A4F" stroke-width="1.1" stroke-opacity="0.7"/>
-  <rect x="321.9" y="298.6" width="217" height="22" rx="6" fill="#09090B" stroke="#2D6A4F" stroke-width="1.2"/>
-  <text x="430.4" y="313.1" fill="#FFFFFF" font-size="9.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Inkling-2 Tarkh · 6.63G · 69.5%</text>
-  <circle cx="629.4" cy="286.5" r="11.5" fill="#2D6A4F" fill-opacity="0.14"/>
-  <rect x="622.6" y="279.7" width="13.7" height="13.7" rx="2" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2.0"/>
-  <line x1="629.4" y1="286.5" x2="645.4" y2="290.5" stroke="#2D6A4F" stroke-width="1.1" stroke-opacity="0.7"/>
-  <rect x="645.4" y="279.5" width="191" height="22" rx="6" fill="#09090B" stroke="#2D6A4F" stroke-width="1.2"/>
-  <text x="740.9" y="294.0" fill="#FFFFFF" font-size="9.8" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4 Tarkh · 8.79G · 71.7%</text>
-  <rect x="802" y="472" width="356" height="110" rx="10" fill="#FAFAFA" stroke="#E4E4E7" stroke-width="1"/>
-  <text x="816" y="492" fill="#71717A" font-size="9.4" font-weight="700" letter-spacing="0.8" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">SHAPES = MODEL FAMILY  ·  FILL = QUANTIZATION</text>
-  <rect x="819.7" y="502.7" width="8.6" height="8.6" rx="2" fill="#18181B" stroke="#18181B" stroke-width="1.0"/>
-  <text x="836" y="510" fill="#18181B" font-size="10.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4-35B-A3B</text>
-  <circle cx="824.0" cy="525.0" r="4.8" fill="#18181B" stroke="#18181B" stroke-width="1.0"/>
-  <text x="836" y="528" fill="#18181B" font-size="10.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Inkling-2-Mini</text>
-  <polygon points="824.0,537.0 830.0,543.0 824.0,549.0 818.0,543.0" fill="#18181B" stroke="#18181B" stroke-width="1.0"/>
-  <text x="836" y="546" fill="#18181B" font-size="10.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">MiniCPM5-15B</text>
-  <polygon points="824.0,555.0 830.0,566.1 818.0,566.1" fill="#18181B" stroke="#18181B" stroke-width="1.0"/>
-  <text x="836" y="564" fill="#18181B" font-size="10.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Nanbeige4.3-3B</text>
-  <circle cx="992" cy="507" r="5.0" fill="#FFFFFF" stroke="#52525B" stroke-width="1.6"/>
-  <text x="1004" y="510" fill="#18181B" font-size="10.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">BF16 / Q8 Ceiling</text>
-  <circle cx="992" cy="525" r="5.0" fill="#A1A1AA" stroke="#3F3F46" stroke-width="1.2"/>
-  <text x="1004" y="528" fill="#18181B" font-size="10.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Q4_K_M / UD-Q4 Ref</text>
-  <circle cx="992" cy="543" r="5.0" fill="#52525B" stroke="#18181B" stroke-width="1.2"/>
-  <text x="1004" y="546" fill="#18181B" font-size="10.0" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Compact 2–3b GGUF</text>
-  <circle cx="992" cy="561" r="5.0" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="1.4"/>
-  <text x="1004" y="564" fill="#2D6A4F" font-size="10.0" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Tarkh v2.0 (Mobile)</text>
-  <line x1="32" y1="676" x2="1208" y2="676" stroke="#E4E4E7" stroke-width="1"/>
-  <text x="32" y="702" fill="#71717A" font-size="11" font-weight="500" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Active resident weights in GiB (Qwen4: 8.79 GiB resident + 5.07 GiB pread PLE) · N = 4,579 MC questions (seed=42)</text>
-  <text x="1208" y="702" fill="#52525B" font-size="11.8" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Ruben Torney · rubentorney.com</text>
+  <text x="60" y="40" fill="#18181B" font-size="11.5" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">tarkh v2.1 · multi-tier pareto frontier · active ram vs quality</text>
+
+  <rect x="974" y="22" width="274" height="28" rx="8" fill="#2D6A4F"/>
+  <text x="1110.9" y="40" fill="#FFFFFF" font-size="11.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">S / M / L / XL · UP TO 99.2% BF16</text>
+
+  <!-- Title & Subtitle -->
+  <text x="32" y="84" fill="#111111" font-size="25.5" font-weight="800" letter-spacing="-0.65" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Noto Sans', 'Liberation Sans', 'DejaVu Sans', sans-serif">Tarkh v2.1 — Quality vs Active Footprint Across All Edge MoE Tiers</text>
+  <text x="32" y="107" fill="#52525B" font-size="12.8" font-weight="400" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Noto Sans', 'Liberation Sans', 'DejaVu Sans', sans-serif">4-Benchmark Average Accuracy (MMLU + ARC-C + HellaSwag + WinoGrande, N = 4,579, seed=42) vs Active Resident Model Size (GiB, log scale)</text>
+
+<rect x="32" y="126" width="1216" height="578" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)"/>
+<rect x="112.0" y="174" width="198.1" height="454" fill="#F8FAF9"/>
+<text x="211.0" y="160" fill="#71717A" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">8 GB PHONE</text>
+<rect x="310.1" y="174" width="220.8" height="454" fill="#F3F8F5"/>
+<text x="420.5" y="160" fill="#71717A" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">12 GB PHONE</text>
+<rect x="530.8" y="174" width="130.7" height="454" fill="#F8FAFC"/>
+<text x="596.2" y="160" fill="#71717A" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">16 GB FLAGSHIP / PI 5</text>
+<rect x="661.5" y="174" width="552.5" height="454" fill="#FAFAFA"/>
+<text x="937.8" y="160" fill="#71717A" font-size="10.2" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">24–64 GB DESKTOP / GPU</text>
+<line x1="112" y1="628.0" x2="1214" y2="628.0" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="100" y="632.0" fill="#71717A" font-size="11" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">60%</text>
+<line x1="112" y1="576.1" x2="1214" y2="576.1" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="100" y="580.1" fill="#71717A" font-size="11" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">62%</text>
+<line x1="112" y1="524.2" x2="1214" y2="524.2" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="100" y="528.2" fill="#71717A" font-size="11" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">64%</text>
+<line x1="112" y1="472.3" x2="1214" y2="472.3" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="100" y="476.3" fill="#71717A" font-size="11" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">66%</text>
+<line x1="112" y1="420.5" x2="1214" y2="420.5" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="100" y="424.5" fill="#71717A" font-size="11" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">68%</text>
+<line x1="112" y1="368.6" x2="1214" y2="368.6" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="100" y="372.6" fill="#71717A" font-size="11" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">70%</text>
+<line x1="112" y1="316.7" x2="1214" y2="316.7" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="100" y="320.7" fill="#71717A" font-size="11" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">72%</text>
+<line x1="112" y1="264.8" x2="1214" y2="264.8" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="100" y="268.8" fill="#71717A" font-size="11" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">74%</text>
+<line x1="112" y1="212.9" x2="1214" y2="212.9" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="3 4"/>
+<text x="100" y="216.9" fill="#71717A" font-size="11" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">76%</text>
+<line x1="167.5" y1="174" x2="167.5" y2="628" stroke="#ECECEF" stroke-width="1"/>
+<text x="167.5" y="648" fill="#71717A" font-size="10.8" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">3.5</text>
+<line x1="215.6" y1="174" x2="215.6" y2="628" stroke="#ECECEF" stroke-width="1"/>
+<text x="215.6" y="648" fill="#71717A" font-size="10.8" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">4 GiB</text>
+<line x1="295.9" y1="174" x2="295.9" y2="628" stroke="#ECECEF" stroke-width="1"/>
+<text x="295.9" y="648" fill="#71717A" font-size="10.8" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">5</text>
+<line x1="361.6" y1="174" x2="361.6" y2="628" stroke="#ECECEF" stroke-width="1"/>
+<text x="361.6" y="648" fill="#71717A" font-size="10.8" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">6</text>
+<line x1="465.2" y1="174" x2="465.2" y2="628" stroke="#ECECEF" stroke-width="1"/>
+<text x="465.2" y="648" fill="#71717A" font-size="10.8" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">8 GiB</text>
+<line x1="545.5" y1="174" x2="545.5" y2="628" stroke="#ECECEF" stroke-width="1"/>
+<text x="545.5" y="648" fill="#71717A" font-size="10.8" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">10</text>
+<line x1="611.2" y1="174" x2="611.2" y2="628" stroke="#ECECEF" stroke-width="1"/>
+<text x="611.2" y="648" fill="#71717A" font-size="10.8" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">12</text>
+<line x1="714.8" y1="174" x2="714.8" y2="628" stroke="#ECECEF" stroke-width="1"/>
+<text x="714.8" y="648" fill="#71717A" font-size="10.8" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">16 GiB</text>
+<line x1="860.8" y1="174" x2="860.8" y2="628" stroke="#ECECEF" stroke-width="1"/>
+<text x="860.8" y="648" fill="#71717A" font-size="10.8" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">24</text>
+<line x1="964.4" y1="174" x2="964.4" y2="628" stroke="#ECECEF" stroke-width="1"/>
+<text x="964.4" y="648" fill="#71717A" font-size="10.8" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">32 GiB</text>
+<line x1="1110.4" y1="174" x2="1110.4" y2="628" stroke="#ECECEF" stroke-width="1"/>
+<text x="1110.4" y="648" fill="#71717A" font-size="10.8" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">48</text>
+<line x1="1214.0" y1="174" x2="1214.0" y2="628" stroke="#ECECEF" stroke-width="1"/>
+<text x="1214.0" y="648" fill="#71717A" font-size="10.8" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">64 GiB</text>
+<line x1="310.1" y1="174" x2="310.1" y2="628" stroke="#94A3B8" stroke-width="1.3" stroke-dasharray="5 5"/>
+<line x1="530.8" y1="174" x2="530.8" y2="628" stroke="#2D6A4F" stroke-width="2.0" stroke-dasharray="5 5"/>
+<line x1="661.5" y1="174" x2="661.5" y2="628" stroke="#94A3B8" stroke-width="1.3" stroke-dasharray="5 5"/>
+<line x1="112" y1="174" x2="112" y2="628" stroke="#A1A1AA" stroke-width="1.2"/>
+<line x1="112" y1="628" x2="1214" y2="628" stroke="#A1A1AA" stroke-width="1.2"/>
+<text x="663.0" y="672" fill="#111111" font-size="11.5" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">ACTIVE RESIDENT MODEL FOOTPRINT (GiB, LOG SCALE · LOWER IS SMALLER)</text>
+<text x="58" y="401.0" fill="#111111" font-size="11.5" font-weight="700" text-anchor="middle" transform="rotate(-90 58 401.0)" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">4-BENCHMARK AVG ACCURACY (%)</text>
+<polyline points="826.0,273.1 973.0,245.3 1165.1,260.1" fill="none" stroke="#A1A1AA" stroke-width="1.5" stroke-dasharray="4 4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="460.7,290.0 702.7,237.8 817.8,239.9" fill="none" stroke="#A1A1AA" stroke-width="1.5" stroke-dasharray="4 4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="324.3,474.9 486.6,394.0 915.9,399.7" fill="none" stroke="#A1A1AA" stroke-width="1.5" stroke-dasharray="4 4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="183.6,558.2 219.2,533.0 340.0,456.8" fill="none" stroke="#2D6A4F" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="348.8,375.8 397.6,380.5 521.7,264.3" fill="none" stroke="#2D6A4F" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="463.4,360.5 499.1,323.9 590.5,299.3 687.7,275.2" fill="none" stroke="#111111" stroke-width="2.8" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="183.6,558.2 219.2,533.0 348.8,375.8 521.7,264.3 687.7,275.2" fill="none" stroke="#2D6A4F" stroke-width="1.2" stroke-dasharray="2 3" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="1158.7" y="253.7" width="12.8" height="12.8" rx="2.2" fill="#FFFFFF" stroke="#111111" stroke-width="1.8"/>
+<text x="1173.1" y="336.1" fill="#52525B" font-size="10.2" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4 BF16 (55.9G · 74.2%)</text>
+<rect x="966.6" y="238.9" width="12.8" height="12.8" rx="2.2" fill="#A1A1AA" stroke="#111111" stroke-width="1.8"/>
+<text x="979.0" y="227.3" fill="#52525B" font-size="10.2" font-weight="600" text-anchor="start" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4 UD-Q4_K_M (32.8G · 74.8%)</text>
+<rect x="819.6" y="266.7" width="12.8" height="12.8" rx="2.2" fill="#27272A" stroke="#FFFFFF" stroke-width="1.8"/>
+<text x="836.0" y="291.1" fill="#52525B" font-size="10.2" font-weight="600" text-anchor="start" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4 UD-IQ2_XXS (21.8G · 73.7%)</text>
+<circle cx="817.8" cy="239.9" r="6.4" fill="#FFFFFF" stroke="#111111" stroke-width="1.8"/>
+<text x="817.8" y="221.9" fill="#52525B" font-size="10.2" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Inkling-2 BF16 (21.3G · 75.0%)</text>
+<circle cx="702.7" cy="237.8" r="6.4" fill="#A1A1AA" stroke="#111111" stroke-width="1.8"/>
+<text x="692.7" y="219.8" fill="#52525B" font-size="10.2" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Inkling-2 UD-Q4_K_M (15.5G)</text>
+<circle cx="460.7" cy="290.0" r="6.4" fill="#27272A" stroke="#FFFFFF" stroke-width="1.8"/>
+<text x="448.7" y="276.0" fill="#52525B" font-size="10.2" font-weight="600" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Inkling-2 UD-IQ2_XXS (7.9G)</text>
+<polygon points="915.9,392.2 923.5,399.7 915.9,407.3 908.4,399.7" fill="#FFFFFF" stroke="#111111" stroke-width="1.8"/>
+<text x="915.9" y="421.7" fill="#52525B" font-size="10.2" font-weight="600" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">MiniCPM5 BF16 (28.0G · 68.8%)</text>
+<polygon points="486.6,386.4 494.2,394.0 486.6,401.5 479.1,394.0" fill="#A1A1AA" stroke="#111111" stroke-width="1.8"/>
+<text x="494.6" y="416.0" fill="#52525B" font-size="10.2" font-weight="600" text-anchor="start" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">MiniCPM5 Q4_K_M (8.5G · 69.0%)</text>
+<polygon points="324.3,467.4 331.9,474.9 324.3,482.5 316.8,474.9" fill="#27272A" stroke="#FFFFFF" stroke-width="1.8"/>
+<text x="336.3" y="492.9" fill="#52525B" font-size="10.2" font-weight="600" text-anchor="start" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">MiniCPM5 IQ2_M (5.4G · 65.9%)</text>
+<polygon points="183.6,550.2 191.6,558.2 183.6,566.2 175.6,558.2" fill="#40916C" stroke="#FFFFFF" stroke-width="2.0"/>
+<polygon points="219.2,525.4 226.8,533.0 219.2,540.7 211.5,533.0" fill="#52796F" stroke="#FFFFFF" stroke-width="2.0"/>
+<polygon points="340.0,447.1 349.6,456.8 340.0,466.5 330.3,456.8" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2.0"/>
+<circle cx="348.8" cy="375.8" r="7.2" fill="#40916C" stroke="#FFFFFF" stroke-width="2.0"/>
+<circle cx="397.6" cy="380.5" r="6.5" fill="#52796F" stroke="#FFFFFF" stroke-width="2.0"/>
+<circle cx="521.7" cy="264.3" r="8.5" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2.0"/>
+<rect x="456.2" y="353.3" width="14.4" height="14.4" rx="2.2" fill="#3F3F46" stroke="#FFFFFF" stroke-width="2.0"/>
+<rect x="492.3" y="317.1" width="13.6" height="13.6" rx="2.2" fill="#52525B" stroke="#FFFFFF" stroke-width="2.0"/>
+<rect x="582.7" y="291.5" width="15.6" height="15.6" rx="2.2" fill="#111111" stroke="#FFFFFF" stroke-width="2.0"/>
+<rect x="679.1" y="266.6" width="17.2" height="17.2" rx="2.2" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="2.0"/>
+<line x1="183.6" y1="558.2" x2="209.6" y2="602.1" stroke="#71717A" stroke-width="1.0"/>
+<rect x="209.6" y="590.1" width="217.5" height="21" rx="5" fill="#3F3F46"/>
+<text x="318.4" y="604.3" fill="#FFFFFF" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">MiniCPM5 v2.1-S · 3.66G · 62.7%</text>
+<line x1="219.2" y1="533.0" x2="265.2" y2="563.1" stroke="#71717A" stroke-width="1.0"/>
+<rect x="265.2" y="551.1" width="204.5" height="21" rx="5" fill="#52525B"/>
+<text x="367.4" y="565.3" fill="#FFFFFF" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">MiniCPM5 v2.0 · 4.04G · 63.7%</text>
+<line x1="340.0" y1="456.8" x2="126.0" y2="428.2" stroke="#71717A" stroke-width="1.0"/>
+<rect x="126.0" y="416.2" width="269.5" height="21" rx="5" fill="#2D6A4F"/>
+<text x="260.8" y="430.4" fill="#FFFFFF" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">MiniCPM5 v2.1-L · 5.65G · 66.6% (96.8%)</text>
+<line x1="348.8" y1="375.8" x2="126.0" y2="337.4" stroke="#71717A" stroke-width="1.0"/>
+<rect x="126.0" y="325.4" width="224.0" height="21" rx="5" fill="#3F3F46"/>
+<text x="238.0" y="339.6" fill="#FFFFFF" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Inkling-2 v2.1-S · 5.79G · 69.7%</text>
+<line x1="397.6" y1="380.5" x2="407.6" y2="423.1" stroke="#71717A" stroke-width="1.0"/>
+<text x="409.6" y="426.1" fill="#52525B" font-size="9.8" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Inkling v2.0 (6.63G)</text>
+<line x1="521.7" y1="264.3" x2="503.7" y2="207.7" stroke="#71717A" stroke-width="1.0"/>
+<rect x="195.2" y="195.7" width="308.5" height="21" rx="5" fill="#2D6A4F"/>
+<text x="349.5" y="209.9" fill="#FFFFFF" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Inkling-2 v2.1-L · 9.36G · 74.0% (98.8% BF16)</text>
+<line x1="463.4" y1="360.5" x2="537.4" y2="376.4" stroke="#71717A" stroke-width="1.0"/>
+<rect x="537.4" y="364.4" width="269.5" height="21" rx="5" fill="#3F3F46"/>
+<text x="672.1" y="378.6" fill="#FFFFFF" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4 v2.1-M · 7.96G · 70.3% (16/16 TC)</text>
+<line x1="499.1" y1="323.9" x2="573.3" y2="254.4" stroke="#71717A" stroke-width="1.0"/>
+<text x="577.3" y="257.4" fill="#52525B" font-size="9.8" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4 v2.0 (8.79G)</text>
+<line x1="590.5" y1="299.3" x2="624.5" y2="342.6" stroke="#71717A" stroke-width="1.0"/>
+<rect x="624.5" y="330.6" width="256.5" height="21" rx="5" fill="#111111"/>
+<text x="752.8" y="344.8" fill="#FFFFFF" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4 v2.1-L · 11.33G · 72.7% (98.0%)</text>
+<line x1="687.7" y1="275.2" x2="713.7" y2="311.5" stroke="#71717A" stroke-width="1.0"/>
+<rect x="713.7" y="299.5" width="295.5" height="21" rx="5" fill="#2D6A4F"/>
+<text x="861.4" y="313.7" fill="#FFFFFF" font-size="10.4" font-weight="700" text-anchor="middle" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4 v2.1-XL · 14.84G · 73.6% (99.2% BF16)</text>
+<line x1="1165.1" y1="260.1" x2="1165.1" y2="324.1" stroke="#A1A1AA" stroke-width="1.0"/>
+<rect x="796" y="514" width="404" height="102" rx="10" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2"/>
+<text x="810" y="534" fill="#71717A" font-size="10.2" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">SHAPES = EDGE MoE FAMILY  ·  COLOR = TIER</text>
+<rect x="812" y="546" width="11" height="11" rx="2" fill="#111111"/>
+<text x="830" y="556" fill="#111111" font-size="11" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Qwen4-35B-A3B (256E)</text>
+<circle cx="817.5" cy="575" r="5.5" fill="#111111"/>
+<text x="830" y="579" fill="#111111" font-size="11" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Inkling-2-Mini (26B)</text>
+<polygon points="817.5,591 824,597.5 817.5,604 811,597.5" fill="#111111"/>
+<text x="830" y="601" fill="#111111" font-size="11" font-weight="600" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">MiniCPM5-15B (160E)</text>
+<circle cx="1020" cy="551" r="5.5" fill="#FFFFFF" stroke="#111111" stroke-width="1.8"/>
+<text x="1032" y="555" fill="#52525B" font-size="10.8" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">BF16 / Q8 Ceiling</text>
+<circle cx="1020" cy="573" r="5.5" fill="#A1A1AA" stroke="#111111" stroke-width="1.4"/>
+<text x="1032" y="577" fill="#52525B" font-size="10.8" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Community GGUF Ref</text>
+<circle cx="1020" cy="595" r="5.8" fill="#2D6A4F" stroke="#FFFFFF" stroke-width="1.5"/>
+<text x="1032" y="599" fill="#2D6A4F" font-size="10.8" font-weight="700" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Tarkh v2.1 (S/M/L/XL)</text>
+
+  <line x1="32" y1="720" x2="1248" y2="720" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="32" y="742" fill="#71717A" font-size="11" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Active resident weights in GiB (Qwen4: +5.07 GiB pread PLE, 8.1 MiB RAM) · N = 4,579 MC items (seed=42) · 0% expert pruning</text>
+  <text x="1248" y="742" fill="#18181B" font-size="11.5" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', 'Liberation Mono', ui-monospace, monospace">Ruben Torney · rubentorney.com</text>
 </svg>
