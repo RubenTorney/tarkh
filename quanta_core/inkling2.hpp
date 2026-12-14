@@ -2537,7 +2537,7 @@ private:
                                     s2 += dot_f32_1r(cfg_.n_rel, rh2, rb);
                                 }
                             }
-                            if ((s0 <= m[0] - 9.5f) & (s1 <= m[1] - 9.5f) & (s2 <= m[2] - 9.5f)) continue;
+                            if ((s0 <= m[0] - kGqaDecodeCutoff) & (s1 <= m[1] - kGqaDecodeCutoff) & (s2 <= m[2] - kGqaDecodeCutoff)) continue;
                             float w[3] = {0.0f, 0.0f, 0.0f};
                             const float sc[3] = {s0, s1, s2};
                             for (int g = 0; g < 3; ++g) {
@@ -2549,7 +2549,7 @@ private:
                                     }
                                     m[g] = sc[g];
                                     w[g] = 1.0f;
-                                } else if (sc[g] > m[g] - 9.5f) {
+                                } else if (sc[g] > m[g] - kGqaDecodeCutoff) {
                                     const float wg = fast_exp_neg(sc[g] - m[g]);
                                     sum_e[g] += wg;
                                     w[g] = wg;
@@ -2564,7 +2564,7 @@ private:
                             if (t + 4 < chunk) prefetch_strm(kp + 16);
                             float s0, s1, s2;
                             dot_q8_0_q8_0_4blk_3q(kp, qq0, qq1, qq2, dq0, dq1, dq2, s0, s1, s2);
-                            if ((s0 <= m[0] - 9.5f) & (s1 <= m[1] - 9.5f) & (s2 <= m[2] - 9.5f)) continue;
+                            if ((s0 <= m[0] - kGqaDecodeCutoff) & (s1 <= m[1] - kGqaDecodeCutoff) & (s2 <= m[2] - kGqaDecodeCutoff)) continue;
                             float w[3] = {0.0f, 0.0f, 0.0f};
                             const float sc[3] = {s0, s1, s2};
                             for (int g = 0; g < 3; ++g) {
@@ -2576,7 +2576,7 @@ private:
                                     }
                                     m[g] = sc[g];
                                     w[g] = 1.0f;
-                                } else if (sc[g] > m[g] - 9.5f) {
+                                } else if (sc[g] > m[g] - kGqaDecodeCutoff) {
                                     const float wg = fast_exp_neg(sc[g] - m[g]);
                                     sum_e[g] += wg;
                                     w[g] = wg;
@@ -2602,7 +2602,7 @@ private:
                                 s1 += dot_f32_1r(cfg_.n_rel, rh1, rb);
                                 s2 += dot_f32_1r(cfg_.n_rel, rh2, rb);
                             }
-                            if ((s0 <= m[0] - 9.5f) & (s1 <= m[1] - 9.5f) & (s2 <= m[2] - 9.5f)) continue;
+                            if ((s0 <= m[0] - kGqaDecodeCutoff) & (s1 <= m[1] - kGqaDecodeCutoff) & (s2 <= m[2] - kGqaDecodeCutoff)) continue;
                             float w[3] = {0.0f, 0.0f, 0.0f};
                             const float sc[3] = {s0, s1, s2};
                             for (int g = 0; g < 3; ++g) {
@@ -2614,7 +2614,7 @@ private:
                                     }
                                     m[g] = sc[g];
                                     w[g] = 1.0f;
-                                } else if (sc[g] > m[g] - 9.5f) {
+                                } else if (sc[g] > m[g] - kGqaDecodeCutoff) {
                                     const float wg = fast_exp_neg(sc[g] - m[g]);
                                     sum_e[g] += wg;
                                     w[g] = wg;
@@ -2852,7 +2852,7 @@ private:
                         }
                     }
                 }
-            } else if (p_len < 512) {
+            } else if (p_len < kGqaSplitThreshold) {
                 // Very short context (< 512 tokens): 1-pass fused GQA-3x across 8 KV heads
                 pool_->parallel_steal(Hkv, 1, [&](int k0, int k1) {
                     alignas(64) float acc[3][128];
@@ -4786,6 +4786,8 @@ private:
 
     static constexpr int kMaxBatch = 128;
     static constexpr int kMaxVerifyBatch = 24;
+    static constexpr int kGqaSplitThreshold = 512;
+    static constexpr float kGqaDecodeCutoff = 9.5f;
     bool batch_alloc_ = false;
     std::vector<ShortConvSnapshot> verify_snaps_;
     std::vector<std::vector<float>> batch_logits_, batch_hidden_, chunk_hidden_;
@@ -5588,6 +5590,24 @@ private:
                     }
                 });
             } else {
+            // A draft can change the greedy token if verification accumulates scores
+            // that step_impl skips, or sums the relative bias in a different order.
+            // Only match dense batches entirely inside the single-pass decode range.
+            const bool match_single = save_snaps && pos0 + B < kGqaSplitThreshold &&
+                                      opts_.kv_sparse_k == 0 && opts_.attn_quest_budget == 0;
+            const float score_cutoff = match_single ? kGqaDecodeCutoff : 14.0f;
+            auto add_relative_bias = [&](const float * rb, const float * r0, const float * r1, const float * r2,
+                                         float & s0, float & s1, float & s2) {
+#if defined(__aarch64__)
+                if (match_single && cfg_.n_rel == 16) {
+                    add_rel_bias_16_3q(rb, r0, r1, r2, s0, s1, s2);
+                    return;
+                }
+#endif
+                s0 += dot_f32_1r(cfg_.n_rel, r0, rb);
+                s1 += dot_f32_1r(cfg_.n_rel, r1, rb);
+                s2 += dot_f32_1r(cfg_.n_rel, r2, rb);
+            };
             // Upgrade #4: Block-16 KV-Head-Shared TARKH-BinKV Prefill Selection for global layers (B > 16)!
             const bool use_binkv_prefill = (has_binkv_att && !is_swa && opts_.kv_sparse_k > 0 && B > 16 &&
                                             (pos0 + B) > (kBinKvSink + kBinKvLocal + opts_.kv_sparse_k));
@@ -5799,12 +5819,10 @@ private:
                                         const int dist = cur_p[u] - pos_p;
                                         if (dist < extent) {
                                             const float * rb = L.attn_rel_bias + static_cast<size_t>(dist) * cfg_.n_rel;
-                                            s0 += dot_f32_1r(cfg_.n_rel, rh[u][0], rb);
-                                            s1 += dot_f32_1r(cfg_.n_rel, rh[u][1], rb);
-                                            s2 += dot_f32_1r(cfg_.n_rel, rh[u][2], rb);
+                                            add_relative_bias(rb, rh[u][0], rh[u][1], rh[u][2], s0, s1, s2);
                                         }
                                     }
-                                    if ((s0 <= m[u][0] - 14.0f) & (s1 <= m[u][1] - 14.0f) & (s2 <= m[u][2] - 14.0f)) continue;
+                                    if ((s0 <= m[u][0] - score_cutoff) & (s1 <= m[u][1] - score_cutoff) & (s2 <= m[u][2] - score_cutoff)) continue;
                                     float w[3] = {0.0f, 0.0f, 0.0f};
                                     const float sc[3] = {s0, s1, s2};
                                     for (int g = 0; g < 3; ++g) {
@@ -5816,7 +5834,7 @@ private:
                                             }
                                             m[u][g] = sc[g];
                                             w[g] = 1.0f;
-                                        } else if (sc[g] > m[u][g] - 14.0f) {
+                                        } else if (sc[g] > m[u][g] - score_cutoff) {
                                             const float wg = fast_exp_neg(sc[g] - m[u][g]);
                                             sum_e[u][g] += wg;
                                             w[g] = wg;
@@ -5846,7 +5864,7 @@ private:
                                             m[u][g] = sc[g];
                                             ws[u][g] = 1.0f;
                                             any_v = true;
-                                        } else if (sc[g] > m[u][g] - 14.0f) {
+                                        } else if (sc[g] > m[u][g] - score_cutoff) {
                                             const float wg = fast_exp_neg(sc[g] - m[u][g]);
                                             sum_e[u][g] += wg;
                                             ws[u][g] = wg;
@@ -5877,11 +5895,9 @@ private:
                                     const int dist = cur_p[u] - pos_p;
                                     if (dist < extent) {
                                         const float * rb = L.attn_rel_bias + static_cast<size_t>(dist) * cfg_.n_rel;
-                                        s0 += dot_f32_1r(cfg_.n_rel, rh[u][0], rb);
-                                        s1 += dot_f32_1r(cfg_.n_rel, rh[u][1], rb);
-                                        s2 += dot_f32_1r(cfg_.n_rel, rh[u][2], rb);
+                                        add_relative_bias(rb, rh[u][0], rh[u][1], rh[u][2], s0, s1, s2);
                                     }
-                                    if ((s0 <= m[u][0] - 14.0f) & (s1 <= m[u][1] - 14.0f) & (s2 <= m[u][2] - 14.0f)) continue;
+                                    if ((s0 <= m[u][0] - score_cutoff) & (s1 <= m[u][1] - score_cutoff) & (s2 <= m[u][2] - score_cutoff)) continue;
                                     float w[3] = {0.0f, 0.0f, 0.0f};
                                     const float sc[3] = {s0, s1, s2};
                                     for (int g = 0; g < 3; ++g) {
@@ -5893,7 +5909,7 @@ private:
                                             }
                                             m[u][g] = sc[g];
                                             w[g] = 1.0f;
-                                        } else if (sc[g] > m[u][g] - 14.0f) {
+                                        } else if (sc[g] > m[u][g] - score_cutoff) {
                                             const float wg = fast_exp_neg(sc[g] - m[u][g]);
                                             sum_e[u][g] += wg;
                                             w[g] = wg;

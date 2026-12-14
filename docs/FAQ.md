@@ -49,14 +49,11 @@ Because each generated token only looks up a single row per layer from the PLE t
 
 ## 3. What are the `.pack` drafter files (`DFlash-2`, `EAGLE-3`, `MTP`, `SAM`), and does speculative decoding hurt output quality?
 
-**No — speculative decoding in Tarkh is 100% mathematically lossless.**
+Speculative decoding aims to preserve the target model's output. The drafter proposes several tokens and the target model checks them together. In greedy decoding, each matching token is accepted. At the first mismatch, the target supplies the next token and the remaining proposals are discarded.
 
-Here is how it works on every round:
-1. A tiny companion drafter (`29–144 MiB`) proposes **`4–5` draft tokens** in **`~6 ms`**.
-2. The full target model (`35B` or `15B`) verifies **all proposed tokens together in a single parallel exact pass**, computing the exact same full-vocabulary logits as normal token-by-token decoding.
-3. Every token that matches the target model is accepted immediately; at the first mismatch, the draft tail is discarded and replaced by the target model's exact token.
+The verification and single-token paths need to agree numerically. For Inkling-2-Mini, dense GQA-3× verification batches ending before a context length of 512 now use the single-token attention cutoff and relative-bias accumulation order. This change does not cover split-K, sparse attention or MFlashKV. Run `test_inkling2_tarkh --verify-only` to compare hidden states on a small synthetic checkpoint, including after rollback.
 
-Output tokens are **mathematically identical** to running the full model without a drafter — you only gain **`1.5×–2.5×` faster generation** because MoE expert weights are read from memory once per batch instead of once per token. Tarkh automatically discovers any matching `.pack` drafter placed next to your model (pass `--no-spec` if you ever want to compare raw `B=1` speed).
+Batching can reduce repeated reads of MoE weights. Speed depends on how many proposals are accepted and the cost of verification. Tarkh automatically discovers matching `.pack` files next to the model. Use `--no-spec` with the same prompt and greedy settings to compare output and speed.
 
 ### Quick Comparison of Tarkh Speculative Drafters
 
