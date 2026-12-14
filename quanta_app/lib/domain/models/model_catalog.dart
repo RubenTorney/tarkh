@@ -156,10 +156,15 @@ class BundleCompanionFile {
   final String downloadUrl;
   final double sizeGb;
 
-  /// One of `'drafter'`, `'vision'`, or `'predictor'`.
+  /// One of `'ple'`, `'drafter'`, `'vision'`, or `'predictor'`.
   final String kind;
   final String labelEn;
   final String labelFr;
+
+  /// True for mandatory architectural weight companions (such as Qwen4's
+  /// `qwen4_ple.tarkh` Per-Layer Embedding table) without which the model
+  /// cannot produce coherent outputs.
+  bool get isRequired => kind == 'ple';
 
   int get estimatedBytes => (sizeGb * 1073741824.0).round();
 
@@ -526,6 +531,16 @@ class CatalogModel {
     ];
   }
 
+  /// Returns ONLY mandatory companions (e.g. `qwen4_ple.tarkh`) missing from
+  /// [localModels]. Loading MUST be blocked until these files are present.
+  List<BundleCompanionFile> missingRequiredCompanions(
+    List<LocalModel> localModels, {
+    AppLanguage? lang,
+  }) => [
+    for (final c in missingCompanions(localModels, lang: lang))
+      if (c.isRequired) c,
+  ];
+
   String sizeLabel(bool isFrench) {
     if (sizeGb < 1.0) {
       final mb = (sizeGb * 1000).round();
@@ -799,13 +814,70 @@ class ModelCatalog {
       downloadUrl:
           'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh',
       matchTokens: [
-        'qwen4+tarkh v2+!v2 l+!v2 xl+!v2 1 l+!v2 1 xl',
-        'qwen4 35b a3b tarkh v2+!v2 l+!v2 xl+!v2 1 l+!v2 1 xl',
+        'qwen4+tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl',
+        'qwen4 35b a3b tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl',
         'qwen4+tarkh v1',
       ],
       tarkhNative: true,
       rankBadgeEn: 'Flagship 12 GB+ · v2.1 Fast Pack',
       rankBadgeFr: 'Flagship 12 Go+ · Pack Rapide v2.1',
+      isUnpruned: true,
+      optionalVisionCompanion: qwen4VisionCompanion,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'qwen4_ple.tarkh',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh',
+          sizeGb: 5.07,
+          kind: 'ple',
+          labelEn: 'PLE pread Table',
+          labelFr: 'Table PLE pread',
+        ),
+        BundleCompanionFile(
+          fileName: 'qwen4-35b-dflash2-tarkh-v2.1.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack',
+          sizeGb: 0.14,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 v2.1 Drafter',
+          labelFr: 'Drafter DFLASH-2 v2.1',
+        ),
+        qwen4VisionCompanion,
+      ],
+    ),
+    CatalogModel(
+      id: 'qwen4_35b_tarkh_v2_m',
+      name: 'Qwen4-35B-A3B · Tarkh v2.1-M',
+      provider: 'Alibaba Qwen · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '3.8B act. / 35B',
+      quantLabel: 'TARKH-VQ M · 1.95 bpw',
+      sizeGb: 7.96,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Compact sub-8 GiB 0%-pruned 35B MoE (-833 MiB vs v2.0, 100% 1-reg ARM64 NEON): 43.1 tok/s S24U, 19.0 → 14.7 tok/s @ 256K on Pi 5, 61.6% HumanEval (+11 pp), 16/16 Tool-Calling.',
+      summaryFr:
+          'MoE 35B compact sous 8 Gio non-pruné (-833 Mio vs v2.0, 100 % ARM64 NEON 1-reg) : 43,1 tok/s S24U, 19,0 → 14,7 tok/s @ 256K sur Pi 5, 61,6 % HumanEval (+11 pts), 16/16 Tool-Calling.',
+      benchmarkBadgeEn: '43.1 t/s S24U · 19 t/s Pi 5 · 16/16 TC',
+      benchmarkBadgeFr: '43,1 t/s S24U · 19 t/s Pi 5 · 16/16 TC',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-M.tarkh',
+      matchTokens: [
+        'qwen4+tarkh v2 m',
+        'qwen4+tarkh v2 1 m',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'NEW Compact 12 GB & Pi 5 · <8 GiB',
+      rankBadgeFr: 'NOUVEAU Compact 12 Go & Pi 5 · <8 Gio',
       isUnpruned: true,
       optionalVisionCompanion: qwen4VisionCompanion,
       companions: [
@@ -2111,5 +2183,27 @@ class ModelCatalog {
       return a.sizeGb.compareTo(b.sizeGb);
     });
     return list;
+  }
+
+  /// Finds the catalog bundle entry matching an installed [local] model,
+  /// including dynamic catalog updates. Falls back to the flagship Qwen4 v2.1
+  /// `.tarkh` entry for manually side-loaded `Qwen4-*.tarkh` files so missing
+  /// required companions (`qwen4_ple.tarkh`) can always be repaired in 1 tap.
+  static CatalogModel? matchCatalogForLocal(LocalModel local) {
+    if (local.isProjector || local.isCompanion) return null;
+    for (final entry in all) {
+      if (entry.matchInstalled([local]) != null) return entry;
+    }
+    final low = '${local.displayName} ${local.fileName}'.toLowerCase();
+    if (local.isTarkhNativeFormat &&
+        (low.contains('qwen4') || low.contains('qwen-4') || low.contains('qwen_4'))) {
+      for (final entry in all) {
+        if (entry.id == 'qwen4_35b_tarkh_v2_m') return entry;
+      }
+      for (final entry in all) {
+        if (entry.tarkhNative && entry.id.startsWith('qwen4_')) return entry;
+      }
+    }
+    return null;
   }
 }

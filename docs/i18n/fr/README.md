@@ -78,7 +78,7 @@
   <tr>
     <td align="center" colspan="4">
       <img src="../../assets/screenshots/i18n/desktop-fr-live.png" width="92%" alt="Tarkh Desktop v2.1 en direct avec cockpit diagnostic (Français)" /><br/>
-      <sub><b>Tarkh Desktop v2.1 (Rust pur · 1,7 Mio · Linux / macOS / Windows / Pi 5)</b> · <i>Connecter OpenCode en 1 commande : <code>python3 bin/tarkh-bridge.py --usb --pair-opencode</code></i></sub>
+      <sub><b>Tarkh Desktop v2.1 (Rust pur · 1,7 Mio · Linux / macOS / Windows / Pi 5)</b> · <i>Appairage QR sans copier-coller + <code>--pair-pi</code> (~700 tok) / <code>--pair-opencode</code> + <code>quanta_core --doctor</code> — <a href="USB-COMPUTE-SERVER.md">Guide pas à pas Pi, QR &amp; OpenCode</a></i></sub>
     </td>
   </tr>
 </table>

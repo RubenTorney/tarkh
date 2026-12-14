@@ -432,6 +432,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 .flatMap { it.listFiles().orEmpty().asSequence() }
                 .filter {
                     it.isFile &&
+                        it.length() >= 100_000_000L &&
                         it.name.contains("qwen4", ignoreCase = true) &&
                         it.name.contains("ple", ignoreCase = true) &&
                         it.name.endsWith(".tarkh", ignoreCase = true)
@@ -443,6 +444,14 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     ),
                 )
         } else null
+        if (isQwen4 && isTarkh && qwen4PleCandidate == null && model.file.length() < 16_000_000_000L) {
+            error(
+                strings.text(
+                    "Missing required companion file: qwen4_ple.tarkh (5.07 GB). Tap \"Download missing files\" in Models to complete the pack without overwriting existing files.",
+                    "Fichier compagnon obligatoire manquant : qwen4_ple.tarkh (5,07 Go). Appuyez sur « Télécharger les fichiers manquants » dans Modèles pour compléter le pack sans écraser les fichiers existants.",
+                ),
+            )
+        }
         // Prefer official multilingual+code drafters by default so non-chat workloads
         // (code, JSON, tool-calling, bilingual prompts) never regress. Skip packs
         // explicitly locked to a foreign language, and only fall back to a matching
@@ -941,7 +950,12 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         } else {
             model.displayName
         }
-        EngineForegroundService.start(appContext, "Tarkh", fgBody)
+        EngineForegroundService.start(
+            appContext,
+            strings.text("Tarkh · Server active", "Tarkh · Serveur actif"),
+            fgBody,
+            strings.text("Stop server", "Couper le serveur"),
+        )
         val started = Session(process, model, effectiveProjector, port, key, cacheScope)
         session = started
         Thread({

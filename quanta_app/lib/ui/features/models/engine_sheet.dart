@@ -16,6 +16,7 @@ import '../../widgets/tarkh_toast.dart';
 import '../chat/chat_view_model.dart';
 import 'model_library_sheet.dart';
 import 'qr_scan_page.dart';
+import 'server_guard.dart';
 
 /// Top-level tabs of Tarkh's unified Swiss-Monochrome AI Engine Hub.
 enum EngineHubTab { models, share, advanced }
@@ -1068,7 +1069,16 @@ class _EngineSheetState extends State<EngineSheet> {
                       tooltip: _vm.isLoading
                           ? context.tr('Cancel loading', 'Annuler le chargement')
                           : context.tr('Unload model', 'Décharger le modèle'),
-                      onPressed: _vm.unloadModel,
+                      onPressed: () async {
+                        if (!_vm.isLoading && _vm.hasActiveServerToProtect) {
+                          final confirmed = await confirmStopServerDialog(
+                            context,
+                            _vm,
+                          );
+                          if (!confirmed) return;
+                        }
+                        await _vm.unloadModel();
+                      },
                       icon: const Icon(Icons.stop_circle_outlined),
                     ),
                   ],
@@ -3919,7 +3929,16 @@ class _EngineSheetState extends State<EngineSheet> {
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton.icon(
-                  onPressed: _vm.unloadModel,
+                  onPressed: () async {
+                    if (!_vm.isLoading && _vm.hasActiveServerToProtect) {
+                      final confirmed = await confirmStopServerDialog(
+                        context,
+                        _vm,
+                      );
+                      if (!confirmed) return;
+                    }
+                    await _vm.unloadModel();
+                  },
                   icon: const Icon(Icons.memory_outlined),
                   label: Text(
                     context.tr('Free model memory', 'Libérer la RAM du modèle'),
@@ -3957,6 +3976,26 @@ class _EngineSheetState extends State<EngineSheet> {
         ? context.tr('USB Folder', 'Dossier USB')
         : context.tr('App Storage', 'Stockage App');
     final pathCap = file.pathCaption;
+    final missingComps = _vm.missingCompanionsForLocal(file);
+    final missingReq = _vm.missingRequiredCompanionsForLocal(file);
+    final repairCat = _vm.catalogEntryForLocal(file);
+    final hasRepairableMissing =
+        missingComps.isNotEmpty &&
+        repairCat != null &&
+        repairCat.supportsDirectDownload;
+    final missingTotalGb = missingComps.fold<double>(
+      0.0,
+      (sum, c) => sum + c.sizeGb,
+    );
+    final missingSizeLabel = missingTotalGb < 1.0
+        ? _vm.settings.language.text(
+            '${(missingTotalGb * 1000).round()} MB',
+            '${(missingTotalGb * 1000).round()} Mo',
+          )
+        : _vm.settings.language.text(
+            '${missingTotalGb.toStringAsFixed(2)} GB',
+            '${missingTotalGb.toStringAsFixed(2)} Go',
+          );
 
     return ModelTierCardShell(
       key: Key('installed_card_${file.id}'),
@@ -4039,7 +4078,67 @@ class _EngineSheetState extends State<EngineSheet> {
                           ),
                         ),
                       ),
-                    if (_vm.visionCompanionForModel(file) != null)
+                    if (hasRepairableMissing)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              missingReq.isNotEmpty
+                                  ? context.tr(
+                                      'Required file missing: ${missingReq.map((c) => c.fileName).join(', ')}',
+                                      'Fichier obligatoire manquant : ${missingReq.map((c) => c.fileName).join(', ')}',
+                                    )
+                                  : context.tr(
+                                      'Missing pack files: ${missingComps.map((c) => c.label(_vm.settings.language)).join(', ')}',
+                                      'Fichiers du pack manquants : ${missingComps.map((c) => c.label(_vm.settings.language)).join(', ')}',
+                                    ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: missingReq.isNotEmpty
+                                    ? scheme.error
+                                    : (qc?.warnBright ?? scheme.primary),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            ActionChip(
+                              key: Key('repair_missing_companions_${file.id}'),
+                              visualDensity: VisualDensity.compact,
+                              avatar: Icon(
+                                Icons.download_for_offline_outlined,
+                                size: 16,
+                                color: missingReq.isNotEmpty
+                                    ? scheme.error
+                                    : scheme.primary,
+                              ),
+                              label: Text(
+                                context.tr(
+                                  'Download missing files ($missingSizeLabel)',
+                                  'Télécharger les fichiers manquants ($missingSizeLabel)',
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              onPressed: busy || _vm.isDownloadingBundle
+                                  ? null
+                                  : () => unawaited(
+                                      _vm.downloadCatalogBundle(
+                                        repairCat,
+                                        companionsOnly: true,
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (_vm.visionCompanionForModel(file) != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
                         child: Builder(
@@ -4097,6 +4196,10 @@ class _EngineSheetState extends State<EngineSheet> {
                       switch (action) {
                         case 'info':
                           _showBundleInfo(file, paired);
+                        case 'repair_bundle':
+                          if (repairCat != null) {
+                            unawaited(_downloadCatalogBundle(repairCat));
+                          }
                         case 'download_vision':
                           unawaited(_vm.downloadVisionModule(forModel: file));
                         case 'vision':
@@ -4119,6 +4222,17 @@ class _EngineSheetState extends State<EngineSheet> {
                           ),
                         ),
                       ),
+                      if (hasRepairableMissing)
+                        PopupMenuItem(
+                          value: 'repair_bundle',
+                          enabled: !_vm.isDownloadingBundle,
+                          child: Text(
+                            context.tr(
+                              'Download missing files ($missingSizeLabel)',
+                              'Télécharger les fichiers manquants ($missingSizeLabel)',
+                            ),
+                          ),
+                        ),
                       if (_vm.visionCompanionForModel(file) != null)
                         PopupMenuItem(
                           value: 'download_vision',

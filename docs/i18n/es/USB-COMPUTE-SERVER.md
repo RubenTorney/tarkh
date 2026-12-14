@@ -78,6 +78,14 @@ Funciona 100% offline (trenes, vuelos, redes Wi-Fi restringidas) con consumo mí
 
 > **Consejo de velocidad máxima:** Mantén **Mantener pantalla activa (máx. velocidad)** activado en **Conectar PC (USB-C)** con brillo mínimo y carga bypass al 80% ([docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)) para que Android no limite los núcleos grandes de CPU.
 
+### Pi Coding Agent en 1 comando (el más rápido en móvil · prompt `~1.3K`)
+```bash
+npm install -g @earendil-works/pi-coding-agent
+python3 bin/tarkh-bridge.py --usb --pair-pi
+pi --offline --no-skills --no-mcp
+```
+*(Solo 4 herramientas — `read`, `write`, `edit`, `bash` — y cero solicitudes ocultas de título que expulsen la caché KV.)*
+
 ### OpenCode en 1 comando (emparejamiento automático)
 ```bash
 python3 bin/tarkh-bridge.py --usb --pair-opencode

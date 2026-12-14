@@ -11,6 +11,7 @@ import '../../core/quanta_motion.dart';
 import '../../core/quanta_theme.dart';
 import '../chat/chat_view_model.dart';
 import 'qr_scan_page.dart';
+import 'server_guard.dart';
 
 /// Tactile Swiss-Monochrome swipe-left track (Phone on right -> Tablet/Web on left).
 /// Supports BOTH fluid drag-left gesture (with spring bounce-back) AND 1-tap fallback.
@@ -254,6 +255,34 @@ class _HandoffSheetState extends State<HandoffSheet> {
     super.initState();
     if (_vm.nativeAvailable) {
       unawaited(_vm.bridgeStatus());
+    }
+  }
+
+  Future<void> _scanPcApprovalQr() async {
+    final approval = await Navigator.of(context).push<TarkhPairingApproval>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => const QrScanPage(approvalMode: true),
+      ),
+    );
+    if (approval == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final ok = await _vm.approvePairingQr(approval);
+      if (!mounted) return;
+      setState(() {
+        _statusMsg = ok
+            ? context.tr(
+                'PC paired via QR code! Ready on http://127.0.0.1:${_vm.remoteBridge.usbPort}.',
+                'PC appairé par QR code ! Prêt sur http://127.0.0.1:${_vm.remoteBridge.usbPort}.',
+              )
+            : context.tr(
+                'QR code expired or invalid. Refresh the QR on your PC and try again.',
+                'QR code expiré ou invalide. Rafraîchissez le QR sur votre PC et réessayez.',
+              );
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -535,6 +564,9 @@ class _HandoffSheetState extends State<HandoffSheet> {
         ? bridge.usbPort
         : (session?.port ?? 8080);
     final apiKey = session?.key ?? '';
+    final pairPiCmd = usbPort == 8080
+        ? 'python3 tarkh-bridge.py --usb --pair-pi'
+        : 'python3 tarkh-bridge.py --usb --phone-port $usbPort --pair-pi';
     final pairOpenCodeCmd = usbPort == 8080
         ? 'python3 tarkh-bridge.py --usb --pair-opencode'
         : 'python3 tarkh-bridge.py --usb --phone-port $usbPort --pair-opencode';
@@ -789,6 +821,25 @@ class _HandoffSheetState extends State<HandoffSheet> {
                   runSpacing: 8,
                   children: [
                     FilledButton.icon(
+                      key: const Key('handoff_scan_pc_qr_btn'),
+                      onPressed: _busy ? null : _scanPcApprovalQr,
+                      icon: const Icon(Icons.qr_code_scanner_rounded, size: 16),
+                      label: Text(
+                        context.tr('Scan PC QR', 'Scanner un QR PC'),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      key: const Key('handoff_copy_pi_pair_cmd'),
+                      onPressed: () => _copyValue(
+                        context.tr('Pi command', 'Commande Pi'),
+                        pairPiCmd,
+                      ),
+                      icon: const Icon(Icons.bolt_rounded, size: 16),
+                      label: Text(
+                        context.tr('Copy Pi cmd (fastest)', 'Copier cmd Pi (rapide)'),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
                       key: const Key('handoff_copy_opencode_pair_cmd'),
                       onPressed: () => _copyValue(
                         context.tr('OpenCode command', 'Commande OpenCode'),
@@ -803,7 +854,7 @@ class _HandoffSheetState extends State<HandoffSheet> {
                       ),
                     ),
                     if (apiKey.isNotEmpty)
-                      FilledButton.tonalIcon(
+                      OutlinedButton.icon(
                         key: const Key('handoff_copy_opencode_json'),
                         onPressed: () => _copyValue(
                           'OpenCode JSON',
@@ -845,6 +896,26 @@ class _HandoffSheetState extends State<HandoffSheet> {
                   style: theme.textTheme.bodySmall,
                 ),
               ),
+              if (session != null) ...[
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const Key('handoff_oled_lock_btn'),
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      _vm.setOledServerLock(true);
+                    },
+                    icon: const Icon(Icons.lock_outline_rounded, size: 16),
+                    label: Text(
+                      context.tr(
+                        'OLED screen lock (full speed)',
+                        'Verrouiller l’écran (OLED · pleine vitesse)',
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               if (bridge.pairedClients.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 for (final pc in bridge.pairedClients)
@@ -922,7 +993,13 @@ class _HandoffSheetState extends State<HandoffSheet> {
                   ),
                   if (_vm.usbSession != null)
                     OutlinedButton.icon(
+                      key: const Key('handoff_stop_server_btn'),
                       onPressed: () async {
+                        final confirmed = await confirmStopServerDialog(
+                          context,
+                          _vm,
+                        );
+                        if (!confirmed) return;
                         await _vm.unloadModel();
                         if (context.mounted) Navigator.of(context).pop();
                       },

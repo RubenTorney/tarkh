@@ -62,33 +62,66 @@ class MainActivity : FlutterActivity() {
     private var browserBridge: BrowserUseBridge? = null
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var pendingDeepLink: String? = null
+    @Volatile private var pendingConfirmStopServer: Boolean = false
+    @Volatile private var keepAwakeEnabled: Boolean = false
+    @Volatile private var oledServerLockEnabled: Boolean = false
+
+    private fun applyWindowKeepAwakeState() {
+        val stayAwake = keepAwakeEnabled || oledServerLockEnabled
+        val dimOled = oledServerLockEnabled
+        runOnUiThread {
+            runCatching {
+                if (stayAwake) {
+                    window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    setShowWhenLocked(stayAwake)
+                }
+                val attrs = window?.attributes
+                if (attrs != null) {
+                    val targetBrightness = if (dimOled) 0.01f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    if (attrs.screenBrightness != targetBrightness) {
+                        attrs.screenBrightness = targetBrightness
+                        window?.attributes = attrs
+                    }
+                }
+            }
+        }
+    }
 
     private fun setKeepAwake(enabled: Boolean) {
-        if (enabled) {
+        keepAwakeEnabled = enabled
+        val holdCpu = keepAwakeEnabled || oledServerLockEnabled
+        if (holdCpu) {
             val lock = wakeLock ?: applicationContext.getSystemService(PowerManager::class.java)
                 ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "quanta:inference")
                 ?.apply { setReferenceCounted(false) }
                 ?.also { wakeLock = it }
             if (lock != null && !lock.isHeld) {
-                runCatching { lock.acquire(30L * 60L * 1000L) }
+                runCatching { lock.acquire(4L * 60L * 60L * 1000L) }
             }
         } else {
             wakeLock?.let { lock ->
                 if (lock.isHeld) runCatching { lock.release() }
             }
         }
-        // Keep the display awake while generating or serving USB-C/BT Compute so OEM
-        // schedulers (e.g. Samsung One UI cpuset:/moderate on screen-off) never clamp
-        // quanta_core onto a single little core.
-        runOnUiThread {
-            runCatching {
-                if (enabled) {
-                    window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                } else {
-                    window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                }
-            }
-        }
+        // Keep the display awake & lock-accessible while generating or serving USB-C/BT Compute
+        // so OEM schedulers (e.g. Samsung One UI cpuset:/moderate on screen-off) never clamp
+        // quanta_core onto little background cores.
+        applyWindowKeepAwakeState()
+    }
+
+    private fun setOledServerLock(enabled: Boolean) {
+        oledServerLockEnabled = enabled
+        setKeepAwake(keepAwakeEnabled)
+    }
+
+    private fun isConfirmStopIntent(intent: Intent?): Boolean {
+        if (intent == null) return false
+        return intent.action == EngineForegroundService.ACTION_CONFIRM_STOP_SERVER ||
+            intent.getBooleanExtra(EngineForegroundService.EXTRA_CONFIRM_STOP_SERVER, false)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -103,6 +136,9 @@ class MainActivity : FlutterActivity() {
         }
         channel = MethodChannel(messenger, "dev.quanta/native_engine")
         pendingDeepLink = extractDeepLink(intent)
+        if (isConfirmStopIntent(intent)) {
+            pendingConfirmStopServer = true
+        }
         bridge.updateApiKey(engine.ensureApiKey())
         ModelDownloadService.setProgressListener { event ->
             runOnUiThread {
@@ -514,6 +550,19 @@ class MainActivity : FlutterActivity() {
                     setKeepAwake(call.arguments == true)
                     result.success(null)
                 }
+                "setOledServerLock" -> {
+                    setOledServerLock(call.arguments == true)
+                    result.success(null)
+                }
+                "moveToBackground" -> {
+                    val moved = runCatching { moveTaskToBack(true) }.getOrDefault(false)
+                    result.success(moved)
+                }
+                "consumeConfirmStopServer" -> {
+                    val pending = pendingConfirmStopServer
+                    pendingConfirmStopServer = false
+                    result.success(pending)
+                }
                 "requestNotificationPermission" -> {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         val granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
@@ -819,6 +868,14 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (isConfirmStopIntent(intent)) {
+            if (::channel.isInitialized && !isDestroyed) {
+                runOnUiThread { runCatching { channel.invokeMethod("confirmStopServer", null) } }
+            } else {
+                pendingConfirmStopServer = true
+            }
+            return
+        }
         val link = extractDeepLink(intent) ?: return
         if (::channel.isInitialized) {
             runOnUiThread { channel.invokeMethod("deepLink", link) }
@@ -829,6 +886,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        applyWindowKeepAwakeState()
         if (::channel.isInitialized && !isDestroyed) {
             runOnUiThread {
                 runCatching { channel.invokeMethod("appResumed", null) }
@@ -1330,6 +1388,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        oledServerLockEnabled = false
         setKeepAwake(false)
         wakeLock = null
         voice?.dispose()

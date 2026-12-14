@@ -53,8 +53,9 @@ class EngineForegroundService : Service() {
         }
         val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Tarkh"
         val body = intent?.getStringExtra(EXTRA_BODY) ?: "Local model active"
+        val stopLabel = intent?.getStringExtra(EXTRA_STOP_LABEL) ?: "Stop server"
         ensureChannel()
-        val notification = buildNotification(title, body)
+        val notification = buildNotification(title, body, stopLabel)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -102,25 +103,38 @@ class EngineForegroundService : Service() {
         nm.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(title: String, body: String): Notification {
+    private fun buildNotification(title: String, body: String, stopLabel: String): Notification {
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val stopConfirmIntent = Intent(this, MainActivity::class.java).apply {
+            action = ACTION_CONFIRM_STOP_SERVER
+            putExtra(EXTRA_CONFIRM_STOP_SERVER, true)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
         }
         val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
         val pending = PendingIntent.getActivity(this, 0, launchIntent, pendingFlags)
+        val stopConfirmPending = PendingIntent.getActivity(this, 1, stopConfirmIntent, pendingFlags)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL_ID)
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this)
         }
+        val stopAction = Notification.Action.Builder(
+            android.R.drawable.ic_lock_power_off,
+            stopLabel,
+            stopConfirmPending,
+        ).build()
         return builder
             .setContentTitle(title)
             .setContentText(body)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setOngoing(true)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setContentIntent(pending)
+            .addAction(stopAction)
             .build()
     }
 
@@ -129,15 +143,19 @@ class EngineForegroundService : Service() {
         private const val NOTIF_ID = 4109
         private const val ACTION_START = "dev.quanta.quanta_app.ACTION_ENGINE_START"
         private const val ACTION_STOP = "dev.quanta.quanta_app.ACTION_ENGINE_STOP"
+        const val ACTION_CONFIRM_STOP_SERVER = "dev.quanta.quanta_app.ACTION_CONFIRM_STOP_SERVER"
+        const val EXTRA_CONFIRM_STOP_SERVER = "confirm_stop_server"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_BODY = "body"
+        private const val EXTRA_STOP_LABEL = "stop_label"
 
-        fun start(context: Context, title: String, body: String) {
+        fun start(context: Context, title: String, body: String, stopLabel: String = "Stop server") {
             runCatching {
                 val intent = Intent(context, EngineForegroundService::class.java).apply {
                     action = ACTION_START
                     putExtra(EXTRA_TITLE, title)
                     putExtra(EXTRA_BODY, body)
+                    putExtra(EXTRA_STOP_LABEL, stopLabel)
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)

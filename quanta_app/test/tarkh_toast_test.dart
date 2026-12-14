@@ -83,6 +83,18 @@ class _CacheNativeEngine extends NativeEngine {
     source: 'folder',
   );
 
+  static const _ple = LocalModel(
+    id: 'folder:models/qwen4_ple.tarkh',
+    name: 'qwen4_ple.tarkh',
+    fileName: 'qwen4_ple.tarkh',
+    format: 'tarkh',
+    bytes: 5444000000,
+    isProjector: false,
+    isCompanion: true,
+    parts: 1,
+    source: 'folder',
+  );
+
   @override
   Future<bool> available() async => true;
 
@@ -93,7 +105,7 @@ class _CacheNativeEngine extends NativeEngine {
   Future<void> setLanguage(AppLanguage language) async {}
 
   @override
-  Future<List<LocalModel>> list() async => const [_model];
+  Future<List<LocalModel>> list() async => const [_model, _ple];
 
   @override
   Future<({bool running, String? error})> status() async =>

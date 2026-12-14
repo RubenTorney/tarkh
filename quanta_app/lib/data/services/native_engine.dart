@@ -1057,6 +1057,45 @@ class NativeEngine {
   ValueChanged<String>? _deepLinkListener;
   ValueChanged<IncomingPairingRequest>? _pairingRequestListener;
   VoidCallback? _appResumedListener;
+  static VoidCallback? _confirmStopServerListener;
+  static const MethodChannel _controlChannel = MethodChannel(
+    'dev.quanta/native_engine',
+  );
+
+  static void setConfirmStopServerListener(VoidCallback? listener) {
+    _confirmStopServerListener = listener;
+  }
+
+  static Future<void> setOledServerLock(bool enabled) async {
+    if (!isAndroid) return;
+    try {
+      await _controlChannel.invokeMethod<void>('setOledServerLock', enabled);
+    } on MissingPluginException {
+      // Ignored in tests or non-Android hosts.
+    }
+  }
+
+  static Future<bool> moveToBackground() async {
+    if (!isAndroid) return false;
+    try {
+      return await _controlChannel.invokeMethod<bool>('moveToBackground') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  static Future<bool> consumeConfirmStopServer() async {
+    if (!isAndroid) return false;
+    try {
+      return await _controlChannel.invokeMethod<bool>(
+            'consumeConfirmStopServer',
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 
   void _syncMethodCallHandler() {
     final hasAny = _importListener != null ||
@@ -1065,7 +1104,8 @@ class NativeEngine {
         _bridgeChangedListener != null ||
         _deepLinkListener != null ||
         _pairingRequestListener != null ||
-        _appResumedListener != null;
+        _appResumedListener != null ||
+        _confirmStopServerListener != null;
     _channel.setMethodCallHandler(
       !hasAny
           ? null
@@ -1128,6 +1168,8 @@ class NativeEngine {
                   }
                 case 'appResumed':
                   _appResumedListener?.call();
+                case 'confirmStopServer':
+                  _confirmStopServerListener?.call();
               }
             },
     );

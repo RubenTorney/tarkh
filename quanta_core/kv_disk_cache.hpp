@@ -144,7 +144,7 @@ inline size_t kv_disk_min_tokens() noexcept {
         const long v = std::atol(env);
         if (v >= 16) return static_cast<size_t>(v);
     }
-    return 2048u;
+    return 512u;
 }
 
 inline std::string kv_disk_env_dir() {

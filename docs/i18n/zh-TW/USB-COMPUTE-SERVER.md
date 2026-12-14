@@ -78,6 +78,14 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <PAIRING_TOKEN
 
 > **全速秘訣：** 請在 **連接電腦（USB-C）** 開啟 **保持螢幕常亮（全速模式）** 並搭配最低亮度與 80% 旁路充電（[docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)），避免休眠時 Android 限制高效能 CPU 核心。
 
+### Pi Coding Agent 一行指令自動配對（手機端最快・`~1.3K` 精簡提示詞）
+```bash
+npm install -g @earendil-works/pi-coding-agent
+python3 bin/tarkh-bridge.py --usb --pair-pi
+pi --offline --no-skills --no-mcp
+```
+*（僅載入 `read` / `write` / `edit` / `bash` 四大核心工具，無背景標題產生請求，全程維持熱 KV 快取。）*
+
 ### OpenCode 一行指令自動配對
 ```bash
 python3 bin/tarkh-bridge.py --usb --pair-opencode

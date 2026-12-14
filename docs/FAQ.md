@@ -43,6 +43,8 @@ All `v2.1` tiers are published inside the **consolidated `RTorney/*-Tarkh-v2` re
 
 Because each generated token only looks up a single row per layer from the PLE table, Tarkh splits `qwen4_ple.tarkh` into a dedicated sidecar file and reads only the exact rows needed on demand via parallel `::pread()` backed by a compact **`8.1 MiB` RAM cache** — saving **`~5.06 GiB` of active RAM** with zero accuracy loss. All `Qwen4-35B` tiers (`M`, `L`, `XL`) share the exact same `qwen4_ple.tarkh` file, so you only download it once.
 
+> **Important (`qwen4_ple.tarkh` is mandatory):** Never download only a `Qwen4-35B-A3B-Tarkh-v2*.tarkh` file manually without `qwen4_ple.tarkh` — without its Per-Layer Embeddings, Qwen4 cannot generate coherent text. When you tap **Download** in **Tarkh → Models → Catalog**, Tarkh downloads **every required file together in 1 click** (base `.tarkh` + `qwen4_ple.tarkh` + `DFLASH-2 v2.1` drafter + Vision `mmproj`). If you side-loaded only the base `.tarkh` file, Tarkh blocks loading with a clear alert and a **1-click `Download missing files` button** that fetches **only** the missing companion files without ever overwriting or re-downloading existing files.
+
 ---
 
 ## 3. What are the `.pack` drafter files (`DFlash-2`, `EAGLE-3`, `MTP`, `SAM`), and does speculative decoding hurt output quality?
@@ -139,7 +141,7 @@ Tarkh keeps runtime controls simple — no flag clutter:
 - **`Eco`**: Lower thread count & duty cycle for cool, quiet, battery-friendly sessions.
 - **`Sweet-Spot` (Balanced)**: Optimal tok/s-per-Watt operating point avoiding thermal cliffs.
 - **`Max`**: Full peak throughput when plugged in or actively cooled.
-- **`Auto-Tune` (Tarkh Desktop)**: Runs a quick local calibration (`--calibrate-json`) to detect physical cores (automatically deduplicating x86 SMT/Hyper-Threading siblings), memory bandwidth, and thermal headroom, then selects the best defaults automatically.
+- **`Hardware Doctor` (`./quanta_core --doctor` & Tarkh Desktop Onboarding)**: Runs a 2-second hardware audit measuring physical cores (deduplicating x86 SMT siblings), real RAM bandwidth (`GB/s`), free RAM, and Vulkan GPU availability, then automatically recommends **Pure CPU vs. Hybrid Vulkan** compute mode, optimal thread count, power profile, and the exact **Tarkh v2.1 model tier** (`Compact / S / M / L / XL`) — especially helpful for CPU-only laptops and 4 GB tiny-VRAM GPUs.
 
 ### Help Tune Tarkh for Your Hardware
 
@@ -153,19 +155,23 @@ Or click **Share Benchmark (GitHub)** directly inside **Tarkh Mobile** or **Tark
 
 ---
 
-## 8. Connecting OpenCode, Claude Code or Cline to Your Phone Over USB-C
+## 8. Connecting Web UI, Pi, OpenCode, Claude Code or Cline Over USB-C (QR & 1-Click Pairing)
 
 You do **not** need to hand-edit JSON files or copy-paste Bearer tokens manually:
 
-1. Open **Tarkh** on your Android phone, load a model (e.g. `Qwen4-35B-A3B-Tarkh-v2-M`), and plug in USB-C.
-2. Run one command on your PC:
+1. **Zero-Copy-Paste Web UI (`http://127.0.0.1:8080/`)**: After `adb forward tcp:8080 tcp:8080`, open `http://127.0.0.1:8080/` in any browser — it automatically displays a **6-digit code** AND a **scannable QR code**. Either tap **Allow** on your phone banner or tap **Connect PC (USB-C) → Scan PC QR** in Tarkh to pair instantly.
+2. **Pi Coding Agent *(Fastest on Phone)* & OpenCode in 1 Command**:
    ```bash
+   # Fastest ultra-light coding CLI (lean SYSTEM.md + persistent 512-tok .kvcache -> <1s warm starts):
+   python3 bin/tarkh-bridge.py --usb --pair-pi
+
+   # Or OpenCode:
    python3 bin/tarkh-bridge.py --usb --pair-opencode
    ```
-3. Verify the **6-digit code** on your phone screen and tap **Allow** — Tarkh issues a dedicated revocable per-PC Bearer token and writes `~/.config/opencode/opencode.json` (`chmod 600`) automatically with both `model` and `small_model` pointing to `http://127.0.0.1:8080/v1`.
-4. Leave **Keep screen awake (full speed)** enabled in Tarkh's **Connect PC (USB-C)** panel (at dim brightness + 80% charge limit) so Android never throttles big CPU cores when the screen sleeps.
+3. Verify the **6-digit code** (or scan the terminal **QR code** via **Connect PC → Scan PC QR**) and tap **Allow** — Tarkh issues a dedicated revocable per-PC Bearer token and writes `~/.pi/agent/` or `~/.config/opencode/opencode.json` (`chmod 600`) automatically.
+4. Tap **OLED screen lock (full speed)** in Tarkh's **Connect PC (USB-C)** panel for a pure `#000000` black touch-locked shield (`~0.1 W` OLED power while keeping Android in `cpuset:/top-app` with full big-core & UFS speeds). Stopping the server always requires explicit confirmation.
 
-See the complete guide in **[docs/USB-COMPUTE-SERVER.md](USB-COMPUTE-SERVER.md)**.
+See the complete visual step-by-step guide in **[docs/USB-COMPUTE-SERVER.md](USB-COMPUTE-SERVER.md)**.
 
 ---
 

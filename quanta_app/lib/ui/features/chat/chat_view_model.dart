@@ -1047,10 +1047,26 @@ class ChatViewModel extends ChangeNotifier {
   bool _keepScreenAwakeForServer = true;
   bool get keepScreenAwakeForServer => _keepScreenAwakeForServer;
 
+  /// Pure #000000 OLED server lock mode: turns OLED pixels off (~0.1 W) and dims
+  /// backlight to minimum while keeping Android in cpuset:/top-app (full Cortex-X4
+  /// + UFS speed) with accidental-touch protection.
+  bool _oledServerLock = false;
+  bool get isOledServerLocked => _oledServerLock && usbSession != null;
+
+  /// Incremented when the Android foreground notification's "Stop server" action
+  /// asks the UI to show the confirmation dialog before shutting down the server.
+  int _confirmStopServerNonce = 0;
+  int get confirmStopServerNonce => _confirmStopServerNonce;
+
+  /// True whenever the embedded compute server (:8080) is running and should ask
+  /// confirmation before stopping or exiting Tarkh.
+  bool get hasActiveServerToProtect => usbSession != null;
+
   bool get isServerKeepAwakeActive =>
-      _keepScreenAwakeForServer &&
+      (_keepScreenAwakeForServer || _oledServerLock) &&
       usbSession != null &&
-      (_remoteBridge.pairedClientsCount > 0 ||
+      (_oledServerLock ||
+          _remoteBridge.pairedClientsCount > 0 ||
           _remoteBridge.btEnabled ||
           _remoteBridge.continuityClients > 0);
 
@@ -1061,10 +1077,30 @@ class ChatViewModel extends ChangeNotifier {
     _notify();
   }
 
+  void setOledServerLock(bool enabled) {
+    final next = enabled && usbSession != null;
+    if (_oledServerLock == next) return;
+    _oledServerLock = next;
+    if (next) _keepScreenAwakeForServer = true;
+    unawaited(NativeEngine.setOledServerLock(next).catchError((Object _) {}));
+    _syncKeepAwake();
+    _notify();
+  }
+
+  void requestStopServerConfirmation() {
+    if (!hasActiveServerToProtect || _disposed) return;
+    _confirmStopServerNonce++;
+    _notify();
+  }
+
   void _syncKeepAwake() {
     if (!_nativeAvailable || _disposed) return;
     final active =
-        _isLoading || _isGenerating || _isBenchmarking || isServerKeepAwakeActive;
+        _isLoading ||
+        _isGenerating ||
+        _isBenchmarking ||
+        _oledServerLock ||
+        isServerKeepAwakeActive;
     unawaited(_native.keepAwake(active).catchError((Object _) {}));
   }
 
@@ -1140,6 +1176,28 @@ class ChatViewModel extends ChangeNotifier {
   UiError? get uiError => _uiError;
   String? get engineError => _uiError?.message;
   CatalogModel? _lastFailedDownloadModel;
+  CatalogModel? _missingBundleModelForRepair;
+  CatalogModel? get missingBundleModelForRepair => _missingBundleModelForRepair;
+
+  /// Resolves the matching catalog bundle for an installed [local] model.
+  CatalogModel? catalogEntryForLocal(LocalModel local) =>
+      ModelCatalog.matchCatalogForLocal(local);
+
+  /// Returns all bundle companion files (PLE table, speculative drafter,
+  /// vision projector) missing from disk for [local].
+  List<BundleCompanionFile> missingCompanionsForLocal(LocalModel local) {
+    final entry = catalogEntryForLocal(local);
+    if (entry == null) return const [];
+    return entry.missingCompanions(_localFiles, lang: _settings.language);
+  }
+
+  /// Returns mandatory architectural companion files (e.g. `qwen4_ple.tarkh`)
+  /// missing from disk for [local]. Loading MUST be blocked until installed.
+  List<BundleCompanionFile> missingRequiredCompanionsForLocal(LocalModel local) {
+    final entry = catalogEntryForLocal(local);
+    if (entry == null) return const [];
+    return entry.missingRequiredCompanions(_localFiles, lang: _settings.language);
+  }
 
   void _setError(UiErrorKind kind, String message) {
     _uiError = UiError(kind: kind, message: message);
@@ -1545,6 +1603,7 @@ class ChatViewModel extends ChangeNotifier {
         onRemoteShutdown: _handleRemoteShutdownEvent,
         onBridgeChanged: (status) {
           _remoteBridge = status;
+          _syncKeepAwake();
           _notify();
         },
         onDeepLink: (uri) {
@@ -1575,14 +1634,18 @@ class ChatViewModel extends ChangeNotifier {
         }
         _notify();
       });
+      NativeEngine.setConfirmStopServerListener(requestStopServerConfirmation);
       _native.onAppResumed(() {
         unawaited(reconcileDownloadState());
+        unawaited(bridgeStatus().catchError((Object _) => _remoteBridge));
+        _syncKeepAwake();
       });
       if (!NativeEngine.isAndroid) {
         _native.onContinuityEvents(
           onRemoteShutdown: _handleRemoteShutdownEvent,
           onBridgeChanged: (status) {
             _remoteBridge = status;
+            _syncKeepAwake();
             _notify();
           },
           onDeepLink: (uri) {
@@ -2315,8 +2378,53 @@ class ChatViewModel extends ChangeNotifier {
     return false;
   }
 
-  /// Handle incoming `tarkh://pair?...` or `tarkh://handoff?...` deep links.
+  /// Approves a pending local USB-C pairing request directly from a scanned
+  /// `tarkh://approve?id=<request_id>&code=<6-digit>` QR code (works even if
+  /// the inline banner was not visible yet while the camera scanner was open).
+  Future<bool> approvePairingQr(TarkhPairingApproval approval) async {
+    if (!_nativeAvailable) return false;
+    final matchingPending = _pendingPairingRequest;
+    if (matchingPending != null &&
+        matchingPending.requestId == approval.requestId) {
+      _pairingExpiryTimer?.cancel();
+      _pairingExpiryTimer = null;
+      _pendingPairingRequest = null;
+    }
+    try {
+      final ok = await _native.respondPairingRequest(
+        requestId: approval.requestId,
+        approved: true,
+        code: approval.code,
+      );
+      _remoteBridge = await _native.bridgeStatus();
+      final label = approval.clientName ??
+          matchingPending?.clientName ??
+          _t('PC', 'PC');
+      _continuityNotice = ok
+          ? _t(
+              'Paired with $label via QR.',
+              'Appairé avec $label par QR code.',
+            )
+          : _t(
+              'QR pairing code expired or invalid. Generate a fresh QR on your PC.',
+              'QR code expiré ou invalide. Générez un nouveau QR sur votre PC.',
+            );
+      _syncKeepAwake();
+      _notify();
+      return ok;
+    } on Exception catch (error) {
+      _setError(UiErrorKind.share, _message(error));
+      _notify();
+      return false;
+    }
+  }
+
+  /// Handle incoming `tarkh://approve?...`, `tarkh://pair?...`, or `tarkh://handoff?...` deep links.
   Future<bool> handleDeepLink(String rawUri) async {
+    final approval = TarkhPairingApproval.tryParse(rawUri);
+    if (approval != null) {
+      return approvePairingQr(approval);
+    }
     final parsed = TarkhPeerPairing.tryParse(rawUri);
     if (parsed == null) return false;
     final peerId = parsed.wifiEndpoint ??
@@ -2707,8 +2815,9 @@ class ChatViewModel extends ChangeNotifier {
   }
 
   Future<BundleDownloadResult?> downloadCatalogBundle(
-    CatalogModel model,
-  ) async {
+    CatalogModel model, {
+    bool companionsOnly = false,
+  }) async {
     if (!_nativeAvailable || !model.supportsDirectDownload) {
       await openUrl(model.downloadUrl);
       return null;
@@ -2718,12 +2827,25 @@ class ChatViewModel extends ChangeNotifier {
 
     // Strictly idempotent 1-click install / upgrade: skip any base or companion
     // file already present & complete locally so we NEVER overwrite or re-download!
-    final files = model.missingBundleFiles(
-      _localFiles,
-      lang: _settings.language,
-    );
+    final files = companionsOnly
+        ? [
+            for (final c in model.missingCompanions(
+              _localFiles,
+              lang: _settings.language,
+            ))
+              (
+                fileName: c.fileName,
+                url: c.downloadUrl,
+                expectedBytes: c.estimatedBytes,
+              ),
+          ]
+        : model.missingBundleFiles(
+            _localFiles,
+            lang: _settings.language,
+          );
     if (files.isEmpty) {
       _lastFailedDownloadModel = null;
+      _missingBundleModelForRepair = null;
       return (ok: true, downloadedCount: 0, totalBytes: 0);
     }
     final remainingEstimatedBytes = files.fold<int>(
@@ -2780,6 +2902,7 @@ class ChatViewModel extends ChangeNotifier {
         if (stats != null) _storageStats = stats;
       } catch (_) {}
       _lastFailedDownloadModel = null;
+      _missingBundleModelForRepair = null;
       return res;
     } on PlatformException catch (error) {
       await _native.consumeTerminalDownloadState().catchError((Object _) => null);
@@ -2922,6 +3045,33 @@ class ChatViewModel extends ChangeNotifier {
     final turn = ++_engineEpoch;
     stopGeneration();
     _skippedAutoReloadModel = null;
+    _missingBundleModelForRepair = null;
+
+    // Hard architectural companion guard: NEVER boot a Qwen4 .tarkh model
+    // without its mandatory qwen4_ple.tarkh (5.07 GB) companion, otherwise the
+    // model silently degrades into incoherent output loops.
+    final missingReq = missingRequiredCompanionsForLocal(model);
+    if (missingReq.isNotEmpty) {
+      final repairCatalog = catalogEntryForLocal(model);
+      final missingNames = missingReq
+          .map((c) => '${c.fileName} (${c.sizeLabelFor(_settings.language)})')
+          .join(', ');
+      _localModel = model;
+      _lastAttemptedModel = model;
+      _missingBundleModelForRepair = repairCatalog;
+      _lastFailedDownloadModel = repairCatalog;
+      _connectionState = EngineConnectionState.offline;
+      _setError(
+        UiErrorKind.download,
+        _t(
+          'Missing required companion file: $missingNames. Tap "Download missing files" to complete the pack (existing files are kept).',
+          'Fichier compagnon obligatoire manquant : $missingNames. Appuyez sur « Télécharger les fichiers manquants » pour compléter le pack (sans écraser les fichiers existants).',
+        ),
+      );
+      _notify();
+      return;
+    }
+
     _localModel = model;
     _lastAttemptedModel = model;
     _nativeSession = null;
@@ -3024,6 +3174,13 @@ class ChatViewModel extends ChangeNotifier {
           unawaited(_prefsStore.saveLastLoadedModelId(model.id));
           unawaited(_prefsStore.saveModelLastUsed(_modelLastUsedMs));
           unawaited(bridgeStatus().catchError((Object _) => _remoteBridge));
+          unawaited(
+            NativeEngine.consumeConfirmStopServer()
+                .then((pending) {
+                  if (pending) requestStopServerConfirmation();
+                })
+                .catchError((Object _) {}),
+          );
           return;
         } on Exception {
           if (DateTime.now().isAfter(deadline)) {
@@ -3069,6 +3226,10 @@ class ChatViewModel extends ChangeNotifier {
     _remoteBridge = _clearActiveBridgeFlags(_remoteBridge);
     _connectionState = EngineConnectionState.idle;
     try {
+      if (_oledServerLock) {
+        _oledServerLock = false;
+        unawaited(NativeEngine.setOledServerLock(false).catchError((Object _) {}));
+      }
       await _native.stop();
       if (_nativeAvailable) {
         _remoteBridge = await _native.bridgeStatus();
@@ -3125,8 +3286,9 @@ class ChatViewModel extends ChangeNotifier {
   Future<void> retryLastEngineAction() => retryCurrentError();
 
   void dismissEngineError() {
-    if (_uiError == null) return;
+    if (_uiError == null && _missingBundleModelForRepair == null) return;
     _uiError = null;
+    _missingBundleModelForRepair = null;
     _notify();
   }
 
@@ -5006,12 +5168,17 @@ class ChatViewModel extends ChangeNotifier {
     _contextBenchClient?.close();
     _contextBenchClient = null;
     if (_nativeAvailable || NativeEngine.isAndroid) {
+      NativeEngine.setConfirmStopServerListener(null);
       _native.onImportProgress(null);
       _native.onBundleDownloadProgress(null);
       _native.onAppResumed(null);
       _native.onContinuityEvents();
     }
     if (_nativeAvailable) {
+      if (_oledServerLock) {
+        _oledServerLock = false;
+        unawaited(NativeEngine.setOledServerLock(false).catchError((Object _) {}));
+      }
       unawaited(_native.keepAwake(false).catchError((Object _) {}));
       unawaited(_native.stop().catchError((Object _) {}));
     }

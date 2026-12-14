@@ -212,3 +212,57 @@ class TarkhPeerPairing {
     return null;
   }
 }
+
+/// Ephemeral local-loopback pairing approval QR payload
+/// (`tarkh://approve?id=<request_id>&code=<6-digit>`).
+///
+/// Security property: contains ZERO Bearer secrets — only references an
+/// already-pending loopback pairing request stored in the phone's
+/// `RemoteBridge` (60s TTL). Scanning it on the host phone authorizes that
+/// request with zero token copy-paste.
+class TarkhPairingApproval {
+  const TarkhPairingApproval({
+    required this.requestId,
+    required this.code,
+    this.clientName,
+  });
+
+  final String requestId;
+  final String code;
+  final String? clientName;
+
+  String encode() {
+    final params = <String, String>{
+      'id': requestId,
+      'code': code,
+    };
+    if (clientName != null && clientName!.trim().isNotEmpty) {
+      params['client'] = clientName!.trim();
+    }
+    return Uri(scheme: 'tarkh', host: 'approve', queryParameters: params)
+        .toString();
+  }
+
+  static TarkhPairingApproval? tryParse(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+    final uri = Uri.tryParse(text);
+    if (uri == null) return null;
+    if (uri.scheme.toLowerCase() != 'tarkh') return null;
+    final isApprove = uri.host.toLowerCase() == 'approve' ||
+        uri.path.toLowerCase().contains('approve');
+    if (!isApprove) return null;
+    final id = (uri.queryParameters['id'] ?? '').trim();
+    final code = (uri.queryParameters['code'] ?? '')
+        .replaceAll('-', '')
+        .replaceAll(' ', '')
+        .trim();
+    if (id.isEmpty || code.length < 4) return null;
+    final client = uri.queryParameters['client']?.trim();
+    return TarkhPairingApproval(
+      requestId: id,
+      code: code,
+      clientName: (client != null && client.isNotEmpty) ? client : null,
+    );
+  }
+}

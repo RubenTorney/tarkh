@@ -14294,7 +14294,15 @@ private:
                         throw std::runtime_error("Qwen4 TARKH: ple.conv1d size mismatch on layer " + std::to_string(l));
                     }
                 } else {
-                    std::fprintf(stderr, "[tarkh-qwen4] note: PLE table not present (pass --ple-file <path>); running PLE=off\n");
+                    const char * allow_missing = std::getenv("TARKH_ALLOW_MISSING_PLE");
+                    if (allow_missing && allow_missing[0] == '1') {
+                        std::fprintf(stderr, "[tarkh-qwen4] warning: PLE table not present (TARKH_ALLOW_MISSING_PLE=1); running PLE=off\n");
+                    } else {
+                        throw std::runtime_error(
+                            "MISSING_PLE_COMPANION: Missing required companion file qwen4_ple.tarkh (5.07 GB) next to " +
+                            tarkh_file_.path() +
+                            ". Without qwen4_ple.tarkh, Qwen4 outputs are corrupted. Download missing companion files from Tarkh Catalog (existing files are kept).");
+                    }
                 }
             }
 

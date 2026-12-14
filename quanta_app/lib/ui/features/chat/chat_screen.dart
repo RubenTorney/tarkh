@@ -24,6 +24,7 @@ import '../image/image_studio_sheet.dart';
 import '../models/engine_sheet.dart';
 import '../models/handoff_sheet.dart';
 import '../models/model_library_sheet.dart';
+import '../models/server_guard.dart';
 import '../settings/language_picker_sheet.dart';
 import '../settings/settings_sheet.dart';
 import 'chat_view_model.dart';
@@ -85,6 +86,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   bool _speechStopping = false;
   String _speechPrefix = '';
   int _lastArrivalNonce = 0;
+  int _lastConfirmStopNonce = 0;
+  bool _stopConfirmOpen = false;
   bool _handoffBusy = false;
 
   late final AnimationController _sendAnimCtrl = AnimationController(
@@ -165,6 +168,12 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         _arriveAnimCtrl.forward(from: 0.0);
       }
     }
+    if (vm.confirmStopServerNonce != _lastConfirmStopNonce) {
+      _lastConfirmStopNonce = vm.confirmStopServerNonce;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_promptStopServer(allowKeepInBackground: false));
+      });
+    }
     final notice = vm.consumeContinuityNotice();
     if (notice != null && notice.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -195,6 +204,25 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
           setState(() => _showScrollDown = true);
         }
       });
+    }
+  }
+
+  Future<void> _promptStopServer({required bool allowKeepInBackground}) async {
+    if (_stopConfirmOpen || !mounted) return;
+    final vm = widget.viewModel;
+    if (!vm.hasActiveServerToProtect) return;
+    _stopConfirmOpen = true;
+    try {
+      final confirmed = await confirmStopServerDialog(
+        context,
+        vm,
+        allowKeepInBackground: allowKeepInBackground,
+      );
+      if (confirmed && mounted) {
+        await vm.unloadModel();
+      }
+    } finally {
+      _stopConfirmOpen = false;
     }
   }
 
@@ -1263,7 +1291,26 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                     ? Brightness.light
                     : Brightness.dark,
               ),
-          child: Scaffold(
+          child: PopScope(
+            canPop: !vm.hasActiveServerToProtect && !vm.isOledServerLocked,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) return;
+              if (vm.isOledServerLocked) {
+                _showSnack(
+                  context.tr(
+                    'Tap "Unlock screen" to exit OLED server lock.',
+                    'Appuyez sur « Déverrouiller l’écran » pour quitter le mode verrouillé.',
+                  ),
+                );
+                return;
+              }
+              if (vm.hasActiveServerToProtect) {
+                unawaited(_promptStopServer(allowKeepInBackground: true));
+              }
+            },
+            child: Stack(
+              children: [
+                Scaffold(
           body: AnimatedBuilder(
             animation: Listenable.merge([_sendAnimCtrl, _arriveAnimCtrl]),
             builder: (context, child) {
@@ -2000,6 +2047,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                       ? _EngineErrorBanner(
                           key: const Key('chat_engine_error_banner'),
                           uiError: vm.uiError!,
+                          repairBundleModel: vm.missingBundleModelForRepair,
                           canRetry: switch (vm.uiError!.kind) {
                             UiErrorKind.engineStart =>
                               !vm.settings.useEmbedded ||
@@ -2014,6 +2062,18 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                             UiErrorKind.storage || UiErrorKind.general => false,
                           },
                           onRetry: () => unawaited(vm.retryCurrentError()),
+                          onRepairBundle: vm.missingBundleModelForRepair == null
+                              ? null
+                              : () {
+                                  final repair = vm.missingBundleModelForRepair!;
+                                  vm.dismissEngineError();
+                                  unawaited(
+                                    vm.downloadCatalogBundle(
+                                      repair,
+                                      companionsOnly: true,
+                                    ),
+                                  );
+                                },
                           onChooseModel: _openModels,
                           onDismiss: vm.dismissEngineError,
                         )
@@ -2658,6 +2718,16 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
             ),
           ),
         ),
+                if (vm.isOledServerLocked)
+                  OledServerLockOverlay(
+                    viewModel: vm,
+                    onRequestStopServer: () => unawaited(
+                      _promptStopServer(allowKeepInBackground: false),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         );
       },
     );
@@ -2877,7 +2947,15 @@ class _ContinuityDock extends StatelessWidget {
                 size: 18,
                 color: scheme.error,
               ),
-              onPressed: () => unawaited(viewModel.unloadModel()),
+              onPressed: () async {
+                final confirmed = await confirmStopServerDialog(
+                  context,
+                  viewModel,
+                );
+                if (confirmed) {
+                  await viewModel.unloadModel();
+                }
+              },
             ),
           ],
         ),
@@ -5544,6 +5622,8 @@ class _EngineErrorBanner extends StatefulWidget {
     required this.onRetry,
     required this.onChooseModel,
     required this.onDismiss,
+    this.repairBundleModel,
+    this.onRepairBundle,
   });
 
   final UiError uiError;
@@ -5551,6 +5631,8 @@ class _EngineErrorBanner extends StatefulWidget {
   final VoidCallback onRetry;
   final VoidCallback onChooseModel;
   final VoidCallback onDismiss;
+  final CatalogModel? repairBundleModel;
+  final VoidCallback? onRepairBundle;
 
   @override
   State<_EngineErrorBanner> createState() => _EngineErrorBannerState();
@@ -5570,7 +5652,14 @@ class _EngineErrorBannerState extends State<_EngineErrorBanner> {
         .map((l) => l.trim())
         .firstWhere((l) => l.isNotEmpty, orElse: () => rawError);
 
-    final title = switch (kind) {
+    final hasRepair =
+        widget.repairBundleModel != null && widget.onRepairBundle != null;
+    final title = hasRepair
+        ? context.tr(
+            'Missing required model files',
+            'Fichiers obligatoires du modèle manquants',
+          )
+        : switch (kind) {
       UiErrorKind.engineStart => context.tr(
         'Engine failed to start',
         'Le moteur n’a pas pu démarrer',
@@ -5601,7 +5690,16 @@ class _EngineErrorBannerState extends State<_EngineErrorBanner> {
       ),
     };
 
-    final (actionLabel, actionIcon, actionCallback) = switch (kind) {
+    final (actionLabel, actionIcon, actionCallback) = hasRepair
+        ? (
+            context.tr(
+              'Download missing files',
+              'Télécharger les fichiers manquants',
+            ),
+            Icons.download_for_offline_rounded,
+            widget.onRepairBundle!,
+          )
+        : switch (kind) {
       UiErrorKind.engineStart => (
         widget.canRetry
             ? context.tr('Retry', 'Réessayer')
@@ -6245,8 +6343,13 @@ class _QuickModelSwitcherSheet extends StatelessWidget {
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                        onPressed: () {
-                          Navigator.pop(context);
+                        onPressed: () async {
+                          final confirmed = await confirmStopServerDialog(
+                            context,
+                            viewModel,
+                          );
+                          if (!confirmed) return;
+                          if (context.mounted) Navigator.pop(context);
                           unawaited(viewModel.unloadModel());
                         },
                         child: Text(

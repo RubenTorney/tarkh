@@ -49,9 +49,10 @@ Dans Tarkh v2.0, toutes les percées moteur — **`TARKH-MFlashKV-Edge v2`** (`B
 2. Autorisez l'installation d'applications inconnues si nécessaire puis lancez **Tarkh** (votre langue est détectée automatiquement parmi 16 langues ; le sélecteur en haut permet d'en changer à tout moment).
 3. *Sur iPhone ?* Consultez [`docs/IOS-EXPERIMENTAL.md`](../../IOS-EXPERIMENTAL.md).
 
-### Étape 2 — Bundles Galerie Clé en Main 1-Clic (ou dossier sans copie)
+### Étape 2 — Bundles Galerie Clé en Main 1-Clic (Tous les fichiers associés · Réparation sans écrasement)
 Ouvrez **Modèles → Catalogue** (ou déclenchez le téléchargement à distance depuis **Tarkh Desktop** via le pont USB-C) pour installer en 1 clic les bundles complets filtrés selon la RAM réelle :
-- **Bundles complets 1-Clic** : **`Qwen4-35B-A3B`** installe automatiquement Base (`8,79 Gio`) + PLE (`5,07 Gio`) + `DFLASH-2` ML-24K (`0,14 Gio`) + **Lazy Vision `mmproj` (`0,57 Gio`)** ; **`MiniCPM5-15B`** inclut `EAGLE-3` Tree-5 (`0,03 Gio`) ; **`Inkling-2-Mini`** inclut `DFLASH-2` 16K (`0,21 Gio`) ; **`Nanbeige4.3-3B`** inclut `DFLASH-2` 16K (`0,26 Gio`).
+- **Tous les fichiers associés téléchargés ensemble en 1 clic** : un seul clic sur **Télécharger** récupère automatiquement le modèle + tous ses compagnons — **`Qwen4-35B-A3B` (`v2.1-M / v2.1 / v2.1-L / v2.1-XL`)** télécharge la base `.tarkh` + la table obligatoire `qwen4_ple.tarkh` (`5,07 Gio`) + le drafter `DFLASH-2 v2.1` (`0,14 Gio`) + **Lazy Vision `mmproj` (`0,57 Gio`)** ; **`MiniCPM5-15B`** inclut `EAGLE-3` (`0,03 Gio`) ; **`Inkling-2-Mini`** inclut `DFLASH-2` (`0,21 Gio`).
+- **Garde-fou compagnons manquants & réparation 1-clic sans écraser** : si un modèle a été téléchargé manuellement depuis Hugging Face sans fichier obligatoire (`qwen4_ple.tarkh`) ou sans son drafter, Tarkh **bloque le chargement d'un Qwen4 incomplet** et affiche un bouton 1-clic **« Télécharger les fichiers manquants »** (dans la bannière d'erreur et sur la carte du modèle installé) qui télécharge **uniquement** les fichiers manquants **sans jamais écraser ni retélécharger les fichiers existants**.
 - **`ForegroundService` Android & WakeLock** : Les téléchargements continuent écran éteint dans `ModelDownloadService` avec notification temps réel (`%`, `Mo/s`, `ETA`, `Annuler`).
 - **Reprise fiable & vérification `ETag` (`If-Range`)** : Reprend automatiquement après une coupure réseau, gère HTTP `416` sans re-télécharger, et libère instantanément les fichiers `.part` en cas d'annulation.
 - **Dossier de dépôt sans copie (transfert USB local)** : Copiez vos fichiers `.tarkh` / `.pack` / `mmproj-*.gguf` dans `/Android/media/dev.quanta.quanta_app/models/` puis appuyez sur **Rescanner** dans **Modèles → Installés**.
@@ -73,11 +74,11 @@ Laissez **Web** sur **OFF** pour un fonctionnement 100 % hors-ligne, ou activez 
 ### Lazy Vision (`--mmproj`, `0 ms` / `0 Mio` au démarrage)
 Inclus directement dans le **bundle 1-Clic `Qwen4-35B-A3B`** (`0,57 Gio`), l'encodeur ViT 27 couches reste totalement non mappé (`0 ms` de démarrage, `0 Mio` de RAM) tant que vous n'envoyez aucune image — il se charge automatiquement à la première photo, capture ou document joint 100 % hors-ligne. *(**Tarkh CLI** : **À venir (TBA)**.)*
 
-### Connecter un PC (USB-C) & Appairage 1-tap (authentification Bearer stricte)
+### Connecter un PC (USB-C) & Appairage par QR code / 1-clic (zéro copier-coller)
 Appuyez sur l'icône USB en haut du chat (ou **Modèles → Connecter PC (USB-C)**) :
 - Chaque endpoint `/v1/*` et `/tarkh/*` exige un jeton `Authorization: Bearer <token>` même en boucle locale.
-- **OpenCode en 1 commande** : lancez `python3 bin/tarkh-bridge.py --usb --pair-opencode` sur votre PC puis validez le code à 6 chiffres sur le téléphone (`Autoriser`) — `~/.config/opencode/opencode.json` (`chmod 600`) est configuré automatiquement. Ou copiez directement **OpenCode JSON** / la **Clé Bearer** en 1 appui.
-- **Garder l'écran actif (pleine vitesse)** : activé par défaut en mode serveur pour empêcher Android de brider les gros cœurs CPU à l'extinction de l'écran.
+- **QR code & 1-clic (Web UI, Pi & OpenCode)** : ouvrez `http://127.0.0.1:8080/` dans votre navigateur ou lancez `python3 bin/tarkh-bridge.py --usb --pair-pi` (CLI ultra-léger avec `SYSTEM.md` compact + cache disque `.kvcache` dès `512` tokens) / `--pair-opencode` — puis appuyez sur **Autoriser** ou scannez directement le **QR code PC** via **Scanner un QR PC** dans Tarkh. Zéro copier-coller de clé !
+- **Verrouillage écran OLED (pleine vitesse) & confirmation d'arrêt** : appuyez sur **Verrouiller l'écran (OLED · pleine vitesse)** pour passer en écran noir pur `#000000` (`~0,1 W` OLED tout en conservant Android en `cpuset:/top-app` à pleine vitesse). Verrouiller ou appuyer sur Retour ne coupe jamais le serveur par surprise.
 - **Continuité Bluetooth (`Host | Client`)** pour alimenter une tablette ou un PC sans hotspot Wi-Fi. Voir [`USB-COMPUTE-SERVER.md`](./USB-COMPUTE-SERVER.md).
 
 ### Benchmark intégré double mode & partage communautaire opt-in

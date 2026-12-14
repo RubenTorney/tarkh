@@ -78,6 +78,14 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <PAIRING_TOKEN
 
 > **최대 속도 팁:** **PC 연결 (USB-C)** 에서 **화면 켜짐 유지 (최대 속도)** 를 켜고 최소 밝기 + 80% 바이패스 충전([docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md))을 사용하면 화면 꺼짐 시 Android가 고성능 CPU 코어를 제한하는 것을 방지합니다.
 
+### Pi Coding Agent 원커맨드 자동 페어링 (모바일 최속 · `~1.3K` 프롬프트)
+```bash
+npm install -g @earendil-works/pi-coding-agent
+python3 bin/tarkh-bridge.py --usb --pair-pi
+pi --offline --no-skills --no-mcp
+```
+*(핵심 4개 도구 `read`·`write`·`edit`·`bash`만 사용하여 초경량이며, KV 캐시를 비우는 숨은 제목 생성 요청이 없습니다.)*
+
 ### OpenCode 원커맨드 자동 페어링
 ```bash
 python3 bin/tarkh-bridge.py --usb --pair-opencode

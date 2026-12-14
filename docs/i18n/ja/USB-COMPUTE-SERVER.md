@@ -78,6 +78,14 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <PAIRING_TOKEN
 
 > **フル速度のヒント：** **PC に接続（USB-C）** で **画面を常時オン（フル速度）** をオンにし、最低輝度＋80% バイパス充電（[docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)）を使うと、スリープ時に Android が高性能 CPU コアを制限するのを防げます。
 
+### Pi Coding Agent 1コマンド自動ペアリング（スマホ最速・`~1.3K` トークン）
+```bash
+npm install -g @earendil-works/pi-coding-agent
+python3 bin/tarkh-bridge.py --usb --pair-pi
+pi --offline --no-skills --no-mcp
+```
+*（`read` / `write` / `edit` / `bash` の 4 ツールのみで軽量、KV キャッシュを壊す裏タイトル生成リクエストもゼロ。）*
+
 ### OpenCode 1コマンド自動ペアリング
 ```bash
 python3 bin/tarkh-bridge.py --usb --pair-opencode

@@ -1701,7 +1701,7 @@ fn resolve_thermal_thresholds(
     let is_mobile_or_arm =
         mode == "usb" || mode == "bt" || thermal_status.is_some() || engine_is_arm;
     if host_is_x86 && !is_mobile_or_arm {
-        (92.0, 97.0, THERMAL_THROTTLE_C.max(95.0))
+        (95.0, 99.0, THERMAL_THROTTLE_C.max(97.0))
     } else {
         (75.0, 85.0, 80.0)
     }
@@ -1743,6 +1743,15 @@ struct CalibrateResult {
     soc_name: String,
     recommend_ctx: Option<u32>,
     recommend_spec: String,
+    recommend_compute_mode: String,
+    recommend_model_tier: String,
+    recommend_primary_model: String,
+    recommend_fast_model: String,
+    doctor_verdict: String,
+    mem_total_mib: u64,
+    mem_avail_mib: u64,
+    gpu_vulkan: bool,
+    gpu_uma: bool,
 }
 
 fn parse_calibrate_json(raw: &str) -> Result<CalibrateResult, String> {
@@ -1820,6 +1829,56 @@ fn parse_calibrate_json(raw: &str) -> Result<CalibrateResult, String> {
         .filter(|s| !s.trim().is_empty())
         .unwrap_or("auto")
         .to_string();
+    let gpu_vulkan = j.get("gpu_vulkan").and_then(|x| x.as_bool()).unwrap_or(false);
+    let gpu_uma = j.get("gpu_uma").and_then(|x| x.as_bool()).unwrap_or(false);
+    let mem_total_mib = j.get("mem_total_mib").and_then(|x| x.as_u64()).unwrap_or(0);
+    let mem_avail_mib = j.get("mem_avail_mib").and_then(|x| x.as_u64()).unwrap_or(0);
+    let recommend_gpu_prefill = j.get("recommend_gpu_prefill").and_then(|x| x.as_bool()).unwrap_or(false);
+    let recommend_compute_mode = j
+        .get("recommend_compute_mode")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| if recommend_gpu_prefill { "hybrid".to_string() } else { "cpu".to_string() });
+    let (def_tier, def_primary, def_fast) = if mem_total_mib >= 20000 && mem_avail_mib >= 14500 {
+        ("XL", "Qwen4-35B-A3B-Tarkh-v2-XL.tarkh", "MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh")
+    } else if mem_total_mib >= 14500 && mem_avail_mib >= 10500 {
+        ("L", "Qwen4-35B-A3B-Tarkh-v2-L.tarkh", "MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh")
+    } else if mem_total_mib >= 10000 {
+        ("M", "Qwen4-35B-A3B-Tarkh-v2-M.tarkh", "MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh")
+    } else if mem_total_mib >= 7000 {
+        ("S", "MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh", "Inkling-2-Mini-Tarkh-v2-S.tarkh")
+    } else {
+        ("Compact", "Inkling-2-Mini-Tarkh-v2-S.tarkh", "Inkling-2-Mini-Tarkh-v2-S.tarkh")
+    };
+    let recommend_model_tier = j
+        .get("recommend_model_tier")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(def_tier)
+        .to_string();
+    let recommend_primary_model = j
+        .get("recommend_primary_model")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(def_primary)
+        .to_string();
+    let recommend_fast_model = j
+        .get("recommend_fast_model")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(def_fast)
+        .to_string();
+    let doctor_verdict = j
+        .get("doctor_verdict")
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| format!(
+            "{} · {}T · {:.1} GB/s · Tier {} ({})",
+            if recommend_compute_mode == "hybrid" { "Hybrid Vulkan + CPU" } else { "Pure CPU" },
+            best_threads, peak_cpu_gbs, recommend_model_tier, recommend_primary_model
+        ));
     Ok(CalibrateResult {
         best_threads,
         physical_cores,
@@ -1831,6 +1890,15 @@ fn parse_calibrate_json(raw: &str) -> Result<CalibrateResult, String> {
         soc_name,
         recommend_ctx,
         recommend_spec,
+        recommend_compute_mode,
+        recommend_model_tier,
+        recommend_primary_model,
+        recommend_fast_model,
+        doctor_verdict,
+        mem_total_mib,
+        mem_avail_mib,
+        gpu_vulkan,
+        gpu_uma,
     })
 }
 
@@ -6123,6 +6191,15 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                             ("gpu_name", Json::Str(cal.gpu_name)),
                             ("soc_name", Json::Str(cal.soc_name)),
                             ("recommend_spec", Json::Str(cal.recommend_spec)),
+                            ("recommend_compute_mode", Json::Str(cal.recommend_compute_mode)),
+                            ("recommend_model_tier", Json::Str(cal.recommend_model_tier)),
+                            ("recommend_primary_model", Json::Str(cal.recommend_primary_model)),
+                            ("recommend_fast_model", Json::Str(cal.recommend_fast_model)),
+                            ("doctor_verdict", Json::Str(cal.doctor_verdict)),
+                            ("mem_total_mib", Json::Num(cal.mem_total_mib as f64)),
+                            ("mem_avail_mib", Json::Num(cal.mem_avail_mib as f64)),
+                            ("gpu_vulkan", Json::Bool(cal.gpu_vulkan)),
+                            ("gpu_uma", Json::Bool(cal.gpu_uma)),
                         ];
                         if let Some(rc) = cal.recommend_ctx {
                             resp.push(("recommend_ctx", Json::Num(rc as f64)));
@@ -9199,11 +9276,11 @@ mod tests {
 
     #[test]
     fn x86_and_arm_thermal_thresholds_and_pi5_status() {
-        // Local x86_64 desktop/laptop (TJmax = 100 C): warn 92 C, crit 97 C, throttle 95 C
+        // Local x86_64 desktop/laptop (TJmax = 100 C): warn 95 C, crit 99 C, throttle 97 C
         let (warn_x86, crit_x86, th_x86) = resolve_thermal_thresholds(true, "quanta", "x86_64-avx2", None);
-        assert_eq!((warn_x86, crit_x86, th_x86), (92.0, 97.0, 95.0));
+        assert_eq!((warn_x86, crit_x86, th_x86), (95.0, 99.0, 97.0));
         assert!(80.0 < th_x86, "80 C on Intel/AMD laptop must NOT trigger thermal_throttled");
-        assert!(96.0 >= th_x86, "96 C on Intel/AMD laptop MUST trigger thermal_throttled");
+        assert!(98.0 >= th_x86, "98 C on Intel/AMD laptop MUST trigger thermal_throttled");
 
         // USB-C tethered phone from x86_64 host: keep mobile 75 / 85 / 80 C thresholds
         let (warn_usb, crit_usb, th_usb) = resolve_thermal_thresholds(true, "usb", "arm64-i8mm", None);
