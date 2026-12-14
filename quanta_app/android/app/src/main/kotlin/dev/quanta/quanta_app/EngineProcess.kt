@@ -687,13 +687,13 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         if (qwen4PleCandidate != null) {
                             addAll(listOf("--ple-file", qwen4PleCandidate.path))
                         }
-                        // Tarkh v2.1 Law #1/#3: EMNLP 2026 Eq. 4 router scaling + 0-ULP exact full-vocab lm_head
-                        // (no heuristic HotVocabHead tau=7.0) + free 6th i8mm SMMLA slot (spec_k=5, B=6) + exact
+                        // Tarkh v2.1 Law #1/#3: EMNLP 2026 Eq. 4 router scaling + K=6 flagship routing
+                        // + 0-ULP exact full-vocab lm_head + free 6th i8mm SMMLA slot (spec_k=5, B=6) + exact
                         // full-expert verify (moe_spec_budget=0) -> 50.2 tok/s peak / 39.6 -> 20.8 tok/s @ 256K!
+                        // Keep --k 6 active on ALL profiles (including Max) so Max is strictly fastest with
+                        // identical GSM8K/MMLU quality (Eq. 4 recovers full K=8 accuracy at K=6).
                         add("--moe-eq4")
-                        if (normalizedProfile != "max") {
-                            addAll(listOf("--k", "6"))
-                        }
+                        addAll(listOf("--k", "6"))
                         if (qwen4TarkhDf2Candidate != null) {
                             addAll(
                                 listOf(

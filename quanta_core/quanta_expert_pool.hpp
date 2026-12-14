@@ -443,8 +443,21 @@ public:
                 }
             } else {
                 const uint64_t reserve = cfg.core_bytes + cfg.kv_working_bytes + (512ULL << 20);
+#if defined(__ANDROID__)
+                // Android lmkd automatically reclaims cached idle background apps (2-3 GiB) when our
+                // oom_score_adj=0 Foreground Service faults clean RssFile mmap pages. Raw MemAvailable
+                // at load time therefore under-reports true page-cache capacity on 12+ GB phones and
+                // previously caused QuantaExpertPool to hijack 12 GB phones into a small RssAnon pool
+                // + FADV_DONTNEED (-40% to -60% speed). Floor effective clean-cache capacity at
+                // 62% of MemTotal on Android so 12+ GB phones use lean mmap+zipf-pin for 5-9 GiB
+                // models while 6-8 GB phones (and >10 GiB XL models on 12 GB) keep QuantaExpertPool!
+                const uint64_t effective_avail = std::max<uint64_t>(
+                    mem.safe_usable_bytes, (mem.total_bytes * 62ULL) / 100ULL);
+#else
+                const uint64_t effective_avail = mem.safe_usable_bytes;
+#endif
                 const uint64_t clean_cache_headroom =
-                    (mem.safe_usable_bytes > reserve) ? (mem.safe_usable_bytes - reserve) : 0ULL;
+                    (effective_avail > reserve) ? (effective_avail - reserve) : 0ULL;
                 const uint64_t est_expert_bytes =
                     (cfg.file_size > cfg.core_bytes) ? (cfg.file_size - cfg.core_bytes) : cfg.file_size;
                 const bool mmap_would_thrash =
@@ -643,15 +656,18 @@ public:
             // kswapd ZRAM swapping even with MemAvailable > 7 GiB. Cap <=13 GB Android
             // pools strictly to 26% of MemTotal (~2.85 GiB on 12 GB) so total RSS stays <=4.2 GiB.
 #if defined(__ANDROID__)
-            const uint64_t cap_pct    = (mem.total_bytes <= (13ULL << 30)) ? 26ULL : 44ULL;
+            const uint64_t cap_pct    = (mem.total_bytes <= (13ULL << 30)) ? 28ULL : 44ULL;
             const uint64_t half_total = (mem.total_bytes > 0u) ? ((mem.total_bytes * cap_pct) / 100ULL) : tot_exp_bytes;
-            const uint64_t extra_res  = (mem.total_bytes <= (13ULL << 30)) ? (2200ULL << 20) : mem.safety_floor_bytes;
+            const uint64_t extra_res  = (mem.total_bytes <= (13ULL << 30)) ? (1500ULL << 20) : mem.safety_floor_bytes;
             const uint64_t reserve    = cfg.core_bytes + cfg.kv_working_bytes + extra_res;
+            const uint64_t eff_usable = std::max<uint64_t>(
+                mem.safe_usable_bytes, (mem.total_bytes * 58ULL) / 100ULL);
 #else
             const uint64_t half_total = (mem.total_bytes > 0u) ? (mem.total_bytes / 2ULL) : tot_exp_bytes;
             const uint64_t reserve    = cfg.core_bytes + cfg.kv_working_bytes + mem.safety_floor_bytes;
+            const uint64_t eff_usable = mem.safe_usable_bytes;
 #endif
-            const uint64_t headroom   = (mem.safe_usable_bytes > reserve) ? (mem.safe_usable_bytes - reserve) : 0ULL;
+            const uint64_t headroom   = (eff_usable > reserve) ? (eff_usable - reserve) : 0ULL;
             budget_bytes = std::min<uint64_t>(tot_exp_bytes, std::min<uint64_t>(half_total, headroom));
             const uint64_t min_floor  = std::min<uint64_t>(tot_exp_bytes, 256ULL << 20);
             if (budget_bytes < min_floor) budget_bytes = min_floor;

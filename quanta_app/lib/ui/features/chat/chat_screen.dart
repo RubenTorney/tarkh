@@ -195,11 +195,17 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         // Never yank the user away if they intentionally scrolled up to read earlier messages.
         if (dist < 140) {
           if (_showScrollDown) setState(() => _showScrollDown = false);
-          _scrollCtrl.animateTo(
-            _scrollCtrl.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 160),
-            curve: Curves.easeOutCubic,
-          );
+          if (vm.isGenerating) {
+            // Pin immediately during live token streaming so 30-40 tok/s bursts never
+            // cancel/restart 160ms spring scroll animations and cause jank.
+            _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+          } else {
+            _scrollCtrl.animateTo(
+              _scrollCtrl.position.maxScrollExtent,
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+            );
+          }
         } else if (!_showScrollDown) {
           setState(() => _showScrollDown = true);
         }

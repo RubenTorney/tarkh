@@ -65,9 +65,10 @@ class MainActivity : FlutterActivity() {
     @Volatile private var pendingConfirmStopServer: Boolean = false
     @Volatile private var keepAwakeEnabled: Boolean = false
     @Volatile private var oledServerLockEnabled: Boolean = false
+    @Volatile private var apiBusyKeepAwake: Boolean = false
 
     private fun applyWindowKeepAwakeState() {
-        val stayAwake = keepAwakeEnabled || oledServerLockEnabled
+        val stayAwake = keepAwakeEnabled || oledServerLockEnabled || apiBusyKeepAwake
         val dimOled = oledServerLockEnabled
         runOnUiThread {
             runCatching {
@@ -93,7 +94,7 @@ class MainActivity : FlutterActivity() {
 
     private fun setKeepAwake(enabled: Boolean) {
         keepAwakeEnabled = enabled
-        val holdCpu = keepAwakeEnabled || oledServerLockEnabled
+        val holdCpu = keepAwakeEnabled || oledServerLockEnabled || apiBusyKeepAwake
         if (holdCpu) {
             val lock = wakeLock ?: applicationContext.getSystemService(PowerManager::class.java)
                 ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "quanta:inference")
@@ -115,6 +116,11 @@ class MainActivity : FlutterActivity() {
 
     private fun setOledServerLock(enabled: Boolean) {
         oledServerLockEnabled = enabled
+        setKeepAwake(keepAwakeEnabled)
+    }
+
+    private fun setApiBusyKeepAwake(busy: Boolean) {
+        apiBusyKeepAwake = busy
         setKeepAwake(keepAwakeEnabled)
     }
 
@@ -181,6 +187,9 @@ class MainActivity : FlutterActivity() {
                         channel.invokeMethod("pairingRequest", payload)
                     }
                 }
+            },
+            apiBusyChanged = { busy ->
+                setApiBusyKeepAwake(busy)
             },
         )
         worker.execute {
@@ -1093,7 +1102,7 @@ class MainActivity : FlutterActivity() {
                     .put("tier", tier)
                     .put("drafter", drafterTag)
                     .put("bytes", sizeBytes)
-                    .put("sizeGb", kotlin.math.round(sizeBytes / 107374182.4) / 100.0)
+                    .put("sizeGb", kotlin.math.round(sizeBytes / 10737418.24) / 100.0)
                     .put("source", e.source)
                     .put("active", alive && activeModelId == e.id)
                     .put("tarkhNative", reqQc)
@@ -1389,6 +1398,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         oledServerLockEnabled = false
+        apiBusyKeepAwake = false
         setKeepAwake(false)
         wakeLock = null
         voice?.dispose()

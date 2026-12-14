@@ -296,8 +296,31 @@ public:
 
     void reset() {
         kv_pos_ = 0;
+        hist_len_ = 0;
         has_cur_h_ = false;
         std::fill(cur_fused_h_.begin(), cur_fused_h_.end(), 0.0f);
+    }
+
+    // Tarkh v2.1.4: Bit-exact O(1) EAGLE-3 KV truncation on multi-turn prefix cache hits
+    // (e.g. MiniCPM5-15B Turn 2+ Chat / Pi / OpenCode / Hermes Agent). Without this,
+    // any engine_.truncate_pos(lcp) desynced EAGLE-3 and permanently disabled drafting (spec=0/0)!
+    bool truncate_kv(int new_n_cached) {
+        if (!loaded_) return false;
+        if (new_n_cached <= 0) {
+            reset();
+            return true;
+        }
+        const int last_pos = new_n_cached - 1;
+        if (has_cur_h_ && last_pos >= 0 && last_pos <= kv_pos_ && last_pos < hist_len_) {
+            kv_pos_ = last_pos;
+            hist_len_ = new_n_cached;
+            const KvElem * src = fused_h_hist_.data() + static_cast<size_t>(last_pos) * H_;
+            for (int i = 0; i < H_; ++i) cur_fused_h_[i] = static_cast<float>(src[i]);
+            has_cur_h_ = true;
+            return true;
+        }
+        reset();
+        return false;
     }
 
     struct Checkpoint {
@@ -358,12 +381,14 @@ public:
                 const int B = std::min(kMaxBatch, N - off);
                 if (kv_pos_ + B >= max_ctx_) break;
                 fuse_taps(all_taps + static_cast<size_t>(off) * in_dim, B, fuse_out_buf_.data());
+                save_fused_hist(off, B, fuse_out_buf_.data());
                 run_layer_batch(B, fuse_out_buf_.data(), tokens + off + 1, kv_pos_, /*write_committed=*/true, nullptr);
                 kv_pos_ += B;
             }
         }
         // Save last prompt position's fused hidden for first draft round!
         fuse_taps(all_taps + static_cast<size_t>(P - 1) * n_taps_ * H_, 1, cur_fused_h_.data());
+        save_fused_hist(P - 1, 1, cur_fused_h_.data());
         has_cur_h_ = true;
         pool_->end_active();
     }
@@ -377,6 +402,7 @@ public:
         fuse_taps(acc_taps, n_acc_path, fused.data());
 
         if (!has_cur_h_) {
+            save_fused_hist(0, n_acc_path, fused.data());
             if (n_acc_path > 1) {
                 const int N = n_acc_path - 1;
                 for (int off = 0; off < N; off += kMaxBatch) {
@@ -392,6 +418,8 @@ public:
             return;
         }
 
+        const int pos_start = kv_pos_ + 1;
+        save_fused_hist(pos_start, n_acc_path, fused.data());
         std::vector<float> h_seq(static_cast<size_t>(n_acc_path) * H_);
         std::memcpy(h_seq.data(), cur_fused_h_.data(), static_cast<size_t>(H_) * sizeof(float));
         if (n_acc_path > 1) {
@@ -687,10 +715,31 @@ private:
 
     int max_ctx_ = 4096;
     int kv_pos_ = 0;
+    int hist_len_ = 0;
     bool has_cur_h_ = false;
     std::vector<double> rope_inv_;
     std::vector<KvElem> k_cache_, v_cache_; // [max_ctx + 64, NKV, HD]
     std::vector<float> cur_fused_h_;
+    std::vector<KvElem> fused_h_hist_; // Lazy FP16 history [<=4096, H] for O(1) truncate_kv()
+
+    void save_fused_hist(int pos0, int n, const float * src) {
+        static constexpr int kMaxHistPos = 4096;
+        if (pos0 < 0 || n <= 0 || pos0 >= kMaxHistPos) return;
+        const int end_p = std::min(kMaxHistPos, pos0 + n);
+        const size_t need = static_cast<size_t>(end_p) * static_cast<size_t>(H_);
+        if (fused_h_hist_.size() < need) {
+            const size_t cap = std::min<size_t>(
+                static_cast<size_t>(kMaxHistPos) * static_cast<size_t>(H_),
+                std::max<size_t>(need, fused_h_hist_.size() * 2u));
+            fused_h_hist_.resize(cap);
+        }
+        const int cnt = end_p - pos0;
+        for (int i = 0; i < cnt; ++i) {
+            store_kv(fused_h_hist_.data() + static_cast<size_t>(pos0 + i) * H_,
+                     src + static_cast<size_t>(i) * H_, H_);
+        }
+        if (end_p > hist_len_) hist_len_ = end_p;
+    }
 
     std::vector<float> fuse_in_buf_, fuse_out_buf_, cat_buf_, h_buf_, xn_buf_;
     std::vector<float> q_buf_, k_buf_, v_buf_, ao_buf_, o_buf_, gate_buf_, up_buf_, logits_buf_, tree_h_out_;

@@ -4354,6 +4354,26 @@ class ChatViewModel extends ChangeNotifier {
         if (_activeRequestClient != reqClient) return true;
       }
       if (_settings.useEmbedded) _residentChat = cacheChat;
+      var streamUiDirty = false;
+      void flushStreamUi() {
+        if (!streamUiDirty || _activeRequestClient != reqClient) return;
+        streamUiDirty = false;
+        final split = splitThinkTags(rawContent, rawReasoning);
+        if (firstTextSeconds == null && split.content.trim().isNotEmpty) {
+          firstTextSeconds =
+              sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
+        }
+        final idx = _messages.length - 1;
+        if (idx >= 0 && _messages[idx].id == assistantId) {
+          _messages[idx] = _messages[idx].copyWith(
+            text: split.content,
+            reasoning: split.reasoning,
+          );
+          _notify();
+        }
+      }
+
+      var emittedFirstTokenUi = false;
       await for (final event in _client.streamCompletion(
         policy: current,
         apiKey: request.apiKey,
@@ -4400,21 +4420,16 @@ class ChatViewModel extends ChangeNotifier {
         if (event.contentDelta.isEmpty && event.reasoningDelta.isEmpty) {
           continue;
         }
-
-        final split = splitThinkTags(rawContent, rawReasoning);
-        if (firstTextSeconds == null && split.content.trim().isNotEmpty) {
-          firstTextSeconds =
-              sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
-        }
-        final idx = _messages.length - 1;
-        if (idx >= 0 && _messages[idx].id == assistantId) {
-          _messages[idx] = _messages[idx].copyWith(
-            text: split.content,
-            reasoning: split.reasoning,
-          );
-          _notify();
+        streamUiDirty = true;
+        if (!emittedFirstTokenUi) {
+          emittedFirstTokenUi = true;
+          flushStreamUi();
+        } else {
+          _scheduleStreamUiFlush(flushStreamUi);
         }
       }
+      _cancelStreamUiFlush();
+      flushStreamUi();
 
       sw.stop();
       if (_activeRequestClient == reqClient) {
@@ -4654,6 +4669,30 @@ class ChatViewModel extends ChangeNotifier {
       }
       if (_settings.useEmbedded) _residentChat = cacheChat;
 
+      var contStreamDirty = false;
+      void flushContUi() {
+        if (!contStreamDirty || _activeRequestClient != reqClient) return;
+        contStreamDirty = false;
+        final split = splitThinkTags(rawContent, rawReasoning);
+        if (firstTextSeconds == null && split.content.trim().isNotEmpty) {
+          firstTextSeconds =
+              sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
+        }
+        final idx = _messages.indexWhere((m) => m.id == existing.id);
+        if (idx != -1) {
+          _messages[idx] = _messages[idx].copyWith(
+            text: _joinContinuation(existingText, split.content),
+            reasoning: split.reasoning.isEmpty
+                ? existingReasoning
+                : (existingReasoning.isEmpty
+                      ? split.reasoning
+                      : '$existingReasoning\n${split.reasoning}'),
+          );
+          _notify();
+        }
+      }
+
+      var emittedFirstContUi = false;
       await for (final event in _client.streamCompletion(
         policy: current,
         apiKey: request.apiKey,
@@ -4700,24 +4739,16 @@ class ChatViewModel extends ChangeNotifier {
         if (event.contentDelta.isEmpty && event.reasoningDelta.isEmpty) {
           continue;
         }
-        final split = splitThinkTags(rawContent, rawReasoning);
-        if (firstTextSeconds == null && split.content.trim().isNotEmpty) {
-          firstTextSeconds =
-              sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
-        }
-        final idx = _messages.indexWhere((m) => m.id == existing.id);
-        if (idx != -1) {
-          _messages[idx] = _messages[idx].copyWith(
-            text: _joinContinuation(existingText, split.content),
-            reasoning: split.reasoning.isEmpty
-                ? existingReasoning
-                : (existingReasoning.isEmpty
-                      ? split.reasoning
-                      : '$existingReasoning\n${split.reasoning}'),
-          );
-          _notify();
+        contStreamDirty = true;
+        if (!emittedFirstContUi) {
+          emittedFirstContUi = true;
+          flushContUi();
+        } else {
+          _scheduleStreamUiFlush(flushContUi);
         }
       }
+      _cancelStreamUiFlush();
+      flushContUi();
 
       sw.stop();
       if (_activeRequestClient == reqClient) {
@@ -5152,6 +5183,27 @@ class ChatViewModel extends ChangeNotifier {
     return parts.join(' · ');
   }
 
+  static const Duration _streamUiInterval = Duration(milliseconds: 33);
+  Timer? _streamUiTimer;
+  void Function()? _pendingStreamUiFlush;
+
+  void _scheduleStreamUiFlush(void Function() flush) {
+    _pendingStreamUiFlush = flush;
+    if (_streamUiTimer != null) return;
+    _streamUiTimer = Timer(_streamUiInterval, () {
+      _streamUiTimer = null;
+      final fn = _pendingStreamUiFlush;
+      _pendingStreamUiFlush = null;
+      if (!_disposed && fn != null) fn();
+    });
+  }
+
+  void _cancelStreamUiFlush() {
+    _streamUiTimer?.cancel();
+    _streamUiTimer = null;
+    _pendingStreamUiFlush = null;
+  }
+
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -5161,6 +5213,7 @@ class ChatViewModel extends ChangeNotifier {
     _notifyRemoteDisconnectBestEffort();
     _disposed = true;
     ++_engineEpoch;
+    _cancelStreamUiFlush();
     _pairingExpiryTimer?.cancel();
     _pairingExpiryTimer = null;
     _activeRequestClient?.close();

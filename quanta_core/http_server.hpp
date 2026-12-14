@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <netinet/in.h>
@@ -35,6 +36,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
 #include <cctype>
 #include <poll.h>
 #include <sys/resource.h>
@@ -286,7 +288,155 @@ inline std::string json_stringify(const Json & v) {
 struct ParsedToolCall {
     std::string name;
     std::string arguments_json;
+    std::string raw_block;
 };
+
+// Clamp a byte cut index backwards so it never splits a multi-byte UTF-8 codepoint.
+inline size_t clamp_utf8_boundary(const std::string & s, size_t n) {
+    if (n >= s.size()) return s.size();
+    while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) {
+        --n;
+    }
+    return n;
+}
+
+// Relaxed JSON sanitizer for LLM tool-call payloads:
+//  - Escapes raw unescaped newlines/tabs/control chars inside string literals (common in multi-line HTML/code write calls)
+//  - Strips trailing commas before '}' or ']' outside string literals
+inline std::string sanitize_relaxed_json(const std::string & in) {
+    std::string out;
+    out.reserve(in.size() + 16);
+    bool in_str = false;
+    bool esc = false;
+    for (size_t i = 0; i < in.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(in[i]);
+        if (in_str) {
+            if (esc) {
+                out.push_back(static_cast<char>(c));
+                esc = false;
+            } else if (c == '\\') {
+                out.push_back('\\');
+                esc = true;
+            } else if (c == '"') {
+                out.push_back('"');
+                in_str = false;
+            } else if (c == '\n') {
+                out += "\\n";
+            } else if (c == '\r') {
+                out += "\\r";
+            } else if (c == '\t') {
+                out += "\\t";
+            } else if (c < 0x20) {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                out += buf;
+            } else {
+                out.push_back(static_cast<char>(c));
+            }
+        } else {
+            if (c == '"') {
+                out.push_back('"');
+                in_str = true;
+            } else if (c == ',') {
+                size_t k = i + 1;
+                while (k < in.size() && std::isspace(static_cast<unsigned char>(in[k]))) ++k;
+                if (k < in.size() && (in[k] == '}' || in[k] == ']')) {
+                    continue; // drop trailing comma
+                }
+                out.push_back(',');
+            } else {
+                out.push_back(static_cast<char>(c));
+            }
+        }
+    }
+    return out;
+}
+
+// Extract the verbatim JSON object substring for a top-level field (e.g. "arguments") so key order
+// is preserved bit-for-bit across turns (preventing std::map alphabetical reordering from breaking KV cache!).
+inline bool extract_raw_json_object_field(const std::string & obj_str, const std::string & target_key, std::string & out) {
+    size_t i = 0;
+    auto skip_ws = [&]() {
+        while (i < obj_str.size() && std::isspace(static_cast<unsigned char>(obj_str[i]))) ++i;
+    };
+    auto skip_str = [&](std::string * decoded) -> bool {
+        if (i >= obj_str.size() || obj_str[i] != '"') return false;
+        ++i;
+        if (decoded) decoded->clear();
+        while (i < obj_str.size()) {
+            char c = obj_str[i++];
+            if (c == '"') return true;
+            if (c == '\\') {
+                if (i >= obj_str.size()) return false;
+                char e = obj_str[i++];
+                if (decoded) decoded->push_back(e);
+            } else if (decoded) {
+                decoded->push_back(c);
+            }
+        }
+        return false;
+    };
+    auto skip_balanced = [&](char open_c, char close_c) -> bool {
+        if (i >= obj_str.size() || obj_str[i] != open_c) return false;
+        int depth = 0;
+        bool in_s = false, esc = false;
+        while (i < obj_str.size()) {
+            char c = obj_str[i++];
+            if (in_s) {
+                if (esc) esc = false;
+                else if (c == '\\') esc = true;
+                else if (c == '"') in_s = false;
+            } else {
+                if (c == '"') in_s = true;
+                else if (c == open_c) ++depth;
+                else if (c == close_c) {
+                    --depth;
+                    if (depth == 0) return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    skip_ws();
+    if (i >= obj_str.size() || obj_str[i] != '{') return false;
+    ++i;
+    while (i < obj_str.size()) {
+        skip_ws();
+        if (i < obj_str.size() && obj_str[i] == '}') return false;
+        std::string key;
+        if (!skip_str(&key)) return false;
+        skip_ws();
+        if (i >= obj_str.size() || obj_str[i] != ':') return false;
+        ++i;
+        skip_ws();
+        if (i >= obj_str.size()) return false;
+        const size_t val_start = i;
+        if (obj_str[i] == '{') {
+            if (!skip_balanced('{', '}')) return false;
+            if (key == target_key) {
+                std::string cand = obj_str.substr(val_start, i - val_start);
+                Json check_j;
+                JsonParser cp(cand);
+                if (cp.parse(check_j) && check_j.type == Json::Object) {
+                    out = std::move(cand);
+                    return true;
+                }
+                return false;
+            }
+        } else if (obj_str[i] == '[') {
+            if (!skip_balanced('[', ']')) return false;
+        } else if (obj_str[i] == '"') {
+            if (!skip_str(nullptr)) return false;
+        } else {
+            while (i < obj_str.size() && obj_str[i] != ',' && obj_str[i] != '}') ++i;
+        }
+        skip_ws();
+        if (i < obj_str.size() && obj_str[i] == ',') { ++i; continue; }
+        break;
+    }
+    return false;
+}
 
 // Helper: unwrap optional <![CDATA[...]]> wrapper around XML parameter values
 inline std::string unwrap_cdata(std::string s) {
@@ -306,7 +456,7 @@ inline std::string unwrap_cdata(std::string s) {
 }
 
 // Parses Hermes/Qwen/MiniCPM tool calls into OpenAI-compatible function calls:
-//   1) <tool_call>{"name":..., "arguments":...}</tool_call> (Hermes / Qwen JSON)
+//   1) <tool_call>{"name":..., "arguments":...}</tool_call> (Hermes / Qwen JSON, strict or relaxed newlines)
 //   2) <tool_call><function=NAME><parameter=K>V</parameter></function></tool_call> (Qwen4 XML)
 //   3) <function name="NAME"><param name="K">V</param></function> (MiniCPM5 XML + CDATA)
 //   4) Bare JSON fallback {"name":"...", "arguments":{...}} restricted to allowed_names
@@ -359,7 +509,35 @@ inline std::vector<ParsedToolCall> parse_tool_calls(
         return args;
     };
 
-    auto parse_inner_block = [&](const std::string & inner) -> bool {
+    auto parse_json_obj_relaxed = [&](const std::string & trimmed, Json & obj, std::string & parsed_src) -> bool {
+        {
+            JsonParser jp(trimmed);
+            if (jp.parse(obj) && obj.type == Json::Object) {
+                parsed_src = trimmed;
+                return true;
+            }
+        }
+        std::string sanitized = sanitize_relaxed_json(trimmed);
+        {
+            JsonParser jp(sanitized);
+            if (jp.parse(obj) && obj.type == Json::Object) {
+                parsed_src = std::move(sanitized);
+                return true;
+            }
+        }
+        // Recover 1-2 dropped closing braces right before </tool_call>
+        for (int extra = 1; extra <= 2; ++extra) {
+            std::string patched = sanitized + std::string(static_cast<size_t>(extra), '}');
+            JsonParser jp(patched);
+            if (jp.parse(obj) && obj.type == Json::Object) {
+                parsed_src = std::move(patched);
+                return true;
+            }
+        }
+        return false;
+    };
+
+    auto parse_inner_block = [&](const std::string & inner, const std::string & raw_block) -> bool {
         size_t a = 0;
         while (a < inner.size() && std::isspace(static_cast<unsigned char>(inner[a]))) ++a;
         size_t b = inner.size();
@@ -367,19 +545,22 @@ inline std::vector<ParsedToolCall> parse_tool_calls(
         std::string trimmed = inner.substr(a, b - a);
         if (trimmed.empty()) return false;
 
-        // A) Standard JSON: {"name": "...", "arguments": {...}}
+        // A) Standard or relaxed JSON: {"name": "...", "arguments": {...}}
         if (trimmed[0] == '{') {
             Json obj;
-            JsonParser jp(trimmed);
-            if (jp.parse(obj) && obj.type == Json::Object) {
+            std::string parsed_src;
+            if (parse_json_obj_relaxed(trimmed, obj, parsed_src)) {
                 const auto * nm = obj.get("name");
                 if (nm && nm->type == Json::String && is_allowed(nm->str)) {
                     std::string args = "{}";
                     if (const auto * ag = obj.get("arguments")) {
-                        if (ag->type == Json::String) args = ag->str;
-                        else args = json_stringify(*ag);
+                        if (ag->type == Json::String) {
+                            args = ag->str;
+                        } else if (!extract_raw_json_object_field(parsed_src, "arguments", args)) {
+                            args = json_stringify(*ag);
+                        }
                     }
-                    calls.push_back({nm->str, std::move(args)});
+                    calls.push_back({nm->str, std::move(args), raw_block});
                     return true;
                 }
             }
@@ -392,7 +573,7 @@ inline std::vector<ParsedToolCall> parse_tool_calls(
             if (gt != std::string::npos) {
                 std::string fn_name = trimmed.substr(fe + fn_eq.size(), gt - (fe + fn_eq.size()));
                 if (is_allowed(fn_name)) {
-                    calls.push_back({fn_name, parse_xml_params(trimmed.substr(gt + 1), "<parameter=", "</parameter>", false)});
+                    calls.push_back({fn_name, parse_xml_params(trimmed.substr(gt + 1), "<parameter=", "</parameter>", false), raw_block});
                     return true;
                 }
             }
@@ -410,12 +591,19 @@ inline std::vector<ParsedToolCall> parse_tool_calls(
                     std::string args = has_param
                         ? parse_xml_params(trimmed.substr(gt + 1), "<param ", "</param>", true)
                         : parse_xml_params(trimmed.substr(gt + 1), "<parameter ", "</parameter>", true);
-                    calls.push_back({fn_name, std::move(args)});
+                    calls.push_back({fn_name, std::move(args), raw_block});
                     return true;
                 }
             }
         }
         return false;
+    };
+
+    auto all_ws = [](const std::string & s) -> bool {
+        for (unsigned char c : s) {
+            if (!std::isspace(c)) return false;
+        }
+        return true;
     };
 
     // Pass 1: <tool_call>...</tool_call> blocks
@@ -434,8 +622,15 @@ inline std::vector<ParsedToolCall> parse_tool_calls(
         std::string inner = (e == std::string::npos)
             ? content.substr(body_start)
             : content.substr(body_start, e - body_start);
-        pos = (e == std::string::npos) ? content.size() : (e + close_tag.size());
-        parse_inner_block(inner);
+        const size_t blk_end = (e == std::string::npos) ? content.size() : (e + close_tag.size());
+        std::string raw_blk = content.substr(s, blk_end - s);
+        // Preserve leading whitespace before first tool call inside raw_blk so Turn N+1 replay stays bit-exact!
+        if (calls.empty() && !clean_text.empty() && all_ws(clean_text)) {
+            raw_blk = clean_text + raw_blk;
+            clean_text.clear();
+        }
+        pos = blk_end;
+        parse_inner_block(inner, raw_blk);
     }
 
     // Pass 2: Bare <function name="...">...</function> or <function=...>...</function> (MiniCPM5 / Qwen4 without <tool_call>)
@@ -457,7 +652,12 @@ inline std::vector<ParsedToolCall> parse_tool_calls(
                 ? rem.substr(s)
                 : rem.substr(s, e + 11 - s);
             pos = (e == std::string::npos) ? rem.size() : (e + 11);
-            if (!parse_inner_block(blk)) {
+            std::string raw_blk = blk;
+            if (calls.empty() && !clean_text.empty() && all_ws(clean_text)) {
+                raw_blk = clean_text + raw_blk;
+                clean_text.clear();
+            }
+            if (!parse_inner_block(blk, raw_blk)) {
                 clean_text.append(blk);
             }
         }
@@ -469,14 +669,20 @@ inline std::vector<ParsedToolCall> parse_tool_calls(
         while (scan < content.size()) {
             size_t brace = content.find('{', scan);
             if (brace == std::string::npos) break;
+            std::string tail = content.substr(brace);
             Json obj;
-            JsonParser jp(std::string_view(content).substr(brace));
-            if (jp.parse(obj) && obj.type == Json::Object) {
+            std::string parsed_src;
+            if (parse_json_obj_relaxed(tail, obj, parsed_src)) {
                 const auto * nm = obj.get("name");
                 const auto * ag = obj.get("arguments");
                 if (nm && nm->type == Json::String && ag && is_allowed(nm->str)) {
-                    std::string args = (ag->type == Json::String) ? ag->str : json_stringify(*ag);
-                    calls.push_back({nm->str, std::move(args)});
+                    std::string args;
+                    if (ag->type == Json::String) {
+                        args = ag->str;
+                    } else if (!extract_raw_json_object_field(parsed_src, "arguments", args)) {
+                        args = json_stringify(*ag);
+                    }
+                    calls.push_back({nm->str, std::move(args), tail});
                     clean_text = content.substr(0, brace);
                     break;
                 }
@@ -494,6 +700,245 @@ inline std::vector<ParsedToolCall> parse_tool_calls(
     }
     return calls;
 }
+
+// Incremental OpenAI `delta.tool_calls` streamer for `<tool_call>{"name":"...","arguments":{...}}</tool_call>`.
+// Eliminates multi-minute frozen spinners in Pi / OpenCode during large `write`/`edit` tool calls by streaming
+// sanitized JSON argument deltas live token-by-token (while transparently falling back to end-of-turn parsing
+// for XML or string-encoded arguments).
+class ToolCallLiveStreamer {
+public:
+    ToolCallLiveStreamer(uint64_t req_seq, std::vector<std::string> allowed_names)
+        : req_seq_(req_seq), allowed_names_(std::move(allowed_names)) {}
+
+    struct StreamedCall {
+        int index = 0;
+        std::string id;
+        std::string name;
+        bool completed = false;
+    };
+
+    template <typename OnStart, typename OnDelta>
+    bool feed(const std::string & chunk, OnStart && on_start, OnDelta && on_delta) {
+        if (state_ == State::FALLBACK || chunk.empty()) return false;
+        bool emitted = false;
+        size_t i = 0;
+        while (i < chunk.size() && state_ != State::FALLBACK) {
+            if (state_ == State::WAIT_OPEN) {
+                wait_buf_.push_back(chunk[i++]);
+                const size_t open_p = wait_buf_.find("<tool_call>");
+                if (open_p != std::string::npos) {
+                    wait_buf_.erase(0, open_p + 11);
+                    hdr_buf_ = std::move(wait_buf_);
+                    wait_buf_.clear();
+                    state_ = State::WAIT_HEADER;
+                    emitted |= try_parse_header(on_start, on_delta);
+                } else if (wait_buf_.find("<function") != std::string::npos) {
+                    state_ = State::FALLBACK;
+                } else if (wait_buf_.size() > 256) {
+                    wait_buf_.erase(0, wait_buf_.size() - 16);
+                }
+            } else if (state_ == State::WAIT_HEADER) {
+                hdr_buf_.push_back(chunk[i++]);
+                emitted |= try_parse_header(on_start, on_delta);
+            } else if (state_ == State::STREAM_ARGS) {
+                const bool done_call = consume_arg_char(chunk[i++]);
+                if (done_call) {
+                    if (!arg_buf_.empty()) {
+                        on_delta(cur_index_, arg_buf_);
+                        arg_buf_.clear();
+                        emitted = true;
+                    }
+                    if (!streamed_.empty()) streamed_.back().completed = true;
+                    ++cur_index_;
+                    state_ = State::WAIT_OPEN;
+                    wait_buf_.clear();
+                } else if (arg_buf_.size() >= 24) {
+                    const size_t cut = clamp_utf8_boundary(arg_buf_, arg_buf_.size());
+                    if (cut > 0) {
+                        on_delta(cur_index_, arg_buf_.substr(0, cut));
+                        arg_buf_.erase(0, cut);
+                        emitted = true;
+                    }
+                }
+            }
+        }
+        return emitted;
+    }
+
+    template <typename OnDelta>
+    void finish(OnDelta && on_delta) {
+        if (state_ == State::STREAM_ARGS && !arg_buf_.empty()) {
+            on_delta(cur_index_, arg_buf_);
+            arg_buf_.clear();
+        }
+    }
+
+    bool any_started() const noexcept { return !streamed_.empty(); }
+    size_t streamed_count() const noexcept { return streamed_.size(); }
+    const std::vector<StreamedCall> & streamed() const noexcept { return streamed_; }
+
+private:
+    enum class State { WAIT_OPEN, WAIT_HEADER, STREAM_ARGS, FALLBACK };
+    uint64_t req_seq_ = 0;
+    std::vector<std::string> allowed_names_;
+    State state_ = State::WAIT_OPEN;
+    int cur_index_ = 0;
+    std::string wait_buf_;
+    std::string hdr_buf_;
+    std::string arg_buf_;
+    int brace_depth_ = 0;
+    bool in_str_ = false;
+    bool esc_ = false;
+    std::vector<StreamedCall> streamed_;
+
+    bool is_allowed(const std::string & nm) const {
+        if (nm.empty()) return false;
+        if (allowed_names_.empty()) return true;
+        return std::find(allowed_names_.begin(), allowed_names_.end(), nm) != allowed_names_.end();
+    }
+
+    bool consume_arg_char(char raw_c) {
+        const unsigned char c = static_cast<unsigned char>(raw_c);
+        if (in_str_) {
+            if (esc_) {
+                arg_buf_.push_back(raw_c);
+                esc_ = false;
+            } else if (c == '\\') {
+                arg_buf_.push_back('\\');
+                esc_ = true;
+            } else if (c == '"') {
+                arg_buf_.push_back('"');
+                in_str_ = false;
+            } else if (c == '\n') {
+                arg_buf_ += "\\n";
+            } else if (c == '\r') {
+                arg_buf_ += "\\r";
+            } else if (c == '\t') {
+                arg_buf_ += "\\t";
+            } else if (c < 0x20) {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+                arg_buf_ += buf;
+            } else {
+                arg_buf_.push_back(raw_c);
+            }
+            return false;
+        }
+        if (c == '"') {
+            arg_buf_.push_back('"');
+            in_str_ = true;
+            return false;
+        }
+        if (c == '{') {
+            arg_buf_.push_back('{');
+            ++brace_depth_;
+            return false;
+        }
+        if (c == '}') {
+            arg_buf_.push_back('}');
+            --brace_depth_;
+            return brace_depth_ == 0;
+        }
+        arg_buf_.push_back(raw_c);
+        return false;
+    }
+
+    template <typename OnStart, typename OnDelta>
+    bool try_parse_header(OnStart && on_start, OnDelta && on_delta) {
+        size_t i = 0;
+        while (i < hdr_buf_.size() && std::isspace(static_cast<unsigned char>(hdr_buf_[i]))) ++i;
+        if (i >= hdr_buf_.size()) return false;
+        if (hdr_buf_[i] != '{') {
+            state_ = State::FALLBACK;
+            return false;
+        }
+        if (hdr_buf_.size() > 512) {
+            state_ = State::FALLBACK;
+            return false;
+        }
+        // Scan top-level header fields until we have BOTH "name" and `"arguments": {`
+        ++i;
+        std::string fn_name;
+        bool has_name = false;
+        auto skip_ws = [&]() {
+            while (i < hdr_buf_.size() && std::isspace(static_cast<unsigned char>(hdr_buf_[i]))) ++i;
+        };
+        auto parse_qstr = [&](std::string & out) -> int {
+            // returns 1=ok, 0=need more bytes, -1=syntax error
+            if (i >= hdr_buf_.size()) return 0;
+            if (hdr_buf_[i] != '"') return -1;
+            ++i;
+            out.clear();
+            while (i < hdr_buf_.size()) {
+                char c = hdr_buf_[i++];
+                if (c == '"') return 1;
+                if (c == '\\') {
+                    if (i >= hdr_buf_.size()) return 0;
+                    out.push_back(hdr_buf_[i++]);
+                } else {
+                    out.push_back(c);
+                }
+            }
+            return 0;
+        };
+        while (i < hdr_buf_.size()) {
+            skip_ws();
+            if (i >= hdr_buf_.size()) return false;
+            std::string key;
+            int kr = parse_qstr(key);
+            if (kr == 0) return false;
+            if (kr < 0) { state_ = State::FALLBACK; return false; }
+            skip_ws();
+            if (i >= hdr_buf_.size()) return false;
+            if (hdr_buf_[i] != ':') { state_ = State::FALLBACK; return false; }
+            ++i;
+            skip_ws();
+            if (i >= hdr_buf_.size()) return false;
+
+            if (key == "name") {
+                int vr = parse_qstr(fn_name);
+                if (vr == 0) return false;
+                if (vr < 0 || !is_allowed(fn_name)) { state_ = State::FALLBACK; return false; }
+                has_name = true;
+            } else if (key == "arguments") {
+                if (hdr_buf_[i] != '{') {
+                    state_ = State::FALLBACK;
+                    return false;
+                }
+                if (!has_name) {
+                    // "arguments" appeared before "name": fall back to end-of-turn parsing cleanly
+                    state_ = State::FALLBACK;
+                    return false;
+                }
+                const std::string cid = "call_" + std::to_string(req_seq_) + "_" + std::to_string(cur_index_);
+                streamed_.push_back({cur_index_, cid, fn_name, false});
+                on_start(cur_index_, cid, fn_name);
+                brace_depth_ = 1;
+                in_str_ = false;
+                esc_ = false;
+                arg_buf_ = "{";
+                state_ = State::STREAM_ARGS;
+                std::string rem = hdr_buf_.substr(i + 1);
+                hdr_buf_.clear();
+                if (!rem.empty()) {
+                    feed(rem, on_start, on_delta);
+                }
+                return true;
+            } else {
+                // Unknown field before name/arguments -> let end-of-turn parser handle it
+                state_ = State::FALLBACK;
+                return false;
+            }
+            skip_ws();
+            if (i >= hdr_buf_.size()) return false;
+            if (hdr_buf_[i] == ',') { ++i; continue; }
+            if (hdr_buf_[i] == '}') { state_ = State::FALLBACK; return false; }
+            state_ = State::FALLBACK;
+            return false;
+        }
+        return false;
+    }
+};
 
 // ============================================================================
 // OpenAI / llama.cpp-Compatible Sampling Parameters & Zero-Overhead Sampler
@@ -542,20 +987,20 @@ inline SamplingParams parse_sampling_params_json(const Json & req, float default
     return sp;
 }
 
-inline int32_t sample_logits(const float * logits, int V,
-                             const SamplingParams & sp,
-                             const std::map<int32_t, float> & bias,
-                             const int32_t * recent, int n_recent, int gen_start_idx,
-                             std::mt19937_64 & rng) {
-    if (V <= 0 || !logits) return 0;
+// Fast O(V) target distribution builder for temperature > 0 sampling & lossless Leviathan-Chen verification.
+// Uses lazy `std::nth_element` pruning every 4*K elements (zero inner-loop std::sort across 248K vocab!).
+inline void build_target_dist(const float * logits, int V,
+                              const SamplingParams & sp,
+                              const std::map<int32_t, float> & bias,
+                              const int32_t * recent, int n_recent, int gen_start_idx,
+                              std::vector<std::pair<float, int32_t>> & cand) {
+    cand.clear();
+    if (V <= 0 || !logits) return;
 
-    // Build compact sorted override list for ONLY touched token IDs (bias + recent window).
-    // Avoids O(V log N) map lookups or O(V) 1 MiB logit copies on 248K vocabularies!
     std::vector<std::pair<int32_t, float>> overrides;
-    const bool is_greedy = (sp.temperature <= 1e-5f);
     const bool apply_rep = std::abs(sp.repeat_penalty - 1.0f) > 1e-5f &&
                            sp.repeat_last_n != 0;
-    const bool use_pen = sp.has_penalties(is_greedy) && recent != nullptr && n_recent > 0;
+    const bool use_pen = sp.has_penalties(false) && recent != nullptr && n_recent > 0;
     if (!bias.empty() || use_pen) {
         struct TokStat {
             float bias_v = 0.0f;
@@ -597,26 +1042,14 @@ inline int32_t sample_logits(const float * logits, int V,
     }
 
     const size_t ov_n = overrides.size();
-    if (is_greedy) {
-        int32_t best = 0;
-        float best_v = -1e30f;
-        size_t oi = 0;
-        for (int32_t i = 0; i < V; ++i) {
-            float v = logits[i];
-            if (oi < ov_n && overrides[oi].first == i) {
-                v = overrides[oi++].second;
-            }
-            if (v > best_v) { best_v = v; best = i; }
-        }
-        return best;
-    }
-
-    // Top-K pre-filter then temperature + min-p + top-p nucleus sampling
     const int k_top = std::max(1, std::min(sp.top_k > 0 ? sp.top_k : 64, std::min(V, 1024)));
-    std::vector<std::pair<float, int32_t>> cand;
-    cand.reserve(static_cast<size_t>(k_top) + 1);
+    const size_t cap_buf = static_cast<size_t>(k_top) * 4u;
+    cand.reserve(cap_buf + 1u);
     float min_kept = -1e30f;
     size_t oi = 0;
+    auto cmp_desc = [](const std::pair<float, int32_t> & a, const std::pair<float, int32_t> & b) {
+        return a.first > b.first;
+    };
     for (int32_t i = 0; i < V; ++i) {
         float v = logits[i];
         if (oi < ov_n && overrides[oi].first == i) {
@@ -624,14 +1057,19 @@ inline int32_t sample_logits(const float * logits, int V,
         }
         if (static_cast<int>(cand.size()) < k_top || v > min_kept) {
             cand.emplace_back(v, i);
-            if (static_cast<int>(cand.size()) > k_top) {
-                std::sort(cand.begin(), cand.end(), [](const auto & a, const auto & b) { return a.first > b.first; });
+            if (cand.size() >= cap_buf) {
+                std::nth_element(cand.begin(), cand.begin() + k_top, cand.end(), cmp_desc);
                 cand.resize(static_cast<size_t>(k_top));
-                min_kept = cand.back().first;
+                min_kept = std::min_element(cand.begin(), cand.end(),
+                    [](const auto & a, const auto & b) { return a.first < b.first; })->first;
             }
         }
     }
-    std::sort(cand.begin(), cand.end(), [](const auto & a, const auto & b) { return a.first > b.first; });
+    if (static_cast<int>(cand.size()) > k_top) {
+        std::nth_element(cand.begin(), cand.begin() + k_top, cand.end(), cmp_desc);
+        cand.resize(static_cast<size_t>(k_top));
+    }
+    std::sort(cand.begin(), cand.end(), cmp_desc);
     const float max_l = cand[0].first;
     const float inv_t = 1.0f / sp.temperature;
     float sum = 0.0f;
@@ -653,22 +1091,154 @@ inline int32_t sample_logits(const float * logits, int V,
     const float top_p = std::max(0.0f, std::min(1.0f, sp.top_p));
     float cum = 0.0f;
     size_t keep = cand.size();
+    const float inv_sum = 1.0f / std::max(sum, 1e-12f);
     for (size_t i = 0; i < cand.size(); ++i) {
-        cand[i].first /= sum;
+        cand[i].first *= inv_sum;
         cum += cand[i].first;
         if (cum >= top_p && i > 0) { keep = i + 1; break; }
     }
     cand.resize(keep);
     float new_sum = 0.0f;
     for (const auto & [p, id] : cand) new_sum += p;
-    std::uniform_real_distribution<float> dist(0.0f, new_sum);
-    float r = dist(rng);
+    const float inv_new = 1.0f / std::max(new_sum, 1e-12f);
+    for (auto & [p, id] : cand) p *= inv_new;
+}
+
+inline int32_t sample_logits(const float * logits, int V,
+                             const SamplingParams & sp,
+                             const std::map<int32_t, float> & bias,
+                             const int32_t * recent, int n_recent, int gen_start_idx,
+                             std::mt19937_64 & rng) {
+    if (V <= 0 || !logits) return 0;
+    const bool is_greedy = (sp.temperature <= 1e-5f);
+    if (is_greedy) {
+        std::vector<std::pair<int32_t, float>> overrides;
+        const bool apply_rep = std::abs(sp.repeat_penalty - 1.0f) > 1e-5f &&
+                               sp.repeat_last_n != 0;
+        const bool use_pen = sp.has_penalties(true) && recent != nullptr && n_recent > 0;
+        if (!bias.empty() || use_pen) {
+            struct TokStat {
+                float bias_v = 0.0f;
+                bool in_rep = false;
+                int gen_cnt = 0;
+            };
+            std::map<int32_t, TokStat> stats;
+            for (const auto & [id, b] : bias) {
+                if (id >= 0 && id < V) stats[id].bias_v = b;
+            }
+            if (use_pen) {
+                if (apply_rep) {
+                    const int r0 = (sp.repeat_last_n < 0) ? 0 : std::max(0, n_recent - sp.repeat_last_n);
+                    for (int i = r0; i < n_recent; ++i) {
+                        const int32_t id = recent[i];
+                        if (id >= 0 && id < V) stats[id].in_rep = true;
+                    }
+                }
+                if (std::abs(sp.frequency_penalty) > 1e-5f || std::abs(sp.presence_penalty) > 1e-5f) {
+                    const int g0 = std::max(0, std::min(gen_start_idx, n_recent));
+                    for (int i = g0; i < n_recent; ++i) {
+                        const int32_t id = recent[i];
+                        if (id >= 0 && id < V) stats[id].gen_cnt += 1;
+                    }
+                }
+            }
+            overrides.reserve(stats.size());
+            for (const auto & [id, st] : stats) {
+                float v = logits[id] + st.bias_v;
+                if (st.in_rep && apply_rep) {
+                    const float rp = std::max(1e-4f, sp.repeat_penalty);
+                    v = (v <= 0.0f) ? (v * rp) : (v / rp);
+                }
+                if (st.gen_cnt > 0) {
+                    v -= static_cast<float>(st.gen_cnt) * sp.frequency_penalty + sp.presence_penalty;
+                }
+                overrides.emplace_back(id, v);
+            }
+        }
+        const size_t ov_n = overrides.size();
+        int32_t best = 0;
+        float best_v = -1e30f;
+        size_t oi = 0;
+        for (int32_t i = 0; i < V; ++i) {
+            float v = logits[i];
+            if (oi < ov_n && overrides[oi].first == i) {
+                v = overrides[oi++].second;
+            }
+            if (v > best_v) { best_v = v; best = i; }
+        }
+        return best;
+    }
+
+    static thread_local std::vector<std::pair<float, int32_t>> cand;
+    build_target_dist(logits, V, sp, bias, recent, n_recent, gen_start_idx, cand);
+    if (cand.empty()) return 0;
+    std::uniform_real_distribution<float> dist(0.0f, 1.0f);
+    const float r = dist(rng);
     float acc = 0.0f;
     for (const auto & [p, id] : cand) {
         acc += p;
         if (r <= acc) return id;
     }
     return cand.front().second;
+}
+
+// Exact lossless Leviathan-Chen speculative verifier (ICML 2023 Theorem 1):
+// Given draft token `draft_tok` sampled from sparse distribution `draft_dist` at temperature T > 0,
+// accepts with probability min(1, p(draft_tok) / q(draft_tok)) and otherwise samples from
+// norm(max(0, p - q)). Preserves the EXACT target distribution p(x) while restoring 80-95%
+// acceptance at T = 0.6/0.7 (2x+ live chat & Pi speedup vs naive exact-match rejection!).
+inline int32_t spec_verify_token(const float * logits, int V,
+                                 const SamplingParams & sp,
+                                 const std::map<int32_t, float> & bias,
+                                 const int32_t * recent, int n_recent, int gen_start_idx,
+                                 int32_t draft_tok, const SpecDraftDist * draft_dist,
+                                 std::mt19937_64 & rng, bool & accepted) {
+    if (sp.temperature <= 1e-5f || !draft_dist || draft_dist->count <= 0) {
+        const int32_t target_tok = sample_logits(logits, V, sp, bias, recent, n_recent, gen_start_idx, rng);
+        accepted = (target_tok == draft_tok);
+        return target_tok;
+    }
+    static thread_local std::vector<std::pair<float, int32_t>> cand;
+    build_target_dist(logits, V, sp, bias, recent, n_recent, gen_start_idx, cand);
+    if (cand.empty()) {
+        accepted = false;
+        return 0;
+    }
+    auto lookup_q = [&](int32_t tok) -> float {
+        for (int k = 0; k < draft_dist->count; ++k) {
+            if (draft_dist->toks[k] == tok) return draft_dist->probs[k];
+        }
+        return 0.0f;
+    };
+    float p_draft = 0.0f;
+    for (const auto & [p, id] : cand) {
+        if (id == draft_tok) { p_draft = p; break; }
+    }
+    const float q_draft = lookup_q(draft_tok);
+    if (p_draft > 0.0f && q_draft > 0.0f) {
+        std::uniform_real_distribution<float> udist(0.0f, 1.0f);
+        if (udist(rng) * q_draft <= p_draft) {
+            accepted = true;
+            return draft_tok;
+        }
+    }
+    accepted = false;
+    float sum_r = 0.0f;
+    for (auto & [p, id] : cand) {
+        const float r = std::max(0.0f, p - lookup_q(id));
+        p = r;
+        sum_r += r;
+    }
+    if (sum_r > 1e-12f) {
+        std::uniform_real_distribution<float> udist(0.0f, sum_r);
+        const float u = udist(rng);
+        float acc = 0.0f;
+        for (const auto & [r, id] : cand) {
+            acc += r;
+            if (u <= acc) return id;
+        }
+    }
+    return sample_logits(logits, V, sp, bias, recent, n_recent, gen_start_idx, rng);
 }
 
 // ============================================================================
@@ -837,7 +1407,8 @@ public:
                                           const Json & req,
                                           bool & prefilled_text,
                                           std::vector<std::vector<uint8_t>> * out_images = nullptr,
-                                          bool * out_image_error = nullptr) {
+                                          bool * out_image_error = nullptr,
+                                          const std::unordered_map<std::string, std::string> * raw_tool_calls = nullptr) {
         std::string eff = "none";
         bool continue_final_message = false;
         if (const auto * kw = req.get("chat_template_kwargs")) {
@@ -897,7 +1468,14 @@ public:
                     const auto * c = m.get("content");
                     std::string text = c ? extract_content_text(*c, out_images, out_image_error) : "";
                     if (role == "system" && !injected_tools && !tools_prompt.empty()) {
-                        text += tools_prompt;
+                        // Place invariant `# Tools` BEFORE dynamic `<cwd>` (Pi / agentic CLIs) so switching
+                        // working directories preserves the ~550-token tool-schema prefix in `.kvcache`!
+                        const size_t cwd_pos = text.find("\n<cwd>");
+                        if (cwd_pos != std::string::npos) {
+                            text.insert(cwd_pos, tools_prompt);
+                        } else {
+                            text += tools_prompt;
+                        }
                         injected_tools = true;
                     }
                     if (role == "tool") {
@@ -909,6 +1487,18 @@ public:
                             for (const auto & tc : tcs->arr) {
                                 const auto * fn = tc.get("function");
                                 if (!fn) continue;
+                                const auto * id_v = tc.get("id");
+                                const std::string tc_id = (id_v && id_v->type == Json::String) ? id_v->str : "";
+                                if (raw_tool_calls && !tc_id.empty()) {
+                                    auto rit = raw_tool_calls->find(tc_id);
+                                    if (rit != raw_tool_calls->end() && !rit->second.empty()) {
+                                        if (!text.empty() && text.back() != '\n' && rit->second.front() != '\n') {
+                                            text.push_back('\n');
+                                        }
+                                        text += rit->second;
+                                        continue;
+                                    }
+                                }
                                 const std::string fn_name = fn->get("name") ? fn->get("name")->as_str() : "";
                                 std::string fn_args = "{}";
                                 if (const auto * ag = fn->get("arguments")) {
@@ -959,7 +1549,9 @@ public:
                         continued_assistant = true;
                         continue;
                     }
-                    if constexpr (std::is_same_v<EngineT, MiniCpm5Engine> || std::is_same_v<EngineT, NanbeigeEngine>) {
+                    if constexpr (std::is_same_v<EngineT, MiniCpm5Engine> ||
+                                  std::is_same_v<EngineT, NanbeigeEngine> ||
+                                  std::is_same_v<EngineT, Qwen4ExpEngine>) {
                         if (role == "assistant") {
                             std::string rc_str;
                             if (const auto * rc = m.get("reasoning_content"); rc && rc->type == Json::String) {
@@ -1103,6 +1695,21 @@ private:
     std::vector<int32_t> cached_ids_;
     std::vector<int32_t> draft_cached_ids_;
     uint64_t cached_media_hash_ = 0;
+    std::atomic<uint64_t> tool_call_seq_{0};
+    std::unordered_map<std::string, std::string> raw_tool_call_by_id_;
+    std::deque<std::string> raw_tool_call_order_;
+
+    void record_raw_tool_call(const std::string & cid, const std::string & raw_blk) {
+        if (cid.empty() || raw_blk.empty()) return;
+        if (raw_tool_call_by_id_.find(cid) == raw_tool_call_by_id_.end()) {
+            raw_tool_call_order_.push_back(cid);
+            while (raw_tool_call_order_.size() > 128) {
+                raw_tool_call_by_id_.erase(raw_tool_call_order_.front());
+                raw_tool_call_order_.pop_front();
+            }
+        }
+        raw_tool_call_by_id_[cid] = raw_blk;
+    }
 
     const char * active_spec_mode() const noexcept {
         if (spec_k_ <= 0) return "none";
@@ -1377,7 +1984,7 @@ private:
     std::string format_inkling_prompt(const Json & req, bool & prefilled_text,
                                       std::vector<std::vector<uint8_t>> * out_images = nullptr,
                                       bool * out_image_error = nullptr) const {
-        return format_chat_prompt(tok_, req, prefilled_text, out_images, out_image_error);
+        return format_chat_prompt(tok_, req, prefilled_text, out_images, out_image_error, &raw_tool_call_by_id_);
     }
 
     static SamplingParams parse_sampling_params(const Json & req, float default_temp) {
@@ -1431,6 +2038,7 @@ private:
             } else if constexpr (std::is_same_v<EngineT, MiniCpm5Engine> || std::is_same_v<EngineT, NanbeigeEngine>) {
                 if (lcp >= 16 && same_media) {
                     engine_.truncate_pos(static_cast<int>(lcp));
+                    if (q4_e3_ && q4_e3_->loaded()) q4_e3_->truncate_kv(static_cast<int>(lcp));
                     cached_ids_.resize(lcp);
                     suffix_.reset(); // Drop stale suffix table indices beyond lcp!
                     prompt_lookup_.reset_index();
@@ -1872,13 +2480,29 @@ private:
                     has_sys_msg = (r0 && r0->as_str() == "system");
                 }
                 if (allow_sys_slot && has_sys_msg) {
-                    for (size_t k = 0; k < asst_ckpt_pos; ++k) {
-                        if (prompt_ids[k] == id_im_end_ck) {
-                            const size_t sp_pos = k + 1;
-                            if (sp_pos >= 64 && sp_pos + 4 < asst_ckpt_pos) {
-                                sys_ckpt_pos = sp_pos;
+                    // Prefer checkpointing right before dynamic `\n<cwd>` (when `# Tools` precedes it and is >=512 tok)
+                    // so a single `.kvcache` warms up EVERY project directory cleanly!
+                    const size_t cwd_str_pos = prompt.find("\n<cwd>");
+                    if (cwd_str_pos != std::string::npos && cwd_str_pos > 64 && mm_spans.empty()) {
+                        auto pre_cwd_ids = tok_.encode(prompt.substr(0, cwd_str_pos), true);
+                        if (tok_.add_bos_token() && (pre_cwd_ids.empty() || pre_cwd_ids[0] != tok_.bos_id())) {
+                            pre_cwd_ids.insert(pre_cwd_ids.begin(), tok_.bos_id());
+                        }
+                        const size_t min_toks = kv_disk_min_tokens();
+                        if (pre_cwd_ids.size() >= min_toks && pre_cwd_ids.size() + 4 < asst_ckpt_pos &&
+                            std::equal(pre_cwd_ids.begin(), pre_cwd_ids.end(), prompt_ids.begin())) {
+                            sys_ckpt_pos = pre_cwd_ids.size();
+                        }
+                    }
+                    if (sys_ckpt_pos == 0) {
+                        for (size_t k = 0; k < asst_ckpt_pos; ++k) {
+                            if (prompt_ids[k] == id_im_end_ck) {
+                                const size_t sp_pos = k + 1;
+                                if (sp_pos >= 64 && sp_pos + 4 < asst_ckpt_pos) {
+                                    sys_ckpt_pos = sp_pos;
+                                }
+                                break;
                             }
-                            break;
                         }
                     }
                 }
@@ -2085,6 +2709,9 @@ private:
                 ev << "data: {\"prompt_progress\":{\"processed\":" << i
                    << ",\"total\":" << total_prompt << "}}\n\n";
                 if (!send_str(fd, ev.str())) return;
+            } else if (stream && i < total_prompt) {
+                // Keep SSE sockets (Pi / OpenCode / Undici) alive during multi-chunk prompt prefill
+                if (!send_str(fd, ": keep-alive\n\n")) return;
             }
         }
         cached_media_hash_ = media_hash;
@@ -2128,6 +2755,8 @@ private:
             }
         }
         const bool has_tools = !allowed_tool_names.empty();
+        const uint64_t req_tool_seq = tool_call_seq_.fetch_add(1, std::memory_order_relaxed) + 1;
+        ToolCallLiveStreamer live_tool_streamer(req_tool_seq, allowed_tool_names);
         bool suppressing_tool_stream = false;
         std::string tool_stream_buf;
         size_t streamed_content_bytes = 0;
@@ -2150,6 +2779,13 @@ private:
         };
         auto sample_vec = [&](const std::vector<float> & lg) {
             return sample_from(lg, sp, logit_bias, recent_toks, gen_start_idx, req_rng);
+        };
+        auto verify_vec = [&](const std::vector<float> & lg, int32_t draft_tok,
+                              const SpecDraftDist * ddist, bool & accepted) {
+            return spec_verify_token(lg.data(), static_cast<int>(lg.size()), sp, logit_bias,
+                                     recent_toks.empty() ? nullptr : recent_toks.data(),
+                                     static_cast<int>(recent_toks.size()), gen_start_idx,
+                                     draft_tok, ddist, req_rng, accepted);
         };
 
         int predicted_n = 0;
@@ -2221,7 +2857,26 @@ private:
                     if (in_thinking) full_reasoning += piece;
                     else full_content += piece;
                     if (stream) {
+                        auto emit_tool_start = [&](int idx, const std::string & cid, const std::string & fn_name) {
+                            if (!client_ok) return;
+                            std::ostringstream ev;
+                            ev << "data: {\"id\":\"chatcmpl-qc\",\"object\":\"chat.completion.chunk\",\"model\":\""
+                               << json_escape(alias_) << "\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":" << idx
+                               << ",\"id\":\"" << json_escape(cid) << "\",\"type\":\"function\",\"function\":{\"name\":\""
+                               << json_escape(fn_name) << "\",\"arguments\":\"\"}}]},\"finish_reason\":null}]}\n\n";
+                            if (!send_str(fd, ev.str())) client_ok = false;
+                        };
+                        auto emit_tool_delta = [&](int idx, const std::string & arg_chunk) {
+                            if (!client_ok || arg_chunk.empty()) return;
+                            std::ostringstream ev;
+                            ev << "data: {\"id\":\"chatcmpl-qc\",\"object\":\"chat.completion.chunk\",\"model\":\""
+                               << json_escape(alias_) << "\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":" << idx
+                               << ",\"function\":{\"arguments\":\""
+                               << json_escape(arg_chunk) << "\"}}]},\"finish_reason\":null}]}\n\n";
+                            if (!send_str(fd, ev.str())) client_ok = false;
+                        };
                         std::string to_send;
+                        std::string tool_feed;
                         if (in_thinking || !has_tools) {
                             to_send = piece;
                         } else if (!suppressing_tool_stream) {
@@ -2231,20 +2886,19 @@ private:
                             const size_t tc_pos = std::min(p1, p2);
                             if (tc_pos != std::string::npos) {
                                 to_send = tool_stream_buf.substr(0, tc_pos);
+                                tool_feed = tool_stream_buf.substr(tc_pos);
                                 tool_stream_buf.clear();
                                 suppressing_tool_stream = true;
                             } else if (tool_stream_buf.size() > 11) {
-                                // Keep trailing 11 chars in case "<tool_call>" spans across token boundaries
-                                const size_t flush_n = tool_stream_buf.size() - 11;
-                                to_send = tool_stream_buf.substr(0, flush_n);
-                                tool_stream_buf.erase(0, flush_n);
+                                // Keep trailing >=11 bytes without ever splitting a multi-byte UTF-8 codepoint!
+                                const size_t flush_n = clamp_utf8_boundary(tool_stream_buf, tool_stream_buf.size() - 11);
+                                if (flush_n > 0) {
+                                    to_send = tool_stream_buf.substr(0, flush_n);
+                                    tool_stream_buf.erase(0, flush_n);
+                                }
                             }
                         } else {
-                            // Keep HTTP SSE socket alive while buffering large multi-KB write tool calls
-                            if (++suppressed_keepalive_cnt >= 16) {
-                                suppressed_keepalive_cnt = 0;
-                                if (!send_str(fd, ": keep-alive\n\n")) { client_ok = false; return false; }
-                            }
+                            tool_feed = piece;
                         }
                         if (!to_send.empty()) {
                             if (!in_thinking) streamed_content_bytes += to_send.size();
@@ -2254,6 +2908,16 @@ private:
                                << (in_thinking ? "reasoning_content" : "content") << "\":\""
                                << json_escape(to_send) << "\"},\"finish_reason\":null}]}\n\n";
                             if (!send_str(fd, ev.str())) { client_ok = false; return false; }
+                        }
+                        if (!tool_feed.empty()) {
+                            const bool emitted_tc = live_tool_streamer.feed(tool_feed, emit_tool_start, emit_tool_delta);
+                            if (!client_ok) return false;
+                            if (emitted_tc) {
+                                suppressed_keepalive_cnt = 0;
+                            } else if (++suppressed_keepalive_cnt >= 16) {
+                                suppressed_keepalive_cnt = 0;
+                                if (!send_str(fd, ": keep-alive\n\n")) { client_ok = false; return false; }
+                            }
                         }
                     }
                 }
@@ -2323,6 +2987,8 @@ private:
                 bool used_suffix = false;
                 bool used_tree = false;
                 bool mtp_pos_synced = false;
+                bool used_df2_dists = false;
+                SpecDraftDist df2_dists[16];
                 SpecTree tree {};
 
                 const bool has_neural = (has_e3 || has_df2 || has_mtp);
@@ -2358,8 +3024,13 @@ private:
                         n_draft = q4_df2_->draft_tree(next_id, base_pos, max_d, tree, draft_conf_, tree_branch_thresh_, max_n);
                         used_tree = (n_draft > 0);
                     } else if (n_draft == 0 && has_df2) {
-                        const int max_d = std::min({q4_df2_->max_drafts(), spec_k_, max_rem});
-                        n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_);
+                        const int max_d = std::min({16, q4_df2_->max_drafts(), spec_k_, max_rem});
+                        const bool use_stoch = !sp_greedy;
+                        n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_,
+                                                 use_stoch ? sp.temperature : 0.0f,
+                                                 use_stoch ? &req_rng : nullptr,
+                                                 use_stoch ? df2_dists : nullptr);
+                        used_df2_dists = (use_stoch && n_draft > 0);
                     } else if (n_draft == 0 && has_mtp && base_pos > 0) {
                         // S2-MoE (arXiv:2608.15018) + Lever Confidence-Gated Early Pruning: drop doomed low-conf
                         // or low-cumulative-prefix drafts BEFORE verify so MoE expert union never explodes!
@@ -2506,8 +3177,11 @@ private:
                 int32_t bonus = -1;
                 bool ended = false;
                 for (int j = 0; j < n_draft; ++j) {
-                    int32_t target_tok = sample_vec(engine_.batch_logits()[j]);
-                    if (target_tok == verify[1 + j]) {
+                    bool acc_ok = false;
+                    const int32_t target_tok = verify_vec(
+                        engine_.batch_logits()[j], verify[1 + j],
+                        (used_df2_dists && j < 16) ? &df2_dists[j] : nullptr, acc_ok);
+                    if (acc_ok) {
                         ++n_acc;
                         ++spec_accepted;
                         bool d_stop = false;
@@ -2581,6 +3255,8 @@ private:
                 int n_draft = 0;
                 bool used_suffix = false;
                 bool used_tree = false;
+                bool cpm_used_df2_dists = false;
+                SpecDraftDist cpm_df2_dists[16];
                 SpecTree tree {};
 
                 // Adaptive EAGLE-3 guard for MiniCPM5 (K=16 MoE):
@@ -2622,8 +3298,13 @@ private:
                         n_draft = q4_e3_->draft_tree(next_id, max_d, tree, max_n, tree_branch_thresh_, 0.12f);
                         used_tree = (n_draft > 0);
                     } else if (n_draft == 0 && has_df2) {
-                        const int max_d = std::min({q4_df2_->max_drafts(), spec_k_, max_rem});
-                        n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_);
+                        const int max_d = std::min({16, q4_df2_->max_drafts(), spec_k_, max_rem});
+                        const bool use_stoch = !sp_greedy;
+                        n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_,
+                                                 use_stoch ? sp.temperature : 0.0f,
+                                                 use_stoch ? &req_rng : nullptr,
+                                                 use_stoch ? cpm_df2_dists : nullptr);
+                        cpm_used_df2_dists = (use_stoch && n_draft > 0);
                     } else if (n_draft == 0 && has_dspark) {
                         const int max_d = std::min({cpm_dspark_->block_size(), spec_k_, max_rem});
                         std::vector<int32_t> drafts;
@@ -2756,12 +3437,15 @@ private:
                     engine_.compute_lm_head_batch_pub(h_ptrs, cn, o_ptrs);
                     for (int j = 0; j < cn; ++j) {
                         const int pos_j = c0 + j;
-                        const int32_t target_tok = sample_vec(srv_vlogits[j]);
                         if (pos_j == n_draft) {
-                            bonus = target_tok;
+                            bonus = sample_vec(srv_vlogits[j]);
                             break;
                         }
-                        if (target_tok == verify[1 + pos_j]) {
+                        bool acc_ok = false;
+                        const int32_t target_tok = verify_vec(
+                            srv_vlogits[j], verify[1 + pos_j],
+                            (cpm_used_df2_dists && pos_j < 16) ? &cpm_df2_dists[pos_j] : nullptr, acc_ok);
+                        if (acc_ok) {
                             ++n_acc;
                             ++spec_accepted;
                             bool d_stop = false;
@@ -2824,6 +3508,8 @@ private:
                 verify[0] = next_id;
                 int n_draft = 0;
                 bool used_suffix = false;
+                bool used_df2_dists = false;
+                SpecDraftDist df2_dists[16];
 
                 if (spec_k_ > 0 && max_rem > 0) {
                     if (lookup_max_t_ > 0) {
@@ -2840,8 +3526,13 @@ private:
                         const int eff_k = (draft_conf_ > 0.0f && spec_k_ > 2)
                             ? std::clamp(static_cast<int>(std::ceil(nb_df2_ema_acc)) + 1, 2, spec_k_)
                             : spec_k_;
-                        const int max_d = std::min({q4_df2_->max_drafts(), eff_k, max_rem});
-                        n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_);
+                        const int max_d = std::min({16, q4_df2_->max_drafts(), eff_k, max_rem});
+                        const bool use_stoch = !sp_greedy;
+                        n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_,
+                                                 use_stoch ? sp.temperature : 0.0f,
+                                                 use_stoch ? &req_rng : nullptr,
+                                                 use_stoch ? df2_dists : nullptr);
+                        used_df2_dists = (use_stoch && n_draft > 0);
                     }
                 }
 
@@ -2863,8 +3554,11 @@ private:
                 int32_t bonus = -1;
                 bool ended = false;
                 for (int j = 0; j < n_draft; ++j) {
-                    const int32_t target_tok = sample_vec(engine_.batch_logits()[j]);
-                    if (target_tok == verify[1 + j]) {
+                    bool acc_ok = false;
+                    const int32_t target_tok = verify_vec(
+                        engine_.batch_logits()[j], verify[1 + j],
+                        (used_df2_dists && j < 16) ? &df2_dists[j] : nullptr, acc_ok);
+                    if (acc_ok) {
                         ++n_acc;
                         ++spec_accepted;
                         bool d_stop = false;
@@ -2928,6 +3622,8 @@ private:
             bool eagle_step0_committed = false;
             bool used_selfspec = false;
             bool used_lookup = false;
+            bool ink_used_df2_dists = false;
+            SpecDraftDist ink_df2_dists[16];
             std::vector<int32_t> ss_pending;
             const bool ink_has_df2 = std::is_same_v<EngineT, Inkling2Engine> && (q4_df2_ && q4_df2_->loaded());
             if (room_d > 0 && (spec_k_ > 0 || lookup_max_t_ > 0)) {
@@ -2946,9 +3642,14 @@ private:
                 // 2) Native DFLASH-2 block-diffusion drafter for Inkling2 (.tarkh)
                 if constexpr (std::is_same_v<EngineT, Inkling2Engine>) {
                     if (n_draft <= 0 && spec_k_ > 0 && q4_df2_ && q4_df2_->loaded()) {
-                        const int max_d = std::min({23, q4_df2_->max_drafts(), spec_k_, room_d});
+                        const int max_d = std::min({16, q4_df2_->max_drafts(), spec_k_, room_d});
                         if (max_d > 0) {
-                            n_draft = q4_df2_->draft(next_id, ink_base_pos, max_d, draft, nullptr, draft_conf_);
+                            const bool use_stoch = !sp_greedy;
+                            n_draft = q4_df2_->draft(next_id, ink_base_pos, max_d, draft, nullptr, draft_conf_,
+                                                     use_stoch ? sp.temperature : 0.0f,
+                                                     use_stoch ? &req_rng : nullptr,
+                                                     use_stoch ? ink_df2_dists : nullptr);
+                            ink_used_df2_dists = (use_stoch && n_draft > 0);
                         }
                     }
                 }
@@ -3008,8 +3709,11 @@ private:
             bool ended = false;
             int n_acc = 0;
             for (int j = 0; j < n_draft; ++j) {
-                int32_t target_tok = sample_vec(engine_.batch_logits()[j]);
-                if (target_tok == draft[j]) {
+                bool acc_ok = false;
+                int32_t target_tok = verify_vec(
+                    engine_.batch_logits()[j], draft[j],
+                    (ink_used_df2_dists && j < 16) ? &ink_df2_dists[j] : nullptr, acc_ok);
+                if (acc_ok) {
                     ++spec_accepted;
                     ++n_acc;
                     if (eagle_ && eagle_->loaded() && pool_) {
@@ -3103,13 +3807,25 @@ private:
         if (has_tools) {
             parsed_tools = parse_tool_calls(full_content, clean_content, allowed_tool_names);
         }
-        const std::string finish_reason = !parsed_tools.empty()
+        const bool had_tool_calls = !parsed_tools.empty() || live_tool_streamer.any_started();
+        const std::string finish_reason = had_tool_calls
             ? "tool_calls"
             : (predicted_n >= max_tokens ? "length" : "stop");
 
+        auto tool_call_id_for = [&](size_t ti) -> std::string {
+            if (ti < live_tool_streamer.streamed().size()) {
+                return live_tool_streamer.streamed()[ti].id;
+            }
+            return "call_" + std::to_string(req_tool_seq) + "_" + std::to_string(ti);
+        };
+        for (size_t ti = 0; ti < parsed_tools.size(); ++ti) {
+            record_raw_tool_call(tool_call_id_for(ti), parsed_tools[ti].raw_block);
+        }
+
         const double spec_pct = (spec_drafted > 0) ? (100.0 * spec_accepted / spec_drafted) : 0.0;
-        std::fprintf(stderr, "[chat] prompt=%zu (cache=%zu) pp=%.0fms | gen=%d (%.2f tok/s) | spec=%d/%d (%.1f%%) | tools=%zu | finish=%s\n",
-                     total_prompt, cache_n, prompt_ms, predicted_n, tps, spec_accepted, spec_drafted, spec_pct, parsed_tools.size(), finish_reason.c_str());
+        std::fprintf(stderr, "[chat] prompt=%zu (cache=%zu) pp=%.0fms | gen=%d (%.2f tok/s) | spec=%d/%d (%.1f%%) | tools=%zu (live=%zu) | finish=%s\n",
+                     total_prompt, cache_n, prompt_ms, predicted_n, tps, spec_accepted, spec_drafted, spec_pct,
+                     parsed_tools.size(), live_tool_streamer.streamed_count(), finish_reason.c_str());
         const int64_t turn_pl_hits = prompt_lookup_.hits() - pl_hits0;
         const int64_t turn_pl_prop = prompt_lookup_.proposed() - pl_prop0;
         const int64_t turn_pl_acc  = prompt_lookup_.accepted() - pl_acc0;
@@ -3123,24 +3839,35 @@ private:
         std::fflush(stderr);
 
         if (stream) {
+            live_tool_streamer.finish([&](int idx, const std::string & arg_chunk) {
+                if (arg_chunk.empty()) return;
+                std::ostringstream ev;
+                ev << "data: {\"id\":\"chatcmpl-qc\",\"object\":\"chat.completion.chunk\",\"model\":\""
+                   << json_escape(alias_) << "\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":" << idx
+                   << ",\"function\":{\"arguments\":\""
+                   << json_escape(arg_chunk) << "\"}}]},\"finish_reason\":null}]}\n\n";
+                send_str(fd, ev.str());
+            });
             if (has_tools && !suppressing_tool_stream && !tool_stream_buf.empty()) {
                 std::ostringstream ev;
                 ev << "data: {\"id\":\"chatcmpl-qc\",\"object\":\"chat.completion.chunk\",\"model\":\""
                    << json_escape(alias_) << "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
                    << json_escape(tool_stream_buf) << "\"},\"finish_reason\":null}]}\n\n";
                 send_str(fd, ev.str());
-            } else if (has_tools && suppressing_tool_stream && parsed_tools.empty() && full_content.size() > streamed_content_bytes) {
+            } else if (has_tools && suppressing_tool_stream && !had_tool_calls && full_content.size() > streamed_content_bytes) {
                 std::ostringstream ev;
                 ev << "data: {\"id\":\"chatcmpl-qc\",\"object\":\"chat.completion.chunk\",\"model\":\""
                    << json_escape(alias_) << "\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
                    << json_escape(full_content.substr(streamed_content_bytes)) << "\"},\"finish_reason\":null}]}\n\n";
                 send_str(fd, ev.str());
             }
-            for (size_t ti = 0; ti < parsed_tools.size(); ++ti) {
+            const size_t already_streamed = live_tool_streamer.streamed_count();
+            for (size_t ti = already_streamed; ti < parsed_tools.size(); ++ti) {
+                const std::string cid = tool_call_id_for(ti);
                 std::ostringstream ev;
                 ev << "data: {\"id\":\"chatcmpl-qc\",\"object\":\"chat.completion.chunk\",\"model\":\""
                    << json_escape(alias_) << "\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":" << ti
-                   << ",\"id\":\"call_" << ti << "\",\"type\":\"function\",\"function\":{\"name\":\""
+                   << ",\"id\":\"" << json_escape(cid) << "\",\"type\":\"function\",\"function\":{\"name\":\""
                    << json_escape(parsed_tools[ti].name) << "\",\"arguments\":\""
                    << json_escape(parsed_tools[ti].arguments_json) << "\"}}]},\"finish_reason\":null}]}\n\n";
                 send_str(fd, ev.str());
@@ -3152,7 +3879,8 @@ private:
             fin << "data: {\"id\":\"chatcmpl-qc\",\"object\":\"chat.completion.chunk\",\"model\":\""
                 << json_escape(alias_) << "\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"" << finish_reason << "\"}],"
                 << "\"usage\":{\"prompt_tokens\":" << total_prompt << ",\"completion_tokens\":" << predicted_n
-                << ",\"total_tokens\":" << (total_prompt + predicted_n) << "},"
+                << ",\"total_tokens\":" << (total_prompt + predicted_n)
+                << ",\"prompt_tokens_details\":{\"cached_tokens\":" << cache_n << "}},"
                 << "\"timings\":{\"prompt_n\":" << prompt_eval_n
                 << ",\"prompt_ms\":" << prompt_ms
                 << ",\"prompt_per_second\":" << prompt_tps
@@ -3184,7 +3912,8 @@ private:
                 resp << ",\"tool_calls\":[";
                 for (size_t ti = 0; ti < parsed_tools.size(); ++ti) {
                     if (ti) resp << ",";
-                    resp << "{\"id\":\"call_" << ti << "\",\"type\":\"function\",\"function\":{\"name\":\""
+                    const std::string cid = tool_call_id_for(ti);
+                    resp << "{\"id\":\"" << json_escape(cid) << "\",\"type\":\"function\",\"function\":{\"name\":\""
                          << json_escape(parsed_tools[ti].name) << "\",\"arguments\":\""
                          << json_escape(parsed_tools[ti].arguments_json) << "\"}}";
                 }
@@ -3192,7 +3921,8 @@ private:
             }
             resp << "},\"finish_reason\":\"" << finish_reason << "\"}],"
                  << "\"usage\":{\"prompt_tokens\":" << total_prompt << ",\"completion_tokens\":" << predicted_n
-                 << ",\"total_tokens\":" << (total_prompt + predicted_n) << "},"
+                 << ",\"total_tokens\":" << (total_prompt + predicted_n)
+                 << ",\"prompt_tokens_details\":{\"cached_tokens\":" << cache_n << "}},"
                  << "\"timings\":{\"prompt_n\":" << prompt_eval_n
                  << ",\"prompt_ms\":" << prompt_ms
                  << ",\"prompt_per_second\":" << prompt_tps

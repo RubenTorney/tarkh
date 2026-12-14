@@ -281,15 +281,16 @@ class QuantaMarkdownView extends StatelessWidget {
         ),
       );
 
+  static final RegExp _inlinePattern = RegExp(
+    r'(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\(https?://[^\s)]+\))',
+  );
+
   TextSpan _parseInline(String line, BuildContext context) {
     final qc = Theme.of(context).extension<QuantaColors>()!;
     final spans = <InlineSpan>[];
-    final pattern = RegExp(
-      r'(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\(https?://[^\s)]+\))',
-    );
     var cursor = 0;
 
-    for (final match in pattern.allMatches(line)) {
+    for (final match in _inlinePattern.allMatches(line)) {
       if (match.start > cursor) {
         spans.add(TextSpan(text: line.substring(cursor, match.start)));
       }
@@ -494,6 +495,8 @@ class _StreamingParagraphState extends State<_StreamingParagraph>
     final tail = full.substring(splitAt);
     final baseColor = widget.baseStyle?.color ??
         Theme.of(context).colorScheme.onSurface;
+    // Build prefix inline spans ONCE per chunk (not on every 120 Hz animation tick!).
+    final prefixSpan = prefix.isNotEmpty ? widget.inlineBuilder(prefix) : null;
 
     return AnimatedBuilder(
       animation: _ctrl,
@@ -502,7 +505,7 @@ class _StreamingParagraphState extends State<_StreamingParagraph>
         return Text.rich(
           TextSpan(
             children: [
-              if (prefix.isNotEmpty) widget.inlineBuilder(prefix),
+              ?prefixSpan,
               TextSpan(
                 text: tail,
                 style: TextStyle(color: baseColor.withValues(alpha: alpha)),
@@ -716,15 +719,25 @@ class _CodeCardState extends State<_CodeCard> {
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.all(14),
-              child: SelectableText(
-                widget.code,
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 12.7,
-                  height: 1.5,
-                  color: qc.codeText,
-                ),
-              ),
+              child: widget.isStreaming
+                  ? Text(
+                      widget.code,
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12.7,
+                        height: 1.5,
+                        color: qc.codeText,
+                      ),
+                    )
+                  : SelectableText(
+                      widget.code,
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12.7,
+                        height: 1.5,
+                        color: qc.codeText,
+                      ),
+                    ),
             ),
           ],
         ),
@@ -773,6 +786,12 @@ class _ParagraphBlock extends _Block {
   final String text;
 }
 
+final RegExp _mdRuleRe = RegExp(r'^\s*([-*_])\1{2,}\s*$');
+final RegExp _mdHeadingRe = RegExp(r'^(#{1,4})\s+(.+)$');
+final RegExp _mdUlRe = RegExp(r'^\s*[-*]\s+');
+final RegExp _mdOlRe = RegExp(r'^\s*\d+\.\s+');
+final RegExp _mdTableSepRe = RegExp(r'^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$');
+
 List<_Block> _parseBlocks(String markdown) {
   final lines = markdown.replaceAll('\r\n', '\n').split('\n');
   final blocks = <_Block>[];
@@ -796,13 +815,13 @@ List<_Block> _parseBlocks(String markdown) {
       continue;
     }
 
-    if (RegExp(r'^\s*([-*_])\1{2,}\s*$').hasMatch(line)) {
+    if (_mdRuleRe.hasMatch(line)) {
       blocks.add(_RuleBlock());
       i++;
       continue;
     }
 
-    final headingMatch = RegExp(r'^(#{1,4})\s+(.+)$').firstMatch(line);
+    final headingMatch = _mdHeadingRe.firstMatch(line);
     if (headingMatch != null) {
       blocks.add(
         _HeadingBlock(headingMatch.group(1)!.length, headingMatch.group(2)!),
@@ -821,20 +840,20 @@ List<_Block> _parseBlocks(String markdown) {
       continue;
     }
 
-    if (RegExp(r'^\s*[-*]\s+').hasMatch(line)) {
+    if (_mdUlRe.hasMatch(line)) {
       final items = <String>[];
-      while (i < lines.length && RegExp(r'^\s*[-*]\s+').hasMatch(lines[i])) {
-        items.add(lines[i].replaceFirst(RegExp(r'^\s*[-*]\s+'), ''));
+      while (i < lines.length && _mdUlRe.hasMatch(lines[i])) {
+        items.add(lines[i].replaceFirst(_mdUlRe, ''));
         i++;
       }
       blocks.add(_ListBlock(items, ordered: false));
       continue;
     }
 
-    if (RegExp(r'^\s*\d+\.\s+').hasMatch(line)) {
+    if (_mdOlRe.hasMatch(line)) {
       final items = <String>[];
-      while (i < lines.length && RegExp(r'^\s*\d+\.\s+').hasMatch(lines[i])) {
-        items.add(lines[i].replaceFirst(RegExp(r'^\s*\d+\.\s+'), ''));
+      while (i < lines.length && _mdOlRe.hasMatch(lines[i])) {
+        items.add(lines[i].replaceFirst(_mdOlRe, ''));
         i++;
       }
       blocks.add(_ListBlock(items, ordered: true));
@@ -843,8 +862,7 @@ List<_Block> _parseBlocks(String markdown) {
 
     if (line.contains('|') &&
         i + 1 < lines.length &&
-        RegExp(r'^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$')
-            .hasMatch(lines[i + 1])) {
+        _mdTableSepRe.hasMatch(lines[i + 1])) {
       final headers = _splitTableRow(line);
       i += 2;
       final rows = <List<String>>[];
@@ -868,11 +886,11 @@ List<_Block> _parseBlocks(String markdown) {
     while (i < lines.length &&
         lines[i].trim().isNotEmpty &&
         !lines[i].trimLeft().startsWith('```') &&
-        !RegExp(r'^(#{1,4})\s+').hasMatch(lines[i]) &&
-        !RegExp(r'^\s*([-*_])\1{2,}\s*$').hasMatch(lines[i]) &&
+        !_mdHeadingRe.hasMatch(lines[i]) &&
+        !_mdRuleRe.hasMatch(lines[i]) &&
         !lines[i].startsWith('> ') &&
-        !RegExp(r'^\s*[-*]\s+').hasMatch(lines[i]) &&
-        !RegExp(r'^\s*\d+\.\s+').hasMatch(lines[i])) {
+        !_mdUlRe.hasMatch(lines[i]) &&
+        !_mdOlRe.hasMatch(lines[i])) {
       paragraph.add(lines[i]);
       i++;
     }
