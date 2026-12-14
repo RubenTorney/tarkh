@@ -557,10 +557,10 @@ class ModelCatalog {
   }
 
   static const List<CatalogModel> all = [
-    // ── Tier 1: Tarkh v2.0 Native (.tarkh) Champions (0% pruned, full vocab) ─
+    // ── Tier 1: Tarkh v2.1 Native (.tarkh) Champions (0% pruned, full vocab) ─
     CatalogModel(
       id: 'qwen4_35b_tarkh_v2',
-      name: 'Qwen4-35B-A3B · Tarkh v2.0',
+      name: 'Qwen4-35B-A3B · Tarkh v2.1',
       provider: 'Alibaba Qwen · Tarkh Native',
       architecture: ModelArchitecture.moe,
       paramsLabel: '3.8B act. / 35B',
@@ -577,21 +577,21 @@ class ModelCatalog {
         ModelCapability.coding,
       },
       summaryEn:
-          '0%-pruned 256E 35B MoE in native .tarkh (8.79 GiB + auto Quanta Hot-Expert Pool + pread PLE + native Vision mmproj): 15/16 multilingual Tool-Calling, 73% GSM8K, up to 41.8 tok/s on S24 Ultra.',
+          '0%-pruned 256E 35B MoE in native .tarkh (8.79 GiB + Quanta Hot-Expert Pool + pread PLE + DFLASH-2 v2.1 + Vision): 50.2 tok/s peak, 39.6 → 20.8 tok/s up to 256K on S24 Ultra.',
       summaryFr:
-          'MoE 35B 256E non-pruné natif .tarkh (8,79 Gio + Quanta Hot-Expert Pool auto + PLE pread + Vision mmproj native) : 15/16 Tool-Calling multilingue, 73 % GSM8K, jusqu’à 41,8 tok/s sur S24 Ultra.',
-      benchmarkBadgeEn: '15/16 TC · Vision · 41.8 t/s (S24U)',
-      benchmarkBadgeFr: '15/16 TC · Vision · 41,8 t/s (S24U)',
+          'MoE 35B 256E non-pruné natif .tarkh (8,79 Gio + Quanta Pool + PLE pread + DFLASH-2 v2.1 + Vision) : pic 50,2 tok/s, 39,6 → 20,8 tok/s jusqu’à 256K sur S24 Ultra.',
+      benchmarkBadgeEn: '50.2 t/s · 256K · Vision (S24U)',
+      benchmarkBadgeFr: '50,2 t/s · 256K · Vision (S24U)',
       downloadUrl:
           'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh',
       matchTokens: [
-        'qwen4+tarkh v2',
-        'qwen4 35b a3b tarkh v2',
+        'qwen4+tarkh v2+!v2 l+!v2 xl+!v2 1 l+!v2 1 xl',
+        'qwen4 35b a3b tarkh v2+!v2 l+!v2 xl+!v2 1 l+!v2 1 xl',
         'qwen4+tarkh v1',
       ],
       tarkhNative: true,
-      rankBadgeEn: 'Flagship 12 GB+ · 0% pruned',
-      rankBadgeFr: 'Flagship 12 Go+ · 0 % pruné',
+      rankBadgeEn: 'Flagship 12 GB+ · v2.1 Fast Pack',
+      rankBadgeFr: 'Flagship 12 Go+ · Pack Rapide v2.1',
       isUnpruned: true,
       optionalVisionCompanion: qwen4VisionCompanion,
       companions: [
@@ -605,13 +605,127 @@ class ModelCatalog {
           labelFr: 'Table PLE pread',
         ),
         BundleCompanionFile(
-          fileName: 'qwen4-35b-dflash2-tarkh-v2.pack',
+          fileName: 'qwen4-35b-dflash2-tarkh-v2.1.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.pack',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack',
           sizeGb: 0.14,
           kind: 'drafter',
-          labelEn: 'DFLASH-2 ML-24K Drafter',
-          labelFr: 'Drafter DFLASH-2 ML-24K',
+          labelEn: 'DFLASH-2 v2.1 Drafter',
+          labelFr: 'Drafter DFLASH-2 v2.1',
+        ),
+        qwen4VisionCompanion,
+      ],
+    ),
+    CatalogModel(
+      id: 'qwen4_35b_tarkh_v2_l',
+      name: 'Qwen4-35B-A3B · Tarkh v2.1-L',
+      provider: 'Alibaba Qwen · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '3.8B act. / 35B',
+      quantLabel: 'TARKH-VQ L · 2.77 bpw',
+      sizeGb: 11.33,
+      minRamGb: 16,
+      recommendedTier: RamTier.ram24,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'High-precision 16 GB tier (TVQ3 dense & top-64 hot / TVQ2.5 cold, 0% pruned): 98.0% BF16 4-Bench, 83.0% GSM8K, 72.6% HumanEval, 16/16 Tool-Calling + DFLASH-2 v2.1.',
+      summaryFr:
+          'Palier haute précision 16 Go (TVQ3 dense & top-64 hot / TVQ2.5 cold, 0 % pruné) : 98,0 % BF16, 83,0 % GSM8K, 72,6 % HumanEval, 16/16 Tool-Calling + DFLASH-2 v2.1.',
+      benchmarkBadgeEn: '98% BF16 · 83% GSM8K · 16/16 TC',
+      benchmarkBadgeFr: '98 % BF16 · 83 % GSM8K · 16/16 TC',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-L.tarkh',
+      matchTokens: [
+        'qwen4+tarkh v2 l',
+        'qwen4+tarkh v2 1 l',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: '16 GB High Precision · 0% pruned',
+      rankBadgeFr: '16 Go Haute Précision · 0 % pruné',
+      isUnpruned: true,
+      optionalVisionCompanion: qwen4VisionCompanion,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'qwen4_ple.tarkh',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh',
+          sizeGb: 5.07,
+          kind: 'ple',
+          labelEn: 'PLE pread Table',
+          labelFr: 'Table PLE pread',
+        ),
+        BundleCompanionFile(
+          fileName: 'qwen4-35b-dflash2-tarkh-v2.1.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack',
+          sizeGb: 0.14,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 v2.1 Drafter',
+          labelFr: 'Drafter DFLASH-2 v2.1',
+        ),
+        qwen4VisionCompanion,
+      ],
+    ),
+    CatalogModel(
+      id: 'qwen4_35b_tarkh_v2_xl',
+      name: 'Qwen4-35B-A3B · Tarkh v2.1-XL',
+      provider: 'Alibaba Qwen · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '3.8B act. / 35B',
+      quantLabel: 'TARKH-VQ XL · 3.63 bpw',
+      sizeGb: 14.84,
+      minRamGb: 24,
+      recommendedTier: RamTier.ram24,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Near-BF16 24 GB tier (TVQ4 dense & top-128 hot / TVQ3 cold, 0% pruned): 99.2% BF16 4-Bench, 85.5% GSM8K, 81.7% HumanEval, 16/16 Tool-Calling + DFLASH-2 v2.1.',
+      summaryFr:
+          'Palier quasi-BF16 24 Go (TVQ4 dense & top-128 hot / TVQ3 cold, 0 % pruné) : 99,2 % BF16, 85,5 % GSM8K, 81,7 % HumanEval, 16/16 Tool-Calling + DFLASH-2 v2.1.',
+      benchmarkBadgeEn: '99.2% BF16 · 81.7% HE · 16/16 TC',
+      benchmarkBadgeFr: '99,2 % BF16 · 81,7 % HE · 16/16 TC',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-XL.tarkh',
+      matchTokens: [
+        'qwen4+tarkh v2 xl',
+        'qwen4+tarkh v2 1 xl',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: '24 GB Near-BF16 · 0% pruned',
+      rankBadgeFr: '24 Go Quasi-BF16 · 0 % pruné',
+      isUnpruned: true,
+      optionalVisionCompanion: qwen4VisionCompanion,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'qwen4_ple.tarkh',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh',
+          sizeGb: 5.07,
+          kind: 'ple',
+          labelEn: 'PLE pread Table',
+          labelFr: 'Table PLE pread',
+        ),
+        BundleCompanionFile(
+          fileName: 'qwen4-35b-dflash2-tarkh-v2.1.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack',
+          sizeGb: 0.14,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 v2.1 Drafter',
+          labelFr: 'Drafter DFLASH-2 v2.1',
         ),
         qwen4VisionCompanion,
       ],

@@ -1250,7 +1250,7 @@
 
     <div class="sp-foot">
       <span id="spGatewayUrl" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">127.0.0.1:4173/v1</span>
-      <span style="flex-shrink:0">v2.1.0 · Rust</span>
+      <span style="flex-shrink:0">v2.1.1 · Rust</span>
     </div>
   </div>
 
@@ -7927,7 +7927,7 @@ function buildBenchReportV2Json() {
   const deviceModel = t.engine_device_model || t.device_model || null;
   const deviceDisplay = deviceModel || socName;
   const gpuName = (typeof t.gpu_name === 'string' && t.gpu_name.trim()) ? t.gpu_name.trim() : 'none';
-  const engineVer = s.desktop_version || '2.1.0';
+  const engineVer = s.desktop_version || '2.1.1';
   const ramTotalMib = Math.round(t.ram_total_mib || s.ram_total_mib || 0);
   const ramAvailMib = Math.round(t.ram_avail_mib || 0);
   const swapUsedMib = Math.round(t.swap_used_mib || 0);
@@ -8171,7 +8171,7 @@ async function reportBugOnGithub() {
     : 'unknown';
   const osArch = `${t.os || s.os || 'unknown'}/${t.arch || 'unknown'} (${t.cpu_model || 'unknown'})`;
   const diagBlock = [
-    `Tarkh Desktop: v${s.desktop_version || '2.1.0'}`,
+    `Tarkh Desktop: v${s.desktop_version || '2.1.1'}`,
     `OS / Arch / CPU: ${osArch}`,
     `Connection State: ${s.connection_state || 'unknown'} (mode: ${s.mode || 'unknown'})`,
     `Active Model: ${modelBase}`,
@@ -8188,7 +8188,7 @@ async function reportBugOnGithub() {
   const platformVal = isPi ? 'Raspberry Pi 5 / ARM64 SBC' : 'Tarkh Desktop (Linux / macOS / Windows)';
   const params = new URLSearchParams({
     template: 'bug_report.yml',
-    title: `[Bug] Tarkh Desktop v${s.desktop_version || '2.1.0'} — `,
+    title: `[Bug] Tarkh Desktop v${s.desktop_version || '2.1.1'} — `,
     platform: platformVal,
     model: modelBase,
     diagnostics: diagBlock.slice(0, 3400),

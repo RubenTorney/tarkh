@@ -147,7 +147,7 @@ void main() {
       expect(ModelCatalog.bestForRam(6.0)?.id, 'nanbeige_4_3_tarkh_v2');
       expect(ModelCatalog.bestForRam(8.0)?.id, 'minicpm5_15b_tarkh_v2');
       expect(ModelCatalog.bestForRam(12.0)?.id, 'inkling_2_mini_tarkh_v2');
-      expect(ModelCatalog.bestForRam(24.0)?.id, 'qwen4_35b_a3b');
+      expect(ModelCatalog.bestForRam(24.0)?.id, 'qwen4_35b_tarkh_v2_l');
       expect(byId['qwen4_35b_tarkh_v2']!.tier, ModelTier.tarkhNative);
       expect(byId['qwen4_35b_tarkh_v2']!.drafterBadgeLabel, 'DFLASH-2');
       expect(byId['qwen4_35b_tarkh_v2']!.companions.length, 3);
@@ -212,7 +212,7 @@ void main() {
           );
           expect(
             qwen4.bundleDownloadFilesFor(AppLanguage.fr).any(
-              (f) => f.fileName == 'qwen4-35b-dflash2-tarkh-v2.pack',
+              (f) => f.fileName == 'qwen4-35b-dflash2-tarkh-v2.1.pack',
             ),
             isTrue,
           );

@@ -561,7 +561,9 @@ fn drafter_lang_bonus_with_env(fname: &str, explicit_lang: Option<&str>) -> Opti
 fn tarkh_drafter_version_bonus(fname: &str, is_tarkh: bool) -> u8 {
     let low = fname.to_ascii_lowercase();
     if is_tarkh {
-        if low.ends_with(".pack") && (low.contains("tarkh-v2") || low.contains("tarkh_v2")) {
+        if low.ends_with(".pack") && (low.contains("tarkh-v2.1") || low.contains("tarkh_v2.1") || low.contains("v21-onpolicy")) {
+            25
+        } else if low.ends_with(".pack") && (low.contains("tarkh-v2") || low.contains("tarkh_v2")) {
             20
         } else if low.ends_with(".pack")
             && (low.contains("tarkh-v1")
@@ -1014,24 +1016,24 @@ struct CatalogEntryDef {
 }
 
 const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
-    // Tier 1: Tarkh v2.0 Native (.tarkh) — Self-contained TARKH001 flagships (0% pruned, exact full-vocab)
+    // Tier 1: Tarkh v2.1 Native (.tarkh) — Self-contained TARKH001 flagships (0% pruned, exact full-vocab)
     CatalogEntryDef {
         id: "qwen4_35b_tarkh_v2",
-        name: "Qwen4-35B-A3B · Tarkh v2.0",
+        name: "Qwen4-35B-A3B · Tarkh v2.1",
         file_name: "Qwen4-35B-A3B-Tarkh-v2.tarkh",
         provider: "Alibaba Qwen · Tarkh Native",
         params: "35B-A3B MoE",
         quant: "TARKH-VQ · 2.15 bpw",
         size_gb: 8.79,
         min_ram_gb: 12,
-        badge: "0% pruned · Auto Vulkan + Quanta Pool · 15/16 TC · Vision · up to 50.2 t/s",
+        badge: "0% pruned · Auto Vulkan + Quanta Pool · 256K · Vision · up to 50.2 t/s",
         url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2",
         download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh",
         bundle_subdir: "Qwen4-35B-A3B-Tarkh-v2",
         drafter_kind: "DFLASH-2",
         has_vision: true,
         is_unpruned: true,
-        match_tokens: &["qwen4", "tarkh-v2"],
+        match_tokens: &["qwen4", "tarkh-v2", "!tarkh-v2-l", "!tarkh-v2-xl"],
         companions: &[
             CatalogCompanionDef {
                 file_name: "qwen4_ple.tarkh",
@@ -1042,11 +1044,99 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
                 optional: false,
             },
             CatalogCompanionDef {
-                file_name: "qwen4-35b-dflash2-tarkh-v2.pack",
-                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.pack",
+                file_name: "qwen4-35b-dflash2-tarkh-v2.1.pack",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
                 size_gb: 0.14,
                 kind: "drafter",
-                label: "DFLASH-2 ML-24K Drafter",
+                label: "DFLASH-2 v2.1 Drafter",
+                optional: false,
+            },
+            CatalogCompanionDef {
+                file_name: "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                size_gb: 0.57,
+                kind: "vision",
+                label: "Vision module (mmproj Q8_0)",
+                optional: true,
+            },
+        ],
+    },
+    CatalogEntryDef {
+        id: "qwen4_35b_tarkh_v2_l",
+        name: "Qwen4-35B-A3B · Tarkh v2.1-L",
+        file_name: "Qwen4-35B-A3B-Tarkh-v2-L.tarkh",
+        provider: "Alibaba Qwen · Tarkh Native",
+        params: "35B-A3B MoE",
+        quant: "TARKH-VQ L · 2.77 bpw",
+        size_gb: 11.33,
+        min_ram_gb: 16,
+        badge: "0% pruned · 98.0% BF16 · 83% GSM8K · 72.6% HumanEval · 16/16 TC",
+        url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2",
+        download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-L.tarkh",
+        bundle_subdir: "Qwen4-35B-A3B-Tarkh-v2",
+        drafter_kind: "DFLASH-2",
+        has_vision: true,
+        is_unpruned: true,
+        match_tokens: &["qwen4", "tarkh-v2-l"],
+        companions: &[
+            CatalogCompanionDef {
+                file_name: "qwen4_ple.tarkh",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh",
+                size_gb: 5.07,
+                kind: "ple",
+                label: "PLE pread Table",
+                optional: false,
+            },
+            CatalogCompanionDef {
+                file_name: "qwen4-35b-dflash2-tarkh-v2.1.pack",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
+                size_gb: 0.14,
+                kind: "drafter",
+                label: "DFLASH-2 v2.1 Drafter",
+                optional: false,
+            },
+            CatalogCompanionDef {
+                file_name: "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+                size_gb: 0.57,
+                kind: "vision",
+                label: "Vision module (mmproj Q8_0)",
+                optional: true,
+            },
+        ],
+    },
+    CatalogEntryDef {
+        id: "qwen4_35b_tarkh_v2_xl",
+        name: "Qwen4-35B-A3B · Tarkh v2.1-XL",
+        file_name: "Qwen4-35B-A3B-Tarkh-v2-XL.tarkh",
+        provider: "Alibaba Qwen · Tarkh Native",
+        params: "35B-A3B MoE",
+        quant: "TARKH-VQ XL · 3.63 bpw",
+        size_gb: 14.84,
+        min_ram_gb: 24,
+        badge: "0% pruned · 99.2% BF16 · 85.5% GSM8K · 81.7% HumanEval · 16/16 TC",
+        url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2",
+        download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-XL.tarkh",
+        bundle_subdir: "Qwen4-35B-A3B-Tarkh-v2",
+        drafter_kind: "DFLASH-2",
+        has_vision: true,
+        is_unpruned: true,
+        match_tokens: &["qwen4", "tarkh-v2-xl"],
+        companions: &[
+            CatalogCompanionDef {
+                file_name: "qwen4_ple.tarkh",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh",
+                size_gb: 5.07,
+                kind: "ple",
+                label: "PLE pread Table",
+                optional: false,
+            },
+            CatalogCompanionDef {
+                file_name: "qwen4-35b-dflash2-tarkh-v2.1.pack",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
+                size_gb: 0.14,
+                kind: "drafter",
+                label: "DFLASH-2 v2.1 Drafter",
                 optional: false,
             },
             CatalogCompanionDef {
@@ -1525,7 +1615,13 @@ pub fn build_catalog_json(bundles: &[ModelBundle]) -> Vec<Json> {
                     b.name.to_ascii_lowercase(),
                     b.file_name.to_ascii_lowercase()
                 );
-                entry.match_tokens.iter().all(|tok| hay.contains(tok))
+                entry.match_tokens.iter().all(|tok| {
+                    if let Some(neg) = tok.strip_prefix('!') {
+                        !hay.contains(neg)
+                    } else {
+                        hay.contains(tok)
+                    }
+                })
             });
             let installed_path = matched
                 .map(|b| b.primary_path.to_string_lossy().into_owned())
@@ -2319,8 +2415,18 @@ mod tests {
             .filter_map(|c| c.get("file_name").and_then(|x| x.as_str()))
             .collect();
         assert!(q4_names.contains(&"qwen4_ple.tarkh"));
-        assert!(q4_names.contains(&"qwen4-35b-dflash2-tarkh-v2.pack"));
+        assert!(q4_names.contains(&"qwen4-35b-dflash2-tarkh-v2.1.pack"));
         assert!(q4_names.contains(&"mmproj-Qwen4-35B-A3B-Q8_0.gguf"));
+
+        for tier_id in ["qwen4_35b_tarkh_v2_l", "qwen4_35b_tarkh_v2_xl"] {
+            let te = find_entry(tier_id);
+            let tcomps = match te.get("companions") {
+                Some(Json::Arr(a)) => a,
+                other => panic!("{} missing companions array: {:?}", tier_id, other),
+            };
+            assert!(tcomps.iter().any(|c| c.get("file_name").and_then(|x| x.as_str()) == Some("qwen4-35b-dflash2-tarkh-v2.1.pack")));
+            assert!(tcomps.iter().any(|c| c.get("file_name").and_then(|x| x.as_str()) == Some("qwen4_ple.tarkh")));
+        }
 
         for (id, expected_pack) in [
             ("inkling_2_mini_tarkh_v2", "inkling2-mini-dflash2-tarkh-v2.pack"),
