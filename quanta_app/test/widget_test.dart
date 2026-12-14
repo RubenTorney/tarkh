@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -608,15 +609,46 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Initial question'), findsOneWidget);
+      // User bubble is directly selectable and exposes a 1-tap Copy action.
+      expect(find.byType(SelectableText), findsWidgets);
+      expect(
+        find.byKey(Key('copy_user_msg_${vm.messages.first.id}')),
+        findsOneWidget,
+      );
+
+      // Editing the first message keeps the conversation onscreen (never jumps
+      // back to the home/welcome view) and supports non-destructive Cancel + Send.
       expect(vm.canEditLastUser, isTrue);
       await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
 
-      expect(vm.messages, isEmpty);
+      expect(vm.messages.length, 2);
+      expect(vm.isEditingMessage, isTrue);
+      expect(find.byKey(const Key('editing_message_banner')), findsOneWidget);
+      expect(find.text('How can I help?'), findsNothing);
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller?.text,
         'Initial question',
       );
+
+      // Canceling restores the original chat completely intact.
+      await tester.tap(find.byKey(const Key('cancel_edit_message_btn')));
+      await tester.pumpAndSettle();
+      expect(vm.isEditingMessage, isFalse);
+      expect(vm.messages.length, 2);
+      expect(vm.messages.first.text, 'Initial question');
+
+      // Re-entering edit and submitting replaces turn 0 cleanly in place.
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Revised first question');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+
+      expect(vm.isEditingMessage, isFalse);
+      expect(vm.messages.length, 2);
+      expect(vm.messages.first.text, 'Revised first question');
     },
   );
 
@@ -817,7 +849,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(discoverableCalled, 1);
 
-      // HandoffSheet also hides Wi-Fi server exposure completely
+      // HandoffSheet also hides Wi-Fi server exposure completely and exposes
+      // unified OpenCode 1-command auto-pair, keep-awake toggle, and Bearer accordion.
       await tester.pumpWidget(
         MaterialApp(
           theme: QuantaTheme.light(),
@@ -828,6 +861,30 @@ void main() {
       expect(find.text('Connect PC (USB-C)'), findsWidgets);
       expect(find.byKey(const Key('handoff_host_wifi_chip')), findsNothing);
       expect(find.byKey(const Key('handoff_qr_mode_switcher')), findsNothing);
+      expect(find.byKey(const Key('handoff_keep_awake_switch')), findsOneWidget);
+      expect(
+        find.byKey(const Key('handoff_copy_opencode_pair_cmd')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('handoff_dev_details_tile')), findsOneWidget);
+
+      // Verify generated OpenCode JSON includes model, small_model, tool_call, and limits.
+      final ocJson = ChatViewModel.buildOpenCodeConfigJson(
+        baseUrl: 'http://127.0.0.1:8080/v1',
+        apiKey: 'tkp-test-key',
+        modelDisplayName: 'Qwen4-35B-A3B-Tarkh-v2-M',
+      );
+      final parsedOc = jsonDecode(ocJson) as Map<String, dynamic>;
+      expect(parsedOc['model'], 'tarkh-phone/quanta-local');
+      expect(parsedOc['small_model'], 'tarkh-phone/quanta-local');
+      final ocProvider =
+          (parsedOc['provider'] as Map<String, dynamic>)['tarkh-phone']
+              as Map<String, dynamic>;
+      expect((ocProvider['options'] as Map<String, dynamic>)['apiKey'], 'tkp-test-key');
+      final ocModel =
+          (ocProvider['models'] as Map<String, dynamic>)['quanta-local']
+              as Map<String, dynamic>;
+      expect(ocModel['tool_call'], isTrue);
     },
   );
 

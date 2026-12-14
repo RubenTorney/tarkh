@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.os.StatFs
 import android.provider.Settings
+import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -74,6 +75,18 @@ class MainActivity : FlutterActivity() {
         } else {
             wakeLock?.let { lock ->
                 if (lock.isHeld) runCatching { lock.release() }
+            }
+        }
+        // Keep the display awake while generating or serving USB-C/BT Compute so OEM
+        // schedulers (e.g. Samsung One UI cpuset:/moderate on screen-off) never clamp
+        // quanta_core onto a single little core.
+        runOnUiThread {
+            runCatching {
+                if (enabled) {
+                    window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
             }
         }
     }

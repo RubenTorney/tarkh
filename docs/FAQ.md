@@ -29,11 +29,11 @@ Full per-layer breakdowns are stored directly inside every `.tarkh` file header 
 
 ### Hugging Face Rollout Status (Consolidated `RTorney/*-Tarkh-v2` Repos)
 
-All new `v2.1` tiers are published progressively inside the **existing `RTorney/*-Tarkh-v2` repositories** (so bookmarks and download links stay in one place):
+All `v2.1` tiers are published inside the **consolidated `RTorney/*-Tarkh-v2` repositories** and automatically discovered by Tarkh's **Ed25519 Signed Dynamic Catalog**:
 
-- **Live now**: [`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2) (`Qwen4-35B-A3B-Tarkh-v2.tarkh` `8.79 GiB` + `qwen4_ple.tarkh` + updated `qwen4-35b-dflash2-tarkh-v2.1.pack` drafter), [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2), and [`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2).
-- **Uploading now / rolling out progressively**: `Qwen4-35B-A3B-Tarkh-v2-L.tarkh` (`11.33 GiB`, 16 GB tier) and `Qwen4-35B-A3B-Tarkh-v2-XL.tarkh` (`14.84 GiB`, 24–32 GB tier) inside `RTorney/Qwen4-35B-A3B-Tarkh-v2`.
-- **Quantizing & coming next**: compact `Qwen4-35B` `v2.1-M` (`~8.0 GiB`, 12 GB mobile flagship), `MiniCPM5-15B` `v2.1` (`S` compact + `L` high-precision), and `Inkling-2-Mini` `v2.1` — rolling out progressively on Hugging Face with full updated multi-model benchmarks in **`v2.1.1`**.
+- **[`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2)**: `Qwen4-35B-A3B-Tarkh-v2-M.tarkh` (`7.96 GiB`, 12 GB mobile & Pi 5 flagship), `Qwen4-35B-A3B-Tarkh-v2.tarkh` (`8.79 GiB`), `Qwen4-35B-A3B-Tarkh-v2-L.tarkh` (`11.33 GiB`, 16 GB, `98.0%` BF16), `Qwen4-35B-A3B-Tarkh-v2-XL.tarkh` (`14.84 GiB`, 24 GB, `99.2%` BF16), plus `qwen4_ple.tarkh` and `qwen4-35b-dflash2-tarkh-v2.1.pack`.
+- **[`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2)**: `MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh` (`3.66 GiB`, 6–8 GB phones & Pi 5) and `MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh` (`5.65 GiB`, 12–16 GB, `96.8%` BF16, `36.3 t/s` S24U).
+- **[`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2)**: `Inkling-2-Mini-Tarkh-v2-S.tarkh` (`5.79 GiB`, 8–12 GB) and `Inkling-2-Mini-Tarkh-v2-L.tarkh` (`9.36 GiB`, 16 GB, `98.75%` BF16).
 
 ---
 
@@ -150,6 +150,22 @@ Want Tarkh to ship out-of-the-box tuned profiles for your phone, laptop, mini-PC
 ```
 
 Or click **Share Benchmark (GitHub)** directly inside **Tarkh Mobile** or **Tarkh Desktop** to open a pre-filled [Hardware Benchmark Issue](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml).
+
+---
+
+## 8. Connecting OpenCode, Claude Code or Cline to Your Phone Over USB-C
+
+You do **not** need to hand-edit JSON files or copy-paste Bearer tokens manually:
+
+1. Open **Tarkh** on your Android phone, load a model (e.g. `Qwen4-35B-A3B-Tarkh-v2-M`), and plug in USB-C.
+2. Run one command on your PC:
+   ```bash
+   python3 bin/tarkh-bridge.py --usb --pair-opencode
+   ```
+3. Verify the **6-digit code** on your phone screen and tap **Allow** — Tarkh issues a dedicated revocable per-PC Bearer token and writes `~/.config/opencode/opencode.json` (`chmod 600`) automatically with both `model` and `small_model` pointing to `http://127.0.0.1:8080/v1`.
+4. Leave **Keep screen awake (full speed)** enabled in Tarkh's **Connect PC (USB-C)** panel (at dim brightness + 80% charge limit) so Android never throttles big CPU cores when the screen sleeps.
+
+See the complete guide in **[docs/USB-COMPUTE-SERVER.md](USB-COMPUTE-SERVER.md)**.
 
 ---
 

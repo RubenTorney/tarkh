@@ -12,7 +12,7 @@
    - **Pixel / Android 15+:** *Settings → Battery → Charging optimization → Limit to 80%*.
    - **ASUS ROG / Sony Xperia / RedMagic:** Enable *Bypass Charging* / *HS Power Control* / *Charge Separation*.
    - **iPhone 15 / 16 / 17:** *Settings → Battery → Charging → Charge Limit 80%*.
-3. **Turn the screen OFF.** When connected over USB-C to **Tarkh Desktop** or **OpenCode**, the phone runs headlessly via its foreground service. Turning the OLED display off saves **1.5–3 W** of heat immediately.
+3. **Dim the OLED screen to minimum (with Dark Mode + `Keep screen awake` ON).** In Tarkh's Dark OLED theme (`#0A0A0A`), minimum brightness draws almost zero power (`~0.15 W`), while keeping the screen awake prevents Android OEM schedulers (such as Samsung One UI `cpuset:/moderate`) from moving `quanta_core` onto little CPU cores when the screen sleeps (which otherwise cuts decode speed by 2–3×). Tarkh enables **Keep screen awake (full speed)** automatically in **Connect PC (USB-C)**.
 4. **Do not lay the phone flat on a wooden desk or mousepad.** Even propping it upright at a 45° angle lets warm air rise off both faces by natural convection.
 
 ---
@@ -53,6 +53,6 @@ Combine physical airflow with Tarkh's native thermal controls:
 
 - [ ] Case removed, phone propped on a ventilated or aluminum stand
 - [ ] Connected over USB-C with **80% Charge Limit / Bypass Power** enabled
-- [ ] Phone screen locked / OFF (Tarkh foreground service active)
+- [ ] Tarkh Dark Mode at minimum brightness + **Keep screen awake (full speed)** enabled (prevents OEM little-core throttling)
 - [ ] `--power-mode sweetspot` (passive) or `--power-mode max` (with desk fan / Peltier cooler)
 - [ ] Optional: run `quanta_core --calibrate` to inspect your device's safe RAM ceiling and recommended context size

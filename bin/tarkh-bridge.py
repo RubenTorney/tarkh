@@ -29,6 +29,7 @@ import ctypes
 import glob
 import http.server
 import itertools
+import json
 import os
 import re
 import select
@@ -36,6 +37,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -1740,10 +1742,346 @@ def _run_self_test() -> int:
         relay.stop()
         httpd.shutdown()
 
+    # 8. 1-Tap Pairing + OpenCode config merge self-test
+    pair_state = {"approved": False}
+
+    class _PairMockHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, fmt: str, *args: Any) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            if self.path == "/tarkh/pair/request":
+                n = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(n) if n > 0 else b""
+                body = json.dumps({
+                    "request_id": "req-self-test",
+                    "code": "123-456",
+                    "raw_code": "123456",
+                    "status": "pending",
+                    "expires_in": 60,
+                }).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            self.send_response(404)
+            self.end_headers()
+
+        def do_GET(self) -> None:
+            if self.path.startswith("/tarkh/pair/status"):
+                if not pair_state["approved"]:
+                    pair_state["approved"] = True
+                    payload = {"status": "pending"}
+                else:
+                    payload = {"status": "approved", "token": "tkp-selftest-secret-9999"}
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if self.headers.get("Authorization") != "Bearer tkp-selftest-secret-9999":
+                self.send_response(401)
+                self.end_headers()
+                return
+            if self.path == "/v1/models":
+                body = json.dumps({"data": [{"id": "quanta-local"}]}).encode("utf-8")
+            elif self.path == "/tarkh/control/status":
+                body = json.dumps({"model": "Qwen4-35B-A3B-Tarkh-v2-M", "deviceName": "SM-S928B"}).encode("utf-8")
+            else:
+                self.send_response(404)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    pair_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _PairMockHandler)
+    pair_port = pair_srv.server_address[1]
+    threading.Thread(target=pair_srv.serve_forever, daemon=True).start()
+    try:
+        res = pair_with_phone(
+            f"http://127.0.0.1:{pair_port}",
+            client_name="OpenCode SelfTest",
+            timeout_s=5.0,
+            poll_interval_s=0.05,
+        )
+        assert res["token"] == "tkp-selftest-secret-9999", f"Unexpected pair token: {res}"
+        assert res["model_id"] == "quanta-local"
+        with tempfile.TemporaryDirectory() as td:
+            cfg_file = os.path.join(td, "opencode.json")
+            with open(cfg_file, "w", encoding="utf-8") as f:
+                json.dump({"provider": {"existing-local": {"name": "KeepMe"}}}, f)
+            write_opencode_config(
+                cfg_file,
+                f"http://127.0.0.1:{pair_port}/v1",
+                res["token"],
+                model_id=res["model_id"],
+                model_name=res["model_label"],
+            )
+            saved = json.load(open(cfg_file, "r", encoding="utf-8"))
+            assert "existing-local" in saved["provider"], "Existing provider was not preserved"
+            assert saved["provider"]["tarkh-phone"]["options"]["apiKey"] == "tkp-selftest-secret-9999"
+            assert saved["model"] == "tarkh-phone/quanta-local"
+            assert saved["small_model"] == "tarkh-phone/quanta-local"
+            assert saved["provider"]["tarkh-phone"]["models"]["quanta-local"]["tool_call"] is True
+    finally:
+        pair_srv.shutdown()
+
     print(
         "TKBT_BRIDGE_SELF_TEST PASS "
-        "(health + FRAME_HALF_CLOSE + 401 auth + 4x concurrent SSE + keepalive 3x timeout + mDNS QU=0x8001 + LAN relay verified!)"
+        "(health + FRAME_HALF_CLOSE + 401 auth + 4x concurrent SSE + keepalive 3x timeout + mDNS QU=0x8001 + LAN relay + OpenCode auto-pair verified!)"
     )
+    return 0
+
+
+def write_opencode_config(
+    config_path: str,
+    base_url: str,
+    token: str,
+    model_id: str = "quanta-local",
+    model_name: str = "Tarkh Phone Compute (USB-C)",
+    context_limit: int = 131072,
+) -> str:
+    """Merge Tarkh USB-C provider into OpenCode's config JSON atomically (chmod 600)."""
+    expanded = os.path.expanduser(config_path)
+    cfg: dict[str, Any] = {}
+    if os.path.isfile(expanded):
+        try:
+            with open(expanded, "r", encoding="utf-8") as f:
+                existing = json.load(f)
+            if isinstance(existing, dict):
+                cfg = existing
+        except Exception:
+            cfg = {}
+    cfg.setdefault("$schema", "https://opencode.ai/config.json")
+    providers = cfg.get("provider")
+    if not isinstance(providers, dict):
+        providers = {}
+    providers["tarkh-phone"] = {
+        "npm": "@ai-sdk/openai-compatible",
+        "name": "Tarkh USB-C Compute",
+        "options": {
+            "baseURL": base_url.rstrip("/"),
+            "apiKey": token,
+            "timeout": 300000,
+        },
+        "models": {
+            model_id: {
+                "name": model_name,
+                "tool_call": True,
+                "limit": {
+                    "context": max(4096, min(262144, int(context_limit))),
+                    "output": 16384,
+                },
+            }
+        },
+    }
+    cfg["provider"] = providers
+    cfg["model"] = f"tarkh-phone/{model_id}"
+    cfg["small_model"] = f"tarkh-phone/{model_id}"
+
+    parent = os.path.dirname(expanded)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp_path = f"{expanded}.tmp.{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    try:
+        os.chmod(tmp_path, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp_path, expanded)
+    return expanded
+
+
+def pair_with_phone(
+    base_url: str,
+    client_name: str,
+    timeout_s: float = 65.0,
+    poll_interval_s: float = 1.0,
+) -> dict[str, Any]:
+    """Run Tarkh's official 1-tap 6-digit pairing protocol over local HTTP."""
+    root = base_url.rstrip("/")
+    req_body = json.dumps({"client_name": client_name}).encode("utf-8")
+    req = urllib.request.Request(
+        f"{root}/tarkh/pair/request",
+        data=req_body,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=5) as r:
+        created = json.loads(r.read().decode("utf-8"))
+
+    req_id = str(created.get("request_id", "")).strip()
+    code = str(created.get("code") or created.get("raw_code") or "").strip()
+    expires_in = int(created.get("expires_in") or 60)
+    if not req_id:
+        raise RuntimeError(f"Unexpected pairing response: {created}")
+
+    print("", flush=True)
+    print(f"[tarkh-bridge] Pairing request sent for '{client_name}'", flush=True)
+    print(f"[tarkh-bridge]   6-digit code : {code}", flush=True)
+    print(
+        f"[tarkh-bridge]   Tap ALLOW on your Tarkh phone screen (expires in {expires_in}s)...",
+        flush=True,
+    )
+
+    deadline = time.monotonic() + max(timeout_s, float(expires_in) + 5.0)
+    token = ""
+    while time.monotonic() < deadline:
+        with urllib.request.urlopen(
+            f"{root}/tarkh/pair/status?id={req_id}", timeout=5
+        ) as r:
+            st = json.loads(r.read().decode("utf-8"))
+        status = str(st.get("status", "")).lower()
+        if status == "approved":
+            token = str(st.get("token", "")).strip()
+            if not token:
+                raise RuntimeError("Pairing approved but no token returned.")
+            break
+        if status in ("denied", "expired"):
+            raise RuntimeError(f"Pairing {status} on phone.")
+        time.sleep(poll_interval_s)
+
+    if not token:
+        raise TimeoutError("Timed out waiting for phone approval.")
+
+    auth_headers = {"Authorization": f"Bearer {token}"}
+    model_id = "quanta-local"
+    try:
+        mreq = urllib.request.Request(f"{root}/v1/models", headers=auth_headers)
+        with urllib.request.urlopen(mreq, timeout=5) as r:
+            mdata = json.loads(r.read().decode("utf-8"))
+            items = mdata.get("data") or []
+            if items and isinstance(items[0], dict) and items[0].get("id"):
+                model_id = str(items[0]["id"])
+    except Exception:
+        pass
+
+    model_label = "Tarkh Phone Compute (USB-C)"
+    device_name = ""
+    try:
+        creq = urllib.request.Request(
+            f"{root}/tarkh/control/status", headers=auth_headers
+        )
+        with urllib.request.urlopen(creq, timeout=5) as r:
+            ctrl = json.loads(r.read().decode("utf-8"))
+            active_model = str(ctrl.get("model") or "").strip()
+            device_name = str(ctrl.get("deviceName") or "").strip()
+            if active_model and device_name:
+                model_label = f"{active_model} ({device_name} USB-C)"
+            elif active_model:
+                model_label = f"{active_model} (Tarkh USB-C)"
+    except Exception:
+        pass
+
+    return {
+        "token": token,
+        "model_id": model_id,
+        "model_label": model_label,
+        "device_name": device_name,
+    }
+
+
+def _setup_usb_forward_once(phone_port: int, local_port: int) -> tuple[str, str]:
+    serial, desc = _pick_physical_usb_device()
+    if not serial:
+        raise RuntimeError(
+            "No authorized physical Android USB device detected. "
+            "Plug USB-C and enable USB Debugging on your phone."
+        )
+    subprocess.run(
+        ["adb", "-s", serial, "forward", "--remove", f"tcp:{local_port}"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    fwd = subprocess.run(
+        ["adb", "-s", serial, "forward", f"tcp:{local_port}", f"tcp:{phone_port}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if fwd.returncode != 0:
+        raise RuntimeError(
+            f"adb forward failed: {(fwd.stderr or fwd.stdout).strip()}"
+        )
+    return serial, desc
+
+
+def run_pair_command(
+    *,
+    use_usb: bool,
+    phone_port: int,
+    local_port: int,
+    mode: str,
+    client_name: str,
+    opencode_config: str,
+) -> int:
+    """Set up USB-C forward (when --usb), run 1-tap pairing, and configure OpenCode or print env."""
+    if use_usb:
+        try:
+            serial, desc = _setup_usb_forward_once(phone_port, local_port)
+            print(
+                f"[tarkh-bridge] USB-C tunnel active: {desc or serial} -> http://127.0.0.1:{local_port}/",
+                flush=True,
+            )
+        except FileNotFoundError:
+            print(
+                "[tarkh-bridge] ERROR: 'adb' not found in PATH. "
+                "Install Android Platform Tools first.",
+                file=sys.stderr,
+            )
+            return 1
+        except Exception as e:
+            print(f"[tarkh-bridge] ERROR: {e}", file=sys.stderr)
+            return 1
+
+    base_url = f"http://127.0.0.1:{local_port}"
+    try:
+        with urllib.request.urlopen(f"{base_url}/health", timeout=4) as r:
+            if r.status != 200:
+                raise RuntimeError(f"/health returned HTTP {r.status}")
+    except Exception as e:
+        print(
+            f"[tarkh-bridge] ERROR: Tarkh phone server not reachable at {base_url}/health ({e}). "
+            "Open Tarkh on your phone and load a model first.",
+            file=sys.stderr,
+        )
+        return 1
+
+    try:
+        res = pair_with_phone(base_url, client_name=client_name)
+    except Exception as e:
+        print(f"[tarkh-bridge] Pairing failed: {e}", file=sys.stderr)
+        return 1
+
+    api_url = f"{base_url}/v1"
+    if mode == "opencode":
+        written = write_opencode_config(
+            config_path=opencode_config,
+            base_url=api_url,
+            token=res["token"],
+            model_id=res["model_id"],
+            model_name=res["model_label"],
+        )
+        masked = res["token"][:7] + "..." + res["token"][-4:] if len(res["token"]) > 12 else "***"
+        print(f"[tarkh-bridge] Paired! Token ({masked}) written to {written} (chmod 600)", flush=True)
+        print(f"[tarkh-bridge]   Model   : tarkh-phone/{res['model_id']} ({res['model_label']})", flush=True)
+        print(f"[tarkh-bridge]   BaseURL : {api_url}", flush=True)
+        print("[tarkh-bridge] Ready! Launch OpenCode with: opencode", flush=True)
+        return 0
+
+    print(f'export OPENAI_BASE_URL="{api_url}"')
+    print(f'export OPENAI_API_KEY="{res["token"]}"')
+    print(f'export OPENAI_MODEL="{res["model_id"]}"')
     return 0
 
 
@@ -1784,8 +2122,28 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description="Tarkh Compute Bridge (Bluetooth Classic SPP + Cross-Platform Serial + USB-C + Wi-Fi LAN Discovery)"
     )
-    ap.add_argument("--usb", action="store_true", help="Auto-reconnecting USB-C ADB forward watchdog")
+    ap.add_argument("--usb", action="store_true", help="Auto-reconnecting USB-C ADB forward watchdog (or combine with --pair-opencode)")
     ap.add_argument("--phone-port", type=int, default=8080, help="Phone proxy port for --usb (default: 8080)")
+    ap.add_argument(
+        "--pair-opencode",
+        action="store_true",
+        help="1-tap pair with Tarkh phone and automatically configure ~/.config/opencode/opencode.json",
+    )
+    ap.add_argument(
+        "--pair-env",
+        action="store_true",
+        help="1-tap pair with Tarkh phone and print shell OPENAI_BASE_URL / OPENAI_API_KEY exports",
+    )
+    ap.add_argument(
+        "--client-name",
+        default=None,
+        help="Custom client display name shown on phone pairing prompt (default: OpenCode (<hostname>))",
+    )
+    ap.add_argument(
+        "--opencode-config",
+        default="~/.config/opencode/opencode.json",
+        help="Target OpenCode config path for --pair-opencode (default: ~/.config/opencode/opencode.json)",
+    )
     ap.add_argument("--bt", metavar="MAC|auto", help="Linux Bluetooth Classic SPP via BlueZ 5 D-Bus ('auto' or MAC)")
     ap.add_argument(
         "--serial",
@@ -1802,6 +2160,20 @@ def main() -> int:
 
     if args.self_test:
         return _run_self_test()
+
+    if args.pair_opencode or args.pair_env:
+        host_tag = socket.gethostname().split(".")[0] or "PC"
+        default_name = (
+            f"OpenCode ({host_tag})" if args.pair_opencode else f"Tarkh CLI ({host_tag})"
+        )
+        return run_pair_command(
+            use_usb=args.usb,
+            phone_port=args.phone_port,
+            local_port=args.port,
+            mode="opencode" if args.pair_opencode else "env",
+            client_name=(args.client_name or default_name).strip(),
+            opencode_config=args.opencode_config,
+        )
 
     if args.wifi_discover:
         peers = discover_wifi_peers(timeout=3.0)

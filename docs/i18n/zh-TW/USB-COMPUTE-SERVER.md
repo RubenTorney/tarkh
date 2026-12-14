@@ -76,13 +76,20 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <PAIRING_TOKEN
 
 ## 4. 連接程式開發代理（`OpenCode`、`Claude Code`、`Cline / Roo`）
 
-> **進階提示：** 開啟手機 **模型 → 連接電腦（USB-C）**（或 Tarkh Desktop 的 **伺服器與 IDE**）即可一鍵複製預填組態。長時間桌面工作階段建議參閱 [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)（80% USB-C 旁路充電 + 關閉螢幕）。
+> **全速秘訣：** 請在 **連接電腦（USB-C）** 開啟 **保持螢幕常亮（全速模式）** 並搭配最低亮度與 80% 旁路充電（[docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)），避免休眠時 Android 限制高效能 CPU 核心。
+
+### OpenCode 一行指令自動配對
+```bash
+python3 bin/tarkh-bridge.py --usb --pair-opencode
+```
+*（自動建立 `adb forward`、於手機彈出 6 位數驗證碼並以 `chmod 600` 寫入 `~/.config/opencode/opencode.json`。）*
 
 ### OpenCode（`~/.config/opencode/opencode.json`）
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "tarkh-phone/quanta-local",
+  "small_model": "tarkh-phone/quanta-local",
   "provider": {
     "tarkh-phone": {
       "npm": "@ai-sdk/openai-compatible",

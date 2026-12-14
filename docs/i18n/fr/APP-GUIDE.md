@@ -4,17 +4,21 @@
 
 <table>
   <tr>
-    <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android en direct (Français)" /><br/>
-      <sub><b>Espace Mobile (Français)</b></sub>
+    <td align="center" width="25%">
+      <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.1 Android en direct (Français)" /><br/>
+      <sub><b>Espace Mobile (FR)</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android en direct (English)" /><br/>
-      <sub><b>Live Workspace (English)</b></sub>
+    <td align="center" width="25%">
+      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.1 Android en direct (English)" /><br/>
+      <sub><b>Live Workspace (EN)</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android en direct (简体中文)" /><br/>
-      <sub><b>移动端工作区 (简体中文)</b></sub>
+    <td align="center" width="25%">
+      <img src="../../assets/screenshots/mobile-share-usbc-fr-v21.png" width="100%" alt="Panneau USB-C & OpenCode Tarkh v2.1 (Français)" /><br/>
+      <sub><b>USB-C & OpenCode</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="../../assets/screenshots/mobile-gallery-v21.png" width="100%" alt="Hub Modèles Signé Ed25519 Tarkh v2.1" /><br/>
+      <sub><b>Hub Modèles Signé</b></sub>
     </td>
   </tr>
 </table>
@@ -70,15 +74,17 @@ Laissez **Web** sur **OFF** pour un fonctionnement 100 % hors-ligne, ou activez 
 Inclus directement dans le **bundle 1-Clic `Qwen4-35B-A3B`** (`0,57 Gio`), l'encodeur ViT 27 couches reste totalement non mappé (`0 ms` de démarrage, `0 Mio` de RAM) tant que vous n'envoyez aucune image — il se charge automatiquement à la première photo, capture ou document joint 100 % hors-ligne. *(**Tarkh CLI** : **À venir (TBA)**.)*
 
 ### Connecter un PC (USB-C) & Appairage 1-tap (authentification Bearer stricte)
-Appuyez sur **Connecter PC (USB-C)** :
+Appuyez sur l'icône USB en haut du chat (ou **Modèles → Connecter PC (USB-C)**) :
 - Chaque endpoint `/v1/*` et `/tarkh/*` exige un jeton `Authorization: Bearer <token>` même en boucle locale.
-- En lançant **`tarkh-desktop`** en USB-C, votre téléphone affiche une confirmation explicite avec code à 6 chiffres (`Autoriser <PC> à se connecter ? Code : 123-456`) et génère un jeton 256 bits révocable par PC (`Tout révoquer` en 1 clic).
+- **OpenCode en 1 commande** : lancez `python3 bin/tarkh-bridge.py --usb --pair-opencode` sur votre PC puis validez le code à 6 chiffres sur le téléphone (`Autoriser`) — `~/.config/opencode/opencode.json` (`chmod 600`) est configuré automatiquement. Ou copiez directement **OpenCode JSON** / la **Clé Bearer** en 1 appui.
+- **Garder l'écran actif (pleine vitesse)** : activé par défaut en mode serveur pour empêcher Android de brider les gros cœurs CPU à l'extinction de l'écran.
 - **Continuité Bluetooth (`Host | Client`)** pour alimenter une tablette ou un PC sans hotspot Wi-Fi. Voir [`USB-COMPUTE-SERVER.md`](./USB-COMPUTE-SERVER.md).
 
 ### Benchmark intégré double mode & partage communautaire opt-in
 Dans **Modèles → Benchmark**, lancez un test **Session Réelle KV (`2K→256K`)** ou **Stress Froid**, puis utilisez éventuellement **Partager mon benchmark (GitHub)** pour envoyer un JSON anonymisé (`tarkh-bench-report-v1`, zéro prompt, zéro donnée personnelle) sur [hardware-bench.yml](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml) afin d'affiner les profils automatiques de votre puce.
 
 ### Confort quotidien & confidentialité
+- **Copie 1-tap & édition non-destructive** : chaque bulle utilisateur autorise la sélection libre au doigt, expose un bouton **Copier** dédié et permet de **Modifier** n'importe quel message (y compris le 1er) sans quitter la conversation (bandeau `Modification du message · Annuler`).
 - **Mode Simple / Expert (mémorisé)**, **démarrage anti-OOM** (`Appuyer pour charger <modèle>` si la RAM libre est basse), **Continuer** sans faux prompt utilisateur, **Annuler** après *Nouveau chat*, pièces jointes **PDF / `.docx` / `.pptx` / CSV / code**, et **export hors-ligne en PDF A4, PPTX 16:9, Markdown ou code source**.
 
 ---
@@ -86,4 +92,4 @@ Dans **Modèles → Benchmark**, lancez un test **Session Réelle KV (`2K→256K
 ## 4. Dépannage & conseils
 
 - **Libérer un maximum de RAM pour `Qwen4-35B-A3B` sur 12 Go** : Appuyez sur **Purger la RAM en arrière-plan** (et éventuellement **Mode Avion**) dans **Modèles → Avancé → Mémoire du téléphone**.
-- **Sessions prolongées sur bureau ?** Consultez notre [Guide de refroidissement téléphone](../../PHONE-COOLING-GUIDE.md) (coque retirée, limite de charge bypass 80 % USB-C, écran éteint, petit support ventilé) pour rester sous `39,5 °C`.
+- **Sessions prolongées sur bureau ?** Consultez notre [Guide de refroidissement téléphone](../../PHONE-COOLING-GUIDE.md) (coque retirée, limite de charge bypass 80 % USB-C, écran OLED sombre à luminosité minimale avec **Garder l'écran actif (pleine vitesse)** activé, petit support ventilé) pour rester sous `39,5 °C` sans bridage CPU Android.

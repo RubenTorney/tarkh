@@ -4,17 +4,21 @@
 
 <table>
   <tr>
-    <td align="center" width="33%">
-      <img src="assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android Live Workspace (English)" /><br/>
-      <sub><b>Live Mobile Workspace (EN)</b></sub>
+    <td align="center" width="25%">
+      <img src="assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.1 Android Live Workspace (English)" /><br/>
+      <sub><b>Live Chat (EN)</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android Live Workspace (Français)" /><br/>
+    <td align="center" width="25%">
+      <img src="assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.1 Android Live Workspace (Français)" /><br/>
       <sub><b>Espace Mobile (FR)</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android Live Workspace (简体中文)" /><br/>
-      <sub><b>移动端工作区 (简体中文)</b></sub>
+    <td align="center" width="25%">
+      <img src="assets/screenshots/mobile-share-usbc-v21.png" width="100%" alt="Tarkh v2.1 Unified USB-C & OpenCode Pairing Panel" /><br/>
+      <sub><b>USB-C & OpenCode</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="assets/screenshots/mobile-gallery-v21.png" width="100%" alt="Tarkh v2.1 Ed25519 Signed Dynamic Model Hub" /><br/>
+      <sub><b>Signed Model Hub</b></sub>
     </td>
   </tr>
 </table>
@@ -79,16 +83,17 @@ Keep Web **OFF** for 100% airplane-mode offline privacy, or toggle **Web** / **D
 - Simply tap the image attachment button in the composer whenever you want 100% offline visual analysis — zero manual toggles or wasted RAM.
 
 ### Connect PC (USB-C) & 1-Tap Pairing (Strict Bearer Auth)
-Tap **Connect PC (USB-C)** from the top bar or **Models → Connect PC (USB-C)**:
+Tap the USB icon in the top bar (or **Models → Connect PC (USB-C)**):
 - **Zero Unauthenticated Access**: Every `/v1/*` and `/tarkh/*` endpoint requires a valid `Authorization: Bearer <token>` header — even on loopback.
-- **1-Tap USB-C Pairing**: Plug in your PC via USB-C and launch **`tarkh-desktop`**. Your phone shows a confirmation prompt with a 6-digit code (**`Allow <client> to connect? Code: 123-456`** `[Allow]` `[Deny]`) and mints a dedicated 256-bit per-PC token that can be revoked individually or all at once anytime.
-- **Bluetooth Continuity (`Host | Client`)**: Power a tablet or laptop over encrypted Bluetooth RFCOMM/BLE with zero Wi-Fi hotspot drain.
-- **1-Tap IDE Presets** for **OpenCode**, **Claude Code**, **Cline / Roo**, and **`curl`**. See [docs/USB-COMPUTE-SERVER.md](USB-COMPUTE-SERVER.md) and [docs/DESKTOP-GUIDE.md](DESKTOP-GUIDE.md).
+- **1-Command OpenCode Auto-Pair**: Run `python3 bin/tarkh-bridge.py --usb --pair-opencode` on your PC, verify the 6-digit code on your phone, and tap **Allow** — Tarkh configures `~/.config/opencode/opencode.json` (`chmod 600`) automatically. Or copy the complete **OpenCode JSON** / **Bearer key** directly in one tap.
+- **Keep Screen Awake (Full Speed)**: Enabled by default while serving USB-C / Bluetooth compute so Android OEM schedulers never throttle big CPU cores when the screen sleeps.
+- **1-Tap USB-C Pairing (Tarkh Desktop)** & **Bluetooth Continuity (`Host | Client`)**: Power a PC or tablet offline with revocable per-PC tokens. See [docs/USB-COMPUTE-SERVER.md](USB-COMPUTE-SERVER.md) and [docs/DESKTOP-GUIDE.md](DESKTOP-GUIDE.md).
 
 ### Dual-Mode In-App Benchmarks & 1-Click Opt-In Community Reporting
 Open **Models → Benchmark** to run realistic **Real Session KV (`2K→256K`)** or **Cold Lab Stress** tests directly on your phone, then optionally tap **Share my benchmark (GitHub)** to submit an anonymized `tarkh-bench-report-v1` JSON report to [hardware-bench.yml](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml) (zero prompts, zero serials, zero private data) — helping Tarkh ship automatic per-device tuning profiles for your exact chip.
 
 ### Daily Workspace Polish
+- **Effortless Copy & Non-Destructive Edit**: Every user message bubble supports free text selection (`SelectableText`), a 1-tap **Copy** button, and non-destructive **Edit** (works on any user message including the first turn — keeps the chat visible with an `Editing message · Cancel` bar until you hit Send).
 - **Simple vs. Expert Mode (Persisted)**: Simple mode keeps the UI uncluttered; Expert mode reveals live `tok/s`, `TTFT`, KV cache hit %, ZRAM/RAM gauges, and manual calibration.
 - **Memory-Safe Startup**: Checks real available RAM before auto-reloading the last model — showing a safe 1-tap **`Tap to load <model>`** banner if background apps occupy too much RAM.
 - **Clean Continuation & Undo New Chat**: **Continue** appends seamlessly to truncated replies without fake user prompts; **New chat** includes an **Undo** snackbar.
@@ -99,5 +104,5 @@ Open **Models → Benchmark** to run realistic **Real Session KV (`2K→256K`)**
 ## 4. Troubleshooting & Pro Tips
 
 - **Maximum free RAM for `Qwen4-35B-A3B` on 12 GB phones**: Open **Models → Advanced → Phone memory** and tap **Purge background RAM** (and optionally **Airplane mode**) before loading.
-- **Running multi-hour desk coding sessions?** Follow [docs/PHONE-COOLING-GUIDE.md](PHONE-COOLING-GUIDE.md) (case off, 80% USB-C bypass charging, screen off, small desk stand/fan) to stay well below `39.5 °C` battery temperature.
+- **Running multi-hour desk coding sessions?** Follow [docs/PHONE-COOLING-GUIDE.md](PHONE-COOLING-GUIDE.md) (case off, 80% USB-C bypass charging, dark OLED at minimum brightness with **Keep screen awake (full speed)** ON, small desk stand/fan) to stay well below `39.5 °C` battery temperature without Android background CPU clamping.
 - **Phone warming up mid-chat?** Tap **Switch to Eco** right from the in-chat thermal banner to apply Eco pacing without restarting the engine.

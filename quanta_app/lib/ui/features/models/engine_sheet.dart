@@ -1739,6 +1739,9 @@ class _EngineSheetState extends State<EngineSheet> {
     final hasPendingKey =
         _pendingRotatedKey != null && _pendingRotatedKey != session.key;
     final adbCmd = 'adb -d forward tcp:8080 tcp:$usbPort';
+    final pairOpenCodeCmd = usbPort == 8080
+        ? 'python3 tarkh-bridge.py --usb --pair-opencode'
+        : 'python3 tarkh-bridge.py --usb --phone-port $usbPort --pair-opencode';
     final usbWatchCmd =
         'python3 bin/tarkh-bridge.py --usb --phone-port $usbPort --port 8080';
     const localWebUiUrl = 'http://127.0.0.1:8080/';
@@ -1934,10 +1937,65 @@ class _EngineSheetState extends State<EngineSheet> {
                 const SizedBox(height: 6),
                 Text(
                   context.tr(
-                    'Plug USB-C and open Tarkh Desktop. Tap Allow on the 6-digit pairing prompt to issue a dedicated per-PC token.',
-                    'Branchez le câble USB-C et ouvrez Tarkh Desktop. Touchez Autoriser sur le code à 6 chiffres pour délivrer un jeton dédié par PC.',
+                    'Plug USB-C and open Tarkh Desktop or run the 1-line OpenCode auto-pair command. Tap Allow on the 6-digit prompt to issue a dedicated per-PC token.',
+                    'Branchez le câble USB-C et ouvrez Tarkh Desktop ou lancez la commande d’appairage OpenCode. Touchez Autoriser sur le code à 6 chiffres pour délivrer un jeton dédié par PC.',
                   ),
                   style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile.adaptive(
+                  key: const Key('engine_keep_awake_switch'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: _vm.keepScreenAwakeForServer,
+                  onChanged: (v) => _vm.setKeepScreenAwakeForServer(v),
+                  title: Text(
+                    context.tr(
+                      'Keep screen awake (full speed)',
+                      'Garder l’écran actif (pleine vitesse)',
+                    ),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    context.tr(
+                      'Prevents Android from throttling big CPU cores while serving USB-C / OpenCode.',
+                      'Empêche Android de brider les gros cœurs CPU pendant le partage USB-C / OpenCode.',
+                    ),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SelectableText(
+                  pairOpenCodeCmd,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      key: const Key('host_copy_opencode_pair_cmd'),
+                      onPressed: () => _copySnack(
+                        context.tr('OpenCode auto-pair', 'Appairage OpenCode'),
+                        pairOpenCodeCmd,
+                      ),
+                      icon: const Icon(Icons.terminal_rounded, size: 16),
+                      label: Text(
+                        context.tr(
+                          'Copy OpenCode auto-pair',
+                          'Copier appairage OpenCode',
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 if (bridge.pairedClients.isNotEmpty) ...[
                   const SizedBox(height: 8),
@@ -2433,7 +2491,12 @@ class _EngineSheetState extends State<EngineSheet> {
                   label: const Text('OpenCode JSON'),
                   onPressed: () => _copySnack(
                     'OpenCode JSON',
-                    '{\n  "provider": {\n    "tarkh-phone": {\n      "npm": "@ai-sdk/openai-compatible",\n      "options": { "baseURL": "$activeEndpoint", "apiKey": "$key" },\n      "models": { "quanta-local": { "name": "Tarkh Phone Compute", "tool_call": true } }\n    }\n  }\n}',
+                    ChatViewModel.buildOpenCodeConfigJson(
+                      baseUrl: activeEndpoint,
+                      apiKey: key,
+                      modelDisplayName: _vm.announcedModel,
+                      contextLimit: _vm.loadedContextSize ?? 131072,
+                    ),
                   ),
                 ),
                 ActionChip(

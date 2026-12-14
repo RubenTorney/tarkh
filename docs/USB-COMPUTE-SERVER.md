@@ -1,6 +1,6 @@
-# Using Your Phone as a Compute Server — 1-Tap USB-C Pairing, Tarkh Desktop & Bluetooth Continuity (`v2.0`)
+# Using Your Phone as a Compute Server — 1-Tap USB-C Pairing, OpenCode, Tarkh Desktop & Bluetooth Continuity (`v2.1`)
 
-**Tarkh v2.0** turns any modern Android smartphone into a **100% private, zero-cloud, OpenAI-compatible mobile compute & agent server** (loopback `:8080`, strict per-PC Bearer authentication via **1-Tap USB-C Pairing**, native OpenAI `tools`/`tool_calls`, **Lazy Vision `--mmproj` (`0 ms`/`0 MiB` boot)**, automatic **Quanta Hot-Expert RAM Pool**, automatic **`TARKH-MFlashKV-Edge v2`** up to **`256K` remote context**, and **1-Click Turnkey Gallery Bundles** manageable right from Tarkh Desktop over the USB-C Remote Bridge) running all four frozen 0%-pruned **`.tarkh` (`TARKH001`)** champions (**`Qwen4-35B-A3B`**, **`MiniCPM5-15B-A2.5B`**, **`Inkling-2-Mini`**, **`Nanbeige4.3-3B`**).
+**Tarkh v2.1** turns any modern Android smartphone into a **100% private, zero-cloud, OpenAI-compatible mobile compute & agent server** (loopback `:8080`, strict per-PC Bearer authentication via **1-Tap USB-C Pairing**, native OpenAI `tools`/`tool_calls`, **Lazy Vision `--mmproj` (`0 ms`/`0 MiB` boot)**, automatic **Quanta Hot-Expert RAM Pool**, automatic **`TARKH-MFlashKV-Edge v2`** up to **`256K` remote context**, and **Ed25519 Signed 1-Click Turnkey Bundles**) running our 0%-pruned **`.tarkh` (`TARKH001`)** Edge MoE champions (**`Qwen4-35B-A3B`**, **`MiniCPM5-15B-A2.5B`**, **`Inkling-2-Mini`**).
 
 <p align="center">
   <img src="../reports/v2/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 Unified Compute Server & Multi-Device Continuity Architecture (Tarkh CLI — To Be Announced)" /><br/>
@@ -45,7 +45,9 @@ In Tarkh v2.0, `quanta_core` **always binds strictly to `127.0.0.1:8080`** and e
 4. Tap **Allow** — Tarkh mints a dedicated 256-bit per-PC Bearer token and delivers it once to your desktop client. You can revoke any paired PC individually or tap **`Revoke all`** anytime in **Models → Connect PC (USB-C)**.
 
 <p align="center">
-  <img src="assets/screenshots/desktop-live.png" width="90%" alt="Tarkh Desktop v2.0 connected over USB-C with live diagnostic cockpit" />
+  <img src="assets/screenshots/mobile-share-usbc-v21.png" width="34%" alt="Tarkh v2.1 Unified USB-C & OpenCode Pairing Panel on Android" />
+  &nbsp;&nbsp;
+  <img src="assets/screenshots/desktop-live.png" width="60%" alt="Tarkh Desktop v2.1 connected over USB-C with live diagnostic cockpit" />
 </p>
 
 ### Manual USB-C Tunnel (Browser Web UI or Direct `curl`)
@@ -76,26 +78,43 @@ Works 100% offline (trains, flights, restricted Wi-Fi) with minimal phone batter
 
 ## 4. Connect Coding Agents (`OpenCode`, `Claude Code`, `Cline / Roo`)
 
-> **Pro tip:** Open **Models → Connect PC (USB-C)** on your phone (or **Server & IDE** in Tarkh Desktop) to copy pre-filled configs in 1 tap. For multi-hour desk sessions, check [docs/PHONE-COOLING-GUIDE.md](PHONE-COOLING-GUIDE.md) (80% USB-C bypass charging + screen off).
+> **Full-speed tip (Android OEM schedulers):** Keep **Keep screen awake (full speed)** turned **ON** inside Tarkh's **Connect PC (USB-C)** sheet (and dim screen brightness + enable 80% USB-C bypass charging per [docs/PHONE-COOLING-GUIDE.md](PHONE-COOLING-GUIDE.md)). Turning the display completely off causes OEM schedulers (such as Samsung One UI `cpuset:/moderate`) to clamp background processes onto little cores and cut decode speed by 2–3×.
 
-### OpenCode (`~/.config/opencode/opencode.json`)
+### OpenCode — 1-Command Auto-Pair (Recommended)
+Run one command on your PC while Tarkh is open with a model loaded over USB-C:
+
+```bash
+python3 bin/tarkh-bridge.py --usb --pair-opencode
+```
+
+What this does automatically (100% stdlib Python, zero dependencies):
+1. Opens the USB-C loopback tunnel (`adb -s <device> forward tcp:8080 tcp:8080`) and checks `/health`.
+2. Calls Tarkh's local pairing endpoint (`POST http://127.0.0.1:8080/tarkh/pair/request`), displaying a **6-digit code** in your terminal and triggering a 1-tap **`Allow / Deny`** prompt on your phone.
+3. Once you tap **Allow**, receives a dedicated revocable per-PC Bearer token (`GET /tarkh/pair/status`), merges the `tarkh-phone` provider cleanly into `~/.config/opencode/opencode.json` (`chmod 600`, preserving your existing providers), and verifies `/v1/models`.
+4. Launch **`opencode`** — both `model` and `small_model` point straight to your phone over USB-C.
+
+*(Or tap the USB icon in Tarkh's top bar → **OpenCode JSON** to copy the pre-filled config directly.)*
+
+### OpenCode Manual Config (`~/.config/opencode/opencode.json`)
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "tarkh-phone/quanta-local",
+  "small_model": "tarkh-phone/quanta-local",
   "provider": {
     "tarkh-phone": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "Tarkh Phone Compute",
+      "name": "Tarkh USB-C Compute",
       "options": {
         "baseURL": "http://127.0.0.1:8080/v1",
-        "apiKey": "<PAIRING_TOKEN>"
+        "apiKey": "<PAIRING_TOKEN>",
+        "timeout": 300000
       },
       "models": {
         "quanta-local": {
-          "name": "Tarkh v2.0 On-Device Engine (MFlashKV-Edge v2)",
+          "name": "Qwen4-35B-A3B · Tarkh v2.1 (USB-C)",
           "tool_call": true,
-          "limit": { "context": 262144, "output": 4096 }
+          "limit": { "context": 131072, "output": 16384 }
         }
       }
     }
@@ -105,6 +124,10 @@ Works 100% offline (trains, flights, restricted Wi-Fi) with minimal phone batter
 
 ### Claude Code / Cline / Roo Code / Aider
 ```bash
+# 1-command auto-pair that prints ready-to-eval shell exports:
+eval "$(python3 bin/tarkh-bridge.py --usb --pair-env)"
+
+# Or set manually:
 export OPENAI_BASE_URL="http://127.0.0.1:8080/v1"
 export OPENAI_API_KEY="<PAIRING_TOKEN>"
 export OPENAI_MODEL="quanta-local"

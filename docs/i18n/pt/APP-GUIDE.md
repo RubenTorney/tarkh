@@ -5,8 +5,8 @@ O **Tarkh v2.0** é um espaço de trabalho de IA mobile 100% privado e offline p
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android ao vivo (English)" /><br/>
-      <sub><b>Mobile ao Vivo (English)</b></sub>
+      <img src="../../assets/screenshots/mobile-pt-live.png" width="100%" alt="Tarkh v2.0 Android ao vivo (English)" /><br/>
+      <sub><b>Mobile ao Vivo (Português)</b></sub>
     </td>
     <td align="center" width="33%">
       <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android ao vivo (Français)" /><br/>
@@ -99,5 +99,5 @@ Abra **Modelos → Benchmark** para executar testes realistas de **Sessão Real 
 ## 4. Solução de Problemas e Dicas
 
 - **Máxima RAM livre para `Qwen4-35B-A3B` em celulares de 12 GB**: Abra **Modelos → Avançado → Memória do telefone** e toque em **Limpar RAM em segundo plano** (e opcionalmente **Modo avião**) antes de carregar.
-- **Sessões de programação de várias horas na mesa?** Siga [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) (sem capinha, limite de carga bypass USB-C a 80%, tela desligada, pequeno suporte/ventoinha de mesa) para ficar bem abaixo de `39.5 °C` na bateria.
+- **Sessões de programação de várias horas na mesa?** Siga [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) (sem capinha, limite de carga bypass USB-C a 80%, tela OLED escura no brilho mínimo com **Manter tela ativa (velocidade máxima)** ativado, pequeno suporte/ventoinha de mesa) para ficar bem abaixo de `39.5 °C` na bateria.
 - **Celular aquecendo no meio do chat?** Toque em **Mudar para Eco** diretamente no banner térmico para aplicar o ritmo Eco sem reiniciar o motor.

@@ -54,27 +54,31 @@
 
 ---
 
-## Galerie de captures en direct (v2.0)
+## Galerie de captures en direct (v2.1)
 
 <table>
   <tr>
-    <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android en direct (Français)" /><br/>
+    <td align="center" width="25%">
+      <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.1 Android en direct (Français)" /><br/>
       <sub><b>Mobile en direct (Français)</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android en direct (English)" /><br/>
+    <td align="center" width="25%">
+      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.1 Android en direct (English)" /><br/>
       <sub><b>Mobile en direct (English)</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android en direct (简体中文)" /><br/>
+    <td align="center" width="25%">
+      <img src="../../assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.1 Android en direct (简体中文)" /><br/>
       <sub><b>Mobile en direct (简体中文)</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="../../assets/screenshots/mobile-share-usbc-fr-v21.png" width="100%" alt="Panneau USB-C & OpenCode Tarkh v2.1 (Français)" /><br/>
+      <sub><b>USB-C & OpenCode 1-tap</b></sub>
     </td>
   </tr>
   <tr>
-    <td align="center" colspan="3">
-      <img src="../../assets/screenshots/i18n/desktop-fr-live.png" width="92%" alt="Tarkh Desktop v2.0 en direct avec cockpit diagnostic (Français)" /><br/>
-      <sub><b>Tarkh Desktop v2.0 (Rust pur · 1,7 Mio · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI — À venir (TBA)</i></sub>
+    <td align="center" colspan="4">
+      <img src="../../assets/screenshots/i18n/desktop-fr-live.png" width="92%" alt="Tarkh Desktop v2.1 en direct avec cockpit diagnostic (Français)" /><br/>
+      <sub><b>Tarkh Desktop v2.1 (Rust pur · 1,7 Mio · Linux / macOS / Windows / Pi 5)</b> · <i>Connecter OpenCode en 1 commande : <code>python3 bin/tarkh-bridge.py --usb --pair-opencode</code></i></sub>
     </td>
   </tr>
 </table>

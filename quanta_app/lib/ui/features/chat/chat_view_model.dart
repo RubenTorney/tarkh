@@ -1039,6 +1039,77 @@ class ChatViewModel extends ChangeNotifier {
       ? _nativeSession
       : null;
 
+  int? get loadedContextSize => _loadedContextSize;
+
+  /// Keeps the screen awake while serving USB-C / Bluetooth compute so OEM
+  /// schedulers (e.g. Samsung One UI cpuset:/moderate on screen-off) never clamp
+  /// quanta_core onto a single little core.
+  bool _keepScreenAwakeForServer = true;
+  bool get keepScreenAwakeForServer => _keepScreenAwakeForServer;
+
+  bool get isServerKeepAwakeActive =>
+      _keepScreenAwakeForServer &&
+      usbSession != null &&
+      (_remoteBridge.pairedClientsCount > 0 ||
+          _remoteBridge.btEnabled ||
+          _remoteBridge.continuityClients > 0);
+
+  void setKeepScreenAwakeForServer(bool enabled) {
+    if (_keepScreenAwakeForServer == enabled) return;
+    _keepScreenAwakeForServer = enabled;
+    _syncKeepAwake();
+    _notify();
+  }
+
+  void _syncKeepAwake() {
+    if (!_nativeAvailable || _disposed) return;
+    final active =
+        _isLoading || _isGenerating || _isBenchmarking || isServerKeepAwakeActive;
+    unawaited(_native.keepAwake(active).catchError((Object _) {}));
+  }
+
+  /// Builds a production-ready OpenCode v2 configuration pointing both `model`
+  /// and `small_model` at Tarkh's local USB-C endpoint (so OpenCode never tries
+  /// to call a cloud provider for titles/summaries).
+  static String buildOpenCodeConfigJson({
+    required String baseUrl,
+    required String apiKey,
+    String? modelDisplayName,
+    int contextLimit = 131072,
+  }) {
+    final safeContext = contextLimit.clamp(4096, 262144);
+    final label = (modelDisplayName ?? '').trim().isNotEmpty
+        ? '${modelDisplayName!.trim()} (Tarkh USB-C)'
+        : 'Tarkh Phone Compute (USB-C)';
+    final doc = <String, dynamic>{
+      r'$schema': 'https://opencode.ai/config.json',
+      'provider': {
+        'tarkh-phone': {
+          'npm': '@ai-sdk/openai-compatible',
+          'name': 'Tarkh USB-C Compute',
+          'options': {
+            'baseURL': baseUrl,
+            'apiKey': apiKey,
+            'timeout': 300000,
+          },
+          'models': {
+            'quanta-local': {
+              'name': label,
+              'tool_call': true,
+              'limit': {
+                'context': safeContext,
+                'output': 16384,
+              },
+            },
+          },
+        },
+      },
+      'model': 'tarkh-phone/quanta-local',
+      'small_model': 'tarkh-phone/quanta-local',
+    };
+    return const JsonEncoder.withIndent('  ').convert(doc);
+  }
+
   bool get canBenchmarkContext =>
       _settings.useEmbedded || _servedModel?.isLlamaCpp == true;
   final List<ContextBenchResult> _contextResults = [];
@@ -1140,6 +1211,7 @@ class ChatViewModel extends ChangeNotifier {
               'Connection denied for ${req.clientName}.',
               'Connexion refusée pour ${req.clientName}.',
             );
+      _syncKeepAwake();
       _notify();
       return ok;
     } on Exception catch (error) {
@@ -1160,6 +1232,7 @@ class ChatViewModel extends ChangeNotifier {
     } on Exception catch (error) {
       _setError(UiErrorKind.share, _message(error));
     }
+    _syncKeepAwake();
     _notify();
   }
 
@@ -1176,6 +1249,7 @@ class ChatViewModel extends ChangeNotifier {
     } on Exception catch (error) {
       _setError(UiErrorKind.share, _message(error));
     }
+    _syncKeepAwake();
     _notify();
   }
   List<ServedModel> _remoteModels = const [];
@@ -1886,18 +1960,21 @@ class ChatViewModel extends ChangeNotifier {
 
   Future<RemoteBridgeStatus> bridgeStatus() async {
     _remoteBridge = await _native.bridgeStatus();
+    _syncKeepAwake();
     _notify();
     return _remoteBridge;
   }
 
   Future<RemoteBridgeStatus> setWifiBridge(bool enabled) async {
     _remoteBridge = await _native.setWifiBridge(enabled);
+    _syncKeepAwake();
     _notify();
     return _remoteBridge;
   }
 
   Future<RemoteBridgeStatus> setBluetoothBridge(bool enabled) async {
     _remoteBridge = await _native.setBluetoothBridge(enabled);
+    _syncKeepAwake();
     _notify();
     return _remoteBridge;
   }
@@ -2354,6 +2431,8 @@ class ChatViewModel extends ChangeNotifier {
         final incoming = decoded['messages'];
         if (incoming is List && incoming.isNotEmpty) {
           stopGeneration();
+          _editingMessageIndex = null;
+          _preEditAttachments = null;
           _attachments.clear();
           _messages.clear();
           _history.clear();
@@ -2966,9 +3045,7 @@ class ChatViewModel extends ChangeNotifier {
     } finally {
       if (turn == _engineEpoch) {
         _isLoading = false;
-        if (_nativeAvailable && !_isGenerating && !_isBenchmarking) {
-          unawaited(_native.keepAwake(false).catchError((Object _) {}));
-        }
+        _syncKeepAwake();
         _notify();
         unawaited(refreshMemory());
       }
@@ -2999,6 +3076,7 @@ class ChatViewModel extends ChangeNotifier {
     } on Exception catch (error) {
       _setError(UiErrorKind.general, _message(error));
     }
+    _syncKeepAwake();
     _notify();
     await refreshMemory();
   }
@@ -3169,6 +3247,8 @@ class ChatViewModel extends ChangeNotifier {
     _messages.clear();
     _history.clear();
     _attachments.clear();
+    _editingMessageIndex = null;
+    _preEditAttachments = null;
     _chatId = null;
     _notify();
   }
@@ -3200,22 +3280,15 @@ class ChatViewModel extends ChangeNotifier {
     return await _archive?.list() ?? const [];
   }
 
-  Future<void> openChat(String id) async {
-    await _pendingArchive;
-    final saved = await _archive?.open(id);
-    if (saved == null || _disposed) return;
-    clearChat();
-    _chatId = id;
-    _messages.addAll(saved);
-    for (final message in saved) {
-      final sequence = int.tryParse(message.id.split('-').last) ?? 0;
-      if (sequence > _idCounter) _idCounter = sequence;
-    }
+  List<Map<String, dynamic>> _rebuildHistoryFromMessages(
+    List<ChatMessage> source,
+  ) {
+    final rebuilt = <Map<String, dynamic>>[];
     ChatMessage? user;
-    for (final message in saved) {
+    for (final message in source) {
       if (message.isCompacted && message.inContext) {
-        _history.add({'role': 'user', 'content': message.text});
-        _history.add({
+        rebuilt.add({'role': 'user', 'content': message.text});
+        rebuilt.add({
           'role': 'assistant',
           'content': _t(
             'Compacted context retained. Continuing seamlessly.',
@@ -3234,7 +3307,7 @@ class ChatViewModel extends ChangeNotifier {
                 userPrompt: user.text,
                 results: message.webSources,
                 language: _settings.language,
-                hasHistory: _history.isNotEmpty,
+                hasHistory: rebuilt.isNotEmpty,
               )
             : user.text;
         final request = buildChatRequest(
@@ -3242,13 +3315,28 @@ class ChatViewModel extends ChangeNotifier {
           text: effectiveUserText,
           attachments: user.attachments,
         );
-        _history.add(
+        rebuilt.add(
           (request['messages'] as List).last as Map<String, dynamic>,
         );
-        _history.add({'role': 'assistant', 'content': message.text});
+        rebuilt.add({'role': 'assistant', 'content': message.text});
         user = null;
       }
     }
+    return rebuilt;
+  }
+
+  Future<void> openChat(String id) async {
+    await _pendingArchive;
+    final saved = await _archive?.open(id);
+    if (saved == null || _disposed) return;
+    clearChat();
+    _chatId = id;
+    _messages.addAll(saved);
+    for (final message in saved) {
+      final sequence = int.tryParse(message.id.split('-').last) ?? 0;
+      if (sequence > _idCounter) _idCounter = sequence;
+    }
+    _history.addAll(_rebuildHistoryFromMessages(saved));
     _notify();
   }
 
@@ -3330,9 +3418,7 @@ class ChatViewModel extends ChangeNotifier {
     _webSearchStatus = null;
     if (_isGenerating) {
       _isGenerating = false;
-      if (_nativeAvailable && !_isLoading && !_isBenchmarking) {
-        unawaited(_native.keepAwake(false).catchError((Object _) {}));
-      }
+      _syncKeepAwake();
       if (_messages.isNotEmpty && _messages.last.isStreaming) {
         final partial = _messages.last.text;
         final hasPartial = partial.trim().isNotEmpty;
@@ -3889,6 +3975,12 @@ class ChatViewModel extends ChangeNotifier {
     final request = requestSettings;
 
     final sentAttachments = List<QuantaAttachment>.from(_attachments);
+    final editIdx = _editingMessageIndex;
+    final hasValidEdit =
+        editIdx != null && editIdx >= 0 && editIdx < _messages.length;
+    final effectiveHistoryForValidation = hasValidEdit
+        ? _rebuildHistoryFromMessages(_messages.sublist(0, editIdx))
+        : _history;
     try {
       if (!effectiveVisionActive &&
           sentAttachments.any((file) => file.isImage)) {
@@ -3909,7 +4001,7 @@ class ChatViewModel extends ChangeNotifier {
         settings: request,
         text: promptText,
         attachments: sentAttachments,
-        history: _history,
+        history: effectiveHistoryForValidation,
         stream: true,
         capabilities: _caps,
         disableThink: disableThink,
@@ -3926,6 +4018,20 @@ class ChatViewModel extends ChangeNotifier {
       );
       _notify();
       return false;
+    }
+
+    // Commit non-destructive edit atomically right before appending the new turn,
+    // so `_messages` never becomes empty (never bounces back to the welcome screen!).
+    if (hasValidEdit) {
+      _editingMessageIndex = null;
+      _preEditAttachments = null;
+      _messages.removeRange(editIdx, _messages.length);
+      _history
+        ..clear()
+        ..addAll(effectiveHistoryForValidation);
+    } else if (_editingMessageIndex != null) {
+      _editingMessageIndex = null;
+      _preEditAttachments = null;
     }
 
     // Conversation Auto-Compaction: automatically compact older turns before
@@ -4254,9 +4360,7 @@ class ChatViewModel extends ChangeNotifier {
         _isSearchingWeb = false;
         _webSearchStatus = null;
         _isGenerating = false;
-        if (_nativeAvailable && !_isLoading && !_isBenchmarking) {
-          unawaited(_native.keepAwake(false).catchError((Object _) {}));
-        }
+        _syncKeepAwake();
         _archiveConversation();
         _notify();
         if (_settings.useEmbedded) unawaited(refreshModel());
@@ -4540,9 +4644,7 @@ class ChatViewModel extends ChangeNotifier {
         _isSearchingWeb = false;
         _webSearchStatus = null;
         _isGenerating = false;
-        if (_nativeAvailable && !_isLoading && !_isBenchmarking) {
-          unawaited(_native.keepAwake(false).catchError((Object _) {}));
-        }
+        _syncKeepAwake();
         _archiveConversation();
         _notify();
         if (_settings.useEmbedded) unawaited(refreshModel());
@@ -4550,6 +4652,18 @@ class ChatViewModel extends ChangeNotifier {
     }
     return true;
   }
+
+  int? _editingMessageIndex;
+  List<QuantaAttachment>? _preEditAttachments;
+
+  int? get editingMessageIndex => _editingMessageIndex;
+  bool get isEditingMessage => _editingMessageIndex != null;
+  ChatMessage? get editingMessage =>
+      (_editingMessageIndex != null &&
+          _editingMessageIndex! >= 0 &&
+          _editingMessageIndex! < _messages.length)
+      ? _messages[_editingMessageIndex!]
+      : null;
 
   bool get canRegenerate =>
       canSend &&
@@ -4560,20 +4674,48 @@ class ChatViewModel extends ChangeNotifier {
 
   bool get canEditLastUser => canRegenerate;
 
-  /// Pops the last user + assistant exchange and returns the user text to edit in the composer.
-  String? prepareEditLastUser() {
-    if (!canEditLastUser) return null;
-    final lastAssistant = _messages.removeLast();
-    final lastUser = _messages.removeLast();
-    if (lastAssistant.inContext && _history.length >= 2) {
-      _history.removeRange(_history.length - 2, _history.length);
+  bool canEditUserMessageAt(int index) =>
+      canSend &&
+      !_isGenerating &&
+      index >= 0 &&
+      index < _messages.length &&
+      _messages[index].role == ChatRole.user &&
+      !_messages[index].isCompacted;
+
+  /// Enters non-destructive edit mode for any user message without removing
+  /// messages from the transcript (prevents bouncing back to the home screen
+  /// when editing the first message, and preserves the chat if canceled).
+  String? startEditingUserMessage(int index) {
+    if (!canEditUserMessageAt(index)) return null;
+    if (_editingMessageIndex == null) {
+      _preEditAttachments = List<QuantaAttachment>.from(_attachments);
     }
+    final target = _messages[index];
+    _editingMessageIndex = index;
     _attachments
       ..clear()
-      ..addAll(lastUser.attachments);
-    _archiveConversation();
+      ..addAll(target.attachments);
     _notify();
-    return lastUser.text;
+    return target.text;
+  }
+
+  void cancelEditingMessage() {
+    if (_editingMessageIndex == null) return;
+    _editingMessageIndex = null;
+    if (_preEditAttachments != null) {
+      _attachments
+        ..clear()
+        ..addAll(_preEditAttachments!);
+      _preEditAttachments = null;
+    }
+    _notify();
+  }
+
+  /// Backward-compatible helper that opens non-destructive edit mode for the
+  /// last user prompt.
+  String? prepareEditLastUser() {
+    if (!canEditLastUser) return null;
+    return startEditingUserMessage(_messages.length - 2);
   }
 
   Future<bool> regenerateLast({
@@ -4732,9 +4874,7 @@ class ChatViewModel extends ChangeNotifier {
         _contextBenchClient = null;
         _benchmarkingSpan = null;
         _isBenchmarking = false;
-        if (_nativeAvailable && !_isLoading && !_isGenerating) {
-          unawaited(_native.keepAwake(false).catchError((Object _) {}));
-        }
+        _syncKeepAwake();
         _notify();
         if (_settings.useEmbedded) unawaited(refreshModel());
       }

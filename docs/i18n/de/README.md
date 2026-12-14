@@ -59,8 +59,8 @@
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android Live-Arbeitsbereich (English)" /><br/>
-      <sub><b>Mobile Live (English)</b></sub>
+      <img src="../../assets/screenshots/mobile-de-live.png" width="100%" alt="Tarkh v2.0 Android Live-Arbeitsbereich (English)" /><br/>
+      <sub><b>Mobile Live (Deutsch)</b></sub>
     </td>
     <td align="center" width="33%">
       <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android Live-Arbeitsbereich (Français)" /><br/>

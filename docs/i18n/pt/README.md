@@ -59,8 +59,8 @@ O **Tarkh v2.0** é um motor de inferência de IA local C++20 open-source e sem 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android ao vivo (English)" /><br/>
-      <sub><b>Mobile ao Vivo (English)</b></sub>
+      <img src="../../assets/screenshots/mobile-pt-live.png" width="100%" alt="Tarkh v2.0 Android ao vivo (English)" /><br/>
+      <sub><b>Mobile ao Vivo (Português)</b></sub>
     </td>
     <td align="center" width="33%">
       <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android ao vivo (Français)" /><br/>
