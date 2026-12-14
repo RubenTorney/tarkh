@@ -10,7 +10,7 @@
 set -euo pipefail
 
 REPO="${TARKH_REPO:-RubenTorney/tarkh}"
-RELEASE_TAG="${TARKH_VERSION:-v2.1.1}"
+RELEASE_TAG="${TARKH_VERSION:-v2.1.2}"
 INSTALL_DIR="${TARKH_INSTALL_DIR:-${HOME}/.local/bin}"
 MODELS_DIR="${TARKH_MODELS_DIR:-${HOME}/models}"
 CHECK_ONLY=0

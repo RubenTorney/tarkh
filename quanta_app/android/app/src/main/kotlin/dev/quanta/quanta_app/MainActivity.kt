@@ -914,20 +914,7 @@ class MainActivity : FlutterActivity() {
                 label = "Vision module (mmproj Q8_0)",
             ),
         )
-        return mapOf(
-        "qwen4_35b_tarkh_v2" to qwen4V21Companions,
-        "qwen4_35b_tarkh_v2_l" to qwen4V21Companions,
-        "qwen4_35b_tarkh_v2_xl" to qwen4V21Companions,
-        "inkling_2_mini_tarkh_v2" to listOf(
-            RemoteCompanionSpec(
-                fileName = "inkling2-mini-dflash2-tarkh-v2.pack",
-                url = "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
-                sizeGb = 0.21,
-                kind = "drafter",
-                label = "DFLASH-2 16K QAT Drafter",
-            ),
-        ),
-        "minicpm5_15b_tarkh_v2" to listOf(
+        val minicpm5E3Companions = listOf(
             RemoteCompanionSpec(
                 fileName = "minicpm5-15b-eagle3-tarkh-v2.pack",
                 url = "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
@@ -935,7 +922,26 @@ class MainActivity : FlutterActivity() {
                 kind = "drafter",
                 label = "EAGLE-3 Tree Drafter",
             ),
-        ),
+        )
+        val inklingDf2Companions = listOf(
+            RemoteCompanionSpec(
+                fileName = "inkling2-mini-dflash2-tarkh-v2.pack",
+                url = "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
+                sizeGb = 0.21,
+                kind = "drafter",
+                label = "DFLASH-2 16K QAT Drafter",
+            ),
+        )
+        return mapOf(
+        "qwen4_35b_tarkh_v2" to qwen4V21Companions,
+        "qwen4_35b_tarkh_v2_l" to qwen4V21Companions,
+        "qwen4_35b_tarkh_v2_xl" to qwen4V21Companions,
+        "inkling_2_mini_tarkh_v2_s" to inklingDf2Companions,
+        "inkling_2_mini_tarkh_v2_l" to inklingDf2Companions,
+        "inkling_2_mini_tarkh_v2" to inklingDf2Companions,
+        "minicpm5_15b_tarkh_v2_s" to minicpm5E3Companions,
+        "minicpm5_15b_tarkh_v2_l" to minicpm5E3Companions,
+        "minicpm5_15b_tarkh_v2" to minicpm5E3Companions,
         "nanbeige_4_3_tarkh_v2" to listOf(
             RemoteCompanionSpec(
                 fileName = "nanbeige43-3b-dflash2-tarkh-v2.pack",
@@ -953,8 +959,12 @@ class MainActivity : FlutterActivity() {
         arrayOf("qwen4_35b_tarkh_v2", "Qwen4-35B-A3B · Tarkh v2.1", "Alibaba Qwen · Tarkh Native", "3.8B act./35B", "TARKH-VQ · 2.15 bpw", "8.79", "12", "0% pruned · 50.2 t/s · 256K · Vision · DFLASH-2 v2.1", "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh", "Qwen4-35B-A3B-Tarkh-v2.tarkh", "qwen4-35b-a3b-tarkh-v2.tarkh", ModelLibrary.TIER_TARKH_NATIVE, "DFLASH-2"),
         arrayOf("qwen4_35b_tarkh_v2_l", "Qwen4-35B-A3B · Tarkh v2.1-L", "Alibaba Qwen · Tarkh Native", "3.8B act./35B", "TARKH-VQ L · 2.77 bpw", "11.33", "16", "0% pruned · 98% BF16 · 83% GSM8K · 16/16 TC · DFLASH-2 v2.1", "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-L.tarkh", "Qwen4-35B-A3B-Tarkh-v2-L.tarkh", "qwen4-35b-a3b-tarkh-v2-l", ModelLibrary.TIER_TARKH_NATIVE, "DFLASH-2"),
         arrayOf("qwen4_35b_tarkh_v2_xl", "Qwen4-35B-A3B · Tarkh v2.1-XL", "Alibaba Qwen · Tarkh Native", "3.8B act./35B", "TARKH-VQ XL · 3.63 bpw", "14.84", "24", "0% pruned · 99.2% BF16 · 81.7% HumanEval · 16/16 TC · DFLASH-2 v2.1", "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-XL.tarkh", "Qwen4-35B-A3B-Tarkh-v2-XL.tarkh", "qwen4-35b-a3b-tarkh-v2-xl", ModelLibrary.TIER_TARKH_NATIVE, "DFLASH-2"),
-        arrayOf("inkling_2_mini_tarkh_v2", "Inkling-2-Mini · Tarkh v2.0", "Thinking Machines · Tarkh Native", "26.1B 3-Loop", "TARKH-VQ · 2.18 bpw", "6.63", "12", "0% pruned · 14/16 TC · Exact K=8 · 27.2 t/s", "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh", "Inkling-2-Mini-Tarkh-v2.tarkh", "inkling-2-mini-tarkh", ModelLibrary.TIER_TARKH_NATIVE, "DFLASH-2"),
-        arrayOf("minicpm5_15b_tarkh_v2", "MiniCPM5-15B-A2.5B · Tarkh v2.0", "OpenBMB · Tarkh Native", "2.5B act./15B", "TARKH-VQ · 2.31 bpw", "4.04", "8", "58.6 t/s · 42.3 @ 128K · EAGLE-3", "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh", "MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh", "minicpm5-15b-a2.5b-tarkh", ModelLibrary.TIER_TARKH_NATIVE, "EAGLE-3"),
+        arrayOf("minicpm5_15b_tarkh_v2_s", "MiniCPM5-15B-A2.5B · Tarkh v2.1-S", "OpenBMB · Tarkh Native", "2.5B act./15B", "TARKH-VQ S · 1.98 bpw", "3.66", "6", "40.4 t/s S24U (153 pp) · 25.5 t/s Pi 5 · EAGLE-3", "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh", "MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh", "minicpm5-15b-a2.5b-tarkh-v2-s", ModelLibrary.TIER_TARKH_NATIVE, "EAGLE-3"),
+        arrayOf("minicpm5_15b_tarkh_v2_l", "MiniCPM5-15B-A2.5B · Tarkh v2.1-L", "OpenBMB · Tarkh Native", "2.5B act./15B", "TARKH-VQ L · 3.12 bpw", "5.65", "8", "36.3 t/s S24U · 66.6% 4-Bench (96.8% BF16) · EAGLE-3", "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh", "MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh", "minicpm5-15b-a2.5b-tarkh-v2-l", ModelLibrary.TIER_TARKH_NATIVE, "EAGLE-3"),
+        arrayOf("minicpm5_15b_tarkh_v2", "MiniCPM5-15B-A2.5B · Tarkh v2.0", "OpenBMB · Tarkh Native", "2.5B act./15B", "TARKH-VQ · 2.31 bpw", "4.04", "8", "58.6 t/s · 42.3 @ 128K · EAGLE-3", "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh", "MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh", "minicpm5-15b-a2.5b-tarkh-v2.tarkh", ModelLibrary.TIER_TARKH_NATIVE, "EAGLE-3"),
+        arrayOf("inkling_2_mini_tarkh_v2_s", "Inkling-2-Mini · Tarkh v2.1-S", "Thinking Machines · Tarkh Native", "26.1B 3-Loop", "TARKH-VQ S · 1.85 bpw", "5.79", "8", "5.79 GiB · 69.7% 4-Bench · WT2 8.11 · 6.58 t/s Pi 5", "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-S.tarkh", "Inkling-2-Mini-Tarkh-v2-S.tarkh", "inkling-2-mini-tarkh-v2-s", ModelLibrary.TIER_TARKH_NATIVE, "DFLASH-2"),
+        arrayOf("inkling_2_mini_tarkh_v2_l", "Inkling-2-Mini · Tarkh v2.1-L", "Thinking Machines · Tarkh Native", "26.1B 3-Loop", "TARKH-VQ L · 3.00 bpw", "9.36", "16", "98.75% BF16 · 74.0% 4-Bench · 5.84 t/s Pi 5", "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-L.tarkh", "Inkling-2-Mini-Tarkh-v2-L.tarkh", "inkling-2-mini-tarkh-v2-l", ModelLibrary.TIER_TARKH_NATIVE, "DFLASH-2"),
+        arrayOf("inkling_2_mini_tarkh_v2", "Inkling-2-Mini · Tarkh v2.0", "Thinking Machines · Tarkh Native", "26.1B 3-Loop", "TARKH-VQ · 2.18 bpw", "6.63", "12", "0% pruned · 14/16 TC · Exact K=8 · 27.2 t/s", "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh", "Inkling-2-Mini-Tarkh-v2.tarkh", "inkling-2-mini-tarkh-v2.tarkh", ModelLibrary.TIER_TARKH_NATIVE, "DFLASH-2"),
         arrayOf("nanbeige_4_3_tarkh_v2", "Nanbeige4.3-3B · Tarkh v2.0", "Nanbeige · Tarkh Native", "4.17B (2×22L)", "TARKH-VQ · 3.40 bpw", "1.65", "6", "0% pruned · 16/16 TC (100%) · 22.6 t/s", "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2/resolve/main/Nanbeige4.3-3B-Tarkh-v2.tarkh", "Nanbeige4.3-3B-Tarkh-v2.tarkh", "nanbeige4.3-3b-tarkh", ModelLibrary.TIER_TARKH_NATIVE, "DFLASH-2"),
         arrayOf("nanbeige_4_3_3b", "Nanbeige4.3-3B · Tarkh Boost", "Nanbeige · Tarkh Engine", "3B (2×22L)", "GSQ-Q4_0", "2.46", "6", "44L Looped · 0% pruned · DFlash2", "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Boost-GGUF/resolve/main/Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf", "Nanbeige4.3-3B-Tarkh-Boost-Mobile-GSQ-Q4_0.gguf", "nanbeige", ModelLibrary.TIER_TARKH_SAUCE, "DFLASH-2"),
         arrayOf("qwen3_4b_tarkh_apex", "Qwen3-4B · Tarkh Apex RCO", "Alibaba Qwen · Tarkh", "4B", "RCO-Q4_0", "2.30", "6", "95.5 TPAI · +13.4 vs Unsloth", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-4B-Tarkh-Apex-Soup-RCO-Mobile-Q4_0.gguf", "Qwen3-4B-Tarkh-Apex-Soup-RCO-Mobile-Q4_0.gguf", "qwen3-4b", ModelLibrary.TIER_TARKH_SAUCE, ""),
@@ -964,9 +974,6 @@ class MainActivity : FlutterActivity() {
         arrayOf("qwen3_1_7b_rco", "Qwen3-1.7B · Tarkh RCO-0.9G", "Alibaba Qwen · Tarkh", "1.7B", "RCO-IQ3", "0.84", "4", "74.5 TPAI · < 900 MB", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-1.7B-Tarkh-Ultra-Hybrid-Soup-RCO-Mobile-0.9GB.gguf", "Qwen3-1.7B-Tarkh-Ultra-Hybrid-Soup-RCO-Mobile-0.9GB.gguf", "qwen3-1.7b", ModelLibrary.TIER_TARKH_SAUCE, ""),
         arrayOf("tarkh_slides_0_8b", "Tarkh-Slides-0.8B (PPTX)", "Tarkh Lab · Qwen3.5", "0.8B", "Q4_0", "0.50", "4", "89.2 PPTX · 48 tok/s", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Tarkh-Slides-0.8B-v1-Q4_0.gguf", "Tarkh-Slides-0.8B-v1-Q4_0.gguf", "tarkh-slides", ModelLibrary.TIER_TARKH_SAUCE, ""),
         arrayOf("qwen3_0_6b", "Qwen3-0.6B · Tarkh Ultra-Hybrid", "Alibaba Qwen · Tarkh", "0.6B", "Q4_K_M", "0.40", "4", "68.8 TPAI · 62 tok/s", "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-0.6B-Tarkh-Ultra-Hybrid-Soup-Q4_K_M.gguf", "Qwen3-0.6B-Tarkh-Ultra-Hybrid-Soup-Q4_K_M.gguf", "qwen3-0.6b", ModelLibrary.TIER_TARKH_SAUCE, ""),
-        arrayOf("minicpm5_15b", "MiniCPM5-15B-A2.5B", "OpenBMB · Tarkh MoE", "2.5B act./15B", "Hybrid8L · PV", "5.74", "12", "160E Unpruned · 24.1 tok/s", "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-GGUF/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf", "MiniCPM5-15B-A2.5B-Tarkh-Mobile-160E-Hybrid8L-1KChat-v13PV.gguf", "minicpm5", ModelLibrary.TIER_TARKH_SAUCE, "PREFETCH-2L"),
-        arrayOf("inkling_2_mini", "Inkling-2-Mini (128E)", "Tarkh Flagship MoE", "128E Unpruned", "Prism-Max · K6", "7.26", "12", "128E Unpruned · 89.6% Top-1", "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile/resolve/main/Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf", "Inkling-2-Mini-Tarkh-Prism-Max-K6.gguf", "inkling", ModelLibrary.TIER_TARKH_SAUCE, "SELF-SPEC"),
-        arrayOf("qwen4_35b_a3b", "Qwen4-35B-A3B · 256E-Unpruned", "Alibaba Qwen · Tarkh MoE", "3.8B act./35B", "IQ4XS · SymQ2", "15.42", "16", "256E Unpruned · Native Vision + MTP", "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf", "Qwen4-35B-A3B-Tarkh-Mobile-256E-Unpruned-IQ4XS-Q4Core-SymQ2-PerBlockPV-v2.gguf", "qwen4", ModelLibrary.TIER_TARKH_SAUCE, "MTP"),
         arrayOf("gemma_4_e2b", "Gemma 4 E2B", "Google", "2B act./5B", "Q4_K_M", "2.80", "8", "Multimodal · Text + Vision + Audio", "https://huggingface.co/models?search=gemma-4-E2B+GGUF&sort=downloads", "", "gemma-4-e2b", ModelLibrary.TIER_GGUF_STANDARD, ""),
         arrayOf("granite_4_h_tiny", "Granite-4.0-H-Tiny", "IBM", "1B act./7B", "Q4_K_M", "4.30", "8", "Hybrid Mamba-2 MoE · Tools", "https://huggingface.co/models?search=granite-4.0-h-tiny+GGUF&sort=downloads", "", "granite-4.0-h-tiny", ModelLibrary.TIER_GGUF_STANDARD, ""),
         arrayOf("gemma_4_e4b", "Gemma 4 E4B", "Google", "4B act./7B", "Q4_K_M", "4.80", "12", "Multimodal · Text + Vision + Audio", "https://huggingface.co/models?search=gemma-4-E4B+GGUF&sort=downloads", "", "gemma-4-e4b", ModelLibrary.TIER_GGUF_STANDARD, ""),

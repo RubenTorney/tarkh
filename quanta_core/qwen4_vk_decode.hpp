@@ -78,14 +78,14 @@ public:
         uint64_t dn_sr;
         float    gu_unit;
         float    dn_unit;
-        uint32_t gu_code;   // canonical TvqCode id: 0=TVQ2, 1=TVQ2p5, 2=TVQ3, 3=TVQ4, 4=STVQ2_4D, 5=STVQ1p75_4D, 6=TVQ1p5_4D
+        uint32_t gu_code;   // canonical TvqCode id: 0=TVQ2, 1=TVQ2p5, 2=TVQ3, 3=TVQ4, 4=STVQ2_4D, 5=STVQ1p75_4D, 6=TVQ1p5_4D, 7=TVQ1p5_2D
         uint32_t dn_code;
     };
     static_assert(sizeof(GpuExpertDesc) == 64, "GpuExpertDesc layout mismatch");
 
     static inline uint32_t vk_moe_code_id(qc::tarkh::TvqCode c) {
         const uint32_t id = static_cast<uint32_t>(c);
-        return (id <= 6u) ? id : 0xFFFFFFFFu;
+        return (id <= 7u) ? id : 0xFFFFFFFFu;
     }
 
     struct alignas(8) GpuDnLayerDesc {
@@ -830,8 +830,8 @@ public:
             if (!upload_mat(hc_head_down, hc_head_down_) || !upload_mat(hc_head_up, hc_head_up_)) return false;
         }
 
-        // 2. Upload LM Head (any TarkhVQ code: TVQ2/TVQ2p5/TVQ3/TVQ4/4D-VQ) split into 2..4 chunks <= 100 MiB each (Adreno 750 safe!)
-        if (lm_head.kind != qc::tarkh::StorageKind::TarkhVQ || vk_moe_code_id(lm_head.tvq.code) > 6u) {
+        // 2. Upload LM Head (any TarkhVQ code: TVQ2/TVQ2p5/TVQ3/TVQ4/4D-VQ/TVQ1p5_2D) split into 2..4 chunks <= 100 MiB each (Adreno 750 safe!)
+        if (lm_head.kind != qc::tarkh::StorageKind::TarkhVQ || vk_moe_code_id(lm_head.tvq.code) > 7u) {
             std::fprintf(stderr, "[vk-decode] lm_head must be TarkhVQ\n");
             return false;
         }
@@ -1018,7 +1018,7 @@ public:
                 const auto & wdn = ly.f_exp_down[e].tvq;
                 const uint32_t gu_cid = vk_moe_code_id(wgu.code);
                 const uint32_t dn_cid = vk_moe_code_id(wdn.code);
-                if (gu_cid > 6u || dn_cid > 6u || gu_cid != dn_cid) {
+                if (gu_cid > 7u || dn_cid > 7u || gu_cid != dn_cid) {
                     std::fprintf(stderr, "[vk-decode] unsupported expert code L%d E%d (gu=%d dn=%d)\n",
                                  l, e, (int)wgu.code, (int)wdn.code);
                     return false;
@@ -1052,7 +1052,7 @@ public:
                 if (!ed.gu_cb || !ed.gu_sr || !ed.dn_cb || !ed.dn_sr) return false;
             }
             std::vector<uint32_t> present_codes;
-            for (uint32_t cid = 0u; cid <= 6u; ++cid) {
+            for (uint32_t cid = 0u; cid <= 7u; ++cid) {
                 if (lg.exp_code_mask & (1u << cid)) present_codes.push_back(cid);
             }
             if (present_codes.empty() || present_codes.size() > 3u) {

@@ -5305,6 +5305,8 @@ private:
                         if (static_cast<int>(xq_k_b.size()) < B) xq_k_b.resize(static_cast<size_t>(B));
                         if (static_cast<int>(xq_v_b.size()) < B) xq_v_b.resize(static_cast<size_t>(B));
                     }
+                    auto * xq_k_ptr = xq_k_b.data();
+                    auto * xq_v_ptr = xq_v_b.data();
                     const int n_q_tasks = shared_qkv_in ? B : (3 * B);
                     pool_->parallel_steal(n_q_tasks, 1, [&](int t0, int t1) {
                         for (int t = t0; t < t1; ++t) {
@@ -5317,17 +5319,17 @@ private:
                             } else if (grp == 1) {
                                 qc::tarkh::quantize_a8_tvq(k_in[b], L.f_wk.K, L.f_wk.rot_in, L.f_wk.sign_in_bits,
                                                           L.f_wk.perm_in_ptr, L.f_wk.perm_in_is_u16, L.f_wk.needs_tvq2d(),
-                                                          xq_k_b[static_cast<size_t>(b)]);
+                                                          xq_k_ptr[static_cast<size_t>(b)]);
                             } else {
                                 qc::tarkh::quantize_a8_tvq(v_in[b], L.f_wv.K, L.f_wv.rot_in, L.f_wv.sign_in_bits,
                                                           L.f_wv.perm_in_ptr, L.f_wv.perm_in_is_u16, L.f_wv.needs_tvq2d(),
-                                                          xq_v_b[static_cast<size_t>(b)]);
+                                                          xq_v_ptr[static_cast<size_t>(b)]);
                             }
                         }
                     });
                     const qc::tarkh::QuantInputA8 * xq_q = b_tarkh_xq_cache_.data();
-                    const qc::tarkh::QuantInputA8 * xq_k = shared_qkv_in ? xq_q : xq_k_b.data();
-                    const qc::tarkh::QuantInputA8 * xq_v = shared_qkv_in ? xq_q : xq_v_b.data();
+                    const qc::tarkh::QuantInputA8 * xq_k = shared_qkv_in ? xq_q : xq_k_ptr;
+                    const qc::tarkh::QuantInputA8 * xq_v = shared_qkv_in ? xq_q : xq_v_ptr;
                     const int n0 = L.f_wq.N;
                     const int n1 = n0 + L.f_wgate.N;
                     const int n2 = n1 + L.f_wrel.N;

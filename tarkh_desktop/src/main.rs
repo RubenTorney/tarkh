@@ -2,6 +2,7 @@
 //! Zero external crates: compiles in ~2s into a single <1.5 MiB binary (~3–8 MiB RSS).
 //! Connects to Tarkh Phone (USB-C 1-Tap pairing / Wi-Fi LAN / Bluetooth), local quanta_core, or any OpenAI backend.
 
+mod ed25519;
 mod http;
 mod json;
 mod models;
@@ -4539,6 +4540,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
         }
 
         ("GET", "/api/models/catalog") => {
+            if req.query.get("refresh").map(|s| s == "1" || s == "true").unwrap_or(false) {
+                let _ = models::refresh_dynamic_catalog(true);
+            }
             let cfg = state.cfg.lock().unwrap().clone();
             let (_, bundles) =
                 models::scan_local_bundles(&cfg.models_dir, &cfg.workspace, &cfg.quanta_model);
@@ -5040,13 +5044,22 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                         }
                     };
 
-                    // Short-circuit if every file in the bundle is already installed on disk
-                    let all_present = plan.files.iter().all(|f| {
-                        let p = dest_dir.join(&f.file_name);
-                        p.is_file() && fs::metadata(&p).map(|m| m.len() > 0).unwrap_or(false)
-                    });
-                    if all_present {
-                        let prim_path = dest_dir.join(&plan.primary_file_name);
+                    // Strictly idempotent check across bundle_dest, models_root, drafters/, and subfolders:
+                    // NEVER overwrite or re-download already-present complete files!
+                    let models_root = if !cfg.models_dir.trim().is_empty() {
+                        PathBuf::from(cfg.models_dir.trim())
+                    } else {
+                        dest_dir.clone()
+                    };
+                    let missing_files = models::filter_missing_bundle_files(&plan, &models_root, &dest_dir);
+                    if missing_files.is_empty() {
+                        let prim_path = models::find_existing_complete_bundle_file(
+                            &models_root,
+                            &dest_dir,
+                            &plan.primary_file_name,
+                            0,
+                        )
+                        .unwrap_or_else(|| dest_dir.join(&plan.primary_file_name));
                         let _ = http::write_json(
                             &mut stream,
                             200,
@@ -5128,6 +5141,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
 
                     let bdm_arc = Arc::clone(&state.bundle_downloads);
                     let dest_bg = dest_dir.clone();
+                    let models_root_bg = models_root.clone();
                     let plan_bg = plan.clone();
                     let task_id_bg = task_id.clone();
                     thread::spawn(move || {
@@ -5145,27 +5159,30 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                                     return Err("Interrupted by server shutdown".into());
                                 }
                                 let dest_file = dest_bg.join(&f.file_name);
-                                if dest_file.is_file() {
-                                    if let Ok(md) = fs::metadata(&dest_file) {
-                                        if md.len() > 0 {
-                                            completed_bytes = completed_bytes.saturating_add(md.len());
-                                            done_count += 1;
-                                            if f.kind == "model" {
-                                                installed_primary = dest_file.to_string_lossy().into_owned();
-                                            } else if f.kind == "drafter" {
-                                                installed_drafter = dest_file.to_string_lossy().into_owned();
-                                            }
-                                            if let Ok(mut bdm) = bdm_arc.lock() {
-                                                if let Some(t) = bdm.tasks.get_mut(&task_id_bg) {
-                                                    t.files_done = done_count;
-                                                    t.completed_files_bytes = completed_bytes;
-                                                    t.installed_path = installed_primary.clone();
-                                                    t.installed_drafter = installed_drafter.clone();
-                                                    t.updated_at_ms = now_epoch_ms();
-                                                }
-                                            }
-                                            continue;
+                                if let Some(existing_file) = models::find_existing_complete_bundle_file(
+                                    &models_root_bg,
+                                    &dest_bg,
+                                    &f.file_name,
+                                    f.expected_bytes,
+                                ) {
+                                    if let Ok(md) = fs::metadata(&existing_file) {
+                                        completed_bytes = completed_bytes.saturating_add(md.len());
+                                        done_count += 1;
+                                        if f.kind == "model" {
+                                            installed_primary = existing_file.to_string_lossy().into_owned();
+                                        } else if f.kind == "drafter" {
+                                            installed_drafter = existing_file.to_string_lossy().into_owned();
                                         }
+                                        if let Ok(mut bdm) = bdm_arc.lock() {
+                                            if let Some(t) = bdm.tasks.get_mut(&task_id_bg) {
+                                                t.files_done = done_count;
+                                                t.completed_files_bytes = completed_bytes;
+                                                t.installed_path = installed_primary.clone();
+                                                t.installed_drafter = installed_drafter.clone();
+                                                t.updated_at_ms = now_epoch_ms();
+                                            }
+                                        }
+                                        continue;
                                     }
                                 }
 
@@ -7054,6 +7071,9 @@ fn main() {
 
     signal_guard::install_shutdown_handlers();
     spawn_usb_watchdog(Arc::clone(&state));
+    thread::spawn(|| {
+        let _ = models::refresh_dynamic_catalog(false);
+    });
 
     let display_host = if cfg.bind_host == "0.0.0.0" { "127.0.0.1" } else { cfg.bind_host.as_str() };
     if let Some(gp) = cfg.gateway_port {
@@ -9107,10 +9127,13 @@ mod tests {
         assert!(dup_body.contains("already_in_progress"));
 
         // 4d. Already-installed bundle short-circuits cleanly with 200 already_installed
+        // (uses sparse files sized >= 90% of expected size so 0 disk blocks are allocated!)
         let cpm_dir = models_dir.join("MiniCPM5-15B-A2.5B-Tarkh-v2");
         fs::create_dir_all(&cpm_dir).unwrap();
-        fs::write(cpm_dir.join("MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh"), b"TARKH001").unwrap();
-        fs::write(cpm_dir.join("minicpm5-15b-eagle3-tarkh-v2.pack"), b"EAGLE3").unwrap();
+        let f_main = fs::File::create(cpm_dir.join("MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh")).unwrap();
+        f_main.set_len(4_337_916_969).unwrap();
+        let f_pack = fs::File::create(cpm_dir.join("minicpm5-15b-eagle3-tarkh-v2.pack")).unwrap();
+        f_pack.set_len(32_212_255).unwrap();
         state.bundle_downloads.lock().unwrap().tasks.clear();
         let (c, done_body) = self_test_post_session(
             port,

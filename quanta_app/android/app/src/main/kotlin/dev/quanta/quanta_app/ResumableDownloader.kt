@@ -164,6 +164,10 @@ internal class ResumableDownloader(
                     strings.text("Download canceled.", "Téléchargement annulé."),
                 )
             }
+            val existingComplete = findExistingCompleteFile(destDir, item.safeName, item.expectedBytes)
+            if (existingComplete != null) {
+                continue
+            }
             val dest = File(destDir, item.safeName)
             val part = partFile(destDir, item.safeName)
             val existingPart = if (part.isFile && part.length() > 0L) part.length() else 0L
@@ -180,7 +184,7 @@ internal class ResumableDownloader(
                 if (headLen > 0L) expected = headLen
             }
             if (expected > 0L) {
-                if (dest.isFile && dest.length() == expected) {
+                if (dest.isFile && isPlausiblyComplete(dest, expected)) {
                     continue
                 }
                 totalRemaining += (expected - existingPart).coerceAtLeast(0L)
@@ -197,6 +201,51 @@ internal class ResumableDownloader(
         )
     }
 
+    /**
+     * Checks whether [candidate] is a non-partial complete file matching [expectedBytes]
+     * (exact or >= 90% of rounded GB catalog estimate, and no sibling `.part` file).
+     */
+    internal fun isPlausiblyComplete(candidate: File, expectedBytes: Long): Boolean {
+        if (!candidate.isFile) return false
+        val len = candidate.length()
+        if (len <= 0L) return false
+        val siblingPart = File(candidate.parentFile, "${candidate.name}.part")
+        if (siblingPart.isFile && siblingPart.length() > 0L) return false
+        if (expectedBytes <= 0L) return false
+        val minComplete = ((expectedBytes * 90L) / 100L).coerceAtLeast(1L)
+        return len >= minComplete
+    }
+
+    /**
+     * Searches `destDir`, `destDir/drafters`, and direct 1-level model subfolders
+     * for an already-complete copy of [safeName] so 1-click installs/upgrades NEVER
+     * overwrite or re-download already-installed files.
+     */
+    internal fun findExistingCompleteFile(
+        destDir: File,
+        safeName: String,
+        expectedBytes: Long,
+    ): File? {
+        if (safeName.isEmpty() || !destDir.isDirectory) return null
+        val candidates = ArrayList<File>()
+        candidates.add(File(destDir, safeName))
+        val draftersDir = File(destDir, "drafters")
+        if (draftersDir.isDirectory) {
+            candidates.add(File(draftersDir, safeName))
+        }
+        destDir.listFiles()?.forEach { child ->
+            if (child.isDirectory && child.name != "drafters" && !child.name.startsWith(".")) {
+                candidates.add(File(child, safeName))
+            }
+        }
+        for (cand in candidates) {
+            if (isPlausiblyComplete(cand, expectedBytes)) {
+                return cand
+            }
+        }
+        return null
+    }
+
     fun existingBundleBytesOnDisk(destDir: File, safeFileNames: List<String>): Long {
         if (!destDir.isDirectory || safeFileNames.isEmpty()) return 0L
         var onDisk = 0L
@@ -206,11 +255,24 @@ internal class ResumableDownloader(
             if (safeName.isEmpty() || !seen.add(safeName)) continue
             val dest = File(destDir, safeName)
             val part = partFile(destDir, safeName)
-            onDisk += when {
+            var foundBytes = when {
                 dest.isFile && dest.length() > 0L -> dest.length()
                 part.isFile && part.length() > 0L -> part.length()
                 else -> 0L
             }
+            if (foundBytes == 0L) {
+                val inDrafters = File(File(destDir, "drafters"), safeName)
+                if (inDrafters.isFile && inDrafters.length() > 0L) {
+                    foundBytes = inDrafters.length()
+                } else {
+                    val inSub = destDir.listFiles()?.firstOrNull { child ->
+                        child.isDirectory && !child.name.startsWith(".") &&
+                            File(child, safeName).let { it.isFile && it.length() > 0L }
+                    }?.let { File(it, safeName) }
+                    if (inSub != null) foundBytes = inSub.length()
+                }
+            }
+            onDisk += foundBytes
         }
         return onDisk
     }
@@ -380,8 +442,11 @@ internal class ResumableDownloader(
         var existingPartBytes = if (part.isFile && part.length() > 0L) part.length() else 0L
         var savedMeta = if (existingPartBytes > 0L) PartMetadata.readFrom(meta) else null
 
-        // If target already exists with exact expected size, skip cleanly.
-        if (item.expectedBytes > 0L && dest.isFile && dest.length() == item.expectedBytes) {
+        // Strictly idempotent skip: if target already exists and is complete in models/,
+        // models/drafters/, or a model subfolder, NEVER overwrite or re-download it.
+        val existingComplete = findExistingCompleteFile(destDir, safeName, item.expectedBytes)
+        if (existingComplete != null) {
+            val existingLen = existingComplete.length()
             runCatching { part.delete() }
             runCatching { meta.delete() }
             onProgress(
@@ -392,12 +457,12 @@ internal class ResumableDownloader(
                     fileIndex = fileIndex,
                     fileCount = fileCount,
                     fileName = safeName,
-                    fileBytes = item.expectedBytes,
-                    fileTotal = item.expectedBytes,
+                    fileBytes = existingLen,
+                    fileTotal = existingLen,
                     overallFraction = fileIndex.toDouble() / fileCount.toDouble(),
                 ),
             )
-            return item.expectedBytes
+            return existingLen
         }
 
         onProgress(

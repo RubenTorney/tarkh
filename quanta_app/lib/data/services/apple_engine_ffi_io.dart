@@ -437,8 +437,9 @@ AppleEmbeddedConfig resolveEmbeddedConfig(
       (f) {
         final n = _baseName(f.path).toLowerCase();
         return [
+          (n.contains('v2.1') || n.contains('v21') || n.contains('v22')) ? 1 : 0,
           _isSameDir(f.path, modelDirPath) ? 1 : 0,
-          (n.contains('v22') || n.contains('v21')) ? 1 : 0,
+          n.contains('tarkh-v2') ? 1 : 0,
           n.contains('apex20pro') ? 1 : 0,
           n.contains('v14') ? 1 : 0,
           (n.contains('chat') || n.contains('v4')) ? 1 : 0,
@@ -500,6 +501,7 @@ AppleEmbeddedConfig resolveEmbeddedConfig(
         (f) {
           final n = _baseName(f.path).toLowerCase();
           return [
+            (n.contains('v2.1') || n.contains('v21')) ? 1 : 0,
             _isSameDir(f.path, modelDirPath) ? 1 : 0,
             n.contains('aligned') ? 1 : 0,
             _mtimeMs(f),
