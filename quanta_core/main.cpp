@@ -2875,10 +2875,16 @@ int main(int argc, char ** argv) {
                 apply_cli_pool_threads(pool);
                 qc::MiniCpm5Engine cpm(tarkh_path, pool, mopts, verify_tarkh);
 
+                const bool is_lowend_sbc =
+                    (qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false).silicon_profile ==
+                     qc::TarkhSiliconProfile::CPU_ARM64_LOWEND_SBC);
                 if (!tree_max_nodes_explicit) {
                     const auto & prof = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
-                    if (prof.silicon_profile == qc::TarkhSiliconProfile::CPU_ARM64_LOWEND_SBC) {
-                        tree_max_nodes = 5;
+                    if (is_lowend_sbc) {
+                        // Dynamic marginal-utility tree budget (cap=7, min_cum_p=0.25, depth_sl=2048):
+                        // deep 5-6 tok bursts when confident, early-stop to B=1..2 when uncertain!
+                        tree_max_nodes = 7;
+                        if (!spec_k_set) spec_k = 6;
                     } else if (prof.cpu_isa == "arm64_i8mm") {
                         // Exact B=8 SMMLA pair alignment on ARM64 i8mm (+44.9% on MiniCPM5 v2.1-L).
                         tree_max_nodes = 8;
@@ -2891,6 +2897,7 @@ int main(int argc, char ** argv) {
                     if (cpm_e3.load(eagle3_path, cpm.tok_embd_tensor(), cpm.lm_head_tensor(), pool, mopts.max_ctx,
                                     [&cpm](int32_t tid, float * dst) { cpm.read_tok_embd_pub(tid, dst); })) {
                         cpm.set_dspark_taps(cpm_e3.tap_layers());
+                        cpm.set_exact_probe_ids(cpm_e3.shortlist());
                         std::fprintf(stderr,
                             "[tarkh-minicpm5] loaded EAGLE-3 drafter %s (S=%d, taps=%d, tree=%d, spec_k=%d, prepack=%d)\n",
                             eagle3_path.c_str(), cpm_e3.shortlist_size(), cpm_e3.n_taps(),
@@ -3031,7 +3038,7 @@ int main(int argc, char ** argv) {
                 const bool has_neural_cpm = (spec_k > 0) && (cpm_e3.loaded() || cpm_df2.loaded());
                 const bool pl_on_cpm = qc::prompt_lookup_enabled(has_neural_cpm, spec_k, opts.lookup_max_t, lookup_max_t_set);
                 const bool use_spec_cpm = has_neural_cpm || pl_on_cpm;
-                qc::PromptLookup pl_cpm;
+                qc::SamDrafter pl_cpm;
                 const int32_t cpm_eos_tok = cpm.has_tokenizer() ? cpm.tokenizer().eos_id() : 1;
                 auto is_cpm_pl_structured = [&](int32_t tok_id, const std::vector<int32_t> & h) -> bool {
                     if (!cpm.has_tokenizer()) return false;
@@ -3143,8 +3150,8 @@ int main(int argc, char ** argv) {
                                 // Front-runner: zero-RAM exact n-gram PromptLookup before neural drafters
                                 if (!cpm_probe_b1 && pl_on_cpm && rem > 1 && ctx_left > 1) {
                                     const int max_lookup = std::min({
-                                        qc::PromptLookup::kDefaultMaxDraft,
-                                        opts.lookup_max_t > 0 ? opts.lookup_max_t : qc::PromptLookup::kDefaultMaxDraft,
+                                        qc::SamDrafter::kDefaultMaxDraft,
+                                        opts.lookup_max_t > 0 ? opts.lookup_max_t : qc::SamDrafter::kDefaultMaxDraft,
                                         rem - 1, ctx_left - 1});
                                     int mlen = 0;
                                     const int s_n = pl_cpm.propose(
@@ -3158,11 +3165,14 @@ int main(int argc, char ** argv) {
                                     }
                                 }
                                 if (n_d == 0 && eff_k > 0 && cpm_e3.loaded() && rem > 1 && ctx_left > 3) {
-                                    const int k_try = std::min({eff_k, rem, 5});
+                                    const int k_try = std::min({eff_k, rem, 6});
                                     const int t_cap = (eff_k < spec_k) ? std::min(tree_max_nodes, eff_k + 2) : tree_max_nodes;
                                     const int max_n = std::min({t_cap, ctx_left - 3, qc::SpecTree::kMaxNodes});
                                     const auto td0 = Clock::now();
-                                    n_d = cpm_e3.draft_tree(next, k_try, tree, max_n, tree_branch_thresh, 0.12f);
+                                    const float e3_min_p = is_lowend_sbc ? 0.25f : 0.12f;
+                                    const int   e3_dsl   = is_lowend_sbc ? 2048  : 0;
+                                    const float e3_bail  = 0.0f; // Never bail after paying root draft pass; min_cum_p=0.25 caps uncertain trees at B=2!
+                                    n_d = cpm_e3.draft_tree(next, k_try, tree, max_n, tree_branch_thresh, e3_min_p, e3_dsl, e3_bail);
                                     draft_ms += std::chrono::duration<double, std::milli>(Clock::now() - td0).count();
                                     used_tree = (n_d > 0);
                                 } else if (n_d == 0 && eff_k > 0 && cpm_df2.loaded() && !cpm_guard.tripped && !cpm_probe_b1 && rem > 1 && ctx_left > 2) {
