@@ -1146,6 +1146,60 @@ class ChatViewModel extends ChangeNotifier {
     return const JsonEncoder.withIndent('  ').convert(doc);
   }
 
+  /// Builds a ready-to-paste Pi coding agent (`~/.pi/agent/models.json`) config
+  /// pointing at Tarkh's local OpenAI-compatible endpoint (works identically over USB-C or Bluetooth).
+  static String buildPiConfigJson({
+    required String baseUrl,
+    required String apiKey,
+    String? modelDisplayName,
+    int contextLimit = 131072,
+  }) {
+    final safeContext = contextLimit.clamp(4096, 262144);
+    final label = (modelDisplayName ?? '').trim().isNotEmpty
+        ? '${modelDisplayName!.trim()} (Tarkh)'
+        : 'Tarkh Phone Compute';
+    final doc = <String, dynamic>{
+      'providers': {
+        'tarkh-phone': {
+          'baseUrl': baseUrl,
+          'apiKey': apiKey,
+          'api': 'openai-completions',
+          'models': [
+            {
+              'id': 'quanta-local',
+              'name': label,
+              'reasoning': true,
+              'contextWindow': safeContext,
+              'maxTokens': 16384,
+              'cost': {'input': 0, 'output': 0, 'cacheRead': 0, 'cacheWrite': 0},
+              'compat': {'supportsDeveloperRole': false},
+            },
+          ],
+        },
+      },
+    };
+    return const JsonEncoder.withIndent('  ').convert(doc);
+  }
+
+  /// Builds a ready-to-run Hermes / OpenAI-compatible shell setup snippet for either USB-C or Bluetooth.
+  static String buildHermesSnippet({
+    required String baseUrl,
+    required String apiKey,
+    required bool bluetooth,
+    String? tunnelCommand,
+  }) {
+    final transportLine = bluetooth
+        ? '# 1. Start Bluetooth bridge on your PC (exposes $baseUrl):\n'
+            '${tunnelCommand ?? 'python3 bin/tarkh-bridge.py --bt'}\n\n'
+        : '# 1. Forward USB-C port on your PC:\n'
+            '${tunnelCommand ?? 'adb -d forward tcp:8080 tcp:8080'}\n\n';
+    return '$transportLine'
+        '# 2. Point Hermes (or any OpenAI-compatible agent) at your phone:\n'
+        'export OPENAI_BASE_URL="$baseUrl"\n'
+        'export OPENAI_API_KEY="$apiKey"\n'
+        'export OPENAI_MODEL="quanta-local"';
+  }
+
   bool get canBenchmarkContext =>
       _settings.useEmbedded || _servedModel?.isLlamaCpp == true;
   final List<ContextBenchResult> _contextResults = [];
@@ -3121,6 +3175,8 @@ class ChatViewModel extends ChangeNotifier {
         powerProfile: _settings.powerProfile,
         cpuCapPercent: _settings.cpuCapPercent,
         gpuCapPercent: _settings.gpuCapPercent,
+        adaptiveSpeculative: _settings.adaptiveSpeculative,
+        adaptiveThermal: _settings.adaptiveThermal,
       );
       final current = ExposurePolicy.evaluate(
         host: '127.0.0.1',
@@ -4251,8 +4307,8 @@ class ChatViewModel extends ChangeNotifier {
 
     var webSources = const <WebSearchResult>[];
     var effectivePrompt = promptText;
-    var rawContent = '';
-    var rawReasoning = '';
+    final rawContentBuf = StringBuffer();
+    final rawReasoningBuf = StringBuffer();
     double? lastTps;
     int? lastTokens;
     double? firstTokenSeconds;
@@ -4354,6 +4410,29 @@ class ChatViewModel extends ChangeNotifier {
         if (_activeRequestClient != reqClient) return true;
       }
       if (_settings.useEmbedded) _residentChat = cacheChat;
+      var streamUiDirty = false;
+      void flushStreamUi() {
+        if (!streamUiDirty || _activeRequestClient != reqClient) return;
+        streamUiDirty = false;
+        final split = splitThinkTags(
+          rawContentBuf.toString(),
+          rawReasoningBuf.toString(),
+        );
+        if (firstTextSeconds == null && split.content.trim().isNotEmpty) {
+          firstTextSeconds =
+              sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
+        }
+        final idx = _messages.length - 1;
+        if (idx >= 0 && _messages[idx].id == assistantId) {
+          _messages[idx] = _messages[idx].copyWith(
+            text: split.content,
+            reasoning: split.reasoning,
+          );
+          _notify();
+        }
+      }
+
+      var emittedFirstTokenUi = false;
       await for (final event in _client.streamCompletion(
         policy: current,
         apiKey: request.apiKey,
@@ -4365,8 +4444,12 @@ class ChatViewModel extends ChangeNotifier {
           firstTokenSeconds ??=
               sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
         }
-        rawContent += event.contentDelta;
-        rawReasoning += event.reasoningDelta;
+        if (event.contentDelta.isNotEmpty) {
+          rawContentBuf.write(event.contentDelta);
+        }
+        if (event.reasoningDelta.isNotEmpty) {
+          rawReasoningBuf.write(event.reasoningDelta);
+        }
         if (event.tokensPerSecond != null) lastTps = event.tokensPerSecond;
         if (event.tokens != null) lastTokens = event.tokens;
         if (event.prefillMilliseconds != null) {
@@ -4400,25 +4483,23 @@ class ChatViewModel extends ChangeNotifier {
         if (event.contentDelta.isEmpty && event.reasoningDelta.isEmpty) {
           continue;
         }
-
-        final split = splitThinkTags(rawContent, rawReasoning);
-        if (firstTextSeconds == null && split.content.trim().isNotEmpty) {
-          firstTextSeconds =
-              sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
-        }
-        final idx = _messages.length - 1;
-        if (idx >= 0 && _messages[idx].id == assistantId) {
-          _messages[idx] = _messages[idx].copyWith(
-            text: split.content,
-            reasoning: split.reasoning,
-          );
-          _notify();
+        streamUiDirty = true;
+        if (!emittedFirstTokenUi) {
+          emittedFirstTokenUi = true;
+          flushStreamUi();
+        } else {
+          _scheduleStreamUiFlush(flushStreamUi);
         }
       }
+      _cancelStreamUiFlush();
+      flushStreamUi();
 
       sw.stop();
       if (_activeRequestClient == reqClient) {
-        final split = splitThinkTags(rawContent, rawReasoning);
+        final split = splitThinkTags(
+          rawContentBuf.toString(),
+          rawReasoningBuf.toString(),
+        );
         final finalText = split.content;
         final elapsed = sw.elapsedMilliseconds / 1000.0;
         _recordLiveTurnTelemetry(
@@ -4627,8 +4708,8 @@ class ChatViewModel extends ChangeNotifier {
     final cacheChat = _settings.useEmbedded ? _chatId : null;
     final useDiskCache = _settings.persistContext && cacheChat != null;
 
-    var rawContent = '';
-    var rawReasoning = '';
+    final rawContentBuf = StringBuffer();
+    final rawReasoningBuf = StringBuffer();
     double? lastTps;
     int? lastTokens;
     double? firstTokenSeconds;
@@ -4654,6 +4735,33 @@ class ChatViewModel extends ChangeNotifier {
       }
       if (_settings.useEmbedded) _residentChat = cacheChat;
 
+      var contStreamDirty = false;
+      void flushContUi() {
+        if (!contStreamDirty || _activeRequestClient != reqClient) return;
+        contStreamDirty = false;
+        final split = splitThinkTags(
+          rawContentBuf.toString(),
+          rawReasoningBuf.toString(),
+        );
+        if (firstTextSeconds == null && split.content.trim().isNotEmpty) {
+          firstTextSeconds =
+              sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
+        }
+        final idx = _messages.indexWhere((m) => m.id == existing.id);
+        if (idx != -1) {
+          _messages[idx] = _messages[idx].copyWith(
+            text: _joinContinuation(existingText, split.content),
+            reasoning: split.reasoning.isEmpty
+                ? existingReasoning
+                : (existingReasoning.isEmpty
+                      ? split.reasoning
+                      : '$existingReasoning\n${split.reasoning}'),
+          );
+          _notify();
+        }
+      }
+
+      var emittedFirstContUi = false;
       await for (final event in _client.streamCompletion(
         policy: current,
         apiKey: request.apiKey,
@@ -4665,8 +4773,12 @@ class ChatViewModel extends ChangeNotifier {
           firstTokenSeconds ??=
               sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
         }
-        rawContent += event.contentDelta;
-        rawReasoning += event.reasoningDelta;
+        if (event.contentDelta.isNotEmpty) {
+          rawContentBuf.write(event.contentDelta);
+        }
+        if (event.reasoningDelta.isNotEmpty) {
+          rawReasoningBuf.write(event.reasoningDelta);
+        }
         if (event.tokensPerSecond != null) lastTps = event.tokensPerSecond;
         if (event.tokens != null) lastTokens = event.tokens;
         if (event.prefillMilliseconds != null) {
@@ -4700,28 +4812,23 @@ class ChatViewModel extends ChangeNotifier {
         if (event.contentDelta.isEmpty && event.reasoningDelta.isEmpty) {
           continue;
         }
-        final split = splitThinkTags(rawContent, rawReasoning);
-        if (firstTextSeconds == null && split.content.trim().isNotEmpty) {
-          firstTextSeconds =
-              sw.elapsedMicroseconds / Duration.microsecondsPerSecond;
-        }
-        final idx = _messages.indexWhere((m) => m.id == existing.id);
-        if (idx != -1) {
-          _messages[idx] = _messages[idx].copyWith(
-            text: _joinContinuation(existingText, split.content),
-            reasoning: split.reasoning.isEmpty
-                ? existingReasoning
-                : (existingReasoning.isEmpty
-                      ? split.reasoning
-                      : '$existingReasoning\n${split.reasoning}'),
-          );
-          _notify();
+        contStreamDirty = true;
+        if (!emittedFirstContUi) {
+          emittedFirstContUi = true;
+          flushContUi();
+        } else {
+          _scheduleStreamUiFlush(flushContUi);
         }
       }
+      _cancelStreamUiFlush();
+      flushContUi();
 
       sw.stop();
       if (_activeRequestClient == reqClient) {
-        final split = splitThinkTags(rawContent, rawReasoning);
+        final split = splitThinkTags(
+          rawContentBuf.toString(),
+          rawReasoningBuf.toString(),
+        );
         final combinedText = _joinContinuation(existingText, split.content);
         final combinedReasoning = split.reasoning.isEmpty
             ? existingReasoning
@@ -5152,6 +5259,27 @@ class ChatViewModel extends ChangeNotifier {
     return parts.join(' · ');
   }
 
+  static const Duration _streamUiInterval = Duration(milliseconds: 33);
+  Timer? _streamUiTimer;
+  void Function()? _pendingStreamUiFlush;
+
+  void _scheduleStreamUiFlush(void Function() flush) {
+    _pendingStreamUiFlush = flush;
+    if (_streamUiTimer != null) return;
+    _streamUiTimer = Timer(_streamUiInterval, () {
+      _streamUiTimer = null;
+      final fn = _pendingStreamUiFlush;
+      _pendingStreamUiFlush = null;
+      if (!_disposed && fn != null) fn();
+    });
+  }
+
+  void _cancelStreamUiFlush() {
+    _streamUiTimer?.cancel();
+    _streamUiTimer = null;
+    _pendingStreamUiFlush = null;
+  }
+
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -5161,6 +5289,7 @@ class ChatViewModel extends ChangeNotifier {
     _notifyRemoteDisconnectBestEffort();
     _disposed = true;
     ++_engineEpoch;
+    _cancelStreamUiFlush();
     _pairingExpiryTimer?.cancel();
     _pairingExpiryTimer = null;
     _activeRequestClient?.close();

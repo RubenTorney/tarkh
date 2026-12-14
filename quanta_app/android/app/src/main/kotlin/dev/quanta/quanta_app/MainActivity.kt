@@ -8,6 +8,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.bluetooth.BluetoothAdapter
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -22,6 +23,7 @@ import io.flutter.plugin.common.MethodChannel
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Callable
@@ -31,18 +33,25 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 class MainActivity : FlutterActivity() {
-    private val strings = NativeStrings()
-    private val worker = Executors.newSingleThreadExecutor()
-    private val imageWorker = Executors.newSingleThreadExecutor()
-    private val library by lazy { ModelLibrary(applicationContext, strings) }
-    private val engine by lazy { EngineProcess(applicationContext, strings) }
-    private val imageEngine by lazy { ImageEngineProcess(applicationContext, library, strings) }
-    private val bridge by lazy { RemoteBridge(applicationContext, strings) }
-    private val peerClient by lazy { PeerClientBridge(applicationContext, strings) }
+    // Share engine, bridge, library, and serialized workers process-wide so Activity recreation
+    // or notification/deep-link re-entry can never spawn a second native engine process.
+    private val runtime by lazy { runtimeFor(applicationContext) }
+    private val strings get() = runtime.strings
+    private val worker get() = runtime.worker
+    private val imageWorker get() = runtime.imageWorker
+    private val library get() = runtime.library
+    private val engine get() = runtime.engine
+    private val imageEngine get() = runtime.imageEngine
+    private val bridge get() = runtime.bridge
+    private val peerClient get() = runtime.peerClient
     private val cancelled = AtomicBoolean()
     private val pendingDownloadResult = AtomicReference<MethodChannel.Result?>(null)
-    @Volatile private var activeModelId: String? = null
-    @Volatile private var activeModelName: String = ""
+    private var activeModelId: String?
+        get() = runtime.activeModelId
+        set(value) { runtime.activeModelId = value }
+    private var activeModelName: String
+        get() = runtime.activeModelName
+        set(value) { runtime.activeModelName = value }
     private var importResult: MethodChannel.Result? = null
     private var btPermResult: MethodChannel.Result? = null
     private var btPermAction: String = "server"
@@ -65,9 +74,10 @@ class MainActivity : FlutterActivity() {
     @Volatile private var pendingConfirmStopServer: Boolean = false
     @Volatile private var keepAwakeEnabled: Boolean = false
     @Volatile private var oledServerLockEnabled: Boolean = false
+    @Volatile private var apiBusyKeepAwake: Boolean = false
 
     private fun applyWindowKeepAwakeState() {
-        val stayAwake = keepAwakeEnabled || oledServerLockEnabled
+        val stayAwake = keepAwakeEnabled || oledServerLockEnabled || apiBusyKeepAwake
         val dimOled = oledServerLockEnabled
         runOnUiThread {
             runCatching {
@@ -93,7 +103,7 @@ class MainActivity : FlutterActivity() {
 
     private fun setKeepAwake(enabled: Boolean) {
         keepAwakeEnabled = enabled
-        val holdCpu = keepAwakeEnabled || oledServerLockEnabled
+        val holdCpu = keepAwakeEnabled || oledServerLockEnabled || apiBusyKeepAwake
         if (holdCpu) {
             val lock = wakeLock ?: applicationContext.getSystemService(PowerManager::class.java)
                 ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "quanta:inference")
@@ -118,6 +128,11 @@ class MainActivity : FlutterActivity() {
         setKeepAwake(keepAwakeEnabled)
     }
 
+    private fun setApiBusyKeepAwake(busy: Boolean) {
+        apiBusyKeepAwake = busy
+        setKeepAwake(keepAwakeEnabled)
+    }
+
     private fun isConfirmStopIntent(intent: Intent?): Boolean {
         if (intent == null) return false
         return intent.action == EngineForegroundService.ACTION_CONFIRM_STOP_SERVER ||
@@ -126,6 +141,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        activeActivityRef.set(WeakReference(this))
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         voice = VoiceInput(this, messenger, strings)
         browserBridge = BrowserUseBridge(applicationContext, messenger).also { br ->
@@ -181,6 +197,9 @@ class MainActivity : FlutterActivity() {
                         channel.invokeMethod("pairingRequest", payload)
                     }
                 }
+            },
+            apiBusyChanged = { busy ->
+                setApiBusyKeepAwake(busy)
             },
         )
         worker.execute {
@@ -325,6 +344,8 @@ class MainActivity : FlutterActivity() {
                         call.argument<String>("powerProfile") ?: "sweetSpot",
                         (call.argument<Int>("cpuCapPercent") ?: 85).coerceIn(50, 100),
                         (call.argument<Int>("gpuCapPercent") ?: 80).coerceIn(0, 100),
+                        call.argument<Boolean>("adaptiveSpeculative") ?: true,
+                        call.argument<Boolean>("adaptiveThermal") ?: true,
                     )
                     val p = (started["port"] as? Number)?.toInt() ?: 8080
                     val k = started["key"] as? String ?: ""
@@ -886,6 +907,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        activeActivityRef.set(WeakReference(this))
         applyWindowKeepAwakeState()
         if (::channel.isInitialized && !isDestroyed) {
             runOnUiThread {
@@ -1093,7 +1115,7 @@ class MainActivity : FlutterActivity() {
                     .put("tier", tier)
                     .put("drafter", drafterTag)
                     .put("bytes", sizeBytes)
-                    .put("sizeGb", kotlin.math.round(sizeBytes / 107374182.4) / 100.0)
+                    .put("sizeGb", kotlin.math.round(sizeBytes / 10737418.24) / 100.0)
                     .put("source", e.source)
                     .put("active", alive && activeModelId == e.id)
                     .put("tarkhNative", reqQc)
@@ -1389,6 +1411,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         oledServerLockEnabled = false
+        apiBusyKeepAwake = false
         setKeepAwake(false)
         wakeLock = null
         voice?.dispose()
@@ -1399,15 +1422,24 @@ class MainActivity : FlutterActivity() {
         pendingNotifDownload = null
         // Detach UI callbacks only — NEVER cancel active foreground downloads on Activity destroy!
         pendingDownloadResult.set(null)
-        ModelDownloadService.setProgressListener(null)
-        worker.execute {
-            runCatching { imageEngine.cancel() }
-            runCatching { peerClient.disconnect() }
-            runCatching { bridge.destroy() }
-            runCatching { engine.stop() }
+        val isActive = activeActivityRef.get()?.get() === this
+        if (isActive) {
+            ModelDownloadService.setProgressListener(null)
+            activeActivityRef.set(null)
         }
-        worker.shutdown()
-        imageWorker.shutdownNow()
+        // Only tear down the process-wide engine & bridge when the active MainActivity truly finishes.
+        // Keep shared singleton executors & bridge pools alive so relaunching in the same process is clean.
+        if (isFinishing && isActive) {
+            worker.execute {
+                if (activeActivityRef.get()?.get() != null) return@execute
+                runCatching { imageEngine.cancel() }
+                runCatching { peerClient.disconnect() }
+                runCatching { bridge.stopAll(keepUsb = false) }
+                runCatching { engine.stop() }
+                activeModelId = null
+                activeModelName = ""
+            }
+        }
         super.onDestroy()
     }
 
@@ -1461,6 +1493,30 @@ class MainActivity : FlutterActivity() {
     }
 
     private companion object {
+        private class RuntimeHolder(appContext: Context) {
+            val strings = NativeStrings()
+            val worker = Executors.newSingleThreadExecutor()
+            val imageWorker = Executors.newSingleThreadExecutor()
+            val library = ModelLibrary(appContext, strings)
+            val engine = EngineProcess(appContext, strings)
+            val imageEngine = ImageEngineProcess(appContext, library, strings)
+            val bridge = RemoteBridge(appContext, strings)
+            val peerClient = PeerClientBridge(appContext, strings)
+            @Volatile var activeModelId: String? = null
+            @Volatile var activeModelName: String = ""
+        }
+
+        @Volatile private var sharedRuntime: RuntimeHolder? = null
+        private val runtimeLock = Any()
+        private val activeActivityRef = AtomicReference<WeakReference<MainActivity>?>(null)
+
+        private fun runtimeFor(context: Context): RuntimeHolder {
+            sharedRuntime?.let { return it }
+            return synchronized(runtimeLock) {
+                sharedRuntime ?: RuntimeHolder(context.applicationContext).also { sharedRuntime = it }
+            }
+        }
+
         const val GGUF_PICKER = 5201
         const val BT_PERM_REQUEST = 5202
         const val BT_DISCOVERABLE_REQUEST = 5203

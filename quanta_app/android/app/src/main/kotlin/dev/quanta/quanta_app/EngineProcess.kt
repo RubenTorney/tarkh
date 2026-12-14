@@ -196,6 +196,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         powerProfile: String = "sweetSpot",
         cpuCapPercent: Int = 85,
         gpuCapPercent: Int = 80,
+        adaptiveSpeculative: Boolean = true,
+        adaptiveThermal: Boolean = true,
     ): Map<String, Any?> {
         check(available) { strings.text("The embedded engine is unavailable for this device architecture.", "Le moteur embarqué est indisponible pour l’architecture de cet appareil.") }
         stop()
@@ -687,13 +689,13 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         if (qwen4PleCandidate != null) {
                             addAll(listOf("--ple-file", qwen4PleCandidate.path))
                         }
-                        // Tarkh v2.1 Law #1/#3: EMNLP 2026 Eq. 4 router scaling + 0-ULP exact full-vocab lm_head
-                        // (no heuristic HotVocabHead tau=7.0) + free 6th i8mm SMMLA slot (spec_k=5, B=6) + exact
+                        // Tarkh v2.1 Law #1/#3: EMNLP 2026 Eq. 4 router scaling + K=6 flagship routing
+                        // + 0-ULP exact full-vocab lm_head + free 6th i8mm SMMLA slot (spec_k=5, B=6) + exact
                         // full-expert verify (moe_spec_budget=0) -> 50.2 tok/s peak / 39.6 -> 20.8 tok/s @ 256K!
+                        // Keep --k 6 active on ALL profiles (including Max) so Max is strictly fastest with
+                        // identical GSM8K/MMLU quality (Eq. 4 recovers full K=8 accuracy at K=6).
                         add("--moe-eq4")
-                        if (normalizedProfile != "max") {
-                            addAll(listOf("--k", "6"))
-                        }
+                        addAll(listOf("--k", "6"))
                         if (qwen4TarkhDf2Candidate != null) {
                             addAll(
                                 listOf(
@@ -936,6 +938,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 environment()["QUANTA_POWER_PROFILE"] = normalizedProfile
                 environment()["QUANTA_CPU_CAP_PCT"] = clampedCpuCap.toString()
                 environment()["QUANTA_GPU_CAP_PCT"] = clampedGpuCap.toString()
+                environment()["QUANTA_SPEC_ADAPTIVE"] = if (adaptiveSpeculative) "1" else "0"
+                environment()["QUANTA_THERMAL_ADAPTIVE"] = if (adaptiveThermal) "1" else "0"
                 if (isInkling) environment()["QUANTA_INKLING_PREFETCH_DENSE"] = "1"
             }
             .start()
@@ -1227,22 +1231,62 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         }
     }.getOrNull()
 
-    fun stop() {
-        EngineForegroundService.stop(appContext)
-        val current = session ?: return
-        val process = current.process
-        try {
-            process.destroyForcibly()
-            check(process.waitFor(5, TimeUnit.SECONDS)) {
-                strings.text(
-                    "Could not stop the previous engine.",
-                    "Impossible d’arrêter le moteur précédent.",
-                )
-            }
-        } finally {
-            if (!process.isAlive && session === current) {
-                session = null
+    /**
+     * Defense-in-depth orphan reaper: kills any stale `libquanta_core*` or `libquanta_engine*`
+     * child process still running under our UID (e.g. after an Activity restart or crash) so
+     * two 35B models can never compete for mobile RAM and trigger ZRAM thrashing.
+     */
+    private fun reapOrphanEngines(excludePid: Int? = null) {
+        val myUid = runCatching { android.os.Process.myUid() }.getOrNull() ?: return
+        val myPid = runCatching { android.os.Process.myPid() }.getOrNull() ?: return
+        val killedPids = mutableListOf<Int>()
+        runCatching {
+            val entries = File("/proc").listFiles() ?: return@runCatching
+            for (entry in entries) {
+                val pid = entry.name.toIntOrNull() ?: continue
+                if (pid <= 1 || pid == myPid || pid == excludePid) continue
+                val uid = runCatching { android.system.Os.stat(entry.path).st_uid }.getOrNull() ?: continue
+                if (uid != myUid) continue
+                val cmdline = runCatching {
+                    File(entry, "cmdline").readBytes().toString(Charsets.UTF_8)
+                }.getOrNull() ?: continue
+                if (cmdline.contains("--calibrate-json")) continue
+                val isEngine = cmdline.contains("libquanta_core") || cmdline.contains("libquanta_engine")
+                if (!isEngine) continue
+                runCatching {
+                    android.os.Process.killProcess(pid)
+                    killedPids.add(pid)
+                }
             }
         }
+        if (killedPids.isNotEmpty()) {
+            val deadline = System.currentTimeMillis() + 800L
+            while (System.currentTimeMillis() < deadline) {
+                if (killedPids.none { File("/proc/$it").exists() }) break
+                runCatching { Thread.sleep(40) }
+            }
+        }
+    }
+
+    fun stop() {
+        EngineForegroundService.stop(appContext)
+        val current = session
+        if (current != null) {
+            val process = current.process
+            try {
+                process.destroyForcibly()
+                check(process.waitFor(5, TimeUnit.SECONDS)) {
+                    strings.text(
+                        "Could not stop the previous engine.",
+                        "Impossible d’arrêter le moteur précédent.",
+                    )
+                }
+            } finally {
+                if (!process.isAlive && session === current) {
+                    session = null
+                }
+            }
+        }
+        reapOrphanEngines()
     }
 }

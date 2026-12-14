@@ -19,7 +19,7 @@ import 'qr_scan_page.dart';
 import 'server_guard.dart';
 
 /// Top-level tabs of Tarkh's unified Swiss-Monochrome AI Engine Hub.
-enum EngineHubTab { models, share, advanced }
+enum EngineHubTab { models, share, api, advanced }
 
 enum _ModelsSubTab { installed, library }
 
@@ -732,6 +732,7 @@ class _EngineSheetState extends State<EngineSheet> {
                         : switch (_hubTab) {
                             EngineHubTab.models => _modelsTab(context),
                             EngineHubTab.share => _shareTab(context),
+                            EngineHubTab.api => _apiTab(context),
                             EngineHubTab.advanced => _advancedTab(context),
                           },
                   ),
@@ -793,6 +794,18 @@ class _EngineSheetState extends State<EngineSheet> {
             onTap: () {
               HapticFeedback.selectionClick();
               setState(() => _hubTab = EngineHubTab.share);
+              if (_vm.nativeAvailable) _vm.bridgeStatus();
+            },
+          ),
+          _pillTab(
+            key: const Key('hub_tab_api'),
+            label: 'API',
+            selected: _hubTab == EngineHubTab.api,
+            isDark: isDark,
+            dotColor: _vm.usbSession != null ? accent : null,
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() => _hubTab = EngineHubTab.api);
               if (_vm.nativeAvailable) _vm.bridgeStatus();
             },
           ),
@@ -1746,8 +1759,6 @@ class _EngineSheetState extends State<EngineSheet> {
 
     final usbPort = bridge.usbPort > 0 ? bridge.usbPort : session.port;
     final key = session.key;
-    final hasPendingKey =
-        _pendingRotatedKey != null && _pendingRotatedKey != session.key;
     final adbCmd = 'adb -d forward tcp:8080 tcp:$usbPort';
     final pairOpenCodeCmd = usbPort == 8080
         ? 'python3 tarkh-bridge.py --usb --pair-opencode'
@@ -1755,7 +1766,6 @@ class _EngineSheetState extends State<EngineSheet> {
     final usbWatchCmd =
         'python3 bin/tarkh-bridge.py --usb --phone-port $usbPort --port 8080';
     const localWebUiUrl = 'http://127.0.0.1:8080/';
-    const activeEndpoint = 'http://127.0.0.1:8080/v1';
     const btCmd = 'python3 bin/tarkh-bridge.py --bt auto --port 8080';
     const serialCmd = 'python3 bin/tarkh-bridge.py --serial auto --port 8080';
     final btPairingQr = TarkhPeerPairing(
@@ -2365,139 +2375,438 @@ class _EngineSheetState extends State<EngineSheet> {
       ],
 
       const SizedBox(height: 10),
-      // Collapsed Developer Options accordion (zero CLI clutter upfront!)
-      ExpansionTile(
-        key: const Key('host_dev_options_tile'),
-        tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-        title: Text(
+      OutlinedButton.icon(
+        key: const Key('host_open_api_tab_btn'),
+        onPressed: () {
+          HapticFeedback.selectionClick();
+          setState(() => _hubTab = EngineHubTab.api);
+        },
+        icon: const Icon(Icons.api_rounded, size: 17),
+        label: Text(
           context.tr(
-            'Developer options (API key, OpenCode, curl)',
-            'Options développeur (Clé API, OpenCode, curl)',
+            'API tab · Bearer key, Hermes, Pi, OpenCode, curl',
+            'Onglet API · Clé Bearer, Hermes, Pi, OpenCode, curl',
           ),
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
         ),
-        children: [
-          if (hasPendingKey)
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest.withValues(
-                  alpha: 0.45,
-                ),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: theme.colorScheme.outline.withValues(alpha: 0.45),
-                ),
-              ),
-              child: Row(
+      ),
+    ];
+  }
+
+  /// Dedicated OpenAI-compatible API tab for external agents (Hermes, Pi, OpenCode, curl)
+  /// over either USB-C or Bluetooth — zero buried developer accordions.
+  List<Widget> _apiTab(BuildContext context) {
+    final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = qc?.okBright ?? theme.colorScheme.primary;
+    final cardBg = qc?.surfaceMuted ?? theme.colorScheme.surfaceContainerLow;
+    final bridge = _vm.remoteBridge;
+    final session = _vm.usbSession;
+
+    if (session == null) {
+      return [
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: theme.dividerColor.withValues(alpha: 0.7),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
                 children: [
+                  const Icon(Icons.api_rounded, size: 20),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       context.tr(
-                        'New API key queued — reload model to switch active auth.',
-                        'Nouvelle clé prête — rechargez le modèle pour l’activer.',
+                        'Load a model to expose your OpenAI API',
+                        'Chargez un modèle pour exposer votre API OpenAI',
                       ),
-                      style: theme.textTheme.bodySmall,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ),
-                  if (_vm.localModel != null)
-                    TextButton(
-                      onPressed: _vm.isLoading
-                          ? null
-                          : () => _vm.loadModel(_vm.localModel!),
-                      child: Text(context.tr('Reload', 'Recharger')),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                context.tr(
+                  'Connect Hermes, Pi, OpenCode, or any OpenAI client directly to your phone over USB-C or Bluetooth with Bearer authentication.',
+                  'Connectez Hermes, Pi, OpenCode ou tout client OpenAI à votre téléphone en USB-C ou Bluetooth avec authentification Bearer.',
+                ),
+                style: theme.textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              FilledButton.icon(
+                onPressed: () => setState(() => _hubTab = EngineHubTab.models),
+                icon: const Icon(Icons.memory_rounded, size: 17),
+                label: Text(context.tr('Choose a model', 'Choisir un modèle')),
+              ),
+            ],
+          ),
+        ),
+      ];
+    }
+
+    final usbPort = bridge.usbPort > 0 ? bridge.usbPort : session.port;
+    final key = session.key;
+    final hasPendingKey =
+        _pendingRotatedKey != null && _pendingRotatedKey != session.key;
+    const activeEndpoint = 'http://127.0.0.1:8080/v1';
+    final adbCmd = 'adb -d forward tcp:8080 tcp:$usbPort';
+    const btCmd = 'python3 bin/tarkh-bridge.py --bt auto --port 8080';
+    final isBt = _hostTransport == _HostTransport.bluetooth;
+
+    return [
+      // Hero API status card
+      Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: accent.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 9,
+              height: 9,
+              decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    context.tr(
+                      'OpenAI API ready · ${_vm.announcedModel}',
+                      'API OpenAI prête · ${_vm.announcedModel}',
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  Text(
+                    isBt
+                        ? context.tr(
+                            'Bluetooth → $activeEndpoint · Bearer auth',
+                            'Bluetooth → $activeEndpoint · Jeton Bearer',
+                          )
+                        : context.tr(
+                            'USB-C :$usbPort → $activeEndpoint · Bearer auth',
+                            'USB-C :$usbPort → $activeEndpoint · Jeton Bearer',
+                          ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                    ),
+                  ),
                 ],
               ),
             ),
-          ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text(context.tr('Bearer API key', 'Clé API Bearer')),
-            subtitle: SelectableText(
-              _showApiKey
-                  ? key
-                  : '••••••••${key.length > 6 ? key.substring(key.length - 6) : ''}',
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+          ],
+        ),
+      ),
+      const SizedBox(height: 10),
+
+      // Transport switch: USB-C | Bluetooth (same /v1 endpoint for Hermes, Pi, OpenCode!)
+      Container(
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: qc?.surfaceMuted ?? theme.colorScheme.surfaceContainer,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          children: [
+            _pillTab(
+              key: const Key('api_transport_usb'),
+              label: 'USB-C',
+              selected: !isBt,
+              isDark: isDark,
+              dotColor: accent,
+              onTap: () => setState(() => _hostTransport = _HostTransport.usb),
             ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 34,
-                    height: 34,
-                  ),
-                  tooltip: context.tr('Rotate API key', 'Renouveler la clé'),
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  onPressed: _rotatingKey ? null : _rotateHostKey,
+            _pillTab(
+              key: const Key('api_transport_bt'),
+              label: 'Bluetooth',
+              selected: isBt,
+              isDark: isDark,
+              dotColor: bridge.btEnabled ? accent : null,
+              onTap: () =>
+                  setState(() => _hostTransport = _HostTransport.bluetooth),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 10),
+
+      // Transport setup card (USB-C or Bluetooth directly in the API tab)
+      Material(
+        color: cardBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: theme.dividerColor.withValues(alpha: 0.65),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+            if (!isBt) ...[
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  context.tr('1. Forward USB-C tunnel', '1. Ouvrir le tunnel USB-C'),
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
-                IconButton(
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 34,
-                    height: 34,
-                  ),
-                  tooltip: context.tr(
-                    'Show or hide API key',
-                    'Afficher ou masquer la clé',
-                  ),
-                  icon: Icon(
-                    _showApiKey
-                        ? Icons.visibility_off_outlined
-                        : Icons.visibility_outlined,
-                    size: 18,
-                  ),
-                  onPressed: () => setState(() => _showApiKey = !_showApiKey),
+                subtitle: SelectableText(
+                  adbCmd,
+                  style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                 ),
-                IconButton(
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 34,
-                    height: 34,
-                  ),
-                  tooltip: context.tr('Copy API key', 'Copier la clé'),
+                trailing: IconButton(
+                  tooltip: context.tr('Copy ADB command', 'Copier la commande ADB'),
                   icon: const Icon(Icons.copy_outlined, size: 18),
-                  onPressed: () => _copySnack('API key', key),
+                  onPressed: () => _copySnack('ADB', adbCmd),
                 ),
-              ],
-            ),
+              ),
+              SwitchListTile.adaptive(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: _vm.keepScreenAwakeForServer,
+                onChanged: _vm.setKeepScreenAwakeForServer,
+                title: Text(
+                  context.tr(
+                    'Keep screen awake (top-app speed)',
+                    'Garder l’écran actif (vitesse max)',
+                  ),
+                ),
+              ),
+            ] else ...[
+              SwitchListTile.adaptive(
+                key: const Key('api_bt_bridge_switch'),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: bridge.btEnabled,
+                onChanged: _togglingBt ? null : _toggleHostBluetooth,
+                title: Text(
+                  context.tr('Bluetooth API Bridge', 'Pont API Bluetooth'),
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  bridge.btEnabled
+                      ? context.tr(
+                          'Active — pair PC then run bridge below',
+                          'Actif — jumelez le PC puis lancez le pont',
+                        )
+                      : context.tr(
+                          'Expose /v1 wirelessly for Hermes, Pi & OpenCode',
+                          'Expose /v1 sans fil pour Hermes, Pi et OpenCode',
+                        ),
+                ),
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _requestingDiscoverable
+                        ? null
+                        : _requestBtDiscoverable,
+                    icon: const Icon(Icons.bluetooth_searching_rounded, size: 17),
+                    label: Text(
+                      context.tr('Make visible (Pair PC)', 'Rendre visible'),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _copySnack('Bluetooth Bridge', btCmd),
+                    icon: const Icon(Icons.copy_outlined, size: 16),
+                    label: Text(
+                      context.tr('Copy BT bridge cmd', 'Copier commande BT'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SelectableText(
+                btCmd,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+              ),
+            ],
+          ],
+        ),
+      ),
+      ),
+      const SizedBox(height: 10),
+
+      // Credentials & Endpoint card (always visible!)
+      Material(
+        color: cardBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: theme.dividerColor.withValues(alpha: 0.65),
           ),
-          ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text(context.tr('OpenAI Base URL', 'Adresse API OpenAI')),
-            subtitle: SelectableText(
-              activeEndpoint,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+            if (hasPendingKey)
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest.withValues(
+                    alpha: 0.45,
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        context.tr(
+                          'New API key queued — reload model to activate.',
+                          'Nouvelle clé prête — rechargez le modèle pour l’activer.',
+                        ),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                    if (_vm.localModel != null)
+                      TextButton(
+                        onPressed: _vm.isLoading
+                            ? null
+                            : () => _vm.loadModel(_vm.localModel!),
+                        child: Text(context.tr('Reload', 'Recharger')),
+                      ),
+                  ],
+                ),
+              ),
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(context.tr('OpenAI Base URL', 'Adresse API OpenAI')),
+              subtitle: const SelectableText(
+                activeEndpoint,
+                style: TextStyle(fontFamily: 'monospace', fontSize: 12),
+              ),
+              trailing: IconButton(
+                tooltip: context.tr('Copy Base URL', 'Copier l’adresse'),
+                icon: const Icon(Icons.copy_outlined, size: 18),
+                onPressed: () => _copySnack('Base URL', activeEndpoint),
+              ),
             ),
-            trailing: IconButton(
-              icon: const Icon(Icons.copy_outlined, size: 18),
-              onPressed: () => _copySnack('Base URL', activeEndpoint),
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(context.tr('Bearer API key', 'Clé API Bearer')),
+              subtitle: SelectableText(
+                _showApiKey
+                    ? key
+                    : '••••••••${key.length > 6 ? key.substring(key.length - 6) : ''}',
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 34,
+                      height: 34,
+                    ),
+                    tooltip: context.tr('Rotate API key', 'Renouveler la clé'),
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    onPressed: _rotatingKey ? null : _rotateHostKey,
+                  ),
+                  IconButton(
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 34,
+                      height: 34,
+                    ),
+                    tooltip: context.tr(
+                      'Show or hide API key',
+                      'Afficher ou masquer la clé',
+                    ),
+                    icon: Icon(
+                      _showApiKey
+                          ? Icons.visibility_off_outlined
+                          : Icons.visibility_outlined,
+                      size: 18,
+                    ),
+                    onPressed: () => setState(() => _showApiKey = !_showApiKey),
+                  ),
+                  IconButton(
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 34,
+                      height: 34,
+                    ),
+                    tooltip: context.tr('Copy API key', 'Copier la clé'),
+                    icon: const Icon(Icons.copy_outlined, size: 18),
+                    onPressed: () => _copySnack('API key', key),
+                  ),
+                ],
+              ),
             ),
-          ),
-          ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: const Text('ADB forward'),
-            subtitle: SelectableText(
-              adbCmd,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+            const Divider(height: 14),
+            Text(
+              context.tr(
+                '1-Tap Agent Presets (${isBt ? "Bluetooth" : "USB-C"})',
+                'Configs 1-clic Agents (${isBt ? "Bluetooth" : "USB-C"})',
+              ),
+              style: theme.textTheme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
             ),
-            trailing: IconButton(
-              icon: const Icon(Icons.copy_outlined, size: 18),
-              onPressed: () => _copySnack('ADB', adbCmd),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 4, bottom: 8),
-            child: Wrap(
+            const SizedBox(height: 8),
+            Wrap(
               spacing: 8,
               runSpacing: 6,
               children: [
                 ActionChip(
+                  key: const Key('api_preset_hermes'),
+                  avatar: const Icon(Icons.terminal_rounded, size: 16),
+                  label: const Text('Hermes'),
+                  onPressed: () => _copySnack(
+                    'Hermes (${isBt ? "Bluetooth" : "USB-C"})',
+                    ChatViewModel.buildHermesSnippet(
+                      baseUrl: activeEndpoint,
+                      apiKey: key,
+                      bluetooth: isBt,
+                      tunnelCommand: isBt ? btCmd : adbCmd,
+                    ),
+                  ),
+                ),
+                ActionChip(
+                  key: const Key('api_preset_pi'),
+                  avatar: const Icon(Icons.code_rounded, size: 16),
+                  label: const Text('Pi JSON'),
+                  onPressed: () => _copySnack(
+                    'Pi models.json',
+                    ChatViewModel.buildPiConfigJson(
+                      baseUrl: activeEndpoint,
+                      apiKey: key,
+                      modelDisplayName: _vm.announcedModel,
+                      contextLimit: _vm.loadedContextSize ?? 131072,
+                    ),
+                  ),
+                ),
+                ActionChip(
+                  key: const Key('api_preset_opencode'),
+                  avatar: const Icon(Icons.integration_instructions_outlined, size: 16),
                   label: const Text('OpenCode JSON'),
                   onPressed: () => _copySnack(
                     'OpenCode JSON',
@@ -2510,13 +2819,15 @@ class _EngineSheetState extends State<EngineSheet> {
                   ),
                 ),
                 ActionChip(
-                  label: const Text('Claude / Env'),
+                  key: const Key('api_preset_env'),
+                  label: const Text('Env'),
                   onPressed: () => _copySnack(
                     'Env',
                     'export OPENAI_BASE_URL="$activeEndpoint"\nexport OPENAI_API_KEY="$key"\nexport OPENAI_MODEL="quanta-local"',
                   ),
                 ),
                 ActionChip(
+                  key: const Key('api_preset_curl'),
                   label: const Text('curl'),
                   onPressed: () => _copySnack(
                     'curl',
@@ -2525,8 +2836,10 @@ class _EngineSheetState extends State<EngineSheet> {
                 ),
               ],
             ),
-          ),
-        ],
+            const SizedBox(height: 6),
+          ],
+        ),
+      ),
       ),
     ];
   }

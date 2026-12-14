@@ -1412,101 +1412,297 @@ def _pick_free_loopback_port() -> int:
     return port
 
 
-def run_usb_watchdog(phone_port: int, local_port: int, listen_host: str = "127.0.0.1") -> int:
-    """Auto-reconnecting USB-C ADB forward bridge with live /health verification & optional LAN relay."""
-    need_relay = listen_host not in ("127.0.0.1", "localhost", "")
-    adb_local_port = _pick_free_loopback_port() if need_relay else local_port
-    relay: TcpLanRelay | None = None
-    if need_relay:
-        relay = TcpLanRelay(listen_host, local_port, "127.0.0.1", adb_local_port)
-        relay.start()
-        print(
-            f"[tarkh-bridge] Starting USB-C LAN bridge ({listen_host}:{local_port} -> adb 127.0.0.1:{adb_local_port} -> phone:{phone_port})...",
-            flush=True,
-        )
-    else:
-        print(f"[tarkh-bridge] Starting USB-C bridge (127.0.0.1:{local_port} -> phone:{phone_port})...", flush=True)
-    web_url, api_url = _format_bind_urls(listen_host, local_port)
-    last_serial: str | None = None
-    last_healthy = False
-    try:
-        while True:
-            try:
-                serial, desc = _pick_physical_usb_device()
-            except FileNotFoundError:
-                print(
-                    "[tarkh-bridge] ERROR: 'adb' not found in PATH. "
-                    "Install Android Platform Tools (Raspberry Pi / Debian: sudo apt install -y android-tools-adb).",
-                    file=sys.stderr,
-                )
-                return 1
-            except Exception:
-                serial, desc = None, ""
+class AutoHealingUsbProxy:
+    """Persistent local TCP/HTTP proxy over auto-reconnecting ADB forward.
 
-            if serial is None:
-                if last_serial is not None:
-                    print("[tarkh-bridge] USB device disconnected — waiting for replug...", flush=True)
-                    last_serial = None
-                    last_healthy = False
-                else:
-                    print("[tarkh-bridge] Waiting for authorized physical Android USB device (enable USB Debugging)...", flush=True)
-                time.sleep(2.0)
-                continue
+    Eliminates raw `ECONNREFUSED` and `other side closed (UND_ERR_SOCKET)` failures in
+    Pi / OpenCode / browser clients whenever USB-C is replugged or the phone engine restarts:
+    - Always keeps `listen_host:local_port` bound across cable unplug/replug cycles.
+    - Repairs `adb forward` on a 1s watchdog AND on-demand when an HTTP request arrives.
+    - Returns clean OpenAI-compatible HTTP 503 JSON diagnostics if the phone is unplugged or
+      no model is loaded in Tarkh, instead of abruptly closing the socket.
+    - Streams SSE responses with TCP_NODELAY and zero buffering once upstream is ready.
+    """
 
-            if serial != last_serial:
+    def __init__(
+        self,
+        phone_port: int,
+        local_port: int,
+        listen_host: str = "127.0.0.1",
+        *,
+        quiet: bool = False,
+        device_picker: Any = None,
+        forward_fn: Any = None,
+        upstream_override_port: int | None = None,
+    ):
+        self.phone_port = phone_port
+        self.local_port = local_port
+        self.listen_host = listen_host
+        self.quiet = quiet
+        self._device_picker = device_picker or _pick_physical_usb_device
+        self._forward_fn = forward_fn
+        self._upstream_override_port = upstream_override_port
+        self._adb_local_port = upstream_override_port or _pick_free_loopback_port()
+        self._stop = threading.Event()
+        self._mu = threading.Lock()
+        self._last_serial: str | None = None
+        self._last_desc: str = ""
+        self._last_healthy: bool = False
+        self._last_reason: str = "Connecting to Tarkh phone over USB-C..."
+        self._srv: socket.socket | None = None
+        self._accept_thread: threading.Thread | None = None
+        self._watch_thread: threading.Thread | None = None
+        self.bound_port: int = local_port
+
+    def _log(self, msg: str, *, err: bool = False) -> None:
+        if self.quiet:
+            return
+        print(msg, file=sys.stderr if err else sys.stdout, flush=True)
+
+    def _ensure_forward_locked(self, force: bool = False) -> tuple[bool, str]:
+        if self._upstream_override_port is not None:
+            return True, "loopback-mock"
+        try:
+            serial, desc = self._device_picker()
+        except FileNotFoundError:
+            self._last_serial = None
+            self._last_healthy = False
+            self._last_reason = "'adb' not found in PATH. Install Android Platform Tools."
+            return False, self._last_reason
+        except Exception as exc:
+            self._last_serial = None
+            self._last_healthy = False
+            self._last_reason = f"ADB query error: {exc}"
+            return False, self._last_reason
+
+        if not serial:
+            if self._last_serial is not None:
+                self._log("[tarkh-bridge] USB device disconnected — waiting for replug...")
+            self._last_serial = None
+            self._last_desc = ""
+            self._last_healthy = False
+            self._last_reason = (
+                "Android phone not detected on USB-C. Plug the USB-C cable and make sure "
+                "USB Debugging is enabled."
+            )
+            return False, self._last_reason
+
+        if force or serial != self._last_serial:
+            if self._forward_fn is not None:
+                ok, err_txt = self._forward_fn(serial, self._adb_local_port, self.phone_port)
+            else:
                 subprocess.run(
-                    ["adb", "-s", serial, "forward", "--remove", f"tcp:{adb_local_port}"],
+                    ["adb", "-s", serial, "forward", "--remove", f"tcp:{self._adb_local_port}"],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
+                    check=False,
                 )
                 fwd = subprocess.run(
-                    ["adb", "-s", serial, "forward", f"tcp:{adb_local_port}", f"tcp:{phone_port}"],
+                    ["adb", "-s", serial, "forward", f"tcp:{self._adb_local_port}", f"tcp:{self.phone_port}"],
                     text=True,
                     capture_output=True,
+                    check=False,
                 )
-                if fwd.returncode == 0:
-                    last_serial = serial
-                    last_healthy = False
-                    print(f"[tarkh-bridge] USB tunnel active on {desc}", flush=True)
-                    print(f"[tarkh-bridge]   Web UI     : {web_url}", flush=True)
-                    print(f"[tarkh-bridge]   OpenAI API : {api_url}", flush=True)
-                else:
-                    err_txt = (fwd.stderr or fwd.stdout or f"exit {fwd.returncode}").strip()
-                    print(f"[tarkh-bridge] ERROR: adb forward failed on {serial}: {err_txt}", file=sys.stderr, flush=True)
-                    time.sleep(2.0)
-                    continue
+                ok = fwd.returncode == 0
+                err_txt = (fwd.stderr or fwd.stdout or f"exit {fwd.returncode}").strip()
+            if not ok:
+                self._last_healthy = False
+                self._last_reason = f"adb forward failed on {serial}: {err_txt}"
+                return False, self._last_reason
+            if serial != self._last_serial:
+                web_url, api_url = _format_bind_urls(self.listen_host, self.bound_port)
+                self._log(f"[tarkh-bridge] USB tunnel active on {desc or serial}")
+                self._log(f"[tarkh-bridge]   Web UI     : {web_url}")
+                self._log(f"[tarkh-bridge]   OpenAI API : {api_url}")
+            self._last_serial = serial
+            self._last_desc = desc or serial
+        return True, self._last_desc
 
-            code, body = _probe_http(f"http://127.0.0.1:{adb_local_port}/health", timeout=2.0)
+    def _connect_upstream_ready(self, retries: int = 2) -> tuple[socket.socket | None, str]:
+        """Ensure ADB forward is alive, verify Tarkh responds on /health, and open a clean upstream socket."""
+        for attempt in range(retries):
+            with self._mu:
+                ok, desc = self._ensure_forward_locked(force=(attempt > 0))
+                port = self._adb_local_port
+            if not ok:
+                if attempt + 1 < retries:
+                    time.sleep(0.4)
+                    continue
+                return None, desc
+            code, _ = _probe_http(f"http://127.0.0.1:{port}/health", timeout=1.8)
             if code in (200, 401):
-                if not last_healthy:
-                    last_healthy = True
-                    msg = f"health=OK ({body})" if code == 200 else "reachable (Bearer API key active)"
-                    print(f"[tarkh-bridge] READY ({msg})", flush=True)
-                    print(f"[tarkh-bridge]   Web UI     : {web_url}", flush=True)
-                    print(f"[tarkh-bridge]   OpenAI API : {api_url}", flush=True)
-            else:
-                if last_healthy:
-                    print(f"[tarkh-bridge] Phone engine on :{phone_port} stopped — re-checking...", flush=True)
-                    last_healthy = False
-                fwd = subprocess.run(
-                    ["adb", "-s", serial, "forward", f"tcp:{adb_local_port}", f"tcp:{phone_port}"],
-                    text=True,
-                    capture_output=True,
-                )
-                if fwd.returncode != 0:
-                    err_txt = (fwd.stderr or fwd.stdout or "").strip()
-                    if err_txt:
-                        print(f"[tarkh-bridge] adb forward retry failed: {err_txt}", file=sys.stderr, flush=True)
-            time.sleep(2.0)
-    except KeyboardInterrupt:
-        if relay is not None:
-            relay.stop()
-        if last_serial:
+                try:
+                    up = socket.create_connection(("127.0.0.1", port), timeout=5.0)
+                    up.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                    up.settimeout(None)
+                    return up, ""
+                except OSError as exc:
+                    if attempt + 1 < retries:
+                        time.sleep(0.3)
+                        continue
+                    return None, f"Upstream connect error: {exc}"
+            if attempt + 1 < retries:
+                time.sleep(0.4)
+        phone_label = self._last_desc or "your Android phone"
+        return (
+            None,
+            f"Tarkh engine is not running on {phone_label} (port {self.phone_port}). "
+            "Open Tarkh on your phone and load a model (keep OLED screen lock enabled for full speed).",
+        )
+
+    @staticmethod
+    def _send_http_503(client: socket.socket, message: str) -> None:
+        payload = json.dumps(
+            {"error": {"message": message, "type": "tarkh_usb_unavailable"}},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        hdr = (
+            "HTTP/1.1 503 Service Unavailable\r\n"
+            "Content-Type: application/json; charset=utf-8\r\n"
+            "Access-Control-Allow-Origin: *\r\n"
+            f"Content-Length: {len(payload)}\r\n"
+            "Connection: close\r\n\r\n"
+        ).encode("ascii")
+        try:
+            client.sendall(hdr + payload)
+        except OSError:
+            pass
+
+    def _handle_client(self, client: socket.socket) -> None:
+        up: socket.socket | None = None
+        try:
+            client.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            client.settimeout(5.0)
+            # Peek/read first chunk of HTTP request so we only probe upstream when a real request arrives
+            first = client.recv(65536)
+            if not first:
+                return
+            client.settimeout(None)
+            up, err_msg = self._connect_upstream_ready(retries=2)
+            if up is None:
+                self._send_http_503(client, err_msg)
+                return
+            up.sendall(first)
+
+            def pipe(src: socket.socket, dst: socket.socket) -> None:
+                try:
+                    while not self._stop.is_set():
+                        data = src.recv(4096)
+                        if not data:
+                            break
+                        dst.sendall(data)
+                except OSError:
+                    pass
+                finally:
+                    try:
+                        dst.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
+
+            t1 = threading.Thread(target=pipe, args=(client, up), daemon=True)
+            t2 = threading.Thread(target=pipe, args=(up, client), daemon=True)
+            t1.start()
+            t2.start()
+            t1.join()
+            t2.join()
+        except OSError:
+            pass
+        finally:
+            if up is not None:
+                try:
+                    up.close()
+                except OSError:
+                    pass
+            try:
+                client.close()
+            except OSError:
+                pass
+
+    def _accept_loop(self) -> None:
+        assert self._srv is not None
+        while not self._stop.is_set():
+            try:
+                client, _ = self._srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=self._handle_client, args=(client,), daemon=True).start()
+
+    def _watchdog_loop(self) -> None:
+        web_url, api_url = _format_bind_urls(self.listen_host, self.bound_port)
+        while not self._stop.is_set():
+            with self._mu:
+                ok, _ = self._ensure_forward_locked(force=False)
+                port = self._adb_local_port
+            if ok:
+                code, body = _probe_http(f"http://127.0.0.1:{port}/health", timeout=1.8)
+                if code in (200, 401):
+                    if not self._last_healthy:
+                        self._last_healthy = True
+                        msg = f"health=OK ({body})" if code == 200 else "reachable (Bearer API key active)"
+                        self._log(f"[tarkh-bridge] READY ({msg})")
+                        self._log(f"[tarkh-bridge]   Web UI     : {web_url}")
+                        self._log(f"[tarkh-bridge]   OpenAI API : {api_url}")
+                else:
+                    if self._last_healthy:
+                        self._log(f"[tarkh-bridge] Phone engine on :{self.phone_port} stopped — auto-reconnecting...")
+                        self._last_healthy = False
+                    with self._mu:
+                        self._ensure_forward_locked(force=True)
+            self._stop.wait(1.5)
+
+    def start(self) -> int:
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind((self.listen_host, self.local_port))
+        srv.listen(32)
+        srv.settimeout(0.5)
+        self._srv = srv
+        self.bound_port = int(srv.getsockname()[1])
+        self._accept_thread = threading.Thread(target=self._accept_loop, daemon=True)
+        self._watch_thread = threading.Thread(target=self._watchdog_loop, daemon=True)
+        self._accept_thread.start()
+        self._watch_thread.start()
+        return self.bound_port
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._srv is not None:
+            try:
+                self._srv.close()
+            except OSError:
+                pass
+        if self._upstream_override_port is None and self._last_serial:
             subprocess.run(
-                ["adb", "-s", last_serial, "forward", "--remove", f"tcp:{adb_local_port}"],
+                ["adb", "-s", self._last_serial, "forward", "--remove", f"tcp:{self._adb_local_port}"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                check=False,
             )
+
+
+def run_usb_watchdog(phone_port: int, local_port: int, listen_host: str = "127.0.0.1") -> int:
+    """Auto-reconnecting USB-C proxy & ADB forward watchdog (zero ECONNREFUSED / UND_ERR_SOCKET)."""
+    proxy = AutoHealingUsbProxy(phone_port, local_port, listen_host)
+    try:
+        proxy.start()
+    except OSError as exc:
+        print(
+            f"[tarkh-bridge] ERROR: could not bind {listen_host}:{local_port} ({exc}). "
+            "Stop any existing adb forward / bridge on that port first.",
+            file=sys.stderr,
+        )
+        return 1
+    print(
+        f"[tarkh-bridge] Starting auto-healing USB-C proxy ({listen_host}:{proxy.bound_port} -> phone:{phone_port})...",
+        flush=True,
+    )
+    try:
+        while True:
+            time.sleep(0.5)
+    except KeyboardInterrupt:
+        proxy.stop()
         print("\n[tarkh-bridge] USB-C bridge stopped cleanly.")
         return 0
 
@@ -1859,12 +2055,52 @@ def _run_self_test() -> int:
             assert qr_mat[0][0] is True and qr_mat[1][1] is False and qr_mat[3][3] is True, "Finder pattern broken"
             qr_term = render_qr_terminal(qr_uri)
             assert "█" in qr_term and ("▀" in qr_term or "▄" in qr_term), "Terminal QR rendering empty"
+            # 11. AutoHealingUsbProxy self-test (clean HTTP 503 when disconnected + transparent 200 when connected)
+            dead_proxy = AutoHealingUsbProxy(
+                8080,
+                0,
+                "127.0.0.1",
+                quiet=True,
+                device_picker=lambda: (None, ""),
+            )
+            dead_port = dead_proxy.start()
+            try:
+                try:
+                    urllib.request.urlopen(f"http://127.0.0.1:{dead_port}/v1/chat/completions", timeout=4)
+                    raise AssertionError("Expected HTTP 503 when phone disconnected")
+                except urllib.error.HTTPError as he:
+                    assert he.code == 503, f"Expected 503, got {he.code}"
+                    err_body = json.loads(he.read().decode("utf-8"))
+                    assert err_body["error"]["type"] == "tarkh_usb_unavailable"
+                    assert "USB-C" in err_body["error"]["message"]
+            finally:
+                dead_proxy.stop()
+
+            live_proxy = AutoHealingUsbProxy(
+                8080,
+                0,
+                "127.0.0.1",
+                quiet=True,
+                upstream_override_port=pair_port,
+            )
+            live_port = live_proxy.start()
+            try:
+                live_req = urllib.request.Request(
+                    f"http://127.0.0.1:{live_port}/v1/models",
+                    headers={"Authorization": "Bearer tkp-selftest-secret-9999"},
+                )
+                with urllib.request.urlopen(live_req, timeout=4) as r:
+                    assert r.status == 200
+                    live_models = json.loads(r.read().decode("utf-8"))
+                    assert live_models["data"][0]["id"] == "quanta-local"
+            finally:
+                live_proxy.stop()
     finally:
         pair_srv.shutdown()
 
     print(
         "TKBT_BRIDGE_SELF_TEST PASS "
-        "(health + FRAME_HALF_CLOSE + 401 auth + 4x concurrent SSE + keepalive 3x timeout + mDNS QU=0x8001 + LAN relay + OpenCode & Pi auto-pair verified!)"
+        "(health + FRAME_HALF_CLOSE + 401 auth + 4x concurrent SSE + keepalive 3x timeout + mDNS QU=0x8001 + LAN relay + OpenCode & Pi auto-pair + QR + AutoHealingUsbProxy verified!)"
     )
     return 0
 
@@ -2020,16 +2256,17 @@ def write_pi_config(
         f.write("\n")
     os.replace(tmp_settings, settings_path)
 
-    # Write ultra-lean SYSTEM.md (cuts Pi's cold system prompt from ~2.5 KB -> 288 B,
-    # making Turn 1 on mobile USB-C 2x-4x faster while preserving all 4 coding tools).
+    # Write ultra-lean SYSTEM.md (cuts Pi's cold system prompt from ~2.5 KB -> ~320 B,
+    # making Turn 1 on mobile USB-C 2x-4x faster AND stopping redundant ls / full-file echo loops).
     system_md_path = os.path.join(expanded_dir, "SYSTEM.md")
     if not os.path.isfile(system_md_path):
         tmp_sys = f"{system_md_path}.tmp.{os.getpid()}"
         with open(tmp_sys, "w", encoding="utf-8") as f:
             f.write(
-                "You are a concise coding assistant running inside pi.\n"
-                "Use read, bash, edit, and write tools directly to inspect and modify files.\n"
-                "Be concise, accurate, and show file paths clearly.\n"
+                "You are a fast, concise coding assistant running inside pi.\n"
+                "Use read, bash, edit, and write tools directly.\n"
+                "Do not run redundant ls checks or paste entire files into chat after writing them — "
+                "write/edit the file directly and confirm with a short 1-2 line summary and file path.\n"
             )
         os.replace(tmp_sys, system_md_path)
     return models_path, settings_path
@@ -2569,11 +2806,108 @@ def _serve_mux_loop(
             time.sleep(3.0)
 
 
+def run_pi_launcher(
+    *,
+    phone_port: int,
+    local_port: int,
+    pi_agent_dir: str = "~/.pi/agent",
+    extra_pi_args: list[str] | None = None,
+) -> int:
+    """1-command Pi launcher with automatic self-healing USB-C proxy & auto-pairing."""
+    import shutil
+
+    pi_bin = shutil.which("pi")
+    if not pi_bin:
+        print(
+            "[tarkh-bridge] ERROR: 'pi' CLI not found in PATH.\n"
+            "  Install once with: npm install -g @earendil-works/pi-coding-agent",
+            file=sys.stderr,
+        )
+        return 1
+
+    # Clear any stale one-shot adb forward on local_port so AutoHealingUsbProxy can bind cleanly
+    subprocess.run(
+        ["adb", "forward", "--remove", f"tcp:{local_port}"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+
+    proxy: AutoHealingUsbProxy | None = None
+    code, _ = _probe_http(f"http://127.0.0.1:{local_port}/health", timeout=0.8)
+    if code not in (200, 401):
+        proxy = AutoHealingUsbProxy(phone_port, local_port, "127.0.0.1", quiet=True)
+        try:
+            proxy.start()
+        except OSError:
+            proxy = None
+        else:
+            # Give watchdog up to 2.5s to bring up ADB forward and verify /health
+            deadline = time.monotonic() + 2.5
+            while time.monotonic() < deadline:
+                c, _ = _probe_http(f"http://127.0.0.1:{local_port}/health", timeout=0.8)
+                if c in (200, 401):
+                    break
+                time.sleep(0.2)
+
+    # Check if Pi is already paired with tarkh-phone; if not, trigger 1-tap/QR pairing seamlessly
+    models_path = os.path.join(os.path.expanduser(pi_agent_dir), "models.json")
+    has_provider = False
+    if os.path.isfile(models_path):
+        try:
+            with open(models_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+            has_provider = isinstance(cfg.get("providers", {}).get("tarkh-phone"), dict)
+        except Exception:
+            has_provider = False
+
+    if not has_provider:
+        print("[tarkh-bridge] First run: pairing Pi with your Tarkh phone...", flush=True)
+        host_tag = socket.gethostname().split(".")[0] or "PC"
+        rc = run_pair_command(
+            use_usb=(proxy is None),
+            phone_port=phone_port,
+            local_port=local_port,
+            mode="pi",
+            client_name=f"Pi ({host_tag})",
+            opencode_config="~/.config/opencode/opencode.json",
+            pi_agent_dir=pi_agent_dir,
+        )
+        if rc != 0:
+            if proxy is not None:
+                proxy.stop()
+            return rc
+
+    c, _ = _probe_http(f"http://127.0.0.1:{local_port}/health", timeout=1.5)
+    if c in (200, 401):
+        print(f"[tarkh-bridge] USB-C auto-healing proxy ready on http://127.0.0.1:{local_port} — launching Pi...", flush=True)
+    else:
+        print(
+            f"[tarkh-bridge] USB-C auto-healing proxy listening on http://127.0.0.1:{local_port} "
+            "(waiting for phone/model — it will auto-connect as soon as Tarkh is ready).",
+            flush=True,
+        )
+
+    cmd = [pi_bin, "--offline", *(extra_pi_args or [])]
+    try:
+        return subprocess.call(cmd)
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        if proxy is not None:
+            proxy.stop()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="Tarkh Compute Bridge (Bluetooth Classic SPP + Cross-Platform Serial + USB-C + Wi-Fi LAN Discovery)"
     )
-    ap.add_argument("--usb", action="store_true", help="Auto-reconnecting USB-C ADB forward watchdog (or combine with --pair-pi / --pair-opencode)")
+    ap.add_argument("--usb", action="store_true", help="Auto-reconnecting USB-C ADB forward watchdog (or combine with --pi / --pair-pi / --pair-opencode)")
+    ap.add_argument(
+        "--pi",
+        action="store_true",
+        help="1-command Pi coding launcher: starts auto-healing USB-C proxy, auto-pairs if needed, and runs `pi --offline`",
+    )
     ap.add_argument("--phone-port", type=int, default=8080, help="Phone proxy port for --usb (default: 8080)")
     ap.add_argument(
         "--pair-pi",
@@ -2621,6 +2955,13 @@ def main() -> int:
 
     if args.self_test:
         return _run_self_test()
+
+    if args.pi:
+        return run_pi_launcher(
+            phone_port=args.phone_port,
+            local_port=args.port,
+            pi_agent_dir=args.pi_agent_dir,
+        )
 
     if args.pair_pi or args.pair_opencode or args.pair_env:
         host_tag = socket.gethostname().split(".")[0] or "PC"

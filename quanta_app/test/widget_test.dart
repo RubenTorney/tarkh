@@ -21,6 +21,7 @@ import 'package:quanta_app/ui/core/quanta_theme.dart';
 import 'package:quanta_app/ui/features/chat/chat_view_model.dart';
 import 'package:quanta_app/ui/features/models/engine_sheet.dart';
 import 'package:quanta_app/ui/features/models/handoff_sheet.dart';
+import 'package:quanta_app/ui/features/settings/settings_sheet.dart';
 
 class _FakePrefsStore extends PrefsStore {
   ChatSettings _stored = const ChatSettings();
@@ -1203,6 +1204,120 @@ void main() {
       expect(approvedCode, '482910');
     },
   );
+
+  testWidgets(
+    'Dedicated API tab exposes USB-C & Bluetooth Hermes/Pi/OpenCode presets and Settings exposes adaptive toggles',
+    (tester) async {
+      final prefs = _FakePrefsStore();
+      await prefs.save(const ChatSettings(useEmbedded: true));
+      final fakeNative = _Qwen4VisionFakeNativeEngine(
+        files: const [
+          LocalModel(
+            id: 'qwen4-m',
+            name: 'Qwen4-35B-A3B-Tarkh-v2-M.tarkh',
+            fileName: 'Qwen4-35B-A3B-Tarkh-v2-M.tarkh',
+            format: 'tarkh',
+            bytes: 8550000000,
+            isProjector: false,
+            parts: 1,
+            source: 'folder',
+          ),
+          LocalModel(
+            id: 'qwen4-ple',
+            name: 'qwen4_ple.tarkh',
+            fileName: 'qwen4_ple.tarkh',
+            format: 'tarkh',
+            bytes: 5440000000,
+            isProjector: false,
+            isCompanion: true,
+            parts: 1,
+            source: 'folder',
+          ),
+        ],
+        onStart: (_) {},
+      );
+      final vm = ChatViewModel(
+        client: _SlotClient(),
+        prefsStore: prefs,
+        nativeEngine: fakeNative,
+      );
+      addTearDown(vm.dispose);
+      await vm.init();
+      await vm.loadModel(vm.localFiles.first);
+
+      // 1. Dedicated API tab in EngineSheet
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: QuantaTheme.light(),
+          home: Scaffold(
+            body: EngineSheet(viewModel: vm, initialTab: EngineHubTab.api),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('hub_tab_api')), findsOneWidget);
+      expect(find.byKey(const Key('api_transport_usb')), findsOneWidget);
+      expect(find.byKey(const Key('api_transport_bt')), findsOneWidget);
+      expect(find.byKey(const Key('api_preset_hermes')), findsOneWidget);
+      expect(find.byKey(const Key('api_preset_pi')), findsOneWidget);
+      expect(find.byKey(const Key('api_preset_opencode')), findsOneWidget);
+
+      // Switch to Bluetooth inside API tab
+      await tester.tap(find.byKey(const Key('api_transport_bt')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('api_bt_bridge_switch')), findsOneWidget);
+
+      // Verify Hermes & Pi preset generators
+      final hermesBt = ChatViewModel.buildHermesSnippet(
+        baseUrl: 'http://127.0.0.1:8080/v1',
+        apiKey: 'tk-test',
+        bluetooth: true,
+      );
+      expect(hermesBt, contains('tarkh-bridge.py --bt'));
+      expect(hermesBt, contains('OPENAI_BASE_URL="http://127.0.0.1:8080/v1"'));
+      final piJson = jsonDecode(
+        ChatViewModel.buildPiConfigJson(
+          baseUrl: 'http://127.0.0.1:8080/v1',
+          apiKey: 'tk-test',
+        ),
+      ) as Map<String, dynamic>;
+      expect((piJson['providers'] as Map<String, dynamic>)['tarkh-phone'], isNotNull);
+
+      // 2. SettingsSheet adaptive toggles & API tab shortcut
+      var apiOpened = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: QuantaTheme.light(),
+          home: Scaffold(
+            body: SettingsSheet(
+              viewModel: vm,
+              onOpenApiTab: () => apiOpened = true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('settings_open_api_tab_btn')),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('settings_adaptive_spec_switch')), findsOneWidget);
+      expect(find.byKey(const Key('settings_adaptive_thermal_switch')), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('settings_adaptive_spec_switch')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings_adaptive_spec_switch')));
+      await tester.pumpAndSettle();
+      expect(vm.settings.adaptiveSpeculative, isFalse);
+      await tester.ensureVisible(find.byKey(const Key('settings_adaptive_thermal_switch')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings_adaptive_thermal_switch')));
+      await tester.pumpAndSettle();
+      expect(vm.settings.adaptiveThermal, isFalse);
+      expect(apiOpened, isFalse);
+    },
+  );
 }
 
 class _CompanionGuardFakeNativeEngine extends _DownloadableVisionFakeNativeEngine {
@@ -1232,6 +1347,8 @@ class _CompanionGuardFakeNativeEngine extends _DownloadableVisionFakeNativeEngin
     PowerProfile powerProfile = PowerProfile.sweetSpot,
     int cpuCapPercent = 85,
     int gpuCapPercent = 80,
+    bool adaptiveSpeculative = true,
+    bool adaptiveThermal = true,
   }) async {
     onStartCall();
     return super.start(
@@ -1386,6 +1503,8 @@ class _Qwen4VisionFakeNativeEngine extends _FakeNativeEngine {
     PowerProfile powerProfile = PowerProfile.sweetSpot,
     int cpuCapPercent = 85,
     int gpuCapPercent = 80,
+    bool adaptiveSpeculative = true,
+    bool adaptiveThermal = true,
   }) async {
     onStart(projectorId);
     return (

@@ -169,6 +169,35 @@ internal class RemoteBridge(
     @Volatile private var onLoadModel: ((String, Int, String) -> Map<String, Any?>)? = null
     @Volatile private var onDownloadModel: ((String, String) -> Map<String, Any?>)? = null
     @Volatile private var onCancelDownload: (() -> Boolean)? = null
+    @Volatile private var onApiBusyChanged: ((Boolean) -> Unit)? = null
+    private val activeApiRequests = AtomicInteger(0)
+    private val apiBusyNotified = AtomicBoolean(false)
+    @Volatile private var pendingApiIdleTask: ScheduledFuture<*>? = null
+
+    private fun beginApiActivity() {
+        activeApiRequests.incrementAndGet()
+        synchronized(lock) {
+            pendingApiIdleTask?.cancel(false)
+            pendingApiIdleTask = null
+        }
+        if (apiBusyNotified.compareAndSet(false, true)) {
+            runCatching { onApiBusyChanged?.invoke(true) }
+        }
+    }
+
+    private fun endApiActivity() {
+        val rem = activeApiRequests.updateAndGet { cur -> (cur - 1).coerceAtLeast(0) }
+        if (rem == 0) {
+            synchronized(lock) {
+                pendingApiIdleTask?.cancel(false)
+                pendingApiIdleTask = scheduler.schedule({
+                    if (activeApiRequests.get() == 0 && apiBusyNotified.compareAndSet(true, false)) {
+                        runCatching { onApiBusyChanged?.invoke(false) }
+                    }
+                }, 45L, TimeUnit.SECONDS)
+            }
+        }
+    }
 
     private val pairingLock = Any()
     private val pendingPairings = LinkedHashMap<String, PendingPairing>()
@@ -245,6 +274,7 @@ internal class RemoteBridge(
         downloadModel: ((String, String) -> Map<String, Any?>)? = null,
         cancelDownload: (() -> Boolean)? = null,
         pairingRequest: ((Map<String, Any?>) -> Unit)? = null,
+        apiBusyChanged: ((Boolean) -> Unit)? = null,
     ) {
         onRemoteShutdown = onShutdown
         onContinuityChanged = onChanged
@@ -254,6 +284,7 @@ internal class RemoteBridge(
         if (downloadModel != null) onDownloadModel = downloadModel
         if (cancelDownload != null) onCancelDownload = cancelDownload
         if (pairingRequest != null) onPairingRequest = pairingRequest
+        if (apiBusyChanged != null) onApiBusyChanged = apiBusyChanged
     }
 
     fun respondPairingRequest(
@@ -880,22 +911,27 @@ internal class RemoteBridge(
                 return
             }
             val up = upstream
-            val upOut = up.getOutputStream()
-            upOut.write(headerBlock.toString().toByteArray(Charsets.ISO_8859_1))
-            upOut.flush()
-            val t1 = pool.submit { copyStream(clientIn, upOut, up) }
-            proxyUpstreamResponseWithCors(
-                up.getInputStream(),
-                client.getOutputStream(),
-                client,
-                corsOrigin = corsOrigin,
-            )
-            // Upstream closed after sending full response (Connection: close).
-            // Do NOT block indefinitely on t1.get(): HTTP/1.1 clients rarely half-close
-            // their write side before reading EOF, which previously hung Bluetooth streams!
-            runCatching { client.close() }
-            runCatching { t1.get(250, TimeUnit.MILLISECONDS) }
-            t1.cancel(true)
+            beginApiActivity()
+            try {
+                val upOut = up.getOutputStream()
+                upOut.write(headerBlock.toString().toByteArray(Charsets.ISO_8859_1))
+                upOut.flush()
+                val t1 = pool.submit { copyStream(clientIn, upOut, up) }
+                proxyUpstreamResponseWithCors(
+                    up.getInputStream(),
+                    client.getOutputStream(),
+                    client,
+                    corsOrigin = corsOrigin,
+                )
+                // Upstream closed after sending full response (Connection: close).
+                // Do NOT block indefinitely on t1.get(): HTTP/1.1 clients rarely half-close
+                // their write side before reading EOF, which previously hung Bluetooth streams!
+                runCatching { client.close() }
+                runCatching { t1.get(250, TimeUnit.MILLISECONDS) }
+                t1.cancel(true)
+            } finally {
+                endApiActivity()
+            }
         } catch (_: Exception) {
             // Normal EOF / disconnect
         } finally {
@@ -1281,6 +1317,7 @@ internal class RemoteBridge(
                 if (modelId.isEmpty() || onLoadModel == null) {
                     writeJsonResponse(out, "400 Bad Request", """{"ok":false,"error":"missing_model_id"}""", corsOrigin = corsOrigin)
                 } else {
+                    beginApiActivity()
                     try {
                         val started = onLoadModel!!.invoke(modelId, ctx, codec)
                         val resp = JSONObject()
@@ -1294,6 +1331,8 @@ internal class RemoteBridge(
                             .put("ok", false)
                             .put("error", t.message ?: t.toString())
                         writeJsonResponse(out, "500 Internal Server Error", err.toString(), corsOrigin = corsOrigin)
+                    } finally {
+                        endApiActivity()
                     }
                 }
             }

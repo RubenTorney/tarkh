@@ -16,6 +16,8 @@ void main() {
     expect(defaults.powerProfile, PowerProfile.sweetSpot);
     expect(defaults.cpuCapPercent, 85);
     expect(defaults.gpuCapPercent, 80);
+    expect(defaults.adaptiveSpeculative, isTrue);
+    expect(defaults.adaptiveThermal, isTrue);
     expect(defaults.expertMode, isFalse);
 
     SharedPreferences.setMockInitialValues({'quanta.quantizedKvCache': false});
@@ -31,6 +33,8 @@ void main() {
         codecSpec: 'cyrillic',
         ramReserveGib: 6,
         visionEnabled: false,
+        adaptiveSpeculative: false,
+        adaptiveThermal: false,
         expertMode: true,
       ),
     );
@@ -41,6 +45,8 @@ void main() {
     expect(saved.codecSpec, 'cyrillic');
     expect(saved.ramReserveGib, 6);
     expect(saved.visionEnabled, isFalse);
+    expect(saved.adaptiveSpeculative, isFalse);
+    expect(saved.adaptiveThermal, isFalse);
     expect(saved.expertMode, isTrue);
   });
 
@@ -64,6 +70,8 @@ void main() {
         'powerProfile': 'eco',
         'cpuCapPercent': 65,
         'gpuCapPercent': 40,
+        'adaptiveSpeculative': false,
+        'adaptiveThermal': true,
       });
       return {'port': 43100, 'key': 'test-only-key'};
     });
@@ -82,6 +90,8 @@ void main() {
       powerProfile: PowerProfile.eco,
       cpuCapPercent: 65,
       gpuCapPercent: 40,
+      adaptiveSpeculative: false,
+      adaptiveThermal: true,
     );
     expect(session.port, 43100);
   });

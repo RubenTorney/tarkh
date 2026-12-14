@@ -32,6 +32,8 @@ class ChatSettings {
     this.powerProfile = PowerProfile.sweetSpot,
     this.cpuCapPercent = 85,
     this.gpuCapPercent = 80,
+    this.adaptiveSpeculative = true,
+    this.adaptiveThermal = true,
     this.kvCacheFormat = KvCacheFormat.q8,
     this.persistContext = true,
     this.reasoningProtocol = ReasoningProtocol.automatic,
@@ -67,6 +69,8 @@ class ChatSettings {
   final PowerProfile powerProfile;
   final int cpuCapPercent;
   final int gpuCapPercent;
+  final bool adaptiveSpeculative;
+  final bool adaptiveThermal;
   final KvCacheFormat kvCacheFormat;
   final bool persistContext;
   final ReasoningProtocol reasoningProtocol;
@@ -102,6 +106,8 @@ class ChatSettings {
     PowerProfile? powerProfile,
     int? cpuCapPercent,
     int? gpuCapPercent,
+    bool? adaptiveSpeculative,
+    bool? adaptiveThermal,
     KvCacheFormat? kvCacheFormat,
     bool? persistContext,
     ReasoningProtocol? reasoningProtocol,
@@ -137,6 +143,8 @@ class ChatSettings {
       powerProfile: powerProfile ?? this.powerProfile,
       cpuCapPercent: cpuCapPercent ?? this.cpuCapPercent,
       gpuCapPercent: gpuCapPercent ?? this.gpuCapPercent,
+      adaptiveSpeculative: adaptiveSpeculative ?? this.adaptiveSpeculative,
+      adaptiveThermal: adaptiveThermal ?? this.adaptiveThermal,
       kvCacheFormat: kvCacheFormat ?? this.kvCacheFormat,
       persistContext: persistContext ?? this.persistContext,
       reasoningProtocol: reasoningProtocol ?? this.reasoningProtocol,

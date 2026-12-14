@@ -33,6 +33,8 @@ class PrefsStore {
   static const _kPowerProfile = 'quanta.powerProfile';
   static const _kCpuCapPercent = 'quanta.cpuCapPercent';
   static const _kGpuCapPercent = 'quanta.gpuCapPercent';
+  static const _kAdaptiveSpeculative = 'quanta.adaptiveSpeculative';
+  static const _kAdaptiveThermal = 'quanta.adaptiveThermal';
   static const _kPersistContext = 'quanta.persistContext';
   static const _kReasoning = 'quanta.reasoningProtocol';
   static const _kHost = 'quanta.host';
@@ -89,6 +91,8 @@ class PrefsStore {
       ),
       cpuCapPercent: (prefs.getInt(_kCpuCapPercent) ?? 85).clamp(50, 100),
       gpuCapPercent: (prefs.getInt(_kGpuCapPercent) ?? 80).clamp(0, 100),
+      adaptiveSpeculative: prefs.getBool(_kAdaptiveSpeculative) ?? true,
+      adaptiveThermal: prefs.getBool(_kAdaptiveThermal) ?? true,
       kvCacheFormat: cacheFormat,
       persistContext: prefs.getBool(_kPersistContext) ?? true,
       reasoningProtocol: ReasoningProtocol.values.firstWhere(
@@ -151,6 +155,8 @@ class PrefsStore {
     await prefs.setString(_kPowerProfile, settings.powerProfile.name);
     await prefs.setInt(_kCpuCapPercent, settings.cpuCapPercent.clamp(50, 100));
     await prefs.setInt(_kGpuCapPercent, settings.gpuCapPercent.clamp(0, 100));
+    await prefs.setBool(_kAdaptiveSpeculative, settings.adaptiveSpeculative);
+    await prefs.setBool(_kAdaptiveThermal, settings.adaptiveThermal);
     await prefs.setString(_kKvCache, settings.kvCacheFormat.name);
     await prefs.setBool(_kPersistContext, settings.persistContext);
     await prefs.setString(_kReasoning, settings.reasoningProtocol.name);

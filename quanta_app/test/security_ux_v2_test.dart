@@ -317,6 +317,8 @@ class _SecUxNative extends NativeEngine {
     PowerProfile powerProfile = PowerProfile.sweetSpot,
     int cpuCapPercent = 85,
     int gpuCapPercent = 80,
+    bool adaptiveSpeculative = true,
+    bool adaptiveThermal = true,
   }) async {
     startCalls++;
     return (port: 18080, key: 'tk-sec-test-key', projector: null);

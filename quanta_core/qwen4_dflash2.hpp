@@ -14,6 +14,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <functional>
+#include <random>
 #include <sstream>
 #include <string>
 #include <sys/mman.h>
@@ -35,6 +36,15 @@ struct SpecTree {
     int n_nodes = 0;
     int32_t tokens[kMaxNodes] = {};
     int parents[kMaxNodes] = {};
+};
+
+// Tarkh v2.1.4: Sparse Top-K draft distribution emitted by DFlash-2 at temperature T > 0
+// for mathematically lossless Leviathan-Chen speculative sampling (ICML 2023 Theorem 1).
+struct SpecDraftDist {
+    static constexpr int kMaxK = 16;
+    int count = 0;
+    int32_t toks[kMaxK] = {};
+    float probs[kMaxK] = {};
 };
 
 // ============================================================================
@@ -735,7 +745,9 @@ public:
 
     // Parallel block draft: runs ONE 5-layer B=(nd+1) forward pass and produces `n_drafts` (1..7) tokens + confidences!
     int draft(int32_t anchor_tok, int anchor_pos, int n_drafts, int32_t * out_toks,
-              float * out_probs = nullptr, float conf_thresh = 0.0f) {
+              float * out_probs = nullptr, float conf_thresh = 0.0f,
+              float sample_temp = 0.0f, std::mt19937_64 * rng = nullptr,
+              SpecDraftDist * out_dists = nullptr) {
         if (!loaded_ || n_drafts <= 0) return 0;
         const int nd = std::min(n_drafts, block_size_ - 1);
         if (nd <= 0) return 0;
@@ -904,6 +916,51 @@ public:
         pool_->end_active();
         } // !used_gpu
 
+        const bool stochastic = (sample_temp > 1e-5f && rng != nullptr);
+        auto pick_from_topk = [&](const float sc[kTopK], const int32_t toks_i[kTopK], float bv, int bj,
+                                  int32_t & chosen_out, float & chosen_prob_out, float & conf_prob_out,
+                                  SpecDraftDist * dist_out) {
+            // Always measure draft confidence at unsharpened T=1.0 so low T (0.6/0.7) never
+            // inflates noisy prose probabilities past `conf_thresh` and wastes B=6 MoE verify reads!
+            float z_raw = 0.0f;
+            for (int j = 0; j < kTopK; ++j) z_raw += fast_exp_neg(sc[j] - bv);
+            const float raw_conf = 1.0f / std::max(z_raw, 1e-12f);
+            if (!stochastic) {
+                chosen_out = toks_i[bj];
+                chosen_prob_out = raw_conf;
+                conf_prob_out = raw_conf;
+                if (dist_out) dist_out->count = 0;
+                return;
+            }
+            const float inv_t = 1.0f / sample_temp;
+            float q[kTopK];
+            float z = 0.0f;
+            for (int j = 0; j < kTopK; ++j) {
+                q[j] = fast_exp_neg((sc[j] - bv) * inv_t);
+                z += q[j];
+            }
+            const float inv_z = 1.0f / std::max(z, 1e-12f);
+            for (int j = 0; j < kTopK; ++j) q[j] *= inv_z;
+            conf_prob_out = raw_conf;
+            if (dist_out) {
+                dist_out->count = kTopK;
+                for (int j = 0; j < kTopK; ++j) {
+                    dist_out->toks[j] = toks_i[j];
+                    dist_out->probs[j] = q[j];
+                }
+            }
+            std::uniform_real_distribution<float> udist(0.0f, 1.0f);
+            const float r = udist(*rng);
+            float acc = 0.0f;
+            int cj = bj;
+            for (int j = 0; j < kTopK; ++j) {
+                acc += q[j];
+                if (r <= acc) { cj = j; break; }
+            }
+            chosen_out = toks_i[cj];
+            chosen_prob_out = q[cj];
+        };
+
         if (skip_sel) {
             int produced = 0;
             for (int i = 0; i < nd; ++i) {
@@ -915,12 +972,13 @@ public:
                     if (post_softcap_ > 0.0f) sc[j] = post_softcap_ * std::tanh(sc[j] / post_softcap_);
                     if (sc[j] > bv) { bv = sc[j]; bj = j; }
                 }
-                float z = 0.0f;
-                for (int j = 0; j < kTopK; ++j) z += fast_exp_neg(sc[j] - bv);
-                const float prob = 1.0f / std::max(z, 1e-12f);
-                if (i > 0 && conf_thresh > 0.0f && prob < conf_thresh) break;
-                out_toks[produced] = toptok[i][bj];
-                if (out_probs) out_probs[produced] = prob;
+                int32_t chosen = 0;
+                float chosen_p = 0.0f, conf_p = 0.0f;
+                pick_from_topk(sc, toptok[i], bv, bj, chosen, chosen_p, conf_p,
+                               out_dists ? (out_dists + produced) : nullptr);
+                if (i > 0 && conf_thresh > 0.0f && conf_p < conf_thresh) break;
+                out_toks[produced] = chosen;
+                if (out_probs) out_probs[produced] = chosen_p;
                 ++produced;
             }
             return produced;
@@ -959,14 +1017,14 @@ public:
                 if (post_softcap_ > 0.0f) sc[j] = post_softcap_ * std::tanh(sc[j] / post_softcap_);
                 if (sc[j] > bv) { bv = sc[j]; bj = j; }
             }
-            float z = 0.0f;
-            for (int j = 0; j < kTopK; ++j) z += fast_exp_neg(sc[j] - bv);
-            const float prob = 1.0f / std::max(z, 1e-12f);
-            const int32_t chosen = toptok[i][bj];
-            // Early-stop low-confidence tail drafts (always keep at least 1 draft!)
-            if (i > 0 && conf_thresh > 0.0f && prob < conf_thresh) break;
+            int32_t chosen = 0;
+            float chosen_p = 0.0f, conf_p = 0.0f;
+            pick_from_topk(sc, toptok[i], bv, bj, chosen, chosen_p, conf_p,
+                           out_dists ? (out_dists + produced) : nullptr);
+            // Early-stop low-confidence tail drafts using unsharpened T=1.0 confidence (keep >= 1 draft!)
+            if (i > 0 && conf_thresh > 0.0f && conf_p < conf_thresh) break;
             out_toks[produced] = chosen;
-            if (out_probs) out_probs[produced] = prob;
+            if (out_probs) out_probs[produced] = chosen_p;
             ++produced;
             prev = chosen;
         }

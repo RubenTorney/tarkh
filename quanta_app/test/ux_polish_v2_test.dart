@@ -215,6 +215,8 @@ class _FakeUxNativeEngine extends NativeEngine {
     PowerProfile powerProfile = PowerProfile.sweetSpot,
     int cpuCapPercent = 85,
     int gpuCapPercent = 80,
+    bool adaptiveSpeculative = true,
+    bool adaptiveThermal = true,
   }) async {
     startedIds.add(id);
     if (failStartsRemaining > 0) {
