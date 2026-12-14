@@ -1242,69 +1242,41 @@ inline void tvq2_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                         if constexpr (BF >= 6) flush2(5, 2, c52, c53);
                     }
                 }
-            } else { // Tarkh-Turbo v16.11: BF == 7 or BF == 8 -> SINGLE-PASS DRAM L1-resident kc=64 2-row hoist (26/32 NEON regs, 0 spills!)
-                auto do_2rows8 = [&](const uint8_t * ra, const uint8_t * rb, size_t xoff,
-                                     int32x4_t & a0, int32x4_t & a1, int32x4_t & a2, int32x4_t & a3,
-                                     int32x4_t & a4, int32x4_t & a5, int32x4_t & a6, int32x4_t & a7,
-                                     int32x4_t & b0, int32x4_t & b1, int32x4_t & b2, int32x4_t & b3,
-                                     int32x4_t & b4, int32x4_t & b5, int32x4_t & b6, int32x4_t & b7) __attribute__((always_inline)) {
-                    (void)a7; (void)b7;
-                    const uint8x16_t raw_a = vld1q_u8(ra), raw_b = vld1q_u8(rb);
-                    auto step2 = [&](int8x16_t wa, int8x16_t wb, size_t xo) __attribute__((always_inline)) {
-                        const int8x16_t x0 = vld1q_s8(xs[0] + xoff + xo); a0 = vdotq_s32(a0, wa, x0); b0 = vdotq_s32(b0, wb, x0);
-                        const int8x16_t x1 = vld1q_s8(xs[1] + xoff + xo); a1 = vdotq_s32(a1, wa, x1); b1 = vdotq_s32(b1, wb, x1);
-                        const int8x16_t x2 = vld1q_s8(xs[2] + xoff + xo); a2 = vdotq_s32(a2, wa, x2); b2 = vdotq_s32(b2, wb, x2);
-                        const int8x16_t x3 = vld1q_s8(xs[3] + xoff + xo); a3 = vdotq_s32(a3, wa, x3); b3 = vdotq_s32(b3, wb, x3);
-                        const int8x16_t x4 = vld1q_s8(xs[4] + xoff + xo); a4 = vdotq_s32(a4, wa, x4); b4 = vdotq_s32(b4, wb, x4);
-                        const int8x16_t x5 = vld1q_s8(xs[5] + xoff + xo); a5 = vdotq_s32(a5, wa, x5); b5 = vdotq_s32(b5, wb, x5);
-                        const int8x16_t x6 = vld1q_s8(xs[6] + xoff + xo); a6 = vdotq_s32(a6, wa, x6); b6 = vdotq_s32(b6, wb, x6);
-                        if constexpr (BF >= 8) { const int8x16_t x7 = vld1q_s8(xs[7] + xoff + xo); a7 = vdotq_s32(a7, wa, x7); b7 = vdotq_s32(b7, wb, x7); }
-                    };
-                    {
-                        const uint8x16_t loa = vandq_u8(raw_a, m0f), lob = vandq_u8(raw_b, m0f);
-                        step2(vqtbl1q_s8(lut0, loa), vqtbl1q_s8(lut0, lob),  0);
-                        step2(vqtbl1q_s8(lut1, loa), vqtbl1q_s8(lut1, lob), 16);
-                    }
-                    {
-                        const uint8x16_t hia = vshrq_n_u8(raw_a, 4), hib = vshrq_n_u8(raw_b, 4);
-                        step2(vqtbl1q_s8(lut0, hia), vqtbl1q_s8(lut0, hib), 32);
-                        step2(vqtbl1q_s8(lut1, hia), vqtbl1q_s8(lut1, hib), 48);
-                    }
-                };
-                auto flush2 = [&](int b, int r_base, int32x4_t a0, int32x4_t a1) {
-                    const int32x4_t z = vdupq_n_s32(0);
-                    int32_t tmp[4];
-                    vst1q_s32(tmp, vpaddq_s32(vpaddq_s32(a0, a1), z));
-                    tot[b][r_base + 0] += tmp[0];
-                    tot[b][r_base + 1] += tmp[1];
-                };
+            } else { // Cortex-A76 zero-spill kc=64 1-row for BF == 7..8 (13/32 NEON regs -> 0 spills vs 55-80 spills!)
                 for (int kc0 = k0; kc0 < k1; kc0 += 64) {
                     const int kc1 = std::min(k1, kc0 + 64);
-                    for (int pair = 0; pair < 2; ++pair) {
-                        const int off_a = pair * 32, off_b = pair * 32 + 16;
-                        int32x4_t c00 = vdupq_n_s32(0), c01 = vdupq_n_s32(0);
-                        int32x4_t c10 = vdupq_n_s32(0), c11 = vdupq_n_s32(0);
-                        int32x4_t c20 = vdupq_n_s32(0), c21 = vdupq_n_s32(0);
-                        int32x4_t c30 = vdupq_n_s32(0), c31 = vdupq_n_s32(0);
-                        int32x4_t c40 = vdupq_n_s32(0), c41 = vdupq_n_s32(0);
-                        int32x4_t c50 = vdupq_n_s32(0), c51 = vdupq_n_s32(0);
-                        int32x4_t c60 = vdupq_n_s32(0), c61 = vdupq_n_s32(0);
-                        int32x4_t c70 = vdupq_n_s32(0), c71 = vdupq_n_s32(0);
+                    for (int r = 0; r < 4; ++r) {
+                        const int roff = r * 16;
+                        int32x4_t c0 = vdupq_n_s32(0), c1 = vdupq_n_s32(0), c2 = vdupq_n_s32(0), c3 = vdupq_n_s32(0);
+                        int32x4_t c4 = vdupq_n_s32(0), c5 = vdupq_n_s32(0), c6 = vdupq_n_s32(0), c7 = vdupq_n_s32(0);
                         #pragma GCC unroll 1
                         for (int k = kc0; k < kc1; ++k) {
                             const uint8_t * wp = W + static_cast<size_t>(k) * 64;
-                            if (pair == 0 && k + 4 < kc1) __builtin_prefetch(wp + 256, 0, 0);
+                            if (r == 0 && k + 4 < kc1) __builtin_prefetch(wp + 256, 0, 0);
+                            const uint8x16_t raw = vld1q_u8(wp + roff);
                             const size_t xoff = static_cast<size_t>(k) * 64;
-                            do_2rows8(wp + off_a, wp + off_b, xoff,
-                                      c00, c10, c20, c30, c40, c50, c60, c70,
-                                      c01, c11, c21, c31, c41, c51, c61, c71);
+                            auto step1 = [&](int8x16_t wv, size_t xo) __attribute__((always_inline)) {
+                                c0 = vdotq_s32(c0, wv, vld1q_s8(xs[0] + xoff + xo));
+                                c1 = vdotq_s32(c1, wv, vld1q_s8(xs[1] + xoff + xo));
+                                c2 = vdotq_s32(c2, wv, vld1q_s8(xs[2] + xoff + xo));
+                                c3 = vdotq_s32(c3, wv, vld1q_s8(xs[3] + xoff + xo));
+                                c4 = vdotq_s32(c4, wv, vld1q_s8(xs[4] + xoff + xo));
+                                c5 = vdotq_s32(c5, wv, vld1q_s8(xs[5] + xoff + xo));
+                                c6 = vdotq_s32(c6, wv, vld1q_s8(xs[6] + xoff + xo));
+                                if constexpr (BF >= 8) c7 = vdotq_s32(c7, wv, vld1q_s8(xs[7] + xoff + xo));
+                            };
+                            const uint8x16_t lo = vandq_u8(raw, m0f);
+                            step1(vqtbl1q_s8(lut0, lo),  0);
+                            step1(vqtbl1q_s8(lut1, lo), 16);
+                            const uint8x16_t hi = vshrq_n_u8(raw, 4);
+                            step1(vqtbl1q_s8(lut0, hi), 32);
+                            step1(vqtbl1q_s8(lut1, hi), 48);
                         }
-                        const int rb = pair * 2;
-                        flush2(0, rb, c00, c01); flush2(1, rb, c10, c11);
-                        flush2(2, rb, c20, c21); flush2(3, rb, c30, c31);
-                        flush2(4, rb, c40, c41); flush2(5, rb, c50, c51);
-                        flush2(6, rb, c60, c61);
-                        if constexpr (BF >= 8) flush2(7, rb, c70, c71);
+                        tot[0][r] += vaddvq_s32(c0); tot[1][r] += vaddvq_s32(c1);
+                        tot[2][r] += vaddvq_s32(c2); tot[3][r] += vaddvq_s32(c3);
+                        tot[4][r] += vaddvq_s32(c4); tot[5][r] += vaddvq_s32(c5);
+                        tot[6][r] += vaddvq_s32(c6);
+                        if constexpr (BF >= 8) tot[7][r] += vaddvq_s32(c7);
                     }
                 }
             }
@@ -1327,19 +1299,25 @@ inline void tvq1p5_2d_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                                          const int8_t * __restrict cb,
                                          int64_t * __restrict out_b4) {
     static constexpr uint8_t kBitMask[16] = { 1,2,4,8,16,32,64,128, 1,2,4,8,16,32,64,128 };
-    const int8x16_t lut0 = vld1q_s8(cb);
-    const int8x16_t lut1 = vextq_s8(lut0, lut0, 8);
-    const uint8x16_t m03 = vdupq_n_u8(0x03u);
-    const uint8x16_t m04 = vdupq_n_u8(0x04u);
+    static constexpr uint8_t kIdx89[16]   = { 8,8,8,8,8,8,8,8, 9,9,9,9,9,9,9,9 };
+    static constexpr uint8_t kIdxAB[16]   = { 10,10,10,10,10,10,10,10, 11,11,11,11,11,11,11,11 };
+    const int8x16_t  lut0    = vld1q_s8(cb);
+    const int8x16_t  lut1    = vextq_s8(lut0, lut0, 8);
+    const uint8x16_t m03     = vdupq_n_u8(0x03u);
+    const uint8x16_t m04     = vdupq_n_u8(0x04u);
     const uint8x16_t bitmask = vld1q_u8(kBitMask);
+    const uint8x16_t idx89   = vld1q_u8(kIdx89);
+    const uint8x16_t idxAB   = vld1q_u8(kIdxAB);
+    static constexpr int8_t  kSh02[16]    = { 0,0,0,0,0,0,0,0, -2,-2,-2,-2,-2,-2,-2,-2 };
+    static constexpr int8_t  kSh46[16]    = { -4,-4,-4,-4,-4,-4,-4,-4, -6,-6,-6,-6,-6,-6,-6,-6 };
+    const int8x16_t  sh02    = vld1q_s8(kSh02);
+    const int8x16_t  sh46    = vld1q_s8(kSh46);
+    auto unpack_row_12 = [&](uint8x16_t rv, uint8x16_t & i0, uint8x16_t & i1) __attribute__((always_inline)) {
+        const uint8x16_t ld = vreinterpretq_u8_u64(vdupq_laneq_u64(vreinterpretq_u64_u8(rv), 0));
+        i0 = vbslq_u8(m04, vtstq_u8(vqtbl1q_u8(rv, idx89), bitmask), vandq_u8(vshlq_u8(ld, sh02), m03));
+        i1 = vbslq_u8(m04, vtstq_u8(vqtbl1q_u8(rv, idxAB), bitmask), vandq_u8(vshlq_u8(ld, sh46), m03));
+    };
     const size_t strip_bytes = static_cast<size_t>(n_k64) * 48;
-
-    auto b2_lo = [&](const uint8_t * rp) __attribute__((always_inline)) {
-        return vtstq_u8(vcombine_u8(vld1_dup_u8(rp + 8), vld1_dup_u8(rp + 9)), bitmask);
-    };
-    auto b2_hi = [&](const uint8_t * rp) __attribute__((always_inline)) {
-        return vtstq_u8(vcombine_u8(vld1_dup_u8(rp + 10), vld1_dup_u8(rp + 11)), bitmask);
-    };
 
     for (int s = s_begin; s < s_end; ++s) {
         const uint8_t * W = W_base + static_cast<size_t>(s) * strip_bytes;
@@ -1357,81 +1335,94 @@ inline void tvq1p5_2d_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                     const int8x16_t xo0 = vld1q_s8(X + static_cast<size_t>(k) * 64 + 16);
                     const int8x16_t xe1 = vld1q_s8(X + static_cast<size_t>(k) * 64 + 32);
                     const int8x16_t xo1 = vld1q_s8(X + static_cast<size_t>(k) * 64 + 48);
-
-                    // Paired 16B loads + 4-row ZIP-tree bit-2 broadcast (8 loads total vs 20, 0 TBL contention!)
-                    const uint8x16_t lo01 = vcombine_u8(vld1_u8(wp +  0), vld1_u8(wp + 12));
-                    const uint8x16_t lo23 = vcombine_u8(vld1_u8(wp + 24), vld1_u8(wp + 36));
-                    uint32_t h0, h1, h2, h3;
-                    std::memcpy(&h0, wp +  8, 4); std::memcpy(&h1, wp + 20, 4);
-                    std::memcpy(&h2, wp + 32, 4); std::memcpy(&h3, wp + 44, 4);
-                    uint32x4_t hb4 = vdupq_n_u32(h0);
-                    hb4 = vsetq_lane_u32(h1, hb4, 1);
-                    hb4 = vsetq_lane_u32(h2, hb4, 2);
-                    hb4 = vsetq_lane_u32(h3, hb4, 3);
-                    const uint8x16_t hb   = vreinterpretq_u8_u32(hb4);
-                    const uint16x8_t z1l  = vreinterpretq_u16_u8(vzip1q_u8(hb, hb));
-                    const uint16x8_t z1h  = vreinterpretq_u16_u8(vzip2q_u8(hb, hb));
-                    const uint32x4_t z2_0 = vreinterpretq_u32_u16(vzip1q_u16(z1l, z1l));
-                    const uint32x4_t z2_1 = vreinterpretq_u32_u16(vzip2q_u16(z1l, z1l));
-                    const uint32x4_t z2_2 = vreinterpretq_u32_u16(vzip1q_u16(z1h, z1h));
-                    const uint32x4_t z2_3 = vreinterpretq_u32_u16(vzip2q_u16(z1h, z1h));
-
-                    const uint64x2_t m01_0 = vreinterpretq_u64_u8(vandq_u8(lo01, m03));
-                    const uint64x2_t m01_2 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo01, 2), m03));
-                    const uint64x2_t m23_0 = vreinterpretq_u64_u8(vandq_u8(lo23, m03));
-                    const uint64x2_t m23_2 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo23, 2), m03));
-
-                    const uint8x16_t i0_0 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip1q_u32(z2_0, z2_0)), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m01_0, m01_2)));
-                    const uint8x16_t i0_1 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip1q_u32(z2_1, z2_1)), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m01_0, m01_2)));
-                    const uint8x16_t i0_2 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip1q_u32(z2_2, z2_2)), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m23_0, m23_2)));
-                    const uint8x16_t i0_3 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip1q_u32(z2_3, z2_3)), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m23_0, m23_2)));
-                    a0 = vdotq_s32(a0, vqtbl1q_s8(lut0, i0_0), xe0); a0 = vdotq_s32(a0, vqtbl1q_s8(lut1, i0_0), xo0);
-                    a1 = vdotq_s32(a1, vqtbl1q_s8(lut0, i0_1), xe0); a1 = vdotq_s32(a1, vqtbl1q_s8(lut1, i0_1), xo0);
-                    a2 = vdotq_s32(a2, vqtbl1q_s8(lut0, i0_2), xe0); a2 = vdotq_s32(a2, vqtbl1q_s8(lut1, i0_2), xo0);
-                    a3 = vdotq_s32(a3, vqtbl1q_s8(lut0, i0_3), xe0); a3 = vdotq_s32(a3, vqtbl1q_s8(lut1, i0_3), xo0);
-
-                    const uint64x2_t m01_4 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo01, 4), m03));
-                    const uint64x2_t m01_6 = vreinterpretq_u64_u8(vshrq_n_u8(lo01, 6));
-                    const uint64x2_t m23_4 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo23, 4), m03));
-                    const uint64x2_t m23_6 = vreinterpretq_u64_u8(vshrq_n_u8(lo23, 6));
-
-                    const uint8x16_t i1_0 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip2q_u32(z2_0, z2_0)), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m01_4, m01_6)));
-                    const uint8x16_t i1_1 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip2q_u32(z2_1, z2_1)), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m01_4, m01_6)));
-                    const uint8x16_t i1_2 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip2q_u32(z2_2, z2_2)), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m23_4, m23_6)));
-                    const uint8x16_t i1_3 = vbslq_u8(m04, vtstq_u8(vreinterpretq_u8_u32(vzip2q_u32(z2_3, z2_3)), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m23_4, m23_6)));
-                    a0 = vdotq_s32(a0, vqtbl1q_s8(lut0, i1_0), xe1); a0 = vdotq_s32(a0, vqtbl1q_s8(lut1, i1_0), xo1);
-                    a1 = vdotq_s32(a1, vqtbl1q_s8(lut0, i1_1), xe1); a1 = vdotq_s32(a1, vqtbl1q_s8(lut1, i1_1), xo1);
-                    a2 = vdotq_s32(a2, vqtbl1q_s8(lut0, i1_2), xe1); a2 = vdotq_s32(a2, vqtbl1q_s8(lut1, i1_2), xo1);
-                    a3 = vdotq_s32(a3, vqtbl1q_s8(lut0, i1_3), xe1); a3 = vdotq_s32(a3, vqtbl1q_s8(lut1, i1_3), xo1);
+                    auto do1 = [&](int32x4_t & acc, uint8x16_t rv) __attribute__((always_inline)) {
+                        uint8x16_t i0, i1;
+                        unpack_row_12(rv, i0, i1);
+                        acc = vdotq_s32(acc, vqtbl1q_s8(lut0, i0), xe0);
+                        acc = vdotq_s32(acc, vqtbl1q_s8(lut1, i0), xo0);
+                        acc = vdotq_s32(acc, vqtbl1q_s8(lut0, i1), xe1);
+                        acc = vdotq_s32(acc, vqtbl1q_s8(lut1, i1), xo1);
+                    };
+                    const uint8x16_t q0 = vld1q_u8(wp +  0);
+                    do1(a0, q0);
+                    const uint8x16_t q1 = vld1q_u8(wp + 16);
+                    do1(a1, vextq_u8(q0, q1, 12));
+                    const uint8x16_t q2 = vld1q_u8(wp + 32);
+                    do1(a2, vextq_u8(q1, q2,  8));
+                    do1(a3, vextq_u8(q2, q2,  4));
                 }
                 int32_t tmp[4];
                 vst1q_s32(tmp, vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3)));
                 for (int r = 0; r < 4; ++r) tot[0][r] += tmp[r];
+            } else if constexpr (BF == 2) {
+                int32x4_t c00 = vdupq_n_s32(0), c01 = vdupq_n_s32(0), c02 = vdupq_n_s32(0), c03 = vdupq_n_s32(0);
+                int32x4_t c10 = vdupq_n_s32(0), c11 = vdupq_n_s32(0), c12 = vdupq_n_s32(0), c13 = vdupq_n_s32(0);
+                for (int k = k0; k < k1; ++k) {
+                    const uint8_t * wp = W + static_cast<size_t>(k) * 48;
+                    if (k + 4 < k1) __builtin_prefetch(wp + 192, 0, 0);
+                    const uint8x16_t q0 = vld1q_u8(wp +  0);
+                    const uint8x16_t q1 = vld1q_u8(wp + 16);
+                    const uint8x16_t q2 = vld1q_u8(wp + 32);
+                    uint8x16_t i0_0, i1_0, i0_1, i1_1, i0_2, i1_2, i0_3, i1_3;
+                    unpack_row_12(q0,                   i0_0, i1_0);
+                    unpack_row_12(vextq_u8(q0, q1, 12), i0_1, i1_1);
+                    unpack_row_12(vextq_u8(q1, q2,  8), i0_2, i1_2);
+                    unpack_row_12(vextq_u8(q2, q2,  4), i0_3, i1_3);
+                    const size_t xoff = static_cast<size_t>(k) * 64;
+                    auto step4 = [&](int8x16_t w0, int8x16_t w1, int8x16_t w2, int8x16_t w3, size_t xo) __attribute__((always_inline)) {
+                        const int8x16_t x0 = vld1q_s8(xs[0] + xoff + xo);
+                        c00 = vdotq_s32(c00, w0, x0); c01 = vdotq_s32(c01, w1, x0);
+                        c02 = vdotq_s32(c02, w2, x0); c03 = vdotq_s32(c03, w3, x0);
+                        const int8x16_t x1 = vld1q_s8(xs[1] + xoff + xo);
+                        c10 = vdotq_s32(c10, w0, x1); c11 = vdotq_s32(c11, w1, x1);
+                        c12 = vdotq_s32(c12, w2, x1); c13 = vdotq_s32(c13, w3, x1);
+                    };
+                    step4(vqtbl1q_s8(lut0, i0_0), vqtbl1q_s8(lut0, i0_1), vqtbl1q_s8(lut0, i0_2), vqtbl1q_s8(lut0, i0_3),  0);
+                    step4(vqtbl1q_s8(lut1, i0_0), vqtbl1q_s8(lut1, i0_1), vqtbl1q_s8(lut1, i0_2), vqtbl1q_s8(lut1, i0_3), 16);
+                    step4(vqtbl1q_s8(lut0, i1_0), vqtbl1q_s8(lut0, i1_1), vqtbl1q_s8(lut0, i1_2), vqtbl1q_s8(lut0, i1_3), 32);
+                    step4(vqtbl1q_s8(lut1, i1_0), vqtbl1q_s8(lut1, i1_1), vqtbl1q_s8(lut1, i1_2), vqtbl1q_s8(lut1, i1_3), 48);
+                }
+                auto flush = [&](int b, int32x4_t a0, int32x4_t a1, int32x4_t a2, int32x4_t a3) {
+                    int32_t tmp[4];
+                    vst1q_s32(tmp, vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3)));
+                    for (int r = 0; r < 4; ++r) tot[b][r] += tmp[r];
+                };
+                flush(0, c00, c01, c02, c03);
+                flush(1, c10, c11, c12, c13);
             } else if constexpr (BF <= 6) {
-                auto do_2rows6 = [&](const uint8_t * ra, const uint8_t * rb, size_t xoff,
+                // Cortex-A76 SDOT zero-spill 2-row pair: 2x 16B loads (p[0..15] & p[8..23], 100% in-bounds!)
+                // + 128-bit paired lo unpack + 1-reg tbl bit-2 broadcast (2 loads vs 10 loads!)
+                auto do_2rows6 = [&](const uint8_t * pair_p, size_t xoff,
                                      int32x4_t & a0, int32x4_t & a1, int32x4_t & a2,
                                      int32x4_t & a3, int32x4_t & a4, int32x4_t & a5,
                                      int32x4_t & b0, int32x4_t & b1, int32x4_t & b2,
                                      int32x4_t & b3, int32x4_t & b4, int32x4_t & b5) __attribute__((always_inline)) {
-                    (void)a2; (void)a3; (void)a4; (void)a5; (void)b2; (void)b3; (void)b4; (void)b5;
-                    const uint8x8_t lo8a = vld1_u8(ra), lo8b = vld1_u8(rb);
+                    (void)a3; (void)a4; (void)a5; (void)b3; (void)b4; (void)b5;
+                    const uint8x16_t ra = vld1q_u8(pair_p);
+                    const uint8x16_t q1 = vld1q_u8(pair_p + 8);
+                    const uint8x16_t rb = vextq_u8(q1, q1, 4);
+                    const uint8x16_t lo_ab = vreinterpretq_u8_u64(vzip1q_u64(vreinterpretq_u64_u8(ra), vreinterpretq_u64_u8(rb)));
                     auto step2 = [&](int8x16_t wa, int8x16_t wb, size_t xo) __attribute__((always_inline)) {
                         const int8x16_t x0 = vld1q_s8(xs[0] + xoff + xo); a0 = vdotq_s32(a0, wa, x0); b0 = vdotq_s32(b0, wb, x0);
                         const int8x16_t x1 = vld1q_s8(xs[1] + xoff + xo); a1 = vdotq_s32(a1, wa, x1); b1 = vdotq_s32(b1, wb, x1);
-                        if constexpr (BF >= 3) { const int8x16_t x2 = vld1q_s8(xs[2] + xoff + xo); a2 = vdotq_s32(a2, wa, x2); b2 = vdotq_s32(b2, wb, x2); }
+                        const int8x16_t x2 = vld1q_s8(xs[2] + xoff + xo); a2 = vdotq_s32(a2, wa, x2); b2 = vdotq_s32(b2, wb, x2);
                         if constexpr (BF >= 4) { const int8x16_t x3 = vld1q_s8(xs[3] + xoff + xo); a3 = vdotq_s32(a3, wa, x3); b3 = vdotq_s32(b3, wb, x3); }
                         if constexpr (BF >= 5) { const int8x16_t x4 = vld1q_s8(xs[4] + xoff + xo); a4 = vdotq_s32(a4, wa, x4); b4 = vdotq_s32(b4, wb, x4); }
                         if constexpr (BF >= 6) { const int8x16_t x5 = vld1q_s8(xs[5] + xoff + xo); a5 = vdotq_s32(a5, wa, x5); b5 = vdotq_s32(b5, wb, x5); }
                     };
                     {
-                        const uint8x16_t i0a = vbslq_u8(m04, b2_lo(ra), vandq_u8(vcombine_u8(lo8a, vshr_n_u8(lo8a, 2)), m03));
-                        const uint8x16_t i0b = vbslq_u8(m04, b2_lo(rb), vandq_u8(vcombine_u8(lo8b, vshr_n_u8(lo8b, 2)), m03));
+                        const uint64x2_t m0 = vreinterpretq_u64_u8(vandq_u8(lo_ab, m03));
+                        const uint64x2_t m2 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo_ab, 2), m03));
+                        const uint8x16_t i0a = vbslq_u8(m04, vtstq_u8(vqtbl1q_u8(ra, idx89), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m0, m2)));
+                        const uint8x16_t i0b = vbslq_u8(m04, vtstq_u8(vqtbl1q_u8(rb, idx89), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m0, m2)));
                         step2(vqtbl1q_s8(lut0, i0a), vqtbl1q_s8(lut0, i0b),  0);
                         step2(vqtbl1q_s8(lut1, i0a), vqtbl1q_s8(lut1, i0b), 16);
                     }
                     {
-                        const uint8x16_t i1a = vbslq_u8(m04, b2_hi(ra), vandq_u8(vcombine_u8(vshr_n_u8(lo8a, 4), vshr_n_u8(lo8a, 6)), m03));
-                        const uint8x16_t i1b = vbslq_u8(m04, b2_hi(rb), vandq_u8(vcombine_u8(vshr_n_u8(lo8b, 4), vshr_n_u8(lo8b, 6)), m03));
+                        const uint64x2_t m4 = vreinterpretq_u64_u8(vandq_u8(vshrq_n_u8(lo_ab, 4), m03));
+                        const uint64x2_t m6 = vreinterpretq_u64_u8(vshrq_n_u8(lo_ab, 6));
+                        const uint8x16_t i1a = vbslq_u8(m04, vtstq_u8(vqtbl1q_u8(ra, idxAB), bitmask), vreinterpretq_u8_u64(vzip1q_u64(m4, m6)));
+                        const uint8x16_t i1b = vbslq_u8(m04, vtstq_u8(vqtbl1q_u8(rb, idxAB), bitmask), vreinterpretq_u8_u64(vzip2q_u64(m4, m6)));
                         step2(vqtbl1q_s8(lut0, i1a), vqtbl1q_s8(lut0, i1b), 32);
                         step2(vqtbl1q_s8(lut1, i1a), vqtbl1q_s8(lut1, i1b), 48);
                     }
@@ -1446,7 +1437,7 @@ inline void tvq1p5_2d_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                 for (int kc0 = k0; kc0 < k1; kc0 += 64) {
                     const int kc1 = std::min(k1, kc0 + 64);
                     for (int pair = 0; pair < 2; ++pair) {
-                        const int off_a = pair * 24, off_b = pair * 24 + 12;
+                        const int off_p = pair * 24;
                         int32x4_t c00 = vdupq_n_s32(0), c01 = vdupq_n_s32(0);
                         int32x4_t c10 = vdupq_n_s32(0), c11 = vdupq_n_s32(0);
                         int32x4_t c20 = vdupq_n_s32(0), c21 = vdupq_n_s32(0);
@@ -1457,84 +1448,57 @@ inline void tvq1p5_2d_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                         for (int k = kc0; k < kc1; ++k) {
                             const uint8_t * wp = W + static_cast<size_t>(k) * 48;
                             if (pair == 0 && k + 4 < kc1) __builtin_prefetch(wp + 192, 0, 0);
-                            const size_t xoff = static_cast<size_t>(k) * 64;
-                            do_2rows6(wp + off_a, wp + off_b, xoff,
+                            do_2rows6(wp + off_p, static_cast<size_t>(k) * 64,
                                       c00, c10, c20, c30, c40, c50,
                                       c01, c11, c21, c31, c41, c51);
                         }
                         const int rb = pair * 2;
                         flush2(0, rb, c00, c01); flush2(1, rb, c10, c11);
-                        if constexpr (BF >= 3) flush2(2, rb, c20, c21);
+                        flush2(2, rb, c20, c21);
                         if constexpr (BF >= 4) flush2(3, rb, c30, c31);
                         if constexpr (BF >= 5) flush2(4, rb, c40, c41);
                         if constexpr (BF >= 6) flush2(5, rb, c50, c51);
                     }
                 }
-            } else { // BF == 7 or BF == 8
-                auto do_2rows8 = [&](const uint8_t * ra, const uint8_t * rb, size_t xoff,
-                                     int32x4_t & a0, int32x4_t & a1, int32x4_t & a2, int32x4_t & a3,
-                                     int32x4_t & a4, int32x4_t & a5, int32x4_t & a6, int32x4_t & a7,
-                                     int32x4_t & b0, int32x4_t & b1, int32x4_t & b2, int32x4_t & b3,
-                                     int32x4_t & b4, int32x4_t & b5, int32x4_t & b6, int32x4_t & b7) __attribute__((always_inline)) {
-                    (void)a7; (void)b7;
-                    const uint8x8_t lo8a = vld1_u8(ra), lo8b = vld1_u8(rb);
-                    auto step2 = [&](int8x16_t wa, int8x16_t wb, size_t xo) __attribute__((always_inline)) {
-                        const int8x16_t x0 = vld1q_s8(xs[0] + xoff + xo); a0 = vdotq_s32(a0, wa, x0); b0 = vdotq_s32(b0, wb, x0);
-                        const int8x16_t x1 = vld1q_s8(xs[1] + xoff + xo); a1 = vdotq_s32(a1, wa, x1); b1 = vdotq_s32(b1, wb, x1);
-                        const int8x16_t x2 = vld1q_s8(xs[2] + xoff + xo); a2 = vdotq_s32(a2, wa, x2); b2 = vdotq_s32(b2, wb, x2);
-                        const int8x16_t x3 = vld1q_s8(xs[3] + xoff + xo); a3 = vdotq_s32(a3, wa, x3); b3 = vdotq_s32(b3, wb, x3);
-                        const int8x16_t x4 = vld1q_s8(xs[4] + xoff + xo); a4 = vdotq_s32(a4, wa, x4); b4 = vdotq_s32(b4, wb, x4);
-                        const int8x16_t x5 = vld1q_s8(xs[5] + xoff + xo); a5 = vdotq_s32(a5, wa, x5); b5 = vdotq_s32(b5, wb, x5);
-                        const int8x16_t x6 = vld1q_s8(xs[6] + xoff + xo); a6 = vdotq_s32(a6, wa, x6); b6 = vdotq_s32(b6, wb, x6);
-                        if constexpr (BF >= 8) { const int8x16_t x7 = vld1q_s8(xs[7] + xoff + xo); a7 = vdotq_s32(a7, wa, x7); b7 = vdotq_s32(b7, wb, x7); }
-                    };
-                    {
-                        const uint8x16_t i0a = vbslq_u8(m04, b2_lo(ra), vandq_u8(vcombine_u8(lo8a, vshr_n_u8(lo8a, 2)), m03));
-                        const uint8x16_t i0b = vbslq_u8(m04, b2_lo(rb), vandq_u8(vcombine_u8(lo8b, vshr_n_u8(lo8b, 2)), m03));
-                        step2(vqtbl1q_s8(lut0, i0a), vqtbl1q_s8(lut0, i0b),  0);
-                        step2(vqtbl1q_s8(lut1, i0a), vqtbl1q_s8(lut1, i0b), 16);
-                    }
-                    {
-                        const uint8x16_t i1a = vbslq_u8(m04, b2_hi(ra), vandq_u8(vcombine_u8(vshr_n_u8(lo8a, 4), vshr_n_u8(lo8a, 6)), m03));
-                        const uint8x16_t i1b = vbslq_u8(m04, b2_hi(rb), vandq_u8(vcombine_u8(vshr_n_u8(lo8b, 4), vshr_n_u8(lo8b, 6)), m03));
-                        step2(vqtbl1q_s8(lut0, i1a), vqtbl1q_s8(lut0, i1b), 32);
-                        step2(vqtbl1q_s8(lut1, i1a), vqtbl1q_s8(lut1, i1b), 48);
-                    }
-                };
-                auto flush2 = [&](int b, int r_base, int32x4_t a0, int32x4_t a1) {
-                    const int32x4_t z = vdupq_n_s32(0);
-                    int32_t tmp[4];
-                    vst1q_s32(tmp, vpaddq_s32(vpaddq_s32(a0, a1), z));
-                    tot[b][r_base + 0] += tmp[0];
-                    tot[b][r_base + 1] += tmp[1];
-                };
+            } else { // BF == 7 or BF == 8: L1-resident kc=64 1-row (15/32 NEON regs -> 0 spills!)
                 for (int kc0 = k0; kc0 < k1; kc0 += 64) {
                     const int kc1 = std::min(k1, kc0 + 64);
-                    for (int pair = 0; pair < 2; ++pair) {
-                        const int off_a = pair * 24, off_b = pair * 24 + 12;
-                        int32x4_t c00 = vdupq_n_s32(0), c01 = vdupq_n_s32(0);
-                        int32x4_t c10 = vdupq_n_s32(0), c11 = vdupq_n_s32(0);
-                        int32x4_t c20 = vdupq_n_s32(0), c21 = vdupq_n_s32(0);
-                        int32x4_t c30 = vdupq_n_s32(0), c31 = vdupq_n_s32(0);
-                        int32x4_t c40 = vdupq_n_s32(0), c41 = vdupq_n_s32(0);
-                        int32x4_t c50 = vdupq_n_s32(0), c51 = vdupq_n_s32(0);
-                        int32x4_t c60 = vdupq_n_s32(0), c61 = vdupq_n_s32(0);
-                        int32x4_t c70 = vdupq_n_s32(0), c71 = vdupq_n_s32(0);
+                    for (int r = 0; r < 4; ++r) {
+                        int32x4_t c0 = vdupq_n_s32(0), c1 = vdupq_n_s32(0), c2 = vdupq_n_s32(0), c3 = vdupq_n_s32(0);
+                        int32x4_t c4 = vdupq_n_s32(0), c5 = vdupq_n_s32(0), c6 = vdupq_n_s32(0), c7 = vdupq_n_s32(0);
                         #pragma GCC unroll 1
                         for (int k = kc0; k < kc1; ++k) {
                             const uint8_t * wp = W + static_cast<size_t>(k) * 48;
-                            if (pair == 0 && k + 4 < kc1) __builtin_prefetch(wp + 192, 0, 0);
+                            if (r == 0 && k + 4 < kc1) __builtin_prefetch(wp + 192, 0, 0);
+                            uint8x16_t rv;
+                            if (r < 3) rv = vld1q_u8(wp + r * 12);
+                            else { const uint8x16_t t = vld1q_u8(wp + 32); rv = vextq_u8(t, t, 4); }
+                            const uint8x8_t lo8 = vget_low_u8(rv);
                             const size_t xoff = static_cast<size_t>(k) * 64;
-                            do_2rows8(wp + off_a, wp + off_b, xoff,
-                                      c00, c10, c20, c30, c40, c50, c60, c70,
-                                      c01, c11, c21, c31, c41, c51, c61, c71);
+                            auto step1 = [&](int8x16_t wv, size_t xo) __attribute__((always_inline)) {
+                                c0 = vdotq_s32(c0, wv, vld1q_s8(xs[0] + xoff + xo));
+                                c1 = vdotq_s32(c1, wv, vld1q_s8(xs[1] + xoff + xo));
+                                c2 = vdotq_s32(c2, wv, vld1q_s8(xs[2] + xoff + xo));
+                                c3 = vdotq_s32(c3, wv, vld1q_s8(xs[3] + xoff + xo));
+                                c4 = vdotq_s32(c4, wv, vld1q_s8(xs[4] + xoff + xo));
+                                c5 = vdotq_s32(c5, wv, vld1q_s8(xs[5] + xoff + xo));
+                                c6 = vdotq_s32(c6, wv, vld1q_s8(xs[6] + xoff + xo));
+                                if constexpr (BF >= 8) c7 = vdotq_s32(c7, wv, vld1q_s8(xs[7] + xoff + xo));
+                            };
+                            const uint8x16_t i0 = vbslq_u8(m04, vtstq_u8(vqtbl1q_u8(rv, idx89), bitmask),
+                                                           vandq_u8(vcombine_u8(lo8, vshr_n_u8(lo8, 2)), m03));
+                            step1(vqtbl1q_s8(lut0, i0),  0);
+                            step1(vqtbl1q_s8(lut1, i0), 16);
+                            const uint8x16_t i1 = vbslq_u8(m04, vtstq_u8(vqtbl1q_u8(rv, idxAB), bitmask),
+                                                           vandq_u8(vcombine_u8(vshr_n_u8(lo8, 4), vshr_n_u8(lo8, 6)), m03));
+                            step1(vqtbl1q_s8(lut0, i1), 32);
+                            step1(vqtbl1q_s8(lut1, i1), 48);
                         }
-                        const int rb = pair * 2;
-                        flush2(0, rb, c00, c01); flush2(1, rb, c10, c11);
-                        flush2(2, rb, c20, c21); flush2(3, rb, c30, c31);
-                        flush2(4, rb, c40, c41); flush2(5, rb, c50, c51);
-                        flush2(6, rb, c60, c61);
-                        if constexpr (BF >= 8) flush2(7, rb, c70, c71);
+                        tot[0][r] += vaddvq_s32(c0); tot[1][r] += vaddvq_s32(c1);
+                        tot[2][r] += vaddvq_s32(c2); tot[3][r] += vaddvq_s32(c3);
+                        tot[4][r] += vaddvq_s32(c4); tot[5][r] += vaddvq_s32(c5);
+                        tot[6][r] += vaddvq_s32(c6);
+                        if constexpr (BF >= 8) tot[7][r] += vaddvq_s32(c7);
                     }
                 }
             }
@@ -1557,21 +1521,22 @@ inline void tvq2p5_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                                       const int8_t * __restrict cb,
                                       int64_t * __restrict out_b4) {
     static constexpr uint8_t kBitMask[16] = { 1,2,4,8,16,32,64,128, 1,2,4,8,16,32,64,128 };
-    const int8x16x2_t lut0 = vld1q_s8_x2(cb +  0);
-    const int8x16x2_t lut1 = vld1q_s8_x2(cb + 32);
-    const uint8x16_t m0f = vdupq_n_u8(0x0Fu);
-    const uint8x16_t m10 = vdupq_n_u8(0x10u);
-    const uint8x16_t bitmask = vld1q_u8(kBitMask);
-    const size_t strip_bytes = static_cast<size_t>(n_k64) * 80;
+    static constexpr uint8_t kIdx01[16]   = { 0,0,0,0,0,0,0,0, 1,1,1,1,1,1,1,1 };
+    static constexpr uint8_t kIdx23[16]   = { 2,2,2,2,2,2,2,2, 3,3,3,3,3,3,3,3 };
+    const int8x16x2_t lut0    = vld1q_s8_x2(cb +  0);
+    const int8x16x2_t lut1    = vld1q_s8_x2(cb + 32);
+    const uint8x16_t  m0f     = vdupq_n_u8(0x0Fu);
+    const uint8x16_t  m10     = vdupq_n_u8(0x10u);
+    const uint8x16_t  bitmask = vld1q_u8(kBitMask);
+    const uint8x16_t  idx01   = vld1q_u8(kIdx01);
+    const uint8x16_t  idx23   = vld1q_u8(kIdx23);
+    const size_t strip_bytes  = static_cast<size_t>(n_k64) * 80;
 
-    // Tarkh-Turbo v16.2: LD1R bit-4 broadcast (0 TBL-pipe contention with vqtbl2q_s8!)
-    auto tvq2p5_b4_lo = [&](const uint8_t * rp) __attribute__((always_inline)) {
-        const uint8x16_t raw = vcombine_u8(vld1_dup_u8(rp + 16), vld1_dup_u8(rp + 17));
-        return vandq_u8(vtstq_u8(raw, bitmask), m10);
-    };
-    auto tvq2p5_b4_hi = [&](const uint8_t * rp) __attribute__((always_inline)) {
-        const uint8x16_t raw = vcombine_u8(vld1_dup_u8(rp + 18), vld1_dup_u8(rp + 19));
-        return vandq_u8(vtstq_u8(raw, bitmask), m10);
+    // 1x 32-bit NEON load + 1-reg tbl broadcast + cmtst + bsl (replaces 4x ld1r + 2x ins + 2x and + 2x orr!)
+    auto load_b4 = [](const uint8_t * rp) __attribute__((always_inline)) -> uint8x16_t {
+        uint32_t w;
+        std::memcpy(&w, rp + 16, 4);
+        return vreinterpretq_u8_u32(vdupq_n_u32(w));
     };
 
     for (int s = s_begin; s < s_end; ++s) {
@@ -1585,15 +1550,19 @@ inline void tvq2p5_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                 const int8_t * X = xs[0];
                 for (int k = k0; k < k1; ++k) {
                     const uint8_t * wp = W + static_cast<size_t>(k) * 80;
-                    if (k + 4 < k1) __builtin_prefetch(wp + 320, 0, 0);
+                    if (k + 4 < k1) {
+                        __builtin_prefetch(wp + 320, 0, 0);
+                        __builtin_prefetch(wp + 384, 0, 0);
+                    }
                     const int8x16_t xe0 = vld1q_s8(X + static_cast<size_t>(k) * 64 +  0);
                     const int8x16_t xo0 = vld1q_s8(X + static_cast<size_t>(k) * 64 + 16);
                     const int8x16_t xe1 = vld1q_s8(X + static_cast<size_t>(k) * 64 + 32);
                     const int8x16_t xo1 = vld1q_s8(X + static_cast<size_t>(k) * 64 + 48);
                     #define TVQ2P5_R1(A, O) { \
                         const uint8x16_t lo4 = vld1q_u8(wp + (O)); \
-                        const uint8x16_t i0  = vorrq_u8(vandq_u8(lo4, m0f), tvq2p5_b4_lo(wp + (O))); \
-                        const uint8x16_t i1  = vorrq_u8(vshrq_n_u8(lo4, 4), tvq2p5_b4_hi(wp + (O))); \
+                        const uint8x16_t b4  = load_b4(wp + (O)); \
+                        const uint8x16_t i0  = vbslq_u8(m10, vtstq_u8(vqtbl1q_u8(b4, idx01), bitmask), vandq_u8(lo4, m0f)); \
+                        const uint8x16_t i1  = vbslq_u8(m10, vtstq_u8(vqtbl1q_u8(b4, idx23), bitmask), vshrq_n_u8(lo4, 4)); \
                         A = vdotq_s32(A, vqtbl2q_s8(lut0, i0), xe0); \
                         A = vdotq_s32(A, vqtbl2q_s8(lut1, i0), xo0); \
                         A = vdotq_s32(A, vqtbl2q_s8(lut0, i1), xe1); \
@@ -1607,15 +1576,15 @@ inline void tvq2p5_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                 int32_t tmp[4];
                 vst1q_s32(tmp, vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3)));
                 for (int r = 0; r < 4; ++r) tot[0][r] += tmp[r];
-            } else if constexpr (BF <= 6) { // Tarkh-Turbo v16.3: BF in 2..6 -> L1-resident kc=64 2-row interleaved x-hoist + LD1R (0 spills for BF=2..4!)
+            } else if constexpr (BF <= 6) {
                 auto do_2rows6 = [&](const uint8_t * ra, const uint8_t * rb, size_t xoff,
                                      int32x4_t & a0, int32x4_t & a1, int32x4_t & a2,
                                      int32x4_t & a3, int32x4_t & a4, int32x4_t & a5,
                                      int32x4_t & b0, int32x4_t & b1, int32x4_t & b2,
                                      int32x4_t & b3, int32x4_t & b4, int32x4_t & b5) __attribute__((always_inline)) {
                     (void)a2; (void)a3; (void)a4; (void)a5; (void)b2; (void)b3; (void)b4; (void)b5;
-                    const uint8x16_t lo4a = vld1q_u8(ra);
-                    const uint8x16_t lo4b = vld1q_u8(rb);
+                    const uint8x16_t lo4a = vld1q_u8(ra), lo4b = vld1q_u8(rb);
+                    const uint8x16_t b4a  = load_b4(ra),  b4b  = load_b4(rb);
                     auto step2 = [&](int8x16_t wa, int8x16_t wb, size_t xo) __attribute__((always_inline)) {
                         const int8x16_t x0 = vld1q_s8(xs[0] + xoff + xo); a0 = vdotq_s32(a0, wa, x0); b0 = vdotq_s32(b0, wb, x0);
                         const int8x16_t x1 = vld1q_s8(xs[1] + xoff + xo); a1 = vdotq_s32(a1, wa, x1); b1 = vdotq_s32(b1, wb, x1);
@@ -1625,14 +1594,14 @@ inline void tvq2p5_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                         if constexpr (BF >= 6) { const int8x16_t x5 = vld1q_s8(xs[5] + xoff + xo); a5 = vdotq_s32(a5, wa, x5); b5 = vdotq_s32(b5, wb, x5); }
                     };
                     {
-                        const uint8x16_t i0a = vorrq_u8(vandq_u8(lo4a, m0f), tvq2p5_b4_lo(ra));
-                        const uint8x16_t i0b = vorrq_u8(vandq_u8(lo4b, m0f), tvq2p5_b4_lo(rb));
+                        const uint8x16_t i0a = vbslq_u8(m10, vtstq_u8(vqtbl1q_u8(b4a, idx01), bitmask), vandq_u8(lo4a, m0f));
+                        const uint8x16_t i0b = vbslq_u8(m10, vtstq_u8(vqtbl1q_u8(b4b, idx01), bitmask), vandq_u8(lo4b, m0f));
                         step2(vqtbl2q_s8(lut0, i0a), vqtbl2q_s8(lut0, i0b),  0);
                         step2(vqtbl2q_s8(lut1, i0a), vqtbl2q_s8(lut1, i0b), 16);
                     }
                     {
-                        const uint8x16_t i1a = vorrq_u8(vshrq_n_u8(lo4a, 4), tvq2p5_b4_hi(ra));
-                        const uint8x16_t i1b = vorrq_u8(vshrq_n_u8(lo4b, 4), tvq2p5_b4_hi(rb));
+                        const uint8x16_t i1a = vbslq_u8(m10, vtstq_u8(vqtbl1q_u8(b4a, idx23), bitmask), vshrq_n_u8(lo4a, 4));
+                        const uint8x16_t i1b = vbslq_u8(m10, vtstq_u8(vqtbl1q_u8(b4b, idx23), bitmask), vshrq_n_u8(lo4b, 4));
                         step2(vqtbl2q_s8(lut0, i1a), vqtbl2q_s8(lut0, i1b), 32);
                         step2(vqtbl2q_s8(lut1, i1a), vqtbl2q_s8(lut1, i1b), 48);
                     }
@@ -1646,8 +1615,8 @@ inline void tvq2p5_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                 };
                 for (int kc0 = k0; kc0 < k1; kc0 += 64) {
                     const int kc1 = std::min(k1, kc0 + 64);
-                    // Pass A: rows 0 & 1 (brings 5 KB W chunk + <=24 KB X chunk into L1D)
-                    {
+                    for (int pair = 0; pair < 2; ++pair) {
+                        const int off_a = pair * 40, off_b = pair * 40 + 20;
                         int32x4_t c00 = vdupq_n_s32(0), c01 = vdupq_n_s32(0);
                         int32x4_t c10 = vdupq_n_s32(0), c11 = vdupq_n_s32(0);
                         int32x4_t c20 = vdupq_n_s32(0), c21 = vdupq_n_s32(0);
@@ -1657,110 +1626,62 @@ inline void tvq2p5_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                         #pragma GCC unroll 1
                         for (int k = kc0; k < kc1; ++k) {
                             const uint8_t * wp = W + static_cast<size_t>(k) * 80;
-                            if (k + 4 < kc1) __builtin_prefetch(wp + 320, 0, 0);
-                            const size_t xoff = static_cast<size_t>(k) * 64;
-                            do_2rows6(wp + 0, wp + 20, xoff,
+                            if (pair == 0 && k + 4 < kc1) {
+                                __builtin_prefetch(wp + 320, 0, 0);
+                                __builtin_prefetch(wp + 384, 0, 0);
+                            }
+                            do_2rows6(wp + off_a, wp + off_b, static_cast<size_t>(k) * 64,
                                       c00, c10, c20, c30, c40, c50,
                                       c01, c11, c21, c31, c41, c51);
                         }
-                        flush2(0, 0, c00, c01);
-                        flush2(1, 0, c10, c11);
-                        if constexpr (BF >= 3) flush2(2, 0, c20, c21);
-                        if constexpr (BF >= 4) flush2(3, 0, c30, c31);
-                        if constexpr (BF >= 5) flush2(4, 0, c40, c41);
-                        if constexpr (BF >= 6) flush2(5, 0, c50, c51);
-                    }
-                    // Pass B: rows 2 & 3 (100% L1D cache hit -> ZERO extra DRAM traffic!)
-                    {
-                        int32x4_t c02 = vdupq_n_s32(0), c03 = vdupq_n_s32(0);
-                        int32x4_t c12 = vdupq_n_s32(0), c13 = vdupq_n_s32(0);
-                        int32x4_t c22 = vdupq_n_s32(0), c23 = vdupq_n_s32(0);
-                        int32x4_t c32 = vdupq_n_s32(0), c33 = vdupq_n_s32(0);
-                        int32x4_t c42 = vdupq_n_s32(0), c43 = vdupq_n_s32(0);
-                        int32x4_t c52 = vdupq_n_s32(0), c53 = vdupq_n_s32(0);
-                        #pragma GCC unroll 1
-                        for (int k = kc0; k < kc1; ++k) {
-                            const uint8_t * wp = W + static_cast<size_t>(k) * 80;
-                            const size_t xoff = static_cast<size_t>(k) * 64;
-                            do_2rows6(wp + 40, wp + 60, xoff,
-                                      c02, c12, c22, c32, c42, c52,
-                                      c03, c13, c23, c33, c43, c53);
-                        }
-                        flush2(0, 2, c02, c03);
-                        flush2(1, 2, c12, c13);
-                        if constexpr (BF >= 3) flush2(2, 2, c22, c23);
-                        if constexpr (BF >= 4) flush2(3, 2, c32, c33);
-                        if constexpr (BF >= 5) flush2(4, 2, c42, c43);
-                        if constexpr (BF >= 6) flush2(5, 2, c52, c53);
+                        const int rb = pair * 2;
+                        flush2(0, rb, c00, c01); flush2(1, rb, c10, c11);
+                        if constexpr (BF >= 3) flush2(2, rb, c20, c21);
+                        if constexpr (BF >= 4) flush2(3, rb, c30, c31);
+                        if constexpr (BF >= 5) flush2(4, rb, c40, c41);
+                        if constexpr (BF >= 6) flush2(5, rb, c50, c51);
                     }
                 }
-            } else { // Tarkh-Turbo v16.12: BF == 7 or BF == 8 -> SINGLE-PASS DRAM L1-resident kc=64 2-row hoist (27/32 NEON regs, 2x fewer xs loads, 0 spills!)
-                auto flush2 = [&](int b, int r0, int32x4_t ca, int32x4_t cb_) __attribute__((always_inline)) {
-                    tot[b][r0]     += vaddvq_s32(ca);
-                    tot[b][r0 + 1] += vaddvq_s32(cb_);
-                };
-                auto do_2rows8 = [&](const uint8_t * ra, const uint8_t * rb, size_t xoff,
-                                     int32x4_t & a0, int32x4_t & a1, int32x4_t & a2, int32x4_t & a3,
-                                     int32x4_t & a4, int32x4_t & a5, int32x4_t & a6, int32x4_t & a7,
-                                     int32x4_t & b0, int32x4_t & b1, int32x4_t & b2, int32x4_t & b3,
-                                     int32x4_t & b4, int32x4_t & b5, int32x4_t & b6, int32x4_t & b7) __attribute__((always_inline)) {
-                    (void)a7; (void)b7;
-                    const uint8x16_t lo4a = vld1q_u8(ra), lo4b = vld1q_u8(rb);
-                    auto step2 = [&](int8x16_t wa, int8x16_t wb, size_t xo) __attribute__((always_inline)) {
-                        const int8x16_t x0 = vld1q_s8(xs[0] + xoff + xo); a0 = vdotq_s32(a0, wa, x0); b0 = vdotq_s32(b0, wb, x0);
-                        const int8x16_t x1 = vld1q_s8(xs[1] + xoff + xo); a1 = vdotq_s32(a1, wa, x1); b1 = vdotq_s32(b1, wb, x1);
-                        const int8x16_t x2 = vld1q_s8(xs[2] + xoff + xo); a2 = vdotq_s32(a2, wa, x2); b2 = vdotq_s32(b2, wb, x2);
-                        const int8x16_t x3 = vld1q_s8(xs[3] + xoff + xo); a3 = vdotq_s32(a3, wa, x3); b3 = vdotq_s32(b3, wb, x3);
-                        const int8x16_t x4 = vld1q_s8(xs[4] + xoff + xo); a4 = vdotq_s32(a4, wa, x4); b4 = vdotq_s32(b4, wb, x4);
-                        const int8x16_t x5 = vld1q_s8(xs[5] + xoff + xo); a5 = vdotq_s32(a5, wa, x5); b5 = vdotq_s32(b5, wb, x5);
-                        const int8x16_t x6 = vld1q_s8(xs[6] + xoff + xo); a6 = vdotq_s32(a6, wa, x6); b6 = vdotq_s32(b6, wb, x6);
-                        if constexpr (BF >= 8) { const int8x16_t x7 = vld1q_s8(xs[7] + xoff + xo); a7 = vdotq_s32(a7, wa, x7); b7 = vdotq_s32(b7, wb, x7); }
-                    };
-                    {
-                        const uint8x16_t i0a = vorrq_u8(vandq_u8(lo4a, m0f), tvq2p5_b4_lo(ra));
-                        const uint8x16_t i0b = vorrq_u8(vandq_u8(lo4b, m0f), tvq2p5_b4_lo(rb));
-                        step2(vqtbl2q_s8(lut0, i0a), vqtbl2q_s8(lut0, i0b),  0);
-                        step2(vqtbl2q_s8(lut1, i0a), vqtbl2q_s8(lut1, i0b), 16);
-                    }
-                    {
-                        const uint8x16_t i1a = vorrq_u8(vshrq_n_u8(lo4a, 4), tvq2p5_b4_hi(ra));
-                        const uint8x16_t i1b = vorrq_u8(vshrq_n_u8(lo4b, 4), tvq2p5_b4_hi(rb));
-                        step2(vqtbl2q_s8(lut0, i1a), vqtbl2q_s8(lut0, i1b), 32);
-                        step2(vqtbl2q_s8(lut1, i1a), vqtbl2q_s8(lut1, i1b), 48);
-                    }
-                };
+            } else { // BF == 7 or BF == 8: L1-resident kc=64 1-row (19/32 NEON regs -> 0 spills!)
                 for (int kc0 = k0; kc0 < k1; kc0 += 64) {
                     const int kc1 = std::min(k1, kc0 + 64);
-                    {
-                        int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
-                        int32x4_t a4 = vdupq_n_s32(0), a5 = vdupq_n_s32(0), a6 = vdupq_n_s32(0), a7 = vdupq_n_s32(0);
-                        int32x4_t b0 = vdupq_n_s32(0), b1 = vdupq_n_s32(0), b2 = vdupq_n_s32(0), b3 = vdupq_n_s32(0);
-                        int32x4_t b4 = vdupq_n_s32(0), b5 = vdupq_n_s32(0), b6 = vdupq_n_s32(0), b7 = vdupq_n_s32(0);
+                    for (int r = 0; r < 4; ++r) {
+                        const int roff = r * 20;
+                        int32x4_t c0 = vdupq_n_s32(0), c1 = vdupq_n_s32(0), c2 = vdupq_n_s32(0), c3 = vdupq_n_s32(0);
+                        int32x4_t c4 = vdupq_n_s32(0), c5 = vdupq_n_s32(0), c6 = vdupq_n_s32(0), c7 = vdupq_n_s32(0);
                         #pragma GCC unroll 1
                         for (int k = kc0; k < kc1; ++k) {
                             const uint8_t * wp = W + static_cast<size_t>(k) * 80;
-                            if (k + 4 < kc1) __builtin_prefetch(wp + 320, 0, 0);
-                            do_2rows8(wp + 0, wp + 20, static_cast<size_t>(k) * 64,
-                                      a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7);
+                            if (r == 0 && k + 4 < kc1) {
+                                __builtin_prefetch(wp + 320, 0, 0);
+                                __builtin_prefetch(wp + 384, 0, 0);
+                            }
+                            const uint8_t * rp = wp + roff;
+                            const uint8x16_t lo4 = vld1q_u8(rp);
+                            const uint8x16_t b4  = load_b4(rp);
+                            const size_t xoff = static_cast<size_t>(k) * 64;
+                            auto step1 = [&](int8x16_t wv, size_t xo) __attribute__((always_inline)) {
+                                c0 = vdotq_s32(c0, wv, vld1q_s8(xs[0] + xoff + xo));
+                                c1 = vdotq_s32(c1, wv, vld1q_s8(xs[1] + xoff + xo));
+                                c2 = vdotq_s32(c2, wv, vld1q_s8(xs[2] + xoff + xo));
+                                c3 = vdotq_s32(c3, wv, vld1q_s8(xs[3] + xoff + xo));
+                                c4 = vdotq_s32(c4, wv, vld1q_s8(xs[4] + xoff + xo));
+                                c5 = vdotq_s32(c5, wv, vld1q_s8(xs[5] + xoff + xo));
+                                c6 = vdotq_s32(c6, wv, vld1q_s8(xs[6] + xoff + xo));
+                                if constexpr (BF >= 8) c7 = vdotq_s32(c7, wv, vld1q_s8(xs[7] + xoff + xo));
+                            };
+                            const uint8x16_t i0 = vbslq_u8(m10, vtstq_u8(vqtbl1q_u8(b4, idx01), bitmask), vandq_u8(lo4, m0f));
+                            step1(vqtbl2q_s8(lut0, i0),  0);
+                            step1(vqtbl2q_s8(lut1, i0), 16);
+                            const uint8x16_t i1 = vbslq_u8(m10, vtstq_u8(vqtbl1q_u8(b4, idx23), bitmask), vshrq_n_u8(lo4, 4));
+                            step1(vqtbl2q_s8(lut0, i1), 32);
+                            step1(vqtbl2q_s8(lut1, i1), 48);
                         }
-                        flush2(0, 0, a0, b0); flush2(1, 0, a1, b1); flush2(2, 0, a2, b2); flush2(3, 0, a3, b3);
-                        flush2(4, 0, a4, b4); flush2(5, 0, a5, b5); flush2(6, 0, a6, b6);
-                        if constexpr (BF >= 8) flush2(7, 0, a7, b7);
-                    }
-                    {
-                        int32x4_t a0 = vdupq_n_s32(0), a1 = vdupq_n_s32(0), a2 = vdupq_n_s32(0), a3 = vdupq_n_s32(0);
-                        int32x4_t a4 = vdupq_n_s32(0), a5 = vdupq_n_s32(0), a6 = vdupq_n_s32(0), a7 = vdupq_n_s32(0);
-                        int32x4_t b0 = vdupq_n_s32(0), b1 = vdupq_n_s32(0), b2 = vdupq_n_s32(0), b3 = vdupq_n_s32(0);
-                        int32x4_t b4 = vdupq_n_s32(0), b5 = vdupq_n_s32(0), b6 = vdupq_n_s32(0), b7 = vdupq_n_s32(0);
-                        #pragma GCC unroll 1
-                        for (int k = kc0; k < kc1; ++k) {
-                            const uint8_t * wp = W + static_cast<size_t>(k) * 80;
-                            do_2rows8(wp + 40, wp + 60, static_cast<size_t>(k) * 64,
-                                      a0, a1, a2, a3, a4, a5, a6, a7, b0, b1, b2, b3, b4, b5, b6, b7);
-                        }
-                        flush2(0, 2, a0, b0); flush2(1, 2, a1, b1); flush2(2, 2, a2, b2); flush2(3, 2, a3, b3);
-                        flush2(4, 2, a4, b4); flush2(5, 2, a5, b5); flush2(6, 2, a6, b6);
-                        if constexpr (BF >= 8) flush2(7, 2, a7, b7);
+                        tot[0][r] += vaddvq_s32(c0); tot[1][r] += vaddvq_s32(c1);
+                        tot[2][r] += vaddvq_s32(c2); tot[3][r] += vaddvq_s32(c3);
+                        tot[4][r] += vaddvq_s32(c4); tot[5][r] += vaddvq_s32(c5);
+                        tot[6][r] += vaddvq_s32(c6);
+                        if constexpr (BF >= 8) tot[7][r] += vaddvq_s32(c7);
                     }
                 }
             }
@@ -2058,78 +1979,61 @@ inline void tvq4_strips_i64_neon_bf(const uint8_t * __restrict W_base,
                 flush(1, c10, c11, c12, c13);
                 if constexpr (BF >= 3) flush(2, c20, c21, c22, c23);
                 if constexpr (BF >= 4) flush(3, c30, c31, c32, c33);
-            } else if constexpr (BF <= 6) { // BF == 5 or BF == 6: 1-row-at-a-time -> <= 30 NEON regs, ZERO spills!
-                int32x4_t c00 = vdupq_n_s32(0), c01 = vdupq_n_s32(0), c02 = vdupq_n_s32(0), c03 = vdupq_n_s32(0);
-                int32x4_t c10 = vdupq_n_s32(0), c11 = vdupq_n_s32(0), c12 = vdupq_n_s32(0), c13 = vdupq_n_s32(0);
-                int32x4_t c20 = vdupq_n_s32(0), c21 = vdupq_n_s32(0), c22 = vdupq_n_s32(0), c23 = vdupq_n_s32(0);
-                int32x4_t c30 = vdupq_n_s32(0), c31 = vdupq_n_s32(0), c32 = vdupq_n_s32(0), c33 = vdupq_n_s32(0);
-                int32x4_t c40 = vdupq_n_s32(0), c41 = vdupq_n_s32(0), c42 = vdupq_n_s32(0), c43 = vdupq_n_s32(0);
-                int32x4_t c50 = vdupq_n_s32(0), c51 = vdupq_n_s32(0), c52 = vdupq_n_s32(0), c53 = vdupq_n_s32(0);
-                auto do_row = [&](const uint8_t * rp, size_t xoff,
-                                  int32x4_t & a0, int32x4_t & a1, int32x4_t & a2,
-                                  int32x4_t & a3, int32x4_t & a4, int32x4_t & a5) __attribute__((always_inline)) {
-                    (void)a5;
-                    const uint8x16_t raw = vld1q_u8(rp);
-                    const int8x16_t w0 = vqtbl1q_s8(lut, vandq_u8(raw, m0f));
-                    const int8x16_t w1 = vqtbl1q_s8(lut, vshrq_n_u8(raw, 4));
-                    a0 = vdotq_s32(vdotq_s32(a0, w0, vld1q_s8(xs[0] + xoff + 0)), w1, vld1q_s8(xs[0] + xoff + 16));
-                    a1 = vdotq_s32(vdotq_s32(a1, w0, vld1q_s8(xs[1] + xoff + 0)), w1, vld1q_s8(xs[1] + xoff + 16));
-                    a2 = vdotq_s32(vdotq_s32(a2, w0, vld1q_s8(xs[2] + xoff + 0)), w1, vld1q_s8(xs[2] + xoff + 16));
-                    a3 = vdotq_s32(vdotq_s32(a3, w0, vld1q_s8(xs[3] + xoff + 0)), w1, vld1q_s8(xs[3] + xoff + 16));
-                    a4 = vdotq_s32(vdotq_s32(a4, w0, vld1q_s8(xs[4] + xoff + 0)), w1, vld1q_s8(xs[4] + xoff + 16));
-                    if constexpr (BF >= 6) {
-                        a5 = vdotq_s32(vdotq_s32(a5, w0, vld1q_s8(xs[5] + xoff + 0)), w1, vld1q_s8(xs[5] + xoff + 16));
-                    }
+            } else { // Cortex-A76 zero-spill kc=128 2-row-pair for BF == 5..8 (10..16 acc + 2 const -> 0 spills, 2x fewer X loads!)
+                auto do_2rows = [&](const uint8_t * ra, const uint8_t * rb, size_t xoff,
+                                    int32x4_t & a0, int32x4_t & a1, int32x4_t & a2, int32x4_t & a3,
+                                    int32x4_t & a4, int32x4_t & a5, int32x4_t & a6, int32x4_t & a7,
+                                    int32x4_t & b0, int32x4_t & b1, int32x4_t & b2, int32x4_t & b3,
+                                    int32x4_t & b4, int32x4_t & b5, int32x4_t & b6, int32x4_t & b7) __attribute__((always_inline)) {
+                    (void)a5; (void)a6; (void)a7; (void)b5; (void)b6; (void)b7;
+                    const uint8x16_t rawa = vld1q_u8(ra), rawb = vld1q_u8(rb);
+                    auto step2 = [&](int8x16_t wa, int8x16_t wb, size_t xo) __attribute__((always_inline)) {
+                        const int8x16_t x0 = vld1q_s8(xs[0] + xoff + xo); a0 = vdotq_s32(a0, wa, x0); b0 = vdotq_s32(b0, wb, x0);
+                        const int8x16_t x1 = vld1q_s8(xs[1] + xoff + xo); a1 = vdotq_s32(a1, wa, x1); b1 = vdotq_s32(b1, wb, x1);
+                        const int8x16_t x2 = vld1q_s8(xs[2] + xoff + xo); a2 = vdotq_s32(a2, wa, x2); b2 = vdotq_s32(b2, wb, x2);
+                        const int8x16_t x3 = vld1q_s8(xs[3] + xoff + xo); a3 = vdotq_s32(a3, wa, x3); b3 = vdotq_s32(b3, wb, x3);
+                        const int8x16_t x4 = vld1q_s8(xs[4] + xoff + xo); a4 = vdotq_s32(a4, wa, x4); b4 = vdotq_s32(b4, wb, x4);
+                        if constexpr (BF >= 6) { const int8x16_t x5 = vld1q_s8(xs[5] + xoff + xo); a5 = vdotq_s32(a5, wa, x5); b5 = vdotq_s32(b5, wb, x5); }
+                        if constexpr (BF >= 7) { const int8x16_t x6 = vld1q_s8(xs[6] + xoff + xo); a6 = vdotq_s32(a6, wa, x6); b6 = vdotq_s32(b6, wb, x6); }
+                        if constexpr (BF >= 8) { const int8x16_t x7 = vld1q_s8(xs[7] + xoff + xo); a7 = vdotq_s32(a7, wa, x7); b7 = vdotq_s32(b7, wb, x7); }
+                    };
+                    step2(vqtbl1q_s8(lut, vandq_u8(rawa, m0f)), vqtbl1q_s8(lut, vandq_u8(rawb, m0f)),  0);
+                    step2(vqtbl1q_s8(lut, vshrq_n_u8(rawa, 4)), vqtbl1q_s8(lut, vshrq_n_u8(rawb, 4)), 16);
                 };
-                for (int k = k0; k < k1; ++k) {
-                    const uint8_t * wp = W + static_cast<size_t>(k) * 64;
-                    if (k + 4 < k1) __builtin_prefetch(wp + 256, 0, 0);
-                    const size_t xoff = static_cast<size_t>(k) * 32;
-                    do_row(wp +  0, xoff, c00, c10, c20, c30, c40, c50);
-                    do_row(wp + 16, xoff, c01, c11, c21, c31, c41, c51);
-                    do_row(wp + 32, xoff, c02, c12, c22, c32, c42, c52);
-                    do_row(wp + 48, xoff, c03, c13, c23, c33, c43, c53);
-                }
-                auto flush = [&](int b, int32x4_t a0, int32x4_t a1, int32x4_t a2, int32x4_t a3) {
+                auto flush2 = [&](int b, int r_base, int32x4_t a0, int32x4_t a1) {
+                    const int32x4_t z = vdupq_n_s32(0);
                     int32_t tmp[4];
-                    vst1q_s32(tmp, vpaddq_s32(vpaddq_s32(a0, a1), vpaddq_s32(a2, a3)));
-                    for (int r = 0; r < 4; ++r) tot[b][r] += tmp[r];
+                    vst1q_s32(tmp, vpaddq_s32(vpaddq_s32(a0, a1), z));
+                    tot[b][r_base + 0] += tmp[0];
+                    tot[b][r_base + 1] += tmp[1];
                 };
-                flush(0, c00, c01, c02, c03);
-                flush(1, c10, c11, c12, c13);
-                flush(2, c20, c21, c22, c23);
-                flush(3, c30, c31, c32, c33);
-                flush(4, c40, c41, c42, c43);
-                if constexpr (BF >= 6) flush(5, c50, c51, c52, c53);
-            } else { // Tarkh-Turbo v16.11: BF == 7 or BF == 8 -> SINGLE-PASS DRAM L1-resident kc=128 1-row (14/32 NEON regs, 0 spills!)
                 for (int kc0 = k0; kc0 < k1; kc0 += 128) {
                     const int kc1 = std::min(k1, kc0 + 128);
-                    for (int r = 0; r < 4; ++r) {
-                        const int roff = r * 16;
-                        int32x4_t c0 = vdupq_n_s32(0), c1 = vdupq_n_s32(0), c2 = vdupq_n_s32(0), c3 = vdupq_n_s32(0);
-                        int32x4_t c4 = vdupq_n_s32(0), c5 = vdupq_n_s32(0), c6 = vdupq_n_s32(0), c7 = vdupq_n_s32(0);
+                    for (int pair = 0; pair < 2; ++pair) {
+                        const int off_a = pair * 32, off_b = pair * 32 + 16;
+                        int32x4_t c00 = vdupq_n_s32(0), c01 = vdupq_n_s32(0);
+                        int32x4_t c10 = vdupq_n_s32(0), c11 = vdupq_n_s32(0);
+                        int32x4_t c20 = vdupq_n_s32(0), c21 = vdupq_n_s32(0);
+                        int32x4_t c30 = vdupq_n_s32(0), c31 = vdupq_n_s32(0);
+                        int32x4_t c40 = vdupq_n_s32(0), c41 = vdupq_n_s32(0);
+                        int32x4_t c50 = vdupq_n_s32(0), c51 = vdupq_n_s32(0);
+                        int32x4_t c60 = vdupq_n_s32(0), c61 = vdupq_n_s32(0);
+                        int32x4_t c70 = vdupq_n_s32(0), c71 = vdupq_n_s32(0);
                         #pragma GCC unroll 1
                         for (int k = kc0; k < kc1; ++k) {
                             const uint8_t * wp = W + static_cast<size_t>(k) * 64;
-                            if (r == 0 && k + 4 < kc1) __builtin_prefetch(wp + 256, 0, 0);
-                            const uint8x16_t raw = vld1q_u8(wp + roff);
-                            const int8x16_t w0 = vqtbl1q_s8(lut, vandq_u8(raw, m0f));
-                            const int8x16_t w1 = vqtbl1q_s8(lut, vshrq_n_u8(raw, 4));
-                            const size_t xoff = static_cast<size_t>(k) * 32;
-                            c0 = vdotq_s32(vdotq_s32(c0, w0, vld1q_s8(xs[0] + xoff + 0)), w1, vld1q_s8(xs[0] + xoff + 16));
-                            c1 = vdotq_s32(vdotq_s32(c1, w0, vld1q_s8(xs[1] + xoff + 0)), w1, vld1q_s8(xs[1] + xoff + 16));
-                            c2 = vdotq_s32(vdotq_s32(c2, w0, vld1q_s8(xs[2] + xoff + 0)), w1, vld1q_s8(xs[2] + xoff + 16));
-                            c3 = vdotq_s32(vdotq_s32(c3, w0, vld1q_s8(xs[3] + xoff + 0)), w1, vld1q_s8(xs[3] + xoff + 16));
-                            c4 = vdotq_s32(vdotq_s32(c4, w0, vld1q_s8(xs[4] + xoff + 0)), w1, vld1q_s8(xs[4] + xoff + 16));
-                            c5 = vdotq_s32(vdotq_s32(c5, w0, vld1q_s8(xs[5] + xoff + 0)), w1, vld1q_s8(xs[5] + xoff + 16));
-                            c6 = vdotq_s32(vdotq_s32(c6, w0, vld1q_s8(xs[6] + xoff + 0)), w1, vld1q_s8(xs[6] + xoff + 16));
-                            if constexpr (BF >= 8) c7 = vdotq_s32(vdotq_s32(c7, w0, vld1q_s8(xs[7] + xoff + 0)), w1, vld1q_s8(xs[7] + xoff + 16));
+                            if (pair == 0 && k + 4 < kc1) __builtin_prefetch(wp + 256, 0, 0);
+                            do_2rows(wp + off_a, wp + off_b, static_cast<size_t>(k) * 32,
+                                     c00, c10, c20, c30, c40, c50, c60, c70,
+                                     c01, c11, c21, c31, c41, c51, c61, c71);
                         }
-                        tot[0][r] += vaddvq_s32(c0); tot[1][r] += vaddvq_s32(c1);
-                        tot[2][r] += vaddvq_s32(c2); tot[3][r] += vaddvq_s32(c3);
-                        tot[4][r] += vaddvq_s32(c4); tot[5][r] += vaddvq_s32(c5);
-                        tot[6][r] += vaddvq_s32(c6);
-                        if constexpr (BF >= 8) tot[7][r] += vaddvq_s32(c7);
+                        const int rb = pair * 2;
+                        flush2(0, rb, c00, c01); flush2(1, rb, c10, c11);
+                        flush2(2, rb, c20, c21); flush2(3, rb, c30, c31);
+                        flush2(4, rb, c40, c41);
+                        if constexpr (BF >= 6) flush2(5, rb, c50, c51);
+                        if constexpr (BF >= 7) flush2(6, rb, c60, c61);
+                        if constexpr (BF >= 8) flush2(7, rb, c70, c71);
                     }
                 }
             }

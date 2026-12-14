@@ -90,7 +90,7 @@ public:
         // before overriding neural drafts so false 5-token matches never waste a verify round on JSON/Math,
         // while keeping CodeEdit (avg_mlen 7.3-10.0) & active streaks (mlen >= 3) at full speed!
         int req_mlen = has_neural_drafter
-            ? (active_streak ? 3 : 6)
+            ? (active_streak ? 3 : (structured_hint ? 3 : 6))
             : (active_streak ? 2 : (structured_hint ? 3 : 4));
         if (miss_cooldown_ > 0 && !active_streak) req_mlen = std::max(req_mlen, has_neural_drafter ? 7 : 5);
 

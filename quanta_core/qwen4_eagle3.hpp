@@ -272,6 +272,11 @@ public:
         up_buf_.resize(static_cast<size_t>(kMaxBatch) * I_);
         logits_buf_.resize(static_cast<size_t>(4) * S_);
         tree_h_out_.resize(static_cast<size_t>(SpecTree::kMaxNodes) * H_);
+        emb_tmp_.resize(H_);
+        step_hin_buf_.resize(static_cast<size_t>(2) * H_);
+        step_hout_buf_.resize(static_cast<size_t>(2) * H_);
+        commit_fused_buf_.resize(static_cast<size_t>(kMaxBatch) * H_);
+        commit_hseq_buf_.resize(static_cast<size_t>(kMaxBatch) * H_);
         b_q8_.resize(static_cast<size_t>(kMaxBatch) * (max_k / 32 + 2));
         b_pre32_.resize(static_cast<size_t>(kMaxBatch) * (max_k / 32 + 2));
         q8_ptrs_.resize(kMaxBatch);
@@ -398,40 +403,46 @@ public:
     void commit_accepted(const float * acc_taps, const int32_t * acc_toks, int n_acc_path) {
         if (!loaded_ || n_acc_path <= 0) return;
         pool_->begin_active();
-        std::vector<float> fused(static_cast<size_t>(n_acc_path) * H_);
-        fuse_taps(acc_taps, n_acc_path, fused.data());
+        if (commit_fused_buf_.size() < static_cast<size_t>(n_acc_path) * H_) {
+            commit_fused_buf_.resize(static_cast<size_t>(n_acc_path) * H_);
+        }
+        float * fused_p = commit_fused_buf_.data();
+        fuse_taps(acc_taps, n_acc_path, fused_p);
 
         if (!has_cur_h_) {
-            save_fused_hist(0, n_acc_path, fused.data());
+            save_fused_hist(0, n_acc_path, fused_p);
             if (n_acc_path > 1) {
                 const int N = n_acc_path - 1;
                 for (int off = 0; off < N; off += kMaxBatch) {
                     const int B = std::min(kMaxBatch, N - off);
                     if (kv_pos_ + B >= max_ctx_) break;
-                    run_layer_batch(B, fused.data() + static_cast<size_t>(off) * H_, acc_toks + off + 1, kv_pos_, true, nullptr);
+                    run_layer_batch(B, fused_p + static_cast<size_t>(off) * H_, acc_toks + off + 1, kv_pos_, true, nullptr);
                     kv_pos_ += B;
                 }
             }
-            std::memcpy(cur_fused_h_.data(), fused.data() + static_cast<size_t>(n_acc_path - 1) * H_, static_cast<size_t>(H_) * sizeof(float));
+            std::memcpy(cur_fused_h_.data(), fused_p + static_cast<size_t>(n_acc_path - 1) * H_, static_cast<size_t>(H_) * sizeof(float));
             has_cur_h_ = true;
             pool_->end_active();
             return;
         }
 
         const int pos_start = kv_pos_ + 1;
-        save_fused_hist(pos_start, n_acc_path, fused.data());
-        std::vector<float> h_seq(static_cast<size_t>(n_acc_path) * H_);
-        std::memcpy(h_seq.data(), cur_fused_h_.data(), static_cast<size_t>(H_) * sizeof(float));
+        save_fused_hist(pos_start, n_acc_path, fused_p);
+        if (commit_hseq_buf_.size() < static_cast<size_t>(n_acc_path) * H_) {
+            commit_hseq_buf_.resize(static_cast<size_t>(n_acc_path) * H_);
+        }
+        float * hseq_p = commit_hseq_buf_.data();
+        std::memcpy(hseq_p, cur_fused_h_.data(), static_cast<size_t>(H_) * sizeof(float));
         if (n_acc_path > 1) {
-            std::memcpy(h_seq.data() + H_, fused.data(), static_cast<size_t>(n_acc_path - 1) * H_ * sizeof(float));
+            std::memcpy(hseq_p + H_, fused_p, static_cast<size_t>(n_acc_path - 1) * H_ * sizeof(float));
         }
         for (int off = 0; off < n_acc_path; off += kMaxBatch) {
             const int B = std::min(kMaxBatch, n_acc_path - off);
             if (kv_pos_ + B >= max_ctx_) break;
-            run_layer_batch(B, h_seq.data() + static_cast<size_t>(off) * H_, acc_toks + off, kv_pos_, true, nullptr);
+            run_layer_batch(B, hseq_p + static_cast<size_t>(off) * H_, acc_toks + off, kv_pos_, true, nullptr);
             kv_pos_ += B;
         }
-        std::memcpy(cur_fused_h_.data(), fused.data() + static_cast<size_t>(n_acc_path - 1) * H_, static_cast<size_t>(H_) * sizeof(float));
+        std::memcpy(cur_fused_h_.data(), fused_p + static_cast<size_t>(n_acc_path - 1) * H_, static_cast<size_t>(H_) * sizeof(float));
         pool_->end_active();
     }
 
@@ -439,7 +450,8 @@ public:
     // Builds topological SpecTree (node 0 = anchor_tok) up to `max_nodes` (default 10) and `max_depth` (default 5).
     // Returns number of drafted tokens (tree.n_nodes - 1).
     int draft_tree(int32_t anchor_tok, int max_depth, SpecTree & tree,
-                   int max_nodes = 10, float branch_thresh = 0.14f, float min_cum_p = 0.10f) {
+                   int max_nodes = 10, float branch_thresh = 0.14f, float min_cum_p = 0.10f,
+                   int depth_shortlist_limit = 0, float min_root_p = 0.0f) {
         tree.n_nodes = 0;
         if (!loaded_ || !has_cur_h_ || max_depth <= 0 || max_nodes < 2 || kv_pos_ + max_nodes + 2 >= max_ctx_) {
             return 0;
@@ -468,15 +480,21 @@ public:
                             tree_h_out_.data());
 
         struct Cand { int parent; int32_t tok; float prob; float cum_p; int depth; };
+        // Depth-adaptive frequency-prefix shortlist truncation (100% lossless via exact target verify!)
+        const int root_sl  = S_;
+        const int depth_sl = (depth_shortlist_limit >= 256 && depth_shortlist_limit < S_)
+                           ? ((depth_shortlist_limit + 3) & ~3) : S_;
+        const float bail_p = min_root_p;
         auto topk_from_h = [&](int B, const int * parents, const float * parent_cum, const int * parent_depth,
-                               const float * h_rows, int k_per_node, std::vector<Cand> & out) {
-            score_shortlist_batch(B, h_rows, logits_buf_.data());
+                               const float * h_rows, int k_per_node, int s_lim, std::vector<Cand> & out) {
+            const int S_eff = std::min(S_, std::max(256, s_lim));
+            score_shortlist_batch(B, h_rows, logits_buf_.data(), S_eff);
             for (int b = 0; b < B; ++b) {
                 const float * lg = logits_buf_.data() + static_cast<size_t>(b) * S_;
                 float max_v = -1e30f;
                 int top_idx[4] = {-1, -1, -1, -1};
                 float top_v[4] = {-1e30f, -1e30f, -1e30f, -1e30f};
-                for (int i = 0; i < S_; ++i) {
+                for (int i = 0; i < S_eff; ++i) {
                     const float v = lg[i];
                     if (v > max_v) max_v = v;
                     if (v > top_v[k_per_node - 1]) {
@@ -490,9 +508,8 @@ public:
                         top_idx[pos] = i;
                     }
                 }
-                // Fast approximate softmax normalizer over top-k + active tail
                 float z = 0.0f;
-                for (int i = 0; i < S_; ++i) {
+                for (int i = 0; i < S_eff; ++i) {
                     const float diff = lg[i] - max_v;
                     if (diff > -14.0f) z += fast_exp_neg(diff);
                 }
@@ -505,19 +522,19 @@ public:
             }
         };
 
-        // Wave 12.2: Exact Global Best-First (Sequoia / EAGLE-2 optimal E[accepted] = sum(cum_p)) tree builder!
-        // Fixes BFS depth-1 starvation (where cap=4 previously burned all 3 draft slots at depth=1, capping tau <= 2.0!)
-        // and fills all B=4 / B=8 ARMv8.6 i8mm SIMD lanes whenever cum_p >= min_eff!
         std::vector<Cand> pool_cands;
         pool_cands.reserve(32);
         const int root_id = 0;
         const float root_cum = 1.0f;
         const int root_dep = 0;
-        topk_from_h(1, &root_id, &root_cum, &root_dep, tree_h_out_.data(), std::min(3, cap - 1), pool_cands);
+        topk_from_h(1, &root_id, &root_cum, &root_dep, tree_h_out_.data(), std::min(3, cap - 1), root_sl, pool_cands);
 
-        // Keep sibling diversity guard soft so deep high-confidence chains win on cap=4, while uncertain tokens still branch!
-        const float min_eff = std::min(min_cum_p, 0.03f);
-        const int max_step_b = (cap <= 5) ? 1 : 2;
+        // Respect caller's min_cum_p on non-i8mm SDOT where every extra MoE node has steep marginal cost!
+        float min_eff = std::max(0.01f, min_cum_p);
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+        min_eff = std::min(min_cum_p, 0.03f);
+#endif
+        const int max_step_b = (cap <= 4) ? 1 : 2;
         int child_count[SpecTree::kMaxNodes] = {};
 
         while (tree.n_nodes < cap && !pool_cands.empty()) {
@@ -534,8 +551,6 @@ public:
             int step_anc[2][8];
             int step_anc_len[2];
             int n_exp = 0;
-            std::vector<float> step_hin;
-            step_hin.reserve(static_cast<size_t>(max_step_b) * H_);
 
             float first_cum = -1.0f;
             size_t pick_idx = 0;
@@ -545,6 +560,7 @@ public:
                     pool_cands.erase(pool_cands.begin() + static_cast<ptrdiff_t>(pick_idx));
                     continue;
                 }
+                if (tree.n_nodes == 1 && bail_p > 0.0f && c.cum_p < bail_p) break;
                 if (tree.n_nodes > 1 && c.cum_p < min_eff) break;
                 if (child_count[c.parent] > 0 && (branch_thresh > 1.0f || (c.prob < branch_thresh && c.cum_p < 0.20f))) {
                     pool_cands.erase(pool_cands.begin() + static_cast<ptrdiff_t>(pick_idx));
@@ -565,7 +581,6 @@ public:
                 node_anc[nid][plen] = nid;
                 node_anc_len[nid] = plen + 1;
 
-                // Only run draft layer if we still have budget to expand children below this node!
                 if (tree.n_nodes < cap && c.depth < depth_cap) {
                     exp_ids[n_exp] = nid;
                     exp_cum[n_exp] = c.cum_p;
@@ -576,24 +591,22 @@ public:
                     for (int a = 0; a < node_anc_len[nid]; ++a) step_anc[n_exp][a] = node_anc[nid][a];
                     step_anc_len[n_exp] = node_anc_len[nid];
                     const float * ph = tree_h_out_.data() + static_cast<size_t>(c.parent) * H_;
-                    step_hin.insert(step_hin.end(), ph, ph + H_);
+                    std::memcpy(step_hin_buf_.data() + static_cast<size_t>(n_exp) * H_, ph, static_cast<size_t>(H_) * sizeof(float));
                     ++n_exp;
                 }
             }
             if (n_exp == 0) {
-                // Either cap reached or remaining candidates below threshold
                 if (tree.n_nodes >= cap || first_cum < 0.0f) break;
                 continue;
             }
-            std::vector<float> out_h(static_cast<size_t>(n_exp) * H_);
-            run_layer_tree_step(n_exp, step_hin.data(), step_toks,
-                                step_slots, step_depths, step_anc, step_anc_len, out_h.data());
+            run_layer_tree_step(n_exp, step_hin_buf_.data(), step_toks,
+                                step_slots, step_depths, step_anc, step_anc_len, step_hout_buf_.data());
             for (int f = 0; f < n_exp; ++f) {
                 std::memcpy(tree_h_out_.data() + static_cast<size_t>(exp_ids[f]) * H_,
-                            out_h.data() + static_cast<size_t>(f) * H_,
+                            step_hout_buf_.data() + static_cast<size_t>(f) * H_,
                             static_cast<size_t>(H_) * sizeof(float));
             }
-            topk_from_h(n_exp, exp_ids, exp_cum, exp_dep, out_h.data(), 2, pool_cands);
+            topk_from_h(n_exp, exp_ids, exp_cum, exp_dep, step_hout_buf_.data(), 2, depth_sl, pool_cands);
         }
 
         pool_->end_active();
@@ -743,6 +756,7 @@ private:
 
     std::vector<float> fuse_in_buf_, fuse_out_buf_, cat_buf_, h_buf_, xn_buf_;
     std::vector<float> q_buf_, k_buf_, v_buf_, ao_buf_, o_buf_, gate_buf_, up_buf_, logits_buf_, tree_h_out_;
+    std::vector<float> emb_tmp_, step_hin_buf_, step_hout_buf_, commit_fused_buf_, commit_hseq_buf_;
     std::vector<BlockQ8_0> b_q8_;
     std::vector<PreQ8_0_32> b_pre32_;
     std::vector<const BlockQ8_0 *> q8_ptrs_;
@@ -755,11 +769,54 @@ private:
         return x / (1.0f + std::exp(-x));
     }
 
+#if defined(__aarch64__)
+    static inline float32x4_t neon_exp_f32x4(float32x4_t x) {
+        x = vmaxq_f32(vminq_f32(x, vdupq_n_f32(88.0f)), vdupq_n_f32(-88.0f));
+        const float32x4_t log2e = vdupq_n_f32(1.4426950408889634f);
+        const float32x4_t ln2_hi = vdupq_n_f32(0.693359375f);
+        const float32x4_t ln2_lo = vdupq_n_f32(-2.12194440e-4f);
+        const float32x4_t fx = vrndnq_f32(vmulq_f32(x, log2e));
+        const float32x4_t r  = vfmsq_f32(vfmsq_f32(x, fx, ln2_hi), fx, ln2_lo);
+        float32x4_t p = vdupq_n_f32(1.3888889e-3f);
+        p = vfmaq_f32(vdupq_n_f32(8.3333338e-3f), p, r);
+        p = vfmaq_f32(vdupq_n_f32(4.1666668e-2f), p, r);
+        p = vfmaq_f32(vdupq_n_f32(1.6666667e-1f), p, r);
+        p = vfmaq_f32(vdupq_n_f32(5.0000000e-1f), p, r);
+        p = vfmaq_f32(vdupq_n_f32(1.0f), p, r);
+        p = vfmaq_f32(vdupq_n_f32(1.0f), p, r);
+        const int32x4_t pow2n = vshlq_n_s32(vaddq_s32(vcvtq_s32_f32(fx), vdupq_n_s32(127)), 23);
+        return vmulq_f32(p, vreinterpretq_f32_s32(pow2n));
+    }
+    static inline float32x4_t neon_silu_f32x4(float32x4_t x) {
+        const float32x4_t one = vdupq_n_f32(1.0f);
+        return vmulq_f32(x, vdivq_f32(one, vaddq_f32(one, neon_exp_f32x4(vnegq_f32(x)))));
+    }
+#endif
+
     static inline void rmsnorm_1d(const float * x, const float * w, float * out, int n, float eps) {
+#if defined(__aarch64__)
+        float32x4_t a0 = vdupq_n_f32(0), a1 = vdupq_n_f32(0);
+        int i = 0;
+        for (; i + 7 < n; i += 8) {
+            const float32x4_t v0 = vld1q_f32(x + i), v1 = vld1q_f32(x + i + 4);
+            a0 = vfmaq_f32(a0, v0, v0); a1 = vfmaq_f32(a1, v1, v1);
+        }
+        float ss = vaddvq_f32(vaddq_f32(a0, a1));
+        for (; i < n; ++i) ss += x[i] * x[i];
+        const float inv = 1.0f / std::sqrt(ss / static_cast<float>(n) + eps);
+        const float32x4_t vinv = vdupq_n_f32(inv);
+        i = 0;
+        for (; i + 7 < n; i += 8) {
+            vst1q_f32(out + i,     vmulq_f32(vmulq_f32(vld1q_f32(x + i),     vinv), vld1q_f32(w + i)));
+            vst1q_f32(out + i + 4, vmulq_f32(vmulq_f32(vld1q_f32(x + i + 4), vinv), vld1q_f32(w + i + 4)));
+        }
+        for (; i < n; ++i) out[i] = x[i] * inv * w[i];
+#else
         float ss = 0.0f;
         for (int i = 0; i < n; ++i) ss += x[i] * x[i];
         const float inv = 1.0f / std::sqrt(ss / static_cast<float>(n) + eps);
         for (int i = 0; i < n; ++i) out[i] = x[i] * inv * w[i];
+#endif
     }
 
     void compute_rope_cs(int pos, float * ct, float * st) const {
@@ -773,7 +830,16 @@ private:
 
     static inline void apply_rope_neox(float * x, const float * ct, const float * st, int hd) {
         const int half = hd / 2;
-        for (int i = 0; i < half; ++i) {
+        int i = 0;
+#if defined(__aarch64__)
+        for (; i + 3 < half; i += 4) {
+            const float32x4_t x0 = vld1q_f32(x + i), x1 = vld1q_f32(x + i + half);
+            const float32x4_t c  = vld1q_f32(ct + i), s = vld1q_f32(st + i);
+            vst1q_f32(x + i,        vfmsq_f32(vmulq_f32(x0, c), x1, s));
+            vst1q_f32(x + i + half, vfmaq_f32(vmulq_f32(x0, s), x1, c));
+        }
+#endif
+        for (; i < half; ++i) {
             const float x0 = x[i], x1 = x[i + half];
             x[i]        = x0 * ct[i] - x1 * st[i];
             x[i + half] = x0 * st[i] + x1 * ct[i];
@@ -781,7 +847,15 @@ private:
     }
 
     static inline void store_kv(KvElem * dst, const float * src, int n) {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+        int i = 0;
+        for (; i + 7 < n; i += 8) {
+            vst1q_f16(dst + i, vcombine_f16(vcvt_f16_f32(vld1q_f32(src + i)), vcvt_f16_f32(vld1q_f32(src + i + 4))));
+        }
+        for (; i < n; ++i) dst[i] = static_cast<KvElem>(src[i]);
+#else
         for (int i = 0; i < n; ++i) dst[i] = static_cast<KvElem>(src[i]);
+#endif
     }
 
     static inline float dot_kv_f32(const KvElem * k, const float * q, int n) {
@@ -825,19 +899,20 @@ private:
         }
     }
 
-    void score_shortlist_batch(int B, const float * h_rows, float * out_logits) {
+    void score_shortlist_batch(int B, const float * h_rows, float * out_logits, int s_limit = 0) {
+        const int S_eff = (s_limit > 0 && s_limit < S_) ? s_limit : S_;
         for (int b = 0; b < B; ++b) {
             rmsnorm_1d(h_rows + static_cast<size_t>(b) * H_, out_norm_, xn_buf_.data() + static_cast<size_t>(b) * H_, H_, eps_);
         }
         quant_prepare_pre32(xn_buf_.data(), H_, H_, B);
         for (int b = 0; b < B; ++b) y_ptrs_[b] = out_logits + static_cast<size_t>(b) * S_;
         if (has_embedded_head_) {
-            pool_->parallel_steal(S_, 256, [&](int r0, int r1) {
+            pool_->parallel_steal(S_eff, 256, [&](int r0, int r1) {
                 matvec_packed_q4_0_pre_batch(p_head_, r0, r1, pre32_ptrs_.data(), B, y_ptrs_.data());
             });
         } else {
             const size_t rs = output_w_->row_bytes();
-            pool_->parallel_steal(S_, 256, [&](int r0, int r1) {
+            pool_->parallel_steal(S_eff, 256, [&](int r0, int r1) {
                 for (int r = r0; r < r1; ++r) {
                     const uint8_t * wp = output_w_->data + static_cast<size_t>(d2t_[r]) * rs;
                     for (int b = 0; b < B; ++b) {
@@ -879,13 +954,12 @@ private:
         const float scale = 1.0f / std::sqrt(static_cast<float>(HD_));
 
         // 1. Fuse [rms_norm(h_in, h_norm), rms_norm(emb(tok), e_norm)] -> p_fc_ -> h_buf_
-        std::vector<float> emb_tmp(H_);
         for (int b = 0; b < B; ++b) {
             float * cat = cat_buf_.data() + static_cast<size_t>(b) * (2 * H_);
             rmsnorm_1d(h_in + static_cast<size_t>(b) * H_, h_norm_, cat, H_, eps_);
-            if (read_embd_) read_embd_(toks[b], emb_tmp.data());
-            else dequant_row(*tok_embd_, toks[b], emb_tmp.data());
-            rmsnorm_1d(emb_tmp.data(), e_norm_, cat + H_, H_, eps_);
+            if (read_embd_) read_embd_(toks[b], emb_tmp_.data());
+            else dequant_row(*tok_embd_, toks[b], emb_tmp_.data());
+            rmsnorm_1d(emb_tmp_.data(), e_norm_, cat + H_, H_, eps_);
         }
         quant_prepare_pre32(cat_buf_.data(), 2 * H_, 2 * H_, B);
         for (int b = 0; b < B; ++b) y_ptrs_[b] = h_buf_.data() + static_cast<size_t>(b) * H_;
@@ -1024,7 +1098,13 @@ private:
             if (r1 > I_) matvec_packed_q4_0_pre_batch(p_wup_, std::max(0, r0 - I_), r1 - I_, pre32_ptrs_.data(), B, y2_ptrs_.data());
         });
         const int tot_i = B * I_;
-        for (int i = 0; i < tot_i; ++i) gate_buf_[i] = silu_f(gate_buf_[i]) * up_buf_[i];
+        int si = 0;
+#if defined(__aarch64__)
+        for (; si + 3 < tot_i; si += 4) {
+            vst1q_f32(gate_buf_.data() + si, vmulq_f32(neon_silu_f32x4(vld1q_f32(gate_buf_.data() + si)), vld1q_f32(up_buf_.data() + si)));
+        }
+#endif
+        for (; si < tot_i; ++si) gate_buf_[si] = silu_f(gate_buf_[si]) * up_buf_[si];
         quant_prepare_pre32(gate_buf_.data(), I_, I_, B);
         for (int b = 0; b < B; ++b) y_ptrs_[b] = o_buf_.data() + static_cast<size_t>(b) * H_;
         pool_->parallel_steal(H_, 64, [&](int r0, int r1) {

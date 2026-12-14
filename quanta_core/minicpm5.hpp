@@ -9399,18 +9399,60 @@ private:
         const int HD = cfg_.head_dim;
 
         tarkh_a8_cache_.clear();
-        if (cfg_.use_gated_attention) {
-            tarkh_proj_1(ly.f_wq, xn, tarkh_q_full_.data(), /*reuse_cache=*/true);
-            for (int h = 0; h < NH; ++h) {
-                const float * src = tarkh_q_full_.data() + static_cast<size_t>(h) * static_cast<size_t>(2 * HD);
-                std::memcpy(q_buf_.data()    + static_cast<size_t>(h) * HD, src,      static_cast<size_t>(HD) * sizeof(float));
-                std::memcpy(gate_buf_.data() + static_cast<size_t>(h) * HD, src + HD, static_cast<size_t>(HD) * sizeof(float));
-            }
+        const bool can_fuse_qkv =
+            pool_ && pool_->n_threads() > 1 &&
+            ly.f_wq.kind == qc::tarkh::StorageKind::TarkhVQ &&
+            ly.f_wk.kind == qc::tarkh::StorageKind::TarkhVQ &&
+            ly.f_wv.kind == qc::tarkh::StorageKind::TarkhVQ &&
+            ly.f_wq.rot_in == ly.f_wk.rot_in && ly.f_wq.rot_in == ly.f_wv.rot_in &&
+            ly.f_wq.sign_in_bits == ly.f_wk.sign_in_bits && ly.f_wq.sign_in_bits == ly.f_wv.sign_in_bits &&
+            ly.f_wq.perm_in_ptr == ly.f_wk.perm_in_ptr && ly.f_wq.perm_in_ptr == ly.f_wv.perm_in_ptr &&
+            ly.f_wq.tvq.rot_out == 1 && ly.f_wk.tvq.rot_out == 1 && ly.f_wv.tvq.rot_out == 1 &&
+            (ly.f_wq.N % (2 * HD) == 0) && (ly.f_wk.N % 4 == 0) && (ly.f_wv.N % 4 == 0);
+        if (can_fuse_qkv) {
+            const bool need2d = ly.f_wq.needs_tvq2d() || ly.f_wk.needs_tvq2d() || ly.f_wv.needs_tvq2d();
+            const size_t idx = tarkh_get_a8_idx(xn, ly.f_wq.K, ly.f_wq.rot_in, ly.f_wq.sign_in_bits,
+                                                ly.f_wq.perm_in_ptr, ly.f_wq.perm_in_is_u16, need2d);
+            const auto * xqp = &tarkh_a8_cache_[idx].xq;
+            float * yq = cfg_.use_gated_attention ? tarkh_q_full_.data() : q_buf_.data();
+            float * yk = k_buf_.data();
+            float * yv = v_buf_.data();
+            const int nq = ly.f_wq.N, nk = ly.f_wk.N, nv = ly.f_wv.N;
+            const int grain = cfg_.use_gated_attention ? (2 * HD) : 64;
+            pool_->parallel_steal(nq + nk + nv, grain, [&](int r0, int r1) {
+                if (r0 < nq) {
+                    const int qa = r0, qb = std::min(r1, nq);
+                    qc::tarkh::matmul_batch_q8(ly.f_wq.tvq, xqp, 1, &yq, nullptr, qa, qb);
+                    if (cfg_.use_gated_attention) {
+                        const int h0 = qa / (2 * HD), h1 = qb / (2 * HD);
+                        for (int h = h0; h < h1; ++h) {
+                            const float * src = yq + static_cast<size_t>(h) * static_cast<size_t>(2 * HD);
+                            std::memcpy(q_buf_.data()    + static_cast<size_t>(h) * HD, src,      static_cast<size_t>(HD) * sizeof(float));
+                            std::memcpy(gate_buf_.data() + static_cast<size_t>(h) * HD, src + HD, static_cast<size_t>(HD) * sizeof(float));
+                        }
+                    }
+                }
+                if (r1 > nq && r0 < nq + nk) {
+                    qc::tarkh::matmul_batch_q8(ly.f_wk.tvq, xqp, 1, &yk, nullptr, std::max(0, r0 - nq), std::min(nk, r1 - nq));
+                }
+                if (r1 > nq + nk) {
+                    qc::tarkh::matmul_batch_q8(ly.f_wv.tvq, xqp, 1, &yv, nullptr, std::max(0, r0 - nq - nk), std::min(nv, r1 - nq - nk));
+                }
+            });
         } else {
-            tarkh_proj_1(ly.f_wq, xn, q_buf_.data(), /*reuse_cache=*/true);
+            if (cfg_.use_gated_attention) {
+                tarkh_proj_1(ly.f_wq, xn, tarkh_q_full_.data(), /*reuse_cache=*/true);
+                for (int h = 0; h < NH; ++h) {
+                    const float * src = tarkh_q_full_.data() + static_cast<size_t>(h) * static_cast<size_t>(2 * HD);
+                    std::memcpy(q_buf_.data()    + static_cast<size_t>(h) * HD, src,      static_cast<size_t>(HD) * sizeof(float));
+                    std::memcpy(gate_buf_.data() + static_cast<size_t>(h) * HD, src + HD, static_cast<size_t>(HD) * sizeof(float));
+                }
+            } else {
+                tarkh_proj_1(ly.f_wq, xn, q_buf_.data(), /*reuse_cache=*/true);
+            }
+            tarkh_proj_1(ly.f_wk, xn, k_buf_.data(), /*reuse_cache=*/true);
+            tarkh_proj_1(ly.f_wv, xn, v_buf_.data(), /*reuse_cache=*/true);
         }
-        tarkh_proj_1(ly.f_wk, xn, k_buf_.data(), /*reuse_cache=*/true);
-        tarkh_proj_1(ly.f_wv, xn, v_buf_.data(), /*reuse_cache=*/true);
 
         run_attn_kv_core_step(l);
         tarkh_a8_cache_.clear();
@@ -10678,14 +10720,14 @@ private:
                     }
                 });
             } else if (fuse_shexp) {
-                pool_->parallel_steal(n_act + 1, 1, [&](int a0, int a1) {
+                pool_->parallel_dynamic(n_act + 1, [&](int a0, int a1) {
                     for (int ai = a0; ai < a1; ++ai) {
                         if (ai == 0) run_shared(nullptr);
                         else         run_active_one(ai - 1, nullptr);
                     }
                 });
             } else if (pool_ && pool_->n_threads() > 1 && n_act >= 2) {
-                pool_->parallel_steal(n_act, 1, [&](int a0, int a1) {
+                pool_->parallel_dynamic(n_act, [&](int a0, int a1) {
                     for (int ai = a0; ai < a1; ++ai) run_active_one(ai, nullptr);
                 });
             } else {
