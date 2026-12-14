@@ -920,13 +920,15 @@ public:
         auto pick_from_topk = [&](const float sc[kTopK], const int32_t toks_i[kTopK], float bv, int bj,
                                   int32_t & chosen_out, float & chosen_prob_out, float & conf_prob_out,
                                   SpecDraftDist * dist_out) {
+            // Always measure draft confidence at unsharpened T=1.0 so low T (0.6/0.7) never
+            // inflates noisy prose probabilities past `conf_thresh` and wastes B=6 MoE verify reads!
+            float z_raw = 0.0f;
+            for (int j = 0; j < kTopK; ++j) z_raw += fast_exp_neg(sc[j] - bv);
+            const float raw_conf = 1.0f / std::max(z_raw, 1e-12f);
             if (!stochastic) {
-                float z = 0.0f;
-                for (int j = 0; j < kTopK; ++j) z += fast_exp_neg(sc[j] - bv);
-                const float prob = 1.0f / std::max(z, 1e-12f);
                 chosen_out = toks_i[bj];
-                chosen_prob_out = prob;
-                conf_prob_out = prob;
+                chosen_prob_out = raw_conf;
+                conf_prob_out = raw_conf;
                 if (dist_out) dist_out->count = 0;
                 return;
             }
@@ -939,7 +941,7 @@ public:
             }
             const float inv_z = 1.0f / std::max(z, 1e-12f);
             for (int j = 0; j < kTopK; ++j) q[j] *= inv_z;
-            conf_prob_out = q[bj];
+            conf_prob_out = raw_conf;
             if (dist_out) {
                 dist_out->count = kTopK;
                 for (int j = 0; j < kTopK; ++j) {
@@ -974,8 +976,7 @@ public:
                 float chosen_p = 0.0f, conf_p = 0.0f;
                 pick_from_topk(sc, toptok[i], bv, bj, chosen, chosen_p, conf_p,
                                out_dists ? (out_dists + produced) : nullptr);
-                const float eff_thresh = stochastic ? (conf_thresh * 0.65f) : conf_thresh;
-                if (i > 0 && eff_thresh > 0.0f && conf_p < eff_thresh) break;
+                if (i > 0 && conf_thresh > 0.0f && conf_p < conf_thresh) break;
                 out_toks[produced] = chosen;
                 if (out_probs) out_probs[produced] = chosen_p;
                 ++produced;
@@ -1020,9 +1021,8 @@ public:
             float chosen_p = 0.0f, conf_p = 0.0f;
             pick_from_topk(sc, toptok[i], bv, bj, chosen, chosen_p, conf_p,
                            out_dists ? (out_dists + produced) : nullptr);
-            // Early-stop low-confidence tail drafts (always keep at least 1 draft!)
-            const float eff_thresh = stochastic ? (conf_thresh * 0.65f) : conf_thresh;
-            if (i > 0 && eff_thresh > 0.0f && conf_p < eff_thresh) break;
+            // Early-stop low-confidence tail drafts using unsharpened T=1.0 confidence (keep >= 1 draft!)
+            if (i > 0 && conf_thresh > 0.0f && conf_p < conf_thresh) break;
             out_toks[produced] = chosen;
             if (out_probs) out_probs[produced] = chosen_p;
             ++produced;

@@ -419,7 +419,24 @@ inline bool extract_raw_json_object_field(const std::string & obj_str, const std
                 Json check_j;
                 JsonParser cp(cand);
                 if (cp.parse(check_j) && check_j.type == Json::Object) {
-                    out = std::move(cand);
+                    // Compact insignificant whitespace outside strings while preserving exact key order.
+                    std::string compact;
+                    compact.reserve(cand.size());
+                    bool in_s = false, esc = false;
+                    for (char ch : cand) {
+                        if (in_s) {
+                            compact.push_back(ch);
+                            if (esc) esc = false;
+                            else if (ch == '\\') esc = true;
+                            else if (ch == '"') in_s = false;
+                        } else if (ch == '"') {
+                            in_s = true;
+                            compact.push_back(ch);
+                        } else if (!std::isspace(static_cast<unsigned char>(ch))) {
+                            compact.push_back(ch);
+                        }
+                    }
+                    out = std::move(compact);
                     return true;
                 }
                 return false;
@@ -2944,6 +2961,7 @@ private:
                 else g.cancel_step();
             }
         };
+        float q4_df2_ema_acc = static_cast<float>(std::max(1, spec_k_));
         float nb_df2_ema_acc = static_cast<float>(std::max(1, spec_k_));
         float cpm_e3_acc_ema = 1.0f;
         int cpm_e3_rounds = 0;
@@ -3024,7 +3042,10 @@ private:
                         n_draft = q4_df2_->draft_tree(next_id, base_pos, max_d, tree, draft_conf_, tree_branch_thresh_, max_n);
                         used_tree = (n_draft > 0);
                     } else if (n_draft == 0 && has_df2) {
-                        const int max_d = std::min({16, q4_df2_->max_drafts(), spec_k_, max_rem});
+                        const int eff_k = (draft_conf_ > 0.0f && spec_k_ > 2)
+                            ? std::clamp(static_cast<int>(std::ceil(q4_df2_ema_acc)) + 1, 2, spec_k_)
+                            : spec_k_;
+                        const int max_d = std::min({16, q4_df2_->max_drafts(), eff_k, max_rem});
                         const bool use_stoch = !sp_greedy;
                         n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_,
                                                  use_stoch ? sp.temperature : 0.0f,
@@ -3213,7 +3234,15 @@ private:
                 }
                 if (ended) break;
                 engine_.commit_spec_verify(1 + n_acc);
-                if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                if (has_df2) {
+                    q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                    if (!used_suffix && !has_e3) {
+                        q4_df2_ema_acc = 0.70f * q4_df2_ema_acc + 0.30f * static_cast<float>(n_acc);
+                        if (n_acc == n_draft && n_draft < spec_k_) {
+                            q4_df2_ema_acc = std::max(q4_df2_ema_acc, static_cast<float>(n_draft) + 1.0f);
+                        }
+                    }
+                }
                 if (has_e3)  q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
                 if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc);
                 else prompt_lookup_.note_neural_round();

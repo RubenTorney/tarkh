@@ -1227,22 +1227,62 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         }
     }.getOrNull()
 
-    fun stop() {
-        EngineForegroundService.stop(appContext)
-        val current = session ?: return
-        val process = current.process
-        try {
-            process.destroyForcibly()
-            check(process.waitFor(5, TimeUnit.SECONDS)) {
-                strings.text(
-                    "Could not stop the previous engine.",
-                    "Impossible d’arrêter le moteur précédent.",
-                )
-            }
-        } finally {
-            if (!process.isAlive && session === current) {
-                session = null
+    /**
+     * Defense-in-depth orphan reaper: kills any stale `libquanta_core*` or `libquanta_engine*`
+     * child process still running under our UID (e.g. after an Activity restart or crash) so
+     * two 35B models can never compete for mobile RAM and trigger ZRAM thrashing.
+     */
+    private fun reapOrphanEngines(excludePid: Int? = null) {
+        val myUid = runCatching { android.os.Process.myUid() }.getOrNull() ?: return
+        val myPid = runCatching { android.os.Process.myPid() }.getOrNull() ?: return
+        val killedPids = mutableListOf<Int>()
+        runCatching {
+            val entries = File("/proc").listFiles() ?: return@runCatching
+            for (entry in entries) {
+                val pid = entry.name.toIntOrNull() ?: continue
+                if (pid <= 1 || pid == myPid || pid == excludePid) continue
+                val uid = runCatching { android.system.Os.stat(entry.path).st_uid }.getOrNull() ?: continue
+                if (uid != myUid) continue
+                val cmdline = runCatching {
+                    File(entry, "cmdline").readBytes().toString(Charsets.UTF_8)
+                }.getOrNull() ?: continue
+                if (cmdline.contains("--calibrate-json")) continue
+                val isEngine = cmdline.contains("libquanta_core") || cmdline.contains("libquanta_engine")
+                if (!isEngine) continue
+                runCatching {
+                    android.os.Process.killProcess(pid)
+                    killedPids.add(pid)
+                }
             }
         }
+        if (killedPids.isNotEmpty()) {
+            val deadline = System.currentTimeMillis() + 800L
+            while (System.currentTimeMillis() < deadline) {
+                if (killedPids.none { File("/proc/$it").exists() }) break
+                runCatching { Thread.sleep(40) }
+            }
+        }
+    }
+
+    fun stop() {
+        EngineForegroundService.stop(appContext)
+        val current = session
+        if (current != null) {
+            val process = current.process
+            try {
+                process.destroyForcibly()
+                check(process.waitFor(5, TimeUnit.SECONDS)) {
+                    strings.text(
+                        "Could not stop the previous engine.",
+                        "Impossible d’arrêter le moteur précédent.",
+                    )
+                }
+            } finally {
+                if (!process.isAlive && session === current) {
+                    session = null
+                }
+            }
+        }
+        reapOrphanEngines()
     }
 }
