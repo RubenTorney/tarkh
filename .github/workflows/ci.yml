@@ -1,0 +1,58 @@
+name: Fast CI — C++20 & Flutter (Linux)
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  workflow_dispatch:
+
+concurrency:
+  group: fast-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-tests:
+    name: C++20 Core, Bridge & Flutter Unit Tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run C++20 quanta_core unit & regression suites
+        working-directory: quanta_core
+        run: |
+          for t in test_kernels test_pi_agent_streaming test_spec_sampling_t test_http_continue test_sampling_minp; do
+            echo "=== Building & running ${t} ==="
+            g++ -std=c++20 -O2 -I. -pthread "${t}.cpp" -o "/tmp/${t}"
+            "/tmp/${t}"
+          done
+          echo "=== Building & running test_inkling2_tarkh --verify-only ==="
+          g++ -std=c++20 -O2 -I. -pthread test_inkling2_tarkh.cpp -o /tmp/test_inkling2_tarkh
+          /tmp/test_inkling2_tarkh --verify-only
+          echo "=== Syntax-checking main.cpp ==="
+          g++ -std=c++20 -O2 -fsyntax-only -I. main.cpp
+
+      - name: Run tarkh-bridge.py self-tests
+        run: python3 bin/tarkh-bridge.py --self-test
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter analyze & unit tests
+        working-directory: quanta_app
+        run: |
+          flutter --version
+          flutter pub get
+          flutter analyze
+          flutter test

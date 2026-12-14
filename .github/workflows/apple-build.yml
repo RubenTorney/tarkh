@@ -1,59 +1,27 @@
-name: CI & Apple Silicon / iOS Build
+name: Apple Silicon & iOS Build (macos-latest)
 
 on:
   push:
     branches:
       - main
       - exp/wave10-qwen4-apple
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-  pull_request:
-    branches:
-      - main
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
+    paths:
+      - 'quanta_core/**'
+      - 'quanta_app/apple/**'
+      - 'quanta_app/lib/**'
+      - 'quanta_app/pubspec.*'
+      - 'tarkh_desktop/**'
+      - 'bin/build-ios-experimental.sh'
+      - '.github/workflows/apple-build.yml'
   release:
     types: [published]
   workflow_dispatch:
 
 concurrency:
-  group: ci-apple-${{ github.workflow }}-${{ github.ref }}
+  group: apple-build-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name != 'release' }}
 
 jobs:
-  linux-tests:
-    name: Fast C++20 & Flutter Unit Tests (Linux)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Run C++20 quanta_core unit & regression suites
-        working-directory: quanta_core
-        run: |
-          for t in test_kernels test_pi_agent_streaming test_spec_sampling_t test_http_continue test_sampling_minp; do
-            echo "=== Building & running ${t} ==="
-            g++ -std=c++20 -O2 -I. -pthread "${t}.cpp" -o "/tmp/${t}"
-            "/tmp/${t}"
-          done
-          echo "=== Syntax-checking main.cpp ==="
-          g++ -std=c++20 -O2 -fsyntax-only -I. main.cpp
-
-      - name: Setup Flutter (stable)
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          cache: true
-
-      - name: Flutter analyze & unit tests
-        working-directory: quanta_app
-        run: |
-          flutter --version
-          flutter pub get
-          flutter analyze
-          flutter test
-
   apple-build:
     name: Apple Silicon Engine, XCFramework, iOS (.ipa) & macOS (.app)
     runs-on: macos-latest
