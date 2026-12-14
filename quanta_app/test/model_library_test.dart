@@ -179,16 +179,34 @@ void main() {
       expect(byId['nanbeige_4_3_3b']!.matchInstalled(legacyInstalled)?.id, 'g2');
       expect(byId['nanbeige_4_3_tarkh_v2']!.matchInstalled(legacyInstalled), isNull);
 
-      // Qwen4 Tarkh v2.0 1-click bundle packages base + PLE + DFLASH-2 + Vision mmproj
+      // Qwen4 Tarkh v2.1 1-click bundle packages base + PLE + DFLASH-2 v2.1 + Vision mmproj
       final q4Files = byId['qwen4_35b_tarkh_v2']!.bundleDownloadFiles
           .map((f) => f.fileName)
           .toList();
       expect(q4Files, [
         'Qwen4-35B-A3B-Tarkh-v2.tarkh',
         'qwen4_ple.tarkh',
-        'qwen4-35b-dflash2-tarkh-v2.pack',
+        'qwen4-35b-dflash2-tarkh-v2.1.pack',
         'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
       ]);
+      expect(
+        byId['qwen4_35b_tarkh_v2_l']!.bundleDownloadFiles.map((f) => f.fileName).toList(),
+        [
+          'Qwen4-35B-A3B-Tarkh-v2-L.tarkh',
+          'qwen4_ple.tarkh',
+          'qwen4-35b-dflash2-tarkh-v2.1.pack',
+          'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+        ],
+      );
+      expect(
+        byId['qwen4_35b_tarkh_v2_xl']!.bundleDownloadFiles.map((f) => f.fileName).toList(),
+        [
+          'Qwen4-35B-A3B-Tarkh-v2-XL.tarkh',
+          'qwen4_ple.tarkh',
+          'qwen4-35b-dflash2-tarkh-v2.1.pack',
+          'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+        ],
+      );
     });
   });
 
@@ -273,6 +291,7 @@ void main() {
       await tester.tap(find.byKey(const Key('cap_chip_moe')));
       await tester.pumpAndSettle();
       final loadBtn = find.byKey(const Key('catalog_load_qwen4_35b_tarkh_v2'));
+      await tester.scrollUntilVisible(loadBtn, 250, scrollable: find.byType(Scrollable).last);
       expect(loadBtn, findsOneWidget);
       await tester.ensureVisible(loadBtn);
       await tester.pumpAndSettle();

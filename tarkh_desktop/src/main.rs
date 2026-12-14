@@ -3598,9 +3598,9 @@ fn build_quanta_cli_args(
             cli_args.push("12288".into());
         } else if is_qwen4_tarkh && active_drafter_flag == Some("--dflash2") {
             cli_args.push("--spec-k".into());
-            cli_args.push("4".into());
+            cli_args.push("5".into());
             cli_args.push("--draft-conf".into());
-            cli_args.push("0.50".into());
+            cli_args.push("0.35".into());
         } else if is_inkling_tarkh && active_drafter_flag == Some("--dflash2") {
             cli_args.push("--spec-k".into());
             cli_args.push("5".into());

@@ -370,6 +370,7 @@ AppleEmbeddedConfig resolveEmbeddedConfig(
         (f) {
           final n = _baseName(f.path).toLowerCase();
           return [
+            (n.contains('v2.1') || n.contains('v21') || n.contains('onpolicy')) ? 1 : 0,
             _isSameDir(f.path, modelDirPath) ? 1 : 0,
             (modelLower.contains('turbo20') && n.contains('turbo20') && n.contains('b8')) ? 1 : 0,
             (modelLower.contains('apex20') && n.contains('apex20') && n.contains('5l')) ? 1 : 0,
@@ -419,11 +420,11 @@ AppleEmbeddedConfig resolveEmbeddedConfig(
       if (hotCand != null) hotHeadPath = hotCand.path;
     }
     if (df2Vocab <= 0) df2Vocab = 32768;
-    // Preserve Qwen4 lossless defaults matching EngineProcess.kt & quanta_c_api.cpp:
-    // exact draft verification (-1), specK=4, draftConf=0.50.
-    if (moeSpecBudget == 0) moeSpecBudget = -1;
-    if (specK == 5) specK = 4;
-    if (draftConf == 0.35 || draftConf <= 0) draftConf = 0.50;
+    // Tarkh v2.1 lossless defaults matching EngineProcess.kt & quanta_core v2.1:
+    // exact 0-ULP full-vocab (hotHeadTau=0.0), exact verify (moeSpecBudget=0), specK=5, draftConf=0.35.
+    if (moeSpecBudget < 0) moeSpecBudget = 0;
+    if (specK <= 0) specK = 5;
+    if (draftConf <= 0) draftConf = 0.35;
     if (hotHeadTau == 2.5 || hotHeadTau < 0) {
       hotHeadTau = 0.0;
     }

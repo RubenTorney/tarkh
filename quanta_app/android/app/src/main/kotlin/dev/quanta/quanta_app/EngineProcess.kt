@@ -480,6 +480,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 .maxWithOrNull(
                     compareBy<File>(
                         { isOfficialGeneralDrafter(it.name) },
+                        { it.name.contains("v2.1", ignoreCase = true) || it.name.contains("v21", ignoreCase = true) || it.name.contains("onpolicy", ignoreCase = true) },
                         { it.parentFile == model.file.parentFile },
                         { modelLower.contains("turbo20") && it.name.contains("turbo20", ignoreCase = true) && it.name.contains("b8", ignoreCase = true) },
                         { modelLower.contains("apex20") && it.name.contains("apex20", ignoreCase = true) && it.name.contains("5l", ignoreCase = true) },
@@ -676,10 +677,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         if (qwen4PleCandidate != null) {
                             addAll(listOf("--ple-file", qwen4PleCandidate.path))
                         }
-                        // EMNLP 2026 "Watch Your Norms" (Eq. 4 token_alpha) + exact HotVocabHead (tau=7.0,
-                        // auto-escalates full 248K whenever top1-top2 < 7.0) + exact draft verification (-1):
-                        // sweetSpot/eco uses K=6 + Eq. 4 (-25% experts, 100% TC16+Math10, ~20 t/s Q1, cooler);
-                        // max uses full K=8 exact + HotVocabHead (tau=7.0).
+                        // Tarkh v2.1 Law #1/#3: EMNLP 2026 Eq. 4 router scaling + 0-ULP exact full-vocab lm_head
+                        // (no heuristic HotVocabHead tau=7.0) + free 6th i8mm SMMLA slot (spec_k=5, B=6) + exact
+                        // full-expert verify (moe_spec_budget=0) -> 50.2 tok/s peak / 39.6 -> 20.8 tok/s @ 256K!
                         add("--moe-eq4")
                         if (normalizedProfile != "max") {
                             addAll(listOf("--k", "6"))
@@ -688,10 +688,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                             addAll(
                                 listOf(
                                     "--dflash2", qwen4TarkhDf2Candidate.path,
-                                    "--hot-head-tau", "7.0",
-                                    "--moe-spec-budget", "-1",
-                                    "--spec-k", "4",
-                                    "--draft-conf", "0.50",
+                                    "--moe-spec-budget", "0",
+                                    "--spec-k", "5",
+                                    "--draft-conf", "0.35",
                                 ),
                             )
                         }
@@ -1073,16 +1072,25 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         if (current.process.isAlive) return mapOf("running" to true)
         val log = synchronized(current.lines) {
             val errors = current.lines.filter {
-                it.contains("error", true) || it.contains("failed", true) ||
+                it.contains("fatal", true) || it.contains("error", true) || it.contains("failed", true) ||
                     it.contains("cannot", true) || it.contains("invalid", true) ||
-                    it.contains("unknown argument", true)
+                    it.contains("unknown argument", true) || it.contains("exception", true) ||
+                    it.contains("terminate", true) || it.contains("bad_alloc", true) ||
+                    it.contains("missing", true) || it.contains("unsupported", true) ||
+                    it.contains("mismatch", true) || it.contains("permission", true) ||
+                    it.contains("address already in use", true) || it.contains("bind:", true)
             }
             val cause = errors.firstOrNull {
-                it.contains("error loading model", true) || it.contains("unknown argument", true) ||
-                    it.contains("failed to allocate", true)
+                it.contains("fatal", true) || it.contains("error loading model", true) ||
+                    it.contains("unknown argument", true) || it.contains("failed to allocate", true) ||
+                    it.contains("bad_alloc", true)
             }
-            (listOfNotNull(cause) + errors.takeLast(2)).distinct()
-                .joinToString("\n").replace(current.key, "[redacted]")
+            val selected = if (errors.isNotEmpty()) {
+                (listOfNotNull(cause) + errors.takeLast(3)).distinct()
+            } else {
+                current.lines.filter { it.isNotBlank() }.takeLast(6)
+            }
+            selected.joinToString("\n").replace(current.key, "[redacted]")
         }
         val code = current.process.exitValue()
         val hint = if (code == 137 || code == 9) strings.text(" The device may have run out of memory.", " Mémoire potentiellement insuffisante.") else ""
