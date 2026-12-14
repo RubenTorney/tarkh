@@ -705,6 +705,8 @@ class _TierTestNativeEngine extends NativeEngine {
     PowerProfile powerProfile = PowerProfile.sweetSpot,
     int cpuCapPercent = 85,
     int gpuCapPercent = 80,
+    bool adaptiveSpeculative = true,
+    bool adaptiveThermal = true,
   }) async {
     loadCalls++;
     return (port: 8080, key: 'k', projector: null);

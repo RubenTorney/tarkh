@@ -2961,7 +2961,10 @@ private:
                 else g.cancel_step();
             }
         };
+        const char * env_sa = std::getenv("QUANTA_SPEC_ADAPTIVE");
+        const bool spec_adaptive = !(env_sa && (std::strcmp(env_sa, "0") == 0 || std::strcmp(env_sa, "off") == 0));
         float q4_df2_ema_acc = static_cast<float>(std::max(1, spec_k_));
+        int q4_df2_skip = 0;
         float nb_df2_ema_acc = static_cast<float>(std::max(1, spec_k_));
         float cpm_e3_acc_ema = 1.0f;
         int cpm_e3_rounds = 0;
@@ -3042,16 +3045,22 @@ private:
                         n_draft = q4_df2_->draft_tree(next_id, base_pos, max_d, tree, draft_conf_, tree_branch_thresh_, max_n);
                         used_tree = (n_draft > 0);
                     } else if (n_draft == 0 && has_df2) {
-                        const int eff_k = (draft_conf_ > 0.0f && spec_k_ > 2)
-                            ? std::clamp(static_cast<int>(std::ceil(q4_df2_ema_acc)) + 1, 2, spec_k_)
-                            : spec_k_;
-                        const int max_d = std::min({16, q4_df2_->max_drafts(), eff_k, max_rem});
-                        const bool use_stoch = !sp_greedy;
-                        n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_,
-                                                 use_stoch ? sp.temperature : 0.0f,
-                                                 use_stoch ? &req_rng : nullptr,
-                                                 use_stoch ? df2_dists : nullptr);
-                        used_df2_dists = (use_stoch && n_draft > 0);
+                        if (spec_adaptive && draft_conf_ > 0.0f && q4_df2_skip > 0) {
+                            --q4_df2_skip;
+                        } else {
+                            const int eff_k = (spec_adaptive && draft_conf_ > 0.0f && spec_k_ > 2)
+                                ? ((q4_df2_ema_acc < 0.85f)
+                                       ? std::min(3, spec_k_)
+                                       : std::clamp(static_cast<int>(std::ceil(q4_df2_ema_acc)) + 1, 2, spec_k_))
+                                : spec_k_;
+                            const int max_d = std::min({16, q4_df2_->max_drafts(), eff_k, max_rem});
+                            const bool use_stoch = !sp_greedy;
+                            n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_,
+                                                     use_stoch ? sp.temperature : 0.0f,
+                                                     use_stoch ? &req_rng : nullptr,
+                                                     use_stoch ? df2_dists : nullptr);
+                            used_df2_dists = (use_stoch && n_draft > 0);
+                        }
                     } else if (n_draft == 0 && has_mtp && base_pos > 0) {
                         // S2-MoE (arXiv:2608.15018) + Lever Confidence-Gated Early Pruning: drop doomed low-conf
                         // or low-cumulative-prefix drafts BEFORE verify so MoE expert union never explodes!
@@ -3236,10 +3245,18 @@ private:
                 engine_.commit_spec_verify(1 + n_acc);
                 if (has_df2) {
                     q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
-                    if (!used_suffix && !has_e3) {
+                    if (spec_adaptive && !used_suffix && !has_e3) {
                         q4_df2_ema_acc = 0.70f * q4_df2_ema_acc + 0.30f * static_cast<float>(n_acc);
                         if (n_acc == n_draft && n_draft < spec_k_) {
                             q4_df2_ema_acc = std::max(q4_df2_ema_acc, static_cast<float>(n_draft) + 1.0f);
+                        }
+                        if (draft_conf_ > 0.0f && n_acc >= 2) {
+                            q4_df2_ema_acc = std::max(q4_df2_ema_acc, static_cast<float>(n_acc));
+                            q4_df2_skip = 0;
+                        } else if (draft_conf_ > 0.0f && q4_df2_ema_acc < 0.85f && n_acc <= 1) {
+                            // Language-agnostic 256E MoE break-even guard: when acceptance drops below
+                            // the 1.85x verify break-even, run cool/fast B=1 for 6 tokens before probing.
+                            q4_df2_skip = 6;
                         }
                     }
                 }

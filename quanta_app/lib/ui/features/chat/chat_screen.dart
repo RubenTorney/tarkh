@@ -1242,7 +1242,10 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     HapticFeedback.selectionClick();
     showQuantaModalSheet<void>(
       context: context,
-      builder: (_) => SettingsSheet(viewModel: widget.viewModel),
+      builder: (_) => SettingsSheet(
+        viewModel: widget.viewModel,
+        onOpenApiTab: () => _openModels(initialTab: EngineHubTab.api),
+      ),
     );
   }
 

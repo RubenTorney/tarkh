@@ -344,6 +344,8 @@ class MainActivity : FlutterActivity() {
                         call.argument<String>("powerProfile") ?: "sweetSpot",
                         (call.argument<Int>("cpuCapPercent") ?: 85).coerceIn(50, 100),
                         (call.argument<Int>("gpuCapPercent") ?: 80).coerceIn(0, 100),
+                        call.argument<Boolean>("adaptiveSpeculative") ?: true,
+                        call.argument<Boolean>("adaptiveThermal") ?: true,
                     )
                     val p = (started["port"] as? Number)?.toInt() ?: 8080
                     val k = started["key"] as? String ?: ""

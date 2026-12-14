@@ -2304,6 +2304,16 @@ int main() {
             std::fprintf(stderr, "HUD mismatch!\n  got: %s\n  exp: %s\n", hud.c_str(), expected_hud.c_str());
             return 1;
         }
+        if (qc::PowerGovernor::compute_adaptive_mobile_duty_pct(100, 1, 1.00, 35.0, 30.0) != 100 ||
+            qc::PowerGovernor::compute_adaptive_mobile_duty_pct(100, 1, 0.92, 39.7, 31.2) != 100 ||
+            qc::PowerGovernor::compute_adaptive_mobile_duty_pct(100, 1, 0.75, 39.0, 31.0) != 88 ||
+            qc::PowerGovernor::compute_adaptive_mobile_duty_pct(100, 1, 0.60, 39.0, 31.0) != 78 ||
+            qc::PowerGovernor::compute_adaptive_mobile_duty_pct(100, 1, 1.00, 42.5, 31.0) != 85 ||
+            qc::PowerGovernor::compute_adaptive_mobile_duty_pct(100, 2, 0.60, 44.0, 38.5) != 100 ||
+            qc::PowerGovernor::compute_adaptive_mobile_duty_pct(100, 2, 0.60, 44.0, 41.0) != 75) {
+            std::fprintf(stderr, "Adaptive mobile thermal governor math mismatch!\n");
+            return 1;
+        }
         std::printf("  [41] Tarkh PowerGovernor + Thermal Guard + Dynamic Pool + HUD PASS (slept=%lld us)\n",
                     static_cast<long long>(gov_on.total_sleep_us()));
     }

@@ -9,9 +9,14 @@ import '../chat/chat_view_model.dart';
 import 'language_picker_sheet.dart';
 
 class SettingsSheet extends StatelessWidget {
-  const SettingsSheet({super.key, required this.viewModel});
+  const SettingsSheet({
+    super.key,
+    required this.viewModel,
+    this.onOpenApiTab,
+  });
 
   final ChatViewModel viewModel;
+  final VoidCallback? onOpenApiTab;
 
   @override
   Widget build(BuildContext context) {
@@ -421,6 +426,75 @@ class SettingsSheet extends StatelessWidget {
                       }
                     },
                   ),
+                ],
+                if (settings.useEmbedded) ...[
+                  const Divider(height: 24),
+                  Text(
+                    context.tr(
+                      'Engine Performance & Thermal Guard',
+                      'Performance & Régulation thermique',
+                    ),
+                    style: Theme.of(context).textTheme.labelLarge,
+                  ),
+                  const SizedBox(height: 4),
+                  SwitchListTile(
+                    key: const Key('settings_adaptive_spec_switch'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      context.tr(
+                        'Adaptive speculative guard',
+                        'Régulateur spéculatif adaptatif',
+                      ),
+                    ),
+                    subtitle: Text(
+                      context.tr(
+                        'Dynamically adapts draft length & skips MoE verify below break-even (100% lossless).',
+                        'Adapte la longueur de brouillon et évite les vérifs MoE non rentables (100 % sans perte).',
+                      ),
+                    ),
+                    value: settings.adaptiveSpeculative,
+                    onChanged: (value) => viewModel.updateSettings(
+                      settings.copyWith(adaptiveSpeculative: value),
+                    ),
+                  ),
+                  SwitchListTile(
+                    key: const Key('settings_adaptive_thermal_switch'),
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      context.tr(
+                        'Adaptive thermal pacing',
+                        'Régulation thermique adaptative',
+                      ),
+                    ),
+                    subtitle: Text(
+                      context.tr(
+                        '100% peak speed when cool; micro C-state rests activate only during SoC throttling or heat.',
+                        '100 % vitesse max à froid ; micro-pauses C-state uniquement en cas de surchauffe.',
+                      ),
+                    ),
+                    value: settings.adaptiveThermal,
+                    onChanged: (value) => viewModel.updateSettings(
+                      settings.copyWith(adaptiveThermal: value),
+                    ),
+                  ),
+                  if (onOpenApiTab != null) ...[
+                    const SizedBox(height: 6),
+                    OutlinedButton.icon(
+                      key: const Key('settings_open_api_tab_btn'),
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        Navigator.of(context).pop();
+                        onOpenApiTab!();
+                      },
+                      icon: const Icon(Icons.api_rounded, size: 18),
+                      label: Text(
+                        context.tr(
+                          'Open API Tab (USB-C / Bluetooth · Hermes, Pi, OpenCode)',
+                          'Ouvrir onglet API (USB-C / Bluetooth · Hermes, Pi, OpenCode)',
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
                 const Divider(height: 28),
                 Text(

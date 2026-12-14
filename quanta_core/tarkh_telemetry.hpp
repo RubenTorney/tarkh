@@ -1198,24 +1198,170 @@ inline EfficiencyKneeResult select_efficiency_knee(std::vector<EfficiencyPoint> 
     return res;
 }
 
+inline double read_board_skin_temp_c() {
+#if defined(__linux__)
+    static std::string cached_path;
+    static std::once_flag init_flag;
+    std::call_once(init_flag, []() {
+        int best_prio = 99;
+        if (DIR * d = ::opendir("/sys/class/thermal")) {
+            struct dirent * ent = nullptr;
+            while ((ent = ::readdir(d)) != nullptr) {
+                if (std::strncmp(ent->d_name, "thermal_zone", 12) != 0) continue;
+                const std::string base = std::string("/sys/class/thermal/") + ent->d_name;
+                const std::string t = telemetry_lower(read_first_line_file(base + "/type"));
+                if (t.empty()) continue;
+                int prio = 99;
+                if (t.find("xo-therm") != std::string::npos || t == "xo_therm") prio = 1;
+                else if (t.find("quiet-therm") != std::string::npos || t.find("quiet_therm") != std::string::npos) prio = 2;
+                else if (t.find("skin") != std::string::npos || t.find("virtual-thermal") != std::string::npos) prio = 3;
+                else if (t.find("board") != std::string::npos || t.find("chassis") != std::string::npos) prio = 4;
+                if (prio < best_prio) {
+                    long raw = 0;
+                    if (read_long_file(base + "/temp", raw) && raw > 0) {
+                        const double c = (raw > 1000L) ? (raw / 1000.0) : static_cast<double>(raw);
+                        if (c >= 15.0 && c <= 80.0) {
+                            best_prio = prio;
+                            cached_path = base + "/temp";
+                        }
+                    }
+                }
+            }
+            ::closedir(d);
+        }
+    });
+    if (cached_path.empty()) return -1.0;
+    long raw = 0;
+    if (!read_long_file(cached_path, raw) || raw <= 0) return -1.0;
+    const double c = (raw > 1000L) ? (raw / 1000.0) : static_cast<double>(raw);
+    return (c >= 15.0 && c <= 85.0) ? c : -1.0;
+#else
+    return -1.0;
+#endif
+}
+
+inline double read_battery_temp_fast_c() {
+#if defined(__linux__)
+    static std::string cached_path;
+    static std::once_flag init_flag;
+    std::call_once(init_flag, []() {
+        if (DIR * d = ::opendir("/sys/class/power_supply")) {
+            struct dirent * ent = nullptr;
+            while ((ent = ::readdir(d)) != nullptr) {
+                const std::string name(ent->d_name);
+                const std::string low = telemetry_lower(name);
+                if (!(name.rfind("BAT", 0) == 0 || low == "battery")) continue;
+                const std::string p = "/sys/class/power_supply/" + name + "/temp";
+                long raw = 0;
+                if (read_long_file(p, raw) && raw > 0) {
+                    cached_path = p;
+                    break;
+                }
+            }
+            ::closedir(d);
+        }
+        if (cached_path.empty()) {
+            if (DIR * d = ::opendir("/sys/class/thermal")) {
+                struct dirent * ent = nullptr;
+                while ((ent = ::readdir(d)) != nullptr) {
+                    if (std::strncmp(ent->d_name, "thermal_zone", 12) != 0) continue;
+                    const std::string base = std::string("/sys/class/thermal/") + ent->d_name;
+                    const std::string t = telemetry_lower(read_first_line_file(base + "/type"));
+                    if (t == "battery" || t == "batt_therm" || t == "batt-therm") {
+                        long raw = 0;
+                        if (read_long_file(base + "/temp", raw) && raw > 0) {
+                            cached_path = base + "/temp";
+                            break;
+                        }
+                    }
+                }
+                ::closedir(d);
+            }
+        }
+    });
+    if (cached_path.empty()) return -1.0;
+    long raw = 0;
+    if (!read_long_file(cached_path, raw) || raw <= 0) return -1.0;
+    const double c = (raw > 2000L) ? (raw / 1000.0)
+                   : (raw > 150L ? (raw / 10.0) : static_cast<double>(raw));
+    return (c >= 0.0 && c <= 90.0) ? c : -1.0;
+#else
+    return -1.0;
+#endif
+}
+
+inline double read_prime_freq_ratio() {
+#if defined(__linux__)
+    static std::string cached_cap_path;
+    static long cached_hw_max_khz = 0;
+    static std::once_flag init_flag;
+    std::call_once(init_flag, []() {
+        long best_hw = 0;
+        std::string best_path;
+        for (int i = 0; i < 64; ++i) {
+            const std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(i) + "/cpufreq/";
+            long fhw = 0, fcap = 0;
+            if (!read_long_file(base + "cpuinfo_max_freq", fhw) || fhw <= 0) {
+                if (i > 0) break;
+                continue;
+            }
+            if (!read_long_file(base + "scaling_max_freq", fcap) || fcap <= 0) continue;
+            if (fhw >= best_hw) {
+                best_hw = fhw;
+                best_path = base + "scaling_max_freq";
+            }
+        }
+        cached_hw_max_khz = best_hw;
+        cached_cap_path = std::move(best_path);
+    });
+    if (cached_cap_path.empty() || cached_hw_max_khz <= 0) return -1.0;
+    long cur_cap = 0;
+    if (!read_long_file(cached_cap_path, cur_cap) || cur_cap <= 0) return -1.0;
+    return std::clamp(static_cast<double>(cur_cap) / static_cast<double>(cached_hw_max_khz), 0.20, 1.0);
+#else
+    return -1.0;
+#endif
+}
+
 // ============================================================================
 // First-Principles Inter-Step Micro-Pacing & Thermal Throttle Governor
-// Zero overhead when cpu_duty_pct == 100 and thermal_cap_c <= 0 (1 branch/tok!)
+// Zero overhead when cool (100% full speed, 0 ms sleep!); smooth C-state
+// breathers activate ONLY during active OEM clock clamping or chassis/battery heat.
 // ============================================================================
 
 class PowerGovernor {
 public:
     using Clock = std::chrono::steady_clock;
 
-    PowerGovernor(int duty_pct = 100, float thermal_cap_c = 0.0f, ThreadPool * pool = nullptr)
+    PowerGovernor(int duty_pct = 100, float thermal_cap_c = 0.0f, ThreadPool * pool = nullptr,
+                  int adaptive_mode = -1)
         : pool_(pool) {
-        configure(duty_pct, thermal_cap_c);
+        const int mode = (adaptive_mode >= 0) ? adaptive_mode : default_adaptive_mode();
+        configure(duty_pct, thermal_cap_c, mode);
     }
 
-    void configure(int duty_pct, float thermal_cap_c) noexcept {
+    static int default_adaptive_mode() noexcept {
+#if defined(__ANDROID__)
+        const char * env_off = std::getenv("QUANTA_THERMAL_ADAPTIVE");
+        if (env_off && (std::strcmp(env_off, "0") == 0 || std::strcmp(env_off, "off") == 0)) return 0;
+        const char * prof = std::getenv("QUANTA_POWER_PROFILE");
+        if (prof) {
+            const std::string p = telemetry_lower(prof);
+            if (p == "max") return 2; // Max: 100% unthrottled until emergency battery >= 41.0 C
+        }
+        return 1; // SweetSpot / Eco: full burst when cool, C-state micro-breathers only on heat/OEM clamp
+#else
+        const char * env_on = std::getenv("QUANTA_THERMAL_ADAPTIVE");
+        if (env_on && (std::strcmp(env_on, "1") == 0 || std::strcmp(env_on, "on") == 0)) return 1;
+        return 0;
+#endif
+    }
+
+    void configure(int duty_pct, float thermal_cap_c, int adaptive_mode = 0) noexcept {
         duty_pct_ = std::clamp(duty_pct, 30, 100);
         thermal_cap_c_ = (thermal_cap_c > 0.0f) ? thermal_cap_c : 0.0f;
-        enabled_ = (duty_pct_ < 100) || (thermal_cap_c_ > 0.0f);
+        adaptive_mode_ = std::clamp(adaptive_mode, 0, 2);
+        enabled_ = (duty_pct_ < 100) || (thermal_cap_c_ > 0.0f) || (adaptive_mode_ > 0);
         last_effective_duty_pct_ = duty_pct_;
     }
 
@@ -1224,8 +1370,12 @@ public:
     bool enabled() const noexcept { return enabled_; }
     int duty_pct() const noexcept { return duty_pct_; }
     float thermal_cap_c() const noexcept { return thermal_cap_c_; }
+    int adaptive_mode() const noexcept { return adaptive_mode_; }
     int last_effective_duty_pct() const noexcept { return last_effective_duty_pct_; }
     double last_temp_c() const noexcept { return last_temp_c_; }
+    double last_skin_temp_c() const noexcept { return last_skin_temp_c_; }
+    double last_batt_temp_c() const noexcept { return last_batt_temp_c_; }
+    double last_prime_ratio() const noexcept { return last_prime_ratio_; }
     int64_t total_sleep_us() const noexcept { return total_sleep_us_; }
     int thermal_throttle_events() const noexcept { return thermal_throttle_events_; }
 
@@ -1253,6 +1403,40 @@ public:
         return std::clamp(base - drop, 30, base);
     }
 
+    // Pure math: universal 3-signal adaptive smartphone thermal governor (100% language-agnostic).
+    // Stays at 100% (0 ms sleep!) while cool; inserts smooth C-state breathers ONLY when
+    // OEM prime-core clock throttling (<82%), board/skin heat (>=40.5 C), or battery heat (>=38.0 C) occurs.
+    static int compute_adaptive_mobile_duty_pct(int base_duty_pct,
+                                                int adaptive_mode,
+                                                double prime_freq_ratio,
+                                                double skin_temp_c,
+                                                double batt_temp_c) noexcept {
+        const int base = std::clamp(base_duty_pct, 30, 100);
+        if (adaptive_mode <= 0) return base;
+        int eff = base;
+        if (batt_temp_c >= 41.0) {
+            const double ex = batt_temp_c - 41.0;
+            eff = std::min(eff, std::clamp(75 - static_cast<int>(std::lround(ex * 8.0)), 50, 75));
+        }
+        if (adaptive_mode >= 2) return eff; // Max profile: full speed until emergency battery >= 41.0 C
+
+        if (prime_freq_ratio > 0.0 && prime_freq_ratio < 0.82) {
+            const int p_duty = (prime_freq_ratio < 0.68) ? 78 : 88;
+            eff = std::min(eff, p_duty);
+        }
+        if (skin_temp_c >= 40.5) {
+            const double ex = skin_temp_c - 40.5;
+            const int s_duty = std::clamp(95 - static_cast<int>(std::lround(ex * 5.0)), 70, 95);
+            eff = std::min(eff, s_duty);
+        }
+        if (batt_temp_c >= 38.0) {
+            const double ex = batt_temp_c - 38.0;
+            const int b_duty = std::clamp(92 - static_cast<int>(std::lround(ex * 8.0)), 60, 92);
+            eff = std::min(eff, b_duty);
+        }
+        return std::clamp(eff, 30, base);
+    }
+
     // Fast path: literally ONE predicted-not-taken branch when disabled!
     inline void begin_step() noexcept {
         if (__builtin_expect(!enabled_, 1)) return;
@@ -1277,21 +1461,38 @@ private:
         const int64_t dt_us = std::chrono::duration_cast<std::chrono::microseconds>(now - step_t0_).count();
 
         int eff_duty = duty_pct_;
+        const bool need_poll = (!has_temp_poll_) ||
+                               ((++steps_since_temp_) >= 8) ||
+                               (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_temp_poll_).count() >= 500);
         if (thermal_cap_c_ > 0.0f) {
-            const bool need_poll = (!has_temp_poll_) ||
-                                   ((++steps_since_temp_) >= 8) ||
-                                   (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_temp_poll_).count() >= 400);
             if (need_poll) {
                 last_temp_c_ = read_cpu_temp_c();
-                last_temp_poll_ = now;
-                has_temp_poll_ = true;
-                steps_since_temp_ = 0;
             }
             const int th_duty = compute_thermal_duty_pct(duty_pct_, last_temp_c_, thermal_cap_c_);
             if (th_duty < eff_duty) {
                 eff_duty = th_duty;
                 ++thermal_throttle_events_;
             }
+        }
+        if (adaptive_mode_ > 0) {
+            if (need_poll) {
+                last_batt_temp_c_ = read_battery_temp_fast_c();
+                if (adaptive_mode_ == 1) {
+                    last_skin_temp_c_ = read_board_skin_temp_c();
+                    last_prime_ratio_ = read_prime_freq_ratio();
+                }
+            }
+            const int ad_duty = compute_adaptive_mobile_duty_pct(
+                duty_pct_, adaptive_mode_, last_prime_ratio_, last_skin_temp_c_, last_batt_temp_c_);
+            if (ad_duty < eff_duty) {
+                eff_duty = ad_duty;
+                ++thermal_throttle_events_;
+            }
+        }
+        if (need_poll && (thermal_cap_c_ > 0.0f || adaptive_mode_ > 0)) {
+            last_temp_poll_ = now;
+            has_temp_poll_ = true;
+            steps_since_temp_ = 0;
         }
         last_effective_duty_pct_ = eff_duty;
 
@@ -1309,6 +1510,7 @@ private:
     ThreadPool * pool_ = nullptr;
     int duty_pct_ = 100;
     float thermal_cap_c_ = 0.0f;
+    int adaptive_mode_ = 0;
     bool enabled_ = false;
     bool step_active_ = false;
     Clock::time_point step_t0_ {};
@@ -1316,6 +1518,9 @@ private:
     Clock::time_point last_temp_poll_ {};
     int steps_since_temp_ = 0;
     double last_temp_c_ = -1.0;
+    double last_skin_temp_c_ = -1.0;
+    double last_batt_temp_c_ = -1.0;
+    double last_prime_ratio_ = -1.0;
     int last_effective_duty_pct_ = 100;
     int64_t total_sleep_us_ = 0;
     int thermal_throttle_events_ = 0;

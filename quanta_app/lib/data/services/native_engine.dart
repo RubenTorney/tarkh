@@ -1514,6 +1514,8 @@ class NativeEngine {
     PowerProfile powerProfile = PowerProfile.sweetSpot,
     int cpuCapPercent = 85,
     int gpuCapPercent = 80,
+    bool adaptiveSpeculative = true,
+    bool adaptiveThermal = true,
   }) async {
     final map = await _channel.invokeMapMethod<String, Object?>('start', {
       'id': id,
@@ -1529,6 +1531,8 @@ class NativeEngine {
       'powerProfile': powerProfile.name,
       'cpuCapPercent': cpuCapPercent.clamp(50, 100),
       'gpuCapPercent': gpuCapPercent.clamp(0, 100),
+      'adaptiveSpeculative': adaptiveSpeculative,
+      'adaptiveThermal': adaptiveThermal,
     });
     return (
       port: map!['port'] as int,

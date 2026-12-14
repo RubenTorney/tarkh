@@ -196,6 +196,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         powerProfile: String = "sweetSpot",
         cpuCapPercent: Int = 85,
         gpuCapPercent: Int = 80,
+        adaptiveSpeculative: Boolean = true,
+        adaptiveThermal: Boolean = true,
     ): Map<String, Any?> {
         check(available) { strings.text("The embedded engine is unavailable for this device architecture.", "Le moteur embarqué est indisponible pour l’architecture de cet appareil.") }
         stop()
@@ -936,6 +938,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 environment()["QUANTA_POWER_PROFILE"] = normalizedProfile
                 environment()["QUANTA_CPU_CAP_PCT"] = clampedCpuCap.toString()
                 environment()["QUANTA_GPU_CAP_PCT"] = clampedGpuCap.toString()
+                environment()["QUANTA_SPEC_ADAPTIVE"] = if (adaptiveSpeculative) "1" else "0"
+                environment()["QUANTA_THERMAL_ADAPTIVE"] = if (adaptiveThermal) "1" else "0"
                 if (isInkling) environment()["QUANTA_INKLING_PREFETCH_DENSE"] = "1"
             }
             .start()

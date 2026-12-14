@@ -159,6 +159,8 @@ class _CacheNativeEngine extends NativeEngine {
     PowerProfile powerProfile = PowerProfile.sweetSpot,
     int cpuCapPercent = 85,
     int gpuCapPercent = 80,
+    bool adaptiveSpeculative = true,
+    bool adaptiveThermal = true,
   }) async => (port: 18080, key: 'test-key', projector: 'mmproj');
 
   @override
