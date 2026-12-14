@@ -295,11 +295,20 @@ void main() {
         isProjector: false,
         parts: 1,
       );
+      const qwen4Ple = LocalModel(
+        id: 'q4-ple',
+        name: 'qwen4_ple.tarkh',
+        fileName: 'qwen4_ple.tarkh',
+        bytes: 5444000000,
+        isProjector: false,
+        isCompanion: true,
+        parts: 1,
+      );
       await pumpSheet(
         tester,
         brightness: Brightness.dark,
         memory: _fakeMemory(totalGib: 22.8, availGib: 16.5),
-        installed: const [qwen4],
+        installed: const [qwen4, qwen4Ple],
         onOpenUrl: (_) async {},
         onLoadInstalled: (m) async => loaded = m,
       );

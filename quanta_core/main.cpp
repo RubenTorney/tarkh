@@ -1005,8 +1005,8 @@ int main(int argc, char ** argv) {
         else if (a == "--repack-q4-inplace") repack_q4_inplace = true;
         else if (a == "--unpack-q4-inplace") unpack_q4_inplace = true;
         else if (a == "--bench-adreno") bench_adreno = true;
-        else if (a == "--calibrate") run_calibrate = true;
-        else if (a == "--calibrate-json") { run_calibrate = true; calibrate_json = true; }
+        else if (a == "--calibrate" || a == "--doctor" || a == "doctor") run_calibrate = true;
+        else if (a == "--calibrate-json" || a == "--doctor-json") { run_calibrate = true; calibrate_json = true; }
         else if (a == "--ctx-probe" && i + 1 < argc) {
             std::stringstream ss(argv[++i]);
             std::string tok;
@@ -1095,7 +1095,7 @@ int main(int argc, char ** argv) {
             "  --bench-report                  Emit privacy-safe tarkh-bench-report-v2 JSON after benchmark run\n"
             "  --cpu-duty-pct 30..100          Inter-step CPU duty cycle\n"
             "  --thermal-cap-c C               Thermal ceiling in Celsius\n"
-            "  --calibrate [--calibrate-json]  Run device ISA/memory/bandwidth calibration\n");
+            "  --doctor, --calibrate [--json]  2s hardware audit: RAM GB/s, Vulkan/CPU mode & best v2.1 model tier\n");
         return show_help ? 0 : 1;
     }
 

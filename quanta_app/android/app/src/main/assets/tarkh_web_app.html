@@ -65,6 +65,17 @@ main{flex:1;overflow-y:auto;padding:8px 4px 12px;display:flex;flex-direction:col
 .sleep-card{margin:auto;text-align:center;max-width:440px;padding:24px 22px;border-radius:16px;border:1px solid var(--border);background:var(--surface);box-shadow:var(--shadow)}
 .sleep-card h2{margin:0 0 6px;font-size:18px;letter-spacing:-0.02em}
 .sleep-card p{margin:0 0 16px;color:var(--muted);font-size:13.5px}
+.pair-card{margin:auto;text-align:center;max-width:460px;width:100%;padding:22px 22px 18px;border-radius:16px;border:1px solid var(--border);background:var(--surface);box-shadow:var(--shadow);display:flex;flex-direction:column;align-items:center;gap:12px}
+.pair-card h2{margin:0;font-size:18px;letter-spacing:-0.025em}
+.pair-card p{margin:0;color:var(--muted);font-size:13px;line-height:1.45}
+.pair-qr-frame{background:#ffffff;padding:12px;border-radius:14px;border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;box-shadow:0 6px 20px rgba(0,0,0,.14)}
+.pair-qr-frame svg{display:block;width:196px;height:196px;shape-rendering:crispEdges}
+.pair-code{font:800 28px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.14em;padding:8px 16px;border-radius:11px;border:1px solid var(--border);background:var(--card);color:var(--fg)}
+.pair-meta{font:600 11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}
+.pair-manual{width:100%;text-align:left;border-top:1px solid var(--border);padding-top:10px;margin-top:4px}
+.pair-manual summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--muted);user-select:none}
+.pair-manual-row{display:flex;gap:8px;margin-top:8px}
+.pair-manual-row input{flex:1;min-width:140px;border:1px solid var(--border);background:var(--bg);color:var(--fg);border-radius:8px;padding:7px 10px;font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace}
 .msg{max-width:92%;padding:11px 15px;border-radius:14px;word-wrap:break-word}
 .msg.user{align-self:flex-end;background:var(--user);color:var(--user-fg);border-bottom-right-radius:4px;white-space:pre-wrap;box-shadow:var(--bar-shadow)}
 .msg.asst{align-self:flex-start;background:var(--surface);border:1px solid var(--border);padding:13px 16px;max-width:100%;width:100%;box-shadow:var(--bar-shadow)}
@@ -409,6 +420,10 @@ let thinkOn = localStorage.getItem('tarkh_think') === '1';
 let autoUnload = true;
 let engineRunning = false;
 let serverReachable = false;
+let authRequired = false;
+let pairState = null; // { requestId, code, rawCode, approveUri, expiresAt, statusText, error }
+let pairPollTimer = null;
+let pairTickTimer = null;
 let suppressAutoUnloadOnce = false;
 let currentSessionId = 'web-' + Date.now();
 let currentTitle = tr('New session');
@@ -560,6 +575,249 @@ function splitThink(raw, reas) {
 
 function authHeaders(extra = {}) {
   return apiKey ? { ...extra, 'Authorization': 'Bearer ' + apiKey } : { ...extra };
+}
+
+// ── Pure-JS Offline ISO-18004 QR Code Generator (Versions 1-6, EC-L, Byte Mode) ──
+const _QR_VER_L = [
+  [1, 21, 19, 1, 7, []],
+  [2, 25, 34, 1, 10, [6, 18]],
+  [3, 29, 55, 1, 15, [6, 22]],
+  [4, 33, 80, 1, 20, [6, 26]],
+  [5, 37, 108, 1, 26, [6, 30]],
+  [6, 41, 136, 2, 18, [6, 34]]
+];
+const _QR_FMT_L = [0x77C4, 0x72F3, 0x7DAA, 0x789D, 0x662F, 0x6318, 0x6C41, 0x6976];
+const _QR_EXP = new Uint8Array(512);
+const _QR_LOG = new Uint8Array(256);
+(() => {
+  let x = 1;
+  for (let i = 0; i < 255; i++) {
+    _QR_EXP[i] = x;
+    _QR_LOG[x] = i;
+    x <<= 1;
+    if (x & 0x100) x ^= 0x11D;
+  }
+  for (let i = 255; i < 512; i++) _QR_EXP[i] = _QR_EXP[i - 255];
+})();
+function _qrRsRem(data, ecLen) {
+  let gen = [1];
+  for (let i = 0; i < ecLen; i++) {
+    const nxt = new Array(gen.length + 1).fill(0);
+    for (let j = 0; j < gen.length; j++) {
+      const c = gen[j];
+      nxt[j] ^= c;
+      if (c) nxt[j + 1] ^= _QR_EXP[_QR_LOG[c] + i];
+    }
+    gen = nxt;
+  }
+  const rem = data.concat(new Array(ecLen).fill(0));
+  for (let i = 0; i < data.length; i++) {
+    const coef = rem[i];
+    if (coef) {
+      const lc = _QR_LOG[coef];
+      for (let j = 1; j < gen.length; j++) {
+        if (gen[j]) rem[i + j] ^= _QR_EXP[_QR_LOG[gen[j]] + lc];
+      }
+    }
+  }
+  return rem.slice(data.length);
+}
+function encodeQrMatrix(text) {
+  const bytes = Array.from(new TextEncoder().encode(String(text || '')));
+  const spec = _QR_VER_L.find(s => bytes.length + 2 <= s[2]);
+  if (!spec) return null;
+  const [ver, size, dataCw, blocks, ecLen, align] = spec;
+  const bits = [];
+  const pushBits = (val, n) => { for (let b = n - 1; b >= 0; b--) bits.push((val >> b) & 1); };
+  pushBits(4, 4);
+  pushBits(bytes.length, 8);
+  for (const b of bytes) pushBits(b, 8);
+  const maxBits = dataCw * 8;
+  for (let i = 0; i < Math.min(4, maxBits - bits.length); i++) bits.push(0);
+  while (bits.length % 8 !== 0) bits.push(0);
+  const cw = [];
+  for (let i = 0; i < bits.length; i += 8) {
+    let v = 0;
+    for (let k = 0; k < 8; k++) v = (v << 1) | bits[i + k];
+    cw.push(v);
+  }
+  for (let p = 0; cw.length < dataCw; p++) cw.push((p & 1) === 0 ? 0xEC : 0x11);
+  const blkSz = dataCw / blocks;
+  const dBlocks = [];
+  const eBlocks = [];
+  for (let b = 0; b < blocks; b++) {
+    const db = cw.slice(b * blkSz, (b + 1) * blkSz);
+    dBlocks.push(db);
+    eBlocks.push(_qrRsRem(db, ecLen));
+  }
+  const stream = [];
+  for (let i = 0; i < blkSz; i++) for (let b = 0; b < blocks; b++) stream.push(dBlocks[b][i]);
+  for (let i = 0; i < ecLen; i++) for (let b = 0; b < blocks; b++) stream.push(eBlocks[b][i]);
+  const mat = Array.from({ length: size }, () => new Uint8Array(size));
+  const fn = Array.from({ length: size }, () => new Uint8Array(size));
+  const setFn = (r, c, d) => { if (r >= 0 && r < size && c >= 0 && c < size) { mat[r][c] = d ? 1 : 0; fn[r][c] = 1; } };
+  const finder = (r0, c0) => {
+    for (let dr = -1; dr <= 7; dr++) for (let dc = -1; dc <= 7; dc++) {
+      const inO = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+      const d = inO && (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+      setFn(r0 + dr, c0 + dc, d);
+    }
+  };
+  finder(0, 0); finder(0, size - 7); finder(size - 7, 0);
+  for (let i = 8; i < size - 8; i++) { setFn(6, i, (i & 1) === 0); setFn(i, 6, (i & 1) === 0); }
+  for (const ar of align) for (const ac of align) {
+    if ((ar === 6 && ac === 6) || (ar === 6 && ac === align[align.length - 1]) || (ar === align[align.length - 1] && ac === 6)) continue;
+    for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) setFn(ar + dr, ac + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+  }
+  for (let i = 0; i < 9; i++) if (i !== 6) { setFn(8, i, 0); setFn(i, 8, 0); }
+  for (let i = 0; i < 8; i++) { setFn(8, size - 1 - i, 0); setFn(size - 1 - i, 8, 0); }
+  setFn(4 * ver + 9, 8, 1);
+  const sbits = [];
+  for (const b of stream) for (let k = 7; k >= 0; k--) sbits.push((b >> k) & 1);
+  let bi = 0, up = true;
+  for (let col = size - 1; col > 0; col -= 2) {
+    if (col === 6) col--;
+    for (let step = 0; step < size; step++) {
+      const r = up ? (size - 1 - step) : step;
+      for (let dc = 0; dc >= -1; dc--) {
+        const c = col + dc;
+        if (!fn[r][c]) mat[r][c] = bi < sbits.length ? sbits[bi++] : 0;
+      }
+    }
+    up = !up;
+  }
+  const mfn = (m, r, c) => [
+    ((r + c) & 1) === 0, (r & 1) === 0, c % 3 === 0, (r + c) % 3 === 0,
+    (((r >> 1) + Math.floor(c / 3)) & 1) === 0, ((r * c) & 1) + ((r * c) % 3) === 0,
+    ((((r * c) & 1) + ((r * c) % 3)) & 1) === 0, ((((r + c) & 1) + ((r * c) % 3)) & 1) === 0
+  ][m];
+  const tl = [[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],[7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]];
+  const br = [[size-1,8],[size-2,8],[size-3,8],[size-4,8],[size-5,8],[size-6,8],[size-7,8],[8,size-8],[8,size-7],[8,size-6],[8,size-5],[8,size-4],[8,size-3],[8,size-2],[8,size-1]];
+  let best = null, bestSc = 1e9;
+  for (let m = 0; m < 8; m++) {
+    const g = mat.map((row, r) => row.map((v, c) => fn[r][c] ? v : (v ^ (mfn(m, r, c) ? 1 : 0))));
+    const fb = _QR_FMT_L[m];
+    for (let i = 0; i < 15; i++) {
+      const bit = (fb >> (14 - i)) & 1;
+      g[tl[i][0]][tl[i][1]] = bit;
+      g[br[i][0]][br[i][1]] = bit;
+    }
+    let sc = 0, dark = 0;
+    for (let r = 0; r < size; r++) {
+      let run = 1;
+      for (let c = 0; c < size; c++) {
+        dark += g[r][c];
+        if (c > 0) { if (g[r][c] === g[r][c - 1]) { run++; if (run === 5) sc += 3; else if (run > 5) sc++; } else run = 1; }
+      }
+    }
+    for (let c = 0; c < size; c++) {
+      let run = 1;
+      for (let r = 1; r < size; r++) {
+        if (g[r][c] === g[r - 1][c]) { run++; if (run === 5) sc += 3; else if (run > 5) sc++; } else run = 1;
+      }
+    }
+    sc += Math.floor(Math.abs(dark * 20 - size * size * 10) / (size * size)) * 10;
+    if (sc < bestSc) { bestSc = sc; best = g; }
+  }
+  return best;
+}
+function renderQrSvg(text) {
+  const g = encodeQrMatrix(text);
+  if (!g) return '';
+  const n = g.length, q = 2, vb = n + 2 * q;
+  let d = '';
+  for (let r = 0; r < n; r++) {
+    for (let c = 0; c < n; c++) {
+      if (g[r][c]) d += 'M' + (c + q) + ',' + (r + q) + 'h1v1h-1z';
+    }
+  }
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + vb + ' ' + vb + '" role="img" aria-label="Tarkh QR pairing code">' +
+    '<rect width="' + vb + '" height="' + vb + '" fill="#ffffff"/>' +
+    '<path d="' + d + '" fill="#09090b"/></svg>';
+}
+function isLocalLoopbackHost() {
+  return location.hostname === '127.0.0.1' || location.hostname === 'localhost' || location.hostname === '[::1]';
+}
+function stopBrowserPairing() {
+  if (pairPollTimer) { clearInterval(pairPollTimer); pairPollTimer = null; }
+  if (pairTickTimer) { clearInterval(pairTickTimer); pairTickTimer = null; }
+}
+async function startBrowserPairing() {
+  stopBrowserPairing();
+  const isFr = curLang === 'fr';
+  const clientHint = /Mac/.test(navigator.userAgent) ? 'Web UI (Mac)' : (/Win/.test(navigator.userAgent) ? 'Web UI (Windows)' : 'Web UI (Browser)');
+  pairState = { loading: true, error: null };
+  render();
+  try {
+    const r = await fetch('/tarkh/pair/request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_name: clientHint })
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    const requestId = String(j.request_id || '').trim();
+    const rawCode = String(j.raw_code || j.code || '').replace(/[^0-9]/g, '');
+    const code = String(j.code || (rawCode.length === 6 ? rawCode.slice(0, 3) + '-' + rawCode.slice(3) : rawCode));
+    const ttl = Math.max(15, parseInt(j.expires_in, 10) || 60);
+    if (!requestId || !rawCode) throw new Error('Invalid pairing response');
+    const approveUri = 'tarkh://approve?id=' + encodeURIComponent(requestId) + '&code=' + encodeURIComponent(rawCode);
+    pairState = {
+      loading: false,
+      requestId,
+      code,
+      rawCode,
+      approveUri,
+      expiresAt: Date.now() + ttl * 1000,
+      error: null
+    };
+    render();
+    pairTickTimer = setInterval(() => {
+      if (!pairState || !pairState.expiresAt) return;
+      const left = Math.max(0, Math.ceil((pairState.expiresAt - Date.now()) / 1000));
+      const el = $('pairCountdown');
+      if (el) el.textContent = (isFr ? 'Expire dans ' : 'Expires in ') + left + 's';
+      if (left <= 0) {
+        stopBrowserPairing();
+        pairState.error = isFr ? 'Code expiré — générez un nouveau QR.' : 'Code expired — generate a fresh QR.';
+        render();
+      }
+    }, 1000);
+    pairPollTimer = setInterval(async () => {
+      if (!pairState || !pairState.requestId) return;
+      try {
+        const sr = await fetch('/tarkh/pair/status?id=' + encodeURIComponent(pairState.requestId));
+        if (!sr.ok) return;
+        const st = await sr.json();
+        const s = String(st.status || '').toLowerCase();
+        if (s === 'approved' && st.token) {
+          stopBrowserPairing();
+          apiKey = String(st.token).trim();
+          localStorage.setItem('tarkh_key', apiKey);
+          authRequired = false;
+          pairState = null;
+          $('keybar').classList.add('hidden');
+          showToast(isFr ? 'Navigateur appairé ✓' : 'Browser paired ✓');
+          const ok = await checkServer();
+          if (ok) { connectEvents(); fetchModels(); }
+        } else if (s === 'denied' || s === 'expired') {
+          stopBrowserPairing();
+          pairState.error = s === 'denied'
+            ? (isFr ? 'Demande refusée sur le téléphone.' : 'Pairing denied on phone.')
+            : (isFr ? 'Code expiré — générez un nouveau QR.' : 'Code expired — generate a fresh QR.');
+          render();
+        }
+      } catch (_) {}
+    }, 1000);
+  } catch (e) {
+    pairState = {
+      loading: false,
+      error: isFr
+        ? 'Appairage 1-clic disponible en USB-C (127.0.0.1). Utilisez la clé Bearer ci-dessous en Wi-Fi.'
+        : '1-click QR pairing is available over USB-C (127.0.0.1). Use the Bearer key below on Wi-Fi.'
+    };
+    render();
+  }
 }
 
 const FAV_STORAGE_KEY = 'tarkh_favorite_models';
@@ -856,16 +1114,55 @@ function render(forceScroll = false) {
   $('composerBar').classList.toggle('hidden', !engineRunning);
   syncHeader();
   if (!serverReachable) {
+    const isFr = curLang === 'fr';
+    if (authRequired) {
+      const left = (pairState && pairState.expiresAt) ? Math.max(0, Math.ceil((pairState.expiresAt - Date.now()) / 1000)) : 60;
+      const qrBlock = (pairState && pairState.approveUri && !pairState.error)
+        ? ('<div class="pair-qr-frame">' + renderQrSvg(pairState.approveUri) + '</div>' +
+           '<div class="pair-code">' + esc(pairState.code) + '</div>' +
+           '<div class="pair-meta"><span id="pairCountdown">' + (isFr ? 'Expire dans ' : 'Expires in ') + left + 's</span></div>' +
+           '<p>' + esc(isFr
+             ? 'Scannez ce QR dans Tarkh → Connecter un PC → Scanner un QR PC, ou appuyez directement sur Autoriser sur le téléphone.'
+             : 'Scan this QR in Tarkh → Connect PC → Scan PC QR, or simply tap Allow on your phone.') + '</p>' +
+           '<button id="pairRetryBtn" class="sm">' + esc(isFr ? '↻ Nouveau QR / code' : '↻ New QR / code') + '</button>')
+        : ('<p>' + esc(pairState && pairState.error
+             ? pairState.error
+             : (isFr
+               ? 'Appairez ce navigateur en 1 clic ou par QR code — zéro copier-coller de clé.'
+               : 'Pair this browser in 1 click or via QR code — zero token copy-paste.')) + '</p>' +
+           '<button id="pairNowBtn" class="primary">' + esc(pairState && pairState.loading
+             ? (isFr ? 'Création du QR…' : 'Creating QR…')
+             : (isFr ? '⚡ Appairer ce navigateur (QR / 1 clic)' : '⚡ Pair this browser (QR / 1 click)')) + '</button>');
+      box.innerHTML =
+        '<div class="pair-card">' +
+        '<h2>' + esc(isFr ? 'Connecter Tarkh Web UI' : 'Connect Tarkh Web UI') + '</h2>' +
+        qrBlock +
+        '<details class="pair-manual"><summary>' + esc(isFr ? 'Ou saisir une clé Bearer manuellement' : 'Or paste a Bearer API key manually') + '</summary>' +
+        '<div class="pair-manual-row">' +
+        '<input id="manualKeyInput" type="password" placeholder="tk-..." value="' + esc(apiKey || '') + '">' +
+        '<button id="manualKeySave" class="primary">' + esc(tr('Connect')) + '</button>' +
+        '</div></details>' +
+        '</div>';
+      if ($('pairNowBtn')) $('pairNowBtn').onclick = () => startBrowserPairing();
+      if ($('pairRetryBtn')) $('pairRetryBtn').onclick = () => startBrowserPairing();
+      if ($('manualKeySave')) $('manualKeySave').onclick = () => {
+        stopBrowserPairing();
+        apiKey = ($('manualKeyInput').value || '').trim();
+        localStorage.setItem('tarkh_key', apiKey);
+        checkServer().then(ok => { if (ok) { connectEvents(); fetchModels(); } });
+      };
+      return;
+    }
     box.innerHTML =
       '<div class="sleep-card">' +
       '<h2>' + tr('Waiting for phone') + '</h2>' +
       '<p>' + tr('Connect your Tarkh phone via USB-C (adb -d forward tcp:8080 tcp:8080), then enter the Bearer key if prompted.') + '</p>' +
       '<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">' +
-      '<button id="wakeBtn" class="primary">Reconnecter</button>' +
-      ((location.hostname === '127.0.0.1' || location.hostname === 'localhost') ? '' : '<button id="openKeyBtn">Clé API</button>') +
+      '<button id="wakeBtn" class="primary">' + esc(tr('Retry')) + '</button>' +
+      '<button id="openPairBtn">' + esc(isFr ? 'Appairer (QR)' : 'Pair (QR)') + '</button>' +
       '</div></div>';
     if ($('wakeBtn')) $('wakeBtn').onclick = () => checkServer().then(ok => { if (ok) connectEvents(); });
-    if ($('openKeyBtn')) $('openKeyBtn').onclick = () => $('keybar').classList.remove('hidden');
+    if ($('openPairBtn')) $('openPairBtn').onclick = () => { authRequired = true; startBrowserPairing(); };
     return;
   }
   if (!engineRunning) {
@@ -1430,15 +1727,24 @@ async function checkServer(silent = false) {
     if (r.status === 401 || r.status === 403) {
       serverReachable = false;
       engineRunning = false;
+      authRequired = true;
       if (!silent) {
         $('status').textContent = tr('API key required');
-        $('keybar').classList.remove('hidden');
-        render();
+        if (isLocalLoopbackHost() && (!pairState || pairState.error)) {
+          $('keybar').classList.add('hidden');
+          startBrowserPairing();
+        } else {
+          $('keybar').classList.remove('hidden');
+          render();
+        }
       }
       return false;
     }
     if (r.ok) {
       const st = await r.json();
+      stopBrowserPairing();
+      authRequired = false;
+      pairState = null;
       serverReachable = true;
       engineRunning = st.running !== false;
       hostDeviceName = st.deviceName || st.hostName || hostDeviceName;

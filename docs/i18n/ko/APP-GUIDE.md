@@ -5,7 +5,7 @@
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android 라이브 워크스페이스 (English)" /><br/>
+      <img src="../../assets/screenshots/mobile-ko-live.png" width="100%" alt="Tarkh v2.0 Android 라이브 워크스페이스 (English)" /><br/>
       <sub><b>모바일 라이브 워크스페이스 (EN)</b></sub>
     </td>
     <td align="center" width="33%">
@@ -98,5 +98,5 @@ Tarkh v2.0은 **옵션 플래그가 필요 없는 UX**를 제공합니다. **`TA
 ## 4. 문제 해결 & 실전 팁
 
 - **12 GB 스마트폰에서 `Qwen4-35B-A3B` 최대 가용 RAM 확보**: 모델 로드 전 **모델 → 고급 → 휴대폰 메모리**에서 **백그라운드 RAM 정리**(및 선택적으로 **비행기 모드**)를 누르세요.
-- **장시간 데스크 코딩 세션을 실행하나요?** [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)(케이스 분리, 80% USB-C 바이패스 충전, 화면 끄기, 소형 데스크 스탠드/팬)를 따라 배터리 온도를 `39.5 °C` 미만으로 안정 유지하세요.
+- **장시간 데스크 코딩 세션을 실행하나요?** [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)(케이스 분리, 80% USB-C 바이패스 충전, 다크 OLED 최소 밝기 + **화면 켜짐 유지(최대 속도)** 켜짐, 소형 데스크 스탠드/팬)를 따라 배터리 온도를 `39.5 °C` 미만으로 안정 유지하세요.
 - **대화 중 기기가 따뜻해졌나요?** 채팅 상단 발열 배너에서 **에코로 전환**을 누르면 엔진 재시작 없이 즉시 에코 페이싱이 적용됩니다.

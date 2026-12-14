@@ -40,6 +40,7 @@
 
 ## 3. 接入 OpenCode、Claude Code、Cline / Roo 与蓝牙桥接
 
-- **一键复制 IDE 配置**：在手机 **模型 → 连接电脑（USB-C）** 或 Tarkh Desktop **服务器与 IDE** 抽屉中直接复制指向 `http://127.0.0.1:8080/v1`（远程上下文支持高达 **`256K`**）的预填配置。
+- **Pi Coding Agent 一行命令自动配对（手机端最快 · `~1.3K` 精简提示词）**：安装 `npm install -g @earendil-works/pi-coding-agent` 后运行 `python3 bin/tarkh-bridge.py --usb --pair-pi`，再启动 `pi --offline --no-skills --no-mcp`（仅注入 `read/write/edit/bash` 四个核心工具，无后台标题生成请求，KV 缓存全程常热）。
+- **OpenCode 一行命令自动配对**：运行 `python3 bin/tarkh-bridge.py --usb --pair-opencode` 自动建立 `adb forward`、在手机上确认 6 位数配对码并写入 `~/.config/opencode/opencode.json`（`chmod 600`）；保持 **保持屏幕常亮（全速模式）** 开启（最低亮度 + 80% 旁路供电），防止 Android 息屏后限制 CPU 大核。
 - **蓝牙 RFCOMM 桥接**：`python3 bin/tarkh-bridge.py --bt auto --port 8080`（纯 Python 3 标准库，零外部依赖）。
 - **桌面端干净退出清理与散热建议**：退出 Tarkh Desktop 时自动干净终止所有子进程与 USB-C 桥接，零残留进程。散热建议请参阅 [`docs/PHONE-COOLING-GUIDE.md`](../../PHONE-COOLING-GUIDE.md)，桌面端详情请参阅 [`docs/DESKTOP-GUIDE.md`](../../DESKTOP-GUIDE.md)。

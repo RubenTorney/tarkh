@@ -1341,6 +1341,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(vm.isCompacting, isFalse);
       expect(vm.messages.first.isCompacted, isTrue);
+      // Scroll to top of the compact 360x800 transcript so item 0 is in view.
+      await tester.drag(find.byType(ListView).first, const Offset(0, 600));
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('compacted_context_card')), findsOneWidget);
 
       // Switch contextSize to 262144 (256K) for EngineSheet check below

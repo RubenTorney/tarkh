@@ -24,6 +24,7 @@ import '../image/image_studio_sheet.dart';
 import '../models/engine_sheet.dart';
 import '../models/handoff_sheet.dart';
 import '../models/model_library_sheet.dart';
+import '../models/server_guard.dart';
 import '../settings/language_picker_sheet.dart';
 import '../settings/settings_sheet.dart';
 import 'chat_view_model.dart';
@@ -73,6 +74,7 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   final _promptCtrl = TextEditingController();
+  final _promptFocus = FocusNode();
   final _scrollCtrl = ScrollController();
   final _imagePicker = ImagePicker();
   bool _pickingAttachment = false;
@@ -84,6 +86,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   bool _speechStopping = false;
   String _speechPrefix = '';
   int _lastArrivalNonce = 0;
+  int _lastConfirmStopNonce = 0;
+  bool _stopConfirmOpen = false;
   bool _handoffBusy = false;
 
   late final AnimationController _sendAnimCtrl = AnimationController(
@@ -122,6 +126,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
       if (_dictating) unawaited(_speech.cancel().catchError((Object _) {}));
     }
     _promptCtrl.dispose();
+    _promptFocus.dispose();
     _scrollCtrl.dispose();
     super.dispose();
   }
@@ -163,6 +168,12 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         _arriveAnimCtrl.forward(from: 0.0);
       }
     }
+    if (vm.confirmStopServerNonce != _lastConfirmStopNonce) {
+      _lastConfirmStopNonce = vm.confirmStopServerNonce;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_promptStopServer(allowKeepInBackground: false));
+      });
+    }
     final notice = vm.consumeContinuityNotice();
     if (notice != null && notice.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -193,6 +204,25 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
           setState(() => _showScrollDown = true);
         }
       });
+    }
+  }
+
+  Future<void> _promptStopServer({required bool allowKeepInBackground}) async {
+    if (_stopConfirmOpen || !mounted) return;
+    final vm = widget.viewModel;
+    if (!vm.hasActiveServerToProtect) return;
+    _stopConfirmOpen = true;
+    try {
+      final confirmed = await confirmStopServerDialog(
+        context,
+        vm,
+        allowKeepInBackground: allowKeepInBackground,
+      );
+      if (confirmed && mounted) {
+        await vm.unloadModel();
+      }
+    } finally {
+      _stopConfirmOpen = false;
     }
   }
 
@@ -1101,6 +1131,10 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
       builder: (_) => HandoffSheet(
         viewModel: widget.viewModel,
         onTriggerSendMotion: _runSendHandoffMotion,
+        onOpenModels: () {
+          Navigator.of(context).pop();
+          _openModels();
+        },
       ),
     );
   }
@@ -1257,7 +1291,26 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                     ? Brightness.light
                     : Brightness.dark,
               ),
-          child: Scaffold(
+          child: PopScope(
+            canPop: !vm.hasActiveServerToProtect && !vm.isOledServerLocked,
+            onPopInvokedWithResult: (didPop, _) {
+              if (didPop) return;
+              if (vm.isOledServerLocked) {
+                _showSnack(
+                  context.tr(
+                    'Tap "Unlock screen" to exit OLED server lock.',
+                    'Appuyez sur « Déverrouiller l’écran » pour quitter le mode verrouillé.',
+                  ),
+                );
+                return;
+              }
+              if (vm.hasActiveServerToProtect) {
+                unawaited(_promptStopServer(allowKeepInBackground: true));
+              }
+            },
+            child: Stack(
+              children: [
+                Scaffold(
           body: AnimatedBuilder(
             animation: Listenable.merge([_sendAnimCtrl, _arriveAnimCtrl]),
             builder: (context, child) {
@@ -1994,6 +2047,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                       ? _EngineErrorBanner(
                           key: const Key('chat_engine_error_banner'),
                           uiError: vm.uiError!,
+                          repairBundleModel: vm.missingBundleModelForRepair,
                           canRetry: switch (vm.uiError!.kind) {
                             UiErrorKind.engineStart =>
                               !vm.settings.useEmbedded ||
@@ -2008,6 +2062,18 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                             UiErrorKind.storage || UiErrorKind.general => false,
                           },
                           onRetry: () => unawaited(vm.retryCurrentError()),
+                          onRepairBundle: vm.missingBundleModelForRepair == null
+                              ? null
+                              : () {
+                                  final repair = vm.missingBundleModelForRepair!;
+                                  vm.dismissEngineError();
+                                  unawaited(
+                                    vm.downloadCatalogBundle(
+                                      repair,
+                                      companionsOnly: true,
+                                    ),
+                                  );
+                                },
                           onChooseModel: _openModels,
                           onDismiss: vm.dismissEngineError,
                         )
@@ -2079,12 +2145,10 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                           vm.canRegenerate
                                       ? () => unawaited(vm.regenerateLast())
                                       : null,
-                                  onEditUser:
-                                      index == vm.messages.length - 2 &&
-                                          vm.canEditLastUser
+                                  onEditUser: vm.canEditUserMessageAt(index)
                                       ? () {
                                           final edited = vm
-                                              .prepareEditLastUser();
+                                              .startEditingUserMessage(index);
                                           if (edited != null) {
                                             _promptCtrl.value =
                                                 TextEditingValue(
@@ -2094,10 +2158,12 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                                         offset: edited.length,
                                                       ),
                                                 );
+                                            _promptFocus.requestFocus();
                                             setState(() {});
                                           }
                                         }
                                       : null,
+                                  isEditing: vm.editingMessageIndex == index,
                                 ),
                               ),
                             ),
@@ -2236,6 +2302,77 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                 ),
                               ),
                       ),
+                      if (vm.isEditingMessage)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Container(
+                            key: const Key('editing_message_banner'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: qc.surfaceElevated,
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.primary.withValues(alpha: 0.55),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.edit_outlined,
+                                  size: 15,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    context.tr(
+                                      'Editing message',
+                                      'Modification du message',
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurface,
+                                    ),
+                                  ),
+                                ),
+                                TextButton(
+                                  key: const Key('cancel_edit_message_btn'),
+                                  style: TextButton.styleFrom(
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 2,
+                                    ),
+                                    minimumSize: const Size(0, 28),
+                                  ),
+                                  onPressed: () {
+                                    HapticFeedback.selectionClick();
+                                    vm.cancelEditingMessage();
+                                    _promptCtrl.clear();
+                                    setState(() {});
+                                  },
+                                  child: Text(
+                                    context.tr('Cancel', 'Annuler'),
+                                    style: const TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       Container(
                         decoration: BoxDecoration(
                           color: qc.surfaceElevated,
@@ -2243,6 +2380,10 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                           border: Border.all(
                             color: _dictating
                                 ? qc.err.withValues(alpha: 0.7)
+                                : vm.isEditingMessage
+                                ? Theme.of(
+                                    context,
+                                  ).colorScheme.primary.withValues(alpha: 0.75)
                                 : qc.border,
                           ),
                           boxShadow: isDark
@@ -2260,6 +2401,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                           children: [
                             TextField(
                               controller: _promptCtrl,
+                              focusNode: _promptFocus,
                               readOnly: _dictating,
                               minLines: 1,
                               maxLines: 5,
@@ -2576,6 +2718,16 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
             ),
           ),
         ),
+                if (vm.isOledServerLocked)
+                  OledServerLockOverlay(
+                    viewModel: vm,
+                    onRequestStopServer: () => unawaited(
+                      _promptStopServer(allowKeepInBackground: false),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         );
       },
     );
@@ -2795,7 +2947,15 @@ class _ContinuityDock extends StatelessWidget {
                 size: 18,
                 color: scheme.error,
               ),
-              onPressed: () => unawaited(viewModel.unloadModel()),
+              onPressed: () async {
+                final confirmed = await confirmStopServerDialog(
+                  context,
+                  viewModel,
+                );
+                if (confirmed) {
+                  await viewModel.unloadModel();
+                }
+              },
             ),
           ],
         ),
@@ -3974,6 +4134,7 @@ class _MessageTile extends StatelessWidget {
     this.onContinue,
     this.onRegenerate,
     this.onEditUser,
+    this.isEditing = false,
     this.onExport,
     this.onExportCode,
   });
@@ -3986,6 +4147,7 @@ class _MessageTile extends StatelessWidget {
   final VoidCallback? onContinue;
   final VoidCallback? onRegenerate;
   final VoidCallback? onEditUser;
+  final bool isEditing;
   final VoidCallback? onExport;
   final void Function(String language, String code)? onExportCode;
 
@@ -4095,7 +4257,10 @@ class _MessageTile extends StatelessWidget {
                     bottomStart: Radius.circular(22),
                     bottomEnd: Radius.circular(6),
                   ),
-                  border: Border.all(color: qc.userBubbleBorder, width: 0.9),
+                  border: Border.all(
+                    color: isEditing ? primary : qc.userBubbleBorder,
+                    width: isEditing ? 1.5 : 0.9,
+                  ),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -4150,7 +4315,7 @@ class _MessageTile extends StatelessWidget {
                       ),
                       const SizedBox(height: 8),
                     ],
-                    Text(
+                    SelectableText(
                       message.text.isEmpty
                           ? context.tr('(attachment)', '(pièce jointe)')
                           : message.text,
@@ -4164,13 +4329,31 @@ class _MessageTile extends StatelessWidget {
                   ],
                 ),
               ),
-              if (onEditUser != null)
+              if (message.text.trim().isNotEmpty || onEditUser != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 5, right: 2),
-                  child: _MessageAction(
-                    icon: Icons.edit_outlined,
-                    label: context.tr('Edit', 'Modifier'),
-                    onTap: onEditUser!,
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (message.text.trim().isNotEmpty)
+                        _CopyMessageAction(
+                          key: Key('copy_user_msg_${message.id}'),
+                          text: message.text,
+                        ),
+                      if (onEditUser != null)
+                        _MessageAction(
+                          key: Key('edit_user_msg_${message.id}'),
+                          icon: Icons.edit_outlined,
+                          label: isEditing
+                              ? context.tr('Editing…', 'Modification…')
+                              : context.tr('Edit', 'Modifier'),
+                          accent: isEditing,
+                          onTap: onEditUser!,
+                        ),
+                    ],
                   ),
                 ),
             ],
@@ -4886,7 +5069,7 @@ class _CacheHitPill extends StatelessWidget {
 }
 
 class _CopyMessageAction extends StatefulWidget {
-  const _CopyMessageAction({required this.text});
+  const _CopyMessageAction({super.key, required this.text});
 
   final String text;
 
@@ -5028,6 +5211,7 @@ class _LocalToolTile extends StatelessWidget {
 
 class _MessageAction extends StatelessWidget {
   const _MessageAction({
+    super.key,
     required this.icon,
     required this.label,
     required this.onTap,
@@ -5438,6 +5622,8 @@ class _EngineErrorBanner extends StatefulWidget {
     required this.onRetry,
     required this.onChooseModel,
     required this.onDismiss,
+    this.repairBundleModel,
+    this.onRepairBundle,
   });
 
   final UiError uiError;
@@ -5445,6 +5631,8 @@ class _EngineErrorBanner extends StatefulWidget {
   final VoidCallback onRetry;
   final VoidCallback onChooseModel;
   final VoidCallback onDismiss;
+  final CatalogModel? repairBundleModel;
+  final VoidCallback? onRepairBundle;
 
   @override
   State<_EngineErrorBanner> createState() => _EngineErrorBannerState();
@@ -5464,7 +5652,14 @@ class _EngineErrorBannerState extends State<_EngineErrorBanner> {
         .map((l) => l.trim())
         .firstWhere((l) => l.isNotEmpty, orElse: () => rawError);
 
-    final title = switch (kind) {
+    final hasRepair =
+        widget.repairBundleModel != null && widget.onRepairBundle != null;
+    final title = hasRepair
+        ? context.tr(
+            'Missing required model files',
+            'Fichiers obligatoires du modèle manquants',
+          )
+        : switch (kind) {
       UiErrorKind.engineStart => context.tr(
         'Engine failed to start',
         'Le moteur n’a pas pu démarrer',
@@ -5495,7 +5690,16 @@ class _EngineErrorBannerState extends State<_EngineErrorBanner> {
       ),
     };
 
-    final (actionLabel, actionIcon, actionCallback) = switch (kind) {
+    final (actionLabel, actionIcon, actionCallback) = hasRepair
+        ? (
+            context.tr(
+              'Download missing files',
+              'Télécharger les fichiers manquants',
+            ),
+            Icons.download_for_offline_rounded,
+            widget.onRepairBundle!,
+          )
+        : switch (kind) {
       UiErrorKind.engineStart => (
         widget.canRetry
             ? context.tr('Retry', 'Réessayer')
@@ -6139,8 +6343,13 @@ class _QuickModelSwitcherSheet extends StatelessWidget {
                             borderRadius: BorderRadius.circular(12),
                           ),
                         ),
-                        onPressed: () {
-                          Navigator.pop(context);
+                        onPressed: () async {
+                          final confirmed = await confirmStopServerDialog(
+                            context,
+                            viewModel,
+                          );
+                          if (!confirmed) return;
+                          if (context.mounted) Navigator.pop(context);
                           unawaited(viewModel.unloadModel());
                         },
                         child: Text(

@@ -2040,6 +2040,21 @@ private:
                     if (q4_e3_ && q4_e3_->loaded()) q4_e3_->save_checkpoint(q4_sys_e3_ckpt_);
                     else q4_sys_e3_ckpt_.clear();
                     q4_sys_mtp_hc_ = prev_mtp_hc;
+                    // Persist system-prompt + tool-schema prefix (e.g. Pi / OpenCode) to disk KV
+                    // so fresh coding sessions reload the entire system prefix in <0.5s!
+                    if (!kv_cache_dir_.empty()) {
+                        const size_t min_toks = kv_disk_min_tokens();
+                        if (sys_ckpt_pos >= min_toks && sys_ckpt_pos > cache_n) {
+                            const uint64_t prev_mh = cached_media_hash_;
+                            const size_t prev_saved = last_disk_kv_saved_len_;
+                            cached_media_hash_ = mh;
+                            try_save_kv_disk("prefill-sys");
+                            cached_media_hash_ = prev_mh;
+                            if (prev_saved > last_disk_kv_saved_len_) {
+                                last_disk_kv_saved_len_ = prev_saved;
+                            }
+                        }
+                    }
                 }
                 if (asst_ckpt_pos > 0 && i == asst_ckpt_pos) {
                     const uint64_t mh = (first_image_pos >= asst_ckpt_pos) ? 0ULL : media_hash;

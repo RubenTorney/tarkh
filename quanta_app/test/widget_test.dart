@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -14,6 +15,7 @@ import 'package:quanta_app/domain/models/app_language.dart';
 import 'package:quanta_app/domain/models/attachment.dart';
 import 'package:quanta_app/domain/models/chat_settings.dart';
 import 'package:quanta_app/domain/models/exposure_policy.dart';
+import 'package:quanta_app/domain/models/peer_pairing.dart';
 import 'package:quanta_app/main.dart';
 import 'package:quanta_app/ui/core/quanta_theme.dart';
 import 'package:quanta_app/ui/features/chat/chat_view_model.dart';
@@ -608,15 +610,46 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Initial question'), findsOneWidget);
+      // User bubble is directly selectable and exposes a 1-tap Copy action.
+      expect(find.byType(SelectableText), findsWidgets);
+      expect(
+        find.byKey(Key('copy_user_msg_${vm.messages.first.id}')),
+        findsOneWidget,
+      );
+
+      // Editing the first message keeps the conversation onscreen (never jumps
+      // back to the home/welcome view) and supports non-destructive Cancel + Send.
       expect(vm.canEditLastUser, isTrue);
       await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
 
-      expect(vm.messages, isEmpty);
+      expect(vm.messages.length, 2);
+      expect(vm.isEditingMessage, isTrue);
+      expect(find.byKey(const Key('editing_message_banner')), findsOneWidget);
+      expect(find.text('How can I help?'), findsNothing);
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller?.text,
         'Initial question',
       );
+
+      // Canceling restores the original chat completely intact.
+      await tester.tap(find.byKey(const Key('cancel_edit_message_btn')));
+      await tester.pumpAndSettle();
+      expect(vm.isEditingMessage, isFalse);
+      expect(vm.messages.length, 2);
+      expect(vm.messages.first.text, 'Initial question');
+
+      // Re-entering edit and submitting replaces turn 0 cleanly in place.
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Revised first question');
+      await tester.pump();
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+
+      expect(vm.isEditingMessage, isFalse);
+      expect(vm.messages.length, 2);
+      expect(vm.messages.first.text, 'Revised first question');
     },
   );
 
@@ -817,7 +850,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(discoverableCalled, 1);
 
-      // HandoffSheet also hides Wi-Fi server exposure completely
+      // HandoffSheet also hides Wi-Fi server exposure completely and exposes
+      // unified OpenCode 1-command auto-pair, keep-awake toggle, and Bearer accordion.
       await tester.pumpWidget(
         MaterialApp(
           theme: QuantaTheme.light(),
@@ -828,6 +862,30 @@ void main() {
       expect(find.text('Connect PC (USB-C)'), findsWidgets);
       expect(find.byKey(const Key('handoff_host_wifi_chip')), findsNothing);
       expect(find.byKey(const Key('handoff_qr_mode_switcher')), findsNothing);
+      expect(find.byKey(const Key('handoff_keep_awake_switch')), findsOneWidget);
+      expect(
+        find.byKey(const Key('handoff_copy_opencode_pair_cmd')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('handoff_dev_details_tile')), findsOneWidget);
+
+      // Verify generated OpenCode JSON includes model, small_model, tool_call, and limits.
+      final ocJson = ChatViewModel.buildOpenCodeConfigJson(
+        baseUrl: 'http://127.0.0.1:8080/v1',
+        apiKey: 'tkp-test-key',
+        modelDisplayName: 'Qwen4-35B-A3B-Tarkh-v2-M',
+      );
+      final parsedOc = jsonDecode(ocJson) as Map<String, dynamic>;
+      expect(parsedOc['model'], 'tarkh-phone/quanta-local');
+      expect(parsedOc['small_model'], 'tarkh-phone/quanta-local');
+      final ocProvider =
+          (parsedOc['provider'] as Map<String, dynamic>)['tarkh-phone']
+              as Map<String, dynamic>;
+      expect((ocProvider['options'] as Map<String, dynamic>)['apiKey'], 'tkp-test-key');
+      final ocModel =
+          (ocProvider['models'] as Map<String, dynamic>)['quanta-local']
+              as Map<String, dynamic>;
+      expect(ocModel['tool_call'], isTrue);
     },
   );
 
@@ -922,7 +980,18 @@ void main() {
         parts: 1,
         source: 'folder',
       );
-      final files = <LocalModel>[qwen4];
+      const qwen4Ple = LocalModel(
+        id: 'folder:models/qwen4_ple.tarkh',
+        name: 'qwen4_ple.tarkh',
+        fileName: 'qwen4_ple.tarkh',
+        format: 'tarkh',
+        bytes: 5444000000,
+        isProjector: false,
+        isCompanion: true,
+        parts: 1,
+        source: 'folder',
+      );
+      final files = <LocalModel>[qwen4, qwen4Ple];
       var downloadedVision = false;
       final fakeNative = _DownloadableVisionFakeNativeEngine(
         files: files,
@@ -967,6 +1036,244 @@ void main() {
       expect(vm.missingVisionCompanion, isNull);
     },
   );
+
+  testWidgets(
+    'OLED server lock stays active and stopping server requires explicit confirmation',
+    (tester) async {
+      const model = LocalModel(
+        id: 'qwen4-m',
+        name: 'Qwen4-35B-A3B-Tarkh-v2-M.tarkh',
+        fileName: 'Qwen4-35B-A3B-Tarkh-v2-M.tarkh',
+        bytes: 7 * 1024 * 1024 * 1024,
+        isProjector: false,
+        parts: 1,
+        source: 'folder',
+      );
+      const ple = LocalModel(
+        id: 'qwen4-ple',
+        name: 'qwen4_ple.tarkh',
+        fileName: 'qwen4_ple.tarkh',
+        bytes: 5444000000,
+        isProjector: false,
+        isCompanion: true,
+        parts: 1,
+        source: 'folder',
+      );
+      final fakeNative = _Qwen4VisionFakeNativeEngine(
+        files: [model, ple],
+        onStart: (_) {},
+      );
+      final prefs = _FakePrefsStore();
+      await prefs.save(const ChatSettings(useEmbedded: true));
+      final vm = ChatViewModel(
+        client: _DynamicVisionFakeLlamaClient(() => false),
+        prefsStore: prefs,
+        nativeEngine: fakeNative,
+      );
+      addTearDown(vm.dispose);
+      await vm.init();
+      await tester.pumpWidget(QuantaApp(viewModel: vm));
+      await tester.pumpAndSettle();
+      await vm.loadModel(model);
+      await tester.pumpAndSettle();
+
+      // Engage OLED server lock -> fullscreen black shield appears & server stays alive
+      vm.setOledServerLock(true);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('oled_server_lock_overlay')), findsOneWidget);
+      expect(vm.isOledServerLocked, isTrue);
+      expect(vm.isServerKeepAwakeActive, isTrue);
+
+      // Tapping "Stop server" on lock shield MUST ask confirmation first
+      await tester.tap(find.byKey(const Key('oled_lock_stop_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('confirm_stop_server_dialog')), findsOneWidget);
+
+      // Choosing "Keep running" preserves the active server and lock screen
+      await tester.tap(find.byKey(const Key('confirm_stop_server_keep_btn')));
+      await tester.pumpAndSettle();
+      expect(vm.usbSession, isNotNull);
+      expect(vm.isOledServerLocked, isTrue);
+
+      // Unlocking exits OLED lock while keeping the server running
+      await tester.tap(find.byKey(const Key('oled_lock_unlock_btn')));
+      await tester.pumpAndSettle();
+      expect(vm.isOledServerLocked, isFalse);
+      expect(vm.usbSession, isNotNull);
+
+      // Notification stop request also goes through confirmation before stopping
+      vm.requestStopServerConfirmation();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('confirm_stop_server_dialog')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('confirm_stop_server_confirm_btn')));
+      await tester.pumpAndSettle();
+      expect(vm.usbSession, isNull);
+    },
+  );
+
+  testWidgets(
+    'Hard missing-PLE guard blocks broken Qwen4 .tarkh & 1-tap repair downloads only missing companions',
+    (tester) async {
+      const qwen4Only = LocalModel(
+        id: 'qwen4-m-only',
+        name: 'Qwen4-35B-A3B-Tarkh-v2-M.tarkh',
+        fileName: 'Qwen4-35B-A3B-Tarkh-v2-M.tarkh',
+        format: 'tarkh',
+        bytes: 8550000000,
+        isProjector: false,
+        parts: 1,
+        source: 'folder',
+      );
+      var nativeStartCount = 0;
+      List<String> requestedDownloadFiles = const [];
+      final fakeNative = _CompanionGuardFakeNativeEngine(
+        files: [qwen4Only],
+        onStartCall: () => nativeStartCount++,
+        onDownloadFiles: (names) => requestedDownloadFiles = names,
+      );
+      final prefs = _FakePrefsStore();
+      await prefs.save(const ChatSettings(useEmbedded: true));
+      final vm = ChatViewModel(
+        client: _DynamicVisionFakeLlamaClient(() => false),
+        prefsStore: prefs,
+        nativeEngine: fakeNative,
+      );
+      addTearDown(vm.dispose);
+      await vm.init();
+      await tester.pumpWidget(QuantaApp(viewModel: vm));
+      await tester.pumpAndSettle();
+
+      // Attempting to load Qwen4 .tarkh without qwen4_ple.tarkh MUST be blocked!
+      await vm.loadModel(qwen4Only);
+      await tester.pumpAndSettle();
+      expect(nativeStartCount, 0);
+      expect(vm.missingBundleModelForRepair?.id, 'qwen4_35b_tarkh_v2_m');
+      expect(find.byKey(const Key('chat_engine_error_banner')), findsOneWidget);
+      expect(find.text('Missing required model files'), findsOneWidget);
+      expect(find.text('Download missing files'), findsOneWidget);
+
+      // Tapping 1-click repair queues ONLY missing companions (never overwrites base .tarkh!)
+      await tester.tap(find.byKey(const Key('engine_error_retry_btn')));
+      await tester.pumpAndSettle();
+      expect(requestedDownloadFiles, contains('qwen4_ple.tarkh'));
+      expect(requestedDownloadFiles, contains('qwen4-35b-dflash2-tarkh-v2.1.pack'));
+      expect(
+        requestedDownloadFiles,
+        isNot(contains('Qwen4-35B-A3B-Tarkh-v2-M.tarkh')),
+      );
+    },
+  );
+
+  testWidgets(
+    'QR approval deep link (tarkh://approve) authorizes pending PC pairing without token copy-paste',
+    (tester) async {
+      final parsed = TarkhPairingApproval.tryParse(
+        'tarkh://approve?id=req-qr-99&code=482-910&client=Web+UI',
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.requestId, 'req-qr-99');
+      expect(parsed.code, '482910');
+      expect(parsed.clientName, 'Web UI');
+      expect(TarkhPairingApproval.tryParse('https://example.com'), isNull);
+
+      String? approvedId;
+      String? approvedCode;
+      final fakeNative = _CompanionGuardFakeNativeEngine(
+        files: const [],
+        onStartCall: () {},
+        onDownloadFiles: (_) {},
+        onApprovePairing: (id, code) {
+          approvedId = id;
+          approvedCode = code;
+        },
+      );
+      final prefs = _FakePrefsStore();
+      final vm = ChatViewModel(
+        client: _DynamicVisionFakeLlamaClient(() => false),
+        prefsStore: prefs,
+        nativeEngine: fakeNative,
+      );
+      addTearDown(vm.dispose);
+      await vm.init();
+      final ok = await vm.handleDeepLink(
+        'tarkh://approve?id=req-qr-99&code=482910&client=Tarkh+Web+UI',
+      );
+      expect(ok, isTrue);
+      expect(approvedId, 'req-qr-99');
+      expect(approvedCode, '482910');
+    },
+  );
+}
+
+class _CompanionGuardFakeNativeEngine extends _DownloadableVisionFakeNativeEngine {
+  _CompanionGuardFakeNativeEngine({
+    required super.files,
+    required this.onStartCall,
+    required this.onDownloadFiles,
+    this.onApprovePairing,
+  }) : super(onDownloadVision: () {});
+
+  final VoidCallback onStartCall;
+  final void Function(List<String> fileNames) onDownloadFiles;
+  final void Function(String requestId, String? code)? onApprovePairing;
+
+  @override
+  Future<EngineSession> start({
+    required String id,
+    required String? projectorId,
+    required int contextSize,
+    required int threads,
+    required int prefillThreads,
+    required KvCacheFormat kvCacheFormat,
+    bool useGpuPrefill = false,
+    bool longContextTurbo = false,
+    String codecSpec = 'full',
+    int ramReserveGib = -1,
+    PowerProfile powerProfile = PowerProfile.sweetSpot,
+    int cpuCapPercent = 85,
+    int gpuCapPercent = 80,
+  }) async {
+    onStartCall();
+    return super.start(
+      id: id,
+      projectorId: projectorId,
+      contextSize: contextSize,
+      threads: threads,
+      prefillThreads: prefillThreads,
+      kvCacheFormat: kvCacheFormat,
+      useGpuPrefill: useGpuPrefill,
+      longContextTurbo: longContextTurbo,
+      codecSpec: codecSpec,
+      ramReserveGib: ramReserveGib,
+      powerProfile: powerProfile,
+      cpuCapPercent: cpuCapPercent,
+      gpuCapPercent: gpuCapPercent,
+    );
+  }
+
+  @override
+  Future<BundleDownloadResult> downloadBundle({
+    required String modelId,
+    String modelName = '',
+    required List<({String fileName, String url, int expectedBytes})> files,
+  }) async {
+    onDownloadFiles([for (final f in files) f.fileName]);
+    return (
+      ok: true,
+      downloadedCount: files.length,
+      totalBytes: files.fold(0, (s, f) => s + f.expectedBytes),
+    );
+  }
+
+  @override
+  Future<bool> respondPairingRequest({
+    required String requestId,
+    required bool approved,
+    String? code,
+  }) async {
+    if (approved) onApprovePairing?.call(requestId, code);
+    return true;
+  }
 }
 
 class _DownloadableVisionFakeNativeEngine extends _Qwen4VisionFakeNativeEngine {

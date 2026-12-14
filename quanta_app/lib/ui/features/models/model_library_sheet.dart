@@ -1681,10 +1681,10 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                   ),
                 if (item.companions.isNotEmpty)
                   Text(
-                    '= ${context.tr('Total', 'Total')} ${item.totalBundleSizeLabelFor(lang)}',
+                    '= ${context.tr('Total', 'Total')} ${item.totalBundleSizeLabelFor(lang)} · ${context.tr('all files in 1 tap (skips existing)', 'tout en 1 clic (sans écraser)')}',
                     style: TextStyle(
                       fontFamily: 'monospace',
-                      fontSize: 12,
+                      fontSize: 11.5,
                       fontWeight: FontWeight.w700,
                       color: scheme.onSurface,
                     ),
@@ -1719,48 +1719,73 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (installed != null) ...[
-                FilledButton.icon(
-                  key: Key('catalog_load_${item.id}'),
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  onPressed: widget.busy || widget.onLoadInstalled == null
-                      ? null
-                      : () async {
-                          if (!widget.embedded) {
-                            Navigator.of(context).pop();
-                          }
-                          await widget.onLoadInstalled!(installed);
-                        },
-                  icon: const Icon(Icons.play_arrow_rounded, size: 17),
-                  label: Text(context.tr('Load installed', 'Charger')),
-                ),
-                if (missingComps.isNotEmpty &&
-                    widget.onDownloadBundle != null &&
-                    item.supportsDirectDownload)
-                  FilledButton.tonalIcon(
-                    key: Key('catalog_complete_bundle_${item.id}'),
+                if (!missingComps.any((c) => c.isRequired))
+                  FilledButton.icon(
+                    key: Key('catalog_load_${item.id}'),
                     style: FilledButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                     ),
-                    onPressed: (widget.busy || isAnyDownloading || !hasEnoughStorage)
+                    onPressed: widget.busy || widget.onLoadInstalled == null
                         ? null
-                        : () => widget.onDownloadBundle!(item),
-                    icon: const Icon(Icons.upgrade_rounded, size: 17),
-                    label: Text(
-                      missingComps.length == 1
-                          ? context.tr(
-                              'Install ${missingComps.first.label(lang)} (${missingComps.first.sizeLabelFor(lang)})',
-                              'Installer ${missingComps.first.label(lang)} (${missingComps.first.sizeLabelFor(lang)})',
-                            )
-                          : context.tr(
-                              'Complete bundle (${(missingComps.fold<double>(0.0, (s, c) => s + c.sizeGb)).toStringAsFixed(2)} GB)',
-                              'Compléter le pack (${(missingComps.fold<double>(0.0, (s, c) => s + c.sizeGb)).toStringAsFixed(2)} Go)',
-                            ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                        : () async {
+                            if (!widget.embedded) {
+                              Navigator.of(context).pop();
+                            }
+                            await widget.onLoadInstalled!(installed);
+                          },
+                    icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                    label: Text(context.tr('Load installed', 'Charger')),
                   ),
+                if (missingComps.isNotEmpty &&
+                    widget.onDownloadBundle != null &&
+                    item.supportsDirectDownload)
+                  (missingComps.any((c) => c.isRequired)
+                      ? FilledButton.icon(
+                          key: Key('catalog_complete_bundle_${item.id}'),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed:
+                              (widget.busy || isAnyDownloading || !hasEnoughStorage)
+                              ? null
+                              : () => widget.onDownloadBundle!(item),
+                          icon: const Icon(
+                            Icons.download_for_offline_rounded,
+                            size: 17,
+                          ),
+                          label: Text(
+                            context.tr(
+                              'Download missing files (${(missingComps.fold<double>(0.0, (s, c) => s + c.sizeGb)).toStringAsFixed(2)} GB)',
+                              'Télécharger les fichiers manquants (${(missingComps.fold<double>(0.0, (s, c) => s + c.sizeGb)).toStringAsFixed(2)} Go)',
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        )
+                      : FilledButton.tonalIcon(
+                          key: Key('catalog_complete_bundle_${item.id}'),
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed:
+                              (widget.busy || isAnyDownloading || !hasEnoughStorage)
+                              ? null
+                              : () => widget.onDownloadBundle!(item),
+                          icon: const Icon(Icons.upgrade_rounded, size: 17),
+                          label: Text(
+                            missingComps.length == 1
+                                ? context.tr(
+                                    'Install ${missingComps.first.label(lang)} (${missingComps.first.sizeLabelFor(lang)})',
+                                    'Installer ${missingComps.first.label(lang)} (${missingComps.first.sizeLabelFor(lang)})',
+                                  )
+                                : context.tr(
+                                    'Complete bundle (${(missingComps.fold<double>(0.0, (s, c) => s + c.sizeGb)).toStringAsFixed(2)} GB)',
+                                    'Compléter le pack (${(missingComps.fold<double>(0.0, (s, c) => s + c.sizeGb)).toStringAsFixed(2)} Go)',
+                                  ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        )),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 200),
                   child: Text(

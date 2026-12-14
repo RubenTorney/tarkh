@@ -9,7 +9,14 @@ import '../../../domain/models/peer_pairing.dart';
 /// pairing (scans both Wi-Fi `http://<ip>:<port>/#key=...` and Bluetooth
 /// `tarkh://pair?...` QR codes shown on the server device).
 class QrScanPage extends StatefulWidget {
-  const QrScanPage({super.key});
+  const QrScanPage({
+    super.key,
+    this.approvalMode = false,
+  });
+
+  /// When true, scans `tarkh://approve?id=...&code=...` QR codes shown on a
+  /// PC browser or terminal and pops a [TarkhPairingApproval].
+  final bool approvalMode;
 
   @override
   State<QrScanPage> createState() => _QrScanPageState();
@@ -35,6 +42,24 @@ class _QrScanPageState extends State<QrScanPage> {
     for (final barcode in capture.barcodes) {
       final raw = barcode.rawValue?.trim();
       if (raw == null || raw.isEmpty) continue;
+      if (widget.approvalMode) {
+        final approval = TarkhPairingApproval.tryParse(raw);
+        if (approval != null) {
+          _handled = true;
+          HapticFeedback.mediumImpact();
+          Navigator.of(context).pop<TarkhPairingApproval>(approval);
+          return;
+        }
+        if (mounted) {
+          setState(() {
+            _hintError = context.tr(
+              'Not a Tarkh PC approval QR code',
+              'Ce QR code n’est pas un QR d’appairage PC Tarkh',
+            );
+          });
+        }
+        continue;
+      }
       final parsed = TarkhPeerPairing.tryParse(raw);
       if (parsed != null) {
         _handled = true;
@@ -178,10 +203,15 @@ class _QrScanPageState extends State<QrScanPage> {
                   ),
                   child: Text(
                     _hintError ??
-                        context.tr(
-                          'Point at the QR code on the Tarkh server phone (USB-C or Bluetooth)',
-                          'Visez le QR code affiché sur le téléphone serveur Tarkh (USB-C ou Bluetooth)',
-                        ),
+                        (widget.approvalMode
+                            ? context.tr(
+                                'Point at the QR code shown in your PC browser or terminal',
+                                'Visez le QR code affiché sur votre navigateur PC ou terminal',
+                              )
+                            : context.tr(
+                                'Point at the QR code on the Tarkh server phone (USB-C or Bluetooth)',
+                                'Visez le QR code affiché sur le téléphone serveur Tarkh (USB-C ou Bluetooth)',
+                              )),
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       color: Colors.white,

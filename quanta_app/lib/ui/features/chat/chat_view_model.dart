@@ -1039,6 +1039,113 @@ class ChatViewModel extends ChangeNotifier {
       ? _nativeSession
       : null;
 
+  int? get loadedContextSize => _loadedContextSize;
+
+  /// Keeps the screen awake while serving USB-C / Bluetooth compute so OEM
+  /// schedulers (e.g. Samsung One UI cpuset:/moderate on screen-off) never clamp
+  /// quanta_core onto a single little core.
+  bool _keepScreenAwakeForServer = true;
+  bool get keepScreenAwakeForServer => _keepScreenAwakeForServer;
+
+  /// Pure #000000 OLED server lock mode: turns OLED pixels off (~0.1 W) and dims
+  /// backlight to minimum while keeping Android in cpuset:/top-app (full Cortex-X4
+  /// + UFS speed) with accidental-touch protection.
+  bool _oledServerLock = false;
+  bool get isOledServerLocked => _oledServerLock && usbSession != null;
+
+  /// Incremented when the Android foreground notification's "Stop server" action
+  /// asks the UI to show the confirmation dialog before shutting down the server.
+  int _confirmStopServerNonce = 0;
+  int get confirmStopServerNonce => _confirmStopServerNonce;
+
+  /// True whenever the embedded compute server (:8080) is running and should ask
+  /// confirmation before stopping or exiting Tarkh.
+  bool get hasActiveServerToProtect => usbSession != null;
+
+  bool get isServerKeepAwakeActive =>
+      (_keepScreenAwakeForServer || _oledServerLock) &&
+      usbSession != null &&
+      (_oledServerLock ||
+          _remoteBridge.pairedClientsCount > 0 ||
+          _remoteBridge.btEnabled ||
+          _remoteBridge.continuityClients > 0);
+
+  void setKeepScreenAwakeForServer(bool enabled) {
+    if (_keepScreenAwakeForServer == enabled) return;
+    _keepScreenAwakeForServer = enabled;
+    _syncKeepAwake();
+    _notify();
+  }
+
+  void setOledServerLock(bool enabled) {
+    final next = enabled && usbSession != null;
+    if (_oledServerLock == next) return;
+    _oledServerLock = next;
+    if (next) _keepScreenAwakeForServer = true;
+    unawaited(NativeEngine.setOledServerLock(next).catchError((Object _) {}));
+    _syncKeepAwake();
+    _notify();
+  }
+
+  void requestStopServerConfirmation() {
+    if (!hasActiveServerToProtect || _disposed) return;
+    _confirmStopServerNonce++;
+    _notify();
+  }
+
+  void _syncKeepAwake() {
+    if (!_nativeAvailable || _disposed) return;
+    final active =
+        _isLoading ||
+        _isGenerating ||
+        _isBenchmarking ||
+        _oledServerLock ||
+        isServerKeepAwakeActive;
+    unawaited(_native.keepAwake(active).catchError((Object _) {}));
+  }
+
+  /// Builds a production-ready OpenCode v2 configuration pointing both `model`
+  /// and `small_model` at Tarkh's local USB-C endpoint (so OpenCode never tries
+  /// to call a cloud provider for titles/summaries).
+  static String buildOpenCodeConfigJson({
+    required String baseUrl,
+    required String apiKey,
+    String? modelDisplayName,
+    int contextLimit = 131072,
+  }) {
+    final safeContext = contextLimit.clamp(4096, 262144);
+    final label = (modelDisplayName ?? '').trim().isNotEmpty
+        ? '${modelDisplayName!.trim()} (Tarkh USB-C)'
+        : 'Tarkh Phone Compute (USB-C)';
+    final doc = <String, dynamic>{
+      r'$schema': 'https://opencode.ai/config.json',
+      'provider': {
+        'tarkh-phone': {
+          'npm': '@ai-sdk/openai-compatible',
+          'name': 'Tarkh USB-C Compute',
+          'options': {
+            'baseURL': baseUrl,
+            'apiKey': apiKey,
+            'timeout': 300000,
+          },
+          'models': {
+            'quanta-local': {
+              'name': label,
+              'tool_call': true,
+              'limit': {
+                'context': safeContext,
+                'output': 16384,
+              },
+            },
+          },
+        },
+      },
+      'model': 'tarkh-phone/quanta-local',
+      'small_model': 'tarkh-phone/quanta-local',
+    };
+    return const JsonEncoder.withIndent('  ').convert(doc);
+  }
+
   bool get canBenchmarkContext =>
       _settings.useEmbedded || _servedModel?.isLlamaCpp == true;
   final List<ContextBenchResult> _contextResults = [];
@@ -1069,6 +1176,28 @@ class ChatViewModel extends ChangeNotifier {
   UiError? get uiError => _uiError;
   String? get engineError => _uiError?.message;
   CatalogModel? _lastFailedDownloadModel;
+  CatalogModel? _missingBundleModelForRepair;
+  CatalogModel? get missingBundleModelForRepair => _missingBundleModelForRepair;
+
+  /// Resolves the matching catalog bundle for an installed [local] model.
+  CatalogModel? catalogEntryForLocal(LocalModel local) =>
+      ModelCatalog.matchCatalogForLocal(local);
+
+  /// Returns all bundle companion files (PLE table, speculative drafter,
+  /// vision projector) missing from disk for [local].
+  List<BundleCompanionFile> missingCompanionsForLocal(LocalModel local) {
+    final entry = catalogEntryForLocal(local);
+    if (entry == null) return const [];
+    return entry.missingCompanions(_localFiles, lang: _settings.language);
+  }
+
+  /// Returns mandatory architectural companion files (e.g. `qwen4_ple.tarkh`)
+  /// missing from disk for [local]. Loading MUST be blocked until installed.
+  List<BundleCompanionFile> missingRequiredCompanionsForLocal(LocalModel local) {
+    final entry = catalogEntryForLocal(local);
+    if (entry == null) return const [];
+    return entry.missingRequiredCompanions(_localFiles, lang: _settings.language);
+  }
 
   void _setError(UiErrorKind kind, String message) {
     _uiError = UiError(kind: kind, message: message);
@@ -1140,6 +1269,7 @@ class ChatViewModel extends ChangeNotifier {
               'Connection denied for ${req.clientName}.',
               'Connexion refusée pour ${req.clientName}.',
             );
+      _syncKeepAwake();
       _notify();
       return ok;
     } on Exception catch (error) {
@@ -1160,6 +1290,7 @@ class ChatViewModel extends ChangeNotifier {
     } on Exception catch (error) {
       _setError(UiErrorKind.share, _message(error));
     }
+    _syncKeepAwake();
     _notify();
   }
 
@@ -1176,6 +1307,7 @@ class ChatViewModel extends ChangeNotifier {
     } on Exception catch (error) {
       _setError(UiErrorKind.share, _message(error));
     }
+    _syncKeepAwake();
     _notify();
   }
   List<ServedModel> _remoteModels = const [];
@@ -1471,6 +1603,7 @@ class ChatViewModel extends ChangeNotifier {
         onRemoteShutdown: _handleRemoteShutdownEvent,
         onBridgeChanged: (status) {
           _remoteBridge = status;
+          _syncKeepAwake();
           _notify();
         },
         onDeepLink: (uri) {
@@ -1501,14 +1634,18 @@ class ChatViewModel extends ChangeNotifier {
         }
         _notify();
       });
+      NativeEngine.setConfirmStopServerListener(requestStopServerConfirmation);
       _native.onAppResumed(() {
         unawaited(reconcileDownloadState());
+        unawaited(bridgeStatus().catchError((Object _) => _remoteBridge));
+        _syncKeepAwake();
       });
       if (!NativeEngine.isAndroid) {
         _native.onContinuityEvents(
           onRemoteShutdown: _handleRemoteShutdownEvent,
           onBridgeChanged: (status) {
             _remoteBridge = status;
+            _syncKeepAwake();
             _notify();
           },
           onDeepLink: (uri) {
@@ -1886,18 +2023,21 @@ class ChatViewModel extends ChangeNotifier {
 
   Future<RemoteBridgeStatus> bridgeStatus() async {
     _remoteBridge = await _native.bridgeStatus();
+    _syncKeepAwake();
     _notify();
     return _remoteBridge;
   }
 
   Future<RemoteBridgeStatus> setWifiBridge(bool enabled) async {
     _remoteBridge = await _native.setWifiBridge(enabled);
+    _syncKeepAwake();
     _notify();
     return _remoteBridge;
   }
 
   Future<RemoteBridgeStatus> setBluetoothBridge(bool enabled) async {
     _remoteBridge = await _native.setBluetoothBridge(enabled);
+    _syncKeepAwake();
     _notify();
     return _remoteBridge;
   }
@@ -2238,8 +2378,53 @@ class ChatViewModel extends ChangeNotifier {
     return false;
   }
 
-  /// Handle incoming `tarkh://pair?...` or `tarkh://handoff?...` deep links.
+  /// Approves a pending local USB-C pairing request directly from a scanned
+  /// `tarkh://approve?id=<request_id>&code=<6-digit>` QR code (works even if
+  /// the inline banner was not visible yet while the camera scanner was open).
+  Future<bool> approvePairingQr(TarkhPairingApproval approval) async {
+    if (!_nativeAvailable) return false;
+    final matchingPending = _pendingPairingRequest;
+    if (matchingPending != null &&
+        matchingPending.requestId == approval.requestId) {
+      _pairingExpiryTimer?.cancel();
+      _pairingExpiryTimer = null;
+      _pendingPairingRequest = null;
+    }
+    try {
+      final ok = await _native.respondPairingRequest(
+        requestId: approval.requestId,
+        approved: true,
+        code: approval.code,
+      );
+      _remoteBridge = await _native.bridgeStatus();
+      final label = approval.clientName ??
+          matchingPending?.clientName ??
+          _t('PC', 'PC');
+      _continuityNotice = ok
+          ? _t(
+              'Paired with $label via QR.',
+              'Appairé avec $label par QR code.',
+            )
+          : _t(
+              'QR pairing code expired or invalid. Generate a fresh QR on your PC.',
+              'QR code expiré ou invalide. Générez un nouveau QR sur votre PC.',
+            );
+      _syncKeepAwake();
+      _notify();
+      return ok;
+    } on Exception catch (error) {
+      _setError(UiErrorKind.share, _message(error));
+      _notify();
+      return false;
+    }
+  }
+
+  /// Handle incoming `tarkh://approve?...`, `tarkh://pair?...`, or `tarkh://handoff?...` deep links.
   Future<bool> handleDeepLink(String rawUri) async {
+    final approval = TarkhPairingApproval.tryParse(rawUri);
+    if (approval != null) {
+      return approvePairingQr(approval);
+    }
     final parsed = TarkhPeerPairing.tryParse(rawUri);
     if (parsed == null) return false;
     final peerId = parsed.wifiEndpoint ??
@@ -2354,6 +2539,8 @@ class ChatViewModel extends ChangeNotifier {
         final incoming = decoded['messages'];
         if (incoming is List && incoming.isNotEmpty) {
           stopGeneration();
+          _editingMessageIndex = null;
+          _preEditAttachments = null;
           _attachments.clear();
           _messages.clear();
           _history.clear();
@@ -2628,8 +2815,9 @@ class ChatViewModel extends ChangeNotifier {
   }
 
   Future<BundleDownloadResult?> downloadCatalogBundle(
-    CatalogModel model,
-  ) async {
+    CatalogModel model, {
+    bool companionsOnly = false,
+  }) async {
     if (!_nativeAvailable || !model.supportsDirectDownload) {
       await openUrl(model.downloadUrl);
       return null;
@@ -2639,12 +2827,25 @@ class ChatViewModel extends ChangeNotifier {
 
     // Strictly idempotent 1-click install / upgrade: skip any base or companion
     // file already present & complete locally so we NEVER overwrite or re-download!
-    final files = model.missingBundleFiles(
-      _localFiles,
-      lang: _settings.language,
-    );
+    final files = companionsOnly
+        ? [
+            for (final c in model.missingCompanions(
+              _localFiles,
+              lang: _settings.language,
+            ))
+              (
+                fileName: c.fileName,
+                url: c.downloadUrl,
+                expectedBytes: c.estimatedBytes,
+              ),
+          ]
+        : model.missingBundleFiles(
+            _localFiles,
+            lang: _settings.language,
+          );
     if (files.isEmpty) {
       _lastFailedDownloadModel = null;
+      _missingBundleModelForRepair = null;
       return (ok: true, downloadedCount: 0, totalBytes: 0);
     }
     final remainingEstimatedBytes = files.fold<int>(
@@ -2701,6 +2902,7 @@ class ChatViewModel extends ChangeNotifier {
         if (stats != null) _storageStats = stats;
       } catch (_) {}
       _lastFailedDownloadModel = null;
+      _missingBundleModelForRepair = null;
       return res;
     } on PlatformException catch (error) {
       await _native.consumeTerminalDownloadState().catchError((Object _) => null);
@@ -2843,6 +3045,33 @@ class ChatViewModel extends ChangeNotifier {
     final turn = ++_engineEpoch;
     stopGeneration();
     _skippedAutoReloadModel = null;
+    _missingBundleModelForRepair = null;
+
+    // Hard architectural companion guard: NEVER boot a Qwen4 .tarkh model
+    // without its mandatory qwen4_ple.tarkh (5.07 GB) companion, otherwise the
+    // model silently degrades into incoherent output loops.
+    final missingReq = missingRequiredCompanionsForLocal(model);
+    if (missingReq.isNotEmpty) {
+      final repairCatalog = catalogEntryForLocal(model);
+      final missingNames = missingReq
+          .map((c) => '${c.fileName} (${c.sizeLabelFor(_settings.language)})')
+          .join(', ');
+      _localModel = model;
+      _lastAttemptedModel = model;
+      _missingBundleModelForRepair = repairCatalog;
+      _lastFailedDownloadModel = repairCatalog;
+      _connectionState = EngineConnectionState.offline;
+      _setError(
+        UiErrorKind.download,
+        _t(
+          'Missing required companion file: $missingNames. Tap "Download missing files" to complete the pack (existing files are kept).',
+          'Fichier compagnon obligatoire manquant : $missingNames. Appuyez sur « Télécharger les fichiers manquants » pour compléter le pack (sans écraser les fichiers existants).',
+        ),
+      );
+      _notify();
+      return;
+    }
+
     _localModel = model;
     _lastAttemptedModel = model;
     _nativeSession = null;
@@ -2945,6 +3174,13 @@ class ChatViewModel extends ChangeNotifier {
           unawaited(_prefsStore.saveLastLoadedModelId(model.id));
           unawaited(_prefsStore.saveModelLastUsed(_modelLastUsedMs));
           unawaited(bridgeStatus().catchError((Object _) => _remoteBridge));
+          unawaited(
+            NativeEngine.consumeConfirmStopServer()
+                .then((pending) {
+                  if (pending) requestStopServerConfirmation();
+                })
+                .catchError((Object _) {}),
+          );
           return;
         } on Exception {
           if (DateTime.now().isAfter(deadline)) {
@@ -2966,9 +3202,7 @@ class ChatViewModel extends ChangeNotifier {
     } finally {
       if (turn == _engineEpoch) {
         _isLoading = false;
-        if (_nativeAvailable && !_isGenerating && !_isBenchmarking) {
-          unawaited(_native.keepAwake(false).catchError((Object _) {}));
-        }
+        _syncKeepAwake();
         _notify();
         unawaited(refreshMemory());
       }
@@ -2992,6 +3226,10 @@ class ChatViewModel extends ChangeNotifier {
     _remoteBridge = _clearActiveBridgeFlags(_remoteBridge);
     _connectionState = EngineConnectionState.idle;
     try {
+      if (_oledServerLock) {
+        _oledServerLock = false;
+        unawaited(NativeEngine.setOledServerLock(false).catchError((Object _) {}));
+      }
       await _native.stop();
       if (_nativeAvailable) {
         _remoteBridge = await _native.bridgeStatus();
@@ -2999,6 +3237,7 @@ class ChatViewModel extends ChangeNotifier {
     } on Exception catch (error) {
       _setError(UiErrorKind.general, _message(error));
     }
+    _syncKeepAwake();
     _notify();
     await refreshMemory();
   }
@@ -3047,8 +3286,9 @@ class ChatViewModel extends ChangeNotifier {
   Future<void> retryLastEngineAction() => retryCurrentError();
 
   void dismissEngineError() {
-    if (_uiError == null) return;
+    if (_uiError == null && _missingBundleModelForRepair == null) return;
     _uiError = null;
+    _missingBundleModelForRepair = null;
     _notify();
   }
 
@@ -3169,6 +3409,8 @@ class ChatViewModel extends ChangeNotifier {
     _messages.clear();
     _history.clear();
     _attachments.clear();
+    _editingMessageIndex = null;
+    _preEditAttachments = null;
     _chatId = null;
     _notify();
   }
@@ -3200,22 +3442,15 @@ class ChatViewModel extends ChangeNotifier {
     return await _archive?.list() ?? const [];
   }
 
-  Future<void> openChat(String id) async {
-    await _pendingArchive;
-    final saved = await _archive?.open(id);
-    if (saved == null || _disposed) return;
-    clearChat();
-    _chatId = id;
-    _messages.addAll(saved);
-    for (final message in saved) {
-      final sequence = int.tryParse(message.id.split('-').last) ?? 0;
-      if (sequence > _idCounter) _idCounter = sequence;
-    }
+  List<Map<String, dynamic>> _rebuildHistoryFromMessages(
+    List<ChatMessage> source,
+  ) {
+    final rebuilt = <Map<String, dynamic>>[];
     ChatMessage? user;
-    for (final message in saved) {
+    for (final message in source) {
       if (message.isCompacted && message.inContext) {
-        _history.add({'role': 'user', 'content': message.text});
-        _history.add({
+        rebuilt.add({'role': 'user', 'content': message.text});
+        rebuilt.add({
           'role': 'assistant',
           'content': _t(
             'Compacted context retained. Continuing seamlessly.',
@@ -3234,7 +3469,7 @@ class ChatViewModel extends ChangeNotifier {
                 userPrompt: user.text,
                 results: message.webSources,
                 language: _settings.language,
-                hasHistory: _history.isNotEmpty,
+                hasHistory: rebuilt.isNotEmpty,
               )
             : user.text;
         final request = buildChatRequest(
@@ -3242,13 +3477,28 @@ class ChatViewModel extends ChangeNotifier {
           text: effectiveUserText,
           attachments: user.attachments,
         );
-        _history.add(
+        rebuilt.add(
           (request['messages'] as List).last as Map<String, dynamic>,
         );
-        _history.add({'role': 'assistant', 'content': message.text});
+        rebuilt.add({'role': 'assistant', 'content': message.text});
         user = null;
       }
     }
+    return rebuilt;
+  }
+
+  Future<void> openChat(String id) async {
+    await _pendingArchive;
+    final saved = await _archive?.open(id);
+    if (saved == null || _disposed) return;
+    clearChat();
+    _chatId = id;
+    _messages.addAll(saved);
+    for (final message in saved) {
+      final sequence = int.tryParse(message.id.split('-').last) ?? 0;
+      if (sequence > _idCounter) _idCounter = sequence;
+    }
+    _history.addAll(_rebuildHistoryFromMessages(saved));
     _notify();
   }
 
@@ -3330,9 +3580,7 @@ class ChatViewModel extends ChangeNotifier {
     _webSearchStatus = null;
     if (_isGenerating) {
       _isGenerating = false;
-      if (_nativeAvailable && !_isLoading && !_isBenchmarking) {
-        unawaited(_native.keepAwake(false).catchError((Object _) {}));
-      }
+      _syncKeepAwake();
       if (_messages.isNotEmpty && _messages.last.isStreaming) {
         final partial = _messages.last.text;
         final hasPartial = partial.trim().isNotEmpty;
@@ -3889,6 +4137,12 @@ class ChatViewModel extends ChangeNotifier {
     final request = requestSettings;
 
     final sentAttachments = List<QuantaAttachment>.from(_attachments);
+    final editIdx = _editingMessageIndex;
+    final hasValidEdit =
+        editIdx != null && editIdx >= 0 && editIdx < _messages.length;
+    final effectiveHistoryForValidation = hasValidEdit
+        ? _rebuildHistoryFromMessages(_messages.sublist(0, editIdx))
+        : _history;
     try {
       if (!effectiveVisionActive &&
           sentAttachments.any((file) => file.isImage)) {
@@ -3909,7 +4163,7 @@ class ChatViewModel extends ChangeNotifier {
         settings: request,
         text: promptText,
         attachments: sentAttachments,
-        history: _history,
+        history: effectiveHistoryForValidation,
         stream: true,
         capabilities: _caps,
         disableThink: disableThink,
@@ -3926,6 +4180,20 @@ class ChatViewModel extends ChangeNotifier {
       );
       _notify();
       return false;
+    }
+
+    // Commit non-destructive edit atomically right before appending the new turn,
+    // so `_messages` never becomes empty (never bounces back to the welcome screen!).
+    if (hasValidEdit) {
+      _editingMessageIndex = null;
+      _preEditAttachments = null;
+      _messages.removeRange(editIdx, _messages.length);
+      _history
+        ..clear()
+        ..addAll(effectiveHistoryForValidation);
+    } else if (_editingMessageIndex != null) {
+      _editingMessageIndex = null;
+      _preEditAttachments = null;
     }
 
     // Conversation Auto-Compaction: automatically compact older turns before
@@ -4254,9 +4522,7 @@ class ChatViewModel extends ChangeNotifier {
         _isSearchingWeb = false;
         _webSearchStatus = null;
         _isGenerating = false;
-        if (_nativeAvailable && !_isLoading && !_isBenchmarking) {
-          unawaited(_native.keepAwake(false).catchError((Object _) {}));
-        }
+        _syncKeepAwake();
         _archiveConversation();
         _notify();
         if (_settings.useEmbedded) unawaited(refreshModel());
@@ -4540,9 +4806,7 @@ class ChatViewModel extends ChangeNotifier {
         _isSearchingWeb = false;
         _webSearchStatus = null;
         _isGenerating = false;
-        if (_nativeAvailable && !_isLoading && !_isBenchmarking) {
-          unawaited(_native.keepAwake(false).catchError((Object _) {}));
-        }
+        _syncKeepAwake();
         _archiveConversation();
         _notify();
         if (_settings.useEmbedded) unawaited(refreshModel());
@@ -4550,6 +4814,18 @@ class ChatViewModel extends ChangeNotifier {
     }
     return true;
   }
+
+  int? _editingMessageIndex;
+  List<QuantaAttachment>? _preEditAttachments;
+
+  int? get editingMessageIndex => _editingMessageIndex;
+  bool get isEditingMessage => _editingMessageIndex != null;
+  ChatMessage? get editingMessage =>
+      (_editingMessageIndex != null &&
+          _editingMessageIndex! >= 0 &&
+          _editingMessageIndex! < _messages.length)
+      ? _messages[_editingMessageIndex!]
+      : null;
 
   bool get canRegenerate =>
       canSend &&
@@ -4560,20 +4836,48 @@ class ChatViewModel extends ChangeNotifier {
 
   bool get canEditLastUser => canRegenerate;
 
-  /// Pops the last user + assistant exchange and returns the user text to edit in the composer.
-  String? prepareEditLastUser() {
-    if (!canEditLastUser) return null;
-    final lastAssistant = _messages.removeLast();
-    final lastUser = _messages.removeLast();
-    if (lastAssistant.inContext && _history.length >= 2) {
-      _history.removeRange(_history.length - 2, _history.length);
+  bool canEditUserMessageAt(int index) =>
+      canSend &&
+      !_isGenerating &&
+      index >= 0 &&
+      index < _messages.length &&
+      _messages[index].role == ChatRole.user &&
+      !_messages[index].isCompacted;
+
+  /// Enters non-destructive edit mode for any user message without removing
+  /// messages from the transcript (prevents bouncing back to the home screen
+  /// when editing the first message, and preserves the chat if canceled).
+  String? startEditingUserMessage(int index) {
+    if (!canEditUserMessageAt(index)) return null;
+    if (_editingMessageIndex == null) {
+      _preEditAttachments = List<QuantaAttachment>.from(_attachments);
     }
+    final target = _messages[index];
+    _editingMessageIndex = index;
     _attachments
       ..clear()
-      ..addAll(lastUser.attachments);
-    _archiveConversation();
+      ..addAll(target.attachments);
     _notify();
-    return lastUser.text;
+    return target.text;
+  }
+
+  void cancelEditingMessage() {
+    if (_editingMessageIndex == null) return;
+    _editingMessageIndex = null;
+    if (_preEditAttachments != null) {
+      _attachments
+        ..clear()
+        ..addAll(_preEditAttachments!);
+      _preEditAttachments = null;
+    }
+    _notify();
+  }
+
+  /// Backward-compatible helper that opens non-destructive edit mode for the
+  /// last user prompt.
+  String? prepareEditLastUser() {
+    if (!canEditLastUser) return null;
+    return startEditingUserMessage(_messages.length - 2);
   }
 
   Future<bool> regenerateLast({
@@ -4732,9 +5036,7 @@ class ChatViewModel extends ChangeNotifier {
         _contextBenchClient = null;
         _benchmarkingSpan = null;
         _isBenchmarking = false;
-        if (_nativeAvailable && !_isLoading && !_isGenerating) {
-          unawaited(_native.keepAwake(false).catchError((Object _) {}));
-        }
+        _syncKeepAwake();
         _notify();
         if (_settings.useEmbedded) unawaited(refreshModel());
       }
@@ -4866,12 +5168,17 @@ class ChatViewModel extends ChangeNotifier {
     _contextBenchClient?.close();
     _contextBenchClient = null;
     if (_nativeAvailable || NativeEngine.isAndroid) {
+      NativeEngine.setConfirmStopServerListener(null);
       _native.onImportProgress(null);
       _native.onBundleDownloadProgress(null);
       _native.onAppResumed(null);
       _native.onContinuityEvents();
     }
     if (_nativeAvailable) {
+      if (_oledServerLock) {
+        _oledServerLock = false;
+        unawaited(NativeEngine.setOledServerLock(false).catchError((Object _) {}));
+      }
       unawaited(_native.keepAwake(false).catchError((Object _) {}));
       unawaited(_native.stop().catchError((Object _) {}));
     }

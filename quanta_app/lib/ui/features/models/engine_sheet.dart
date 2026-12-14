@@ -16,6 +16,7 @@ import '../../widgets/tarkh_toast.dart';
 import '../chat/chat_view_model.dart';
 import 'model_library_sheet.dart';
 import 'qr_scan_page.dart';
+import 'server_guard.dart';
 
 /// Top-level tabs of Tarkh's unified Swiss-Monochrome AI Engine Hub.
 enum EngineHubTab { models, share, advanced }
@@ -1068,7 +1069,16 @@ class _EngineSheetState extends State<EngineSheet> {
                       tooltip: _vm.isLoading
                           ? context.tr('Cancel loading', 'Annuler le chargement')
                           : context.tr('Unload model', 'Décharger le modèle'),
-                      onPressed: _vm.unloadModel,
+                      onPressed: () async {
+                        if (!_vm.isLoading && _vm.hasActiveServerToProtect) {
+                          final confirmed = await confirmStopServerDialog(
+                            context,
+                            _vm,
+                          );
+                          if (!confirmed) return;
+                        }
+                        await _vm.unloadModel();
+                      },
                       icon: const Icon(Icons.stop_circle_outlined),
                     ),
                   ],
@@ -1739,6 +1749,9 @@ class _EngineSheetState extends State<EngineSheet> {
     final hasPendingKey =
         _pendingRotatedKey != null && _pendingRotatedKey != session.key;
     final adbCmd = 'adb -d forward tcp:8080 tcp:$usbPort';
+    final pairOpenCodeCmd = usbPort == 8080
+        ? 'python3 tarkh-bridge.py --usb --pair-opencode'
+        : 'python3 tarkh-bridge.py --usb --phone-port $usbPort --pair-opencode';
     final usbWatchCmd =
         'python3 bin/tarkh-bridge.py --usb --phone-port $usbPort --port 8080';
     const localWebUiUrl = 'http://127.0.0.1:8080/';
@@ -1934,10 +1947,65 @@ class _EngineSheetState extends State<EngineSheet> {
                 const SizedBox(height: 6),
                 Text(
                   context.tr(
-                    'Plug USB-C and open Tarkh Desktop. Tap Allow on the 6-digit pairing prompt to issue a dedicated per-PC token.',
-                    'Branchez le câble USB-C et ouvrez Tarkh Desktop. Touchez Autoriser sur le code à 6 chiffres pour délivrer un jeton dédié par PC.',
+                    'Plug USB-C and open Tarkh Desktop or run the 1-line OpenCode auto-pair command. Tap Allow on the 6-digit prompt to issue a dedicated per-PC token.',
+                    'Branchez le câble USB-C et ouvrez Tarkh Desktop ou lancez la commande d’appairage OpenCode. Touchez Autoriser sur le code à 6 chiffres pour délivrer un jeton dédié par PC.',
                   ),
                   style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile.adaptive(
+                  key: const Key('engine_keep_awake_switch'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  value: _vm.keepScreenAwakeForServer,
+                  onChanged: (v) => _vm.setKeepScreenAwakeForServer(v),
+                  title: Text(
+                    context.tr(
+                      'Keep screen awake (full speed)',
+                      'Garder l’écran actif (pleine vitesse)',
+                    ),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    context.tr(
+                      'Prevents Android from throttling big CPU cores while serving USB-C / OpenCode.',
+                      'Empêche Android de brider les gros cœurs CPU pendant le partage USB-C / OpenCode.',
+                    ),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SelectableText(
+                  pairOpenCodeCmd,
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.tonalIcon(
+                      key: const Key('host_copy_opencode_pair_cmd'),
+                      onPressed: () => _copySnack(
+                        context.tr('OpenCode auto-pair', 'Appairage OpenCode'),
+                        pairOpenCodeCmd,
+                      ),
+                      icon: const Icon(Icons.terminal_rounded, size: 16),
+                      label: Text(
+                        context.tr(
+                          'Copy OpenCode auto-pair',
+                          'Copier appairage OpenCode',
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 if (bridge.pairedClients.isNotEmpty) ...[
                   const SizedBox(height: 8),
@@ -2433,7 +2501,12 @@ class _EngineSheetState extends State<EngineSheet> {
                   label: const Text('OpenCode JSON'),
                   onPressed: () => _copySnack(
                     'OpenCode JSON',
-                    '{\n  "provider": {\n    "tarkh-phone": {\n      "npm": "@ai-sdk/openai-compatible",\n      "options": { "baseURL": "$activeEndpoint", "apiKey": "$key" },\n      "models": { "quanta-local": { "name": "Tarkh Phone Compute", "tool_call": true } }\n    }\n  }\n}',
+                    ChatViewModel.buildOpenCodeConfigJson(
+                      baseUrl: activeEndpoint,
+                      apiKey: key,
+                      modelDisplayName: _vm.announcedModel,
+                      contextLimit: _vm.loadedContextSize ?? 131072,
+                    ),
                   ),
                 ),
                 ActionChip(
@@ -3856,7 +3929,16 @@ class _EngineSheetState extends State<EngineSheet> {
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton.icon(
-                  onPressed: _vm.unloadModel,
+                  onPressed: () async {
+                    if (!_vm.isLoading && _vm.hasActiveServerToProtect) {
+                      final confirmed = await confirmStopServerDialog(
+                        context,
+                        _vm,
+                      );
+                      if (!confirmed) return;
+                    }
+                    await _vm.unloadModel();
+                  },
                   icon: const Icon(Icons.memory_outlined),
                   label: Text(
                     context.tr('Free model memory', 'Libérer la RAM du modèle'),
@@ -3894,6 +3976,26 @@ class _EngineSheetState extends State<EngineSheet> {
         ? context.tr('USB Folder', 'Dossier USB')
         : context.tr('App Storage', 'Stockage App');
     final pathCap = file.pathCaption;
+    final missingComps = _vm.missingCompanionsForLocal(file);
+    final missingReq = _vm.missingRequiredCompanionsForLocal(file);
+    final repairCat = _vm.catalogEntryForLocal(file);
+    final hasRepairableMissing =
+        missingComps.isNotEmpty &&
+        repairCat != null &&
+        repairCat.supportsDirectDownload;
+    final missingTotalGb = missingComps.fold<double>(
+      0.0,
+      (sum, c) => sum + c.sizeGb,
+    );
+    final missingSizeLabel = missingTotalGb < 1.0
+        ? _vm.settings.language.text(
+            '${(missingTotalGb * 1000).round()} MB',
+            '${(missingTotalGb * 1000).round()} Mo',
+          )
+        : _vm.settings.language.text(
+            '${missingTotalGb.toStringAsFixed(2)} GB',
+            '${missingTotalGb.toStringAsFixed(2)} Go',
+          );
 
     return ModelTierCardShell(
       key: Key('installed_card_${file.id}'),
@@ -3976,7 +4078,67 @@ class _EngineSheetState extends State<EngineSheet> {
                           ),
                         ),
                       ),
-                    if (_vm.visionCompanionForModel(file) != null)
+                    if (hasRepairableMissing)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              missingReq.isNotEmpty
+                                  ? context.tr(
+                                      'Required file missing: ${missingReq.map((c) => c.fileName).join(', ')}',
+                                      'Fichier obligatoire manquant : ${missingReq.map((c) => c.fileName).join(', ')}',
+                                    )
+                                  : context.tr(
+                                      'Missing pack files: ${missingComps.map((c) => c.label(_vm.settings.language)).join(', ')}',
+                                      'Fichiers du pack manquants : ${missingComps.map((c) => c.label(_vm.settings.language)).join(', ')}',
+                                    ),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: missingReq.isNotEmpty
+                                    ? scheme.error
+                                    : (qc?.warnBright ?? scheme.primary),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            ActionChip(
+                              key: Key('repair_missing_companions_${file.id}'),
+                              visualDensity: VisualDensity.compact,
+                              avatar: Icon(
+                                Icons.download_for_offline_outlined,
+                                size: 16,
+                                color: missingReq.isNotEmpty
+                                    ? scheme.error
+                                    : scheme.primary,
+                              ),
+                              label: Text(
+                                context.tr(
+                                  'Download missing files ($missingSizeLabel)',
+                                  'Télécharger les fichiers manquants ($missingSizeLabel)',
+                                ),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              onPressed: busy || _vm.isDownloadingBundle
+                                  ? null
+                                  : () => unawaited(
+                                      _vm.downloadCatalogBundle(
+                                        repairCat,
+                                        companionsOnly: true,
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (_vm.visionCompanionForModel(file) != null)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
                         child: Builder(
@@ -4034,6 +4196,10 @@ class _EngineSheetState extends State<EngineSheet> {
                       switch (action) {
                         case 'info':
                           _showBundleInfo(file, paired);
+                        case 'repair_bundle':
+                          if (repairCat != null) {
+                            unawaited(_downloadCatalogBundle(repairCat));
+                          }
                         case 'download_vision':
                           unawaited(_vm.downloadVisionModule(forModel: file));
                         case 'vision':
@@ -4056,6 +4222,17 @@ class _EngineSheetState extends State<EngineSheet> {
                           ),
                         ),
                       ),
+                      if (hasRepairableMissing)
+                        PopupMenuItem(
+                          value: 'repair_bundle',
+                          enabled: !_vm.isDownloadingBundle,
+                          child: Text(
+                            context.tr(
+                              'Download missing files ($missingSizeLabel)',
+                              'Télécharger les fichiers manquants ($missingSizeLabel)',
+                            ),
+                          ),
+                        ),
                       if (_vm.visionCompanionForModel(file) != null)
                         PopupMenuItem(
                           value: 'download_vision',

@@ -78,27 +78,31 @@
 
 ---
 
-## Live Screenshots Gallery (v2.0)
+## Live Screenshots Gallery (v2.1)
 
 <table>
   <tr>
-    <td align="center" width="33%">
-      <img src="docs/assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android Live Workspace (English)" /><br/>
+    <td align="center" width="25%">
+      <img src="docs/assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.1 Android Live Workspace (English)" /><br/>
       <sub><b>Mobile Live (English)</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android Live Workspace (Français)" /><br/>
+    <td align="center" width="25%">
+      <img src="docs/assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.1 Android Live Workspace (Français)" /><br/>
       <sub><b>Mobile Live (Français)</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="docs/assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android Live Workspace (简体中文)" /><br/>
+    <td align="center" width="25%">
+      <img src="docs/assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.1 Android Live Workspace (简体中文)" /><br/>
       <sub><b>Mobile Live (简体中文)</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/screenshots/mobile-share-usbc-v21.png" width="100%" alt="Tarkh v2.1 USB-C & OpenCode Pairing" /><br/>
+      <sub><b>USB-C & OpenCode 1-Tap</b></sub>
     </td>
   </tr>
   <tr>
-    <td align="center" colspan="3">
-      <img src="docs/assets/screenshots/desktop-live.png" width="92%" alt="Tarkh Desktop v2.0 Live Workspace & Diagnostic Cockpit" /><br/>
-      <sub><b>Tarkh Desktop v2.0 (Pure Rust · 1.7 MiB · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI — To Be Announced (TBA)</i></sub>
+    <td align="center" colspan="4">
+      <img src="docs/assets/screenshots/desktop-live.png" width="92%" alt="Tarkh Desktop v2.1 Live Workspace & Diagnostic Cockpit" /><br/>
+      <sub><b>Tarkh Desktop v2.1 (Pure Rust · 1.7 MiB · Linux / macOS / Windows / Pi 5)</b> · <i>Zero-copy-paste QR pairing + 1-command <code>--pair-pi</code> (~700 tok) / <code>--pair-opencode</code> + <code>quanta_core --doctor</code> — <a href="docs/USB-COMPUTE-SERVER.md">Step-by-step Pi, QR &amp; OpenCode guide</a></i></sub>
     </td>
   </tr>
 </table>

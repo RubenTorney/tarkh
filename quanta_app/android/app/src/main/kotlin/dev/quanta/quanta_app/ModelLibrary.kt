@@ -520,7 +520,7 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
             it.extension.equals("tarkh", true)
         }.map {
             val lower = it.name.lowercase()
-            val isPleTable = lower.contains("_ple.") || lower.contains("-ple.") || lower.startsWith("ple_") || lower.startsWith("ple-")
+            val isPleTable = lower.contains("_ple.") || lower.contains("-ple.") || lower.contains("_ple_") || lower.contains("-ple-") || lower.startsWith("ple_") || lower.startsWith("ple-")
             Entry(it, listOf(it), projector = false, companion = isPleTable, source = source)
         }
         val partsByModel = ggufFiles.mapNotNull { file -> shard.matchEntire(file.name)?.let { it to file } }

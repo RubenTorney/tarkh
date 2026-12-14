@@ -67,8 +67,8 @@
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="مساحة عمل Tarkh v2.0 الحية على Android (English)" /><br/>
-      <sub dir="rtl"><b>الهاتف المباشر (English)</b></sub>
+      <img src="../../assets/screenshots/mobile-ar-live.png" width="100%" alt="مساحة عمل Tarkh v2.0 الحية على Android (English)" /><br/>
+      <sub dir="rtl"><b>الهاتف المباشر (العربية (RTL))</b></sub>
     </td>
     <td align="center" width="33%">
       <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="مساحة عمل Tarkh v2.0 الحية على Android (Français)" /><br/>

@@ -76,13 +76,28 @@ Funciona 100% offline (trenes, vuelos, redes Wi-Fi restringidas) con consumo mí
 
 ## 4. Conectar agentes de programación (`OpenCode`, `Claude Code`, `Cline / Roo`)
 
-> **Consejo:** Abre **Modelos → Conectar PC (USB-C)** en tu móvil (o **Servidor e IDE** en Tarkh Desktop) para copiar configuraciones listas en 1 toque. Para sesiones largas de escritorio, revisa [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) (carga bypass USB-C al 80% + pantalla apagada).
+> **Consejo de velocidad máxima:** Mantén **Mantener pantalla activa (máx. velocidad)** activado en **Conectar PC (USB-C)** con brillo mínimo y carga bypass al 80% ([docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)) para que Android no limite los núcleos grandes de CPU.
+
+### Pi Coding Agent en 1 comando (el más rápido en móvil · prompt `~1.3K`)
+```bash
+npm install -g @earendil-works/pi-coding-agent
+python3 bin/tarkh-bridge.py --usb --pair-pi
+pi --offline --no-skills --no-mcp
+```
+*(Solo 4 herramientas — `read`, `write`, `edit`, `bash` — y cero solicitudes ocultas de título que expulsen la caché KV.)*
+
+### OpenCode en 1 comando (emparejamiento automático)
+```bash
+python3 bin/tarkh-bridge.py --usb --pair-opencode
+```
+*(Abre el túnel `adb forward`, muestra el código de 6 dígitos en el móvil y escribe `~/.config/opencode/opencode.json` con `chmod 600` automáticamente.)*
 
 ### OpenCode (`~/.config/opencode/opencode.json`)
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "tarkh-phone/quanta-local",
+  "small_model": "tarkh-phone/quanta-local",
   "provider": {
     "tarkh-phone": {
       "npm": "@ai-sdk/openai-compatible",

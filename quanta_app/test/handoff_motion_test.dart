@@ -494,8 +494,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(native.handoffActive, isFalse);
 
-    // Tap Host dock power button -> unloads model AND clears Host dock cleanly (P0-7!)
+    // Tap Host dock power button -> asks confirmation before stopping the server!
     await tester.tap(find.byIcon(Icons.power_settings_new_rounded));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('confirm_stop_server_dialog')), findsOneWidget);
+    expect(native.stopped, isFalse);
+    await tester.tap(find.byKey(const Key('confirm_stop_server_confirm_btn')));
     await tester.pumpAndSettle();
     expect(native.stopped, isTrue);
     expect(vm.deviceRole, TarkhDeviceRole.local);

@@ -5,7 +5,7 @@
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android 中文實機工作區" /><br/>
+      <img src="../../assets/screenshots/mobile-zh-tw-live.png" width="100%" alt="Tarkh v2.0 Android 中文實機工作區" /><br/>
       <sub><b>行動端工作區（中文）</b></sub>
     </td>
     <td align="center" width="33%">
@@ -99,5 +99,5 @@ Tarkh v2.0 堅持 **零參數開關體驗**：**`TARKH-MFlashKV-Edge v2`**（`Bl
 ## 4. 疑難排解與進階技巧
 
 - **於 12 GB 手機為 `Qwen4-35B-A3B` 騰出最大可用 RAM**：載入前開啟 **模型 → 進階 → 手機記憶體**，點擊 **清理背景 RAM**（亦可選開 **飛航模式**）。
-- **進行數小時桌面開發工作階段？** 請參閱 [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)（拆保護殼、80% USB-C 旁路充電、關閉螢幕、小型桌面立架／風扇），輕鬆維持電池溫度遠低於 `39.5 °C`。
+- **進行數小時桌面開發工作階段？** 請參閱 [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)（拆保護殼、80% USB-C 旁路充電、深色 OLED 最低亮度並開啟**保持螢幕常亮（全速）**、小型桌面立架／風扇），輕鬆維持電池溫度遠低於 `39.5 °C`。
 - **對話中手機升溫？** 直接點擊對話內溫控橫幅的 **切換至省電**，無需重啟引擎即可平穩降溫。

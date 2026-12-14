@@ -43,6 +43,12 @@ struct CalibrationReport {
     int efficiency_knee_duty_pct = 100;
     std::vector<EfficiencyPoint> efficiency_curve;
     std::string recommend_power_mode = "max";
+    // Hardware Doctor recommendations (auto compute mode + RAM-matched v2.1 model tier)
+    std::string recommend_compute_mode = "cpu";
+    std::string recommend_model_tier = "M";
+    std::string recommend_primary_model = "Qwen4-35B-A3B-Tarkh-v2-M.tarkh";
+    std::string recommend_fast_model = "MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh";
+    std::string doctor_verdict;
 };
 
 inline void read_meminfo_mib(uint64_t & total_mib, uint64_t & avail_mib) {
@@ -271,11 +277,50 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
         rep.recommend_kv_hot = 4096;
     }
 
+    // 4) Hardware Doctor verdict: CPU vs Hybrid Vulkan + RAM-matched Tarkh v2.1 model tier
+    rep.recommend_compute_mode = rep.recommend_gpu_prefill ? "hybrid" : "cpu";
+    const uint64_t total_gib_approx = (rep.mem_total_mib + 512ULL) / 1024ULL;
+    if (rep.mem_total_mib >= 20000ULL && rep.mem_avail_mib >= 14500ULL) {
+        rep.recommend_model_tier = "XL";
+        rep.recommend_primary_model = "Qwen4-35B-A3B-Tarkh-v2-XL.tarkh";
+        rep.recommend_fast_model = "MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh";
+    } else if (rep.mem_total_mib >= 14500ULL && rep.mem_avail_mib >= 10500ULL) {
+        rep.recommend_model_tier = "L";
+        rep.recommend_primary_model = "Qwen4-35B-A3B-Tarkh-v2-L.tarkh";
+        rep.recommend_fast_model = "MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh";
+    } else if (rep.mem_total_mib >= 10000ULL) {
+        rep.recommend_model_tier = "M";
+        rep.recommend_primary_model = "Qwen4-35B-A3B-Tarkh-v2-M.tarkh";
+        rep.recommend_fast_model = "MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh";
+    } else if (rep.mem_total_mib >= 7000ULL) {
+        rep.recommend_model_tier = "S";
+        rep.recommend_primary_model = "MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh";
+        rep.recommend_fast_model = "Inkling-2-Mini-Tarkh-v2-S.tarkh";
+    } else {
+        rep.recommend_model_tier = "Compact";
+        rep.recommend_primary_model = "Inkling-2-Mini-Tarkh-v2-S.tarkh";
+        rep.recommend_fast_model = "Inkling-2-Mini-Tarkh-v2-S.tarkh";
+    }
+    {
+        std::ostringstream vs;
+        vs << (rep.recommend_compute_mode == "hybrid" ? "Hybrid Vulkan prefill + CPU decode" : "Pure CPU (optimal for this silicon)")
+           << " · " << rep.best_threads << " threads (" << rep.isa << ", "
+           << static_cast<int>(rep.peak_cpu_gbs + 0.5) << " GB/s)"
+           << " · " << total_gib_approx << " GiB RAM -> " << rep.recommend_primary_model
+           << " (fast alternative: " << rep.recommend_fast_model << ")";
+        rep.doctor_verdict = vs.str();
+    }
+
     if (json_out) {
         const std::string gpu_esc = telemetry_json_escape(rep.gpu_name);
         const std::string soc_esc = telemetry_json_escape(rep.soc_name);
         const std::string isa_esc = telemetry_json_escape(rep.isa);
         const std::string pm_esc  = telemetry_json_escape(rep.recommend_power_mode);
+        const std::string cm_esc  = telemetry_json_escape(rep.recommend_compute_mode);
+        const std::string mt_esc  = telemetry_json_escape(rep.recommend_model_tier);
+        const std::string pr_esc  = telemetry_json_escape(rep.recommend_primary_model);
+        const std::string fa_esc  = telemetry_json_escape(rep.recommend_fast_model);
+        const std::string dv_esc  = telemetry_json_escape(rep.doctor_verdict);
         std::printf(
             "{\"total_cpus\":%d,\"physical_cores\":%d,\"fast_cpus\":%d,\"best_threads\":%d,\"peak_cpu_gbs\":%.2f,"
             "\"gpu_name\":\"%s\",\"gpu_vulkan\":%s,\"gpu_uma\":%s,\"gpu_b32_speedup\":%.2f,"
@@ -283,7 +328,10 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
             "\"recommend_ctx\":%d,\"recommend_kv_hot\":%d,"
             "\"soc_name\":\"%s\",\"isa\":\"%s\",\"temp_c\":%.2f,\"power_w\":%.2f,"
             "\"efficiency_knee_threads\":%d,\"efficiency_knee_duty_pct\":%d,"
-            "\"recommend_power_mode\":\"%s\",\"recommend_spec\":\"auto\",\"efficiency_curve\":[",
+            "\"recommend_power_mode\":\"%s\",\"recommend_spec\":\"auto\","
+            "\"recommend_compute_mode\":\"%s\",\"recommend_model_tier\":\"%s\","
+            "\"recommend_primary_model\":\"%s\",\"recommend_fast_model\":\"%s\","
+            "\"doctor_verdict\":\"%s\",\"efficiency_curve\":[",
             rep.total_cpus, rep.physical_cores, rep.fast_cpus, rep.best_threads, rep.peak_cpu_gbs,
             gpu_esc.c_str(), rep.gpu_vulkan ? "true" : "false", rep.gpu_uma ? "true" : "false",
             rep.gpu_b32_speedup, rep.recommend_gpu_prefill ? "true" : "false",
@@ -292,7 +340,7 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
             rep.recommend_ctx, rep.recommend_kv_hot,
             soc_esc.c_str(), isa_esc.c_str(), rep.temp_c, rep.power_w,
             rep.efficiency_knee_threads, rep.efficiency_knee_duty_pct,
-            pm_esc.c_str()
+            pm_esc.c_str(), cm_esc.c_str(), mt_esc.c_str(), pr_esc.c_str(), fa_esc.c_str(), dv_esc.c_str()
         );
         for (size_t i = 0; i < rep.efficiency_curve.size(); ++i) {
             const auto & ep = rep.efficiency_curve[i];
@@ -304,21 +352,25 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
         std::printf("]}\n");
     } else {
         std::printf(
-            "=== Tarkh / Quanta Auto-Calibration ===\n"
-            "SoC: %s | ISA: %s | temp=%.1f C | power=%.2f W\n"
-            "CPU: %d total / %d fast cores | optimal threads=%d (%.2f GB/s DRAM)\n"
-            "GPU: %s | vulkan=%d uma=%d | B=32 GEMM speedup=%.2fx | recommend_gpu_prefill=%d\n"
-            "RAM: %llu MiB total / %llu MiB avail | recommend ctx=%d (hot KV=%d, spill->128k)\n"
-            "Knee: threads=%d duty=%d%% | recommend_power_mode=%s\n",
+            "=== Tarkh Hardware Doctor & Auto-Calibration ===\n"
+            "SoC / CPU : %s | ISA: %s | temp=%.1f C | power=%.2f W\n"
+            "Threads   : %d physical / %d logical -> optimal -t %d (%.2f GB/s real RAM bandwidth)\n"
+            "GPU       : %s | vulkan=%s uma=%s | B=32 speedup=%.2fx -> compute-mode=%s\n"
+            "RAM       : %llu MiB total / %llu MiB free -> ctx=%d (hot KV=%d, spill->128K)\n"
+            "Power     : knee=%dT @ %d%% duty -> recommended profile: %s\n"
+            "Best Fit  : [Tier %s] Primary: %s | Fast: %s\n"
+            "Verdict   : %s\n",
             rep.soc_name.c_str(), rep.isa.c_str(), rep.temp_c, rep.power_w,
-            rep.total_cpus, rep.fast_cpus, rep.best_threads, rep.peak_cpu_gbs,
-            rep.gpu_name.c_str(), rep.gpu_vulkan ? 1 : 0, rep.gpu_uma ? 1 : 0,
-            rep.gpu_b32_speedup, rep.recommend_gpu_prefill ? 1 : 0,
+            rep.physical_cores, rep.total_cpus, rep.best_threads, rep.peak_cpu_gbs,
+            rep.gpu_name.c_str(), rep.gpu_vulkan ? "yes" : "no", rep.gpu_uma ? "yes" : "no",
+            rep.gpu_b32_speedup, rep.recommend_compute_mode.c_str(),
             static_cast<unsigned long long>(rep.mem_total_mib),
             static_cast<unsigned long long>(rep.mem_avail_mib),
             rep.recommend_ctx, rep.recommend_kv_hot,
             rep.efficiency_knee_threads, rep.efficiency_knee_duty_pct,
-            rep.recommend_power_mode.c_str()
+            rep.recommend_power_mode.c_str(),
+            rep.recommend_model_tier.c_str(), rep.recommend_primary_model.c_str(), rep.recommend_fast_model.c_str(),
+            rep.doctor_verdict.c_str()
         );
         for (const auto & ep : rep.efficiency_curve) {
             std::printf("  [knee] %dT @ %d%% duty -> %.2f GB/s | rel_p=%.3f | eff=%.3f GB/s/%s\n",

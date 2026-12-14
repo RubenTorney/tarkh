@@ -76,13 +76,28 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <PAIRING_TOKEN
 
 ## 4. 코딩 에이전트 연결 (`OpenCode`, `Claude Code`, `Cline / Roo`)
 
-> **팁:** 스마트폰의 **모델 → PC 연결 (USB-C)**(또는 Tarkh Desktop의 **서버 & IDE**)에서 완성된 설정을 원탭으로 복사할 수 있습니다. 장시간 데스크 작업 시 [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)(80% USB-C 바이패스 충전 + 화면 끄기)를 참고하세요.
+> **최대 속도 팁:** **PC 연결 (USB-C)** 에서 **화면 켜짐 유지 (최대 속도)** 를 켜고 최소 밝기 + 80% 바이패스 충전([docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md))을 사용하면 화면 꺼짐 시 Android가 고성능 CPU 코어를 제한하는 것을 방지합니다.
+
+### Pi Coding Agent 원커맨드 자동 페어링 (모바일 최속 · `~1.3K` 프롬프트)
+```bash
+npm install -g @earendil-works/pi-coding-agent
+python3 bin/tarkh-bridge.py --usb --pair-pi
+pi --offline --no-skills --no-mcp
+```
+*(핵심 4개 도구 `read`·`write`·`edit`·`bash`만 사용하여 초경량이며, KV 캐시를 비우는 숨은 제목 생성 요청이 없습니다.)*
+
+### OpenCode 원커맨드 자동 페어링
+```bash
+python3 bin/tarkh-bridge.py --usb --pair-opencode
+```
+*(`adb forward` 연결 후 휴대폰에 6자리 승인 코드를 띄우고 `~/.config/opencode/opencode.json` (`chmod 600`)을 자동 작성합니다.)*
 
 ### OpenCode (`~/.config/opencode/opencode.json`)
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "tarkh-phone/quanta-local",
+  "small_model": "tarkh-phone/quanta-local",
   "provider": {
     "tarkh-phone": {
       "npm": "@ai-sdk/openai-compatible",

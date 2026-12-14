@@ -11,6 +11,7 @@ import '../../core/quanta_motion.dart';
 import '../../core/quanta_theme.dart';
 import '../chat/chat_view_model.dart';
 import 'qr_scan_page.dart';
+import 'server_guard.dart';
 
 /// Tactile Swiss-Monochrome swipe-left track (Phone on right -> Tablet/Web on left).
 /// Supports BOTH fluid drag-left gesture (with spring bounce-back) AND 1-tap fallback.
@@ -218,10 +219,12 @@ class HandoffSheet extends StatefulWidget {
     super.key,
     required this.viewModel,
     this.onTriggerSendMotion,
+    this.onOpenModels,
   });
 
   final ChatViewModel viewModel;
   final Future<void> Function(SavedPeer? target)? onTriggerSendMotion;
+  final VoidCallback? onOpenModels;
 
   @override
   State<HandoffSheet> createState() => _HandoffSheetState();
@@ -234,14 +237,52 @@ class _HandoffSheetState extends State<HandoffSheet> {
       : TarkhDeviceRole.host;
   bool _busy = false;
   bool _scanningBt = false;
+  bool _showApiKey = false;
   BluetoothPeersListing _btPeers = const BluetoothPeersListing();
   String? _statusMsg;
+
+  void _copyValue(String label, String value) {
+    HapticFeedback.selectionClick();
+    Clipboard.setData(ClipboardData(text: value));
+    if (!mounted) return;
+    setState(() {
+      _statusMsg = context.tr('$label copied.', '$label copié.');
+    });
+  }
 
   @override
   void initState() {
     super.initState();
     if (_vm.nativeAvailable) {
       unawaited(_vm.bridgeStatus());
+    }
+  }
+
+  Future<void> _scanPcApprovalQr() async {
+    final approval = await Navigator.of(context).push<TarkhPairingApproval>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => const QrScanPage(approvalMode: true),
+      ),
+    );
+    if (approval == null || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final ok = await _vm.approvePairingQr(approval);
+      if (!mounted) return;
+      setState(() {
+        _statusMsg = ok
+            ? context.tr(
+                'PC paired via QR code! Ready on http://127.0.0.1:${_vm.remoteBridge.usbPort}.',
+                'PC appairé par QR code ! Prêt sur http://127.0.0.1:${_vm.remoteBridge.usbPort}.',
+              )
+            : context.tr(
+                'QR code expired or invalid. Refresh the QR on your PC and try again.',
+                'QR code expiré ou invalide. Rafraîchissez le QR sur votre PC et réessayez.',
+              );
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -516,11 +557,99 @@ class _HandoffSheetState extends State<HandoffSheet> {
     String? appPairingUrl,
   ) {
     final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
     final pendingPair = _vm.pendingPairingRequest;
+    final session = _vm.usbSession;
+    final usbPort = bridge.usbPort > 0
+        ? bridge.usbPort
+        : (session?.port ?? 8080);
+    final apiKey = session?.key ?? '';
+    final pairPiCmd = usbPort == 8080
+        ? 'python3 tarkh-bridge.py --usb --pair-pi'
+        : 'python3 tarkh-bridge.py --usb --phone-port $usbPort --pair-pi';
+    final pairOpenCodeCmd = usbPort == 8080
+        ? 'python3 tarkh-bridge.py --usb --pair-opencode'
+        : 'python3 tarkh-bridge.py --usb --phone-port $usbPort --pair-opencode';
+    final adbCmd = 'adb -d forward tcp:8080 tcp:$usbPort';
+    const localEndpoint = 'http://127.0.0.1:8080/v1';
+    const localWebUi = 'http://127.0.0.1:8080/';
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // Live server readiness banner
+        _SurfaceCard(
+          borderColor: session != null
+              ? emerald.withValues(alpha: 0.55)
+              : null,
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: session != null
+                      ? emerald
+                      : (qc?.warn ?? theme.colorScheme.outline),
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      session != null
+                          ? context.tr(
+                              'Server ready · ${_vm.announcedModel}',
+                              'Serveur prêt · ${_vm.announcedModel}',
+                            )
+                          : context.tr(
+                              'Load a model to share over USB-C',
+                              'Chargez un modèle pour partager en USB-C',
+                            ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13.5,
+                      ),
+                    ),
+                    Text(
+                      session != null
+                          ? context.tr(
+                              'USB-C :$usbPort · 1-Tap Pairing & OpenAI API',
+                              'USB-C :$usbPort · Appairage 1-tap & API OpenAI',
+                            )
+                          : context.tr(
+                              'Engine is currently stopped.',
+                              'Le moteur local est actuellement arrêté.',
+                            ),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontFamily: session != null ? 'monospace' : null,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (session == null && widget.onOpenModels != null) ...[
+                const SizedBox(width: 8),
+                FilledButton.tonal(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  onPressed: widget.onOpenModels,
+                  child: Text(context.tr('Models', 'Modèles')),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
         if (pendingPair != null) ...[
           Semantics(
             liveRegion: true,
@@ -656,11 +785,137 @@ class _HandoffSheetState extends State<HandoffSheet> {
               const SizedBox(height: 6),
               Text(
                 context.tr(
-                  'Plug USB-C and launch Tarkh Desktop. Every PC requires your 1-tap approval with a 6-digit code and gets its own revocable token.',
-                  'Branchez le câble USB-C et ouvrez Tarkh Desktop. Chaque PC demande votre validation 1-tap avec code à 6 chiffres et reçoit un jeton révocable.',
+                  'Plug USB-C and launch Tarkh Desktop or run the 1-line OpenCode command below. Approve the 6-digit code here to issue a dedicated per-PC token.',
+                  'Branchez le câble USB-C et ouvrez Tarkh Desktop ou lancez la commande OpenCode ci-dessous. Validez le code à 6 chiffres ici pour délivrer un jeton dédié par PC.',
                 ),
                 style: theme.textTheme.bodySmall,
               ),
+              if (session != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: qc?.surfaceMuted ??
+                        theme.colorScheme.surfaceContainer,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: theme.dividerColor.withValues(alpha: 0.6),
+                    ),
+                  ),
+                  child: SelectableText(
+                    pairOpenCodeCmd,
+                    style: const TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      key: const Key('handoff_scan_pc_qr_btn'),
+                      onPressed: _busy ? null : _scanPcApprovalQr,
+                      icon: const Icon(Icons.qr_code_scanner_rounded, size: 16),
+                      label: Text(
+                        context.tr('Scan PC QR', 'Scanner un QR PC'),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      key: const Key('handoff_copy_pi_pair_cmd'),
+                      onPressed: () => _copyValue(
+                        context.tr('Pi command', 'Commande Pi'),
+                        pairPiCmd,
+                      ),
+                      icon: const Icon(Icons.bolt_rounded, size: 16),
+                      label: Text(
+                        context.tr('Copy Pi cmd (fastest)', 'Copier cmd Pi (rapide)'),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      key: const Key('handoff_copy_opencode_pair_cmd'),
+                      onPressed: () => _copyValue(
+                        context.tr('OpenCode command', 'Commande OpenCode'),
+                        pairOpenCodeCmd,
+                      ),
+                      icon: const Icon(Icons.terminal_rounded, size: 16),
+                      label: Text(
+                        context.tr(
+                          'Copy OpenCode cmd',
+                          'Copier cmd OpenCode',
+                        ),
+                      ),
+                    ),
+                    if (apiKey.isNotEmpty)
+                      OutlinedButton.icon(
+                        key: const Key('handoff_copy_opencode_json'),
+                        onPressed: () => _copyValue(
+                          'OpenCode JSON',
+                          ChatViewModel.buildOpenCodeConfigJson(
+                            baseUrl: localEndpoint,
+                            apiKey: apiKey,
+                            modelDisplayName: _vm.announcedModel,
+                            contextLimit: _vm.loadedContextSize ?? 131072,
+                          ),
+                        ),
+                        icon: const Icon(Icons.data_object_rounded, size: 16),
+                        label: const Text('OpenCode JSON'),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 8),
+              SwitchListTile.adaptive(
+                key: const Key('handoff_keep_awake_switch'),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: _vm.keepScreenAwakeForServer,
+                onChanged: (v) => _vm.setKeepScreenAwakeForServer(v),
+                title: Text(
+                  context.tr(
+                    'Keep screen awake (full speed)',
+                    'Garder l’écran actif (pleine vitesse)',
+                  ),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  context.tr(
+                    'Prevents Android from throttling big CPU cores when the screen sleeps.',
+                    'Empêche Android de brider les gros cœurs CPU quand l’écran s’éteint.',
+                  ),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+              if (session != null) ...[
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const Key('handoff_oled_lock_btn'),
+                    onPressed: () {
+                      Navigator.of(context).pop();
+                      _vm.setOledServerLock(true);
+                    },
+                    icon: const Icon(Icons.lock_outline_rounded, size: 16),
+                    label: Text(
+                      context.tr(
+                        'OLED screen lock (full speed)',
+                        'Verrouiller l’écran (OLED · pleine vitesse)',
+                      ),
+                    ),
+                  ),
+                ),
+              ],
               if (bridge.pairedClients.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 for (final pc in bridge.pairedClients)
@@ -738,7 +993,13 @@ class _HandoffSheetState extends State<HandoffSheet> {
                   ),
                   if (_vm.usbSession != null)
                     OutlinedButton.icon(
+                      key: const Key('handoff_stop_server_btn'),
                       onPressed: () async {
+                        final confirmed = await confirmStopServerDialog(
+                          context,
+                          _vm,
+                        );
+                        if (!confirmed) return;
                         await _vm.unloadModel();
                         if (context.mounted) Navigator.of(context).pop();
                       },
@@ -749,6 +1010,107 @@ class _HandoffSheetState extends State<HandoffSheet> {
                     ),
                 ],
               ),
+              if (session != null) ...[
+                const SizedBox(height: 4),
+                ExpansionTile(
+                  key: const Key('handoff_dev_details_tile'),
+                  tilePadding: EdgeInsets.zero,
+                  childrenPadding: const EdgeInsets.only(bottom: 4),
+                  title: Text(
+                    context.tr(
+                      'Bearer key, ADB & Web UI',
+                      'Clé Bearer, ADB & Web UI',
+                    ),
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  children: [
+                    if (apiKey.isNotEmpty)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          context.tr('Bearer API key', 'Clé API Bearer'),
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                        subtitle: SelectableText(
+                          _showApiKey
+                              ? apiKey
+                              : '••••••••${apiKey.length > 6 ? apiKey.substring(apiKey.length - 6) : ''}',
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                          ),
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: context.tr(
+                                'Show or hide API key',
+                                'Afficher ou masquer la clé',
+                              ),
+                              icon: Icon(
+                                _showApiKey
+                                    ? Icons.visibility_off_outlined
+                                    : Icons.visibility_outlined,
+                                size: 18,
+                              ),
+                              onPressed: () =>
+                                  setState(() => _showApiKey = !_showApiKey),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              tooltip: context.tr('Copy API key', 'Copier la clé'),
+                              icon: const Icon(Icons.copy_outlined, size: 18),
+                              onPressed: () => _copyValue('Bearer key', apiKey),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'ADB forward',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                      subtitle: SelectableText(
+                        adbCmd,
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                        ),
+                      ),
+                      trailing: IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.copy_outlined, size: 18),
+                        onPressed: () => _copyValue('ADB forward', adbCmd),
+                      ),
+                    ),
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                        context.tr('PC Web UI', 'Web UI PC'),
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                      subtitle: const SelectableText(
+                        localWebUi,
+                        style: TextStyle(fontFamily: 'monospace', fontSize: 12),
+                      ),
+                      trailing: IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.copy_outlined, size: 18),
+                        onPressed: () => _copyValue('Web UI URL', localWebUi),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),

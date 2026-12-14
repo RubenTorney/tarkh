@@ -3160,12 +3160,15 @@ function updateThermalBanner(t) {
   else if (cooledDown) state.thermalAlertActive = false;
 
   const isCritical = maxTemp >= critC || mobileThermal >= 3;
+  const alreadyEco = t.power_mode === 'eco';
 
-  if (!state.thermalAlertActive) {
+  if (!state.thermalAlertActive || (alreadyEco && !isCritical)) {
     if (bar.className !== 'thermal-banner') bar.className = 'thermal-banner';
     bar.setAttribute('aria-hidden', 'true');
-    state.thermalDismissedAtTemp = 0;
-    state.thermalDismissedLevel = 0;
+    if (!state.thermalAlertActive) {
+      state.thermalDismissedAtTemp = 0;
+      state.thermalDismissedLevel = 0;
+    }
     return;
   }
 
@@ -3184,7 +3187,9 @@ function updateThermalBanner(t) {
   if ($('thermalBannerDot').className !== dotClass) $('thermalBannerDot').className = dotClass;
 
   const tempTxt = maxTemp >= (warnC - 5) ? `${Math.round(maxTemp)}°C` : `Level ${mobileThermal}`;
-  const msg = `${tr('Thermal warning')} (${tempTxt}) — ${tr('Device is running hot. Consider switching to Eco mode.')}`;
+  const msg = alreadyEco
+    ? `${tr('Thermal warning')} (${tempTxt}) — ${tr('Eco mode active, letting CPU cool down.')}`
+    : `${tr('Thermal warning')} (${tempTxt}) — ${tr('Device is running hot. Consider switching to Eco mode.')}`;
   const textEl = $('thermalBannerText');
   if (textEl.textContent !== msg) textEl.textContent = msg;
 
@@ -4973,6 +4978,19 @@ function buildEmptyStateNode() {
         cta: tr('Start Local Engine'),
         primary: false,
         onClick: () => triggerQuickLocalEngine(),
+      },
+      {
+        icon: '<svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M5.5 8.5l1.7 1.7L10.8 6"/></svg>',
+        title: tr('Hardware Doctor (2s Audit)'),
+        desc: tr('No discrete GPU? Audit RAM bandwidth, CPU/Vulkan mode & best Tarkh v2.1 model tier automatically.'),
+        cta: tr('Run Hardware Audit'),
+        primary: false,
+        onClick: () => {
+          openServerModal();
+          setModalTab('conn');
+          setModalMode('quanta');
+          setTimeout(() => { if ($('quantaAutoTuneBtn')) $('quantaAutoTuneBtn').click(); }, 80);
+        },
       },
     ];
     for (const c of cards) {
@@ -6901,13 +6919,19 @@ if ($('quantaAutoTuneBtn')) {
       const pmLbl = res.recommend_power_mode === 'eco'
         ? tr('Eco')
         : (res.recommend_power_mode === 'max' ? tr('Max') : tr('Balanced'));
+      const modeLbl = res.recommend_compute_mode === 'hybrid' ? 'Hybrid Vulkan+CPU' : 'Pure CPU';
+      const tierLbl = res.recommend_primary_model
+        ? `Tier ${res.recommend_model_tier || 'M'}: ${res.recommend_primary_model}`
+        : '';
       const parts = [
         `${cores} ${tr('physical cores')}`,
         isaShort,
         bwStr,
+        modeLbl,
         pmLbl,
+        tierLbl,
       ].filter(Boolean);
-      const summary = `${tr('Auto-tuned')}: ${parts.join(' · ')}`;
+      const summary = `${tr('Hardware Doctor')}: ${parts.join(' · ')}`;
       if (stEl) {
         stEl.className = 'autotune-pill';
         stEl.textContent = summary;
@@ -8113,11 +8137,29 @@ function buildBenchReportV1Json() {
   return buildBenchReportV2Json();
 }
 
+function openExternalUrlSync(url) {
+  let win = null;
+  try {
+    win = window.open(url, '_blank', 'noopener,noreferrer');
+  } catch {}
+  if (!win) {
+    try {
+      const a = document.createElement('a');
+      a.href = url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch {}
+  }
+}
+
 async function shareBenchmarkOnGithub() {
   setSettingsOpen(false);
   const rep = buildBenchReportV2Json();
   const jsonStr = JSON.stringify(rep, null, 2);
-  await copyTextReliable(jsonStr);
   const dp = rep.device_profile || {};
   const ramGb = rep.ram_total_mib > 0 ? `${Math.round(rep.ram_total_mib / 1024)} GB` : '';
   const primaryDev = dp.device_model || rep.cpu_model || 'Unknown Device';
@@ -8134,7 +8176,9 @@ async function shareBenchmarkOnGithub() {
     json_report: jsonStr.slice(0, 4200),
   });
   const url = `https://github.com/RubenTorney/tarkh/issues/new?${params.toString()}`;
-  window.open(url, '_blank', 'noopener,noreferrer');
+  // Open synchronously BEFORE any await so Chromium --app= / Hyprland never blocks the popup!
+  openExternalUrlSync(url);
+  await copyTextReliable(jsonStr);
   toast('tarkh-bench-report-v2 JSON copied · opening GitHub issue');
 }
 
@@ -8182,7 +8226,6 @@ async function reportBugOnGithub() {
     sanitized.length ? sanitized.join('\n') : '(no local engine logs captured)',
   ].join('\n');
 
-  await copyTextReliable(diagBlock);
   const isPi = String(t.cpu_model || '').toLowerCase().includes('raspberry')
     || (String(t.arch || '').toLowerCase() === 'aarch64' && String(t.os || '') === 'linux');
   const platformVal = isPi ? 'Raspberry Pi 5 / ARM64 SBC' : 'Tarkh Desktop (Linux / macOS / Windows)';
@@ -8194,7 +8237,8 @@ async function reportBugOnGithub() {
     diagnostics: diagBlock.slice(0, 3400),
   });
   const url = `https://github.com/RubenTorney/tarkh/issues/new?${params.toString()}`;
-  window.open(url, '_blank', 'noopener,noreferrer');
+  openExternalUrlSync(url);
+  await copyTextReliable(diagBlock);
   toast('Privacy-safe diagnostics copied · opening GitHub bug report');
 }
 

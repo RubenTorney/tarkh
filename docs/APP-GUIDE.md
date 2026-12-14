@@ -4,17 +4,21 @@
 
 <table>
   <tr>
-    <td align="center" width="33%">
-      <img src="assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android Live Workspace (English)" /><br/>
-      <sub><b>Live Mobile Workspace (EN)</b></sub>
+    <td align="center" width="25%">
+      <img src="assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.1 Android Live Workspace (English)" /><br/>
+      <sub><b>Live Chat (EN)</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android Live Workspace (Français)" /><br/>
+    <td align="center" width="25%">
+      <img src="assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.1 Android Live Workspace (Français)" /><br/>
       <sub><b>Espace Mobile (FR)</b></sub>
     </td>
-    <td align="center" width="33%">
-      <img src="assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android Live Workspace (简体中文)" /><br/>
-      <sub><b>移动端工作区 (简体中文)</b></sub>
+    <td align="center" width="25%">
+      <img src="assets/screenshots/mobile-share-usbc-v21.png" width="100%" alt="Tarkh v2.1 Unified USB-C & OpenCode Pairing Panel" /><br/>
+      <sub><b>USB-C & OpenCode</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="assets/screenshots/mobile-gallery-v21.png" width="100%" alt="Tarkh v2.1 Ed25519 Signed Dynamic Model Hub" /><br/>
+      <sub><b>Signed Model Hub</b></sub>
     </td>
   </tr>
 </table>
@@ -46,9 +50,10 @@ Tarkh v2.0 enforces a **zero-opt-in-flag UX**: **`TARKH-MFlashKV-Edge v2`** (`Bl
 2. Allow **Install unknown apps** if prompted, then launch **Tarkh**. Your system language is auto-detected across **16 fully localized languages** (tap the top-bar language badge anytime to switch between English, Français, 简体中文, and more).
 3. *Using an iPhone?* See [docs/IOS-EXPERIMENTAL.md](IOS-EXPERIMENTAL.md) for the native `QuantaCore.xcframework` iOS Beta build.
 
-### Step 2 — 1-Click Turnkey Gallery Bundles (Resilient Background Downloads or Zero-Copy Drop Folder)
+### Step 2 — 1-Click Turnkey Gallery Bundles (All Companion Files Together · Zero-Overwrite Repair)
 Open **Models → Catalog** (or tap **Install best model** on the empty chat screen) to install complete **1-Click Turnkey Gallery Bundles** filtered to your device's real RAM (also triggerable remotely from **Tarkh Desktop** over USB-C!):
-- **Complete 1-Click Bundles**: Every champion installs all required files atomically in one tap — **`Qwen4-35B-A3B`** automatically pulls Base (`8.79 GiB`) + `pread` PLE (`5.07 GiB`) + `DFLASH-2` ML-24K (`0.14 GiB`) + **Lazy Vision `mmproj` (`0.57 GiB`)**; **`MiniCPM5-15B`** pulls Base (`4.04 GiB`) + `EAGLE-3` Tree-5 (`0.03 GiB`); **`Inkling-2-Mini`** pulls Base (`6.63 GiB`) + `DFLASH-2` 16K (`0.21 GiB`); **`Nanbeige4.3-3B`** pulls Base (`1.65 GiB`) + `DFLASH-2` 16K (`0.26 GiB`).
+- **All Associated Files in 1 Click (No Guesswork)**: Tapping **Download** automatically queues **every file required for peak speed and quality together in one tap** — **`Qwen4-35B-A3B` (`v2.1-M / v2.1 / v2.1-L / v2.1-XL`)** pulls Base `.tarkh` + mandatory `qwen4_ple.tarkh` (`5.07 GiB` `pread` PLE table) + `DFLASH-2 v2.1` drafter (`0.14 GiB`) + **Lazy Vision `mmproj` (`0.57 GiB`)**; **`MiniCPM5-15B`** pulls Base `.tarkh` + `EAGLE-3` drafter (`0.03 GiB`); **`Inkling-2-Mini`** pulls Base `.tarkh` + `DFLASH-2` drafter (`0.21 GiB`).
+- **Hard Missing-Companion Guard & Zero-Overwrite Repair**: If a model was downloaded manually from Hugging Face without a mandatory companion (such as `qwen4_ple.tarkh`) or without its speculative drafter, Tarkh **blocks loading broken Qwen4 weights** and shows an unmistakable **1-click `Download missing files` button** (both in the error banner and directly on the installed model card). Tapping it downloads **only** the missing companion files — **never overwriting or re-downloading existing files**.
 - **Android `ForegroundService` & WakeLock**: Multi-gigabyte downloads run in `ModelDownloadService` (`dataSync` foreground service with partial WakeLock, Wi-Fi lock, and live progress notification with `%`, `MB/s`, `ETA`, and `Cancel`) — downloads continue smoothly with the screen off.
 - **Resumable & ETag-Verified (`If-Range`)**: Automatically resumes interrupted transfers, handles HTTP `416` cleanly without re-downloading, retries transient drops with backoff (`2s → 5s → 10s`), and frees `.part` storage immediately on cancel.
 - **Locale-Matched Compact Drafters**: Automatically pairs each model with its matching lossless `DFLASH-2` / `EAGLE-3` drafter (substituting compact 8K locale-specialized drafters when available for your active language).
@@ -78,17 +83,18 @@ Keep Web **OFF** for 100% airplane-mode offline privacy, or toggle **Web** / **D
 - Included directly inside **`Qwen4-35B-A3B`'s 1-Click Turnkey Bundle** (`mmproj-Qwen4-35B-A3B-Q8_0.gguf`, `0.57 GiB` / `586 MiB`), the 27-layer ViT encoder stays completely unmapped at startup and during text-only chat (**`0 ms` boot overhead, `0 MiB` RAM**) until you attach your first photo, screenshot, chart, or document.
 - Simply tap the image attachment button in the composer whenever you want 100% offline visual analysis — zero manual toggles or wasted RAM.
 
-### Connect PC (USB-C) & 1-Tap Pairing (Strict Bearer Auth)
-Tap **Connect PC (USB-C)** from the top bar or **Models → Connect PC (USB-C)**:
+### Connect PC (USB-C) & Zero-Copy-Paste QR / 1-Tap Pairing
+Tap the USB icon in the top bar (or **Models → Connect PC (USB-C)**):
 - **Zero Unauthenticated Access**: Every `/v1/*` and `/tarkh/*` endpoint requires a valid `Authorization: Bearer <token>` header — even on loopback.
-- **1-Tap USB-C Pairing**: Plug in your PC via USB-C and launch **`tarkh-desktop`**. Your phone shows a confirmation prompt with a 6-digit code (**`Allow <client> to connect? Code: 123-456`** `[Allow]` `[Deny]`) and mints a dedicated 256-bit per-PC token that can be revoked individually or all at once anytime.
-- **Bluetooth Continuity (`Host | Client`)**: Power a tablet or laptop over encrypted Bluetooth RFCOMM/BLE with zero Wi-Fi hotspot drain.
-- **1-Tap IDE Presets** for **OpenCode**, **Claude Code**, **Cline / Roo**, and **`curl`**. See [docs/USB-COMPUTE-SERVER.md](USB-COMPUTE-SERVER.md) and [docs/DESKTOP-GUIDE.md](DESKTOP-GUIDE.md).
+- **QR Code & 1-Tap Pairing (Web UI, Pi & OpenCode)**: Open `http://127.0.0.1:8080/` in your browser or run `python3 bin/tarkh-bridge.py --usb --pair-pi` (fastest ultra-light coding CLI with lean `SYSTEM.md` + `512`-token persistent `.kvcache` prefix caching) / `--pair-opencode` — either tap **Allow** on the 6-digit phone banner OR tap **Scan PC QR** in Tarkh to scan the QR code shown in your browser or terminal. Zero manual token copy-paste!
+- **OLED Screen Lock (Full Speed) & Stop Guard**: Tap **OLED screen lock (full speed)** for a pure `#000000` black touch-locked shield (`~0.1 W` OLED power, keeping Android in `cpuset:/top-app` with full big-core & UFS speed). Locking the phone or pressing Back never kills the server silently — stopping always asks explicit confirmation.
+- **1-Tap USB-C Pairing (Tarkh Desktop)** & **Bluetooth Continuity (`Host | Client`)**: Power a PC or tablet offline with revocable per-PC tokens. See [docs/USB-COMPUTE-SERVER.md](USB-COMPUTE-SERVER.md) and [docs/DESKTOP-GUIDE.md](DESKTOP-GUIDE.md).
 
 ### Dual-Mode In-App Benchmarks & 1-Click Opt-In Community Reporting
 Open **Models → Benchmark** to run realistic **Real Session KV (`2K→256K`)** or **Cold Lab Stress** tests directly on your phone, then optionally tap **Share my benchmark (GitHub)** to submit an anonymized `tarkh-bench-report-v1` JSON report to [hardware-bench.yml](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml) (zero prompts, zero serials, zero private data) — helping Tarkh ship automatic per-device tuning profiles for your exact chip.
 
 ### Daily Workspace Polish
+- **Effortless Copy & Non-Destructive Edit**: Every user message bubble supports free text selection (`SelectableText`), a 1-tap **Copy** button, and non-destructive **Edit** (works on any user message including the first turn — keeps the chat visible with an `Editing message · Cancel` bar until you hit Send).
 - **Simple vs. Expert Mode (Persisted)**: Simple mode keeps the UI uncluttered; Expert mode reveals live `tok/s`, `TTFT`, KV cache hit %, ZRAM/RAM gauges, and manual calibration.
 - **Memory-Safe Startup**: Checks real available RAM before auto-reloading the last model — showing a safe 1-tap **`Tap to load <model>`** banner if background apps occupy too much RAM.
 - **Clean Continuation & Undo New Chat**: **Continue** appends seamlessly to truncated replies without fake user prompts; **New chat** includes an **Undo** snackbar.
@@ -99,5 +105,5 @@ Open **Models → Benchmark** to run realistic **Real Session KV (`2K→256K`)**
 ## 4. Troubleshooting & Pro Tips
 
 - **Maximum free RAM for `Qwen4-35B-A3B` on 12 GB phones**: Open **Models → Advanced → Phone memory** and tap **Purge background RAM** (and optionally **Airplane mode**) before loading.
-- **Running multi-hour desk coding sessions?** Follow [docs/PHONE-COOLING-GUIDE.md](PHONE-COOLING-GUIDE.md) (case off, 80% USB-C bypass charging, screen off, small desk stand/fan) to stay well below `39.5 °C` battery temperature.
+- **Running multi-hour desk coding sessions?** Follow [docs/PHONE-COOLING-GUIDE.md](PHONE-COOLING-GUIDE.md) (case off, 80% USB-C bypass charging, dark OLED at minimum brightness with **Keep screen awake (full speed)** ON, small desk stand/fan) to stay well below `39.5 °C` battery temperature without Android background CPU clamping.
 - **Phone warming up mid-chat?** Tap **Switch to Eco** right from the in-chat thermal banner to apply Eco pacing without restarting the engine.

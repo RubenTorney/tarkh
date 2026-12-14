@@ -76,13 +76,28 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <PAIRING_TOKEN
 
 ## 4. Подключение кодинг-агентов (`OpenCode`, `Claude Code`, `Cline / Roo`)
 
-> **Совет:** Откройте **Модели → Подключить ПК (USB-C)** на смартфоне (или **Сервер и IDE** в Tarkh Desktop), чтобы скопировать готовые конфиги в 1 клик. Для многочасовых сессий за столом см. [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) (USB-C bypass-зарядка 80% + выключенный экран).
+> **Совет для полной скорости:** Держите включённым **Не выключать экран (макс. скорость)** в панели **Подключить ПК (USB-C)** при минимальной яркости и bypass-зарядке 80% ([docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md)), чтобы Android не переводил движок на малые ядра CPU.
+
+### Pi Coding Agent в 1 команду (самый быстрый на смартфоне · промпт `~1.3K`)
+```bash
+npm install -g @earendil-works/pi-coding-agent
+python3 bin/tarkh-bridge.py --usb --pair-pi
+pi --offline --no-skills --no-mcp
+```
+*(Всего 4 инструмента — `read`, `write`, `edit`, `bash` — и никаких скрытых запросов генерации заголовка, сбрасывающих KV-кэш.)*
+
+### Автонастройка OpenCode в 1 команду
+```bash
+python3 bin/tarkh-bridge.py --usb --pair-opencode
+```
+*(Поднимает `adb forward`, выводит 6-значный код на телефоне и автоматически записывает `~/.config/opencode/opencode.json` с правами `chmod 600`.)*
 
 ### OpenCode (`~/.config/opencode/opencode.json`)
 ```json
 {
   "$schema": "https://opencode.ai/config.json",
   "model": "tarkh-phone/quanta-local",
+  "small_model": "tarkh-phone/quanta-local",
   "provider": {
     "tarkh-phone": {
       "npm": "@ai-sdk/openai-compatible",

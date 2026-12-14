@@ -29,11 +29,11 @@ Full per-layer breakdowns are stored directly inside every `.tarkh` file header 
 
 ### Hugging Face Rollout Status (Consolidated `RTorney/*-Tarkh-v2` Repos)
 
-All new `v2.1` tiers are published progressively inside the **existing `RTorney/*-Tarkh-v2` repositories** (so bookmarks and download links stay in one place):
+All `v2.1` tiers are published inside the **consolidated `RTorney/*-Tarkh-v2` repositories** and automatically discovered by Tarkh's **Ed25519 Signed Dynamic Catalog**:
 
-- **Live now**: [`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2) (`Qwen4-35B-A3B-Tarkh-v2.tarkh` `8.79 GiB` + `qwen4_ple.tarkh` + updated `qwen4-35b-dflash2-tarkh-v2.1.pack` drafter), [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2), and [`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2).
-- **Uploading now / rolling out progressively**: `Qwen4-35B-A3B-Tarkh-v2-L.tarkh` (`11.33 GiB`, 16 GB tier) and `Qwen4-35B-A3B-Tarkh-v2-XL.tarkh` (`14.84 GiB`, 24–32 GB tier) inside `RTorney/Qwen4-35B-A3B-Tarkh-v2`.
-- **Quantizing & coming next**: compact `Qwen4-35B` `v2.1-M` (`~8.0 GiB`, 12 GB mobile flagship), `MiniCPM5-15B` `v2.1` (`S` compact + `L` high-precision), and `Inkling-2-Mini` `v2.1` — rolling out progressively on Hugging Face with full updated multi-model benchmarks in **`v2.1.1`**.
+- **[`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2)**: `Qwen4-35B-A3B-Tarkh-v2-M.tarkh` (`7.96 GiB`, 12 GB mobile & Pi 5 flagship), `Qwen4-35B-A3B-Tarkh-v2.tarkh` (`8.79 GiB`), `Qwen4-35B-A3B-Tarkh-v2-L.tarkh` (`11.33 GiB`, 16 GB, `98.0%` BF16), `Qwen4-35B-A3B-Tarkh-v2-XL.tarkh` (`14.84 GiB`, 24 GB, `99.2%` BF16), plus `qwen4_ple.tarkh` and `qwen4-35b-dflash2-tarkh-v2.1.pack`.
+- **[`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2)**: `MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh` (`3.66 GiB`, 6–8 GB phones & Pi 5) and `MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh` (`5.65 GiB`, 12–16 GB, `96.8%` BF16, `36.3 t/s` S24U).
+- **[`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2)**: `Inkling-2-Mini-Tarkh-v2-S.tarkh` (`5.79 GiB`, 8–12 GB) and `Inkling-2-Mini-Tarkh-v2-L.tarkh` (`9.36 GiB`, 16 GB, `98.75%` BF16).
 
 ---
 
@@ -42,6 +42,8 @@ All new `v2.1` tiers are published progressively inside the **existing `RTorney/
 `Qwen4-35B-A3B` includes large **Per-Layer Embedding (PLE)** lookup tables (`~5.07 GiB` compressed). In standard GGUF checkpoints, those tables sit inside the single model file and push total active memory requirements above `21 GiB`, making the model impossible to run on 12 GB or 16 GB consumer devices.
 
 Because each generated token only looks up a single row per layer from the PLE table, Tarkh splits `qwen4_ple.tarkh` into a dedicated sidecar file and reads only the exact rows needed on demand via parallel `::pread()` backed by a compact **`8.1 MiB` RAM cache** — saving **`~5.06 GiB` of active RAM** with zero accuracy loss. All `Qwen4-35B` tiers (`M`, `L`, `XL`) share the exact same `qwen4_ple.tarkh` file, so you only download it once.
+
+> **Important (`qwen4_ple.tarkh` is mandatory):** Never download only a `Qwen4-35B-A3B-Tarkh-v2*.tarkh` file manually without `qwen4_ple.tarkh` — without its Per-Layer Embeddings, Qwen4 cannot generate coherent text. When you tap **Download** in **Tarkh → Models → Catalog**, Tarkh downloads **every required file together in 1 click** (base `.tarkh` + `qwen4_ple.tarkh` + `DFLASH-2 v2.1` drafter + Vision `mmproj`). If you side-loaded only the base `.tarkh` file, Tarkh blocks loading with a clear alert and a **1-click `Download missing files` button** that fetches **only** the missing companion files without ever overwriting or re-downloading existing files.
 
 ---
 
@@ -139,7 +141,7 @@ Tarkh keeps runtime controls simple — no flag clutter:
 - **`Eco`**: Lower thread count & duty cycle for cool, quiet, battery-friendly sessions.
 - **`Sweet-Spot` (Balanced)**: Optimal tok/s-per-Watt operating point avoiding thermal cliffs.
 - **`Max`**: Full peak throughput when plugged in or actively cooled.
-- **`Auto-Tune` (Tarkh Desktop)**: Runs a quick local calibration (`--calibrate-json`) to detect physical cores (automatically deduplicating x86 SMT/Hyper-Threading siblings), memory bandwidth, and thermal headroom, then selects the best defaults automatically.
+- **`Hardware Doctor` (`./quanta_core --doctor` & Tarkh Desktop Onboarding)**: Runs a 2-second hardware audit measuring physical cores (deduplicating x86 SMT siblings), real RAM bandwidth (`GB/s`), free RAM, and Vulkan GPU availability, then automatically recommends **Pure CPU vs. Hybrid Vulkan** compute mode, optimal thread count, power profile, and the exact **Tarkh v2.1 model tier** (`Compact / S / M / L / XL`) — especially helpful for CPU-only laptops and 4 GB tiny-VRAM GPUs.
 
 ### Help Tune Tarkh for Your Hardware
 
@@ -150,6 +152,26 @@ Want Tarkh to ship out-of-the-box tuned profiles for your phone, laptop, mini-PC
 ```
 
 Or click **Share Benchmark (GitHub)** directly inside **Tarkh Mobile** or **Tarkh Desktop** to open a pre-filled [Hardware Benchmark Issue](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml).
+
+---
+
+## 8. Connecting Web UI, Pi, OpenCode, Claude Code or Cline Over USB-C (QR & 1-Click Pairing)
+
+You do **not** need to hand-edit JSON files or copy-paste Bearer tokens manually:
+
+1. **Zero-Copy-Paste Web UI (`http://127.0.0.1:8080/`)**: After `adb forward tcp:8080 tcp:8080`, open `http://127.0.0.1:8080/` in any browser — it automatically displays a **6-digit code** AND a **scannable QR code**. Either tap **Allow** on your phone banner or tap **Connect PC (USB-C) → Scan PC QR** in Tarkh to pair instantly.
+2. **Pi Coding Agent *(Fastest on Phone)* & OpenCode in 1 Command**:
+   ```bash
+   # Fastest ultra-light coding CLI (lean SYSTEM.md + persistent 512-tok .kvcache -> <1s warm starts):
+   python3 bin/tarkh-bridge.py --usb --pair-pi
+
+   # Or OpenCode:
+   python3 bin/tarkh-bridge.py --usb --pair-opencode
+   ```
+3. Verify the **6-digit code** (or scan the terminal **QR code** via **Connect PC → Scan PC QR**) and tap **Allow** — Tarkh issues a dedicated revocable per-PC Bearer token and writes `~/.pi/agent/` or `~/.config/opencode/opencode.json` (`chmod 600`) automatically.
+4. Tap **OLED screen lock (full speed)** in Tarkh's **Connect PC (USB-C)** panel for a pure `#000000` black touch-locked shield (`~0.1 W` OLED power while keeping Android in `cpuset:/top-app` with full big-core & UFS speeds). Stopping the server always requires explicit confirmation.
+
+See the complete visual step-by-step guide in **[docs/USB-COMPUTE-SERVER.md](USB-COMPUTE-SERVER.md)**.
 
 ---
 

@@ -59,7 +59,7 @@
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-zh-cn-live.png" width="100%" alt="Tarkh v2.0 Android 中文實機工作區" /><br/>
+      <img src="../../assets/screenshots/mobile-zh-tw-live.png" width="100%" alt="Tarkh v2.0 Android 中文實機工作區" /><br/>
       <sub><b>行動端實機（中文）</b></sub>
     </td>
     <td align="center" width="33%">

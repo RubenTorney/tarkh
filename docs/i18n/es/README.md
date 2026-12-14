@@ -59,8 +59,8 @@
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android en vivo (English)" /><br/>
-      <sub><b>Móvil en vivo (English)</b></sub>
+      <img src="../../assets/screenshots/mobile-es-live.png" width="100%" alt="Tarkh v2.0 Android en vivo (English)" /><br/>
+      <sub><b>Móvil en vivo (Español)</b></sub>
     </td>
     <td align="center" width="33%">
       <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android en vivo (Français)" /><br/>

@@ -5,7 +5,7 @@
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android en vivo (English)" /><br/>
+      <img src="../../assets/screenshots/mobile-es-live.png" width="100%" alt="Tarkh v2.0 Android en vivo (English)" /><br/>
       <sub><b>Espacio Móvil en vivo (EN)</b></sub>
     </td>
     <td align="center" width="33%">
@@ -99,5 +99,5 @@ Abre **Modelos → Benchmark** para ejecutar pruebas **Real Session KV (`2K→25
 ## 4. Solución de problemas y consejos prácticos
 
 - **Máxima RAM libre para `Qwen4-35B-A3B` en móviles de 12 GB**: Abre **Modelos → Avanzado → Memoria del teléfono** y pulsa **Purgar RAM en segundo plano** (y opcionalmente **Modo avión**) antes de cargar el modelo.
-- **¿Sesiones largas de programación en escritorio?** Sigue [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) (sin funda, carga bypass USB-C al 80%, pantalla apagada, soporte/ventilador pequeño) para mantener la batería muy por debajo de `39.5 °C`.
+- **¿Sesiones largas de programación en escritorio?** Sigue [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) (sin funda, carga bypass USB-C al 80%, pantalla OLED oscura al brillo mínimo con **Mantener pantalla activa (máxima velocidad)** activado, soporte/ventilador pequeño) para mantener la batería muy por debajo de `39.5 °C`.
 - **¿Se calienta el móvil durante el chat?** Pulsa **Cambiar a Eco** en el aviso térmico del chat para aplicar ritmo Eco sin reiniciar el motor.
