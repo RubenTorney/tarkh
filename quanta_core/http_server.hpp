@@ -504,7 +504,7 @@ struct SamplingParams {
     float top_p = 0.95f;
     int top_k = 64;
     float min_p = 0.05f;
-    float repeat_penalty = 1.05f;
+    float repeat_penalty = 1.0f;
     bool repeat_penalty_explicit = false;
     int repeat_last_n = 64;
     float frequency_penalty = 0.0f;
@@ -512,9 +512,8 @@ struct SamplingParams {
     bool has_seed = false;
     uint64_t seed = 0;
 
-    bool has_penalties(bool greedy = false) const {
-        const bool rep_on = std::abs(repeat_penalty - 1.0f) > 1e-5f && (!greedy || repeat_penalty_explicit);
-        return rep_on ||
+    bool has_penalties(bool /*greedy*/ = false) const {
+        return std::abs(repeat_penalty - 1.0f) > 1e-5f ||
                std::abs(frequency_penalty) > 1e-5f ||
                std::abs(presence_penalty) > 1e-5f;
     }
@@ -555,8 +554,7 @@ inline int32_t sample_logits(const float * logits, int V,
     std::vector<std::pair<int32_t, float>> overrides;
     const bool is_greedy = (sp.temperature <= 1e-5f);
     const bool apply_rep = std::abs(sp.repeat_penalty - 1.0f) > 1e-5f &&
-                           sp.repeat_last_n != 0 &&
-                           (!is_greedy || sp.repeat_penalty_explicit);
+                           sp.repeat_last_n != 0;
     const bool use_pen = sp.has_penalties(is_greedy) && recent != nullptr && n_recent > 0;
     if (!bias.empty() || use_pen) {
         struct TokStat {
