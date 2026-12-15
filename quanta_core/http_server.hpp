@@ -4058,7 +4058,7 @@ private:
         if (!full) {
             std::snprintf(
                 buf, sizeof(buf),
-                "{\"status\":\"ok\",\"engine_version\":\"2.1.3\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
+                "{\"status\":\"ok\",\"engine_version\":\"2.1.4\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
                 "\"isa\":\"%s\",\"threads\":%d,\"cpu_duty_pct\":%d,"
                 "\"kv_used\":%d,\"kv_max\":%d,\"max_ctx\":%d,\"max_safe_ram_ctx\":%d,"
                 "\"kv_ram_mb\":%.1f,\"kv_ram_mib\":%.1f,\"kv_spill_mb\":%.1f,\"kv_spill_mib\":%.1f,"
@@ -4081,7 +4081,7 @@ private:
 
         std::ostringstream oss;
         oss << "{\"status\":\"ok\""
-            << ",\"engine_version\":\"2.1.3\""
+            << ",\"engine_version\":\"2.1.4\""
             << ",\"soc_name\":\"" << json_escape(soc_name_) << "\"";
         if (!device_model_.empty()) {
             oss << ",\"device_model\":\"" << json_escape(device_model_) << "\"";
