@@ -346,8 +346,8 @@ static void emit_tarkh_bench_report_v2(const TarkhBenchReportV2 & rep) {
     std::printf("\n=== TARKH_BENCH_REPORT_V2_JSON ===\n");
     std::printf("{\n");
     std::printf("  \"schema_version\": \"tarkh-bench-report-v2\",\n");
-    std::printf("  \"engine_version\": \"2.1.3\",\n");
-    std::printf("  \"client\": \"quanta_core-cli-2.1.3\",\n");
+    std::printf("  \"engine_version\": \"2.1.4\",\n");
+    std::printf("  \"client\": \"quanta_core-cli-2.1.4\",\n");
     std::printf("  \"os\": \"%s\",\n", bench_report_os());
     std::printf("  \"os_version\": \"%s\",\n", qc::telemetry_json_escape(os_version).c_str());
     std::printf("  \"arch\": \"%s\",\n", bench_report_arch());
