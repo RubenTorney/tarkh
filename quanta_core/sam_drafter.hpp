@@ -18,8 +18,8 @@ namespace qc {
 class SamDrafter {
 public:
     static constexpr int kMaxWindow       = 262144;
-    static constexpr int kDefaultMaxDraft = 12;
-    static constexpr int kMaxMatchCap     = 12;
+    static constexpr int kDefaultMaxDraft = 31; // B <= 32 on sustained 100% verbatim streaks (1x WY-C32 + L1-Deq!)
+    static constexpr int kMaxMatchCap     = 32;
     static constexpr int kRefreshHops     = 6;
 
     SamDrafter() { reset_automaton(); }
@@ -28,28 +28,64 @@ public:
         reset_automaton();
         hits_ = proposed_ = accepted_ = mlen_sum_ = 0;
         last_accepted_ = miss_cooldown_ = 0;
+        ema_acc_ = 0.80f;
+        reset_edit_rules();
     }
 
     int64_t hits() const noexcept { return hits_; }
     int64_t proposed() const noexcept { return proposed_; }
     int64_t accepted() const noexcept { return accepted_; }
+    int64_t edit_rule_hits() const noexcept { return edit_rule_hits_; }
+    int     active_edit_rules() const noexcept {
+        int c = 0;
+        for (int i = 0; i < kMaxEditRules; ++i) if (edit_rules_[i].active) ++c;
+        return c;
+    }
     size_t  num_states() const noexcept { return states_.size(); }
     void note_result(int n_proposed, int n_accepted) noexcept {
         if (n_proposed > 0) {
             ++hits_; proposed_ += n_proposed; accepted_ += n_accepted; last_accepted_ = n_accepted;
+            const float r = static_cast<float>(n_accepted) / static_cast<float>(n_proposed);
+            ema_acc_ = 0.65f * ema_acc_ + 0.35f * r;
             if (n_accepted == 0) miss_cooldown_ = 8;
             else if (n_accepted >= 2) miss_cooldown_ = 0;
+            if (last_prop_used_rule_ >= 0) {
+                auto & rl = edit_rules_[last_prop_used_rule_];
+                if (rl.active) {
+                    if (n_accepted >= last_prop_rule_out_end_) {
+                        rl.score = std::min(4, rl.score + 1);
+                        ++edit_rule_hits_;
+                    } else if (n_accepted >= last_prop_rule_out_pos_) {
+                        if (--rl.score <= 0) rl.active = false;
+                    }
+                }
+            }
+            if (n_accepted < n_proposed &&
+                !(last_prop_used_rule_ >= 0 && n_accepted >= last_prop_rule_out_pos_ && n_accepted < last_prop_rule_out_end_) &&
+                last_prop_n_ > n_accepted && last_prop_src_map_[n_accepted] >= 0) {
+                pend_active_ = true;
+                pend_src_pos_ = last_prop_src_map_[n_accepted];
+                pend_gen_pos_ = last_prop_gen_pos_ + 1 + n_accepted;
+                pend_age_ = 0;
+            }
         } else { last_accepted_ = 0; if (miss_cooldown_ > 0) --miss_cooldown_; }
+        last_prop_n_ = 0;
+        last_prop_used_rule_ = -1;
     }
-    void note_neural_round() noexcept { last_accepted_ = 0; if (miss_cooldown_ > 0) --miss_cooldown_; }
+    void note_neural_round() noexcept {
+        last_accepted_ = 0;
+        if (miss_cooldown_ > 0) --miss_cooldown_;
+        if (pend_active_ && ++pend_age_ > 12) pend_active_ = false;
+    }
 
     void log_summary(FILE * fp = stderr) const {
         if (!fp) return;
         const double pct = (proposed_ > 0) ? (100.0 * static_cast<double>(accepted_) / static_cast<double>(proposed_)) : 0.0;
         const double avg_m = (hits_ > 0) ? (static_cast<double>(mlen_sum_) / static_cast<double>(hits_)) : 0.0;
-        std::fprintf(fp, "[sam] hits=%lld proposed=%lld accepted=%lld (%.1f%%) avg_mlen=%.1f states=%zu\n",
+        std::fprintf(fp, "[sam] hits=%lld proposed=%lld accepted=%lld (%.1f%%) avg_mlen=%.1f states=%zu edit_rules=%d edit_hits=%lld\n",
                      static_cast<long long>(hits_), static_cast<long long>(proposed_),
-                     static_cast<long long>(accepted_), pct, avg_m, states_.size());
+                     static_cast<long long>(accepted_), pct, avg_m, states_.size(),
+                     active_edit_rules(), static_cast<long long>(edit_rule_hits_));
         std::fflush(fp);
     }
 
@@ -85,7 +121,60 @@ public:
         advance_cursor(st, ml, last_token);
         if (st == 0 || ml < 2) return 0;
 
-        const bool active_streak = (last_accepted_ >= 2);
+        static const bool edit_sam_on = []() {
+            const char * e = std::getenv("TARKH_SAM_EDIT");
+            return !(e && e[0] == '0');
+        }();
+        bool just_learned_rule = false;
+        if (edit_sam_on && pend_active_) {
+            if (++pend_age_ > 16) {
+                pend_active_ = false;
+            } else if (ml >= 4) {
+                // Probe SAM suffix links (ml >= 4) BEFORE req_mlen cooldown gate so an immediate 4-token
+                // post-edit resume discovers the rename rule right away and lifts miss_cooldown_!
+                int32_t ps = st, pml = ml;
+                while (ps > 0 && pml >= 4 && pend_active_) {
+                    const auto & pnode = states_[static_cast<size_t>(ps)];
+                    const int cands[2] = {pnode.end_pos, pnode.prev_pos};
+                    const int use_ml = std::min<int>(pml, kMaxMatchCap);
+                    const int resume_gen = n - (use_ml - 1);
+                    const int k_new = resume_gen - pend_gen_pos_;
+                    if (k_new >= 1 && k_new <= kMaxEditSpan && pend_gen_pos_ >= 0 && pend_gen_pos_ + k_new <= n) {
+                        for (int ci = 0; ci < 2; ++ci) {
+                            const int cp = cands[ci];
+                            if (cp < 0 || cp + 1 >= n || history[static_cast<size_t>(cp)] != last_token) continue;
+                            const int resume_src = cp - use_ml + 1;
+                            const int k_old = resume_src - pend_src_pos_;
+                            if (k_old >= 1 && k_old <= kMaxEditSpan && pend_src_pos_ >= 0 && pend_src_pos_ + k_old <= n) {
+                                bool same = (k_old == k_new);
+                                bool ok_toks = true;
+                                for (int j = 0; j < k_old; ++j) {
+                                    const int32_t t = history[static_cast<size_t>(pend_src_pos_ + j)];
+                                    if (t < 0 || t >= special_tok_lo) { ok_toks = false; break; }
+                                }
+                                for (int j = 0; j < k_new && ok_toks; ++j) {
+                                    const int32_t t = history[static_cast<size_t>(pend_gen_pos_ + j)];
+                                    if (t < 0 || t >= special_tok_lo) { ok_toks = false; break; }
+                                    if (same && t != history[static_cast<size_t>(pend_src_pos_ + j)]) same = false;
+                                }
+                                if (ok_toks && !same) {
+                                    add_edit_rule(history.data() + pend_src_pos_, k_old,
+                                                  history.data() + pend_gen_pos_, k_new);
+                                    pend_active_ = false;
+                                    miss_cooldown_ = 0;
+                                    just_learned_rule = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    ps = pnode.link;
+                    pml = (ps >= 0) ? std::min(pml, states_[static_cast<size_t>(ps)].len) : 0;
+                }
+            }
+        }
+
+        const bool active_streak = (last_accepted_ >= 2) || just_learned_rule;
         // Sprint-6B: When a neural drafter (DFlash-2 / EAGLE-3) is active, require mlen >= 6
         // before overriding neural drafts so false 5-token matches never waste a verify round on JSON/Math,
         // while keeping CodeEdit (avg_mlen 7.3-10.0) & active streaks (mlen >= 3) at full speed!
@@ -112,27 +201,85 @@ public:
         const int raw_avail = n - (best_pos + 1);
         if (raw_avail <= 0 || (has_neural_drafter && !active_streak && raw_avail < 3)) return 0;
 
-        int eff_cap = std::min(max_draft, kDefaultMaxDraft);
+        int eff_cap = std::min(max_draft, kMaxMatchCap);
         if (best_mlen == 2) eff_cap = std::min(eff_cap, active_streak ? 4 : 2);
         else if (best_mlen == 3 && !active_streak) eff_cap = std::min(eff_cap, 4);
         else if (best_mlen <= 5 && !active_streak) eff_cap = std::min(eff_cap, has_neural_drafter ? 5 : 6);
         else if (best_mlen < 8 && !active_streak) eff_cap = std::min(eff_cap, 8);
+        else if (best_mlen < 12 && last_accepted_ < 8) eff_cap = std::min(eff_cap, 12);
+        else if (best_mlen < 16 || last_accepted_ < 10 || ema_acc_ < 0.85f) eff_cap = std::min(eff_cap, 15);
+        else if (best_mlen < 20 || last_accepted_ < 15 || ema_acc_ < 0.90f) eff_cap = std::min(eff_cap, 23);
+        if (hits_ >= 2 && ema_acc_ < 0.65f && last_accepted_ < 8) eff_cap = std::min(eff_cap, 11);
 
-        const int k = std::min(eff_cap, raw_avail);
+        const int has_rules = edit_sam_on ? active_edit_rules() : 0;
         int out_k = 0;
-        for (int t = 0; t < k; ++t) {
-            const int32_t tok = history[static_cast<size_t>(best_pos + 1 + t)];
+        int src_idx = best_pos + 1;
+        last_prop_used_rule_ = -1;
+        last_prop_rule_out_pos_ = -1;
+        last_prop_rule_out_end_ = -1;
+        while (out_k < eff_cap && src_idx < n) {
+            int matched_r = -1;
+            if (has_rules > 0) {
+                for (int r = 0; r < kMaxEditRules; ++r) {
+                    const auto & rl = edit_rules_[r];
+                    if (!rl.active || src_idx + rl.src_len > n || out_k + rl.dst_len > eff_cap) continue;
+                    bool eq = true;
+                    for (int j = 0; j < rl.src_len; ++j) {
+                        if (history[static_cast<size_t>(src_idx + j)] != rl.src[j]) { eq = false; break; }
+                    }
+                    if (eq) { matched_r = r; break; }
+                }
+            }
+            if (matched_r >= 0) {
+                const auto & rl = edit_rules_[matched_r];
+                bool bad = false;
+                for (int j = 0; j < rl.dst_len; ++j) {
+                    const int32_t dt = rl.dst[j];
+                    if (dt < 0 || dt >= special_tok_lo ||
+                        (eos_tok >= 0 && dt == eos_tok) || (im_end_tok >= 0 && dt == im_end_tok)) {
+                        bad = true; break;
+                    }
+                }
+                if (bad) break;
+                if (last_prop_used_rule_ < 0) {
+                    last_prop_used_rule_ = matched_r;
+                    last_prop_rule_out_pos_ = out_k;
+                    last_prop_rule_out_end_ = out_k + rl.dst_len;
+                }
+                for (int j = 0; j < rl.dst_len; ++j) {
+                    last_prop_src_map_[out_k] = src_idx;
+                    out_draft[out_k++] = rl.dst[j];
+                }
+                src_idx += rl.src_len;
+                continue;
+            }
+            const int32_t tok = history[static_cast<size_t>(src_idx)];
             if (tok < 0 || tok >= special_tok_lo) break;
             if ((eos_tok >= 0 && tok == eos_tok) || (im_end_tok >= 0 && tok == im_end_tok)) break;
+            last_prop_src_map_[out_k] = src_idx;
             out_draft[out_k++] = tok;
+            ++src_idx;
         }
-        if (out_k == 0 || (has_neural_drafter && !active_streak && out_k < 3)) return 0;
+        if (out_k == 0 || (has_neural_drafter && !active_streak && out_k < 3)) {
+            last_prop_n_ = 0;
+            last_prop_used_rule_ = -1;
+            return 0;
+        }
+        last_prop_gen_pos_ = n;
+        last_prop_n_ = out_k;
         mlen_sum_ += best_mlen;
         if (out_match_len) *out_match_len = best_mlen;
         return out_k;
     }
 
 private:
+    static constexpr int kMaxEditRules = 8;
+    static constexpr int kMaxEditSpan  = 8;
+    struct EditRule {
+        bool active = false;
+        int src_len = 0, dst_len = 0, score = 0;
+        int32_t src[kMaxEditSpan]{}, dst[kMaxEditSpan]{};
+    };
     struct State {
         int32_t link = -1, len = 0, end_pos = -1, prev_pos = -1;
         int32_t first_tok = -1, first_dst = -1, edge_head = -1;
@@ -147,6 +294,54 @@ private:
     int32_t first_tok_ = -1, last_tok_ = -1;
     int64_t hits_ = 0, proposed_ = 0, accepted_ = 0, mlen_sum_ = 0;
     int     last_accepted_ = 0, miss_cooldown_ = 0;
+    float   ema_acc_ = 0.80f;
+    EditRule edit_rules_[kMaxEditRules]{};
+    int     edit_rule_next_ = 0;
+    int64_t edit_rule_hits_ = 0;
+    bool    pend_active_ = false;
+    int     pend_src_pos_ = -1, pend_gen_pos_ = -1, pend_age_ = 0;
+    int     last_prop_gen_pos_ = 0, last_prop_n_ = 0;
+    int     last_prop_used_rule_ = -1, last_prop_rule_out_pos_ = -1, last_prop_rule_out_end_ = -1;
+    int     last_prop_src_map_[kMaxMatchCap]{};
+
+    void reset_edit_rules() noexcept {
+        for (int i = 0; i < kMaxEditRules; ++i) edit_rules_[i] = EditRule{};
+        edit_rule_next_ = 0;
+        edit_rule_hits_ = 0;
+        pend_active_ = false;
+        pend_src_pos_ = pend_gen_pos_ = -1;
+        pend_age_ = 0;
+        last_prop_gen_pos_ = last_prop_n_ = 0;
+        last_prop_used_rule_ = last_prop_rule_out_pos_ = last_prop_rule_out_end_ = -1;
+    }
+
+    void add_edit_rule(const int32_t * src, int slen, const int32_t * dst, int dlen) noexcept {
+        for (int i = 0; i < kMaxEditRules; ++i) {
+            auto & rl = edit_rules_[i];
+            if (rl.active && rl.src_len == slen) {
+                bool eq = true;
+                for (int j = 0; j < slen; ++j) if (rl.src[j] != src[j]) { eq = false; break; }
+                if (eq) {
+                    rl.dst_len = dlen;
+                    for (int j = 0; j < dlen; ++j) rl.dst[j] = dst[j];
+                    rl.score = std::min(4, rl.score + 1);
+                    return;
+                }
+            }
+        }
+        int slot = -1;
+        for (int i = 0; i < kMaxEditRules; ++i) {
+            if (!edit_rules_[i].active) { slot = i; break; }
+        }
+        if (slot < 0) { slot = edit_rule_next_ % kMaxEditRules; ++edit_rule_next_; }
+        auto & rl = edit_rules_[slot];
+        rl.active = true;
+        rl.src_len = slen;
+        rl.dst_len = dlen;
+        rl.score = 2;
+        for (int j = 0; j < slen; ++j) rl.src[j] = src[j];
+        for (int j = 0; j < dlen; ++j) rl.dst[j] = dst[j];
+    }
 
     void reset_automaton() {
         states_.clear(); edges_.clear(); root_edges_.clear();

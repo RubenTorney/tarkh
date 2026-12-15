@@ -313,6 +313,21 @@ public:
         return layers_[static_cast<size_t>(l)].k_hot;
     }
 
+    // O(1) lock-free residency query for zero-RAM-overhead hot-expert router steering.
+    bool is_hot(int l, int eid) const noexcept {
+        if (!active_ || l < 0 || l >= static_cast<int>(layers_.size())) return false;
+        const auto & ly = layers_[static_cast<size_t>(l)];
+        if (eid < 0 || eid >= ly.n_expert) return false;
+        return ly.slot_of_exp[static_cast<size_t>(eid)] >= 0;
+    }
+
+    float layer_hot_ratio(int l) const noexcept {
+        if (!active_ || l < 0 || l >= static_cast<int>(layers_.size())) return 1.0f;
+        const auto & ly = layers_[static_cast<size_t>(l)];
+        if (ly.n_expert <= 0) return 1.0f;
+        return static_cast<float>(ly.k_hot) / static_cast<float>(ly.n_expert);
+    }
+
     Stats stats() const noexcept {
         Stats s{};
         s.hot_hits_decode     = hot_hits_decode_;

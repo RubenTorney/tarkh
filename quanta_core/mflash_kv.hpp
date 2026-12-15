@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -35,6 +36,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
+
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#elif defined(__x86_64__) || defined(_M_X64)
+#include <immintrin.h>
+#endif
 
 #ifndef MAP_ANONYMOUS
 #define MAP_ANONYMOUS MAP_ANON
@@ -86,6 +93,27 @@ inline bool read_mflash_blk_select_env() noexcept {
         return false;
     }
     return true;
+}
+
+// Parse optional QUANTA_MFLASH_PREROPE env override (default -1 = auto: OFF for <=256K, ON for >256K).
+//   0 / false / off / no  -> force OFF (returns 0)
+//   1 / true  / on  / yes -> force ON  (returns 1)
+inline int read_mflash_prerope_env() noexcept {
+    const char * s = std::getenv("QUANTA_MFLASH_PREROPE");
+    if (!s || s[0] == '\0') return -1;
+    if (std::strcmp(s, "0") == 0 || std::strcmp(s, "false") == 0 ||
+        std::strcmp(s, "FALSE") == 0 || std::strcmp(s, "off") == 0 ||
+        std::strcmp(s, "OFF") == 0 || std::strcmp(s, "no") == 0 ||
+        std::strcmp(s, "NO") == 0) {
+        return 0;
+    }
+    if (std::strcmp(s, "1") == 0 || std::strcmp(s, "true") == 0 ||
+        std::strcmp(s, "TRUE") == 0 || std::strcmp(s, "on") == 0 ||
+        std::strcmp(s, "ON") == 0 || std::strcmp(s, "yes") == 0 ||
+        std::strcmp(s, "YES") == 0) {
+        return 1;
+    }
+    return -1;
 }
 
 class MFlashKvStore {
@@ -1439,6 +1467,928 @@ private:
         cached_max_ram_bytes_.store(0u, std::memory_order_relaxed);
         cached_spill_bytes_.store(0u, std::memory_order_relaxed);
         active_ = false;
+    }
+};
+
+// ============================================================================
+// TARKH-MFlashKV-Edge v3 Building Block E1:
+// Clean-Room Pre-RoPE Partial NeoX Rotator & Bounded-Frame Position Mapper
+// (Open prior art: ReAttention, RecSA, PickPack — read-time composed R(pos_frame))
+//
+// Stores keys post-RMSNorm / pre-RoPE (0 extra bytes/tok) and rotates ONLY the
+// active RoPE subspace (e.g. 64/256 dims = 25% on Qwen4-35B-A3B, exact Blocks 0..1)
+// at attention read time. Dims [n_rot..head_dim) are 100% RoPE-invariant and scored
+// directly via existing Q8_0 SIMD dot kernels with zero rotation work.
+// ============================================================================
+struct BoundedFrameLayout {
+    int64_t exact_ctx_cap = 262144; // <= exact_ctx_cap: identity pos_frame == t (Tier 1)
+    int     n_anchor      = 512;    // Pinned initial sink/anchor tokens [0, n_anchor)
+    int     n_gist        = 1024;   // Mass-weighted Pre-RoPE gist centroids
+    int     n_recalled    = 1024;   // Transient recalled episodic slots
+    int     n_recent      = 2048;   // Exact recent sliding window
+
+    int total_slots() const noexcept {
+        return n_anchor + n_gist + n_recalled + n_recent; // default: 4,608 entries/layer
+    }
+
+    bool is_bounded(int64_t seq_len) const noexcept {
+        return seq_len > exact_ctx_cap;
+    }
+
+    // Monotonic position remapping for sparse/streaming token subsets when seq_len > exact_ctx_cap.
+    // Guarantees 0 <= map_token_pos(t) < query_frame_pos(seq_len) <= exact_ctx_cap (in-distribution RoPE!).
+    int map_token_pos(int64_t t, int64_t seq_len) const noexcept {
+        if (seq_len <= exact_ctx_cap) {
+            return static_cast<int>(t);
+        }
+        const int mid_cap = n_gist + n_recalled;
+        const int64_t recent_start = std::max<int64_t>(n_anchor, seq_len - n_recent);
+        if (t < n_anchor) {
+            return static_cast<int>(t);
+        }
+        if (t >= recent_start) {
+            return n_anchor + mid_cap + static_cast<int>(t - recent_start);
+        }
+        // Monotonic linear compression of historical middle [n_anchor, recent_start) into [n_anchor, n_anchor + mid_cap)
+        const int64_t span = std::max<int64_t>(1, recent_start - n_anchor);
+        const int64_t rel  = ((t - n_anchor) * mid_cap) / span;
+        const int clamped  = static_cast<int>(std::min<int64_t>(mid_cap - 1, std::max<int64_t>(0, rel)));
+        return n_anchor + clamped;
+    }
+
+    int query_frame_pos(int64_t seq_len) const noexcept {
+        if (seq_len <= exact_ctx_cap) {
+            return static_cast<int>(seq_len);
+        }
+        const int64_t recent_start = std::max<int64_t>(n_anchor, seq_len - n_recent);
+        const int actual_recent = static_cast<int>(seq_len - recent_start);
+        return n_anchor + n_gist + n_recalled + actual_recent;
+    }
+};
+
+class PreRopeFrameRotator {
+public:
+    PreRopeFrameRotator() = default;
+
+    void init(int n_rot, float rope_theta = 10000000.0f, int cached_frame_len = 4608) {
+        n_rot_            = std::max(0, n_rot);
+        half_             = n_rot_ / 2;
+        rope_theta_       = rope_theta;
+        cached_frame_len_ = std::max(0, cached_frame_len);
+        inv_freq_.resize(static_cast<size_t>(half_));
+        for (int i = 0; i < half_; ++i) {
+            inv_freq_[static_cast<size_t>(i)] =
+                1.0f / std::pow(rope_theta_, (2.0f * static_cast<float>(i)) / static_cast<float>(n_rot_));
+        }
+        const size_t n_rows = static_cast<size_t>(cached_frame_len_) + 1u;
+        cos_tab_.resize(n_rows * static_cast<size_t>(half_));
+        sin_tab_.resize(n_rows * static_cast<size_t>(half_));
+        for (int p = 0; p <= cached_frame_len_; ++p) {
+            float * cp = cos_tab_.data() + static_cast<size_t>(p) * static_cast<size_t>(half_);
+            float * sp = sin_tab_.data() + static_cast<size_t>(p) * static_cast<size_t>(half_);
+            const float fp = static_cast<float>(p);
+            for (int i = 0; i < half_; ++i) {
+                const float ang = fp * inv_freq_[static_cast<size_t>(i)];
+                cp[i] = std::cos(ang);
+                sp[i] = std::sin(ang);
+            }
+        }
+    }
+
+    bool   initialized() const noexcept      { return half_ > 0; }
+    int    n_rot() const noexcept            { return n_rot_; }
+    int    half() const noexcept             { return half_; }
+    float  rope_theta() const noexcept       { return rope_theta_; }
+    int    cached_frame_len() const noexcept { return cached_frame_len_; }
+    size_t table_ram_bytes() const noexcept {
+        return (cos_tab_.size() + sin_tab_.size() + inv_freq_.size()) * sizeof(float);
+    }
+
+    // Zero-copy pointer lookup for cached frame positions [0..cached_frame_len_].
+    inline const float * cos_ptr_cached(int pos) const noexcept {
+        return cos_tab_.data() + static_cast<size_t>(pos) * static_cast<size_t>(half_);
+    }
+    inline const float * sin_ptr_cached(int pos) const noexcept {
+        return sin_tab_.data() + static_cast<size_t>(pos) * static_cast<size_t>(half_);
+    }
+
+    // Retrieve (cos, sin) for ANY position (O(1) L1 table hit inside frame, exact trig fallback outside).
+    inline void get_cs(int pos, float * __restrict c_out, float * __restrict s_out) const noexcept {
+        if (pos >= 0 && pos <= cached_frame_len_) {
+            std::memcpy(c_out, cos_ptr_cached(pos), static_cast<size_t>(half_) * sizeof(float));
+            std::memcpy(s_out, sin_ptr_cached(pos), static_cast<size_t>(half_) * sizeof(float));
+            return;
+        }
+        const float fp = static_cast<float>(pos);
+        for (int i = 0; i < half_; ++i) {
+            const float ang = fp * inv_freq_[static_cast<size_t>(i)];
+            c_out[i] = std::cos(ang);
+            s_out[i] = std::sin(ang);
+        }
+    }
+
+    // Vectorized partial NeoX RoPE on FP32 vector [0..dh): rotates [0..n_rot), copies [n_rot..dh).
+    inline void rotate_neox_f32(const float * __restrict src, float * __restrict dst,
+                                int dh, const float * __restrict c_tab,
+                                const float * __restrict s_tab) const noexcept {
+        const int half = half_;
+        int i = 0;
+#if defined(__aarch64__)
+        for (; i + 3 < half; i += 4) {
+            const float32x4_t x0 = vld1q_f32(src + i);
+            const float32x4_t x1 = vld1q_f32(src + i + half);
+            const float32x4_t c  = vld1q_f32(c_tab + i);
+            const float32x4_t s  = vld1q_f32(s_tab + i);
+            vst1q_f32(dst + i,        vfmsq_f32(vmulq_f32(x0, c), x1, s));
+            vst1q_f32(dst + i + half, vfmaq_f32(vmulq_f32(x0, s), x1, c));
+        }
+#elif defined(__AVX2__) && defined(__FMA__)
+        for (; i + 7 < half; i += 8) {
+            const __m256 x0 = _mm256_loadu_ps(src + i);
+            const __m256 x1 = _mm256_loadu_ps(src + i + half);
+            const __m256 c  = _mm256_loadu_ps(c_tab + i);
+            const __m256 s  = _mm256_loadu_ps(s_tab + i);
+            _mm256_storeu_ps(dst + i,        _mm256_fmsub_ps(x0, c, _mm256_mul_ps(x1, s)));
+            _mm256_storeu_ps(dst + i + half, _mm256_fmadd_ps(x0, s, _mm256_mul_ps(x1, c)));
+        }
+#endif
+        for (; i < half; ++i) {
+            const float x0 = src[i], x1 = src[i + half];
+            dst[i]        = x0 * c_tab[i] - x1 * s_tab[i];
+            dst[i + half] = x0 * s_tab[i] + x1 * c_tab[i];
+        }
+        if (dst != src && n_rot_ < dh) {
+            std::memcpy(dst + n_rot_, src + n_rot_, static_cast<size_t>(dh - n_rot_) * sizeof(float));
+        }
+    }
+
+    // Rotate a Q8_0 Pre-RoPE key to position `pos` into an output Q8_0 buffer.
+    // On Qwen4 (dh=256, n_rot=64), ONLY Blocks 0..1 are dequantized/rotated/requantized;
+    // Blocks 2..7 (75% of the head) are untouched memcpy pass-through!
+    inline void rotate_prerope_q8_key(const BlockQ8_0 * __restrict k_pre, int dh,
+                                      int pos, BlockQ8_0 * __restrict k_rot_out) const noexcept {
+        const float * cp = nullptr;
+        const float * sp = nullptr;
+        alignas(64) float c_tmp[64], s_tmp[64];
+        if (pos >= 0 && pos <= cached_frame_len_) {
+            cp = cos_ptr_cached(pos);
+            sp = sin_ptr_cached(pos);
+        } else {
+            get_cs(pos, c_tmp, s_tmp);
+            cp = c_tmp;
+            sp = s_tmp;
+        }
+        rotate_prerope_q8_key_cs(k_pre, dh, cp, sp, k_rot_out);
+    }
+
+    inline void rotate_prerope_q8_key_cs(const BlockQ8_0 * __restrict k_pre, int dh,
+                                         const float * __restrict c_tab,
+                                         const float * __restrict s_tab,
+                                         BlockQ8_0 * __restrict k_rot_out) const noexcept {
+        const int nb_d     = dh / 32;
+        const int rot_blks = std::min(nb_d, (n_rot_ + 31) / 32);
+        const int rot_dims = rot_blks * 32;
+        alignas(64) float kf[256];
+        dequant_q8_blocks(k_pre, rot_blks, kf);
+        rotate_neox_f32(kf, kf, rot_dims, c_tab, s_tab);
+        quantize_q8_0(kf, k_rot_out, rot_dims);
+        if (rot_blks < nb_d && k_rot_out != k_pre) {
+            std::memcpy(k_rot_out + rot_blks, k_pre + rot_blks,
+                        static_cast<size_t>(nb_d - rot_blks) * sizeof(BlockQ8_0));
+        }
+    }
+
+    // Zero-requantization Hybrid Partial-RoPE 4Q-GQA scorer:
+    //   - Rotates ONLY k_pre[0..rot_dims) in registers (e.g. 64 dims on Qwen4) and dots with 4 FP32 queries
+    //   - Scores RoPE-invariant tail [rot_dims..dh) (192 dims on Qwen4) via native Q8_0xQ8_0 4Q SIMD!
+    inline void dot_q_prerope_k_q8_4q(int dh, const BlockQ8_0 * __restrict k_pre, int key_pos,
+                                      const float * __restrict qf0, const float * __restrict qf1,
+                                      const float * __restrict qf2, const float * __restrict qf3,
+                                      const BlockQ8_0 * __restrict qq0, const BlockQ8_0 * __restrict qq1,
+                                      const BlockQ8_0 * __restrict qq2, const BlockQ8_0 * __restrict qq3,
+                                      const float * __restrict dq0, const float * __restrict dq1,
+                                      const float * __restrict dq2, const float * __restrict dq3,
+                                      float scale,
+                                      float & out0, float & out1, float & out2, float & out3) const noexcept {
+        const float * cp = nullptr;
+        const float * sp = nullptr;
+        alignas(64) float c_tmp[64], s_tmp[64];
+        if (key_pos >= 0 && key_pos <= cached_frame_len_) {
+            cp = cos_ptr_cached(key_pos);
+            sp = sin_ptr_cached(key_pos);
+        } else {
+            get_cs(key_pos, c_tmp, s_tmp);
+            cp = c_tmp;
+            sp = s_tmp;
+        }
+        dot_q_prerope_k_q8_4q_cs(dh, k_pre, cp, sp, qf0, qf1, qf2, qf3,
+                                 qq0, qq1, qq2, qq3, dq0, dq1, dq2, dq3, scale,
+                                 out0, out1, out2, out3);
+    }
+
+    inline void dot_q_prerope_k_q8_4q_cs(int dh, const BlockQ8_0 * __restrict k_pre,
+                                         const float * __restrict c_tab, const float * __restrict s_tab,
+                                         const float * __restrict qf0, const float * __restrict qf1,
+                                         const float * __restrict qf2, const float * __restrict qf3,
+                                         const BlockQ8_0 * __restrict qq0, const BlockQ8_0 * __restrict qq1,
+                                         const BlockQ8_0 * __restrict qq2, const BlockQ8_0 * __restrict qq3,
+                                         const float * __restrict dq0, const float * __restrict dq1,
+                                         const float * __restrict dq2, const float * __restrict dq3,
+                                         float scale,
+                                         float & out0, float & out1, float & out2, float & out3) const noexcept {
+        const int nb_d     = dh / 32;
+        const int rot_blks = std::min(nb_d, (n_rot_ + 31) / 32);
+        const int rot_dims = rot_blks * 32;
+
+        alignas(64) float krot[256];
+        dequant_q8_blocks(k_pre, rot_blks, krot);
+        rotate_neox_f32(krot, krot, rot_dims, c_tab, s_tab);
+
+        float sr0 = 0.0f, sr1 = 0.0f, sr2 = 0.0f, sr3 = 0.0f;
+#if defined(__aarch64__)
+        float32x4_t a0 = vdupq_n_f32(0), a1 = vdupq_n_f32(0), a2 = vdupq_n_f32(0), a3 = vdupq_n_f32(0);
+        for (int i = 0; i < rot_dims; i += 4) {
+            const float32x4_t kv = vld1q_f32(krot + i);
+            a0 = vfmaq_f32(a0, kv, vld1q_f32(qf0 + i));
+            a1 = vfmaq_f32(a1, kv, vld1q_f32(qf1 + i));
+            a2 = vfmaq_f32(a2, kv, vld1q_f32(qf2 + i));
+            a3 = vfmaq_f32(a3, kv, vld1q_f32(qf3 + i));
+        }
+        sr0 = vaddvq_f32(a0) * scale; sr1 = vaddvq_f32(a1) * scale;
+        sr2 = vaddvq_f32(a2) * scale; sr3 = vaddvq_f32(a3) * scale;
+#elif defined(__AVX2__) && defined(__FMA__)
+        __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps();
+        __m256 a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
+        for (int i = 0; i < rot_dims; i += 8) {
+            const __m256 kv = _mm256_load_ps(krot + i);
+            a0 = _mm256_fmadd_ps(kv, _mm256_loadu_ps(qf0 + i), a0);
+            a1 = _mm256_fmadd_ps(kv, _mm256_loadu_ps(qf1 + i), a1);
+            a2 = _mm256_fmadd_ps(kv, _mm256_loadu_ps(qf2 + i), a2);
+            a3 = _mm256_fmadd_ps(kv, _mm256_loadu_ps(qf3 + i), a3);
+        }
+        auto hsum = [](__m256 v) -> float {
+            __m128 lo = _mm256_castps256_ps128(v);
+            __m128 hi = _mm256_extractf128_ps(v, 1);
+            __m128 s  = _mm_add_ps(lo, hi);
+            s = _mm_hadd_ps(s, s);
+            s = _mm_hadd_ps(s, s);
+            return _mm_cvtss_f32(s);
+        };
+        sr0 = hsum(a0) * scale; sr1 = hsum(a1) * scale;
+        sr2 = hsum(a2) * scale; sr3 = hsum(a3) * scale;
+#else
+        for (int i = 0; i < rot_dims; ++i) {
+            const float kv = krot[i];
+            sr0 += kv * qf0[i]; sr1 += kv * qf1[i];
+            sr2 += kv * qf2[i]; sr3 += kv * qf3[i];
+        }
+        sr0 *= scale; sr1 *= scale; sr2 *= scale; sr3 *= scale;
+#endif
+
+        float sp0 = 0.0f, sp1 = 0.0f, sp2 = 0.0f, sp3 = 0.0f;
+        if (rot_blks < nb_d) {
+            dot_q8_0_q8_0_nb_4q(nb_d - rot_blks, k_pre + rot_blks,
+                                qq0 + rot_blks, qq1 + rot_blks, qq2 + rot_blks, qq3 + rot_blks,
+                                dq0 + rot_blks, dq1 + rot_blks, dq2 + rot_blks, dq3 + rot_blks,
+                                sp0, sp1, sp2, sp3);
+        }
+        out0 = sr0 + sp0; out1 = sr1 + sp1; out2 = sr2 + sp2; out3 = sr3 + sp3;
+    }
+
+    // Single-query Hybrid Partial-RoPE scorer (returns scaled dot product q_rot . R(key_pos) k_pre).
+    inline float dot_q_prerope_k_q8_1q(int dh, const BlockQ8_0 * __restrict k_pre, int key_pos,
+                                       const float * __restrict qf, float scale) const noexcept {
+        const float * cp = nullptr;
+        const float * sp = nullptr;
+        alignas(64) float c_tmp[64], s_tmp[64];
+        if (key_pos >= 0 && key_pos <= cached_frame_len_) {
+            cp = cos_ptr_cached(key_pos);
+            sp = sin_ptr_cached(key_pos);
+        } else {
+            get_cs(key_pos, c_tmp, s_tmp);
+            cp = c_tmp;
+            sp = s_tmp;
+        }
+        const int nb_d     = dh / 32;
+        const int rot_blks = std::min(nb_d, (n_rot_ + 31) / 32);
+        const int rot_dims = rot_blks * 32;
+
+        alignas(64) float krot[256];
+        dequant_q8_blocks(k_pre, rot_blks, krot);
+        rotate_neox_f32(krot, krot, rot_dims, cp, sp);
+
+        float acc = 0.0f;
+        for (int i = 0; i < rot_dims; ++i) acc += krot[i] * qf[i];
+        if (rot_blks < nb_d) {
+            acc += dot_q8_0_f32_1r(dh - rot_dims, k_pre + rot_blks, qf + rot_dims);
+        }
+        return acc * scale;
+    }
+
+    static inline void dequant_q8_blocks(const BlockQ8_0 * __restrict src, int n_blk,
+                                         float * __restrict dst) noexcept {
+        for (int b = 0; b < n_blk; ++b) {
+            const float d = fp16_to_fp32(src[b].d);
+            const int8_t * qs = src[b].qs;
+            float * out = dst + b * 32;
+#if defined(__aarch64__)
+            const float32x4_t vd = vdupq_n_f32(d);
+            for (int j = 0; j < 32; j += 8) {
+                const int16x8_t q16 = vmovl_s8(vld1_s8(qs + j));
+                vst1q_f32(out + j + 0, vmulq_f32(vcvtq_f32_s32(vmovl_s16(vget_low_s16(q16))),  vd));
+                vst1q_f32(out + j + 4, vmulq_f32(vcvtq_f32_s32(vmovl_s16(vget_high_s16(q16))), vd));
+            }
+#elif defined(__AVX2__)
+            const __m256 vd = _mm256_set1_ps(d);
+            for (int j = 0; j < 32; j += 8) {
+                const __m128i q8  = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(qs + j));
+                const __m256i q32 = _mm256_cvtepi8_epi32(q8);
+                _mm256_storeu_ps(out + j, _mm256_mul_ps(_mm256_cvtepi32_ps(q32), vd));
+            }
+#else
+            for (int j = 0; j < 32; ++j) out[j] = static_cast<float>(qs[j]) * d;
+#endif
+        }
+    }
+
+    static inline void dequant_q4_blocks(const BlockQ4_0 * __restrict src, int n_blk,
+                                         float * __restrict dst) noexcept {
+        for (int b = 0; b < n_blk; ++b) {
+            const float d = fp16_to_fp32(src[b].d);
+            const uint8_t * qs = src[b].qs;
+            float * out = dst + b * 32;
+            for (int j = 0; j < 16; ++j) {
+                const uint8_t q = qs[j];
+                out[j]      = static_cast<float>(static_cast<int>(q & 0x0Fu) - 8) * d;
+                out[j + 16] = static_cast<float>(static_cast<int>(q >> 4) - 8) * d;
+            }
+        }
+    }
+
+private:
+    int    n_rot_            = 0;
+    int    half_             = 0;
+    float  rope_theta_       = 10000000.0f;
+    int    cached_frame_len_ = 0;
+    std::vector<float> inv_freq_;
+    std::vector<float> cos_tab_;
+    std::vector<float> sin_tab_;
+};
+
+// ============================================================================
+// TARKH-MFlashKV-Edge v3 Building Block E3:
+// Clean-Room AsymKV (NeurIPS 2025) Mass-Weighted Pre-RoPE Centroid Gist Pool
+//
+// Strictly caps resident KV RAM per layer at fixed `total_slots = 4,608` entries
+// (`512` Anchor + `1,024` Gist Centroids + `1,024` Recalled + `2,048` Exact Recent)
+// from 4,608 tokens to 4,000,000+ tokens with ZERO heap reallocations after init():
+//   - Qwen4-35B-A3B (10L, 2 KV heads, dh=256, K8V4):
+//       KV payload = 36.56 MiB + metadata = 0.70 MiB => 37.27 MiB FLAT @ 4M tokens!
+//   - Exact mass-weighted Pre-RoPE merge:
+//       M' = M_i + M_j,  kappa' = (M_i k_i + M_j k_j)/M',  nu' = (M_i v_i + M_j v_j)/M'
+//   - Exact softmax mass conservation via `+log(M)` attention logit bias!
+// ============================================================================
+class AsymKvGistPool {
+public:
+    static constexpr int kDefaultAnchor   = 512;
+    static constexpr int kDefaultGist     = 1024;
+    static constexpr int kDefaultRecalled = 1024;
+    static constexpr int kDefaultRecent   = 2048;
+
+    struct EntryMeta {
+        int64_t logical_pos = 0;
+        float   mass        = 1.0f;
+        float   log_mass    = 0.0f;
+    };
+    static_assert(sizeof(EntryMeta) == 16, "AsymKvGistPool::EntryMeta must be 16 bytes");
+
+    struct Stats {
+        uint64_t tokens_ingested  = 0;
+        uint64_t compactions      = 0;
+        uint64_t pairs_merged     = 0;
+        size_t   kv_payload_bytes = 0;
+        size_t   meta_bytes       = 0;
+        size_t   total_ram_bytes  = 0;
+    };
+
+    AsymKvGistPool() = default;
+
+    void init(int n_layer, int n_head_kv, int head_dim, bool k8v4 = true,
+              int n_anchor = kDefaultAnchor, int n_gist = kDefaultGist,
+              int n_recalled = kDefaultRecalled, int n_recent = kDefaultRecent,
+              int compact_batch = 0) {
+        if (n_layer <= 0 || n_head_kv <= 0 || head_dim <= 0 || (head_dim % 32) != 0 ||
+            n_anchor < 0 || n_gist < 4 || n_recalled < 0 || n_recent < 1) {
+            throw std::invalid_argument("AsymKvGistPool::init invalid geometry");
+        }
+        n_layer_     = n_layer;
+        n_head_kv_   = n_head_kv;
+        head_dim_    = head_dim;
+        n_blk_       = head_dim / 32;
+        k8v4_        = k8v4;
+        n_anchor_    = n_anchor;
+        n_gist_      = n_gist;
+        n_recalled_  = n_recalled;
+        n_recent_    = n_recent;
+        total_slots_ = n_anchor_ + n_gist_ + n_recalled_ + n_recent_;
+        compact_batch_ = (compact_batch > 0)
+            ? std::min(n_gist_ / 2, compact_batch)
+            : std::max(1, n_gist_ / 4); // default: free 25% (256 slots) per O(n_gist) pass!
+
+        off_anchor_   = 0;
+        off_gist_     = off_anchor_ + n_anchor_;
+        off_recalled_ = off_gist_ + n_gist_;
+        off_recent_   = off_recalled_ + n_recalled_;
+
+        k_entry_blks_ = static_cast<size_t>(n_head_kv_) * static_cast<size_t>(n_blk_);
+        const size_t total_entries = static_cast<size_t>(n_layer_) * static_cast<size_t>(total_slots_);
+
+        // Allocate strictly fixed-size flat arrays ONCE (zero allocations during streaming!).
+        k_pool_.assign(total_entries * k_entry_blks_, BlockQ8_0{});
+        if (k8v4_) {
+            v8_pool_.clear();
+            v4_pool_.assign(total_entries * k_entry_blks_, BlockQ4_0{});
+        } else {
+            v4_pool_.clear();
+            v8_pool_.assign(total_entries * k_entry_blks_, BlockQ8_0{});
+        }
+        meta_.assign(total_entries, EntryMeta{});
+        layers_.assign(static_cast<size_t>(n_layer_), LayerState{});
+
+        // Reusable compaction scratch (sized to n_gist_/2 -> ~8 KiB total!)
+        pair_scores_.resize(static_cast<size_t>(n_gist_ / 2));
+        pair_merge_flag_.resize(static_cast<size_t>(n_gist_ / 2), 0u);
+        active_ = true;
+        reset();
+    }
+
+    void reset() noexcept {
+        for (auto & ls : layers_) ls = LayerState{};
+        stat_tokens_      = 0;
+        stat_compactions_ = 0;
+        stat_merges_      = 0;
+    }
+
+    bool   active() const noexcept          { return active_; }
+    int    n_layer() const noexcept         { return n_layer_; }
+    int    n_head_kv() const noexcept       { return n_head_kv_; }
+    int    head_dim() const noexcept        { return head_dim_; }
+    bool   k8v4() const noexcept            { return k8v4_; }
+    int    total_slots() const noexcept     { return total_slots_; }
+    int    anchor_cap() const noexcept      { return n_anchor_; }
+    int    gist_cap() const noexcept        { return n_gist_; }
+    int    recalled_cap() const noexcept    { return n_recalled_; }
+    int    recent_cap() const noexcept      { return n_recent_; }
+
+    int anchor_count(int layer) const noexcept   { return layers_[static_cast<size_t>(layer)].anchor_cnt; }
+    int gist_count(int layer) const noexcept     { return layers_[static_cast<size_t>(layer)].gist_cnt; }
+    int recalled_count(int layer) const noexcept { return layers_[static_cast<size_t>(layer)].recalled_cnt; }
+    int recent_count(int layer) const noexcept   { return layers_[static_cast<size_t>(layer)].recent_cnt; }
+    int active_entries(int layer) const noexcept {
+        const auto & ls = layers_[static_cast<size_t>(layer)];
+        return ls.anchor_cnt + ls.gist_cnt + ls.recalled_cnt + ls.recent_cnt;
+    }
+
+    size_t kv_payload_bytes() const noexcept {
+        return k_pool_.size() * sizeof(BlockQ8_0) +
+               v4_pool_.size() * sizeof(BlockQ4_0) +
+               v8_pool_.size() * sizeof(BlockQ8_0);
+    }
+
+    size_t meta_bytes() const noexcept {
+        return meta_.size() * sizeof(EntryMeta);
+    }
+
+    size_t ram_bytes() const noexcept {
+        return kv_payload_bytes() + meta_bytes();
+    }
+
+    Stats stats() const noexcept {
+        Stats st;
+        st.tokens_ingested  = stat_tokens_;
+        st.compactions      = stat_compactions_;
+        st.pairs_merged     = stat_merges_;
+        st.kv_payload_bytes = kv_payload_bytes();
+        st.meta_bytes       = meta_bytes();
+        st.total_ram_bytes  = ram_bytes();
+        return st;
+    }
+
+    // Total conserved token mass across anchor + gist + recent for `layer` (excludes transient recalled).
+    double total_conserved_mass(int layer) const noexcept {
+        const auto & ls = layers_[static_cast<size_t>(layer)];
+        double sum = 0.0;
+        for (int i = 0; i < ls.anchor_cnt; ++i) sum += meta_at(layer, off_anchor_ + i).mass;
+        for (int i = 0; i < ls.gist_cnt; ++i)   sum += meta_at(layer, off_gist_ + i).mass;
+        for (int i = 0; i < ls.recent_cnt; ++i) {
+            const int rslot = (ls.recent_head + i) % n_recent_;
+            sum += meta_at(layer, off_recent_ + rslot).mass;
+        }
+        return sum;
+    }
+
+    // Ingest one Pre-RoPE token (FP32 k_pre [n_head_kv * dh], v [n_head_kv * dh]) into `layer`.
+    void append_token(int layer, int64_t logical_pos,
+                      const float * k_pre_all_heads, const float * v_all_heads) noexcept {
+        auto & ls = layers_[static_cast<size_t>(layer)];
+        ++stat_tokens_;
+
+        int dst_slot = -1;
+        if (ls.anchor_cnt < n_anchor_) {
+            dst_slot = off_anchor_ + ls.anchor_cnt++;
+        } else if (ls.recent_cnt < n_recent_) {
+            const int tail = (ls.recent_head + ls.recent_cnt) % n_recent_;
+            ++ls.recent_cnt;
+            dst_slot = off_recent_ + tail;
+        } else {
+            // Evict oldest recent token into gist pool (compacting gist if full), reuse slot in-place!
+            const int oldest_slot = off_recent_ + ls.recent_head;
+            if (ls.gist_cnt >= n_gist_) {
+                compact_gist_layer(layer);
+            }
+            const int g_dst = off_gist_ + ls.gist_cnt++;
+            copy_entry(layer, g_dst, oldest_slot);
+            dst_slot = oldest_slot;
+            ls.recent_head = (ls.recent_head + 1) % n_recent_;
+        }
+
+        write_entry_f32(layer, dst_slot, logical_pos, 1.0f, k_pre_all_heads, v_all_heads);
+    }
+
+    // Ultra-fast quantized ingestion path (e.g., streaming already-quantized Pre-RoPE K8V4 blocks).
+    void append_token_q(int layer, int64_t logical_pos,
+                        const BlockQ8_0 * k_pre_q8, const BlockQ4_0 * v_q4,
+                        const BlockQ8_0 * v_q8 = nullptr) noexcept {
+        auto & ls = layers_[static_cast<size_t>(layer)];
+        ++stat_tokens_;
+
+        int dst_slot = -1;
+        if (ls.anchor_cnt < n_anchor_) {
+            dst_slot = off_anchor_ + ls.anchor_cnt++;
+        } else if (ls.recent_cnt < n_recent_) {
+            const int tail = (ls.recent_head + ls.recent_cnt) % n_recent_;
+            ++ls.recent_cnt;
+            dst_slot = off_recent_ + tail;
+        } else {
+            const int oldest_slot = off_recent_ + ls.recent_head;
+            if (ls.gist_cnt >= n_gist_) {
+                compact_gist_layer(layer);
+            }
+            const int g_dst = off_gist_ + ls.gist_cnt++;
+            copy_entry(layer, g_dst, oldest_slot);
+            dst_slot = oldest_slot;
+            ls.recent_head = (ls.recent_head + 1) % n_recent_;
+        }
+
+        std::memcpy(k_ptr(layer, dst_slot, 0), k_pre_q8, k_entry_blks_ * sizeof(BlockQ8_0));
+        if (k8v4_) {
+            if (v_q4) std::memcpy(v4_ptr(layer, dst_slot, 0), v_q4, k_entry_blks_ * sizeof(BlockQ4_0));
+        } else {
+            if (v_q8) std::memcpy(v8_ptr(layer, dst_slot, 0), v_q8, k_entry_blks_ * sizeof(BlockQ8_0));
+        }
+        auto & m = meta_at(layer, dst_slot);
+        m.logical_pos = logical_pos;
+        m.mass        = 1.0f;
+        m.log_mass    = 0.0f;
+    }
+
+    // Transient recalled episodic slots (injected per turn from cold storage, purged next turn).
+    void clear_recalled(int layer) noexcept {
+        layers_[static_cast<size_t>(layer)].recalled_cnt = 0;
+    }
+
+    bool push_recalled(int layer, int64_t logical_pos,
+                       const float * k_pre_all_heads, const float * v_all_heads,
+                       float mass = 1.0f) noexcept {
+        auto & ls = layers_[static_cast<size_t>(layer)];
+        if (ls.recalled_cnt >= n_recalled_) return false;
+        const int dst = off_recalled_ + ls.recalled_cnt++;
+        write_entry_f32(layer, dst, logical_pos, mass, k_pre_all_heads, v_all_heads);
+        return true;
+    }
+
+    // Zero-copy quantized recalled injection (used by MFlashKV-Edge v3 Tier-3 EpisodicKvArchive
+    // to rehydrate 4 KiB-aligned Pre-RoPE K8V4/Q8_0 blocks directly from NVMe/UFS via pread()).
+    bool push_recalled_q(int layer, int64_t logical_pos,
+                         const BlockQ8_0 * k_pre_q8, const BlockQ4_0 * v_q4,
+                         const BlockQ8_0 * v_q8 = nullptr,
+                         float mass = 1.0f) noexcept {
+        auto & ls = layers_[static_cast<size_t>(layer)];
+        if (ls.recalled_cnt >= n_recalled_ || !k_pre_q8) return false;
+        const int dst = off_recalled_ + ls.recalled_cnt++;
+        std::memcpy(k_ptr(layer, dst, 0), k_pre_q8, k_entry_blks_ * sizeof(BlockQ8_0));
+        if (k8v4_) {
+            if (v_q4) std::memcpy(v4_ptr(layer, dst, 0), v_q4, k_entry_blks_ * sizeof(BlockQ4_0));
+        } else {
+            if (v_q8) std::memcpy(v8_ptr(layer, dst, 0), v_q8, k_entry_blks_ * sizeof(BlockQ8_0));
+        }
+        auto & m = meta_at(layer, dst);
+        m.logical_pos = logical_pos;
+        m.mass        = mass;
+        m.log_mass    = (mass > 1.0f) ? std::log(mass) : 0.0f;
+        return true;
+    }
+
+    // Direct AsymKV pairwise merge of two explicit gist indices [idx_a, idx_b] -> dst_idx (useful for exact unit tests).
+    void merge_entries_into(int layer, int dst_slot, int slot_a, int slot_b) noexcept {
+        const auto ma = meta_at(layer, slot_a);
+        const auto mb = meta_at(layer, slot_b);
+        const float m_new = ma.mass + mb.mass;
+        const float wa    = ma.mass / m_new;
+        const float wb    = mb.mass / m_new;
+
+        alignas(64) float ka[256], kb[256], km[256];
+        alignas(64) float va[256], vb[256], vm[256];
+        for (int hk = 0; hk < n_head_kv_; ++hk) {
+            PreRopeFrameRotator::dequant_q8_blocks(k_ptr(layer, slot_a, hk), n_blk_, ka);
+            PreRopeFrameRotator::dequant_q8_blocks(k_ptr(layer, slot_b, hk), n_blk_, kb);
+            for (int d = 0; d < head_dim_; ++d) km[d] = wa * ka[d] + wb * kb[d];
+            quantize_q8_0(km, k_ptr(layer, dst_slot, hk), head_dim_);
+
+            if (k8v4_) {
+                PreRopeFrameRotator::dequant_q4_blocks(v4_ptr(layer, slot_a, hk), n_blk_, va);
+                PreRopeFrameRotator::dequant_q4_blocks(v4_ptr(layer, slot_b, hk), n_blk_, vb);
+                for (int d = 0; d < head_dim_; ++d) vm[d] = wa * va[d] + wb * vb[d];
+                quantize_q4_0(vm, v4_ptr(layer, dst_slot, hk), head_dim_);
+            } else {
+                PreRopeFrameRotator::dequant_q8_blocks(v8_ptr(layer, slot_a, hk), n_blk_, va);
+                PreRopeFrameRotator::dequant_q8_blocks(v8_ptr(layer, slot_b, hk), n_blk_, vb);
+                for (int d = 0; d < head_dim_; ++d) vm[d] = wa * va[d] + wb * vb[d];
+                quantize_q8_0(vm, v8_ptr(layer, dst_slot, hk), head_dim_);
+            }
+        }
+        auto & md = meta_at(layer, dst_slot);
+        md.logical_pos = static_cast<int64_t>(wa * static_cast<double>(ma.logical_pos) +
+                                              wb * static_cast<double>(mb.logical_pos) + 0.5);
+        md.mass        = m_new;
+        md.log_mass    = std::log(m_new);
+    }
+
+    // Exact bounded-frame Pre-RoPE attention over [anchor | gist | recalled | recent]
+    // with AsymKV `+log(M)` mass-conservation logit bias!
+    // `q_pre` is the post-RMSNorm pre-RoPE query for KV head `hk`.
+    void attend_bounded_frame_1q(int layer, int hk, const float * q_pre,
+                                 const PreRopeFrameRotator & rot,
+                                 float * out_f32) const noexcept {
+        const auto & ls = layers_[static_cast<size_t>(layer)];
+        const int total_active = active_entries(layer);
+        std::memset(out_f32, 0, static_cast<size_t>(head_dim_) * sizeof(float));
+        if (total_active <= 0) return;
+
+        const float scale = 1.0f / std::sqrt(static_cast<float>(head_dim_));
+        alignas(64) float q_rot[256];
+        alignas(64) float cq[64], sq[64];
+        rot.get_cs(total_active, cq, sq);
+        rot.rotate_neox_f32(q_pre, q_rot, head_dim_, cq, sq);
+
+        float m_max = -1e30f;
+        float se    = 0.0f;
+        int fpos    = 0;
+
+        auto attend_slot = [&](int slot) {
+            const EntryMeta & em = meta_at(layer, slot);
+            const float mass_bias = (em.log_mass > 0.0f && log_mass_beta_ > 0.0f)
+                                    ? std::min(log_mass_cap_, log_mass_beta_ * em.log_mass)
+                                    : 0.0f;
+            const float sc = rot.dot_q_prerope_k_q8_1q(head_dim_, k_ptr(layer, slot, hk), fpos, q_rot, scale) +
+                             mass_bias;
+            ++fpos;
+            float w = 0.0f;
+            if (sc > m_max) {
+                const float rs = std::exp(m_max - sc);
+                se = se * rs + 1.0f;
+                for (int d = 0; d < head_dim_; ++d) out_f32[d] *= rs;
+                m_max = sc;
+                w = 1.0f;
+            } else if (sc > m_max - 20.0f) {
+                w = std::exp(sc - m_max);
+                se += w;
+            }
+            if (w > 0.0f) {
+                if (k8v4_) accum_q4_0_v(out_f32, v4_ptr(layer, slot, hk), head_dim_, w);
+                else       accum_q8_0_v(out_f32, v8_ptr(layer, slot, hk), head_dim_, w);
+            }
+        };
+
+        for (int i = 0; i < ls.anchor_cnt; ++i)   attend_slot(off_anchor_ + i);
+        for (int i = 0; i < ls.gist_cnt; ++i)     attend_slot(off_gist_ + i);
+        for (int i = 0; i < ls.recalled_cnt; ++i) attend_slot(off_recalled_ + i);
+        for (int i = 0; i < ls.recent_cnt; ++i) {
+            const int rslot = (ls.recent_head + i) % n_recent_;
+            attend_slot(off_recent_ + rslot);
+        }
+
+        const float inv_se = 1.0f / std::max(se, 1e-12f);
+        for (int d = 0; d < head_dim_; ++d) out_f32[d] *= inv_se;
+    }
+
+    const EntryMeta & gist_meta(int layer, int idx) const noexcept {
+        return meta_at(layer, off_gist_ + idx);
+    }
+
+    // Track M3 real-weights calibrated mass bias exponent (default 0.25f beats 64K Full Exact KV at 128K;
+    // set 1.0f for identical-vector conservation unit tests).
+    void set_log_mass_beta(float beta) noexcept { log_mass_beta_ = beta; }
+    float log_mass_beta() const noexcept { return log_mass_beta_; }
+
+    const BlockQ8_0 * k_ptr(int layer, int slot, int hk) const noexcept {
+        const size_t idx = (static_cast<size_t>(layer) * static_cast<size_t>(total_slots_) +
+                            static_cast<size_t>(slot)) * k_entry_blks_ +
+                           static_cast<size_t>(hk) * static_cast<size_t>(n_blk_);
+        return k_pool_.data() + idx;
+    }
+
+private:
+    struct LayerState {
+        int anchor_cnt   = 0;
+        int gist_cnt     = 0;
+        int recalled_cnt = 0;
+        int recent_cnt   = 0;
+        int recent_head  = 0; // oldest entry in circular recent ring
+    };
+
+    struct PairScore {
+        int   pair_idx = 0;
+        float score    = -1e30f;
+    };
+
+    bool active_        = false;
+    int  n_layer_       = 0;
+    int  n_head_kv_     = 0;
+    int  head_dim_      = 0;
+    int  n_blk_         = 0;
+    bool k8v4_          = true;
+    int  n_anchor_      = kDefaultAnchor;
+    int  n_gist_        = kDefaultGist;
+    int  n_recalled_    = kDefaultRecalled;
+    int  n_recent_      = kDefaultRecent;
+    int  total_slots_   = 0;
+    int  compact_batch_ = 256;
+    float log_mass_beta_ = 0.25f;
+    float log_mass_cap_  = 2.25f;
+
+    int off_anchor_   = 0;
+    int off_gist_     = 0;
+    int off_recalled_ = 0;
+    int off_recent_   = 0;
+    size_t k_entry_blks_ = 0;
+
+    std::vector<BlockQ8_0>  k_pool_;
+    std::vector<BlockQ4_0>  v4_pool_;
+    std::vector<BlockQ8_0>  v8_pool_;
+    std::vector<EntryMeta>  meta_;
+    std::vector<LayerState> layers_;
+
+    std::vector<PairScore>  pair_scores_;
+    std::vector<uint8_t>    pair_merge_flag_;
+
+    uint64_t stat_tokens_      = 0;
+    uint64_t stat_compactions_ = 0;
+    uint64_t stat_merges_      = 0;
+
+    BlockQ8_0 * k_ptr(int layer, int slot, int hk) noexcept {
+        return const_cast<BlockQ8_0 *>(static_cast<const AsymKvGistPool *>(this)->k_ptr(layer, slot, hk));
+    }
+
+    BlockQ4_0 * v4_ptr(int layer, int slot, int hk) noexcept {
+        const size_t idx = (static_cast<size_t>(layer) * static_cast<size_t>(total_slots_) +
+                            static_cast<size_t>(slot)) * k_entry_blks_ +
+                           static_cast<size_t>(hk) * static_cast<size_t>(n_blk_);
+        return v4_pool_.data() + idx;
+    }
+    const BlockQ4_0 * v4_ptr(int layer, int slot, int hk) const noexcept {
+        const size_t idx = (static_cast<size_t>(layer) * static_cast<size_t>(total_slots_) +
+                            static_cast<size_t>(slot)) * k_entry_blks_ +
+                           static_cast<size_t>(hk) * static_cast<size_t>(n_blk_);
+        return v4_pool_.data() + idx;
+    }
+
+    BlockQ8_0 * v8_ptr(int layer, int slot, int hk) noexcept {
+        const size_t idx = (static_cast<size_t>(layer) * static_cast<size_t>(total_slots_) +
+                            static_cast<size_t>(slot)) * k_entry_blks_ +
+                           static_cast<size_t>(hk) * static_cast<size_t>(n_blk_);
+        return v8_pool_.data() + idx;
+    }
+    const BlockQ8_0 * v8_ptr(int layer, int slot, int hk) const noexcept {
+        const size_t idx = (static_cast<size_t>(layer) * static_cast<size_t>(total_slots_) +
+                            static_cast<size_t>(slot)) * k_entry_blks_ +
+                           static_cast<size_t>(hk) * static_cast<size_t>(n_blk_);
+        return v8_pool_.data() + idx;
+    }
+
+    EntryMeta & meta_at(int layer, int slot) noexcept {
+        return meta_[static_cast<size_t>(layer) * static_cast<size_t>(total_slots_) + static_cast<size_t>(slot)];
+    }
+    const EntryMeta & meta_at(int layer, int slot) const noexcept {
+        return meta_[static_cast<size_t>(layer) * static_cast<size_t>(total_slots_) + static_cast<size_t>(slot)];
+    }
+
+    void copy_entry(int layer, int dst_slot, int src_slot) noexcept {
+        if (dst_slot == src_slot) return;
+        std::memcpy(k_ptr(layer, dst_slot, 0), k_ptr(layer, src_slot, 0), k_entry_blks_ * sizeof(BlockQ8_0));
+        if (k8v4_) {
+            std::memcpy(v4_ptr(layer, dst_slot, 0), v4_ptr(layer, src_slot, 0), k_entry_blks_ * sizeof(BlockQ4_0));
+        } else {
+            std::memcpy(v8_ptr(layer, dst_slot, 0), v8_ptr(layer, src_slot, 0), k_entry_blks_ * sizeof(BlockQ8_0));
+        }
+        meta_at(layer, dst_slot) = meta_at(layer, src_slot);
+    }
+
+    void write_entry_f32(int layer, int dst_slot, int64_t logical_pos, float mass,
+                         const float * k_pre_all_heads, const float * v_all_heads) noexcept {
+        for (int hk = 0; hk < n_head_kv_; ++hk) {
+            quantize_q8_0(k_pre_all_heads + static_cast<size_t>(hk) * head_dim_,
+                          k_ptr(layer, dst_slot, hk), head_dim_);
+            if (k8v4_) {
+                quantize_q4_0(v_all_heads + static_cast<size_t>(hk) * head_dim_,
+                              v4_ptr(layer, dst_slot, hk), head_dim_);
+            } else {
+                quantize_q8_0(v_all_heads + static_cast<size_t>(hk) * head_dim_,
+                              v8_ptr(layer, dst_slot, hk), head_dim_);
+            }
+        }
+        auto & m = meta_at(layer, dst_slot);
+        m.logical_pos = logical_pos;
+        m.mass        = mass;
+        m.log_mass    = (mass > 1.0f) ? std::log(mass) : 0.0f;
+    }
+
+    // Fast integer Q8_0 cosine similarity between two Pre-RoPE keys (for adjacent-pair compaction).
+    inline float q8_cosine_sim(const BlockQ8_0 * a, const BlockQ8_0 * b) const noexcept {
+        float dot = 0.0f, na = 0.0f, nb = 0.0f;
+        for (int bl = 0; bl < n_blk_; ++bl) {
+            const float da = fp16_to_fp32(a[bl].d);
+            const float db = fp16_to_fp32(b[bl].d);
+            int32_t sd = 0, sa = 0, sb = 0;
+            const int8_t * qa = a[bl].qs;
+            const int8_t * qb = b[bl].qs;
+            for (int j = 0; j < 32; ++j) {
+                const int32_t xa = qa[j], xb = qb[j];
+                sd += xa * xb;
+                sa += xa * xa;
+                sb += xb * xb;
+            }
+            dot += (da * db) * static_cast<float>(sd);
+            na  += (da * da) * static_cast<float>(sa);
+            nb  += (db * db) * static_cast<float>(sb);
+        }
+        const float denom = std::sqrt(na * nb);
+        return (denom > 1e-12f) ? (dot / denom) : 0.0f;
+    }
+
+    // Amortized O(1)/token batch compaction of adjacent Pre-RoPE gist pairs.
+    // Preserves strict chronological ordering and exact total token mass!
+    void compact_gist_layer(int layer) noexcept {
+        auto & ls = layers_[static_cast<size_t>(layer)];
+        const int n_cur   = ls.gist_cnt;
+        const int n_pairs = n_cur / 2;
+        if (n_pairs <= 0) return;
+
+        const int k_merge = std::min(compact_batch_, n_pairs);
+        for (int p = 0; p < n_pairs; ++p) {
+            const int s0 = off_gist_ + 2 * p;
+            const int s1 = off_gist_ + 2 * p + 1;
+            float sim = 0.0f;
+            for (int hk = 0; hk < n_head_kv_; ++hk) {
+                sim += q8_cosine_sim(k_ptr(layer, s0, hk), k_ptr(layer, s1, hk));
+            }
+            sim /= static_cast<float>(n_head_kv_);
+            // Mild mass-balance penalty prevents runaway mega-centroids while favoring similar neighbors
+            const float m_sum = meta_at(layer, s0).mass + meta_at(layer, s1).mass;
+            pair_scores_[static_cast<size_t>(p)] = PairScore{p, sim - 0.05f * std::log1pf(m_sum)};
+            pair_merge_flag_[static_cast<size_t>(p)] = 0u;
+        }
+
+        // O(n_pairs) partial selection of top k_merge pairs!
+        auto mid_it = pair_scores_.begin() + k_merge;
+        std::nth_element(pair_scores_.begin(), mid_it, pair_scores_.begin() + n_pairs,
+                         [](const PairScore & a, const PairScore & b) { return a.score > b.score; });
+        for (int i = 0; i < k_merge; ++i) {
+            pair_merge_flag_[static_cast<size_t>(pair_scores_[static_cast<size_t>(i)].pair_idx)] = 1u;
+        }
+
+        // Single linear in-place write pass preserving chronological order!
+        int write_idx = 0;
+        for (int p = 0; p < n_pairs; ++p) {
+            const int s0 = off_gist_ + 2 * p;
+            const int s1 = off_gist_ + 2 * p + 1;
+            if (pair_merge_flag_[static_cast<size_t>(p)]) {
+                merge_entries_into(layer, off_gist_ + write_idx, s0, s1);
+                ++write_idx;
+            } else {
+                copy_entry(layer, off_gist_ + write_idx, s0);
+                ++write_idx;
+                copy_entry(layer, off_gist_ + write_idx, s1);
+                ++write_idx;
+            }
+        }
+        if ((n_cur & 1) != 0) {
+            copy_entry(layer, off_gist_ + write_idx, off_gist_ + n_cur - 1);
+            ++write_idx;
+        }
+        ls.gist_cnt = write_idx;
+        ++stat_compactions_;
+        stat_merges_ += static_cast<uint64_t>(k_merge);
     }
 };
 

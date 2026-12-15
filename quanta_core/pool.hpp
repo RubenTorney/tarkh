@@ -232,6 +232,30 @@ inline CpuTopologySummary detect_cpu_topology() {
     return s;
 }
 
+inline bool detect_arm64_4core_sbc() {
+#if defined(__linux__) && defined(__aarch64__) && !defined(__ANDROID__)
+    if (const char * ev = std::getenv("QUANTA_SBC_ADAPT_THREADS")) {
+        if (ev[0] == '0') return false;
+        if (ev[0] == '1') return true;
+    }
+    const int hw = static_cast<int>(std::thread::hardware_concurrency());
+    if (hw != 4) return false;
+    if (static_cast<int>(detect_fast_cpus(0).size()) != 4) return false;
+    // Exclude ARMv8.6+ servers/laptops with i8mm (target BCM2712 Cortex-A76 & similar 4-core SBCs).
+    std::ifstream f("/proc/cpuinfo");
+    std::string line;
+    while (std::getline(f, line)) {
+        if (line.find("Features") != std::string::npos) {
+            if (line.find("i8mm") != std::string::npos) return false;
+            break;
+        }
+    }
+    return true;
+#else
+    return false;
+#endif
+}
+
 inline int32_t current_tid() {
 #if defined(__ANDROID__) || defined(__linux__)
     return static_cast<int32_t>(syscall(SYS_gettid));
@@ -373,6 +397,10 @@ public:
         max_threads_ = static_cast<int>(cpus_.size());
         requested_threads_ = max_threads_;
         n_threads_ = max_threads_;
+        sbc_adapt_decode_ = (max_threads_ == 4) && detect_arm64_4core_sbc();
+        if (sbc_adapt_decode_) {
+            std::fprintf(stderr, "[pool] ARM64 4-core SBC adaptive threading active: 4T prefill / 3T decode (QUANTA_SBC_ADAPT_THREADS=0 to disable)\n");
+        }
         eff_cpus_ = cpus_;
         active_threads_.store(n_threads_, std::memory_order_relaxed);
         cur_active_threads_.store(n_threads_, std::memory_order_relaxed);
@@ -455,10 +483,34 @@ public:
     void set_active_threads(int n) {
         const int clamped = std::max(1, std::min(max_threads_, n));
         std::lock_guard<std::mutex> lk(mu_);
+        const int prev = n_threads_;
         requested_threads_ = clamped;
         n_threads_ = clamped;
+        if (clamped > prev) {
+            min_valid_gen_ = gen_.load(std::memory_order_acquire);
+        }
         active_threads_.store(clamped, std::memory_order_release);
-        if (active_.load(std::memory_order_relaxed)) {
+        if (clamped > prev || active_.load(std::memory_order_relaxed)) {
+            cv_.notify_all();
+        }
+    }
+
+    // Tarkh v2.2: Zero-flag BCM2712 / 4-core ARM64 SBC adaptive threading.
+    // Uses all 4 cores during compute-bound prefill, DFlash-2 drafting, & speculative verify (B >= 2)
+    // and 3 cores strictly during pure B==1 AR decode to avoid OS preemption barrier stalls.
+    void adapt_for_batch(int batch_size) {
+        if (!sbc_adapt_decode_ || requested_threads_ != 4) return;
+        const int target = (batch_size >= 2) ? 4 : 3;
+        if (n_threads_ == target) return;
+        std::lock_guard<std::mutex> lk(mu_);
+        if (n_threads_ == target) return;
+        const int prev = n_threads_;
+        n_threads_ = target;
+        if (target > prev) {
+            min_valid_gen_ = gen_.load(std::memory_order_acquire);
+        }
+        active_threads_.store(target, std::memory_order_release);
+        if (target > prev) {
             cv_.notify_all();
         }
     }
@@ -693,6 +745,8 @@ private:
     int max_threads_ = 1;
     int requested_threads_ = 1;
     int n_threads_ = 1;
+    bool sbc_adapt_decode_ = false;
+    uint64_t min_valid_gen_ = 0;
     std::vector<std::thread> workers_;
     std::vector<int32_t> tids_;
     std::atomic<int> tids_ready_{0};
@@ -807,6 +861,7 @@ private:
                            gen_.load(std::memory_order_relaxed) != seen;
                 });
                 if (stop_.load(std::memory_order_acquire)) break;
+                if (seen < min_valid_gen_) seen = min_valid_gen_;
                 idle_spins = 0;
                 active_spins = 0;
                 seen_repin = repin_epoch_.load(std::memory_order_acquire);

@@ -491,7 +491,16 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 .maxWithOrNull(
                     compareBy<File>(
                         { isOfficialGeneralDrafter(it.name) },
-                        { it.name.contains("v2.1", ignoreCase = true) || it.name.contains("v21", ignoreCase = true) || it.name.contains("onpolicy", ignoreCase = true) },
+                        {
+                            val low = it.name.lowercase(Locale.ROOT)
+                            when {
+                                low.contains("v2.5.pack") || low.contains("v25.pack") -> 4
+                                low.contains("v2.5") || low.contains("v25") -> 3
+                                low.contains("v2.1") || low.contains("v21") || low.contains("onpolicy") -> 2
+                                low.contains("tarkh-v2") -> 1
+                                else -> 0
+                            }
+                        },
                         { it.parentFile == model.file.parentFile },
                         { modelLower.contains("turbo20") && it.name.contains("turbo20", ignoreCase = true) && it.name.contains("b8", ignoreCase = true) },
                         { modelLower.contains("apex20") && it.name.contains("apex20", ignoreCase = true) && it.name.contains("5l", ignoreCase = true) },
@@ -689,9 +698,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         if (qwen4PleCandidate != null) {
                             addAll(listOf("--ple-file", qwen4PleCandidate.path))
                         }
-                        // Tarkh v2.1 Law #1/#3: EMNLP 2026 Eq. 4 router scaling + K=6 flagship routing
-                        // + 0-ULP exact full-vocab lm_head + free 6th i8mm SMMLA slot (spec_k=5, B=6) + exact
-                        // full-expert verify (moe_spec_budget=0) -> 50.2 tok/s peak / 39.6 -> 20.8 tok/s @ 256K!
+                        // Tarkh-Spec v3.2 Law #1/#3: EMNLP 2026 Eq. 4 router scaling + K=6 flagship routing
+                        // + 0-ULP exact full-vocab lm_head + full B=8 block (spec_k=7) under Oracle-O1 Hazard-K*(0..7)
+                        // + exact full-expert verify (moe_spec_budget=0) -> up to 48.8 tok/s (63.9 peak) on S24 Ultra!
                         // Keep --k 6 active on ALL profiles (including Max) so Max is strictly fastest with
                         // identical GSM8K/MMLU quality (Eq. 4 recovers full K=8 accuracy at K=6).
                         add("--moe-eq4")
@@ -701,7 +710,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                                 listOf(
                                     "--dflash2", qwen4TarkhDf2Candidate.path,
                                     "--moe-spec-budget", "0",
-                                    "--spec-k", "5",
+                                    "--spec-k", "7",
                                     "--draft-conf", "0.35",
                                 ),
                             )

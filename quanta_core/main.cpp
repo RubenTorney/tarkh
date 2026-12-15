@@ -709,14 +709,23 @@ static bool auto_discover_drafter(const std::string & model_path,
             }
             ::closedir(dp);
             if (!matches.empty()) {
-                std::sort(matches.begin(), matches.end());
-                for (const auto & m : matches) {
-                    const std::string lm = qc::telemetry_lower(m);
+                auto rank_pack = [](const std::string & p) -> int {
+                    const std::string lm = qc::telemetry_lower(p);
+                    if (lm.find("tarkh-v2.5.pack") != std::string::npos ||
+                        lm.find("tarkh_v2.5.pack") != std::string::npos) return 40;
+                    if (lm.find("tarkh-v2.5") != std::string::npos ||
+                        lm.find("tarkh_v2.5") != std::string::npos) return 35;
+                    if (lm.find("tarkh-v2.1.pack") != std::string::npos ||
+                        lm.find("tarkh_v2.1.pack") != std::string::npos) return 30;
                     if (lm.find("tarkh-v2.pack") != std::string::npos ||
-                        lm.find("tarkh_v2.pack") != std::string::npos) {
-                        return m;
-                    }
-                }
+                        lm.find("tarkh_v2.pack") != std::string::npos) return 20;
+                    return 10;
+                };
+                std::sort(matches.begin(), matches.end(), [&](const std::string & a, const std::string & b) {
+                    const int ra = rank_pack(a), rb = rank_pack(b);
+                    if (ra != rb) return ra > rb;
+                    return a < b;
+                });
                 return matches.front();
             }
         }
@@ -831,6 +840,7 @@ int main(int argc, char ** argv) {
     bool df2_vocab_set = false;
     bool test_batch_parity = false;
     bool test_tree_parity = false;
+    bool spec_oracle_sweep = false;
     bool loop_spec = false;
     bool df2_q4_head = false;
     bool cli_think = false;
@@ -911,6 +921,7 @@ int main(int argc, char ** argv) {
         else if (a == "--kv-binkv") { opts.kv_binkv = true; }
         else if (a == "--kv-binkv-q4") { opts.kv_binkv = true; opts.kv_binkv_q4 = true; }
         else if (a == "--kv-mflash") { opts.kv_mflash = true; opts.kv_mflash_disable = false; }
+        else if (a == "--kv-mflash-prerope") { opts.kv_mflash = true; opts.kv_mflash_disable = false; opts.kv_mflash_prerope = true; }
         else if (a == "--no-kv-mflash") { opts.kv_mflash = false; opts.kv_mflash_disable = true; }
         else if (a == "--kv-mflash-hot-blocks" && i + 1 < argc) {
             opts.kv_mflash_hot_blocks = std::max(8, std::atoi(argv[++i]));
@@ -999,6 +1010,7 @@ int main(int argc, char ** argv) {
         else if (a == "--prefill-drop-cold") opts.prefill_drop_cold = true;
         else if (a == "--spec-min-p" && i + 1 < argc) { spec_min_p = std::atof(argv[++i]); spec_min_p_set = true; }
         else if (a == "--no-spec") { no_spec = true; spec_k = 0; spec_k_set = true; }
+        else if (a == "--spec-oracle-sweep") spec_oracle_sweep = true;
         else if (a == "--test-batch-parity") test_batch_parity = true;
         else if (a == "--loop-spec") loop_spec = true;
         else if (a == "--think") cli_think = true;
@@ -1082,6 +1094,7 @@ int main(int argc, char ** argv) {
             "  --kv-binkv                      TARKH-BinKV v2 (Q8xK1: INT8 rotated Q x 1-bit FWHT H-BCQ1 K) exact sparse KV (default K=256)\n"
             "  --kv-binkv-q4                   TARKH-BinKV v2.1 (Q4xK1: 4-bit symmetric rotated Q x 1-bit RHT-FWHT H-BCQ1 K) exact sparse KV (default K=256)\n"
             "  --kv-mflash                     Enable TARKH-MFlashKV-Edge (16-tok 4K-aligned cold KV + Exact-LRU hot RAM pool; env QUANTA_MFLASH_KV=0|1)\n"
+            "  --kv-mflash-prerope             Enable MFlashKV-Edge v3 Pre-RoPE bounded-frame keys (auto >256K; env QUANTA_MFLASH_PREROPE=0|1)\n"
             "  --no-kv-mflash                  Disable automatic TARKH-MFlashKV-Edge\n"
             "  --kv-mflash-hot-blocks N        Exact-LRU hot blocks/layer for MFlashKV-Edge (default 512 = 8,192 tok/L; env QUANTA_MFLASH_HOT_BLOCKS)\n"
             "  --prefill-drop-cold             MADV_DONTNEED cold MoE/PLE pages after prefill chunks\n"
@@ -1290,9 +1303,9 @@ int main(int argc, char ** argv) {
             if (!no_spec && spec_k != 0 && dflash2_path.empty() && eagle3_path.empty() && draft_model_path.empty()) {
                 if (auto_discover_drafter(tarkh_path, mt, dflash2_path, eagle3_path, draft_model_path)) {
                     spec_auto_attached = true;
-                    // Law #3 Qwen4 DFlash-2 defaults: spec_k=5, draft_conf=0.35, exact lm_head (hot_head_tau=0.0f).
+                    // Law #3 Qwen4 DFlash-2 defaults: spec_k=7 (Hazard-K*(0..7) trims per-round; auto-ms16[7..15] for B=16), draft_conf=0.35.
                     if (is_qwen4_tarkh && !dflash2_path.empty()) {
-                        if (!spec_k_set) { spec_k = 5; spec_k_set = true; }
+                        if (!spec_k_set) { spec_k = 7; }
                         if (!draft_conf_set) { draft_conf = 0.35f; draft_conf_set = true; }
                     }
                 }
@@ -1504,17 +1517,18 @@ int main(int argc, char ** argv) {
                         std::fprintf(stderr, "[tarkh-qwen4] WARN: failed to load EAGLE-3 drafter %s\n", eagle3_path.c_str());
                     }
                 } else if (!dflash2_path.empty() && spec_k > 0) {
-                    // Sprint-6B Law #3 default on 256E Qwen4 MoE: spec_k=5 (free 6th i8mm slot, B=6 = 3 pairs)
-                    // + draft_conf=0.35 + exact verify (moe_spec_budget=-1) -> 50+ tok/s JSON, +11.8% Math, 0 quality loss!
-                    if (!spec_k_set) spec_k = 5;
+                    // Tarkh-Spec v3.2 Law #3 default on 256E Qwen4 MoE: spec_k=7 (Hazard-K*(0..7) dynamically prunes
+                    // per-round; Post-Mortem #10 proved +2.31 tok/s en_code & +0.61 tok/s en_math vs k=5 handicap!).
+                    if (!spec_k_set) spec_k = 7;
                     if (!draft_conf_set) draft_conf = 0.35f;
                     const auto td0 = Clock::now();
-                    eng.ensure_tarkh_mtp_tensors(false, true);
                     const int q4_df2_v = df2_vocab_set ? df2_vocab : 0;
                     const bool force_full_df2 = (df2_vocab_set && df2_vocab == 0);
+                    auto q4_head_fn = [&eng](int32_t tid, float * dst) { eng.decode_lm_head_row_tarkh(tid, dst); };
+                    if (force_full_df2) eng.ensure_tarkh_mtp_tensors(false, true);
                     if (df2.load(dflash2_path, eng.tok_embd_tensor(), eng.output_tensor(), pool, q4_df2_v,
                                  [&eng](int32_t tid, float * dst) { eng.read_tok_embd(tid, dst); },
-                                 {}, force_full_df2)) {
+                                 q4_head_fn, force_full_df2)) {
                         const bool blk_in = (draft_tap == "block-input" || draft_tap == "block_input" || draft_tap == "block");
                         eng.set_df2_taps(df2.tap_layers(), blk_in);
                         int hot_packed = df2.packed_draft_vocab();
@@ -1546,9 +1560,11 @@ int main(int argc, char ** argv) {
                             df2.attach_vk_decode(&eng.vk_decode());
                         }
                         const double df2_s = std::chrono::duration<double>(Clock::now() - td0).count();
+                        const bool ms16_auto = (!spec_k_set && df2.block_size() >= 16);
                         std::fprintf(stderr,
-                            "[tarkh-qwen4] loaded DFlash2 drafter %s in %.2fs (L=%d, B=%d, spec_k=%d, conf=%.2f, hot_v=%d, emb_sl=%d, vk=%d)\n",
-                            dflash2_path.c_str(), df2_s, df2.num_layers(), df2.block_size(), spec_k, draft_conf, hot_packed,
+                            "[tarkh-qwen4] loaded DFlash2 drafter %s in %.2fs (L=%d, B=%d, spec_k=%d%s, conf=%.2f, hot_v=%d, emb_sl=%d, vk=%d)\n",
+                            dflash2_path.c_str(), df2_s, df2.num_layers(), df2.block_size(), spec_k,
+                            ms16_auto ? "->auto-ms16[7..15]" : "", draft_conf, hot_packed,
                             df2.has_embedded_shortlist() ? static_cast<int>(df2.embedded_shortlist().size()) : 0,
                             df2.vk_active() ? 1 : 0);
                     } else {
@@ -1687,6 +1703,93 @@ int main(int argc, char ** argv) {
                 };
 
                 const int max_gen = decode_steps_set ? std::max(1, decode_steps) : 128;
+
+                // Expérience O1 (Oracle parfait): measure exact T_verify(B) + commit_ms + B/T_verify(B) silicon ceiling!
+                if (spec_oracle_sweep) {
+                    const int ref_len = std::max(130, max_gen + 2);
+                    std::fprintf(stderr, "\n=== [oracle-O1] Generating %d-token B=1 greedy reference (P=%d) ===\n", ref_len, P);
+                    std::fflush(stderr);
+                    eng.reset();
+                    eng.reset_profile();
+                    const auto tp0 = Clock::now();
+                    eng.step_batch(ids.data(), P, P - 1, false);
+                    const double pp_o_ms = std::chrono::duration<double, std::milli>(Clock::now() - tp0).count();
+                    std::vector<int32_t> ref_toks;
+                    ref_toks.reserve(static_cast<size_t>(ref_len));
+                    int32_t cur = argmax_v(eng.logits());
+                    ref_toks.push_back(cur);
+                    eng.begin_active();
+                    const auto tb0 = Clock::now();
+                    for (int s = 1; s < ref_len; ++s) {
+                        eng.forward_token(cur, true);
+                        cur = argmax_v(eng.logits());
+                        ref_toks.push_back(cur);
+                    }
+                    const double b1_ms = std::chrono::duration<double, std::milli>(Clock::now() - tb0).count();
+                    eng.end_active();
+                    std::fprintf(stderr, "[oracle-O1] ref ready: pp=%.2f tok/s (%.1f ms) | B=1 AR=%.2f tok/s (%.1f ms/tok)\n",
+                                 P / std::max(1e-6, pp_o_ms * 1e-3), pp_o_ms,
+                                 (ref_len - 1) / std::max(1e-6, b1_ms * 1e-3),
+                                 b1_ms / std::max(1, ref_len - 1));
+                    std::fprintf(stderr, "[oracle-O1] B  | rds | ver_ms  com_ms  tot_ms | oracle_tps | exact_match | uniq_e | hc    dn_p  dn_s  fa_p  fa_a  moe   head\n");
+                    std::fflush(stderr);
+                    const int bs_list[] = {1, 2, 4, 6, 8, 12, 16, 24, 32, 48, 64};
+                    for (int B : bs_list) {
+                        if (P + ref_len + 4 >= eng.max_ctx()) break;
+                        const int max_rds = (B <= 16) ? 6 : ((B <= 32) ? 4 : 2);
+                        const int avail_rds = (ref_len - 1) / B;
+                        const int rds = std::min(max_rds, avail_rds);
+                        if (rds <= 0) continue;
+                        eng.reset();
+                        eng.step_batch(ids.data(), P, P - 1, false);
+                        eng.reset_profile();
+                        eng.begin_active();
+                        double ver_s = 0.0, com_s = 0.0;
+                        int matched = 0, total_chk = 0;
+                        int off = 0;
+                        for (int rd = 0; rd < rds; ++rd) {
+                            if (B == 1) {
+                                const auto t0 = Clock::now();
+                                eng.forward_token(ref_toks[static_cast<size_t>(off)], true);
+                                ver_s += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
+                                if (argmax_v(eng.logits()) == ref_toks[static_cast<size_t>(off + 1)]) ++matched;
+                                ++total_chk;
+                                ++off;
+                            } else {
+                                const auto t0 = Clock::now();
+                                eng.begin_spec_verify(B);
+                                eng.step_batch(ref_toks.data() + off, B, 0, false);
+                                const auto t1 = Clock::now();
+                                for (int j = 0; j < B; ++j) {
+                                    if (argmax_v(eng.batch_logits()[static_cast<size_t>(j)]) == ref_toks[static_cast<size_t>(off + j + 1)]) ++matched;
+                                    ++total_chk;
+                                }
+                                const auto t2 = Clock::now();
+                                eng.commit_spec_verify(B);
+                                const auto t3 = Clock::now();
+                                ver_s += std::chrono::duration<double, std::milli>(t1 - t0).count();
+                                com_s += std::chrono::duration<double, std::milli>(t3 - t2).count();
+                                off += B;
+                            }
+                        }
+                        eng.end_active();
+                        const double ver_rd = ver_s / rds;
+                        const double com_rd = com_s / rds;
+                        const double tot_rd = ver_rd + com_rd;
+                        const double otps = static_cast<double>(B) / std::max(1e-6, tot_rd * 1e-3);
+                        const auto & pr = eng.profile();
+                        const double inv_r = (pr.b_rounds > 0) ? (1.0 / pr.b_rounds) : 0.0;
+                        const double ue = static_cast<double>(pr.b_unique_exps) / std::max(1, pr.b_rounds * eng.config().n_layer);
+                        std::fprintf(stderr,
+                            "[oracle-O1] %2d | %3d | %6.1f  %6.1f  %6.1f | %10.2f | %4d/%-4d   | %6.1f | %5.1f %5.1f %5.1f %5.1f %5.1f %5.1f %5.1f\n",
+                            B, rds, ver_rd, com_rd, tot_rd, otps, matched, total_chk, ue,
+                            pr.b_hc_ms * inv_r, pr.b_dn_proj_ms * inv_r, pr.b_dn_state_ms * inv_r,
+                            pr.b_fa_proj_ms * inv_r, pr.b_fa_attn_ms * inv_r, pr.b_moe_routed_ms * inv_r, pr.b_head_ms * inv_r);
+                        std::fflush(stderr);
+                    }
+                    return 0;
+                }
+
                 const int n_reps = repeats_set ? std::max(1, repeats) : 1;
                 const bool has_neural_q4 = (spec_k > 0) && (e3.loaded() || df2.loaded() || mtp.loaded());
                 const bool sam_on_q4 = spec_sam && (opts.lookup_max_t != 0);
@@ -1743,6 +1846,7 @@ int main(int argc, char ** argv) {
                             e3.commit_accepted(eng.batch_taps().data(), pp_ptr, pp_eval_n);
                         } else if (df2.loaded()) {
                             df2.update_context(eng.batch_taps().data(), pp_eval_n, static_cast<int>(disk_restored_n));
+                            df2.sync_context_vocab(ids.data(), P);
                         }
                     } else if (!disk_exact_logits && P > 0) {
                         // Safety fallback if a checkpoint lacked logits
@@ -1768,7 +1872,7 @@ int main(int argc, char ** argv) {
                     int32_t next = argmax_v(eng.logits());
                     int n_gen = 0;
                     int total_drafted = 0, total_accepted = 0, verify_steps = 0, plain_steps = 0, suffix_rds = 0;
-                    double draft_ms = 0.0, ctx_ms = 0.0, verify_ms = 0.0;
+                    double draft_ms = 0.0, ctx_ms = 0.0, verify_ms = 0.0, peak_rd_tps = 0.0;
 
                     auto emit_tok = [&](int32_t tok) {
                         ++n_gen;
@@ -1802,6 +1906,9 @@ int main(int argc, char ** argv) {
                             qc::SpecTree tree {};
                             qc::AdaptiveSpecCtrl adapt {};
                             adapt.reset(spec_adaptive, spec_k);
+                            qc::MultiScaleDraftCtrl ms_ctrl {};
+                            ms_ctrl.reset(!spec_k_set && df2.loaded() && df2.block_size() > 8,
+                                          df2.block_size(), 15, !qc::detect_arm64_4core_sbc());
                             SpecGuard df2_guard {};
                             df2_guard.reset(df2.loaded() && read_tarkh_spec_guard_enabled());
                             while (n_gen < max_gen && eng.pos() < eng.max_ctx()) {
@@ -1829,7 +1936,7 @@ int main(int argc, char ** argv) {
                                 if (!df2_probe_b1 && sam_on_q4 && rem > 1 && ctx_left > 1) {
                                     const int max_lookup = std::min({
                                         vk_max_draft,
-                                        qc::SamDrafter::kDefaultMaxDraft,
+                                        qc::SamDrafter::kMaxMatchCap,
                                         opts.lookup_max_t > 0 ? opts.lookup_max_t : qc::SamDrafter::kDefaultMaxDraft,
                                         rem - 1, ctx_left - 1});
                                     int mlen = 0;
@@ -1868,12 +1975,22 @@ int main(int argc, char ** argv) {
                                     draft_ms += std::chrono::duration<double, std::milli>(Clock::now() - tdr0).count();
                                     if (n_draft > 0) used_tree = true;
                                 } else if (n_draft == 0 && eff_k > 0 && df2.loaded() && !df2_guard.tripped && !df2_probe_b1 && rem > 1 && ctx_left > 1) {
-                                    const int max_d = std::min({eff_k, df2.block_size() - 1, rem - 1, ctx_left - 1, 15});
+                                    const int k_want = ms_ctrl.active
+                                        ? ((adapt.enabled && eff_k < spec_k) ? std::min(eff_k, ms_ctrl.current_k(eff_k)) : ms_ctrl.current_k(eff_k))
+                                        : eff_k;
+                                    const int max_d = std::min({k_want, df2.block_size() - 1, rem - 1, ctx_left - 1, 15});
                                     const auto tdr0 = Clock::now();
-                                    n_draft = df2.draft(next, base_pos, max_d, cand + 1, nullptr, draft_conf);
+                                    if (spec_tree && !eng.vk_decode_active() && ctx_left > 3) {
+                                        const int max_n = std::min({tree_max_nodes, ctx_left - 3, qc::SpecTree::kMaxNodes});
+                                        n_draft = df2.draft_tree(next, base_pos, max_d, tree, draft_conf, tree_branch_thresh, max_n);
+                                        if (n_draft > 0) used_tree = true;
+                                    } else {
+                                        n_draft = df2.draft(next, base_pos, max_d, cand + 1, nullptr, draft_conf);
+                                    }
                                     rd_draft_ms = std::chrono::duration<double, std::milli>(Clock::now() - tdr0).count();
                                     draft_ms += rd_draft_ms;
                                     used_df2 = (n_draft > 0);
+                                    if (n_draft == 0 && ms_ctrl.active) ms_ctrl.observe_zero_skip();
                                 } else if (n_draft == 0 && eff_k > 0 && mtp.loaded() && base_pos > 0 && ctx_left > 1) {
                                     const int k_try = std::min({64, eff_k, std::max(1, rem - 1), ctx_left - 1});
                                     const float * h_in = cur_h.data();
@@ -1919,6 +2036,7 @@ int main(int argc, char ** argv) {
                                     } else if (df2.loaded() && (!df2_guard.tripped || df2_guard.reprobes < 2)) {
                                         const auto tc0 = Clock::now();
                                         df2.update_context(eng.last_tap().data(), 1, base_pos);
+                                        df2.sync_context_vocab(&next, 1);
                                         ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                                     }
                                     ++plain_steps;
@@ -1938,7 +2056,8 @@ int main(int argc, char ** argv) {
                                     const auto tv0 = Clock::now();
                                     eng.begin_spec_verify_tree(B, tree.parents);
                                     eng.step_batch_tarkh(tree.tokens, B, true);
-                                    verify_ms += std::chrono::duration<double, std::milli>(Clock::now() - tv0).count();
+                                    const double rd_tver_ms = std::chrono::duration<double, std::milli>(Clock::now() - tv0).count();
+                                    verify_ms += rd_tver_ms;
                                     hist.push_back(next);
                                     ++verify_steps;
 
@@ -1973,7 +2092,9 @@ int main(int argc, char ** argv) {
                                     }
                                     const auto tcv0 = Clock::now();
                                     eng.commit_spec_verify_path(acc_nodes, n_acc_path);
-                                    verify_ms += std::chrono::duration<double, std::milli>(Clock::now() - tcv0).count();
+                                    const double rd_tcv_ms = std::chrono::duration<double, std::milli>(Clock::now() - tcv0).count();
+                                    verify_ms += rd_tcv_ms;
+                                    double rd_tctx_ms = 0.0;
                                     if (e3.loaded()) {
                                         const auto tc0 = Clock::now();
                                         const size_t tdim = static_cast<size_t>(eng.df2_n_taps()) * eng.config().n_embd;
@@ -1986,7 +2107,34 @@ int main(int argc, char ** argv) {
                                                         tdim * sizeof(float));
                                         }
                                         e3.commit_accepted(gtaps.data(), gtoks, n_acc_path);
-                                        ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                                        rd_tctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                                        ctx_ms += rd_tctx_ms;
+                                    } else if (df2.loaded() && (!df2_guard.tripped || df2_guard.reprobes < 2)) {
+                                        const auto tc0 = Clock::now();
+                                        const size_t tdim = static_cast<size_t>(eng.df2_n_taps()) * eng.config().n_embd;
+                                        std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
+                                        int32_t gtoks[qc::SpecTree::kMaxNodes];
+                                        for (int k = 0; k < n_acc_path; ++k) {
+                                            gtoks[k] = tree.tokens[acc_nodes[k]];
+                                            std::memcpy(gtaps.data() + static_cast<size_t>(k) * tdim,
+                                                        eng.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
+                                                        tdim * sizeof(float));
+                                        }
+                                        df2.update_context(gtaps.data(), n_acc_path, base_pos);
+                                        df2.sync_context_vocab(gtoks, n_acc_path);
+                                        rd_tctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                                        ctx_ms += rd_tctx_ms;
+                                    }
+                                    if (used_df2) {
+                                        const double rd_tot = rd_draft_ms + rd_tver_ms + rd_tcv_ms + rd_tctx_ms;
+                                        if (n_acc_path >= 3 && rd_tot > 0.1) {
+                                            const double rtps = static_cast<double>(n_acc_path) / (rd_tot * 1e-3);
+                                            if (rtps > peak_rd_tps) peak_rd_tps = rtps;
+                                        }
+                                        const bool cold_t = preload_busy_pre || eng.preload_in_progress() ||
+                                                            (std::chrono::duration<double>(Clock::now() - q4_load_done_tp).count() < 10.0 &&
+                                                             (read_majflt() - rd_flt_before) >= 32);
+                                        df2_guard.observe_spec_round(n_acc_path, rd_tot, cold_t);
                                     }
                                     if (sam_on_q4) sam_q4.note_neural_round();
                                     else pl_q4.note_neural_round();
@@ -2046,6 +2194,7 @@ int main(int argc, char ** argv) {
                                 } else if (df2.loaded() && (!df2_guard.tripped || df2_guard.reprobes < 2)) {
                                     const auto tc0 = Clock::now();
                                     df2.update_context(eng.batch_taps().data(), 1 + n_acc, base_pos);
+                                    df2.sync_context_vocab(cand, 1 + n_acc);
                                     rd_ctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                                     ctx_ms += rd_ctx_ms;
                                 }
@@ -2057,11 +2206,18 @@ int main(int argc, char ** argv) {
                                     else pl_q4.note_neural_round();
                                 }
                                 if (!used_suffix) adapt.observe_round(1 + n_acc);
+                                if (used_df2) ms_ctrl.observe_neural(n_draft, n_acc);
+                                else if (used_suffix) ms_ctrl.observe_suffix(n_acc);
                                 const bool uma_cold_rd = eng.vk_decode_active() && (eng.vk_decode().uma_chunk_replays() > uma_rep_before);
                                 const double since_load_rd = std::chrono::duration<double>(Clock::now() - q4_load_done_tp).count();
                                 const bool cold_spec_rd = preload_busy_pre || eng.preload_in_progress() || uma_cold_rd ||
                                                           (since_load_rd < 10.0 && (read_majflt() - rd_flt_before) >= 32);
-                                if (used_df2) df2_guard.observe_spec_round(1 + n_acc, rd_draft_ms + rd_ver_ms + rd_ctx_ms, cold_spec_rd);
+                                const double rd_tot_lin = rd_draft_ms + rd_ver_ms + rd_ctx_ms;
+                                if ((1 + n_acc) >= 3 && rd_tot_lin > 0.1) {
+                                    const double rtps = static_cast<double>(1 + n_acc) / (rd_tot_lin * 1e-3);
+                                    if (rtps > peak_rd_tps) peak_rd_tps = rtps;
+                                }
+                                if (used_df2) df2_guard.observe_spec_round(1 + n_acc, rd_tot_lin, cold_spec_rd);
 
                                 if (hit_eos || n_gen >= max_gen) break;
 
@@ -2095,6 +2251,12 @@ int main(int argc, char ** argv) {
                             if (spec_adaptive) {
                                 std::fprintf(stderr, " [adapt ema=%.2f shr=%d b1=%d]", adapt.ema_mean_len, adapt.shrink_steps, adapt.b1_steps);
                             }
+                            if (ms_ctrl.active) {
+                                std::fprintf(stderr, " [ms-scale min=%d max=%d +%d/-%d]",
+                                             qc::MultiScaleDraftCtrl::kTiers[ms_ctrl.min_tier_reached],
+                                             qc::MultiScaleDraftCtrl::kTiers[ms_ctrl.max_tier_reached],
+                                             ms_ctrl.hops_up, ms_ctrl.hops_down);
+                            }
                         } else {
                             while (n_gen < max_gen && eng.pos() < eng.max_ctx()) {
                                 qc::ScopedPowerPace pace(gov);
@@ -2119,9 +2281,9 @@ int main(int argc, char ** argv) {
                                           : (mtp.loaded() ? (suffix_rds > 0 ? std::string("MTP+") + suf_lbl : std::string("MTP")) : std::string(suf_lbl)));
                         const char * tag = tag_s.c_str();
                         std::fprintf(stderr,
-                            "\n[tarkh-qwen4+%s] run %d/%d: pp=%.2f tok/s (%zu tok, %.1f ms, majflt=%ld) | tg=%.2f tok/s (%d tok, %.1f ms, majflt=%ld) | acc=%d/%d (%.1f%%) | mean_len=%.2f | suf=%d (draft=%.1fms ctx=%.1fms ver=%.1fms/rd) | kv=%.1f MiB%s\n",
+                            "\n[tarkh-qwen4+%s] run %d/%d: pp=%.2f tok/s (%zu tok, %.1f ms, majflt=%ld) | tg=%.2f tok/s (peak=%.2f, %d tok, %.1f ms, majflt=%ld) | acc=%d/%d (%.1f%%) | mean_len=%.2f | suf=%d (draft=%.1fms ctx=%.1fms ver=%.1fms/rd) | kv=%.1f MiB%s\n",
                             tag, r + 1, n_reps, pp_tps, ids.size(), pp_ms, flt1 - flt0,
-                            tg_tps, n_gen, tg_ms, flt2 - flt1,
+                            tg_tps, peak_rd_tps, n_gen, tg_ms, flt2 - flt1,
                             total_accepted, total_drafted, 100.0 * total_accepted / std::max(1, total_drafted),
                             static_cast<double>(std::max(1, gen_steps)) / std::max(1, verify_steps + plain_steps),
                             suffix_rds,
@@ -2133,6 +2295,7 @@ int main(int argc, char ** argv) {
                         std::fflush(stderr);
                         if (sam_on_q4) sam_q4.log_summary(stderr);
                         else pl_q4.log_summary(stderr);
+                        if (df2.loaded()) df2.log_spec3_summary(stderr);
                         const auto & pr = eng.profile();
                         if (opts.profile_detail && pr.b_rounds > 0) {
                             const double inv_r = 1.0 / pr.b_rounds;
@@ -2422,6 +2585,7 @@ int main(int argc, char ** argv) {
                 }
                 if (ids.empty()) ids.push_back(1);
                 const int max_gen = decode_steps_set ? std::max(1, decode_steps) : 128;
+
                 const int n_reps = repeats_set ? std::max(1, repeats) : 1;
                 const int V = nb.config().n_vocab;
                 auto argmax_v = [V](const std::vector<float> & lg) -> int32_t {
@@ -3024,6 +3188,7 @@ int main(int argc, char ** argv) {
                 }
                 if (ids.empty()) ids.push_back(1);
                 const int max_gen = decode_steps_set ? std::max(1, decode_steps) : 128;
+
                 const int n_reps = repeats_set ? std::max(1, repeats) : 1;
                 const int V = cpm.config().n_vocab;
                 auto argmax_v = [V](const std::vector<float> & lg) -> int32_t {
@@ -3655,10 +3820,12 @@ int main(int argc, char ** argv) {
                            (t == eng.tokenizer().eos_id() || t == 200006 || t == 200002);
                 };
                 const int max_gen = decode_steps_set ? std::max(1, decode_steps) : 128;
+
                 const int n_reps = repeats_set ? std::max(1, repeats) : 1;
                 qc::SuffixDrafterV5 suffix;
                 for (int r = 0; r < n_reps; ++r) {
                     eng.reset();
+                    if (eng.selfspec_loaded()) eng.reset_draft_state();
                     eng.reset_profile();
                     suffix.reset();
                     if (eagle.loaded()) eagle.reset();
@@ -3691,6 +3858,8 @@ int main(int argc, char ** argv) {
                     int32_t next = argmax_v(eng.logits());
                     std::vector<float> cur_hidden = eng.last_hidden();
                     std::vector<int32_t> hist = ids;
+                    std::vector<int32_t> draft_hist;
+                    std::vector<int32_t> ss_pending;
                     qc::PowerGovernor gov(opts.cpu_duty_pct, opts.thermal_cap_c, &pool);
                     auto emit = [&](int32_t tok) {
                         ++n_gen;
@@ -3711,31 +3880,47 @@ int main(int argc, char ** argv) {
                             qc::ScopedPowerPace pace(gov);
                             const int rem = max_gen - n_gen;
                             const int ctx_left = eng.max_ctx() - eng.pos();
-                            int32_t cand[17];
+                            int32_t cand[25];
                             cand[0] = next;
                             int n_d = 0;
                             bool used_eagle = false;
                             bool used_df2 = false;
+                            bool used_selfspec = false;
                             bool eagle_propose_called = false;
                             double rd_draft_ms = 0.0;
                             const int anchor_pos = eng.pos();
                             const int eff_k = (spec_k > 0) ? ink_adapt.effective_k(anchor_pos) : 0;
                             const bool ink_probe_b1 = ink_df2.loaded() && !ink_guard.tripped && ink_guard.want_b1_probe();
-                            if (ink_df2.loaded() && !ink_guard.tripped && !ink_probe_b1 && eff_k > 0 && rem > 1 && ctx_left > 1) {
+                            if (!ink_probe_b1 && opts.lookup_max_t > 0 && spec_k > 0 && rem > 1 && ctx_left > 1 && eng.selfspec_loaded()) {
+                                int mlen = 0;
+                                const int max_lu = std::min({15, opts.lookup_max_t, rem - 1, ctx_left - 1});
+                                n_d = suffix.propose(hist, next, max_lu, cand + 1, &mlen, 3);
+                            }
+                            if (n_d == 0 && ink_df2.loaded() && !ink_guard.tripped && !ink_probe_b1 && eff_k > 0 && rem > 1 && ctx_left > 1) {
                                 const int k_try = std::min({ink_df2.max_drafts(), eff_k, rem - 1, ctx_left - 1});
                                 const auto td0 = Clock::now();
                                 n_d = ink_df2.draft(next, anchor_pos, k_try, cand + 1, nullptr, draft_conf);
                                 rd_draft_ms = std::chrono::duration<double, std::milli>(Clock::now() - td0).count();
                                 draft_ms += rd_draft_ms;
                                 used_df2 = (n_d > 0);
-                            } else if (eagle.loaded() && eff_k > 0 && rem > 1 && ctx_left > 1) {
+                            } else if (n_d == 0 && eng.selfspec_loaded() && eff_k > 0 && rem > 1 && ctx_left > 1) {
+                                const int k_try = std::min({23, eff_k, rem - 1, ctx_left - 1});
+                                ss_pending.assign(hist.begin() + static_cast<ptrdiff_t>(draft_hist.size()), hist.end());
+                                ss_pending.push_back(next);
+                                const auto td0 = Clock::now();
+                                n_d = eng.propose_selfspec(ss_pending.data(), static_cast<int>(ss_pending.size()),
+                                                           k_try, selfspec_tau, cand + 1);
+                                rd_draft_ms = std::chrono::duration<double, std::milli>(Clock::now() - td0).count();
+                                draft_ms += rd_draft_ms;
+                                used_selfspec = (n_d > 0);
+                            } else if (n_d == 0 && eagle.loaded() && eff_k > 0 && rem > 1 && ctx_left > 1) {
                                 const int k_try = std::min({6, eff_k, rem - 1, ctx_left - 1});
                                 const auto td0 = Clock::now();
                                 n_d = eagle.propose(cur_hidden.data(), next, k_try, cand + 1, pool, spec_min_p);
                                 draft_ms += std::chrono::duration<double, std::milli>(Clock::now() - td0).count();
                                 eagle_propose_called = true;
                                 used_eagle = (n_d > 0);
-                            } else if (!ink_probe_b1 && opts.lookup_max_t > 0 && spec_k > 0 && rem > 1 && ctx_left > 1) {
+                            } else if (n_d == 0 && !ink_probe_b1 && opts.lookup_max_t > 0 && spec_k > 0 && rem > 1 && ctx_left > 1) {
                                 int mlen = 0;
                                 const int max_lu = std::min({15, opts.lookup_max_t, rem - 1, ctx_left - 1});
                                 n_d = suffix.propose(hist, next, max_lu, cand + 1, &mlen, 3);
@@ -3787,6 +3972,12 @@ int main(int argc, char ** argv) {
                                     feed_ms += rd_feed_ms;
                                     ink_adapt.observe_round(1 + n_acc);
                                     ink_guard.observe_spec_round(1 + n_acc, rd_draft_ms + rd_ver_ms + rd_feed_ms);
+                                } else if (used_selfspec) {
+                                    const int keep_d = std::min(n_acc, n_d - 1);
+                                    eng.rollback_draft(keep_d);
+                                    draft_hist.insert(draft_hist.end(), ss_pending.begin(), ss_pending.end());
+                                    for (int k = 0; k < keep_d; ++k) draft_hist.push_back(cand[1 + k]);
+                                    ink_adapt.observe_round(1 + n_acc);
                                 } else if (used_eagle) {
                                     ink_adapt.observe_round(1 + n_acc);
                                 } else {

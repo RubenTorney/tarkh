@@ -1139,7 +1139,7 @@ class ResumableDownloaderTest {
                 ),
                 DownloadFileSpec(
                     url = "http://127.0.0.1:$port/drafter.pack",
-                    safeName = "qwen4-35b-dflash2-tarkh-v2.1.pack",
+                    safeName = "qwen4-35b-dflash2-tarkh-v2.5.pack",
                     expectedBytes = drafterPayload.size.toLong(),
                 ),
             )
@@ -1162,7 +1162,7 @@ class ResumableDownloaderTest {
             assertEquals(1, drafterHits.get())
             assertArrayEquals(basePayload, existingBase.readBytes())
             assertArrayEquals(plePayload, existingPle.readBytes())
-            val downloadedDrafter = File(destDir, "qwen4-35b-dflash2-tarkh-v2.1.pack")
+            val downloadedDrafter = File(destDir, "qwen4-35b-dflash2-tarkh-v2.5.pack")
             assertTrue(downloadedDrafter.isFile)
             assertArrayEquals(drafterPayload, downloadedDrafter.readBytes())
             assertTrue(result.ok)

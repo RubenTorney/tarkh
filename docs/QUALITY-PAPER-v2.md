@@ -69,7 +69,7 @@ All variants were scored on the **exact same frozen pack (`sha256=e5a5ec12...`)*
   - `v2.1-L` (`11.33 GiB*`, `2.77 bpw`): `TVQ3` (`9.26B`) + `TVQ2.5` (`22.95B`) MoE experts, `TVQ3` attention/shared/SSM/HC/LM-head, `INT8` embeddings, exact `BF16/FP32` routers/norms.
   - `v2.1-XL` (`14.84 GiB*`, `3.63 bpw`): `TVQ4` (`16.91B`) + `TVQ3` (`15.30B`) MoE experts, `TVQ4` attention/shared/SSM/HC, `TVQ3` `lm_head`, `INT8` embeddings, exact `BF16/FP32` routers/norms.
 - **`K=6 + EMNLP 2026 "Watch Your Norms" (Eq. 4)` Validation:** On `Qwen4-35B-Tarkh-v2`, Eq. 4 `token_alpha` router scaling at `K=6` achieves **`94.0%` on `GSM8K-50`** and **`26/26 (100% TC16 + Math10)`** (vs `25/26` naive) while cutting UFS reads by `-27%`.
-- `*` Active resident weight footprint. The shared `5.07 GiB` `qwen4_ple.tarkh` sidecar is streamed via direct zero-readahead `::pread()` using only **`8.1 MiB` RAM** (`0` decode page faults). All tiers share the `144 MiB` `qwen4-35b-dflash2-tarkh-v2.1.pack` lossless drafter and optional `586 MiB` Lazy Vision `mmproj` (`0 ms` / `0 MiB` boot overhead).
+- `*` Active resident weight footprint. The shared `5.07 GiB` `qwen4_ple.tarkh` sidecar is streamed via direct zero-readahead `::pread()` using only **`8.1 MiB` RAM** (`0` decode page faults). All tiers share the `212 MiB` `qwen4-35b-dflash2-tarkh-v2.5.pack` 100% lossless on-policy drafter (plus optional `qwen4-35b-dflash2-tarkh-v2.5-ms16.pack`) and optional `586 MiB` Lazy Vision `mmproj` (`0 ms` / `0 MiB` boot overhead).
 
 ---
 
@@ -197,7 +197,9 @@ Every Tarkh number in this report corresponds to these exact, frozen, unpruned `
 | `Qwen4-35B-A3B-Tarkh-v2.tarkh` | `v2.0 M` | `9,438,519,104 B` (`8.79 GiB*`) | `TARKH001` (`2.15 bpw`) | `f235e31f2547ca7f4f4991e2ecd104a295dafc96bd765d2cd09986b68214af39` |
 | `Qwen4-35B-A3B-Tarkh-v2-L.tarkh` | `v2.1 L` | `12,160,714,432 B` (`11.33 GiB*`) | `TARKH001` (`2.77 bpw`) | `caf066ed01e52b9eef6ee197a274ffcf05c60f92195c09fbc5d7150d649def88` |
 | `Qwen4-35B-A3B-Tarkh-v2-XL.tarkh` | `v2.1 XL` | `15,931,147,008 B` (`14.84 GiB*`) | `TARKH001` (`3.63 bpw`) | `9ea820c74ec45d309015048e8c631f46cb102b85ac7125aa76a7cd51130177e1` |
-| `qwen4-35b-dflash2-tarkh-v2.1.pack` | `Qwen4 Drafter` | `150,940,000 B` (`144 MiB`) | `DF2P v2.1` (lossless) | `dc5943c1b203d2dc0ef1a9bc322b0f98013d821e4748c36302b7426ad4dc1c28` |
+| `qwen4-35b-dflash2-tarkh-v2.5.pack` | `Qwen4 Drafter (Default)` | `222,751,328 B` (`212 MiB`) | `DF2P v2.5 B=8` (0-ULP lossless) | `c3b39e340210d8dc2f335a0b238fcea8a0553f265647769837337a629139a5a9` |
+| `qwen4-35b-dflash2-tarkh-v2.5-ms16.pack` | `Qwen4 Drafter (High-Peak)` | `222,751,328 B` (`212 MiB`) | `DF2P v2.5 MS-16` (0-ULP lossless) | `db5f3a17face33e86440572a74b1abb0060beb6939392773b4a540224cd1d028` |
+| `qwen4-35b-dflash2-tarkh-v2.1.pack` | `Qwen4 Drafter (Legacy)` | `150,940,000 B` (`144 MiB`) | `DF2P v2.1` (lossless) | `dc5943c1b203d2dc0ef1a9bc322b0f98013d821e4748c36302b7426ad4dc1c28` |
 | `Inkling-2-Mini-Tarkh-v2-S.tarkh` | `v2.1 S` | `6,212,744,448 B` (`5.79 GiB`) | `TARKH001` (`1.91 bpw`) | `e2ebc85f53aaaf864db10da1537bd6a60f746b949de582fe36ea9a72bf99234c` |
 | `Inkling-2-Mini-Tarkh-v2.tarkh` | `v2.0 M` | `7,120,386,240 B` (`6.63 GiB`) | `TARKH001` (`2.18 bpw`) | `177db60e03358885160a2f5f04f7837bf3dfc8ac81028df42c99ae1a40ee242c` |
 | `Inkling-2-Mini-Tarkh-v2-L.tarkh` | `v2.1 L` | `10,050,950,400 B` (`9.36 GiB`) | `TARKH001` (`3.08 bpw`) | `674b06603886e7f1001f660b4fc8e93d00cd39b7c622d61083b5494f5cc08462` |

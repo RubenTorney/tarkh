@@ -993,11 +993,11 @@ class MainActivity : FlutterActivity() {
                 label = "PLE pread Table",
             ),
             RemoteCompanionSpec(
-                fileName = "qwen4-35b-dflash2-tarkh-v2.1.pack",
-                url = "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
-                sizeGb = 0.14,
+                fileName = "qwen4-35b-dflash2-tarkh-v2.5.pack",
+                url = "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack",
+                sizeGb = 0.21,
                 kind = "drafter",
-                label = "DFLASH-2 v2.1 Drafter",
+                label = "DFLASH-2 v2.5 Drafter",
             ),
             RemoteCompanionSpec(
                 fileName = "mmproj-Qwen4-35B-A3B-Q8_0.gguf",

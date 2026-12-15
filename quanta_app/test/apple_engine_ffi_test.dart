@@ -91,7 +91,7 @@ void main() {
         expect(resolved.hotHeadPath, hotFile.path);
         expect(resolved.df2Vocab, 32768);
         expect(resolved.moeSpecBudget, 0);
-        expect(resolved.specK, 5);
+        expect(resolved.specK, 7);
         expect(resolved.draftConf, closeTo(0.35, 1e-6));
         expect(resolved.hotHeadTau, closeTo(0.0, 1e-6));
       } finally {

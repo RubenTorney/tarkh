@@ -81,6 +81,120 @@ struct AdaptiveSpecCtrl {
 };
 
 // ============================================================================
+// 0b) Tarkh v2.2 Zero-Opt-In Multi-Scale DFlash-2 Controller (Adaptive Block-Scale)
+//     Automatically activates ONLY for wide DFlash-2 drafters with block_size > 8 (MS-16)
+//     when the caller did not pin an explicit --spec-k:
+//       - Steps across scales k in {7, 11, 15} (B in {8, 12, 16}),
+//         automatically capped at block_size - 1.
+//       - Starts at k=7 (B=8) and NEVER handicaps below k=7 (Post-Mortem #10: B=8 packs
+//         run directly at k=7 under per-round Oracle-O1 Hazard-K*(0..7), avoiding the
+//         -2.31 tok/s en_code / -0.61 tok/s en_math k=5 oscillation handicap!).
+//       - Hops UP to k=11 -> k=15 on full-block sweeps (n_acc == cur_k) or 2 consecutive
+//         near-full sweeps (n_acc >= cur_k - 1), unleashing 11..16 tokens/rd on Patch /
+//         Code-Edit / Code bursts, and steps cleanly back down to k=7 when the burst ends.
+// ============================================================================
+
+struct MultiScaleDraftCtrl {
+    static constexpr int kNumTiers = 3;
+    static constexpr int kTiers[kNumTiers] = {7, 11, 15};
+
+    bool active = false;
+    bool high_bw = true;
+    int max_cap = 15;
+    int tier = 0;
+    int near_hi_streak = 0;
+    int full_streak = 0;
+    int low_streak = 0;
+    int max_tier_reached = 0;
+    int min_tier_reached = 0;
+    int hops_up = 0;
+    int hops_down = 0;
+
+    void reset(bool en, int block_size, int cap = 15, bool high_bw_silicon = true) {
+        const char * env_as = std::getenv("TARKH_ADAPTIVE_SCALE");
+        const bool env_on = !(env_as && env_as[0] == '0');
+        active = en && env_on && (block_size > 8);
+        high_bw = high_bw_silicon;
+        max_cap = std::max(7, std::min({cap, block_size - 1, 15}));
+        tier = 0;
+        near_hi_streak = 0;
+        full_streak = 0;
+        low_streak = 0;
+        max_tier_reached = 0;
+        min_tier_reached = 0;
+        hops_up = 0;
+        hops_down = 0;
+    }
+
+    int current_k(int fallback_k) const noexcept {
+        if (!active) return fallback_k;
+        return std::min(kTiers[tier], max_cap);
+    }
+
+    void observe_zero_skip() noexcept {
+        observe_neural(0, 0);
+    }
+
+    void observe_neural(int n_draft, int n_acc) noexcept {
+        if (!active) return;
+        const int cur_k = std::min(kTiers[tier], max_cap);
+        const bool can_grow = (tier + 1 < kNumTiers && kTiers[tier] < max_cap);
+        if (n_draft >= cur_k && n_acc >= cur_k) {
+            // Perfect full-block sweep: drafter was artificially capped by cur_k!
+            near_hi_streak = 0;
+            low_streak = 0;
+            ++full_streak;
+            const int req_full = high_bw ? 1 : 2;
+            if (full_streak >= req_full && can_grow) {
+                ++tier;
+                ++hops_up;
+                full_streak = 0;
+                if (tier > max_tier_reached) max_tier_reached = tier;
+            }
+            return;
+        }
+        full_streak = 0;
+        if (high_bw && n_draft >= cur_k && n_acc >= cur_k - 1) {
+            low_streak = 0;
+            ++near_hi_streak;
+            if (near_hi_streak >= 2 && can_grow) {
+                ++tier;
+                ++hops_up;
+                near_hi_streak = 0;
+                if (tier > max_tier_reached) max_tier_reached = tier;
+            }
+            return;
+        }
+        near_hi_streak = 0;
+        if (tier > 0) {
+            const int prev_k = kTiers[tier - 1];
+            // Wide MS-16 tiers (k=11, 15): step down promptly when a long burst ends
+            if (n_acc <= 2) {
+                tier = 0;
+                low_streak = 0;
+                ++hops_down;
+            } else if (n_draft < cur_k - 1 || n_acc <= prev_k - 1) {
+                --tier;
+                low_streak = 0;
+                ++hops_down;
+            } else {
+                low_streak = 0;
+            }
+        }
+    }
+
+    void observe_suffix(int n_acc) noexcept {
+        if (!active) return;
+        // Very high-acceptance verbatim/edit suffix burst (>=10 tokens): pre-warm to k=11 on handoff.
+        if (n_acc >= 10 && tier == 0 && max_cap >= kTiers[1]) {
+            tier = 1;
+            low_streak = 0;
+            if (tier > max_tier_reached) max_tier_reached = tier;
+        }
+    }
+};
+
+// ============================================================================
 // 1) Zero-RAM Prompt Lookup / N-gram Speculative Drafter (PLD)
 // Instant free speedup (+30%..+120%) on code, editing, JSON, RAG & repetition!
 // ============================================================================

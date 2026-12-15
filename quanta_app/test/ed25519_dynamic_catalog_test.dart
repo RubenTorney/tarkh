@@ -360,7 +360,7 @@ void main() {
         expect(DynamicCatalogService.isAllowedUrl(q.downloadUrl), isTrue);
         final compNames = q.companions.map((c) => c.fileName).toSet();
         expect(compNames, contains('qwen4_ple.tarkh'));
-        expect(compNames, contains('qwen4-35b-dflash2-tarkh-v2.1.pack'));
+        expect(compNames, contains('qwen4-35b-dflash2-tarkh-v2.5.pack'));
         expect(compNames, contains('mmproj-Qwen4-35B-A3B-Q8_0.gguf'));
       }
       for (final cid in ['minicpm5_15b_tarkh_v2_s', 'minicpm5_15b_tarkh_v2_l', 'minicpm5_15b_tarkh_v2']) {
@@ -413,15 +413,15 @@ void main() {
 
       final missing = qwen4.missingBundleFiles(partialLocal, lang: AppLanguage.en);
       expect(missing.length, 1);
-      expect(missing.single.fileName, 'qwen4-35b-dflash2-tarkh-v2.1.pack');
+      expect(missing.single.fileName, 'qwen4-35b-dflash2-tarkh-v2.5.pack');
 
-      // Once the v2.1 drafter is also present, 0 files are queued!
+      // Once the v2.5 drafter is also present, 0 files are queued!
       final completeLocal = [
         ...partialLocal,
         const LocalModel(
           id: 'q4_df2',
-          name: 'qwen4-35b-dflash2-tarkh-v2.1.pack',
-          bytes: 150323855,
+          name: 'qwen4-35b-dflash2-tarkh-v2.5.pack',
+          bytes: 222751328,
           isProjector: false,
           isCompanion: true,
           parts: 1,
