@@ -12,7 +12,9 @@
 #include "qwen4_vision.hpp"
 #include "qwen4exp.hpp"
 #include "kv_disk_cache.hpp"
+#include "dynamic_verify.hpp"
 #include "prompt_lookup.hpp"
+#include "sam_drafter.hpp"
 #include "speculate.hpp"
 #include "tarkh_telemetry.hpp"
 #include <type_traits>
@@ -1700,6 +1702,7 @@ private:
     std::string gpu_name_;
     SuffixDrafterV5 suffix_;
     PromptLookup prompt_lookup_;
+    SamDrafter sam_;
     std::mt19937_64 rng_;
     std::atomic<int> telemetry_kv_used_{0};
     std::atomic<int64_t> telemetry_spec_accepted_{0};
@@ -2059,6 +2062,7 @@ private:
                     cached_ids_.resize(lcp);
                     suffix_.reset(); // Drop stale suffix table indices beyond lcp!
                     prompt_lookup_.reset_index();
+                    sam_.reset();
                     ram_n = lcp;
                     ram_hit = true;
                 }
@@ -2097,6 +2101,7 @@ private:
                         else q4_cur_mtp_hc_.clear();
                         suffix_.reset();
                         prompt_lookup_.reset_index();
+                        sam_.reset();
                         if (q4_e3_ && q4_e3_->loaded() && best_e3) {
                             q4_e3_->restore_checkpoint(*best_e3);
                         }
@@ -2121,6 +2126,7 @@ private:
                         clear_q4_checkpoints();
                         suffix_.reset();
                         prompt_lookup_.reset_index();
+                        sam_.reset();
                         if (q4_df2_ && q4_df2_->loaded()) q4_df2_->reset();
                         if (q4_e3_ && q4_e3_->loaded()) q4_e3_->reset();
                         if (q4_mtp_ && q4_mtp_->loaded()) q4_mtp_->reset();
@@ -2145,6 +2151,7 @@ private:
         clear_q4_checkpoints();
         suffix_.reset();
         prompt_lookup_.reset_index();
+        sam_.reset();
         last_disk_kv_saved_len_ = 0;
         if (eagle_) eagle_->reset();
         return 0;
@@ -2320,6 +2327,7 @@ private:
             cached_ids_.clear();
             suffix_.reset();
             prompt_lookup_.reset_index();
+            sam_.reset();
             if (eagle_) eagle_->reset();
         }
         telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
@@ -2833,9 +2841,13 @@ private:
 
         // Helper to process & emit one accepted token; returns false if generation should stop or client disconnected.
         bool client_ok = true;
-        const int64_t pl_hits0 = prompt_lookup_.hits();
-        const int64_t pl_prop0 = prompt_lookup_.proposed();
-        const int64_t pl_acc0  = prompt_lookup_.accepted();
+        const bool sam_env_on = []() {
+            const char * ev = std::getenv("QUANTA_SAM");
+            return !(ev && (ev[0] == '0' || ev[0] == 'f' || ev[0] == 'F' || ev[0] == 'n' || ev[0] == 'N'));
+        }();
+        const int64_t pl_hits0 = prompt_lookup_.hits() + sam_.hits();
+        const int64_t pl_prop0 = prompt_lookup_.proposed() + sam_.proposed();
+        const int64_t pl_acc0  = prompt_lookup_.accepted() + sam_.accepted();
         auto is_pl_structured = [&](int32_t tok_id) -> bool {
             if (prompt_lookup_is_structured_piece(tok_.decode_piece(tok_id))) return true;
             if (!cached_ids_.empty() &&
@@ -2965,9 +2977,40 @@ private:
         const bool spec_adaptive = !(env_sa && (std::strcmp(env_sa, "0") == 0 || std::strcmp(env_sa, "off") == 0));
         float q4_df2_ema_acc = static_cast<float>(std::max(1, spec_k_));
         int q4_df2_skip = 0;
+        MultiScaleDraftCtrl q4_ms_ctrl {};
+        if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+            if (q4_df2_ && q4_df2_->loaded()) {
+                if (!cached_ids_.empty()) {
+                    q4_df2_->sync_context_vocab(cached_ids_.data(), static_cast<int>(cached_ids_.size()));
+                }
+                if (q4_df2_->block_size() > 8 && spec_k_ >= 4) {
+                    q4_ms_ctrl.reset(true, q4_df2_->block_size(), 15, !qc::detect_arm64_4core_sbc());
+                }
+            }
+        }
         float nb_df2_ema_acc = static_cast<float>(std::max(1, spec_k_));
-        float cpm_e3_acc_ema = 1.0f;
-        int cpm_e3_rounds = 0;
+        const bool is_lowend_sbc =
+            (cached_device_profile(/*run_canary=*/false, /*force_vk=*/false).silicon_profile ==
+             TarkhSiliconProfile::CPU_ARM64_LOWEND_SBC);
+        VerifyHwProfile dyn_hw = VerifyHwProfile::HostX86Avx2;
+        if (is_lowend_sbc) {
+            dyn_hw = VerifyHwProfile::RaspberryPi5;
+        } else {
+#if defined(__APPLE__)
+            dyn_hw = VerifyHwProfile::AppleSilicon;
+#elif defined(__ANDROID__)
+            dyn_hw = VerifyHwProfile::GalaxyS24Ultra;
+#endif
+        }
+        DynamicVerifyGuard cpm_e3_dyn;
+        {
+            DynamicVerifyConfig dcfg {};
+            dcfg.enabled = spec_adaptive;
+            dcfg.max_k   = std::clamp(spec_k_, 1, 6);
+            dcfg.prior_alpha = 0.65f;
+            dcfg.ar_safety_margin = 1.02f;
+            cpm_e3_dyn.init(VerifyModelArch::MiniCPM5_15B, dyn_hw, VerifySchedule::VerifyOnly, dcfg);
+        }
         telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
         while (!stop_flag_.load(std::memory_order_acquire) && predicted_n < max_tokens && client_ok) {
             telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
@@ -3013,8 +3056,27 @@ private:
                 SpecTree tree {};
 
                 const bool has_neural = (has_e3 || has_df2 || has_mtp);
-                const bool pl_on = prompt_lookup_enabled(has_neural, spec_k_, lookup_max_t_);
-                if (pl_on && max_rem > 0) {
+                const bool sam_on = sam_env_on && (lookup_max_t_ != 0);
+                const bool pl_on = !sam_on && prompt_lookup_enabled(has_neural, spec_k_, lookup_max_t_);
+                if (sam_on && max_rem > 0) {
+                    int vk_max_draft = SamDrafter::kDefaultMaxDraft;
+                    if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                        if (engine_.vk_decode_active()) vk_max_draft = qc::Qwen4VkDecode::kMaxB - 1;
+                    }
+                    const int max_lookup = std::min({
+                        vk_max_draft,
+                        SamDrafter::kMaxMatchCap,
+                        lookup_max_t_ > 0 ? lookup_max_t_ : SamDrafter::kDefaultMaxDraft,
+                        max_rem});
+                    int mlen = 0;
+                    const int s_n = sam_.propose(
+                        cached_ids_, next_id, max_lookup, verify + 1, &mlen,
+                        is_pl_structured(next_id), has_neural, 248000, id_end_samp, id_im_end);
+                    if (s_n > 0) {
+                        n_draft = s_n;
+                        used_suffix = true;
+                    }
+                } else if (pl_on && max_rem > 0) {
                     int vk_max_draft = PromptLookup::kDefaultMaxDraft;
                     if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
                         if (engine_.vk_decode_active()) vk_max_draft = qc::Qwen4VkDecode::kMaxB - 1;
@@ -3048,10 +3110,8 @@ private:
                         if (spec_adaptive && draft_conf_ > 0.0f && q4_df2_skip > 0) {
                             --q4_df2_skip;
                         } else {
-                            const int eff_k = (spec_adaptive && draft_conf_ > 0.0f && spec_k_ > 2)
-                                ? ((q4_df2_ema_acc < 0.85f)
-                                       ? std::min(3, spec_k_)
-                                       : std::clamp(static_cast<int>(std::ceil(q4_df2_ema_acc)) + 1, 2, spec_k_))
+                            const int eff_k = q4_ms_ctrl.active
+                                ? q4_ms_ctrl.current_k(spec_k_)
                                 : spec_k_;
                             const int max_d = std::min({16, q4_df2_->max_drafts(), eff_k, max_rem});
                             const bool use_stoch = !sp_greedy;
@@ -3060,6 +3120,7 @@ private:
                                                      use_stoch ? &req_rng : nullptr,
                                                      use_stoch ? df2_dists : nullptr);
                             used_df2_dists = (use_stoch && n_draft > 0);
+                            if (n_draft == 0 && q4_ms_ctrl.active) q4_ms_ctrl.observe_zero_skip();
                         }
                     } else if (n_draft == 0 && has_mtp && base_pos > 0) {
                         // S2-MoE (arXiv:2608.15018) + Lever Confidence-Gated Early Pruning: drop doomed low-conf
@@ -3093,10 +3154,14 @@ private:
                         }
                     }
                     engine_.step(next_id, true);
-                    if (has_df2) q4_df2_->update_context(engine_.last_tap().data(), 1, base_pos);
+                    if (has_df2) {
+                        q4_df2_->update_context(engine_.last_tap().data(), 1, base_pos);
+                        q4_df2_->sync_context_vocab(&next_id, 1);
+                    }
                     if (has_e3)  q4_e3_->commit_accepted(engine_.last_tap().data(), &next_id, 1);
                     cached_ids_.push_back(next_id);
-                    prompt_lookup_.note_neural_round();
+                    if (sam_on) sam_.note_neural_round();
+                    else prompt_lookup_.note_neural_round();
                     cur_res_hc = engine_.last_res_hc();
                     next_id = sample_cur();
                     continue;
@@ -3140,7 +3205,10 @@ private:
                                                     engine_.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
                                                     tdim * sizeof(float));
                                     }
-                                    if (has_df2) q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                                    if (has_df2) {
+                                        q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                                        q4_df2_->sync_context_vocab(gtoks, n_acc_path);
+                                    }
                                     if (has_e3)  q4_e3_->commit_accepted(gtaps.data(), gtoks, n_acc_path);
                                 }
                                 cached_ids_.push_back(target_tok);
@@ -3162,7 +3230,10 @@ private:
                                                     engine_.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
                                                     tdim * sizeof(float));
                                     }
-                                    if (has_df2) q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                                    if (has_df2) {
+                                        q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                                        q4_df2_->sync_context_vocab(gtoks, n_acc_path);
+                                    }
                                     if (has_e3)  q4_e3_->commit_accepted(gtaps.data(), gtoks, n_acc_path);
                                 }
                                 ended = true;
@@ -3189,7 +3260,8 @@ private:
                         if (has_e3)  q4_e3_->commit_accepted(gtaps.data(), gtoks, n_acc_path);
                     }
                     suffix_.note_accept(0);
-                    prompt_lookup_.note_neural_round();
+                    if (sam_on) sam_.note_neural_round();
+                    else prompt_lookup_.note_neural_round();
                     if (static_cast<size_t>(acc_nodes[n_acc_path - 1]) < engine_.batch_res_hc().size()) {
                         cur_res_hc = engine_.batch_res_hc()[acc_nodes[n_acc_path - 1]];
                     }
@@ -3219,8 +3291,8 @@ private:
                             engine_.commit_spec_verify(1 + n_acc);
                             if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                             if (has_e3)  q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
-                            if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc);
-                            else prompt_lookup_.note_neural_round();
+                            if (sam_on) { if (used_suffix) sam_.note_result(n_draft, n_acc); else sam_.note_neural_round(); }
+                            else { if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc); else prompt_lookup_.note_neural_round(); }
                             cached_ids_.push_back(verify[1 + j]);
                             if (!client_ok) return;
                             ended = true;
@@ -3231,8 +3303,8 @@ private:
                             engine_.commit_spec_verify(1 + n_acc);
                             if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                             if (has_e3)  q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
-                            if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc);
-                            else prompt_lookup_.note_neural_round();
+                            if (sam_on) { if (used_suffix) sam_.note_result(n_draft, n_acc); else sam_.note_neural_round(); }
+                            else { if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc); else prompt_lookup_.note_neural_round(); }
                             ended = true;
                             break;
                         }
@@ -3245,6 +3317,11 @@ private:
                 engine_.commit_spec_verify(1 + n_acc);
                 if (has_df2) {
                     q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                    q4_df2_->sync_context_vocab(verify, 1 + n_acc);
+                    if (q4_ms_ctrl.active) {
+                        if (!used_suffix && !has_e3) q4_ms_ctrl.observe_neural(n_draft, n_acc);
+                        else if (used_suffix) q4_ms_ctrl.observe_suffix(n_acc);
+                    }
                     if (spec_adaptive && !used_suffix && !has_e3) {
                         q4_df2_ema_acc = 0.70f * q4_df2_ema_acc + 0.30f * static_cast<float>(n_acc);
                         if (n_acc == n_draft && n_draft < spec_k_) {
@@ -3261,8 +3338,8 @@ private:
                     }
                 }
                 if (has_e3)  q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
-                if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc);
-                else prompt_lookup_.note_neural_round();
+                if (sam_on) { if (used_suffix) sam_.note_result(n_draft, n_acc); else sam_.note_neural_round(); }
+                else { if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc); else prompt_lookup_.note_neural_round(); }
                 if (has_mtp && base_pos > 0) {
                     if (used_suffix) {
                         q4_mtp_->truncate_kv(base_pos - 1);
@@ -3305,14 +3382,17 @@ private:
                 SpecDraftDist cpm_df2_dists[16];
                 SpecTree tree {};
 
-                // Adaptive EAGLE-3 guard for MiniCPM5 (K=16 MoE):
-                // 1) Bypass above 4K context where EAGLE-3 dense FP16 attention + 5x BinKV union slow decode by 2-3x.
-                // 2) Bypass after 6 warmup rounds if acceptance EMA < 45% (e.g. non-EN prose where B=5 expert fanout loses to B=1!).
-                const bool cpm_e3_allow = has_e3 &&
+                // Tarkh v2.2 DynamicVerifyGuard for MiniCPM5 EAGLE-3 (K=16 MoE):
+                // 1) Bypass above 4K context where EAGLE-3 dense FP16 attention + 5x BinKV union slow decode.
+                // 2) Dynamically choose optimal verify depth K* in [0..6] from unbiased path survival MLE
+                //    + live wall-clock cost ratio c_eff(K), with automatic K=2 re-probe after AR cooldown!
+                const int eff_tree_cap = is_lowend_sbc ? std::min(tree_max_nodes_, 7) : tree_max_nodes_;
+                const bool cpm_e3_in_range = has_e3 &&
                     (base_pos < 4096) &&
-                    (base_pos + tree_max_nodes_ < max_ctx_ - 2) &&
-                    q4_e3_->is_synced(base_pos) &&
-                    (cpm_e3_rounds < 6 || cpm_e3_acc_ema >= 0.45f);
+                    (base_pos + eff_tree_cap < max_ctx_ - 2) &&
+                    q4_e3_->is_synced(base_pos);
+                const int cpm_e3_k_star = cpm_e3_in_range ? cpm_e3_dyn.select_k(std::min({spec_k_, max_rem, 6})) : 0;
+                const bool cpm_e3_allow = cpm_e3_in_range && (cpm_e3_k_star > 0);
                 // Decouple lossless PromptLookup from adaptive EAGLE-3 pause (keep active whenever lookup_max_t_ > 0)
                 const bool has_neural = (has_e3 || has_df2 || has_dspark);
                 const bool has_neural_active = (cpm_e3_allow || has_df2 || has_dspark);
@@ -3337,11 +3417,18 @@ private:
                         used_suffix = true;
                     }
                 }
+                int cpm_e3_depth_used = 0;
+                double cpm_e3_step_ms = 0.0;
                 if (n_draft == 0 && spec_k_ > 0 && max_rem > 0) {
                     if (n_draft == 0 && cpm_e3_allow) {
-                        const int max_d = std::min({spec_k_, max_rem, 5});
-                        const int max_n = std::min({tree_max_nodes_, max_ctx_ - 3 - base_pos, SpecTree::kMaxNodes});
-                        n_draft = q4_e3_->draft_tree(next_id, max_d, tree, max_n, tree_branch_thresh_, 0.12f);
+                        const int max_d = std::min({cpm_e3_k_star, max_rem, 6});
+                        const int max_n = std::min({eff_tree_cap, max_ctx_ - 3 - base_pos, SpecTree::kMaxNodes});
+                        const float e3_min_p = is_lowend_sbc ? 0.25f : 0.12f;
+                        const int   e3_dsl   = is_lowend_sbc ? 2048  : 0;
+                        const auto td0 = std::chrono::steady_clock::now();
+                        n_draft = q4_e3_->draft_tree(next_id, max_d, tree, max_n, tree_branch_thresh_, e3_min_p, e3_dsl, 0.0f);
+                        cpm_e3_step_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - td0).count();
+                        cpm_e3_depth_used = max_d;
                         used_tree = (n_draft > 0);
                     } else if (n_draft == 0 && has_df2) {
                         const int max_d = std::min({16, q4_df2_->max_drafts(), spec_k_, max_rem});
@@ -3361,10 +3448,15 @@ private:
                 }
 
                 if (n_draft <= 0) {
+                    const auto tar0 = std::chrono::steady_clock::now();
                     engine_.step(next_id, true);
                     if (has_dspark) cpm_dspark_->inject(engine_.last_tap().data(), 1, base_pos);
-                    if (cpm_e3_allow) q4_e3_->commit_accepted(engine_.last_tap().data(), &next_id, 1);
+                    if (cpm_e3_in_range) q4_e3_->commit_accepted(engine_.last_tap().data(), &next_id, 1);
                     if (has_df2)    q4_df2_->update_context(engine_.last_tap().data(), 1, base_pos);
+                    if (cpm_e3_in_range) {
+                        const double ar_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tar0).count();
+                        cpm_e3_dyn.observe_step(0, 0, ar_ms);
+                    }
                     cached_ids_.push_back(next_id);
                     prompt_lookup_.note_neural_round();
                     next_id = sample_cur();
@@ -3373,8 +3465,10 @@ private:
 
                 if (used_tree) {
                     const int B = tree.n_nodes;
+                    const auto tv0 = std::chrono::steady_clock::now();
                     engine_.begin_spec_verify_tree(B, tree.parents);
                     engine_.step_batch(tree.tokens, B, 0);
+                    cpm_e3_step_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tv0).count();
                     cached_ids_.push_back(next_id);
                     spec_drafted += n_draft; ++spec_rounds;
 
@@ -3447,13 +3541,11 @@ private:
                                     engine_.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
                                     tdim * sizeof(float));
                     }
+                    const auto tc0 = std::chrono::steady_clock::now();
                     q4_e3_->commit_accepted(gtaps.data(), gtoks, n_acc_path);
-                    ++cpm_e3_rounds;
-                    const float e3_r_acc = static_cast<float>(std::max(0, n_acc_path - 1)) /
-                                           static_cast<float>(std::max(1, n_draft));
-                    cpm_e3_acc_ema = (cpm_e3_rounds == 1)
-                        ? e3_r_acc
-                        : (0.75f * cpm_e3_acc_ema + 0.25f * e3_r_acc);
+                    cpm_e3_step_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tc0).count();
+                    const int k_obs = std::max(1, std::min(cpm_e3_depth_used, n_draft));
+                    cpm_e3_dyn.observe_step(k_obs, std::min(k_obs, std::max(0, n_acc_path - 1)), cpm_e3_step_ms);
                     suffix_.note_accept(0);
                     prompt_lookup_.note_neural_round();
                     next_id = bonus;
@@ -3632,6 +3724,7 @@ private:
                 engine_.restore_batch_step(n_acc);
                 if (has_df2) {
                     q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                    q4_df2_->sync_context_vocab(verify, 1 + n_acc);
                     if (!used_suffix) {
                         nb_df2_ema_acc = 0.70f * nb_df2_ema_acc + 0.30f * static_cast<float>(n_acc);
                         if (n_acc == n_draft && n_draft < spec_k_) {
@@ -3872,9 +3965,9 @@ private:
         std::fprintf(stderr, "[chat] prompt=%zu (cache=%zu) pp=%.0fms | gen=%d (%.2f tok/s) | spec=%d/%d (%.1f%%) | tools=%zu (live=%zu) | finish=%s\n",
                      total_prompt, cache_n, prompt_ms, predicted_n, tps, spec_accepted, spec_drafted, spec_pct,
                      parsed_tools.size(), live_tool_streamer.streamed_count(), finish_reason.c_str());
-        const int64_t turn_pl_hits = prompt_lookup_.hits() - pl_hits0;
-        const int64_t turn_pl_prop = prompt_lookup_.proposed() - pl_prop0;
-        const int64_t turn_pl_acc  = prompt_lookup_.accepted() - pl_acc0;
+        const int64_t turn_pl_hits = (prompt_lookup_.hits() + sam_.hits()) - pl_hits0;
+        const int64_t turn_pl_prop = (prompt_lookup_.proposed() + sam_.proposed()) - pl_prop0;
+        const int64_t turn_pl_acc  = (prompt_lookup_.accepted() + sam_.accepted()) - pl_acc0;
         if (turn_pl_hits > 0) {
             const double pl_pct = (turn_pl_prop > 0) ? (100.0 * static_cast<double>(turn_pl_acc) / static_cast<double>(turn_pl_prop)) : 0.0;
             std::fprintf(stderr, "[prompt-lookup] hits=%lld proposed=%lld accepted=%lld (%.1f%%)\n",
@@ -4259,6 +4352,7 @@ private:
                         clear_q4_checkpoints();
                         suffix_.reset();
                         prompt_lookup_.reset_index();
+                        sam_.reset();
                         telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
                     }
                     std::ostringstream oss;

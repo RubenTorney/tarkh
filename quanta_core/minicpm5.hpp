@@ -2234,6 +2234,7 @@ public:
 
     // Public batched LM head (streams Q6_K output.weight ONCE across up to 4 tokens via i8mm SMMLA, or TARKH plain8!)
     void compute_lm_head_batch_pub(const float * const * h_ptrs, int B, float * const * out_ptrs) {
+        pool_->adapt_for_batch(B);
         pool_->begin_active();
         if (tarkh_mode_) compute_lm_head_batch_tarkh(h_ptrs, B, out_ptrs);
         else            compute_lm_head_batch(h_ptrs, B, out_ptrs);
@@ -2814,6 +2815,7 @@ public:
         }
         ensure_kv_capacity(pos_ + 1);
         const int H = cfg_.n_embd;
+        pool_->adapt_for_batch(1);
         pool_->begin_active();
 
         // 1. Token embedding (lazy pread + 4 MiB cache in GGUF; zero-copy mmap TarkhTable in TARKH)
@@ -3020,6 +3022,7 @@ public:
                 prefill_drop_bytes_ = 0;
             }
         }
+        pool_->adapt_for_batch(B);
         pool_->begin_active();
 
         // 1. Embeddings for all B tokens

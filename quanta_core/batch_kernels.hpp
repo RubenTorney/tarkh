@@ -167,7 +167,7 @@ inline void dot_packed_q4_0_pre_4r_bn_blk(int nb, int B, float * const * dsts, i
         for (int b = 0; b < BF; ++b) acc[b] = vdupq_n_f32(0);
         const PreQ8_0_32 * yp = ys_blk;
         for (int i = 0; i < nb; ++i, yp += BF) {
-            if (i + 8 < nb) prefetch_strm(t + i + 8);
+            if (i + 4 < nb) __builtin_prefetch(t + i + 4, 0, 3); // PM-1: pldl1keep for unaligned 72B TileQ4_0_4r!
             const float32x4_t vd = vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(t[i].d)));
             const uint8x16_t q0 = vld1q_u8(t[i].qs +  0);
             const uint8x16_t q1 = vld1q_u8(t[i].qs + 16);

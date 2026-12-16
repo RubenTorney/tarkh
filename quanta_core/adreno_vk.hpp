@@ -1657,15 +1657,27 @@ public:
         std::vector<VkPhysicalDevice> devs(nd);
         vkEnumeratePhysicalDevices_(inst_, &nd, devs.data());
 
-        // Prefer GPU (Adreno / discrete / integrated)
+        // Prefer GPU (Adreno / discrete / integrated), with optional TARKH_VK_GPU_INDEX override
+        int want_gpu = -1;
+        if (const char * ev = std::getenv("TARKH_VK_GPU_INDEX"); ev && ev[0] >= '0' && ev[0] <= '9') {
+            want_gpu = std::atoi(ev);
+        }
         phys_ = devs[0];
+        int gpu_idx = 0;
         for (auto d : devs) {
             VkPhysicalDeviceProperties p {};
             vkGetPhysicalDeviceProperties_(d, &p);
             if (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ||
                 p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
-                phys_ = d;
-                break;
+                if (want_gpu < 0) {
+                    phys_ = d;
+                    break;
+                }
+                if (gpu_idx == want_gpu) {
+                    phys_ = d;
+                    break;
+                }
+                ++gpu_idx;
             }
         }
         VkPhysicalDeviceProperties props {};

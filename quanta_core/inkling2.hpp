@@ -754,6 +754,8 @@ struct EngineOptions {
     bool kv_mflash = false;         // TARKH-MFlashKV-Edge: 16-tok 4K-aligned UFS cold KV + Exact-LRU hot RAM pool
     bool kv_mflash_disable = false; // Explicitly disable auto MFlashKV-Edge (e.g. --no-kv-mflash)
     int kv_mflash_hot_blocks = 512; // Exact-LRU hot blocks/layer (512 = 8,192 tok/layer = 80 MiB on Qwen4 10L K8V4)
+    bool kv_mflash_prerope = false; // MFlashKV-Edge v3 (E1): Pre-RoPE K_pre storage + read-time composed NeoX rotation
+    int kv_mflash_frame_cap = 0;    // Optional bounded RoPE frame cap (0 = auto 262144 -> identity <= 256K, bounded > 256K)
     bool prefill_drop_cold = false; // P1: MADV_DONTNEED / POSIX_FADV_DONTNEED cold routed MoE experts after prefill chunks
     int lookup_max_t = 32;          // Wave 8: SuffixDrafter v5 max draft window (up to 32 tokens on code/editing)
     std::string codec_spec = "full";// Wave 10: bit-exact multi-script lm_head slicing (full|latin|cyrillic|cjk|japanese|korean|arabic|indic|code or comma-list)
@@ -2094,6 +2096,7 @@ private:
             return std::chrono::duration<double, std::milli>(b - a).count();
         };
 
+        pool_->adapt_for_batch(1);
         pool_->begin_active();
         const int E = cfg_.n_embd;
         const int H = cfg_.n_head;
@@ -2322,6 +2325,20 @@ private:
                 if (!is_swa) {
                     L.f_wk_conv_proj.matvec_f32(k_in, k_dyn_.data(), nullptr);
                     L.f_wv_conv_proj.matvec_f32(v_in, v_dyn_.data(), nullptr);
+                }
+                if (draft_mode && selfspec_lora_.loaded()) {
+                    quantize_q8_0(q_in, x_q8_[0].data(), E);
+                    const BlockQ8_0 * q8_q = x_q8_[0].data();
+                    const BlockQ8_0 * q8_k = q8_q;
+                    const BlockQ8_0 * q8_v = q8_q;
+                    if (!shared_qkv_in) {
+                        quantize_q8_0(k_in, x_q8_[1].data(), E);
+                        quantize_q8_0(v_in, x_q8_[2].data(), E);
+                        q8_k = x_q8_[1].data();
+                        q8_v = x_q8_[2].data();
+                    }
+                    selfspec_lora_.add_qkv_rel_deltas(ip, q8_q, q8_k, q8_v,
+                                                      q_buf_.data(), k_buf_.data(), v_buf_.data(), rel_buf_.data(), *pool_);
                 }
                 auto tc = now();
                 if (!draft_mode) prof_.attn_proj_ms += ms(tb, tc);
@@ -2944,6 +2961,10 @@ private:
             // Output projection wo (3072 -> 2304)
             if (tarkh_mode_) {
                 L.f_wo.matvec_f32(attn_out_.data(), cur_.data(), pool_);
+                if (draft_mode && selfspec_lora_.loaded()) {
+                    quantize_q8_0(attn_out_.data(), wo_q8_.data(), n_q_dim);
+                    selfspec_lora_.add_delta(ip, SelfSpecLora::O, wo_q8_.data(), cur_.data(), pool_);
+                }
             } else {
                 quantize_q8_0(attn_out_.data(), wo_q8_.data(), n_q_dim);
                 PreQ8_0_32 pre32_o[128];
@@ -4836,15 +4857,15 @@ private:
         for (int j = 0; j < 3; ++j) {
             resize_2d(b_ctrl_in_[j], kMaxBatch, static_cast<size_t>(2 * E));
             resize_2d(b_ctrl_h_[j], kMaxBatch, static_cast<size_t>(cfg_.loop_gate_rank));
+            resize_2d(b_x_q8_[j], kMaxBatch, static_cast<size_t>(std::max(1, E / 32)));
             if (!tarkh_mode_) {
-                resize_2d(b_x_q8_[j], kMaxBatch, static_cast<size_t>(std::max(1, E / 32)));
                 resize_2d(b_x_pre32_[j], kMaxBatch, static_cast<size_t>(std::max(1, E / 32)));
                 resize_2d(b_ctrl_q8_[j], kMaxBatch, static_cast<size_t>(std::max(1, (2 * E) / 32)));
                 resize_2d(b_ctrl_h_q8_[j], kMaxBatch, static_cast<size_t>(std::max(1, cfg_.loop_gate_rank / 32)));
             }
         }
+        resize_2d(b_wo_q8_, kMaxBatch, static_cast<size_t>(std::max(1, n_q_dim / 32)));
         if (!tarkh_mode_) {
-            resize_2d(b_wo_q8_, kMaxBatch, static_cast<size_t>(std::max(1, n_q_dim / 32)));
             resize_2d(b_wo_pre32_, kMaxBatch, static_cast<size_t>(std::max(1, n_q_dim / 32)));
             resize_2d(b_x_q8k_, kMaxBatch, static_cast<size_t>(std::max(1, E / 256)));
             resize_2d(b_x_pre_q8_, kMaxBatch, static_cast<size_t>(std::max(1, E / 64)));
@@ -5080,6 +5101,7 @@ private:
 
     void step_batch_chunk_impl(const int32_t * tokens, int B, int logits_from, bool draft_mode) {
         ensure_batch_state();
+        pool_->adapt_for_batch(B);
         pool_->begin_active();
 
         const int E = cfg_.n_embd;
@@ -5355,6 +5377,26 @@ private:
                 if (!is_swa) {
                     L.f_wk_conv_proj.matmul_batch_f32(k_in, B, kdyn_ptrs, nullptr);
                     L.f_wv_conv_proj.matmul_batch_f32(v_in, B, vdyn_ptrs, nullptr);
+                }
+                if (draft_mode && selfspec_lora_.loaded()) {
+                    const BlockQ8_0 * q8_q[kMaxBatch], * q8_k[kMaxBatch], * q8_v[kMaxBatch];
+                    for (int b = 0; b < B; ++b) {
+                        quantize_q8_0(q_in[b], b_x_q8_[0][b].data(), E);
+                        q8_q[b] = b_x_q8_[0][b].data();
+                        if (!shared_qkv_in) {
+                            quantize_q8_0(k_in[b], b_x_q8_[1][b].data(), E);
+                            quantize_q8_0(v_in[b], b_x_q8_[2][b].data(), E);
+                            q8_k[b] = b_x_q8_[1][b].data();
+                            q8_v[b] = b_x_q8_[2][b].data();
+                        } else {
+                            q8_k[b] = q8_q[b];
+                            q8_v[b] = q8_q[b];
+                        }
+                    }
+                    selfspec_lora_.add_delta_batch(ip, SelfSpecLora::Q, q8_q, B, q_ptrs, *pool_);
+                    selfspec_lora_.add_delta_batch(ip, SelfSpecLora::K, q8_k, B, k_ptrs, *pool_);
+                    selfspec_lora_.add_delta_batch(ip, SelfSpecLora::V, q8_v, B, v_ptrs, *pool_);
+                    selfspec_lora_.add_delta_batch(ip, SelfSpecLora::REL, q8_q, B, r_ptrs, *pool_);
                 }
             } else {
                 const BlockQ8_0 * q8_q[kMaxBatch], * q8_k[kMaxBatch], * q8_v[kMaxBatch];
@@ -5944,6 +5986,14 @@ private:
                 const float * wo_in[kMaxBatch];
                 for (int b = 0; b < B; ++b) wo_in[b] = b_attn_out_[b].data();
                 L.f_wo.matmul_batch_f32(wo_in, B, cur_ptrs, pool_);
+                if (draft_mode && selfspec_lora_.loaded()) {
+                    const BlockQ8_0 * wo_lora_ptrs[kMaxBatch];
+                    for (int b = 0; b < B; ++b) {
+                        quantize_q8_0(b_attn_out_[b].data(), b_wo_q8_[b].data(), n_q_dim);
+                        wo_lora_ptrs[b] = b_wo_q8_[b].data();
+                    }
+                    selfspec_lora_.add_delta_batch(ip, SelfSpecLora::O, wo_lora_ptrs, B, cur_ptrs, *pool_);
+                }
             } else if (B >= 8 && vk_.unified_uma() && L.vk_po.mapped != nullptr && L.po.valid() && !L.po_is_q2) {
                 const uint32_t gpu_rows = static_cast<uint32_t>((E * 55 / 100) & ~63); // 1280 for E=2304
                 const float * wo_in[kMaxBatch];

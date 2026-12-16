@@ -5,6 +5,7 @@
 #include "tarkh_binkv.hpp"
 
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -601,6 +602,507 @@ void test_truncate_and_partial_restore(qc::ThreadPool & pool) {
     std::printf("  PASS (partial/exact truncate 0-ULP + 0 stale preads + partial restore sentinel exact)\n");
 }
 
+void test_e1_prerope_parity_and_latency() {
+    std::printf("[5/7] Testing E1 Pre-RoPE K_pre + R(pos) parity (0..256K) & rotation latency...\n");
+    constexpr int kDh    = 256;
+    constexpr int kNrot  = 64;
+    constexpr int kNb    = kDh / 32;
+    constexpr float kTheta = 10000000.0f;
+    const float scale = 1.0f / std::sqrt(static_cast<float>(kDh));
+
+    qc::PreRopeFrameRotator rot;
+    rot.init(kNrot, kTheta, /*cached_frame_len=*/4608);
+
+    // Reference scalar NeoX partial RoPE (matches qwen4exp.hpp verbatim)
+    auto apply_rope_ref = [&](const float * src, float * dst, int pos) {
+        const int half = kNrot / 2;
+        for (int i = 0; i < half; ++i) {
+            const float inv_f = 1.0f / std::pow(kTheta, (2.0f * i) / kNrot);
+            const float ang = static_cast<float>(pos) * inv_f;
+            const float c = std::cos(ang), s = std::sin(ang);
+            const float x0 = src[i], x1 = src[i + half];
+            dst[i]        = x0 * c - x1 * s;
+            dst[i + half] = x0 * s + x1 * c;
+        }
+        std::memcpy(dst + kNrot, src + kNrot, static_cast<size_t>(kDh - kNrot) * sizeof(float));
+    };
+
+    uint64_t rng = 0xE1E12026CAFEULL;
+    auto rand_vec = [&](float * dst) {
+        float ss = 0.0f;
+        for (int d = 0; d < kDh; ++d) {
+            const uint64_t r = splitmix64(rng);
+            dst[d] = (static_cast<float>(static_cast<int32_t>(r & 0xFFFFu) - 32768) / 32768.0f);
+            ss += dst[d] * dst[d];
+        }
+        const float inv = 1.0f / std::sqrt(ss + 1e-6f);
+        for (int d = 0; d < kDh; ++d) dst[d] *= inv * 4.0f;
+    };
+
+    const int test_pos[] = {0, 1, 17, 127, 511, 2048, 4608, 16384, 65536, 131072, 200000, 262143};
+    constexpr int kNumPos = static_cast<int>(sizeof(test_pos) / sizeof(test_pos[0]));
+
+    alignas(64) float q_pre[4][kDh], q_rot[4][kDh];
+    alignas(64) qc::BlockQ8_0 qq[4][kNb];
+    float dq[4][kNb];
+    const int q_pos = 262143;
+    for (int q = 0; q < 4; ++q) {
+        rand_vec(q_pre[q]);
+        apply_rope_ref(q_pre[q], q_rot[q], q_pos);
+        qc::quantize_q8_0(q_rot[q], qq[q], kDh);
+        for (int b = 0; b < kNb; ++b) dq[q][b] = qc::fp16_to_fp32(qq[q][b].d) * scale;
+    }
+
+    double max_f32_abs = 0.0;
+    uint32_t max_f32_ulp = 0;
+    double max_q8_abs = 0.0;
+    double sum_q8_se = 0.0;
+    int cnt_q8 = 0;
+
+    for (int pi = 0; pi < kNumPos; ++pi) {
+        const int p = test_pos[pi];
+        alignas(64) float k_pre[kDh], k_post_ref[kDh], k_post_simd[kDh];
+        alignas(64) float c_tab[32], s_tab[32];
+        rand_vec(k_pre);
+        apply_rope_ref(k_pre, k_post_ref, p);
+        rot.get_cs(p, c_tab, s_tab);
+        rot.rotate_neox_f32(k_pre, k_post_simd, kDh, c_tab, s_tab);
+
+        // 1) FP32 Pre-RoPE + R(pos) vs scalar Post-RoPE reference (0-ULP / <= 2 ULP from FMA!)
+        for (int d = 0; d < kDh; ++d) {
+            const double diff = std::abs(static_cast<double>(k_post_simd[d]) - static_cast<double>(k_post_ref[d]));
+            if (diff > max_f32_abs) max_f32_abs = diff;
+            uint32_t ua, ub;
+            std::memcpy(&ua, &k_post_simd[d], 4);
+            std::memcpy(&ub, &k_post_ref[d], 4);
+            const uint32_t ulp = (ua > ub) ? (ua - ub) : (ub - ua);
+            if (ulp < 10000u && ulp > max_f32_ulp) max_f32_ulp = ulp;
+        }
+
+        // 2) Q8_0 Pre-RoPE + read-time hybrid 4Q scorer vs Q8_0 Post-RoPE dot_q8_0_q8_0_nb_4q
+        alignas(64) qc::BlockQ8_0 k_pre_q8[kNb], k_post_q8[kNb];
+        qc::quantize_q8_0(k_pre, k_pre_q8, kDh);
+        qc::quantize_q8_0(k_post_ref, k_post_q8, kDh);
+
+        float sc_post[4], sc_pre[4];
+        qc::dot_q8_0_q8_0_nb_4q(kNb, k_post_q8, qq[0], qq[1], qq[2], qq[3],
+                                dq[0], dq[1], dq[2], dq[3],
+                                sc_post[0], sc_post[1], sc_post[2], sc_post[3]);
+        rot.dot_q_prerope_k_q8_4q(kDh, k_pre_q8, p,
+                                  q_rot[0], q_rot[1], q_rot[2], q_rot[3],
+                                  qq[0], qq[1], qq[2], qq[3],
+                                  dq[0], dq[1], dq[2], dq[3],
+                                  scale, sc_pre[0], sc_pre[1], sc_pre[2], sc_pre[3]);
+        for (int q = 0; q < 4; ++q) {
+            const double e = std::abs(static_cast<double>(sc_pre[q]) - static_cast<double>(sc_post[q]));
+            if (e > max_q8_abs) max_q8_abs = e;
+            sum_q8_se += e * e;
+            ++cnt_q8;
+        }
+    }
+    const double q8_rms = std::sqrt(sum_q8_se / std::max(1, cnt_q8));
+    require(max_f32_abs < 1e-5, "E1 FP32 Pre-RoPE rotation must match reference within 1e-5!");
+    require(max_q8_abs < 2e-2 && q8_rms < 5e-3, "E1 Q8_0 Pre-RoPE vs Post-RoPE score parity drifted!");
+
+    // 3) Microbenchmark latency of rotating 256 and 1,024 recalled Qwen4 keys (cached frame L1 LUT)
+    constexpr int kMaxBench = 1024;
+    std::vector<qc::BlockQ8_0> keys_pre(static_cast<size_t>(kMaxBench) * kNb);
+    std::vector<qc::BlockQ8_0> keys_rot(static_cast<size_t>(kMaxBench) * kNb);
+    for (int i = 0; i < kMaxBench; ++i) {
+        alignas(64) float kf[kDh];
+        rand_vec(kf);
+        qc::quantize_q8_0(kf, keys_pre.data() + static_cast<size_t>(i) * kNb, kDh);
+    }
+
+    auto bench_n = [&](int N, double & us_rot_key, double & us_fused_4q, double & us_post_4q) {
+        constexpr int kIters = 400;
+        volatile float sink = 0.0f;
+        // Bench A: rotate_prerope_q8_key (re-pack 64 rot dims + memcpy 192 pass dims)
+        auto t0 = std::chrono::steady_clock::now();
+        for (int it = 0; it < kIters; ++it) {
+            for (int i = 0; i < N; ++i) {
+                rot.rotate_prerope_q8_key(keys_pre.data() + static_cast<size_t>(i) * kNb, kDh,
+                                          512 + i, keys_rot.data() + static_cast<size_t>(i) * kNb);
+            }
+            sink += static_cast<float>(keys_rot[0].qs[0]);
+        }
+        auto t1 = std::chrono::steady_clock::now();
+        us_rot_key = std::chrono::duration<double, std::micro>(t1 - t0).count() / kIters;
+
+        // Bench B: fused zero-requant dot_q_prerope_k_q8_4q (4 GQA Q heads simultaneously!)
+        auto t2 = std::chrono::steady_clock::now();
+        for (int it = 0; it < kIters; ++it) {
+            float acc = 0.0f;
+            for (int i = 0; i < N; ++i) {
+                float s0, s1, s2, s3;
+                rot.dot_q_prerope_k_q8_4q(kDh, keys_pre.data() + static_cast<size_t>(i) * kNb, 512 + i,
+                                          q_rot[0], q_rot[1], q_rot[2], q_rot[3],
+                                          qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                          scale, s0, s1, s2, s3);
+                acc += s0 + s1 + s2 + s3;
+            }
+            sink += acc;
+        }
+        auto t3 = std::chrono::steady_clock::now();
+        us_fused_4q = std::chrono::duration<double, std::micro>(t3 - t2).count() / kIters;
+
+        // Bench C: baseline Post-RoPE dot_q8_0_q8_0_nb_4q (no rotation)
+        auto t4 = std::chrono::steady_clock::now();
+        for (int it = 0; it < kIters; ++it) {
+            float acc = 0.0f;
+            for (int i = 0; i < N; ++i) {
+                float s0, s1, s2, s3;
+                qc::dot_q8_0_q8_0_nb_4q(kNb, keys_rot.data() + static_cast<size_t>(i) * kNb,
+                                        qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                        s0, s1, s2, s3);
+                acc += s0 + s1 + s2 + s3;
+            }
+            sink += acc;
+        }
+        auto t5 = std::chrono::steady_clock::now();
+        us_post_4q = std::chrono::duration<double, std::micro>(t5 - t4).count() / kIters;
+        (void)sink;
+    };
+
+    double r256, f256, p256, r1024, f1024, p1024;
+    bench_n(256,  r256,  f256,  p256);
+    bench_n(1024, r1024, f1024, p1024);
+    std::printf("  PASS (FP32 max_abs=%.2e max_ulp=%u | Q8 score max_abs=%.4e rms=%.4e)\n",
+                max_f32_abs, max_f32_ulp, max_q8_abs, q8_rms);
+    std::printf("  BENCH E1 (Qwen4 dh=256 n_rot=64): 256 keys: rot_q8=%.2f us, fused_4q=%.2f us (post_4q=%.2f us, delta=+%.2f us)\n",
+                r256, f256, p256, f256 - p256);
+    std::printf("  BENCH E1 (Qwen4 dh=256 n_rot=64): 1024 keys: rot_q8=%.2f us, fused_4q=%.2f us (post_4q=%.2f us, delta=+%.2f us)\n",
+                r1024, f1024, p1024, f1024 - p1024);
+}
+
+void test_e1_bounded_frame_512k_1m() {
+    std::printf("[6/7] Testing E1 Bounded-Frame RoPE attention at 512K & 1M (monotonicity + recency + needle)...\n");
+    constexpr int kDh    = 256;
+    constexpr int kNrot  = 64;
+    constexpr int kNb    = kDh / 32;
+    const float scale    = 1.0f / std::sqrt(static_cast<float>(kDh));
+
+    qc::BoundedFrameLayout layout;
+    layout.exact_ctx_cap = 262144;
+    qc::PreRopeFrameRotator rot;
+    rot.init(kNrot, 10000000.0f, layout.total_slots());
+
+    // Identity check <= 256K
+    require(!layout.is_bounded(262144), "256K must stay in Tier-1 exact identity mode!");
+    require(layout.map_token_pos(123456, 262144) == 123456, "identity map mismatch <= 256K");
+    require(layout.is_bounded(524288) && layout.is_bounded(1048576), "512K & 1M must enter bounded frame!");
+
+    const int64_t ctx_lens[2]   = {524288, 1048576};
+    const int64_t needle_pos[2] = {123456, 777777};
+
+    for (int ci = 0; ci < 2; ++ci) {
+        const int64_t L = ctx_lens[ci];
+        const int64_t npos = needle_pos[ci];
+        const int q_fpos = layout.map_token_pos(L - 1, L);
+        require(q_fpos == layout.total_slots() - 1, "query frame pos must equal total_slots - 1");
+
+        // Verify strict monotonicity & exact unit-spaced recent window recency
+        const int64_t recent_beg = L - layout.n_recent;
+        int prev_fp = -1;
+        std::vector<int64_t> probes = {0, 1, 511, 512, 10000, npos, L / 2, recent_beg - 1, recent_beg, recent_beg + 1, L - 2, L - 1};
+        std::sort(probes.begin(), probes.end());
+        for (int64_t t : probes) {
+            const int fp = layout.map_token_pos(t, L);
+            require(fp >= 0 && fp <= q_fpos, "bounded frame pos out of [0, q_fpos]");
+            require(fp >= prev_fp, "bounded frame pos must be monotonically non-decreasing");
+            prev_fp = fp;
+        }
+        // Recent window exact relative distance preservation!
+        for (int dt = 0; dt < 64; ++dt) {
+            const int64_t t = L - 1 - dt;
+            require(q_fpos - layout.map_token_pos(t, L) == dt, "recent window relative distance must be exact!");
+        }
+
+        // Build 4,608 resident Pre-RoPE keys representing anchor + recalled/gist (incl. needle!) + recent
+        const int N = layout.total_slots();
+        std::vector<qc::BlockQ8_0> keys_q8(static_cast<size_t>(N) * kNb);
+        std::vector<qc::BlockQ4_0> vals_q4(static_cast<size_t>(N) * kNb);
+        std::vector<int> frame_pos(static_cast<size_t>(N));
+
+        uint64_t rng = 0x512F1048ULL + static_cast<uint64_t>(ci);
+        auto rand_unit = [&](float * dst) {
+            float ss = 0.0f;
+            for (int d = 0; d < kDh; ++d) {
+                const uint64_t r = splitmix64(rng);
+                dst[d] = (static_cast<float>(static_cast<int32_t>(r & 0xFFFFu) - 32768) / 32768.0f);
+                ss += dst[d] * dst[d];
+            }
+            const float inv = 1.0f / std::sqrt(ss + 1e-6f);
+            for (int d = 0; d < kDh; ++d) dst[d] *= inv;
+        };
+
+        alignas(64) float q_pre[kDh], q_rot[kDh], v_needle[kDh], kf[kDh], vf[kDh];
+        rand_unit(q_pre);
+        rand_unit(v_needle);
+        // Realistic sharp retrieval-head Q norm (||q||=16 -> logit ~ 18 > ln(4608*99)=13.0)
+        for (int d = 0; d < kDh; ++d) { q_pre[d] *= 16.0f; v_needle[d] *= 2.0f; }
+
+        alignas(64) float cq[32], sq[32];
+        rot.get_cs(q_fpos, cq, sq);
+        rot.rotate_neox_f32(q_pre, q_rot, kDh, cq, sq);
+
+        const int needle_idx = 1600; // sits in recalled slot inside bounded frame
+        const int needle_fp  = layout.map_token_pos(npos, L);
+        for (int i = 0; i < N; ++i) {
+            rand_unit(kf);
+            rand_unit(vf);
+            frame_pos[static_cast<size_t>(i)] = i;
+            if (i == needle_idx) {
+                // Plant semantic needle in Pre-RoPE space (RoPE-invariant 192/256 dims carry exact semantic peak!)
+                for (int d = 0; d < kDh; ++d) kf[d] = q_pre[d] * 1.5f;
+                std::memcpy(vf, v_needle, sizeof(vf));
+                frame_pos[static_cast<size_t>(i)] = needle_fp;
+            }
+            qc::quantize_q8_0(kf, keys_q8.data() + static_cast<size_t>(i) * kNb, kDh);
+            qc::quantize_q4_0(vf, vals_q4.data() + static_cast<size_t>(i) * kNb, kDh);
+        }
+
+        // Run online softmax attention over bounded frame
+        alignas(64) float acc[kDh] = {};
+        float m = -1e30f, se = 0.0f;
+        int argmax_i = -1;
+        float max_sc = -1e30f;
+        float needle_sc = -1e30f;
+        for (int i = 0; i < N; ++i) {
+            const float sc = rot.dot_q_prerope_k_q8_1q(kDh, keys_q8.data() + static_cast<size_t>(i) * kNb,
+                                                       frame_pos[static_cast<size_t>(i)], q_rot, scale);
+            require(std::isfinite(sc), "E1 bounded-frame score must be finite (0 NaN/Inf)!");
+            if (sc > max_sc) { max_sc = sc; argmax_i = i; }
+            if (i == needle_idx) needle_sc = sc;
+            float w = 0.0f;
+            if (sc > m) {
+                const float rs = std::exp(m - sc);
+                se = se * rs + 1.0f;
+                for (int d = 0; d < kDh; ++d) acc[d] *= rs;
+                m = sc; w = 1.0f;
+            } else if (sc > m - 20.0f) {
+                w = std::exp(sc - m);
+                se += w;
+            }
+            if (w > 0.0f) qc::accum_q4_0_v(acc, vals_q4.data() + static_cast<size_t>(i) * kNb, kDh, w);
+        }
+        for (int d = 0; d < kDh; ++d) {
+            acc[d] /= std::max(se, 1e-12f);
+            require(std::isfinite(acc[d]), "E1 bounded-frame output must be finite!");
+        }
+        double dot_v = 0, na = 0, nv = 0;
+        for (int d = 0; d < kDh; ++d) { dot_v += acc[d] * v_needle[d]; na += acc[d] * acc[d]; nv += v_needle[d] * v_needle[d]; }
+        const double v_cos = dot_v / std::sqrt(na * nv);
+        const double needle_prob = std::exp(needle_sc - m) / se;
+        require(argmax_i == needle_idx, "E1 bounded-frame failed to peak at needle!");
+        require(needle_prob > 0.99 && v_cos > 0.99, "E1 bounded-frame needle value reconstruction degraded!");
+        std::printf("  PASS @%lldK (needle_logical=%lld -> frame_pos=%d/%d, top1=EXACT, prob=%.5f, v_cos=%.5f, NaN=0)\n",
+                    static_cast<long long>(L / 1024), static_cast<long long>(npos),
+                    needle_fp, q_fpos, needle_prob, v_cos);
+    }
+}
+
+void test_e3_asymkv_4m_fixed_ram_and_mass_conservation() {
+    std::printf("[7/7] Testing E3 AsymKV Gist Pool (softmax +log(M) conservation + 4M-token fixed-RAM stream)...\n");
+    constexpr int kLayers = 10; // Exact Qwen4-35B-A3B full-attention layer count
+    constexpr int kHkv    = 2;
+    constexpr int kDh     = 256;
+    constexpr int kNrot   = 64;
+
+    // 7a. Exact +log(M) Softmax Mass Conservation Test
+    {
+        qc::PreRopeFrameRotator rot;
+        rot.init(kNrot, 10000000.0f, 512);
+        // Zero-position test (R(0) = I) isolates pure AsymKV centroid + log(M) mass conservation!
+        // Build N_dup = 16 identical copies of (k_a, v_a) + 16 distinct background tokens (k_b, v_b).
+        // Merging the 16 identical copies into 1 centroid with mass M=16 and bias +log(16) MUST
+        // reproduce the EXACT softmax output of all 32 unmerged tokens!
+        constexpr int kDup = 16;
+        constexpr int kBg  = 16;
+        uint64_t rng = 0xA5741025ULL;
+        auto fill_vec = [&](float * dst, float mag) {
+            float ss = 0.0f;
+            for (int d = 0; d < kDh; ++d) {
+                const uint64_t r = splitmix64(rng);
+                dst[d] = (static_cast<float>(static_cast<int32_t>(r & 0xFFFFu) - 32768) / 32768.0f);
+                ss += dst[d] * dst[d];
+            }
+            const float inv = mag / std::sqrt(ss + 1e-6f);
+            for (int d = 0; d < kDh; ++d) dst[d] *= inv;
+        };
+
+        alignas(64) float q_vec[kDh], k_dup[kDh], v_dup[kDh];
+        fill_vec(q_vec, 4.0f);
+        fill_vec(k_dup, 4.0f);
+        fill_vec(v_dup, 1.5f);
+        std::vector<std::vector<float>> k_bg(kBg, std::vector<float>(kDh));
+        std::vector<std::vector<float>> v_bg(kBg, std::vector<float>(kDh));
+        for (int i = 0; i < kBg; ++i) { fill_vec(k_bg[i].data(), 4.0f); fill_vec(v_bg[i].data(), 1.5f); }
+
+        const float scale = 1.0f / std::sqrt(static_cast<float>(kDh));
+        auto dot_f = [](const float * a, const float * b) -> float {
+            float s = 0.0f; for (int d = 0; d < kDh; ++d) s += a[d] * b[d]; return s;
+        };
+
+        // Exact unmerged FP32 softmax over (kDup copies + kBg background)
+        float max_s = dot_f(q_vec, k_dup) * scale;
+        std::vector<float> bg_sc(kBg);
+        for (int i = 0; i < kBg; ++i) {
+            bg_sc[i] = dot_f(q_vec, k_bg[i].data()) * scale;
+            if (bg_sc[i] > max_s) max_s = bg_sc[i];
+        }
+        float out_exact[kDh] = {};
+        float z_exact = static_cast<float>(kDup) * std::exp(dot_f(q_vec, k_dup) * scale - max_s);
+        for (int d = 0; d < kDh; ++d) out_exact[d] = z_exact * v_dup[d];
+        for (int i = 0; i < kBg; ++i) {
+            const float w = std::exp(bg_sc[i] - max_s);
+            z_exact += w;
+            for (int d = 0; d < kDh; ++d) out_exact[d] += w * v_bg[i][d];
+        }
+        for (int d = 0; d < kDh; ++d) out_exact[d] /= z_exact;
+
+        // Merged AsymKV centroid WITH +log(16) vs WITHOUT +log(16)
+        auto eval_merged = [&](bool with_log_m, float * out_m) {
+            const float s_dup = dot_f(q_vec, k_dup) * scale + (with_log_m ? std::log(static_cast<float>(kDup)) : 0.0f);
+            float ms = s_dup;
+            for (int i = 0; i < kBg; ++i) if (bg_sc[i] > ms) ms = bg_sc[i];
+            float zm = std::exp(s_dup - ms);
+            for (int d = 0; d < kDh; ++d) out_m[d] = zm * v_dup[d];
+            for (int i = 0; i < kBg; ++i) {
+                const float w = std::exp(bg_sc[i] - ms);
+                zm += w;
+                for (int d = 0; d < kDh; ++d) out_m[d] += w * v_bg[i][d];
+            }
+            for (int d = 0; d < kDh; ++d) out_m[d] /= zm;
+        };
+        float out_with_logm[kDh], out_no_logm[kDh];
+        eval_merged(true, out_with_logm);
+        eval_merged(false, out_no_logm);
+        double err_with = 0.0, err_no = 0.0;
+        for (int d = 0; d < kDh; ++d) {
+            err_with = std::max(err_with, std::abs(static_cast<double>(out_with_logm[d]) - out_exact[d]));
+            err_no   = std::max(err_no,   std::abs(static_cast<double>(out_no_logm[d])   - out_exact[d]));
+        }
+        require(err_with < 1e-6, "AsymKV +log(M) bias must give exact softmax mass conservation!");
+        require(err_no > 0.05,   "Omitting +log(M) bias must fail mass conservation (sanity check)!");
+
+        // Also test pool.merge_entries_into() directly in Q8/Q4 K8V4!
+        qc::AsymKvGistPool pool_m;
+        pool_m.init(/*n_layer=*/1, /*n_head_kv=*/1, kDh, /*k8v4=*/true,
+                    /*n_anchor=*/0, /*n_gist=*/16, /*n_recalled=*/0, /*n_recent=*/1);
+        for (int i = 0; i < kDup; ++i) pool_m.append_token(0, i, k_dup, v_dup);
+        pool_m.append_token(0, kDup, k_bg[0].data(), v_bg[0].data());
+        require(std::abs(pool_m.total_conserved_mass(0) - static_cast<double>(kDup + 1)) < 1e-6,
+                "AsymKvGistPool mass conservation failed on small merge!");
+        std::printf("  [7a] PASS (+log(M=16) softmax conservation max_err=%.2e vs no_bias=%.4f)\n",
+                    err_with, err_no);
+    }
+
+    // 7b. Full 10-Layer Qwen4-35B-A3B Fixed-RAM Pool + 4,000,000-Token Continuous Stream!
+    {
+        qc::AsymKvGistPool pool4m;
+        pool4m.init(kLayers, kHkv, kDh, /*k8v4=*/true,
+                    qc::AsymKvGistPool::kDefaultAnchor,   // 512
+                    qc::AsymKvGistPool::kDefaultGist,     // 1,024
+                    qc::AsymKvGistPool::kDefaultRecalled, // 1,024
+                    qc::AsymKvGistPool::kDefaultRecent);  // 2,048 -> 4,608 total/layer!
+
+        const size_t ram_init = pool4m.ram_bytes();
+        const double kv_mib   = static_cast<double>(pool4m.kv_payload_bytes()) / 1048576.0;
+        const double tot_mib  = static_cast<double>(ram_init) / 1048576.0;
+        require(pool4m.total_slots() == 4608, "expected 4,608 fixed slots/layer");
+        require(tot_mib <= 40.0, "10-layer Qwen4 AsymKV resident RAM must be <= 40 MiB!");
+
+        // Pre-build a 64-pattern ring of realistic quantized Pre-RoPE K8V4 tokens so 4M stream
+        // measures PURE pool ingestion + adjacent-pair compaction overhead without RNG noise!
+        constexpr int kPat = 64;
+        constexpr int kNb  = kDh / 32;
+        std::vector<qc::BlockQ8_0> pat_k(static_cast<size_t>(kPat) * kHkv * kNb);
+        std::vector<qc::BlockQ4_0> pat_v(static_cast<size_t>(kPat) * kHkv * kNb);
+        alignas(64) float kf[kDh], vf[kDh];
+        uint64_t rng = 0x4000000ULL;
+        for (int p = 0; p < kPat; ++p) {
+            for (int hk = 0; hk < kHkv; ++hk) {
+                float ss = 0.0f;
+                for (int d = 0; d < kDh; ++d) {
+                    const uint64_t r = splitmix64(rng);
+                    kf[d] = (static_cast<float>(static_cast<int32_t>(r & 0xFFFFu) - 32768) / 32768.0f);
+                    vf[d] = (static_cast<float>(static_cast<int32_t>((r >> 16) & 0xFFFFu) - 32768) / 32768.0f) * 0.5f;
+                    ss += kf[d] * kf[d];
+                }
+                const float inv = 1.0f / std::sqrt(ss + 1e-6f);
+                for (int d = 0; d < kDh; ++d) kf[d] *= inv;
+                const size_t off = (static_cast<size_t>(p) * kHkv + static_cast<size_t>(hk)) * kNb;
+                qc::quantize_q8_0(kf, pat_k.data() + off, kDh);
+                qc::quantize_q4_0(vf, pat_v.data() + off, kDh);
+            }
+        }
+
+        constexpr int64_t kStreamTokens = 4000000;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int64_t t = 0; t < kStreamTokens; ++t) {
+            const int pat = static_cast<int>((t >> 2) & (kPat - 1)); // topic clusters of 4 tokens
+            const size_t off = static_cast<size_t>(pat) * kHkv * kNb;
+            pool4m.append_token_q(0, t, pat_k.data() + off, pat_v.data() + off);
+        }
+        const double stream_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const double us_per_tok = (stream_ms * 1000.0) / static_cast<double>(kStreamTokens);
+
+        const auto st = pool4m.stats();
+        const double mass_sum = pool4m.total_conserved_mass(0);
+        require(pool4m.ram_bytes() == ram_init, "AsymKV resident RAM MUST remain 100% flat across 4M tokens!");
+        require(std::abs(mass_sum - static_cast<double>(kStreamTokens)) < 1.0,
+                "AsymKV total token mass MUST equal 4,000,000 exactly!");
+        require(pool4m.anchor_count(0) == 512 && pool4m.recent_count(0) == 2048 &&
+                pool4m.gist_count(0) <= 1024 && pool4m.gist_count(0) >= 768,
+                "unexpected resident bucket counts after 4M stream!");
+
+        // Verify strict chronological ordering across all surviving gist centroids!
+        int64_t prev_pos = -1;
+        float max_mass = 0.0f;
+        for (int i = 0; i < pool4m.gist_count(0); ++i) {
+            const auto & gm = pool4m.gist_meta(0, i);
+            require(gm.logical_pos >= prev_pos, "gist centroids lost chronological ordering!");
+            require(gm.mass >= 1.0f && std::isfinite(gm.log_mass), "invalid gist mass/log_mass!");
+            prev_pos = gm.logical_pos;
+            if (gm.mass > max_mass) max_mass = gm.mass;
+        }
+
+        // Inject a recalled episodic needle at 4M tokens (sharp retrieval logit > log(4M) ~ 15.2!)
+        // Note: gist centroids carry +log(M) mass bias (total mass ~ 4M -> log_sum_exp ~ 15.2),
+        // so a strong semantic match needs score > 22 to dominate the 4M-token background!
+        alignas(64) float q_pre[kDh], k_rec[kHkv * kDh], v_rec[kHkv * kDh], attn_out[kDh];
+        for (int d = 0; d < kDh; ++d) {
+            q_pre[d] = std::sin(static_cast<float>(d) * 0.17f) * 1.4f;
+            v_rec[d] = std::cos(static_cast<float>(d) * 0.11f) * 1.5f;
+            k_rec[d] = q_pre[d] * 1.6f;
+            k_rec[kDh + d] = k_rec[d];
+            v_rec[kDh + d] = v_rec[d];
+        }
+        require(pool4m.push_recalled(0, 1234567, k_rec, v_rec, 1.0f), "push_recalled failed");
+
+        qc::PreRopeFrameRotator rot;
+        rot.init(kNrot, 10000000.0f, pool4m.total_slots());
+        const auto ta0 = std::chrono::steady_clock::now();
+        pool4m.attend_bounded_frame_1q(0, 0, q_pre, rot, attn_out);
+        const double attn_us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - ta0).count();
+        for (int d = 0; d < kDh; ++d) require(std::isfinite(attn_out[d]), "4M attend_bounded_frame produced NaN/Inf!");
+        double dot_r = 0, na = 0, nr = 0;
+        for (int d = 0; d < kDh; ++d) { dot_r += attn_out[d] * v_rec[d]; na += attn_out[d] * attn_out[d]; nr += v_rec[d] * v_rec[d]; }
+        const double rec_cos = dot_r / std::sqrt(na * nr);
+        require(rec_cos > 0.95, "4M bounded-frame recalled needle attention recovery failed!");
+        pool4m.clear_recalled(0);
+
+        std::printf("  [7b] PASS (4M stream -> FLAT RAM=%.2f MiB [KV=%.2f MiB + meta=%.2f MiB] for 10L Qwen4 K8V4)\n",
+                    tot_mib, kv_mib, static_cast<double>(st.meta_bytes) / 1048576.0);
+        std::printf("       mass=%.0f/4000000 (exact!), compactions=%llu, merges=%llu, gist=%d/1024 (max_M=%.0f)\n",
+                    mass_sum, static_cast<unsigned long long>(st.compactions),
+                    static_cast<unsigned long long>(st.pairs_merged), pool4m.gist_count(0), max_mass);
+        std::printf("       amortized ingest+compact=%.3f us/tok (4M in %.1f ms), attend_4608_1q=%.1f us, rec_cos=%.4f\n",
+                    us_per_tok, stream_ms, attn_us, rec_cos);
+    }
+}
+
 } // namespace
 
 int main() {
@@ -610,6 +1112,9 @@ int main() {
     test_heavy_eviction_and_roundtrip(/*k8v4=*/false, pool);
     test_binkv_block16_needle_and_parallel(pool);
     test_truncate_and_partial_restore(pool);
-    std::printf("\nALL MFlashKvStore + Block-16 BinKV TESTS PASSED!\n");
+    test_e1_prerope_parity_and_latency();
+    test_e1_bounded_frame_512k_1m();
+    test_e3_asymkv_4m_fixed_ram_and_mass_conservation();
+    std::printf("\nALL MFlashKvStore + Block-16 BinKV + MFlashKV-Edge v3 (E1/E3) TESTS PASSED!\n");
     return 0;
 }

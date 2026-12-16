@@ -370,7 +370,13 @@ AppleEmbeddedConfig resolveEmbeddedConfig(
         (f) {
           final n = _baseName(f.path).toLowerCase();
           return [
-            (n.contains('v2.1') || n.contains('v21') || n.contains('onpolicy')) ? 1 : 0,
+            n.contains('v2.5.pack') || n.contains('v25.pack')
+                ? 4
+                : (n.contains('v2.5') || n.contains('v25'))
+                    ? 3
+                    : (n.contains('v2.1') || n.contains('v21') || n.contains('onpolicy'))
+                        ? 2
+                        : (n.contains('tarkh-v2') ? 1 : 0),
             _isSameDir(f.path, modelDirPath) ? 1 : 0,
             (modelLower.contains('turbo20') && n.contains('turbo20') && n.contains('b8')) ? 1 : 0,
             (modelLower.contains('apex20') && n.contains('apex20') && n.contains('5l')) ? 1 : 0,
@@ -420,10 +426,10 @@ AppleEmbeddedConfig resolveEmbeddedConfig(
       if (hotCand != null) hotHeadPath = hotCand.path;
     }
     if (df2Vocab <= 0) df2Vocab = 32768;
-    // Tarkh v2.1 lossless defaults matching EngineProcess.kt & quanta_core v2.1:
-    // exact 0-ULP full-vocab (hotHeadTau=0.0), exact verify (moeSpecBudget=0), specK=5, draftConf=0.35.
+    // Tarkh-Spec v3.2 lossless defaults matching EngineProcess.kt & quanta_core:
+    // exact 0-ULP full-vocab (hotHeadTau=0.0), exact verify (moeSpecBudget=0), specK=7 under Hazard-K*, draftConf=0.35.
     if (moeSpecBudget < 0) moeSpecBudget = 0;
-    if (specK <= 0) specK = 5;
+    if (specK <= 0 || specK == 5) specK = 7;
     if (draftConf <= 0) draftConf = 0.35;
     if (hotHeadTau == 2.5 || hotHeadTau < 0) {
       hotHeadTau = 0.0;

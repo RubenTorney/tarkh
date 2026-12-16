@@ -527,23 +527,33 @@ public:
             return (p2.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) ? 2 : 1;
         };
 
+        int want_gpu = -1;
+        if (const char * ev = std::getenv("TARKH_VK_GPU_INDEX"); ev && ev[0] >= '0' && ev[0] <= '9') {
+            want_gpu = std::atoi(ev);
+        }
         int best_sc = -1;
+        int valid_idx = 0;
         for (auto pd : pds) {
             std::string nm;
             bool uma = false, bud = false, dp4a_ext = false, ext_hm = false;
             size_t h_align = 4096u;
             uint32_t sg = 0;
             int sc = pick_score(pd, nm, uma, bud, dp4a_ext, ext_hm, h_align, sg);
-            if (sc > best_sc) {
-                best_sc = sc;
-                phys_ = pd;
-                dev_name_ = nm;
-                is_uma_ = uma;
-                has_mem_budget_ = bud;
-                has_dp4a_ext_ = dp4a_ext;
-                has_ext_host_mem_ = ext_hm;
-                host_mem_align_ = h_align;
-                subgroup_size_ = sg;
+            if (sc >= 0) {
+                const bool force_pick = (want_gpu >= 0 && valid_idx == want_gpu);
+                if (force_pick || (want_gpu < 0 && sc > best_sc) || best_sc < 0) {
+                    best_sc = sc;
+                    phys_ = pd;
+                    dev_name_ = nm;
+                    is_uma_ = uma;
+                    has_mem_budget_ = bud;
+                    has_dp4a_ext_ = dp4a_ext;
+                    has_ext_host_mem_ = ext_hm;
+                    host_mem_align_ = h_align;
+                    subgroup_size_ = sg;
+                    if (force_pick) break;
+                }
+                ++valid_idx;
             }
         }
         if (best_sc < 0 || phys_ == VK_NULL_HANDLE) return false;

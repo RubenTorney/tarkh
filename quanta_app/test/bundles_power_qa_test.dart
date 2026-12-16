@@ -119,7 +119,7 @@ void main() {
       expect(
         qwen4.companions.any(
           (c) =>
-              c.fileName == 'qwen4-35b-dflash2-tarkh-v2.1.pack' &&
+              c.fileName == 'qwen4-35b-dflash2-tarkh-v2.5.pack' &&
               c.kind == 'drafter' &&
               c.downloadUrl.startsWith('https://huggingface.co/RTorney/'),
         ),
@@ -220,7 +220,7 @@ void main() {
           );
           expect(
             qwen4.bundleDownloadFilesFor(AppLanguage.fr).any(
-              (f) => f.fileName == 'qwen4-35b-dflash2-tarkh-v2.1.pack',
+              (f) => f.fileName == 'qwen4-35b-dflash2-tarkh-v2.5.pack',
             ),
             isTrue,
           );

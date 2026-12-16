@@ -2185,7 +2185,51 @@ int main() {
                         ple_b_diff, ple_s_diff, diff_eq_vs_nav);
         }
 
-        std::printf("[PASS] GATE 6: K8V4 + QSA + PagedKvStore + SpecSnapshot/truncate_kv + step_batch_tarkh + moe_spec_budget + last_res_hc + DenseLoRA Q8_0 + MTP tensors + B=256/512/1024 + BinKV-Q4 + Block-16 BinKV + TarkhPleCache + Eq.4 ALL PASSED!\n");
+        // 6n. MFlashKV-Edge v3 (E1) Pre-RoPE K_pre + read-time NeoX rotation end-to-end parity & bounded-frame guard
+        {
+            std::vector<int32_t> seq_mf(80);
+            for (int i = 0; i < 80; ++i) seq_mf[static_cast<size_t>(i)] = static_cast<int32_t>((i * 23 + 5) % sp.vocab);
+
+            auto ram_opts = opts;
+            ram_opts.max_ctx = 160; ram_opts.kv_k8v4 = true; ram_opts.kv_mflash = false; ram_opts.kv_mflash_disable = true;
+            auto mf_post_opts = opts;
+            mf_post_opts.max_ctx = 160; mf_post_opts.kv_k8v4 = true; mf_post_opts.kv_mflash = true;
+            mf_post_opts.kv_mflash_disable = false; mf_post_opts.kv_mflash_prerope = false;
+            auto mf_pre_opts = mf_post_opts;
+            mf_pre_opts.kv_mflash_prerope = true;
+            auto mf_bnd_opts = mf_pre_opts;
+            mf_bnd_opts.kv_mflash_frame_cap = 32; // forces bounded-frame RoPE at seq_len=80+4 > 32!
+
+            qc::Qwen4ExpEngine eng_ram(tmp_dir + "/model.tarkh", pool4, ram_opts,     /*verify_hashes=*/false);
+            qc::Qwen4ExpEngine eng_mp (tmp_dir + "/model.tarkh", pool4, mf_post_opts, /*verify_hashes=*/false);
+            qc::Qwen4ExpEngine eng_pr (tmp_dir + "/model.tarkh", pool4, mf_pre_opts,  /*verify_hashes=*/false);
+            qc::Qwen4ExpEngine eng_bd (tmp_dir + "/model.tarkh", pool4, mf_bnd_opts,  /*verify_hashes=*/false);
+
+            if (!eng_mp.mflash_kv_enabled() || eng_mp.mflash_prerope_enabled() ||
+                !eng_pr.mflash_kv_enabled() || !eng_pr.mflash_prerope_enabled()) {
+                throw std::runtime_error("GATE 6n FAIL: MFlashKV / Pre-RoPE enablement flags mismatch");
+            }
+            eng_ram.reset(); eng_mp.reset(); eng_pr.reset(); eng_bd.reset();
+            eng_ram.prefill(seq_mf); eng_mp.prefill(seq_mf); eng_pr.prefill(seq_mf); eng_bd.prefill(seq_mf);
+            for (int s = 0; s < 4; ++s) {
+                const int32_t tk = static_cast<int32_t>((s * 31 + 11) % sp.vocab);
+                eng_ram.step(tk); eng_mp.step(tk); eng_pr.step(tk); eng_bd.step(tk);
+            }
+            const float tier1_diff = compare_vecs(eng_mp.logits(), eng_ram.logits()).max_abs;
+            const auto  pre_cmp    = compare_vecs(eng_pr.logits(), eng_mp.logits());
+            for (float v : eng_bd.logits()) {
+                if (!std::isfinite(v)) throw std::runtime_error("GATE 6n FAIL: NaN/Inf in bounded-frame Pre-RoPE logits");
+            }
+            if (tier1_diff != 0.0f || pre_cmp.max_abs >= 5e-3f || pre_cmp.cosine < 0.9999f) {
+                throw std::runtime_error("GATE 6n FAIL: tier1_diff=" + std::to_string(tier1_diff) +
+                                         " pre_vs_post max_abs=" + std::to_string(pre_cmp.max_abs) +
+                                         " cos=" + std::to_string(pre_cmp.cosine));
+            }
+            std::printf("  [OK] 6n. MFlashKV-Edge v3 (E1): Tier-1 Post-RoPE==RAM=%.2e (0-ULP) | Pre-RoPE vs Post-RoPE max_abs=%.3e cos=%.6f | Bounded-Frame finite=OK\n",
+                        tier1_diff, pre_cmp.max_abs, pre_cmp.cosine);
+        }
+
+        std::printf("[PASS] GATE 6: K8V4 + QSA + PagedKvStore + SpecSnapshot/truncate_kv + step_batch_tarkh + moe_spec_budget + last_res_hc + DenseLoRA Q8_0 + MTP tensors + B=256/512/1024 + BinKV-Q4 + Block-16 BinKV + TarkhPleCache + Eq.4 + MFlashKV-v3 E1 ALL PASSED!\n");
 
         cleanup_dir(tmp_dir);
         cleanup_dir(tmp_dir_moe);

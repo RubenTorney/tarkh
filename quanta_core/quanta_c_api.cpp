@@ -508,10 +508,11 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                                 }
                             }
                         } else if (has_file_magic(draft_path, "DF2P", 4)) {
-                            eng.ensure_tarkh_mtp_tensors(false, true);
                             const bool force_full = (cfg_df2_vocab < 0);
                             const int q4_df2_v = (cfg_df2_vocab > 0) ? cfg_df2_vocab : 0;
-                            if (df2.load(draft_path, eng.tok_embd_tensor(), eng.output_tensor(), pool, q4_df2_v, emb_fn, {}, force_full)) {
+                            auto q4_head_fn = [&eng](int32_t tid, float * dst) { eng.decode_lm_head_row_tarkh(tid, dst); };
+                            if (force_full) eng.ensure_tarkh_mtp_tensors(false, true);
+                            if (df2.load(draft_path, eng.tok_embd_tensor(), eng.output_tensor(), pool, q4_df2_v, emb_fn, q4_head_fn, force_full)) {
                                 eng.set_df2_taps(df2.tap_layers(), /*block_input=*/true);
                                 if (!hot_head_path.empty() && !force_full) {
                                     attach_df2_hot_vocab(df2, hot_head_path, q4_df2_v > 0 ? q4_df2_v : 8192);
@@ -560,8 +561,8 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     kv_tel.kv_spill_dir = eng.mflash_kv_enabled() ? eng.mflash_kv_store().active_spill_dir() : "";
                     kv_tel.kv_hot_tokens = eng.mflash_kv_enabled() ? eng.mflash_kv_store().hot_tokens() : eng.max_ctx();
 
-                    // Sprint-6B empirically verified Qwen4 DFlash-2 Law #3 default: spec_k=5 (free 6th i8mm slot), draft_conf=0.35, exact verify (-1).
-                    const int eff_q4_k = (cfg_spec_k >= 0) ? spec_k : (df2.loaded() ? 5 : spec_k);
+                    // Tarkh-Spec v3.2 Qwen4 DFlash-2 Law #3 default: spec_k=7 (Hazard-K*(0..7) trims per-round; MS-16 scales 7..15).
+                    const int eff_q4_k = (cfg_spec_k >= 0) ? spec_k : (df2.loaded() ? 7 : spec_k);
                     const float eff_q4_conf = (cfg_draft_conf > 0.0f) ? cfg_draft_conf : (df2.loaded() ? 0.35f : eff_draft_conf);
                     qc::QuantaHttpServer<qc::Qwen4ExpEngine> srv(
                         eng, eng.tokenizer(), alias, eng.max_ctx(), api_key, "", nullptr, &pool,

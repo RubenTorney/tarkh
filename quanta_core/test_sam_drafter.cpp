@@ -106,5 +106,52 @@ int main() {
                     sync_ms, sync_ms * 1000.0 / 262144.0, sam.num_states(), q_us, hits, mlen);
         assert(hits == 1000 && mlen == 12 && out[0] == h[50012] && out[11] == h[50023]);
     }
+
+    // 4. Tarkh-Spec v3 Weapon #3a: Edit-Aware SAM rename discovery, substitution & auto-eviction
+    {
+        qc::SamDrafter sam;
+        // Source code block with two distinct functions referencing [501, 502] ("retry_count") and literal 30 -> 45
+        std::vector<int32_t> h = {
+            10, 11, 12, 13, 14, 15, 501, 502, 20, 21, 22, 23, 24, 25, 30, 26, 27, 28,
+            70, 71, 72, 73, 74, 75, 501, 502, 80, 81, 82, 83, 84, 85, 30, 86, 87, 88,
+            // Start of refactored assistant output: function 1 matches [10..15]
+            10, 11, 12, 13, 14
+        };
+        int32_t out[32];
+        int mlen = 0;
+        // Round 1: SAM proposes verbatim [501, 502, 20, 21, 22, 23, 24, 25, 30, ...]
+        int nd = sam.propose(h, 15, 16, out, &mlen, false, true);
+        assert(nd >= 6 && out[0] == 501 && out[1] == 502);
+        // Target rejects at pos 0 (emits 601 instead of 501), then generates 602, 20, 21, 22, 23!
+        h.push_back(15);
+        sam.note_result(nd, 0);
+        h.push_back(601); h.push_back(602);
+        h.push_back(20); h.push_back(21); h.push_back(22);
+        // Round 2: SAM resumes verbatim match on [20, 21, 22, 23] -> discovers rule [501, 502] -> [601, 602]!
+        nd = sam.propose(h, 23, 16, out, &mlen, false, true);
+        assert(sam.active_edit_rules() == 1);
+        assert(nd >= 3 && out[0] == 24 && out[1] == 25 && out[2] == 30);
+        // Target accepts [24, 25], rejects 30 (emits 45 instead), then enters function 2 [26, 27, 28, 70..74]
+        h.push_back(23); h.push_back(24); h.push_back(25);
+        sam.note_result(nd, 2);
+        h.push_back(45);
+        for (int32_t t : {26, 27, 28, 70, 71, 72, 73, 74}) h.push_back(t);
+        // Round 3: SAM resumes on [70..75] (unique to function 2!) -> discovers 2nd rule [30]->[45] AND substitutes BOTH!
+        nd = sam.propose(h, 75, 16, out, &mlen, false, true);
+        assert(sam.active_edit_rules() == 2);
+        assert(nd >= 10);
+        assert(out[0] == 601 && out[1] == 602); // [501, 502] -> [601, 602] substituted!
+        assert(out[2] == 80 && out[7] == 85 && out[8] == 45); // [30] -> [45] substituted!
+        sam.note_result(nd, nd);
+        assert(sam.edit_rule_hits() == 1);
+
+        // Verify auto-eviction: repeated rejections at pos 0 on rule-substituted draft evict rule [501, 502]->[601, 602]!
+        for (int fail = 0; fail < 5; ++fail) {
+            int n2 = sam.propose(h, 75, 16, out, &mlen, false, true);
+            if (n2 > 0) sam.note_result(n2, 0);
+        }
+        assert(sam.active_edit_rules() == 1); // [501, 502] evicted, [30]->[45] untouched!
+        std::printf("[test_sam_drafter] PASS: Edit-Aware SAM (2-tok & 1-tok rename discovery + substitution + eviction)\n");
+    }
     return 0;
 }
