@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#E4E4E7" stroke-width="1" opacity="0.45"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <filter id="softShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.04"/>
+    </filter>
+  </defs>
+  <style>
+    .sans { font-family: 'Inter', 'SF Pro Display', 'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif; }
+    .mono { font-family: 'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', monospace; }
+  </style>
+  <rect width="1600" height="900" fill="#F7F8FA"/>
+  <rect width="1600" height="900" fill="url(#grid)"/>
+  <g transform="translate(64,52)" filter="url(#softShadow)">
+    <rect width="60" height="60" rx="14" fill="#09090B" stroke="#27272A" stroke-width="1.2"/>
+    <path d="M 14.4 17.4 H 45.6 V 24.6 H 33.6 V 45.6 H 26.4 V 24.6 H 14.4 Z" fill="#FAFAFA"/>
+  </g>
+  <rect x="144" y="54" width="352" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="163" cy="68" r="4.5" fill="#2D6A4F"/>
+  <text x="176" y="72.5" class="mono" font-size="13" font-weight="600" fill="#18181B">tarkh v2.2.0 · 0-ULP lossless · auto</text>
+  <rect x="1220" y="54" width="316" height="32" rx="16" fill="#111111"/>
+  <text x="1378" y="75" text-anchor="middle" class="mono" font-size="13" font-weight="600" fill="#FAFAFA">12/12 CONTEXT TIERS WON (0.5K–256K)</text>
+  <text x="144" y="132" class="sans" font-size="40" font-weight="800" letter-spacing="-1.2" fill="#111111">What’s New in Tarkh v2.2</text>
+  <text x="144" y="164" class="sans" font-size="19" font-weight="400" fill="#52525B">Four automatic engine breakthroughs — zero opt-in flags, zero quality loss, faster on every device.</text>
+  <g transform="translate(64,198)">
+    <rect width="720" height="296" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <rect x="28" y="28" width="42" height="28" rx="8" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="49" y="47" text-anchor="middle" class="mono" font-size="14" font-weight="700" fill="#111111">01</text>
+    <rect x="505" y="28" width="187" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="598.5" y="46.5" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#2D6A4F">ALL .tarkh MODELS</text>
+    <text x="28" y="96" class="sans" font-size="25" font-weight="800" letter-spacing="-0.6" fill="#111111">L1-Deq 4×4 SDOT &amp; 4×8 SMMLA</text>
+    <text x="28" y="130" class="sans" font-size="16" font-weight="500" fill="#27272A">Single-pass L1D weight unpack + pure-NEON Radix-4 FWHT.</text>
+    <text x="28" y="156" class="sans" font-size="15" font-weight="400" fill="#52525B">Auto-accelerates Qwen4-35B, MiniCPM5-15B &amp; Inkling-2-Mini — zero re-quantization.</text>
+    <line x1="28" y1="184" x2="692" y2="184" stroke="#E4E4E7" stroke-width="1"/>
+    <rect x="28.0" y="202" width="213.3" height="68" rx="12" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="44.0" y="232" class="mono" font-size="19" font-weight="700" fill="#111111">0-ULP</text>
+    <text x="44.0" y="254" class="sans" font-size="12.5" font-weight="500" fill="#71717A">bit-exact parity</text>
+    <rect x="253.3" y="202" width="213.3" height="68" rx="12" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="269.3" y="232" class="mono" font-size="19" font-weight="700" fill="#111111">0 flags</text>
+    <text x="269.3" y="254" class="sans" font-size="12.5" font-weight="500" fill="#71717A">automatic default</text>
+    <rect x="478.7" y="202" width="213.3" height="68" rx="12" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="494.7" y="232" class="mono" font-size="19" font-weight="700" fill="#111111">ARM64 + x86</text>
+    <text x="494.7" y="254" class="sans" font-size="12.5" font-weight="500" fill="#71717A">SDOT / i8mm / AVX2</text>
+  </g>
+  <g transform="translate(816,198)">
+    <rect width="720" height="296" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <rect x="28" y="28" width="42" height="28" rx="8" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="49" y="47" text-anchor="middle" class="mono" font-size="14" font-weight="700" fill="#111111">02</text>
+    <rect x="505" y="28" width="187" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="598.5" y="46.5" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#2D6A4F">+20% → +55% SPEED</text>
+    <text x="28" y="96" class="sans" font-size="25" font-weight="800" letter-spacing="-0.6" fill="#111111">Tarkh-Spec v3.2 + DFlash-2 v2.5</text>
+    <text x="28" y="130" class="sans" font-size="16" font-weight="500" fill="#27272A">100% on-policy multilingual drafter (212 MiB) + Dynamic 1K OOV Vocab.</text>
+    <text x="28" y="156" class="sans" font-size="15" font-weight="400" fill="#52525B">Oracle Hazard-K* + full k=7 &amp; MS-16 {7, 11, 15} adaptive drafting with 0 quality loss.</text>
+    <line x1="28" y1="184" x2="692" y2="184" stroke="#E4E4E7" stroke-width="1"/>
+    <rect x="28.0" y="202" width="213.3" height="68" rx="12" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="44.0" y="232" class="mono" font-size="19" font-weight="700" fill="#111111">75–77%</text>
+    <text x="44.0" y="254" class="sans" font-size="12.5" font-weight="500" fill="#71717A">JSON acceptance</text>
+    <rect x="253.3" y="202" width="213.3" height="68" rx="12" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="269.3" y="232" class="mono" font-size="19" font-weight="700" fill="#111111">63.9 t/s</text>
+    <text x="269.3" y="254" class="sans" font-size="12.5" font-weight="500" fill="#71717A">S24 Ultra peak</text>
+    <rect x="478.7" y="202" width="213.3" height="68" rx="12" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="494.7" y="232" class="mono" font-size="19" font-weight="700" fill="#111111">25.0 t/s</text>
+    <text x="494.7" y="254" class="sans" font-size="12.5" font-weight="500" fill="#71717A">Pi 5 sustained</text>
+  </g>
+  <g transform="translate(64,522)">
+    <rect width="720" height="296" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <rect x="28" y="28" width="42" height="28" rx="8" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="49" y="47" text-anchor="middle" class="mono" font-size="14" font-weight="700" fill="#111111">03</text>
+    <rect x="496" y="28" width="196" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="594.0" y="46.5" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#2D6A4F">&lt; 0.5 ms REHYDRATE</text>
+    <text x="28" y="96" class="sans" font-size="25" font-weight="800" letter-spacing="-0.6" fill="#111111">MFlashKV-Edge v3</text>
+    <text x="28" y="130" class="sans" font-size="16" font-weight="500" fill="#27272A">Bounded-RAM long context: pre-RoPE K_pre + AsymKV gist pool.</text>
+    <text x="28" y="156" class="sans" font-size="15" font-weight="400" fill="#52525B">CountSketch episodic flash memory rehydrates context in &lt; 0.5 ms vs full re-prefill.</text>
+    <line x1="28" y1="184" x2="692" y2="184" stroke="#E4E4E7" stroke-width="1"/>
+    <rect x="28.0" y="202" width="213.3" height="68" rx="12" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="44.0" y="232" class="mono" font-size="19" font-weight="700" fill="#111111">171 MiB</text>
+    <text x="44.0" y="254" class="sans" font-size="12.5" font-weight="500" fill="#71717A">KV RAM @ 128K</text>
+    <rect x="253.3" y="202" width="213.3" height="68" rx="12" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="269.3" y="232" class="mono" font-size="19" font-weight="700" fill="#111111">261 MiB</text>
+    <text x="269.3" y="254" class="sans" font-size="12.5" font-weight="500" fill="#71717A">KV RAM @ 256K</text>
+    <rect x="478.7" y="202" width="213.3" height="68" rx="12" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="494.7" y="232" class="mono" font-size="19" font-weight="700" fill="#111111">0 swap</text>
+    <text x="494.7" y="254" class="sans" font-size="12.5" font-weight="500" fill="#71717A">flat edge footprint</text>
+  </g>
+  <g transform="translate(816,522)">
+    <rect width="720" height="296" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <rect x="28" y="28" width="42" height="28" rx="8" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="49" y="47" text-anchor="middle" class="mono" font-size="14" font-weight="700" fill="#111111">04</text>
+    <rect x="514" y="28" width="178" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="603.0" y="46.5" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#2D6A4F">30–50× FASTER PP</text>
+    <text x="28" y="96" class="sans" font-size="25" font-weight="800" letter-spacing="-0.6" fill="#111111">40× Desktop Vulkan Prefill &amp; v2.5 Catalog</text>
+    <text x="28" y="130" class="sans" font-size="16" font-weight="500" fill="#27272A">Chunked B=8 GPU Vulkan prefill removes CPU fallback on long prompts.</text>
+    <text x="28" y="156" class="sans" font-size="15" font-weight="400" fill="#52525B">Multi-GPU TARKH_VK_GPU_INDEX + Ed25519 signed catalog auto-picks v2.5 drafters.</text>
+    <line x1="28" y1="184" x2="692" y2="184" stroke="#E4E4E7" stroke-width="1"/>
+    <rect x="28.0" y="202" width="213.3" height="68" rx="12" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="44.0" y="232" class="mono" font-size="19" font-weight="700" fill="#111111">163 ms</text>
+    <text x="44.0" y="254" class="sans" font-size="12.5" font-weight="500" fill="#71717A">vs 12,034 ms pp</text>
+    <rect x="253.3" y="202" width="213.3" height="68" rx="12" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="269.3" y="232" class="mono" font-size="19" font-weight="700" fill="#111111">Signed</text>
+    <text x="269.3" y="254" class="sans" font-size="12.5" font-weight="500" fill="#71717A">Ed25519 catalog</text>
+    <rect x="478.7" y="202" width="213.3" height="68" rx="12" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="494.7" y="232" class="mono" font-size="19" font-weight="700" fill="#111111">Multi-GPU</text>
+    <text x="494.7" y="254" class="sans" font-size="12.5" font-weight="500" fill="#71717A">Vulkan index flag</text>
+  </g>
+  <line x1="64" y1="844" x2="1536" y2="844" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="64" y="872" class="mono" font-size="13.5" font-weight="600" fill="#18181B">Ruben Torney · github.com/RubenTorney/tarkh</text>
+  <text x="1536" y="872" text-anchor="end" class="mono" font-size="13" fill="#71717A">Android ARM64 · iOS (.ipa) · macOS Apple Silicon · Raspberry Pi 5 · Linux x86_64</text>
+</svg>
