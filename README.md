@@ -2,7 +2,7 @@
   <img src="docs/screenshots/app-icon.png" width="84" alt="Tarkh Monochrome App Icon" />
 </p>
 
-<h1 align="center">Tarkh v2.1 — Native On-Device AI Engine, Mobile, Desktop &amp; Raspberry Pi 5</h1>
+<h1 align="center">Tarkh v2.2 — Native On-Device AI Engine, Mobile, Desktop &amp; Raspberry Pi 5</h1>
 
 <p align="center">
   <strong>English</strong> ·
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.1-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v2.1 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.2-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v2.2 Android APK"/></a>
   <a href="#installing-tarkh-on-iphone--ipad-ipa"><img src="https://img.shields.io/badge/iPhone%20%2F%20iPad-Unsigned%20.ipa%20Release-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS .ipa"/></a>
   <a href="docs/DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
   <a href="docs/FAQ.md"><img src="https://img.shields.io/badge/FAQ-Tiers%20%C2%B7%20Drafters%20%C2%B7%20iOS%20.ipa-18181B?style=for-the-badge" alt="Tarkh FAQ"/></a>
@@ -34,16 +34,29 @@
 
 > ***"Bring frontier-class local intelligence to the phone in your pocket and the desk in front of you — no discrete GPU, no cloud, no DGX B200 required."***
 
-**Tarkh v2.1** is an open-source, zero-dependency C++20 local AI inference engine (`quanta_core`) and multi-device ecosystem built around the self-contained **`.tarkh` (`TARKH001`)** hardware-prepacked weight format — running **0%-pruned 35B MoE, 26.1B looped reasoning, and 15B MoE models** natively offline on **Android**, **iPhone / iPad (`.ipa`)**, **Raspberry Pi 5 (8 GB & 16 GB)**, and **Tarkh Desktop (Linux / macOS Apple Silicon / Windows / Pi 5)**. New to Tarkh? Read **[docs/FAQ.md](docs/FAQ.md)** for a clear guide to `S/M/L/XL` tiers, `qwen4_ple.tarkh`, lossless speculative drafters, `256K` context, and 2-minute iPhone `.ipa` installation — or see our **[Run Qwen 4 (35B) on phone — full benchmark guide](https://rubentorney.com/blog/en/ia-locale-smartphone-tarkh-limites-materiel.html)** covering real mobile hardware limits, RAM budgets, and multi-context measurements. *(Interactive **Tarkh CLI** — **To Be Announced (TBA)** for a future release.)*
+**Tarkh v2.2** is an open-source, zero-dependency C++20 local AI inference engine (`quanta_core`) and multi-device ecosystem built around the self-contained **`.tarkh` (`TARKH001`)** hardware-prepacked weight format — running **0%-pruned 35B MoE, 26.1B looped reasoning, and 15B MoE models** natively offline on **Android**, **iPhone / iPad (`.ipa`)**, **Raspberry Pi 5 (8 GB & 16 GB)**, and **Tarkh Desktop (Linux / macOS Apple Silicon / Windows / Pi 5)**. New to Tarkh? Read **[docs/FAQ.md](docs/FAQ.md)** for a clear guide to `S/M/L/XL` tiers, `qwen4_ple.tarkh`, lossless speculative drafters, `256K` context, and 2-minute iPhone `.ipa` installation — or see our **[Run Qwen 4 (35B) on phone — full benchmark guide](https://rubentorney.com/blog/en/ia-locale-smartphone-tarkh-limites-materiel.html)** covering real mobile hardware limits, RAM budgets, and multi-context measurements. *(Interactive **Tarkh CLI** — **To Be Announced (TBA)** for a future release.)*
 
 <p align="center">
-  <img src="reports/v2/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 Unified Local Inference Ecosystem (Tarkh CLI — To Be Announced)" /><br/>
+  <img src="reports/v2/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.2 Unified Local Inference Ecosystem (Tarkh CLI — To Be Announced)" /><br/>
   <sub><i>Note: Interactive <b>Tarkh CLI</b> shown in the ecosystem overview is <b>To Be Announced (TBA)</b> — deferred from the v2.0 release to return in a later update.</i></sub>
 </p>
 
 ---
 
-## What’s New in Tarkh v2.1 (Unified Engine & Multi-Tier Preview)
+## What’s New in Tarkh v2.2 (`Tarkh-Spec v3.2`, `MFlashKV-Edge v3` & `DFlash-2 v2.5`)
+
+- **Automatic Cross-Model Speedup (Zero Re-Quantization)**: New single-pass **`L1-Deq 4×4 SDOT` / `4×8 SMMLA`** & pure-NEON **Radix-4 FWHT** TVQ kernels accelerate every existing `.tarkh` model (`Qwen4-35B`, `MiniCPM5-15B`, `Inkling-2-Mini`) out of the box with `0-ULP` bit-exact parity.
+- **`Tarkh-Spec v3.2` + On-Policy `DFlash-2 v2.5` Drafter (`212 MiB`)**: Dynamic Context-1K OOV vocab, Oracle `Hazard-K*`, full `k=7` & adaptive `MS-16 {7, 11, 15}` scaling, and Edit-Aware `SAM` win **`12/12` context tiers (`0.5K → 256K`)** with zero quality loss — reaching **`48.8 t/s` sustained (`63.9 t/s` peak, `+20.6%` avg, up to `+50.6%` @ `32K`)** on **Galaxy S24 Ultra** and **`25.0 t/s` sustained (`28.5 t/s` peak, `+14.3%` Code-Edit / `+20.0%` JSON, up to `+55.6%` @ `32K`)** on **Raspberry Pi 5**.
+- **`MFlashKV-Edge v3` & `40×` Desktop Vulkan Prefill**: Bounded-RAM pre-RoPE `K_pre` + `AsymKV` gist pool + `< 0.5 ms` CountSketch flash rehydration (`171 MiB` KV at `128K`, `261 MiB` at `256K`), plus chunked `B=8` GPU Vulkan prefill (`12,034 ms → 163 ms`, `30–50×` faster on RTX 3090) and `TARKH_VK_GPU_INDEX` multi-GPU selection.
+
+<p align="center">
+  <img src="reports/v2/tarkh_v22_whats_new.svg" width="100%" alt="What's New in Tarkh v2.2 — 4 Automatic Lossless Breakthroughs" /><br/>
+  <img src="reports/v2/tarkh_v22_real_silicon_gains.svg" width="100%" alt="Tarkh v2.2 Real Silicon Speedups on Galaxy S24 Ultra and Raspberry Pi 5 (0.5K to 256K)" />
+</p>
+
+---
+
+## Previous Release Highlights (Tarkh v2.1)
 
 - **`~2×` Mobile Multi-Context Speedup (`Qwen4-35B-A3B` on Galaxy S24 Ultra, Zero Quality Loss) & `+62%` on Raspberry Pi 5**: Unified `quanta_core v2.1` runtime (`spec_k=5` 6-slot `i8mm SMMLA` alignment, FP16 register-fused DeltaNet state, hot-expert `madvise` skip, demand-aware Phase-2 preload, exact `0-ULP` full-vocab verify, and built-in `0 MiB` Suffix Automaton `SAM` drafter) pushes **`Qwen4-35B-A3B`** on a 12 GB Galaxy S24 Ultra from **`22.0 → 39.6–50.2 t/s` @ `0.5K`**, **`19.5 → 34.1 t/s` @ `16K`**, **`19.6 → 29.3 t/s` @ `32K`**, **`17.4 → 34.5 t/s` @ `64K` (`1.98×`)**, **`17.0 → 30.0 t/s` @ `128K`**, and **`11.2 → 20.8 t/s` @ `256K` (`+85%`, `260.9 MiB` KV)** — and on **Raspberry Pi 5 16 GB (Cortex-A76)** boosts **`Qwen4-35B`** from **`7.8 → 12.7–13.0 t/s` (`+62%`)**, **`MiniCPM5-15B`** to **`12.4–14.4 t/s`**, and **`Inkling-2-Mini`** from **`5.2 → 5.6–7.3 t/s`** (`0-ULP` verified)!
 - **Zero-Opt-In Vulkan 1.2 GPU Decode & Runtime CPUID x86 Acceleration**: Automatic hardware capability probe + live `<1 ms` `0-ULP` Vulkan 1.2 GPU canary (`122` validated SPIR-V shaders covering `TVQ1.5_2D`, `TVQ2..TVQ4`, and `4D-VQ`, plus GPU-resident `DFlash-2` on capable desktop/workstation GPUs) with automatic silent fallback; portable x86-64 binaries gain runtime CPUID `AVX-VNNI` & `AVX-512-VNNI` dispatch, physical-core SMT deduplication, platform-aware thermal thresholds, 1-click **Auto-Tune**, native auto-drafter discovery, and a 1-line Linux installer (`bin/install-linux.sh`).
