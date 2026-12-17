@@ -189,7 +189,7 @@ Quantization quality is meaningless if long-context KV compression, disk spill, 
 
 ## 6. Exact Verified Artifacts & SHA-256 Fingerprints (All `10` `.tarkh` Tiers + Drafters)
 
-Every Tarkh number in this report corresponds to these exact, frozen, unpruned `.tarkh` (`TARKH001`) files live on Hugging Face (`RTorney/*-Tarkh-v2`):
+Every Tarkh number in this report corresponds to these exact, frozen, unpruned `.tarkh` (`TARKH001`) files live on Hugging Face (`RTorney/*-Tarkh-Mobile-v2`):
 
 | Artifact (`0%` Pruned) | Tier | Exact Byte Size | Format & bpw | SHA-256 |
 |---|---|---:|---|---|

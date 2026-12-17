@@ -9043,14 +9043,14 @@ mod tests {
     fn bundle_download_security_ssrf_traversal_auth_progress_and_teardown() {
         // 1. Hardened HuggingFace URL validation (HTTPS-only, RTorney/catalog whitelist, SSRF & traversal blocked)
         assert!(validate_hf_download_url(
-            "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh",
+            "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh",
             true,
             true,
             false
         )
         .is_ok());
         assert!(validate_hf_download_url(
-            "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh",
+            "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh",
             true,
             true,
             false
@@ -9058,7 +9058,7 @@ mod tests {
         .is_ok());
 
         for bad in [
-            "http://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/model.tarkh",
+            "http://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/model.tarkh",
             "https://huggingface.co/eviluser/repo/resolve/main/model.tarkh",
             "https://huggingface.co/RTorney/repo/blob/main/model.tarkh",
             "https://huggingface.co.evil.com/RTorney/repo/resolve/main/model.tarkh",

@@ -812,7 +812,7 @@ class ModelCatalog {
       benchmarkBadgeEn: '50.2 t/s · 256K · Vision (S24U)',
       benchmarkBadgeFr: '50,2 t/s · 256K · Vision (S24U)',
       downloadUrl:
-          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh',
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh',
       matchTokens: [
         'qwen4+tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl',
         'qwen4 35b a3b tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl',
@@ -827,7 +827,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'qwen4_ple.tarkh',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh',
           sizeGb: 5.07,
           kind: 'ple',
           labelEn: 'PLE pread Table',
@@ -836,7 +836,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'qwen4-35b-dflash2-tarkh-v2.5.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack',
           sizeGb: 0.21,
           kind: 'drafter',
           labelEn: 'DFLASH-2 v2.5 Drafter',
@@ -870,7 +870,7 @@ class ModelCatalog {
       benchmarkBadgeEn: '43.1 t/s S24U · 19 t/s Pi 5 · 16/16 TC',
       benchmarkBadgeFr: '43,1 t/s S24U · 19 t/s Pi 5 · 16/16 TC',
       downloadUrl:
-          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-M.tarkh',
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-M.tarkh',
       matchTokens: [
         'qwen4+tarkh v2 m',
         'qwen4+tarkh v2 1 m',
@@ -884,7 +884,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'qwen4_ple.tarkh',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh',
           sizeGb: 5.07,
           kind: 'ple',
           labelEn: 'PLE pread Table',
@@ -893,7 +893,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'qwen4-35b-dflash2-tarkh-v2.5.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack',
           sizeGb: 0.21,
           kind: 'drafter',
           labelEn: 'DFLASH-2 v2.5 Drafter',
@@ -927,7 +927,7 @@ class ModelCatalog {
       benchmarkBadgeEn: '98% BF16 · 83% GSM8K · 16/16 TC',
       benchmarkBadgeFr: '98 % BF16 · 83 % GSM8K · 16/16 TC',
       downloadUrl:
-          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-L.tarkh',
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-L.tarkh',
       matchTokens: [
         'qwen4+tarkh v2 l',
         'qwen4+tarkh v2 1 l',
@@ -941,7 +941,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'qwen4_ple.tarkh',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh',
           sizeGb: 5.07,
           kind: 'ple',
           labelEn: 'PLE pread Table',
@@ -950,7 +950,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'qwen4-35b-dflash2-tarkh-v2.5.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack',
           sizeGb: 0.21,
           kind: 'drafter',
           labelEn: 'DFLASH-2 v2.5 Drafter',
@@ -984,7 +984,7 @@ class ModelCatalog {
       benchmarkBadgeEn: '99.2% BF16 · 81.7% HE · 16/16 TC',
       benchmarkBadgeFr: '99,2 % BF16 · 81,7 % HE · 16/16 TC',
       downloadUrl:
-          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-XL.tarkh',
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-XL.tarkh',
       matchTokens: [
         'qwen4+tarkh v2 xl',
         'qwen4+tarkh v2 1 xl',
@@ -998,7 +998,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'qwen4_ple.tarkh',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh',
           sizeGb: 5.07,
           kind: 'ple',
           labelEn: 'PLE pread Table',
@@ -1007,7 +1007,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'qwen4-35b-dflash2-tarkh-v2.5.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack',
           sizeGb: 0.21,
           kind: 'drafter',
           labelEn: 'DFLASH-2 v2.5 Drafter',
@@ -1040,7 +1040,7 @@ class ModelCatalog {
       benchmarkBadgeEn: '5.79 GiB · 69.7% 4-Bench · 6.58 t/s Pi 5',
       benchmarkBadgeFr: '5,79 Gio · 69,7 % 4-Bench · 6,58 t/s Pi 5',
       downloadUrl:
-          'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-S.tarkh',
+          'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-S.tarkh',
       sha256:
           'e2ebc85f53aaaf864db10da1537bd6a60f746b949de582fe36ea9a72bf99234c',
       matchTokens: [
@@ -1057,7 +1057,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'inkling2-mini-dflash2-tarkh-v2.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack',
+              'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack',
           sizeGb: 0.21,
           kind: 'drafter',
           labelEn: 'DFLASH-2 16K QAT Drafter',
@@ -1089,7 +1089,7 @@ class ModelCatalog {
       benchmarkBadgeEn: '98.75% BF16 · 74.0% 4-Bench · 5.84 t/s Pi 5',
       benchmarkBadgeFr: '98,75 % BF16 · 74,0 % 4-Bench · 5,84 t/s Pi 5',
       downloadUrl:
-          'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-L.tarkh',
+          'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-L.tarkh',
       sha256:
           '674b06603886e7f1001f660b4fc8e93d00cd39b7c622d61083b5494f5cc08462',
       matchTokens: [
@@ -1106,7 +1106,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'inkling2-mini-dflash2-tarkh-v2.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack',
+              'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack',
           sizeGb: 0.21,
           kind: 'drafter',
           labelEn: 'DFLASH-2 16K QAT Drafter',
@@ -1138,7 +1138,7 @@ class ModelCatalog {
       benchmarkBadgeEn: '14/16 TC · KL 0.135 · 27.2 t/s',
       benchmarkBadgeFr: '14/16 TC · KL 0,135 · 27,2 t/s',
       downloadUrl:
-          'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh',
+          'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh',
       matchTokens: [
         'inkling 2 mini+tarkh v2+!v2 s+!v2 l',
         'inkling 2 mini tarkh v2+!v2 s+!v2 l',
@@ -1153,7 +1153,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'inkling2-mini-dflash2-tarkh-v2.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack',
+              'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack',
           sizeGb: 0.21,
           kind: 'drafter',
           labelEn: 'DFLASH-2 16K QAT Drafter',
@@ -1184,7 +1184,7 @@ class ModelCatalog {
       benchmarkBadgeEn: '40.4 t/s S24U (153 pp) · 25.5 t/s Pi 5',
       benchmarkBadgeFr: '40,4 t/s S24U (153 pp) · 25,5 t/s Pi 5',
       downloadUrl:
-          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh',
+          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh',
       matchTokens: [
         'minicpm5+tarkh v2 s',
         'minicpm5+tarkh v2 1 s',
@@ -1199,7 +1199,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'minicpm5-15b-eagle3-tarkh-v2.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack',
+              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack',
           sizeGb: 0.03,
           kind: 'drafter',
           labelEn: 'EAGLE-3 Tree Drafter',
@@ -1230,7 +1230,7 @@ class ModelCatalog {
       benchmarkBadgeEn: '36.3 t/s S24U · 66.6% 4-Bench (96.8% BF16)',
       benchmarkBadgeFr: '36,3 t/s S24U · 66,6 % 4-Bench (96,8 % BF16)',
       downloadUrl:
-          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh',
+          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh',
       matchTokens: [
         'minicpm5+tarkh v2 l',
         'minicpm5+tarkh v2 1 l',
@@ -1245,7 +1245,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'minicpm5-15b-eagle3-tarkh-v2.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack',
+              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack',
           sizeGb: 0.03,
           kind: 'drafter',
           labelEn: 'EAGLE-3 Tree Drafter',
@@ -1276,7 +1276,7 @@ class ModelCatalog {
       benchmarkBadgeEn: '58.6 t/s · 42.3 @ 128K · EAGLE-3',
       benchmarkBadgeFr: '58,6 t/s · 42,3 à 128K · EAGLE-3',
       downloadUrl:
-          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh',
+          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh',
       matchTokens: [
         'minicpm5+tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l',
         'minicpm5 15b a2 5b tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l',
@@ -1291,7 +1291,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'minicpm5-15b-eagle3-tarkh-v2.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack',
+              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack',
           sizeGb: 0.03,
           kind: 'drafter',
           labelEn: 'EAGLE-3 Tree Drafter',
@@ -1321,7 +1321,7 @@ class ModelCatalog {
       benchmarkBadgeEn: '16/16 TC (100%) · 1.65 GiB',
       benchmarkBadgeFr: '16/16 TC (100 %) · 1,65 Gio',
       downloadUrl:
-          'https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2/resolve/main/Nanbeige4.3-3B-Tarkh-v2.tarkh',
+          'https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2/resolve/main/Nanbeige4.3-3B-Tarkh-v2.tarkh',
       matchTokens: [
         'nanbeige+tarkh v2',
         'nanbeige4 3 3b tarkh v2',
@@ -1335,7 +1335,7 @@ class ModelCatalog {
         BundleCompanionFile(
           fileName: 'nanbeige43-3b-dflash2-tarkh-v2.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2/resolve/main/nanbeige43-3b-dflash2-tarkh-v2.pack',
+              'https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2/resolve/main/nanbeige43-3b-dflash2-tarkh-v2.pack',
           sizeGb: 0.26,
           kind: 'drafter',
           labelEn: 'DFLASH-2 16K Drafter',

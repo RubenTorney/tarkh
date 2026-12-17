@@ -1032,8 +1032,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         size_gb: 8.79,
         min_ram_gb: 12,
         badge: "0% pruned · Auto Vulkan + Quanta Pool · 256K · Vision · up to 50.2 t/s",
-        url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2",
-        download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh",
+        url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2",
+        download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh",
         bundle_subdir: "Qwen4-35B-A3B-Tarkh-v2",
         drafter_kind: "DFLASH-2",
         has_vision: true,
@@ -1042,7 +1042,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         companions: &[
             CatalogCompanionDef {
                 file_name: "qwen4_ple.tarkh",
-                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh",
                 size_gb: 5.07,
                 kind: "ple",
                 label: "PLE pread Table",
@@ -1050,7 +1050,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
             },
             CatalogCompanionDef {
                 file_name: "qwen4-35b-dflash2-tarkh-v2.1.pack",
-                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
                 size_gb: 0.14,
                 kind: "drafter",
                 label: "DFLASH-2 v2.1 Drafter",
@@ -1076,8 +1076,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         size_gb: 11.33,
         min_ram_gb: 16,
         badge: "0% pruned · 98.0% BF16 · 83% GSM8K · 72.6% HumanEval · 16/16 TC",
-        url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2",
-        download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-L.tarkh",
+        url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2",
+        download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-L.tarkh",
         bundle_subdir: "Qwen4-35B-A3B-Tarkh-v2",
         drafter_kind: "DFLASH-2",
         has_vision: true,
@@ -1086,7 +1086,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         companions: &[
             CatalogCompanionDef {
                 file_name: "qwen4_ple.tarkh",
-                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh",
                 size_gb: 5.07,
                 kind: "ple",
                 label: "PLE pread Table",
@@ -1094,7 +1094,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
             },
             CatalogCompanionDef {
                 file_name: "qwen4-35b-dflash2-tarkh-v2.1.pack",
-                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
                 size_gb: 0.14,
                 kind: "drafter",
                 label: "DFLASH-2 v2.1 Drafter",
@@ -1120,8 +1120,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         size_gb: 14.84,
         min_ram_gb: 24,
         badge: "0% pruned · 99.2% BF16 · 85.5% GSM8K · 81.7% HumanEval · 16/16 TC",
-        url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2",
-        download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-XL.tarkh",
+        url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2",
+        download_url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-XL.tarkh",
         bundle_subdir: "Qwen4-35B-A3B-Tarkh-v2",
         drafter_kind: "DFLASH-2",
         has_vision: true,
@@ -1130,7 +1130,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         companions: &[
             CatalogCompanionDef {
                 file_name: "qwen4_ple.tarkh",
-                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh",
                 size_gb: 5.07,
                 kind: "ple",
                 label: "PLE pread Table",
@@ -1138,7 +1138,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
             },
             CatalogCompanionDef {
                 file_name: "qwen4-35b-dflash2-tarkh-v2.1.pack",
-                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
                 size_gb: 0.14,
                 kind: "drafter",
                 label: "DFLASH-2 v2.1 Drafter",
@@ -1164,8 +1164,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         size_gb: 3.66,
         min_ram_gb: 6,
         badge: "40.4 t/s S24U (153 pp) · 25.5 t/s Pi 5 · 0% pruned · EAGLE-3",
-        url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2",
-        download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh",
+        url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2",
+        download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh",
         bundle_subdir: "MiniCPM5-15B-A2.5B-Tarkh-v2",
         drafter_kind: "EAGLE-3",
         has_vision: false,
@@ -1173,7 +1173,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         match_tokens: &["minicpm5", "tarkh-v2-s"],
         companions: &[CatalogCompanionDef {
             file_name: "minicpm5-15b-eagle3-tarkh-v2.pack",
-            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
+            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
             size_gb: 0.03,
             kind: "drafter",
             label: "EAGLE-3 Tree Drafter",
@@ -1190,8 +1190,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         size_gb: 5.65,
         min_ram_gb: 8,
         badge: "36.3 t/s S24U · 66.6% 4-Bench (96.8% BF16) · 0% pruned · EAGLE-3",
-        url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2",
-        download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh",
+        url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2",
+        download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh",
         bundle_subdir: "MiniCPM5-15B-A2.5B-Tarkh-v2",
         drafter_kind: "EAGLE-3",
         has_vision: false,
@@ -1199,7 +1199,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         match_tokens: &["minicpm5", "tarkh-v2-l"],
         companions: &[CatalogCompanionDef {
             file_name: "minicpm5-15b-eagle3-tarkh-v2.pack",
-            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
+            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
             size_gb: 0.03,
             kind: "drafter",
             label: "EAGLE-3 Tree Drafter",
@@ -1216,8 +1216,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         size_gb: 4.04,
         min_ram_gb: 8,
         badge: "0% pruned · 58.6 t/s · 42.3 @ 128K · EAGLE-3",
-        url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2",
-        download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh",
+        url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2",
+        download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh",
         bundle_subdir: "MiniCPM5-15B-A2.5B-Tarkh-v2",
         drafter_kind: "EAGLE-3",
         has_vision: false,
@@ -1225,7 +1225,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         match_tokens: &["minicpm5", "tarkh-v2", "!tarkh-v2-s", "!tarkh-v2-l"],
         companions: &[CatalogCompanionDef {
             file_name: "minicpm5-15b-eagle3-tarkh-v2.pack",
-            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
+            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
             size_gb: 0.03,
             kind: "drafter",
             label: "EAGLE-3 Tree Drafter",
@@ -1242,8 +1242,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         size_gb: 5.79,
         min_ram_gb: 8,
         badge: "5.79 GiB · 69.7% 4-Bench · WT2 8.11 · 6.58 t/s Pi 5 · DFLASH-2",
-        url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2",
-        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-S.tarkh",
+        url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2",
+        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-S.tarkh",
         bundle_subdir: "Inkling-2-Mini-Tarkh-v2",
         drafter_kind: "DFLASH-2",
         has_vision: false,
@@ -1251,7 +1251,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         match_tokens: &["inkling", "tarkh-v2-s"],
         companions: &[CatalogCompanionDef {
             file_name: "inkling2-mini-dflash2-tarkh-v2.pack",
-            url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
+            url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
             size_gb: 0.21,
             kind: "drafter",
             label: "DFLASH-2 16K QAT Drafter",
@@ -1268,8 +1268,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         size_gb: 9.36,
         min_ram_gb: 16,
         badge: "98.75% BF16 · 74.0% 4-Bench · 5.84 t/s Pi 5 · DFLASH-2",
-        url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2",
-        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-L.tarkh",
+        url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2",
+        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-L.tarkh",
         bundle_subdir: "Inkling-2-Mini-Tarkh-v2",
         drafter_kind: "DFLASH-2",
         has_vision: false,
@@ -1277,7 +1277,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         match_tokens: &["inkling", "tarkh-v2-l"],
         companions: &[CatalogCompanionDef {
             file_name: "inkling2-mini-dflash2-tarkh-v2.pack",
-            url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
+            url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
             size_gb: 0.21,
             kind: "drafter",
             label: "DFLASH-2 16K QAT Drafter",
@@ -1294,8 +1294,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         size_gb: 6.63,
         min_ram_gb: 12,
         badge: "0% pruned · 14/16 TC · KL 0.135 · 27.2 t/s",
-        url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2",
-        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh",
+        url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2",
+        download_url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh",
         bundle_subdir: "Inkling-2-Mini-Tarkh-v2",
         drafter_kind: "DFLASH-2",
         has_vision: false,
@@ -1303,7 +1303,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         match_tokens: &["inkling", "tarkh-v2", "!tarkh-v2-s", "!tarkh-v2-l"],
         companions: &[CatalogCompanionDef {
             file_name: "inkling2-mini-dflash2-tarkh-v2.pack",
-            url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
+            url: "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
             size_gb: 0.21,
             kind: "drafter",
             label: "DFLASH-2 16K QAT Drafter",
@@ -1320,8 +1320,8 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         size_gb: 1.65,
         min_ram_gb: 6,
         badge: "0% pruned · 16/16 TC (100%) · 22.6 t/s",
-        url: "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2",
-        download_url: "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2/resolve/main/Nanbeige4.3-3B-Tarkh-v2.tarkh",
+        url: "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2",
+        download_url: "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2/resolve/main/Nanbeige4.3-3B-Tarkh-v2.tarkh",
         bundle_subdir: "Nanbeige4.3-3B-Tarkh-v2",
         drafter_kind: "DFLASH-2",
         has_vision: false,
@@ -1329,7 +1329,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         match_tokens: &["nanbeige", "tarkh-v2"],
         companions: &[CatalogCompanionDef {
             file_name: "nanbeige43-3b-dflash2-tarkh-v2.pack",
-            url: "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2/resolve/main/nanbeige43-3b-dflash2-tarkh-v2.pack",
+            url: "https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2/resolve/main/nanbeige43-3b-dflash2-tarkh-v2.pack",
             size_gb: 0.26,
             kind: "drafter",
             label: "DFLASH-2 16K Drafter",
@@ -1575,9 +1575,9 @@ pub const TARKH_CATALOG_PRIMARY_JSON_URL: &str =
 pub const TARKH_CATALOG_PRIMARY_SIG_URL: &str =
     "https://raw.githubusercontent.com/RubenTorney/tarkh/main/catalog/tarkh-catalog-v2.sig";
 pub const TARKH_CATALOG_MIRROR_JSON_URL: &str =
-    "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/tarkh-catalog-v2.json";
+    "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/tarkh-catalog-v2.json";
 pub const TARKH_CATALOG_MIRROR_SIG_URL: &str =
-    "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/tarkh-catalog-v2.sig";
+    "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/tarkh-catalog-v2.sig";
 pub const TARKH_DESKTOP_ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const CATALOG_CACHE_TTL_SECS: u64 = 6 * 3600;
@@ -3133,19 +3133,19 @@ mod tests {
             files: vec![
                 BundleDownloadFile {
                     file_name: "Qwen4-35B-A3B-Tarkh-v2.tarkh".into(),
-                    url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh".into(),
+                    url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh".into(),
                     expected_bytes: 1000,
                     kind: "model".into(),
                 },
                 BundleDownloadFile {
                     file_name: "qwen4_ple.tarkh".into(),
-                    url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4_ple.tarkh".into(),
+                    url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh".into(),
                     expected_bytes: 1000,
                     kind: "ple".into(),
                 },
                 BundleDownloadFile {
                     file_name: "qwen4-35b-dflash2-tarkh-v2.1.pack".into(),
-                    url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack".into(),
+                    url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack".into(),
                     expected_bytes: 1000,
                     kind: "drafter".into(),
                 },

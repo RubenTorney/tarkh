@@ -56,9 +56,9 @@ class DynamicCatalogService {
     this.primarySigUrl =
         'https://raw.githubusercontent.com/RubenTorney/tarkh/main/catalog/tarkh-catalog-v2.sig',
     this.mirrorJsonUrl =
-        'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/tarkh-catalog-v2.json',
+        'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/tarkh-catalog-v2.json',
     this.mirrorSigUrl =
-        'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2/resolve/main/tarkh-catalog-v2.sig',
+        'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/tarkh-catalog-v2.sig',
     this.cacheTtl = const Duration(hours: 6),
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;

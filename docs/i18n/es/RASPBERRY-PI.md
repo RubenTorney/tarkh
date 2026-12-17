@@ -56,10 +56,10 @@ g++ -std=c++20 -O3 -mcpu=cortex-a76 -fno-math-errno -fno-trapping-math \
 *(Consejo: configura el gobernador de CPU en `performance` con `echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor` y usa el Active Cooler oficial de Raspberry Pi.)*
 
 ### Paso 2 — Descargar los campeones `.tarkh` Tarkh v2.0 desde Hugging Face
-- **Qwen4-35B-A3B** (`8.79 GiB` + `5.07 GiB` `qwen4_ple.tarkh` + `144 MiB` `DFLASH-2` + `586 MiB` `mmproj` opcional): [`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2)
-- **MiniCPM5-15B-A2.5B** (`4.04 GiB` + `29 MiB` `EAGLE-3`, ideal para Pi 5 **8 GB y 16 GB**): [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2)
-- **Inkling-2-Mini** (`6.63 GiB` + `210 MiB` `DFLASH-2`): [`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2)
-- **Nanbeige4.3-3B** (`1.65 GiB` + `264 MiB` `DFLASH-2`, `16/16` Tool-Calling): [`RTorney/Nanbeige4.3-3B-Tarkh-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2)
+- **Qwen4-35B-A3B** (`8.79 GiB` + `5.07 GiB` `qwen4_ple.tarkh` + `144 MiB` `DFLASH-2` + `586 MiB` `mmproj` opcional): [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2)
+- **MiniCPM5-15B-A2.5B** (`4.04 GiB` + `29 MiB` `EAGLE-3`, ideal para Pi 5 **8 GB y 16 GB**): [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2)
+- **Inkling-2-Mini** (`6.63 GiB` + `210 MiB` `DFLASH-2`): [`RTorney/Inkling-2-Mini-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2)
+- **Nanbeige4.3-3B** (`1.65 GiB` + `264 MiB` `DFLASH-2`, `16/16` Tool-Calling): [`RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2)
 
 ### Paso 3 — Iniciar `quanta_core --serve` + `tarkh-desktop v2.0`
 *(`TARKH-MFlashKV-Edge v2` y Quanta Hot-Expert RAM Pool se activan **100% automáticamente** — ¡sin flags de KV spill! La interfaz interactiva **Tarkh CLI** está **Próximamente (TBA)**; en v2.0 usa `quanta_core --serve` junto con `tarkh-desktop` o cualquier cliente OpenAI.)*

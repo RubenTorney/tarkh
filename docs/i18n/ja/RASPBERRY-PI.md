@@ -56,10 +56,10 @@ g++ -std=c++20 -O3 -mcpu=cortex-a76 -fno-math-errno -fno-trapping-math \
 *（ヒント：`echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor` で CPU ガバナを `performance` に設定し、公式 Raspberry Pi Active Cooler の装着を推奨します。）*
 
 ### ステップ 2 — Hugging Face から Tarkh v2.0 `.tarkh` 主力モデルを取得
-- **Qwen4-35B-A3B**（`8.79 GiB` + `5.07 GiB` `qwen4_ple.tarkh` + `144 MiB` `DFLASH-2` + 任意 `586 MiB` `mmproj`）：[`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2)
-- **MiniCPM5-15B-A2.5B**（`4.04 GiB` + `29 MiB` `EAGLE-3`、**8 GB & 16 GB** Pi 5 に最適）：[`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2)
-- **Inkling-2-Mini**（`6.63 GiB` + `210 MiB` `DFLASH-2`）：[`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2)
-- **Nanbeige4.3-3B**（`1.65 GiB` + `264 MiB` `DFLASH-2`、`16/16` ツール呼出）：[`RTorney/Nanbeige4.3-3B-Tarkh-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2)
+- **Qwen4-35B-A3B**（`8.79 GiB` + `5.07 GiB` `qwen4_ple.tarkh` + `144 MiB` `DFLASH-2` + 任意 `586 MiB` `mmproj`）：[`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2)
+- **MiniCPM5-15B-A2.5B**（`4.04 GiB` + `29 MiB` `EAGLE-3`、**8 GB & 16 GB** Pi 5 に最適）：[`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2)
+- **Inkling-2-Mini**（`6.63 GiB` + `210 MiB` `DFLASH-2`）：[`RTorney/Inkling-2-Mini-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2)
+- **Nanbeige4.3-3B**（`1.65 GiB` + `264 MiB` `DFLASH-2`、`16/16` ツール呼出）：[`RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2)
 
 ### ステップ 3 — `quanta_core --serve` + `tarkh-desktop v2.0` を起動
 *（`TARKH-MFlashKV-Edge v2` と Quanta ホットエキスパート RAM プールは **100% 自動有効化**されます——KV 退避フラグは不要です！対話型 **Tarkh CLI** は **近日公開 (TBA)** のため、v2.0 では `quanta_core --serve` と `tarkh-desktop` または任意の OpenAI クライアントを組み合わせてご利用ください。）*
