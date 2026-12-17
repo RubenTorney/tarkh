@@ -5309,14 +5309,14 @@ inline void matmul_batch_q8(const TarkhVqMatrixView & W,
 
 #if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
     // Pre-pack SMMLA pairs ONCE before parallel_steal across all chunks (shared read-only across all threads & L2 tiles!)
-    // Enabled for B>=2 whenever >=8 strips (>=32 rows), so MoE speculative verify (m=2..3) skips redundant per-thread pack!
+    // Enabled for B in [2, 512] whenever >=8 strips (>=32 rows), eliminating redundant per-tile xpair packing in prefill & spec verify!
     const int total_strips = (r_hi - r_lo) >> 2;
     int n_chunks = 0;
-    int ch_b0[16], ch_bs[16], ch_poff[16];
+    int ch_b0[64], ch_bs[64], ch_poff[64];
     int total_pairs = 0;
-    if (B >= 2 && B <= 64 && total_strips >= 8) {
+    if (B >= 2 && B <= 512 && total_strips >= 8) {
         int tb0 = 0;
-        while (tb0 < B && n_chunks < 16) {
+        while (tb0 < B && n_chunks < 64) {
             const int tbs = detail::tvq_f32_batch_chunk(W.code, B - tb0);
             ch_b0[n_chunks] = tb0;
             ch_bs[n_chunks] = tbs;
@@ -5327,8 +5327,8 @@ inline void matmul_batch_q8(const TarkhVqMatrixView & W,
         }
     }
     thread_local std::vector<int8_t> tl_hoist_xp;
-    const int8_t * hoist_xp_ptrs[32]{};
-    if (total_pairs > 0 && total_pairs <= 32) {
+    const int8_t * hoist_xp_ptrs[256]{};
+    if (total_pairs > 0 && total_pairs <= 256) {
         const size_t pair_bytes = static_cast<size_t>(W.K) * 2;
         if (tl_hoist_xp.size() < static_cast<size_t>(total_pairs) * pair_bytes) {
             tl_hoist_xp.resize(static_cast<size_t>(total_pairs) * pair_bytes);
@@ -5357,7 +5357,7 @@ inline void matmul_batch_q8(const TarkhVqMatrixView & W,
         const int s_end   = r_end >> 2;
         if (first_bs == B) {
 #if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
-            const int8_t * const * xp0 = (total_pairs > 0 && total_pairs <= 32) ? hoist_xp_ptrs : nullptr;
+            const int8_t * const * xp0 = (total_pairs > 0 && total_pairs <= 256) ? hoist_xp_ptrs : nullptr;
             switch (W.code) {
                 case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
                 case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
@@ -5389,7 +5389,7 @@ inline void matmul_batch_q8(const TarkhVqMatrixView & W,
                 while (b0 < B) {
                     const int bs = detail::tvq_f32_batch_chunk(W.code, B - b0);
 #if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
-                    const int8_t * const * xpc = (total_pairs > 0 && total_pairs <= 32 && ci < n_chunks && bs >= 2)
+                    const int8_t * const * xpc = (total_pairs > 0 && total_pairs <= 256 && ci < n_chunks && bs >= 2)
                                                  ? (hoist_xp_ptrs + ch_poff[ci]) : nullptr;
                     switch (W.code) {
                         case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;
@@ -5511,11 +5511,11 @@ inline void matmul_batch_q8_ptrs(const TarkhVqMatrixView & W,
 #if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
     const int total_strips = (r_hi - r_lo) >> 2;
     int n_chunks = 0;
-    int ch_b0[16], ch_bs[16], ch_poff[16];
+    int ch_b0[64], ch_bs[64], ch_poff[64];
     int total_pairs = 0;
-    if (B >= 2 && B <= 64 && total_strips >= 8) {
+    if (B >= 2 && B <= 512 && total_strips >= 8) {
         int tb0 = 0;
-        while (tb0 < B && n_chunks < 16) {
+        while (tb0 < B && n_chunks < 64) {
             const int tbs = detail::tvq_f32_batch_chunk(W.code, B - tb0);
             ch_b0[n_chunks] = tb0;
             ch_bs[n_chunks] = tbs;
@@ -5526,8 +5526,8 @@ inline void matmul_batch_q8_ptrs(const TarkhVqMatrixView & W,
         }
     }
     thread_local std::vector<int8_t> tl_hoist_xp;
-    const int8_t * hoist_xp_ptrs[32]{};
-    if (total_pairs > 0 && total_pairs <= 32) {
+    const int8_t * hoist_xp_ptrs[256]{};
+    if (total_pairs > 0 && total_pairs <= 256) {
         const size_t pair_bytes = static_cast<size_t>(W.K) * 2;
         if (tl_hoist_xp.size() < static_cast<size_t>(total_pairs) * pair_bytes) {
             tl_hoist_xp.resize(static_cast<size_t>(total_pairs) * pair_bytes);
@@ -5556,7 +5556,7 @@ inline void matmul_batch_q8_ptrs(const TarkhVqMatrixView & W,
         const int s_end   = r_end >> 2;
         if (first_bs == B) {
 #if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
-            const int8_t * const * xp0 = (total_pairs > 0 && total_pairs <= 32) ? hoist_xp_ptrs : nullptr;
+            const int8_t * const * xp0 = (total_pairs > 0 && total_pairs <= 256) ? hoist_xp_ptrs : nullptr;
             switch (W.code) {
                 case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
                 case TvqCode::TVQ2p5:      detail::tvq_strips_f32_simd<TvqCode::TVQ2p5>     (W, s_start, s_end, all_x, all_sc, B, ys, xp0); break;
@@ -5588,7 +5588,7 @@ inline void matmul_batch_q8_ptrs(const TarkhVqMatrixView & W,
                 while (b0 < B) {
                     const int bs = detail::tvq_f32_batch_chunk(W.code, B - b0);
 #if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
-                    const int8_t * const * xpc = (total_pairs > 0 && total_pairs <= 32 && ci < n_chunks && bs >= 2)
+                    const int8_t * const * xpc = (total_pairs > 0 && total_pairs <= 256 && ci < n_chunks && bs >= 2)
                                                  ? (hoist_xp_ptrs + ch_poff[ci]) : nullptr;
                     switch (W.code) {
                         case TvqCode::TVQ2:        detail::tvq_strips_f32_simd<TvqCode::TVQ2>       (W, s0, s1, all_x + b0, all_sc + b0, bs, ys + b0, xpc); break;

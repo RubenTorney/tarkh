@@ -22,6 +22,7 @@ internal object DocumentText {
                 "pdf" -> pdfText(temporary, strings)
                 "docx" -> wordText(temporary, strings)
                 "pptx" -> pptxText(temporary, strings)
+                "xlsx" -> xlsxText(temporary, strings)
                 else -> error(strings.text("Unknown document format.", "Format de document inconnu."))
             }.trim()
             check(text.isNotEmpty()) { strings.text("No readable text was found in this document.", "Aucun texte lisible dans ce document.") }
@@ -97,7 +98,7 @@ internal object DocumentText {
             }
             buildString {
                 slideEntries.forEachIndexed { idx, entry ->
-                    appendLine("Slide ${idx + 1}")
+                    appendLine("## Slide ${idx + 1}")
                     deck.getInputStream(entry).use { stream ->
                         val xml = Xml.newPullParser()
                         xml.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
@@ -114,6 +115,165 @@ internal object DocumentText {
                         }
                     }
                     appendLine()
+                }
+            }
+        }
+    }
+
+    private fun xlsxColIndex(cellRef: String?): Int {
+        if (cellRef.isNullOrBlank()) return -1
+        var col = 0
+        var seen = false
+        for (ch in cellRef) {
+            if (ch in 'A'..'Z') {
+                col = col * 26 + (ch - 'A' + 1)
+                seen = true
+            } else if (ch in 'a'..'z') {
+                col = col * 26 + (ch - 'a' + 1)
+                seen = true
+            } else {
+                break
+            }
+        }
+        return if (seen) col - 1 else -1
+    }
+
+    private fun xlsxText(file: File, strings: NativeStrings): String {
+        return ZipFile(file).use { book ->
+            // 1. Parse optional shared string table
+            val sharedStrings = mutableListOf<String>()
+            book.getEntry("xl/sharedStrings.xml")?.let { sst ->
+                if (sst.size in 1..maxBytes.toLong()) {
+                    book.getInputStream(sst).use { stream ->
+                        val xml = Xml.newPullParser()
+                        xml.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+                        xml.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+                        xml.setInput(stream, null)
+                        var inSi = false
+                        val cur = StringBuilder()
+                        while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                            when {
+                                xml.eventType == XmlPullParser.START_TAG && xml.name == "si" -> {
+                                    inSi = true
+                                    cur.clear()
+                                }
+                                xml.eventType == XmlPullParser.START_TAG && xml.name == "t" && inSi -> {
+                                    cur.append(xml.nextText())
+                                }
+                                xml.eventType == XmlPullParser.END_TAG && xml.name == "si" -> {
+                                    sharedStrings.add(cur.toString())
+                                    inSi = false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Parse optional sheet names from xl/workbook.xml
+            val sheetNames = mutableListOf<String>()
+            book.getEntry("xl/workbook.xml")?.let { wb ->
+                if (wb.size in 1..maxBytes.toLong()) {
+                    book.getInputStream(wb).use { stream ->
+                        val xml = Xml.newPullParser()
+                        xml.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+                        xml.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+                        xml.setInput(stream, null)
+                        while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                            if (xml.eventType == XmlPullParser.START_TAG && xml.name == "sheet") {
+                                val nm = xml.getAttributeValue(null, "name")?.trim()
+                                if (!nm.isNullOrEmpty()) sheetNames.add(nm)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val sheetEntries = book.entries().toList()
+                .filter { it.name.matches(Regex("^xl/worksheets/sheet\\d+\\.xml$")) }
+                .sortedBy {
+                    Regex("sheet(\\d+)\\.xml$").find(it.name)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                }
+            check(sheetEntries.isNotEmpty()) {
+                strings.text("The file does not contain Excel worksheets.", "Le fichier ne contient aucune feuille Excel.")
+            }
+
+            buildString {
+                sheetEntries.forEachIndexed { idx, entry ->
+                    val sName = sheetNames.getOrNull(idx) ?: "Sheet ${idx + 1}"
+                    val rows = mutableListOf<List<String>>()
+                    var maxCols = 0
+                    book.getInputStream(entry).use { stream ->
+                        val xml = Xml.newPullParser()
+                        xml.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+                        xml.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+                        xml.setInput(stream, null)
+                        var curRow: MutableList<String>? = null
+                        var cellType = ""
+                        var cellCol = -1
+                        val cellVal = StringBuilder()
+                        var inCell = false
+                        while (xml.next() != XmlPullParser.END_DOCUMENT) {
+                            when {
+                                xml.eventType == XmlPullParser.START_TAG && xml.name == "row" -> {
+                                    curRow = mutableListOf()
+                                }
+                                xml.eventType == XmlPullParser.START_TAG && xml.name == "c" && curRow != null -> {
+                                    inCell = true
+                                    cellType = xml.getAttributeValue(null, "t").orEmpty()
+                                    cellCol = xlsxColIndex(xml.getAttributeValue(null, "r"))
+                                    cellVal.clear()
+                                }
+                                xml.eventType == XmlPullParser.START_TAG && (xml.name == "v" || xml.name == "t") && inCell -> {
+                                    cellVal.append(xml.nextText())
+                                }
+                                xml.eventType == XmlPullParser.END_TAG && xml.name == "c" && curRow != null -> {
+                                    val raw = cellVal.toString().trim()
+                                    val resolved = if (cellType == "s") {
+                                        raw.toIntOrNull()?.let { sharedStrings.getOrNull(it) }.orEmpty()
+                                    } else {
+                                        raw
+                                    }.replace("|", "\\|").replace("\n", " ")
+                                    val targetCol = if (cellCol >= 0) cellCol else curRow.size
+                                    while (curRow.size <= targetCol) curRow.add("")
+                                    curRow[targetCol] = resolved
+                                    inCell = false
+                                }
+                                xml.eventType == XmlPullParser.END_TAG && xml.name == "row" && curRow != null -> {
+                                    if (curRow.any { it.isNotBlank() }) {
+                                        if (curRow.size > maxCols) maxCols = curRow.size
+                                        rows.add(curRow)
+                                    }
+                                    curRow = null
+                                }
+                            }
+                        }
+                    }
+                    if (rows.isNotEmpty() && maxCols > 0) {
+                        val cols = maxCols.coerceAtMost(32)
+                        appendLine("## $sName")
+                        val header = rows.first()
+                        append("| ")
+                        for (c in 0 until cols) {
+                            append(header.getOrNull(c)?.ifBlank { "Col ${c + 1}" } ?: "Col ${c + 1}")
+                            append(" | ")
+                        }
+                        appendLine()
+                        append("| ")
+                        for (c in 0 until cols) append("--- | ")
+                        appendLine()
+                        for (rIdx in 1 until rows.size) {
+                            val r = rows[rIdx]
+                            append("| ")
+                            for (c in 0 until cols) {
+                                append(r.getOrNull(c).orEmpty())
+                                append(" | ")
+                            }
+                            appendLine()
+                            checkLength(length, strings)
+                        }
+                        appendLine()
+                    }
                 }
             }
         }

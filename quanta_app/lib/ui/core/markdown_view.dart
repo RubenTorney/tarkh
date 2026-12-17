@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,21 +8,60 @@ import '../../domain/models/app_language.dart';
 import 'quanta_motion.dart';
 import 'quanta_theme.dart';
 
-class QuantaMarkdownView extends StatelessWidget {
+typedef CitationSourceRef = ({String title, String domain, String url});
+
+class QuantaMarkdownView extends StatefulWidget {
   const QuantaMarkdownView({
     super.key,
     required this.text,
     this.isStreaming = false,
     this.onExportCode,
+    this.onOpenUrl,
+    this.citationSources = const {},
   });
 
   final String text;
   final bool isStreaming;
   final void Function(String language, String code)? onExportCode;
+  final void Function(String url, {String? title})? onOpenUrl;
+  final Map<int, CitationSourceRef> citationSources;
+
+  @override
+  State<QuantaMarkdownView> createState() => _QuantaMarkdownViewState();
+}
+
+class _QuantaMarkdownViewState extends State<QuantaMarkdownView> {
+  final List<TapGestureRecognizer> _tapRecognizers = [];
+  String? _cachedText;
+  List<_Block> _cachedBlocks = const [];
+
+  void _clearRecognizers() {
+    for (final r in _tapRecognizers) {
+      r.dispose();
+    }
+    _tapRecognizers.clear();
+  }
+
+  TapGestureRecognizer _registerTap(VoidCallback onTap) {
+    final rec = TapGestureRecognizer()..onTap = onTap;
+    _tapRecognizers.add(rec);
+    return rec;
+  }
+
+  @override
+  void dispose() {
+    _clearRecognizers();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final blocks = _parseBlocks(text);
+    _clearRecognizers();
+    if (_cachedText != widget.text) {
+      _cachedText = widget.text;
+      _cachedBlocks = _parseBlocks(widget.text);
+    }
+    final blocks = _cachedBlocks;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -36,11 +76,11 @@ class QuantaMarkdownView extends StatelessWidget {
             ),
           _StreamingBlockShell(
             key: ValueKey('blk_${i}_${blocks[i].runtimeType}'),
-            animate: isStreaming,
+            animate: widget.isStreaming,
             child: _buildBlock(
               context,
               blocks[i],
-              isTail: isStreaming && i == blocks.length - 1,
+              isTail: widget.isStreaming && i == blocks.length - 1,
             ),
           ),
         ],
@@ -63,7 +103,7 @@ class QuantaMarkdownView extends StatelessWidget {
           language: language,
           code: code,
           isStreaming: isTail,
-          onExportCode: onExportCode,
+          onExportCode: widget.onExportCode,
         ),
       _RuleBlock() => Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
@@ -282,11 +322,25 @@ class QuantaMarkdownView extends StatelessWidget {
       );
 
   static final RegExp _inlinePattern = RegExp(
-    r'(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\(https?://[^\s)]+\))',
+    r'(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\(https?://[^\s)]+\)|https?://[^\s<>\[\]()]+|\[\d{1,2}\])',
   );
+
+  static String _trimUrlTrail(String raw) {
+    var end = raw.length;
+    while (end > 0) {
+      final ch = raw[end - 1];
+      if (ch == '.' || ch == ',' || ch == ';' || ch == ':' || ch == '!' || ch == '?' || ch == ')' || ch == ']') {
+        end--;
+      } else {
+        break;
+      }
+    }
+    return raw.substring(0, end);
+  }
 
   TextSpan _parseInline(String line, BuildContext context) {
     final qc = Theme.of(context).extension<QuantaColors>()!;
+    final primary = Theme.of(context).colorScheme.primary;
     final spans = <InlineSpan>[];
     var cursor = 0;
 
@@ -338,19 +392,95 @@ class QuantaMarkdownView extends StatelessWidget {
             ),
           ),
         );
-      } else if (token.startsWith('[')) {
+      } else if (token.startsWith('[') && token.contains('](')) {
         final closeBracket = token.indexOf('](');
         final label = token.substring(1, closeBracket);
+        final url = token.substring(closeBracket + 2, token.length - 1).trim();
+        final openCb = widget.onOpenUrl;
         spans.add(
           TextSpan(
             text: label,
             style: TextStyle(
+              color: primary,
               decoration: TextDecoration.underline,
-              decorationColor: qc.mutedText,
-              fontWeight: FontWeight.w500,
+              decorationColor: primary.withValues(alpha: 0.55),
+              fontWeight: FontWeight.w600,
             ),
+            recognizer: openCb == null
+                ? null
+                : _registerTap(() {
+                    HapticFeedback.selectionClick();
+                    openCb(url, title: label);
+                  }),
           ),
         );
+      } else if (token.startsWith('http://') || token.startsWith('https://')) {
+        final cleanUrl = _trimUrlTrail(token);
+        final trailing = token.substring(cleanUrl.length);
+        final openCb = widget.onOpenUrl;
+        spans.add(
+          TextSpan(
+            text: cleanUrl,
+            style: TextStyle(
+              color: primary,
+              decoration: TextDecoration.underline,
+              decorationColor: primary.withValues(alpha: 0.55),
+              fontWeight: FontWeight.w500,
+            ),
+            recognizer: openCb == null
+                ? null
+                : _registerTap(() {
+                    HapticFeedback.selectionClick();
+                    openCb(cleanUrl);
+                  }),
+          ),
+        );
+        if (trailing.isNotEmpty) {
+          spans.add(TextSpan(text: trailing));
+        }
+      } else if (token.startsWith('[') && token.endsWith(']')) {
+        final num = int.tryParse(token.substring(1, token.length - 1));
+        final src = num != null ? widget.citationSources[num] : null;
+        final openCb = widget.onOpenUrl;
+        if (src != null && openCb != null) {
+          spans.add(
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    openCb(src.url, title: src.title);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: primary.withValues(alpha: 0.13),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: primary.withValues(alpha: 0.35),
+                        width: 0.7,
+                      ),
+                    ),
+                    child: Text(
+                      '$num',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.25,
+                        fontWeight: FontWeight.w700,
+                        color: primary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        } else {
+          spans.add(TextSpan(text: token));
+        }
       }
       cursor = match.end;
     }

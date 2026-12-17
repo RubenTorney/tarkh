@@ -3593,13 +3593,16 @@ private:
         kv_cap_ = std::max(0, std::min(cfg_.max_ctx, 8192));
         if (opts_.kv_binkv_q4) opts_.kv_binkv = true;
         if (opts_.kv_binkv && opts_.kv_sparse_k <= 0) opts_.kv_sparse_k = 256;
-        {
-            const int mf_env = qc::read_mflash_kv_env();
-            const bool mf_req = (mf_env == 1) || (opts_.kv_mflash && !opts_.kv_mflash_disable && mf_env != 0);
-            use_paged_kv_ = (opts_.use_paged_kv || (!opts_.kv_spill_dir.empty() && !mf_req)) &&
+        // TARKH-MFlashKV-Edge takes priority over legacy PagedKV unless --no-kv-mflash or explicit use_paged_kv is set.
+        // Passing --kv-spill-dir supplies MFlashKV's fast app-private spill directory instead of disabling MFlashKV!
+        use_paged_kv_ = false;
+        if (!opts_.use_paged_kv) {
+            init_mflash_kv_if_enabled();
+        }
+        if (!use_mflash_kv_) {
+            use_paged_kv_ = (opts_.use_paged_kv || !opts_.kv_spill_dir.empty()) &&
                             (cfg_.head_dim % 32 == 0);
         }
-        init_mflash_kv_if_enabled();
         if (use_paged_kv_) {
             k_cache_.clear();
             v_cache_.clear();
@@ -9276,16 +9279,16 @@ private:
         vk_tarkh_active_ = false;
         vk_gpu_name_.clear();
         const std::string mode = normalize_compute_mode(opts_.compute_mode);
-        // Empirical S24 Ultra roofline audit: MiniCPM5 Hybrid Vulkan copies +239% extra staging DRAM
-        // (+9.68 GB/chunk) for only +6% speedup while heating both CPU+GPU simultaneously. Keep "auto"
-        // on cool pure-CPU B=512 (71.5 tok/s, 0 W GPU); allow explicit --compute-mode hybrid opt-in.
-        if (mode != "hybrid") {
+        // Tarkh v2.2.1: With MFlashKV-Edge (10 MiB KV RAM) + TVQ DP4A+SplitN + release_prefill_stage()
+        // + unlocked wq/sh_exp GPU prefill, Hybrid Vulkan boosts MiniCPM5 prefill substantially on
+        // Adreno UMA SoCs with zero decode regression (0 majflt); --compute-mode cpu forces CPU-only.
+        if (mode == "cpu") {
             if (vk_.available()) vk_.shutdown();
             return;
         }
         if (vk_.init(/*create_compute_pipelines=*/true, opts_.vk_fp32)) {
             vk_gpu_name_ = vk_.device_name();
-            if (vk_.tarkh_ready()) {
+            if (vk_.tarkh_ready() && (mode == "hybrid" || vk_.has_host_cached_uma())) {
                 vk_tarkh_active_ = true;
             } else {
                 vk_.shutdown();
@@ -9474,8 +9477,10 @@ private:
 
         // Tarkh-Turbo v16.3: Single-barrier Fused QKV + in-thread Q/Gate deinterleave for TarkhVQ!
         // Saves 56 thread barriers/rd + keeps quantized A8 input L1D-hot across Q, K, V!
+        // For prefill (B >= 32) when Vulkan GPU prefill is attached, let f_wq (N=8192 gated!) use Adreno SplitN GPU!
         const bool can_fuse_qkv =
             pool_ && pool_->n_threads() > 1 &&
+            !(B >= 32 && ly.f_wq.vk_prefill) &&
             ly.f_wq.kind == qc::tarkh::StorageKind::TarkhVQ &&
             ly.f_wk.kind == qc::tarkh::StorageKind::TarkhVQ &&
             ly.f_wv.kind == qc::tarkh::StorageKind::TarkhVQ &&
@@ -9550,15 +9555,22 @@ private:
                 const int q_full_dim = 2 * q_dim;
                 for (int t = 0; t < B; ++t) tarkh_ys_tmp_[static_cast<size_t>(t)] = tarkh_q_full_b_.data() + static_cast<size_t>(t) * q_full_dim;
                 tarkh_proj_batch(ly.f_wq, tarkh_xs_tmp_.data(), B, tarkh_ys_tmp_.data(), /*reuse_cache=*/true);
-                for (int t = 0; t < B; ++t) {
-                    const float * qf_t = tarkh_q_full_b_.data() + static_cast<size_t>(t) * q_full_dim;
-                    float * q_t = bq_.data() + static_cast<size_t>(t) * q_dim;
-                    float * g_t = bgate_.data() + static_cast<size_t>(t) * q_dim;
-                    for (int h = 0; h < NH; ++h) {
-                        const float * src = qf_t + static_cast<size_t>(h) * static_cast<size_t>(2 * HD);
-                        std::memcpy(q_t + static_cast<size_t>(h) * HD, src,      static_cast<size_t>(HD) * sizeof(float));
-                        std::memcpy(g_t + static_cast<size_t>(h) * HD, src + HD, static_cast<size_t>(HD) * sizeof(float));
+                auto deint_q = [&](int t0, int t1) {
+                    for (int t = t0; t < t1; ++t) {
+                        const float * qf_t = tarkh_q_full_b_.data() + static_cast<size_t>(t) * q_full_dim;
+                        float * q_t = bq_.data() + static_cast<size_t>(t) * q_dim;
+                        float * g_t = bgate_.data() + static_cast<size_t>(t) * q_dim;
+                        for (int h = 0; h < NH; ++h) {
+                            const float * src = qf_t + static_cast<size_t>(h) * static_cast<size_t>(2 * HD);
+                            std::memcpy(q_t + static_cast<size_t>(h) * HD, src,      static_cast<size_t>(HD) * sizeof(float));
+                            std::memcpy(g_t + static_cast<size_t>(h) * HD, src + HD, static_cast<size_t>(HD) * sizeof(float));
+                        }
                     }
+                };
+                if (B >= 16 && pool_ && pool_->n_threads() > 1) {
+                    pool_->parallel_steal(B, 4, deint_q);
+                } else {
+                    deint_q(0, B);
                 }
             } else {
                 for (int t = 0; t < B; ++t) tarkh_ys_tmp_[static_cast<size_t>(t)] = bq_.data() + static_cast<size_t>(t) * q_dim;
@@ -10097,8 +10109,10 @@ private:
         }
 
         // 4) Fused Shared Expert + Deduplicated Batched Routed Experts (Tarkh-Turbo v16:
-        //    shared expert runs concurrently as item 0 inside the SAME parallel_steal barrier -> kills 81 barriers/rd!)
-        const bool fuse_shexp = ly.f_has_shexp && pool_ && pool_->n_threads() > 1 && n_act >= 2;
+        //    for small decode/verify batches (B < 32), shared expert runs concurrently as item 0 inside
+        //    the SAME parallel_steal barrier -> kills 81 barriers/rd! For prefill (B >= 32), run shared
+        //    expert multi-threaded / GPU-accelerated BEFORE MoE so 1 CPU thread never straggles 10x behind!)
+        const bool fuse_shexp = ly.f_has_shexp && pool_ && pool_->n_threads() > 1 && n_act >= 2 && B < 32;
         if (!ly.f_has_shexp) {
             std::memset(out_b, 0, static_cast<size_t>(B) * static_cast<size_t>(H) * sizeof(float));
         }
@@ -10130,22 +10144,38 @@ private:
             else                        ly.f_sh_gate.matmul_batch_f32(st.xs.data(), B, st.yg.data(), inner_pool);
             if (ly.f_sh_up.uses_a8())   ly.f_sh_up.matmul_batch_preq(tarkh_a8_batch_cache_[sh_u_idx].xqs.data(), st.xs.data(), B, st.yu.data(), inner_pool);
             else                        ly.f_sh_up.matmul_batch_f32(st.xs.data(), B, st.yu.data(), inner_pool);
-            for (int t = 0; t < B; ++t) {
-                silu_mul_vec(st.smid.data() + static_cast<size_t>(t) * SI,
-                             st.sg.data()   + static_cast<size_t>(t) * SI,
-                             st.su.data()   + static_cast<size_t>(t) * SI, SI);
-            }
             if (ly.f_sh_down.uses_a8()) {
                 st.m_xqs.resize(static_cast<size_t>(B));
                 const bool need_2d = ly.f_sh_down.needs_tvq2d();
                 const bool need_hbcq = ly.f_sh_down.needs_hbcq();
-                for (int t = 0; t < B; ++t) {
-                    qc::tarkh::quantize_a8_tvq(st.mxs[static_cast<size_t>(t)], SI, ly.f_sh_down.rot_in,
-                                              ly.f_sh_down.sign_in_bits, ly.f_sh_down.perm_in_ptr,
-                                              ly.f_sh_down.perm_in_is_u16, need_2d, st.m_xqs[static_cast<size_t>(t)], need_hbcq);
+                // Bind explicit local pointers to main thread's TLS buffers (C++ [&] does NOT capture static thread_local!).
+                float * const smid_base = st.smid.data();
+                const float * const sg_base = st.sg.data();
+                const float * const su_base = st.su.data();
+                const float * const * const mxs_base = st.mxs.data();
+                qc::tarkh::QuantInputA8 * const mxq_base = st.m_xqs.data();
+                auto act_q_sh = [&](int t0, int t1) {
+                    for (int t = t0; t < t1; ++t) {
+                        silu_mul_vec(smid_base + static_cast<size_t>(t) * SI,
+                                     sg_base   + static_cast<size_t>(t) * SI,
+                                     su_base   + static_cast<size_t>(t) * SI, SI);
+                        qc::tarkh::quantize_a8_tvq(mxs_base[static_cast<size_t>(t)], SI, ly.f_sh_down.rot_in,
+                                                  ly.f_sh_down.sign_in_bits, ly.f_sh_down.perm_in_ptr,
+                                                  ly.f_sh_down.perm_in_is_u16, need_2d, mxq_base[static_cast<size_t>(t)], need_hbcq);
+                    }
+                };
+                if (B >= 16 && inner_pool && inner_pool->n_threads() > 1) {
+                    inner_pool->parallel_steal(B, 4, act_q_sh);
+                } else {
+                    act_q_sh(0, B);
                 }
                 ly.f_sh_down.matmul_batch_preq(st.m_xqs.data(), st.mxs.data(), B, st.yo.data(), inner_pool);
             } else {
+                for (int t = 0; t < B; ++t) {
+                    silu_mul_vec(st.smid.data() + static_cast<size_t>(t) * SI,
+                                 st.sg.data()   + static_cast<size_t>(t) * SI,
+                                 st.su.data()   + static_cast<size_t>(t) * SI, SI);
+                }
                 ly.f_sh_down.matmul_batch_f32(st.mxs.data(), B, st.yo.data(), inner_pool);
             }
         };
@@ -10324,7 +10354,7 @@ private:
                 for (int ai = 0; ai < n_act; ++ai) {
                     const int eid = active[static_cast<size_t>(ai)];
                     const int nt = b_exp_off_[static_cast<size_t>(eid + 1)] - b_exp_off_[static_cast<size_t>(eid)];
-                    if (nt < 12) continue;
+                    if (nt < 8) continue;
                     if (qpool_active) {
                         // Quanta Pool: route ONLY HOT RssAnon-resident experts to Vulkan GPU (zero faults!),
                         // keeping ALL COLD experts on CPU workers for parallel zero-pollution ::pread()!

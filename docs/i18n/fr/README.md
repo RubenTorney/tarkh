@@ -43,6 +43,47 @@
 
 ---
 
+## Nouveautés majeures de Tarkh v2.2.1 (Boost MoE complet, MiniCPM5 Adreno 750, Studio Documents, Navigateur intégré & Garde Thermique Laptop)
+
+- **Mise en avant MiniCPM5-15B-A2.5B (`3,75×` en chat FR, `163,0 t/s` en prefill hybride, pics à `93,6 t/s` sur Galaxy S24 Ultra, contexte `131K`)** : L'activation automatique de `MFlashKV-Edge`, le réglage spéculatif `Tree-4 k=3`, le pré-empaquetage `i8mm` jusqu'à `B<=512` et le **prefill hybride Vulkan Adreno 750** sans aucun flag transforment `MiniCPM5-15B-A2.5B` en modèle ultra-fluide à `131K` de contexte : **`34,7 t/s` soutenus (`93,6 t/s` en pic) en chat FR** (`9,3 -> 34,7 t/s`), **`39,3 t/s` soutenus (`83,9 t/s` en pic) en code EN**, **`38,5 t/s` (`97×` moins de défauts de page) en édition de code**, **`163,0 t/s` sur un prefill `1,56K`** et **`154,8 t/s` soutenus sur `4,65K`** (`0` défaut de page majeur, parité `0-ULP` bit-exacte vs CPU). **`Inkling-2-Mini`** progresse aussi à **`21,1 t/s` en code EN** et **`16,7 t/s` en chat FR (`+39 %`)**.
+- **Studio Documents natif (Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx` 16:9, PDF, Markdown, CSV)** : Prévisualisation en direct et export OOXML binaire en un geste dans **Tarkh Mobile**, **Tarkh Desktop** et la **PWA Web embarquée** (zéro cloud, zéro dépendance externe).
+- **Sources cliquables et navigateur Web intégré** : Chaque réponse Recherche Web ou Deep Research affiche des puces `[1]` cliquables et une barre de sources qui ouvrent les pages directement dans le lecteur intégré de Tarkh sans quitter l'application.
+- **Verrou de langue strict (16 langues) et dictée vocale continue** : Les réponses restent verrouillées dans la langue choisie (même à partir de sources Web anglaises) sur les 16 langues et sur tous les clients ; la dictée vocale Android continue d'écouter au-delà des pauses naturelles jusqu'à l'appui sur Stop.
+- **Garde Thermique et Fréquence Laptop sans root (`Éco / Équilibré / Max`)** : Détection automatique des PC portables dans `quanta_core` et `tarkh_desktop`, régulation RAII (`intel_pstate`, `cpufreq`, DBus `powerprofilesctl`) et réduction dynamique des cœurs en cas de chauffe prolongée.
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="../../assets/screenshots/mobile-v221-sources-fr.png" width="100%" alt="Tarkh v2.2.1 MiniCPM5 et sources cliquables sur S24 Ultra" /><br/>
+      <sub><b>MiniCPM5 + Sources cliquables</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="../../assets/screenshots/mobile-v221-inapp-browser.png" width="100%" alt="Tarkh v2.2.1 Navigateur Web intégré sur S24 Ultra" /><br/>
+      <sub><b>Navigateur Web intégré</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="../../assets/screenshots/mobile-v221-studio-excel.png" width="100%" alt="Tarkh v2.2.1 Studio Documents Excel sur S24 Ultra" /><br/>
+      <sub><b>Studio Documents (.xlsx)</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="../../assets/screenshots/mobile-v221-studio-pptx.png" width="100%" alt="Tarkh v2.2.1 Studio Documents PowerPoint 16:9 sur S24 Ultra" /><br/>
+      <sub><b>Studio Documents (.pptx 16:9)</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="../../assets/screenshots/desktop-v221-studio-pptx.png" width="100%" alt="Tarkh Desktop v2.2.1 Studio Documents 16:9" /><br/>
+      <sub><b>Tarkh Desktop Studio Documents (.docx / .xlsx / .pptx)</b></sub>
+    </td>
+    <td align="center" colspan="2">
+      <img src="../../assets/screenshots/desktop-v221-laptop-guard.png" width="100%" alt="Tarkh Desktop v2.2.1 Garde Thermique Laptop sans root" /><br/>
+      <sub><b>Tarkh Desktop Garde Thermique Laptop</b></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## Nouveautés majeures de Tarkh v2.0
 
 - **Format natif autonome `.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)** : Fichiers uniques embarquant poids vectoriels pré-empaquetés (`TVQ2 / TVQ2.5 / TVQ3 / TVQ4`), embeddings `INT8`, normes & routeurs exacts `BF16/FP32`, tokenizer et configuration. Noyaux natifs `NEON / SDOT / i8mm` (ARM64), **Prefill Hybride Vulkan 1.1 DP4A sur Adreno 750** et `AVX2` (x86-64) vérifiés à parité `0-ULP`, avec **`0 %` de pruning d'experts** et **vocabulaire complet exact**. Voir [`docs/TARKH-FORMAT.md`](../../TARKH-FORMAT.md).

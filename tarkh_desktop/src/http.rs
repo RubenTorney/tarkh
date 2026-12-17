@@ -294,6 +294,7 @@ pub fn proxy_stream(
     let addr = format!("{}:{}", parsed.host, parsed.port);
     let t0 = Instant::now();
     let mut upstream = connect_with_timeout(&addr, DEFAULT_CONNECT_TIMEOUT)?;
+    client.set_nodelay(true).ok();
     upstream.set_nodelay(true).ok();
     upstream.set_read_timeout(Some(proxy_read_timeout_for_path(req_path))).ok();
     upstream.set_write_timeout(Some(DEFAULT_WRITE_TIMEOUT)).ok();

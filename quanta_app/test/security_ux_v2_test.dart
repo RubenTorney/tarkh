@@ -544,11 +544,14 @@ void main() {
       expect(tplKwargs['think'], isFalse);
       expect(tplKwargs['effort'], 'none');
       final sentMsgs = contBody['messages'] as List;
-      // Must contain ONLY [user, assistant] — NO injected fake user turn!
-      expect(sentMsgs.length, 2);
-      expect((sentMsgs[0] as Map)['role'], 'user');
-      expect((sentMsgs[1] as Map)['role'], 'assistant');
-      expect((sentMsgs[1] as Map)['content'], 'Part one of the answer');
+      // Must contain ONLY [system (language lock), user, assistant] — NO injected fake user turn!
+      final nonSystemMsgs = sentMsgs
+          .where((m) => (m as Map)['role'] != 'system')
+          .toList();
+      expect(nonSystemMsgs.length, 2);
+      expect((nonSystemMsgs[0] as Map)['role'], 'user');
+      expect((nonSystemMsgs[1] as Map)['role'], 'assistant');
+      expect((nonSystemMsgs[1] as Map)['content'], 'Part one of the answer');
     },
   );
 

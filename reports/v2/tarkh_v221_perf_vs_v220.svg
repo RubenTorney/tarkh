@@ -1,0 +1,239 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1024" viewBox="0 0 1600 1024">
+  <defs>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#E4E4E7" stroke-width="1" opacity="0.45"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <filter id="softShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.04"/>
+    </filter>
+  </defs>
+  <style>
+    .sans { font-family: 'Inter', 'SF Pro Display', 'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif; }
+    .mono { font-family: 'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', monospace; }
+  </style>
+
+  <!-- Architectural Light Background -->
+  <rect width="1600" height="1024" fill="#F7F8FA"/>
+  <rect width="1600" height="1024" fill="url(#grid)"/>
+
+  <!-- Header -->
+  <g transform="translate(64,44)" filter="url(#softShadow)">
+    <rect width="60" height="60" rx="14" fill="#09090B" stroke="#27272A" stroke-width="1.2"/>
+    <path d="M 14.4 17.4 H 45.6 V 24.6 H 33.6 V 45.6 H 26.4 V 24.6 H 14.4 Z" fill="#FAFAFA"/>
+  </g>
+  <rect x="142" y="44" width="500" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="161" cy="58" r="4.5" fill="#2D6A4F"/>
+  <text x="174" y="62.5" class="mono" font-size="12.5" font-weight="600" fill="#18181B">Galaxy S24 Ultra · 131K MFlashKV · 0-ULP lossless · auto</text>
+
+  <text x="142" y="118" class="sans" font-size="35" font-weight="800" letter-spacing="-1.0" fill="#111111">Tarkh v2.2.0 → v2.2.1: All 3 Edge MoE Champions</text>
+  <text x="142" y="148" class="sans" font-size="17" fill="#52525B">Hybrid Adreno 750 prefill, Tree-4 &amp; SyncVocab auto-tuning, plus Document Studio &amp; In-App Browser.</text>
+
+  <!-- Legend Box -->
+  <rect x="1146" y="44" width="390" height="96" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#softShadow)"/>
+  <rect x="1170" y="65" width="18" height="10" rx="3" fill="#D4D4D8"/>
+  <text x="1198" y="75" class="mono" font-size="12.5" font-weight="600" fill="#52525B">Tarkh v2.2.0 baseline (tok/s)</text>
+  <rect x="1170" y="92" width="18" height="10" rx="3" fill="#111111"/>
+  <text x="1198" y="102" class="mono" font-size="12.5" font-weight="700" fill="#111111">Tarkh v2.2.1 (zero-opt-in defaults)</text>
+  <circle cx="1179" cy="122" r="4" fill="#2D6A4F"/>
+  <text x="1198" y="126" class="mono" font-size="11.5" font-weight="600" fill="#2D6A4F">Measured cold 25–29 °C · cpu7 3.40 GHz</text>
+
+  <!-- LEFT CARD: MiniCPM5-15B-A2.5B Hero -->
+  <g transform="translate(64,176)">
+    <rect width="720" height="534" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <text x="32" y="46" class="sans" font-size="25" font-weight="800" letter-spacing="-0.6" fill="#111111">MiniCPM5-15B-A2.5B</text>
+    <text x="32" y="71" class="mono" font-size="12.5" fill="#71717A">4.04 GiB · 160E top-16 · Tree-4 + Adreno 750 Hybrid</text>
+
+    <text x="688" y="46" text-anchor="end" class="sans" font-size="33" font-weight="800" letter-spacing="-1" fill="#111111">93.6 t/s</text>
+    <rect x="498" y="56" width="190" height="26" rx="13" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="593" y="73" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#2D6A4F">3.75× decode · 9.7× pp</text>
+
+    <line x1="32" y1="96" x2="688" y2="96" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="36" y="118" class="mono" font-size="11.5" font-weight="700" fill="#71717A">WORKLOAD (131K)</text>
+    <text x="176" y="118" class="mono" font-size="11.5" font-weight="700" fill="#71717A">SUSTAINED DECODE (TOK/S · SCALE 0–46)</text>
+    <text x="684" y="118" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#71717A">GAIN</text>
+
+  <text x="36" y="154" class="sans" font-size="14.5" font-weight="700" fill="#18181B">FR Chat</text>
+  <text x="36" y="173" class="mono" font-size="11" fill="#71717A">131K · kv 14.1 MiB</text>
+  <rect x="176" y="140" width="63.7" height="15" rx="4" fill="#D4D4D8"/>
+  <text x="247.7" y="152" class="mono" font-size="12.5" font-weight="500" fill="#71717A">9.3</text>
+  <rect x="176" y="161" width="237.6" height="22" rx="5" fill="#111111"/>
+  <text x="421.6" y="177" class="mono" font-size="14.5" font-weight="800" fill="#111111">34.7</text>
+  <text x="580" y="177" text-anchor="end" class="mono" font-size="11.5" fill="#71717A">pk 93.6</text>
+  <rect x="596" y="149" width="88" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.4"/>
+  <text x="640" y="167" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#2D6A4F">3.75×</text>
+
+  <rect x="24" y="200" width="672" height="72" rx="10" fill="#FAFAFB"/>
+  <text x="36" y="230" class="sans" font-size="14.5" font-weight="700" fill="#18181B">EN Code</text>
+  <text x="36" y="249" class="mono" font-size="11" fill="#71717A">131K · Tree-4 k=3</text>
+  <rect x="176" y="216" width="193.8" height="15" rx="4" fill="#D4D4D8"/>
+  <text x="377.8" y="228" class="mono" font-size="12.5" font-weight="500" fill="#71717A">28.3</text>
+  <rect x="176" y="237" width="269.1" height="22" rx="5" fill="#111111"/>
+  <text x="453.1" y="253" class="mono" font-size="14.5" font-weight="800" fill="#111111">39.3</text>
+  <text x="580" y="253" text-anchor="end" class="mono" font-size="11.5" fill="#71717A">pk 83.9</text>
+  <rect x="596" y="225" width="88" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.4"/>
+  <text x="640" y="243" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#2D6A4F">+39.1%</text>
+
+  <text x="36" y="306" class="sans" font-size="14.5" font-weight="700" fill="#18181B">Code Edit</text>
+  <text x="36" y="325" class="mono" font-size="11" fill="#71717A">majflt 8757 → 90</text>
+  <rect x="176" y="292" width="92.4" height="15" rx="4" fill="#D4D4D8"/>
+  <text x="276.4" y="304" class="mono" font-size="12.5" font-weight="500" fill="#71717A">13.5</text>
+  <rect x="176" y="313" width="263.6" height="22" rx="5" fill="#111111"/>
+  <text x="447.6" y="329" class="mono" font-size="14.5" font-weight="800" fill="#111111">38.5</text>
+  <text x="580" y="329" text-anchor="end" class="mono" font-size="11.5" fill="#71717A">pk 70.6</text>
+  <rect x="596" y="301" width="88" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.4"/>
+  <text x="640" y="319" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#2D6A4F">2.86×</text>
+
+
+    <line x1="32" y1="364" x2="688" y2="364" stroke="#E4E4E7" stroke-width="1" stroke-dasharray="4 4"/>
+    <text x="36" y="384" class="mono" font-size="11.5" font-weight="700" fill="#71717A">HYBRID GPU PREFILL</text>
+    <text x="176" y="384" class="mono" font-size="11.5" font-weight="700" fill="#71717A">ADRENO 750 VULKAN + i8mm (TOK/S · SCALE 0–180)</text>
+    <text x="684" y="384" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#71717A">GAIN</text>
+
+  <rect x="24" y="388" width="672" height="72" rx="10" fill="#FAFAFB"/>
+  <text x="36" y="418" class="sans" font-size="14.5" font-weight="700" fill="#18181B">1.56K Prompt</text>
+  <text x="36" y="437" class="mono" font-size="11" fill="#71717A">4.65K: 154.8 t/s</text>
+  <rect x="176" y="404" width="207.5" height="15" rx="4" fill="#D4D4D8"/>
+  <text x="391.5" y="416" class="mono" font-size="12.5" font-weight="500" fill="#71717A">135.8</text>
+  <rect x="176" y="425" width="249.0" height="22" rx="5" fill="#18181B"/>
+  <text x="433.0" y="441" class="mono" font-size="14.5" font-weight="800" fill="#111111">163.0</text>
+  <text x="580" y="441" text-anchor="end" class="mono" font-size="11" fill="#71717A">0-ULP GPU</text>
+  <rect x="596" y="413" width="88" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.4"/>
+  <text x="640" y="431" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#2D6A4F">+20.1%</text>
+
+
+    <rect x="28" y="476" width="664" height="40" rx="10" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="44" y="500.5" class="mono" font-size="12" font-weight="600" fill="#27272A">FR Chat prefill jumped 12.5 → 121.3 tok/s (9.7×) · KV RAM stays 14.1 MiB at 131K</text>
+  </g>
+
+  <!-- RIGHT CARD: Qwen4-35B-A3B + Inkling-2-Mini -->
+  <g transform="translate(816,176)">
+    <rect width="720" height="534" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+
+    <!-- Qwen4-35B-A3B Section -->
+    <text x="32" y="42" class="sans" font-size="22" font-weight="800" letter-spacing="-0.6" fill="#111111">Qwen4-35B-A3B</text>
+    <text x="32" y="63" class="mono" font-size="12" fill="#71717A">7.96 GiB · 35B MoE on 12 GB phone · MFlashKV auto</text>
+    <rect x="514" y="28" width="174" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="601" y="46.5" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#2D6A4F">2.70× pp · 69.3 pk</text>
+
+    <line x1="32" y1="76" x2="688" y2="76" stroke="#E4E4E7" stroke-width="1"/>
+
+  <text x="36" y="112" class="sans" font-size="14.5" font-weight="700" fill="#18181B">EN Code 131K</text>
+  <text x="36" y="131" class="mono" font-size="11" fill="#71717A">Decode · majflt=0</text>
+  <rect x="176" y="98" width="174.6" height="15" rx="4" fill="#D4D4D8"/>
+  <text x="358.6" y="110" class="mono" font-size="12.5" font-weight="500" fill="#71717A">25.5</text>
+  <rect x="176" y="119" width="203.4" height="22" rx="5" fill="#111111"/>
+  <text x="387.4" y="135" class="mono" font-size="14.5" font-weight="800" fill="#111111">29.7</text>
+  <text x="580" y="135" text-anchor="end" class="mono" font-size="11.5" fill="#71717A">pk 69.3</text>
+  <rect x="596" y="107" width="88" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.4"/>
+  <text x="640" y="125" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#2D6A4F">+16.4%</text>
+
+  <rect x="24" y="158" width="672" height="72" rx="10" fill="#FAFAFB"/>
+  <text x="36" y="188" class="sans" font-size="14.5" font-weight="700" fill="#18181B">Prefill 131K</text>
+  <text x="36" y="207" class="mono" font-size="11" fill="#71717A">MFlashKV · Adreno</text>
+  <rect x="176" y="174" width="53.9" height="15" rx="4" fill="#D4D4D8"/>
+  <text x="237.9" y="186" class="mono" font-size="12.5" font-weight="500" fill="#71717A">35.3</text>
+  <rect x="176" y="195" width="145.9" height="22" rx="5" fill="#18181B"/>
+  <text x="329.9" y="211" class="mono" font-size="14.5" font-weight="800" fill="#111111">95.5</text>
+  <text x="580" y="211" text-anchor="end" class="mono" font-size="11" fill="#71717A">0.5K: 48.8 tg</text>
+  <rect x="596" y="183" width="88" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.4"/>
+  <text x="640" y="201" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#2D6A4F">2.70×</text>
+
+
+    <!-- Divider between Qwen4 and Inkling-2-Mini -->
+    <line x1="32" y1="246" x2="688" y2="246" stroke="#E4E4E7" stroke-width="1.5"/>
+
+    <!-- Inkling-2-Mini Section -->
+    <text x="32" y="278" class="sans" font-size="22" font-weight="800" letter-spacing="-0.6" fill="#111111">Inkling-2-Mini</text>
+    <text x="32" y="299" class="mono" font-size="12" fill="#71717A">5.79 GiB · 128E top-8 × 3 loops · k=7 + SyncVocab</text>
+    <rect x="514" y="264" width="174" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="601" y="282.5" text-anchor="middle" class="mono" font-size="11.5" font-weight="700" fill="#2D6A4F">+39% FR · 2.31× pp</text>
+
+    <line x1="32" y1="312" x2="688" y2="312" stroke="#E4E4E7" stroke-width="1"/>
+
+  <text x="36" y="346" class="sans" font-size="14.5" font-weight="700" fill="#18181B">EN Code</text>
+  <text x="36" y="365" class="mono" font-size="11" fill="#71717A">Decode · k=7 + SAM</text>
+  <rect x="176" y="332" width="117.8" height="15" rx="4" fill="#D4D4D8"/>
+  <text x="301.8" y="344" class="mono" font-size="12.5" font-weight="500" fill="#71717A">17.2</text>
+  <rect x="176" y="353" width="144.5" height="22" rx="5" fill="#111111"/>
+  <text x="328.5" y="369" class="mono" font-size="14.5" font-weight="800" fill="#111111">21.1</text>
+  <text x="580" y="369" text-anchor="end" class="mono" font-size="11.5" fill="#71717A">pk 32.6</text>
+  <rect x="596" y="341" width="88" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.4"/>
+  <text x="640" y="359" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#2D6A4F">+22.5%</text>
+
+  <rect x="24" y="390" width="672" height="72" rx="10" fill="#FAFAFB"/>
+  <text x="36" y="420" class="sans" font-size="14.5" font-weight="700" fill="#18181B">FR Chat</text>
+  <text x="36" y="439" class="mono" font-size="11" fill="#71717A">acc 38% → 64%</text>
+  <rect x="176" y="406" width="82.2" height="15" rx="4" fill="#D4D4D8"/>
+  <text x="266.2" y="418" class="mono" font-size="12.5" font-weight="500" fill="#71717A">12.0</text>
+  <rect x="176" y="427" width="114.4" height="22" rx="5" fill="#111111"/>
+  <text x="298.4" y="443" class="mono" font-size="14.5" font-weight="800" fill="#111111">16.7</text>
+  <text x="580" y="443" text-anchor="end" class="mono" font-size="11.5" fill="#71717A">pk 33.9</text>
+  <rect x="596" y="415" width="88" height="28" rx="14" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.4"/>
+  <text x="640" y="433" text-anchor="middle" class="mono" font-size="12.5" font-weight="700" fill="#2D6A4F">+39.4%</text>
+
+
+    <rect x="28" y="476" width="664" height="40" rx="10" fill="#F7F8FA" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="44" y="500.5" class="mono" font-size="12" font-weight="600" fill="#27272A">Inkling-2-Mini prefill: 25.5 → 59.0 tok/s (2.31×) · Qwen4 0.5K–256K up to 48.8 tok/s</text>
+  </g>
+
+  <!-- Section Title for Features -->
+  <text x="64" y="754" class="mono" font-size="13" font-weight="700" letter-spacing="0.8" fill="#52525B">NEW IN TARKH v2.2.1 · CROSS-PLATFORM (ANDROID · DESKTOP · WEB PWA)</text>
+
+  <!-- 4 Feature Cards -->
+  <g transform="translate(64,776)">
+    <rect width="352" height="178" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <rect x="20" y="18" width="36" height="24" rx="7" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="38" y="34.5" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#111111">01</text>
+    <rect x="172" y="18" width="160" height="24" rx="12" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="252" y="34" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#2D6A4F">DOCX · XLSX · PPTX</text>
+    <text x="20" y="75" class="sans" font-size="18.5" font-weight="800" letter-spacing="-0.4" fill="#111111">Document Studio</text>
+    <text x="20" y="102" class="sans" font-size="13.5" font-weight="500" fill="#3F3F46">Native preview &amp; export of Word, Excel,</text>
+    <text x="20" y="123" class="sans" font-size="13.5" font-weight="400" fill="#71717A">16:9 PowerPoint, PDF &amp; Markdown.</text>
+    <line x1="20" y1="142" x2="332" y2="142" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="20" y="162" class="mono" font-size="11" font-weight="600" fill="#71717A">Android · Desktop · Web PWA</text>
+  </g>
+  <g transform="translate(437,776)">
+    <rect width="352" height="178" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <rect x="20" y="18" width="36" height="24" rx="7" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="38" y="34.5" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#111111">02</text>
+    <rect x="172" y="18" width="160" height="24" rx="12" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="252" y="34" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#2D6A4F">IN-APP BROWSER</text>
+    <text x="20" y="75" class="sans" font-size="18.5" font-weight="800" letter-spacing="-0.4" fill="#111111">Clickable Sources</text>
+    <text x="20" y="102" class="sans" font-size="13.5" font-weight="500" fill="#3F3F46">Tap [1] web citations to open &amp; read</text>
+    <text x="20" y="123" class="sans" font-size="13.5" font-weight="400" fill="#71717A">live articles without leaving Tarkh.</text>
+    <line x1="20" y1="142" x2="332" y2="142" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="20" y="162" class="mono" font-size="11" font-weight="600" fill="#71717A">Monochrome WebView · RAM safe</text>
+  </g>
+  <g transform="translate(810,776)">
+    <rect width="352" height="178" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <rect x="20" y="18" width="36" height="24" rx="7" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="38" y="34.5" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#111111">03</text>
+    <rect x="172" y="18" width="160" height="24" rx="12" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="252" y="34" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#2D6A4F">16 LANGUAGES</text>
+    <text x="20" y="75" class="sans" font-size="18.5" font-weight="800" letter-spacing="-0.4" fill="#111111">Lang Lock &amp; Voice</text>
+    <text x="20" y="102" class="sans" font-size="13.5" font-weight="500" fill="#3F3F46">Strict system language guard plus</text>
+    <text x="20" y="123" class="sans" font-size="13.5" font-weight="400" fill="#71717A">continuous manual-stop dictation.</text>
+    <line x1="20" y1="142" x2="332" y2="142" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="20" y="162" class="mono" font-size="11" font-weight="600" fill="#71717A">16 locales · Auto-waterfall STT</text>
+  </g>
+  <g transform="translate(1183,776)">
+    <rect width="352" height="178" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <rect x="20" y="18" width="36" height="24" rx="7" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="38" y="34.5" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#111111">04</text>
+    <rect x="172" y="18" width="160" height="24" rx="12" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="252" y="34" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#2D6A4F">ZERO-ROOT GUARD</text>
+    <text x="20" y="75" class="sans" font-size="18.5" font-weight="800" letter-spacing="-0.4" fill="#111111">Laptop Thermal Guard</text>
+    <text x="20" y="102" class="sans" font-size="13.5" font-weight="500" fill="#3F3F46">Adaptive CPU clock &amp; C-state pacing</text>
+    <text x="20" y="123" class="sans" font-size="13.5" font-weight="400" fill="#71717A">keeps thin laptops cool &amp; silent.</text>
+    <line x1="20" y1="142" x2="332" y2="142" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="20" y="162" class="mono" font-size="11" font-weight="600" fill="#71717A">Zero-root DBus · EPP · C-state</text>
+  </g>
+
+  <!-- Footer -->
+  <line x1="64" y1="976" x2="1536" y2="976" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="64" y="1004" class="mono" font-size="13.5" font-weight="600" fill="#18181B">Ruben Torney · github.com/RubenTorney/tarkh · huggingface.co/RTorney</text>
+  <text x="1536" y="1004" text-anchor="end" class="mono" font-size="13" fill="#71717A">Android ARM64 · iOS (.ipa) · macOS Apple Silicon · Raspberry Pi 5 · Linux x86_64</text>
+</svg>

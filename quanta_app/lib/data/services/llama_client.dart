@@ -265,6 +265,7 @@ Map<String, dynamic> buildChatRequest({
   bool disableThink = false,
   bool continueFinalMessage = false,
   int? maxTokensOverride,
+  bool enforceResponseLanguage = false,
 }) {
   final effectiveMaxTokens = maxTokensOverride ?? settings.maxTokens;
   if (!settings.temperature.isFinite ||
@@ -291,6 +292,13 @@ Map<String, dynamic> buildChatRequest({
     );
   }
 
+  final customSystem = settings.systemPrompt.trim();
+  final effectiveSystem = enforceResponseLanguage
+      ? (customSystem.isEmpty
+            ? settings.language.responseLanguageDirective
+            : '$customSystem\n\n${settings.language.responseLanguageDirective}')
+      : customSystem;
+
   final List<Map<String, dynamic>> messagesPayload;
   if (continueFinalMessage) {
     if (history.isEmpty || history.last['role'] != 'assistant') {
@@ -302,8 +310,8 @@ Map<String, dynamic> buildChatRequest({
       );
     }
     messagesPayload = [
-      if (settings.systemPrompt.trim().isNotEmpty)
-        {'role': 'system', 'content': settings.systemPrompt.trim()},
+      if (effectiveSystem.isNotEmpty)
+        {'role': 'system', 'content': effectiveSystem},
       ...history,
     ];
   } else {
@@ -354,8 +362,8 @@ Map<String, dynamic> buildChatRequest({
     }
 
     messagesPayload = [
-      if (settings.systemPrompt.trim().isNotEmpty)
-        {'role': 'system', 'content': settings.systemPrompt.trim()},
+      if (effectiveSystem.isNotEmpty)
+        {'role': 'system', 'content': effectiveSystem},
       ...history,
       {
         'role': 'user',
@@ -481,14 +489,18 @@ Map<String, dynamic> prepareInklingTextChat(
   };
 }
 
+final RegExp _closedThinkTagPattern = RegExp(r'<think>([\s\S]*?)</think>');
+
 ({String content, String reasoning}) splitThinkTags(
   String rawContent,
   String rawReasoning,
 ) {
+  if (!rawContent.contains('<think>')) {
+    return (content: rawContent.trimLeft(), reasoning: rawReasoning.trim());
+  }
   var content = rawContent;
   var reasoning = rawReasoning;
-  final closedTag = RegExp(r'<think>([\s\S]*?)</think>');
-  content = content.replaceAllMapped(closedTag, (match) {
+  content = content.replaceAllMapped(_closedThinkTagPattern, (match) {
     final inner = (match.group(1) ?? '').trim();
     if (inner.isNotEmpty) {
       reasoning = reasoning.isEmpty ? inner : '$reasoning\n$inner';
