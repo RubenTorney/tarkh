@@ -287,3 +287,13 @@ Tarkh v2.0 adotta una **Doppia Licenza Open Source + Commerciale** trasparente (
 - **Protocollo di Benchmark Trasparente, Documentazione & Specifica `TARKH001` (`benchmarks/`, `docs/`)**: Licenza permissiva **[Apache-2.0](../../../benchmarks/LICENSE)** affinché chiunque possa verificare, riprodurre e sviluppare liberamente strumenti compatibili.
 - **Pesi dei Modelli (`RTorney/*` su Hugging Face)**: I pesi quantizzati derivati mantengono le rispettive licenze originali dei modelli upstream (`Qwen4`, `Inkling-2`, `MiniCPM5`, `Nanbeige4.3`).
 - **Contributi e Attribuzioni**: Vedi [CLA.md](../../../CLA.md) e [NOTICE](../../../NOTICE).
+
+---
+
+## Novità v2.2.1: Studio Documenti, Browser integrato, Dettatura continua e Blocco lingua
+
+- **Studio Documenti (Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx`, PDF `.pdf`, Markdown `.md`)**: anteprima dal vivo di documenti A4, tabelle Excel e slide 16:9 direttamente nell'app prima di esportare, più lettura rapida degli allegati.
+- **Fonti cliccabili e browser web integrato**: citazioni `[1]`, link Markdown e barra fonti di Ricerca Web e Deep Research si aprono dentro Tarkh con chiusura ergonomica in un tocco.
+- **Dettatura continua con stop manuale**: le pause naturali non interrompono la dettatura finché non premi di nuovo il microfono.
+- **Blocco lingua (16 lingue)**: mantiene le risposte nella lingua selezionata anche con fonti web in inglese.
+- **Protezione termica e frequenza senza root per laptop (Desktop)**: rilevamento automatico dei laptop per mantenere temperature basse senza overhead su desktop o Raspberry Pi 5.

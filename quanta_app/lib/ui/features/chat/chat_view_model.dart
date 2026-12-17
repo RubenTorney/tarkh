@@ -2666,6 +2666,12 @@ class ChatViewModel extends ChangeNotifier {
 
   Future<bool> openUrl(String url) => _native.openUrl(url);
 
+  Future<bool> openInAppBrowser(
+    String url, {
+    String? title,
+    bool dark = false,
+  }) => _native.openInAppBrowser(url, title: title, dark: dark);
+
   Future<bool> shareText(String text, {String subject = 'Tarkh'}) =>
       _native.shareText(text, subject: subject);
 
@@ -3373,6 +3379,8 @@ class ChatViewModel extends ChangeNotifier {
         'pdf' => 'application/pdf',
         'pptx' =>
           'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'xlsx' =>
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         _ =>
           'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       },
@@ -4303,7 +4311,14 @@ class ChatViewModel extends ChangeNotifier {
 
     final sw = Stopwatch();
     final cacheChat = _settings.useEmbedded ? _chatId : null;
-    final useDiskCache = _settings.persistContext && cacheChat != null;
+    final activeModelBasename = _activeModelBasenameForReport().toLowerCase();
+    final activeIsNativeTarkh =
+        activeModelBasename.endsWith('.tarkh') ||
+        (_localModel?.name.toLowerCase().endsWith('.tarkh') == true);
+    // Native .tarkh models already persist exact prefix .kvcache automatically inside quanta_core
+    // via --kv-cache-dir; skip redundant /slots/0?action=save dumps that lock infer_mu_ between turns.
+    final useDiskCache =
+        _settings.persistContext && cacheChat != null && !activeIsNativeTarkh;
 
     var webSources = const <WebSearchResult>[];
     var effectivePrompt = promptText;
@@ -4391,6 +4406,7 @@ class ChatViewModel extends ChangeNotifier {
         capabilities: _caps,
         disableThink: disableThink,
         maxTokensOverride: maxTokensOverride,
+        enforceResponseLanguage: true,
       );
       if (_settings.useEmbedded) body['return_progress'] = true;
 
@@ -4686,6 +4702,7 @@ class ChatViewModel extends ChangeNotifier {
       capabilities: _caps,
       disableThink: true,
       continueFinalMessage: true,
+      enforceResponseLanguage: true,
     );
     if (_settings.useEmbedded) body['return_progress'] = true;
 
@@ -5259,7 +5276,7 @@ class ChatViewModel extends ChangeNotifier {
     return parts.join(' · ');
   }
 
-  static const Duration _streamUiInterval = Duration(milliseconds: 33);
+  static const Duration _streamUiInterval = Duration(milliseconds: 50);
   Timer? _streamUiTimer;
   void Function()? _pendingStreamUiFlush;
 

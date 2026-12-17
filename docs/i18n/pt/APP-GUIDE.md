@@ -101,3 +101,13 @@ Abra **Modelos → Benchmark** para executar testes realistas de **Sessão Real 
 - **Máxima RAM livre para `Qwen4-35B-A3B` em celulares de 12 GB**: Abra **Modelos → Avançado → Memória do telefone** e toque em **Limpar RAM em segundo plano** (e opcionalmente **Modo avião**) antes de carregar.
 - **Sessões de programação de várias horas na mesa?** Siga [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) (sem capinha, limite de carga bypass USB-C a 80%, tela OLED escura no brilho mínimo com **Manter tela ativa (velocidade máxima)** ativado, pequeno suporte/ventoinha de mesa) para ficar bem abaixo de `39.5 °C` na bateria.
 - **Celular aquecendo no meio do chat?** Toque em **Mudar para Eco** diretamente no banner térmico para aplicar o ritmo Eco sem reiniciar o motor.
+
+---
+
+## Novidades v2.2.1: Estúdio de Documentos, Navegador interno, Ditado contínuo e Trava de idioma
+
+- **Estúdio de Documentos (Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx`, PDF `.pdf`, Markdown `.md`)**: visualize documentos, planilhas e slides 16:9 ao vivo antes de exportar e abra anexos diretamente no Tarkh.
+- **Fontes clicáveis e navegador integrado**: citações `[1]`, links Markdown e a barra de fontes da Busca Web e Deep Research abrem dentro do app com barra inferior prática para navegar e fechar com um toque.
+- **Ditado contínuo com parada manual**: continua gravando entre pausas naturais até você tocar novamente no microfone.
+- **Trava de idioma (16 idiomas)**: mantém as respostas no idioma escolhido mesmo quando as fontes web estão em inglês.
+- **Proteção térmica e de frequência sem root para notebooks (Desktop)**: detecta notebooks automaticamente para manter temperatura e ventoinhas controladas.

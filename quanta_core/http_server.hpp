@@ -1712,6 +1712,9 @@ private:
     std::atomic<int> telemetry_last_prefix_hit_x10_{-1};
     std::atomic<int> telemetry_last_pp_x100_{0};
     std::atomic<int> telemetry_last_tg_x100_{0};
+    std::atomic<int> telemetry_effective_duty_pct_{100};
+    std::atomic<int> telemetry_thermal_events_{0};
+    std::atomic<bool> telemetry_laptop_guard_active_{false};
     std::vector<int32_t> cached_ids_;
     std::vector<int32_t> draft_cached_ids_;
     uint64_t cached_media_hash_ = 0;
@@ -2292,7 +2295,7 @@ private:
         std::string content;
         int predicted_n = 0;
 
-        PowerGovernor gov(cpu_duty_pct_, thermal_cap_c_, pool_);
+        PowerGovernor gov(cpu_duty_pct_, thermal_cap_c_, pool_, -1, power_mode_);
         auto tg0 = Clock::now();
         int32_t next_id = sample_token(sp, no_bias, recent_toks, gen_start_idx, req_rng);
         while (!stop_flag_.load(std::memory_order_acquire) && predicted_n < n_predict && engine_.pos() < max_ctx_ - 1) {
@@ -2961,16 +2964,27 @@ private:
             ~ActivePoolGuard() { if (p) p->end_active(); }
         };
         ActivePoolGuard active_guard(pool_);
-        PowerGovernor gov(cpu_duty_pct_, thermal_cap_c_, pool_);
+        PowerGovernor gov(cpu_duty_pct_, thermal_cap_c_, pool_, -1, power_mode_);
         struct StepPaceGuard {
             PowerGovernor & g;
             const bool & ok;
-            StepPaceGuard(PowerGovernor & gov_ref, const bool & client_ok_ref) : g(gov_ref), ok(client_ok_ref) {
+            std::atomic<int> & duty_tel;
+            std::atomic<int> & ev_tel;
+            std::atomic<bool> & guard_tel;
+            StepPaceGuard(PowerGovernor & gov_ref, const bool & client_ok_ref,
+                          std::atomic<int> & d, std::atomic<int> & e, std::atomic<bool> & lg)
+                : g(gov_ref), ok(client_ok_ref), duty_tel(d), ev_tel(e), guard_tel(lg) {
                 g.begin_step();
             }
             ~StepPaceGuard() {
-                if (ok) g.end_step();
-                else g.cancel_step();
+                if (ok) {
+                    g.end_step();
+                    duty_tel.store(g.last_effective_duty_pct(), std::memory_order_relaxed);
+                    ev_tel.store(g.thermal_throttle_events(), std::memory_order_relaxed);
+                    guard_tel.store(g.is_laptop_mode() && (g.freq_guard_engaged() || g.threads_shed() || g.last_effective_duty_pct() < g.duty_pct()), std::memory_order_relaxed);
+                } else {
+                    g.cancel_step();
+                }
             }
         };
         const char * env_sa = std::getenv("QUANTA_SPEC_ADAPTIVE");
@@ -2978,39 +2992,31 @@ private:
         float q4_df2_ema_acc = static_cast<float>(std::max(1, spec_k_));
         int q4_df2_skip = 0;
         MultiScaleDraftCtrl q4_ms_ctrl {};
-        if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+        if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine> || std::is_same_v<EngineT, Inkling2Engine> || std::is_same_v<EngineT, MiniCpm5Engine>) {
             if (q4_df2_ && q4_df2_->loaded()) {
                 if (!cached_ids_.empty()) {
                     q4_df2_->sync_context_vocab(cached_ids_.data(), static_cast<int>(cached_ids_.size()));
                 }
-                if (q4_df2_->block_size() > 8 && spec_k_ >= 4) {
-                    q4_ms_ctrl.reset(true, q4_df2_->block_size(), 15, !qc::detect_arm64_4core_sbc());
+                if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                    if (q4_df2_->block_size() > 8 && spec_k_ >= 4) {
+                        q4_ms_ctrl.reset(true, q4_df2_->block_size(), 15, !qc::detect_arm64_4core_sbc());
+                    }
                 }
             }
         }
         float nb_df2_ema_acc = static_cast<float>(std::max(1, spec_k_));
         const bool is_lowend_sbc =
+#if defined(__ANDROID__)
+            false;
+#else
+            qc::detect_arm64_4core_sbc() ||
             (cached_device_profile(/*run_canary=*/false, /*force_vk=*/false).silicon_profile ==
              TarkhSiliconProfile::CPU_ARM64_LOWEND_SBC);
-        VerifyHwProfile dyn_hw = VerifyHwProfile::HostX86Avx2;
-        if (is_lowend_sbc) {
-            dyn_hw = VerifyHwProfile::RaspberryPi5;
-        } else {
-#if defined(__APPLE__)
-            dyn_hw = VerifyHwProfile::AppleSilicon;
-#elif defined(__ANDROID__)
-            dyn_hw = VerifyHwProfile::GalaxyS24Ultra;
 #endif
-        }
-        DynamicVerifyGuard cpm_e3_dyn;
-        {
-            DynamicVerifyConfig dcfg {};
-            dcfg.enabled = spec_adaptive;
-            dcfg.max_k   = std::clamp(spec_k_, 1, 6);
-            dcfg.prior_alpha = 0.65f;
-            dcfg.ar_safety_margin = 1.02f;
-            cpm_e3_dyn.init(VerifyModelArch::MiniCPM5_15B, dyn_hw, VerifySchedule::VerifyOnly, dcfg);
-        }
+        Eagle3AdaptiveCtrl cpm_e3_ctrl {};
+        cpm_e3_ctrl.reset(spec_adaptive);
+        Dflash2BreakEvenCtrl ink_df2_ctrl {};
+        ink_df2_ctrl.reset(spec_adaptive, is_lowend_sbc ? 1.10f : 0.95f);
         telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
         while (!stop_flag_.load(std::memory_order_acquire) && predicted_n < max_tokens && client_ok) {
             telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
@@ -3035,7 +3041,7 @@ private:
                 break;
             }
             if (predicted_n >= max_tokens || engine_.pos() >= max_ctx_ - 2) break;
-            StepPaceGuard step_pace_guard(gov, client_ok);
+            StepPaceGuard step_pace_guard(gov, client_ok, telemetry_effective_duty_pct_, telemetry_thermal_events_, telemetry_laptop_guard_active_);
 
             if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
                 // Wave 9: Suffix-First (Wide-32, O(1)) -> DFlash2 (213 MiB parallel B=8!) -> MTP fallback!
@@ -3367,7 +3373,8 @@ private:
                 next_id = (bonus >= 0) ? bonus : sample_vec(engine_.batch_logits()[n_draft]);
                 continue;
             } else if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
-                // MiniCPM5 Lossless Speculative Path: Suffix-First -> EAGLE-3 Tree (64 MiB!) -> DFLASH-2 -> Native DSpark!
+                // MiniCPM5 Lossless Speculative Path: Wide-32 SAM -> Adaptive EAGLE-3 Tree (B=4 optimal, B=6 turbo-burst,
+                // instant B=1 zero-regression backoff on prose!) -> DFLASH-2 -> Native DSpark!
                 const int base_pos = engine_.pos();
                 const int max_rem = std::min(max_tokens - predicted_n, max_ctx_ - 3 - base_pos);
                 const bool has_e3 = (q4_e3_ && q4_e3_->loaded());
@@ -3382,29 +3389,42 @@ private:
                 SpecDraftDist cpm_df2_dists[16];
                 SpecTree tree {};
 
-                // Tarkh v2.2 DynamicVerifyGuard for MiniCPM5 EAGLE-3 (K=16 MoE):
-                // 1) Bypass above 4K context where EAGLE-3 dense FP16 attention + 5x BinKV union slow decode.
-                // 2) Dynamically choose optimal verify depth K* in [0..6] from unbiased path survival MLE
-                //    + live wall-clock cost ratio c_eff(K), with automatic K=2 re-probe after AR cooldown!
                 const int eff_tree_cap = is_lowend_sbc ? std::min(tree_max_nodes_, 7) : tree_max_nodes_;
+                const int turbo_tree_cap = is_lowend_sbc ? std::max(eff_tree_cap, 5) : std::max(eff_tree_cap, 6);
                 const bool cpm_e3_in_range = has_e3 &&
                     (base_pos < 4096) &&
-                    (base_pos + eff_tree_cap < max_ctx_ - 2) &&
+                    (base_pos + turbo_tree_cap < max_ctx_ - 2) &&
                     q4_e3_->is_synced(base_pos);
-                const int cpm_e3_k_star = cpm_e3_in_range ? cpm_e3_dyn.select_k(std::min({spec_k_, max_rem, 6})) : 0;
-                const bool cpm_e3_allow = cpm_e3_in_range && (cpm_e3_k_star > 0);
-                // Decouple lossless PromptLookup from adaptive EAGLE-3 pause (keep active whenever lookup_max_t_ > 0)
+                int cpm_e3_tree_n = 0;
+                int cpm_e3_k_star = 0;
+                const bool cpm_e3_allow = cpm_e3_in_range &&
+                    cpm_e3_ctrl.select(eff_tree_cap, std::min({spec_k_, max_rem, 6}), turbo_tree_cap,
+                                       cpm_e3_tree_n, cpm_e3_k_star);
+                // Decouple lossless SAM/PromptLookup from adaptive EAGLE-3 pause (always ready for wide-32 bursts!)
                 const bool has_neural = (has_e3 || has_df2 || has_dspark);
                 const bool has_neural_active = (cpm_e3_allow || has_df2 || has_dspark);
-                const bool pl_on = prompt_lookup_enabled(has_neural, spec_k_, lookup_max_t_,
-                                                         /*allow_standalone_default=*/(lookup_max_t_ > 0));
-                if (pl_on && max_rem > 0) {
-                    int vk_max_draft = PromptLookup::kDefaultMaxDraft;
-                    if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
-                        if (engine_.vk_decode_active()) vk_max_draft = qc::Qwen4VkDecode::kMaxB - 1;
-                    }
+                const bool sam_on = sam_env_on && (lookup_max_t_ != 0);
+                const bool pl_on = !sam_on && prompt_lookup_enabled(has_neural, spec_k_, lookup_max_t_,
+                                                                    /*allow_standalone_default=*/(lookup_max_t_ > 0));
+                if (sam_on && max_rem > 0) {
+                    // Cap SAM burst to 7 drafts (B<=8) on MiniCPM5 160E top-16 so wide suffix hits stay
+                    // fast (~90-120 tok/s peaks) without activating 75%+ of routed experts and thrashing page cache!
                     const int max_lookup = std::min({
-                        vk_max_draft,
+                        7,
+                        SamDrafter::kDefaultMaxDraft,
+                        lookup_max_t_ > 0 ? lookup_max_t_ : SamDrafter::kDefaultMaxDraft,
+                        max_rem});
+                    int mlen = 0;
+                    const int s_n = sam_.propose(
+                        cached_ids_, next_id, max_lookup, verify + 1, &mlen,
+                        is_pl_structured(next_id), has_neural_active, 130000, id_end_samp, id_im_end);
+                    if (s_n > 0) {
+                        n_draft = s_n;
+                        used_suffix = true;
+                    }
+                } else if (pl_on && max_rem > 0) {
+                    const int max_lookup = std::min({
+                        7,
                         PromptLookup::kDefaultMaxDraft,
                         lookup_max_t_ > 0 ? lookup_max_t_ : PromptLookup::kDefaultMaxDraft,
                         max_rem});
@@ -3418,16 +3438,13 @@ private:
                     }
                 }
                 int cpm_e3_depth_used = 0;
-                double cpm_e3_step_ms = 0.0;
                 if (n_draft == 0 && spec_k_ > 0 && max_rem > 0) {
-                    if (n_draft == 0 && cpm_e3_allow) {
+                    if (n_draft == 0 && cpm_e3_allow && cpm_e3_k_star > 0 && cpm_e3_tree_n >= 2) {
                         const int max_d = std::min({cpm_e3_k_star, max_rem, 6});
-                        const int max_n = std::min({eff_tree_cap, max_ctx_ - 3 - base_pos, SpecTree::kMaxNodes});
+                        const int max_n = std::min({cpm_e3_tree_n, max_ctx_ - 3 - base_pos, SpecTree::kMaxNodes});
                         const float e3_min_p = is_lowend_sbc ? 0.25f : 0.12f;
                         const int   e3_dsl   = is_lowend_sbc ? 2048  : 0;
-                        const auto td0 = std::chrono::steady_clock::now();
                         n_draft = q4_e3_->draft_tree(next_id, max_d, tree, max_n, tree_branch_thresh_, e3_min_p, e3_dsl, 0.0f);
-                        cpm_e3_step_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - td0).count();
                         cpm_e3_depth_used = max_d;
                         used_tree = (n_draft > 0);
                     } else if (n_draft == 0 && has_df2) {
@@ -3448,27 +3465,24 @@ private:
                 }
 
                 if (n_draft <= 0) {
-                    const auto tar0 = std::chrono::steady_clock::now();
                     engine_.step(next_id, true);
                     if (has_dspark) cpm_dspark_->inject(engine_.last_tap().data(), 1, base_pos);
                     if (cpm_e3_in_range) q4_e3_->commit_accepted(engine_.last_tap().data(), &next_id, 1);
-                    if (has_df2)    q4_df2_->update_context(engine_.last_tap().data(), 1, base_pos);
-                    if (cpm_e3_in_range) {
-                        const double ar_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tar0).count();
-                        cpm_e3_dyn.observe_step(0, 0, ar_ms);
+                    if (has_df2) {
+                        q4_df2_->update_context(engine_.last_tap().data(), 1, base_pos);
+                        q4_df2_->sync_context_vocab(&next_id, 1);
                     }
                     cached_ids_.push_back(next_id);
-                    prompt_lookup_.note_neural_round();
+                    if (sam_on) sam_.note_neural_round();
+                    else prompt_lookup_.note_neural_round();
                     next_id = sample_cur();
                     continue;
                 }
 
                 if (used_tree) {
                     const int B = tree.n_nodes;
-                    const auto tv0 = std::chrono::steady_clock::now();
                     engine_.begin_spec_verify_tree(B, tree.parents);
                     engine_.step_batch(tree.tokens, B, 0);
-                    cpm_e3_step_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tv0).count();
                     cached_ids_.push_back(next_id);
                     spec_drafted += n_draft; ++spec_rounds;
 
@@ -3541,13 +3555,11 @@ private:
                                     engine_.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
                                     tdim * sizeof(float));
                     }
-                    const auto tc0 = std::chrono::steady_clock::now();
                     q4_e3_->commit_accepted(gtaps.data(), gtoks, n_acc_path);
-                    cpm_e3_step_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tc0).count();
-                    const int k_obs = std::max(1, std::min(cpm_e3_depth_used, n_draft));
-                    cpm_e3_dyn.observe_step(k_obs, std::min(k_obs, std::max(0, n_acc_path - 1)), cpm_e3_step_ms);
+                    cpm_e3_ctrl.observe(std::max(0, n_acc_path - 1), std::max(1, cpm_e3_depth_used));
                     suffix_.note_accept(0);
-                    prompt_lookup_.note_neural_round();
+                    if (sam_on) sam_.note_neural_round();
+                    else prompt_lookup_.note_neural_round();
                     next_id = bonus;
                     continue;
                 }
@@ -3593,10 +3605,13 @@ private:
                                     if (!used_suffix) cpm_dspark_->record_accepted(n_acc);
                                     cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                                 }
-                                if (cpm_e3_allow) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
-                                if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
-                                if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc);
-                                else prompt_lookup_.note_neural_round();
+                                if (cpm_e3_in_range) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
+                                if (has_df2) {
+                                    q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                                    q4_df2_->sync_context_vocab(verify, 1 + n_acc);
+                                }
+                                if (sam_on) { if (used_suffix) sam_.note_result(n_draft, n_acc); else sam_.note_neural_round(); }
+                                else { if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc); else prompt_lookup_.note_neural_round(); }
                                 cached_ids_.push_back(verify[1 + pos_j]);
                                 if (!client_ok) return;
                                 ended = true;
@@ -3609,10 +3624,13 @@ private:
                                     if (!used_suffix) cpm_dspark_->record_accepted(n_acc);
                                     cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                                 }
-                                if (cpm_e3_allow) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
-                                if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
-                                if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc);
-                                else prompt_lookup_.note_neural_round();
+                                if (cpm_e3_in_range) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
+                                if (has_df2) {
+                                    q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                                    q4_df2_->sync_context_vocab(verify, 1 + n_acc);
+                                }
+                                if (sam_on) { if (used_suffix) sam_.note_result(n_draft, n_acc); else sam_.note_neural_round(); }
+                                else { if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc); else prompt_lookup_.note_neural_round(); }
                                 ended = true;
                                 break;
                             }
@@ -3628,12 +3646,18 @@ private:
                     if (!used_suffix) cpm_dspark_->record_accepted(n_acc);
                     cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                 }
-                if (cpm_e3_allow) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
-                if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                if (cpm_e3_in_range) q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
+                if (has_df2) {
+                    q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                    q4_df2_->sync_context_vocab(verify, 1 + n_acc);
+                }
                 if (used_suffix) {
-                    prompt_lookup_.note_result(n_draft, n_acc);
+                    cpm_e3_ctrl.observe_suffix(n_acc);
+                    if (sam_on) sam_.note_result(n_draft, n_acc);
+                    else prompt_lookup_.note_result(n_draft, n_acc);
                 } else {
-                    prompt_lookup_.note_neural_round();
+                    if (sam_on) sam_.note_neural_round();
+                    else prompt_lookup_.note_neural_round();
                 }
                 next_id = bonus;
                 continue;
@@ -3761,26 +3785,45 @@ private:
             bool eagle_step0_committed = false;
             bool used_selfspec = false;
             bool used_lookup = false;
+            bool used_ink_df2 = false;
             bool ink_used_df2_dists = false;
             SpecDraftDist ink_df2_dists[16];
             std::vector<int32_t> ss_pending;
             const bool ink_has_df2 = std::is_same_v<EngineT, Inkling2Engine> && (q4_df2_ && q4_df2_->loaded());
-            if (room_d > 0 && (spec_k_ > 0 || lookup_max_t_ > 0)) {
-                // 1) Free Prompt-Lookup first (exact n-gram copy from context, zero draft forward!)
-                if (lookup_max_t_ > 0) {
+            const bool ink_df2_allow = ink_has_df2 && (spec_k_ > 0) && ink_df2_ctrl.allow_draft();
+            const bool ink_sam_on = sam_env_on && (lookup_max_t_ != 0);
+            if (room_d > 0 && (spec_k_ > 0 || lookup_max_t_ > 0 || ink_sam_on)) {
+                // 1) Free SAM / Prompt-Lookup first (capped at 11 drafts / B<=12 on Inkling2 128E x 3 loops)
+                if (ink_sam_on) {
+                    const int max_l = std::min({
+                        11,
+                        SamDrafter::kMaxMatchCap,
+                        lookup_max_t_ > 0 ? lookup_max_t_ : SamDrafter::kDefaultMaxDraft,
+                        room_d});
+                    if (max_l > 0) {
+                        int mlen = 0;
+                        const int s_n = sam_.propose(
+                            cached_ids_, next_id, max_l, draft, &mlen,
+                            is_pl_structured(next_id), ink_df2_allow, 199984, id_end_samp, id_im_end);
+                        if (s_n > 0) {
+                            n_draft = s_n;
+                            used_lookup = true;
+                        }
+                    }
+                } else if (lookup_max_t_ > 0) {
                     const int max_l = std::min({23, lookup_max_t_, room_d});
                     if (max_l > 0) {
                         int mlen = 0;
-                        const int s_n = suffix_.propose(cached_ids_, next_id, max_l, draft, &mlen, ink_has_df2 ? 4 : 3);
-                        if (s_n > 0 && (!ink_has_df2 || (mlen >= 4 && s_n >= 4))) {
+                        const int s_n = suffix_.propose(cached_ids_, next_id, max_l, draft, &mlen, ink_df2_allow ? 4 : 3);
+                        if (s_n > 0 && (!ink_df2_allow || (mlen >= 4 && s_n >= 4))) {
                             n_draft = s_n;
                             used_lookup = true;
                         }
                     }
                 }
-                // 2) Native DFLASH-2 block-diffusion drafter for Inkling2 (.tarkh)
+                // 2) Native DFLASH-2 block-diffusion drafter for Inkling2 (.tarkh) with zero-regression break-even guard
                 if constexpr (std::is_same_v<EngineT, Inkling2Engine>) {
-                    if (n_draft <= 0 && spec_k_ > 0 && q4_df2_ && q4_df2_->loaded()) {
+                    if (n_draft <= 0 && ink_df2_allow) {
                         const int max_d = std::min({16, q4_df2_->max_drafts(), spec_k_, room_d});
                         if (max_d > 0) {
                             const bool use_stoch = !sp_greedy;
@@ -3788,6 +3831,7 @@ private:
                                                      use_stoch ? sp.temperature : 0.0f,
                                                      use_stoch ? &req_rng : nullptr,
                                                      use_stoch ? ink_df2_dists : nullptr);
+                            used_ink_df2 = (n_draft > 0);
                             ink_used_df2_dists = (use_stoch && n_draft > 0);
                         }
                     }
@@ -3824,9 +3868,11 @@ private:
                 if constexpr (std::is_same_v<EngineT, Inkling2Engine>) {
                     if (q4_df2_ && q4_df2_->loaded()) {
                         q4_df2_->update_context(engine_.last_tap().data(), 1, ink_base_pos);
+                        q4_df2_->sync_context_vocab(&next_id, 1);
                     }
                 }
                 cached_ids_.push_back(next_id);
+                if (ink_sam_on) sam_.note_neural_round();
                 cur_hidden = engine_.last_hidden();
                 next_id = sample_cur();
                 continue;
@@ -3865,8 +3911,10 @@ private:
                         if constexpr (std::is_same_v<EngineT, Inkling2Engine>) {
                             if (q4_df2_ && q4_df2_->loaded()) {
                                 q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, ink_base_pos);
+                                q4_df2_->sync_context_vocab(verify, 1 + n_acc);
                             }
                         }
+                        if (ink_sam_on) { if (used_lookup) sam_.note_result(n_draft, n_acc); else sam_.note_neural_round(); }
                         cached_ids_.push_back(draft[j]);
                         ended = true;
                         break;
@@ -3877,8 +3925,10 @@ private:
                         if constexpr (std::is_same_v<EngineT, Inkling2Engine>) {
                             if (q4_df2_ && q4_df2_->loaded()) {
                                 q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, ink_base_pos);
+                                q4_df2_->sync_context_vocab(verify, 1 + n_acc);
                             }
                         }
+                        if (ink_sam_on) { if (used_lookup) sam_.note_result(n_draft, n_acc); else sam_.note_neural_round(); }
                         ended = true;
                         break;
                     }
@@ -3893,6 +3943,9 @@ private:
             if constexpr (std::is_same_v<EngineT, Inkling2Engine>) {
                 if (!ended && q4_df2_ && q4_df2_->loaded()) {
                     q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, ink_base_pos);
+                    q4_df2_->sync_context_vocab(verify, 1 + n_acc);
+                    if (used_ink_df2) ink_df2_ctrl.observe(n_acc, n_draft, spec_k_);
+                    else if (used_lookup) ink_df2_ctrl.observe_suffix(n_acc);
                 }
                 if (used_selfspec) {
                     const int keep_d = std::min(n_acc, n_draft - 1);
@@ -3901,7 +3954,12 @@ private:
                     for (int k = 0; k < keep_d; ++k) draft_cached_ids_.push_back(draft[k]);
                 }
             }
-            if (used_lookup) suffix_.note_accept(n_acc);
+            if (ink_sam_on) {
+                if (used_lookup) sam_.note_result(n_draft, n_acc);
+                else sam_.note_neural_round();
+            } else if (used_lookup) {
+                suffix_.note_accept(n_acc);
+            }
             if (ended) break;
             if (bonus >= 0) {
                 next_id = bonus;
@@ -4172,9 +4230,14 @@ private:
         const double last_pp = telemetry_last_pp_x100_.load(std::memory_order_relaxed) / 100.0;
         const double last_tg = telemetry_last_tg_x100_.load(std::memory_order_relaxed) / 100.0;
 
+        const std::string cpu_epp = read_cpu_epp();
+        const bool is_laptop_host = detect_is_laptop();
+        const int eff_duty_now = telemetry_effective_duty_pct_.load(std::memory_order_relaxed);
+        const int th_ev_now = telemetry_thermal_events_.load(std::memory_order_relaxed);
+        const bool lap_guard_on = telemetry_laptop_guard_active_.load(std::memory_order_relaxed);
         std::ostringstream oss;
         oss << "{\"status\":\"ok\""
-            << ",\"engine_version\":\"2.2.0\""
+            << ",\"engine_version\":\"2.2.1\""
             << ",\"soc_name\":\"" << json_escape(soc_name_) << "\"";
         if (!device_model_.empty()) {
             oss << ",\"device_model\":\"" << json_escape(device_model_) << "\"";
@@ -4190,8 +4253,13 @@ private:
         oss << ",\"isa\":\"" << active_isa() << "\""
             << ",\"threads\":" << threads
             << ",\"cpu_duty_pct\":" << cpu_duty_pct_
+            << ",\"effective_duty_pct\":" << eff_duty_now
             << ",\"thermal_cap_c\":" << thermal_cap_c_
             << ",\"power_mode\":\"" << json_escape(power_mode_) << "\""
+            << ",\"is_laptop\":" << (is_laptop_host ? "true" : "false")
+            << ",\"laptop_guard_active\":" << (lap_guard_on ? "true" : "false")
+            << ",\"thermal_throttle_events\":" << th_ev_now
+            << ",\"cpu_epp\":\"" << json_escape(cpu_epp) << "\""
             << ",\"temp_c\":" << temp_c
             << ",\"thermal_throttled\":" << (throttled ? "true" : "false")
             << ",\"power_w\":" << power_w

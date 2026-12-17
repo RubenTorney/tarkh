@@ -1771,6 +1771,28 @@ class NativeEngine {
     }
   }
 
+  /// Opens a web URL inside Tarkh's ergonomic native in-app WebView sheet
+  /// (staying inside the app with instant back/forward/close controls),
+  /// falling back to the external browser if unavailable.
+  Future<bool> openInAppBrowser(
+    String url, {
+    String? title,
+    bool dark = false,
+  }) async {
+    if (isAndroid) {
+      try {
+        final opened = await _channel.invokeMethod<bool>(
+          'openInAppBrowser',
+          {'url': url, 'title': title, 'dark': dark},
+        );
+        if (opened == true) return true;
+      } on MissingPluginException {
+        // Fallback below
+      }
+    }
+    return openUrl(url);
+  }
+
   Future<bool> shareText(String text, {String subject = 'Tarkh'}) async {
     if (!isAndroid) return false;
     try {

@@ -153,6 +153,82 @@ enum AppLanguage {
   final String wikiLangCode;
   final bool isRtl;
 
+  /// Explicit system-level language lock adapted to the active UI language so
+  /// models never randomly drift into English (e.g. after reading English web
+  /// sources or technical docs), while still honoring explicit user requests to
+  /// translate or reply in another language.
+  String get responseLanguageDirective => switch (this) {
+    AppLanguage.en =>
+      'Always respond in English (even if retrieved web sources or attached excerpts are in another language), unless the user explicitly asks for another language.',
+    AppLanguage.fr =>
+      'Réponds toujours en français (même si des sources web, extraits ou documents joints sont en anglais ou dans une autre langue), sauf si l’utilisateur demande explicitement une autre langue.',
+    AppLanguage.zh =>
+      '请始终使用简体中文回答（即使检索到的网页来源或附件内容是英文或其他语言），除非用户明确要求使用其他语言。',
+    AppLanguage.zhHant =>
+      '請始終使用繁體中文回答（即使檢索到的網頁來源或附件內容是英文或其他語言），除非使用者明確要求使用其他語言。',
+    AppLanguage.ja =>
+      '常に日本語で回答してください（検索ソースや添付資料が英語や他言語であっても）。ただしユーザーが明示的に別言語を指定した場合は除きます。',
+    AppLanguage.ko =>
+      '항상 한국어로 답변하세요(웹 출처나 첨부 문서가 영어 또는 다른 언어이더라도). 사용자가 명시적으로 다른 언어를 요청한 경우는 예외입니다.',
+    AppLanguage.es =>
+      'Responde siempre en español (aunque las fuentes web o documentos adjuntos estén en inglés u otro idioma), salvo que el usuario pida explícitamente otro idioma.',
+    AppLanguage.pt =>
+      'Responda sempre em português (mesmo que as fontes da web ou documentos anexados estejam em inglês ou outro idioma), salvo se o usuário pedir explicitamente outro idioma.',
+    AppLanguage.ru =>
+      'Всегда отвечай на русском языке (даже если веб-источники или прикреплённые документы на английском или другом языке), если пользователь явно не попросил другой язык.',
+    AppLanguage.de =>
+      'Antworte immer auf Deutsch (auch wenn Webquellen oder angehängte Dokumente auf Englisch oder in einer anderen Sprache sind), außer der Nutzer verlangt ausdrücklich eine andere Sprache.',
+    AppLanguage.it =>
+      'Rispondi sempre in italiano (anche se le fonti web o i documenti allegati sono in inglese o in un’altra lingua), salvo che l’utente richieda esplicitamente un’altra lingua.',
+    AppLanguage.vi =>
+      'Luôn trả lời bằng tiếng Việt (ngay cả khi nguồn web hoặc tài liệu đính kèm bằng tiếng Anh hay ngôn ngữ khác), trừ khi người dùng yêu cầu rõ ngôn ngữ khác.',
+    AppLanguage.id =>
+      'Selalu jawab dalam bahasa Indonesia (meskipun sumber web atau dokumen lampiran berbahasa Inggris atau bahasa lain), kecuali pengguna secara eksplisit meminta bahasa lain.',
+    AppLanguage.th =>
+      'ตอบเป็นภาษาไทยเสมอ (แม้ว่าแหล่งข้อมูลเว็บหรือเอกสารแนบจะเป็นภาษาอังกฤษหรือภาษาอื่น) เว้นแต่ผู้ใช้จะระบุให้ใช้ภาษาอื่นอย่างชัดเจน',
+    AppLanguage.hi =>
+      'हमेशा हिंदी में उत्तर दें (भले ही वेब स्रोत या संलग्न दस्तावेज़ अंग्रेज़ी या किसी अन्य भाषा में हों), जब तक उपयोगकर्ता स्पष्ट रूप से किसी अन्य भाषा का अनुरोध न करे।',
+    AppLanguage.ar =>
+      'أجب دائماً باللغة العربية (حتى لو كانت مصادر الويب أو المستندات المرفقة بالإنجليزية أو بلغة أخرى)، إلا إذا طلب المستخدم صراحةً لغة أخرى.',
+  };
+
+  /// Reinforced language lock injected right after web search / Deep Research
+  /// source blocks, which often contain predominantly English pages.
+  String get webSearchLanguageGuard => switch (this) {
+    AppLanguage.en =>
+      'Write your entire final answer in English (unless the user explicitly asks for another language).',
+    AppLanguage.fr =>
+      'Rédige impérativement toute ta réponse en français, même si les sources ci-dessus sont en anglais (sauf demande explicite d’une autre langue).',
+    AppLanguage.zh =>
+      '无论上述来源使用何种语言，请务必全程使用简体中文作答（除非用户明确要求其他语言）。',
+    AppLanguage.zhHant =>
+      '無論上述來源使用何種語言，請務必全程使用繁體中文作答（除非使用者明確要求其他語言）。',
+    AppLanguage.ja =>
+      '上記の出典が英語など他言語であっても、最終回答は必ず日本語で書いてください（別言語の明示指定を除く）。',
+    AppLanguage.ko =>
+      '위 출처가 영어 등 다른 언어이더라도 최종 답변은 반드시 한국어로 작성하세요(다른 언어 명시 요청 제외).',
+    AppLanguage.es =>
+      'Redacta toda tu respuesta en español, aunque las fuentes anteriores estén en inglés (salvo petición explícita de otro idioma).',
+    AppLanguage.pt =>
+      'Redija toda a sua resposta em português, mesmo que as fontes acima estejam em inglês (salvo pedido explícito de outro idioma).',
+    AppLanguage.ru =>
+      'Напиши весь итоговый ответ на русском языке, даже если источники выше на английском (если явно не запрошен другой язык).',
+    AppLanguage.de =>
+      'Verfasse deine gesamte Antwort auf Deutsch, auch wenn die obigen Quellen auf Englisch sind (außer es wird ausdrücklich eine andere Sprache gewünscht).',
+    AppLanguage.it =>
+      'Scrivi tutta la tua risposta in italiano, anche se le fonti sopra sono in inglese (salvo richiesta esplicita di un’altra lingua).',
+    AppLanguage.vi =>
+      'Hãy viết toàn bộ câu trả lời bằng tiếng Việt, ngay cả khi các nguồn trên bằng tiếng Anh (trừ khi có yêu cầu ngôn ngữ khác).',
+    AppLanguage.id =>
+      'Tulis seluruh jawaban dalam bahasa Indonesia, meskipun sumber di atas berbahasa Inggris (kecuali diminta bahasa lain).',
+    AppLanguage.th =>
+      'เขียนคำตอบทั้งหมดเป็นภาษาไทย แม้แหล่งข้อมูลด้านบนจะเป็นภาษาอังกฤษ (เว้นแต่ระบุภาษาอื่น)',
+    AppLanguage.hi =>
+      'ऊपर दिए गए स्रोत अंग्रेज़ी में होने पर भी पूरा उत्तर हिंदी में लिखें (जब तक अन्य भाषा न माँगी गई हो)।',
+    AppLanguage.ar =>
+      'اكتب إجابتك الكاملة باللغة العربية حتى لو كانت المصادر أعلاه بالإنجليزية (ما لم يُطلب غير ذلك صراحةً).',
+  };
+
   Locale get locale => switch (this) {
     AppLanguage.zh => const Locale.fromSubtags(
       languageCode: 'zh',

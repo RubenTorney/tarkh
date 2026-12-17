@@ -727,14 +727,17 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                             add("--kv-binkv-q4")
                         }
                         if (minicpm5Eagle3Candidate != null) {
-                            // B=8 SMMLA pair alignment on ARM64 i8mm (+44.9% on v2.1-L); B=5 optimal on non-i8mm SDOT.
-                            val cpmTreeNodes = if (binary.name.contains("i8mm", ignoreCase = true)) "8" else "5"
+                            // B=4 (2 exact SMMLA pairs) optimal on MiniCPM5 160E top-16 (+63% over B=8 -> 46+ tok/s EN code,
+                            // with Eagle3AdaptiveCtrl B=6 turbo-burst & instant B=1 zero-regression guard on prose); B=5 on SDOT.
+                            val isI8mm = binary.name.contains("i8mm", ignoreCase = true)
+                            val cpmTreeNodes = if (isI8mm) "4" else "5"
+                            val cpmSpecK = if (isI8mm) "3" else "4"
                             addAll(
                                 listOf(
                                     "--eagle3", minicpm5Eagle3Candidate.path,
                                     "--spec-tree",
                                     "--tree-max-nodes", cpmTreeNodes,
-                                    "--spec-k", "4",
+                                    "--spec-k", cpmSpecK,
                                 ),
                             )
                         } else if (minicpm5Df2Candidate != null) {
@@ -756,10 +759,13 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                             add("--kv-binkv-q4")
                         }
                         if (inklingDf2Candidate != null) {
+                            // Full B=8 block (spec_k=7) on ARM64 i8mm (+10.5% EN code + higher peaks, guarded by Dflash2BreakEvenCtrl);
+                            // spec_k=5 on lower-bandwidth non-i8mm SDOT devices.
+                            val inkSpecK = if (binary.name.contains("i8mm", ignoreCase = true)) "7" else "5"
                             addAll(
                                 listOf(
                                     "--dflash2", inklingDf2Candidate.path,
-                                    "--spec-k", "5",
+                                    "--spec-k", inkSpecK,
                                     "--draft-conf", "0.35",
                                 ),
                             )
@@ -889,9 +895,21 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     // Two-Stage Hot-16k lm_head saves ~228 MiB RAM (skips cold head packing) + 3-5x faster lm_head!
                     addAll(listOf("--hot-head", eagleCandidate.path, "--hot-head-tau", "1.5"))
                 }
-                // Auto-enable BinKV-Q4 + UFS KV spill for 64K–256K on Qwen4 (and 128K–256K / over-RAM on MiniCPM5)
-                // so ultra-long contexts never trigger Android OOM / LMKD kills.
-                if (enableKvSpill) {
+                // Native .tarkh long-context (>=32K on <=18.5 GB phones): ALWAYS use MFlashKV-Edge (80-113 MiB bounded hot arena
+                // + lazy app-private ext4/f2fs spill file) instead of legacy PagedKV (which reserved 2.33 GiB & starved preload!).
+                val enableTarkhMflash = isTarkh && effectiveContextSize >= 32768 && memInfo.totalMem <= 18_500_000_000L
+                if (enableTarkhMflash) {
+                    if (!contains("--kv-binkv-q4")) {
+                        add("--kv-binkv-q4")
+                    }
+                    if (!contains("--kv-mflash")) {
+                        add("--kv-mflash")
+                    }
+                    if (!contains("--kv-spill-dir")) {
+                        addAll(listOf("--kv-spill-dir", kvSpillDir.path))
+                    }
+                } else if (enableKvSpill) {
+                    // Legacy GGUF or >18.5 GB device over-RAM PagedKV spill fallback
                     if (!contains("--kv-binkv-q4")) {
                         add("--kv-binkv-q4")
                     }

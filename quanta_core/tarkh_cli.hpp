@@ -655,7 +655,7 @@ inline int run_tarkh_cli(EngineT & engine,
             return (turn_gen < cfg.max_tokens);
         };
 
-        PowerGovernor gov(cur_duty_pct, cur_thermal_cap_c, &pool);
+        PowerGovernor gov(cur_duty_pct, cur_thermal_cap_c, &pool, -1, cur_power_mode);
         EnergySampler turn_energy;
         turn_energy.start();
         auto tg0 = Clock::now();
@@ -875,10 +875,17 @@ inline int run_tarkh_cli(EngineT & engine,
                 const bool has_e3  = (q4_e3 && q4_e3->loaded());
                 const bool has_df2 = (!has_e3 && q4_df2 && q4_df2->loaded());
                 const bool has_ds  = (!has_e3 && !has_df2 && cpm_dspark && cpm_dspark->loaded());
-                if (has_e3 && cfg.spec_k > 0 && rem > 0 && base_pos + cfg.tree_max_nodes < cfg.max_ctx - 2) {
+                static thread_local Eagle3AdaptiveCtrl cli_cpm_e3_ctrl;
+                if (turn_gen == 1) cli_cpm_e3_ctrl.reset(true);
+                int cli_e3_tree = 0, cli_e3_k = 0;
+                const bool cli_e3_allow = has_e3 && cfg.spec_k > 0 && rem > 0 &&
+                    base_pos < 4096 && base_pos + std::max(cfg.tree_max_nodes, 6) < cfg.max_ctx - 2 &&
+                    q4_e3->is_synced(base_pos) &&
+                    cli_cpm_e3_ctrl.select(cfg.tree_max_nodes, std::min({cfg.spec_k, rem, 5}), std::max(cfg.tree_max_nodes, 6), cli_e3_tree, cli_e3_k);
+                if (cli_e3_allow && cli_e3_k > 0 && cli_e3_tree >= 2) {
                     SpecTree tree {};
-                    const int k_try = std::min({cfg.spec_k, rem, 5});
-                    const int max_n = std::min({cfg.tree_max_nodes, cfg.max_ctx - 3 - base_pos, SpecTree::kMaxNodes});
+                    const int k_try = std::min({cli_e3_k, rem, 5});
+                    const int max_n = std::min({cli_e3_tree, cfg.max_ctx - 3 - base_pos, SpecTree::kMaxNodes});
                     const int n_draft = q4_e3->draft_tree(next_id, k_try, tree, max_n, cfg.tree_branch_thresh, 0.12f);
                     if (n_draft > 0) {
                         const int B = tree.n_nodes;
@@ -922,6 +929,7 @@ inline int run_tarkh_cli(EngineT & engine,
                                         tdim * sizeof(float));
                         }
                         q4_e3->commit_accepted(gtaps.data(), gtoks, n_acc_path);
+                        cli_cpm_e3_ctrl.observe(std::max(0, n_acc_path - 1), k_try);
                         if (stopped) break;
                         next_id = (bonus >= 0) ? bonus : cli_argmax(engine.batch_logits()[static_cast<size_t>(cur)]);
                         continue;

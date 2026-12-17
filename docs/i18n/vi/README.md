@@ -287,3 +287,13 @@ Tarkh v2.0 sử dụng mô hình **Giấy phép Kép Mã Nguồn Mở + Thương
 - **Giao Thức Kiểm Chuẩn Minh Bạch, Tài Liệu & Đặc Tả `TARKH001` (`benchmarks/`, `docs/`)**: Cấp phép thoáng theo **[Apache-2.0](../../../benchmarks/LICENSE)** để bất kỳ ai cũng có thể tự do kiểm toán, tái lập và xây dựng công cụ tương thích.
 - **Trọng Số Mô Hình (`RTorney/*` trên Hugging Face)**: Các trọng số lượng tử hóa phái sinh giữ nguyên giấy phép gốc từ nhà phát hành mô hình thượng nguồn (`Qwen4`, `Inkling-2`, `MiniCPM5`, `Nanbeige4.3`).
 - **Đóng Góp & Ghi Công**: Xem [CLA.md](../../../CLA.md) và [NOTICE](../../../NOTICE).
+
+---
+
+## Mới trong v2.2.1: Trình tài liệu, Trình duyệt tích hợp, Nhập giọng nói liên tục và Khóa 16 ngôn ngữ
+
+- **Trình tài liệu (Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx`, PDF `.pdf`, Markdown `.md`)**: xem trước trực tiếp tài liệu, bảng Excel và slide 16:9 ngay trong ứng dụng trước khi xuất, đồng thời mở tệp đính kèm không cần rời Tarkh.
+- **Nguồn bấm được và trình duyệt web trong ứng dụng**: trích dẫn `[1]`, liên kết Markdown và thanh nguồn từ Tìm kiếm Web / Deep Research mở ngay trong Tarkh và đóng dễ dàng bằng một chạm.
+- **Nhập giọng nói liên tục dừng thủ công**: không tự ngắt khi ngừng nghỉ tự nhiên, chỉ dừng khi bạn nhấn lại nút micro.
+- **Khóa ngôn ngữ phản hồi (16 ngôn ngữ)**: giữ câu trả lời đúng ngôn ngữ giao diện ngay cả khi nguồn web chủ yếu bằng tiếng Anh.
+- **Bảo vệ nhiệt và xung nhịp laptop không cần root (Desktop)**: tự động nhận diện laptop để giữ máy mát và êm.

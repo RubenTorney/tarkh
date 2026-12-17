@@ -101,3 +101,13 @@ Abre **Modelos → Benchmark** para ejecutar pruebas **Real Session KV (`2K→25
 - **Máxima RAM libre para `Qwen4-35B-A3B` en móviles de 12 GB**: Abre **Modelos → Avanzado → Memoria del teléfono** y pulsa **Purgar RAM en segundo plano** (y opcionalmente **Modo avión**) antes de cargar el modelo.
 - **¿Sesiones largas de programación en escritorio?** Sigue [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) (sin funda, carga bypass USB-C al 80%, pantalla OLED oscura al brillo mínimo con **Mantener pantalla activa (máxima velocidad)** activado, soporte/ventilador pequeño) para mantener la batería muy por debajo de `39.5 °C`.
 - **¿Se calienta el móvil durante el chat?** Pulsa **Cambiar a Eco** en el aviso térmico del chat para aplicar ritmo Eco sin reiniciar el motor.
+
+---
+
+## Novedades v2.2.1: Estudio de Documentos, Navegador integrado, Dictado continuo y Bloqueo de idioma
+
+- **Estudio de Documentos (Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx`, PDF `.pdf`, Markdown `.md`)**: previsualiza en directo documentos, hojas de cálculo y presentaciones 16:9 antes de exportar, y abre archivos adjuntos directamente dentro de Tarkh.
+- **Fuentes clicables y navegador web integrado**: las citas `[1]`, enlaces Markdown y la barra de fuentes de Búsqueda Web y Deep Research se abren dentro de la app con barra inferior ergonómica para volver o cerrar en un toque.
+- **Dictado continuo con parada manual**: sigue escuchando durante pausas naturales hasta que pulses de nuevo el botón de micrófono.
+- **Bloqueo de idioma en 16 idiomas**: mantiene las respuestas en el idioma seleccionado incluso cuando las fuentes web están en inglés.
+- **Protección térmica y de frecuencia sin root para portátiles (Desktop)**: detecta portátiles automáticamente y evita picos de temperatura sin afectar a sobremesa ni Raspberry Pi 5.

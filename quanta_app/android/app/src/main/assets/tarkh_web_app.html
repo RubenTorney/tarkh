@@ -1100,6 +1100,7 @@ function buildAssistantHtml(m, idx) {
     : '';
   const acts = !m.streaming ? (
     '<button type="button" class="sm copy-msg" data-idx="' + idx + '">' + tr('Copy') + '</button>' +
+    '<button type="button" class="sm doc-msg" data-idx="' + idx + '">📄 Doc</button>' +
     (idx === historyMsgs.length - 1 ? '<button type="button" class="sm regen-msg">↻</button>' : '')
   ) : '';
   const meta = (m.meta || hitHtml || acts)
@@ -1212,6 +1213,12 @@ $('chat').addEventListener('click', e => {
   if (cm) {
     const m = historyMsgs[+cm.dataset.idx];
     if (m) navigator.clipboard.writeText(splitThink(m.content, m.reasoning).c || m.content || '').then(() => showToast(tr('Response copied')));
+    return;
+  }
+  const dm = e.target.closest('.doc-msg');
+  if (dm) {
+    const m = historyMsgs[+dm.dataset.idx];
+    if (m) openPwaDocStudio(splitThink(m.content, m.reasoning).c || m.content || '');
     return;
   }
   if (e.target.closest('.regen-msg') && !abortCtrl && historyMsgs.length >= 2) {
@@ -1831,7 +1838,9 @@ async function sendMsg() {
   const t0 = performance.now(); let firstTokAt = 0; let toks = 0;
   try {
     const msgs = [];
-    if (sysPrompt.trim()) msgs.push({ role: 'system', content: sysPrompt.trim() });
+    const langDir = pwaLangDirective(curLang);
+    const mergedSys = sysPrompt.trim() ? (sysPrompt.trim() + '\n\n' + langDir) : langDir;
+    if (mergedSys) msgs.push({ role: 'system', content: mergedSys });
     for (const m of historyMsgs.slice(0, -1)) {
       if (m.role === 'user' && m.imageUri) {
         const parts = [{ type: 'image_url', image_url: { url: m.imageUri } }];
@@ -1981,6 +1990,106 @@ $('resetSettingsBtn').onclick = () => {
   sysPrompt = ''; temperature = 0.7; maxTokens = 2048;
   $('sysPromptInput').value = ''; $('tempRange').value = '0.7'; $('tempVal').textContent = '0.70'; $('maxTokInput').value = '2048';
 };
+const PWA_LANG_DIRS = {
+  en: 'Always respond in English (even if sources or excerpts are in another language), unless the user explicitly asks for another language.',
+  fr: 'Réponds toujours en français (même si des sources ou extraits sont en anglais ou dans une autre langue), sauf si l’utilisateur demande explicitement une autre langue.',
+  zh: '请始终使用简体中文回答（即使来源或摘录是英文或其他语言），除非用户明确要求使用其他语言。',
+  'zh-Hant': '請始終使用繁體中文回答（即使來源或摘錄是英文或其他語言），除非使用者明確要求使用其他語言。',
+  ja: '常に日本語で回答してください（出典が他言語であっても、ユーザーが別言語を明示した場合を除く）。',
+  ko: '항상 한국어로 답변하세요(출처가 다른 언어이더라도, 사용자가 다른 언어를 명시한 경우 제외).',
+  es: 'Responde siempre en español (aunque las fuentes estén en otro idioma), salvo petición explícita de otro idioma.',
+  pt: 'Responda sempre em português (mesmo que as fontes estejam em outro idioma), salvo pedido explícito de outro idioma.',
+  ru: 'Всегда отвечай на русском языке (даже если источники на другом языке), если явно не запрошен другой язык.',
+  de: 'Antworte immer auf Deutsch (auch wenn Quellen in einer anderen Sprache sind), außer es wird ausdrücklich eine andere Sprache gewünscht.',
+  it: 'Rispondi sempre in italiano (anche se le fonti sono in un’altra lingua), salvo richiesta esplicita di un’altra lingua.',
+  vi: 'Luôn trả lời bằng tiếng Việt (ngay cả khi nguồn bằng ngôn ngữ khác), trừ khi người dùng yêu cầu ngôn ngữ khác.',
+  id: 'Selalu jawab dalam bahasa Indonesia (meskipun sumber berbahasa lain), kecuali diminta bahasa lain.',
+  th: 'ตอบเป็นภาษาไทยเสมอ (แม้แหล่งข้อมูลจะเป็นภาษาอื่น) เว้นแต่ผู้ใช้ระบุภาษาอื่น',
+  hi: 'हमेशा हिंदी में उत्तर दें (भले ही स्रोत अन्य भाषा में हों), जब तक अन्य भाषा न माँगी गई हो।',
+  ar: 'أجب دائماً باللغة العربية (حتى لو كانت المصادر بلغة أخرى)، إلا إذا طلب المستخدم لغة أخرى صراحةً.',
+};
+function pwaLangDirective(code) {
+  return PWA_LANG_DIRS[code] || PWA_LANG_DIRS[String(code || 'en').split('-')[0]] || PWA_LANG_DIRS.en;
+}
+function pwaZipBlob(files, mime) {
+  const enc = new TextEncoder();
+  const tbl = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1); tbl[i] = c >>> 0; }
+  const crc32 = b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = tbl[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const locals = [], centrals = []; let off = 0;
+  for (const f of files) {
+    const nb = enc.encode(f.name), db = enc.encode(f.data), crc = crc32(db);
+    const lh = new Uint8Array(30 + nb.length), lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true); lv.setUint16(6, 0x0800, true);
+    lv.setUint32(14, crc, true); lv.setUint32(18, db.length, true); lv.setUint32(22, db.length, true); lv.setUint16(26, nb.length, true);
+    lh.set(nb, 30); locals.push(lh, db);
+    const ch = new Uint8Array(46 + nb.length), cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true); cv.setUint16(8, 0x0800, true);
+    cv.setUint32(16, crc, true); cv.setUint32(20, db.length, true); cv.setUint32(24, db.length, true); cv.setUint16(28, nb.length, true); cv.setUint32(42, off, true);
+    ch.set(nb, 46); centrals.push(ch); off += lh.length + db.length;
+  }
+  const cdSz = centrals.reduce((a, b) => a + b.length, 0), eocd = new Uint8Array(22), ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true); ev.setUint32(12, cdSz, true); ev.setUint32(16, off, true);
+  return new Blob([...locals, ...centrals, eocd], { type: mime });
+}
+function pwaXmlEsc(s) { return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function openPwaDocStudio(content) {
+  const title = (String(content || '').split('\n').map(l => l.replace(/^[#*\s-]+/, '').trim()).find(Boolean) || 'Tarkh Document').slice(0, 48);
+  let ov = $('pwaDocStudioOv');
+  if (!ov) {
+    ov = document.createElement('div'); ov.id = 'pwaDocStudioOv'; ov.className = 'modal';
+    ov.innerHTML = '<div class="modal-card" style="max-width:760px;width:94vw;max-height:88vh;display:flex;flex-direction:column"><div class="modal-head"><div style="min-width:0"><div style="font-weight:750;font-size:15px">Document Studio</div><div id="pwaDocSub" class="sub"></div></div><button id="pwaDocClose" class="sm">✕</button></div><div style="display:flex;gap:6px;flex-wrap:wrap;padding:0 16px 10px" id="pwaDocFmts"><button class="sm" data-fmt="docx">Word (.docx)</button><button class="sm" data-fmt="xlsx">Excel (.xlsx)</button><button class="sm" data-fmt="pptx">PPT (.pptx)</button><button class="sm" data-fmt="md">Markdown (.md)</button></div><div id="pwaDocBody" style="flex:1;overflow:auto;margin:0 16px 12px;padding:14px;border:1px solid var(--border);border-radius:12px"></div><div style="display:flex;justify-content:flex-end;gap:8px;padding:0 16px 14px"><button id="pwaDocDl" class="primary">↓ Word (.docx)</button></div></div>';
+    document.body.appendChild(ov);
+    ov.addEventListener('click', e => { if (e.target === ov) ov.classList.remove('open'); });
+    $('pwaDocClose').onclick = () => ov.classList.remove('open');
+  }
+  let fmt = 'docx';
+  $('pwaDocSub').textContent = title;
+  const renderPwa = () => {
+    $('pwaDocFmts').querySelectorAll('button').forEach(b => b.classList.toggle('primary', b.dataset.fmt === fmt));
+    const lbls = { docx: 'Word (.docx)', xlsx: 'Excel (.xlsx)', pptx: 'PPT (.pptx)', md: 'Markdown (.md)' };
+    $('pwaDocDl').textContent = '↓ ' + lbls[fmt];
+    $('pwaDocBody').innerHTML = '<div style="overflow-x:auto;max-width:100%">' + renderMd(content) + '</div>';
+  };
+  $('pwaDocFmts').querySelectorAll('button').forEach(b => { b.onclick = () => { fmt = b.dataset.fmt; renderPwa(); }; });
+  $('pwaDocDl').onclick = () => {
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 32) || 'tarkh-doc';
+    let blob;
+    if (fmt === 'md') {
+      blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+    } else if (fmt === 'docx') {
+      const ps = String(content).split('\n').filter(l => l.trim()).map(l => '<w:p><w:r><w:t xml:space="preserve">' + pwaXmlEsc(l.replace(/^#+\s*/, '')) + '</w:t></w:r></w:p>').join('');
+      blob = pwaZipBlob([
+        { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>' },
+        { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>' },
+        { name: 'word/document.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + ps + '</w:body></w:document>' },
+      ], 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    } else if (fmt === 'xlsx') {
+      const rows = String(content).split('\n').filter(l => l.trim()).map((l, i) => '<row r="' + (i + 1) + '"><c r="A' + (i + 1) + '" t="inlineStr"><is><t>' + pwaXmlEsc(l) + '</t></is></c></row>').join('');
+      blob = pwaZipBlob([
+        { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
+        { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+        { name: 'xl/workbook.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Tarkh" sheetId="1" r:id="rId1"/></sheets></workbook>' },
+        { name: 'xl/_rels/workbook.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>' },
+        { name: 'xl/worksheets/sheet1.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>' + rows + '</sheetData></worksheet>' },
+      ], 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    } else {
+      const bullets = String(content).split('\n').filter(l => l.trim()).slice(0, 10).map(l => '<a:p><a:r><a:rPr lang="en-US" sz="2000"/><a:t>' + pwaXmlEsc(l.replace(/^#+\s*/, '')) + '</a:t></a:r></a:p>').join('');
+      blob = pwaZipBlob([
+        { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>' },
+        { name: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/></Relationships>' },
+        { name: 'ppt/presentation.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:presentation xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst><p:sldSz cx="12192000" cy="6858000"/></p:presentation>' },
+        { name: 'ppt/_rels/presentation.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>' },
+        { name: 'ppt/slides/slide1.xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/><p:sp><p:nvSpPr><p:cNvPr id="2" name="Body"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="685800"/><a:ext cx="10820400" cy="5486400"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr wrap="square"/><a:lstStyle/>' + bullets + '</p:txBody></p:sp></p:spTree></p:cSld></p:sld>' },
+      ], 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = slug + '.' + fmt; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  };
+  renderPwa();
+  ov.classList.add('open');
+}
+
 $('exportMdBtn').onclick = () => {
   if (!historyMsgs.length) { showToast(tr('Empty session')); return; }
   const md = '# ' + currentTitle + '\n\n' + historyMsgs.map(m => '## ' + (m.role === 'user' ? 'Utilisateur' : ('Tarkh (' + (modelId || 'local') + ')')) + '\n\n' + (m.content || '')).join('\n\n---\n\n');

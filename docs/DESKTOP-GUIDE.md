@@ -104,3 +104,10 @@ See [docs/RASPBERRY-PI.md](RASPBERRY-PI.md) for the complete 1-command Raspberry
 ## 5. Connecting Coding Agents (`OpenCode`, `Claude Code`, `Cline / Roo`)
 
 Open the **Server & IDE** drawer inside Tarkh Desktop to copy ready-to-use snippets pointing at your local gateway (`http://127.0.0.1:4173/v1` or `http://127.0.0.1:8081/v1`). See [docs/USB-COMPUTE-SERVER.md](USB-COMPUTE-SERVER.md) for complete `opencode.json` and `litellm` / Claude Code configurations.
+
+---
+
+## 6. Document Studio, In-App Web Reader & Zero-Root Laptop Guard (`v2.2.1`)
+- **Zero-Root Laptop Thermal & Frequency Guard**: Automatically detects laptops (`/sys/class/power_supply/BAT*`, DMI chassis type, or MacBook) with zero overhead on desktops and Raspberry Pi 5. Stays at 100% speed during prefill and cool bursts, then applies smooth C-state micro-breathers, dynamic 1-core shedding at the thermal knee, and RAII `intel_pstate` / `cpufreq` EPP / `powerprofilesctl` curbing on sustained heat (always restored cleanly on exit).
+- **Document Studio (Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx`, Markdown `.md`, CSV)**: Click **Document Studio** on any assistant reply to preview formatted Word pages, scrollable Excel tables, or 16:9 PowerPoint slide decks live inside Tarkh Desktop and download real OpenXML files with zero external dependencies. Attach `.docx`, `.xlsx`, `.pptx`, `.md`, or `.csv` files directly from the composer and tap any attachment chip to inspect it in-app.
+- **In-App Web Source Reader & 16-Language Response Lock**: Clicking any Web Search or Deep Research source chip opens Tarkh's clean Swiss-monochrome reader modal without leaving your workspace, while locking responses to your selected UI language across all 16 locales.

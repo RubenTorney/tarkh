@@ -3592,10 +3592,9 @@ fn build_quanta_cli_args(
             cli_args.push("--k".into());
             cli_args.push("6".into());
         }
-        cli_args.push("--hot-head-tau".into());
-        cli_args.push("7.0".into());
+        // v2.2.1: 100% exact lossless full-vocab logits (no --hot-head-tau) & exact full-expert verify
         cli_args.push("--moe-spec-budget".into());
-        cli_args.push("-1".into());
+        cli_args.push("0".into());
     }
     if cfg_snap.allow_ssd_kv_offload {
         let spill_path = if !cfg_snap.kv_spill_dir.trim().is_empty() {
@@ -3618,6 +3617,9 @@ fn build_quanta_cli_args(
         cli_args.push("--ram-reserve-mib".into());
         cli_args.push(cfg_snap.ram_reserve_mib.to_string());
     }
+    let norm_pm = AppConfig::normalize_power_mode(&cfg_snap.power_mode);
+    cli_args.push("--power-mode".into());
+    cli_args.push(norm_pm);
     if duty_pct < 100 {
         cli_args.push("--cpu-duty-pct".into());
         cli_args.push(duty_pct.to_string());
@@ -3655,9 +3657,9 @@ fn build_quanta_cli_args(
         } else if is_minicpm5_tarkh && active_drafter_flag == Some("--eagle3") {
             cli_args.push("--spec-tree".into());
             cli_args.push("--tree-max-nodes".into());
-            cli_args.push("5".into());
+            cli_args.push(if cfg!(target_arch = "aarch64") { "4" } else { "5" }.into());
             cli_args.push("--spec-k".into());
-            cli_args.push("4".into());
+            cli_args.push(if cfg!(target_arch = "aarch64") { "3" } else { "4" }.into());
         } else if is_minicpm5_tarkh && active_drafter_flag == Some("--dflash2") {
             cli_args.push("--spec-k".into());
             cli_args.push("4".into());
@@ -3667,12 +3669,12 @@ fn build_quanta_cli_args(
             cli_args.push("12288".into());
         } else if is_qwen4_tarkh && active_drafter_flag == Some("--dflash2") {
             cli_args.push("--spec-k".into());
-            cli_args.push("5".into());
+            cli_args.push("7".into());
             cli_args.push("--draft-conf".into());
             cli_args.push("0.35".into());
         } else if is_inkling_tarkh && active_drafter_flag == Some("--dflash2") {
             cli_args.push("--spec-k".into());
-            cli_args.push("5".into());
+            cli_args.push("7".into());
             cli_args.push("--draft-conf".into());
             cli_args.push("0.35".into());
         }
@@ -4266,6 +4268,21 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                 .filter(|v| *v > 0.0)
                 .map(|v| v.round())
                 .unwrap_or(eff_duty_pct as f64);
+            let effective_duty_pct = json_num_opt(ej, "effective_duty_pct")
+                .filter(|v| *v > 0.0)
+                .map(|v| v.round())
+                .unwrap_or(cpu_duty_pct);
+            let laptop_guard_active = json_bool_opt(ej, "laptop_guard_active").unwrap_or(false);
+            let thermal_throttle_events = json_num_opt(ej, "thermal_throttle_events")
+                .filter(|v| *v >= 0.0)
+                .map(|v| v.round())
+                .unwrap_or(0.0);
+            if json_bool_opt(ej, "is_laptop") == Some(true) {
+                snap.is_laptop = true;
+            }
+            if snap.cpu_epp.is_none() {
+                snap.cpu_epp = json_str_opt(ej, "cpu_epp").filter(|s| !s.is_empty());
+            }
             let active_experts_per_layer = json_num_opt(ej, "active_experts_per_layer")
                 .or_else(|| json_num_opt(ej, "active_experts"))
                 .filter(|v| *v > 0.0)
@@ -4378,6 +4395,9 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                 ("isa", Json::Str(isa)),
                 ("threads", Json::Num(threads)),
                 ("cpu_duty_pct", Json::Num(cpu_duty_pct)),
+                ("effective_duty_pct", Json::Num(effective_duty_pct)),
+                ("laptop_guard_active", Json::Bool(laptop_guard_active)),
+                ("thermal_throttle_events", Json::Num(thermal_throttle_events)),
                 ("engine_temp_c", eng_temp_c.map(round1_f64).map(Json::Num).unwrap_or(Json::Null)),
                 ("engine_power_w", eng_power_w.map(round1_f64).map(Json::Num).unwrap_or(Json::Null)),
                 (
@@ -5924,6 +5944,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                 }
                 match Command::new(&validated_bin)
                     .args(&cli_args)
+                    .env("QUANTA_POWER_PROFILE", AppConfig::normalize_power_mode(&cfg_snap.power_mode))
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())
                     .spawn()
@@ -8587,6 +8608,7 @@ mod tests {
         assert_eq!(q4_mm, "/models/mmproj-Qwen4-35B-A3B-Q8_0.gguf");
         assert!(q4_sweet.iter().any(|a| a == "--kv-binkv-q4"));
         assert!(q4_sweet.windows(2).any(|w| w == ["--k", "6"]));
+        assert!(q4_sweet.windows(2).any(|w| w == ["--power-mode", "sweetspot"]));
         assert!(q4_sweet.iter().any(|a| a == "--moe-eq4"));
         assert!(q4_sweet.windows(2).any(|w| w == ["--ple-file", "/models/qwen4_ple.tarkh"]));
 
@@ -8598,6 +8620,7 @@ mod tests {
             "Qwen4 .tarkh in max mode must omit --k 6 to keep full K=8 quality: {:?}",
             q4_max
         );
+        assert!(q4_max.windows(2).any(|w| w == ["--power-mode", "max"]));
         assert!(q4_max.iter().any(|a| a == "--moe-eq4"));
         assert!(q4_max.iter().any(|a| a == "--kv-binkv-q4"));
     }

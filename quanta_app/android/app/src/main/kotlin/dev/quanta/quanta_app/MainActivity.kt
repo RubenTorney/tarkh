@@ -68,6 +68,7 @@ class MainActivity : FlutterActivity() {
     private var notifPermissionPrompted: Boolean = false
     private lateinit var channel: MethodChannel
     private var voice: VoiceInput? = null
+    private var inAppBrowser: InAppBrowser? = null
     private var browserBridge: BrowserUseBridge? = null
     private var wakeLock: PowerManager.WakeLock? = null
     @Volatile private var pendingDeepLink: String? = null
@@ -144,6 +145,7 @@ class MainActivity : FlutterActivity() {
         activeActivityRef.set(WeakReference(this))
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         voice = VoiceInput(this, messenger, strings)
+        inAppBrowser = InAppBrowser(this, strings)
         browserBridge = BrowserUseBridge(applicationContext, messenger).also { br ->
             flutterEngine.platformViewsController.registry.registerViewFactory(
                 BrowserUseBridge.VIEW_TYPE,
@@ -490,6 +492,18 @@ class MainActivity : FlutterActivity() {
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                             true
                         }.getOrDefault(false)
+                    } else {
+                        false
+                    }
+                    result.success(opened)
+                }
+                "openInAppBrowser" -> {
+                    val url = call.argument<String>("url")?.trim().orEmpty()
+                    val title = call.argument<String>("title")?.trim()
+                    val dark = call.argument<Boolean>("dark") ?: false
+                    val browser = inAppBrowser ?: InAppBrowser(this, strings).also { inAppBrowser = it }
+                    val opened = if (url.startsWith("http://") || url.startsWith("https://")) {
+                        runCatching { browser.open(url, title = title, dark = dark) }.getOrDefault(false)
                     } else {
                         false
                     }
@@ -1416,6 +1430,8 @@ class MainActivity : FlutterActivity() {
         wakeLock = null
         voice?.dispose()
         voice = null
+        inAppBrowser?.dismiss()
+        inAppBrowser = null
         browserBridge?.dispose()
         browserBridge = null
         cancelled.set(true)

@@ -27,6 +27,7 @@
 
 #if !defined(_WIN32)
 #include <dirent.h>
+#include <unistd.h>
 #endif
 
 #if defined(__APPLE__)
@@ -1324,9 +1325,228 @@ inline double read_prime_freq_ratio() {
 }
 
 // ============================================================================
+// Laptop Hardware Detection, CPU EPP Telemetry & Zero-Root Frequency/Turbo Guard
+// ============================================================================
+
+inline bool detect_is_laptop() noexcept {
+    // Allow explicit override for testing or power users: QUANTA_LAPTOP_GUARD=1|0
+    const char * env = std::getenv("QUANTA_LAPTOP_GUARD");
+    if (env && env[0] != '\0') {
+        if (std::strcmp(env, "0") == 0 || std::strcmp(env, "off") == 0 || std::strcmp(env, "false") == 0) {
+            return false;
+        }
+        if (std::strcmp(env, "1") == 0 || std::strcmp(env, "on") == 0 || std::strcmp(env, "true") == 0) {
+            return true;
+        }
+    }
+#if defined(__ANDROID__)
+    return false;
+#elif defined(__linux__)
+    static bool cached = false;
+    static std::once_flag init_flag;
+    std::call_once(init_flag, []() {
+        // 1) Presence of a laptop battery in /sys/class/power_supply/BAT*
+        if (DIR * d = ::opendir("/sys/class/power_supply")) {
+            struct dirent * ent = nullptr;
+            while ((ent = ::readdir(d)) != nullptr) {
+                if (std::strncmp(ent->d_name, "BAT", 3) == 0) {
+                    cached = true;
+                    break;
+                }
+            }
+            ::closedir(d);
+        }
+        if (cached) return;
+        // 2) Fallback: SMBIOS / DMI chassis type (8=Portable, 9=Laptop, 10=Notebook, 11=Hand Held,
+        //    14=Sub Notebook, 30=Tablet, 31=Convertible, 32=Detachable)
+        long chassis = 0;
+        if (read_long_file("/sys/class/dmi/id/chassis_type", chassis)) {
+            if (chassis == 8 || chassis == 9 || chassis == 10 || chassis == 11 ||
+                chassis == 14 || chassis == 30 || chassis == 31 || chassis == 32) {
+                cached = true;
+            }
+        }
+    });
+    return cached;
+#elif defined(__APPLE__) && !TARGET_OS_IPHONE
+    static bool cached = false;
+    static std::once_flag init_flag;
+    std::call_once(init_flag, []() {
+        char buf[128] = {};
+        size_t sz = sizeof(buf) - 1;
+        if (::sysctlbyname("hw.model", buf, &sz, nullptr, 0) == 0) {
+            const std::string low = telemetry_lower(buf);
+            cached = (low.find("macbook") != std::string::npos);
+        }
+    });
+    return cached;
+#else
+    return false;
+#endif
+}
+
+inline std::string read_cpu_epp() {
+#if defined(__linux__) && !defined(__ANDROID__)
+    std::string epp = read_first_line_file("/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference");
+    if (!epp.empty()) return epp;
+    return read_first_line_file("/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference");
+#else
+    return "";
+#endif
+}
+
+// Zero-root RAII Laptop Frequency / EPP / Power-Profile Guard (Linux x86_64/ARM64):
+// Curbs wasteful PL2 Turbo spikes (e.g. 4.4 GHz at 30W on a 15W ultrabook during memory-bound decode)
+// via:
+//   1) Writable intel_pstate/max_perf_pct (optional udev rule -> exact hardware frequency ceiling), OR
+//   2) Writable cpufreq energy_performance_preference (balance_power / power), OR
+//   3) Zero-root `powerprofilesctl` (Omarchy / Arch / Fedora / Ubuntu DBus power-profiles-daemon).
+// Always restores the exact original OS setting cleanly on restore() / destruction.
+class LaptopFreqGuard {
+public:
+    LaptopFreqGuard() = default;
+    ~LaptopFreqGuard() { restore(); }
+    LaptopFreqGuard(const LaptopFreqGuard &) = delete;
+    LaptopFreqGuard & operator=(const LaptopFreqGuard &) = delete;
+
+    bool engaged() const noexcept { return engaged_; }
+    const std::string & active_backend() const noexcept { return backend_; }
+
+    // Engage once when laptop enters sustained decode heat (or immediately in Eco mode).
+    // target_eco=true -> aggressive cool/silent ("power" / "power-saver" / 68% max_perf_pct);
+    // target_eco=false -> balanced bandwidth-knee ("balance_power" / "balanced" / 78% max_perf_pct).
+    void engage(bool target_eco) {
+        if (engaged_ && engaged_eco_ == target_eco) return;
+        const char * env_off = std::getenv("QUANTA_LAPTOP_FREQ_GUARD");
+        if (env_off && (std::strcmp(env_off, "0") == 0 || std::strcmp(env_off, "off") == 0)) return;
+#if defined(__linux__) && !defined(__ANDROID__)
+        // 1) Optional sysfs intel_pstate/max_perf_pct (if writable via udev rule)
+        constexpr const char * kMaxPerf = "/sys/devices/system/cpu/intel_pstate/max_perf_pct";
+        if (::access(kMaxPerf, W_OK) == 0) {
+            if (!engaged_) saved_val_ = read_first_line_file(kMaxPerf);
+            const char * want = target_eco ? "68" : "78";
+            if (!saved_val_.empty() && write_text_file_quiet(kMaxPerf, want)) {
+                engaged_ = true;
+                engaged_eco_ = target_eco;
+                backend_ = "intel_pstate";
+                return;
+            }
+        }
+        // 2) Optional sysfs cpufreq EPP (policy0..N)
+        constexpr const char * kEpp0 = "/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference";
+        if (::access(kEpp0, W_OK) == 0) {
+            if (!engaged_) saved_val_ = read_first_line_file(kEpp0);
+            const char * want = target_eco ? "power" : "balance_power";
+            if (!saved_val_.empty() && write_all_epp(want)) {
+                engaged_ = true;
+                engaged_eco_ = target_eco;
+                backend_ = "cpufreq_epp";
+                return;
+            }
+        }
+        // 3) Zero-root Linux DBus power-profiles-daemon (`powerprofilesctl`)
+        if (has_powerprofilesctl()) {
+            if (!engaged_) saved_val_ = run_cmd_first_line("powerprofilesctl get 2>/dev/null");
+            const std::string orig = telemetry_lower(saved_val_);
+            const std::string want = target_eco ? "power-saver" : "balanced";
+            // Only switch if it genuinely steps down power (never upgrade power-saver -> balanced!)
+            const bool should_switch =
+                (want == "power-saver" && (orig == "performance" || orig == "balanced")) ||
+                (want == "balanced" && orig == "performance");
+            if (should_switch) {
+                const std::string cmd = "powerprofilesctl set " + want + " >/dev/null 2>&1";
+                if (std::system(cmd.c_str()) == 0) {
+                    engaged_ = true;
+                    engaged_eco_ = target_eco;
+                    backend_ = "powerprofilesctl";
+                }
+            }
+        }
+#else
+        (void)target_eco;
+#endif
+    }
+
+    void restore() noexcept {
+        if (!engaged_) return;
+#if defined(__linux__) && !defined(__ANDROID__)
+        try {
+            if (backend_ == "intel_pstate" && !saved_val_.empty()) {
+                write_text_file_quiet("/sys/devices/system/cpu/intel_pstate/max_perf_pct", saved_val_.c_str());
+            } else if (backend_ == "cpufreq_epp" && !saved_val_.empty()) {
+                write_all_epp(saved_val_.c_str());
+            } else if (backend_ == "powerprofilesctl" && !saved_val_.empty()) {
+                const std::string safe = telemetry_lower(saved_val_);
+                if (safe == "performance" || safe == "balanced" || safe == "power-saver") {
+                    const std::string cmd = "powerprofilesctl set " + safe + " >/dev/null 2>&1";
+                    const int rc = std::system(cmd.c_str());
+                    (void)rc;
+                }
+            }
+        } catch (...) {}
+#endif
+        engaged_ = false;
+        engaged_eco_ = false;
+        backend_.clear();
+        saved_val_.clear();
+    }
+
+private:
+#if defined(__linux__) && !defined(__ANDROID__)
+    static bool has_powerprofilesctl() noexcept {
+        static bool cached = false;
+        static std::once_flag once;
+        std::call_once(once, []() {
+            cached = (::access("/usr/bin/powerprofilesctl", X_OK) == 0) ||
+                     (::access("/usr/local/bin/powerprofilesctl", X_OK) == 0);
+        });
+        return cached;
+    }
+
+    static bool write_text_file_quiet(const char * path, const char * val) {
+        std::ofstream f(path);
+        if (!f) return false;
+        f << val << "\n";
+        return f.good();
+    }
+
+    static bool write_all_epp(const char * val) {
+        bool any = false;
+        for (int i = 0; i < 64; ++i) {
+            const std::string p = "/sys/devices/system/cpu/cpufreq/policy" + std::to_string(i) +
+                                  "/energy_performance_preference";
+            if (::access(p.c_str(), W_OK) != 0) {
+                if (i > 0) break;
+                continue;
+            }
+            if (write_text_file_quiet(p.c_str(), val)) any = true;
+        }
+        return any;
+    }
+
+    static std::string run_cmd_first_line(const char * cmd) {
+        FILE * fp = ::popen(cmd, "r");
+        if (!fp) return "";
+        char buf[128] = {};
+        std::string out;
+        if (std::fgets(buf, sizeof(buf), fp)) out = buf;
+        ::pclose(fp);
+        while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
+        return out;
+    }
+#endif
+
+    bool engaged_ = false;
+    bool engaged_eco_ = false;
+    std::string backend_;
+    std::string saved_val_;
+};
+
+// ============================================================================
 // First-Principles Inter-Step Micro-Pacing & Thermal Throttle Governor
 // Zero overhead when cool (100% full speed, 0 ms sleep!); smooth C-state
-// breathers activate ONLY during active OEM clock clamping or chassis/battery heat.
+// breathers activate ONLY during active OEM clock clamping, chassis/battery heat,
+// or sustained laptop thermal load (with automatic thread-knee + EPP guard).
 // ============================================================================
 
 class PowerGovernor {
@@ -1334,25 +1554,46 @@ public:
     using Clock = std::chrono::steady_clock;
 
     PowerGovernor(int duty_pct = 100, float thermal_cap_c = 0.0f, ThreadPool * pool = nullptr,
-                  int adaptive_mode = -1)
+                  int adaptive_mode = -1, const std::string & power_mode = "")
         : pool_(pool) {
-        const int mode = (adaptive_mode >= 0) ? adaptive_mode : default_adaptive_mode();
+        const int mode = (adaptive_mode >= 0) ? adaptive_mode : default_adaptive_mode(power_mode);
         configure(duty_pct, thermal_cap_c, mode);
+        if (pool_) orig_pool_threads_ = pool_->n_threads();
     }
 
-    static int default_adaptive_mode() noexcept {
-#if defined(__ANDROID__)
+    ~PowerGovernor() {
+        restore_resources();
+    }
+
+    PowerGovernor(const PowerGovernor &) = delete;
+    PowerGovernor & operator=(const PowerGovernor &) = delete;
+
+    // adaptive_mode values:
+    //   0 = off
+    //   1 = mobile sweetspot/eco (3-signal prime-freq + skin + battery)
+    //   2 = mobile max (unthrottled until battery >= 41.0 C)
+    //   3 = laptop eco (soft 70 C / 68 C batt, aggressive cool & quiet + EPP guard)
+    //   4 = laptop sweetspot (soft 80 C / 76 C batt, knee-aware breathers + 1-core shed + EPP)
+    //   5 = laptop max (100% burst until 90 C safety ceiling to prevent 98 C Turbo meltdowns)
+    static int default_adaptive_mode(const std::string & power_mode = "") noexcept {
         const char * env_off = std::getenv("QUANTA_THERMAL_ADAPTIVE");
         if (env_off && (std::strcmp(env_off, "0") == 0 || std::strcmp(env_off, "off") == 0)) return 0;
-        const char * prof = std::getenv("QUANTA_POWER_PROFILE");
-        if (prof) {
-            const std::string p = telemetry_lower(prof);
-            if (p == "max") return 2; // Max: 100% unthrottled until emergency battery >= 41.0 C
+
+        std::string pm = telemetry_lower(power_mode);
+        if (pm.empty()) {
+            const char * prof = std::getenv("QUANTA_POWER_PROFILE");
+            if (prof) pm = telemetry_lower(prof);
         }
+#if defined(__ANDROID__)
+        if (pm == "max") return 2; // Max: 100% unthrottled until emergency battery >= 41.0 C
         return 1; // SweetSpot / Eco: full burst when cool, C-state micro-breathers only on heat/OEM clamp
 #else
-        const char * env_on = std::getenv("QUANTA_THERMAL_ADAPTIVE");
-        if (env_on && (std::strcmp(env_on, "1") == 0 || std::strcmp(env_on, "on") == 0)) return 1;
+        if (detect_is_laptop()) {
+            if (pm == "eco") return 3;
+            if (pm == "max") return 5;
+            return 4; // Laptop SweetSpot / Balanced default (zero-opt-in!)
+        }
+        if (env_off && (std::strcmp(env_off, "1") == 0 || std::strcmp(env_off, "on") == 0)) return 1;
         return 0;
 #endif
     }
@@ -1360,14 +1601,20 @@ public:
     void configure(int duty_pct, float thermal_cap_c, int adaptive_mode = 0) noexcept {
         duty_pct_ = std::clamp(duty_pct, 30, 100);
         thermal_cap_c_ = (thermal_cap_c > 0.0f) ? thermal_cap_c : 0.0f;
-        adaptive_mode_ = std::clamp(adaptive_mode, 0, 2);
+        adaptive_mode_ = std::clamp(adaptive_mode, 0, 5);
         enabled_ = (duty_pct_ < 100) || (thermal_cap_c_ > 0.0f) || (adaptive_mode_ > 0);
         last_effective_duty_pct_ = duty_pct_;
     }
 
-    void set_pool(ThreadPool * pool) noexcept { pool_ = pool; }
+    void set_pool(ThreadPool * pool) noexcept {
+        pool_ = pool;
+        if (pool_) orig_pool_threads_ = pool_->n_threads();
+    }
 
     bool enabled() const noexcept { return enabled_; }
+    bool is_laptop_mode() const noexcept { return adaptive_mode_ >= 3 && adaptive_mode_ <= 5; }
+    bool freq_guard_engaged() const noexcept { return freq_guard_.engaged(); }
+    bool threads_shed() const noexcept { return threads_shed_; }
     int duty_pct() const noexcept { return duty_pct_; }
     float thermal_cap_c() const noexcept { return thermal_cap_c_; }
     int adaptive_mode() const noexcept { return adaptive_mode_; }
@@ -1412,7 +1659,7 @@ public:
                                                 double skin_temp_c,
                                                 double batt_temp_c) noexcept {
         const int base = std::clamp(base_duty_pct, 30, 100);
-        if (adaptive_mode <= 0) return base;
+        if (adaptive_mode <= 0 || adaptive_mode > 2) return base;
         int eff = base;
         if (batt_temp_c >= 41.0) {
             const double ex = batt_temp_c - 41.0;
@@ -1437,6 +1684,55 @@ public:
         return std::clamp(eff, 30, base);
     }
 
+    // Pure math: Laptop Adaptive Bandwidth-Knee Thermal Governor (laptop_mode: 3=eco, 4=sweetspot, 5=max).
+    // Full burst speed when cool (0 ms sleep on short prompts/prefill); smoothly curbs PL2 Turbo heat
+    // during sustained memory-bound decode so fans stay quiet (~72-80 C instead of 97-98 C!).
+    static int compute_adaptive_laptop_duty_pct(int base_duty_pct,
+                                                int adaptive_mode,
+                                                double cpu_temp_c,
+                                                double batt_watts,
+                                                bool on_battery) noexcept {
+        const int base = std::clamp(base_duty_pct, 30, 100);
+        if (adaptive_mode < 3 || adaptive_mode > 5) return base;
+
+        double soft_c = 80.0;
+        double hard_c = 88.0;
+        double slope  = 5.0;
+        int    floor_d = 55;
+        if (adaptive_mode == 3) { // Laptop Eco
+            soft_c  = on_battery ? 68.0 : 70.0;
+            hard_c  = 80.0;
+            slope   = 6.0;
+            floor_d = 40;
+        } else if (adaptive_mode == 4) { // Laptop SweetSpot / Balanced
+            soft_c  = on_battery ? 76.0 : 80.0;
+            hard_c  = 88.0;
+            slope   = 5.0;
+            floor_d = 50;
+        } else { // Laptop Max (full burst until 90 C safety ceiling)
+            soft_c  = 90.0;
+            hard_c  = 96.0;
+            slope   = 6.0;
+            floor_d = 55;
+        }
+
+        int eff = base;
+        if (cpu_temp_c > soft_c) {
+            const double ex = cpu_temp_c - soft_c;
+            const int drop = std::max(4, static_cast<int>(std::lround(ex * slope)));
+            eff = std::min(eff, std::clamp(base - drop, floor_d, base));
+            if (cpu_temp_c >= hard_c) {
+                eff = std::min(eff, std::max(floor_d, (adaptive_mode == 3) ? 45 : 55));
+            }
+        }
+        // On battery in Eco/SweetSpot, gently cap extreme discharge spikes (>20W) to preserve battery & quiet fans
+        if (on_battery && batt_watts > 20.0 && adaptive_mode <= 4) {
+            const int w_drop = std::min(15, static_cast<int>(std::lround((batt_watts - 20.0) * 1.0)));
+            eff = std::min(eff, std::clamp(base - w_drop, floor_d, base));
+        }
+        return std::clamp(eff, 30, base);
+    }
+
     // Fast path: literally ONE predicted-not-taken branch when disabled!
     inline void begin_step() noexcept {
         if (__builtin_expect(!enabled_, 1)) return;
@@ -1453,6 +1749,14 @@ public:
         step_active_ = false;
     }
 
+    void restore_resources() noexcept {
+        if (threads_shed_ && pool_ && orig_pool_threads_ > 0) {
+            pool_->set_active_threads(orig_pool_threads_);
+            threads_shed_ = false;
+        }
+        freq_guard_.restore();
+    }
+
 private:
     void end_step_slow() {
         if (!step_active_) return;
@@ -1464,17 +1768,20 @@ private:
         const bool need_poll = (!has_temp_poll_) ||
                                ((++steps_since_temp_) >= 8) ||
                                (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_temp_poll_).count() >= 500);
-        if (thermal_cap_c_ > 0.0f) {
+        const bool is_laptop = (adaptive_mode_ >= 3 && adaptive_mode_ <= 5);
+        if (thermal_cap_c_ > 0.0f || is_laptop) {
             if (need_poll) {
                 last_temp_c_ = read_cpu_temp_c();
             }
+        }
+        if (thermal_cap_c_ > 0.0f) {
             const int th_duty = compute_thermal_duty_pct(duty_pct_, last_temp_c_, thermal_cap_c_);
             if (th_duty < eff_duty) {
                 eff_duty = th_duty;
                 ++thermal_throttle_events_;
             }
         }
-        if (adaptive_mode_ > 0) {
+        if (adaptive_mode_ >= 1 && adaptive_mode_ <= 2) {
             if (need_poll) {
                 last_batt_temp_c_ = read_battery_temp_fast_c();
                 if (adaptive_mode_ == 1) {
@@ -1487,6 +1794,40 @@ private:
             if (ad_duty < eff_duty) {
                 eff_duty = ad_duty;
                 ++thermal_throttle_events_;
+            }
+        } else if (is_laptop) {
+            if (need_poll) {
+                const BatteryTelemetry bt = read_battery_telemetry();
+                last_on_battery_ = (bt.pct >= 0 && bt.is_charging == 0);
+                last_batt_watts_ = bt.watts;
+                if (bt.temp_c > 0.0) last_batt_temp_c_ = bt.temp_c;
+            }
+            const int lap_duty = compute_adaptive_laptop_duty_pct(
+                duty_pct_, adaptive_mode_, last_temp_c_, last_batt_watts_, last_on_battery_);
+            if (lap_duty < eff_duty) {
+                eff_duty = lap_duty;
+                ++thermal_throttle_events_;
+            }
+            if (need_poll) {
+                // Level 2/3 zero-root frequency / EPP guard on laptop Eco or thermal knee
+                if (adaptive_mode_ == 3 || eff_duty < duty_pct_) {
+                    freq_guard_.engage(adaptive_mode_ == 3);
+                }
+                // Level 1 dynamic thread-knee shedding: drop 1 core when sustained heat persists,
+                // keeping memory bus saturated while 1 core parks cleanly in C6!
+                const double soft_c = (adaptive_mode_ == 3) ? 70.0 : ((adaptive_mode_ == 4) ? 80.0 : 90.0);
+                if (eff_duty <= 78 && pool_ && orig_pool_threads_ >= 4) {
+                    if (++hot_polls_ >= 2 && !threads_shed_) {
+                        pool_->set_active_threads(std::max(2, orig_pool_threads_ - 1));
+                        threads_shed_ = true;
+                    }
+                } else if (last_temp_c_ > 0.0 && last_temp_c_ <= soft_c - 6.0) {
+                    hot_polls_ = 0;
+                    if (threads_shed_ && pool_ && orig_pool_threads_ > 0) {
+                        pool_->set_active_threads(orig_pool_threads_);
+                        threads_shed_ = false;
+                    }
+                }
             }
         }
         if (need_poll && (thermal_cap_c_ > 0.0f || adaptive_mode_ > 0)) {
@@ -1508,6 +1849,9 @@ private:
     }
 
     ThreadPool * pool_ = nullptr;
+    int orig_pool_threads_ = 0;
+    bool threads_shed_ = false;
+    int hot_polls_ = 0;
     int duty_pct_ = 100;
     float thermal_cap_c_ = 0.0f;
     int adaptive_mode_ = 0;
@@ -1521,9 +1865,12 @@ private:
     double last_skin_temp_c_ = -1.0;
     double last_batt_temp_c_ = -1.0;
     double last_prime_ratio_ = -1.0;
+    double last_batt_watts_ = -1.0;
+    bool last_on_battery_ = false;
     int last_effective_duty_pct_ = 100;
     int64_t total_sleep_us_ = 0;
     int thermal_throttle_events_ = 0;
+    LaptopFreqGuard freq_guard_;
 };
 
 struct ScopedPowerPace {

@@ -2463,7 +2463,6 @@ public:
                 }
             } else if (use_paged_kv_ || use_mflash_kv_) {
                 device_profile_ = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
-                device_profile_.silicon_profile = qc::default_cpu_silicon_profile();
                 device_profile_.vk_decode_active = false;
                 device_profile_.vk_canary_pass = false;
                 device_profile_.vk_fallback_reason = "incompatible_paged_or_mflash_kv";
@@ -6706,10 +6705,14 @@ private:
         }
         // Sync actual expert count from tensor dims
         cfg_.n_expert = static_cast<int>(layers_[0].ffn_gate_inp->ne[1]);
-        {
-            const int mf_env = qc::read_mflash_kv_env();
-            const bool mf_req = (mf_env == 1) || (opts_.kv_mflash && !opts_.kv_mflash_disable && mf_env != 0);
-            use_paged_kv_ = !mf_req && !opts_.kv_spill_dir.empty() && n_full > 0;
+        if (opts_.kv_binkv_q4) opts_.kv_binkv = true;
+        if (opts_.kv_binkv && opts_.kv_sparse_k <= 0) opts_.kv_sparse_k = 256;
+        // TARKH-MFlashKV-Edge takes priority over legacy PagedKV when auto-eligible or enabled;
+        // --kv-spill-dir supplies MFlashKV's fast app-private spill directory instead of disabling it!
+        use_paged_kv_ = false;
+        init_mflash_kv_if_enabled(n_full);
+        if (!use_mflash_kv_) {
+            use_paged_kv_ = !opts_.kv_spill_dir.empty() && n_full > 0;
         }
         if (use_paged_kv_) {
             std::vector<bool> is_swa(static_cast<size_t>(n_full), false);
@@ -6722,9 +6725,6 @@ private:
                            cfg_.n_head_kv, cfg_.n_head_dim, opts_.kv_spill_dir,
                            hot_toks, opts_.kv_cold_q4, /*enable_quest=*/false);
         }
-        if (opts_.kv_binkv_q4) opts_.kv_binkv = true;
-        if (opts_.kv_binkv && opts_.kv_sparse_k <= 0) opts_.kv_sparse_k = 256;
-        init_mflash_kv_if_enabled(n_full);
         kv_caches_.resize(n_full);
         for (int l = 0; l < cfg_.n_layer; ++l) {
             const int kvi = full_attn_idx_[l];
@@ -15913,10 +15913,14 @@ private:
         attach_tarkh_vk_prefill(vk_tarkh_active_ ? &vk_ : nullptr);
 
         // 5. KV Cache Initialization (identical to GGUF path)
-        {
-            const int mf_env = qc::read_mflash_kv_env();
-            const bool mf_req = (mf_env == 1) || (opts_.kv_mflash && !opts_.kv_mflash_disable && mf_env != 0);
-            use_paged_kv_ = !mf_req && !opts_.kv_spill_dir.empty() && n_full > 0;
+        if (opts_.kv_binkv_q4) opts_.kv_binkv = true;
+        if (opts_.kv_binkv && opts_.kv_sparse_k <= 0) opts_.kv_sparse_k = 256;
+        // TARKH-MFlashKV-Edge takes priority over legacy PagedKV when auto-eligible or enabled;
+        // --kv-spill-dir supplies MFlashKV's fast app-private spill directory instead of disabling it!
+        use_paged_kv_ = false;
+        init_mflash_kv_if_enabled(n_full);
+        if (!use_mflash_kv_) {
+            use_paged_kv_ = !opts_.kv_spill_dir.empty() && n_full > 0;
         }
         if (use_paged_kv_) {
             std::vector<bool> is_swa(static_cast<size_t>(n_full), false);
@@ -15929,9 +15933,6 @@ private:
                            cfg_.n_head_kv, cfg_.n_head_dim, opts_.kv_spill_dir,
                            hot_toks, opts_.kv_cold_q4, /*enable_quest=*/false);
         }
-        if (opts_.kv_binkv_q4) opts_.kv_binkv = true;
-        if (opts_.kv_binkv && opts_.kv_sparse_k <= 0) opts_.kv_sparse_k = 256;
-        init_mflash_kv_if_enabled(n_full);
         kv_caches_.resize(static_cast<size_t>(n_full));
         for (int l = 0; l < cfg_.n_layer; ++l) {
             const int kvi = full_attn_idx_[static_cast<size_t>(l)];

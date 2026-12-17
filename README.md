@@ -43,6 +43,47 @@
 
 ---
 
+## What’s New in Tarkh v2.2.1 (All-MoE Speed Boost, MiniCPM5 Hybrid Adreno 750, Document Studio, In-App Browser & Laptop Guard)
+
+- **MiniCPM5-15B-A2.5B Spotlight (`3.75×` FR Chat, `163.0 t/s` Hybrid Prefill, `93.6 t/s` Peak on Galaxy S24 Ultra, `131K` Context)**: Automatic `MFlashKV-Edge` activation, `Tree-4 k=3` speculative tuning, `i8mm` hoisted `B<=512` prefill packing, and zero-opt-in **Hybrid Adreno 750 Vulkan prefill** (including gated `f_wq` N=8192 and parallel shared experts) transform `MiniCPM5-15B-A2.5B` into a pocket rocket at `131K` context: **`34.7 t/s` sustained (`93.6 t/s` peak) on FR Chat** (`9.3 → 34.7 t/s`), **`39.3 t/s` sustained (`83.9 t/s` peak) on EN Code**, **`38.5 t/s` (`97×` fewer page faults) on Code Edit**, **`163.0 t/s` on `1.56K` prefill**, and **`154.8 t/s` sustained on `4.65K` prefill** (`0` major page faults, `0-ULP` bit-exact vs CPU). **`Inkling-2-Mini`** also jumps to **`21.1 t/s` EN Code** and **`16.7 t/s` FR Chat (`+39%`)** with `0` page faults.
+- **Native Document Studio (Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx` 16:9, PDF, Markdown, CSV)**: Live preview and 1-tap binary OOXML export right inside **Tarkh Mobile**, **Tarkh Desktop**, and the **Embedded Phone Web PWA** (zero cloud, zero external dependencies).
+- **Clickable Citations & Swiss-Monochrome In-App Web Browser**: Every Web Search and Deep Research answer renders clickable inline `[1]` pills and a source bar that opens pages directly inside Tarkh's built-in reader modal without leaving the app.
+- **Strict 16-Language Lock & Continuous Manual-Stop Voice Dictation**: Responses stay locked to your selected UI language (even when citing English web sources) across all 16 locales on Mobile, Desktop, and Web PWA; Android voice dictation now records continuously across natural pauses until you tap Stop.
+- **Zero-Root Laptop Thermal & Frequency Guard (`Eco / Balanced / Max`)**: Automatic laptop detection in `quanta_core` and `tarkh_desktop` with RAII frequency/EPP throttling (`intel_pstate`, `cpufreq`, DBus `powerprofilesctl`) and dynamic thread-knee shedding to keep thin-and-light laptops cool and quiet under sustained local inference.
+
+<table>
+  <tr>
+    <td align="center" width="25%">
+      <img src="docs/assets/screenshots/mobile-v221-sources-fr.png" width="100%" alt="Tarkh v2.2.1 Live MiniCPM5 Web Sources on S24 Ultra" /><br/>
+      <sub><b>MiniCPM5 + Clickable Sources</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/screenshots/mobile-v221-inapp-browser.png" width="100%" alt="Tarkh v2.2.1 In-App Web Browser on S24 Ultra" /><br/>
+      <sub><b>In-App Web Browser</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/screenshots/mobile-v221-studio-excel.png" width="100%" alt="Tarkh v2.2.1 Document Studio Excel Preview on S24 Ultra" /><br/>
+      <sub><b>Document Studio (.xlsx)</b></sub>
+    </td>
+    <td align="center" width="25%">
+      <img src="docs/assets/screenshots/mobile-v221-studio-pptx.png" width="100%" alt="Tarkh v2.2.1 Document Studio 16:9 PPTX Deck on S24 Ultra" /><br/>
+      <sub><b>Document Studio (.pptx 16:9)</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2">
+      <img src="docs/assets/screenshots/desktop-v221-studio-pptx.png" width="100%" alt="Tarkh Desktop v2.2.1 Document Studio 16:9 PPTX" /><br/>
+      <sub><b>Tarkh Desktop Document Studio (.docx / .xlsx / .pptx)</b></sub>
+    </td>
+    <td align="center" colspan="2">
+      <img src="docs/assets/screenshots/desktop-v221-laptop-guard.png" width="100%" alt="Tarkh Desktop v2.2.1 Laptop Thermal & Frequency Guard Cockpit" /><br/>
+      <sub><b>Tarkh Desktop Zero-Root Laptop Thermal Guard</b></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## What’s New in Tarkh v2.2 (`Tarkh-Spec v3.2`, `MFlashKV-Edge v3` & `DFlash-2 v2.5`)
 
 - **Automatic Cross-Model Speedup (Zero Re-Quantization)**: New single-pass **`L1-Deq 4×4 SDOT` / `4×8 SMMLA`** & pure-NEON **Radix-4 FWHT** TVQ kernels accelerate every existing `.tarkh` model (`Qwen4-35B`, `MiniCPM5-15B`, `Inkling-2-Mini`) out of the box with `0-ULP` bit-exact parity.

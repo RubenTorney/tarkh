@@ -2853,15 +2853,16 @@ mod tests {
     fn companion_detection_prevents_tarkh_gguf_cross_contamination_and_prefers_v2_pack() {
         let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let root = env::temp_dir().join(format!("tarkh_cross_contam_test_{}", ts));
-        fs::create_dir_all(&root).unwrap();
+        let sub = root.join("qwen4");
+        fs::create_dir_all(&sub).unwrap();
 
-        let q4_tarkh = root.join("Qwen4-35B-A3B-Tarkh-v2.tarkh");
-        let q4_gguf = root.join("Qwen4-35B-A3B-256E-Unpruned.gguf");
-        let q4_ple = root.join("qwen4_ple.tarkh");
-        let q4_df2_v2 = root.join("qwen4-35b-dflash2-tarkh-v2.pack");
-        let q4_df2_old = root.join("qwen4-dflash2-q4.pack");
-        let q4_mtp = root.join("mtp-Qwen4-35B-A3B-Q40.gguf");
-        let q4_mm = root.join("mmproj-Qwen4-35B-A3B-Q8_0.gguf");
+        let q4_tarkh = sub.join("Qwen4-35B-A3B-Tarkh-v2.tarkh");
+        let q4_gguf = sub.join("Qwen4-35B-A3B-256E-Unpruned.gguf");
+        let q4_ple = sub.join("qwen4_ple.tarkh");
+        let q4_df2_v2 = sub.join("qwen4-35b-dflash2-tarkh-v2.pack");
+        let q4_df2_old = sub.join("qwen4-dflash2-q4.pack");
+        let q4_mtp = sub.join("mtp-Qwen4-35B-A3B-Q40.gguf");
+        let q4_mm = sub.join("mmproj-Qwen4-35B-A3B-Q8_0.gguf");
 
         for p in [
             &q4_tarkh,

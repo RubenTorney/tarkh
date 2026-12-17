@@ -2455,7 +2455,7 @@ private:
                 : (qc::read_quanta_pool_mem_info().total_bytes >> 20);
             // <=17 GiB covers all 8/12/16 GB mobile devices & Raspberry Pi 5 16 GB; 32+ GB stays Full-RAM.
             const bool low_ram = (total_ram_mib > 0 && total_ram_mib <= 17408ULL);
-            const bool auto_on = low_ram && opts_.kv_binkv_q4 && cfg_.max_ctx >= 32768 && opts_.kv_spill_dir.empty();
+            const bool auto_on = low_ram && opts_.kv_binkv_q4 && cfg_.max_ctx >= 32768;
             if (!auto_on) return false;
         }
 

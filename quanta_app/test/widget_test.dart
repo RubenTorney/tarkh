@@ -190,17 +190,23 @@ void main() {
         expect(client.prompts, hasLength(1));
         saving.complete();
         expect(await second, true);
-        expect(client.prompts.last, [
-          {'role': 'user', 'content': 'Capitale de la France ?'},
-          {'role': 'assistant', 'content': 'Paris'},
-          {'role': 'user', 'content': 'bonjour'},
-        ]);
+        expect(
+          client.prompts.last.where((m) => (m as Map)['role'] != 'system'),
+          [
+            {'role': 'user', 'content': 'Capitale de la France ?'},
+            {'role': 'assistant', 'content': 'Paris'},
+            {'role': 'user', 'content': 'bonjour'},
+          ],
+        );
         expect(restores, hasLength(1));
         vm.clearChat();
         expect(await vm.sendMessage('yo'), true);
-        expect(client.prompts.last, [
-          {'role': 'user', 'content': 'yo'},
-        ]);
+        expect(
+          client.prompts.last.where((m) => (m as Map)['role'] != 'system'),
+          [
+            {'role': 'user', 'content': 'yo'},
+          ],
+        );
         expect(restores.toSet(), hasLength(2));
         await vm.listChats();
       } finally {

@@ -20,6 +20,7 @@ import '../../widgets/tarkh_toast.dart';
 import '../bench/bench_sheet.dart';
 import '../bench/context_bench_sheet.dart';
 import '../browser/browser_use_sheet.dart';
+import '../docs/document_studio_sheet.dart';
 import '../image/image_studio_sheet.dart';
 import '../models/engine_sheet.dart';
 import '../models/handoff_sheet.dart';
@@ -407,7 +408,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
           'html',
           'css',
           'toml',
-          if (NativeEngine.isAndroid) ...['pdf', 'docx', 'pptx'],
+          if (NativeEngine.isAndroid) ...['pdf', 'docx', 'pptx', 'xlsx'],
         ],
       );
       for (final file in files) {
@@ -426,7 +427,10 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
           final vm = widget.viewModel;
           final extension = file.name.split('.').last.toLowerCase();
           final attachment =
-              extension == 'pdf' || extension == 'docx' || extension == 'pptx'
+              extension == 'pdf' ||
+                  extension == 'docx' ||
+                  extension == 'pptx' ||
+                  extension == 'xlsx'
               ? await vm.extractDocument(
                   name: file.name,
                   bytes: bytes,
@@ -987,92 +991,31 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     final title = firstLine.length > 48 ? firstLine.substring(0, 48) : firstLine;
     showQuantaModalSheet<void>(
       context: context,
-      builder: (ctx) => SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              QuantaSheetHeader(
-                title: context.tr(
-                  'Export deliverable',
-                  'Exporter le livrable',
-                ),
-                subtitle: title,
-                closeTooltip: context.tr('Close', 'Fermer'),
-              ),
-              const SizedBox(height: 14),
-              QuantaEntrance(
-                delay: const Duration(milliseconds: 30),
-                child: _SheetActionCard(
-                  icon: Icons.picture_as_pdf_outlined,
-                  title: context.tr('PDF Document (.pdf)', 'Document PDF (.pdf)'),
-                  subtitle: context.tr(
-                    'Formatted A4 report with headings & code blocks',
-                    'Rapport A4 mis en page avec titres et blocs de code',
-                  ),
-                  enabled: true,
-                  accent: true,
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _exportDeliverable(
-                      format: 'pdf',
-                      title: title,
-                      content: content,
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 8),
-              QuantaEntrance(
-                delay: const Duration(milliseconds: 65),
-                child: _SheetActionCard(
-                  icon: Icons.slideshow_outlined,
-                  title: context.tr(
-                    'PowerPoint Deck (.pptx)',
-                    'Présentation PowerPoint (.pptx)',
-                  ),
-                  subtitle: context.tr(
-                    '16:9 slides split automatically from headings',
-                    'Diapositives 16:9 découpées automatiquement par titres',
-                  ),
-                  enabled: true,
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _exportDeliverable(
-                      format: 'pptx',
-                      title: title,
-                      content: content,
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 8),
-              QuantaEntrance(
-                delay: const Duration(milliseconds: 100),
-                child: _SheetActionCard(
-                  icon: Icons.article_outlined,
-                  title: context.tr('Rich Markdown (.md)', 'Markdown enrichi (.md)'),
-                  subtitle: context.tr(
-                    'Ready for Obsidian, GitHub, Notion or VS Code',
-                    'Prêt pour Obsidian, GitHub, Notion ou VS Code',
-                  ),
-                  enabled: true,
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    _exportDeliverable(
-                      format: 'md',
-                      title: title,
-                      content: content,
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
+      builder: (_) => DocumentStudioSheet.exportPreview(
+        title: title,
+        content: content,
+        onExport: (format, docTitle, docContent) => _exportDeliverable(
+          format: format,
+          title: docTitle,
+          content: docContent,
         ),
+        onOpenUrl: _openInAppUrl,
+      ),
+    );
+  }
+
+  void _openAttachmentPreview(QuantaAttachment attachment) {
+    HapticFeedback.selectionClick();
+    showQuantaModalSheet<void>(
+      context: context,
+      builder: (_) => DocumentStudioSheet.inspectAttachment(
+        attachment: attachment,
+        onExport: (format, docTitle, docContent) => _exportDeliverable(
+          format: format,
+          title: docTitle,
+          content: docContent,
+        ),
+        onOpenUrl: _openInAppUrl,
       ),
     );
   }
@@ -1201,6 +1144,25 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
           );
         },
       ),
+    );
+  }
+
+  void _openInAppUrl(String url, {String? title}) {
+    final clean = url.trim();
+    if (!clean.startsWith('http://') && !clean.startsWith('https://')) return;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    unawaited(
+      widget.viewModel
+          .openInAppBrowser(clean, title: title, dark: isDark)
+          .then((opened) {
+            if (!opened && mounted) {
+              Clipboard.setData(ClipboardData(text: clean));
+              showTarkhToast(
+                context,
+                context.tr('Source URL copied', 'URL de la source copiée'),
+              );
+            }
+          }),
     );
   }
 
@@ -2143,6 +2105,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                         content: code,
                                         language: lang,
                                       ),
+                                  onOpenUrl: _openInAppUrl,
+                                  onInspectAttachment: _openAttachmentPreview,
                                   onContinue:
                                       index == vm.messages.length - 1 &&
                                           vm.canContinueLast
@@ -2287,10 +2251,10 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                       }
                                       return Align(
                                         alignment: Alignment.center,
-                                        child: Chip(
+                                        child: InputChip(
                                           visualDensity: VisualDensity.compact,
                                           avatar: const Icon(
-                                            Icons.description_outlined,
+                                            Icons.visibility_outlined,
                                             size: 15,
                                           ),
                                           label: Text(
@@ -2300,6 +2264,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                               fontSize: 12,
                                             ),
                                           ),
+                                          onPressed: () =>
+                                              _openAttachmentPreview(file),
                                           onDeleted: () {
                                             HapticFeedback.selectionClick();
                                             vm.removeAttachmentAt(idx);
@@ -2491,7 +2457,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                               );
                                             },
                                           ),
-                                          const SizedBox(width: 4),
+                                          const SizedBox(width: 3),
                                           _ComposerToggle(
                                             label: 'Web',
                                             icon: Icons.public_rounded,
@@ -2509,7 +2475,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                               );
                                             },
                                           ),
-                                          const SizedBox(width: 4),
+                                          const SizedBox(width: 3),
                                           _ComposerToggle(
                                             key: const Key(
                                               'composer_deep_research_chip',
@@ -3262,7 +3228,6 @@ class _SheetActionCard extends StatelessWidget {
     required this.subtitle,
     required this.enabled,
     required this.onTap,
-    this.accent = false,
   });
 
   final IconData icon;
@@ -3270,7 +3235,6 @@ class _SheetActionCard extends StatelessWidget {
   final String subtitle;
   final bool enabled;
   final VoidCallback onTap;
-  final bool accent;
 
   @override
   Widget build(BuildContext context) {
@@ -3287,11 +3251,7 @@ class _SheetActionCard extends StatelessWidget {
           decoration: BoxDecoration(
             color: qc.surfaceElevated,
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(
-              color: accent && enabled
-                  ? scheme.primary.withValues(alpha: 0.35)
-                  : qc.border,
-            ),
+            border: Border.all(color: qc.border),
           ),
           child: Row(
             children: [
@@ -3299,15 +3259,13 @@ class _SheetActionCard extends StatelessWidget {
                 width: 38,
                 height: 38,
                 decoration: BoxDecoration(
-                  color: accent && enabled
-                      ? scheme.primary.withValues(alpha: 0.11)
-                      : qc.surfaceMuted,
+                  color: qc.surfaceMuted,
                   borderRadius: BorderRadius.circular(11),
                 ),
                 child: Icon(
                   icon,
                   size: 20,
-                  color: accent && enabled ? scheme.primary : scheme.onSurface,
+                  color: scheme.onSurface,
                 ),
               ),
               const SizedBox(width: 12),
@@ -3534,7 +3492,7 @@ class _ComposerToggle extends StatelessWidget {
             duration: QuantaMotion.micro,
             curve: QuantaMotion.snappy,
             height: 34,
-            padding: const EdgeInsets.symmetric(horizontal: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 5.5),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(99),
               color:
@@ -4146,6 +4104,8 @@ class _MessageTile extends StatelessWidget {
     this.isEditing = false,
     this.onExport,
     this.onExportCode,
+    this.onOpenUrl,
+    this.onInspectAttachment,
   });
 
   final ChatMessage message;
@@ -4159,6 +4119,8 @@ class _MessageTile extends StatelessWidget {
   final bool isEditing;
   final VoidCallback? onExport;
   final void Function(String language, String code)? onExportCode;
+  final void Function(String url, {String? title})? onOpenUrl;
+  final void Function(QuantaAttachment attachment)? onInspectAttachment;
 
   /// Concise chat speed summary visible in default mode: keeps live decode
   /// speed (`tok/s`) and total duration (`s`) while leaving verbose TTFT/prefill
@@ -4287,37 +4249,55 @@ class _MessageTile extends StatelessWidget {
                                     'msg_img_${message.hashCode}_$i',
                               )
                             else
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 9,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: primary.withValues(alpha: 0.11),
-                                  borderRadius: BorderRadius.circular(9),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.description_outlined,
-                                      size: 13,
-                                      color: qc.userBubbleText,
-                                    ),
-                                    const SizedBox(width: 5),
-                                    Flexible(
-                                      child: Text(
-                                        message.attachments[i].name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          fontFamily: 'monospace',
-                                          fontSize: 12,
-                                          color: qc.userBubbleText,
+                              InkWell(
+                                borderRadius: BorderRadius.circular(9),
+                                onTap: onInspectAttachment == null
+                                    ? null
+                                    : () => onInspectAttachment!(
+                                        message.attachments[i],
+                                      ),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 9,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: primary.withValues(alpha: 0.11),
+                                    borderRadius: BorderRadius.circular(9),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.description_outlined,
+                                        size: 13,
+                                        color: qc.userBubbleText,
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Flexible(
+                                        child: Text(
+                                          message.attachments[i].name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 12,
+                                            color: qc.userBubbleText,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
+                                      if (onInspectAttachment != null) ...[
+                                        const SizedBox(width: 4),
+                                        Icon(
+                                          Icons.visibility_outlined,
+                                          size: 12.5,
+                                          color: qc.userBubbleText.withValues(
+                                            alpha: 0.72,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
                                 ),
                               ),
                         ],
@@ -4430,17 +4410,20 @@ class _MessageTile extends StatelessWidget {
                     InkWell(
                       borderRadius: BorderRadius.circular(8),
                       onTap: () {
-                        Clipboard.setData(
-                          ClipboardData(text: message.webSources[i].url),
-                        );
-                        HapticFeedback.lightImpact();
-                        showTarkhToast(
-                          context,
-                          context.tr(
-                            'Source URL copied',
-                            'URL de la source copiée',
-                          ),
-                        );
+                        final src = message.webSources[i];
+                        HapticFeedback.selectionClick();
+                        if (onOpenUrl != null) {
+                          onOpenUrl!(src.url, title: src.title);
+                        } else {
+                          Clipboard.setData(ClipboardData(text: src.url));
+                          showTarkhToast(
+                            context,
+                            context.tr(
+                              'Source URL copied',
+                              'URL de la source copiée',
+                            ),
+                          );
+                        }
                       },
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
@@ -4509,6 +4492,42 @@ class _MessageTile extends StatelessWidget {
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                 ],
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            IconButton(
+                              tooltip: context.tr('Copy link', 'Copier le lien'),
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.all(4),
+                              constraints: const BoxConstraints(
+                                minWidth: 30,
+                                minHeight: 30,
+                              ),
+                              icon: Icon(
+                                Icons.copy_rounded,
+                                size: 15,
+                                color: qc.mutedText,
+                              ),
+                              onPressed: () {
+                                Clipboard.setData(
+                                  ClipboardData(text: message.webSources[i].url),
+                                );
+                                HapticFeedback.lightImpact();
+                                showTarkhToast(
+                                  context,
+                                  context.tr(
+                                    'Source URL copied',
+                                    'URL de la source copiée',
+                                  ),
+                                );
+                              },
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: Icon(
+                                Icons.open_in_new_rounded,
+                                size: 15,
+                                color: primary,
                               ),
                             ),
                           ],
@@ -4601,12 +4620,114 @@ class _MessageTile extends StatelessWidget {
               ),
             ),
           )
-        else if (message.text.isNotEmpty)
+        else if (message.text.isNotEmpty) ...[
           QuantaMarkdownView(
             text: message.text,
             isStreaming: message.isStreaming,
             onExportCode: onExportCode,
+            onOpenUrl: onOpenUrl,
+            citationSources: message.webSources.isEmpty
+                ? const {}
+                : {
+                    for (var i = 0; i < message.webSources.length; i++)
+                      i + 1: (
+                        title: message.webSources[i].title,
+                        domain: message.webSources[i].domain,
+                        url: message.webSources[i].url,
+                      ),
+                  },
           ),
+          if (message.webSources.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < message.webSources.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 6),
+                    Material(
+                      color: qc.surfaceElevated,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(99),
+                        side: BorderSide(color: qc.border),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () {
+                          final src = message.webSources[i];
+                          HapticFeedback.selectionClick();
+                          if (onOpenUrl != null) {
+                            onOpenUrl!(src.url, title: src.title);
+                          } else {
+                            Clipboard.setData(ClipboardData(text: src.url));
+                            showTarkhToast(
+                              context,
+                              context.tr(
+                                'Source URL copied',
+                                'URL de la source copiée',
+                              ),
+                            );
+                          }
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: primary.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(5),
+                                ),
+                                child: Text(
+                                  '${i + 1}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: primary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 165),
+                                child: Text(
+                                  message.webSources[i].domain,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurface,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.north_east_rounded,
+                                size: 12.5,
+                                color: qc.mutedText,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
       ],
     );
 

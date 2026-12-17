@@ -2271,8 +2271,16 @@ int main() {
             for (int v : marks) assert(v == 1);
         }
 
-        // Disabled governor: 0 sleep
-        qc::PowerGovernor gov_off(100, 0.0f, &pool);
+        // Laptop Adaptive Bandwidth-Knee Thermal Governor math (3=eco, 4=sweetspot, 5=max)
+        assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 4, 65.0, 12.0, false) == 100); // cool burst = 0 sleep
+        assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 4, 84.0, 15.0, false) < 90);   // warm decode -> knee breather
+        assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 3, 74.0, 15.0, false) < 85);   // eco triggers earlier
+        assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 5, 86.0, 18.0, false) == 100); // max full burst up to 90 C
+        assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 5, 95.0, 18.0, false) < 75);   // max 90 C meltdown ceiling
+        assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 4, 70.0, 28.0, true) < 95);    // on-battery wattage trim
+
+        // Disabled governor on desktop workstation: 0 sleep (explicit adaptive_mode=0 for deterministic desktop check)
+        qc::PowerGovernor gov_off(100, 0.0f, &pool, 0);
         assert(!gov_off.enabled());
         gov_off.begin_step();
         gov_off.end_step();

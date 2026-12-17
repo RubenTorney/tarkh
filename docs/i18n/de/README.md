@@ -283,3 +283,13 @@ Tarkh v2.0 verwendet eine transparente **Open-Source + Kommerzielle Dual-Lizenz*
 - **Transparentes Benchmark-Protokoll, Dokumentation & `TARKH001`-Spezifikation (`benchmarks/`, `docs/`)**: Permissiv lizenziert unter **[Apache-2.0](../../../benchmarks/LICENSE)** für freie Prüfung, Reproduktion und kompatible Werkzeuge.
 - **Modellgewichte (`RTorney/*` auf Hugging Face)**: Abgeleitete quantisierte Gewichte behalten ihre jeweiligen Upstream-Modelllizenzen (`Qwen4`, `Inkling-2`, `MiniCPM5`, `Nanbeige4.3`).
 - **Beiträge & Hinweise**: Siehe [CLA.md](../../../CLA.md) und [NOTICE](../../../NOTICE).
+
+---
+
+## Neu in v2.2.1: Dokument-Studio, In-App-Browser, Kontinuierliches Diktat und Sprachsperre
+
+- **Dokument-Studio (Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx`, PDF `.pdf`, Markdown `.md`)**: Live-Vorschau für A4-Dokumente, Excel-Tabellen und 16:9-Folien direkt in der App vor dem Export sowie direkte Ansicht angehängter Dateien.
+- **Klickbare Quellen und In-App-Webbrowser**: Zitate `[1]`, Markdown-Links und die Quellenleiste aus Websuche und Deep Research öffnen sich direkt in Tarkh mit ergonomischer Schließen-Leiste.
+- **Kontinuierliches Diktat mit manuellem Stopp**: Natürliche Sprechpausen unterbrechen die Aufnahme nicht; erst ein erneuter Tipp auf das Mikrofon beendet das Diktat.
+- **16-Sprachen-Antwortsperre**: Hält Antworten zuverlässig in der gewählten App-Sprache, selbst bei überwiegend englischen Webquellen.
+- **Zero-Root Laptop-Temperatur- und Frequenzschutz (Desktop)**: Automatische Laptop-Erkennung für kühlen, leisen Dauerbetrieb ohne Overhead auf Desktop oder Raspberry Pi 5.

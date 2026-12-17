@@ -59,6 +59,8 @@ pub struct TelemetrySnapshot {
     pub is_charging: Option<bool>,
     pub battery_temp_c: Option<f64>,
     pub battery_watts: Option<f64>,
+    pub is_laptop: bool,
+    pub cpu_epp: Option<String>,
     pub updated_at: Instant,
 }
 
@@ -159,6 +161,11 @@ impl TelemetrySnapshot {
                 "battery_watts",
                 self.battery_watts.map(|v| Json::Num(round2(v))).unwrap_or(Json::Null),
             ),
+            ("is_laptop", Json::Bool(self.is_laptop)),
+            (
+                "cpu_epp",
+                self.cpu_epp.clone().map(Json::Str).unwrap_or(Json::Null),
+            ),
             ("sample_age_ms", Json::Num(self.updated_at.elapsed().as_millis() as f64)),
         ]
     }
@@ -191,6 +198,8 @@ impl TelemetryMonitor {
         let mem = read_mem_info();
         let temp_c = read_sysfs_temp_c();
         let batt = read_battery_info();
+        let is_laptop = detect_is_laptop();
+        let cpu_epp = read_cpu_epp();
         let thermal_throttled = temp_c.map(|t| t >= THERMAL_THROTTLE_C).unwrap_or(false);
 
         let initial = TelemetrySnapshot {
@@ -221,6 +230,8 @@ impl TelemetryMonitor {
             is_charging: batt.is_charging,
             battery_temp_c: batt.battery_temp_c,
             battery_watts: batt.battery_watts,
+            is_laptop,
+            cpu_epp,
             updated_at: Instant::now(),
         };
 
@@ -346,6 +357,7 @@ fn sampler_loop(snap: Arc<Mutex<TelemetrySnapshot>>, fast_until_ms: Arc<AtomicU6
         let core_freqs = read_per_core_freqs();
         let mem = read_mem_info();
         let batt = read_battery_info();
+        let cpu_epp = read_cpu_epp();
 
         let mut temp_c = read_sysfs_temp_c();
         if has_vcgencmd && run_slow_subprocs {
@@ -451,6 +463,7 @@ fn sampler_loop(snap: Arc<Mutex<TelemetrySnapshot>>, fast_until_ms: Arc<AtomicU6
             guard.is_charging = batt.is_charging;
             guard.battery_temp_c = batt.battery_temp_c;
             guard.battery_watts = batt.battery_watts;
+            guard.cpu_epp = cpu_epp;
             guard.updated_at = Instant::now();
         }
 
@@ -1430,6 +1443,80 @@ fn read_nvidia_smi() -> (Option<f64>, Option<f64>, Option<f64>) {
     (if has_w { Some(sum_w) } else { None }, max_t, max_u)
 }
 
+/// Detects whether this host is a laptop / portable machine (zero subprocesses on Linux).
+/// Honors `QUANTA_LAPTOP_GUARD=1|0` override for testing and power users.
+pub fn detect_is_laptop() -> bool {
+    if let Ok(v) = std::env::var("QUANTA_LAPTOP_GUARD") {
+        let low = v.trim().to_ascii_lowercase();
+        if low == "0" || low == "off" || low == "false" {
+            return false;
+        }
+        if low == "1" || low == "on" || low == "true" {
+            return true;
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(entries) = fs::read_dir("/sys/class/power_supply") {
+            for entry in entries.flatten() {
+                if entry.file_name().to_string_lossy().starts_with("BAT") {
+                    return true;
+                }
+            }
+        }
+        if let Ok(raw) = fs::read_to_string("/sys/class/dmi/id/chassis_type") {
+            if let Ok(chassis) = raw.trim().parse::<u32>() {
+                if matches!(chassis, 8 | 9 | 10 | 11 | 14 | 30 | 31 | 32) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("sysctl")
+            .args(["-n", "hw.model"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .to_ascii_lowercase()
+                    .contains("macbook")
+            })
+            .unwrap_or(false)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        false
+    }
+}
+
+/// Reads Linux cpufreq Energy Performance Preference (e.g. `performance`, `balance_performance`,
+/// `balance_power`, `power`) with zero subprocess overhead.
+pub fn read_cpu_epp() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        for p in [
+            "/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference",
+            "/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference",
+        ] {
+            if let Ok(s) = fs::read_to_string(p) {
+                let t = s.trim().to_string();
+                if !t.is_empty() {
+                    return Some(t);
+                }
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
 /// Fast instant RSS reading in MiB for either the current process (`None`) or a specific PID (`Some(pid)`).
 pub fn read_proc_rss_mib(pid: Option<u32>) -> Option<f64> {
     #[cfg(target_os = "linux")]
@@ -1490,6 +1577,8 @@ mod tests {
         assert!(obj.contains("\"is_charging\":"));
         assert!(obj.contains("\"battery_temp_c\":"));
         assert!(obj.contains("\"battery_watts\":"));
+        assert!(obj.contains("\"is_laptop\":"));
+        assert!(obj.contains("\"cpu_epp\":"));
         assert!(!snap.os_version.is_empty());
         #[cfg(target_os = "linux")]
         {

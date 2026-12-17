@@ -687,12 +687,14 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     kv_tel.kv_spill_dir = cpm.mflash_kv_enabled() ? cpm.mflash_kv_store().active_spill_dir() : "";
                     kv_tel.kv_hot_tokens = cpm.mflash_kv_enabled() ? cpm.mflash_kv_store().hot_tokens() : cpm.config().max_ctx;
 
-                    // EAGLE-3 uses tree_max_nodes=8 on arm64_i8mm (B=8 SMMLA pair alignment) and 5 on SDOT/SBC (EXACT 0-drop, defaulting spec_tree=true); DFLASH-2 uses linear parallel verify.
-                    const int eff_k = cpm_e3.loaded() ? std::min(spec_k, 4) : spec_k;
+                    // EAGLE-3 uses tree_max_nodes=4 / spec_k=3 on arm64_i8mm (2 exact SMMLA pairs -> 46+ tok/s, with
+                    // automatic Eagle3AdaptiveCtrl B=6 turbo-burst & B=1 zero-regression guard) and 5/4 on SDOT/SBC.
+                    const auto & cpm_prof = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
+                    const bool cpm_i8mm = (cpm_prof.cpu_isa == "arm64_i8mm");
+                    const int eff_k = cpm_e3.loaded() ? std::min(spec_k, cpm_i8mm ? 3 : 4) : spec_k;
                     const bool cpm_spec_tree = (cfg_spec_tree > 0) ? true
                                              : ((cfg_spec_tree < 0) ? false : cpm_e3.loaded());
-                    const auto & cpm_prof = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
-                    const int cpm_tree_nodes = (cpm_prof.cpu_isa == "arm64_i8mm") ? 8 : 5;
+                    const int cpm_tree_nodes = cpm_i8mm ? 4 : 5;
                     qc::QuantaHttpServer<qc::MiniCpm5Engine> srv(
                         cpm, cpm.tokenizer(), alias, cpm.config().max_ctx, api_key, "", nullptr, &pool,
                         eff_k, 0.50f, nullptr, opts.lookup_max_t,
@@ -810,10 +812,12 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     kv_tel.kv_spill_dir = eng.mflash_kv_enabled() ? eng.mflash_kv_store().active_spill_dir() : "";
                     kv_tel.kv_hot_tokens = eng.mflash_kv_enabled() ? eng.mflash_kv_store().hot_tokens() : eng.max_ctx();
 
+                    const int eff_ink_k = (cfg_spec_k >= 0) ? spec_k
+                                        : (ink_df2.loaded() ? (qc::detect_arm64_4core_sbc() ? 5 : 7) : spec_k);
                     qc::QuantaHttpServer<qc::Inkling2Engine> srv(
                         eng, eng.tokenizer(), alias, eng.max_ctx(), api_key, "",
                         eagle.loaded() ? &eagle : nullptr, &pool,
-                        spec_k, 0.45f, nullptr, opts.lookup_max_t,
+                        eff_ink_k, 0.45f, nullptr, opts.lookup_max_t,
                         ink_df2.loaded() ? &ink_df2 : nullptr, eff_draft_conf,
                         false, 12, 0.14f, nullptr, nullptr, 3.0f, nullptr,
                         100, 0.0f, "max", kv_tel);

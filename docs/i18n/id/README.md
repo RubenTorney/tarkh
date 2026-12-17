@@ -287,3 +287,13 @@ Tarkh v2.0 menggunakan **Lisensi Ganda Sumber Terbuka + Komersial** yang transpa
 - **Protokol Benchmark Transparan, Dokumentasi & Spesifikasi `TARKH001` (`benchmarks/`, `docs/`)**: Berlisensi permisif di bawah **[Apache-2.0](../../../benchmarks/LICENSE)** agar siapa pun bebas mengaudit, mereproduksi, dan membangun perkakas yang kompatibel.
 - **Bobot Model (`RTorney/*` di Hugging Face)**: Bobot terkuantisasi turunan mempertahankan lisensi model hulu masing-masing (`Qwen4`, `Inkling-2`, `MiniCPM5`, `Nanbeige4.3`).
 - **Kontribusi & Atribusi**: Lihat [CLA.md](../../../CLA.md) dan [NOTICE](../../../NOTICE).
+
+---
+
+## Baru di v2.2.1: Studio Dokumen, Browser In-App, Dikte Berkelanjutan & Kunci 16 Bahasa
+
+- **Studio Dokumen (Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx`, PDF `.pdf`, Markdown `.md`)**: pratinjau langsung dokumen A4, tabel Excel, dan slide 16:9 di dalam aplikasi sebelum ekspor, serta baca lampiran langsung di Tarkh.
+- **Sumber dapat diklik & browser web in-app**: sitasi `[1]`, tautan Markdown, dan bilah sumber Pencarian Web / Deep Research terbuka langsung di dalam Tarkh dan mudah ditutup dengan satu ketukan.
+- **Dikte berkelanjutan dengan henti manual**: tetap merekam saat jeda alami hingga Anda mengetuk tombol mikrofon lagi.
+- **Kunci bahasa respons (16 bahasa)**: menjaga jawaban tetap sesuai bahasa aplikasi meski sumber web dominan berbahasa Inggris.
+- **Pelindung termal & frekuensi laptop tanpa root (Desktop)**: mendeteksi laptop secara otomatis untuk menjaga suhu tetap dingin.

@@ -40,7 +40,10 @@ internal object DeliverableExporter {
 
         val (ext, mime) = when (format) {
             "pdf" -> "pdf" to "application/pdf"
+            "docx" -> "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "xlsx" -> "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             "pptx" -> "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            "csv" -> "csv" to "text/csv"
             "md" -> "md" to "text/markdown"
             "code" -> codeExt(language) to "text/plain"
             else -> "txt" to "text/plain"
@@ -49,7 +52,10 @@ internal object DeliverableExporter {
         val outFile = File(dir, "$slug-$stamp.$ext")
         when (format) {
             "pdf" -> writePdf(outFile, title, content)
+            "docx" -> writeDocx(outFile, title, content)
+            "xlsx" -> writeXlsx(outFile, title, content)
             "pptx" -> writePptx(outFile, title, content)
+            "csv" -> writeCsv(outFile, title, content)
             else -> outFile.writeText(content, Charsets.UTF_8)
         }
 
@@ -282,7 +288,14 @@ internal object DeliverableExporter {
                     current = SlideData(heading, mutableListOf())
                 }
             } else {
-                val text = if (inCode) raw else stripInlineMd(t.removePrefix("- ").removePrefix("* "))
+                if (!inCode && isMdTableSeparator(t)) continue
+                val text = if (!inCode && t.contains('|')) {
+                    val cells = parseMdTableRow(t).filter { it.isNotBlank() }
+                    if (cells.size >= 2) "${cells.first()} : ${cells.drop(1).joinToString(" · ")}"
+                    else cells.joinToString(" ")
+                } else {
+                    if (inCode) raw else stripInlineMd(t.removePrefix("- ").removePrefix("* "))
+                }
                 if (text.isNotBlank()) {
                     current.bullets.add(text.take(220))
                     if (current.bullets.size >= 7) {
@@ -471,6 +484,405 @@ $bulletsXml
 </Relationships>""",
                 )
             }
+        }
+    }
+
+    private data class SheetTable(val name: String, val rows: List<List<String>>)
+
+    private fun isMdTableSeparator(line: String): Boolean {
+        val t = line.trim().removePrefix("|").removeSuffix("|").trim()
+        if (t.isEmpty()) return false
+        return t.split('|').all { cell ->
+            val c = cell.trim()
+            c.isNotEmpty() && c.all { it == '-' || it == ':' }
+        }
+    }
+
+    private fun parseMdTableRow(line: String): List<String> {
+        val t = line.trim().removePrefix("|").removeSuffix("|")
+        return t.split('|').map { stripInlineMd(it.trim()) }
+    }
+
+    private fun extractTablesForSpreadsheet(title: String, markdown: String): List<SheetTable> {
+        val tables = mutableListOf<SheetTable>()
+        val lines = markdown.replace("\r\n", "\n").split('\n')
+        var currentHeading = title.ifBlank { "Sheet 1" }
+        var i = 0
+        var inCode = false
+        while (i < lines.size) {
+            val raw = lines[i]
+            val t = raw.trim()
+            if (t.startsWith("```")) {
+                inCode = !inCode
+                i++
+                continue
+            }
+            if (!inCode && t.startsWith("#")) {
+                currentHeading = stripInlineMd(t.replace(Regex("^#+\\s*"), "")).ifBlank { currentHeading }
+                i++
+                continue
+            }
+            if (!inCode && t.contains('|') && i + 1 < lines.size && isMdTableSeparator(lines[i + 1])) {
+                val rows = mutableListOf<List<String>>()
+                rows.add(parseMdTableRow(raw))
+                i += 2
+                while (i < lines.size) {
+                    val r = lines[i].trim()
+                    if (r.isEmpty() || !r.contains('|')) break
+                    rows.add(parseMdTableRow(lines[i]))
+                    i++
+                }
+                if (rows.isNotEmpty()) {
+                    tables.add(SheetTable(currentHeading, rows))
+                }
+                continue
+            }
+            i++
+        }
+        if (tables.isNotEmpty()) return tables
+
+        // No Markdown tables found: synthesize a clean structured workbook from headings & items
+        val fallbackRows = mutableListOf<List<String>>()
+        fallbackRows.add(listOf("Section", "Item", "Details"))
+        var sec = title.ifBlank { "Document" }
+        inCode = false
+        for (raw in lines) {
+            val t = raw.trim()
+            if (t.startsWith("```")) {
+                inCode = !inCode
+                continue
+            }
+            if (t.isEmpty()) continue
+            if (!inCode && t.startsWith("#")) {
+                sec = stripInlineMd(t.replace(Regex("^#+\\s*"), "")).ifBlank { sec }
+                continue
+            }
+            val clean = stripInlineMd(t.removePrefix("- ").removePrefix("* ").replace(Regex("^\\d+\\.\\s+"), ""))
+            val colonIdx = clean.indexOf(':')
+            if (colonIdx in 1..48 && colonIdx + 1 < clean.length) {
+                fallbackRows.add(listOf(sec, clean.substring(0, colonIdx).trim(), clean.substring(colonIdx + 1).trim()))
+            } else {
+                fallbackRows.add(listOf(sec, clean, ""))
+            }
+        }
+        if (fallbackRows.size == 1) {
+            fallbackRows.add(listOf(title.ifBlank { "Document" }, stripInlineMd(markdown).take(500), ""))
+        }
+        return listOf(SheetTable(title.ifBlank { "Tarkh Data" }, fallbackRows))
+    }
+
+    private fun excelColName(index: Int): String {
+        var n = index + 1
+        val sb = StringBuilder()
+        while (n > 0) {
+            val rem = (n - 1) % 26
+            sb.append(('A'.code + rem).toChar())
+            n = (n - 1) / 26
+        }
+        return sb.reverse().toString()
+    }
+
+    private fun sanitizeSheetName(raw: String, fallbackIdx: Int, used: MutableSet<String>): String {
+        val cleaned = raw.replace(Regex("[\\\\/*?:\\[\\]]"), " ").replace(Regex("\\s+"), " ").trim().take(28)
+        val base = cleaned.ifEmpty { "Sheet$fallbackIdx" }
+        var candidate = base
+        var suffix = 2
+        while (!used.add(candidate.lowercase(Locale.US))) {
+            candidate = "${base.take(25)} $suffix"
+            suffix++
+        }
+        return candidate
+    }
+
+    private fun writeXlsx(outFile: File, title: String, markdown: String) {
+        val tables = extractTablesForSpreadsheet(title, markdown)
+        val usedNames = mutableSetOf<String>()
+        val namedTables = tables.mapIndexed { idx, t ->
+            sanitizeSheetName(t.name, idx + 1, usedNames) to t.rows
+        }
+
+        ZipOutputStream(FileOutputStream(outFile)).use { zip ->
+            fun put(path: String, xml: String) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(xml.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+
+            val sheetOverrides = namedTables.indices.joinToString("\n") { idx ->
+                """  <Override PartName="/xl/worksheets/sheet${idx + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>"""
+            }
+            put(
+                "[Content_Types].xml",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+$sheetOverrides
+</Types>""",
+            )
+
+            put(
+                "_rels/.rels",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>""",
+            )
+
+            val sheetsXml = namedTables.mapIndexed { idx, (name, _) ->
+                """    <sheet name="${xmlEsc(name)}" sheetId="${idx + 1}" r:id="rId${idx + 1}"/>"""
+            }.joinToString("\n")
+            put(
+                "xl/workbook.xml",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+$sheetsXml
+  </sheets>
+</workbook>""",
+            )
+
+            val wbRels = namedTables.indices.joinToString("\n") { idx ->
+                """  <Relationship Id="rId${idx + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${idx + 1}.xml"/>"""
+            }
+            put(
+                "xl/_rels/workbook.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+$wbRels
+  <Relationship Id="rId${namedTables.size + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>""",
+            )
+
+            // Style 0 = body cell, Style 1 = bold Swiss-monochrome dark header cell
+            put(
+                "xl/styles.xml",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="2">
+    <font><sz val="11"/><color rgb="FF111214"/><name val="Calibri"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
+  </fonts>
+  <fills count="3">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF111214"/><bgColor indexed="64"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFD0D5DD"/></left>
+      <right style="thin"><color rgb="FFD0D5DD"/></right>
+      <top style="thin"><color rgb="FFD0D5DD"/></top>
+      <bottom style="thin"><color rgb="FFD0D5DD"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="2">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"><alignment vertical="top" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"><alignment vertical="center" wrapText="1"/></xf>
+  </cellXfs>
+</styleSheet>""",
+            )
+
+            namedTables.forEachIndexed { idx, (_, rows) ->
+                val maxCols = rows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
+                val colWidths = IntArray(maxCols) { 14 }
+                for (r in rows) {
+                    for (c in r.indices) {
+                        val w = (r[c].length + 4).coerceIn(12, 48)
+                        if (w > colWidths[c]) colWidths[c] = w
+                    }
+                }
+                val colsXml = colWidths.mapIndexed { c, w ->
+                    """    <col min="${c + 1}" max="${c + 1}" width="$w" customWidth="1"/>"""
+                }.joinToString("\n")
+
+                val rowsXml = buildString {
+                    rows.forEachIndexed { rIdx, row ->
+                        val rowNum = rIdx + 1
+                        val styleId = if (rIdx == 0) 1 else 0
+                        append("    <row r=\"$rowNum\">")
+                        for (c in 0 until maxCols) {
+                            val valStr = row.getOrNull(c).orEmpty()
+                            val ref = "${excelColName(c)}$rowNum"
+                            val numVal = if (rIdx > 0) valStr.replace(",", ".").toDoubleOrNull() else null
+                            if (numVal != null && numVal.isFinite() && !valStr.startsWith("0") || valStr == "0") {
+                                append("<c r=\"$ref\" s=\"$styleId\"><v>$numVal</v></c>")
+                            } else {
+                                append("<c r=\"$ref\" s=\"$styleId\" t=\"inlineStr\"><is><t>${xmlEsc(valStr)}</t></is></c>")
+                            }
+                        }
+                        appendLine("</row>")
+                    }
+                }
+                put(
+                    "xl/worksheets/sheet${idx + 1}.xml",
+                    """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <cols>
+$colsXml
+  </cols>
+  <sheetData>
+$rowsXml  </sheetData>
+</worksheet>""",
+                )
+            }
+        }
+    }
+
+    private fun writeCsv(outFile: File, title: String, markdown: String) {
+        val tables = extractTablesForSpreadsheet(title, markdown)
+        val sb = StringBuilder()
+        tables.forEachIndexed { tIdx, table ->
+            if (tIdx > 0) sb.appendLine()
+            for (row in table.rows) {
+                sb.appendLine(
+                    row.joinToString(",") { cell ->
+                        val escaped = cell.replace("\"", "\"\"")
+                        if (escaped.contains(',') || escaped.contains('"') || escaped.contains('\n')) "\"$escaped\"" else escaped
+                    },
+                )
+            }
+        }
+        outFile.writeText(sb.toString(), Charsets.UTF_8)
+    }
+
+    private fun writeDocx(outFile: File, title: String, markdown: String) {
+        val bodyXml = buildString {
+            // Document title header
+            appendLine(
+                """    <w:p><w:pPr><w:spacing w:after="160"/><w:pBdr><w:bottom w:val="single" w:sz="8" w:space="6" w:color="111214"/></w:pBdr></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="36"/><w:color w:val="111214"/></w:rPr><w:t>${xmlEsc(title.ifBlank { "Tarkh Document" })}</w:t></w:r></w:p>""",
+            )
+            val lines = markdown.replace("\r\n", "\n").split('\n')
+            var i = 0
+            var inCode = false
+            val codeBuf = StringBuilder()
+
+            fun flushCode() {
+                val txt = codeBuf.toString().trimEnd()
+                codeBuf.clear()
+                if (txt.isEmpty()) return
+                for (cl in txt.split('\n')) {
+                    appendLine(
+                        """    <w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="F3F4F6"/><w:ind w:left="180" w:right="180"/><w:spacing w:before="20" w:after="20"/></w:pPr><w:r><w:rPr><w:rFonts w:ascii="Courier New" w:hAnsi="Courier New"/><w:sz w:val="19"/><w:color w:val="1E293B"/></w:rPr><w:t xml:space="preserve">${xmlEsc(cl)}</w:t></w:r></w:p>""",
+                    )
+                }
+            }
+
+            while (i < lines.size) {
+                val raw = lines[i]
+                val t = raw.trim()
+                if (t.startsWith("```")) {
+                    if (inCode) flushCode()
+                    inCode = !inCode
+                    i++
+                    continue
+                }
+                if (inCode) {
+                    codeBuf.appendLine(raw)
+                    i++
+                    continue
+                }
+                if (t.isEmpty()) {
+                    i++
+                    continue
+                }
+                // Markdown table -> real Word <w:tbl>
+                if (t.contains('|') && i + 1 < lines.size && isMdTableSeparator(lines[i + 1])) {
+                    val rows = mutableListOf<List<String>>()
+                    rows.add(parseMdTableRow(raw))
+                    i += 2
+                    while (i < lines.size) {
+                        val r = lines[i].trim()
+                        if (r.isEmpty() || !r.contains('|')) break
+                        rows.add(parseMdTableRow(lines[i]))
+                        i++
+                    }
+                    val maxCols = rows.maxOfOrNull { it.size }?.coerceAtLeast(1) ?: 1
+                    appendLine("""    <w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="4" w:color="CBD5E1"/><w:bottom w:val="single" w:sz="4" w:color="CBD5E1"/><w:left w:val="single" w:sz="4" w:color="CBD5E1"/><w:right w:val="single" w:sz="4" w:color="CBD5E1"/><w:insideH w:val="single" w:sz="4" w:color="E2E8F0"/><w:insideV w:val="single" w:sz="4" w:color="E2E8F0"/></w:tblBorders></w:tblPr>""")
+                    rows.forEachIndexed { rIdx, row ->
+                        append("      <w:tr>")
+                        for (c in 0 until maxCols) {
+                            val cellTxt = row.getOrNull(c).orEmpty()
+                            val fill = if (rIdx == 0) "111214" else if (rIdx % 2 == 0) "F8FAFC" else "FFFFFF"
+                            val textColor = if (rIdx == 0) "FFFFFF" else "111214"
+                            val boldTag = if (rIdx == 0) "<w:b/>" else ""
+                            append("""<w:tc><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="$fill"/></w:tcPr><w:p><w:pPr><w:spacing w:before="60" w:after="60"/></w:pPr><w:r><w:rPr>$boldTag<w:sz w:val="20"/><w:color w:val="$textColor"/></w:rPr><w:t xml:space="preserve">${xmlEsc(cellTxt)}</w:t></w:r></w:p></w:tc>""")
+                        }
+                        appendLine("</w:tr>")
+                    }
+                    appendLine("    </w:tbl>")
+                    appendLine("""    <w:p><w:pPr><w:spacing w:after="100"/></w:pPr></w:p>""")
+                    continue
+                }
+                when {
+                    t.startsWith("### ") -> {
+                        val h = stripInlineMd(t.removePrefix("### "))
+                        appendLine("""    <w:p><w:pPr><w:spacing w:before="180" w:after="60"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="24"/><w:color w:val="1E293B"/></w:rPr><w:t>${xmlEsc(h)}</w:t></w:r></w:p>""")
+                    }
+                    t.startsWith("## ") -> {
+                        val h = stripInlineMd(t.removePrefix("## "))
+                        appendLine("""    <w:p><w:pPr><w:spacing w:before="220" w:after="80"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="28"/><w:color w:val="111214"/></w:rPr><w:t>${xmlEsc(h)}</w:t></w:r></w:p>""")
+                    }
+                    t.startsWith("# ") -> {
+                        val h = stripInlineMd(t.removePrefix("# "))
+                        appendLine("""    <w:p><w:pPr><w:spacing w:before="260" w:after="100"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val="32"/><w:color w:val="111214"/></w:rPr><w:t>${xmlEsc(h)}</w:t></w:r></w:p>""")
+                    }
+                    t.startsWith("- ") || t.startsWith("* ") -> {
+                        val b = stripInlineMd(t.substring(2).trim())
+                        appendLine("""    <w:p><w:pPr><w:ind w:left="360" w:hanging="180"/><w:spacing w:after="60"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/><w:color w:val="111214"/></w:rPr><w:t xml:space="preserve">• ${xmlEsc(b)}</w:t></w:r></w:p>""")
+                    }
+                    else -> {
+                        val p = stripInlineMd(t)
+                        appendLine("""    <w:p><w:pPr><w:spacing w:after="100"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/><w:color w:val="111214"/></w:rPr><w:t xml:space="preserve">${xmlEsc(p)}</w:t></w:r></w:p>""")
+                    }
+                }
+                i++
+            }
+            if (inCode) flushCode()
+            appendLine("""    <w:p><w:pPr><w:spacing w:before="240"/></w:pPr><w:r><w:rPr><w:sz w:val="18"/><w:color w:val="64748B"/></w:rPr><w:t>Generated locally with Tarkh</w:t></w:r></w:p>""")
+        }
+
+        ZipOutputStream(FileOutputStream(outFile)).use { zip ->
+            fun put(path: String, xml: String) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(xml.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+            put(
+                "[Content_Types].xml",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>""",
+            )
+            put(
+                "_rels/.rels",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>""",
+            )
+            put(
+                "word/_rels/document.xml.rels",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>""",
+            )
+            put(
+                "word/document.xml",
+                """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+$bodyXml    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr>
+  </w:body>
+</w:document>""",
+            )
         }
     }
 

@@ -94,3 +94,13 @@ Dans **Modèles → Benchmark**, lancez un test **Session Réelle KV (`2K→256K
 
 - **Libérer un maximum de RAM pour `Qwen4-35B-A3B` sur 12 Go** : Appuyez sur **Purger la RAM en arrière-plan** (et éventuellement **Mode Avion**) dans **Modèles → Avancé → Mémoire du téléphone**.
 - **Sessions prolongées sur bureau ?** Consultez notre [Guide de refroidissement téléphone](../../PHONE-COOLING-GUIDE.md) (coque retirée, limite de charge bypass 80 % USB-C, écran OLED sombre à luminosité minimale avec **Garder l'écran actif (pleine vitesse)** activé, petit support ventilé) pour rester sous `39,5 °C` sans bridage CPU Android.
+
+---
+
+## Nouveautés v2.2.1 : Studio Documents, Navigateur intégré, Dictée continue et Verrouillage de langue
+
+- **Studio Documents (Word `.docx`, Excel `.xlsx`, PowerPoint `.pptx`, PDF `.pdf`, Markdown `.md`)** : prévisualisez directement dans l'application (page A4, tableau Excel multi-feuilles, carrousel de diapositives 16:9 ou Markdown) avant d'exporter, et ouvrez les pièces jointes `.docx`, `.xlsx`, `.pptx`, `.pdf`, `.md` ou `.csv` sans quitter Tarkh.
+- **Sources cliquables et navigateur Web intégré** : chaque réponse de Recherche Web ou Deep Research rend cliquables les citations `[1]`, les liens Markdown et la barre de sources en bas de réponse dans une visionneuse ergonomique intégrée (barre de pouce Retour / Avancer / Copier / Fermer).
+- **Dictée vocale continue à arrêt manuel** : la dictée accumule vos phrases à travers les pauses naturelles et ne s'arrête que lorsque vous rappuyez sur le bouton micro.
+- **Verrouillage de langue (16 langues)** : les réponses suivent automatiquement la langue choisie dans l'application, même lorsque les sources Web ou Deep Research sont majoritairement en anglais.
+- **Laptop Thermal & Frequency Guard (Desktop)** : sur PC portable, régulation thermique et fréquence sans root ni opt-in (`Eco / Équilibré / Max`), avec 0 surcoût sur fixe et Raspberry Pi 5.

@@ -44,8 +44,8 @@ enum class VerifyHwProfile : uint8_t {
 
 enum class VerifyModelArch : uint8_t {
     Qwen4_35B    = 0, // 40L (30 GDN + 10 Attn), 256E top-8, dense=60% exp=40%
-    MiniCPM5_15B = 1, // 52L GQA, 64E top-8, dense=44% exp=56%
-    Inkling2Mini = 2, // 48 logical / 24 phys looped, 128E top-7, dense=25% exp=75%
+    MiniCPM5_15B = 1, // 28L GQA, 160E top-16, dense=48% exp=52%
+    Inkling2Mini = 2, // 48 logical / 24 phys looped, 128E top-8, dense=25% exp=75%
     GenericDense = 3, // Dense model (no routed expert union penalty)
 };
 
@@ -381,9 +381,9 @@ public:
             case VerifyModelArch::Qwen4_35B:
                 E_m = 256; K_m = 8; dm = 560.0; em = 378.0; lm = 24.5; d_scale = 1.0; break;
             case VerifyModelArch::MiniCPM5_15B:
-                E_m = 64;  K_m = 8; dm = 380.0; em = 491.0; lm = 26.0; d_scale = 1.0; break;
+                E_m = 160; K_m = 16; dm = 430.0; em = 470.0; lm = 26.0; d_scale = 1.0; break;
             case VerifyModelArch::Inkling2Mini:
-                E_m = 128; K_m = 7; dm = 310.0; em = 950.0; lm = 16.6; d_scale = 0.5; break;
+                E_m = 128; K_m = 8; dm = 310.0; em = 950.0; lm = 16.6; d_scale = 0.5; break;
             case VerifyModelArch::GenericDense:
                 E_m = 1;   K_m = 1; dm = 900.0; em = 0.0;   lm = 18.0; d_scale = 1.0; break;
         }
