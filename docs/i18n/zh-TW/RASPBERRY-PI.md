@@ -56,10 +56,10 @@ g++ -std=c++20 -O3 -mcpu=cortex-a76 -fno-math-errno -fno-trapping-math \
 *（提示：執行 `echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor` 切換 CPU 效能調控器，並建議安裝官方 Raspberry Pi Active Cooler。）*
 
 ### 步驟 2 — 從 Hugging Face 下載 Tarkh v2.0 `.tarkh` 旗艦模型
-- **Qwen4-35B-A3B**（`8.79 GiB` + `5.07 GiB` `qwen4_ple.tarkh` + `144 MiB` `DFLASH-2` + 選用 `586 MiB` `mmproj`）：[`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2)
-- **MiniCPM5-15B-A2.5B**（`4.04 GiB` + `29 MiB` `EAGLE-3`，**8 GB & 16 GB** Pi 5 首選）：[`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2)
-- **Inkling-2-Mini**（`6.63 GiB` + `210 MiB` `DFLASH-2`）：[`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2)
-- **Nanbeige4.3-3B**（`1.65 GiB` + `264 MiB` `DFLASH-2`，`16/16` 工具呼叫）：[`RTorney/Nanbeige4.3-3B-Tarkh-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2)
+- **Qwen4-35B-A3B**（`8.79 GiB` + `5.07 GiB` `qwen4_ple.tarkh` + `144 MiB` `DFLASH-2` + 選用 `586 MiB` `mmproj`）：[`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2)
+- **MiniCPM5-15B-A2.5B**（`4.04 GiB` + `29 MiB` `EAGLE-3`，**8 GB & 16 GB** Pi 5 首選）：[`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2)
+- **Inkling-2-Mini**（`6.63 GiB` + `210 MiB` `DFLASH-2`）：[`RTorney/Inkling-2-Mini-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2)
+- **Nanbeige4.3-3B**（`1.65 GiB` + `264 MiB` `DFLASH-2`，`16/16` 工具呼叫）：[`RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2)
 
 ### 步驟 3 — 啟動 `quanta_core --serve` + `tarkh-desktop v2.0`
 *（`TARKH-MFlashKV-Edge v2` 與 Quanta 熱專家記憶體池會 **100% 自動啟用**——無需任何 KV 溢寫旗標！互動式 **Tarkh CLI** 為 **敬請期待 (TBA)**，將於後續版本推出——於 v2.0 請搭配 `quanta_core --serve` 與 `tarkh-desktop` 或任意 OpenAI 用戶端使用。）*

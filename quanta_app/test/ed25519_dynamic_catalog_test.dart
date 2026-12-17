@@ -170,7 +170,7 @@ void main() {
     test('strict HTTPS URL allowlist accepts trusted orgs and rejects http/evil/traversal', () {
       expect(
         DynamicCatalogService.isAllowedUrl(
-          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh',
+          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh',
         ),
         isTrue,
       );

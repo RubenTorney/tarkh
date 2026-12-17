@@ -56,10 +56,10 @@ g++ -std=c++20 -O3 -mcpu=cortex-a76 -fno-math-errno -fno-trapping-math \
 *(Совет: переключите governor CPU в `performance` командой `echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor` и используйте официальный кулер Raspberry Pi Active Cooler.)*
 
 ### Шаг 2 — Скачайте чемпионы Tarkh v2.0 `.tarkh` с Hugging Face
-- **Qwen4-35B-A3B** (`8.79 GiB` + `5.07 GiB` `qwen4_ple.tarkh` + `144 MiB` `DFLASH-2` + опционально `586 MiB` `mmproj`): [`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2)
-- **MiniCPM5-15B-A2.5B** (`4.04 GiB` + `29 MiB` `EAGLE-3`, оптимально для Pi 5 **8 GB и 16 GB**): [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2)
-- **Inkling-2-Mini** (`6.63 GiB` + `210 MiB` `DFLASH-2`): [`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2)
-- **Nanbeige4.3-3B** (`1.65 GiB` + `264 MiB` `DFLASH-2`, `16/16` Вызов инструментов): [`RTorney/Nanbeige4.3-3B-Tarkh-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-v2)
+- **Qwen4-35B-A3B** (`8.79 GiB` + `5.07 GiB` `qwen4_ple.tarkh` + `144 MiB` `DFLASH-2` + опционально `586 MiB` `mmproj`): [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2)
+- **MiniCPM5-15B-A2.5B** (`4.04 GiB` + `29 MiB` `EAGLE-3`, оптимально для Pi 5 **8 GB и 16 GB**): [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2)
+- **Inkling-2-Mini** (`6.63 GiB` + `210 MiB` `DFLASH-2`): [`RTorney/Inkling-2-Mini-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2)
+- **Nanbeige4.3-3B** (`1.65 GiB` + `264 MiB` `DFLASH-2`, `16/16` Вызов инструментов): [`RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2)
 
 ### Шаг 3 — Запустите `quanta_core --serve` + `tarkh-desktop v2.0`
 *(`TARKH-MFlashKV-Edge v2` и Quanta Hot-Expert RAM Pool активируются **100% автоматически** — флаги сброса KV не нужны! Интерактивный **Tarkh CLI** — **Будет объявлен (TBA)** в будущей версии; в v2.0 используйте `quanta_core --serve` вместе с `tarkh-desktop` или любым OpenAI-клиентом.)*

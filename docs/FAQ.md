@@ -27,13 +27,13 @@ Instead of applying one flat bit-width to the entire network, Tarkh allocates mi
 
 Full per-layer breakdowns are stored directly inside every `.tarkh` file header and documented in [docs/TARKH-FORMAT.md](TARKH-FORMAT.md).
 
-### Hugging Face Rollout Status (Consolidated `RTorney/*-Tarkh-v2` Repos)
+### Hugging Face Rollout Status (Consolidated `RTorney/*-Tarkh-Mobile-v2` Repos)
 
-All `v2.1` tiers are published inside the **consolidated `RTorney/*-Tarkh-v2` repositories** and automatically discovered by Tarkh's **Ed25519 Signed Dynamic Catalog**:
+All `v2.1` tiers are published inside the **consolidated `RTorney/*-Tarkh-Mobile-v2` repositories** and automatically discovered by Tarkh's **Ed25519 Signed Dynamic Catalog**:
 
-- **[`RTorney/Qwen4-35B-A3B-Tarkh-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-v2)**: `Qwen4-35B-A3B-Tarkh-v2-M.tarkh` (`7.96 GiB`, 12 GB mobile & Pi 5 flagship), `Qwen4-35B-A3B-Tarkh-v2.tarkh` (`8.79 GiB`), `Qwen4-35B-A3B-Tarkh-v2-L.tarkh` (`11.33 GiB`, 16 GB, `98.0%` BF16), `Qwen4-35B-A3B-Tarkh-v2-XL.tarkh` (`14.84 GiB`, 24 GB, `99.2%` BF16), plus `qwen4_ple.tarkh`, `qwen4-35b-dflash2-tarkh-v2.5.pack` (default lossless on-policy drafter), and optional `qwen4-35b-dflash2-tarkh-v2.5-ms16.pack` (high-peak `MS-16`).
-- **[`RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-v2)**: `MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh` (`3.66 GiB`, 6–8 GB phones & Pi 5) and `MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh` (`5.65 GiB`, 12–16 GB, `96.8%` BF16, `36.3 t/s` S24U).
-- **[`RTorney/Inkling-2-Mini-Tarkh-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-v2)**: `Inkling-2-Mini-Tarkh-v2-S.tarkh` (`5.79 GiB`, 8–12 GB) and `Inkling-2-Mini-Tarkh-v2-L.tarkh` (`9.36 GiB`, 16 GB, `98.75%` BF16).
+- **[`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2)**: `Qwen4-35B-A3B-Tarkh-v2-M.tarkh` (`7.96 GiB`, 12 GB mobile & Pi 5 flagship), `Qwen4-35B-A3B-Tarkh-v2.tarkh` (`8.79 GiB`), `Qwen4-35B-A3B-Tarkh-v2-L.tarkh` (`11.33 GiB`, 16 GB, `98.0%` BF16), `Qwen4-35B-A3B-Tarkh-v2-XL.tarkh` (`14.84 GiB`, 24 GB, `99.2%` BF16), plus `qwen4_ple.tarkh`, `qwen4-35b-dflash2-tarkh-v2.5.pack` (default lossless on-policy drafter), and optional `qwen4-35b-dflash2-tarkh-v2.5-ms16.pack` (high-peak `MS-16`).
+- **[`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2)**: `MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh` (`3.66 GiB`, 6–8 GB phones & Pi 5) and `MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh` (`5.65 GiB`, 12–16 GB, `96.8%` BF16, `36.3 t/s` S24U).
+- **[`RTorney/Inkling-2-Mini-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2)**: `Inkling-2-Mini-Tarkh-v2-S.tarkh` (`5.79 GiB`, 8–12 GB) and `Inkling-2-Mini-Tarkh-v2-L.tarkh` (`9.36 GiB`, 16 GB, `98.75%` BF16).
 
 ---
 

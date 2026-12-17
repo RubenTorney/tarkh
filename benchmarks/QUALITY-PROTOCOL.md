@@ -1,6 +1,6 @@
 # Tarkh v2.0 — Transparent Quality Evaluation Protocol
 
-> **Goal & Philosophy.** This protocol documents *exactly* how every quality metric reported in [QUALITY-PAPER-v2.md](../docs/QUALITY-PAPER-v2.md), [README.md](../README.md), and the four `RTorney/*-Tarkh-v2` Hugging Face model cards was measured, so that any researcher or developer can independently audit and reproduce our results.
+> **Goal & Philosophy.** This protocol documents *exactly* how every quality metric reported in [QUALITY-PAPER-v2.md](../docs/QUALITY-PAPER-v2.md), [README.md](../README.md), and the four `RTorney/*-Tarkh-Mobile-v2` Hugging Face model cards was measured, so that any researcher or developer can independently audit and reproduce our results.
 >
 > **Reference-Target Framing.** We evaluate original `BF16` weights as the theoretical quality ceiling and official **Unsloth Dynamic (`UD-Q4_K_M`, `UD-Q2_K_XL`, `UD-IQ2_XXS`)** and community (**Bartowski**, **OpenBMB**, **Nanbeige**, **prithivMLmods**) GGUFs as trusted reference targets. The goal is **not** to "beat" Unsloth or `llama.cpp` — it is to verify transparently how faithfully Tarkh v2.0 preserves full-precision intelligence inside mobile 12 GB smartphone and 16 GB single-board-computer RAM envelopes.
 
