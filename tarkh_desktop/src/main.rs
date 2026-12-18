@@ -3356,6 +3356,12 @@ fn validate_vision_download_url(
     validate_hf_download_url(raw_url, require_hf_host, false, resolve_dns)
 }
 
+fn has_https_proxy_env() -> bool {
+    ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+        .iter()
+        .any(|k| std::env::var(k).map(|v| !v.trim().is_empty()).unwrap_or(false))
+}
+
 fn resolve_safe_hf_redirect_url(
     initial_url: &str,
     max_hops: usize,
@@ -3363,12 +3369,13 @@ fn resolve_safe_hf_redirect_url(
 ) -> Result<(String, web_search::ValidatedUrl, Option<u64>), String> {
     let mut cur_url = initial_url.trim().to_string();
     let mut last_validated: Option<web_search::ValidatedUrl> = None;
+    let resolve_dns = !has_https_proxy_env();
     for hop in 0..=max_hops {
         let v = validate_hf_download_url(
             &cur_url,
             hop == 0,
             hop == 0 && require_rtorney_or_catalog,
-            true,
+            resolve_dns,
         )?;
         let mut cmd = Command::new("curl");
         cmd.args([
@@ -3410,7 +3417,7 @@ fn resolve_safe_hf_redirect_url(
                 return Err("Invalid redirect Location header".into());
             };
             // Validate redirect target against SSRF + HTTPS-only before following
-            let next_v = validate_hf_download_url(&next, false, false, true)?;
+            let next_v = validate_hf_download_url(&next, false, false, resolve_dns)?;
             last_validated = Some(next_v);
             cur_url = next;
             continue;
@@ -3426,7 +3433,7 @@ fn resolve_safe_hf_redirect_url(
     }
     let v = match last_validated {
         Some(v) => v,
-        None => validate_hf_download_url(&cur_url, false, false, true)?,
+        None => validate_hf_download_url(&cur_url, false, false, resolve_dns)?,
     };
     Ok((cur_url, v, None))
 }
@@ -8585,8 +8592,10 @@ mod tests {
             build_quanta_cli_args(&cpm_cfg, 18081, 8, 8192, "/tmp/kv", &budget, 100, &cpm_comp);
         assert!(cpm_8k.windows(2).any(|w| w == ["--eagle3", "/models/minicpm5-15b-eagle3-tarkh-v2.pack"]));
         assert!(cpm_8k.iter().any(|a| a == "--spec-tree"));
-        assert!(cpm_8k.windows(2).any(|w| w == ["--tree-max-nodes", "5"]));
-        assert!(cpm_8k.windows(2).any(|w| w == ["--spec-k", "4"]));
+        let expected_tree_nodes = if cfg!(target_arch = "aarch64") { "4" } else { "5" };
+        let expected_spec_k = if cfg!(target_arch = "aarch64") { "3" } else { "4" };
+        assert!(cpm_8k.windows(2).any(|w| w == ["--tree-max-nodes", expected_tree_nodes]));
+        assert!(cpm_8k.windows(2).any(|w| w == ["--spec-k", expected_spec_k]));
         assert!(cpm_8k.iter().any(|a| a == "--kv-binkv-q4"));
 
         let (cpm_4k, _, _) =

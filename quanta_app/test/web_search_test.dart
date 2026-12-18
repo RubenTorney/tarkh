@@ -406,4 +406,80 @@ void main() {
     expect(hitUrls.any((u) => u.contains('169.254.169.254')), isFalse);
     expect(hitUrls.any((u) => u.contains('rebind.example.org')), isFalse);
   });
+
+  test('allows VPN Fake-IP DNS answers for public domains while blocking raw Fake-IP literals', () async {
+    // Raw Fake-IP literals must stay blocked in isSafePublicHttpUri.
+    for (final raw in const [
+      'https://198.18.0.1/page',
+      'https://198.19.255.254/page',
+      'https://[fc00::1]/page',
+      'https://[fdfe:dcba:9876::1]/page',
+    ]) {
+      expect(
+        WebSearchService.isSafePublicHttpUri(Uri.parse(raw)),
+        isFalse,
+        reason: 'Raw Fake-IP literal $raw must stay blocked',
+      );
+    }
+
+    expect(WebSearchService.isVpnFakeIpAddress('198.18.0.42'), isTrue);
+    expect(WebSearchService.isVpnFakeIpAddress('198.19.1.2'), isTrue);
+    expect(WebSearchService.isVpnFakeIpAddress('fc00::42'), isTrue);
+    expect(WebSearchService.isVpnFakeIpAddress('fdfe:dcba:9876::42'), isTrue);
+    expect(WebSearchService.isVpnFakeIpAddress('::ffff:198.18.0.42'), isTrue);
+    expect(WebSearchService.isVpnFakeIpAddress('127.0.0.1'), isFalse);
+    expect(WebSearchService.isVpnFakeIpAddress('192.168.1.1'), isFalse);
+    expect(WebSearchService.isVpnFakeIpAddress('10.0.0.1'), isFalse);
+    expect(WebSearchService.isVpnFakeIpAddress('fc00:4000::1'), isFalse);
+    expect(WebSearchService.isVpnFakeIpAddress('fd12:3456::1'), isFalse);
+
+    final mockClient = MockClient.streaming((req, _) async {
+      return http.StreamedResponse(
+        Stream.value(
+          '<html><body><article><p>Tarkh VPN Fake-IP domain fetch works cleanly behind Clash, Mihomo, and Sing-box TUN proxies with strict SSRF protection, preventing private IP literal access while keeping public domain fetches working reliably.</p></article></body></html>'
+              .codeUnits,
+        ),
+        200,
+        headers: {'content-type': 'text/html; charset=utf-8'},
+      );
+    });
+
+    final svc = WebSearchService(
+      client: mockClient,
+      dnsLookup: (host) async {
+        if (host == 'clash-v4.example.org') return const ['198.18.0.42'];
+        if (host == 'clash-v6.example.org') return const ['fdfe:dcba:9876::42'];
+        if (host == 'lan-rebind.example.org') return const ['192.168.1.1'];
+        return const ['93.184.216.34'];
+      },
+    );
+
+    final enriched = await svc.enrichWithFullPageRead(
+      const [
+        WebSearchResult(
+          title: 'Clash v4 Fake-IP',
+          url: 'https://clash-v4.example.org/doc',
+          snippet: 's',
+          domain: 'clash-v4.example.org',
+        ),
+        WebSearchResult(
+          title: 'Clash v6 Fake-IP',
+          url: 'https://clash-v6.example.org/doc',
+          snippet: 's',
+          domain: 'clash-v6.example.org',
+        ),
+        WebSearchResult(
+          title: 'LAN Rebind',
+          url: 'https://lan-rebind.example.org/admin',
+          snippet: 's',
+          domain: 'lan-rebind.example.org',
+        ),
+      ],
+      maxPages: 3,
+    );
+
+    expect(enriched[0].hasFullText, isTrue);
+    expect(enriched[1].hasFullText, isTrue);
+    expect(enriched[2].hasFullText, isFalse);
+  });
 }

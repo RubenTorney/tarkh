@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -130,12 +132,26 @@ class ModelDownloadService : Service() {
         }
     }
 
+    private fun isVpnTransportActive(): Boolean = runCatching {
+        val cm = applicationContext.getSystemService(ConnectivityManager::class.java)
+            ?: return@runCatching false
+        val activeCaps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+            return@runCatching true
+        }
+        @Suppress("DEPRECATION")
+        cm.allNetworks.any { net ->
+            cm.getNetworkCapabilities(net)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }
+    }.getOrDefault(false)
+
     private fun runJob(job: DownloadJob, startId: Int) {
         val downloader = ResumableDownloader(
             strings = strings,
             freeBytesProvider = { dir ->
                 runCatching { StatFs(dir.apply { mkdirs() }.path).availableBytes }.getOrDefault(0L)
             },
+            isVpnActive = ::isVpnTransportActive,
         )
         activeDownloader.set(downloader)
         var lastNotifUpdateMs = 0L

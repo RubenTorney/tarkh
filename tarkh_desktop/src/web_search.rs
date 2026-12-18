@@ -120,6 +120,58 @@ pub fn is_blocked_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// Returns true for standard Fake-IP DNS pools allocated by TUN VPN proxies
+/// (Clash / Mihomo / Sing-box / v2ray / Surge / Shadowrocket / OpenClash):
+/// - `198.18.0.0/15` (RFC 2544 benchmarking range, non-routable on LANs)
+/// - `fc00::/18` (Sing-box / Clash default Fake-IPv6; real RFC 4193 LAN ULAs use `fd00::/8`)
+/// - `fdfe:dcba:9876::/48` (Clash / Mihomo default Fake-IPv6 pool)
+///
+/// Only consulted for resolved DNS addresses of genuine public domain names,
+/// never for raw IP literals or local/internal hostnames.
+pub fn is_vpn_fake_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            o[0] == 198 && (o[1] & 0xfe) == 18
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                let o = v4.octets();
+                return o[0] == 198 && (o[1] & 0xfe) == 18;
+            }
+            let s = v6.segments();
+            // NAT64 64:ff9b::/96 wrapping 198.18.0.0/15
+            if s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0
+            {
+                let b0 = (s[6] >> 8) as u8;
+                let b1 = (s[6] & 0xff) as u8;
+                return b0 == 198 && (b1 & 0xfe) == 18;
+            }
+            // IPv4-compatible ::198.18.x.x (excluding :: and ::1)
+            if s[0] == 0 && s[1] == 0 && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0 {
+                let b0 = (s[6] >> 8) as u8;
+                let b1 = (s[6] & 0xff) as u8;
+                return b0 == 198 && (b1 & 0xfe) == 18;
+            }
+            // fc00::/18 (Sing-box / Clash Fake-IPv6)
+            if s[0] == 0xfc00 && (s[1] & 0xc000) == 0 {
+                return true;
+            }
+            // fdfe:dcba:9876::/48 (Clash / Mihomo default Fake-IPv6)
+            if s[0] == 0xfdfe && s[1] == 0xdcba && s[2] == 0x9876 {
+                return true;
+            }
+            false
+        }
+    }
+}
+
+/// Returns true iff an IP returned by DNS for a verified multi-label public domain
+/// is permitted (globally routable public IP or TUN VPN Fake-IP pool).
+pub fn is_allowed_resolved_domain_ip(ip: IpAddr) -> bool {
+    !is_blocked_ip(ip) || is_vpn_fake_ip(ip)
+}
+
 fn is_blocked_ipv4(v4: Ipv4Addr) -> bool {
     let o = v4.octets();
     // 0.0.0.0/8 (this network / unspecified)
@@ -379,7 +431,7 @@ pub fn validate_public_url(raw: &str, resolve_dns: bool) -> Result<ValidatedUrl,
             .map_err(|e| format!("DNS resolution failed for '{}': {}", norm, e))?;
         for sa in addrs {
             let ip = sa.ip();
-            if is_blocked_ip(ip) {
+            if !is_allowed_resolved_domain_ip(ip) {
                 return Err(format!(
                     "SSRF blocked: host '{}' resolved to private/loopback IP {}",
                     norm, ip
@@ -2313,6 +2365,64 @@ mod tests {
         assert!(validate_searxng_url("http://169.254.169.254/latest").is_err());
         assert!(validate_searxng_url("file:///etc/passwd").is_err());
         assert!(validate_searxng_url("http://metadata.google.internal").is_err());
+    }
+
+    #[test]
+    fn vpn_fake_ip_allowed_for_domain_dns_but_blocked_as_literal() {
+        // Raw IP literals in Fake-IP pools MUST remain blocked.
+        for raw_lit in [
+            "https://198.18.0.1/model.tarkh",
+            "https://198.19.255.254/model.tarkh",
+            "https://[fc00::1]/model.tarkh",
+            "https://[fdfe:dcba:9876::1]/model.tarkh",
+        ] {
+            assert!(
+                validate_public_url(raw_lit, false).is_err(),
+                "Literal Fake-IP URL '{}' MUST remain blocked",
+                raw_lit
+            );
+        }
+
+        // Standard Clash / Sing-box / Mihomo Fake-IPs MUST be recognized for domain DNS results.
+        for fake in [
+            "198.18.0.42",
+            "198.19.255.254",
+            "fc00::42",
+            "fc00:3fff::1",
+            "fdfe:dcba:9876::42",
+            "::ffff:198.18.0.42",
+            "64:ff9b::198.18.0.42",
+        ] {
+            let ip: IpAddr = fake.parse().unwrap();
+            assert!(is_vpn_fake_ip(ip), "Expected Fake-IP match for {}", fake);
+            assert!(
+                is_allowed_resolved_domain_ip(ip),
+                "Expected domain DNS Fake-IP {} to be allowed",
+                fake
+            );
+        }
+
+        // Real private/LAN/loopback/metadata IPs MUST remain rejected.
+        for private in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "::1",
+            "fe80::1",
+            "fc00:4000::1",
+            "fd12:3456::1",
+        ] {
+            let ip: IpAddr = private.parse().unwrap();
+            assert!(!is_vpn_fake_ip(ip), "Did not expect Fake-IP match for {}", private);
+            assert!(
+                !is_allowed_resolved_domain_ip(ip),
+                "Expected private/loopback IP {} to stay blocked",
+                private
+            );
+        }
     }
 
     #[test]
