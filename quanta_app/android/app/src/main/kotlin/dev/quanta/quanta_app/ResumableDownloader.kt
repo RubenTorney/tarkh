@@ -8,6 +8,8 @@ import java.io.IOException
 import java.net.ConnectException
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.Proxy
+import java.net.ProxySelector
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URL
@@ -140,6 +142,9 @@ internal class ResumableDownloader(
     private val connectTimeoutMs: Int = 20_000,
     private val readTimeoutMs: Int = 30_000,
     private val maxRedirects: Int = 6,
+    private val dnsResolver: (String) -> Array<InetAddress> = { InetAddress.getAllByName(it) },
+    private val isVpnActive: () -> Boolean = { false },
+    private val hasProxyForUrl: (URL) -> Boolean = Companion::defaultHasProxyForUrl,
 ) {
     private val activeConnection = AtomicReference<HttpURLConnection?>(null)
 
@@ -792,6 +797,38 @@ internal class ResumableDownloader(
         }
     }
 
+    private fun extractEmbeddedIpv4Prefix(addr: InetAddress): Pair<Int, Int>? {
+        val b = addr.address
+        if (b.size == 4) {
+            return (b[0].toInt() and 0xFF) to (b[1].toInt() and 0xFF)
+        }
+        if (b.size == 16) {
+            val b0 = b[0].toInt() and 0xFF
+            val b1 = b[1].toInt() and 0xFF
+            val b2 = b[2].toInt() and 0xFF
+            val b3 = b[3].toInt() and 0xFF
+            val isV4Mapped = (0 until 10).all { b[it].toInt() == 0 } &&
+                (b[10].toInt() and 0xFF) == 0xFF &&
+                (b[11].toInt() and 0xFF) == 0xFF
+            if (isV4Mapped) {
+                return (b[12].toInt() and 0xFF) to (b[13].toInt() and 0xFF)
+            }
+            val isNat64 = b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B &&
+                (4 until 12).all { b[it].toInt() == 0 }
+            if (isNat64) {
+                return (b[12].toInt() and 0xFF) to (b[13].toInt() and 0xFF)
+            }
+            val isV4Compat = (0 until 12).all { b[it].toInt() == 0 }
+            if (isV4Compat) {
+                return (b[12].toInt() and 0xFF) to (b[13].toInt() and 0xFF)
+            }
+            if (b0 == 0x20 && b1 == 0x02) {
+                return b2 to b3
+            }
+        }
+        return null
+    }
+
     private fun isPublicAddress(addr: InetAddress): Boolean {
         if (addr.isAnyLocalAddress ||
             addr.isLoopbackAddress ||
@@ -801,7 +838,6 @@ internal class ResumableDownloader(
         ) {
             return false
         }
-        val b = addr.address
         fun isPublicIpv4(b0: Int, b1: Int): Boolean {
             if (b0 == 0 || b0 == 10 || b0 == 127) return false
             if (b0 == 100 && b1 in 64..127) return false // CGNAT 100.64.0.0/10
@@ -812,9 +848,11 @@ internal class ResumableDownloader(
             if (b0 >= 224) return false // Multicast / reserved / broadcast
             return true
         }
-        if (b.size == 4) {
-            return isPublicIpv4(b[0].toInt() and 0xFF, b[1].toInt() and 0xFF)
+        val embeddedV4 = extractEmbeddedIpv4Prefix(addr)
+        if (embeddedV4 != null) {
+            return isPublicIpv4(embeddedV4.first, embeddedV4.second)
         }
+        val b = addr.address
         if (b.size == 16) {
             val b0 = b[0].toInt() and 0xFF
             val b1 = b[1].toInt() and 0xFF
@@ -822,24 +860,101 @@ internal class ResumableDownloader(
             if (b0 == 0xFE && (b1 and 0xC0) == 0x80) return false // fe80::/10
             if (b0 == 0xFE && (b1 and 0xC0) == 0xC0) return false // fec0::/10
             if (b0 == 0xFF) return false // ff00::/8 multicast
-            val isV4Mapped = (0 until 10).all { b[it].toInt() == 0 } &&
-                (b[10].toInt() and 0xFF) == 0xFF &&
-                (b[11].toInt() and 0xFF) == 0xFF
-            if (isV4Mapped) {
-                return isPublicIpv4(b[12].toInt() and 0xFF, b[13].toInt() and 0xFF)
-            }
-            val isV4Compat = (0 until 12).all { b[it].toInt() == 0 }
-            if (isV4Compat) {
-                return isPublicIpv4(b[12].toInt() and 0xFF, b[13].toInt() and 0xFF)
-            }
-            if (b0 == 0x20 && b1 == 0x02) {
-                return isPublicIpv4(b[2].toInt() and 0xFF, b[3].toInt() and 0xFF)
-            }
         }
         return true
     }
 
-    private fun validateRedirectTarget(prevUrl: URL, nextUrl: URL) {
+    /**
+     * Recognizes standard Fake-IP DNS pools allocated by TUN VPN proxies
+     * (Clash / Mihomo / Sing-box / v2ray / Surge / Shadowrocket / OpenClash):
+     *  - `198.18.0.0/15` (RFC 2544, non-routable on LANs)
+     *  - `fc00::/18` (Sing-box / Clash Fake-IPv6; real RFC 4193 LAN ULAs use `fd00::/8`)
+     *  - `fdfe:dcba:9876::/48` (Clash / Mihomo default Fake-IPv6 pool)
+     *
+     * Only ever consulted for resolved DNS answers of genuine multi-label public
+     * domain names (never for raw IP literals or local hostnames).
+     */
+    internal fun isVpnFakeIpAddress(addr: InetAddress): Boolean {
+        if (addr.isAnyLocalAddress ||
+            addr.isLoopbackAddress ||
+            addr.isLinkLocalAddress ||
+            addr.isMulticastAddress
+        ) {
+            return false
+        }
+        val embeddedV4 = extractEmbeddedIpv4Prefix(addr)
+        if (embeddedV4 != null) {
+            return embeddedV4.first == 198 && (embeddedV4.second == 18 || embeddedV4.second == 19)
+        }
+        val b = addr.address
+        if (b.size == 16) {
+            val b0 = b[0].toInt() and 0xFF
+            val b1 = b[1].toInt() and 0xFF
+            val b2 = b[2].toInt() and 0xFF
+            val b3 = b[3].toInt() and 0xFF
+            val b4 = b[4].toInt() and 0xFF
+            val b5 = b[5].toInt() and 0xFF
+            if (b0 == 0xFC && b1 == 0x00 && (b2 and 0xC0) == 0x00) return true // fc00::/18
+            if (b0 == 0xFD && b1 == 0xFE && b2 == 0xDC && b3 == 0xBA && b4 == 0x98 && b5 == 0x76) {
+                return true // fdfe:dcba:9876::/48
+            }
+        }
+        return false
+    }
+
+    /**
+     * Recognizes custom TUN/VPN synthetic DNS pools (`10.0.0.0/8`, `100.64.0.0/10`,
+     * `172.16.0.0/12`, `198.18.0.0/15`, `fc00::/7`) ONLY when Android reports an active
+     * `TRANSPORT_VPN` and the redirect target is a genuine HTTPS public domain name
+     * (whose TLS certificate still authenticates the remote host).
+     * Always continues blocking loopback, unspecified, link-local/metadata, multicast,
+     * and home LAN `192.168.0.0/16`.
+     */
+    private fun isVpnRoutedTunnelPoolAddress(addr: InetAddress): Boolean {
+        if (addr.isAnyLocalAddress ||
+            addr.isLoopbackAddress ||
+            addr.isLinkLocalAddress ||
+            addr.isMulticastAddress
+        ) {
+            return false
+        }
+        val embeddedV4 = extractEmbeddedIpv4Prefix(addr)
+        if (embeddedV4 != null) {
+            val (b0, b1) = embeddedV4
+            if (b0 == 0 || b0 == 127 || (b0 == 169 && b1 == 254) || (b0 == 192 && b1 == 168) || b0 >= 224) {
+                return false
+            }
+            return b0 == 10 ||
+                (b0 == 100 && b1 in 64..127) ||
+                (b0 == 172 && b1 in 16..31) ||
+                (b0 == 198 && (b1 == 18 || b1 == 19))
+        }
+        val b = addr.address
+        if (b.size == 16) {
+            val b0 = b[0].toInt() and 0xFF
+            val b1 = b[1].toInt() and 0xFF
+            if (b0 == 0xFE && (b1 and 0xC0) == 0x80) return false // fe80::/10
+            if (b0 == 0xFE && (b1 and 0xC0) == 0xC0) return false // fec0::/10
+            if (b0 == 0xFF) return false // ff00::/8
+            return (b0 and 0xFE) == 0xFC // fc00::/7
+        }
+        return false
+    }
+
+    private fun looksLikeIpOrObfuscatedNumericHost(host: String): Boolean {
+        if (host.contains(':')) return true
+        val parts = host.split('.')
+        if (parts.isEmpty() || parts.size > 4) return false
+        return parts.all { p ->
+            p.isNotEmpty() &&
+                (p.all { it in '0'..'9' } ||
+                    (p.length > 2 && p.startsWith("0x") && p.substring(2).all {
+                        it in '0'..'9' || it in 'a'..'f'
+                    }))
+        }
+    }
+
+    internal fun validateRedirectTarget(prevUrl: URL, nextUrl: URL) {
         val prevProto = prevUrl.protocol.lowercase(Locale.ROOT)
         val nextProto = nextUrl.protocol.lowercase(Locale.ROOT)
         if ((nextProto != "https" && nextProto != "http") ||
@@ -868,7 +983,14 @@ internal class ResumableDownloader(
             host == "internal" ||
             host.endsWith(".internal") ||
             host == "localdomain" ||
-            host.endsWith(".localdomain")
+            host.endsWith(".localdomain") ||
+            host == "home.arpa" ||
+            host.endsWith(".home.arpa") ||
+            host == "ip6-localhost" ||
+            host == "ip6-loopback" ||
+            host == "metadata" ||
+            host == "metadata.google.internal" ||
+            host == "instance-data"
         ) {
             throw FriendlyDownloadException(
                 code = "invalid_redirect",
@@ -878,8 +1000,66 @@ internal class ResumableDownloader(
                 ),
             )
         }
-        val resolved = InetAddress.getAllByName(host)
-        if (resolved.isEmpty() || resolved.any { !isPublicAddress(it) }) {
+
+        val isIpLiteral = looksLikeIpOrObfuscatedNumericHost(host)
+        // Single-label non-IPv6 hostnames (e.g. intranet, router) are never public FQDNs.
+        if (!isIpLiteral && !host.contains('.')) {
+            throw FriendlyDownloadException(
+                code = "invalid_redirect",
+                message = strings.text(
+                    "Blocked redirect to a private or local network host.",
+                    "Redirection bloquée vers un hôte réseau privé ou local.",
+                ),
+            )
+        }
+
+        if (isIpLiteral) {
+            // Reject obfuscated / non-standard IPv4 notations (hex, octal, shorthand, integer).
+            if (!host.contains(':')) {
+                val parts = host.split('.')
+                val strictIpv4 = parts.size == 4 && parts.all { p ->
+                    p.isNotEmpty() && p.length <= 3 && !(p.length > 1 && p.startsWith("0")) &&
+                        p.toIntOrNull()?.let { it in 0..255 } == true
+                }
+                if (!strictIpv4) {
+                    throw FriendlyDownloadException(
+                        code = "invalid_redirect",
+                        message = strings.text(
+                            "Blocked redirect to a private or local network host.",
+                            "Redirection bloquée vers un hôte réseau privé ou local.",
+                        ),
+                    )
+                }
+            }
+            // Raw IP literals NEVER qualify for VPN Fake-IP exemptions.
+            val resolved = dnsResolver(host)
+            if (resolved.isEmpty() || resolved.any { !isPublicAddress(it) }) {
+                throw FriendlyDownloadException(
+                    code = "invalid_redirect",
+                    message = strings.text(
+                        "Blocked redirect to a private or local network host.",
+                        "Redirection bloquée vers un hôte réseau privé ou local.",
+                    ),
+                )
+            }
+            return
+        }
+
+        // Genuine multi-label public domain name (e.g. cas-bridge.xethub.hf.co).
+        // When an explicit HTTP/SOCKS proxy is configured for an HTTPS redirect, the proxy
+        // resolves DNS remotely and TLS still verifies the remote domain certificate.
+        if (nextProto == "https" && hasProxyForUrl(nextUrl)) {
+            return
+        }
+
+        val resolved = dnsResolver(host)
+        val vpnHttps = nextProto == "https" && isVpnActive()
+        val allAllowed = resolved.isNotEmpty() && resolved.all { addr ->
+            isPublicAddress(addr) ||
+                isVpnFakeIpAddress(addr) ||
+                (vpnHttps && isVpnRoutedTunnelPoolAddress(addr))
+        }
+        if (!allAllowed) {
             throw FriendlyDownloadException(
                 code = "invalid_redirect",
                 message = strings.text(
@@ -1096,6 +1276,11 @@ internal class ResumableDownloader(
     companion object {
         const val SAFETY_HEADROOM_BYTES: Long = 512L * 1024L * 1024L
         val DEFAULT_RETRY_BACKOFFS_MS: LongArray = longArrayOf(2_000L, 5_000L, 10_000L)
+
+        internal fun defaultHasProxyForUrl(url: URL): Boolean = runCatching {
+            val proxies = ProxySelector.getDefault()?.select(url.toURI()).orEmpty()
+            proxies.any { it.type() != Proxy.Type.DIRECT }
+        }.getOrDefault(false)
 
         internal fun parseContentRangeTotal(header: String?): Long {
             if (header.isNullOrBlank()) return -1L

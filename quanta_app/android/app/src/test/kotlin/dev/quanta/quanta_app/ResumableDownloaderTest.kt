@@ -1171,4 +1171,114 @@ class ResumableDownloaderTest {
             server.stop()
         }
     }
+
+    @Test
+    fun allowsVpnFakeIpAndActiveVpnDomainRedirectsWhileBlockingPrivateLiteralsAndRebinding() {
+        val hfUrl = URL("https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/model.tarkh")
+        val cdnUrl = URL("https://cas-bridge.xethub.hf.co/xet-bridge-us/model.tarkh")
+
+        fun makeDownloader(
+            fakeDns: Map<String, List<InetAddress>>,
+            vpnActive: Boolean = false,
+            hasProxy: Boolean = false,
+        ): ResumableDownloader = ResumableDownloader(
+            strings = NativeStrings(),
+            freeBytesProvider = { 4L * 1024L * 1024L * 1024L },
+            retryBackoffsMs = longArrayOf(),
+            dnsResolver = { host ->
+                fakeDns[host]?.toTypedArray() ?: arrayOf(InetAddress.getByName(host))
+            },
+            isVpnActive = { vpnActive },
+            hasProxyForUrl = { hasProxy },
+        )
+
+        // 1. Standard Clash / Sing-box / Mihomo Fake-IPv4 (198.18.0.0/15) & Fake-IPv6 (fc00::/18, fdfe:dcba:9876::/48)
+        //    must be allowed on genuine public domain names even without Android TRANSPORT_VPN (e.g. OpenClash router).
+        val fakeIpAddrs = listOf(
+            InetAddress.getByName("198.18.0.42"),
+            InetAddress.getByName("198.19.255.254"),
+            InetAddress.getByName("fc00::42"),
+            InetAddress.getByName("fc00:3fff::1"),
+            InetAddress.getByName("fdfe:dcba:9876::42"),
+        )
+        for (addr in fakeIpAddrs) {
+            val dl = makeDownloader(mapOf("cas-bridge.xethub.hf.co" to listOf(addr)), vpnActive = false)
+            assertTrue("Expected Fake-IP recognition for ${addr.hostAddress}", dl.isVpnFakeIpAddress(addr))
+            dl.validateRedirectTarget(hfUrl, cdnUrl)
+        }
+
+        // 2. Active Android TRANSPORT_VPN allows custom TUN pools (10.x, 100.64.x, 172.16.x, fc00::/7)
+        //    on HTTPS public domain redirects, while STILL blocking loopback, metadata, and 192.168.x.
+        for (vpnIp in listOf("10.0.0.42", "100.64.0.99", "172.16.0.10", "fd12:3456::1")) {
+            val dlVpn = makeDownloader(
+                mapOf("cas-bridge.xethub.hf.co" to listOf(InetAddress.getByName(vpnIp))),
+                vpnActive = true,
+            )
+            dlVpn.validateRedirectTarget(hfUrl, cdnUrl)
+
+            // Without VPN, the same private DNS rebinding MUST still be blocked!
+            val dlNoVpn = makeDownloader(
+                mapOf("cas-bridge.xethub.hf.co" to listOf(InetAddress.getByName(vpnIp))),
+                vpnActive = false,
+            )
+            try {
+                dlNoVpn.validateRedirectTarget(hfUrl, cdnUrl)
+                fail("Expected non-VPN DNS rebinding to $vpnIp to be blocked")
+            } catch (e: FriendlyDownloadException) {
+                assertEquals("invalid_redirect", e.code)
+            }
+        }
+
+        // 3. Even WITH an active VPN, loopback, link-local/metadata, and home LAN 192.168.x MUST stay blocked!
+        for (forbiddenIp in listOf("127.0.0.1", "169.254.169.254", "192.168.1.1", "::1", "fe80::1")) {
+            val dlVpn = makeDownloader(
+                mapOf("cas-bridge.xethub.hf.co" to listOf(InetAddress.getByName(forbiddenIp))),
+                vpnActive = true,
+            )
+            try {
+                dlVpn.validateRedirectTarget(hfUrl, cdnUrl)
+                fail("Expected $forbiddenIp to remain blocked even when VPN is active")
+            } catch (e: FriendlyDownloadException) {
+                assertEquals("invalid_redirect", e.code)
+            }
+        }
+
+        // 4. Raw IP literals (including 198.18.0.1 and [fc00::1]) and local hostnames MUST ALWAYS be blocked,
+        //    even when VPN and system HTTP proxy are both active.
+        val dlAllOn = makeDownloader(emptyMap(), vpnActive = true, hasProxy = true)
+        val alwaysBlockedUrls = listOf(
+            "https://127.0.0.1/model.tarkh",
+            "https://192.168.1.1/model.tarkh",
+            "https://10.0.0.1/model.tarkh",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://198.18.0.1/model.tarkh",
+            "https://[fc00::1]/model.tarkh",
+            "https://[fdfe:dcba:9876::1]/model.tarkh",
+            "https://[::1]/model.tarkh",
+            "https://localhost/model.tarkh",
+            "https://router.local/model.tarkh",
+            "https://metadata.google.internal/model.tarkh",
+            "https://intranet/model.tarkh",
+            "http://cas-bridge.xethub.hf.co/model.tarkh", // HTTPS -> HTTP downgrade
+        )
+        for (raw in alwaysBlockedUrls) {
+            try {
+                dlAllOn.validateRedirectTarget(hfUrl, URL(raw))
+                fail("Expected redirect to $raw to be blocked")
+            } catch (e: FriendlyDownloadException) {
+                assertEquals("invalid_redirect", e.code)
+            }
+        }
+
+        // 5. Explicit system HTTP/SOCKS proxy on HTTPS public domain skips failing local DNS safely.
+        val dlProxy = ResumableDownloader(
+            strings = NativeStrings(),
+            freeBytesProvider = { 4L * 1024L * 1024L * 1024L },
+            retryBackoffsMs = longArrayOf(),
+            dnsResolver = { throw UnknownHostException("local DNS unavailable behind proxy") },
+            isVpnActive = { false },
+            hasProxyForUrl = { true },
+        )
+        dlProxy.validateRedirectTarget(hfUrl, cdnUrl)
+    }
 }

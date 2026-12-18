@@ -1576,6 +1576,71 @@ class WebSearchService {
     return _isPublicIpv4Octets(octets[0], octets[1], octets[2], octets[3]);
   }
 
+  /// Recognizes standard Fake-IP DNS pools allocated by TUN VPN proxies
+  /// (Clash / Mihomo / Sing-box / v2ray / Surge / Shadowrocket / OpenClash):
+  ///  - `198.18.0.0/15` (RFC 2544 benchmarking range, non-routable on LANs)
+  ///  - `fc00::/18` (Sing-box / Clash default Fake-IPv6; real RFC 4193 LAN ULAs use `fd00::/8`)
+  ///  - `fdfe:dcba:9876::/48` (Clash / Mihomo default Fake-IPv6 pool)
+  ///
+  /// Only consulted for resolved DNS answers of verified public domain names
+  /// (never for raw IP literals or local/internal hostnames).
+  static bool isVpnFakeIpAddress(String rawIp) {
+    var ip = rawIp.trim().toLowerCase();
+    if (ip.isEmpty) return false;
+    if (ip.startsWith('[') && ip.endsWith(']')) {
+      ip = ip.substring(1, ip.length - 1);
+    }
+    final zoneIdx = ip.indexOf('%');
+    if (zoneIdx != -1) {
+      ip = ip.substring(0, zoneIdx);
+    }
+    if (ip.contains(':')) {
+      List<int> b;
+      try {
+        b = Uri.parseIPv6Address(ip);
+      } on FormatException {
+        return false;
+      }
+      if (b.length != 16) return false;
+      // ::ffff:198.18.0.0/111 (IPv4-mapped)
+      if (b.sublist(0, 10).every((x) => x == 0) &&
+          b[10] == 0xff &&
+          b[11] == 0xff) {
+        return b[12] == 198 && (b[13] == 18 || b[13] == 19);
+      }
+      // 64:ff9b::198.18.0.0/111 (NAT64)
+      if (b[0] == 0x00 &&
+          b[1] == 0x64 &&
+          b[2] == 0xff &&
+          b[3] == 0x9b &&
+          b.sublist(4, 12).every((x) => x == 0)) {
+        return b[12] == 198 && (b[13] == 18 || b[13] == 19);
+      }
+      // ::198.18.0.0/111 (IPv4-compatible)
+      if (b.sublist(0, 12).every((x) => x == 0)) {
+        return b[12] == 198 && (b[13] == 18 || b[13] == 19);
+      }
+      // fc00::/18 (Sing-box / Clash default Fake-IPv6)
+      if (b[0] == 0xfc && b[1] == 0x00 && (b[2] & 0xc0) == 0) return true;
+      // fdfe:dcba:9876::/48 (Clash / Mihomo default Fake-IPv6)
+      if (b[0] == 0xfd &&
+          b[1] == 0xfe &&
+          b[2] == 0xdc &&
+          b[3] == 0xba &&
+          b[4] == 0x98 &&
+          b[5] == 0x76) {
+        return true;
+      }
+      return false;
+    }
+    final octets = _tryParseStrictIpv4(ip);
+    if (octets == null) return false;
+    return octets[0] == 198 && (octets[1] == 18 || octets[1] == 19);
+  }
+
+  static bool _isAllowedResolvedDomainIp(String rawIp) =>
+      isPublicIpAddress(rawIp) || isVpnFakeIpAddress(rawIp);
+
   /// Lexical SSRF guard validating scheme (`http`/`https`), rejecting private,
   /// loopback, link-local, CGNAT, ULA, unspecified, `.local`, `.internal`, and
   /// obfuscated numeric IP hosts.
@@ -1635,7 +1700,7 @@ class WebSearchService {
     if (resolver != null) {
       final ips = await resolver(host);
       if (ips == null || ips.isEmpty) return false;
-      return ips.every(isPublicIpAddress);
+      return ips.every(_isAllowedResolvedDomainIp);
     }
     if (!dns_lookup.dnsLookupSupported) return true;
     final dnsTimeout = timeout < const Duration(milliseconds: 2500)
@@ -1643,7 +1708,7 @@ class WebSearchService {
         : const Duration(milliseconds: 2500);
     final ips = await dns_lookup.lookupHostIps(host, dnsTimeout);
     if (ips == null || ips.isEmpty) return false;
-    return ips.every(isPublicIpAddress);
+    return ips.every(_isAllowedResolvedDomainIp);
   }
 
   static bool _isAllowedTextContentType(String? rawContentType) {
