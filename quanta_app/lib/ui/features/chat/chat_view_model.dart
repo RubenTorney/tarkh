@@ -16,6 +16,7 @@ import '../../../data/services/llama_client.dart';
 import '../../../data/services/native_engine.dart';
 import '../../../data/services/prefs_store.dart';
 import '../../../data/services/web_search.dart';
+import '../../../domain/models/app_changelog.dart';
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/app_update_info.dart';
 import '../../../domain/models/attachment.dart';
@@ -118,6 +119,34 @@ class ChatViewModel extends ChangeNotifier {
       _dismissedUpdateVersion != _appUpdateInfo!.latestVersion;
   bool get isDownloadingAppUpdate => _appUpdateDownloadState.isActive;
 
+  List<ReleasePatchEntry> _releaseHistory = kBundledTarkhChangelog;
+  List<ReleasePatchEntry> get releaseHistory => _releaseHistory;
+  bool _isLoadingReleaseHistory = false;
+  bool get isLoadingReleaseHistory => _isLoadingReleaseHistory;
+
+  Future<List<ReleasePatchEntry>> loadReleaseHistory({
+    bool forceRefresh = false,
+  }) async {
+    if (_disposed) return _releaseHistory;
+    if (_isLoadingReleaseHistory && !forceRefresh) return _releaseHistory;
+    _isLoadingReleaseHistory = true;
+    _notify();
+    try {
+      final merged = await _appUpdateService.fetchReleaseHistory(
+        currentVersion: _appVersion,
+        forceRefresh: forceRefresh,
+      );
+      if (_disposed) return _releaseHistory;
+      _releaseHistory = merged;
+      return _releaseHistory;
+    } catch (_) {
+      return _releaseHistory;
+    } finally {
+      _isLoadingReleaseHistory = false;
+      _notify();
+    }
+  }
+
   Future<AppUpdateInfo?> checkForAppUpdate({
     bool forceRefresh = false,
     bool silent = false,
@@ -204,6 +233,13 @@ class ChatViewModel extends ChangeNotifier {
   Future<bool> openAppUpdateReleasePage() {
     final url = _appUpdateInfo?.releaseUrl ?? AppUpdateService.releasesPageUrl;
     return openUrl(url);
+  }
+
+  Future<bool> openReleaseNotesUrl(String url) {
+    final target = isTrustedTarkhReleaseUrl(url)
+        ? url
+        : AppUpdateService.releasesPageUrl;
+    return openUrl(target);
   }
 
   EngineMemory? _memory;

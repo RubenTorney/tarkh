@@ -1678,6 +1678,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                   );
                                 }),
                               );
+                            } else if (option == 'changelog') {
+                              unawaited(showPatchLogSheet(context, vm));
                             } else {
                               vm.toggleTheme(
                                 isDark ? Brightness.dark : Brightness.light,
@@ -1779,6 +1781,25 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                   ],
                                 ),
                               ),
+                            PopupMenuItem(
+                              key: const Key('chat_menu_patch_log_item'),
+                              value: 'changelog',
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.history_rounded, size: 18),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      context.tr(
+                                        'Patch notes',
+                                        'Notes de version',
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                             if (!showExtraTopActions)
                               PopupMenuItem(
                                 value: 'theme',

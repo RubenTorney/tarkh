@@ -1204,6 +1204,7 @@ struct AppState {
     bundle_downloads: Arc<Mutex<BundleDownloadManager>>,
     bench_manager: Arc<Mutex<BenchmarkManager>>,
     update_cache: Mutex<updates::UpdateCheckCache>,
+    release_history_cache: Mutex<updates::ReleaseHistoryCache>,
     active_generations: Arc<AtomicU64>,
     req_count: AtomicU64,
     last_ttft_ms: AtomicU64,
@@ -6208,6 +6209,21 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
             let _ = http::write_json(&mut stream, 200, &res.to_json().encode());
         }
 
+        ("GET", "/api/releases") => {
+            let force = req
+                .query
+                .get("force")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            let cur_ver = env!("CARGO_PKG_VERSION");
+            let res = updates::fetch_release_history_cached(
+                &state.release_history_cache,
+                cur_ver,
+                force,
+            );
+            let _ = http::write_json(&mut stream, 200, &res.to_json().encode());
+        }
+
         ("POST", "/api/web-search") => {
             let default_searxng = state.cfg.lock().unwrap().searxng_url.clone();
             match web_search::parse_search_request(&req.body, &default_searxng) {
@@ -7179,6 +7195,7 @@ fn run_self_test() -> Result<(), String> {
         bundle_downloads: Arc::new(Mutex::new(BundleDownloadManager::new())),
         bench_manager: Arc::new(Mutex::new(BenchmarkManager::new(tmp_ws.join("benchmarks")))),
         update_cache: Mutex::new(updates::UpdateCheckCache::default()),
+        release_history_cache: Mutex::new(updates::ReleaseHistoryCache::default()),
         active_generations: Arc::new(AtomicU64::new(0)),
         req_count: AtomicU64::new(0),
         last_ttft_ms: AtomicU64::new(0),
@@ -7839,6 +7856,7 @@ fn main() {
         bundle_downloads: Arc::new(Mutex::new(BundleDownloadManager::new())),
         bench_manager: Arc::new(Mutex::new(BenchmarkManager::new(benchmarks::benchmarks_dir()))),
         update_cache: Mutex::new(updates::UpdateCheckCache::default()),
+        release_history_cache: Mutex::new(updates::ReleaseHistoryCache::default()),
         active_generations: Arc::new(AtomicU64::new(0)),
         req_count: AtomicU64::new(0),
         last_ttft_ms: AtomicU64::new(0),
@@ -8040,6 +8058,7 @@ mod tests {
             bundle_downloads: Arc::new(Mutex::new(BundleDownloadManager::new())),
             bench_manager: Arc::new(Mutex::new(BenchmarkManager::new(tmp_dir.join("benchmarks")))),
             update_cache: Mutex::new(updates::UpdateCheckCache::default()),
+            release_history_cache: Mutex::new(updates::ReleaseHistoryCache::default()),
             active_generations: Arc::new(AtomicU64::new(0)),
             req_count: AtomicU64::new(0),
             last_ttft_ms: AtomicU64::new(0),
@@ -10237,17 +10256,103 @@ EOF
             for marker in [
                 "id=\"topVersionPill\"",
                 "id=\"updateModal\"",
+                "id=\"updateModalTabSeg\"",
+                "id=\"patchLogTabBtn\"",
+                "id=\"patchLogList\"",
+                "id=\"patchLogRefreshBtn\"",
+                "id=\"spPatchLogBtn\"",
+                "id=\"ckPatchLogBtn\"",
                 "id=\"openReleaseGithubBtn\"",
                 "id=\"benchLogsBar\"",
                 "id=\"cfgAutoBenchAfterDl\"",
                 "id=\"cfgLiveConsoleStats\"",
                 "/api/benchmarks",
                 "/api/update-check",
+                "/api/releases",
             ] {
                 assert!(INDEX_HTML.contains(marker), "missing UI marker: {}", marker);
             }
 
             let _ = fs::remove_dir_all(&tmp);
         }
+    }
+
+    #[test]
+    fn releases_endpoint_requires_auth_and_returns_valid_history_json() {
+        let tmp = env::temp_dir().join(format!(
+            "tarkh_releases_api_test_{}_{}",
+            std::process::id(),
+            now_epoch_ms()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let cfg = sample_cfg();
+        let (port, state) = spawn_test_desktop_server(cfg, None, &tmp);
+        let sess = state.session_token.clone();
+
+        // Unauthenticated request MUST be rejected with HTTP 401
+        let (c_unauth, _, unauth_body) =
+            self_test_request(port, "GET", "/api/releases", "", &[]).unwrap();
+        assert_eq!(c_unauth, 401, "expected 401 without session token, got: {}", unauth_body);
+
+        // Pre-populate release history cache deterministically (merged live v2.4.0 + 16 bundled)
+        {
+            let live_json = r#"[{"tag_name":"v2.4.0","name":"Tarkh v2.4.0: Next Milestone","draft":false,"published_at":"2027-01-05T09:00:00Z","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.4.0","body":"- Faster startup and cleaner patch notes"}]"#;
+            let live_entries = updates::parse_github_releases_json(live_json).unwrap();
+            let merged = updates::merge_release_history(
+                live_entries,
+                updates::bundled_release_history(),
+            );
+            let resp = updates::ReleaseHistoryResponse {
+                current_version: env!("CARGO_PKG_VERSION").to_string(),
+                source: "github".to_string(),
+                checked_at_utc: benchmarks::now_utc_iso8601(),
+                cached: false,
+                offline: false,
+                error: String::new(),
+                releases: merged,
+            };
+            state.release_history_cache.lock().unwrap().store(resp);
+        }
+
+        // Authenticated GET /api/releases returns valid JSON payload
+        let (c_ok, body) = self_test_get_session(port, "/api/releases", &sess).unwrap();
+        assert_eq!(c_ok, 200, "unexpected /api/releases body: {}", body);
+        let parsed = json::parse(&body).unwrap();
+        assert_eq!(parsed.get("ok").and_then(|x| x.as_bool()), Some(true));
+        assert_eq!(
+            parsed.get("current_version").and_then(|x| x.as_str()),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+        assert_eq!(parsed.get("source").and_then(|x| x.as_str()), Some("github"));
+        assert_eq!(parsed.get("cached").and_then(|x| x.as_bool()), Some(true));
+        assert!(
+            !parsed
+                .get("checked_at_utc")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .is_empty(),
+            "checked_at_utc must be non-empty"
+        );
+        let Some(Json::Arr(releases)) = parsed.get("releases") else {
+            panic!("releases field missing or not an array: {}", body);
+        };
+        assert_eq!(releases.len(), 17);
+        assert_eq!(releases[0].get("tag").and_then(|x| x.as_str()), Some("v2.4.0"));
+        assert_eq!(releases[0].get("source").and_then(|x| x.as_str()), Some("github"));
+        assert_eq!(releases[1].get("tag").and_then(|x| x.as_str()), Some("v2.3.0"));
+        assert_eq!(releases[1].get("source").and_then(|x| x.as_str()), Some("bundled"));
+        assert_eq!(releases[16].get("tag").and_then(|x| x.as_str()), Some("v1.0.0"));
+        for rel in releases {
+            let u = rel.get("url").and_then(|x| x.as_str()).unwrap_or("");
+            assert!(
+                u.starts_with(updates::GITHUB_RELEASES_URL_PREFIX),
+                "invalid release URL in /api/releases: {}",
+                u
+            );
+        }
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

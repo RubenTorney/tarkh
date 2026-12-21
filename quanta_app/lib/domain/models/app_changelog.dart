@@ -1,0 +1,466 @@
+import 'dart:convert';
+
+import 'app_update_info.dart';
+
+/// Immutable release entry displayed in the offline-first In-App Patch Log.
+class ReleasePatchEntry {
+  const ReleasePatchEntry({
+    required this.version,
+    required this.date,
+    required this.title,
+    required this.highlights,
+    required this.releaseUrl,
+    this.isFromNetwork = false,
+  });
+
+  final String version;
+  final String date;
+  final String title;
+  final List<String> highlights;
+  final String releaseUrl;
+  final bool isFromNetwork;
+
+  /// Canonical display tag prefixed with `v` (e.g. `v2.3.0`).
+  String get versionTag =>
+      version.startsWith('v') || version.startsWith('V')
+          ? 'v${version.substring(1)}'
+          : 'v$version';
+
+  /// Normalized semantic version without leading `v` or build metadata.
+  String get normalizedVersion =>
+      parseVersion(version)?.normalized ??
+      version.trim().replaceFirst(RegExp(r'^[vV]'), '');
+
+  /// Returns `true` when this entry matches [installedVersion] by SemVer core.
+  bool isSameVersionAs(String installedVersion) {
+    final a = parseVersion(version);
+    final b = parseVersion(installedVersion);
+    if (a != null && b != null) return a.compareTo(b) == 0;
+    final cleanInstalled = installedVersion
+        .trim()
+        .replaceFirst(RegExp(r'^[vV]'), '');
+    return normalizedVersion.isNotEmpty && normalizedVersion == cleanInstalled;
+  }
+
+  /// Returns `true` when this release is strictly newer than [installedVersion].
+  bool isNewerThan(String installedVersion) =>
+      isNewerVersion(version, installedVersion);
+
+  Map<String, Object?> toJson() => {
+    'version': versionTag,
+    'date': date,
+    'title': title,
+    'highlights': highlights,
+    'releaseUrl': releaseUrl,
+    'isFromNetwork': isFromNetwork,
+  };
+
+  static ReleasePatchEntry? fromCacheJson(Map<String, dynamic> json) {
+    final rawVersion = (json['version'] as String?)?.trim() ?? '';
+    final parsed = parseVersion(rawVersion);
+    if (parsed == null) return null;
+    final rawDate = (json['date'] as String?)?.trim() ?? '';
+    final rawTitle = _sanitizePlainText((json['title'] as String?) ?? '');
+    final rawUrl = (json['releaseUrl'] as String?)?.trim() ?? '';
+    final safeUrl = isTrustedTarkhReleaseUrl(rawUrl)
+        ? rawUrl
+        : 'https://github.com/RubenTorney/tarkh/releases/tag/${parsed.displayTag}';
+    final rawHighlights = json['highlights'];
+    final cleanedHighlights = <String>[];
+    if (rawHighlights is List) {
+      for (final item in rawHighlights) {
+        if (item is! String) continue;
+        final cleaned = _sanitizePlainText(item);
+        if (cleaned.isNotEmpty) cleanedHighlights.add(cleaned);
+      }
+    }
+    return ReleasePatchEntry(
+      version: parsed.displayTag,
+      date: rawDate,
+      title: rawTitle.isNotEmpty ? rawTitle : 'Tarkh ${parsed.displayTag}',
+      highlights: List<String>.unmodifiable(cleanedHighlights),
+      releaseUrl: safeUrl,
+      isFromNetwork: json['isFromNetwork'] == true,
+    );
+  }
+}
+
+/// Curated offline-first release history covering Tarkh `v2.3.0` down to `v1.0.0`.
+const List<ReleasePatchEntry> kBundledTarkhChangelog = <ReleasePatchEntry>[
+  ReleasePatchEntry(
+    version: 'v2.3.0',
+    date: '2026-12-21',
+    title:
+        'Optional Wi-Fi/LAN API, In-App Update Checker, Patch Log & Desktop Telemetry',
+    highlights: <String>[
+      'Optional Wi-Fi / LAN OpenAI-compatible mobile API (off by default on 127.0.0.1, 0.0.0.0 bind, live IPv4, mandatory SHA-256 Bearer auth, optional IP/CIDR allowlist, #36 / #37).',
+      'In-app Update Checker on Mobile & Desktop with direct GitHub Releases check, SHA256SUMS.txt APK verification, and 1-tap Android install (#38).',
+      'In-app Release History / Patch Log (offline-first + live GitHub Releases refresh).',
+      'Desktop UX & CLI telemetry: live console tok/s progress (--log-progress), auto post-download benchmarks, local benchmarks/ logs folder, and per-model avg tok/s badges (#14 / #38).',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.3.0',
+  ),
+  ReleasePatchEntry(
+    version: 'v2.2.2',
+    date: '2026-12-18',
+    title: 'VPN Fake-IP & TUN Proxy Download Fix (#32)',
+    highlights: <String>[
+      'Android & Desktop model downloads work cleanly behind VPN / TUN Fake-IP DNS pools while preserving SSRF and private-IP security.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.2.2',
+  ),
+  ReleasePatchEntry(
+    version: 'v2.2.1',
+    date: '2026-12-17',
+    title:
+        'MiniCPM5 3.75x Boost, Document Studio, In-App Browser & Laptop Thermal Guard',
+    highlights: <String>[
+      'MFlashKV-Edge priority fix and Hybrid Adreno 750 Vulkan prefill for MiniCPM5.',
+      'Native Document Studio (.docx, .xlsx, .pptx, .pdf) and clickable monochrome In-App Browser.',
+      'Strict 16-language lock, continuous voice dictation, and zero-root laptop thermal guard.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.2.1',
+  ),
+  ReleasePatchEntry(
+    version: 'v2.2.0',
+    date: '2026-12-16',
+    title: 'Tarkh-Spec v3.2 Lossless Engine, MFlashKV-Edge v3 & DFlash-2 v2.5',
+    highlights: <String>[
+      'Cross-model L1-Deq 4x4 SDOT / 4x8 SMMLA kernels with pure-NEON Radix-4 FWHT.',
+      'MFlashKV-Edge v3 ultra-long context and on-policy DFlash-2 v2.5 speculative drafting.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.2.0',
+  ),
+  ReleasePatchEntry(
+    version: 'v2.1.4',
+    date: '2026-12-15',
+    title:
+        'Lossless Pi 5 SDOT Boost, Stable S24 Ultra Live Speed & Dedicated API Hub',
+    highlights: <String>[
+      'Lossless Raspberry Pi 5 SDOT speedups and sustained S24 Ultra stability.',
+      'Dedicated API Hub tab for local mobile inference integration.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.1.4',
+  ),
+  ReleasePatchEntry(
+    version: 'v2.1.3',
+    date: '2026-12-14',
+    title: '20x Faster Pi Agent, Zero-Copy QR Pairing & Hardware Doctor',
+    highlights: <String>[
+      '--doctor hardware diagnostics and zero-copy QR pairing.',
+      'Omarchy/Hyprland Share Benchmark fix and laptop thermal refinements.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.1.3',
+  ),
+  ReleasePatchEntry(
+    version: 'v2.1.2',
+    date: '2026-12-14',
+    title: 'Signed Dynamic Catalog & Turnkey Bundles',
+    highlights: <String>[
+      'Ed25519 signed dynamic model catalog and turnkey 1-click model bundles.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.1.2',
+  ),
+  ReleasePatchEntry(
+    version: 'v2.1.1',
+    date: '2026-12-14',
+    title: 'Qwen4-35B v2.1 Gallery Bundles & Android Diagnostics',
+    highlights: <String>[
+      'Updated Qwen4-35B DFlash-2 v2.1 gallery bundles and Android diagnostic cockpit.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.1.1',
+  ),
+  ReleasePatchEntry(
+    version: 'v2.1.0',
+    date: '2026-12-14',
+    title: '2x Mobile Multi-Context Speedup & Direct iOS/macOS/Pi 5 Releases',
+    highlights: <String>[
+      'Unified engine speedups across contexts and direct Apple Silicon / Raspberry Pi 5 release deliverables.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.1.0',
+  ),
+  ReleasePatchEntry(
+    version: 'v2.0.1',
+    date: '2026-12-13',
+    title: 'Laptop & No-dGPU Patch',
+    highlights: <String>[
+      'Auto physical-core SMT deduplication and x86 laptop thermal thresholds.',
+      'Automatic drafter discovery and 1-click Auto-Tune.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.0.1',
+  ),
+  ReleasePatchEntry(
+    version: 'v2.0.0',
+    date: '2026-12-13',
+    title: 'Native .tarkh Format, 256K MFlashKV-Edge v2 & Tarkh Desktop',
+    highlights: <String>[
+      'Native TARKH001 container and 1-click model bundles.',
+      '256K mobile context with MFlashKV-Edge v2 and Tarkh Desktop companion app.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.0.0',
+  ),
+  ReleasePatchEntry(
+    version: 'v1.3.1',
+    date: '2026-12-10',
+    title: '16 Languages & 19.68 MB Compact APK',
+    highlights: <String>[
+      'Full 16-language localization and lossless Zopfli APK compression.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v1.3.1',
+  ),
+  ReleasePatchEntry(
+    version: 'v1.3.0',
+    date: '2026-12-09',
+    title: 'Raspberry Pi 5 v6.3, USB-C Web Gallery, Rust Desktop & Qwen4 Vision',
+    highlights: <String>[
+      'Zero-dependency Rust Desktop app, USB-C Web Gallery, Qwen4 Vision, and Pi 5 engine.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v1.3.0',
+  ),
+  ReleasePatchEntry(
+    version: 'v1.2.0',
+    date: '2026-12-07',
+    title: '3 Native Mobile Engines, RAM Priority Mode & Swiss-Monochrome UI',
+    highlights: <String>[
+      'Native quanta_core engines for Qwen4-35B, MiniCPM5-15B, and Inkling-2-Mini.',
+      'RAM Priority locking and Swiss-Monochrome design system.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v1.2.0',
+  ),
+  ReleasePatchEntry(
+    version: 'v1.1.0',
+    date: '2026-12-06',
+    title: 'Wave 9 Qwen4-35B-A3B Mobile Engine',
+    highlights: <String>[
+      'Pre-packed Q4PACK4R weights, ARM64 i8mm DFlash-2 drafter, and 0.06s cold boot.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v1.1.0',
+  ),
+  ReleasePatchEntry(
+    version: 'v1.0.0',
+    date: '2026-12-01',
+    title: 'On-Device Mobile AI & USB-C Compute Engine',
+    highlights: <String>[
+      'Initial offline mobile AI release with 1-tap USB-C Compute Server for OpenCode, Claude Code, and VS Code.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v1.0.0',
+  ),
+];
+
+/// Parses the JSON array from `GET /repos/RubenTorney/tarkh/releases` into clean
+/// [ReleasePatchEntry] items (stripping markdown images, HTML, tables, and
+/// em-dashes) ordered newest-first by SemVer.
+List<ReleasePatchEntry> parseGitHubReleasesListJson(String jsonBody) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(jsonBody);
+  } catch (_) {
+    return const <ReleasePatchEntry>[];
+  }
+  if (decoded is! List) return const <ReleasePatchEntry>[];
+
+  final parsedEntries = <ReleasePatchEntry>[];
+  final seenVersions = <String>{};
+
+  for (final rawItem in decoded) {
+    if (rawItem is! Map) continue;
+    if (rawItem['draft'] == true || rawItem['prerelease'] == true) continue;
+
+    final rawTag = (rawItem['tag_name'] as String?)?.trim() ?? '';
+    final rawName = (rawItem['name'] as String?)?.trim() ?? '';
+    final semver = parseVersion(rawTag) ?? parseVersion(rawName);
+    if (semver == null) continue;
+    if (!seenVersions.add(semver.normalized)) continue;
+
+    final publishedRaw =
+        (rawItem['published_at'] as String?) ??
+        (rawItem['created_at'] as String?) ??
+        '';
+    final date = _formatIsoDate(DateTime.tryParse(publishedRaw));
+
+    final rawUrl = (rawItem['html_url'] as String?)?.trim() ?? '';
+    final releaseUrl = isTrustedTarkhReleaseUrl(rawUrl)
+        ? rawUrl
+        : 'https://github.com/RubenTorney/tarkh/releases/tag/${semver.displayTag}';
+
+    final title = _cleanReleaseTitle(rawName, semver);
+    final body = (rawItem['body'] as String?) ?? '';
+    final highlights = _extractConciseHighlights(body);
+
+    parsedEntries.add(
+      ReleasePatchEntry(
+        version: semver.displayTag,
+        date: date,
+        title: title,
+        highlights: List<String>.unmodifiable(highlights),
+        releaseUrl: releaseUrl,
+        isFromNetwork: true,
+      ),
+    );
+  }
+
+  parsedEntries.sort(_compareEntriesDescending);
+  return List<ReleasePatchEntry>.unmodifiable(parsedEntries);
+}
+
+/// Merges live GitHub release entries with [bundled] offline release history.
+///
+/// Newer remote tags (such as `v2.3.1+` or any tag not present in [bundled])
+/// are included from [liveEntries] with `isFromNetwork == true`, while curated
+/// [bundled] entries are retained for offline resilience and historical clarity.
+List<ReleasePatchEntry> mergeReleaseHistory(
+  List<ReleasePatchEntry> liveEntries, {
+  List<ReleasePatchEntry> bundled = kBundledTarkhChangelog,
+}) {
+  final byVersion = <String, ReleasePatchEntry>{};
+  for (final entry in bundled) {
+    byVersion[entry.normalizedVersion] = entry;
+  }
+  for (final live in liveEntries) {
+    final key = live.normalizedVersion;
+    if (key.isEmpty) continue;
+    if (!byVersion.containsKey(key)) {
+      byVersion[key] = live;
+    }
+  }
+  final merged = byVersion.values.toList()..sort(_compareEntriesDescending);
+  return List<ReleasePatchEntry>.unmodifiable(merged);
+}
+
+int _compareEntriesDescending(ReleasePatchEntry a, ReleasePatchEntry b) {
+  final aVer = parseVersion(a.version);
+  final bVer = parseVersion(b.version);
+  if (aVer != null && bVer != null) {
+    final cmp = bVer.compareTo(aVer);
+    if (cmp != 0) return cmp;
+  }
+  return b.date.compareTo(a.date);
+}
+
+String _formatIsoDate(DateTime? dt) {
+  if (dt == null) return '';
+  final utc = dt.toUtc();
+  final y = utc.year.toString().padLeft(4, '0');
+  final m = utc.month.toString().padLeft(2, '0');
+  final d = utc.day.toString().padLeft(2, '0');
+  return '$y-$m-$d';
+}
+
+String _cleanReleaseTitle(String rawName, SemanticVersion semver) {
+  var title = _sanitizePlainText(rawName);
+  if (title.isEmpty) return 'Tarkh ${semver.displayTag}';
+  final escapedNorm = RegExp.escape(semver.normalized);
+  title = title.replaceFirst(
+    RegExp(
+      r'^(?:Tarkh\s+)?[vV]?' + escapedNorm + r'(?:\s*[:|\-]\s*|\s+)',
+      caseSensitive: false,
+    ),
+    '',
+  );
+  title = title.replaceFirst(RegExp(r'^[:|\-\s]+'), '').trim();
+  return title.isNotEmpty ? title : 'Tarkh ${semver.displayTag}';
+}
+
+List<String> _extractConciseHighlights(
+  String body, {
+  int maxBullets = 6,
+  int maxCharsPerBullet = 220,
+}) {
+  if (body.trim().isEmpty) return const <String>[];
+
+  // Remove HTML comments before scanning lines.
+  final withoutComments = body.replaceAll(
+    RegExp(r'<!--[\s\S]*?-->', multiLine: true),
+    '',
+  );
+
+  final bullets = <String>[];
+  final fallbackLines = <String>[];
+  final seen = <String>{};
+  var inCodeBlock = false;
+
+  for (final rawLine in const LineSplitter().convert(withoutComments)) {
+    final trimmed = rawLine.trim();
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      inCodeBlock = !inCodeBlock;
+      continue;
+    }
+    if (inCodeBlock || trimmed.isEmpty) continue;
+
+    // Skip markdown tables, horizontal rules, reference links, and standalone HTML tags.
+    if (trimmed.startsWith('|') ||
+        RegExp(r'^[\s|:\-]+$').hasMatch(trimmed) ||
+        RegExp(r'^(\-{3,}|\*{3,}|_{3,})$').hasMatch(trimmed) ||
+        RegExp(r'^\[[^\]]+\]:\s+\S+').hasMatch(trimmed) ||
+        trimmed.startsWith('![') ||
+        RegExp(
+          r'^</?(?:img|table|thead|tbody|tr|td|th|details|summary|div|p|br|hr|picture|source|a)\b',
+          caseSensitive: false,
+        ).hasMatch(trimmed)) {
+      continue;
+    }
+
+    // Skip headings.
+    if (RegExp(r'^#{1,6}\s+').hasMatch(trimmed)) continue;
+
+    final bulletMatch = RegExp(
+      r'^(?:[-*+\u2022]|\d+\.)\s+(.+)$',
+    ).firstMatch(trimmed);
+    if (bulletMatch != null) {
+      final cleaned = _truncateLine(
+        _sanitizePlainText(bulletMatch.group(1)!),
+        maxCharsPerBullet,
+      );
+      if (cleaned.isNotEmpty && seen.add(cleaned.toLowerCase())) {
+        bullets.add(cleaned);
+        if (bullets.length >= maxBullets) break;
+      }
+      continue;
+    }
+
+    if (fallbackLines.length < 4) {
+      final cleaned = _truncateLine(
+        _sanitizePlainText(trimmed),
+        maxCharsPerBullet,
+      );
+      if (cleaned.isNotEmpty) {
+        fallbackLines.add(cleaned);
+      }
+    }
+  }
+
+  if (bullets.isNotEmpty) return bullets;
+  return fallbackLines;
+}
+
+String _sanitizePlainText(String raw) {
+  var text = raw;
+  // Remove linked markdown images [![alt](img)](link) and markdown images ![alt](img).
+  text = text.replaceAll(
+    RegExp(r'\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)'),
+    '',
+  );
+  text = text.replaceAll(RegExp(r'!\[[^\]]*\]\([^)]*\)'), '');
+  // Convert markdown links [label](url) to label.
+  text = text.replaceAllMapped(
+    RegExp(r'\[([^\]]+)\]\([^)]*\)'),
+    (m) => m.group(1) ?? '',
+  );
+  // Strip inline HTML tags.
+  text = text.replaceAll(RegExp(r'<[^>]+>'), ' ');
+  // Strip markdown emphasis and inline code wrappers.
+  text = text
+      .replaceAll('**', '')
+      .replaceAll('__', '')
+      .replaceAll('`', '')
+      .replaceAll('\u2014', ' - ')
+      .replaceAll('\u2013', '-');
+  // Collapse whitespace.
+  text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return text;
+}
+
+String _truncateLine(String text, int maxChars) {
+  if (text.length <= maxChars) return text;
+  return '${text.substring(0, maxChars - 3).trimRight()}...';
+}

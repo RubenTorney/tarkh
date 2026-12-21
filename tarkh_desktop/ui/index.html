@@ -143,6 +143,47 @@
     flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; color: var(--ink);
     overflow-x: auto; white-space: nowrap; user-select: all;
   }
+  .patchlog-toolbar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    padding: 8px 11px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-muted);
+  }
+  .patchlog-meta {
+    font-family: var(--mono); font-size: 12px; color: var(--muted);
+  }
+  .patchlog-list {
+    display: flex; flex-direction: column; gap: 9px;
+    max-height: 410px; overflow-y: auto; padding-right: 2px;
+  }
+  .patchlog-item {
+    border: 1px solid var(--border); border-radius: 9px; background: var(--bg);
+    padding: 11px 13px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .patchlog-item.is-current, .patchlog-item.is-newer {
+    border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+  }
+  .patchlog-item-hdr {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .patchlog-item-tags {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  .patchlog-item-right {
+    display: flex; align-items: center; gap: 8px; flex-shrink: 0;
+  }
+  .patchlog-date {
+    font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted);
+  }
+  .patchlog-title {
+    font-size: 13px; font-weight: 600; color: var(--ink); line-height: 1.38;
+  }
+  .patchlog-bullets {
+    margin: 0; padding-left: 17px; display: flex; flex-direction: column; gap: 3px;
+    font-size: 12.5px; color: var(--ink-2); line-height: 1.45;
+  }
+  .patchlog-empty {
+    padding: 18px 12px; text-align: center; font-size: 12.5px; color: var(--muted);
+    border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
+  }
   .btn.side-toggle-btn { display: none; padding: 4px 7px; font-size: 13px; line-height: 1; }
   .ico-sm { width: 14px; height: 14px; display: block; flex-shrink: 0; }
   .ico-xs { width: 12px; height: 12px; display: block; flex-shrink: 0; }
@@ -1170,7 +1211,7 @@
         <img src="/favicon.svg?v=140" width="22" height="22" alt="Tarkh" class="brand-icon" />
         <span class="brand-name">Tarkh Desktop</span>
       </div>
-      <button type="button" class="version-pill" id="topVersionPill" title="Check for Tarkh Desktop updates">v2.2.2</button>
+      <button type="button" class="version-pill" id="topVersionPill" title="Check for Tarkh Desktop updates">v2.3.0</button>
       <button type="button" class="model-pill" id="modelBadge" title="Open Model Gallery (Ctrl+K)" data-i18n-title="Open Model Gallery">
         <span class="dot" id="topDot"></span>
         <span class="model-pill-name" id="modelBadgeName">auto</span>
@@ -1299,12 +1340,13 @@
       </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
         <button type="button" class="btn sm" id="spCheckUpdatesBtn" style="flex:1">Check for updates</button>
+        <button type="button" class="btn sm" id="spPatchLogBtn" style="flex:1" title="View Tarkh release history and changelog">Patch Log</button>
       </div>
     </div>
 
     <div class="sp-foot">
       <span id="spGatewayUrl" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">127.0.0.1:4173/v1</span>
-      <span id="spVersionLabel" style="flex-shrink:0">v2.2.2 · Rust</span>
+      <span id="spVersionLabel" style="flex-shrink:0">v2.3.0 · Rust</span>
     </div>
   </div>
 
@@ -1324,6 +1366,7 @@
         <button type="button" class="btn xs" id="ckShareBenchBtn" title="Partager mon benchmark (GitHub)" data-i18n-title="Share Benchmark (GitHub)" data-i18n="Share Benchmark (GitHub)">Share Benchmark (GitHub)</button>
         <button type="button" class="btn xs" id="ckReportBugBtn" title="Signaler un bug (GitHub)" data-i18n-title="Report Bug (GitHub)" data-i18n="Report Bug (GitHub)">Report Bug (GitHub)</button>
         <button type="button" class="btn xs" id="ckUpdatesBtn" title="Check for Tarkh Desktop updates">Check for updates</button>
+        <button type="button" class="btn xs" id="ckPatchLogBtn" title="View Tarkh release history and changelog">Patch Log</button>
         <button type="button" class="btn xs" id="ckLogsBtn" data-i18n="Logs">Logs</button>
         <button type="button" class="btn xs" id="ckConsoleBtn" data-i18n="Console">Console</button>
         <button type="button" class="btn xs" id="ckCloseBtn" title="Close" data-i18n-title="Close">×</button>
@@ -2096,40 +2139,55 @@
   </div>
 </div>
 
-<!-- In-App Update Checker Modal -->
+<!-- In-App Update Checker & Patch Log Modal -->
 <div class="modal-bg" id="updateModal" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
-  <div class="modal" style="max-width:560px">
+  <div class="modal" style="max-width:640px">
     <div class="modal-hdr">
       <div style="min-width:0">
-        <div style="font-weight:700;font-size:14.5px" id="updateModalTitle">Tarkh Desktop Updates</div>
+        <div style="font-weight:700;font-size:14.5px" id="updateModalTitle">Tarkh Desktop Updates &amp; Patch Log</div>
         <div style="font-family:var(--mono);font-size:12px;color:var(--muted);margin-top:2px" id="updateModalSub">GitHub Releases (RubenTorney/tarkh)</div>
       </div>
       <button type="button" class="btn sm" id="updateCloseBtn" data-i18n="Close">Close</button>
     </div>
     <div class="modal-body" style="gap:11px">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 11px;border-radius:8px;border:1px solid var(--border);background:var(--surface-muted)">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="tag" id="updateCurrentVerTag">Current: v2.2.2</span>
-          <span style="color:var(--muted);font-family:var(--mono)">-></span>
-          <span class="tag" id="updateLatestVerTag">Latest: checking...</span>
+      <div class="seg" id="updateModalTabSeg" role="tablist" aria-label="Updates and Patch Log" style="width:100%">
+        <button type="button" role="tab" id="updateTabBtn" data-utab="update" class="active" aria-selected="true" aria-controls="updateTabPanel" style="flex:1">Update</button>
+        <button type="button" role="tab" id="patchLogTabBtn" data-utab="patchlog" aria-selected="false" aria-controls="patchLogTabPanel" style="flex:1">Patch Log</button>
+      </div>
+
+      <div id="updateTabPanel" role="tabpanel" aria-labelledby="updateTabBtn" style="display:flex;flex-direction:column;gap:11px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 11px;border-radius:8px;border:1px solid var(--border);background:var(--surface-muted)">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="tag" id="updateCurrentVerTag">Current: v2.3.0</span>
+            <span style="color:var(--muted);font-family:var(--mono)">-></span>
+            <span class="tag" id="updateLatestVerTag">Latest: checking...</span>
+          </div>
+          <span style="font-family:var(--mono);font-size:12px;color:var(--muted)" id="updatePublishedTag"></span>
         </div>
-        <span style="font-family:var(--mono);font-size:12px;color:var(--muted)" id="updatePublishedTag"></span>
-      </div>
-      <div id="updateStatusBanner" style="font-size:12.5px;color:var(--ink-2);line-height:1.45">Checking GitHub Releases...</div>
-      <div id="updateNotesWrap" style="display:none;flex-direction:column;gap:5px">
-        <span style="font-size:12px;font-weight:600;color:var(--ink)" id="updateReleaseTitle">Release Notes</span>
-        <div class="update-notes-box" id="updateNotesBox"></div>
-      </div>
-      <div id="updateCmdWrap" style="display:flex;flex-direction:column;gap:5px">
-        <span style="font-size:12px;font-weight:600;color:var(--ink)">1-Line Update Command</span>
-        <div class="update-cmd-row">
-          <code class="update-cmd-code" id="updateCmdCode">curl -fsSL https://github.com/RubenTorney/tarkh/releases/latest/download/install-linux.sh | bash</code>
-          <button type="button" class="btn xs primary" id="copyUpdateCmdBtn">Copy Update Command</button>
+        <div id="updateStatusBanner" style="font-size:12.5px;color:var(--ink-2);line-height:1.45">Checking GitHub Releases...</div>
+        <div id="updateNotesWrap" style="display:none;flex-direction:column;gap:5px">
+          <span style="font-size:12px;font-weight:600;color:var(--ink)" id="updateReleaseTitle">Release Notes</span>
+          <div class="update-notes-box" id="updateNotesBox"></div>
+        </div>
+        <div id="updateCmdWrap" style="display:flex;flex-direction:column;gap:5px">
+          <span style="font-size:12px;font-weight:600;color:var(--ink)">1-Line Update Command</span>
+          <div class="update-cmd-row">
+            <code class="update-cmd-code" id="updateCmdCode">curl -fsSL https://github.com/RubenTorney/tarkh/releases/latest/download/install-linux.sh | bash</code>
+            <button type="button" class="btn xs primary" id="copyUpdateCmdBtn">Copy Update Command</button>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px">
+          <button type="button" class="btn sm" id="updateCheckAgainBtn">Check Again</button>
+          <button type="button" class="btn sm primary" id="openReleaseGithubBtn">Open Release on GitHub</button>
         </div>
       </div>
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px">
-        <button type="button" class="btn sm" id="updateCheckAgainBtn">Check Again</button>
-        <button type="button" class="btn sm primary" id="openReleaseGithubBtn">Open Release on GitHub</button>
+
+      <div id="patchLogTabPanel" role="tabpanel" aria-labelledby="patchLogTabBtn" style="display:none;flex-direction:column;gap:10px">
+        <div class="patchlog-toolbar">
+          <span class="patchlog-meta" id="patchLogMeta">Loading release history...</span>
+          <button type="button" class="btn xs" id="patchLogRefreshBtn">Refresh</button>
+        </div>
+        <div class="patchlog-list" id="patchLogList"></div>
       </div>
     </div>
   </div>
@@ -2451,6 +2509,9 @@ const state = {
   },
   updateInfo: null,
   updateChecking: false,
+  updateModalTab: 'update',
+  releaseHistory: null,
+  releaseHistoryLoading: false,
   pendingDiff: null,   // {tabPath, proposed}
   bundles: [],
   catalog: [],
@@ -9317,14 +9378,37 @@ if ($('cfgAutoBenchAfterDl')) {
 }
 
 // ============================================================================
-// In-App Update Checker (GitHub Releases)
+// In-App Update Checker & Offline-First Patch Log (GitHub Releases)
 // ============================================================================
+const TARKH_RELEASES_URL_PREFIX = 'https://github.com/RubenTorney/tarkh/releases/';
+
+function compareReleaseSemver(a, b) {
+  const parse = raw => {
+    const clean = String(raw || '').trim().replace(/^[vV]/, '').split('+')[0];
+    const dash = clean.indexOf('-');
+    const core = dash >= 0 ? clean.slice(0, dash) : clean;
+    const pre = dash >= 0 ? clean.slice(dash + 1).trim().toLowerCase() : '';
+    const parts = core.split('.').slice(0, 3).map(x => parseInt(x, 10) || 0);
+    while (parts.length < 3) parts.push(0);
+    return { parts, hasPre: pre.length > 0, pre };
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  for (let i = 0; i < 3; i++) {
+    if (pa.parts[i] !== pb.parts[i]) return pa.parts[i] > pb.parts[i] ? 1 : -1;
+  }
+  if (!pa.hasPre && !pb.hasPre) return 0;
+  if (!pa.hasPre && pb.hasPre) return 1;
+  if (pa.hasPre && !pb.hasPre) return -1;
+  return pa.pre === pb.pre ? 0 : (pa.pre > pb.pre ? 1 : -1);
+}
+
 function renderUpdatePill() {
   const pill = $('topVersionPill');
   if (!pill) return;
   const curVer = (state.status && state.status.desktop_version)
     || (state.updateInfo && state.updateInfo.current_version)
-    || '2.2.2';
+    || '2.3.0';
   const info = state.updateInfo;
   if (info && info.update_available && info.latest_tag) {
     pill.textContent = `Update ${info.latest_tag}`;
@@ -9333,7 +9417,7 @@ function renderUpdatePill() {
   } else {
     pill.textContent = `v${curVer}`;
     pill.classList.remove('has-update');
-    pill.title = `Tarkh Desktop v${curVer} (click to check for updates)`;
+    pill.title = `Tarkh Desktop v${curVer} (click for updates & patch log)`;
   }
 }
 
@@ -9341,7 +9425,7 @@ function renderUpdateModal() {
   const info = state.updateInfo;
   const curVer = (info && info.current_version)
     || (state.status && state.status.desktop_version)
-    || '2.2.2';
+    || '2.3.0';
   if ($('updateCurrentVerTag')) $('updateCurrentVerTag').textContent = `Current: v${curVer}`;
 
   const latestTagEl = $('updateLatestVerTag');
@@ -9408,6 +9492,144 @@ function renderUpdateModal() {
   }
 }
 
+function renderPatchLog() {
+  const listEl = $('patchLogList');
+  const metaEl = $('patchLogMeta');
+  if (!listEl) return;
+
+  const data = state.releaseHistory;
+  const curVer = (data && data.current_version)
+    || (state.status && state.status.desktop_version)
+    || '2.3.0';
+
+  if (state.releaseHistoryLoading && !data) {
+    if (metaEl) metaEl.textContent = 'Loading release history...';
+    listEl.innerHTML = '<div class="patchlog-empty">Loading Tarkh Patch Log...</div>';
+    return;
+  }
+
+  const releases = (data && Array.isArray(data.releases)) ? data.releases : [];
+  if (!releases.length) {
+    if (metaEl) metaEl.textContent = 'No releases loaded yet';
+    listEl.innerHTML = '<div class="patchlog-empty">Click Refresh to load the Tarkh release history.</div>';
+    return;
+  }
+
+  if (metaEl) {
+    const srcLabel = (data && data.source === 'github' && !data.offline)
+      ? 'Live GitHub + Bundled'
+      : 'Offline Bundled';
+    const checkedDate = (data && data.checked_at_utc)
+      ? String(data.checked_at_utc).slice(0, 10)
+      : '';
+    const parts = [`${releases.length} releases`, srcLabel];
+    if (checkedDate) parts.push(checkedDate);
+    metaEl.textContent = parts.join(' · ');
+  }
+
+  listEl.innerHTML = releases.map(rel => {
+    const tag = String(rel.tag || '');
+    const cmp = compareReleaseSemver(tag, curVer);
+    const isNewer = cmp > 0;
+    const isCurrent = cmp === 0;
+    const cardCls = isNewer
+      ? 'patchlog-item is-newer'
+      : (isCurrent ? 'patchlog-item is-current' : 'patchlog-item');
+
+    const statusBadge = isNewer
+      ? '<span class="tag ok">New</span>'
+      : (isCurrent ? '<span class="tag ok">Current</span>' : '');
+    const liveBadge = rel.source === 'github'
+      ? '<span class="tag">GitHub</span>'
+      : '';
+    const dateStr = rel.date ? escapeHtml(String(rel.date).slice(0, 10)) : '';
+    const rawUrl = String(rel.url || '');
+    const safeUrl = rawUrl.startsWith(TARKH_RELEASES_URL_PREFIX)
+      ? rawUrl
+      : `${TARKH_RELEASES_URL_PREFIX}tag/${encodeURIComponent(tag)}`;
+    const highlights = Array.isArray(rel.highlights) ? rel.highlights : [];
+    const bulletsHtml = highlights.length
+      ? `<ul class="patchlog-bullets">${highlights.map(h => `<li>${escapeHtml(String(h))}</li>`).join('')}</ul>`
+      : '';
+
+    return `<article class="${cardCls}">
+      <div class="patchlog-item-hdr">
+        <div class="patchlog-item-tags">
+          <span class="tag" style="color:var(--ink);font-weight:600">${escapeHtml(tag)}</span>
+          ${statusBadge}
+          ${liveBadge}
+        </div>
+        <div class="patchlog-item-right">
+          ${dateStr ? `<span class="patchlog-date">${dateStr}</span>` : ''}
+          <button type="button" class="btn xs patchlog-gh-btn" data-url="${escapeHtml(safeUrl)}" title="Open ${escapeHtml(tag)} release on GitHub">GitHub</button>
+        </div>
+      </div>
+      <div class="patchlog-title">${escapeHtml(String(rel.title || tag))}</div>
+      ${bulletsHtml}
+    </article>`;
+  }).join('');
+}
+
+function setUpdateModalTab(tab, autoLoad = true) {
+  const nextTab = tab === 'patchlog' ? 'patchlog' : 'update';
+  state.updateModalTab = nextTab;
+  const seg = $('updateModalTabSeg');
+  if (seg) {
+    [...seg.querySelectorAll('button[data-utab]')].forEach(btn => {
+      const active = btn.dataset.utab === nextTab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+  }
+  if ($('updateTabPanel')) {
+    $('updateTabPanel').style.display = nextTab === 'update' ? 'flex' : 'none';
+  }
+  if ($('patchLogTabPanel')) {
+    $('patchLogTabPanel').style.display = nextTab === 'patchlog' ? 'flex' : 'none';
+  }
+  if (nextTab === 'patchlog') {
+    renderPatchLog();
+    if (autoLoad && !state.releaseHistory && !state.releaseHistoryLoading) {
+      loadReleaseHistory(false);
+    }
+  } else {
+    renderUpdateModal();
+    if (autoLoad && !state.updateInfo && !state.updateChecking) {
+      checkForUpdates(false);
+    }
+  }
+}
+
+async function loadReleaseHistory(force = false) {
+  if (state.releaseHistoryLoading) return state.releaseHistory;
+  state.releaseHistoryLoading = true;
+  if ($('patchLogRefreshBtn')) {
+    $('patchLogRefreshBtn').disabled = true;
+    $('patchLogRefreshBtn').textContent = 'Refreshing...';
+  }
+  renderPatchLog();
+  try {
+    const url = force ? '/api/releases?force=1' : '/api/releases';
+    const data = await api(url);
+    if (data && !data.auth_required && !data.session_required && data.ok) {
+      state.releaseHistory = data;
+      if (force) {
+        toast(data.offline ? 'Offline: showing bundled patch log' : 'Patch log refreshed');
+      }
+    }
+  } catch {
+    if (force) toast('Could not refresh patch log right now');
+  } finally {
+    state.releaseHistoryLoading = false;
+    if ($('patchLogRefreshBtn')) {
+      $('patchLogRefreshBtn').disabled = false;
+      $('patchLogRefreshBtn').textContent = 'Refresh';
+    }
+    renderPatchLog();
+  }
+  return state.releaseHistory;
+}
+
 async function checkForUpdates(force = false) {
   if (state.updateChecking) return state.updateInfo;
   state.updateChecking = true;
@@ -9436,18 +9658,46 @@ async function checkForUpdates(force = false) {
   return state.updateInfo;
 }
 
-function openUpdateModal(forceCheck = false) {
+function openUpdateModal(forceCheck = false, initialTab = 'update') {
   setSettingsOpen(false);
+  const tab = initialTab === 'patchlog' ? 'patchlog' : 'update';
+  setUpdateModalTab(tab, false);
   renderUpdateModal();
+  renderPatchLog();
   openModalEl($('updateModal'), $('updateCloseBtn'));
-  if (forceCheck || !state.updateInfo || state.updateInfo.offline) {
+  if (tab === 'patchlog') {
+    if (forceCheck || !state.releaseHistory) {
+      loadReleaseHistory(forceCheck);
+    }
+  } else if (forceCheck || !state.updateInfo || state.updateInfo.offline) {
     checkForUpdates(forceCheck);
   }
 }
 
-if ($('topVersionPill')) $('topVersionPill').onclick = () => openUpdateModal(false);
-if ($('spCheckUpdatesBtn')) $('spCheckUpdatesBtn').onclick = () => openUpdateModal(true);
-if ($('ckUpdatesBtn')) $('ckUpdatesBtn').onclick = () => openUpdateModal(true);
+if ($('topVersionPill')) $('topVersionPill').onclick = () => openUpdateModal(false, 'update');
+if ($('spCheckUpdatesBtn')) $('spCheckUpdatesBtn').onclick = () => openUpdateModal(true, 'update');
+if ($('ckUpdatesBtn')) $('ckUpdatesBtn').onclick = () => openUpdateModal(true, 'update');
+if ($('spPatchLogBtn')) $('spPatchLogBtn').onclick = () => openUpdateModal(false, 'patchlog');
+if ($('ckPatchLogBtn')) $('ckPatchLogBtn').onclick = () => openUpdateModal(false, 'patchlog');
+if ($('updateModalTabSeg')) {
+  $('updateModalTabSeg').onclick = e => {
+    const btn = e.target.closest('button[data-utab]');
+    if (!btn) return;
+    setUpdateModalTab(btn.dataset.utab);
+  };
+}
+if ($('patchLogRefreshBtn')) $('patchLogRefreshBtn').onclick = () => loadReleaseHistory(true);
+if ($('patchLogList')) {
+  $('patchLogList').onclick = e => {
+    const btn = e.target.closest('.patchlog-gh-btn');
+    if (!btn) return;
+    const url = btn.dataset.url || '';
+    if (url.startsWith(TARKH_RELEASES_URL_PREFIX)) {
+      // Synchronous window.open inside click handler so Chromium --app= on Omarchy/Hyprland never blocks it.
+      openExternalUrlSync(url);
+    }
+  };
+}
 if ($('updateCloseBtn')) $('updateCloseBtn').onclick = () => closeModalEl($('updateModal'));
 if ($('updateModal')) $('updateModal').onclick = e => { if (e.target === $('updateModal')) closeModalEl($('updateModal')); };
 if ($('updateCheckAgainBtn')) $('updateCheckAgainBtn').onclick = () => checkForUpdates(true);
