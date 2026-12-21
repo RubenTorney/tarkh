@@ -1068,6 +1068,7 @@ class ChatViewModel extends ChangeNotifier {
       (_oledServerLock ||
           _remoteBridge.pairedClientsCount > 0 ||
           _remoteBridge.btEnabled ||
+          _remoteBridge.wifiEnabled ||
           _remoteBridge.continuityClients > 0);
 
   void setKeepScreenAwakeForServer(bool enabled) {
@@ -1181,20 +1182,23 @@ class ChatViewModel extends ChangeNotifier {
     return const JsonEncoder.withIndent('  ').convert(doc);
   }
 
-  /// Builds a ready-to-run Hermes / OpenAI-compatible shell setup snippet for either USB-C or Bluetooth.
+  /// Builds a ready-to-run Hermes / OpenAI-compatible shell setup snippet for USB-C, Wi-Fi / LAN, or Bluetooth.
   static String buildHermesSnippet({
     required String baseUrl,
     required String apiKey,
     required bool bluetooth,
+    bool lan = false,
     String? tunnelCommand,
   }) {
-    final transportLine = bluetooth
+    final transportLine = lan
+        ? '# Direct Wi-Fi / LAN endpoint (same trusted network, Bearer auth required):\n'
+        : bluetooth
         ? '# 1. Start Bluetooth bridge on your PC (exposes $baseUrl):\n'
-            '${tunnelCommand ?? 'python3 bin/tarkh-bridge.py --bt'}\n\n'
+              '${tunnelCommand ?? 'python3 bin/tarkh-bridge.py --bt'}\n\n'
         : '# 1. Forward USB-C port on your PC:\n'
-            '${tunnelCommand ?? 'adb -d forward tcp:8080 tcp:8080'}\n\n';
+              '${tunnelCommand ?? 'adb -d forward tcp:8080 tcp:8080'}\n\n';
     return '$transportLine'
-        '# 2. Point Hermes (or any OpenAI-compatible agent) at your phone:\n'
+        '# ${lan ? 'Point' : '2. Point'} Hermes (or any OpenAI-compatible agent) at your phone:\n'
         'export OPENAI_BASE_URL="$baseUrl"\n'
         'export OPENAI_API_KEY="$apiKey"\n'
         'export OPENAI_MODEL="quanta-local"';
@@ -1337,6 +1341,10 @@ class ChatViewModel extends ChangeNotifier {
     if (id.trim().isEmpty) return;
     try {
       _remoteBridge = await _native.revokePairedClient(id);
+      if (id.trim() == _activeLanTokenId || _remoteBridge.lanTokensCount == 0) {
+        _activeLanToken = null;
+        _activeLanTokenId = null;
+      }
       final label = (clientName ?? '').trim();
       _continuityNotice = label.isNotEmpty
           ? _t('Revoked $label.', '$label révoqué.')
@@ -1354,6 +1362,8 @@ class ChatViewModel extends ChangeNotifier {
     _pendingPairingRequest = null;
     try {
       _remoteBridge = await _native.revokePairedClients();
+      _activeLanToken = null;
+      _activeLanTokenId = null;
       _continuityNotice = _t(
         'All paired PCs have been revoked.',
         'Tous les PC appairés ont été révoqués.',
@@ -2016,6 +2026,13 @@ class ChatViewModel extends ChangeNotifier {
   RemoteBridgeStatus _remoteBridge = const RemoteBridgeStatus();
   RemoteBridgeStatus get remoteBridge => _remoteBridge;
 
+  // Session-only in-memory plaintext of the latest generated/rotated LAN Bearer token.
+  // Never persisted to disk; cleared immediately on revoke.
+  String? _activeLanToken;
+  String? _activeLanTokenId;
+  String? get activeLanToken => _activeLanToken;
+  String? get activeLanTokenId => _activeLanTokenId;
+
   List<SavedPeer> _savedPeers = const [];
   List<SavedPeer> get savedPeers => _savedPeers;
 
@@ -2051,6 +2068,12 @@ class ChatViewModel extends ChangeNotifier {
         enginePort: cur.enginePort,
         usbPort: 0,
         lanIp: cur.lanIp,
+        wifiEnabled: false,
+        wifiBindHost: '127.0.0.1',
+        lanRequestedPort: cur.lanRequestedPort,
+        lanAllowlist: cur.lanAllowlist,
+        lanTokensCount: cur.lanTokensCount,
+        lanTokenHint: cur.lanTokenHint,
         btSupported: cur.btSupported,
         btAdapterOn: cur.btAdapterOn,
         btPermissionGranted: cur.btPermissionGranted,
@@ -2077,13 +2100,70 @@ class ChatViewModel extends ChangeNotifier {
 
   Future<RemoteBridgeStatus> bridgeStatus() async {
     _remoteBridge = await _native.bridgeStatus();
+    if (_remoteBridge.lanTokensCount == 0) {
+      _activeLanToken = null;
+      _activeLanTokenId = null;
+    }
     _syncKeepAwake();
     _notify();
     return _remoteBridge;
   }
 
-  Future<RemoteBridgeStatus> setWifiBridge(bool enabled) async {
-    _remoteBridge = await _native.setWifiBridge(enabled);
+  Future<RemoteBridgeStatus> setWifiBridge(
+    bool enabled, {
+    int? port,
+    String? allowlist,
+  }) async {
+    final next = await _native.setWifiBridge(
+      enabled,
+      port: port,
+      allowlist: allowlist,
+    );
+    _remoteBridge = next;
+    final minted = next.generatedLanToken;
+    if (minted != null && minted.isNotEmpty) {
+      _activeLanToken = minted;
+      _activeLanTokenId = next.generatedLanTokenId;
+    } else if (_remoteBridge.lanTokensCount == 0) {
+      _activeLanToken = null;
+      _activeLanTokenId = null;
+    }
+    _syncKeepAwake();
+    _notify();
+    return _remoteBridge;
+  }
+
+  Future<RemoteBridgeStatus> updateLanConfig({
+    required int port,
+    required String allowlist,
+  }) async {
+    _remoteBridge = await _native.updateLanConfig(
+      port: port,
+      allowlist: allowlist,
+    );
+    _syncKeepAwake();
+    _notify();
+    return _remoteBridge;
+  }
+
+  Future<String?> generateLanToken({
+    String label = 'Wi-Fi / LAN API',
+    bool rotate = false,
+  }) async {
+    final res = await _native.generateLanToken(label: label, rotate: rotate);
+    if (res == null) return null;
+    _activeLanToken = res.token;
+    _activeLanTokenId = res.id;
+    _remoteBridge = res.status;
+    _syncKeepAwake();
+    _notify();
+    return res.token;
+  }
+
+  Future<RemoteBridgeStatus> revokeLanTokens() async {
+    _remoteBridge = await _native.revokeLanTokens();
+    _activeLanToken = null;
+    _activeLanTokenId = null;
     _syncKeepAwake();
     _notify();
     return _remoteBridge;

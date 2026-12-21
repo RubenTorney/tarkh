@@ -4,7 +4,95 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../data/services/native_engine.dart';
 import '../../../domain/models/app_language.dart';
+import '../../core/quanta_theme.dart';
 import '../chat/chat_view_model.dart';
+
+/// Asks explicit user confirmation before exposing Tarkh's OpenAI-compatible
+/// API on the local Wi-Fi / LAN network (`0.0.0.0:<port>`).
+Future<bool> confirmEnableWifiLanDialog(
+  BuildContext context, {
+  required int port,
+  String? lanIp,
+}) async {
+  final targetEndpoint = (lanIp != null && lanIp.trim().isNotEmpty)
+      ? 'http://${lanIp.trim()}:$port/v1'
+      : 'http://<phone-lan-ip>:$port/v1';
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    barrierDismissible: true,
+    builder: (ctx) {
+      final theme = Theme.of(ctx);
+      final qc = theme.extension<QuantaColors>();
+      final warnColor = qc?.warn ?? theme.colorScheme.error;
+      return AlertDialog(
+        key: const Key('wifi_lan_security_dialog'),
+        icon: Icon(Icons.shield_outlined, color: warnColor, size: 28),
+        title: Text(
+          ctx.tr(
+            'Enable Wi-Fi / LAN API access?',
+            'Activer l’accès API Wi-Fi / LAN ?',
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              ctx.tr(
+                'Tarkh will bind its local API gateway to 0.0.0.0:$port so devices on the same Wi-Fi or LAN network can reach $targetEndpoint.',
+                'Tarkh écoutera sur 0.0.0.0:$port afin que les appareils du même réseau Wi-Fi ou LAN puissent joindre $targetEndpoint.',
+              ),
+              style: theme.textTheme.bodyMedium?.copyWith(height: 1.4),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              ctx.tr(
+                '• Every non-loopback LAN request requires a valid Authorization: Bearer token.',
+                '• Chaque requête LAN hors boucle locale exige un jeton Authorization: Bearer valide.',
+              ),
+              style: theme.textTheme.bodySmall?.copyWith(height: 1.4),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              ctx.tr(
+                '• Other devices on this Wi-Fi network can reach the port unless you also configure an IP allowlist.',
+                '• Les autres appareils de ce réseau Wi-Fi peuvent joindre le port, sauf si vous ajoutez une liste blanche IP.',
+              ),
+              style: theme.textTheme.bodySmall?.copyWith(height: 1.4),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              ctx.tr(
+                '• LAN traffic uses plain HTTP. Do not expose this port directly to the public internet without HTTPS or a reverse proxy.',
+                '• Le trafic LAN utilise HTTP en clair. N’exposez jamais ce port sur Internet sans HTTPS ni proxy inverse.',
+              ),
+              style: theme.textTheme.bodySmall?.copyWith(
+                height: 1.4,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            key: const Key('wifi_lan_security_cancel_btn'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(ctx.tr('Cancel', 'Annuler')),
+          ),
+          FilledButton(
+            key: const Key('wifi_lan_security_confirm_btn'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(
+              ctx.tr('Enable LAN access', 'Activer l’accès LAN'),
+            ),
+          ),
+        ],
+      );
+    },
+  );
+  return confirmed == true;
+}
 
 /// Asks explicit user confirmation before stopping the active local Tarkh server
 /// (and disconnecting paired USB-C / Bluetooth clients).
@@ -23,8 +111,18 @@ Future<bool> confirmStopServerDialog(
       : 'Tarkh';
   final pairedCount = vm.remoteBridge.pairedClientsCount;
   final port = vm.remoteBridge.usbPort > 0 ? vm.remoteBridge.usbPort : 8080;
+  final lanOn = vm.remoteBridge.wifiEnabled;
+  final lanPort = vm.remoteBridge.effectiveLanPort;
+  final lanLabel = vm.remoteBridge.wifiHost ?? vm.remoteBridge.lanIp ?? '0.0.0.0';
 
-  final bodyText = pairedCount > 0
+  final bodyText = lanOn
+      ? context.tr(
+          '$modelName is serving on Wi-Fi / LAN ($lanLabel:$lanPort) and local :$port. '
+          'Stopping the server will disconnect active LAN / USB-C clients and free model RAM.',
+          '$modelName est actif en Wi-Fi / LAN ($lanLabel:$lanPort) et local :$port. '
+          'Couper le serveur déconnectera les clients LAN / USB-C actifs et libérera la RAM du modèle.',
+        )
+      : pairedCount > 0
       ? context.tr(
           '$modelName is running on :$port with $pairedCount paired PC(s). '
           'Stopping the server will disconnect active coding tools (Pi, OpenCode, Tarkh Desktop) and free model RAM.',
@@ -157,6 +255,9 @@ class _OledServerLockOverlayState extends State<OledServerLockOverlay> {
         : 'Tarkh';
     final port = vm.remoteBridge.usbPort > 0 ? vm.remoteBridge.usbPort : 8080;
     final paired = vm.remoteBridge.pairedClientsCount;
+    final lanOn = vm.remoteBridge.wifiEnabled;
+    final lanHost = vm.remoteBridge.wifiHost ?? vm.remoteBridge.lanIp ?? '0.0.0.0';
+    final lanPort = vm.remoteBridge.effectiveLanPort;
     const dimText = Color(0xFF71717A);
     const subtleText = Color(0xFF52525B);
     const emeraldDim = Color(0xFF10B981);
@@ -222,7 +323,12 @@ class _OledServerLockOverlayState extends State<OledServerLockOverlay> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      paired > 0
+                      lanOn
+                          ? context.tr(
+                              'LAN $lanHost:$lanPort · OLED black · CPU unlocked',
+                              'LAN $lanHost:$lanPort · OLED noir · CPU pleine vitesse',
+                            )
+                          : paired > 0
                           ? context.tr(
                               'USB-C :$port · $paired paired PC(s) · OLED black',
                               'USB-C :$port · $paired PC appairé(s) · OLED noir',

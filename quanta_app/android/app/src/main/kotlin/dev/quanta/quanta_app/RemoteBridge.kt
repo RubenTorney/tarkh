@@ -18,6 +18,11 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
@@ -73,6 +78,8 @@ internal class RemoteBridge(
     },
     private val preferredUsbPort: Int = 8080,
     private val maxPairRequestsPerMinute: Int = 5,
+    private val lanIpProvider: (() -> String?)? = null,
+    private val remoteAddressResolver: (Socket) -> InetAddress? = { it.inetAddress },
 ) {
     constructor(context: Context, strings: NativeStrings) : this(
         context = context,
@@ -104,10 +111,18 @@ internal class RemoteBridge(
         internal const val BT_IDLE_TIMEOUT_MS = 55_000L
         internal const val PAIR_REQUEST_TTL_MS = 60_000L
         internal const val PAIR_RATE_WINDOW_MS = 60_000L
-        // Wi-Fi server exposure is disabled in v2.0 (USB-C with 1-Tap Pairing + Bluetooth only).
-        internal const val WIFI_SHARING_ENABLED = false
+        internal const val HEADER_READ_TIMEOUT_MS = 30_000
+        // Opt-in Wi-Fi / LAN access is supported (strictly OFF by default until user confirms).
+        internal const val WIFI_SHARING_ENABLED = true
+        private const val LAN_PREFS_NAME = "tarkh_lan_config"
+        private const val KEY_LAN_PORT = "lan_port"
+        private const val KEY_LAN_ALLOWLIST = "lan_allowlist"
         private val LOCAL_ORIGIN_REGEX = Regex(
             "^https?://(127\\.0\\.0\\.1|localhost|\\[::1\\])(:\\d+)?$",
+            RegexOption.IGNORE_CASE,
+        )
+        private val PRIVATE_LAN_ORIGIN_REGEX = Regex(
+            "^https?://(10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[0-1])\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3})(:\\d+)?$",
             RegexOption.IGNORE_CASE,
         )
     }
@@ -242,15 +257,55 @@ internal class RemoteBridge(
     @Volatile private var btMuxServer: ServerSocket? = null
     @Volatile private var btMuxPort: Int = 0
 
-    // Wi-Fi LAN relay state (opt-in only; WifiLock acquired ONLY while wifiRunning == true)
+    // Wi-Fi LAN relay state (strictly OFF by default; WifiLock & NetworkCallback active ONLY while wifiRunning == true)
     private val wifiRunning = AtomicBoolean(false)
     @Volatile private var wifiServer: ServerSocket? = null
     @Volatile private var wifiHost: String? = null
+    @Volatile private var wifiBindHost: String = "127.0.0.1"
     @Volatile private var wifiPort: Int = 0
+    @Volatile private var lanRequestedPort: Int = LanAccessPolicy.DEFAULT_LAN_PORT
+    @Volatile private var lanAllowlist: LanIpAllowlist = LanIpAllowlist.ALLOW_ALL
+    @Volatile private var lanTokenHint: String? = null
     @Volatile private var wifiError: String? = null
     @Volatile private var nsdListener: NsdManager.RegistrationListener? = null
+    @Volatile private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    private val lanActiveSockets = ConcurrentHashMap.newKeySet<Socket>()
     private val wifiActiveClients = AtomicInteger(0)
+    private val wifiActiveRequests = AtomicInteger(0)
+    private val wifiRequestsTotal = AtomicLong(0)
+    private val wifiBlockedRequests = AtomicLong(0)
+
+    init {
+        loadPersistedLanConfig()
+    }
+
+    private fun loadPersistedLanConfig() {
+        val ctx = context ?: return
+        runCatching {
+            val prefs = ctx.applicationContext.getSharedPreferences(LAN_PREFS_NAME, Context.MODE_PRIVATE)
+            val savedPort = prefs.getInt(KEY_LAN_PORT, LanAccessPolicy.DEFAULT_LAN_PORT)
+            if (LanAccessPolicy.isValidPort(savedPort)) {
+                lanRequestedPort = savedPort
+            }
+            val savedAllowlist = prefs.getString(KEY_LAN_ALLOWLIST, "").orEmpty()
+            val parsed = LanIpAllowlist.parse(savedAllowlist)
+            if (parsed.isValid) {
+                lanAllowlist = parsed
+            }
+        }
+    }
+
+    private fun savePersistedLanConfig() {
+        val ctx = context ?: return
+        runCatching {
+            ctx.applicationContext.getSharedPreferences(LAN_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_LAN_PORT, lanRequestedPort)
+                .putString(KEY_LAN_ALLOWLIST, lanAllowlist.normalizedRaw)
+                .apply()
+        }
+    }
 
     // Bluetooth RFCOMM (Standard SIG SPP + Legacy Custom SPP) + BLE L2CAP CoC relay state
     private val btRunning = AtomicBoolean(false)
@@ -358,6 +413,9 @@ internal class RemoteBridge(
                     }
                 }
             }
+            if (pairedStore.list().none { it.id.startsWith(LanAccessPolicy.LAN_TOKEN_ID_PREFIX) }) {
+                lanTokenHint = null
+            }
         }
         val st = status()
         onContinuityChanged?.invoke(st)
@@ -367,6 +425,7 @@ internal class RemoteBridge(
     fun revokeAllPairedClients(): Map<String, Any?> {
         synchronized(pairingLock) {
             pairedStore.clearAll()
+            lanTokenHint = null
             for (entry in pendingPairings.values) {
                 entry.oneTimeToken = null
                 if (entry.status == "pending" || entry.status == "approved") {
@@ -374,6 +433,67 @@ internal class RemoteBridge(
                 }
             }
             pendingPairings.clear()
+        }
+        val st = status()
+        onContinuityChanged?.invoke(st)
+        return st
+    }
+
+    /**
+     * Generates a dedicated 256-bit revocable Bearer token stored as a SHA-256 hash
+     * in [pairedStore]. When [rotate] is true, removes all previous `lan-*` tokens first
+     * so old LAN clients are immediately rejected with 401 without restarting the model.
+     */
+    fun generateLanToken(
+        label: String = LanAccessPolicy.DEFAULT_LAN_TOKEN_LABEL,
+        rotate: Boolean = false,
+    ): Map<String, Any?> {
+        val now = clockMs()
+        val cleanLabel = label.replace(Regex("[\\p{Cntrl}]"), "").trim()
+            .ifEmpty { LanAccessPolicy.DEFAULT_LAN_TOKEN_LABEL }
+            .take(48)
+        val token: String
+        val tokenId: String
+        synchronized(pairingLock) {
+            if (rotate) {
+                for (rec in pairedStore.list()) {
+                    if (rec.id.startsWith(LanAccessPolicy.LAN_TOKEN_ID_PREFIX)) {
+                        pairedStore.remove(rec.id)
+                    }
+                }
+            }
+            token = TokenCrypto.generatePairedToken()
+            tokenId = LanAccessPolicy.LAN_TOKEN_ID_PREFIX + TokenCrypto.generateRequestId().take(12)
+            pairedStore.add(
+                PairedClientRecord(
+                    id = tokenId,
+                    clientName = cleanLabel,
+                    createdAtMs = now,
+                    tokenHash = TokenCrypto.sha256Hex(token),
+                    lastUsedAtMs = now,
+                ),
+            )
+            lanTokenHint = token.takeLast(6)
+        }
+        val st = status()
+        onContinuityChanged?.invoke(st)
+        return mapOf(
+            "token" to token,
+            "id" to tokenId,
+            "clientName" to cleanLabel,
+            "status" to st,
+        )
+    }
+
+    /** Revokes all dedicated `lan-*` tokens immediately while keeping in-app loopback active. */
+    fun revokeLanTokens(): Map<String, Any?> {
+        synchronized(pairingLock) {
+            for (rec in pairedStore.list()) {
+                if (rec.id.startsWith(LanAccessPolicy.LAN_TOKEN_ID_PREFIX)) {
+                    pairedStore.remove(rec.id)
+                }
+            }
+            lanTokenHint = null
         }
         val st = status()
         onContinuityChanged?.invoke(st)
@@ -510,6 +630,12 @@ internal class RemoteBridge(
 
     private fun ensureUsbProxyLocked(): Int {
         if (usbServer?.isClosed == false && usbPort > 0) return usbPort
+        // If Wi-Fi/LAN wildcard listener is already bound to 0.0.0.0:<preferredUsbPort>,
+        // it already serves 127.0.0.1:<preferredUsbPort> for USB-C adb forward as well.
+        if (wifiRunning.get() && wifiServer?.isClosed == false && preferredUsbPort > 0 && wifiPort == preferredUsbPort) {
+            usbPort = wifiPort
+            return usbPort
+        }
         val loopback = InetAddress.getByName("127.0.0.1")
         val srv = if (preferredUsbPort <= 0) {
             ServerSocket().apply {
@@ -588,14 +714,56 @@ internal class RemoteBridge(
     }
 
     fun detectLanIpv4(): String? {
+        lanIpProvider?.let { provider ->
+            return runCatching { provider() }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+        }
         val candidates = mutableListOf<Pair<Int, String>>()
-        val ifaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull() ?: return null
-        while (ifaces.hasMoreElements()) {
+
+        // 1. Prefer ConnectivityManager Wi-Fi / Ethernet link addresses (avoids cellular & VPN tunnels).
+        val ctx = context
+        if (ctx != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                val cm = ctx.applicationContext.getSystemService(ConnectivityManager::class.java)
+                if (cm != null) {
+                    @Suppress("DEPRECATION")
+                    val nets = buildList {
+                        cm.activeNetwork?.let(::add)
+                        for (n in cm.allNetworks) {
+                            if (!contains(n)) add(n)
+                        }
+                    }
+                    for (net in nets) {
+                        val caps = cm.getNetworkCapabilities(net) ?: continue
+                        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        ) {
+                            continue
+                        }
+                        val priority = when {
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
+                            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 2
+                            else -> continue
+                        }
+                        val lp = cm.getLinkProperties(net) ?: continue
+                        for (la in lp.linkAddresses) {
+                            val addr = la.address
+                            if (addr is Inet4Address && !addr.isLoopbackAddress && isPrivateIpv4(addr)) {
+                                candidates.add(priority to (addr.hostAddress ?: continue))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback & hotspot detection via NetworkInterface (covers wlan0, ap0/swlan0, eth0).
+        val ifaces = runCatching { NetworkInterface.getNetworkInterfaces() }.getOrNull()
+        while (ifaces != null && ifaces.hasMoreElements()) {
             val iface = ifaces.nextElement()
             val up = runCatching { iface.isUp && !iface.isLoopback && !iface.isPointToPoint }.getOrDefault(false)
             if (!up) continue
             val name = iface.name.lowercase()
-            // Skip cellular, VPN, WireGuard/Tailscale, and CLAT/ePDG tunnels so we never bind outside home box LAN.
+            // Skip cellular, VPN, WireGuard/Tailscale, and CLAT/ePDG tunnels so we never report carrier/VPN IPs.
             if (name.startsWith("rmnet") || name.startsWith("v4-rmnet") || name.startsWith("ccmni") ||
                 name.startsWith("pdp") || name.startsWith("tun") || name.startsWith("ppp") ||
                 name.startsWith("dummy") || name.startsWith("wg") || name.startsWith("tailscale") ||
@@ -620,14 +788,8 @@ internal class RemoteBridge(
         return candidates.minByOrNull { it.first }?.second
     }
 
-    private fun isPrivateIpv4(addr: Inet4Address): Boolean {
-        val b = addr.address
-        val b0 = b[0].toInt() and 0xFF
-        val b1 = b[1].toInt() and 0xFF
-        return b0 == 10 ||
-            (b0 == 172 && b1 in 16..31) ||
-            (b0 == 192 && b1 == 168)
-    }
+    private fun isPrivateIpv4(addr: Inet4Address): Boolean =
+        LanAccessPolicy.isPrivateIpv4Bytes(addr.address)
 
     private fun acquireWifiLockLocked() {
         val ctx = context ?: return
@@ -654,60 +816,218 @@ internal class RemoteBridge(
         }
     }
 
-    fun setWifiEnabled(enabled: Boolean): Map<String, Any?> {
-        synchronized(lock) {
-            if (!enabled || !WIFI_SHARING_ENABLED) {
-                stopWifiLocked()
-                wifiError = if (enabled && !WIFI_SHARING_ENABLED) {
-                    strings.text(
-                        "Wi-Fi sharing is temporarily disabled. Use USB-C or Bluetooth.",
-                        "Le partage Wi-Fi est désactivé pour le moment. Utilisez USB-C ou Bluetooth.",
-                    )
-                } else {
-                    null
+    private fun registerNetworkCallbackLocked() {
+        unregisterNetworkCallbackLocked()
+        val ctx = context ?: return
+        runCatching {
+            val cm = ctx.applicationContext.getSystemService(ConnectivityManager::class.java) ?: return
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                private fun refresh() {
+                    if (!wifiRunning.get()) return
+                    val snap = synchronized(lock) {
+                        if (!wifiRunning.get()) return
+                        val nextIp = detectLanIpv4()
+                        if (nextIp == wifiHost) return
+                        wifiHost = nextIp
+                        if (wifiPort > 0) registerMdnsLocked(wifiPort)
+                        statusLocked()
+                    }
+                    onContinuityChanged?.invoke(snap)
                 }
-                return statusLocked()
+
+                override fun onAvailable(network: Network) = refresh()
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = refresh()
+                override fun onLost(network: Network) = refresh()
             }
-            if (wifiRunning.get() && wifiServer?.isClosed == false) {
-                return statusLocked()
-            }
-            stopWifiLocked()
-            wifiError = null
-            val lanIp = detectLanIpv4()
-            if (lanIp == null) {
+            cm.registerNetworkCallback(request, cb)
+            networkCallback = cb
+        }
+    }
+
+    private fun unregisterNetworkCallbackLocked() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        val ctx = context ?: return
+        runCatching {
+            ctx.applicationContext.getSystemService(ConnectivityManager::class.java)
+                ?.unregisterNetworkCallback(cb)
+        }
+    }
+
+    fun updateLanConfig(port: Int, allowlist: String): Map<String, Any?> {
+        val snapshot = synchronized(lock) {
+            if (!LanAccessPolicy.isValidPort(port)) {
                 wifiError = strings.text(
-                    "Connect to your Wi-Fi router / box (or Phone Hotspot) first.",
-                    "Connectez-vous d’abord au Wi-Fi de votre box (ou activez le partage de connexion).",
+                    "Invalid LAN port. Choose a port between 1024 and 65535.",
+                    "Port LAN invalide. Choisissez un port entre 1024 et 65535.",
                 )
                 return statusLocked()
             }
-            val bindAddr = InetAddress.getByName(lanIp)
-            val server = runCatching {
-                ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress(bindAddr, 8080), 32)
+            val parsed = LanIpAllowlist.parse(allowlist)
+            if (!parsed.isValid) {
+                wifiError = strings.text(
+                    "Invalid IP/CIDR entry: ${parsed.invalidEntries.joinToString(", ")}",
+                    "Entrée IP/CIDR invalide : ${parsed.invalidEntries.joinToString(", ")}",
+                )
+                return statusLocked()
+            }
+            lanRequestedPort = port
+            lanAllowlist = parsed
+            wifiError = null
+            savePersistedLanConfig()
+            if (wifiRunning.get()) {
+                enableWifiLocked(port, autoMintToken = false)
+            }
+            statusLocked()
+        }
+        onContinuityChanged?.invoke(snapshot)
+        return snapshot
+    }
+
+    fun setWifiEnabled(
+        enabled: Boolean,
+        port: Int? = null,
+        allowlist: String? = null,
+    ): Map<String, Any?> {
+        var generatedToken: String? = null
+        var generatedTokenId: String? = null
+        val snapshot = synchronized(lock) {
+            if (port != null) {
+                if (!LanAccessPolicy.isValidPort(port)) {
+                    wifiError = strings.text(
+                        "Invalid LAN port. Choose a port between 1024 and 65535.",
+                        "Port LAN invalide. Choisissez un port entre 1024 et 65535.",
+                    )
+                    return statusLocked()
                 }
-            }.getOrElse {
-                runCatching {
-                    ServerSocket().apply {
-                        reuseAddress = true
-                        bind(InetSocketAddress(bindAddr, 8081), 32)
-                    }
-                }.getOrElse {
-                    ServerSocket().apply {
-                        reuseAddress = true
-                        bind(InetSocketAddress(bindAddr, 0), 32)
-                    }
+                lanRequestedPort = port
+            }
+            if (allowlist != null) {
+                val parsed = LanIpAllowlist.parse(allowlist)
+                if (!parsed.isValid) {
+                    wifiError = strings.text(
+                        "Invalid IP/CIDR entry: ${parsed.invalidEntries.joinToString(", ")}",
+                        "Entrée IP/CIDR invalide : ${parsed.invalidEntries.joinToString(", ")}",
+                    )
+                    return statusLocked()
+                }
+                lanAllowlist = parsed
+            }
+            if (port != null || allowlist != null) {
+                savePersistedLanConfig()
+            }
+
+            if (!enabled || !WIFI_SHARING_ENABLED) {
+                stopWifiLocked()
+                wifiError = null
+                runCatching { ensureUsbProxyLocked() }
+                statusLocked()
+            } else {
+                val res = enableWifiLocked(lanRequestedPort, autoMintToken = true)
+                generatedToken = res["generatedToken"] as? String
+                generatedTokenId = res["generatedTokenId"] as? String
+                statusLocked()
+            }
+        }
+        onContinuityChanged?.invoke(snapshot)
+        return if (generatedToken != null) {
+            snapshot + mapOf(
+                "generatedToken" to generatedToken,
+                "generatedTokenId" to generatedTokenId,
+            )
+        } else {
+            snapshot
+        }
+    }
+
+    private fun enableWifiLocked(targetPort: Int, autoMintToken: Boolean): Map<String, Any?> {
+        // Fast path: already bound on 0.0.0.0:<targetPort>, just refresh LAN IP without bouncing sockets.
+        if (wifiRunning.get() && wifiServer?.isClosed == false && wifiPort == targetPort) {
+            wifiHost = detectLanIpv4()
+            wifiError = null
+            return statusLocked()
+        }
+
+        stopWifiLocked()
+        wifiError = null
+
+        var releasedUsbServer = false
+        if (usbServer?.isClosed == false && usbPort == targetPort) {
+            releasedUsbServer = true
+            runCatching { usbServer?.close() }
+            usbServer = null
+            usbPort = 0
+        }
+
+        val wildcardAddr = InetAddress.getByAddress(byteArrayOf(0, 0, 0, 0))
+        val server = try {
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(wildcardAddr, targetPort), 32)
+            }
+        } catch (_: IOException) {
+            if (releasedUsbServer) {
+                runCatching { ensureUsbProxyLocked() }
+            }
+            wifiBindHost = "127.0.0.1"
+            wifiError = strings.text(
+                "Port $targetPort is already in use or unavailable. Choose another port (1024-65535).",
+                "Le port $targetPort est déjà utilisé ou indisponible. Choisissez un autre port (1024-65535).",
+            )
+            return statusLocked()
+        }
+
+        wifiServer = server
+        wifiPort = server.localPort
+        wifiBindHost = "0.0.0.0"
+        wifiHost = detectLanIpv4()
+        if (releasedUsbServer || (preferredUsbPort > 0 && server.localPort == preferredUsbPort)) {
+            // 0.0.0.0:<targetPort> serves loopback 127.0.0.1:<targetPort> for USB-C adb forward too.
+            usbPort = server.localPort
+        } else if (usbServer == null || usbServer?.isClosed == true) {
+            // If LAN moved away from preferredUsbPort (e.g. 8080 -> 8090), restore 127.0.0.1:8080 for USB-C.
+            runCatching { ensureUsbProxyLocked() }
+        }
+        wifiRunning.set(true)
+        acquireWifiLockLocked()
+        registerMdnsLocked(server.localPort)
+        registerNetworkCallbackLocked()
+        pool.execute { acceptWifiLoop(server) }
+
+        var generatedToken: String? = null
+        var generatedTokenId: String? = null
+        if (autoMintToken) {
+            synchronized(pairingLock) {
+                if (pairedStore.list().isEmpty()) {
+                    val now = clockMs()
+                    val tok = TokenCrypto.generatePairedToken()
+                    val id = LanAccessPolicy.LAN_TOKEN_ID_PREFIX + TokenCrypto.generateRequestId().take(12)
+                    pairedStore.add(
+                        PairedClientRecord(
+                            id = id,
+                            clientName = LanAccessPolicy.DEFAULT_LAN_TOKEN_LABEL,
+                            createdAtMs = now,
+                            tokenHash = TokenCrypto.sha256Hex(tok),
+                            lastUsedAtMs = now,
+                        ),
+                    )
+                    lanTokenHint = tok.takeLast(6)
+                    generatedToken = tok
+                    generatedTokenId = id
                 }
             }
-            wifiServer = server
-            wifiHost = lanIp
-            wifiPort = server.localPort
-            wifiRunning.set(true)
-            acquireWifiLockLocked()
-            registerMdnsLocked(server.localPort)
-            pool.execute { acceptWifiLoop(server) }
-            return statusLocked()
+        }
+        val st = statusLocked()
+        return if (generatedToken != null) {
+            st + mapOf(
+                "generatedToken" to generatedToken,
+                "generatedTokenId" to generatedTokenId,
+            )
+        } else {
+            st
         }
     }
 
@@ -752,13 +1072,13 @@ internal class RemoteBridge(
             } catch (_: IOException) {
                 break
             }
-            // Enforce private IPv4 LAN client addresses only (reject IPv6 / non-RFC1918 WAN peers).
-            val remote = client.inetAddress
-            if (remote !is Inet4Address || (!remote.isLoopbackAddress && !isPrivateIpv4(remote))) {
-                runCatching { client.close() }
-                continue
+            val remote = remoteAddressResolver(client)
+            val isLoopbackPeer = LanAccessPolicy.isLoopbackAddress(remote)
+            if (isLoopbackPeer) {
+                pool.execute { proxyTcpClient(client, countAsWifi = false, isUsbLoopback = true) }
+            } else {
+                pool.execute { proxyTcpClient(client, countAsWifi = true, isUsbLoopback = false) }
             }
-            pool.execute { proxyTcpClient(client) }
         }
     }
 
@@ -768,16 +1088,28 @@ internal class RemoteBridge(
         return if (LOCAL_ORIGIN_REGEX.matches(trimmed)) trimmed else null
     }
 
-    private fun isTokenAuthorized(provided: String): Boolean {
+    private fun allowedCorsOrigin(origin: String?, isLanClient: Boolean): String? {
+        val trimmed = origin?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        if (LOCAL_ORIGIN_REGEX.matches(trimmed)) return trimmed
+        if (isLanClient && wifiRunning.get() && PRIVATE_LAN_ORIGIN_REGEX.matches(trimmed)) {
+            return trimmed
+        }
+        return null
+    }
+
+    private fun isTokenAuthorized(provided: String, allowEngineKey: Boolean = true): Boolean {
         if (provided.isBlank()) return false
-        val expected = engineApiKey
-        if (expected.isNotEmpty() &&
-            MessageDigest.isEqual(
-                expected.toByteArray(Charsets.UTF_8),
-                provided.toByteArray(Charsets.UTF_8),
-            )
-        ) {
-            return true
+        if (allowEngineKey) {
+            val expected = engineApiKey
+            if (expected.isNotEmpty() &&
+                MessageDigest.isEqual(
+                    expected.toByteArray(Charsets.UTF_8),
+                    provided.toByteArray(Charsets.UTF_8),
+                )
+            ) {
+                return true
+            }
         }
         return pairedStore.matchesToken(provided, clockMs())
     }
@@ -796,13 +1128,39 @@ internal class RemoteBridge(
         countAsWifi: Boolean = true,
         isUsbLoopback: Boolean = false,
     ) {
-        if (countAsWifi) wifiActiveClients.incrementAndGet()
-        val isLoopback = isUsbLoopback && client.inetAddress.isLoopbackAddress
+        val remote = remoteAddressResolver(client)
+        val isLoopback = isUsbLoopback && LanAccessPolicy.isLoopbackAddress(remote)
+        val isLanClient = countAsWifi && !isLoopback
+        if (isLanClient) {
+            lanActiveSockets.add(client)
+            wifiActiveClients.incrementAndGet()
+            onContinuityChanged?.invoke(status())
+        }
         var upstream: Socket? = null
+        var countedActiveLanReq = false
         try {
             client.tcpNoDelay = true
+            client.soTimeout = HEADER_READ_TIMEOUT_MS
             val clientIn = BufferedInputStream(client.getInputStream(), 16384)
             val firstLine = readAsciiLine(clientIn, 8192) ?: return
+
+            // Enforce optional IP allowlist FIRST on all non-loopback LAN clients.
+            if (isLanClient && !lanAllowlist.allows(remote)) {
+                readHttpHeadersAndBody(clientIn, maxBodyBytes = 0)
+                wifiBlockedRequests.incrementAndGet()
+                val ipLabel = LanAccessPolicy.formatIpv4(remote) ?: "unknown"
+                val payload = JSONObject()
+                    .put(
+                        "error",
+                        JSONObject()
+                            .put("message", "Forbidden. Client IP $ipLabel is not in the allowed LAN IP list.")
+                            .put("type", "access_denied"),
+                    )
+                    .toString()
+                writeJsonResponse(client.getOutputStream(), "403 Forbidden", payload)
+                return
+            }
+
             val parts = firstLine.split(' ')
             if (parts.size >= 2) {
                 val method = parts[0].uppercase()
@@ -811,7 +1169,7 @@ internal class RemoteBridge(
                 if (method == "OPTIONS") {
                     val (reqHeaders, _) = readHttpHeadersAndBody(clientIn, maxBodyBytes = 0)
                     val origin = reqHeaders["origin"]
-                    val corsOrigin = if (path.startsWith("/tarkh/pair/")) null else allowedLocalOrigin(origin)
+                    val corsOrigin = if (path.startsWith("/tarkh/pair/")) null else allowedCorsOrigin(origin, isLanClient)
                     writeHttpResponse(
                         client.getOutputStream(),
                         "204 No Content",
@@ -821,12 +1179,22 @@ internal class RemoteBridge(
                     )
                     return
                 }
-                if (maybeServeWebApp(firstLine, clientIn, client.getOutputStream())) {
+                if (!isLanClient && maybeServeWebApp(firstLine, clientIn, client.getOutputStream())) {
                     return
                 }
                 if (method == "GET" && path == "/health") {
                     val (reqHeaders, _) = readHttpHeadersAndBody(clientIn, maxBodyBytes = 0)
-                    val corsOrigin = allowedLocalOrigin(reqHeaders["origin"])
+                    val corsOrigin = allowedCorsOrigin(reqHeaders["origin"], isLanClient)
+                    if (isLanClient && !isTokenAuthorized(extractBearerToken(reqHeaders), allowEngineKey = false)) {
+                        wifiBlockedRequests.incrementAndGet()
+                        writeJsonResponse(
+                            client.getOutputStream(),
+                            "401 Unauthorized",
+                            """{"error":{"message":"Unauthorized. Provide a valid Bearer token for Wi-Fi / LAN access.","type":"authentication_error"}}""",
+                            corsOrigin = corsOrigin,
+                        )
+                        return
+                    }
                     val alive = (isEngineAlive?.invoke() ?: true) && enginePort > 0
                     if (alive) {
                         val payload = JSONObject()
@@ -845,13 +1213,15 @@ internal class RemoteBridge(
                     return
                 }
                 if (path.startsWith("/tarkh/")) {
-                    handleTarkhControlRequest(method, rawTarget, clientIn, client, isLoopback)
+                    handleTarkhControlRequest(method, rawTarget, clientIn, client, isLoopback, isLanClient)
                     return
                 }
             }
 
             // Enforce Bearer authentication on ALL forwarded routes (/v1/*, /props, etc.)
-            // on EVERY transport including USB-C loopback — zero unauthenticated access!
+            // on EVERY transport including USB-C loopback and Wi-Fi LAN.
+            // Over Wi-Fi LAN, ONLY revocable PairedClientStore / LAN tokens are accepted
+            // (internal engineApiKey stays isolated to loopback and never leaks on LAN).
             val headerBlock = StringBuilder(firstLine).append("\r\n")
             val incomingHeaders = mutableMapOf<String, String>()
             while (true) {
@@ -867,18 +1237,24 @@ internal class RemoteBridge(
                 }
                 headerBlock.append(line).append("\r\n")
             }
-            val corsOrigin = allowedLocalOrigin(incomingHeaders["origin"])
+            val corsOrigin = allowedCorsOrigin(incomingHeaders["origin"], isLanClient)
             val providedToken = extractBearerToken(incomingHeaders)
-            if (!isTokenAuthorized(providedToken)) {
+            if (!isTokenAuthorized(providedToken, allowEngineKey = !isLanClient)) {
+                if (isLanClient) wifiBlockedRequests.incrementAndGet()
+                val msg = if (isLanClient) {
+                    "Unauthorized. Provide a valid Bearer token for Wi-Fi / LAN access."
+                } else {
+                    "Unauthorized. Pair this client or provide a valid Bearer token."
+                }
                 writeJsonResponse(
                     client.getOutputStream(),
                     "401 Unauthorized",
-                    """{"error":{"message":"Unauthorized. Pair this client or provide a valid Bearer token.","type":"authentication_error"}}""",
+                    """{"error":{"message":"$msg","type":"authentication_error"}}""",
                     corsOrigin = corsOrigin,
                 )
                 return
             }
-            // Client is authenticated (either via engineApiKey or an approved per-PC paired token).
+            // Client is authenticated (either via engineApiKey on loopback/BT or an approved paired/LAN token).
             // Translate to the local quanta_core LLAMA_API_KEY when forwarding upstream.
             if (engineApiKey.isNotEmpty()) {
                 headerBlock.append("Authorization: Bearer ").append(engineApiKey).append("\r\n")
@@ -911,6 +1287,13 @@ internal class RemoteBridge(
                 return
             }
             val up = upstream
+            // Disable header read timeout before streaming SSE / long prefill responses.
+            client.soTimeout = 0
+            if (isLanClient) {
+                wifiRequestsTotal.incrementAndGet()
+                wifiActiveRequests.incrementAndGet()
+                countedActiveLanReq = true
+            }
             beginApiActivity()
             try {
                 val upOut = up.getOutputStream()
@@ -923,22 +1306,28 @@ internal class RemoteBridge(
                     client,
                     corsOrigin = corsOrigin,
                 )
-                // Upstream closed after sending full response (Connection: close).
+                // Upstream closed after sending full response (Connection: close), or client disconnected.
                 // Do NOT block indefinitely on t1.get(): HTTP/1.1 clients rarely half-close
-                // their write side before reading EOF, which previously hung Bluetooth streams!
+                // their write side before reading EOF.
+                runCatching { up.close() }
                 runCatching { client.close() }
                 runCatching { t1.get(250, TimeUnit.MILLISECONDS) }
                 t1.cancel(true)
             } finally {
+                if (countedActiveLanReq) {
+                    wifiActiveRequests.updateAndGet { cur -> (cur - 1).coerceAtLeast(0) }
+                }
                 endApiActivity()
             }
         } catch (_: Exception) {
-            // Normal EOF / disconnect
+            // Normal EOF / disconnect / timeout
         } finally {
             runCatching { upstream?.close() }
             runCatching { client.close() }
-            if (countAsWifi) {
+            if (isLanClient) {
+                lanActiveSockets.remove(client)
                 wifiActiveClients.updateAndGet { cur -> (cur - 1).coerceAtLeast(0) }
+                onContinuityChanged?.invoke(status())
             }
         }
     }
@@ -950,7 +1339,20 @@ internal class RemoteBridge(
         corsOrigin: String? = null,
     ) {
         val upIn = BufferedInputStream(rawIn, 16384)
-        val statusLine = readAsciiLine(upIn, 8192) ?: return
+        var statusLine = readAsciiLine(upIn, 8192) ?: return
+        // Cleanly forward interim 1xx responses (e.g. HTTP/1.1 100 Continue for large POST bodies)
+        // before processing the final HTTP response headers.
+        while (statusLine.startsWith("HTTP/1.1 1") || statusLine.startsWith("HTTP/1.0 1")) {
+            val interim = StringBuilder(statusLine).append("\r\n")
+            while (true) {
+                val line = readAsciiLine(upIn, 8192) ?: break
+                interim.append(line).append("\r\n")
+                if (line.isEmpty()) break
+            }
+            dstOut.write(interim.toString().toByteArray(Charsets.ISO_8859_1))
+            dstOut.flush()
+            statusLine = readAsciiLine(upIn, 8192) ?: return
+        }
         if (!statusLine.startsWith("HTTP/")) {
             dstOut.write((statusLine + "\r\n").toByteArray(Charsets.ISO_8859_1))
             dstOut.flush()
@@ -1028,12 +1430,13 @@ internal class RemoteBridge(
         headers: Map<String, String>,
         rawTarget: String,
         allowQueryKey: Boolean = false,
+        allowEngineKey: Boolean = true,
     ): Boolean {
         val bearer = extractBearerToken(headers)
-        if (bearer.isNotEmpty()) return isTokenAuthorized(bearer)
+        if (bearer.isNotEmpty()) return isTokenAuthorized(bearer, allowEngineKey = allowEngineKey)
         if (allowQueryKey) {
             val queryKey = extractQueryParam(rawTarget, "key").orEmpty().trim()
-            if (queryKey.isNotEmpty()) return isTokenAuthorized(queryKey)
+            if (queryKey.isNotEmpty()) return isTokenAuthorized(queryKey, allowEngineKey = allowEngineKey)
         }
         return false
     }
@@ -1242,11 +1645,12 @@ internal class RemoteBridge(
         inp: BufferedInputStream,
         client: Socket,
         isLoopback: Boolean = false,
+        isLanClient: Boolean = false,
     ) {
         val out = client.getOutputStream()
         val path = rawTarget.substringBefore('?')
         val (headers, bodyBytes) = readHttpHeadersAndBody(inp)
-        val corsOrigin = if (path.startsWith("/tarkh/pair/")) null else allowedLocalOrigin(headers["origin"])
+        val corsOrigin = if (path.startsWith("/tarkh/pair/")) null else allowedCorsOrigin(headers["origin"], isLanClient)
 
         if (method == "OPTIONS") {
             writeHttpResponse(out, "204 No Content", "text/plain", ByteArray(0), corsOrigin = corsOrigin)
@@ -1263,13 +1667,14 @@ internal class RemoteBridge(
             return
         }
 
-        // Strict Bearer authentication on ALL other /tarkh/* routes — even on USB-C loopback!
-        val allowQueryKey = (method == "GET" && path == "/tarkh/events")
-        if (!isControlAuthorized(headers, rawTarget, allowQueryKey = allowQueryKey)) {
+        // Strict Bearer authentication on ALL other /tarkh/* routes.
+        val allowQueryKey = !isLanClient && (method == "GET" && path == "/tarkh/events")
+        if (!isControlAuthorized(headers, rawTarget, allowQueryKey = allowQueryKey, allowEngineKey = !isLanClient)) {
+            if (isLanClient) wifiBlockedRequests.incrementAndGet()
             writeJsonResponse(
                 out,
                 "401 Unauthorized",
-                """{"error":"unauthorized"}""",
+                """{"error":{"message":"Unauthorized. Provide a valid Bearer token.","type":"authentication_error"}}""",
                 corsOrigin = corsOrigin,
             )
             return
@@ -2029,11 +2434,21 @@ internal class RemoteBridge(
         wifiRunning.set(false)
         releaseWifiLockLocked()
         unregisterMdnsLocked()
+        unregisterNetworkCallbackLocked()
+        val hadSharedUsbPort = usbServer == null && wifiPort > 0 && usbPort == wifiPort
         runCatching { wifiServer?.close() }
         wifiServer = null
+        val active = lanActiveSockets.toList()
+        lanActiveSockets.clear()
+        for (sock in active) runCatching { sock.close() }
         wifiHost = null
+        wifiBindHost = "127.0.0.1"
         wifiPort = 0
+        if (hadSharedUsbPort) {
+            usbPort = 0
+        }
         wifiActiveClients.set(0)
+        wifiActiveRequests.set(0)
     }
 
     @SuppressLint("MissingPermission")
@@ -2080,6 +2495,9 @@ internal class RemoteBridge(
             btMuxServer = null
             btMuxPort = 0
             stopWifiLocked()
+            if (keepUsb) {
+                runCatching { ensureUsbProxyLocked() }
+            }
             stopBluetoothLocked()
             wifiError = null
             btError = null
@@ -2108,14 +2526,28 @@ internal class RemoteBridge(
             devName
         }
         val paired = pairedStore.list()
+        val lanTokensCount = paired.count { it.id.startsWith(LanAccessPolicy.LAN_TOKEN_ID_PREFIX) }
+        val detectedIp = detectLanIpv4()
+        if (wifiRunning.get()) {
+            wifiHost = detectedIp
+        }
+        val effectiveLanIp = detectedIp ?: wifiHost
         return mapOf(
             "enginePort" to enginePort,
             "usbPort" to usbPort,
-            "lanIp" to (wifiHost ?: detectLanIpv4()),
+            "lanIp" to effectiveLanIp,
             "wifiEnabled" to wifiRunning.get(),
             "wifiHost" to wifiHost,
+            "wifiBindHost" to if (wifiRunning.get()) wifiBindHost else "127.0.0.1",
             "wifiPort" to wifiPort,
+            "lanRequestedPort" to lanRequestedPort,
+            "lanAllowlist" to lanAllowlist.normalizedRaw,
             "wifiClients" to wifiActiveClients.get(),
+            "wifiActiveRequests" to wifiActiveRequests.get(),
+            "wifiRequestsTotal" to wifiRequestsTotal.get(),
+            "wifiBlockedRequests" to wifiBlockedRequests.get(),
+            "lanTokensCount" to lanTokensCount,
+            "lanTokenHint" to lanTokenHint,
             "wifiError" to wifiError,
             "btSupported" to btSupported,
             "btAdapterOn" to btOn,

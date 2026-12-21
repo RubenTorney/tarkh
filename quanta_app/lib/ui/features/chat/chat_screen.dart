@@ -2888,6 +2888,11 @@ class _ContinuityDock extends StatelessWidget {
                           'Projected → $target ($n live)',
                           'Projeté → $target ($frLive)',
                         )
+                      : bridge.wifiEnabled
+                      ? context.tr(
+                          'Wi-Fi / LAN ${bridge.wifiHost ?? bridge.lanIp ?? '0.0.0.0'}:${bridge.effectiveLanPort} (${bridge.wifiClients} live)',
+                          'Wi-Fi / LAN ${bridge.wifiHost ?? bridge.lanIp ?? '0.0.0.0'}:${bridge.effectiveLanPort} (${bridge.wifiClients} actif(s))',
+                        )
                       : context.tr(
                           'Hosting active ($n connected)',
                           'Serveur actif ($frConn)',

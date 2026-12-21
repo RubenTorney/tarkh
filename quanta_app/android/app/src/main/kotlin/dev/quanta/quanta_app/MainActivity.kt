@@ -383,7 +383,22 @@ class MainActivity : FlutterActivity() {
                 }
                 "setWifiBridge" -> run(result) {
                     val enabled = call.argument<Boolean>("enabled") ?: false
-                    bridge.setWifiEnabled(enabled)
+                    val port = call.argument<Int>("port")
+                    val allowlist = call.argument<String>("allowlist")
+                    bridge.setWifiEnabled(enabled, port = port, allowlist = allowlist)
+                }
+                "updateLanConfig" -> run(result) {
+                    val port = call.argument<Int>("port") ?: LanAccessPolicy.DEFAULT_LAN_PORT
+                    val allowlist = call.argument<String>("allowlist") ?: ""
+                    bridge.updateLanConfig(port, allowlist)
+                }
+                "generateLanToken" -> run(result) {
+                    val label = call.argument<String>("label") ?: LanAccessPolicy.DEFAULT_LAN_TOKEN_LABEL
+                    val rotate = call.argument<Boolean>("rotate") ?: false
+                    bridge.generateLanToken(label = label, rotate = rotate)
+                }
+                "revokeLanTokens" -> run(result) {
+                    bridge.revokeLanTokens()
                 }
                 "setBluetoothBridge" -> {
                     val enabled = call.argument<Boolean>("enabled") ?: false

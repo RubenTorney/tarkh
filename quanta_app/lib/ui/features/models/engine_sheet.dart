@@ -7,6 +7,7 @@ import '../../../data/services/apple_engine_ffi.dart';
 import '../../../data/services/native_engine.dart';
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/chat_settings.dart';
+import '../../../domain/models/lan_access_config.dart';
 import '../../../domain/models/model_catalog.dart';
 import '../../../domain/models/peer_pairing.dart';
 import '../../core/qr_code_view.dart';
@@ -25,7 +26,7 @@ enum _ModelsSubTab { installed, library }
 
 enum _ShareRole { host, client }
 
-enum _HostTransport { usb, bluetooth }
+enum _HostTransport { usb, wifi, bluetooth }
 
 class EngineSheet extends StatefulWidget {
   const EngineSheet({
@@ -53,10 +54,23 @@ class _EngineSheetState extends State<EngineSheet> {
       _vm.settings.useEmbedded ? _ShareRole.host : _ShareRole.client;
   _HostTransport _hostTransport = _HostTransport.usb;
   bool _togglingBt = false;
+  bool _togglingWifi = false;
+  bool _applyingLanConfig = false;
+  bool _mutatingLanToken = false;
+  bool _showLanToken = false;
+  String? _lanConfigValidationError;
   bool _requestingDiscoverable = false;
   bool _showApiKey = false;
   bool _rotatingKey = false;
   String? _pendingRotatedKey;
+
+  late final _lanPortCtrl = TextEditingController(
+    text: _vm.remoteBridge.effectiveLanPort.toString(),
+  );
+  late final _lanAllowlistCtrl = TextEditingController(
+    text: _vm.remoteBridge.lanAllowlist,
+  );
+  bool _lanFieldsDirty = false;
 
   late final _endpoint = TextEditingController(
     text: _vm.settings.endpoint.isNotEmpty
@@ -86,13 +100,23 @@ class _EngineSheetState extends State<EngineSheet> {
         _vm.refreshMemory();
         _vm.refreshLocalModels();
         _vm.refreshPeerTunnel();
-        if (_vm.nativeAvailable) _vm.bridgeStatus();
+        if (_vm.nativeAvailable) {
+          unawaited(
+            _vm.bridgeStatus().then((st) {
+              if (!mounted || _lanFieldsDirty) return;
+              _lanPortCtrl.text = st.effectiveLanPort.toString();
+              _lanAllowlistCtrl.text = st.lanAllowlist;
+            }),
+          );
+        }
       }
     });
   }
 
   @override
   void dispose() {
+    _lanPortCtrl.dispose();
+    _lanAllowlistCtrl.dispose();
     _endpoint.dispose();
     _key.dispose();
     _model.dispose();
@@ -761,6 +785,7 @@ class _EngineSheetState extends State<EngineSheet> {
     final isDark = theme.brightness == Brightness.dark;
     final accent = qc?.okBright ?? theme.colorScheme.primary;
     final isSharing =
+        _vm.remoteBridge.wifiEnabled ||
         _vm.remoteBridge.btEnabled ||
         _vm.remoteBridge.pairedClientsCount > 0 ||
         _vm.peerTunnel.connected;
@@ -1615,6 +1640,168 @@ class _EngineSheetState extends State<EngineSheet> {
     }
   }
 
+  ({int port, String allowlist})? _validateLanFields() {
+    final parsedPort = LanAccessPolicy.parsePort(_lanPortCtrl.text);
+    if (parsedPort == null) {
+      setState(() {
+        _lanConfigValidationError = context.tr(
+          'Enter a valid port between 1024 and 65535.',
+          'Saisissez un port valide entre 1024 et 65535.',
+        );
+      });
+      return null;
+    }
+    final parsedAllowlist = LanIpAllowlist.parse(_lanAllowlistCtrl.text);
+    if (!parsedAllowlist.isValid) {
+      setState(() {
+        _lanConfigValidationError = context.tr(
+          'Invalid IP/CIDR entry: ${parsedAllowlist.invalidEntries.join(', ')}',
+          'Entrée IP/CIDR invalide : ${parsedAllowlist.invalidEntries.join(', ')}',
+        );
+      });
+      return null;
+    }
+    if (_lanConfigValidationError != null) {
+      setState(() => _lanConfigValidationError = null);
+    }
+    return (port: parsedPort, allowlist: parsedAllowlist.normalizedRaw);
+  }
+
+  Future<void> _toggleHostWifi(bool enabled) async {
+    if (_togglingWifi) return;
+    if (enabled) {
+      final valid = _validateLanFields();
+      if (valid == null) return;
+      final confirmed = await confirmEnableWifiLanDialog(
+        context,
+        port: valid.port,
+        lanIp: _vm.remoteBridge.lanIp,
+      );
+      if (!confirmed || !mounted) return;
+      setState(() => _togglingWifi = true);
+      try {
+        final st = await _vm.setWifiBridge(
+          true,
+          port: valid.port,
+          allowlist: valid.allowlist,
+        );
+        if (!mounted) return;
+        if (st.wifiEnabled) {
+          _lanFieldsDirty = false;
+          _lanPortCtrl.text = st.effectiveLanPort.toString();
+          _lanAllowlistCtrl.text = st.lanAllowlist;
+          showTarkhToast(
+            context,
+            st.wifiEndpoint != null
+                ? context.tr(
+                    'Wi-Fi / LAN active at ${st.wifiEndpoint}',
+                    'Wi-Fi / LAN actif sur ${st.wifiEndpoint}',
+                  )
+                : context.tr(
+                    'Wi-Fi / LAN listening on 0.0.0.0:${st.effectiveLanPort}',
+                    'Wi-Fi / LAN en écoute sur 0.0.0.0:${st.effectiveLanPort}',
+                  ),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _togglingWifi = false);
+      }
+      return;
+    }
+
+    setState(() => _togglingWifi = true);
+    try {
+      await _vm.setWifiBridge(false);
+      if (!mounted) return;
+      showTarkhToast(
+        context,
+        context.tr(
+          'Wi-Fi / LAN disabled (127.0.0.1 loopback only).',
+          'Wi-Fi / LAN désactivé (boucle locale 127.0.0.1 uniquement).',
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _togglingWifi = false);
+    }
+  }
+
+  Future<void> _applyLanConfig() async {
+    if (_applyingLanConfig) return;
+    FocusScope.of(context).unfocus();
+    final valid = _validateLanFields();
+    if (valid == null) return;
+    setState(() => _applyingLanConfig = true);
+    try {
+      final st = await _vm.updateLanConfig(
+        port: valid.port,
+        allowlist: valid.allowlist,
+      );
+      if (!mounted) return;
+      if (st.wifiError == null) {
+        _lanFieldsDirty = false;
+        _lanPortCtrl.text = st.effectiveLanPort.toString();
+        _lanAllowlistCtrl.text = st.lanAllowlist;
+        showTarkhToast(
+          context,
+          st.wifiEnabled
+              ? context.tr(
+                  'LAN settings applied on 0.0.0.0:${st.effectiveLanPort}.',
+                  'Paramètres LAN appliqués sur 0.0.0.0:${st.effectiveLanPort}.',
+                )
+              : context.tr(
+                  'LAN settings saved for next enable.',
+                  'Paramètres LAN enregistrés.',
+                ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _applyingLanConfig = false);
+    }
+  }
+
+  Future<void> _generateLanToken({required bool rotate}) async {
+    if (_mutatingLanToken) return;
+    setState(() => _mutatingLanToken = true);
+    try {
+      final token = await _vm.generateLanToken(rotate: rotate);
+      if (!mounted) return;
+      if (token != null) {
+        showTarkhToast(
+          context,
+          rotate
+              ? context.tr(
+                  'LAN token rotated. Previous LAN tokens revoked.',
+                  'Jeton LAN renouvelé. Les anciens jetons LAN sont révoqués.',
+                )
+              : context.tr(
+                  'New LAN Bearer token generated.',
+                  'Nouveau jeton Bearer LAN généré.',
+                ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _mutatingLanToken = false);
+    }
+  }
+
+  Future<void> _revokeLanTokens() async {
+    if (_mutatingLanToken) return;
+    setState(() => _mutatingLanToken = true);
+    try {
+      await _vm.revokeLanTokens();
+      if (!mounted) return;
+      showTarkhToast(
+        context,
+        context.tr(
+          'LAN tokens revoked. Local loopback stays active.',
+          'Jetons LAN révoqués. La boucle locale reste active.',
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _mutatingLanToken = false);
+    }
+  }
+
   Future<void> _requestBtDiscoverable() async {
     if (_requestingDiscoverable) return;
     setState(() => _requestingDiscoverable = true);
@@ -1726,8 +1913,8 @@ class _EngineSheetState extends State<EngineSheet> {
               const SizedBox(height: 4),
               Text(
                 context.tr(
-                  'Once a model is running, connect your PC over USB-C with 1-Tap Pairing or link a tablet over Bluetooth.',
-                  'Une fois un modèle actif, connectez votre PC par USB-C avec appairage 1-tap ou reliez une tablette en Bluetooth.',
+                  'Once a model is running, connect your PC over USB-C with 1-Tap Pairing, opt-in Wi-Fi / LAN, or Bluetooth.',
+                  'Une fois un modèle actif, connectez votre PC en USB-C (appairage 1-tap), Wi-Fi / LAN optionnel ou Bluetooth.',
                 ),
                 style: theme.textTheme.bodySmall,
               ),
@@ -1862,10 +2049,15 @@ class _EngineSheetState extends State<EngineSheet> {
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   Text(
-                    context.tr(
-                      'USB-C :$usbPort · 1-Tap Pairing & Bearer Auth',
-                      'USB-C :$usbPort · Appairage 1-tap & jeton Bearer',
-                    ),
+                    bridge.wifiEnabled
+                        ? context.tr(
+                            'LAN 0.0.0.0:${bridge.effectiveLanPort} · ${bridge.wifiHost ?? bridge.lanIp ?? 'waiting IP'} · ${bridge.wifiClients} live',
+                            'LAN 0.0.0.0:${bridge.effectiveLanPort} · ${bridge.wifiHost ?? bridge.lanIp ?? 'IP en attente'} · ${bridge.wifiClients} actif(s)',
+                          )
+                        : context.tr(
+                            'USB-C :$usbPort · 1-Tap Pairing & Bearer Auth',
+                            'USB-C :$usbPort · Appairage 1-tap & jeton Bearer',
+                          ),
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontFamily: 'monospace',
                       fontSize: 12,
@@ -1879,7 +2071,7 @@ class _EngineSheetState extends State<EngineSheet> {
       ),
       const SizedBox(height: 10),
 
-      // 2-transport pill: USB-C | Bluetooth (Wi-Fi LAN removed from UI)
+      // 3-transport pill: USB-C | Wi-Fi / LAN | Bluetooth (USB-C default, LAN opt-in OFF)
       Container(
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
@@ -1897,6 +2089,17 @@ class _EngineSheetState extends State<EngineSheet> {
               onTap: () => setState(() => _hostTransport = _HostTransport.usb),
             ),
             _pillTab(
+              key: const Key('host_transport_wifi'),
+              label: 'Wi-Fi / LAN',
+              selected: _hostTransport == _HostTransport.wifi,
+              isDark: isDark,
+              dotColor: bridge.wifiEnabled ? accent : null,
+              onTap: () {
+                setState(() => _hostTransport = _HostTransport.wifi);
+                if (_vm.nativeAvailable) unawaited(_vm.bridgeStatus());
+              },
+            ),
+            _pillTab(
               key: const Key('host_transport_bt'),
               label: 'Bluetooth',
               selected: _hostTransport == _HostTransport.bluetooth,
@@ -1910,7 +2113,14 @@ class _EngineSheetState extends State<EngineSheet> {
       ),
       const SizedBox(height: 10),
 
-      if (_hostTransport == _HostTransport.usb) ...[
+      if (_hostTransport == _HostTransport.wifi) ...[
+        ..._wifiLanPanel(
+          context,
+          switchKey: const Key('host_wifi_switch'),
+          cardBg: cardBg,
+          accent: accent,
+        ),
+      ] else if (_hostTransport == _HostTransport.usb) ...[
         Material(
           color: cardBg,
           shape: RoundedRectangleBorder(
@@ -2392,6 +2602,663 @@ class _EngineSheetState extends State<EngineSheet> {
     ];
   }
 
+  /// Swiss-Monochrome Wi-Fi / LAN access panel shared between Connect PC and API tabs.
+  List<Widget> _wifiLanPanel(
+    BuildContext context, {
+    required Key switchKey,
+    required Color cardBg,
+    required Color accent,
+  }) {
+    final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
+    final warnColor = qc?.warn ?? theme.colorScheme.error;
+    final bridge = _vm.remoteBridge;
+    final lanIp = bridge.wifiHost ?? bridge.lanIp;
+    final effectivePort = bridge.effectiveLanPort;
+    final lanBaseUrl = lanIp != null && lanIp.isNotEmpty
+        ? 'http://$lanIp:$effectivePort/v1'
+        : null;
+    final activeLanToken = _vm.activeLanToken;
+    final curlCmd = LanAccessPolicy.buildCurlExample(
+      baseUrl: lanBaseUrl ?? 'http://<phone-lan-ip>:$effectivePort/v1',
+      bearerToken: activeLanToken ?? '<YOUR_LAN_TOKEN>',
+    );
+    final lanTokens = bridge.pairedClients.where((p) => p.isLanToken).toList();
+    final totalAllowedTokens = bridge.pairedClientsCount;
+    final thermalStatus = _vm.memory?.thermalStatus ?? 0;
+
+    return [
+      // 1. Opt-in LAN toggle + bind status card
+      Material(
+        color: cardBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: bridge.wifiEnabled
+                ? accent.withValues(alpha: 0.50)
+                : theme.dividerColor.withValues(alpha: 0.65),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SwitchListTile.adaptive(
+                key: switchKey,
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  context.tr(
+                    'Allow Wi-Fi / LAN access',
+                    'Autoriser l’accès Wi-Fi / LAN',
+                  ),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  bridge.wifiEnabled
+                      ? context.tr(
+                          'Bound to ${bridge.wifiBindHost}:$effectivePort · Bearer token required',
+                          'Écoute sur ${bridge.wifiBindHost}:$effectivePort · Jeton Bearer requis',
+                        )
+                      : context.tr(
+                          'Off by default (127.0.0.1 loopback only). Enable for same-network LAN tools.',
+                          'Désactivé par défaut (127.0.0.1 uniquement). Activez pour vos outils sur le LAN.',
+                        ),
+                  style: theme.textTheme.bodySmall,
+                ),
+                value: bridge.wifiEnabled,
+                onChanged: _togglingWifi ? null : _toggleHostWifi,
+              ),
+              if (bridge.wifiError != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  bridge.wifiError!,
+                  key: const Key('wifi_lan_error_text'),
+                  style: TextStyle(
+                    color: theme.colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              if (bridge.wifiEnabled) ...[
+                const SizedBox(height: 8),
+                // Explicit LAN security banner
+                Container(
+                  key: const Key('wifi_lan_security_banner'),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: warnColor.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: warnColor.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.shield_outlined, size: 16, color: warnColor),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          context.tr(
+                            'LAN access is active over plain HTTP. Other devices on this Wi-Fi network can reach :$effectivePort if they have a valid Bearer token (and pass any IP allowlist). Do not expose directly to the public internet without HTTPS or a reverse proxy.',
+                            'Accès LAN actif en HTTP local. Les appareils de ce réseau Wi-Fi peuvent joindre :$effectivePort avec un jeton Bearer valide (et selon la liste blanche IP). Ne jamais exposer sur Internet sans HTTPS ou proxy inverse.',
+                          ),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontSize: 12,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const Divider(height: 18),
+              // Live LAN IPv4 + Endpoint + Telemetry
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          context.tr(
+                            'LAN OpenAI Base URL',
+                            'Adresse API OpenAI LAN',
+                          ),
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        SelectableText(
+                          key: const Key('wifi_lan_base_url_text'),
+                          lanBaseUrl ??
+                              context.tr(
+                                'No Wi-Fi / LAN IPv4 detected (connect to Wi-Fi or Hotspot)',
+                                'Aucune IPv4 Wi-Fi / LAN détectée (connectez le Wi-Fi ou partage)',
+                              ),
+                          style: TextStyle(
+                            fontFamily: lanBaseUrl != null ? 'monospace' : null,
+                            fontSize: 12,
+                            fontWeight: lanBaseUrl != null
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: lanBaseUrl != null
+                                ? theme.colorScheme.onSurface
+                                : warnColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('wifi_refresh_ip_btn'),
+                    visualDensity: VisualDensity.compact,
+                    tooltip: context.tr('Refresh LAN IP', 'Actualiser l’IP LAN'),
+                    icon: const Icon(Icons.refresh_rounded, size: 18),
+                    onPressed: () => unawaited(_vm.bridgeStatus()),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  _lanTelemetryPill(
+                    context,
+                    key: const Key('wifi_bind_badge'),
+                    label: bridge.wifiEnabled
+                        ? 'Bind ${bridge.wifiBindHost}:$effectivePort'
+                        : 'Bind 127.0.0.1:${bridge.effectiveUsbPort}',
+                    active: bridge.wifiEnabled,
+                    accent: accent,
+                  ),
+                  if (bridge.wifiEnabled) ...[
+                    _lanTelemetryPill(
+                      context,
+                      key: const Key('wifi_clients_badge'),
+                      label: context.tr(
+                        '${bridge.wifiClients} active',
+                        '${bridge.wifiClients} actif(s)',
+                      ),
+                      active: bridge.wifiClients > 0,
+                      accent: accent,
+                    ),
+                    _lanTelemetryPill(
+                      context,
+                      key: const Key('wifi_requests_badge'),
+                      label: context.tr(
+                        '${bridge.wifiRequestsTotal} reqs',
+                        '${bridge.wifiRequestsTotal} req.',
+                      ),
+                      active: false,
+                      accent: accent,
+                    ),
+                    if (bridge.wifiBlockedRequests > 0)
+                      _lanTelemetryPill(
+                        context,
+                        key: const Key('wifi_blocked_badge'),
+                        label: context.tr(
+                          '${bridge.wifiBlockedRequests} blocked',
+                          '${bridge.wifiBlockedRequests} bloqué(s)',
+                        ),
+                        active: false,
+                        accent: warnColor,
+                        forceTint: warnColor,
+                      ),
+                  ],
+                  if (thermalStatus >= 2)
+                    _lanTelemetryPill(
+                      context,
+                      label: context.tr(
+                        'Thermal guard active',
+                        'Protection thermique active',
+                      ),
+                      active: false,
+                      accent: warnColor,
+                      forceTint: warnColor,
+                    ),
+                ],
+              ),
+              if (bridge.wifiEnabled) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      key: const Key('wifi_copy_base_url_btn'),
+                      onPressed: lanBaseUrl == null
+                          ? null
+                          : () => _copySnack('LAN Base URL', lanBaseUrl),
+                      icon: const Icon(Icons.copy_rounded, size: 16),
+                      label: Text(
+                        context.tr('Copy Base URL', 'Copier Base URL'),
+                      ),
+                    ),
+                    FilledButton.tonalIcon(
+                      key: const Key('wifi_copy_curl_btn'),
+                      onPressed: () => _copySnack('LAN curl', curlCmd),
+                      icon: const Icon(Icons.terminal_rounded, size: 16),
+                      label: Text(
+                        context.tr('Copy curl example', 'Copier exemple curl'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 6),
+              SwitchListTile.adaptive(
+                key: const Key('wifi_keep_awake_switch'),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: _vm.keepScreenAwakeForServer,
+                onChanged: _vm.setKeepScreenAwakeForServer,
+                title: Text(
+                  context.tr(
+                    'Keep screen awake (full speed)',
+                    'Garder l’écran actif (pleine vitesse)',
+                  ),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  context.tr(
+                    'Prevents Android from throttling big CPU cores while serving LAN requests.',
+                    'Empêche Android de brider les gros cœurs CPU pendant les requêtes LAN.',
+                  ),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 10),
+
+      // 2. Mandatory Bearer Token Management card (PairedClientStore backed)
+      Material(
+        color: cardBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: totalAllowedTokens == 0 && bridge.wifiEnabled
+                ? warnColor.withValues(alpha: 0.55)
+                : theme.dividerColor.withValues(alpha: 0.65),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.vpn_key_outlined,
+                    size: 18,
+                    color: totalAllowedTokens > 0 ? accent : warnColor,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      context.tr(
+                        'LAN Bearer Token (Required)',
+                        'Jeton Bearer LAN (Obligatoire)',
+                      ),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  Text(
+                    totalAllowedTokens > 0
+                        ? context.tr(
+                            '$totalAllowedTokens active',
+                            '$totalAllowedTokens actif(s)',
+                          )
+                        : context.tr('No token', 'Aucun jeton'),
+                    style: TextStyle(
+                      fontFamily: 'monospace',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: totalAllowedTokens > 0 ? accent : warnColor,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                context.tr(
+                  'Every non-loopback LAN request must send Authorization: Bearer <token> (missing or invalid tokens return 401). Tokens are stored as SHA-256 hashes; rotating or revoking takes effect immediately without reloading the model.',
+                  'Chaque requête LAN exige Authorization: Bearer <jeton> (401 sinon). Les jetons sont stockés en hash SHA-256 ; le renouvellement ou la révocation est immédiat sans recharger le modèle.',
+                ),
+                style: theme.textTheme.bodySmall,
+              ),
+              if (activeLanToken != null) ...[
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: qc?.surfaceMuted ?? theme.colorScheme.surfaceContainer,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: theme.dividerColor.withValues(alpha: 0.65),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: SelectableText(
+                          key: const Key('wifi_active_token_text'),
+                          _showLanToken
+                              ? activeLanToken
+                              : '••••••••${activeLanToken.length > 6 ? activeLanToken.substring(activeLanToken.length - 6) : ''}',
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        key: const Key('wifi_toggle_token_vis_btn'),
+                        visualDensity: VisualDensity.compact,
+                        tooltip: context.tr(
+                          'Show or hide LAN token',
+                          'Afficher ou masquer le jeton LAN',
+                        ),
+                        icon: Icon(
+                          _showLanToken
+                              ? Icons.visibility_off_outlined
+                              : Icons.visibility_outlined,
+                          size: 18,
+                        ),
+                        onPressed: () =>
+                            setState(() => _showLanToken = !_showLanToken),
+                      ),
+                      IconButton(
+                        key: const Key('wifi_copy_token_btn'),
+                        visualDensity: VisualDensity.compact,
+                        tooltip: context.tr(
+                          'Copy LAN token',
+                          'Copier le jeton LAN',
+                        ),
+                        icon: const Icon(Icons.copy_outlined, size: 18),
+                        onPressed: () =>
+                            _copySnack('LAN Bearer token', activeLanToken),
+                      ),
+                    ],
+                  ),
+                ),
+              ] else if (lanTokens.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  context.tr(
+                    'Existing LAN token hash saved (${bridge.lanTokenHint != null ? 'ending ...${bridge.lanTokenHint}' : '${lanTokens.length} active'}). Tap Rotate to mint and reveal a fresh token, or Generate to add another.',
+                    'Jeton LAN enregistré en hash (${bridge.lanTokenHint != null ? 'finissant par ...${bridge.lanTokenHint}' : '${lanTokens.length} actif(s)'}). Touchez Renouveler pour générer un nouveau jeton visible.',
+                  ),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  FilledButton.tonalIcon(
+                    key: const Key('wifi_generate_token_btn'),
+                    onPressed: _mutatingLanToken
+                        ? null
+                        : () => _generateLanToken(rotate: false),
+                    icon: const Icon(Icons.add_rounded, size: 16),
+                    label: Text(context.tr('Generate', 'Générer')),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('wifi_rotate_token_btn'),
+                    onPressed: _mutatingLanToken
+                        ? null
+                        : () => _generateLanToken(rotate: true),
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: Text(context.tr('Rotate', 'Renouveler')),
+                  ),
+                  OutlinedButton.icon(
+                    key: const Key('wifi_revoke_tokens_btn'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: theme.colorScheme.error,
+                    ),
+                    onPressed: _mutatingLanToken || lanTokens.isEmpty
+                        ? null
+                        : _revokeLanTokens,
+                    icon: const Icon(Icons.link_off_rounded, size: 16),
+                    label: Text(context.tr('Revoke LAN', 'Révoquer LAN')),
+                  ),
+                ],
+              ),
+              if (bridge.pairedClients.isNotEmpty) ...[
+                const Divider(height: 18),
+                for (final pc in bridge.pairedClients)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Row(
+                      children: [
+                        Icon(
+                          pc.isLanToken
+                              ? Icons.wifi_rounded
+                              : Icons.laptop_mac_rounded,
+                          size: 15,
+                          color: accent,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                pc.clientName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (pc.lastUsedAtMs > 0 || pc.createdAtMs > 0)
+                                Text(
+                                  _formatPairedTimestamp(
+                                    context,
+                                    createdAtMs: pc.createdAtMs,
+                                    lastUsedAtMs: pc.lastUsedAtMs,
+                                  ),
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          key: Key('wifi_revoke_client_${pc.id}'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: theme.colorScheme.error,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () async {
+                            await _vm.revokePairedClient(
+                              pc.id,
+                              clientName: pc.clientName,
+                            );
+                            if (!context.mounted) return;
+                            showTarkhToast(
+                              context,
+                              context.tr(
+                                'Revoked ${pc.clientName}.',
+                                '${pc.clientName} révoqué.',
+                              ),
+                            );
+                          },
+                          child: Text(context.tr('Revoke', 'Révoquer')),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 10),
+
+      // 3. Port & Optional IP Allowlist card
+      Material(
+        color: cardBg,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(
+            color: theme.dividerColor.withValues(alpha: 0.65),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.tune_rounded, size: 17),
+                  const SizedBox(width: 8),
+                  Text(
+                    context.tr(
+                      'Port & Optional IP Allowlist',
+                      'Port & liste blanche IP (optionnel)',
+                    ),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('wifi_port_field'),
+                controller: _lanPortCtrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onChanged: (_) {
+                  _lanFieldsDirty = true;
+                  if (_lanConfigValidationError != null) {
+                    setState(() => _lanConfigValidationError = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  isDense: true,
+                  labelText: context.tr(
+                    'LAN Port (1024-65535)',
+                    'Port LAN (1024-65535)',
+                  ),
+                  hintText: '8080',
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('wifi_allowlist_field'),
+                controller: _lanAllowlistCtrl,
+                minLines: 1,
+                maxLines: 2,
+                onChanged: (_) {
+                  _lanFieldsDirty = true;
+                  if (_lanConfigValidationError != null) {
+                    setState(() => _lanConfigValidationError = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  isDense: true,
+                  labelText: context.tr(
+                    'Allowed LAN IPs / CIDRs (optional)',
+                    'IP / CIDR LAN autorisés (optionnel)',
+                  ),
+                  hintText: '192.168.1.42, 192.168.1.0/24',
+                  helperText: context.tr(
+                    'Empty = any LAN IP with a valid Bearer token. Others get 403 Forbidden.',
+                    'Vide = toute IP LAN avec jeton Bearer valide. Sinon 403 Forbidden.',
+                  ),
+                  helperMaxLines: 2,
+                ),
+              ),
+              if (_lanConfigValidationError != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  _lanConfigValidationError!,
+                  key: const Key('wifi_config_validation_error'),
+                  style: TextStyle(
+                    color: theme.colorScheme.error,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton.tonalIcon(
+                  key: const Key('wifi_apply_config_btn'),
+                  onPressed: _applyingLanConfig ? null : _applyLanConfig,
+                  icon: const Icon(Icons.check_rounded, size: 16),
+                  label: Text(
+                    context.tr('Apply LAN settings', 'Appliquer réglages LAN'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ];
+  }
+
+  Widget _lanTelemetryPill(
+    BuildContext context, {
+    Key? key,
+    required String label,
+    required bool active,
+    required Color accent,
+    Color? forceTint,
+  }) {
+    final theme = Theme.of(context);
+    final tint = forceTint ?? (active ? accent : theme.colorScheme.onSurfaceVariant);
+    return Container(
+      key: key,
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: tint.withValues(alpha: active || forceTint != null ? 0.13 : 0.08),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: tint.withValues(alpha: active || forceTint != null ? 0.35 : 0.18),
+        ),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontFamily: 'monospace',
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: tint,
+        ),
+      ),
+    );
+  }
+
   /// Dedicated OpenAI-compatible API tab for external agents (Hermes, Pi, OpenCode, curl)
   /// over either USB-C or Bluetooth — zero buried developer accordions.
   List<Widget> _apiTab(BuildContext context) {
@@ -2435,8 +3302,8 @@ class _EngineSheetState extends State<EngineSheet> {
               const SizedBox(height: 6),
               Text(
                 context.tr(
-                  'Connect Hermes, Pi, OpenCode, or any OpenAI client directly to your phone over USB-C or Bluetooth with Bearer authentication.',
-                  'Connectez Hermes, Pi, OpenCode ou tout client OpenAI à votre téléphone en USB-C ou Bluetooth avec authentification Bearer.',
+                  'Connect Hermes, Pi, OpenCode, Cline, or any OpenAI client directly to your phone over USB-C, opt-in Wi-Fi / LAN, or Bluetooth with Bearer authentication.',
+                  'Connectez Hermes, Pi, OpenCode, Cline ou tout client OpenAI à votre téléphone en USB-C, Wi-Fi / LAN optionnel ou Bluetooth avec authentification Bearer.',
                 ),
                 style: theme.textTheme.bodySmall,
               ),
@@ -2456,10 +3323,23 @@ class _EngineSheetState extends State<EngineSheet> {
     final key = session.key;
     final hasPendingKey =
         _pendingRotatedKey != null && _pendingRotatedKey != session.key;
-    const activeEndpoint = 'http://127.0.0.1:8080/v1';
+    final isBt = _hostTransport == _HostTransport.bluetooth;
+    final isWifi = _hostTransport == _HostTransport.wifi;
+    final lanIp = bridge.wifiHost ?? bridge.lanIp;
+    final lanPort = bridge.effectiveLanPort;
+    final activeEndpoint = isWifi
+        ? (lanIp != null && lanIp.isNotEmpty
+              ? 'http://$lanIp:$lanPort/v1'
+              : 'http://<phone-lan-ip>:$lanPort/v1')
+        : 'http://127.0.0.1:8080/v1';
+    final effectiveSnippetKey = isWifi
+        ? (_vm.activeLanToken ?? '<YOUR_LAN_TOKEN>')
+        : key;
+    final transportLabel = isWifi
+        ? 'Wi-Fi / LAN'
+        : (isBt ? 'Bluetooth' : 'USB-C');
     final adbCmd = 'adb -d forward tcp:8080 tcp:$usbPort';
     const btCmd = 'python3 bin/tarkh-bridge.py --bt auto --port 8080';
-    final isBt = _hostTransport == _HostTransport.bluetooth;
 
     return [
       // Hero API status card
@@ -2492,7 +3372,17 @@ class _EngineSheetState extends State<EngineSheet> {
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   Text(
-                    isBt
+                    isWifi
+                        ? (bridge.wifiEnabled
+                              ? context.tr(
+                                  'Wi-Fi / LAN (${bridge.wifiBindHost}:$lanPort) → $activeEndpoint · Bearer auth',
+                                  'Wi-Fi / LAN (${bridge.wifiBindHost}:$lanPort) → $activeEndpoint · Jeton Bearer',
+                                )
+                              : context.tr(
+                                  'Wi-Fi / LAN OFF (127.0.0.1 loopback only)',
+                                  'Wi-Fi / LAN désactivé (127.0.0.1 uniquement)',
+                                ))
+                        : isBt
                         ? context.tr(
                             'Bluetooth → $activeEndpoint · Bearer auth',
                             'Bluetooth → $activeEndpoint · Jeton Bearer',
@@ -2514,7 +3404,7 @@ class _EngineSheetState extends State<EngineSheet> {
       ),
       const SizedBox(height: 10),
 
-      // Transport switch: USB-C | Bluetooth (same /v1 endpoint for Hermes, Pi, OpenCode!)
+      // Transport switch: USB-C | Wi-Fi / LAN | Bluetooth
       Container(
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
@@ -2526,10 +3416,21 @@ class _EngineSheetState extends State<EngineSheet> {
             _pillTab(
               key: const Key('api_transport_usb'),
               label: 'USB-C',
-              selected: !isBt,
+              selected: _hostTransport == _HostTransport.usb,
               isDark: isDark,
               dotColor: accent,
               onTap: () => setState(() => _hostTransport = _HostTransport.usb),
+            ),
+            _pillTab(
+              key: const Key('api_transport_wifi'),
+              label: 'Wi-Fi / LAN',
+              selected: isWifi,
+              isDark: isDark,
+              dotColor: bridge.wifiEnabled ? accent : null,
+              onTap: () {
+                setState(() => _hostTransport = _HostTransport.wifi);
+                if (_vm.nativeAvailable) unawaited(_vm.bridgeStatus());
+              },
             ),
             _pillTab(
               key: const Key('api_transport_bt'),
@@ -2545,7 +3446,15 @@ class _EngineSheetState extends State<EngineSheet> {
       ),
       const SizedBox(height: 10),
 
-      // Transport setup card (USB-C or Bluetooth directly in the API tab)
+      // Transport setup card (USB-C, Wi-Fi / LAN, or Bluetooth directly in the API tab)
+      if (isWifi) ...[
+        ..._wifiLanPanel(
+          context,
+          switchKey: const Key('api_wifi_switch'),
+          cardBg: cardBg,
+          accent: accent,
+        ),
+      ] else
       Material(
         color: cardBg,
         shape: RoundedRectangleBorder(
@@ -2604,8 +3513,8 @@ class _EngineSheetState extends State<EngineSheet> {
                 subtitle: Text(
                   bridge.btEnabled
                       ? context.tr(
-                          'Active — pair PC then run bridge below',
-                          'Actif — jumelez le PC puis lancez le pont',
+                          'Active: pair PC then run bridge below',
+                          'Actif : jumelez le PC puis lancez le pont',
                         )
                       : context.tr(
                           'Expose /v1 wirelessly for Hermes, Pi & OpenCode',
@@ -2662,7 +3571,7 @@ class _EngineSheetState extends State<EngineSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-            if (hasPendingKey)
+            if (!isWifi && hasPendingKey)
               Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -2677,8 +3586,8 @@ class _EngineSheetState extends State<EngineSheet> {
                     Expanded(
                       child: Text(
                         context.tr(
-                          'New API key queued — reload model to activate.',
-                          'Nouvelle clé prête — rechargez le modèle pour l’activer.',
+                          'New API key queued: reload model to activate.',
+                          'Nouvelle clé prête : rechargez le modèle pour l’activer.',
                         ),
                         style: theme.textTheme.bodySmall,
                       ),
@@ -2697,9 +3606,9 @@ class _EngineSheetState extends State<EngineSheet> {
               dense: true,
               contentPadding: EdgeInsets.zero,
               title: Text(context.tr('OpenAI Base URL', 'Adresse API OpenAI')),
-              subtitle: const SelectableText(
+              subtitle: SelectableText(
                 activeEndpoint,
-                style: TextStyle(fontFamily: 'monospace', fontSize: 12),
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
               ),
               trailing: IconButton(
                 tooltip: context.tr('Copy Base URL', 'Copier l’adresse'),
@@ -2707,6 +3616,7 @@ class _EngineSheetState extends State<EngineSheet> {
                 onPressed: () => _copySnack('Base URL', activeEndpoint),
               ),
             ),
+            if (!isWifi)
             ListTile(
               dense: true,
               contentPadding: EdgeInsets.zero,
@@ -2764,8 +3674,8 @@ class _EngineSheetState extends State<EngineSheet> {
             const Divider(height: 14),
             Text(
               context.tr(
-                '1-Tap Agent Presets (${isBt ? "Bluetooth" : "USB-C"})',
-                'Configs 1-clic Agents (${isBt ? "Bluetooth" : "USB-C"})',
+                '1-Tap Agent Presets ($transportLabel)',
+                'Configs 1-clic Agents ($transportLabel)',
               ),
               style: theme.textTheme.labelMedium?.copyWith(
                 fontWeight: FontWeight.w700,
@@ -2781,11 +3691,12 @@ class _EngineSheetState extends State<EngineSheet> {
                   avatar: const Icon(Icons.terminal_rounded, size: 16),
                   label: const Text('Hermes'),
                   onPressed: () => _copySnack(
-                    'Hermes (${isBt ? "Bluetooth" : "USB-C"})',
+                    'Hermes ($transportLabel)',
                     ChatViewModel.buildHermesSnippet(
                       baseUrl: activeEndpoint,
-                      apiKey: key,
+                      apiKey: effectiveSnippetKey,
                       bluetooth: isBt,
+                      lan: isWifi,
                       tunnelCommand: isBt ? btCmd : adbCmd,
                     ),
                   ),
@@ -2798,7 +3709,7 @@ class _EngineSheetState extends State<EngineSheet> {
                     'Pi models.json',
                     ChatViewModel.buildPiConfigJson(
                       baseUrl: activeEndpoint,
-                      apiKey: key,
+                      apiKey: effectiveSnippetKey,
                       modelDisplayName: _vm.announcedModel,
                       contextLimit: _vm.loadedContextSize ?? 131072,
                     ),
@@ -2812,7 +3723,7 @@ class _EngineSheetState extends State<EngineSheet> {
                     'OpenCode JSON',
                     ChatViewModel.buildOpenCodeConfigJson(
                       baseUrl: activeEndpoint,
-                      apiKey: key,
+                      apiKey: effectiveSnippetKey,
                       modelDisplayName: _vm.announcedModel,
                       contextLimit: _vm.loadedContextSize ?? 131072,
                     ),
@@ -2823,7 +3734,7 @@ class _EngineSheetState extends State<EngineSheet> {
                   label: const Text('Env'),
                   onPressed: () => _copySnack(
                     'Env',
-                    'export OPENAI_BASE_URL="$activeEndpoint"\nexport OPENAI_API_KEY="$key"\nexport OPENAI_MODEL="quanta-local"',
+                    'export OPENAI_BASE_URL="$activeEndpoint"\nexport OPENAI_API_KEY="$effectiveSnippetKey"\nexport OPENAI_MODEL="quanta-local"',
                   ),
                 ),
                 ActionChip(
@@ -2831,7 +3742,10 @@ class _EngineSheetState extends State<EngineSheet> {
                   label: const Text('curl'),
                   onPressed: () => _copySnack(
                     'curl',
-                    'curl -s $activeEndpoint/chat/completions -H "Authorization: Bearer $key" -H "Content-Type: application/json" -d \'{"model":"quanta-local","messages":[{"role":"user","content":"Hello"}]}\'',
+                    LanAccessPolicy.buildCurlExample(
+                      baseUrl: activeEndpoint,
+                      bearerToken: effectiveSnippetKey,
+                    ),
                   ),
                 ),
               ],
