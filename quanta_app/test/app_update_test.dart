@@ -9,6 +9,7 @@ import 'package:quanta_app/data/services/app_update_service.dart';
 import 'package:quanta_app/data/services/llama_client.dart';
 import 'package:quanta_app/data/services/native_engine.dart';
 import 'package:quanta_app/data/services/prefs_store.dart';
+import 'package:quanta_app/domain/models/app_changelog.dart';
 import 'package:quanta_app/domain/models/app_language.dart';
 import 'package:quanta_app/domain/models/app_update_info.dart';
 import 'package:quanta_app/domain/models/chat_settings.dart';
@@ -715,6 +716,404 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  Tarkh-v2.3.0-x
           iosNative.openedUrls,
           contains('https://github.com/RubenTorney/tarkh/releases/tag/v9.9.0'),
         );
+      },
+    );
+  });
+
+  group('In-App Patch Log & Release History', () {
+    test('kBundledTarkhChangelog covers v2.3.0 down to v1.0.0 (16 releases, zero em-dashes)', () {
+      expect(kBundledTarkhChangelog.length, 16);
+      expect(kBundledTarkhChangelog.first.version, 'v2.3.0');
+      expect(kBundledTarkhChangelog.last.version, 'v1.0.0');
+
+      const expectedVersions = <String>[
+        'v2.3.0',
+        'v2.2.2',
+        'v2.2.1',
+        'v2.2.0',
+        'v2.1.4',
+        'v2.1.3',
+        'v2.1.2',
+        'v2.1.1',
+        'v2.1.0',
+        'v2.0.1',
+        'v2.0.0',
+        'v1.3.1',
+        'v1.3.0',
+        'v1.2.0',
+        'v1.1.0',
+        'v1.0.0',
+      ];
+      expect(
+        kBundledTarkhChangelog.map((e) => e.version).toList(),
+        expectedVersions,
+      );
+
+      for (var i = 0; i < kBundledTarkhChangelog.length; i++) {
+        final entry = kBundledTarkhChangelog[i];
+        expect(entry.date, matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')));
+        expect(entry.title.trim(), isNotEmpty);
+        expect(entry.highlights, isNotEmpty);
+        expect(entry.isFromNetwork, isFalse);
+        expect(isTrustedTarkhReleaseUrl(entry.releaseUrl), isTrue);
+        expect(entry.title.contains('\u2014'), isFalse);
+        for (final h in entry.highlights) {
+          expect(h.trim(), isNotEmpty);
+          expect(h.contains('\u2014'), isFalse);
+        }
+        if (i > 0) {
+          final prev = parseVersion(kBundledTarkhChangelog[i - 1].version)!;
+          final cur = parseVersion(entry.version)!;
+          expect(prev.compareTo(cur), greaterThan(0));
+        }
+      }
+    });
+
+    test('parseGitHubReleasesListJson strips markdown noise/em-dashes and merges newer remote v2.4.0 cleanly', () async {
+      final releasesPayload = jsonEncode([
+        {
+          'tag_name': 'v2.4.0',
+          'name': 'Tarkh v2.4.0 \u2014 Next-Gen Mobile Engine',
+          'draft': false,
+          'prerelease': false,
+          'published_at': '2027-01-15T09:30:00Z',
+          'html_url': 'https://github.com/RubenTorney/tarkh/releases/tag/v2.4.0',
+          'body': '''
+<!-- hidden comment -->
+![Hero Banner](https://example.com/hero.png)
+<img src="https://example.com/chart.png" width="600" />
+## Highlights
+| Device | Speed |
+| --- | --- |
+| S24 Ultra | 24 tok/s |
+
+- **New Flash Kernel** \u2014 25% faster mobile prefill via [PR #42](https://github.com/RubenTorney/tarkh/pull/42).
+- `MFlashKV-Edge v4` lowers peak RAM usage by 400 MB.
+```bash
+tarkh --doctor
+```
+''',
+        },
+        {
+          'tag_name': 'v2.3.0',
+          'name': 'Tarkh v2.3.0 Raw GitHub Body',
+          'draft': false,
+          'prerelease': false,
+          'published_at': '2026-12-21T12:00:00Z',
+          'html_url': 'https://github.com/RubenTorney/tarkh/releases/tag/v2.3.0',
+          'body': '- Raw uncurated bullet that should not overwrite bundled v2.3.0',
+        },
+        {
+          'tag_name': 'v2.5.0-rc.1',
+          'name': 'Pre-release',
+          'draft': false,
+          'prerelease': true,
+          'published_at': '2027-02-01T00:00:00Z',
+          'body': '- Should be ignored',
+        },
+        {
+          'tag_name': 'v2.6.0',
+          'name': 'Draft release',
+          'draft': true,
+          'prerelease': false,
+          'published_at': '2027-02-02T00:00:00Z',
+          'body': '- Should be ignored',
+        },
+      ]);
+
+      final parsed = parseGitHubReleasesListJson(releasesPayload);
+      expect(parsed.length, 2);
+      expect(parsed.first.version, 'v2.4.0');
+      expect(parsed.first.date, '2027-01-15');
+      expect(parsed.first.title, 'Next-Gen Mobile Engine');
+      expect(parsed.first.isFromNetwork, isTrue);
+      expect(parsed.first.highlights.length, 2);
+      expect(
+        parsed.first.highlights[0],
+        'New Flash Kernel - 25% faster mobile prefill via PR #42.',
+      );
+      expect(
+        parsed.first.highlights[1],
+        'MFlashKV-Edge v4 lowers peak RAM usage by 400 MB.',
+      );
+      for (final h in parsed.first.highlights) {
+        expect(h.contains('\u2014'), isFalse);
+        expect(h.contains('<img'), isFalse);
+        expect(h.contains('!['), isFalse);
+        expect(h.contains('|'), isFalse);
+      }
+
+      // Live merge adds v2.4.0 at the top while preserving curated v2.3.0..v1.0.0.
+      final merged = mergeReleaseHistory(parsed);
+      expect(merged.length, 17);
+      expect(merged.first.version, 'v2.4.0');
+      expect(merged.first.isFromNetwork, isTrue);
+      expect(merged[1].version, 'v2.3.0');
+      expect(merged[1].isFromNetwork, isFalse);
+      expect(merged[1].title, kBundledTarkhChangelog.first.title);
+      expect(merged.last.version, 'v1.0.0');
+
+      // Service fetch + 6h cache + offline fallback.
+      var listCalls = 0;
+      var now = DateTime(2026, 12, 21, 14, 0);
+      final service = AppUpdateService(
+        httpClient: MockClient((req) async {
+          if (req.url.toString().contains('/releases?per_page=')) {
+            listCalls++;
+            return http.Response.bytes(
+              utf8.encode(releasesPayload),
+              200,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          return http.Response('Not found', 404);
+        }),
+        clock: () => now,
+      );
+
+      final fetched = await service.fetchReleaseHistory();
+      expect(fetched.length, 17);
+      expect(fetched.first.version, 'v2.4.0');
+      expect(listCalls, 1);
+
+      // Cached within 6 hours -> zero extra requests.
+      now = now.add(const Duration(hours: 3));
+      final cached = await service.fetchReleaseHistory();
+      expect(cached.first.version, 'v2.4.0');
+      expect(listCalls, 1);
+
+      // forceRefresh bypasses cache.
+      await service.fetchReleaseHistory(forceRefresh: true);
+      expect(listCalls, 2);
+
+      // Offline cold service falls back cleanly to kBundledTarkhChangelog without throwing.
+      final offlineService = AppUpdateService(
+        httpClient: MockClient((_) async => throw Exception('No network')),
+        usePrefsCache: false,
+      );
+      final offlineHistory = await offlineService.fetchReleaseHistory();
+      expect(offlineHistory.length, 16);
+      expect(offlineHistory.first.version, 'v2.3.0');
+      expect(offlineHistory.last.version, 'v1.0.0');
+    });
+
+    testWidgets(
+      'AppUpdatesCard opens Patch Log sheet, shows Current on v2.3.0, refreshes live v2.4.0, and opens GitHub link',
+      (tester) async {
+        var serveLiveV240 = false;
+        final native = _StubUpdateNativeEngine(
+          versionName: '2.3.0',
+          versionCode: 23000,
+        );
+        final service = AppUpdateService(
+          httpClient: MockClient((req) async {
+            if (req.url.toString().contains('/releases?per_page=')) {
+              if (!serveLiveV240) {
+                return http.Response('[]', 200);
+              }
+              return http.Response(
+                jsonEncode([
+                  {
+                    'tag_name': 'v2.4.0',
+                    'name': 'Tarkh v2.4.0: Ultra Low Latency',
+                    'draft': false,
+                    'prerelease': false,
+                    'published_at': '2027-01-20T10:00:00Z',
+                    'html_url':
+                        'https://github.com/RubenTorney/tarkh/releases/tag/v2.4.0',
+                    'body': '- 2x faster mobile startup.\n- Improved Vulkan prefill.',
+                  },
+                ]),
+                200,
+              );
+            }
+            return http.Response(
+              jsonEncode(_sampleReleaseJson(tagName: 'v2.3.0')),
+              200,
+            );
+          }),
+          usePrefsCache: false,
+        );
+
+        final vm = ChatViewModel(
+          client: _StubLlamaClient(),
+          prefsStore: _FakePrefsStore(),
+          nativeEngine: native,
+          appUpdateService: service,
+          autoCheckUpdates: false,
+        );
+        await vm.init();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: QuantaTheme.light(),
+            home: Scaffold(
+              body: EngineSheet(
+                viewModel: vm,
+                initialTab: EngineHubTab.advanced,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('engine_patch_log_btn')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('engine_patch_log_btn')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('patch_log_modal_sheet')), findsOneWidget);
+        expect(find.text('Patch notes'), findsAtLeastNWidgets(1));
+        expect(find.byKey(const Key('patch_log_current_pill')), findsOneWidget);
+        expect(find.text('Current'), findsOneWidget);
+        expect(find.byKey(const Key('patch_log_card_2.3.0')), findsOneWidget);
+        expect(find.byKey(const Key('patch_log_card_2.2.2')), findsOneWidget);
+
+        // Tap GitHub link on v2.3.0.
+        await tester.tap(find.byKey(const Key('patch_log_github_2.3.0')));
+        await tester.pumpAndSettle();
+        expect(
+          native.openedUrls,
+          contains('https://github.com/RubenTorney/tarkh/releases/tag/v2.3.0'),
+        );
+
+        // Refresh pulls live v2.4.0 and marks it with New pill.
+        serveLiveV240 = true;
+        await tester.tap(find.byKey(const Key('patch_log_refresh_btn')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('patch_log_card_2.4.0')), findsOneWidget);
+        expect(find.byKey(const Key('patch_log_new_pill_2.4.0')), findsOneWidget);
+        expect(find.text('New'), findsOneWidget);
+        expect(find.text('Ultra Low Latency'), findsOneWidget);
+        expect(find.text('Current'), findsOneWidget);
+
+        // Scroll down to verify historical v1.0.0 entry is present offline.
+        await tester.scrollUntilVisible(
+          find.byKey(const Key('patch_log_card_1.0.0')),
+          320,
+          scrollable: find.descendant(
+            of: find.byKey(const Key('patch_log_list')),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('patch_log_card_1.0.0')), findsOneWidget);
+        expect(
+          find.text('On-Device Mobile AI & USB-C Compute Engine'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'Patch Log opens from Chat overflow menu and Update modal, and renders cleanly in French, Dark, RTL & 360x800 @ 1.3x scale',
+      (tester) async {
+        // 1) Compact phone 360x800 with 1.3x text scaling in French + Dark theme.
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final native = _StubUpdateNativeEngine(
+          versionName: '2.3.0',
+          versionCode: 23000,
+        );
+        final service = AppUpdateService(
+          httpClient: MockClient((req) async {
+            if (req.url.toString().contains('/releases?per_page=')) {
+              return http.Response(
+                jsonEncode([
+                  {
+                    'tag_name': 'v2.4.0',
+                    'name': 'Tarkh v2.4.0: Fast Mobile Runtime',
+                    'draft': false,
+                    'prerelease': false,
+                    'published_at': '2027-01-20T10:00:00Z',
+                    'html_url':
+                        'https://github.com/RubenTorney/tarkh/releases/tag/v2.4.0',
+                    'body': '- Faster boot and lower memory footprint.',
+                  },
+                ]),
+                200,
+              );
+            }
+            return http.Response(
+              jsonEncode(_sampleReleaseJson(tagName: 'v2.4.0')),
+              200,
+            );
+          }),
+          usePrefsCache: false,
+        );
+
+        final vm = ChatViewModel(
+          client: _StubLlamaClient(),
+          prefsStore: _FakePrefsStore(
+            const ChatSettings(
+              language: AppLanguage.fr,
+              themeMode: ThemeMode.dark,
+            ),
+          ),
+          nativeEngine: native,
+          appUpdateService: service,
+          autoCheckUpdates: true,
+        );
+        await vm.init();
+
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 800),
+              textScaler: TextScaler.linear(1.3),
+            ),
+            child: QuantaApp(viewModel: vm),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Entry point 1: Chat screen overflow menu -> Notes de version.
+        await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('chat_menu_patch_log_item')), findsOneWidget);
+        expect(find.text('Notes de version'), findsOneWidget);
+
+        await tester.tap(find.byKey(const Key('chat_menu_patch_log_item')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('patch_log_modal_sheet')), findsOneWidget);
+        expect(find.text('Notes de version'), findsOneWidget);
+        expect(find.text('Nouveau'), findsOneWidget);
+        expect(find.text('Installée'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Close Patch Log sheet.
+        Navigator.of(
+          tester.element(find.byKey(const Key('patch_log_modal_sheet'))),
+        ).pop();
+        await tester.pumpAndSettle();
+
+        // Entry point 2: Update modal sheet -> Patch notes button.
+        await tester.tap(find.byKey(const Key('chat_app_update_banner_tap')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('app_update_modal_sheet')), findsOneWidget);
+        await tester.ensureVisible(
+          find.byKey(const Key('update_sheet_patch_log_btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('update_sheet_patch_log_btn')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('patch_log_modal_sheet')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // Switch to Arabic (RTL) and verify zero overflow in RTL at 360x800 + 1.3x textScale.
+        vm.updateSettings(vm.settings.copyWith(language: AppLanguage.ar));
+        await tester.pumpAndSettle();
+        expect(
+          Directionality.of(
+            tester.element(find.byKey(const Key('patch_log_modal_sheet'))),
+          ),
+          TextDirection.rtl,
+        );
+        expect(tester.takeException(), isNull);
       },
     );
   });

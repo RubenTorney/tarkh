@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../data/services/native_engine.dart';
+import '../../../domain/models/app_changelog.dart';
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/app_update_info.dart';
 import '../../core/quanta_motion.dart';
@@ -447,6 +448,18 @@ class _AppUpdateModalSheet extends StatelessWidget {
                     style: theme.textTheme.bodyMedium,
                   ),
                 ],
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  key: const Key('update_sheet_patch_log_btn'),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    unawaited(showPatchLogSheet(context, viewModel));
+                  },
+                  icon: const Icon(Icons.history_rounded, size: 16),
+                  label: Text(
+                    context.tr('Patch notes', 'Notes de version'),
+                  ),
+                ),
               ],
             ),
           );
@@ -615,33 +628,55 @@ class AppUpdatesCard extends StatelessWidget {
                 ),
               ),
             const SizedBox(height: 8),
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: OutlinedButton(
-                key: const Key('engine_check_updates_btn'),
-                style: OutlinedButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton(
+                  key: const Key('engine_check_updates_btn'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                  ),
+                  onPressed: checking || dl.isActive
+                      ? null
+                      : () => unawaited(_handleManualCheck(context)),
+                  child: checking
+                      ? const SizedBox.square(
+                          dimension: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Text(
+                          context.tr(
+                            'Check for updates',
+                            'Vérifier les mises à jour',
+                          ),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('engine_patch_log_btn'),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                  ),
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    unawaited(showPatchLogSheet(context, viewModel));
+                  },
+                  icon: const Icon(Icons.history_rounded, size: 15),
+                  label: Text(
+                    context.tr('Patch notes', 'Notes de version'),
+                    style: const TextStyle(fontSize: 12),
                   ),
                 ),
-                onPressed: checking || dl.isActive
-                    ? null
-                    : () => unawaited(_handleManualCheck(context)),
-                child: checking
-                    ? const SizedBox.square(
-                        dimension: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : Text(
-                        context.tr(
-                          'Check for updates',
-                          'Vérifier les mises à jour',
-                        ),
-                        style: const TextStyle(fontSize: 12),
-                      ),
-              ),
+              ],
             ),
             if (hasUpdate) ...[
               const SizedBox(height: 10),
@@ -972,6 +1007,389 @@ class _MonoPill extends StatelessWidget {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Opens the Swiss-Monochrome offline-first + live-refreshing In-App Patch Log
+/// / Release History bottom sheet (`v2.3.0` down to `v1.0.0`, plus newer live
+/// releases from GitHub Releases).
+Future<void> showPatchLogSheet(
+  BuildContext context,
+  ChatViewModel viewModel,
+) {
+  return showQuantaModalSheet<void>(
+    context: context,
+    builder: (ctx) => _PatchLogModalSheet(viewModel: viewModel),
+  );
+}
+
+class _PatchLogModalSheet extends StatefulWidget {
+  const _PatchLogModalSheet({required this.viewModel});
+
+  final ChatViewModel viewModel;
+
+  @override
+  State<_PatchLogModalSheet> createState() => _PatchLogModalSheetState();
+}
+
+class _PatchLogModalSheetState extends State<_PatchLogModalSheet> {
+  @override
+  void initState() {
+    super.initState();
+    Future<void>.microtask(() {
+      if (mounted) {
+        unawaited(widget.viewModel.loadReleaseHistory());
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: screenHeight * 0.86),
+        child: ListenableBuilder(
+          listenable: widget.viewModel,
+          builder: (context, _) {
+            final theme = Theme.of(context);
+            final qc = theme.extension<QuantaColors>();
+            final isDark = theme.brightness == Brightness.dark;
+            final accent = isDark ? _kForestGreenDark : _kForestGreenLight;
+            final entries = widget.viewModel.releaseHistory;
+            final isLoading = widget.viewModel.isLoadingReleaseHistory;
+            final installed = widget.viewModel.appVersion;
+
+            return Column(
+              key: const Key('patch_log_modal_sheet'),
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 4, 18, 10),
+                  child: QuantaSheetHeader(
+                    title: context.tr('Patch notes', 'Notes de version'),
+                    subtitle: context.tr(
+                      'Installed: v$installed · ${entries.length} releases',
+                      'Installée : v$installed · ${entries.length} versions',
+                    ),
+                    closeTooltip: context.tr('Close', 'Fermer'),
+                    trailing: Tooltip(
+                      message: context.tr(
+                        'Refresh from GitHub',
+                        'Actualiser depuis GitHub',
+                      ),
+                      child: SizedBox(
+                        width: 44,
+                        height: 44,
+                        child: IconButton(
+                          key: const Key('patch_log_refresh_btn'),
+                          padding: EdgeInsets.zero,
+                          onPressed: isLoading
+                              ? null
+                              : () {
+                                  HapticFeedback.selectionClick();
+                                  unawaited(
+                                    widget.viewModel.loadReleaseHistory(
+                                      forceRefresh: true,
+                                    ),
+                                  );
+                                },
+                          icon: isLoading
+                              ? SizedBox.square(
+                                  dimension: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: accent,
+                                  ),
+                                )
+                              : Container(
+                                  width: 32,
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    color: qc?.surfaceMuted ??
+                                        theme.colorScheme.surfaceContainer,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: (qc?.border ?? theme.dividerColor)
+                                          .withValues(alpha: 0.7),
+                                    ),
+                                  ),
+                                  child: Icon(
+                                    Icons.refresh_rounded,
+                                    size: 17,
+                                    color: qc?.mutedText ??
+                                        theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (isLoading)
+                  LinearProgressIndicator(
+                    minHeight: 2,
+                    color: accent,
+                    backgroundColor: qc?.border ?? theme.dividerColor,
+                  )
+                else
+                  Divider(
+                    height: 1,
+                    color: qc?.border ?? theme.dividerColor,
+                  ),
+                Flexible(
+                  child: ListView.separated(
+                    key: const Key('patch_log_list'),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                    itemCount: entries.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) {
+                      final entry = entries[index];
+                      return _ReleasePatchCard(
+                        entry: entry,
+                        installedVersion: installed,
+                        onOpenRelease: () => unawaited(
+                          widget.viewModel.openReleaseNotesUrl(
+                            entry.releaseUrl,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _ReleasePatchCard extends StatelessWidget {
+  const _ReleasePatchCard({
+    required this.entry,
+    required this.installedVersion,
+    required this.onOpenRelease,
+  });
+
+  final ReleasePatchEntry entry;
+  final String installedVersion;
+  final VoidCallback onOpenRelease;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final qc = theme.extension<QuantaColors>();
+    final isDark = theme.brightness == Brightness.dark;
+    final accent = isDark ? _kForestGreenDark : _kForestGreenLight;
+    final accentText = qc?.okBright ?? accent;
+
+    final isCurrent = entry.isSameVersionAs(installedVersion);
+    final isNew = !isCurrent && entry.isNewerThan(installedVersion);
+    final isHighlighted = isCurrent || isNew;
+
+    final cardBg = isDark
+        ? const Color(0xFF18181B)
+        : (qc?.surfaceElevated ?? const Color(0xFFFFFFFF));
+    final borderColor = isHighlighted
+        ? accent.withValues(alpha: isDark ? 0.55 : 0.42)
+        : (qc?.border ?? theme.dividerColor);
+    final mutedText = qc?.mutedText ?? theme.colorScheme.onSurfaceVariant;
+
+    return Container(
+      key: Key('patch_log_card_${entry.normalizedVersion}'),
+      padding: const EdgeInsets.fromLTRB(13, 11, 13, 12),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isHighlighted
+                            ? accent.withValues(alpha: isDark ? 0.22 : 0.12)
+                            : (qc?.surfaceMuted ??
+                                theme.colorScheme.surfaceContainer),
+                        borderRadius: BorderRadius.circular(99),
+                        border: Border.all(
+                          color: isHighlighted
+                              ? accent.withValues(alpha: 0.45)
+                              : (qc?.border ?? theme.dividerColor),
+                        ),
+                      ),
+                      child: Text(
+                        entry.versionTag,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: isHighlighted
+                              ? accentText
+                              : theme.colorScheme.onSurface,
+                        ),
+                      ),
+                    ),
+                    if (isCurrent)
+                      Container(
+                        key: const Key('patch_log_current_pill'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _kForestGreenLight,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          context.tr('Current', 'Installée'),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      )
+                    else if (isNew)
+                      Container(
+                        key: Key('patch_log_new_pill_${entry.normalizedVersion}'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _kForestGreenLight,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          context.tr('New', 'Nouveau'),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    if (entry.date.isNotEmpty)
+                      Text(
+                        entry.date,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11.5,
+                          color: mutedText,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (entry.releaseUrl.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    key: Key('patch_log_github_${entry.normalizedVersion}'),
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      onOpenRelease();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'GitHub',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: mutedText,
+                            ),
+                          ),
+                          const SizedBox(width: 3),
+                          Icon(
+                            Icons.open_in_new_rounded,
+                            size: 13,
+                            color: mutedText,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            entry.title,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              height: 1.32,
+              color: theme.colorScheme.onSurface,
+            ),
+          ),
+          if (entry.highlights.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            for (final bullet in entry.highlights)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Container(
+                        width: 4.5,
+                        height: 4.5,
+                        decoration: BoxDecoration(
+                          color: isHighlighted ? accentText : mutedText,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        bullet,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontSize: 12.5,
+                          height: 1.42,
+                          color: theme.colorScheme.onSurface.withValues(
+                            alpha: 0.9,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
         ],
       ),
     );

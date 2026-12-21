@@ -4,11 +4,13 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../domain/models/app_changelog.dart';
 import '../../domain/models/app_update_info.dart';
 
-/// Privacy-safe GitHub Releases update checker for Tarkh Mobile.
+/// Privacy-safe GitHub Releases update checker & release history service for Tarkh Mobile.
 ///
 /// Queries only `https://api.github.com/repos/RubenTorney/tarkh/releases/latest`
+/// and `https://api.github.com/repos/RubenTorney/tarkh/releases?per_page=15`
 /// with zero user telemetry, respects a 6-hour cache TTL on automatic checks,
 /// and optionally fetches `SHA256SUMS.txt` when an update with an ARM64 APK is
 /// available.
@@ -16,6 +18,7 @@ class AppUpdateService {
   AppUpdateService({
     this.httpClient,
     this.latestReleaseApiUrl = defaultLatestReleaseApiUrl,
+    this.releasesListApiUrl = defaultReleasesListApiUrl,
     this.cacheTtl = defaultCacheTtl,
     DateTime Function()? clock,
     this.usePrefsCache = true,
@@ -24,6 +27,8 @@ class AppUpdateService {
   static const String defaultAppVersion = '2.3.0';
   static const String defaultLatestReleaseApiUrl =
       'https://api.github.com/repos/RubenTorney/tarkh/releases/latest';
+  static const String defaultReleasesListApiUrl =
+      'https://api.github.com/repos/RubenTorney/tarkh/releases?per_page=15';
   static const String releasesPageUrl =
       'https://github.com/RubenTorney/tarkh/releases/latest';
   static const Duration defaultCacheTtl = Duration(hours: 6);
@@ -32,20 +37,29 @@ class AppUpdateService {
 
   static const String _prefCacheJsonKey = 'quanta.appUpdateCacheJson';
   static const String _prefCheckedAtMsKey = 'quanta.appUpdateCheckedAtMs';
+  static const String _prefHistoryCacheJsonKey =
+      'quanta.releaseHistoryCacheJson';
+  static const String _prefHistoryCheckedAtMsKey =
+      'quanta.releaseHistoryCheckedAtMs';
 
   final http.Client? httpClient;
   final String latestReleaseApiUrl;
+  final String releasesListApiUrl;
   final Duration cacheTtl;
   final DateTime Function() _clock;
   final bool usePrefsCache;
 
   AppUpdateInfo? _memoryCache;
   DateTime? _memoryCheckedAt;
+  List<ReleasePatchEntry>? _historyMemoryCache;
+  DateTime? _historyMemoryCheckedAt;
 
   /// Clears the in-memory cache (primarily for deterministic testing).
   void clearMemoryCache() {
     _memoryCache = null;
     _memoryCheckedAt = null;
+    _historyMemoryCache = null;
+    _historyMemoryCheckedAt = null;
   }
 
   /// Checks GitHub Releases for a newer version than [currentVersion].
@@ -266,6 +280,149 @@ class AppUpdateService {
     try {
       await prefs.setString(_prefCacheJsonKey, jsonEncode(info.toJson()));
       await prefs.setInt(_prefCheckedAtMsKey, now.millisecondsSinceEpoch);
+    } catch (_) {}
+  }
+
+  /// Fetches recent GitHub Releases and merges them with [kBundledTarkhChangelog].
+  ///
+  /// Uses a 6-hour cache TTL unless [forceRefresh] is `true`. Never throws on
+  /// offline, timeout, rate-limit, or parse failures; instead silently falls
+  /// back to cached entries or [kBundledTarkhChangelog].
+  Future<List<ReleasePatchEntry>> fetchReleaseHistory({
+    String? currentVersion,
+    bool forceRefresh = false,
+  }) async {
+    final cleanVersion =
+        parseVersion(currentVersion ?? '')?.normalized ?? defaultAppVersion;
+    final now = _clock();
+
+    SharedPreferences? prefs;
+    if (usePrefsCache) {
+      try {
+        prefs = await SharedPreferences.getInstance();
+      } catch (_) {
+        prefs = null;
+      }
+    }
+
+    if (!forceRefresh) {
+      final cached = _readFreshHistoryCache(now: now, prefs: prefs);
+      if (cached != null) return cached;
+    }
+
+    final ownClient = httpClient == null;
+    final client = httpClient ?? http.Client();
+    final headers = <String, String>{
+      'Accept': 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'Tarkh-Mobile/$cleanVersion',
+    };
+
+    try {
+      final resp = await client
+          .get(Uri.parse(releasesListApiUrl), headers: headers)
+          .timeout(releaseTimeout);
+      if (resp.statusCode != 200) {
+        return _fallbackHistory(prefs);
+      }
+
+      final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(bodyText);
+      } catch (_) {
+        return _fallbackHistory(prefs);
+      }
+      if (decoded is! List) {
+        return _fallbackHistory(prefs);
+      }
+
+      final remote = parseGitHubReleasesListJson(bodyText);
+      final merged = mergeReleaseHistory(remote);
+      await _writeHistoryCache(remote, merged, now, prefs);
+      return merged;
+    } catch (_) {
+      return _fallbackHistory(prefs);
+    } finally {
+      if (ownClient) client.close();
+    }
+  }
+
+  List<ReleasePatchEntry> _fallbackHistory(SharedPreferences? prefs) {
+    final mem = _historyMemoryCache;
+    if (mem != null && mem.isNotEmpty) return mem;
+    final stale = _readCachedHistoryIgnoringTtl(prefs);
+    if (stale != null && stale.isNotEmpty) return stale;
+    return kBundledTarkhChangelog;
+  }
+
+  List<ReleasePatchEntry>? _readFreshHistoryCache({
+    required DateTime now,
+    required SharedPreferences? prefs,
+  }) {
+    final mem = _historyMemoryCache;
+    final memAt = _historyMemoryCheckedAt;
+    if (mem != null &&
+        memAt != null &&
+        now.difference(memAt) < cacheTtl &&
+        !now.isBefore(memAt)) {
+      return mem;
+    }
+
+    if (prefs == null) return null;
+    final cachedMs = prefs.getInt(_prefHistoryCheckedAtMsKey) ?? 0;
+    if (cachedMs <= 0) return null;
+    final checkedAt = DateTime.fromMillisecondsSinceEpoch(cachedMs);
+    if (now.isBefore(checkedAt) || now.difference(checkedAt) >= cacheTtl) {
+      return null;
+    }
+
+    final restored = _readCachedHistoryIgnoringTtl(prefs);
+    if (restored == null) return null;
+    _historyMemoryCache = restored;
+    _historyMemoryCheckedAt = checkedAt;
+    return restored;
+  }
+
+  List<ReleasePatchEntry>? _readCachedHistoryIgnoringTtl(
+    SharedPreferences? prefs,
+  ) {
+    if (prefs == null) return null;
+    final cachedJson = prefs.getString(_prefHistoryCacheJsonKey);
+    if (cachedJson == null || cachedJson.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(cachedJson);
+      if (decoded is! List) return null;
+      final restoredRemote = <ReleasePatchEntry>[];
+      for (final item in decoded) {
+        if (item is! Map<String, dynamic>) continue;
+        final entry = ReleasePatchEntry.fromCacheJson(item);
+        if (entry != null) restoredRemote.add(entry);
+      }
+      return mergeReleaseHistory(restoredRemote);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeHistoryCache(
+    List<ReleasePatchEntry> remoteEntries,
+    List<ReleasePatchEntry> merged,
+    DateTime now,
+    SharedPreferences? prefs,
+  ) async {
+    _historyMemoryCache = merged;
+    _historyMemoryCheckedAt = now;
+    if (prefs == null) return;
+    try {
+      final serialized = jsonEncode(
+        remoteEntries.map((e) => e.toJson()).toList(),
+      );
+      await prefs.setString(_prefHistoryCacheJsonKey, serialized);
+      await prefs.setInt(
+        _prefHistoryCheckedAtMsKey,
+        now.millisecondsSinceEpoch,
+      );
     } catch (_) {}
   }
 }
