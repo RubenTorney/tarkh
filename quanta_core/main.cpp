@@ -869,6 +869,8 @@ int main(int argc, char ** argv) {
     bool kv_hot_tokens_set = false;
     bool lookup_max_t_set = false;
     bool verify_tarkh = false;
+    bool log_progress = false;
+    int log_progress_ms = 1000;
     qc::EngineOptions opts;
     opts.vk_decode_auto = true; // Tarkh v2.1 Sprint-5A: Zero-Opt-In Law #3 (probe + 2 ms 0-ULP GPU canary!)
     std::vector<int32_t> prompt_ids;
@@ -891,6 +893,11 @@ int main(int argc, char ** argv) {
         else if (a == "--vk-decode") { opts.vk_decode = true; opts.vk_decode_auto = false; opts.vk_decode_disable = false; }
         else if (a == "--no-vk-decode") { opts.vk_decode = false; opts.vk_decode_auto = false; opts.vk_decode_disable = true; }
         else if (a == "--bench-report") { bench_report = true; }
+        else if (a == "--log-progress" || a == "--live-stats") { log_progress = true; }
+        else if (a == "--log-progress-ms" && i + 1 < argc) {
+            log_progress = true;
+            log_progress_ms = qc::clamp_live_progress_ms(std::atoi(argv[++i]));
+        }
         else if (a == "--cpu-duty-pct" && i + 1 < argc) { opts.cpu_duty_pct = std::clamp(std::atoi(argv[++i]), 30, 100); cpu_duty_set = true; }
         else if (a == "--thermal-cap-c" && i + 1 < argc) { opts.thermal_cap_c = std::max(0.0f, static_cast<float>(std::atof(argv[++i]))); }
         else if ((a == "--mmproj" || a == "-mm") && i + 1 < argc) mmproj_path = argv[++i];
@@ -1106,6 +1113,8 @@ int main(int argc, char ** argv) {
             "  --vk-fp32                       Force Vulkan 1.1 FP32 prefill shaders (A/B test vs FP16)\n"
             "  --vk-decode / --no-vk-decode    Auto-enabled on capable Vulkan 1.2 GPUs after 2ms 0-ULP canary (or TARKH_NO_VK=1)\n"
             "  --bench-report                  Emit privacy-safe tarkh-bench-report-v2 JSON after benchmark run\n"
+            "  --log-progress, --live-stats    Emit live periodic tok/s progress on stderr during HTTP generation\n"
+            "  --log-progress-ms N             Live progress interval in ms (default 1000, clamped 200..30000; implies --log-progress)\n"
             "  --cpu-duty-pct 30..100          Inter-step CPU duty cycle\n"
             "  --thermal-cap-c C               Thermal ceiling in Celsius\n"
             "  --doctor, --calibrate [--json]  2s hardware audit: RAM GB/s, Vulkan/CPU mode & best v2.1 model tier\n");
@@ -1667,6 +1676,7 @@ int main(int argc, char ** argv) {
                         srv_vision.loaded() ? &srv_vision : nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel, kv_cache_dir);
                     server.set_spec_auto(spec_auto_attached);
+                    server.set_live_progress(log_progress, log_progress_ms);
                     return server.run(host, port);
                 }
 
@@ -2570,6 +2580,7 @@ int main(int argc, char ** argv) {
                         12, 0.14f, nb_e3.loaded() ? &nb_e3 : nullptr, nullptr, 3.0f, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
                     srv.set_spec_auto(spec_auto_attached);
+                    srv.set_live_progress(log_progress, log_progress_ms);
                     return srv.run(host, port);
                 }
 
@@ -3188,6 +3199,7 @@ int main(int argc, char ** argv) {
                         cpm_e3.loaded() ? &cpm_e3 : nullptr, nullptr, 3.0f, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel, kv_cache_dir);
                     server.set_spec_auto(spec_auto_attached);
+                    server.set_live_progress(log_progress, log_progress_ms);
                     return server.run(host, port);
                 }
 
@@ -3833,6 +3845,7 @@ int main(int argc, char ** argv) {
                         selfspec_tau, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
                     server.set_spec_auto(spec_auto_attached);
+                    server.set_live_progress(log_progress, log_progress_ms);
                     return server.run(host, port);
                 }
                 std::vector<int32_t> ids;
@@ -4799,6 +4812,7 @@ int main(int argc, char ** argv) {
                                                             3.0f, nullptr,
                                                             opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
             server.set_spec_auto(spec_auto_attached);
+            server.set_live_progress(log_progress, log_progress_ms);
             return server.run(host, port);
         }
 
@@ -5219,6 +5233,7 @@ int main(int argc, char ** argv) {
                 12, 0.14f, nullptr, nullptr, 3.0f, nullptr,
                 opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
             srv.set_spec_auto(spec_auto_attached);
+            srv.set_live_progress(log_progress, log_progress_ms);
             return srv.run(host, port);
         }
         if (cli_mode) {
@@ -5675,6 +5690,7 @@ int main(int argc, char ** argv) {
                                                             srv_vision.loaded() ? &srv_vision : nullptr,
                                                             opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
             server.set_spec_auto(spec_auto_attached);
+            server.set_live_progress(log_progress, log_progress_ms);
             return server.run(host, port);
         }
         qc::BpeTokenizer cli_tok;
@@ -6477,6 +6493,7 @@ int main(int argc, char ** argv) {
                                     selfspec_tau, nullptr,
                                     opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
         server.set_spec_auto(spec_auto_attached);
+        server.set_live_progress(log_progress, log_progress_ms);
         return server.run(host, port);
     }
 

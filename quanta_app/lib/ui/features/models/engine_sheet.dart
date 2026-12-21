@@ -15,6 +15,7 @@ import '../../core/quanta_motion.dart';
 import '../../core/quanta_theme.dart';
 import '../../widgets/tarkh_toast.dart';
 import '../chat/chat_view_model.dart';
+import 'app_update_sheet.dart';
 import 'model_library_sheet.dart';
 import 'qr_scan_page.dart';
 import 'server_guard.dart';
@@ -839,6 +840,7 @@ class _EngineSheetState extends State<EngineSheet> {
             label: context.tr('Advanced', 'Avancé'),
             selected: _hubTab == EngineHubTab.advanced,
             isDark: isDark,
+            dotColor: _vm.hasAvailableAppUpdate ? accent : null,
             onTap: () {
               HapticFeedback.selectionClick();
               setState(() => _hubTab = EngineHubTab.advanced);
@@ -3817,6 +3819,8 @@ class _EngineSheetState extends State<EngineSheet> {
         _thermalStatusBanner(context, thermalStatus, busy),
         const SizedBox(height: 8),
       ],
+      AppUpdatesCard(viewModel: _vm),
+      const SizedBox(height: 8),
       _memoryPanel(context),
       const SizedBox(height: 8),
       _powerThermalPanel(context, busy, expertMode: _expertMode),
@@ -5903,6 +5907,10 @@ class _EngineSheetState extends State<EngineSheet> {
           const SizedBox(height: 8),
         ],
       ),
+      if (!_vm.showLocalLibrary) ...[
+        const SizedBox(height: 10),
+        AppUpdatesCard(viewModel: _vm),
+      ],
     ];
   }
 }

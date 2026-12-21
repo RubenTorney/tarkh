@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../domain/models/app_language.dart';
+import '../../domain/models/app_update_info.dart';
 import '../../domain/models/chat_settings.dart';
 
 /// Deterministic anti-crash per-model KV RAM budget & ceiling calculator.
@@ -1099,6 +1100,7 @@ class NativeEngine {
 
   ValueChanged<ImportProgress>? _importListener;
   ValueChanged<BundleDownloadProgress>? _bundleDownloadListener;
+  ValueChanged<AppUpdateDownloadState>? _updateDownloadListener;
   ValueChanged<String>? _remoteShutdownListener;
   ValueChanged<RemoteBridgeStatus>? _bridgeChangedListener;
   ValueChanged<String>? _deepLinkListener;
@@ -1147,6 +1149,7 @@ class NativeEngine {
   void _syncMethodCallHandler() {
     final hasAny = _importListener != null ||
         _bundleDownloadListener != null ||
+        _updateDownloadListener != null ||
         _remoteShutdownListener != null ||
         _bridgeChangedListener != null ||
         _deepLinkListener != null ||
@@ -1217,9 +1220,24 @@ class NativeEngine {
                   _appResumedListener?.call();
                 case 'confirmStopServer':
                   _confirmStopServerListener?.call();
+                case 'updateDownloadProgress':
+                  if (call.arguments is Map) {
+                    _updateDownloadListener?.call(
+                      AppUpdateDownloadState.fromMap(
+                        call.arguments as Map<Object?, Object?>,
+                      ),
+                    );
+                  }
               }
             },
     );
+  }
+
+  void onUpdateDownloadProgress(
+    ValueChanged<AppUpdateDownloadState>? listener,
+  ) {
+    _updateDownloadListener = listener;
+    _syncMethodCallHandler();
   }
 
   void onAppResumed(VoidCallback? listener) {
@@ -1879,6 +1897,72 @@ class NativeEngine {
     try {
       return await _channel.invokeMethod<bool>('openUrl', {'url': url}) ??
           false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  /// Returns Android `PackageInfo` versionName and versionCode when available.
+  Future<({String versionName, int versionCode})?> getAppVersion() async {
+    if (!isAndroid || runtimeType != NativeEngine) return null;
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>(
+        'getAppVersion',
+      );
+      if (map == null) return null;
+      final name = (map['versionName'] as String?)?.trim() ?? '';
+      if (name.isEmpty) return null;
+      final code = (map['versionCode'] as num?)?.toInt() ?? 0;
+      return (versionName: name, versionCode: code);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Streams a verified official Tarkh ARM64 APK to `cacheDir/updates/` on
+  /// Android and launches the system package installer.
+  Future<AppUpdateDownloadState?> downloadAndInstallUpdate({
+    required String apkUrl,
+    required String fileName,
+    String? expectedSha256,
+  }) async {
+    if (!isAndroid || runtimeType != NativeEngine) return null;
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>(
+        'downloadAndInstallUpdate',
+        {
+          'apkUrl': apkUrl,
+          'fileName': fileName,
+          if (expectedSha256 != null && expectedSha256.trim().isNotEmpty)
+            'expectedSha256': expectedSha256.trim(),
+        },
+      );
+      if (map == null) return null;
+      return AppUpdateDownloadState.fromMap(map);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Reads the latest native APK update download/verification state.
+  Future<AppUpdateDownloadState?> getUpdateDownloadState() async {
+    if (!isAndroid || runtimeType != NativeEngine) return null;
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>(
+        'getUpdateDownloadState',
+      );
+      if (map == null) return null;
+      return AppUpdateDownloadState.fromMap(map);
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// Cancels an active native Android APK update download, if any.
+  Future<bool> cancelUpdateDownload() async {
+    if (!isAndroid || runtimeType != NativeEngine) return false;
+    try {
+      return await _channel.invokeMethod<bool>('cancelUpdateDownload') ?? false;
     } on MissingPluginException {
       return false;
     }
