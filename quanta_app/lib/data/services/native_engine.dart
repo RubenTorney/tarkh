@@ -731,6 +731,7 @@ class PairedClientInfo {
   final int lastUsedAtMs;
 
   String get label => clientName;
+  bool get isLanToken => id.startsWith('lan-');
 }
 
 class IncomingPairingRequest {
@@ -771,8 +772,18 @@ class RemoteBridgeStatus {
     this.lanIp,
     this.wifiEnabled = false,
     this.wifiHost,
+    this.wifiBindHost = '127.0.0.1',
     this.wifiPort = 0,
+    this.lanRequestedPort = 8080,
+    this.lanAllowlist = '',
     this.wifiClients = 0,
+    this.wifiActiveRequests = 0,
+    this.wifiRequestsTotal = 0,
+    this.wifiBlockedRequests = 0,
+    this.lanTokensCount = 0,
+    this.lanTokenHint,
+    this.generatedLanToken,
+    this.generatedLanTokenId,
     this.wifiError,
     this.btSupported = false,
     this.btAdapterOn = false,
@@ -801,14 +812,30 @@ class RemoteBridgeStatus {
         .whereType<Map<Object?, Object?>>()
         .map(PairedClientInfo.fromMap)
         .toList(growable: false);
+    final wifiOn = map['wifiEnabled'] == true;
+    final reqPort = (map['lanRequestedPort'] as num?)?.toInt() ?? 8080;
     return RemoteBridgeStatus(
       enginePort: (map['enginePort'] as num?)?.toInt() ?? 8080,
       usbPort: (map['usbPort'] as num?)?.toInt() ?? 0,
       lanIp: map['lanIp'] as String?,
-      wifiEnabled: map['wifiEnabled'] == true,
+      wifiEnabled: wifiOn,
       wifiHost: map['wifiHost'] as String?,
+      wifiBindHost:
+          (map['wifiBindHost'] as String?) ??
+          (wifiOn ? '0.0.0.0' : '127.0.0.1'),
       wifiPort: (map['wifiPort'] as num?)?.toInt() ?? 0,
+      lanRequestedPort: reqPort >= 1024 && reqPort <= 65535 ? reqPort : 8080,
+      lanAllowlist: (map['lanAllowlist'] as String?) ?? '',
       wifiClients: (map['wifiClients'] as num?)?.toInt() ?? 0,
+      wifiActiveRequests: (map['wifiActiveRequests'] as num?)?.toInt() ?? 0,
+      wifiRequestsTotal: (map['wifiRequestsTotal'] as num?)?.toInt() ?? 0,
+      wifiBlockedRequests: (map['wifiBlockedRequests'] as num?)?.toInt() ?? 0,
+      lanTokensCount:
+          (map['lanTokensCount'] as num?)?.toInt() ??
+          paired.where((p) => p.isLanToken).length,
+      lanTokenHint: map['lanTokenHint'] as String?,
+      generatedLanToken: map['generatedToken'] as String?,
+      generatedLanTokenId: map['generatedTokenId'] as String?,
       wifiError: map['wifiError'] as String?,
       btSupported: map['btSupported'] == true,
       btAdapterOn: map['btAdapterOn'] == true,
@@ -842,8 +869,18 @@ class RemoteBridgeStatus {
   final String? lanIp;
   final bool wifiEnabled;
   final String? wifiHost;
+  final String wifiBindHost;
   final int wifiPort;
+  final int lanRequestedPort;
+  final String lanAllowlist;
   final int wifiClients;
+  final int wifiActiveRequests;
+  final int wifiRequestsTotal;
+  final int wifiBlockedRequests;
+  final int lanTokensCount;
+  final String? lanTokenHint;
+  final String? generatedLanToken;
+  final String? generatedLanTokenId;
   final String? wifiError;
   final bool btSupported;
   final bool btAdapterOn;
@@ -869,17 +906,20 @@ class RemoteBridgeStatus {
 
   int get effectiveUsbPort => usbPort > 0 ? usbPort : 8080;
 
+  int get effectiveLanPort =>
+      wifiPort > 0 ? wifiPort : (lanRequestedPort > 0 ? lanRequestedPort : 8080);
+
   String? get wifiWebUrl {
     final host = wifiHost ?? lanIp;
     if (host == null || host.isEmpty) return null;
-    final p = wifiPort > 0 ? wifiPort : effectiveUsbPort;
+    final p = wifiPort > 0 ? wifiPort : effectiveLanPort;
     return 'http://$host:$p/';
   }
 
   String? get wifiEndpoint {
     final host = wifiHost ?? lanIp;
     if (host == null || host.isEmpty) return null;
-    final p = wifiPort > 0 ? wifiPort : effectiveUsbPort;
+    final p = wifiPort > 0 ? wifiPort : effectiveLanPort;
     return 'http://$host:$p/v1';
   }
 
@@ -887,10 +927,17 @@ class RemoteBridgeStatus {
     if (!wifiEnabled || apiKey.isEmpty) return null;
     final host = wifiHost ?? lanIp;
     if (host == null || host.isEmpty) return null;
-    final p = wifiPort > 0 ? wifiPort : effectiveUsbPort;
+    final p = wifiPort > 0 ? wifiPort : effectiveLanPort;
     return 'http://$host:$p/?handoff=1#key=${Uri.encodeComponent(apiKey)}';
   }
 }
+
+typedef GeneratedLanTokenResult = ({
+  String token,
+  String id,
+  String clientName,
+  RemoteBridgeStatus status,
+});
 
 class DiscoveredWifiPeer {
   const DiscoveredWifiPeer({
@@ -1700,12 +1747,78 @@ class NativeEngine {
     }
   }
 
-  Future<RemoteBridgeStatus> setWifiBridge(bool enabled) async {
+  Future<RemoteBridgeStatus> setWifiBridge(
+    bool enabled, {
+    int? port,
+    String? allowlist,
+  }) async {
     if (!isAndroid) return const RemoteBridgeStatus();
     try {
       final map = await _channel.invokeMapMethod<String, Object?>(
         'setWifiBridge',
-        {'enabled': enabled},
+        {
+          'enabled': enabled,
+          'port': ?port,
+          'allowlist': ?allowlist,
+        },
+      );
+      if (map == null) return const RemoteBridgeStatus();
+      return RemoteBridgeStatus.fromMap(map);
+    } on MissingPluginException {
+      return const RemoteBridgeStatus();
+    }
+  }
+
+  Future<RemoteBridgeStatus> updateLanConfig({
+    required int port,
+    required String allowlist,
+  }) async {
+    if (!isAndroid) return const RemoteBridgeStatus();
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>(
+        'updateLanConfig',
+        {'port': port, 'allowlist': allowlist},
+      );
+      if (map == null) return const RemoteBridgeStatus();
+      return RemoteBridgeStatus.fromMap(map);
+    } on MissingPluginException {
+      return const RemoteBridgeStatus();
+    }
+  }
+
+  Future<GeneratedLanTokenResult?> generateLanToken({
+    String label = 'Wi-Fi / LAN API',
+    bool rotate = false,
+  }) async {
+    if (!isAndroid) return null;
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>(
+        'generateLanToken',
+        {'label': label, 'rotate': rotate},
+      );
+      if (map == null) return null;
+      final token = (map['token'] as String?)?.trim() ?? '';
+      if (token.isEmpty) return null;
+      final statusMap = map['status'];
+      final status = statusMap is Map<Object?, Object?>
+          ? RemoteBridgeStatus.fromMap(statusMap)
+          : const RemoteBridgeStatus();
+      return (
+        token: token,
+        id: (map['id'] as String?) ?? '',
+        clientName: (map['clientName'] as String?) ?? label,
+        status: status,
+      );
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  Future<RemoteBridgeStatus> revokeLanTokens() async {
+    if (!isAndroid) return const RemoteBridgeStatus();
+    try {
+      final map = await _channel.invokeMapMethod<String, Object?>(
+        'revokeLanTokens',
       );
       if (map == null) return const RemoteBridgeStatus();
       return RemoteBridgeStatus.fromMap(map);

@@ -184,7 +184,11 @@ class _FakeContinuityNative extends NativeEngine {
   Future<RemoteBridgeStatus> bridgeStatus() async => _status();
 
   @override
-  Future<RemoteBridgeStatus> setWifiBridge(bool enabled) async {
+  Future<RemoteBridgeStatus> setWifiBridge(
+    bool enabled, {
+    int? port,
+    String? allowlist,
+  }) async {
     wifiOn = enabled;
     return _status();
   }

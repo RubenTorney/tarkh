@@ -17,7 +17,8 @@ In Tarkh v2.0, `quanta_core` **always binds strictly to `127.0.0.1:8080`** and e
 |---|---|---|---|
 | **Mode 1 · `tarkh-desktop v2.0` (1-Tap USB-C Pairing)** | `./tarkh-desktop` (`1.7 MiB` pure Rust; Linux / macOS / Windows / Pi 5) | `< 0.3 ms` · Live Cockpit + Web Search V2 | Multi-file local code editor, Deep Research V2, Auto-Compact, `@file` context & IDE gateway |
 | **Mode 2 · Zero-Install USB-C Web UI** | `http://127.0.0.1:8080/` in any desktop browser after `adb forward` | `< 0.3 ms` · Zero install | Instant browser chat + switching models on your phone |
-| **Mode 3 · Bluetooth Continuity (Phone ↔ Tablet / PC)** | **Tarkh Continuity (`Host \| Client`)** or `bin/tarkh-bridge.py --bt` | `~15 ms` · Low battery, **no Wi-Fi drain** | Phone in pocket powering a tablet or laptop completely offline |
+| **Mode 3 · Wi-Fi / LAN OpenAI API (Opt-In, OFF by default)** | `http://<phone-lan-ip>:<port>/v1` on the same trusted Wi-Fi / LAN | `~1–3 ms` · No USB cable required | Connecting OpenCode, Cline, Pi, DeepSeek Harness, or `curl` from laptops/workstations over Wi-Fi |
+| **Mode 4 · Bluetooth Continuity (Phone ↔ Tablet / PC)** | **Tarkh Continuity (`Host \| Client`)** or `bin/tarkh-bridge.py --bt` | `~15 ms` · Low battery, **no Wi-Fi drain** | Phone in pocket powering a tablet or laptop completely offline |
 
 ---
 
@@ -77,7 +78,93 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <PAIRING_TOKEN
 
 ---
 
-## 3. Bluetooth Classic SPP / RFCOMM (`TKBT` v1) — Phone ↔ Tablet & Phone ↔ PC
+## 3. Wi-Fi / LAN Compute Server (Opt-In, Default OFF)
+
+If you want to call your phone's OpenAI-compatible API directly from another device on the same trusted Wi-Fi router or hotspot without a USB-C cable (`adb forward`), Tarkh provides an **opt-in Wi-Fi / LAN mode** that stays **strictly OFF (`127.0.0.1` loopback only) by default**.
+
+### Security Model & Caveats
+
+- **Safe default (`OFF`)**: Until you explicitly toggle **Allow Wi-Fi / LAN access** ON and confirm the security dialog, the API gateway binds strictly to `127.0.0.1:8080`. Turning it OFF immediately closes the `0.0.0.0` listener, disconnects active LAN sockets, and re-binds strictly to `127.0.0.1`.
+- **Mandatory Bearer token authentication**: Every non-loopback LAN request (`/v1/models`, `/v1/chat/completions`, `/health`, `/tarkh/*`) MUST include `Authorization: Bearer <LAN_TOKEN>`. Missing or invalid tokens return `401 Unauthorized` JSON. Dedicated LAN tokens are stored as SHA-256 hashes (never written in plaintext to disk) and can be **Generated, Rotated, or Revoked** instantaneously without reloading the model or disrupting local in-app chat.
+- **Optional IP / CIDR allowlist**: Restrict LAN access to specific devices or subnets (for example `192.168.1.42, 192.168.1.0/24` or `192.168.1.*`). Leave empty to allow any LAN IP that presents a valid Bearer token. Non-matching client IPs are rejected with `403 Forbidden` JSON.
+- **Plain HTTP on trusted local networks only**: Traffic over local Wi-Fi uses plain HTTP. **Never expose this port directly to the public internet** (no router port-forwarding) without placing it behind HTTPS / a reverse proxy or a private VPN tunnel (such as WireGuard or Tailscale).
+
+### Enable Wi-Fi / LAN Access on Your Phone
+
+1. Load a model in **Tarkh → Models**.
+2. Open **AI Engine → Connect PC** (or **AI Engine → API**) and select the **Wi-Fi / LAN** tab.
+3. *(Optional)* Adjust the **LAN Port** (default `8080`, validated `1024-65535`) and **Allowed LAN IPs / CIDRs** (`192.168.1.42, 192.168.1.0/24`), then tap **Apply LAN settings**.
+4. Toggle **Allow Wi-Fi / LAN access** ON and confirm the security warning dialog.
+5. Tarkh binds its gateway to `0.0.0.0:<port>` (keeping `quanta_core` isolated on `127.0.0.1:<enginePort>`), detects your phone's private Wi-Fi/LAN IPv4 address automatically, and displays:
+   - Live Base URL: `http://<phone-lan-ip>:<port>/v1` (with 1-tap **Copy Base URL**)
+   - Dedicated LAN Bearer token (`Generate` / `Show` / `Copy` / `Rotate` / `Revoke`)
+   - 1-tap **Copy curl example** and live telemetry (active clients, total requests, blocked 401/403 count)
+
+### Client Setup Examples over Wi-Fi / LAN
+
+#### `curl` Verification
+
+```bash
+# List available models (requires Bearer token; returns 401 without it)
+curl -s http://192.168.1.42:8080/v1/models \
+  -H "Authorization: Bearer <LAN_TOKEN>"
+
+# Streaming chat completion
+curl -sN http://192.168.1.42:8080/v1/chat/completions \
+  -H "Authorization: Bearer <LAN_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"quanta-local","stream":true,"messages":[{"role":"user","content":"Write a one-line Python Fibonacci function."}]}'
+```
+
+#### OpenCode (`~/.config/opencode/opencode.json`)
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "tarkh-lan/quanta-local",
+  "small_model": "tarkh-lan/quanta-local",
+  "provider": {
+    "tarkh-lan": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Tarkh Wi-Fi LAN",
+      "options": {
+        "baseURL": "http://192.168.1.42:8080/v1",
+        "apiKey": "<LAN_TOKEN>",
+        "timeout": 300000
+      },
+      "models": {
+        "quanta-local": {
+          "name": "Qwen4-35B-A3B · Tarkh (Wi-Fi LAN)",
+          "tool_call": true,
+          "limit": { "context": 131072, "output": 16384 }
+        }
+      }
+    }
+  }
+}
+```
+
+#### Cline / Roo Code / DeepSeek Harness / OpenAI SDK
+
+- **API Provider**: `OpenAI Compatible`
+- **Base URL**: `http://192.168.1.42:8080/v1`
+- **API Key**: `<LAN_TOKEN>`
+- **Model ID**: `quanta-local`
+
+```bash
+export OPENAI_BASE_URL="http://192.168.1.42:8080/v1"
+export OPENAI_API_KEY="<LAN_TOKEN>"
+export OPENAI_MODEL="quanta-local"
+```
+
+### Network Switching & Performance Notes
+
+- **Wi-Fi roaming / router switches**: While Wi-Fi / LAN mode is ON, Tarkh listens on `0.0.0.0:<port>` and monitors Android network link changes (`ConnectivityManager.NetworkCallback`). When your phone switches Wi-Fi networks or enables Personal Hotspot, the displayed `http://<phone-lan-ip>:<port>/v1` address refreshes automatically (you can also tap the refresh icon next to the URL). Update your client's `baseURL` if your router assigns a new DHCP IP, or assign a static DHCP lease on your router.
+- **Keep screen awake & cooling**: Keep **Keep screen awake (full speed)** ON (or activate **OLED screen lock**) so Android does not throttle big CPU cores during long LAN coding sessions.
+
+---
+
+## 4. Bluetooth Classic SPP / RFCOMM (`TKBT` v1): Phone ↔ Tablet & Phone ↔ PC
 
 Works 100% offline (trains, flights, restricted Wi-Fi) with minimal phone battery drain:
 
@@ -89,7 +176,7 @@ Works 100% offline (trains, flights, restricted Wi-Fi) with minimal phone batter
 
 ---
 
-## 4. Step-by-Step Guide: Connect Coding Agents (`Pi`, `OpenCode`, `Claude Code`, `Cline / Roo`, `Aider`)
+## 5. Step-by-Step Guide: Connect Coding Agents (`Pi`, `OpenCode`, `Claude Code`, `Cline / Roo`, `Aider`)
 
 > **Full-speed & Lock protection (Android OEM schedulers):** Keep **Keep screen awake (full speed)** turned **ON** inside Tarkh's **Connect PC (USB-C)** sheet, or tap **OLED screen lock (full speed)** for a pure `#000000` black touch-locked shield (`~0.1 W` OLED power, `0` accidental touches, while keeping Android in `cpuset:/top-app` with all big cores + full UFS speed!). Pressing the hardware Power button or pressing **Back** never kills the server silently: `EngineForegroundService` keeps serving while locked, and stopping the server always requires explicit confirmation (**Keep active (background)** vs **Stop server**). Pair with 80% USB-C bypass charging ([docs/PHONE-COOLING-GUIDE.md](PHONE-COOLING-GUIDE.md)).
 
@@ -288,9 +375,10 @@ ANTHROPIC_BASE_URL=http://127.0.0.1:4000 claude
 
 ---
 
-## 5. Security Architecture
+## 6. Security Architecture
 
-- **Loopback-Only Engine + Mandatory Bearer Auth**: `quanta_core` binds exclusively to `127.0.0.1:8080` and requires `Authorization: Bearer <token>` on every request.
-- **Per-PC Revocable Pairing Tokens**: Each paired desktop receives its own 256-bit token after explicit 6-digit approval on the phone screen; revoking a PC immediately invalidates its token.
+- **Loopback-Only Engine + Mandatory Bearer Auth**: `quanta_core` binds exclusively to `127.0.0.1:<enginePort>` and requires `Authorization: Bearer <token>` on every request.
+- **Opt-In Wi-Fi / LAN Gateway (OFF by Default)**: The Android API gateway defaults strictly to `127.0.0.1:8080`. Enabling Wi-Fi / LAN requires explicit confirmation of the security warning, enforces mandatory revocable Bearer tokens (`401` on failure) and optional IP/CIDR allowlisting (`403` on mismatch), keeps loopback-only 1-Tap Pairing disabled over LAN, and never leaks the internal loopback engine key onto the LAN.
+- **Per-PC Revocable Pairing Tokens**: Each paired desktop or LAN client receives its own 256-bit token stored as a SHA-256 hash; rotating or revoking a token immediately invalidates it without reloading the model.
 - **Encrypted Bluetooth Bridge**: Opt-in only, requires OS-level Bluetooth pairing (`BLUETOOTH_CONNECT`), and enforces Bearer authentication end-to-end.
 - **Clean Shutdown & Desktop Teardown**: All USB-C/Bluetooth bridges and managed Desktop processes terminate cleanly when you tap **Stop sharing**, unload the model, or exit Tarkh Desktop — leaving zero orphan processes or stale locks. *(Note: Interactive **Tarkh CLI** is **To Be Announced (TBA)** for a future release.)*

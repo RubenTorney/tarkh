@@ -711,7 +711,7 @@ void main() {
   );
 
   testWidgets(
-    'EngineSheet Share UI unifies Connect PC (USB-C) + Bluetooth (hiding Wi-Fi LAN) with 1-Tap Pairing & Revoke',
+    'EngineSheet Share UI unifies Connect PC (USB-C), opt-in Wi-Fi / LAN (OFF by default) & Bluetooth with 1-Tap Pairing & Revoke',
     (tester) async {
       debugDefaultTargetPlatformOverride = TargetPlatform.android;
       const channel = MethodChannel('test/quanta-share-usbc');
@@ -824,11 +824,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Only USB-C and Bluetooth transports exist — Wi-Fi LAN is completely hidden
+      // USB-C is default, opt-in Wi-Fi / LAN and Bluetooth transports are available (LAN OFF by default)
       expect(find.byKey(const Key('host_transport_usb')), findsOneWidget);
+      expect(find.byKey(const Key('host_transport_wifi')), findsOneWidget);
       expect(find.byKey(const Key('host_transport_bt')), findsOneWidget);
-      expect(find.byKey(const Key('host_transport_wifi')), findsNothing);
-      expect(find.byKey(const Key('host_wifi_switch')), findsNothing);
+      expect(vm.remoteBridge.wifiEnabled, isFalse);
 
       // USB-C is default: shows 1-Tap Pairing + adb forward + Revoke paired PCs
       expect(find.text('adb -d forward tcp:8080 tcp:8080'), findsOneWidget);

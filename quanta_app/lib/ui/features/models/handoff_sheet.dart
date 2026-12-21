@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../data/services/native_engine.dart';
 import '../../../domain/models/app_language.dart';
+import '../../../domain/models/lan_access_config.dart';
 import '../../../domain/models/peer_pairing.dart';
 import '../../core/qr_code_view.dart';
 import '../../core/quanta_motion.dart';
@@ -236,6 +237,7 @@ class _HandoffSheetState extends State<HandoffSheet> {
       ? TarkhDeviceRole.client
       : TarkhDeviceRole.host;
   bool _busy = false;
+  bool _togglingWifi = false;
   bool _scanningBt = false;
   bool _showApiKey = false;
   BluetoothPeersListing _btPeers = const BluetoothPeersListing();
@@ -436,6 +438,40 @@ class _HandoffSheetState extends State<HandoffSheet> {
       });
     } finally {
       if (mounted) setState(() => _scanningBt = false);
+    }
+  }
+
+  Future<void> _toggleWifiLan(bool enabled) async {
+    if (_togglingWifi) return;
+    if (enabled) {
+      final confirmed = await confirmEnableWifiLanDialog(
+        context,
+        port: _vm.remoteBridge.effectiveLanPort,
+        lanIp: _vm.remoteBridge.lanIp,
+      );
+      if (!confirmed || !mounted) return;
+    }
+    setState(() {
+      _togglingWifi = true;
+      _statusMsg = null;
+    });
+    try {
+      final st = await _vm.setWifiBridge(enabled);
+      if (!mounted) return;
+      setState(() {
+        _statusMsg = st.wifiError ??
+            (st.wifiEnabled
+                ? context.tr(
+                    'Wi-Fi / LAN active on ${st.wifiEndpoint ?? '0.0.0.0:${st.effectiveLanPort}'}',
+                    'Wi-Fi / LAN actif sur ${st.wifiEndpoint ?? '0.0.0.0:${st.effectiveLanPort}'}',
+                  )
+                : context.tr(
+                    'Wi-Fi / LAN disabled (127.0.0.1 loopback only).',
+                    'Wi-Fi / LAN désactivé (127.0.0.1 uniquement).',
+                  ));
+      });
+    } finally {
+      if (mounted) setState(() => _togglingWifi = false);
     }
   }
 
@@ -1107,6 +1143,113 @@ class _HandoffSheetState extends State<HandoffSheet> {
                         icon: const Icon(Icons.copy_outlined, size: 18),
                         onPressed: () => _copyValue('Web UI URL', localWebUi),
                       ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // Opt-in Wi-Fi / LAN API card (default OFF for safety)
+        _SurfaceCard(
+          borderColor: bridge.wifiEnabled ? emerald.withValues(alpha: 0.55) : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SwitchListTile.adaptive(
+                key: const Key('handoff_wifi_switch'),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: bridge.wifiEnabled,
+                onChanged: !_vm.nativeAvailable || session == null || _togglingWifi
+                    ? null
+                    : _toggleWifiLan,
+                title: Row(
+                  children: [
+                    Icon(
+                      Icons.wifi_rounded,
+                      size: 18,
+                      color: bridge.wifiEnabled ? emerald : null,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        context.tr(
+                          'Wi-Fi / LAN API (Opt-In)',
+                          'API Wi-Fi / LAN (Optionnel)',
+                        ),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                subtitle: Text(
+                  bridge.wifiEnabled
+                      ? context.tr(
+                          'Listening on ${bridge.wifiBindHost}:${bridge.effectiveLanPort} · Bearer token required',
+                          'Écoute sur ${bridge.wifiBindHost}:${bridge.effectiveLanPort} · Jeton Bearer requis',
+                        )
+                      : context.tr(
+                          'Off by default (127.0.0.1 loopback only). Configure port, token & IP allowlist in AI Engine → API.',
+                          'Désactivé par défaut (127.0.0.1). Réglez port, jeton et liste blanche IP dans Moteur IA → API.',
+                        ),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+              if (bridge.wifiError != null) ...[
+                const SizedBox(height: 4),
+                Text(
+                  bridge.wifiError!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: theme.colorScheme.error,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+              if (bridge.wifiEnabled) ...[
+                const SizedBox(height: 6),
+                SelectableText(
+                  bridge.wifiEndpoint ??
+                      'http://<phone-lan-ip>:${bridge.effectiveLanPort}/v1',
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (bridge.wifiEndpoint != null)
+                      FilledButton.tonalIcon(
+                        key: const Key('handoff_wifi_copy_url_btn'),
+                        onPressed: () =>
+                            _copyValue('LAN Base URL', bridge.wifiEndpoint!),
+                        icon: const Icon(Icons.copy_rounded, size: 15),
+                        label: Text(
+                          context.tr('Copy Base URL', 'Copier Base URL'),
+                        ),
+                      ),
+                    OutlinedButton.icon(
+                      key: const Key('handoff_wifi_copy_curl_btn'),
+                      onPressed: () => _copyValue(
+                        'LAN curl',
+                        LanAccessPolicy.buildCurlExample(
+                          baseUrl: bridge.wifiEndpoint ??
+                              'http://<phone-lan-ip>:${bridge.effectiveLanPort}/v1',
+                          bearerToken: _vm.activeLanToken ?? '<YOUR_LAN_TOKEN>',
+                        ),
+                      ),
+                      icon: const Icon(Icons.terminal_rounded, size: 15),
+                      label: Text(context.tr('Copy curl', 'Copier curl')),
                     ),
                   ],
                 ),
