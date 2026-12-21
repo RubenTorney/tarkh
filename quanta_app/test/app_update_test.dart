@@ -682,7 +682,12 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  Tarkh-v2.3.0-x
           prefsStore: _FakePrefsStore(),
           nativeEngine: iosNative,
           appUpdateService: AppUpdateService(
-            httpClient: MockClient((_) async => http.Response(jsonEncode(_sampleReleaseJson()), 200)),
+            httpClient: MockClient(
+              (_) async => http.Response(
+                jsonEncode(_sampleReleaseJson(tagName: 'v9.9.0')),
+                200,
+              ),
+            ),
             usePrefsCache: false,
           ),
           autoCheckUpdates: true,
@@ -708,7 +713,7 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  Tarkh-v2.3.0-x
         await tester.pumpAndSettle();
         expect(
           iosNative.openedUrls,
-          contains('https://github.com/RubenTorney/tarkh/releases/tag/v2.3.0'),
+          contains('https://github.com/RubenTorney/tarkh/releases/tag/v9.9.0'),
         );
       },
     );

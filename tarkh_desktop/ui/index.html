@@ -1170,7 +1170,7 @@
         <img src="/favicon.svg?v=140" width="22" height="22" alt="Tarkh" class="brand-icon" />
         <span class="brand-name">Tarkh Desktop</span>
       </div>
-      <button type="button" class="version-pill" id="topVersionPill" title="Check for Tarkh Desktop updates">v2.2.2</button>
+      <button type="button" class="version-pill" id="topVersionPill" title="Check for Tarkh Desktop updates">v2.3.0</button>
       <button type="button" class="model-pill" id="modelBadge" title="Open Model Gallery (Ctrl+K)" data-i18n-title="Open Model Gallery">
         <span class="dot" id="topDot"></span>
         <span class="model-pill-name" id="modelBadgeName">auto</span>
@@ -1304,7 +1304,7 @@
 
     <div class="sp-foot">
       <span id="spGatewayUrl" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">127.0.0.1:4173/v1</span>
-      <span id="spVersionLabel" style="flex-shrink:0">v2.2.2 · Rust</span>
+      <span id="spVersionLabel" style="flex-shrink:0">v2.3.0 · Rust</span>
     </div>
   </div>
 
@@ -2109,7 +2109,7 @@
     <div class="modal-body" style="gap:11px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 11px;border-radius:8px;border:1px solid var(--border);background:var(--surface-muted)">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-          <span class="tag" id="updateCurrentVerTag">Current: v2.2.2</span>
+          <span class="tag" id="updateCurrentVerTag">Current: v2.3.0</span>
           <span style="color:var(--muted);font-family:var(--mono)">-></span>
           <span class="tag" id="updateLatestVerTag">Latest: checking...</span>
         </div>
@@ -9324,7 +9324,7 @@ function renderUpdatePill() {
   if (!pill) return;
   const curVer = (state.status && state.status.desktop_version)
     || (state.updateInfo && state.updateInfo.current_version)
-    || '2.2.2';
+    || '2.3.0';
   const info = state.updateInfo;
   if (info && info.update_available && info.latest_tag) {
     pill.textContent = `Update ${info.latest_tag}`;
@@ -9341,7 +9341,7 @@ function renderUpdateModal() {
   const info = state.updateInfo;
   const curVer = (info && info.current_version)
     || (state.status && state.status.desktop_version)
-    || '2.2.2';
+    || '2.3.0';
   if ($('updateCurrentVerTag')) $('updateCurrentVerTag').textContent = `Current: v${curVer}`;
 
   const latestTagEl = $('updateLatestVerTag');
