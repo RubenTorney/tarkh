@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 
+import '../../../data/services/app_update_service.dart';
 import '../../../data/services/bench_parser.dart';
 import '../../../data/services/chat_archive.dart';
 import '../../../data/services/context_benchmark.dart';
@@ -16,6 +17,7 @@ import '../../../data/services/native_engine.dart';
 import '../../../data/services/prefs_store.dart';
 import '../../../data/services/web_search.dart';
 import '../../../domain/models/app_language.dart';
+import '../../../domain/models/app_update_info.dart';
 import '../../../domain/models/attachment.dart';
 import '../../../domain/models/chat_message.dart';
 import '../../../domain/models/chat_settings.dart';
@@ -55,12 +57,19 @@ class ChatViewModel extends ChangeNotifier {
     NativeEngine? nativeEngine,
     WebSearchService? webSearchService,
     ChatArchive? chatArchive,
+    AppUpdateService? appUpdateService,
+    bool? autoCheckUpdates,
     http.Client Function()? continuityClientFactory,
   }) : _client = client ?? LlamaClient(),
        _prefsStore = prefsStore ?? PrefsStore(),
        _native = nativeEngine ?? NativeEngine(),
        _webSearch = webSearchService ?? WebSearchService(),
        _archive = chatArchive,
+       _appUpdateService = appUpdateService ?? AppUpdateService(),
+       _autoCheckUpdatesOnInit =
+           autoCheckUpdates ??
+           (appUpdateService != null ||
+               (client == null && nativeEngine == null)),
        _continuityClientFactory =
            continuityClientFactory ??
            (client == null ? http.Client.new : null);
@@ -69,6 +78,8 @@ class ChatViewModel extends ChangeNotifier {
   final PrefsStore _prefsStore;
   final NativeEngine _native;
   final WebSearchService _webSearch;
+  final AppUpdateService _appUpdateService;
+  final bool _autoCheckUpdatesOnInit;
   final http.Client Function()? _continuityClientFactory;
   Future<void> _pendingSave = Future.value();
   Future<void> _pendingArchive = Future.value();
@@ -84,6 +95,116 @@ class ChatViewModel extends ChangeNotifier {
       _settings.language.text(english, french);
   bool _initialized = false;
   bool get initialized => _initialized;
+
+  String _appVersion = AppUpdateService.defaultAppVersion;
+  String get appVersion => _appVersion;
+  AppUpdateInfo? _appUpdateInfo;
+  AppUpdateInfo? get appUpdateInfo => _appUpdateInfo;
+  String? _appUpdateError;
+  String? get appUpdateError => _appUpdateError;
+  DateTime? _appUpdateLastCheckedAt;
+  DateTime? get appUpdateCheckedAt =>
+      _appUpdateInfo?.checkedAt ?? _appUpdateLastCheckedAt;
+  bool _isCheckingAppUpdate = false;
+  bool get isCheckingAppUpdate => _isCheckingAppUpdate;
+  String? _dismissedUpdateVersion;
+  AppUpdateDownloadState _appUpdateDownloadState =
+      const AppUpdateDownloadState();
+  AppUpdateDownloadState get appUpdateDownloadState => _appUpdateDownloadState;
+
+  bool get hasAvailableAppUpdate => _appUpdateInfo?.hasUpdate == true;
+  bool get showAppUpdateBanner =>
+      hasAvailableAppUpdate &&
+      _dismissedUpdateVersion != _appUpdateInfo!.latestVersion;
+  bool get isDownloadingAppUpdate => _appUpdateDownloadState.isActive;
+
+  Future<AppUpdateInfo?> checkForAppUpdate({
+    bool forceRefresh = false,
+    bool silent = false,
+  }) async {
+    if (_disposed || _isCheckingAppUpdate) return _appUpdateInfo;
+    _isCheckingAppUpdate = true;
+    if (!silent) {
+      _appUpdateError = null;
+      _notify();
+    }
+    try {
+      final result = await _appUpdateService.checkForUpdate(
+        currentVersion: _appVersion,
+        forceRefresh: forceRefresh,
+      );
+      if (_disposed) return null;
+      if (result.error != null) {
+        if (!silent) {
+          _appUpdateError = result.error;
+          _appUpdateLastCheckedAt = result.checkedAt;
+        }
+        return result;
+      }
+      _appUpdateError = null;
+      _appUpdateInfo = result;
+      _appUpdateLastCheckedAt = result.checkedAt;
+      if (result.hasUpdate &&
+          _dismissedUpdateVersion != null &&
+          _dismissedUpdateVersion != result.latestVersion) {
+        _dismissedUpdateVersion = null;
+      }
+      return result;
+    } finally {
+      _isCheckingAppUpdate = false;
+      _notify();
+    }
+  }
+
+  Future<void> dismissAppUpdateBanner() async {
+    final version = _appUpdateInfo?.latestVersion;
+    if (version == null || version.isEmpty) return;
+    _dismissedUpdateVersion = version;
+    _notify();
+    await _prefsStore.saveDismissedUpdateVersion(version);
+  }
+
+  Future<AppUpdateDownloadState?> downloadAndInstallAppUpdate() async {
+    final info = _appUpdateInfo;
+    if (info == null || !info.hasUpdate) return null;
+    final apkUrl = info.apkDownloadUrl;
+    if (NativeEngine.isAndroid && apkUrl != null && apkUrl.isNotEmpty) {
+      final fileName =
+          info.apkAssetName ?? 'Tarkh-${info.latestVersionTag}-arm64.apk';
+      _appUpdateDownloadState = AppUpdateDownloadState(
+        phase: AppUpdateDownloadPhase.downloading,
+        fileName: fileName,
+      );
+      _notify();
+      final outcome = await _native.downloadAndInstallUpdate(
+        apkUrl: apkUrl,
+        fileName: fileName,
+        expectedSha256: info.expectedSha256,
+      );
+      if (_disposed) return null;
+      if (outcome != null) {
+        _appUpdateDownloadState = outcome;
+        _notify();
+        return outcome;
+      }
+      _appUpdateDownloadState = const AppUpdateDownloadState();
+      _notify();
+    }
+    await openAppUpdateReleasePage();
+    return null;
+  }
+
+  Future<void> cancelAppUpdateDownload() async {
+    await _native.cancelUpdateDownload();
+    if (_disposed) return;
+    _appUpdateDownloadState = const AppUpdateDownloadState();
+    _notify();
+  }
+
+  Future<bool> openAppUpdateReleasePage() {
+    final url = _appUpdateInfo?.releaseUrl ?? AppUpdateService.releasesPageUrl;
+    return openUrl(url);
+  }
 
   EngineMemory? _memory;
   EngineMemory? get memory => _memory;
@@ -1654,8 +1775,24 @@ class ChatViewModel extends ChangeNotifier {
     _lastLoadedModelId = await _prefsStore.loadLastLoadedModelId();
     _modelLastUsedMs = Map.unmodifiable(await _prefsStore.loadModelLastUsed());
     _autoUnloadOnExit = await _prefsStore.loadAutoUnloadOnExit();
+    _dismissedUpdateVersion = await _prefsStore.loadDismissedUpdateVersion();
     _nativeAvailable = await _native.available();
     if (_disposed) return;
+    if (NativeEngine.isAndroid || _nativeAvailable) {
+      try {
+        final nativeVer = await _native.getAppVersion();
+        if (nativeVer != null && nativeVer.versionName.isNotEmpty) {
+          _appVersion =
+              parseVersion(nativeVer.versionName)?.normalized ??
+              nativeVer.versionName;
+        }
+      } catch (_) {}
+      _native.onUpdateDownloadProgress((state) {
+        if (_disposed) return;
+        _appUpdateDownloadState = state;
+        _notify();
+      });
+    }
     if (NativeEngine.isAndroid) {
       try {
         final directory = await _native.chatDirectory();
@@ -1739,6 +1876,9 @@ class ChatViewModel extends ChangeNotifier {
       } catch (_) {}
     }
     _initialized = true;
+    if (_autoCheckUpdatesOnInit) {
+      unawaited(checkForAppUpdate(silent: true));
+    }
     final initialLink = (NativeEngine.isAndroid || _nativeAvailable)
         ? await _native.getInitialDeepLink()
         : null;
@@ -5397,6 +5537,7 @@ class ChatViewModel extends ChangeNotifier {
       NativeEngine.setConfirmStopServerListener(null);
       _native.onImportProgress(null);
       _native.onBundleDownloadProgress(null);
+      _native.onUpdateDownloadProgress(null);
       _native.onAppResumed(null);
       _native.onContinuityEvents();
     }

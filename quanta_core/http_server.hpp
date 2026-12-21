@@ -1261,6 +1261,80 @@ inline int32_t spec_verify_token(const float * logits, int V,
 }
 
 // ============================================================================
+// Live Console tok/s Progress Telemetry (--log-progress / --live-stats)
+// ============================================================================
+
+inline int clamp_live_progress_ms(int ms) noexcept {
+    return std::clamp(ms, 200, 30000);
+}
+
+struct ChatLiveProgress {
+    bool enabled = false;
+    int interval_ms = 1000;
+    double last_emit_ms = 0.0;
+    int last_gen = 0;
+
+    void reset(bool en, int iv_ms = 1000) noexcept {
+        enabled = en;
+        interval_ms = clamp_live_progress_ms(iv_ms);
+        last_emit_ms = 0.0;
+        last_gen = 0;
+    }
+
+    static std::string format_prefill_line(size_t total_prompt, size_t cache_n, double prompt_ms) {
+        const size_t eval_n = (total_prompt > cache_n) ? (total_prompt - cache_n) : 0;
+        const double pp_tps = (eval_n > 0 && prompt_ms > 0.0)
+            ? (static_cast<double>(eval_n) * 1000.0 / prompt_ms)
+            : 0.0;
+        char buf[256];
+        std::snprintf(
+            buf, sizeof(buf),
+            "[chat:live] prompt=%zu (cache=%zu) pp=%.1f tok/s (%.0f ms) | generating...",
+            total_prompt, cache_n, pp_tps, std::max(0.0, prompt_ms));
+        return std::string(buf);
+    }
+
+    static std::string format_decode_line(int gen, double avg_tps, double cur_tps,
+                                          double spec_mean, double elapsed_s,
+                                          double temp_c = -1.0) {
+        char buf[320];
+        if (temp_c > 0.0 && std::isfinite(temp_c)) {
+            std::snprintf(
+                buf, sizeof(buf),
+                "[chat:live] gen=%d tok | avg=%.2f tok/s | cur=%.2f tok/s | spec=%.2f tok/step | %.1fs | temp=%.1fC",
+                gen, avg_tps, cur_tps, spec_mean, elapsed_s, temp_c);
+        } else {
+            std::snprintf(
+                buf, sizeof(buf),
+                "[chat:live] gen=%d tok | avg=%.2f tok/s | cur=%.2f tok/s | spec=%.2f tok/step | %.1fs",
+                gen, avg_tps, cur_tps, spec_mean, elapsed_s);
+        }
+        return std::string(buf);
+    }
+
+    bool should_emit(double elapsed_ms) const noexcept {
+        return enabled && (elapsed_ms - last_emit_ms >= static_cast<double>(interval_ms));
+    }
+
+    bool maybe_format_decode(int gen, double elapsed_ms, int spec_accepted, int spec_rounds,
+                             double temp_c, std::string & out) {
+        if (!should_emit(elapsed_ms) || gen <= 0) return false;
+        const double elapsed_s = std::max(1e-6, elapsed_ms / 1000.0);
+        const double window_s = std::max(1e-6, (elapsed_ms - last_emit_ms) / 1000.0);
+        const int delta_gen = std::max(0, gen - last_gen);
+        const double avg_tps = static_cast<double>(gen) / elapsed_s;
+        const double cur_tps = static_cast<double>(delta_gen) / window_s;
+        const double spec_mean = (spec_rounds > 0)
+            ? (1.0 + static_cast<double>(spec_accepted) / static_cast<double>(spec_rounds))
+            : 1.0;
+        out = format_decode_line(gen, avg_tps, cur_tps, spec_mean, elapsed_s, temp_c);
+        last_emit_ms = elapsed_ms;
+        last_gen = gen;
+        return true;
+    }
+};
+
+// ============================================================================
 // Minimal Loopback OpenAI HTTP/1.1 + SSE Server for Quanta
 // ============================================================================
 
@@ -1323,6 +1397,11 @@ public:
     }
 
     void set_spec_auto(bool v) noexcept { spec_auto_ = v; }
+
+    void set_live_progress(bool enabled, int interval_ms = 1000) noexcept {
+        log_progress_ = enabled;
+        log_progress_ms_ = clamp_live_progress_ms(interval_ms);
+    }
 
     int bound_port() const { return bound_port_.load(std::memory_order_acquire); }
 
@@ -1689,6 +1768,8 @@ private:
     int lookup_max_t_ = 32;
     float selfspec_tau_ = 3.0f;
     bool spec_auto_ = false;
+    bool log_progress_ = false;
+    int log_progress_ms_ = 1000;
     int cpu_duty_pct_ = 100;
     float thermal_cap_c_ = 0.0f;
     std::string power_mode_ = "max";
@@ -2760,6 +2841,12 @@ private:
         }
         auto tp1 = Clock::now();
         const double prompt_ms = std::chrono::duration<double, std::milli>(tp1 - tp0).count();
+        if (log_progress_) {
+            const std::string prefill_line =
+                ChatLiveProgress::format_prefill_line(total_prompt, cache_n, prompt_ms);
+            std::fprintf(stderr, "%s\n", prefill_line.c_str());
+            std::fflush(stderr);
+        }
 
         const int32_t id_model    = tok_.find_token("<|message_model|>");
         const int32_t id_text     = tok_.find_token("<|content_text|>");
@@ -2844,6 +2931,10 @@ private:
 
         // Helper to process & emit one accepted token; returns false if generation should stop or client disconnected.
         bool client_ok = true;
+        ChatLiveProgress live_progress;
+        live_progress.reset(log_progress_, log_progress_ms_);
+        const PowerGovernor * live_gov_ptr = nullptr;
+        bool live_temp_probe_failed = false;
         const bool sam_env_on = []() {
             const char * ev = std::getenv("QUANTA_SAM");
             return !(ev && (ev[0] == '0' || ev[0] == 'f' || ev[0] == 'F' || ev[0] == 'n' || ev[0] == 'N'));
@@ -2954,6 +3045,24 @@ private:
                     }
                 }
             }
+            if (!stop_now && live_progress.enabled) {
+                const double el_ms = std::chrono::duration<double, std::milli>(Clock::now() - tg0).count();
+                if (live_progress.should_emit(el_ms)) {
+                    double live_temp_c = (live_gov_ptr && live_gov_ptr->last_temp_c() > 0.0)
+                        ? live_gov_ptr->last_temp_c()
+                        : -1.0;
+                    if (live_temp_c <= 0.0 && !live_temp_probe_failed) {
+                        live_temp_c = read_cpu_temp_c();
+                        if (live_temp_c <= 0.0) live_temp_probe_failed = true;
+                    }
+                    std::string live_line;
+                    if (live_progress.maybe_format_decode(
+                            predicted_n, el_ms, spec_accepted, spec_rounds, live_temp_c, live_line)) {
+                        std::fprintf(stderr, "%s\n", live_line.c_str());
+                        std::fflush(stderr);
+                    }
+                }
+            }
             return !stop_now;
         };
 
@@ -2965,6 +3074,7 @@ private:
         };
         ActivePoolGuard active_guard(pool_);
         PowerGovernor gov(cpu_duty_pct_, thermal_cap_c_, pool_, -1, power_mode_);
+        live_gov_ptr = &gov;
         struct StepPaceGuard {
             PowerGovernor & g;
             const bool & ok;

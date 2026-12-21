@@ -22,6 +22,7 @@ import '../bench/context_bench_sheet.dart';
 import '../browser/browser_use_sheet.dart';
 import '../docs/document_studio_sheet.dart';
 import '../image/image_studio_sheet.dart';
+import '../models/app_update_sheet.dart';
 import '../models/engine_sheet.dart';
 import '../models/handoff_sheet.dart';
 import '../models/model_library_sheet.dart';
@@ -1974,6 +1975,22 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                               ),
                             );
                           },
+                        )
+                      : const SizedBox.shrink(),
+                ),
+                // Subtle dismissible Swiss-Monochrome update banner when a newer release exists
+                AnimatedSize(
+                  duration: QuantaMotion.fast,
+                  curve: QuantaMotion.spring,
+                  alignment: Alignment.topCenter,
+                  child: vm.showAppUpdateBanner
+                      ? AppUpdateBanner(
+                          key: const Key('chat_app_update_banner'),
+                          updateInfo: vm.appUpdateInfo!,
+                          onReview: () =>
+                              unawaited(showAppUpdateSheet(context, vm)),
+                          onDismiss: () =>
+                              unawaited(vm.dismissAppUpdateBanner()),
                         )
                       : const SizedBox.shrink(),
                 ),

@@ -2,11 +2,13 @@
 //! Zero external crates: compiles in ~2s into a single <1.5 MiB binary (~3–8 MiB RSS).
 //! Connects to Tarkh Phone (USB-C 1-Tap pairing / Wi-Fi LAN / Bluetooth), local quanta_core, or any OpenAI backend.
 
+mod benchmarks;
 mod ed25519;
 mod http;
 mod json;
 mod models;
 mod telemetry;
+mod updates;
 mod web_search;
 
 use json::Json;
@@ -66,6 +68,8 @@ struct AppConfig {
     bt_target: String,
     searxng_url: String,     // optional user-configured SearXNG instance URL (0 API key)
     auto_compact: bool,      // default true (auto-compacts conversation at 80% context window)
+    auto_bench_after_download: bool, // default true (runs short local bench after model download)
+    live_console_stats: bool,        // default true (passes --log-progress to local quanta_core)
 }
 
 fn backend_origin_key(raw_url: &str) -> String {
@@ -1077,6 +1081,111 @@ impl Drop for BundleDownloadManager {
     }
 }
 
+struct ActiveGenGuard {
+    counter: Arc<AtomicU64>,
+}
+
+impl ActiveGenGuard {
+    fn acquire(counter: &Arc<AtomicU64>) -> Self {
+        counter.fetch_add(1, Ordering::AcqRel);
+        Self {
+            counter: Arc::clone(counter),
+        }
+    }
+}
+
+impl Drop for ActiveGenGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+struct BenchmarkManager {
+    logs_dir: PathBuf,
+    running_model: Option<String>,
+    last_error: Option<String>,
+    last_completed_model: Option<String>,
+    active_child: Option<Arc<Mutex<Option<Child>>>>,
+    shutting_down: bool,
+    records: BTreeMap<String, benchmarks::ModelBenchmarkRecord>,
+}
+
+impl BenchmarkManager {
+    fn new(logs_dir: PathBuf) -> Self {
+        let records = benchmarks::load_all_benchmark_records(&logs_dir);
+        Self {
+            logs_dir,
+            running_model: None,
+            last_error: None,
+            last_completed_model: None,
+            active_child: None,
+            shutting_down: false,
+            records,
+        }
+    }
+
+    fn reload_from_disk(&mut self) {
+        let disk_records = benchmarks::load_all_benchmark_records(&self.logs_dir);
+        for (k, v) in disk_records {
+            self.records.insert(k, v);
+        }
+    }
+
+    fn kill_active(&mut self) {
+        self.shutting_down = true;
+        if let Some(slot) = self.active_child.take() {
+            if let Ok(mut g) = slot.lock() {
+                if let Some(mut ch) = g.take() {
+                    let _ = ch.kill();
+                    let _ = ch.wait();
+                }
+            }
+        }
+        self.running_model = None;
+    }
+
+    fn to_status_json(&self, auto_bench_after_download: bool) -> Json {
+        let mut rec_map: BTreeMap<String, Json> = BTreeMap::new();
+        for (k, r) in &self.records {
+            rec_map.insert(k.clone(), r.to_json());
+        }
+        Json::obj(vec![
+            ("ok", Json::Bool(true)),
+            ("logs_dir", Json::Str(self.logs_dir.to_string_lossy().into_owned())),
+            ("logs_dir_display", Json::Str(home_tilde_path(&self.logs_dir))),
+            ("auto_bench_after_download", Json::Bool(auto_bench_after_download)),
+            (
+                "running_model",
+                self.running_model
+                    .as_ref()
+                    .map(|s| Json::Str(s.clone()))
+                    .unwrap_or(Json::Null),
+            ),
+            (
+                "last_error",
+                self.last_error
+                    .as_ref()
+                    .map(|s| Json::Str(s.clone()))
+                    .unwrap_or(Json::Null),
+            ),
+            (
+                "last_completed_model",
+                self.last_completed_model
+                    .as_ref()
+                    .map(|s| Json::Str(s.clone()))
+                    .unwrap_or(Json::Null),
+            ),
+            ("records", Json::Obj(rec_map)),
+        ])
+    }
+}
+
+impl Drop for BenchmarkManager {
+    fn drop(&mut self) {
+        self.kill_active();
+    }
+}
+
 struct AppState {
     cfg: Mutex<AppConfig>,
     api_auth_token: Option<String>,
@@ -1093,6 +1202,9 @@ struct AppState {
     vision_downloads_in_flight: Arc<Mutex<HashSet<String>>>,
     vision_download_status: Arc<Mutex<HashMap<String, (String, String)>>>,
     bundle_downloads: Arc<Mutex<BundleDownloadManager>>,
+    bench_manager: Arc<Mutex<BenchmarkManager>>,
+    update_cache: Mutex<updates::UpdateCheckCache>,
+    active_generations: Arc<AtomicU64>,
     req_count: AtomicU64,
     last_ttft_ms: AtomicU64,
 }
@@ -1107,6 +1219,9 @@ impl AppState {
         }
         if let Ok(mut bdm) = self.bundle_downloads.lock() {
             bdm.kill_all_active();
+        }
+        if let Ok(mut bm) = self.bench_manager.lock() {
+            bm.kill_active();
         }
     }
     fn config_dir() -> PathBuf {
@@ -1193,6 +1308,11 @@ impl AppState {
             ("bt_target", Json::Str(cfg.bt_target)),
             ("searxng_url", Json::Str(cfg.searxng_url)),
             ("auto_compact", Json::Bool(cfg.auto_compact)),
+            (
+                "auto_bench_after_download",
+                Json::Bool(cfg.auto_bench_after_download),
+            ),
+            ("live_console_stats", Json::Bool(cfg.live_console_stats)),
         ]);
         let _ = write_private_file(&self.config_path, j.encode().as_bytes());
     }
@@ -1334,6 +1454,12 @@ impl AppState {
                 }
                 if let Some(ac) = j.get("auto_compact").and_then(|x| x.as_bool()) {
                     cfg.auto_compact = ac;
+                }
+                if let Some(ab) = j.get("auto_bench_after_download").and_then(|x| x.as_bool()) {
+                    cfg.auto_bench_after_download = ab;
+                }
+                if let Some(lc) = j.get("live_console_stats").and_then(|x| x.as_bool()) {
+                    cfg.live_console_stats = lc;
                 }
             }
         }
@@ -2664,6 +2790,7 @@ fn run_workspace_exec(workspace: &Path, cmd: &str, timeout_secs: u64) -> Result<
 }
 
 fn run_live_benchmark(state: &Arc<AppState>, max_tokens: u32) -> Result<Json, (u16, String)> {
+    let _active_gen = ActiveGenGuard::acquire(&state.active_generations);
     let cfg = state.cfg.lock().unwrap().clone();
     let parsed = http::parse_http_url(&cfg.backend_url)
         .map_err(|e| (400, e))?;
@@ -3580,6 +3707,9 @@ fn build_quanta_cli_args(
     if cfg_snap.kv_k8v4 {
         cli_args.push("--kv-k8v4".into());
     }
+    if cfg_snap.live_console_stats {
+        cli_args.push("--log-progress".into());
+    }
     let model_low = cfg_snap.quanta_model.to_ascii_lowercase();
     let is_tarkh = model_low.ends_with(".tarkh");
     let model_family = models::detect_family(&cfg_snap.quanta_model);
@@ -3704,6 +3834,387 @@ fn build_quanta_cli_args(
     }
 
     (cli_args, active_drafter, active_mmproj)
+}
+
+fn resolve_local_model_for_benchmark(
+    cfg: &AppConfig,
+    req_path: Option<&str>,
+    req_basename: Option<&str>,
+) -> Result<(PathBuf, String), (u16, String)> {
+    let (_dirs, bundles) =
+        models::scan_local_bundles(&cfg.models_dir, &cfg.workspace, &cfg.quanta_model);
+    let mut candidates: Vec<PathBuf> = bundles
+        .into_iter()
+        .map(|b| PathBuf::from(b.primary_path))
+        .collect();
+    if !cfg.quanta_model.trim().is_empty() {
+        let qp = PathBuf::from(cfg.quanta_model.trim());
+        if qp.is_file() && !candidates.iter().any(|c| c == &qp) {
+            candidates.push(qp);
+        }
+    }
+
+    if let Some(raw_p) = req_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let target_canon = fs::canonicalize(raw_p).ok();
+        let target_base = benchmarks::basename_only(raw_p);
+        for cand in &candidates {
+            if cand.to_string_lossy() == raw_p {
+                let base = benchmarks::basename_only(&cand.to_string_lossy());
+                return Ok((cand.clone(), base));
+            }
+            if let (Some(tc), Ok(cc)) = (target_canon.as_ref(), fs::canonicalize(cand)) {
+                if tc == &cc {
+                    let base = benchmarks::basename_only(&cand.to_string_lossy());
+                    return Ok((cand.clone(), base));
+                }
+            }
+        }
+        for cand in &candidates {
+            let base = benchmarks::basename_only(&cand.to_string_lossy());
+            if !target_base.is_empty() && base.eq_ignore_ascii_case(&target_base) {
+                return Ok((cand.clone(), base));
+            }
+        }
+        return Err((
+            404,
+            format!(
+                "Model path is not an installed local bundle in configured model directories: {}",
+                target_base
+            ),
+        ));
+    }
+
+    if let Some(raw_b) = req_basename.map(str::trim).filter(|s| !s.is_empty()) {
+        let want = benchmarks::basename_only(raw_b);
+        for cand in &candidates {
+            let base = benchmarks::basename_only(&cand.to_string_lossy());
+            if base.eq_ignore_ascii_case(&want) {
+                return Ok((cand.clone(), base));
+            }
+        }
+        return Err((
+            404,
+            format!("Local model bundle not found for benchmark: {}", want),
+        ));
+    }
+
+    Err((400, "Provide model_path or model_basename".into()))
+}
+
+fn trigger_model_benchmark(
+    state: Arc<AppState>,
+    req_path: Option<String>,
+    req_basename: Option<String>,
+    is_auto: bool,
+) -> Result<Json, (u16, String)> {
+    let cfg = state.cfg.lock().unwrap().clone();
+    let (model_path, model_basename) =
+        resolve_local_model_for_benchmark(&cfg, req_path.as_deref(), req_basename.as_deref())?;
+
+    if state.active_generations.load(Ordering::Acquire) > 0 {
+        return Err((
+            409,
+            "Engine is currently generating; retry benchmark when idle.".into(),
+        ));
+    }
+
+    let raw_bin = if !cfg.quanta_bin.trim().is_empty() {
+        cfg.quanta_bin.clone()
+    } else {
+        default_quanta_bin_path()
+    };
+    let validated_bin = validate_quanta_bin(&raw_bin)?;
+
+    let quanta_alive = state
+        .quanta_proc
+        .lock()
+        .map(|mut qp| is_proc_alive(&mut qp))
+        .unwrap_or(false);
+    let same_loaded_model = quanta_alive && !cfg.quanta_model.trim().is_empty() && {
+        let loaded_base = benchmarks::basename_only(&cfg.quanta_model);
+        loaded_base.eq_ignore_ascii_case(&model_basename)
+            || fs::canonicalize(&cfg.quanta_model)
+                .ok()
+                .zip(fs::canonicalize(&model_path).ok())
+                .map(|(a, b)| a == b)
+                .unwrap_or(false)
+    };
+
+    // Guard RAM headroom when a local managed quanta_core server is already resident.
+    let snap = state.telemetry.snapshot();
+    let model_bytes = infer_model_file_bytes(&model_path.to_string_lossy()).unwrap_or(0);
+    let is_tarkh_moe = model_basename.to_ascii_lowercase().ends_with(".tarkh");
+    let est_resident_mib = if model_bytes > 0 {
+        let mib = (model_bytes as f64) / (1024.0 * 1024.0);
+        if is_tarkh_moe { mib * 0.45 } else { mib }
+    } else {
+        2048.0
+    };
+    let tight_ram_with_server = quanta_alive
+        && snap.ram_avail_mib > 0
+        && (snap.ram_avail_mib as f64) < (est_resident_mib + 1536.0);
+    if tight_ram_with_server && !same_loaded_model {
+        return Err((
+            409,
+            "Not enough free RAM while local engine is running another model; stop the local engine first to benchmark this model.".into(),
+        ));
+    }
+    let use_live_server_bench = tight_ram_with_server && same_loaded_model && cfg.mode == "quanta";
+
+    let logs_dir = {
+        let mut bm = state.bench_manager.lock().unwrap();
+        if bm.shutting_down {
+            return Err((503, "server_shutting_down".into()));
+        }
+        if let Some(ref running) = bm.running_model {
+            return Err((
+                409,
+                format!("Benchmark already running for {}", running),
+            ));
+        }
+        bm.running_model = Some(model_basename.clone());
+        bm.last_error = None;
+        bm.logs_dir.clone()
+    };
+
+    let state_bg = Arc::clone(&state);
+    let logs_dir_bg = logs_dir.clone();
+    let model_path_str = model_path.to_string_lossy().into_owned();
+    let model_base_bg = model_basename.clone();
+    let (eff_threads, _duty_pct) = cfg.effective_governor();
+    let norm_pm = AppConfig::normalize_power_mode(&cfg.power_mode);
+    let kv_k8v4 = cfg.kv_k8v4;
+
+    thread::spawn(move || {
+        let run_result: Result<(benchmarks::ModelBenchmarkRecord, String), String> = if use_live_server_bench {
+            match run_live_benchmark(&state_bg, 48) {
+                Ok(j) => {
+                    let decode_tps = j
+                        .get("tok_per_sec")
+                        .and_then(|x| x.as_f64())
+                        .unwrap_or(0.0);
+                    let prefill_tps = j
+                        .get("prefill_tps")
+                        .and_then(|x| x.as_f64())
+                        .unwrap_or(0.0);
+                    let ttft_ms = j
+                        .get("ttft_ms")
+                        .and_then(|x| x.as_f64())
+                        .unwrap_or(0.0);
+                    let peak_temp_c = j
+                        .get("temp_peak_c")
+                        .and_then(|x| x.as_f64())
+                        .filter(|v| v.is_finite() && *v > 0.0);
+                    let spec_mean_len = j
+                        .get("spec_mean_len")
+                        .and_then(|x| x.as_f64())
+                        .filter(|v| v.is_finite() && *v > 0.0);
+                    let spec_mode = state_bg
+                        .quanta_proc
+                        .lock()
+                        .ok()
+                        .and_then(|qp| qp.active_spec_mode.clone())
+                        .unwrap_or_else(|| "none".to_string());
+                    let hw = state_bg.telemetry.snapshot();
+                    let device = hw
+                        .device_model
+                        .clone()
+                        .unwrap_or_else(|| hw.cpu_model.clone());
+                    if decode_tps <= 0.0 {
+                        Err("Live server benchmark returned 0 tok/s".into())
+                    } else {
+                        let rec = benchmarks::ModelBenchmarkRecord {
+                            model_basename: model_base_bg.clone(),
+                            decode_tps: round2_f64(decode_tps),
+                            prefill_tps: round2_f64(prefill_tps),
+                            ttft_ms: round1_f64(ttft_ms),
+                            peak_temp_c: peak_temp_c.map(round1_f64),
+                            spec_mode,
+                            spec_mean_len: spec_mean_len.map(round2_f64),
+                            threads: eff_threads,
+                            device,
+                            measured_at_utc: benchmarks::now_utc_iso8601(),
+                            log_file: String::new(),
+                        };
+                        let raw_log = format!(
+                            "[tarkh-desktop] live-server benchmark (shared resident RAM)\n=== TARKH_BENCH_REPORT_V2_JSON ===\n{}\n=== END_TARKH_BENCH_REPORT ===\n",
+                            j.encode()
+                        );
+                        Ok((rec, raw_log))
+                    }
+                }
+                Err((_, msg)) => Err(msg),
+            }
+        } else {
+            let companions = models::detect_companions_for_model(Path::new(&model_path_str));
+            let cli_args = benchmarks::build_short_bench_cli_args(
+                &model_path_str,
+                eff_threads,
+                &norm_pm,
+                kv_k8v4,
+                &companions,
+            );
+            let spawn_res = Command::new(&validated_bin)
+                .args(&cli_args)
+                .env("QUANTA_POWER_PROFILE", &norm_pm)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn();
+            match spawn_res {
+                Err(e) => Err(format!("failed spawning quanta_core --bench-report: {}", e)),
+                Ok(mut ch) => {
+                    let out_reader = ch.stdout.take().map(|p| spawn_capped_reader(p, 262_144));
+                    let err_reader = ch.stderr.take().map(|p| spawn_capped_reader(p, 65_536));
+                    let child_slot = Arc::new(Mutex::new(Some(ch)));
+                    {
+                        let mut bm = state_bg.bench_manager.lock().unwrap();
+                        if bm.shutting_down {
+                            if let Ok(mut g) = child_slot.lock() {
+                                if let Some(mut c) = g.take() {
+                                    let _ = c.kill();
+                                    let _ = c.wait();
+                                }
+                            }
+                        } else {
+                            bm.active_child = Some(Arc::clone(&child_slot));
+                        }
+                    }
+
+                    let deadline = Instant::now() + Duration::from_secs(180);
+                    let wait_res = loop {
+                        if signal_guard::shutdown_requested()
+                            || state_bg
+                                .bench_manager
+                                .lock()
+                                .map(|b| b.shutting_down)
+                                .unwrap_or(true)
+                        {
+                            if let Ok(mut g) = child_slot.lock() {
+                                if let Some(mut c) = g.take() {
+                                    let _ = c.kill();
+                                    let _ = c.wait();
+                                }
+                            }
+                            break Err("Benchmark interrupted by shutdown".to_string());
+                        }
+                        let step = {
+                            let mut g = child_slot.lock().unwrap();
+                            match g.as_mut() {
+                                Some(c) => match c.try_wait() {
+                                    Ok(Some(st)) => {
+                                        *g = None;
+                                        Some(Ok(st))
+                                    }
+                                    Ok(None) => None,
+                                    Err(e) => {
+                                        *g = None;
+                                        Some(Err(e.to_string()))
+                                    }
+                                },
+                                None => Some(Err("Benchmark cancelled".to_string())),
+                            }
+                        };
+                        if let Some(done) = step {
+                            break done;
+                        }
+                        if Instant::now() >= deadline {
+                            if let Ok(mut g) = child_slot.lock() {
+                                if let Some(mut c) = g.take() {
+                                    let _ = c.kill();
+                                    let _ = c.wait();
+                                }
+                            }
+                            break Err("quanta_core --bench-report timed out after 180s".to_string());
+                        }
+                        thread::sleep(Duration::from_millis(100));
+                    };
+
+                    if let Ok(mut bm) = state_bg.bench_manager.lock() {
+                        bm.active_child = None;
+                    }
+                    let stdout_s = out_reader
+                        .and_then(|h| h.join().ok())
+                        .map(|(b, _)| String::from_utf8_lossy(&b).into_owned())
+                        .unwrap_or_default();
+                    let stderr_s = err_reader
+                        .and_then(|h| h.join().ok())
+                        .map(|(b, _)| String::from_utf8_lossy(&b).into_owned())
+                        .unwrap_or_default();
+                    let mut combined = String::new();
+                    if !stdout_s.is_empty() {
+                        combined.push_str(&stdout_s);
+                    }
+                    if !stderr_s.is_empty() {
+                        if !combined.is_empty() && !combined.ends_with('\n') {
+                            combined.push('\n');
+                        }
+                        combined.push_str("--- stderr ---\n");
+                        combined.push_str(&stderr_s);
+                    }
+
+                    match wait_res {
+                        Err(e) => Err(e),
+                        Ok(st) if !st.success() => Err(if stderr_s.trim().is_empty() {
+                            format!("quanta_core --bench-report exited with {}", st)
+                        } else {
+                            tail_utf8(stderr_s.trim(), 240)
+                        }),
+                        Ok(_) => benchmarks::parse_bench_report_output(&stdout_s, &model_base_bg)
+                            .or_else(|_| benchmarks::parse_bench_report_output(&combined, &model_base_bg))
+                            .map(|rec| (rec, combined)),
+                    }
+                }
+            }
+        };
+
+        match run_result {
+            Ok((mut rec, raw_log)) => {
+                match benchmarks::save_benchmark_record(&logs_dir_bg, &mut rec, &raw_log) {
+                    Ok(_) => {
+                        if let Ok(mut bm) = state_bg.bench_manager.lock() {
+                            bm.records.insert(rec.model_basename.clone(), rec);
+                            bm.last_completed_model = Some(model_base_bg.clone());
+                            bm.last_error = None;
+                            bm.running_model = None;
+                            bm.active_child = None;
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "[tarkh-desktop] benchmark save failed ({}): {}",
+                            model_base_bg, e
+                        );
+                        if let Ok(mut bm) = state_bg.bench_manager.lock() {
+                            bm.last_error = Some(e);
+                            bm.running_model = None;
+                            bm.active_child = None;
+                        }
+                    }
+                }
+            }
+            Err(e) => {
+                if !is_auto {
+                    eprintln!(
+                        "[tarkh-desktop] benchmark failed ({}): {}",
+                        model_base_bg, e
+                    );
+                }
+                if let Ok(mut bm) = state_bg.bench_manager.lock() {
+                    bm.last_error = Some(e);
+                    bm.running_model = None;
+                    bm.active_child = None;
+                }
+            }
+        }
+    });
+
+    Ok(Json::obj(vec![
+        ("ok", Json::Bool(true)),
+        ("status", Json::Str("started".into())),
+        ("model_basename", Json::Str(model_basename)),
+        ("logs_dir", Json::Str(logs_dir.to_string_lossy().into_owned())),
+    ]))
 }
 
 fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool) {
@@ -3857,6 +4368,13 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
         }
 
         let cfg = state.cfg.lock().unwrap().clone();
+        let _active_gen_guard = if req.path.starts_with("/v1/chat/completions")
+            || req.path.starts_with("/v1/completions")
+        {
+            Some(ActiveGenGuard::acquire(&state.active_generations))
+        } else {
+            None
+        };
         state.req_count.fetch_add(1, Ordering::Relaxed);
         let is_pair_route = req.path.starts_with("/tarkh/pair/");
         // Never leak the desktop's own LAN server token upstream, and don't inject stale api_key into pairing routes
@@ -4090,6 +4608,21 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                 ("bt_log", Json::Str(bt_log)),
                 ("searxng_url", Json::Str(cfg.searxng_url)),
                 ("auto_compact", Json::Bool(cfg.auto_compact)),
+                (
+                    "auto_bench_after_download",
+                    Json::Bool(cfg.auto_bench_after_download),
+                ),
+                ("live_console_stats", Json::Bool(cfg.live_console_stats)),
+                (
+                    "benchmarks_dir",
+                    Json::Str(
+                        state
+                            .bench_manager
+                            .lock()
+                            .map(|bm| bm.logs_dir.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    ),
+                ),
                 ("desktop_version", Json::Str(env!("CARGO_PKG_VERSION").into())),
                 ("os", Json::Str(std::env::consts::OS.into())),
                 ("req_count", Json::Num(state.req_count.load(Ordering::Relaxed) as f64)),
@@ -4599,6 +5132,12 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                         }
                         if let Some(ac) = j.get("auto_compact").and_then(|x| x.as_bool()) {
                             cfg.auto_compact = ac;
+                        }
+                        if let Some(ab) = j.get("auto_bench_after_download").and_then(|x| x.as_bool()) {
+                            cfg.auto_bench_after_download = ab;
+                        }
+                        if let Some(lc) = j.get("live_console_stats").and_then(|x| x.as_bool()) {
+                            cfg.live_console_stats = lc;
                         }
                     }
                     state.save_config();
@@ -5235,6 +5774,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                     }
 
                     let bdm_arc = Arc::clone(&state.bundle_downloads);
+                    let state_bg = Arc::clone(&state);
                     let dest_bg = dest_dir.clone();
                     let models_root_bg = models_root.clone();
                     let plan_bg = plan.clone();
@@ -5446,6 +5986,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                             Ok(())
                         })();
 
+                        let mut completed_primary_for_bench = String::new();
                         if let Ok(mut bdm) = bdm_arc.lock() {
                             bdm.active_children.remove(&task_id_bg);
                             let is_shutdown = bdm.shutting_down;
@@ -5459,6 +6000,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                                         t.files_done = plan_bg.files.len();
                                         t.completed_files_bytes = completed_bytes;
                                         t.total_bytes = completed_bytes.max(t.total_bytes);
+                                        completed_primary_for_bench = installed_primary.clone();
                                         t.installed_path = installed_primary;
                                         t.installed_drafter = installed_drafter;
                                     }
@@ -5475,6 +6017,21 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                                         t.error = err_msg;
                                     }
                                 }
+                            }
+                        }
+                        if !completed_primary_for_bench.is_empty() && !signal_guard::shutdown_requested() {
+                            let auto_bench = state_bg
+                                .cfg
+                                .lock()
+                                .map(|c| c.auto_bench_after_download)
+                                .unwrap_or(false);
+                            if auto_bench {
+                                let _ = trigger_model_benchmark(
+                                    Arc::clone(&state_bg),
+                                    Some(completed_primary_for_bench),
+                                    None,
+                                    true,
+                                );
                             }
                         }
                     });
@@ -5546,6 +6103,109 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                     );
                 }
             }
+        }
+
+        ("GET", "/api/benchmarks") => {
+            let auto_bench = state
+                .cfg
+                .lock()
+                .map(|c| c.auto_bench_after_download)
+                .unwrap_or(true);
+            let payload = {
+                let mut bm = state.bench_manager.lock().unwrap();
+                bm.reload_from_disk();
+                bm.to_status_json(auto_bench)
+            };
+            let _ = http::write_json(&mut stream, 200, &payload.encode());
+        }
+
+        ("POST", "/api/benchmarks/run") => {
+            let body_s = String::from_utf8_lossy(&req.body);
+            let (req_path, req_base) = match json::parse(&body_s) {
+                Ok(j) => (
+                    j.get("model_path").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                    j.get("model_basename").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                ),
+                Err(e) => {
+                    let _ = http::write_json(
+                        &mut stream,
+                        400,
+                        &Json::obj(vec![("ok", Json::Bool(false)), ("error", Json::Str(e))]).encode(),
+                    );
+                    return;
+                }
+            };
+            match trigger_model_benchmark(Arc::clone(&state), req_path, req_base, false) {
+                Ok(res) => {
+                    let _ = http::write_json(&mut stream, 200, &res.encode());
+                }
+                Err((code, msg)) => {
+                    let _ = http::write_json(
+                        &mut stream,
+                        code,
+                        &Json::obj(vec![("ok", Json::Bool(false)), ("error", Json::Str(msg))]).encode(),
+                    );
+                }
+            }
+        }
+
+        ("POST", "/api/benchmarks/open-dir") => {
+            let dir = state.bench_manager.lock().unwrap().logs_dir.clone();
+            match benchmarks::open_directory_in_os(&dir) {
+                Ok(()) => {
+                    let _ = http::write_json(
+                        &mut stream,
+                        200,
+                        &Json::obj(vec![
+                            ("ok", Json::Bool(true)),
+                            ("path", Json::Str(dir.to_string_lossy().into_owned())),
+                        ])
+                        .encode(),
+                    );
+                }
+                Err(e) => {
+                    let _ = http::write_json(
+                        &mut stream,
+                        500,
+                        &Json::obj(vec![
+                            ("ok", Json::Bool(false)),
+                            ("path", Json::Str(dir.to_string_lossy().into_owned())),
+                            ("error", Json::Str(e)),
+                        ])
+                        .encode(),
+                    );
+                }
+            }
+        }
+
+        ("GET", "/api/update-check") => {
+            let force = req
+                .query
+                .get("force")
+                .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                .unwrap_or(false);
+            let cached = state
+                .update_cache
+                .lock()
+                .ok()
+                .and_then(|c| c.get_cached(force));
+            let res = if let Some(hit) = cached {
+                hit
+            } else {
+                let cur_ver = env!("CARGO_PKG_VERSION");
+                let fetched = match updates::fetch_github_latest_release_raw(cur_ver) {
+                    Ok(raw) => updates::parse_github_release_json(&raw, cur_ver, std::env::consts::OS)
+                        .unwrap_or_else(|e| {
+                            updates::offline_fallback_result(cur_ver, std::env::consts::OS, &e)
+                        }),
+                    Err(e) => updates::offline_fallback_result(cur_ver, std::env::consts::OS, &e),
+                };
+                if let Ok(mut cache) = state.update_cache.lock() {
+                    cache.store(fetched.clone());
+                }
+                fetched
+            };
+            let _ = http::write_json(&mut stream, 200, &res.to_json().encode());
         }
 
         ("POST", "/api/web-search") => {
@@ -6498,6 +7158,8 @@ fn run_self_test() -> Result<(), String> {
         bt_target: "auto".into(),
         searxng_url: String::new(),
         auto_compact: true,
+        auto_bench_after_download: true,
+        live_console_stats: true,
     };
     let state = Arc::new(AppState {
         cfg: Mutex::new(cfg),
@@ -6515,6 +7177,9 @@ fn run_self_test() -> Result<(), String> {
         vision_downloads_in_flight: Arc::new(Mutex::new(HashSet::new())),
         vision_download_status: Arc::new(Mutex::new(HashMap::new())),
         bundle_downloads: Arc::new(Mutex::new(BundleDownloadManager::new())),
+        bench_manager: Arc::new(Mutex::new(BenchmarkManager::new(tmp_ws.join("benchmarks")))),
+        update_cache: Mutex::new(updates::UpdateCheckCache::default()),
+        active_generations: Arc::new(AtomicU64::new(0)),
         req_count: AtomicU64::new(0),
         last_ttft_ms: AtomicU64::new(0),
     });
@@ -7138,6 +7803,8 @@ fn main() {
         bt_target: "auto".into(),
         searxng_url: String::new(),
         auto_compact: true,
+        auto_bench_after_download: true,
+        live_console_stats: true,
     };
     let cfg = AppState::load_saved_config(base_cfg, &config_path, explicit_backend, explicit_ws);
     if !cfg.workspace.is_dir() {
@@ -7170,6 +7837,9 @@ fn main() {
         vision_downloads_in_flight: Arc::new(Mutex::new(HashSet::new())),
         vision_download_status: Arc::new(Mutex::new(HashMap::new())),
         bundle_downloads: Arc::new(Mutex::new(BundleDownloadManager::new())),
+        bench_manager: Arc::new(Mutex::new(BenchmarkManager::new(benchmarks::benchmarks_dir()))),
+        update_cache: Mutex::new(updates::UpdateCheckCache::default()),
+        active_generations: Arc::new(AtomicU64::new(0)),
         req_count: AtomicU64::new(0),
         last_ttft_ms: AtomicU64::new(0),
     });
@@ -7267,6 +7937,8 @@ mod tests {
             bt_target: "auto".into(),
             searxng_url: String::new(),
             auto_compact: true,
+            auto_bench_after_download: true,
+            live_console_stats: true,
         }
     }
 
@@ -7366,6 +8038,9 @@ mod tests {
             vision_downloads_in_flight: Arc::new(Mutex::new(HashSet::new())),
             vision_download_status: Arc::new(Mutex::new(HashMap::new())),
             bundle_downloads: Arc::new(Mutex::new(BundleDownloadManager::new())),
+            bench_manager: Arc::new(Mutex::new(BenchmarkManager::new(tmp_dir.join("benchmarks")))),
+            update_cache: Mutex::new(updates::UpdateCheckCache::default()),
+            active_generations: Arc::new(AtomicU64::new(0)),
             req_count: AtomicU64::new(0),
             last_ttft_ms: AtomicU64::new(0),
         });
@@ -9399,6 +10074,178 @@ mod tests {
             assert_eq!(saved.quanta_threads, 4);
             assert_eq!(saved.power_mode, "sweetspot");
             assert_eq!(saved.cpu_cap_pct, 85);
+
+            let _ = fs::remove_dir_all(&tmp);
+        }
+    }
+
+    #[test]
+    fn build_quanta_cli_args_injects_log_progress_when_enabled() {
+        let mut cfg = sample_cfg();
+        cfg.quanta_model = "/tmp/Qwen4-35B-A3B-Tarkh-v2.tarkh".into();
+        let budget = compute_kv_ram_budget(16384, &cfg.quanta_model, true, 0, false);
+        let comps = models::AutoCompanions::default();
+
+        cfg.live_console_stats = true;
+        let (args_on, _, _) =
+            build_quanta_cli_args(&cfg, 18081, 8, 8192, "/tmp/kv", &budget, 85, &comps);
+        assert!(args_on.iter().any(|a| a == "--log-progress"));
+
+        cfg.live_console_stats = false;
+        let (args_off, _, _) =
+            build_quanta_cli_args(&cfg, 18081, 8, 8192, "/tmp/kv", &budget, 85, &comps);
+        assert!(!args_off.iter().any(|a| a == "--log-progress"));
+    }
+
+    #[test]
+    fn benchmarks_endpoints_config_and_update_check_end_to_end() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let tmp = env::temp_dir().join(format!(
+                "tarkh_bench_api_test_{}_{}",
+                std::process::id(),
+                now_epoch_ms()
+            ));
+            let _ = fs::remove_dir_all(&tmp);
+            let models_dir = tmp.join("models");
+            fs::create_dir_all(&models_dir).unwrap();
+            let model_file = models_dir.join("MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh");
+            fs::write(&model_file, vec![0u8; 2048]).unwrap();
+
+            let mock_bin = tmp.join("quanta_core_mock_bench");
+            let mock_script = r#"#!/usr/bin/env sh
+cat <<'EOF'
+[quanta_core] mock bench run
+=== TARKH_BENCH_REPORT_V2_JSON ===
+{
+  "schema_version": "tarkh-bench-report-v2",
+  "device": "Test Workstation",
+  "model_basename": "MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh",
+  "threads": 6,
+  "prefill_tps": 92.4,
+  "decode_tps": 14.85,
+  "ttft_ms": 245.2,
+  "spec_mode": "EAGLE-3",
+  "spec_mean_len": 2.41,
+  "temp_peak_c": 66.5
+}
+=== END_TARKH_BENCH_REPORT ===
+EOF
+"#;
+            fs::write(&mock_bin, mock_script).unwrap();
+            fs::set_permissions(&mock_bin, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let mut cfg = sample_cfg();
+            cfg.mode = "quanta".into();
+            cfg.workspace = tmp.clone();
+            cfg.models_dir = models_dir.to_string_lossy().into_owned();
+            cfg.quanta_bin = mock_bin.to_string_lossy().into_owned();
+            let (port, state) = spawn_test_desktop_server(cfg, None, &tmp);
+            let sess = state.session_token.clone();
+
+            // Unauthenticated /api/benchmarks & /api/update-check must return 401
+            let (c_u1, _, _) = self_test_request(port, "GET", "/api/benchmarks", "", &[]).unwrap();
+            assert_eq!(c_u1, 401);
+            let (c_u2, _, _) = self_test_request(port, "GET", "/api/update-check", "", &[]).unwrap();
+            assert_eq!(c_u2, 401);
+
+            // Persist auto_bench_after_download + live_console_stats via POST /api/config
+            let (c_cfg, _) = self_test_post_session(
+                port,
+                "/api/config",
+                r#"{"auto_bench_after_download":false,"live_console_stats":false}"#,
+                &sess,
+            )
+            .unwrap();
+            assert_eq!(c_cfg, 200);
+            let (c_st, st_body) = self_test_get_session(port, "/api/status", &sess).unwrap();
+            assert_eq!(c_st, 200);
+            let st_j = json::parse(&st_body).unwrap();
+            assert_eq!(
+                st_j.get("auto_bench_after_download").and_then(|x| x.as_bool()),
+                Some(false)
+            );
+            assert_eq!(
+                st_j.get("live_console_stats").and_then(|x| x.as_bool()),
+                Some(false)
+            );
+
+            // Busy generation guard returns 409
+            state.active_generations.fetch_add(1, Ordering::AcqRel);
+            let run_payload = format!(
+                r#"{{"model_path":"{}"}}"#,
+                model_file.to_string_lossy().replace('\\', "\\\\")
+            );
+            let (c_busy, _) =
+                self_test_post_session(port, "/api/benchmarks/run", &run_payload, &sess).unwrap();
+            assert_eq!(c_busy, 409);
+            state.active_generations.fetch_sub(1, Ordering::AcqRel);
+
+            // Start real background benchmark against mock quanta_core
+            let (c_run, run_body) =
+                self_test_post_session(port, "/api/benchmarks/run", &run_payload, &sess).unwrap();
+            assert_eq!(c_run, 200, "unexpected body: {}", run_body);
+
+            // Poll GET /api/benchmarks until persisted record appears
+            let mut found = false;
+            for _ in 0..40 {
+                thread::sleep(Duration::from_millis(50));
+                let (cb, b_body) = self_test_get_session(port, "/api/benchmarks", &sess).unwrap();
+                assert_eq!(cb, 200);
+                let bj = json::parse(&b_body).unwrap();
+                if let Some(rec) = bj
+                    .get("records")
+                    .and_then(|r| r.get("MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh"))
+                {
+                    assert_eq!(rec.get("decode_tps").and_then(|x| x.as_f64()), Some(14.85));
+                    assert_eq!(rec.get("peak_temp_c").and_then(|x| x.as_f64()), Some(66.5));
+                    assert_eq!(rec.get("spec_mode").and_then(|x| x.as_str()), Some("EAGLE-3"));
+                    let lf = rec.get("log_file").and_then(|x| x.as_str()).unwrap_or("");
+                    assert!(Path::new(lf).is_file(), "raw .log file must exist on disk");
+                    found = true;
+                    break;
+                }
+            }
+            assert!(found, "benchmark record was not saved within timeout");
+
+            // Pre-populate update cache to verify GET /api/update-check offline-deterministically
+            {
+                let sample_rel = r#"{"tag_name":"v2.9.0","name":"Tarkh v2.9.0","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.9.0","body":"Fast updates"}"#;
+                let parsed = updates::parse_github_release_json(
+                    sample_rel,
+                    env!("CARGO_PKG_VERSION"),
+                    std::env::consts::OS,
+                )
+                .unwrap();
+                state.update_cache.lock().unwrap().store(parsed);
+            }
+            let (c_upd, upd_body) =
+                self_test_get_session(port, "/api/update-check", &sess).unwrap();
+            assert_eq!(c_upd, 200);
+            let uj = json::parse(&upd_body).unwrap();
+            assert_eq!(uj.get("update_available").and_then(|x| x.as_bool()), Some(true));
+            assert_eq!(uj.get("latest_tag").and_then(|x| x.as_str()), Some("v2.9.0"));
+            assert_eq!(uj.get("cached").and_then(|x| x.as_bool()), Some(true));
+            assert!(uj
+                .get("update_command")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .contains("v2.9.0"));
+
+            // Verify new UI markers in embedded INDEX_HTML
+            for marker in [
+                "id=\"topVersionPill\"",
+                "id=\"updateModal\"",
+                "id=\"openReleaseGithubBtn\"",
+                "id=\"benchLogsBar\"",
+                "id=\"cfgAutoBenchAfterDl\"",
+                "id=\"cfgLiveConsoleStats\"",
+                "/api/benchmarks",
+                "/api/update-check",
+            ] {
+                assert!(INDEX_HTML.contains(marker), "missing UI marker: {}", marker);
+            }
 
             let _ = fs::remove_dir_all(&tmp);
         }

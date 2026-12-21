@@ -39,11 +39,13 @@ class MainActivity : FlutterActivity() {
     private val strings get() = runtime.strings
     private val worker get() = runtime.worker
     private val imageWorker get() = runtime.imageWorker
+    private val updateWorker get() = runtime.updateWorker
     private val library get() = runtime.library
     private val engine get() = runtime.engine
     private val imageEngine get() = runtime.imageEngine
     private val bridge get() = runtime.bridge
     private val peerClient get() = runtime.peerClient
+    private val updateInstaller get() = runtime.updateInstaller
     private val cancelled = AtomicBoolean()
     private val pendingDownloadResult = AtomicReference<MethodChannel.Result?>(null)
     private var activeModelId: String?
@@ -511,6 +513,38 @@ class MainActivity : FlutterActivity() {
                         false
                     }
                     result.success(opened)
+                }
+                "getAppVersion" -> {
+                    result.success(updateInstaller.getAppVersion())
+                }
+                "getUpdateDownloadState" -> {
+                    result.success(updateInstaller.getDownloadState())
+                }
+                "cancelUpdateDownload" -> {
+                    result.success(updateInstaller.cancelDownload())
+                }
+                "downloadAndInstallUpdate" -> {
+                    val apkUrl = call.argument<String>("apkUrl")?.trim().orEmpty()
+                    val fileName = call.argument<String>("fileName")?.trim()
+                    val expectedSha256 = call.argument<String>("expectedSha256")?.trim()
+                    updateWorker.execute {
+                        val outcome = updateInstaller.downloadAndInstallUpdate(
+                            apkUrl = apkUrl,
+                            fileName = fileName,
+                            expectedSha256 = expectedSha256,
+                        ) { event ->
+                            runOnUiThread {
+                                if (::channel.isInitialized && !isDestroyed) {
+                                    channel.invokeMethod("updateDownloadProgress", event)
+                                }
+                            }
+                        }
+                        runOnUiThread {
+                            if (!isDestroyed) {
+                                runCatching { result.success(outcome) }
+                            }
+                        }
+                    }
                 }
                 "openInAppBrowser" -> {
                     val url = call.argument<String>("url")?.trim().orEmpty()
@@ -1528,11 +1562,13 @@ class MainActivity : FlutterActivity() {
             val strings = NativeStrings()
             val worker = Executors.newSingleThreadExecutor()
             val imageWorker = Executors.newSingleThreadExecutor()
+            val updateWorker = Executors.newSingleThreadExecutor()
             val library = ModelLibrary(appContext, strings)
             val engine = EngineProcess(appContext, strings)
             val imageEngine = ImageEngineProcess(appContext, library, strings)
             val bridge = RemoteBridge(appContext, strings)
             val peerClient = PeerClientBridge(appContext, strings)
+            val updateInstaller = AppUpdateInstaller(appContext, strings)
             @Volatile var activeModelId: String? = null
             @Volatile var activeModelName: String = ""
         }

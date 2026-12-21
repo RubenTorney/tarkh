@@ -2528,6 +2528,50 @@ int main() {
         std::printf("  [43] TARKH-VQ v1 (tvq2/tvq2p5/tvq3/tvq4) 0-ULP SIMD vs Scalar Parity PASS (B=1,5)\n");
     }
 
+    // 44) Live Console tok/s Progress Formatting & Interval Gating (--log-progress / --log-progress-ms)
+    {
+        assert(qc::clamp_live_progress_ms(50) == 200);
+        assert(qc::clamp_live_progress_ms(200) == 200);
+        assert(qc::clamp_live_progress_ms(1000) == 1000);
+        assert(qc::clamp_live_progress_ms(99999) == 30000);
+
+        const std::string pre = qc::ChatLiveProgress::format_prefill_line(512, 128, 1920.0);
+        assert(pre == "[chat:live] prompt=512 (cache=128) pp=200.0 tok/s (1920 ms) | generating...");
+
+        const std::string pre_cached = qc::ChatLiveProgress::format_prefill_line(256, 256, 4.0);
+        assert(pre_cached == "[chat:live] prompt=256 (cache=256) pp=0.0 tok/s (4 ms) | generating...");
+
+        qc::ChatLiveProgress prog;
+        prog.reset(false, 500);
+        std::string line;
+        assert(!prog.maybe_format_decode(10, 1000.0, 0, 0, 68.5, line));
+
+        prog.reset(true, 1000);
+        assert(!prog.should_emit(999.0));
+        assert(!prog.maybe_format_decode(10, 999.0, 0, 0, 68.5, line));
+
+        assert(prog.should_emit(1000.0));
+        assert(prog.maybe_format_decode(12, 1000.0, 6, 4, 71.2, line));
+        assert(line == "[chat:live] gen=12 tok | avg=12.00 tok/s | cur=12.00 tok/s | spec=2.50 tok/step | 1.0s | temp=71.2C");
+
+        // Must suppress until another 1000ms elapses
+        assert(!prog.should_emit(1999.0));
+        assert(!prog.maybe_format_decode(20, 1999.0, 10, 8, -1.0, line));
+
+        // Second interval without thermal sensor omits temp field and computes windowed cur tok/s
+        assert(prog.maybe_format_decode(28, 2000.0, 12, 8, -1.0, line));
+        assert(line == "[chat:live] gen=28 tok | avg=14.00 tok/s | cur=16.00 tok/s | spec=2.50 tok/step | 2.0s");
+
+        // Non-speculative fallback prints spec=1.00 tok/step
+        qc::ChatLiveProgress prog_nospec;
+        prog_nospec.reset(true, 50); // clamps to 200ms
+        assert(prog_nospec.interval_ms == 200);
+        assert(prog_nospec.maybe_format_decode(4, 250.0, 0, 0, 0.0, line));
+        assert(line == "[chat:live] gen=4 tok | avg=16.00 tok/s | cur=16.00 tok/s | spec=1.00 tok/step | 0.2s");
+
+        std::printf("  [44] Live Console tok/s Progress (--log-progress / --log-progress-ms) PASS\n");
+    }
+
     std::printf("ALL QUANTA_CORE KERNEL & PARSER UNIT TESTS PASSED!\n");
     return 0;
 }

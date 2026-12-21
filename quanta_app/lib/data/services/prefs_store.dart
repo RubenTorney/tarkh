@@ -54,6 +54,7 @@ class PrefsStore {
   static const _kExpertMode = 'quanta.expertMode';
   static const _kLanguage = 'quanta.language';
   static const _kTheme = 'quanta.theme';
+  static const _kDismissedUpdateVersion = 'quanta.dismissedUpdateVersion';
 
   Future<ChatSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -287,6 +288,30 @@ class PrefsStore {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_kModelLastUsedMs, jsonEncode(lastUsed));
+    } catch (_) {}
+  }
+
+  Future<String?> loadDismissedUpdateVersion() async {
+    if (runtimeType != PrefsStore) return null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final v = prefs.getString(_kDismissedUpdateVersion)?.trim();
+      return (v == null || v.isEmpty) ? null : v;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveDismissedUpdateVersion(String? version) async {
+    if (runtimeType != PrefsStore) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final trimmed = version?.trim();
+      if (trimmed == null || trimmed.isEmpty) {
+        await prefs.remove(_kDismissedUpdateVersion);
+      } else {
+        await prefs.setString(_kDismissedUpdateVersion, trimmed);
+      }
     } catch (_) {}
   }
 }

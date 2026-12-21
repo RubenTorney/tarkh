@@ -93,6 +93,56 @@
   .top-left { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; }
   .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; letter-spacing: -0.02em; font-size: 13.5px; flex-shrink: 0; }
   .brand-icon { width: 22px; height: 22px; border-radius: 5px; display: block; flex-shrink: 0; }
+  .version-pill {
+    display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px;
+    border-radius: 999px; border: 1px solid var(--border); background: var(--surface-muted);
+    color: var(--muted); font-family: var(--mono); font-size: 12px; font-weight: 500;
+    cursor: pointer; white-space: nowrap; flex-shrink: 0;
+    transition: border-color 0.12s, background-color 0.12s, color 0.12s;
+  }
+  .version-pill:hover { border-color: var(--ink); color: var(--ink); }
+  .version-pill.has-update {
+    color: var(--ok); background: var(--ok-bg);
+    border-color: color-mix(in srgb, var(--ok) 45%, transparent); font-weight: 600;
+  }
+  .version-pill.has-update:hover {
+    border-color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 18%, var(--surface));
+  }
+  .bench-measured-pill {
+    font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 600;
+    color: var(--ok); background: var(--ok-bg);
+    border: 1px solid color-mix(in srgb, var(--ok) 38%, transparent);
+    border-radius: 5px; padding: 2px 7px; white-space: nowrap; flex-shrink: 0; line-height: 1.3;
+  }
+  .bench-measured-pill.running {
+    color: var(--muted); background: var(--surface-muted); border-color: var(--border);
+  }
+  .bench-logs-bar {
+    display: flex; flex-direction: column; gap: 7px; padding: 9px 11px;
+    border: 1px solid var(--border); border-radius: 9px; background: var(--surface-muted);
+  }
+  .bench-logs-top {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .bench-logs-path {
+    font-family: var(--mono); font-size: 12px; color: var(--ink-2);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+  }
+  .update-notes-box {
+    background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.5;
+    color: var(--ink-2); white-space: pre-wrap; word-break: break-word;
+    max-height: 220px; overflow-y: auto;
+  }
+  .update-cmd-row {
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--code-bg);
+  }
+  .update-cmd-code {
+    flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; color: var(--ink);
+    overflow-x: auto; white-space: nowrap; user-select: all;
+  }
   .btn.side-toggle-btn { display: none; padding: 4px 7px; font-size: 13px; line-height: 1; }
   .ico-sm { width: 14px; height: 14px; display: block; flex-shrink: 0; }
   .ico-xs { width: 12px; height: 12px; display: block; flex-shrink: 0; }
@@ -1120,6 +1170,7 @@
         <img src="/favicon.svg?v=140" width="22" height="22" alt="Tarkh" class="brand-icon" />
         <span class="brand-name">Tarkh Desktop</span>
       </div>
+      <button type="button" class="version-pill" id="topVersionPill" title="Check for Tarkh Desktop updates">v2.2.2</button>
       <button type="button" class="model-pill" id="modelBadge" title="Open Model Gallery (Ctrl+K)" data-i18n-title="Open Model Gallery">
         <span class="dot" id="topDot"></span>
         <span class="model-pill-name" id="modelBadgeName">auto</span>
@@ -1246,11 +1297,14 @@
         <button type="button" class="btn sm" id="spShareBenchBtn" style="flex:1" data-i18n="Share Benchmark (GitHub)">Share Benchmark (GitHub)</button>
         <button type="button" class="btn sm" id="spReportBugBtn" style="flex:1" data-i18n="Report Bug (GitHub)">Report Bug (GitHub)</button>
       </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+        <button type="button" class="btn sm" id="spCheckUpdatesBtn" style="flex:1">Check for updates</button>
+      </div>
     </div>
 
     <div class="sp-foot">
       <span id="spGatewayUrl" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">127.0.0.1:4173/v1</span>
-      <span style="flex-shrink:0">v2.2.0 · Rust</span>
+      <span id="spVersionLabel" style="flex-shrink:0">v2.2.2 · Rust</span>
     </div>
   </div>
 
@@ -1266,8 +1320,10 @@
       </div>
       <div class="cockpit-actions">
         <button type="button" class="btn xs" id="ckBenchBtn"><span class="btn-lbl" data-i18n="Bench">Bench</span></button>
+        <button type="button" class="btn xs" id="ckOpenBenchDirBtn" title="Open local benchmark logs folder">Bench Logs</button>
         <button type="button" class="btn xs" id="ckShareBenchBtn" title="Partager mon benchmark (GitHub)" data-i18n-title="Share Benchmark (GitHub)" data-i18n="Share Benchmark (GitHub)">Share Benchmark (GitHub)</button>
         <button type="button" class="btn xs" id="ckReportBugBtn" title="Signaler un bug (GitHub)" data-i18n-title="Report Bug (GitHub)" data-i18n="Report Bug (GitHub)">Report Bug (GitHub)</button>
+        <button type="button" class="btn xs" id="ckUpdatesBtn" title="Check for Tarkh Desktop updates">Check for updates</button>
         <button type="button" class="btn xs" id="ckLogsBtn" data-i18n="Logs">Logs</button>
         <button type="button" class="btn xs" id="ckConsoleBtn" data-i18n="Console">Console</button>
         <button type="button" class="btn xs" id="ckCloseBtn" title="Close" data-i18n-title="Close">×</button>
@@ -1742,18 +1798,24 @@
               <span class="tag" id="cfgCpuCapLabel">85%</span>
             </div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-              <div class="expert-only" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-                <label class="toggle-lbl"><input type="checkbox" id="cfgKvK8v4" checked /> <span>KV K8V4</span></label>
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2)">
-                  <span data-i18n="Codec">Codec</span>
-                  <select class="input" id="cfgCodec" style="width:auto;padding:3px 7px;font-size:12px">
-                    <option value="full">full</option>
-                    <option value="latin">latin</option>
-                    <option value="cjk">cjk</option>
-                    <option value="cyrillic">cyrillic</option>
-                    <option value="arabic">arabic</option>
-                  </select>
+              <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+                <label class="toggle-lbl" title="Stream live periodic tok/s progress lines to console stderr and Engine Logs (--log-progress)">
+                  <input type="checkbox" id="cfgLiveConsoleStats" checked />
+                  <span>Live console <code>tok/s</code> (<code>--log-progress</code>)</span>
                 </label>
+                <span class="expert-only" style="display:inline-flex;align-items:center;gap:12px;flex-wrap:wrap">
+                  <label class="toggle-lbl"><input type="checkbox" id="cfgKvK8v4" checked /> <span>KV K8V4</span></label>
+                  <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2)">
+                    <span data-i18n="Codec">Codec</span>
+                    <select class="input" id="cfgCodec" style="width:auto;padding:3px 7px;font-size:12px">
+                      <option value="full">full</option>
+                      <option value="latin">latin</option>
+                      <option value="cjk">cjk</option>
+                      <option value="cyrillic">cyrillic</option>
+                      <option value="arabic">arabic</option>
+                    </select>
+                  </label>
+                </span>
               </div>
               <div style="display:flex;gap:6px">
                 <button type="button" class="btn sm primary" id="quantaStartBtn" data-i18n="Start Local Engine">Start Local Engine</button>
@@ -1809,6 +1871,26 @@
             <button type="button" class="tier-filter-pill" data-tier-filter="tarkh" data-i18n="⚡ Tarkh">⚡ Tarkh</button>
             <button type="button" class="tier-filter-pill" data-tier-filter="gguf" data-i18n="GGUF">GGUF</button>
             <button type="button" class="tier-filter-pill" data-tier-filter="installed" data-i18n="Installed">Installed</button>
+          </div>
+        </div>
+        <div class="bench-logs-bar" id="benchLogsBar">
+          <div class="bench-logs-top">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;flex-wrap:wrap">
+              <span style="font-size:12px;font-weight:600;color:var(--ink)">Benchmark Logs</span>
+              <span class="bench-logs-path" id="benchLogsPath">~/.local/share/tarkh/benchmarks</span>
+              <span class="bench-measured-pill running" id="benchRunningTag" style="display:none"></span>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+              <button type="button" class="btn xs" id="openBenchLogsDirBtn">Open Logs Folder</button>
+              <button type="button" class="btn xs" id="copyBenchLogsPathBtn">Copy Path</button>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <label class="toggle-lbl">
+              <input type="checkbox" id="cfgAutoBenchAfterDl" checked />
+              <span>Auto-bench after download</span>
+            </label>
+            <span style="font-size:12px;color:var(--muted)">Saves per-model .json receipts and raw quanta_core --bench-report .log files locally.</span>
           </div>
         </div>
         <div id="scannedDirsInfo" style="font-family:var(--mono);font-size:12px;color:var(--muted)"></div>
@@ -2010,6 +2092,45 @@
     </div>
     <div class="modal-body" style="flex:1;min-height:220px;overflow:auto;padding:16px">
       <div id="webReaderBody" style="font-size:13.5px;line-height:1.65;color:var(--ink);white-space:pre-wrap"></div>
+    </div>
+  </div>
+</div>
+
+<!-- In-App Update Checker Modal -->
+<div class="modal-bg" id="updateModal" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle">
+  <div class="modal" style="max-width:560px">
+    <div class="modal-hdr">
+      <div style="min-width:0">
+        <div style="font-weight:700;font-size:14.5px" id="updateModalTitle">Tarkh Desktop Updates</div>
+        <div style="font-family:var(--mono);font-size:12px;color:var(--muted);margin-top:2px" id="updateModalSub">GitHub Releases (RubenTorney/tarkh)</div>
+      </div>
+      <button type="button" class="btn sm" id="updateCloseBtn" data-i18n="Close">Close</button>
+    </div>
+    <div class="modal-body" style="gap:11px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 11px;border-radius:8px;border:1px solid var(--border);background:var(--surface-muted)">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="tag" id="updateCurrentVerTag">Current: v2.2.2</span>
+          <span style="color:var(--muted);font-family:var(--mono)">-></span>
+          <span class="tag" id="updateLatestVerTag">Latest: checking...</span>
+        </div>
+        <span style="font-family:var(--mono);font-size:12px;color:var(--muted)" id="updatePublishedTag"></span>
+      </div>
+      <div id="updateStatusBanner" style="font-size:12.5px;color:var(--ink-2);line-height:1.45">Checking GitHub Releases...</div>
+      <div id="updateNotesWrap" style="display:none;flex-direction:column;gap:5px">
+        <span style="font-size:12px;font-weight:600;color:var(--ink)" id="updateReleaseTitle">Release Notes</span>
+        <div class="update-notes-box" id="updateNotesBox"></div>
+      </div>
+      <div id="updateCmdWrap" style="display:flex;flex-direction:column;gap:5px">
+        <span style="font-size:12px;font-weight:600;color:var(--ink)">1-Line Update Command</span>
+        <div class="update-cmd-row">
+          <code class="update-cmd-code" id="updateCmdCode">curl -fsSL https://github.com/RubenTorney/tarkh/releases/latest/download/install-linux.sh | bash</code>
+          <button type="button" class="btn xs primary" id="copyUpdateCmdBtn">Copy Update Command</button>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px">
+        <button type="button" class="btn sm" id="updateCheckAgainBtn">Check Again</button>
+        <button type="button" class="btn sm primary" id="openReleaseGithubBtn">Open Release on GitHub</button>
+      </div>
     </div>
   </div>
 </div>
@@ -2318,6 +2439,18 @@ const state = {
   },
   lastExec: null,
   previewSource: null, // {kind: 'code'|'tab', lang, code, path}
+  benchmarks: {
+    logs_dir: '',
+    logs_dir_display: '',
+    auto_bench_after_download: true,
+    running_model: null,
+    last_error: null,
+    last_completed_model: null,
+    records: {},
+    pollTimer: null,
+  },
+  updateInfo: null,
+  updateChecking: false,
   pendingDiff: null,   // {tabPath, proposed}
   bundles: [],
   catalog: [],
@@ -2424,7 +2557,7 @@ function toast(msg, actionOpts) {
 }
 
 // Accessible Modal Focus Management & Keyboard Focus Trap
-const MODAL_ORDER = ['confirmModal', 'pairModal', 'apiAuthModal', 'cmdPaletteModal', 'sttConsentModal', 'diffModal', 'serverModal'];
+const MODAL_ORDER = ['confirmModal', 'updateModal', 'pairModal', 'apiAuthModal', 'cmdPaletteModal', 'sttConsentModal', 'diffModal', 'serverModal'];
 function getTopmostOpenModal() {
   for (const id of MODAL_ORDER) {
     const el = $(id);
@@ -3536,6 +3669,15 @@ async function refreshStatus() {
     $('footMode').textContent = `${mName} · ${stateLabels[cs]}`;
     $('topBackendLabel').textContent = `${mName} · ${stateLabels[cs]}`;
     if ($('spGatewayUrl')) $('spGatewayUrl').textContent = s.gateway_url || 'http://127.0.0.1:4173/v1';
+    if ($('spVersionLabel') && s.desktop_version) $('spVersionLabel').textContent = `v${s.desktop_version} · Rust`;
+    if (typeof s.auto_bench_after_download === 'boolean' && $('cfgAutoBenchAfterDl')) {
+      $('cfgAutoBenchAfterDl').checked = s.auto_bench_after_download;
+    }
+    if (typeof s.benchmarks_dir === 'string' && s.benchmarks_dir && !state.benchmarks.logs_dir) {
+      state.benchmarks.logs_dir = s.benchmarks_dir;
+      renderBenchmarkLogsBar();
+    }
+    renderUpdatePill();
     $('footStats').textContent = `${s.req_count || 0} req`;
 
     updateModelBadge(s);
@@ -6348,7 +6490,7 @@ function setModalTab(tab) {
   $('modalTabConn').style.display = tab === 'conn' ? 'flex' : 'none';
   $('modalTabBundles').style.display = tab === 'bundles' ? 'flex' : 'none';
   $('modalTabIde').style.display = tab === 'ide' ? 'flex' : 'none';
-  if (tab === 'bundles') loadLocalBundles();
+  if (tab === 'bundles') { loadLocalBundles(); loadBenchmarks(false); }
   if (tab === 'ide') renderIdeSnippet();
 }
 $('modalTabSeg').onclick = e => {
@@ -6589,6 +6731,8 @@ function openServerModal() {
     $('cfgRamReserve').value = s.ram_reserve_mib || 0;
     $('cfgCpuCap').value = s.cpu_cap_pct || 85;
     $('cfgKvK8v4').checked = s.kv_k8v4 !== false;
+    if ($('cfgLiveConsoleStats')) $('cfgLiveConsoleStats').checked = s.live_console_stats !== false;
+    if ($('cfgAutoBenchAfterDl')) $('cfgAutoBenchAfterDl').checked = s.auto_bench_after_download !== false;
     $('cfgCodec').value = s.codec || 'full';
     $('cfgModelsDir').value = s.models_dir || '';
     $('cfgUsbAutoReconnect').checked = s.usb_auto_reconnect !== false;
@@ -6658,6 +6802,8 @@ async function saveConfig(opts = {}) {
     cpu_cap_pct: Number($('cfgCpuCap').value) || 85,
     ram_reserve_mib: Number($('cfgRamReserve').value) || 0,
     kv_k8v4: $('cfgKvK8v4').checked,
+    live_console_stats: $('cfgLiveConsoleStats') ? Boolean($('cfgLiveConsoleStats').checked) : true,
+    auto_bench_after_download: $('cfgAutoBenchAfterDl') ? Boolean($('cfgAutoBenchAfterDl').checked) : true,
     codec: $('cfgCodec').value || 'full',
     models_dir: $('cfgModelsDir').value || '',
     usb_auto_reconnect: $('cfgUsbAutoReconnect').checked,
@@ -7350,6 +7496,9 @@ function buildLocalBundleCard(entry, formPrefix) {
   const visionLocalBtn = mvLocal
     ? `<button type="button" class="btn sm" data-dl-vision-url="${escapeHtml(mvLocal.url)}" data-dl-vision-fn="${escapeHtml(mvLocal.file_name)}" data-dl-vision-target="local"><span class="btn-lbl">↓ + Vision (${Math.round((mvLocal.size_gb || 0.6) * 1000)} MB)</span></button>`
     : '';
+  const benchBadgeHtml = renderModelBenchBadgeHtml(fileName, b.primary_path);
+  const benchBusy = isModelBenchmarkRunning(fileName, b.primary_path);
+  const benchBtnHtml = `<button type="button" class="btn sm${benchBusy ? ' is-loading' : ''}" data-model-bench-path="${escapeHtml(b.primary_path || '')}" data-model-bench-base="${escapeHtml(fileName || '')}" ${benchBusy ? 'disabled' : ''} title="Run short local quanta_core --bench-report and save to Benchmark Logs"><span class="btn-lbl">${benchBusy ? 'Benching...' : 'Bench'}</span></button>`;
   card.innerHTML = `
     <div class="bundle-top">
       <div style="min-width:0;flex:1">
@@ -7357,6 +7506,7 @@ function buildLocalBundleCard(entry, formPrefix) {
         <div class="bundle-sub" title="${escapeHtml(subText)}">${escapeHtml(subText)}</div>
       </div>
       <div class="bundle-top-right">
+        ${benchBadgeHtml}
         <span class="tag">${formatBytes(b.total_size_bytes)}</span>
       </div>
     </div>
@@ -7364,6 +7514,7 @@ function buildLocalBundleCard(entry, formPrefix) {
     <div class="bundle-files expert-only">${filesHtml}</div>
     <div class="bundle-actions">
       ${loadBtnHtml}
+      ${benchBtnHtml}
       ${visionLocalBtn}
       <button type="button" class="btn sm expert-only" data-bmove-open="${formId}" ${disAttr} ${manageNote}><span class="btn-lbl">${escapeHtml(tr('Move'))}</span></button>
       <button type="button" class="btn sm danger" data-bdel-open="${formId}" ${disAttr} ${manageNote}><span class="btn-lbl">${escapeHtml(tr('Delete'))}</span></button>
@@ -7465,8 +7616,13 @@ function buildCatalogModelCard(entry) {
 
   let actionHtml = '';
   let progressHtml = '';
+  const catBenchBadgeHtml = effectiveInstalledPath
+    ? renderModelBenchBadgeHtml(c.file_name || '', effectiveInstalledPath)
+    : '';
   if (effectiveInstalledPath) {
-    actionHtml = `<button type="button" class="btn sm ${isAct ? 'ok' : 'primary'} model-act-btn" data-cat-load-path="${escapeHtml(effectiveInstalledPath)}" data-cat-load-drafter="${escapeHtml(effectiveInstalledDrafter)}" data-cat-load-name="${escapeHtml(displayName)}"><span class="btn-lbl">${escapeHtml(isAct ? (tr('Active') + ' ✓') : tr('Load in Local Engine'))}</span></button><span class="tag ok">${escapeHtml(tr('Installed locally'))}</span>`;
+    const catBenchBusy = isModelBenchmarkRunning(c.file_name || '', effectiveInstalledPath);
+    const catBenchBtn = `<button type="button" class="btn sm${catBenchBusy ? ' is-loading' : ''}" data-model-bench-path="${escapeHtml(effectiveInstalledPath)}" data-model-bench-base="${escapeHtml(c.file_name || '')}" ${catBenchBusy ? 'disabled' : ''} title="Run short local quanta_core --bench-report and save to Benchmark Logs"><span class="btn-lbl">${catBenchBusy ? 'Benching...' : 'Bench'}</span></button>`;
+    actionHtml = `<button type="button" class="btn sm ${isAct ? 'ok' : 'primary'} model-act-btn" data-cat-load-path="${escapeHtml(effectiveInstalledPath)}" data-cat-load-drafter="${escapeHtml(effectiveInstalledDrafter)}" data-cat-load-name="${escapeHtml(displayName)}"><span class="btn-lbl">${escapeHtml(isAct ? (tr('Active') + ' ✓') : tr('Load in Local Engine'))}</span></button>${catBenchBtn}<span class="tag ok">${escapeHtml(tr('Installed locally'))}</span>`;
   } else if (canLocalInstall && dl && dl.status === 'downloading') {
     const dlGb = Number(dl.downloaded_bytes || 0) / 1073741824;
     const totBytes = Number(dl.total_bytes || 0);
@@ -7498,6 +7654,7 @@ function buildCatalogModelCard(entry) {
         <div class="catalog-meta" title="${escapeHtml(metaParts)}">${escapeHtml(metaParts)}</div>
       </div>
       <div class="bundle-top-right">
+        ${catBenchBadgeHtml}
         ${sizeStr ? `<span class="tag">${escapeHtml(sizeStr)}</span>` : ''}
       </div>
     </div>
@@ -7555,6 +7712,7 @@ async function refreshBundleDownloadStatus(fromPoll = false) {
     }
     if (newlyCompleted) {
       await loadLocalBundles(true);
+      loadBenchmarks(false);
     } else if (state.bundlesLoaded) {
       renderBundles();
     }
@@ -7810,6 +7968,14 @@ async function loadModelInLocalEngine(modelPath, drafterPath, label, triggerBtn)
 }
 
 $('bundleList').onclick = async e => {
+  const mb = e.target.closest('[data-model-bench-path]');
+  if (mb) {
+    const mPath = mb.dataset.modelBenchPath || '';
+    const mBase = mb.dataset.modelBenchBase || '';
+    if (!mPath && !mBase) return;
+    await runLocalModelBenchmark(mPath, mBase, mb);
+    return;
+  }
   const inst = e.target.closest('[data-install-bundle-id]');
   if (inst) {
     const id = inst.dataset.installBundleId;
@@ -8963,6 +9129,345 @@ for (const id of ['reportBugGithubBtn', 'ckReportBugBtn', 'spReportBugBtn']) {
   if ($(id)) $(id).onclick = reportBugOnGithub;
 }
 
+// ============================================================================
+// Per-Model Measured Benchmarks, Local Logs Folder & Auto-Bench
+// ============================================================================
+function normalizeModelBenchKey(fileName, primaryPath) {
+  const raw = String(fileName || '').trim() || String(primaryPath || '').trim().split(/[\\/]/).pop() || '';
+  return raw.trim();
+}
+
+function lookupModelBenchmark(fileName, primaryPath) {
+  const recs = (state.benchmarks && state.benchmarks.records) || {};
+  const key = normalizeModelBenchKey(fileName, primaryPath);
+  if (!key) return null;
+  if (recs[key]) return recs[key];
+  const low = key.toLowerCase();
+  for (const [k, v] of Object.entries(recs)) {
+    if (String(k).toLowerCase() === low) return v;
+  }
+  return null;
+}
+
+function isModelBenchmarkRunning(fileName, primaryPath) {
+  const running = state.benchmarks && state.benchmarks.running_model;
+  if (!running) return false;
+  const key = normalizeModelBenchKey(fileName, primaryPath);
+  return Boolean(key && String(running).toLowerCase() === key.toLowerCase());
+}
+
+function renderModelBenchBadgeHtml(fileName, primaryPath) {
+  if (isModelBenchmarkRunning(fileName, primaryPath)) {
+    return '<span class="bench-measured-pill running" title="Running local quanta_core --bench-report">Benchmarking...</span>';
+  }
+  const rec = lookupModelBenchmark(fileName, primaryPath);
+  if (!rec || !(Number(rec.decode_tps) > 0)) return '';
+  const tpsStr = `${Number(rec.decode_tps).toFixed(1)} tok/s`;
+  const tempVal = Number(rec.peak_temp_c);
+  const tempStr = Number.isFinite(tempVal) && tempVal > 0 ? ` · ${Math.round(tempVal)}°C` : '';
+  const tipParts = [`Decode: ${Number(rec.decode_tps).toFixed(2)} tok/s`];
+  if (Number(rec.prefill_tps) > 0) tipParts.push(`Prefill: ${Number(rec.prefill_tps).toFixed(1)} tok/s`);
+  if (Number(rec.ttft_ms) > 0) tipParts.push(`TTFT: ${Math.round(Number(rec.ttft_ms))} ms`);
+  if (rec.spec_mode && rec.spec_mode !== 'none') {
+    const sm = Number(rec.spec_mean_len);
+    tipParts.push(`Spec: ${rec.spec_mode}${Number.isFinite(sm) && sm > 0 ? ` (${sm.toFixed(2)} tok/step)` : ''}`);
+  }
+  if (Number(rec.threads) > 0) tipParts.push(`Threads: ${rec.threads}T`);
+  if (rec.measured_at_utc) tipParts.push(`Measured: ${rec.measured_at_utc}`);
+  return `<span class="bench-measured-pill" title="${escapeHtml(tipParts.join(' | '))}">${escapeHtml(tpsStr + tempStr)}</span>`;
+}
+
+function renderBenchmarkLogsBar() {
+  const bm = state.benchmarks || {};
+  const pathEl = $('benchLogsPath');
+  if (pathEl) {
+    pathEl.textContent = bm.logs_dir_display || bm.logs_dir || '~/.local/share/tarkh/benchmarks';
+    pathEl.title = bm.logs_dir || '';
+  }
+  const runEl = $('benchRunningTag');
+  if (runEl) {
+    if (bm.running_model) {
+      runEl.style.display = '';
+      runEl.textContent = `Benchmarking ${bm.running_model}...`;
+    } else {
+      runEl.style.display = 'none';
+      runEl.textContent = '';
+    }
+  }
+  if ($('cfgAutoBenchAfterDl') && typeof bm.auto_bench_after_download === 'boolean') {
+    $('cfgAutoBenchAfterDl').checked = bm.auto_bench_after_download;
+  }
+}
+
+function stopBenchPolling() {
+  if (state.benchmarks.pollTimer) {
+    clearInterval(state.benchmarks.pollTimer);
+    state.benchmarks.pollTimer = null;
+  }
+}
+
+function ensureBenchPolling() {
+  if (state.benchmarks.pollTimer) return;
+  state.benchmarks.pollTimer = setInterval(() => {
+    loadBenchmarks(true);
+  }, 1500);
+}
+
+async function loadBenchmarks(fromPoll = false) {
+  try {
+    const data = await api('/api/benchmarks');
+    if (!data || data.auth_required || data.session_required || !data.ok) return;
+    const prevRunning = state.benchmarks.running_model;
+    state.benchmarks.logs_dir = data.logs_dir || state.benchmarks.logs_dir || '';
+    state.benchmarks.logs_dir_display = data.logs_dir_display || state.benchmarks.logs_dir || '';
+    if (typeof data.auto_bench_after_download === 'boolean') {
+      state.benchmarks.auto_bench_after_download = data.auto_bench_after_download;
+    }
+    state.benchmarks.running_model = data.running_model || null;
+    state.benchmarks.last_error = data.last_error || null;
+    state.benchmarks.last_completed_model = data.last_completed_model || null;
+    state.benchmarks.records = data.records || {};
+
+    renderBenchmarkLogsBar();
+    if (state.bundlesLoaded) renderBundles();
+
+    if (state.benchmarks.running_model) {
+      ensureBenchPolling();
+    } else if (fromPoll) {
+      stopBenchPolling();
+      if (prevRunning) {
+        const rec = lookupModelBenchmark(prevRunning, '');
+        if (rec && Number(rec.decode_tps) > 0) {
+          toast(`Benchmark saved: ${prevRunning} (${Number(rec.decode_tps).toFixed(1)} tok/s)`);
+        } else if (state.benchmarks.last_error) {
+          toast(`Benchmark skipped: ${state.benchmarks.last_error}`);
+        }
+      }
+    }
+  } catch {}
+}
+
+async function runLocalModelBenchmark(modelPath, modelBase, triggerBtn) {
+  if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.classList.add('is-loading'); }
+  try {
+    const r = await api('/api/benchmarks/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model_path: modelPath, model_basename: modelBase }),
+    });
+    if (!r || r.auth_required || r.session_required) return;
+    if (r.ok) {
+      state.benchmarks.running_model = r.model_basename || modelBase || normalizeModelBenchKey(modelBase, modelPath);
+      if (r.logs_dir) state.benchmarks.logs_dir = r.logs_dir;
+      renderBenchmarkLogsBar();
+      renderBundles();
+      ensureBenchPolling();
+      toast(`Benchmark started for ${state.benchmarks.running_model}...`);
+    } else {
+      toast(r.error || r.message || 'Benchmark could not start');
+    }
+  } catch (err) {
+    toast(`Benchmark error: ${err.message}`);
+  } finally {
+    if (triggerBtn && !isModelBenchmarkRunning(modelBase, modelPath)) {
+      triggerBtn.disabled = false;
+      triggerBtn.classList.remove('is-loading');
+    }
+  }
+}
+
+async function openBenchmarkLogsDir() {
+  try {
+    const r = await api('/api/benchmarks/open-dir', { method: 'POST' });
+    if (!r || r.auth_required || r.session_required) return;
+    if (r.ok) {
+      toast(`Opened ${r.path || state.benchmarks.logs_dir}`);
+    } else {
+      if (r.path) await copyTextReliable(r.path);
+      toast(r.error ? `${r.error} (path copied)` : 'Could not open folder (path copied)');
+    }
+  } catch (err) {
+    toast(`Open folder error: ${err.message}`);
+  }
+}
+
+if ($('openBenchLogsDirBtn')) $('openBenchLogsDirBtn').onclick = openBenchmarkLogsDir;
+if ($('ckOpenBenchDirBtn')) $('ckOpenBenchDirBtn').onclick = openBenchmarkLogsDir;
+if ($('copyBenchLogsPathBtn')) {
+  $('copyBenchLogsPathBtn').onclick = async () => {
+    const p = state.benchmarks.logs_dir || ($('benchLogsPath') && $('benchLogsPath').textContent) || '';
+    if (!p) return;
+    await copyTextReliable(p);
+    toast(`Copied path: ${p}`);
+  };
+}
+if ($('cfgAutoBenchAfterDl')) {
+  $('cfgAutoBenchAfterDl').onchange = async () => {
+    const enabled = Boolean($('cfgAutoBenchAfterDl').checked);
+    state.benchmarks.auto_bench_after_download = enabled;
+    try {
+      await api('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ auto_bench_after_download: enabled }),
+      });
+      toast(enabled ? 'Auto-bench after download enabled' : 'Auto-bench after download disabled');
+    } catch {}
+  };
+}
+
+// ============================================================================
+// In-App Update Checker (GitHub Releases)
+// ============================================================================
+function renderUpdatePill() {
+  const pill = $('topVersionPill');
+  if (!pill) return;
+  const curVer = (state.status && state.status.desktop_version)
+    || (state.updateInfo && state.updateInfo.current_version)
+    || '2.2.2';
+  const info = state.updateInfo;
+  if (info && info.update_available && info.latest_tag) {
+    pill.textContent = `Update ${info.latest_tag}`;
+    pill.classList.add('has-update');
+    pill.title = `New Tarkh Desktop release ${info.latest_tag} available (current v${curVer})`;
+  } else {
+    pill.textContent = `v${curVer}`;
+    pill.classList.remove('has-update');
+    pill.title = `Tarkh Desktop v${curVer} (click to check for updates)`;
+  }
+}
+
+function renderUpdateModal() {
+  const info = state.updateInfo;
+  const curVer = (info && info.current_version)
+    || (state.status && state.status.desktop_version)
+    || '2.2.2';
+  if ($('updateCurrentVerTag')) $('updateCurrentVerTag').textContent = `Current: v${curVer}`;
+
+  const latestTagEl = $('updateLatestVerTag');
+  const pubEl = $('updatePublishedTag');
+  const statusEl = $('updateStatusBanner');
+  const notesWrap = $('updateNotesWrap');
+  const notesTitle = $('updateReleaseTitle');
+  const notesBox = $('updateNotesBox');
+  const cmdCode = $('updateCmdCode');
+
+  if (state.updateChecking && !info) {
+    if (latestTagEl) { latestTagEl.textContent = 'Latest: checking...'; latestTagEl.className = 'tag'; }
+    if (statusEl) statusEl.textContent = 'Checking GitHub Releases (RubenTorney/tarkh)...';
+    if (notesWrap) notesWrap.style.display = 'none';
+    return;
+  }
+
+  if (!info) {
+    if (latestTagEl) { latestTagEl.textContent = 'Latest: unknown'; latestTagEl.className = 'tag'; }
+    if (statusEl) statusEl.textContent = 'Click Check Again to query GitHub Releases.';
+    if (notesWrap) notesWrap.style.display = 'none';
+    return;
+  }
+
+  if (pubEl) {
+    pubEl.textContent = info.published_at ? String(info.published_at).slice(0, 10) : '';
+  }
+  if (cmdCode && info.update_command) {
+    cmdCode.textContent = info.update_command;
+  }
+
+  if (info.offline || !info.checked) {
+    if (latestTagEl) { latestTagEl.textContent = 'Offline / unreachable'; latestTagEl.className = 'tag warn'; }
+    if (statusEl) {
+      statusEl.textContent = info.error
+        ? `Could not check for updates right now: ${info.error}`
+        : 'Could not reach GitHub Releases (offline or rate-limited).';
+    }
+    if (notesWrap) notesWrap.style.display = 'none';
+  } else if (info.update_available) {
+    if (latestTagEl) { latestTagEl.textContent = `Latest: ${info.latest_tag}`; latestTagEl.className = 'tag ok'; }
+    if (statusEl) {
+      statusEl.textContent = `A newer release (${info.latest_tag}) is available. Copy the 1-line update command below or open the release on GitHub.`;
+    }
+    if (notesWrap && notesBox) {
+      notesWrap.style.display = 'flex';
+      if (notesTitle) notesTitle.textContent = info.release_title || `Release ${info.latest_tag}`;
+      notesBox.textContent = info.release_notes || 'No changelog summary provided for this release.';
+    }
+  } else {
+    if (latestTagEl) { latestTagEl.textContent = `Latest: ${info.latest_tag || ('v' + curVer)}`; latestTagEl.className = 'tag ok'; }
+    if (statusEl) {
+      statusEl.textContent = `You are up to date (v${curVer}).`;
+    }
+    if (notesWrap && notesBox) {
+      if (info.release_notes) {
+        notesWrap.style.display = 'flex';
+        if (notesTitle) notesTitle.textContent = info.release_title || `Release ${info.latest_tag || ('v' + curVer)}`;
+        notesBox.textContent = info.release_notes;
+      } else {
+        notesWrap.style.display = 'none';
+      }
+    }
+  }
+}
+
+async function checkForUpdates(force = false) {
+  if (state.updateChecking) return state.updateInfo;
+  state.updateChecking = true;
+  if ($('updateCheckAgainBtn')) {
+    $('updateCheckAgainBtn').disabled = true;
+    $('updateCheckAgainBtn').textContent = 'Checking...';
+  }
+  renderUpdateModal();
+  try {
+    const url = force ? '/api/update-check?force=1' : '/api/update-check';
+    const data = await api(url);
+    if (data && !data.auth_required && !data.session_required && data.ok) {
+      state.updateInfo = data;
+    }
+  } catch {
+    // Graceful silent fallback on network/offline failure
+  } finally {
+    state.updateChecking = false;
+    if ($('updateCheckAgainBtn')) {
+      $('updateCheckAgainBtn').disabled = false;
+      $('updateCheckAgainBtn').textContent = 'Check Again';
+    }
+    renderUpdatePill();
+    renderUpdateModal();
+  }
+  return state.updateInfo;
+}
+
+function openUpdateModal(forceCheck = false) {
+  setSettingsOpen(false);
+  renderUpdateModal();
+  openModalEl($('updateModal'), $('updateCloseBtn'));
+  if (forceCheck || !state.updateInfo || state.updateInfo.offline) {
+    checkForUpdates(forceCheck);
+  }
+}
+
+if ($('topVersionPill')) $('topVersionPill').onclick = () => openUpdateModal(false);
+if ($('spCheckUpdatesBtn')) $('spCheckUpdatesBtn').onclick = () => openUpdateModal(true);
+if ($('ckUpdatesBtn')) $('ckUpdatesBtn').onclick = () => openUpdateModal(true);
+if ($('updateCloseBtn')) $('updateCloseBtn').onclick = () => closeModalEl($('updateModal'));
+if ($('updateModal')) $('updateModal').onclick = e => { if (e.target === $('updateModal')) closeModalEl($('updateModal')); };
+if ($('updateCheckAgainBtn')) $('updateCheckAgainBtn').onclick = () => checkForUpdates(true);
+if ($('copyUpdateCmdBtn')) {
+  $('copyUpdateCmdBtn').onclick = async () => {
+    const cmd = ($('updateCmdCode') && $('updateCmdCode').textContent) || '';
+    if (!cmd) return;
+    await copyTextReliable(cmd);
+    toast('Update command copied');
+  };
+}
+if ($('openReleaseGithubBtn')) {
+  $('openReleaseGithubBtn').onclick = () => {
+    const url = (state.updateInfo && state.updateInfo.release_url)
+      || 'https://github.com/RubenTorney/tarkh/releases/latest';
+    // Synchronous window.open inside click handler so Chromium --app= on Omarchy/Hyprland never blocks it.
+    openExternalUrlSync(url);
+  };
+}
+
 // Boot
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
@@ -8974,6 +9479,8 @@ document.addEventListener('visibilitychange', () => {
   await Promise.all([refreshStatus(), refreshTelemetry(false), refreshTree(), loadChats()]);
   scheduleStatusPoll();
   scheduleTelemetryPoll();
+  checkForUpdates(false);
+  loadBenchmarks(false);
 })();
 </script>
 </body>
