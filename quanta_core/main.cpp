@@ -641,8 +641,10 @@ static bool auto_discover_drafter(const std::string & model_path,
                                   const std::string & model_type_hint,
                                   std::string & dflash2_path,
                                   std::string & eagle3_path,
-                                  std::string & draft_model_path) {
-    if (!dflash2_path.empty() || !eagle3_path.empty() || !draft_model_path.empty()) {
+                                  std::string & draft_model_path,
+                                  std::string * dspark_out = nullptr) {
+    if (!dflash2_path.empty() || !eagle3_path.empty() || !draft_model_path.empty() ||
+        (dspark_out && !dspark_out->empty())) {
         return false;
     }
     const std::string hint = qc::telemetry_lower(model_type_hint);
@@ -734,12 +736,21 @@ static bool auto_discover_drafter(const std::string & model_path,
 
     std::string chosen;
     if (family == "minicpm5") {
-        chosen = scan_first("minicpm5", "eagle3", ".pack");
-        if (!chosen.empty()) {
-            eagle3_path = chosen;
+        if (dspark_out) {
+            chosen = scan_first("minicpm5", "dspark", ".dspk");
+            if (chosen.empty()) chosen = scan_first("minicpm5", "dspark", ".pack");
+            if (chosen.empty()) chosen = scan_first("minicpm5", "dspark", ".gguf");
+        }
+        if (!chosen.empty() && dspark_out) {
+            *dspark_out = chosen;
         } else {
-            chosen = scan_first("minicpm5", "dflash2", ".pack");
-            if (!chosen.empty()) dflash2_path = chosen;
+            chosen = scan_first("minicpm5", "eagle3", ".pack");
+            if (!chosen.empty()) {
+                eagle3_path = chosen;
+            } else {
+                chosen = scan_first("minicpm5", "dflash2", ".pack");
+                if (!chosen.empty()) dflash2_path = chosen;
+            }
         }
     } else if (family == "qwen4") {
         chosen = scan_first("qwen4", "dflash2", ".pack");
@@ -797,6 +808,7 @@ int main(int argc, char ** argv) {
     std::string hot_head_path;
     std::string prefetch_pred_path;
     std::string dspark_path;
+    std::string dspark_pack_out;
     std::string mmproj_path;
     std::vector<std::string> image_paths;
     int64_t image_max_pixels = 0;
@@ -943,6 +955,7 @@ int main(int argc, char ** argv) {
         else if (a == "--prefetch-horizon" && i + 1 < argc) prefetch_horizon = std::atoi(argv[++i]);
         else if (a == "--io-threads" && i + 1 < argc) io_threads = std::atoi(argv[++i]);
         else if (a == "--dspark" && i + 1 < argc) dspark_path = argv[++i];
+        else if (a == "--dspark-pack-out" && i + 1 < argc) dspark_pack_out = argv[++i];
         else if (a == "--dspark-q4") { dspark_q4 = true; dspark_q4_set = true; }
         else if (a == "--dspark-q8") { dspark_q4 = false; dspark_q4_set = true; }
         else if (a == "--dspark-pmin" && i + 1 < argc) dspark_pmin = static_cast<float>(std::atof(argv[++i]));
@@ -1309,13 +1322,18 @@ int main(int argc, char ** argv) {
                 return 1;
             }
 
-            if (!no_spec && spec_k != 0 && dflash2_path.empty() && eagle3_path.empty() && draft_model_path.empty()) {
-                if (auto_discover_drafter(tarkh_path, mt, dflash2_path, eagle3_path, draft_model_path)) {
+            if (!no_spec && spec_k != 0 && dflash2_path.empty() && eagle3_path.empty() && draft_model_path.empty() && dspark_path.empty()) {
+                if (auto_discover_drafter(tarkh_path, mt, dflash2_path, eagle3_path, draft_model_path, &dspark_path)) {
                     spec_auto_attached = true;
                     // Law #3 Qwen4 DFlash-2 defaults: spec_k=7 (Hazard-K*(0..7) trims per-round; auto-ms16[7..15] for B=16), draft_conf=0.35.
                     if (is_qwen4_tarkh && !dflash2_path.empty()) {
                         if (!spec_k_set) { spec_k = 7; }
                         if (!draft_conf_set) { draft_conf = 0.35f; draft_conf_set = true; }
+                    }
+                    // Law #3 MiniCPM5 DSpark defaults: k=4 (optimal SMMLA 4x4 latency + 41+ t/s 4-EN sweep), pmin=0.40
+                    if (is_minicpm5_tarkh && !dspark_path.empty()) {
+                        if (!dspark_k_set && !spec_k_set) { dspark_k = 4; }
+                        if (!draft_conf_set) { dspark_pmin = 0.40f; }
                     }
                 }
             }
@@ -3189,7 +3207,7 @@ int main(int argc, char ** argv) {
                         std::fprintf(stderr, "[tarkh-minicpm5] WARN: failed to load EAGLE-3 drafter %s\n", eagle3_path.c_str());
                     }
                 }
-                if (!hot_head_path.empty()) {
+                if (!hot_head_path.empty() && (dspark_path.empty() || dspark_path == "off" || dspark_path == "none" || mopts.hot_head_tau > 0.0f)) {
                     std::vector<int32_t> sl;
                     if (qc::tarkh::load_hot_vocab_bin(hot_head_path, sl, 32768) ||
                         qc::Eagle3Drafter::load_shortlist_only(hot_head_path, sl)) {
@@ -3238,13 +3256,43 @@ int main(int argc, char ** argv) {
                     }
                 }
 
+                qc::MiniCpm5DsparkDrafter cpm_dspark;
+                if (!cpm_e3.loaded() && !cpm_df2.loaded() && !dspark_path.empty() &&
+                    dspark_path != "off" && dspark_path != "none" && spec_k > 0) {
+                    const bool use_q4 = dspark_q4_set ? dspark_q4 : true;
+                    if (cpm_dspark.load(dspark_path, cpm, pool, use_q4)) {
+                        if (!hot_head_path.empty()) {
+                            std::vector<int32_t> sl;
+                            if (qc::tarkh::load_hot_vocab_bin(hot_head_path, sl, 32768) ||
+                                qc::Eagle3Drafter::load_shortlist_only(hot_head_path, sl)) {
+                                cpm_dspark.set_hot_shortlist(sl, cpm);
+                                cpm.set_exact_probe_ids(sl);
+                            }
+                        }
+                        std::fprintf(stderr,
+                            "[tarkh-minicpm5] loaded DSpark drafter %s (B=%d, mem=%.1f MiB, q4=%d, hot_v=%d, k=%d, pmin=%.2f)\n",
+                            dspark_path.c_str(), cpm_dspark.block_size(), cpm_dspark.model_mem_mib(),
+                            use_q4 ? 1 : 0, cpm_dspark.hot_vocab_size(),
+                            dspark_k_set ? dspark_k : (spec_k_set ? spec_k : cpm_dspark.block_size()), dspark_pmin);
+                        if (!dspark_pack_out.empty()) {
+                            if (cpm_dspark.save_prepacked_q4(dspark_pack_out)) {
+                                std::fprintf(stderr, "[tarkh-minicpm5] exported pre-packed DSPK0001 Q4 binary -> %s\n", dspark_pack_out.c_str());
+                            } else {
+                                std::fprintf(stderr, "[tarkh-minicpm5] WARN: failed to export DSPK0001 to %s\n", dspark_pack_out.c_str());
+                            }
+                        }
+                    } else {
+                        std::fprintf(stderr, "[tarkh-minicpm5] WARN: failed to load DSpark drafter %s\n", dspark_path.c_str());
+                    }
+                }
+
                 std::fprintf(stderr,
-                    "[tarkh-minicpm5] ready: ctx=%d | compute=%s | k8v4=%d kv_sparse=%s(%d) ace_p=%.2f paged=%d mflash=%d | kv_ram=%.1f MiB | e3=%d df2=%d\n",
+                    "[tarkh-minicpm5] ready: ctx=%d | compute=%s | k8v4=%d kv_sparse=%s(%d) ace_p=%.2f paged=%d mflash=%d | kv_ram=%.1f MiB | e3=%d df2=%d dspark=%d\n",
                     cpm.config().max_ctx, cpm.compute_mode_summary().c_str(), mopts.kv_k8v4 ? 1 : 0,
                     format_kv_sparse_tag(cpm.kv_binkv_enabled(), cpm.kv_binkv_q4_enabled(), mopts.kv_sparse_k, "MSA2"),
                     mopts.kv_sparse_k, mopts.moe_top_p,
                     cpm.paged_kv_enabled() ? 1 : 0, cpm.mflash_kv_enabled() ? 1 : 0, cpm.kv_ram_bytes() / 1048576.0,
-                    cpm_e3.loaded() ? 1 : 0, cpm_df2.loaded() ? 1 : 0);
+                    cpm_e3.loaded() ? 1 : 0, cpm_df2.loaded() ? 1 : 0, cpm_dspark.loaded() ? 1 : 0);
 
                 qc::KvTelemetryInfo kv_tel;
                 kv_tel.max_safe_ram_ctx = safe_ram_ctx;
@@ -3262,28 +3310,30 @@ int main(int argc, char ** argv) {
                         return 1;
                     }
                     auto cc = make_tarkh_cli_cfg("minicpm5_moe", cpm.config().max_ctx, mopts.kv_k8v4, kv_tel);
-                    cc.spec_k = (cpm_e3.loaded() || cpm_df2.loaded())
-                        ? (spec_k_set ? spec_k : (cpm_df2.loaded() ? 7 : spec_k))
+                    cc.spec_k = (cpm_e3.loaded() || cpm_df2.loaded() || cpm_dspark.loaded())
+                        ? (spec_k_set ? spec_k : (cpm_df2.loaded() ? 7 : (cpm_dspark.loaded() ? std::min(dspark_k, cpm_dspark.block_size()) : spec_k)))
                         : (spec_k_set ? spec_k : 0);
                     return qc::run_tarkh_cli<qc::MiniCpm5Engine>(
                         cpm, cpm.tokenizer(), pool, cc, nullptr, nullptr,
                         cpm_df2.loaded() ? &cpm_df2 : nullptr,
                         cpm_e3.loaded() ? &cpm_e3 : nullptr,
-                        nullptr);
+                        cpm_dspark.loaded() ? &cpm_dspark : nullptr);
                 }
 
                 if (server_mode) {
                     if (port <= 0) port = 8080;
                     const char * env_key = std::getenv("LLAMA_API_KEY");
-                    const int eff_k = (cpm_e3.loaded() || cpm_df2.loaded())
-                        ? (spec_k_set ? spec_k : (cpm_df2.loaded() ? 7 : spec_k))
+                    const int eff_k = (cpm_e3.loaded() || cpm_df2.loaded() || cpm_dspark.loaded())
+                        ? (spec_k_set ? spec_k : (cpm_df2.loaded() ? 7 : (cpm_dspark.loaded() ? std::min(dspark_k, cpm_dspark.block_size()) : spec_k)))
                         : (spec_k_set ? spec_k : 0);
                     qc::QuantaHttpServer<qc::MiniCpm5Engine> server(
                         cpm, cpm.tokenizer(), alias, cpm.config().max_ctx, env_key ? env_key : "",
                         slot_save_path, nullptr, &pool, eff_k, spec_min_p,
-                        nullptr, opts.lookup_max_t, cpm_df2.loaded() ? &cpm_df2 : nullptr, draft_conf,
+                        nullptr, opts.lookup_max_t, cpm_df2.loaded() ? &cpm_df2 : nullptr,
+                        cpm_dspark.loaded() ? dspark_pmin : draft_conf,
                         spec_tree || cpm_e3.loaded(), tree_max_nodes, tree_branch_thresh,
-                        cpm_e3.loaded() ? &cpm_e3 : nullptr, nullptr, 3.0f, nullptr,
+                        cpm_e3.loaded() ? &cpm_e3 : nullptr,
+                        cpm_dspark.loaded() ? &cpm_dspark : nullptr, 3.0f, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel, kv_cache_dir);
                     server.set_spec_auto(spec_auto_attached);
                     server.set_live_progress(log_progress, log_progress_ms);
@@ -3314,7 +3364,7 @@ int main(int argc, char ** argv) {
                     return cpm.has_tokenizer() && prompt_ids.empty() &&
                            (t == cpm.tokenizer().eos_id() || t == 1 || t == 130073);
                 };
-                const bool has_neural_cpm = (spec_k > 0) && (cpm_e3.loaded() || cpm_df2.loaded());
+                const bool has_neural_cpm = (spec_k > 0) && (cpm_e3.loaded() || cpm_df2.loaded() || cpm_dspark.loaded());
                 const bool pl_on_cpm = qc::prompt_lookup_enabled(has_neural_cpm, spec_k, opts.lookup_max_t, lookup_max_t_set);
                 const bool use_spec_cpm = has_neural_cpm || pl_on_cpm;
                 qc::SamDrafter pl_cpm;
@@ -3331,6 +3381,7 @@ int main(int argc, char ** argv) {
                     pl_cpm.reset();
                     if (cpm_e3.loaded()) cpm_e3.reset();
                     if (cpm_df2.loaded()) cpm_df2.reset();
+                    if (cpm_dspark.loaded()) { cpm_dspark.reset(); cpm_dspark.reset_stats(); }
                     if (bench_kv_pos > 0) {
                         if (!cpm.seed_kv_bench_pos(bench_kv_pos)) {
                             std::fprintf(stderr, "[tarkh-minicpm5] FATAL: --bench-kv-pos %d invalid for ctx=%d\n",
@@ -3371,6 +3422,8 @@ int main(int argc, char ** argv) {
                             cpm_e3.commit_accepted(cpm.batch_taps().data(), ids.data() + i, ch);
                         } else if (cpm_df2.loaded()) {
                             cpm_df2.update_context(cpm.batch_taps().data(), ch, static_cast<int>(i));
+                        } else if (cpm_dspark.loaded()) {
+                            cpm_dspark.inject(cpm.batch_taps().data(), ch, static_cast<int>(i));
                         }
                         i += ch;
                     }
@@ -3414,7 +3467,7 @@ int main(int argc, char ** argv) {
                             std::vector<int32_t> hist = ids;
                             qc::SpecTree tree {};
                             SpecGuard cpm_guard {};
-                            cpm_guard.reset(cpm_df2.loaded() && read_tarkh_spec_guard_enabled());
+                            cpm_guard.reset((cpm_df2.loaded() || cpm_dspark.loaded()) && read_tarkh_spec_guard_enabled());
                             while (n_gen < max_gen && cpm.pos() < cpm.config().max_ctx) {
                                 qc::ScopedPowerPace pace(gov);
                                 const auto rd_t0 = Clock::now();
@@ -3422,8 +3475,8 @@ int main(int argc, char ** argv) {
                                 const int base_pos = cpm.pos();
                                 const int ctx_left = cpm.config().max_ctx - base_pos;
                                 if (ctx_left <= 0) break;
-                                const int eff_k = (cpm_df2.loaded() && cpm_guard.tripped) ? 0 : cpm_adapt.effective_k(base_pos);
-                                const bool cpm_probe_b1 = cpm_df2.loaded() && !cpm_guard.tripped && cpm_guard.want_b1_probe();
+                                const int eff_k = ((cpm_df2.loaded() || cpm_dspark.loaded()) && cpm_guard.tripped) ? 0 : cpm_adapt.effective_k(base_pos);
+                                const bool cpm_probe_b1 = (cpm_df2.loaded() || cpm_dspark.loaded()) && !cpm_guard.tripped && cpm_guard.want_b1_probe();
                                 int cpm_e3_tree_n = 0, cpm_e3_k_star = 0;
                                 const int turbo_tree_cap = is_lowend_sbc ? std::max(tree_max_nodes, 5) : std::max(tree_max_nodes, 6);
                                 const bool cpm_e3_in_range = cpm_e3.loaded() && (base_pos < 4096) && (ctx_left > 3) && cpm_e3.is_synced(base_pos);
@@ -3435,6 +3488,7 @@ int main(int argc, char ** argv) {
                                 bool used_pl = false;
                                 bool used_tree = false;
                                 bool used_df2 = false;
+                                bool used_dspark = false;
                                 double rd_draft_ms = 0.0;
                                 int cpm_e3_depth_used = 0;
 
@@ -3449,7 +3503,7 @@ int main(int argc, char ** argv) {
                                     int mlen = 0;
                                     const int s_n = pl_cpm.propose(
                                         hist, next, max_lookup, cand + 1, &mlen,
-                                        is_cpm_pl_structured(next, hist), cpm_e3_allow || cpm_df2.loaded(),
+                                        is_cpm_pl_structured(next, hist), cpm_e3_allow || cpm_df2.loaded() || cpm_dspark.loaded(),
                                         130000, cpm_eos_tok, 130073);
                                     if (s_n > 0) {
                                         n_d = s_n;
@@ -3475,6 +3529,19 @@ int main(int argc, char ** argv) {
                                     rd_draft_ms = std::chrono::duration<double, std::milli>(Clock::now() - td0).count();
                                     draft_ms += rd_draft_ms;
                                     used_df2 = (n_d > 0);
+                                } else if (n_d == 0 && eff_k > 0 && cpm_dspark.loaded() && !cpm_guard.tripped && !cpm_probe_b1 && rem > 1 && ctx_left > 2) {
+                                    const int req_k = dspark_k_set ? dspark_k : (spec_k_set ? spec_k : cpm_dspark.block_size());
+                                    const int max_d = std::min({req_k, cpm_dspark.block_size(), rem, ctx_left - 2});
+                                    if (max_d > 0) {
+                                        std::vector<int32_t> dspark_drafts;
+                                        const auto td0 = Clock::now();
+                                        cpm_dspark.draft(next, base_pos, cpm, max_d, dspark_pmin, dspark_drafts);
+                                        rd_draft_ms = std::chrono::duration<double, std::milli>(Clock::now() - td0).count();
+                                        draft_ms += rd_draft_ms;
+                                        n_d = static_cast<int>(dspark_drafts.size());
+                                        for (int k = 0; k < n_d; ++k) cand[1 + k] = dspark_drafts[static_cast<size_t>(k)];
+                                        used_dspark = (n_d > 0);
+                                    }
                                 }
 
                                 if (n_d <= 0) {
@@ -3490,6 +3557,16 @@ int main(int argc, char ** argv) {
                                         const auto tc0 = Clock::now();
                                         cpm_df2.update_context(cpm.last_tap().data(), 1, base_pos);
                                         ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                                    } else if (cpm_dspark.loaded() && !cpm_guard.tripped) {
+                                        const auto tc0 = Clock::now();
+                                        cpm_dspark.inject(cpm.last_tap().data(), 1, base_pos);
+                                        const double inj_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                                        ctx_ms += inj_ms;
+                                        if (rd_draft_ms > 0.0) {
+                                            cpm_guard.observe_spec_round(1, rd_draft_ms + tb1_ms + inj_ms);
+                                        } else {
+                                            cpm_guard.observe_b1(tb1_ms);
+                                        }
                                     }
                                     ++plain_steps;
                                     const double rd_s = std::chrono::duration<double>(Clock::now() - rd_t0).count();
@@ -3597,6 +3674,12 @@ int main(int argc, char ** argv) {
                                     cpm_df2.update_context(cpm.batch_taps().data(), 1 + n_acc, base_pos);
                                     rd_ctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                                     ctx_ms += rd_ctx_ms;
+                                } else if (cpm_dspark.loaded() && !cpm_guard.tripped) {
+                                    if (used_dspark) cpm_dspark.record_accepted(n_acc);
+                                    const auto tc0 = Clock::now();
+                                    cpm_dspark.inject(cpm.batch_taps().data(), 1 + n_acc, base_pos);
+                                    rd_ctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                                    ctx_ms += rd_ctx_ms;
                                 }
                                 const double rd_s = std::chrono::duration<double>(Clock::now() - rd_t0).count();
                                 if (rd_s > 1e-6) peak_rd_tps = std::max(peak_rd_tps, static_cast<double>(1 + n_acc) / rd_s);
@@ -3607,7 +3690,7 @@ int main(int argc, char ** argv) {
                                     pl_cpm.note_neural_round();
                                 }
                                 if (!used_pl) cpm_adapt.observe_round(1 + n_acc);
-                                if (used_df2) cpm_guard.observe_spec_round(1 + n_acc, rd_draft_ms + rd_ver_ms + rd_ctx_ms);
+                                if (used_df2 || used_dspark) cpm_guard.observe_spec_round(1 + n_acc, rd_draft_ms + rd_ver_ms + rd_ctx_ms);
                                 next = bonus;
                                 if (hit_eos || n_gen >= max_gen) break;
                             }
@@ -3632,7 +3715,8 @@ int main(int argc, char ** argv) {
                     const double tg_tps = (gen_steps > 0) ? (gen_steps / std::max(1e-6, tg_ms * 1e-3)) : 0.0;
                     if (verify_steps > 0) {
                         const char * tag = cpm_e3.loaded() ? (pl_rds > 0 ? "E3+PL" : "E3")
-                                         : (cpm_df2.loaded() ? (pl_rds > 0 ? "DF2+PL" : "DF2") : "PL");
+                                         : (cpm_df2.loaded() ? (pl_rds > 0 ? "DF2+PL" : "DF2")
+                                         : (cpm_dspark.loaded() ? (pl_rds > 0 ? "DSPARK+PL" : "DSPARK") : "PL"));
                         std::fprintf(stderr,
                             "\n[tarkh-minicpm5+%s] run %d/%d: pp=%.2f tok/s (%zu tok, %.1f ms, majflt=%ld) | tg=%.2f tok/s (peak=%.2f, %d tok, %.1f ms, majflt=%ld) | acc=%d/%d mean_len=%.2f | pl=%d (draft=%.1fms ctx=%.1fms ver=%.1fms/rd) | kv=%.1f MiB%s\n",
                             tag, r + 1, n_reps, pp_tps, ids.size(), pp_ms, flt1 - flt0,
@@ -3642,6 +3726,14 @@ int main(int argc, char ** argv) {
                             draft_ms / std::max(1, verify_steps), ctx_ms / std::max(1, verify_steps),
                             verify_ms / std::max(1, verify_steps), cpm.kv_ram_bytes() / 1048576.0,
                             format_kv_binkv_suffix(cpm.kv_binkv_enabled(), cpm.kv_binkv_q4_enabled()));
+                        if (cpm_dspark.loaded() && cpm_dspark.stats().steps > 0) {
+                            const auto & ds = cpm_dspark.stats();
+                            std::fprintf(stderr,
+                                "[tarkh-minicpm5-dspark] steps=%d drafted=%d accepted=%d | draft=%.1fms/st lmhead=%.1fms/st inject=%.1fms/st hot_v=%d\n",
+                                ds.steps, ds.total_drafted, ds.total_accepted,
+                                ds.draft_ms / ds.steps, ds.lmhead_ms / ds.steps, ds.inject_ms / ds.steps,
+                                cpm_dspark.hot_vocab_size());
+                        }
                         std::fflush(stderr);
                         pl_cpm.log_summary(stderr);
                     } else {
@@ -3805,14 +3897,16 @@ int main(int argc, char ** argv) {
                 qc::Inkling2Engine eng(tarkh_path, pool, opts, verify_tarkh);
                 if (!selfspec_lora_path.empty()) {
                     if (eng.load_selfspec_lora(selfspec_lora_path, selfspec_draft_k)) {
-                        std::fprintf(stderr, "[tarkh-inkling2] loaded 1-pass SelfSpec LoRA %s (tau=%.2f, draft_k=%d)\n",
-                                     selfspec_lora_path.c_str(), selfspec_tau, selfspec_draft_k);
+                        std::fprintf(stderr, "[tarkh-inkling2] loaded 1-pass SelfSpec LoRA %s (active=%d/%u, r=%u, tau=%.2f, draft_k=%d)\n",
+                                     selfspec_lora_path.c_str(), eng.selfspec_lora().active_layers(),
+                                     eng.selfspec_lora().header().n_layers, eng.selfspec_lora().header().rank,
+                                     selfspec_tau, selfspec_draft_k);
                     }
                 }
                 qc::Eagle3Drafter eagle;
                 qc::Qwen4Dflash2Drafter ink_df2;
                 const std::string e3_file = !eagle3_path.empty() ? eagle3_path : draft_model_path;
-                if (!dflash2_path.empty() && spec_k > 0) {
+                if (!dflash2_path.empty() && !eng.selfspec_loaded() && spec_k > 0) {
                     if (!spec_k_set) {
                         const auto & prof = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
                         // Pi 5 / low-end ARM64 SBC: spec_k=5 eliminates [spec-guard] fallback cleanly.
@@ -3889,10 +3983,18 @@ int main(int argc, char ** argv) {
                     std::vector<int32_t> sl;
                     if (qc::Eagle3Drafter::load_shortlist_only(hot_head_path, sl) ||
                         qc::tarkh::load_hot_vocab_bin(hot_head_path, sl, 32768)) {
-                        if (opts.hot_head_tau <= 0.0f) opts.hot_head_tau = 4.5f;
-                        if (eng.set_hot_head(sl, opts.hot_head_tau)) {
-                            std::fprintf(stderr, "[tarkh-inkling2] packed Hot-%zu TARKH lm_head from %s (tau=%.2f)\n",
-                                         sl.size(), hot_head_path.c_str(), opts.hot_head_tau);
+                        if (eng.selfspec_loaded() && opts.hot_head_tau <= 0.0f) {
+                            // LoopSpec-v2: draft-only Hot-16K head (-92% draft head BW, target verify stays 100% exact 201K!)
+                            if (eng.set_draft_hot_head(sl)) {
+                                std::fprintf(stderr, "[tarkh-inkling2] LoopSpec-v2 packed DRAFT-ONLY Hot-%zu lm_head from %s (target verify 100%% exact!)\n",
+                                             sl.size(), hot_head_path.c_str());
+                            }
+                        } else {
+                            if (opts.hot_head_tau <= 0.0f) opts.hot_head_tau = 4.5f;
+                            if (eng.set_hot_head(sl, opts.hot_head_tau)) {
+                                std::fprintf(stderr, "[tarkh-inkling2] packed Hot-%zu TARKH lm_head from %s (tau=%.2f)\n",
+                                             sl.size(), hot_head_path.c_str(), opts.hot_head_tau);
+                            }
                         }
                     }
                 }

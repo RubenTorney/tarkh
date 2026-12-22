@@ -93,8 +93,11 @@ public:
         std::fclose(fp);
 
         layers_.resize(hdr.n_layers);
+        layer_active_.assign(hdr.n_layers, 0u);
+        active_layers_ = 0;
         const uint8_t * ptr = buf_.data();
         for (uint32_t l = 0; l < hdr.n_layers; ++l) {
+            bool any_nz = false;
             for (int m = 0; m < COUNT; ++m) {
                 auto & mw = layers_[l][m];
                 mw.in_dim = in_dims[m];
@@ -102,10 +105,19 @@ public:
                 mw.a_row_bytes = static_cast<size_t>(in_dims[m] / 32) * blk_bytes;
                 mw.b_row_bytes = static_cast<size_t>(hdr.rank / 32) * blk_bytes;
                 mw.a_data = ptr;
-                ptr += static_cast<size_t>(hdr.rank) * mw.a_row_bytes;
+                const size_t a_bytes = static_cast<size_t>(hdr.rank) * mw.a_row_bytes;
+                ptr += a_bytes;
                 mw.b_data = ptr;
-                ptr += static_cast<size_t>(out_dims[m]) * mw.b_row_bytes;
+                const size_t b_bytes = static_cast<size_t>(out_dims[m]) * mw.b_row_bytes;
+                ptr += b_bytes;
+                if (!any_nz) {
+                    // Check block fp16 scales (first 2 bytes of each BlockQ4_0 / BlockQ8_0) for non-zero weights
+                    for (size_t off = 0; off + 2 <= a_bytes; off += blk_bytes) {
+                        if ((mw.a_data[off] | (mw.a_data[off + 1] & 0x7Fu)) != 0) { any_nz = true; break; }
+                    }
+                }
             }
+            if (any_nz) { layer_active_[l] = 1u; ++active_layers_; }
         }
         loaded_ = true;
         return true;
@@ -113,18 +125,24 @@ public:
 
     void clear() {
         loaded_ = false;
+        active_layers_ = 0;
         buf_.clear();
         layers_.clear();
+        layer_active_.clear();
     }
 
     bool loaded() const { return loaded_; }
+    int active_layers() const { return active_layers_; }
+    bool layer_is_active(int layer) const {
+        return layer >= 0 && layer < static_cast<int>(layer_active_.size()) && layer_active_[static_cast<size_t>(layer)] != 0u;
+    }
     const SelfSpecHeader & header() const { return hdr_; }
     TensorType type() const { return type_; }
     size_t bytes() const { return buf_.size(); }
 
     // Apply y += scale * (B @ (A @ x_q8)) for a single token (fast inline / parallel!).
     void add_delta(int layer, Mod mod, const BlockQ8_0 * x_q8, float * y, ThreadPool * pool = nullptr) const {
-        if (!loaded_ || layer < 0 || layer >= static_cast<int>(layers_.size())) return;
+        if (!loaded_ || !layer_is_active(layer)) return;
         const auto & mw = layers_[static_cast<size_t>(layer)][mod];
         const int R = static_cast<int>(hdr_.rank);
         const float scale = hdr_.scale;
@@ -163,7 +181,7 @@ public:
     void add_qkv_rel_deltas(int layer, const BlockQ8_0 * q8_q, const BlockQ8_0 * q8_k, const BlockQ8_0 * q8_v,
                             float * q_out, float * k_out, float * v_out, float * rel_out,
                             ThreadPool & pool) const {
-        if (!loaded_ || layer < 0 || layer >= static_cast<int>(layers_.size())) return;
+        if (!loaded_ || !layer_is_active(layer)) return;
         const auto & L = layers_[static_cast<size_t>(layer)];
         const int R = static_cast<int>(hdr_.rank);
         const float scale = hdr_.scale;
@@ -221,7 +239,7 @@ public:
     // Batched version: y[b] += scale * (B @ (A @ x_q8[b])) for b = 0..B-1
     void add_delta_batch(int layer, Mod mod, const BlockQ8_0 * const * x_q8, int B,
                          float * const * y, ThreadPool & pool) const {
-        if (!loaded_ || B <= 0 || layer < 0 || layer >= static_cast<int>(layers_.size())) return;
+        if (!loaded_ || B <= 0 || !layer_is_active(layer)) return;
         const auto & mw = layers_[static_cast<size_t>(layer)][mod];
         const int R = static_cast<int>(hdr_.rank);
         const float scale = hdr_.scale;
@@ -262,10 +280,12 @@ public:
 
 private:
     bool loaded_ = false;
+    int active_layers_ = 0;
     SelfSpecHeader hdr_ {};
     TensorType type_ = TensorType::Q8_0;
     std::vector<uint8_t> buf_;
     std::vector<std::array<ModWeights, COUNT>> layers_;
+    std::vector<uint8_t> layer_active_;
 };
 
 } // namespace qc
