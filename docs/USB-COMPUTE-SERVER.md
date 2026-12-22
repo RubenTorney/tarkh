@@ -78,15 +78,16 @@ curl -s http://127.0.0.1:8080/v1/models -H "Authorization: Bearer <PAIRING_TOKEN
 
 ---
 
-## 3. Wi-Fi / LAN Compute Server (Opt-In, Default OFF)
+## 3. Wi-Fi / LAN Compute Server (Phone, Raspberry Pi & PC: Opt-In, Default OFF)
 
-If you want to call your phone's OpenAI-compatible API directly from another device on the same trusted Wi-Fi router or hotspot without a USB-C cable (`adb forward`), Tarkh provides an **opt-in Wi-Fi / LAN mode** that stays **strictly OFF (`127.0.0.1` loopback only) by default**.
+If you want to call your **Android phone**, **Raspberry Pi 5**, or **PC / old laptop** as a private OpenAI-compatible server from any other device on the same trusted Wi-Fi router or local network (without a USB-C cable), Tarkh provides the **exact same opt-in Wi-Fi / LAN gateway** across mobile (`Tarkh Android`) and desktop/Pi (`tarkh-desktop`), staying **strictly OFF (`127.0.0.1` loopback only) by default**.
 
 ### Security Model & Caveats
 
-- **Safe default (`OFF`)**: Until you explicitly toggle **Allow Wi-Fi / LAN access** ON and confirm the security dialog, the API gateway binds strictly to `127.0.0.1:8080`. Turning it OFF immediately closes the `0.0.0.0` listener, disconnects active LAN sockets, and re-binds strictly to `127.0.0.1`.
-- **Mandatory Bearer token authentication**: Every non-loopback LAN request (`/v1/models`, `/v1/chat/completions`, `/health`, `/tarkh/*`) MUST include `Authorization: Bearer <LAN_TOKEN>`. Missing or invalid tokens return `401 Unauthorized` JSON. Dedicated LAN tokens are stored as SHA-256 hashes (never written in plaintext to disk) and can be **Generated, Rotated, or Revoked** instantaneously without reloading the model or disrupting local in-app chat.
-- **Optional IP / CIDR allowlist**: Restrict LAN access to specific devices or subnets (for example `192.168.1.42, 192.168.1.0/24` or `192.168.1.*`). Leave empty to allow any LAN IP that presents a valid Bearer token. Non-matching client IPs are rejected with `403 Forbidden` JSON.
+- **Safe default (`OFF`)**: Until you explicitly toggle **Allow Wi-Fi / LAN access** ON and confirm the security warning dialog (or pass `--lan-share` on headless servers), the API gateway binds strictly to `127.0.0.1`. Turning it OFF immediately closes the `0.0.0.0` listener, disconnects active LAN sockets, and returns to loopback-only.
+- **OpenAI API isolation**: Only OpenAI inference endpoints (`/v1/*`, `/health`, `/tarkh/models`) are exposed on the LAN port. Loopback-only 1-Tap Pairing (`/tarkh/pair/*`) and Tarkh Desktop's local file/workspace control plane (`/api/*`) stay strictly blocked (`403 loopback_only`) over LAN.
+- **Mandatory Bearer token authentication**: Every LAN request MUST include `Authorization: Bearer <LAN_TOKEN>`. Missing or invalid tokens return `401 Unauthorized` JSON. Dedicated LAN tokens are stored as SHA-256 hashes only (`0600` on desktop/Pi; never written in plaintext to disk) and can be **Generated, Rotated, or Revoked** instantaneously without reloading the model or disrupting local in-app chat.
+- **Optional IP / CIDR allowlist**: Restrict LAN access to specific devices or subnets (for example `192.168.1.42, 192.168.1.0/24` or `192.168.1.*`). Leave empty to allow any LAN IP that presents a valid Bearer token. Non-matching client IPs are rejected with `403 Forbidden` JSON (`access_denied`).
 - **Plain HTTP on trusted local networks only**: Traffic over local Wi-Fi uses plain HTTP. **Never expose this port directly to the public internet** (no router port-forwarding) without placing it behind HTTPS / a reverse proxy or a private VPN tunnel (such as WireGuard or Tailscale).
 
 ### Enable Wi-Fi / LAN Access on Your Phone
@@ -99,6 +100,27 @@ If you want to call your phone's OpenAI-compatible API directly from another dev
    - Live Base URL: `http://<phone-lan-ip>:<port>/v1` (with 1-tap **Copy Base URL**)
    - Dedicated LAN Bearer token (`Generate` / `Show` / `Copy` / `Rotate` / `Revoke`)
    - 1-tap **Copy curl example** and live telemetry (active clients, total requests, blocked 401/403 count)
+
+### Enable Wi-Fi / LAN Access on PC or Raspberry Pi (`tarkh-desktop` & `quanta_core`)
+
+#### Option A: Tarkh Desktop UI (Linux / macOS / Windows / Raspberry Pi)
+1. Start your local model in **Server & IDE → Local `quanta_core`** (or connect any local backend).
+2. Switch to the **IDE Gateway** tab and open the **Share on Wi-Fi / LAN (PC · Raspberry Pi)** card.
+3. *(Optional)* Set **LAN Port** (`1024-65535`, default `8080`) and **Allowed LAN IPs / CIDRs**, then click **Apply LAN settings**.
+4. Toggle **Allow Wi-Fi / LAN access** ON and confirm the security dialog. Tarkh Desktop opens `0.0.0.0:<port>`, auto-mints a revocable SHA-256 Bearer token, displays `http://<lan-ip>:<port>/v1`, and automatically switches the **OpenCode / Pi / DSH Go / Claude Code / Cline / curl** snippets to your live LAN URL.
+
+#### Option B: Headless Raspberry Pi 5 or Old PC Server (CLI)
+```bash
+# 1. Start local quanta_core engine strictly on loopback with an internal key:
+./quanta_core --server --host 127.0.0.1 --port 18081 --api-key "<INTERNAL_KEY>" \
+  --model ~/models/Qwen4-35B-A3B-Tarkh-v2.tarkh --ctx 32768 --kv-k8v4 --kv-binkv-q4 --kv-mflash
+
+# 2. Expose authenticated OpenAI API over Wi-Fi / LAN with optional IP allowlist:
+./tarkh-desktop --serve-only --no-open \
+  --backend http://127.0.0.1:18081 --api-key "<INTERNAL_KEY>" \
+  --lan-share --lan-port 8080 --lan-allowlist "192.168.1.0/24"
+```
+`tarkh-desktop` prints your live `http://<lan-ip>:8080/v1` URL and generates a revocable `tkp-...` LAN Bearer token on first run (stored as SHA-256 hash only in `~/.config/tarkh-desktop/lan_tokens.json` with `0600` permissions). Alternatively, for minimal single-binary headless setups, `quanta_core` itself accepts `--host 0.0.0.0 --port 8080 --api-key "<LAN_TOKEN>"`.
 
 ### Client Setup Examples over Wi-Fi / LAN
 

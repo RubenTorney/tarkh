@@ -242,18 +242,180 @@ int main() {
         check(qc::JsonParser(assembled[1]).parse(j1) && j1.get("command")->as_str() == "ls -la",
               "Assembled live-streamed 2nd call (bash) must parse cleanly");
 
-        // XML fallback check: must stay dormant so end-of-turn parse_tool_calls handles XML
-        qc::ToolCallLiveStreamer xml_streamer(8, {"write"});
-        int xml_starts = 0;
-        xml_streamer.feed(
-            "<tool_call><function=write><parameter=path>a.txt</parameter></function></tool_call>",
-            [&](int, const std::string &, const std::string &) { ++xml_starts; },
-            [&](int, const std::string &) {});
-        check(xml_starts == 0 && !xml_streamer.any_started(),
-              "XML tool calls must cleanly fall back to end-of-turn parser");
+        // XML live streaming check: Qwen4 `<tool_call><function=write>...</function></tool_call>` streams live!
+        {
+            qc::ToolCallLiveStreamer xml_streamer(8, {"write"});
+            std::vector<std::string> xml_names;
+            std::unordered_map<int, std::string> xml_args;
+            int xml_deltas = 0;
+            const std::string xml_payload =
+                "<tool_call><function=write><parameter=path>a.txt</parameter>"
+                "<parameter=content>Hello from live XML streaming with French accents: À propos!</parameter>"
+                "</function></tool_call>";
+            for (size_t pos = 0; pos < xml_payload.size(); ) {
+                size_t end = std::min(xml_payload.size(), pos + 4);
+                while (end < xml_payload.size() && (static_cast<unsigned char>(xml_payload[end]) & 0xC0) == 0x80) ++end;
+                xml_streamer.feed(
+                    xml_payload.substr(pos, end - pos),
+                    [&](int, const std::string &, const std::string & fn) { xml_names.push_back(fn); },
+                    [&](int idx, const std::string & d) {
+                        ++xml_deltas;
+                        check(is_valid_utf8(d), "Every streamed XML tool_call delta MUST be valid UTF-8");
+                        xml_args[idx] += d;
+                    });
+                pos = end;
+            }
+            xml_streamer.finish([&](int idx, const std::string & d) { xml_args[idx] += d; });
+            check(xml_names.size() == 1 && xml_names[0] == "write",
+                  "Qwen4 XML tool call must stream live with function name 'write'");
+            check(xml_deltas >= 3, "Long XML parameter must stream incrementally (zero idle silence)");
+            qc::Json xj;
+            check(qc::JsonParser(xml_args[0]).parse(xj) &&
+                      xj.get("path")->as_str() == "a.txt" &&
+                      xj.get("content")->as_str().find("À propos!") != std::string::npos,
+                  "Assembled live-streamed Qwen4 XML arguments must parse cleanly as JSON");
+        }
+
+        // MiniCPM5 bare XML + CDATA live streaming check
+        {
+            qc::ToolCallLiveStreamer cpm_streamer(9, {"write", "bash"});
+            std::vector<std::string> cpm_names;
+            std::unordered_map<int, std::string> cpm_args;
+            const std::string cpm_payload =
+                "<function name=\"write\"><param name=\"path\">b.py</param>"
+                "<param name=\"content\"><![CDATA[def hello():\n    return \"world\"\n]]></param></function>"
+                "<function name=\"bash\"><param name=\"command\">pytest -q</param><param name=\"timeout\">true</param></function>";
+            for (size_t pos = 0; pos < cpm_payload.size(); pos += 3) {
+                cpm_streamer.feed(
+                    cpm_payload.substr(pos, std::min<size_t>(3, cpm_payload.size() - pos)),
+                    [&](int, const std::string &, const std::string & fn) { cpm_names.push_back(fn); },
+                    [&](int idx, const std::string & d) { cpm_args[idx] += d; });
+            }
+            cpm_streamer.finish([&](int idx, const std::string & d) { cpm_args[idx] += d; });
+            check(cpm_names.size() == 2 && cpm_names[0] == "write" && cpm_names[1] == "bash",
+                  "MiniCPM5 multi-call XML must stream both write + bash live");
+            qc::Json cj0, cj1;
+            check(qc::JsonParser(cpm_args[0]).parse(cj0) &&
+                      cj0.get("path")->as_str() == "b.py" &&
+                      cj0.get("content")->as_str() == "def hello():\n    return \"world\"\n",
+                  "MiniCPM5 CDATA XML tool call must unwrap CDATA cleanly");
+            check(qc::JsonParser(cpm_args[1]).parse(cj1) &&
+                      cj1.get("command")->as_str() == "pytest -q" &&
+                      cj1.get("timeout")->type == qc::Json::Bool && cj1.get("timeout")->b,
+                  "MiniCPM5 second XML call must preserve JSON booleans");
+        }
+
+        // Non-tool prose abort check: `<tool_call>hello` must NOT lock stream in silent suppression
+        {
+            qc::ToolCallLiveStreamer prose_streamer(10, {"write"});
+            prose_streamer.feed(
+                "<tool_call>not a real tool call",
+                [&](int, const std::string &, const std::string &) {},
+                [&](int, const std::string &) {});
+            check(prose_streamer.aborted_non_tool() && !prose_streamer.any_started(),
+                  "False-positive <tool_call> prose must set aborted_non_tool() so content flushes immediately");
+            prose_streamer.reset_after_non_tool();
+            check(!prose_streamer.aborted_non_tool(), "reset_after_non_tool must clear abort flag for later real calls");
+        }
     }
 
-    // 5. UTF-8 boundary flush stress test (every single byte offset)
+    // 5. pi-ai / DSH Go compatibility: developer role, thinking object, reasoning object, tool_choice, reasoning replay
+    {
+        // 5a. role="developer" normalized to system + thinking={"type":"enabled"} + tool_choice="none"
+        const auto dev_req = parse_json_or_die(R"json({
+            "model": "quanta-local",
+            "thinking": {"type": "enabled"},
+            "tool_choice": "none",
+            "tools": [{"type": "function", "function": {"name": "bash", "parameters": {"type": "object"}}}],
+            "messages": [
+                {"role": "developer", "content": "You are a concise coding agent."},
+                {"role": "user", "content": [{"type": "input_text", "text": "Who are you?"}]}
+            ]
+        })json");
+        bool pre_dev = true;
+        const std::string p_dev = qc::QuantaHttpServer<qc::NanbeigeEngine>::format_chat_prompt(tok, dev_req, pre_dev);
+        check(!pre_dev, "thinking={type:enabled} must enable thinking mode (prefilled_text == false)");
+        check(p_dev.find("<|im_start|>developer") == std::string::npos,
+              "role=developer must be normalized to system in ChatML");
+        check(p_dev.find("<|im_start|>system\nYou are a concise coding agent.<|im_end|>\n") != std::string::npos,
+              "developer prompt must map cleanly into system block");
+        check(p_dev.find("# Tools") == std::string::npos,
+              "tool_choice=none must NOT inject # Tools even when tools array is present");
+        check(p_dev.find("Who are you?") != std::string::npos,
+              "content part with type=input_text must extract text cleanly");
+        check(p_dev.ends_with("<|im_start|>assistant\n<think>\n"),
+              "thinking={type:enabled} must open <think> block on Nanbeige/Qwen4/MiniCPM5");
+
+        // 5b. thinking={"type":"disabled"} disables thinking; reasoning={"effort":"high"} enables it
+        const auto th_off = parse_json_or_die(R"json({
+            "thinking": {"type": "disabled"},
+            "messages": [{"role": "user", "content": "hi"}]
+        })json");
+        bool pre_off = false;
+        const std::string p_off = qc::QuantaHttpServer<qc::Qwen4ExpEngine>::format_chat_prompt(tok, th_off, pre_off);
+        check(pre_off && p_off.ends_with("<|im_start|>assistant\n<think>\n\n</think>\n\n"),
+              "thinking={type:disabled} must prefill empty </think>");
+
+        const auto rs_on = parse_json_or_die(R"json({
+            "reasoning": {"effort": "high"},
+            "tool_choice": {"type": "function", "function": {"name": "read"}},
+            "tools": [
+                {"type": "function", "function": {"name": "read", "parameters": {"type": "object"}}},
+                {"type": "function", "function": {"name": "bash", "parameters": {"type": "object"}}}
+            ],
+            "messages": [
+                {"role": "developer", "content": "System.\n<cwd>\n/tmp\n</cwd>"},
+                {"role": "assistant", "reasoning": "Prior thought.", "content": "Done."},
+                {"role": "user", "content": "Read file"}
+            ]
+        })json");
+        bool pre_rs = true;
+        const std::string p_rs = qc::QuantaHttpServer<qc::MiniCpm5Engine>::format_chat_prompt(tok, rs_on, pre_rs);
+        check(!pre_rs, "reasoning={effort:high} must enable thinking mode");
+        check(p_rs.find("# Tools") < p_rs.find("\n<cwd>"),
+              "developer role must still place # Tools before <cwd>");
+        check(p_rs.find("\"name\":\"read\"") != std::string::npos && p_rs.find("\"name\":\"bash\"") == std::string::npos,
+              "named tool_choice must filter injected tool schema to requested function");
+        check(p_rs.find("<think>\nPrior thought.\n</think>\n\nDone.<|im_end|>\n") != std::string::npos,
+              "assistant replay must read `reasoning` field in addition to `reasoning_content`");
+    }
+
+    // 5e. Nanbeige JSON tool-call key alias (`"function"` / `"parameters"` instead of `"name"` / `"arguments"`)
+    {
+        const std::string nb_raw =
+            "<tool_call>\n{\"function\": \"get_weather\", \"arguments\": {\"city\": \"Paris\", \"units\": \"metric\"}}\n</tool_call>";
+        qc::ToolCallLiveStreamer live(901, {"get_weather"});
+        std::string started_name;
+        std::string streamed_args;
+        for (size_t i = 0; i < nb_raw.size(); i += 3) {
+            live.feed(nb_raw.substr(i, 3),
+                [&](int, const std::string &, const std::string & fn) { started_name = fn; },
+                [&](int, const std::string & chunk) { streamed_args += chunk; });
+        }
+        live.finish([&](int, const std::string & chunk) { streamed_args += chunk; });
+        check(started_name == "get_weather", "Nanbeige `function` key must trigger live tool-call start");
+        check(!live.aborted_non_tool(), "Nanbeige `function` JSON must not abort as non-tool");
+        check(live.any_started() && live.streamed().size() == 1 && live.streamed()[0].completed,
+              "Nanbeige live streamed tool call must complete");
+        const auto args_j = parse_json_or_die(streamed_args);
+        check(args_j.get("city") && args_j.get("city")->as_str() == "Paris",
+              "Nanbeige live streamed arguments must preserve city=Paris");
+
+        std::string clean;
+        const auto parsed = qc::parse_tool_calls(nb_raw, clean, {"get_weather"});
+        check(parsed.size() == 1 && parsed[0].name == "get_weather" && clean.empty(),
+              "parse_tool_calls must parse Nanbeige `function` JSON key cleanly");
+
+        const std::string alt_raw =
+            "<tool_call>{\"tool_name\": \"read\", \"parameters\": {\"path\": \"a.txt\"}}</tool_call>";
+        std::string clean_alt;
+        const auto parsed_alt = qc::parse_tool_calls(alt_raw, clean_alt, {"read"});
+        check(parsed_alt.size() == 1 && parsed_alt[0].name == "read" &&
+                  parsed_alt[0].arguments_json.find("a.txt") != std::string::npos,
+              "parse_tool_calls must accept `tool_name` + `parameters` aliases");
+    }
+
+    // 6. UTF-8 boundary flush stress test (every single byte offset)
     {
         const std::string fr = "À propos — Découvrez les conditions générales 🚀 fin";
         for (size_t cut = 0; cut <= fr.size(); ++cut) {

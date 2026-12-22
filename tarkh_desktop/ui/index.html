@@ -1940,14 +1940,87 @@
         <div class="bundle-list" id="bundleList"></div>
       </div>
 
-      <!-- Tab 3: IDE Gateway & Benchmark -->
+      <!-- Tab 3: IDE Gateway, Wi-Fi/LAN Server & Benchmark -->
       <div id="modalTabIde" style="display:none;flex-direction:column;gap:11px">
+        <!-- Opt-In Wi-Fi / LAN OpenAI API Sharing (PC & Raspberry Pi Server) -->
+        <div class="card" id="lanShareCard" style="display:flex;flex-direction:column;gap:9px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+              <span style="font-size:12.5px;font-weight:700;color:var(--ink)" data-i18n="Share on Wi-Fi / LAN (PC · Raspberry Pi)">Share on Wi-Fi / LAN (PC · Raspberry Pi)</span>
+              <span class="tag" id="lanStatusTag">OFF · 127.0.0.1</span>
+            </div>
+            <label class="toggle-lbl" style="font-weight:600">
+              <input type="checkbox" id="lanEnableToggle" />
+              <span data-i18n="Allow Wi-Fi / LAN access">Allow Wi-Fi / LAN access</span>
+            </label>
+          </div>
+          <div style="font-size:12px;color:var(--muted);line-height:1.45" data-i18n="Turn this PC or Raspberry Pi into a local network OpenAI API server (default OFF, loopback only). Only /v1/* and /health are exposed; workspace files and desktop controls stay strictly on 127.0.0.1.">Turn this PC or Raspberry Pi into a local network OpenAI API server (default OFF, loopback only). Only <code>/v1/*</code> and <code>/health</code> are exposed; workspace files and desktop controls stay strictly on <code>127.0.0.1</code>.</div>
+
+          <div id="lanLiveBox" style="display:none;flex-direction:column;gap:8px;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg)">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0">
+                <span style="font-size:12px;color:var(--muted)" data-i18n="LAN Base URL">LAN Base URL</span>
+                <code id="lanBaseUrlText" style="font-size:12px;font-weight:600;color:var(--ink);word-break:break-all">http://&lt;lan-ip&gt;:8080/v1</code>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn xs" id="lanCopyUrlBtn" data-i18n="Copy URL">Copy URL</button>
+                <button type="button" class="btn xs" id="lanCopyCurlBtn" data-i18n="Copy curl">Copy curl</button>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-family:var(--mono);font-size:12px;color:var(--muted)">
+              <span class="tag" id="lanBindBadge">Bind 0.0.0.0:8080</span>
+              <span class="tag" id="lanActiveBadge">0 active</span>
+              <span class="tag" id="lanTotalBadge">0 req.</span>
+              <span class="tag" id="lanBlockedBadge">0 blocked</span>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--border);padding-top:8px">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span style="font-size:12px;font-weight:600;color:var(--ink)" data-i18n="LAN Bearer Token (Required)">LAN Bearer Token (Required)</span>
+                <span class="tag" id="lanTokenCountBadge">0 active</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <button type="button" class="btn xs" id="lanGenTokenBtn" data-i18n="Generate">Generate</button>
+                <button type="button" class="btn xs" id="lanRotateTokenBtn" data-i18n="Rotate">Rotate</button>
+                <button type="button" class="btn xs" id="lanRevokeTokensBtn" data-i18n="Revoke all">Revoke all</button>
+              </div>
+            </div>
+            <div id="lanTokenRevealRow" style="display:none;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg)">
+              <code id="lanTokenValue" style="font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1"></code>
+              <div style="display:flex;gap:5px;flex-shrink:0">
+                <button type="button" class="btn xs" id="lanShowTokenBtn" data-i18n="Show">Show</button>
+                <button type="button" class="btn xs primary" id="lanCopyTokenBtn" data-i18n="Copy">Copy</button>
+              </div>
+            </div>
+            <div id="lanTokenHintMsg" style="font-size:12px;color:var(--muted)" data-i18n="Tokens are stored on disk as SHA-256 hashes only (0600). Rotate or revoke takes effect immediately without reloading the model.">Tokens are stored on disk as SHA-256 hashes only (<code>0600</code>). Rotate or revoke takes effect immediately without reloading the model.</div>
+          </div>
+
+          <div class="grid2" style="border-top:1px solid var(--border);padding-top:8px">
+            <div class="field">
+              <label for="cfgLanPort" data-i18n="LAN Port (1024-65535)">LAN Port (1024-65535)</label>
+              <input class="input" id="cfgLanPort" type="number" min="1024" max="65535" value="8080" />
+            </div>
+            <div class="field">
+              <label for="cfgLanAllowlist" data-i18n="Allowed LAN IPs / CIDRs (optional)">Allowed LAN IPs / CIDRs (optional)</label>
+              <input class="input" id="cfgLanAllowlist" placeholder="e.g. 192.168.1.42, 192.168.1.0/24 (empty = any LAN IP)" />
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+            <span id="lanErrorMsg" style="font-family:var(--mono);font-size:12px;color:var(--danger);min-height:14px"></span>
+            <button type="button" class="btn xs" id="lanApplyConfigBtn" data-i18n="Apply LAN settings">Apply LAN settings</button>
+          </div>
+        </div>
+
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-          <span style="font-weight:600;font-size:12.5px" data-i18n="Use Any IDE (OpenCode · VS Code · Claude Code · Cline)">Use Any IDE (OpenCode · VS Code · Claude Code · Cline)</span>
+          <span style="font-weight:600;font-size:12.5px" data-i18n="Use Any IDE (OpenCode · Pi · DSH Go · Claude Code · Cline)">Use Any IDE (OpenCode · Pi · DSH Go · Claude Code · Cline)</span>
           <div class="seg" id="ideSeg">
             <button type="button" data-ide="opencode" class="active">OpenCode</button>
+            <button type="button" data-ide="pi">Pi</button>
+            <button type="button" data-ide="dsh">DSH Go</button>
             <button type="button" data-ide="claude">Claude Code</button>
-            <button type="button" data-ide="cline">VS Code / Cline</button>
+            <button type="button" data-ide="cline">Cline</button>
             <button type="button" data-ide="curl">curl</button>
           </div>
         </div>
@@ -1972,6 +2045,28 @@
           </div>
           <div style="font-size:12px;color:var(--muted);line-height:1.45" data-i18n="Privacy guarantee: zero chat text and zero API keys are ever exported. Shares anonymized hardware telemetry (tarkh-bench-report-v2) or the last 30 sanitized local engine log lines.">Privacy guarantee: zero chat text and zero API keys are ever exported. Shares anonymized hardware telemetry (<code>tarkh-bench-report-v2</code>) or the last 30 sanitized local engine log lines.</div>
         </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Wi-Fi / LAN Security Warning Confirmation Modal -->
+<div class="modal-bg" id="lanConfirmModal" role="dialog" aria-modal="true" aria-labelledby="lanConfirmTitle">
+  <div class="modal" style="max-width:520px">
+    <div class="modal-hdr">
+      <div style="font-weight:700;font-size:14.5px" id="lanConfirmTitle" data-i18n="Enable Wi-Fi / LAN API access?">Enable Wi-Fi / LAN API access?</div>
+      <button type="button" class="btn sm" id="lanConfirmCloseBtn" data-i18n="Cancel">Cancel</button>
+    </div>
+    <div class="modal-body" style="gap:10px">
+      <div id="lanConfirmSummary" style="font-size:12.5px;color:var(--ink);line-height:1.5"></div>
+      <ul style="margin:0;padding-left:18px;font-size:12px;color:var(--ink-2);line-height:1.55;display:flex;flex-direction:column;gap:4px">
+        <li data-i18n="Every LAN request requires a valid Authorization: Bearer token (401 Unauthorized otherwise).">Every LAN request requires a valid <code>Authorization: Bearer</code> token (<code>401 Unauthorized</code> otherwise).</li>
+        <li data-i18n="Only OpenAI API endpoints (/v1/* and /health) are exposed; your local files and desktop UI remain strictly on 127.0.0.1.">Only OpenAI API endpoints (<code>/v1/*</code> and <code>/health</code>) are exposed; your local files and desktop UI remain strictly on <code>127.0.0.1</code>.</li>
+        <li data-i18n="Local LAN traffic uses plain HTTP. Use only on trusted local networks and never port-forward to the public internet without HTTPS, a reverse proxy, or WireGuard/Tailscale.">Local LAN traffic uses plain HTTP. Use only on trusted local networks and never port-forward to the public internet without HTTPS, a reverse proxy, or WireGuard/Tailscale.</li>
+      </ul>
+      <div style="display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:4px">
+        <button type="button" class="btn" id="lanConfirmCancelBtn" data-i18n="Cancel">Cancel</button>
+        <button type="button" class="btn primary" id="lanConfirmAcceptBtn" data-i18n="Enable LAN Access">Enable LAN Access</button>
       </div>
     </div>
   </div>
@@ -2450,6 +2545,9 @@ const state = {
   desktopUnreachable: false,
   clearApiKeyRequested: false,
   ideTab: 'opencode',
+  lanVisibleToken: '',
+  lanShowToken: false,
+  lanInputsSynced: false,
   selectedMode: 'usb',
   powerMode: 'sweetspot',
   modalTab: 'conn',
@@ -3763,6 +3861,7 @@ async function refreshStatus() {
       if (atBottom) logEl.scrollTop = logEl.scrollHeight;
     }
     renderStatusBanner();
+    renderLanSharePanel();
     renderIdeSnippet();
     updateContextBar();
     if (!state.files.length && state.sideTab === 'files') renderSidebar();
@@ -8209,24 +8308,235 @@ $('bundleList').onclick = async e => {
   }
 };
 
+function renderLanSharePanel() {
+  const ls = state.status && state.status.lan_share;
+  if (!ls || !$('lanShareCard')) return;
+  const enabled = Boolean(ls.enabled);
+  const port = Number(ls.bound_port || ls.port || 8080);
+  const baseUrl = ls.base_url || `http://<lan-ip>:${port}/v1`;
+  const tokCnt = Number(ls.tokens_count || 0);
+
+  if ($('lanEnableToggle')) $('lanEnableToggle').checked = enabled;
+  if ($('lanStatusTag')) {
+    $('lanStatusTag').textContent = enabled ? `LIVE · 0.0.0.0:${port}` : 'OFF · 127.0.0.1';
+    $('lanStatusTag').className = enabled ? 'tag ok' : 'tag';
+  }
+  if ($('lanLiveBox')) $('lanLiveBox').style.display = enabled ? 'flex' : 'none';
+  if ($('lanBaseUrlText')) $('lanBaseUrlText').textContent = baseUrl;
+  if ($('lanBindBadge')) $('lanBindBadge').textContent = `Bind ${ls.bind_host || '0.0.0.0'}:${port}`;
+  if ($('lanActiveBadge')) $('lanActiveBadge').textContent = `${ls.active_requests || 0} active`;
+  if ($('lanTotalBadge')) $('lanTotalBadge').textContent = `${ls.total_requests || 0} req.`;
+  if ($('lanBlockedBadge')) $('lanBlockedBadge').textContent = `${ls.blocked_requests || 0} blocked`;
+  if ($('lanTokenCountBadge')) $('lanTokenCountBadge').textContent = `${tokCnt} active`;
+  if ($('lanErrorMsg')) $('lanErrorMsg').textContent = ls.error || '';
+
+  if (!state.lanInputsSynced) {
+    if ($('cfgLanPort') && document.activeElement !== $('cfgLanPort')) $('cfgLanPort').value = String(ls.port || 8080);
+    if ($('cfgLanAllowlist') && document.activeElement !== $('cfgLanAllowlist')) $('cfgLanAllowlist').value = ls.allowlist || '';
+    state.lanInputsSynced = true;
+  }
+
+  const revRow = $('lanTokenRevealRow');
+  if (revRow) {
+    if (state.lanVisibleToken) {
+      revRow.style.display = 'flex';
+      const masked = state.lanVisibleToken.length > 10
+        ? state.lanVisibleToken.slice(0, 6) + '••••••••••••' + state.lanVisibleToken.slice(-6)
+        : '••••••••';
+      $('lanTokenValue').textContent = state.lanShowToken ? state.lanVisibleToken : masked;
+      $('lanShowTokenBtn').textContent = state.lanShowToken ? tr('Hide') : tr('Show');
+    } else {
+      revRow.style.display = 'none';
+    }
+  }
+  if ($('spGatewayUrl') && enabled) {
+    $('spGatewayUrl').textContent = baseUrl;
+  }
+}
+
+async function applyLanToggle(enable) {
+  const portVal = parseInt(($('cfgLanPort') && $('cfgLanPort').value) || '8080', 10) || 8080;
+  const allowVal = (($('cfgLanAllowlist') && $('cfgLanAllowlist').value) || '').trim();
+  const r = await api('/api/lan/toggle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: enable, port: portVal, allowlist: allowVal }),
+  });
+  if (r && r.lan_share && state.status) state.status.lan_share = r.lan_share;
+  if (r && r.ok) {
+    if (r.generated_token) {
+      state.lanVisibleToken = r.generated_token;
+      state.lanShowToken = false;
+    }
+    toast(enable ? tr('Wi-Fi / LAN API enabled') : tr('Wi-Fi / LAN API disabled (loopback only)'));
+  } else {
+    if ($('lanEnableToggle')) $('lanEnableToggle').checked = Boolean(state.status && state.status.lan_share && state.status.lan_share.enabled);
+    toast((r && r.error) || tr('Failed to update Wi-Fi / LAN access'));
+  }
+  renderLanSharePanel();
+  renderIdeSnippet();
+}
+
+if ($('lanEnableToggle')) {
+  $('lanEnableToggle').onchange = async e => {
+    const want = Boolean(e.target.checked);
+    if (!want) {
+      await applyLanToggle(false);
+      return;
+    }
+    // Revert checkbox until the user explicitly confirms the security warning dialog
+    e.target.checked = false;
+    const portVal = parseInt(($('cfgLanPort') && $('cfgLanPort').value) || '8080', 10) || 8080;
+    const ls = (state.status && state.status.lan_share) || {};
+    const hostDisp = ls.lan_ip || '<lan-ip>';
+    if ($('lanConfirmSummary')) {
+      $('lanConfirmSummary').textContent = `Tarkh will bind 0.0.0.0:${portVal} so devices on your local Wi-Fi or LAN can reach http://${hostDisp}:${portVal}/v1.`;
+    }
+    if ($('lanConfirmModal')) $('lanConfirmModal').classList.add('open');
+  };
+}
+const closeLanConfirm = () => { if ($('lanConfirmModal')) $('lanConfirmModal').classList.remove('open'); };
+if ($('lanConfirmCloseBtn')) $('lanConfirmCloseBtn').onclick = closeLanConfirm;
+if ($('lanConfirmCancelBtn')) $('lanConfirmCancelBtn').onclick = closeLanConfirm;
+if ($('lanConfirmAcceptBtn')) {
+  $('lanConfirmAcceptBtn').onclick = async () => {
+    closeLanConfirm();
+    await applyLanToggle(true);
+  };
+}
+if ($('lanApplyConfigBtn')) {
+  $('lanApplyConfigBtn').onclick = async () => {
+    const portVal = parseInt(($('cfgLanPort') && $('cfgLanPort').value) || '8080', 10) || 8080;
+    const allowVal = (($('cfgLanAllowlist') && $('cfgLanAllowlist').value) || '').trim();
+    const r = await api('/api/lan/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ port: portVal, allowlist: allowVal }),
+    });
+    if (r && r.lan_share && state.status) state.status.lan_share = r.lan_share;
+    toast(r && r.ok ? tr('LAN settings updated') : ((r && r.error) || tr('Invalid LAN settings')));
+    renderLanSharePanel();
+    renderIdeSnippet();
+  };
+}
+if ($('lanGenTokenBtn')) {
+  $('lanGenTokenBtn').onclick = async () => {
+    const r = await api('/api/lan/token/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rotate: false }),
+    });
+    if (r && r.lan_share && state.status) state.status.lan_share = r.lan_share;
+    if (r && r.token) {
+      state.lanVisibleToken = r.token;
+      state.lanShowToken = false;
+      toast(tr('New LAN Bearer token generated'));
+    }
+    renderLanSharePanel();
+    renderIdeSnippet();
+  };
+}
+if ($('lanRotateTokenBtn')) {
+  $('lanRotateTokenBtn').onclick = async () => {
+    const r = await api('/api/lan/token/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rotate: true }),
+    });
+    if (r && r.lan_share && state.status) state.status.lan_share = r.lan_share;
+    if (r && r.token) {
+      state.lanVisibleToken = r.token;
+      state.lanShowToken = false;
+      toast(tr('LAN token rotated (old tokens revoked)'));
+    }
+    renderLanSharePanel();
+    renderIdeSnippet();
+  };
+}
+if ($('lanRevokeTokensBtn')) {
+  $('lanRevokeTokensBtn').onclick = async () => {
+    const r = await api('/api/lan/token/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    if (r && r.lan_share && state.status) state.status.lan_share = r.lan_share;
+    state.lanVisibleToken = '';
+    state.lanShowToken = false;
+    toast(tr('All LAN tokens revoked'));
+    renderLanSharePanel();
+    renderIdeSnippet();
+  };
+}
+if ($('lanShowTokenBtn')) {
+  $('lanShowTokenBtn').onclick = () => {
+    state.lanShowToken = !state.lanShowToken;
+    renderLanSharePanel();
+  };
+}
+if ($('lanCopyTokenBtn')) {
+  $('lanCopyTokenBtn').onclick = () => {
+    if (!state.lanVisibleToken) return;
+    navigator.clipboard.writeText(state.lanVisibleToken);
+    toast(tr('Copied LAN Bearer token'));
+  };
+}
+if ($('lanCopyUrlBtn')) {
+  $('lanCopyUrlBtn').onclick = () => {
+    const ls = (state.status && state.status.lan_share) || {};
+    navigator.clipboard.writeText(ls.base_url || 'http://<lan-ip>:8080/v1');
+    toast(tr('Copied LAN Base URL'));
+  };
+}
+if ($('lanCopyCurlBtn')) {
+  $('lanCopyCurlBtn').onclick = () => {
+    const ls = (state.status && state.status.lan_share) || {};
+    const url = ls.base_url || 'http://<lan-ip>:8080/v1';
+    const tok = state.lanVisibleToken || '<LAN_TOKEN>';
+    const model = getActiveModelId();
+    const cmd = `curl -sN ${url}/chat/completions \\\n  -H "Authorization: Bearer ${tok}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","stream":true,"messages":[{"role":"user","content":"Hello Tarkh"}]}'`;
+    navigator.clipboard.writeText(cmd);
+    toast(tr('Copied curl example'));
+  };
+}
+
 function renderIdeSnippet() {
-  const gw = (state.status && state.status.gateway_url) || 'http://127.0.0.1:4173/v1';
+  const ls = state.status && state.status.lan_share;
+  const useLan = Boolean(ls && ls.enabled && ls.base_url);
+  const gw = useLan ? ls.base_url : ((state.status && state.status.gateway_url) || 'http://127.0.0.1:4173/v1');
+  const apiKey = useLan ? (state.lanVisibleToken || '<LAN_TOKEN>') : 'tarkh-local';
   const model = getActiveModelId();
+  const providerName = useLan ? 'Tarkh Wi-Fi LAN Server' : 'Tarkh Desktop Gateway';
   const snippets = {
     opencode: JSON.stringify({
       "$schema": "https://opencode.ai/config.json",
       provider: {
         tarkh: {
           npm: "@ai-sdk/openai-compatible",
-          name: "Tarkh Desktop Gateway",
-          options: { baseURL: gw, apiKey: "tarkh-local" },
+          name: providerName,
+          options: { baseURL: gw, apiKey, timeout: 300000 },
           models: { [model]: { name: model, tool_call: true } }
         }
       }
     }, null, 2),
-    claude: `export OPENAI_BASE_URL="${gw}"\nexport OPENAI_API_KEY="tarkh-local"\n# Headless gateway mode (no UI window):\n# ./tarkh-desktop --serve-only --port 8080 --backend http://127.0.0.1:8080`,
-    cline: `API Provider : OpenAI Compatible\nBase URL     : ${gw}\nAPI Key      : tarkh-local\nModel ID     : ${model}`,
-    curl: `curl ${gw}/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","stream":true,"messages":[{"role":"user","content":"Hello Tarkh"}]}'`,
+    pi: JSON.stringify({
+      providers: {
+        "tarkh-lan": {
+          name: providerName,
+          baseUrl: gw,
+          api: "openai-completions",
+          apiKey,
+          authHeader: true,
+          models: [{ id: model, name: model, reasoning: true, input: ["text"] }]
+        }
+      }
+    }, null, 2),
+    dsh: `# DeepSeek Harness / DSH Go (OpenAI-compatible provider)\nAPI Provider : OpenAI Compatible\nBase URL     : ${gw}\nAPI Key      : ${apiKey}\nModel ID     : ${model}\n\n# Headless Raspberry Pi / old PC server:\n# ./tarkh-desktop --serve-only --lan-share --lan-port 8080 --backend http://127.0.0.1:18081`,
+    claude: `export OPENAI_BASE_URL="${gw}"\nexport OPENAI_API_KEY="${apiKey}"\n# Headless Raspberry Pi / PC LAN server:\n# ./tarkh-desktop --serve-only --lan-share --lan-port 8080 --backend http://127.0.0.1:18081`,
+    cline: `API Provider : OpenAI Compatible\nBase URL     : ${gw}\nAPI Key      : ${apiKey}\nModel ID     : ${model}`,
+    curl: useLan
+      ? `curl -sN ${gw}/chat/completions \\\n  -H "Authorization: Bearer ${apiKey}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","stream":true,"messages":[{"role":"user","content":"Hello Tarkh"}]}'`
+      : `curl -sN ${gw}/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${model}","stream":true,"messages":[{"role":"user","content":"Hello Tarkh"}]}'`,
   };
   $('ideSnippet').textContent = snippets[state.ideTab] || '';
 }

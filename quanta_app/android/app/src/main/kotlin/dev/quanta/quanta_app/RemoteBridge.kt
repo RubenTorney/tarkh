@@ -1294,18 +1294,34 @@ internal class RemoteBridge(
                 wifiActiveRequests.incrementAndGet()
                 countedActiveLanReq = true
             }
+            val contentLength = incomingHeaders["content-length"]?.toLongOrNull()?.coerceAtLeast(0L)
+            val isChunkedBody = incomingHeaders["transfer-encoding"]?.lowercase()?.contains("chunked") == true
+            val hasRequestBody = isChunkedBody || (contentLength != null && contentLength > 0L)
+            val responseDone = AtomicBoolean(false)
             beginApiActivity()
             try {
                 val upOut = up.getOutputStream()
                 upOut.write(headerBlock.toString().toByteArray(Charsets.ISO_8859_1))
                 upOut.flush()
-                val t1 = pool.submit { copyStream(clientIn, upOut, up) }
+                val t1 = pool.submit {
+                    forwardRequestAndWatchDisconnect(
+                        clientIn = clientIn,
+                        upOut = upOut,
+                        up = up,
+                        contentLength = contentLength,
+                        isChunked = isChunkedBody,
+                        hasBody = hasRequestBody,
+                        abortUpstreamOnEof = isLanClient,
+                        responseDone = responseDone,
+                    )
+                }
                 proxyUpstreamResponseWithCors(
                     up.getInputStream(),
                     client.getOutputStream(),
                     client,
                     corsOrigin = corsOrigin,
                 )
+                responseDone.set(true)
                 // Upstream closed after sending full response (Connection: close), or client disconnected.
                 // Do NOT block indefinitely on t1.get(): HTTP/1.1 clients rarely half-close
                 // their write side before reading EOF.
@@ -1314,6 +1330,7 @@ internal class RemoteBridge(
                 runCatching { t1.get(250, TimeUnit.MILLISECONDS) }
                 t1.cancel(true)
             } finally {
+                responseDone.set(true)
                 if (countedActiveLanReq) {
                     wifiActiveRequests.updateAndGet { cur -> (cur - 1).coerceAtLeast(0) }
                 }
@@ -2039,6 +2056,104 @@ internal class RemoteBridge(
         }
         out.flush()
         return true
+    }
+
+    private fun forwardRequestAndWatchDisconnect(
+        clientIn: BufferedInputStream,
+        upOut: java.io.OutputStream,
+        up: Socket,
+        contentLength: Long?,
+        isChunked: Boolean,
+        hasBody: Boolean,
+        abortUpstreamOnEof: Boolean,
+        responseDone: AtomicBoolean,
+    ) {
+        val buf = ByteArray(16384)
+        var bodyCompleted = false
+        fun abortUpstream() {
+            runCatching { up.setSoLinger(true, 0) }
+            runCatching { up.close() }
+        }
+        try {
+            if (isChunked) {
+                while (true) {
+                    val sizeLine = readAsciiLine(clientIn, 8192) ?: run {
+                        if (abortUpstreamOnEof && !responseDone.get()) abortUpstream()
+                        return
+                    }
+                    upOut.write((sizeLine + "\r\n").toByteArray(Charsets.ISO_8859_1))
+                    val sizeHex = sizeLine.substringBefore(';').trim()
+                    val chunkSize = sizeHex.toLongOrNull(16) ?: run {
+                        if (abortUpstreamOnEof && !responseDone.get()) abortUpstream()
+                        return
+                    }
+                    if (chunkSize == 0L) {
+                        while (true) {
+                            val trailer = readAsciiLine(clientIn, 8192) ?: break
+                            upOut.write((trailer + "\r\n").toByteArray(Charsets.ISO_8859_1))
+                            if (trailer.isEmpty()) break
+                        }
+                        upOut.flush()
+                        bodyCompleted = true
+                        break
+                    }
+                    var rem = chunkSize + 2L // chunk payload + trailing CRLF
+                    while (rem > 0L) {
+                        val want = minOf(buf.size.toLong(), rem).toInt()
+                        val n = clientIn.read(buf, 0, want)
+                        if (n <= 0) {
+                            if (abortUpstreamOnEof && !responseDone.get()) abortUpstream()
+                            return
+                        }
+                        upOut.write(buf, 0, n)
+                        rem -= n.toLong()
+                    }
+                    upOut.flush()
+                }
+            } else if (contentLength != null && contentLength > 0L) {
+                var rem = contentLength
+                while (rem > 0L) {
+                    val want = minOf(buf.size.toLong(), rem).toInt()
+                    val n = clientIn.read(buf, 0, want)
+                    if (n <= 0) {
+                        if (abortUpstreamOnEof && !responseDone.get()) abortUpstream()
+                        return
+                    }
+                    upOut.write(buf, 0, n)
+                    rem -= n.toLong()
+                }
+                upOut.flush()
+                bodyCompleted = true
+            } else if (!hasBody) {
+                bodyCompleted = true
+            }
+
+            // Watch for premature LAN client disconnect (e.g. client idle-timeout retry) so quanta_core
+            // immediately cancels dead prefill / queued work instead of piling up retries behind infer_mu_.
+            while (!responseDone.get()) {
+                val n = clientIn.read(buf)
+                if (n <= 0) {
+                    if (abortUpstreamOnEof && !responseDone.get()) {
+                        abortUpstream()
+                        return
+                    }
+                    break
+                }
+                if (!bodyCompleted) {
+                    upOut.write(buf, 0, n)
+                    upOut.flush()
+                }
+            }
+        } catch (_: IOException) {
+            if (!responseDone.get()) {
+                abortUpstream()
+                return
+            }
+        } finally {
+            if (!up.isClosed && !responseDone.get()) {
+                runCatching { up.shutdownOutput() }
+            }
+        }
     }
 
     private fun copyStream(src: java.io.InputStream, dst: java.io.OutputStream, dstSock: Socket) {

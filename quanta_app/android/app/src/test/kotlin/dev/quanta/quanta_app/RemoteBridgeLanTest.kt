@@ -350,4 +350,120 @@ class RemoteBridgeLanTest {
             bridge.destroy()
         }
     }
+
+    @Test
+    fun lanGatewayForwardsChunkedPostAndCancelsUpstreamImmediatelyOnClientDisconnect() {
+        val upstreamClosedLatch = java.util.concurrent.CountDownLatch(1)
+        val receivedChunkedBody = AtomicReference<String>("")
+        val upstreamServer = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val upstreamPool = Executors.newCachedThreadPool()
+        upstreamPool.execute {
+            while (!upstreamServer.isClosed) {
+                val sock = try {
+                    upstreamServer.accept()
+                } catch (_: Exception) {
+                    break
+                }
+                upstreamPool.execute {
+                    sock.use { s ->
+                        val inp = s.getInputStream()
+                        val raw = StringBuilder()
+                        val buf = ByteArray(4096)
+                        while (!raw.contains("\r\n\r\n")) {
+                            val n = inp.read(buf)
+                            if (n <= 0) return@use
+                            raw.append(String(buf, 0, n, Charsets.ISO_8859_1))
+                        }
+                        val headerEnd = raw.indexOf("\r\n\r\n")
+                        val headers = raw.substring(0, headerEnd)
+                        val rem = StringBuilder(raw.substring(headerEnd + 4))
+                        if (headers.contains("chunked", ignoreCase = true)) {
+                            while (!rem.contains("0\r\n\r\n")) {
+                                val n = inp.read(buf)
+                                if (n <= 0) break
+                                rem.append(String(buf, 0, n, Charsets.ISO_8859_1))
+                            }
+                            receivedChunkedBody.set(rem.toString())
+                            val resp = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n" +
+                                "data: {\"id\":\"chatcmpl-1\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n" +
+                                "data: [DONE]\n\n"
+                            s.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                            s.getOutputStream().flush()
+                        } else {
+                            // Simulate a slow prefill / queued request: wait for peer disconnect (EOF/RST)
+                            s.soTimeout = 4_000
+                            try {
+                                while (true) {
+                                    val n = inp.read(buf)
+                                    if (n <= 0) break
+                                }
+                            } catch (_: Exception) {
+                                // RST / SocketException on client abort!
+                            } finally {
+                                upstreamClosedLatch.countDown()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val simulatedRemote = AtomicReference<InetAddress>(InetAddress.getByName("192.168.1.42"))
+        val lanPort = pickFreePort()
+        val bridge = RemoteBridge(
+            context = null,
+            strings = NativeStrings(),
+            pairedStore = InMemoryPairedClientStore(),
+            sessionsDirProvider = { File(tempFolder.root, "sessions3") },
+            preferredUsbPort = pickFreePort(),
+            lanIpProvider = { "192.168.1.10" },
+            remoteAddressResolver = { simulatedRemote.get() },
+        )
+
+        try {
+            bridge.updateTarget(upstreamServer.localPort, "Nanbeige4.3-3B", "tk-internal-secret")
+            val enabled = bridge.setWifiEnabled(true, port = lanPort, allowlist = "")
+            val lanToken = enabled["generatedToken"] as String
+
+            // 1. Transfer-Encoding: chunked POST forwards cleanly over LAN and streams SSE back
+            val chunkPayload = """{"model":"quanta-local","stream":true,"messages":[{"role":"user","content":"hi"}]}"""
+            val chunkHex = chunkPayload.toByteArray(Charsets.UTF_8).size.toString(16)
+            val chunkedResp = sendRawHttp(
+                lanPort,
+                "POST /v1/chat/completions HTTP/1.1\r\n" +
+                    "Host: 192.168.1.10:$lanPort\r\n" +
+                    "Authorization: Bearer $lanToken\r\n" +
+                    "Content-Type: application/json\r\n" +
+                    "Transfer-Encoding: chunked\r\n\r\n" +
+                    "$chunkHex\r\n$chunkPayload\r\n0\r\n\r\n",
+            )
+            assertTrue("Expected 200 SSE on chunked POST, got: $chunkedResp", chunkedResp.startsWith("HTTP/1.1 200 OK"))
+            assertTrue(chunkedResp.contains("data: [DONE]"))
+            assertTrue(receivedChunkedBody.get().contains(chunkPayload))
+
+            // 2. Premature LAN client disconnect (e.g. DSH Go idle-timeout retry) MUST abort upstream promptly!
+            val slowBody = """{"model":"quanta-local","stream":true,"messages":[{"role":"user","content":"slow"}]}"""
+            val sock = Socket()
+            sock.connect(InetSocketAddress("127.0.0.1", lanPort), 3_000)
+            val req = "POST /v1/chat/completions HTTP/1.1\r\n" +
+                "Host: 192.168.1.10:$lanPort\r\n" +
+                "Authorization: Bearer $lanToken\r\n" +
+                "Content-Type: application/json\r\n" +
+                "Content-Length: ${slowBody.length}\r\n\r\n$slowBody"
+            sock.getOutputStream().write(req.toByteArray(Charsets.ISO_8859_1))
+            sock.getOutputStream().flush()
+            Thread.sleep(100)
+            // Client aborts & closes its socket before receiving any response bytes
+            sock.close()
+
+            assertTrue(
+                "Upstream socket MUST be aborted promptly when LAN client disconnects mid-prefill",
+                upstreamClosedLatch.await(2_000, java.util.concurrent.TimeUnit.MILLISECONDS),
+            )
+        } finally {
+            bridge.destroy()
+            runCatching { upstreamServer.close() }
+            upstreamPool.shutdownNow()
+        }
+    }
 }
