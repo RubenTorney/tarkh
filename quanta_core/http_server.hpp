@@ -3174,6 +3174,25 @@ private:
                 const bool has_neural = (has_e3 || has_df2 || has_mtp);
                 const bool sam_on = sam_env_on && (lookup_max_t_ != 0);
                 const bool pl_on = !sam_on && prompt_lookup_enabled(has_neural, spec_k_, lookup_max_t_);
+                static const bool srv_caddtree_on = []() {
+                    const char * e = std::getenv("TARKH_CADDTREE");
+                    return !(e && e[0] == '0');
+                }();
+                static const bool srv_sam_tree_on = []() {
+                    const char * e = std::getenv("TARKH_SAM_TREE");
+                    return !(e && e[0] == '0');
+                }();
+                bool srv_vk_dec = false;
+                if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                    srv_vk_dec = engine_.vk_decode_active();
+                }
+                const bool use_df2_tree_srv = (spec_tree_ || srv_caddtree_on) && sp_greedy && !srv_vk_dec &&
+                                              max_rem >= 2 && (base_pos + 16 < max_ctx_ - 2);
+                int32_t srv_sam_hint[16];
+                int srv_sam_hint_n = 0, srv_sam_hint_mlen = 0;
+                bool used_sam_tree_srv = false;
+                double srv_draft_ms = 0.0;
+
                 if (sam_on && max_rem > 0) {
                     int vk_max_draft = SamDrafter::kDefaultMaxDraft;
                     if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
@@ -3191,6 +3210,40 @@ private:
                     if (s_n > 0) {
                         n_draft = s_n;
                         used_suffix = true;
+                        if (srv_sam_tree_on && use_df2_tree_srv && s_n >= 2 && s_n + 2 < SpecTree::kMaxNodes) {
+                            int div_pos = -1;
+                            int32_t alt_buf[4];
+                            const int alt_cap = std::min({4, SpecTree::kMaxNodes - 1 - s_n, max_rem, max_ctx_ - 3 - base_pos - s_n});
+                            const int alt_n = (alt_cap > 0)
+                                ? sam_.propose_alt_branch(cached_ids_, next_id, verify + 1, s_n, alt_cap, div_pos, alt_buf, 248000, id_end_samp, id_im_end)
+                                : 0;
+                            if (alt_n > 0 && div_pos >= 0 && div_pos < s_n) {
+                                tree.n_nodes = 0;
+                                tree.tokens[tree.n_nodes] = next_id;
+                                tree.parents[tree.n_nodes++] = -1;
+                                for (int j = 0; j < s_n; ++j) {
+                                    tree.tokens[tree.n_nodes] = verify[1 + j];
+                                    tree.parents[tree.n_nodes] = j;
+                                    ++tree.n_nodes;
+                                }
+                                int par = div_pos;
+                                for (int j = 0; j < alt_n && tree.n_nodes < SpecTree::kMaxNodes; ++j) {
+                                    const int id = tree.n_nodes++;
+                                    tree.tokens[id] = alt_buf[j];
+                                    tree.parents[id] = par;
+                                    par = id;
+                                }
+                                n_draft = tree.n_nodes - 1;
+                                used_tree = true;
+                                used_sam_tree_srv = true;
+                            }
+                        }
+                    } else if (srv_sam_tree_on && use_df2_tree_srv && has_df2) {
+                        const int h_cap = std::min({10, max_rem, max_ctx_ - 3 - base_pos});
+                        if (h_cap >= 2) {
+                            srv_sam_hint_n = sam_.peek_hint(cached_ids_, next_id, h_cap, srv_sam_hint, &srv_sam_hint_mlen,
+                                                            248000, id_end_samp, id_im_end);
+                        }
                     }
                 } else if (pl_on && max_rem > 0) {
                     int vk_max_draft = PromptLookup::kDefaultMaxDraft;
@@ -3217,11 +3270,29 @@ private:
                         const int max_n = std::min({tree_max_nodes_, max_ctx_ - 3 - base_pos, SpecTree::kMaxNodes});
                         n_draft = q4_e3_->draft_tree(next_id, max_d, tree, max_n, tree_branch_thresh_, 0.10f);
                         used_tree = (n_draft > 0);
-                    } else if (n_draft == 0 && has_df2 && spec_tree_ && max_rem >= 2 && (base_pos + tree_max_nodes_ < max_ctx_ - 2)) {
-                        const int max_d = std::min({q4_df2_->max_drafts(), spec_k_, max_rem});
-                        const int max_n = std::min({tree_max_nodes_, max_ctx_ - 3 - base_pos, SpecTree::kMaxNodes});
-                        n_draft = q4_df2_->draft_tree(next_id, base_pos, max_d, tree, draft_conf_, tree_branch_thresh_, max_n);
-                        used_tree = (n_draft > 0);
+                    } else if (n_draft == 0 && has_df2 && use_df2_tree_srv) {
+                        const int eff_k = q4_ms_ctrl.active ? q4_ms_ctrl.current_k(spec_k_) : spec_k_;
+                        const int max_d = std::min({15, q4_df2_->max_drafts(), eff_k, max_rem});
+                        const int tile_cap_srv = (max_d <= 7) ? 12 : 16;
+                        const int max_n = std::min({tile_cap_srv, max_ctx_ - 3 - base_pos, SpecTree::kMaxNodes});
+                        const auto td0 = std::chrono::steady_clock::now();
+                        n_draft = q4_df2_->draft_tree(next_id, base_pos, max_d, tree, draft_conf_, tree_branch_thresh_, max_n,
+                                                      srv_sam_hint_n >= 2 ? srv_sam_hint : nullptr,
+                                                      srv_sam_hint_n, srv_sam_hint_mlen);
+                        srv_draft_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - td0).count();
+                        if (n_draft > 0) {
+                            bool has_br_s = false;
+                            for (int ti = 1; ti < tree.n_nodes; ++ti) {
+                                if (tree.parents[ti] != ti - 1) { has_br_s = true; break; }
+                            }
+                            if (!has_br_s) {
+                                for (int ti = 1; ti < tree.n_nodes; ++ti) verify[ti] = tree.tokens[ti];
+                                used_tree = false;
+                            } else {
+                                used_tree = true;
+                            }
+                        }
+                        if (n_draft == 0 && q4_ms_ctrl.active) q4_ms_ctrl.observe_zero_skip();
                     } else if (n_draft == 0 && has_df2) {
                         if (spec_adaptive && draft_conf_ > 0.0f && q4_df2_skip > 0) {
                             --q4_df2_skip;
@@ -3231,10 +3302,12 @@ private:
                                 : spec_k_;
                             const int max_d = std::min({16, q4_df2_->max_drafts(), eff_k, max_rem});
                             const bool use_stoch = !sp_greedy;
+                            const auto td0 = std::chrono::steady_clock::now();
                             n_draft = q4_df2_->draft(next_id, base_pos, max_d, verify + 1, nullptr, draft_conf_,
                                                      use_stoch ? sp.temperature : 0.0f,
                                                      use_stoch ? &req_rng : nullptr,
                                                      use_stoch ? df2_dists : nullptr);
+                            srv_draft_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - td0).count();
                             used_df2_dists = (use_stoch && n_draft > 0);
                             if (n_draft == 0 && q4_ms_ctrl.active) q4_ms_ctrl.observe_zero_skip();
                         }
@@ -3269,8 +3342,11 @@ private:
                             q4_mtp_->step(next_id, cur_res_hc.data(), base_pos - 1, false);
                         }
                     }
+                    const auto tb1_s0 = std::chrono::steady_clock::now();
                     engine_.step(next_id, true);
+                    const double tb1_sms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tb1_s0).count();
                     if (has_df2) {
+                        q4_df2_->observe_verify_cost(0, false, srv_draft_ms, tb1_sms, false);
                         q4_df2_->update_context(engine_.last_tap().data(), 1, base_pos);
                         q4_df2_->sync_context_vocab(&next_id, 1);
                     }
@@ -3285,8 +3361,11 @@ private:
 
                 if (used_tree) {
                     const int B = tree.n_nodes;
+                    const auto tv_s0 = std::chrono::steady_clock::now();
                     engine_.begin_spec_verify_tree(B, tree.parents);
                     engine_.step_batch(tree.tokens, B, 0);
+                    const double tv_sms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tv_s0).count();
+                    (void)tv_sms;
                     cached_ids_.push_back(next_id);
                     spec_drafted += n_draft; ++spec_rounds;
 
@@ -3361,7 +3440,14 @@ private:
                         }
                     }
                     if (ended) break;
+                    const auto tcv_s0 = std::chrono::steady_clock::now();
                     engine_.commit_spec_verify_path(acc_nodes, n_acc_path);
+                    const double tcv_sms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tcv_s0).count();
+                    if (has_df2) {
+                        bool had_br_srv = false;
+                        for (int ti = 1; ti < B; ++ti) { if (tree.parents[ti] != ti - 1) { had_br_srv = true; break; } }
+                        q4_df2_->observe_verify_cost(n_draft, had_br_srv, srv_draft_ms, tv_sms + tcv_sms, false);
+                    }
                     if (has_df2 || has_e3) {
                         const size_t tdim = static_cast<size_t>(engine_.df2_n_taps()) * engine_.config().n_embd;
                         std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
@@ -3372,12 +3458,23 @@ private:
                                         engine_.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
                                         tdim * sizeof(float));
                         }
-                        if (has_df2) q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                        if (has_df2) {
+                            q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
+                            q4_df2_->sync_context_vocab(gtoks, n_acc_path);
+                            if (q4_ms_ctrl.active) {
+                                if (!used_sam_tree_srv && !has_e3) q4_ms_ctrl.observe_neural(n_draft, n_acc_path - 1);
+                                else if (used_sam_tree_srv) q4_ms_ctrl.observe_suffix(n_acc_path - 1);
+                            }
+                        }
                         if (has_e3)  q4_e3_->commit_accepted(gtaps.data(), gtoks, n_acc_path);
                     }
                     suffix_.note_accept(0);
-                    if (sam_on) sam_.note_neural_round();
-                    else prompt_lookup_.note_neural_round();
+                    if (sam_on) {
+                        if (used_sam_tree_srv) sam_.note_result(n_draft, n_acc_path - 1);
+                        else sam_.note_neural_round();
+                    } else {
+                        prompt_lookup_.note_neural_round();
+                    }
                     if (static_cast<size_t>(acc_nodes[n_acc_path - 1]) < engine_.batch_res_hc().size()) {
                         cur_res_hc = engine_.batch_res_hc()[acc_nodes[n_acc_path - 1]];
                     }
@@ -3386,8 +3483,10 @@ private:
                 }
 
                 const int B = 1 + n_draft;
+                const auto tv_l0 = std::chrono::steady_clock::now();
                 engine_.begin_spec_verify(B);
                 engine_.step_batch(verify, B, 0);
+                const double tv_lms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tv_l0).count();
                 cached_ids_.push_back(next_id);
                 spec_drafted += n_draft; ++spec_rounds;
 
@@ -3430,8 +3529,11 @@ private:
                     }
                 }
                 if (ended) break;
+                const auto tcv_l0 = std::chrono::steady_clock::now();
                 engine_.commit_spec_verify(1 + n_acc);
+                const double tcv_lms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tcv_l0).count();
                 if (has_df2) {
+                    q4_df2_->observe_verify_cost(n_draft, false, srv_draft_ms, tv_lms + tcv_lms, false);
                     q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
                     q4_df2_->sync_context_vocab(verify, 1 + n_acc);
                     if (q4_ms_ctrl.active) {
@@ -3591,8 +3693,11 @@ private:
 
                 if (used_tree) {
                     const int B = tree.n_nodes;
+                    const auto tv_s0 = std::chrono::steady_clock::now();
                     engine_.begin_spec_verify_tree(B, tree.parents);
                     engine_.step_batch(tree.tokens, B, 0);
+                    const double tv_sms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tv_s0).count();
+                    (void)tv_sms;
                     cached_ids_.push_back(next_id);
                     spec_drafted += n_draft; ++spec_rounds;
 
