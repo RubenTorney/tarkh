@@ -6,6 +6,7 @@ mod benchmarks;
 mod ed25519;
 mod http;
 mod json;
+mod lan_gateway;
 mod models;
 mod telemetry;
 mod updates;
@@ -70,6 +71,8 @@ struct AppConfig {
     auto_compact: bool,      // default true (auto-compacts conversation at 80% context window)
     auto_bench_after_download: bool, // default true (runs short local bench after model download)
     live_console_stats: bool,        // default true (passes --log-progress to local quanta_core)
+    lan_port: u16,                   // opt-in Wi-Fi/LAN OpenAI gateway port (default 8080, OFF by default)
+    lan_allowlist: String,           // optional comma-separated IPv4/CIDR/prefix allowlist
 }
 
 fn backend_origin_key(raw_url: &str) -> String {
@@ -1187,7 +1190,7 @@ impl Drop for BenchmarkManager {
 }
 
 struct AppState {
-    cfg: Mutex<AppConfig>,
+    cfg: Arc<Mutex<AppConfig>>,
     api_auth_token: Option<String>,
     session_token: String,
     bridge_script: Option<PathBuf>,
@@ -1205,13 +1208,42 @@ struct AppState {
     bench_manager: Arc<Mutex<BenchmarkManager>>,
     update_cache: Mutex<updates::UpdateCheckCache>,
     release_history_cache: Mutex<updates::ReleaseHistoryCache>,
+    lan_gateway: lan_gateway::LanGateway,
     active_generations: Arc<AtomicU64>,
-    req_count: AtomicU64,
-    last_ttft_ms: AtomicU64,
+    req_count: Arc<AtomicU64>,
+    last_ttft_ms: Arc<AtomicU64>,
 }
 
 impl AppState {
+    fn make_lan_gateway(
+        cfg_arc: &Arc<Mutex<AppConfig>>,
+        tokens_path: PathBuf,
+        initial_port: u16,
+        initial_allowlist: String,
+        active_generations: &Arc<AtomicU64>,
+        req_count: &Arc<AtomicU64>,
+        last_ttft_ms: &Arc<AtomicU64>,
+    ) -> lan_gateway::LanGateway {
+        let cfg_c = Arc::clone(cfg_arc);
+        let ttft_c = Arc::clone(last_ttft_ms);
+        lan_gateway::LanGateway::new(
+            tokens_path,
+            initial_port,
+            initial_allowlist,
+            Arc::new(move || {
+                let c = cfg_c.lock().unwrap();
+                (c.backend_url.clone(), c.api_key.clone())
+            }),
+            Arc::clone(active_generations),
+            Arc::clone(req_count),
+            Arc::new(move |ms| {
+                ttft_c.store(ms, Ordering::Relaxed);
+            }),
+        )
+    }
+
     fn shutdown_children(&self) {
+        self.lan_gateway.stop();
         if let Ok(mut qp) = self.quanta_proc.lock() {
             stop_proc(&mut qp);
         }
@@ -1314,6 +1346,8 @@ impl AppState {
                 Json::Bool(cfg.auto_bench_after_download),
             ),
             ("live_console_stats", Json::Bool(cfg.live_console_stats)),
+            ("lan_port", Json::Num(cfg.lan_port as f64)),
+            ("lan_allowlist", Json::Str(cfg.lan_allowlist)),
         ]);
         let _ = write_private_file(&self.config_path, j.encode().as_bytes());
     }
@@ -1461,6 +1495,17 @@ impl AppState {
                 }
                 if let Some(lc) = j.get("live_console_stats").and_then(|x| x.as_bool()) {
                     cfg.live_console_stats = lc;
+                }
+                if let Some(lp) = j.get("lan_port").and_then(|x| x.as_u64()) {
+                    if lan_gateway::is_valid_port(lp as u16) {
+                        cfg.lan_port = lp as u16;
+                    }
+                }
+                if let Some(la) = j.get("lan_allowlist").and_then(|x| x.as_str()) {
+                    let parsed = lan_gateway::LanIpAllowlist::parse(la);
+                    if parsed.is_valid() {
+                        cfg.lan_allowlist = parsed.raw;
+                    }
                 }
             }
         }
@@ -4626,6 +4671,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                 ),
                 ("desktop_version", Json::Str(env!("CARGO_PKG_VERSION").into())),
                 ("os", Json::Str(std::env::consts::OS.into())),
+                ("lan_share", state.lan_gateway.status_json()),
                 ("req_count", Json::Num(state.req_count.load(Ordering::Relaxed) as f64)),
                 ("last_ttft_ms", Json::Num(state.last_ttft_ms.load(Ordering::Relaxed) as f64)),
             ]);
@@ -6922,6 +6968,133 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
             }
         }
 
+        ("GET", "/api/lan/status") => {
+            let st = state.lan_gateway.status_json();
+            let _ = http::write_json(&mut stream, 200, &st.encode());
+        }
+
+        ("POST", "/api/lan/toggle") => {
+            let body_s = String::from_utf8_lossy(&req.body);
+            match json::parse(&body_s) {
+                Ok(j) => {
+                    let enabled = j.get("enabled").and_then(|x| x.as_bool()).unwrap_or(false);
+                    let port_opt = j.get("port").and_then(|x| x.as_u64()).map(|p| p as u16);
+                    let allow_opt = j.get("allowlist").and_then(|x| x.as_str());
+                    match state.lan_gateway.set_enabled(enabled, port_opt, allow_opt) {
+                        Ok((st, gen_tok)) => {
+                            {
+                                let mut cfg = state.cfg.lock().unwrap();
+                                if let Some(p) = st.get("port").and_then(|x| x.as_u64()) {
+                                    cfg.lan_port = p as u16;
+                                }
+                                if let Some(al) = st.get("allowlist").and_then(|x| x.as_str()) {
+                                    cfg.lan_allowlist = al.to_string();
+                                }
+                            }
+                            state.save_config();
+                            let out = Json::obj(vec![
+                                ("ok", Json::Bool(true)),
+                                ("lan_share", st),
+                                (
+                                    "generated_token",
+                                    gen_tok.map(Json::Str).unwrap_or(Json::Null),
+                                ),
+                            ]);
+                            let _ = http::write_json(&mut stream, 200, &out.encode());
+                        }
+                        Err(e) => {
+                            let out = Json::obj(vec![
+                                ("ok", Json::Bool(false)),
+                                ("error", Json::Str(e)),
+                                ("lan_share", state.lan_gateway.status_json()),
+                            ]);
+                            let _ = http::write_json(&mut stream, 400, &out.encode());
+                        }
+                    }
+                }
+                Err(e) => {
+                    let _ = http::write_json(&mut stream, 400, &Json::obj(vec![("ok", Json::Bool(false)), ("error", Json::Str(e))]).encode());
+                }
+            }
+        }
+
+        ("POST", "/api/lan/config") => {
+            let body_s = String::from_utf8_lossy(&req.body);
+            match json::parse(&body_s) {
+                Ok(j) => {
+                    let cur_port = state.cfg.lock().unwrap().lan_port;
+                    let cur_al = state.cfg.lock().unwrap().lan_allowlist.clone();
+                    let port = j.get("port").and_then(|x| x.as_u64()).unwrap_or(cur_port as u64) as u16;
+                    let allow = j.get("allowlist").and_then(|x| x.as_str()).unwrap_or(&cur_al);
+                    match state.lan_gateway.update_config(port, allow) {
+                        Ok(st) => {
+                            {
+                                let mut cfg = state.cfg.lock().unwrap();
+                                cfg.lan_port = port;
+                                if let Some(al) = st.get("allowlist").and_then(|x| x.as_str()) {
+                                    cfg.lan_allowlist = al.to_string();
+                                }
+                            }
+                            state.save_config();
+                            let out = Json::obj(vec![("ok", Json::Bool(true)), ("lan_share", st)]);
+                            let _ = http::write_json(&mut stream, 200, &out.encode());
+                        }
+                        Err(e) => {
+                            let out = Json::obj(vec![
+                                ("ok", Json::Bool(false)),
+                                ("error", Json::Str(e)),
+                                ("lan_share", state.lan_gateway.status_json()),
+                            ]);
+                            let _ = http::write_json(&mut stream, 400, &out.encode());
+                        }
+                    }
+                }
+                Err(e) => {
+                    let _ = http::write_json(&mut stream, 400, &Json::obj(vec![("ok", Json::Bool(false)), ("error", Json::Str(e))]).encode());
+                }
+            }
+        }
+
+        ("POST", "/api/lan/token/generate") => {
+            let body_s = String::from_utf8_lossy(&req.body);
+            let parsed = json::parse(&body_s).ok();
+            let rotate = parsed
+                .as_ref()
+                .and_then(|j| j.get("rotate"))
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            let label = parsed
+                .as_ref()
+                .and_then(|j| j.get("label"))
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string());
+            let (raw_tok, rec, st) = state.lan_gateway.generate_token(rotate, label.as_deref());
+            let out = Json::obj(vec![
+                ("ok", Json::Bool(true)),
+                ("token", Json::Str(raw_tok)),
+                ("record", rec.to_public_json()),
+                ("lan_share", st),
+            ]);
+            let _ = http::write_json(&mut stream, 200, &out.encode());
+        }
+
+        ("POST", "/api/lan/token/revoke") => {
+            let body_s = String::from_utf8_lossy(&req.body);
+            let parsed = json::parse(&body_s).ok();
+            let id = parsed
+                .as_ref()
+                .and_then(|j| j.get("id"))
+                .and_then(|x| x.as_str())
+                .map(|s| s.to_string());
+            let (removed, st) = state.lan_gateway.revoke_tokens(id.as_deref());
+            let out = Json::obj(vec![
+                ("ok", Json::Bool(true)),
+                ("removed", Json::Num(removed as f64)),
+                ("lan_share", st),
+            ]);
+            let _ = http::write_json(&mut stream, 200, &out.encode());
+        }
+
         _ => {
             let _ = http::write_json(&mut stream, 404, r#"{"error":"not found"}"#);
         }
@@ -7176,9 +7349,24 @@ fn run_self_test() -> Result<(), String> {
         auto_compact: true,
         auto_bench_after_download: true,
         live_console_stats: true,
+        lan_port: lan_gateway::DEFAULT_LAN_PORT,
+        lan_allowlist: String::new(),
     };
+    let cfg_arc = Arc::new(Mutex::new(cfg));
+    let active_generations = Arc::new(AtomicU64::new(0));
+    let req_count = Arc::new(AtomicU64::new(0));
+    let last_ttft_ms = Arc::new(AtomicU64::new(0));
+    let lan_gw = AppState::make_lan_gateway(
+        &cfg_arc,
+        tmp_ws.join("lan_tokens.json"),
+        lan_gateway::DEFAULT_LAN_PORT,
+        String::new(),
+        &active_generations,
+        &req_count,
+        &last_ttft_ms,
+    );
     let state = Arc::new(AppState {
-        cfg: Mutex::new(cfg),
+        cfg: cfg_arc,
         api_auth_token: None,
         session_token: sess_tok.clone(),
         bridge_script: None,
@@ -7196,9 +7384,10 @@ fn run_self_test() -> Result<(), String> {
         bench_manager: Arc::new(Mutex::new(BenchmarkManager::new(tmp_ws.join("benchmarks")))),
         update_cache: Mutex::new(updates::UpdateCheckCache::default()),
         release_history_cache: Mutex::new(updates::ReleaseHistoryCache::default()),
-        active_generations: Arc::new(AtomicU64::new(0)),
-        req_count: AtomicU64::new(0),
-        last_ttft_ms: AtomicU64::new(0),
+        lan_gateway: lan_gw,
+        active_generations,
+        req_count,
+        last_ttft_ms,
     });
     let st_bg = Arc::clone(&state);
     thread::spawn(move || spawn_listener(desk_l, st_bg, false));
@@ -7691,6 +7880,9 @@ fn print_help() {
            --mode <MODE>          Initial backend mode label: usb | wifi | bt | quanta | custom (default: usb)\n\
            --api-key <KEY>        Bearer API key for Tarkh Phone or upstream server (obtained via 1-Tap USB-C pairing)\n\
            --server-token <TOK>   Bearer token protecting this daemon on non-loopback binds (auto-generated if omitted)\n\
+           --lan-share            Start opt-in Wi-Fi / LAN OpenAI API gateway (0.0.0.0:<lan-port>, Bearer required)\n\
+           --lan-port <N>         Wi-Fi / LAN OpenAI API port (1024-65535, default: 8080)\n\
+           --lan-allowlist <IPS>  Optional comma-separated LAN IPv4/CIDR allowlist (e.g. 192.168.1.0/24)\n\
            --bridge-script <PATH> Optional explicit path to trusted tarkh-bridge.py (never loaded from workspace)\n\
            --serve-only           Headless OpenAI gateway mode (no desktop window)\n\
            --no-open              Start desktop UI server without opening a browser window\n\
@@ -7713,6 +7905,9 @@ fn main() {
     let mut bridge_script: Option<PathBuf> = None;
     let mut serve_only = false;
     let mut no_open = false;
+    let mut lan_share_cli = false;
+    let mut lan_port_cli: Option<u16> = None;
+    let mut lan_allowlist_cli: Option<String> = None;
     let mut explicit_backend = false;
     let mut explicit_ws = false;
 
@@ -7774,6 +7969,15 @@ fn main() {
             }
             "--serve-only" => serve_only = true,
             "--no-open" => no_open = true,
+            "--lan-share" => lan_share_cli = true,
+            "--lan-port" if i + 1 < args.len() => {
+                lan_port_cli = args[i + 1].parse().ok();
+                i += 1;
+            }
+            "--lan-allowlist" if i + 1 < args.len() => {
+                lan_allowlist_cli = Some(args[i + 1].clone());
+                i += 1;
+            }
             _ => {}
         }
         i += 1;
@@ -7822,8 +8026,16 @@ fn main() {
         auto_compact: true,
         auto_bench_after_download: true,
         live_console_stats: true,
+        lan_port: lan_port_cli.filter(|&p| lan_gateway::is_valid_port(p)).unwrap_or(lan_gateway::DEFAULT_LAN_PORT),
+        lan_allowlist: lan_allowlist_cli.clone().unwrap_or_default(),
     };
-    let cfg = AppState::load_saved_config(base_cfg, &config_path, explicit_backend, explicit_ws);
+    let mut cfg = AppState::load_saved_config(base_cfg, &config_path, explicit_backend, explicit_ws);
+    if let Some(lp) = lan_port_cli.filter(|&p| lan_gateway::is_valid_port(p)) {
+        cfg.lan_port = lp;
+    }
+    if let Some(la) = lan_allowlist_cli {
+        cfg.lan_allowlist = la;
+    }
     if !cfg.workspace.is_dir() {
         let _ = fs::create_dir_all(&cfg.workspace);
     }
@@ -7838,8 +8050,24 @@ fn main() {
         });
     let session_token = generate_session_token();
 
+    let cfg_arc = Arc::new(Mutex::new(cfg.clone()));
+    let active_generations = Arc::new(AtomicU64::new(0));
+    let req_count = Arc::new(AtomicU64::new(0));
+    let last_ttft_ms = Arc::new(AtomicU64::new(0));
+    let lan_gw = AppState::make_lan_gateway(
+        &cfg_arc,
+        cfg_dir.join("lan_tokens.json"),
+        cfg.lan_port,
+        cfg.lan_allowlist.clone(),
+        &active_generations,
+        &req_count,
+        &last_ttft_ms,
+    );
+    if !server_token_arg.trim().is_empty() {
+        lan_gw.add_cli_token(&server_token_arg);
+    }
     let state = Arc::new(AppState {
-        cfg: Mutex::new(cfg.clone()),
+        cfg: cfg_arc,
         api_auth_token,
         session_token,
         bridge_script,
@@ -7857,10 +8085,24 @@ fn main() {
         bench_manager: Arc::new(Mutex::new(BenchmarkManager::new(benchmarks::benchmarks_dir()))),
         update_cache: Mutex::new(updates::UpdateCheckCache::default()),
         release_history_cache: Mutex::new(updates::ReleaseHistoryCache::default()),
-        active_generations: Arc::new(AtomicU64::new(0)),
-        req_count: AtomicU64::new(0),
-        last_ttft_ms: AtomicU64::new(0),
+        lan_gateway: lan_gw,
+        active_generations,
+        req_count,
+        last_ttft_ms,
     });
+
+    if lan_share_cli {
+        match state.lan_gateway.set_enabled(true, Some(cfg.lan_port), Some(&cfg.lan_allowlist)) {
+            Ok((st, gen_tok)) => {
+                let url = st.get("base_url").and_then(|x| x.as_str()).unwrap_or("http://<lan-ip>:8080/v1");
+                println!("  Wi-Fi / LAN API: {}  (bound 0.0.0.0:{}, Bearer required)", url, cfg.lan_port);
+                if let Some(tok) = gen_tok {
+                    println!("  LAN Token (generated, shown once): {}", tok);
+                }
+            }
+            Err(e) => eprintln!("  [warn] --lan-share failed: {}", e),
+        }
+    }
 
     signal_guard::install_shutdown_handlers();
     spawn_usb_watchdog(Arc::clone(&state));
@@ -7957,6 +8199,8 @@ mod tests {
             auto_compact: true,
             auto_bench_after_download: true,
             live_console_stats: true,
+            lan_port: lan_gateway::DEFAULT_LAN_PORT,
+            lan_allowlist: String::new(),
         }
     }
 
@@ -8040,8 +8284,21 @@ mod tests {
     fn spawn_test_desktop_server(cfg: AppConfig, api_auth_token: Option<String>, tmp_dir: &Path) -> (u16, Arc<AppState>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
+        let cfg_arc = Arc::new(Mutex::new(cfg));
+        let active_generations = Arc::new(AtomicU64::new(0));
+        let req_count = Arc::new(AtomicU64::new(0));
+        let last_ttft_ms = Arc::new(AtomicU64::new(0));
+        let lan_gw = AppState::make_lan_gateway(
+            &cfg_arc,
+            tmp_dir.join("lan_tokens.json"),
+            lan_gateway::DEFAULT_LAN_PORT,
+            String::new(),
+            &active_generations,
+            &req_count,
+            &last_ttft_ms,
+        );
         let state = Arc::new(AppState {
-            cfg: Mutex::new(cfg),
+            cfg: cfg_arc,
             api_auth_token,
             session_token: generate_session_token(),
             bridge_script: None,
@@ -8059,9 +8316,10 @@ mod tests {
             bench_manager: Arc::new(Mutex::new(BenchmarkManager::new(tmp_dir.join("benchmarks")))),
             update_cache: Mutex::new(updates::UpdateCheckCache::default()),
             release_history_cache: Mutex::new(updates::ReleaseHistoryCache::default()),
-            active_generations: Arc::new(AtomicU64::new(0)),
-            req_count: AtomicU64::new(0),
-            last_ttft_ms: AtomicU64::new(0),
+            lan_gateway: lan_gw,
+            active_generations,
+            req_count,
+            last_ttft_ms,
         });
         let bg = Arc::clone(&state);
         thread::spawn(move || spawn_listener(l, bg, false));
@@ -10351,6 +10609,153 @@ EOF
                 "invalid release URL in /api/releases: {}",
                 u
             );
+        }
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn lan_share_endpoints_and_ui_markers_end_to_end() {
+        let tmp = env::temp_dir().join(format!(
+            "tarkh_lan_api_e2e_{}_{}",
+            std::process::id(),
+            now_epoch_ms()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        // Mock upstream OpenAI backend
+        let mock = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mock_port = mock.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for incoming in mock.incoming().flatten() {
+                let mut s = incoming;
+                thread::spawn(move || {
+                    if let Ok(Some(req)) = http::read_request(&mut s) {
+                        if req.path == "/v1/models" {
+                            let _ = http::write_json(
+                                &mut s,
+                                200,
+                                r#"{"object":"list","data":[{"id":"quanta-local"}]}"#,
+                            );
+                        } else if req.path == "/health" {
+                            let _ = http::write_json(&mut s, 200, r#"{"status":"ok"}"#);
+                        }
+                    }
+                });
+            }
+        });
+
+        let mut cfg = sample_cfg();
+        cfg.backend_url = format!("http://127.0.0.1:{}", mock_port);
+        let (port, state) = spawn_test_desktop_server(cfg, None, &tmp);
+        let sess = state.session_token.clone();
+
+        // 1. /api/lan/toggle requires session auth
+        let (c_unauth, _, _) =
+            self_test_request(port, "POST", "/api/lan/toggle", r#"{"enabled":true}"#, &[]).unwrap();
+        assert_eq!(c_unauth, 401);
+
+        // 2. Default OFF in /api/lan/status
+        let (c_st, st_body) = self_test_get_session(port, "/api/lan/status", &sess).unwrap();
+        assert_eq!(c_st, 200);
+        let st_j = json::parse(&st_body).unwrap();
+        assert_eq!(st_j.get("enabled").and_then(|x| x.as_bool()), Some(false));
+
+        // 3. Toggle ON via /api/lan/toggle on a free port -> binds 0.0.0.0:<lan_port> & mints Bearer token
+        let free_lan_port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let (c_on, on_body) = self_test_post_session(
+            port,
+            "/api/lan/toggle",
+            &format!(r#"{{"enabled":true,"port":{},"allowlist":""}}"#, free_lan_port),
+            &sess,
+        )
+        .unwrap();
+        assert_eq!(c_on, 200, "toggle ON failed: {}", on_body);
+        let on_j = json::parse(&on_body).unwrap();
+        let tok = on_j
+            .get("generated_token")
+            .and_then(|x| x.as_str())
+            .expect("must auto-mint first LAN token")
+            .to_string();
+        assert!(tok.starts_with(lan_gateway::LAN_TOKEN_PREFIX));
+
+        // 4. Hit LAN port directly: 401 without token, 200 with Bearer token
+        let (c_noauth, _, _) = self_test_request(free_lan_port, "GET", "/v1/models", "", &[]).unwrap();
+        assert_eq!(c_noauth, 401);
+        let auth_hdr = format!("Bearer {}", tok);
+        let (c_ok, _, ok_body) = self_test_request(
+            free_lan_port,
+            "GET",
+            "/v1/models",
+            "",
+            &[("Authorization", auth_hdr.as_str())],
+        )
+        .unwrap();
+        assert_eq!(c_ok, 200, "LAN /v1/models failed: {}", ok_body);
+        assert!(ok_body.contains("quanta-local"));
+
+        // 5. Rotate token -> old fails (401), new succeeds (200)
+        let (c_rot, rot_body) = self_test_post_session(
+            port,
+            "/api/lan/token/generate",
+            r#"{"rotate":true}"#,
+            &sess,
+        )
+        .unwrap();
+        assert_eq!(c_rot, 200);
+        let new_tok = json::parse(&rot_body)
+            .unwrap()
+            .get("token")
+            .and_then(|x| x.as_str())
+            .unwrap()
+            .to_string();
+        let (c_old, _, _) = self_test_request(
+            free_lan_port,
+            "GET",
+            "/v1/models",
+            "",
+            &[("Authorization", auth_hdr.as_str())],
+        )
+        .unwrap();
+        assert_eq!(c_old, 401);
+        let new_auth = format!("Bearer {}", new_tok);
+        let (c_new, _, _) = self_test_request(
+            free_lan_port,
+            "GET",
+            "/v1/models",
+            "",
+            &[("Authorization", new_auth.as_str())],
+        )
+        .unwrap();
+        assert_eq!(c_new, 200);
+
+        // 6. Toggle OFF closes LAN listener cleanly
+        let (c_off, _) = self_test_post_session(port, "/api/lan/toggle", r#"{"enabled":false}"#, &sess).unwrap();
+        assert_eq!(c_off, 200);
+        assert!(TcpStream::connect(("127.0.0.1", free_lan_port)).is_err());
+
+        // 7. Verify Desktop Wi-Fi / LAN UI markers in embedded INDEX_HTML
+        for marker in [
+            "id=\"lanShareCard\"",
+            "id=\"lanEnableToggle\"",
+            "id=\"lanConfirmModal\"",
+            "id=\"lanBaseUrlText\"",
+            "id=\"lanCopyUrlBtn\"",
+            "id=\"lanCopyCurlBtn\"",
+            "id=\"lanGenTokenBtn\"",
+            "id=\"lanRotateTokenBtn\"",
+            "id=\"lanRevokeTokensBtn\"",
+            "id=\"cfgLanPort\"",
+            "id=\"cfgLanAllowlist\"",
+            "/api/lan/toggle",
+            "/api/lan/config",
+            "/api/lan/token/generate",
+            "/api/lan/token/revoke",
+            "data-ide=\"dsh\"",
+            "data-ide=\"pi\"",
+        ] {
+            assert!(INDEX_HTML.contains(marker), "missing LAN UI marker: {}", marker);
         }
 
         let _ = fs::remove_dir_all(&tmp);
