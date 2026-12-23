@@ -1250,6 +1250,14 @@ public:
     StepProfile & profile() { return prof_; }
     void reset_profile() { prof_ = {}; }
 
+    // Draft-Only Hot-16K lm_head shortlist (~20-36 MiB, -92% draft head bandwidth!) for LoopSpec-v2:
+    // Used EXCLUSIVELY inside draft_mode=true; target verify (!draft_mode) remains 100% exact full 201K!
+    bool set_draft_hot_head(const std::vector<int32_t> & shortlist) {
+        if (!tarkh_mode_ || shortlist.empty()) return false;
+        const int sp_lo = std::max(0, cfg_.n_vocab - 74);
+        return qc::tarkh::build_hot_vocab_head(tarkh_lm_head_, shortlist, cfg_.n_vocab, sp_lo, tarkh_draft_hot_head_, 16384, 24576);
+    }
+
     // Pack a Hot-16k lm_head shortlist (~20.25 MiB for Q4_0, ~36 MiB for TARKH Plain8) for Two-Stage margin-gated logit projection.
     bool set_hot_head(const std::vector<int32_t> & shortlist, float tau = -1.0f) {
         if (tau > 0.0f) opts_.hot_head_tau = tau;
@@ -3438,7 +3446,13 @@ private:
             if (tarkh_mode_) {
                 const float * hp[1] = { cur_.data() };
                 float * yp[1] = { tarkh_logits_buf_.data() };
-                if (opts_.hot_head_tau <= 0.0f) {
+                if (draft_mode && tarkh_draft_hot_head_.valid()) {
+                    // LoopSpec-v2: fast 16K draft-only shortlist (-92% draft lm_head traffic, 0 cold fallback!)
+                    // Target verify (!draft_mode) remains 100% exact full 201K!
+                    qc::tarkh::hot_head_indexed_cascade_batch(
+                        tarkh_lm_head_, tarkh_draft_hot_head_, hp, 1, yp, V, 1e-6f, 199984, V, pool_,
+                        nullptr, nullptr);
+                } else if (opts_.hot_head_tau <= 0.0f) {
                     qc::tarkh::exact_lm_head_batch(
                         tarkh_lm_head_, &tarkh_exact_head_idx_, hp, 1, yp, V, 199984, V, pool_,
                         exact_spec_greedy_, nullptr, nullptr,
@@ -3544,6 +3558,7 @@ private:
     int tarkh_emb_rows_ = 0;
     inkling2_tarkh_detail::TarkhLinear tarkh_lm_head_;
     qc::tarkh::HotVocabHead tarkh_hot_head_;
+    qc::tarkh::HotVocabHead tarkh_draft_hot_head_;
     qc::tarkh::ExactLmHeadIndex tarkh_exact_head_idx_;
     std::vector<int32_t> exact_probe_ids_;
     bool exact_spec_greedy_ = true;
@@ -6950,7 +6965,11 @@ private:
                 }
                 const int32_t * l_toks = (logits_from == 0 && n_out >= 2 && n_out == B) ? tokens : nullptr;
                 uint64_t dead_mask = 0;
-                if (opts_.hot_head_tau <= 0.0f) {
+                if (draft_mode && tarkh_draft_hot_head_.valid()) {
+                    qc::tarkh::hot_head_indexed_cascade_batch(
+                        tarkh_lm_head_, tarkh_draft_hot_head_, hf, n_out, lp_buf, V, 1e-6f, 199984, V, pool_,
+                        nullptr, nullptr, nullptr, nullptr);
+                } else if (opts_.hot_head_tau <= 0.0f) {
                     // Inkling-2 o200k vocab places all 50K space-prefixed (Ġ) words in [149859..199997],
                     // so pass [149856..166240) as hot2 band to reject dead speculative branches in 10% of rows!
                     const int h2_lo = (V >= 170000) ? 149856 : 0;

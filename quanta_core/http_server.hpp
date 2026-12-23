@@ -3703,6 +3703,8 @@ private:
 #endif
         Eagle3AdaptiveCtrl cpm_e3_ctrl {};
         cpm_e3_ctrl.reset(spec_adaptive);
+        Dflash2BreakEvenCtrl cpm_dspark_ctrl {};
+        cpm_dspark_ctrl.reset(spec_adaptive, 0.85f);
         Dflash2BreakEvenCtrl ink_df2_ctrl {};
         ink_df2_ctrl.reset(spec_adaptive, is_lowend_sbc ? 1.10f : 0.95f);
         telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
@@ -4170,6 +4172,8 @@ private:
                 const bool has_e3 = (q4_e3_ && q4_e3_->loaded());
                 const bool has_df2 = (q4_df2_ && q4_df2_->loaded());
                 const bool has_dspark = (cpm_dspark_ && cpm_dspark_->loaded());
+                bool cpm_dspark_attempted = false;
+                bool cpm_dspark_used = false;
                 int32_t verify[65];
                 verify[0] = next_id;
                 int n_draft = 0;
@@ -4245,16 +4249,19 @@ private:
                                                  use_stoch ? &req_rng : nullptr,
                                                  use_stoch ? cpm_df2_dists : nullptr);
                         cpm_used_df2_dists = (use_stoch && n_draft > 0);
-                    } else if (n_draft == 0 && has_dspark) {
+                    } else if (n_draft == 0 && has_dspark && cpm_dspark_ctrl.allow_draft()) {
+                        cpm_dspark_attempted = true;
                         const int max_d = std::min({cpm_dspark_->block_size(), spec_k_, max_rem});
                         std::vector<int32_t> drafts;
                         cpm_dspark_->draft(next_id, base_pos, engine_, max_d, draft_conf_, drafts);
                         n_draft = static_cast<int>(drafts.size());
                         for (int k = 0; k < n_draft; ++k) verify[1 + k] = drafts[k];
+                        cpm_dspark_used = (n_draft > 0);
                     }
                 }
 
                 if (n_draft <= 0) {
+                    if (cpm_dspark_attempted) cpm_dspark_ctrl.observe(0, 1, spec_k_);
                     engine_.step(next_id, true);
                     if (has_dspark) cpm_dspark_->inject(engine_.last_tap().data(), 1, base_pos);
                     if (cpm_e3_in_range) q4_e3_->commit_accepted(engine_.last_tap().data(), &next_id, 1);
@@ -4446,9 +4453,11 @@ private:
                 }
                 if (used_suffix) {
                     cpm_e3_ctrl.observe_suffix(n_acc);
+                    if (has_dspark) cpm_dspark_ctrl.observe_suffix(n_acc);
                     if (sam_on) sam_.note_result(n_draft, n_acc);
                     else prompt_lookup_.note_result(n_draft, n_acc);
                 } else {
+                    if (cpm_dspark_used) cpm_dspark_ctrl.observe(n_acc, n_draft, spec_k_);
                     if (sam_on) sam_.note_neural_round();
                     else prompt_lookup_.note_neural_round();
                 }
