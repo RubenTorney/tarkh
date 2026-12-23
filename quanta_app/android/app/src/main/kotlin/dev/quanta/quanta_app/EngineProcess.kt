@@ -123,6 +123,22 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         freqs.map { it.first }
     }.getOrNull()
 
+    /**
+     * Counts non-prime Big performance cores (e.g. Cortex-A720 cores, excluding
+     * both the hottest Prime core and Little efficiency cores).
+     */
+    private fun bigNonPrimeCoreCount(allowed: List<Int>): Int = runCatching {
+        val freqs = allowed.map { cpu ->
+            val path = "/sys/devices/system/cpu/cpu$cpu/cpufreq/cpuinfo_max_freq"
+            val frequency = File(path).readText().trim().toLong()
+            require(frequency > 0)
+            cpu to frequency
+        }
+        val maxFreq = freqs.maxOf { it.second }
+        val minFreq = freqs.minOf { it.second }
+        freqs.count { it.second < maxFreq && it.second > minFreq }
+    }.getOrDefault(0)
+
     private fun affinityMask(ranked: List<Int>, threads: Int): String =
         "0x" + ranked.take(threads.coerceIn(1, ranked.size)).fold(java.math.BigInteger.ZERO) { mask, cpu ->
             mask.setBit(cpu)
@@ -235,18 +251,31 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val allowed = allowedCpus()
         val rankedAll = allowed?.let(::fastestCpus)
         val ecoRanked = allowed?.let(::bigNonPrimeCpus)
+        val nonPrimeBigCount = allowed?.let(::bigNonPrimeCoreCount) ?: 0
+        val hasFastCoolEco = normalizedProfile == "eco" &&
+            (ecoRanked?.size ?: 0) >= 4 &&
+            nonPrimeBigCount >= 4
         val preferredCores = if (normalizedProfile == "eco") (ecoRanked ?: rankedAll) else rankedAll
         val fastCores = allowed?.let(::fastPerformanceCpus)
         val fastCount = fastCores?.size
             ?: ((allowed?.size ?: Runtime.getRuntime().availableProcessors()) - 1).coerceAtLeast(1)
         val workerLimit = if (isInkling || isQwen4 || isMiniCpm5 || isNanbeige) fastCount else Int.MAX_VALUE
+        val ecoThreads = 4.coerceAtMost(workerLimit)
         val rawDecodeThreads = threads.coerceAtMost(workerLimit)
-        val decodeThreads = kotlin.math.round(rawDecodeThreads * effectiveThreadFactor).toInt()
-            .coerceIn(if (rawDecodeThreads >= 2) 2 else 1, workerLimit)
+        val decodeThreads = if (hasFastCoolEco) {
+            ecoThreads
+        } else {
+            kotlin.math.round(rawDecodeThreads * effectiveThreadFactor).toInt()
+                .coerceIn(if (rawDecodeThreads >= 2) 2 else 1, workerLimit)
+        }
         val batchThreads = if (prefillThreads > 0) prefillThreads else
             (threads * 2).coerceAtMost(fastCount)
-        val effectiveBatchThreads = kotlin.math.round(batchThreads.coerceAtMost(workerLimit) * effectiveThreadFactor).toInt()
-            .coerceIn(decodeThreads, workerLimit)
+        val effectiveBatchThreads = if (hasFastCoolEco) {
+            ecoThreads
+        } else {
+            kotlin.math.round(batchThreads.coerceAtMost(workerLimit) * effectiveThreadFactor).toInt()
+                .coerceIn(decodeThreads, workerLimit)
+        }
         val effectiveGpuPrefill = useGpuPrefill && clampedGpuCap > 0
         val cache = when (cacheFormat) {
             "f16" -> "f16"
@@ -494,6 +523,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         {
                             val low = it.name.lowercase(Locale.ROOT)
                             when {
+                                low.contains("prexon-v9") || low.contains("tarkh-sel") || low.contains("v2.6") -> 5
                                 low.contains("v2.5.pack") || low.contains("v25.pack") -> 4
                                 low.contains("v2.5") || low.contains("v25") -> 3
                                 low.contains("v2.1") || low.contains("v21") || low.contains("onpolicy") -> 2
@@ -640,18 +670,33 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     ),
                 )
         } else null
-        val minicpm5DsparkCandidate = if (isMiniCpm5 && minicpm5Eagle3Candidate == null) {
+        val minicpm5DsparkCandidate = if (isMiniCpm5) {
             allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
-                .firstOrNull {
+                .filter {
                     it.isFile &&
                         it.name.contains("dspark", ignoreCase = true) &&
-                        it.name.endsWith(".gguf", ignoreCase = true)
+                        (it.name.endsWith(".dspk", ignoreCase = true) ||
+                            it.name.endsWith(".pack", ignoreCase = true) ||
+                            it.name.endsWith(".gguf", ignoreCase = true))
                 }
+                .maxWithOrNull(
+                    compareBy<File>(
+                        { it.name.endsWith(".dspk", ignoreCase = true) },
+                        { it.name.contains("hot16k", ignoreCase = true) },
+                        { it.name.contains("d2t12k", ignoreCase = true) },
+                        { it.parentFile == model.file.parentFile },
+                        { it.lastModified() },
+                    ),
+                )
         } else null
         val rawQuantaThreads = if (threads <= 0 || threads == 4) fastCount else rawDecodeThreads
-        val quantaThreads = kotlin.math.round(rawQuantaThreads * effectiveThreadFactor).toInt()
-            .coerceIn(if (fastCount >= 2) 2 else 1, workerLimit)
+        val quantaThreads = if (hasFastCoolEco) {
+            ecoThreads
+        } else {
+            kotlin.math.round(rawQuantaThreads * effectiveThreadFactor).toInt()
+                .coerceIn(if (fastCount >= 2) 2 else 1, workerLimit)
+        }
         val command = if (useQuantaCore) {
             mutableListOf(
                 binary.path,
@@ -662,11 +707,14 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 "--threads", quantaThreads.toString(),
                 "--slot-save-path", promptCache.directory.path,
             ).apply {
-                // Empirical S24 Ultra finding: Snapdragon 8 Gen 3 CPU die (`cpu-1-2-1`) hits 80–83 C during
-                // normal cold-battery (32–36 C) bursts, so passing --thermal-cap-c 78 caused PowerGovernor to
-                // sleep 40–60% of every token! Keep sweetSpot/max 100% unthrottled (hardware DVFS guards die
-                // natively) and reserve explicit duty + die ceiling strictly for eco or explicit <85% slider.
+                // Empirical S24 Ultra finding: Snapdragon 8 Gen 3 CPU die (`cpu-1-2-1`) hits 80-83 C during
+                // normal cold-battery (32-36 C) bursts, so passing --thermal-cap-c 78 caused PowerGovernor to
+                // sleep 40-60% of every token! Keep sweetSpot/max 100% unthrottled (hardware DVFS guards die
+                // natively). On 8-core SoCs with >= 4 non-prime Big cores (Fast Cool Eco 4T A720), avoid the
+                // 75% sleep duty penalty while keeping --thermal-cap-c 86 as the hardware safety ceiling;
+                // on devices with < 4 non-prime Big cores, keep the conservative 75% duty cap.
                 val effectiveDutyPct = when {
+                    hasFastCoolEco -> clampedCpuCap.coerceAtMost(100)
                     normalizedProfile == "eco" -> clampedCpuCap.coerceAtMost(75)
                     clampedCpuCap < 85 -> clampedCpuCap
                     else -> 100
@@ -726,7 +774,15 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         if (effectiveContextSize >= 8192 || longContextTurbo) {
                             add("--kv-binkv-q4")
                         }
-                        if (minicpm5Eagle3Candidate != null) {
+                        if (minicpm5DsparkCandidate != null) {
+                            addAll(
+                                listOf(
+                                    "--dspark", minicpm5DsparkCandidate.path,
+                                    "--dspark-k", "4",
+                                    "--dspark-pmin", "0.40",
+                                ),
+                            )
+                        } else if (minicpm5Eagle3Candidate != null) {
                             // B=4 (2 exact SMMLA pairs) optimal on MiniCPM5 160E top-16 (+63% over B=8 -> 46+ tok/s EN code,
                             // with Eagle3AdaptiveCtrl B=6 turbo-burst & instant B=1 zero-regression guard on prose); B=5 on SDOT.
                             val isI8mm = binary.name.contains("i8mm", ignoreCase = true)

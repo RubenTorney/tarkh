@@ -15,12 +15,12 @@ class GitHubReportService {
   static const String repoOwner = 'RubenTorney';
   static const String repoName = 'tarkh';
   static const String schemaVersion = 'tarkh-bench-report-v2';
-  static const String engineVersion = '2.3.0';
-  static const String appVersion = '2.3.0+23000';
+  static const String engineVersion = '2.4.0';
+  static const String appVersion = '2.4.0+24000';
   static const int maxUrlLength = 7000;
   static const int maxDiagnosticLogLines = 30;
 
-  /// Formats a short display version for issue titles (e.g. `2.3.0+23000` -> `v2.3.0`).
+  /// Formats a short display version for issue titles (e.g. `2.4.0+24000` -> `v2.4.0`).
   /// Falls back to `v2` when [rawVersion] is empty or does not match a semantic version.
   static String formatShortVersion(String? rawVersion) {
     final trimmed = (rawVersion ?? '').trim();

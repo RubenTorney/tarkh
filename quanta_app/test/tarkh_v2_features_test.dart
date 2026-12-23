@@ -987,7 +987,7 @@ void main() {
       expect(bugIssue.uri.queryParameters['template'], 'bug_report.yml');
       expect(
         bugIssue.uri.queryParameters['title'],
-        '[Bug] Tarkh v2.3.0 - Qwen4-35B-A3B.tarkh',
+        '[Bug] Tarkh v2.4.0 - Qwen4-35B-A3B.tarkh',
       );
       expect(bugIssue.uri.queryParameters['title'], isNot(contains('\u2014')));
       final body = bugIssue.diagnosticText;
@@ -1292,7 +1292,7 @@ void main() {
       final vmBug = vm.prepareBugReportGitHubIssue();
       expect(
         vmBug.uri.queryParameters['title'],
-        startsWith('[Bug] Tarkh v2.3.0 - '),
+        startsWith('[Bug] Tarkh v2.4.0 - '),
       );
       expect(vmBug.uri.queryParameters['title'], isNot(contains('\u2014')));
 

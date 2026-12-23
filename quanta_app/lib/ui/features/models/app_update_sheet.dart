@@ -1014,7 +1014,7 @@ class _MonoPill extends StatelessWidget {
 }
 
 /// Opens the Swiss-Monochrome offline-first + live-refreshing In-App Patch Log
-/// / Release History bottom sheet (`v2.3.0` down to `v1.0.0`, plus newer live
+/// / Release History bottom sheet (`v2.4.0` down to `v1.0.0`, plus newer live
 /// releases from GitHub Releases).
 Future<void> showPatchLogSheet(
   BuildContext context,
@@ -1190,6 +1190,10 @@ class _ReleasePatchCard extends StatelessWidget {
     final accent = isDark ? _kForestGreenDark : _kForestGreenLight;
     final accentText = qc?.okBright ?? accent;
 
+    final isFrench = context.appLanguage == AppLanguage.fr;
+    final displayTitle = entry.localizedTitle(isFrench: isFrench);
+    final displayHighlights = entry.localizedHighlights(isFrench: isFrench);
+
     final isCurrent = entry.isSameVersionAs(installedVersion);
     final isNew = !isCurrent && entry.isNewerThan(installedVersion);
     final isHighlighted = isCurrent || isNew;
@@ -1346,7 +1350,7 @@ class _ReleasePatchCard extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            entry.title,
+            displayTitle,
             style: TextStyle(
               fontSize: 13.5,
               fontWeight: FontWeight.w700,
@@ -1354,9 +1358,9 @@ class _ReleasePatchCard extends StatelessWidget {
               color: theme.colorScheme.onSurface,
             ),
           ),
-          if (entry.highlights.isNotEmpty) ...[
+          if (displayHighlights.isNotEmpty) ...[
             const SizedBox(height: 6),
-            for (final bullet in entry.highlights)
+            for (final bullet in displayHighlights)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Row(

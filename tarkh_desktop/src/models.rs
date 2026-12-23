@@ -35,6 +35,7 @@ pub enum FileRole {
     PrimaryModel,
     DrafterMtp,
     DrafterDflash2,
+    DrafterDspark,
     DrafterEagle3,
     DrafterSelfspec,
     Prefetch,
@@ -48,6 +49,7 @@ impl FileRole {
             FileRole::PrimaryModel => "model",
             FileRole::DrafterMtp => "drafter_mtp",
             FileRole::DrafterDflash2 => "drafter_dflash2",
+            FileRole::DrafterDspark => "drafter_dspark",
             FileRole::DrafterEagle3 => "drafter_eagle3",
             FileRole::DrafterSelfspec => "drafter_selfspec",
             FileRole::Prefetch => "prefetch",
@@ -60,6 +62,7 @@ impl FileRole {
         match self {
             FileRole::DrafterMtp => Some("--draft-model"),
             FileRole::DrafterDflash2 => Some("--dflash2"),
+            FileRole::DrafterDspark => Some("--dspark"),
             FileRole::DrafterEagle3 => Some("--eagle3"),
             FileRole::DrafterSelfspec => Some("--selfspec-lora"),
             FileRole::Prefetch => Some("--prefetch-pred"),
@@ -109,6 +112,9 @@ pub struct AutoCompanions {
 
 pub fn classify_filename(name: &str) -> Option<FileRole> {
     let low = name.to_ascii_lowercase();
+    if low.ends_with(".dspk") {
+        return Some(FileRole::DrafterDspark);
+    }
     if low.ends_with(".ple") {
         return Some(FileRole::PleTable);
     }
@@ -128,6 +134,9 @@ pub fn classify_filename(name: &str) -> Option<FileRole> {
         if low.starts_with("mmproj") || low.contains("-mmproj") || low.contains("_mmproj") {
             return Some(FileRole::VisionMmproj);
         }
+        if low.contains("dspark") {
+            return Some(FileRole::DrafterDspark);
+        }
         if low.starts_with("mtp-") || low.starts_with("mtp_") || low.contains("-mtp-") || low.contains("_mtp_") {
             return Some(FileRole::DrafterMtp);
         }
@@ -137,18 +146,26 @@ pub fn classify_filename(name: &str) -> Option<FileRole> {
         return Some(FileRole::PrimaryModel);
     }
     if low.ends_with(".pack") {
+        if low.contains("dspark") {
+            return Some(FileRole::DrafterDspark);
+        }
         if low.contains("dflash2") || low.contains("df2") || low.contains("-5l-") {
             return Some(FileRole::DrafterDflash2);
         }
-        if low.contains("eagle3") || low.contains("dspark") {
+        if low.contains("eagle3") {
             return Some(FileRole::DrafterEagle3);
         }
         if low.contains("selfspec") {
             return Some(FileRole::DrafterSelfspec);
         }
     }
-    if low.ends_with(".bin") && (low.contains("eagle3") || low.contains("dspark")) {
-        return Some(FileRole::DrafterEagle3);
+    if low.ends_with(".bin") {
+        if low.contains("dspark") {
+            return Some(FileRole::DrafterDspark);
+        }
+        if low.contains("eagle3") {
+            return Some(FileRole::DrafterEagle3);
+        }
     }
     if low.ends_with(".safetensors") && low.contains("prefetch") {
         return Some(FileRole::Prefetch);
@@ -280,6 +297,7 @@ pub fn classify_tarkh_tier(
         "rtorney",
         "dflash2",
         "dflash",
+        "dspark",
         "eagle3",
         "eagle-3",
         "selfspec",
@@ -382,19 +400,29 @@ fn normalized_stem(name: &str) -> String {
 
 fn is_tarkh_only_companion(role: FileRole, comp_name: &str) -> bool {
     let low = comp_name.to_ascii_lowercase();
-    if role == FileRole::PleTable || low.ends_with(".tarkh") || low.ends_with(".ple") {
+    if role == FileRole::PleTable
+        || low.ends_with(".tarkh")
+        || low.ends_with(".ple")
+        || low.ends_with(".dspk")
+    {
         return true;
     }
-    if matches!(role, FileRole::DrafterDflash2 | FileRole::DrafterEagle3)
-        && (low.contains("tarkh-v2")
-            || low.contains("tarkh_v2")
-            || low.contains("tarkh-v1")
-            || low.contains("tarkh_v1")
-            || low.contains("-tarkh.")
-            || low.contains("_tarkh.")
-            || low.contains("apex20")
-            || low.contains("turbo20")
-            || low.contains("ultra20"))
+    if matches!(
+        role,
+        FileRole::DrafterDflash2 | FileRole::DrafterDspark | FileRole::DrafterEagle3
+    ) && (low.contains("tarkh-v2")
+        || low.contains("tarkh_v2")
+        || low.contains("tarkh-v1")
+        || low.contains("tarkh_v1")
+        || low.contains("tarkh-sel")
+        || low.contains("tarkh_sel")
+        || low.contains("tarkh-q4")
+        || low.contains("tarkh_q4")
+        || low.contains("-tarkh.")
+        || low.contains("_tarkh.")
+        || low.contains("apex20")
+        || low.contains("turbo20")
+        || low.contains("ultra20"))
     {
         return true;
     }
@@ -406,7 +434,9 @@ fn is_gguf_only_companion(role: FileRole, comp_name: &str) -> bool {
     matches!(
         role,
         FileRole::DrafterMtp | FileRole::DrafterSelfspec | FileRole::Prefetch
-    ) || (low.ends_with(".gguf") && role != FileRole::VisionMmproj)
+    ) || (low.ends_with(".gguf")
+        && role != FileRole::VisionMmproj
+        && role != FileRole::DrafterDspark)
 }
 
 fn companion_matches_primary(
@@ -463,7 +493,7 @@ fn is_allowed_model_ext(path: &Path) -> bool {
             .and_then(|s| s.to_str())
             .map(|s| s.to_ascii_lowercase())
             .as_deref(),
-        Some("tarkh" | "gguf" | "pack" | "safetensors" | "bin")
+        Some("tarkh" | "gguf" | "pack" | "dspk" | "safetensors" | "bin")
     )
 }
 
@@ -566,7 +596,39 @@ fn drafter_lang_bonus_with_env(fname: &str, explicit_lang: Option<&str>) -> Opti
 fn tarkh_drafter_version_bonus(fname: &str, is_tarkh: bool) -> u8 {
     let low = fname.to_ascii_lowercase();
     if is_tarkh {
-        if low.ends_with(".pack") && (low.contains("tarkh-v2.1") || low.contains("tarkh_v2.1") || low.contains("v21-onpolicy")) {
+        if low.ends_with(".dspk") || low.contains("dspark") {
+            let ext_base: u8 = if low.ends_with(".dspk") {
+                80
+            } else if low.ends_with(".pack") {
+                60
+            } else {
+                40
+            };
+            let tier_add: u8 = if low.contains("hot16k") {
+                15
+            } else if low.contains("d2t12k") {
+                10
+            } else {
+                0
+            };
+            return ext_base + tier_add;
+        }
+        if low.ends_with(".pack")
+            && (low.contains("prexon-v9")
+                || low.contains("prexon_v9")
+                || low.contains("tarkh-sel")
+                || low.contains("tarkh_sel")
+                || low.contains("v2.6")
+                || low.contains("v2_6"))
+        {
+            55
+        } else if low.ends_with(".pack")
+            && (low.contains("tarkh-v2.5") || low.contains("tarkh_v2.5") || low.contains("v2.5"))
+        {
+            40
+        } else if low.ends_with(".pack")
+            && (low.contains("tarkh-v2.1") || low.contains("tarkh_v2.1") || low.contains("v21-onpolicy"))
+        {
             25
         } else if low.ends_with(".pack") && (low.contains("tarkh-v2") || low.contains("tarkh_v2")) {
             20
@@ -595,6 +657,7 @@ fn tarkh_drafter_version_bonus(fname: &str, is_tarkh: bool) -> u8 {
 fn drafter_kind_for_flag(flag: &'static str) -> Option<&'static str> {
     match flag {
         "--dflash2" => Some("DFLASH-2"),
+        "--dspark" => Some("DSpark-Q4"),
         "--eagle3" => Some("EAGLE-3"),
         "--draft-model" => Some("MTP"),
         "--selfspec-lora" => Some("SELF-SPEC"),
@@ -610,6 +673,7 @@ struct SelectedCompanions {
     ple: Option<PathBuf>,
     has_mtp: bool,
     has_df2: bool,
+    has_dspark: bool,
     has_e3: bool,
     has_selfspec: bool,
 }
@@ -630,13 +694,14 @@ fn select_companions_for_primary(
     let prim_family = detect_family(display_name);
 
     let mut matched_same_dir = Vec::new();
-    // Priority tuple: (lang_bonus, version_bonus, same_dir_bonus, role_prio)
+    // Priority tuple: (lang_bonus, role_prio, version_bonus, same_dir_bonus)
     let mut best_drafter: Option<((u8, u8, u8, u8), &'static str, PathBuf)> = None;
     let mut mmproj: Option<(bool, PathBuf)> = None;
     let mut prefetch: Option<(bool, PathBuf)> = None;
     let mut ple: Option<(bool, PathBuf)> = None;
     let mut has_mtp = false;
     let mut has_df2 = false;
+    let mut has_dspark = false;
     let mut has_e3 = false;
     let mut has_selfspec = false;
 
@@ -655,7 +720,7 @@ fn select_companions_for_primary(
             FileRole::DrafterMtp => {
                 has_mtp = true;
                 let role_prio = if !is_tarkh && prim_family == "qwen4" { 5 } else { 4 };
-                let prio = (5, ver_bonus, sd_bonus, role_prio);
+                let prio = (5, role_prio, ver_bonus, sd_bonus);
                 if best_drafter.as_ref().map(|(p, _, _)| prio > *p).unwrap_or(true) {
                     best_drafter = Some((prio, "--draft-model", comp.path.clone()));
                 }
@@ -665,11 +730,23 @@ fn select_companions_for_primary(
                     drafter_lang_bonus_with_env(&comp.name, explicit_lang.as_deref())
                 {
                     has_df2 = true;
-                    // For MiniCPM5 .tarkh, EAGLE-3 tree drafter is preferred over DFLASH-2
+                    // For MiniCPM5 .tarkh, DSpark-Q4 > EAGLE-3 > DFLASH-2
                     let role_prio = if is_tarkh && prim_family == "minicpm5" { 2 } else { 4 };
-                    let prio = (lang_bonus, ver_bonus, sd_bonus, role_prio);
+                    let prio = (lang_bonus, role_prio, ver_bonus, sd_bonus);
                     if best_drafter.as_ref().map(|(p, _, _)| prio > *p).unwrap_or(true) {
                         best_drafter = Some((prio, "--dflash2", comp.path.clone()));
+                    }
+                }
+            }
+            FileRole::DrafterDspark => {
+                if let Some(lang_bonus) =
+                    drafter_lang_bonus_with_env(&comp.name, explicit_lang.as_deref())
+                {
+                    has_dspark = true;
+                    let role_prio = if is_tarkh && prim_family == "minicpm5" { 6 } else { 3 };
+                    let prio = (lang_bonus, role_prio, ver_bonus, sd_bonus);
+                    if best_drafter.as_ref().map(|(p, _, _)| prio > *p).unwrap_or(true) {
+                        best_drafter = Some((prio, "--dspark", comp.path.clone()));
                     }
                 }
             }
@@ -679,7 +756,7 @@ fn select_companions_for_primary(
                 {
                     has_e3 = true;
                     let role_prio = if is_tarkh && prim_family == "minicpm5" { 4 } else { 2 };
-                    let prio = (lang_bonus, ver_bonus, sd_bonus, role_prio);
+                    let prio = (lang_bonus, role_prio, ver_bonus, sd_bonus);
                     if best_drafter.as_ref().map(|(p, _, _)| prio > *p).unwrap_or(true) {
                         best_drafter = Some((prio, "--eagle3", comp.path.clone()));
                     }
@@ -687,7 +764,7 @@ fn select_companions_for_primary(
             }
             FileRole::DrafterSelfspec => {
                 has_selfspec = true;
-                let prio = (5, ver_bonus, sd_bonus, 1);
+                let prio = (5, 1, ver_bonus, sd_bonus);
                 if best_drafter.as_ref().map(|(p, _, _)| prio > *p).unwrap_or(true) {
                     best_drafter = Some((prio, "--selfspec-lora", comp.path.clone()));
                 }
@@ -731,6 +808,7 @@ fn select_companions_for_primary(
         ple: ple.map(|(_, p)| p),
         has_mtp,
         has_df2,
+        has_dspark,
         has_e3,
         has_selfspec,
     }
@@ -817,13 +895,16 @@ fn scan_single_dir(dir: &Path, canon_models_dir: Option<&Path>) -> Vec<ModelBund
         if sel.has_df2 {
             badges.push("DFlash2".to_string());
         }
+        if sel.has_dspark {
+            badges.push("DSpark-Q4".to_string());
+        }
         if sel.has_e3 {
             badges.push("EAGLE-3".to_string());
         }
         if sel.has_selfspec {
             badges.push("Self-Spec".to_string());
         }
-        if sel.has_mtp || sel.has_df2 || sel.has_e3 || sel.has_selfspec {
+        if sel.has_mtp || sel.has_df2 || sel.has_dspark || sel.has_e3 || sel.has_selfspec {
             badges.push("drafter".to_string());
         }
         if sel.mmproj.is_some() {
@@ -914,14 +995,12 @@ pub fn scan_local_bundles(
                 // Also discover shared companions in parent / sibling `drafters/` folders
                 // without pulling external files into `b.files` (keeping delete/move scoped to `b.dir`).
                 let ext = detect_companions_for_model(&b.primary_path);
-                if b.drafter_path.is_none() {
-                    if let Some((flag, path)) = ext.drafter {
-                        b.drafter_flag = Some(flag);
-                        b.drafter_path = Some(path);
-                        b.drafter_kind = drafter_kind_for_flag(flag);
-                        if !b.badges.iter().any(|x| x == "drafter") {
-                            b.badges.push("drafter".to_string());
-                        }
+                if let Some((flag, path)) = ext.drafter {
+                    b.drafter_flag = Some(flag);
+                    b.drafter_path = Some(path);
+                    b.drafter_kind = drafter_kind_for_flag(flag);
+                    if !b.badges.iter().any(|x| x == "drafter") {
+                        b.badges.push("drafter".to_string());
                     }
                 }
                 if b.mmproj_path.is_none() && ext.mmproj.is_some() {
@@ -1049,11 +1128,11 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
                 optional: false,
             },
             CatalogCompanionDef {
-                file_name: "qwen4-35b-dflash2-tarkh-v2.1.pack",
-                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
-                size_gb: 0.14,
+                file_name: "qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+                size_gb: 0.21,
                 kind: "drafter",
-                label: "DFLASH-2 v2.1 Drafter",
+                label: "DFLASH-2 v2.4 (Prexon v9 + TarkhSel)",
                 optional: false,
             },
             CatalogCompanionDef {
@@ -1093,11 +1172,11 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
                 optional: false,
             },
             CatalogCompanionDef {
-                file_name: "qwen4-35b-dflash2-tarkh-v2.1.pack",
-                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
-                size_gb: 0.14,
+                file_name: "qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+                size_gb: 0.21,
                 kind: "drafter",
-                label: "DFLASH-2 v2.1 Drafter",
+                label: "DFLASH-2 v2.4 (Prexon v9 + TarkhSel)",
                 optional: false,
             },
             CatalogCompanionDef {
@@ -1137,11 +1216,11 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
                 optional: false,
             },
             CatalogCompanionDef {
-                file_name: "qwen4-35b-dflash2-tarkh-v2.1.pack",
-                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.1.pack",
-                size_gb: 0.14,
+                file_name: "qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+                url: "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+                size_gb: 0.21,
                 kind: "drafter",
-                label: "DFLASH-2 v2.1 Drafter",
+                label: "DFLASH-2 v2.4 (Prexon v9 + TarkhSel)",
                 optional: false,
             },
             CatalogCompanionDef {
@@ -1163,20 +1242,20 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         quant: "TARKH-VQ S · 1.98 bpw",
         size_gb: 3.66,
         min_ram_gb: 6,
-        badge: "40.4 t/s S24U (153 pp) · 25.5 t/s Pi 5 · 0% pruned · EAGLE-3",
+        badge: "40.4 t/s S24U (153 pp) · 25.5 t/s Pi 5 · 0% pruned · DSpark-Q4",
         url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2",
         download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh",
         bundle_subdir: "MiniCPM5-15B-A2.5B-Tarkh-v2",
-        drafter_kind: "EAGLE-3",
+        drafter_kind: "DSpark-Q4",
         has_vision: false,
         is_unpruned: true,
         match_tokens: &["minicpm5", "tarkh-v2-s"],
         companions: &[CatalogCompanionDef {
-            file_name: "minicpm5-15b-eagle3-tarkh-v2.pack",
-            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
-            size_gb: 0.03,
+            file_name: "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+            size_gb: 0.26,
             kind: "drafter",
-            label: "EAGLE-3 Tree Drafter",
+            label: "DSpark-Q4 Hot-16K Drafter",
             optional: false,
         }],
     },
@@ -1189,20 +1268,20 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         quant: "TARKH-VQ L · 3.12 bpw",
         size_gb: 5.65,
         min_ram_gb: 8,
-        badge: "36.3 t/s S24U · 66.6% 4-Bench (96.8% BF16) · 0% pruned · EAGLE-3",
+        badge: "36.3 t/s S24U · 66.6% 4-Bench (96.8% BF16) · 0% pruned · DSpark-Q4",
         url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2",
         download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh",
         bundle_subdir: "MiniCPM5-15B-A2.5B-Tarkh-v2",
-        drafter_kind: "EAGLE-3",
+        drafter_kind: "DSpark-Q4",
         has_vision: false,
         is_unpruned: true,
         match_tokens: &["minicpm5", "tarkh-v2-l"],
         companions: &[CatalogCompanionDef {
-            file_name: "minicpm5-15b-eagle3-tarkh-v2.pack",
-            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
-            size_gb: 0.03,
+            file_name: "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+            size_gb: 0.26,
             kind: "drafter",
-            label: "EAGLE-3 Tree Drafter",
+            label: "DSpark-Q4 Hot-16K Drafter",
             optional: false,
         }],
     },
@@ -1215,20 +1294,20 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
         quant: "TARKH-VQ · 2.31 bpw",
         size_gb: 4.04,
         min_ram_gb: 8,
-        badge: "0% pruned · 58.6 t/s · 42.3 @ 128K · EAGLE-3",
+        badge: "0% pruned · 58.6 t/s · 42.3 @ 128K · DSpark-Q4",
         url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2",
         download_url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh",
         bundle_subdir: "MiniCPM5-15B-A2.5B-Tarkh-v2",
-        drafter_kind: "EAGLE-3",
+        drafter_kind: "DSpark-Q4",
         has_vision: false,
         is_unpruned: true,
         match_tokens: &["minicpm5", "tarkh-v2", "!tarkh-v2-s", "!tarkh-v2-l"],
         companions: &[CatalogCompanionDef {
-            file_name: "minicpm5-15b-eagle3-tarkh-v2.pack",
-            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack",
-            size_gb: 0.03,
+            file_name: "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+            url: "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+            size_gb: 0.26,
             kind: "drafter",
-            label: "EAGLE-3 Tree Drafter",
+            label: "DSpark-Q4 Hot-16K Drafter",
             optional: false,
         }],
     },
@@ -1720,6 +1799,9 @@ fn infer_drafter_kind(companions: &[DynamicCatalogCompanion]) -> String {
     for c in companions {
         if c.kind == "drafter" {
             let low = format!("{} {}", c.file_name, c.label).to_ascii_lowercase();
+            if low.contains("dspark") || c.file_name.to_ascii_lowercase().ends_with(".dspk") {
+                return "DSpark-Q4".to_string();
+            }
             if low.contains("dflash2") || low.contains("df2") {
                 return "DFLASH-2".to_string();
             }
@@ -2958,11 +3040,12 @@ mod tests {
         let cpm = find_entry("minicpm5_15b_tarkh_v2");
         assert_eq!(cpm.get("quant").and_then(|x| x.as_str()), Some("TARKH-VQ · 2.31 bpw"));
         assert_eq!(cpm.get("size_gb").and_then(|x| x.as_f64()), Some(4.04));
+        assert_eq!(cpm.get("drafter_kind").and_then(|x| x.as_str()), Some("DSpark-Q4"));
         assert!(
             cpm.get("badge")
                 .and_then(|x| x.as_str())
                 .unwrap_or("")
-                .contains("58.6 t/s · 42.3 @ 128K · EAGLE-3")
+                .contains("58.6 t/s · 42.3 @ 128K · DSpark-Q4")
         );
 
         let q4 = find_entry("qwen4_35b_tarkh_v2");
@@ -2975,7 +3058,7 @@ mod tests {
             .filter_map(|c| c.get("file_name").and_then(|x| x.as_str()))
             .collect();
         assert!(q4_names.contains(&"qwen4_ple.tarkh"));
-        assert!(q4_names.contains(&"qwen4-35b-dflash2-tarkh-v2.1.pack"));
+        assert!(q4_names.contains(&"qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack"));
         assert!(q4_names.contains(&"mmproj-Qwen4-35B-A3B-Q8_0.gguf"));
 
         for tier_id in ["qwen4_35b_tarkh_v2_l", "qwen4_35b_tarkh_v2_xl"] {
@@ -2984,13 +3067,13 @@ mod tests {
                 Some(Json::Arr(a)) => a,
                 other => panic!("{} missing companions array: {:?}", tier_id, other),
             };
-            assert!(tcomps.iter().any(|c| c.get("file_name").and_then(|x| x.as_str()) == Some("qwen4-35b-dflash2-tarkh-v2.1.pack")));
+            assert!(tcomps.iter().any(|c| c.get("file_name").and_then(|x| x.as_str()) == Some("qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack")));
             assert!(tcomps.iter().any(|c| c.get("file_name").and_then(|x| x.as_str()) == Some("qwen4_ple.tarkh")));
         }
 
         for (id, expected_pack) in [
             ("inkling_2_mini_tarkh_v2", "inkling2-mini-dflash2-tarkh-v2.pack"),
-            ("minicpm5_15b_tarkh_v2", "minicpm5-15b-eagle3-tarkh-v2.pack"),
+            ("minicpm5_15b_tarkh_v2", "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk"),
             ("nanbeige_4_3_tarkh_v2", "nanbeige43-3b-dflash2-tarkh-v2.pack"),
         ] {
             let entry = find_entry(id);
@@ -3029,12 +3112,13 @@ mod tests {
         assert_eq!(cpm.files.len(), 2);
         assert_eq!(cpm.files[0].file_name, "MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh");
         assert!(cpm.files[0].url.starts_with("https://huggingface.co/RTorney/"));
-        assert_eq!(cpm.files[1].file_name, "minicpm5-15b-eagle3-tarkh-v2.pack");
+        assert_eq!(cpm.files[1].file_name, "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk");
         assert!(is_validated_catalog_download_url(&cpm.files[0].url));
         assert!(is_validated_catalog_download_url(&cpm.files[1].url));
 
         let q4_req = catalog_download_plan("qwen4_35b_tarkh_v2", false).unwrap();
         assert_eq!(q4_req.files.len(), 3, "Qwen4 v2 required bundle = model + PLE + DFLASH-2");
+        assert_eq!(q4_req.files[2].file_name, "qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack");
         let q4_all = catalog_download_plan("qwen4_35b_tarkh_v2", true).unwrap();
         assert_eq!(q4_all.files.len(), 4, "include_optional=true adds vision mmproj");
 
@@ -3049,13 +3133,13 @@ mod tests {
             .unwrap();
         assert_eq!(cpm_j.get("supports_direct_download").and_then(|x| x.as_bool()), Some(true));
         assert_eq!(cpm_j.get("bundle_subdir").and_then(|x| x.as_str()), Some("MiniCPM5-15B-A2.5B-Tarkh-v2"));
-        assert_eq!(cpm_j.get("total_bundle_size_gb").and_then(|x| x.as_f64()), Some(4.07));
+        assert_eq!(cpm_j.get("total_bundle_size_gb").and_then(|x| x.as_f64()), Some(4.30));
 
         // New v2.1 MiniCPM5 S/L & Inkling-2-Mini S/L tiers must be present with companions; legacy v1.3 GGUFs removed
         for new_id in ["minicpm5_15b_tarkh_v2_s", "minicpm5_15b_tarkh_v2_l"] {
             let p = catalog_download_plan(new_id, false).expect("MiniCPM5 v2.1 tier must be downloadable");
             assert_eq!(p.files.len(), 2);
-            assert_eq!(p.files[1].file_name, "minicpm5-15b-eagle3-tarkh-v2.pack");
+            assert_eq!(p.files[1].file_name, "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk");
         }
         for new_id in ["inkling_2_mini_tarkh_v2_s", "inkling_2_mini_tarkh_v2_l"] {
             let p = catalog_download_plan(new_id, false).expect("Inkling-2-Mini v2.1 tier must be downloadable");
@@ -3202,5 +3286,92 @@ mod tests {
         set_dynamic_catalog_override(None);
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn dspark_dspk_and_prexon_v9_classification_and_priority() {
+        // 1. .dspk and dspark (.pack/.gguf/.bin) classify strictly as DrafterDspark (never DrafterEagle3)
+        for name in [
+            "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+            "minicpm5-15b-dspark-tarkh-q4-d2t12k.dspk",
+            "minicpm5-15b-dspark-q4.pack",
+            "minicpm5-15b-dspark-q4.gguf",
+            "minicpm5-15b-dspark.bin",
+        ] {
+            let role = classify_filename(name);
+            assert_eq!(role, Some(FileRole::DrafterDspark), "expected DrafterDspark for {}", name);
+            assert_eq!(role.unwrap().as_str(), "drafter_dspark");
+            assert_eq!(role.unwrap().cli_flag(), Some("--dspark"));
+            assert_eq!(drafter_flag_for_path(name), "--dspark");
+        }
+        assert_eq!(classify_filename("minicpm5-15b-eagle3-tarkh-v2.pack"), Some(FileRole::DrafterEagle3));
+        assert_eq!(
+            classify_tarkh_tier("gguf", "MiniCPM5-DSpark-Custom.gguf", "MiniCPM5-DSpark-Custom.gguf", "", false),
+            "tarkh_sauce"
+        );
+
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = env::temp_dir().join(format!("tarkh_v24_drafter_prio_{}", ts));
+        let cpm_dir = root.join("MiniCPM5-15B-A2.5B-Tarkh-v2");
+        let q4_dir = root.join("Qwen4-35B-A3B-Tarkh-v2");
+        fs::create_dir_all(&cpm_dir).unwrap();
+        fs::create_dir_all(&q4_dir).unwrap();
+
+        // 2. MiniCPM5 .tarkh: DSpark-Q4 (.dspk hot16k > d2t12k > other) beats EAGLE-3 and DFLASH-2
+        let cpm_model = cpm_dir.join("MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh");
+        fs::write(&cpm_model, b"TARKH001").unwrap();
+        fs::write(cpm_dir.join("minicpm5-15b-eagle3-tarkh-v2.pack"), b"E3").unwrap();
+        fs::write(cpm_dir.join("minicpm5-15b-dflash2-tarkh-v2.pack"), b"DF2").unwrap();
+        fs::write(cpm_dir.join("minicpm5-15b-dspark-legacy.gguf"), b"DSG").unwrap();
+
+        let sel_gguf = detect_companions_for_model(&cpm_model);
+        let (f0, p0) = sel_gguf.drafter.expect("DSpark .gguf must beat EAGLE-3 on MiniCPM5");
+        assert_eq!(f0, "--dspark");
+        assert!(p0.ends_with("minicpm5-15b-dspark-legacy.gguf"));
+
+        fs::write(cpm_dir.join("minicpm5-15b-dspark-tarkh-q4-base.dspk"), b"DS0").unwrap();
+        let (f1, p1) = detect_companions_for_model(&cpm_model).drafter.unwrap();
+        assert_eq!(f1, "--dspark");
+        assert!(p1.ends_with("minicpm5-15b-dspark-tarkh-q4-base.dspk"));
+
+        fs::write(cpm_dir.join("minicpm5-15b-dspark-tarkh-q4-d2t12k.dspk"), b"DS1").unwrap();
+        let (f2, p2) = detect_companions_for_model(&cpm_model).drafter.unwrap();
+        assert_eq!(f2, "--dspark");
+        assert!(p2.ends_with("minicpm5-15b-dspark-tarkh-q4-d2t12k.dspk"));
+
+        fs::write(cpm_dir.join("minicpm5-15b-dspark-tarkh-q4-hot16k.dspk"), b"DS2").unwrap();
+        let (f3, p3) = detect_companions_for_model(&cpm_model).drafter.unwrap();
+        assert_eq!(f3, "--dspark");
+        assert!(p3.ends_with("minicpm5-15b-dspark-tarkh-q4-hot16k.dspk"));
+
+        // Verify local bundle scan exposes DSpark-Q4 badge & drafter_kind
+        let (_dirs, bundles) = scan_local_bundles(root.to_str().unwrap(), &root, "");
+        let cpm_bundle = bundles
+            .iter()
+            .find(|b| b.primary_path.ends_with("MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh"))
+            .expect("MiniCPM5 bundle should be scanned");
+        assert_eq!(cpm_bundle.drafter_kind, Some("DSpark-Q4"));
+        assert_eq!(cpm_bundle.drafter_flag, Some("--dspark"));
+        assert!(cpm_bundle.badges.iter().any(|b| b == "DSpark-Q4"));
+
+        // 3. Qwen4 .tarkh: prexon-v9 / tarkh-sel / v2.6 beats v2.5 > v2.1 > v2
+        let q4_model = q4_dir.join("Qwen4-35B-A3B-Tarkh-v2.tarkh");
+        fs::write(&q4_model, b"TARKH001").unwrap();
+        fs::write(q4_dir.join("qwen4-35b-dflash2-tarkh-v2.1.pack"), b"V21").unwrap();
+        fs::write(q4_dir.join("qwen4-35b-dflash2-tarkh-v2.5.pack"), b"V25").unwrap();
+        let (qf1, qp1) = detect_companions_for_model(&q4_model).drafter.unwrap();
+        assert_eq!(qf1, "--dflash2");
+        assert!(qp1.ends_with("qwen4-35b-dflash2-tarkh-v2.5.pack"));
+
+        fs::write(q4_dir.join("qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack"), b"V9").unwrap();
+        let (qf2, qp2) = detect_companions_for_model(&q4_model).drafter.unwrap();
+        assert_eq!(qf2, "--dflash2");
+        assert!(
+            qp2.ends_with("qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack"),
+            "Qwen4 must prefer prexon-v9-tarkh-sel-q4.pack over v2.5.pack, got {:?}",
+            qp2
+        );
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

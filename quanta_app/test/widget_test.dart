@@ -1163,7 +1163,7 @@ void main() {
       await tester.tap(find.byKey(const Key('engine_error_retry_btn')));
       await tester.pumpAndSettle();
       expect(requestedDownloadFiles, contains('qwen4_ple.tarkh'));
-      expect(requestedDownloadFiles, contains('qwen4-35b-dflash2-tarkh-v2.5.pack'));
+      expect(requestedDownloadFiles, contains('qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack'));
       expect(
         requestedDownloadFiles,
         isNot(contains('Qwen4-35B-A3B-Tarkh-v2-M.tarkh')),

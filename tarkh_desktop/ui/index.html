@@ -1211,7 +1211,7 @@
         <img src="/favicon.svg?v=140" width="22" height="22" alt="Tarkh" class="brand-icon" />
         <span class="brand-name">Tarkh Desktop</span>
       </div>
-      <button type="button" class="version-pill" id="topVersionPill" title="Check for Tarkh Desktop updates">v2.3.0</button>
+      <button type="button" class="version-pill" id="topVersionPill" title="Check for Tarkh Desktop updates">v2.4.0</button>
       <button type="button" class="model-pill" id="modelBadge" title="Open Model Gallery (Ctrl+K)" data-i18n-title="Open Model Gallery">
         <span class="dot" id="topDot"></span>
         <span class="model-pill-name" id="modelBadgeName">auto</span>
@@ -1346,7 +1346,7 @@
 
     <div class="sp-foot">
       <span id="spGatewayUrl" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">127.0.0.1:4173/v1</span>
-      <span id="spVersionLabel" style="flex-shrink:0">v2.3.0 · Rust</span>
+      <span id="spVersionLabel" style="flex-shrink:0">v2.4.0 · Rust</span>
     </div>
   </div>
 
@@ -2253,7 +2253,7 @@
       <div id="updateTabPanel" role="tabpanel" aria-labelledby="updateTabBtn" style="display:flex;flex-direction:column;gap:11px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 11px;border-radius:8px;border:1px solid var(--border);background:var(--surface-muted)">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <span class="tag" id="updateCurrentVerTag">Current: v2.3.0</span>
+            <span class="tag" id="updateCurrentVerTag">Current: v2.4.0</span>
             <span style="color:var(--muted);font-family:var(--mono)">-></span>
             <span class="tag" id="updateLatestVerTag">Latest: checking...</span>
           </div>
@@ -6050,7 +6050,8 @@ async function sendMessage(overrideText) {
   let activeDrafterKind = '';
   const activeDrPath = String((state.status && state.status.quanta_drafter) || '').toLowerCase();
   if (activeDrPath.includes('dflash')) activeDrafterKind = 'DFLASH-2';
-  else if (activeDrPath.includes('eagle') || activeDrPath.includes('dspark')) activeDrafterKind = 'EAGLE-3';
+  else if (activeDrPath.includes('dspark') || activeDrPath.endsWith('.dspk')) activeDrafterKind = 'DSpark-Q4';
+  else if (activeDrPath.includes('eagle')) activeDrafterKind = 'EAGLE-3';
   else if (activeDrPath.includes('mtp')) activeDrafterKind = 'MTP';
   const genThermInit = initThermalWindow(state.telemetry);
   state.liveGen = {
@@ -7439,7 +7440,7 @@ const GENERIC_MODEL_DIRS = new Set([
 ]);
 const TARKH_SAUCE_TOKENS = [
   'tarkh', 'rco', 'gsq', 'boost', 'apex', 'super20', 'turbo20', 'ultra20',
-  'quanta', 'rtorney', 'dflash2', 'dflash', 'eagle3', 'eagle-3', 'selfspec',
+  'quanta', 'rtorney', 'dflash2', 'dflash', 'dspark', 'eagle3', 'eagle-3', 'selfspec',
   'symq2', 'perblockpv', 'prism-max', 'distillv5', 'qat-v5',
 ];
 
@@ -7513,12 +7514,17 @@ function extractDrafterBadges(item) {
   if (!item || typeof item !== 'object') return [];
   const out = [];
   const push = lbl => { if (lbl && !out.includes(lbl)) out.push(lbl); };
-  const dk = String(item.drafter_kind || '').trim().toUpperCase();
-  if (dk) push(dk);
+  const dkRaw = String(item.drafter_kind || '').trim();
+  if (dkRaw) {
+    const dkLow = dkRaw.toLowerCase();
+    if (dkLow.includes('dspark')) push('DSpark-Q4');
+    else push(dkRaw.toUpperCase());
+  }
   const badges = Array.isArray(item.badges) ? item.badges : [];
   for (const bg of badges) {
     const l = String(bg || '').toLowerCase();
     if (l.includes('dflash') || l === 'df2') push('DFLASH-2');
+    else if (l.includes('dspark')) push('DSpark-Q4');
     else if (l.includes('eagle')) push('EAGLE-3');
     else if (l === 'mtp') push('MTP');
     else if (l.includes('self-spec') || l.includes('selfspec')) push('SELF-SPEC');
@@ -7526,7 +7532,8 @@ function extractDrafterBadges(item) {
   const dp = String(item.drafter_path || '').toLowerCase();
   if (dp) {
     if (dp.includes('dflash2') || dp.includes('df2')) push('DFLASH-2');
-    else if (dp.includes('eagle3') || dp.includes('dspark')) push('EAGLE-3');
+    else if (dp.includes('dspark') || dp.endsWith('.dspk')) push('DSpark-Q4');
+    else if (dp.includes('eagle3')) push('EAGLE-3');
     else if (dp.includes('mtp')) push('MTP');
     else if (dp.includes('selfspec')) push('SELF-SPEC');
   }
@@ -7543,7 +7550,7 @@ function classifyModelTier(item) {
     }
     if (item.has_drafter || item.drafter_path || item.drafter_kind) return 'tarkh_sauce';
     const badges = Array.isArray(item.badges) ? item.badges.map(x => String(x).toLowerCase()) : [];
-    if (badges.some(b => ['mtp', 'dflash2', 'dflash-2', 'eagle-3', 'self-spec', 'drafter', 'prefetch'].includes(b))) {
+    if (badges.some(b => ['mtp', 'dflash2', 'dflash-2', 'dspark', 'dspark-q4', 'eagle-3', 'self-spec', 'drafter', 'prefetch'].includes(b))) {
       return 'tarkh_sauce';
     }
   }
@@ -7598,7 +7605,7 @@ function renderTierBadgesHtml(tier, fmt, drafters, extraBadges, isRecent) {
     for (const d of drafters) {
       parts.push(`<span class="drafter-pill">${escapeHtml(d)}</span>`);
     }
-    const skipSet = new Set(['mtp', 'dflash2', 'dflash-2', 'eagle-3', 'self-spec', 'drafter']);
+    const skipSet = new Set(['mtp', 'dflash2', 'dflash-2', 'dspark', 'dspark-q4', 'eagle-3', 'self-spec', 'drafter']);
     for (const bg of (extraBadges || [])) {
       if (skipSet.has(String(bg || '').toLowerCase())) continue;
       const cls = bg === '0%-pruned' ? 'tag ok' : 'tag';
@@ -9718,7 +9725,7 @@ function renderUpdatePill() {
   if (!pill) return;
   const curVer = (state.status && state.status.desktop_version)
     || (state.updateInfo && state.updateInfo.current_version)
-    || '2.3.0';
+    || '2.4.0';
   const info = state.updateInfo;
   if (info && info.update_available && info.latest_tag) {
     pill.textContent = `Update ${info.latest_tag}`;
@@ -9735,7 +9742,7 @@ function renderUpdateModal() {
   const info = state.updateInfo;
   const curVer = (info && info.current_version)
     || (state.status && state.status.desktop_version)
-    || '2.3.0';
+    || '2.4.0';
   if ($('updateCurrentVerTag')) $('updateCurrentVerTag').textContent = `Current: v${curVer}`;
 
   const latestTagEl = $('updateLatestVerTag');
@@ -9810,7 +9817,7 @@ function renderPatchLog() {
   const data = state.releaseHistory;
   const curVer = (data && data.current_version)
     || (state.status && state.status.desktop_version)
-    || '2.3.0';
+    || '2.4.0';
 
   if (state.releaseHistoryLoading && !data) {
     if (metaEl) metaEl.textContent = 'Loading release history...';

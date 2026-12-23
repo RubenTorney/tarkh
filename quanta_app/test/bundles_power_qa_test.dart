@@ -119,7 +119,7 @@ void main() {
       expect(
         qwen4.companions.any(
           (c) =>
-              c.fileName == 'qwen4-35b-dflash2-tarkh-v2.5.pack' &&
+              c.fileName == 'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack' &&
               c.kind == 'drafter' &&
               c.downloadUrl.startsWith('https://huggingface.co/RTorney/'),
         ),
@@ -148,12 +148,13 @@ void main() {
 
       final minicpm5S = byId['minicpm5_15b_tarkh_v2_s']!;
       expect(minicpm5S.isUnpruned, isTrue);
+      expect(minicpm5S.drafterBadgeLabel, 'DSpark-Q4');
       expect(minicpm5S.companions.single.kind, 'drafter');
-      expect(minicpm5S.companions.single.fileName, 'minicpm5-15b-eagle3-tarkh-v2.pack');
+      expect(minicpm5S.companions.single.fileName, 'minicpm5-15b-dspark-tarkh-q4-hot16k.dspk');
 
       final minicpm5L = byId['minicpm5_15b_tarkh_v2_l']!;
       expect(minicpm5L.isUnpruned, isTrue);
-      expect(minicpm5L.companions.single.fileName, 'minicpm5-15b-eagle3-tarkh-v2.pack');
+      expect(minicpm5L.companions.single.fileName, 'minicpm5-15b-dspark-tarkh-q4-hot16k.dspk');
 
       final inklingS = byId['inkling_2_mini_tarkh_v2_s']!;
       expect(inklingS.isUnpruned, isTrue);
@@ -210,8 +211,8 @@ void main() {
             find.byKey(const Key('bundle_contents_minicpm5_15b_tarkh_v2_s')),
             findsOneWidget,
           );
-          expect(find.textContaining('EAGLE-3 Tree Drafter'), findsWidgets);
-          expect(find.textContaining('3.69 GB'), findsWidgets);
+          expect(find.textContaining('DSpark-Q4 Hot-16K Drafter'), findsWidgets);
+          expect(find.textContaining('3.92 GB'), findsWidgets);
 
           // Verify all flagship bundles resolve to official multilingual+code drafters
           // (no single-language regression on Code/JSON/EN/ES/JA) and compact sizes.
@@ -220,7 +221,7 @@ void main() {
           );
           expect(
             qwen4.bundleDownloadFilesFor(AppLanguage.fr).any(
-              (f) => f.fileName == 'qwen4-35b-dflash2-tarkh-v2.5.pack',
+              (f) => f.fileName == 'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
             ),
             isTrue,
           );

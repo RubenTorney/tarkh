@@ -165,5 +165,34 @@ void main() {
         root.deleteSync(recursive: true);
       }
     });
+
+    test('prioritizes v2.4 Qwen4 Prexon v9 + TarkhSel and MiniCPM5 DSpark-Q4 Hot-16K .dspk', () {
+      final root = Directory.systemTemp.createTempSync('tarkh_ios_v24_');
+      try {
+        final qDir = Directory('${root.path}/Qwen4-35B-A3B-Tarkh-v2')..createSync();
+        final qModel = File('${qDir.path}/model.tarkh')..writeAsStringSync('TARKH001');
+        File('${qDir.path}/qwen4-35b-dflash2-tarkh-v2.5.pack').writeAsStringSync('DF2P');
+        final prexonPack = File('${qDir.path}/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack')
+          ..writeAsStringSync('DF2P');
+
+        const ffi = AppleEngineFfi();
+        final resQ = ffi.resolveConfig(AppleEmbeddedConfig(modelPath: qModel.path));
+        expect(resQ.draftPath, prexonPack.path);
+
+        final mDir = Directory('${root.path}/MiniCPM5-15B-Tarkh-v2')..createSync();
+        final mModel = File('${mDir.path}/model.tarkh')..writeAsStringSync('TARKH001');
+        File('${mDir.path}/minicpm5-eagle3-v22-apex20pro.pack').writeAsStringSync('QE3Q4001');
+        File('${mDir.path}/minicpm5-15b-dspark-d2t12k.dspk').writeAsStringSync('DSPK0001');
+        final hotDspk = File('${mDir.path}/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk')
+          ..writeAsStringSync('DSPK0001');
+
+        final resM = ffi.resolveConfig(AppleEmbeddedConfig(modelPath: mModel.path));
+        expect(resM.draftPath, hotDspk.path);
+        expect(resM.specK, 4);
+        expect(resM.draftConf, closeTo(0.40, 1e-6));
+      } finally {
+        root.deleteSync(recursive: true);
+      }
+    });
   });
 }

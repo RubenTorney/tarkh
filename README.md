@@ -2,7 +2,7 @@
   <img src="docs/screenshots/app-icon.png" width="84" alt="Tarkh Monochrome App Icon" />
 </p>
 
-<h1 align="center">Tarkh v2.2 — Native On-Device AI Engine, Mobile, Desktop &amp; Raspberry Pi 5</h1>
+<h1 align="center">Tarkh v2.4 - Native On-Device AI Engine, Mobile, Desktop &amp; Raspberry Pi 5</h1>
 
 <p align="center">
   <strong>English</strong> ·
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.2-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v2.2 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v2.4 Android APK"/></a>
   <a href="#installing-tarkh-on-iphone--ipad-ipa"><img src="https://img.shields.io/badge/iPhone%20%2F%20iPad-Unsigned%20.ipa%20Release-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS .ipa"/></a>
   <a href="docs/DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
   <a href="docs/FAQ.md"><img src="https://img.shields.io/badge/FAQ-Tiers%20%C2%B7%20Drafters%20%C2%B7%20iOS%20.ipa-18181B?style=for-the-badge" alt="Tarkh FAQ"/></a>
@@ -40,6 +40,18 @@
   <img src="reports/v2/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.2 Unified Local Inference Ecosystem (Tarkh CLI — To Be Announced)" /><br/>
   <sub><i>Note: Interactive <b>Tarkh CLI</b> shown in the ecosystem overview is <b>To Be Announced (TBA)</b> — deferred from the v2.0 release to return in a later update.</i></sub>
 </p>
+
+---
+
+## What’s New in Tarkh v2.4.0 (`Tarkh-Spec v4`, `DSpark-Q4`, `Prexon v9 + TarkhSel`, Fast Cool Eco & Strict OpenAI SSE / LAN)
+
+- **New Record Drafters (`100%` Lossless Verify, Zero Re-Quantization)**:
+  - **Qwen4-35B-A3B (`Prexon v9 + TarkhSel` Q4, `212.4 MiB`)**: Frozen-backbone `TARKH001` selector alignment sweeps `v2.5` **5/5 domains on Galaxy S24 Ultra (`+6.6%` sustained `tok/s`, `+10.0%` acceptance)** and **5/5 domains on Raspberry Pi 5 (`15.6-15.9 tok/s` mean, `+17.3%`, `23.0 tok/s` code-edit, `mean_len 5.50`)**.
+  - **MiniCPM5-15B-A2.5B (`DSpark-Q4 Hot-16K`, `DSPK0001`, `262 MiB`)**: Pre-packed Q4 binary (`3.14x` smaller than GGUF) with automatic `SpecGuard` zero-regression safety sweeps `EAGLE-3` across EN/code/math/JSON: **`41.2 tok/s` 4-EN mean (`49.8 tok/s` math, `106.9 tok/s` peak) on Galaxy S24 Ultra** and **`22.5 tok/s` EN code (`+99.6%` vs baseline, `+23.0%` vs EAGLE-3) on Raspberry Pi 5**, all `100%` bit-exact SHA-256.
+  - **Inkling-2-Mini**: `Tarkh-Spec v4` Wave P0 (`MoE-CaDDTree`, SMMLA cost model, `SAM B<=24`) lifts Raspberry Pi 5 math decode by **`+16.1%` (`6.66 -> 7.73 tok/s`)** and adds opt-in `8.3 MiB` `LoopSpec-v2` self-speculation (`--selfspec-lora`).
+- **Fast Cool Eco Mode (`4T` A720 on 8-Core Mobile SoCs)**: Pins Eco mode to big non-prime cores without heavy sleep throttling, delivering **`30.8-35.2 tok/s` on MiniCPM5** and **`28.0-31.0 tok/s` on Qwen4** at **`+0.0 C` xo-therm delta** on Galaxy S24 Ultra.
+- **Strict DSH / `pi-ai` OpenAI SSE & Tool-Calling + PC/Pi LAN Mode (PR `#40`, `#36`)**: Unified `chatcmpl-*` stream IDs, opening `delta.role`, `stream_options.include_usage`, live streaming `tool_calls`, and optional `--lan` Bearer-token API gateway across Mobile, Desktop, and Raspberry Pi 5.
+- **Community Polish (PR `#44`, `#14`, `#41`)**: `--bench-report` waits cleanly for background expert preloading (zero cold page-fault skew), Inkling-2 CLI `<|im_end|>` stop-token fix, Tarkh Desktop log buffer expanded `120 -> 1000` lines, and dynamic version strings in GitHub bug report titles.
 
 ---
 

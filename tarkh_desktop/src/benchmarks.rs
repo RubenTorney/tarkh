@@ -519,7 +519,14 @@ pub fn build_short_bench_cli_args(
         let p_str = dpath.to_string_lossy().into_owned();
         args.push(flag.to_string());
         args.push(p_str.clone());
-        if is_tarkh && p_str.to_ascii_lowercase().ends_with(".pack") {
+        let p_low = p_str.to_ascii_lowercase();
+        let is_pack_or_dspk = p_low.ends_with(".pack") || p_low.ends_with(".dspk");
+        if is_tarkh && family == "minicpm5" && flag == "--dspark" {
+            args.push("--dspark-k".into());
+            args.push("4".into());
+            args.push("--dspark-pmin".into());
+            args.push("0.40".into());
+        } else if is_tarkh && is_pack_or_dspk {
             if family == "nanbeige" && flag == "--dflash2" {
                 args.push("--draft-tap".into());
                 args.push("output".into());

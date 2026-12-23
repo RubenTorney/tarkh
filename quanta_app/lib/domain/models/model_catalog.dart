@@ -393,6 +393,7 @@ class CatalogModel {
     for (final c in companions) {
       if (c.kind == 'vision' || c.kind == 'ple') continue;
       final low = '${c.fileName} ${c.labelEn}'.toLowerCase();
+      if (low.contains('dspark') || low.endsWith('.dspk')) return 'DSpark-Q4';
       if (low.contains('dflash2') || low.contains('df2')) return 'DFLASH-2';
       if (low.contains('eagle3') || low.contains('eagle-3')) return 'EAGLE-3';
       if (RegExp(r'(^|[^a-z])mtp([^a-z]|$)').hasMatch(low)) return 'MTP';
@@ -834,13 +835,13 @@ class ModelCatalog {
           labelFr: 'Table PLE pread',
         ),
         BundleCompanionFile(
-          fileName: 'qwen4-35b-dflash2-tarkh-v2.5.pack',
+          fileName: 'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           sizeGb: 0.21,
           kind: 'drafter',
-          labelEn: 'DFLASH-2 v2.5 Drafter',
-          labelFr: 'Drafter DFLASH-2 v2.5',
+          labelEn: 'DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
+          labelFr: 'Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
         ),
         qwen4VisionCompanion,
       ],
@@ -891,13 +892,13 @@ class ModelCatalog {
           labelFr: 'Table PLE pread',
         ),
         BundleCompanionFile(
-          fileName: 'qwen4-35b-dflash2-tarkh-v2.5.pack',
+          fileName: 'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           sizeGb: 0.21,
           kind: 'drafter',
-          labelEn: 'DFLASH-2 v2.5 Drafter',
-          labelFr: 'Drafter DFLASH-2 v2.5',
+          labelEn: 'DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
+          labelFr: 'Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
         ),
         qwen4VisionCompanion,
       ],
@@ -948,13 +949,13 @@ class ModelCatalog {
           labelFr: 'Table PLE pread',
         ),
         BundleCompanionFile(
-          fileName: 'qwen4-35b-dflash2-tarkh-v2.5.pack',
+          fileName: 'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           sizeGb: 0.21,
           kind: 'drafter',
-          labelEn: 'DFLASH-2 v2.5 Drafter',
-          labelFr: 'Drafter DFLASH-2 v2.5',
+          labelEn: 'DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
+          labelFr: 'Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
         ),
         qwen4VisionCompanion,
       ],
@@ -1005,13 +1006,13 @@ class ModelCatalog {
           labelFr: 'Table PLE pread',
         ),
         BundleCompanionFile(
-          fileName: 'qwen4-35b-dflash2-tarkh-v2.5.pack',
+          fileName: 'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           downloadUrl:
-              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-tarkh-v2.5.pack',
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           sizeGb: 0.21,
           kind: 'drafter',
-          labelEn: 'DFLASH-2 v2.5 Drafter',
-          labelFr: 'Drafter DFLASH-2 v2.5',
+          labelEn: 'DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
+          labelFr: 'Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
         ),
         qwen4VisionCompanion,
       ],
@@ -1197,13 +1198,13 @@ class ModelCatalog {
       minEngineVersion: '2.1.0',
       companions: [
         BundleCompanionFile(
-          fileName: 'minicpm5-15b-eagle3-tarkh-v2.pack',
+          fileName: 'minicpm5-15b-dspark-tarkh-q4-hot16k.dspk',
           downloadUrl:
-              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack',
-          sizeGb: 0.03,
+              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk',
+          sizeGb: 0.26,
           kind: 'drafter',
-          labelEn: 'EAGLE-3 Tree Drafter',
-          labelFr: 'Drafter EAGLE-3 Tree',
+          labelEn: 'DSpark-Q4 Hot-16K Drafter',
+          labelFr: 'Drafter DSpark-Q4 Hot-16K',
         ),
       ],
     ),
@@ -1243,13 +1244,13 @@ class ModelCatalog {
       minEngineVersion: '2.1.0',
       companions: [
         BundleCompanionFile(
-          fileName: 'minicpm5-15b-eagle3-tarkh-v2.pack',
+          fileName: 'minicpm5-15b-dspark-tarkh-q4-hot16k.dspk',
           downloadUrl:
-              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack',
-          sizeGb: 0.03,
+              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk',
+          sizeGb: 0.26,
           kind: 'drafter',
-          labelEn: 'EAGLE-3 Tree Drafter',
-          labelFr: 'Drafter EAGLE-3 Tree',
+          labelEn: 'DSpark-Q4 Hot-16K Drafter',
+          labelFr: 'Drafter DSpark-Q4 Hot-16K',
         ),
       ],
     ),
@@ -1289,13 +1290,13 @@ class ModelCatalog {
       minEngineVersion: '2.1.0',
       companions: [
         BundleCompanionFile(
-          fileName: 'minicpm5-15b-eagle3-tarkh-v2.pack',
+          fileName: 'minicpm5-15b-dspark-tarkh-q4-hot16k.dspk',
           downloadUrl:
-              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-eagle3-tarkh-v2.pack',
-          sizeGb: 0.03,
+              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk',
+          sizeGb: 0.26,
           kind: 'drafter',
-          labelEn: 'EAGLE-3 Tree Drafter',
-          labelFr: 'Drafter EAGLE-3 Tree',
+          labelEn: 'DSpark-Q4 Hot-16K Drafter',
+          labelFr: 'Drafter DSpark-Q4 Hot-16K',
         ),
       ],
     ),
