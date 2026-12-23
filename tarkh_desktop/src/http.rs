@@ -2,8 +2,58 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread;
 use std::time::{Duration, Instant};
+
+#[cfg(unix)]
+fn abort_tcp_rst(stream: &TcpStream) {
+    use std::os::unix::io::AsRawFd;
+    #[repr(C)]
+    struct Linger {
+        l_onoff: i32,
+        l_linger: i32,
+    }
+    extern "C" {
+        fn setsockopt(
+            socket: i32,
+            level: i32,
+            name: i32,
+            value: *const Linger,
+            option_len: u32,
+        ) -> i32;
+    }
+    #[cfg(target_os = "macos")]
+    const SOL_SOCKET: i32 = 0xffff;
+    #[cfg(not(target_os = "macos"))]
+    const SOL_SOCKET: i32 = 1;
+    #[cfg(target_os = "macos")]
+    const SO_LINGER: i32 = 0x0080;
+    #[cfg(not(target_os = "macos"))]
+    const SO_LINGER: i32 = 13;
+
+    let l = Linger {
+        l_onoff: 1,
+        l_linger: 0,
+    };
+    unsafe {
+        let _ = setsockopt(
+            stream.as_raw_fd(),
+            SOL_SOCKET,
+            SO_LINGER,
+            &l as *const Linger,
+            std::mem::size_of::<Linger>() as u32,
+        );
+    }
+    let _ = stream.shutdown(Shutdown::Both);
+}
+
+#[cfg(not(unix))]
+fn abort_tcp_rst(stream: &TcpStream) {
+    let _ = stream.shutdown(Shutdown::Both);
+}
 
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 pub const DEFAULT_PROBE_READ_TIMEOUT: Duration = Duration::from_secs(8);
@@ -91,15 +141,64 @@ pub fn read_request(stream: &mut TcpStream) -> io::Result<Option<HttpRequest>> {
         }
     }
 
-    let content_len: usize = headers
-        .get("content-length")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
-        .min(32 * 1024 * 1024);
+    // Honor HTTP/1.1 Expect: 100-continue before reading request body (curl / OpenAI SDK / Go clients).
+    if headers
+        .get("expect")
+        .map(|v| v.to_ascii_lowercase().contains("100-continue"))
+        .unwrap_or(false)
+    {
+        let _ = stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
+        let _ = stream.flush();
+    }
 
-    let mut body = vec![0u8; content_len];
-    if content_len > 0 {
-        reader.read_exact(&mut body)?;
+    const MAX_BODY: usize = 32 * 1024 * 1024;
+    let is_chunked = headers
+        .get("transfer-encoding")
+        .map(|v| v.to_ascii_lowercase().contains("chunked"))
+        .unwrap_or(false);
+
+    let mut body = Vec::new();
+    if is_chunked {
+        loop {
+            let mut sz_line = String::new();
+            let r = reader.read_line(&mut sz_line)?;
+            if r == 0 {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "truncated chunked body"));
+            }
+            let hex_part = sz_line.split(';').next().unwrap_or("").trim();
+            let chunk_sz = usize::from_str_radix(hex_part, 16).map_err(|_| {
+                io::Error::new(io::ErrorKind::InvalidData, "invalid chunked size header")
+            })?;
+            if chunk_sz == 0 {
+                // Consume optional trailing headers until blank line
+                loop {
+                    let mut tr = String::new();
+                    let tr_r = reader.read_line(&mut tr)?;
+                    if tr_r == 0 || tr == "\r\n" || tr == "\n" {
+                        break;
+                    }
+                }
+                break;
+            }
+            if body.len().saturating_add(chunk_sz) > MAX_BODY {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "chunked body exceeds 32 MiB limit"));
+            }
+            let start = body.len();
+            body.resize(start + chunk_sz, 0);
+            reader.read_exact(&mut body[start..])?;
+            let mut crlf = [0u8; 2];
+            reader.read_exact(&mut crlf)?;
+        }
+    } else {
+        let content_len: usize = headers
+            .get("content-length")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+            .min(MAX_BODY);
+        if content_len > 0 {
+            body.resize(content_len, 0);
+            reader.read_exact(&mut body)?;
+        }
     }
 
     Ok(Some(HttpRequest { method, path, raw_target, query, headers, body }))
@@ -290,6 +389,20 @@ pub fn proxy_stream(
     body: &[u8],
     client_auth: Option<&str>,
 ) -> Result<ProxyStats, String> {
+    proxy_stream_ext(client, backend_url, api_key, method, req_path, body, client_auth, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn proxy_stream_ext(
+    client: &mut TcpStream,
+    backend_url: &str,
+    api_key: &str,
+    method: &str,
+    req_path: &str,
+    body: &[u8],
+    client_auth: Option<&str>,
+    abort_on_client_eof: bool,
+) -> Result<ProxyStats, String> {
     let parsed = parse_http_url(backend_url)?;
     let addr = format!("{}:{}", parsed.host, parsed.port);
     let t0 = Instant::now();
@@ -328,94 +441,140 @@ pub fn proxy_stream(
     }
     upstream.flush().map_err(|e| e.to_string())?;
 
+    // Optional premature-disconnect watcher (enabled on LAN gateway) so abrupt client aborts
+    // (e.g. DSH Go / OpenCode idle-timeout retry) immediately abort upstream with TCP RST.
+    let done_flag = Arc::new(AtomicBool::new(false));
+    let _watcher = if abort_on_client_eof {
+        match (client.try_clone(), upstream.try_clone()) {
+            (Ok(mut c_watch), Ok(u_abort)) => {
+                let done_c = Arc::clone(&done_flag);
+                let _ = c_watch.set_read_timeout(Some(Duration::from_millis(120)));
+                Some(thread::spawn(move || {
+                    let mut b = [0u8; 64];
+                    while !done_c.load(Ordering::Acquire) {
+                        match c_watch.read(&mut b) {
+                            Ok(0) => {
+                                if !done_c.load(Ordering::Acquire) {
+                                    abort_tcp_rst(&u_abort);
+                                }
+                                break;
+                            }
+                            Ok(_) => continue,
+                            Err(ref e)
+                                if e.kind() == io::ErrorKind::WouldBlock
+                                    || e.kind() == io::ErrorKind::TimedOut
+                                    || e.kind() == io::ErrorKind::Interrupted =>
+                            {
+                                continue;
+                            }
+                            Err(_) => {
+                                if !done_c.load(Ordering::Acquire) {
+                                    abort_tcp_rst(&u_abort);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                }))
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+
     let mut up_reader = BufReader::new(upstream);
     let mut status_line = String::new();
-    up_reader.read_line(&mut status_line).map_err(|e| e.to_string())?;
-    if status_line.is_empty() {
-        return Err("empty response from upstream backend".into());
-    }
-    let status_code: u16 = status_line
-        .split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(502);
+    let res = (|| -> Result<ProxyStats, String> {
+        up_reader.read_line(&mut status_line).map_err(|e| e.to_string())?;
+        if status_line.is_empty() {
+            return Err("empty response from upstream backend".into());
+        }
+        let status_code: u16 = status_line
+            .split_whitespace()
+            .nth(1)
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(502);
 
-    let mut resp_headers = Vec::new();
-    let mut is_chunked = false;
-    let mut is_sse = false;
-    let mut content_type = "application/json".to_string();
-    loop {
-        let mut hline = String::new();
-        let r = up_reader.read_line(&mut hline).map_err(|e| e.to_string())?;
-        if r == 0 || hline == "\r\n" || hline == "\n" {
-            break;
-        }
-        let low = hline.to_ascii_lowercase();
-        if low.starts_with("transfer-encoding:") && low.contains("chunked") {
-            is_chunked = true;
-            continue;
-        }
-        if low.starts_with("connection:") || low.starts_with("access-control-") {
-            continue;
-        }
-        if low.starts_with("content-type:") {
-            if let Some((_, v)) = hline.split_once(':') {
-                content_type = v.trim().to_string();
-                if content_type.to_ascii_lowercase().contains("text/event-stream") {
-                    is_sse = true;
-                }
+        let mut resp_headers = Vec::new();
+        let mut is_chunked = false;
+        let mut is_sse = false;
+        let mut content_type = "application/json".to_string();
+        loop {
+            let mut hline = String::new();
+            let r = up_reader.read_line(&mut hline).map_err(|e| e.to_string())?;
+            if r == 0 || hline == "\r\n" || hline == "\n" {
+                break;
             }
-            continue;
-        }
-        resp_headers.push(hline);
-    }
-
-    let mut out_head = format!(
-        "{}Content-Type: {}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n",
-        status_line, content_type
-    );
-    if is_sse {
-        out_head.push_str("Cache-Control: no-cache\r\nX-Accel-Buffering: no\r\n");
-    }
-    if is_chunked {
-        out_head.push_str("Transfer-Encoding: chunked\r\n");
-    }
-    for h in resp_headers {
-        out_head.push_str(&h);
-    }
-    out_head.push_str("\r\n");
-    client.write_all(out_head.as_bytes()).map_err(|e| e.to_string())?;
-    client.flush().ok();
-
-    let mut ttft_ms = 0u64;
-    let mut bytes_streamed = 0usize;
-    let mut buf = [0u8; 4096];
-    loop {
-        match up_reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                if ttft_ms == 0 {
-                    ttft_ms = t0.elapsed().as_millis() as u64;
-                }
-                bytes_streamed += n;
-                if client.write_all(&buf[..n]).is_err() {
-                    break;
-                }
-                if is_sse {
-                    let _ = client.flush();
-                }
+            let low = hline.to_ascii_lowercase();
+            if low.starts_with("transfer-encoding:") && low.contains("chunked") {
+                is_chunked = true;
+                continue;
             }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
+            if low.starts_with("connection:") || low.starts_with("access-control-") {
+                continue;
+            }
+            if low.starts_with("content-type:") {
+                if let Some((_, v)) = hline.split_once(':') {
+                    content_type = v.trim().to_string();
+                    if content_type.to_ascii_lowercase().contains("text/event-stream") {
+                        is_sse = true;
+                    }
+                }
+                continue;
+            }
+            resp_headers.push(hline);
         }
-    }
-    let _ = client.flush();
-    Ok(ProxyStats {
-        status_code,
-        ttft_ms,
-        total_ms: t0.elapsed().as_millis() as u64,
-        bytes_streamed,
-    })
+
+        let mut out_head = format!(
+            "{}Content-Type: {}\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n",
+            status_line, content_type
+        );
+        if is_sse {
+            out_head.push_str("Cache-Control: no-cache\r\nX-Accel-Buffering: no\r\n");
+        }
+        if is_chunked {
+            out_head.push_str("Transfer-Encoding: chunked\r\n");
+        }
+        for h in resp_headers {
+            out_head.push_str(&h);
+        }
+        out_head.push_str("\r\n");
+        client.write_all(out_head.as_bytes()).map_err(|e| e.to_string())?;
+        client.flush().ok();
+
+        let mut ttft_ms = 0u64;
+        let mut bytes_streamed = 0usize;
+        let mut buf = [0u8; 4096];
+        loop {
+            match up_reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if ttft_ms == 0 {
+                        ttft_ms = t0.elapsed().as_millis() as u64;
+                    }
+                    bytes_streamed += n;
+                    if client.write_all(&buf[..n]).is_err() {
+                        break;
+                    }
+                    if is_sse {
+                        let _ = client.flush();
+                    }
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        let _ = client.flush();
+        Ok(ProxyStats {
+            status_code,
+            ttft_ms,
+            total_ms: t0.elapsed().as_millis() as u64,
+            bytes_streamed,
+        })
+    })();
+    done_flag.store(true, Ordering::Release);
+    res
 }
 
 /// HTTP GET probe with separate `connect_timeout` and `read_timeout`.

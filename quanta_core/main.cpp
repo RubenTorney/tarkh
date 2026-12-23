@@ -795,6 +795,7 @@ static bool auto_discover_drafter(const std::string & model_path,
 int main(int argc, char ** argv) {
     std::string model_path;
     std::string host = "127.0.0.1";
+    std::string api_key_arg;
     std::string alias = "quanta-local";
     std::string slot_save_path;
     std::string kv_cache_dir;
@@ -892,6 +893,7 @@ int main(int argc, char ** argv) {
         if (a == "-h" || a == "--help") { show_help = true; }
         else if ((a == "--model" || a == "-m") && i + 1 < argc) model_path = argv[++i];
         else if (a == "--host" && i + 1 < argc) host = argv[++i];
+        else if (a == "--api-key" && i + 1 < argc) api_key_arg = argv[++i];
         else if (a == "--port" && i + 1 < argc) { port = std::atoi(argv[++i]); server_mode = true; }
         else if (a == "--alias" && i + 1 < argc) alias = argv[++i];
         else if (a == "--server" || a == "--serve") server_mode = true;
@@ -1083,6 +1085,21 @@ int main(int argc, char ** argv) {
         return 0;
     }
 
+    auto resolve_server_api_key = [&]() -> std::string {
+        std::string key = api_key_arg;
+        if (key.empty()) {
+            const char * ek = std::getenv("LLAMA_API_KEY");
+            if (ek) key = ek;
+        }
+        if (host == "0.0.0.0" && key.empty()) {
+            std::fprintf(stderr,
+                "[quanta_core][warn] --host 0.0.0.0 enabled without --api-key or LLAMA_API_KEY! "
+                "Prefer --api-key <TOKEN> or tarkh-desktop --lan-share for authenticated LAN access.\n");
+            std::fflush(stderr);
+        }
+        return key;
+    };
+
     if (show_help || model_path.empty()) {
         FILE * out = show_help ? stdout : stderr;
         std::fprintf(out,
@@ -1091,6 +1108,8 @@ int main(int argc, char ** argv) {
             "Modes:\n"
             "  --cli, --chat                   Interactive terminal chat with live Swiss-monochrome HUD\n"
             "  --server, --serve, --port P     OpenAI-compatible HTTP/SSE server (default port 8080)\n"
+            "  --host ADDR                     Bind host (default 127.0.0.1; use 0.0.0.0 for LAN with --api-key)\n"
+            "  --api-key TOKEN                 Require Authorization: Bearer TOKEN on HTTP API (or LLAMA_API_KEY env)\n"
             "  --decode N, -n N                Tokens to generate in benchmark mode (or max/turn in --cli)\n"
             "\n"
             "Speculative Decoding (auto-attaches matching .pack/MTP drafter next to model):\n"
@@ -1684,9 +1703,9 @@ int main(int argc, char ** argv) {
 
                 if (server_mode) {
                     if (port <= 0) port = 8080;
-                    const char * env_key = std::getenv("LLAMA_API_KEY");
+                    const std::string srv_key = resolve_server_api_key();
                     qc::QuantaHttpServer<qc::Qwen4ExpEngine> server(
-                        eng, eng.tokenizer(), alias, eng.max_ctx(), env_key ? env_key : "",
+                        eng, eng.tokenizer(), alias, eng.max_ctx(), srv_key,
                         slot_save_path, nullptr, &pool, spec_k, spec_min_p,
                         mtp.loaded() ? &mtp : nullptr, opts.lookup_max_t,
                         df2.loaded() ? &df2 : nullptr, draft_conf, spec_tree, tree_max_nodes, tree_branch_thresh,
@@ -2677,9 +2696,9 @@ int main(int argc, char ** argv) {
 
                 if (server_mode) {
                     if (port <= 0) port = 8080;
-                    const char * env_key = std::getenv("LLAMA_API_KEY");
+                    const std::string srv_key = resolve_server_api_key();
                     qc::QuantaHttpServer<qc::NanbeigeEngine> srv(
-                        nb, nb.tokenizer(), alias, nb.config().max_ctx, env_key ? env_key : "",
+                        nb, nb.tokenizer(), alias, nb.config().max_ctx, srv_key,
                         slot_save_path, nullptr, &pool, spec_k, spec_min_p, nullptr, opts.lookup_max_t,
                         nb_df2.loaded() ? &nb_df2 : nullptr, draft_conf, false,
                         12, 0.14f, nb_e3.loaded() ? &nb_e3 : nullptr, nullptr, 3.0f, nullptr,
@@ -3322,12 +3341,12 @@ int main(int argc, char ** argv) {
 
                 if (server_mode) {
                     if (port <= 0) port = 8080;
-                    const char * env_key = std::getenv("LLAMA_API_KEY");
+                    const std::string srv_key = resolve_server_api_key();
                     const int eff_k = (cpm_e3.loaded() || cpm_df2.loaded() || cpm_dspark.loaded())
                         ? (spec_k_set ? spec_k : (cpm_df2.loaded() ? 7 : (cpm_dspark.loaded() ? std::min(dspark_k, cpm_dspark.block_size()) : spec_k)))
                         : (spec_k_set ? spec_k : 0);
                     qc::QuantaHttpServer<qc::MiniCpm5Engine> server(
-                        cpm, cpm.tokenizer(), alias, cpm.config().max_ctx, env_key ? env_key : "",
+                        cpm, cpm.tokenizer(), alias, cpm.config().max_ctx, srv_key,
                         slot_save_path, nullptr, &pool, eff_k, spec_min_p,
                         nullptr, opts.lookup_max_t, cpm_df2.loaded() ? &cpm_df2 : nullptr,
                         cpm_dspark.loaded() ? dspark_pmin : draft_conf,
@@ -4025,9 +4044,9 @@ int main(int argc, char ** argv) {
                 }
                 if (server_mode) {
                     if (port <= 0) port = 8080;
-                    const char * env_key = std::getenv("LLAMA_API_KEY");
+                    const std::string srv_key = resolve_server_api_key();
                     qc::QuantaHttpServer<qc::Inkling2Engine> server(
-                        eng, eng.tokenizer(), alias, eng.max_ctx(), env_key ? env_key : "",
+                        eng, eng.tokenizer(), alias, eng.max_ctx(), srv_key,
                         slot_save_path, eagle.loaded() ? &eagle : nullptr, &pool, spec_k, spec_min_p,
                         nullptr, opts.lookup_max_t, ink_df2.loaded() ? &ink_df2 : nullptr, draft_conf,
                         false, 12, 0.14f, nullptr, nullptr,
@@ -4994,11 +5013,11 @@ int main(int argc, char ** argv) {
 
         if (server_mode) {
             if (port <= 0) port = 8080;
-            const char * env_key = std::getenv("LLAMA_API_KEY");
+            const std::string srv_key = resolve_server_api_key();
             const int eff_k = cpm_e3.loaded() ? (spec_k_set ? spec_k : 4)
                             : (dspark.loaded() ? (spec_k_set ? spec_k : std::min(dspark_k, dspark.block_size()))
                                                : (spec_k_set ? spec_k : 0));
-            qc::QuantaHttpServer<qc::MiniCpm5Engine> server(cpm, tok, alias, mopts.max_ctx, env_key ? env_key : "",
+            qc::QuantaHttpServer<qc::MiniCpm5Engine> server(cpm, tok, alias, mopts.max_ctx, srv_key,
                                                             slot_save_path, nullptr, &pool, eff_k, spec_min_p,
                                                             nullptr, opts.lookup_max_t, nullptr, dspark_pmin,
                                                             false, tree_max_nodes, tree_branch_thresh,
@@ -5420,9 +5439,9 @@ int main(int argc, char ** argv) {
 
         if (server_mode) {
             if (port <= 0) port = 8080;
-            const char * env_key = std::getenv("LLAMA_API_KEY");
+            const std::string srv_key = resolve_server_api_key();
             qc::QuantaHttpServer<qc::NanbeigeEngine> srv(
-                nb, tok, alias, nb.config().max_ctx, env_key ? env_key : "", slot_save_path, nullptr, &pool,
+                nb, tok, alias, nb.config().max_ctx, srv_key, slot_save_path, nullptr, &pool,
                 spec_k, spec_min_p, nullptr, opts.lookup_max_t,
                 nb_df2.loaded() ? &nb_df2 : nullptr, draft_conf, false,
                 12, 0.14f, nullptr, nullptr, 3.0f, nullptr,
@@ -5872,8 +5891,8 @@ int main(int argc, char ** argv) {
                         q4.latin_active() ? opts.codec_spec.c_str() : "full", q4.config().hadamard_moe_mask, opts.kv_k8v4 ? 1 : 0,
                         srv_e3.loaded() ? 1 : 0, srv_df2.loaded() ? 1 : 0, spec_tree ? 1 : 0, srv_mtp.loaded() ? 1 : 0, opts.lookup_max_t);
             std::fflush(stdout);
-            const char * env_key = std::getenv("LLAMA_API_KEY");
-            qc::QuantaHttpServer<qc::Qwen4ExpEngine> server(q4, tok, alias, opts.max_ctx, env_key ? env_key : "",
+            const std::string srv_key = resolve_server_api_key();
+            qc::QuantaHttpServer<qc::Qwen4ExpEngine> server(q4, tok, alias, opts.max_ctx, srv_key,
                                                             slot_save_path, nullptr, &pool,
                                                             spec_k, spec_min_p,
                                                             srv_mtp.loaded() ? &srv_mtp : nullptr,
@@ -6694,8 +6713,8 @@ int main(int argc, char ** argv) {
                     pool.n_threads(), engine.config().n_expert_used, opts.max_ctx, spec_k, opts.lookup_max_t,
                     engine.selfspec_loaded() ? 1 : 0, selfspec_tau, selfspec_draft_k, eagle.loaded() ? 1 : 0);
         std::fflush(stdout);
-        const char * env_key = std::getenv("LLAMA_API_KEY");
-        qc::QuantaHttpServer server(engine, tok, alias, opts.max_ctx, env_key ? env_key : "",
+        const std::string srv_key = resolve_server_api_key();
+        qc::QuantaHttpServer server(engine, tok, alias, opts.max_ctx, srv_key,
                                     slot_save_path, eagle.loaded() ? &eagle : nullptr, &pool, spec_k, spec_min_p,
                                     nullptr, opts.lookup_max_t, nullptr, draft_conf, false, 12, 0.14f, nullptr, nullptr,
                                     selfspec_tau, nullptr,
