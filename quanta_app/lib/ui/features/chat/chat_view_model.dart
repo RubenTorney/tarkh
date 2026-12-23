@@ -3432,6 +3432,7 @@ class ChatViewModel extends ChangeNotifier {
         prefillThreads: _settings.prefillThreads,
         kvCacheFormat: _settings.kvCacheFormat,
         useGpuPrefill: _settings.useGpuPrefill,
+        useVkDecode: _settings.useVkDecode,
         longContextTurbo: _settings.longContextTurbo,
         codecSpec: _settings.codecSpec,
         ramReserveGib: _settings.ramReserveGib,

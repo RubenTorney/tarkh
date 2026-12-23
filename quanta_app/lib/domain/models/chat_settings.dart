@@ -23,9 +23,10 @@ class ChatSettings {
     this.useEmbedded = false,
     this.endpoint = '',
     this.contextSize = 4096,
-    this.threads = 4,
+    this.threads = 0,
     this.prefillThreads = 0,
     this.useGpuPrefill = false,
+    this.useVkDecode = false,
     this.longContextTurbo = false,
     this.codecSpec = 'full',
     this.ramReserveGib = -1,
@@ -63,6 +64,7 @@ class ChatSettings {
   final int threads;
   final int prefillThreads;
   final bool useGpuPrefill;
+  final bool useVkDecode;
   final bool longContextTurbo;
   final String codecSpec;
   final int ramReserveGib;
@@ -100,6 +102,7 @@ class ChatSettings {
     int? threads,
     int? prefillThreads,
     bool? useGpuPrefill,
+    bool? useVkDecode,
     bool? longContextTurbo,
     String? codecSpec,
     int? ramReserveGib,
@@ -137,6 +140,7 @@ class ChatSettings {
       threads: threads ?? this.threads,
       prefillThreads: prefillThreads ?? this.prefillThreads,
       useGpuPrefill: useGpuPrefill ?? this.useGpuPrefill,
+      useVkDecode: useVkDecode ?? this.useVkDecode,
       longContextTurbo: longContextTurbo ?? this.longContextTurbo,
       codecSpec: codecSpec ?? this.codecSpec,
       ramReserveGib: ramReserveGib ?? this.ramReserveGib,

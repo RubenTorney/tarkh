@@ -3998,6 +3998,27 @@ class _EngineSheetState extends State<EngineSheet> {
           ..._contextCeilingControls(context, busy, expertMode: _expertMode),
           if (_expertMode) ...[
             SwitchListTile(
+              key: const Key('expert_vk_decode_switch'),
+              title: Text(
+                context.tr(
+                  'Vulkan GPU Decode (--vk-decode)',
+                  'Décodage GPU Vulkan (--vk-decode)',
+                ),
+              ),
+              subtitle: Text(
+                context.tr(
+                  'Experimental for .tarkh models: runs full-graph Vulkan GPU decode after a 2 ms 0-ULP canary, with automatic CPU fallback.',
+                  'Expérimental pour les modèles .tarkh : exécute le décodage complet sur GPU Vulkan après un test 0-ULP de 2 ms, avec repli CPU automatique.',
+                ),
+              ),
+              value: _vm.settings.useVkDecode,
+              onChanged: busy
+                  ? null
+                  : (value) => _vm.updateSettings(
+                      _vm.settings.copyWith(useVkDecode: value),
+                    ),
+            ),
+            SwitchListTile(
               key: const Key('expert_long_context_turbo_switch'),
               title: Text(
                 context.tr(
@@ -4023,6 +4044,7 @@ class _EngineSheetState extends State<EngineSheet> {
               title: context.tr('Decode threads', 'Threads de décodage'),
               current: _vm.settings.threads,
               busy: busy,
+              automatic: true,
               update: (value) => _vm.settings.copyWith(threads: value),
             ),
             _threadSetting(

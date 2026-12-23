@@ -13,6 +13,8 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final defaults = await store.load();
     expect(defaults.kvCacheFormat, KvCacheFormat.q8);
+    expect(defaults.threads, 0);
+    expect(defaults.useVkDecode, isFalse);
     expect(defaults.powerProfile, PowerProfile.sweetSpot);
     expect(defaults.cpuCapPercent, 85);
     expect(defaults.gpuCapPercent, 80);
@@ -28,7 +30,9 @@ void main() {
     await store.save(
       oldSettings.copyWith(
         kvCacheFormat: KvCacheFormat.q4,
+        threads: 4,
         prefillThreads: 16,
+        useVkDecode: true,
         longContextTurbo: true,
         codecSpec: 'cyrillic',
         ramReserveGib: 6,
@@ -40,7 +44,9 @@ void main() {
     );
     final saved = await store.load();
     expect(saved.kvCacheFormat, KvCacheFormat.q4);
+    expect(saved.threads, 4);
     expect(saved.prefillThreads, 16);
+    expect(saved.useVkDecode, isTrue);
     expect(saved.longContextTurbo, isTrue);
     expect(saved.codecSpec, 'cyrillic');
     expect(saved.ramReserveGib, 6);
@@ -64,6 +70,7 @@ void main() {
         'prefillThreads': 8,
         'kvCacheFormat': 'q4',
         'useGpuPrefill': true,
+        'useVkDecode': true,
         'longContextTurbo': true,
         'codecSpec': 'latin,cyrillic',
         'ramReserveGib': 5,
@@ -84,6 +91,7 @@ void main() {
       prefillThreads: 8,
       kvCacheFormat: KvCacheFormat.q4,
       useGpuPrefill: true,
+      useVkDecode: true,
       longContextTurbo: true,
       codecSpec: 'latin,cyrillic',
       ramReserveGib: 5,

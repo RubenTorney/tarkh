@@ -337,7 +337,7 @@ class MainActivity : FlutterActivity() {
                     val started = engine.start(
                         model, projector,
                         (call.argument<Int>("context") ?: 4096).coerceIn(512, 262144),
-                        (call.argument<Int>("threads") ?: 4).coerceIn(1, 16),
+                        (call.argument<Int>("threads") ?: 0).coerceIn(0, 16),
                         (call.argument<Int>("prefillThreads") ?: 0).coerceIn(0, 16),
                         call.argument<String>("kvCacheFormat"),
                         call.argument<Boolean>("useGpuPrefill") ?: false,
@@ -350,6 +350,7 @@ class MainActivity : FlutterActivity() {
                         (call.argument<Int>("gpuCapPercent") ?: 80).coerceIn(0, 100),
                         call.argument<Boolean>("adaptiveSpeculative") ?: true,
                         call.argument<Boolean>("adaptiveThermal") ?: true,
+                        useVkDecode = call.argument<Boolean>("useVkDecode") ?: false,
                     )
                     val p = (started["port"] as? Number)?.toInt() ?: 8080
                     val k = started["key"] as? String ?: ""
