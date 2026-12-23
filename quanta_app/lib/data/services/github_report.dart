@@ -15,10 +15,23 @@ class GitHubReportService {
   static const String repoOwner = 'RubenTorney';
   static const String repoName = 'tarkh';
   static const String schemaVersion = 'tarkh-bench-report-v2';
-  static const String engineVersion = '2.2.0';
-  static const String appVersion = '2.2.0+20200';
+  static const String engineVersion = '2.3.0';
+  static const String appVersion = '2.3.0+23000';
   static const int maxUrlLength = 7000;
   static const int maxDiagnosticLogLines = 30;
+
+  /// Formats a short display version for issue titles (e.g. `2.3.0+23000` -> `v2.3.0`).
+  /// Falls back to `v2` when [rawVersion] is empty or does not match a semantic version.
+  static String formatShortVersion(String? rawVersion) {
+    final trimmed = (rawVersion ?? '').trim();
+    if (trimmed.isEmpty) return 'v2';
+    final withoutBuild = trimmed.split('+').first.trim();
+    final normalized = withoutBuild.replaceFirst(RegExp(r'^[vV]+'), '');
+    if (!RegExp(r'^\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.\-]+)?$').hasMatch(normalized)) {
+      return 'v2';
+    }
+    return 'v$normalized';
+  }
 
   static double? _roundOrNull(double? value, int decimals) {
     if (value == null || !value.isFinite) return null;
@@ -496,6 +509,7 @@ class GitHubReportService {
   /// targeting `bug_report.yml`.
   static ({Uri uri, String diagnosticText}) buildBugReportIssueUri({
     required String platform,
+    String? appVersion,
     String? loadedModel,
     required int contextSize,
     String kvFormat = 'q8',
@@ -510,6 +524,12 @@ class GitHubReportService {
   }) {
     final safeModel = sanitizeBasename(loadedModel, fallback: 'none');
     final safeLogs = sanitizeLogLines(engineLogs, maxLines: maxDiagnosticLogLines);
+    final resolvedAppVersion = appVersion == null
+        ? GitHubReportService.appVersion
+        : (appVersion.trim().isEmpty
+            ? 'unknown'
+            : _redactSensitiveTokens(appVersion.trim()));
+    final shortVersion = formatShortVersion(resolvedAppVersion);
 
     String fmtGib(int? bytes) {
       if (bytes == null || bytes <= 0) return 'unknown';
@@ -527,7 +547,7 @@ class GitHubReportService {
 
     final buf = StringBuffer()
       ..writeln('### Environment & Diagnostics (Privacy-Safe)')
-      ..writeln('- **App version:** `$appVersion`')
+      ..writeln('- **App version:** `$resolvedAppVersion`')
       ..writeln('- **Platform:** `${_redactSensitiveTokens(platform)}`')
       ..writeln('- **Engine ISA:** `$isa`')
       ..writeln('- **Loaded model:** `$safeModel`')
@@ -566,8 +586,8 @@ class GitHubReportService {
 
     final fullDiagnostic = buf.toString();
     final title = safeModel == 'none'
-        ? '[Bug] Tarkh v2.0 ($platform)'
-        : '[Bug] Tarkh v2.0 — $safeModel';
+        ? '[Bug] Tarkh $shortVersion ($platform)'
+        : '[Bug] Tarkh $shortVersion - $safeModel';
 
     Uri makeUri(String bodyParam) => Uri.https(
       'github.com',

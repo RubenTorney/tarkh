@@ -372,6 +372,8 @@ impl LogRing {
     }
 }
 
+const LOCAL_ENGINE_LOG_RING_CAP: usize = 1000;
+
 struct ManagedChild {
     child: Option<Child>,
     port: u16,
@@ -389,7 +391,7 @@ impl ManagedChild {
             has_mmproj: false,
             active_spec_mode: None,
             spec_auto: false,
-            log: Arc::new(Mutex::new(LogRing::new(120))),
+            log: Arc::new(Mutex::new(LogRing::new(LOCAL_ENGINE_LOG_RING_CAP))),
         }
     }
 }
@@ -8993,15 +8995,27 @@ mod tests {
     }
 
     #[test]
-    fn local_engine_log_ring_retains_last_120_lines() {
-        let mut ring = LogRing::new(120);
-        for i in 0..200 {
+    fn local_engine_log_ring_retains_last_1000_lines() {
+        let mut ring = LogRing::new(LOCAL_ENGINE_LOG_RING_CAP);
+        for i in 0..1250 {
             ring.push_line(&format!("line-{}\n", i));
         }
         let lines = ring.lines_vec();
-        assert_eq!(lines.len(), 120);
-        assert_eq!(lines.first().map(|s| s.as_str()), Some("line-80"));
-        assert_eq!(lines.last().map(|s| s.as_str()), Some("line-199"));
+        assert_eq!(lines.len(), 1000);
+        assert_eq!(lines.first().map(|s| s.as_str()), Some("line-250"));
+        assert_eq!(lines.last().map(|s| s.as_str()), Some("line-1249"));
+
+        let child = ManagedChild::new(0);
+        {
+            let mut g = child.log.lock().unwrap();
+            for i in 0..1050 {
+                g.push_line(&format!("managed-{}\n", i));
+            }
+            let managed_lines = g.lines_vec();
+            assert_eq!(managed_lines.len(), 1000);
+            assert_eq!(managed_lines.first().map(|s| s.as_str()), Some("managed-50"));
+            assert_eq!(managed_lines.last().map(|s| s.as_str()), Some("managed-1049"));
+        }
     }
 
     #[cfg(unix)]
