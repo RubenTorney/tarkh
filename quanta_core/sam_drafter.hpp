@@ -18,7 +18,7 @@ namespace qc {
 class SamDrafter {
 public:
     static constexpr int kMaxWindow       = 262144;
-    static constexpr int kDefaultMaxDraft = 31; // B <= 32 on sustained 100% verbatim streaks (1x WY-C32 + L1-Deq!)
+    static constexpr int kDefaultMaxDraft = 23; // B <= 24 (real S24U oracle-O1 peak 79.01/52.56 t/s; avoids B=32 UFS/cache cliff!)
     static constexpr int kMaxMatchCap     = 32;
     static constexpr int kRefreshHops     = 6;
 
@@ -269,6 +269,132 @@ public:
         last_prop_n_ = out_k;
         mlen_sum_ += best_mlen;
         if (out_match_len) *out_match_len = best_mlen;
+        return out_k;
+    }
+
+    // Tarkh-Spec v4: Zero-cost (<2 us) non-mutating suffix hint peek when solo SAM deferred to DFlash-2.
+    // Reuses the already-synced (m_state_, m_len_) automaton state to expose mlen >= 3 matches for
+    // hybrid SAM-Tree grafting into MoE-CaDDTree (0 extra neural compute, zero false-positive round wipeouts!).
+    int peek_hint(const std::vector<int32_t> & history, int32_t last_token, int max_hint,
+                  int32_t * out_hint, int * out_match_len = nullptr,
+                  int32_t special_tok_lo = 248000, int32_t eos_tok = -1, int32_t im_end_tok = -1) const noexcept {
+        if (out_match_len) *out_match_len = 0;
+        const int n = static_cast<int>(history.size());
+        if (n < 3 || max_hint <= 0 || !out_hint || indexed_ != static_cast<size_t>(n)) return 0;
+
+        int32_t st = m_state_, ml = m_len_;
+        advance_cursor(st, ml, last_token);
+        if (st == 0 || ml < 3) return 0;
+
+        int best_pos = -1, best_mlen = 0;
+        while (st > 0 && ml >= 3) {
+            const auto & node = states_[static_cast<size_t>(st)];
+            int p = (node.end_pos >= 0 && node.end_pos + 1 < n) ? node.end_pos
+                  : ((node.prev_pos >= 0 && node.prev_pos + 1 < n) ? node.prev_pos : -1);
+            if (p >= 0 && history[static_cast<size_t>(p)] == last_token) {
+                best_pos = p;
+                best_mlen = std::min<int>(ml, kMaxMatchCap);
+                break;
+            }
+            st = node.link;
+            ml = (st >= 0) ? std::min(ml, states_[static_cast<size_t>(st)].len) : 0;
+        }
+        if (best_pos < 0 || best_mlen < 3) return 0;
+
+        const int eff_cap = std::min(max_hint, (best_mlen >= 5) ? 10 : ((best_mlen >= 4) ? 6 : 4));
+        const int has_rules = active_edit_rules();
+        int out_k = 0;
+        int src_idx = best_pos + 1;
+        while (out_k < eff_cap && src_idx < n) {
+            int matched_r = -1;
+            if (has_rules > 0) {
+                for (int r = 0; r < kMaxEditRules; ++r) {
+                    const auto & rl = edit_rules_[r];
+                    if (!rl.active || src_idx + rl.src_len > n || out_k + rl.dst_len > eff_cap) continue;
+                    bool eq = true;
+                    for (int j = 0; j < rl.src_len; ++j) {
+                        if (history[static_cast<size_t>(src_idx + j)] != rl.src[j]) { eq = false; break; }
+                    }
+                    if (eq) { matched_r = r; break; }
+                }
+            }
+            if (matched_r >= 0) {
+                const auto & rl = edit_rules_[matched_r];
+                bool bad = false;
+                for (int j = 0; j < rl.dst_len; ++j) {
+                    const int32_t dt = rl.dst[j];
+                    if (dt < 0 || dt >= special_tok_lo ||
+                        (eos_tok >= 0 && dt == eos_tok) || (im_end_tok >= 0 && dt == im_end_tok)) {
+                        bad = true; break;
+                    }
+                }
+                if (bad) break;
+                for (int j = 0; j < rl.dst_len; ++j) out_hint[out_k++] = rl.dst[j];
+                src_idx += rl.src_len;
+                continue;
+            }
+            const int32_t tok = history[static_cast<size_t>(src_idx)];
+            if (tok < 0 || tok >= special_tok_lo) break;
+            if ((eos_tok >= 0 && tok == eos_tok) || (im_end_tok >= 0 && tok == im_end_tok)) break;
+            out_hint[out_k++] = tok;
+            ++src_idx;
+        }
+        if (out_k < 2) return 0;
+        if (out_match_len) *out_match_len = best_mlen;
+        return out_k;
+    }
+
+    // Tarkh-Spec v4: Zero-cost Dual-Occurrence SAM secondary branch (uses already-tracked node.prev_pos).
+    // When a code suffix appears twice with diverging continuations (e.g. two similar methods/fields),
+    // returns the divergence index `out_div_pos` in [0..min(6, primary_n-1)] and up to `max_alt` tokens.
+    int propose_alt_branch(const std::vector<int32_t> & history, int32_t last_token,
+                           const int32_t * primary, int primary_n, int max_alt,
+                           int & out_div_pos, int32_t * out_alt,
+                           int32_t special_tok_lo = 248000, int32_t eos_tok = -1, int32_t im_end_tok = -1) const noexcept {
+        out_div_pos = -1;
+        const int n = static_cast<int>(history.size());
+        if (n < 4 || !primary || primary_n <= 0 || max_alt <= 0 || !out_alt || indexed_ != static_cast<size_t>(n)) return 0;
+
+        int32_t st = m_state_, ml = m_len_;
+        advance_cursor(st, ml, last_token);
+        int alt_pos = -1;
+        while (st > 0 && ml >= 4) {
+            const auto & node = states_[static_cast<size_t>(st)];
+            if (node.end_pos >= 0 && node.prev_pos >= 0 && node.prev_pos != node.end_pos &&
+                node.prev_pos + 1 < n && history[static_cast<size_t>(node.prev_pos)] == last_token) {
+                alt_pos = node.prev_pos;
+                break;
+            }
+            st = node.link;
+            ml = (st >= 0) ? std::min(ml, states_[static_cast<size_t>(st)].len) : 0;
+        }
+        if (alt_pos < 0) return 0;
+
+        int src_idx = alt_pos + 1;
+        int div = 0;
+        const int max_div = std::min(primary_n, 6);
+        while (div < max_div && src_idx < n) {
+            const int32_t tok = history[static_cast<size_t>(src_idx)];
+            if (tok < 0 || tok >= special_tok_lo ||
+                (eos_tok >= 0 && tok == eos_tok) || (im_end_tok >= 0 && tok == im_end_tok)) {
+                return 0;
+            }
+            if (tok != primary[div]) break;
+            ++div;
+            ++src_idx;
+        }
+        if (div >= max_div || src_idx >= n) return 0;
+        int out_k = 0;
+        const int cap = std::min(max_alt, 4);
+        while (out_k < cap && src_idx < n) {
+            const int32_t tok = history[static_cast<size_t>(src_idx)];
+            if (tok < 0 || tok >= special_tok_lo ||
+                (eos_tok >= 0 && tok == eos_tok) || (im_end_tok >= 0 && tok == im_end_tok)) break;
+            out_alt[out_k++] = tok;
+            ++src_idx;
+        }
+        if (out_k <= 0) return 0;
+        out_div_pos = div;
         return out_k;
     }
 

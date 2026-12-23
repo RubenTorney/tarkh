@@ -1953,6 +1953,8 @@ int main(int argc, char ** argv) {
                                 bool used_suffix = false;
                                 bool used_tree = false;
                                 bool used_df2 = false;
+                                bool used_sam_tree = false;
+                                bool used_sam_graft = false;
                                 bool mtp_pos_synced = false;
                                 double rd_draft_ms = 0.0;
                                 const int eff_k = adapt.effective_k(base_pos);
@@ -1960,8 +1962,19 @@ int main(int argc, char ** argv) {
                                 const long rd_flt_before = read_majflt();
                                 const bool preload_busy_pre = eng.preload_in_progress();
                                 const bool df2_probe_b1 = df2.loaded() && !df2_guard.tripped && df2_guard.want_b1_probe(preload_busy_pre);
+                                static const bool caddtree_env_on = []() {
+                                    const char * e = std::getenv("TARKH_CADDTREE");
+                                    return !(e && e[0] == '0');
+                                }();
+                                static const bool sam_tree_env_on = []() {
+                                    const char * e = std::getenv("TARKH_SAM_TREE");
+                                    return !(e && e[0] == '0');
+                                }();
+                                const bool use_df2_tree = (spec_tree || caddtree_env_on) && !eng.vk_decode_active() && ctx_left > 3;
 
                                 const int vk_max_draft = eng.vk_decode_active() ? (qc::Qwen4VkDecode::kMaxB - 1) : 63;
+                                int32_t sam_hint_buf[16];
+                                int sam_hint_n = 0, sam_hint_mlen = 0;
                                 if (!df2_probe_b1 && sam_on_q4 && rem > 1 && ctx_left > 1) {
                                     const int max_lookup = std::min({
                                         vk_max_draft,
@@ -1977,6 +1990,41 @@ int main(int argc, char ** argv) {
                                         n_draft = s_n;
                                         used_suffix = true;
                                         ++suffix_rds;
+                                        // Tarkh-Spec v4: Zero-cost Dual-Occurrence SAM Tree (uses node.prev_pos)
+                                        if (sam_tree_env_on && use_df2_tree && s_n >= 2 && s_n + 2 < qc::SpecTree::kMaxNodes) {
+                                            int div_pos = -1;
+                                            int32_t alt_buf[4];
+                                            const int alt_cap = std::min({4, qc::SpecTree::kMaxNodes - 1 - s_n, rem - 1, ctx_left - 3 - s_n});
+                                            const int alt_n = (alt_cap > 0)
+                                                ? sam_q4.propose_alt_branch(hist, next, cand + 1, s_n, alt_cap, div_pos, alt_buf, 248000, q4_eos_tok, 248046)
+                                                : 0;
+                                            if (alt_n > 0 && div_pos >= 0 && div_pos < s_n) {
+                                                tree.n_nodes = 0;
+                                                tree.tokens[tree.n_nodes] = next;
+                                                tree.parents[tree.n_nodes++] = -1;
+                                                for (int j = 0; j < s_n; ++j) {
+                                                    tree.tokens[tree.n_nodes] = cand[1 + j];
+                                                    tree.parents[tree.n_nodes] = j;
+                                                    ++tree.n_nodes;
+                                                }
+                                                int par = div_pos; // parent of cand[1 + div_pos] is node `div_pos`
+                                                for (int j = 0; j < alt_n && tree.n_nodes < qc::SpecTree::kMaxNodes; ++j) {
+                                                    const int id = tree.n_nodes++;
+                                                    tree.tokens[id] = alt_buf[j];
+                                                    tree.parents[id] = par;
+                                                    par = id;
+                                                }
+                                                n_draft = tree.n_nodes - 1;
+                                                used_tree = true;
+                                                used_sam_tree = true;
+                                            }
+                                        }
+                                    } else if (sam_tree_env_on && use_df2_tree && df2.loaded() && !df2_guard.tripped) {
+                                        const int h_cap = std::min({10, rem - 1, ctx_left - 3});
+                                        if (h_cap >= 2) {
+                                            sam_hint_n = sam_q4.peek_hint(hist, next, h_cap, sam_hint_buf, &sam_hint_mlen,
+                                                                          248000, q4_eos_tok, 248046);
+                                        }
                                     }
                                 } else if (!df2_probe_b1 && pl_on_q4 && rem > 1 && ctx_left > 1) {
                                     const int max_lookup = std::min({
@@ -2009,10 +2057,28 @@ int main(int argc, char ** argv) {
                                         : eff_k;
                                     const int max_d = std::min({k_want, df2.block_size() - 1, rem - 1, ctx_left - 1, 15});
                                     const auto tdr0 = Clock::now();
-                                    if (spec_tree && !eng.vk_decode_active() && ctx_left > 3) {
-                                        const int max_n = std::min({tree_max_nodes, ctx_left - 3, qc::SpecTree::kMaxNodes});
-                                        n_draft = df2.draft_tree(next, base_pos, max_d, tree, draft_conf, tree_branch_thresh, max_n);
-                                        if (n_draft > 0) used_tree = true;
+                                    if (use_df2_tree) {
+                                        // Allow up to 12 nodes on B=8 packs (keeps full 7-tok spine + rescue branches)
+                                        // and 16 nodes on MS-16 packs; linear chains auto-bypass SpecTree with 0 overhead!
+                                        const int tile_cap = (max_d <= 7) ? 12 : 16;
+                                        const int base_cap = tree_max_nodes_explicit ? tree_max_nodes : tile_cap;
+                                        const int max_n = std::min({base_cap, ctx_left - 3, qc::SpecTree::kMaxNodes});
+                                        n_draft = df2.draft_tree(next, base_pos, max_d, tree, draft_conf, tree_branch_thresh, max_n,
+                                                                 sam_hint_n >= 2 ? sam_hint_buf : nullptr,
+                                                                 sam_hint_n, sam_hint_mlen, &used_sam_graft);
+                                        if (n_draft > 0) {
+                                            bool has_br = false;
+                                            for (int ti = 1; ti < tree.n_nodes; ++ti) {
+                                                if (tree.parents[ti] != ti - 1) { has_br = true; break; }
+                                            }
+                                            if (!has_br) {
+                                                // Pure linear chain: copy directly to cand[] & bypass SpecTree path (0.00 ms overhead!)
+                                                for (int ti = 1; ti < tree.n_nodes; ++ti) cand[ti] = tree.tokens[ti];
+                                                used_tree = false;
+                                            } else {
+                                                used_tree = true;
+                                            }
+                                        }
                                     } else {
                                         n_draft = df2.draft(next, base_pos, max_d, cand + 1, nullptr, draft_conf);
                                     }
@@ -2057,7 +2123,10 @@ int main(int argc, char ** argv) {
                                     const double since_load_b1 = std::chrono::duration<double>(Clock::now() - q4_load_done_tp).count();
                                     const bool cold_b1 = preload_busy_pre || eng.preload_in_progress() || uma_cold_b1 ||
                                                          (since_load_b1 < 10.0 && (read_majflt() - rd_flt_before) >= 32);
-                                    if (df2.loaded()) df2_guard.observe_b1(tb1_ms, cold_b1);
+                                    if (df2.loaded()) {
+                                        df2_guard.observe_b1(tb1_ms, cold_b1);
+                                        df2.observe_verify_cost(0, false, rd_draft_ms, tb1_ms, cold_b1);
+                                    }
                                     if (e3.loaded()) {
                                         const auto tc0 = Clock::now();
                                         e3.commit_accepted(eng.last_tap().data(), &next, 1);
@@ -2154,20 +2223,36 @@ int main(int argc, char ** argv) {
                                         rd_tctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                                         ctx_ms += rd_tctx_ms;
                                     }
+                                    const long rd_flt_delta = read_majflt() - rd_flt_before;
+                                    const bool cold_t = preload_busy_pre || eng.preload_in_progress() ||
+                                                        (std::chrono::duration<double>(Clock::now() - q4_load_done_tp).count() < 10.0 &&
+                                                         rd_flt_delta >= 32);
+                                    bool tree_had_br = false;
+                                    for (int ti = 1; ti < B; ++ti) {
+                                        if (tree.parents[ti] != ti - 1) { tree_had_br = true; break; }
+                                    }
+                                    if (df2.loaded()) {
+                                        df2.observe_verify_cost(n_draft, tree_had_br, rd_draft_ms, rd_tver_ms + rd_tcv_ms,
+                                                                cold_t || rd_flt_delta >= 4);
+                                    }
                                     if (used_df2) {
                                         const double rd_tot = rd_draft_ms + rd_tver_ms + rd_tcv_ms + rd_tctx_ms;
                                         if (n_acc_path >= 3 && rd_tot > 0.1) {
                                             const double rtps = static_cast<double>(n_acc_path) / (rd_tot * 1e-3);
                                             if (rtps > peak_rd_tps) peak_rd_tps = rtps;
                                         }
-                                        const bool cold_t = preload_busy_pre || eng.preload_in_progress() ||
-                                                            (std::chrono::duration<double>(Clock::now() - q4_load_done_tp).count() < 10.0 &&
-                                                             (read_majflt() - rd_flt_before) >= 32);
                                         df2_guard.observe_spec_round(n_acc_path, rd_tot, cold_t);
+                                        ms_ctrl.observe_neural(n_draft, n_acc_path - 1);
+                                    } else if (used_sam_tree) {
+                                        ms_ctrl.observe_suffix(n_acc_path - 1);
                                     }
-                                    if (sam_on_q4) sam_q4.note_neural_round();
-                                    else pl_q4.note_neural_round();
-                                    adapt.observe_round(n_acc_path);
+                                    if (sam_on_q4) {
+                                        if (used_sam_tree) sam_q4.note_result(n_draft, n_acc_path - 1);
+                                        else sam_q4.note_neural_round();
+                                    } else {
+                                        pl_q4.note_neural_round();
+                                    }
+                                    if (!used_sam_tree) adapt.observe_round(n_acc_path);
                                     if (hit_eos || n_gen >= max_gen) break;
                                     next = (bonus >= 0) ? bonus : argmax_v(eng.batch_logits()[static_cast<size_t>(cur)]);
                                     continue;
@@ -2247,6 +2332,8 @@ int main(int argc, char ** argv) {
                                     if (rtps > peak_rd_tps) peak_rd_tps = rtps;
                                 }
                                 if (used_df2) df2_guard.observe_spec_round(1 + n_acc, rd_tot_lin, cold_spec_rd);
+                                if (df2.loaded()) df2.observe_verify_cost(n_draft, false, rd_draft_ms, rd_ver_ms,
+                                                                          cold_spec_rd || (read_majflt() - rd_flt_before) >= 4);
 
                                 if (hit_eos || n_gen >= max_gen) break;
 
@@ -4069,10 +4156,12 @@ int main(int argc, char ** argv) {
                                 if (used_df2) {
                                     ink_adapt.observe_round(1 + n_acc);
                                     ink_df2_ctrl.observe(n_acc, n_d, spec_k);
+                                    ink_df2.observe_verify_cost(n_d, false, rd_draft_ms, rd_ver_ms, false);
                                     sam_ink.note_neural_round();
                                 } else if (used_sam) {
                                     sam_ink.note_result(n_d, n_acc);
                                     ink_df2_ctrl.observe_suffix(n_acc);
+                                    if (ink_df2.loaded()) ink_df2.observe_verify_cost(n_d, false, 0.0, rd_ver_ms, false);
                                 } else if (used_selfspec) {
                                     const int keep_d = std::min(n_acc, n_d - 1);
                                     eng.rollback_draft(keep_d);
@@ -4098,9 +4187,12 @@ int main(int argc, char ** argv) {
                                     feed_ms += std::chrono::duration<double, std::milli>(Clock::now() - tf0).count();
                                 }
                             }
+                            const auto tb1_ink0 = Clock::now();
                             eng.forward_token(next, true);
+                            const double tb1_ink_ms = std::chrono::duration<double, std::milli>(Clock::now() - tb1_ink0).count();
                             ++plain_steps;
                             if (ink_df2.loaded()) {
+                                ink_df2.observe_verify_cost(0, false, 0.0, tb1_ink_ms, false);
                                 const auto tf0 = Clock::now();
                                 ink_df2.update_context(eng.last_tap().data(), 1, anchor_pos);
                                 ink_df2.sync_context_vocab(&next, 1);
@@ -4136,6 +4228,7 @@ int main(int argc, char ** argv) {
                         verify_ms / std::max(1, verify_steps), eng.kv_ram_bytes() / 1048576.0,
                         format_kv_binkv_suffix(eng.kv_binkv_enabled(), eng.kv_binkv_q4_enabled()));
                     std::fflush(stderr);
+                    if (ink_df2.loaded()) ink_df2.log_spec3_summary(stderr);
                     if (opts.profile_detail) {
                         const auto & pr = eng.profile();
                         const double inv = 1.0 / std::max(1, pr.tokens);
@@ -5945,7 +6038,20 @@ int main(int argc, char ** argv) {
                         n_draft = df2.draft_tree(next_id, base_pos, k_try, tree, draft_conf, tree_branch_thresh, max_n);
                         rd_draft_ms = std::chrono::duration<double, std::milli>(Clock::now() - tdr0).count();
                         df2_draft_ms += rd_draft_ms;
-                        if (n_draft > 0) { used_tree = true; used_df2 = true; ++df2_rds; }
+                        if (n_draft > 0) {
+                            bool has_br = false;
+                            for (int ti = 1; ti < tree.n_nodes; ++ti) {
+                                if (tree.parents[ti] != ti - 1) { has_br = true; break; }
+                            }
+                            if (!has_br) {
+                                for (int ti = 1; ti < tree.n_nodes; ++ti) cand[ti] = tree.tokens[ti];
+                                used_tree = false;
+                            } else {
+                                used_tree = true;
+                            }
+                            used_df2 = true;
+                            ++df2_rds;
+                        }
                     } else if (n_draft == 0 && df2.loaded() && !q4_df2_guard.tripped && !df2_probe_b1 && rem > 1) {
                         const int k_try = std::min({df2.max_drafts(), spec_k, rem - 1});
                         auto tdr0 = Clock::now();

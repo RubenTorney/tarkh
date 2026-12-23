@@ -3442,6 +3442,16 @@ public:
             spec_tree_mode_ = false;
             return;
         }
+        // Tarkh-Spec v4: If the submitted SpecTree is a pure linear chain (parents[t] == t - 1 for all t >= 1),
+        // stay on the 0-overhead linear path (keeps NEON K=4 conv1d & linear Full Attn fast paths!).
+        bool is_chain = true;
+        for (int t = 1; t < B; ++t) {
+            if (parents[t] != t - 1) { is_chain = false; break; }
+        }
+        if (is_chain) {
+            spec_tree_mode_ = false;
+            return;
+        }
         spec_tree_mode_ = true;
         tree_parent_.assign(B, -1);
         tree_depth_.assign(B, 0);
