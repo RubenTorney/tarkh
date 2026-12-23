@@ -1156,6 +1156,7 @@ class ChatViewModel extends ChangeNotifier {
     ];
     return GitHubReportService.buildBugReportIssueUri(
       platform: _anonymizedDeviceLabel(),
+      appVersion: _appVersion,
       loadedModel: _activeModelBasenameForReport(),
       contextSize: effectiveContextSize,
       kvFormat: _settings.kvCacheFormat.name,

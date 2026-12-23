@@ -2581,6 +2581,9 @@ public:
     bool vk_prefill_active() const { return vk_tarkh_active_; }
     bool vk_decode_active() const { return vk_decode_active_; }
     bool preload_in_progress() const { return tarkh_mode_ && tarkh_file_.preload_in_progress(); }
+    bool wait_for_preload(int max_wait_ms = 15000) {
+        return !tarkh_mode_ || tarkh_file_.wait_for_preload(max_wait_ms);
+    }
     qc::Qwen4VkDecode & vk_decode() { return vk_decode_; }
     const qc::TarkhDeviceProfile & device_profile() const { return device_profile_; }
     bool vk_prefill_fp16() const { return vk_tarkh_active_ && vk_.tarkh_fp16_active(); }

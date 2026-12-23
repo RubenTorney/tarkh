@@ -1076,6 +1076,10 @@ public:
     }
 
     bool tarkh_mode() const { return tarkh_mode_; }
+    bool preload_in_progress() const { return tarkh_mode_ && tarkh_file_.preload_in_progress(); }
+    bool wait_for_preload(int max_wait_ms = 15000) {
+        return !tarkh_mode_ || tarkh_file_.wait_for_preload(max_wait_ms);
+    }
     bool quanta_pool_active() const { return quanta_pool_.active(); }
     const qc::QuantaExpertPool & quanta_pool() const { return quanta_pool_; }
     const qc::tarkh::TarkhFile & tarkh_file() const { return tarkh_file_; }

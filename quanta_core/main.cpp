@@ -273,6 +273,22 @@ static void fill_engine_cache_metrics(TarkhBenchReportV2 & rep, const EngineT & 
     }
 }
 
+template <typename EngT>
+static void bench_wait_for_preload(EngT & eng, bool bench_report, const char * tag, int max_wait_ms = 15000) {
+    if (!bench_report) return;
+    const bool was_active = eng.preload_in_progress();
+    const auto tw0 = std::chrono::steady_clock::now();
+    const bool done = eng.wait_for_preload(max_wait_ms);
+    if (was_active) {
+        const double wait_ms = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - tw0).count();
+        std::fprintf(stderr,
+            "[%s] --bench-report waited %.0f ms for background preload (%s)\n",
+            tag, wait_ms, done ? "ready" : "timeout-bounded");
+        std::fflush(stderr);
+    }
+}
+
 static void print_json_int_array(const std::vector<int> & arr) {
     std::printf("[");
     for (size_t i = 0; i < arr.size(); ++i) {
@@ -1852,6 +1868,7 @@ int main(int argc, char ** argv) {
                     return false;
                 };
 
+                bench_wait_for_preload(eng, bench_report, "tarkh-qwen4");
                 for (int r = 0; r < n_reps; ++r) {
                     eng.reset();
                     eng.reset_profile();
@@ -2728,6 +2745,7 @@ int main(int argc, char ** argv) {
                     for (int i = 1; i < V; ++i) if (lg[static_cast<size_t>(i)] > bv) { bv = lg[static_cast<size_t>(i)]; best = i; }
                     return best;
                 };
+                bench_wait_for_preload(nb, bench_report, "tarkh-nanbeige");
                 for (int r = 0; r < n_reps; ++r) {
                     nb.reset_state();
                     nb.reset_profile();
@@ -3394,6 +3412,7 @@ int main(int argc, char ** argv) {
                     if (!h.empty() && qc::prompt_lookup_is_structured_piece(cpm.tokenizer().decode_piece(h.back()))) return true;
                     return false;
                 };
+                bench_wait_for_preload(cpm, bench_report, "tarkh-minicpm5");
                 for (int r = 0; r < n_reps; ++r) {
                     cpm.reset_state();
                     cpm.reset_profile();
@@ -4076,14 +4095,18 @@ int main(int argc, char ** argv) {
                     for (int i = 1; i < V; ++i) { if (lg[static_cast<size_t>(i)] > bv) { bv = lg[static_cast<size_t>(i)]; best = i; } }
                     return best;
                 };
+                const int32_t id_im_end = eng.has_tokenizer() ? eng.tokenizer().find_token("<|im_end|>") : -1;
                 auto is_eos = [&](int32_t t) {
                     return eng.has_tokenizer() && prompt_ids.empty() &&
-                           (t == eng.tokenizer().eos_id() || t == 200006 || t == 200002);
+                           (t == eng.tokenizer().eos_id() ||
+                            (id_im_end >= 0 && t == id_im_end) ||
+                            t == 200006 || t == 200002);
                 };
                 const int max_gen = decode_steps_set ? std::max(1, decode_steps) : 128;
 
                 const int n_reps = repeats_set ? std::max(1, repeats) : 1;
                 qc::SuffixDrafterV5 suffix;
+                bench_wait_for_preload(eng, bench_report, "tarkh-inkling2");
                 for (int r = 0; r < n_reps; ++r) {
                     eng.reset();
                     if (eng.selfspec_loaded()) eng.reset_draft_state();
@@ -4175,7 +4198,8 @@ int main(int argc, char ** argv) {
                                     rem - 1, ctx_left - 1});
                                 const int s_n = sam_ink.propose(
                                     hist, next, max_lu, cand + 1, &mlen,
-                                    is_ink_pl_structured(next, hist), ink_df2_allow, 199984, ink_eos_tok, 200006);
+                                    is_ink_pl_structured(next, hist), ink_df2_allow, 199984,
+                                    ink_eos_tok, (id_im_end >= 0) ? id_im_end : 200006);
                                 if (s_n > 0) {
                                     n_d = s_n;
                                     used_sam = true;

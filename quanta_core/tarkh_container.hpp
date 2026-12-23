@@ -4023,6 +4023,32 @@ public:
         preload_stop_.store(false, std::memory_order_release);
     }
 
+    // Bounded wait for any active background Phase 2 preload thread (used by --bench-report
+    // so warm throughput measurements do not race against cold background page-in).
+    // Returns true if preload is idle or finished within max_wait_ms, false if still active.
+    bool wait_for_preload(int max_wait_ms = 15000) {
+        if (!preload_active_.load(std::memory_order_acquire)) {
+            if (preload_thread_.joinable()) {
+                preload_thread_.join();
+            }
+            return true;
+        }
+        if (max_wait_ms <= 0 || preload_pause_depth_.load(std::memory_order_acquire) > 0) {
+            return false;
+        }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(max_wait_ms);
+        while (preload_active_.load(std::memory_order_acquire)) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        if (preload_thread_.joinable()) {
+            preload_thread_.join();
+        }
+        return true;
+    }
+
     // Budget-aware two-phase RAM preloader (Quanta two-phase instant warm chat):
     //   Phase 1 (sync, ~0.15-0.45s): pre-touches Tier 0 always-hit tensors (Attn, SSM,
     //            Shared Experts, Routers, Norms, LM Head, dense MLPs) so token #1 has 0 majflt.

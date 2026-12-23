@@ -985,6 +985,11 @@ void main() {
       expect(bugIssue.uri.host, 'github.com');
       expect(bugIssue.uri.path, '/RubenTorney/tarkh/issues/new');
       expect(bugIssue.uri.queryParameters['template'], 'bug_report.yml');
+      expect(
+        bugIssue.uri.queryParameters['title'],
+        '[Bug] Tarkh v2.3.0 - Qwen4-35B-A3B.tarkh',
+      );
+      expect(bugIssue.uri.queryParameters['title'], isNot(contains('\u2014')));
       final body = bugIssue.diagnosticText;
       expect(body, contains('Qwen4-35B-A3B.tarkh'));
       expect(body, contains('262144 tok'));
@@ -1000,6 +1005,46 @@ void main() {
       expect(
         GitHubReportService.sanitizeLogLines(noisyLogs).length,
         lessThanOrEqualTo(30),
+      );
+
+      // Bug report title derives short version dynamically and falls back cleanly to v2
+      expect(GitHubReportService.formatShortVersion('2.3.0+23000'), 'v2.3.0');
+      expect(GitHubReportService.formatShortVersion('v2.4.1-rc.1+24101'), 'v2.4.1-rc.1');
+      expect(GitHubReportService.formatShortVersion('unknown'), 'v2');
+      expect(GitHubReportService.formatShortVersion(''), 'v2');
+      expect(GitHubReportService.formatShortVersion(null), 'v2');
+
+      final customVerBug = GitHubReportService.buildBugReportIssueUri(
+        platform: 'Android (i8mm)',
+        appVersion: '2.4.0+24000',
+        loadedModel: '/data/local/MiniCPM5-15B.tarkh',
+        contextSize: 32768,
+      );
+      expect(
+        customVerBug.uri.queryParameters['title'],
+        '[Bug] Tarkh v2.4.0 - MiniCPM5-15B.tarkh',
+      );
+      expect(customVerBug.diagnosticText, contains('`2.4.0+24000`'));
+
+      final noModelBug = GitHubReportService.buildBugReportIssueUri(
+        platform: 'Android (i8mm)',
+        appVersion: '2.4.0',
+        contextSize: 8192,
+      );
+      expect(
+        noModelBug.uri.queryParameters['title'],
+        '[Bug] Tarkh v2.4.0 (Android (i8mm))',
+      );
+
+      final unknownVerBug = GitHubReportService.buildBugReportIssueUri(
+        platform: 'Android (i8mm)',
+        appVersion: 'unknown',
+        loadedModel: 'Inkling-2-Mini.tarkh',
+        contextSize: 8192,
+      );
+      expect(
+        unknownVerBug.uri.queryParameters['title'],
+        '[Bug] Tarkh v2 - Inkling-2-Mini.tarkh',
       );
     });
 
@@ -1243,6 +1288,13 @@ void main() {
       expect((iosReport['thermal_profile'] as Map)['is_charging'], isTrue);
       expect(iosReportStr, isNot(contains('My strictly private chat question')));
       expect(iosReportStr, isNot(contains('Private assistant answer')));
+
+      final vmBug = vm.prepareBugReportGitHubIssue();
+      expect(
+        vmBug.uri.queryParameters['title'],
+        startsWith('[Bug] Tarkh v2.3.0 - '),
+      );
+      expect(vmBug.uri.queryParameters['title'], isNot(contains('\u2014')));
 
       vm.dispose();
       iosVm.dispose();
