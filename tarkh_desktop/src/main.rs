@@ -1889,6 +1889,7 @@ fn infer_spec_mode_from_drafter_path(path: &str) -> Option<&'static str> {
     match models::drafter_flag_for_path(trimmed) {
         "--eagle3" => Some("EAGLE-3"),
         "--dflash2" => Some("DFlash-2"),
+        "--dspark" => Some("DSpark-Q4"),
         "--selfspec-lora" => Some("SelfSpec"),
         _ => {
             let low = trimmed.to_ascii_lowercase();
@@ -1896,8 +1897,8 @@ fn infer_spec_mode_from_drafter_path(path: &str) -> Option<&'static str> {
                 Some("EAGLE-3")
             } else if low.contains("dflash2") || low.contains("df2") {
                 Some("DFlash-2")
-            } else if low.contains("dspark") {
-                Some("DSpark")
+            } else if low.contains("dspark") || low.ends_with(".dspk") {
+                Some("DSpark-Q4")
             } else {
                 Some("MTP")
             }
@@ -3451,7 +3452,7 @@ fn is_safe_bundle_filename(name: &str) -> bool {
         return false;
     }
     let low = n.to_ascii_lowercase();
-    low.ends_with(".tarkh") || low.ends_with(".pack") || low.ends_with(".gguf")
+    low.ends_with(".tarkh") || low.ends_with(".pack") || low.ends_with(".dspk") || low.ends_with(".gguf")
 }
 
 fn is_safe_bundle_subdir(subdir: &str) -> bool {
@@ -3827,8 +3828,15 @@ fn build_quanta_cli_args(
         active_drafter_flag = Some(flag);
     }
 
-    let active_drafter_is_pack = active_drafter.to_ascii_lowercase().ends_with(".pack");
-    if is_tarkh && active_drafter_is_pack {
+    let active_drafter_low = active_drafter.to_ascii_lowercase();
+    let active_drafter_is_pack = active_drafter_low.ends_with(".pack")
+        || active_drafter_low.ends_with(".dspk");
+    if is_tarkh && is_minicpm5_tarkh && active_drafter_flag == Some("--dspark") {
+        cli_args.push("--dspark-k".into());
+        cli_args.push("4".into());
+        cli_args.push("--dspark-pmin".into());
+        cli_args.push("0.40".into());
+    } else if is_tarkh && active_drafter_is_pack {
         if is_nanbeige_tarkh && active_drafter_flag == Some("--dflash2") {
             // Nanbeige DFLASH-2 MUST use output tap (matching EngineProcess.kt & quanta_c_api.cpp)
             cli_args.push("--draft-tap".into());
@@ -9568,6 +9576,23 @@ mod tests {
             build_quanta_cli_args(&cpm_cfg, 18081, 8, 4096, "/tmp/kv", &budget, 100, &cpm_comp);
         assert!(!cpm_4k.iter().any(|a| a == "--kv-binkv-q4"));
 
+        // 2b. MiniCPM5-15B .tarkh with auto-detected DSpark-Q4 .dspk -> --dspark --dspark-k 4 --dspark-pmin 0.40
+        let cpm_dspark_comp = models::AutoCompanions {
+            drafter: Some(("--dspark", PathBuf::from("/models/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk"))),
+            ..Default::default()
+        };
+        let (cpm_ds_args, cpm_ds_dr, _) =
+            build_quanta_cli_args(&cpm_cfg, 18081, 8, 8192, "/tmp/kv", &budget, 100, &cpm_dspark_comp);
+        assert_eq!(cpm_ds_dr, "/models/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk");
+        assert!(cpm_ds_args.windows(2).any(|w| w == ["--dspark", "/models/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk"]));
+        assert!(cpm_ds_args.windows(2).any(|w| w == ["--dspark-k", "4"]));
+        assert!(cpm_ds_args.windows(2).any(|w| w == ["--dspark-pmin", "0.40"]));
+        assert!(!cpm_ds_args.iter().any(|a| a == "--spec-tree"));
+        assert_eq!(
+            infer_spec_mode_from_drafter_path("/models/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk"),
+            Some("DSpark-Q4")
+        );
+
         // 3. Qwen4-35B .tarkh: --k 6 only when power_mode != "max", --kv-binkv-q4 at >= 8192
         let mut q4_cfg = sample_cfg();
         q4_cfg.quanta_model = "/models/Qwen4-35B-A3B-Tarkh-v2.tarkh".into();
@@ -10080,6 +10105,7 @@ mod tests {
         for good_fn in [
             "MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh",
             "minicpm5-15b-eagle3-tarkh-v2.pack",
+            "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
             "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
         ] {
             assert!(is_safe_bundle_filename(good_fn), "expected valid filename: {}", good_fn);
@@ -10207,8 +10233,8 @@ mod tests {
         fs::create_dir_all(&cpm_dir).unwrap();
         let f_main = fs::File::create(cpm_dir.join("MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh")).unwrap();
         f_main.set_len(4_337_916_969).unwrap();
-        let f_pack = fs::File::create(cpm_dir.join("minicpm5-15b-eagle3-tarkh-v2.pack")).unwrap();
-        f_pack.set_len(32_212_255).unwrap();
+        let f_dspk = fs::File::create(cpm_dir.join("minicpm5-15b-dspark-tarkh-q4-hot16k.dspk")).unwrap();
+        f_dspk.set_len(279_172_874).unwrap();
         state.bundle_downloads.lock().unwrap().tasks.clear();
         let (c, done_body) = self_test_post_session(
             port,
@@ -10568,9 +10594,9 @@ EOF
             self_test_request(port, "GET", "/api/releases", "", &[]).unwrap();
         assert_eq!(c_unauth, 401, "expected 401 without session token, got: {}", unauth_body);
 
-        // Pre-populate release history cache deterministically (merged live v2.4.0 + 16 bundled)
+        // Pre-populate release history cache deterministically (merged live v2.5.0 + 17 bundled)
         {
-            let live_json = r#"[{"tag_name":"v2.4.0","name":"Tarkh v2.4.0: Next Milestone","draft":false,"published_at":"2027-01-05T09:00:00Z","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.4.0","body":"- Faster startup and cleaner patch notes"}]"#;
+            let live_json = r#"[{"tag_name":"v2.5.0","name":"Tarkh v2.5.0: Next Milestone","draft":false,"published_at":"2027-01-05T09:00:00Z","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.5.0","body":"- Faster startup and cleaner patch notes"}]"#;
             let live_entries = updates::parse_github_releases_json(live_json).unwrap();
             let merged = updates::merge_release_history(
                 live_entries,
@@ -10610,12 +10636,12 @@ EOF
         let Some(Json::Arr(releases)) = parsed.get("releases") else {
             panic!("releases field missing or not an array: {}", body);
         };
-        assert_eq!(releases.len(), 17);
-        assert_eq!(releases[0].get("tag").and_then(|x| x.as_str()), Some("v2.4.0"));
+        assert_eq!(releases.len(), 18);
+        assert_eq!(releases[0].get("tag").and_then(|x| x.as_str()), Some("v2.5.0"));
         assert_eq!(releases[0].get("source").and_then(|x| x.as_str()), Some("github"));
-        assert_eq!(releases[1].get("tag").and_then(|x| x.as_str()), Some("v2.3.0"));
+        assert_eq!(releases[1].get("tag").and_then(|x| x.as_str()), Some("v2.4.0"));
         assert_eq!(releases[1].get("source").and_then(|x| x.as_str()), Some("bundled"));
-        assert_eq!(releases[16].get("tag").and_then(|x| x.as_str()), Some("v1.0.0"));
+        assert_eq!(releases[17].get("tag").and_then(|x| x.as_str()), Some("v1.0.0"));
         for rel in releases {
             let u = rel.get("url").and_then(|x| x.as_str()).unwrap_or("");
             assert!(

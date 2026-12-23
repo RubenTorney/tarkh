@@ -189,6 +189,7 @@ class _EngineSheetState extends State<EngineSheet> {
     final lower = item.name.toLowerCase();
     if (item.isProjector) return context.tr('Vision', 'Vision');
     if (lower.contains('mtp')) return 'MTP';
+    if (lower.contains('dspark') || lower.endsWith('.dspk')) return 'DSpark-Q4';
     if (lower.contains('dflash2')) return 'DFlash2';
     if (lower.contains('eagle3') || lower.contains('hot16k')) return 'EAGLE-3';
     if (lower.contains('selfspec')) return 'Self-Spec';
@@ -202,6 +203,9 @@ class _EngineSheetState extends State<EngineSheet> {
     for (final item in paired) {
       if (item.isProjector) continue;
       final lower = item.name.toLowerCase();
+      if (lower.contains('dspark') || lower.endsWith('.dspk')) {
+        return 'DSpark-Q4';
+      }
       if (lower.contains('dflash2') || lower.contains('df2')) return 'DFLASH-2';
       if (lower.contains('eagle3') || lower.contains('hot16k')) {
         return 'EAGLE-3';

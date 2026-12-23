@@ -362,8 +362,8 @@ static void emit_tarkh_bench_report_v2(const TarkhBenchReportV2 & rep) {
     std::printf("\n=== TARKH_BENCH_REPORT_V2_JSON ===\n");
     std::printf("{\n");
     std::printf("  \"schema_version\": \"tarkh-bench-report-v2\",\n");
-    std::printf("  \"engine_version\": \"2.3.0\",\n");
-    std::printf("  \"client\": \"quanta_core-cli-2.3.0\",\n");
+    std::printf("  \"engine_version\": \"2.4.0\",\n");
+    std::printf("  \"client\": \"quanta_core-cli-2.4.0\",\n");
     std::printf("  \"os\": \"%s\",\n", bench_report_os());
     std::printf("  \"os_version\": \"%s\",\n", qc::telemetry_json_escape(os_version).c_str());
     std::printf("  \"arch\": \"%s\",\n", bench_report_arch());
@@ -729,6 +729,11 @@ static bool auto_discover_drafter(const std::string & model_path,
             if (!matches.empty()) {
                 auto rank_pack = [](const std::string & p) -> int {
                     const std::string lm = qc::telemetry_lower(p);
+                    if (lm.find("prexon-v9") != std::string::npos ||
+                        lm.find("tarkh-sel") != std::string::npos ||
+                        lm.find("tarkh-v2.6") != std::string::npos) return 55;
+                    if (lm.find("hot16k") != std::string::npos) return 50;
+                    if (lm.find("d2t12k") != std::string::npos) return 45;
                     if (lm.find("tarkh-v2.5.pack") != std::string::npos ||
                         lm.find("tarkh_v2.5.pack") != std::string::npos) return 40;
                     if (lm.find("tarkh-v2.5") != std::string::npos ||

@@ -8,7 +8,9 @@ class ReleasePatchEntry {
     required this.version,
     required this.date,
     required this.title,
+    this.titleFr,
     required this.highlights,
+    this.highlightsFr,
     required this.releaseUrl,
     this.isFromNetwork = false,
   });
@@ -16,11 +18,25 @@ class ReleasePatchEntry {
   final String version;
   final String date;
   final String title;
+  final String? titleFr;
   final List<String> highlights;
+  final List<String>? highlightsFr;
   final String releaseUrl;
   final bool isFromNetwork;
 
-  /// Canonical display tag prefixed with `v` (e.g. `v2.3.0`).
+  /// Returns the localized release title (French when available, else English).
+  String localizedTitle({required bool isFrench}) =>
+      isFrench && titleFr != null && titleFr!.trim().isNotEmpty
+          ? titleFr!
+          : title;
+
+  /// Returns localized highlight bullets (French when available, else English).
+  List<String> localizedHighlights({required bool isFrench}) =>
+      isFrench && highlightsFr != null && highlightsFr!.isNotEmpty
+          ? highlightsFr!
+          : highlights;
+
+  /// Canonical display tag prefixed with `v` (e.g. `v2.4.0`).
   String get versionTag =>
       version.startsWith('v') || version.startsWith('V')
           ? 'v${version.substring(1)}'
@@ -85,8 +101,29 @@ class ReleasePatchEntry {
   }
 }
 
-/// Curated offline-first release history covering Tarkh `v2.3.0` down to `v1.0.0`.
+/// Curated offline-first release history covering Tarkh `v2.4.0` down to `v1.0.0`.
 const List<ReleasePatchEntry> kBundledTarkhChangelog = <ReleasePatchEntry>[
+  ReleasePatchEntry(
+    version: 'v2.4.0',
+    date: '2026-12-23',
+    title:
+        'Tarkh-Spec v4, Prexon v9 & DSpark-Q4 Drafters, Fast Cool Eco & Strict OpenAI SSE',
+    titleFr:
+        'Tarkh-Spec v4, Drafters Prexon v9 & DSpark-Q4, Mode Éco Rapide et SSE OpenAI Strict',
+    highlights: <String>[
+      'Tarkh-Spec v4 Engine & New Record Drafters: Qwen4-35B Prexon v9 + TarkhSel Q4 drop-in drafter (+6.6% tok/s & +10.0% acceptance on Galaxy S24 Ultra, 15.6-15.9 tok/s / +17.3% 5-domain sweep on Raspberry Pi 5); MiniCPM5-15B DSpark-Q4 Hot-16K (DSPK0001, 262 MiB, 41.2 tok/s EN mean on S24 Ultra, 22.5 tok/s EN code on Pi 5, automatic SpecGuard); MoE-CaDDTree, SMMLA cost model, SAM B<=24, and Inkling-2 +16.1% math speedup on Pi 5 (LoopSpec-v2 opt-in).',
+      'Fast Cool Eco Mode (4T A720): pins Eco mode to non-prime big cores on 8-core mobile SoCs without heavy sleep throttling (30.8-35.2 tok/s on MiniCPM5 and 28.0-31.0 tok/s on Qwen4 at +0.0 C delta on S24 Ultra).',
+      'Strict DSH / pi-ai OpenAI SSE & Tool-Calling Compatibility + PC/Pi LAN Mode (#36, PR #40): unified chatcmpl-* chunk IDs, opening delta.role, stream_options.include_usage, live tool_calls streaming, plus optional --lan / Bearer token gateway on Desktop & Raspberry Pi.',
+      'Community Polish (#14, #41, PR #44): --bench-report waits for expert preload, Inkling-2 CLI <|im_end|> stop-token, 1,000-line Desktop log ring, and dynamic version in bug report titles.',
+    ],
+    highlightsFr: <String>[
+      'Moteur Tarkh-Spec v4 et nouveaux drafters records : Qwen4-35B Prexon v9 + TarkhSel Q4 (+6,6 % tok/s et +10,0 % d\'acceptation sur Galaxy S24 Ultra, 15,6-15,9 tok/s / +17,3 % sur 5 domaines sur Raspberry Pi 5) ; MiniCPM5-15B DSpark-Q4 Hot-16K (DSPK0001, 262 Mio, moyenne EN 41,2 tok/s sur S24 Ultra, 22,5 tok/s code EN sur Pi 5, SpecGuard automatique) ; MoE-CaDDTree, modèle de coût SMMLA, SAM B<=24 et +16,1 % en maths pour Inkling-2 sur Pi 5 (LoopSpec-v2 optionnel).',
+      'Mode Éco Rapide et Froid (4T A720) : épingle le mode Éco sur les grands cœurs non-prime des SoC mobiles 8 cœurs sans bridage veille lourd (30,8-35,2 tok/s sur MiniCPM5 et 28,0-31,0 tok/s sur Qwen4 à +0,0 C sur S24 Ultra).',
+      'Compatibilité SSE OpenAI et Tool-Calling DSH / pi-ai stricte + Mode LAN PC/Pi (#36, PR #40) : IDs chatcmpl-* unifiés, delta.role initial, stream_options.include_usage, streaming tool_calls en direct et passerelle --lan / jeton Bearer optionnelle sur Desktop et Raspberry Pi.',
+      'Améliorations communautaires (#14, #41, PR #44) : attente du préchargement des experts dans --bench-report, jeton d\'arrêt <|im_end|> pour Inkling-2 CLI, journal Desktop étendu à 1 000 lignes et version dynamique dans les titres de rapports de bug.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.4.0',
+  ),
   ReleasePatchEntry(
     version: 'v2.3.0',
     date: '2026-12-21',

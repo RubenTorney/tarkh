@@ -370,13 +370,15 @@ AppleEmbeddedConfig resolveEmbeddedConfig(
         (f) {
           final n = _baseName(f.path).toLowerCase();
           return [
-            n.contains('v2.5.pack') || n.contains('v25.pack')
-                ? 4
-                : (n.contains('v2.5') || n.contains('v25'))
-                    ? 3
-                    : (n.contains('v2.1') || n.contains('v21') || n.contains('onpolicy'))
-                        ? 2
-                        : (n.contains('tarkh-v2') ? 1 : 0),
+            (n.contains('prexon-v9') || n.contains('tarkh-sel') || n.contains('v2.6'))
+                ? 5
+                : (n.contains('v2.5.pack') || n.contains('v25.pack'))
+                    ? 4
+                    : (n.contains('v2.5') || n.contains('v25'))
+                        ? 3
+                        : (n.contains('v2.1') || n.contains('v21') || n.contains('onpolicy'))
+                            ? 2
+                            : (n.contains('tarkh-v2') ? 1 : 0),
             _isSameDir(f.path, modelDirPath) ? 1 : 0,
             (modelLower.contains('turbo20') && n.contains('turbo20') && n.contains('b8')) ? 1 : 0,
             (modelLower.contains('apex20') && n.contains('apex20') && n.contains('5l')) ? 1 : 0,
@@ -435,6 +437,21 @@ AppleEmbeddedConfig resolveEmbeddedConfig(
       hotHeadTau = 0.0;
     }
   } else if (isTarkh && isMiniCpm5) {
+    final dsparkCand = _pickBest(
+      companions.where((f) {
+        final n = _baseName(f.path).toLowerCase();
+        return n.contains('dspark') && n.endsWith('.dspk');
+      }),
+      (f) {
+        final n = _baseName(f.path).toLowerCase();
+        return [
+          n.contains('hot16k') ? 1 : 0,
+          n.contains('d2t12k') ? 1 : 0,
+          _isSameDir(f.path, modelDirPath) ? 1 : 0,
+          _mtimeMs(f),
+        ];
+      },
+    );
     final e3Cand = _pickBest(
       companions.where((f) {
         final n = _baseName(f.path).toLowerCase();
@@ -455,25 +472,31 @@ AppleEmbeddedConfig resolveEmbeddedConfig(
       },
     );
     if (draftPath.isEmpty && specK > 0) {
-      final df2Cand = _pickBest(
-        companions.where((f) {
-          final n = _baseName(f.path).toLowerCase();
-          return n.contains('dflash2') && n.contains('minicpm5') && n.endsWith('.pack');
-        }),
-        (f) {
-          final n = _baseName(f.path).toLowerCase();
-          return [
-            _isSameDir(f.path, modelDirPath) ? 1 : 0,
-            n.contains('3l') ? 1 : 0,
-            _mtimeMs(f),
-          ];
-        },
-      );
-      if (df2Cand != null) {
-        draftPath = df2Cand.path;
-      } else if (e3Cand != null) {
-        draftPath = e3Cand.path;
-        if (specK == 5) specK = 4;
+      if (dsparkCand != null) {
+        draftPath = dsparkCand.path;
+        specK = 4;
+        draftConf = 0.40;
+      } else {
+        final df2Cand = _pickBest(
+          companions.where((f) {
+            final n = _baseName(f.path).toLowerCase();
+            return n.contains('dflash2') && n.contains('minicpm5') && n.endsWith('.pack');
+          }),
+          (f) {
+            final n = _baseName(f.path).toLowerCase();
+            return [
+              _isSameDir(f.path, modelDirPath) ? 1 : 0,
+              n.contains('3l') ? 1 : 0,
+              _mtimeMs(f),
+            ];
+          },
+        );
+        if (df2Cand != null) {
+          draftPath = df2Cand.path;
+        } else if (e3Cand != null) {
+          draftPath = e3Cand.path;
+          if (specK == 5) specK = 4;
+        }
       }
     }
     if (hotHeadPath.isEmpty) {

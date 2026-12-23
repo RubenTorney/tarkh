@@ -450,6 +450,8 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
                         magic[2] == 0x53.toByte() && magic[3] == 0x53.toByte()
                     val isEagle3Pack = source.name.endsWith(".pack", true) &&
                         magic.contentEquals("QE3Q4001".toByteArray(Charsets.US_ASCII))
+                    val isDsparkFile = source.name.endsWith(".dspk", true) &&
+                        magic.contentEquals("DSPK0001".toByteArray(Charsets.US_ASCII))
                     val isInklingEagleBin = isCompanionBinName(source.name) &&
                         magic.contentEquals("QE3M0001".toByteArray(Charsets.US_ASCII))
                     val isPrefetchSafetensors = isCompanionSafetensorsName(source.name) &&
@@ -461,7 +463,7 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
                             hdrLen in 2L..(16L * 1024L * 1024L)
                         }
                     val isPleFile = source.name.endsWith(".ple", true) && magic.size >= 4
-                    check(isGguf || isTarkh || isDf2Pack || isIkssPack || isEagle3Pack || isInklingEagleBin || isPrefetchSafetensors || isPleFile) {
+                    check(isGguf || isTarkh || isDf2Pack || isIkssPack || isEagle3Pack || isDsparkFile || isInklingEagleBin || isPrefetchSafetensors || isPleFile) {
                         strings.text(
                             "${source.name} is not a valid TARKH, GGUF, .pack (DFlash2/EAGLE-3), or Tarkh companion drafter file.",
                             "${source.name} n’est pas un fichier TARKH, GGUF, .pack (DFlash2/EAGLE-3) ou drafter compagnon Tarkh valide.",
@@ -620,6 +622,7 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
 
     private fun isSupportedCompanionName(name: String): Boolean =
         name.endsWith(".pack", true) ||
+            name.endsWith(".dspk", true) ||
             name.endsWith(".ple", true) ||
             isCompanionBinName(name) ||
             isCompanionSafetensorsName(name)
@@ -686,7 +689,8 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
                 lower.contains("hybrid4l") ||
                 lower.contains("perblockpv") ||
                 lower.contains("dflash2") ||
-                lower.contains("eagle3")
+                lower.contains("eagle3") ||
+                lower.contains("dspark")
         }
 
         fun classifyTier(
@@ -730,6 +734,8 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
                 if (c.projector) continue
                 val low = c.file.name.lowercase()
                 when {
+                    low.contains("dspark") || low.endsWith(".dspk") ->
+                        return "DSpark-Q4"
                     low.contains("dflash2") || low.contains("df2") || low.contains("-5l-") ->
                         return "DFLASH-2${langSuffix(low)}"
                     low.contains("eagle3") || low.contains("hot16k") ->

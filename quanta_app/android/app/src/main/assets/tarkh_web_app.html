@@ -946,13 +946,16 @@ function isTarkhSauceText(text) {
     low.includes('hybrid4l') ||
     low.includes('perblockpv') ||
     low.includes('dflash2') ||
-    low.includes('eagle3');
+    low.includes('eagle3') ||
+    low.includes('dspark') ||
+    low.includes('.dspk');
 }
 
 function detectDrafterTag(item) {
   const explicit = String(item && item.drafter || '').trim();
   if (explicit) return explicit.toUpperCase();
   const hay = [item && item.badge, item && item.quant, item && item.fileName, item && item.name].join(' ').toLowerCase();
+  if (hay.includes('dspark') || hay.includes('.dspk')) return 'DSpark-Q4';
   if (hay.includes('dflash2') || hay.includes('df2')) return 'DFLASH-2';
   if (hay.includes('eagle3') || hay.includes('eagle-3')) return 'EAGLE-3';
   if (/(^|[^a-z])mtp([^a-z]|$)/.test(hay)) return 'MTP';

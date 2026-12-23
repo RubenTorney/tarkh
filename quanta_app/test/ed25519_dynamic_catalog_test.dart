@@ -355,18 +355,18 @@ void main() {
       expect(res, isNotNull);
       final byId = {for (final m in res!.models) m.id: m};
 
-      for (final qid in ['qwen4_35b_tarkh_v2', 'qwen4_35b_tarkh_v2_l', 'qwen4_35b_tarkh_v2_xl']) {
+      for (final qid in ['qwen4_35b_tarkh_v2', 'qwen4_35b_tarkh_v2_m', 'qwen4_35b_tarkh_v2_l', 'qwen4_35b_tarkh_v2_xl']) {
         final q = byId[qid]!;
         expect(DynamicCatalogService.isAllowedUrl(q.downloadUrl), isTrue);
         final compNames = q.companions.map((c) => c.fileName).toSet();
         expect(compNames, contains('qwen4_ple.tarkh'));
-        expect(compNames, contains('qwen4-35b-dflash2-tarkh-v2.5.pack'));
+        expect(compNames, contains('qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack'));
         expect(compNames, contains('mmproj-Qwen4-35B-A3B-Q8_0.gguf'));
       }
       for (final cid in ['minicpm5_15b_tarkh_v2_s', 'minicpm5_15b_tarkh_v2_l', 'minicpm5_15b_tarkh_v2']) {
         final c = byId[cid]!;
         expect(DynamicCatalogService.isAllowedUrl(c.downloadUrl), isTrue);
-        expect(c.companions.map((x) => x.fileName), contains('minicpm5-15b-eagle3-tarkh-v2.pack'));
+        expect(c.companions.map((x) => x.fileName), contains('minicpm5-15b-dspark-tarkh-q4-hot16k.dspk'));
       }
       expect(
         byId['inkling_2_mini_tarkh_v2']!.companions.map((x) => x.fileName),
@@ -413,14 +413,14 @@ void main() {
 
       final missing = qwen4.missingBundleFiles(partialLocal, lang: AppLanguage.en);
       expect(missing.length, 1);
-      expect(missing.single.fileName, 'qwen4-35b-dflash2-tarkh-v2.5.pack');
+      expect(missing.single.fileName, 'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack');
 
-      // Once the v2.5 drafter is also present, 0 files are queued!
+      // Once the v2.4 drafter is also present, 0 files are queued!
       final completeLocal = [
         ...partialLocal,
         const LocalModel(
           id: 'q4_df2',
-          name: 'qwen4-35b-dflash2-tarkh-v2.5.pack',
+          name: 'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           bytes: 222751328,
           isProjector: false,
           isCompanion: true,

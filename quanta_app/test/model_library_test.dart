@@ -204,7 +204,7 @@ void main() {
       expect(q4Files, [
         'Qwen4-35B-A3B-Tarkh-v2.tarkh',
         'qwen4_ple.tarkh',
-        'qwen4-35b-dflash2-tarkh-v2.5.pack',
+        'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
         'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
       ]);
       expect(
@@ -212,7 +212,7 @@ void main() {
         [
           'Qwen4-35B-A3B-Tarkh-v2-L.tarkh',
           'qwen4_ple.tarkh',
-          'qwen4-35b-dflash2-tarkh-v2.5.pack',
+          'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
         ],
       );
@@ -221,7 +221,7 @@ void main() {
         [
           'Qwen4-35B-A3B-Tarkh-v2-XL.tarkh',
           'qwen4_ple.tarkh',
-          'qwen4-35b-dflash2-tarkh-v2.5.pack',
+          'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
         ],
       );

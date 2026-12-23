@@ -642,9 +642,12 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
 
                     qc::Qwen4Eagle3Drafter cpm_e3;
                     qc::Qwen4Dflash2Drafter cpm_df2;
+                    qc::MiniCpm5DsparkDrafter cpm_dspark;
                     if (!draft_path.empty() && spec_k > 0) {
                         auto emb_fn = [&cpm](int32_t tid, float * dst) { cpm.read_tok_embd_pub(tid, dst); };
-                        if (has_file_magic(draft_path, "QE3Q4001", 8)) {
+                        if (has_file_magic(draft_path, "DSPK0001", 8) || has_file_magic(draft_path, "GGUF", 4)) {
+                            cpm_dspark.load(draft_path, cpm, pool, /*use_q4=*/true);
+                        } else if (has_file_magic(draft_path, "QE3Q4001", 8)) {
                             if (cpm_e3.load(draft_path, cpm.tok_embd_tensor(), cpm.lm_head_tensor(), pool, cpm.config().max_ctx, emb_fn)) {
                                 cpm.set_dspark_taps(cpm_e3.tap_layers());
                                 if (mopts.hot_head_tau > 0.0f && hot_head_path.empty()) {
@@ -691,16 +694,22 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     // automatic Eagle3AdaptiveCtrl B=6 turbo-burst & B=1 zero-regression guard) and 5/4 on SDOT/SBC.
                     const auto & cpm_prof = qc::cached_device_profile(/*run_canary=*/false, /*force_vk=*/false);
                     const bool cpm_i8mm = (cpm_prof.cpu_isa == "arm64_i8mm");
-                    const int eff_k = cpm_e3.loaded() ? std::min(spec_k, cpm_i8mm ? 3 : 4) : spec_k;
+                    const int eff_k = cpm_dspark.loaded()
+                        ? std::min(spec_k > 0 ? spec_k : 4, cpm_dspark.block_size())
+                        : (cpm_e3.loaded() ? std::min(spec_k, cpm_i8mm ? 3 : 4) : spec_k);
                     const bool cpm_spec_tree = (cfg_spec_tree > 0) ? true
                                              : ((cfg_spec_tree < 0) ? false : cpm_e3.loaded());
                     const int cpm_tree_nodes = cpm_i8mm ? 4 : 5;
+                    const float cpm_draft_conf = cpm_dspark.loaded()
+                        ? (eff_draft_conf > 0.0f ? eff_draft_conf : 0.40f)
+                        : eff_draft_conf;
                     qc::QuantaHttpServer<qc::MiniCpm5Engine> srv(
                         cpm, cpm.tokenizer(), alias, cpm.config().max_ctx, api_key, "", nullptr, &pool,
                         eff_k, 0.50f, nullptr, opts.lookup_max_t,
-                        cpm_df2.loaded() ? &cpm_df2 : nullptr, eff_draft_conf,
+                        cpm_df2.loaded() ? &cpm_df2 : nullptr, cpm_draft_conf,
                         cpm_spec_tree, cpm_tree_nodes, 0.14f,
-                        cpm_e3.loaded() ? &cpm_e3 : nullptr, nullptr, 3.0f, nullptr,
+                        cpm_e3.loaded() ? &cpm_e3 : nullptr,
+                        cpm_dspark.loaded() ? &cpm_dspark : nullptr, 3.0f, nullptr,
                         100, 0.0f, "max", kv_tel);
                     run_embedded_server(srv, req_port, "MiniCPM5 (.tarkh)", st);
                     return;

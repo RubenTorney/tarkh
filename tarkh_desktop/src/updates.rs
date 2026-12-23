@@ -513,9 +513,19 @@ fn bundled_entry(
     }
 }
 
-/// Complete offline-first bundled release history (`v2.3.0` down to `v1.0.0`).
+/// Complete offline-first bundled release history (`v2.4.0` down to `v1.0.0`).
 pub fn bundled_release_history() -> Vec<ReleaseHistoryEntry> {
     vec![
+        bundled_entry(
+            "v2.4.0",
+            "2026-12-23",
+            "Tarkh-Spec v4 Drafters, OpenAI SSE Tool Streaming, PC/Pi LAN Gateway & Fast Cool Eco",
+            &[
+                "Tarkh-Spec v4 engine & new drafters: Qwen4-35B Prexon v9 + TarkhSel (+6.6% S24 Ultra, 15.6-15.9 tok/s / +17.3% Pi 5), MiniCPM5-15B DSpark-Q4 Hot-16K (262 MiB, 41.2 tok/s S24 Ultra, 22.5 tok/s Pi 5 + SpecGuard), MoE-CaDDTree, SMMLA cost model, SAM (B<=24), and Inkling-2 (+16.1% Pi 5 math speedup).",
+                "Strict DSH / pi-ai OpenAI SSE & live tool_calls streaming plus PC and Raspberry Pi Wi-Fi/LAN gateway (--lan, Bearer token auth, #36, PR #40).",
+                "Fast Cool Eco mode (4T A720 on mobile) and community polish: --bench-report preload wait, Inkling-2 <|im_end|> CLI stop-token, 1,000-line Desktop log ring, and dynamic bug report title (#14, #41, PR #44).",
+            ],
+        ),
         bundled_entry(
             "v2.3.0",
             "2026-12-21",
@@ -1223,13 +1233,15 @@ mod tests {
     #[test]
     fn bundled_release_history_completeness_order_urls_and_zero_em_dash() {
         let history = bundled_release_history();
-        assert_eq!(history.len(), 16, "expected exactly 16 bundled releases");
-        assert_eq!(history.first().unwrap().tag, "v2.3.0");
+        assert_eq!(history.len(), 17, "expected exactly 17 bundled releases");
+        assert_eq!(history.first().unwrap().tag, "v2.4.0");
+        assert_eq!(history.first().unwrap().date, "2026-12-23");
         assert_eq!(history.last().unwrap().tag, "v1.0.0");
 
         let expected_tags = [
-            "v2.3.0", "v2.2.2", "v2.2.1", "v2.2.0", "v2.1.4", "v2.1.3", "v2.1.2", "v2.1.1",
-            "v2.1.0", "v2.0.1", "v2.0.0", "v1.3.1", "v1.3.0", "v1.2.0", "v1.1.0", "v1.0.0",
+            "v2.4.0", "v2.3.0", "v2.2.2", "v2.2.1", "v2.2.0", "v2.1.4", "v2.1.3", "v2.1.2",
+            "v2.1.1", "v2.1.0", "v2.0.1", "v2.0.0", "v1.3.1", "v1.3.0", "v1.2.0", "v1.1.0",
+            "v1.0.0",
         ];
         let actual_tags: Vec<&str> = history.iter().map(|e| e.tag.as_str()).collect();
         assert_eq!(actual_tags, expected_tags);
@@ -1266,27 +1278,27 @@ mod tests {
         let raw = format!(
             r###"[
                 {{
-                    "tag_name": "v2.5.0-draft",
+                    "tag_name": "v2.6.0-draft",
                     "name": "Hidden Draft",
                     "draft": true,
                     "published_at": "2027-01-10T00:00:00Z",
-                    "html_url": "https://github.com/RubenTorney/tarkh/releases/tag/v2.5.0-draft",
+                    "html_url": "https://github.com/RubenTorney/tarkh/releases/tag/v2.6.0-draft",
                     "body": "- Should not appear"
                 }},
                 {{
-                    "tag_name": "v2.4.0",
-                    "name": "<b>Tarkh v2.4.0</b> {em} Faster MoE Prefill",
+                    "tag_name": "v2.5.0",
+                    "name": "<b>Tarkh v2.5.0</b> {em} Faster MoE Prefill",
                     "draft": false,
                     "published_at": "2027-01-05T12:34:56Z",
                     "html_url": "https://evil.example.com/spoof",
-                    "body": "<!-- hidden -->\n[![badge](https://img.shields.io/test.svg)](https://example.com)\n![banner](https://example.com/a.png)\n## Highlights\n- **2x prefill** {em} zero regression ([details](https://github.com/RubenTorney/tarkh))\n- Added <span class=\"x\">auto-cache</span> warming\n```bash\necho ignore code fence\n```\n- Full Changelog: https://github.com/RubenTorney/tarkh/compare/v2.3.0...v2.4.0"
+                    "body": "<!-- hidden -->\n[![badge](https://img.shields.io/test.svg)](https://example.com)\n![banner](https://example.com/a.png)\n## Highlights\n- **2x prefill** {em} zero regression ([details](https://github.com/RubenTorney/tarkh))\n- Added <span class=\"x\">auto-cache</span> warming\n```bash\necho ignore code fence\n```\n- Full Changelog: https://github.com/RubenTorney/tarkh/compare/v2.4.0...v2.5.0"
                 }},
                 {{
-                    "tag_name": "v2.3.0",
+                    "tag_name": "v2.4.0",
                     "name": "Duplicate of bundled",
                     "draft": false,
-                    "published_at": "2026-12-21T10:00:00Z",
-                    "html_url": "https://github.com/RubenTorney/tarkh/releases/tag/v2.3.0",
+                    "published_at": "2026-12-23T10:00:00Z",
+                    "html_url": "https://github.com/RubenTorney/tarkh/releases/tag/v2.4.0",
                     "body": "- Duplicate note"
                 }}
             ]"###,
@@ -1295,17 +1307,17 @@ mod tests {
 
         let live = parse_github_releases_json(&raw).unwrap();
         assert_eq!(live.len(), 2, "draft must be excluded");
-        assert_eq!(live[0].tag, "v2.4.0");
+        assert_eq!(live[0].tag, "v2.5.0");
         assert_eq!(live[0].date, "2027-01-05");
         assert_eq!(live[0].source, "github");
         assert_eq!(
             live[0].url,
-            "https://github.com/RubenTorney/tarkh/releases/tag/v2.4.0",
+            "https://github.com/RubenTorney/tarkh/releases/tag/v2.5.0",
             "spoofed URL must fall back to canonical release tag URL"
         );
         assert!(!live[0].title.contains('<'));
         assert!(!live[0].title.contains('\u{2014}'));
-        assert!(live[0].title.contains("Tarkh v2.4.0 - Faster MoE Prefill"));
+        assert!(live[0].title.contains("Tarkh v2.5.0 - Faster MoE Prefill"));
         assert_eq!(live[0].highlights.len(), 2);
         assert!(live[0].highlights[0].contains("2x prefill - zero regression (details)"));
         assert!(!live[0].highlights[0].contains('\u{2014}'));
@@ -1314,10 +1326,10 @@ mod tests {
         assert!(live[0].highlights[1].contains("Added auto-cache warming"));
 
         let merged = merge_release_history(live, bundled_release_history());
-        assert_eq!(merged.len(), 17, "v2.4.0 prepended onto 16 bundled releases");
-        assert_eq!(merged[0].tag, "v2.4.0");
+        assert_eq!(merged.len(), 18, "v2.5.0 prepended onto 17 bundled releases");
+        assert_eq!(merged[0].tag, "v2.5.0");
         assert_eq!(merged[0].source, "github");
-        assert_eq!(merged[1].tag, "v2.3.0");
+        assert_eq!(merged[1].tag, "v2.4.0");
         assert_eq!(merged[1].source, "bundled");
         assert_eq!(merged.last().unwrap().tag, "v1.0.0");
     }
@@ -1326,9 +1338,9 @@ mod tests {
     fn release_history_cache_lock_free_reuse_force_and_offline_fallback() {
         let cache = Mutex::new(ReleaseHistoryCache::default());
         let mut calls = 0usize;
-        let sample = r#"[{"tag_name":"v2.4.0","name":"Tarkh v2.4.0","draft":false,"published_at":"2027-01-05T00:00:00Z","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.4.0","body":"- Live note"}]"#;
+        let sample = r#"[{"tag_name":"v2.5.0","name":"Tarkh v2.5.0","draft":false,"published_at":"2027-01-05T00:00:00Z","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.5.0","body":"- Live note"}]"#;
 
-        let r1 = fetch_release_history_lock_free(&cache, "2.3.0", false, |_| {
+        let r1 = fetch_release_history_lock_free(&cache, "2.4.0", false, |_| {
             // Mutex MUST NOT be held during HTTP fetch!
             assert!(
                 cache.try_lock().is_ok(),
@@ -1341,19 +1353,19 @@ mod tests {
         assert_eq!(r1.source, "github");
         assert!(!r1.cached);
         assert!(!r1.offline);
-        assert_eq!(r1.releases.len(), 17);
-        assert_eq!(r1.releases[0].tag, "v2.4.0");
+        assert_eq!(r1.releases.len(), 18);
+        assert_eq!(r1.releases[0].tag, "v2.5.0");
         assert!(!r1.checked_at_utc.is_empty());
 
-        let r2 = fetch_release_history_lock_free(&cache, "2.3.0", false, |_| {
+        let r2 = fetch_release_history_lock_free(&cache, "2.4.0", false, |_| {
             calls += 1;
             Ok(sample.to_string())
         });
         assert_eq!(calls, 1, "second call within 6h must reuse cache");
         assert!(r2.cached);
-        assert_eq!(r2.releases.len(), 17);
+        assert_eq!(r2.releases.len(), 18);
 
-        let r3 = fetch_release_history_lock_free(&cache, "2.3.0", true, |_| {
+        let r3 = fetch_release_history_lock_free(&cache, "2.4.0", true, |_| {
             calls += 1;
             Err("network unreachable".to_string())
         });
@@ -1361,7 +1373,7 @@ mod tests {
         assert_eq!(r3.source, "bundled");
         assert!(r3.offline);
         assert_eq!(r3.error, "network unreachable");
-        assert_eq!(r3.releases.len(), 16, "offline fallback must return all 16 bundled releases");
-        assert_eq!(r3.releases[0].tag, "v2.3.0");
+        assert_eq!(r3.releases.len(), 17, "offline fallback must return all 17 bundled releases");
+        assert_eq!(r3.releases[0].tag, "v2.4.0");
     }
 }
