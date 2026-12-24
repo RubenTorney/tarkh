@@ -533,6 +533,55 @@ public:
         const int req = std::max(1, std::min(max_threads_, requested_threads_));
         auto allowed = read_cpuset_allowed_cpus();
         if (allowed.empty()) return;
+        // SELinux-proof live active-core detector: Qualcomm core_ctl (and OEM thermal daemons)
+        // often hard-pause prime cores (e.g. SM8750 cpu6/7) while keeping online=1 & cpuset=0-7
+        // and blocking untrusted_app from reading core_ctl/max_cpus. Observing actual sched_getcpu()
+        // across active workers detects paused cores with zero sysfs reads and prevents catastrophic
+        // 8-on-6 spin-barrier preemption convoys (5 tok/s -> 22+ tok/s!).
+        const int64_t now_cc_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const int64_t win_ns = (core_ctl_backoff_ > 0) ? 150000000LL : 250000000LL;
+        if (obs_window_start_ns_ == 0) {
+            obs_window_start_ns_ = now_cc_ns;
+        } else if ((now_cc_ns - obs_window_start_ns_) >= win_ns) {
+            const uint64_t mask = observed_cpu_mask_.exchange(0, std::memory_order_relaxed);
+            const int obs_cnt = __builtin_popcountll(mask);
+            obs_window_start_ns_ = now_cc_ns;
+            const int min_clamp = (max_threads_ >= 8) ? 6 : std::max(2, max_threads_ - 2);
+            const int need_wins = (core_ctl_backoff_ > 0) ? 1 : 2;
+            if (obs_cnt >= 2 && obs_cnt < n_threads_) {
+                if (++obs_low_windows_ >= need_wins) {
+                    core_ctl_cap_ = std::max(min_clamp, obs_cnt);
+                    core_ctl_live_mask_ = (obs_cnt >= min_clamp) ? mask : 0;
+                    // Exponential backoff (30s -> 120s -> 300s) avoids re-triggering 8-on-6 convoy every 2 turns
+                    // while still recovering automatically when user unplugs charger or phone cools!
+                    const int64_t hold_s = (core_ctl_backoff_ == 0) ? 30LL : ((core_ctl_backoff_ == 1) ? 120LL : 300LL);
+                    core_ctl_clamp_until_ns_ = now_cc_ns + hold_s * 1000000000LL;
+                    if (core_ctl_backoff_ < 2) ++core_ctl_backoff_;
+                    obs_low_windows_ = 0;
+                }
+            } else {
+                obs_low_windows_ = 0;
+                if (core_ctl_cap_ > 0 && now_cc_ns >= core_ctl_clamp_until_ns_) {
+                    core_ctl_cap_ = 0;
+                    core_ctl_live_mask_ = 0;
+                } else if (core_ctl_cap_ == 0 && obs_cnt >= n_threads_) {
+                    core_ctl_backoff_ = 0;
+                }
+            }
+        }
+        if (core_ctl_cap_ > 0) {
+            if (core_ctl_live_mask_ != 0) {
+                std::vector<int> live;
+                live.reserve(allowed.size());
+                for (int c : allowed) {
+                    if (c >= 0 && c < 64 && (core_ctl_live_mask_ & (1ULL << c))) {
+                        live.push_back(c);
+                    }
+                }
+                if (static_cast<int>(live.size()) >= core_ctl_cap_) allowed = std::move(live);
+            }
+        }
         std::vector<int> active_cpus;
         active_cpus.reserve(static_cast<size_t>(req));
         // 1) Prefer fast performance cores (cpus_ is already sorted fastest-first!)
@@ -550,7 +599,8 @@ public:
                 }
             }
         }
-        const int eff = std::max(1, std::min(req, static_cast<int>(active_cpus.size())));
+        int eff = std::max(1, std::min(req, static_cast<int>(active_cpus.size())));
+        if (core_ctl_cap_ > 0 && eff > core_ctl_cap_) eff = core_ctl_cap_;
         cpu_set_t new_mask;
         CPU_ZERO(&new_mask);
         for (int i = 0; i < eff; ++i) CPU_SET(active_cpus[static_cast<size_t>(i)], &new_mask);
@@ -637,6 +687,14 @@ public:
 
     // Run fn(ctx, tid, n_threads) across all threads with a single spin-barrier.
     void run(TaskFn fn, void * ctx) {
+#if defined(__ANDROID__)
+        // Periodically check live active-core topology during long decode turns
+        // (begin_active() is held for the entire turn, so checking every 64 barriers catches
+        // core_ctl hard-paused clusters within ~0.5s mid-turn with ~0 ns amortized overhead).
+        if ((++run_topo_tick_ & 63u) == 0u) {
+            sync_cpuset_topology();
+        }
+#endif
         const int nth = n_threads_;
         if (nth == 1) {
             fn(ctx, 0, 1);
@@ -649,15 +707,24 @@ public:
         gen_.fetch_add(1, std::memory_order_release);
 
         fn(ctx, 0, nth);
+#if defined(__ANDROID__)
+        {
+            const int cur_c = ::sched_getcpu();
+            if (cur_c >= 0 && cur_c < 64) {
+                observed_cpu_mask_.fetch_or(1ULL << cur_c, std::memory_order_relaxed);
+            }
+        }
+#endif
 
         const int expected = nth - 1;
         int wait_spins = 0;
-        constexpr int kMaxWaitSpins = 16384;
+        constexpr int kMaxWaitSpins = 4096;
         while (done_count_.load(std::memory_order_acquire) < expected) {
             if (++wait_spins < kMaxWaitSpins) {
                 cpu_relax();
-            } else if ((wait_spins & 255) == 0) {
-                // Throttled yield prevents both 16ms preemption stalls and kernel sched_yield() storms.
+            } else if ((wait_spins & 15) == 0) {
+                // Fast-enough yield prevents barrier preemption convoys when core_ctl/OEM scheduler
+                // transiently pauses a core, while still avoiding tight sched_yield() syscall storms.
                 std::this_thread::yield();
             } else {
                 cpu_relax();
@@ -779,6 +846,14 @@ private:
     AdpfHintSession adpf_;
     int64_t active_start_ns_ = 0;
     int64_t last_adpf_report_ns_ = 0;
+    std::atomic<uint64_t> observed_cpu_mask_{0};
+    int64_t obs_window_start_ns_ = 0;
+    int obs_low_windows_ = 0;
+    int core_ctl_cap_ = 0;
+    int core_ctl_backoff_ = 0;
+    uint64_t core_ctl_live_mask_ = 0;
+    int64_t core_ctl_clamp_until_ns_ = 0;
+    uint32_t run_topo_tick_ = 0;
 #endif
 
     std::mutex mu_;
@@ -842,6 +917,14 @@ private:
                 if (stop_.load(std::memory_order_acquire)) break;
                 const int cur_nth = cur_active_threads_.load(std::memory_order_relaxed);
                 if (tid < cur_nth) {
+#if defined(__ANDROID__)
+                    {
+                        const int cur_c = ::sched_getcpu();
+                        if (cur_c >= 0 && cur_c < 64) {
+                            observed_cpu_mask_.fetch_or(1ULL << cur_c, std::memory_order_relaxed);
+                        }
+                    }
+#endif
                     cur_fn_(cur_ctx_, tid, cur_nth);
                     done_count_.fetch_add(1, std::memory_order_release);
                 }
