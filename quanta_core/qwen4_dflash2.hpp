@@ -671,6 +671,8 @@ public:
         if (vk_df2_.ready()) vk_df2_.reset();
     }
 
+    int kv_window() const { return window_; }
+
     int dyn_vocab_count() const { return dyn_head_used_; }
     int ctx_bigram_count() const { return ctx_bg_entries_; }
     int64_t hazard_zero_skips() const { return hazard_zero_skips_; }

@@ -709,6 +709,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 "--ctx-size", effectiveContextSize.toString(),
                 "--threads", quantaThreads.toString(),
                 "--slot-save-path", promptCache.directory.path,
+                "--log-progress",
             ).apply {
                 // Empirical S24 Ultra finding: Snapdragon 8 Gen 3 CPU die (`cpu-1-2-1`) hits 80-83 C during
                 // normal cold-battery (32-36 C) bursts, so passing --thermal-cap-c 78 caused PowerGovernor to
@@ -1065,7 +1066,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                             }
                         }
                         synchronized(started.lines) {
-                            if (started.lines.size == 32) started.lines.removeFirst()
+                            if (started.lines.size >= 500) started.lines.removeFirst()
                             started.lines.addLast(line.take(600))
                         }
                     }
@@ -1174,6 +1175,16 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             return conn.inputStream.bufferedReader().use { JSONObject(it.readText()) }
         } finally {
             conn.disconnect()
+        }
+    }
+
+    fun recentLogs(limit: Int = 400): List<String> {
+        val current = session ?: return emptyList()
+        val cap = limit.coerceIn(1, 500)
+        return synchronized(current.lines) {
+            current.lines.toList().takeLast(cap).map { line ->
+                if (current.key.isNotEmpty()) line.replace(current.key, "[redacted]") else line
+            }
         }
     }
 

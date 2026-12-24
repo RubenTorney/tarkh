@@ -520,6 +520,64 @@ class SettingsSheet extends StatelessWidget {
                   runSpacing: 8,
                   children: [
                     OutlinedButton.icon(
+                      key: const Key('settings_engine_logs_btn'),
+                      onPressed: () async {
+                        HapticFeedback.selectionClick();
+                        final lines = await viewModel.fetchEngineLogs();
+                        if (!context.mounted) return;
+                        final text = lines.isEmpty
+                            ? context.tr(
+                                'No engine logs yet. Load a model to see live prefill, decode, KV cache, and request diagnostics.',
+                                'Aucun log moteur pour le moment. Chargez un modèle pour voir le prefill, le decode, le KV cache et les requêtes.',
+                              )
+                            : lines.join('\n');
+                        await showDialog<void>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: Text(context.tr('Engine Logs', 'Logs moteur')),
+                            content: SizedBox(
+                              width: double.maxFinite,
+                              height: 360,
+                              child: SingleChildScrollView(
+                                reverse: true,
+                                child: SelectableText(
+                                  text,
+                                  style: const TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 11,
+                                    height: 1.35,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            actions: [
+                              TextButton.icon(
+                                onPressed: () {
+                                  Clipboard.setData(ClipboardData(text: text));
+                                  Navigator.of(ctx).pop();
+                                  showTarkhToast(
+                                    context,
+                                    context.tr(
+                                      'Engine logs copied to clipboard.',
+                                      'Logs moteur copiés dans le presse-papiers.',
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.copy_rounded, size: 16),
+                                label: Text(context.tr('Copy Logs', 'Copier les logs')),
+                              ),
+                              TextButton(
+                                onPressed: () => Navigator.of(ctx).pop(),
+                                child: Text(context.tr('Close', 'Fermer')),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.terminal_rounded, size: 18),
+                      label: Text(context.tr('Engine Logs', 'Logs moteur')),
+                    ),
+                    OutlinedButton.icon(
                       key: const Key('settings_report_bug_btn'),
                       onPressed: () async {
                         HapticFeedback.selectionClick();

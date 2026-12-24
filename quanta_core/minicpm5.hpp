@@ -2106,6 +2106,13 @@ public:
         has_prev_fn_ = false;
         if (use_mflash_kv_) kv_mflash_.truncate(pos_);
     }
+    using PrefillCancelFn = bool (*)(void *);
+    void set_prefill_cancel(PrefillCancelFn fn, void * ctx) noexcept {
+        prefill_cancel_fn_ = fn;
+        prefill_cancel_ctx_ = ctx;
+        prefill_cancelled_ = false;
+    }
+    bool prefill_cancelled() const noexcept { return prefill_cancelled_; }
     const std::vector<float> & logits() const { return logits_; }
     const std::vector<float> & last_hidden() const { return last_hidden_; }
     const std::vector<std::vector<float>> & batch_logits() const { return batch_logits_; }
@@ -2963,15 +2970,21 @@ public:
                 all_logits.reserve(static_cast<size_t>(n_tokens - logits_from));
             }
             for (int off = 0; off < n_tokens; off += max_prefill_chunk) {
+                if (prefill_cancel_fn_ && prefill_cancel_fn_(prefill_cancel_ctx_)) {
+                    prefill_cancelled_ = true;
+                    break;
+                }
                 const int ch = std::min(max_prefill_chunk, n_tokens - off);
                 const int sub_lf = std::max(0, std::min(ch, logits_from - off));
                 step_batch(tokens + off, ch, sub_lf);
+                if (prefill_cancelled_) break;
                 if (capture_taps_) {
                     all_taps.insert(all_taps.end(), batch_taps_.begin(), batch_taps_.end());
                 }
                 for (auto & h_vec : batch_hidden_) all_hidden.push_back(std::move(h_vec));
                 for (auto & l_vec : batch_logits_) all_logits.push_back(std::move(l_vec));
             }
+            if (prefill_cancelled_) return;
             if (capture_taps_) batch_taps_.swap(all_taps);
             batch_hidden_.swap(all_hidden);
             batch_logits_.swap(all_logits);
@@ -3042,6 +3055,12 @@ public:
             batch_taps_.resize(static_cast<size_t>(B) * static_cast<size_t>(n_taps_) * H);
         }
         for (int l = 0; l < cfg_.n_layer; ++l) {
+            if (is_prefill_chunk && prefill_cancel_fn_ && prefill_cancel_fn_(prefill_cancel_ctx_)) {
+                prefill_cancelled_ = true;
+                pool_->end_active();
+                if (use_mflash_kv_) kv_mflash_.truncate(pos_);
+                return;
+            }
             const auto & ly = layers_[l];
             if (capture_taps_ && tap_slot_[l] >= 0) {
                 const int k = tap_slot_[l];
@@ -3372,6 +3391,9 @@ private:
     std::vector<float> router_logits_, router_probs_, pred_logits_, pred_tmp_;
     std::vector<float> prev_fn_, prev_fn_next_;
     bool has_prev_fn_ = false;
+    PrefillCancelFn prefill_cancel_fn_ = nullptr;
+    void * prefill_cancel_ctx_ = nullptr;
+    bool prefill_cancelled_ = false;
 
     std::vector<BlockQ8_0> x_q8_;
     std::vector<BlockQ8_0> pred_cur_q8_;
