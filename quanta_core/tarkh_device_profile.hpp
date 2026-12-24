@@ -89,7 +89,7 @@ inline const char * tarkh_silicon_profile_name(TarkhSiliconProfile p) noexcept {
 }
 
 inline TarkhSiliconProfile default_cpu_silicon_profile() noexcept {
-#if defined(__APPLE__)
+#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
     return TarkhSiliconProfile::APPLE_METAL_SILICON;
 #elif defined(__x86_64__) || defined(_M_X64) || defined(__i386__)
     return TarkhSiliconProfile::CPU_X86_VNNI_AVX2;
@@ -657,7 +657,11 @@ inline TarkhDeviceProfile probe_device_profile(bool run_canary = true, bool forc
 
 #if defined(__APPLE__)
     (void)run_canary; (void)force_vk;
+#if defined(__aarch64__) || defined(__arm64__)
     p.vk_fallback_reason = "apple_metal_platform";
+#else
+    p.vk_fallback_reason = "macos_x86_cpu_backend";
+#endif
     p.probe_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tp0).count();
     return p;
 #elif !QC_HAS_VULKAN

@@ -349,7 +349,11 @@ inline std::string read_soc_name() {
     if (sysctlbyname("hw.model", buf, &sz, nullptr, 0) == 0 && buf[0] != '\0') {
         return telemetry_trim(std::string(buf));
     }
+#if defined(__x86_64__) || defined(_M_X64)
+    return "Intel Mac";
+#else
     return "Apple Silicon";
+#endif
 #else
 #if defined(__ANDROID__)
     {
@@ -434,6 +438,7 @@ inline std::string read_device_model() {
 #elif defined(__APPLE__)
     char buf[256] = {};
     size_t sz = sizeof(buf) - 1;
+#if TARGET_OS_IPHONE
     if (sysctlbyname("hw.machine", buf, &sz, nullptr, 0) == 0 && buf[0] != '\0') {
         return telemetry_trim(std::string(buf));
     }
@@ -441,6 +446,17 @@ inline std::string read_device_model() {
     if (sysctlbyname("hw.model", buf, &sz, nullptr, 0) == 0 && buf[0] != '\0') {
         return telemetry_trim(std::string(buf));
     }
+#else
+    // On macOS, hw.model is the hardware identifier (e.g. "MacBookPro15,1", "Mac14,2")
+    // while hw.machine is only the CPU architecture ("x86_64" / "arm64").
+    if (sysctlbyname("hw.model", buf, &sz, nullptr, 0) == 0 && buf[0] != '\0') {
+        return telemetry_trim(std::string(buf));
+    }
+    sz = sizeof(buf) - 1;
+    if (sysctlbyname("hw.machine", buf, &sz, nullptr, 0) == 0 && buf[0] != '\0') {
+        return telemetry_trim(std::string(buf));
+    }
+#endif
     return "";
 #elif defined(__linux__)
     {
@@ -783,11 +799,18 @@ inline void read_memory_telemetry(uint64_t & mem_total_mib,
                               reinterpret_cast<host_info64_t>(&vm_stat), &cnt) == KERN_SUCCESS) {
             const uint64_t avail_b = (static_cast<uint64_t>(vm_stat.free_count) +
                                       static_cast<uint64_t>(vm_stat.inactive_count) +
-                                      static_cast<uint64_t>(vm_stat.purgeable_count)) *
+                                      static_cast<uint64_t>(vm_stat.purgeable_count) +
+                                      static_cast<uint64_t>(vm_stat.speculative_count)) *
                                      static_cast<uint64_t>(pg_sz);
-            mem_avail_mib = avail_b / (1024ULL * 1024ULL);
+            mem_avail_mib = std::min(mem_total_mib, avail_b / (1024ULL * 1024ULL));
         } else {
             mem_avail_mib = (mem_total_mib * 55ULL) / 100ULL;
+        }
+        xsw_usage xsu {};
+        size_t xsz = sizeof(xsu);
+        if (sysctlbyname("vm.swapusage", &xsu, &xsz, nullptr, 0) == 0) {
+            swap_total_mib = static_cast<uint64_t>(xsu.xsu_total) / (1024ULL * 1024ULL);
+            swap_used_mib  = static_cast<uint64_t>(xsu.xsu_used)  / (1024ULL * 1024ULL);
         }
 #endif
     }

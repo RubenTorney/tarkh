@@ -357,15 +357,18 @@ Run `./quanta_core --model <model.tarkh> --bench-report` (or tap **Share my benc
 Zero-dependency **`1.7 MiB`** pure-Rust binary connecting over USB-C (1-Tap Pairing) to your phone, LAN to Raspberry Pi 5 (`8 GB` & `16 GB`), or directly to local `quanta_core` — with 1-click **Auto-Tune**, isolated `~/TarkhWorkspace`, **1-Click Turnkey Gallery Bundles** (including remote USB-C phone downloads), **`256K` remote context support**, **clean Desktop teardown** (zero orphan child processes), **Web Search & Deep Research Harness V2**, **Auto-Compact (`80%` + `/compact`)**, 1-Click GitHub Benchmark & Bug Reporting, live diagnostic cockpit (decode sparkline, per-core MHz, KV RAM, Watts/°C), **Lazy Vision (`mmproj`, `0 ms`/`0 MiB` boot)**, and 16-language UI + optional STT:
 
 ```bash
-# 1-Line Linux Installer (x86_64 & ARM64 — prebuilt SHA-256 verified + native fallback)
+# 1-Line Linux Installer (x86_64 & ARM64 - prebuilt SHA-256 verified + native fallback)
 curl -fsSL https://raw.githubusercontent.com/RubenTorney/tarkh/main/bin/install-linux.sh | bash
+
+# 1-Line macOS Installer (Apple Silicon M1-M4, Intel 2013-2020 AVX2, & older pre-2013 Intel Macs)
+curl -fsSL https://raw.githubusercontent.com/RubenTorney/tarkh/main/bin/install-macos.sh | bash
 
 # Or build from source on Linux / macOS / Windows / Pi 5
 cd tarkh_desktop && cargo build --release
 ./target/release/tarkh-desktop --backend http://127.0.0.1:8080 --mode usb
 ```
 
-Prebuilt **macOS Apple Silicon** binaries (`Tarkh-macOS-arm64.app.zip`, `quanta_core-macos-arm64`, `tarkh-desktop-macos-arm64`) are attached directly to [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest). Full Desktop guide: **[docs/DESKTOP-GUIDE.md](docs/DESKTOP-GUIDE.md)**.
+Prebuilt **Universal macOS** binaries (macOS 11.0+ for both **Apple Silicon M1-M4** and **older 16 GB Intel `x86_64` Macs**, plus `quanta_core-macos-x86_64-legacy` for pre-2013 non-AVX2 Macs) are attached directly to [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest): `Tarkh-macOS-universal.app.zip`, `quanta_core-macos-universal`, `quanta_core-macos-arm64`, `quanta_core-macos-x86_64`, `quanta_core-macos-x86_64-legacy`, `tarkh-desktop-macos-universal`, and `install-macos.sh`. Full Desktop & 16 GB Intel Mac guide: **[docs/DESKTOP-GUIDE.md](docs/DESKTOP-GUIDE.md)**.
 
 ### B. Android App, Installing Tarkh on iPhone / iPad (`.ipa`) & Raspberry Pi 5
 

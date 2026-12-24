@@ -1,10 +1,11 @@
-name: Apple Silicon & iOS Build (macos-latest)
+name: Apple Universal (macOS Intel + Apple Silicon & iOS)
 
 on:
   push:
     branches:
       - main
       - exp/wave10-qwen4-apple
+      - feat/macos-intel-universal
     paths:
       - 'quanta_core/**'
       - 'quanta_app/apple/**'
@@ -12,7 +13,23 @@ on:
       - 'quanta_app/pubspec.*'
       - 'tarkh_desktop/**'
       - 'bin/build-ios-experimental.sh'
+      - 'bin/install-macos.sh'
       - 'scripts/stamp_apple_icons.py'
+      - 'scripts/capture_macos_screenshots.py'
+      - '.github/workflows/apple-build.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'quanta_core/**'
+      - 'quanta_app/apple/**'
+      - 'quanta_app/lib/**'
+      - 'quanta_app/pubspec.*'
+      - 'tarkh_desktop/**'
+      - 'bin/build-ios-experimental.sh'
+      - 'bin/install-macos.sh'
+      - 'scripts/stamp_apple_icons.py'
+      - 'scripts/capture_macos_screenshots.py'
       - '.github/workflows/apple-build.yml'
   release:
     types: [published]
@@ -24,12 +41,12 @@ concurrency:
 
 jobs:
   apple-build:
-    name: Apple Silicon Engine, XCFramework, iOS (.ipa) & macOS (.app)
+    name: Apple Engine (arm64 + Intel x86_64), XCFramework, iOS (.ipa) & Universal macOS (.app)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Show Xcode & Apple Silicon host info
+      - name: Show Xcode & Apple host info
         run: |
           uname -a
           sysctl -n machdep.cpu.brand_string || true
@@ -37,38 +54,59 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           xcrun --sdk macosx --show-sdk-version
 
-      - name: Build QuantaCore.xcframework, macOS CLI, and run kernel + TARKH-VQ unit tests
+      - name: Build QuantaCore.xcframework, Universal macOS CLI (arm64 + Intel x86_64 AVX2 + Legacy SSE4.2), and run unit tests
         run: |
-          chmod +x bin/build-ios-experimental.sh
+          chmod +x bin/build-ios-experimental.sh bin/install-macos.sh
           ./bin/build-ios-experimental.sh
 
-      - name: Verify CLI banner & multi-script --codec help on Apple Silicon
+      - name: Verify CLI banner, lipo slices & installer dry-run on macOS
         run: |
           ./build/apple/macosx/quanta_core --help | head -n 40
-          cp ./build/apple/macosx/quanta_core ./build/apple/macosx/quanta_core-macos-arm64
+          lipo -info ./build/apple/macosx/quanta_core-macos-universal
+          lipo -info ./build/apple/macosx/libquanta_core.dylib
+          file ./build/apple/macosx/quanta_core-macos-arm64
+          file ./build/apple/macosx/quanta_core-macos-x86_64
+          file ./build/apple/macosx/quanta_core-macos-x86_64-legacy
+          bash -n bin/install-macos.sh
+          ./bin/install-macos.sh --check
 
-      - name: Build & test tarkh-desktop-macos-arm64 (zero-dependency Rust)
+      - name: Build & test tarkh-desktop for Apple Silicon (arm64), Intel (x86_64), and Universal macOS
         working-directory: tarkh_desktop
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
+          export MACOSX_DEPLOYMENT_TARGET=11.0
           rustc --version
           cargo --version
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
           cargo test
-          cargo build --release
-          ./target/release/tarkh-desktop --self-test
-          cp ./target/release/tarkh-desktop ../build/apple/macosx/tarkh-desktop-macos-arm64
-          ls -lh ../build/apple/macosx/quanta_core-macos-arm64 ../build/apple/macosx/tarkh-desktop-macos-arm64
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+          ./target/aarch64-apple-darwin/release/tarkh-desktop --self-test
+          cp ./target/aarch64-apple-darwin/release/tarkh-desktop ../build/apple/macosx/tarkh-desktop-macos-arm64
+          cp ./target/x86_64-apple-darwin/release/tarkh-desktop ../build/apple/macosx/tarkh-desktop-macos-x86_64
+          lipo -create \
+            ../build/apple/macosx/tarkh-desktop-macos-arm64 \
+            ../build/apple/macosx/tarkh-desktop-macos-x86_64 \
+            -output ../build/apple/macosx/tarkh-desktop-macos-universal
+          lipo -info ../build/apple/macosx/tarkh-desktop-macos-universal
+          ls -lh ../build/apple/macosx/quanta_core-macos-* ../build/apple/macosx/tarkh-desktop-macos-*
 
       - name: Upload Apple native engine & desktop artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: quanta-core-apple-arm64
+          name: quanta-core-apple-universal
           path: |
             build/apple/QuantaCore.xcframework
             build/apple/macosx/quanta_core
             build/apple/macosx/quanta_core-macos-arm64
+            build/apple/macosx/quanta_core-macos-x86_64
+            build/apple/macosx/quanta_core-macos-x86_64-legacy
+            build/apple/macosx/quanta_core-macos-universal
             build/apple/macosx/tarkh-desktop-macos-arm64
+            build/apple/macosx/tarkh-desktop-macos-x86_64
+            build/apple/macosx/tarkh-desktop-macos-universal
             build/apple/macosx/libquanta_core.dylib
+            bin/install-macos.sh
           retention-days: 14
 
       - name: Setup Flutter (stable)
@@ -84,7 +122,7 @@ jobs:
           flutter pub get
           flutter analyze
 
-      - name: Scaffold iOS & macOS platforms, wire Swift bridges, Info.plist, and QuantaCoreApple pod
+      - name: Scaffold iOS & macOS platforms, align macOS 11.0 Universal archs, wire Swift bridges & QuantaCoreApple pod
         working-directory: quanta_app
         run: |
           flutter create --platforms=ios,macos --org com.rubentorney --project-name quanta_app .
@@ -97,7 +135,7 @@ jobs:
           cp apple/ios/AppDelegate.swift ios/Runner/AppDelegate.swift
           cp apple/TarkhPeerBridge.swift ios/Runner/TarkhPeerBridge.swift
 
-          # Register TarkhPeerBridge.swift in ios/Runner.xcodeproj and align deployment target to iOS 16.0
+          # Register TarkhPeerBridge.swift in ios/Runner.xcodeproj and align iOS 16.0 + macOS 11.0 Universal (arm64 + x86_64)
           ruby -e '
             require "xcodeproj"
             proj = Xcodeproj::Project.open("ios/Runner.xcodeproj")
@@ -116,6 +154,32 @@ jobs:
               cfg.build_settings["EXCLUDED_ARCHS[sdk=iphonesimulator*]"] = "x86_64"
             end
             proj.save
+
+            mproj = Xcodeproj::Project.open("macos/Runner.xcodeproj")
+            mproj.build_configurations.each do |cfg|
+              cfg.build_settings["MACOSX_DEPLOYMENT_TARGET"] = "11.0"
+              cfg.build_settings["ARCHS"] = "arm64 x86_64"
+              cfg.build_settings["ONLY_ACTIVE_ARCH"] = "NO"
+            end
+            mproj.targets.each do |t|
+              t.build_configurations.each do |cfg|
+                cfg.build_settings["MACOSX_DEPLOYMENT_TARGET"] = "11.0"
+                cfg.build_settings["ARCHS"] = "arm64 x86_64"
+                cfg.build_settings["ONLY_ACTIVE_ARCH"] = "NO"
+              end
+            end
+            mproj.save
+          '
+
+          # Align macOS Podfile deployment target to 11.0 (macOS Big Sur, 2013+ Intel & Apple Silicon Macs)
+          python3 -c '
+          import pathlib, re
+          p = pathlib.Path("macos/Podfile")
+          if p.exists():
+              txt = p.read_text(encoding="utf-8")
+              txt = re.sub(r"^\s*platform\s+:osx.*$", "platform :osx, '\''11.0'\''", txt, count=1, flags=re.M)
+              p.write_text(txt, encoding="utf-8")
+              print("Aligned macos/Podfile to macOS 11.0")
           '
 
           # 2. Merge apple/ios/Info.plist.fragment cleanly into ios/Runner/Info.plist via plistlib
@@ -131,7 +195,7 @@ jobs:
           print("Merged Info.plist keys:", sorted(frag.keys()))
           '
 
-          # 3. Stage QuantaCore.xcframework into local podspec directory + Frameworks and wire CocoaPods
+          # 3. Stage QuantaCore.xcframework + Universal libquanta_core.dylib into Frameworks and wire CocoaPods
           rm -rf apple/ios/QuantaCore.xcframework ios/Frameworks/QuantaCore.xcframework macos/Frameworks/QuantaCore.xcframework
           mkdir -p ios/Frameworks macos/Frameworks
           cp -R ../build/apple/QuantaCore.xcframework apple/ios/QuantaCore.xcframework
@@ -256,7 +320,7 @@ jobs:
           (cd build/ios/ipa-unsigned && zip -qr ../Tarkh-iOS-arm64-unsigned.ipa Payload)
           ls -lh build/ios/Tarkh-iOS-arm64-unsigned.ipa
 
-      - name: Build macOS Apple Silicon app bundle
+      - name: Build Universal macOS app bundle (Apple Silicon arm64 + Intel x86_64, macOS 11.0+)
         working-directory: quanta_app
         run: |
           flutter build macos --release
@@ -264,15 +328,66 @@ jobs:
           test -d "${APP_BUNDLE}" || { echo "FATAL: Expected ${APP_BUNDLE}"; ls -la build/macos/Build/Products/Release; exit 1; }
           test -f "${APP_BUNDLE}/Contents/Resources/AppIcon.icns" || { echo "FATAL: Missing Tarkh AppIcon.icns inside macOS bundle"; exit 1; }
           cp ../build/apple/macosx/libquanta_core.dylib "${APP_BUNDLE}/Contents/Frameworks/"
-          (cd build/macos/Build/Products/Release && zip -qr ../../../Tarkh-macOS-arm64.app.zip Tarkh.app)
-          ls -lh build/macos/Tarkh-macOS-arm64.app.zip
+          echo "=== Verifying Universal Mach-O slices in Tarkh.app ==="
+          lipo -info "${APP_BUNDLE}/Contents/MacOS/Tarkh"
+          lipo -info "${APP_BUNDLE}/Contents/Frameworks/libquanta_core.dylib"
+          for bin in "${APP_BUNDLE}/Contents/MacOS/Tarkh" "${APP_BUNDLE}/Contents/Frameworks/libquanta_core.dylib"; do
+            lipo -info "${bin}" | grep -q "arm64"  || { echo "FATAL: Missing arm64 slice in ${bin}"; exit 1; }
+            lipo -info "${bin}" | grep -q "x86_64" || { echo "FATAL: Missing x86_64 slice in ${bin}"; exit 1; }
+          done
+          (cd build/macos/Build/Products/Release && zip -qr ../../../Tarkh-macOS-universal.app.zip Tarkh.app)
+          cp build/macos/Tarkh-macOS-universal.app.zip build/macos/Tarkh-macOS-arm64.app.zip
+          ls -lh build/macos/Tarkh-macOS-universal.app.zip
+
+      - name: Capture real macOS UI screenshots (Tarkh Desktop + native Tarkh.app)
+        run: |
+          mkdir -p build/apple/screenshots /tmp/TarkhMacWorkspace
+          cp README.md /tmp/TarkhMacWorkspace/README.md
+          # 1. Start live tarkh-desktop-macos-universal next to quanta_core-macos-universal on real macOS
+          ./build/apple/macosx/tarkh-desktop-macos-universal \
+            --host 127.0.0.1 --port 4173 --mode quanta --no-open \
+            --workspace /tmp/TarkhMacWorkspace \
+            > /tmp/tarkh_desktop_mac.log 2>&1 &
+          TD_PID=$!
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4173/api/status >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.3
+          done
+          curl -fsS http://127.0.0.1:4173/api/status | head -c 600; echo ""
+          python3 scripts/capture_macos_screenshots.py \
+            --url http://127.0.0.1:4173 \
+            --out-dir build/apple/screenshots \
+            --prefix macos-desktop
+          kill "${TD_PID}" 2>/dev/null || true
+          wait "${TD_PID}" 2>/dev/null || true
+
+          # 2. Best-effort live launch & native macOS screencapture of Tarkh.app
+          APP_BUNDLE="quanta_app/build/macos/Build/Products/Release/Tarkh.app"
+          open -W -n "${APP_BUNDLE}" &
+          APP_PID=$!
+          sleep 6
+          osascript -e 'tell application "System Events" to set frontmost of first process whose name is "Tarkh" to true' 2>/dev/null || true
+          sleep 1
+          screencapture -x build/apple/screenshots/macos-app-native.png 2>/dev/null || true
+          pkill -x Tarkh 2>/dev/null || true
+          wait "${APP_PID}" 2>/dev/null || true
+          ls -lh build/apple/screenshots/
+
+      - name: Upload real macOS UI screenshots artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarkh-macos-screenshots
+          path: build/apple/screenshots/
+          retention-days: 14
 
       - name: Build iOS Simulator target & verify native quanta_* symbols
         working-directory: quanta_app
         run: |
           xcrun simctl list devices available | head -n 25
           flutter build ios --simulator --debug || {
-            echo "=== Simulator build failed — showing verbose xcodebuild tail ==="
+            echo "=== Simulator build failed - showing verbose xcodebuild tail ==="
             flutter build ios --simulator --debug --verbose 2>&1 | tail -n 120
             exit 1
           }
@@ -293,33 +408,34 @@ jobs:
           done
           echo "PASS: All 6 native quanta_* FFI symbols present in ${SIM_MACHO}"
 
-      - name: Upload Apple app bundles (unsigned iOS IPA + macOS .app)
+      - name: Upload Apple app bundles (unsigned iOS IPA + Universal macOS .app)
         uses: actions/upload-artifact@v4
         with:
-          name: tarkh-apple-apps-arm64
+          name: tarkh-apple-apps-universal
           path: |
             quanta_app/build/ios/Tarkh-iOS-arm64-unsigned.ipa
+            quanta_app/build/macos/Tarkh-macOS-universal.app.zip
             quanta_app/build/macos/Tarkh-macOS-arm64.app.zip
           retention-days: 14
 
   release-upload:
-    name: Attach iOS (.ipa) & macOS Binaries to GitHub Release
+    name: Attach iOS (.ipa) & Universal/Intel macOS Binaries to GitHub Release
     runs-on: ubuntu-latest
     needs: [apple-build]
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && !github.event.release.prerelease
     permissions:
       contents: write
     steps:
       - name: Download Apple engine & desktop artifacts
         uses: actions/download-artifact@v4
         with:
-          name: quanta-core-apple-arm64
+          name: quanta-core-apple-universal
           path: dist/engine
 
       - name: Download Apple app bundles
         uses: actions/download-artifact@v4
         with:
-          name: tarkh-apple-apps-arm64
+          name: tarkh-apple-apps-universal
           path: dist/apps
 
       - name: Stage & upload Apple deliverables to GitHub Release
@@ -329,15 +445,29 @@ jobs:
         run: |
           mkdir -p dist/upload
           cp "$(find dist/apps -name 'Tarkh-iOS-arm64-unsigned.ipa' | head -n 1)" dist/upload/Tarkh-iOS-arm64-unsigned.ipa
+          cp "$(find dist/apps -name 'Tarkh-macOS-universal.app.zip' | head -n 1)" dist/upload/Tarkh-macOS-universal.app.zip
           cp "$(find dist/apps -name 'Tarkh-macOS-arm64.app.zip' | head -n 1)" dist/upload/Tarkh-macOS-arm64.app.zip
           cp "$(find dist/engine -name 'quanta_core-macos-arm64' | head -n 1)" dist/upload/quanta_core-macos-arm64
+          cp "$(find dist/engine -name 'quanta_core-macos-x86_64' | head -n 1)" dist/upload/quanta_core-macos-x86_64
+          cp "$(find dist/engine -name 'quanta_core-macos-x86_64-legacy' | head -n 1)" dist/upload/quanta_core-macos-x86_64-legacy
+          cp "$(find dist/engine -name 'quanta_core-macos-universal' | head -n 1)" dist/upload/quanta_core-macos-universal
           cp "$(find dist/engine -name 'tarkh-desktop-macos-arm64' | head -n 1)" dist/upload/tarkh-desktop-macos-arm64
-          chmod +x dist/upload/quanta_core-macos-arm64 dist/upload/tarkh-desktop-macos-arm64
+          cp "$(find dist/engine -name 'tarkh-desktop-macos-x86_64' | head -n 1)" dist/upload/tarkh-desktop-macos-x86_64
+          cp "$(find dist/engine -name 'tarkh-desktop-macos-universal' | head -n 1)" dist/upload/tarkh-desktop-macos-universal
+          cp "$(find dist/engine -name 'install-macos.sh' | head -n 1)" dist/upload/install-macos.sh
+          chmod +x dist/upload/quanta_core-macos-* dist/upload/tarkh-desktop-macos-* dist/upload/install-macos.sh
           ls -lh dist/upload/
           gh release upload "$TAG" \
             dist/upload/Tarkh-iOS-arm64-unsigned.ipa \
+            dist/upload/Tarkh-macOS-universal.app.zip \
             dist/upload/Tarkh-macOS-arm64.app.zip \
             dist/upload/quanta_core-macos-arm64 \
+            dist/upload/quanta_core-macos-x86_64 \
+            dist/upload/quanta_core-macos-x86_64-legacy \
+            dist/upload/quanta_core-macos-universal \
             dist/upload/tarkh-desktop-macos-arm64 \
+            dist/upload/tarkh-desktop-macos-x86_64 \
+            dist/upload/tarkh-desktop-macos-universal \
+            dist/upload/install-macos.sh \
             --repo "${{ github.repository }}" \
             --clobber

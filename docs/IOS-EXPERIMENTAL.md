@@ -33,12 +33,12 @@ Because iOS forbids spawning child processes, Tarkh embeds `quanta_core` nativel
 
 ## 3. Tarkh v2.0 `.tarkh` RAM Fit on Apple Devices
 
-| Tarkh v2.0 `.tarkh` Champion (`0%` pruned) | Model Size | Compatible Apple Devices |
+| Tarkh v2 `.tarkh` Champion (`0%` pruned) | Model Size | Compatible Apple Devices |
 |---|---:|---|
-| **`Nanbeige4.3-3B-Tarkh-v2`** + `DFLASH-2` (`16/16` Tool-Calling) | **`1.65 GiB`** | **iPhone 13 Pro / 14 Pro / 15 (6 GB+)**, all 8–12 GB iPhones, iPads & Apple Silicon Macs |
-| **`MiniCPM5-15B-A2.5B-Tarkh-v2`** + `29 MiB` `EAGLE-3` | **`4.04 GiB`** | **iPhone 15 Pro / 16 / 16 Pro / 17 Pro (8 GB+)**, iPad M1+, all Apple Silicon Macs |
-| **`Inkling-2-Mini-Tarkh-v2`** (`26.1B` 3-Loop) + `DFLASH-2` | **`6.63 GiB`** | **iPhone 17 Pro (12 GB)** *(auto Quanta Pool)*, iPad Pro 16 GB, all Apple Silicon Macs |
-| **`Qwen4-35B-A3B-Tarkh-v2`** + `pread` PLE + `DFLASH-2` + optional Vision | **`8.79 GiB`** *(+`5.07 GiB` PLE)* | **iPhone 17 Pro (12 GB)** *(auto Jetsam-safe Quanta Pool)*, iPad Pro 16 GB, **Apple Silicon Macs (16 GB+)** |
+| **`Nanbeige4.3-3B-Tarkh-v2`** + `DFLASH-2` (`16/16` Tool-Calling) | **`1.65 GiB`** | **iPhone 13 Pro / 14 Pro / 15 (6 GB+)**, all 8-12 GB iPhones, iPads, **Apple Silicon Macs**, and **older 8-16 GB Intel Macs** |
+| **`MiniCPM5-15B-A2.5B-Tarkh-v2`** + `29 MiB` `EAGLE-3` | **`4.04 GiB`** | **iPhone 15 Pro / 16 / 16 Pro / 17 Pro (8 GB+)**, iPad M1+, **Apple Silicon Macs**, and **older 16 GB Intel Macs (2013-2020 AVX2 & pre-2013 legacy)** |
+| **`Inkling-2-Mini-Tarkh-v2`** (`26.1B` 3-Loop) + `DFLASH-2` | **`6.63 GiB`** | **iPhone 17 Pro (12 GB)** *(auto Quanta Pool)*, iPad Pro 16 GB, **Apple Silicon Macs**, and **older 16 GB Intel Macs** |
+| **`Qwen4-35B-A3B-Tarkh-v2`** + `pread` PLE + `DFLASH-2` + optional Vision | **`8.79 GiB`** *(+`5.07 GiB` PLE)* | **iPhone 17 Pro (12 GB)** *(auto Jetsam-safe Quanta Pool)*, iPad Pro 16 GB, **Apple Silicon Macs (16 GB+)**, and **16 GB Intel Macs** *(auto Quanta Hot-Expert Pool)* |
 
 ---
 
@@ -49,4 +49,4 @@ chmod +x bin/build-ios-experimental.sh
 ./bin/build-ios-experimental.sh
 ```
 
-Or trigger the automated **Apple Silicon CI workflow** (`.github/workflows/apple-build.yml` on `macos-15`), which compiles `QuantaCore.xcframework`, executes `test_kernels` on real Apple Silicon, verifies C-ABI linking across all four Tarkh v2.0 engines, and packages the unsigned iOS `arm64` `.ipa` and macOS `.app` artifacts.
+Or trigger the automated **Apple Universal CI workflow** (`.github/workflows/apple-build.yml` on `macos-latest`), which compiles Universal `QuantaCore.xcframework` (`iphoneos arm64`, `iphonesimulator arm64`, `macosx arm64 + x86_64`), builds `quanta_core-macos-arm64`, `quanta_core-macos-x86_64` (2013-2020 Intel AVX2+FMA, macOS 11.0+), `quanta_core-macos-x86_64-legacy` (pre-2013 SSE4.2, macOS 10.15+), `tarkh-desktop-macos-universal`, executes `test_kernels` / `test_tarkh_fmt` / `test_tarkh_hbcq` / `test_sam_drafter`, verifies C-ABI linking across all Tarkh engines, and packages the unsigned iOS `arm64` `.ipa` and Universal macOS (`arm64` + `x86_64`) `Tarkh.app` artifacts.

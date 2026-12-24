@@ -686,13 +686,30 @@ fn read_mem_info() -> MemStats {
             }
             avail_mib = (free_pages.saturating_mul(page_size)) / (1024 * 1024);
         }
+        let mut swap_total_mib = 0u64;
+        let mut swap_used_mib = 0u64;
+        if let Ok(o) = Command::new("sysctl").args(["-n", "vm.swapusage"]).output() {
+            let txt = String::from_utf8_lossy(&o.stdout);
+            let parse_mb = |key: &str| -> u64 {
+                txt.split(key)
+                    .nth(1)
+                    .and_then(|rest| rest.trim().split_whitespace().next())
+                    .and_then(|tok| {
+                        let t = tok.trim_end_matches('M');
+                        t.parse::<f64>().ok().map(|v| v.max(0.0).round() as u64)
+                    })
+                    .unwrap_or(0)
+            };
+            swap_total_mib = parse_mb("total =");
+            swap_used_mib = parse_mb("used =");
+        }
         let ram_used_mib = ram_total_mib.saturating_sub(avail_mib);
         MemStats {
             ram_total_mib,
             ram_avail_mib: avail_mib,
             ram_used_mib,
-            swap_total_mib: 0,
-            swap_used_mib: 0,
+            swap_total_mib,
+            swap_used_mib,
             zram_used_mib: 0,
             zram_active: false,
         }
@@ -795,14 +812,23 @@ fn read_cpu_model_and_isa() -> (String, Vec<String>) {
         if check_sysctl_1("hw.optional.arm.FEAT_I8MM") {
             push_flag(&mut flags, "i8mm");
         }
-        if check_sysctl_1("hw.optional.arm.FEAT_FP16") {
+        if check_sysctl_1("hw.optional.arm.FEAT_FP16") || check_sysctl_1("hw.optional.f16c") {
             push_flag(&mut flags, "fp16");
         }
         if check_sysctl_1("hw.optional.avx2_0") {
             push_flag(&mut flags, "avx2");
         }
+        if check_sysctl_1("hw.optional.fma") {
+            push_flag(&mut flags, "fma");
+        }
+        if check_sysctl_1("hw.optional.sse4_2") {
+            push_flag(&mut flags, "sse4_2");
+        }
         if check_sysctl_1("hw.optional.avx512f") {
             push_flag(&mut flags, "avx512");
+        }
+        if check_sysctl_1("hw.optional.avx512vnni") {
+            push_flag(&mut flags, "avx512_vnni");
         }
     }
 

@@ -52,13 +52,29 @@ cargo build --release
 ./target/release/tarkh-desktop --backend http://127.0.0.1:8080 --mode usb
 ```
 
-### macOS (Apple Silicon M1–M4 & Intel)
+### macOS (Apple Silicon M1-M4 & Older Intel x86_64 Macs, 8 GB / 16 GB+)
+Install with the 1-line macOS installer (auto-detects Apple Silicon `arm64`, 2013-2020 Intel `x86_64` AVX2+FMA, or older pre-2013 Intel `x86_64` SSE4.2, and clears macOS Gatekeeper quarantine):
 ```bash
-# Build quanta_core natively + tarkh-desktop
-clang++ -std=c++20 -O3 -mcpu=native -pthread -Iquanta_core quanta_core/main.cpp -o quanta_core
-cd tarkh_desktop && cargo build --release
+curl -fsSL https://raw.githubusercontent.com/RubenTorney/tarkh/main/bin/install-macos.sh | bash
+```
+Or build from source on Apple Silicon or Intel Mac:
+```bash
+# Apple Silicon (M1-M4):
+clang++ -std=c++20 -O3 -mcpu=native -mmacosx-version-min=11.0 -pthread -Iquanta_core quanta_core/main.cpp -o quanta_core
+
+# Intel Mac (2013-2020 Haswell-Comet Lake, AVX2+FMA+F16C):
+clang++ -std=c++20 -O3 -mavx2 -mfma -mf16c -mmacosx-version-min=11.0 -pthread -Iquanta_core quanta_core/main.cpp -o quanta_core
+
+# Older pre-2013 Intel Mac (no AVX2, SSE4.2 scalar fallback, macOS 10.15+):
+clang++ -std=c++20 -O3 -mno-avx2 -mno-avx -mno-fma -msse4.2 -mmacosx-version-min=10.15 -pthread -Iquanta_core quanta_core/main.cpp -o quanta_core
+
+cd tarkh_desktop && MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --release
 ./target/release/tarkh-desktop --mode quanta --workspace ~/TarkhWorkspace
 ```
+- **16 GB Older Intel Macs (2013-2020 MacBook Pro / iMac / Mac mini / Mac Pro)**:
+  - **`MiniCPM5-15B-A2.5B` (`4.04 GiB`)** and **`Inkling-2-Mini` (`6.63 GiB`)** fit 100% in RAM with smooth interactive decode and `256K`-capable `TARKH-MFlashKV-Edge v2` (`APFS` unlinked spill).
+  - **`Qwen4-35B-A3B` (`8.79 GiB` + `pread` PLE)** automatically engages the **Quanta Hot-Expert RAM Pool** with dedicated `F_NOCACHE` cold bypass so macOS stays responsive without swap thrashing.
+  - Turn an older 16 GB Mac into a silent home Wi-Fi AI server with `tarkh --lan --no-open`.
 
 ### Windows (`x86_64`, Native Rust)
 Build with MSVC Rust (`rustup`) — zero external crates required:

@@ -7794,7 +7794,7 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 /// Multi-path auto-discovery for `quanta_core` in strict priority order:
-/// 1. Sibling of current executable (`quanta_core`, `quanta_core-linux-<arch>`, `quanta_core-linux-x86_64`, `quanta_core.exe`)
+/// 1. Sibling of current executable (`quanta_core`, OS/arch-specific sibling such as `quanta_core-macos-universal` / `quanta_core-macos-x86_64` / `quanta_core-macos-arm64` / `quanta_core-linux-<arch>`, `quanta_core.exe`)
 /// 2. `./quanta_core/quanta_core`
 /// 3. `$HOME/.local/bin/quanta_core`
 /// 4. `/usr/local/bin/quanta_core`
@@ -7812,10 +7812,23 @@ fn discover_quanta_bin_path(
     // 1. Sibling of current executable
     if let Some(exe_dir) = exe_path.and_then(|p| p.parent()).filter(|d| !d.as_os_str().is_empty()) {
         candidates.push(exe_dir.join("quanta_core"));
-        let arch_name = format!("quanta_core-linux-{}", env::consts::ARCH);
-        candidates.push(exe_dir.join(&arch_name));
-        if arch_name != "quanta_core-linux-x86_64" {
-            candidates.push(exe_dir.join("quanta_core-linux-x86_64"));
+        if cfg!(target_os = "macos") {
+            candidates.push(exe_dir.join("quanta_core-macos-universal"));
+            if cfg!(target_arch = "aarch64") {
+                candidates.push(exe_dir.join("quanta_core-macos-arm64"));
+                candidates.push(exe_dir.join("quanta_core-macos-aarch64"));
+            } else if cfg!(target_arch = "x86_64") {
+                candidates.push(exe_dir.join("quanta_core-macos-x86_64"));
+                candidates.push(exe_dir.join("quanta_core-macos-x86_64-legacy"));
+            } else {
+                candidates.push(exe_dir.join(format!("quanta_core-macos-{}", env::consts::ARCH)));
+            }
+        } else {
+            let arch_name = format!("quanta_core-linux-{}", env::consts::ARCH);
+            candidates.push(exe_dir.join(&arch_name));
+            if arch_name != "quanta_core-linux-x86_64" {
+                candidates.push(exe_dir.join("quanta_core-linux-x86_64"));
+            }
         }
         candidates.push(exe_dir.join("quanta_core.exe"));
     }
@@ -10000,7 +10013,17 @@ mod tests {
 
         let exe_path = exe_dir.join("tarkh-desktop");
         let p1_sibling = exe_dir.join("quanta_core");
-        let p1_arch = exe_dir.join(format!("quanta_core-linux-{}", env::consts::ARCH));
+        let p1_arch = if cfg!(target_os = "macos") {
+            exe_dir.join(if cfg!(target_arch = "aarch64") {
+                "quanta_core-macos-arm64"
+            } else if cfg!(target_arch = "x86_64") {
+                "quanta_core-macos-x86_64"
+            } else {
+                "quanta_core-macos-universal"
+            })
+        } else {
+            exe_dir.join(format!("quanta_core-linux-{}", env::consts::ARCH))
+        };
         let p1_exe = exe_dir.join("quanta_core.exe");
         let p2_cwd = cwd_qc_dir.join("quanta_core");
         let p3_home = home_local_bin.join("quanta_core");

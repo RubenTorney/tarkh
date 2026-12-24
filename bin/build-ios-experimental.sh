@@ -1,26 +1,39 @@
 #!/usr/bin/env bash
-# Tarkh-Turbo v17.4 Apple Silicon (iOS arm64 + iOS Simulator arm64 + macOS arm64) build script for quanta_core.
-# Must be run on macOS with Xcode Command Line Tools installed (or GitHub Actions macos-15).
+# Tarkh Apple Universal Build Script (iOS arm64 + iOS Simulator arm64 + macOS Universal arm64/x86_64 + Legacy Intel x86_64).
+# Must be run on macOS with Xcode Command Line Tools installed (or GitHub Actions macos-latest).
 # Produces:
-#   - build/apple/QuantaCore.xcframework (iphoneos + iphonesimulator + macosx static C-ABI libs)
-#   - build/apple/macosx/libquanta_core.dylib (for macOS Dart FFI dynamic loading)
-#   - build/apple/macosx/quanta_core (native macOS Apple Silicon CLI/HTTP server)
-#   - build/apple/macosx/test_kernels (native Apple Silicon kernel + TARKH-VQ 0-ULP unit test suite)
-#   - build/apple/macosx/test_tarkh_fmt (full TARKH-VQ v1 Gates 1-4 conformance & 0-ULP suite)
+#   - build/apple/QuantaCore.xcframework (iphoneos arm64 + iphonesimulator arm64 + macosx universal arm64/x86_64)
+#   - build/apple/macosx/libquanta_core.dylib (Universal arm64 + x86_64 AVX2, macOS 11.0+ for Dart FFI)
+#   - build/apple/macosx/quanta_core (Universal arm64 + x86_64 AVX2 CLI/HTTP server, macOS 11.0+)
+#   - build/apple/macosx/quanta_core-macos-arm64 (Apple Silicon M1-M4, macOS 11.0+)
+#   - build/apple/macosx/quanta_core-macos-x86_64 (Intel Macs 2013-2020 AVX2+FMA+F16C, macOS 11.0+)
+#   - build/apple/macosx/quanta_core-macos-x86_64-legacy (Older pre-2013 Intel Macs SSE4.2, macOS 10.15+)
+#   - build/apple/macosx/quanta_core-macos-universal (Universal arm64 + x86_64 AVX2, macOS 11.0+)
+#   - build/apple/macosx/test_kernels, test_tarkh_fmt, test_tarkh_hbcq, test_sam_drafter (arm64 + x86_64)
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR="${ROOT_DIR}/build/apple"
 HDR_DIR="${OUT_DIR}/include"
 
+MACOS_MIN_UNIVERSAL="${TARKH_MACOS_MIN_VERSION:-11.0}"
+MACOS_MIN_LEGACY="${TARKH_MACOS_MIN_LEGACY:-10.15}"
+
 if [[ "$(uname -s)" != "Darwin" ]]; then
-  echo "ERROR: Apple arm64 builds require macOS + Xcode SDK (xcrun --sdk iphoneos/iphonesimulator/macosx)."
-  echo "Run this on macOS or trigger .github/workflows/apple-build.yml on GitHub Actions macos-15."
+  echo "ERROR: Apple builds require macOS + Xcode SDK (xcrun --sdk iphoneos/iphonesimulator/macosx)."
+  echo "Run this on macOS or trigger .github/workflows/apple-build.yml on GitHub Actions macos-latest."
   exit 1
 fi
 
 rm -rf "${OUT_DIR}"
-mkdir -p "${OUT_DIR}/iphoneos" "${OUT_DIR}/iphonesimulator" "${OUT_DIR}/macosx" "${HDR_DIR}"
+mkdir -p \
+  "${OUT_DIR}/iphoneos" \
+  "${OUT_DIR}/iphonesimulator" \
+  "${OUT_DIR}/macosx" \
+  "${OUT_DIR}/macosx-arm64" \
+  "${OUT_DIR}/macosx-x86_64" \
+  "${OUT_DIR}/macosx-x86_64-legacy" \
+  "${HDR_DIR}"
 cp "${ROOT_DIR}/quanta_core/quanta_c_api.hpp" "${HDR_DIR}/quanta_c_api.h"
 
 COMMON_FLAGS=(
@@ -32,84 +45,160 @@ COMMON_FLAGS=(
 
 compile_slice() {
   local sdk="$1"
-  local min_flag="$2"
-  local out_sub="$3"
+  local arch="$2"
+  local min_flag="$3"
+  local isa_flags="$4"
+  local out_sub="$5"
   local sdk_path clangxx
   sdk_path="$(xcrun --sdk "${sdk}" --show-sdk-path)"
   clangxx="$(xcrun --sdk "${sdk}" --find clang++)"
 
-  echo "[quanta_core/${sdk}] Compiling C-ABI static library (C++20 -O3 arm64 NEON+DotProd+FP16 TARKH-VQ v1)..."
+  echo "[quanta_core/${sdk}/${arch}] Compiling C-ABI static library (${min_flag} ${isa_flags})..."
+  # shellcheck disable=SC2086
   "${clangxx}" "${COMMON_FLAGS[@]}" \
-    -arch arm64 -isysroot "${sdk_path}" "${min_flag}" \
-    -march=armv8.2-a+dotprod+fp16 \
+    -arch "${arch}" -isysroot "${sdk_path}" "${min_flag}" \
+    ${isa_flags} \
     -c "${ROOT_DIR}/quanta_core/quanta_c_api.cpp" \
     -o "${OUT_DIR}/${out_sub}/quanta_c_api.o"
 
   ar rcs "${OUT_DIR}/${out_sub}/libquanta_core.a" "${OUT_DIR}/${out_sub}/quanta_c_api.o"
   rm -f "${OUT_DIR}/${out_sub}/quanta_c_api.o"
-  echo "[quanta_core/${sdk}] Built ${OUT_DIR}/${out_sub}/libquanta_core.a ($(du -h "${OUT_DIR}/${out_sub}/libquanta_core.a" | awk '{print $1}'))"
+  echo "[quanta_core/${sdk}/${arch}] Built ${OUT_DIR}/${out_sub}/libquanta_core.a ($(du -h "${OUT_DIR}/${out_sub}/libquanta_core.a" | awk '{print $1}'))"
 }
 
-compile_slice "iphoneos"        "-miphoneos-version-min=16.0"       "iphoneos"
-compile_slice "iphonesimulator" "-mios-simulator-version-min=16.0"  "iphonesimulator"
-compile_slice "macosx"          "-mmacosx-version-min=14.0"         "macosx"
+# 1. iOS & iOS Simulator (arm64)
+compile_slice "iphoneos"        "arm64"  "-miphoneos-version-min=16.0"               "-march=armv8.2-a+dotprod+fp16" "iphoneos"
+compile_slice "iphonesimulator" "arm64"  "-mios-simulator-version-min=16.0"          "-march=armv8.2-a+dotprod+fp16" "iphonesimulator"
 
-# Build macOS dylib (for Dart FFI DynamicLibrary.open on macOS), native CLI, and kernel + TARKH-VQ 0-ULP tests
+# 2. macOS Universal static slices (Apple Silicon arm64 + Intel 2013-2020 x86_64 AVX2+FMA+F16C)
+compile_slice "macosx"          "arm64"  "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" "-march=armv8.2-a+dotprod+fp16" "macosx-arm64"
+compile_slice "macosx"          "x86_64" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" "-mavx2 -mfma -mf16c"           "macosx-x86_64"
+
+echo "[quanta_core/macosx] Creating Universal static library (arm64 + x86_64 AVX2)..."
+lipo -create \
+  "${OUT_DIR}/macosx-arm64/libquanta_core.a" \
+  "${OUT_DIR}/macosx-x86_64/libquanta_core.a" \
+  -output "${OUT_DIR}/macosx/libquanta_core.a"
+lipo -info "${OUT_DIR}/macosx/libquanta_core.a"
+
 MAC_SDK="$(xcrun --sdk macosx --show-sdk-path)"
 MAC_CXX="$(xcrun --sdk macosx --find clang++)"
+MAC_CC="$(xcrun --sdk macosx --find clang)"
 
-echo "[quanta_core/macosx] Linking libquanta_core.dylib..."
+# 3. macOS dylib (arm64 + x86_64 AVX2 -> Universal libquanta_core.dylib for Dart FFI, macOS 11.0+)
+echo "[quanta_core/macosx] Linking arm64 & x86_64 libquanta_core.dylib..."
 "${MAC_CXX}" "${COMMON_FLAGS[@]}" \
-  -arch arm64 -isysroot "${MAC_SDK}" -mmacosx-version-min=14.0 \
+  -arch arm64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" \
   -march=armv8.2-a+dotprod+fp16 \
   -dynamiclib -install_name "@rpath/libquanta_core.dylib" \
   "${ROOT_DIR}/quanta_core/quanta_c_api.cpp" \
-  -o "${OUT_DIR}/macosx/libquanta_core.dylib"
+  -o "${OUT_DIR}/macosx-arm64/libquanta_core.dylib"
 
-echo "[quanta_core/macosx] Building native Apple Silicon CLI, test_kernels & test_tarkh_fmt..."
+"${MAC_CXX}" "${COMMON_FLAGS[@]}" \
+  -arch x86_64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" \
+  -mavx2 -mfma -mf16c \
+  -dynamiclib -install_name "@rpath/libquanta_core.dylib" \
+  "${ROOT_DIR}/quanta_core/quanta_c_api.cpp" \
+  -o "${OUT_DIR}/macosx-x86_64/libquanta_core.dylib"
+
+lipo -create \
+  "${OUT_DIR}/macosx-arm64/libquanta_core.dylib" \
+  "${OUT_DIR}/macosx-x86_64/libquanta_core.dylib" \
+  -output "${OUT_DIR}/macosx/libquanta_core.dylib"
+lipo -info "${OUT_DIR}/macosx/libquanta_core.dylib"
+
+# Also build portable SSE4.2 dylib for pre-2013 Intel Macs (no AVX2)
+"${MAC_CXX}" "${COMMON_FLAGS[@]}" \
+  -arch x86_64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_LEGACY}" \
+  -mno-avx2 -mno-avx -mno-fma -msse4.2 \
+  -dynamiclib -install_name "@rpath/libquanta_core.dylib" \
+  "${ROOT_DIR}/quanta_core/quanta_c_api.cpp" \
+  -o "${OUT_DIR}/macosx-x86_64-legacy/libquanta_core.dylib"
+
+# 4. macOS native CLI binaries: arm64, x86_64 (AVX2 2013-2020), x86_64-legacy (SSE4.2 pre-2013), Universal
+echo "[quanta_core/macosx] Building arm64, x86_64 (AVX2), x86_64-legacy (SSE4.2), and Universal CLI..."
 "${MAC_CXX}" -std=c++20 -O3 -ffast-math -fno-finite-math-only -Wall -Wextra \
-  -arch arm64 -isysroot "${MAC_SDK}" -mmacosx-version-min=14.0 \
+  -arch arm64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" \
   -march=armv8.2-a+dotprod+fp16 \
   "${ROOT_DIR}/quanta_core/main.cpp" \
-  -o "${OUT_DIR}/macosx/quanta_core"
+  -o "${OUT_DIR}/macosx/quanta_core-macos-arm64"
 
-"${MAC_CXX}" -std=c++20 -O3 -fno-fast-math -Wall -Wextra \
-  -arch arm64 -isysroot "${MAC_SDK}" -mmacosx-version-min=14.0 \
-  -march=armv8.2-a+dotprod+fp16 \
-  "${ROOT_DIR}/quanta_core/test_kernels.cpp" \
-  -o "${OUT_DIR}/macosx/test_kernels"
+"${MAC_CXX}" -std=c++20 -O3 -ffast-math -fno-finite-math-only -Wall -Wextra \
+  -arch x86_64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" \
+  -mavx2 -mfma -mf16c \
+  "${ROOT_DIR}/quanta_core/main.cpp" \
+  -o "${OUT_DIR}/macosx/quanta_core-macos-x86_64"
 
-"${MAC_CXX}" -std=c++20 -O3 -fno-fast-math -Wall -Wextra \
-  -arch arm64 -isysroot "${MAC_SDK}" -mmacosx-version-min=14.0 \
-  -march=armv8.2-a+dotprod+fp16 \
-  "${ROOT_DIR}/quanta_core/test_tarkh_fmt.cpp" \
-  -o "${OUT_DIR}/macosx/test_tarkh_fmt"
+"${MAC_CXX}" -std=c++20 -O3 -ffast-math -fno-finite-math-only -Wall -Wextra \
+  -arch x86_64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_LEGACY}" \
+  -mno-avx2 -mno-avx -mno-fma -msse4.2 \
+  "${ROOT_DIR}/quanta_core/main.cpp" \
+  -o "${OUT_DIR}/macosx/quanta_core-macos-x86_64-legacy"
 
-"${MAC_CXX}" -std=c++20 -O3 -fno-fast-math -Wall -Wextra \
-  -arch arm64 -isysroot "${MAC_SDK}" -mmacosx-version-min=14.0 \
-  -march=armv8.2-a+dotprod+fp16 \
-  "${ROOT_DIR}/quanta_core/test_tarkh_hbcq.cpp" \
-  -o "${OUT_DIR}/macosx/test_tarkh_hbcq"
+lipo -create \
+  "${OUT_DIR}/macosx/quanta_core-macos-arm64" \
+  "${OUT_DIR}/macosx/quanta_core-macos-x86_64" \
+  -output "${OUT_DIR}/macosx/quanta_core-macos-universal"
+cp "${OUT_DIR}/macosx/quanta_core-macos-universal" "${OUT_DIR}/macosx/quanta_core"
+lipo -info "${OUT_DIR}/macosx/quanta_core-macos-universal"
 
-"${MAC_CXX}" -std=c++20 -O3 -fno-fast-math -Wall -Wextra \
-  -arch arm64 -isysroot "${MAC_SDK}" -mmacosx-version-min=14.0 \
-  -march=armv8.2-a+dotprod+fp16 \
-  "${ROOT_DIR}/quanta_core/test_sam_drafter.cpp" \
-  -o "${OUT_DIR}/macosx/test_sam_drafter"
+# 5. Build unit tests for BOTH arm64 and x86_64 (AVX2 + Legacy SSE4.2 compile gate)
+build_mac_tests() {
+  local arch="$1"
+  local min_ver="$2"
+  local isa_flags="$3"
+  local sub="$4"
+  echo "[quanta_core/macosx/${sub}] Building unit test suite (${arch}, min ${min_ver}, ${isa_flags})..."
+  for t in test_kernels test_tarkh_fmt test_tarkh_hbcq test_sam_drafter; do
+    # shellcheck disable=SC2086
+    "${MAC_CXX}" -std=c++20 -O3 -fno-fast-math -Wall -Wextra \
+      -arch "${arch}" -isysroot "${MAC_SDK}" "-mmacosx-version-min=${min_ver}" \
+      ${isa_flags} \
+      "${ROOT_DIR}/quanta_core/${t}.cpp" \
+      -o "${OUT_DIR}/${sub}/${t}"
+  done
+}
 
-echo "[quanta_core/macosx] Running native Apple Silicon test_kernels (incl. TARKH-VQ 0-ULP parity)..."
-"${OUT_DIR}/macosx/test_kernels"
+build_mac_tests "arm64"  "${MACOS_MIN_UNIVERSAL}" "-march=armv8.2-a+dotprod+fp16" "macosx-arm64"
+build_mac_tests "x86_64" "${MACOS_MIN_UNIVERSAL}" "-mavx2 -mfma -mf16c"           "macosx-x86_64"
+build_mac_tests "x86_64" "${MACOS_MIN_LEGACY}"    "-mno-avx2 -mno-avx -mno-fma -msse4.2" "macosx-x86_64-legacy"
 
-echo "[quanta_core/macosx] Running native Apple Silicon test_tarkh_fmt (TARKH-VQ v1 Gates 1-4 0-ULP)..."
-"${OUT_DIR}/macosx/test_tarkh_fmt"
+HOST_ARCH="$(uname -m)"
+if [[ "${HOST_ARCH}" == "arm64" ]]; then
+  echo "[quanta_core/macosx] Running native Apple Silicon (arm64) unit tests..."
+  "${OUT_DIR}/macosx-arm64/test_kernels"
+  "${OUT_DIR}/macosx-arm64/test_tarkh_fmt"
+  "${OUT_DIR}/macosx-arm64/test_tarkh_hbcq"
+  "${OUT_DIR}/macosx-arm64/test_sam_drafter"
 
-echo "[quanta_core/macosx] Running native Apple Silicon test_tarkh_hbcq (TARKH002 Pure-Binary 0-ULP)..."
-"${OUT_DIR}/macosx/test_tarkh_hbcq"
+  if arch -x86_64 /usr/bin/true 2>/dev/null; then
+    echo "[quanta_core/macosx] Running Intel x86_64 (AVX2 + SSE4.2 legacy) unit tests under Rosetta 2..."
+    arch -x86_64 "${OUT_DIR}/macosx-x86_64/test_kernels"
+    arch -x86_64 "${OUT_DIR}/macosx-x86_64/test_tarkh_fmt"
+    arch -x86_64 "${OUT_DIR}/macosx-x86_64/test_tarkh_hbcq"
+    arch -x86_64 "${OUT_DIR}/macosx-x86_64/test_sam_drafter"
+    arch -x86_64 "${OUT_DIR}/macosx-x86_64-legacy/test_kernels"
+    arch -x86_64 "${OUT_DIR}/macosx-x86_64-legacy/test_tarkh_fmt"
+    arch -x86_64 "${OUT_DIR}/macosx-x86_64-legacy/test_tarkh_hbcq"
+    arch -x86_64 "${OUT_DIR}/macosx-x86_64-legacy/test_sam_drafter"
+  else
+    echo "[quanta_core/macosx] Rosetta 2 not installed on runner; x86_64 AVX2 & legacy SSE4.2 slices verified by cross-compilation."
+  fi
+else
+  echo "[quanta_core/macosx] Running native Intel (x86_64) unit tests..."
+  if sysctl -n hw.optional.avx2_0 2>/dev/null | grep -q '^1$'; then
+    "${OUT_DIR}/macosx-x86_64/test_kernels"
+    "${OUT_DIR}/macosx-x86_64/test_tarkh_fmt"
+    "${OUT_DIR}/macosx-x86_64/test_tarkh_hbcq"
+    "${OUT_DIR}/macosx-x86_64/test_sam_drafter"
+  fi
+  "${OUT_DIR}/macosx-x86_64-legacy/test_kernels"
+  "${OUT_DIR}/macosx-x86_64-legacy/test_tarkh_fmt"
+  "${OUT_DIR}/macosx-x86_64-legacy/test_tarkh_hbcq"
+  "${OUT_DIR}/macosx-x86_64-legacy/test_sam_drafter"
+fi
 
-echo "[quanta_core/macosx] Running native Apple Silicon test_sam_drafter (Suffix Automaton exact parity)..."
-"${OUT_DIR}/macosx/test_sam_drafter"
-
-echo "[quanta_core/macosx] Verifying C-ABI static link & Tarkh-Turbo v17.4 struct smoke test..."
+echo "[quanta_core/macosx] Verifying C-ABI static link & struct smoke test (arm64 + x86_64)..."
 cat > "${OUT_DIR}/macosx/c_api_smoke.c" <<'EOF'
 #include "quanta_c_api.h"
 #include <stdio.h>
@@ -131,21 +220,40 @@ int main(void) {
     return quanta_server_is_running() == 0 ? 0 : 1;
 }
 EOF
-"$(xcrun --sdk macosx --find clang)" -std=c11 -Wall -Wextra \
-  -arch arm64 -isysroot "${MAC_SDK}" -mmacosx-version-min=14.0 \
+"${MAC_CC}" -std=c11 -Wall -Wextra \
+  -arch arm64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" \
   -I"${HDR_DIR}" \
   "${OUT_DIR}/macosx/c_api_smoke.c" \
   "${OUT_DIR}/macosx/libquanta_core.a" -lc++ \
-  -o "${OUT_DIR}/macosx/c_api_smoke"
-"${OUT_DIR}/macosx/c_api_smoke"
-rm -f "${OUT_DIR}/macosx/c_api_smoke.c" "${OUT_DIR}/macosx/c_api_smoke"
+  -o "${OUT_DIR}/macosx/c_api_smoke_arm64"
+"${MAC_CC}" -std=c11 -Wall -Wextra \
+  -arch x86_64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" \
+  -I"${HDR_DIR}" \
+  "${OUT_DIR}/macosx/c_api_smoke.c" \
+  "${OUT_DIR}/macosx/libquanta_core.a" -lc++ \
+  -o "${OUT_DIR}/macosx/c_api_smoke_x86_64"
+if [[ "${HOST_ARCH}" == "arm64" ]]; then
+  "${OUT_DIR}/macosx/c_api_smoke_arm64"
+  if arch -x86_64 /usr/bin/true 2>/dev/null; then
+    arch -x86_64 "${OUT_DIR}/macosx/c_api_smoke_x86_64"
+  fi
+else
+  "${OUT_DIR}/macosx/c_api_smoke_x86_64"
+fi
+rm -f "${OUT_DIR}/macosx/c_api_smoke.c" "${OUT_DIR}/macosx/c_api_smoke_arm64" "${OUT_DIR}/macosx/c_api_smoke_x86_64"
 
-echo "[quanta_core/xcframework] Packaging QuantaCore.xcframework..."
+echo "[quanta_core/xcframework] Packaging QuantaCore.xcframework (iOS arm64 + Sim arm64 + macOS Universal)..."
 xcodebuild -create-xcframework \
   -library "${OUT_DIR}/iphoneos/libquanta_core.a"        -headers "${HDR_DIR}" \
   -library "${OUT_DIR}/iphonesimulator/libquanta_core.a" -headers "${HDR_DIR}" \
   -library "${OUT_DIR}/macosx/libquanta_core.a"          -headers "${HDR_DIR}" \
   -output "${OUT_DIR}/QuantaCore.xcframework"
 
-echo "=== APPLE BUILD COMPLETE ==="
-ls -lh "${OUT_DIR}/QuantaCore.xcframework" "${OUT_DIR}/macosx/quanta_core" "${OUT_DIR}/macosx/libquanta_core.dylib"
+echo "=== APPLE UNIVERSAL BUILD COMPLETE ==="
+ls -lh \
+  "${OUT_DIR}/QuantaCore.xcframework" \
+  "${OUT_DIR}/macosx/quanta_core-macos-arm64" \
+  "${OUT_DIR}/macosx/quanta_core-macos-x86_64" \
+  "${OUT_DIR}/macosx/quanta_core-macos-x86_64-legacy" \
+  "${OUT_DIR}/macosx/quanta_core-macos-universal" \
+  "${OUT_DIR}/macosx/libquanta_core.dylib"

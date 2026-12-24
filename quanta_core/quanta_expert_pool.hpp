@@ -80,8 +80,10 @@ inline QuantaPoolMemInfo read_quanta_pool_mem_info() noexcept {
                             reinterpret_cast<host_info64_t>(&vm_stat), &cnt) == KERN_SUCCESS) {
         const uint64_t pages = static_cast<uint64_t>(vm_stat.free_count) +
                                static_cast<uint64_t>(vm_stat.inactive_count) +
-                               static_cast<uint64_t>(vm_stat.purgeable_count);
-        info.safe_usable_bytes = pages * static_cast<uint64_t>(pg_sz);
+                               static_cast<uint64_t>(vm_stat.purgeable_count) +
+                               static_cast<uint64_t>(vm_stat.speculative_count);
+        const uint64_t avail_b = pages * static_cast<uint64_t>(pg_sz);
+        info.safe_usable_bytes = (info.total_bytes > 0) ? std::min(info.total_bytes, avail_b) : avail_b;
     }
     info.safety_floor_bytes = 1350ULL << 20;
 #endif

@@ -150,10 +150,17 @@ _NativeBindings? _bindings() {
     return _cached;
   } catch (_) {
     if (Platform.isMacOS) {
-      for (final candidate in const [
-        'libquanta_core.dylib',
+      final macCandidates = <String>[];
+      try {
+        final exeDir = File(Platform.resolvedExecutable).parent;
+        final bundleFw = '${exeDir.parent.path}/Frameworks/libquanta_core.dylib';
+        macCandidates.add(bundleFw);
+      } catch (_) {}
+      macCandidates.addAll(const [
         '@rpath/libquanta_core.dylib',
-      ]) {
+        'libquanta_core.dylib',
+      ]);
+      for (final candidate in macCandidates) {
         try {
           _cached = _NativeBindings(DynamicLibrary.open(candidate), proc);
           return _cached;
