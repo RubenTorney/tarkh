@@ -699,6 +699,7 @@ class _TierTestNativeEngine extends NativeEngine {
     required int prefillThreads,
     required KvCacheFormat kvCacheFormat,
     bool useGpuPrefill = false,
+    bool useVkDecode = false,
     bool longContextTurbo = false,
     String codecSpec = 'full',
     int ramReserveGib = -1,

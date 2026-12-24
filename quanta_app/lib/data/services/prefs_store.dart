@@ -27,6 +27,7 @@ class PrefsStore {
   static const _kThreads = 'quanta.threads';
   static const _kPrefillThreads = 'quanta.prefillThreads';
   static const _kGpuPrefill = 'quanta.useGpuPrefill';
+  static const _kVkDecode = 'quanta.useVkDecode';
   static const _kLongContextTurbo = 'quanta.longContextTurbo';
   static const _kCodecSpec = 'quanta.codecSpec';
   static const _kRamReserveGib = 'quanta.ramReserveGib';
@@ -80,9 +81,10 @@ class PrefsStore {
           (NativeEngine.isAndroid && !prefs.containsKey(_kHost)),
       endpoint: prefs.getString(_kEndpoint) ?? '',
       contextSize: (prefs.getInt(_kContext) ?? 4096).clamp(512, 262144),
-      threads: (prefs.getInt(_kThreads) ?? 4).clamp(1, 16),
+      threads: (prefs.getInt(_kThreads) ?? 0).clamp(0, 16),
       prefillThreads: (prefs.getInt(_kPrefillThreads) ?? 0).clamp(0, 16),
       useGpuPrefill: prefs.getBool(_kGpuPrefill) ?? false,
+      useVkDecode: prefs.getBool(_kVkDecode) ?? false,
       longContextTurbo: prefs.getBool(_kLongContextTurbo) ?? false,
       codecSpec: prefs.getString(_kCodecSpec) ?? 'full',
       ramReserveGib: (prefs.getInt(_kRamReserveGib) ?? -1).clamp(-1, 12),
@@ -150,6 +152,7 @@ class PrefsStore {
     await prefs.setInt(_kThreads, settings.threads);
     await prefs.setInt(_kPrefillThreads, settings.prefillThreads);
     await prefs.setBool(_kGpuPrefill, settings.useGpuPrefill);
+    await prefs.setBool(_kVkDecode, settings.useVkDecode);
     await prefs.setBool(_kLongContextTurbo, settings.longContextTurbo);
     await prefs.setString(_kCodecSpec, settings.codecSpec);
     await prefs.setInt(_kRamReserveGib, settings.ramReserveGib);

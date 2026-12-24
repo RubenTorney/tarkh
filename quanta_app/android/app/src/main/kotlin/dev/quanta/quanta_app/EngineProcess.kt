@@ -214,6 +214,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         gpuCapPercent: Int = 80,
         adaptiveSpeculative: Boolean = true,
         adaptiveThermal: Boolean = true,
+        useVkDecode: Boolean = false,
     ): Map<String, Any?> {
         check(available) { strings.text("The embedded engine is unavailable for this device architecture.", "Le moteur embarqué est indisponible pour l’architecture de cet appareil.") }
         stop()
@@ -261,7 +262,8 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             ?: ((allowed?.size ?: Runtime.getRuntime().availableProcessors()) - 1).coerceAtLeast(1)
         val workerLimit = if (isInkling || isQwen4 || isMiniCpm5 || isNanbeige) fastCount else Int.MAX_VALUE
         val ecoThreads = 4.coerceAtMost(workerLimit)
-        val rawDecodeThreads = threads.coerceAtMost(workerLimit)
+        val requestedDecodeThreads = if (threads <= 0) 4 else threads
+        val rawDecodeThreads = requestedDecodeThreads.coerceAtMost(workerLimit)
         val decodeThreads = if (hasFastCoolEco) {
             ecoThreads
         } else {
@@ -269,7 +271,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 .coerceIn(if (rawDecodeThreads >= 2) 2 else 1, workerLimit)
         }
         val batchThreads = if (prefillThreads > 0) prefillThreads else
-            (threads * 2).coerceAtMost(fastCount)
+            (requestedDecodeThreads * 2).coerceAtMost(fastCount)
         val effectiveBatchThreads = if (hasFastCoolEco) {
             ecoThreads
         } else {
@@ -277,6 +279,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 .coerceIn(decodeThreads, workerLimit)
         }
         val effectiveGpuPrefill = useGpuPrefill && clampedGpuCap > 0
+        val effectiveVkDecode = useVkDecode && clampedGpuCap > 0
         val cache = when (cacheFormat) {
             "f16" -> "f16"
             "q4" -> "q4_0"
@@ -390,7 +393,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val safeCodec = codecSpec.lowercase().filter { it in 'a'..'z' || it == ',' }
             .split(',').filter { it.isNotEmpty() }.joinToString(",").ifEmpty { "full" }
         val cacheScope = PromptCache.digest(buildString {
-            append("v7:$effectiveContextSize:$cache:gpu=$useGpuPrefill:turbo=$longContextTurbo:spill=$enableKvSpill:codec=$safeCodec:ram=$ramReserveGib:${binary.name}:${binary.length()}:${binary.lastModified()}\n")
+            append("v7:$effectiveContextSize:$cache:gpu=$useGpuPrefill:vk=$effectiveVkDecode:turbo=$longContextTurbo:spill=$enableKvSpill:codec=$safeCodec:ram=$ramReserveGib:${binary.name}:${binary.length()}:${binary.lastModified()}\n")
             if (isInkling) append("k7:repack=0:b=64:ub=32\n")
             for (entry in listOfNotNull(model, effectiveProjector)) {
                 append(entry.id).append('\n')
@@ -690,7 +693,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     ),
                 )
         } else null
-        val rawQuantaThreads = if (threads <= 0 || threads == 4) fastCount else rawDecodeThreads
+        val rawQuantaThreads = if (threads <= 0) fastCount else rawDecodeThreads
         val quantaThreads = if (hasFastCoolEco) {
             ecoThreads
         } else {
@@ -936,6 +939,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 }
                 if (!isTarkh && effectiveGpuPrefill) {
                     add("--adreno-prefill")
+                }
+                if (isTarkh && effectiveVkDecode) {
+                    add("--vk-decode")
                 }
                 if (!isTarkh && (cache == "q4_0" || longContextTurbo)) {
                     add("--kv-cold-q4")
