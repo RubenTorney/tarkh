@@ -66,13 +66,53 @@ compile_slice() {
   echo "[quanta_core/${sdk}/${arch}] Built ${OUT_DIR}/${out_sub}/libquanta_core.a ($(du -h "${OUT_DIR}/${out_sub}/libquanta_core.a" | awk '{print $1}'))"
 }
 
-# 1. iOS & iOS Simulator (arm64)
-compile_slice "iphoneos"        "arm64"  "-miphoneos-version-min=16.0"               "-march=armv8.2-a+dotprod+fp16" "iphoneos"
-compile_slice "iphonesimulator" "arm64"  "-mios-simulator-version-min=16.0"          "-march=armv8.2-a+dotprod+fp16" "iphonesimulator"
+NJOBS="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+if [[ "${NJOBS}" -lt 1 ]]; then NJOBS=1; fi
+echo "[quanta_core/apple] Parallel compile jobs: ${NJOBS} (host $(uname -m))"
 
-# 2. macOS Universal static slices (Apple Silicon arm64 + Intel 2013-2020 x86_64 AVX2+FMA+F16C)
-compile_slice "macosx"          "arm64"  "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" "-march=armv8.2-a+dotprod+fp16" "macosx-arm64"
-compile_slice "macosx"          "x86_64" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" "-mavx2 -mfma -mf16c"           "macosx-x86_64"
+# Strict parallel job launcher (macOS Bash 3.2 + set -u safe; propagates any non-zero exit)
+PIDS=()
+run_bg() {
+  while [[ "${#PIDS[@]}" -ge "${NJOBS}" ]]; do
+    local next_pids=()
+    local reaped=0
+    for pid in ${PIDS[@]+"${PIDS[@]}"}; do
+      if kill -0 "${pid}" 2>/dev/null; then
+        next_pids+=("${pid}")
+      else
+        wait "${pid}"
+        reaped=1
+      fi
+    done
+    PIDS=(${next_pids[@]+"${next_pids[@]}"})
+    if [[ "${reaped}" -eq 0 ]]; then
+      sleep 0.2
+    fi
+  done
+  "$@" &
+  PIDS+=("$!")
+}
+
+wait_all_bg() {
+  local rc=0
+  for pid in ${PIDS[@]+"${PIDS[@]}"}; do
+    if ! wait "${pid}"; then
+      rc=1
+    fi
+  done
+  PIDS=()
+  if [[ "${rc}" -ne 0 ]]; then
+    echo "ERROR: One or more parallel Apple build tasks failed." >&2
+    exit "${rc}"
+  fi
+}
+
+# 1 & 2. Compile iOS arm64, iOS Simulator arm64, and macOS Universal static slices in parallel
+run_bg compile_slice "iphoneos"        "arm64"  "-miphoneos-version-min=16.0"               "-march=armv8.2-a+dotprod+fp16" "iphoneos"
+run_bg compile_slice "iphonesimulator" "arm64"  "-mios-simulator-version-min=16.0"          "-march=armv8.2-a+dotprod+fp16" "iphonesimulator"
+run_bg compile_slice "macosx"          "arm64"  "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" "-march=armv8.2-a+dotprod+fp16" "macosx-arm64"
+run_bg compile_slice "macosx"          "x86_64" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" "-mavx2 -mfma -mf16c"           "macosx-x86_64"
+wait_all_bg
 
 echo "[quanta_core/macosx] Creating Universal static library (arm64 + x86_64 AVX2)..."
 lipo -create \
@@ -85,55 +125,53 @@ MAC_SDK="$(xcrun --sdk macosx --show-sdk-path)"
 MAC_CXX="$(xcrun --sdk macosx --find clang++)"
 MAC_CC="$(xcrun --sdk macosx --find clang)"
 
-# 3. macOS dylib (arm64 + x86_64 AVX2 -> Universal libquanta_core.dylib for Dart FFI, macOS 11.0+)
-echo "[quanta_core/macosx] Linking arm64 & x86_64 libquanta_core.dylib..."
-"${MAC_CXX}" "${COMMON_FLAGS[@]}" \
+# 3 & 4. macOS dylibs + native CLI binaries in parallel (arm64, x86_64 AVX2, x86_64-legacy SSE4.2)
+echo "[quanta_core/macosx] Building dylibs and CLI slices in parallel (NJOBS=${NJOBS})..."
+run_bg "${MAC_CXX}" "${COMMON_FLAGS[@]}" \
   -arch arm64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" \
   -march=armv8.2-a+dotprod+fp16 \
   -dynamiclib -install_name "@rpath/libquanta_core.dylib" \
   "${ROOT_DIR}/quanta_core/quanta_c_api.cpp" \
   -o "${OUT_DIR}/macosx-arm64/libquanta_core.dylib"
 
-"${MAC_CXX}" "${COMMON_FLAGS[@]}" \
+run_bg "${MAC_CXX}" "${COMMON_FLAGS[@]}" \
   -arch x86_64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" \
   -mavx2 -mfma -mf16c \
   -dynamiclib -install_name "@rpath/libquanta_core.dylib" \
   "${ROOT_DIR}/quanta_core/quanta_c_api.cpp" \
   -o "${OUT_DIR}/macosx-x86_64/libquanta_core.dylib"
 
-lipo -create \
-  "${OUT_DIR}/macosx-arm64/libquanta_core.dylib" \
-  "${OUT_DIR}/macosx-x86_64/libquanta_core.dylib" \
-  -output "${OUT_DIR}/macosx/libquanta_core.dylib"
-lipo -info "${OUT_DIR}/macosx/libquanta_core.dylib"
-
-# Also build portable SSE4.2 dylib for pre-2013 Intel Macs (no AVX2)
-"${MAC_CXX}" "${COMMON_FLAGS[@]}" \
+run_bg "${MAC_CXX}" "${COMMON_FLAGS[@]}" \
   -arch x86_64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_LEGACY}" \
   -mno-avx2 -mno-avx -mno-fma -msse4.2 \
   -dynamiclib -install_name "@rpath/libquanta_core.dylib" \
   "${ROOT_DIR}/quanta_core/quanta_c_api.cpp" \
   -o "${OUT_DIR}/macosx-x86_64-legacy/libquanta_core.dylib"
 
-# 4. macOS native CLI binaries: arm64, x86_64 (AVX2 2013-2020), x86_64-legacy (SSE4.2 pre-2013), Universal
-echo "[quanta_core/macosx] Building arm64, x86_64 (AVX2), x86_64-legacy (SSE4.2), and Universal CLI..."
-"${MAC_CXX}" -std=c++20 -O3 -ffast-math -fno-finite-math-only -Wall -Wextra \
+run_bg "${MAC_CXX}" -std=c++20 -O3 -ffast-math -fno-finite-math-only -Wall -Wextra \
   -arch arm64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" \
   -march=armv8.2-a+dotprod+fp16 \
   "${ROOT_DIR}/quanta_core/main.cpp" \
   -o "${OUT_DIR}/macosx/quanta_core-macos-arm64"
 
-"${MAC_CXX}" -std=c++20 -O3 -ffast-math -fno-finite-math-only -Wall -Wextra \
+run_bg "${MAC_CXX}" -std=c++20 -O3 -ffast-math -fno-finite-math-only -Wall -Wextra \
   -arch x86_64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_UNIVERSAL}" \
   -mavx2 -mfma -mf16c \
   "${ROOT_DIR}/quanta_core/main.cpp" \
   -o "${OUT_DIR}/macosx/quanta_core-macos-x86_64"
 
-"${MAC_CXX}" -std=c++20 -O3 -ffast-math -fno-finite-math-only -Wall -Wextra \
+run_bg "${MAC_CXX}" -std=c++20 -O3 -ffast-math -fno-finite-math-only -Wall -Wextra \
   -arch x86_64 -isysroot "${MAC_SDK}" "-mmacosx-version-min=${MACOS_MIN_LEGACY}" \
   -mno-avx2 -mno-avx -mno-fma -msse4.2 \
   "${ROOT_DIR}/quanta_core/main.cpp" \
   -o "${OUT_DIR}/macosx/quanta_core-macos-x86_64-legacy"
+wait_all_bg
+
+lipo -create \
+  "${OUT_DIR}/macosx-arm64/libquanta_core.dylib" \
+  "${OUT_DIR}/macosx-x86_64/libquanta_core.dylib" \
+  -output "${OUT_DIR}/macosx/libquanta_core.dylib"
+lipo -info "${OUT_DIR}/macosx/libquanta_core.dylib"
 
 lipo -create \
   "${OUT_DIR}/macosx/quanta_core-macos-arm64" \
@@ -142,16 +180,16 @@ lipo -create \
 cp "${OUT_DIR}/macosx/quanta_core-macos-universal" "${OUT_DIR}/macosx/quanta_core"
 lipo -info "${OUT_DIR}/macosx/quanta_core-macos-universal"
 
-# 5. Build unit tests for BOTH arm64 and x86_64 (AVX2 + Legacy SSE4.2 compile gate)
+# 5. Build unit tests for BOTH arm64 and x86_64 (AVX2 + Legacy SSE4.2) in parallel
 build_mac_tests() {
   local arch="$1"
   local min_ver="$2"
   local isa_flags="$3"
   local sub="$4"
-  echo "[quanta_core/macosx/${sub}] Building unit test suite (${arch}, min ${min_ver}, ${isa_flags})..."
+  echo "[quanta_core/macosx/${sub}] Queuing unit test suite (${arch}, min ${min_ver}, ${isa_flags})..."
   for t in test_kernels test_tarkh_fmt test_tarkh_hbcq test_sam_drafter; do
     # shellcheck disable=SC2086
-    "${MAC_CXX}" -std=c++20 -O3 -fno-fast-math -Wall -Wextra \
+    run_bg "${MAC_CXX}" -std=c++20 -O3 -fno-fast-math -Wall -Wextra \
       -arch "${arch}" -isysroot "${MAC_SDK}" "-mmacosx-version-min=${min_ver}" \
       ${isa_flags} \
       "${ROOT_DIR}/quanta_core/${t}.cpp" \
@@ -162,6 +200,7 @@ build_mac_tests() {
 build_mac_tests "arm64"  "${MACOS_MIN_UNIVERSAL}" "-march=armv8.2-a+dotprod+fp16" "macosx-arm64"
 build_mac_tests "x86_64" "${MACOS_MIN_UNIVERSAL}" "-mavx2 -mfma -mf16c"           "macosx-x86_64"
 build_mac_tests "x86_64" "${MACOS_MIN_LEGACY}"    "-mno-avx2 -mno-avx -mno-fma -msse4.2" "macosx-x86_64-legacy"
+wait_all_bg
 
 HOST_ARCH="$(uname -m)"
 if [[ "${HOST_ARCH}" == "arm64" ]]; then

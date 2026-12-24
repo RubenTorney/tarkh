@@ -475,6 +475,7 @@ fn read_u64_file(path: &Path) -> Option<u64> {
     fs::read_to_string(path).ok()?.trim().parse::<u64>().ok()
 }
 
+#[allow(dead_code)]
 fn read_i64_file(path: &Path) -> Option<i64> {
     fs::read_to_string(path).ok()?.trim().parse::<i64>().ok()
 }
@@ -1369,6 +1370,7 @@ fn normalize_battery_temp_c(raw: f64) -> Option<f64> {
 }
 
 fn read_battery_info() -> BatteryInfo {
+    #[allow(unused_mut)]
     let mut info = BatteryInfo::default();
     #[cfg(target_os = "linux")]
     {

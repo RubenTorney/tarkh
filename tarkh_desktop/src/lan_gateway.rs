@@ -1019,6 +1019,19 @@ mod tests {
     use std::io::{Read, Write};
 
     fn pick_free_port() -> u16 {
+        // Pick a port outside OS ephemeral ranges (macOS 49152-65535, Linux 32768-60999)
+        // so parallel tests and XNU TCP simultaneous-open self-connect never collide.
+        static NEXT_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(24100);
+        for _ in 0..4000 {
+            let candidate = NEXT_PORT.fetch_add(1, Ordering::Relaxed);
+            if candidate < 24000 || candidate > 30000 {
+                NEXT_PORT.store(24100, Ordering::Relaxed);
+                continue;
+            }
+            if TcpListener::bind(("0.0.0.0", candidate)).is_ok() {
+                return candidate;
+            }
+        }
         TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
