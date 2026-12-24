@@ -10636,12 +10636,12 @@ EOF
         let Some(Json::Arr(releases)) = parsed.get("releases") else {
             panic!("releases field missing or not an array: {}", body);
         };
-        assert_eq!(releases.len(), 18);
+        assert_eq!(releases.len(), 19);
         assert_eq!(releases[0].get("tag").and_then(|x| x.as_str()), Some("v2.5.0"));
         assert_eq!(releases[0].get("source").and_then(|x| x.as_str()), Some("github"));
-        assert_eq!(releases[1].get("tag").and_then(|x| x.as_str()), Some("v2.4.0"));
+        assert_eq!(releases[1].get("tag").and_then(|x| x.as_str()), Some("v2.4.1"));
         assert_eq!(releases[1].get("source").and_then(|x| x.as_str()), Some("bundled"));
-        assert_eq!(releases[17].get("tag").and_then(|x| x.as_str()), Some("v1.0.0"));
+        assert_eq!(releases[18].get("tag").and_then(|x| x.as_str()), Some("v1.0.0"));
         for rel in releases {
             let u = rel.get("url").and_then(|x| x.as_str()).unwrap_or("");
             assert!(

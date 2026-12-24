@@ -1014,7 +1014,7 @@ class _MonoPill extends StatelessWidget {
 }
 
 /// Opens the Swiss-Monochrome offline-first + live-refreshing In-App Patch Log
-/// / Release History bottom sheet (`v2.4.0` down to `v1.0.0`, plus newer live
+/// / Release History bottom sheet (`v2.4.1` down to `v1.0.0`, plus newer live
 /// releases from GitHub Releases).
 Future<void> showPatchLogSheet(
   BuildContext context,

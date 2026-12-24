@@ -2,7 +2,7 @@
   <img src="docs/screenshots/app-icon.png" width="84" alt="Tarkh Monochrome App Icon" />
 </p>
 
-<h1 align="center">Tarkh v2.4 - Native On-Device AI Engine, Mobile, Desktop &amp; Raspberry Pi 5</h1>
+<h1 align="center">Tarkh v2.4.1 - Native On-Device AI Engine, Mobile, Desktop &amp; Raspberry Pi 5</h1>
 
 <p align="center">
   <strong>English</strong> ·
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v2.4 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4.1-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v2.4.1 Android APK"/></a>
   <a href="#installing-tarkh-on-iphone--ipad-ipa"><img src="https://img.shields.io/badge/iPhone%20%2F%20iPad-Unsigned%20.ipa%20Release-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS .ipa"/></a>
   <a href="docs/DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
   <a href="docs/FAQ.md"><img src="https://img.shields.io/badge/FAQ-Tiers%20%C2%B7%20Drafters%20%C2%B7%20iOS%20.ipa-18181B?style=for-the-badge" alt="Tarkh FAQ"/></a>
@@ -40,6 +40,23 @@
   <img src="reports/v2/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.2 Unified Local Inference Ecosystem (Tarkh CLI — To Be Announced)" /><br/>
   <sub><i>Note: Interactive <b>Tarkh CLI</b> shown in the ecosystem overview is <b>To Be Announced (TBA)</b> — deferred from the v2.0 release to return in a later update.</i></sub>
 </p>
+
+---
+
+## What’s New in Tarkh v2.4.1 (Community Release: Lossless `T>0` SpecInfer-Tree, Android Scheduler Boost, DSH 20K Cancel/KV & In-App Logs)
+
+Huge thank you to our community contributors and testers who shaped this release: **[@dpthinker-ai](https://github.com/dpthinker-ai)** (PR `#46` & PR `#47`), **[@hiandy168](https://github.com/hiandy168)** (Issue `#36`), and **[@gomszab](https://github.com/gomszab)** (Issue `#14`)!
+
+- **Lossless `T>0` SpecInfer-Tree, 11x NEON Sampler & Android Scheduler Overhaul (PR `#47`, thanks `@dpthinker-ai`)**:
+  - Live `scaling_max_freq` Android core pinning, SELinux-proof `sched_getcpu()` live `core_ctl` pause detector (eliminating 8-on-6 spin-barrier preemption convoys on Qualcomm SoCs), throttled `sched_yield()` (`stime 45.8% -> 9.9%`), ADPF `1 ms` target, 16-wide NEON `build_target_dist()` (`11x` faster logit scan), and mathematically lossless `T>0` multi-branch **SpecInfer-Tree** verification.
+  - Verified on real **Galaxy S24 Ultra** (`Qwen4-35B-A3B` + `Prexon v9`, `T=0.6`, 6T): **`19.15 -> 24.07 tok/s` (`+25.7%`, peak `36.38 tok/s`, `+9.8 pts` acceptance)**, and `+22.8%` `mean_len` / `+8.3%` warm decode on Snapdragon 8 Elite (`SM8750`).
+- **Android `Auto(0)` Decode Threads & Opt-In Vulkan GPU Decode Toggle (PR `#46`, thanks `@dpthinker-ai`)**: Restores true `Auto (0)` decode thread selection and adds an Expert Mode switch for experimental `--vk-decode` with automatic CPU fallback.
+- **Long-Context DSH / `pi-ai` Prefill Cancellation, Dead-Retry Eviction & Sink-Preserving DSpark KV Ring (PR `#48`, thanks `@hiandy168`)**:
+  - **Layer-level MiniCPM5 prefill abort**: cuts post-disconnect recovery on `"Hello"` from `1.755s -> 0.031s` first byte (`56.6x` faster) on Galaxy S24 Ultra and `7.87s -> 0.02-0.17s` (`6.7x-10x` faster) on Raspberry Pi 5.
+  - **Queued dead-retry eviction (`<= 100ms`)**: evicts direct-TCP FIN retries cleanly behind active inference while preserving Bluetooth `FRAME_HALF_CLOSE`.
+  - **MiniCPM5 persistent `system + tools` & partial-abort `.kvcache`**: restores `16.6K` DSH prefixes from disk in `~120ms` (`1.22s` TTFT even after interleaved `"Hello"` turns).
+  - **Sink-preserving bounded DSpark KV ring (`16` permanent sinks + `1,024` recent = `5.1 MiB` fixed vs `160-640 MiB`)**: cuts DSpark draft latency by `3.0x` (`116 -> 38.5 ms/step`), skips `~95%` of 20K prefill inject overhead, and lifts long-context MiniCPM5 decode by **`+46.8%` on Pi 5** (`6.37 -> 9.35 tok/s`) and **`+25.8%` on S24 Ultra** (`17.49 -> 22.00 tok/s`, `-18 C` cooler CPU die; short-context `25.0 -> 34.6 tok/s`, `+38.5%`).
+- **Android In-App Engine Logs (PR `#48`, `#36`)**: Passes `--log-progress` by default, expands the native log ring to `500` lines with automatic API-key redaction, adds **Settings -> Engine Logs** with 1-click **Copy Logs**, and attaches recent logs to **Report a Bug**.
 
 ---
 

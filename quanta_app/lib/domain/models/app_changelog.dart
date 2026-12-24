@@ -101,8 +101,29 @@ class ReleasePatchEntry {
   }
 }
 
-/// Curated offline-first release history covering Tarkh `v2.4.0` down to `v1.0.0`.
+/// Curated offline-first release history covering Tarkh `v2.4.1` down to `v1.0.0`.
 const List<ReleasePatchEntry> kBundledTarkhChangelog = <ReleasePatchEntry>[
+  ReleasePatchEntry(
+    version: 'v2.4.1',
+    date: '2026-12-24',
+    title:
+        'Lossless T>0 SpecInfer-Tree, Android Core-Ctl & Auto-Thread Boost, DSH 20K Cancel/KV & In-App Logs',
+    titleFr:
+        'SpecInfer-Tree T>0 sans perte, Boost Android Core-Ctl & Threads Auto, Annulation/KV DSH 20K et Journaux In-App',
+    highlights: <String>[
+      'Lossless T>0 SpecInfer-Tree, NEON Sampler & Android Scheduler Fix (PR #47, thanks @dpthinker-ai): adds live scaling_max_freq pinning, SELinux-proof sched_getcpu() core_ctl pause detection, throttled sched_yield(), ADPF 1 ms target, 11x faster NEON logit scan, and lossless T>0 multi-branch SpecInfer-Tree (+25.7% Qwen4 T=0.6 decode on Galaxy S24 Ultra, 19.15 -> 24.07 tok/s, +9.8 pts acceptance; +22.8% mean_len on SM8750).',
+      'Android Auto(0) Decode Threads & Opt-In Vulkan GPU Decode Toggle (PR #46, thanks @dpthinker-ai): restores true Auto (0) decode thread detection and adds an Expert Mode toggle for experimental --vk-decode with automatic CPU fallback.',
+      'Long-Context DSH / pi-ai Prefill Cancel, Dead-Retry Eviction & Sink-Ring DSpark KV (PR #48, thanks @hiandy168): layer-level MiniCPM5 prefill abort (56x faster post-disconnect recovery on S24 Ultra, 6.7x-10x on Pi 5), <=100 ms queued TCP FIN retry eviction, MiniCPM5 persistent system+tools & partial-abort .kvcache (209x faster Turn 3 disk hit), and sink-preserving 16+1,024 DSpark KV ring (5.1 MiB fixed vs 160-640 MiB, 3.0x faster draft, +25.8% to +46.8% long-context decode).',
+      'Android In-App Engine Logs & Community Thanks (PR #48, #36, #14): adds Settings -> Engine Logs (500-line live --log-progress viewer with automatic API-key redaction and 1-click Copy Logs) plus automatic log attachment in Report a Bug. Big thanks to @dpthinker-ai, @hiandy168, and @gomszab!',
+    ],
+    highlightsFr: <String>[
+      'SpecInfer-Tree T>0 sans perte, sampler NEON et ordonnanceur Android (PR #47, merci @dpthinker-ai) : pinning sur scaling_max_freq live, détecteur core_ctl via sched_getcpu(), yield tempéré, cible ADPF 1 ms, scan NEON 11x plus rapide et arbre SpecInfer-Tree T>0 sans perte (+25,7 % décode Qwen4 à T=0,6 sur Galaxy S24 Ultra, 19,15 -> 24,07 tok/s, +9,8 pts d\'acceptation ; +22,8 % mean_len sur SM8750).',
+      'Threads Auto(0) Android et option Vulkan GPU Decode (PR #46, merci @dpthinker-ai) : rétablit le mode Auto (0) pour les threads de décodage et ajoute l\'option experte --vk-decode avec repli CPU automatique.',
+      'Annulation préfill DSH / pi-ai, éviction des retries morts et anneau KV DSpark à sinks (PR #48, merci @hiandy168) : annulation couche par couche sur MiniCPM5 (reprise 56x plus rapide sur S24 Ultra, 6,7x-10x sur Pi 5), éviction TCP FIN en file en <=100 ms, checkpoint disque .kvcache système+outils et partiel (Tour 3 209x plus rapide), et anneau KV DSpark 16+1 024 (5,1 Mio fixes au lieu de 160-640 Mio, draft 3,0x plus rapide, +25,8 % à +46,8 % en décode long contexte).',
+      'Journaux moteur in-app sur Android et remerciements communauté (PR #48, #36, #14) : ajoute Paramètres -> Engine Logs (visionneuse 500 lignes --log-progress avec masquage automatique de clé API et copie en 1 clic) et pièce jointe automatique dans Signaler un bug. Un grand merci à @dpthinker-ai, @hiandy168 et @gomszab !',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.4.1',
+  ),
   ReleasePatchEntry(
     version: 'v2.4.0',
     date: '2026-12-23',

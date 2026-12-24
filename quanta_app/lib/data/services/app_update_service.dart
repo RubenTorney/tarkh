@@ -24,7 +24,7 @@ class AppUpdateService {
     this.usePrefsCache = true,
   }) : _clock = clock ?? DateTime.now;
 
-  static const String defaultAppVersion = '2.4.0';
+  static const String defaultAppVersion = '2.4.1';
   static const String defaultLatestReleaseApiUrl =
       'https://api.github.com/repos/RubenTorney/tarkh/releases/latest';
   static const String defaultReleasesListApiUrl =
