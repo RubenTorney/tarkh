@@ -24,6 +24,7 @@
 #include <arm_neon.h>
 #endif
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -2417,9 +2418,38 @@ private:
     std::vector<int> active_client_fds_;
     std::timed_mutex infer_mu_;
 
-    // Detects socket error / hangup / RST without false-positives on half-closed read sides.
-    static bool is_client_disconnected(int fd) {
+    // Detects peer write-half close (TCP FIN / EOF) or socket error/hangup/RST.
+public:
+    static bool is_peer_eof_or_err(int fd) {
         if (fd < 0) return true;
+        struct pollfd pfd {};
+        pfd.fd = fd;
+        pfd.events = POLLIN
+#ifdef POLLRDHUP
+            | POLLRDHUP
+#endif
+            ;
+        const int r = ::poll(&pfd, 1, 0);
+        if (r < 0) return true;
+        if (r == 0) return false;
+        if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return true;
+#ifdef POLLRDHUP
+        if (pfd.revents & POLLRDHUP) return true;
+#endif
+        if (pfd.revents & POLLIN) {
+            char b = 0;
+            const ssize_t n = ::recv(fd, &b, 1, MSG_PEEK | MSG_DONTWAIT);
+            if (n == 0) return true;
+            if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return true;
+        }
+        return false;
+    }
+
+    // Detects socket error / hangup / RST, plus clean TCP FIN/EOF when the peer did NOT
+    // intentionally half-close (`shutdown(SHUT_WR)`) right after sending its HTTP request.
+    static bool is_client_disconnected(int fd, bool allow_half_close = false) {
+        if (fd < 0) return true;
+        if (!allow_half_close) return is_peer_eof_or_err(fd);
         struct pollfd pfd {};
         pfd.fd = fd;
         pfd.events = POLLIN;
@@ -2429,16 +2459,39 @@ private:
         if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return true;
         return false;
     }
+private:
 
-    bool acquire_infer_lock(std::unique_lock<std::timed_mutex> & lk, int fd) {
+    bool acquire_infer_lock(std::unique_lock<std::timed_mutex> & lk, int fd, bool & peer_half_closed) {
+        // Fast path when server is idle: acquire immediately without delaying half-closed BT clients.
+        if (!stop_flag_.load(std::memory_order_acquire) && lk.try_lock()) {
+            if (stop_flag_.load(std::memory_order_acquire) || is_client_disconnected(fd, /*allow_half_close=*/true)) {
+                lk.unlock();
+                return false;
+            }
+            return true;
+        }
+        bool confirmed_full_duplex = false;
+        int wait_ticks = 0;
         while (!stop_flag_.load(std::memory_order_acquire)) {
-            if (is_client_disconnected(fd)) return false;
+            if (is_client_disconnected(fd, /*allow_half_close=*/!confirmed_full_duplex)) return false;
             if (lk.try_lock_for(std::chrono::milliseconds(100))) {
-                if (stop_flag_.load(std::memory_order_acquire) || is_client_disconnected(fd)) {
+                if (stop_flag_.load(std::memory_order_acquire) ||
+                    is_client_disconnected(fd, /*allow_half_close=*/!confirmed_full_duplex)) {
                     lk.unlock();
                     return false;
                 }
                 return true;
+            }
+            ++wait_ticks;
+            if (wait_ticks == 1) {
+                // If peer still keeps its write half open after 100ms in queue, it is a standard
+                // full-duplex HTTP/1.1 client (DSH Go / pi-ai / curl / browsers), NOT a half-close
+                // client. Any later TCP FIN means the client timed out or aborted -> evict immediately!
+                if (!peer_half_closed && !is_peer_eof_or_err(fd)) {
+                    confirmed_full_duplex = true;
+                } else {
+                    peer_half_closed = true;
+                }
             }
         }
         return false;
@@ -3016,7 +3069,8 @@ private:
         send_json(fd, 200, oss.str());
     }
 
-    void handle_chat_completions(int fd, const std::string & body, const Json * pre_parsed = nullptr) {
+    void handle_chat_completions(int fd, const std::string & body, const Json * pre_parsed = nullptr,
+                                 bool peer_half_closed = false) {
         Json parsed_req;
         if (!pre_parsed) {
             JsonParser parser(body);
@@ -3186,7 +3240,7 @@ private:
         //  - sys_ckpt_pos:  right after the first `<|im_end|>` when messages[0] is a long (>=64 tok) system prompt on >=8 GB RAM.
         size_t sys_ckpt_pos = 0;
         size_t asst_ckpt_pos = 0;
-        if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+        if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine> || std::is_same_v<EngineT, MiniCpm5Engine>) {
             const int32_t id_im_start_ck = tok_.find_token("<|im_start|>");
             const int32_t id_im_end_ck   = tok_.find_token("<|im_end|>");
             if (id_im_start_ck >= 0 && total_prompt >= 20) {
@@ -3200,7 +3254,7 @@ private:
             }
             if (id_im_end_ck >= 0 && asst_ckpt_pos > 96) {
                 const int64_t mem_mib = read_linux_mem_total_mib();
-                const bool allow_sys_slot = (mem_mib <= 0 || mem_mib >= 7500);
+                const bool allow_sys_slot = (std::is_same_v<EngineT, MiniCpm5Engine> || mem_mib <= 0 || mem_mib >= 7500);
                 bool has_sys_msg = false;
                 if (const auto * msgs = req.get("messages"); msgs && msgs->type == Json::Array && !msgs->arr.empty()) {
                     const auto * r0 = msgs->arr[0].get("role");
@@ -3254,11 +3308,61 @@ private:
             }
         }
         bool saved_q4_turn_disk = false;
+        struct PrefillCancelCtx {
+            const std::atomic<bool> * stop_flag;
+            int fd;
+            bool peer_half_closed;
+        } cancel_ctx{&stop_flag_, fd, peer_half_closed};
+        auto check_prefill_cancel = [](void * p) -> bool {
+            const auto * c = static_cast<const PrefillCancelCtx *>(p);
+            return c->stop_flag->load(std::memory_order_acquire) ||
+                   is_client_disconnected(c->fd, c->peer_half_closed);
+        };
+        struct PrefillCancelGuard {
+            EngineT & eng;
+            PrefillCancelGuard(EngineT & e, bool (*fn)(void *), void * ctx) : eng(e) {
+                if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                    eng.set_prefill_cancel(fn, ctx);
+                } else {
+                    (void)fn;
+                    (void)ctx;
+                }
+            }
+            ~PrefillCancelGuard() {
+                if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                    eng.set_prefill_cancel(nullptr, nullptr);
+                }
+            }
+        } cancel_guard(engine_, check_prefill_cancel, &cancel_ctx);
+
+        auto on_prefill_abort = [&](size_t done_tokens) {
+            cached_media_hash_ = media_hash;
+            telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
+            if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                if (!kv_cache_dir_.empty() && cached_ids_.size() >= 2048 &&
+                    cached_ids_.size() > last_disk_kv_saved_len_ + 1024) {
+                    try_save_kv_disk("prefill-abort");
+                }
+            }
+            if (log_progress_ || done_tokens >= 1024) {
+                const double ms = std::chrono::duration<double, std::milli>(Clock::now() - tp0).count();
+                std::fprintf(stderr,
+                             "[chat] prefill aborted by client disconnect at %zu/%zu tokens (%.1fs, KV preserved)\n",
+                             done_tokens, total_prompt, ms / 1000.0);
+                std::fflush(stderr);
+            }
+        };
+
         for (size_t i = cache_n; i < total_prompt; ) {
-            if (stop_flag_.load(std::memory_order_acquire) || is_client_disconnected(fd)) return;
+            if (stop_flag_.load(std::memory_order_acquire) || is_client_disconnected(fd, peer_half_closed)) {
+                on_prefill_abort(i);
+                return;
+            }
             size_t next_stop = std::min(total_prompt, i + kPrefillChunk);
-            if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+            if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine> || std::is_same_v<EngineT, MiniCpm5Engine>) {
                 if (sys_ckpt_pos > i && sys_ckpt_pos < next_stop) next_stop = sys_ckpt_pos;
+            }
+            if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
                 if (asst_ckpt_pos > i && asst_ckpt_pos < next_stop) next_stop = asst_ckpt_pos;
                 if (!mm_spans.empty()) {
                     // Never split an ImageSpan across two step_batch_mm calls (step_batch_impl chunks internally at 256!)
@@ -3274,6 +3378,7 @@ private:
             }
             const size_t chunk = next_stop - i;
             const bool is_last_chunk = (i + chunk == total_prompt);
+            const int pos_before_chunk = engine_.pos();
             if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
                 const bool want_mtp_hc = (q4_mtp_ && q4_mtp_->loaded());
                 if (!mm_spans.empty()) {
@@ -3299,6 +3404,15 @@ private:
                 engine_.step_batch(prompt_ids.data() + i, static_cast<int>(chunk),
                                    is_last_chunk ? static_cast<int>(chunk - 1) : static_cast<int>(chunk));
             }
+            if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                if (engine_.prefill_cancelled()) {
+                    const size_t done_sub = static_cast<size_t>(std::max(0, engine_.pos() - pos_before_chunk));
+                    const size_t safe_sub = std::min(done_sub, chunk);
+                    for (size_t j = 0; j < safe_sub; ++j) cached_ids_.push_back(prompt_ids[i + j]);
+                    on_prefill_abort(i + safe_sub);
+                    return;
+                }
+            }
             // Populate EAGLE-3 draft KV cache with exact ground-truth (h[t-1], tok[t]) pairs!
             if (eagle_ && eagle_->loaded() && pool_) {
                 const auto & ch = (chunk == 1) ? engine_.batch_hidden() : engine_.chunk_hidden();
@@ -3316,7 +3430,14 @@ private:
                         if (cache_n == 0) q4_df2_->reset();
                         else q4_df2_->truncate(static_cast<int>(cache_n));
                     }
-                    q4_df2_->update_context(engine_.batch_taps().data(), static_cast<int>(chunk), static_cast<int>(i));
+                    const size_t df2_win = static_cast<size_t>(std::max(1, q4_df2_->kv_window()));
+                    const size_t win_lo = (total_prompt > df2_win) ? (total_prompt - df2_win) : 0;
+                    if (i + chunk > win_lo && !engine_.batch_taps().empty()) {
+                        const size_t skip = (i < win_lo) ? (win_lo - i) : 0;
+                        const size_t row_f = engine_.batch_taps().size() / std::max<size_t>(1, chunk);
+                        q4_df2_->update_context(engine_.batch_taps().data() + skip * row_f,
+                                                static_cast<int>(chunk - skip), static_cast<int>(i + skip));
+                    }
                 }
                 if (q4_e3_ && q4_e3_->loaded()) {
                     if (i == cache_n && (cache_n == 0 || !q4_e3_->is_synced(static_cast<int>(cache_n)))) {
@@ -3352,7 +3473,12 @@ private:
                         if (cache_n == 0) cpm_dspark_->reset();
                         else cpm_dspark_->truncate_kv(static_cast<int>(cache_n));
                     }
-                    cpm_dspark_->inject(engine_.batch_taps().data(), static_cast<int>(chunk), static_cast<int>(i));
+                    // Only inject permanent attention sinks [0..15] + trailing 1,024-token recent ring during long prefill
+                    if (!engine_.batch_taps().empty()) {
+                        cpm_dspark_->inject_prefill_chunk(engine_.batch_taps().data(),
+                                                          static_cast<int>(chunk), static_cast<int>(i),
+                                                          static_cast<int>(total_prompt));
+                    }
                 }
                 if (q4_e3_ && q4_e3_->loaded()) {
                     // On MiniCPM5 (K=16 MoE), EAGLE-3 dense FP16 attention becomes net-negative above 4K context:
@@ -3371,7 +3497,14 @@ private:
                         if (cache_n == 0) q4_df2_->reset();
                         else q4_df2_->truncate(static_cast<int>(cache_n));
                     }
-                    q4_df2_->update_context(engine_.batch_taps().data(), static_cast<int>(chunk), static_cast<int>(i));
+                    const size_t df2_win = static_cast<size_t>(std::max(1, q4_df2_->kv_window()));
+                    const size_t win_lo = (total_prompt > df2_win) ? (total_prompt - df2_win) : 0;
+                    if (i + chunk > win_lo && !engine_.batch_taps().empty()) {
+                        const size_t skip = (i < win_lo) ? (win_lo - i) : 0;
+                        const size_t row_f = engine_.batch_taps().size() / std::max<size_t>(1, chunk);
+                        q4_df2_->update_context(engine_.batch_taps().data() + skip * row_f,
+                                                static_cast<int>(chunk - skip), static_cast<int>(i + skip));
+                    }
                 }
             } else if constexpr (std::is_same_v<EngineT, NanbeigeEngine> || std::is_same_v<EngineT, Inkling2Engine>) {
                 if (q4_df2_ && q4_df2_->loaded()) {
@@ -3379,11 +3512,33 @@ private:
                         if (cache_n == 0) q4_df2_->reset();
                         else q4_df2_->truncate(static_cast<int>(cache_n));
                     }
-                    q4_df2_->update_context(engine_.batch_taps().data(), static_cast<int>(chunk), static_cast<int>(i));
+                    const size_t df2_win = static_cast<size_t>(std::max(1, q4_df2_->kv_window()));
+                    const size_t win_lo = (total_prompt > df2_win) ? (total_prompt - df2_win) : 0;
+                    if (i + chunk > win_lo && !engine_.batch_taps().empty()) {
+                        const size_t skip = (i < win_lo) ? (win_lo - i) : 0;
+                        const size_t row_f = engine_.batch_taps().size() / std::max<size_t>(1, chunk);
+                        q4_df2_->update_context(engine_.batch_taps().data() + skip * row_f,
+                                                static_cast<int>(chunk - skip), static_cast<int>(i + skip));
+                    }
                 }
             }
             for (size_t j = 0; j < chunk; ++j) cached_ids_.push_back(prompt_ids[i + j]);
             i += chunk;
+            if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                if (sys_ckpt_pos > 0 && i == sys_ckpt_pos && !kv_cache_dir_.empty()) {
+                    const size_t min_toks = kv_disk_min_tokens();
+                    if (sys_ckpt_pos >= min_toks && sys_ckpt_pos > cache_n) {
+                        const uint64_t prev_mh = cached_media_hash_;
+                        const size_t prev_saved = last_disk_kv_saved_len_;
+                        cached_media_hash_ = (first_image_pos >= sys_ckpt_pos) ? 0ULL : media_hash;
+                        try_save_kv_disk("prefill-sys");
+                        cached_media_hash_ = prev_mh;
+                        if (prev_saved > last_disk_kv_saved_len_) {
+                            last_disk_kv_saved_len_ = prev_saved;
+                        }
+                    }
+                }
+            }
             if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
                 if (sys_ckpt_pos > 0 && i == sys_ckpt_pos) {
                     const uint64_t mh = (first_image_pos >= sys_ckpt_pos) ? 0ULL : media_hash;
@@ -3431,15 +3586,32 @@ private:
                     }
                 }
             }
+            if (log_progress_ && i < total_prompt && total_prompt > cache_n + kPrefillChunk) {
+                const double elapsed_s = std::max(1e-3, std::chrono::duration<double>(Clock::now() - tp0).count());
+                const size_t eval_done = (i > cache_n) ? (i - cache_n) : 0;
+                const size_t eval_rem = (total_prompt > i) ? (total_prompt - i) : 0;
+                const double pp_tps = static_cast<double>(eval_done) / elapsed_s;
+                const double eta_s = (pp_tps > 1e-3) ? (static_cast<double>(eval_rem) / pp_tps) : 0.0;
+                const double pct = (total_prompt > 0) ? (100.0 * static_cast<double>(i) / static_cast<double>(total_prompt)) : 100.0;
+                std::fprintf(stderr, "[chat:prefill] %zu/%zu (%.1f%%) | %.1f tok/s | %.1fs elapsed | eta %.0fs\n",
+                             i, total_prompt, pct, pp_tps, elapsed_s, eta_s);
+                std::fflush(stderr);
+            }
             if (stream && return_progress) {
                 std::ostringstream ev;
                 ev << "data: {\"prompt_progress\":{\"processed\":" << i
                    << ",\"total\":" << total_prompt << "}}\n\n";
-                if (!send_str(fd, ev.str())) return;
+                if (!send_str(fd, ev.str())) {
+                    on_prefill_abort(i);
+                    return;
+                }
             } else if (stream && i < total_prompt) {
                 // Emit a valid OpenAI empty-delta SSE data chunk during multi-chunk prompt prefill
                 // so HTTP/undici/OpenAI SDK/pi-ai streams observe live JSON frames (not just stripped comments).
-                if (!send_sse_heartbeat()) return;
+                if (!send_sse_heartbeat()) {
+                    on_prefill_abort(i);
+                    return;
+                }
             }
         }
         cached_media_hash_ = media_hash;
@@ -5379,8 +5551,9 @@ private:
             return;
         }
         if (method == "POST" && (path == "/completion" || path == "/v1/completions")) {
+            bool peer_half_closed = is_peer_eof_or_err(fd);
             std::unique_lock<std::timed_mutex> lk(infer_mu_, std::defer_lock);
-            if (!acquire_infer_lock(lk, fd)) return;
+            if (!acquire_infer_lock(lk, fd, peer_half_closed)) return;
             handle_completion(fd, body);
             return;
         }
@@ -5397,9 +5570,10 @@ private:
                 send_json(fd, 400, R"({"error":{"message":"Missing or empty messages array","type":"invalid_request_error"}})");
                 return;
             }
+            bool peer_half_closed = is_peer_eof_or_err(fd);
             std::unique_lock<std::timed_mutex> lk(infer_mu_, std::defer_lock);
-            if (!acquire_infer_lock(lk, fd)) return;
-            handle_chat_completions(fd, body, &pre_req);
+            if (!acquire_infer_lock(lk, fd, peer_half_closed)) return;
+            handle_chat_completions(fd, body, &pre_req, peer_half_closed);
             return;
         }
         send_json(fd, 404, R"({"error":{"message":"Not found"}})");

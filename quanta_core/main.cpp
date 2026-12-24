@@ -3466,7 +3466,8 @@ int main(int argc, char ** argv) {
                         } else if (cpm_df2.loaded()) {
                             cpm_df2.update_context(cpm.batch_taps().data(), ch, static_cast<int>(i));
                         } else if (cpm_dspark.loaded()) {
-                            cpm_dspark.inject(cpm.batch_taps().data(), ch, static_cast<int>(i));
+                            cpm_dspark.inject_prefill_chunk(cpm.batch_taps().data(), ch, static_cast<int>(i),
+                                                            static_cast<int>(ids.size()));
                         }
                         i += ch;
                     }

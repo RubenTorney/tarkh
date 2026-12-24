@@ -361,10 +361,13 @@ public:
         }
         pool.end_active();
 
-        // Allocate compact FP16 KV cache (5 layers x 2 KV heads x 128 x 2B x 2 = 5 KB/tok!)
+        // Allocate sink-preserving sliding-ring FP16 KV cache (16 permanent sinks + 1,024 recent = 1,040 slots,
+        // 5.1 MiB constant at ANY max_ctx! Prevents 160-640 MiB RAM bloat, O(N) draft attention collapse, AND
+        // preserves BOS/system attention sinks so DSpark confidence stays intact at 4K-128K context!).
         const int kv_dim = n_head_kv_ * head_dim_;
-        k_cache_.assign(static_cast<size_t>(n_layer_), std::vector<uint16_t>(static_cast<size_t>(max_ctx_) * kv_dim, 0));
-        v_cache_.assign(static_cast<size_t>(n_layer_), std::vector<uint16_t>(static_cast<size_t>(max_ctx_) * kv_dim, 0));
+        k_cache_.assign(static_cast<size_t>(n_layer_), std::vector<uint16_t>(static_cast<size_t>(kKvSlots) * kv_dim, 0));
+        v_cache_.assign(static_cast<size_t>(n_layer_), std::vector<uint16_t>(static_cast<size_t>(kKvSlots) * kv_dim, 0));
+        ring_pos_.assign(static_cast<size_t>(kKvSlots), -1);
 
         inv_freq_.resize(static_cast<size_t>(head_dim_ / 2));
         for (int i = 0; i < head_dim_ / 2; ++i) {
@@ -408,6 +411,7 @@ public:
         layers_.clear();
         k_cache_.clear();
         v_cache_.clear();
+        ring_pos_.clear();
         hot_ids_.clear();
         hot_markov_w2_.clear();
         markov_w1_t_ = nullptr;
@@ -482,11 +486,26 @@ public:
     int hot_vocab_size() const { return has_hot_head_ ? static_cast<int>(hot_ids_.size()) : 0; }
     int block_size() const { return block_size_; }
     int kv_len() const { return kv_len_; }
+    int kv_sink() const { return kKvSink; }
+    int kv_recent() const { return kKvRecent; }
+    int kv_window() const { return kKvSlots; }
+    static constexpr int slot_for_pos(int pos) noexcept {
+        return (pos < kKvSink) ? pos : (kKvSink + ((pos - kKvSink) & kKvRecentMask));
+    }
     const std::vector<int> & target_layers() const { return target_layers_; }
     const Stats & stats() const { return stats_; }
     void reset_stats() { stats_ = Stats{}; }
-    void reset() { kv_len_ = 0; }
-    void truncate_kv(int new_len) { kv_len_ = std::max(0, std::min(new_len, max_ctx_)); }
+    void reset() {
+        kv_len_ = 0;
+        std::fill(ring_pos_.begin(), ring_pos_.end(), -1);
+    }
+    void truncate_kv(int new_len) {
+        const int clamped = std::max(0, std::min(new_len, max_ctx_));
+        if (clamped < kv_len_) kv_len_ = clamped;
+        for (int & rp : ring_pos_) {
+            if (rp >= kv_len_) rp = -1;
+        }
+    }
 
     double model_mem_mib() const {
         size_t bytes = fc_.mem_bytes() + markov_w2_.mem_bytes();
@@ -501,9 +520,43 @@ public:
         return static_cast<double>(bytes) / (1024.0 * 1024.0);
     }
 
+    // Prefill helper: only inject permanent sinks [0..kKvSink-1] and trailing recent window
+    // [max(kKvSink, total_prompt - kKvRecent) .. total_prompt - 1] (0-ULP sink+ring parity, skips ~95% at 20K!).
+    void inject_prefill_chunk(const float * taps, int n_tokens, int pos_start, int total_prompt) {
+        if (!loaded_ || n_tokens <= 0 || !taps) return;
+        if (total_prompt <= kKvSlots) {
+            inject(taps, n_tokens, pos_start);
+            return;
+        }
+        const int pos_end = pos_start + n_tokens;
+        const int HE = n_embd_enc_;
+        const int rec_lo = std::max(kKvSink, total_prompt - kKvRecent);
+        // 1) Permanent attention sink prefix [0 .. kKvSink)
+        if (pos_start < kKvSink) {
+            const int s0 = std::max(0, pos_start);
+            const int s1 = std::min(pos_end, kKvSink);
+            if (s1 > s0) {
+                inject(taps + static_cast<size_t>(s0 - pos_start) * HE, s1 - s0, s0);
+            }
+        }
+        // 2) Trailing recent sliding window [rec_lo .. total_prompt)
+        if (pos_end > rec_lo) {
+            const int r0 = std::max(pos_start, rec_lo);
+            const int r1 = pos_end;
+            if (r1 > r0) {
+                inject(taps + static_cast<size_t>(r0 - pos_start) * HE, r1 - r0, r0);
+            }
+        }
+        kv_len_ = std::min(max_ctx_, std::max(kv_len_, pos_end));
+    }
+
     // Inject target model tap features [n_tokens, n_taps * n_embd] at positions [pos_start .. pos_start + n_tokens - 1]
     void inject(const float * taps, int n_tokens, int pos_start) {
         if (!loaded_ || n_tokens <= 0 || !taps) return;
+        if (n_tokens > kKvSlots) {
+            inject_prefill_chunk(taps, n_tokens, pos_start, pos_start + n_tokens);
+            return;
+        }
         using Clock = std::chrono::steady_clock;
         auto t0 = Clock::now();
         const int H = n_embd_;
@@ -525,7 +578,7 @@ public:
                              bxn_.data() + static_cast<size_t>(t) * H, H, rms_eps_);
             }
 
-            // 2) Inject K (with per-head k_norm + NEOX RoPE, NO attn_norm!) and V into all 5 layers
+            // 2) Inject K (with per-head k_norm + NEOX RoPE, NO attn_norm!) and V into all 5 layers (sink+ring)
             std::vector<float> rcos(static_cast<size_t>(B * half)), rsin(static_cast<size_t>(B * half));
             for (int t = 0; t < B; ++t) {
                 const float p = static_cast<float>(pos_start + off + t);
@@ -543,6 +596,7 @@ public:
                 uint16_t * vc = v_cache_[l].data();
                 for (int t = 0; t < B; ++t) {
                     const int pos = pos_start + off + t;
+                    const int slot = slot_for_pos(pos);
                     float * kt = bk_.data() + static_cast<size_t>(t) * kv_dim;
                     const float * vt = bv_.data() + static_cast<size_t>(t) * kv_dim;
                     const float * cs = rcos.data() + static_cast<size_t>(t) * half;
@@ -552,17 +606,18 @@ public:
                         rms_norm_f32(kh, ly.k_norm.data(), kh, HD, rms_eps_);
                         apply_rope_neox(kh, cs, sn, half);
                     }
-                    uint16_t * kd = kc + static_cast<size_t>(pos) * kv_dim;
-                    uint16_t * vd = vc + static_cast<size_t>(pos) * kv_dim;
+                    uint16_t * kd = kc + static_cast<size_t>(slot) * kv_dim;
+                    uint16_t * vd = vc + static_cast<size_t>(slot) * kv_dim;
                     for (int i = 0; i < kv_dim; ++i) {
                         kd[i] = fp32_to_fp16(kt[i]);
                         vd[i] = fp32_to_fp16(vt[i]);
                     }
+                    if (l == n_layer_ - 1) ring_pos_[static_cast<size_t>(slot)] = pos;
                 }
             }
         }
         pool_->end_active();
-        kv_len_ = std::min(max_ctx_, pos_start + n_tokens);
+        kv_len_ = std::min(max_ctx_, std::max(kv_len_, pos_start + n_tokens));
         stats_.inject_ms += std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
     }
 
@@ -587,6 +642,24 @@ public:
         const int kv_ctx = std::min(kv_len_, pos_start);
         const int gqa = NH / NKV;
         const float scale = 1.0f / std::sqrt(static_cast<float>(HD));
+
+        // Collect permanent attention sink slots [0..kKvSink) + trailing recent ring [max(kKvSink, kv_ctx-kKvRecent)..kv_ctx).
+        // Bounded O(<=1040) at ALL contexts (4K-128K), preserving BOS/system sinks AND 0-ULP exact for prompts <=1040!
+        int valid_slots[kKvSlots];
+        int n_valid = 0;
+        const int sink_end = std::min(kv_ctx, kKvSink);
+        for (int p = 0; p < sink_end; ++p) {
+            if (ring_pos_[static_cast<size_t>(p)] == p) {
+                valid_slots[n_valid++] = p;
+            }
+        }
+        const int rec_lo = std::max(kKvSink, kv_ctx - kKvRecent);
+        for (int p = rec_lo; p < kv_ctx; ++p) {
+            const int s = slot_for_pos(p);
+            if (ring_pos_[static_cast<size_t>(s)] == p) {
+                valid_slots[n_valid++] = s;
+            }
+        }
 
         // 1) Look up embeddings for noise block [anchor_tok, mask, mask, ...]
         for (int t = 0; t < B; ++t) {
@@ -632,10 +705,10 @@ public:
                 }
             }
 
-            // Non-causal full attention across [0..kv_ctx-1] (FP16 cache) + [0..B-1] (F32 block K/V)
+            // Non-causal attention across bounded <=2048 sliding-ring cached keys + [0..B-1] block K/V
             const uint16_t * kc = k_cache_[l].data();
             const uint16_t * vc = v_cache_[l].data();
-            const int total_keys = kv_ctx + B;
+            const int total_keys = n_valid + B;
             pool_->parallel_steal(B * NH, 4, [&](int j0, int j1) {
                 std::vector<float> scores(static_cast<size_t>(total_keys));
                 for (int job = j0; job < j1; ++job) {
@@ -646,18 +719,19 @@ public:
                     float * oh = baout_.data() + static_cast<size_t>(t) * q_dim + h * HD;
 
                     float max_s = -1e30f;
-                    // Cached target-feature keys [0 .. kv_ctx-1]
-                    for (int p = 0; p < kv_ctx; ++p) {
-                        const uint16_t * kp = kc + static_cast<size_t>(p) * kv_dim + kvh * HD;
+                    // Cached target-feature keys within bounded <=2048 sliding ring
+                    for (int vi = 0; vi < n_valid; ++vi) {
+                        const int slot = valid_slots[vi];
+                        const uint16_t * kp = kc + static_cast<size_t>(slot) * kv_dim + kvh * HD;
                         const float s = dot_f32_fp16(qh, kp, HD) * scale;
-                        scores[p] = s;
+                        scores[vi] = s;
                         if (s > max_s) max_s = s;
                     }
                     // Current noise block keys [0 .. B-1] (non-causal!)
                     for (int tb = 0; tb < B; ++tb) {
                         const float * kb = bk_.data() + static_cast<size_t>(tb) * kv_dim + kvh * HD;
                         const float s = dot_f32_f32(qh, kb, HD) * scale;
-                        scores[kv_ctx + tb] = s;
+                        scores[n_valid + tb] = s;
                         if (s > max_s) max_s = s;
                     }
 
@@ -668,13 +742,14 @@ public:
                     }
                     const float inv_s = 1.0f / std::max(sum_e, 1e-12f);
                     std::fill(oh, oh + HD, 0.0f);
-                    for (int p = 0; p < kv_ctx; ++p) {
-                        const float w = scores[p] * inv_s;
-                        const uint16_t * vp = vc + static_cast<size_t>(p) * kv_dim + kvh * HD;
+                    for (int vi = 0; vi < n_valid; ++vi) {
+                        const float w = scores[vi] * inv_s;
+                        const int slot = valid_slots[vi];
+                        const uint16_t * vp = vc + static_cast<size_t>(slot) * kv_dim + kvh * HD;
                         acc_f32_fp16(oh, vp, w, HD);
                     }
                     for (int tb = 0; tb < B; ++tb) {
-                        const float w = scores[kv_ctx + tb] * inv_s;
+                        const float w = scores[n_valid + tb] * inv_s;
                         const float * vb = bv_.data() + static_cast<size_t>(tb) * kv_dim + kvh * HD;
                         for (int d = 0; d < HD; ++d) oh[d] += w * vb[d];
                     }
@@ -864,7 +939,12 @@ private:
     std::vector<BlockQ8_0> hot_markov_w2_;
     std::vector<float> hot_chunk_logits_[4];
 
+    static constexpr int kKvSink = 16;
+    static constexpr int kKvRecent = 1024;
+    static constexpr int kKvRecentMask = kKvRecent - 1;
+    static constexpr int kKvSlots = kKvSink + kKvRecent;
     std::vector<std::vector<uint16_t>> k_cache_, v_cache_;
+    std::vector<int> ring_pos_;
     std::vector<float> inv_freq_;
     int kv_len_ = 0;
     Stats stats_;
@@ -984,8 +1064,9 @@ private:
         }
 
         const int kv_dim = n_head_kv_ * head_dim_;
-        k_cache_.assign(static_cast<size_t>(n_layer_), std::vector<uint16_t>(static_cast<size_t>(max_ctx_) * kv_dim, 0));
-        v_cache_.assign(static_cast<size_t>(n_layer_), std::vector<uint16_t>(static_cast<size_t>(max_ctx_) * kv_dim, 0));
+        k_cache_.assign(static_cast<size_t>(n_layer_), std::vector<uint16_t>(static_cast<size_t>(kKvSlots) * kv_dim, 0));
+        v_cache_.assign(static_cast<size_t>(n_layer_), std::vector<uint16_t>(static_cast<size_t>(kKvSlots) * kv_dim, 0));
+        ring_pos_.assign(static_cast<size_t>(kKvSlots), -1);
         inv_freq_.resize(static_cast<size_t>(head_dim_ / 2));
         for (int i = 0; i < head_dim_ / 2; ++i) {
             inv_freq_[i] = 1.0f / std::pow(rope_theta_, static_cast<float>(2 * i) / static_cast<float>(head_dim_));

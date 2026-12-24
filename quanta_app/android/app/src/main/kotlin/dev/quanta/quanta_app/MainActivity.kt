@@ -366,6 +366,10 @@ class MainActivity : FlutterActivity() {
                     started
                 }
                 "status" -> run(result) { engine.status() }
+                "engineLogs" -> run(result) {
+                    val limit = call.argument<Int>("limit") ?: 400
+                    engine.recentLogs(limit)
+                }
                 "bridgeStatus" -> run(result) { bridge.status() }
                 "triggerHandoff" -> run(result) {
                     val title = call.argument<String>("title") ?: "Tarkh"

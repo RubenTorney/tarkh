@@ -1754,6 +1754,21 @@ class NativeEngine {
     }
   }
 
+  Future<List<String>> engineLogs({int limit = 400}) async {
+    if (!isAndroid) return const [];
+    try {
+      final raw = await _channel.invokeListMethod<Object?>('engineLogs', {
+        'limit': limit,
+      });
+      if (raw == null) return const [];
+      return raw.map((e) => e?.toString() ?? '').where((e) => e.isNotEmpty).toList();
+    } on MissingPluginException {
+      return const [];
+    } on PlatformException {
+      return const [];
+    }
+  }
+
   Future<RemoteBridgeStatus> bridgeStatus() async {
     if (!isAndroid) return const RemoteBridgeStatus();
     try {

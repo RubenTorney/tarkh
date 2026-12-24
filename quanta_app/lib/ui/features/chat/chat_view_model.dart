@@ -1149,9 +1149,12 @@ class ChatViewModel extends ChangeNotifier {
     );
   }
 
-  ({Uri uri, String diagnosticText}) prepareBugReportGitHubIssue() {
+  ({Uri uri, String diagnosticText}) prepareBugReportGitHubIssue({
+    List<String> extraNativeLogs = const [],
+  }) {
     final logs = <String>[
       ..._engineLogs,
+      ...extraNativeLogs,
       if (_uiError != null) 'ui_error(${_uiError!.kind.name}): ${_uiError!.message}',
     ];
     return GitHubReportService.buildBugReportIssueUri(
@@ -1182,8 +1185,20 @@ class ChatViewModel extends ChangeNotifier {
     return (opened: opened, truncatedInUrl: prepared.truncatedInUrl);
   }
 
+  Future<List<String>> fetchEngineLogs({int limit = 300}) async {
+    final nativeLogs = await _native.engineLogs(limit: limit);
+    final combined = <String>[
+      ..._engineLogs,
+      if (_uiError != null) 'ui_error(${_uiError!.kind.name}): ${_uiError!.message}',
+      if (nativeLogs.isNotEmpty) '--- quanta_core ---',
+      ...nativeLogs,
+    ];
+    return combined;
+  }
+
   Future<bool> reportBugToGitHub() async {
-    final prepared = prepareBugReportGitHubIssue();
+    final nativeLogs = await _native.engineLogs(limit: 120);
+    final prepared = prepareBugReportGitHubIssue(extraNativeLogs: nativeLogs);
     unawaited(
       Clipboard.setData(
         ClipboardData(text: prepared.diagnosticText),
