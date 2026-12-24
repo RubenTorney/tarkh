@@ -249,6 +249,7 @@ cd tarkh_desktop && cargo build --release
 - **Android (`quanta_app/`)**: Скачайте **`Tarkh-v2.0-arm64.apk`** из [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest), откройте **Модели → Чемпионы Tarkh v2** и нажмите **Скачать бандл** для установки **готового бандла в 1 клик** (докачка через `ForegroundService` — комплект Qwen4 автоматически включает Base + PLE + `DFLASH-2` + **Ленивое зрение `mmproj`** с `0 ms`/`0 MiB` в простое). См. [Руководство Mobile (RU)](./APP-GUIDE.md) и [USB-C сервер вычислений (RU)](./USB-COMPUTE-SERVER.md).
 - **iPhone / iOS (Бета)**: Соберите `QuantaCore.xcframework` нативно скриптом `bin/build-ios-experimental.sh` — полная поддержка `.tarkh` с автоматическим Quanta Hot-Expert RAM Pool (строгая защита Jetsam через `os_proc_available_memory()`) и автоматическим **`TARKH-MFlashKV-Edge v2`** (`APFS` несвязанный сброс с выравниванием `4 KiB`). См. [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md).
 - **Raspberry Pi 5 (`8 GB` и `16 GB`)**: Установщик одной командой `bash bin/install-raspberry-pi.sh` или локальный `quanta_core --serve` + `tarkh-desktop` (с автоматическим `TARKH-MFlashKV-Edge v2` — **`7.96 t/s` JSON @ `128K`**, `kv 70.6 MiB`, `0` swap на Pi 5 16 GB). См. [Руководство Raspberry Pi 5 (RU)](./RASPBERRY-PI.md).
+- **macOS (Apple Silicon M1-M4 и старые Intel Mac 8 GB / 16 GB+)**: нативные бинарники `arm64`, `x86_64` AVX2 и `x86_64` SSE4.2 (до 2013 г.), универсальное приложение `Tarkh.app` и 16 языков. См. [Руководство macOS (RU)](./MACOS-GUIDE.md).
 
 ### C. Tarkh CLI — Будет объявлен (TBA)
 
@@ -268,6 +269,7 @@ cd tarkh_desktop && cargo build --release
 | [APP-GUIDE.md](./APP-GUIDE.md) | Руководство по Android-приложению на русском (16 языков, Deep Research V2, автосжатие, зрение, профили) |
 | [USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) | Превратите смартфон в USB-C / LAN / Bluetooth ИИ-сервер с сопряжением в 1 клик |
 | [RASPBERRY-PI.md](./RASPBERRY-PI.md) | Нативная установка на Raspberry Pi 5 (8 GB и 16 GB), реальные замеры и настройка Cortex-A76 |
+| **[MACOS-GUIDE.md](./MACOS-GUIDE.md)** | Руководство Tarkh для macOS (Apple Silicon M1-M4, старые Intel Mac 16 GB AVX2 и SSE4.2 до 2013 г., 16 языков) |
 | [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) | Нативная сборка iPhone / iOS `QuantaCore.xcframework` для `.tarkh` с защитой Jetsam |
 | [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) | Практическое руководство по пассивному/активному охлаждению смартфона для длительных сессий |
 | [benchmarks/PROTOCOL.md](../../../benchmarks/PROTOCOL.md) | Спецификация Прозрачного протокола бенчмарков Tarkh v2.0 |

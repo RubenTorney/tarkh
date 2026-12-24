@@ -287,6 +287,7 @@ cd tarkh_desktop && cargo build --release
 - **تطبيق Android (`quanta_app/`)**: حمِّل **`Tarkh-v2.0-arm64.apk`** من [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest)، وافتح **Models → Tarkh v2 Champions**، ثم انقر **Download Bundle** لتثبيت **حزمة المعرض الجاهزة بنقرة واحدة** (تنزيلات قابلة للاستئناف عبر `ForegroundService` — تضم حزمة Qwen4 تلقائيًا Base + PLE + `DFLASH-2` + **Lazy Vision `mmproj`** بعبء `0 ms`/`0 MiB` في الخمول). راجع [docs/APP-GUIDE.md](../../APP-GUIDE.md) و[docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md).
 - **أجهزة iPhone / iOS (تجريبي)**: ابنِ حزمة `QuantaCore.xcframework` أصالةً عبر `bin/build-ios-experimental.sh` — دعم كامل لمحرك `.tarkh` مع Quanta Hot-Expert RAM Pool التلقائي (حارس Jetsam الصارم `os_proc_available_memory()`) ونظام **`TARKH-MFlashKV-Edge v2`** التلقائي (تفريغ غير مرتبط بمحاذاة `4 KiB` على `APFS`). راجع [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md).
 - **جهاز Raspberry Pi 5 (`8 GB` & `16 GB`)**: مثبّت بأمر واحد `bash bin/install-raspberry-pi.sh` أو تشغيل محلي عبر `quanta_core --serve` + `tarkh-desktop` (بما يشمل `TARKH-MFlashKV-Edge v2` التلقائي — **`7.96 t/s` JSON @ `128K`**، و`kv 70.6 MiB`، و`0` swap على Pi 5 16 GB). راجع [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md).
+- **macOS (Apple Silicon M1-M4 وأجهزة Intel Mac القديمة بذاكرة 8 GB / 16 GB+)**: ملفات تنفيذية أصلية لـ `arm64` و`x86_64` AVX2 و`x86_64` SSE4.2 (ما قبل 2013)، وتطبيق `Tarkh.app` الشامل و16 لغة. راجع [دليل macOS (AR)](./MACOS-GUIDE.md).
 
 ### C. أداة Tarkh CLI — يُعلن لاحقًا (TBA)
 
@@ -306,6 +307,7 @@ cd tarkh_desktop && cargo build --release
 | [docs/APP-GUIDE.md](../../APP-GUIDE.md) | دليل تطبيق Android للهاتف (16 لغة، Deep Research V2، Auto-Compact، رؤية بنقرة واحدة، الأوضاع) |
 | [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md) | حوِّل هاتفك إلى خادم ذكاء اصطناعي مقترن بنقرة واحدة عبر USB-C / LAN / Bluetooth |
 | [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md) | إعداد Raspberry Pi 5 الأصلي (8 GB & 16 GB)، والأرقام الحية، وضبط Cortex-A76 |
+| **[MACOS-GUIDE.md](./MACOS-GUIDE.md)** | دليل Tarkh لنظام macOS (Apple Silicon M1-M4 وأجهزة Intel Mac 16 GB AVX2 وSSE4.2 قبل 2013، بـ 16 لغة) |
 | [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) | دليل بناء `QuantaCore.xcframework` الأصلي لصيغة `.tarkh` وأمان Jetsam على iPhone / iOS |
 | [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) | دليل عملي للتبريد السلبي/النشط على المكتب للاستدلال المستدام على الهاتف |
 | [benchmarks/PROTOCOL.md](../../../benchmarks/PROTOCOL.md) | مواصفات بروتوكول القياس الشفاف Tarkh v2.0 |

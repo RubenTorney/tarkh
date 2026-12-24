@@ -183,6 +183,7 @@ Tarkh v2.0 的生成类指标（`GSM8K`、`HumanEval`、`16 项多语言工具�
 - **Android 手机与 iPhone（iOS Beta）**：前往 [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) 下载 **`Tarkh-v2.0-arm64.apk`**，进入 **模型 → Tarkh v2 旗舰** 安装**一键交钥匙套装**（`Qwen4-35B` 一键套装完整包含 Base + PLE + `DFLASH-2` + **Lazy Vision `mmproj`**，纯文本启动 `0 ms` / `0 MiB`；全平台零开关自动启用 `TARKH-MFlashKV-Edge v2`）。详见 **[移动端完整指南](./APP-GUIDE.md)** 与 [iOS Beta 构建指南](../../IOS-EXPERIMENTAL.md)。
 - **Tarkh Desktop v2.0（`1.7 MiB` 纯 Rust，零依赖）**：支持 **Linux / macOS / Windows / 树莓派 5（8 GB & 16 GB）**，内置**一键套装库**（含 USB-C 远程下发）、**远程 `256K` 上下文支持**、**干净退出清理**（零残留进程）、一键 USB-C 配对、深度研究引擎 V2 + 完成通知、自动压缩（`80%` + `/compact`）、实时诊断面板与隔离工作区 `~/TarkhWorkspace`。详见 **[Tarkh Desktop 指南](../../DESKTOP-GUIDE.md)** 与 **[USB-C / 蓝牙算力服务指南](./USB-COMPUTE-SERVER.md)**。
 - **树莓派 5（8 GB & 16 GB）**：零开关自动启用 `TARKH-MFlashKV-Edge v2`（`Qwen4-35B` `128K` 达 **`7.96 t/s` JSON**，`kv 70.6 MiB`，`0` swap），详见 **[树莓派 5 原生指南](./RASPBERRY-PI.md)**。
+- **macOS（Apple Silicon M1-M4 与老款 8 GB / 16 GB+ Intel Mac）**：原生 `arm64`、`x86_64` AVX2 与 2013 年前 `x86_64` SSE4.2 二进制、通用 `Tarkh.app` 与 16 种界面语言，详见 **[macOS 指南](./MACOS-GUIDE.md)**。
 - **Tarkh CLI — 敬请期待 (TBA)**：交互式终端界面暂未随 v2.0 首发，计划在后续版本推出（详见 [`docs/ROADMAP.md`](../../ROADMAP.md)）。
 - **自愿参与社区硬件基准共建**：运行 `quanta_core --model <model.tarkh> --bench-report` 或在 App/Desktop 内一键点击**分享我的基准测试（GitHub）**，提交零隐私匿名 JSON 到 [`hardware-bench.yml`](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml)，帮助我们为更多机型自动推送最佳默认参数。
 

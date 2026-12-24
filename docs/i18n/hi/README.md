@@ -253,6 +253,7 @@ cd tarkh_desktop && cargo build --release
 - **Android (`quanta_app/`)**: [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) से **`Tarkh-v2.0-arm64.apk`** डाउनलोड करें, **Models → Tarkh v2 Champions** खोलें और **1-क्लिक टर्नकी गैलरी बंडल** के लिए **Download Bundle** टैप करें (`ForegroundService` फिर से शुरू होने वाला डाउनलोड — Qwen4 के टर्नकी बंडल में बेस + PLE + `DFLASH-2` + `0 ms`/`0 MiB` निष्क्रिय **Lazy Vision `mmproj`** स्वतः शामिल हैं)। देखें [docs/APP-GUIDE.md](../../APP-GUIDE.md) और [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md)।
 - **iPhone / iOS (बीटा)**: `bin/build-ios-experimental.sh` से नेटिव `QuantaCore.xcframework` बिल्ड करें — स्वचालित Quanta Hot-Expert RAM Pool (`os_proc_available_memory()` सख्त Jetsam सुरक्षा) और स्वचालित **`TARKH-MFlashKV-Edge v2`** (`APFS` `4 KiB`-संरेखित अनलिंक्ड स्पिल) के साथ पूर्ण `.tarkh` इंजन समर्थन। देखें [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md)।
 - **Raspberry Pi 5 (`8 GB` & `16 GB`)**: 1-कमांड इंस्टॉलर `bash bin/install-raspberry-pi.sh` या लोकल `quanta_core --serve` + `tarkh-desktop` (स्वचालित `TARKH-MFlashKV-Edge v2` सहित — Pi 5 16 GB पर **`7.96 t/s` JSON @ `128K`**, `kv 70.6 MiB`, `0` स्वैप)। देखें [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md)।
+- **macOS (Apple Silicon M1-M4 और पुराने 8 GB / 16 GB+ Intel Mac)**: नेटिव `arm64`, `x86_64` AVX2 और 2013 से पहले के `x86_64` SSE4.2 बाइनरी, यूनिवर्सल `Tarkh.app` और 16 भाषाएँ। देखें [macOS गाइड (HI)](./MACOS-GUIDE.md)।
 
 ### C. Tarkh CLI — घोषणा जल्द (TBA)
 
@@ -272,6 +273,7 @@ cd tarkh_desktop && cargo build --release
 | [docs/APP-GUIDE.md](../../APP-GUIDE.md) | Android मोबाइल ऐप गाइड (16 भाषाएँ, Deep Research V2, Auto-Compact, 1-टैप Vision, प्रोफ़ाइल) |
 | [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md) | अपने फ़ोन को 1-टैप पेयर्ड USB-C / LAN / Bluetooth AI सर्वर में बदलें |
 | [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md) | नेटिव Raspberry Pi 5 (8 GB & 16 GB) सेटअप, लाइव आँकड़े और Cortex-A76 ट्यूनिंग |
+| **[MACOS-GUIDE.md](./MACOS-GUIDE.md)** | Tarkh macOS गाइड (Apple Silicon M1-M4, पुराने 16 GB Intel AVX2 और 2013 से पहले SSE4.2 Mac, 16 भाषाएँ) |
 | [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) | iPhone / iOS `QuantaCore.xcframework` नेटिव `.tarkh` बिल्ड और Jetsam-सुरक्षित गाइड |
 | [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) | निरंतर स्मार्टफोन इन्फ़रेंस के लिए व्यावहारिक पैसिव/एक्टिव डेस्क कूलिंग गाइड |
 | [benchmarks/PROTOCOL.md](../../../benchmarks/PROTOCOL.md) | Tarkh पारदर्शी बेंचमार्क प्रोटोकॉल v2.0 विनिर्देश |

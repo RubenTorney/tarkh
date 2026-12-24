@@ -253,6 +253,7 @@ Hướng dẫn Desktop đầy đủ (Linux / macOS / Windows / Pi 5): **[docs/DE
 - **Android (`quanta_app/`)**: Tải xuống **`Tarkh-v2.0-arm64.apk`** từ [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest), mở **Mô hình → Chủ lực Tarkh v2**, rồi chạm **Tải Gói** để cài **Gói Mô Hình Trọn Bộ 1-Chạm** (tải nền tiếp tục được bằng `ForegroundService` — gói Qwen4 tự động gồm Bản chính + PLE + `DFLASH-2` + **Lazy Vision `mmproj`** với `0 ms`/`0 MiB` nhàn rỗi). Xem [docs/APP-GUIDE.md](../../APP-GUIDE.md) và [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md).
 - **iPhone / iOS (Beta)**: Biên dịch `QuantaCore.xcframework` bản địa qua `bin/build-ios-experimental.sh` — hỗ trợ đầy đủ engine `.tarkh` với Quanta Hot-Expert RAM Pool tự động (ngưỡng an toàn Jetsam chặt `os_proc_available_memory()`) và **`TARKH-MFlashKV-Edge v2`** tự động (tràn đĩa ẩn căn chỉnh `4 KiB` trên `APFS`). Xem [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md).
 - **Raspberry Pi 5 (`8 GB` & `16 GB`)**: Trình cài đặt 1 lệnh `bash bin/install-raspberry-pi.sh` hoặc chạy cục bộ `quanta_core --serve` + `tarkh-desktop` (tự động bật `TARKH-MFlashKV-Edge v2` — **`7.96 t/s` JSON @ `128K`**, `kv 70.6 MiB`, `0` swap trên Pi 5 16 GB). Xem [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md).
+- **macOS (Apple Silicon M1-M4 & Mac Intel cũ 8 GB / 16 GB+)**: tệp thực thi bản địa `arm64`, `x86_64` AVX2 và `x86_64` SSE4.2 (trước 2013), ứng dụng phổ quát `Tarkh.app` và 16 ngôn ngữ. Xem [Hướng dẫn macOS (VI)](./MACOS-GUIDE.md).
 
 ### C. Tarkh CLI — Sắp Công Bố (TBA)
 
@@ -272,6 +273,7 @@ Giao diện trò chuyện dòng lệnh tương tác (**Tarkh CLI**) được d�
 | [docs/APP-GUIDE.md](../../APP-GUIDE.md) | Hướng dẫn ứng dụng di động Android (16 ngôn ngữ, Deep Research V2, Auto-Compact, Vision 1-chạm, cấu hình) |
 | [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md) | Biến điện thoại thành máy chủ AI ghép nối 1 chạm qua USB-C / LAN / Bluetooth |
 | [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md) | Cài đặt bản địa Raspberry Pi 5 (8 GB & 16 GB), số liệu thực tế & tinh chỉnh Cortex-A76 |
+| **[MACOS-GUIDE.md](./MACOS-GUIDE.md)** | Hướng dẫn Tarkh cho macOS (Apple Silicon M1-M4, Mac Intel 16 GB AVX2 & SSE4.2 trước 2013, 16 ngôn ngữ) |
 | [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) | Hướng dẫn biên dịch `QuantaCore.xcframework` `.tarkh` bản địa cho iPhone / iOS & an toàn Jetsam |
 | [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) | Hướng dẫn tản nhiệt thụ động/chủ động thực tế trên bàn cho suy luận dài trên smartphone |
 | [benchmarks/PROTOCOL.md](../../../benchmarks/PROTOCOL.md) | Đặc tả Giao thức Kiểm chuẩn Minh bạch Tarkh v2.0 |

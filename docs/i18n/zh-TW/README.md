@@ -249,6 +249,7 @@ cd tarkh_desktop && cargo build --release
 - **Android（`quanta_app/`）**：從 [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) 下載 **`Tarkh-v2.0-arm64.apk`**，開啟 **模型 → Tarkh v2 旗艦** 並點擊 **下載套組** 安裝 **一鍵交鑰匙模型庫套組**（`ForegroundService` 斷點續傳——Qwen4 套組自動涵蓋 Base + PLE + `DFLASH-2` + **Lazy Vision `mmproj`**，純文字閒置 `0 ms`/`0 MiB`）。詳見 **[行動端完整指南](./APP-GUIDE.md)** 與 **[USB-C / 藍牙算力伺服器指南](./USB-COMPUTE-SERVER.md)**。
 - **iPhone / iOS（Beta）**：透過 `bin/build-ios-experimental.sh` 原生建置 `QuantaCore.xcframework`——完整支援 `.tarkh` 引擎、全自動 Quanta 熱專家記憶體池（`os_proc_available_memory()` 嚴格 Jetsam 保護）與全自動 **`TARKH-MFlashKV-Edge v2`**（`APFS` `4 KiB` 對齊無連結溢寫）。詳見 [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md)。
 - **Raspberry Pi 5（`8 GB` & `16 GB`）**：單指令安裝 `bash bin/install-raspberry-pi.sh` 或於本機執行 `quanta_core --serve` + `tarkh-desktop`（內建全自動 `TARKH-MFlashKV-Edge v2`——Pi 5 16 GB 上 `128K` 達 **`7.96 t/s` JSON**、`kv 70.6 MiB`、`0` swap）。詳見 **[Raspberry Pi 5 原生指南](./RASPBERRY-PI.md)**。
+- **macOS（Apple Silicon M1-M4 與舊款 8 GB / 16 GB+ Intel Mac）**：原生 `arm64`、`x86_64` AVX2 與 2013 年前 `x86_64` SSE4.2 執行檔、通用 `Tarkh.app` 與 16 種介面語言。詳見 **[macOS 指南](./MACOS-GUIDE.md)**。
 
 ### C. Tarkh CLI — 敬請期待 (TBA)
 
@@ -268,6 +269,7 @@ cd tarkh_desktop && cargo build --release
 | [APP-GUIDE.md](./APP-GUIDE.md) | Android 行動應用指南（16 語系、深度研究 V2、Auto-Compact、一鍵視覺、效能模式） |
 | [USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) | 將手機化為一鍵配對的 USB-C / 區網 / 藍牙 AI 算力伺服器 |
 | [RASPBERRY-PI.md](./RASPBERRY-PI.md) | Raspberry Pi 5（8 GB & 16 GB）原生部署、實測數據與 Cortex-A76 調校 |
+| **[MACOS-GUIDE.md](./MACOS-GUIDE.md)** | Tarkh macOS 指南（Apple Silicon M1-M4、舊款 16 GB Intel AVX2 與 2013 年前 SSE4.2，16 種語言） |
 | [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) | iPhone / iOS `QuantaCore.xcframework` 原生 `.tarkh` 建置與 Jetsam 安全指南 |
 | [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) | 桌面長時間手機推論之被動／主動散熱實務指南 |
 | [benchmarks/PROTOCOL.md](../../../benchmarks/PROTOCOL.md) | Tarkh 透明基準協定 v2.0 規格書 |

@@ -253,6 +253,7 @@ cd tarkh_desktop && cargo build --release
 - **Android (`quanta_app/`)**: ดาวน์โหลด **`Tarkh-v2.0-arm64.apk`** จาก [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) เปิดเมนู **Models → Tarkh v2 Champions** แล้วแตะ **Download Bundle** เพื่อติดตั้ง **บันเดิลคลิกเดียว** (รองรับการดาวน์โหลดต่อเนื่องผ่าน `ForegroundService` — บันเดิลของ Qwen4 รวม Base + PLE + `DFLASH-2` + **Lazy Vision `mmproj`** ที่ใช้เวลาและ RAM `0 ms`/`0 MiB` ขณะไม่ได้ใช้งาน) ดู [docs/APP-GUIDE.md](../../APP-GUIDE.md) และ [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md)
 - **iPhone / iOS (เบต้า)**: บิลด์ `QuantaCore.xcframework` แบบเนทีฟผ่าน `bin/build-ios-experimental.sh` — รองรับเอนจิน `.tarkh` เต็มรูปแบบพร้อม Quanta Hot-Expert RAM Pool อัตโนมัติ (ด่านคุม Jetsam `os_proc_available_memory()`) และ **`TARKH-MFlashKV-Edge v2`** อัตโนมัติ (`APFS` unlinked spill จัดแนว `4 KiB`) ดู [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md)
 - **Raspberry Pi 5 (`8 GB` & `16 GB`)**: ติดตั้งด้วยคำสั่งเดียว `bash bin/install-raspberry-pi.sh` หรือรัน `quanta_core --serve` + `tarkh-desktop` บนเครื่อง (พร้อม `TARKH-MFlashKV-Edge v2` อัตโนมัติ — **`7.96 t/s` JSON @ `128K`**, `kv 70.6 MiB`, `0` swap บน Pi 5 16 GB) ดู [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md)
+- **macOS (Apple Silicon M1-M4 และ Intel Mac รุ่นเก่า 8 GB / 16 GB+)**: ไบนารีเนทีฟ `arm64`, `x86_64` AVX2 และ `x86_64` SSE4.2 (ก่อนปี 2013), แอปยูนิเวอร์แซล `Tarkh.app` และรองรับ 16 ภาษา ดู [คู่มือ macOS (TH)](./MACOS-GUIDE.md)
 
 ### C. Tarkh CLI — ประกาศเปิดตัวภายหลัง (TBA)
 
@@ -272,6 +273,7 @@ cd tarkh_desktop && cargo build --release
 | [docs/APP-GUIDE.md](../../APP-GUIDE.md) | คู่มือแอปมือถือ Android (16 ภาษา, Deep Research V2, Auto-Compact, Vision แตะเดียว, โปรไฟล์พลังงาน) |
 | [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md) | เปลี่ยนสมาร์ตโฟนของคุณเป็นเซิร์ฟเวอร์ AI ผ่าน USB-C / LAN / Bluetooth แตะเดียว |
 | [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md) | การติดตั้งเนทีฟบน Raspberry Pi 5 (8 GB & 16 GB), ตัวเลขจริง และการปรับจูน Cortex-A76 |
+| **[MACOS-GUIDE.md](./MACOS-GUIDE.md)** | คู่มือ Tarkh สำหรับ macOS (Apple Silicon M1-M4, Intel Mac 16 GB AVX2 และ SSE4.2 ก่อนปี 2013, 16 ภาษา) |
 | [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) | คู่มือบิลด์ `QuantaCore.xcframework` เนทีฟ `.tarkh` และการป้องกัน Jetsam บน iPhone / iOS |
 | [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) | คู่มือการระบายความร้อนสมาร์ตโฟนแบบพาสซีฟ/แอ็กทีฟสำหรับการประมวลผลต่อเนื่อง |
 | [benchmarks/PROTOCOL.md](../../../benchmarks/PROTOCOL.md) | ข้อกำหนด Tarkh Transparent Benchmark Protocol v2.0 |

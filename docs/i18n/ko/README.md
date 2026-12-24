@@ -249,6 +249,7 @@ cd tarkh_desktop && cargo build --release
 - **Android (`quanta_app/`)**: [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest)에서 **`Tarkh-v2.0-arm64.apk`**를 다운로드하고 **모델 → Tarkh v2 챔피언**에서 **번들 다운로드**를 누르세요(`ForegroundService` 이어받기 지원 — Qwen4 턴키 번들은 본체 + PLE + `DFLASH-2` + **Lazy Vision `mmproj`**를 자동 포함). 상세 안내: [모바일 앱 가이드 (KO)](./APP-GUIDE.md) · [USB-C 컴퓨트 서버 가이드 (KO)](./USB-COMPUTE-SERVER.md).
 - **iPhone / iOS (베타)**: `bin/build-ios-experimental.sh`로 `QuantaCore.xcframework`를 네이티브 빌드하세요. 자동 Quanta Hot-Expert RAM Pool(`os_proc_available_memory()` 엄격한 Jetsam 가드) 및 자동 **`TARKH-MFlashKV-Edge v2`**(`APFS` `4 KiB` 정렬 비연결 스필)를 지원합니다. [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) 참고.
 - **Raspberry Pi 5 (`8 GB` & `16 GB`)**: 1줄 설치 `bash bin/install-raspberry-pi.sh` 또는 로컬 `quanta_core --serve` + `tarkh-desktop`(자동 `TARKH-MFlashKV-Edge v2` 포함 — Pi 5 16 GB에서 **`7.96 t/s` JSON @ `128K`**, `kv 70.6 MiB`, 스왑 `0`). [Raspberry Pi 5 가이드 (KO)](./RASPBERRY-PI.md) 참고.
+- **macOS (Apple Silicon M1-M4 및 구형 Intel Mac 8 GB / 16 GB+)**: 네이티브 `arm64`, `x86_64` AVX2, 2013년 이전 `x86_64` SSE4.2 바이너리, 유니버설 `Tarkh.app` 및 16개 언어 지원. [macOS 가이드 (KO)](./MACOS-GUIDE.md) 참고.
 
 ### C. Tarkh CLI — 추후 공개 예정 (TBA)
 
@@ -268,6 +269,7 @@ cd tarkh_desktop && cargo build --release
 | [APP-GUIDE.md](./APP-GUIDE.md) | Android 모바일 앱 가이드 (16개 언어, Deep Research V2, 자동 압축, Lazy Vision, 프로필) |
 | [USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) | 스마트폰을 원탭 USB-C / LAN / 블루투스 AI 서버로 활용하기 |
 | [RASPBERRY-PI.md](./RASPBERRY-PI.md) | Raspberry Pi 5 (8 GB & 16 GB) 네이티브 설치, 실측 성능 & Cortex-A76 튜닝 |
+| **[MACOS-GUIDE.md](./MACOS-GUIDE.md)** | Tarkh macOS 가이드 (Apple Silicon M1-M4, 구형 16 GB Intel AVX2 & 2013년 이전 SSE4.2, 16개 언어) |
 | [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) | iPhone / iOS `QuantaCore.xcframework` 네이티브 `.tarkh` 빌드 & Jetsam 안전 가이드 |
 | [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) | 장시간 스마트폰 추론을 위한 패시브/액티브 데스크 쿨링 가이드 |
 | [benchmarks/PROTOCOL.md](../../../benchmarks/PROTOCOL.md) | Tarkh 투명 벤치마크 프로토콜 v2.0 명세 |

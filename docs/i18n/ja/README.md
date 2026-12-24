@@ -249,6 +249,7 @@ cd tarkh_desktop && cargo build --release
 - **Android（`quanta_app/`）**：[GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) から **`Tarkh-v2.0-arm64.apk`** をダウンロードし、**モデル → Tarkh v2 主力モデル** から **バンドルをダウンロード** をタップして **1 クリック完全バンドル** を導入します（`ForegroundService` レジューム対応——Qwen4 バンドルには Base + PLE + `DFLASH-2` + **Lazy Vision `mmproj`** が自動同梱され、テキスト専用時は `0 ms`/`0 MiB`）。詳細は **[モバイルアプリガイド](./APP-GUIDE.md)** および **[USB-C / Bluetooth コンピュートサーバーガイド](./USB-COMPUTE-SERVER.md)** を参照してください。
 - **iPhone / iOS（Beta）**：`bin/build-ios-experimental.sh` で `QuantaCore.xcframework` をネイティブビルド可能。自動 Quanta ホットエキスパート RAM プール（`os_proc_available_memory()` 厳格 Jetsam 保護）と自動 **`TARKH-MFlashKV-Edge v2`**（`APFS` `4 KiB` アライン非リンク退避）を備えたフル `.tarkh` エンジンに対応します。詳細は [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md)。
 - **Raspberry Pi 5（`8 GB` & `16 GB`）**：1 コマンド導入 `bash bin/install-raspberry-pi.sh`、またはローカル `quanta_core --serve` + `tarkh-desktop`（自動 `TARKH-MFlashKV-Edge v2` 搭載 — Pi 5 16 GB で `128K` 時 **`7.96 t/s` JSON**、`kv 70.6 MiB`、スワップ `0`）。詳細は **[Raspberry Pi 5 ガイド](./RASPBERRY-PI.md)**。
+- **macOS（Apple Silicon M1-M4 & 旧型 Intel Mac 8 GB / 16 GB+）**：ネイティブ `arm64`、`x86_64` AVX2、2013年以前向け `x86_64` SSE4.2 バイナリ、ユニバーサル `Tarkh.app`、16言語対応。詳細は **[macOS ガイド](./MACOS-GUIDE.md)**。
 
 ### C. Tarkh CLI — 近日公開 (TBA)
 
@@ -268,6 +269,7 @@ cd tarkh_desktop && cargo build --release
 | [APP-GUIDE.md](./APP-GUIDE.md) | Android モバイルアプリガイド（16 言語、Deep Research V2、Auto-Compact、1 タップ Vision、プロファイル） |
 | [USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) | スマートフォンを 1 タップペアリング USB-C / LAN / Bluetooth AI サーバーとして活用 |
 | [RASPBERRY-PI.md](./RASPBERRY-PI.md) | Raspberry Pi 5（8 GB & 16 GB）ネイティブ構築、実測数値 & Cortex-A76 チューニング |
+| **[MACOS-GUIDE.md](./MACOS-GUIDE.md)** | Tarkh macOS ガイド（Apple Silicon M1-M4、旧型 16 GB Intel AVX2 & 2013年以前 SSE4.2、16言語） |
 | [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) | iPhone / iOS `QuantaCore.xcframework` ネイティブ `.tarkh` ビルド & Jetsam 安全ガイド |
 | [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) | 長時間スマホ推論のための実践的パッシブ／アクティブ冷却ガイド |
 | [benchmarks/PROTOCOL.md](../../../benchmarks/PROTOCOL.md) | Tarkh 透明ベンチマーク規約 v2.0 仕様書 |

@@ -368,7 +368,7 @@ cd tarkh_desktop && cargo build --release
 ./target/release/tarkh-desktop --backend http://127.0.0.1:8080 --mode usb
 ```
 
-Prebuilt **Universal macOS** binaries (macOS 11.0+ for both **Apple Silicon M1-M4** and **older 16 GB Intel `x86_64` Macs**, plus `quanta_core-macos-x86_64-legacy` for pre-2013 non-AVX2 Macs) are attached directly to [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest): `Tarkh-macOS-universal.app.zip`, `quanta_core-macos-universal`, `quanta_core-macos-arm64`, `quanta_core-macos-x86_64`, `quanta_core-macos-x86_64-legacy`, `tarkh-desktop-macos-universal`, and `install-macos.sh`. Full Desktop & 16 GB Intel Mac guide: **[docs/DESKTOP-GUIDE.md](docs/DESKTOP-GUIDE.md)**.
+Prebuilt **Universal macOS** binaries (macOS 11.0+ for both **Apple Silicon M1-M4** and **older 16 GB Intel `x86_64` Macs**, plus `quanta_core-macos-x86_64-legacy` for pre-2013 non-AVX2 Macs) are available on GitHub Releases: `Tarkh-macOS-universal.app.zip`, `quanta_core-macos-universal`, `quanta_core-macos-arm64`, `quanta_core-macos-x86_64`, `quanta_core-macos-x86_64-legacy`, `tarkh-desktop-macos-universal`, and `install-macos.sh`. Full **16-language macOS Guide** (Apple Silicon + older 16 GB Intel Macs): **[docs/MACOS-GUIDE.md](docs/MACOS-GUIDE.md)** | Desktop Guide: **[docs/DESKTOP-GUIDE.md](docs/DESKTOP-GUIDE.md)**.
 
 ### B. Android App, Installing Tarkh on iPhone / iPad (`.ipa`) & Raspberry Pi 5
 
@@ -400,6 +400,7 @@ Interactive terminal chat (**Tarkh CLI**) is deferred from Tarkh v2.0 and will r
 | [docs/TARKH-FORMAT.md](docs/TARKH-FORMAT.md) | `TARKH001` (`TVQ + PV-Tuning`) format, Quanta Hot-Expert RAM Pool & 256K KV architecture |
 | [docs/EVALUATION-PROTOCOL.md](docs/EVALUATION-PROTOCOL.md) | Complete quality, KL divergence, 16-task tool-calling & transparent speed protocol |
 | [docs/DESKTOP-GUIDE.md](docs/DESKTOP-GUIDE.md) | Tarkh Desktop v2.0 guide (Linux, macOS, Windows & Raspberry Pi 5 8 GB / 16 GB) |
+| **[docs/MACOS-GUIDE.md](docs/MACOS-GUIDE.md)** | **Tarkh for macOS Guide (16 languages: Apple Silicon M1-M4, older 16 GB Intel AVX2 & pre-2013 SSE4.2 Macs)** |
 | [docs/APP-GUIDE.md](docs/APP-GUIDE.md) | Android mobile app guide (16 languages, Deep Research V2, Auto-Compact, 1-tap Vision, profiles) |
 | [docs/USB-COMPUTE-SERVER.md](docs/USB-COMPUTE-SERVER.md) | Turn your phone into a 1-Tap Paired USB-C / LAN / Bluetooth AI server |
 | [docs/RASPBERRY-PI.md](docs/RASPBERRY-PI.md) | Native Raspberry Pi 5 (8 GB & 16 GB) setup, live numbers & Cortex-A76 tuning |

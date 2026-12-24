@@ -214,6 +214,7 @@ Mesuré sur **Galaxy S24 Ultra ventilé (`12 Go`, 2× ventilateurs actifs, garde
 - **Application Mobile (Android + iOS Bêta)** : Bundles Clé en Main 1-Clic (incluant Base + PLE + `DFLASH-2` + Lazy Vision `mmproj` pour Qwen4), `TARKH-MFlashKV-Edge v2` auto jusqu'à `256K` — [Guide Mobile (FR)](./APP-GUIDE.md) · [iOS Bêta (EN)](../../IOS-EXPERIMENTAL.md)
 - **Tarkh Desktop v2.0 (`1,7 Mio` Rust pur — Linux / macOS / Windows / Pi 5)** : Bundles 1-Clic distants USB-C, contexte `256K` distant, arrêt propre sans orphelins — [Guide Desktop (EN)](../../DESKTOP-GUIDE.md) · [Serveur USB-C / BT (FR)](./USB-COMPUTE-SERVER.md)
 - **Raspberry Pi 5 (`8 Go` & `16 Go`)** : `TARKH-MFlashKV-Edge v2` auto (`7,96 t/s` JSON @ `128K`, `70,6 Mio` KV, `0` swap sur Pi 5 16 Go) — [Guide Raspberry Pi 5 (FR)](./RASPBERRY-PI.md)
+- **macOS (Apple Silicon M1-M4 & anciens Mac Intel 8 Go / 16 Go+)** : binaires natifs `arm64`, `x86_64` AVX2 et `x86_64` SSE4.2 (pre-2013), app universelle `Tarkh.app` et 16 langues : [Guide macOS (FR)](./MACOS-GUIDE.md)
 - **Tarkh CLI — À venir (TBA)** : L'interface terminale interactive est reportée au-delà de la v2.0 (voir [`docs/ROADMAP.md`](../../ROADMAP.md)).
 - **Benchmarks communautaires opt-in** : Lancez `quanta_core --model <modele.tarkh> --bench-report` (ou cliquez sur **Partager mon benchmark (GitHub)** dans l'app) pour contribuer au [formulaire hardware-bench.yml](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml).
 

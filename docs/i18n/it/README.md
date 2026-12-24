@@ -253,6 +253,7 @@ Guida completa Desktop (Linux / macOS / Windows / Pi 5): **[docs/DESKTOP-GUIDE.m
 - **Android (`quanta_app/`)**: Scarica **`Tarkh-v2.0-arm64.apk`** da [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest), apri **Modelli → Campioni Tarkh v2** e tocca **Scarica Bundle** per un **Bundle Galleria Chiavi in Mano 1-Clic** (download riprendibili `ForegroundService` — il bundle Qwen4 include automaticamente Base + PLE + `DFLASH-2` + **Lazy Vision `mmproj`** a `0 ms`/`0 MiB` a riposo). Vedi [docs/APP-GUIDE.md](../../APP-GUIDE.md) e [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md).
 - **iPhone / iOS (Beta)**: Compila `QuantaCore.xcframework` nativamente tramite `bin/build-ios-experimental.sh` — supporto completo del motore `.tarkh` con Quanta Hot-Expert RAM Pool automatico (guardia Jetsam rigida `os_proc_available_memory()`) e **`TARKH-MFlashKV-Edge v2`** automatico (spill non collegato allineato a `4 KiB` su `APFS`). Vedi [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md).
 - **Raspberry Pi 5 (`8 GB` & `16 GB`)**: Installer in 1 comando `bash bin/install-raspberry-pi.sh` o esecuzione locale `quanta_core --serve` + `tarkh-desktop` (con `TARKH-MFlashKV-Edge v2` automatico — **`7.96 t/s` JSON @ `128K`**, `kv 70.6 MiB`, `0` swap su Pi 5 16 GB). Vedi [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md).
+- **macOS (Apple Silicon M1-M4 e vecchi Mac Intel da 8 GB / 16 GB+)**: binari nativi `arm64`, `x86_64` AVX2 e `x86_64` SSE4.2 (pre-2013), app universale `Tarkh.app` e 16 lingue. Vedi [Guida macOS (IT)](./MACOS-GUIDE.md).
 
 ### C. Tarkh CLI — In arrivo (TBA)
 
@@ -272,6 +273,7 @@ La chat interattiva da terminale (**Tarkh CLI**) è rinviata rispetto a Tarkh v2
 | [docs/APP-GUIDE.md](../../APP-GUIDE.md) | Guida all'app mobile Android (16 lingue, Deep Research V2, Auto-Compact, Vision 1-tap, profili) |
 | [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md) | Trasforma il tuo telefono in un server IA USB-C / LAN / Bluetooth con pairing 1-tap |
 | [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md) | Configurazione nativa Raspberry Pi 5 (8 GB & 16 GB), numeri reali e tuning Cortex-A76 |
+| **[MACOS-GUIDE.md](./MACOS-GUIDE.md)** | Guida Tarkh per macOS (Apple Silicon M1-M4, vecchi Mac Intel 16 GB AVX2 e pre-2013 SSE4.2, 16 lingue) |
 | [docs/IOS-EXPERIMENTAL.md](../../IOS-EXPERIMENTAL.md) | Build nativa `QuantaCore.xcframework` `.tarkh` per iPhone / iOS e guida sicura Jetsam |
 | [docs/PHONE-COOLING-GUIDE.md](../../PHONE-COOLING-GUIDE.md) | Guida pratica al raffreddamento passivo/attivo da scrivania per inferenza sostenuta su smartphone |
 | [benchmarks/PROTOCOL.md](../../../benchmarks/PROTOCOL.md) | Specifica del Protocollo di Benchmark Trasparente Tarkh v2.0 |
