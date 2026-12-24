@@ -513,9 +513,19 @@ fn bundled_entry(
     }
 }
 
-/// Complete offline-first bundled release history (`v2.4.0` down to `v1.0.0`).
+/// Complete offline-first bundled release history (`v2.4.1` down to `v1.0.0`).
 pub fn bundled_release_history() -> Vec<ReleaseHistoryEntry> {
     vec![
+        bundled_entry(
+            "v2.4.1",
+            "2026-12-24",
+            "Lossless T>0 SpecInfer-Tree, Android Core-Ctl & Auto-Thread Boost, DSH 20K Cancel/KV & In-App Logs",
+            &[
+                "Lossless T>0 SpecInfer-Tree, 11x NEON sampler, ADPF 1 ms & Android core_ctl/yield fix (PR #47, thanks @dpthinker-ai): +25.7% Qwen4 T=0.6 decode on Galaxy S24 Ultra (19.15 -> 24.07 tok/s, +9.8 pts acceptance) and +22.8% mean_len on SM8750.",
+                "Android Auto(0) decode threads and opt-in Vulkan GPU Decode (--vk-decode) Expert Mode switch (PR #46, thanks @dpthinker-ai).",
+                "Long-context DSH / pi-ai fixes & Android Engine Logs (PR #48, thanks @hiandy168): layer-level MiniCPM5 prefill cancel (56x faster recovery on S24 Ultra, 6.7x-10x on Pi 5), <=100 ms queued TCP FIN retry eviction, persistent MiniCPM5 system+tools & partial-abort .kvcache, sink-preserving 16+1,024 DSpark KV ring (5.1 MiB fixed, 3.0x faster draft, +25.8% to +46.8% long-context decode), and Settings -> Engine Logs with 1-click Copy.",
+            ],
+        ),
         bundled_entry(
             "v2.4.0",
             "2026-12-23",
@@ -1233,13 +1243,13 @@ mod tests {
     #[test]
     fn bundled_release_history_completeness_order_urls_and_zero_em_dash() {
         let history = bundled_release_history();
-        assert_eq!(history.len(), 17, "expected exactly 17 bundled releases");
-        assert_eq!(history.first().unwrap().tag, "v2.4.0");
-        assert_eq!(history.first().unwrap().date, "2026-12-23");
+        assert_eq!(history.len(), 18, "expected exactly 18 bundled releases");
+        assert_eq!(history.first().unwrap().tag, "v2.4.1");
+        assert_eq!(history.first().unwrap().date, "2026-12-24");
         assert_eq!(history.last().unwrap().tag, "v1.0.0");
 
         let expected_tags = [
-            "v2.4.0", "v2.3.0", "v2.2.2", "v2.2.1", "v2.2.0", "v2.1.4", "v2.1.3", "v2.1.2",
+            "v2.4.1", "v2.4.0", "v2.3.0", "v2.2.2", "v2.2.1", "v2.2.0", "v2.1.4", "v2.1.3", "v2.1.2",
             "v2.1.1", "v2.1.0", "v2.0.1", "v2.0.0", "v1.3.1", "v1.3.0", "v1.2.0", "v1.1.0",
             "v1.0.0",
         ];
@@ -1326,10 +1336,10 @@ mod tests {
         assert!(live[0].highlights[1].contains("Added auto-cache warming"));
 
         let merged = merge_release_history(live, bundled_release_history());
-        assert_eq!(merged.len(), 18, "v2.5.0 prepended onto 17 bundled releases");
+        assert_eq!(merged.len(), 19, "v2.5.0 prepended onto 18 bundled releases");
         assert_eq!(merged[0].tag, "v2.5.0");
         assert_eq!(merged[0].source, "github");
-        assert_eq!(merged[1].tag, "v2.4.0");
+        assert_eq!(merged[1].tag, "v2.4.1");
         assert_eq!(merged[1].source, "bundled");
         assert_eq!(merged.last().unwrap().tag, "v1.0.0");
     }
@@ -1340,7 +1350,7 @@ mod tests {
         let mut calls = 0usize;
         let sample = r#"[{"tag_name":"v2.5.0","name":"Tarkh v2.5.0","draft":false,"published_at":"2027-01-05T00:00:00Z","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.5.0","body":"- Live note"}]"#;
 
-        let r1 = fetch_release_history_lock_free(&cache, "2.4.0", false, |_| {
+        let r1 = fetch_release_history_lock_free(&cache, "2.4.1", false, |_| {
             // Mutex MUST NOT be held during HTTP fetch!
             assert!(
                 cache.try_lock().is_ok(),
@@ -1353,19 +1363,19 @@ mod tests {
         assert_eq!(r1.source, "github");
         assert!(!r1.cached);
         assert!(!r1.offline);
-        assert_eq!(r1.releases.len(), 18);
+        assert_eq!(r1.releases.len(), 19);
         assert_eq!(r1.releases[0].tag, "v2.5.0");
         assert!(!r1.checked_at_utc.is_empty());
 
-        let r2 = fetch_release_history_lock_free(&cache, "2.4.0", false, |_| {
+        let r2 = fetch_release_history_lock_free(&cache, "2.4.1", false, |_| {
             calls += 1;
             Ok(sample.to_string())
         });
         assert_eq!(calls, 1, "second call within 6h must reuse cache");
         assert!(r2.cached);
-        assert_eq!(r2.releases.len(), 18);
+        assert_eq!(r2.releases.len(), 19);
 
-        let r3 = fetch_release_history_lock_free(&cache, "2.4.0", true, |_| {
+        let r3 = fetch_release_history_lock_free(&cache, "2.4.1", true, |_| {
             calls += 1;
             Err("network unreachable".to_string())
         });
@@ -1373,7 +1383,7 @@ mod tests {
         assert_eq!(r3.source, "bundled");
         assert!(r3.offline);
         assert_eq!(r3.error, "network unreachable");
-        assert_eq!(r3.releases.len(), 17, "offline fallback must return all 17 bundled releases");
-        assert_eq!(r3.releases[0].tag, "v2.4.0");
+        assert_eq!(r3.releases.len(), 18, "offline fallback must return all 18 bundled releases");
+        assert_eq!(r3.releases[0].tag, "v2.4.1");
     }
 }

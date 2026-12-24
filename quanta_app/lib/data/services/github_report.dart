@@ -15,8 +15,8 @@ class GitHubReportService {
   static const String repoOwner = 'RubenTorney';
   static const String repoName = 'tarkh';
   static const String schemaVersion = 'tarkh-bench-report-v2';
-  static const String engineVersion = '2.4.0';
-  static const String appVersion = '2.4.0+24000';
+  static const String engineVersion = '2.4.1';
+  static const String appVersion = '2.4.1+24001';
   static const int maxUrlLength = 7000;
   static const int maxDiagnosticLogLines = 30;
 
