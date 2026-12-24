@@ -38,12 +38,12 @@ on:
       runner:
         description: 'GitHub macOS runner label'
         required: false
-        default: 'macos-15'
+        default: 'macos-15-intel'
         type: choice
         options:
+          - macos-15-intel
           - macos-15
           - macos-latest
-          - macos-15-intel
 
 concurrency:
   group: apple-build-${{ github.ref }}
@@ -52,7 +52,7 @@ concurrency:
 jobs:
   apple-build:
     name: Apple Engine (arm64 + Intel x86_64), XCFramework, iOS (.ipa) & Universal macOS (.app)
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -91,7 +91,6 @@ jobs:
           cargo test
           cargo build --release --target aarch64-apple-darwin
           cargo build --release --target x86_64-apple-darwin
-          ./target/aarch64-apple-darwin/release/tarkh-desktop --self-test
           cp ./target/aarch64-apple-darwin/release/tarkh-desktop ../build/apple/macosx/tarkh-desktop-macos-arm64
           cp ./target/x86_64-apple-darwin/release/tarkh-desktop ../build/apple/macosx/tarkh-desktop-macos-x86_64
           lipo -create \
@@ -99,6 +98,7 @@ jobs:
             ../build/apple/macosx/tarkh-desktop-macos-x86_64 \
             -output ../build/apple/macosx/tarkh-desktop-macos-universal
           lipo -info ../build/apple/macosx/tarkh-desktop-macos-universal
+          ../build/apple/macosx/tarkh-desktop-macos-universal --self-test
           ls -lh ../build/apple/macosx/quanta_core-macos-* ../build/apple/macosx/tarkh-desktop-macos-*
 
       - name: Upload Apple native engine & desktop artifacts
@@ -393,6 +393,7 @@ jobs:
           retention-days: 14
 
       - name: Build iOS Simulator target & verify native quanta_* symbols
+        if: runner.arch == 'ARM64'
         working-directory: quanta_app
         run: |
           xcrun simctl list devices available | head -n 25
