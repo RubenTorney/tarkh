@@ -34,6 +34,16 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: 'GitHub macOS runner label'
+        required: false
+        default: 'macos-15'
+        type: choice
+        options:
+          - macos-15
+          - macos-latest
+          - macos-15-intel
 
 concurrency:
   group: apple-build-${{ github.ref }}
@@ -42,7 +52,7 @@ concurrency:
 jobs:
   apple-build:
     name: Apple Engine (arm64 + Intel x86_64), XCFramework, iOS (.ipa) & Universal macOS (.app)
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
 
