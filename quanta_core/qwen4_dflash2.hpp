@@ -1474,7 +1474,9 @@ public:
     int draft_tree(int32_t anchor_tok, int anchor_pos, int max_depth, SpecTree & tree,
                    float conf_thresh = 0.35f, float branch_thresh = 0.14f, int max_nodes = 12,
                    const int32_t * sam_hint = nullptr, int sam_hint_n = 0, int sam_hint_mlen = 0,
-                   bool * out_sam_grafted = nullptr) {
+                   bool * out_sam_grafted = nullptr,
+                   float sample_temp = 0.0f, std::mt19937_64 * rng = nullptr,
+                   SpecDraftDist * out_node_dists = nullptr) {
         tree.n_nodes = 0;
         if (out_sam_grafted) *out_sam_grafted = false;
         if (!loaded_ || max_depth <= 0 || max_nodes < 2) return 0;
@@ -1703,7 +1705,8 @@ public:
         alignas(64) float succ_row[256];
         alignas(64) float vp[256];
         const float inv_sel_t = 1.0f / hazard_sel_temp_t;
-        struct Cand3 { int32_t tok[3]; float prob[3]; int count; };
+        const bool use_stoch_tree = (sample_temp > 1e-5f && rng != nullptr && out_node_dists != nullptr);
+        struct Cand3 { int32_t tok[3]; float prob[3]; float conf[3]; int count; SpecDraftDist dist[2]; };
         auto score_pos = [&](int i, int32_t prev) -> Cand3 {
             float sc[kTopK];
             float bv = -1e30f;
@@ -1744,6 +1747,58 @@ public:
             for (int j = 0; j < kTopK; ++j) { p[j] = fast_exp_neg((sc[j] - bv) * use_inv_t); z += p[j]; }
             const float inv_z = 1.0f / std::max(z, 1e-12f);
             for (int j = 0; j < kTopK; ++j) p[j] *= inv_z;
+            Cand3 res {};
+            if (use_stoch_tree) {
+                const float inv_st = 1.0f / sample_temp;
+                float q[kTopK], zq = 0.0f;
+                for (int j = 0; j < kTopK; ++j) { q[j] = fast_exp_neg((sc[j] - bv) * inv_st); zq += q[j]; }
+                const float inv_zq = 1.0f / std::max(zq, 1e-12f);
+                for (int j = 0; j < kTopK; ++j) q[j] *= inv_zq;
+                res.dist[0].count = kTopK;
+                for (int j = 0; j < kTopK; ++j) {
+                    res.dist[0].toks[j] = toptok[i][j];
+                    res.dist[0].probs[j] = q[j];
+                }
+                std::uniform_real_distribution<float> u01(0.0f, 1.0f);
+                const float r0 = u01(*rng);
+                float acc = 0.0f;
+                int c0 = 0;
+                for (int j = 0; j < kTopK; ++j) {
+                    acc += q[j];
+                    if (r0 <= acc) { c0 = j; break; }
+                }
+                res.tok[0] = toptok[i][c0];
+                res.prob[0] = q[c0];
+                res.conf[0] = p[c0];
+                res.count = 1;
+                const float rem_mass = 1.0f - q[c0];
+                if (i <= 1 && q[c0] < 0.65f && rem_mass >= 0.25f) {
+                    const float inv_rem = 1.0f / rem_mass;
+                    res.dist[1].count = kTopK;
+                    float acc1 = 0.0f;
+                    const float r1 = u01(*rng);
+                    int c1 = -1;
+                    for (int j = 0; j < kTopK; ++j) {
+                        const float q1j = (j == c0) ? 0.0f : (q[j] * inv_rem);
+                        res.dist[1].toks[j] = toptok[i][j];
+                        res.dist[1].probs[j] = q1j;
+                        if (j != c0 && c1 < 0) {
+                            acc1 += q1j;
+                            if (r1 <= acc1) c1 = j;
+                        }
+                    }
+                    if (c1 < 0) {
+                        for (int j = 0; j < kTopK; ++j) { if (j != c0) { c1 = j; break; } }
+                    }
+                    if (c1 >= 0 && toptok[i][c1] != res.tok[0]) {
+                        res.tok[1] = toptok[i][c1];
+                        res.prob[1] = q[c1];
+                        res.conf[1] = p[c1];
+                        res.count = 2;
+                    }
+                }
+                return res;
+            }
             int idx[3] = {-1, -1, -1};
             for (int k = 0; k < 3; ++k) {
                 int best = -1; float bp = -1.0f;
@@ -1753,11 +1808,11 @@ public:
                 }
                 idx[k] = best;
             }
-            Cand3 res {};
             for (int k = 0; k < 3; ++k) {
                 if (idx[k] >= 0) {
                     res.tok[res.count] = toptok[i][idx[k]];
                     res.prob[res.count] = p[idx[k]];
+                    res.conf[res.count] = p[idx[k]];
                     ++res.count;
                 }
             }
@@ -1791,11 +1846,19 @@ public:
             bool    is_primary;
             bool    is_sam;
             int     sam_idx;    // index into sam_hint[] if is_sam, else -1
+            int     dist_idx;   // index into fr_dists[] if use_stoch_tree, else -1
         };
         FrontierItem fr[160];
         int n_fr = 0;
+        SpecDraftDist fr_dists[64];
+        int n_fr_dists = 0;
+        auto alloc_fr_dist = [&](const SpecDraftDist & d) -> int {
+            if (n_fr_dists >= 64) return -1;
+            fr_dists[n_fr_dists] = d;
+            return n_fr_dists++;
+        };
         auto push_fr = [&](int parent, int pos_i, int32_t tok, float edge_p, float cal_p,
-                           bool is_primary, bool is_sam = false, int sam_idx = -1) {
+                           bool is_primary, bool is_sam = false, int sam_idx = -1, int dist_idx = -1) {
             if (n_fr >= 160 || cal_p <= 1e-5f) return;
             // Deduplicate identical (parent, tok): keep higher calibrated survival & preserve sam_idx
             for (int q = 0; q < n_fr; ++q) {
@@ -1809,7 +1872,7 @@ public:
             for (int u = 1; u < tree.n_nodes; ++u) {
                 if (tree.parents[u] == parent && tree.tokens[u] == tok) return;
             }
-            fr[n_fr++] = FrontierItem{parent, pos_i, tok, edge_p, cal_p, is_primary, is_sam, sam_idx};
+            fr[n_fr++] = FrontierItem{parent, pos_i, tok, edge_p, cal_p, is_primary, is_sam, sam_idx, dist_idx};
         };
 
         // Sibling calibration: raising split 0.35-0.45 top-2 probs to power 1.50 artificially crushes
@@ -1824,13 +1887,23 @@ public:
             if (next_i < nd) {
                 Cand3 ci = score_pos(next_i, tok_u);
                 if (ci.count > 0) {
-                    const float cp0 = cal_u * calibrate_p(ci.prob[0]);
-                    if (caddtree_on || ci.prob[0] >= conf_thresh || (prim_u && cp0 >= branch_thresh)) {
-                        push_fr(u, next_i, ci.tok[0], ci.prob[0], cp0, prim_u, false, -1);
+                    const float p0_cal_in = use_stoch_tree ? ci.conf[0] : ci.prob[0];
+                    const float cp0 = cal_u * calibrate_p(p0_cal_in);
+                    const int d0_idx = use_stoch_tree ? alloc_fr_dist(ci.dist[0]) : -1;
+                    if (caddtree_on || p0_cal_in >= conf_thresh || (prim_u && cp0 >= branch_thresh)) {
+                        push_fr(u, next_i, ci.tok[0], p0_cal_in, cp0, prim_u, false, -1, d0_idx);
                     }
                     // Allow sibling rescue branch ONLY on genuinely split shallow slots (next_i <= 2, p0 < 0.58, p1 >= 0.22)
                     // Prevents cold MoE expert page-cache pollution on confident chains while rescuing uncertain splits!
-                    if (ci.count >= 2 && ci.tok[1] != ci.tok[0] && next_i <= 2 &&
+                    if (use_stoch_tree) {
+                        if (ci.count >= 2 && ci.tok[1] != ci.tok[0] && next_i <= 1) {
+                            const float cp1 = std::min(cp0 * 0.995f, cal_u * calibrate_sib(ci.prob[1]));
+                            if (cp1 >= (caddtree_on ? 0.14f : branch_thresh)) {
+                                const int d1_idx = alloc_fr_dist(ci.dist[1]);
+                                push_fr(u, next_i, ci.tok[1], ci.prob[1], cp1, false, false, -1, d1_idx);
+                            }
+                        }
+                    } else if (ci.count >= 2 && ci.tok[1] != ci.tok[0] && next_i <= 2 &&
                         (!caddtree_on || (ci.prob[0] < 0.58f && ci.prob[1] >= 0.22f))) {
                         const float cp1 = cal_u * calibrate_sib(ci.prob[1]);
                         if (cp1 >= (caddtree_on ? 0.14f : branch_thresh)) {
@@ -1840,7 +1913,7 @@ public:
                 }
             }
             // Continue grafted SAM suffix spine seamlessly even past `nd` (up to SpecTree::kMaxNodes!)
-            if (sam_hint && sam_next_idx >= 0 && sam_next_idx < sam_hint_n) {
+            if (!use_stoch_tree && sam_hint && sam_next_idx >= 0 && sam_next_idx < sam_hint_n) {
                 const float sam_step_p = (sam_hint_mlen >= 5) ? 0.90f : ((sam_hint_mlen >= 4) ? 0.84f : 0.76f);
                 push_fr(u, next_i, sam_hint[sam_next_idx], sam_step_p, cal_u * sam_step_p, false, true, sam_next_idx);
             }
@@ -1851,25 +1924,38 @@ public:
 
         // Seed root children into the priority frontier; gate sibling branches strictly on real uncertainty
         // (p0 < 0.62 && p1 >= 0.20) so confident chains keep 0 branch overhead and 0 cold MoE expert faults!
-        push_fr(0, 0, c0.tok[0], c0.prob[0], calibrate_p(c0.prob[0]), true, false, -1);
-        const bool root_split = (!caddtree_on) || (c0.prob[0] < 0.62f && c0.count >= 2 && c0.prob[1] >= 0.20f);
-        if (root_split && c0.count >= 2 && c0.tok[1] != c0.tok[0]) {
-            const float cp1 = calibrate_sib(c0.prob[1]);
-            if (cp1 >= (caddtree_on ? 0.14f : branch_thresh)) {
-                push_fr(0, 0, c0.tok[1], c0.prob[1], cp1, false, false, -1);
+        if (use_stoch_tree) {
+            const float cp0 = calibrate_p(c0.conf[0]);
+            const int d0_idx = alloc_fr_dist(c0.dist[0]);
+            push_fr(0, 0, c0.tok[0], c0.conf[0], cp0, true, false, -1, d0_idx);
+            if (c0.count >= 2 && c0.tok[1] != c0.tok[0]) {
+                const float cp1 = std::min(cp0 * 0.995f, calibrate_sib(c0.prob[1]));
+                if (cp1 >= (caddtree_on ? 0.14f : branch_thresh)) {
+                    const int d1_idx = alloc_fr_dist(c0.dist[1]);
+                    push_fr(0, 0, c0.tok[1], c0.prob[1], cp1, false, false, -1, d1_idx);
+                }
             }
-        }
-        if (root_split && c0.count >= 3 && c0.tok[2] != c0.tok[0] && c0.tok[2] != c0.tok[1] &&
-            (!caddtree_on || c0.prob[2] >= 0.18f)) {
-            const float cp2 = calibrate_sib(c0.prob[2]);
-            if (cp2 >= (caddtree_on ? 0.16f : branch_thresh)) {
-                push_fr(0, 0, c0.tok[2], c0.prob[2], cp2, false, false, -1);
+        } else {
+            push_fr(0, 0, c0.tok[0], c0.prob[0], calibrate_p(c0.prob[0]), true, false, -1);
+            const bool root_split = (!caddtree_on) || (c0.prob[0] < 0.62f && c0.count >= 2 && c0.prob[1] >= 0.20f);
+            if (root_split && c0.count >= 2 && c0.tok[1] != c0.tok[0]) {
+                const float cp1 = calibrate_sib(c0.prob[1]);
+                if (cp1 >= (caddtree_on ? 0.14f : branch_thresh)) {
+                    push_fr(0, 0, c0.tok[1], c0.prob[1], cp1, false, false, -1);
+                }
+            }
+            if (root_split && c0.count >= 3 && c0.tok[2] != c0.tok[0] && c0.tok[2] != c0.tok[1] &&
+                (!caddtree_on || c0.prob[2] >= 0.18f)) {
+                const float cp2 = calibrate_sib(c0.prob[2]);
+                if (cp2 >= (caddtree_on ? 0.16f : branch_thresh)) {
+                    push_fr(0, 0, c0.tok[2], c0.prob[2], cp2, false, false, -1);
+                }
             }
         }
 
         // Optional Zero-Cost SAM-Tree Hint Grafting (strict high-precision guard: mlen >= 6 OR mlen == 5 in top-3):
         // Eliminates bogus prose/math grafts while catching real code/diff copy streaks at 0 extra draft ms!
-        const bool sam_allowed = (sam_hint && sam_hint_n >= 2 && sam_hint_mlen >= 5);
+        const bool sam_allowed = (!use_stoch_tree && sam_hint && sam_hint_n >= 2 && sam_hint_mlen >= 5);
         if (sam_allowed) {
             bool sam_plausible = (sam_hint_mlen >= 6);
             if (!sam_plausible) {
@@ -1923,6 +2009,9 @@ public:
             const bool creates_branch = (child_cnt[item.parent] >= 1);
             const int uid = add_node(item.tok, item.parent, item.is_sam);
             if (uid < 0) break;
+            if (use_stoch_tree && item.dist_idx >= 0) {
+                out_node_dists[uid] = fr_dists[item.dist_idx];
+            }
             ++admitted_m;
             has_branch = has_branch || creates_branch;
             prefix_branched[admitted_m] = has_branch;
