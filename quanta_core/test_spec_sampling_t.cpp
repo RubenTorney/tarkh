@@ -150,6 +150,72 @@ int main() {
                      lc_rate, naive_rate);
         return 1;
     }
+
+    // 5. SpecInfer 2-branch lossless tree rejection sampling parity check
+    {
+        std::mt19937_64 rng_tree(20260708ULL);
+        std::uniform_real_distribution<float> u01(0.0f, 1.0f);
+        std::map<int32_t, int> emp_tree;
+        int acc0 = 0, acc1 = 0;
+        for (int t = 0; t < N_TRIALS; ++t) {
+            float r0 = u01(rng_tree), a0 = 0.0f;
+            int i0 = 0;
+            for (int j = 0; j < ddist.count; ++j) {
+                a0 += ddist.probs[j];
+                if (r0 <= a0) { i0 = j; break; }
+            }
+            qc::SpecDraftDist q1;
+            q1.count = ddist.count;
+            const float inv_rem = 1.0f / std::max(1.0f - ddist.probs[i0], 1e-12f);
+            float r1 = u01(rng_tree), a1 = 0.0f;
+            int i1 = -1;
+            for (int j = 0; j < ddist.count; ++j) {
+                q1.toks[j] = ddist.toks[j];
+                q1.probs[j] = (j == i0) ? 0.0f : (ddist.probs[j] * inv_rem);
+                if (j != i0 && i1 < 0) {
+                    a1 += q1.probs[j];
+                    if (r1 <= a1) i1 = j;
+                }
+            }
+            if (i1 < 0) i1 = (i0 == 0) ? 1 : 0;
+
+            int ch_nodes[2] = {1, 2};
+            int32_t ch_toks[2] = {ddist.toks[i0], q1.toks[i1]};
+            const qc::SpecDraftDist * ch_dists[2] = {&ddist, &q1};
+            int acc_ch = -1;
+            const int32_t out = qc::spec_verify_tree_node(
+                logits.data(), V, sp, no_bias, recent.data(),
+                static_cast<int>(recent.size()), 0,
+                ch_nodes, ch_toks, ch_dists, 2, rng_tree, acc_ch);
+            if (acc_ch == 1) ++acc0;
+            else if (acc_ch == 2) ++acc1;
+            emp_tree[out]++;
+        }
+        double tree_max_err = 0.0;
+        for (const auto & [id, p] : exact_p) {
+            const double emp = static_cast<double>(emp_tree[id]) / static_cast<double>(N_TRIALS);
+            tree_max_err = std::max(tree_max_err, std::abs(emp - p));
+        }
+        for (const auto & [id, cnt] : emp_tree) {
+            if (exact_p.find(id) == exact_p.end()) {
+                std::fprintf(stderr, "FAIL: spec_verify_tree_node sampled out-of-support token %d (%d times)!\n", id, cnt);
+                return 1;
+            }
+        }
+        const double tree_acc0 = 100.0 * static_cast<double>(acc0) / N_TRIALS;
+        const double tree_acc1 = 100.0 * static_cast<double>(acc1) / N_TRIALS;
+        std::printf("test_spec_sampling_t (SpecInfer 2-branch): max_abs_err=%.5f | acc0=%.1f%% + rescue=%.1f%% -> total=%.1f%%\n",
+                    tree_max_err, tree_acc0, tree_acc1, tree_acc0 + tree_acc1);
+        if (tree_max_err > 0.012) {
+            std::fprintf(stderr, "FAIL: SpecInfer tree parity exceeded 0.012 (got %.5f)\n", tree_max_err);
+            return 1;
+        }
+        if (tree_acc1 <= 0.5) {
+            std::fprintf(stderr, "FAIL: expected sibling rescue acceptance > 0.5%% (got %.2f%%)\n", tree_acc1);
+            return 1;
+        }
+    }
+
     std::printf("test_spec_sampling_t PASS (Theorem 1 exact lossless parity + massive T>0 acceptance boost verified!)\n");
     return 0;
 }

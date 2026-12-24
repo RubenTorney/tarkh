@@ -20,6 +20,9 @@
 #include <type_traits>
 
 #include <algorithm>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -1401,7 +1404,24 @@ inline void build_target_dist(const float * logits, int V,
     auto cmp_desc = [](const std::pair<float, int32_t> & a, const std::pair<float, int32_t> & b) {
         return a.first > b.first;
     };
-    for (int32_t i = 0; i < V; ++i) {
+    for (int32_t i = 0; i < V; ) {
+#if defined(__aarch64__)
+        if (static_cast<int>(cand.size()) >= k_top && i + 16 <= V &&
+            (oi >= ov_n || overrides[oi].first >= i + 16)) {
+            const float32x4_t vmin = vdupq_n_f32(min_kept);
+            const float32x4_t v0 = vld1q_f32(logits + i +  0);
+            const float32x4_t v1 = vld1q_f32(logits + i +  4);
+            const float32x4_t v2 = vld1q_f32(logits + i +  8);
+            const float32x4_t v3 = vld1q_f32(logits + i + 12);
+            const uint32x4_t m = vorrq_u32(
+                vorrq_u32(vcgtq_f32(v0, vmin), vcgtq_f32(v1, vmin)),
+                vorrq_u32(vcgtq_f32(v2, vmin), vcgtq_f32(v3, vmin)));
+            if (vmaxvq_u32(m) == 0u) {
+                i += 16;
+                continue;
+            }
+        }
+#endif
         float v = logits[i];
         if (oi < ov_n && overrides[oi].first == i) {
             v = overrides[oi++].second;
@@ -1415,6 +1435,7 @@ inline void build_target_dist(const float * logits, int V,
                     [](const auto & a, const auto & b) { return a.first < b.first; })->first;
             }
         }
+        ++i;
     }
     if (static_cast<int>(cand.size()) > k_top) {
         std::nth_element(cand.begin(), cand.begin() + k_top, cand.end(), cmp_desc);
@@ -1590,6 +1611,84 @@ inline int32_t spec_verify_token(const float * logits, int V,
         }
     }
     return sample_logits(logits, V, sp, bias, recent, n_recent, gen_start_idx, rng);
+}
+
+// Lossless SpecInfer Multi-Branch Tree Rejection Sampling (Miao et al., ASPLOS '24, Alg. 1).
+// Given children c_0..c_{m-1} of a tree node where c_0 ~ q_0 and each subsequent sibling c_k
+// was sampled from q_k (e.g. q_0 conditioned on excluding c_0..c_{k-1}), sequentially tests
+// each child against the residual target distribution p^{(k)}:
+//   accept c_k with prob min(1, p^{(k)}(c_k) / q_k(c_k)),
+//   else p^{(k+1)}(v) = norm(max(0, p^{(k)}(v) - q_k(v))).
+// By induction on k, the returned token is distributed EXACTLY as target p(v) (100% lossless),
+// equals Leviathan-Chen when m == 1, and strictly increases acceptance when m >= 2!
+inline int32_t spec_verify_tree_node(const float * logits, int V,
+                                     const SamplingParams & sp,
+                                     const std::map<int32_t, float> & bias,
+                                     const int32_t * recent, int n_recent, int gen_start_idx,
+                                     const int * child_nodes, const int32_t * child_toks,
+                                     const SpecDraftDist * const * child_dists, int n_children,
+                                     std::mt19937_64 & rng, int & accepted_child) {
+    accepted_child = -1;
+    if (n_children <= 0) {
+        return sample_logits(logits, V, sp, bias, recent, n_recent, gen_start_idx, rng);
+    }
+    if (sp.temperature <= 1e-5f) {
+        const int32_t target_tok = sample_logits(logits, V, sp, bias, recent, n_recent, gen_start_idx, rng);
+        for (int ci = 0; ci < n_children; ++ci) {
+            if (child_toks[ci] == target_tok) {
+                accepted_child = child_nodes[ci];
+                return target_tok;
+            }
+        }
+        return target_tok;
+    }
+    static thread_local std::vector<std::pair<float, int32_t>> cand;
+    build_target_dist(logits, V, sp, bias, recent, n_recent, gen_start_idx, cand);
+    if (cand.empty()) {
+        return 0;
+    }
+    auto lookup_q = [](const SpecDraftDist * d, int32_t tok) -> float {
+        if (!d) return 0.0f;
+        for (int k = 0; k < d->count; ++k) {
+            if (d->toks[k] == tok) return d->probs[k];
+        }
+        return 0.0f;
+    };
+    std::uniform_real_distribution<float> u01(0.0f, 1.0f);
+    for (int ci = 0; ci < n_children; ++ci) {
+        const SpecDraftDist * ddist = child_dists[ci];
+        if (!ddist || ddist->count <= 0) continue;
+        const int32_t ctok = child_toks[ci];
+        float p_c = 0.0f;
+        for (const auto & [p, id] : cand) {
+            if (id == ctok) { p_c = p; break; }
+        }
+        const float q_c = lookup_q(ddist, ctok);
+        if (p_c > 0.0f && q_c > 0.0f) {
+            if (u01(rng) * q_c <= p_c) {
+                accepted_child = child_nodes[ci];
+                return ctok;
+            }
+        }
+        float sum_r = 0.0f;
+        for (auto & [p, id] : cand) {
+            const float r = std::max(0.0f, p - lookup_q(ddist, id));
+            p = r;
+            sum_r += r;
+        }
+        if (sum_r <= 1e-12f) {
+            return sample_logits(logits, V, sp, bias, recent, n_recent, gen_start_idx, rng);
+        }
+        const float inv_sum = 1.0f / sum_r;
+        for (auto & [p, id] : cand) p *= inv_sum;
+    }
+    const float u = u01(rng);
+    float acc = 0.0f;
+    for (const auto & [p, id] : cand) {
+        acc += p;
+        if (u <= acc) return id;
+    }
+    return cand.back().second;
 }
 
 // ============================================================================
@@ -3748,7 +3847,9 @@ private:
                 bool used_tree = false;
                 bool mtp_pos_synced = false;
                 bool used_df2_dists = false;
+                bool used_df2_tree_dists = false;
                 SpecDraftDist df2_dists[16];
+                SpecDraftDist df2_tree_dists[SpecTree::kMaxNodes];
                 SpecTree tree {};
 
                 const bool has_neural = (has_e3 || has_df2 || has_mtp);
@@ -3766,7 +3867,7 @@ private:
                 if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
                     srv_vk_dec = engine_.vk_decode_active();
                 }
-                const bool use_df2_tree_srv = (spec_tree_ || srv_caddtree_on) && sp_greedy && !srv_vk_dec &&
+                const bool use_df2_tree_srv = (spec_tree_ || srv_caddtree_on) && !srv_vk_dec &&
                                               max_rem >= 2 && (base_pos + 16 < max_ctx_ - 2);
                 int32_t srv_sam_hint[16];
                 int srv_sam_hint_n = 0, srv_sam_hint_mlen = 0;
@@ -3853,12 +3954,19 @@ private:
                     } else if (n_draft == 0 && has_df2 && use_df2_tree_srv) {
                         const int eff_k = q4_ms_ctrl.active ? q4_ms_ctrl.current_k(spec_k_) : spec_k_;
                         const int max_d = std::min({15, q4_df2_->max_drafts(), eff_k, max_rem});
-                        const int tile_cap_srv = (max_d <= 7) ? 12 : 16;
+                        const int tile_cap_srv = sp_greedy ? ((max_d <= 7) ? 12 : 16) : 8;
                         const int max_n = std::min({tile_cap_srv, max_ctx_ - 3 - base_pos, SpecTree::kMaxNodes});
+                        const float eff_branch_thresh = sp_greedy
+                            ? tree_branch_thresh_
+                            : std::min(tree_branch_thresh_, 0.14f);
+                        const bool use_stoch = !sp_greedy;
                         const auto td0 = std::chrono::steady_clock::now();
-                        n_draft = q4_df2_->draft_tree(next_id, base_pos, max_d, tree, draft_conf_, tree_branch_thresh_, max_n,
+                        n_draft = q4_df2_->draft_tree(next_id, base_pos, max_d, tree, draft_conf_, eff_branch_thresh, max_n,
                                                       srv_sam_hint_n >= 2 ? srv_sam_hint : nullptr,
-                                                      srv_sam_hint_n, srv_sam_hint_mlen);
+                                                      srv_sam_hint_n, srv_sam_hint_mlen, nullptr,
+                                                      use_stoch ? sp.temperature : 0.0f,
+                                                      use_stoch ? &req_rng : nullptr,
+                                                      use_stoch ? df2_tree_dists : nullptr);
                         srv_draft_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - td0).count();
                         if (n_draft > 0) {
                             bool has_br_s = false;
@@ -3866,9 +3974,14 @@ private:
                                 if (tree.parents[ti] != ti - 1) { has_br_s = true; break; }
                             }
                             if (!has_br_s) {
-                                for (int ti = 1; ti < tree.n_nodes; ++ti) verify[ti] = tree.tokens[ti];
+                                for (int ti = 1; ti < tree.n_nodes; ++ti) {
+                                    verify[ti] = tree.tokens[ti];
+                                    if (use_stoch && (ti - 1) < 16) df2_dists[ti - 1] = df2_tree_dists[ti];
+                                }
+                                used_df2_dists = use_stoch;
                                 used_tree = false;
                             } else {
+                                used_df2_tree_dists = use_stoch;
                                 used_tree = true;
                             }
                         }
@@ -3956,12 +4069,34 @@ private:
                     int32_t bonus = -1;
                     bool ended = false;
                     while (true) {
-                        const int32_t target_tok = sample_vec(engine_.batch_logits()[cur]);
                         int matched_child = -1;
-                        for (int ch = cur + 1; ch < B; ++ch) {
-                            if (tree.parents[ch] == cur && tree.tokens[ch] == target_tok) {
-                                matched_child = ch;
-                                break;
+                        int32_t target_tok = -1;
+                        if (used_df2_tree_dists) {
+                            int ch_nodes[SpecTree::kMaxNodes];
+                            int32_t ch_toks[SpecTree::kMaxNodes];
+                            const SpecDraftDist * ch_dists[SpecTree::kMaxNodes];
+                            int n_ch = 0;
+                            for (int ch = cur + 1; ch < B; ++ch) {
+                                if (tree.parents[ch] == cur) {
+                                    ch_nodes[n_ch] = ch;
+                                    ch_toks[n_ch] = tree.tokens[ch];
+                                    ch_dists[n_ch] = &df2_tree_dists[ch];
+                                    ++n_ch;
+                                }
+                            }
+                            const auto & lg = engine_.batch_logits()[cur];
+                            target_tok = spec_verify_tree_node(
+                                lg.data(), static_cast<int>(lg.size()), sp, logit_bias,
+                                recent_toks.empty() ? nullptr : recent_toks.data(),
+                                static_cast<int>(recent_toks.size()), gen_start_idx,
+                                ch_nodes, ch_toks, ch_dists, n_ch, req_rng, matched_child);
+                        } else {
+                            target_tok = sample_vec(engine_.batch_logits()[cur]);
+                            for (int ch = cur + 1; ch < B; ++ch) {
+                                if (tree.parents[ch] == cur && tree.tokens[ch] == target_tok) {
+                                    matched_child = ch;
+                                    break;
+                                }
                             }
                         }
                         if (matched_child >= 0) {

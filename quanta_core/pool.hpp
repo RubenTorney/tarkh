@@ -67,7 +67,16 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
         }
         long freq = 0;
         bool have_freq = false;
+#if defined(__ANDROID__)
         {
+            // Prefer live thermal/policy ceiling (scaling_max_freq) on Android so throttled prime cores
+            // (e.g. SM8750 cpu6/7 clamped to 1.0-1.9 GHz while cpu0..5 run at 2.4-2.7 GHz) are never
+            // pinned ahead of faster performance cores.
+            std::ifstream fs(base + "/cpufreq/scaling_max_freq");
+            if (fs >> freq && freq > 0) have_freq = true;
+        }
+#endif
+        if (!have_freq) {
             std::ifstream ff(base + "/cpufreq/cpuinfo_max_freq");
             if (ff >> freq && freq > 0) have_freq = true;
         }
@@ -437,7 +446,7 @@ public:
         }
         std::vector<int32_t> valid_tids;
         for (int32_t tid : tids_) if (tid > 0) valid_tids.push_back(tid);
-        adpf_.init(valid_tids, 10000000LL);
+        adpf_.init(valid_tids, 1000000LL);
 #endif
     }
 
@@ -617,7 +626,9 @@ public:
             const int64_t dt_ns = now_ns - active_start_ns_;
             // Report periodically (at most every ~12ms) to keep PowerHAL boost pinned without binder spam.
             if (dt_ns > 0 && (now_ns - last_adpf_report_ns_) >= 12000000LL) {
-                adpf_.report_work_ns(dt_ns);
+                // Report >target work duration during active decode bursts so PowerHAL keeps
+                // uclamp.min and LPDDR5X bus frequency boosted instead of down-clocking cores.
+                adpf_.report_work_ns(std::max<int64_t>(dt_ns, 2000000LL));
                 last_adpf_report_ns_ = now_ns;
             }
         }
@@ -641,13 +652,15 @@ public:
 
         const int expected = nth - 1;
         int wait_spins = 0;
-        constexpr int kMaxWaitSpins = 8192;
+        constexpr int kMaxWaitSpins = 16384;
         while (done_count_.load(std::memory_order_acquire) < expected) {
             if (++wait_spins < kMaxWaitSpins) {
                 cpu_relax();
-            } else {
-                // Prevents 16ms OS scheduler quantum stalls if a core was parked/preempted by core_ctl/GOS!
+            } else if ((wait_spins & 255) == 0) {
+                // Throttled yield prevents both 16ms preemption stalls and kernel sched_yield() storms.
                 std::this_thread::yield();
+            } else {
+                cpu_relax();
             }
         }
     }
@@ -797,7 +810,6 @@ private:
         // token decode / EAGLE-3 draft / verify calls (zero futex wake jitter!),
         // then sleeps cleanly on condvar (0% idle CPU between requests).
         constexpr int kIdleSpinGrace = 4000;
-        constexpr int kActiveYieldSpins = 8192;
         int idle_spins = 0;
         int active_spins = 0;
         auto repin_self = [&]() {
@@ -838,11 +850,17 @@ private:
             if (tid < active_threads_.load(std::memory_order_acquire)) {
                 if (active_.load(std::memory_order_acquire)) {
                     idle_spins = 0;
-                    if (++active_spins < kActiveYieldSpins) {
+                    if (++active_spins < 16384) {
                         cpu_relax();
+                    } else if (active_spins < 262144) {
+                        if ((active_spins & 255) == 0) {
+                            // Throttled yield prevents kernel sched_yield() syscall storms & runqueue contention!
+                            std::this_thread::yield();
+                        } else {
+                            cpu_relax();
+                        }
                     } else {
-                        // Prevents CFS spin-convoy livelock if OEM cpuset / core_ctl parks a core mid-burst!
-                        std::this_thread::yield();
+                        std::this_thread::sleep_for(std::chrono::microseconds(50));
                     }
                     continue;
                 }
