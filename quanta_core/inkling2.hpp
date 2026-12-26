@@ -1114,6 +1114,15 @@ public:
 
     const Inkling2Config & config() const { return cfg_; }
     const std::vector<float> & logits() const { return logits_; }
+    using PrefillCancelFn = bool (*)(void *);
+    void set_prefill_cancel(PrefillCancelFn fn, void * ctx) noexcept {
+        prefill_cancel_fn_ = fn;
+        prefill_cancel_ctx_ = ctx;
+        prefill_cancelled_ = false;
+        prefill_state_reset_ = false;
+    }
+    bool prefill_cancelled() const noexcept { return prefill_cancelled_; }
+    bool prefill_state_reset() const noexcept { return prefill_state_reset_; }
     const std::vector<float> & last_hidden() const { return last_hidden_; }
     const std::vector<std::vector<float>> & batch_logits() const { return batch_logits_; }
     const std::vector<std::vector<float>> & batch_hidden() const { return batch_hidden_; }
@@ -1991,6 +2000,10 @@ private:
     };
 
     void step_batch_impl(const int32_t * tokens, int B, int logits_from, bool draft_mode) {
+        if (!draft_mode) {
+            prefill_cancelled_ = false;
+            prefill_state_reset_ = false;
+        }
         if (B <= 0) return;
         if (B == 1) {
             const bool need = (logits_from <= 0);
@@ -2019,10 +2032,15 @@ private:
             }
             int off = 0;
             while (off < B) {
+                if (!draft_mode && prefill_cancel_fn_ && prefill_cancel_fn_(prefill_cancel_ctx_)) {
+                    prefill_cancelled_ = true;
+                    return;
+                }
                 int chunk = std::min(max_ch, B - off);
                 int lf = std::max(0, logits_from - off);
                 if (lf >= chunk) lf = chunk;
                 step_batch_chunk_impl(tokens + off, chunk, lf, draft_mode);
+                if (!draft_mode && prefill_cancelled_) return;
                 if (!draft_mode && df2_n_taps_ > 0) {
                     std::memcpy(all_taps.data() + static_cast<size_t>(off) * stride,
                                 df2_batch_taps_.data(), static_cast<size_t>(chunk) * stride * sizeof(float));
@@ -3624,6 +3642,10 @@ private:
     int64_t mem_total_at_load_mib_ = 0;
     int max_ctx_ = 2048;
     int pos_ = 0;
+    PrefillCancelFn prefill_cancel_fn_ = nullptr;
+    void * prefill_cancel_ctx_ = nullptr;
+    bool prefill_cancelled_ = false;
+    bool prefill_state_reset_ = false;
     Inkling2Config cfg_;
     StepProfile prof_;
 
@@ -5186,8 +5208,20 @@ private:
         int bank_start = 0;
         int bank_count = 0;
         const int n_loop_core = (!draft_mode && cfg_.n_loop_pass > 1) ? (cfg_.loop_core_end - cfg_.loop_core_start) : 0;
+        const bool is_prefill_chunk = (!draft_mode && !save_snaps && B >= 32);
 
         for (int il = 0; il < n_layer_run; ++il) {
+            if (is_prefill_chunk && prefill_cancel_fn_ && prefill_cancel_fn_(prefill_cancel_ctx_)) {
+                prefill_cancelled_ = true;
+                pool_->end_active();
+                if (il > 0) {
+                    // ShortConv & SWA ring states were mutated in-place for layers 0..il-1:
+                    // reset cleanly so zero partial recurrent state can leak into future requests.
+                    reset_state();
+                    prefill_state_reset_ = true;
+                }
+                return;
+            }
             const int ip = draft_mode ? il : cfg_.loop_layer(il);
             const PhysLayer & L = layers_[ip];
             const bool is_swa = draft_mode ? phys_is_swa_[ip] : cfg_.is_swa[il];

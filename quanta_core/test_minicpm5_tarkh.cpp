@@ -1569,8 +1569,24 @@ int main() {
                 " b16_1t4t=" + std::to_string(b16_1t4t) + " spill=" + std::to_string(eng_mf.kv_spill_bytes()));
         std::printf("[GATE 10] PASS | TARKH-MFlashKV-Edge (hb=16 @ 1536): pf=%.2e dec=%.2e tree=%.2e post_tree=%.2e kvcache=%.2e/%.2e blk16_1T4T=%.2e (all 0-ULP!) | spill=%zuB\n",
                     pf_diff, dec_diff, tree_diff, post_tree_diff, interop_diff1, interop_diff2, b16_1t4t, eng_mf.kv_spill_bytes());
+
+        // GATE 11: FP16 KV + BinKV-Q4 (> 544 tok) Parity Guard against double-gating regression (PM-T241.1)
+        qc::MiniCpm5Options opts_fp16_bk = opts_ref;
+        opts_fp16_bk.kv_k8v4 = false;
+        qc::MiniCpm5Engine eng_fp16_bk(fused_tarkh, pool4, opts_fp16_bk, /*verify_hashes=*/false);
+        qc::MiniCpm5Engine eng_k8v4_bk(fused_tarkh, pool4, opts_ref, /*verify_hashes=*/false);
+        eng_fp16_bk.step_batch(seq1536.data(), 1536, 1535);
+        eng_k8v4_bk.step_batch(seq1536.data(), 1536, 1535);
+        const auto m_bk = compare_vecs(eng_fp16_bk.logits(), eng_k8v4_bk.logits());
+        const int32_t tok_fp16_bk = eng_fp16_bk.argmax_logit();
+        const int32_t tok_k8v4_bk = eng_k8v4_bk.argmax_logit();
+        require(m_bk.cosine > 0.999 && m_bk.max_abs < 2e-1f && tok_fp16_bk == tok_k8v4_bk,
+                "Gate 11 FP16+BinKV-Q4 parity failed (double-gate regression?): cos=" + std::to_string(m_bk.cosine) +
+                " max_abs=" + std::to_string(m_bk.max_abs) + " tok=" + std::to_string(tok_fp16_bk) + "/" + std::to_string(tok_k8v4_bk));
+        std::printf("[GATE 11] PASS | FP16+BinKV-Q4 vs K8V4+BinKV-Q4 @ 1536 tok: cos=%.6f max_abs=%.3e argmax=%d/%d\n",
+                    m_bk.cosine, m_bk.max_abs, tok_fp16_bk, tok_k8v4_bk);
     }
 
-    std::printf("ALL 10 GATES PASSED for MiniCPM5-MoE TARKH v1!\n");
+    std::printf("ALL 11 GATES PASSED for MiniCPM5-MoE TARKH v1!\n");
     return 0;
 }

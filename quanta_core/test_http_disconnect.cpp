@@ -115,6 +115,76 @@ int main() {
         check(recent_disjoint, "DSpark recent positions [16..32767] must NEVER overwrite sink slots [0..15]");
     }
 
+    // 6. OpenAI `stop` sequence parser & stream-safe StopSequenceMatcher regression checks
+    {
+        qc::Json req_str, req_arr, req_null;
+        qc::JsonParser(R"({"stop":"4"})").parse(req_str);
+        qc::JsonParser(R"({"stop":["\n\n","END","","END"]})").parse(req_arr);
+        qc::JsonParser(R"({"stop":null})").parse(req_null);
+        auto s_str = qc::parse_stop_sequences_json(req_str);
+        auto s_arr = qc::parse_stop_sequences_json(req_arr);
+        auto s_null = qc::parse_stop_sequences_json(req_null);
+        check(s_str.size() == 1 && s_str[0] == "4", "parse string stop");
+        check(s_arr.size() == 2 && s_arr[0] == "\n\n" && s_arr[1] == "END", "parse deduped array stop");
+        check(s_null.empty(), "parse null stop");
+
+        // Single-byte stop ("4") must have zero holdback and strip match + suffix mid-token
+        qc::StopSequenceMatcher m1({"4"});
+        std::string em;
+        check(!m1.feed("1, 2, 3, ", em) && em == "1, 2, 3, ", "1-char stop must emit immediately without holdback");
+        check(m1.feed("345", em) && em == "3" && m1.triggered(), "1-char stop must emit prefix before match and strip rest");
+
+        // Multi-token split stop ("END_NOW") must hold partial prefix and NEVER leak it
+        qc::StopSequenceMatcher m2({"END_NOW"});
+        std::string acc2;
+        check(!m2.feed("hello END", em) && em == "hello ", "multi-char stop must hold matching suffix prefix");
+        acc2 += em;
+        check(m2.feed("_NOW world", em) && em.empty() && m2.triggered(), "multi-char stop must trigger across token split");
+        acc2 += em + m2.flush_remaining();
+        check(acc2 == "hello ", "multi-char stop must never leak held prefix");
+
+        // False-alarm partial prefix must flush completely once diverged
+        qc::StopSequenceMatcher m3({"END_NOW"});
+        std::string acc3;
+        check(!m3.feed("hello END", em), "false-alarm chunk 1 must not trigger");
+        acc3 += em;
+        check(!m3.feed("ING!", em), "false-alarm chunk 2 must not trigger");
+        acc3 += em;
+        acc3 += m3.flush_remaining();
+        check(acc3 == "hello ENDING!", "false-alarm prefix must emit cleanly without data loss");
+
+        // EOF flush of trailing partial prefix when no stop occurred
+        qc::StopSequenceMatcher m4({"END_NOW"});
+        std::string acc4;
+        check(!m4.feed("hello EN", em) && em == "hello ", "partial prefix held before EOF");
+        acc4 += em + m4.flush_remaining();
+        check(acc4 == "hello EN", "EOF flush must preserve non-matching trailing prefix");
+
+        // Earliest-match tie-break + UTF-8 boundary safety
+        qc::StopSequenceMatcher m5({"BAR", "FOO"});
+        check(m5.feed("xxFOOyyBAR", em) && em == "xx", "must cut at earliest stop match");
+
+        qc::StopSequenceMatcher m6({"é!"});
+        std::string acc6;
+        check(!m6.feed("café", em), "UTF-8 chunk 1 must not trigger");
+        acc6 += em;
+        check(!m6.feed(" crème", em), "UTF-8 chunk 2 must not trigger");
+        acc6 += em + m6.flush_remaining();
+        check(acc6 == "café crème", "UTF-8 stop holdback must never split multi-byte codepoints");
+    }
+
+    // 7. Compile-time verification that all 3 flagship MoE engines expose layer-level prefill cancel hooks
+    {
+        auto dummy_cancel = [](void *) -> bool { return false; };
+        static_assert(requires(qc::MiniCpm5Engine & e) { e.set_prefill_cancel(dummy_cancel, nullptr); e.prefill_cancelled(); },
+                      "MiniCpm5Engine must support prefill cancel");
+        static_assert(requires(qc::Qwen4ExpEngine & e) { e.set_prefill_cancel(dummy_cancel, nullptr); e.prefill_cancelled(); e.prefill_state_reset(); },
+                      "Qwen4ExpEngine must support prefill cancel + state reset");
+        static_assert(requires(qc::Inkling2Engine & e) { e.set_prefill_cancel(dummy_cancel, nullptr); e.prefill_cancelled(); e.prefill_state_reset(); },
+                      "Inkling2Engine must support prefill cancel + state reset");
+        check(true, "All 3 flagship MoE engines expose PrefillCancelGuard interface");
+    }
+
     std::printf("test_http_disconnect: %d passed, %d failed\n", g_pass, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

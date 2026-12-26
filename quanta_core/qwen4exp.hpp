@@ -3384,6 +3384,15 @@ public:
         return tarkh_mtp_out_info_.data ? &tarkh_mtp_out_info_ : nullptr;
     }
     const std::vector<float> & logits() const { return logits_; }
+    using PrefillCancelFn = bool (*)(void *);
+    void set_prefill_cancel(PrefillCancelFn fn, void * ctx) noexcept {
+        prefill_cancel_fn_ = fn;
+        prefill_cancel_ctx_ = ctx;
+        prefill_cancelled_ = false;
+        prefill_state_reset_ = false;
+    }
+    bool prefill_cancelled() const noexcept { return prefill_cancelled_; }
+    bool prefill_state_reset() const noexcept { return prefill_state_reset_; }
     const std::vector<float> & last_hidden() const { return last_hidden_; }
     const std::vector<float> & last_res_hc() const { return res_hc_; }
     const std::vector<std::vector<float>> & batch_logits() const { return batch_logits_; }
@@ -4710,6 +4719,8 @@ public:
 private:
     void step_batch_impl(const int32_t * tokens, int n_tokens, int logits_from, bool save_all_res_hc,
                          const float * const * emb_override, const MropePos * mrope_pos, int next_rope_pos) {
+        prefill_cancelled_ = false;
+        prefill_state_reset_ = false;
         if (n_tokens <= 0) return;
         if (pos_ + n_tokens > opts_.max_ctx) {
             throw std::runtime_error("Qwen4ExpEngine::step_batch: context length exceeded max_ctx");
@@ -4768,6 +4779,10 @@ private:
 
             bool all_chunks_ok = true;
             for (int off = 0; off < n_tokens; off += qc::Qwen4VkDecode::kMaxB) {
+                if (!spec_recording_ && prefill_cancel_fn_ && prefill_cancel_fn_(prefill_cancel_ctx_)) {
+                    prefill_cancelled_ = true;
+                    return;
+                }
                 const int B = std::min(qc::Qwen4VkDecode::kMaxB, n_tokens - off);
                 float * res_b = ba_.res_b.data();
                 float * ple_b = ba_.ple_b.data();
@@ -4895,6 +4910,14 @@ private:
         }
 
         for (int b0 = 0; b0 < n_tokens; b0 += CHUNK) {
+            if (!spec_recording_ && !spec_tree_mode_ && prefill_cancel_fn_ && prefill_cancel_fn_(prefill_cancel_ctx_)) {
+                prefill_cancelled_ = true;
+                pool_->end_active();
+                if (!kv_mrope_pos_.empty() && static_cast<int>(kv_mrope_pos_.size()) > pos_) {
+                    kv_mrope_pos_.resize(static_cast<size_t>(pos_));
+                }
+                return;
+            }
             const int B = std::min(CHUNK, n_tokens - b0);
             pool_->adapt_for_batch(B);
             const bool is_prefill_chunk = (!spec_recording_ && !spec_tree_mode_ && B >= 32);
@@ -5008,6 +5031,22 @@ private:
             float * pending_tap_dst = nullptr;
             size_t pending_tap_stride = 0;
             for (int l = 0; l < cfg_.n_layer; ++l) {
+                if (is_prefill_chunk && prefill_cancel_fn_ && prefill_cancel_fn_(prefill_cancel_ctx_)) {
+                    prefill_cancelled_ = true;
+                    pool_->end_active();
+                    if (l == 0) {
+                        tok_history_.resize(hist_base);
+                        if (!kv_mrope_pos_.empty() && static_cast<int>(kv_mrope_pos_.size()) > pos_) {
+                            kv_mrope_pos_.resize(static_cast<size_t>(pos_));
+                        }
+                    } else {
+                        // DeltaNet conv/SSM recurrent states were mutated in-place for layers 0..l-1:
+                        // reset cleanly so zero partial recurrent state can leak into future requests.
+                        reset_state();
+                        prefill_state_reset_ = true;
+                    }
+                    return;
+                }
                 const auto & ly = layers_[l];
                 if (ly.is_ple && cfg_.has_ple) {
                     if (pending_comb2) {
@@ -5997,6 +6036,10 @@ private:
     AdrenoVk vk_;
     bool vk_tarkh_active_ = false;
     bool vk_prefill_ran_ = false;
+    PrefillCancelFn prefill_cancel_fn_ = nullptr;
+    void * prefill_cancel_ctx_ = nullptr;
+    bool prefill_cancelled_ = false;
+    bool prefill_state_reset_ = false;
     qc::Qwen4VkDecode vk_decode_;
     qc::TarkhDeviceProfile device_profile_;
     bool vk_decode_active_ = false;
