@@ -2,7 +2,7 @@
   <img src="docs/screenshots/app-icon.png" width="84" alt="Tarkh Monochrome App Icon" />
 </p>
 
-<h1 align="center">Tarkh v2.4.1 - Native On-Device AI Engine, Mobile, Desktop &amp; Raspberry Pi 5</h1>
+<h1 align="center">Tarkh v2.4.2 - Native On-Device AI Engine, Mobile, Desktop &amp; Raspberry Pi 5</h1>
 
 <p align="center">
   <strong>English</strong> ·
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4.1-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v2.4.1 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4.2-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Download Tarkh v2.4.2 Android APK"/></a>
   <a href="#installing-tarkh-on-iphone--ipad-ipa"><img src="https://img.shields.io/badge/iPhone%20%2F%20iPad-Unsigned%20.ipa%20Release-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS .ipa"/></a>
   <a href="docs/DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
   <a href="docs/FAQ.md"><img src="https://img.shields.io/badge/FAQ-Tiers%20%C2%B7%20Drafters%20%C2%B7%20iOS%20.ipa-18181B?style=for-the-badge" alt="Tarkh FAQ"/></a>
@@ -40,6 +40,17 @@
   <img src="reports/v2/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.2 Unified Local Inference Ecosystem (Tarkh CLI — To Be Announced)" /><br/>
   <sub><i>Note: Interactive <b>Tarkh CLI</b> shown in the ecosystem overview is <b>To Be Announced (TBA)</b> — deferred from the v2.0 release to return in a later update.</i></sub>
 </p>
+
+---
+
+## What’s New in Tarkh v2.4.2 (Reliability Patch: MiniCPM5 FP16+BinKV Fix, OpenAI `stop` Sequences & Universal Prefill Cancel)
+
+Real-condition HTTP/SSE/CLI QA across all 3 flagship MoE engines on Raspberry Pi 5 16 GB fixed 4 engine bugs (PR `#51`, `19/19 PASS`):
+
+- **MiniCPM5-15B FP16 KV + BinKV Long-Context Fix (`minicpm5.hpp`)**: Removes a duplicate `finalize_attn_head_gate()` call in the FP16 GQA-4 BinKV path that corrupted outputs past `544` tokens on 16+ GB Linux, Raspberry Pi 5, macOS, and Desktop defaults (`kv=fp16 + BinKV-Q4(256)`). Verified exact needle recall on Raspberry Pi 5 at `1.3K`, `3.3K`, and `9.7K` (`227x` Turn-2 KV hit `262.1s -> 1.15s`) plus new `test_minicpm5_tarkh` Gate 11 (`cos=0.999865`, exact argmax).
+- **Full OpenAI `"stop"` Sequence Support (`http_server.hpp`)**: Adds stream-safe `StopSequenceMatcher` (string or array of up to 16 stop strings, 0-byte holdback for 1-byte stops, UTF-8 boundary-safe holdback for multi-byte stops, clean EOF flush, exact `finish_reason: "stop"`) across `/v1/chat/completions` (SSE + non-streaming, normal + speculative decode) and `/completion`.
+- **Layer-Level Prefill Cancel on `Qwen4` & `Inkling-2` (`qwen4exp.hpp`, `inkling2.hpp`, `http_server.hpp`)**: Ports layer-boundary TCP FIN cancellation with clean DeltaNet / ShortConv-SWA state reset to `Qwen4ExpEngine` and `Inkling2Engine`. Cuts Qwen4 mid-prefill cancel recovery on Pi 5 from **`12.79s -> 0.90-1.44s`** (`9x-14x` faster) and `Inkling-2` to **`2.36s`**, with verified intact multi-turn state afterward.
+- **Explicit `--kv-sparse-k 0` CLI Override (`main.cpp`)**: Passing `--kv-sparse-k 0` at `--ctx >= 16384` now stays dense (`kv_sparse=dense(0)`) instead of being overridden by auto-BinKV.
 
 ---
 
