@@ -101,8 +101,27 @@ class ReleasePatchEntry {
   }
 }
 
-/// Curated offline-first release history covering Tarkh `v2.4.1` down to `v1.0.0`.
+/// Curated offline-first release history covering Tarkh `v2.4.2` down to `v1.0.0`.
 const List<ReleasePatchEntry> kBundledTarkhChangelog = <ReleasePatchEntry>[
+  ReleasePatchEntry(
+    version: 'v2.4.2',
+    date: '2026-12-26',
+    title:
+        'MiniCPM5 FP16+BinKV Fix, OpenAI Stop Sequences & Universal Prefill Cancel',
+    titleFr:
+        'Correctif MiniCPM5 FP16+BinKV, Séquences Stop OpenAI et Annulation Préfill Universelle',
+    highlights: <String>[
+      'MiniCPM5-15B FP16 KV + BinKV Long-Context Fix (PR #51): removes a duplicate finalize_attn_head_gate() call in the FP16 GQA-4 BinKV path that corrupted prompts past 544 tokens on 16+ GB Linux, Raspberry Pi 5, macOS, and Desktop defaults (verified exact needle recall through 9.7K + 227x Turn-2 KV hit and new Gate 11 unit test).',
+      'Full OpenAI Stop Sequence Support (PR #51): adds stream-safe StopSequenceMatcher (string or array of up to 16 stops, 0-byte holdback for 1-byte stops, UTF-8 boundary-safe holdback for multi-byte stops, clean EOF flush, and exact finish_reason="stop") across /v1/chat/completions (SSE + non-stream) and /completion.',
+      'Layer-Level Prefill Cancel on Qwen4 & Inkling-2 + Explicit --kv-sparse-k 0 (PR #51): ports layer-boundary TCP FIN abort with clean DeltaNet / ShortConv-SWA state reset (Qwen4 recovery 12.79s -> 0.90-1.44s on Pi 5, Inkling-2 2.36s) and ensures explicit --kv-sparse-k 0 is no longer overridden by auto-BinKV at >=16K.',
+    ],
+    highlightsFr: <String>[
+      'Correctif long-contexte MiniCPM5-15B FP16 KV + BinKV (PR #51) : supprime un double appel à finalize_attn_head_gate() dans le chemin FP16 GQA-4 BinKV qui corrompait les prompts au-delà de 544 tokens par défaut sur Linux 16+ Go, Raspberry Pi 5, macOS et Desktop (rappel exact vérifié jusqu\'à 9,7K + hit KV Tour 2 227x et nouveau Gate 11).',
+      'Support complet des séquences stop OpenAI (PR #51) : ajoute StopSequenceMatcher streaming-safe (chaîne ou tableau jusqu\'à 16 séquences, rétention 0 octet sur 1 octet, découpe UTF-8 propre, flush EOF sans perte et finish_reason="stop" exact) sur /v1/chat/completions (SSE + non-stream) et /completion.',
+      'Annulation préfill couche par couche sur Qwen4 et Inkling-2 + respect de --kv-sparse-k 0 (PR #51) : porte l\'annulation TCP FIN avec réinitialisation propre des états DeltaNet / ShortConv-SWA (reprise Qwen4 12,79s -> 0,90-1,44s sur Pi 5, Inkling-2 2,36s) et garantit que --kv-sparse-k 0 reste dense à >=16K.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.4.2',
+  ),
   ReleasePatchEntry(
     version: 'v2.4.1',
     date: '2026-12-24',
