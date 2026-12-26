@@ -8072,7 +8072,6 @@ private:
                             if (w2 != 0.0f) acc_f32_fp16_fast(oh[2], vt, w2, HD);
                             if (w3 != 0.0f) acc_f32_fp16_fast(oh[3], vt, w3, HD);
                         }
-                        for (int q = 0; q < 4; ++q) finalize_attn_head_gate(oh[q], gh[q], HD);
                     } else if (use_sp) {
                         const auto & blks = b_msa2_sel_[static_cast<size_t>(t_tok * NKV + kvh)];
                         int pos_i = 0;

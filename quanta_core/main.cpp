@@ -846,6 +846,7 @@ int main(int argc, char ** argv) {
     int prefetch_horizon = 0;  // 0 = auto (2 if predictor filename has 2L, else 1)
     int io_threads = 2;
     int kv_sparse_k = 0;
+    bool kv_sparse_k_explicit = false;
     bool repack_q4_inplace = false;
     bool unpack_q4_inplace = false;
     int port = 0;
@@ -959,7 +960,7 @@ int main(int argc, char ** argv) {
         else if (a == "--verify") verify_tarkh = true;
         else if (a == "--kv-cold-q4") opts.kv_cold_q4 = true;
         else if (a == "--kv-k8v4") opts.kv_k8v4 = true;
-        else if (a == "--kv-sparse-k" && i + 1 < argc) { kv_sparse_k = std::atoi(argv[++i]); opts.kv_sparse_k = std::max(0, kv_sparse_k); }
+        else if (a == "--kv-sparse-k" && i + 1 < argc) { kv_sparse_k = std::atoi(argv[++i]); opts.kv_sparse_k = std::max(0, kv_sparse_k); kv_sparse_k_explicit = true; }
         else if (a == "--kv-binkv") { opts.kv_binkv = true; }
         else if (a == "--kv-binkv-q4") { opts.kv_binkv = true; opts.kv_binkv_q4 = true; }
         else if (a == "--kv-mflash") { opts.kv_mflash = true; opts.kv_mflash_disable = false; }
@@ -1418,7 +1419,7 @@ int main(int argc, char ** argv) {
                 // Auto-enable BinKV-Q4 at ctx >= 16K unless explicitly disabled via QUANTA_AUTO_BINKV=0.
                 const char * auto_bk_env = std::getenv("QUANTA_AUTO_BINKV");
                 const bool auto_bk_ok = !(auto_bk_env && auto_bk_env[0] == '0');
-                if (auto_bk_ok && opts.max_ctx >= 16384 && !opts.kv_binkv && opts.kv_sparse_k <= 0) {
+                if (auto_bk_ok && !kv_sparse_k_explicit && opts.max_ctx >= 16384 && !opts.kv_binkv && opts.kv_sparse_k <= 0) {
                     opts.kv_binkv = true;
                     opts.kv_binkv_q4 = true;
                     opts.kv_sparse_k = 256;
@@ -2523,7 +2524,7 @@ int main(int argc, char ** argv) {
             if (is_nanbeige_tarkh) {
                 const char * auto_bk_env = std::getenv("QUANTA_AUTO_BINKV");
                 const bool auto_bk_ok = !(auto_bk_env && auto_bk_env[0] == '0');
-                if (auto_bk_ok && opts.max_ctx >= 16384 && !opts.kv_binkv && opts.kv_sparse_k <= 0) {
+                if (auto_bk_ok && !kv_sparse_k_explicit && opts.max_ctx >= 16384 && !opts.kv_binkv && opts.kv_sparse_k <= 0) {
                     opts.kv_binkv = true;
                     opts.kv_binkv_q4 = true;
                     opts.kv_sparse_k = 256;
@@ -3069,7 +3070,7 @@ int main(int argc, char ** argv) {
             if (is_minicpm5_tarkh) {
                 const char * auto_bk_env = std::getenv("QUANTA_AUTO_BINKV");
                 const bool auto_bk_ok = !(auto_bk_env && auto_bk_env[0] == '0');
-                if (auto_bk_ok && opts.max_ctx >= 16384 && !opts.kv_binkv && opts.kv_sparse_k <= 0) {
+                if (auto_bk_ok && !kv_sparse_k_explicit && opts.max_ctx >= 16384 && !opts.kv_binkv && opts.kv_sparse_k <= 0) {
                     opts.kv_binkv = true;
                     opts.kv_binkv_q4 = true;
                     opts.kv_sparse_k = 256;
@@ -3841,7 +3842,7 @@ int main(int argc, char ** argv) {
             if (is_inkling2_tarkh) {
                 const char * auto_bk_env = std::getenv("QUANTA_AUTO_BINKV");
                 const bool auto_bk_ok = !(auto_bk_env && auto_bk_env[0] == '0');
-                if (auto_bk_ok && opts.max_ctx >= 16384 && !opts.kv_binkv && opts.kv_sparse_k <= 0) {
+                if (auto_bk_ok && !kv_sparse_k_explicit && opts.max_ctx >= 16384 && !opts.kv_binkv && opts.kv_sparse_k <= 0) {
                     opts.kv_binkv = true;
                     opts.kv_binkv_q4 = true;
                     opts.kv_sparse_k = 256;

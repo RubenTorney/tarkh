@@ -307,6 +307,100 @@ inline size_t clamp_utf8_boundary(const std::string & s, size_t n) {
     return n;
 }
 
+// OpenAI-compatible stop sequence parser (`stop`: string | string[] | null, up to 16 unique non-empty strings).
+inline std::vector<std::string> parse_stop_sequences_json(const Json & req) {
+    std::vector<std::string> stops;
+    const auto * st = req.get("stop");
+    if (!st) return stops;
+    auto push_unique = [&](const std::string & s) {
+        if (s.empty() || stops.size() >= 16) return;
+        if (std::find(stops.begin(), stops.end(), s) == stops.end()) {
+            stops.push_back(s);
+        }
+    };
+    if (st->type == Json::String) {
+        push_unique(st->str);
+    } else if (st->type == Json::Array) {
+        for (const auto & item : st->arr) {
+            if (item.type == Json::String) push_unique(item.str);
+        }
+    }
+    return stops;
+}
+
+// Stream-safe OpenAI stop sequence matcher with minimal prefix holdback (0-byte holdback for 1-byte stops,
+// exact max-prefix holdback for multi-byte stops so stop sequences never leak across token/SSE boundaries).
+class StopSequenceMatcher {
+public:
+    explicit StopSequenceMatcher(std::vector<std::string> stops = {}) : stops_(std::move(stops)) {}
+
+    bool active() const { return !stops_.empty(); }
+    bool triggered() const { return triggered_; }
+    bool has_pending() const { return !pending_.empty(); }
+
+    // Feeds a UTF-8 text chunk; writes the safe prefix into `out_emit`.
+    // Returns true if a stop sequence matched (caller must emit `out_emit` if non-empty, then halt generation).
+    bool feed(const std::string & chunk, std::string & out_emit) {
+        out_emit.clear();
+        if (stops_.empty()) {
+            out_emit = chunk;
+            return false;
+        }
+        if (triggered_) return true;
+        if (!chunk.empty()) pending_ += chunk;
+        if (pending_.empty()) return false;
+
+        size_t best_pos = std::string::npos;
+        for (const auto & s : stops_) {
+            const size_t pos = pending_.find(s);
+            if (pos != std::string::npos && (best_pos == std::string::npos || pos < best_pos)) {
+                best_pos = pos;
+            }
+        }
+        if (best_pos != std::string::npos) {
+            out_emit = pending_.substr(0, best_pos);
+            pending_.clear();
+            triggered_ = true;
+            return true;
+        }
+
+        size_t hold = 0;
+        const size_t plen = pending_.size();
+        for (const auto & s : stops_) {
+            if (s.size() <= 1) continue;
+            const size_t max_k = std::min(plen, s.size() - 1);
+            for (size_t k = max_k; k > hold; --k) {
+                if (pending_.compare(plen - k, k, s, 0, k) == 0) {
+                    hold = k;
+                    break;
+                }
+            }
+        }
+        const size_t safe_len = (plen > hold) ? (plen - hold) : 0;
+        const size_t flush_n = clamp_utf8_boundary(pending_, safe_len);
+        if (flush_n > 0) {
+            out_emit = pending_.substr(0, flush_n);
+            pending_.erase(0, flush_n);
+        }
+        return false;
+    }
+
+    std::string flush_remaining() {
+        if (triggered_) {
+            pending_.clear();
+            return {};
+        }
+        std::string r = std::move(pending_);
+        pending_.clear();
+        return r;
+    }
+
+private:
+    std::vector<std::string> stops_;
+    std::string pending_;
+    bool triggered_ = false;
+};
+
 // Relaxed JSON sanitizer for LLM tool-call payloads:
 //  - Escapes raw unescaped newlines/tabs/control chars inside string literals (common in multi-line HTML/code write calls)
 //  - Strips trailing commas before '}' or ']' outside string literals
@@ -2946,6 +3040,7 @@ private:
         if (n_predict < 1) n_predict = 1;
         const bool cache_prompt = req.get("cache_prompt") ? req.get("cache_prompt")->as_bool(true) : true;
         const bool ignore_eos = req.get("ignore_eos") ? req.get("ignore_eos")->as_bool(false) : false;
+        StopSequenceMatcher comp_stop_matcher(parse_stop_sequences_json(req));
         const SamplingParams sp = parse_sampling_params(req, 0.0f);
         std::mt19937_64 local_rng(sp.seed);
         std::mt19937_64 & req_rng = sp.has_seed ? local_rng : rng_;
@@ -3013,6 +3108,7 @@ private:
         // <|content_thinking|> from <|content_xml|>/<|content_text|> and must NOT terminate early!
         const int32_t end_msg = (model_end_samp >= 0) ? -1 : tok_.find_token("<|end_message|>");
         std::string content;
+        std::string comp_pending_utf8;
         int predicted_n = 0;
 
         PowerGovernor gov(cpu_duty_pct_, thermal_cap_c_, pool_, -1, power_mode_);
@@ -3030,7 +3126,18 @@ private:
             }
             ++predicted_n;
             if (sp.has_penalties(sp_greedy)) recent_toks.push_back(next_id);
-            content += tok_.decode_piece(next_id);
+            if (comp_stop_matcher.active()) {
+                comp_pending_utf8 += tok_.decode_piece(next_id);
+                std::string valid_p = extract_valid_utf8(comp_pending_utf8);
+                if (!valid_p.empty()) {
+                    std::string safe_p;
+                    const bool matched_stop = comp_stop_matcher.feed(valid_p, safe_p);
+                    content += safe_p;
+                    if (matched_stop) break;
+                }
+            } else {
+                content += tok_.decode_piece(next_id);
+            }
             if (predicted_n >= n_predict || engine_.pos() >= max_ctx_ - 1) break;
             gov.begin_step();
             engine_.step(next_id, true);
@@ -3038,6 +3145,10 @@ private:
             telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
             cached_ids_.push_back(next_id);
             next_id = sample_token(sp, no_bias, recent_toks, gen_start_idx, req_rng);
+        }
+        if (comp_stop_matcher.active() && !comp_stop_matcher.triggered()) {
+            content += comp_stop_matcher.flush_remaining();
+            if (!comp_pending_utf8.empty()) content += comp_pending_utf8;
         }
         auto tg1 = Clock::now();
         const double predicted_ms = std::max(0.001, std::chrono::duration<double, std::milli>(tg1 - tg0).count());
@@ -3105,6 +3216,8 @@ private:
             max_tokens = static_cast<int>(mt->as_num(default_max_tok));
         }
         max_tokens = std::clamp(max_tokens, 1, std::max(1, max_ctx_));
+        StopSequenceMatcher stop_matcher(parse_stop_sequences_json(req));
+        bool stop_seq_matched = false;
 
         std::map<int32_t, float> logit_bias;
         if (const auto * lb = req.get("logit_bias"); lb && lb->type == Json::Object) {
@@ -3321,7 +3434,7 @@ private:
         struct PrefillCancelGuard {
             EngineT & eng;
             PrefillCancelGuard(EngineT & e, bool (*fn)(void *), void * ctx) : eng(e) {
-                if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                if constexpr (requires { e.set_prefill_cancel(fn, ctx); }) {
                     eng.set_prefill_cancel(fn, ctx);
                 } else {
                     (void)fn;
@@ -3329,7 +3442,7 @@ private:
                 }
             }
             ~PrefillCancelGuard() {
-                if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                if constexpr (requires { eng.set_prefill_cancel(nullptr, nullptr); }) {
                     eng.set_prefill_cancel(nullptr, nullptr);
                 }
             }
@@ -3404,8 +3517,23 @@ private:
                 engine_.step_batch(prompt_ids.data() + i, static_cast<int>(chunk),
                                    is_last_chunk ? static_cast<int>(chunk - 1) : static_cast<int>(chunk));
             }
-            if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+            if constexpr (requires { engine_.prefill_cancelled(); }) {
                 if (engine_.prefill_cancelled()) {
+                    bool was_reset = false;
+                    if constexpr (requires { engine_.prefill_state_reset(); }) {
+                        was_reset = engine_.prefill_state_reset();
+                    }
+                    if (was_reset) {
+                        cached_ids_.clear();
+                        cached_media_hash_ = 0;
+                        last_disk_kv_saved_len_ = 0;
+                        suffix_.reset();
+                        prompt_lookup_.reset_index();
+                        sam_.reset();
+                        if (eagle_) eagle_->reset();
+                        on_prefill_abort(0);
+                        return;
+                    }
                     const size_t done_sub = static_cast<size_t>(std::max(0, engine_.pos() - pos_before_chunk));
                     const size_t safe_sub = std::min(done_sub, chunk);
                     for (size_t j = 0; j < safe_sub; ++j) cached_ids_.push_back(prompt_ids[i + j]);
@@ -3780,6 +3908,14 @@ private:
                 if (in_thinking) ++reasoning_tok_n;
                 pending_utf8 += tok_.decode_piece(tok_id);
                 std::string piece = extract_valid_utf8(pending_utf8);
+                if (!piece.empty() && !in_thinking && stop_matcher.active()) {
+                    std::string safe_piece;
+                    if (stop_matcher.feed(piece, safe_piece)) {
+                        stop_seq_matched = true;
+                        stop_now = true;
+                    }
+                    piece = std::move(safe_piece);
+                }
                 if (!piece.empty()) {
                     if (in_thinking) full_reasoning += piece;
                     else full_content += piece;
@@ -5080,6 +5216,23 @@ private:
         }
 
         auto tg1 = Clock::now();
+        if (stop_matcher.active() && !stop_seq_matched && stop_matcher.has_pending()) {
+            const std::string rem = stop_matcher.flush_remaining();
+            if (!rem.empty()) {
+                full_content += rem;
+                if (stream && client_ok) {
+                    if (!has_tools) {
+                        streamed_content_bytes += rem.size();
+                        std::ostringstream ev;
+                        ev << sse_prefix << "{\"index\":0,\"delta\":{\"content\":\""
+                           << json_escape(rem) << "\"},\"finish_reason\":null}]}\n\n";
+                        if (!send_str(fd, ev.str())) client_ok = false;
+                    } else if (!suppressing_tool_stream) {
+                        tool_stream_buf += rem;
+                    }
+                }
+            }
+        }
         if constexpr (!std::is_same_v<EngineT, Qwen4ExpEngine>) {
             if (!kv_cache_dir_.empty() && cached_ids_.size() >= kv_disk_min_tokens() &&
                 (last_disk_kv_saved_len_ == 0 || cached_ids_.size() >= last_disk_kv_saved_len_ + 512)) {
@@ -5116,7 +5269,7 @@ private:
         const bool had_tool_calls = !parsed_tools.empty() || live_tool_streamer.any_started();
         const std::string finish_reason = had_tool_calls
             ? "tool_calls"
-            : (predicted_n >= max_tokens ? "length" : "stop");
+            : (stop_seq_matched ? "stop" : (predicted_n >= max_tokens ? "length" : "stop"));
 
         auto tool_call_id_for = [&](size_t ti) -> std::string {
             if (ti < live_tool_streamer.streamed().size()) {
