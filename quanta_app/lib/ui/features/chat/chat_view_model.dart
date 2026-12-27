@@ -384,7 +384,13 @@ class ChatViewModel extends ChangeNotifier {
     if (_settings.useEmbedded) {
       return _loadedContextSize ?? _settings.contextSize;
     }
-    return _caps?.contextSize ?? _settings.contextSize;
+    final advertised = _caps?.contextSize ?? _servedModel?.contextSize;
+    if (advertised != null) return advertised;
+    // Hosted APIs (Groq, OpenAI, ...) expose far larger windows than the
+    // 4K local default; without an advertised size, assume at least 32K
+    // instead of flagging the conversation as over context immediately.
+    if (!policy.loopback) return math.max(_settings.contextSize, 32768);
+    return _settings.contextSize;
   }
 
   String get activeContextLabel => formatCompactTokens(effectiveContextSize);

@@ -202,11 +202,20 @@ class EngineTelemetry {
 }
 
 class ServedModel {
-  const ServedModel({required this.id, this.vision, this.isLlamaCpp = false});
+  const ServedModel({
+    required this.id,
+    this.vision,
+    this.isLlamaCpp = false,
+    this.contextSize,
+  });
 
   final String id;
   final bool? vision;
   final bool isLlamaCpp;
+
+  /// Context window advertised by the provider in `GET /models`
+  /// (`context_window` on Groq, `context_length` / `max_model_len` elsewhere).
+  final int? contextSize;
 }
 
 class LlamaCapabilities {
@@ -254,6 +263,17 @@ class BenchResult {
   final double? specAccPct;
   final double? specMeanLen;
 }
+
+/// Maps Tarkh effort levels to the values hosted APIs accept
+/// (Groq / OpenAI: low, medium, high). Returns null when the field must be
+/// omitted entirely, e.g. reasoning off, which hosted APIs do not accept
+/// as `reasoning_effort: "none"` on every model.
+String? _remoteReasoningEffort(String reasoning) => switch (reasoning) {
+  'minimal' || 'low' => 'low',
+  'medium' => 'medium',
+  'high' || 'xhigh' || 'max' => 'high',
+  _ => null,
+};
 
 Map<String, dynamic> buildChatRequest({
   required ChatSettings settings,
@@ -379,6 +399,16 @@ Map<String, dynamic> buildChatRequest({
   final reasoning = effectiveThink ? settings.effort : 'none';
   final model = settings.model.trim().isEmpty ? 'local' : settings.model.trim();
 
+  // Hosted OpenAI-compatible APIs (Groq, OpenAI, ...) reject llama.cpp-only
+  // sampling fields such as min_p / repeat_penalty and template kwargs with
+  // "property 'min_p' is unsupported". Only send those to loopback servers
+  // (Tarkh local, Ollama, LM Studio); remote endpoints get the standard
+  // OpenAI payload.
+  final endpointHost = settings.endpoint.trim().isEmpty
+      ? settings.host
+      : (Uri.tryParse(settings.endpoint.trim())?.host ?? '');
+  final remoteApi = !settings.useEmbedded && !isLoopbackHost(endpointHost);
+
   final protocol = settings.reasoningProtocol;
   final hasTemplateArgs =
       protocol == ReasoningProtocol.llamaCpp ||
@@ -396,26 +426,30 @@ Map<String, dynamic> buildChatRequest({
     'model': model,
     'temperature': settings.temperature,
     'top_p': settings.topP,
-    if (settings.temperature > 0) ...{
+    if (!remoteApi && settings.temperature > 0) ...{
       'min_p': 0.05,
       'repeat_penalty': 1.05,
     },
     'max_tokens': effectiveMaxTokens,
     'stream': stream,
     'messages': messagesPayload,
-    if (continueFinalMessage) ...{
+    if (!remoteApi && continueFinalMessage) ...{
       'continue_final_message': true,
       'add_generation_prompt': false,
     },
-    if (protocol != ReasoningProtocol.standard && !zeroEffortInTemplate)
-      'reasoning_effort': reasoning,
+    if (protocol != ReasoningProtocol.standard &&
+        !zeroEffortInTemplate &&
+        (!remoteApi || _remoteReasoningEffort(reasoning) != null))
+      'reasoning_effort': remoteApi
+          ? _remoteReasoningEffort(reasoning)
+          : reasoning,
     // Suppress the Inkling thought channel before generation. A zero budget
     // alone can keep closing and reopening the same channel.
     if (thinkingToken != null)
       'logit_bias': {'$thinkingToken': -100}
-    else if (zeroEffortInTemplate)
+    else if (!remoteApi && zeroEffortInTemplate)
       'reasoning_budget_tokens': 0,
-    if (hasTemplateArgs)
+    if (!remoteApi && hasTemplateArgs)
       'chat_template_kwargs': {
         'reasoning_effort': reasoning,
         'think': effectiveThink,
@@ -570,8 +604,15 @@ class LlamaClient {
           : null;
       final caps = entry['capabilities'] ?? legacyModel?['capabilities'];
       final vision = entry['supports_vision'];
+      final advertisedCtx =
+          (entry['context_window'] as num?)?.toInt() ??
+          (entry['context_length'] as num?)?.toInt() ??
+          (entry['max_model_len'] as num?)?.toInt();
       served[id] = ServedModel(
         id: id,
+        contextSize: advertisedCtx != null && advertisedCtx > 0
+            ? advertisedCtx
+            : null,
         isLlamaCpp: entry['owned_by'] == 'llamacpp' || legacyModel != null,
         vision: switch (modalities) {
           List() => modalities.contains('image'),
