@@ -443,6 +443,23 @@ Interactive terminal chat (**Tarkh CLI**) is deferred from Tarkh v2.0 and will r
 
 ---
 
+## Contributors 🙏
+
+A huge thank you to everyone who has contributed code, fixes, bug reports, and real-device benchmarks to Tarkh 🙏
+
+<a href="https://github.com/RubenTorney/tarkh/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=RubenTorney/tarkh" alt="Tarkh Contributors" />
+</a>
+
+- **[@dpthinker-ai](https://github.com/dpthinker-ai)**: Lossless `T>0` SpecInfer-Tree, 11x NEON sampler, Android live-frequency core pinning, `Auto(0)` decode threads & Vulkan decode toggle (PR [`#46`](https://github.com/RubenTorney/tarkh/pull/46), PR [`#47`](https://github.com/RubenTorney/tarkh/pull/47))
+- **[@david01570](https://github.com/david01570)**: Clean OpenAI-compatible remote API payload (Groq / hosted endpoints) & advertised context-window detection while preserving LAN / Tailscale engines (PR [`#53`](https://github.com/RubenTorney/tarkh/pull/53))
+- **[@Vert53](https://github.com/Vert53)**: Inkling short-context greedy token drift fix in speculative verification (PR [`#22`](https://github.com/RubenTorney/tarkh/pull/22))
+- **Community testers & issue reporters**: **[@hiandy168](https://github.com/hiandy168)** (`#36`), **[@gomszab](https://github.com/gomszab)** (`#14`), and everyone sharing real-hardware logs and feedback!
+
+Want to contribute? PRs, real-hardware benchmarks, and bug reports are always welcome (see [CLA.md](CLA.md) and [docs/ROADMAP.md](docs/ROADMAP.md)).
+
+---
+
 ## License
 
 Tarkh v2.0 uses a transparent **Open Source + Commercial Dual License** (Copyright (c) 2026 [Ruben Torney](https://rubentorney.com)):
