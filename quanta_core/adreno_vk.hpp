@@ -148,9 +148,14 @@ inline double resolve_tarkh_vk_moe_gpu_frac(TarkhMoeArch arch,
     }
     const bool is_spilling = (avail_bytes > 0.0) && (fbytes > avail_bytes * 0.85);
     if (arch == TarkhMoeArch::Qwen4_256E) {
-        // When model + KV overflows available RAM (e.g. Qwen4 8.79 GiB + 1.13 GiB 128K KV on 12 GB phones),
-        // switch MoE prefill cleanly to pure CPU so Vulkan DMA-BUF staging buffers never evict hot experts!
-        if (is_spilling) return 0.0;
+        // Tarkh v2.5 (Spill-Safe Bounded-Staging Vulkan MoE Prefill):
+        // Previously returned 0.0 whenever model + KV > 0.85 * avail_bytes, locking 12 GB phones
+        // out of Adreno 750 prefill even when MFlashKV caps KV RAM and release_prefill_stage()
+        // frees staging immediately after prefill! Allow a bounded 0.30 GPU split when MemAvail >= 2.2 GiB.
+        if (is_spilling) {
+            const bool safe_bounded_spill = (mem_avail_mib >= 2200) && (batch_b >= 256) && (avg_m_e >= 8.0);
+            return safe_bounded_spill ? 0.30 : 0.0;
+        }
         if (batch_b >= 256 && avg_m_e >= 8.0) {
             return (avg_m_e >= 16.0) ? 0.45 : 0.35;
         }

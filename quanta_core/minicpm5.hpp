@@ -745,6 +745,7 @@ struct MiniCpm5Options {
     std::string codec_spec = "full"; // optional --codec multi-script lm_head slicing
     bool use_tmac = true;     // Wave 12: ARM64 T-MAC g=2 16-row vqtbl1q LUT Q2_0 MoE (1.7-1.8x faster, 0 extra RAM!)
     int moe_spec_budget = 0;  // Wave 12.2 / v2.0.5: Root-protected MoE-Spec budget during spec verify (0 = exact 0-drop default; user >= 32 optional)
+    int moe_coprune_k = 0;    // Tarkh v2.5: Opt-in LuckySpec CoPrune verify pruning (0 = exact default; e.g. 12 or 10 out of top-16)
     float moe_top_p = 0.0f;   // Wave 14 (v1.4): ACE/SLaMES dynamic Top-P expert skipping on interior layers (0 = off; 0.90 = -15% B_read!)
     int moe_k_min = 6;        // Wave 14 (v1.4): Minimum active experts per token when moe_top_p > 0
     int moe_layer_k[3] = {0, 0, 0}; // v7.0 Layer-heterogeneous max-K [early, mid, late] (e.g. 16,14,12)
@@ -752,9 +753,11 @@ struct MiniCpm5Options {
     int moe_hot_pin = 4;            // v7.0 Top-P pinned experts immune to hot bias (default 4 for K=16!)
     float hot_head_tau = 0.0f; // Wave 12.4: Two-stage Hot-32K lm_head confidence threshold (0 = disabled; 4.5 = lossless speedup!)
     bool kv_k8v4 = false;      // v1.3+: Lossless Q8_0 K + Q4_0 V KV cache (2.46x smaller KV RAM, 8/8 exact @ 16K!)
+    bool kv_k4v4 = false;      // v2.5: Native Q4_0 K + Q4_0 V KV cache (-30.8% RAM KV, -47% K BW, 12 KiB MFlashKV blocks!)
     int kv_sparse_k = 0;       // P1: Sink(32)+Recent(256)+Quest/BinKV Top-K sparse KV (in tokens, e.g. 256 -> 544 total; 0=dense)
     bool kv_binkv = false;     // TARKH-BinKV v2 (Q8xK1): 1-bit RHT-FWHT H-BCQ1 key exact token-level sparse attention
     bool kv_binkv_q4 = false;  // TARKH-BinKV v2.1 (Q4xK1): 4-bit symmetric rotated Q x 1-bit RHT-FWHT H-BCQ1 K
+    bool kv_binkv_adaptive = false; // v2.5: Entropy-guided layer-adaptive BinKV K budget (-26% avg attended KV + Elastic MFlashKV!)
     bool prefill_drop_cold = false; // P1 / v2.0.5: Force MADV_DONTNEED cold routed MoE experts (auto-enabled when file > 70% MemAvail; TARKH_PREFILL_DROP_COLD=0 disables)
 #if defined(__ANDROID__)
     bool vk_lock = true;       // v1.3: Non-swappable Vulkan KGSL HOST_CACHED UMA lock (+12-18% CPU NEON BW, 0 kB ZRAM swap!)
@@ -1688,7 +1691,7 @@ public:
             cfg_.n_head, cfg_.n_head_kv, cfg_.head_dim,
             cfg_.n_expert, cfg_.n_expert_used, cfg_.n_ff_exp, cfg_.n_ff_shexp,
             cfg_.use_gated_attention ? 1 : 0, cfg_.vocab_size, cfg_.max_ctx,
-            use_paged_kv_ ? "paged" : (use_mflash_kv_ ? (kv_mflash_.k8v4() ? "mflash-k8v4" : "mflash-q8") : (opts_.kv_k8v4 ? "k8v4" : "fp16")),
+            use_paged_kv_ ? "paged" : (use_mflash_kv_ ? (kv_mflash_.k4v4() ? "mflash-k4v4" : (kv_mflash_.k8v4() ? "mflash-k8v4" : "mflash-q8")) : (opts_.kv_k4v4 ? "k4v4" : (opts_.kv_k8v4 ? "k8v4" : "fp16"))),
             tarkh_file_.file_size() / (1024.0 * 1024.0), pool_->n_threads(),
             verify_hashes ? "sha256" : "off", cmode_s.c_str(), ms);
     }
@@ -1732,6 +1735,27 @@ public:
     bool mflash_blk_select_enabled() const { return use_mflash_kv_ && mflash_blk_select_; }
     bool kv_binkv_enabled() const { return opts_.kv_binkv; }
     bool kv_binkv_q4_enabled() const { return opts_.kv_binkv_q4; }
+    bool kv_k4v4_enabled() const { return opts_.kv_k4v4; }
+    bool kv_binkv_adaptive_enabled() const { return opts_.kv_binkv_adaptive; }
+    int binkv_layer_k(int l) const noexcept {
+        const int base_k = opts_.kv_sparse_k;
+        if (!opts_.kv_binkv_adaptive || base_k <= 0 || cfg_.n_layer < 8 || l < 0 || l >= cfg_.n_layer) {
+            return base_k;
+        }
+        int num = 1, den = 1;
+        if (l < 2 || l >= cfg_.n_layer - 2) {
+            num = 1; den = 2; // early/late syntactic layers: 0.50*K
+        } else if (l < cfg_.n_layer / 3) {
+            num = 5; den = 8; // early-mid: 0.625*K
+        } else if (l < (2 * cfg_.n_layer) / 3) {
+            num = 1; den = 1; // core retrieval induction layers: 1.00*K
+        } else {
+            num = 3; den = 4; // late-mid consolidation: 0.75*K
+        }
+        int k = (base_k * num + den - 1) / den;
+        k = std::max(64, std::min(base_k, k));
+        return ((k + 15) / 16) * 16;
+    }
     const PagedKvStore & kv_store() const { return kv_paged_; }
     const MFlashKvStore & mflash_kv_store() const { return kv_mflash_; }
     void print_mflash_stats(bool force = true) const {
@@ -1767,7 +1791,10 @@ public:
         const size_t cur_bytes = kv_ram_bytes() - store_bytes;
         size_t fut_bytes = 0u;
         if (!use_paged_kv_ && !use_mflash_kv_) {
-            if (!k_q8_.empty()) {
+            if (!k_q4_.empty()) {
+                const size_t blks = static_cast<size_t>(new_cap) * static_cast<size_t>(kv_dim / 32);
+                fut_bytes += n_layer * blks * (sizeof(BlockQ4_0) + sizeof(BlockQ4_0));
+            } else if (!k_q8_.empty()) {
                 const size_t blks = static_cast<size_t>(new_cap) * static_cast<size_t>(kv_dim / 32);
                 fut_bytes += n_layer * blks * (sizeof(BlockQ8_0) + sizeof(BlockQ4_0));
             } else if (!k_cache_.empty()) {
@@ -1790,7 +1817,15 @@ public:
         }
 
         if (!use_paged_kv_ && !use_mflash_kv_) {
-            if (!k_q8_.empty()) {
+            if (!k_q4_.empty()) {
+                const size_t kv_blks = static_cast<size_t>(new_cap) * static_cast<size_t>(kv_dim / 32);
+                for (size_t l = 0; l < k_q4_.size(); ++l) {
+                    k_q4_[l].reserve(kv_blks);
+                    k_q4_[l].resize(kv_blks);
+                    v_q4_[l].reserve(kv_blks);
+                    v_q4_[l].resize(kv_blks);
+                }
+            } else if (!k_q8_.empty()) {
                 const size_t kv_blks = static_cast<size_t>(new_cap) * static_cast<size_t>(kv_dim / 32);
                 for (size_t l = 0; l < k_q8_.size(); ++l) {
                     k_q8_[l].reserve(kv_blks);
@@ -1849,6 +1884,7 @@ public:
         std::vector<uint16_t>  pat_v16(static_cast<size_t>(kPat) * HD);
         std::vector<std::vector<float>> pat_k_f(static_cast<size_t>(kPat), std::vector<float>(static_cast<size_t>(HD)));
         std::vector<std::vector<float>> pat_v_f(static_cast<size_t>(kPat), std::vector<float>(static_cast<size_t>(HD)));
+        std::vector<BlockQ4_0> pat_k4(static_cast<size_t>(kPat) * nb);
 
         uint64_t rng = 0x9E3779B97F4A7C15ULL;
         auto next_f = [&]() -> float {
@@ -1875,6 +1911,7 @@ public:
             }
             if (HD % 32 == 0) {
                 quantize_q8_0(pat_k_f[static_cast<size_t>(p)].data(), pat_k.data() + static_cast<size_t>(p) * nb, HD);
+                quantize_q4_0(pat_k_f[static_cast<size_t>(p)].data(), pat_k4.data() + static_cast<size_t>(p) * nb, HD);
                 quantize_q8_0(pat_v_f[static_cast<size_t>(p)].data(), pat_v8.data() + static_cast<size_t>(p) * nb, HD);
                 quantize_q4_0(pat_v_f[static_cast<size_t>(p)].data(), pat_v4.data() + static_cast<size_t>(p) * nb, HD);
             }
@@ -1903,9 +1940,15 @@ public:
                                            pat_k_f[static_cast<size_t>(ph)].data(),
                                            pat_v_f[static_cast<size_t>(ph)].data());
                     } else if (use_mflash_kv_) {
-                        std::memcpy(kv_mflash_.k_ptr_in_slot(l, mf_slot, mf_off, hk),
-                                    pat_k.data() + static_cast<size_t>(ph) * nb,
-                                    static_cast<size_t>(nb) * sizeof(BlockQ8_0));
+                        if (kv_mflash_.k4v4()) {
+                            std::memcpy(kv_mflash_.k4_ptr_in_slot(l, mf_slot, mf_off, hk),
+                                        pat_k4.data() + static_cast<size_t>(ph) * nb,
+                                        static_cast<size_t>(nb) * sizeof(BlockQ4_0));
+                        } else {
+                            std::memcpy(kv_mflash_.k_ptr_in_slot(l, mf_slot, mf_off, hk),
+                                        pat_k.data() + static_cast<size_t>(ph) * nb,
+                                        static_cast<size_t>(nb) * sizeof(BlockQ8_0));
+                        }
                         if (kv_mflash_.k8v4()) {
                             std::memcpy(kv_mflash_.v4_ptr_in_slot(l, mf_slot, mf_off, hk),
                                         pat_v4.data() + static_cast<size_t>(ph) * nb,
@@ -1915,6 +1958,13 @@ public:
                                         pat_v8.data() + static_cast<size_t>(ph) * nb,
                                         static_cast<size_t>(nb) * sizeof(BlockQ8_0));
                         }
+                    } else if (opts_.kv_k4v4 && (HD % 32 == 0)) {
+                        std::memcpy(k_q4_[static_cast<size_t>(l)].data() + static_cast<size_t>(pos) * kv_nb + static_cast<size_t>(hk) * nb,
+                                    pat_k4.data() + static_cast<size_t>(ph) * nb,
+                                    static_cast<size_t>(nb) * sizeof(BlockQ4_0));
+                        std::memcpy(v_q4_[static_cast<size_t>(l)].data() + static_cast<size_t>(pos) * kv_nb + static_cast<size_t>(hk) * nb,
+                                    pat_v4.data() + static_cast<size_t>(ph) * nb,
+                                    static_cast<size_t>(nb) * sizeof(BlockQ4_0));
                     } else if (opts_.kv_k8v4 && (HD % 32 == 0)) {
                         std::memcpy(k_q8_[static_cast<size_t>(l)].data() + static_cast<size_t>(pos) * kv_nb + static_cast<size_t>(hk) * nb,
                                     pat_k.data() + static_cast<size_t>(ph) * nb,
@@ -2107,10 +2157,15 @@ public:
         if (use_mflash_kv_) kv_mflash_.truncate(pos_);
     }
     using PrefillCancelFn = bool (*)(void *);
+    using PrefillPaceFn = void (*)(void *, int64_t);
     void set_prefill_cancel(PrefillCancelFn fn, void * ctx) noexcept {
         prefill_cancel_fn_ = fn;
         prefill_cancel_ctx_ = ctx;
         prefill_cancelled_ = false;
+    }
+    void set_prefill_pace(PrefillPaceFn fn, void * ctx) noexcept {
+        prefill_pace_fn_ = fn;
+        prefill_pace_ctx_ = ctx;
     }
     bool prefill_cancelled() const noexcept { return prefill_cancelled_; }
     const std::vector<float> & logits() const { return logits_; }
@@ -2212,6 +2267,13 @@ public:
                             }
                         } else if (use_mflash_kv_) {
                             kv_mflash_.copy_slot(l, dst_slot, src_slot);
+                        } else if (opts_.kv_k4v4) {
+                            std::memcpy(k_q4_[l].data() + static_cast<size_t>(dst_slot) * kv_nb,
+                                        k_q4_[l].data() + static_cast<size_t>(src_slot) * kv_nb,
+                                        static_cast<size_t>(kv_nb) * sizeof(BlockQ4_0));
+                            std::memcpy(v_q4_[l].data() + static_cast<size_t>(dst_slot) * kv_nb,
+                                        v_q4_[l].data() + static_cast<size_t>(src_slot) * kv_nb,
+                                        static_cast<size_t>(kv_nb) * sizeof(BlockQ4_0));
                         } else if (opts_.kv_k8v4) {
                             std::memcpy(k_q8_[l].data() + static_cast<size_t>(dst_slot) * kv_nb,
                                         k_q8_[l].data() + static_cast<size_t>(src_slot) * kv_nb,
@@ -2276,7 +2338,7 @@ public:
         }
         std::ofstream f(path, std::ios::binary);
         if (!f) return false;
-        const char magic[8] = {'Q','C','P','M','5','K','V', opts_.kv_k8v4 ? '2' : '1'};
+        const char magic[8] = {'Q','C','P','M','5','K','V', opts_.kv_k4v4 ? '3' : (opts_.kv_k8v4 ? '2' : '1')};
         const int32_t n_tok = static_cast<int32_t>(tokens.size());
         const int32_t p = pos_;
         const int32_t nl = cfg_.n_layer;
@@ -2287,7 +2349,13 @@ public:
         f.write(reinterpret_cast<const char *>(&nl), 4);
         f.write(reinterpret_cast<const char *>(&kv_dim), 4);
         if (n_tok > 0) f.write(reinterpret_cast<const char *>(tokens.data()), static_cast<std::streamsize>(n_tok) * 4);
-        if (opts_.kv_k8v4) {
+        if (opts_.kv_k4v4) {
+            const size_t kv_blks = static_cast<size_t>(p) * static_cast<size_t>(kv_dim / 32);
+            for (int l = 0; l < nl; ++l) {
+                f.write(reinterpret_cast<const char *>(k_q4_[l].data()), static_cast<std::streamsize>(kv_blks * sizeof(BlockQ4_0)));
+                f.write(reinterpret_cast<const char *>(v_q4_[l].data()), static_cast<std::streamsize>(kv_blks * sizeof(BlockQ4_0)));
+            }
+        } else if (opts_.kv_k8v4) {
             const size_t kv_blks = static_cast<size_t>(p) * static_cast<size_t>(kv_dim / 32);
             for (int l = 0; l < nl; ++l) {
                 f.write(reinterpret_cast<const char *>(k_q8_[l].data()), static_cast<std::streamsize>(kv_blks * sizeof(BlockQ8_0)));
@@ -2316,7 +2384,7 @@ public:
         f.read(reinterpret_cast<char *>(&p), 4);
         f.read(reinterpret_cast<char *>(&nl), 4);
         f.read(reinterpret_cast<char *>(&kv_dim), 4);
-        const char * expect_magic = opts_.kv_k8v4 ? "QCPM5KV2" : "QCPM5KV1";
+        const char * expect_magic = opts_.kv_k4v4 ? "QCPM5KV3" : (opts_.kv_k8v4 ? "QCPM5KV2" : "QCPM5KV1");
         if (!f || std::memcmp(magic, expect_magic, 8) != 0 ||
             nl != cfg_.n_layer || kv_dim != cfg_.n_head_kv * cfg_.head_dim ||
             p < 0 || p > cfg_.max_ctx || n_tok < 0 || n_tok > cfg_.max_ctx) {
@@ -2325,7 +2393,13 @@ public:
         std::vector<int32_t> toks(static_cast<size_t>(n_tok));
         if (n_tok > 0) f.read(reinterpret_cast<char *>(toks.data()), static_cast<std::streamsize>(n_tok) * 4);
         ensure_kv_capacity(p);
-        if (opts_.kv_k8v4) {
+        if (opts_.kv_k4v4) {
+            const size_t kv_blks = static_cast<size_t>(p) * static_cast<size_t>(kv_dim / 32);
+            for (int l = 0; l < nl; ++l) {
+                f.read(reinterpret_cast<char *>(k_q4_[l].data()), static_cast<std::streamsize>(kv_blks * sizeof(BlockQ4_0)));
+                f.read(reinterpret_cast<char *>(v_q4_[l].data()), static_cast<std::streamsize>(kv_blks * sizeof(BlockQ4_0)));
+            }
+        } else if (opts_.kv_k8v4) {
             const size_t kv_blks = static_cast<size_t>(p) * static_cast<size_t>(kv_dim / 32);
             for (int l = 0; l < nl; ++l) {
                 f.read(reinterpret_cast<char *>(k_q8_[l].data()), static_cast<std::streamsize>(kv_blks * sizeof(BlockQ8_0)));
@@ -2348,7 +2422,16 @@ public:
             for (int l = 0; l < nl; ++l) {
                 for (int t = 0; t < p; ++t) {
                     for (int hk = 0; hk < NKV; ++hk) {
-                        if (opts_.kv_k8v4) {
+                        if (opts_.kv_k4v4) {
+                            const BlockQ4_0 * kp = k_q4_[l].data() + static_cast<size_t>(t) * kv_nb + static_cast<size_t>(hk) * nb_d;
+                            for (int b = 0; b < nb_d; ++b) {
+                                const float d = fp16_to_fp32(kp[b].d);
+                                for (int j = 0; j < 16; ++j) {
+                                    tmp_k[b * 32 + j]      = static_cast<float>(static_cast<int>(kp[b].qs[j] & 0x0Fu) - 8) * d;
+                                    tmp_k[b * 32 + j + 16] = static_cast<float>(static_cast<int>(kp[b].qs[j] >> 4) - 8) * d;
+                                }
+                            }
+                        } else if (opts_.kv_k8v4) {
                             const BlockQ8_0 * kp = k_q8_[l].data() + static_cast<size_t>(t) * kv_nb + static_cast<size_t>(hk) * nb_d;
                             for (int b = 0; b < nb_d; ++b) {
                                 const float d = fp16_to_fp32(kp[b].d);
@@ -2400,6 +2483,9 @@ public:
             if (opts_.kv_cold_q4) fl |= kKvFlagColdQ4;
         } else if (use_mflash_kv_) {
             if (kv_mflash_.k8v4()) fl |= kKvFlagK8V4;
+            if (kv_mflash_.k4v4()) fl |= kKvFlagK4V4;
+        } else if (opts_.kv_k4v4 && (cfg_.head_dim % 32 == 0)) {
+            fl |= kKvFlagK8V4 | kKvFlagK4V4;
         } else if (opts_.kv_k8v4 && (cfg_.head_dim % 32 == 0)) {
             fl |= kKvFlagK8V4;
         } else {
@@ -2448,6 +2534,12 @@ public:
                 ok = kv_paged_.save_active(fp, pos_);
             } else if (use_mflash_kv_) {
                 ok = kv_mflash_.save_active_token_major(fp, pos_);
+            } else if (hdr.flags & kKvFlagK4V4) {
+                const size_t kv_blks = static_cast<size_t>(pos_) * static_cast<size_t>(kv_dim / 32);
+                for (int l = 0; ok && l < cfg_.n_layer; ++l) {
+                    ok = wr(k_q4_[static_cast<size_t>(l)].data(), sizeof(BlockQ4_0), kv_blks) &&
+                         wr(v_q4_[static_cast<size_t>(l)].data(), sizeof(BlockQ4_0), kv_blks);
+                }
             } else if (hdr.flags & kKvFlagK8V4) {
                 const size_t kv_blks = static_cast<size_t>(pos_) * static_cast<size_t>(kv_dim / 32);
                 for (int l = 0; ok && l < cfg_.n_layer; ++l) {
@@ -2524,7 +2616,7 @@ public:
 
         const KvDiskHeader expect = build_kv_disk_header(0, expected_media_hash, false);
         const uint32_t cfg_mask =
-            kKvFlagK8V4 | kKvFlagBinKv | kKvFlagBinKvQ4 | kKvFlagPaged |
+            kKvFlagK8V4 | kKvFlagK4V4 | kKvFlagBinKv | kKvFlagBinKvQ4 | kKvFlagPaged |
             kKvFlagColdQ4 | kKvFlagQsa | kKvFlagPle | kKvFlagFp16;
         if (std::memcmp(hdr.magic, kKvDiskMagic, 8) != 0 ||
             hdr.version != kKvDiskVersion ||
@@ -2562,6 +2654,12 @@ public:
             ok = kv_paged_.restore_active(fp, n_tok);
         } else if (use_mflash_kv_) {
             ok = kv_mflash_.restore_active_token_major(fp, n_tok);
+        } else if (hdr.flags & kKvFlagK4V4) {
+            const size_t kv_blks = static_cast<size_t>(n_tok) * static_cast<size_t>(kv_dim / 32);
+            for (int l = 0; ok && l < cfg_.n_layer; ++l) {
+                ok = rd(k_q4_[static_cast<size_t>(l)].data(), sizeof(BlockQ4_0), kv_blks) &&
+                     rd(v_q4_[static_cast<size_t>(l)].data(), sizeof(BlockQ4_0), kv_blks);
+            }
         } else if (hdr.flags & kKvFlagK8V4) {
             const size_t kv_blks = static_cast<size_t>(n_tok) * static_cast<size_t>(kv_dim / 32);
             for (int l = 0; ok && l < cfg_.n_layer; ++l) {
@@ -2687,6 +2785,16 @@ public:
                 ok = kv_paged_.restore_active(fp, saved_n);
             } else if (use_mflash_kv_) {
                 ok = kv_mflash_.restore_active_token_major(fp, saved_n, keep_n);
+            } else if (hdr.flags & kKvFlagK4V4) {
+                const size_t blk_per_tok = static_cast<size_t>(kv_dim / 32);
+                const size_t keep_blks = static_cast<size_t>(keep_n) * blk_per_tok;
+                const size_t skip_blks = static_cast<size_t>(saved_n - keep_n) * blk_per_tok;
+                for (int l = 0; ok && l < cfg_.n_layer; ++l) {
+                    ok = rd(k_q4_[static_cast<size_t>(l)].data(), sizeof(BlockQ4_0), keep_blks) &&
+                         skip_bytes(skip_blks * sizeof(BlockQ4_0)) &&
+                         rd(v_q4_[static_cast<size_t>(l)].data(), sizeof(BlockQ4_0), keep_blks) &&
+                         skip_bytes(skip_blks * sizeof(BlockQ4_0));
+                }
             } else if (hdr.flags & kKvFlagK8V4) {
                 const size_t blk_per_tok = static_cast<size_t>(kv_dim / 32);
                 const size_t keep_blks = static_cast<size_t>(keep_n) * blk_per_tok;
@@ -2970,6 +3078,7 @@ public:
                 all_logits.reserve(static_cast<size_t>(n_tokens - logits_from));
             }
             for (int off = 0; off < n_tokens; off += max_prefill_chunk) {
+                const auto pace_t0 = prefill_pace_fn_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 if (prefill_cancel_fn_ && prefill_cancel_fn_(prefill_cancel_ctx_)) {
                     prefill_cancelled_ = true;
                     break;
@@ -2983,6 +3092,11 @@ public:
                 }
                 for (auto & h_vec : batch_hidden_) all_hidden.push_back(std::move(h_vec));
                 for (auto & l_vec : batch_logits_) all_logits.push_back(std::move(l_vec));
+                if (prefill_pace_fn_ && (off + ch < n_tokens)) {
+                    const int64_t chunk_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - pace_t0).count();
+                    prefill_pace_fn_(prefill_pace_ctx_, chunk_us);
+                }
             }
             if (prefill_cancelled_) return;
             if (capture_taps_) batch_taps_.swap(all_taps);
@@ -3274,6 +3388,7 @@ private:
             for (const auto & v : k_cache_) tot += v.size() * sizeof(uint16_t);
             for (const auto & v : v_cache_) tot += v.size() * sizeof(uint16_t);
             for (const auto & v : k_q8_)    tot += v.size() * sizeof(BlockQ8_0);
+            for (const auto & v : k_q4_)    tot += v.size() * sizeof(BlockQ4_0);
             for (const auto & v : v_q4_)    tot += v.size() * sizeof(BlockQ4_0);
             for (const auto & v : k_quest_) tot += v.size() * sizeof(QuestLandmark);
         }
@@ -3327,29 +3442,45 @@ private:
         //   40L K8V4 (8 KiB/blk): 320 blks/L = 100.0 MiB (5,120 tok/L, 284 hist LRU slots/L)
         const int env_hb = qc::read_mflash_hot_blocks_env();
         const size_t blk_stride = MFlashKvStore::compute_block_stride_bytes(
-            cfg_.n_head_kv, cfg_.head_dim, opts_.kv_k8v4);
+            cfg_.n_head_kv, cfg_.head_dim, opts_.kv_k8v4, opts_.kv_k4v4);
         int auto_hb = MFlashKvStore::kDefaultHotBlocks;
         if (blk_stride > 0u && cfg_.n_layer > 0) {
             constexpr size_t kTargetHotArenaBytes = 112ULL << 20;
             const size_t raw_hb = kTargetHotArenaBytes / (static_cast<size_t>(cfg_.n_layer) * blk_stride);
             auto_hb = std::clamp(static_cast<int>((raw_hb / 64u) * 64u), 256, MFlashKvStore::kDefaultHotBlocks);
         }
+        {
+            const auto mem_now = qc::read_quanta_pool_mem_info();
+#if defined(__ANDROID__)
+            const bool is_mobile_os = true;
+#else
+            const bool is_mobile_os = mem_now.is_ios;
+#endif
+            auto_hb = MFlashKvStore::compute_ram_aware_hot_blocks(
+                cfg_.n_layer, cfg_.max_ctx, blk_stride, auto_hb,
+                mem_now.total_bytes, mem_now.safe_usable_bytes,
+                static_cast<uint64_t>(tarkh_file_.file_size()), is_mobile_os);
+        }
         const int hot_blks = (env_hb >= 8)
             ? env_hb
-            : ((opts_.kv_mflash_hot_blocks >= 8) ? opts_.kv_mflash_hot_blocks : auto_hb);
+            : ((opts_.kv_mflash_hot_blocks >= 8 && opts_.kv_mflash_hot_blocks != MFlashKvStore::kDefaultHotBlocks)
+                ? opts_.kv_mflash_hot_blocks
+                : auto_hb);
 
         kv_mflash_.init(cfg_.n_layer, cfg_.max_ctx, cfg_.n_head_kv, cfg_.head_dim,
-                        opts_.kv_k8v4, hot_blks, opts_.kv_spill_dir, model_dir_);
+                        opts_.kv_k8v4, hot_blks, opts_.kv_spill_dir, model_dir_,
+                        opts_.kv_k4v4, opts_.kv_binkv_adaptive);
         use_mflash_kv_ = true;
         mflash_blk_select_ = qc::read_mflash_blk_select_env();
         opts_.kv_mflash = true;
         mflash_blk_seen_.assign(static_cast<size_t>(kv_mflash_.blocks_per_layer_cap()), 0u);
         mflash_blk_seen_epoch_ = 0u;
         std::fprintf(stderr,
-            "[mflash-kv-minicpm5] enabled: 16-tok 4K-aligned blocks (stride=%zu B, %s, blk16=%d), "
+            "[mflash-kv-minicpm5] enabled: 16-tok 4K-aligned blocks (stride=%zu B, %s, blk16=%d, elastic=%d), "
             "hot_ram=%.1f MiB (%d blks/L x %dL, sink=%d, recent=%d), spill_fd=lazy-unlinked\n",
-            kv_mflash_.block_stride_bytes(), kv_mflash_.k8v4() ? "K8V4" : "Q8_0",
-            mflash_blk_select_ ? 1 : 0,
+            kv_mflash_.block_stride_bytes(),
+            kv_mflash_.k4v4() ? "K4V4" : (kv_mflash_.k8v4() ? "K8V4" : "Q8_0"),
+            mflash_blk_select_ ? 1 : 0, kv_mflash_.elastic_enabled() ? 1 : 0,
             static_cast<double>(kv_mflash_.max_ram_bytes()) / 1048576.0,
             kv_mflash_.hot_blocks(), kv_mflash_.n_layer(),
             kv_mflash_.sink_blocks(), kv_mflash_.recent_blocks());
@@ -3360,6 +3491,7 @@ private:
     std::vector<std::vector<uint16_t>> k_cache_;
     std::vector<std::vector<uint16_t>> v_cache_;
     std::vector<std::vector<BlockQ8_0>> k_q8_;
+    std::vector<std::vector<BlockQ4_0>> k_q4_;
     std::vector<std::vector<BlockQ4_0>> v_q4_;
     std::vector<std::vector<QuestLandmark>> k_quest_;
     std::vector<BinKvIndex> k_binkv_;
@@ -3393,6 +3525,8 @@ private:
     bool has_prev_fn_ = false;
     PrefillCancelFn prefill_cancel_fn_ = nullptr;
     void * prefill_cancel_ctx_ = nullptr;
+    PrefillPaceFn prefill_pace_fn_ = nullptr;
+    void * prefill_pace_ctx_ = nullptr;
     bool prefill_cancelled_ = false;
 
     std::vector<BlockQ8_0> x_q8_;
@@ -3617,6 +3751,11 @@ private:
         const int K_slots = std::max(1, cfg_.n_expert_used + 1); // routed + shared
 
         kv_cap_ = std::max(0, std::min(cfg_.max_ctx, 8192));
+        if (const char * k4e = std::getenv("QUANTA_KV_K4V4"); k4e && k4e[0] == '1') { opts_.kv_k4v4 = true; opts_.kv_k8v4 = true; }
+        if (opts_.kv_k4v4) opts_.kv_k8v4 = true;
+        if (const char * bae = std::getenv("QUANTA_BINKV_ADAPTIVE"); bae && bae[0] == '1') {
+            opts_.kv_binkv = true; opts_.kv_binkv_q4 = true; opts_.kv_binkv_adaptive = true;
+        }
         if (opts_.kv_binkv_q4) opts_.kv_binkv = true;
         if (opts_.kv_binkv && opts_.kv_sparse_k <= 0) opts_.kv_sparse_k = 256;
         // TARKH-MFlashKV-Edge takes priority over legacy PagedKV unless --no-kv-mflash or explicit use_paged_kv is set.
@@ -3633,6 +3772,7 @@ private:
             k_cache_.clear();
             v_cache_.clear();
             k_q8_.clear();
+            k_q4_.clear();
             v_q4_.clear();
             std::vector<bool> is_swa(static_cast<size_t>(cfg_.n_layer), false);
             kv_paged_.init(cfg_.n_layer, is_swa, cfg_.max_ctx, cfg_.max_ctx,
@@ -3640,20 +3780,30 @@ private:
                            opts_.kv_spill_dir, opts_.kv_ram_hot_tokens, opts_.kv_cold_q4,
                            /*enable_quest=*/false);
         } else if (use_mflash_kv_) {
-            // Sparse-only RAM mode: k_q8_/v_q4_/k_cache_/v_cache_ stay 0 bytes;
+            // Sparse-only RAM mode: k_q8_/k_q4_/v_q4_/k_cache_/v_cache_ stay 0 bytes;
             // MFlashKvStore owns the bounded Exact-LRU hot arena + lazy unlinked cold spill file!
             k_cache_.clear();
             v_cache_.clear();
             k_q8_.clear();
+            k_q4_.clear();
             v_q4_.clear();
+        } else if (opts_.kv_k4v4 && (cfg_.head_dim % 32 == 0)) {
+            const size_t kv_blks = static_cast<size_t>(kv_cap_) * static_cast<size_t>(kv_dim / 32);
+            k_cache_.clear();
+            v_cache_.clear();
+            k_q8_.clear();
+            k_q4_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<BlockQ4_0>(kv_blks));
+            v_q4_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<BlockQ4_0>(kv_blks));
         } else if (opts_.kv_k8v4 && (cfg_.head_dim % 32 == 0)) {
             const size_t kv_blks = static_cast<size_t>(kv_cap_) * static_cast<size_t>(kv_dim / 32);
             k_cache_.clear();
             v_cache_.clear();
+            k_q4_.clear();
             k_q8_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<BlockQ8_0>(kv_blks));
             v_q4_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<BlockQ4_0>(kv_blks));
         } else {
             k_q8_.clear();
+            k_q4_.clear();
             v_q4_.clear();
             k_cache_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<uint16_t>(static_cast<size_t>(kv_cap_) * kv_dim, 0));
             v_cache_.assign(static_cast<size_t>(cfg_.n_layer), std::vector<uint16_t>(static_cast<size_t>(kv_cap_) * kv_dim, 0));
@@ -4139,7 +4289,26 @@ private:
         alignas(64) float mn[128], mx[128];
         for (int kvh = 0; kvh < NKV; ++kvh) {
             for (int i = 0; i < 128; ++i) { mn[i] = 1e30f; mx[i] = -1e30f; }
-            if (opts_.kv_k8v4) {
+            if (opts_.kv_k4v4) {
+                const BlockQ4_0 * base = k_q4_[l].data();
+                for (int dt = 0; dt < kMsa2Blk; ++dt) {
+                    const BlockQ4_0 * row = base + static_cast<size_t>(t0 + dt) * kv_nb + static_cast<size_t>(kvh) * 4;
+                    for (int b = 0; b < 4; ++b) {
+                        const float d = fp16_to_fp32(row[b].d);
+                        float * dst_mn = mn + b * 32;
+                        float * dst_mx = mx + b * 32;
+                        const uint8_t * qs = row[b].qs;
+                        for (int j = 0; j < 16; ++j) {
+                            const float v0 = static_cast<float>(static_cast<int>(qs[j] & 0x0Fu) - 8) * d;
+                            const float v1 = static_cast<float>(static_cast<int>(qs[j] >> 4) - 8) * d;
+                            if (v0 < dst_mn[j]) dst_mn[j] = v0;
+                            if (v0 > dst_mx[j]) dst_mx[j] = v0;
+                            if (v1 < dst_mn[j + 16]) dst_mn[j + 16] = v1;
+                            if (v1 > dst_mx[j + 16]) dst_mx[j + 16] = v1;
+                        }
+                    }
+                }
+            } else if (opts_.kv_k8v4) {
                 const BlockQ8_0 * base = k_q8_[l].data();
                 for (int dt = 0; dt < kMsa2Blk; ++dt) {
                     const BlockQ8_0 * row = base + static_cast<size_t>(t0 + dt) * kv_nb + static_cast<size_t>(kvh) * 4;
@@ -4372,6 +4541,7 @@ private:
         const int nb_d = HD / 32;
         const bool v_q4 = kv_mflash_.k8v4();
         const int max_hot_blks = kv_mflash_.hot_blocks();
+        const int bk_k = binkv_layer_k(l);
 
         if (can_gqa4) {
             const int n_groups = NH / 4;
@@ -4393,10 +4563,10 @@ private:
                         }
                         const bool ok_sel = mflash_blk_select_
                             ? binkv_select_topk_blocks16_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                               q_bk, 4, HD, bnw, seq_len, opts_.kv_sparse_k,
+                                                               q_bk, 4, HD, bnw, seq_len, bk_k,
                                                                mflash_step_sel_[static_cast<size_t>(gr)])
                             : binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                             q_bk, 4, HD, bnw, seq_len, opts_.kv_sparse_k,
+                                                             q_bk, 4, HD, bnw, seq_len, bk_k,
                                                              mflash_step_sel_[static_cast<size_t>(gr)]);
                         if (ok_sel) mflash_step_sel_ok_[static_cast<size_t>(gr)] = 1u;
                     }
@@ -4430,9 +4600,9 @@ private:
                     }
                     for (int t : mflash_step_sel_[static_cast<size_t>(gr)]) {
                         float sc[4];
-                        dot_q8_0_q8_0_nb_4q(nb_d, kv_mflash_.k_ptr_resident(l, t, kvh),
-                                            qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
-                                            sc[0], sc[1], sc[2], sc[3]);
+                        kv_mflash_.dot_k_resident_4q(l, t, kvh, nb_d,
+                                                     qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                                     sc[0], sc[1], sc[2], sc[3]);
                         float w[4];
                         for (int q = 0; q < 4; ++q) {
                             if (sc[q] > m[q]) {
@@ -4525,9 +4695,9 @@ private:
                         }
                         auto attend_t = [&](int t) {
                             float sc[4];
-                            dot_q8_0_q8_0_nb_4q(nb_d, kv_mflash_.k_ptr_resident(l, t, kvh),
-                                                qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
-                                                sc[0], sc[1], sc[2], sc[3]);
+                            kv_mflash_.dot_k_resident_4q(l, t, kvh, nb_d,
+                                                         qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                                         sc[0], sc[1], sc[2], sc[3]);
                             float w[4];
                             for (int q = 0; q < 4; ++q) {
                                 if (sc[q] > m[q]) {
@@ -4590,9 +4760,9 @@ private:
                             }
                             for (int t = 0; t < seq_len; ++t) {
                                 float sc[4];
-                                dot_q8_0_q8_0_nb_4q(nb_d, kv_mflash_.k_ptr_resident(l, t, kvh),
-                                                    qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
-                                                    sc[0], sc[1], sc[2], sc[3]);
+                                kv_mflash_.dot_k_resident_4q(l, t, kvh, nb_d,
+                                                             qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                                             sc[0], sc[1], sc[2], sc[3]);
                                 float w[4];
                                 for (int q = 0; q < 4; ++q) {
                                     if (sc[q] > m[q]) {
@@ -4641,9 +4811,9 @@ private:
                                 float * sp = all_se.data() + hbase;
                                 for (int t = s0; t < s1; ++t) {
                                     float sc[4];
-                                    dot_q8_0_q8_0_nb_4q(nb_d, kv_mflash_.k_ptr_resident(l, t, kvh),
-                                                        qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
-                                                        sc[0], sc[1], sc[2], sc[3]);
+                                    kv_mflash_.dot_k_resident_4q(l, t, kvh, nb_d,
+                                                                 qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                                                 sc[0], sc[1], sc[2], sc[3]);
                                     float w[4];
                                     for (int q = 0; q < 4; ++q) {
                                         if (sc[q] > mp[q]) {
@@ -4685,10 +4855,10 @@ private:
                         binkv_encode_query_q8(q_buf_.data() + static_cast<size_t>(h) * HD, HD, qb1, opts_.kv_binkv_q4);
                         const bool ok1 = mflash_blk_select_
                             ? binkv_select_topk_blocks16(bk.head_bits(kvh), bk.head_meta(kvh), qb1,
-                                                         bk.n_words, seq_len, opts_.kv_sparse_k,
+                                                         bk.n_words, seq_len, bk_k,
                                                          mflash_step_sel_[static_cast<size_t>(h)])
                             : binkv_select_topk_tokens(bk.head_bits(kvh), bk.head_meta(kvh), qb1,
-                                                       bk.n_words, seq_len, opts_.kv_sparse_k,
+                                                       bk.n_words, seq_len, bk_k,
                                                        mflash_step_sel_[static_cast<size_t>(h)]);
                         if (ok1) mflash_step_sel_ok_[static_cast<size_t>(h)] = 1u;
                     }
@@ -4702,7 +4872,7 @@ private:
                 std::memset(oh, 0, static_cast<size_t>(HD) * sizeof(float));
                 float mv = -1e30f, sv = 0.0f;
                 auto attend_1 = [&](int t) {
-                    const float sc = dot_q8_0_q8_0_1r(HD, kv_mflash_.k_ptr_resident(l, t, kvh), qqh) * scale;
+                    const float sc = kv_mflash_.dot_k_resident_q8_1r(l, t, kvh, HD, qqh) * scale;
                     float w = 0.0f;
                     if (sc > mv) {
                         const float rs = fast_exp_neg(mv - sc);
@@ -4766,6 +4936,9 @@ private:
                                             k_buf_.data() + static_cast<size_t>(hk) * HD,
                                             v_buf_.data() + static_cast<size_t>(hk) * HD);
             }
+        } else if (opts_.kv_k4v4 && (HD % 32 == 0)) {
+            quantize_q4_0(k_buf_.data(), k_q4_[l].data() + static_cast<size_t>(pos_) * kv_nb, kv_dim);
+            quantize_q4_0(v_buf_.data(), v_q4_[l].data() + static_cast<size_t>(pos_) * kv_nb, kv_dim);
         } else if (opts_.kv_k8v4 && (HD % 32 == 0)) {
             quantize_q8_0(k_buf_.data(), k_q8_[l].data() + static_cast<size_t>(pos_) * kv_nb, kv_dim);
             quantize_q4_0(v_buf_.data(), v_q4_[l].data() + static_cast<size_t>(pos_) * kv_nb, kv_dim);
@@ -4786,15 +4959,16 @@ private:
             update_k_idx_window(l, pos_);
         }
 
-        // 2) Attention: PagedKvStore OR MFlashKV-Edge OR K8V4 (Dense / BinKV / Quest Sparse) OR FP16
+        // 2) Attention: PagedKvStore OR MFlashKV-Edge OR K4V4/K8V4 (Dense / BinKV / Quest Sparse) OR FP16
         const int seq_len = pos_ + 1;
         const int gqa_ratio = NH / NKV;
         const float scale = 1.0f / std::sqrt(static_cast<float>(HD));
         const bool can_gqa4 = ((gqa_ratio & 3) == 0 && HD <= 256);
+        const int bk_k = binkv_layer_k(l);
         const int binkv_min_seq = (use_mflash_kv_ && mflash_blk_select_)
-            ? binkv_blocks16_min_seq_len(opts_.kv_sparse_k)
-            : (kBinKvSink + kBinKvLocal + opts_.kv_sparse_k + 1);
-        const bool use_binkv = (!k_binkv_.empty() && opts_.kv_sparse_k > 0 &&
+            ? binkv_blocks16_min_seq_len(bk_k)
+            : (kBinKvSink + kBinKvLocal + bk_k + 1);
+        const bool use_binkv = (!k_binkv_.empty() && bk_k > 0 &&
                                 seq_len >= binkv_min_seq);
         bool use_sparse = false;
         if (use_paged_kv_ || use_mflash_kv_ || (opts_.kv_k8v4 && (HD % 32 == 0)) || opts_.kv_sparse_k > 0) {
@@ -4841,7 +5015,7 @@ private:
                                 binkv_encode_query_q8(q_buf_.data() + static_cast<size_t>(hbase + q) * HD, HD, q_bk[q], opts_.kv_binkv_q4);
                             }
                             if (binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                               q_bk, 4, HD, bnw, seq_len, opts_.kv_sparse_k, tl_sel_p)) {
+                                                               q_bk, 4, HD, bnw, seq_len, bk_k, tl_sel_p)) {
                                 for (int t : tl_sel_p) {
                                     const int pg = t >> PagedKvStore::kPageShift;
                                     const bool is_q4 = kv_paged_.is_page_q4(l, pg);
@@ -4987,7 +5161,9 @@ private:
         } else if (use_mflash_kv_) {
             run_attn_kv_core_step_mflash(l, seq_len, gqa_ratio, scale, can_gqa4, use_binkv);
         } else if (opts_.kv_k8v4 && (HD % 32 == 0) && can_gqa4) {
-            const BlockQ8_0 * kq8_base = k_q8_[l].data();
+            const bool k_q4 = opts_.kv_k4v4;
+            const BlockQ8_0 * kq8_base = k_q4 ? nullptr : k_q8_[l].data();
+            const BlockQ4_0 * kq4_base = k_q4 ? k_q4_[l].data() : nullptr;
             const BlockQ4_0 * vq4_base = v_q4_[l].data();
             const int n_groups = NH / 4;
             const int tail_start = (seq_len / kMsa2Blk) * kMsa2Blk;
@@ -5010,10 +5186,16 @@ private:
                     }
                     auto attend_tok = [&](int t) {
                         float sc[4];
-                        dot_q8_0_q8_0_nb_4q(nb_d,
-                                            kq8_base + static_cast<size_t>(t) * kv_nb + static_cast<size_t>(kvh) * nb_d,
-                                            qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
-                                            sc[0], sc[1], sc[2], sc[3]);
+                        const size_t koff = static_cast<size_t>(t) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                        if (k_q4) {
+                            dot_q4_0_q8_0_nb_4q(nb_d, kq4_base + koff,
+                                                qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                                sc[0], sc[1], sc[2], sc[3]);
+                        } else {
+                            dot_q8_0_q8_0_nb_4q(nb_d, kq8_base + koff,
+                                                qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                                sc[0], sc[1], sc[2], sc[3]);
+                        }
                         float w[4];
                         for (int q = 0; q < 4; ++q) {
                             if (sc[q] > m[q]) {
@@ -5042,7 +5224,7 @@ private:
                             binkv_encode_query_q8(q_buf_.data() + static_cast<size_t>(hbase + q) * HD, HD, q_bk[q], opts_.kv_binkv_q4);
                         }
                         if (binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                           q_bk, 4, HD, bnw, seq_len, opts_.kv_sparse_k, tl_sel)) {
+                                                           q_bk, 4, HD, bnw, seq_len, bk_k, tl_sel)) {
                             for (int t : tl_sel) attend_tok(t);
                         } else {
                             for (int t = 0; t < seq_len; ++t) attend_tok(t);
@@ -5062,7 +5244,9 @@ private:
                 }
             });
         } else if (opts_.kv_k8v4 && (HD % 32 == 0)) {
-            const BlockQ8_0 * kq8_base = k_q8_[l].data();
+            const bool k_q4 = opts_.kv_k4v4;
+            const BlockQ8_0 * kq8_base = k_q4 ? nullptr : k_q8_[l].data();
+            const BlockQ4_0 * kq4_base = k_q4 ? k_q4_[l].data() : nullptr;
             const BlockQ4_0 * vq4_base = v_q4_[l].data();
             pool_->parallel_steal(NH, 2, [&](int h0, int h1) {
                 for (int h = h0; h < h1; ++h) {
@@ -5073,7 +5257,9 @@ private:
                     std::memset(oh, 0, static_cast<size_t>(HD) * sizeof(float));
                     float mv = -1e30f, sv = 0.0f;
                     auto attend_1 = [&](int t) {
-                        const float sc = dot_q8_0_q8_0_1r(HD, kq8_base + static_cast<size_t>(t) * kv_nb + static_cast<size_t>(kvh) * nb_d, qqh) * scale;
+                        const size_t koff = static_cast<size_t>(t) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                        const float sc = (k_q4 ? dot_q4_0_q8_0_1r(HD, kq4_base + koff, qqh)
+                                               : dot_q8_0_q8_0_1r(HD, kq8_base + koff, qqh)) * scale;
                         float w = 0.0f;
                         if (sc > mv) {
                             const float rs = fast_exp_neg(mv - sc);
@@ -5095,7 +5281,7 @@ private:
                         BinKvQueryQ8 qb1;
                         binkv_encode_query_q8(q_buf_.data() + static_cast<size_t>(h) * HD, HD, qb1, opts_.kv_binkv_q4);
                         if (binkv_select_topk_tokens(bk.head_bits(kvh), bk.head_meta(kvh), qb1,
-                                                     bk.n_words, seq_len, opts_.kv_sparse_k, tl_sel1)) {
+                                                     bk.n_words, seq_len, bk_k, tl_sel1)) {
                             for (int t : tl_sel1) attend_1(t);
                         } else {
                             for (int t = 0; t < seq_len; ++t) attend_1(t);
@@ -5131,7 +5317,7 @@ private:
                             std::memset(oh[q], 0, static_cast<size_t>(HD) * sizeof(float));
                         }
                         const bool did_sel = binkv_select_topk_tokens_group(
-                            bk.head_bits(kvh), bk.head_meta(kvh), q_bk, 4, HD, bnw, seq_len, opts_.kv_sparse_k, tl_sel);
+                            bk.head_bits(kvh), bk.head_meta(kvh), q_bk, 4, HD, bnw, seq_len, binkv_layer_k(l), tl_sel);
                         const int n_sel = did_sel ? static_cast<int>(tl_sel.size()) : seq_len;
                         if (static_cast<int>(sc_buf.size()) < 4 * n_sel) sc_buf.resize(static_cast<size_t>(4 * n_sel));
                         float * sc[4];
@@ -5772,11 +5958,13 @@ private:
         const int nb_d = HD / 32;
         const size_t q_nb_tok = static_cast<size_t>(NH) * static_cast<size_t>(std::max(1, nb_d));
         const bool v_q4 = kv_mflash_.k8v4();
+        const bool k_q4 = kv_mflash_.k4v4();
         const int max_hot_blks = kv_mflash_.hot_blocks();
+        const int bk_k = binkv_layer_k(l);
 
         const int binkv_min_seq = mflash_blk_select_
-            ? binkv_blocks16_min_seq_len(opts_.kv_sparse_k)
-            : (kBinKvSink + kBinKvLocal + opts_.kv_sparse_k + 1);
+            ? binkv_blocks16_min_seq_len(bk_k)
+            : (kBinKvSink + kBinKvLocal + bk_k + 1);
         if (can_gqa4) {
             const int n_groups = NH / 4;
             if (spec_tree_mode_ && B >= 2 && B <= 8 && B <= spec_tree_B_ &&
@@ -5810,7 +5998,7 @@ private:
                             }
                             const bool ok_sel = binkv_select_topk_blocks16_group_parallel(
                                 bk.head_bits(kvh), bk.head_meta(kvh),
-                                tl_q_bk.data(), 16, HD, bnw, pos_, opts_.kv_sparse_k, as, pool_);
+                                tl_q_bk.data(), 16, HD, bnw, pos_, bk_k, as, pool_);
                             if (!ok_sel) {
                                 as.resize(static_cast<size_t>(pos_));
                                 for (int s = 0; s < pos_; ++s) as[static_cast<size_t>(s)] = s;
@@ -5827,7 +6015,7 @@ private:
                                 }
                                 const bool ok_sel = binkv_select_topk_tokens_group(
                                     bk.head_bits(kvh), bk.head_meta(kvh),
-                                    tl_q_bk.data(), 16, HD, bnw, pos_, opts_.kv_sparse_k, one_sel);
+                                    tl_q_bk.data(), 16, HD, bnw, pos_, bk_k, one_sel);
                                 if (ok_sel) as.insert(as.end(), one_sel.begin(), one_sel.end());
                             }
                             if (!as.empty()) {
@@ -5884,7 +6072,7 @@ private:
                         }
                     }
                     auto attend_one = [&](int s, uint8_t tmask) {
-                        const BlockQ8_0 * ks  = kv_mflash_.k_ptr_resident(l, s, kvh);
+                        const void * ks_raw  = kv_mflash_.k_raw_ptr_resident(l, s, kvh);
                         const BlockQ4_0 * vs4 = v_q4 ? kv_mflash_.v4_ptr_resident(l, s, kvh) : nullptr;
                         const BlockQ8_0 * vs8 = v_q4 ? nullptr : kv_mflash_.v8_ptr_resident(l, s, kvh);
                         for (int t = 0; t < B; ++t) {
@@ -5892,10 +6080,17 @@ private:
                             for (int g = 0; g < 4; ++g) {
                                 const int qb = g * 4;
                                 float sc[4];
-                                dot_q8_0_q8_0_nb_4q(nb_d, ks,
-                                                    qq[t][qb + 0], qq[t][qb + 1], qq[t][qb + 2], qq[t][qb + 3],
-                                                    dq[t][qb + 0], dq[t][qb + 1], dq[t][qb + 2], dq[t][qb + 3],
-                                                    sc[0], sc[1], sc[2], sc[3]);
+                                if (k_q4) {
+                                    dot_q4_0_q8_0_nb_4q(nb_d, static_cast<const BlockQ4_0 *>(ks_raw),
+                                                        qq[t][qb + 0], qq[t][qb + 1], qq[t][qb + 2], qq[t][qb + 3],
+                                                        dq[t][qb + 0], dq[t][qb + 1], dq[t][qb + 2], dq[t][qb + 3],
+                                                        sc[0], sc[1], sc[2], sc[3]);
+                                } else {
+                                    dot_q8_0_q8_0_nb_4q(nb_d, static_cast<const BlockQ8_0 *>(ks_raw),
+                                                        qq[t][qb + 0], qq[t][qb + 1], qq[t][qb + 2], qq[t][qb + 3],
+                                                        dq[t][qb + 0], dq[t][qb + 1], dq[t][qb + 2], dq[t][qb + 3],
+                                                        sc[0], sc[1], sc[2], sc[3]);
+                                }
                                 float w[4];
                                 for (int q = 0; q < 4; ++q) {
                                     const int qi = qb + q;
@@ -6007,9 +6202,9 @@ private:
                                 }
                                 const bool ok_sel = mflash_blk_select_
                                     ? binkv_select_topk_blocks16_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                                       q_bk, 4, HD, bnw, pos_, opts_.kv_sparse_k, tl_one)
+                                                                       q_bk, 4, HD, bnw, pos_, bk_k, tl_one)
                                     : binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                                     q_bk, 4, HD, bnw, pos_, opts_.kv_sparse_k, tl_one);
+                                                                     q_bk, 4, HD, bnw, pos_, bk_k, tl_one);
                                 if (ok_sel) uni.insert(uni.end(), tl_one.begin(), tl_one.end());
                             }
                             if (!uni.empty()) {
@@ -6062,16 +6257,23 @@ private:
                         }
                     }
                     auto attend_s_mask = [&](int s, uint8_t tmask) {
-                        const BlockQ8_0 * ks  = kv_mflash_.k_ptr_resident(l, s, kvh);
+                        const void * ks_raw  = kv_mflash_.k_raw_ptr_resident(l, s, kvh);
                         const BlockQ4_0 * vs4 = v_q4 ? kv_mflash_.v4_ptr_resident(l, s, kvh) : nullptr;
                         const BlockQ8_0 * vs8 = v_q4 ? nullptr : kv_mflash_.v8_ptr_resident(l, s, kvh);
                         for (int t = 0; t < B; ++t) {
                             if ((tmask & static_cast<uint8_t>(1u << t)) == 0u) continue;
                             float sc[4];
-                            dot_q8_0_q8_0_nb_4q(nb_d, ks,
-                                                qq[t][0], qq[t][1], qq[t][2], qq[t][3],
-                                                dq[t][0], dq[t][1], dq[t][2], dq[t][3],
-                                                sc[0], sc[1], sc[2], sc[3]);
+                            if (k_q4) {
+                                dot_q4_0_q8_0_nb_4q(nb_d, static_cast<const BlockQ4_0 *>(ks_raw),
+                                                    qq[t][0], qq[t][1], qq[t][2], qq[t][3],
+                                                    dq[t][0], dq[t][1], dq[t][2], dq[t][3],
+                                                    sc[0], sc[1], sc[2], sc[3]);
+                            } else {
+                                dot_q8_0_q8_0_nb_4q(nb_d, static_cast<const BlockQ8_0 *>(ks_raw),
+                                                    qq[t][0], qq[t][1], qq[t][2], qq[t][3],
+                                                    dq[t][0], dq[t][1], dq[t][2], dq[t][3],
+                                                    sc[0], sc[1], sc[2], sc[3]);
+                            }
                             float w[4];
                             for (int q = 0; q < 4; ++q) {
                                 if (sc[q] > m[t][q]) {
@@ -6189,12 +6391,19 @@ private:
                             }
                             const int past_end = pos_ + t_base + 1;
                             const int max_s    = pos_ + t_base + nb;
-                            auto attend_dt = [&](int dt, const BlockQ8_0 * ks, const BlockQ4_0 * vs4, const BlockQ8_0 * vs8) {
+                            auto attend_dt = [&](int dt, const void * ks_raw, const BlockQ4_0 * vs4, const BlockQ8_0 * vs8) {
                                 float sc[4];
-                                dot_q8_0_q8_0_nb_4q(nb_d, ks,
-                                                    qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
-                                                    dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
-                                                    sc[0], sc[1], sc[2], sc[3]);
+                                if (k_q4) {
+                                    dot_q4_0_q8_0_nb_4q(nb_d, static_cast<const BlockQ4_0 *>(ks_raw),
+                                                        qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
+                                                        dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
+                                                        sc[0], sc[1], sc[2], sc[3]);
+                                } else {
+                                    dot_q8_0_q8_0_nb_4q(nb_d, static_cast<const BlockQ8_0 *>(ks_raw),
+                                                        qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
+                                                        dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
+                                                        sc[0], sc[1], sc[2], sc[3]);
+                                }
                                 float w[4];
                                 for (int q = 0; q < 4; ++q) {
                                     if (sc[q] > m[dt][q]) {
@@ -6216,17 +6425,17 @@ private:
                                 }
                             };
                             for (int s = 0; s < past_end; ++s) {
-                                const BlockQ8_0 * ks  = kv_mflash_.k_ptr_resident(l, s, kvh);
+                                const void * ks_raw   = kv_mflash_.k_raw_ptr_resident(l, s, kvh);
                                 const BlockQ4_0 * vs4 = v_q4 ? kv_mflash_.v4_ptr_resident(l, s, kvh) : nullptr;
                                 const BlockQ8_0 * vs8 = v_q4 ? nullptr : kv_mflash_.v8_ptr_resident(l, s, kvh);
-                                for (int dt = 0; dt < nb; ++dt) attend_dt(dt, ks, vs4, vs8);
+                                for (int dt = 0; dt < nb; ++dt) attend_dt(dt, ks_raw, vs4, vs8);
                             }
                             for (int s = past_end; s < max_s; ++s) {
-                                const BlockQ8_0 * ks  = kv_mflash_.k_ptr_resident(l, s, kvh);
+                                const void * ks_raw   = kv_mflash_.k_raw_ptr_resident(l, s, kvh);
                                 const BlockQ4_0 * vs4 = v_q4 ? kv_mflash_.v4_ptr_resident(l, s, kvh) : nullptr;
                                 const BlockQ8_0 * vs8 = v_q4 ? nullptr : kv_mflash_.v8_ptr_resident(l, s, kvh);
                                 const int dt_start = s - (pos_ + t_base);
-                                for (int dt = dt_start; dt < nb; ++dt) attend_dt(dt, ks, vs4, vs8);
+                                for (int dt = dt_start; dt < nb; ++dt) attend_dt(dt, ks_raw, vs4, vs8);
                             }
                             for (int dt = 0; dt < nb; ++dt) {
                                 for (int q = 0; q < 4; ++q) {
@@ -6257,7 +6466,7 @@ private:
                                 const int s_end  = std::min(s_tile_end, max_s);
                                 if (s_tile_beg >= s_end) continue;
                                 for (int s = s_tile_beg; s < s_end; ++s) {
-                                    const BlockQ8_0 * ks  = kv_mflash_.k_ptr_resident(l, s, kvh);
+                                    const void * ks_raw   = kv_mflash_.k_raw_ptr_resident(l, s, kvh);
                                     const BlockQ4_0 * vs4 = v_q4 ? kv_mflash_.v4_ptr_resident(l, s, kvh) : nullptr;
                                     const BlockQ8_0 * vs8 = v_q4 ? nullptr : kv_mflash_.v8_ptr_resident(l, s, kvh);
                                     const int dt_start = std::max(0, s - (pos_ + t_base));
@@ -6270,16 +6479,29 @@ private:
                                         float * mp = all_m.data()  + static_cast<size_t>(t_tok) * NH + hbase;
                                         float * sp = all_se.data() + static_cast<size_t>(t_tok) * NH + hbase;
                                         float sc[4];
-                                        dot_q8_0_q8_0_nb_4q(nb_d, ks,
-                                                            qq_tok + static_cast<size_t>(hbase + 0) * nb_d,
-                                                            qq_tok + static_cast<size_t>(hbase + 1) * nb_d,
-                                                            qq_tok + static_cast<size_t>(hbase + 2) * nb_d,
-                                                            qq_tok + static_cast<size_t>(hbase + 3) * nb_d,
-                                                            dq_tok + static_cast<size_t>(hbase + 0) * nb_d,
-                                                            dq_tok + static_cast<size_t>(hbase + 1) * nb_d,
-                                                            dq_tok + static_cast<size_t>(hbase + 2) * nb_d,
-                                                            dq_tok + static_cast<size_t>(hbase + 3) * nb_d,
-                                                            sc[0], sc[1], sc[2], sc[3]);
+                                        if (k_q4) {
+                                            dot_q4_0_q8_0_nb_4q(nb_d, static_cast<const BlockQ4_0 *>(ks_raw),
+                                                                qq_tok + static_cast<size_t>(hbase + 0) * nb_d,
+                                                                qq_tok + static_cast<size_t>(hbase + 1) * nb_d,
+                                                                qq_tok + static_cast<size_t>(hbase + 2) * nb_d,
+                                                                qq_tok + static_cast<size_t>(hbase + 3) * nb_d,
+                                                                dq_tok + static_cast<size_t>(hbase + 0) * nb_d,
+                                                                dq_tok + static_cast<size_t>(hbase + 1) * nb_d,
+                                                                dq_tok + static_cast<size_t>(hbase + 2) * nb_d,
+                                                                dq_tok + static_cast<size_t>(hbase + 3) * nb_d,
+                                                                sc[0], sc[1], sc[2], sc[3]);
+                                        } else {
+                                            dot_q8_0_q8_0_nb_4q(nb_d, static_cast<const BlockQ8_0 *>(ks_raw),
+                                                                qq_tok + static_cast<size_t>(hbase + 0) * nb_d,
+                                                                qq_tok + static_cast<size_t>(hbase + 1) * nb_d,
+                                                                qq_tok + static_cast<size_t>(hbase + 2) * nb_d,
+                                                                qq_tok + static_cast<size_t>(hbase + 3) * nb_d,
+                                                                dq_tok + static_cast<size_t>(hbase + 0) * nb_d,
+                                                                dq_tok + static_cast<size_t>(hbase + 1) * nb_d,
+                                                                dq_tok + static_cast<size_t>(hbase + 2) * nb_d,
+                                                                dq_tok + static_cast<size_t>(hbase + 3) * nb_d,
+                                                                sc[0], sc[1], sc[2], sc[3]);
+                                        }
                                         float w[4];
                                         for (int q = 0; q < 4; ++q) {
                                             if (sc[q] > mp[q]) {
@@ -6348,10 +6570,10 @@ private:
                             }
                             const bool ok_last = mflash_blk_select_
                                 ? binkv_select_topk_blocks16_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                                   q_bk, 4, HD, bnw, seq_len_last, opts_.kv_sparse_k,
+                                                                   q_bk, 4, HD, bnw, seq_len_last, bk_k,
                                                                    mflash_step_sel_[static_cast<size_t>(gr)])
                                 : binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                                 q_bk, 4, HD, bnw, seq_len_last, opts_.kv_sparse_k,
+                                                                 q_bk, 4, HD, bnw, seq_len_last, bk_k,
                                                                  mflash_step_sel_[static_cast<size_t>(gr)]);
                             if (ok_last) mflash_step_sel_ok_[static_cast<size_t>(gr)] = 1u;
                         }
@@ -6423,12 +6645,19 @@ private:
                                         se[dt][q] = 0.0f;
                                     }
                                 }
-                                auto attend_dt = [&](int dt, const BlockQ8_0 * ks, const BlockQ4_0 * vs4, const BlockQ8_0 * vs8) {
+                                auto attend_dt = [&](int dt, const void * ks_raw, const BlockQ4_0 * vs4, const BlockQ8_0 * vs8) {
                                     float sc[4];
-                                    dot_q8_0_q8_0_nb_4q(nb_d, ks,
-                                                        qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
-                                                        dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
-                                                        sc[0], sc[1], sc[2], sc[3]);
+                                    if (k_q4) {
+                                        dot_q4_0_q8_0_nb_4q(nb_d, static_cast<const BlockQ4_0 *>(ks_raw),
+                                                            qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
+                                                            dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
+                                                            sc[0], sc[1], sc[2], sc[3]);
+                                    } else {
+                                        dot_q8_0_q8_0_nb_4q(nb_d, static_cast<const BlockQ8_0 *>(ks_raw),
+                                                            qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
+                                                            dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
+                                                            sc[0], sc[1], sc[2], sc[3]);
+                                    }
                                     float w[4];
                                     for (int q = 0; q < 4; ++q) {
                                         if (sc[q] > m[dt][q]) {
@@ -6450,11 +6679,11 @@ private:
                                     }
                                 };
                                 auto attend_s_shared = [&](int s) {
-                                    const BlockQ8_0 * ks  = kv_mflash_.k_ptr_resident(l, s, kvh);
+                                    const void * ks_raw   = kv_mflash_.k_raw_ptr_resident(l, s, kvh);
                                     const BlockQ4_0 * vs4 = v_q4 ? kv_mflash_.v4_ptr_resident(l, s, kvh) : nullptr;
                                     const BlockQ8_0 * vs8 = v_q4 ? nullptr : kv_mflash_.v8_ptr_resident(l, s, kvh);
                                     const int dt_start = (s < past_end) ? 0 : (s - (pos_ + t_base));
-                                    for (int dt = dt_start; dt < nb_shared; ++dt) attend_dt(dt, ks, vs4, vs8);
+                                    for (int dt = dt_start; dt < nb_shared; ++dt) attend_dt(dt, ks_raw, vs4, vs8);
                                 };
                                 if (b_binkv_active_[static_cast<size_t>(bk_slot)] != 0u) {
                                     const auto & sel_past = b_binkv_sel_[static_cast<size_t>(bk_slot)];
@@ -6578,12 +6807,19 @@ private:
                                     se[dt][q] = 0.0f;
                                 }
                             }
-                            auto attend_dt = [&](int dt, const BlockQ8_0 * ks, const BlockQ4_0 * vs4, const BlockQ8_0 * vs8) {
+                            auto attend_dt = [&](int dt, const void * ks_raw, const BlockQ4_0 * vs4, const BlockQ8_0 * vs8) {
                                 float sc[4];
-                                dot_q8_0_q8_0_nb_4q(nb_d, ks,
-                                                    qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
-                                                    dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
-                                                    sc[0], sc[1], sc[2], sc[3]);
+                                if (k_q4) {
+                                    dot_q4_0_q8_0_nb_4q(nb_d, static_cast<const BlockQ4_0 *>(ks_raw),
+                                                        qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
+                                                        dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
+                                                        sc[0], sc[1], sc[2], sc[3]);
+                                } else {
+                                    dot_q8_0_q8_0_nb_4q(nb_d, static_cast<const BlockQ8_0 *>(ks_raw),
+                                                        qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
+                                                        dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
+                                                        sc[0], sc[1], sc[2], sc[3]);
+                                }
                                 float w[4];
                                 for (int q = 0; q < 4; ++q) {
                                     if (sc[q] > m[dt][q]) {
@@ -6609,38 +6845,38 @@ private:
                             if (b_binkv_active_[static_cast<size_t>(bk_slot)] != 0u) {
                                 const auto & sel_past = b_binkv_sel_[static_cast<size_t>(bk_slot)];
                                 for (int s : sel_past) {
-                                    const BlockQ8_0 * ks  = kv_mflash_.k_ptr_resident(l, s, kvh);
+                                    const void * ks_raw   = kv_mflash_.k_raw_ptr_resident(l, s, kvh);
                                     const BlockQ4_0 * vs4 = v_q4 ? kv_mflash_.v4_ptr_resident(l, s, kvh) : nullptr;
                                     const BlockQ8_0 * vs8 = v_q4 ? nullptr : kv_mflash_.v8_ptr_resident(l, s, kvh);
-                                    for (int dt = 0; dt < nb_shared; ++dt) attend_dt(dt, ks, vs4, vs8);
+                                    for (int dt = 0; dt < nb_shared; ++dt) attend_dt(dt, ks_raw, vs4, vs8);
                                 }
                                 const int blk_past_end = pos_ + t0_blk;
                                 for (int s = blk_past_end; s < past_end; ++s) {
-                                    const BlockQ8_0 * ks  = kv_mflash_.k_ptr_resident(l, s, kvh);
+                                    const void * ks_raw   = kv_mflash_.k_raw_ptr_resident(l, s, kvh);
                                     const BlockQ4_0 * vs4 = v_q4 ? kv_mflash_.v4_ptr_resident(l, s, kvh) : nullptr;
                                     const BlockQ8_0 * vs8 = v_q4 ? nullptr : kv_mflash_.v8_ptr_resident(l, s, kvh);
-                                    for (int dt = 0; dt < nb_shared; ++dt) attend_dt(dt, ks, vs4, vs8);
+                                    for (int dt = 0; dt < nb_shared; ++dt) attend_dt(dt, ks_raw, vs4, vs8);
                                 }
                                 for (int s = past_end; s < max_s_shared; ++s) {
-                                    const BlockQ8_0 * ks  = kv_mflash_.k_ptr_resident(l, s, kvh);
+                                    const void * ks_raw   = kv_mflash_.k_raw_ptr_resident(l, s, kvh);
                                     const BlockQ4_0 * vs4 = v_q4 ? kv_mflash_.v4_ptr_resident(l, s, kvh) : nullptr;
                                     const BlockQ8_0 * vs8 = v_q4 ? nullptr : kv_mflash_.v8_ptr_resident(l, s, kvh);
                                     const int dt_start = s - (pos_ + t_base);
-                                    for (int dt = dt_start; dt < nb_shared; ++dt) attend_dt(dt, ks, vs4, vs8);
+                                    for (int dt = dt_start; dt < nb_shared; ++dt) attend_dt(dt, ks_raw, vs4, vs8);
                                 }
                             } else {
                                 for (int s = 0; s < past_end; ++s) {
-                                    const BlockQ8_0 * ks  = kv_mflash_.k_ptr_resident(l, s, kvh);
+                                    const void * ks_raw   = kv_mflash_.k_raw_ptr_resident(l, s, kvh);
                                     const BlockQ4_0 * vs4 = v_q4 ? kv_mflash_.v4_ptr_resident(l, s, kvh) : nullptr;
                                     const BlockQ8_0 * vs8 = v_q4 ? nullptr : kv_mflash_.v8_ptr_resident(l, s, kvh);
-                                    for (int dt = 0; dt < nb_shared; ++dt) attend_dt(dt, ks, vs4, vs8);
+                                    for (int dt = 0; dt < nb_shared; ++dt) attend_dt(dt, ks_raw, vs4, vs8);
                                 }
                                 for (int s = past_end; s < max_s_shared; ++s) {
-                                    const BlockQ8_0 * ks  = kv_mflash_.k_ptr_resident(l, s, kvh);
+                                    const void * ks_raw   = kv_mflash_.k_raw_ptr_resident(l, s, kvh);
                                     const BlockQ4_0 * vs4 = v_q4 ? kv_mflash_.v4_ptr_resident(l, s, kvh) : nullptr;
                                     const BlockQ8_0 * vs8 = v_q4 ? nullptr : kv_mflash_.v8_ptr_resident(l, s, kvh);
                                     const int dt_start = s - (pos_ + t_base);
-                                    for (int dt = dt_start; dt < nb_shared; ++dt) attend_dt(dt, ks, vs4, vs8);
+                                    for (int dt = dt_start; dt < nb_shared; ++dt) attend_dt(dt, ks_raw, vs4, vs8);
                                 }
                             }
                             for (int dt = 0; dt < nb_shared; ++dt) {
@@ -6685,12 +6921,11 @@ private:
                             std::memset(oh[q], 0, static_cast<size_t>(HD) * sizeof(float));
                         }
                         auto attend_s = [&](int s) {
-                            const BlockQ8_0 * ks  = kv_mflash_.k_ptr_resident(l, s, kvh);
                             const BlockQ4_0 * vs4 = v_q4 ? kv_mflash_.v4_ptr_resident(l, s, kvh) : nullptr;
                             const BlockQ8_0 * vs8 = v_q4 ? nullptr : kv_mflash_.v8_ptr_resident(l, s, kvh);
                             float sc[4];
-                            dot_q8_0_q8_0_nb_4q(nb_d, ks, qq[0], qq[1], qq[2], qq[3],
-                                                dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
+                            kv_mflash_.dot_k_resident_4q(l, s, kvh, nb_d, qq[0], qq[1], qq[2], qq[3],
+                                                         dq[0], dq[1], dq[2], dq[3], sc[0], sc[1], sc[2], sc[3]);
                             float w[4];
                             for (int q = 0; q < 4; ++q) {
                                 if (sc[q] > m[q]) {
@@ -6766,10 +7001,10 @@ private:
                                 }
                                 const bool ok_b = mflash_blk_select_
                                     ? binkv_select_topk_blocks16_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                                       q_bk, 4, HD, bnw, bk_len, opts_.kv_sparse_k,
+                                                                       q_bk, 4, HD, bnw, bk_len, bk_k,
                                                                        mflash_batch_sel_[static_cast<size_t>(idx)])
                                     : binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                                     q_bk, 4, HD, bnw, bk_len, opts_.kv_sparse_k,
+                                                                     q_bk, 4, HD, bnw, bk_len, bk_k,
                                                                      mflash_batch_sel_[static_cast<size_t>(idx)]);
                                 if (ok_b) mflash_batch_sel_ok_[static_cast<size_t>(idx)] = 1u;
                             }
@@ -6824,9 +7059,9 @@ private:
                     }
                     auto attend_s = [&](int s) {
                         float sc[4];
-                        dot_q8_0_q8_0_nb_4q(nb_d, kv_mflash_.k_ptr_resident(l, s, kvh),
-                                            qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
-                                            sc[0], sc[1], sc[2], sc[3]);
+                        kv_mflash_.dot_k_resident_4q(l, s, kvh, nb_d,
+                                                     qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                                     sc[0], sc[1], sc[2], sc[3]);
                         float w[4];
                         for (int q = 0; q < 4; ++q) {
                             if (sc[q] > m[q]) {
@@ -6927,7 +7162,7 @@ private:
                         const int s1 = std::min(seq_len, b1 << MFlashKvStore::kBlockShift);
                         for (int s = s0; s < s1; ++s) {
                             if (tree_m && s >= pos_ && ((anc_mask & (1ULL << (s - pos_))) == 0ULL)) continue;
-                            const float sc = dot_q8_0_q8_0_1r(HD, kv_mflash_.k_ptr_resident(l, s, kvh), qqh) * scale;
+                            const float sc = kv_mflash_.dot_k_resident_q8_1r(l, s, kvh, HD, qqh) * scale;
                             float w = 0.0f;
                             if (sc > mv) {
                                 const float rs = fast_exp_neg(mv - sc);
@@ -6979,7 +7214,10 @@ private:
                     }
                 }
                 if (!use_paged_kv_ && !use_mflash_kv_) {
-                    if (opts_.kv_k8v4 && (HD % 32 == 0)) {
+                    if (opts_.kv_k4v4 && (HD % 32 == 0)) {
+                        quantize_q4_0(kt, k_q4_[l].data() + static_cast<size_t>(kv_p) * kv_nb, kv_dim);
+                        quantize_q4_0(vt, v_q4_[l].data() + static_cast<size_t>(kv_p) * kv_nb, kv_dim);
+                    } else if (opts_.kv_k8v4 && (HD % 32 == 0)) {
                         quantize_q8_0(kt, k_q8_[l].data() + static_cast<size_t>(kv_p) * kv_nb, kv_dim);
                         quantize_q4_0(vt, v_q4_[l].data() + static_cast<size_t>(kv_p) * kv_nb, kv_dim);
                     } else {
@@ -7040,12 +7278,13 @@ private:
         const int gqa_ratio = NH / NKV;
         const float scale = 1.0f / std::sqrt(static_cast<float>(HD));
         const bool can_gqa4 = ((gqa_ratio & 3) == 0 && HD <= 256);
-        const bool has_binkv_sparse = (!k_binkv_.empty() && opts_.kv_sparse_k > 0);
+        const int bk_k = binkv_layer_k(l);
+        const bool has_binkv_sparse = (!k_binkv_.empty() && bk_k > 0);
         const bool use_binkv_spec_blk = (has_binkv_sparse && !spec_tree_mode_ && can_gqa4 &&
                                          (B >= 2 && B <= 16) && (spec_recording_ || B < 16) &&
-                                         pos_ > std::max(opts_.kv_sparse_k + 300, kBinKvSink + kBinKvLocal + opts_.kv_sparse_k));
+                                         pos_ > std::max(bk_k + 300, kBinKvSink + kBinKvLocal + bk_k));
         const bool use_binkv_prefill = (has_binkv_sparse && !spec_tree_mode_ && B >= 16 && can_gqa4 &&
-                                        (pos_ + B) > (kBinKvSink + kBinKvLocal + opts_.kv_sparse_k)) || use_binkv_spec_blk;
+                                        (pos_ + B) > (kBinKvSink + kBinKvLocal + bk_k)) || use_binkv_spec_blk;
         const bool use_binkv_batch = (has_binkv_sparse && !use_binkv_prefill && (spec_tree_mode_ || B < 16));
         const bool want_batch_q8 = use_paged_kv_ || use_mflash_kv_ || (opts_.kv_k8v4 && (HD % 32 == 0)) ||
                                    (can_gqa4 && opts_.kv_sparse_k > 0);
@@ -7119,7 +7358,7 @@ private:
                     };
                     if (binkv_select_block_prefill(bk.head_bits(kvh), bk.head_meta(kvh), q_ptr,
                                                    nb_b, gqa_ratio, HD, bnw, bk_len_block,
-                                                   opts_.kv_sparse_k, opts_.kv_binkv_q4,
+                                                   bk_k, opts_.kv_binkv_q4,
                                                    b_binkv_sel_[static_cast<size_t>(task)],
                                                    kBinKvSink, kBinKvLocal, inner_p,
                                                    /*block16_align=*/use_mflash_kv_ && mflash_blk_select_)) {
@@ -7205,7 +7444,8 @@ private:
                         };
                         bool did_paged_bk = false;
                         if (use_binkv_prefill) {
-                            if (!use_binkv_spec_blk && exact_last_tok && t_tok == B - 1 && seq_len > kBinKvSink + kBinKvLocal + opts_.kv_sparse_k) {
+                            const int bk_k = binkv_layer_k(l);
+                            if (!use_binkv_spec_blk && exact_last_tok && t_tok == B - 1 && seq_len > kBinKvSink + kBinKvLocal + bk_k) {
                                 static thread_local std::vector<int> tl_sel_p;
                                 const auto & bk = k_binkv_[l];
                                 const float * qt_bk = bq_.data() + static_cast<size_t>(t_tok) * q_dim;
@@ -7214,7 +7454,7 @@ private:
                                     binkv_encode_query_q8(qt_bk + static_cast<size_t>(hbase + q) * HD, HD, q_bk[q], opts_.kv_binkv_q4);
                                 }
                                 if (binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                                   q_bk, 4, HD, bk.n_words, seq_len, opts_.kv_sparse_k, tl_sel_p)) {
+                                                                   q_bk, 4, HD, bk.n_words, seq_len, bk_k, tl_sel_p)) {
                                     for (int s : tl_sel_p) attend_paged_s(s);
                                     did_paged_bk = true;
                                 }
@@ -7350,15 +7590,24 @@ private:
             run_attn_kv_core_batch_mflash(l, B, exact_last_tok, gqa_ratio, scale, can_gqa4,
                                           use_binkv_prefill, use_binkv_spec_blk, use_binkv_batch);
         } else if (opts_.kv_k8v4 && (HD % 32 == 0) && can_gqa4) {
-            const BlockQ8_0 * kq8_base = k_q8_[l].data();
+            const bool k_q4 = opts_.kv_k4v4;
+            const BlockQ8_0 * kq8_base = k_q4 ? nullptr : k_q8_[l].data();
+            const BlockQ4_0 * kq4_base = k_q4 ? k_q4_[l].data() : nullptr;
             const BlockQ4_0 * vq4_base = v_q4_[l].data();
+            auto dot_k_ram_4q = [&](size_t koff,
+                                    const BlockQ8_0 * q0, const BlockQ8_0 * q1, const BlockQ8_0 * q2, const BlockQ8_0 * q3,
+                                    const float * d0, const float * d1, const float * d2, const float * d3,
+                                    float & s0, float & s1, float & s2, float & s3) {
+                if (k_q4) dot_q4_0_q8_0_nb_4q(nb_d, kq4_base + koff, q0, q1, q2, q3, d0, d1, d2, d3, s0, s1, s2, s3);
+                else      dot_q8_0_q8_0_nb_4q(nb_d, kq8_base + koff, q0, q1, q2, q3, d0, d1, d2, d3, s0, s1, s2, s3);
+            };
             const int n_groups = NH / 4;
             // Tarkh-Turbo v16.6: True GQA=16 (NKV x 2 Flash-Decoding) KV Reuse during SpecTree verify!
             // When pos_ >= 128 and GQA == 16 (MiniCPM5: 32Q/2KV), dispatches NKV*2=4 tasks so EVERY K[s] and V[s]
             // is read ONCE across ALL 16 Q heads x B tree tokens (64 Q-heads per K load = 16x less KV DRAM vs v16.4!).
             if (spec_tree_mode_ && B >= 2 && B <= 8 && B <= spec_tree_B_ &&
                 pos_ >= 128 && NKV <= 4 && gqa_ratio == 16 && n_groups == NKV * 4 && HD <= 128) {
-                const bool use_bk_tree = (use_binkv_batch && pos_ > kBinKvSink + kBinKvLocal + opts_.kv_sparse_k);
+                const bool use_bk_tree = (use_binkv_batch && pos_ > kBinKvSink + kBinKvLocal + bk_k);
                 const bool use_sp = (!use_bk_tree && b_msa2_active_[0] != 0u);
                 const int tail_start = (pos_ / kMsa2Blk) * kMsa2Blk;
                 std::vector<std::vector<int>> attend_s_kvh(static_cast<size_t>(NKV));
@@ -7377,7 +7626,7 @@ private:
                                 binkv_encode_query_q8(qt + static_cast<size_t>(h_kv_base + q) * HD, HD, tl_q_bk[static_cast<size_t>(q)], opts_.kv_binkv_q4);
                             }
                             if (binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                               tl_q_bk.data(), 16, HD, bnw, pos_, opts_.kv_sparse_k, one_sel)) {
+                                                               tl_q_bk.data(), 16, HD, bnw, pos_, bk_k, one_sel)) {
                                 as.insert(as.end(), one_sel.begin(), one_sel.end());
                             }
                         }
@@ -7433,17 +7682,17 @@ private:
                             }
                         }
                         auto attend_one = [&](int s, uint8_t tmask) {
-                            const BlockQ8_0 * ks = kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                            const BlockQ4_0 * vs = vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                            const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                            const BlockQ4_0 * vs = vq4_base + koff;
                             for (int t = 0; t < B; ++t) {
                                 if ((tmask & static_cast<uint8_t>(1u << t)) == 0u) continue;
                                 for (int g = 0; g < 4; ++g) {
                                     const int qb = g * 4;
                                     float sc[4];
-                                    dot_q8_0_q8_0_nb_4q(nb_d, ks,
-                                                        qq[t][qb + 0], qq[t][qb + 1], qq[t][qb + 2], qq[t][qb + 3],
-                                                        dq[t][qb + 0], dq[t][qb + 1], dq[t][qb + 2], dq[t][qb + 3],
-                                                        sc[0], sc[1], sc[2], sc[3]);
+                                    dot_k_ram_4q(koff,
+                                                 qq[t][qb + 0], qq[t][qb + 1], qq[t][qb + 2], qq[t][qb + 3],
+                                                 dq[t][qb + 0], dq[t][qb + 1], dq[t][qb + 2], dq[t][qb + 3],
+                                                 sc[0], sc[1], sc[2], sc[3]);
                                     float w[4];
                                     for (int q = 0; q < 4; ++q) {
                                         const int qi = qb + q;
@@ -7528,15 +7777,15 @@ private:
                             }
                         }
                         auto attend_s_mask = [&](int s, uint8_t tmask) {
-                            const BlockQ8_0 * ks = kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                            const BlockQ4_0 * vs = vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                            const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                            const BlockQ4_0 * vs = vq4_base + koff;
                             for (int t = 0; t < B; ++t) {
                                 if ((tmask & static_cast<uint8_t>(1u << t)) == 0u) continue;
                                 float sc[4];
-                                dot_q8_0_q8_0_nb_4q(nb_d, ks,
-                                                    qq[t][0], qq[t][1], qq[t][2], qq[t][3],
-                                                    dq[t][0], dq[t][1], dq[t][2], dq[t][3],
-                                                    sc[0], sc[1], sc[2], sc[3]);
+                                dot_k_ram_4q(koff,
+                                             qq[t][0], qq[t][1], qq[t][2], qq[t][3],
+                                             dq[t][0], dq[t][1], dq[t][2], dq[t][3],
+                                             sc[0], sc[1], sc[2], sc[3]);
                                 float w[4];
                                 for (int q = 0; q < 4; ++q) {
                                     if (sc[q] > m[t][q]) {
@@ -7558,7 +7807,7 @@ private:
                             }
                         };
                         const uint8_t all_mask = static_cast<uint8_t>((1u << B) - 1u);
-                        if (use_binkv_batch && pos_ > kBinKvSink + kBinKvLocal + opts_.kv_sparse_k) {
+                        if (use_binkv_batch && pos_ > kBinKvSink + kBinKvLocal + bk_k) {
                             static thread_local std::vector<int> tl_one, tl_uni;
                             tl_uni.clear();
                             const auto & bk = k_binkv_[l];
@@ -7570,7 +7819,7 @@ private:
                                     binkv_encode_query_q8(qt + static_cast<size_t>(hbase + q) * HD, HD, q_bk[q], opts_.kv_binkv_q4);
                                 }
                                 if (binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                                   q_bk, 4, HD, bnw, pos_, opts_.kv_sparse_k, tl_one)) {
+                                                                   q_bk, 4, HD, bnw, pos_, bk_k, tl_one)) {
                                     tl_uni.insert(tl_uni.end(), tl_one.begin(), tl_one.end());
                                 }
                             }
@@ -7642,12 +7891,12 @@ private:
                         }
                         const int past_end = pos_ + t_base + 1;
                         const int max_s    = pos_ + t_base + nb;
-                        auto attend_dt = [&](int dt, const BlockQ8_0 * ks, const BlockQ4_0 * vs) {
+                        auto attend_dt = [&](int dt, size_t koff, const BlockQ4_0 * vs) {
                             float sc[4];
-                            dot_q8_0_q8_0_nb_4q(nb_d, ks,
-                                                qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
-                                                dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
-                                                sc[0], sc[1], sc[2], sc[3]);
+                            dot_k_ram_4q(koff,
+                                         qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
+                                         dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
+                                         sc[0], sc[1], sc[2], sc[3]);
                             float w[4];
                             for (int q = 0; q < 4; ++q) {
                                 if (sc[q] > m[dt][q]) {
@@ -7668,15 +7917,15 @@ private:
                             }
                         };
                         for (int s = 0; s < past_end; ++s) {
-                            const BlockQ8_0 * ks = kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                            const BlockQ4_0 * vs = vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                            for (int dt = 0; dt < nb; ++dt) attend_dt(dt, ks, vs);
+                            const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                            const BlockQ4_0 * vs = vq4_base + koff;
+                            for (int dt = 0; dt < nb; ++dt) attend_dt(dt, koff, vs);
                         }
                         for (int s = past_end; s < max_s; ++s) {
-                            const BlockQ8_0 * ks = kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                            const BlockQ4_0 * vs = vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                            const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                            const BlockQ4_0 * vs = vq4_base + koff;
                             const int dt_start = s - (pos_ + t_base);
-                            for (int dt = dt_start; dt < nb; ++dt) attend_dt(dt, ks, vs);
+                            for (int dt = dt_start; dt < nb; ++dt) attend_dt(dt, koff, vs);
                         }
                         for (int dt = 0; dt < nb; ++dt) {
                             for (int q = 0; q < 4; ++q) {
@@ -7727,12 +7976,12 @@ private:
                                 se[dt][q] = 0.0f;
                             }
                         }
-                        auto attend_dt = [&](int dt, const BlockQ8_0 * ks, const BlockQ4_0 * vs) {
+                        auto attend_dt = [&](int dt, size_t koff, const BlockQ4_0 * vs) {
                             float sc[4];
-                            dot_q8_0_q8_0_nb_4q(nb_d, ks,
-                                                qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
-                                                dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
-                                                sc[0], sc[1], sc[2], sc[3]);
+                            dot_k_ram_4q(koff,
+                                         qq[dt][0], qq[dt][1], qq[dt][2], qq[dt][3],
+                                         dq[dt][0], dq[dt][1], dq[dt][2], dq[dt][3],
+                                         sc[0], sc[1], sc[2], sc[3]);
                             float w[4];
                             for (int q = 0; q < 4; ++q) {
                                 if (sc[q] > m[dt][q]) {
@@ -7753,7 +8002,7 @@ private:
                             }
                         };
                         const bool do_exact_last = (!use_binkv_spec_blk && exact_last_tok && (t_base + nb == B) &&
-                                                    (pos_ + B) > (kBinKvSink + kBinKvLocal + opts_.kv_sparse_k));
+                                                    (pos_ + B) > (kBinKvSink + kBinKvLocal + bk_k));
                         const int nb_shared = do_exact_last ? (nb - 1) : nb;
                         if (nb_shared > 0) {
                             const int past_end = pos_ + t_base + 1;
@@ -7761,33 +8010,33 @@ private:
                             if (b_binkv_active_[static_cast<size_t>(bk_slot)] != 0u) {
                                 const auto & sel_past = b_binkv_sel_[static_cast<size_t>(bk_slot)];
                                 for (int s : sel_past) {
-                                    const BlockQ8_0 * ks = kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                                    const BlockQ4_0 * vs = vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                                    for (int dt = 0; dt < nb_shared; ++dt) attend_dt(dt, ks, vs);
+                                    const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                                    const BlockQ4_0 * vs = vq4_base + koff;
+                                    for (int dt = 0; dt < nb_shared; ++dt) attend_dt(dt, koff, vs);
                                 }
                                 const int blk_past_end = pos_ + t0_blk;
                                 for (int s = blk_past_end; s < past_end; ++s) {
-                                    const BlockQ8_0 * ks = kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                                    const BlockQ4_0 * vs = vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                                    for (int dt = 0; dt < nb_shared; ++dt) attend_dt(dt, ks, vs);
+                                    const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                                    const BlockQ4_0 * vs = vq4_base + koff;
+                                    for (int dt = 0; dt < nb_shared; ++dt) attend_dt(dt, koff, vs);
                                 }
                                 for (int s = past_end; s < max_s_shared; ++s) {
-                                    const BlockQ8_0 * ks = kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                                    const BlockQ4_0 * vs = vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                                    const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                                    const BlockQ4_0 * vs = vq4_base + koff;
                                     const int dt_start = s - (pos_ + t_base);
-                                    for (int dt = dt_start; dt < nb_shared; ++dt) attend_dt(dt, ks, vs);
+                                    for (int dt = dt_start; dt < nb_shared; ++dt) attend_dt(dt, koff, vs);
                                 }
                             } else {
                                 for (int s = 0; s < past_end; ++s) {
-                                    const BlockQ8_0 * ks = kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                                    const BlockQ4_0 * vs = vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                                    for (int dt = 0; dt < nb_shared; ++dt) attend_dt(dt, ks, vs);
+                                    const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                                    const BlockQ4_0 * vs = vq4_base + koff;
+                                    for (int dt = 0; dt < nb_shared; ++dt) attend_dt(dt, koff, vs);
                                 }
                                 for (int s = past_end; s < max_s_shared; ++s) {
-                                    const BlockQ8_0 * ks = kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                                    const BlockQ4_0 * vs = vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                                    const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                                    const BlockQ4_0 * vs = vq4_base + koff;
                                     const int dt_start = s - (pos_ + t_base);
-                                    for (int dt = dt_start; dt < nb_shared; ++dt) attend_dt(dt, ks, vs);
+                                    for (int dt = dt_start; dt < nb_shared; ++dt) attend_dt(dt, koff, vs);
                                 }
                             }
                         }
@@ -7801,17 +8050,17 @@ private:
                                 binkv_encode_query_q8(q_last + static_cast<size_t>(hbase + q) * HD, HD, q_bk[q], opts_.kv_binkv_q4);
                             }
                             if (binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                               q_bk, 4, HD, bnw, seq_len_last, opts_.kv_sparse_k, tl_sel_last)) {
+                                                               q_bk, 4, HD, bnw, seq_len_last, bk_k, tl_sel_last)) {
                                 for (int s : tl_sel_last) {
-                                    const BlockQ8_0 * ks = kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                                    const BlockQ4_0 * vs = vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                                    attend_dt(dt_last, ks, vs);
+                                    const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                                    const BlockQ4_0 * vs = vq4_base + koff;
+                                    attend_dt(dt_last, koff, vs);
                                 }
                             } else {
                                 for (int s = 0; s < seq_len_last; ++s) {
-                                    const BlockQ8_0 * ks = kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                                    const BlockQ4_0 * vs = vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
-                                    attend_dt(dt_last, ks, vs);
+                                    const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                                    const BlockQ4_0 * vs = vq4_base + koff;
+                                    attend_dt(dt_last, koff, vs);
                                 }
                             }
                         }
@@ -7852,10 +8101,10 @@ private:
                     }
                     auto attend_s = [&](int s) {
                         float sc[4];
-                        dot_q8_0_q8_0_nb_4q(nb_d,
-                                            kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d,
-                                            qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
-                                            sc[0], sc[1], sc[2], sc[3]);
+                        const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                        dot_k_ram_4q(koff,
+                                     qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                     sc[0], sc[1], sc[2], sc[3]);
                         float w[4];
                         for (int q = 0; q < 4; ++q) {
                             if (sc[q] > m[q]) {
@@ -7873,12 +8122,12 @@ private:
                         }
                         if (w[0] + w[1] + w[2] + w[3] > 0.0f) {
                             accum_q4_0_v_4q(nb_d, oh[0], oh[1], oh[2], oh[3],
-                                            vq4_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d,
+                                            vq4_base + koff,
                                             w[0], w[1], w[2], w[3]);
                         }
                     };
                     const int bk_len = tree_m ? pos_ : seq_len;
-                    if (use_binkv_batch && bk_len > kBinKvSink + kBinKvLocal + opts_.kv_sparse_k) {
+                    if (use_binkv_batch && bk_len > kBinKvSink + kBinKvLocal + bk_k) {
                         static thread_local std::vector<int> tl_sel;
                         const auto & bk = k_binkv_[l];
                         const int bnw = bk.n_words;
@@ -7888,7 +8137,7 @@ private:
                             binkv_encode_query_q8(q_tok + static_cast<size_t>(hbase + q) * HD, HD, q_bk[q], opts_.kv_binkv_q4);
                         }
                         if (binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                           q_bk, 4, HD, bnw, bk_len, opts_.kv_sparse_k, tl_sel)) {
+                                                           q_bk, 4, HD, bnw, bk_len, bk_k, tl_sel)) {
                             for (int s : tl_sel) attend_s(s);
                             if (tree_m) {
                                 for (int s = pos_; s < seq_len; ++s) {
@@ -7926,7 +8175,9 @@ private:
             });
             }
         } else if (opts_.kv_k8v4 && (HD % 32 == 0)) {
-            const BlockQ8_0 * kq8_base = k_q8_[l].data();
+            const bool k_q4 = opts_.kv_k4v4;
+            const BlockQ8_0 * kq8_base = k_q4 ? nullptr : k_q8_[l].data();
+            const BlockQ4_0 * kq4_base = k_q4 ? k_q4_[l].data() : nullptr;
             const BlockQ4_0 * vq4_base = v_q4_[l].data();
             pool_->parallel_steal(B * NH, 2, [&](int idx0, int idx1) {
                 for (int idx = idx0; idx < idx1; ++idx) {
@@ -7943,7 +8194,9 @@ private:
                     float mv = -1e30f, sv = 0.0f;
                     for (int s = 0; s < seq_len; ++s) {
                         if (tree_m && s >= pos_ && ((anc_mask & (1ULL << (s - pos_))) == 0ULL)) continue;
-                        const float sc = dot_q8_0_q8_0_1r(HD, kq8_base + static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d, qqh) * scale;
+                        const size_t koff = static_cast<size_t>(s) * kv_nb + static_cast<size_t>(kvh) * nb_d;
+                        const float sc = (k_q4 ? dot_q4_0_q8_0_1r(HD, kq4_base + koff, qqh)
+                                               : dot_q8_0_q8_0_1r(HD, kq8_base + koff, qqh)) * scale;
                         float w = 0.0f;
                         if (sc > mv) {
                             const float rs = fast_exp_neg(mv - sc);
@@ -7981,7 +8234,8 @@ private:
                     static thread_local std::vector<int> tl_bk_fp16;
                     bool did_bk_fp16 = false;
                     if (use_binkv_prefill) {
-                        if (!use_binkv_spec_blk && exact_last_tok && t_tok == B - 1 && seq_len > kBinKvSink + kBinKvLocal + opts_.kv_sparse_k) {
+                        const int bk_k = binkv_layer_k(l);
+                        if (!use_binkv_spec_blk && exact_last_tok && t_tok == B - 1 && seq_len > kBinKvSink + kBinKvLocal + bk_k) {
                             const auto & bk = k_binkv_[l];
                             const int bnw = bk.n_words;
                             const float * qt_bk = bq_.data() + static_cast<size_t>(t_tok) * q_dim;
@@ -7990,7 +8244,7 @@ private:
                                 binkv_encode_query_q8(qt_bk + static_cast<size_t>(hbase + q) * HD, HD, q_bk[q], opts_.kv_binkv_q4);
                             }
                             did_bk_fp16 = binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                                         q_bk, 4, HD, bnw, seq_len, opts_.kv_sparse_k, tl_bk_fp16);
+                                                                         q_bk, 4, HD, bnw, seq_len, bk_k, tl_bk_fp16);
                         } else {
                             const int blk_i = t_tok / kBinKvPrefillBlk;
                             const int bk_slot = blk_i * NKV + kvh;
@@ -8004,7 +8258,7 @@ private:
                                 did_bk_fp16 = true;
                             }
                         }
-                    } else if (use_binkv_batch && bk_len > kBinKvSink + kBinKvLocal + opts_.kv_sparse_k) {
+                    } else if (use_binkv_batch && bk_len > kBinKvSink + kBinKvLocal + binkv_layer_k(l)) {
                         const auto & bk = k_binkv_[l];
                         const int bnw = bk.n_words;
                         const float * qt_bk = bq_.data() + static_cast<size_t>(t_tok) * q_dim;
@@ -8013,7 +8267,7 @@ private:
                             binkv_encode_query_q8(qt_bk + static_cast<size_t>(hbase + q) * HD, HD, q_bk[q], opts_.kv_binkv_q4);
                         }
                         did_bk_fp16 = binkv_select_topk_tokens_group(bk.head_bits(kvh), bk.head_meta(kvh),
-                                                                     q_bk, 4, HD, bnw, bk_len, opts_.kv_sparse_k, tl_bk_fp16);
+                                                                     q_bk, 4, HD, bnw, bk_len, binkv_layer_k(l), tl_bk_fp16);
                         if (did_bk_fp16 && tree_m) {
                             for (int s = pos_; s < seq_len; ++s) {
                                 if ((anc_mask & (1ULL << (s - pos_))) != 0ULL) tl_bk_fp16.push_back(s);
@@ -10060,6 +10314,62 @@ private:
                     }
                     tok_ka[static_cast<size_t>(t)] = new_ka;
                 }
+            }
+        }
+
+        // Tarkh v2.5: Opt-in LuckySpec CoPrune (arXiv:2610.22839) for MiniCPM5 top-16 MoE speculative verify!
+        // Locks 100% of Root Token 0's experts (0-ULP lossless root!) and all consensus experts (freq >= 2),
+        // pruning low-weight singleton tail experts on draft tokens t >= 1 down to k_min = opts_.moe_coprune_k.
+        if (opts_.moe_coprune_k > 0 && opts_.moe_coprune_k < K && is_spec_verify && E <= 512) {
+            uint8_t locked[512] = {};
+            int exp_freq[512] = {};
+            for (int k = 0; k < tok_ka[0]; ++k) locked[tok_eid[static_cast<size_t>(k)]] = 1;
+            for (int t = 0; t < B; ++t) {
+                for (int k = 0; k < tok_ka[static_cast<size_t>(t)]; ++k) {
+                    exp_freq[tok_eid[static_cast<size_t>(t) * K + k]] += 1;
+                }
+            }
+            const int k_floor = std::max(1, std::min(K, opts_.moe_coprune_k));
+            for (int t = 1; t < B; ++t) {
+                const int kt = tok_ka[static_cast<size_t>(t)];
+                if (kt <= k_floor) continue;
+                int orig_e[64];
+                float orig_w[64];
+                for (int k = 0; k < kt; ++k) {
+                    orig_e[k] = tok_eid[static_cast<size_t>(t) * K + k];
+                    orig_w[k] = tok_w[static_cast<size_t>(t) * K + k];
+                }
+                int new_ka = 0;
+                float wsum = 0.0f;
+                for (int k = 0; k < kt; ++k) {
+                    if (locked[orig_e[k]] || exp_freq[orig_e[k]] >= 2) {
+                        tok_eid[static_cast<size_t>(t) * K + new_ka] = orig_e[k];
+                        tok_w[static_cast<size_t>(t) * K + new_ka]   = orig_w[k];
+                        wsum += orig_w[k];
+                        ++new_ka;
+                    }
+                }
+                if (new_ka < k_floor) {
+                    int rem_idx[64], n_rem = 0;
+                    for (int k = 0; k < kt; ++k) {
+                        if (!locked[orig_e[k]] && exp_freq[orig_e[k]] < 2) rem_idx[n_rem++] = k;
+                    }
+                    std::sort(rem_idx, rem_idx + n_rem, [&](int a, int b) {
+                        return (orig_w[a] != orig_w[b]) ? (orig_w[a] > orig_w[b]) : (a < b);
+                    });
+                    for (int i = 0; i < n_rem && new_ka < k_floor; ++i) {
+                        const int k = rem_idx[i];
+                        tok_eid[static_cast<size_t>(t) * K + new_ka] = orig_e[k];
+                        tok_w[static_cast<size_t>(t) * K + new_ka]   = orig_w[k];
+                        wsum += orig_w[k];
+                        ++new_ka;
+                    }
+                }
+                if (cfg_.expert_weights_norm && wsum > 1e-12f && new_ka < kt) {
+                    const float renorm = cfg_.expert_weights_scale / wsum;
+                    for (int k = 0; k < new_ka; ++k) tok_w[static_cast<size_t>(t) * K + k] *= renorm;
+                }
+                tok_ka[static_cast<size_t>(t)] = new_ka;
             }
         }
 

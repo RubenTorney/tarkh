@@ -1667,6 +1667,19 @@ struct BinKvIndex {
         }
     }
 
+    inline void copy_token_from(int pos, const BinKvIndex & src) {
+        if (!enabled() || !src.enabled() || n_kv != src.n_kv || n_words != src.n_words) return;
+        if (pos < 0 || pos >= cap_ctx || pos >= src.cap_ctx) return;
+        const size_t wbytes = static_cast<size_t>(n_words) * sizeof(uint64_t);
+        for (int hk = 0; hk < n_kv; ++hk) {
+            std::memcpy(bits[static_cast<size_t>(hk)].data() + static_cast<size_t>(pos) * static_cast<size_t>(n_words),
+                        src.bits[static_cast<size_t>(hk)].data() + static_cast<size_t>(pos) * static_cast<size_t>(n_words),
+                        wbytes);
+            meta[static_cast<size_t>(hk)][static_cast<size_t>(pos)] =
+                src.meta[static_cast<size_t>(hk)][static_cast<size_t>(pos)];
+        }
+    }
+
     const uint64_t * head_bits(int hk) const { return bits[static_cast<size_t>(hk)].data(); }
     const BinKvMeta * head_meta(int hk) const { return meta[static_cast<size_t>(hk)].data(); }
 

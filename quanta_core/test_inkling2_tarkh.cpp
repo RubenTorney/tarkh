@@ -1599,9 +1599,137 @@ int main(int argc, char ** argv) {
                         mf_fresh_diff, mf_restore_diff, blk16_spill_diff);
         }
 
+        // GATE 9: B=384 Prefill (0-ULP vs B=64) + Training-Free Zero-LoRA Loop-1 Self-Speculation 0-ULP Lossless Parity
+        {
+            qc::ThreadPool pool4(4);
+            qc::EngineOptions o9;
+            o9.max_ctx = 640;
+            qc::Inkling2Engine e_ref(tmp_dir_1 + "/model.tarkh", pool4, o9, false);
+            qc::Inkling2Engine e_ss(tmp_dir_1 + "/model.tarkh", pool4, o9, false);
+            if (!e_ss.enable_zero_lora_selfspec(/*draft_k=*/2) || !e_ss.selfspec_loaded() || !e_ss.selfspec_is_zero_lora()) {
+                std::printf("  GATE 9 FAIL: enable_zero_lora_selfspec failed\n");
+                return 1;
+            }
+            std::vector<int32_t> p384(384);
+            const int v_n = e_ref.config().n_vocab;
+            for (int i = 0; i < 384; ++i) p384[static_cast<size_t>(i)] = (i * 13 + 7) % v_n;
+            ::setenv("TARKH_PREFILL_CHUNK", "64", 1);
+            e_ref.prefill(p384);
+            ::setenv("TARKH_PREFILL_CHUNK", "384", 1);
+            e_ss.prefill(p384);
+            ::unsetenv("TARKH_PREFILL_CHUNK");
+            const float diff_384 = max_abs_diff(e_ref.logits(), e_ss.logits());
+            if (diff_384 != 0.0f) {
+                std::printf("  GATE 9 FAIL: B=384 vs B=64 diff=%.3e\n", diff_384);
+                return 1;
+            }
+            // Generate 16 greedy tokens via plain 3-loop sequential step() vs Zero-LoRA Loop-1 Self-Spec + exact verify!
+            std::vector<int32_t> ref_gen;
+            int32_t tok_r = e_ref.argmax_logit();
+            ref_gen.push_back(tok_r);
+            for (int i = 1; i < 16; ++i) {
+                e_ref.forward_token(tok_r, true);
+                tok_r = e_ref.argmax_logit();
+                ref_gen.push_back(tok_r);
+            }
+            std::vector<int32_t> ss_gen;
+            std::vector<int32_t> hist = p384;
+            size_t draft_synced = 0;
+            int32_t tok_s = e_ss.argmax_logit();
+            ss_gen.push_back(tok_s);
+            while (static_cast<int>(ss_gen.size()) < 16) {
+                std::vector<int32_t> pend(hist.begin() + static_cast<ptrdiff_t>(draft_synced), hist.end());
+                pend.push_back(tok_s);
+                int32_t cand[8];
+                cand[0] = tok_s;
+                const int k_try = std::min(4, 16 - static_cast<int>(ss_gen.size()));
+                const int n_d = e_ss.propose_selfspec(pend.data(), static_cast<int>(pend.size()), k_try, /*tau=*/0.0f, cand + 1);
+                draft_synced = hist.size() + 1;
+                e_ss.step_batch(cand, 1 + n_d, 0);
+                int acc = 0;
+                int32_t bonus = 0;
+                for (int j = 0; j < n_d; ++j) {
+                    const int32_t tv = e_ss.argmax_vec(e_ss.batch_logits()[static_cast<size_t>(j)]);
+                    if (tv == cand[1 + j]) {
+                        hist.push_back(tok_s);
+                        tok_s = tv;
+                        ss_gen.push_back(tok_s);
+                        ++acc;
+                        if (static_cast<int>(ss_gen.size()) >= 16) break;
+                    } else {
+                        bonus = tv;
+                        break;
+                    }
+                }
+                if (acc == n_d && static_cast<int>(ss_gen.size()) < 16) {
+                    bonus = e_ss.argmax_vec(e_ss.batch_logits()[static_cast<size_t>(n_d)]);
+                }
+                e_ss.restore_batch_step(acc);
+                e_ss.rollback_draft(acc);
+                draft_synced += static_cast<size_t>(acc);
+                if (static_cast<int>(ss_gen.size()) < 16) {
+                    hist.push_back(tok_s);
+                    tok_s = bonus;
+                    ss_gen.push_back(tok_s);
+                }
+            }
+            if (ss_gen != ref_gen) {
+                std::printf("  GATE 9 FAIL: Zero-LoRA Loop-1 Self-Spec diverged from exact 3-loop target!\n");
+                return 1;
+            }
+            std::printf("[PASS] GATE 9: Inkling-2 B=384 vs B=64=%.2e (0-ULP) + Zero-LoRA Loop-1 Self-Spec 16/16 EXACT 0-ULP parity!\n",
+                        diff_384);
+        }
+
+        // GATE 10: PM-v25.10 Hot-Head Guard (hot_head_tau > 0 without loaded hot_head) + Opt-In LoopFill 2-Pass Prefill
+        {
+            qc::ThreadPool pool4(4);
+            qc::EngineOptions o10;
+            o10.max_ctx = 512;
+            o10.hot_head_tau = 4.5f; // intentionally no set_hot_head(): must cleanly fall back to exact lm_head (0-ULP!)
+            qc::EngineOptions o10_ref;
+            o10_ref.max_ctx = 512;
+            qc::Inkling2Engine e_ref(tmp_dir_1 + "/model.tarkh", pool4, o10_ref, false);
+            qc::Inkling2Engine e_guard(tmp_dir_1 + "/model.tarkh", pool4, o10, false);
+            std::vector<int32_t> p300(300);
+            const int v_n = e_ref.config().n_vocab;
+            for (int i = 0; i < 300; ++i) p300[static_cast<size_t>(i)] = (i * 17 + 3) % v_n;
+            e_ref.prefill(p300);
+            e_guard.prefill(p300);
+            const float guard_pf_diff = max_abs_diff(e_ref.logits(), e_guard.logits());
+            const int32_t t0 = e_ref.argmax_logit();
+            e_ref.forward_token(t0, true);
+            e_guard.forward_token(t0, true);
+            const float guard_dec_diff = max_abs_diff(e_ref.logits(), e_guard.logits());
+            if (guard_pf_diff != 0.0f || guard_dec_diff != 0.0f) {
+                std::printf("  GATE 10 FAIL: PM-v25.10 hot_head_tau guard diff pf=%.3e dec=%.3e\n", guard_pf_diff, guard_dec_diff);
+                return 1;
+            }
+            // LoopFill 2-pass prefill test (handles n_loop_pass==2 safely as no-op and n_loop_pass>=3 cleanly)
+            qc::EngineOptions o10_lf = o10_ref;
+            o10_lf.loop_prefill_passes = 2;
+            qc::Inkling2Engine e_lf(tmp_dir_1 + "/model.tarkh", pool4, o10_lf, false);
+            e_lf.prefill(p300);
+            for (float v : e_lf.logits()) {
+                if (!std::isfinite(v)) {
+                    std::printf("  GATE 10 FAIL: LoopFill produced non-finite logit!\n");
+                    return 1;
+                }
+            }
+            e_lf.forward_token(e_lf.argmax_logit(), true);
+            for (float v : e_lf.logits()) {
+                if (!std::isfinite(v)) {
+                    std::printf("  GATE 10 FAIL: LoopFill post-decode produced non-finite logit!\n");
+                    return 1;
+                }
+            }
+            std::printf("[PASS] GATE 10: PM-v25.10 Hot-Head guard (pf=%.2e dec=%.2e 0-ULP) + LoopFill 2-pass prefill finite & clean!\n",
+                        guard_pf_diff, guard_dec_diff);
+        }
+
         cleanup_dir(tmp_dir_1);
         cleanup_dir(tmp_dir_2);
-        std::printf("=== ALL 8/8 GATES PASSED! ===\n");
+        std::printf("=== ALL 10/10 GATES PASSED! ===\n");
         return 0;
     } catch (const std::exception & e) {
         cleanup_dir(tmp_dir_1);

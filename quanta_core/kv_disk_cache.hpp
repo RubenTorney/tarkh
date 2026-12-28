@@ -42,6 +42,7 @@ enum KvDiskFlags : uint32_t {
     kKvFlagPle    = 1u << 7,
     kKvFlagMrope  = 1u << 8,
     kKvFlagFp16   = 1u << 9,
+    kKvFlagK4V4   = 1u << 10,
 };
 
 struct KvDiskHeader {

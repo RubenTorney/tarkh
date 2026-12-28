@@ -1385,6 +1385,40 @@ inline bool detect_is_laptop() noexcept {
 #endif
 }
 
+inline bool detect_is_tarkhos_thermd() noexcept {
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__aarch64__)
+    return !read_first_line_file("/run/tarkhos/thermal_status.json").empty();
+#else
+    return false;
+#endif
+}
+
+inline bool detect_is_sbc_arm64() noexcept {
+    const char * env = std::getenv("QUANTA_SBC_GUARD");
+    if (env && env[0] != '\0') {
+        if (std::strcmp(env, "0") == 0 || std::strcmp(env, "off") == 0 || std::strcmp(env, "false") == 0) return false;
+        if (std::strcmp(env, "1") == 0 || std::strcmp(env, "on") == 0 || std::strcmp(env, "true") == 0) return true;
+    }
+#if defined(__linux__) && !defined(__ANDROID__) && defined(__aarch64__)
+    static bool cached = false;
+    static std::once_flag init_flag;
+    std::call_once(init_flag, []() {
+        const std::string dt = telemetry_lower(read_first_line_file("/proc/device-tree/model"));
+        if (dt.find("raspberry pi") != std::string::npos ||
+            dt.find("orange pi") != std::string::npos ||
+            dt.find("rock") != std::string::npos ||
+            dt.find("jetson") != std::string::npos ||
+            dt.find("radxa") != std::string::npos ||
+            dt.find("banana pi") != std::string::npos) {
+            cached = true;
+        }
+    });
+    return cached;
+#else
+    return false;
+#endif
+}
+
 inline std::string read_cpu_epp() {
 #if defined(__linux__) && !defined(__ANDROID__)
     std::string epp = read_first_line_file("/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference");
@@ -1562,6 +1596,7 @@ public:
     }
 
     ~PowerGovernor() {
+        print_summary_if_active();
         restore_resources();
     }
 
@@ -1575,6 +1610,9 @@ public:
     //   3 = laptop eco (soft 70 C / 68 C batt, aggressive cool & quiet + EPP guard)
     //   4 = laptop sweetspot (soft 80 C / 76 C batt, knee-aware breathers + 1-core shed + EPP)
     //   5 = laptop max (100% burst until 90 C safety ceiling to prevent 98 C Turbo meltdowns)
+    //   6 = ARM64 SBC / Raspberry Pi 5 eco (soft 68 C, hard 74 C, quiet PWM fan)
+    //   7 = ARM64 SBC / Raspberry Pi 5 balanced (soft 75.5 C, hard 79.0 C, stays under 80 C firmware cliff)
+    //   8 = ARM64 SBC / Raspberry Pi 5 max (100% burst until 77.5 C safety ceiling to prevent 80 C 2.4->1.5 GHz drop!)
     static int default_adaptive_mode(const std::string & power_mode = "") noexcept {
         const char * env_off = std::getenv("QUANTA_THERMAL_ADAPTIVE");
         if (env_off && (std::strcmp(env_off, "0") == 0 || std::strcmp(env_off, "off") == 0)) return 0;
@@ -1593,6 +1631,11 @@ public:
             if (pm == "max") return 5;
             return 4; // Laptop SweetSpot / Balanced default (zero-opt-in!)
         }
+        if (detect_is_sbc_arm64()) {
+            if (pm == "eco") return 6;
+            if (pm == "max" || detect_is_tarkhos_thermd()) return 8;
+            return 7; // Raspberry Pi 5 / ARM64 SBC Auto-Cooling default (zero-opt-in!)
+        }
         if (env_off && (std::strcmp(env_off, "1") == 0 || std::strcmp(env_off, "on") == 0)) return 1;
         return 0;
 #endif
@@ -1601,7 +1644,7 @@ public:
     void configure(int duty_pct, float thermal_cap_c, int adaptive_mode = 0) noexcept {
         duty_pct_ = std::clamp(duty_pct, 30, 100);
         thermal_cap_c_ = (thermal_cap_c > 0.0f) ? thermal_cap_c : 0.0f;
-        adaptive_mode_ = std::clamp(adaptive_mode, 0, 5);
+        adaptive_mode_ = std::clamp(adaptive_mode, 0, 8);
         enabled_ = (duty_pct_ < 100) || (thermal_cap_c_ > 0.0f) || (adaptive_mode_ > 0);
         last_effective_duty_pct_ = duty_pct_;
     }
@@ -1613,6 +1656,7 @@ public:
 
     bool enabled() const noexcept { return enabled_; }
     bool is_laptop_mode() const noexcept { return adaptive_mode_ >= 3 && adaptive_mode_ <= 5; }
+    bool is_sbc_mode() const noexcept { return adaptive_mode_ >= 6 && adaptive_mode_ <= 8; }
     bool freq_guard_engaged() const noexcept { return freq_guard_.engaged(); }
     bool threads_shed() const noexcept { return threads_shed_; }
     int duty_pct() const noexcept { return duty_pct_; }
@@ -1625,6 +1669,19 @@ public:
     double last_prime_ratio() const noexcept { return last_prime_ratio_; }
     int64_t total_sleep_us() const noexcept { return total_sleep_us_; }
     int thermal_throttle_events() const noexcept { return thermal_throttle_events_; }
+    int thread_shed_events() const noexcept { return thread_shed_events_; }
+    double max_temp_c() const noexcept { return max_temp_c_; }
+
+    void print_summary_if_active() const noexcept {
+        if (!enabled_) return;
+        if (total_sleep_us_ <= 0 && thread_shed_events_ <= 0 && !(adaptive_mode_ >= 6 && max_temp_c_ > 0.0)) return;
+        std::fprintf(stderr,
+                     "[tarkh-power] mode=%d max_temp=%.1fC last_temp=%.1fC sleep=%.1fms throttle=%d shed=%d\n",
+                     adaptive_mode_, max_temp_c_, last_temp_c_,
+                     static_cast<double>(total_sleep_us_) / 1000.0,
+                     thermal_throttle_events_, thread_shed_events_);
+        std::fflush(stderr);
+    }
 
     // Pure math: exact inter-step sleep duration in microseconds for a target duty cycle.
     //   duty = compute / (compute + sleep)  =>  sleep = compute * (100 - duty) / duty
@@ -1733,6 +1790,44 @@ public:
         return std::clamp(eff, 30, base);
     }
 
+    // Pure math: ARM64 SBC / Raspberry Pi 5 Auto-Cooling Governor (sbc_mode: 6=eco, 7=balanced, 8=max).
+    // Prevents slamming into Raspberry Pi 5's 80.0 C firmware throttle cliff (2.4 -> 1.5 GHz, -38% drop!)
+    // by staying 100% unthrottled (0 ms sleep) below soft_c and inserting smooth C-state breathers as die
+    // approaches 78 C so the active PWM fan holds BCM2712 steady at 2.40 GHz continuously!
+    static int compute_adaptive_sbc_duty_pct(int base_duty_pct,
+                                             int adaptive_mode,
+                                             double cpu_temp_c) noexcept {
+        const int base = std::clamp(base_duty_pct, 30, 100);
+        if (adaptive_mode < 6 || adaptive_mode > 8 || cpu_temp_c <= 0.0) return base;
+
+        double soft_c = 75.5;
+        double hard_c = 79.0;
+        double slope  = 8.0;
+        int    floor_d = 60;
+        if (adaptive_mode == 6) { // SBC Eco (quiet fan)
+            soft_c  = 68.0;
+            hard_c  = 74.0;
+            slope   = 7.0;
+            floor_d = 45;
+        } else if (adaptive_mode == 8) { // SBC Max (or TarkhOS thermd-coordinated safety backstop)
+            const bool has_thermd = detect_is_tarkhos_thermd();
+            soft_c  = has_thermd ? 79.3 : 77.5;
+            hard_c  = has_thermd ? 80.5 : 79.5;
+            slope   = 10.0;
+            floor_d = 60;
+        }
+        int eff = base;
+        if (cpu_temp_c > soft_c) {
+            const double ex = cpu_temp_c - soft_c;
+            const int drop = std::max(4, static_cast<int>(std::lround(ex * slope)));
+            eff = std::min(eff, std::clamp(base - drop, floor_d, base));
+            if (cpu_temp_c >= hard_c) {
+                eff = std::min(eff, std::max(floor_d, (adaptive_mode == 6) ? 45 : 60));
+            }
+        }
+        return std::clamp(eff, 30, base);
+    }
+
     // Fast path: literally ONE predicted-not-taken branch when disabled!
     inline void begin_step() noexcept {
         if (__builtin_expect(!enabled_, 1)) return;
@@ -1747,6 +1842,64 @@ public:
 
     inline void cancel_step() noexcept {
         step_active_ = false;
+    }
+
+    // Prefill-chunk thermal pacing hook (zero overhead when disabled or cool!):
+    // Invoked between multi-chunk prefill blocks (typically 1-4s each on Pi 5) so
+    // sustained 4K-32K prefills never slam BCM2712 into the 80 C firmware throttle cliff.
+    void pace_prefill_chunk(int64_t chunk_us) {
+        if (__builtin_expect(!enabled_ || chunk_us <= 0, 1)) return;
+        const bool is_laptop = (adaptive_mode_ >= 3 && adaptive_mode_ <= 5);
+        const bool is_sbc    = (adaptive_mode_ >= 6 && adaptive_mode_ <= 8);
+        if (!is_sbc && !is_laptop && thermal_cap_c_ <= 0.0f && duty_pct_ >= 100) return;
+
+        last_temp_c_ = read_cpu_temp_c();
+        if (last_temp_c_ > max_temp_c_) max_temp_c_ = last_temp_c_;
+        last_temp_poll_ = Clock::now();
+        has_temp_poll_ = true;
+        steps_since_temp_ = 0;
+
+        int eff_duty = duty_pct_;
+        if (thermal_cap_c_ > 0.0f) {
+            const int th_duty = compute_thermal_duty_pct(duty_pct_, last_temp_c_, thermal_cap_c_);
+            if (th_duty < eff_duty) { eff_duty = th_duty; ++thermal_throttle_events_; }
+        }
+        if (is_sbc) {
+            const int sbc_duty = compute_adaptive_sbc_duty_pct(duty_pct_, adaptive_mode_, last_temp_c_);
+            if (sbc_duty < eff_duty) { eff_duty = sbc_duty; ++thermal_throttle_events_; }
+            const double soft_c = (adaptive_mode_ == 6) ? 68.0 : ((adaptive_mode_ == 7) ? 75.5 : 77.5);
+            if (eff_duty <= 65 && pool_ && orig_pool_threads_ >= 4) {
+                if (++hot_polls_ >= 2 && !threads_shed_) {
+                    pool_->set_active_threads(std::max(3, orig_pool_threads_ - 1));
+                    threads_shed_ = true;
+                    ++thread_shed_events_;
+                }
+            } else if (last_temp_c_ > 0.0 && last_temp_c_ <= soft_c) {
+                hot_polls_ = 0;
+                if (threads_shed_ && pool_ && orig_pool_threads_ > 0) {
+                    pool_->set_active_threads(orig_pool_threads_);
+                    threads_shed_ = false;
+                }
+            }
+        } else if (is_laptop) {
+            const int lap_duty = compute_adaptive_laptop_duty_pct(duty_pct_, adaptive_mode_, last_temp_c_, 0.0, false);
+            if (lap_duty < eff_duty) { eff_duty = lap_duty; ++thermal_throttle_events_; }
+        }
+        last_effective_duty_pct_ = eff_duty;
+
+        const int64_t sleep_us = compute_sleep_us(chunk_us, eff_duty, /*max_sleep_us=*/1500000);
+        if (sleep_us > 0) {
+            total_sleep_us_ += sleep_us;
+            if (pool_) {
+                pool_->pause_for_pacing(sleep_us);
+            } else {
+                std::this_thread::sleep_for(std::chrono::microseconds(sleep_us));
+            }
+        }
+    }
+
+    static void prefill_pace_cb(void * ctx, int64_t chunk_us) {
+        if (ctx) static_cast<PowerGovernor *>(ctx)->pace_prefill_chunk(chunk_us);
     }
 
     void restore_resources() noexcept {
@@ -1769,9 +1922,11 @@ private:
                                ((++steps_since_temp_) >= 8) ||
                                (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_temp_poll_).count() >= 500);
         const bool is_laptop = (adaptive_mode_ >= 3 && adaptive_mode_ <= 5);
-        if (thermal_cap_c_ > 0.0f || is_laptop) {
+        const bool is_sbc    = (adaptive_mode_ >= 6 && adaptive_mode_ <= 8);
+        if (thermal_cap_c_ > 0.0f || is_laptop || is_sbc) {
             if (need_poll) {
                 last_temp_c_ = read_cpu_temp_c();
+                if (last_temp_c_ > max_temp_c_) max_temp_c_ = last_temp_c_;
             }
         }
         if (thermal_cap_c_ > 0.0f) {
@@ -1820,8 +1975,34 @@ private:
                     if (++hot_polls_ >= 2 && !threads_shed_) {
                         pool_->set_active_threads(std::max(2, orig_pool_threads_ - 1));
                         threads_shed_ = true;
+                        ++thread_shed_events_;
                     }
                 } else if (last_temp_c_ > 0.0 && last_temp_c_ <= soft_c - 6.0) {
+                    hot_polls_ = 0;
+                    if (threads_shed_ && pool_ && orig_pool_threads_ > 0) {
+                        pool_->set_active_threads(orig_pool_threads_);
+                        threads_shed_ = false;
+                    }
+                }
+            }
+        } else if (is_sbc) {
+            const int sbc_duty = compute_adaptive_sbc_duty_pct(duty_pct_, adaptive_mode_, last_temp_c_);
+            if (sbc_duty < eff_duty) {
+                eff_duty = sbc_duty;
+                ++thermal_throttle_events_;
+            }
+            if (need_poll) {
+                // On 4-core Pi 5, keep all 4 cores active for crisp decode below emergency heat;
+                // shed 4 -> 3 cores ONLY under sustained >=78.5 C emergency (eff_duty <= 65),
+                // and restore 4/4 cores promptly as soon as die cools back to <= soft_c.
+                const double soft_c = (adaptive_mode_ == 6) ? 68.0 : ((adaptive_mode_ == 7) ? 75.5 : 77.5);
+                if (eff_duty <= 65 && pool_ && orig_pool_threads_ >= 4) {
+                    if (++hot_polls_ >= 2 && !threads_shed_) {
+                        pool_->set_active_threads(std::max(3, orig_pool_threads_ - 1));
+                        threads_shed_ = true;
+                        ++thread_shed_events_;
+                    }
+                } else if (last_temp_c_ > 0.0 && last_temp_c_ <= soft_c) {
                     hot_polls_ = 0;
                     if (threads_shed_ && pool_ && orig_pool_threads_ > 0) {
                         pool_->set_active_threads(orig_pool_threads_);
@@ -1870,6 +2051,8 @@ private:
     int last_effective_duty_pct_ = 100;
     int64_t total_sleep_us_ = 0;
     int thermal_throttle_events_ = 0;
+    int thread_shed_events_ = 0;
+    double max_temp_c_ = -1.0;
     LaptopFreqGuard freq_guard_;
 };
 

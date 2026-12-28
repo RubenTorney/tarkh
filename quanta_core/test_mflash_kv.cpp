@@ -1103,6 +1103,238 @@ void test_e3_asymkv_4m_fixed_ram_and_mass_conservation() {
     }
 }
 
+void test_v32_elastic_hot_pool_rebalancer(qc::ThreadPool & pool) {
+    std::printf("[test 8] MFlashKV v3.2 Closed-Loop Online Elastic Hot-Pool Rebalancer (0-ULP + 0 extra RAM)...\n");
+    constexpr int kLayers = 4;
+    constexpr int kN      = 2560; // 160 blocks/layer
+    constexpr int kMaxCtx = 4096;
+    constexpr int kHkv    = 2;
+    constexpr int kDh     = 256;
+    constexpr int kNb     = kDh / 32;
+    constexpr int kHotBlk = 48;   // 192 total slots across 4 layers (floor = 26, ceil = 96)
+
+    const std::string spill_dir = "/tmp/test_mflash_elastic_" + std::to_string(::getpid());
+    ::mkdir(spill_dir.c_str(), 0700);
+
+    qc::MFlashKvStore st;
+    st.init(kLayers, kMaxCtx, kHkv, kDh, /*k8v4=*/true, kHotBlk, spill_dir, "", /*k_q4=*/false, /*elastic_hint=*/true);
+    const size_t max_ram_init = st.max_ram_bytes();
+
+    std::vector<float> kf(kDh), vf(kDh);
+    std::vector<qc::BlockQ8_0> ref_k(static_cast<size_t>(kLayers) * kN * kHkv * kNb);
+    std::vector<qc::BlockQ4_0> ref_v4(static_cast<size_t>(kLayers) * kN * kHkv * kNb);
+    auto ref_off = [&](int l, int t, int hk) -> size_t {
+        return ((static_cast<size_t>(l) * kN + static_cast<size_t>(t)) * kHkv + static_cast<size_t>(hk)) * kNb;
+    };
+
+    for (int l = 0; l < kLayers; ++l) {
+        for (int t = 0; t < kN; ++t) {
+            const int32_t s = st.prepare_write_token(l, t);
+            for (int hk = 0; hk < kHkv; ++hk) {
+                gen_kv_vec(l, t, hk, kDh, 0xCAFE1234ULL, kf.data(), vf.data());
+                st.write_kv_in_slot(l, s, t, hk, kf.data(), vf.data());
+                const size_t idx = ref_off(l, t, hk);
+                qc::quantize_q8_0(kf.data(), ref_k.data() + idx, kDh);
+                qc::quantize_q4_0(vf.data(), ref_v4.data() + idx, kDh);
+            }
+        }
+    }
+
+    // Skewed workload: L0/L1 are sharp (only 12 hot blocks -> 0 misses!), while L2/L3 are diffuse
+    // retrieval layers cycling across 56 distinct historical blocks (causes heavy misses at hot=48!).
+    std::vector<int> req;
+    for (int step = 0; step < 96; ++step) {
+        for (int l = 0; l < kLayers; ++l) {
+            req.clear();
+            req.push_back(0);
+            req.push_back(1);
+            if (l < 2) {
+                for (int b = 4; b < 14; ++b) req.push_back(b);
+            } else {
+                // Rotating window of 24 blocks over a 58-block working set -> misses until hot_blocks grows >= 60!
+                const int base = 10 + ((step * 7) % 34);
+                for (int i = 0; i < 24; ++i) req.push_back(base + i);
+            }
+            st.prefetch_blocks(l, req.data(), static_cast<int>(req.size()), &pool);
+        }
+        st.maybe_rebalance(/*stride_steps=*/4);
+    }
+
+    const auto stats = st.stats();
+    require(stats.rebalance_transfers > 0, "Elastic rebalancer must transfer slots under skewed layer entropy!");
+    require(st.max_ram_bytes() == max_ram_init, "Elastic rebalancer must use ZERO extra RAM!");
+    const int sum_hot = st.hot_blocks_for_layer(0) + st.hot_blocks_for_layer(1) +
+                        st.hot_blocks_for_layer(2) + st.hot_blocks_for_layer(3);
+    require(sum_hot == kLayers * kHotBlk, "Total hot slots across layers must be strictly conserved!");
+    require(st.hot_blocks_for_layer(2) > kHotBlk || st.hot_blocks_for_layer(3) > kHotBlk,
+            "Diffuse retrieval layers L2/L3 must gain slots!");
+    require(st.hot_blocks_for_layer(0) >= 26 && st.hot_blocks_for_layer(1) >= 26,
+            "Anti-starvation floor must protect sharp layers L0/L1!");
+
+    // Exhaustive 0-ULP bit-exact verification across ALL 4 layers x 2,560 tokens after slot migration!
+    const int n_blks = (kN + 15) >> 4;
+    for (int l = 0; l < kLayers; ++l) {
+        const int step_b = std::max(1, st.hot_blocks_for_layer(l));
+        for (int b0 = 0; b0 < n_blks; b0 += step_b) {
+            const int b1 = std::min(n_blks, b0 + step_b);
+            st.prefetch_block_range(l, b0, b1, &pool);
+            const int t0 = b0 << 4;
+            const int t1 = std::min(kN, b1 << 4);
+            for (int t = t0; t < t1; ++t) {
+                for (int hk = 0; hk < kHkv; ++hk) {
+                    const size_t idx = ref_off(l, t, hk);
+                    require(std::memcmp(st.k_ptr_resident(l, t, hk), ref_k.data() + idx, kNb * sizeof(qc::BlockQ8_0)) == 0,
+                            "elastic post-migration K bit-exact mismatch");
+                    require(std::memcmp(st.v4_ptr_resident(l, t, hk), ref_v4.data() + idx, kNb * sizeof(qc::BlockQ4_0)) == 0,
+                            "elastic post-migration V4 bit-exact mismatch");
+                }
+            }
+        }
+    }
+    ::rmdir(spill_dir.c_str());
+    std::printf("  PASS (transfers=%llu, hot=[%d,%d,%d,%d], sum=%d exact, 0 extra RAM, 0-ULP bit-exact)\n",
+                static_cast<unsigned long long>(stats.rebalance_transfers),
+                st.hot_blocks_for_layer(0), st.hot_blocks_for_layer(1),
+                st.hot_blocks_for_layer(2), st.hot_blocks_for_layer(3), sum_hot);
+}
+
+void test_k4v4_stride_simd_and_eviction(qc::ThreadPool & pool) {
+    std::printf("[9/9] Testing Native K4V4 (12 KiB 3x4KiB stride, dot_q4_0_q8_0_nb_4q SIMD parity, 0-ULP eviction)...\n");
+    constexpr int kLayers = 2, kHkv = 2, kDh = 256, kNb = kDh / 32;
+    constexpr int kToks = 1024, kHot = 24;
+    const size_t stride_k4v4 = qc::MFlashKvStore::compute_block_stride_bytes(kHkv, kDh, /*k8v4=*/true, /*k_q4=*/true);
+    const size_t stride_k8v4 = qc::MFlashKvStore::compute_block_stride_bytes(kHkv, kDh, /*k8v4=*/true, /*k_q4=*/false);
+    require(stride_k4v4 == 12288u, "K4V4 stride on Qwen4 geometry must be 12288 B (3x4KiB)");
+    require(stride_k8v4 == 16384u, "K8V4 stride on Qwen4 geometry must be 16384 B (4x4KiB)");
+
+    const std::string spill_dir = "/tmp/test_mflash_k4v4_" + std::to_string(::getpid());
+    ::mkdir(spill_dir.c_str(), 0700);
+    qc::MFlashKvStore st;
+    st.init(kLayers, 2048, kHkv, kDh, /*k8v4=*/true, kHot, spill_dir, "", /*k_q4=*/true);
+    require(st.k4v4() && st.block_stride_bytes() == 12288u, "MFlashKvStore K4V4 init mismatch");
+
+    std::vector<qc::BlockQ4_0> ref_k4(static_cast<size_t>(kLayers) * kToks * kHkv * kNb);
+    std::vector<qc::BlockQ4_0> ref_v4(static_cast<size_t>(kLayers) * kToks * kHkv * kNb);
+    auto ref_off = [&](int l, int t, int hk) -> size_t {
+        return ((static_cast<size_t>(l) * kToks + static_cast<size_t>(t)) * kHkv + static_cast<size_t>(hk)) * kNb;
+    };
+    uint64_t rng = 0x4B345634ULL;
+    float kf[kDh], vf[kDh];
+    for (int t = 0; t < kToks; ++t) {
+        for (int l = 0; l < kLayers; ++l) {
+            const int32_t s = st.prepare_write_token(l, t);
+            for (int hk = 0; hk < kHkv; ++hk) {
+                for (int d = 0; d < kDh; ++d) {
+                    kf[d] = (static_cast<float>(static_cast<int32_t>(splitmix64(rng) & 0xFFFFu) - 32768) / 8192.0f);
+                    vf[d] = (static_cast<float>(static_cast<int32_t>(splitmix64(rng) & 0xFFFFu) - 32768) / 8192.0f);
+                }
+                st.write_kv_in_slot(l, s, t, hk, kf, vf);
+                qc::quantize_q4_0(kf, ref_k4.data() + ref_off(l, t, hk), kDh);
+                qc::quantize_q4_0(vf, ref_v4.data() + ref_off(l, t, hk), kDh);
+            }
+        }
+    }
+    // Reload early evicted blocks and verify 0-ULP K4 & V4 + SIMD dot_q4_0_q8_0_nb_4q vs exact scalar!
+    alignas(64) float qf[4][kDh];
+    alignas(64) qc::BlockQ8_0 qq[4][kNb];
+    float dq[4][kNb];
+    const float scale = 1.0f / std::sqrt(static_cast<float>(kDh));
+    for (int q = 0; q < 4; ++q) {
+        for (int d = 0; d < kDh; ++d) qf[q][d] = static_cast<float>(static_cast<int32_t>(splitmix64(rng) & 0xFFFFu) - 32768) / 16384.0f;
+        qc::quantize_q8_0(qf[q], qq[q], kDh);
+        for (int b = 0; b < kNb; ++b) dq[q][b] = qc::fp16_to_fp32(qq[q][b].d) * scale;
+    }
+    int blks[4] = {0, 1, 15, 31};
+    double max_err = 0.0;
+    for (int l = 0; l < kLayers; ++l) {
+        st.prefetch_blocks(l, blks, 4, &pool);
+        for (int bi = 0; bi < 4; ++bi) {
+            for (int dt = 0; dt < 16; ++dt) {
+                const int t = blks[bi] * 16 + dt;
+                for (int hk = 0; hk < kHkv; ++hk) {
+                    const size_t idx = ref_off(l, t, hk);
+                    require(std::memcmp(st.k4_ptr_resident(l, t, hk), ref_k4.data() + idx, kNb * sizeof(qc::BlockQ4_0)) == 0,
+                            "K4V4 post-eviction K4 bit-exact mismatch");
+                    require(std::memcmp(st.v4_ptr_resident(l, t, hk), ref_v4.data() + idx, kNb * sizeof(qc::BlockQ4_0)) == 0,
+                            "K4V4 post-eviction V4 bit-exact mismatch");
+                    float sc[4];
+                    st.dot_k_resident_4q(l, t, hk, kNb, qq[0], qq[1], qq[2], qq[3], dq[0], dq[1], dq[2], dq[3],
+                                         sc[0], sc[1], sc[2], sc[3]);
+                    for (int q = 0; q < 4; ++q) {
+                        double ref_s = 0.0;
+                        const qc::BlockQ4_0 * k4p = ref_k4.data() + idx;
+                        for (int b = 0; b < kNb; ++b) {
+                            const double dk = static_cast<double>(qc::fp16_to_fp32(k4p[b].d));
+                            int32_t acc = 0;
+                            for (int j = 0; j < 16; ++j) {
+                                acc += (static_cast<int32_t>(k4p[b].qs[j] & 0xF) - 8) * qq[q][b].qs[j] +
+                                       (static_cast<int32_t>(k4p[b].qs[j] >> 4) - 8) * qq[q][b].qs[j + 16];
+                            }
+                            ref_s += static_cast<double>(acc) * dk * static_cast<double>(dq[q][b]);
+                        }
+                        max_err = std::max(max_err, std::fabs(static_cast<double>(sc[q]) - ref_s));
+                    }
+                }
+            }
+        }
+    }
+    require(max_err < 1e-5, "dot_q4_0_q8_0_nb_4q SIMD vs scalar mismatch!");
+    ::rmdir(spill_dir.c_str());
+    std::printf("  PASS (stride=12288 B [-25%% vs K8V4], 0-ULP eviction reload, dot_q4_4q max_err=%.2e)\n", max_err);
+}
+
+void test_ram_aware_hot_pool_auto_sizing() {
+    std::printf("[test 10] Tarkh v2.5 RAM-aware zero-write SSD hot-pool auto-sizer...\n");
+    constexpr uint64_t kGiB = 1ULL << 30;
+    const size_t q4_stride  = qc::MFlashKvStore::compute_block_stride_bytes(2, 256, /*k8v4=*/true, /*k_q4=*/true);
+    const size_t mc5_stride = qc::MFlashKvStore::compute_block_stride_bytes(2, 128, /*k8v4=*/true, /*k_q4=*/true);
+    require(q4_stride == 12288u, "Qwen4 K4V4 stride must be 12,288 B");
+    require(mc5_stride == 8192u, "MiniCPM5 K4V4 stride must be 8,192 B");
+
+    // 1. 12 GB Android/iOS phone stays strictly lean (512 blocks = 60 MiB) to guard kswapd/Jetsam.
+    const int s24u = qc::MFlashKvStore::compute_ram_aware_hot_blocks(
+        10, 131072, q4_stride, 512, 12ULL * kGiB, 7ULL * kGiB, 8ULL * kGiB, /*is_mobile_os=*/true);
+    require(s24u == 512, "12 GB mobile must stay at base 512 hot blocks");
+
+    // 2. 8 GB Raspberry Pi 5 stays strictly lean (512 blocks).
+    const int pi5_8g = qc::MFlashKvStore::compute_ram_aware_hot_blocks(
+        10, 131072, q4_stride, 512, 8ULL * kGiB, 6ULL * kGiB, 4ULL * kGiB, /*is_mobile_os=*/false);
+    require(pi5_8g == 512, "8 GB SBC must stay at base 512 hot blocks");
+
+    // 3. 16 GB flagship phone scales gently up to 256 MiB cap (2,176 blks/L = 34.8K zero-write).
+    const int mob_16g = qc::MFlashKvStore::compute_ram_aware_hot_blocks(
+        10, 131072, q4_stride, 512, 16ULL * kGiB, 10ULL * kGiB, 8ULL * kGiB, /*is_mobile_os=*/true);
+    require(mob_16g == 2176, "16 GB mobile flagship must scale to 2,176 blks/L (~255 MiB)");
+
+    // 4. 16 GB Raspberry Pi 5 / 16 GB Mac scales up to 512 MiB cap:
+    //    - Qwen4 K4V4: 4,352 blks/L = 69,632 tok (>64K 0-write SSD!)
+    //    - MiniCPM5 K4V4: 2,304 blks/L = 36,864 tok (>32K 0-write SSD!)
+    const int pi5_16g_q4 = qc::MFlashKvStore::compute_ram_aware_hot_blocks(
+        10, 131072, q4_stride, 512, 16ULL * kGiB, 12ULL * kGiB, 8ULL * kGiB, /*is_mobile_os=*/false);
+    require(pi5_16g_q4 == 4352, "16 GB Pi 5 Qwen4 K4V4 must scale to 4,352 blks/L (>64K 0-write)");
+    const int pi5_16g_mc5 = qc::MFlashKvStore::compute_ram_aware_hot_blocks(
+        28, 131072, mc5_stride, 512, 16ULL * kGiB, 12ULL * kGiB, 4ULL * kGiB, /*is_mobile_os=*/false);
+    require(pi5_16g_mc5 == 2304, "16 GB Pi 5 MiniCPM5 K4V4 must scale to 2,304 blks/L (>32K 0-write)");
+
+    // 5. 32 GB Desktop / Workstation scales up to 1024 MiB cap (8,704 blks/L = 139.2K >128K 0-write).
+    const int pc_32g_q4 = qc::MFlashKvStore::compute_ram_aware_hot_blocks(
+        10, 262144, q4_stride, 512, 32ULL * kGiB, 24ULL * kGiB, 8ULL * kGiB, /*is_mobile_os=*/false);
+    require(pc_32g_q4 == 8704, "32 GB Desktop Qwen4 K4V4 must scale to 8,704 blks/L (>128K 0-write)");
+
+    // 6. Heavy RAM pressure on 16 GB host (safe_usable <= 3.5 GiB) falls back cleanly to base.
+    const int pressured = qc::MFlashKvStore::compute_ram_aware_hot_blocks(
+        10, 131072, q4_stride, 512, 16ULL * kGiB, 3ULL * kGiB, 8ULL * kGiB, /*is_mobile_os=*/false);
+    require(pressured == 512, "RAM-pressured host must fall back to base 512 blocks");
+
+    // 7. Short max_ctx clamps cleanly below base without over-reserving virtual slots.
+    const int short_ctx = qc::MFlashKvStore::compute_ram_aware_hot_blocks(
+        10, 4096, q4_stride, 512, 32ULL * kGiB, 24ULL * kGiB, 8ULL * kGiB, /*is_mobile_os=*/false);
+    require(short_ctx == 256, "Short 4K max_ctx must clamp to 256 blocks");
+
+    std::printf("  PASS (12G mob=%d, 8G Pi=%d, 16G mob=%d, 16G Pi Q4=%d [69.6K] / MC5=%d [36.8K], 32G PC Q4=%d [139.2K])\n",
+                s24u, pi5_8g, mob_16g, pi5_16g_q4, pi5_16g_mc5, pc_32g_q4);
+}
+
 } // namespace
 
 int main() {
@@ -1115,6 +1347,9 @@ int main() {
     test_e1_prerope_parity_and_latency();
     test_e1_bounded_frame_512k_1m();
     test_e3_asymkv_4m_fixed_ram_and_mass_conservation();
-    std::printf("\nALL MFlashKvStore + Block-16 BinKV + MFlashKV-Edge v3 (E1/E3) TESTS PASSED!\n");
+    test_v32_elastic_hot_pool_rebalancer(pool);
+    test_k4v4_stride_simd_and_eviction(pool);
+    test_ram_aware_hot_pool_auto_sizing();
+    std::printf("\nALL MFlashKvStore + Block-16 BinKV + MFlashKV-Edge v3.2 (E1/E3/Elastic/K4V4/RAM-Aware) TESTS PASSED!\n");
     return 0;
 }

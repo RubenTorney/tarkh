@@ -24,16 +24,19 @@
 #include <atomic>
 #include <cerrno>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -116,6 +119,41 @@ inline int read_mflash_prerope_env() noexcept {
     return -1;
 }
 
+// Parse optional QUANTA_MFLASH_TOMO env override (default 0: static bell-curve tomography can
+// starve early QSA layers on tight hot pools; superseded by MFlashKV v3.2 online elastic rebalancing).
+inline bool read_mflash_tomo_env() noexcept {
+    const char * s = std::getenv("QUANTA_MFLASH_TOMO");
+    if (!s || s[0] == '\0') return false;
+    return (std::strcmp(s, "1") == 0 || std::strcmp(s, "true") == 0 || std::strcmp(s, "on") == 0);
+}
+
+// Parse optional QUANTA_MFLASH_ELASTIC env override (-1 = auto: ON when adaptive per-layer BinKV
+// creates real working-set asymmetry, OFF under uniform BinKV-256 to avoid uniform-budget churn).
+inline int read_mflash_elastic_env() noexcept {
+    const char * s = std::getenv("QUANTA_MFLASH_ELASTIC");
+    if (!s || s[0] == '\0') return -1;
+    if (std::strcmp(s, "0") == 0 || std::strcmp(s, "false") == 0 || std::strcmp(s, "off") == 0) return 0;
+    if (std::strcmp(s, "1") == 0 || std::strcmp(s, "true") == 0 || std::strcmp(s, "on") == 0) return 1;
+    return -1;
+}
+
+// Parse optional QUANTA_MFLASH_ASYNC env override (default 1 = L-3 async background I/O prefetcher).
+inline bool read_mflash_async_env() noexcept {
+    const char * s = std::getenv("QUANTA_MFLASH_ASYNC");
+    if (!s || s[0] == '\0') return true;
+    return !(std::strcmp(s, "0") == 0 || std::strcmp(s, "false") == 0 || std::strcmp(s, "off") == 0);
+}
+
+// Parse optional QUANTA_MFLASH_RI env override (HorizonKV v0.3/v0.4 adaptive refresh cadence; default 16, 1 = every token).
+inline int read_mflash_ri_env() noexcept {
+    const char * s = std::getenv("QUANTA_MFLASH_RI");
+    if (!s || s[0] == '\0') return 4;
+    const long v = std::strtol(s, nullptr, 10);
+    if (v < 1) return 1;
+    if (v > 64) return 64;
+    return static_cast<int>(v);
+}
+
 class MFlashKvStore {
 public:
     static constexpr int    kBlockShift       = 4;
@@ -125,16 +163,20 @@ public:
     static constexpr int    kDefaultHotBlocks = 512;                // 512 * 16 = 8,192 tok/layer
 
     struct Stats {
-        uint64_t hits           = 0;
-        uint64_t misses         = 0;
-        uint64_t evicts_written = 0;
-        uint64_t evicts_clean   = 0;
-        uint64_t pread_bytes    = 0;
-        uint64_t pwrite_bytes   = 0;
-        uint64_t prefetch_calls = 0;
-        size_t   ram_bytes      = 0;
-        size_t   max_ram_bytes  = 0;
-        size_t   spill_bytes    = 0;
+        uint64_t hits              = 0;
+        uint64_t misses            = 0;
+        uint64_t evicts_written    = 0;
+        uint64_t evicts_clean      = 0;
+        uint64_t pread_bytes       = 0;
+        uint64_t pwrite_bytes      = 0;
+        uint64_t prefetch_calls    = 0;
+        uint64_t async_submits       = 0;
+        uint64_t async_all_hit       = 0;
+        uint64_t async_pread_bytes   = 0;
+        uint64_t rebalance_transfers = 0;
+        size_t   ram_bytes           = 0;
+        size_t   max_ram_bytes       = 0;
+        size_t   spill_bytes         = 0;
     };
 
     MFlashKvStore() = default;
@@ -143,20 +185,84 @@ public:
     MFlashKvStore & operator=(const MFlashKvStore &) = delete;
 
     // Compute 4 KiB-aligned stride for one 16-token block (used for RAM/disk budgeting before init).
-    static size_t compute_block_stride_bytes(int n_head_kv, int head_dim, bool k8v4) noexcept {
+    static size_t compute_block_stride_bytes(int n_head_kv, int head_dim, bool k8v4, bool k_q4 = false) noexcept {
         if (n_head_kv <= 0 || head_dim <= 0) return 0u;
         const size_t nb = static_cast<size_t>(head_dim / 32);
-        const size_t k_sec = static_cast<size_t>(n_head_kv) * kBlockSize * nb * sizeof(BlockQ8_0);
+        const size_t k_sec = static_cast<size_t>(n_head_kv) * kBlockSize * nb *
+                             (k_q4 ? sizeof(BlockQ4_0) : sizeof(BlockQ8_0));
         const size_t v_off = (k_sec + 63u) & ~size_t(63u);
         const size_t v_sec = static_cast<size_t>(n_head_kv) * kBlockSize * nb *
-                             (k8v4 ? sizeof(BlockQ4_0) : sizeof(BlockQ8_0));
+                             ((k8v4 || k_q4) ? sizeof(BlockQ4_0) : sizeof(BlockQ8_0));
         return (v_off + v_sec + kAlignBytes - 1u) & ~(kAlignBytes - 1u);
+    }
+
+    // Tarkh v2.5 RAM-Aware Zero-Write SSD Hot-Pool Auto-Sizer:
+    // - Keeps tight 6-12 GB mobile devices and 8 GB SBCs strictly at `base_hot_blocks` (~60-112 MiB)
+    //   so Android kswapd and iOS Jetsam remain 100% protected.
+    // - On 16 GB+ Pi 5 / Desktop / Mac hosts with ample post-model free RAM above a 3.5 GiB OS floor,
+    //   scales the lazy anonymous mmap hot pool up to 512 MiB (1024 MiB on >=24 GB hosts) so 32K-128K
+    //   sessions stay 100% in RAM with 0 bytes written to SSD and 0 extra physical pages on short chats.
+    static int compute_ram_aware_hot_blocks(
+        int n_layer,
+        int max_ctx,
+        size_t blk_stride,
+        int base_hot_blocks,
+        uint64_t total_ram_bytes,
+        uint64_t safe_usable_bytes,
+        uint64_t model_footprint_bytes,
+        bool is_mobile_os) noexcept {
+        const int base = std::max(8, base_hot_blocks);
+        if (n_layer <= 0 || max_ctx <= 0 || blk_stride == 0u || total_ram_bytes == 0u) {
+            return base;
+        }
+        const int cap_blocks = std::max(8, (max_ctx + kBlockSize - 1) / kBlockSize);
+        if (cap_blocks <= base) return cap_blocks;
+
+        constexpr uint64_t kGiB = 1ULL << 30;
+        constexpr uint64_t kMiB = 1ULL << 20;
+        const uint64_t min_total = is_mobile_os ? ((14ULL * kGiB) + (512ULL * kMiB))
+                                                : ((13ULL * kGiB) + (512ULL * kMiB));
+        if (total_ram_bytes <= min_total) {
+            return base;
+        }
+
+        const uint64_t post_model = (total_ram_bytes > model_footprint_bytes)
+            ? (total_ram_bytes - model_footprint_bytes)
+            : 0ULL;
+        const uint64_t eff_free = (safe_usable_bytes > 0ULL)
+            ? std::min(safe_usable_bytes, post_model)
+            : post_model;
+        const uint64_t reserve_floor = (3ULL * kGiB) + (512ULL * kMiB); // 3.5 GiB OS + page-cache headroom
+        if (eff_free <= reserve_floor) {
+            return base;
+        }
+
+        const uint64_t surplus = eff_free - reserve_floor;
+        uint64_t cap_bytes = 512ULL * kMiB;
+        if (is_mobile_os) {
+            cap_bytes = 256ULL * kMiB;
+        } else if (total_ram_bytes >= 24ULL * kGiB) {
+            cap_bytes = 1024ULL * kMiB;
+        }
+        const uint64_t per_step_bytes = static_cast<uint64_t>(n_layer) * static_cast<uint64_t>(blk_stride);
+        if (per_step_bytes == 0ULL) return base;
+
+        const uint64_t base_bytes = static_cast<uint64_t>(base) * per_step_bytes;
+        const uint64_t div_share = is_mobile_os ? uint64_t(4) : uint64_t(3);
+        const uint64_t target_bytes = std::min(cap_bytes, std::max(base_bytes, surplus / div_share));
+        int scaled = static_cast<int>(target_bytes / per_step_bytes);
+        scaled = (scaled / 64) * 64;
+        if (scaled < base) scaled = base;
+        if (scaled > cap_blocks) scaled = cap_blocks;
+        return scaled;
     }
 
     void init(int n_layer, int max_ctx, int n_head_kv, int head_dim, bool k8v4,
               int hot_blocks_per_layer = kDefaultHotBlocks,
               const std::string & spill_dir = "",
-              const std::string & model_dir = "") {
+              const std::string & model_dir = "",
+              bool k_q4 = false,
+              bool elastic_hint = false) {
         cleanup();
         if (n_layer <= 0 || max_ctx <= 0 || n_head_kv <= 0 || head_dim <= 0 || (head_dim % 32) != 0) {
             throw std::invalid_argument("MFlashKvStore::init invalid geometry");
@@ -167,7 +273,8 @@ public:
         n_head_kv_       = n_head_kv;
         head_dim_        = head_dim;
         blocks_per_head_ = static_cast<size_t>(head_dim / 32);
-        k8v4_            = k8v4;
+        k_q4_            = k_q4;
+        k8v4_            = k8v4 || k_q4;
 
         blocks_per_layer_cap_ = (max_ctx_ + kBlockSize - 1) / kBlockSize;
         const int req_hot     = (hot_blocks_per_layer > 0) ? hot_blocks_per_layer : kDefaultHotBlocks;
@@ -179,7 +286,47 @@ public:
         sink_blocks_   = std::min(4, std::max(0, hot_blocks_ / 8));
         recent_blocks_ = std::min(32, std::max(1, hot_blocks_ / 8));
 
-        k_tok_bytes_        = blocks_per_head_ * sizeof(BlockQ8_0);
+        // Tarkh v2.5 (HorizonKV Per-Layer Tomography): weight middle/deep QSA induction layers higher
+        // inside the EXACT SAME total hot RAM budget (0 extra bytes!) when n_layer == 10 and spilling.
+        std::vector<int32_t> per_layer_hot(static_cast<size_t>(n_layer_), static_cast<int32_t>(hot_blocks_));
+        const bool use_tomo = read_mflash_tomo_env() &&
+                              (n_layer_ == 10) &&
+                              (hot_blocks_ >= 48) &&
+                              (hot_blocks_ < blocks_per_layer_cap_);
+        if (use_tomo) {
+            static constexpr double kQwen4TomoW[10] = {
+                0.80, 0.85, 0.95, 1.05, 1.15, 1.20, 1.15, 1.05, 0.95, 0.85
+            };
+            const int32_t min_l = std::max<int32_t>(32, std::min<int32_t>(hot_blocks_, sink_blocks_ + recent_blocks_ + 16));
+            const int64_t target_sum = static_cast<int64_t>(n_layer_) * static_cast<int64_t>(hot_blocks_);
+            int64_t cur_sum = 0;
+            for (int il = 0; il < n_layer_; ++il) {
+                int32_t h = static_cast<int32_t>(std::lround(static_cast<double>(hot_blocks_) * kQwen4TomoW[il]));
+                h = std::clamp<int32_t>(h, min_l, static_cast<int32_t>(blocks_per_layer_cap_));
+                per_layer_hot[static_cast<size_t>(il)] = h;
+                cur_sum += h;
+            }
+            // Rebalance rounding delta strictly so sum(per_layer_hot) == target_sum (0 extra bytes RAM!)
+            for (int guard = 0; cur_sum != target_sum && guard < 256; ++guard) {
+                const int il = 5 + ((guard & 1) ? -(guard / 2) : (guard / 2));
+                const int idx = ((il % n_layer_) + n_layer_) % n_layer_;
+                if (cur_sum < target_sum && per_layer_hot[static_cast<size_t>(idx)] < blocks_per_layer_cap_) {
+                    ++per_layer_hot[static_cast<size_t>(idx)];
+                    ++cur_sum;
+                } else if (cur_sum > target_sum && per_layer_hot[static_cast<size_t>(idx)] > min_l) {
+                    --per_layer_hot[static_cast<size_t>(idx)];
+                    --cur_sum;
+                }
+            }
+        }
+        min_hot_blocks_ = hot_blocks_;
+        total_hot_blocks_ = 0;
+        for (int il = 0; il < n_layer_; ++il) {
+            min_hot_blocks_ = std::min<int>(min_hot_blocks_, per_layer_hot[static_cast<size_t>(il)]);
+            total_hot_blocks_ += static_cast<size_t>(per_layer_hot[static_cast<size_t>(il)]);
+        }
+
+        k_tok_bytes_        = blocks_per_head_ * (k_q4_ ? sizeof(BlockQ4_0) : sizeof(BlockQ8_0));
         v_tok_bytes_        = blocks_per_head_ * (k8v4_ ? sizeof(BlockQ4_0) : sizeof(BlockQ8_0));
         k_section_bytes_    = static_cast<size_t>(n_head_kv_) * kBlockSize * k_tok_bytes_;
         v_section_off_      = (k_section_bytes_ + 63u) & ~size_t(63u);
@@ -190,7 +337,7 @@ public:
         model_dir_ = model_dir;
 
         // Reserve 4 KiB-aligned anonymous virtual arena; OS faults physical pages lazily per slot!
-        arena_bytes_ = static_cast<size_t>(n_layer_) * static_cast<size_t>(hot_blocks_) * block_stride_bytes_;
+        arena_bytes_ = total_hot_blocks_ * block_stride_bytes_;
         void * mem = ::mmap(nullptr, arena_bytes_, PROT_READ | PROT_WRITE,
                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (mem == MAP_FAILED) {
@@ -199,32 +346,47 @@ public:
         }
         arena_ = static_cast<uint8_t *>(mem);
 
+        const int el_env = read_mflash_elastic_env();
+        const bool want_elastic = (el_env == 1) || (el_env < 0 && elastic_hint);
+        elastic_enabled_ = want_elastic && !use_tomo &&
+                           (n_layer_ >= 2) && (hot_blocks_ >= 32) &&
+                           (hot_blocks_ < blocks_per_layer_cap_);
+        slots_.assign(total_hot_blocks_, SlotMeta{});
+        slot_touched_.assign(total_hot_blocks_, 0u);
         layers_.resize(static_cast<size_t>(n_layer_));
-        const size_t layer_arena_bytes = static_cast<size_t>(hot_blocks_) * block_stride_bytes_;
+        int32_t slot_off = 0;
+        int32_t max_l_hot = hot_blocks_;
         for (int il = 0; il < n_layer_; ++il) {
             auto & L = layers_[static_cast<size_t>(il)];
-            L.arena = arena_ + static_cast<size_t>(il) * layer_arena_bytes;
+            const int32_t l_hot = per_layer_hot[static_cast<size_t>(il)];
+            max_l_hot = std::max(max_l_hot, l_hot);
+            L.hot_blocks      = l_hot;
+            L.init_hot_blocks = l_hot;
+            L.init_slot_beg   = slot_off;
+            L.init_slot_end   = slot_off + l_hot;
+            L.next_init_slot  = slot_off;
+            slot_off += l_hot;
+            L.live_slots      = 0;
+            L.free_slots.clear();
             L.blk_to_slot.assign(static_cast<size_t>(blocks_per_layer_cap_), -1);
             L.blk_on_disk.assign(static_cast<size_t>(blocks_per_layer_cap_), 0u);
-            L.slots.assign(static_cast<size_t>(hot_blocks_), SlotMeta{});
             L.lru_head        = -1;
             L.lru_tail        = -1;
-            L.next_fresh_slot = 0;
-            L.high_water_slots = 0;
             L.max_written_blk = -1;
             L.cur_pin_epoch   = 0u;
+            L.miss_ema        = 0.0;
         }
-
-        dedup_epoch_.assign(static_cast<size_t>(blocks_per_layer_cap_), 0u);
-        cur_dedup_epoch_ = 0u;
-        miss_blks_.reserve(static_cast<size_t>(hot_blocks_));
-        assigned_misses_.reserve(static_cast<size_t>(hot_blocks_));
-        evict_jobs_.reserve(static_cast<size_t>(hot_blocks_));
-        read_jobs_.reserve(static_cast<size_t>(hot_blocks_));
-        tmp_blks_.reserve(static_cast<size_t>(hot_blocks_));
+        const int32_t scratch_cap = elastic_enabled_
+            ? std::min<int32_t>(blocks_per_layer_cap_, std::max<int32_t>(max_l_hot, hot_blocks_ * 2))
+            : max_l_hot;
+        main_sc_.init(blocks_per_layer_cap_, scratch_cap);
+        async_sc_.init(blocks_per_layer_cap_, scratch_cap);
+        async_req_blks_.reserve(static_cast<size_t>(scratch_cap));
+        tmp_blks_.reserve(static_cast<size_t>(scratch_cap));
 
         on_disk_blocks_ = 0;
         total_high_water_slots_ = 0;
+        rebalance_step_cnt_ = 0;
         cached_metadata_bytes_ = metadata_bytes_uncached();
         active_ = true;
         cached_ram_bytes_.store(cached_metadata_bytes_, std::memory_order_relaxed);
@@ -239,8 +401,13 @@ public:
     int    n_head_kv() const noexcept           { return n_head_kv_; }
     int    head_dim() const noexcept            { return head_dim_; }
     bool   k8v4() const noexcept                { return k8v4_; }
-    int    hot_blocks() const noexcept          { return hot_blocks_; }
-    int    hot_tokens() const noexcept          { return hot_blocks_ * kBlockSize; }
+    bool   k4v4() const noexcept                { return k_q4_ && k8v4_; }
+    bool   elastic_enabled() const noexcept     { return elastic_enabled_; }
+    int    hot_blocks() const noexcept          { return min_hot_blocks_; }
+    int    hot_blocks_for_layer(int kvi) const noexcept {
+        return (kvi >= 0 && kvi < n_layer_) ? layers_[static_cast<size_t>(kvi)].hot_blocks : min_hot_blocks_;
+    }
+    int    hot_tokens() const noexcept          { return min_hot_blocks_ * kBlockSize; }
     int    sink_blocks() const noexcept         { return sink_blocks_; }
     int    recent_blocks() const noexcept       { return recent_blocks_; }
     int    blocks_per_layer_cap() const noexcept { return blocks_per_layer_cap_; }
@@ -267,16 +434,20 @@ public:
 
     Stats stats() const noexcept {
         Stats st;
-        st.hits           = stat_hits_;
-        st.misses         = stat_misses_;
-        st.evicts_written = stat_evicts_written_;
-        st.evicts_clean   = stat_evicts_clean_;
-        st.pread_bytes    = stat_pread_bytes_;
-        st.pwrite_bytes   = stat_pwrite_bytes_;
-        st.prefetch_calls = stat_prefetch_calls_;
-        st.ram_bytes      = ram_bytes();
-        st.max_ram_bytes  = max_ram_bytes();
-        st.spill_bytes    = spill_bytes();
+        st.hits              = stat_hits_;
+        st.misses            = stat_misses_;
+        st.evicts_written    = stat_evicts_written_;
+        st.evicts_clean      = stat_evicts_clean_;
+        st.pread_bytes       = stat_pread_bytes_;
+        st.pwrite_bytes      = stat_pwrite_bytes_;
+        st.prefetch_calls    = stat_prefetch_calls_;
+        st.async_submits       = stat_async_submits_;
+        st.async_all_hit       = stat_async_all_hit_;
+        st.async_pread_bytes   = stat_async_pread_bytes_;
+        st.rebalance_transfers = stat_rebalance_transfers_;
+        st.ram_bytes           = ram_bytes();
+        st.max_ram_bytes       = max_ram_bytes();
+        st.spill_bytes         = spill_bytes();
         return st;
     }
 
@@ -288,6 +459,10 @@ public:
         stat_pread_bytes_          = 0;
         stat_pwrite_bytes_         = 0;
         stat_prefetch_calls_       = 0;
+        stat_async_submits_        = 0;
+        stat_async_all_hit_        = 0;
+        stat_async_pread_bytes_    = 0;
+        stat_rebalance_transfers_  = 0;
         fadv_evicts_since_sweep_   = 0;
         last_printed_lookups_      = ~0ULL;
     }
@@ -297,11 +472,11 @@ public:
         const auto dirs = candidate_spill_dirs();
         const char * dir_hint = !dirs.empty() ? dirs.front().c_str() : "auto-tmp";
         std::fprintf(stderr,
-            "[mflash-kv] enabled: 16-tok 4K-aligned blocks (stride=%zu B, %s, blk16=%d), "
-            "hot_ram=%.1f MiB (%d blks/L x %dL, sink=%d, recent=%d), spill_fd=lazy-unlinked (pref_dir=%s)\n",
-            block_stride_bytes_, k8v4_ ? "K8V4" : "Q8_0", blk16_select ? 1 : 0,
+            "[mflash-kv] enabled: 16-tok 4K-aligned blocks (stride=%zu B, %s, blk16=%d, elastic=%d), "
+            "hot_ram=%.1f MiB (avg %d blks/L x %dL, min=%d, sink=%d, recent=%d), spill_fd=lazy-unlinked (pref_dir=%s)\n",
+            block_stride_bytes_, k_q4_ ? "K4V4" : (k8v4_ ? "K8V4" : "Q8_0"), blk16_select ? 1 : 0, elastic_enabled_ ? 1 : 0,
             static_cast<double>(max_ram_bytes()) / 1048576.0,
-            hot_blocks_, n_layer_, sink_blocks_, recent_blocks_, dir_hint);
+            hot_blocks_, n_layer_, min_hot_blocks_, sink_blocks_, recent_blocks_, dir_hint);
         std::fflush(stderr);
     }
 
@@ -315,35 +490,159 @@ public:
             ? (100.0 * static_cast<double>(stat_hits_) / static_cast<double>(total_lookups))
             : 100.0;
         std::fprintf(stderr,
-            "[mflash-kv] hit=%.1f%% (hits=%llu, misses=%llu) pread=%.2f MiB pwrite=%.2f MiB "
-            "evicts=%llu (dirty=%llu) hot_ram=%.1f/%.1f MiB spill=%.1f MiB (dir=%s)\n",
+            "[mflash-kv] hit=%.1f%% (hits=%llu, misses=%llu) pread=%.2f MiB (async=%.2f MiB, sub=%llu, allhit=%llu) "
+            "pwrite=%.2f MiB evicts=%llu (dirty=%llu) rebal=%llu hot_ram=%.1f/%.1f MiB spill=%.1f MiB (dir=%s)\n",
             hit_pct,
             static_cast<unsigned long long>(stat_hits_),
             static_cast<unsigned long long>(stat_misses_),
             static_cast<double>(stat_pread_bytes_) / 1048576.0,
+            static_cast<double>(stat_async_pread_bytes_) / 1048576.0,
+            static_cast<unsigned long long>(stat_async_submits_),
+            static_cast<unsigned long long>(stat_async_all_hit_),
             static_cast<double>(stat_pwrite_bytes_) / 1048576.0,
             static_cast<unsigned long long>(stat_evicts_written_ + stat_evicts_clean_),
             static_cast<unsigned long long>(stat_evicts_written_),
+            static_cast<unsigned long long>(stat_rebalance_transfers_),
             static_cast<double>(ram_bytes()) / 1048576.0,
             static_cast<double>(max_ram_bytes()) / 1048576.0,
             static_cast<double>(spill_bytes()) / 1048576.0,
             opened_spill_dir_.empty() ? "none" : opened_spill_dir_.c_str());
+        if (stat_rebalance_transfers_ > 0 && n_layer_ <= 32) {
+            std::fprintf(stderr, "[mflash-v3.2] elastic per-layer hot_blocks=[");
+            for (int il = 0; il < n_layer_; ++il) {
+                std::fprintf(stderr, "%s%d", (il > 0) ? "," : "", layers_[static_cast<size_t>(il)].hot_blocks);
+            }
+            std::fprintf(stderr, "]\n");
+        }
         std::fflush(stderr);
+    }
+
+    // Tarkh v2.5 (MFlashKV v3.2): Closed-Loop Online Miss-Driven Elastic Hot-Pool Rebalancer.
+    // Every `stride_steps` decode steps, shifts up to 4 hot RAM slots (O(1), 0 memcpy, 0 extra RAM!)
+    // from the coolest layer (lowest cold-miss EMA, strictly above anti-starvation floor) to the hottest
+    // retrieval layer (highest cold-miss EMA), automatically adapting to real per-layer attention entropy!
+    bool maybe_rebalance(int stride_steps = 16) noexcept {
+        if (!active_ || !elastic_enabled_ || n_layer_ < 2 || spill_fd_ < 0) return false;
+        if (stride_steps > 1 && (++rebalance_step_cnt_ % static_cast<uint64_t>(stride_steps)) != 0u) {
+            return false;
+        }
+        try { async_prefetch_drain_all(); } catch (...) { return false; }
+
+        const int32_t floor_l = std::min<int32_t>(
+            hot_blocks_,
+            std::max<int32_t>(sink_blocks_ + recent_blocks_ + 8, (hot_blocks_ * 55) / 100));
+        const int32_t ceil_l = std::min<int32_t>(blocks_per_layer_cap_, hot_blocks_ * 2);
+
+        int recv_i = -1;
+        double max_ema = 1.25;
+        for (int il = 0; il < n_layer_; ++il) {
+            const auto & L = layers_[static_cast<size_t>(il)];
+            if (L.hot_blocks < ceil_l && L.miss_ema > max_ema) {
+                max_ema = L.miss_ema;
+                recv_i = il;
+            }
+        }
+        if (recv_i < 0) return false;
+
+        int donor_i = -1;
+        double min_ema = max_ema * 0.50;
+        for (int il = 0; il < n_layer_; ++il) {
+            if (il == recv_i) continue;
+            const auto & L = layers_[static_cast<size_t>(il)];
+            if (L.hot_blocks > floor_l && L.miss_ema <= min_ema && (max_ema - L.miss_ema) >= 0.75) {
+                min_ema = L.miss_ema;
+                donor_i = il;
+            }
+        }
+        if (donor_i < 0) return false;
+
+        auto & donor = layers_[static_cast<size_t>(donor_i)];
+        auto & recv  = layers_[static_cast<size_t>(recv_i)];
+        const int32_t n_xfer = std::min<int32_t>(4, std::min<int32_t>(donor.hot_blocks - floor_l, ceil_l - recv.hot_blocks));
+        if (n_xfer <= 0) return false;
+
+        int transferred = 0;
+        for (int k = 0; k < n_xfer; ++k) {
+            int32_t s = -1;
+            if (!donor.free_slots.empty()) {
+                s = donor.free_slots.back();
+                donor.free_slots.pop_back();
+            } else if (donor.next_init_slot < donor.init_slot_end) {
+                s = --donor.init_slot_end;
+            } else {
+                const int32_t vic = pick_lru_victim(donor, 0u);
+                if (vic < 0) break;
+                auto & sm = slots_[static_cast<size_t>(vic)];
+                const int32_t old_blk = sm.blk_id;
+                if (old_blk >= 0) {
+                    if (sm.dirty) {
+                        const off_t foff = file_offset(donor_i, old_blk);
+                        if (pwrite_exact_noexcept(spill_fd_, slot_data(donor_i, vic), block_stride_bytes_, foff) != 0) {
+                            break;
+                        }
+                        fadvise_dontneed(foff, block_stride_bytes_);
+                        if (donor.blk_on_disk[static_cast<size_t>(old_blk)] == 0u) {
+                            donor.blk_on_disk[static_cast<size_t>(old_blk)] = 1u;
+                            ++on_disk_blocks_;
+                            publish_spill_bytes();
+                        }
+                        ++stat_evicts_written_;
+                        stat_pwrite_bytes_ += block_stride_bytes_;
+                    } else {
+                        ++stat_evicts_clean_;
+                    }
+                    donor.blk_to_slot[static_cast<size_t>(old_blk)] = -1;
+                }
+                lru_unlink(donor, vic);
+                --donor.live_slots;
+                sm = SlotMeta{};
+                s = vic;
+            }
+            if (s < 0) break;
+            recv.free_slots.push_back(s);
+            --donor.hot_blocks;
+            ++recv.hot_blocks;
+            ++stat_rebalance_transfers_;
+            ++transferred;
+        }
+        if (transferred > 0) {
+            int32_t new_min = layers_[0].hot_blocks;
+            for (int il = 1; il < n_layer_; ++il) {
+                new_min = std::min(new_min, layers_[static_cast<size_t>(il)].hot_blocks);
+            }
+            min_hot_blocks_ = new_min;
+            // Damp receiver/donor EMA slightly so we converge smoothly without ping-pong oscillation!
+            recv.miss_ema  *= 0.75;
+            donor.miss_ema  = std::max(donor.miss_ema, 0.25);
+        }
+        return transferred > 0;
     }
 
     // Clears LRU state and marks all blocks clean without reallocating the hot RAM arena!
     void reset(bool release_disk = true) {
         if (!active_) return;
+        async_prefetch_drain_all();
+        std::fill(slots_.begin(), slots_.end(), SlotMeta{});
+        int32_t slot_off = 0;
+        min_hot_blocks_ = hot_blocks_;
         for (auto & L : layers_) {
+            L.hot_blocks      = L.init_hot_blocks;
+            L.init_slot_beg   = slot_off;
+            L.init_slot_end   = slot_off + L.init_hot_blocks;
+            L.next_init_slot  = slot_off;
+            slot_off += L.init_hot_blocks;
+            min_hot_blocks_   = std::min<int>(min_hot_blocks_, L.hot_blocks);
+            L.live_slots      = 0;
+            L.free_slots.clear();
             std::fill(L.blk_to_slot.begin(), L.blk_to_slot.end(), -1);
             std::fill(L.blk_on_disk.begin(), L.blk_on_disk.end(), 0u);
-            std::fill(L.slots.begin(), L.slots.end(), SlotMeta{});
             L.lru_head        = -1;
             L.lru_tail        = -1;
-            L.next_fresh_slot = 0;
             L.max_written_blk = -1;
             L.cur_pin_epoch   = 0u;
+            L.miss_ema        = 0.0;
         }
+        rebalance_step_cnt_ = 0;
         on_disk_blocks_ = 0;
         publish_spill_bytes();
         if (release_disk && spill_fd_ >= 0) {
@@ -360,6 +659,7 @@ public:
     // beyond `(new_n_tokens + 15) / 16 - 1` so dead tail blocks are never left pinned or re-read.
     void truncate(int new_n_tokens) {
         if (!active_) return;
+        async_prefetch_drain_all();
         if (new_n_tokens <= 0) {
             reset(/*release_disk=*/true);
             return;
@@ -372,7 +672,7 @@ public:
                 const int32_t s = L.blk_to_slot[static_cast<size_t>(b)];
                 if (s >= 0) {
                     L.blk_to_slot[static_cast<size_t>(b)] = -1;
-                    auto & sm = L.slots[static_cast<size_t>(s)];
+                    auto & sm = slots_[static_cast<size_t>(s)];
                     sm.blk_id = -1;
                     sm.dirty = 0u;
                     sm.pin_epoch = 0u;
@@ -398,21 +698,22 @@ public:
         if (kvi < 0 || kvi >= n_layer_ || pos < 0 || pos >= max_ctx_) {
             throw std::out_of_range("MFlashKvStore::prepare_write_token out of range");
         }
+        async_prefetch_wait(kvi);
         auto & L = layers_[static_cast<size_t>(kvi)];
         const int32_t blk = pos >> kBlockShift;
         const int off     = pos & kBlockMask;
 
         int32_t s = L.blk_to_slot[static_cast<size_t>(blk)];
         if (s >= 0) {
-            L.slots[static_cast<size_t>(s)].dirty = 1u;
+            slots_[static_cast<size_t>(s)].dirty = 1u;
             lru_touch(L, s);
             if (blk > L.max_written_blk) L.max_written_blk = blk;
             return s;
         }
 
         // Block not currently in RAM: allocate or evict an LRU slot.
-        bool was_fresh = false;
-        s = claim_slot_single(kvi, L, protect_epoch, was_fresh);
+        uint8_t fresh_kind = 0u; // 0=evicted, 1=init_slice, 2=donated_free
+        s = claim_slot_single(kvi, L, protect_epoch, fresh_kind);
 
         // If writing into a block that already exists on disk (e.g. continuing a partially filled
         // block after eviction/restore, or updating an existing token), load its contents first!
@@ -420,10 +721,14 @@ public:
             const off_t foff = file_offset(kvi, blk);
             const int rd_err = pread_exact_noexcept(spill_fd_, slot_data(kvi, s), block_stride_bytes_, foff);
             if (rd_err != 0) {
-                if (was_fresh) {
-                    --L.next_fresh_slot;
+                if (fresh_kind == 1u) {
+                    --L.next_init_slot;
+                    --L.live_slots;
+                } else if (fresh_kind == 2u) {
+                    L.free_slots.push_back(s);
+                    --L.live_slots;
                 } else {
-                    auto & sm = L.slots[static_cast<size_t>(s)];
+                    auto & sm = slots_[static_cast<size_t>(s)];
                     sm.blk_id = -1;
                     sm.dirty = 0u;
                     sm.pin_epoch = 0u;
@@ -435,16 +740,16 @@ public:
             stat_pread_bytes_ += block_stride_bytes_;
         }
 
-        if (was_fresh) {
-            note_high_water(L);
+        if (fresh_kind != 0u) {
+            note_slot_touched(s);
         }
         L.blk_to_slot[static_cast<size_t>(blk)] = s;
-        auto & sm   = L.slots[static_cast<size_t>(s)];
+        auto & sm   = slots_[static_cast<size_t>(s)];
         sm.blk_id   = blk;
         sm.dirty    = 1u;
         sm.pin_epoch = protect_epoch;
-        if (was_fresh) lru_link_front(L, s);
-        else           lru_touch(L, s);
+        if (fresh_kind != 0u) lru_link_front(L, s);
+        else                  lru_touch(L, s);
         if (blk > L.max_written_blk) L.max_written_blk = blk;
         return s;
     }
@@ -454,7 +759,11 @@ public:
     void write_kv_in_slot(int kvi, int32_t ram_slot, int pos, int hkv,
                           const float * k_f32, const float * v_f32) noexcept {
         const int off = pos & kBlockMask;
-        quantize_q8_0(k_f32, k_ptr_in_slot(kvi, ram_slot, off, hkv), head_dim_);
+        if (k_q4_) {
+            quantize_q4_0(k_f32, k4_ptr_in_slot(kvi, ram_slot, off, hkv), head_dim_);
+        } else {
+            quantize_q8_0(k_f32, k_ptr_in_slot(kvi, ram_slot, off, hkv), head_dim_);
+        }
         if (k8v4_) {
             quantize_q4_0(v_f32, v4_ptr_in_slot(kvi, ram_slot, off, hkv), head_dim_);
         } else {
@@ -487,9 +796,15 @@ public:
 
         const int32_t dst_slot = prepare_write_token(kvi, dst_pos, src_epoch);
         for (int hk = 0; hk < n_head_kv_; ++hk) {
-            std::memcpy(k_ptr_in_slot(kvi, dst_slot, dst_off, hk),
-                        k_ptr_in_slot_const(kvi, src_slot, src_off, hk),
-                        k_tok_bytes_);
+            if (k_q4_) {
+                std::memcpy(k4_ptr_in_slot(kvi, dst_slot, dst_off, hk),
+                            k4_ptr_in_slot_const(kvi, src_slot, src_off, hk),
+                            k_tok_bytes_);
+            } else {
+                std::memcpy(k_ptr_in_slot(kvi, dst_slot, dst_off, hk),
+                            k_ptr_in_slot_const(kvi, src_slot, src_off, hk),
+                            k_tok_bytes_);
+            }
             if (k8v4_) {
                 std::memcpy(v4_ptr_in_slot(kvi, dst_slot, dst_off, hk),
                             v4_ptr_in_slot_const(kvi, src_slot, src_off, hk),
@@ -502,233 +817,135 @@ public:
         }
     }
 
+    // Copy one token's KV across full-attention layers (e.g. LoopFill Pass-1 -> Pass-2 KV sharing).
+    void copy_token_across_layers(int dst_kvi, int src_kvi, int pos) {
+        if (!active_ || dst_kvi == src_kvi) return;
+        if (dst_kvi < 0 || dst_kvi >= n_layer_ || src_kvi < 0 || src_kvi >= n_layer_) return;
+        if (pos < 0 || pos >= max_ctx_) return;
+
+        async_prefetch_drain_all();
+
+        const int32_t blk = pos >> kBlockShift;
+        const int     off = pos & kBlockMask;
+        const int b_arr[1] = {blk};
+        prefetch_blocks(src_kvi, b_arr, 1, nullptr);
+        const int32_t src_slot = layers_[static_cast<size_t>(src_kvi)].blk_to_slot[static_cast<size_t>(blk)];
+        const int32_t dst_slot = prepare_write_token(dst_kvi, pos);
+        for (int hk = 0; hk < n_head_kv_; ++hk) {
+            if (k_q4_) {
+                std::memcpy(k4_ptr_in_slot(dst_kvi, dst_slot, off, hk),
+                            k4_ptr_in_slot_const(src_kvi, src_slot, off, hk),
+                            k_tok_bytes_);
+            } else {
+                std::memcpy(k_ptr_in_slot(dst_kvi, dst_slot, off, hk),
+                            k_ptr_in_slot_const(src_kvi, src_slot, off, hk),
+                            k_tok_bytes_);
+            }
+            if (k8v4_) {
+                std::memcpy(v4_ptr_in_slot(dst_kvi, dst_slot, off, hk),
+                            v4_ptr_in_slot_const(src_kvi, src_slot, off, hk),
+                            v_tok_bytes_);
+            } else {
+                std::memcpy(v8_ptr_in_slot(dst_kvi, dst_slot, off, hk),
+                            v8_ptr_in_slot_const(src_kvi, src_slot, off, hk),
+                            v_tok_bytes_);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Tarkh v2.5: Asynchronous L-3 Lookahead Background I/O Prefetcher
+    // Overlaps UFS/NVMe pwrite/pread for QSA layer `kvi` behind intervening GDN layers!
+    // Thread-safety contract: main thread MUST NOT touch `layers_[kvi]` between
+    // `async_prefetch_begin(kvi, ...)` and `async_prefetch_wait(kvi)`.
+    // ------------------------------------------------------------------------
+    void async_prefetch_begin(int kvi, const int * blk_ids, int n_blks) {
+        if (!active_ || n_blks <= 0 || !blk_ids || kvi < 0 || kvi >= n_layer_) return;
+        if (spill_fd_ < 0) return;
+
+        async_prefetch_drain_all();
+
+        const auto & L = layers_[static_cast<size_t>(kvi)];
+        const int cap_hot = L.hot_blocks;
+        const uint32_t dep = next_dedup_epoch(main_sc_);
+        async_req_blks_.clear();
+        int n_cold_misses = 0;
+        for (int i = 0; i < n_blks; ++i) {
+            const int b = blk_ids[i];
+            if (b < 0 || b >= blocks_per_layer_cap_) continue;
+            if (main_sc_.dedup_epoch[static_cast<size_t>(b)] == dep) continue;
+            if (static_cast<int>(async_req_blks_.size()) >= cap_hot) break;
+            main_sc_.dedup_epoch[static_cast<size_t>(b)] = dep;
+            async_req_blks_.push_back(b);
+            if (L.blk_to_slot[static_cast<size_t>(b)] < 0 && L.blk_on_disk[static_cast<size_t>(b)] != 0u) {
+                ++n_cold_misses;
+            }
+        }
+        if (n_cold_misses == 0) {
+            ++stat_async_all_hit_;
+            return;
+        }
+
+        ensure_async_worker_started();
+        ++stat_async_submits_;
+        {
+            std::lock_guard<std::mutex> lk(async_mu_);
+            async_delta_ = AsyncDelta{};
+            async_err_ = 0;
+            async_job_kvi_ = kvi;
+            async_job_active_ = true;
+            async_busy_layer_.store(kvi, std::memory_order_release);
+        }
+        async_cv_.notify_one();
+    }
+
+    void async_prefetch_wait(int kvi) {
+        if (async_busy_layer_.load(std::memory_order_acquire) != kvi) return;
+        async_prefetch_drain_all();
+    }
+
+    void async_prefetch_drain_all() {
+        if (async_busy_layer_.load(std::memory_order_acquire) < 0) return;
+        int err = 0;
+        AsyncDelta delta{};
+        {
+            std::unique_lock<std::mutex> lk(async_mu_);
+            async_done_cv_.wait(lk, [&]() { return !async_job_active_; });
+            err = async_err_;
+            delta = async_delta_;
+            async_delta_ = AsyncDelta{};
+            async_err_ = 0;
+            async_busy_layer_.store(-1, std::memory_order_release);
+        }
+        merge_async_delta(delta);
+        if (err != 0) {
+            throw std::runtime_error("MFlashKvStore: async prefetch I/O failed (errno=" +
+                                     std::to_string(err) + ")");
+        }
+    }
+
     // ------------------------------------------------------------------------
     // Batched Prefetch Path (Stage 2: deduplicate -> touch hits -> parallel pwrite/pread misses)
     // Guarantees every requested block in `blk_ids[0..n_blks)` is resident & pinned in RAM!
-    // Precondition: number of unique valid blocks <= hot_blocks().
+    // Precondition: number of unique valid blocks <= hot_blocks_for_layer(kvi).
     // ------------------------------------------------------------------------
     void prefetch_blocks(int kvi, const int * blk_ids, int n_blks, ThreadPool * pool) {
         if (!active_ || n_blks <= 0 || !blk_ids) return;
         if (kvi < 0 || kvi >= n_layer_) {
             throw std::out_of_range("MFlashKvStore::prefetch_blocks layer out of range");
         }
-        auto & L = layers_[static_cast<size_t>(kvi)];
+        async_prefetch_wait(kvi);
         ++stat_prefetch_calls_;
-
-        const uint32_t pin_ep   = next_pin_epoch(L);
-        const uint32_t dedup_ep = next_dedup_epoch();
-        miss_blks_.clear();
-
-        int unique_cnt = 0;
-        for (int i = 0; i < n_blks; ++i) {
-            const int b = blk_ids[i];
-            if (b < 0 || b >= blocks_per_layer_cap_) continue;
-            if (dedup_epoch_[static_cast<size_t>(b)] == dedup_ep) continue;
-            dedup_epoch_[static_cast<size_t>(b)] = dedup_ep;
-            ++unique_cnt;
-
-            const int32_t s = L.blk_to_slot[static_cast<size_t>(b)];
-            if (s >= 0) {
-                L.slots[static_cast<size_t>(s)].pin_epoch = pin_ep;
-                lru_touch(L, s);
-                ++stat_hits_;
-            } else {
-                miss_blks_.push_back(b);
-                ++stat_misses_;
-            }
-        }
-
-        if (miss_blks_.empty()) return;
-
-        if (unique_cnt > hot_blocks_) {
+        AsyncDelta delta{};
+        const int err = prefetch_blocks_core(kvi, blk_ids, n_blks, pool, main_sc_, /*is_async=*/false, delta);
+        merge_async_delta(delta);
+        if (err == -2) {
             throw std::runtime_error("MFlashKvStore::prefetch_blocks unique blocks exceed hot_blocks capacity");
-        }
-
-        // Phase A: select victim/fresh slots for all misses (protecting all hits + earlier victims via pin_ep).
-        // Roll back fresh-slot allocations cleanly if Phase A or Phase B fails before commit.
-        struct PoolActiveGuard {
-            ThreadPool * p;
-            explicit PoolActiveGuard(ThreadPool * tp) : p(tp) { if (p) p->begin_active(); }
-            ~PoolActiveGuard() { if (p) p->end_active(); }
-        };
-        const int32_t saved_fresh_slot = L.next_fresh_slot;
-        bool phase_ab_committed = false;
-        struct FreshRollbackGuard {
-            Layer & L;
-            int32_t saved;
-            bool & committed;
-            ~FreshRollbackGuard() {
-                if (!committed) L.next_fresh_slot = saved;
-            }
-        } fresh_rb{L, saved_fresh_slot, phase_ab_committed};
-
-        assigned_misses_.clear();
-        evict_jobs_.clear();
-        uint64_t clean_evicts = 0;
-        for (int b : miss_blks_) {
-            AssignedMiss am{};
-            am.new_blk = b;
-            if (L.next_fresh_slot < hot_blocks_) {
-                am.slot      = L.next_fresh_slot++;
-                am.old_blk   = -1;
-                am.was_dirty = 0u;
-                am.was_fresh = 1u;
-                L.slots[static_cast<size_t>(am.slot)].pin_epoch = pin_ep;
-            } else {
-                const int32_t vic = pick_lru_victim(L, pin_ep);
-                if (vic < 0) {
-                    throw std::runtime_error("MFlashKvStore::prefetch_blocks no evictable slot available");
-                }
-                auto & sm    = L.slots[static_cast<size_t>(vic)];
-                am.slot      = vic;
-                am.old_blk   = sm.blk_id;
-                am.was_dirty = sm.dirty;
-                am.was_fresh = 0u;
-                sm.pin_epoch = pin_ep; // lock victim so subsequent misses in this batch cannot reuse it
-                if (am.old_blk >= 0) {
-                    if (am.was_dirty) {
-                        evict_jobs_.push_back(IoJob{am.old_blk, vic, file_offset(kvi, am.old_blk)});
-                    } else {
-                        ++clean_evicts;
-                    }
-                }
-            }
-            assigned_misses_.push_back(am);
-        }
-
-        // Phase B: flush all dirty evicted victims in parallel BEFORE overwriting their slot buffers.
-        if (!evict_jobs_.empty()) {
-            ensure_spill_fd();
-            const int n_ev = static_cast<int>(evict_jobs_.size());
-            if (pool != nullptr && n_ev >= 2 && pool->n_threads() > 1) {
-                std::atomic<int> io_err{0};
-                {
-                    PoolActiveGuard guard(pool);
-                    pool->parallel_dynamic(n_ev, [&](int j0, int j1) {
-                        for (int j = j0; j < j1; ++j) {
-                            const auto & job = evict_jobs_[static_cast<size_t>(j)];
-                            const int err = pwrite_exact_noexcept(spill_fd_, slot_data(kvi, job.slot),
-                                                                  block_stride_bytes_, job.off);
-                            if (err != 0) {
-                                int expected = 0;
-                                io_err.compare_exchange_strong(expected, err, std::memory_order_relaxed);
-                            } else {
-                                fadvise_dontneed(job.off, block_stride_bytes_);
-                            }
-                        }
-                    });
-                }
-                const int err = io_err.load(std::memory_order_relaxed);
-                if (err != 0) {
-                    throw std::runtime_error("MFlashKvStore: parallel pwrite failed (errno=" +
-                                             std::to_string(err) + ")");
-                }
-            } else {
-                for (int j = 0; j < n_ev; ++j) {
-                    const auto & job = evict_jobs_[static_cast<size_t>(j)];
-                    pwrite_exact(spill_fd_, slot_data(kvi, job.slot), block_stride_bytes_, job.off);
-                    fadvise_dontneed(job.off, block_stride_bytes_);
-                }
-            }
-            for (const auto & job : evict_jobs_) {
-                if (L.blk_on_disk[static_cast<size_t>(job.blk_id)] == 0u) {
-                    L.blk_on_disk[static_cast<size_t>(job.blk_id)] = 1u;
-                    ++on_disk_blocks_;
-                }
-            }
-            publish_spill_bytes();
-            stat_evicts_written_ += static_cast<uint64_t>(n_ev);
-            stat_pwrite_bytes_   += static_cast<uint64_t>(n_ev) * block_stride_bytes_;
-            fadv_evicts_since_sweep_ += static_cast<uint64_t>(n_ev);
-            if (fadv_evicts_since_sweep_ >= 256u) {
-                fadvise_dontneed_all();
-                fadv_evicts_since_sweep_ = 0u;
-            }
-        }
-        phase_ab_committed = true;
-        note_high_water(L);
-        stat_evicts_clean_ += clean_evicts;
-
-        // Phase C (prepare): detach evicted blocks & link fresh slots as empty before overwriting memory,
-        // then collect cold read jobs. New block bindings are committed strictly AFTER Phase D succeeds!
-        for (const auto & am : assigned_misses_) {
-            if (am.old_blk >= 0) {
-                L.blk_to_slot[static_cast<size_t>(am.old_blk)] = -1;
-            }
-            auto & sm    = L.slots[static_cast<size_t>(am.slot)];
-            sm.blk_id    = -1;
-            sm.dirty     = 0u;
-            sm.pin_epoch = pin_ep;
-            if (am.was_fresh) lru_link_front(L, am.slot);
-        }
-        read_jobs_.clear();
-        for (const auto & am : assigned_misses_) {
-            if (L.blk_on_disk[static_cast<size_t>(am.new_blk)] != 0u) {
-                read_jobs_.push_back(IoJob{am.new_blk, am.slot, file_offset(kvi, am.new_blk)});
-            }
-        }
-
-        // Phase D: read all cold misses via parallel ::pread() + POSIX_FADV_DONTNEED.
-        if (!read_jobs_.empty()) {
-            const int n_rd = static_cast<int>(read_jobs_.size());
-            int read_err = 0;
-            if (pool != nullptr && n_rd >= 2 && pool->n_threads() > 1) {
-                std::atomic<int> io_err{0};
-                {
-                    PoolActiveGuard guard(pool);
-                    pool->parallel_dynamic(n_rd, [&](int j0, int j1) {
-                        for (int j = j0; j < j1; ++j) {
-                            const auto & job = read_jobs_[static_cast<size_t>(j)];
-                            const int err = pread_exact_noexcept(spill_fd_, slot_data(kvi, job.slot),
-                                                                 block_stride_bytes_, job.off);
-                            if (err != 0) {
-                                int expected = 0;
-                                io_err.compare_exchange_strong(expected, err, std::memory_order_relaxed);
-                            } else {
-                                fadvise_dontneed(job.off, block_stride_bytes_);
-                            }
-                        }
-                    });
-                }
-                read_err = io_err.load(std::memory_order_relaxed);
-            } else {
-                for (int j = 0; j < n_rd; ++j) {
-                    const auto & job = read_jobs_[static_cast<size_t>(j)];
-                    const int err = pread_exact_noexcept(spill_fd_, slot_data(kvi, job.slot),
-                                                         block_stride_bytes_, job.off);
-                    if (err != 0) {
-                        read_err = err;
-                        break;
-                    }
-                    fadvise_dontneed(job.off, block_stride_bytes_);
-                }
-            }
-            if (read_err != 0) {
-                // Roll back cleanly: leave all target slots unmapped & queued at LRU tail for instant reuse.
-                for (const auto & am : assigned_misses_) {
-                    auto & sm    = L.slots[static_cast<size_t>(am.slot)];
-                    sm.blk_id    = -1;
-                    sm.dirty     = 0u;
-                    sm.pin_epoch = 0u;
-                    lru_move_tail(L, am.slot);
-                }
-                throw std::runtime_error("MFlashKvStore: pread failed (errno=" +
-                                         std::to_string(read_err) + ")");
-            }
-            stat_pread_bytes_ += static_cast<uint64_t>(n_rd) * block_stride_bytes_;
-        }
-
-        // Phase E (commit): bind new block metadata strictly AFTER Phase D succeeded!
-        for (const auto & am : assigned_misses_) {
-            if (L.blk_on_disk[static_cast<size_t>(am.new_blk)] == 0u) {
-                std::memset(slot_data(kvi, am.slot), 0, block_stride_bytes_);
-            }
-            L.blk_to_slot[static_cast<size_t>(am.new_blk)] = am.slot;
-            auto & sm    = L.slots[static_cast<size_t>(am.slot)];
-            sm.blk_id    = am.new_blk;
-            sm.dirty     = 0u;
-            sm.pin_epoch = pin_ep;
-            lru_touch(L, am.slot);
+        } else if (err == -3) {
+            throw std::runtime_error("MFlashKvStore::prefetch_blocks no evictable slot available");
+        } else if (err != 0) {
+            throw std::runtime_error("MFlashKvStore: prefetch I/O failed (errno=" +
+                                     std::to_string(err) + ")");
         }
     }
 
@@ -774,6 +991,41 @@ public:
         return k_ptr_in_slot_const(kvi, s, off, hkv);
     }
 
+    const BlockQ4_0 * k4_ptr_resident(int kvi, int tok, int hkv) const noexcept {
+        const auto & L   = layers_[static_cast<size_t>(kvi)];
+        const int32_t s  = L.blk_to_slot[static_cast<size_t>(tok >> kBlockShift)];
+        const int    off = tok & kBlockMask;
+        return k4_ptr_in_slot_const(kvi, s, off, hkv);
+    }
+
+    const void * k_raw_ptr_resident(int kvi, int tok, int hkv) const noexcept {
+        if (k_q4_) return static_cast<const void *>(k4_ptr_resident(kvi, tok, hkv));
+        return static_cast<const void *>(k_ptr_resident(kvi, tok, hkv));
+    }
+
+    void dot_k_resident_4q(int kvi, int tok, int hkv, int nb_d,
+                           const BlockQ8_0 * q0, const BlockQ8_0 * q1,
+                           const BlockQ8_0 * q2, const BlockQ8_0 * q3,
+                           const float * dq0, const float * dq1,
+                           const float * dq2, const float * dq3,
+                           float & s0, float & s1, float & s2, float & s3) const noexcept {
+        if (k_q4_) {
+            dot_q4_0_q8_0_nb_4q(nb_d, k4_ptr_resident(kvi, tok, hkv), q0, q1, q2, q3, dq0, dq1, dq2, dq3, s0, s1, s2, s3);
+        } else {
+            dot_q8_0_q8_0_nb_4q(nb_d, k_ptr_resident(kvi, tok, hkv), q0, q1, q2, q3, dq0, dq1, dq2, dq3, s0, s1, s2, s3);
+        }
+    }
+
+    float dot_k_resident_f32_1r(int kvi, int tok, int hkv, int dh, const float * q) const noexcept {
+        if (k_q4_) return dot_q4_0_f32_1r(dh, k4_ptr_resident(kvi, tok, hkv), q);
+        return dot_q8_0_f32_1r(dh, k_ptr_resident(kvi, tok, hkv), q);
+    }
+
+    float dot_k_resident_q8_1r(int kvi, int tok, int hkv, int dh, const BlockQ8_0 * q) const noexcept {
+        if (k_q4_) return dot_q4_0_q8_0_1r(dh, k4_ptr_resident(kvi, tok, hkv), q);
+        return dot_q8_0_q8_0_1r(dh, k_ptr_resident(kvi, tok, hkv), q);
+    }
+
     const BlockQ4_0 * v4_ptr_resident(int kvi, int tok, int hkv) const noexcept {
         const auto & L   = layers_[static_cast<size_t>(kvi)];
         const int32_t s  = L.blk_to_slot[static_cast<size_t>(tok >> kBlockShift)];
@@ -796,6 +1048,16 @@ public:
 
     const BlockQ8_0 * k_ptr_in_slot_const(int kvi, int32_t ram_slot, int off_in_blk, int hkv) const noexcept {
         return reinterpret_cast<const BlockQ8_0 *>(slot_data_const(kvi, ram_slot)) +
+               (static_cast<size_t>(hkv) * kBlockSize + static_cast<size_t>(off_in_blk)) * blocks_per_head_;
+    }
+
+    BlockQ4_0 * k4_ptr_in_slot(int kvi, int32_t ram_slot, int off_in_blk, int hkv) noexcept {
+        return reinterpret_cast<BlockQ4_0 *>(slot_data(kvi, ram_slot)) +
+               (static_cast<size_t>(hkv) * kBlockSize + static_cast<size_t>(off_in_blk)) * blocks_per_head_;
+    }
+
+    const BlockQ4_0 * k4_ptr_in_slot_const(int kvi, int32_t ram_slot, int off_in_blk, int hkv) const noexcept {
+        return reinterpret_cast<const BlockQ4_0 *>(slot_data_const(kvi, ram_slot)) +
                (static_cast<size_t>(hkv) * kBlockSize + static_cast<size_t>(off_in_blk)) * blocks_per_head_;
     }
 
@@ -827,6 +1089,7 @@ public:
     // ------------------------------------------------------------------------
     bool save_active_token_major(FILE * fp, int n_tokens) const {
         if (!active_ || !fp || n_tokens < 0 || n_tokens > max_ctx_) return false;
+        const_cast<MFlashKvStore *>(this)->async_prefetch_drain_all();
         if (n_tokens == 0) return true;
 
         const int n_blks = (n_tokens + kBlockSize - 1) / kBlockSize;
@@ -924,12 +1187,11 @@ public:
         }
 
         const int  n_blks     = (eff_tokens + kBlockSize - 1) / kBlockSize;
-        const bool will_spill = (n_blks > hot_blocks_);
-        const int  keep_sink  = will_spill ? std::min(sink_blocks_, hot_blocks_) : n_blks;
-        const int  keep_tail  = will_spill ? std::max(0, hot_blocks_ - keep_sink) : 0;
-        const int  tail_start = will_spill ? std::max(keep_sink, n_blks - keep_tail) : n_blks;
-
-        if (will_spill) {
+        bool any_spill = false;
+        for (int kvi = 0; kvi < n_layer_; ++kvi) {
+            if (n_blks > layers_[static_cast<size_t>(kvi)].hot_blocks) { any_spill = true; break; }
+        }
+        if (any_spill) {
             ensure_spill_fd();
         }
 
@@ -942,6 +1204,11 @@ public:
         off_t layer_off = base_off;
         for (int kvi = 0; kvi < n_layer_; ++kvi) {
             auto & L = layers_[static_cast<size_t>(kvi)];
+            const int  l_hot      = L.hot_blocks;
+            const bool will_spill = (n_blks > l_hot);
+            const int  keep_sink  = will_spill ? std::min(sink_blocks_, l_hot) : n_blks;
+            const int  keep_tail  = will_spill ? std::max(0, l_hot - keep_sink) : 0;
+            const int  tail_start = will_spill ? std::max(keep_sink, n_blks - keep_tail) : n_blks;
             const off_t k_base = layer_off;
             const off_t v_base = layer_off + k_layer_bytes;
 
@@ -966,8 +1233,9 @@ public:
                     uint8_t * dst_blk = nullptr;
                     int32_t   slot    = -1;
                     if (keep_hot) {
-                        slot = L.next_fresh_slot++;
-                        note_high_water(L);
+                        slot = L.next_init_slot++;
+                        ++L.live_slots;
+                        note_slot_touched(slot);
                         dst_blk = slot_data(kvi, slot);
                     } else {
                         dst_blk = stage_blk.data();
@@ -1000,7 +1268,7 @@ public:
 
                     if (keep_hot) {
                         L.blk_to_slot[static_cast<size_t>(blk)] = slot;
-                        auto & sm   = L.slots[static_cast<size_t>(slot)];
+                        auto & sm   = slots_[static_cast<size_t>(slot)];
                         sm.blk_id   = blk;
                         sm.dirty    = 1u; // not written to spill_fd_ yet; flushed lazily only if ever evicted!
                         sm.pin_epoch = 0u;
@@ -1021,7 +1289,7 @@ public:
         }
 
         publish_spill_bytes();
-        if (will_spill) {
+        if (any_spill) {
             fadvise_dontneed_all();
         }
         return (::fseeko(fp, layer_off, SEEK_SET) == 0);
@@ -1037,16 +1305,20 @@ private:
     };
 
     struct Layer {
-        uint8_t *              arena = nullptr;
+        int32_t                hot_blocks       = kDefaultHotBlocks;
+        int32_t                init_hot_blocks  = kDefaultHotBlocks;
+        int32_t                init_slot_beg    = 0;
+        int32_t                init_slot_end    = 0;
+        int32_t                next_init_slot   = 0;
+        int32_t                live_slots       = 0;
+        std::vector<int32_t>   free_slots;
         std::vector<int32_t>   blk_to_slot;
         std::vector<uint8_t>   blk_on_disk;
-        std::vector<SlotMeta>  slots;
         int32_t                lru_head         = -1;
         int32_t                lru_tail         = -1;
-        int32_t                next_fresh_slot  = 0;
-        int32_t                high_water_slots = 0;
         int32_t                max_written_blk  = -1;
         uint32_t               cur_pin_epoch    = 0u;
+        double                 miss_ema         = 0.0;
     };
 
     struct AssignedMiss {
@@ -1054,7 +1326,7 @@ private:
         int32_t slot      = -1;
         int32_t old_blk   = -1;
         uint8_t was_dirty = 0u;
-        uint8_t was_fresh = 0u;
+        uint8_t was_fresh = 0u; // 0=evicted, 1=init_slice, 2=donated_free
     };
 
     struct IoJob {
@@ -1063,14 +1335,58 @@ private:
         off_t   off    = 0;
     };
 
+    struct PrefetchScratch {
+        std::vector<uint32_t>     dedup_epoch;
+        uint32_t                  cur_dedup_epoch = 0u;
+        std::vector<int>          miss_blks;
+        std::vector<AssignedMiss> assigned_misses;
+        std::vector<IoJob>        evict_jobs;
+        std::vector<IoJob>        read_jobs;
+
+        void init(int cap, int max_hot) {
+            dedup_epoch.assign(static_cast<size_t>(cap), 0u);
+            cur_dedup_epoch = 0u;
+            miss_blks.reserve(static_cast<size_t>(max_hot));
+            assigned_misses.reserve(static_cast<size_t>(max_hot));
+            evict_jobs.reserve(static_cast<size_t>(max_hot));
+            read_jobs.reserve(static_cast<size_t>(max_hot));
+        }
+        void clear() {
+            dedup_epoch.clear();
+            cur_dedup_epoch = 0u;
+            miss_blks.clear();
+            assigned_misses.clear();
+            evict_jobs.clear();
+            read_jobs.clear();
+        }
+    };
+
+    struct AsyncDelta {
+        int      kvi               = -1;
+        uint64_t hits              = 0;
+        uint64_t misses            = 0;
+        uint64_t cold_reads        = 0;
+        uint64_t evicts_written    = 0;
+        uint64_t evicts_clean      = 0;
+        uint64_t pread_bytes       = 0;
+        uint64_t pwrite_bytes      = 0;
+        uint64_t async_pread_bytes = 0;
+        size_t   on_disk_added     = 0;
+        size_t   high_water_added  = 0;
+    };
+
     bool        active_               = false;
+    bool        elastic_enabled_      = false;
     int         n_layer_              = 0;
     int         max_ctx_              = 0;
     int         n_head_kv_            = 0;
     int         head_dim_             = 0;
     bool        k8v4_                 = true;
+    bool        k_q4_                 = false;
     int         blocks_per_layer_cap_ = 0;
     int         hot_blocks_           = kDefaultHotBlocks;
+    int         min_hot_blocks_       = kDefaultHotBlocks;
+    size_t      total_hot_blocks_     = 0;
     int         sink_blocks_          = 4;
     int         recent_blocks_        = 32;
 
@@ -1084,7 +1400,10 @@ private:
 
     uint8_t *   arena_                = nullptr;
     size_t      arena_bytes_          = 0;
-    std::vector<Layer> layers_;
+    std::vector<SlotMeta> slots_;
+    std::vector<uint8_t>  slot_touched_;
+    std::vector<Layer>    layers_;
+    uint64_t    rebalance_step_cnt_   = 0;
 
     std::string spill_dir_;
     std::string model_dir_;
@@ -1098,18 +1417,18 @@ private:
     std::atomic<size_t> cached_spill_bytes_{0};
 
     size_t metadata_bytes_uncached() const noexcept {
-        const size_t per_layer =
-            static_cast<size_t>(blocks_per_layer_cap_) * (sizeof(int32_t) + sizeof(uint8_t)) +
-            static_cast<size_t>(hot_blocks_) * sizeof(SlotMeta);
-        return static_cast<size_t>(n_layer_) * per_layer +
-               dedup_epoch_.size() * sizeof(uint32_t);
+        const size_t blk_maps =
+            static_cast<size_t>(n_layer_) * static_cast<size_t>(blocks_per_layer_cap_) *
+            (sizeof(int32_t) + sizeof(uint8_t));
+        const size_t slot_meta = total_hot_blocks_ * (sizeof(SlotMeta) + sizeof(uint8_t));
+        return blk_maps + slot_meta +
+               (main_sc_.dedup_epoch.size() + async_sc_.dedup_epoch.size()) * sizeof(uint32_t);
     }
 
-    inline void note_high_water(Layer & L) noexcept {
-        if (L.next_fresh_slot > L.high_water_slots) {
-            const size_t delta = static_cast<size_t>(L.next_fresh_slot - L.high_water_slots);
-            L.high_water_slots = L.next_fresh_slot;
-            total_high_water_slots_ += delta;
+    inline void note_slot_touched(int32_t slot) noexcept {
+        if (slot >= 0 && static_cast<size_t>(slot) < slot_touched_.size() && slot_touched_[static_cast<size_t>(slot)] == 0u) {
+            slot_touched_[static_cast<size_t>(slot)] = 1u;
+            ++total_high_water_slots_;
             cached_ram_bytes_.store(
                 total_high_water_slots_ * block_stride_bytes_ + cached_metadata_bytes_,
                 std::memory_order_relaxed);
@@ -1120,14 +1439,55 @@ private:
         cached_spill_bytes_.store(on_disk_blocks_ * block_stride_bytes_, std::memory_order_relaxed);
     }
 
-    // Reusable zero-alloc scratch for prefetch_blocks / prefetch_tokens
-    std::vector<uint32_t>     dedup_epoch_;
-    uint32_t                  cur_dedup_epoch_ = 0u;
-    std::vector<int>          miss_blks_;
-    std::vector<AssignedMiss> assigned_misses_;
-    std::vector<IoJob>        evict_jobs_;
-    std::vector<IoJob>        read_jobs_;
-    std::vector<int>          tmp_blks_;
+    inline void merge_async_delta(const AsyncDelta & d) noexcept {
+        stat_hits_              += d.hits;
+        stat_misses_            += d.misses;
+        stat_evicts_written_    += d.evicts_written;
+        stat_evicts_clean_      += d.evicts_clean;
+        stat_pread_bytes_       += d.pread_bytes;
+        stat_pwrite_bytes_      += d.pwrite_bytes;
+        stat_async_pread_bytes_ += d.async_pread_bytes;
+        if (d.kvi >= 0 && d.kvi < n_layer_) {
+            auto & L = layers_[static_cast<size_t>(d.kvi)];
+            L.miss_ema = 0.85 * L.miss_ema + 0.15 * static_cast<double>(d.cold_reads);
+        }
+        if (d.high_water_added > 0) {
+            total_high_water_slots_ += d.high_water_added;
+            cached_ram_bytes_.store(
+                total_high_water_slots_ * block_stride_bytes_ + cached_metadata_bytes_,
+                std::memory_order_relaxed);
+        }
+        if (d.on_disk_added > 0) {
+            on_disk_blocks_ += d.on_disk_added;
+            publish_spill_bytes();
+        }
+        if (d.evicts_written > 0) {
+            fadv_evicts_since_sweep_ += d.evicts_written;
+            if (fadv_evicts_since_sweep_ >= 256u) {
+                fadvise_dontneed_all();
+                fadv_evicts_since_sweep_ = 0u;
+            }
+        }
+    }
+
+    // Reusable zero-alloc scratch for sync & async prefetch_blocks
+    PrefetchScratch   main_sc_;
+    PrefetchScratch   async_sc_;
+    std::vector<int>  tmp_blks_;
+    std::vector<int>  async_req_blks_;
+
+    // Persistent background I/O worker (spawned lazily on first async_prefetch_begin with >= 1 miss)
+    std::mutex              async_mu_;
+    std::condition_variable async_cv_;
+    std::condition_variable async_done_cv_;
+    std::thread             async_thread_;
+    bool                    async_started_    = false;
+    bool                    async_stop_       = false;
+    bool                    async_job_active_ = false;
+    int                     async_job_kvi_    = -1;
+    int                     async_err_        = 0;
+    AsyncDelta              async_delta_{};
+    std::atomic<int>        async_busy_layer_{-1};
 
     // Telemetry
     uint64_t stat_hits_               = 0;
@@ -1137,17 +1497,315 @@ private:
     uint64_t stat_pread_bytes_        = 0;
     uint64_t stat_pwrite_bytes_       = 0;
     uint64_t stat_prefetch_calls_     = 0;
+    uint64_t stat_async_submits_      = 0;
+    uint64_t stat_async_all_hit_      = 0;
+    uint64_t stat_async_pread_bytes_  = 0;
+    uint64_t stat_rebalance_transfers_ = 0;
     uint64_t fadv_evicts_since_sweep_ = 0;
     mutable uint64_t last_printed_lookups_ = ~0ULL;
 
-    uint8_t * slot_data(int kvi, int32_t slot) noexcept {
-        return layers_[static_cast<size_t>(kvi)].arena +
-               static_cast<size_t>(slot) * block_stride_bytes_;
+    void ensure_async_worker_started() {
+        if (async_started_) return;
+        async_stop_ = false;
+        async_started_ = true;
+        async_thread_ = std::thread([this]() { async_worker_loop(); });
     }
 
-    const uint8_t * slot_data_const(int kvi, int32_t slot) const noexcept {
-        return layers_[static_cast<size_t>(kvi)].arena +
-               static_cast<size_t>(slot) * block_stride_bytes_;
+    void stop_async_worker() noexcept {
+        if (!async_started_) return;
+        {
+            std::lock_guard<std::mutex> lk(async_mu_);
+            async_stop_ = true;
+        }
+        async_cv_.notify_one();
+        if (async_thread_.joinable()) {
+            async_thread_.join();
+        }
+        async_started_    = false;
+        async_stop_       = false;
+        async_job_active_ = false;
+        async_job_kvi_    = -1;
+        async_err_        = 0;
+        async_busy_layer_.store(-1, std::memory_order_release);
+    }
+
+    void async_worker_loop() {
+        for (;;) {
+            int job_kvi = -1;
+            {
+                std::unique_lock<std::mutex> lk(async_mu_);
+                async_cv_.wait(lk, [&]() { return async_stop_ || async_job_active_; });
+                if (async_stop_ && !async_job_active_) break;
+                job_kvi = async_job_kvi_;
+            }
+            AsyncDelta delta{};
+            int err = 0;
+            if (job_kvi >= 0 && job_kvi < n_layer_ && !async_req_blks_.empty()) {
+                err = prefetch_blocks_core(job_kvi, async_req_blks_.data(),
+                                           static_cast<int>(async_req_blks_.size()),
+                                           /*pool=*/nullptr, async_sc_, /*is_async=*/true, delta);
+            }
+            {
+                std::lock_guard<std::mutex> lk(async_mu_);
+                async_delta_ = delta;
+                async_err_ = err;
+                async_job_active_ = false;
+                async_job_kvi_ = -1;
+            }
+            async_done_cv_.notify_all();
+        }
+    }
+
+    static uint32_t next_dedup_epoch(PrefetchScratch & sc) noexcept {
+        if (++sc.cur_dedup_epoch == 0u) {
+            std::fill(sc.dedup_epoch.begin(), sc.dedup_epoch.end(), 0u);
+            sc.cur_dedup_epoch = 1u;
+        }
+        return sc.cur_dedup_epoch;
+    }
+
+    // Core batched prefetch implementation shared by synchronous & async L-3 worker paths.
+    // Returns 0 on success, -2 if unique_cnt > L.hot_blocks, -3 if no evictable slot, or POSIX errno > 0.
+    int prefetch_blocks_core(int kvi, const int * blk_ids, int n_blks, ThreadPool * pool,
+                             PrefetchScratch & sc, bool is_async, AsyncDelta & delta) noexcept {
+        delta.kvi = kvi;
+        auto & L = layers_[static_cast<size_t>(kvi)];
+        const uint32_t pin_ep   = next_pin_epoch(L);
+        const uint32_t dedup_ep = next_dedup_epoch(sc);
+        sc.miss_blks.clear();
+
+        int unique_cnt = 0;
+        for (int i = 0; i < n_blks; ++i) {
+            const int b = blk_ids[i];
+            if (b < 0 || b >= blocks_per_layer_cap_) continue;
+            if (sc.dedup_epoch[static_cast<size_t>(b)] == dedup_ep) continue;
+            sc.dedup_epoch[static_cast<size_t>(b)] = dedup_ep;
+            ++unique_cnt;
+
+            const int32_t s = L.blk_to_slot[static_cast<size_t>(b)];
+            if (s >= 0) {
+                slots_[static_cast<size_t>(s)].pin_epoch = pin_ep;
+                lru_touch(L, s);
+                if (!is_async) ++delta.hits;
+            } else {
+                sc.miss_blks.push_back(b);
+                if (!is_async) ++delta.misses;
+            }
+        }
+
+        if (sc.miss_blks.empty()) return 0;
+        if (unique_cnt > L.hot_blocks) return -2;
+
+        struct PoolActiveGuard {
+            ThreadPool * p;
+            explicit PoolActiveGuard(ThreadPool * tp) : p(tp) { if (p) p->begin_active(); }
+            ~PoolActiveGuard() { if (p) p->end_active(); }
+        };
+        const int32_t saved_init_slot = L.next_init_slot;
+        const int32_t saved_live      = L.live_slots;
+        bool phase_ab_committed = false;
+        struct FreshRollbackGuard {
+            Layer & L;
+            std::vector<AssignedMiss> & ams;
+            int32_t saved_init;
+            int32_t saved_live;
+            bool & committed;
+            ~FreshRollbackGuard() {
+                if (!committed) {
+                    L.next_init_slot = saved_init;
+                    L.live_slots     = saved_live;
+                    for (const auto & am : ams) {
+                        if (am.was_fresh == 2u && am.slot >= 0) {
+                            L.free_slots.push_back(am.slot);
+                        }
+                    }
+                }
+            }
+        } fresh_rb{L, sc.assigned_misses, saved_init_slot, saved_live, phase_ab_committed};
+
+        sc.assigned_misses.clear();
+        sc.evict_jobs.clear();
+        uint64_t clean_evicts = 0;
+        for (int b : sc.miss_blks) {
+            AssignedMiss am{};
+            am.new_blk = b;
+            if (!L.free_slots.empty()) {
+                am.slot      = L.free_slots.back();
+                L.free_slots.pop_back();
+                ++L.live_slots;
+                am.old_blk   = -1;
+                am.was_dirty = 0u;
+                am.was_fresh = 2u;
+                slots_[static_cast<size_t>(am.slot)].pin_epoch = pin_ep;
+            } else if (L.next_init_slot < L.init_slot_end) {
+                am.slot      = L.next_init_slot++;
+                ++L.live_slots;
+                am.old_blk   = -1;
+                am.was_dirty = 0u;
+                am.was_fresh = 1u;
+                slots_[static_cast<size_t>(am.slot)].pin_epoch = pin_ep;
+            } else {
+                const int32_t vic = pick_lru_victim(L, pin_ep);
+                if (vic < 0) return -3;
+                auto & sm    = slots_[static_cast<size_t>(vic)];
+                am.slot      = vic;
+                am.old_blk   = sm.blk_id;
+                am.was_dirty = sm.dirty;
+                am.was_fresh = 0u;
+                sm.pin_epoch = pin_ep;
+                if (am.old_blk >= 0) {
+                    if (am.was_dirty) {
+                        sc.evict_jobs.push_back(IoJob{am.old_blk, vic, file_offset(kvi, am.old_blk)});
+                    } else {
+                        ++clean_evicts;
+                    }
+                }
+            }
+            sc.assigned_misses.push_back(am);
+        }
+
+        // Phase B: flush dirty evicted victims BEFORE overwriting their slot buffers.
+        if (!sc.evict_jobs.empty()) {
+            if (!is_async) {
+                try { ensure_spill_fd(); } catch (...) { return EIO; }
+            }
+            if (spill_fd_ < 0) return EBADF;
+            const int n_ev = static_cast<int>(sc.evict_jobs.size());
+            int wr_err = 0;
+            if (pool != nullptr && n_ev >= 2 && pool->n_threads() > 1) {
+                std::atomic<int> io_err{0};
+                {
+                    PoolActiveGuard guard(pool);
+                    pool->parallel_dynamic(n_ev, [&](int j0, int j1) {
+                        for (int j = j0; j < j1; ++j) {
+                            const auto & job = sc.evict_jobs[static_cast<size_t>(j)];
+                            const int err = pwrite_exact_noexcept(spill_fd_, slot_data(kvi, job.slot),
+                                                                  block_stride_bytes_, job.off);
+                            if (err != 0) {
+                                int expected = 0;
+                                io_err.compare_exchange_strong(expected, err, std::memory_order_relaxed);
+                            } else {
+                                fadvise_dontneed(job.off, block_stride_bytes_);
+                            }
+                        }
+                    });
+                }
+                wr_err = io_err.load(std::memory_order_relaxed);
+            } else {
+                for (int j = 0; j < n_ev; ++j) {
+                    const auto & job = sc.evict_jobs[static_cast<size_t>(j)];
+                    const int err = pwrite_exact_noexcept(spill_fd_, slot_data(kvi, job.slot),
+                                                          block_stride_bytes_, job.off);
+                    if (err != 0) { wr_err = err; break; }
+                    fadvise_dontneed(job.off, block_stride_bytes_);
+                }
+            }
+            if (wr_err != 0) return wr_err;
+            for (const auto & job : sc.evict_jobs) {
+                if (L.blk_on_disk[static_cast<size_t>(job.blk_id)] == 0u) {
+                    L.blk_on_disk[static_cast<size_t>(job.blk_id)] = 1u;
+                    ++delta.on_disk_added;
+                }
+            }
+            delta.evicts_written += static_cast<uint64_t>(n_ev);
+            delta.pwrite_bytes   += static_cast<uint64_t>(n_ev) * block_stride_bytes_;
+        }
+        phase_ab_committed = true;
+        for (const auto & am : sc.assigned_misses) {
+            if (am.was_fresh != 0u && slot_touched_[static_cast<size_t>(am.slot)] == 0u) {
+                slot_touched_[static_cast<size_t>(am.slot)] = 1u;
+                ++delta.high_water_added;
+            }
+        }
+        delta.evicts_clean += clean_evicts;
+
+        // Phase C (prepare): detach evicted blocks & collect cold read jobs.
+        for (const auto & am : sc.assigned_misses) {
+            if (am.old_blk >= 0) {
+                L.blk_to_slot[static_cast<size_t>(am.old_blk)] = -1;
+            }
+            auto & sm    = slots_[static_cast<size_t>(am.slot)];
+            sm.blk_id    = -1;
+            sm.dirty     = 0u;
+            sm.pin_epoch = pin_ep;
+            if (am.was_fresh != 0u) lru_link_front(L, am.slot);
+        }
+        sc.read_jobs.clear();
+        for (const auto & am : sc.assigned_misses) {
+            if (L.blk_on_disk[static_cast<size_t>(am.new_blk)] != 0u) {
+                sc.read_jobs.push_back(IoJob{am.new_blk, am.slot, file_offset(kvi, am.new_blk)});
+            }
+        }
+
+        // Phase D: load all cold on-disk blocks via ::pread() + POSIX_FADV_DONTNEED.
+        if (!sc.read_jobs.empty()) {
+            const int n_rd = static_cast<int>(sc.read_jobs.size());
+            int read_err = 0;
+            if (pool != nullptr && n_rd >= 2 && pool->n_threads() > 1) {
+                std::atomic<int> io_err{0};
+                {
+                    PoolActiveGuard guard(pool);
+                    pool->parallel_dynamic(n_rd, [&](int j0, int j1) {
+                        for (int j = j0; j < j1; ++j) {
+                            const auto & job = sc.read_jobs[static_cast<size_t>(j)];
+                            const int err = pread_exact_noexcept(spill_fd_, slot_data(kvi, job.slot),
+                                                                 block_stride_bytes_, job.off);
+                            if (err != 0) {
+                                int expected = 0;
+                                io_err.compare_exchange_strong(expected, err, std::memory_order_relaxed);
+                            } else {
+                                fadvise_dontneed(job.off, block_stride_bytes_);
+                            }
+                        }
+                    });
+                }
+                read_err = io_err.load(std::memory_order_relaxed);
+            } else {
+                for (int j = 0; j < n_rd; ++j) {
+                    const auto & job = sc.read_jobs[static_cast<size_t>(j)];
+                    const int err = pread_exact_noexcept(spill_fd_, slot_data(kvi, job.slot),
+                                                         block_stride_bytes_, job.off);
+                    if (err != 0) { read_err = err; break; }
+                    fadvise_dontneed(job.off, block_stride_bytes_);
+                }
+            }
+            if (read_err != 0) {
+                for (const auto & am : sc.assigned_misses) {
+                    auto & sm    = slots_[static_cast<size_t>(am.slot)];
+                    sm.blk_id    = -1;
+                    sm.dirty     = 0u;
+                    sm.pin_epoch = 0u;
+                    lru_move_tail(L, am.slot);
+                }
+                return read_err;
+            }
+            const uint64_t rbytes = static_cast<uint64_t>(n_rd) * block_stride_bytes_;
+            delta.cold_reads  += static_cast<uint64_t>(n_rd);
+            delta.pread_bytes += rbytes;
+            if (is_async) delta.async_pread_bytes += rbytes;
+        }
+
+        // Phase E (commit): bind new block metadata strictly AFTER Phase D succeeded!
+        for (const auto & am : sc.assigned_misses) {
+            if (L.blk_on_disk[static_cast<size_t>(am.new_blk)] == 0u) {
+                std::memset(slot_data(kvi, am.slot), 0, block_stride_bytes_);
+            }
+            L.blk_to_slot[static_cast<size_t>(am.new_blk)] = am.slot;
+            auto & sm    = slots_[static_cast<size_t>(am.slot)];
+            sm.blk_id    = am.new_blk;
+            sm.dirty     = 0u;
+            sm.pin_epoch = pin_ep;
+            lru_touch(L, am.slot);
+        }
+        return 0;
+    }
+
+    uint8_t * slot_data(int /*kvi*/, int32_t slot) noexcept {
+        return arena_ + static_cast<size_t>(slot) * block_stride_bytes_;
+    }
+
+    const uint8_t * slot_data_const(int /*kvi*/, int32_t slot) const noexcept {
+        return arena_ + static_cast<size_t>(slot) * block_stride_bytes_;
     }
 
     off_t file_offset(int kvi, int32_t blk_id) const noexcept {
@@ -1163,43 +1821,37 @@ private:
         return false;
     }
 
-    static uint32_t next_pin_epoch(Layer & L) noexcept {
+    uint32_t next_pin_epoch(Layer & L) noexcept {
         if (++L.cur_pin_epoch == 0u) {
-            for (auto & sm : L.slots) sm.pin_epoch = 0u;
+            for (int32_t s = L.lru_head; s >= 0; s = slots_[static_cast<size_t>(s)].next) {
+                slots_[static_cast<size_t>(s)].pin_epoch = 0u;
+            }
             L.cur_pin_epoch = 1u;
         }
         return L.cur_pin_epoch;
     }
 
-    uint32_t next_dedup_epoch() noexcept {
-        if (++cur_dedup_epoch_ == 0u) {
-            std::fill(dedup_epoch_.begin(), dedup_epoch_.end(), 0u);
-            cur_dedup_epoch_ = 1u;
-        }
-        return cur_dedup_epoch_;
-    }
-
-    static void lru_link_front(Layer & L, int32_t s) noexcept {
-        auto & sm = L.slots[static_cast<size_t>(s)];
+    void lru_link_front(Layer & L, int32_t s) noexcept {
+        auto & sm = slots_[static_cast<size_t>(s)];
         sm.prev = -1;
         sm.next = L.lru_head;
         if (L.lru_head >= 0) {
-            L.slots[static_cast<size_t>(L.lru_head)].prev = s;
+            slots_[static_cast<size_t>(L.lru_head)].prev = s;
         } else {
             L.lru_tail = s;
         }
         L.lru_head = s;
     }
 
-    static void lru_unlink(Layer & L, int32_t s) noexcept {
-        auto & sm = L.slots[static_cast<size_t>(s)];
+    void lru_unlink(Layer & L, int32_t s) noexcept {
+        auto & sm = slots_[static_cast<size_t>(s)];
         if (sm.prev >= 0) {
-            L.slots[static_cast<size_t>(sm.prev)].next = sm.next;
+            slots_[static_cast<size_t>(sm.prev)].next = sm.next;
         } else if (L.lru_head == s) {
             L.lru_head = sm.next;
         }
         if (sm.next >= 0) {
-            L.slots[static_cast<size_t>(sm.next)].prev = sm.prev;
+            slots_[static_cast<size_t>(sm.next)].prev = sm.prev;
         } else if (L.lru_tail == s) {
             L.lru_tail = sm.prev;
         }
@@ -1207,20 +1859,20 @@ private:
         sm.next = -1;
     }
 
-    static void lru_touch(Layer & L, int32_t s) noexcept {
+    void lru_touch(Layer & L, int32_t s) noexcept {
         if (L.lru_head == s) return;
         lru_unlink(L, s);
         lru_link_front(L, s);
     }
 
-    static void lru_move_tail(Layer & L, int32_t s) noexcept {
+    void lru_move_tail(Layer & L, int32_t s) noexcept {
         if (L.lru_tail == s) return;
         lru_unlink(L, s);
-        auto & sm = L.slots[static_cast<size_t>(s)];
+        auto & sm = slots_[static_cast<size_t>(s)];
         sm.next = -1;
         sm.prev = L.lru_tail;
         if (L.lru_tail >= 0) {
-            L.slots[static_cast<size_t>(L.lru_tail)].next = s;
+            slots_[static_cast<size_t>(L.lru_tail)].next = s;
         } else {
             L.lru_head = s;
         }
@@ -1229,33 +1881,41 @@ private:
 
     int32_t pick_lru_victim(const Layer & L, uint32_t pin_ep) const noexcept {
         // Pass 1: strict protection (skip current pin_ep, sink blocks, and active recent frontier).
-        for (int32_t s = L.lru_tail; s >= 0; s = L.slots[static_cast<size_t>(s)].prev) {
-            const auto & sm = L.slots[static_cast<size_t>(s)];
+        for (int32_t s = L.lru_tail; s >= 0; s = slots_[static_cast<size_t>(s)].prev) {
+            const auto & sm = slots_[static_cast<size_t>(s)];
             if (pin_ep != 0u && sm.pin_epoch == pin_ep) continue;
             if (sm.blk_id >= 0 && is_protected_blk(L, sm.blk_id)) continue;
             return s;
         }
         // Pass 2: fallback if all unpinned slots are sink/recent (e.g. tiny hot pool).
-        for (int32_t s = L.lru_tail; s >= 0; s = L.slots[static_cast<size_t>(s)].prev) {
-            const auto & sm = L.slots[static_cast<size_t>(s)];
+        for (int32_t s = L.lru_tail; s >= 0; s = slots_[static_cast<size_t>(s)].prev) {
+            const auto & sm = slots_[static_cast<size_t>(s)];
             if (pin_ep != 0u && sm.pin_epoch == pin_ep) continue;
             return s;
         }
         return -1;
     }
 
-    int32_t claim_slot_single(int kvi, Layer & L, uint32_t protect_epoch, bool & out_was_fresh) {
-        if (L.next_fresh_slot < hot_blocks_) {
-            out_was_fresh = true;
-            const int32_t s = L.next_fresh_slot++;
+    int32_t claim_slot_single(int kvi, Layer & L, uint32_t protect_epoch, uint8_t & out_fresh_kind) {
+        if (!L.free_slots.empty()) {
+            out_fresh_kind = 2u;
+            const int32_t s = L.free_slots.back();
+            L.free_slots.pop_back();
+            ++L.live_slots;
             return s;
         }
-        out_was_fresh = false;
+        if (L.next_init_slot < L.init_slot_end) {
+            out_fresh_kind = 1u;
+            const int32_t s = L.next_init_slot++;
+            ++L.live_slots;
+            return s;
+        }
+        out_fresh_kind = 0u;
         const int32_t vic = pick_lru_victim(L, protect_epoch);
         if (vic < 0) {
             throw std::runtime_error("MFlashKvStore: no evictable slot available for write");
         }
-        auto & sm = L.slots[static_cast<size_t>(vic)];
+        auto & sm = slots_[static_cast<size_t>(vic)];
         const int32_t old_blk = sm.blk_id;
         if (old_blk >= 0) {
             if (sm.dirty) {
@@ -1443,6 +2103,7 @@ private:
     }
 
     void cleanup() noexcept {
+        stop_async_worker();
         if (arena_ != nullptr && arena_bytes_ > 0) {
             ::munmap(arena_, arena_bytes_);
         }
@@ -1453,15 +2114,18 @@ private:
             spill_fd_ = -1;
         }
         layers_.clear();
-        dedup_epoch_.clear();
-        miss_blks_.clear();
-        assigned_misses_.clear();
-        evict_jobs_.clear();
-        read_jobs_.clear();
+        slots_.clear();
+        slot_touched_.clear();
+        elastic_enabled_ = false;
+        rebalance_step_cnt_ = 0;
+        main_sc_.clear();
+        async_sc_.clear();
+        async_req_blks_.clear();
         tmp_blks_.clear();
         opened_spill_dir_.clear();
         on_disk_blocks_ = 0;
         total_high_water_slots_ = 0;
+        total_hot_blocks_ = 0;
         cached_metadata_bytes_ = 0;
         cached_ram_bytes_.store(0u, std::memory_order_relaxed);
         cached_max_ram_bytes_.store(0u, std::memory_order_relaxed);
@@ -1588,7 +2252,8 @@ public:
     }
 
     // Vectorized partial NeoX RoPE on FP32 vector [0..dh): rotates [0..n_rot), copies [n_rot..dh).
-    inline void rotate_neox_f32(const float * __restrict src, float * __restrict dst,
+    // Supports in-place rotation (src == dst).
+    inline void rotate_neox_f32(const float * src, float * dst,
                                 int dh, const float * __restrict c_tab,
                                 const float * __restrict s_tab) const noexcept {
         const int half = half_;

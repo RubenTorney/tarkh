@@ -824,6 +824,7 @@ int main(int argc, char ** argv) {
     std::string dflash2_path;
     std::string eagle3_path;
     std::string selfspec_lora_path;
+    bool selfspec_loop1 = false;
     float selfspec_tau = 3.0f;
     int selfspec_draft_k = 0;
     std::string draft_tap = "block-input";
@@ -960,9 +961,11 @@ int main(int argc, char ** argv) {
         else if (a == "--verify") verify_tarkh = true;
         else if (a == "--kv-cold-q4") opts.kv_cold_q4 = true;
         else if (a == "--kv-k8v4") opts.kv_k8v4 = true;
+        else if (a == "--kv-k4v4") { opts.kv_k4v4 = true; opts.kv_k8v4 = true; }
         else if (a == "--kv-sparse-k" && i + 1 < argc) { kv_sparse_k = std::atoi(argv[++i]); opts.kv_sparse_k = std::max(0, kv_sparse_k); kv_sparse_k_explicit = true; }
         else if (a == "--kv-binkv") { opts.kv_binkv = true; }
         else if (a == "--kv-binkv-q4") { opts.kv_binkv = true; opts.kv_binkv_q4 = true; }
+        else if (a == "--kv-binkv-adaptive") { opts.kv_binkv = true; opts.kv_binkv_q4 = true; opts.kv_binkv_adaptive = true; }
         else if (a == "--kv-mflash") { opts.kv_mflash = true; opts.kv_mflash_disable = false; }
         else if (a == "--kv-mflash-prerope") { opts.kv_mflash = true; opts.kv_mflash_disable = false; opts.kv_mflash_prerope = true; }
         else if (a == "--no-kv-mflash") { opts.kv_mflash = false; opts.kv_mflash_disable = true; }
@@ -1018,11 +1021,13 @@ int main(int argc, char ** argv) {
         else if (a == "--moe-hot-bias" && i + 1 < argc) opts.moe_hot_bias = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--moe-hot-pin" && i + 1 < argc) { opts.moe_hot_pin = std::atoi(argv[++i]); moe_hot_pin_set = true; }
         else if (a == "--moe-spec-budget" && i + 1 < argc) opts.moe_spec_budget = std::atoi(argv[++i]);
+        else if (a == "--moe-coprune" && i + 1 < argc) opts.moe_coprune_k = std::atoi(argv[++i]);
         else if (a == "--no-tmac") opts.use_tmac = false;
         else if (a == "--profile-detail") opts.profile_detail = true;
         else if (a == "--vk-lock") opts.vk_lock = true;
         else if (a == "--no-vk-lock") opts.vk_lock = false;
         else if (a == "--loop-k-decay") opts.loop_k_decay = true;
+        else if (a == "--loop-prefill-passes" && i + 1 < argc) opts.loop_prefill_passes = std::atoi(argv[++i]);
         else if (a == "--loop-k-sched" && i + 1 < argc) {
             std::stringstream ss(argv[++i]);
             std::string tok;
@@ -1040,6 +1045,7 @@ int main(int argc, char ** argv) {
         else if (a == "--dflash2" && i + 1 < argc) dflash2_path = argv[++i];
         else if (a == "--eagle3" && i + 1 < argc) eagle3_path = argv[++i];
         else if (a == "--selfspec-lora" && i + 1 < argc) selfspec_lora_path = argv[++i];
+        else if (a == "--selfspec-loop1") selfspec_loop1 = true;
         else if (a == "--selfspec-tau" && i + 1 < argc) selfspec_tau = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--selfspec-draft-k" && i + 1 < argc) selfspec_draft_k = std::atoi(argv[++i]);
         else if (a == "--draft-tap" && i + 1 < argc) draft_tap = argv[++i];
@@ -1151,9 +1157,12 @@ int main(int argc, char ** argv) {
             "  --threads N, -t N               Worker threads (default: all fast cores)\n"
             "  --ctx N, -c N                   Context length (default 4096)\n"
             "  --kv-k8v4                       Quantize KV cache to K8V4\n"
+            "  --kv-k4v4                       Quantize KV cache to native K4V4 (Q4_0 K + Q4_0 V, -47%% K BW, 12 KiB/blk)\n"
             "  --kv-sparse-k N                 Sink(32)+Recent(256)+Quest/QSA/BinKV Top-K tokens (e.g. 256; 0=dense)\n"
             "  --kv-binkv                      TARKH-BinKV v2 (Q8xK1: INT8 rotated Q x 1-bit FWHT H-BCQ1 K) exact sparse KV (default K=256)\n"
             "  --kv-binkv-q4                   TARKH-BinKV v2.1 (Q4xK1: 4-bit symmetric rotated Q x 1-bit RHT-FWHT H-BCQ1 K) exact sparse KV (default K=256)\n"
+            "  --kv-binkv-adaptive             Entropy-guided layer-adaptive BinKV-Q4 budget (-31%% attended KV, lower RevKL)\n"
+            "  --moe-coprune K                 Opt-in LuckySpec CoPrune Eq.4 verify pruning (e.g. 6 -> -21%% unique experts, 100%% root)\n"
             "  --kv-mflash                     Enable TARKH-MFlashKV-Edge (16-tok 4K-aligned cold KV + Exact-LRU hot RAM pool; env QUANTA_MFLASH_KV=0|1)\n"
             "  --kv-mflash-prerope             Enable MFlashKV-Edge v3 Pre-RoPE bounded-frame keys (auto >256K; env QUANTA_MFLASH_PREROPE=0|1)\n"
             "  --no-kv-mflash                  Disable automatic TARKH-MFlashKV-Edge\n"
@@ -1693,12 +1702,13 @@ int main(int argc, char ** argv) {
 
                 const auto q4_load_done_tp = Clock::now();
                 std::fprintf(stderr,
-                    "[tarkh-qwen4] ready: ctx=%d | compute=%s | k8v4=%d kv_sparse=%s(%d) paged=%d mflash=%d | kv_ram=%.1f MiB | moe_spec_budget=%d | lora=%d | e3=%d df2=%d mtp=%d | vision=%d | lookup=%d\n",
+                    "[tarkh-qwen4] ready: ctx=%d | compute=%s | k8v4=%d k4v4=%d kv_sparse=%s(%d%s) paged=%d mflash=%d | kv_ram=%.1f MiB | moe_spec_budget=%d coprune=%d | lora=%d | e3=%d df2=%d mtp=%d | vision=%d | lookup=%d\n",
                     eng.max_ctx(), eng.compute_mode_summary().c_str(), eng.kv_k8v4_enabled() ? 1 : 0,
+                    opts.kv_k4v4 ? 1 : 0,
                     format_kv_sparse_tag(eng.kv_binkv_enabled(), eng.kv_binkv_q4_enabled(), eng.kv_sparse_k(), "QSA"),
-                    eng.kv_sparse_k(),
+                    eng.kv_sparse_k(), opts.kv_binkv_adaptive ? ",adap" : "",
                     eng.paged_kv_enabled() ? 1 : 0, eng.mflash_kv_enabled() ? 1 : 0, eng.kv_ram_bytes() / 1048576.0,
-                    opts.moe_spec_budget, eng.dense_lora_count(), e3.loaded() ? 1 : 0, df2.loaded() ? 1 : 0, mtp.loaded() ? 1 : 0, srv_vision.loaded() ? 1 : 0, opts.lookup_max_t);
+                    opts.moe_spec_budget, opts.moe_coprune_k, eng.dense_lora_count(), e3.loaded() ? 1 : 0, df2.loaded() ? 1 : 0, mtp.loaded() ? 1 : 0, srv_vision.loaded() ? 1 : 0, opts.lookup_max_t);
 
                 qc::KvTelemetryInfo kv_tel;
                 kv_tel.max_safe_ram_ctx = safe_ram_ctx;
@@ -1908,6 +1918,8 @@ int main(int argc, char ** argv) {
                             disk_exact_logits = dres.exact_logits_restored;
                         }
                     }
+                    qc::PowerGovernor gov(opts.cpu_duty_pct, opts.thermal_cap_c, &pool, -1, opts.power_mode);
+                    if (gov.enabled()) eng.set_prefill_pace(&qc::PowerGovernor::prefill_pace_cb, &gov);
                     const int pp_eval_n = P - static_cast<int>(disk_restored_n);
                     if (pp_eval_n > 0) {
                         const int32_t * pp_ptr = ids.data() + disk_restored_n;
@@ -1924,6 +1936,7 @@ int main(int argc, char ** argv) {
                         eng.prefill(ids, mtp.loaded());
                         disk_restored_n = 0;
                     }
+                    eng.set_prefill_pace(nullptr, nullptr);
                     if (r == 0 && !kv_cache_dir.empty() && bench_kv_pos == 0 &&
                         ids.size() >= qc::kv_disk_min_tokens() && disk_restored_n < ids.size()) {
                         const auto sres = eng.save_kv_disk_cache(kv_cache_dir, ids, 0ULL);
@@ -1953,7 +1966,6 @@ int main(int argc, char ** argv) {
                         }
                     };
 
-                    qc::PowerGovernor gov(opts.cpu_duty_pct, opts.thermal_cap_c, &pool, -1, opts.power_mode);
                     const auto g0 = Clock::now();
 
                     if (!is_eos_tok(next)) {
@@ -3080,12 +3092,14 @@ int main(int argc, char ** argv) {
                 qc::MiniCpm5Options mopts;
                 mopts.max_ctx = opts.max_ctx;
                 mopts.kv_k8v4 = opts.kv_k8v4;
+                mopts.kv_k4v4 = opts.kv_k4v4;
                 mopts.kv_spill_dir = opts.kv_spill_dir;
                 mopts.kv_ram_hot_tokens = opts.kv_ram_hot_tokens;
                 mopts.kv_cold_q4 = opts.kv_cold_q4;
                 mopts.kv_sparse_k = opts.kv_sparse_k;
                 mopts.kv_binkv = opts.kv_binkv;
                 mopts.kv_binkv_q4 = opts.kv_binkv_q4;
+                mopts.kv_binkv_adaptive = opts.kv_binkv_adaptive;
                 mopts.kv_mflash = opts.kv_mflash;
                 mopts.kv_mflash_disable = opts.kv_mflash_disable;
                 mopts.kv_mflash_hot_blocks = opts.kv_mflash_hot_blocks;
@@ -3096,6 +3110,7 @@ int main(int argc, char ** argv) {
                 mopts.moe_top_p = opts.moe_top_p;
                 mopts.moe_k_min = opts.moe_k_min;
                 mopts.moe_spec_budget = opts.moe_spec_budget;
+                mopts.moe_coprune_k = opts.moe_coprune_k;
                 mopts.profile = opts.profile_detail;
                 mopts.compute_mode = opts.compute_mode;
                 mopts.vk_fp32 = opts.vk_fp32;
@@ -3456,9 +3471,11 @@ int main(int argc, char ** argv) {
                     }
                     uint64_t mem_tot_mib = 0, mem_avail_mib = 0;
                     qc::read_meminfo_mib(mem_tot_mib, mem_avail_mib);
+                    qc::PowerGovernor gov(opts.cpu_duty_pct, opts.thermal_cap_c, &pool, -1, opts.power_mode);
                     const size_t pref_ch = resolve_cli_prefill_chunk(
                         /*is_tarkh=*/true, /*is_qwen4=*/false, /*is_minicpm5=*/true, /*is_inkling2=*/false, mem_avail_mib);
                     for (size_t i = cpm_disk_restored_n; i < ids.size(); ) {
+                        const auto chunk_t0 = Clock::now();
                         const int ch = static_cast<int>(std::min<size_t>(pref_ch, ids.size() - i));
                         const bool last = (i + ch == ids.size());
                         cpm.step_batch(ids.data() + i, ch, last ? (ch - 1) : ch);
@@ -3471,6 +3488,11 @@ int main(int argc, char ** argv) {
                                                             static_cast<int>(ids.size()));
                         }
                         i += ch;
+                        if (!last && gov.enabled()) {
+                            const int64_t ch_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                                Clock::now() - chunk_t0).count();
+                            gov.pace_prefill_chunk(ch_us);
+                        }
                     }
                     if (r == 0 && !kv_cache_dir.empty() &&
                         ids.size() >= qc::kv_disk_min_tokens() && cpm_disk_restored_n < ids.size()) {
@@ -3496,7 +3518,6 @@ int main(int argc, char ** argv) {
                         !(cpm_sa_env && (std::strcmp(cpm_sa_env, "0") == 0 || std::strcmp(cpm_sa_env, "off") == 0));
                     qc::Eagle3AdaptiveCtrl cpm_e3_ctrl {};
                     cpm_e3_ctrl.reset(cpm_e3_adapt_on);
-                    qc::PowerGovernor gov(opts.cpu_duty_pct, opts.thermal_cap_c, &pool, -1, opts.power_mode);
                     auto emit = [&](int32_t tok) {
                         ++n_gen;
                         if (r == 0 && cpm.has_tokenizer()) {
@@ -3947,6 +3968,16 @@ int main(int argc, char ** argv) {
                                      eng.selfspec_lora().header().n_layers, eng.selfspec_lora().header().rank,
                                      selfspec_tau, selfspec_draft_k);
                     }
+                } else if (selfspec_loop1 || (std::getenv("QUANTA_INKLING_LOOP1_SPEC") && std::getenv("QUANTA_INKLING_LOOP1_SPEC")[0] == '1')) {
+                    if (eng.enable_zero_lora_selfspec(selfspec_draft_k)) {
+                        std::fprintf(stderr, "[tarkh-inkling2] enabled Training-Free Zero-LoRA Loop-1 Self-Spec (24L draft -> 48L lossless verify, tau=%.2f, draft_k=%d, draft_hot_head=%zu)\n",
+                                     selfspec_tau, selfspec_draft_k, eng.draft_hot_head_vocab());
+                    }
+                }
+                if (opts.loop_prefill_passes == 1 || opts.loop_prefill_passes == 2) {
+                    std::fprintf(stderr, "[tarkh-inkling2] LoopFill %d-pass bulk prefill enabled (sink=64 + recent=128 at 3 passes; bulk at %d pass%s)\n",
+                                 opts.loop_prefill_passes, opts.loop_prefill_passes,
+                                 opts.loop_prefill_passes == 1 ? "" : "es");
                 }
                 qc::Eagle3Drafter eagle;
                 qc::Qwen4Dflash2Drafter ink_df2;
@@ -4131,12 +4162,15 @@ int main(int argc, char ** argv) {
                                      bench_kv_pos, eng.kv_ram_bytes() / 1048576.0);
                     }
                     int n_gen = 0, total_drafted = 0, total_accepted = 0, verify_steps = 0, plain_steps = 0, sam_rds = 0;
-                    double draft_ms = 0.0, feed_ms = 0.0, verify_ms = 0.0, peak_rd_tps = 0.0;
+                    double draft_ms = 0.0, feed_ms = 0.0, prefill_df2_ms = 0.0, verify_ms = 0.0, peak_rd_tps = 0.0;
                     BenchThermalProbe therm;
                     therm.begin(bench_report);
                     const long flt0 = read_majflt();
+                    qc::PowerGovernor gov(opts.cpu_duty_pct, opts.thermal_cap_c, &pool, -1, opts.power_mode);
+                    if (gov.enabled()) eng.set_prefill_pace(&qc::PowerGovernor::prefill_pace_cb, &gov);
                     const auto p0 = Clock::now();
                     eng.prefill(ids);
+                    eng.set_prefill_pace(nullptr, nullptr);
                     const auto p1 = Clock::now();
                     therm.sample();
                     const long flt1 = read_majflt();
@@ -4145,7 +4179,7 @@ int main(int argc, char ** argv) {
                         const auto tf0 = Clock::now();
                         ink_df2.update_context(eng.batch_taps().data(), static_cast<int>(ids.size()), 0);
                         ink_df2.sync_context_vocab(ids.data(), static_cast<int>(ids.size()));
-                        feed_ms += std::chrono::duration<double, std::milli>(Clock::now() - tf0).count();
+                        prefill_df2_ms = std::chrono::duration<double, std::milli>(Clock::now() - tf0).count();
                     }
                     int32_t next = argmax_v(eng.logits());
                     std::vector<float> cur_hidden = eng.last_hidden();
@@ -4160,7 +4194,6 @@ int main(int argc, char ** argv) {
                         if (!h.empty() && qc::prompt_lookup_is_structured_piece(eng.tokenizer().decode_piece(h.back()))) return true;
                         return false;
                     };
-                    qc::PowerGovernor gov(opts.cpu_duty_pct, opts.thermal_cap_c, &pool, -1, opts.power_mode);
                     auto emit = [&](int32_t tok) {
                         ++n_gen;
                         if (r == 0 && eng.has_tokenizer()) {
@@ -4352,8 +4385,8 @@ int main(int argc, char ** argv) {
                     const double tg_tps = (gen_steps > 0) ? (gen_steps / std::max(1e-6, tg_ms * 1e-3)) : 0.0;
                     const char * tag = ink_df2.loaded() ? (sam_rds > 0 ? "+DF2+SAM" : "+DF2") : (eagle.loaded() ? "+E3" : "");
                     std::fprintf(stderr,
-                        "\n[tarkh-inkling2%s] run %d/%d: pp=%.2f tok/s (%zu tok, %.1f ms, majflt=%ld) | tg=%.2f tok/s (peak=%.2f, %d tok, %.1f ms, majflt=%ld) | acc=%d/%d (%.1f%%) mean_len=%.2f (draft=%.1fms feed=%.1fms ver=%.1fms/rd) | kv=%.1f MiB%s\n",
-                        tag, r + 1, n_reps, pp_tps, ids.size(), pp_ms, flt1 - flt0,
+                        "\n[tarkh-inkling2%s] run %d/%d: pp=%.2f tok/s (%zu tok, %.1f ms, df2_ctx=%.1fms, majflt=%ld) | tg=%.2f tok/s (peak=%.2f, %d tok, %.1f ms, majflt=%ld) | acc=%d/%d (%.1f%%) mean_len=%.2f (draft=%.1fms feed=%.1fms ver=%.1fms/rd) | kv=%.1f MiB%s\n",
+                        tag, r + 1, n_reps, pp_tps, ids.size(), pp_ms, prefill_df2_ms, flt1 - flt0,
                         tg_tps, peak_rd_tps, n_gen, tg_ms, flt2 - flt1, total_accepted, total_drafted,
                         100.0 * total_accepted / std::max(1, total_drafted),
                         static_cast<double>(std::max(1, gen_steps)) / std::max(1, verify_steps + plain_steps),

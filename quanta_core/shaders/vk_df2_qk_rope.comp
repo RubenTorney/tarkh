@@ -37,11 +37,17 @@ layout(push_constant) uniform PC {
     uint     NKV;
     uint     pos0;        // mode 0: anchor_pos; mode 1: base pos0; mode 2: trunc_pos
     uint     mode;        // 0=blk_qk_rope, 1=ctx_kv_ring, 2=ring_reset_trunc
-    uint     flags;       // mode 1 bit0: write ring_pos; mode 2 bit0: full reset
+    uint     flags;       // mode 1 bit0: write ring_pos, bit1: disable Sink-Preserving Ring; mode 2 bit0: full reset
     uint     kRing;       // 2064
     float    eps;
 } pc;
 uint64_t pc_u64(uvec2 v) { return uint64_t(v.x) | (uint64_t(v.y) << 32); }
+
+uint sink_ring_slot(uint pos, uint kRing) {
+    const uint kSink = 32u;
+    if (kRing <= kSink || pos < kSink) return pos % kRing;
+    return kSink + ((pos - kSink) % (kRing - kSink));
+}
 
 
 shared float s_x[128];
@@ -112,7 +118,7 @@ void main() {
 
     const int pos = (pc_u64(pc.pos_arr_ptr) != 0ul) ? IntPtr(pc.pos_arr_ptr).v[r] : int(pc.pos0 + r);
     if (pos < 0) return;
-    const uint slot = uint(pos) % pc.kRing;
+    const uint slot = ((pc.flags & 2u) != 0u) ? (uint(pos) % pc.kRing) : sink_ring_slot(uint(pos), pc.kRing);
     const uint kv_off = (r * pc.NKV + h) * 128u;
 
     const float x = FloatPtr(pc.q_ptr).v[kv_off + tid];

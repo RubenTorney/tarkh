@@ -2279,6 +2279,15 @@ int main() {
         assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 5, 95.0, 18.0, false) < 75);   // max 90 C meltdown ceiling
         assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 4, 70.0, 28.0, true) < 95);    // on-battery wattage trim
 
+        // ARM64 SBC / Raspberry Pi 5 Auto-Cooling Governor math (6=eco, 7=balanced, 8=max)
+        assert(qc::PowerGovernor::compute_adaptive_sbc_duty_pct(100, 7, 65.0) == 100); // cool Pi 5 = 0 sleep
+        assert(qc::PowerGovernor::compute_adaptive_sbc_duty_pct(100, 7, 75.5) == 100); // right at soft knee = 0 sleep
+        assert(qc::PowerGovernor::compute_adaptive_sbc_duty_pct(100, 7, 77.5) < 90);   // warm -> smooth breather
+        assert(qc::PowerGovernor::compute_adaptive_sbc_duty_pct(100, 7, 79.1) <= 60);  // hard guard before 80 C cliff
+        assert(qc::PowerGovernor::compute_adaptive_sbc_duty_pct(100, 6, 70.0) < 90);   // SBC Eco triggers earlier
+        assert(qc::PowerGovernor::compute_adaptive_sbc_duty_pct(100, 8, 76.0) == 100); // SBC Max full burst up to 77.5 C
+        assert(qc::PowerGovernor::compute_adaptive_sbc_duty_pct(100, 8, 79.6) <= 60);  // SBC Max still guards 80 C cliff
+
         // Disabled governor on desktop workstation: 0 sleep (explicit adaptive_mode=0 for deterministic desktop check)
         qc::PowerGovernor gov_off(100, 0.0f, &pool, 0);
         assert(!gov_off.enabled());

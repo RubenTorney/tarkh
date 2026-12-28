@@ -1186,12 +1186,14 @@ struct PackedRowView {
 struct QuantInputA8 {
     std::vector<int8_t> q;       // length K (padded to multiple of 16 or 64)
     std::vector<int8_t> q_tvq2d; // length K (padded to multiple of 64) when has_tvq2d == true
+    std::vector<int8_t> q_tvq4d; // length K (padded to multiple of 64, 4-lane planar) when has_tvq4d == true
     std::vector<uint8_t> hbcq_lo;     // length (K/4)*16 when has_hbcq == true
     std::vector<int8_t>  hbcq_hi;     // length (K/4)*16 when has_hbcq == true
     std::vector<int32_t> hbcq_sum_xg; // length K/128 when has_hbcq == true
     const void * perm_ptr = nullptr;
     bool perm_is_u16 = false;
     bool has_tvq2d = false;
+    bool has_tvq4d = false;
     bool has_hbcq = false;
     float scale = 0.0f;
     int32_t sum_a = 0;

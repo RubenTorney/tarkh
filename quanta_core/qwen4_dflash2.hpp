@@ -60,10 +60,23 @@ struct SpecDraftDist {
 class Qwen4Dflash2Drafter {
 public:
     static constexpr int kRing = 2064;
+    static constexpr int kSink = 32;                    // Tarkh v2.5: permanent BOS + system attention sinks
+    static constexpr int kRecentRing = kRing - kSink;   // 2032 rolling recent slots [32..2063]
     static constexpr int kMaxRows = 16;
     static constexpr int kMaxDrafts = 15;
     static constexpr int kTopK = 16;
     static constexpr int kMaxDynVocab = 1024;
+
+    static inline bool use_sink_ring() noexcept {
+        static const bool en = !(std::getenv("TARKH_DF2_NO_SINK_RING") != nullptr &&
+                                 std::getenv("TARKH_DF2_NO_SINK_RING")[0] == '1');
+        return en;
+    }
+
+    static inline int ring_slot_for_pos(int p) noexcept {
+        if (!use_sink_ring()) return p % kRing;
+        return (p < kSink) ? p : (kSink + ((p - kSink) % kRecentRing));
+    }
 
     ~Qwen4Dflash2Drafter() { unload(); }
 
@@ -991,6 +1004,8 @@ public:
     }
 
     // Feed target model tap rows [n_rows][n_taps * H] at positions [pos0 .. pos0 + n_rows - 1] into the L-layer KV ring!
+    // Tarkh v2.5: Sink-Preserving Ring pins permanent BOS/system sinks [0..kSink-1] so >2K prompts
+    // never evict attention sinks or collapse DFlash2 acceptance!
     void update_context(const float * taps, int n_rows, int pos0) {
         if (!loaded_ || n_rows <= 0) return;
         if (vk_df2_.ready()) {
@@ -1000,65 +1015,93 @@ public:
         }
         const int tap_k = static_cast<int>(taps_.size()) * H_;
         const int kv_dim = NKV_ * HD_;
-        // Skip rows older than sliding window when prefilling very long prompts
-        int start = 0;
-        if (n_rows > window_) start = n_rows - window_;
+        const bool sink_on = use_sink_ring();
+        const int recent_win = sink_on ? std::max(1, window_ - kSink) : window_;
 
-        pool_->adapt_for_batch(std::max(2, n_rows - start));
-        pool_->begin_active();
-        for (int off = start; off < n_rows; off += 32) {
-            const int B = std::min(32, n_rows - off);
-            const float * src = taps + static_cast<size_t>(off) * tap_k;
-
-            // 1. fc.weight [2048 x 10240] @ taps[B] -> ctx_fcy_[B][2048]
-            quant_prepare_pre32(src, tap_k, tap_k, B);
-            for (int r = 0; r < B; ++r) y_ptrs_[r] = ctx_fcy_.data() + static_cast<size_t>(r) * H_;
-            pool_->parallel_steal(H_, 64, [&](int r0, int r1) {
-                mv_q40_batch(p_fc_, r0, r1, B, y_ptrs_.data());
-            });
-
-            // 2. hidden_norm -> quantize ONCE for all 5 layers' k_proj + v_proj!
-            for (int r = 0; r < B; ++r) {
-                float * row = ctx_fcy_.data() + static_cast<size_t>(r) * H_;
-                rmsnorm_1d(row, hidden_norm_, row, H_, eps_);
-            }
-            quant_prepare_pre32(ctx_fcy_.data(), H_, H_, B);
-
-            // Precompute cos/sin for all B context positions
-            alignas(64) float ct[32][64], st[32][64];
-            for (int r = 0; r < B; ++r) {
-                const int p = pos0 + off + r;
-                compute_rope_cs(p, ct[r], st[r]);
-            }
-
-            // 3. Per-layer fused k_proj + v_proj -> k_norm + NeoX RoPE -> sliding ring write
-            for (int r = 0; r < B; ++r) {
-                y_ptrs_[r]  = ctx_kc_.data() + static_cast<size_t>(r) * kv_dim;
-                y2_ptrs_[r] = ctx_vc_.data() + static_cast<size_t>(r) * kv_dim;
-            }
-            for (int l = 0; l < L_; ++l) {
-                const auto & ly = layers_[l];
-                pool_->parallel_steal(2 * kv_dim, 32, [&](int r0, int r1) {
-                    if (r0 < kv_dim) mv_q40_batch(ly.wk, r0, std::min(r1, kv_dim), B, y_ptrs_.data());
-                    if (r1 > kv_dim) mv_q40_batch(ly.wv, std::max(0, r0 - kv_dim), r1 - kv_dim, B, y2_ptrs_.data());
-                });
-                for (int r = 0; r < B; ++r) {
-                    const int p = pos0 + off + r;
-                    const int slot = p % kRing;
-                    for (int h = 0; h < NKV_; ++h) {
-                        float * kh = ctx_kc_.data() + (static_cast<size_t>(r) * NKV_ + h) * HD_;
-                        const float * vh = ctx_vc_.data() + (static_cast<size_t>(r) * NKV_ + h) * HD_;
-                        rmsnorm_1d(kh, ly.k_norm, kh, HD_, eps_);
-                        apply_rope_neox(kh, ct[r], st[r], HD_);
-                        RingElem * kdst = kring_[l].data() + (static_cast<size_t>(h) * kRing + slot) * HD_;
-                        RingElem * vdst = vring_[l].data() + (static_cast<size_t>(h) * kRing + slot) * HD_;
-                        store_ring_vec(kdst, kh, HD_);
-                        store_ring_vec(vdst, vh, HD_);
-                    }
-                    if (l == L_ - 1) ring_pos_[slot] = p;
+        // Build 1 or 2 contiguous ranges: optional permanent sinks [0..kSink) + recent tail within window_
+        int seg_beg[2], seg_end[2];
+        int n_seg = 0;
+        if (n_rows > window_) {
+            int tail_start = n_rows - recent_win;
+            if (sink_on && pos0 < kSink) {
+                const int s_end = std::min(n_rows, kSink - pos0);
+                if (s_end > 0) {
+                    seg_beg[n_seg] = 0;
+                    seg_end[n_seg] = s_end;
+                    ++n_seg;
+                    tail_start = std::max(s_end, tail_start);
                 }
             }
-            ring_hi_ = std::max(ring_hi_, pos0 + off + B);
+            if (tail_start < n_rows) {
+                seg_beg[n_seg] = tail_start;
+                seg_end[n_seg] = n_rows;
+                ++n_seg;
+            }
+        } else {
+            seg_beg[0] = 0;
+            seg_end[0] = n_rows;
+            n_seg = 1;
+        }
+
+        int total_rows = 0;
+        for (int s = 0; s < n_seg; ++s) total_rows += (seg_end[s] - seg_beg[s]);
+        pool_->adapt_for_batch(std::max(2, total_rows));
+        pool_->begin_active();
+        for (int s = 0; s < n_seg; ++s) {
+            for (int off = seg_beg[s]; off < seg_end[s]; off += 32) {
+                const int B = std::min(32, seg_end[s] - off);
+                const float * src = taps + static_cast<size_t>(off) * tap_k;
+
+                // 1. fc.weight [2048 x 10240] @ taps[B] -> ctx_fcy_[B][2048]
+                quant_prepare_pre32(src, tap_k, tap_k, B);
+                for (int r = 0; r < B; ++r) y_ptrs_[r] = ctx_fcy_.data() + static_cast<size_t>(r) * H_;
+                pool_->parallel_steal(H_, 64, [&](int r0, int r1) {
+                    mv_q40_batch(p_fc_, r0, r1, B, y_ptrs_.data());
+                });
+
+                // 2. hidden_norm -> quantize ONCE for all 5 layers' k_proj + v_proj!
+                for (int r = 0; r < B; ++r) {
+                    float * row = ctx_fcy_.data() + static_cast<size_t>(r) * H_;
+                    rmsnorm_1d(row, hidden_norm_, row, H_, eps_);
+                }
+                quant_prepare_pre32(ctx_fcy_.data(), H_, H_, B);
+
+                // Precompute cos/sin for all B context positions
+                alignas(64) float ct[32][64], st[32][64];
+                for (int r = 0; r < B; ++r) {
+                    const int p = pos0 + off + r;
+                    compute_rope_cs(p, ct[r], st[r]);
+                }
+
+                // 3. Per-layer fused k_proj + v_proj -> k_norm + NeoX RoPE -> sink-preserving ring write
+                for (int r = 0; r < B; ++r) {
+                    y_ptrs_[r]  = ctx_kc_.data() + static_cast<size_t>(r) * kv_dim;
+                    y2_ptrs_[r] = ctx_vc_.data() + static_cast<size_t>(r) * kv_dim;
+                }
+                for (int l = 0; l < L_; ++l) {
+                    const auto & ly = layers_[l];
+                    pool_->parallel_steal(2 * kv_dim, 32, [&](int r0, int r1) {
+                        if (r0 < kv_dim) mv_q40_batch(ly.wk, r0, std::min(r1, kv_dim), B, y_ptrs_.data());
+                        if (r1 > kv_dim) mv_q40_batch(ly.wv, std::max(0, r0 - kv_dim), r1 - kv_dim, B, y2_ptrs_.data());
+                    });
+                    for (int r = 0; r < B; ++r) {
+                        const int p = pos0 + off + r;
+                        const int slot = ring_slot_for_pos(p);
+                        for (int h = 0; h < NKV_; ++h) {
+                            float * kh = ctx_kc_.data() + (static_cast<size_t>(r) * NKV_ + h) * HD_;
+                            const float * vh = ctx_vc_.data() + (static_cast<size_t>(r) * NKV_ + h) * HD_;
+                            rmsnorm_1d(kh, ly.k_norm, kh, HD_, eps_);
+                            apply_rope_neox(kh, ct[r], st[r], HD_);
+                            RingElem * kdst = kring_[l].data() + (static_cast<size_t>(h) * kRing + slot) * HD_;
+                            RingElem * vdst = vring_[l].data() + (static_cast<size_t>(h) * kRing + slot) * HD_;
+                            store_ring_vec(kdst, kh, HD_);
+                            store_ring_vec(vdst, vh, HD_);
+                        }
+                        if (l == L_ - 1) ring_pos_[slot] = p;
+                    }
+                }
+                ring_hi_ = std::max(ring_hi_, pos0 + off + B);
+            }
         }
         pool_->end_active();
     }
@@ -2582,8 +2625,13 @@ private:
         const int nh = NH_, nkv = NKV_, hd = HD_;
         const int gqa = nh / nkv;
         const float scale = 1.0f / std::sqrt(static_cast<float>(hd));
-        const int lo = std::max(0, anchor_pos - (window_ - 1));
-        const int nctx = anchor_pos - lo;
+        const bool sink_on = use_sink_ring();
+        const int recent_win = sink_on ? std::max(1, window_ - kSink) : window_;
+        const int n_sink_active = (sink_on && anchor_pos > window_) ? std::min(kSink, anchor_pos) : 0;
+        const int lo = sink_on
+            ? std::max(n_sink_active, anchor_pos - (recent_win - 1))
+            : std::max(0, anchor_pos - (window_ - 1));
+        const int nctx = std::max(0, anchor_pos - lo);
         const RingElem * kr = kring_[l].data();
         const RingElem * vr = vring_[l].data();
 
@@ -2603,14 +2651,12 @@ private:
                 const float * qptrs[kMaxRows];
                 for (int b = 0; b < B; ++b) qptrs[b] = q_buf_.data() + (static_cast<size_t>(b) * nh + h) * hd;
 
-                // 1. Sliding context ring [lo .. anchor_pos - 1]
-                for (int k = 0; k < nctx; ++k) {
-                    const int jpos = lo + k;
-                    const int slot = jpos % kRing;
-                    if (ring_pos_[slot] != jpos) continue;
+                auto attend_ring_pos = [&](int jpos, bool all_visible) {
+                    const int slot = ring_slot_for_pos(jpos);
+                    if (ring_pos_[slot] != jpos) return;
                     const RingElem * kp = kr_h + static_cast<size_t>(slot) * hd;
                     const RingElem * vp = vr_h + static_cast<size_t>(slot) * hd;
-                    if (jpos > anchor_pos + (B - 1) - window_) {
+                    if (all_visible) {
                         float scs[kMaxRows];
                         int b = 0;
                         for (; b + 3 < B; b += 4) {
@@ -2645,7 +2691,7 @@ private:
                         for (; a < na; ++a) accum_ring_f32(acc[ab[a]], vp, aw[a], hd);
                     } else {
                         for (int b = 0; b < B; ++b) {
-                            if (jpos <= anchor_pos + b - window_) continue;
+                            if (jpos <= anchor_pos + b - recent_win) continue;
                             const float sc = dot_ring_f32(kp, qptrs[b], hd) * scale;
                             float w = 0.0f;
                             if (sc > m[b]) {
@@ -2660,6 +2706,17 @@ private:
                             if (w > 0.0f) accum_ring_f32(acc[b], vp, w, hd);
                         }
                     }
+                };
+
+                // 1a. Permanent BOS/system attention sinks [0 .. n_sink_active - 1] (always visible to all B rows!)
+                for (int jpos = 0; jpos < n_sink_active; ++jpos) {
+                    attend_ring_pos(jpos, /*all_visible=*/true);
+                }
+
+                // 1b. Sliding recent context ring [lo .. anchor_pos - 1]
+                for (int k = 0; k < nctx; ++k) {
+                    const int jpos = lo + k;
+                    attend_ring_pos(jpos, jpos > anchor_pos + (B - 1) - recent_win);
                 }
 
                 // 2. Bidirectional block keys [0 .. B-1]
