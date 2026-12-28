@@ -32,6 +32,10 @@
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20DL-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ ダウンロード"/></a>
 </p>
 
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
+</p>
+
 > ***「フロンティアクラスのローカル知能を、ポケットの中のスマートフォンと目の前のデスクへ——外付け GPU も、クラウドも、DGX B200 も不要。」***
 
 **Tarkh v2.0** は、単一自己完結型のハードウェア最適化重みフォーマット **`.tarkh`（`TARKH001`、`TVQ + PV-Tuning`）** を中核に据えた、オープンソースかつ外部依存ゼロの C++20 ローカル AI 推論エンジン（`quanta_core`）およびマルチデバイス・エコシステムです。**エキスパート剪定 0% の 35B MoE、26.1B ループ推論モデル、15B MoE、4.17B 密モデル**を **Android**、**iPhone（iOS Beta）**、**Raspberry Pi 5（8 GB & 16 GB）**、および **Tarkh Desktop（Linux / macOS / Windows / Pi 5）** 上で完全オフラインかつネイティブに動作させます。*（対話型 **Tarkh CLI** は **近日公開 (TBA)** として今後のアップデートで提供予定です。）*

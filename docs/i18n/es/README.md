@@ -32,6 +32,10 @@
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20Descargas-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ Descargas"/></a>
 </p>
 
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
+</p>
+
 > ***"Lleva inteligencia local de clase frontera al teléfono de tu bolsillo y al escritorio frente a ti — sin GPU dedicada, sin nube y sin DGX B200."***
 
 **Tarkh v2.0** es un motor de inferencia de IA local C++20 de código abierto y sin dependencias externas (`quanta_core`), acompañado de un ecosistema multidispositivo construido en torno al formato nativo autónomo **`.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)** — ejecutando **modelos MoE 35B, razonamiento en bucle 26.1B, MoE 15B y denso 4.17B con `0%` de poda de expertos y vocabulario completo exacto** de forma 100% offline en **Android**, **iPhone (iOS Beta)**, **Raspberry Pi 5 (`8 GB` y `16 GB`)** y **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**. *(La interfaz interactiva **Tarkh CLI** queda **Próximamente (TBA)** para una versión futura.)*

@@ -32,6 +32,10 @@
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20Downloads-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ डाउनलोड"/></a>
 </p>
 
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
+</p>
+
 > ***"अपनी जेब के फ़ोन और सामने की डेस्क पर फ्रंटियर-क्लास लोकल इंटेलिजेंस लाएँ — बिना अलग GPU, बिना क्लाउड, और बिना DGX B200 के।"***
 
 **Tarkh v2.0** एक ओपन-सोर्स, ज़ीरो-डिपेंडेंसी C++20 लोकल AI इन्फ़रेंस इंजन (`quanta_core`) और मल्टी-डिवाइस इकोसिस्टम है, जिसे स्व-निहित **`.tarkh` (`TARKH001`)** हार्डवेयर-प्रीपैक्ड वेट फ़ॉर्मेट (`TVQ + PV-Tuning`) पर बनाया गया है — जो **0% एक्सपर्ट प्रूनिंग वाले 35B MoE, 26.1B लूप्ड रीज़निंग, 15B MoE और 4.17B डेंस मॉडल** को **Android**, **iPhone (iOS बीटा)**, **Raspberry Pi 5 (8 GB & 16 GB)** और **Tarkh Desktop (Linux / macOS / Windows / Pi 5)** पर पूरी तरह ऑफ़लाइन चलाता है। *(इंटरैक्टिव **Tarkh CLI** — आगामी रिलीज़ के लिए **घोषणा जल्द (TBA)**।)*

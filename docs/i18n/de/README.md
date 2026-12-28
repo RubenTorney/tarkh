@@ -32,6 +32,10 @@
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20Downloads-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ Downloads"/></a>
 </p>
 
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
+</p>
+
 > ***"Bringen Sie lokale KI auf Frontier-Niveau in das Smartphone in Ihrer Tasche und auf den Schreibtisch vor Ihnen — ganz ohne dedizierte GPU, ohne Cloud und ohne DGX B200."***
 
 **Tarkh v2.0** ist eine quelloffene C++20-Inferenz-Engine ohne externe Abhängigkeiten (`quanta_core`) samt plattformübergreifendem Ökosystem rund um das eigenständige, hardware-vorgepackte Gewichtsformat **`.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)** — für **35B MoE-, 26.1B Looped-Reasoning-, 15B MoE- und 4.17B Dense-Modelle mit 0% Experten-Pruning**, 100% nativ und offline auf **Android**, **iPhone (iOS Beta)**, **Raspberry Pi 5 (8 GB & 16 GB)** und **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**. *(Interaktives **Tarkh CLI** — **Angekündigt (TBA)** für ein kommendes Release.)*

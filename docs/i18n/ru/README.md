@@ -32,6 +32,10 @@
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20%D0%A1%D0%BA%D0%B0%D1%87%D0%B8%D0%B2%D0%B0%D0%BD%D0%B8%D0%B9-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ Скачиваний"/></a>
 </p>
 
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
+</p>
+
 > ***"Перенесите локальный ИИ передового уровня в смартфон в вашем кармане и на компьютер на вашем столе — без дискретного GPU, без облака и без DGX B200."***
 
 **Tarkh v2.0** — это открытый нативный C++20-движок локального ИИ-инференса без внешних зависимостей (`quanta_core`) и мультиплатформенная экосистема на базе автономного аппаратно-упакованного формата весов **`.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)** — запускающая **35B MoE, 26.1B циклические модели рассуждений, 15B MoE и 4.17B плотные модели с 0% прунинга экспертов** полностью офлайн на **Android**, **iPhone (iOS Бета)**, **Raspberry Pi 5 (8 GB и 16 GB)** и **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**. *(Интерактивный **Tarkh CLI** — **Будет объявлен (TBA)** в будущем обновлении.)*

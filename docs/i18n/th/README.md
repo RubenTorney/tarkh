@@ -32,6 +32,10 @@
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20Downloads-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face ยอดดาวน์โหลดกว่า 104K+"/></a>
 </p>
 
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
+</p>
+
 > ***"นำปัญญาประดิษฐ์ระดับแนวหน้ามาทำงานบนเครื่องในสมาร์ตโฟนในกระเป๋าและโต๊ะทำงานตรงหน้าคุณ — ไม่ต้องพึ่ง GPU แยก ไม่ต้องพึ่งคลาวด์ และไม่ต้องใช้ DGX B200"***
 
 **Tarkh v2.0** คือเอนจินประมวลผล AI บนเครื่องแบบโอเพนซอร์สที่เขียนด้วย C++20 โดยไร้ไลบรารีพึ่งพาภายนอก (`quanta_core`) พร้อมระบบนิเวศหลายอุปกรณ์ที่พัฒนาขึ้นบนฟอร์แมตน้ำหนักเบ็ดเสร็จในไฟล์เดียว **`.tarkh` (`TARKH001`)** ที่จัดเรียงข้อมูลพร้อมสำหรับฮาร์ดแวร์ (`TVQ + PV-Tuning`) — รองรับการรันโมเดล **35B MoE, โมเดลให้เหตุผลแบบวนซ้ำ 26.1B, 15B MoE และ 4.17B แบบ Dense ที่ไม่ตัดทอน Expert (0% pruning)** แบบออฟไลน์เนทีฟบน **Android**, **iPhone (iOS เบต้า)**, **Raspberry Pi 5 (8 GB & 16 GB)** และ **Tarkh Desktop (Linux / macOS / Windows / Pi 5)** *(สำหรับ **Tarkh CLI** แบบโต้ตอบ — **ประกาศเปิดตัวภายหลัง (TBA)** ในรุ่นถัดไป)*

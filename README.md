@@ -32,6 +32,10 @@
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20Downloads-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ Downloads"/></a>
 </p>
 
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
+</p>
+
 > ***"Bring frontier-class local intelligence to the phone in your pocket and the desk in front of you: no discrete GPU, no cloud, no DGX B200 required."***
 
 **Tarkh v2.4.3** is an open-source, zero-dependency C++20 local AI inference engine (`quanta_core`) and multi-device ecosystem built around the self-contained **`.tarkh` (`TARKH001`)** hardware-prepacked weight format, running **0%-pruned 35B MoE, 26.1B looped reasoning, and 15B MoE models** natively offline on **Android**, **iPhone / iPad (`.ipa`)**, **Raspberry Pi 5 (Stock OS & [TarkhOS v0.2](https://github.com/RubenTorney/tarkhos))**, and **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**. New to Tarkh? Read **[docs/FAQ.md](docs/FAQ.md)** for a clear guide to `S/M/L/XL` tiers, `qwen4_ple.tarkh`, lossless speculative drafters, `256K` context, and 2-minute iPhone `.ipa` installation, or see our **[Run Qwen 4 (35B) on phone: full benchmark guide](https://rubentorney.com/blog/en/ia-locale-smartphone-tarkh-limites-materiel.html)** covering real mobile hardware limits, RAM budgets, and multi-context measurements. *(Interactive **Tarkh CLI**: **To Be Announced (TBA)** for a future release.)*

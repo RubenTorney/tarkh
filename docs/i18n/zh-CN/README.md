@@ -32,6 +32,10 @@
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20%E4%B8%8B%E8%BD%BD-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ 下载"/></a>
 </p>
 
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
+</p>
+
 > ***"把前沿级本地智能装进你口袋里的手机与面前的桌面——无需独立显卡，无需云端，无需 DGX B200。"***
 
 **Tarkh v2.0** 是一套开源、零外部依赖的 C++20 本地 AI 推理引擎（`quanta_core`）与多设备端侧生态，核心基于自包含硬件预打包权重格式 **`.tarkh`（`TARKH001`，`TVQ + PV-Tuning`）**——让 **0% 专家剪枝的 35B MoE、26.1B 循环推理模型、15B MoE 以及 4.17B 稠密模型**在 **Android 手机**、**iPhone（iOS Beta）**、**树莓派 5（8 GB 与 16 GB）** 与 **Tarkh Desktop（Linux / macOS / Windows / 树莓派 5）** 上实现 100% 离线原生运行。*（交互式 **Tarkh CLI** — **敬请期待 (TBA)**，将于后续版本回归。）*

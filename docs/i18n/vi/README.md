@@ -32,6 +32,10 @@
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20Downloads-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ Lượt tải"/></a>
 </p>
 
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
+</p>
+
 > ***"Mang trí tuệ cục bộ đẳng cấp tiên phong vào chiếc điện thoại trong túi và bàn làm việc trước mặt bạn — không cần GPU rời, không cần đám mây, không cần DGX B200."***
 
 **Tarkh v2.0** là engine suy luận AI cục bộ C++20 mã nguồn mở không phụ thuộc thư viện ngoài (`quanta_core`) cùng hệ sinh thái đa thiết bị được xây dựng quanh định dạng trọng số tự chứa đóng gói sẵn cho phần cứng **`.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)** — chạy ngoại tuyến bản địa các mô hình **35B MoE, 26.1B suy luận lặp, 15B MoE và 4.17B dense với 0% cắt tỉa** trên **Android**, **iPhone (iOS Beta)**, **Raspberry Pi 5 (`8 GB` & `16 GB`)** và **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**. *(**Tarkh CLI** tương tác — **Sắp công bố (TBA)** trong phiên bản tương lai.)*

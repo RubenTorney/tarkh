@@ -32,6 +32,10 @@
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20Downloads-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ Unduhan"/></a>
 </p>
 
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
+</p>
+
 > ***"Hadirkan kecerdasan lokal kelas terdepan ke ponsel di saku Anda dan meja di depan Anda — tanpa GPU diskrit, tanpa cloud, tanpa DGX B200."***
 
 **Tarkh v2.0** adalah mesin inferensi AI lokal C++20 sumber terbuka tanpa dependensi eksternal (`quanta_core`) beserta ekosistem multi-perangkat yang dibangun di atas format bobot mandiri pra-kemas perangkat keras **`.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)** — menjalankan **model 35B MoE, 26.1B penalaran berulang, 15B MoE, dan 4.17B dense dengan 0% pruning** secara native dan 100% luring di **Android**, **iPhone (iOS Beta)**, **Raspberry Pi 5 (`8 GB` & `16 GB`)**, serta **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**. *(**Tarkh CLI** interaktif — **Segera Diumumkan (TBA)** untuk rilis mendatang.)*
