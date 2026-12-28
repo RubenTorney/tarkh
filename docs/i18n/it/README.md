@@ -2,7 +2,7 @@
   <img src="../../screenshots/app-icon.png" width="84" alt="Icona monocromatica app Tarkh" />
 </p>
 
-<h1 align="center">Tarkh v2.0 — Motore IA Locale Nativo, Mobile, Desktop &amp; Raspberry Pi 5</h1>
+<h1 align="center">Tarkh v2.4.3: Motore IA Locale Nativo, Mobile, Desktop &amp; Raspberry Pi 5</h1>
 
 <p align="center">
   <a href="../../../README.md">English</a> ·
@@ -24,12 +24,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.0-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Scarica Tarkh v2.0 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4.3-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Scarica Tarkh v2.0 Android APK"/></a>
   <a href="../../IOS-EXPERIMENTAL.md"><img src="https://img.shields.io/badge/iPhone%20%2F%20iOS-XCFramework%20Beta-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS Beta"/></a>
   <a href="../../DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
   <a href="../../ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-To%20Be%20Announced%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI — In arrivo (TBA)"/></a>
   <a href="../../../benchmarks/PROTOCOL.md"><img src="https://img.shields.io/badge/Benchmarks-Transparent%20Protocol%20v2.0-2D6A4F?style=for-the-badge" alt="Protocollo di Benchmark Trasparente v2.0"/></a>
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20Downloads-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ Download"/></a>
+</p>
+
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
 </p>
 
 > ***"Portare intelligenza locale di classe frontiera nello smartphone in tasca e sulla scrivania davanti a te — senza GPU dedicata, senza cloud, senza DGX B200."***
@@ -40,6 +44,15 @@
   <img src="../../../reports/v2/i18n/it/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 Ecosistema IA Locale Unificato (Tarkh CLI — In arrivo)" /><br/>
   <sub><i>Nota: l'interfaccia terminale interattiva <b>Tarkh CLI</b> presente nello schema dell'ecosistema è <b>In arrivo (TBA)</b> — rinviata rispetto al rilascio iniziale v2.0 per un aggiornamento successivo.</i></sub>
 </p>
+
+---
+
+## Novità in Tarkh v2.4.3 (`K4V4 + Adaptive BinKV-Q4`, `MFlashKV v3.2`, TarkhOS v0.2 e Fix Markdown)
+
+- **`K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic` automatici**: Riducono la RAM KV del **`-28.1%` al `-28.3%`** (`50.6 MiB` Qwen4, `71.8 MiB` MiniCPM5) con **`3/3` needle esatti e parità SHA-256 100% bit-exact** su Galaxy S24 Ultra e Raspberry Pi 5.
+- **Galaxy S24 Ultra (`12 GB`, `batt <= 35.0 C`)**: **`Qwen4-35B`** fino a **`256K` a `pp 56.64 / tg 21.39 t/s`** (`31.32 t/s` a `32K`, `25.12 t/s` a `128K`) · **`MiniCPM5-15B`** **`190.44 / 77.88 t/s`** (`86.49` CoPrune-12, `34.36` a `32K`) · **`Inkling-2-Mini`** **`+11.5%` prefill** (3-pass esatto predefinito).
+- **Raspberry Pi 5 (`16 GB`, Stock OS e [TarkhOS v0.2](https://github.com/RubenTorney/tarkhos))**: **`Qwen4-35B`** **`31.92 t/s`** (`0.5K`) -> **`19.46 t/s` CE / `10.53 t/s` JSON a `256K` (`+32.3%` vs v0.1, `Throt=0x0`)** · **`MiniCPM5-15B`** **`30.17-32.58 t/s`** (`12.94 t/s` a `32K`) · **`Inkling-2-Mini`** **`27.84 pp / 12.21 tg`**.
+- **Fix UI Markdown e 16 lingue**: Elenchi numerati continui (`1, 2, 3, 4`), blocchi di codice `LTR` in arabo `RTL` e nuovi screenshot nativi in tutte le 16 lingue.
 
 ---
 
@@ -54,13 +67,13 @@
 
 ---
 
-## Galleria di screenshot live (v2.0)
+## Galleria di screenshot live (v2.4.3)
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Tarkh v2.0 Android Workspace Live (English)" /><br/>
-      <sub><b>Mobile Live (English)</b></sub>
+      <img src="../../assets/screenshots/mobile-it-live.png" width="100%" alt="Tarkh v2.0 Android Workspace Live (Italiano)" /><br/>
+      <sub><b>Mobile Live (Italiano)</b></sub>
     </td>
     <td align="center" width="33%">
       <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Tarkh v2.0 Android Workspace Live (Français)" /><br/>
@@ -73,8 +86,8 @@
   </tr>
   <tr>
     <td align="center" colspan="3">
-      <img src="../../assets/screenshots/i18n/desktop-it-live.png" width="92%" alt="Tarkh Desktop v2.0 Workspace Live &amp; Cockpit Diagnostico (Italiano)" /><br/>
-      <sub><b>Tarkh Desktop v2.0 (Rust puro · 1.7 MiB · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI — In arrivo (TBA)</i></sub>
+      <img src="../../assets/screenshots/i18n/desktop-it-live.png" width="92%" alt="Tarkh Desktop v2.4.3 Workspace Live &amp; Cockpit Diagnostico (Italiano)" /><br/>
+      <sub><b>Tarkh Desktop v2.4.3 (Rust puro · 1.7 MiB · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI: In arrivo (TBA)</i></sub>
     </td>
   </tr>
 </table>
@@ -237,7 +250,7 @@ Esegui `./quanta_core --model <model.tarkh> --bench-report` (oppure tocca **Cond
 
 ## 4. Interfacce e avvio rapido
 
-### A. Tarkh Desktop v2.0 (Rust puro · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5)
+### A. Tarkh Desktop v2.4.3 (Rust puro · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5)
 
 Binario in puro Rust da **`1.7 MiB`** senza dipendenze che si connette via USB-C (Pairing 1-Tap) al telefono, via LAN al Raspberry Pi 5 (`8 GB` & `16 GB`), o direttamente al motore locale `quanta_core` — con `~/TarkhWorkspace` isolato, **Bundle Galleria Chiavi in Mano 1-Clic** (inclusi download remoti su telefono via USB-C), **supporto al contesto remoto `256K`**, **chiusura pulita di Desktop** (zero processi figli orfani), **Web Search & Deep Research Harness V2**, **Auto-Compact (`80%` + `/compact`)**, invio benchmark e bug su GitHub in 1 clic, cockpit diagnostico live (sparkline decode, MHz per core, RAM KV, Watt/°C), **Lazy Vision (`mmproj`, avvio `0 ms`/`0 MiB`)**, e interfaccia in 16 lingue + STT opzionale:
 
@@ -268,7 +281,7 @@ La chat interattiva da terminale (**Tarkh CLI**) è rinviata rispetto a Tarkh v2
 | [benchmarks/QUALITY-PROTOCOL.md](../../../benchmarks/QUALITY-PROTOCOL.md) | Protocollo aperto e deterministico di valutazione qualità (`seed=42`, `run_quality_eval_v2.py`) |
 | [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md) | Formato `TARKH001` (`TVQ + PV-Tuning`), Quanta Hot-Expert RAM Pool e architettura KV 256K |
 | [docs/EVALUATION-PROTOCOL.md](../../EVALUATION-PROTOCOL.md) | Protocollo completo di qualità, divergenza KL, tool-calling 16 task e velocità trasparente |
-| [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) | Guida a Tarkh Desktop v2.0 (Linux, macOS, Windows e Raspberry Pi 5 8 GB / 16 GB) |
+| [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) | Guida a Tarkh Desktop v2.4.3 (Linux, macOS, Windows e Raspberry Pi 5 8 GB / 16 GB) |
 | [docs/APP-GUIDE.md](../../APP-GUIDE.md) | Guida all'app mobile Android (16 lingue, Deep Research V2, Auto-Compact, Vision 1-tap, profili) |
 | [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md) | Trasforma il tuo telefono in un server IA USB-C / LAN / Bluetooth con pairing 1-tap |
 | [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md) | Configurazione nativa Raspberry Pi 5 (8 GB & 16 GB), numeri reali e tuning Cortex-A76 |

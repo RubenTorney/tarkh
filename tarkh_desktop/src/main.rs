@@ -3753,9 +3753,6 @@ fn build_quanta_cli_args(
         "--lookup-max-t".into(),
         "24".into(),
     ];
-    if cfg_snap.kv_k8v4 {
-        cli_args.push("--kv-k8v4".into());
-    }
     if cfg_snap.live_console_stats {
         cli_args.push("--log-progress".into());
     }
@@ -3767,10 +3764,22 @@ fn build_quanta_cli_args(
     let is_nanbeige_tarkh = is_tarkh && model_family == "nanbeige";
     let is_inkling_tarkh = is_tarkh && model_family == "inkling";
     let is_binkv_tarkh = is_qwen4_tarkh || is_minicpm5_tarkh;
+    if cfg_snap.kv_k8v4 {
+        // Tarkh v2.4.3: Native K4V4 on Qwen4 & MiniCPM5 (-28% KV RAM, 3/3 needles & 100% identical SHA);
+        // keep K8V4 on Inkling-2 & Nanbeige4.3.
+        if is_binkv_tarkh {
+            cli_args.push("--kv-k4v4".into());
+        } else {
+            cli_args.push("--kv-k8v4".into());
+        }
+    }
     if (is_binkv_tarkh && effective_ctx >= 8192)
         || ((is_inkling_tarkh || is_nanbeige_tarkh) && effective_ctx >= 16384)
     {
         cli_args.push("--kv-binkv-q4".into());
+        if is_binkv_tarkh {
+            cli_args.push("--kv-binkv-adaptive".into());
+        }
     }
     if is_qwen4_tarkh {
         cli_args.push("--moe-eq4".into());
@@ -10594,9 +10603,9 @@ EOF
             self_test_request(port, "GET", "/api/releases", "", &[]).unwrap();
         assert_eq!(c_unauth, 401, "expected 401 without session token, got: {}", unauth_body);
 
-        // Pre-populate release history cache deterministically (merged live v2.5.0 + 17 bundled)
+        // Pre-populate release history cache deterministically (merged live v2.6.0 + 20 bundled)
         {
-            let live_json = r#"[{"tag_name":"v2.5.0","name":"Tarkh v2.5.0: Next Milestone","draft":false,"published_at":"2027-01-05T09:00:00Z","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.5.0","body":"- Faster startup and cleaner patch notes"}]"#;
+            let live_json = r#"[{"tag_name":"v2.6.0","name":"Tarkh v2.6.0: Next Milestone","draft":false,"published_at":"2027-01-05T09:00:00Z","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.6.0","body":"- Faster startup and cleaner patch notes"}]"#;
             let live_entries = updates::parse_github_releases_json(live_json).unwrap();
             let merged = updates::merge_release_history(
                 live_entries,
@@ -10636,12 +10645,12 @@ EOF
         let Some(Json::Arr(releases)) = parsed.get("releases") else {
             panic!("releases field missing or not an array: {}", body);
         };
-        assert_eq!(releases.len(), 20);
-        assert_eq!(releases[0].get("tag").and_then(|x| x.as_str()), Some("v2.5.0"));
+        assert_eq!(releases.len(), 21);
+        assert_eq!(releases[0].get("tag").and_then(|x| x.as_str()), Some("v2.6.0"));
         assert_eq!(releases[0].get("source").and_then(|x| x.as_str()), Some("github"));
-        assert_eq!(releases[1].get("tag").and_then(|x| x.as_str()), Some("v2.4.2"));
+        assert_eq!(releases[1].get("tag").and_then(|x| x.as_str()), Some("v2.4.3"));
         assert_eq!(releases[1].get("source").and_then(|x| x.as_str()), Some("bundled"));
-        assert_eq!(releases[19].get("tag").and_then(|x| x.as_str()), Some("v1.0.0"));
+        assert_eq!(releases[20].get("tag").and_then(|x| x.as_str()), Some("v1.0.0"));
         for rel in releases {
             let u = rel.get("url").and_then(|x| x.as_str()).unwrap_or("");
             assert!(

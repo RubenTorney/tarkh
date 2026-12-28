@@ -1,10 +1,17 @@
-# Raspberry Pi 5 で動かす Tarkh v2.0（`8 GB` & `16 GB` ネイティブ実行 + Pi 4 / 3 / Zero 2 W ゲートウェイ）
+# Raspberry Pi 5 で動かす Tarkh v2.4.3（`8 GB` & `16 GB` ネイティブ実行 + Pi 4 / 3 / Zero 2 W ゲートウェイ）
 
 **Raspberry Pi 5（`8 GB` または `16 GB`、4× ARM Cortex-A76 `DOTPROD` @ `2.4 GHz`）** 上で、**Tarkh v2.0** ネイティブ `.tarkh`（`TARKH001`、エキスパート剪定 `0%`、厳密全語彙、**設定不要の自動 `TARKH-MFlashKV-Edge v2`**）をローカル実行できます。**Qwen4-35B-A3B（256E 剪定なし）** は **`128K` コンテキストで KV RAM わずか `70.6 MiB`（スワップ `0`）のまま `7.96 t/s` JSON** を叩き出し、ライブ Desktop では **`pp 21.6 t/s`・`10.58 t/s` 要約** を記録。**MiniCPM5-15B-A2.5B** は持続 **`17.84 tok/s`**（ライブ Desktop **`9.32 t/s` フラット**）を達成します。さらに旧型 Raspberry Pi（`512 MB` の Pi Zero 2 W まで対応）を、Tarkh スマホから **USB-C** または **Bluetooth** で駆動する **24 時間稼働ヘッドレス LAN AI ワークスペース & OpenAI ゲートウェイ**（**`256K` リモートコンテキスト**・**クリーン終了処理**対応）に変えることもできます。
 
 <p align="center">
   <img src="../../../reports/v2/i18n/ja/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Tarkh v2.0 Raspberry Pi 5 および Galaxy S24 Ultra マルチコンテキスト速度ベンチマーク" />
 </p>
+
+---
+
+## Tarkh v2.4.3 & TarkhOS v0.2 アップデート (Raspberry Pi 5 `16 GB` / `8 GB`)
+
+- **`Qwen4-35B-A3B` (`7.96 GiB`, `K4V4 + AdapBinKV + MFlashKV v3.2`)**: [**TarkhOS v0.2**](https://github.com/RubenTorney/tarkhos) 実測: `0.5K` **`40.76 pp / 31.92 tg`** (`50.6 MiB` KV) · `32K` **`27.10 tg`** · `128K` **`22.61 tg`** · **`256K` `19.46 tg` CE / `10.53 tg` JSON (`+32.3%` vs v0.1, `Throt=0x0`)**。Stock RPi OS: `128K` **`28.82 / 21.24 t/s`**。
+- **`MiniCPM5-15B-S` (`3.66 GiB`) & `Inkling-2-Mini-S` (`5.79 GiB`)**: TarkhOS v0.2 実測: **MiniCPM5** `0.5K` **`60.01 / 32.58`** (`K4V4`: `29.09`, `-28.1%` KV), `4.6K` **`47.31 / 9.92`** (`3/3`), `32K` **`12.94 t/s` (`+21.8%`)** · **Inkling-2** `0.5K` **`27.84 / 12.21`**, `16K` **`10.03 t/s`**。
 
 ---
 

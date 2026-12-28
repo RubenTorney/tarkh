@@ -24,7 +24,7 @@ build_variant() {
   local arch="$2"
   "$cxx" -std=c++20 -O3 -flto=thin -march="$arch" -DQC_HAS_VULKAN=1 -fno-math-errno -fno-trapping-math \
     -ffunction-sections -fdata-sections -fvisibility=hidden \
-    -Wl,--gc-sections -Wl,--icf=all \
+    -Wl,--gc-sections -Wl,--icf=all -Wl,-z,max-page-size=16384 \
     -Wall -Wextra -static-libstdc++ -pthread \
     "$repo/quanta_core/main.cpp" \
     -llog -ldl -o "$out/${name}.unstripped"

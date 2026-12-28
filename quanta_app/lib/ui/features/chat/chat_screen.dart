@@ -21,6 +21,8 @@ import '../bench/bench_sheet.dart';
 import '../bench/context_bench_sheet.dart';
 import '../browser/browser_use_sheet.dart';
 import '../docs/document_studio_sheet.dart';
+import '../help/help_faq_sheet.dart';
+import '../help/onboarding_sheet.dart';
 import '../image/image_studio_sheet.dart';
 import '../models/app_update_sheet.dart';
 import '../models/engine_sheet.dart';
@@ -103,6 +105,39 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   );
 
   bool get _dictating => _speechId != null;
+  bool _didAutoOpenOnboarding = false;
+
+  void _openHelpFaq() {
+    unawaited(
+      showHelpFaqSheet(
+        context,
+        widget.viewModel,
+        onOpenModels: _openModels,
+      ),
+    );
+  }
+
+  void _openOnboarding() {
+    unawaited(
+      showOnboardingSheet(
+        context,
+        widget.viewModel,
+        onOpenFullCatalog: _openModels,
+      ),
+    );
+  }
+
+  void _maybeAutoOpenOnboarding() {
+    if (_didAutoOpenOnboarding || !mounted) return;
+    if (widget.viewModel.shouldShowOnboarding) {
+      _didAutoOpenOnboarding = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.viewModel.shouldShowOnboarding) {
+          _openOnboarding();
+        }
+      });
+    }
+  }
 
   @override
   void initState() {
@@ -115,6 +150,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         if (mounted) _onModelChanged();
       });
     }
+    _maybeAutoOpenOnboarding();
   }
 
   @override
@@ -159,6 +195,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
 
   void _onModelChanged() {
     if (!mounted) return;
+    _maybeAutoOpenOnboarding();
     final vm = widget.viewModel;
     if (vm.arrivalMotionNonce != _lastArrivalNonce) {
       _lastArrivalNonce = vm.arrivalMotionNonce;
@@ -1637,6 +1674,17 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                           ),
                         ),
                       IconButton(
+                        key: const Key('chat_topbar_help_btn'),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: iconSide,
+                          minHeight: iconSide,
+                        ),
+                        onPressed: _openHelpFaq,
+                        tooltip: context.tr('Help & FAQ', 'Aide & FAQ'),
+                        icon: const Icon(Icons.help_outline_rounded, size: 19),
+                      ),
+                      IconButton(
                         padding: EdgeInsets.zero,
                         constraints: const BoxConstraints(
                           minWidth: iconSide,
@@ -1654,7 +1702,11 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                           tooltip: context.tr('More options', 'Plus d’options'),
                           icon: const Icon(Icons.more_horiz_rounded, size: 21),
                           onSelected: (option) {
-                            if (option == 'language') {
+                            if (option == 'help') {
+                              _openHelpFaq();
+                            } else if (option == 'onboarding') {
+                              _openOnboarding();
+                            } else if (option == 'language') {
                               showLanguagePickerSheet(context, vm);
                             } else if (_kBrowserUseEnabled &&
                                 option == 'browser') {
@@ -1687,6 +1739,41 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                             }
                           },
                           itemBuilder: (_) => [
+                            PopupMenuItem(
+                              key: const Key('chat_menu_help_item'),
+                              value: 'help',
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.help_outline_rounded, size: 18),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      context.tr('Help & FAQ', 'Aide & FAQ'),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem(
+                              key: const Key('chat_menu_onboarding_item'),
+                              value: 'onboarding',
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.school_outlined, size: 18),
+                                  const SizedBox(width: 10),
+                                  Flexible(
+                                    child: Text(
+                                      context.tr(
+                                        'Starter guide',
+                                        'Tutoriel de démarrage',
+                                      ),
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                             PopupMenuItem(
                               value: 'language',
                               child: Row(

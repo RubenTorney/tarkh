@@ -2,7 +2,7 @@
   <img src="../../screenshots/app-icon.png" width="84" alt="Tarkh 单色极简应用图标" />
 </p>
 
-<h1 align="center">Tarkh v2.0 — 原生端侧 AI 推理引擎、移动端、桌面端与树莓派 5 生态</h1>
+<h1 align="center">Tarkh v2.4.3: 原生端侧 AI 推理引擎、移动端、桌面端与树莓派 5 生态</h1>
 
 <p align="center">
   <a href="../../../README.md">English</a> ·
@@ -24,12 +24,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.0-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="下载 Tarkh v2.0 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4.3-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="下载 Tarkh v2.0 Android APK"/></a>
   <a href="../../IOS-EXPERIMENTAL.md"><img src="https://img.shields.io/badge/iPhone%20%2F%20iOS-XCFramework%20Beta-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS 测试版"/></a>
   <a href="../../DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
   <a href="../../ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-%E6%95%AC%E8%AF%B7%E6%9C%9F%E5%BE%85%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI — 敬请期待 (TBA)"/></a>
   <a href="../../../benchmarks/PROTOCOL.md"><img src="https://img.shields.io/badge/Benchmarks-%E9%80%8F%E6%98%8E%E5%9F%BA%E5%87%86%E5%8D%8F%E8%AE%AE%20v2.0-2D6A4F?style=for-the-badge" alt="透明基准协议 v2.0"/></a>
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20%E4%B8%8B%E8%BD%BD-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ 下载"/></a>
+</p>
+
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
 </p>
 
 > ***"把前沿级本地智能装进你口袋里的手机与面前的桌面——无需独立显卡，无需云端，无需 DGX B200。"***
@@ -40,6 +44,15 @@
   <img src="../../../reports/v2/i18n/zh-CN/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 统一本地推理生态架构（Tarkh CLI — 敬请期待）" /><br/>
   <sub><i>说明：架构图中的交互式 <b>Tarkh CLI</b> 为 <b>敬请期待 (TBA)</b> — 暂不随 v2.0 首发，计划在后续更新中推出。</i></sub>
 </p>
+
+---
+
+## Tarkh v2.4.3 新特性 (`K4V4 + Adaptive BinKV-Q4`, `MFlashKV v3.2`, TarkhOS v0.2 与 Markdown 修复)
+
+- **默认自动启用 `K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic`**: 在 Galaxy S24 Ultra 与树莓派 5 上保持 **`3/3` 针检索与 SHA-256 100% 比特精确**，KV 内存降低 **`-28.1%` 至 `-28.3%`** (`Qwen4` `50.6 MiB`, `MiniCPM5` `71.8 MiB`)。
+- **Galaxy S24 Ultra (`12 GB`, `batt <= 35.0 C`)**: **`Qwen4-35B`** 支持至 **`256K` (`pp 56.64 / tg 21.39 t/s`, `hot 61.0 MiB`)**, `32K` `31.32 t/s`, `128K` `25.12 t/s` · **`MiniCPM5-15B`** **`190.44 / 77.88 t/s`** (`CoPrune-12`: `86.49`, `32K`: `34.36`) · **`Inkling-2-Mini`** **`+11.5%` prefill** (默认精确 3-pass)。
+- **树莓派 5 (`16 GB`, 原生系统与 [TarkhOS v0.2](https://github.com/RubenTorney/tarkhos))**: TarkhOS v0.2 实测 **`Qwen4-35B`** **`31.92 t/s`** (`0.5K`) -> **`19.46 t/s` CE / `10.53 t/s` JSON (`256K`, 较 v0.1 `+32.3%`, `Throt=0x0`)**, **`MiniCPM5-15B`** **`30.17-32.58 t/s`** (`32K`: `12.94 t/s`), **`Inkling-2-Mini`** **`27.84 pp / 12.21 tg`**。
+- **Markdown 界面修复与 16 语言截图**: 修复有序列表 (`1, 2, 3, 4`) 与阿拉伯语 RTL 代码块方向，全面更新 16 种语言实机截图。
 
 ---
 
@@ -73,8 +86,8 @@
   </tr>
   <tr>
     <td align="center" colspan="3">
-      <img src="../../assets/screenshots/i18n/desktop-zh-CN-live.png" width="92%" alt="Tarkh Desktop v2.0 桌面工作区与实时诊断面板" /><br/>
-      <sub><b>Tarkh Desktop v2.0（纯 Rust · 1.7 MiB · Linux / macOS / Windows / 树莓派 5）</b> · <i>Tarkh CLI — 敬请期待 (TBA)</i></sub>
+      <img src="../../assets/screenshots/i18n/desktop-zh-CN-live.png" width="92%" alt="Tarkh Desktop v2.4.3 桌面工作区与实时诊断面板" /><br/>
+      <sub><b>Tarkh Desktop v2.4.3（纯 Rust · 1.7 MiB · Linux / macOS / Windows / 树莓派 5）</b> · <i>Tarkh CLI: 敬请期待 (TBA)</i></sub>
     </td>
   </tr>
 </table>
@@ -181,7 +194,7 @@ Tarkh v2.0 的生成类指标（`GSM8K`、`HumanEval`、`16 项多语言工具�
 ## 4. 快速上手与各平台指南
 
 - **Android 手机与 iPhone（iOS Beta）**：前往 [GitHub Releases](https://github.com/RubenTorney/tarkh/releases/latest) 下载 **`Tarkh-v2.0-arm64.apk`**，进入 **模型 → Tarkh v2 旗舰** 安装**一键交钥匙套装**（`Qwen4-35B` 一键套装完整包含 Base + PLE + `DFLASH-2` + **Lazy Vision `mmproj`**，纯文本启动 `0 ms` / `0 MiB`；全平台零开关自动启用 `TARKH-MFlashKV-Edge v2`）。详见 **[移动端完整指南](./APP-GUIDE.md)** 与 [iOS Beta 构建指南](../../IOS-EXPERIMENTAL.md)。
-- **Tarkh Desktop v2.0（`1.7 MiB` 纯 Rust，零依赖）**：支持 **Linux / macOS / Windows / 树莓派 5（8 GB & 16 GB）**，内置**一键套装库**（含 USB-C 远程下发）、**远程 `256K` 上下文支持**、**干净退出清理**（零残留进程）、一键 USB-C 配对、深度研究引擎 V2 + 完成通知、自动压缩（`80%` + `/compact`）、实时诊断面板与隔离工作区 `~/TarkhWorkspace`。详见 **[Tarkh Desktop 指南](../../DESKTOP-GUIDE.md)** 与 **[USB-C / 蓝牙算力服务指南](./USB-COMPUTE-SERVER.md)**。
+- **Tarkh Desktop v2.4.3（`1.7 MiB` 纯 Rust，零依赖）**：支持 **Linux / macOS / Windows / 树莓派 5（8 GB & 16 GB）**，内置**一键套装库**（含 USB-C 远程下发）、**远程 `256K` 上下文支持**、**干净退出清理**（零残留进程）、一键 USB-C 配对、深度研究引擎 V2 + 完成通知、自动压缩（`80%` + `/compact`）、实时诊断面板与隔离工作区 `~/TarkhWorkspace`。详见 **[Tarkh Desktop 指南](../../DESKTOP-GUIDE.md)** 与 **[USB-C / 蓝牙算力服务指南](./USB-COMPUTE-SERVER.md)**。
 - **树莓派 5（8 GB & 16 GB）**：零开关自动启用 `TARKH-MFlashKV-Edge v2`（`Qwen4-35B` `128K` 达 **`7.96 t/s` JSON**，`kv 70.6 MiB`，`0` swap），详见 **[树莓派 5 原生指南](./RASPBERRY-PI.md)**。
 - **Tarkh CLI — 敬请期待 (TBA)**：交互式终端界面暂未随 v2.0 首发，计划在后续版本推出（详见 [`docs/ROADMAP.md`](../../ROADMAP.md)）。
 - **自愿参与社区硬件基准共建**：运行 `quanta_core --model <model.tarkh> --bench-report` 或在 App/Desktop 内一键点击**分享我的基准测试（GitHub）**，提交零隐私匿名 JSON 到 [`hardware-bench.yml`](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml)，帮助我们为更多机型自动推送最佳默认参数。

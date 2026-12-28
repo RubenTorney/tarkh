@@ -1,10 +1,17 @@
-# Tarkh v2.0 树莓派 5 指南（`8 GB` 与 `16 GB` 原生运行 + Pi 4 / 3 / Zero 2 W 网关）
+# Tarkh v2.4.3 树莓派 5 指南（`8 GB` 与 `16 GB` 原生运行 + Pi 4 / 3 / Zero 2 W 网关）
 
 在 **树莓派 5（`8 GB` 或 `16 GB`，4 核 ARM Cortex-A76 `DOTPROD` @ `2.4 GHz`）** 上直接原生运行 **Tarkh v2.0** `.tarkh`（`TARKH001`，0% 专家剪枝，完整词表，**零开关自动启用 `TARKH-MFlashKV-Edge v2`**）——**Qwen4-35B-A3B（256E 零剪枝）**在 **`128K` 上下文下达 `7.96 t/s` JSON 且仅占 `70.6 MiB` KV 内存（`0` swap）**（Tarkh Desktop 实测 `pp 21.6 t/s`、`10.58 t/s` 总结），**MiniCPM5-15B-A2.5B** 持续推理高达 **`17.84 tok/s`**（Tarkh Desktop **`9.32 t/s` 平稳持续**）；也可将任意老款树莓派（低至 `512 MB` 的 Pi Zero 2 W）变成支持 **`256K` 远程上下文** 与 **桌面端干净退出清理** 的 **7×24 小时局域网 AI 工作区与 OpenAI 网关**。
 
 <p align="center">
   <img src="../../../reports/v2/i18n/zh-CN/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Tarkh v2.0 树莓派 5 与 Galaxy S24 Ultra 多上下文性能基准" />
 </p>
+
+---
+
+## Tarkh v2.4.3 与 TarkhOS v0.2 更新 (树莓派 5 `16 GB` / `8 GB`)
+
+- **`Qwen4-35B-A3B` (`7.96 GiB`, `K4V4 + AdapBinKV + MFlashKV v3.2`)**: [**TarkhOS v0.2**](https://github.com/RubenTorney/tarkhos) 实测: `0.5K` **`40.76 pp / 31.92 tg`** (`50.6 MiB` KV) · `32K` **`27.10 tg`** · `128K` **`22.61 tg`** · **`256K` `19.46 tg` CE / `10.53 tg` JSON (`+32.3%` vs v0.1, `Throt=0x0`)**。Stock RPi OS: `128K` **`28.82 / 21.24 t/s`**。
+- **`MiniCPM5-15B-S` (`3.66 GiB`) 与 `Inkling-2-Mini-S` (`5.79 GiB`)**: TarkhOS v0.2 实测: **MiniCPM5** `0.5K` **`60.01 / 32.58`** (`K4V4`: `29.09`, `-28.1%` KV), `4.6K` **`47.31 / 9.92`** (`3/3`), `32K` **`12.94 t/s` (`+21.8%`)** · **Inkling-2** `0.5K` **`27.84 / 12.21`**, `16K` **`10.03 t/s`**。
 
 ---
 

@@ -337,6 +337,137 @@ bool run_gate2() {
 }
 
 // ============================================================================
+// GATE 2b: 4D-VQ (STVQ2_4D, STVQ1p75_4D, TVQ1p5_4D) 0-ULP Parity (B=1..16, 1T/4T, ensure_tvq4d, TvqPreparedBatch)
+// ============================================================================
+bool run_gate2_4d() {
+    std::printf("=== GATE 2b: 4D-VQ 0-ULP SIMD (%s) vs Ground-Truth (B=1..16, 1T/4T, ensure_tvq4d, PrepBatch) ===\n", active_isa());
+    std::mt19937 rng(0x4D7A4806u);
+    qc::ThreadPool pool(4);
+    const TvqCode codes[3] = { TvqCode::STVQ2_4D, TvqCode::STVQ1p75_4D, TvqCode::TVQ1p5_4D };
+    const int batches[] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16 };
+
+    for (TvqCode c : codes) {
+        const TvqCodeSpec & sp = tvq_code_spec(c);
+        const bool is_signed = (c == TvqCode::STVQ2_4D || c == TvqCode::STVQ1p75_4D);
+        const int N = 256;
+        const int K = 512; // multiple of 256 (k_block for 4D-VQ)
+        const int n_idx_per_row = K / 4;
+
+        std::vector<int8_t> cb(static_cast<size_t>(sp.cb_bytes));
+        for (size_t i = 0; i < cb.size(); ++i) {
+            if (is_signed) {
+                // Signed 4D-VQ negates codebook entries -> valid range [-127, +127]
+                cb[i] = static_cast<int8_t>((static_cast<int>(rng() % 255u)) - 127);
+            } else {
+                cb[i] = static_cast<int8_t>((static_cast<int>(rng() % 256u)) - 128);
+            }
+        }
+        std::vector<uint8_t> idx(static_cast<size_t>(N) * static_cast<size_t>(n_idx_per_row));
+        for (size_t i = 0; i < idx.size(); ++i) {
+            if (c == TvqCode::STVQ2_4D) {
+                idx[i] = static_cast<uint8_t>((rng() & 0x7Fu) | ((rng() & 1u) << 7));
+            } else if (c == TvqCode::STVQ1p75_4D) {
+                idx[i] = static_cast<uint8_t>((rng() & 0x3Fu) | ((rng() & 1u) << 6));
+            } else {
+                idx[i] = static_cast<uint8_t>(rng() & 0x3Fu);
+            }
+        }
+
+        std::vector<uint8_t> packed;
+        pack_tvq_from_indices(c, N, K, idx.data(), packed);
+
+        std::vector<uint16_t> s_row(static_cast<size_t>(N));
+        std::uniform_real_distribution<float> sdist(0.05f, 2.5f);
+        for (int r = 0; r < N; ++r) s_row[static_cast<size_t>(r)] = f32_to_f16_rne(sdist(rng));
+
+        TarkhVqMatrixView W{};
+        W.code = c; W.N = N; W.K = K; W.unit = 0.015625f;
+        W.packed = packed.data(); W.codebook = cb.data(); W.s_row = s_row.data();
+
+        // Decode ground-truth int8 matrix and verify decode round-trip!
+        std::vector<int8_t> W_i8(static_cast<size_t>(N) * static_cast<size_t>(K));
+        for (int r = 0; r < N; ++r) {
+            decode_tvq_row_i8(W, r, W_i8.data() + static_cast<size_t>(r) * static_cast<size_t>(K));
+        }
+
+        int max_ulp_all = 0;
+        for (int B : batches) {
+            std::vector<QuantInputA8> xqs_raw(static_cast<size_t>(B));
+            std::vector<QuantInputA8> xqs_4d(static_cast<size_t>(B));
+            std::vector<const QuantInputA8 *> xp_4d(static_cast<size_t>(B));
+            for (int b = 0; b < B; ++b) {
+                std::vector<int8_t> q(static_cast<size_t>(K));
+                for (int j = 0; j < K; ++j) {
+                    if (b == 0 && j < 16) q[static_cast<size_t>(j)] = (j & 1) ? -127 : 127;
+                    else q[static_cast<size_t>(j)] = static_cast<int8_t>((static_cast<int>(rng() % 255u)) - 127);
+                }
+                xqs_raw[static_cast<size_t>(b)] = make_quant_input_a8_tvq(q.data(), K, 0.03125f * (b + 1), false);
+                xqs_4d[static_cast<size_t>(b)]  = xqs_raw[static_cast<size_t>(b)];
+                ensure_tvq4d(xqs_4d[static_cast<size_t>(b)]);
+                xp_4d[static_cast<size_t>(b)] = &xqs_4d[static_cast<size_t>(b)];
+            }
+
+            // Ground-truth FP32 reference from exact int64 dot products
+            std::vector<float> yref(static_cast<size_t>(B) * static_cast<size_t>(N));
+            for (int b = 0; b < B; ++b) {
+                const int8_t * qb = xqs_raw[static_cast<size_t>(b)].q.data();
+                const float xsc = xqs_raw[static_cast<size_t>(b)].scale;
+                for (int r = 0; r < N; ++r) {
+                    int64_t acc = 0;
+                    const int8_t * wr = W_i8.data() + static_cast<size_t>(r) * static_cast<size_t>(K);
+                    for (int j = 0; j < K; ++j) acc += static_cast<int64_t>(wr[j]) * static_cast<int64_t>(qb[j]);
+                    yref[static_cast<size_t>(b) * static_cast<size_t>(N) + static_cast<size_t>(r)] =
+                        static_cast<float>(acc) * (f16_to_f32(s_row[static_cast<size_t>(r)]) * W.unit * xsc);
+                }
+            }
+
+            std::vector<float> y1(static_cast<size_t>(B) * static_cast<size_t>(N), -999.0f);
+            std::vector<float> y4(static_cast<size_t>(B) * static_cast<size_t>(N), -999.0f);
+            std::vector<float> y4p(static_cast<size_t>(B) * static_cast<size_t>(N), -999.0f);
+            std::vector<float> ypb(static_cast<size_t>(B) * static_cast<size_t>(N), -999.0f);
+            std::vector<float *> yp1(static_cast<size_t>(B)), yp4(static_cast<size_t>(B)),
+                                 yp4p(static_cast<size_t>(B)), yppb(static_cast<size_t>(B));
+            for (int b = 0; b < B; ++b) {
+                yp1[static_cast<size_t>(b)]  = y1.data()  + static_cast<size_t>(b) * static_cast<size_t>(N);
+                yp4[static_cast<size_t>(b)]  = y4.data()  + static_cast<size_t>(b) * static_cast<size_t>(N);
+                yp4p[static_cast<size_t>(b)] = y4p.data() + static_cast<size_t>(b) * static_cast<size_t>(N);
+                yppb[static_cast<size_t>(b)] = ypb.data() + static_cast<size_t>(b) * static_cast<size_t>(N);
+            }
+
+            // 1) Raw QuantInputA8 (has_tvq4d=false) 1T
+            matmul_batch_q8(W, xqs_raw.data(), B, yp1.data(), nullptr);
+            // 2) Pre-packed QuantInputA8 (ensure_tvq4d=true) 4T
+            pool.begin_active();
+            matmul_batch_q8(W, xqs_4d.data(), B, yp4.data(), &pool);
+            // 3) matmul_batch_q8_ptrs 4T
+            matmul_batch_q8_ptrs(W, xp_4d.data(), B, yp4p.data(), &pool);
+            // 4) TvqPreparedBatch (eval_rows)
+            TvqPreparedBatch pb;
+            pb.prepare(W, xqs_4d.data(), B);
+            pb.eval_rows(W, 0, N, yppb.data());
+            pool.end_active();
+
+            for (size_t o = 0; o < yref.size(); ++o) {
+                const int32_t u1  = ulp_dist(y1[o],  yref[o]);
+                const int32_t u4  = ulp_dist(y4[o],  yref[o]);
+                const int32_t u4p = ulp_dist(y4p[o], yref[o]);
+                const int32_t upb = ulp_dist(ypb[o], yref[o]);
+                const int32_t um = std::max(std::max(u1, u4), std::max(u4p, upb));
+                if (um > max_ulp_all) max_ulp_all = um;
+                if (um != 0) {
+                    std::printf("  FAIL [%s B=%d]: 4D-VQ ULP mismatch at o=%zu: u1=%d u4=%d u4p=%d upb=%d (got=%.6f ref=%.6f)\n",
+                                sp.name, B, o, u1, u4, u4p, upb, y4[o], yref[o]);
+                    return false;
+                }
+            }
+        }
+        std::printf("  PASS [%-11s] B={1..11,16} 1T+4T+ensure_tvq4d+ptrs+PrepBatch: 0-INT64-err, max_ulp=%d\n",
+                    sp.name, max_ulp_all);
+    }
+    return true;
+}
+
+// ============================================================================
 // GATE 3: Full .tarkh v1 Container, perm_in (U16 & U32), rot_in/rot_out,
 //         plain8/int8row/exact, embedded files, & decode_orig_f32 End-to-End!
 // ============================================================================
@@ -1028,6 +1159,7 @@ int main(int argc, char ** argv) {
     try {
         if (!run_gate1()) return 1;
         if (!run_gate2()) return 1;
+        if (!run_gate2_4d()) return 1;
         if (!run_gate3()) return 1;
         if (!run_gate_v2_exact_head_and_ple()) return 1;
         std::printf("ALL TARKH-VQ GATES PASSED (0-ULP)!\n");

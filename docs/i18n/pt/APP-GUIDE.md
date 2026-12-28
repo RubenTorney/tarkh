@@ -1,4 +1,4 @@
-# Guia do Aplicativo Mobile Tarkh — Instalação, Configuração e Uso Diário (`v2.0`)
+# Guia do Aplicativo Mobile Tarkh: Instalação, Configuração e Uso Diário (`v2.4.3`)
 
 O **Tarkh v2.0** é um espaço de trabalho de IA mobile 100% privado e offline por padrão (`quanta_app/`, **16 idiomas** com tradução nativa completa incluindo **Português, English, Français e 简体中文**, com troca instantânea na barra superior) alimentado pelo nosso motor C++20 ARM64 sem dependências externas (`quanta_core` + formato nativo autônomo **`.tarkh` (`TARKH001`)**). Ele executa nossos quatro campeões congelados Tarkh v2.0 com 0% de poda — **`Qwen4-35B-A3B` (`8.79 GiB`)**, **`Inkling-2-Mini` (`6.63 GiB`)**, **`MiniCPM5-15B-A2.5B` (`4.04 GiB`)** e **`Nanbeige4.3-3B` (`1.65 GiB`)** — inteiramente no dispositivo, sem contas na nuvem, sem telemetria e sem chaves de API.
 
@@ -18,6 +18,17 @@ O **Tarkh v2.0** é um espaço de trabalho de IA mobile 100% privado e offline p
     </td>
   </tr>
 </table>
+
+---
+
+## Novidades do Tarkh Mobile v2.4.3
+
+- **`K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic` automáticos (zero flags)**: Ativados por padrão para `Qwen4-35B-A3B` e `MiniCPM5-15B-A2.5B` com **paridade SHA-256 100% bit-exata** (`3/3` agulhas em `4.6K`) e **`-28.1%` a `-28.3%` menos RAM KV** (`70.6 -> 50.6 MiB` no Qwen4, `99.8 -> 71.8 MiB` no MiniCPM5).
+- **Benchmarks multicontexto verificados no Galaxy S24 Ultra (`12 GB`, `batt <= 35.0 C`, `temp=0.0`)**:
+  - **`Qwen4-35B-A3B` (`7.96 GiB`)**: `0.5K` `pp 89.79 / tg 32.36` (`pk 56.35`) · `32K` **`79.17 / 31.32 t/s`** · `64K` **`78.76 / 30.70 t/s`** · `128K` **`69.05 / 25.12 t/s`** · **`256K` `56.64 / 21.39 t/s`** (`hot 61.0 MiB`, SHA exato).
+  - **`MiniCPM5-15B-A2.5B` (`4.04 GiB`)**: `0.5K` **`190.44 / 77.88 t/s`** (`86.49` com `CoPrune-12` opcional) · `4.6K` **`150.81 / 19.71 t/s`** (`3/3`) · `16K` **`134.38 / 30.97 t/s`** · `32K` **`115.05 / 34.36 t/s`**.
+  - **`Inkling-2-Mini` (`6.63 GiB`, Exact 3-pass padrão)**: `0.5K` **`53.04 / 23.05 t/s`** (`+11.5%` prefill) · `16K` **`39.98 / 19.20 t/s`**.
+- **Correção de listas numeradas Markdown (`1, 2, 3, 4`) e blocos de código RTL árabe**: Listas com linhas em branco preservam a numeração sequencial e blocos de código mantêm direção `LTR`.
 
 ---
 

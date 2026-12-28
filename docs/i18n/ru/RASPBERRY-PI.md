@@ -1,10 +1,17 @@
-# Tarkh v2.0 на Raspberry Pi 5 (нативно `8 GB` и `16 GB` + шлюз на Pi 4 / 3 / Zero 2 W)
+# Tarkh v2.4.3 на Raspberry Pi 5 (нативно `8 GB` и `16 GB` + шлюз на Pi 4 / 3 / Zero 2 W)
 
 Запускайте **Tarkh v2.0** в нативном формате `.tarkh` (`TARKH001`, `0%` прунинга экспертов, полный точный словарь, **автоматический `TARKH-MFlashKV-Edge v2` без флагов**) локально на **Raspberry Pi 5 (`8 GB` или `16 GB`, 4× ARM Cortex-A76 `DOTPROD` @ `2.4 GHz`)** — где **Qwen4-35B-A3B (256E без прунинга)** выдаёт **`7.96 t/s` JSON на контексте `128K` всего при `70.6 MiB` KV RAM (`0` swap)** вместе с **`pp 21.6 t/s` и `10.58 t/s` в живой сводке Tarkh Desktop**, а **MiniCPM5-15B-A2.5B** держит **`17.84 tok/s`** стабильно (`9.32 t/s` ровно в Desktop) — ИЛИ превратите любой старый Raspberry Pi (вплоть до Pi Zero 2 W с `512 MB`) в **круглосуточный headless LAN ИИ-шлюз OpenAI** (с **удалённым контекстом `256K`** и **чистым завершением Desktop**), питаемый от вашего смартфона Tarkh по **USB-C** или **Bluetooth**.
 
 <p align="center">
   <img src="../../../reports/v2/i18n/ru/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Tarkh v2.0 — Мультиконтекстные бенчмарки скорости на Raspberry Pi 5 и Galaxy S24 Ultra" />
 </p>
+
+---
+
+## Обновление Tarkh v2.4.3 и TarkhOS v0.2 (Raspberry Pi 5 `16 GB` / `8 GB`)
+
+- **`Qwen4-35B-A3B` (`7.96 GiB`, `K4V4 + AdapBinKV + MFlashKV v3.2`)**: На [**TarkhOS v0.2**](https://github.com/RubenTorney/tarkhos): `0.5K` **`40.76 pp / 31.92 tg`** (`50.6 MiB` KV) · `32K` **`27.10 tg`** · `128K` **`22.61 tg`** · **`256K` `19.46 tg` CE / `10.53 tg` JSON (`+32.3%` к v0.1, `Throt=0x0`)**. Stock RPi OS: `128K` **`28.82 / 21.24 t/s`**.
+- **`MiniCPM5-15B-S` (`3.66 GiB`) и `Inkling-2-Mini-S` (`5.79 GiB`)**: На TarkhOS v0.2: **MiniCPM5** `0.5K` **`60.01 / 32.58`** (`K4V4`: `29.09`, `-28.1%` KV), `4.6K` **`47.31 / 9.92`** (`3/3`), `32K` **`12.94 t/s` (`+21.8%`)** · **Inkling-2** `0.5K` **`27.84 / 12.21`**, `16K` **`10.03 t/s`**.
 
 ---
 

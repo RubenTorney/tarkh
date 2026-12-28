@@ -1585,8 +1585,68 @@ int main() {
                 " max_abs=" + std::to_string(m_bk.max_abs) + " tok=" + std::to_string(tok_fp16_bk) + "/" + std::to_string(tok_k8v4_bk));
         std::printf("[GATE 11] PASS | FP16+BinKV-Q4 vs K8V4+BinKV-Q4 @ 1536 tok: cos=%.6f max_abs=%.3e argmax=%d/%d\n",
                     m_bk.cosine, m_bk.max_abs, tok_fp16_bk, tok_k8v4_bk);
+
+        // GATE 12: LuckySpec CoPrune (moe_coprune_k > 0) root token 0-ULP exactness + finite draft verification
+        qc::MiniCpm5Options opts_cp = opts_ref;
+        opts_cp.moe_coprune_k = 1; // synthetic top-2 -> prunes singleton tail on draft tokens while locking 100% of root t=0
+        qc::MiniCpm5Engine eng_cp_ref(fused_tarkh, pool4, opts_ref, /*verify_hashes=*/false);
+        qc::MiniCpm5Engine eng_cp(fused_tarkh, pool4, opts_cp, /*verify_hashes=*/false);
+        std::vector<int32_t> p64(64);
+        for (int i = 0; i < 64; ++i) p64[static_cast<size_t>(i)] = (i * 11 + 5) % sp.vocab_size;
+        eng_cp_ref.step_batch(p64.data(), 64, 63);
+        eng_cp.step_batch(p64.data(), 64, 63);
+        const int32_t cp_toks[4] = { eng_cp_ref.argmax_logit(), 1, 2, 3 };
+        const int cp_pars[4] = { -1, 0, 1, 2 };
+        eng_cp_ref.begin_spec_verify_tree(4, cp_pars);
+        eng_cp_ref.step_batch(cp_toks, 4, 0);
+        eng_cp.begin_spec_verify_tree(4, cp_pars);
+        eng_cp.step_batch(cp_toks, 4, 0);
+        const float cp_root_diff = compare_vecs(eng_cp_ref.batch_logits()[0], eng_cp.batch_logits()[0]).max_abs;
+        for (int i = 0; i < 4; ++i) {
+            for (float v : eng_cp.batch_logits()[static_cast<size_t>(i)]) {
+                require(std::isfinite(v), "Gate 12 CoPrune non-finite logit");
+            }
+        }
+        require(cp_root_diff == 0.0f, "Gate 12 CoPrune root token diverged: diff=" + std::to_string(cp_root_diff));
+        std::printf("[GATE 12] PASS | MiniCPM5 LuckySpec CoPrune root token=%.2e (0-ULP exact) + 4-tok verify finite\n",
+                    cp_root_diff);
+
+        // GATE 13: Native K4V4 (RAM + MFlashKV 0-ULP parity + -30% KV RAM) + Adaptive BinKV-Q4
+        qc::MiniCpm5Options opts_k4_ram = opts_ref;
+        opts_k4_ram.kv_k4v4 = true;
+        opts_k4_ram.kv_k8v4 = true;
+        opts_k4_ram.kv_binkv_adaptive = true;
+        qc::MiniCpm5Options opts_k4_mf = opts_mf;
+        opts_k4_mf.kv_k4v4 = true;
+        opts_k4_mf.kv_k8v4 = true;
+        opts_k4_mf.kv_binkv_adaptive = true;
+        ::setenv("QUANTA_MFLASH_BLK_SELECT", "0", 1);
+        qc::MiniCpm5Engine eng_k4_ram(fused_tarkh, pool4, opts_k4_ram, /*verify_hashes=*/false);
+        qc::MiniCpm5Engine eng_k4_mf(fused_tarkh, pool4, opts_k4_mf, /*verify_hashes=*/false);
+        require(eng_k4_ram.kv_k4v4_enabled() && eng_k4_ram.kv_binkv_adaptive_enabled(), "Gate 13 K4V4/adap flags not set");
+        require(eng_k4_mf.mflash_kv_store().k4v4(), "Gate 13 MFlashKV K4V4 not active");
+        require(eng_k4_ram.kv_ram_bytes() < eng_k8v4_bk.kv_ram_bytes(),
+                "Gate 13 K4V4 RAM must be smaller than K8V4: " +
+                std::to_string(eng_k4_ram.kv_ram_bytes()) + " vs " + std::to_string(eng_k8v4_bk.kv_ram_bytes()));
+        eng_k4_ram.step_batch(seq1536.data(), 1536, 1535);
+        eng_k4_mf.step_batch(seq1536.data(), 1536, 1535);
+        const float k4_pf_diff = compare_vecs(eng_k4_ram.logits(), eng_k4_mf.logits()).max_abs;
+        const auto m_k4_vs_k8 = compare_vecs(eng_k4_ram.logits(), eng_k8v4_bk.logits());
+        const int32_t k4_tok = eng_k4_ram.argmax_logit();
+        eng_k4_ram.forward_token(k4_tok, true);
+        eng_k4_mf.forward_token(k4_tok, true);
+        const float k4_dec_diff = compare_vecs(eng_k4_ram.logits(), eng_k4_mf.logits()).max_abs;
+        for (float v : eng_k4_mf.logits()) require(std::isfinite(v), "Gate 13 K4V4 non-finite logit");
+        ::unsetenv("QUANTA_MFLASH_BLK_SELECT");
+        require(k4_pf_diff == 0.0f && k4_dec_diff == 0.0f && m_k4_vs_k8.cosine > 0.99,
+                "Gate 13 K4V4 failed: pf_diff=" + std::to_string(k4_pf_diff) +
+                " dec_diff=" + std::to_string(k4_dec_diff) + " cos=" + std::to_string(m_k4_vs_k8.cosine));
+        std::printf("[GATE 13] PASS | MiniCPM5 K4V4+AdapBinKV: ram=%zu vs K8V4=%zu (-%.1f%%) | MFlashKV 0-ULP pf=%.2e dec=%.2e | cos=%.5f\n",
+                    eng_k4_ram.kv_ram_bytes(), eng_k8v4_bk.kv_ram_bytes(),
+                    100.0 * (1.0 - static_cast<double>(eng_k4_ram.kv_ram_bytes()) / std::max<size_t>(1u, eng_k8v4_bk.kv_ram_bytes())),
+                    k4_pf_diff, k4_dec_diff, m_k4_vs_k8.cosine);
     }
 
-    std::printf("ALL 11 GATES PASSED for MiniCPM5-MoE TARKH v1!\n");
+    std::printf("ALL 13 GATES PASSED for MiniCPM5-MoE TARKH v1!\n");
     return 0;
 }

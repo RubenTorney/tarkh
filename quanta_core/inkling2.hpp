@@ -741,6 +741,7 @@ struct EngineOptions {
     int moe_hot_pin = 2;            // v7.0 Multilingual-safe Top-P pinned experts immune to moe_hot_bias (0=unpinned, default 2)
     bool loop_k_decay = false;      // Inkling 3-pass core K schedule: pass0=K-2, pass1=K-1, pass2=K
     int loop_k_sched[5] = {0, 0, 0, 0, 0}; // v1.4 Inkling asymmetric K: [pre, loop0, loop1, loop2, coda] e.g. 6,4,4,6,8
+    int loop_prefill_passes = 3;    // Tarkh v2.5: Opt-in LoopFill (arXiv:2611.19649): 3=exact default; 2=2-pass bulk prefill [64..P-128); 1=1-pass bulk prefill [64..P-128)
     int mtp_k = 0;                  // v1.4 Qwen4 MTP draft MoE top-K override (0=model default, e.g. 6)
     int mtp_draft_vocab = 0;        // v1.4 Qwen4 MTP hot draft vocab cap (0=auto 16384 when hot list present; -1=full)
     std::string mtp_hot_vocab_path; // v1.4 Optional external QHV1 hot vocab .bin file for Qwen4 MTP
@@ -748,9 +749,12 @@ struct EngineOptions {
     int ple_cache_mib = 16;         // Wave 8: direct-mapped RAM cache for Qwen4 lazy PLE flash rows (0=off)
     std::string ple_file;           // Optional external .tarkh PLE n-gram table (0 MB RAM mmap)
     bool kv_k8v4 = false;           // Wave 8: Qwen4 QSA hybrid KV cache (INT8 K exact + Q4_0 V, -38% KV RAM & BW)
+    bool kv_k4v4 = false;           // Tarkh v2.5: Native Q4_0 K + Q4_0 V (12 KiB/blk MFlashKV, -47% K BW, QK-Norm validated)
     int kv_sparse_k = 0;            // P1: Sink(32)+Recent(256)+Quest/MSA2/BinKV Top-K sparse KV (0=dense; e.g. 256 tokens -> 544 total!)
     bool kv_binkv = false;          // TARKH-BinKV v2 (Q8xK1): 1-bit RHT-FWHT H-BCQ1 key exact token-level sparse attention
     bool kv_binkv_q4 = false;       // TARKH-BinKV v2.1 (Q4xK1): 4-bit symmetric rotated Q x 1-bit RHT-FWHT H-BCQ1 K
+    bool kv_binkv_adaptive = false; // Tarkh v2.5: Entropy-guided layer-adaptive BinKV K budget (-31% attended KV, lower RevKL!)
+    int moe_coprune_k = 0;          // Tarkh v2.5: Opt-in LuckySpec CoPrune Eq.4 verify pruning (0=off/lossless; e.g. 6 -> -21% unique experts)
     bool kv_mflash = false;         // TARKH-MFlashKV-Edge: 16-tok 4K-aligned UFS cold KV + Exact-LRU hot RAM pool
     bool kv_mflash_disable = false; // Explicitly disable auto MFlashKV-Edge (e.g. --no-kv-mflash)
     int kv_mflash_hot_blocks = 512; // Exact-LRU hot blocks/layer (512 = 8,192 tok/layer = 80 MiB on Qwen4 10L K8V4)
@@ -1115,11 +1119,16 @@ public:
     const Inkling2Config & config() const { return cfg_; }
     const std::vector<float> & logits() const { return logits_; }
     using PrefillCancelFn = bool (*)(void *);
+    using PrefillPaceFn = void (*)(void *, int64_t);
     void set_prefill_cancel(PrefillCancelFn fn, void * ctx) noexcept {
         prefill_cancel_fn_ = fn;
         prefill_cancel_ctx_ = ctx;
         prefill_cancelled_ = false;
         prefill_state_reset_ = false;
+    }
+    void set_prefill_pace(PrefillPaceFn fn, void * ctx) noexcept {
+        prefill_pace_fn_ = fn;
+        prefill_pace_ctx_ = ctx;
     }
     bool prefill_cancelled() const noexcept { return prefill_cancelled_; }
     bool prefill_state_reset() const noexcept { return prefill_state_reset_; }
@@ -1349,12 +1358,42 @@ public:
             selfspec_lora_.clear();
             return false;
         }
+        selfspec_zero_lora_ = false;
         selfspec_draft_k_ = draft_k;
         alloc_draft_state();
         return true;
     }
 
-    bool selfspec_loaded() const { return selfspec_lora_.loaded(); }
+    // Tarkh v2.5: Training-Free Zero-LoRA Loop-1 Self-Speculation (arXiv:2612.25599 / WFD arXiv:2609.23033)!
+    // Runs 24-layer 1-pass draft using the exact base weights (0 extra files, 0 extra weight RAM)
+    // and verifies losslessly (0-ULP exact) against the full 48-layer 3-loop target!
+    // Keeps exact full draft lm_head by default (PM-v25.12: o200k code tokens live in [4096..149856));
+    // pair with --hot-head <freq_shortlist> (LoopSpec-v2) or opt-in TARKH_INK_DRAFT_AUTO_HOT=1.
+    bool enable_zero_lora_selfspec(int draft_k = 0) {
+        if (cfg_.n_loop_pass <= 1) return false;
+        selfspec_zero_lora_ = true;
+        selfspec_draft_k_ = draft_k;
+        alloc_draft_state();
+        const char * env_auto = std::getenv("TARKH_INK_DRAFT_AUTO_HOT");
+        const bool want_auto_hot = (env_auto && env_auto[0] == '1');
+        if (tarkh_mode_ && want_auto_hot && !tarkh_draft_hot_head_.valid() && cfg_.n_vocab >= 170000) {
+            std::vector<int32_t> auto_sl;
+            auto_sl.reserve(20600);
+            for (int32_t id = 0; id < 4096; ++id) auto_sl.push_back(id);
+            const int32_t h2_hi = std::min(cfg_.n_vocab, 166240);
+            for (int32_t id = 149856; id < h2_hi; ++id) auto_sl.push_back(id);
+            const int32_t sp_lo = std::max(0, cfg_.n_vocab - 74);
+            for (int32_t id = sp_lo; id < cfg_.n_vocab; ++id) auto_sl.push_back(id);
+            set_draft_hot_head(auto_sl);
+        }
+        return true;
+    }
+
+    bool draft_hot_head_valid() const { return tarkh_draft_hot_head_.valid(); }
+    size_t draft_hot_head_vocab() const { return tarkh_draft_hot_head_.ids.size(); }
+
+    bool selfspec_loaded() const { return selfspec_lora_.loaded() || selfspec_zero_lora_; }
+    bool selfspec_is_zero_lora() const { return selfspec_zero_lora_ && !selfspec_lora_.loaded(); }
     const SelfSpecLora & selfspec_lora() const { return selfspec_lora_; }
     int draft_pos() const { return draft_pos_; }
     int selfspec_draft_k() const { return selfspec_draft_k_; }
@@ -1384,7 +1423,7 @@ public:
     //      top1 - top2 logit margin < tau (keeping that token, matching inkling2_specdec.py!).
     //   Returns number of drafted tokens `kk` (1..kmax). Draft cache has ingested `pending + d_1..d_{kk-1}`.
     int propose_selfspec(const int32_t * pending, int n_pending, int kmax, float tau, int32_t * out_draft) {
-        if (!selfspec_lora_.loaded() || n_pending <= 0 || kmax <= 0) return 0;
+        if (!selfspec_loaded() || n_pending <= 0 || kmax <= 0) return 0;
         if (kmax > kMaxVerifyBatch - 1) kmax = kMaxVerifyBatch - 1;
         // Catch up draft cache on pending tokens (chunked inside step_draft_batch to <= kMaxBatch)
         if (n_pending == 1) {
@@ -2023,43 +2062,79 @@ private:
             return;
         }
         const int env_prefill_ch = qc::read_tarkh_prefill_chunk_env(64, kMaxBatch);
-        const int max_ch = (env_prefill_ch > 0) ? env_prefill_ch : kMaxBatch;
-        if (B > max_ch) {
+        int max_ch = 128;
+        if (env_prefill_ch > 0) {
+            max_ch = env_prefill_ch;
+        } else if (tarkh_mode_ && !draft_mode) {
+            const int64_t avail_mib = read_linux_mem_avail_mib();
+            if (avail_mib <= 0 || avail_mib >= 2000) max_ch = kMaxBatch; // 384: 3x fewer DRAM loads & m_e=24 L1-Deq GEMM!
+            else if (avail_mib >= 1200) max_ch = 256;
+            else max_ch = 128;
+        } else {
+            max_ch = 128;
+        }
+        const bool want_loopfill = (!draft_mode && cfg_.n_loop_pass >= 3 &&
+                                    (opts_.loop_prefill_passes == 1 || opts_.loop_prefill_passes == 2) &&
+                                    B >= 256 && logits_from == B - 1);
+        if (B > max_ch || want_loopfill) {
             std::vector<float> all_taps;
             const size_t stride = static_cast<size_t>(df2_n_taps_) * static_cast<size_t>(cfg_.n_embd);
             if (!draft_mode && df2_n_taps_ > 0) {
                 all_taps.resize(static_cast<size_t>(B) * stride);
             }
+            const int lf_sink_end = want_loopfill ? 64 : 0;
+            const int lf_bulk_end = want_loopfill ? (B - 128) : 0;
             int off = 0;
             while (off < B) {
+                const auto pace_t0 = (!draft_mode && prefill_pace_fn_)
+                    ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                 if (!draft_mode && prefill_cancel_fn_ && prefill_cancel_fn_(prefill_cancel_ctx_)) {
                     prefill_cancelled_ = true;
                     return;
                 }
                 int chunk = std::min(max_ch, B - off);
+                int chunk_lf_passes = cfg_.n_loop_pass;
+                if (want_loopfill) {
+                    if (off < lf_sink_end) {
+                        chunk = std::min(chunk, lf_sink_end - off);
+                        chunk_lf_passes = cfg_.n_loop_pass;
+                    } else if (off < lf_bulk_end) {
+                        chunk = std::min(chunk, lf_bulk_end - off);
+                        chunk_lf_passes = opts_.loop_prefill_passes;
+                    } else {
+                        chunk_lf_passes = cfg_.n_loop_pass;
+                    }
+                }
                 int lf = std::max(0, logits_from - off);
                 if (lf >= chunk) lf = chunk;
-                step_batch_chunk_impl(tokens + off, chunk, lf, draft_mode);
+                step_batch_chunk_impl(tokens + off, chunk, lf, draft_mode, chunk_lf_passes);
                 if (!draft_mode && prefill_cancelled_) return;
                 if (!draft_mode && df2_n_taps_ > 0) {
                     std::memcpy(all_taps.data() + static_cast<size_t>(off) * stride,
                                 df2_batch_taps_.data(), static_cast<size_t>(chunk) * stride * sizeof(float));
                 }
                 off += chunk;
+                if (!draft_mode && prefill_pace_fn_ && off < B) {
+                    const int64_t chunk_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - pace_t0).count();
+                    prefill_pace_fn_(prefill_pace_ctx_, chunk_us);
+                }
             }
             if (!draft_mode && df2_n_taps_ > 0) df2_batch_taps_.swap(all_taps);
             if (!draft_mode && B >= 32 && logits_from < B) {
                 if (vk_tarkh_active_) vk_.release_prefill_stage();
                 vk_moe_scratch_.release();
                 if (quanta_pool_.active()) quanta_pool_.on_prefill_done();
+                release_prefill_batch_excess();
             }
             return;
         }
-        step_batch_chunk_impl(tokens, B, logits_from, draft_mode);
+        step_batch_chunk_impl(tokens, B, logits_from, draft_mode, cfg_.n_loop_pass);
         if (!draft_mode && B >= 32 && logits_from < B) {
             if (vk_tarkh_active_) vk_.release_prefill_stage();
             vk_moe_scratch_.release();
             if (quanta_pool_.active()) quanta_pool_.on_prefill_done();
+            release_prefill_batch_excess();
         }
     }
 
@@ -3474,7 +3549,7 @@ private:
                     qc::tarkh::hot_head_indexed_cascade_batch(
                         tarkh_lm_head_, tarkh_draft_hot_head_, hp, 1, yp, V, 1e-6f, 199984, V, pool_,
                         nullptr, nullptr);
-                } else if (opts_.hot_head_tau <= 0.0f) {
+                } else if (opts_.hot_head_tau <= 0.0f || !tarkh_hot_head_.valid()) {
                     qc::tarkh::exact_lm_head_batch(
                         tarkh_lm_head_, &tarkh_exact_head_idx_, hp, 1, yp, V, 199984, V, pool_,
                         exact_spec_greedy_, nullptr, nullptr,
@@ -3644,12 +3719,15 @@ private:
     int pos_ = 0;
     PrefillCancelFn prefill_cancel_fn_ = nullptr;
     void * prefill_cancel_ctx_ = nullptr;
+    PrefillPaceFn prefill_pace_fn_ = nullptr;
+    void * prefill_pace_ctx_ = nullptr;
     bool prefill_cancelled_ = false;
     bool prefill_state_reset_ = false;
     Inkling2Config cfg_;
     StepProfile prof_;
 
     SelfSpecLora selfspec_lora_;
+    bool selfspec_zero_lora_ = false;
     int selfspec_draft_k_ = 0;
     bool draft_alloc_ = false;
     int draft_pos_ = 0;
@@ -3810,7 +3888,19 @@ private:
         const int auto_hb_raw = (blk_stride > 0)
             ? static_cast<int>(target_ram / (static_cast<size_t>(n_full_attn_) * blk_stride))
             : 256;
-        const int auto_hb = std::clamp(((auto_hb_raw + 4) / 8) * 8, 64, 512);
+        int auto_hb = std::clamp(((auto_hb_raw + 4) / 8) * 8, 64, 512);
+        {
+            const auto mem_now = qc::read_quanta_pool_mem_info();
+#if defined(__ANDROID__)
+            const bool is_mobile_os = true;
+#else
+            const bool is_mobile_os = mem_now.is_ios;
+#endif
+            auto_hb = MFlashKvStore::compute_ram_aware_hot_blocks(
+                n_full_attn_, max_ctx_, blk_stride, auto_hb,
+                mem_now.total_bytes, mem_now.safe_usable_bytes,
+                static_cast<uint64_t>(tarkh_file_.file_size()), is_mobile_os);
+        }
         const int env_hb = qc::read_mflash_hot_blocks_env();
         const int hot_blks = (env_hb >= 8)
             ? env_hb
@@ -4846,11 +4936,12 @@ private:
     std::vector<float> q_buf_, gate_buf_, k_buf_, v_buf_, rel_buf_, sink_buf_, k_dyn_, v_dyn_, attn_out_;
     std::vector<float> router_logits_, ctrl_in_[3], ctrl_h_[3], moe_dn_tmp_, logits_;
 
-    static constexpr int kMaxBatch = 128;
+    static constexpr int kMaxBatch = 384;
     static constexpr int kMaxVerifyBatch = 24;
     static constexpr int kGqaSplitThreshold = 512;
     static constexpr float kGqaDecodeCutoff = 9.5f;
     bool batch_alloc_ = false;
+    int batch_cap_ = 0;
     std::vector<ShortConvSnapshot> verify_snaps_;
     std::vector<std::vector<float>> batch_logits_, batch_hidden_, chunk_hidden_;
     std::vector<std::vector<float>> b_cur_, b_inp_sa_, b_ffn_inp_, b_prelude_cur_;
@@ -4871,24 +4962,26 @@ private:
     std::vector<std::vector<float>> b_q_, b_gate_, b_k_, b_v_, b_rel_, b_sink_, b_k_dyn_, b_v_dyn_, b_attn_out_;
     std::vector<std::vector<float>> b_router_, b_ctrl_in_[3], b_ctrl_h_[3];
 
-    void ensure_batch_state() {
-        if (batch_alloc_) return;
+    void ensure_batch_state(int req_B = 128) {
+        const int want_cap = std::min(kMaxBatch, std::max(128, req_B));
+        if (batch_alloc_ && batch_cap_ >= want_cap) return;
         batch_alloc_ = true;
+        batch_cap_ = want_cap;
         const int E = cfg_.n_embd;
         const int n_kv_dim = cfg_.n_head_kv * cfg_.n_head_dim;
         const int n_q_dim  = cfg_.n_head * cfg_.n_head_dim;
-        const int max_k = std::max(16, cfg_.n_expert_used);
+        const int max_k = std::max(8, cfg_.n_expert_used);
 
-        b_cur_.assign(kMaxBatch, std::vector<float>(E));
-        b_inp_sa_.assign(kMaxBatch, std::vector<float>(E));
-        b_ffn_inp_.assign(kMaxBatch, std::vector<float>(E));
-        b_prelude_cur_.assign(kMaxBatch, std::vector<float>(E));
-        const int max_blocks = std::max(16, cfg_.n_layer_phys / std::max(1, cfg_.attn_res_block_size) + 4);
-        b_blocks_.assign(kMaxBatch, std::vector<std::vector<float>>(static_cast<size_t>(max_blocks), std::vector<float>(E)));
-        b_prelude_blocks_.assign(kMaxBatch, std::vector<std::vector<float>>(static_cast<size_t>(max_blocks), std::vector<float>(E)));
-        b_bank_.assign(kMaxBatch, std::vector<std::vector<float>>(static_cast<size_t>(max_blocks), std::vector<float>(E)));
-        b_msg_.assign(kMaxBatch, std::vector<std::vector<float>>(4, std::vector<float>(E)));
-        b_attn_in_.assign(kMaxBatch, std::vector<std::vector<float>>(3, std::vector<float>(E)));
+        b_cur_.assign(want_cap, std::vector<float>(E));
+        b_inp_sa_.assign(want_cap, std::vector<float>(E));
+        b_ffn_inp_.assign(want_cap, std::vector<float>(E));
+        b_prelude_cur_.assign(want_cap, std::vector<float>(E));
+        const int max_blocks = std::max(10, cfg_.n_layer_phys / std::max(1, cfg_.attn_res_block_size) + 4);
+        b_blocks_.assign(want_cap, std::vector<std::vector<float>>(static_cast<size_t>(max_blocks), std::vector<float>(E)));
+        b_prelude_blocks_.assign(want_cap, std::vector<std::vector<float>>(static_cast<size_t>(max_blocks), std::vector<float>(E)));
+        b_bank_.assign(want_cap, std::vector<std::vector<float>>(static_cast<size_t>(max_blocks), std::vector<float>(E)));
+        b_msg_.assign(want_cap, std::vector<std::vector<float>>(4, std::vector<float>(E)));
+        b_attn_in_.assign(want_cap, std::vector<std::vector<float>>(3, std::vector<float>(E)));
 
         auto resize_2d = [](auto & vv, size_t outer, size_t inner) {
             vv.clear();
@@ -4896,52 +4989,63 @@ private:
             for (auto & v : vv) v.resize(inner);
         };
         for (int j = 0; j < 3; ++j) {
-            resize_2d(b_ctrl_in_[j], kMaxBatch, static_cast<size_t>(2 * E));
-            resize_2d(b_ctrl_h_[j], kMaxBatch, static_cast<size_t>(cfg_.loop_gate_rank));
-            resize_2d(b_x_q8_[j], kMaxBatch, static_cast<size_t>(std::max(1, E / 32)));
+            resize_2d(b_ctrl_in_[j], want_cap, static_cast<size_t>(2 * E));
+            resize_2d(b_ctrl_h_[j], want_cap, static_cast<size_t>(cfg_.loop_gate_rank));
+            resize_2d(b_x_q8_[j], want_cap, static_cast<size_t>(std::max(1, E / 32)));
             if (!tarkh_mode_) {
-                resize_2d(b_x_pre32_[j], kMaxBatch, static_cast<size_t>(std::max(1, E / 32)));
-                resize_2d(b_ctrl_q8_[j], kMaxBatch, static_cast<size_t>(std::max(1, (2 * E) / 32)));
-                resize_2d(b_ctrl_h_q8_[j], kMaxBatch, static_cast<size_t>(std::max(1, cfg_.loop_gate_rank / 32)));
+                resize_2d(b_x_pre32_[j], want_cap, static_cast<size_t>(std::max(1, E / 32)));
+                resize_2d(b_ctrl_q8_[j], want_cap, static_cast<size_t>(std::max(1, (2 * E) / 32)));
+                resize_2d(b_ctrl_h_q8_[j], want_cap, static_cast<size_t>(std::max(1, cfg_.loop_gate_rank / 32)));
             }
         }
-        resize_2d(b_wo_q8_, kMaxBatch, static_cast<size_t>(std::max(1, n_q_dim / 32)));
+        resize_2d(b_wo_q8_, want_cap, static_cast<size_t>(std::max(1, n_q_dim / 32)));
         if (!tarkh_mode_) {
-            resize_2d(b_wo_pre32_, kMaxBatch, static_cast<size_t>(std::max(1, n_q_dim / 32)));
-            resize_2d(b_x_q8k_, kMaxBatch, static_cast<size_t>(std::max(1, E / 256)));
-            resize_2d(b_x_pre_q8_, kMaxBatch, static_cast<size_t>(std::max(1, E / 64)));
-            for (int j = 0; j < 3; ++j) resize_2d(b_x_pre64_[j], kMaxBatch, static_cast<size_t>(std::max(1, E / 64)));
-            resize_2d(b_wo_pre64_, kMaxBatch, static_cast<size_t>(std::max(1, n_q_dim / 64)));
-            b_moe_act_q8_.resize(static_cast<size_t>(kMaxBatch) * max_k * std::max(1, cfg_.n_ff_exp / 32));
-            b_moe_dn_pre_q8_.resize(static_cast<size_t>(kMaxBatch) * max_k * std::max(1, cfg_.n_ff_exp / 64));
-            resize_2d(b_moe_x_rot_, kMaxBatch, static_cast<size_t>(E));
-            resize_2d(b_x_tmac_gu_, kMaxBatch, static_cast<size_t>(std::max(1, E / 64)));
-            b_moe_dn_tmac_.resize(static_cast<size_t>(kMaxBatch) * max_k * std::max(1, cfg_.n_ff_exp / 64));
+            resize_2d(b_wo_pre32_, want_cap, static_cast<size_t>(std::max(1, n_q_dim / 32)));
+            resize_2d(b_x_q8k_, want_cap, static_cast<size_t>(std::max(1, E / 256)));
+            resize_2d(b_x_pre_q8_, want_cap, static_cast<size_t>(std::max(1, E / 64)));
+            for (int j = 0; j < 3; ++j) resize_2d(b_x_pre64_[j], want_cap, static_cast<size_t>(std::max(1, E / 64)));
+            resize_2d(b_wo_pre64_, want_cap, static_cast<size_t>(std::max(1, n_q_dim / 64)));
+            b_moe_act_q8_.resize(static_cast<size_t>(want_cap) * max_k * std::max(1, cfg_.n_ff_exp / 32));
+            b_moe_dn_pre_q8_.resize(static_cast<size_t>(want_cap) * max_k * std::max(1, cfg_.n_ff_exp / 64));
+            resize_2d(b_moe_x_rot_, want_cap, static_cast<size_t>(E));
+            resize_2d(b_x_tmac_gu_, want_cap, static_cast<size_t>(std::max(1, E / 64)));
+            b_moe_dn_tmac_.resize(static_cast<size_t>(want_cap) * max_k * std::max(1, cfg_.n_ff_exp / 64));
         }
-        b_moe_dn_tmp_.resize(static_cast<size_t>(kMaxBatch) * max_k * E);
+        b_moe_dn_tmp_.resize(static_cast<size_t>(want_cap) * max_k * E);
 
-        b_q_.assign(kMaxBatch, std::vector<float>(n_q_dim));
-        b_gate_.assign(kMaxBatch, std::vector<float>(n_q_dim));
-        b_k_.assign(kMaxBatch, std::vector<float>(n_kv_dim));
-        b_v_.assign(kMaxBatch, std::vector<float>(n_kv_dim));
-        b_rel_.assign(kMaxBatch, std::vector<float>(cfg_.n_head * cfg_.n_rel));
-        b_sink_.assign(kMaxBatch, std::vector<float>(cfg_.n_head));
-        b_k_dyn_.assign(kMaxBatch, std::vector<float>(cfg_.n_conv * cfg_.n_head_kv));
-        b_v_dyn_.assign(kMaxBatch, std::vector<float>(cfg_.n_conv * cfg_.n_head_kv));
-        b_attn_out_.assign(kMaxBatch, std::vector<float>(n_q_dim));
-        b_router_.assign(kMaxBatch, std::vector<float>(cfg_.n_expert));
+        b_q_.assign(want_cap, std::vector<float>(n_q_dim));
+        b_gate_.assign(want_cap, std::vector<float>(n_q_dim));
+        b_k_.assign(want_cap, std::vector<float>(n_kv_dim));
+        b_v_.assign(want_cap, std::vector<float>(n_kv_dim));
+        b_rel_.assign(want_cap, std::vector<float>(cfg_.n_head * cfg_.n_rel));
+        b_sink_.assign(want_cap, std::vector<float>(cfg_.n_head));
+        b_k_dyn_.assign(want_cap, std::vector<float>(cfg_.n_conv * cfg_.n_head_kv));
+        b_v_dyn_.assign(want_cap, std::vector<float>(cfg_.n_conv * cfg_.n_head_kv));
+        b_attn_out_.assign(want_cap, std::vector<float>(n_q_dim));
+        b_router_.assign(want_cap, std::vector<float>(cfg_.n_expert));
 
         if (tarkh_mode_) {
-            b_tarkh_moe_gu_.assign(kMaxBatch, std::vector<float>(static_cast<size_t>(2) * cfg_.n_ff_exp));
-            b_tarkh_moe_act_.assign(kMaxBatch, std::vector<float>(static_cast<size_t>(cfg_.n_ff_exp)));
-            b_tarkh_ctrl_g_.assign(kMaxBatch, std::vector<float>(static_cast<size_t>(E)));
-            b_tarkh_ctrl_f_.assign(kMaxBatch, std::vector<float>(static_cast<size_t>(E)));
+            b_tarkh_moe_gu_.assign(want_cap, std::vector<float>(static_cast<size_t>(2) * cfg_.n_ff_exp));
+            b_tarkh_moe_act_.assign(want_cap, std::vector<float>(static_cast<size_t>(cfg_.n_ff_exp)));
+            b_tarkh_ctrl_g_.assign(want_cap, std::vector<float>(static_cast<size_t>(E)));
+            b_tarkh_ctrl_f_.assign(want_cap, std::vector<float>(static_cast<size_t>(E)));
             // Lazy-allocated to n_out at lm_head time (1 slot during prefill = 0.8 MiB vs 102 MiB eager!)
             b_tarkh_logits_buf_.clear();
-            b_tarkh_xq_cache_.resize(kMaxBatch);
-            b_tarkh_xq_moe_.resize(kMaxBatch);
-            b_tarkh_exp_xqs_.resize(kMaxBatch);
+            b_tarkh_xq_cache_.resize(want_cap);
+            b_tarkh_xq_moe_.resize(want_cap);
+            b_tarkh_exp_xqs_.resize(want_cap);
         }
+    }
+
+    // Release temporary >128 prefill batch buffers immediately after prefill so decode has 0 extra RAM!
+    void release_prefill_batch_excess() {
+        if (!batch_alloc_ || batch_cap_ <= 128) return;
+        batch_alloc_ = false;
+        batch_cap_ = 0;
+        b_blocks_.clear(); b_blocks_.shrink_to_fit();
+        b_prelude_blocks_.clear(); b_prelude_blocks_.shrink_to_fit();
+        b_bank_.clear(); b_bank_.shrink_to_fit();
+        b_moe_dn_tmp_.clear(); b_moe_dn_tmp_.shrink_to_fit();
     }
 
     void apply_control_qkv_tarkh_batch(const PhysLayer & L, int B) {
@@ -5140,8 +5244,8 @@ private:
         });
     }
 
-    void step_batch_chunk_impl(const int32_t * tokens, int B, int logits_from, bool draft_mode) {
-        ensure_batch_state();
+    void step_batch_chunk_impl(const int32_t * tokens, int B, int logits_from, bool draft_mode, int loopfill_passes = 3) {
+        ensure_batch_state(B);
         pool_->adapt_for_batch(B);
         pool_->begin_active();
 
@@ -5225,6 +5329,56 @@ private:
             const int ip = draft_mode ? il : cfg_.loop_layer(il);
             const PhysLayer & L = layers_[ip];
             const bool is_swa = draft_mode ? phys_is_swa_[ip] : cfg_.is_swa[il];
+            // Tarkh v2.5 Opt-In LoopFill (arXiv:2611.19649): on bulk prefill chunks [64..P-128),
+            // skip later loop passes (Pass 2 for loopfill_passes==2 [-25%L], Pass 1+2 for loopfill_passes==1 [-50%L])
+            // by copying the last executed loop pass's KV + BinKV + ShortConv states.
+            if (loopfill_passes > 0 && loopfill_passes < cfg_.n_loop_pass && !draft_mode && n_loop_core > 0 &&
+                il >= cfg_.loop_core_start + loopfill_passes * n_loop_core &&
+                il < cfg_.loop_core_start + cfg_.n_loop_pass * n_loop_core) {
+                const int src_il = cfg_.loop_core_start + (loopfill_passes - 1) * n_loop_core +
+                                   ((il - cfg_.loop_core_start) % n_loop_core);
+                const bool layer_mflash_lf = (use_mflash_kv_ && !is_swa);
+                const int cap_lf = cur_kv.cap(il);
+                const int bph_lf = D / 32;
+                const bool has_bk_lf = (!is_swa && il < static_cast<int>(binkv_.size()) &&
+                                        binkv_[il].enabled() && binkv_[src_il].enabled());
+                if (layer_mflash_lf) {
+                    const int dst_kvi = full_kv_idx_[static_cast<size_t>(il)];
+                    const int src_kvi = full_kv_idx_[static_cast<size_t>(src_il)];
+                    for (int b = 0; b < B; ++b) {
+                        kv_mflash_.copy_token_across_layers(dst_kvi, src_kvi, pos0 + b);
+                        if (has_bk_lf) binkv_[il].copy_token_from(pos0 + b, binkv_[src_il]);
+                    }
+                } else {
+                    for (int b = 0; b < B; ++b) {
+                        const int slot = (pos0 + b) % cap_lf;
+                        cur_kv.ensure_slot(il, slot);
+                        for (int h = 0; h < Hkv; ++h) {
+                            std::memcpy(cur_kv.k_ptr(il, slot, h), cur_kv.k_ptr(src_il, slot, h),
+                                        static_cast<size_t>(bph_lf) * sizeof(BlockQ8_0));
+                            std::memcpy(cur_kv.v_ptr(il, slot, h), cur_kv.v_ptr(src_il, slot, h),
+                                        static_cast<size_t>(bph_lf) * sizeof(BlockQ8_0));
+                        }
+                        if (has_bk_lf) binkv_[il].copy_token_from(pos0 + b, binkv_[src_il]);
+                    }
+                }
+                ck[il] = ck[src_il];
+                cv[il] = cv[src_il];
+                ca[il] = ca[src_il];
+                cf[il] = cf[src_il];
+                if (df2_n_taps_ > 0 && il < static_cast<int>(df2_tap_slot_.size()) && df2_tap_slot_[static_cast<size_t>(il)] >= 0) {
+                    const size_t stride = static_cast<size_t>(df2_n_taps_) * static_cast<size_t>(E);
+                    if (df2_batch_taps_.size() < static_cast<size_t>(B) * stride) {
+                        df2_batch_taps_.resize(static_cast<size_t>(B) * stride);
+                    }
+                    const size_t sl_off = static_cast<size_t>(df2_tap_slot_[static_cast<size_t>(il)]) * static_cast<size_t>(E);
+                    for (int b = 0; b < B; ++b) {
+                        std::memcpy(df2_batch_taps_.data() + static_cast<size_t>(b) * stride + sl_off,
+                                    b_cur_[b].data(), static_cast<size_t>(E) * sizeof(float));
+                    }
+                }
+                continue;
+            }
             int K = effective_k_for_layer(il, ip, draft_mode);
             bool has_msg = false;
 
@@ -6307,6 +6461,49 @@ private:
                 }
             }
 
+            // Tarkh v2.5 Leap 4C: Opt-in LuckySpec CoPrune Eq.4 (Batch-Consensus Verify Pruning):
+            // Preserves 100% of root t=0 experts (exact root!) and 100% of any expert shared by >= 2 tokens
+            // in the verify batch; prunes only singleton tail experts on draft tokens b >= 1 down to k_min.
+            if (opts_.moe_coprune_k > 0 && logits_from == 0 && B >= 2 && B <= 16 && cfg_.n_expert <= 512) {
+                uint8_t exp_freq[512] = {};
+                for (int b = 0; b < B; ++b) {
+                    for (int k = 0; k < top_k_eff[b]; ++k) {
+                        const int e = top_ids[b][k];
+                        if (e >= 0 && e < cfg_.n_expert && exp_freq[e] < 255) ++exp_freq[e];
+                    }
+                }
+                const int k_min = std::max(1, std::min(K, opts_.moe_coprune_k));
+                for (int b = 1; b < B; ++b) {
+                    const int kb = top_k_eff[b];
+                    if (kb <= k_min) continue;
+                    int ord[16];
+                    for (int k = 0; k < kb; ++k) ord[k] = k;
+                    std::sort(ord, ord + kb, [&](int a, int c) { return top_w[b][a] > top_w[b][c]; });
+                    int keep_e[16];
+                    float keep_w[16];
+                    int new_ka = 0;
+                    float wsum = 0.0f;
+                    for (int r = 0; r < kb; ++r) {
+                        const int oi = ord[r];
+                        const int e = top_ids[b][oi];
+                        if (r < k_min || exp_freq[e] >= 2) {
+                            keep_e[new_ka] = e;
+                            keep_w[new_ka] = top_w[b][oi];
+                            wsum += keep_w[new_ka];
+                            ++new_ka;
+                        }
+                    }
+                    if (new_ka > 0 && new_ka < kb) {
+                        const float renorm = (wsum > 1e-12f) ? (cfg_.expert_weights_scale / wsum) : 1.0f;
+                        for (int k = 0; k < new_ka; ++k) {
+                            top_ids[b][k] = keep_e[k];
+                            top_w[b][k]   = keep_w[k] * renorm;
+                        }
+                        top_k_eff[b] = new_ka;
+                    }
+                }
+            }
+
             for (int b = 0; b < B; ++b) {
                 for (int k = 0; k < top_k_eff[b]; ++k) {
                     const int eid = top_ids[b][k];
@@ -6360,12 +6557,14 @@ private:
                         shared_sig = gu0.sign_in_bits;
                         shared_perm = gu0.perm_in_ptr;
                         bool any_2d = gu0.needs_tvq2d();
+                        bool any_4d = (gu0.kind == qc::tarkh::StorageKind::TarkhVQ && qc::tarkh::tvq_is_4d_planar_x(gu0.tvq.code));
                         bool any_hbcq = gu0.needs_hbcq();
-                        for (int a = 1; a < n_active_exp && (!any_2d || !any_hbcq); ++a) {
+                        for (int a = 1; a < n_active_exp && (!any_2d || !any_4d || !any_hbcq); ++a) {
                             const auto & ga = L.f_exp_gate_up[static_cast<size_t>(active_exps[a].exp_id)];
                             if (ga.rot_in == shared_rot && ga.sign_in_bits == shared_sig &&
                                 ga.perm_in_ptr == shared_perm) {
                                 if (ga.needs_tvq2d()) any_2d = true;
+                                if (ga.kind == qc::tarkh::StorageKind::TarkhVQ && qc::tarkh::tvq_is_4d_planar_x(ga.tvq.code)) any_4d = true;
                                 if (ga.needs_hbcq()) any_hbcq = true;
                             }
                         }
@@ -6375,6 +6574,7 @@ private:
                                     qc::tarkh::quantize_a8_tvq(cur_f32[b], gu0.K, shared_rot, shared_sig,
                                                               gu0.perm_in_ptr, gu0.perm_in_is_u16, any_2d,
                                                               b_tarkh_xq_moe_[static_cast<size_t>(b)], any_hbcq);
+                                    if (any_4d) qc::tarkh::ensure_tvq4d(b_tarkh_xq_moe_[static_cast<size_t>(b)]);
                                 }
                             });
                         } else {
@@ -6382,6 +6582,7 @@ private:
                                 qc::tarkh::quantize_a8_tvq(cur_f32[b], gu0.K, shared_rot, shared_sig,
                                                           gu0.perm_in_ptr, gu0.perm_in_is_u16, any_2d,
                                                           b_tarkh_xq_moe_[static_cast<size_t>(b)], any_hbcq);
+                                if (any_4d) qc::tarkh::ensure_tvq4d(b_tarkh_xq_moe_[static_cast<size_t>(b)]);
                             }
                         }
                     }
@@ -7007,7 +7208,7 @@ private:
                     qc::tarkh::hot_head_indexed_cascade_batch(
                         tarkh_lm_head_, tarkh_draft_hot_head_, hf, n_out, lp_buf, V, 1e-6f, 199984, V, pool_,
                         nullptr, nullptr, nullptr, nullptr);
-                } else if (opts_.hot_head_tau <= 0.0f) {
+                } else if (opts_.hot_head_tau <= 0.0f || !tarkh_hot_head_.valid()) {
                     // Inkling-2 o200k vocab places all 50K space-prefixed (Ġ) words in [149859..199997],
                     // so pass [149856..166240) as hot2 band to reject dead speculative branches in 10% of rows!
                     const int h2_lo = (V >= 170000) ? 149856 : 0;

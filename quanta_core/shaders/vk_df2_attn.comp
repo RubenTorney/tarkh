@@ -39,6 +39,12 @@ shared float s_m[4];
 shared float s_se[4];
 shared vec4  s_acc[4][32]; // 2 KiB SMEM!
 
+uint sink_ring_slot(uint pos, uint kRing) {
+    const uint kSink = 32u;
+    if (kRing <= kSink || pos < kSink) return pos % kRing;
+    return kSink + ((pos - kSink) % (kRing - kSink));
+}
+
 void main() {
     const uint wg = gl_WorkGroupID.x;
     const uint b  = wg / pc.NH;
@@ -59,23 +65,30 @@ void main() {
     float m  = -1e30;
     float se = 0.0;
 
-    // 1. Sliding context ring [lo .. anchor_pos - 1]
+    // 1. Sink-Preserving Sliding Context Ring: permanent [0..31] BOS/system sinks + recent rolling tail!
+    // Matches CPU Qwen4Dflash2Drafter::run_block_attention() (bit 31 of pc.window opts out).
     const int apos = int(pc.anchor_pos);
-    const int win  = int(pc.window);
-    const int lo   = max(0, apos - (win - 1));
-    const int min_j = apos + int(b) - win; // jpos must be strictly > min_j!
-    const int nctx = apos - lo;
+    const bool sink_on = ((pc.window & 0x80000000u) == 0u);
+    const int win  = int(pc.window & 0x7FFFFFFFu);
+    const int kSink = 32;
+    const int recent_win = sink_on ? max(1, win - kSink) : win;
+    const int n_sink_active = (sink_on && apos > win) ? min(kSink, apos) : 0;
+    const int lo   = sink_on ? max(n_sink_active, apos - (recent_win - 1)) : max(0, apos - (win - 1));
+    const int min_j = apos + int(b) - recent_win; // recent jpos must be strictly > min_j!
+    const int nctx = max(0, apos - lo);
+    const int total_ctx = n_sink_active + nctx;
 
-    if (nctx > 0) {
+    if (total_ctx > 0) {
         Uvec2Ptr KR = Uvec2Ptr(pc.kr_ptr);
         Uvec2Ptr VR = Uvec2Ptr(pc.vr_ptr);
         IntPtr   RP = IntPtr(pc.rpos_ptr);
         const uint kvh_base = kvh * pc.kRing;
 
-        for (int k = int(grp); k < nctx; k += 4) {
-            const int jpos = lo + k;
-            if (jpos <= min_j) continue;
-            const uint slot = uint(jpos) % pc.kRing;
+        for (int k = int(grp); k < total_ctx; k += 4) {
+            const bool is_sink = (k < n_sink_active);
+            const int jpos = is_sink ? k : (lo + (k - n_sink_active));
+            if (!is_sink && jpos <= min_j) continue;
+            const uint slot = sink_on ? sink_ring_slot(uint(jpos), pc.kRing) : (uint(jpos) % pc.kRing);
             if (RP.v[slot] != jpos) continue;
 
             const uint ridx = (kvh_base + slot) * 32u + lx;

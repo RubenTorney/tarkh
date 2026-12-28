@@ -2,7 +2,7 @@
   <img src="../../screenshots/app-icon.png" width="84" alt="Icône Tarkh Monochrome" />
 </p>
 
-<h1 align="center">Tarkh v2.0 — Moteur IA Local Natif, Mobile, Desktop &amp; Raspberry Pi 5</h1>
+<h1 align="center">Tarkh v2.4.3: Moteur IA Local Natif, Mobile, Desktop &amp; Raspberry Pi 5</h1>
 
 <p align="center">
   <a href="../../../README.md">English</a> ·
@@ -24,22 +24,35 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.0-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Télécharger Tarkh v2.0 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4.3-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Télécharger Tarkh v2.0 Android APK"/></a>
   <a href="../../IOS-EXPERIMENTAL.md"><img src="https://img.shields.io/badge/iPhone%20%2F%20iOS-XCFramework%20Beta-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS Bêta"/></a>
   <a href="../../DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20Mio-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
-  <a href="../../ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-%C3%80%20venir%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI — À venir (TBA)"/></a>
+  <a href="../../ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-%C3%80%20venir%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI : À venir (TBA)"/></a>
   <a href="../../../benchmarks/PROTOCOL.md"><img src="https://img.shields.io/badge/Benchmarks-Protocole%20Transparent%20v2.0-2D6A4F?style=for-the-badge" alt="Protocole de benchmark transparent v2.0"/></a>
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20T%C3%A9l%C3%A9chargements-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face"/></a>
 </p>
 
-> ***"Apporter une intelligence locale de classe frontière dans le téléphone de votre poche et sur votre bureau — sans GPU dédié, sans cloud, sans DGX B200."***
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
+</p>
 
-**Tarkh v2.0** est un moteur d’inférence IA local C++20 open-source et sans dépendance (`quanta_core`) accompagné d’un écosystème multi-appareils construit autour du format natif **`.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)** — faisant tourner des modèles **35B MoE, 26,1B bouclés, 15B MoE et 4,17B denses (`0 %` prunés, vocabulaire complet exact)** 100 % hors-ligne sur **Android**, **iPhone (iOS Bêta)**, **Raspberry Pi 5 (`8 Go` & `16 Go`)** et **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**. *(**Tarkh CLI** interactif — **À venir (TBA)** dans une prochaine version.)*
+> ***"Apporter une intelligence locale de classe frontière dans le téléphone de votre poche et sur votre bureau : sans GPU dédié, sans cloud, sans DGX B200."***
+
+**Tarkh v2.4.3** est un moteur d’inférence IA local C++20 open-source et sans dépendance (`quanta_core`) accompagné d’un écosystème multi-appareils construit autour du format natif **`.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)**, faisant tourner des modèles **35B MoE, 26,1B bouclés, 15B MoE et 4,17B denses (`0 %` prunés, vocabulaire complet exact)** 100 % hors-ligne sur **Android**, **iPhone (iOS Bêta)**, **Raspberry Pi 5 (`8 Go` & `16 Go`)** et **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**. *(**Tarkh CLI** interactif : **À venir (TBA)** dans une prochaine version.)*
 
 <p align="center">
-  <img src="../../../reports/v2/i18n/fr/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Écosystème unifié d'inférence locale Tarkh v2.0 (Tarkh CLI — À venir)" /><br/>
-  <sub><i>Note : l'interface terminale <b>Tarkh CLI</b> présente sur le schéma est <b>À venir (TBA)</b> — volontairement reportée au-delà de la sortie initiale v2.0.</i></sub>
+  <img src="../../../reports/v2/i18n/fr/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Écosystème unifié d'inférence locale Tarkh v2.4.3 (Tarkh CLI : À venir)" /><br/>
+  <sub><i>Note : l'interface terminale <b>Tarkh CLI</b> présente sur le schéma est <b>À venir (TBA)</b>, volontairement reportée au-delà de la sortie initiale v2.0.</i></sub>
 </p>
+
+---
+
+## Nouveautés Tarkh v2.4.3 (`K4V4 + Adaptive BinKV-Q4`, `MFlashKV v3.2` Auto-RAM, Onboarding Néophyte, Google Play & TarkhOS v0.2)
+
+- **`K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic` + Auto-dimensionnement RAM zéro écriture SSD activés par défaut** : Réduction de **`-28.1%` à `-28.3%`** de la RAM KV (`50.6 MiB` Qwen4, `71.8 MiB` MiniCPM5) avec **`3/3` aiguilles exactes et parité SHA-256 100 % bit-exacte** sur Galaxy S24 Ultra et Raspberry Pi 5. Reste strictement sobre (`~60-112 MiB`) sur smartphones `6-12 Go` et Pi 5 `8 Go`, tout en étendant automatiquement le pool RAM paresseux jusqu'à `512 MiB` sur Pi 5 / Mac `16 Go` (`>64K` Qwen4 et `>32K` MiniCPM5 avec **`0 octet` écrit sur SSD**) et `1024 MiB` sur PC `24+ Go` (`>128K` zéro écriture).
+- **Galaxy S24 Ultra (`12 Go`, `batt <= 34.5 C`, `temp=0.0`, binaire final `v2.4.3`)** : **`Qwen4-35B`** `0.5K` `92.64 pp / 26.44 tg` (`50.6 MiB` KV, `-28.3%`), **`32K` `32.59 t/s` (`pk 44.11`)**, **`64K` `29.74 t/s`**, **`128K` `26.92 t/s` (`pk 37.60`)**, **`256K` `59.59 pp / 18.43 tg` (`hot 61.0 MiB` sobre)** · **`MiniCPM5-15B`** **`177.81 / 76.56 t/s`** (`+9.4%` vs `v2.4.1`, `CoPrune-12` opt-in **`81.76`, `pk 92.57`**), `4.6K` **`23.73 t/s` (`pk 45.11`, `3/3`)**, `32K` **`34.55 t/s` (`pk 47.12`)** · **`Inkling-2-Mini`** (3-pass exact par défaut) **`23.09 t/s` (`+51.3%`, `pk 39.97`)**, `16K` **`19.51 t/s`**, `32K` **`16.27 t/s` (`pk 22.95`)**.
+- **Raspberry Pi 5 (`16 Go`, Stock OS `2.40G` vs [TarkhOS v0.2](https://github.com/RubenTorney/tarkhos) `Smart OC v2`, binaire final `v2.4.3`)** : Zéro écriture SSD mesuré en live sur les 3 champions (`0.0 MiB` écrit sur SSD jusqu'à **`64K` Qwen4** vs `560.8 MiB` en `v2.4.1`, **`32K` MiniCPM5**, **`16K` Inkling-2**, et `-51%` à `-85.8%` d'écritures au-delà). Sur **TarkhOS v0.2** : **`Qwen4-35B`** `38.72 / 28.58` (à froid **`40.76 / 31.92`**) -> `64K` **`23.30` (`11.81` JSON, `+37.5%` vs Stock)** -> `128K` **`22.01`** -> **`256K` `18.86` CE / `10.49` JSON (`+30.6%` vs Stock)** · **`MiniCPM5-15B`** `58.87 / 28.72` (`31.74` CoPrune-12), `16K/32K/64K` **`13.18 / 12.54 / 10.55 t/s`** · **`Inkling-2-Mini`** **`26.20 / 11.81`** (`+28.8%` vs Stock), `16K/32K` **`9.60 / 9.23 t/s`**. Sur **Stock RPi OS `2.40G`** : **`Qwen4-35B`** **`32.32 / 26.86`** (`+6.8%` vs `v2.4.1`, JSON `13.70`) -> `32K` **`24.38`** -> `64K` **`23.05`** (`0M` SSD) -> `128K` **`21.30`** -> `256K` **`18.07 t/s`** (`maj=0`).
+- **Onboarding néophyte, Aide/FAQ 16 langues, Correctifs Markdown & Prêt Google Play** : Guide de bienvenue en 3 étapes et Aide `?` avec recherche dans les 16 langues (Mobile et Desktop), listes numérotées continues (`1, 2, 3, 4` au lieu de `1, 1, 1, 1`), blocs de code `LTR` en arabe `RTL`, flavours Android `play` vs `github`, alignement ELF `16 Kio` (`0x4000`) vérifié et [Politique de confidentialité](../../PRIVACY-POLICY.md) publiée.
 
 ---
 
@@ -87,15 +100,15 @@
 ## Nouveautés majeures de Tarkh v2.0
 
 - **Format natif autonome `.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)** : Fichiers uniques embarquant poids vectoriels pré-empaquetés (`TVQ2 / TVQ2.5 / TVQ3 / TVQ4`), embeddings `INT8`, normes & routeurs exacts `BF16/FP32`, tokenizer et configuration. Noyaux natifs `NEON / SDOT / i8mm` (ARM64), **Prefill Hybride Vulkan 1.1 DP4A sur Adreno 750** et `AVX2` (x86-64) vérifiés à parité `0-ULP`, avec **`0 %` de pruning d'experts** et **vocabulaire complet exact**. Voir [`docs/TARKH-FORMAT.md`](../../TARKH-FORMAT.md).
-- **`TARKH-MFlashKV-Edge v2` automatique (`Block-16 BinKV-Q4` + débordement natif non lié `4 Kio` `f2fs` / `APFS`) — Zéro option jusqu'à `256K`** : Activé **100 % automatiquement** sur les 4 champions et sur Android, iOS, Raspberry Pi 5 et Tarkh Desktop — parité bit-exacte **`0-ULP` (`0.000000e+00`)** prouvée sur les 4 checkpoints `.tarkh` (frais, interop `.kvcache`, troncature et `128K`), et **Needle-in-a-Haystack Vault-7 (`6 146` tokens, `67 %` sur disque)** retrouvant `AMBER-FALCON-9421` avec **`95,6×` moins d'amplification de lecture** (`1 559,23 → 16,30 Mio`). Réduit la RAM KV `128K–256K` de **`-84,1 %` à `-90,3 %`** — débloquant le **premier MoE 35B à `256K` sur un téléphone 12 Go** (`Qwen4-35B` : `pp 49,9 / tg 11,2 t/s`, `260,9` vs `2 260 Mio`, **`-2,0 Gio` RAM**), `Qwen4-35B` à `128K` à **`pp 59,9 / tg 17,0 t/s`** (`170,5 Mio`) et **`7,96 t/s` JSON** (`70,6 Mio`, `0` swap) sur **Raspberry Pi 5 16 Go**, ainsi que `Nanbeige4.3-3B` à `128K` (**`-90,3 %` / `-8,84 Gio` RAM**). Complété par **Lazy Geometric KV**, `.kvcache` persistant (`159 ms` S24 Ultra, `34,9 ms` Pi 5) et **Auto-Compactage (`80 %` + `/compact`)**.
-- **Quanta Hot-Expert RAM Pool automatique & Boost Qwen4 v2.0 (zéro option CLI, zéro perte qualité)** : Sur les appareils contraints (`8–12 Go` Android/iPhone, Pi 5 `8 Go`), `quanta_core` épingle automatiquement les experts MoE chauds en RAM anonyme (`RssAnon`) et lit les experts froids via `::pread()` sans pollution (`POSIX_FADV_DONTNEED` sous Linux/Android, `F_NOCACHE` + plancher Jetsam `os_proc_available_memory()` sous iOS) — avec **ThreadPool `work-stealing` 20/80**, **cache PLE `.tarkh` avec `::pread()` `QD=6`**, et **EMNLP 2026 *"Watch Your Norms"* (Éq. 4) `token_alpha`** (`GSM8K-50 = 94,0 %`, `26/26` `100 %` `TC16 + Math10` à `K=6`).
-- **Bundles Galerie Clé en Main 1-Clic + Vision Paresseuse (`0 ms` / `0 Mio` au démarrage)** : Installez chaque modèle complet en 1 clic dans **Tarkh Mobile** ou **Tarkh Desktop / Pont USB-C** — le **bundle 1-clic `Qwen4-35B-A3B`** embarque directement Base (`8,79 Gio`) + PLE (`5,07 Gio`) + `DFLASH-2` ML-24K (`0,14 Gio`) + **Lazy Vision `mmproj` (`0,57 Gio`, ViT 27 couches)** avec **`0 ms` de démarrage et `0 Mio` de RAM** tant qu'aucune image n'est envoyée ! Tous les bundles incluent leurs drafters lossless (`DFLASH-2` / `EAGLE-3`) + **Prompt-Lookup lossless** automatique (`+38,0 %` S24 Ultra, `+87,5 %` Pi 5).
+- **`TARKH-MFlashKV-Edge v2` automatique (`Block-16 BinKV-Q4` + débordement natif non lié `4 Kio` `f2fs` / `APFS`), zéro option jusqu'à `256K`** : Activé **100 % automatiquement** sur les 4 champions et sur Android, iOS, Raspberry Pi 5 et Tarkh Desktop, avec parité bit-exacte **`0-ULP` (`0.000000e+00`)** prouvée sur les 4 checkpoints `.tarkh` (frais, interop `.kvcache`, troncature et `128K`), et **Needle-in-a-Haystack Vault-7 (`6 146` tokens, `67 %` sur disque)** retrouvant `AMBER-FALCON-9421` avec **`95,6×` moins d'amplification de lecture** (`1 559,23 → 16,30 Mio`). Réduit la RAM KV `128K–256K` de **`-84,1 %` à `-90,3 %`**, débloquant le **premier MoE 35B à `256K` sur un téléphone 12 Go** (`Qwen4-35B` : `pp 49,9 / tg 11,2 t/s`, `260,9` vs `2 260 Mio`, **`-2,0 Gio` RAM**), `Qwen4-35B` à `128K` à **`pp 59,9 / tg 17,0 t/s`** (`170,5 Mio`) et **`7,96 t/s` JSON** (`70,6 Mio`, `0` swap) sur **Raspberry Pi 5 16 Go**, ainsi que `Nanbeige4.3-3B` à `128K` (**`-90,3 %` / `-8,84 Gio` RAM**). Complété par **Lazy Geometric KV**, `.kvcache` persistant (`159 ms` S24 Ultra, `34,9 ms` Pi 5) et **Auto-Compactage (`80 %` + `/compact`)**.
+- **Quanta Hot-Expert RAM Pool automatique & Boost Qwen4 v2.0 (zéro option CLI, zéro perte qualité)** : Sur les appareils contraints (`8–12 Go` Android/iPhone, Pi 5 `8 Go`), `quanta_core` épingle automatiquement les experts MoE chauds en RAM anonyme (`RssAnon`) et lit les experts froids via `::pread()` sans pollution (`POSIX_FADV_DONTNEED` sous Linux/Android, `F_NOCACHE` + plancher Jetsam `os_proc_available_memory()` sous iOS), avec **ThreadPool `work-stealing` 20/80**, **cache PLE `.tarkh` avec `::pread()` `QD=6`**, et **EMNLP 2026 *"Watch Your Norms"* (Éq. 4) `token_alpha`** (`GSM8K-50 = 94,0 %`, `26/26` `100 %` `TC16 + Math10` à `K=6`).
+- **Bundles Galerie Clé en Main 1-Clic + Vision Paresseuse (`0 ms` / `0 Mio` au démarrage)** : Installez chaque modèle complet en 1 clic dans **Tarkh Mobile** ou **Tarkh Desktop / Pont USB-C** : le **bundle 1-clic `Qwen4-35B-A3B`** embarque directement Base (`8,79 Gio`) + PLE (`5,07 Gio`) + `DFLASH-2` ML-24K (`0,14 Gio`) + **Lazy Vision `mmproj` (`0,57 Gio`, ViT 27 couches)** avec **`0 ms` de démarrage et `0 Mio` de RAM** tant qu'aucune image n'est envoyée ! Tous les bundles incluent leurs drafters lossless (`DFLASH-2` / `EAGLE-3`) + **Prompt-Lookup lossless** automatique (`+38,0 %` S24 Ultra, `+87,5 %` Pi 5).
 - **Recherche Web & Deep Research Harness V2 (zéro clé API, durci SSRF)** : Recherche fédérée (`8` sources Rapide / `12–16` sources Deep Research) avec nettoyage préservant les entités, filtrage thématique strict (GitHub, HN, arXiv), re-classement Readability et notifications natives Android & Desktop.
-- **Tarkh Desktop (`1,7 Mio` Rust pur) & Mobile (16 langues)** : Profils simples **`Éco / Équilibré / Max`**, appairage USB-C 1-tap, **arrêt propre Desktop** (zéro processus orphelin), **contexte distant `256K`**, téléchargeur Android **`ForegroundService`**, iOS `QuantaCore.xcframework` Bêta et **benchmarks matériels opt-in (`hardware-bench.yml`)**. *(**Tarkh CLI** — **À venir (TBA)**.)*
+- **Tarkh Desktop (`1,7 Mio` Rust pur) & Mobile (16 langues)** : Profils simples **`Éco / Équilibré / Max`**, appairage USB-C 1-tap, **arrêt propre Desktop** (zéro processus orphelin), **contexte distant `256K`**, téléchargeur Android **`ForegroundService`**, iOS `QuantaCore.xcframework` Bêta et **benchmarks matériels opt-in (`hardware-bench.yml`)**. *(**Tarkh CLI** : **À venir (TBA)**.)*
 
 ---
 
-## Galerie de captures en direct (v2.1)
+## Galerie de captures en direct (v2.4.3)
 
 <table>
   <tr>
@@ -118,8 +131,8 @@
   </tr>
   <tr>
     <td align="center" colspan="4">
-      <img src="../../assets/screenshots/i18n/desktop-fr-live.png" width="92%" alt="Tarkh Desktop v2.1 en direct avec cockpit diagnostic (Français)" /><br/>
-      <sub><b>Tarkh Desktop v2.1 (Rust pur · 1,7 Mio · Linux / macOS / Windows / Pi 5)</b> · <i>Appairage QR sans copier-coller + <code>--pair-pi</code> (~700 tok) / <code>--pair-opencode</code> + <code>quanta_core --doctor</code> — <a href="USB-COMPUTE-SERVER.md">Guide pas à pas Pi, QR &amp; OpenCode</a></i></sub>
+      <img src="../../assets/screenshots/i18n/desktop-fr-live.png" width="92%" alt="Tarkh Desktop v2.4.3 en direct avec cockpit diagnostic (Français)" /><br/>
+      <sub><b>Tarkh Desktop v2.4.3 (Rust pur · 1,7 Mio · Linux / macOS / Windows / Pi 5)</b> · <i>Appairage QR sans copier-coller + <code>--pair-pi</code> (~700 tok) / <code>--pair-opencode</code> + <code>quanta_core --doctor</code>: <a href="USB-COMPUTE-SERVER.md">Guide pas à pas Pi, QR &amp; OpenCode</a></i></sub>
     </td>
   </tr>
 </table>
@@ -128,11 +141,11 @@
 
 ## 1. Les quatre champions Tarkh v2.0 figés (`0 %` pruning, vocabulaire complet)
 
-| Modèle champion | Architecture | Bundle Clé en Main 1-Clic | bpw | Drafter lossless | Fidélité 6-dom vs BF16 | **Tool-Calling (16 tâches)** | Hugging Face v2 |
+| Modèle champion | Architecture | Bundle Clé en Main 1-Clic | bpw | Drafter lossless | Dérive 6-dom teacher-forced (1-step logit) vs BF16 | **Tool-Calling (16 tâches)** | Hugging Face v2 |
 |---|---|---|---:|---|---:|---:|---|
-| **`Qwen4-35B-A3B`** | 35,0B MoE (`256E`, 0 % pruné) | **`8,79 Gio`** `.tarkh` + `5,07 Gio` PLE `pread` + `0,14 Gio` `DFLASH-2` + **`0,57 Gio` Lazy Vision `mmproj`** | `2,15` | `DFLASH-2` 5L ML-24K (`0,14 Gio`) | `KL 0,2769` · `Top-1 82,3 %` · `ΔPPL +3,71 %` | **`15/16 (93,8 %)`** | [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2) |
-| **`Inkling-2-Mini`** | 26,1B 3-boucles 48L (`K=8` exact) | **`6,63 Gio`** `.tarkh` + `0,21 Gio` `DFLASH-2` | `2,18` | `DFLASH-2` 5L 16K (`0,21 Gio`) | `KL 0,1353` · `Top-1 88,1 %` · `0 % flip JSON` | **`14/16 (87,5 %)`** | [`RTorney/Inkling-2-Mini-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2) |
-| **`MiniCPM5-15B-A2.5B`** | 15,0B MoE (`160E`, top-16, 0 % pruné) | **`4,04 Gio`** `.tarkh` + `0,03 Gio` `EAGLE-3` | `2,31` | `EAGLE-3` Tree-5 (`0,03 Gio`) | `KL 0,2300` · `Top-1 83,7 %` · `ΔPPL +7,35 %` | **`12/16 (75,0 %)`** | [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2) |
+| **`Qwen4-35B-A3B`** | 35,0B MoE (`256E`, 0 % pruné) | **`8,79 Gio`** `.tarkh` + `5,07 Gio` PLE `pread` + `0,14 Gio` `DFLASH-2` + **`0,57 Gio` Lazy Vision `mmproj`** | `2,15` | `DFLASH-2` 5L ML-24K (`0,14 Gio`) | `KL 0,2769` · `Top-1 82,3 %` (1-step teacher-forced) · `ΔPPL +3,71 %` | **`15/16 (93,8 %)`** | [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2) |
+| **`Inkling-2-Mini`** | 26,1B 3-boucles 48L (`K=8` exact) | **`6,63 Gio`** `.tarkh` + `0,21 Gio` `DFLASH-2` | `2,18` | `DFLASH-2` 5L 16K (`0,21 Gio`) | `KL 0,1353` · `Top-1 88,1 %` (1-step teacher-forced) · `0 % flip JSON` | **`14/16 (87,5 %)`** | [`RTorney/Inkling-2-Mini-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2) |
+| **`MiniCPM5-15B-A2.5B`** | 15,0B MoE (`160E`, top-16, 0 % pruné) | **`4,04 Gio`** `.tarkh` + `0,03 Gio` `EAGLE-3` | `2,31` | `EAGLE-3` Tree-5 (`0,03 Gio`) | `KL 0,2300` · `Top-1 83,7 %` (1-step teacher-forced) · `ΔPPL +7,35 %` | **`12/16 (75,0 %)`** | [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2) |
 | **`Nanbeige4.3-3B`** | 4,17B 2-boucles 44L Dense | **`1,65 Gio`** `.tarkh` + `0,26 Gio` `DFLASH-2` | `3,40` | `DFLASH-2` 3L 16K (`0,26 Gio`) | `ΔPPL +0,79 %` · `KL 0,4373` | **`16/16 (100,0 %)`** | [`RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2) |
 
 > **Pourquoi Tarkh v2.0 livre uniquement la version complète `8,79 Gio` de `Qwen4-35B-A3B` (sans variante `S` 1-bit) :** Lors de notre audit qualité, une expérimentation `Qwen4-S` (`7,52 Gio`) compressant les experts froids en 1-bit a fait chuter `GSM8K` de `73,0 %` à `10,0 %` et a été mise en quarantaine pour la v2.0. Fidèle à notre règle **zéro régression qualité**, Tarkh v2.0 conserve 100 % des 256 experts en `TVQ2 + PV-Tuning` avec le **Quanta Hot-Expert RAM Pool** automatique (`0 %` de perte qualité) sur téléphones 12 Go et Pi 5, et recommande **`MiniCPM5-15B-A2.5B` (`4,04 Gio`)** comme champion MoE sur téléphones 8 Go. Une future variante compacte `S` en v2.1 visera `>=1,5 bpw` (`TVQ1.5`, protégeant code & maths) avec un seuil strict `GSM8K >= 70 %`.
@@ -157,15 +170,15 @@ Toutes les variantes sont évaluées sur le même pack gelé (`sha256=e5a5ec12..
 
 | Famille | Variante | Taille active | MMLU (`1 140`) | Moy. 4-Bench | GSM8K (`200`) | HumanEval (`164`) | WT2 `60×512` PPL | **Tool-Calling (16)** |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| **Qwen4-35B-A3B** | BF16 / `Q8_0` *(plafond)* | `55,87 Gio` | `81,49 %` | `74,18 %` | `91,00 %` | `84,76 %` | `7,175` | — |
+| **Qwen4-35B-A3B** | BF16 / `Q8_0` *(plafond)* | `55,87 Gio` | `81,49 %` | `74,18 %` | `91,00 %` | `84,76 %` | `7,175` | - |
 | Qwen4-35B-A3B | Unsloth `UD-Q4_K_M` *(réf.)* | `32,77 Gio` | `81,75 %` | `74,75 %` | `89,50 %` | `86,59 %` | `7,166` | `16/16 (100,0 %)` |
 | Qwen4-35B-A3B | Unsloth `UD-IQ2_XXS` *(compacte)* | `21,79 Gio` | `81,49 %` | `73,68 %` | `89,50 %` | `81,71 %` | `6,744`† | `15/16 (93,8 %)` |
 | **Qwen4-35B-A3B** | **`Tarkh v2.0` (`.tarkh`)** | **`8,79 Gio*`** | **`76,32 %`** | **`71,72 %`** *(96,7 % BF16)* | **`73,00 %`** | **`50,61 %`** | **`8,111`** | **`15/16 (93,8 %)`** |
-| **Inkling-2-Mini** | BF16 / `UD-Q8_K_XL` *(plafond)* | `21,30 Gio` | `80,26 %` | `74,96 %` | `90,50 %` | `63,41 %` | `7,212` | — |
+| **Inkling-2-Mini** | BF16 / `UD-Q8_K_XL` *(plafond)* | `21,30 Gio` | `80,26 %` | `74,96 %` | `90,50 %` | `63,41 %` | `7,212` | - |
 | Inkling-2-Mini | Unsloth `UD-Q4_K_M` *(réf.)* | `15,47 Gio` | `80,53 %` | `75,04 %` | `90,00 %` | `67,07 %` | `7,224` | `15/16 (93,8 %)` |
 | Inkling-2-Mini | Unsloth `UD-IQ2_XXS` *(compacte)* | `7,90 Gio` | `78,77 %` | `73,03 %` | `90,00 %` | `57,93 %` | `7,742` | `12/16 (75,0 %)` |
 | **Inkling-2-Mini** | **`Tarkh v2.0` (`.tarkh`)** | **`6,63 Gio`** | **`73,60 %`** | **`69,54 %`** *(92,8 % BF16)* | **`76,50 %`** | **`57,93 %`** | **`9,033`** | **`14/16 (87,5 %)`** |
-| **MiniCPM5-15B** | Officiel `BF16` *(plafond)* | `27,97 Gio` | `77,46 %` | `68,80 %` | `83,00 %` | `76,83 %` | `9,664` | — |
+| **MiniCPM5-15B** | Officiel `BF16` *(plafond)* | `27,97 Gio` | `77,46 %` | `68,80 %` | `83,00 %` | `76,83 %` | `9,664` | - |
 | MiniCPM5-15B | Officiel `Q4_K_M` *(réf.)* | `8,49 Gio` | `78,33 %` | `69,02 %` | `81,50 %` | `75,00 %` | `9,668` | `14/16 (87,5 %)` |
 | MiniCPM5-15B | Bartowski `IQ2_M` *(compacte)* | `5,41 Gio` | `75,09 %` | `65,90 %` | `73,50 %` | `71,95 %` | `10,859` | `12/16 (75,0 %)` |
 | **MiniCPM5-15B** | **`Tarkh v2.0` (`.tarkh`)** | **`4,04 Gio`** | **`69,21 %`** | **`63,66 %`** *(92,5 % BF16)* | **`68,00 %`** | **`53,05 %`** | **`12,871`** | **`12/16 (75,0 %)`** |
@@ -186,16 +199,16 @@ Toutes les variantes sont évaluées sur le même pack gelé (`sha256=e5a5ec12..
   <img src="../../../reports/v2/i18n/fr/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Benchmarks Tarkh v2.0 Galaxy S24 Ultra et Raspberry Pi 5" />
 </p>
 
-### A. Tableau consolidé 4 modèles sur Galaxy S24 Ultra (`12 Go`) — `TARKH-MFlashKV-Edge v2` (Zéro option)
+### A. Tableau consolidé 4 modèles sur Galaxy S24 Ultra (`12 Go`), `TARKH-MFlashKV-Edge v2` (Zéro option)
 
 Mesuré sur **Galaxy S24 Ultra ventilé (`12 Go`, 2× ventilateurs actifs, garde froide 4 capteurs `batt 27,0–31,4 °C`)**, **`0-ULP` (`0.000000e+00`) bit-exact** sur les 4 checkpoints `.tarkh` et **Vault-7 `6 146` tokens (`67 %` sur disque)** retrouvant `AMBER-FALCON-9421` avec **`95,6×` moins de lectures** (`1 559,23 → 16,30 Mio`) :
 
 | Champion (`0 %` pruné, Bundle 1-Clic) | `0.5K` (`pp \| tg`) | `16K` (`pp \| tg`) | `64K` (`pp \| tg`) | `128K` (`pp \| tg` · RAM KV) | `256K` (`pp \| tg` · RAM KV) |
 |---|---|---|---|---|---|
-| **`Qwen4-35B-A3B`** (`8,79 Gio` + PLE + `DFLASH-2` + Lazy Vision, Vulkan + `K=6+Éq.4`) | **`69,8 \| 22,0 t/s`** (`6,1 Mio`) · `4K`: **`67,1 \| 20,1`** (`41,1 Mio`) | **`66,6 \| 19,5 t/s`** (`91,8 Mio`, `-35 %`) · `32K`: **`65,4 \| 19,6`** (`103,0 Mio`, `-64 %`) | **`60,6 \| 17,4 t/s`** (`125,5 Mio`, `-78 %`, `2,0×`) | **`59,9 \| 17,0 t/s`** (`170,5` vs `1 130 Mio`, **`-85,0 %` / `-960 Mio`**) | **`49,9 \| 11,2 t/s`** (`260,9` vs `2 260 Mio`, **`-88,5 %` / `-2,0 Gio`** — 1er 35B MoE 256K sur 12 Go !) |
+| **`Qwen4-35B-A3B`** (`8,79 Gio` + PLE + `DFLASH-2` + Lazy Vision, Vulkan + `K=6+Éq.4`) | **`69,8 \| 22,0 t/s`** (`6,1 Mio`) · `4K`: **`67,1 \| 20,1`** (`41,1 Mio`) | **`66,6 \| 19,5 t/s`** (`91,8 Mio`, `-35 %`) · `32K`: **`65,4 \| 19,6`** (`103,0 Mio`, `-64 %`) | **`60,6 \| 17,4 t/s`** (`125,5 Mio`, `-78 %`, `2,0×`) | **`59,9 \| 17,0 t/s`** (`170,5` vs `1 130 Mio`, **`-85,0 %` / `-960 Mio`**) | **`49,9 \| 11,2 t/s`** (`260,9` vs `2 260 Mio`, **`-88,5 %` / `-2,0 Gio`**, 1er 35B MoE 256K sur 12 Go !) |
 | **`MiniCPM5-15B-A2.5B`** (`4,04 Gio` + `EAGLE-3` Tree-5) | **`136,8 (pic) / 79,0 \| 41,5 (39,9) t/s`** (`13,2 Mio`) | **`87,8 \| 49,3 t/s`** (`acc 89,0 %`, `130,9 Mio`) | **`63,5 \| 32,8 t/s`** (`acc 88,0 %`, `183,4 Mio`, `-77 %`) | **`46,8 \| 11,7 t/s`** (`253,4` vs `1 597 Mio`, **`-84,1 %` / `-1,31 Gio`**, `+13,9×` Block-16) | **`28,6 \| 8,2 t/s`** (`394,5` vs `3 194 Mio`, **`-87,6 %` / `-2,73 Gio`**) |
-| **`Inkling-2-Mini`** (`6,63 Gio` + `DFLASH-2` 16K, `K=8` exact) | **`22,9 \| 23,1 t/s`** (`acc 68,8 %`, `56,3 Mio`) | **`36,0 \| 13,9 t/s`** (`244,6 Mio`) | **`22,7 \| 14,9 t/s`** (`304,6 Mio`, `-77 %`) | **`31,9 \| 9,9 t/s`** (`384,6` vs `2 464 Mio`, **`-84,4 %` / `-2,03 Gio`**) | — |
-| **`Nanbeige4.3-3B`** (`1,65 Gio` + `DFLASH-2` 16K, Vulkan) | **`72,3 \| 16,0 t/s`** (`72,5 Mio`) | **`43,1 \| 7,1 t/s`** (`208,1 Mio`) | **`27,8 \| 2,8 t/s`** (`538,1 Mio`) | **`19,1 \| 1,5 t/s`** (`978,1` vs `10 032 Mio`, **`-90,3 %` / `-8,84 Gio`** — auparavant impossible sur 12 Go !) | — |
+| **`Inkling-2-Mini`** (`6,63 Gio` + `DFLASH-2` 16K, `K=8` exact) | **`22,9 \| 23,1 t/s`** (`acc 68,8 %`, `56,3 Mio`) | **`36,0 \| 13,9 t/s`** (`244,6 Mio`) | **`22,7 \| 14,9 t/s`** (`304,6 Mio`, `-77 %`) | **`31,9 \| 9,9 t/s`** (`384,6` vs `2 464 Mio`, **`-84,4 %` / `-2,03 Gio`**) | - |
+| **`Nanbeige4.3-3B`** (`1,65 Gio` + `DFLASH-2` 16K, Vulkan) | **`72,3 \| 16,0 t/s`** (`72,5 Mio`) | **`43,1 \| 7,1 t/s`** (`208,1 Mio`) | **`27,8 \| 2,8 t/s`** (`538,1 Mio`) | **`19,1 \| 1,5 t/s`** (`978,1` vs `10 032 Mio`, **`-90,3 %` / `-8,84 Gio`**, auparavant impossible sur 12 Go !) | - |
 
 - **Pics live Galaxy S24 Ultra (`Qwen4-35B`)** : **`28,4 t/s`** JSON structuré / **`22,7 t/s`** Code · **`GSM8K-50 = 94,0 %`** & **`26/26 (100 % TC16 + Math10)`** avec `K=6 + EMNLP 2026 Éq. 4`.
 - **Raspberry Pi 5 (`16 Go`, `128K` `MFlashKV-Edge v2`)** : **`Qwen4-35B-A3B`** atteint **`7,96 t/s` JSON** à **`128K`** avec seulement **`70,6 Mio` de RAM KV (`0` swap)** !
@@ -211,10 +224,10 @@ Mesuré sur **Galaxy S24 Ultra ventilé (`12 Go`, 2× ventilateurs actifs, garde
 
 ## 4. Démarrage rapide & Guides détaillés
 
-- **Application Mobile (Android + iOS Bêta)** : Bundles Clé en Main 1-Clic (incluant Base + PLE + `DFLASH-2` + Lazy Vision `mmproj` pour Qwen4), `TARKH-MFlashKV-Edge v2` auto jusqu'à `256K` — [Guide Mobile (FR)](./APP-GUIDE.md) · [iOS Bêta (EN)](../../IOS-EXPERIMENTAL.md)
-- **Tarkh Desktop v2.0 (`1,7 Mio` Rust pur — Linux / macOS / Windows / Pi 5)** : Bundles 1-Clic distants USB-C, contexte `256K` distant, arrêt propre sans orphelins — [Guide Desktop (EN)](../../DESKTOP-GUIDE.md) · [Serveur USB-C / BT (FR)](./USB-COMPUTE-SERVER.md)
-- **Raspberry Pi 5 (`8 Go` & `16 Go`)** : `TARKH-MFlashKV-Edge v2` auto (`7,96 t/s` JSON @ `128K`, `70,6 Mio` KV, `0` swap sur Pi 5 16 Go) — [Guide Raspberry Pi 5 (FR)](./RASPBERRY-PI.md)
-- **Tarkh CLI — À venir (TBA)** : L'interface terminale interactive est reportée au-delà de la v2.0 (voir [`docs/ROADMAP.md`](../../ROADMAP.md)).
+- **Application Mobile (Android + iOS Bêta)** : Bundles Clé en Main 1-Clic (incluant Base + PLE + `DFLASH-2` + Lazy Vision `mmproj` pour Qwen4), `TARKH-MFlashKV-Edge v2` auto jusqu'à `256K` : [Guide Mobile (FR)](./APP-GUIDE.md) · [iOS Bêta (EN)](../../IOS-EXPERIMENTAL.md)
+- **Tarkh Desktop v2.4.3 (`1,7 Mio` Rust pur: Linux / macOS / Windows / Pi 5)** : Bundles 1-Clic distants USB-C, contexte `256K` distant, arrêt propre sans orphelins: [Guide Desktop (EN)](../../DESKTOP-GUIDE.md) · [Serveur USB-C / BT (FR)](./USB-COMPUTE-SERVER.md)
+- **Raspberry Pi 5 (`8 Go` & `16 Go`)** : `TARKH-MFlashKV-Edge v2` auto (`7,96 t/s` JSON @ `128K`, `70,6 Mio` KV, `0` swap sur Pi 5 16 Go) : [Guide Raspberry Pi 5 (FR)](./RASPBERRY-PI.md)
+- **Tarkh CLI (À venir / TBA)** : L'interface terminale interactive est reportée au-delà de la v2.0 (voir [`docs/ROADMAP.md`](../../ROADMAP.md)).
 - **Benchmarks communautaires opt-in** : Lancez `quanta_core --model <modele.tarkh> --bench-report` (ou cliquez sur **Partager mon benchmark (GitHub)** dans l'app) pour contribuer au [formulaire hardware-bench.yml](https://github.com/RubenTorney/tarkh/issues/new?template=hardware-bench.yml).
 
 ---

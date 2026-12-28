@@ -2,7 +2,7 @@
   <img src="../../screenshots/app-icon.png" width="84" alt="Tarkh 單色極簡應用程式圖示" />
 </p>
 
-<h1 align="center">Tarkh v2.0 — 原生裝置端 AI 推論引擎、行動端、桌面端與 Raspberry Pi 5 生態系統</h1>
+<h1 align="center">Tarkh v2.4.3: 原生裝置端 AI 推論引擎、行動端、桌面端與 Raspberry Pi 5 生態系統</h1>
 
 <p align="center">
   <a href="../../../README.md">English</a> ·
@@ -24,12 +24,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.0-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="下載 Tarkh v2.0 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4.3-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="下載 Tarkh v2.0 Android APK"/></a>
   <a href="../../IOS-EXPERIMENTAL.md"><img src="https://img.shields.io/badge/iPhone%20%2F%20iOS-XCFramework%20Beta-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS Beta"/></a>
   <a href="../../DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
   <a href="../../ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-%E6%95%AC%E8%AB%8B%E6%9C%9F%E5%BE%85%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI — 敬請期待 (TBA)"/></a>
   <a href="../../../benchmarks/PROTOCOL.md"><img src="https://img.shields.io/badge/Benchmarks-%E9%80%8F%E6%98%8E%E5%9F%BA%E6%BA%96%E5%8D%94%E5%AE%9A%20v2.0-2D6A4F?style=for-the-badge" alt="透明基準協定 v2.0"/></a>
   <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20%E4%B8%8B%E8%BC%89-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face 104K+ 下載"/></a>
+</p>
+
+<p align="center">
+  <a href="https://buymeacoffee.com/rubentorneo" target="_blank"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20Tarkh-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=111111" alt="Buy Me a Coffee" /></a>
 </p>
 
 > ***"將前沿等級的本機智慧裝進你口袋裡的手機與眼前的桌面——無需獨立顯示卡、無需雲端、無需 DGX B200。"***
@@ -40,6 +44,15 @@
   <img src="../../../reports/v2/i18n/zh-TW/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Tarkh v2.0 統一本機推論生態系統（Tarkh CLI — 敬請期待）" /><br/>
   <sub><i>說明：生態架構圖中的互動式 <b>Tarkh CLI</b> 為 <b>敬請期待 (TBA)</b> — 未隨 v2.0 同步發佈，將於後續版本推出。</i></sub>
 </p>
+
+---
+
+## Tarkh v2.4.3 新功能 (`K4V4 + Adaptive BinKV-Q4`, `MFlashKV v3.2`, TarkhOS v0.2 與 Markdown 修復)
+
+- **預設自動啟用 `K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic`**: 在 Galaxy S24 Ultra 與 Raspberry Pi 5 上維持 **`3/3` 三針檢索與 SHA-256 100% 位元精確**，KV 記憶體降低 **`-28.1%` 至 `-28.3%`** (`Qwen4` `50.6 MiB`, `MiniCPM5` `71.8 MiB`)。
+- **Galaxy S24 Ultra (`12 GB`, `batt <= 35.0 C`)**: **`Qwen4-35B`** 支援至 **`256K` (`pp 56.64 / tg 21.39 t/s`, `hot 61.0 MiB`)**, `32K` `31.32 t/s`, `128K` `25.12 t/s` · **`MiniCPM5-15B`** **`190.44 / 77.88 t/s`** (`CoPrune-12`: `86.49`, `32K`: `34.36`) · **`Inkling-2-Mini`** **`+11.5%` prefill** (預設精確 3-pass)。
+- **Raspberry Pi 5 (`16 GB`, 原生系統與 [TarkhOS v0.2](https://github.com/RubenTorney/tarkhos))**: TarkhOS v0.2 實測 **`Qwen4-35B`** **`31.92 t/s`** (`0.5K`) -> **`19.46 t/s` CE / `10.53 t/s` JSON (`256K`, 較 v0.1 `+32.3%`, `Throt=0x0`)**, **`MiniCPM5-15B`** **`30.17-32.58 t/s`** (`32K`: `12.94 t/s`), **`Inkling-2-Mini`** **`27.84 pp / 12.21 tg`**。
+- **Markdown 介面修復與 16 語言截圖**: 修復有序清單 (`1, 2, 3, 4`) 與阿拉伯語 RTL 程式碼區塊方向，全面更新 16 種語言截圖。
 
 ---
 
@@ -73,8 +86,8 @@
   </tr>
   <tr>
     <td align="center" colspan="3">
-      <img src="../../assets/screenshots/i18n/desktop-zh-TW-live.png" width="92%" alt="Tarkh Desktop v2.0 繁體中文桌面工作區與即時診斷儀表板" /><br/>
-      <sub><b>Tarkh Desktop v2.0（純 Rust · 1.7 MiB · Linux / macOS / Windows / Pi 5）</b> · <i>Tarkh CLI — 敬請期待 (TBA)</i></sub>
+      <img src="../../assets/screenshots/i18n/desktop-zh-TW-live.png" width="92%" alt="Tarkh Desktop v2.4.3 繁體中文桌面工作區與即時診斷儀表板" /><br/>
+      <sub><b>Tarkh Desktop v2.4.3（純 Rust · 1.7 MiB · Linux / macOS / Windows / Pi 5）</b> · <i>Tarkh CLI: 敬請期待 (TBA)</i></sub>
     </td>
   </tr>
 </table>
@@ -233,7 +246,7 @@ python3 benchmarks/run_transparent_bench.py \
 
 ## 4. 用戶端介面與快速開始
 
-### A. Tarkh Desktop v2.0（純 Rust · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5）
+### A. Tarkh Desktop v2.4.3（純 Rust · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5）
 
 零外部相依性的 **`1.7 MiB`** 純 Rust 執行檔，可透過 USB-C（一鍵配對）連接手機、透過區網連接 Raspberry Pi 5（`8 GB` & `16 GB`），或直連本機 `quanta_core`——內建隔離工作區 `~/TarkhWorkspace`、**一鍵交鑰匙模型庫套組**（含 USB-C 遠端手機下載）、**`256K` 遠端上下文支援**、**乾淨退出清理**（零孤兒殘留子處理程序）、**網路搜尋與深度研究引擎 V2**、**Auto-Compact（`80%` + `/compact`）**、一鍵 GitHub 基準與問題回報、即時診斷儀表板（解碼曲線、單核 MHz、KV RAM、功耗／溫度）、**Lazy Vision（`mmproj`，啟動 `0 ms`/`0 MiB`）**，以及 16 種語言介面與選用 STT：
 
@@ -264,7 +277,7 @@ cd tarkh_desktop && cargo build --release
 | [benchmarks/QUALITY-PROTOCOL.md](../../../benchmarks/QUALITY-PROTOCOL.md) | 開放決定性品質評測協定（`seed=42`、`run_quality_eval_v2.py`） |
 | [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md) | `TARKH001`（`TVQ + PV-Tuning`）格式、Quanta 熱專家記憶體池與 256K KV 架構 |
 | [docs/EVALUATION-PROTOCOL.md](../../EVALUATION-PROTOCOL.md) | 完整品質、KL 散度、16 項工具呼叫與透明速度評測協定 |
-| [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) | Tarkh Desktop v2.0 指南（Linux、macOS、Windows 與 Raspberry Pi 5 8 GB / 16 GB） |
+| [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) | Tarkh Desktop v2.4.3 指南（Linux、macOS、Windows 與 Raspberry Pi 5 8 GB / 16 GB） |
 | [APP-GUIDE.md](./APP-GUIDE.md) | Android 行動應用指南（16 語系、深度研究 V2、Auto-Compact、一鍵視覺、效能模式） |
 | [USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) | 將手機化為一鍵配對的 USB-C / 區網 / 藍牙 AI 算力伺服器 |
 | [RASPBERRY-PI.md](./RASPBERRY-PI.md) | Raspberry Pi 5（8 GB & 16 GB）原生部署、實測數據與 Cortex-A76 調校 |

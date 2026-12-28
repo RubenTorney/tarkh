@@ -1,10 +1,17 @@
-# Raspberry Pi 5에서 Tarkh v2.0 실행하기 (`8 GB` & `16 GB` 네이티브 + Pi 4 / 3 / Zero 2 W 게이트웨이)
+# Raspberry Pi 5에서 Tarkh v2.4.3 실행하기 (`8 GB` & `16 GB` 네이티브 + Pi 4 / 3 / Zero 2 W 게이트웨이)
 
 **Raspberry Pi 5 (`8 GB` 또는 `16 GB`, 4× ARM Cortex-A76 `DOTPROD` @ `2.4 GHz`)**에서 네이티브 `.tarkh` 포맷(**`TARKH001`, 전문가 프루닝 `0%`, 전체 어휘 정밀, 무설정 자동 `TARKH-MFlashKV-Edge v2`**)으로 **Tarkh v2.0**을 로컬 실행하세요. **Qwen4-35B-A3B (256E 무프루닝)**은 **`128K` 컨텍스트에서 단 `70.6 MiB` KV RAM(스왑 `0`)으로 `7.96 t/s` JSON**과 **`pp 21.6 t/s`, 라이브 Desktop 요약 `10.58 t/s`**를 달성하며, **MiniCPM5-15B-A2.5B**는 지속 **`17.84 tok/s`**(라이브 Desktop 평탄 `9.32 t/s`)를 기록합니다. 또한 구형 Raspberry Pi(`512 MB` Pi Zero 2 W 포함)를 **USB-C** 또는 **블루투스**로 Tarkh 스마트폰에 연결해 **`256K` 원격 컨텍스트**와 **깔끔한 Desktop 종료**를 지원하는 **24/7 헤드리스 LAN AI 워크스페이스 & OpenAI 게이트웨이**로 활용할 수도 있습니다.
 
 <p align="center">
   <img src="../../../reports/v2/i18n/ko/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Tarkh v2.0 Raspberry Pi 5 및 Galaxy S24 Ultra 멀티 컨텍스트 속도 벤치마크" />
 </p>
+
+---
+
+## Tarkh v2.4.3 & TarkhOS v0.2 업데이트 (Raspberry Pi 5 `16 GB` / `8 GB`)
+
+- **`Qwen4-35B-A3B` (`7.96 GiB`, `K4V4 + AdapBinKV + MFlashKV v3.2`)**: [**TarkhOS v0.2**](https://github.com/RubenTorney/tarkhos) 실측: `0.5K` **`40.76 pp / 31.92 tg`** (`50.6 MiB` KV) · `32K` **`27.10 tg`** · `128K` **`22.61 tg`** · **`256K` `19.46 tg` CE / `10.53 tg` JSON (`+32.3%` vs v0.1, `Throt=0x0`)**. Stock RPi OS: `128K` **`28.82 / 21.24 t/s`**.
+- **`MiniCPM5-15B-S` (`3.66 GiB`) & `Inkling-2-Mini-S` (`5.79 GiB`)**: TarkhOS v0.2 실측: **MiniCPM5** `0.5K` **`60.01 / 32.58`** (`K4V4`: `29.09`, `-28.1%` KV), `4.6K` **`47.31 / 9.92`** (`3/3`), `32K` **`12.94 t/s` (`+21.8%`)** · **Inkling-2** `0.5K` **`27.84 / 12.21`**, `16K` **`10.03 t/s`**.
 
 ---
 

@@ -1242,6 +1242,58 @@ inline void dot_q8_0_q8_0_nb_4q(int nb,
     out3 = vaddvq_f32(tot3);
 }
 
+// Tarkh v2.5: Generalized ARM64 SDOT GQA-4x Q4_0 K x Q8_0 Q (18 B vs 34 B/32d = -47.1% K bandwidth!)
+inline void dot_q4_0_q8_0_nb_4q(int nb,
+                                const BlockQ4_0 * __restrict k,
+                                const BlockQ8_0 * __restrict q0,
+                                const BlockQ8_0 * __restrict q1,
+                                const BlockQ8_0 * __restrict q2,
+                                const BlockQ8_0 * __restrict q3,
+                                const float * __restrict dq0,
+                                const float * __restrict dq1,
+                                const float * __restrict dq2,
+                                const float * __restrict dq3,
+                                float & out0, float & out1, float & out2, float & out3) {
+    const uint8x16_t mask = vdupq_n_u8(0x0F);
+    const int8x16_t  bias = vdupq_n_s8(-8);
+    float32x4_t tot0 = vdupq_n_f32(0), tot1 = vdupq_n_f32(0);
+    float32x4_t tot2 = vdupq_n_f32(0), tot3 = vdupq_n_f32(0);
+    for (int b = 0; b < nb; ++b) {
+        const float dk = fp16_to_fp32(k[b].d);
+        const uint8x16_t packed = vld1q_u8(k[b].qs);
+        const int8x16_t k0 = vaddq_s8(vreinterpretq_s8_u8(vandq_u8(packed, mask)), bias);
+        const int8x16_t k1 = vaddq_s8(vreinterpretq_s8_u8(vshrq_n_u8(packed, 4)),  bias);
+        const int32x4_t p0 = vdotq_s32(vdotq_s32(vdupq_n_s32(0), k0, vld1q_s8(q0[b].qs)), k1, vld1q_s8(q0[b].qs + 16));
+        const int32x4_t p1 = vdotq_s32(vdotq_s32(vdupq_n_s32(0), k0, vld1q_s8(q1[b].qs)), k1, vld1q_s8(q1[b].qs + 16));
+        const int32x4_t p2 = vdotq_s32(vdotq_s32(vdupq_n_s32(0), k0, vld1q_s8(q2[b].qs)), k1, vld1q_s8(q2[b].qs + 16));
+        const int32x4_t p3 = vdotq_s32(vdotq_s32(vdupq_n_s32(0), k0, vld1q_s8(q3[b].qs)), k1, vld1q_s8(q3[b].qs + 16));
+        tot0 = vfmaq_n_f32(tot0, vcvtq_f32_s32(p0), dk * dq0[b]);
+        tot1 = vfmaq_n_f32(tot1, vcvtq_f32_s32(p1), dk * dq1[b]);
+        tot2 = vfmaq_n_f32(tot2, vcvtq_f32_s32(p2), dk * dq2[b]);
+        tot3 = vfmaq_n_f32(tot3, vcvtq_f32_s32(p3), dk * dq3[b]);
+    }
+    out0 = vaddvq_f32(tot0);
+    out1 = vaddvq_f32(tot1);
+    out2 = vaddvq_f32(tot2);
+    out3 = vaddvq_f32(tot3);
+}
+
+inline float dot_q4_0_f32_1r(int n, const BlockQ4_0 * __restrict k, const float * __restrict q) {
+    const int nb = n / 32;
+    float s = 0.0f;
+    for (int b = 0; b < nb; ++b) {
+        const float dk = fp16_to_fp32(k[b].d);
+        float acc = 0.0f;
+        const float * qb = q + b * 32;
+        for (int j = 0; j < 16; ++j) {
+            acc += static_cast<float>((k[b].qs[j] & 0xF) - 8) * qb[j] +
+                   static_cast<float>((k[b].qs[j] >> 4) - 8) * qb[j + 16];
+        }
+        s += acc * dk;
+    }
+    return s;
+}
+
 // Wave 8: Generalized Fused GQA-4x Q8_0 V accumulate (loads V ONCE across 4 active query accumulators!)
 inline void accum_q8_0_v_4q(int nb,
                             float * __restrict acc0, float * __restrict acc1,
@@ -3208,14 +3260,110 @@ inline void dot_q8_0_q8_0_nb_4q(int nb,
     out0 = s0; out1 = s1; out2 = s2; out3 = s3;
 #endif
 }
+
+// Tarkh v2.5: Generalized x86_64 AVX2 / Scalar GQA-4x Q4_0 K x Q8_0 Q (-47.1% K bandwidth!)
+inline void dot_q4_0_q8_0_nb_4q(int nb,
+                                const BlockQ4_0 * k,
+                                const BlockQ8_0 * q0, const BlockQ8_0 * q1,
+                                const BlockQ8_0 * q2, const BlockQ8_0 * q3,
+                                const float * dq0, const float * dq1,
+                                const float * dq2, const float * dq3,
+                                float & out0, float & out1, float & out2, float & out3) {
+#if defined(__AVX2__) && defined(__FMA__)
+    const __m128i m4b     = _mm_set1_epi8(0x0F);
+    const __m256i ones16  = _mm256_set1_epi16(1);
+    const __m256i ones_u8 = _mm256_set1_epi8(8);
+    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+    for (int b = 0; b < nb; ++b) {
+        const float dk = fp16_to_fp32(k[b].d);
+        const __m128i raw = _mm_loadu_si128(reinterpret_cast<const __m128i *>(k[b].qs));
+        const __m128i klo = _mm_and_si128(raw, m4b);
+        const __m128i khi = _mm_and_si128(_mm_srli_epi16(raw, 4), m4b);
+        const __m256i ku  = _mm256_set_m128i(khi, klo);
+        const __m256i y0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(q0[b].qs));
+        const __m256i y1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(q1[b].qs));
+        const __m256i y2 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(q2[b].qs));
+        const __m256i y3 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(q3[b].qs));
+        const int32_t i0 = avx2_hsum_epi32(_mm256_sub_epi32(avx2_dot_u8_i8_32(ku, y0, ones16), avx2_dot_u8_i8_32(ones_u8, y0, ones16)));
+        const int32_t i1 = avx2_hsum_epi32(_mm256_sub_epi32(avx2_dot_u8_i8_32(ku, y1, ones16), avx2_dot_u8_i8_32(ones_u8, y1, ones16)));
+        const int32_t i2 = avx2_hsum_epi32(_mm256_sub_epi32(avx2_dot_u8_i8_32(ku, y2, ones16), avx2_dot_u8_i8_32(ones_u8, y2, ones16)));
+        const int32_t i3 = avx2_hsum_epi32(_mm256_sub_epi32(avx2_dot_u8_i8_32(ku, y3, ones16), avx2_dot_u8_i8_32(ones_u8, y3, ones16)));
+        s0 = std::fmaf(static_cast<float>(i0), dk * dq0[b], s0);
+        s1 = std::fmaf(static_cast<float>(i1), dk * dq1[b], s1);
+        s2 = std::fmaf(static_cast<float>(i2), dk * dq2[b], s2);
+        s3 = std::fmaf(static_cast<float>(i3), dk * dq3[b], s3);
+    }
+    out0 = s0; out1 = s1; out2 = s2; out3 = s3;
+#else
+    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+    for (int b = 0; b < nb; ++b) {
+        const float dk = fp16_to_fp32(k[b].d);
+        int32_t i0 = 0, i1 = 0, i2 = 0, i3 = 0;
+        for (int j = 0; j < 16; ++j) {
+            const int32_t k0 = static_cast<int32_t>(k[b].qs[j] & 0xF) - 8;
+            const int32_t k1 = static_cast<int32_t>(k[b].qs[j] >> 4) - 8;
+            i0 += k0 * q0[b].qs[j] + k1 * q0[b].qs[j + 16];
+            i1 += k0 * q1[b].qs[j] + k1 * q1[b].qs[j + 16];
+            i2 += k0 * q2[b].qs[j] + k1 * q2[b].qs[j + 16];
+            i3 += k0 * q3[b].qs[j] + k1 * q3[b].qs[j + 16];
+        }
+        s0 += static_cast<float>(i0) * dk * dq0[b];
+        s1 += static_cast<float>(i1) * dk * dq1[b];
+        s2 += static_cast<float>(i2) * dk * dq2[b];
+        s3 += static_cast<float>(i3) * dk * dq3[b];
+    }
+    out0 = s0; out1 = s1; out2 = s2; out3 = s3;
+#endif
+}
+
+inline float dot_q4_0_f32_1r(int n, const BlockQ4_0 * k, const float * q) {
+    const int nb = n / 32;
+    float s = 0.0f;
+    for (int b = 0; b < nb; ++b) {
+        const float dk = fp16_to_fp32(k[b].d);
+        float acc = 0.0f;
+        const float * qb = q + b * 32;
+        for (int j = 0; j < 16; ++j) {
+            acc += static_cast<float>((k[b].qs[j] & 0xF) - 8) * qb[j] +
+                   static_cast<float>((k[b].qs[j] >> 4) - 8) * qb[j + 16];
+        }
+        s += acc * dk;
+    }
+    return s;
+}
 inline void accum_q8_0_v_4q(int nb,
                             float * acc0, float * acc1, float * acc2, float * acc3,
                             const BlockQ8_0 * vp, float w0, float w1, float w2, float w3) {
+    if (w0 <= 0.0f && w1 <= 0.0f && w2 <= 0.0f && w3 <= 0.0f) return;
+#if defined(__AVX2__) && defined(__FMA__)
+    for (int b = 0; b < nb; ++b) {
+        const float dv_base = fp16_to_fp32(vp[b].d);
+        const __m128i lo = _mm_loadu_si128(reinterpret_cast<const __m128i *>(vp[b].qs));
+        const __m128i hi = _mm_loadu_si128(reinterpret_cast<const __m128i *>(vp[b].qs + 16));
+        const __m256 f0 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(lo));
+        const __m256 f1 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(lo, 8)));
+        const __m256 f2 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(hi));
+        const __m256 f3 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(hi, 8)));
+        const int off = b * 32;
+        auto add_one = [&](float * ab, float w) {
+            const __m256 vw = _mm256_set1_ps(w * dv_base);
+            _mm256_storeu_ps(ab +  0, _mm256_fmadd_ps(f0, vw, _mm256_loadu_ps(ab +  0)));
+            _mm256_storeu_ps(ab +  8, _mm256_fmadd_ps(f1, vw, _mm256_loadu_ps(ab +  8)));
+            _mm256_storeu_ps(ab + 16, _mm256_fmadd_ps(f2, vw, _mm256_loadu_ps(ab + 16)));
+            _mm256_storeu_ps(ab + 24, _mm256_fmadd_ps(f3, vw, _mm256_loadu_ps(ab + 24)));
+        };
+        if (w0 > 0.0f) add_one(acc0 + off, w0);
+        if (w1 > 0.0f) add_one(acc1 + off, w1);
+        if (w2 > 0.0f) add_one(acc2 + off, w2);
+        if (w3 > 0.0f) add_one(acc3 + off, w3);
+    }
+#else
     const int n = nb * 32;
     if (w0 > 0.0f) accum_q8_0_v(acc0, vp, n, w0);
     if (w1 > 0.0f) accum_q8_0_v(acc1, vp, n, w1);
     if (w2 > 0.0f) accum_q8_0_v(acc2, vp, n, w2);
     if (w3 > 0.0f) accum_q8_0_v(acc3, vp, n, w3);
+#endif
 }
 inline void accum_q4_0_v_4q(int nb,
                             float * acc0, float * acc1, float * acc2, float * acc3,

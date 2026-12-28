@@ -1,4 +1,4 @@
-# Guide de l'application mobile Tarkh — Installation, configuration et usage quotidien (`v2.0`)
+# Guide de l'application mobile Tarkh : Installation, configuration et usage quotidien (`v2.4.3`)
 
 **Tarkh v2.0** est un espace de travail IA mobile 100 % privé et hors-ligne par conception (`quanta_app/`, **16 langues** entièrement localisées dont **Français, English et 简体中文** avec changement instantané depuis la barre supérieure), propulsé par notre moteur C++20 ARM64 sans dépendance (`quanta_core` + format natif **`.tarkh` (`TARKH001`)**). Il exécute nos quatre champions v2.0 non-prunés (`0 %`) — **`Qwen4-35B-A3B` (`8,79 Gio`)**, **`Inkling-2-Mini` (`6,63 Gio`)**, **`MiniCPM5-15B-A2.5B` (`4,04 Gio`)** et **`Nanbeige4.3-3B` (`1,65 Gio`)** — entièrement sur l'appareil, sans compte cloud, sans télémétrie et sans clé API.
 
@@ -22,6 +22,17 @@
     </td>
   </tr>
 </table>
+
+---
+
+## Nouveautés Tarkh Mobile v2.4.3
+
+- **`K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic` activés par défaut (zéro flag)** : Activés automatiquement pour `Qwen4-35B-A3B` et `MiniCPM5-15B-A2.5B` avec **parité SHA-256 100 % bit-exacte** (`3/3` aiguilles exactes à `4,6K`) et **`-28,1 %` à `-28,3 %` de RAM KV** (`70,6 -> 50,6 Mio` sur Qwen4, `99,8 -> 71,8 Mio` sur MiniCPM5).
+- **Benchmarks multi-contexte vérifiés sur Galaxy S24 Ultra (`12 Go`, `batt <= 35,0 C`, `temp=0.0`)** :
+  - **`Qwen4-35B-A3B` (`7,96 Gio` `v2.1-M`)** : `0.5K` `pp 89,79 / tg 32,36` (`pic 56,35`, `50,6 Mio` KV) · `32K` **`79,17 / 31,32 t/s`** · `64K` **`78,76 / 30,70 t/s`** · `128K` **`69,05 / 25,12 t/s`** (`hot 60,6 Mio`) · **`256K` `56,64 / 21,39 t/s`** (`pic 31,81`, `hot 61,0 Mio`, SHA exact).
+  - **`MiniCPM5-15B-A2.5B` (`4,04 Gio`)** : `0.5K` **`190,44 / 77,88 t/s`** (`86,49 t/s` avec `CoPrune-12` opt-in, `71,8 Mio` KV) · `4.6K` **`150,81 / 19,71 t/s`** (`3/3` aiguilles, SHA exact) · `16K` **`134,38 / 30,97 t/s`** · `32K` **`115,05 / 34,36 t/s`** · `64K` `63,50 / 9,34 t/s`.
+  - **`Inkling-2-Mini` (`6,63 Gio`, 3-pass exact par défaut)** : `0.5K` **`53,04 / 23,05 t/s`** (`+11,5 %` prefill) · `4.6K` `42,54 / 7,25 t/s` (`3/3` exact) · `16K` **`39,98 / 19,20 t/s`** · `32K` `39,90 / 8,13 t/s`.
+- **Correction UI Markdown (listes numérotées `1, 2, 3, 4`) et blocs de code RTL arabe** : Les listes numérotées séparées par des lignes vides conservent désormais leur numérotation continue (`1, 2, 3, 4` au lieu de `1, 1, 1, 1`), et les blocs de code restent strictement alignés de gauche à droite (`LTR`) dans les conversations en arabe (`RTL`).
 
 ---
 

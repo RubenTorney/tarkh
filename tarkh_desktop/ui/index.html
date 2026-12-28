@@ -678,8 +678,8 @@
     display: flex; align-items: center; justify-content: space-between; padding: 5px 10px; gap: 6px; flex-wrap: wrap;
     background: var(--code-hdr); border-bottom: 1px solid var(--border); font-family: var(--mono); font-size: 12px; color: var(--muted);
   }
-  .code-block pre { padding: 10px 12px; overflow-x: auto; font-family: var(--mono); font-size: 12px; line-height: 1.5; max-width: 100%; }
-  .code-block pre code { background: transparent; padding: 0; }
+  .code-block pre { padding: 10px 12px; overflow-x: auto; font-family: var(--mono); font-size: 12px; line-height: 1.5; max-width: 100%; direction: ltr; text-align: left; unicode-bidi: isolate; }
+  .code-block pre code { background: transparent; padding: 0; direction: ltr; unicode-bidi: isolate; }
   .msg-meta { font-family: var(--mono); font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
   .cache-pill {
     display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 6px;
@@ -1198,6 +1198,56 @@
       flex-wrap: wrap; padding: 8px 10px; gap: 8px;
     }
   }
+  /* Beginner Welcome & Help/FAQ Modals (Swiss-Monochrome + 16-lang RTL-safe) */
+  .welcome-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px;
+  }
+  @media (max-width: 720px) {
+    .welcome-grid { grid-template-columns: 1fr; }
+  }
+  .welcome-card {
+    display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+    padding: 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-muted);
+    transition: border-color 0.14s, background-color 0.14s;
+  }
+  .welcome-card:hover { border-color: var(--ink); }
+  .welcome-card.recommended {
+    border-color: color-mix(in srgb, var(--ok) 55%, var(--border));
+    background: color-mix(in srgb, var(--ok-bg) 45%, var(--surface-muted));
+  }
+  .welcome-card-top { display: flex; flex-direction: column; gap: 6px; }
+  .welcome-card-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .welcome-icon {
+    width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--surface); display: grid; place-items: center; flex-shrink: 0; color: var(--ink);
+  }
+  .welcome-card-title { font-size: 13.5px; font-weight: 700; color: var(--ink); line-height: 1.3; }
+  .welcome-card-desc { font-size: 12px; color: var(--muted); line-height: 1.45; }
+  .welcome-card-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+  .help-diag-box {
+    display: flex; flex-direction: column; gap: 8px; padding: 12px 13px; border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--ok) 40%, var(--border));
+    background: color-mix(in srgb, var(--ok-bg) 40%, var(--surface-muted));
+  }
+  .help-diag-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .help-faq-list { display: flex; flex-direction: column; gap: 7px; max-height: 360px; overflow-y: auto; padding-right: 2px; }
+  .help-faq-item {
+    flex-shrink: 0; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-muted); overflow: hidden;
+  }
+  .help-faq-item summary {
+    cursor: pointer; list-style: none; padding: 10px 12px; line-height: 1.45;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    font-weight: 600; font-size: 13px; color: var(--ink);
+  }
+  .help-faq-item summary::-webkit-details-marker { display: none; }
+  .help-faq-cat {
+    font-size: 12px; font-weight: 500; color: var(--muted);
+    padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface);
+    white-space: nowrap; flex-shrink: 0;
+  }
+  .help-faq-body {
+    padding: 0 12px 11px; font-size: 12.5px; color: var(--ink-2); line-height: 1.5;
+  }
 </style>
 </head>
 <body>
@@ -1211,7 +1261,7 @@
         <img src="/favicon.svg?v=140" width="22" height="22" alt="Tarkh" class="brand-icon" />
         <span class="brand-name">Tarkh Desktop</span>
       </div>
-      <button type="button" class="version-pill" id="topVersionPill" title="Check for Tarkh Desktop updates">v2.4.2</button>
+      <button type="button" class="version-pill" id="topVersionPill" title="Check for Tarkh Desktop updates">v2.4.3</button>
       <button type="button" class="model-pill" id="modelBadge" title="Open Model Gallery (Ctrl+K)" data-i18n-title="Open Model Gallery">
         <span class="dot" id="topDot"></span>
         <span class="model-pill-name" id="modelBadgeName">auto</span>
@@ -1232,6 +1282,9 @@
         <span class="pill-tps" id="cockpitMiniTps" style="display:none"></span>
       </button>
       <button type="button" class="btn sm primary" id="topNewChatBtn" data-i18n="+ New Chat">+ New Chat</button>
+      <button type="button" class="btn sm icon-btn" id="helpModalBtn" title="Help &amp; Guide" data-i18n-title="Help & Guide" aria-label="Help &amp; Guide">
+        <span style="font-weight:700;font-size:13px;line-height:1" aria-hidden="true">?</span>
+      </button>
       <button type="button" class="btn sm icon-btn" id="settingsMenuBtn" title="Settings &amp; Workspace" data-i18n-title="Settings & Workspace" aria-expanded="false" aria-haspopup="true">
         <svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2.5" y1="4.5" x2="13.5" y2="4.5"/><circle cx="5.5" cy="4.5" r="1.5" fill="var(--surface)"/><line x1="2.5" y1="8" x2="13.5" y2="8"/><circle cx="10.5" cy="8" r="1.5" fill="var(--surface)"/><line x1="2.5" y1="11.5" x2="13.5" y2="11.5"/><circle cx="6.5" cy="11.5" r="1.5" fill="var(--surface)"/></svg>
       </button>
@@ -1342,11 +1395,15 @@
         <button type="button" class="btn sm" id="spCheckUpdatesBtn" style="flex:1">Check for updates</button>
         <button type="button" class="btn sm" id="spPatchLogBtn" style="flex:1" title="View Tarkh release history and changelog">Patch Log</button>
       </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">
+        <button type="button" class="btn sm" id="spHelpFaqBtn" style="flex:1" data-i18n="Help & Guide">Help &amp; Guide</button>
+        <button type="button" class="btn sm" id="spWelcomeTourBtn" style="flex:1" data-i18n="Starter Guide">Starter Guide</button>
+      </div>
     </div>
 
     <div class="sp-foot">
       <span id="spGatewayUrl" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">127.0.0.1:4173/v1</span>
-      <span id="spVersionLabel" style="flex-shrink:0">v2.4.2 · Rust</span>
+      <span id="spVersionLabel" style="flex-shrink:0">v2.4.3 · Rust</span>
     </div>
   </div>
 
@@ -2253,7 +2310,7 @@
       <div id="updateTabPanel" role="tabpanel" aria-labelledby="updateTabBtn" style="display:flex;flex-direction:column;gap:11px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 11px;border-radius:8px;border:1px solid var(--border);background:var(--surface-muted)">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <span class="tag" id="updateCurrentVerTag">Current: v2.4.2</span>
+            <span class="tag" id="updateCurrentVerTag">Current: v2.4.3</span>
             <span style="color:var(--muted);font-family:var(--mono)">-></span>
             <span class="tag" id="updateLatestVerTag">Latest: checking...</span>
           </div>
@@ -2283,6 +2340,65 @@
           <button type="button" class="btn xs" id="patchLogRefreshBtn">Refresh</button>
         </div>
         <div class="patchlog-list" id="patchLogList"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Guided 3-Card Beginner Welcome Modal -->
+<div class="modal-bg" id="welcomeModal" role="dialog" aria-modal="true" aria-labelledby="welcomeModalTitle">
+  <div class="modal" style="max-width:780px;width:94vw">
+    <div class="modal-hdr">
+      <div style="display:flex;align-items:center;gap:10px;min-width:0">
+        <img src="/favicon.svg?v=140" width="24" height="24" alt="Tarkh" class="brand-icon" />
+        <div style="min-width:0">
+          <div style="font-weight:700;font-size:15px" id="welcomeModalTitle">Welcome to Tarkh Desktop</div>
+          <div style="font-size:12px;color:var(--muted);margin-top:2px" id="welcomeModalSub">100% private local AI on your computer, phone, or Raspberry Pi 5. Pick how you want to start:</div>
+        </div>
+      </div>
+      <button type="button" class="btn sm" id="welcomeSkipBtn">Skip</button>
+    </div>
+    <div class="modal-body" style="gap:12px">
+      <div class="welcome-grid" id="welcomeCardsGrid"></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--border)">
+        <span style="font-size:12px;color:var(--muted)" id="welcomeTransparencyNote">Tarkh runs open-source AI models 100% locally. No cloud account, no tracking.</span>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button type="button" class="btn sm" id="welcomeOpenFaqBtn">Help &amp; FAQ</button>
+          <button type="button" class="btn sm primary" id="welcomeDoneBtn">Start chatting</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- In-App Help & Searchable FAQ Modal (16 Languages) -->
+<div class="modal-bg" id="helpModal" role="dialog" aria-modal="true" aria-labelledby="helpModalTitle">
+  <div class="modal" style="max-width:700px;width:94vw">
+    <div class="modal-hdr">
+      <div style="min-width:0">
+        <div style="font-weight:700;font-size:15px" id="helpModalTitle">Help &amp; Guide</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:2px" id="helpModalSub">Offline-first beginner guide, hardware audit, and quick fixes</div>
+      </div>
+      <button type="button" class="btn sm" id="helpCloseBtn" data-i18n="Close">Close</button>
+    </div>
+    <div class="modal-body" style="gap:11px">
+      <div class="help-diag-box">
+        <div class="help-diag-top">
+          <div>
+            <div style="font-weight:700;font-size:13px;color:var(--ink)" id="helpDiagTitle">System Readiness</div>
+            <div style="font-size:12px;color:var(--ink-2);margin-top:2px" id="helpDiagDetail">Ready to run local AI models or connect your phone and Raspberry Pi 5.</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button type="button" class="btn xs primary" id="helpRunDoctorBtn">Run 2s Hardware Audit</button>
+            <button type="button" class="btn xs" id="helpReplayWelcomeBtn">Replay Starter Guide</button>
+          </div>
+        </div>
+      </div>
+      <input class="input" id="helpFaqSearch" type="search" autocomplete="off" placeholder="Search help (privacy, models, USB-C, Raspberry Pi 5, heating...)" />
+      <div class="help-faq-list" id="helpFaqList"></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding-top:4px;border-top:1px solid var(--border)">
+        <span style="font-size:12px;color:var(--muted)" id="helpFooterNote">Tarkh open-source AI by Ruben Torney (rubentorney.com). Double-check important AI answers.</span>
+        <button type="button" class="btn xs" id="helpReportBugBtn" data-i18n="Report Bug (GitHub)">Report Bug (GitHub)</button>
       </div>
     </div>
   </div>
@@ -2414,6 +2530,8 @@ function applyI18nDom() {
   document.querySelectorAll('[data-i18n-aria]').forEach(el => {
     el.setAttribute('aria-label', tr(el.dataset.i18nAria));
   });
+  if (typeof renderWelcomeModal === 'function') renderWelcomeModal();
+  if (typeof renderHelpModal === 'function') renderHelpModal();
 }
 
 const TARKH_SESSION_TOKEN = '__TARKH_SESSION_TOKEN__';
@@ -4963,7 +5081,8 @@ function renderProseBlock(prose) {
     out.push(h + '</tbody></table>');
     tbl = [];
   };
-  for (const ln of lines) {
+  for (let li = 0; li < lines.length; li++) {
+    const ln = lines[li];
     const t = ln.trim();
     if (/^\|.*\|$/.test(t)) {
       flushLists();
@@ -4978,8 +5097,25 @@ function renderProseBlock(prose) {
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) { flushLists(); out.push('<hr style="border:0;border-top:1px solid var(--border);margin:10px 0"/>'); continue; }
     const um = ln.match(/^\s*[-*•]\s+(.+)$/);
     if (um) { if (inOl) { out.push('</ol>'); inOl = false; } if (!inUl) { out.push('<ul>'); inUl = true; } out.push(`<li>${renderInlineMd(um[1])}</li>`); continue; }
-    const om = ln.match(/^\s*\d+[.)]\s+(.+)$/);
-    if (om) { if (inUl) { out.push('</ul>'); inUl = false; } if (!inOl) { out.push('<ol>'); inOl = true; } out.push(`<li>${renderInlineMd(om[1])}</li>`); continue; }
+    const om = ln.match(/^\s*(\d+)[.)]\s+(.+)$/);
+    if (om) {
+      if (inUl) { out.push('</ul>'); inUl = false; }
+      if (!inOl) {
+        const startNum = parseInt(om[1], 10);
+        out.push(Number.isFinite(startNum) && startNum > 1 ? `<ol start="${startNum}">` : '<ol>');
+        inOl = true;
+      }
+      out.push(`<li>${renderInlineMd(om[2])}</li>`);
+      continue;
+    }
+    if (!t && (inOl || inUl)) {
+      let nextIdx = li + 1;
+      while (nextIdx < lines.length && !lines[nextIdx].trim()) nextIdx++;
+      if (nextIdx < lines.length) {
+        if (inOl && /^\s*\d+[.)]\s+/.test(lines[nextIdx])) continue;
+        if (inUl && /^\s*[-*•]\s+/.test(lines[nextIdx])) continue;
+      }
+    }
     flushLists();
     if (t.startsWith('> ')) out.push(`<blockquote>${renderInlineMd(t.slice(2))}</blockquote>`);
     else if (t) out.push(`<p>${renderInlineMd(ln)}</p>`);
@@ -9725,7 +9861,7 @@ function renderUpdatePill() {
   if (!pill) return;
   const curVer = (state.status && state.status.desktop_version)
     || (state.updateInfo && state.updateInfo.current_version)
-    || '2.4.2';
+    || '2.4.3';
   const info = state.updateInfo;
   if (info && info.update_available && info.latest_tag) {
     pill.textContent = `Update ${info.latest_tag}`;
@@ -9742,7 +9878,7 @@ function renderUpdateModal() {
   const info = state.updateInfo;
   const curVer = (info && info.current_version)
     || (state.status && state.status.desktop_version)
-    || '2.4.2';
+    || '2.4.3';
   if ($('updateCurrentVerTag')) $('updateCurrentVerTag').textContent = `Current: v${curVer}`;
 
   const latestTagEl = $('updateLatestVerTag');
@@ -9817,7 +9953,7 @@ function renderPatchLog() {
   const data = state.releaseHistory;
   const curVer = (data && data.current_version)
     || (state.status && state.status.desktop_version)
-    || '2.4.2';
+    || '2.4.3';
 
   if (state.releaseHistoryLoading && !data) {
     if (metaEl) metaEl.textContent = 'Loading release history...';
@@ -10035,6 +10171,492 @@ if ($('openReleaseGithubBtn')) {
   };
 }
 
+// ============================================================================
+// Guided 3-Card Beginner Welcome Modal & 16-Language Searchable Help/FAQ Modal
+// ============================================================================
+const TARKH_WELCOME_KEY = 'tarkh_welcome_v25_done';
+var TARKH_HELP_I18N = {
+  en: {
+    helpTitle: 'Help & Guide',
+    helpSub: 'Offline-first beginner guide, hardware audit, and quick fixes',
+    welcomeTitle: 'Welcome to Tarkh Desktop',
+    welcomeSub: '100% private local AI on your computer, phone, or Raspberry Pi 5. Pick how you want to start:',
+    skip: 'Skip',
+    startChat: 'Start chatting',
+    openFaq: 'Help & FAQ',
+    replayGuide: 'Replay Starter Guide',
+    runDoctor: 'Run 2s Hardware Audit',
+    searchPh: 'Search help (privacy, models, USB-C, Raspberry Pi 5, heating...)',
+    noResults: 'No matching help topics found.',
+    transparency: 'Tarkh runs open-source AI models 100% locally. No cloud account, no tracking.',
+    footerNote: 'Tarkh open-source AI by Ruben Torney (rubentorney.com). Double-check important AI answers.',
+    recommended: 'Recommended',
+    diagReady: 'System Readiness',
+    diagConnected: 'Connected and ready for 100% private local chat.',
+    diagStandby: 'Ready to run local AI models or connect your phone and Raspberry Pi 5.',
+    cards: [
+      {
+        id: 'local',
+        badge: 'Recommended',
+        title: 'Run on this computer',
+        desc: 'Run open-source AI models directly on your PC, Linux workstation, or Mac (including 16 GB Intel & Apple Silicon Macs) with zero cloud account.',
+        cta: 'Open Local Models',
+        secondary: 'Run 2s Hardware Audit'
+      },
+      {
+        id: 'phone',
+        badge: 'USB-C · 1-Tap',
+        title: 'Use my Tarkh Phone',
+        desc: 'Plug in your Android phone over USB-C and pair in 1 tap with QR. Keep your phone AI accessible from desktop chat and IDE tools.',
+        cta: 'Connect Phone (USB-C)',
+        secondary: ''
+      },
+      {
+        id: 'pi5',
+        badge: 'TarkhOS · LAN',
+        title: 'Connect Raspberry Pi 5',
+        desc: 'Use a Raspberry Pi 5 (8 GB or 16 GB) running TarkhOS v0.2 on your Wi-Fi or Tailscale with automatic LAN discovery.',
+        cta: 'Connect Pi 5 / LAN',
+        secondary: ''
+      }
+    ],
+    faqs: [
+      ['Privacy', 'Is Tarkh really 100% private? How can I verify?', 'Yes. Once a model is downloaded, disconnect Wi-Fi and send a message: Tarkh runs locally with zero cloud servers and zero tracking. Internet is only used when downloading models or if you explicitly enable Web Search.', 'privacy offline airplane cloud data'],
+      ['Models', 'Which AI model should I pick for my computer or Mac?', '8 GB RAM: MiniCPM5-15B-S (~3.7 GiB, fast daily chat). 16 GB RAM (including older 16 GB Intel/Apple Silicon Macs and Pi 5 16 GB): Qwen4-35B-M (~8.0 GiB, coding & reasoning). Open Local Model Bundles to see automatic RAM checks.', 'ram model qwen minicpm mac size tier'],
+      ['Hardware', 'What does the 2-second Hardware Audit (Auto-Tune) do?', 'It measures your CPU cores, instruction set (AVX2/AVX-512/NEON), and RAM bandwidth in 2 seconds, then picks the safest thread count and context ceiling automatically with zero swap.', 'doctor audit autotune ram cpu threads'],
+      ['USB-C Phone', 'How do I connect my Android Tarkh Phone over USB-C?', 'Plug your phone in via USB-C, open Connection & Engine -> USB-C Phone, and click Pair with phone (1-Tap). Approve on your phone once: no manual Bearer token copy-paste needed.', 'phone usb android qr pair adb'],
+      ['Raspberry Pi 5', 'How do I connect a Raspberry Pi 5 running TarkhOS v0.2?', 'Press [S] in TarkhOS console (or use tarkhos-web-setup on :8090) to start :8080. In Tarkh Desktop, choose Pi / LAN and click Scan LAN or paste http://<pi-ip>:8080.', 'raspberry pi5 tarkhos tryboot lan tailscale'],
+      ['IDEs & Agents', 'How do I use Tarkh Desktop with OpenCode, Cursor, or VS Code?', 'Tarkh Desktop exposes a local OpenAI-compatible gateway on http://127.0.0.1:4173/v1. Open Connection & Engine -> IDE Gateway to copy ready-to-paste config snippets.', 'ide opencode cursor vscode cline api gateway'],
+      ['Documents', 'Can Tarkh read my PDFs, Office files, or export formatted docs?', 'Yes! Attach code files, PDFs, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, or Markdown directly in chat, and preview or export responses in Document Studio 100% offline.', 'pdf docx xlsx pptx studio export document'],
+      ['Thermals', 'My laptop fan spins up during long sessions. How do I keep it quiet?', 'Open Connection & Engine -> Local quanta_core and switch Power & Efficiency to Eco. Eco caps CPU usage to stay quiet and cool while remaining smooth to read.', 'heat fan quiet eco thermal battery'],
+      ['Open Source', 'Where can I report a bug or check releases?', 'Tarkh is 100% open-source by Ruben Torney (rubentorney.com). Click the version pill in the top bar for offline Patch Logs, or use Report Bug (GitHub) below.', 'bug github license release update']
+    ]
+  },
+  fr: {
+    helpTitle: 'Aide & Guide',
+    helpSub: 'Guide débutant hors-ligne, audit matériel et solutions rapides',
+    welcomeTitle: 'Bienvenue dans Tarkh Desktop',
+    welcomeSub: 'Votre IA locale 100 % privée sur ordinateur, téléphone ou Raspberry Pi 5. Choisissez comment démarrer :',
+    skip: 'Passer',
+    startChat: 'Commencer à discuter',
+    openFaq: 'Aide & FAQ',
+    replayGuide: 'Revoir le guide de démarrage',
+    runDoctor: 'Audit matériel (2s)',
+    searchPh: 'Rechercher (vie privée, modèles, USB-C, Raspberry Pi 5, chauffe...)',
+    noResults: 'Aucun sujet correspondant trouvé.',
+    transparency: 'Tarkh exécute des modèles IA open-source 100 % localement. Sans compte cloud ni pistage.',
+    footerNote: 'Tarkh IA open-source par Ruben Torney (rubentorney.com). Vérifiez toujours les faits importants.',
+    recommended: 'Recommandé',
+    diagReady: 'État du système',
+    diagConnected: 'Connecté et prêt pour un chat local 100 % privé.',
+    diagStandby: 'Prêt à lancer un modèle IA local ou connecter votre téléphone et Raspberry Pi 5.',
+    cards: [
+      {
+        id: 'local',
+        badge: 'Recommandé',
+        title: 'Utiliser cet ordinateur',
+        desc: 'Exécutez une IA locale directement sur votre PC, Linux ou Mac (y compris anciens Mac 16 Go Intel et Apple Silicon) sans compte cloud.',
+        cta: 'Ouvrir les modèles locaux',
+        secondary: 'Audit matériel (2s)'
+      },
+      {
+        id: 'phone',
+        badge: 'USB-C · 1 clic',
+        title: 'Utiliser mon téléphone Tarkh',
+        desc: 'Branchez votre téléphone Android en USB-C et appairez-le en 1 clic via QR. Profitez de son IA depuis le bureau et vos IDE.',
+        cta: 'Connecter le téléphone (USB-C)',
+        secondary: ''
+      },
+      {
+        id: 'pi5',
+        badge: 'TarkhOS · LAN',
+        title: 'Connecter un Raspberry Pi 5',
+        desc: 'Utilisez un Raspberry Pi 5 (8 Go ou 16 Go) sous TarkhOS v0.2 sur votre Wi-Fi ou Tailscale avec détection LAN automatique.',
+        cta: 'Connecter Pi 5 / LAN',
+        secondary: ''
+      }
+    ],
+    faqs: [
+      ['Vie privée', 'Tarkh est-il vraiment 100 % privé ? Comment vérifier ?', 'Oui. Une fois un modèle téléchargé, coupez le Wi-Fi et envoyez un message : Tarkh répond localement sans serveur cloud ni pistage. Internet ne sert qu’au téléchargement des modèles ou si vous activez la Recherche Web.', 'privacy vie privee offline avion cloud'],
+      ['Modèles', 'Quel modèle choisir pour mon PC ou mon Mac ?', '8 Go RAM : MiniCPM5-15B-S (~3.7 Go, chat rapide). 16 Go RAM (anciens Mac Intel/Apple Silicon 16 Go et Pi 5 16 Go) : Qwen4-35B-M (~8.0 Go, code et raisonnement). Ouvrez Modèles locaux pour voir le calcul RAM automatique.', 'ram modele qwen minicpm mac taille'],
+      ['Matériel', 'À quoi sert l’audit matériel en 2 secondes (Auto-Tune) ?', 'Il mesure vos cœurs CPU, votre jeu d’instructions (AVX2/NEON) et votre bande passante RAM en 2 secondes pour régler automatiquement threads et contexte sans swap.', 'doctor audit autotune ram cpu'],
+      ['Téléphone USB-C', 'Comment connecter mon téléphone Android Tarkh en USB-C ?', 'Branchez le téléphone en USB-C, ouvrez Connexion & Moteur -> Téléphone USB-C et cliquez sur Appairer (1 clic). Validez une fois sur le téléphone : aucun jeton à copier.', 'telephone usb android qr appairage'],
+      ['Raspberry Pi 5', 'Comment connecter un Raspberry Pi 5 sous TarkhOS v0.2 ?', 'Appuyez sur [S] dans la console TarkhOS (ou via tarkhos-web-setup sur :8090) pour lancer :8080. Dans Tarkh Desktop, choisissez Pi / LAN puis Scanner le LAN.', 'raspberry pi5 tarkhos tryboot lan tailscale'],
+      ['IDE & Agents', 'Comment utiliser Tarkh avec OpenCode, Cursor ou VS Code ?', 'Tarkh Desktop expose une passerelle OpenAI locale sur http://127.0.0.1:4173/v1. Ouvrez Connexion & Moteur -> Passerelle IDE pour copier la config prête à l’emploi.', 'ide opencode cursor vscode api passerelle'],
+      ['Documents', 'Tarkh peut-il lire mes PDF/Office et exporter des documents ?', 'Oui ! Joignez du code, PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV ou Markdown dans le chat, et prévisualisez/exportez dans Document Studio hors-ligne.', 'pdf docx xlsx pptx studio export'],
+      ['Silence & Chauffe', 'Mon ordinateur ventile pendant une longue session, que faire ?', 'Ouvrez Connexion & Moteur -> quanta_core local et passez en mode Éco. Le mode Éco limite la charge CPU pour rester silencieux et frais.', 'chauffe ventilateur eco silencieux'],
+      ['Open Source', 'Où signaler un bug ou voir les mises à jour ?', 'Tarkh est 100 % open-source par Ruben Torney (rubentorney.com). Cliquez sur la pastille de version en haut pour le journal hors-ligne ou sur Signaler un bug ci-dessous.', 'bug github licence mise a jour']
+    ]
+  },
+  zh: {
+    helpTitle: '帮助与指南',
+    helpSub: '100% 离线新手指南、2 秒硬件检测与常见问题',
+    welcomeTitle: '欢迎使用 Tarkh Desktop',
+    welcomeSub: '在你的电脑、手机或树莓派 5 上运行 100% 私密本地 AI。请选择开始方式：',
+    skip: '跳过', startChat: '开始对话', openFaq: '帮助与 FAQ', replayGuide: '重看新手引导', runDoctor: '2 秒硬件检测',
+    searchPh: '搜索帮助（隐私、模型、USB-C、树莓派 5、散热...）', noResults: '未找到匹配的帮助主题。',
+    transparency: 'Tarkh 在本地运行开源 AI 模型，无需云端账号，零追踪。',
+    footerNote: 'Tarkh 开源本地 AI（Ruben Torney, rubentorney.com）。请核实重要信息。',
+    recommended: '推荐', diagReady: '系统就绪状态',
+    diagConnected: '已连接，可进行 100% 私密本地对话。',
+    diagStandby: '可运行本地模型，或连接手机与树莓派 5。',
+    cards: [
+      { id: 'local', badge: '推荐', title: '在本机电脑上运行', desc: '直接在 Windows、Linux 或 Mac（含 16 GB 旧款 Intel 与 Apple Silicon Mac）上本地运行 AI。', cta: '打开本地模型库', secondary: '2 秒硬件检测' },
+      { id: 'phone', badge: 'USB-C · 一键', title: '连接我的 Tarkh 手机', desc: '使用 USB-C 连接 Android 手机并一键扫码配对，在电脑与 IDE 中调用手机算力。', cta: '连接手机 (USB-C)', secondary: '' },
+      { id: 'pi5', badge: 'TarkhOS · 局域网', title: '连接树莓派 5', desc: '通过局域网或 Tailscale 自动发现运行 TarkhOS v0.2 的树莓派 5（8 GB / 16 GB）。', cta: '连接 Pi 5 / 局域网', secondary: '' }
+    ]
+  },
+  'zh-Hant': {
+    helpTitle: '說明與指南', helpSub: '100% 離線新手指南、硬體檢測與常見問題',
+    welcomeTitle: '歡迎使用 Tarkh Desktop', welcomeSub: '在電腦、手機或樹莓派 5 上執行 100% 私密本機 AI。請選擇開始方式：',
+    skip: '略過', startChat: '開始對話', openFaq: '說明與 FAQ', replayGuide: '重看新手導覽', runDoctor: '2 秒硬體檢測',
+    searchPh: '搜尋說明（隱私、模型、USB-C、樹莓派 5...）', noResults: '找不到符合的說明主題。',
+    transparency: 'Tarkh 在本機執行開源 AI 模型，免雲端帳號、零追蹤。',
+    footerNote: 'Tarkh 開源本機 AI（Ruben Torney, rubentorney.com）。請查核重要資訊。',
+    recommended: '推薦', diagReady: '系統就緒狀態'
+  },
+  ja: {
+    helpTitle: 'ヘルプ & ガイド', helpSub: '完全オフライン初心者ガイド・2秒ハードウェア診断・FAQ',
+    welcomeTitle: 'Tarkh Desktop へようこそ', welcomeSub: 'PC・スマホ・Raspberry Pi 5 で動く 100% プライベートなローカル AI。始め方を選んでください：',
+    skip: 'スキップ', startChat: 'チャットを始める', openFaq: 'ヘルプ & FAQ', replayGuide: 'スタートガイドを再表示', runDoctor: '2秒ハードウェア診断',
+    searchPh: 'ヘルプを検索（プライバシー、モデル、USB-C、Pi 5...）', noResults: '該当する項目が見つかりません。',
+    transparency: 'Tarkh はオープンソース AI を 100% ローカル実行します。クラウド不要・追跡なし。',
+    footerNote: 'Tarkh オープンソース AI (Ruben Torney, rubentorney.com)。重要な内容は必ず確認してください。',
+    recommended: 'おすすめ', diagReady: 'システム準備状態',
+    cards: [
+      { id: 'local', badge: 'おすすめ', title: 'この PC / Mac で実行', desc: 'Windows・Linux・Mac（16 GB Intel / Apple Silicon 含む）でクラウド不要のローカル AI を実行。', cta: 'ローカルモデルを開く', secondary: '2秒ハードウェア診断' },
+      { id: 'phone', badge: 'USB-C · ワンタップ', title: 'Tarkh スマホを接続', desc: 'Android スマホを USB-C 接続し、QR コードで簡単ペアリング。PC や IDE から利用できます。', cta: 'スマホ接続 (USB-C)', secondary: '' },
+      { id: 'pi5', badge: 'TarkhOS · LAN', title: 'Raspberry Pi 5 に接続', desc: '同じ Wi-Fi や Tailscale 上の TarkhOS v0.2 搭載 Raspberry Pi 5 を自動検出して接続。', cta: 'Pi 5 / LAN 接続', secondary: '' }
+    ]
+  },
+  ko: {
+    helpTitle: '도움말 & 가이드', helpSub: '오프라인 초보자 가이드, 2초 하드웨어 진단 및 FAQ',
+    welcomeTitle: 'Tarkh Desktop에 오신 것을 환영합니다', welcomeSub: 'PC, 휴대폰 또는 Raspberry Pi 5에서 100% 프라이빗 로컬 AI를 실행하세요:',
+    skip: '건너뛰기', startChat: '채팅 시작하기', openFaq: '도움말 & FAQ', replayGuide: '시작 가이드 다시 보기', runDoctor: '2초 하드웨어 진단',
+    searchPh: '도움말 검색 (개인정보, 모델, USB-C, Pi 5...)', noResults: '일치하는 도움말이 없습니다.',
+    transparency: 'Tarkh는 오픈소스 AI 모델을 100% 로컬에서 실행합니다. 클라우드 계정 없음.',
+    footerNote: 'Tarkh 오픈소스 AI (Ruben Torney, rubentorney.com). 중요한 정보는 직접 확인하세요.',
+    recommended: '추천', diagReady: '시스템 준비 상태'
+  },
+  es: {
+    helpTitle: 'Ayuda y Guia', helpSub: 'Guia offline para principiantes, auditoria de hardware y FAQ',
+    welcomeTitle: 'Bienvenido a Tarkh Desktop', welcomeSub: 'IA local 100% privada en tu ordenador, telefono o Raspberry Pi 5. Elige como empezar:',
+    skip: 'Omitir', startChat: 'Empezar a chatear', openFaq: 'Ayuda y FAQ', replayGuide: 'Repetir guia inicial', runDoctor: 'Auditoria de hardware (2s)',
+    searchPh: 'Buscar ayuda (privacidad, modelos, USB-C, Raspberry Pi 5...)', noResults: 'No se encontraron temas.',
+    transparency: 'Tarkh ejecuta modelos de IA open-source 100% en local. Sin cuenta cloud ni rastreo.',
+    footerNote: 'Tarkh IA open-source por Ruben Torney (rubentorney.com). Verifica los datos importantes.',
+    recommended: 'Recomendado', diagReady: 'Estado del sistema'
+  },
+  pt: {
+    helpTitle: 'Ajuda e Guia', helpSub: 'Guia offline para iniciantes, diagnostico de hardware e FAQ',
+    welcomeTitle: 'Bem-vindo ao Tarkh Desktop', welcomeSub: 'IA local 100% privada no seu computador, telefone ou Raspberry Pi 5. Escolha como comecar:',
+    skip: 'Pular', startChat: 'Comecar a conversar', openFaq: 'Ajuda e FAQ', replayGuide: 'Rever guia inicial', runDoctor: 'Auditoria de hardware (2s)',
+    searchPh: 'Pesquisar ajuda (privacidade, modelos, USB-C, Raspberry Pi 5...)', noResults: 'Nenhum topico encontrado.',
+    transparency: 'Tarkh executa modelos de IA open-source 100% localmente. Sem nuvem nem rastreamento.',
+    footerNote: 'Tarkh IA open-source por Ruben Torney (rubentorney.com). Verifique fatos importantes.',
+    recommended: 'Recomendado', diagReady: 'Prontidao do sistema'
+  },
+  ru: {
+    helpTitle: 'Помощь и гид', helpSub: 'Офлайн-руководство, аудит железа и частые вопросы',
+    welcomeTitle: 'Добро пожаловать в Tarkh Desktop', welcomeSub: '100% приватный локальный ИИ на ПК, смартфоне или Raspberry Pi 5. Выберите способ старта:',
+    skip: 'Пропустить', startChat: 'Начать чат', openFaq: 'Помощь и FAQ', replayGuide: 'Повторить обучение', runDoctor: 'Аудит железа (2 с)',
+    searchPh: 'Поиск по справке (приватность, модели, USB-C, Pi 5...)', noResults: 'Ничего не найдено.',
+    transparency: 'Tarkh запускает open-source модели ИИ на 100% локально. Без облака и слежки.',
+    footerNote: 'Tarkh open-source ИИ (Ruben Torney, rubentorney.com). Проверяйте важные факты.',
+    recommended: 'Рекомендуется', diagReady: 'Готовность системы'
+  },
+  de: {
+    helpTitle: 'Hilfe & Anleitung', helpSub: 'Offline-Einstiegshilfe, 2s Hardware-Check und FAQ',
+    welcomeTitle: 'Willkommen bei Tarkh Desktop', welcomeSub: '100% private lokale KI auf Computer, Smartphone oder Raspberry Pi 5. Waehle deinen Start:',
+    skip: 'Ueberspringen', startChat: 'Chat starten', openFaq: 'Hilfe & FAQ', replayGuide: 'Einfuehrung erneut starten', runDoctor: '2s Hardware-Audit',
+    searchPh: 'Hilfe durchsuchen (Datenschutz, Modelle, USB-C, Pi 5...)', noResults: 'Keine passenden Themen gefunden.',
+    transparency: 'Tarkh fuehrt Open-Source-KI-Modelle 100% lokal aus. Kein Cloud-Konto, kein Tracking.',
+    footerNote: 'Tarkh Open-Source KI von Ruben Torney (rubentorney.com). Wichtige Angaben pruefen.',
+    recommended: 'Empfohlen', diagReady: 'Systembereitschaft'
+  },
+  it: {
+    helpTitle: 'Aiuto e Guida', helpSub: 'Guida offline per iniziare, audit hardware e FAQ',
+    welcomeTitle: 'Benvenuto in Tarkh Desktop', welcomeSub: 'IA locale 100% privata su computer, telefono o Raspberry Pi 5. Scegli come iniziare:',
+    skip: 'Salta', startChat: 'Inizia a chattare', openFaq: 'Aiuto e FAQ', replayGuide: 'Rivedi guida iniziale', runDoctor: 'Audit hardware (2s)',
+    searchPh: 'Cerca aiuto (privacy, modelli, USB-C, Raspberry Pi 5...)', noResults: 'Nessun argomento trovato.',
+    transparency: 'Tarkh esegue modelli IA open-source 100% in locale. Nessun cloud o tracciamento.',
+    footerNote: 'Tarkh IA open-source di Ruben Torney (rubentorney.com). Verifica sempre le risposte.',
+    recommended: 'Consigliato', diagReady: 'Stato del sistema'
+  },
+  vi: {
+    helpTitle: 'Tro giup & Huong dan', helpSub: 'Huong dan ngoai tuyen, kiem tra phan cung 2s va FAQ',
+    welcomeTitle: 'Chao mung den voi Tarkh Desktop', welcomeSub: 'AI cuc bo rieng tu 100% tren may tinh, dien thoai hoac Raspberry Pi 5:',
+    skip: 'Bo qua', startChat: 'Bat dau tro chuyen', openFaq: 'Tro giup & FAQ', replayGuide: 'Xem lai huong dan', runDoctor: 'Kiem tra phan cung (2s)',
+    searchPh: 'Tim tro giup (rieng tu, mo hinh, USB-C, Pi 5...)', noResults: 'Khong tim thay ket qua.',
+    transparency: 'Tarkh chay mo hinh AI ma nguon mo 100% cuc bo. Khong can dam may.',
+    footerNote: 'Tarkh AI ma nguon mo boi Ruben Torney (rubentorney.com).',
+    recommended: 'Khuyen dung', diagReady: 'San sang he thong'
+  },
+  id: {
+    helpTitle: 'Bantuan & Panduan', helpSub: 'Panduan offline, audit perangkat keras 2 detik, dan FAQ',
+    welcomeTitle: 'Selamat datang di Tarkh Desktop', welcomeSub: 'AI lokal 100% pribadi di komputer, ponsel, atau Raspberry Pi 5 Anda:',
+    skip: 'Lewati', startChat: 'Mulai mengobrol', openFaq: 'Bantuan & FAQ', replayGuide: 'Ulangi panduan awal', runDoctor: 'Audit Perangkat Keras (2s)',
+    searchPh: 'Cari bantuan (privasi, model, USB-C, Pi 5...)', noResults: 'Tidak ada topik yang cocok.',
+    transparency: 'Tarkh menjalankan model AI open-source 100% lokal. Tanpa akun cloud.',
+    footerNote: 'Tarkh AI open-source oleh Ruben Torney (rubentorney.com).',
+    recommended: 'Disarankan', diagReady: 'Kesiapan Sistem'
+  },
+  th: {
+    helpTitle: 'ช่วยเหลือ & คู่มือ', helpSub: 'คู่มือเริ่มต้นแบบออฟไลน์ ตรวจฮาร์ดแวร์ 2 วินาที และคำถามที่พบบ่อย',
+    welcomeTitle: 'ยินดีต้อนรับสู่ Tarkh Desktop', welcomeSub: 'AI ออฟไลน์ส่วนตัว 100% บนคอมพิวเตอร์ มือถือ หรือ Raspberry Pi 5:',
+    skip: 'ข้าม', startChat: 'เริ่มแชต', openFaq: 'ช่วยเหลือ & FAQ', replayGuide: 'ดูคู่มือเริ่มต้นอีกครั้ง', runDoctor: 'ตรวจฮาร์ดแวร์ (2 วิ)',
+    searchPh: 'ค้นหา (ความเป็นส่วนตัว, โมเดล, USB-C, Pi 5...)', noResults: 'ไม่พบหัวข้อที่ตรงกัน',
+    transparency: 'Tarkh รันโมเดล AI โอเพนซอร์สในเครื่อง 100% ไม่ใช้คลาวด์ ไม่ติดตาม',
+    footerNote: 'Tarkh AI โอเพนซอร์สโดย Ruben Torney (rubentorney.com)',
+    recommended: 'แนะนำ', diagReady: 'ความพร้อมของระบบ'
+  },
+  hi: {
+    helpTitle: 'सहायता और गाइड', helpSub: 'ऑफ़लाइन शुरुआती गाइड, 2-सेकंड हार्डवेयर ऑडिट और FAQ',
+    welcomeTitle: 'Tarkh Desktop में आपका स्वागत है', welcomeSub: 'आपके कंप्यूटर, फ़ोन या Raspberry Pi 5 पर 100% निजी लोकल AI:',
+    skip: 'छोड़ें', startChat: 'चैट शुरू करें', openFaq: 'सहायता और FAQ', replayGuide: 'शुरुआती गाइड फिर से देखें', runDoctor: '2s हार्डवेयर ऑडिट',
+    searchPh: 'सहायता खोजें (गोपनीयता, मॉडल, USB-C, Pi 5...)', noResults: 'कोई मिलान विषय नहीं मिला।',
+    transparency: 'Tarkh ओपन-सोर्स AI मॉडल 100% लोकल चलाता है। कोई क्लाउड या ट्रैकिंग नहीं।',
+    footerNote: 'Ruben Torney (rubentorney.com) द्वारा Tarkh ओपन-सोर्स AI।',
+    recommended: 'अनुशंसित', diagReady: 'सिस्टम स्थिति'
+  },
+  ar: {
+    helpTitle: 'المساعدة والدليل',
+    helpSub: 'دليل البداية دون إنترنت وفحص العتاد خلال ثانيتين والأسئلة الشائعة',
+    welcomeTitle: 'مرحباً بك في Tarkh Desktop',
+    welcomeSub: 'ذكاء اصطناعي محلي وخاص 100% على حاسوبك أو هاتفك أو Raspberry Pi 5. اختر طريقة البدء:',
+    skip: 'تخطي',
+    startChat: 'ابدأ المحادثة',
+    openFaq: 'المساعدة والأسئلة الشائعة',
+    replayGuide: 'إعادة عرض دليل البداية',
+    runDoctor: 'فحص العتاد (2 ثانية)',
+    searchPh: 'ابحث في المساعدة (الخصوصية، النماذج، USB-C، Raspberry Pi 5...)',
+    noResults: 'لم يتم العثور على مواضيع مطابقة.',
+    transparency: 'يشغّل Tarkh نماذج ذكاء اصطناعي مفتوحة المصدر محلياً 100% دون سحابة أو تتبع.',
+    footerNote: 'Tarkh مفتوح المصدر من Ruben Torney (rubentorney.com). تحقق دائماً من المعلومات المهمة.',
+    recommended: 'موصى به',
+    diagReady: 'جاهزية النظام',
+    diagConnected: 'متصل وجاهز للمحادثة المحلية الخاصة 100%.',
+    diagStandby: 'جاهز لتشغيل النماذج المحلية أو ربط هاتفك و Raspberry Pi 5.',
+    cards: [
+      {
+        id: 'local',
+        badge: 'موصى به',
+        title: 'التشغيل على هذا الحاسوب',
+        desc: 'شغّل نماذج الذكاء الاصطناعي مباشرة على حاسوبك أو جهاز Mac (بما في ذلك أجهزة 16 GB القديمة) دون أي حساب سحابي.',
+        cta: 'فتح النماذج المحلية',
+        secondary: 'فحص العتاد (2 ثانية)'
+      },
+      {
+        id: 'phone',
+        badge: 'USB-C · نقرة واحدة',
+        title: 'استخدام هاتفي Tarkh',
+        desc: 'وصّل هاتف Android عبر كابل USB-C واقترن بنقرة واحدة عبر QR لاستخدام ذكاء الهاتف من سطح المكتب.',
+        cta: 'ربط الهاتف (USB-C)',
+        secondary: ''
+      },
+      {
+        id: 'pi5',
+        badge: 'TarkhOS · الشبكة المحلية',
+        title: 'الاتصال بـ Raspberry Pi 5',
+        desc: 'اتصل بجهاز Raspberry Pi 5 يعمل بنظام TarkhOS v0.2 عبر Wi-Fi أو Tailscale مع اكتشاف تلقائي.',
+        cta: 'ربط Pi 5 / LAN',
+        secondary: ''
+      }
+    ],
+    faqs: [
+      ['الخصوصية', 'هل Tarkh خاص 100% فعلاً؟ كيف أتحقق؟', 'نعم. بعد تنزيل النموذج، افصل الإنترنت وأرسل رسالة: يعمل Tarkh محلياً بالكامل دون خوادم سحابية أو تتبع.', 'privacy خصوصية انترنت سحابة'],
+      ['النماذج', 'ما النموذج المناسب لحاسوبي أو جهاز Mac؟', 'ذاكرة 8 GB: نموذج MiniCPM5-15B-S (~3.7 GiB). ذاكرة 16 GB: نموذج Qwen4-35B-M (~8.0 GiB) للبرمجة والاستدلال.', 'ram نموذج qwen minicpm mac'],
+      ['العتاد', 'ماذا يفعل فحص العتاد السريع (Auto-Tune)؟', 'يقيس أنوية المعالج وسرعة الذاكرة خلال ثانيتين لضبط عدد الخيوط وطول السياق بأمان تلقائياً.', 'doctor autotune عتاد ذاكرة'],
+      ['هاتف USB-C', 'كيف أربط هاتف Tarkh عبر USB-C؟', 'وصّل الهاتف عبر USB-C ثم افتح الاتصال والمحرك واختر الاقتران بنقرة واحدة مع رمز QR.', 'phone usb android qr هاتف'],
+      ['Raspberry Pi 5', 'كيف أتصل بجهاز Raspberry Pi 5 يعمل بـ TarkhOS v0.2؟', 'اضغط [S] في وحدة تحكم TarkhOS لتشغيل المنفذ :8080 ثم اختر Pi / LAN واضغط فحص الشبكة المحلية.', 'raspberry pi5 tarkhos lan'],
+      ['أدوات البرمجة', 'كيف أستخدم Tarkh مع OpenCode أو Cursor أو VS Code؟', 'يوفر Tarkh Desktop بوابة OpenAI محلية على http://127.0.0.1:4173/v1 جاهزة للنسخ من تبويب IDE Gateway.', 'ide opencode cursor vscode api'],
+      ['المستندات', 'هل يدعم Tarkh ملفات PDF و Office وتصدير المستندات؟', 'نعم! يمكنك إرفاق ملفات PDF و Word و Excel و PowerPoint وتصدير الردود دون إنترنت عبر استوديو المستندات.', 'pdf docx xlsx pptx مستندات'],
+      ['الحرارة', 'كيف أُبقي الحاسوب هادئاً أثناء الجلسات الطويلة؟', 'انتقل إلى الوضع الاقتصادي (Eco) في إعدادات المحرك المحلي للحفاظ على برودة وهدوء الجهاز.', 'heat eco حرارة هدوء'],
+      ['مفتوح المصدر', 'أين يمكنني الإبلاغ عن خطأ أو متابعة التحديثات؟', 'Tarkh مفتوح المصدر بالكامل من Ruben Torney (rubentorney.com). استخدم زر الإبلاغ عن خطأ أدناه.', 'bug github تحديث']
+    ]
+  }
+};
+
+function helpPack() {
+  if (!TARKH_HELP_I18N) return null;
+  const base = TARKH_HELP_I18N.en;
+  const loc = TARKH_HELP_I18N[curLang] || {};
+  return {
+    ...base,
+    ...loc,
+    cards: loc.cards || base.cards,
+    faqs: loc.faqs || base.faqs,
+  };
+}
+
+function welcomeIconSvg(id) {
+  if (id === 'phone') {
+    return '<svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4.5" y="1.5" width="7" height="13" rx="1.5"/><line x1="7" y1="12" x2="9" y2="12"/></svg>';
+  }
+  if (id === 'pi5') {
+    return '<svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><circle cx="5.5" cy="8" r="1"/><circle cx="10.5" cy="8" r="1"/><line x1="5" y1="1.5" x2="5" y2="3.5"/><line x1="11" y1="1.5" x2="11" y2="3.5"/></svg>';
+  }
+  return '<svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="12" height="8.5" rx="1.5"/><line x1="5.5" y1="13.5" x2="10.5" y2="13.5"/><line x1="8" y1="11" x2="8" y2="13.5"/></svg>';
+}
+
+function renderWelcomeModal() {
+  const pk = helpPack();
+  if (!pk) return;
+  if ($('welcomeModalTitle')) $('welcomeModalTitle').textContent = pk.welcomeTitle;
+  if ($('welcomeModalSub')) $('welcomeModalSub').textContent = pk.welcomeSub;
+  if ($('welcomeSkipBtn')) $('welcomeSkipBtn').textContent = pk.skip;
+  if ($('welcomeOpenFaqBtn')) $('welcomeOpenFaqBtn').textContent = pk.openFaq;
+  if ($('welcomeDoneBtn')) $('welcomeDoneBtn').textContent = pk.startChat;
+  if ($('welcomeTransparencyNote')) $('welcomeTransparencyNote').textContent = pk.transparency;
+  const grid = $('welcomeCardsGrid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  pk.cards.forEach((c, idx) => {
+    const el = document.createElement('div');
+    el.className = 'welcome-card' + (idx === 0 ? ' recommended' : '');
+    const secBtn = c.secondary
+      ? `<button type="button" class="btn sm" data-welcome-act="doctor">${escapeHtml(c.secondary)}</button>`
+      : '';
+    el.innerHTML = `
+      <div class="welcome-card-top">
+        <div class="welcome-card-hdr">
+          <div class="welcome-icon">${welcomeIconSvg(c.id)}</div>
+          <span class="tag ${idx === 0 ? 'ok' : ''}">${escapeHtml(c.badge)}</span>
+        </div>
+        <div class="welcome-card-title">${escapeHtml(c.title)}</div>
+        <div class="welcome-card-desc">${escapeHtml(c.desc)}</div>
+      </div>
+      <div class="welcome-card-actions">
+        <button type="button" class="btn sm ${idx === 0 ? 'primary' : ''}" data-welcome-act="${escapeHtml(c.id)}">${escapeHtml(c.cta)}</button>
+        ${secBtn}
+      </div>
+    `;
+    grid.appendChild(el);
+  });
+}
+
+function openWelcomeModal() {
+  setSettingsOpen(false);
+  renderWelcomeModal();
+  openModalEl($('welcomeModal'), $('welcomeDoneBtn'));
+}
+
+function closeWelcomeModal(markDone = true) {
+  if (markDone) {
+    try { localStorage.setItem(TARKH_WELCOME_KEY, '1'); } catch {}
+  }
+  closeModalEl($('welcomeModal'));
+}
+
+function renderHelpModal() {
+  const pk = helpPack();
+  if (!pk) return;
+  if ($('helpModalTitle')) $('helpModalTitle').textContent = pk.helpTitle;
+  if ($('helpModalSub')) $('helpModalSub').textContent = pk.helpSub;
+  if ($('helpDiagTitle')) $('helpDiagTitle').textContent = pk.diagReady;
+  if ($('helpRunDoctorBtn')) $('helpRunDoctorBtn').textContent = pk.runDoctor;
+  if ($('helpReplayWelcomeBtn')) $('helpReplayWelcomeBtn').textContent = pk.replayGuide;
+  if ($('helpFaqSearch')) $('helpFaqSearch').placeholder = pk.searchPh;
+  if ($('helpFooterNote')) $('helpFooterNote').textContent = pk.footerNote;
+  if ($('helpDiagDetail')) {
+    const s = state.status;
+    if (s && s.backend_ok) {
+      const mName = (s.active_model || (s.models && s.models[0]) || 'local model');
+      $('helpDiagDetail').textContent = `${pk.diagConnected} (${s.mode || 'local'} · ${mName})`;
+    } else {
+      $('helpDiagDetail').textContent = pk.diagStandby;
+    }
+  }
+  const list = $('helpFaqList');
+  if (!list) return;
+  const q = (($('helpFaqSearch') && $('helpFaqSearch').value) || '').trim().toLowerCase();
+  const matches = pk.faqs.filter(([cat, ques, ans, kw]) => {
+    if (!q) return true;
+    return `${cat} ${ques} ${ans} ${kw || ''}`.toLowerCase().includes(q);
+  });
+  list.innerHTML = '';
+  if (!matches.length) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'padding:18px;text-align:center;color:var(--muted);font-size:12.5px';
+    empty.textContent = pk.noResults;
+    list.appendChild(empty);
+    return;
+  }
+  matches.forEach(([cat, ques, ans], idx) => {
+    const d = document.createElement('details');
+    d.className = 'help-faq-item';
+    if (idx === 0) d.open = true;
+    d.innerHTML = `
+      <summary>
+        <span>${escapeHtml(ques)}</span>
+        <span class="help-faq-cat">${escapeHtml(cat)}</span>
+      </summary>
+      <div class="help-faq-body">${escapeHtml(ans)}</div>
+    `;
+    list.appendChild(d);
+  });
+}
+
+function openHelpModal() {
+  setSettingsOpen(false);
+  renderHelpModal();
+  openModalEl($('helpModal'), $('helpFaqSearch'));
+}
+
+function triggerDesktopHardwareAudit() {
+  closeWelcomeModal(true);
+  closeModalEl($('helpModal'));
+  openServerModal();
+  setModalTab('conn');
+  setModalMode('quanta');
+  setTimeout(() => { if ($('quantaAutoTuneBtn')) $('quantaAutoTuneBtn').click(); }, 90);
+}
+
+if ($('helpModalBtn')) $('helpModalBtn').onclick = openHelpModal;
+if ($('spHelpFaqBtn')) $('spHelpFaqBtn').onclick = openHelpModal;
+if ($('spWelcomeTourBtn')) $('spWelcomeTourBtn').onclick = openWelcomeModal;
+if ($('helpCloseBtn')) $('helpCloseBtn').onclick = () => closeModalEl($('helpModal'));
+if ($('helpModal')) $('helpModal').onclick = e => { if (e.target === $('helpModal')) closeModalEl($('helpModal')); };
+if ($('helpFaqSearch')) $('helpFaqSearch').addEventListener('input', renderHelpModal);
+if ($('helpRunDoctorBtn')) $('helpRunDoctorBtn').onclick = triggerDesktopHardwareAudit;
+if ($('helpReplayWelcomeBtn')) $('helpReplayWelcomeBtn').onclick = () => { closeModalEl($('helpModal')); openWelcomeModal(); };
+if ($('helpReportBugBtn')) {
+  $('helpReportBugBtn').onclick = () => {
+    if ($('spReportBugBtn')) $('spReportBugBtn').click();
+    else openExternalUrlSync('https://github.com/RubenTorney/tarkh/issues/new/choose');
+  };
+}
+if ($('welcomeSkipBtn')) $('welcomeSkipBtn').onclick = () => closeWelcomeModal(true);
+if ($('welcomeDoneBtn')) $('welcomeDoneBtn').onclick = () => closeWelcomeModal(true);
+if ($('welcomeOpenFaqBtn')) $('welcomeOpenFaqBtn').onclick = () => { closeWelcomeModal(true); openHelpModal(); };
+if ($('welcomeModal')) $('welcomeModal').onclick = e => { if (e.target === $('welcomeModal')) closeWelcomeModal(true); };
+if ($('welcomeCardsGrid')) {
+  $('welcomeCardsGrid').onclick = e => {
+    const btn = e.target.closest('button[data-welcome-act]');
+    if (!btn) return;
+    const act = btn.dataset.welcomeAct;
+    if (act === 'doctor') {
+      triggerDesktopHardwareAudit();
+    } else if (act === 'local') {
+      closeWelcomeModal(true);
+      openServerModal();
+      setModalMode('quanta');
+      setModalTab('bundles');
+    } else if (act === 'phone') {
+      closeWelcomeModal(true);
+      openServerModal();
+      setModalTab('conn');
+      setModalMode('usb');
+    } else if (act === 'pi5') {
+      closeWelcomeModal(true);
+      openServerModal();
+      setModalTab('conn');
+      setModalMode('wifi');
+      setTimeout(() => { if ($('wifiDiscoverBtn')) $('wifiDiscoverBtn').click(); }, 100);
+    }
+  };
+}
+
 // Boot
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) {
@@ -10048,6 +10670,13 @@ document.addEventListener('visibilitychange', () => {
   scheduleTelemetryPoll();
   checkForUpdates(false);
   loadBenchmarks(false);
+  const qs = new URLSearchParams(location.search);
+  const welcomeSeen = (() => { try { return localStorage.getItem(TARKH_WELCOME_KEY) === '1'; } catch { return true; } })();
+  if (qs.get('welcome') === '1' || (!welcomeSeen && qs.get('nowelcome') !== '1' && (!state.chats || state.chats.length === 0) && !(state.status && state.status.backend_ok))) {
+    openWelcomeModal();
+  } else if (qs.get('help') === '1') {
+    openHelpModal();
+  }
 })();
 </script>
 </body>

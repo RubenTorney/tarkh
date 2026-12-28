@@ -228,7 +228,7 @@ class _QuantaMarkdownViewState extends State<QuantaMarkdownView> {
             ),
           ),
         ),
-      _ListBlock(:final items, :final ordered) => Column(
+      _ListBlock(:final items, :final ordered, :final startNumber) => Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             for (var idx = 0; idx < items.length; idx++)
@@ -237,7 +237,7 @@ class _QuantaMarkdownViewState extends State<QuantaMarkdownView> {
                 child: _buildListItem(
                   context,
                   items[idx],
-                  index: idx,
+                  number: startNumber + idx,
                   ordered: ordered,
                   baseStyle: baseStyle,
                   isTail: isTail && idx == items.length - 1,
@@ -262,7 +262,7 @@ class _QuantaMarkdownViewState extends State<QuantaMarkdownView> {
   Widget _buildListItem(
     BuildContext context,
     String item, {
-    required int index,
+    required int number,
     required bool ordered,
     required TextStyle? baseStyle,
     required bool isTail,
@@ -274,26 +274,29 @@ class _QuantaMarkdownViewState extends State<QuantaMarkdownView> {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(
-          width: 24,
-          child: checked || unchecked
-              ? Padding(
-                  padding: const EdgeInsets.only(top: 3),
-                  child: Icon(
-                    checked
-                        ? Icons.check_box_rounded
-                        : Icons.check_box_outline_blank_rounded,
-                    size: 16,
-                    color: checked ? qc.ok : qc.mutedText,
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 26),
+          child: Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: checked || unchecked
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 3),
+                    child: Icon(
+                      checked
+                          ? Icons.check_box_rounded
+                          : Icons.check_box_outline_blank_rounded,
+                      size: 16,
+                      color: checked ? qc.ok : qc.mutedText,
+                    ),
+                  )
+                : Text(
+                    ordered ? '$number.' : '•',
+                    style: baseStyle?.copyWith(
+                      color: qc.mutedText,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
-                )
-              : Text(
-                  ordered ? '${index + 1}.' : '•',
-                  style: baseStyle?.copyWith(
-                    color: qc.mutedText,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+          ),
         ),
         Expanded(
           child: Text.rich(
@@ -846,28 +849,31 @@ class _CodeCardState extends State<_CodeCard> {
                 ],
               ),
             ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.all(14),
-              child: widget.isStreaming
-                  ? Text(
-                      widget.code,
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12.7,
-                        height: 1.5,
-                        color: qc.codeText,
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.all(14),
+                child: widget.isStreaming
+                    ? Text(
+                        widget.code,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12.7,
+                          height: 1.5,
+                          color: qc.codeText,
+                        ),
+                      )
+                    : SelectableText(
+                        widget.code,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 12.7,
+                          height: 1.5,
+                          color: qc.codeText,
+                        ),
                       ),
-                    )
-                  : SelectableText(
-                      widget.code,
-                      style: TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12.7,
-                        height: 1.5,
-                        color: qc.codeText,
-                      ),
-                    ),
+              ),
             ),
           ],
         ),
@@ -900,9 +906,10 @@ class _QuoteBlock extends _Block {
 }
 
 class _ListBlock extends _Block {
-  _ListBlock(this.items, {required this.ordered});
+  _ListBlock(this.items, {required this.ordered, this.startNumber = 1});
   final List<String> items;
   final bool ordered;
+  final int startNumber;
 }
 
 class _TableBlock extends _Block {
@@ -918,8 +925,8 @@ class _ParagraphBlock extends _Block {
 
 final RegExp _mdRuleRe = RegExp(r'^\s*([-*_])\1{2,}\s*$');
 final RegExp _mdHeadingRe = RegExp(r'^(#{1,4})\s+(.+)$');
-final RegExp _mdUlRe = RegExp(r'^\s*[-*]\s+');
-final RegExp _mdOlRe = RegExp(r'^\s*\d+\.\s+');
+final RegExp _mdUlRe = RegExp(r'^\s*[-*•]\s+');
+final RegExp _mdOlRe = RegExp(r'^\s*(\d+)[.)]\s+');
 final RegExp _mdTableSepRe = RegExp(r'^\s*\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$');
 
 List<_Block> _parseBlocks(String markdown) {
@@ -972,21 +979,65 @@ List<_Block> _parseBlocks(String markdown) {
 
     if (_mdUlRe.hasMatch(line)) {
       final items = <String>[];
-      while (i < lines.length && _mdUlRe.hasMatch(lines[i])) {
-        items.add(lines[i].replaceFirst(_mdUlRe, ''));
-        i++;
+      while (i < lines.length) {
+        if (_mdUlRe.hasMatch(lines[i])) {
+          items.add(lines[i].replaceFirst(_mdUlRe, ''));
+          i++;
+          continue;
+        }
+        if (lines[i].trim().isEmpty) {
+          var look = i + 1;
+          while (look < lines.length && lines[look].trim().isEmpty) {
+            look++;
+          }
+          if (look < lines.length && _mdUlRe.hasMatch(lines[look])) {
+            i = look;
+            continue;
+          }
+        }
+        break;
       }
       blocks.add(_ListBlock(items, ordered: false));
       continue;
     }
 
-    if (_mdOlRe.hasMatch(line)) {
+    final olFirstMatch = _mdOlRe.firstMatch(line);
+    if (olFirstMatch != null) {
+      final startNum = int.tryParse(olFirstMatch.group(1)!) ?? 1;
       final items = <String>[];
-      while (i < lines.length && _mdOlRe.hasMatch(lines[i])) {
-        items.add(lines[i].replaceFirst(_mdOlRe, ''));
-        i++;
+      while (i < lines.length) {
+        final om = _mdOlRe.firstMatch(lines[i]);
+        if (om != null) {
+          final buf = StringBuffer(lines[i].substring(om.end));
+          i++;
+          // Attach indented plain-text continuation lines belonging to this list item.
+          while (i < lines.length &&
+              lines[i].trim().isNotEmpty &&
+              (lines[i].startsWith('  ') || lines[i].startsWith('\t')) &&
+              !lines[i].trimLeft().startsWith('```') &&
+              !_mdHeadingRe.hasMatch(lines[i]) &&
+              !_mdRuleRe.hasMatch(lines[i]) &&
+              !_mdUlRe.hasMatch(lines[i]) &&
+              !_mdOlRe.hasMatch(lines[i])) {
+            buf.write('\n${lines[i].trimLeft()}');
+            i++;
+          }
+          items.add(buf.toString());
+          continue;
+        }
+        if (lines[i].trim().isEmpty) {
+          var look = i + 1;
+          while (look < lines.length && lines[look].trim().isEmpty) {
+            look++;
+          }
+          if (look < lines.length && _mdOlRe.hasMatch(lines[look])) {
+            i = look;
+            continue;
+          }
+        }
+        break;
       }
-      blocks.add(_ListBlock(items, ordered: true));
+      blocks.add(_ListBlock(items, ordered: true, startNumber: startNum));
       continue;
     }
 

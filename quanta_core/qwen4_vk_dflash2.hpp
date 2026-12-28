@@ -30,7 +30,14 @@ namespace qc {
 class Qwen4VkDflash2 {
 public:
     static constexpr int kRing      = 2064;
+    static constexpr int kSink      = 32;   // Tarkh v2.5: permanent BOS + system attention sinks [0..31]
     static constexpr int kMaxRows   = 16;
+
+    static inline bool use_sink_ring() noexcept {
+        static const bool en = !(std::getenv("TARKH_DF2_NO_SINK_RING") != nullptr &&
+                                 std::getenv("TARKH_DF2_NO_SINK_RING")[0] == '1');
+        return en;
+    }
     static constexpr int kMaxDrafts = 15;
     static constexpr int kTopK      = 16;
     static constexpr int kMaxCtxQ   = 8;    // deferred decode ctx queue size (fused into 1-submit draft!)
@@ -397,10 +404,30 @@ public:
 
     // Queue tiny decode context updates (1..8 rows) to fuse into next draft()'s 1-submit,
     // or execute immediately on GPU for prefill batches (n_rows > 8)!
+    // Tarkh v2.5: Sink-Preserving Ring pins [0..kSink-1] before tail on >2K prefills (matches CPU!).
     void update_context(const float * taps, int n_rows, int pos0) {
         if (!ready_ || !taps || n_rows <= 0) return;
+        const bool sink_on = use_sink_ring();
+        const int recent_win = sink_on ? std::max(1, window_ - kSink) : window_;
+
+        if (n_rows > window_ && sink_on && pos0 < kSink) {
+            const int s_end = std::min(n_rows, kSink - pos0);
+            if (s_end > 0) {
+                if (pending_reset_ || pending_trunc_pos_ >= 0 || pending_ctx_n_ > 0) {
+                    flush_pending_ops();
+                }
+                run_context_immediate(taps, s_end, pos0);
+            }
+            const int tail_start = std::max(s_end, n_rows - recent_win);
+            if (tail_start < n_rows) {
+                run_context_immediate(taps + static_cast<size_t>(tail_start) * tap_k_,
+                                      n_rows - tail_start, pos0 + tail_start);
+            }
+            return;
+        }
+
         int start = 0;
-        if (n_rows > window_) start = n_rows - window_;
+        if (n_rows > window_) start = n_rows - recent_win;
         const float * src = taps + static_cast<size_t>(start) * tap_k_;
         const int eff_n = n_rows - start;
         const int eff_pos0 = pos0 + start;
@@ -585,10 +612,11 @@ public:
             {
                 const uint64_t kr_l = kring_buf_.bda + static_cast<uint64_t>(l) * ring_layer_bytes_;
                 const uint64_t vr_l = vring_buf_.bda + static_cast<uint64_t>(l) * ring_layer_bytes_;
+                const uint32_t win_packed = static_cast<uint32_t>(window_) | (use_sink_ring() ? 0u : 0x80000000u);
                 PcDf2Attn pc {
                     bda_q, bda_k, bda_v, kr_l, vr_l, ring_pos_buf_.bda, bda_ao,
                     uB, static_cast<uint32_t>(NH_), static_cast<uint32_t>(NKV_),
-                    static_cast<uint32_t>(anchor_pos), static_cast<uint32_t>(window_),
+                    static_cast<uint32_t>(anchor_pos), win_packed,
                     static_cast<uint32_t>(kRing)
                 };
                 vk_->vkCmdBindPipeline_(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_attn_);
@@ -1053,11 +1081,12 @@ private:
             {
                 const uint64_t kr_l = kring_buf_.bda + static_cast<uint64_t>(l) * ring_layer_bytes_;
                 const uint64_t vr_l = vring_buf_.bda + static_cast<uint64_t>(l) * ring_layer_bytes_;
+                const uint32_t ring_flags = ((l + 1 == L_) ? 1u : 0u) | (use_sink_ring() ? 0u : 2u);
                 PcDf2QkRope pc {
                     bda_kc, bda_vc, kr_l, ly.k_norm, vr_l, ring_pos_buf_.bda,
                     rope_m_bda_, rope_r_bda_, pos_arr_bda,
                     nc, static_cast<uint32_t>(NH_), static_cast<uint32_t>(NKV_),
-                    pos0, 1u, (l + 1 == L_) ? 1u : 0u, static_cast<uint32_t>(kRing), eps_
+                    pos0, 1u, ring_flags, static_cast<uint32_t>(kRing), eps_
                 };
                 vk_->vkCmdBindPipeline_(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_qk_rope_);
                 vk_->vkCmdPushConstants_(cmd_, pl_qk_rope_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
