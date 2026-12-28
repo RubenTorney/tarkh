@@ -232,6 +232,21 @@ Mesuré sur **Galaxy S24 Ultra ventilé (`12 Go`, 2× ventilateurs actifs, garde
 
 ---
 
+## Contributeurs 🙏
+
+Un grand merci à toutes celles et ceux qui contribuent au code, aux correctifs, aux retours terrain et aux benchmarks réels sur Tarkh 🙏
+
+<a href="https://github.com/RubenTorney/tarkh/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=RubenTorney/tarkh" alt="Contributeurs Tarkh" />
+</a>
+
+- **[@dpthinker-ai](https://github.com/dpthinker-ai)** : SpecInfer-Tree `T>0` sans perte, sampler NEON 11x, pinning de fréquences Android en temps réel, threads de décodage `Auto(0)` et option Vulkan decode (PR [`#46`](https://github.com/RubenTorney/tarkh/pull/46), PR [`#47`](https://github.com/RubenTorney/tarkh/pull/47))
+- **[@david01570](https://github.com/david01570)** : Payload OpenAI standard pour les APIs distantes (Groq / endpoints hébergés) et détection automatique de la fenêtre de contexte tout en préservant les serveurs LAN / Tailscale (PR [`#53`](https://github.com/RubenTorney/tarkh/pull/53))
+- **[@Vert53](https://github.com/Vert53)** : Correction de la dérive de tokens greedy sur contexte court pour Inkling en vérification spéculative (PR [`#22`](https://github.com/RubenTorney/tarkh/pull/22))
+- **Testeurs et retours communauté** : **[@hiandy168](https://github.com/hiandy168)** (`#36`), **[@gomszab](https://github.com/gomszab)** (`#14`), et toutes les personnes qui partagent leurs logs et benchmarks !
+
+---
+
 ## Licence
 
 Tarkh v2.0 utilise une double licence transparente **Open Source + Commerciale** (Copyright © 2026 [Ruben Torney](https://rubentorney.com)) :
