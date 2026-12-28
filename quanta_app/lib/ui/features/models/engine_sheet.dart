@@ -766,7 +766,10 @@ class _EngineSheetState extends State<EngineSheet> {
                           },
                   ),
                 ),
-                if (_vm.engineError case final error?)
+                if (_vm.engineError case final error?
+                    when !(_vm.showLocalLibrary &&
+                        _hubTab == EngineHubTab.models &&
+                        _vm.uiError?.kind == UiErrorKind.share))
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: SelectableText(

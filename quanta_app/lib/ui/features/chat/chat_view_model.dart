@@ -1988,6 +1988,37 @@ class ChatViewModel extends ChangeNotifier {
       }
       _notify();
     } else {
+      if (_isDeadEphemeralPeerLoopback()) {
+        if (_nativeAvailable) {
+          try {
+            _peerTunnel = await _native.peerTunnelStatus();
+          } catch (_) {}
+        }
+        if (_disposed) return;
+      }
+      if (_isDeadEphemeralPeerLoopback()) {
+        final btPeer = _preferredBluetoothPeer;
+        if (btPeer != null) {
+          final ok = await connectToSavedPeer(btPeer, animateArrival: false);
+          if (!ok && !_disposed && _uiError == null) {
+            _connectionState = EngineConnectionState.offline;
+            _setError(
+              UiErrorKind.share,
+              _t(
+                'Previous Bluetooth session with ${btPeer.name} ended. Tap Retry or open Pair to reconnect.',
+                'La session Bluetooth précédente avec ${btPeer.name} est fermée. Touchez Réessayer ou ouvrez Appairer pour vous reconnecter.',
+              ),
+            );
+            _notify();
+          }
+          return;
+        }
+        await refreshModel(recoverStaleLoopbackToLocal: true);
+        if (!_disposed && !_settings.useEmbedded) {
+          _startClientContinuityListener();
+        }
+        return;
+      }
       await refreshModel();
       _startClientContinuityListener();
     }
@@ -2150,7 +2181,35 @@ class ChatViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshModel() async {
+  /// True when Client mode points at an ephemeral `127.0.0.1:<port>` loopback
+  /// endpoint created by a previous Bluetooth `PeerClientBridge` session
+  /// (`ServerSocket(0)`) whose local tunnel is no longer active.
+  bool _isDeadEphemeralPeerLoopback() {
+    if (_settings.useEmbedded || _peerTunnel.connected) return false;
+    final raw = _settings.endpoint.trim();
+    if (raw.isEmpty) return false;
+    final uri = Uri.tryParse(raw.contains('://') ? raw : 'http://$raw');
+    if (uri == null || !uri.hasPort) return false;
+    final host = uri.host.toLowerCase();
+    if (host != '127.0.0.1' && host != 'localhost' && host != '::1') {
+      return false;
+    }
+    final port = uri.port;
+    if (port == 8080 || port == 11434 || port == 18080 || port == 18081) {
+      return false;
+    }
+    return port > 1024;
+  }
+
+  SavedPeer? get _preferredBluetoothPeer =>
+      _savedPeers.where((p) => p.hasBluetooth).firstOrNull;
+
+  bool _isConnectionRefusedError(Object error) {
+    final s = error.toString().toLowerCase();
+    return s.contains('connection refused') || s.contains('errno = 111');
+  }
+
+  Future<void> refreshModel({bool recoverStaleLoopbackToLocal = false}) async {
     if (_settings.useEmbedded) {
       final session = _nativeSession;
       if (session == null || _isLoading) return;
@@ -2202,6 +2261,12 @@ class ChatViewModel extends ChangeNotifier {
       _connectionState = EngineConnectionState.connected;
     } on Exception catch (error) {
       if (turn != _engineEpoch || _disposed) return;
+      if (recoverStaleLoopbackToLocal &&
+          _isDeadEphemeralPeerLoopback() &&
+          _isConnectionRefusedError(error)) {
+        updateSettings(_settings.copyWith(useEmbedded: true, endpoint: ''));
+        return;
+      }
       _connectionState = EngineConnectionState.offline;
       _setError(UiErrorKind.share, _message(error));
     }
@@ -3619,6 +3684,15 @@ class ChatViewModel extends ChangeNotifier {
       case UiErrorKind.share:
       case UiErrorKind.network:
         if (!_settings.useEmbedded) {
+          if (_isDeadEphemeralPeerLoopback()) {
+            final btPeer = _preferredBluetoothPeer;
+            if (btPeer != null) {
+              await connectToSavedPeer(btPeer, animateArrival: false);
+              return;
+            }
+            await refreshModel(recoverStaleLoopbackToLocal: true);
+            return;
+          }
           await refreshModel();
         }
       case UiErrorKind.generation:
@@ -3641,6 +3715,12 @@ class ChatViewModel extends ChangeNotifier {
           if (target != null) {
             await loadModel(target);
           }
+        } else if (_isDeadEphemeralPeerLoopback() &&
+            _preferredBluetoothPeer != null) {
+          await connectToSavedPeer(
+            _preferredBluetoothPeer!,
+            animateArrival: false,
+          );
         } else {
           await refreshModel();
         }
@@ -3656,18 +3736,43 @@ class ChatViewModel extends ChangeNotifier {
     _notify();
   }
 
-  String _message(Object error) => error is LlamaException
-      ? error.localized(_settings.language)
-      : error is PlatformException
-      ? error.message ?? error.code
-      : error is TimeoutException
-      ? _t(
-          'The engine took too long to respond.',
-          'Le moteur a mis trop de temps à répondre.',
-        )
-      : error is FormatException
-      ? error.message
-      : error.toString();
+  String _message(Object error) {
+    if (error is LlamaException) return error.localized(_settings.language);
+    if (error is PlatformException) return error.message ?? error.code;
+    if (error is TimeoutException) {
+      return _t(
+        'The engine took too long to respond.',
+        'Le moteur a mis trop de temps à répondre.',
+      );
+    }
+    if (error is FormatException) return error.message;
+    final raw = error.toString();
+    final low = raw.toLowerCase();
+    if (low.contains('connection refused') || low.contains('errno = 111')) {
+      final hostPort = (error is http.ClientException && error.uri != null)
+          ? '${error.uri!.host}:${error.uri!.port}'
+          : _settings.endpoint.trim();
+      if (_isDeadEphemeralPeerLoopback()) {
+        return _t(
+          'Bluetooth tunnel disconnected. Open Connect / Pair to reconnect to your phone.',
+          'Tunnel Bluetooth déconnecté. Ouvrez Connecter / Appairer pour vous reconnecter à votre téléphone.',
+        );
+      }
+      return _t(
+        'Could not connect to $hostPort. Make sure the Tarkh server is running.',
+        'Impossible de se connecter à $hostPort. Vérifiez que le serveur Tarkh est démarré.',
+      );
+    }
+    if (low.contains('failed host lookup') ||
+        low.contains('network is unreachable') ||
+        low.contains('no route to host')) {
+      return _t(
+        'Remote host is unreachable. Check Wi-Fi, Bluetooth, or your server address.',
+        'Hôte distant injoignable. Vérifiez le Wi-Fi, le Bluetooth ou l’adresse du serveur.',
+      );
+    }
+    return raw;
+  }
 
   Future<QuantaAttachment> extractDocument({
     required String name,
