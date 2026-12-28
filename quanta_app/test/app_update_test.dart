@@ -721,15 +721,16 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  Tarkh-v2.3.0-x
   });
 
   group('In-App Patch Log & Release History', () {
-    test('kBundledTarkhChangelog covers v2.4.2 down to v1.0.0 (19 releases, zero em-dashes)', () {
-      expect(kBundledTarkhChangelog.length, 19);
-      expect(kBundledTarkhChangelog.first.version, 'v2.4.2');
-      expect(kBundledTarkhChangelog.first.date, '2026-12-26');
+    test('kBundledTarkhChangelog covers v2.4.3 down to v1.0.0 (20 releases, zero em-dashes)', () {
+      expect(kBundledTarkhChangelog.length, 20);
+      expect(kBundledTarkhChangelog.first.version, 'v2.4.3');
+      expect(kBundledTarkhChangelog.first.date, '2026-12-27');
       expect(kBundledTarkhChangelog.first.titleFr, isNotNull);
       expect(kBundledTarkhChangelog.first.highlightsFr, isNotEmpty);
       expect(kBundledTarkhChangelog.last.version, 'v1.0.0');
 
       const expectedVersions = <String>[
+        'v2.4.3',
         'v2.4.2',
         'v2.4.1',
         'v2.4.0',
@@ -780,15 +781,15 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  Tarkh-v2.3.0-x
       }
     });
 
-    test('parseGitHubReleasesListJson strips markdown noise/em-dashes and merges newer remote v2.5.0 cleanly', () async {
+    test('parseGitHubReleasesListJson strips markdown noise/em-dashes and merges newer remote v2.6.0 cleanly', () async {
       final releasesPayload = jsonEncode([
         {
-          'tag_name': 'v2.5.0',
-          'name': 'Tarkh v2.5.0 \u2014 Next-Gen Mobile Engine',
+          'tag_name': 'v2.6.0',
+          'name': 'Tarkh v2.6.0 \u2014 Next-Gen Mobile Engine',
           'draft': false,
           'prerelease': false,
           'published_at': '2027-01-15T09:30:00Z',
-          'html_url': 'https://github.com/RubenTorney/tarkh/releases/tag/v2.5.0',
+          'html_url': 'https://github.com/RubenTorney/tarkh/releases/tag/v2.6.0',
           'body': '''
 <!-- hidden comment -->
 ![Hero Banner](https://example.com/hero.png)
@@ -815,7 +816,7 @@ tarkh --doctor
           'body': '- Raw uncurated bullet that should not overwrite bundled v2.4.0',
         },
         {
-          'tag_name': 'v2.6.0-rc.1',
+          'tag_name': 'v2.7.0-rc.1',
           'name': 'Pre-release',
           'draft': false,
           'prerelease': true,
@@ -823,7 +824,7 @@ tarkh --doctor
           'body': '- Should be ignored',
         },
         {
-          'tag_name': 'v2.7.0',
+          'tag_name': 'v2.8.0',
           'name': 'Draft release',
           'draft': true,
           'prerelease': false,
@@ -834,7 +835,7 @@ tarkh --doctor
 
       final parsed = parseGitHubReleasesListJson(releasesPayload);
       expect(parsed.length, 2);
-      expect(parsed.first.version, 'v2.5.0');
+      expect(parsed.first.version, 'v2.6.0');
       expect(parsed.first.date, '2027-01-15');
       expect(parsed.first.title, 'Next-Gen Mobile Engine');
       expect(parsed.first.isFromNetwork, isTrue);
@@ -854,12 +855,12 @@ tarkh --doctor
         expect(h.contains('|'), isFalse);
       }
 
-      // Live merge adds v2.5.0 at the top while preserving curated v2.4.2..v1.0.0.
+      // Live merge adds v2.6.0 at the top while preserving curated v2.4.3..v1.0.0.
       final merged = mergeReleaseHistory(parsed);
-      expect(merged.length, 20);
-      expect(merged.first.version, 'v2.5.0');
+      expect(merged.length, 21);
+      expect(merged.first.version, 'v2.6.0');
       expect(merged.first.isFromNetwork, isTrue);
-      expect(merged[1].version, 'v2.4.2');
+      expect(merged[1].version, 'v2.4.3');
       expect(merged[1].isFromNetwork, isFalse);
       expect(merged[1].title, kBundledTarkhChangelog.first.title);
       expect(merged.last.version, 'v1.0.0');
@@ -883,14 +884,14 @@ tarkh --doctor
       );
 
       final fetched = await service.fetchReleaseHistory();
-      expect(fetched.length, 20);
-      expect(fetched.first.version, 'v2.5.0');
+      expect(fetched.length, 21);
+      expect(fetched.first.version, 'v2.6.0');
       expect(listCalls, 1);
 
       // Cached within 6 hours -> zero extra requests.
       now = now.add(const Duration(hours: 3));
       final cached = await service.fetchReleaseHistory();
-      expect(cached.first.version, 'v2.5.0');
+      expect(cached.first.version, 'v2.6.0');
       expect(listCalls, 1);
 
       // forceRefresh bypasses cache.
@@ -903,35 +904,35 @@ tarkh --doctor
         usePrefsCache: false,
       );
       final offlineHistory = await offlineService.fetchReleaseHistory();
-      expect(offlineHistory.length, 19);
-      expect(offlineHistory.first.version, 'v2.4.2');
+      expect(offlineHistory.length, 20);
+      expect(offlineHistory.first.version, 'v2.4.3');
       expect(offlineHistory.last.version, 'v1.0.0');
     });
 
     testWidgets(
-      'AppUpdatesCard opens Patch Log sheet, shows Current on v2.4.2, refreshes live v2.5.0, and opens GitHub link',
+      'AppUpdatesCard opens Patch Log sheet, shows Current on v2.4.3, refreshes live v2.6.0, and opens GitHub link',
       (tester) async {
-        var serveLiveV250 = false;
+        var serveLiveV260 = false;
         final native = _StubUpdateNativeEngine(
-          versionName: '2.4.2',
-          versionCode: 24002,
+          versionName: '2.4.3',
+          versionCode: 24003,
         );
         final service = AppUpdateService(
           httpClient: MockClient((req) async {
             if (req.url.toString().contains('/releases?per_page=')) {
-              if (!serveLiveV250) {
+              if (!serveLiveV260) {
                 return http.Response('[]', 200);
               }
               return http.Response(
                 jsonEncode([
                   {
-                    'tag_name': 'v2.5.0',
-                    'name': 'Tarkh v2.5.0: Ultra Low Latency',
+                    'tag_name': 'v2.6.0',
+                    'name': 'Tarkh v2.6.0: Ultra Low Latency',
                     'draft': false,
                     'prerelease': false,
                     'published_at': '2027-01-20T10:00:00Z',
                     'html_url':
-                        'https://github.com/RubenTorney/tarkh/releases/tag/v2.5.0',
+                        'https://github.com/RubenTorney/tarkh/releases/tag/v2.6.0',
                     'body': '- 2x faster mobile startup.\n- Improved Vulkan prefill.',
                   },
                 ]),
@@ -939,7 +940,7 @@ tarkh --doctor
               );
             }
             return http.Response(
-              jsonEncode(_sampleReleaseJson(tagName: 'v2.4.2')),
+              jsonEncode(_sampleReleaseJson(tagName: 'v2.4.3')),
               200,
             );
           }),
@@ -976,23 +977,23 @@ tarkh --doctor
         expect(find.text('Patch notes'), findsAtLeastNWidgets(1));
         expect(find.byKey(const Key('patch_log_current_pill')), findsOneWidget);
         expect(find.text('Current'), findsOneWidget);
-        expect(find.byKey(const Key('patch_log_card_2.4.2')), findsOneWidget);
+        expect(find.byKey(const Key('patch_log_card_2.4.3')), findsOneWidget);
 
-        // Tap GitHub link on v2.4.2.
-        await tester.tap(find.byKey(const Key('patch_log_github_2.4.2')));
+        // Tap GitHub link on v2.4.3.
+        await tester.tap(find.byKey(const Key('patch_log_github_2.4.3')));
         await tester.pumpAndSettle();
         expect(
           native.openedUrls,
-          contains('https://github.com/RubenTorney/tarkh/releases/tag/v2.4.2'),
+          contains('https://github.com/RubenTorney/tarkh/releases/tag/v2.4.3'),
         );
 
-        // Refresh pulls live v2.5.0 and marks it with New pill.
-        serveLiveV250 = true;
+        // Refresh pulls live v2.6.0 and marks it with New pill.
+        serveLiveV260 = true;
         await tester.tap(find.byKey(const Key('patch_log_refresh_btn')));
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('patch_log_card_2.5.0')), findsOneWidget);
-        expect(find.byKey(const Key('patch_log_new_pill_2.5.0')), findsOneWidget);
+        expect(find.byKey(const Key('patch_log_card_2.6.0')), findsOneWidget);
+        expect(find.byKey(const Key('patch_log_new_pill_2.6.0')), findsOneWidget);
         expect(find.text('New'), findsOneWidget);
         expect(find.text('Ultra Low Latency'), findsOneWidget);
         expect(find.text('Current'), findsOneWidget);
@@ -1036,8 +1037,8 @@ tarkh --doctor
         addTearDown(tester.view.resetDevicePixelRatio);
 
         final native = _StubUpdateNativeEngine(
-          versionName: '2.4.2',
-          versionCode: 24002,
+          versionName: '2.4.3',
+          versionCode: 24003,
         );
         final service = AppUpdateService(
           httpClient: MockClient((req) async {
@@ -1045,13 +1046,13 @@ tarkh --doctor
               return http.Response(
                 jsonEncode([
                   {
-                    'tag_name': 'v2.5.0',
-                    'name': 'Tarkh v2.5.0: Fast Mobile Runtime',
+                    'tag_name': 'v2.6.0',
+                    'name': 'Tarkh v2.6.0: Fast Mobile Runtime',
                     'draft': false,
                     'prerelease': false,
                     'published_at': '2027-01-20T10:00:00Z',
                     'html_url':
-                        'https://github.com/RubenTorney/tarkh/releases/tag/v2.5.0',
+                        'https://github.com/RubenTorney/tarkh/releases/tag/v2.6.0',
                     'body': '- Faster boot and lower memory footprint.',
                   },
                 ]),
@@ -1059,7 +1060,7 @@ tarkh --doctor
               );
             }
             return http.Response(
-              jsonEncode(_sampleReleaseJson(tagName: 'v2.5.0')),
+              jsonEncode(_sampleReleaseJson(tagName: 'v2.6.0')),
               200,
             );
           }),
@@ -1104,7 +1105,7 @@ tarkh --doctor
         expect(find.text('Notes de version'), findsOneWidget);
         expect(find.text('Nouveau'), findsOneWidget);
         expect(find.text('Installée'), findsOneWidget);
-        expect(find.textContaining('Correctif long-contexte MiniCPM5-15B'), findsWidgets);
+        expect(find.textContaining('K4V4 natif + BinKV-Q4'), findsWidgets);
         expect(tester.takeException(), isNull);
 
         // Close Patch Log sheet.

@@ -17,6 +17,7 @@ import '../../../data/services/native_engine.dart';
 import '../../../data/services/prefs_store.dart';
 import '../../../data/services/web_search.dart';
 import '../../../domain/models/app_changelog.dart';
+import '../../../domain/models/app_distribution.dart';
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/app_update_info.dart';
 import '../../../domain/models/attachment.dart';
@@ -113,8 +114,33 @@ class ChatViewModel extends ChangeNotifier {
       const AppUpdateDownloadState();
   AppUpdateDownloadState get appUpdateDownloadState => _appUpdateDownloadState;
 
-  bool get hasAvailableAppUpdate => _appUpdateInfo?.hasUpdate == true;
+  bool _onboardingCompleted = true;
+  bool get onboardingCompleted => _onboardingCompleted;
+  bool get shouldShowOnboarding =>
+      _initialized &&
+      !_onboardingCompleted &&
+      _nativeAvailable &&
+      _localFiles.isEmpty;
+
+  Future<void> completeOnboarding() async {
+    if (!_onboardingCompleted) {
+      _onboardingCompleted = true;
+      _notify();
+    }
+    await _prefsStore.saveOnboardingCompleted(true);
+  }
+
+  Future<void> resetOnboarding() async {
+    _onboardingCompleted = false;
+    _notify();
+    await _prefsStore.saveOnboardingCompleted(false);
+  }
+
+  bool get allowSelfUpdate => TarkhDistribution.allowSelfUpdate;
+  bool get hasAvailableAppUpdate =>
+      allowSelfUpdate && _appUpdateInfo?.hasUpdate == true;
   bool get showAppUpdateBanner =>
+      allowSelfUpdate &&
       hasAvailableAppUpdate &&
       _dismissedUpdateVersion != _appUpdateInfo!.latestVersion;
   bool get isDownloadingAppUpdate => _appUpdateDownloadState.isActive;
@@ -151,6 +177,7 @@ class ChatViewModel extends ChangeNotifier {
     bool forceRefresh = false,
     bool silent = false,
   }) async {
+    if (!TarkhDistribution.allowSelfUpdate) return null;
     if (_disposed || _isCheckingAppUpdate) return _appUpdateInfo;
     _isCheckingAppUpdate = true;
     if (!silent) {
@@ -194,6 +221,7 @@ class ChatViewModel extends ChangeNotifier {
   }
 
   Future<AppUpdateDownloadState?> downloadAndInstallAppUpdate() async {
+    if (!TarkhDistribution.allowSelfUpdate) return null;
     final info = _appUpdateInfo;
     if (info == null || !info.hasUpdate) return null;
     final apkUrl = info.apkDownloadUrl;
@@ -1828,6 +1856,7 @@ class ChatViewModel extends ChangeNotifier {
     _modelLastUsedMs = Map.unmodifiable(await _prefsStore.loadModelLastUsed());
     _autoUnloadOnExit = await _prefsStore.loadAutoUnloadOnExit();
     _dismissedUpdateVersion = await _prefsStore.loadDismissedUpdateVersion();
+    _onboardingCompleted = await _prefsStore.loadOnboardingCompleted();
     _nativeAvailable = await _native.available();
     if (_disposed) return;
     if (NativeEngine.isAndroid || _nativeAvailable) {

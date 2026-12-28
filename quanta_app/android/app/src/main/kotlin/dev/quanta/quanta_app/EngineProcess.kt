@@ -742,10 +742,12 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     // proper nouns, code identifiers, and JSON/XML tool-calling stay bit-exact lossless!
                     if (isQwen4) {
                         if (cache != "f16") {
-                            add("--kv-k8v4")
+                            // Tarkh v2.5: Native K4V4 KV (-28.3% KV RAM, 3/3 needles, 100% identical SHA on S24U & Pi 5).
+                            add("--kv-k4v4")
                         }
                         if (effectiveContextSize >= 16384 || longContextTurbo) {
                             add("--kv-binkv-q4")
+                            add("--kv-binkv-adaptive")
                         }
                         if (qwen4PleCandidate != null) {
                             addAll(listOf("--ple-file", qwen4PleCandidate.path))
@@ -773,10 +775,12 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     } else if (isMiniCpm5) {
                         // 100% EXACT 0-drop routing (NEVER --moe-spec-budget 20 on top-16 MoE!) & exact full-vocab head
                         if (cache != "f16") {
-                            add("--kv-k8v4")
+                            // Tarkh v2.5: Native K4V4 KV (-28.1% KV RAM, 3/3 needles, 100% identical SHA on S24U & Pi 5).
+                            add("--kv-k4v4")
                         }
                         if (effectiveContextSize >= 8192 || longContextTurbo) {
                             add("--kv-binkv-q4")
+                            add("--kv-binkv-adaptive")
                         }
                         if (minicpm5DsparkCandidate != null) {
                             addAll(

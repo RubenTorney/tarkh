@@ -101,8 +101,31 @@ class ReleasePatchEntry {
   }
 }
 
-/// Curated offline-first release history covering Tarkh `v2.4.2` down to `v1.0.0`.
+/// Curated offline-first release history covering Tarkh `v2.4.3` down to `v1.0.0`.
 const List<ReleasePatchEntry> kBundledTarkhChangelog = <ReleasePatchEntry>[
+  ReleasePatchEntry(
+    version: 'v2.4.3',
+    date: '2026-12-27',
+    title:
+        'K4V4 + Adaptive BinKV-Q4, RAM-Aware MFlashKV v3.2, Beginner Onboarding & Google Play Ready',
+    titleFr:
+        'K4V4 + BinKV-Q4 Adaptatif, MFlashKV v3.2 Auto-RAM, Onboarding Néophyte et Prêt Google Play',
+    highlights: <String>[
+      'Zero-Opt-In Native K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic: cuts KV RAM by -28.1% to -28.3% (50.6 MiB on Qwen4-35B, 71.8 MiB on MiniCPM5-15B) with 3/3 exact needle recall and 100% SHA-256 bit-exact outputs across Galaxy S24 Ultra and Raspberry Pi 5.',
+      'RAM-Aware Zero-Write SSD Hot-Pool Auto-Sizing: stays strictly lean (~60-112 MiB) on 6-12 GB phones and 8 GB Pi 5 to protect Android kswapd / iOS Jetsam, while automatically scaling lazy RAM hot pools up to 512 MiB (16 GB Pi 5 / Mac: >64K Qwen4 & >32K MiniCPM5 with 0 bytes written to SSD) and 1024 MiB on 24+ GB desktops (>128K zero-write).',
+      'ARM64 4D-VQ & Full AVX2 Kernels + PowerGovernor Mode 8: 0-ULP ARM64 4D-VQ L1-Deq B>=4, AVX2 vectorized DeltaNet/FlashAttn, Stock Pi 5 auto-cooling, and automatic TarkhOS v0.2 tarkhos-thermd coordination.',
+      'Beginner Onboarding, 16-Language Help/FAQ & UI Polish: 3-step guided welcome wizard, searchable ? Help & FAQ across all 16 locales on Mobile and Desktop, fixed Markdown ordered lists (1, 2, 3, 4 instead of 1, 1, 1, 1), and strict LTR code blocks inside Arabic RTL chats.',
+      'Google Play Store Readiness: dedicated play vs github Android product flavors (stripping self-install and battery exemption permissions on Google Play), full 16 KiB ELF page alignment (0x4000) on all native libraries, and published Privacy Policy.',
+    ],
+    highlightsFr: <String>[
+      'K4V4 natif + BinKV-Q4 adaptatif + MFlashKV-Edge v3.2 Elastic par défaut : réduit la RAM KV de -28,1% à -28,3% (50,6 Mio sur Qwen4-35B, 71,8 Mio sur MiniCPM5-15B) avec rappel exact 3/3 et sorties SHA-256 bit-exactes sur Galaxy S24 Ultra et Raspberry Pi 5.',
+      'Auto-dimensionnement RAM zéro écriture SSD : reste strictement sobre (~60-112 Mio) sur téléphones 6-12 Go et Pi 5 8 Go (protection Android kswapd / iOS Jetsam), et adapte automatiquement le pool RAM paresseux jusqu\'à 512 Mio sur Pi 5 / Mac 16 Go (>64K Qwen4 et >32K MiniCPM5 sans écrire un octet sur SSD) et 1024 Mio sur PC 24+ Go (>128K zéro écriture).',
+      'Kernels ARM64 4D-VQ et AVX2 + PowerGovernor Mode 8 : ARM64 4D-VQ 0-ULP, AVX2 vectorisé, auto-refroidissement Pi 5 Stock OS et coordination automatique avec tarkhos-thermd sous TarkhOS v0.2.',
+      'Onboarding néophyte, Aide/FAQ 16 langues et correctifs UI : guide de démarrage en 3 étapes, aide ? avec recherche dans les 16 langues (Mobile et Desktop), listes Markdown numérotées 1, 2, 3, 4 corrigées et blocs de code strictement LTR en arabe RTL.',
+      'Prêt pour Google Play Store : flavours Android play et github dédiés, alignement ELF 16 Kio (0x4000) vérifié sur toutes les bibliothèques natives et politique de confidentialité publiée.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.4.3',
+  ),
   ReleasePatchEntry(
     version: 'v2.4.2',
     date: '2026-12-26',

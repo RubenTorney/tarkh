@@ -6,6 +6,8 @@ import '../../../domain/models/chat_settings.dart';
 import '../../core/quanta_motion.dart';
 import '../../widgets/tarkh_toast.dart';
 import '../chat/chat_view_model.dart';
+import '../help/help_faq_sheet.dart';
+import '../help/onboarding_sheet.dart';
 import 'language_picker_sheet.dart';
 
 class SettingsSheet extends StatelessWidget {
@@ -85,6 +87,28 @@ class SettingsSheet extends StatelessWidget {
                         onPressed: () {
                           HapticFeedback.selectionClick();
                           viewModel.applyPreset('deep');
+                        },
+                      ),
+                      ActionChip(
+                        key: const Key('settings_help_faq_chip'),
+                        avatar: const Icon(Icons.help_outline_rounded, size: 16),
+                        label: Text(context.tr('Help & FAQ', 'Aide & FAQ')),
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          Navigator.of(context).maybePop();
+                          showHelpFaqSheet(context, viewModel);
+                        },
+                      ),
+                      ActionChip(
+                        key: const Key('settings_starter_guide_chip'),
+                        avatar: const Icon(Icons.school_outlined, size: 16),
+                        label: Text(
+                          context.tr('Starter guide', 'Tutoriel'),
+                        ),
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          Navigator.of(context).maybePop();
+                          showOnboardingSheet(context, viewModel);
                         },
                       ),
                     ],

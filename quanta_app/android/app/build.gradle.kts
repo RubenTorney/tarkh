@@ -44,6 +44,16 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("github") {
+            dimension = "distribution"
+        }
+        create("play") {
+            dimension = "distribution"
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.

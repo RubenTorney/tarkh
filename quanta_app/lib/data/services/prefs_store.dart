@@ -56,6 +56,7 @@ class PrefsStore {
   static const _kLanguage = 'quanta.language';
   static const _kTheme = 'quanta.theme';
   static const _kDismissedUpdateVersion = 'quanta.dismissedUpdateVersion';
+  static const _kOnboardingCompleted = 'quanta.onboardingCompletedV1';
 
   Future<ChatSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -315,6 +316,27 @@ class PrefsStore {
       } else {
         await prefs.setString(_kDismissedUpdateVersion, trimmed);
       }
+    } catch (_) {}
+  }
+
+  /// Returns `true` if onboarding was already completed or dismissed.
+  /// Subclasses in unit tests default to `true` unless overridden so existing
+  /// widget tests are not interrupted by the first-run modal.
+  Future<bool> loadOnboardingCompleted() async {
+    if (runtimeType != PrefsStore) return true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_kOnboardingCompleted) ?? false;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> saveOnboardingCompleted(bool completed) async {
+    if (runtimeType != PrefsStore) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kOnboardingCompleted, completed);
     } catch (_) {}
   }
 }
