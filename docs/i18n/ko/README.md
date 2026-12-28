@@ -2,7 +2,7 @@
   <img src="../../screenshots/app-icon.png" width="84" alt="Tarkh 모노크롬 앱 아이콘" />
 </p>
 
-<h1 align="center">Tarkh v2.0 — 네이티브 온디바이스 AI 엔진, 모바일, 데스크톱 &amp; Raspberry Pi 5</h1>
+<h1 align="center">Tarkh v2.4.3: 네이티브 온디바이스 AI 엔진, 모바일, 데스크톱 &amp; Raspberry Pi 5</h1>
 
 <p align="center">
   <a href="../../../README.md">English</a> ·
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.0-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Tarkh v2.0 Android APK 다운로드"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4.3-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Tarkh v2.0 Android APK 다운로드"/></a>
   <a href="../../IOS-EXPERIMENTAL.md"><img src="https://img.shields.io/badge/iPhone%20%2F%20iOS-XCFramework%20Beta-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS 베타"/></a>
   <a href="../../DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
   <a href="../../ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-%EC%B6%94%ED%9B%84%20%EA%B3%B5%EA%B0%9C%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI — 추후 공개 (TBA)"/></a>
@@ -43,6 +43,15 @@
 
 ---
 
+## Tarkh v2.4.3 새로운 기능 (`K4V4 + Adaptive BinKV-Q4`, `MFlashKV v3.2`, TarkhOS v0.2, Markdown 수정)
+
+- **`K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic` 자동 기본 적용**: Galaxy S24 Ultra 및 Raspberry Pi 5에서 **SHA-256 100% 비트 일치 (`3/3` Needle)** 를 유지하며 KV RAM을 **`-28.1%`~`-28.3%`** 절감 (`50.6 MiB` Qwen4 / `71.8 MiB` MiniCPM5).
+- **Galaxy S24 Ultra (`12 GB`, `batt <= 35.0 C`)**: **`Qwen4-35B`** **`256K` `pp 56.64 / tg 21.39 t/s`** (`32K`: `31.32 t/s`, `128K`: `25.12 t/s`) · **`MiniCPM5-15B`** **`190.44 / 77.88 t/s`** (`CoPrune-12`: `86.49`, `32K`: `34.36`) · **`Inkling-2-Mini`** **`+11.5%` prefill** (Exact 3-pass 기본).
+- **Raspberry Pi 5 (`16 GB`, Stock OS & [TarkhOS v0.2](https://github.com/RubenTorney/tarkhos))**: TarkhOS v0.2에서 **`Qwen4-35B`** **`31.92 t/s`** (`0.5K`) -> **`19.46 t/s` CE / `10.53 t/s` JSON (`256K`, v0.1 대비 `+32.3%`, `Throt=0x0`)**, **`MiniCPM5-15B`** **`30.17-32.58 t/s`** (`32K`: `12.94 t/s`), **`Inkling-2-Mini`** **`27.84 pp / 12.21 tg`**.
+- **Markdown UI 및 16개 언어 스크린샷**: 번호 목록 (`1, 2, 3, 4`) 및 아랍어 RTL 코드 블록 수정, 16개 언어 스크린샷 전면 갱신.
+
+---
+
 ## Tarkh v2.0의 주요 신기능
 
 - **단일 독립 네이티브 포맷 `.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)**: 하드웨어 사전 패킹 벡터 양자화 가중치(`TVQ2 / TVQ2.5 / TVQ3 / TVQ4`), `INT8` 임베딩, `BF16/FP32` 정밀 정규화 및 라우터, 토크나이저, 모델 설정을 단일 파일에 통합했습니다. 네이티브 `NEON / SDOT / i8mm` (ARM64), **Adreno 750 Vulkan 1.1 DP4A 하이브리드 프리필**(RAM 인식 자동 CPU/GPU 전환), `AVX2` (x86-64) 커널 모두 `0-ULP` 동등성 검증을 통과했습니다. 4개 챔피언 모두 **전문가 프루닝 `0%`** 및 **100% 전체 어휘 정밀 로짓**을 제공합니다. 자세한 내용은 [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md)를 참고하세요.
@@ -54,12 +63,12 @@
 
 ---
 
-## 라이브 스크린샷 갤러리 (v2.0)
+## 라이브 스크린샷 갤러리 (v2.4.3)
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-ko-live.png" width="100%" alt="Tarkh v2.0 Android 라이브 워크스페이스 (English)" /><br/>
+      <img src="../../assets/screenshots/mobile-ko-live.png" width="100%" alt="Tarkh v2.0 Android 라이브 워크스페이스 (한국어)" /><br/>
       <sub><b>모바일 라이브 (한국어)</b></sub>
     </td>
     <td align="center" width="33%">
@@ -73,8 +82,8 @@
   </tr>
   <tr>
     <td align="center" colspan="3">
-      <img src="../../assets/screenshots/i18n/desktop-ko-live.png" width="92%" alt="Tarkh Desktop v2.0 라이브 워크스페이스 및 진단 콕핏 (한국어)" /><br/>
-      <sub><b>Tarkh Desktop v2.0 (순수 Rust · 1.7 MiB · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI — 추후 공개 예정 (TBA)</i></sub>
+      <img src="../../assets/screenshots/i18n/desktop-ko-live.png" width="92%" alt="Tarkh Desktop v2.4.3 라이브 워크스페이스 및 진단 콕핏 (한국어)" /><br/>
+      <sub><b>Tarkh Desktop v2.4.3 (순수 Rust · 1.7 MiB · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI: 추후 공개 예정 (TBA)</i></sub>
     </td>
   </tr>
 </table>
@@ -233,7 +242,7 @@ python3 benchmarks/run_transparent_bench.py \
 
 ## 4. 인터페이스 & 빠른 시작
 
-### A. Tarkh Desktop v2.0 (순수 Rust · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5)
+### A. Tarkh Desktop v2.4.3 (순수 Rust · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5)
 
 USB-C(원탭 페어링)로 스마트폰에, LAN으로 Raspberry Pi 5(`8 GB` & `16 GB`)에, 또는 로컬 `quanta_core`에 직접 연결되는 무의존 **`1.7 MiB`** 순수 Rust 바이너리입니다. 격리된 `~/TarkhWorkspace`, **원클릭 턴키 갤러리 번들**(USB-C 스마트폰 원격 다운로드 포함), **`256K` 원격 컨텍스트**, **깔끔한 Desktop 종료**(고아 프로세스 0), **웹 검색 & Deep Research Harness V2**, **자동 압축(`80%` + `/compact`)**, 실시간 진단 콕핏, **Lazy Vision (`mmproj`, 부팅 `0 ms`/`0 MiB`)**, 16개 언어 UI 및 선택형 STT를 제공합니다:
 
@@ -264,7 +273,7 @@ cd tarkh_desktop && cargo build --release
 | [benchmarks/QUALITY-PROTOCOL.md](../../../benchmarks/QUALITY-PROTOCOL.md) | 오픈 결정론 품질 평가 프로토콜 (`seed=42`, `run_quality_eval_v2.py`) |
 | [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md) | `TARKH001` (`TVQ + PV-Tuning`) 포맷, Quanta Hot-Expert RAM Pool & 256K KV 아키텍처 |
 | [docs/EVALUATION-PROTOCOL.md](../../EVALUATION-PROTOCOL.md) | 전체 품질, KL 발산, 16종 도구 호출 & 투명 속도 평가 프로토콜 |
-| [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) | Tarkh Desktop v2.0 가이드 (Linux, macOS, Windows & Raspberry Pi 5 8 GB / 16 GB) |
+| [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) | Tarkh Desktop v2.4.3 가이드 (Linux, macOS, Windows & Raspberry Pi 5 8 GB / 16 GB) |
 | [APP-GUIDE.md](./APP-GUIDE.md) | Android 모바일 앱 가이드 (16개 언어, Deep Research V2, 자동 압축, Lazy Vision, 프로필) |
 | [USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) | 스마트폰을 원탭 USB-C / LAN / 블루투스 AI 서버로 활용하기 |
 | [RASPBERRY-PI.md](./RASPBERRY-PI.md) | Raspberry Pi 5 (8 GB & 16 GB) 네이티브 설치, 실측 성능 & Cortex-A76 튜닝 |

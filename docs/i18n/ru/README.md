@@ -2,7 +2,7 @@
   <img src="../../screenshots/app-icon.png" width="84" alt="Монохромная иконка Tarkh" />
 </p>
 
-<h1 align="center">Tarkh v2.0 — Нативный локальный ИИ-движок для смартфонов, ПК и Raspberry Pi 5</h1>
+<h1 align="center">Tarkh v2.4.3: Нативный локальный ИИ-движок для смартфонов, ПК и Raspberry Pi 5</h1>
 
 <p align="center">
   <a href="../../../README.md">English</a> ·
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.0-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Скачать Tarkh v2.0 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4.3-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Скачать Tarkh v2.0 Android APK"/></a>
   <a href="../../IOS-EXPERIMENTAL.md"><img src="https://img.shields.io/badge/iPhone%20%2F%20iOS-XCFramework%20Beta-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS Бета"/></a>
   <a href="../../DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
   <a href="../../ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-%D0%91%D1%83%D0%B4%D0%B5%D1%82%20%D0%BE%D0%B1%D1%8A%D1%8F%D0%B2%D0%BB%D0%B5%D0%BD%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI — Будет объявлен (TBA)"/></a>
@@ -43,6 +43,15 @@
 
 ---
 
+## Новое в Tarkh v2.4.3 (`K4V4 + Adaptive BinKV-Q4`, `MFlashKV v3.2`, TarkhOS v0.2 и исправления Markdown)
+
+- **Автоматический `K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic`**: Снижает KV RAM на **`-28.1%`..`-28.3%`** (`50.6 MiB` Qwen4, `71.8 MiB` MiniCPM5) со **`3/3` иглами и 100% совпадением SHA-256** на Galaxy S24 Ultra и Raspberry Pi 5.
+- **Galaxy S24 Ultra (`12 GB`, `batt <= 35.0 C`)**: **`Qwen4-35B`** до **`256K` при `pp 56.64 / tg 21.39 t/s`** (`31.32 t/s` на `32K`, `25.12 t/s` на `128K`) · **`MiniCPM5-15B`** **`190.44 / 77.88 t/s`** (`86.49` CoPrune-12, `34.36` на `32K`) · **`Inkling-2-Mini`** **`+11.5%` prefill** (точный 3-pass по умолчанию).
+- **Raspberry Pi 5 (`16 GB`, Stock OS и [TarkhOS v0.2](https://github.com/RubenTorney/tarkhos))**: **`Qwen4-35B`** **`31.92 t/s`** (`0.5K`) -> **`19.46 t/s` CE / `10.53 t/s` JSON на `256K` (`+32.3%` к v0.1, `Throt=0x0`)** · **`MiniCPM5-15B`** **`30.17-32.58 t/s`** (`12.94 t/s` на `32K`) · **`Inkling-2-Mini`** **`27.84 pp / 12.21 tg`**.
+- **Исправления Markdown и 16 языков**: Нумерованные списки (`1, 2, 3, 4`), блоки кода `LTR` в арабском `RTL` и свежие скриншоты на всех 16 языках.
+
+---
+
 ## Что нового в Tarkh v2.0
 
 - **Автономный нативный формат `.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)**: Единые самодостаточные файлы, содержащие аппаратно-упакованные векторно-квантованные веса (`TVQ2 / TVQ2.5 / TVQ3 / TVQ4`), эмбеддинги `INT8`, точные нормы и роутеры `BF16/FP32`, токенизатор и конфигурацию модели. Нативные ядра `NEON / SDOT / i8mm` (ARM64), **гибридный префил Vulkan 1.1 DP4A на Adreno 750** (автопереключение CPU/GPU с учётом RAM) и `AVX2` (x86-64) проверены до паритета `0-ULP`. Все четыре чемпиона поставляются с **0% прунинга экспертов** и **100% точными логитами полного словаря**. Подробнее: [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md).
@@ -54,12 +63,12 @@
 
 ---
 
-## Галерея живых скриншотов (v2.0)
+## Галерея живых скриншотов (v2.4.3)
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-ru-live.png" width="100%" alt="Tarkh v2.0 Android вживую (English)" /><br/>
+      <img src="../../assets/screenshots/mobile-ru-live.png" width="100%" alt="Tarkh v2.0 Android вживую (Русский)" /><br/>
       <sub><b>Mobile вживую (Русский)</b></sub>
     </td>
     <td align="center" width="33%">
@@ -73,8 +82,8 @@
   </tr>
   <tr>
     <td align="center" colspan="3">
-      <img src="../../assets/screenshots/i18n/desktop-ru-live.png" width="92%" alt="Tarkh Desktop v2.0 на русском языке с диагностическим кокпитом" /><br/>
-      <sub><b>Tarkh Desktop v2.0 (Чистый Rust · 1.7 MiB · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI — Будет объявлен (TBA)</i></sub>
+      <img src="../../assets/screenshots/i18n/desktop-ru-live.png" width="92%" alt="Tarkh Desktop v2.4.3 на русском языке с диагностическим кокпитом" /><br/>
+      <sub><b>Tarkh Desktop v2.4.3 (Чистый Rust · 1.7 MiB · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI: Будет объявлен (TBA)</i></sub>
     </td>
   </tr>
 </table>
@@ -233,7 +242,7 @@ python3 benchmarks/run_transparent_bench.py \
 
 ## 4. Интерфейсы и быстрый старт
 
-### A. Tarkh Desktop v2.0 (Чистый Rust · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5)
+### A. Tarkh Desktop v2.4.3 (Чистый Rust · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5)
 
 Бинарник на чистом Rust размером **`1.7 MiB`** без зависимостей, подключающийся по USB-C (сопряжение в 1 клик) к вашему смартфону, по LAN к Raspberry Pi 5 (`8 GB` и `16 GB`) или напрямую к локальному `quanta_core` — с изолированным каталогом `~/TarkhWorkspace`, **готовыми бандлами галереи в 1 клик** (включая удалённую загрузку на телефон по USB-C), **поддержкой удалённого контекста `256K`**, **чистым завершением Desktop** (без осиротевших дочерних процессов), **веб-поиском и Deep Research Harness V2**, **автосжатием (`80%` + `/compact`)**, отправкой бенчмарков и багов на GitHub в 1 клик, живым диагностическим кокпитом (график декодирования, МГц по ядрам, KV RAM, Вт/°C), **Ленивым зрением (`mmproj`, `0 ms`/`0 MiB` при запуске)** и 16 языками интерфейса + опциональным STT:
 
@@ -264,7 +273,7 @@ cd tarkh_desktop && cargo build --release
 | [benchmarks/QUALITY-PROTOCOL.md](../../../benchmarks/QUALITY-PROTOCOL.md) | Открытый детерминированный протокол оценки качества (`seed=42`, `run_quality_eval_v2.py`) |
 | [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md) | Формат `TARKH001` (`TVQ + PV-Tuning`), Quanta Hot-Expert RAM Pool и архитектура KV 256K |
 | [docs/EVALUATION-PROTOCOL.md](../../EVALUATION-PROTOCOL.md) | Полный протокол качества, KL-дивергенции, вызова инструментов (16 задач) и скорости |
-| [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) | Руководство Tarkh Desktop v2.0 (Linux, macOS, Windows и Raspberry Pi 5 8 GB / 16 GB) |
+| [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) | Руководство Tarkh Desktop v2.4.3 (Linux, macOS, Windows и Raspberry Pi 5 8 GB / 16 GB) |
 | [APP-GUIDE.md](./APP-GUIDE.md) | Руководство по Android-приложению на русском (16 языков, Deep Research V2, автосжатие, зрение, профили) |
 | [USB-COMPUTE-SERVER.md](./USB-COMPUTE-SERVER.md) | Превратите смартфон в USB-C / LAN / Bluetooth ИИ-сервер с сопряжением в 1 клик |
 | [RASPBERRY-PI.md](./RASPBERRY-PI.md) | Нативная установка на Raspberry Pi 5 (8 GB и 16 GB), реальные замеры и настройка Cortex-A76 |

@@ -1,10 +1,19 @@
-# Tarkh v2.0 sur Raspberry Pi 5 (`8 Go` & `16 Go` Natif + Passerelle Pi 4 / 3 / Zero 2 W)
+# Tarkh v2.4.3 sur Raspberry Pi 5 (`8 Go` & `16 Go` Natif + TarkhOS v0.2 + Passerelle Pi 4 / 3 / Zero 2 W)
 
-Exécutez **Tarkh v2.0** en format natif `.tarkh` (`TARKH001`, `0 %` pruning d'experts, vocabulaire complet exact, **`TARKH-MFlashKV-Edge v2` automatique sans option**) directement sur **Raspberry Pi 5 (`8 Go` ou `16 Go`, 4× ARM Cortex-A76 `DOTPROD` @ `2,4 GHz`)** — avec **Qwen4-35B-A3B (256E non-pruné)** atteignant **`7,96 t/s` JSON à `128K` avec seulement `70,6 Mio` de RAM KV (`0` swap)** (`pp 21,6 t/s`, `10,58 t/s` en résumé sur Tarkh Desktop) et **MiniCPM5-15B-A2.5B** jusqu'à **`17,84 tok/s`** soutenus (**`9,32 t/s` constant** en direct sur Tarkh Desktop) — OU transformez n'importe quel Raspberry Pi (jusqu'au Pi Zero 2 W `512 Mo`) en **passerelle OpenAI LAN 24/7** (contexte distant `256K` + arrêt propre Desktop) alimentée par votre smartphone Tarkh via **USB-C** ou **Bluetooth**.
+Exécutez **Tarkh v2.4.3** en format natif `.tarkh` (`TARKH001`, `0 %` pruning d'experts, vocabulaire complet exact, **`K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2` auto-dimensionné zéro écriture SSD**) directement sur **Raspberry Pi 5 (`8 Go` ou `16 Go`, 4× ARM Cortex-A76 `DOTPROD`)**, sous **Stock Raspberry Pi OS (`2,40 GHz`)** ou sous notre OS bare-metal multiboot anti-brick [**`TarkhOS v0.2`**](https://github.com/RubenTorney/tarkhos), OU transformez n'importe quel Raspberry Pi (jusqu'au Pi Zero 2 W `512 Mo`) en **passerelle OpenAI LAN 24/7** (contexte distant `256K` + arrêt propre Desktop) alimentée par votre smartphone Tarkh via **USB-C** ou **Bluetooth**.
 
 <p align="center">
-  <img src="../../../reports/v2/i18n/fr/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Benchmarks multi-contexte Tarkh v2.0 sur Raspberry Pi 5 et Galaxy S24 Ultra" />
+  <img src="../../../reports/v2/i18n/fr/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Benchmarks multi-contexte Tarkh v2.4.3 sur Raspberry Pi 5 et Galaxy S24 Ultra" />
 </p>
+
+---
+
+## Mise à jour Tarkh v2.4.3 & TarkhOS v0.2 (Raspberry Pi 5 `16 Go` / `8 Go`, binaire final vérifié)
+
+- **Pool RAM Auto-Dimensionné Zéro Écriture SSD (`MFlashKV-Edge v3.2`)** : Sur Pi 5 `16 Go`, **`0,0 MiB` écrit sur SSD/SD** jusqu'à **`64K` sur `Qwen4-35B`** (contre `560,8 MiB` en `v2.4.1`, `-100 %` d'usure SSD !), **`32K` sur `MiniCPM5-15B`** et **`16K` sur `Inkling-2-Mini`**, et réduction de **`-51 %` à `-85,8 %`** des écritures au-delà (`128K` Qwen4 : `431,8 MiB`, `64K` MiniCPM5 : `379,1 MiB`, `32K` Inkling-2 : `66,1 MiB`). Les Pi 5 `8 Go` restent automatiquement sobres (`~60-112 MiB`).
+- **Coordination `PowerGovernor` Mode 8** : `quanta_core v2.4.3` détecte automatiquement `/run/tarkhos/thermal_status.json` sous [**TarkhOS v0.2**](https://github.com/RubenTorney/tarkhos) (`sleep=0.0ms`) et protège Stock RPi OS `2.40G` contre le throttle `80 C` (`0` falaise).
+- **`Qwen4-35B-A3B` (`7.96 GiB`)** : Sur **TarkhOS v0.2** : `0.5K` **`38.72 / 28.58`** (à froid **`40.76 / 31.92`**, `50.6 MiB` KV, `-28.3%`) · `16K/32K/64K` **`25.57 / 24.90 / 23.30 t/s`** (**`0.0 MiB` SSD**, JSON `64K` **`11.81 t/s`, `+37.5%`** vs Stock) · `128K` **`22.01`** · **`256K` `18.86` CE / `10.49` JSON (`+30.6%` vs Stock, `0` swap)** · `4.6K` **`3/3` aiguilles SHA exact**. Sur **Stock RPi OS `2.40G`** : `0.5K` **`32.32 / 26.86`** (`+6.8%` vs `v2.4.1`, JSON `13.70`) -> `16K/32K/64K` **`24.91 / 24.38 / 23.05`** (`0.0 MiB` SSD) -> `128K` **`21.30`** -> `256K` **`18.07 t/s`** (`maj=0`).
+- **`MiniCPM5-15B-S` (`3.66 GiB`) & `Inkling-2-Mini-S` (`5.79 GiB`)** : Sur **TarkhOS v0.2** : **MiniCPM5** `0.5K` **`58.87 / 28.72`** (`31.74` CoPrune-12, `71.8 MiB` KV), `4.6K` **`46.28 / 9.47`** (`3/3`), `16K/32K` **`13.18 / 12.54`** (`0.0 MiB` SSD), `64K` **`10.55 t/s`** · **Inkling-2** `0.5K` **`26.20 / 11.81`** (`+28.8% tg` vs Stock), `4.6K` `3/3` exact 3-pass, `16K/32K` **`9.60 / 9.23 t/s`** (`0.0 MiB` SSD à `16K`, `-85.8%` SSD à `32K`). Sur **Stock RPi OS** : **MiniCPM5** `0.5K` `52.78 / 27.29` (`30.83` CoPrune-12), `16K/32K/64K` `12.56 / 11.96 / 10.10 t/s` · **Inkling-2** `0.5K` `23.73 / 9.17`, `16K/32K` `9.49 / 8.67 t/s`.
 
 ---
 
@@ -30,9 +39,9 @@ Tarkh v2.0 s'adapte automatiquement à la mémoire `MemAvailable` réelle grâce
 
 | Champion (`.tarkh`) | Plain `B=1` Decode / Prefill | Spéculatif Lossless | Contexte & Needle `3/3` | Rapport |
 |---|---:|---:|---|---|
-| **`MiniCPM5-15B-A2.5B`** (`4,04 Gio`) | **`12,04 t/s`** · **`pp 45,6`** | **`17,84 t/s`** soutenu (`EAGLE-3 Tree-5`) | **`4K`** @ **`17,84 t/s`** (`pp 31,9`, `3/3` PASS) | — |
+| **`MiniCPM5-15B-A2.5B`** (`4,04 Gio`) | **`12,04 t/s`** · **`pp 45,6`** | **`17,84 t/s`** soutenu (`EAGLE-3 Tree-5`) | **`4K`** @ **`17,84 t/s`** (`pp 31,9`, `3/3` PASS) | - |
 | **`Qwen4-35B-A3B`** (`8,79 Gio*`) | **`6,48 t/s`** (`K=6+Éq.4` `7,19`) · `pp 24,2` | **`9,93 t/s`** Code / **`9,17 t/s`** JSON | **`128K`** @ **`7,96 t/s` JSON** (`kv 70,6 Mio`, `0` swap ; **`pp 20,9` 100 % plat**) | [MD](../../../benchmarks/results/pi5-16gb-qwen4-35b-tarkh-v2-boosted.md) |
-| **`Inkling-2-Mini`** (`6,63 Gio`) | **`5,18 t/s`** · `pp 20,4` | **`5,76 t/s`** (`acc 72 %`) | `216` tok @ `5,76 t/s` (`3/3` PASS) | — |
+| **`Inkling-2-Mini`** (`6,63 Gio`) | **`5,18 t/s`** · `pp 20,4` | **`5,76 t/s`** (`acc 72 %`) | `216` tok @ `5,76 t/s` (`3/3` PASS) | - |
 | **`Nanbeige4.3-3B`** (`1,65 Gio`) | **`4,61 t/s`** · `pp 19,3` | **`6,21 t/s`** JSON | **`2 468`** tok @ `2,46 t/s` (`3/3` PASS) | [MD](../../../benchmarks/results/pi5-16gb-nanbeige43-3b-tarkh-v2-pv-boosted.md) |
 
 - **Prompt-Lookup lossless (édition de code)** : **`10,63 → 19,93 tok/s` (`+87,5 %`, `100 %` bit-exact)**.

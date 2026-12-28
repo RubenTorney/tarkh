@@ -2,7 +2,7 @@
   <img src="../../screenshots/app-icon.png" width="84" alt="Ikon Aplikasi Monokrom Tarkh" />
 </p>
 
-<h1 align="center">Tarkh v2.0 — Mesin AI Lokal Native, Seluler, Desktop &amp; Raspberry Pi 5</h1>
+<h1 align="center">Tarkh v2.4.3: Mesin AI Lokal Native, Seluler, Desktop &amp; Raspberry Pi 5</h1>
 
 <p align="center">
   <a href="../../../README.md">English</a> ·
@@ -24,7 +24,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.0-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Unduh Tarkh v2.0 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4.3-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Unduh Tarkh v2.0 Android APK"/></a>
   <a href="../../IOS-EXPERIMENTAL.md"><img src="https://img.shields.io/badge/iPhone%20%2F%20iOS-XCFramework%20Beta-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS Beta"/></a>
   <a href="../../DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20MiB-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
   <a href="../../ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-To%20Be%20Announced%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI — Segera Diumumkan (TBA)"/></a>
@@ -43,6 +43,15 @@
 
 ---
 
+## Yang Baru di Tarkh v2.4.3 (`K4V4 + Adaptive BinKV-Q4`, `MFlashKV v3.2`, TarkhOS v0.2 & Perbaikan Markdown)
+
+- **Otomatis `K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic`**: Menghemat **`-28.1%` hingga `-28.3%`** RAM KV (`50.6 MiB` Qwen4, `71.8 MiB` MiniCPM5) dengan **`3/3` needle akurat dan paritas SHA-256 100% bit-exact** di Galaxy S24 Ultra dan Raspberry Pi 5.
+- **Galaxy S24 Ultra (`12 GB`, `batt <= 35.0 C`)**: **`Qwen4-35B`** hingga **`256K` pada `pp 56.64 / tg 21.39 t/s`** (`32K`: `31.32 t/s`, `128K`: `25.12 t/s`) · **`MiniCPM5-15B`** **`190.44 / 77.88 t/s`** (`86.49` CoPrune-12, `32K`: `34.36`) · **`Inkling-2-Mini`** **`+11.5%` prefill** (Exact 3-pass default).
+- **Raspberry Pi 5 (`16 GB`, Stock OS & [TarkhOS v0.2](https://github.com/RubenTorney/tarkhos))**: **`Qwen4-35B`** **`31.92 t/s`** (`0.5K`) -> **`19.46 t/s` CE / `10.53 t/s` JSON di `256K` (`+32.3%` vs v0.1, `Throt=0x0`)**, **`MiniCPM5-15B`** **`30.17-32.58 t/s`** (`32K`: `12.94 t/s`), **`Inkling-2-Mini`** **`27.84 pp / 12.21 tg`**.
+- **Perbaikan UI Markdown & 16 Bahasa**: Daftar bernomor (`1, 2, 3, 4`), blok kode `LTR` pada bahasa Arab `RTL`, serta tangkapan layar terbaru untuk seluruh 16 bahasa.
+
+---
+
 ## Yang Baru di Tarkh v2.0
 
 - **Format Native Mandiri `.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)**: Berkas tunggal yang memuat bobot terkuantisasi vektor pra-kemas perangkat keras (`TVQ2 / TVQ2.5 / TVQ3 / TVQ4`), embedding `INT8`, norm & router eksak `BF16/FP32`, tokenizer, dan konfigurasi model. Kernel native `NEON / SDOT / i8mm` (ARM64), **Prefill Hibrida Adreno 750 Vulkan 1.1 DP4A** (perpindahan CPU/GPU otomatis sadar-RAM), dan `AVX2` (x86-64) terverifikasi setara `0-ULP`. Keempat juara hadir dengan **0% pruning expert** dan **logit kosakata penuh 100% eksak**. Lihat [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md).
@@ -54,13 +63,13 @@
 
 ---
 
-## Galeri Tangkapan Layar Langsung (v2.0)
+## Galeri Tangkapan Layar Langsung (v2.4.3)
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="../../assets/screenshots/mobile-en-live.png" width="100%" alt="Ruang Kerja Langsung Android Tarkh v2.0 (English)" /><br/>
-      <sub><b>Seluler Langsung (English)</b></sub>
+      <img src="../../assets/screenshots/mobile-id-live.png" width="100%" alt="Ruang Kerja Langsung Android Tarkh v2.0 (Bahasa Indonesia)" /><br/>
+      <sub><b>Seluler Langsung (Bahasa Indonesia)</b></sub>
     </td>
     <td align="center" width="33%">
       <img src="../../assets/screenshots/mobile-fr-live.png" width="100%" alt="Ruang Kerja Langsung Android Tarkh v2.0 (Français)" /><br/>
@@ -73,8 +82,8 @@
   </tr>
   <tr>
     <td align="center" colspan="3">
-      <img src="../../assets/screenshots/i18n/desktop-id-live.png" width="92%" alt="Tarkh Desktop v2.0 Ruang Kerja Langsung &amp; Kokpit Diagnostik (Bahasa Indonesia)" /><br/>
-      <sub><b>Tarkh Desktop v2.0 (Rust Murni · 1.7 MiB · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI — Segera Diumumkan (TBA)</i></sub>
+      <img src="../../assets/screenshots/i18n/desktop-id-live.png" width="92%" alt="Tarkh Desktop v2.4.3 Ruang Kerja Langsung &amp; Kokpit Diagnostik (Bahasa Indonesia)" /><br/>
+      <sub><b>Tarkh Desktop v2.4.3 (Rust Murni · 1.7 MiB · Linux / macOS / Windows / Pi 5)</b> · <i>Tarkh CLI: Segera Diumumkan (TBA)</i></sub>
     </td>
   </tr>
 </table>
@@ -237,7 +246,7 @@ Jalankan `./quanta_core --model <model.tarkh> --bench-report` (atau ketuk **Bagi
 
 ## 4. Antarmuka & Mulai Cepat
 
-### A. Tarkh Desktop v2.0 (Rust Murni · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5)
+### A. Tarkh Desktop v2.4.3 (Rust Murni · 1.7 MiB · Linux / macOS / Windows / Raspberry Pi 5)
 
 Biner Rust murni **`1.7 MiB`** tanpa dependensi yang terhubung via USB-C (Pairing 1-Ketuk) ke ponsel Anda, LAN ke Raspberry Pi 5 (`8 GB` & `16 GB`), atau langsung ke `quanta_core` lokal — lengkap dengan `~/TarkhWorkspace` terisolasi, **Bundel Galeri Siap Pakai 1-Klik** (termasuk unduhan ponsel jarak jauh via USB-C), **dukungan konteks jarak jauh `256K`**, **penutupan Desktop bersih** (nol proses anak yatim), **Web Search & Deep Research Harness V2**, **Auto-Compact (`80%` + `/compact`)**, pelaporan Benchmark & Bug GitHub 1-Klik, kokpit diagnostik live (grafik decode, MHz per inti, RAM KV, Watt/°C), **Lazy Vision (`mmproj`, boot `0 ms`/`0 MiB`)**, serta antarmuka 16 bahasa + STT opsional:
 
@@ -268,7 +277,7 @@ Obrolan terminal interaktif (**Tarkh CLI**) ditunda dari Tarkh v2.0 dan akan kem
 | [benchmarks/QUALITY-PROTOCOL.md](../../../benchmarks/QUALITY-PROTOCOL.md) | Protokol evaluasi kualitas deterministik terbuka (`seed=42`, `run_quality_eval_v2.py`) |
 | [docs/TARKH-FORMAT.md](../../TARKH-FORMAT.md) | Format `TARKH001` (`TVQ + PV-Tuning`), Quanta Hot-Expert RAM Pool & arsitektur KV 256K |
 | [docs/EVALUATION-PROTOCOL.md](../../EVALUATION-PROTOCOL.md) | Protokol lengkap kualitas, divergensi KL, tool-calling 16 tugas & kecepatan transparan |
-| [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) | Panduan Tarkh Desktop v2.0 (Linux, macOS, Windows & Raspberry Pi 5 8 GB / 16 GB) |
+| [docs/DESKTOP-GUIDE.md](../../DESKTOP-GUIDE.md) | Panduan Tarkh Desktop v2.4.3 (Linux, macOS, Windows & Raspberry Pi 5 8 GB / 16 GB) |
 | [docs/APP-GUIDE.md](../../APP-GUIDE.md) | Panduan aplikasi seluler Android (16 bahasa, Deep Research V2, Auto-Compact, Vision 1-ketuk, profil) |
 | [docs/USB-COMPUTE-SERVER.md](../../USB-COMPUTE-SERVER.md) | Ubah ponsel Anda menjadi server AI USB-C / LAN / Bluetooth dengan Pairing 1-Ketuk |
 | [docs/RASPBERRY-PI.md](../../RASPBERRY-PI.md) | Pengaturan native Raspberry Pi 5 (8 GB & 16 GB), angka nyata & penyetelan Cortex-A76 |

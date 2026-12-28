@@ -1,4 +1,4 @@
-# Guía de la app móvil Tarkh — Instalación, configuración y uso diario (`v2.0`)
+# Guía de la app móvil Tarkh: Instalación, configuración y uso diario (`v2.4.3`)
 
 **Tarkh v2.0** es un espacio de trabajo de IA móvil 100% privado y offline por diseño (`quanta_app/`, **16 idiomas** completamente localizados con cambio instantáneo desde la barra superior), impulsado por nuestro motor de inferencia C++20 ARM64 sin dependencias (`quanta_core` + formato nativo autónomo **`.tarkh` (`TARKH001`)**). Ejecuta nuestros cuatro campeones v2.0 sin poda (`0%`) — **`Qwen4-35B-A3B` (`8.79 GiB`)**, **`Inkling-2-Mini` (`6.63 GiB`)**, **`MiniCPM5-15B-A2.5B` (`4.04 GiB`)** y **`Nanbeige4.3-3B` (`1.65 GiB`)** — completamente en el dispositivo, sin cuentas en la nube, sin telemetría y sin claves API.
 
@@ -18,6 +18,17 @@
     </td>
   </tr>
 </table>
+
+---
+
+## Novedades de Tarkh Mobile v2.4.3
+
+- **`K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic` automáticos (sin flags)** : Activados por defecto en `Qwen4-35B-A3B` y `MiniCPM5-15B-A2.5B` con **paridad SHA-256 100 % bit-exacta** (`3/3` agujas en `4.6K`) y **`-28.1 %` a `-28.3 %` menos RAM KV** (`70.6 -> 50.6 MiB` en Qwen4, `99.8 -> 71.8 MiB` en MiniCPM5).
+- **Benchmarks multicontexto verificados en Galaxy S24 Ultra (`12 GB`, `batt <= 35.0 C`, `temp=0.0`)** :
+  - **`Qwen4-35B-A3B` (`7.96 GiB`)**: `0.5K` `pp 89.79 / tg 32.36` (`pk 56.35`) · `32K` **`79.17 / 31.32 t/s`** · `64K` **`78.76 / 30.70 t/s`** · `128K` **`69.05 / 25.12 t/s`** · **`256K` `56.64 / 21.39 t/s`** (`hot 61.0 MiB`, SHA exacto).
+  - **`MiniCPM5-15B-A2.5B` (`4.04 GiB`)**: `0.5K` **`190.44 / 77.88 t/s`** (`86.49` con `CoPrune-12` opcional) · `4.6K` **`150.81 / 19.71 t/s`** (`3/3`) · `16K` **`134.38 / 30.97 t/s`** · `32K` **`115.05 / 34.36 t/s`** · `64K` `63.50 / 9.34 t/s`.
+  - **`Inkling-2-Mini` (`6.63 GiB`, 3-pass exacto por defecto)**: `0.5K` **`53.04 / 23.05 t/s`** (`+11.5 %` prefill) · `16K` **`39.98 / 19.20 t/s`**.
+- **Corrección de listas numeradas Markdown (`1, 2, 3, 4`) y bloques de código en árabe RTL**: Las listas con líneas vacías mantienen la numeración secuencial y los bloques de código permanecen en dirección `LTR`.
 
 ---
 
