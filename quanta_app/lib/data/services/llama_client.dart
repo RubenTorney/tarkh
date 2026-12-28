@@ -401,15 +401,20 @@ Map<String, dynamic> buildChatRequest({
 
   // Hosted OpenAI-compatible APIs (Groq, OpenAI, ...) reject llama.cpp-only
   // sampling fields such as min_p / repeat_penalty and template kwargs with
-  // "property 'min_p' is unsupported". Only send those to loopback servers
-  // (Tarkh local, Ollama, LM Studio); remote endpoints get the standard
-  // OpenAI payload.
+  // "property 'min_p' is unsupported", so they get the standard OpenAI
+  // payload. Confirmed local engines keep the full payload even on a
+  // non-loopback address (LAN / Tailscale llama.cpp, Raspberry Pi 5 /
+  // TarkhOS): a probed capabilities object or the llama.cpp protocol
+  // identifies them, which a hosted API never has.
   final endpointHost = settings.endpoint.trim().isEmpty
       ? settings.host
       : (Uri.tryParse(settings.endpoint.trim())?.host ?? '');
-  final remoteApi = !settings.useEmbedded && !isLoopbackHost(endpointHost);
-
   final protocol = settings.reasoningProtocol;
+  final remoteApi =
+      !settings.useEmbedded &&
+      !isLoopbackHost(endpointHost) &&
+      capabilities == null &&
+      protocol != ReasoningProtocol.llamaCpp;
   final hasTemplateArgs =
       protocol == ReasoningProtocol.llamaCpp ||
       protocol == ReasoningProtocol.automatic;

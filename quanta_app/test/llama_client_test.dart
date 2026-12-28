@@ -207,6 +207,31 @@ void main() {
     );
     expect(local['min_p'], 0.05);
     expect(local['repeat_penalty'], 1.05);
+
+    // Confirmed local engines on LAN / Tailscale keep the full payload:
+    // llama.cpp protocol, or a probed capabilities object.
+    final lanLlamaCpp = buildChatRequest(
+      settings: const ChatSettings(
+        endpoint: 'http://192.168.1.20:8080/v1',
+        think: true,
+        reasoningProtocol: ReasoningProtocol.llamaCpp,
+      ),
+      text: 'Bonjour',
+      continueFinalMessage: false,
+    );
+    expect(lanLlamaCpp['min_p'], 0.05);
+    expect(lanLlamaCpp['chat_template_kwargs'], isA<Map>());
+
+    final tailscaleProbed = buildChatRequest(
+      settings: const ChatSettings(
+        endpoint: 'http://100.64.0.5:8080/v1',
+        think: false,
+      ),
+      text: 'Bonjour',
+      capabilities: const LlamaCapabilities(),
+    );
+    expect(tailscaleProbed['min_p'], 0.05);
+    expect(tailscaleProbed['repeat_penalty'], 1.05);
   });
 
   test('joint le texte et sa consigne en OpenAI standard', () {
