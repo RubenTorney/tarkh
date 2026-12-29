@@ -693,22 +693,34 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     ),
                 )
         } else null
-        val steerCandidate = companionDirs
-            .asSequence()
-            .flatMap { it.listFiles().orEmpty().asSequence() }
-            .filter {
-                it.isFile &&
-                    it.name.endsWith(".steer", ignoreCase = true) &&
-                    it.length() in 64L..(16L * 1024L * 1024L)
-            }
-            .firstOrNull { f ->
-                val fStem = f.nameWithoutExtension.lowercase()
-                val mStem = model.file.nameWithoutExtension.lowercase()
-                fStem == mStem ||
-                    fStem == "$mStem.uncensored" ||
-                    fStem == "model" ||
-                    (f.parentFile == model.file.parentFile && familyKey.isNotEmpty() && f.name.lowercase().contains(familyKey))
-            }
+        val steerFamilyKey = when {
+            isQwen4 -> "qwen4"
+            isMiniCpm5 -> "minicpm5"
+            isInkling -> "inkling"
+            isNanbeige -> "nanbeige"
+            else -> ""
+        }
+        val isAlreadyAbliterated = modelLabel.contains("abliterated", ignoreCase = true) ||
+            modelLabel.contains("uncensored", ignoreCase = true)
+        val steerCandidate = if (!isAlreadyAbliterated) {
+            allCompanionDirs
+                .asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .filter {
+                    it.isFile &&
+                        it.name.endsWith(".steer", ignoreCase = true) &&
+                        it.length() in 64L..(16L * 1024L * 1024L)
+                }
+                .firstOrNull { f ->
+                    val fStem = f.nameWithoutExtension.lowercase()
+                    val mStem = model.file.nameWithoutExtension.lowercase()
+                    fStem == mStem ||
+                        fStem == "$mStem.uncensored" ||
+                        fStem == "$mStem.abliterated" ||
+                        fStem == "model" ||
+                        (steerFamilyKey.isNotEmpty() && f.name.lowercase().contains(steerFamilyKey))
+                }
+        } else null
         val rawQuantaThreads = if (threads <= 0) fastCount else rawDecodeThreads
         val quantaThreads = if (hasFastCoolEco) {
             ecoThreads
