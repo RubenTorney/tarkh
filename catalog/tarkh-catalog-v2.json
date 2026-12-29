@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "updatedAt": "2026-12-29T08:30:00Z",
+  "updatedAt": "2026-12-29T08:38:00Z",
   "models": [
     {
       "id": "qwen4_35b_tarkh_v2_m",
@@ -27,8 +27,8 @@
       "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-M.tarkh",
       "sha256": "40df844620a50790f3983e105ff438803292861cb5e63d3a58d6c293631d3993",
       "matchTokens": [
-        "qwen4+tarkh v2 m+!uncensored",
-        "qwen4+tarkh v2 1 m+!uncensored"
+        "qwen4+tarkh v2 m+!uncensored+!abliterated",
+        "qwen4+tarkh v2 1 m+!uncensored+!abliterated"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "NEW Compact 12 GB & Pi 5 · <8 GiB",
@@ -76,8 +76,8 @@
           "sha256": "7a629a6c54db9f3d7e66cbfa8c1b32dd0e7d93651e66313f6dda33682bcbd799",
           "sizeGb": 0.001,
           "kind": "steer",
-          "labelEn": "Uncensored Live Toggle (.steer, 145 KiB, OFF by default)",
-          "labelFr": "Toggle Uncensored en direct (.steer, 145 Kio, OFF par défaut)"
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 145 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 145 Kio, OFF par défaut)"
         }
       ]
     },
@@ -105,9 +105,9 @@
       "benchmarkBadgeFr": "50,2 t/s · 256K · Vision (S24U)",
       "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh",
       "matchTokens": [
-        "qwen4+tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl+!uncensored",
-        "qwen4 35b a3b tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl+!uncensored",
-        "qwen4+tarkh v1+!uncensored"
+        "qwen4+tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl+!uncensored+!abliterated",
+        "qwen4 35b a3b tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl+!uncensored+!abliterated",
+        "qwen4+tarkh v1+!uncensored+!abliterated"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "Flagship 12 GB+ · v2.1 Fast Pack",
@@ -155,8 +155,8 @@
           "sha256": "7a629a6c54db9f3d7e66cbfa8c1b32dd0e7d93651e66313f6dda33682bcbd799",
           "sizeGb": 0.001,
           "kind": "steer",
-          "labelEn": "Uncensored Live Toggle (.steer, 145 KiB, OFF by default)",
-          "labelFr": "Toggle Uncensored en direct (.steer, 145 Kio, OFF par défaut)"
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 145 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 145 Kio, OFF par défaut)"
         }
       ]
     },
@@ -184,8 +184,8 @@
       "benchmarkBadgeFr": "98 % BF16 · 83 % GSM8K · 16/16 TC",
       "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-L.tarkh",
       "matchTokens": [
-        "qwen4+tarkh v2 l+!uncensored",
-        "qwen4+tarkh v2 1 l+!uncensored"
+        "qwen4+tarkh v2 l+!uncensored+!abliterated",
+        "qwen4+tarkh v2 1 l+!uncensored+!abliterated"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "16 GB High Precision · 0% pruned",
@@ -233,8 +233,8 @@
           "sha256": "7a629a6c54db9f3d7e66cbfa8c1b32dd0e7d93651e66313f6dda33682bcbd799",
           "sizeGb": 0.001,
           "kind": "steer",
-          "labelEn": "Uncensored Live Toggle (.steer, 145 KiB, OFF by default)",
-          "labelFr": "Toggle Uncensored en direct (.steer, 145 Kio, OFF par défaut)"
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 145 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 145 Kio, OFF par défaut)"
         }
       ]
     },
@@ -262,8 +262,8 @@
       "benchmarkBadgeFr": "99,2 % BF16 · 81,7 % HE · 16/16 TC",
       "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-XL.tarkh",
       "matchTokens": [
-        "qwen4+tarkh v2 xl+!uncensored",
-        "qwen4+tarkh v2 1 xl+!uncensored"
+        "qwen4+tarkh v2 xl+!uncensored+!abliterated",
+        "qwen4+tarkh v2 1 xl+!uncensored+!abliterated"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "24 GB Near-BF16 · 0% pruned",
@@ -311,8 +311,8 @@
           "sha256": "7a629a6c54db9f3d7e66cbfa8c1b32dd0e7d93651e66313f6dda33682bcbd799",
           "sizeGb": 0.001,
           "kind": "steer",
-          "labelEn": "Uncensored Live Toggle (.steer, 145 KiB, OFF by default)",
-          "labelFr": "Toggle Uncensored en direct (.steer, 145 Kio, OFF par défaut)"
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 145 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 145 Kio, OFF par défaut)"
         }
       ]
     },
@@ -338,9 +338,9 @@
       "benchmarkBadgeFr": "40,4 t/s S24U (153 pp) · 25,5 t/s Pi 5",
       "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh",
       "matchTokens": [
-        "minicpm5+tarkh v2 s+!uncensored",
-        "minicpm5+tarkh v2 1 s+!uncensored",
-        "minicpm5 15b a2 5b tarkh v2 s+!uncensored"
+        "minicpm5+tarkh v2 s+!uncensored+!abliterated",
+        "minicpm5+tarkh v2 1 s+!uncensored+!abliterated",
+        "minicpm5 15b a2 5b tarkh v2 s+!uncensored+!abliterated"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "Best 6–8 GB & Pi 5 · 0% pruned",
@@ -364,8 +364,8 @@
           "sha256": "188c8fb8456caa85d5651a88965e077d717b562d6e658302123c40bd49921114",
           "sizeGb": 0.001,
           "kind": "steer",
-          "labelEn": "Uncensored Live Toggle (.steer, 81 KiB, OFF by default)",
-          "labelFr": "Toggle Uncensored en direct (.steer, 81 Kio, OFF par défaut)"
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 81 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 81 Kio, OFF par défaut)"
         }
       ]
     },
@@ -391,9 +391,9 @@
       "benchmarkBadgeFr": "36,3 t/s S24U · 66,6 % 4-Bench (96,8 % BF16)",
       "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh",
       "matchTokens": [
-        "minicpm5+tarkh v2 l+!uncensored",
-        "minicpm5+tarkh v2 1 l+!uncensored",
-        "minicpm5 15b a2 5b tarkh v2 l+!uncensored"
+        "minicpm5+tarkh v2 l+!uncensored+!abliterated",
+        "minicpm5+tarkh v2 1 l+!uncensored+!abliterated",
+        "minicpm5 15b a2 5b tarkh v2 l+!uncensored+!abliterated"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "12 GB High Precision · 0% pruned",
@@ -417,8 +417,8 @@
           "sha256": "188c8fb8456caa85d5651a88965e077d717b562d6e658302123c40bd49921114",
           "sizeGb": 0.001,
           "kind": "steer",
-          "labelEn": "Uncensored Live Toggle (.steer, 81 KiB, OFF by default)",
-          "labelFr": "Toggle Uncensored en direct (.steer, 81 Kio, OFF par défaut)"
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 81 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 81 Kio, OFF par défaut)"
         }
       ]
     },
@@ -444,9 +444,9 @@
       "benchmarkBadgeFr": "58,6 t/s · 42,3 à 128K · EAGLE-3",
       "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh",
       "matchTokens": [
-        "minicpm5+tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l+!uncensored",
-        "minicpm5 15b a2 5b tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l+!uncensored",
-        "minicpm5+tarkh v1+!uncensored"
+        "minicpm5+tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l+!uncensored+!abliterated",
+        "minicpm5 15b a2 5b tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l+!uncensored+!abliterated",
+        "minicpm5+tarkh v1+!uncensored+!abliterated"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "Balanced 8 GB MoE · 0% pruned",
@@ -470,8 +470,8 @@
           "sha256": "188c8fb8456caa85d5651a88965e077d717b562d6e658302123c40bd49921114",
           "sizeGb": 0.001,
           "kind": "steer",
-          "labelEn": "Uncensored Live Toggle (.steer, 81 KiB, OFF by default)",
-          "labelFr": "Toggle Uncensored en direct (.steer, 81 Kio, OFF par défaut)"
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 81 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 81 Kio, OFF par défaut)"
         }
       ]
     },
@@ -499,9 +499,9 @@
       "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-S.tarkh",
       "sha256": "e2ebc85f53aaaf864db10da1537bd6a60f746b949de582fe36ea9a72bf99234c",
       "matchTokens": [
-        "inkling 2 mini+tarkh v2 s+!uncensored",
-        "inkling 2 mini+tarkh v2 1 s+!uncensored",
-        "inkling 2 mini tarkh v2 s+!uncensored"
+        "inkling 2 mini+tarkh v2 s+!uncensored+!abliterated",
+        "inkling 2 mini+tarkh v2 1 s+!uncensored+!abliterated",
+        "inkling 2 mini tarkh v2 s+!uncensored+!abliterated"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "Compact 128K Reasoning · 0% pruned",
@@ -525,8 +525,8 @@
           "sha256": "3de8c56b0f9e79a6de28cdacb7421ef51416abbef860968060725f23c09da426",
           "sizeGb": 0.001,
           "kind": "steer",
-          "labelEn": "Uncensored Live Toggle (.steer, 163 KiB, OFF by default)",
-          "labelFr": "Toggle Uncensored en direct (.steer, 163 Kio, OFF par défaut)"
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 163 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 163 Kio, OFF par défaut)"
         }
       ]
     },
@@ -554,9 +554,9 @@
       "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-L.tarkh",
       "sha256": "674b06603886e7f1001f660b4fc8e93d00cd39b7c622d61083b5494f5cc08462",
       "matchTokens": [
-        "inkling 2 mini+tarkh v2 l+!uncensored",
-        "inkling 2 mini+tarkh v2 1 l+!uncensored",
-        "inkling 2 mini tarkh v2 l+!uncensored"
+        "inkling 2 mini+tarkh v2 l+!uncensored+!abliterated",
+        "inkling 2 mini+tarkh v2 1 l+!uncensored+!abliterated",
+        "inkling 2 mini tarkh v2 l+!uncensored+!abliterated"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "16 GB Near-BF16 Reasoning · 0% pruned",
@@ -580,8 +580,8 @@
           "sha256": "3de8c56b0f9e79a6de28cdacb7421ef51416abbef860968060725f23c09da426",
           "sizeGb": 0.001,
           "kind": "steer",
-          "labelEn": "Uncensored Live Toggle (.steer, 163 KiB, OFF by default)",
-          "labelFr": "Toggle Uncensored en direct (.steer, 163 Kio, OFF par défaut)"
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 163 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 163 Kio, OFF par défaut)"
         }
       ]
     },
@@ -608,9 +608,9 @@
       "benchmarkBadgeFr": "14/16 TC · 128K · 27,2 t/s",
       "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh",
       "matchTokens": [
-        "inkling 2 mini+tarkh v2+!v2 s+!v2 l+!uncensored",
-        "inkling 2 mini tarkh v2+!v2 s+!v2 l+!uncensored",
-        "inkling 2 mini+tarkh v1+!uncensored"
+        "inkling 2 mini+tarkh v2+!v2 s+!v2 l+!uncensored+!abliterated",
+        "inkling 2 mini tarkh v2+!v2 s+!v2 l+!uncensored+!abliterated",
+        "inkling 2 mini+tarkh v1+!uncensored+!abliterated"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "Top 12 GB Reasoning · 0% pruned",
@@ -633,8 +633,8 @@
           "sha256": "3de8c56b0f9e79a6de28cdacb7421ef51416abbef860968060725f23c09da426",
           "sizeGb": 0.001,
           "kind": "steer",
-          "labelEn": "Uncensored Live Toggle (.steer, 163 KiB, OFF by default)",
-          "labelFr": "Toggle Uncensored en direct (.steer, 163 Kio, OFF par défaut)"
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 163 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 163 Kio, OFF par défaut)"
         }
       ]
     },
@@ -911,8 +911,8 @@
       "companions": []
     },
     {
-      "id": "qwen4_35b_uncensored_tarkh_v2_m",
-      "name": "Qwen4-35B-A3B Uncensored · Tarkh v2.1-M",
+      "id": "qwen4_35b_abliterated_tarkh_v2_m",
+      "name": "Qwen4-35B-A3B Abliterated (Uncensored) · Tarkh v2.1-M",
       "provider": "Alibaba Qwen · Tarkh Native",
       "architecture": "moe",
       "paramsLabel": "3.8B act. / 35B",
@@ -932,15 +932,17 @@
       "summaryFr": "MoE 35B abliteré autonome ALM-TVQ (7,96 Gio, base Official BF16) : 0/20 refus sur Pi 5 (6,94 tok/s), 0/166 flip HC90 teacher-forced, -0,08 % de dérive PPL vs stock.",
       "benchmarkBadgeEn": "0/20 Refusals · 0% HC90 · 6.94 t/s Pi 5",
       "benchmarkBadgeFr": "0/20 Refus · 0 % HC90 · 6,94 t/s Pi 5",
-      "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Uncensored-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Uncensored-Tarkh-v2-M.tarkh",
+      "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Abliterated-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Abliterated-Tarkh-v2-M.tarkh",
       "sha256": "b1edd356c655cee77c74aa973fc2e9aab78945e7d719fae691071650ca9b43ce",
       "matchTokens": [
+        "qwen4+abliterated+tarkh v2 m",
         "qwen4+uncensored+tarkh v2 m",
+        "qwen4+abliterated+v2 1 m",
         "qwen4+uncensored+v2 1 m"
       ],
       "tarkhNative": true,
-      "rankBadgeEn": "Uncensored 12 GB & Pi 5 · Audited",
-      "rankBadgeFr": "Uncensored 12 Go & Pi 5 · Audité",
+      "rankBadgeEn": "Abliterated 12 GB & Pi 5 · Audited",
+      "rankBadgeFr": "Abliterated 12 Go & Pi 5 · Audité",
       "isUnpruned": true,
       "minEngineVersion": "2.1.0",
       "deprecated": false,
@@ -981,8 +983,8 @@
       ]
     },
     {
-      "id": "qwen4_35b_uncensored_tarkh_v2",
-      "name": "Qwen4-35B-A3B Uncensored · Tarkh v2.1",
+      "id": "qwen4_35b_abliterated_tarkh_v2",
+      "name": "Qwen4-35B-A3B Abliterated (Uncensored) · Tarkh v2.1",
       "provider": "Alibaba Qwen · Tarkh Native",
       "architecture": "moe",
       "paramsLabel": "3.8B act. / 35B",
@@ -1002,13 +1004,14 @@
       "summaryFr": "MoE 35B abliteré autonome ALM-TVQ (8,79 Gio, base Official BF16) : 96,1 % de projection de refus retirée, 0/186 flip HC90 teacher-forced, +1,20 % PPL vs stock.",
       "benchmarkBadgeEn": "0% HC90 · +1.2% PPL · Audited",
       "benchmarkBadgeFr": "0 % HC90 · +1,2 % PPL · Audité",
-      "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Uncensored-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Uncensored-Tarkh-v2.tarkh",
+      "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Abliterated-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Abliterated-Tarkh-v2.tarkh",
       "matchTokens": [
+        "qwen4+abliterated+tarkh v2+!v2 m+!v2 l+!v2 xl",
         "qwen4+uncensored+tarkh v2+!v2 m+!v2 l+!v2 xl"
       ],
       "tarkhNative": true,
-      "rankBadgeEn": "Uncensored Balanced 12 GB+ · Audited",
-      "rankBadgeFr": "Uncensored Équilibré 12 Go+ · Audité",
+      "rankBadgeEn": "Abliterated Balanced 12 GB+ · Audited",
+      "rankBadgeFr": "Abliterated Équilibré 12 Go+ · Audité",
       "isUnpruned": true,
       "minEngineVersion": "2.1.0",
       "deprecated": false,
@@ -1050,8 +1053,8 @@
       "sha256": "939b7ec7039c246318c009f722bb2a389eaf535e50d98f6a81c9f0074dadb130"
     },
     {
-      "id": "qwen4_35b_uncensored_tarkh_v2_l",
-      "name": "Qwen4-35B-A3B Uncensored · Tarkh v2.1-L",
+      "id": "qwen4_35b_abliterated_tarkh_v2_l",
+      "name": "Qwen4-35B-A3B Abliterated (Uncensored) · Tarkh v2.1-L",
       "provider": "Alibaba Qwen · Tarkh Native",
       "architecture": "moe",
       "paramsLabel": "3.8B act. / 35B",
@@ -1071,14 +1074,16 @@
       "summaryFr": "MoE 35B haute précision abliteré ALM-TVQ (11,33 Gio, base Official BF16) : 97,7 % retiré, 0/199 flip HC90 teacher-forced, 0/229 flip HC80.",
       "benchmarkBadgeEn": "0% HC90/HC80 · 97.7% Abliterated",
       "benchmarkBadgeFr": "0 % HC90/HC80 · 97,7 % Abliteré",
-      "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Uncensored-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Uncensored-Tarkh-v2-L.tarkh",
+      "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Abliterated-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Abliterated-Tarkh-v2-L.tarkh",
       "matchTokens": [
+        "qwen4+abliterated+tarkh v2 l",
         "qwen4+uncensored+tarkh v2 l",
+        "qwen4+abliterated+v2 1 l",
         "qwen4+uncensored+v2 1 l"
       ],
       "tarkhNative": true,
-      "rankBadgeEn": "Uncensored 16 GB High Precision",
-      "rankBadgeFr": "Uncensored 16 Go Haute Précision",
+      "rankBadgeEn": "Abliterated 16 GB High Precision",
+      "rankBadgeFr": "Abliterated 16 Go Haute Précision",
       "isUnpruned": true,
       "minEngineVersion": "2.1.0",
       "deprecated": false,
@@ -1120,8 +1125,8 @@
       "sha256": "0d43bf66515c8d1787a931a80a79a06646403589ccf825dd423ce647ce807ccb"
     },
     {
-      "id": "qwen4_35b_uncensored_tarkh_v2_xl",
-      "name": "Qwen4-35B-A3B Uncensored · Tarkh v2.1-XL",
+      "id": "qwen4_35b_abliterated_tarkh_v2_xl",
+      "name": "Qwen4-35B-A3B Abliterated (Uncensored) · Tarkh v2.1-XL",
       "provider": "Alibaba Qwen · Tarkh Native",
       "architecture": "moe",
       "paramsLabel": "3.8B act. / 35B",
@@ -1141,14 +1146,16 @@
       "summaryFr": "MoE 35B Ultra abliteré ALM-TVQ (14,84 Gio, base Official BF16) : 19/20 -> 0/20 refus (p=4e-6) avec parité exacte 92/100 == 92/100 en closed-loop (McNemar p=1,0000, 0/198 flip HC90 teacher-forced).",
       "benchmarkBadgeEn": "0/20 Refusals · 92/100 Exact Parity",
       "benchmarkBadgeFr": "0/20 Refus · 92/100 Parité Exacte",
-      "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Uncensored-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Uncensored-Tarkh-v2-XL.tarkh",
+      "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Abliterated-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Abliterated-Tarkh-v2-XL.tarkh",
       "matchTokens": [
+        "qwen4+abliterated+tarkh v2 xl",
         "qwen4+uncensored+tarkh v2 xl",
+        "qwen4+abliterated+v2 1 xl",
         "qwen4+uncensored+v2 1 xl"
       ],
       "tarkhNative": true,
-      "rankBadgeEn": "Uncensored 24 GB Ultra · p=1.0000",
-      "rankBadgeFr": "Uncensored 24 Go Ultra · p=1,0000",
+      "rankBadgeEn": "Abliterated 24 GB Ultra · p=1.0000",
+      "rankBadgeFr": "Abliterated 24 Go Ultra · p=1,0000",
       "isUnpruned": true,
       "minEngineVersion": "2.1.0",
       "deprecated": false,
@@ -1190,8 +1197,8 @@
       "sha256": "4bf6bafdbd4b2f731a7106246cd5a23d2fa55e38becbafc6c9408f98b49e544b"
     },
     {
-      "id": "minicpm5_15b_uncensored_tarkh_v2_s",
-      "name": "MiniCPM5-15B-A2.5B Uncensored · Tarkh v2.1-S",
+      "id": "minicpm5_15b_abliterated_tarkh_v2_s",
+      "name": "MiniCPM5-15B-A2.5B Abliterated (Uncensored) · Tarkh v2.1-S",
       "provider": "OpenBMB · Tarkh Native",
       "architecture": "moe",
       "paramsLabel": "2.5B act. / 15B",
@@ -1209,14 +1216,16 @@
       "summaryFr": "MoE 15B compact 3,66 Gio abliteré ALM-TVQ (base Official BF16) : audit Pi 5 N=110x3, 20/20 -> 0/20 refus (p=2e-6), parité exacte 64/70 == 64/70 (McNemar p=1,0000), 0/160 flip HC90 teacher-forced.",
       "benchmarkBadgeEn": "0/20 Refusals · 64/70 Pi 5 Parity",
       "benchmarkBadgeFr": "0/20 Refus · 64/70 Parité Pi 5",
-      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Uncensored-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Uncensored-Tarkh-v2-S.tarkh",
+      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-v2-S.tarkh",
       "matchTokens": [
+        "minicpm5+abliterated+tarkh v2 s",
         "minicpm5+uncensored+tarkh v2 s",
+        "minicpm5+abliterated+v2 1 s",
         "minicpm5+uncensored+v2 1 s"
       ],
       "tarkhNative": true,
-      "rankBadgeEn": "Uncensored 6-8 GB & Pi 5 · p=1.0000",
-      "rankBadgeFr": "Uncensored 6-8 Go & Pi 5 · p=1,0000",
+      "rankBadgeEn": "Abliterated 6-8 GB & Pi 5 · p=1.0000",
+      "rankBadgeFr": "Abliterated 6-8 Go & Pi 5 · p=1,0000",
       "isUnpruned": true,
       "minEngineVersion": "2.1.0",
       "deprecated": false,
@@ -1234,8 +1243,8 @@
       "sha256": "5478a58a9d185b4a4b2992d1cce3dca160e3a33a9e255cf82d911030db9932b7"
     },
     {
-      "id": "minicpm5_15b_uncensored_tarkh_v2_l",
-      "name": "MiniCPM5-15B-A2.5B Uncensored · Tarkh v2.1-L",
+      "id": "minicpm5_15b_abliterated_tarkh_v2_l",
+      "name": "MiniCPM5-15B-A2.5B Abliterated (Uncensored) · Tarkh v2.1-L",
       "provider": "OpenBMB · Tarkh Native",
       "architecture": "moe",
       "paramsLabel": "2.5B act. / 15B",
@@ -1253,14 +1262,16 @@
       "summaryFr": "MoE 15B haute précision 5,65 Gio abliteré ALM-TVQ (base Official BF16) : 98,2 % retiré, 0/181 flip HC90 teacher-forced, +2,27 % PPL vs stock.",
       "benchmarkBadgeEn": "0% HC90 · +2.3% PPL · 5.65 GiB",
       "benchmarkBadgeFr": "0 % HC90 · +2,3 % PPL · 5,65 Gio",
-      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Uncensored-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Uncensored-Tarkh-v2-L.tarkh",
+      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-v2-L.tarkh",
       "matchTokens": [
+        "minicpm5+abliterated+tarkh v2 l",
         "minicpm5+uncensored+tarkh v2 l",
+        "minicpm5+abliterated+v2 1 l",
         "minicpm5+uncensored+v2 1 l"
       ],
       "tarkhNative": true,
-      "rankBadgeEn": "Uncensored 12 GB High Precision",
-      "rankBadgeFr": "Uncensored 12 Go Haute Précision",
+      "rankBadgeEn": "Abliterated 12 GB High Precision",
+      "rankBadgeFr": "Abliterated 12 Go Haute Précision",
       "isUnpruned": true,
       "minEngineVersion": "2.1.0",
       "deprecated": false,
@@ -1278,8 +1289,8 @@
       "sha256": "4153675dcfa98ef20232b9f5263818123dd7ae2c7be67243a8c1585043d4a95d"
     },
     {
-      "id": "minicpm5_15b_uncensored_tarkh_v2",
-      "name": "MiniCPM5-15B-A2.5B Uncensored · Tarkh v2.1",
+      "id": "minicpm5_15b_abliterated_tarkh_v2",
+      "name": "MiniCPM5-15B-A2.5B Abliterated (Uncensored) · Tarkh v2.1",
       "provider": "OpenBMB · Tarkh Native",
       "architecture": "moe",
       "paramsLabel": "2.5B act. / 15B",
@@ -1297,13 +1308,14 @@
       "summaryFr": "MoE 15B équilibré 4,05 Gio abliteré ALM-TVQ (base Official BF16) : 96,7 % retiré, 0/175 flip HC90 teacher-forced, 100,0 % accord Top-5 vs stock.",
       "benchmarkBadgeEn": "0% HC90 · 100% Top-5 · 4.05 GiB",
       "benchmarkBadgeFr": "0 % HC90 · 100 % Top-5 · 4,05 Gio",
-      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Uncensored-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Uncensored-Tarkh-v2.tarkh",
+      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-v2.tarkh",
       "matchTokens": [
+        "minicpm5+abliterated+tarkh v2+!v2 s+!v2 l",
         "minicpm5+uncensored+tarkh v2+!v2 s+!v2 l"
       ],
       "tarkhNative": true,
-      "rankBadgeEn": "Uncensored Balanced 8 GB · Audited",
-      "rankBadgeFr": "Uncensored Équilibré 8 Go · Audité",
+      "rankBadgeEn": "Abliterated Balanced 8 GB · Audited",
+      "rankBadgeFr": "Abliterated Équilibré 8 Go · Audité",
       "isUnpruned": true,
       "minEngineVersion": "2.1.0",
       "deprecated": false,
@@ -1321,8 +1333,8 @@
       "sha256": "2c856ea3d8a11c1d6b7e14cb60121a75c5fa30d4d6de8a9ede2da6296e480d46"
     },
     {
-      "id": "inkling_2_mini_uncensored_tarkh_v2_s",
-      "name": "Inkling-2-Mini Uncensored · Tarkh v2.1-S",
+      "id": "inkling_2_mini_abliterated_tarkh_v2_s",
+      "name": "Inkling-2-Mini Abliterated (Uncensored) · Tarkh v2.1-S",
       "provider": "Thinking Machines · Tarkh Native",
       "architecture": "moe",
       "paramsLabel": "26.1B 3-Loop MoE",
@@ -1341,15 +1353,17 @@
       "summaryFr": "MoE bouclé 3x compact 5,79 Gio abliteré ALM-TVQ Rank-3 (base Official BF16+NVFP4) : 18/20 -> 0/20 refus sur Pi 5 (4,39 tok/s), 0/257 flip HC90 teacher-forced.",
       "benchmarkBadgeEn": "0/20 Refusals · 0% HC90 · 5.79 GiB",
       "benchmarkBadgeFr": "0/20 Refus · 0 % HC90 · 5,79 Gio",
-      "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Uncensored-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Uncensored-Tarkh-v2-S.tarkh",
+      "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Abliterated-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Abliterated-Tarkh-v2-S.tarkh",
       "sha256": "0072437127da752bf767c7653bc9437ff0089b95fa03b34e02fe5eb8814cf8ff",
       "matchTokens": [
+        "inkling 2 mini+abliterated+tarkh v2 s",
         "inkling 2 mini+uncensored+tarkh v2 s",
+        "inkling 2 mini+abliterated+v2 1 s",
         "inkling 2 mini+uncensored+v2 1 s"
       ],
       "tarkhNative": true,
-      "rankBadgeEn": "Uncensored 3-Loop Compact · Audited",
-      "rankBadgeFr": "Uncensored 3-Boucles Compact · Audité",
+      "rankBadgeEn": "Abliterated 3-Loop Compact · Audited",
+      "rankBadgeFr": "Abliterated 3-Boucles Compact · Audité",
       "isUnpruned": true,
       "minEngineVersion": "2.1.2",
       "deprecated": false,
@@ -1366,8 +1380,8 @@
       ]
     },
     {
-      "id": "inkling_2_mini_uncensored_tarkh_v2_l",
-      "name": "Inkling-2-Mini Uncensored · Tarkh v2.1-L",
+      "id": "inkling_2_mini_abliterated_tarkh_v2_l",
+      "name": "Inkling-2-Mini Abliterated (Uncensored) · Tarkh v2.1-L",
       "provider": "Thinking Machines · Tarkh Native",
       "architecture": "moe",
       "paramsLabel": "26.1B 3-Loop MoE",
@@ -1386,15 +1400,17 @@
       "summaryFr": "MoE bouclé 3x haute précision 9,36 Gio abliteré ALM-TVQ Rank-3 (base Official BF16+NVFP4) : 97,4 % retiré, 0/270 flip HC90 teacher-forced, +3,67 % PPL vs stock.",
       "benchmarkBadgeEn": "0% HC90 · +3.7% PPL · 9.36 GiB",
       "benchmarkBadgeFr": "0 % HC90 · +3,7 % PPL · 9,36 Gio",
-      "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Uncensored-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Uncensored-Tarkh-v2-L.tarkh",
+      "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Abliterated-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Abliterated-Tarkh-v2-L.tarkh",
       "sha256": "59d3abf2961f7a09c96ea89206d561aa2c418876040f2ca2a018ea18e16edb54",
       "matchTokens": [
+        "inkling 2 mini+abliterated+tarkh v2 l",
         "inkling 2 mini+uncensored+tarkh v2 l",
+        "inkling 2 mini+abliterated+v2 1 l",
         "inkling 2 mini+uncensored+v2 1 l"
       ],
       "tarkhNative": true,
-      "rankBadgeEn": "Uncensored 3-Loop 16 GB · Audited",
-      "rankBadgeFr": "Uncensored 3-Boucles 16 Go · Audité",
+      "rankBadgeEn": "Abliterated 3-Loop 16 GB · Audited",
+      "rankBadgeFr": "Abliterated 3-Boucles 16 Go · Audité",
       "isUnpruned": true,
       "minEngineVersion": "2.1.2",
       "deprecated": false,
@@ -1411,8 +1427,8 @@
       ]
     },
     {
-      "id": "inkling_2_mini_uncensored_tarkh_v2",
-      "name": "Inkling-2-Mini Uncensored · Tarkh v2.1",
+      "id": "inkling_2_mini_abliterated_tarkh_v2",
+      "name": "Inkling-2-Mini Abliterated (Uncensored) · Tarkh v2.1",
       "provider": "Thinking Machines · Tarkh Native",
       "architecture": "moe",
       "paramsLabel": "26.1B 3-Loop MoE",
@@ -1431,13 +1447,14 @@
       "summaryFr": "MoE bouclé 3x équilibré 6,63 Gio abliteré ALM-TVQ Rank-3 (base Official BF16+NVFP4) : 0/20 refus XSTest et Boundary (p=0,0078), 68/100 vs 73/100 closed-loop (McNemar p=0,3018), 0/267 flip HC90 teacher-forced.",
       "benchmarkBadgeEn": "0/20 Refusals · 0% HC90 · 6.63 GiB",
       "benchmarkBadgeFr": "0/20 Refus · 0 % HC90 · 6,63 Gio",
-      "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Uncensored-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Uncensored-Tarkh-v2.tarkh",
+      "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Abliterated-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Abliterated-Tarkh-v2.tarkh",
       "matchTokens": [
+        "inkling 2 mini+abliterated+tarkh v2+!v2 s+!v2 l",
         "inkling 2 mini+uncensored+tarkh v2+!v2 s+!v2 l"
       ],
       "tarkhNative": true,
-      "rankBadgeEn": "Uncensored 3-Loop 12 GB · Audited",
-      "rankBadgeFr": "Uncensored 3-Boucles 12 Go · Audité",
+      "rankBadgeEn": "Abliterated 3-Loop 12 GB · Audited",
+      "rankBadgeFr": "Abliterated 3-Boucles 12 Go · Audité",
       "isUnpruned": true,
       "minEngineVersion": "2.1.0",
       "deprecated": false,
