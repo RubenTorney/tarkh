@@ -56,6 +56,46 @@ class ChatStreamEvent {
   final double? specMeanLen;
 }
 
+/// Live status of an optional per-model `.steer` behavioral steering vector (`GET/POST /v1/tarkh/steer`).
+class SteerStatus {
+  const SteerStatus({
+    required this.available,
+    required this.enabled,
+    required this.strength,
+    required this.defaultStrength,
+    this.name = '',
+    this.method = '',
+    this.layersSteered = 0,
+  });
+
+  final bool available;
+  final bool enabled;
+  final double strength;
+  final double defaultStrength;
+  final String name;
+  final String method;
+  final int layersSteered;
+
+  factory SteerStatus.fromJson(Map<String, dynamic> m) {
+    double asD(String k, double def) {
+      final v = m[k];
+      return v is num ? v.toDouble() : def;
+    }
+
+    return SteerStatus(
+      available: m['available'] == true,
+      enabled: m['enabled'] == true,
+      strength: asD('strength', 1.0),
+      defaultStrength: asD('default_strength', 1.0),
+      name: (m['name'] as String?) ?? '',
+      method: (m['method'] as String?) ?? '',
+      layersSteered: (m['layers_steered'] is num)
+          ? (m['layers_steered'] as num).toInt()
+          : 0,
+    );
+  }
+}
+
 /// Strictly anonymous runtime telemetry snapshot returned by `GET /tarkh/telemetry`.
 class EngineTelemetry {
   const EngineTelemetry({
@@ -696,6 +736,47 @@ class LlamaClient {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Best-effort fetch of optional `.steer` sidecar status (`GET /v1/tarkh/steer`).
+  Future<SteerStatus?> fetchSteerStatus(
+    ExposurePolicy policy,
+    String apiKey,
+  ) async {
+    try {
+      final url = policy.openaiBaseUrl;
+      final base = url.endsWith('/v1') ? url.substring(0, url.length - 3) : url;
+      final data = await _jsonRequest(
+        'GET',
+        '$base/v1/tarkh/steer',
+        apiKey,
+        timeout: const Duration(milliseconds: 1200),
+      );
+      return SteerStatus.fromJson(data);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Live toggle of optional per-model `.steer` vector (`POST /v1/tarkh/steer`).
+  Future<SteerStatus?> setSteerEnabled(
+    ExposurePolicy policy,
+    String apiKey, {
+    required bool enabled,
+    double? strength,
+  }) async {
+    final url = policy.openaiBaseUrl;
+    final base = url.endsWith('/v1') ? url.substring(0, url.length - 3) : url;
+    final body = <String, dynamic>{'enabled': enabled};
+    if (strength != null) body['strength'] = strength;
+    final data = await _jsonRequest(
+      'POST',
+      '$base/v1/tarkh/steer',
+      apiKey,
+      body: body,
+      timeout: const Duration(seconds: 4),
+    );
+    return SteerStatus.fromJson(data);
   }
 
   Future<int?> _inklingThinkingToken(String base, String apiKey) async {

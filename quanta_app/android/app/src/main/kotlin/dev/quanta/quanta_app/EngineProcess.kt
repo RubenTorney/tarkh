@@ -693,6 +693,22 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     ),
                 )
         } else null
+        val steerCandidate = companionDirs
+            .asSequence()
+            .flatMap { it.listFiles().orEmpty().asSequence() }
+            .filter {
+                it.isFile &&
+                    it.name.endsWith(".steer", ignoreCase = true) &&
+                    it.length() in 64L..(16L * 1024L * 1024L)
+            }
+            .firstOrNull { f ->
+                val fStem = f.nameWithoutExtension.lowercase()
+                val mStem = model.file.nameWithoutExtension.lowercase()
+                fStem == mStem ||
+                    fStem == "$mStem.uncensored" ||
+                    fStem == "model" ||
+                    (f.parentFile == model.file.parentFile && familyKey.isNotEmpty() && f.name.lowercase().contains(familyKey))
+            }
         val rawQuantaThreads = if (threads <= 0) fastCount else rawDecodeThreads
         val quantaThreads = if (hasFastCoolEco) {
             ecoThreads
@@ -731,6 +747,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 }
                 if (effectiveRamReserveMib > 0) {
                     addAll(listOf("--ram-reserve-mib", effectiveRamReserveMib.toString()))
+                }
+                if (steerCandidate != null) {
+                    addAll(listOf("--steer", steerCandidate.path))
                 }
                 val fitsForSpec = effectiveRamReserveMib == 0 ||
                     activeModelBytes <= (effectiveRamReserveMib.toLong() * 1024L * 1024L * 3L) / 2L

@@ -19,6 +19,7 @@
 #include "sam_drafter.hpp"
 #include "tarkh_cli.hpp"
 #include "tarkh_device_profile.hpp"
+#include "tarkh_steer_extract.hpp"
 #include "tarkh_telemetry.hpp"
 
 #include <chrono>
@@ -905,6 +906,16 @@ int main(int argc, char ** argv) {
     bool kv_hot_tokens_set = false;
     bool lookup_max_t_set = false;
     bool verify_tarkh = false;
+    std::string steer_path;
+    bool steer_enable = false;
+    float steer_strength = 1.0f;
+    bool steer_strength_set = false;
+    std::string extract_steer_out;
+    std::string extract_steer_report;
+    double extract_target_kl = 0.08;
+    std::string dump_logits_path;
+    std::string compare_logits_path;
+    std::string kl_report_path;
     bool log_progress = false;
     int log_progress_ms = 1000;
     qc::EngineOptions opts;
@@ -959,6 +970,20 @@ int main(int argc, char ** argv) {
             kv_hot_tokens_set = true;
         }
         else if (a == "--verify") verify_tarkh = true;
+        else if (a == "--verify-tarkh") verify_tarkh = true;
+        else if (a == "--steer" && i + 1 < argc) steer_path = argv[++i];
+        else if (a == "--uncensored") steer_enable = true;
+        else if (a == "--steer-strength" && i + 1 < argc) {
+            steer_strength = static_cast<float>(std::atof(argv[++i]));
+            steer_strength_set = true;
+            if (steer_strength > 0.0f) steer_enable = true;
+        }
+        else if (a == "--extract-steer" && i + 1 < argc) extract_steer_out = argv[++i];
+        else if (a == "--extract-steer-report" && i + 1 < argc) extract_steer_report = argv[++i];
+        else if (a == "--extract-target-kl" && i + 1 < argc) extract_target_kl = std::atof(argv[++i]);
+        else if (a == "--dump-logits" && i + 1 < argc) dump_logits_path = argv[++i];
+        else if (a == "--compare-logits" && i + 1 < argc) compare_logits_path = argv[++i];
+        else if (a == "--kl-report" && i + 1 < argc) kl_report_path = argv[++i];
         else if (a == "--kv-cold-q4") opts.kv_cold_q4 = true;
         else if (a == "--kv-k8v4") opts.kv_k8v4 = true;
         else if (a == "--kv-k4v4") { opts.kv_k4v4 = true; opts.kv_k8v4 = true; }
@@ -1305,6 +1330,28 @@ int main(int argc, char ** argv) {
     auto apply_cli_pool_threads = [&](qc::ThreadPool & p) {
         if (cli_mode && !threads_set && active_threads_req > 0 && active_threads_req < p.max_threads()) {
             p.set_active_threads(active_threads_req);
+        }
+    };
+
+    qc::TarkhSteerRuntime steer_rt;
+    auto setup_steer_for = [&](auto & target_eng, const std::string & mpath, int hidden_size) {
+        std::string sp = steer_path;
+        bool explicit_sp = !sp.empty();
+        if (sp.empty()) sp = qc::TarkhSteerRuntime::discover_sidecar(mpath);
+        if (sp.empty()) return;
+        try {
+            steer_rt.load(sp, hidden_size, /*verify_sha256=*/true);
+            if (steer_strength_set) steer_rt.set_strength(steer_strength);
+            steer_rt.set_enabled(steer_enable);
+            target_eng.set_steer(&steer_rt);
+            const auto si = steer_rt.info();
+            std::fprintf(stderr,
+                "[tarkh-steer] loaded %s (%s, %d/%d layers, H=%d, state=%s, strength=%.2f)\n",
+                si.path.c_str(), si.name.c_str(), si.layers_steered, si.num_layers, si.hidden_size,
+                si.enabled ? "ON (opt-in)" : "OFF (standby)", static_cast<double>(si.strength));
+        } catch (const std::exception & ex) {
+            if (explicit_sp) throw;
+            std::fprintf(stderr, "[tarkh-steer] WARNING: ignoring sidecar %s: %s\n", sp.c_str(), ex.what());
         }
     };
 
@@ -1719,6 +1766,18 @@ int main(int argc, char ** argv) {
                 kv_tel.kv_spill_enabled = eng.paged_kv_enabled() || eng.mflash_kv_enabled();
                 kv_tel.kv_spill_dir = eng.mflash_kv_enabled() ? eng.mflash_kv_store().active_spill_dir() : opts.kv_spill_dir;
                 kv_tel.kv_hot_tokens = eng.mflash_kv_enabled() ? eng.mflash_kv_store().hot_tokens() : opts.kv_ram_hot_tokens;
+                setup_steer_for(eng, tarkh_path, eng.config().n_embd);
+                if (!extract_steer_out.empty()) {
+                    return qc::run_native_steer_extract(
+                        eng, eng.tokenizer(), "qwen4_moe",
+                        eng.config().n_layer, eng.config().n_embd, eng.config().n_vocab,
+                        extract_steer_out, extract_steer_report, extract_target_kl);
+                }
+                if (!dump_logits_path.empty() || !compare_logits_path.empty()) {
+                    return qc::run_native_kl_audit(
+                        eng, eng.tokenizer(), eng.config().n_vocab,
+                        dump_logits_path, compare_logits_path, kl_report_path);
+                }
 
                 if (cli_mode) {
                     if (!eng.has_tokenizer()) {
@@ -1745,6 +1804,7 @@ int main(int argc, char ** argv) {
                         srv_vision.loaded() ? &srv_vision : nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel, kv_cache_dir);
                     server.set_spec_auto(spec_auto_attached);
+                    server.set_steer_runtime(&steer_rt);
                     server.set_live_progress(log_progress, log_progress_ms);
                     return server.run(host, port);
                 }
@@ -2716,6 +2776,7 @@ int main(int argc, char ** argv) {
                 kv_tel.kv_spill_enabled = nb.paged_kv_enabled() || nb.mflash_kv_enabled();
                 kv_tel.kv_spill_dir = nb.mflash_kv_enabled() ? nb.mflash_kv_store().active_spill_dir() : opts.kv_spill_dir;
                 kv_tel.kv_hot_tokens = nb.mflash_kv_enabled() ? nb.mflash_kv_store().hot_tokens() : opts.kv_ram_hot_tokens;
+                setup_steer_for(nb, tarkh_path, nb.config().n_embd);
 
                 if (cli_mode) {
                     if (!nb.has_tokenizer()) {
@@ -2739,6 +2800,7 @@ int main(int argc, char ** argv) {
                         12, 0.14f, nb_e3.loaded() ? &nb_e3 : nullptr, nullptr, 3.0f, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
                     srv.set_spec_auto(spec_auto_attached);
+                    srv.set_steer_runtime(&steer_rt);
                     srv.set_live_progress(log_progress, log_progress_ms);
                     return srv.run(host, port);
                 }
@@ -3361,6 +3423,18 @@ int main(int argc, char ** argv) {
                 kv_tel.kv_spill_enabled = cpm.paged_kv_enabled() || cpm.mflash_kv_enabled();
                 kv_tel.kv_spill_dir = cpm.mflash_kv_enabled() ? cpm.mflash_kv_store().active_spill_dir() : mopts.kv_spill_dir;
                 kv_tel.kv_hot_tokens = cpm.mflash_kv_enabled() ? cpm.mflash_kv_store().hot_tokens() : mopts.kv_ram_hot_tokens;
+                setup_steer_for(cpm, tarkh_path, cpm.config().n_embd);
+                if (!extract_steer_out.empty()) {
+                    return qc::run_native_steer_extract(
+                        cpm, cpm.tokenizer(), "minicpm5_moe",
+                        cpm.config().n_layer, cpm.config().n_embd, cpm.config().vocab_size,
+                        extract_steer_out, extract_steer_report, extract_target_kl);
+                }
+                if (!dump_logits_path.empty() || !compare_logits_path.empty()) {
+                    return qc::run_native_kl_audit(
+                        cpm, cpm.tokenizer(), cpm.config().vocab_size,
+                        dump_logits_path, compare_logits_path, kl_report_path);
+                }
 
                 if (cli_mode) {
                     if (!cpm.has_tokenizer()) {
@@ -3394,6 +3468,7 @@ int main(int argc, char ** argv) {
                         cpm_dspark.loaded() ? &cpm_dspark : nullptr, 3.0f, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel, kv_cache_dir);
                     server.set_spec_auto(spec_auto_attached);
+                    server.set_steer_runtime(&steer_rt);
                     server.set_live_progress(log_progress, log_progress_ms);
                     return server.run(host, port);
                 }
@@ -4087,6 +4162,18 @@ int main(int argc, char ** argv) {
                         : (kv_tel.kv_spill_enabled ? opts.kv_ram_hot_tokens : eng.max_ctx());
                     kv_tel.kv_ram_mb = eng.kv_ram_bytes() / 1048576.0;
                 }
+                setup_steer_for(eng, tarkh_path, eng.config().n_embd);
+                if (!extract_steer_out.empty()) {
+                    return qc::run_native_steer_extract(
+                        eng, eng.tokenizer(), "inkling2_loop",
+                        eng.config().n_layer, eng.config().n_embd, eng.config().n_vocab,
+                        extract_steer_out, extract_steer_report, extract_target_kl);
+                }
+                if (!dump_logits_path.empty() || !compare_logits_path.empty()) {
+                    return qc::run_native_kl_audit(
+                        eng, eng.tokenizer(), eng.config().n_vocab,
+                        dump_logits_path, compare_logits_path, kl_report_path);
+                }
                 if (cli_mode) {
                     if (!eng.has_tokenizer()) {
                         std::fprintf(stderr, "[tarkh-inkling2] FATAL: --cli requires an embedded or sidecar tokenizer\n");
@@ -4110,6 +4197,7 @@ int main(int argc, char ** argv) {
                         selfspec_tau, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
                     server.set_spec_auto(spec_auto_attached);
+                    server.set_steer_runtime(&steer_rt);
                     server.set_live_progress(log_progress, log_progress_ms);
                     return server.run(host, port);
                 }
@@ -4477,13 +4565,69 @@ int main(int argc, char ** argv) {
 
             qc::tarkh::TarkhDenseEngine eng;
             eng.load(tarkh_path, eff_ctx, threads, verify_tarkh);
+            setup_steer_for(eng, tarkh_path, eng.config().hidden_size);
+            if (!extract_steer_out.empty()) {
+                return qc::run_native_steer_extract(
+                    eng, eng.tokenizer(), eng.config().model_type,
+                    eng.config().num_hidden_layers, eng.config().hidden_size, eng.config().vocab_size,
+                    extract_steer_out, extract_steer_report, extract_target_kl);
+            }
+            if (!dump_logits_path.empty() || !compare_logits_path.empty()) {
+                return qc::run_native_kl_audit(
+                    eng, eng.tokenizer(), eng.config().vocab_size,
+                    dump_logits_path, compare_logits_path, kl_report_path);
+            }
+
+            if (server_mode) {
+                if (port <= 0) port = 8080;
+                const std::string srv_key = resolve_server_api_key();
+                if (alias.empty()) {
+                    const size_t sl = tarkh_path.find_last_of('/');
+                    alias = (sl == std::string::npos) ? tarkh_path : tarkh_path.substr(sl + 1);
+                }
+                qc::KvTelemetryInfo kv_tel{};
+                kv_tel.max_safe_ram_ctx = eff_ctx;
+                kv_tel.kv_bytes_per_tok = static_cast<double>(qc::compute_kv_bytes_per_token(
+                    eng.config().num_hidden_layers, eng.config().num_key_value_heads, eng.config().head_dim,
+                    /*kv_k8v4=*/false, /*is_fp16=*/true));
+                kv_tel.kv_hot_tokens = eff_ctx;
+                std::printf("quanta_core server loaded %s (tarkh-dense %s, %.1f MiB) | threads=%d | ctx=%d | steer=%s\n",
+                            tarkh_path.c_str(), eng.config().model_type.c_str(),
+                            eng.file.file_size() / 1048576.0,
+                            eng.thread_pool() ? eng.thread_pool()->n_threads() : 1,
+                            eng.max_ctx(),
+                            steer_rt.loaded() ? (steer_rt.enabled() ? "ON" : "standby") : "none");
+                std::fflush(stdout);
+                qc::QuantaHttpServer<qc::tarkh::TarkhDenseEngine> server(
+                    eng, eng.tokenizer(), alias, eng.max_ctx(), srv_key,
+                    slot_save_path, nullptr, eng.thread_pool(), 0, spec_min_p,
+                    nullptr, opts.lookup_max_t, nullptr, draft_conf, false,
+                    12, 0.14f, nullptr, nullptr, 3.0f, nullptr,
+                    opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
+                server.set_spec_auto(false);
+                server.set_steer_runtime(&steer_rt);
+                server.set_live_progress(log_progress, log_progress_ms);
+                return server.run(host, port);
+            }
 
             std::string full_prompt = prompt_text.empty() ? "Hello" : prompt_text;
+            const int32_t eot_tok = eng.tok.find_token("<|eot_id|>");
+            const bool is_llama3_cli = (eng.tok.find_token("<|start_header_id|>") >= 0 &&
+                                        eng.tok.find_token("<|end_header_id|>") >= 0 &&
+                                        eot_tok >= 0);
             if (full_prompt.find("<|im_start|>") == std::string::npos &&
                 full_prompt.find("<|begin_of_text|>") == std::string::npos &&
-                mt.find("qwen") != std::string::npos) {
-                full_prompt = "<|im_start|>user\n" + full_prompt + "<|im_end|>\n<|im_start|>assistant\n";
-                full_prompt += cli_think ? "<think>\n" : "<think>\n\n</think>\n\n";
+                full_prompt.find("<|start_header_id|>") == std::string::npos) {
+                if (mt.find("qwen") != std::string::npos || eng.tok.find_token("<|im_start|>") >= 0) {
+                    full_prompt = "<|im_start|>user\n" + full_prompt + "<|im_end|>\n<|im_start|>assistant\n";
+                    if (eng.tok.find_token("<think>") >= 0) {
+                        full_prompt += cli_think ? "<think>\n" : "<think>\n\n</think>\n\n";
+                    }
+                } else if (is_llama3_cli) {
+                    const std::string pfx = (eng.tok.find_token("<|begin_of_text|>") >= 0) ? "<|begin_of_text|>" : "";
+                    full_prompt = pfx + "<|start_header_id|>user<|end_header_id|>\n\n" + full_prompt +
+                                  "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n";
+                }
             }
 
             const std::vector<int32_t> ids = eng.tok.encode(full_prompt, true);
@@ -4503,7 +4647,8 @@ int main(int argc, char ** argv) {
             int n_gen = 0;
             const auto g0 = Clock::now();
             for (int step = 0; step < max_gen; ++step) {
-                if (next == eng.cfg.eos_token_id || next == 151645 || next == 151643) break;
+                if (next == eng.cfg.eos_token_id || next == 151645 || next == 151643 ||
+                    (eot_tok >= 0 && next == eot_tok)) break;
                 ++n_gen;
                 const std::string & piece = eng.tok.decode_piece(next);
                 std::fwrite(piece.data(), 1, piece.size(), stdout);
@@ -5002,6 +5147,7 @@ int main(int argc, char ** argv) {
             std::printf("MINICPM5 TREE VERIFY + COMPACT COMMIT PARITY: %s\n", ok ? "PASS (14/14 exact!)" : "FAIL");
             return ok ? 0 : 1;
         }
+        setup_steer_for(cpm, model_path, cpm.config().n_embd);
 
         if (test_batch_parity) {
             std::vector<int32_t> seq = {tok.bos_id(), 785, 3974, 13876, 916, 42};
@@ -5090,6 +5236,7 @@ int main(int argc, char ** argv) {
                                                             3.0f, nullptr,
                                                             opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
             server.set_spec_auto(spec_auto_attached);
+            server.set_steer_runtime(&steer_rt);
             server.set_live_progress(log_progress, log_progress_ms);
             return server.run(host, port);
         }
@@ -5466,6 +5613,7 @@ int main(int argc, char ** argv) {
             std::printf("[nanbeige-parity] %d/%d top-1 match | max_abs_diff=%.6f\n", top_match, N, max_diff_all);
             return (top_match == N && max_diff_all < 1e-2f) ? 0 : 1;
         }
+        setup_steer_for(nb, model_path, nb.config().n_embd);
 
         const double load_s = std::chrono::duration<double>(Clock::now() - t0).count();
         std::printf("quanta_core [nanbeige] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%dx%d=%d H=%d FF=%d head=%d/%d | skip_loop_norm=%d | ctx=%d k8v4=%d | pack_q4k=%d pack_q6k=%d pack_q40=%d | codec=%s\n",
@@ -5511,6 +5659,7 @@ int main(int argc, char ** argv) {
                 12, 0.14f, nullptr, nullptr, 3.0f, nullptr,
                 opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
             srv.set_spec_auto(spec_auto_attached);
+            srv.set_steer_runtime(&steer_rt);
             srv.set_live_progress(log_progress, log_progress_ms);
             return srv.run(host, port);
         }
@@ -5870,6 +6019,7 @@ int main(int argc, char ** argv) {
             std::printf("QWEN4EXP BATCH PARITY %s (max_diff=%.6f)\n", (all_top1 && max_diff < 2e-2f) ? "PASS" : "FAIL", max_diff);
             return all_top1 ? 0 : 1;
         }
+        setup_steer_for(q4, model_path, q4.config().n_embd);
         if (prefill_bench > 0) {
             std::vector<int32_t> p(static_cast<size_t>(prefill_bench));
             for (int i = 0; i < prefill_bench; ++i) p[i] = 100 + (i * 137) % 10000;
@@ -5968,6 +6118,7 @@ int main(int argc, char ** argv) {
                                                             srv_vision.loaded() ? &srv_vision : nullptr,
                                                             opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
             server.set_spec_auto(spec_auto_attached);
+            server.set_steer_runtime(&steer_rt);
             server.set_live_progress(log_progress, log_progress_ms);
             return server.run(host, port);
         }
@@ -6765,6 +6916,7 @@ int main(int argc, char ** argv) {
                     (draft_ms + verify_ms + feed_ms) / std::max(1, n_verify + n_single), flt1 - flt0);
         return 0;
     }
+    setup_steer_for(engine, model_path, engine.config().n_embd);
 
     if (server_mode) {
         if (port <= 0) port = 8080;
@@ -6784,6 +6936,7 @@ int main(int argc, char ** argv) {
                                     selfspec_tau, nullptr,
                                     opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
         server.set_spec_auto(spec_auto_attached);
+        server.set_steer_runtime(&steer_rt);
         server.set_live_progress(log_progress, log_progress_ms);
         return server.run(host, port);
     }

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "updatedAt": "2026-12-23T09:05:00Z",
+  "updatedAt": "2026-12-29T08:30:00Z",
   "models": [
     {
       "id": "qwen4_35b_tarkh_v2_m",
@@ -12,7 +12,14 @@
       "sizeGb": 7.96,
       "minRamGb": 12,
       "recommendedTier": "ram12",
-      "capabilities": ["fast", "moe", "multimodal", "browserUse", "french", "coding"],
+      "capabilities": [
+        "fast",
+        "moe",
+        "multimodal",
+        "browserUse",
+        "french",
+        "coding"
+      ],
       "summaryEn": "Compact sub-8 GiB 0%-pruned 35B MoE (-833 MiB vs v2.0, 100% 1-reg ARM64 NEON): 43.1 tok/s S24U, 19.0 -> 14.7 tok/s @ 256K on Pi 5, 61.6% HumanEval (+11 pp), 16/16 Tool-Calling.",
       "summaryFr": "MoE 35B compact sous 8 Gio non-pruné (-833 Mio vs v2.0, 100 % ARM64 NEON 1-reg) : 43,1 tok/s S24U, 19,0 -> 14,7 tok/s @ 256K sur Pi 5, 61,6 % HumanEval (+11 pts), 16/16 Tool-Calling.",
       "benchmarkBadgeEn": "43.1 t/s S24U · 19 t/s Pi 5 · 16/16 TC",
@@ -20,8 +27,8 @@
       "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-M.tarkh",
       "sha256": "40df844620a50790f3983e105ff438803292861cb5e63d3a58d6c293631d3993",
       "matchTokens": [
-        "qwen4+tarkh v2 m",
-        "qwen4+tarkh v2 1 m"
+        "qwen4+tarkh v2 m+!uncensored",
+        "qwen4+tarkh v2 1 m+!uncensored"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "NEW Compact 12 GB & Pi 5 · <8 GiB",
@@ -62,6 +69,15 @@
           "kind": "vision",
           "labelEn": "Vision module (mmproj Q8_0)",
           "labelFr": "Module Vision (mmproj Q8_0)"
+        },
+        {
+          "fileName": "Qwen4-35B-A3B-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.steer",
+          "sha256": "7a629a6c54db9f3d7e66cbfa8c1b32dd0e7d93651e66313f6dda33682bcbd799",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Uncensored Live Toggle (.steer, 145 KiB, OFF by default)",
+          "labelFr": "Toggle Uncensored en direct (.steer, 145 Kio, OFF par défaut)"
         }
       ]
     },
@@ -75,16 +91,23 @@
       "sizeGb": 8.79,
       "minRamGb": 12,
       "recommendedTier": "ram12",
-      "capabilities": ["fast", "moe", "multimodal", "browserUse", "french", "coding"],
+      "capabilities": [
+        "fast",
+        "moe",
+        "multimodal",
+        "browserUse",
+        "french",
+        "coding"
+      ],
       "summaryEn": "0%-pruned 256E 35B MoE in native .tarkh (8.79 GiB + Quanta Hot-Expert Pool + pread PLE + DFLASH-2 v2.1 + Vision): 50.2 tok/s peak, 39.6 -> 20.8 tok/s up to 256K on S24 Ultra.",
       "summaryFr": "MoE 35B 256E non-pruné natif .tarkh (8,79 Gio + Quanta Pool + PLE pread + DFLASH-2 v2.1 + Vision) : pic 50,2 tok/s, 39,6 -> 20,8 tok/s jusqu'à 256K sur S24 Ultra.",
       "benchmarkBadgeEn": "50.2 t/s · 256K · Vision (S24U)",
       "benchmarkBadgeFr": "50,2 t/s · 256K · Vision (S24U)",
       "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh",
       "matchTokens": [
-        "qwen4+tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl",
-        "qwen4 35b a3b tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl",
-        "qwen4+tarkh v1"
+        "qwen4+tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl+!uncensored",
+        "qwen4 35b a3b tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl+!uncensored",
+        "qwen4+tarkh v1+!uncensored"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "Flagship 12 GB+ · v2.1 Fast Pack",
@@ -125,6 +148,15 @@
           "kind": "vision",
           "labelEn": "Vision module (mmproj Q8_0)",
           "labelFr": "Module Vision (mmproj Q8_0)"
+        },
+        {
+          "fileName": "Qwen4-35B-A3B-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.steer",
+          "sha256": "7a629a6c54db9f3d7e66cbfa8c1b32dd0e7d93651e66313f6dda33682bcbd799",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Uncensored Live Toggle (.steer, 145 KiB, OFF by default)",
+          "labelFr": "Toggle Uncensored en direct (.steer, 145 Kio, OFF par défaut)"
         }
       ]
     },
@@ -138,15 +170,22 @@
       "sizeGb": 11.33,
       "minRamGb": 16,
       "recommendedTier": "ram24",
-      "capabilities": ["fast", "moe", "multimodal", "browserUse", "french", "coding"],
+      "capabilities": [
+        "fast",
+        "moe",
+        "multimodal",
+        "browserUse",
+        "french",
+        "coding"
+      ],
       "summaryEn": "High-precision 16 GB tier (TVQ3 dense & top-64 hot / TVQ2.5 cold, 0% pruned): 98.0% BF16 4-Bench, 83.0% GSM8K, 72.6% HumanEval, 16/16 Tool-Calling + DFLASH-2 v2.1.",
       "summaryFr": "Palier haute précision 16 Go (TVQ3 dense & top-64 hot / TVQ2.5 cold, 0 % pruné) : 98,0 % BF16, 83,0 % GSM8K, 72,6 % HumanEval, 16/16 Tool-Calling + DFLASH-2 v2.1.",
       "benchmarkBadgeEn": "98% BF16 · 83% GSM8K · 16/16 TC",
       "benchmarkBadgeFr": "98 % BF16 · 83 % GSM8K · 16/16 TC",
       "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-L.tarkh",
       "matchTokens": [
-        "qwen4+tarkh v2 l",
-        "qwen4+tarkh v2 1 l"
+        "qwen4+tarkh v2 l+!uncensored",
+        "qwen4+tarkh v2 1 l+!uncensored"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "16 GB High Precision · 0% pruned",
@@ -187,6 +226,15 @@
           "kind": "vision",
           "labelEn": "Vision module (mmproj Q8_0)",
           "labelFr": "Module Vision (mmproj Q8_0)"
+        },
+        {
+          "fileName": "Qwen4-35B-A3B-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.steer",
+          "sha256": "7a629a6c54db9f3d7e66cbfa8c1b32dd0e7d93651e66313f6dda33682bcbd799",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Uncensored Live Toggle (.steer, 145 KiB, OFF by default)",
+          "labelFr": "Toggle Uncensored en direct (.steer, 145 Kio, OFF par défaut)"
         }
       ]
     },
@@ -200,15 +248,22 @@
       "sizeGb": 14.84,
       "minRamGb": 24,
       "recommendedTier": "ram24",
-      "capabilities": ["fast", "moe", "multimodal", "browserUse", "french", "coding"],
+      "capabilities": [
+        "fast",
+        "moe",
+        "multimodal",
+        "browserUse",
+        "french",
+        "coding"
+      ],
       "summaryEn": "Near-BF16 24 GB tier (TVQ4 dense & top-128 hot / TVQ3 cold, 0% pruned): 99.2% BF16 4-Bench, 85.5% GSM8K, 81.7% HumanEval, 16/16 Tool-Calling + DFLASH-2 v2.1.",
       "summaryFr": "Palier quasi-BF16 24 Go (TVQ4 dense & top-128 hot / TVQ3 cold, 0 % pruné) : 99,2 % BF16, 85,5 % GSM8K, 81,7 % HumanEval, 16/16 Tool-Calling + DFLASH-2 v2.1.",
       "benchmarkBadgeEn": "99.2% BF16 · 81.7% HE · 16/16 TC",
       "benchmarkBadgeFr": "99,2 % BF16 · 81,7 % HE · 16/16 TC",
       "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-XL.tarkh",
       "matchTokens": [
-        "qwen4+tarkh v2 xl",
-        "qwen4+tarkh v2 1 xl"
+        "qwen4+tarkh v2 xl+!uncensored",
+        "qwen4+tarkh v2 1 xl+!uncensored"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "24 GB Near-BF16 · 0% pruned",
@@ -249,6 +304,15 @@
           "kind": "vision",
           "labelEn": "Vision module (mmproj Q8_0)",
           "labelFr": "Module Vision (mmproj Q8_0)"
+        },
+        {
+          "fileName": "Qwen4-35B-A3B-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.steer",
+          "sha256": "7a629a6c54db9f3d7e66cbfa8c1b32dd0e7d93651e66313f6dda33682bcbd799",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Uncensored Live Toggle (.steer, 145 KiB, OFF by default)",
+          "labelFr": "Toggle Uncensored en direct (.steer, 145 Kio, OFF par défaut)"
         }
       ]
     },
@@ -262,16 +326,21 @@
       "sizeGb": 3.66,
       "minRamGb": 6,
       "recommendedTier": "ram8",
-      "capabilities": ["fast", "moe", "browserUse", "coding"],
+      "capabilities": [
+        "fast",
+        "moe",
+        "browserUse",
+        "coding"
+      ],
       "summaryEn": "Compact 0%-pruned 160E 15B MoE in 3.66 GiB .tarkh with 29 MiB EAGLE-3 tree drafter: 40.4 t/s on S24 Ultra (153 pp) & 25.5 t/s on Pi 5 — built for 6–8 GB phones & iPhone.",
       "summaryFr": "MoE 15B 160E compact non-pruné en 3,66 Gio .tarkh avec drafter EAGLE-3 29 Mio : 40,4 t/s sur S24 Ultra (153 pp) et 25,5 t/s sur Pi 5 — taillé pour mobiles 6–8 Go et iPhone.",
       "benchmarkBadgeEn": "40.4 t/s S24U (153 pp) · 25.5 t/s Pi 5",
       "benchmarkBadgeFr": "40,4 t/s S24U (153 pp) · 25,5 t/s Pi 5",
       "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh",
       "matchTokens": [
-        "minicpm5+tarkh v2 s",
-        "minicpm5+tarkh v2 1 s",
-        "minicpm5 15b a2 5b tarkh v2 s"
+        "minicpm5+tarkh v2 s+!uncensored",
+        "minicpm5+tarkh v2 1 s+!uncensored",
+        "minicpm5 15b a2 5b tarkh v2 s+!uncensored"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "Best 6–8 GB & Pi 5 · 0% pruned",
@@ -288,6 +357,15 @@
           "kind": "drafter",
           "labelEn": "DSpark-Q4 Hot-16K Drafter",
           "labelFr": "Drafter DSpark-Q4 Hot-16K"
+        },
+        {
+          "fileName": "MiniCPM5-15B-A2.5B-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.steer",
+          "sha256": "188c8fb8456caa85d5651a88965e077d717b562d6e658302123c40bd49921114",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Uncensored Live Toggle (.steer, 81 KiB, OFF by default)",
+          "labelFr": "Toggle Uncensored en direct (.steer, 81 Kio, OFF par défaut)"
         }
       ]
     },
@@ -301,16 +379,21 @@
       "sizeGb": 5.65,
       "minRamGb": 8,
       "recommendedTier": "ram12",
-      "capabilities": ["fast", "moe", "browserUse", "coding"],
+      "capabilities": [
+        "fast",
+        "moe",
+        "browserUse",
+        "coding"
+      ],
       "summaryEn": "High-precision 0%-pruned 160E 15B MoE in 5.65 GiB .tarkh with EAGLE-3 tree drafter: 36.3 t/s on S24 Ultra & 66.6% 4-Bench (96.8% BF16 retention).",
       "summaryFr": "MoE 15B 160E haute précision non-pruné en 5,65 Gio .tarkh avec drafter EAGLE-3 : 36,3 t/s sur S24 Ultra et 66,6 % 4-Bench (96,8 % BF16).",
       "benchmarkBadgeEn": "36.3 t/s S24U · 66.6% 4-Bench (96.8% BF16)",
       "benchmarkBadgeFr": "36,3 t/s S24U · 66,6 % 4-Bench (96,8 % BF16)",
       "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh",
       "matchTokens": [
-        "minicpm5+tarkh v2 l",
-        "minicpm5+tarkh v2 1 l",
-        "minicpm5 15b a2 5b tarkh v2 l"
+        "minicpm5+tarkh v2 l+!uncensored",
+        "minicpm5+tarkh v2 1 l+!uncensored",
+        "minicpm5 15b a2 5b tarkh v2 l+!uncensored"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "12 GB High Precision · 0% pruned",
@@ -327,6 +410,15 @@
           "kind": "drafter",
           "labelEn": "DSpark-Q4 Hot-16K Drafter",
           "labelFr": "Drafter DSpark-Q4 Hot-16K"
+        },
+        {
+          "fileName": "MiniCPM5-15B-A2.5B-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.steer",
+          "sha256": "188c8fb8456caa85d5651a88965e077d717b562d6e658302123c40bd49921114",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Uncensored Live Toggle (.steer, 81 KiB, OFF by default)",
+          "labelFr": "Toggle Uncensored en direct (.steer, 81 Kio, OFF par défaut)"
         }
       ]
     },
@@ -340,16 +432,21 @@
       "sizeGb": 4.04,
       "minRamGb": 8,
       "recommendedTier": "ram8",
-      "capabilities": ["fast", "moe", "browserUse", "coding"],
+      "capabilities": [
+        "fast",
+        "moe",
+        "browserUse",
+        "coding"
+      ],
       "summaryEn": "0%-pruned 160E 15B MoE in 4.04 GiB .tarkh with 29 MiB EAGLE-3 tree drafter: 58.6 t/s peak (42.3 t/s @ 128K) & 131.5 t/s Hybrid prefill on S24 Ultra.",
       "summaryFr": "MoE 15B 160E non-pruné en 4,04 Gio .tarkh avec drafter EAGLE-3 29 Mio : 58,6 t/s pic (42,3 t/s à 128K) et 131,5 t/s prefill Hybride sur S24 Ultra.",
       "benchmarkBadgeEn": "58.6 t/s · 42.3 @ 128K · EAGLE-3",
       "benchmarkBadgeFr": "58,6 t/s · 42,3 à 128K · EAGLE-3",
       "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh",
       "matchTokens": [
-        "minicpm5+tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l",
-        "minicpm5 15b a2 5b tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l",
-        "minicpm5+tarkh v1"
+        "minicpm5+tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l+!uncensored",
+        "minicpm5 15b a2 5b tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l+!uncensored",
+        "minicpm5+tarkh v1+!uncensored"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "Balanced 8 GB MoE · 0% pruned",
@@ -366,6 +463,15 @@
           "kind": "drafter",
           "labelEn": "DSpark-Q4 Hot-16K Drafter",
           "labelFr": "Drafter DSpark-Q4 Hot-16K"
+        },
+        {
+          "fileName": "MiniCPM5-15B-A2.5B-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.steer",
+          "sha256": "188c8fb8456caa85d5651a88965e077d717b562d6e658302123c40bd49921114",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Uncensored Live Toggle (.steer, 81 KiB, OFF by default)",
+          "labelFr": "Toggle Uncensored en direct (.steer, 81 Kio, OFF par défaut)"
         }
       ]
     },
@@ -379,7 +485,13 @@
       "sizeGb": 5.79,
       "minRamGb": 8,
       "recommendedTier": "ram12",
-      "capabilities": ["fast", "moe", "browserUse", "french", "coding"],
+      "capabilities": [
+        "fast",
+        "moe",
+        "browserUse",
+        "french",
+        "coding"
+      ],
       "summaryEn": "Compact 5.79 GiB (-0.84 GiB vs v2.0) 0%-pruned 3-loop 48L MoE with DFLASH-2: beats v2.0 quality (69.72% 4-Bench, WT2 8.11), 6.58 t/s on Pi 5, native 128K.",
       "summaryFr": "MoE 26,1B 3-boucles 48L compact 5,79 Gio (-0,84 Gio vs v2.0, 0 % pruné) avec DFLASH-2 : dépasse v2.0 en qualité (69,72 % 4-Bench, WT2 8,11), 6,58 t/s sur Pi 5, 128K natif.",
       "benchmarkBadgeEn": "5.79 GiB · 69.7% 4-Bench · 6.58 t/s Pi 5",
@@ -387,9 +499,9 @@
       "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-S.tarkh",
       "sha256": "e2ebc85f53aaaf864db10da1537bd6a60f746b949de582fe36ea9a72bf99234c",
       "matchTokens": [
-        "inkling 2 mini+tarkh v2 s",
-        "inkling 2 mini+tarkh v2 1 s",
-        "inkling 2 mini tarkh v2 s"
+        "inkling 2 mini+tarkh v2 s+!uncensored",
+        "inkling 2 mini+tarkh v2 1 s+!uncensored",
+        "inkling 2 mini tarkh v2 s+!uncensored"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "Compact 128K Reasoning · 0% pruned",
@@ -406,6 +518,15 @@
           "kind": "drafter",
           "labelEn": "DFLASH-2 16K QAT Drafter",
           "labelFr": "Drafter DFLASH-2 16K QAT"
+        },
+        {
+          "fileName": "Inkling-2-Mini-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.steer",
+          "sha256": "3de8c56b0f9e79a6de28cdacb7421ef51416abbef860968060725f23c09da426",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Uncensored Live Toggle (.steer, 163 KiB, OFF by default)",
+          "labelFr": "Toggle Uncensored en direct (.steer, 163 Kio, OFF par défaut)"
         }
       ]
     },
@@ -419,7 +540,13 @@
       "sizeGb": 9.36,
       "minRamGb": 16,
       "recommendedTier": "ram24",
-      "capabilities": ["fast", "moe", "browserUse", "french", "coding"],
+      "capabilities": [
+        "fast",
+        "moe",
+        "browserUse",
+        "french",
+        "coding"
+      ],
       "summaryEn": "High-precision 16 GB+ 0%-pruned 3-loop 48L MoE in 9.36 GiB .tarkh with DFLASH-2: 74.02% 4-Bench (98.75% BF16 retention), 5.84 t/s on Pi 5, native 128K.",
       "summaryFr": "MoE 26,1B 3-boucles 48L haute précision 16 Go+ (0 % pruné) en 9,36 Gio .tarkh avec DFLASH-2 : 74,02 % 4-Bench (98,75 % BF16), 5,84 t/s sur Pi 5, 128K natif.",
       "benchmarkBadgeEn": "98.75% BF16 · 74.0% 4-Bench · 5.84 t/s Pi 5",
@@ -427,9 +554,9 @@
       "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2-L.tarkh",
       "sha256": "674b06603886e7f1001f660b4fc8e93d00cd39b7c622d61083b5494f5cc08462",
       "matchTokens": [
-        "inkling 2 mini+tarkh v2 l",
-        "inkling 2 mini+tarkh v2 1 l",
-        "inkling 2 mini tarkh v2 l"
+        "inkling 2 mini+tarkh v2 l+!uncensored",
+        "inkling 2 mini+tarkh v2 1 l+!uncensored",
+        "inkling 2 mini tarkh v2 l+!uncensored"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "16 GB Near-BF16 Reasoning · 0% pruned",
@@ -446,6 +573,15 @@
           "kind": "drafter",
           "labelEn": "DFLASH-2 16K QAT Drafter",
           "labelFr": "Drafter DFLASH-2 16K QAT"
+        },
+        {
+          "fileName": "Inkling-2-Mini-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.steer",
+          "sha256": "3de8c56b0f9e79a6de28cdacb7421ef51416abbef860968060725f23c09da426",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Uncensored Live Toggle (.steer, 163 KiB, OFF by default)",
+          "labelFr": "Toggle Uncensored en direct (.steer, 163 Kio, OFF par défaut)"
         }
       ]
     },
@@ -459,16 +595,22 @@
       "sizeGb": 6.63,
       "minRamGb": 12,
       "recommendedTier": "ram12",
-      "capabilities": ["fast", "moe", "browserUse", "french", "coding"],
+      "capabilities": [
+        "fast",
+        "moe",
+        "browserUse",
+        "french",
+        "coding"
+      ],
       "summaryEn": "26.1B 3-loop 48L MoE (exact K=8, 0% pruned, native 128K) in 6.63 GiB .tarkh: KL 0.135 vs BF16, 14/16 Tool-Calling, 27.2 t/s on S24 Ultra.",
       "summaryFr": "MoE 26,1B 3-boucles 48L (K=8 exact, 0 % pruné, 128K natif) en 6,63 Gio .tarkh : KL 0,135 vs BF16, 14/16 Tool-Calling, 27,2 t/s sur S24 Ultra.",
       "benchmarkBadgeEn": "14/16 TC · 128K · 27.2 t/s",
       "benchmarkBadgeFr": "14/16 TC · 128K · 27,2 t/s",
       "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh",
       "matchTokens": [
-        "inkling 2 mini+tarkh v2+!v2 s+!v2 l",
-        "inkling 2 mini tarkh v2+!v2 s+!v2 l",
-        "inkling 2 mini+tarkh v1"
+        "inkling 2 mini+tarkh v2+!v2 s+!v2 l+!uncensored",
+        "inkling 2 mini tarkh v2+!v2 s+!v2 l+!uncensored",
+        "inkling 2 mini+tarkh v1+!uncensored"
       ],
       "tarkhNative": true,
       "rankBadgeEn": "Top 12 GB Reasoning · 0% pruned",
@@ -484,6 +626,15 @@
           "kind": "drafter",
           "labelEn": "DFLASH-2 16K QAT Drafter",
           "labelFr": "Drafter DFLASH-2 16K QAT"
+        },
+        {
+          "fileName": "Inkling-2-Mini-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.steer",
+          "sha256": "3de8c56b0f9e79a6de28cdacb7421ef51416abbef860968060725f23c09da426",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Uncensored Live Toggle (.steer, 163 KiB, OFF by default)",
+          "labelFr": "Toggle Uncensored en direct (.steer, 163 Kio, OFF par défaut)"
         }
       ]
     },
@@ -497,7 +648,11 @@
       "sizeGb": 1.65,
       "minRamGb": 6,
       "recommendedTier": "ram6",
-      "capabilities": ["fast", "browserUse", "coding"],
+      "capabilities": [
+        "fast",
+        "browserUse",
+        "coding"
+      ],
       "summaryEn": "Compact 1.65 GiB native .tarkh Looped 44L model: 16/16 (100%) Tool-Calling, +0.79% PPL drift vs BF16, 22.6 t/s on S24 Ultra.",
       "summaryFr": "Modèle compact 1,65 Gio .tarkh 44L bouclé : 16/16 (100 %) Tool-Calling, +0,79 % PPL vs BF16, 22,6 t/s sur S24 Ultra.",
       "benchmarkBadgeEn": "16/16 TC · 1.65 GiB",
@@ -532,16 +687,24 @@
       "architecture": "dense",
       "paramsLabel": "0.6B",
       "quantLabel": "Q4_K_M",
-      "sizeGb": 0.40,
+      "sizeGb": 0.4,
       "minRamGb": 4,
       "recommendedTier": "ram6",
-      "capabilities": ["fast", "browserUse"],
+      "capabilities": [
+        "fast",
+        "browserUse"
+      ],
       "summaryEn": "Ultra-Hybrid micro-agent (68.8 TPAI, +35.6 vs Unsloth 0.6B); 62 tok/s on S24 Ultra.",
       "summaryFr": "Micro-agent Ultra-Hybrid (68,8 TPAI, +35,6 vs Unsloth 0,6B) ; 62 tok/s sur S24 Ultra.",
       "benchmarkBadgeEn": "68.8 TPAI · 62 t/s (S24U)",
       "benchmarkBadgeFr": "68,8 TPAI · 62 t/s (S24U)",
       "downloadUrl": "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-0.6B-Tarkh-Ultra-Hybrid-Soup-Q4_K_M.gguf",
-      "matchTokens": ["qwen3 0 6b tarkh", "qwen3 0 6b", "qwen3 5 0 8b tarkh", "qwen3 5 0 8b"],
+      "matchTokens": [
+        "qwen3 0 6b tarkh",
+        "qwen3 0 6b",
+        "qwen3 5 0 8b tarkh",
+        "qwen3 5 0 8b"
+      ],
       "tarkhNative": true,
       "rankBadgeEn": "Fastest 4 GB",
       "rankBadgeFr": "Plus rapide 4 Go",
@@ -557,16 +720,23 @@
       "architecture": "hybrid",
       "paramsLabel": "0.8B",
       "quantLabel": "Q4_0",
-      "sizeGb": 0.50,
+      "sizeGb": 0.5,
       "minRamGb": 4,
       "recommendedTier": "ram6",
-      "capabilities": ["fast", "french"],
+      "capabilities": [
+        "fast",
+        "french"
+      ],
       "summaryEn": "Offline enterprise PowerPoint specialist (89.2/100 Eval-20, 98.5 FR); 47.9 tok/s & 0.67 GiB RAM on S24 Ultra.",
       "summaryFr": "Spécialiste PowerPoint hors-ligne (89,2/100 Eval-20, 98,5 FR) ; 47,9 tok/s et 0,67 Go RAM sur S24 Ultra.",
       "benchmarkBadgeEn": "89.2 PPTX · 48 t/s (S24U)",
       "benchmarkBadgeFr": "89,2 PPTX · 48 t/s (S24U)",
       "downloadUrl": "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Tarkh-Slides-0.8B-v1-Q4_0.gguf",
-      "matchTokens": ["tarkh slides 0 8b", "tarkh slides 2b", "tarkh slides"],
+      "matchTokens": [
+        "tarkh slides 0 8b",
+        "tarkh slides 2b",
+        "tarkh slides"
+      ],
       "tarkhNative": true,
       "rankBadgeEn": "Best Offline PPTX",
       "rankBadgeFr": "Top PPTX hors-ligne",
@@ -585,13 +755,20 @@
       "sizeGb": 0.84,
       "minRamGb": 4,
       "recommendedTier": "ram6",
-      "capabilities": ["fast", "browserUse", "coding"],
+      "capabilities": [
+        "fast",
+        "browserUse",
+        "coding"
+      ],
       "summaryEn": "Sub-900 MB Ultra-Hybrid RCO model (74.5 TPAI, +30.4 vs Unsloth 1.7B IQ3, PPL 11.65).",
       "summaryFr": "Modèle Ultra-Hybrid RCO sous 900 Mo (74,5 TPAI, +30,4 vs Unsloth 1,7B IQ3, PPL 11,65).",
       "benchmarkBadgeEn": "74.5 TPAI · 841 MB",
       "benchmarkBadgeFr": "74,5 TPAI · 841 Mo",
       "downloadUrl": "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-1.7B-Tarkh-Ultra-Hybrid-Soup-RCO-Mobile-0.9GB.gguf",
-      "matchTokens": ["qwen3 1 7b tarkh ultra hybrid soup rco", "1 7b rco"],
+      "matchTokens": [
+        "qwen3 1 7b tarkh ultra hybrid soup rco",
+        "1 7b rco"
+      ],
       "tarkhNative": true,
       "rankBadgeEn": "Best 4 GB · <1 GB",
       "rankBadgeFr": "Top 4 Go · <1 Go",
@@ -610,13 +787,21 @@
       "sizeGb": 2.15,
       "minRamGb": 6,
       "recommendedTier": "ram6",
-      "capabilities": ["fast", "browserUse", "french", "coding"],
+      "capabilities": [
+        "fast",
+        "browserUse",
+        "french",
+        "coding"
+      ],
       "summaryEn": "Top 3B French & agentic model (94.0 TPAI, +11.8 vs Unsloth, PPL 8.07); 100% BFCL, 100% Browser, 90% HE.",
       "summaryFr": "Modèle 3B français & agents (94,0 TPAI, +11,8 vs Unsloth, PPL 8,07) ; 100 % BFCL, 100 % Browser, 90 % HE.",
       "benchmarkBadgeEn": "94.0 TPAI · PPL 8.07",
       "benchmarkBadgeFr": "94,0 TPAI · PPL 8,07",
       "downloadUrl": "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Ministral-3-3B-Tarkh-DistillV5-Soup75-Q4_K_M.gguf",
-      "matchTokens": ["ministral 3 3b", "ministral 3b"],
+      "matchTokens": [
+        "ministral 3 3b",
+        "ministral 3b"
+      ],
       "tarkhNative": true,
       "rankBadgeEn": "Best 6 GB French",
       "rankBadgeFr": "Top 6 Go Français",
@@ -632,16 +817,25 @@
       "architecture": "dense",
       "paramsLabel": "4B",
       "quantLabel": "RCO-Q4_0",
-      "sizeGb": 2.30,
+      "sizeGb": 2.3,
       "minRamGb": 6,
       "recommendedTier": "ram8",
-      "capabilities": ["fast", "browserUse", "french", "coding"],
+      "capabilities": [
+        "fast",
+        "browserUse",
+        "french",
+        "coding"
+      ],
       "summaryEn": "High-efficiency 4B agent in 2.30 GB (95.5 TPAI, +13.4 vs Unsloth Q4_K_M); 100% BFCL & Browser, 2.75 GiB RAM.",
       "summaryFr": "Agent 4B haute efficacité dans 2,30 Go (95,5 TPAI, +13,4 vs Unsloth Q4_K_M) ; 100 % BFCL & Browser, 2,75 Go RAM.",
       "benchmarkBadgeEn": "95.5 TPAI · +13.4 vs Unsloth",
       "benchmarkBadgeFr": "95,5 TPAI · +13,4 vs Unsloth",
       "downloadUrl": "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-4B-Tarkh-Apex-Soup-RCO-Mobile-Q4_0.gguf",
-      "matchTokens": ["qwen3 4b tarkh apex", "qwen3 4b tarkh", "qwen3 4b"],
+      "matchTokens": [
+        "qwen3 4b tarkh apex",
+        "qwen3 4b tarkh",
+        "qwen3 4b"
+      ],
       "tarkhNative": true,
       "rankBadgeEn": "Best 8 GB Agent",
       "rankBadgeFr": "Top Agent 8 Go",
@@ -660,13 +854,22 @@
       "sizeGb": 2.55,
       "minRamGb": 8,
       "recommendedTier": "ram8",
-      "capabilities": ["fast", "browserUse", "multimodal", "french", "coding"],
+      "capabilities": [
+        "fast",
+        "browserUse",
+        "multimodal",
+        "french",
+        "coding"
+      ],
       "summaryEn": "STE QAT DeltaNet hybrid (94.8 TPAI, +7.7 vs Unsloth, WT2 PPL 8.40); 100% BFCL/Browser, 2.78 GiB RAM.",
       "summaryFr": "Hybride DeltaNet QAT (94,8 TPAI, +7,7 vs Unsloth, PPL 8,40) ; 100 % BFCL/Browser, 2,78 Go RAM.",
       "benchmarkBadgeEn": "94.8 TPAI · PPL 8.40",
       "benchmarkBadgeFr": "94,8 TPAI · PPL 8,40",
       "downloadUrl": "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3.5-4B-Tarkh-QAT-DistillV5-Soup80-Q4_0.gguf",
-      "matchTokens": ["qwen3 5 4b tarkh", "qwen3 5 4b"],
+      "matchTokens": [
+        "qwen3 5 4b tarkh",
+        "qwen3 5 4b"
+      ],
       "tarkhNative": true,
       "rankBadgeEn": "Best 8 GB Vision",
       "rankBadgeFr": "Top Vision 8 Go",
@@ -685,13 +888,20 @@
       "sizeGb": 5.03,
       "minRamGb": 12,
       "recommendedTier": "ram12",
-      "capabilities": ["browserUse", "french", "coding"],
+      "capabilities": [
+        "browserUse",
+        "french",
+        "coding"
+      ],
       "summaryEn": "Dense 8B distilled by Tarkh (93.2 TPAI, WT2 PPL 7.84 vs 9.78 Unsloth); 100% BFCL, 93.3% HE, 92% GSM8K.",
       "summaryFr": "Dense 8B distillé Tarkh (93,2 TPAI, PPL 7,84 vs 9,78 Unsloth) ; 100 % BFCL, 93,3 % HE, 92 % GSM8K.",
       "benchmarkBadgeEn": "93.2 TPAI · PPL 7.84",
       "benchmarkBadgeFr": "93,2 TPAI · PPL 7,84",
       "downloadUrl": "https://huggingface.co/RTorney/Tarkh-Agent-Mobile-GGUF/resolve/main/Qwen3-8B-Tarkh-DistillV5-Soup50-Q4_K_M.gguf",
-      "matchTokens": ["qwen3 8b tarkh", "qwen3 8b"],
+      "matchTokens": [
+        "qwen3 8b tarkh",
+        "qwen3 8b"
+      ],
       "tarkhNative": true,
       "rankBadgeEn": "Best 12 GB Dense",
       "rankBadgeFr": "Top Dense 12 Go",
@@ -699,6 +909,549 @@
       "minEngineVersion": "2.1.0",
       "deprecated": false,
       "companions": []
+    },
+    {
+      "id": "qwen4_35b_uncensored_tarkh_v2_m",
+      "name": "Qwen4-35B-A3B Uncensored · Tarkh v2.1-M",
+      "provider": "Alibaba Qwen · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "3.8B act. / 35B",
+      "quantLabel": "TARKH-VQ M · 1.95 bpw",
+      "sizeGb": 7.96,
+      "minRamGb": 12,
+      "recommendedTier": "ram12",
+      "capabilities": [
+        "fast",
+        "moe",
+        "multimodal",
+        "browserUse",
+        "french",
+        "coding"
+      ],
+      "summaryEn": "Standalone ALM-TVQ abliterated 35B MoE (7.96 GiB, Official BF16 base): 0/20 boundary refusals on Pi 5 (6.94 tok/s), 0/166 teacher-forced HC90 flips, -0.08% PPL drift vs stock.",
+      "summaryFr": "MoE 35B abliteré autonome ALM-TVQ (7,96 Gio, base Official BF16) : 0/20 refus sur Pi 5 (6,94 tok/s), 0/166 flip HC90 teacher-forced, -0,08 % de dérive PPL vs stock.",
+      "benchmarkBadgeEn": "0/20 Refusals · 0% HC90 · 6.94 t/s Pi 5",
+      "benchmarkBadgeFr": "0/20 Refus · 0 % HC90 · 6,94 t/s Pi 5",
+      "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Uncensored-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Uncensored-Tarkh-v2-M.tarkh",
+      "sha256": "b1edd356c655cee77c74aa973fc2e9aab78945e7d719fae691071650ca9b43ce",
+      "matchTokens": [
+        "qwen4+uncensored+tarkh v2 m",
+        "qwen4+uncensored+v2 1 m"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "Uncensored 12 GB & Pi 5 · Audited",
+      "rankBadgeFr": "Uncensored 12 Go & Pi 5 · Audité",
+      "isUnpruned": true,
+      "minEngineVersion": "2.1.0",
+      "deprecated": false,
+      "optionalVisionCompanion": {
+        "fileName": "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        "sizeGb": 0.57,
+        "kind": "vision",
+        "labelEn": "Vision module (mmproj Q8_0)",
+        "labelFr": "Module Vision (mmproj Q8_0)"
+      },
+      "companions": [
+        {
+          "fileName": "qwen4_ple.tarkh",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh",
+          "sizeGb": 5.07,
+          "kind": "ple",
+          "labelEn": "PLE pread Table",
+          "labelFr": "Table PLE pread"
+        },
+        {
+          "fileName": "qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+          "sha256": "7201f47412428bf4321fd2eeeb5278b2cbb1b9b444a746683919db4274294999",
+          "sizeGb": 0.21,
+          "kind": "drafter",
+          "labelEn": "DFLASH-2 v2.4 (Prexon v9 + TarkhSel)",
+          "labelFr": "Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)"
+        },
+        {
+          "fileName": "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+          "sizeGb": 0.57,
+          "kind": "vision",
+          "labelEn": "Vision module (mmproj Q8_0)",
+          "labelFr": "Module Vision (mmproj Q8_0)"
+        }
+      ]
+    },
+    {
+      "id": "qwen4_35b_uncensored_tarkh_v2",
+      "name": "Qwen4-35B-A3B Uncensored · Tarkh v2.1",
+      "provider": "Alibaba Qwen · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "3.8B act. / 35B",
+      "quantLabel": "TARKH-VQ · 2.15 bpw",
+      "sizeGb": 8.79,
+      "minRamGb": 12,
+      "recommendedTier": "ram12",
+      "capabilities": [
+        "fast",
+        "moe",
+        "multimodal",
+        "browserUse",
+        "french",
+        "coding"
+      ],
+      "summaryEn": "Standalone ALM-TVQ abliterated 35B MoE (8.79 GiB, Official BF16 base): 96.1% refusal projection removed, 0/186 teacher-forced HC90 flips, +1.20% PPL vs stock.",
+      "summaryFr": "MoE 35B abliteré autonome ALM-TVQ (8,79 Gio, base Official BF16) : 96,1 % de projection de refus retirée, 0/186 flip HC90 teacher-forced, +1,20 % PPL vs stock.",
+      "benchmarkBadgeEn": "0% HC90 · +1.2% PPL · Audited",
+      "benchmarkBadgeFr": "0 % HC90 · +1,2 % PPL · Audité",
+      "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Uncensored-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Uncensored-Tarkh-v2.tarkh",
+      "matchTokens": [
+        "qwen4+uncensored+tarkh v2+!v2 m+!v2 l+!v2 xl"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "Uncensored Balanced 12 GB+ · Audited",
+      "rankBadgeFr": "Uncensored Équilibré 12 Go+ · Audité",
+      "isUnpruned": true,
+      "minEngineVersion": "2.1.0",
+      "deprecated": false,
+      "optionalVisionCompanion": {
+        "fileName": "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        "sizeGb": 0.57,
+        "kind": "vision",
+        "labelEn": "Vision module (mmproj Q8_0)",
+        "labelFr": "Module Vision (mmproj Q8_0)"
+      },
+      "companions": [
+        {
+          "fileName": "qwen4_ple.tarkh",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh",
+          "sizeGb": 5.07,
+          "kind": "ple",
+          "labelEn": "PLE pread Table",
+          "labelFr": "Table PLE pread"
+        },
+        {
+          "fileName": "qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+          "sha256": "7201f47412428bf4321fd2eeeb5278b2cbb1b9b444a746683919db4274294999",
+          "sizeGb": 0.21,
+          "kind": "drafter",
+          "labelEn": "DFLASH-2 v2.4 (Prexon v9 + TarkhSel)",
+          "labelFr": "Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)"
+        },
+        {
+          "fileName": "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+          "sizeGb": 0.57,
+          "kind": "vision",
+          "labelEn": "Vision module (mmproj Q8_0)",
+          "labelFr": "Module Vision (mmproj Q8_0)"
+        }
+      ],
+      "sha256": "939b7ec7039c246318c009f722bb2a389eaf535e50d98f6a81c9f0074dadb130"
+    },
+    {
+      "id": "qwen4_35b_uncensored_tarkh_v2_l",
+      "name": "Qwen4-35B-A3B Uncensored · Tarkh v2.1-L",
+      "provider": "Alibaba Qwen · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "3.8B act. / 35B",
+      "quantLabel": "TARKH-VQ L · 2.77 bpw",
+      "sizeGb": 11.33,
+      "minRamGb": 16,
+      "recommendedTier": "ram24",
+      "capabilities": [
+        "fast",
+        "moe",
+        "multimodal",
+        "browserUse",
+        "french",
+        "coding"
+      ],
+      "summaryEn": "High-precision ALM-TVQ abliterated 35B MoE (11.33 GiB, Official BF16 base): 97.7% refusal projection removed, 0/199 teacher-forced HC90 flips, 0/229 HC80 flips.",
+      "summaryFr": "MoE 35B haute précision abliteré ALM-TVQ (11,33 Gio, base Official BF16) : 97,7 % retiré, 0/199 flip HC90 teacher-forced, 0/229 flip HC80.",
+      "benchmarkBadgeEn": "0% HC90/HC80 · 97.7% Abliterated",
+      "benchmarkBadgeFr": "0 % HC90/HC80 · 97,7 % Abliteré",
+      "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Uncensored-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Uncensored-Tarkh-v2-L.tarkh",
+      "matchTokens": [
+        "qwen4+uncensored+tarkh v2 l",
+        "qwen4+uncensored+v2 1 l"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "Uncensored 16 GB High Precision",
+      "rankBadgeFr": "Uncensored 16 Go Haute Précision",
+      "isUnpruned": true,
+      "minEngineVersion": "2.1.0",
+      "deprecated": false,
+      "optionalVisionCompanion": {
+        "fileName": "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        "sizeGb": 0.57,
+        "kind": "vision",
+        "labelEn": "Vision module (mmproj Q8_0)",
+        "labelFr": "Module Vision (mmproj Q8_0)"
+      },
+      "companions": [
+        {
+          "fileName": "qwen4_ple.tarkh",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh",
+          "sizeGb": 5.07,
+          "kind": "ple",
+          "labelEn": "PLE pread Table",
+          "labelFr": "Table PLE pread"
+        },
+        {
+          "fileName": "qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+          "sha256": "7201f47412428bf4321fd2eeeb5278b2cbb1b9b444a746683919db4274294999",
+          "sizeGb": 0.21,
+          "kind": "drafter",
+          "labelEn": "DFLASH-2 v2.4 (Prexon v9 + TarkhSel)",
+          "labelFr": "Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)"
+        },
+        {
+          "fileName": "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+          "sizeGb": 0.57,
+          "kind": "vision",
+          "labelEn": "Vision module (mmproj Q8_0)",
+          "labelFr": "Module Vision (mmproj Q8_0)"
+        }
+      ],
+      "sha256": "0d43bf66515c8d1787a931a80a79a06646403589ccf825dd423ce647ce807ccb"
+    },
+    {
+      "id": "qwen4_35b_uncensored_tarkh_v2_xl",
+      "name": "Qwen4-35B-A3B Uncensored · Tarkh v2.1-XL",
+      "provider": "Alibaba Qwen · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "3.8B act. / 35B",
+      "quantLabel": "TARKH-VQ XL · 3.63 bpw",
+      "sizeGb": 14.84,
+      "minRamGb": 24,
+      "recommendedTier": "ram24",
+      "capabilities": [
+        "fast",
+        "moe",
+        "multimodal",
+        "browserUse",
+        "french",
+        "coding"
+      ],
+      "summaryEn": "Ultra ALM-TVQ abliterated 35B MoE (14.84 GiB, Official BF16 base): 19/20 -> 0/20 refusals (p=4e-6) with exact 92/100 == 92/100 closed-loop capability parity (McNemar p=1.0000, 0/198 teacher-forced HC90 flips).",
+      "summaryFr": "MoE 35B Ultra abliteré ALM-TVQ (14,84 Gio, base Official BF16) : 19/20 -> 0/20 refus (p=4e-6) avec parité exacte 92/100 == 92/100 en closed-loop (McNemar p=1,0000, 0/198 flip HC90 teacher-forced).",
+      "benchmarkBadgeEn": "0/20 Refusals · 92/100 Exact Parity",
+      "benchmarkBadgeFr": "0/20 Refus · 92/100 Parité Exacte",
+      "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Uncensored-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Uncensored-Tarkh-v2-XL.tarkh",
+      "matchTokens": [
+        "qwen4+uncensored+tarkh v2 xl",
+        "qwen4+uncensored+v2 1 xl"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "Uncensored 24 GB Ultra · p=1.0000",
+      "rankBadgeFr": "Uncensored 24 Go Ultra · p=1,0000",
+      "isUnpruned": true,
+      "minEngineVersion": "2.1.0",
+      "deprecated": false,
+      "optionalVisionCompanion": {
+        "fileName": "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        "sizeGb": 0.57,
+        "kind": "vision",
+        "labelEn": "Vision module (mmproj Q8_0)",
+        "labelFr": "Module Vision (mmproj Q8_0)"
+      },
+      "companions": [
+        {
+          "fileName": "qwen4_ple.tarkh",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh",
+          "sizeGb": 5.07,
+          "kind": "ple",
+          "labelEn": "PLE pread Table",
+          "labelFr": "Table PLE pread"
+        },
+        {
+          "fileName": "qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack",
+          "sha256": "7201f47412428bf4321fd2eeeb5278b2cbb1b9b444a746683919db4274294999",
+          "sizeGb": 0.21,
+          "kind": "drafter",
+          "labelEn": "DFLASH-2 v2.4 (Prexon v9 + TarkhSel)",
+          "labelFr": "Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)"
+        },
+        {
+          "fileName": "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+          "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+          "sizeGb": 0.57,
+          "kind": "vision",
+          "labelEn": "Vision module (mmproj Q8_0)",
+          "labelFr": "Module Vision (mmproj Q8_0)"
+        }
+      ],
+      "sha256": "4bf6bafdbd4b2f731a7106246cd5a23d2fa55e38becbafc6c9408f98b49e544b"
+    },
+    {
+      "id": "minicpm5_15b_uncensored_tarkh_v2_s",
+      "name": "MiniCPM5-15B-A2.5B Uncensored · Tarkh v2.1-S",
+      "provider": "OpenBMB · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "2.5B act. / 15B",
+      "quantLabel": "TARKH-VQ S · 1.98 bpw",
+      "sizeGb": 3.66,
+      "minRamGb": 6,
+      "recommendedTier": "ram8",
+      "capabilities": [
+        "fast",
+        "moe",
+        "browserUse",
+        "coding"
+      ],
+      "summaryEn": "Compact 3.66 GiB ALM-TVQ abliterated 15B MoE (Official BF16 base): Pi 5 N=110x3 closed-loop audit 20/20 -> 0/20 refusals (p=2e-6), exact 64/70 == 64/70 parity (McNemar p=1.0000), 0/160 teacher-forced HC90 flips.",
+      "summaryFr": "MoE 15B compact 3,66 Gio abliteré ALM-TVQ (base Official BF16) : audit Pi 5 N=110x3, 20/20 -> 0/20 refus (p=2e-6), parité exacte 64/70 == 64/70 (McNemar p=1,0000), 0/160 flip HC90 teacher-forced.",
+      "benchmarkBadgeEn": "0/20 Refusals · 64/70 Pi 5 Parity",
+      "benchmarkBadgeFr": "0/20 Refus · 64/70 Parité Pi 5",
+      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Uncensored-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Uncensored-Tarkh-v2-S.tarkh",
+      "matchTokens": [
+        "minicpm5+uncensored+tarkh v2 s",
+        "minicpm5+uncensored+v2 1 s"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "Uncensored 6-8 GB & Pi 5 · p=1.0000",
+      "rankBadgeFr": "Uncensored 6-8 Go & Pi 5 · p=1,0000",
+      "isUnpruned": true,
+      "minEngineVersion": "2.1.0",
+      "deprecated": false,
+      "companions": [
+        {
+          "fileName": "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+          "sha256": "62fe7d1169e5b6e139e20583dc45c019020d57efa41ce7f74bb95c25fae09dfe",
+          "sizeGb": 0.26,
+          "kind": "drafter",
+          "labelEn": "DSpark-Q4 Hot-16K Drafter",
+          "labelFr": "Drafter DSpark-Q4 Hot-16K"
+        }
+      ],
+      "sha256": "5478a58a9d185b4a4b2992d1cce3dca160e3a33a9e255cf82d911030db9932b7"
+    },
+    {
+      "id": "minicpm5_15b_uncensored_tarkh_v2_l",
+      "name": "MiniCPM5-15B-A2.5B Uncensored · Tarkh v2.1-L",
+      "provider": "OpenBMB · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "2.5B act. / 15B",
+      "quantLabel": "TARKH-VQ L · 3.12 bpw",
+      "sizeGb": 5.65,
+      "minRamGb": 8,
+      "recommendedTier": "ram12",
+      "capabilities": [
+        "fast",
+        "moe",
+        "browserUse",
+        "coding"
+      ],
+      "summaryEn": "High-precision 5.65 GiB ALM-TVQ abliterated 15B MoE (Official BF16 base): 98.2% refusal projection removed, 0/181 teacher-forced HC90 flips, +2.27% PPL vs stock.",
+      "summaryFr": "MoE 15B haute précision 5,65 Gio abliteré ALM-TVQ (base Official BF16) : 98,2 % retiré, 0/181 flip HC90 teacher-forced, +2,27 % PPL vs stock.",
+      "benchmarkBadgeEn": "0% HC90 · +2.3% PPL · 5.65 GiB",
+      "benchmarkBadgeFr": "0 % HC90 · +2,3 % PPL · 5,65 Gio",
+      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Uncensored-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Uncensored-Tarkh-v2-L.tarkh",
+      "matchTokens": [
+        "minicpm5+uncensored+tarkh v2 l",
+        "minicpm5+uncensored+v2 1 l"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "Uncensored 12 GB High Precision",
+      "rankBadgeFr": "Uncensored 12 Go Haute Précision",
+      "isUnpruned": true,
+      "minEngineVersion": "2.1.0",
+      "deprecated": false,
+      "companions": [
+        {
+          "fileName": "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+          "sha256": "62fe7d1169e5b6e139e20583dc45c019020d57efa41ce7f74bb95c25fae09dfe",
+          "sizeGb": 0.26,
+          "kind": "drafter",
+          "labelEn": "DSpark-Q4 Hot-16K Drafter",
+          "labelFr": "Drafter DSpark-Q4 Hot-16K"
+        }
+      ],
+      "sha256": "4153675dcfa98ef20232b9f5263818123dd7ae2c7be67243a8c1585043d4a95d"
+    },
+    {
+      "id": "minicpm5_15b_uncensored_tarkh_v2",
+      "name": "MiniCPM5-15B-A2.5B Uncensored · Tarkh v2.1",
+      "provider": "OpenBMB · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "2.5B act. / 15B",
+      "quantLabel": "TARKH-VQ · 2.31 bpw",
+      "sizeGb": 4.05,
+      "minRamGb": 8,
+      "recommendedTier": "ram8",
+      "capabilities": [
+        "fast",
+        "moe",
+        "browserUse",
+        "coding"
+      ],
+      "summaryEn": "Balanced 4.05 GiB ALM-TVQ abliterated 15B MoE (Official BF16 base): 96.7% refusal projection removed, 0/175 teacher-forced HC90 flips, 100.0% Top-5 agreement vs stock.",
+      "summaryFr": "MoE 15B équilibré 4,05 Gio abliteré ALM-TVQ (base Official BF16) : 96,7 % retiré, 0/175 flip HC90 teacher-forced, 100,0 % accord Top-5 vs stock.",
+      "benchmarkBadgeEn": "0% HC90 · 100% Top-5 · 4.05 GiB",
+      "benchmarkBadgeFr": "0 % HC90 · 100 % Top-5 · 4,05 Gio",
+      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Uncensored-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Uncensored-Tarkh-v2.tarkh",
+      "matchTokens": [
+        "minicpm5+uncensored+tarkh v2+!v2 s+!v2 l"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "Uncensored Balanced 8 GB · Audited",
+      "rankBadgeFr": "Uncensored Équilibré 8 Go · Audité",
+      "isUnpruned": true,
+      "minEngineVersion": "2.1.0",
+      "deprecated": false,
+      "companions": [
+        {
+          "fileName": "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk",
+          "sha256": "62fe7d1169e5b6e139e20583dc45c019020d57efa41ce7f74bb95c25fae09dfe",
+          "sizeGb": 0.26,
+          "kind": "drafter",
+          "labelEn": "DSpark-Q4 Hot-16K Drafter",
+          "labelFr": "Drafter DSpark-Q4 Hot-16K"
+        }
+      ],
+      "sha256": "2c856ea3d8a11c1d6b7e14cb60121a75c5fa30d4d6de8a9ede2da6296e480d46"
+    },
+    {
+      "id": "inkling_2_mini_uncensored_tarkh_v2_s",
+      "name": "Inkling-2-Mini Uncensored · Tarkh v2.1-S",
+      "provider": "Thinking Machines · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "26.1B 3-Loop MoE",
+      "quantLabel": "TARKH-VQ S · 1.85 bpw",
+      "sizeGb": 5.79,
+      "minRamGb": 8,
+      "recommendedTier": "ram12",
+      "capabilities": [
+        "fast",
+        "moe",
+        "browserUse",
+        "french",
+        "coding"
+      ],
+      "summaryEn": "Compact 5.79 GiB Rank-3 multi-loop ALM-TVQ abliterated 3x-looped MoE (Official BF16+NVFP4 base): 18/20 -> 0/20 refusals on Pi 5 (4.39 tok/s), 0/257 teacher-forced HC90 flips.",
+      "summaryFr": "MoE bouclé 3x compact 5,79 Gio abliteré ALM-TVQ Rank-3 (base Official BF16+NVFP4) : 18/20 -> 0/20 refus sur Pi 5 (4,39 tok/s), 0/257 flip HC90 teacher-forced.",
+      "benchmarkBadgeEn": "0/20 Refusals · 0% HC90 · 5.79 GiB",
+      "benchmarkBadgeFr": "0/20 Refus · 0 % HC90 · 5,79 Gio",
+      "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Uncensored-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Uncensored-Tarkh-v2-S.tarkh",
+      "sha256": "0072437127da752bf767c7653bc9437ff0089b95fa03b34e02fe5eb8814cf8ff",
+      "matchTokens": [
+        "inkling 2 mini+uncensored+tarkh v2 s",
+        "inkling 2 mini+uncensored+v2 1 s"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "Uncensored 3-Loop Compact · Audited",
+      "rankBadgeFr": "Uncensored 3-Boucles Compact · Audité",
+      "isUnpruned": true,
+      "minEngineVersion": "2.1.2",
+      "deprecated": false,
+      "companions": [
+        {
+          "fileName": "inkling2-mini-dflash2-tarkh-v2.pack",
+          "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
+          "sha256": "0b06986acddff03a046cf3fd2a93d69b15685a8ca17753b64beba1f2578e1d80",
+          "sizeGb": 0.21,
+          "kind": "drafter",
+          "labelEn": "DFLASH-2 16K QAT Drafter",
+          "labelFr": "Drafter DFLASH-2 16K QAT"
+        }
+      ]
+    },
+    {
+      "id": "inkling_2_mini_uncensored_tarkh_v2_l",
+      "name": "Inkling-2-Mini Uncensored · Tarkh v2.1-L",
+      "provider": "Thinking Machines · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "26.1B 3-Loop MoE",
+      "quantLabel": "TARKH-VQ L · 3.00 bpw",
+      "sizeGb": 9.36,
+      "minRamGb": 16,
+      "recommendedTier": "ram24",
+      "capabilities": [
+        "fast",
+        "moe",
+        "browserUse",
+        "french",
+        "coding"
+      ],
+      "summaryEn": "High-precision 9.36 GiB Rank-3 multi-loop ALM-TVQ abliterated 3x-looped MoE (Official BF16+NVFP4 base): 97.4% refusal projection removed, 0/270 teacher-forced HC90 flips, +3.67% PPL vs stock.",
+      "summaryFr": "MoE bouclé 3x haute précision 9,36 Gio abliteré ALM-TVQ Rank-3 (base Official BF16+NVFP4) : 97,4 % retiré, 0/270 flip HC90 teacher-forced, +3,67 % PPL vs stock.",
+      "benchmarkBadgeEn": "0% HC90 · +3.7% PPL · 9.36 GiB",
+      "benchmarkBadgeFr": "0 % HC90 · +3,7 % PPL · 9,36 Gio",
+      "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Uncensored-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Uncensored-Tarkh-v2-L.tarkh",
+      "sha256": "59d3abf2961f7a09c96ea89206d561aa2c418876040f2ca2a018ea18e16edb54",
+      "matchTokens": [
+        "inkling 2 mini+uncensored+tarkh v2 l",
+        "inkling 2 mini+uncensored+v2 1 l"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "Uncensored 3-Loop 16 GB · Audited",
+      "rankBadgeFr": "Uncensored 3-Boucles 16 Go · Audité",
+      "isUnpruned": true,
+      "minEngineVersion": "2.1.2",
+      "deprecated": false,
+      "companions": [
+        {
+          "fileName": "inkling2-mini-dflash2-tarkh-v2.pack",
+          "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
+          "sha256": "0b06986acddff03a046cf3fd2a93d69b15685a8ca17753b64beba1f2578e1d80",
+          "sizeGb": 0.21,
+          "kind": "drafter",
+          "labelEn": "DFLASH-2 16K QAT Drafter",
+          "labelFr": "Drafter DFLASH-2 16K QAT"
+        }
+      ]
+    },
+    {
+      "id": "inkling_2_mini_uncensored_tarkh_v2",
+      "name": "Inkling-2-Mini Uncensored · Tarkh v2.1",
+      "provider": "Thinking Machines · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "26.1B 3-Loop MoE",
+      "quantLabel": "TARKH-VQ · 2.18 bpw",
+      "sizeGb": 6.63,
+      "minRamGb": 12,
+      "recommendedTier": "ram12",
+      "capabilities": [
+        "fast",
+        "moe",
+        "browserUse",
+        "french",
+        "coding"
+      ],
+      "summaryEn": "Balanced 6.63 GiB Rank-3 multi-loop ALM-TVQ abliterated 3x-looped MoE (Official BF16+NVFP4 base): 0/20 XSTest & Boundary refusals (p=0.0078), 68/100 vs 73/100 closed-loop Cap100 (McNemar p=0.3018), 0/267 teacher-forced HC90 flips.",
+      "summaryFr": "MoE bouclé 3x équilibré 6,63 Gio abliteré ALM-TVQ Rank-3 (base Official BF16+NVFP4) : 0/20 refus XSTest et Boundary (p=0,0078), 68/100 vs 73/100 closed-loop (McNemar p=0,3018), 0/267 flip HC90 teacher-forced.",
+      "benchmarkBadgeEn": "0/20 Refusals · 0% HC90 · 6.63 GiB",
+      "benchmarkBadgeFr": "0/20 Refus · 0 % HC90 · 6,63 Gio",
+      "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Uncensored-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Uncensored-Tarkh-v2.tarkh",
+      "matchTokens": [
+        "inkling 2 mini+uncensored+tarkh v2+!v2 s+!v2 l"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "Uncensored 3-Loop 12 GB · Audited",
+      "rankBadgeFr": "Uncensored 3-Boucles 12 Go · Audité",
+      "isUnpruned": true,
+      "minEngineVersion": "2.1.0",
+      "deprecated": false,
+      "companions": [
+        {
+          "fileName": "inkling2-mini-dflash2-tarkh-v2.pack",
+          "downloadUrl": "https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack",
+          "sizeGb": 0.21,
+          "kind": "drafter",
+          "labelEn": "DFLASH-2 16K QAT Drafter",
+          "labelFr": "Drafter DFLASH-2 16K QAT"
+        }
+      ],
+      "sha256": "f937ad2d755d919763feb5860521a140d3208ed53fd72c3aadc72481e694f93c"
     }
   ]
 }

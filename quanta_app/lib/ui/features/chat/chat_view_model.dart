@@ -173,6 +173,46 @@ class ChatViewModel extends ChangeNotifier {
     }
   }
 
+  SteerStatus? get steerStatus => _steerStatus;
+  bool get togglingSteer => _togglingSteer;
+
+  Future<void> refreshSteerStatus() async {
+    final current = policy;
+    if (!current.allowed || _disposed) return;
+    final key = _settings.useEmbedded
+        ? (_nativeSession?.key ?? '')
+        : _settings.apiKey;
+    final st = await _client.fetchSteerStatus(current, key);
+    if (_disposed) return;
+    _steerStatus = st;
+    _notify();
+  }
+
+  Future<void> setSteerEnabled(bool enabled) async {
+    final current = policy;
+    if (!current.allowed || _togglingSteer || _disposed) return;
+    final key = _settings.useEmbedded
+        ? (_nativeSession?.key ?? '')
+        : _settings.apiKey;
+    _togglingSteer = true;
+    _notify();
+    try {
+      final st = await _client.setSteerEnabled(
+        current,
+        key,
+        enabled: enabled,
+      );
+      if (!_disposed && st != null) {
+        _steerStatus = st;
+      }
+    } catch (_) {
+      // Best-effort live toggle
+    } finally {
+      _togglingSteer = false;
+      if (!_disposed) _notify();
+    }
+  }
+
   Future<AppUpdateInfo?> checkForAppUpdate({
     bool forceRefresh = false,
     bool silent = false,
@@ -1585,6 +1625,8 @@ class ChatViewModel extends ChangeNotifier {
   List<ServedModel> get remoteModels => _remoteModels;
   ServedModel? _servedModel;
   LlamaCapabilities? _caps;
+  SteerStatus? _steerStatus;
+  bool _togglingSteer = false;
   int _engineEpoch = 0;
   bool _disposed = false;
 
@@ -2265,6 +2307,7 @@ class ChatViewModel extends ChangeNotifier {
           : null;
       if (turn != _engineEpoch || _disposed) return;
       _connectionState = EngineConnectionState.connected;
+      unawaited(refreshSteerStatus());
     } on Exception catch (error) {
       if (turn != _engineEpoch || _disposed) return;
       if (recoverStaleLoopbackToLocal &&
@@ -3601,6 +3644,7 @@ class ChatViewModel extends ChangeNotifier {
           _servedModel = served;
           _caps = caps;
           _connectionState = EngineConnectionState.connected;
+          unawaited(refreshSteerStatus());
           _lastLoadedModelId = model.id;
           _modelLastUsedMs = Map.unmodifiable({
             ..._modelLastUsedMs,

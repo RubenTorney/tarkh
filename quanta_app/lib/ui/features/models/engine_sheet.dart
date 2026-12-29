@@ -5137,6 +5137,26 @@ class _EngineSheetState extends State<EngineSheet> {
                         child: Text(context.tr('Enable', 'Activer')),
                       ),
               ),
+            if (_vm.steerStatus?.available == true)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  context.tr(
+                    'Uncensored mode (.steer)',
+                    'Mode non censuré (.steer)',
+                  ),
+                ),
+                subtitle: Text(
+                  context.tr(
+                    'Opt-in local residual steering for this model (off by default)',
+                    'Pilotage résiduel local optionnel pour ce modèle (désactivé par défaut)',
+                  ),
+                ),
+                value: _vm.steerStatus?.enabled ?? false,
+                onChanged: _vm.togglingSteer
+                    ? null
+                    : (value) => unawaited(_vm.setSteerEnabled(value)),
+              ),
             if (memory != null && memory.cacheLimit > 0) ...[
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,

@@ -25,6 +25,7 @@
 #include "router_steering.hpp"
 #include "qwen4_vk_decode.hpp"
 #include "tarkh_device_profile.hpp"
+#include "tarkh_steer.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -3433,6 +3434,8 @@ public:
         prefill_cancelled_ = false;
         prefill_state_reset_ = false;
     }
+    void set_steer(const TarkhSteerRuntime * s) noexcept { steer_ = s; }
+    const TarkhSteerRuntime * steer() const noexcept { return steer_; }
     void set_prefill_pace(PrefillPaceFn fn, void * ctx) noexcept {
         prefill_pace_fn_ = fn;
         prefill_pace_ctx_ = ctx;
@@ -4684,6 +4687,9 @@ public:
 
             // MoE Hyper-Connection combine
             hc_combine_inplace(res_hc_.data(), block_out_.data(), ffn_inj);
+            if (steer_ && steer_->active()) {
+                steer_->apply_hc_layer_inplace(l, res_hc_.data(), HC, H);
+            }
             if (df2_n_taps_ > 0 && !df2_tap_block_input_ && df2_tap_slot_[l] >= 0) {
                 float * dst = last_tap_.data() + static_cast<size_t>(df2_tap_slot_[l]) * H;
                 const float inv_hc = 1.0f / static_cast<float>(HC);
@@ -5240,7 +5246,7 @@ private:
                 else            run_moe_batch_grouped(l, ly, B, cur_b, out_b);
 
                 const bool want_post_tap = (df2_n_taps_ > 0 && !df2_tap_block_input_ && df2_tap_slot_[l] >= 0);
-                if (tarkh_mode_ && l + 1 < cfg_.n_layer) {
+                if (tarkh_mode_ && l + 1 < cfg_.n_layer && !(steer_ && steer_->active())) {
                     pending_comb2 = true;
                     if (want_post_tap) {
                         const int slot = df2_tap_slot_[l];
@@ -5260,6 +5266,9 @@ private:
                     if (B >= 4) pool_->parallel_steal(B, 1, do_comb2);
                     else do_comb2(0, B);
                     if (pdet) prof_.b_hc_ms += pms(th2);
+                    if (steer_ && steer_->active()) {
+                        steer_->apply_hc_layer_batch_inplace(l, res_b, B, HC, H);
+                    }
 
                     if (want_post_tap) {
                         const int slot = df2_tap_slot_[l];
@@ -6243,6 +6252,7 @@ private:
     AdrenoVk vk_;
     bool vk_tarkh_active_ = false;
     bool vk_prefill_ran_ = false;
+    const TarkhSteerRuntime * steer_ = nullptr;
     PrefillCancelFn prefill_cancel_fn_ = nullptr;
     void * prefill_cancel_ctx_ = nullptr;
     PrefillPaceFn prefill_pace_fn_ = nullptr;

@@ -463,10 +463,12 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
                             hdrLen in 2L..(16L * 1024L * 1024L)
                         }
                     val isPleFile = source.name.endsWith(".ple", true) && magic.size >= 4
-                    check(isGguf || isTarkh || isDf2Pack || isIkssPack || isEagle3Pack || isDsparkFile || isInklingEagleBin || isPrefetchSafetensors || isPleFile) {
+                    val isSteerFile = source.name.endsWith(".steer", true) &&
+                        magic.contentEquals("TSTEER01".toByteArray(Charsets.US_ASCII))
+                    check(isGguf || isTarkh || isDf2Pack || isIkssPack || isEagle3Pack || isDsparkFile || isInklingEagleBin || isPrefetchSafetensors || isPleFile || isSteerFile) {
                         strings.text(
-                            "${source.name} is not a valid TARKH, GGUF, .pack (DFlash2/EAGLE-3), or Tarkh companion drafter file.",
-                            "${source.name} n’est pas un fichier TARKH, GGUF, .pack (DFlash2/EAGLE-3) ou drafter compagnon Tarkh valide.",
+                            "${source.name} is not a valid TARKH, GGUF, .steer, .pack (DFlash2/EAGLE-3), or Tarkh companion drafter file.",
+                            "${source.name} n’est pas un fichier TARKH, GGUF, .steer, .pack (DFlash2/EAGLE-3) ou drafter compagnon Tarkh valide.",
                         )
                     }
                     File(pending, source.name).outputStream().use { output ->
@@ -624,6 +626,7 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
         name.endsWith(".pack", true) ||
             name.endsWith(".dspk", true) ||
             name.endsWith(".ple", true) ||
+            name.endsWith(".steer", true) ||
             isCompanionBinName(name) ||
             isCompanionSafetensorsName(name)
 

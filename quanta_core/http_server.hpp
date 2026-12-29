@@ -16,6 +16,8 @@
 #include "prompt_lookup.hpp"
 #include "sam_drafter.hpp"
 #include "speculate.hpp"
+#include "tarkh_qwen3.hpp"
+#include "tarkh_steer.hpp"
 #include "tarkh_telemetry.hpp"
 #include <type_traits>
 
@@ -1923,6 +1925,7 @@ public:
     }
 
     void set_spec_auto(bool v) noexcept { spec_auto_ = v; }
+    void set_steer_runtime(TarkhSteerRuntime * s) noexcept { steer_rt_ = s; }
 
     void set_live_progress(bool enabled, int interval_ms = 1000) noexcept {
         log_progress_ = enabled;
@@ -2162,6 +2165,10 @@ public:
         const bool is_qwen_chat = (tok.find_token("<|im_start|>") >= 0 &&
                                    tok.find_token("<|im_end|>") >= 0 &&
                                    tok.find_token("<|message_user|>") < 0);
+        const bool is_llama3_chat = (!is_qwen_chat &&
+                                     tok.find_token("<|start_header_id|>") >= 0 &&
+                                     tok.find_token("<|end_header_id|>") >= 0 &&
+                                     tok.find_token("<|eot_id|>") >= 0);
 
         bool disable_tools = false;
         std::string forced_tool_name;
@@ -2272,12 +2279,18 @@ public:
                                              (close_think_pos == std::string::npos || close_think_pos < open_think_pos);
                         if constexpr (std::is_same_v<EngineT, MiniCpm5Engine> ||
                                       std::is_same_v<EngineT, NanbeigeEngine> ||
-                                      std::is_same_v<EngineT, Qwen4ExpEngine>) {
-                            if (!rc_str.empty()) {
-                                prompt += "<|im_start|>assistant\n<think>\n" + rc_str + "\n</think>\n\n" + text;
-                            } else if (text.find("<think>") == std::string::npos &&
-                                       text.find("</think>") == std::string::npos) {
-                                prompt += "<|im_start|>assistant\n<think>\n\n</think>\n\n" + text;
+                                      std::is_same_v<EngineT, Qwen4ExpEngine> ||
+                                      std::is_same_v<EngineT, qc::tarkh::TarkhDenseEngine>) {
+                            const bool has_think_tok = (tok.find_token("<think>") >= 0);
+                            if (has_think_tok) {
+                                if (!rc_str.empty()) {
+                                    prompt += "<|im_start|>assistant\n<think>\n" + rc_str + "\n</think>\n\n" + text;
+                                } else if (text.find("<think>") == std::string::npos &&
+                                           text.find("</think>") == std::string::npos) {
+                                    prompt += "<|im_start|>assistant\n<think>\n\n</think>\n\n" + text;
+                                } else {
+                                    prompt += "<|im_start|>assistant\n" + text;
+                                }
                             } else {
                                 prompt += "<|im_start|>assistant\n" + text;
                             }
@@ -2300,13 +2313,19 @@ public:
                     }
                     if constexpr (std::is_same_v<EngineT, MiniCpm5Engine> ||
                                   std::is_same_v<EngineT, NanbeigeEngine> ||
-                                  std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                                  std::is_same_v<EngineT, Qwen4ExpEngine> ||
+                                  std::is_same_v<EngineT, qc::tarkh::TarkhDenseEngine>) {
                         if (role == "assistant") {
+                            const bool has_think_tok = (tok.find_token("<think>") >= 0);
                             const std::string rc_str = extract_assistant_reasoning(m);
-                            if (!rc_str.empty()) {
-                                prompt += "<|im_start|>assistant\n<think>\n" + rc_str + "\n</think>\n\n" + text + "<|im_end|>\n";
-                            } else if (text.find("<think>") == std::string::npos && text.find("</think>") == std::string::npos) {
-                                prompt += "<|im_start|>assistant\n<think>\n\n</think>\n\n" + text + "<|im_end|>\n";
+                            if (has_think_tok) {
+                                if (!rc_str.empty()) {
+                                    prompt += "<|im_start|>assistant\n<think>\n" + rc_str + "\n</think>\n\n" + text + "<|im_end|>\n";
+                                } else if (text.find("<think>") == std::string::npos && text.find("</think>") == std::string::npos) {
+                                    prompt += "<|im_start|>assistant\n<think>\n\n</think>\n\n" + text + "<|im_end|>\n";
+                                } else {
+                                    prompt += "<|im_start|>assistant\n" + text + "<|im_end|>\n";
+                                }
                             } else {
                                 prompt += "<|im_start|>assistant\n" + text + "<|im_end|>\n";
                             }
@@ -2320,8 +2339,13 @@ public:
                 prefilled_text = !continued_in_think;
                 return prompt;
             }
-            if constexpr (std::is_same_v<EngineT, MiniCpm5Engine> || std::is_same_v<EngineT, NanbeigeEngine> || std::is_same_v<EngineT, Qwen4ExpEngine>) {
-                if (zero_effort) {
+            if constexpr (std::is_same_v<EngineT, MiniCpm5Engine> || std::is_same_v<EngineT, NanbeigeEngine> ||
+                          std::is_same_v<EngineT, Qwen4ExpEngine> || std::is_same_v<EngineT, qc::tarkh::TarkhDenseEngine>) {
+                const bool has_think_tok = (tok.find_token("<think>") >= 0);
+                if (!has_think_tok) {
+                    prompt += "<|im_start|>assistant\n";
+                    prefilled_text = true;
+                } else if (zero_effort) {
                     prompt += "<|im_start|>assistant\n<think>\n\n</think>\n\n";
                     prefilled_text = true;
                 } else {
@@ -2337,6 +2361,50 @@ public:
                     prefilled_text = false;
                 }
             }
+            return prompt;
+        }
+
+        if (is_llama3_chat) {
+            if (tok.find_token("<|begin_of_text|>") >= 0) {
+                prompt += "<|begin_of_text|>";
+            }
+            bool has_sys = false;
+            bool continued_assistant = false;
+            if (const auto * msgs = req.get("messages"); msgs && msgs->type == Json::Array) {
+                for (const auto & m : msgs->arr) {
+                    const auto * r = m.get("role");
+                    if (r && normalize_chat_role(r->as_str()) == "system") { has_sys = true; break; }
+                }
+                if (!has_sys && !tools_prompt.empty()) {
+                    prompt += "<|start_header_id|>system<|end_header_id|>\n\nYou are a helpful assistant." + tools_prompt + "<|eot_id|>";
+                }
+                bool injected_tools = !has_sys;
+                for (size_t idx = 0; idx < msgs->arr.size(); ++idx) {
+                    const auto & m = msgs->arr[idx];
+                    const auto * r = m.get("role");
+                    const std::string role = normalize_chat_role(r ? r->as_str() : "user");
+                    const auto * c = m.get("content");
+                    std::string text = c ? extract_content_text(*c, out_images, out_image_error) : "";
+                    if (role == "system" && !injected_tools && !tools_prompt.empty()) {
+                        text += tools_prompt;
+                        injected_tools = true;
+                    }
+                    const bool is_last_continue = continue_final_message &&
+                                                  (idx + 1 == msgs->arr.size()) &&
+                                                  (role == "assistant");
+                    if (is_last_continue) {
+                        prompt += "<|start_header_id|>assistant<|end_header_id|>\n\n" + text;
+                        continued_assistant = true;
+                        continue;
+                    }
+                    const std::string lrole = (role == "tool") ? "ipython" : role;
+                    prompt += "<|start_header_id|>" + lrole + "<|end_header_id|>\n\n" + text + "<|eot_id|>";
+                }
+            }
+            if (!continued_assistant) {
+                prompt += "<|start_header_id|>assistant<|end_header_id|>\n\n";
+            }
+            prefilled_text = true;
             return prompt;
         }
 
@@ -2424,6 +2492,7 @@ private:
     std::string power_mode_ = "max";
     KvTelemetryInfo kv_info_;
     std::string kv_cache_dir_;
+    TarkhSteerRuntime * steer_rt_ = nullptr;
     size_t last_disk_kv_saved_len_ = 0;
     bool last_disk_restore_exact_logits_ = false;
     std::string soc_name_;
@@ -2872,7 +2941,9 @@ private:
                 (same_media || (cached_media_hash_ == 0 && first_image_pos >= cached_ids_.size()))) {
                 ram_n = lcp;
                 ram_hit = true;
-            } else if constexpr (std::is_same_v<EngineT, MiniCpm5Engine> || std::is_same_v<EngineT, NanbeigeEngine>) {
+            } else if constexpr (std::is_same_v<EngineT, MiniCpm5Engine> ||
+                                 std::is_same_v<EngineT, NanbeigeEngine> ||
+                                 std::is_same_v<EngineT, qc::tarkh::TarkhDenseEngine>) {
                 if (lcp >= 16 && same_media) {
                     engine_.truncate_pos(static_cast<int>(lcp));
                     if (q4_e3_ && q4_e3_->loaded()) q4_e3_->truncate_kv(static_cast<int>(lcp));
@@ -5476,20 +5547,26 @@ private:
         const char * spec_mode_str = active_spec_mode();
         const bool spec_auto_on = spec_auto_ && (std::strcmp(spec_mode_str, "none") != 0);
 
-        char buf[1536];
+        const bool s_avail = (steer_rt_ != nullptr && steer_rt_->loaded());
+        const bool s_en = (s_avail && steer_rt_->enabled());
+        const float s_str = s_avail ? steer_rt_->strength() : 0.0f;
+
+        char buf[1792];
         if (!full) {
             std::snprintf(
                 buf, sizeof(buf),
-                "{\"status\":\"ok\",\"engine_version\":\"2.4.3\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
+                "{\"status\":\"ok\",\"engine_version\":\"2.5.0\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
                 "\"isa\":\"%s\",\"threads\":%d,\"cpu_duty_pct\":%d,"
                 "\"kv_used\":%d,\"kv_max\":%d,\"max_ctx\":%d,\"max_safe_ram_ctx\":%d,"
                 "\"kv_ram_mb\":%.1f,\"kv_ram_mib\":%.1f,\"kv_spill_mb\":%.1f,\"kv_spill_mib\":%.1f,"
-                "\"kv_spill_enabled\":%s,\"mflash_enabled\":%s,\"spec_mode\":\"%s\",\"spec_auto\":%s,\"spec_acc\":%.1f}",
+                "\"kv_spill_enabled\":%s,\"mflash_enabled\":%s,\"spec_mode\":\"%s\",\"spec_auto\":%s,\"spec_acc\":%.1f,"
+                "\"steer_available\":%s,\"steer_enabled\":%s,\"steer_strength\":%.2f}",
                 temp_c, throttled ? "true" : "false", power_w, rss_mib, active_isa(), threads, cpu_duty_pct_,
                 kv_used, max_ctx_, max_ctx_, max_safe_ctx,
                 kv_ram_mb, kv_ram_mb, kv_spill_mb, kv_spill_mb,
                 kv_info_.kv_spill_enabled ? "true" : "false", mflash_on ? "true" : "false",
-                spec_mode_str, spec_auto_on ? "true" : "false", spec_acc
+                spec_mode_str, spec_auto_on ? "true" : "false", spec_acc,
+                s_avail ? "true" : "false", s_en ? "true" : "false", static_cast<double>(s_str)
             );
             return std::string(buf);
         }
@@ -5508,7 +5585,7 @@ private:
         const bool lap_guard_on = telemetry_laptop_guard_active_.load(std::memory_order_relaxed);
         std::ostringstream oss;
         oss << "{\"status\":\"ok\""
-            << ",\"engine_version\":\"2.4.3\""
+            << ",\"engine_version\":\"2.5.0\""
             << ",\"soc_name\":\"" << json_escape(soc_name_) << "\"";
         if (!device_model_.empty()) {
             oss << ",\"device_model\":\"" << json_escape(device_model_) << "\"";
@@ -5575,7 +5652,36 @@ private:
         else oss << ",\"battery_temp_c\":null";
         if (batt.watts >= 0.0) oss << ",\"battery_watts\":" << batt.watts;
         else oss << ",\"battery_watts\":null";
+        oss << ",\"steer_available\":" << (s_avail ? "true" : "false")
+            << ",\"steer_enabled\":" << (s_en ? "true" : "false")
+            << ",\"steer_strength\":" << static_cast<double>(s_str);
+        if (s_avail) {
+            const auto si = steer_rt_->info();
+            oss << ",\"steer_name\":\"" << json_escape(si.name) << "\""
+                << ",\"steer_method\":\"" << json_escape(si.method) << "\""
+                << ",\"steer_layers\":" << si.layers_steered;
+        } else {
+            oss << ",\"steer_name\":null,\"steer_method\":null,\"steer_layers\":0";
+        }
         oss << "}";
+        return oss.str();
+    }
+
+    std::string build_steer_json() const {
+        const SteerInfo si = (steer_rt_ != nullptr) ? steer_rt_->info() : SteerInfo{};
+        std::ostringstream oss;
+        oss << "{\"available\":" << (si.available ? "true" : "false")
+            << ",\"enabled\":" << (si.enabled ? "true" : "false")
+            << ",\"strength\":" << static_cast<double>(si.strength)
+            << ",\"default_strength\":" << static_cast<double>(si.default_strength)
+            << ",\"kind\":\"" << (si.kind == SteerKind::ResidualAdd ? "residual_add" : "abliteration_projection") << "\""
+            << ",\"name\":\"" << json_escape(si.name) << "\""
+            << ",\"method\":\"" << json_escape(si.method) << "\""
+            << ",\"model_type\":\"" << json_escape(si.model_type) << "\""
+            << ",\"hidden_size\":" << si.hidden_size
+            << ",\"num_layers\":" << si.num_layers
+            << ",\"layers_steered\":" << si.layers_steered
+            << ",\"path\":\"" << json_escape(si.path) << "\"}";
         return oss.str();
     }
 
@@ -5608,6 +5714,44 @@ private:
                 << "\",\"object\":\"model\",\"owned_by\":\"llamacpp\",\"max_ctx\":" << max_ctx_
                 << ",\"supports_vision\":" << (vision_enabled() ? "true" : "false") << "}]}";
             send_json(fd, 200, oss.str());
+            return;
+        }
+        if (method == "GET" && (path == "/v1/tarkh/steer" || path == "/tarkh/steer")) {
+            send_json(fd, 200, build_steer_json());
+            return;
+        }
+        if (method == "POST" && (path == "/v1/tarkh/steer" || path == "/tarkh/steer")) {
+            std::lock_guard<std::timed_mutex> lk(infer_mu_);
+            if (!steer_rt_ || !steer_rt_->loaded()) {
+                send_json(fd, 404, R"({"error":{"message":"No .steer vector sidecar loaded for this model"}})");
+                return;
+            }
+            Json req;
+            JsonParser p(body);
+            if (!body.empty() && !p.parse(req)) {
+                send_json(fd, 400, R"({"error":{"message":"Invalid JSON"}})");
+                return;
+            }
+            const bool old_en = steer_rt_->enabled();
+            const float old_str = steer_rt_->strength();
+            if (const Json * jen = req.get("enabled")) {
+                steer_rt_->set_enabled(jen->as_bool(old_en));
+            }
+            if (const Json * jstr = req.get("strength")) {
+                steer_rt_->set_strength(static_cast<float>(jstr->as_num(old_str)));
+            }
+            if (steer_rt_->enabled() != old_en || std::fabs(steer_rt_->strength() - old_str) > 1e-4f) {
+                // Reset KV prefix cache cleanly on steering change so old tokens never bleed across mode flips.
+                engine_.reset_state();
+                cached_ids_.clear();
+                cached_media_hash_ = 0;
+                clear_q4_checkpoints();
+                suffix_.reset();
+                prompt_lookup_.reset_index();
+                sam_.reset();
+                telemetry_kv_used_.store(0, std::memory_order_relaxed);
+            }
+            send_json(fd, 200, build_steer_json());
             return;
         }
         if (method == "POST" && path == "/v1/kv/save") {

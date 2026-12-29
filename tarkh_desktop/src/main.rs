@@ -3897,6 +3897,10 @@ fn build_quanta_cli_args(
         cli_args.push("--ple-file".into());
         cli_args.push(ple.to_string_lossy().into_owned());
     }
+    if let Some(ref st) = companions.steer {
+        cli_args.push("--steer".into());
+        cli_args.push(st.to_string_lossy().into_owned());
+    }
 
     (cli_args, active_drafter, active_mmproj)
 }
@@ -4760,6 +4764,49 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
             let _ = http::write_json(&mut stream, 200, &out.encode());
         }
 
+        ("GET", "/api/steer") => {
+            let cfg = state.cfg.lock().unwrap().clone();
+            if let Err(e) = http::proxy_stream(
+                &mut stream,
+                &cfg.backend_url,
+                &cfg.api_key,
+                "GET",
+                "/v1/tarkh/steer",
+                &[],
+                None,
+            ) {
+                let _ = http::write_json(
+                    &mut stream,
+                    200,
+                    &Json::obj(vec![
+                        ("available", Json::Bool(false)),
+                        ("enabled", Json::Bool(false)),
+                        ("error", Json::Str(e)),
+                    ])
+                    .encode(),
+                );
+            }
+        }
+
+        ("POST", "/api/steer") => {
+            let cfg = state.cfg.lock().unwrap().clone();
+            if let Err(e) = http::proxy_stream(
+                &mut stream,
+                &cfg.backend_url,
+                &cfg.api_key,
+                "POST",
+                "/v1/tarkh/steer",
+                &req.body,
+                Some("application/json"),
+            ) {
+                let _ = http::write_json(
+                    &mut stream,
+                    502,
+                    &Json::obj(vec![("ok", Json::Bool(false)), ("error", Json::Str(e))]).encode(),
+                );
+            }
+        }
+
         ("GET", "/api/telemetry") => {
             if req.query.get("live").map(|v| v == "1" || v == "true").unwrap_or(false) {
                 state.telemetry.mark_fast_mode();
@@ -5011,6 +5058,22 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                     active_experts_per_layer.map(Json::Num).unwrap_or(Json::Null),
                 ),
                 ("total_experts", total_experts.map(Json::Num).unwrap_or(Json::Null)),
+                (
+                    "steer_available",
+                    Json::Bool(json_bool_opt(ej, "steer_available").unwrap_or(false)),
+                ),
+                (
+                    "steer_enabled",
+                    Json::Bool(json_bool_opt(ej, "steer_enabled").unwrap_or(false)),
+                ),
+                (
+                    "steer_strength",
+                    json_num_opt(ej, "steer_strength").map(Json::Num).unwrap_or(Json::Null),
+                ),
+                (
+                    "steer_name",
+                    json_str_opt(ej, "steer_name").map(Json::Str).unwrap_or(Json::Null),
+                ),
                 (
                     "engine_soc_name",
                     engine_soc_name.map(Json::Str).unwrap_or(Json::Null),

@@ -1276,6 +1276,10 @@
         <span class="pill-dot" aria-hidden="true"></span>
         <span data-i18n="Think">Think</span>
       </button>
+      <button type="button" class="pill-toggle" id="topSteerBtn" aria-pressed="false" style="display:none" title="Opt-in per-model Uncensored steering (.steer)" data-i18n-title="Opt-in per-model Uncensored steering (.steer)">
+        <span class="pill-dot" aria-hidden="true"></span>
+        <span data-i18n="Uncensored">Uncensored</span>
+      </button>
       <button type="button" class="pill-toggle" id="cockpitToggleBtn" aria-pressed="false" title="Toggle Diagnostic Cockpit" data-i18n-title="Toggle Diagnostic Cockpit">
         <svg class="ico-sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="1.5 10.5 4.5 10.5 6.5 4 9.5 12 11.5 7.5 14.5 7.5"/></svg>
         <span data-i18n="Cockpit">Cockpit</span>
@@ -2993,6 +2997,39 @@ function setThinkEnabled(on) {
 $('topThinkBtn').onclick = () => setThinkEnabled(!state.thinkEnabled);
 setThinkEnabled(false);
 
+// Opt-in Per-Model Uncensored (.steer) Toggle Pill (shown only when model has a .steer sidecar)
+function syncSteerUi(t) {
+  const btn = $('topSteerBtn');
+  if (!btn) return;
+  const avail = Boolean(t && t.steer_available);
+  btn.style.display = avail ? '' : 'none';
+  if (!avail) return;
+  const on = Boolean(t.steer_enabled);
+  state.steerEnabled = on;
+  btn.classList.toggle('active', on);
+  btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+}
+if ($('topSteerBtn')) {
+  $('topSteerBtn').onclick = async () => {
+    const next = !state.steerEnabled;
+    try {
+      const res = await api('/api/steer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: next }),
+      });
+      if (res && typeof res.enabled === 'boolean') {
+        syncSteerUi({ steer_available: res.available !== false, steer_enabled: res.enabled });
+        if (typeof showToast === 'function') {
+          showToast(res.enabled ? 'Uncensored (.steer) enabled for this model' : 'Uncensored (.steer) disabled (stock model)');
+        }
+      }
+    } catch (e) {
+      if (typeof showToast === 'function') showToast('Failed to toggle .steer vector');
+    }
+  };
+}
+
 // Settings & Workspace Overflow Popover
 function setSettingsOpen(open) {
   state.settingsOpen = Boolean(open);
@@ -4134,6 +4171,7 @@ async function refreshTelemetry(liveFlag) {
       sampleThermalWindow(state.activeBenchThermal, t);
     }
     updateThermalBanner(t);
+    syncSteerUi(t);
     if (t.ram_total_mib > 0 && $('serverModal').classList.contains('open')) {
       renderRamCeilingUi($('cfgQuantaCtx').value);
     }

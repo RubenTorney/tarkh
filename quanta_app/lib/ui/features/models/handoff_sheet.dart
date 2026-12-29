@@ -1313,8 +1313,16 @@ class _HandoffSheetState extends State<HandoffSheet> {
                 runSpacing: 8,
                 children: [
                   FilterChip(
+                    key: const Key('handoff_bt_filter_chip'),
                     selected: bridge.btEnabled,
-                    avatar: const Icon(Icons.bluetooth_rounded, size: 16),
+                    checkmarkColor: theme.colorScheme.onPrimary,
+                    avatar: Icon(
+                      Icons.bluetooth_rounded,
+                      size: 16,
+                      color: bridge.btEnabled
+                          ? theme.colorScheme.onPrimary
+                          : theme.colorScheme.onSurface,
+                    ),
                     label: Text(context.tr('Bluetooth / BLE', 'Bluetooth / BLE')),
                     onSelected: !_vm.nativeAvailable
                         ? null

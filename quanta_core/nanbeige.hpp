@@ -19,6 +19,7 @@
 #include "kv_store.hpp"
 #include "mflash_kv.hpp"
 #include "pool.hpp"
+#include "tarkh_steer.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -1669,6 +1670,9 @@ public:
         }
     }
 
+    void set_steer(const TarkhSteerRuntime * s) noexcept { steer_ = s; }
+    const TarkhSteerRuntime * steer() const noexcept { return steer_; }
+
     // Single-token decode step (zero malloc once KV capacity reached, fused QKV + fused Gate/Up + 6x GQA FlashAttention!)
     void step(int32_t token_id, bool compute_logits = true) {
         if (pos_ >= cfg_.max_ctx) throw std::runtime_error("NanbeigeEngine: max_ctx exceeded");
@@ -1699,6 +1703,9 @@ public:
             }
             const auto & ly = phys_layers_[static_cast<size_t>(il % LP)];
             run_layer_step(il, ly, p, h_.data(), ct_1, st_1);
+            if (steer_ && steer_->active()) {
+                steer_->apply_layer_inplace(il, h_.data(), H);
+            }
 
             if (cfg_.num_loops > 1 && ((il + 1) % LP) == 0 && (il + 1) < L && !cfg_.skip_loop_final_norm) {
                 auto tn0 = pdet ? PClk::now() : PClk::time_point{};
@@ -1787,6 +1794,9 @@ public:
                 }
                 const auto & ly = phys_layers_[static_cast<size_t>(il % LP)];
                 run_layer_batch(il, ly, p0, B, ba_.h_b.data(), (b0 + B == n_tokens));
+                if (steer_ && steer_->active()) {
+                    steer_->apply_layer_batch_inplace(il, ba_.h_b.data(), B, H, H);
+                }
 
                 if (cfg_.num_loops > 1 && ((il + 1) % LP) == 0 && (il + 1) < L && !cfg_.skip_loop_final_norm) {
                     auto tn0 = pdet ? PClk::now() : PClk::time_point{};
@@ -5795,6 +5805,7 @@ private:
     int codec_hot_n_ = 0;
     std::vector<float> codec_tmp_1_;
     std::vector<float> codec_tmp_b_;
+    const TarkhSteerRuntime * steer_ = nullptr;
 };
 
 } // namespace qc

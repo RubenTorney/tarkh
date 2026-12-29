@@ -222,6 +222,10 @@ public:
     int32_t eos_id() const { return eos_id_; }
     int32_t bos_id() const { return bos_id_; }
     bool add_bos_token() const { return add_bos_; }
+    void set_eos_id(int32_t id) { eos_id_ = id; }
+    void set_bos_id(int32_t id) { bos_id_ = id; }
+    void set_add_bos(bool v) { add_bos_ = v; }
+    void set_chat_template(std::string tmpl) { chat_template_ = std::move(tmpl); }
     int vocab_size() const { return static_cast<int>(decoded_.size()); }
     bool is_special_id(int32_t id) const {
         return id >= 0 && static_cast<size_t>(id) < is_special_.size() && is_special_[static_cast<size_t>(id)] != 0;

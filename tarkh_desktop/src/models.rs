@@ -41,6 +41,7 @@ pub enum FileRole {
     Prefetch,
     VisionMmproj,
     PleTable,
+    SteerVector,
 }
 
 impl FileRole {
@@ -55,6 +56,7 @@ impl FileRole {
             FileRole::Prefetch => "prefetch",
             FileRole::VisionMmproj => "vision_mmproj",
             FileRole::PleTable => "ple_table",
+            FileRole::SteerVector => "steer_vector",
         }
     }
 
@@ -68,6 +70,7 @@ impl FileRole {
             FileRole::Prefetch => Some("--prefetch-pred"),
             FileRole::VisionMmproj => Some("--mmproj"),
             FileRole::PleTable => Some("--ple-file"),
+            FileRole::SteerVector => Some("--steer"),
             FileRole::PrimaryModel => None,
         }
     }
@@ -99,6 +102,7 @@ pub struct ModelBundle {
     pub mmproj_path: Option<PathBuf>,
     pub prefetch_path: Option<PathBuf>,
     pub ple_path: Option<PathBuf>,
+    pub steer_path: Option<PathBuf>,
     pub in_models_dir: bool,
 }
 
@@ -108,10 +112,14 @@ pub struct AutoCompanions {
     pub mmproj: Option<PathBuf>,
     pub prefetch: Option<PathBuf>,
     pub ple: Option<PathBuf>,
+    pub steer: Option<PathBuf>,
 }
 
 pub fn classify_filename(name: &str) -> Option<FileRole> {
     let low = name.to_ascii_lowercase();
+    if low.ends_with(".steer") {
+        return Some(FileRole::SteerVector);
+    }
     if low.ends_with(".dspk") {
         return Some(FileRole::DrafterDspark);
     }
@@ -493,7 +501,7 @@ fn is_allowed_model_ext(path: &Path) -> bool {
             .and_then(|s| s.to_str())
             .map(|s| s.to_ascii_lowercase())
             .as_deref(),
-        Some("tarkh" | "gguf" | "pack" | "dspk" | "safetensors" | "bin")
+        Some("tarkh" | "gguf" | "pack" | "dspk" | "safetensors" | "bin" | "steer")
     )
 }
 
@@ -671,6 +679,7 @@ struct SelectedCompanions {
     mmproj: Option<PathBuf>,
     prefetch: Option<PathBuf>,
     ple: Option<PathBuf>,
+    steer: Option<PathBuf>,
     has_mtp: bool,
     has_df2: bool,
     has_dspark: bool,
@@ -699,6 +708,7 @@ fn select_companions_for_primary(
     let mut mmproj: Option<(bool, PathBuf)> = None;
     let mut prefetch: Option<(bool, PathBuf)> = None;
     let mut ple: Option<(bool, PathBuf)> = None;
+    let mut steer: Option<(bool, PathBuf)> = None;
     let mut has_mtp = false;
     let mut has_df2 = false;
     let mut has_dspark = false;
@@ -796,6 +806,15 @@ fn select_companions_for_primary(
                     ple = Some((*is_same_dir, comp.path.clone()));
                 }
             }
+            FileRole::SteerVector => {
+                let better = steer
+                    .as_ref()
+                    .map(|(prev_sd, _)| *is_same_dir && !*prev_sd)
+                    .unwrap_or(true);
+                if better {
+                    steer = Some((*is_same_dir, comp.path.clone()));
+                }
+            }
             FileRole::PrimaryModel => {}
         }
     }
@@ -806,6 +825,7 @@ fn select_companions_for_primary(
         mmproj: mmproj.map(|(_, p)| p),
         prefetch: prefetch.map(|(_, p)| p),
         ple: ple.map(|(_, p)| p),
+        steer: steer.map(|(_, p)| p),
         has_mtp,
         has_df2,
         has_dspark,
@@ -913,6 +933,9 @@ fn scan_single_dir(dir: &Path, canon_models_dir: Option<&Path>) -> Vec<ModelBund
         if sel.prefetch.is_some() {
             badges.push("prefetch".to_string());
         }
+        if sel.steer.is_some() {
+            badges.push("steer".to_string());
+        }
 
         let in_models_dir = canon_models_dir
             .map(|root| prim.path.starts_with(root))
@@ -935,6 +958,7 @@ fn scan_single_dir(dir: &Path, canon_models_dir: Option<&Path>) -> Vec<ModelBund
             mmproj_path: sel.mmproj,
             prefetch_path: sel.prefetch,
             ple_path: sel.ple,
+            steer_path: sel.steer,
             in_models_dir,
         });
     }
@@ -1018,6 +1042,12 @@ pub fn scan_local_bundles(
                 if b.ple_path.is_none() && ext.ple.is_some() {
                     b.ple_path = ext.ple;
                 }
+                if b.steer_path.is_none() && ext.steer.is_some() {
+                    b.steer_path = ext.steer;
+                    if !b.badges.iter().any(|x| x == "steer") {
+                        b.badges.push("steer".to_string());
+                    }
+                }
                 bundles.push(b);
             }
         }
@@ -1067,6 +1097,7 @@ pub fn detect_companions_for_model(model_path: &Path) -> AutoCompanions {
         mmproj: sel.mmproj,
         prefetch: sel.prefetch,
         ple: sel.ple,
+        steer: sel.steer,
     }
 }
 
@@ -2467,6 +2498,14 @@ pub fn bundles_to_json(models_dir: &str, scanned_dirs: &[PathBuf], bundles: &[Mo
                 ),
                 ("has_vision", Json::Bool(b.mmproj_path.is_some())),
                 (
+                    "steer_path",
+                    b.steer_path
+                        .as_ref()
+                        .map(|p| Json::Str(p.to_string_lossy().into_owned()))
+                        .unwrap_or(Json::Str(String::new())),
+                ),
+                ("has_steer", Json::Bool(b.steer_path.is_some())),
+                (
                     "missing_vision",
                     if b.mmproj_path.is_none() {
                         vision_companion_json(&b.name)
@@ -2924,6 +2963,8 @@ mod tests {
     fn ple_table_classified_as_companion_and_vision_companion_resolved() {
         assert_eq!(classify_filename("qwen4_ple.tarkh"), Some(FileRole::PleTable));
         assert_eq!(FileRole::PleTable.cli_flag(), Some("--ple-file"));
+        assert_eq!(classify_filename("Qwen4-35B-A3B-Tarkh-v2.steer"), Some(FileRole::SteerVector));
+        assert_eq!(FileRole::SteerVector.cli_flag(), Some("--steer"));
         let (fname, url, sz) = vision_companion_for("Qwen4-35B-A3B-Tarkh-v2-PV").unwrap();
         assert_eq!(fname, "mmproj-Qwen4-35B-A3B-Q8_0.gguf");
         assert!(url.starts_with("https://huggingface.co/"));
