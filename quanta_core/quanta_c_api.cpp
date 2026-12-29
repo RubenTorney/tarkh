@@ -13,6 +13,7 @@
 #include "qwen4_eagle3.hpp"
 #include "qwen4_mtp.hpp"
 #include "qwen4exp.hpp"
+#include "tarkh_steer.hpp"
 #include "tarkh_telemetry.hpp"
 
 #if defined(__APPLE__)
@@ -423,6 +424,20 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                 const bool is_inkling2 = (mt.find("inkling2") != std::string::npos);
                 const bool is_nanbeige = (mt.find("nanbeige") != std::string::npos);
 
+                qc::TarkhSteerRuntime steer_rt;
+                auto attach_embedded_steer = [&](auto & target_eng, auto & target_srv, int hidden_size) {
+                    const std::string sp = qc::TarkhSteerRuntime::discover_sidecar(tarkh_path);
+                    if (sp.empty()) return;
+                    try {
+                        steer_rt.load(sp, hidden_size, /*verify_sha256=*/true);
+                        steer_rt.set_enabled(false);
+                        target_eng.set_steer(&steer_rt);
+                        target_srv.set_steer_runtime(&steer_rt);
+                    } catch (const std::exception & ex) {
+                        std::fprintf(stderr, "[tarkh-steer] WARNING: ignoring embedded sidecar %s: %s\n", sp.c_str(), ex.what());
+                    }
+                };
+
                 if (is_qwen4) {
                     const auto qprobe = qc::Qwen4ExpEngine::probe_tarkh_kv_metadata(tarkh_path);
                     const bool want_binkv = (opts.max_ctx >= 16384 && cfg_kv_sparse_k >= 0);
@@ -573,6 +588,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                         eff_q4_conf, spec_tree, 4, 0.14f,
                         e3.loaded() ? &e3 : nullptr, nullptr, 3.0f, nullptr,
                         100, 0.0f, "max", kv_tel);
+                    attach_embedded_steer(eng, srv, eng.config().n_embd);
                     run_embedded_server(srv, req_port, "Qwen4Exp (.tarkh)", st);
                     return;
                 }
@@ -711,6 +727,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                         cpm_e3.loaded() ? &cpm_e3 : nullptr,
                         cpm_dspark.loaded() ? &cpm_dspark : nullptr, 3.0f, nullptr,
                         100, 0.0f, "max", kv_tel);
+                    attach_embedded_steer(cpm, srv, cpm.config().n_embd);
                     run_embedded_server(srv, req_port, "MiniCPM5 (.tarkh)", st);
                     return;
                 }
@@ -830,6 +847,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                         ink_df2.loaded() ? &ink_df2 : nullptr, eff_draft_conf,
                         false, 12, 0.14f, nullptr, nullptr, 3.0f, nullptr,
                         100, 0.0f, "max", kv_tel);
+                    attach_embedded_steer(eng, srv, eng.config().n_embd);
                     run_embedded_server(srv, req_port, "Inkling2 (.tarkh)", st);
                     return;
                 }
@@ -930,6 +948,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                         nb_df2.loaded() ? &nb_df2 : nullptr, eff_draft_conf, false,
                         12, 0.14f, nullptr, nullptr, 3.0f, nullptr,
                         100, 0.0f, "max", kv_tel);
+                    attach_embedded_steer(nb, srv, nb.config().n_embd);
                     run_embedded_server(srv, req_port, "Nanbeige (.tarkh)", st);
                     return;
                 }

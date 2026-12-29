@@ -2097,6 +2097,7 @@ class ChatViewModel extends ChangeNotifier {
       stopContextBenchmark();
       stopGeneration();
       _caps = null;
+      _steerStatus = null;
       _clearError();
       if (changedEndpoint) {
         _stopClientContinuityListener();
@@ -2269,6 +2270,7 @@ class ChatViewModel extends ChangeNotifier {
         _residentChat = null;
         _servedModel = null;
         _caps = null;
+        _steerStatus = null;
         _setError(
           UiErrorKind.engineStart,
           status.error ??
@@ -2558,6 +2560,7 @@ class ChatViewModel extends ChangeNotifier {
     _residentChat = null;
     _servedModel = null;
     _caps = null;
+    _steerStatus = null;
     _localModel = null;
     _isLoading = false;
     _remoteBridge = _clearActiveBridgeFlags(_remoteBridge);
@@ -3554,6 +3557,7 @@ class ChatViewModel extends ChangeNotifier {
     _residentChat = null;
     _servedModel = null;
     _caps = null;
+    _steerStatus = null;
     _clearError(UiErrorKind.engineStart);
     _isLoading = true;
     _connectionState = EngineConnectionState.checking;
@@ -3701,6 +3705,7 @@ class ChatViewModel extends ChangeNotifier {
     _residentChat = null;
     _servedModel = null;
     _caps = null;
+    _steerStatus = null;
     _clearError(UiErrorKind.engineStart);
     _remoteBridge = _clearActiveBridgeFlags(_remoteBridge);
     _connectionState = EngineConnectionState.idle;

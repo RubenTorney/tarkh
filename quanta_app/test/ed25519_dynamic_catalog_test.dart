@@ -534,5 +534,20 @@ void main() {
       await tester.pump();
       expect(requestedBundle?.id, 'qwen4_35b_tarkh_v2');
     });
+
+    test('formats sub-megabyte .steer companions in KB/Ko instead of 0 MB', () {
+      const steerComp = BundleCompanionFile(
+        fileName: 'MiniCPM5-15B-A2.5B-Tarkh-v2.steer',
+        downloadUrl:
+            'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.steer',
+        sizeGb: 0.00008,
+        kind: 'steer',
+        labelEn: 'Abliterated (Uncensored) Live Toggle (.steer)',
+        labelFr: 'Toggle Abliterated (Uncensored) (.steer)',
+      );
+      expect(steerComp.sizeLabelFor(AppLanguage.en), '84 KB');
+      expect(steerComp.sizeLabelFor(AppLanguage.fr), '84 Ko');
+      expect(steerComp.sizeLabelFor(AppLanguage.en), isNot('0 MB'));
+    });
   });
 }

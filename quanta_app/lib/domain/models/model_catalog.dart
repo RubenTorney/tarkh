@@ -171,8 +171,12 @@ class BundleCompanionFile {
   String label(AppLanguage lang) => lang.text(labelEn, labelFr);
 
   String sizeLabelFor(AppLanguage lang) {
+    if (sizeGb < 0.001) {
+      final kb = (sizeGb * 1048576.0).round().clamp(1, 999);
+      return lang.text('$kb KB', '$kb Ko');
+    }
     if (sizeGb < 1.0) {
-      final mb = (sizeGb * 1000).round();
+      final mb = (sizeGb * 1000).round().clamp(1, 999);
       return lang.text('$mb MB', '$mb Mo');
     }
     final formatted = sizeGb.toStringAsFixed(2);

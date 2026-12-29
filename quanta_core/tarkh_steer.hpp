@@ -554,32 +554,63 @@ public:
             struct stat st{};
             return ::stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
         };
+        auto to_lower = [](std::string s) {
+            for (char & c : s) {
+                if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            }
+            return s;
+        };
         const size_t slash = model_path.find_last_of('/');
         const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
         const std::string fname = (slash == std::string::npos) ? model_path : model_path.substr(slash + 1);
+        const std::string low_fname = to_lower(fname);
+        // Never auto-attach a .steer sidecar onto an already weight-abliterated checkpoint
+        // (prevents accidental double-steering if user shares one models/ folder).
+        if (low_fname.find("abliterated") != std::string::npos ||
+            low_fname.find("uncensored") != std::string::npos) {
+            return "";
+        }
         const size_t dot = fname.find_last_of('.');
         const std::string stem = (dot == std::string::npos) ? fname : fname.substr(0, dot);
 
-        // 1. Exact stem match: <model_stem>.steer or <model_stem>.uncensored.steer
+        // 1. Exact stem match: <model_stem>.steer, <model_stem>.uncensored.steer, <model_stem>.abliterated.steer
         const std::string c1 = dir + "/" + stem + ".steer";
         if (is_file(c1)) return c1;
         const std::string c2 = dir + "/" + stem + ".uncensored.steer";
         if (is_file(c2)) return c2;
+        const std::string c2b = dir + "/" + stem + ".abliterated.steer";
+        if (is_file(c2b)) return c2b;
         const std::string c3 = dir + "/model.steer";
         if (is_file(c3)) return c3;
 
-        // 2. Single .steer file in the same directory
+        // 2. Scan same directory for family-matching .steer or unique .steer
+        std::string family;
+        if (low_fname.find("qwen4") != std::string::npos || low_fname.find("qwen-4") != std::string::npos || low_fname.find("qwen_4") != std::string::npos) family = "qwen4";
+        else if (low_fname.find("minicpm5") != std::string::npos || low_fname.find("minicpm-5") != std::string::npos || low_fname.find("minicpm_5") != std::string::npos) family = "minicpm5";
+        else if (low_fname.find("inkling") != std::string::npos) family = "inkling";
+        else if (low_fname.find("nanbeige") != std::string::npos) family = "nanbeige";
+
         DIR * dp = ::opendir(dir.c_str());
         if (!dp) return "";
         std::vector<std::string> found;
+        std::vector<std::string> family_matches;
         while (struct dirent * ent = ::readdir(dp)) {
             const std::string n(ent->d_name);
             if (n.size() > 6 && n.substr(n.size() - 6) == ".steer") {
                 const std::string full = dir + "/" + n;
-                if (is_file(full)) found.push_back(full);
+                if (is_file(full)) {
+                    found.push_back(full);
+                    if (!family.empty() && to_lower(n).find(family) != std::string::npos) {
+                        family_matches.push_back(full);
+                    }
+                }
             }
         }
         ::closedir(dp);
+        if (!family_matches.empty()) {
+            std::sort(family_matches.begin(), family_matches.end());
+            return family_matches[0];
+        }
         if (found.size() == 1) return found[0];
         return "";
     }
