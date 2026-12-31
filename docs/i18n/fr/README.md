@@ -46,7 +46,7 @@
 - **Nouveau Flagship `MiniCPM-o 5.5 v2.5-S` (`7,59 Gio`, `0 %` pruné, sans shard PLE, référence vérifiée `openbmb/MiniCPM-o-5_5` `Official BF16`)** :
   - **Parité qualité Tier-2 Closed-Loop (`N = 294`, `temp=0`, `seed=42`)** : à `k=6`, `v2-S` atteint **`203/254` (`79,92 %`)** contre `204/254` (`80,31 %`) à `k=8` (**McNemar exact `p = 1,0000`**, `0` régression sur GSM8K `37/50`, JSON/Tool `20/20` et IFEval `19/20`, parité statistique avec `v2-M 9,05 Gio`, `p = 0,3616`), séparé des mesures **Tier-1 Teacher-Forced 1-step** (`FKL 0,2764`, `Top-1 85,12 %`, `Top-5 97,74 %`).
   - **Vision `Q8_0-Pad32` (`568,3 Mio`, `-119 Mio`) + `DSpark-Q4` officiel (`269,6 Mio`, `k=3, pmin=0.55`, bit-exact) + Full-Duplex `<unit>` 1-passe** :
-    - **Galaxy S24 Ultra (`27,8 C`, `0` majflt)** : **`629 ms` (`6,3x`)** TTFT Vidéo Live à **`25,4 t/s`**, **`223 ms` (`4,7x`)** changement d'image ViT, **`271 ms` (`14,0x`)** Barge-In, **`758 ms`** HD-OCR (`4/4` EXACT à **`25,3 t/s`**) et **`238 ms` (`16,6x`)** Voix pure.
+    - **Galaxy S24 Ultra (`v2-S 7,59 Gio`, `0` majflt)** : Live Vision & Full-Duplex (`27,8 C` batt) : **`629 ms` (`6,3x`)** TTFT Vidéo Live à **`25,4 t/s`**, **`223 ms` (`4,7x`)** changement d'image ViT, **`271 ms` (`14,0x`)** Barge-In, **`758 ms`** HD-OCR (`4/4` EXACT à **`25,3 t/s`**) et **`238 ms` (`16,6x`)** Voix pure. **Multi-contexte `0.5K -> 64K`** (`temp=0.0`, `K4V4 + BinKV-Q4 + MFlashKV v3.2`, garde 4 capteurs) : **`33,59 t/s` (`59,57` pic, `91,82 pp`) à `0.5K`**, **`124,50 pp` & `3/3` aiguilles EXACTES à `4.6K`**, **`23,32 t/s` à `16K`**, **`22,86 t/s` à `32K`** et **`20,56 t/s` (`34,46` pic) à `64K`** (`60,6 Mio` RAM chaude constante, `SHA-16 = 8056404fe6673f4a` bit-exact).
     - **Desktop Linux (`Ryzen 5 5600X`, `6T AVX2+FMA`)** : **`991 ms` (sub-1s CPU, `4,75x`)** HD-OCR ViT (`4/4` EXACT), **`361,7 ms` (`6,72x` vs `2 431 ms`)** TTFT photo en chat classique via préchauffage KV `open_media_prefix` préemptible (`91/118` tokens cachés), **`340 ms` (`5,1x`)** ViT live, **`211 ms`** Barge-In et **`27,02 t/s`** DSpark 4 domaines (`33,78 t/s` prose).
     - **Raspberry Pi 5 (`16 Go`)** : **`2,05x`** plus rapide sur ViT HD 27 couches grâce à Flash-ViT MHA 4Q INT8+FP16 + tuilage cache `B=128` (`10 452 -> 5 107 ms` high, `5 375 -> 3 553 ms` medium, `cos = 0,9986`), **`9,3 t/s`** (`+39 %`) en live, **`465 ms` (`4,3x`)** Barge-In, **`521 ms` (`5,3x`)** Voix, et **`28,94 -> 23,36 t/s` à `128K`** (`100 %` hit MFlashKV).
 - **Robot Vocal animé, Vidéo Live plein écran, 10 Voix Studio Supertonic 3 & Dictée Whisper 16 langues hors ligne** :
@@ -58,6 +58,25 @@
 <p align="center">
   <img src="../../../reports/v2/tarkh_v25_minicpm_o55_live_duplex_r2b.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5 R2b Benchmarks Vision Live et Full-Duplex S24 Ultra, Desktop et Pi 5" />
 </p>
+
+<p align="center">
+  <img src="../../../reports/v2/tarkh_v25_minicpm_o55_quality_audit.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5-S Audit Qualité Deux Niveaux face à Official BF16 et v2-M" />
+</p>
+
+<p align="center">
+  <img src="../../../reports/v2/tarkh_v25_minicpm_o55_ram_and_dflash2.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5 Multi-Contexte Galaxy S24 Ultra 64K, Raspberry Pi 5 128K et Pool RAM Zipf" />
+</p>
+
+### Benchmarks Multi-Contexte Vérifiés v2.5 (`0.5K` à `256K`, `temp=0.0`, Rappel `3/3` Aiguilles)
+
+| Plateforme & OS | Champion (`.tarkh`, `0 %` pruné) | `0.5K` (`pp \| tg` · RAM KV) | `4.6K` 3-Aiguilles (`pp \| tg`) | `16K` / `32K` (`pp \| tg`) | `64K` / `128K` / `256K` (`pp \| tg`) |
+|---|---|---|---|---|---|
+| **Galaxy S24 Ultra** (`12 Go`, `batt <= 35.0 C` déc) | **`MiniCPM-o 5.5`** (`7,59 Gio` `v2-S`, sans PLE) | **`91,82 \| 33,59`** (`pic 59,57` · `25,3 Mio`) | **`124,50 \| 16,89`** (**`3/3`**, `pic 49,10`) | **`113,04 \| 23,32`** / **`94,14 \| 22,86`** (`60,3 Mio` chaud) | `64K` : **`73,31 \| 20,56`** (`pic 34,46` · `60,6 Mio` chaud · `81,8 %` hit · `SHA-16` exact) |
+| **Galaxy S24 Ultra** (`12 Go`, `batt <= 34.5 C`) | **`Qwen4-35B-A3B`** (`7,96 Gio` `v2.1-M`) | **`92,64 \| 26,44`** (`pic 56,14` · `50,6 Mio`) | `76,86 \| 13,90` (**`3/3`**, SHA exact) | `32K` : **`73,85 \| 32,59`** (`pic 44,11`) | `64K` : **`77,61 \| 29,74`** · `128K` : **`67,17 \| 26,92`** · **`256K` : `59,59 \| 18,43`** |
+| **Galaxy S24 Ultra** (`12 Go`, `batt <= 34.5 C`) | **`MiniCPM5-15B-A2.5B`** (`4,04 Gio`) | **`177,81 \| 76,56`** (`CoPrune-12` : **`81,76`**) | **`148,91 \| 23,73`** (**`3/3`**, SHA exact) | **`132,87 \| 30,91`** / **`110,02 \| 34,55`** | `64K` : `64,12 \| 9,19` (`hit 100 %`) |
+| **Galaxy S24 Ultra** (`12 Go`, `batt <= 34.5 C`) | **`Inkling-2-Mini`** (`6,63 Gio`, 3-pass exact) | **`48,17 \| 23,09`** (`pic 39,97`) | **`42,36 \| 6,79`** (**`3/3`** exact) | **`39,36 \| 19,51`** / **`41,84 \| 16,27`** | Pool chaud `96,9 Mio` (`hit 100 %`) |
+| **Raspberry Pi 5** (`16 Go`, Stock OS `2,40 GHz`) | **`MiniCPM-o 5.5`** (`7,59 Gio` `v2-S` / `9,05 Gio` `v2-M`) | **`47,11 \| 28,94`** (`pic 35,18` · `50,6 Mio`) | Code-Edit + Prompt-Lookup | **`43,03 \| 27,33`** / **`38,22 \| 27,22`** (`0M` spill) | `64K` : **`42,33 \| 22,16`** · **`128K` : `35,31 \| 23,36`** (`100 %` hit) |
+| **Raspberry Pi 5** (`16 Go`, [**TarkhOS v0.2.5**](https://github.com/RubenTorney/tarkhos)) | **`Qwen4-35B-A3B`** (`7,96 Gio` `v2.1-M`) | **`40,76 \| 31,92`** (`pic 34,36` · `50,6 Mio`) | **`34,12 \| 12,93`** (**`3/3`**, SHA exact) | **`34,91 \| 25,57`** / **`33,76 \| 24,90`** (`0M` SSD) | `64K` : **`30,56 \| 23,30`** (`0M` SSD) · `128K` : **`32,85 \| 22,01`** · **`256K` : `29,82 \| 18,86`** |
 
 <table>
   <tr>
