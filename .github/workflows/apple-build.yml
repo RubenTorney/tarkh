@@ -17,6 +17,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional existing GitHub Release tag (e.g. v2.5.0) to upload Apple artifacts to'
+        required: false
+        default: ''
 
 concurrency:
   group: apple-build-${{ github.ref }}
@@ -311,7 +316,7 @@ jobs:
     name: Attach iOS (.ipa) & macOS Binaries to GitHub Release
     runs-on: ubuntu-latest
     needs: [apple-build]
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     permissions:
       contents: write
     steps:
@@ -330,7 +335,7 @@ jobs:
       - name: Stage & upload Apple deliverables to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
         run: |
           mkdir -p dist/upload
           cp "$(find dist/apps -name 'Tarkh-iOS-arm64-unsigned.ipa' | head -n 1)" dist/upload/Tarkh-iOS-arm64-unsigned.ipa
