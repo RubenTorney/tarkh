@@ -9577,7 +9577,7 @@ private:
         }
         if (vk_.init(/*create_compute_pipelines=*/true, opts_.vk_fp32)) {
             vk_gpu_name_ = vk_.device_name();
-            if (vk_.tarkh_ready() && (mode == "hybrid" || vk_.has_host_cached_uma())) {
+            if (vk_.tarkh_ready() && (mode == "hybrid" || vk_.has_mobile_uma_prefill())) {
                 vk_tarkh_active_ = true;
             } else {
                 vk_.shutdown();

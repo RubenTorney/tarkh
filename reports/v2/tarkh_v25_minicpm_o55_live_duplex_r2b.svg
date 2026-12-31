@@ -1,0 +1,184 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#E4E4E7" stroke-width="1" opacity="0.45"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <filter id="softShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.04"/>
+    </filter>
+  </defs>
+  <style>
+    .sans { font-family: 'Inter', 'SF Pro Display', 'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif; }
+    .mono { font-family: 'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', monospace; }
+  </style>
+  <rect width="1600" height="900" fill="#F7F8FA"/>
+  <rect width="1600" height="900" fill="url(#grid)"/>
+
+  <!-- Tarkh T Monolith Emblem -->
+  <g transform="translate(64,46)" filter="url(#softShadow)">
+    <rect width="58" height="58" rx="13" fill="#09090B" stroke="#27272A" stroke-width="1.2"/>
+    <path d="M 13.9 16.8 H 44.1 V 23.8 H 32.5 V 44.1 H 25.5 V 23.8 H 13.9 Z" fill="#FAFAFA"/>
+  </g>
+
+  <!-- Status Pill -->
+  <rect x="142" y="46" width="695" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="161" cy="60" r="4.5" fill="#2D6A4F"/>
+  <text x="174" y="64.5" class="mono" font-size="12" font-weight="600" fill="#18181B">MiniCPM-o 5.5 v2-S (7.59 GiB) · Q8_0-Pad32 · Official DSpark-Q4 · 1-Pass Duplex</text>
+
+  <text x="142" y="118" class="sans" font-size="34" font-weight="800" letter-spacing="-0.9" fill="#111111">MiniCPM-o 5.5 v2.5 R2b: Live Vision &amp; Full-Duplex</text>
+  <text x="142" y="148" class="sans" font-size="15.5" fill="#52525B">Real-silicon latency (lower is faster) &amp; throughput across Galaxy S24 Ultra, Desktop x86_64 and Raspberry Pi 5.</text>
+
+  <!-- Legend Card -->
+  <rect x="1096" y="46" width="440" height="100" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#softShadow)"/>
+  <rect x="1116" y="70" width="18" height="10" rx="3" fill="#D4D4D8"/>
+  <text x="1142" y="80" class="mono" font-size="11.8" font-weight="600" fill="#52525B">Baseline (Old Q8_0 687M / Simplex / Pre-R2)</text>
+  <rect x="1116" y="96" width="18" height="10" rx="3" fill="#111111"/>
+  <text x="1142" y="106" class="mono" font-size="11.8" font-weight="700" fill="#111111">Tarkh v2.5 R2b (Pad32 + DSpark k=3 + 1-Pass)</text>
+  <circle cx="1125" cy="128" r="4" fill="#2D6A4F"/>
+  <text x="1142" y="132" class="mono" font-size="11.5" font-weight="600" fill="#2D6A4F">Tier-2 Closed-Loop (N=254): v2-S+k=6 p=1.0000</text>
+
+  <!-- LEFT CARD: GALAXY S24 ULTRA -->
+  <g transform="translate(64,176)">
+    <rect width="716" height="656" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <text x="28" y="42" class="sans" font-size="21" font-weight="800" letter-spacing="-0.5" fill="#111111">1. Galaxy S24 Ultra (12 GB, 6T i8mm)</text>
+    <text x="28" y="65" class="mono" font-size="11.5" fill="#71717A">v2-S Flagship (7.59 GiB, k=6) · 27.8 C batt · 0 majflt</text>
+    <text x="688" y="45" text-anchor="end" class="sans" font-size="28" font-weight="800" letter-spacing="-0.8" fill="#111111">629 ms</text>
+    <rect x="536" y="53" width="152" height="22" rx="11" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="612" y="68" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#2D6A4F">25.4 t/s · 4/4 OCR</text>
+    <line x1="28" y1="88" x2="688" y2="88" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="28" y="110" class="mono" font-size="11" font-weight="700" fill="#71717A">LIVE TURN</text>
+    <text x="188" y="110" class="mono" font-size="11" font-weight="700" fill="#71717A">BASELINE VS TARKH v2.5 R2b LATENCY (MS)</text>
+    <text x="688" y="110" text-anchor="end" class="mono" font-size="11" font-weight="700" fill="#71717A">SPEEDUP</text>
+
+    <text x="28" y="150" class="sans" font-size="13.5" font-weight="700" fill="#18181B">Turn 1 Video TTFT</text>
+    <text x="28" y="169" class="mono" font-size="11" fill="#71717A">25.4 t/s · 80% DSpark</text>
+    <rect x="188" y="134" width="315.1" height="15" rx="4" fill="#D4D4D8"/>
+    <text x="511.1" y="146" class="mono" font-size="11.5" fill="#71717A">3,939 ms</text>
+    <rect x="188" y="155" width="50.3" height="20" rx="5" fill="#111111"/>
+    <text x="246.3" y="170" class="mono" font-size="13" font-weight="700" fill="#111111">629 ms</text>
+    <rect x="612" y="142" width="76" height="26" rx="13" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="650" y="159" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#2D6A4F">6.3x</text>
+    <rect x="20" y="210" width="676" height="74" rx="10" fill="#FAFAFB"/>
+    <text x="28" y="236" class="sans" font-size="13.5" font-weight="700" fill="#18181B">Frame Switch ViT</text>
+    <text x="28" y="255" class="mono" font-size="11" fill="#71717A">18 tok · 23.3 t/s</text>
+    <rect x="188" y="220" width="84.4" height="15" rx="4" fill="#D4D4D8"/>
+    <text x="280.4" y="232" class="mono" font-size="11.5" fill="#71717A">1,055 ms</text>
+    <rect x="188" y="241" width="17.8" height="20" rx="5" fill="#111111"/>
+    <text x="213.8" y="256" class="mono" font-size="13" font-weight="700" fill="#111111">223 ms</text>
+    <rect x="612" y="228" width="76" height="26" rx="13" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="650" y="245" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#2D6A4F">4.7x</text>
+    <text x="28" y="322" class="sans" font-size="13.5" font-weight="700" fill="#18181B">Barge-In Pivot</text>
+    <text x="28" y="341" class="mono" font-size="11" fill="#71717A">140ms drain · 22.0 t/s</text>
+    <rect x="188" y="306" width="303.4" height="15" rx="4" fill="#D4D4D8"/>
+    <text x="499.4" y="318" class="mono" font-size="11.5" fill="#71717A">3,792 ms</text>
+    <rect x="188" y="327" width="21.7" height="20" rx="5" fill="#111111"/>
+    <text x="217.7" y="342" class="mono" font-size="13" font-weight="700" fill="#111111">271 ms</text>
+    <rect x="612" y="314" width="76" height="26" rx="13" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="650" y="331" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#2D6A4F">14.0x</text>
+    <rect x="20" y="382" width="676" height="74" rx="10" fill="#FAFAFB"/>
+    <text x="28" y="408" class="sans" font-size="13.5" font-weight="700" fill="#18181B">HD-OCR ViT (48t)</text>
+    <text x="28" y="427" class="mono" font-size="11" fill="#71717A">4/4 EXACT · 25.3 t/s</text>
+    <rect x="188" y="392" width="177.8" height="15" rx="4" fill="#D4D4D8"/>
+    <text x="373.8" y="404" class="mono" font-size="11.5" fill="#71717A">2,222 ms</text>
+    <rect x="188" y="413" width="60.6" height="20" rx="5" fill="#111111"/>
+    <text x="256.6" y="428" class="mono" font-size="13" font-weight="700" fill="#111111">758 ms</text>
+    <rect x="612" y="400" width="76" height="26" rx="13" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="650" y="417" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#2D6A4F">2.9x</text>
+    <text x="28" y="494" class="sans" font-size="13.5" font-weight="700" fill="#18181B">Voice Follow-Up</text>
+    <text x="28" y="513" class="mono" font-size="11" fill="#71717A">TTFT · 0.8M swap</text>
+    <rect x="188" y="478" width="316.2" height="15" rx="4" fill="#D4D4D8"/>
+    <text x="512.2" y="490" class="mono" font-size="11.5" fill="#71717A">3,952 ms</text>
+    <rect x="188" y="499" width="19.0" height="20" rx="5" fill="#111111"/>
+    <text x="215.0" y="514" class="mono" font-size="13" font-weight="700" fill="#111111">238 ms</text>
+    <rect x="612" y="486" width="76" height="26" rx="13" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="650" y="503" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#2D6A4F">16.6x</text>
+
+    <rect x="24" y="566" width="668" height="72" rx="12" fill="#111111"/>
+    <text x="40" y="589" class="mono" font-size="11.5" font-weight="700" fill="#FAFAFA">Zero-Loss Flagship: v2-S (7.59 GiB) + k=6 + Q8_0-Pad32 (568 MiB) + DSpark-Q4 (174 MiB RAM)</text>
+    <text x="40" y="609" class="mono" font-size="10.8" fill="#D4D4D8">Tier-2 Closed-Loop (N=254, temp=0): 203/254 (79.92%) vs v2-S k=8 204/254 (McNemar p=1.0000)</text>
+    <text x="40" y="627" class="mono" font-size="10.5" fill="#A1A1AA">0 flips on GSM8K (37/50), JSON/Tool (20/20), IFEval (19/20) · 4/4 EXACT HD-OCR @ 25.3 t/s.</text>
+  </g>
+
+  <!-- RIGHT CARD: DESKTOP X86_64 & RASPBERRY PI 5 -->
+  <g transform="translate(804,176)">
+    <rect width="732" height="656" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <text x="28" y="42" class="sans" font-size="21" font-weight="800" letter-spacing="-0.5" fill="#111111">2. Desktop x86_64 &amp; Raspberry Pi 5</text>
+    <text x="28" y="65" class="mono" font-size="11.5" fill="#71717A">Ryzen 5 5600X (6T AVX2+FMA) &amp; Pi 5 16 GB (Cortex-A76 DOTPROD)</text>
+    <text x="704" y="45" text-anchor="end" class="sans" font-size="28" font-weight="800" letter-spacing="-0.8" fill="#111111">991 ms</text>
+    <rect x="540" y="53" width="164" height="22" rx="11" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="622" y="68" text-anchor="middle" class="mono" font-size="11" font-weight="700" fill="#2D6A4F">Sub-1s CPU HD-OCR</text>
+    <line x1="28" y1="88" x2="704" y2="88" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="28" y="110" class="mono" font-size="11" font-weight="700" fill="#71717A">DESKTOP 6T</text>
+    <text x="176" y="110" class="mono" font-size="11" font-weight="700" fill="#71717A">PRE-AVX2-B8 VS R2b FUSED 1-PASS DUPLEX (MS)</text>
+    <text x="704" y="110" text-anchor="end" class="mono" font-size="11" font-weight="700" fill="#71717A">SPEEDUP</text>
+
+    <text x="28" y="148" class="sans" font-size="13.5" font-weight="700" fill="#18181B">HD-OCR ViT (48t)</text>
+    <text x="28" y="167" class="mono" font-size="11" fill="#71717A">4/4 EXACT · 24.5 t/s</text>
+    <rect x="176" y="132" width="342.3" height="15" rx="4" fill="#D4D4D8"/>
+    <text x="526.3" y="144" class="mono" font-size="11.5" fill="#71717A">4,706 ms</text>
+    <rect x="176" y="153" width="72.1" height="20" rx="5" fill="#111111"/>
+    <text x="256.1" y="168" class="mono" font-size="13" font-weight="700" fill="#111111">991 ms</text>
+    <rect x="628" y="140" width="76" height="26" rx="13" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="666" y="157" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#2D6A4F">4.75x</text>
+    <rect x="20" y="206" width="692" height="74" rx="10" fill="#FAFAFB"/>
+    <text x="28" y="232" class="sans" font-size="13.5" font-weight="700" fill="#18181B">Frame Switch ViT</text>
+    <text x="28" y="251" class="mono" font-size="11" fill="#71717A">18 tok · 19.5 t/s</text>
+    <rect x="176" y="216" width="125.9" height="15" rx="4" fill="#D4D4D8"/>
+    <text x="309.9" y="228" class="mono" font-size="11.5" fill="#71717A">1,731 ms</text>
+    <rect x="176" y="237" width="24.7" height="20" rx="5" fill="#111111"/>
+    <text x="208.7" y="252" class="mono" font-size="13" font-weight="700" fill="#111111">340 ms</text>
+    <rect x="628" y="224" width="76" height="26" rx="13" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="666" y="241" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#2D6A4F">5.10x</text>
+    <text x="28" y="316" class="sans" font-size="13.5" font-weight="700" fill="#18181B">Barge-In / Voice</text>
+    <text x="28" y="335" class="mono" font-size="11" fill="#71717A">Voice TTFT 239 ms</text>
+    <rect x="176" y="300" width="79.9" height="15" rx="4" fill="#D4D4D8"/>
+    <text x="263.9" y="312" class="mono" font-size="11.5" fill="#71717A">1,098 ms</text>
+    <rect x="176" y="321" width="15.3" height="20" rx="5" fill="#111111"/>
+    <text x="199.3" y="336" class="mono" font-size="13" font-weight="700" fill="#111111">211 ms</text>
+    <rect x="628" y="308" width="76" height="26" rx="13" fill="#ECFDF5" stroke="#2D6A4F" stroke-width="1" stroke-opacity="0.35"/>
+    <text x="666" y="325" text-anchor="middle" class="mono" font-size="12" font-weight="700" fill="#2D6A4F">5.22x</text>
+
+    <line x1="28" y1="364" x2="704" y2="364" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="28" y="388" class="sans" font-size="15.5" font-weight="800" fill="#111111">Desktop 4-Domain DSpark Pareto (100% Bit-Exact Greedy)</text>
+    <rect x="24" y="400" width="214" height="64" rx="10" fill="#FAFAFB" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="38" y="420" class="mono" font-size="10.5" font-weight="700" fill="#71717A">NO-SPEC BASELINE</text>
+    <text x="38" y="446" class="sans" font-size="22" font-weight="800" fill="#52525B">19.70 t/s</text>
+    <text x="38" y="458" class="mono" font-size="10" fill="#71717A">4-dom aggregate</text>
+
+    <rect x="250" y="400" width="214" height="64" rx="10" fill="#FAFAFB" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="264" y="420" class="mono" font-size="10.5" font-weight="700" fill="#71717A">DSPARK k=5, p=0.42</text>
+    <text x="264" y="446" class="sans" font-size="22" font-weight="800" fill="#52525B">22.38 t/s</text>
+    <text x="264" y="458" class="mono" font-size="10" fill="#71717A">+13.6% · 42.1% acc</text>
+
+    <rect x="476" y="400" width="232" height="64" rx="10" fill="#FFFFFF" stroke="#2D6A4F" stroke-width="1.4"/>
+    <text x="490" y="420" class="mono" font-size="10.5" font-weight="700" fill="#2D6A4F">R2b DSPARK k=3, p=0.55</text>
+    <text x="490" y="446" class="sans" font-size="22" font-weight="800" fill="#111111">27.02 t/s</text>
+    <text x="490" y="458" class="mono" font-size="10" font-weight="600" fill="#2D6A4F">+37.2% · 33.8 prose · exact</text>
+
+    <line x1="28" y1="480" x2="704" y2="480" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="28" y="503" class="sans" font-size="15.5" font-weight="800" fill="#111111">Raspberry Pi 5 (16 GB, v2-S 7.59 GiB, 70.5 C, 0 MiB swap)</text>
+    <rect x="24" y="514" width="206" height="42" rx="9" fill="#FAFAFB" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="36" y="531" class="mono" font-size="10" fill="#71717A">LIVE DECODE (TG)</text>
+    <text x="36" y="548" class="mono" font-size="12.2" font-weight="700" fill="#111111">6.7 -&gt; 9.3 t/s <tspan fill="#2D6A4F">(+39%)</tspan></text>
+
+    <rect x="242" y="514" width="212" height="42" rx="9" fill="#FAFAFB" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="254" y="531" class="mono" font-size="10" fill="#71717A">BARGE-IN PIVOT</text>
+    <text x="254" y="548" class="mono" font-size="12.2" font-weight="700" fill="#111111">1,979 -&gt; 465 ms <tspan fill="#2D6A4F">(4.3x)</tspan></text>
+
+    <rect x="466" y="514" width="242" height="42" rx="9" fill="#FAFAFB" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="478" y="531" class="mono" font-size="10" fill="#71717A">VOICE / HD-OCR TTFT</text>
+    <text x="478" y="548" class="mono" font-size="12.0" font-weight="700" fill="#111111">521 ms <tspan fill="#2D6A4F">(5.3x)</tspan> · 1.85s <tspan fill="#2D6A4F">(2.0x)</tspan></text>
+
+    <rect x="24" y="566" width="684" height="72" rx="12" fill="#111111"/>
+    <text x="40" y="589" class="mono" font-size="11.5" font-weight="700" fill="#FAFAFA">Fused 1-Pass &lt;unit&gt; Duplex + Hoisted i8mm/DOTPROD Packs + NEON/AVX2 Softmax</text>
+    <text x="40" y="609" class="mono" font-size="10.8" fill="#D4D4D8">Verified Reference: openbmb/MiniCPM-o-5_5 (100% Official BF16, 66.95 GiB, 1,721 tensors)</text>
+    <text x="40" y="627" class="mono" font-size="10.5" fill="#A1A1AA">44/44 C++ kernel parity (0.00e+00 max diff) · Auto-HD OCR routes to Simplex for verbatim 4/4.</text>
+  </g>
+
+  <line x1="64" y1="852" x2="1536" y2="852" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="64" y="878" class="mono" font-size="12.5" font-weight="600" fill="#18181B">Ruben Torney · Tarkh v2.5 R2b · github.com/RubenTorney/tarkh · huggingface.co/RTorney</text>
+  <text x="1536" y="878" text-anchor="end" class="mono" font-size="12" fill="#71717A">Real S24 Ultra, Ryzen 5 5600X &amp; Pi 5 silicon receipts · Tier-2 closed-loop McNemar verified</text>
+</svg>

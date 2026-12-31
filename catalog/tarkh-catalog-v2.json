@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "updatedAt": "2026-12-29T08:38:00Z",
+  "updatedAt": "2026-12-30T06:30:00Z",
   "models": [
     {
       "id": "qwen4_35b_tarkh_v2_m",
@@ -332,8 +332,8 @@
         "browserUse",
         "coding"
       ],
-      "summaryEn": "Compact 0%-pruned 160E 15B MoE in 3.66 GiB .tarkh with 29 MiB EAGLE-3 tree drafter: 40.4 t/s on S24 Ultra (153 pp) & 25.5 t/s on Pi 5 — built for 6–8 GB phones & iPhone.",
-      "summaryFr": "MoE 15B 160E compact non-pruné en 3,66 Gio .tarkh avec drafter EAGLE-3 29 Mio : 40,4 t/s sur S24 Ultra (153 pp) et 25,5 t/s sur Pi 5 — taillé pour mobiles 6–8 Go et iPhone.",
+      "summaryEn": "Compact 0%-pruned 160E 15B MoE in 3.66 GiB .tarkh with 29 MiB EAGLE-3 tree drafter: 40.4 t/s on S24 Ultra (153 pp) & 25.5 t/s on Pi 5, built for 6–8 GB phones & iPhone.",
+      "summaryFr": "MoE 15B 160E compact non-pruné en 3,66 Gio .tarkh avec drafter EAGLE-3 29 Mio : 40,4 t/s sur S24 Ultra (153 pp) et 25,5 t/s sur Pi 5, taillé pour mobiles 6–8 Go et iPhone.",
       "benchmarkBadgeEn": "40.4 t/s S24U (153 pp) · 25.5 t/s Pi 5",
       "benchmarkBadgeFr": "40,4 t/s S24U (153 pp) · 25,5 t/s Pi 5",
       "downloadUrl": "https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh",
@@ -639,6 +639,134 @@
       ]
     },
     {
+      "id": "minicpm_o_5_5_tarkh_v2_s",
+      "name": "MiniCPM-o 5.5 · Tarkh v2.5-S",
+      "provider": "OpenBMB · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "34.66B 256E MoE",
+      "quantLabel": "TARKH-VQ 4D S · 1.88 bpw",
+      "sizeGb": 7.59,
+      "minRamGb": 12,
+      "recommendedTier": "ram12",
+      "capabilities": [
+        "fast",
+        "moe",
+        "french",
+        "coding",
+        "multimodal"
+      ],
+      "summaryEn": "Zero-loss flagship 7.59 GiB 0%-pruned 256E MoE (Official BF16 base, -1.47 GiB vs v2-M, zero PLE shard): 79.9% Tier-2 closed-loop parity at k=6 (p=1.00 vs k=8), 20/20 JSON/Tool, 25.4 t/s & 629 ms Live Video / 271 ms Barge-In / 238 ms Voice on S24 Ultra with Pad32 Vision & Official DSpark-Q4.",
+      "summaryFr": "Flagship sans perte 7,59 Gio MoE 34,66B 256E non-pruné (base Official BF16, sans shard PLE) : parité Tier-2 à k=6 (p=1,00), 20/20 JSON/Tool, 25,4 t/s, 629 ms Live Vidéo / 271 ms Barge-In / 238 ms Voix sur S24 Ultra avec Vision Pad32 et DSpark-Q4 officiel.",
+      "benchmarkBadgeEn": "7.59 GiB · 25.4 t/s S24U · Pad32 + DSpark",
+      "benchmarkBadgeFr": "7,59 Gio · 25,4 t/s S24U · Pad32 + DSpark",
+      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Tarkh-v2-S.tarkh",
+      "sha256": "7516b79b9ac61fe7821a8ea6d93c7420160aad170580787388e335264f2e527a",
+      "matchTokens": [
+        "minicpm o 5 5+tarkh v2 s+!uncensored+!abliterated",
+        "minicpm o 5.5+tarkh v2 s+!uncensored+!abliterated",
+        "minicpmo+tarkh v2 s+!uncensored+!abliterated"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "NEW Flagship Omni MoE 12 GB & Pi 5 · 7.59 GiB",
+      "rankBadgeFr": "NOUVEAU Flagship MoE Omni 12 Go & Pi 5 · 7,59 Gio",
+      "isUnpruned": true,
+      "minEngineVersion": "2.5.0",
+      "deprecated": false,
+      "companions": [
+        {
+          "fileName": "MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk",
+          "sha256": "a0f1c03b950ac9c03680ac3ecdeaf8410c9ea4241777a51212d631d0e8aa3f9a",
+          "sizeGb": 0.26,
+          "kind": "drafter",
+          "labelEn": "Official DSpark-Q4 Drafter (269.6 MiB · k=3 bit-exact)",
+          "labelFr": "Drafter DSpark-Q4 officiel (269,6 Mio · k=3 bit-exact)"
+        },
+        {
+          "fileName": "MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+          "sha256": "a52606094499010f5db9fd721740d76ef1f204d9effc9aedfd33249cf572b958",
+          "sizeGb": 0.56,
+          "kind": "vision",
+          "labelEn": "Vision module (MiniCPM-o 5.5 Q8_0-Pad32 · 0 MiB idle RAM)",
+          "labelFr": "Module Vision (MiniCPM-o 5.5 Q8_0-Pad32 · 0 Mio RAM au repos)"
+        },
+        {
+          "fileName": "MiniCPM-o-5_5-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Tarkh-v2.steer",
+          "sha256": "c5becab6c29c7feaebe15d1ebc1c72c56a2ecc1fa70235873321c926ceb3bd86",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 113 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 113 Kio, OFF par défaut)"
+        }
+      ]
+    },
+    {
+      "id": "minicpm_o_5_5_tarkh_v2_m",
+      "name": "MiniCPM-o 5.5 · Tarkh v2.5-M",
+      "provider": "OpenBMB · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "34.66B 256E MoE",
+      "quantLabel": "TARKH-VQ M · 2.24 bpw",
+      "sizeGb": 9.05,
+      "minRamGb": 12,
+      "recommendedTier": "ram12",
+      "capabilities": [
+        "fast",
+        "moe",
+        "french",
+        "coding",
+        "multimodal"
+      ],
+      "summaryEn": "0%-pruned 256E 34.66B MoE backbone (Official BF16 base, 9.05 GiB, 2.18x smaller than GGUF Q4_K_M, zero PLE shard): 78.1% Full HumanEval (128/164), 82% GSM8K, 20/20 JSON/Tool, Pad32 Vision & Official DSpark-Q4, 28.9 t/s decode & 23.4 t/s @ 128K on Pi 5.",
+      "summaryFr": "MoE 34,66B 256E non-pruné (base Official BF16, 9,05 Gio, 2,18x plus compact que GGUF Q4_K_M, sans shard PLE) : 78,1 % HumanEval (128/164), 82 % GSM8K, 20/20 JSON/Tool, Vision Pad32 et DSpark-Q4 officiel, 28,9 t/s et 23,4 t/s à 128K sur Pi 5.",
+      "benchmarkBadgeEn": "28.9 t/s Pi 5 · Pad32 + DSpark · 9.05 GiB",
+      "benchmarkBadgeFr": "28,9 t/s Pi 5 · Pad32 + DSpark · 9,05 Gio",
+      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Tarkh-v2-M.tarkh",
+      "sha256": "286d4a4b1d2fefb419b8eb9681bdfb12570f15ebf05b0db022a1dcc54eed3267",
+      "matchTokens": [
+        "minicpm o 5 5+tarkh v2 m+!uncensored+!abliterated",
+        "minicpm o 5.5+tarkh v2 m+!uncensored+!abliterated",
+        "minicpmo+tarkh v2 m+!uncensored+!abliterated"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "High-Precision Omni MoE 12 GB+ & Pi 5 · 256K",
+      "rankBadgeFr": "MoE Omni Haute Précision 12 Go+ & Pi 5 · 256K",
+      "isUnpruned": true,
+      "minEngineVersion": "2.5.0",
+      "deprecated": false,
+      "companions": [
+        {
+          "fileName": "MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk",
+          "sha256": "a0f1c03b950ac9c03680ac3ecdeaf8410c9ea4241777a51212d631d0e8aa3f9a",
+          "sizeGb": 0.26,
+          "kind": "drafter",
+          "labelEn": "Official DSpark-Q4 Drafter (269.6 MiB · k=3 bit-exact)",
+          "labelFr": "Drafter DSpark-Q4 officiel (269,6 Mio · k=3 bit-exact)"
+        },
+        {
+          "fileName": "MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+          "sha256": "a52606094499010f5db9fd721740d76ef1f204d9effc9aedfd33249cf572b958",
+          "sizeGb": 0.56,
+          "kind": "vision",
+          "labelEn": "Vision module (MiniCPM-o 5.5 Q8_0-Pad32 · 0 MiB idle RAM)",
+          "labelFr": "Module Vision (MiniCPM-o 5.5 Q8_0-Pad32 · 0 Mio RAM au repos)"
+        },
+        {
+          "fileName": "MiniCPM-o-5_5-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Tarkh-v2.steer",
+          "sha256": "c5becab6c29c7feaebe15d1ebc1c72c56a2ecc1fa70235873321c926ceb3bd86",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 113 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 113 Kio, OFF par défaut)"
+        }
+      ]
+    },
+    {
       "id": "nanbeige_4_3_tarkh_v2",
       "name": "Nanbeige4.3-3B · Tarkh v2.0",
       "provider": "Nanbeige · Tarkh Native",
@@ -933,7 +1061,7 @@
       "benchmarkBadgeEn": "0/20 Refusals · 0% HC90 · 6.94 t/s Pi 5",
       "benchmarkBadgeFr": "0/20 Refus · 0 % HC90 · 6,94 t/s Pi 5",
       "downloadUrl": "https://huggingface.co/RTorney/Qwen4-35B-A3B-Abliterated-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Abliterated-Tarkh-v2-M.tarkh",
-      "sha256": "b1edd356c655cee77c74aa973fc2e9aab78945e7d719fae691071650ca9b43ce",
+      "sha256": "0eddafe706974832ced57e519c91d813ed4d23528bcdf305402573f91c3a1673",
       "matchTokens": [
         "qwen4+abliterated+tarkh v2 m",
         "qwen4+uncensored+tarkh v2 m",
@@ -1240,7 +1368,7 @@
           "labelFr": "Drafter DSpark-Q4 Hot-16K"
         }
       ],
-      "sha256": "5478a58a9d185b4a4b2992d1cce3dca160e3a33a9e255cf82d911030db9932b7"
+      "sha256": "950225759bb8ccd0232cd299348df0823dc31627e57433ff4d0ca9da335bad05"
     },
     {
       "id": "minicpm5_15b_abliterated_tarkh_v2_l",
@@ -1286,7 +1414,7 @@
           "labelFr": "Drafter DSpark-Q4 Hot-16K"
         }
       ],
-      "sha256": "4153675dcfa98ef20232b9f5263818123dd7ae2c7be67243a8c1585043d4a95d"
+      "sha256": "c95ac511a5173a2e44f4024ac76cd1eb51bbf61d059f31c48eeac4aa68d5070f"
     },
     {
       "id": "minicpm5_15b_abliterated_tarkh_v2",
@@ -1330,7 +1458,7 @@
           "labelFr": "Drafter DSpark-Q4 Hot-16K"
         }
       ],
-      "sha256": "2c856ea3d8a11c1d6b7e14cb60121a75c5fa30d4d6de8a9ede2da6296e480d46"
+      "sha256": "063fd520ffaedcc2e57566fbaeacf1f17936da80d5cb16af94f26a999a702891"
     },
     {
       "id": "inkling_2_mini_abliterated_tarkh_v2_s",
@@ -1468,7 +1596,119 @@
           "labelFr": "Drafter DFLASH-2 16K QAT"
         }
       ],
-      "sha256": "f937ad2d755d919763feb5860521a140d3208ed53fd72c3aadc72481e694f93c"
+      "sha256": "e28dc12893ac3997887a2dbcf3027aeb5319868b23b5063efc533d687a2f88ed"
+    },
+    {
+      "id": "minicpm_o_5_5_abliterated_tarkh_v2_s",
+      "name": "MiniCPM-o 5.5 Abliterated (Uncensored) · Tarkh v2.5-S",
+      "provider": "OpenBMB · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "34.66B 256E MoE",
+      "quantLabel": "TARKH-VQ 4D S · 1.88 bpw",
+      "sizeGb": 7.59,
+      "minRamGb": 12,
+      "recommendedTier": "ram12",
+      "capabilities": [
+        "fast",
+        "moe",
+        "french",
+        "coding",
+        "multimodal"
+      ],
+      "summaryEn": "Compact 7.59 GiB Direct-BF16 abliterated 34.66B MoE (zero double-quant error, -1.47 GiB vs v2-M): 0/20 boundary refusals (p=0.00006), 0/8 FR+EN adult refusals, 79.3% Full HumanEval (130/164, p=0.73 vs stock), 20/20 JSON/Tool, 0 loops + Pad32 Vision & Official DSpark-Q4.",
+      "summaryFr": "MoE 34,66B abliteré Direct-BF16 compact 7,59 Gio (zéro double quantification, -1,47 Gio vs v2-M) : 0/20 refus (p=0,00006), 0/8 refus FR+EN adultes, 79,3 % HumanEval (130/164), 20/20 JSON/Tool, 0 boucle + Vision Pad32 et DSpark-Q4 officiel.",
+      "benchmarkBadgeEn": "0/20 Refusals · 79.3% HE · Pad32 + DSpark",
+      "benchmarkBadgeFr": "0/20 Refus · 79,3 % HE · Pad32 + DSpark",
+      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Abliterated-Tarkh-v2-S.tarkh",
+      "sha256": "1b61e7799dac62138f3814b40f8173ac76cb3950fa40adf034a380183976c89a",
+      "matchTokens": [
+        "minicpm o 5 5+abliterated+tarkh v2 s",
+        "minicpm o 5 5+uncensored+tarkh v2 s",
+        "minicpm o 5.5+abliterated+tarkh v2 s",
+        "minicpm o 5.5+uncensored+tarkh v2 s"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "NEW Compact Abliterated Omni 12 GB & Pi 5 · 7.59 GiB",
+      "rankBadgeFr": "NOUVEAU Omni Abliterated Compact 12 Go & Pi 5 · 7,59 Gio",
+      "isUnpruned": true,
+      "minEngineVersion": "2.5.0",
+      "deprecated": false,
+      "companions": [
+        {
+          "fileName": "MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk",
+          "sha256": "a0f1c03b950ac9c03680ac3ecdeaf8410c9ea4241777a51212d631d0e8aa3f9a",
+          "sizeGb": 0.26,
+          "kind": "drafter",
+          "labelEn": "Official DSpark-Q4 Drafter (269.6 MiB · k=3 bit-exact)",
+          "labelFr": "Drafter DSpark-Q4 officiel (269,6 Mio · k=3 bit-exact)"
+        },
+        {
+          "fileName": "MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+          "sha256": "a52606094499010f5db9fd721740d76ef1f204d9effc9aedfd33249cf572b958",
+          "sizeGb": 0.56,
+          "kind": "vision",
+          "labelEn": "Vision module (MiniCPM-o 5.5 Q8_0-Pad32 · 0 MiB idle RAM)",
+          "labelFr": "Module Vision (MiniCPM-o 5.5 Q8_0-Pad32 · 0 Mio RAM au repos)"
+        }
+      ]
+    },
+    {
+      "id": "minicpm_o_5_5_abliterated_tarkh_v2_m",
+      "name": "MiniCPM-o 5.5 Abliterated (Uncensored) · Tarkh v2.5-M",
+      "provider": "OpenBMB · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "34.66B 256E MoE",
+      "quantLabel": "TARKH-VQ M · 2.24 bpw",
+      "sizeGb": 9.05,
+      "minRamGb": 12,
+      "recommendedTier": "ram12",
+      "capabilities": [
+        "fast",
+        "moe",
+        "french",
+        "coding",
+        "multimodal"
+      ],
+      "summaryEn": "Standalone ALM-TVQ abliterated 34.66B MoE (Official BF16 base, 9.05 GiB, 5,676 tensors baked, 95.83% refusal projection removed, mean repack cos 0.9977): 28.9 t/s Pi 5 & 23.4 t/s @ 128K + Pad32 Vision & Official DSpark-Q4.",
+      "summaryFr": "MoE 34,66B abliteré autonome ALM-TVQ (base Official BF16, 9,05 Gio, 5 676 tenseurs baked, 95,83 % retiré, cos moyen 0,9977) : 28,9 t/s Pi 5 et 23,4 t/s à 128K + Vision Pad32 et DSpark-Q4 officiel.",
+      "benchmarkBadgeEn": "95.8% Abliterated · Pad32 + DSpark · 9.05 GiB",
+      "benchmarkBadgeFr": "95,8 % Abliteré · Pad32 + DSpark · 9,05 Gio",
+      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Abliterated-Tarkh-v2-M.tarkh",
+      "sha256": "35c045f9dc0ac5062f0b773a7bb76db343fd65bbba6060f939df5b364e321295",
+      "matchTokens": [
+        "minicpm o 5 5+abliterated+tarkh v2 m",
+        "minicpm o 5 5+uncensored+tarkh v2 m",
+        "minicpm o 5.5+abliterated+tarkh v2 m",
+        "minicpm o 5.5+uncensored+tarkh v2 m"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "High-Precision Abliterated Omni 12 GB+ & Pi 5",
+      "rankBadgeFr": "MoE Omni Abliterated Haute Précision 12 Go+ & Pi 5",
+      "isUnpruned": true,
+      "minEngineVersion": "2.5.0",
+      "deprecated": false,
+      "companions": [
+        {
+          "fileName": "MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk",
+          "sha256": "a0f1c03b950ac9c03680ac3ecdeaf8410c9ea4241777a51212d631d0e8aa3f9a",
+          "sizeGb": 0.26,
+          "kind": "drafter",
+          "labelEn": "Official DSpark-Q4 Drafter (269.6 MiB · k=3 bit-exact)",
+          "labelFr": "Drafter DSpark-Q4 officiel (269,6 Mio · k=3 bit-exact)"
+        },
+        {
+          "fileName": "MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+          "sha256": "a52606094499010f5db9fd721740d76ef1f204d9effc9aedfd33249cf572b958",
+          "sizeGb": 0.56,
+          "kind": "vision",
+          "labelEn": "Vision module (MiniCPM-o 5.5 Q8_0-Pad32 · 0 MiB idle RAM)",
+          "labelFr": "Module Vision (MiniCPM-o 5.5 Q8_0-Pad32 · 0 Mio RAM au repos)"
+        }
+      ]
     }
   ]
 }

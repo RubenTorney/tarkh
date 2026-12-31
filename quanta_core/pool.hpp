@@ -48,14 +48,53 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
     return out;
 #else
     struct CpuInfo {
-        int  cpu      = 0;
-        long freq     = 0;
-        int  pkg      = 0;
-        int  core     = -1;
-        bool has_topo = false;
+        int      cpu      = 0;
+        long     freq     = 0;
+        int      pkg      = 0;
+        int      core     = -1;
+        uint32_t cpu_part = 0;
+        bool     has_topo = false;
+    };
+    auto is_arm64_little_part = [](uint32_t part) -> bool {
+        // ARM in-order LITTLE efficiency cores (MediaTek Dimensity, Exynos, Tensor, Snapdragon)
+        switch (part) {
+            case 0xd03u: // Cortex-A53
+            case 0xd04u: // Cortex-A35
+            case 0xd05u: // Cortex-A55 (e.g. Dimensity 7300 4x A55 @ 2.0 GHz!)
+            case 0xd46u: // Cortex-A510
+            case 0xd80u: // Cortex-A520
+            case 0xd88u: // Cortex-A520AE
+            case 0x803u: // Kryo 385 Silver (A55)
+            case 0x805u: // Kryo 485 Silver (A55)
+            case 0x516u: // Kryo 260 Silver
+                return true;
+            default:
+                return false;
+        }
     };
     const int hw_conc = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
     const int scan_max = std::min(256, std::max(64, hw_conc * 2));
+    // Parse /proc/cpuinfo (world-readable on all Android OEMs) for per-CPU ARM64 CPU part IDs.
+    std::vector<uint32_t> part_by_cpu(static_cast<size_t>(scan_max), 0u);
+    {
+        std::ifstream fci("/proc/cpuinfo");
+        std::string line;
+        int cur_cpu = -1;
+        while (std::getline(fci, line)) {
+            if (line.rfind("processor", 0) == 0) {
+                const size_t col = line.find(':');
+                if (col != std::string::npos) {
+                    cur_cpu = std::atoi(line.c_str() + col + 1);
+                }
+            } else if (line.rfind("CPU part", 0) == 0 && cur_cpu >= 0 && cur_cpu < scan_max) {
+                const size_t col = line.find(':');
+                if (col != std::string::npos) {
+                    const unsigned long p = std::strtoul(line.c_str() + col + 1, nullptr, 0);
+                    if (p > 0ul) part_by_cpu[static_cast<size_t>(cur_cpu)] = static_cast<uint32_t>(p);
+                }
+            }
+        }
+    }
     std::vector<CpuInfo> cpus;
     cpus.reserve(static_cast<size_t>(hw_conc));
     for (int i = 0; i < scan_max; ++i) {
@@ -91,8 +130,9 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
                 if (fp >> p && p >= 0) pkg = p;
             }
         }
-        if (have_freq || have_topo) {
-            cpus.push_back({ i, freq, pkg, core, have_topo });
+        const uint32_t cpart = part_by_cpu[static_cast<size_t>(i)];
+        if (have_freq || have_topo || cpart != 0u) {
+            cpus.push_back({ i, freq, pkg, core, cpart, have_topo });
         }
     }
     if (cpus.empty()) {
@@ -103,16 +143,44 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
         for (int i = 0; i < n; ++i) out.push_back(i);
         return out;
     }
-    std::sort(cpus.begin(), cpus.end(), [](const CpuInfo & a, const CpuInfo & b) {
+    std::sort(cpus.begin(), cpus.end(), [&](const CpuInfo & a, const CpuInfo & b) {
+        const bool a_lit = is_arm64_little_part(a.cpu_part);
+        const bool b_lit = is_arm64_little_part(b.cpu_part);
+        if (a_lit != b_lit) return !a_lit; // Always rank out-of-order BIG/MID/PRIME ahead of in-order LITTLE
         return a.freq != b.freq ? a.freq > b.freq : a.cpu < b.cpu;
     });
-    const long max_f = cpus.front().freq;
-    const long min_f = cpus.back().freq;
     std::vector<CpuInfo> fast_cluster;
     fast_cluster.reserve(cpus.size());
-    if (max_f > 0 && min_f > 0 && min_f * 5 < max_f * 4) {
+    // Strategy 1 (ARM64 microarchitecture-aware, immune to MediaTek Dimensity 7300 2.0/2.5 GHz tie
+    // and thermal clock compression!): exclude known in-order LITTLE cores (A53/A55/A510/A520)
+    // whenever the SoC has >= 2 out-of-order BIG/MID/PRIME cores.
+    int n_little = 0;
+    int n_big = 0;
+    for (const auto & c : cpus) {
+        if (c.cpu_part == 0u) continue;
+        if (is_arm64_little_part(c.cpu_part)) ++n_little;
+        else ++n_big;
+    }
+    if (n_little >= 1 && n_big >= 2) {
         for (const auto & c : cpus) {
-            if (c.freq > min_f) fast_cluster.push_back(c);
+            if (!is_arm64_little_part(c.cpu_part)) fast_cluster.push_back(c);
+        }
+    }
+    // Strategy 2 (Frequency-cluster fallback for x86 hybrid P+E or unknown MIDR silicon):
+    // Use <92% threshold (instead of strict <80%) so 2.0 vs 2.5 GHz (80.0%) cleanly separates clusters.
+    if (fast_cluster.size() < 2) {
+        fast_cluster.clear();
+        long max_f = 0, min_f = 0;
+        for (const auto & c : cpus) {
+            if (c.freq > 0) {
+                if (max_f == 0 || c.freq > max_f) max_f = c.freq;
+                if (min_f == 0 || c.freq < min_f) min_f = c.freq;
+            }
+        }
+        if (max_f > 0 && min_f > 0 && min_f * 100 < max_f * 92) {
+            for (const auto & c : cpus) {
+                if (c.freq > min_f) fast_cluster.push_back(c);
+            }
         }
     }
     if (fast_cluster.size() < 2) {

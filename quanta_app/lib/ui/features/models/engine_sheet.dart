@@ -34,10 +34,12 @@ class EngineSheet extends StatefulWidget {
     super.key,
     required this.viewModel,
     this.initialTab,
+    this.openCatalogSpotlight,
   });
 
   final ChatViewModel viewModel;
   final EngineHubTab? initialTab;
+  final CatalogSpotlightFilter? openCatalogSpotlight;
 
   @override
   State<EngineSheet> createState() => _EngineSheetState();
@@ -46,11 +48,15 @@ class EngineSheet extends StatefulWidget {
 class _EngineSheetState extends State<EngineSheet> {
   ChatViewModel get _vm => widget.viewModel;
   bool get _expertMode => _vm.settings.expertMode;
-  late EngineHubTab _hubTab = widget.initialTab ??
-      (_vm.showLocalLibrary && _vm.settings.useEmbedded
-          ? EngineHubTab.models
-          : EngineHubTab.share);
-  _ModelsSubTab _modelsSubTab = _ModelsSubTab.installed;
+  late EngineHubTab _hubTab = widget.openCatalogSpotlight != null
+      ? EngineHubTab.models
+      : (widget.initialTab ??
+          (_vm.showLocalLibrary && _vm.settings.useEmbedded
+              ? EngineHubTab.models
+              : EngineHubTab.share));
+  late _ModelsSubTab _modelsSubTab = widget.openCatalogSpotlight != null
+      ? _ModelsSubTab.library
+      : _ModelsSubTab.installed;
   late _ShareRole _shareRole =
       _vm.settings.useEmbedded ? _ShareRole.host : _ShareRole.client;
   _HostTransport _hostTransport = _HostTransport.usb;
@@ -188,6 +194,8 @@ class _EngineSheetState extends State<EngineSheet> {
   String _companionKindLabel(BuildContext context, LocalModel item) {
     final lower = item.name.toLowerCase();
     if (item.isProjector) return context.tr('Vision', 'Vision');
+    if (lower.endsWith('.steer')) return context.tr('Uncensored', 'Non censuré');
+    if (lower.contains('ple')) return 'PLE';
     if (lower.contains('mtp')) return 'MTP';
     if (lower.contains('dspark') || lower.endsWith('.dspk')) return 'DSpark-Q4';
     if (lower.contains('dflash2')) return 'DFlash2';
@@ -196,7 +204,7 @@ class _EngineSheetState extends State<EngineSheet> {
     if (lower.contains('prefetch')) {
       return context.tr('Prefetch 2L', 'Préchargeur 2L');
     }
-    return context.tr('Companion', 'Compagnon');
+    return context.tr('Pack', 'Pack');
   }
 
   String? _drafterBadgeForPaired(List<LocalModel> paired) {
@@ -230,15 +238,18 @@ class _EngineSheetState extends State<EngineSheet> {
     List<LocalModel> paired,
   ) {
     if (paired.isEmpty) return null;
-    final lang = _vm.settings.language;
     final parts = paired
         .take(2)
-        .map((p) => '${_companionKindLabel(context, p)} · ${p.sizeLabel(lang)}')
+        .map((p) {
+          final kind = _companionKindLabel(context, p);
+          final size = p.bytes > 0 ? _formatBytesLabel(p.bytes) : null;
+          return size != null ? '$kind · $size' : kind;
+        })
         .toList();
     if (paired.length > 2) {
-      parts.add('+${paired.length - 2}');
+      parts.add('+${paired.length - 2} ${context.tr('more', 'autres')}');
     }
-    return parts.join(' + ');
+    return parts.join(' · ');
   }
 
   String _formatBytesLabel(int bytes) {
@@ -820,7 +831,7 @@ class _EngineSheetState extends State<EngineSheet> {
           ),
           _pillTab(
             key: const Key('hub_tab_share'),
-            label: context.tr('Connect PC', 'Connecter PC'),
+            label: context.tr('Connect', 'PC'),
             selected: _hubTab == EngineHubTab.share,
             isDark: isDark,
             dotColor: isSharing ? accent : null,
@@ -1034,6 +1045,7 @@ class _EngineSheetState extends State<EngineSheet> {
       if (_modelsSubTab == _ModelsSubTab.library)
         ModelLibrarySheet(
           embedded: true,
+          initialSpotlight: widget.openCatalogSpotlight,
           memory: _vm.memory,
           storageStats: _vm.storageStats,
           installedModels: _vm.localFiles,
@@ -5137,25 +5149,55 @@ class _EngineSheetState extends State<EngineSheet> {
                         child: Text(context.tr('Enable', 'Activer')),
                       ),
               ),
-            if (_vm.steerStatus?.available == true)
-              SwitchListTile(
+            if (_vm.isActiveModelBakedAbliterated)
+              ListTile(
                 contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  Icons.lock_open_rounded,
+                  size: 20,
+                  color: Theme.of(context).extension<QuantaColors>()?.ok ??
+                      Theme.of(context).colorScheme.primary,
+                ),
                 title: Text(
                   context.tr(
-                    'Uncensored mode (.steer)',
-                    'Mode non censuré (.steer)',
+                    'Uncensored (native)',
+                    'Non censuré (natif)',
                   ),
                 ),
                 subtitle: Text(
                   context.tr(
-                    'Opt-in local residual steering for this model (off by default)',
-                    'Pilotage résiduel local optionnel pour ce modèle (désactivé par défaut)',
+                    'Permanently enabled in this model’s weights',
+                    'Activé nativement dans les poids de ce modèle',
                   ),
                 ),
-                value: _vm.steerStatus?.enabled ?? false,
-                onChanged: _vm.togglingSteer
+              )
+            else if (_vm.activeModelSupportsUncensored)
+              SwitchListTile(
+                key: const Key('engine_uncensored_switch'),
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  context.tr('Uncensored mode', 'Mode non censuré'),
+                ),
+                subtitle: Text(
+                  _vm.isDownloadingSteer
+                      ? context.tr('Enabling…', 'Activation…')
+                      : context.tr(
+                          'Opt-in for this model only (off by default)',
+                          'Activé uniquement pour ce modèle (désactivé par défaut)',
+                        ),
+                ),
+                value: _vm.isActiveModelUncensored,
+                onChanged: (_vm.togglingSteer || _vm.isDownloadingSteer)
                     ? null
-                    : (value) => unawaited(_vm.setSteerEnabled(value)),
+                    : (value) {
+                        final target =
+                            _vm.localModel ?? _vm.skippedAutoReloadModel;
+                        if (_vm.settings.useEmbedded && target != null) {
+                          unawaited(_vm.setModelUncensored(target, value));
+                        } else {
+                          unawaited(_vm.setSteerEnabled(value));
+                        }
+                      },
               ),
             if (memory != null && memory.cacheLimit > 0) ...[
               SwitchListTile(
@@ -5401,6 +5443,8 @@ class _EngineSheetState extends State<EngineSheet> {
                                   'Download missing files ($missingSizeLabel)',
                                   'Télécharger les fichiers manquants ($missingSizeLabel)',
                                 ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
@@ -5451,6 +5495,104 @@ class _EngineSheetState extends State<EngineSheet> {
                           },
                         ),
                       ),
+                    if (_vm.modelSupportsUncensored(file))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Builder(
+                          builder: (context) {
+                            final baked = _vm.isBakedAbliteratedModel(file);
+                            final isOn = _vm.isModelUncensored(file);
+                            final okColor = qc?.ok ?? scheme.primary;
+                            if (baked) {
+                              return Container(
+                                key: Key('installed_uncensored_native_${file.id}'),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(99),
+                                  color: okColor.withValues(alpha: 0.14),
+                                  border: Border.all(
+                                    color: okColor.withValues(alpha: 0.55),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.lock_open_rounded,
+                                      size: 13,
+                                      color: okColor,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        context.tr(
+                                          'Uncensored · Native',
+                                          'Non censuré · Natif',
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: okColor,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }
+                            return FilterChip(
+                              key: Key('installed_uncensored_toggle_${file.id}'),
+                              visualDensity: VisualDensity.compact,
+                              showCheckmark: false,
+                              selected: isOn,
+                              selectedColor: okColor.withValues(alpha: 0.16),
+                              side: BorderSide(
+                                color: isOn
+                                    ? okColor.withValues(alpha: 0.65)
+                                    : scheme.outlineVariant,
+                              ),
+                              avatar: Icon(
+                                _vm.isDownloadingSteer
+                                    ? Icons.downloading_rounded
+                                    : isOn
+                                    ? Icons.lock_open_rounded
+                                    : Icons.lock_outline_rounded,
+                                size: 14,
+                                color: isOn
+                                    ? okColor
+                                    : scheme.onSurfaceVariant,
+                              ),
+                              label: Text(
+                                _vm.isDownloadingSteer
+                                    ? context.tr('Enabling…', 'Activation…')
+                                    : isOn
+                                    ? context.tr(
+                                        'Uncensored : ON',
+                                        'Non censuré : ON',
+                                      )
+                                    : context.tr('Uncensored', 'Non censuré'),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: isOn ? okColor : scheme.onSurface,
+                                ),
+                              ),
+                              onSelected: (busy ||
+                                      _vm.togglingSteer ||
+                                      _vm.isDownloadingSteer)
+                                  ? null
+                                  : (value) => unawaited(
+                                      _vm.setModelUncensored(file, value),
+                                    ),
+                            );
+                          },
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -5478,7 +5620,12 @@ class _EngineSheetState extends State<EngineSheet> {
                           _showBundleInfo(file, paired);
                         case 'repair_bundle':
                           if (repairCat != null) {
-                            unawaited(_downloadCatalogBundle(repairCat));
+                            unawaited(
+                              _vm.downloadCatalogBundle(
+                                repairCat,
+                                companionsOnly: true,
+                              ),
+                            );
                           }
                         case 'download_vision':
                           unawaited(_vm.downloadVisionModule(forModel: file));

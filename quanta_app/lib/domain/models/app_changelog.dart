@@ -101,8 +101,31 @@ class ReleasePatchEntry {
   }
 }
 
-/// Curated offline-first release history covering Tarkh `v2.4.3` down to `v1.0.0`.
+/// Curated offline-first release history covering Tarkh `v2.5.0` down to `v1.0.0`.
 const List<ReleasePatchEntry> kBundledTarkhChangelog = <ReleasePatchEntry>[
+  ReleasePatchEntry(
+    version: 'v2.5.0',
+    date: '2026-12-31',
+    title:
+        'MiniCPM-o 5.5 Live Vision & Voice, Tarkh Dot Mascot, Supertonic 3 & Whisper STT',
+    titleFr:
+        'MiniCPM-o 5.5 Vision Live & Voix, Mascotte Tarkh Dot, Supertonic 3 & Whisper STT',
+    highlights: <String>[
+      'MiniCPM-o 5.5 (7.59 GiB v2-S + Q8_0-Pad32 Vision + Official DSpark-Q4 k=3): zero-loss flagship (p=1.000 Tier-2 parity at k=6) with native omni control token KV masking (100% Turn-2+ KV cache hits), 629 ms Live Video TTFT (25.4 t/s), 223 ms live ViT, 271 ms Barge-In, 238 ms Voice TTFT, and 4/4 exact HD-OCR on Galaxy S24 Ultra.',
+      'Instant Photo Prewarm & 4Q-Tiled Flash-ViT: preemptible background open-media KV prewarm cuts photo TTFT up to 6.7x while you type or speak, paired with 4-Query Tiled INT8+FP16 Flash-ViT MHA and B=128 L2/L3 cache-tiled ViT GEMM (2.05x faster HD Vision on ARM64 Pi 5).',
+      'Tarkh Dot Live Voice Mascot, Seamless Live Camera <-> Voice & Inline Media Feed: redesigned ceramic/obsidian Tarkh Dot companion, 1-tap return from Live Camera to Live Voice without cutting the call (< Voice pill, camera-off dock button, or Android Back while keeping warm vision cache), inline sent-photo & live-frame thumbnails with zoom in Live Voice, 10 offline Supertonic 3 Studio Voices (44.1 kHz, tighter 30-char Chunk #0 for -34% synth latency), and 16-language offline Whisper STT with fixed dictation listener handoff.',
+      'Opt-In Uncensored Live TSTEER01 Toggle (OFF by default): reversible .steer sidecars (81-163 KiB, strictly unchecked by default on launch) across supported MoE models.',
+      'Cross-Device Hardware Resilience & Memory Fixes: automatic Bluetooth SPP reconnect after sleep, Android Thermal API fallback + live device temperature readout, MediaTek/Mali big.LITTLE safeguards, dirty-RAM expert eviction fix on short turns, and MiniCPM5 exact FP16 / MFlashKV-Q8 KV protection.',
+    ],
+    highlightsFr: <String>[
+      'MiniCPM-o 5.5 (7,59 Gio v2-S + Vision Q8_0-Pad32 + DSpark-Q4 k=3 officiel) : flagship sans perte (parité Tier-2 p=1,000 à k=6) avec masquage natif des tokens omni (100 % hits cache KV dès le tour 2), 629 ms TTFT Vidéo Live (25,4 t/s), 223 ms ViT, 271 ms Barge-In, 238 ms Voix et 4/4 HD-OCR exact sur Galaxy S24 Ultra.',
+      'Préchauffage Photo Instantané et Flash-ViT 4Q : pré-encodage et pré-remplissage KV préemptible en arrière-plan pendant que vous écrivez ou parlez (jusqu\'à 6,7x plus rapide au premier token), combiné à Flash-ViT MHA 4Q INT8+FP16 et au tuilage cache B=128 (2,05x plus rapide en Vision HD sur ARM64 Pi 5).',
+      'Mascotte Tarkh Dot, Transition Caméra Live <-> Voix sans coupure et Médias en direct : nouvelle mascotte Tarkh Dot, retour instantané de la Caméra Live vers le vocal sans couper l\'appel (pilule < Voix, caméra barrée ou Retour Android en gardant le cache vision chaud), miniatures des photos et captures en direct dans la conversation live (clic pour zoomer), 10 voix neurales Supertonic 3 (44,1 kHz, -34 % latence premier bloc) et dictée Whisper 16 langues hors ligne avec correctif micro chat.',
+      'Toggle TSTEER01 en direct (OFF par défaut) : sidecars .steer réversibles (81 à 163 Kio, strictement désactivés par défaut au démarrage) sur les modèles MoE compatibles.',
+      'Résilience matérielle Android et correctifs mémoire : reconnexion Bluetooth SPP automatique après veille, fallback Android Thermal API + température en direct, détection sécurisée MediaTek/Mali, suppression des évictions flash sur tours courts et correctif MiniCPM5 FP16 / MFlashKV-Q8.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.5.0',
+  ),
   ReleasePatchEntry(
     version: 'v2.4.3',
     date: '2026-12-27',

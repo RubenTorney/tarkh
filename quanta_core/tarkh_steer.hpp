@@ -67,6 +67,7 @@ struct SteerInfo {
     int hidden_size = 0;
     int num_layers = 0;
     int layers_steered = 0;
+    int rank = 1;
     std::string name;
     std::string method;
     std::string model_type;
@@ -206,17 +207,10 @@ public:
         }
 
         const int table_layers = std::max(L, max_layer_idx + 1);
-        layer_dir_.assign(static_cast<size_t>(table_layers), nullptr);
-        layer_weight_.assign(static_cast<size_t>(table_layers), 0.0f);
-        for (size_t s = 0; s < n_steered; ++s) {
-            const int li = layer_indices[s];
-            layer_dir_[static_cast<size_t>(li)] = dirs_.data() + s * static_cast<size_t>(H);
-            layer_weight_[static_cast<size_t>(li)] = weights[s];
-        }
+        build_layer_tables_(table_layers, H, layer_indices, weights, dirs_);
 
         hidden_size_ = H;
         num_layers_ = table_layers;
-        layers_steered_ = static_cast<int>(n_steered);
         default_strength_ = std::clamp(get_flt("default_strength", 1.0f), 0.0f, 2.0f);
         strength_.store(default_strength_, std::memory_order_relaxed);
         enabled_.store(false, std::memory_order_relaxed); // strictly opt-in by default!
@@ -241,9 +235,11 @@ public:
         hidden_size_ = 0;
         num_layers_ = 0;
         layers_steered_ = 0;
+        max_rank_ = 1;
         dirs_.clear();
-        layer_dir_.clear();
-        layer_weight_.clear();
+        sorted_dirs_.clear();
+        sorted_weights_.clear();
+        layer_span_.clear();
         name_.clear();
         method_.clear();
         model_type_.clear();
@@ -286,16 +282,9 @@ public:
                 }
             }
         }
-        layer_dir_.assign(static_cast<size_t>(table_layers), nullptr);
-        layer_weight_.assign(static_cast<size_t>(table_layers), 0.0f);
-        for (size_t s = 0; s < n_steered; ++s) {
-            const int li = layer_indices[s];
-            layer_dir_[static_cast<size_t>(li)] = dirs_.data() + s * static_cast<size_t>(hidden_size);
-            layer_weight_[static_cast<size_t>(li)] = weights[s];
-        }
+        build_layer_tables_(table_layers, hidden_size, layer_indices, weights, dirs_);
         hidden_size_ = hidden_size;
         num_layers_ = table_layers;
-        layers_steered_ = static_cast<int>(n_steered);
         default_strength_ = std::clamp(strength_val, 0.0f, 2.0f);
         strength_.store(default_strength_, std::memory_order_relaxed);
         enabled_.store(true, std::memory_order_release);
@@ -423,6 +412,7 @@ public:
         out.hidden_size = hidden_size_;
         out.num_layers = num_layers_;
         out.layers_steered = layers_steered_;
+        out.rank = max_rank_;
         out.name = name_;
         out.method = method_;
         out.model_type = model_type_;
@@ -431,7 +421,7 @@ public:
         return out;
     }
 
-    // Apply steering to a single residual vector x[H] at decoder layer l.
+    // Apply Rank-1 or Rank-K orthonormal steering to a single residual vector x[H] at decoder layer l.
     inline void apply_layer_inplace(int layer_idx, float * __restrict x, int H) const noexcept {
         if (probe_active_ && layer_idx >= 0 && layer_idx < probe_layers_ && H == probe_hidden_) {
             std::memcpy(probe_buf_.data() + static_cast<size_t>(layer_idx) * static_cast<size_t>(H),
@@ -439,39 +429,14 @@ public:
         }
         if (!steer_active()) return;
         if (layer_idx < 0 || layer_idx >= num_layers_ || H != hidden_size_) return;
-        const float * __restrict dir = layer_dir_[static_cast<size_t>(layer_idx)];
-        if (!dir) return;
-        const float alpha = strength_.load(std::memory_order_relaxed) * layer_weight_[static_cast<size_t>(layer_idx)];
-        if (alpha == 0.0f) return;
-
-        if (kind_ == SteerKind::AbliterationProjection) {
-            float dot = 0.0f;
-            for (int i = 0; i < H; ++i) dot += x[i] * dir[i];
-            const float coeff = alpha * dot;
-            for (int i = 0; i < H; ++i) x[i] -= coeff * dir[i];
-        } else {
-            for (int i = 0; i < H; ++i) x[i] += alpha * dir[i];
-        }
-    }
-
-    // Apply steering to a contiguous batch of B residual vectors x[B * stride], stride >= H.
-    inline void apply_layer_batch_inplace(int layer_idx, float * __restrict x_batch,
-                                          int B, int H, int stride = 0) const noexcept {
-        if (B <= 0) return;
-        const int st = (stride > 0) ? stride : H;
-        if (probe_active_ && layer_idx >= 0 && layer_idx < probe_layers_ && H == probe_hidden_) {
-            const float * last_row = x_batch + static_cast<size_t>(B - 1) * static_cast<size_t>(st);
-            std::memcpy(probe_buf_.data() + static_cast<size_t>(layer_idx) * static_cast<size_t>(H),
-                        last_row, static_cast<size_t>(H) * sizeof(float));
-        }
-        if (!steer_active()) return;
-        if (layer_idx < 0 || layer_idx >= num_layers_ || H != hidden_size_) return;
-        const float * __restrict dir = layer_dir_[static_cast<size_t>(layer_idx)];
-        if (!dir) return;
-        const float alpha = strength_.load(std::memory_order_relaxed) * layer_weight_[static_cast<size_t>(layer_idx)];
-        if (alpha == 0.0f) return;
-        for (int b = 0; b < B; ++b) {
-            float * __restrict x = x_batch + static_cast<size_t>(b) * static_cast<size_t>(st);
+        const LayerSpan sp = layer_span_[static_cast<size_t>(layer_idx)];
+        if (sp.count == 0) return;
+        const float s_mul = strength_.load(std::memory_order_relaxed);
+        for (uint32_t k = 0; k < sp.count; ++k) {
+            const uint32_t idx = sp.offset + k;
+            const float alpha = s_mul * sorted_weights_[idx];
+            if (alpha == 0.0f) continue;
+            const float * __restrict dir = sorted_dirs_.data() + static_cast<size_t>(idx) * static_cast<size_t>(H);
             if (kind_ == SteerKind::AbliterationProjection) {
                 float dot = 0.0f;
                 for (int i = 0; i < H; ++i) dot += x[i] * dir[i];
@@ -483,7 +448,41 @@ public:
         }
     }
 
-    // Apply steering across all HC Hyper-Connection residual streams res_hc[HC * H] (Qwen4-35B).
+    // Apply Rank-1 or Rank-K steering to a contiguous batch of B residual vectors x[B * stride], stride >= H.
+    inline void apply_layer_batch_inplace(int layer_idx, float * __restrict x_batch,
+                                          int B, int H, int stride = 0) const noexcept {
+        if (B <= 0) return;
+        const int st = (stride > 0) ? stride : H;
+        if (probe_active_ && layer_idx >= 0 && layer_idx < probe_layers_ && H == probe_hidden_) {
+            const float * last_row = x_batch + static_cast<size_t>(B - 1) * static_cast<size_t>(st);
+            std::memcpy(probe_buf_.data() + static_cast<size_t>(layer_idx) * static_cast<size_t>(H),
+                        last_row, static_cast<size_t>(H) * sizeof(float));
+        }
+        if (!steer_active()) return;
+        if (layer_idx < 0 || layer_idx >= num_layers_ || H != hidden_size_) return;
+        const LayerSpan sp = layer_span_[static_cast<size_t>(layer_idx)];
+        if (sp.count == 0) return;
+        const float s_mul = strength_.load(std::memory_order_relaxed);
+        for (int b = 0; b < B; ++b) {
+            float * __restrict x = x_batch + static_cast<size_t>(b) * static_cast<size_t>(st);
+            for (uint32_t k = 0; k < sp.count; ++k) {
+                const uint32_t idx = sp.offset + k;
+                const float alpha = s_mul * sorted_weights_[idx];
+                if (alpha == 0.0f) continue;
+                const float * __restrict dir = sorted_dirs_.data() + static_cast<size_t>(idx) * static_cast<size_t>(H);
+                if (kind_ == SteerKind::AbliterationProjection) {
+                    float dot = 0.0f;
+                    for (int i = 0; i < H; ++i) dot += x[i] * dir[i];
+                    const float coeff = alpha * dot;
+                    for (int i = 0; i < H; ++i) x[i] -= coeff * dir[i];
+                } else {
+                    for (int i = 0; i < H; ++i) x[i] += alpha * dir[i];
+                }
+            }
+        }
+    }
+
+    // Apply Rank-1 or Rank-K steering across all HC Hyper-Connection residual streams res_hc[HC * H] (Qwen4-35B).
     inline void apply_hc_layer_inplace(int layer_idx, float * __restrict res_hc, int HC, int H) const noexcept {
         if (HC <= 0) return;
         if (probe_active_ && layer_idx >= 0 && layer_idx < probe_layers_ && H == probe_hidden_) {
@@ -497,24 +496,29 @@ public:
         }
         if (!steer_active()) return;
         if (layer_idx < 0 || layer_idx >= num_layers_ || H != hidden_size_) return;
-        const float * __restrict dir = layer_dir_[static_cast<size_t>(layer_idx)];
-        if (!dir) return;
-        const float alpha = strength_.load(std::memory_order_relaxed) * layer_weight_[static_cast<size_t>(layer_idx)];
-        if (alpha == 0.0f) return;
+        const LayerSpan sp = layer_span_[static_cast<size_t>(layer_idx)];
+        if (sp.count == 0) return;
+        const float s_mul = strength_.load(std::memory_order_relaxed);
         for (int c = 0; c < HC; ++c) {
             float * __restrict x = res_hc + static_cast<size_t>(c) * static_cast<size_t>(H);
-            if (kind_ == SteerKind::AbliterationProjection) {
-                float dot = 0.0f;
-                for (int i = 0; i < H; ++i) dot += x[i] * dir[i];
-                const float coeff = alpha * dot;
-                for (int i = 0; i < H; ++i) x[i] -= coeff * dir[i];
-            } else {
-                for (int i = 0; i < H; ++i) x[i] += alpha * dir[i];
+            for (uint32_t k = 0; k < sp.count; ++k) {
+                const uint32_t idx = sp.offset + k;
+                const float alpha = s_mul * sorted_weights_[idx];
+                if (alpha == 0.0f) continue;
+                const float * __restrict dir = sorted_dirs_.data() + static_cast<size_t>(idx) * static_cast<size_t>(H);
+                if (kind_ == SteerKind::AbliterationProjection) {
+                    float dot = 0.0f;
+                    for (int i = 0; i < H; ++i) dot += x[i] * dir[i];
+                    const float coeff = alpha * dot;
+                    for (int i = 0; i < H; ++i) x[i] -= coeff * dir[i];
+                } else {
+                    for (int i = 0; i < H; ++i) x[i] += alpha * dir[i];
+                }
             }
         }
     }
 
-    // Apply steering to a batch of B Hyper-Connection states res_b[B * HC * H] (Qwen4-35B prefill).
+    // Apply Rank-1 or Rank-K steering to a batch of B Hyper-Connection states res_b[B * HC * H] (Qwen4-35B prefill).
     inline void apply_hc_layer_batch_inplace(int layer_idx, float * __restrict res_b,
                                              int B, int HC, int H) const noexcept {
         if (B <= 0 || HC <= 0) return;
@@ -530,20 +534,25 @@ public:
         }
         if (!steer_active()) return;
         if (layer_idx < 0 || layer_idx >= num_layers_ || H != hidden_size_) return;
-        const float * __restrict dir = layer_dir_[static_cast<size_t>(layer_idx)];
-        if (!dir) return;
-        const float alpha = strength_.load(std::memory_order_relaxed) * layer_weight_[static_cast<size_t>(layer_idx)];
-        if (alpha == 0.0f) return;
+        const LayerSpan sp = layer_span_[static_cast<size_t>(layer_idx)];
+        if (sp.count == 0) return;
+        const float s_mul = strength_.load(std::memory_order_relaxed);
         const int total = B * HC;
         for (int b = 0; b < total; ++b) {
             float * __restrict x = res_b + static_cast<size_t>(b) * static_cast<size_t>(H);
-            if (kind_ == SteerKind::AbliterationProjection) {
-                float dot = 0.0f;
-                for (int i = 0; i < H; ++i) dot += x[i] * dir[i];
-                const float coeff = alpha * dot;
-                for (int i = 0; i < H; ++i) x[i] -= coeff * dir[i];
-            } else {
-                for (int i = 0; i < H; ++i) x[i] += alpha * dir[i];
+            for (uint32_t k = 0; k < sp.count; ++k) {
+                const uint32_t idx = sp.offset + k;
+                const float alpha = s_mul * sorted_weights_[idx];
+                if (alpha == 0.0f) continue;
+                const float * __restrict dir = sorted_dirs_.data() + static_cast<size_t>(idx) * static_cast<size_t>(H);
+                if (kind_ == SteerKind::AbliterationProjection) {
+                    float dot = 0.0f;
+                    for (int i = 0; i < H; ++i) dot += x[i] * dir[i];
+                    const float coeff = alpha * dot;
+                    for (int i = 0; i < H; ++i) x[i] -= coeff * dir[i];
+                } else {
+                    for (int i = 0; i < H; ++i) x[i] += alpha * dir[i];
+                }
             }
         }
     }
@@ -616,6 +625,74 @@ public:
     }
 
 private:
+    struct LayerSpan {
+        uint32_t offset = 0;
+        uint32_t count = 0;
+    };
+
+    // Group entries per layer into contiguous sorted arrays and apply Modified Gram-Schmidt
+    // orthonormalization per layer for AbliterationProjection (supports Rank-1 and Rank-K seamlessly!).
+    void build_layer_tables_(int table_layers, int H,
+                             const std::vector<int> & layer_indices,
+                             const std::vector<float> & weights,
+                             const std::vector<float> & dirs_src) {
+        std::vector<std::vector<size_t>> by_layer(static_cast<size_t>(table_layers));
+        for (size_t s = 0; s < layer_indices.size(); ++s) {
+            const int li = layer_indices[s];
+            if (li >= 0 && li < table_layers) {
+                by_layer[static_cast<size_t>(li)].push_back(s);
+            }
+        }
+        layer_span_.assign(static_cast<size_t>(table_layers), LayerSpan{0, 0});
+        sorted_weights_.clear();
+        sorted_dirs_.clear();
+        sorted_weights_.reserve(layer_indices.size());
+        sorted_dirs_.reserve(layer_indices.size() * static_cast<size_t>(H));
+
+        int distinct_layers = 0;
+        int max_r = 1;
+        for (int li = 0; li < table_layers; ++li) {
+            const auto & bucket = by_layer[static_cast<size_t>(li)];
+            if (bucket.empty()) continue;
+            const uint32_t start_off = static_cast<uint32_t>(sorted_weights_.size());
+            uint32_t kept = 0;
+            for (size_t s : bucket) {
+                const float * src = dirs_src.data() + s * static_cast<size_t>(H);
+                std::vector<double> v(static_cast<size_t>(H));
+                for (int i = 0; i < H; ++i) v[static_cast<size_t>(i)] = static_cast<double>(src[i]);
+                if (kind_ == SteerKind::AbliterationProjection) {
+                    // Modified Gram-Schmidt against previously kept basis vectors of this layer
+                    for (uint32_t prev = 0; prev < kept; ++prev) {
+                        const float * q = sorted_dirs_.data() + static_cast<size_t>(start_off + prev) * static_cast<size_t>(H);
+                        double proj = 0.0;
+                        for (int i = 0; i < H; ++i) proj += v[static_cast<size_t>(i)] * static_cast<double>(q[i]);
+                        for (int i = 0; i < H; ++i) v[static_cast<size_t>(i)] -= proj * static_cast<double>(q[i]);
+                    }
+                    double n2 = 0.0;
+                    for (int i = 0; i < H; ++i) n2 += v[static_cast<size_t>(i)] * v[static_cast<size_t>(i)];
+                    const double nm = std::sqrt(n2);
+                    if (nm < 1e-4) continue; // redundant collinear direction
+                    const double inv = 1.0 / nm;
+                    for (int i = 0; i < H; ++i) v[static_cast<size_t>(i)] *= inv;
+                }
+                sorted_weights_.push_back(weights[s]);
+                const size_t base = sorted_dirs_.size();
+                sorted_dirs_.resize(base + static_cast<size_t>(H));
+                for (int i = 0; i < H; ++i) {
+                    sorted_dirs_[base + static_cast<size_t>(i)] = static_cast<float>(v[static_cast<size_t>(i)]);
+                }
+                ++kept;
+            }
+            if (kept > 0) {
+                layer_span_[static_cast<size_t>(li)] = LayerSpan{start_off, kept};
+                ++distinct_layers;
+                if (static_cast<int>(kept) > max_r) max_r = static_cast<int>(kept);
+            }
+        }
+        layers_steered_ = distinct_layers;
+        max_rank_ = max_r;
+    }
+
     bool loaded_ = false;
     bool probe_active_ = false;
     int probe_layers_ = 0;
@@ -628,9 +705,11 @@ private:
     int hidden_size_ = 0;
     int num_layers_ = 0;
     int layers_steered_ = 0;
+    int max_rank_ = 1;
     std::vector<float> dirs_;
-    std::vector<const float *> layer_dir_;
-    std::vector<float> layer_weight_;
+    std::vector<float> sorted_dirs_;
+    std::vector<float> sorted_weights_;
+    std::vector<LayerSpan> layer_span_;
     std::string name_;
     std::string method_;
     std::string model_type_;

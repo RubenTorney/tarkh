@@ -19,6 +19,9 @@ class QuantaAttachment {
     this.bytes,
     this.dataUrl,
     this.text,
+    this.fastVision = false,
+    this.visionDetail,
+    this.ephemeralLive = false,
   });
 
   final String name;
@@ -27,8 +30,16 @@ class QuantaAttachment {
   final Uint8List? bytes;
   final String? dataUrl;
   final String? text;
+  /// When true (e.g. fast Live Video keyframes in Tarkh Voice), request OpenAI
+  /// `detail: "low"` so `quanta_core` uses the fast 336x280 single-tile budget.
+  final bool fastVision;
+  /// Optional explicit OpenAI `image_url.detail` (`"low"` or `"high"`).
+  final String? visionDetail;
+  /// True for live-camera frames that should not be accumulated in chat history.
+  final bool ephemeralLive;
 
   bool get isImage => _imageMimes.contains(mime);
+  bool get isEphemeralLive => fastVision || ephemeralLive;
 
   factory QuantaAttachment.fromJson(Map<String, dynamic> map) {
     final dataUrl = map['dataUrl'] as String?;
@@ -39,6 +50,9 @@ class QuantaAttachment {
       dataUrl: dataUrl,
       bytes: dataUrl == null ? null : base64Decode(dataUrl.split(',').last),
       text: map['text'] as String?,
+      fastVision: map['fastVision'] == true,
+      visionDetail: map['visionDetail'] as String?,
+      ephemeralLive: map['ephemeralLive'] == true,
     );
   }
 
@@ -48,12 +62,18 @@ class QuantaAttachment {
     'size': size,
     if (dataUrl != null) 'dataUrl': dataUrl,
     if (text != null) 'text': text,
+    if (fastVision) 'fastVision': true,
+    if (visionDetail != null) 'visionDetail': visionDetail,
+    if (ephemeralLive) 'ephemeralLive': true,
   };
 
   static QuantaAttachment fromImageBytes({
     required String name,
     required String mime,
     required Uint8List bytes,
+    bool fastVision = false,
+    String? visionDetail,
+    bool ephemeralLive = false,
   }) {
     if (bytes.lengthInBytes > maxUploadBytes) {
       throw FormatException('$name exceeds 8 MiB.');
@@ -66,6 +86,9 @@ class QuantaAttachment {
       size: bytes.lengthInBytes,
       bytes: bytes,
       dataUrl: 'data:$normalizedMime;base64,$b64',
+      fastVision: fastVision,
+      visionDetail: visionDetail,
+      ephemeralLive: ephemeralLive,
     );
   }
 

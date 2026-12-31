@@ -8,6 +8,44 @@ enum KvCacheFormat { f16, q8, q4 }
 
 enum PowerProfile { eco, sweetSpot, max }
 
+/// Global reply length preference synced across Chat and Tarkh Voice for all models.
+enum ReplyLength {
+  short,
+  balanced,
+  detailed;
+
+  int get defaultChatMaxTokens => switch (this) {
+    ReplyLength.short => 512,
+    ReplyLength.balanced => 2048,
+    ReplyLength.detailed => 4096,
+  };
+
+  int voiceMaxTokens(int globalMaxTokens) {
+    final safeGlobal = globalMaxTokens.clamp(128, 131072);
+    return switch (this) {
+      ReplyLength.short => safeGlobal < 256 ? safeGlobal : 256,
+      ReplyLength.balanced => safeGlobal < 640 ? safeGlobal : 640,
+      ReplyLength.detailed => safeGlobal < 1536 ? 1536 : safeGlobal,
+    };
+  }
+
+  String chatDirective(AppLanguage lang) => switch (this) {
+    ReplyLength.short => lang == AppLanguage.fr
+        ? 'Style de réponse : reste concis et va droit au but (2 à 4 phrases courtes).'
+        : 'Response length preference: keep answers concise and direct (2 to 4 short sentences).',
+    ReplyLength.balanced => '',
+    ReplyLength.detailed => lang == AppLanguage.fr
+        ? 'Style de réponse : donne une réponse complète, structurée et détaillée.'
+        : 'Response length preference: provide a thorough, well-structured, detailed answer.',
+  };
+
+  ReplyLength get next => switch (this) {
+    ReplyLength.short => ReplyLength.balanced,
+    ReplyLength.balanced => ReplyLength.detailed,
+    ReplyLength.detailed => ReplyLength.short,
+  };
+}
+
 const List<String> effortLevels = [
   'none',
   'minimal',
@@ -43,6 +81,7 @@ class ChatSettings {
     this.model = 'local',
     this.apiKey = '',
     this.maxTokens = 2048,
+    this.replyLength = ReplyLength.balanced,
     this.temperature = 0.6,
     this.topP = 0.95,
     this.systemPrompt = '',
@@ -81,6 +120,7 @@ class ChatSettings {
   final String model;
   final String apiKey;
   final int maxTokens;
+  final ReplyLength replyLength;
   final double temperature;
   final double topP;
   final String systemPrompt;
@@ -119,6 +159,7 @@ class ChatSettings {
     String? model,
     String? apiKey,
     int? maxTokens,
+    ReplyLength? replyLength,
     double? temperature,
     double? topP,
     String? systemPrompt,
@@ -157,6 +198,7 @@ class ChatSettings {
       model: model ?? this.model,
       apiKey: apiKey ?? this.apiKey,
       maxTokens: maxTokens ?? this.maxTokens,
+      replyLength: replyLength ?? this.replyLength,
       temperature: temperature ?? this.temperature,
       topP: topP ?? this.topP,
       systemPrompt: systemPrompt ?? this.systemPrompt,

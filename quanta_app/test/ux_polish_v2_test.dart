@@ -888,8 +888,9 @@ void main() {
         await tester.pumpWidget(QuantaApp(viewModel: vm));
         await tester.pumpAndSettle();
 
-        expect(find.text('Penser : on'), findsOneWidget);
-        expect(find.text('Think : on'), findsNothing);
+        expect(find.byKey(const Key('composer_think_chip')), findsOneWidget);
+        expect(find.byTooltip('Penser : on'), findsOneWidget);
+        expect(find.byTooltip('Think : on'), findsNothing);
 
         // Touch target >= 44 dp checks
         final modelPillSize = tester.getSize(
@@ -898,8 +899,8 @@ void main() {
         expect(modelPillSize.height, greaterThanOrEqualTo(44.0));
 
         final thinkBox = tester.getSize(
-          find.ancestor(
-            of: find.text('Penser : on'),
+          find.descendant(
+            of: find.byKey(const Key('composer_think_chip')),
             matching: find.byType(QuantaPressScale),
           ).first,
         );
@@ -908,8 +909,8 @@ void main() {
         // Verify QuantaPressScale exposes button semantics
         final semanticsHandle = tester.ensureSemantics();
         final thinkSemantics = tester.getSemantics(
-          find.ancestor(
-            of: find.text('Penser : on'),
+          find.descendant(
+            of: find.byKey(const Key('composer_think_chip')),
             matching: find.byType(QuantaPressScale),
           ).first,
         );
@@ -917,16 +918,16 @@ void main() {
         semanticsHandle.dispose();
 
         // Toggle Think off in French
-        await tester.tap(find.text('Penser : on'));
+        await tester.tap(find.byKey(const Key('composer_think_chip')));
         await tester.pumpAndSettle();
-        expect(find.text('Penser : off'), findsOneWidget);
+        expect(find.byTooltip('Penser : off'), findsOneWidget);
 
         // Switch to Japanese
         vm.updateSettings(
           vm.settings.copyWith(language: AppLanguage.ja, think: true),
         );
         await tester.pumpAndSettle();
-        expect(find.text('思考：オン'), findsOneWidget);
+        expect(find.byTooltip('思考：オン'), findsOneWidget);
       },
     );
 

@@ -115,6 +115,119 @@ class SettingsSheet extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 16),
+                Text(
+                  context.tr(
+                    'Reply length (all models)',
+                    'Longueur des réponses (tous les modèles)',
+                  ),
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  context.tr(
+                    'Applies to both Chat and Tarkh Voice.',
+                    'S’applique au chat et à Tarkh Voice.',
+                  ),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SegmentedButton<ReplyLength>(
+                  key: const Key('settings_reply_length_selector'),
+                  showSelectedIcon: false,
+                  style: SegmentedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                  ),
+                  segments: [
+                    ButtonSegment(
+                      value: ReplyLength.short,
+                      label: Text(
+                        context.tr('Short', 'Court'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    ButtonSegment(
+                      value: ReplyLength.balanced,
+                      label: Text(
+                        context.tr('Normal', 'Normal'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    ButtonSegment(
+                      value: ReplyLength.detailed,
+                      label: Text(
+                        context.tr('Detailed', 'Détaillé'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                  selected: {settings.replyLength},
+                  onSelectionChanged: (value) {
+                    HapticFeedback.selectionClick();
+                    final nextLen = value.single;
+                    viewModel.updateSettings(
+                      viewModel.settings.copyWith(
+                        replyLength: nextLen,
+                        maxTokens: nextLen.defaultChatMaxTokens,
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 10),
+                _TokenLimitField(
+                  value: settings.maxTokens,
+                  onChanged: (value) => viewModel.updateSettings(
+                    viewModel.settings.copyWith(maxTokens: value),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final presetTok in const [512, 2048, 4096, 8192])
+                      ChoiceChip(
+                        key: Key('settings_max_tokens_$presetTok'),
+                        label: Text('$presetTok'),
+                        visualDensity: VisualDensity.compact,
+                        selected: settings.maxTokens == presetTok,
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          final mapped = presetTok <= 512
+                              ? ReplyLength.short
+                              : presetTok >= 4096
+                                  ? ReplyLength.detailed
+                                  : ReplyLength.balanced;
+                          viewModel.updateSettings(
+                            viewModel.settings.copyWith(
+                              maxTokens: presetTok,
+                              replyLength: mapped,
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+                if (thinkAvailable && settings.think && settings.maxTokens < 4096) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    context.tr(
+                      'Auto-boosted to 4096 while Thinking is on',
+                      'Relevé automatiquement à 4096 avec la réflexion active',
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
                 Text(context.tr('Appearance', 'Apparence')),
                 const SizedBox(height: 8),
                 SegmentedButton<ThemeMode>(
@@ -221,26 +334,7 @@ class SettingsSheet extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(height: 18),
-                _TokenLimitField(
-                  value: settings.maxTokens,
-                  onChanged: (value) => viewModel.updateSettings(
-                    viewModel.settings.copyWith(maxTokens: value),
-                  ),
-                ),
-                if (thinkAvailable && settings.think && settings.maxTokens < 4096) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    context.tr(
-                      'Auto-boosted to 4096 while Thinking is on',
-                      'Relevé automatiquement à 4096 avec la réflexion active',
-                    ),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
                 Text(
                   context.tr(
                     'Temperature · ${settings.temperature.toStringAsFixed(2)}',

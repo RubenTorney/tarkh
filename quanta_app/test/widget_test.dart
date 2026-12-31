@@ -432,12 +432,12 @@ void main() {
 
       expect(find.text('Tarkh'), findsOneWidget);
       expect(find.textContaining('Inkling-2-Mini-phone-QM'), findsOneWidget);
-      expect(find.text('Think : on'), findsOneWidget);
+      expect(find.byTooltip('Think : on'), findsOneWidget);
 
-      // Toggle quick Think chip
-      await tester.tap(find.text('Think : on'));
+      // Toggle quick Think icon button
+      await tester.tap(find.byKey(const Key('composer_think_chip')));
       await tester.pump();
-      expect(find.text('Think : off'), findsOneWidget);
+      expect(find.byTooltip('Think : off'), findsOneWidget);
 
       // Send a prompt
       await tester.enterText(find.byType(TextField), 'Salut Tarkh');
@@ -605,8 +605,8 @@ void main() {
       await tester.pumpWidget(QuantaApp(viewModel: vm));
       await tester.pumpAndSettle();
 
-      // Vision pill is always visible in the composer with clear pictogram state.
-      expect(find.text('Vision'), findsOneWidget);
+      // Vision icon is always visible in the composer with clear pictogram state.
+      expect(find.byKey(const Key('composer_vision_chip')), findsOneWidget);
       expect(vm.visionStatus, VisionAvailability.unavailable);
       expect(find.byIcon(Icons.hide_image_outlined), findsWidgets);
 
@@ -1030,10 +1030,10 @@ void main() {
       await vm.loadModel(qwen4);
       await tester.pumpAndSettle();
 
-      // Missing mmproj exposes 1-tap downloadable Vision chip & attach-sheet download card
+      // Missing mmproj exposes 1-tap downloadable Vision icon & attach-sheet download card
       expect(vm.missingVisionCompanion?.fileName, 'mmproj-Qwen4-35B-A3B-Q8_0.gguf');
-      expect(find.text('Vision'), findsOneWidget);
-      await tester.tap(find.text('Vision'));
+      expect(find.byKey(const Key('composer_vision_chip')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('composer_vision_chip')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('attach_download_vision_card')), findsOneWidget);
       await tester.tap(find.byKey(const Key('attach_download_vision_btn')));

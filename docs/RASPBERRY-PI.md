@@ -1,10 +1,19 @@
-# Tarkh v2.4.3 on Raspberry Pi 5 (`8 GB` & `16 GB` Native + TarkhOS v0.2 + Pi 4 / 3 / Zero 2 W Gateway)
+# Tarkh v2.5 on Raspberry Pi 5 (`8 GB` & `16 GB` Native + TarkhOS v0.2.5 + Pi 4 / 3 / Zero 2 W Gateway)
 
-Run **Tarkh v2.4.3** native `.tarkh` (`TARKH001`, `0%` expert pruning, exact full vocabulary, **zero-opt-in automatic `K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic`**) locally on a **Raspberry Pi 5 (`8 GB` or `16 GB`, 4x ARM Cortex-A76 `DOTPROD`)**, either on **Stock Raspberry Pi OS (`2.40 GHz`)** or inside our bare-metal anti-brick multiboot OS [**`TarkhOS v0.2`**](https://github.com/RubenTorney/tarkhos) (`6.18-tarkhos+`, `Smart OC v2` `3.00 GHz / core 1000 MHz`, `0` swap, `throttled=0x0`):
-- **`Qwen4-35B-A3B` (`7.96 GiB` `v2.1-M`, 256E Unpruned)**: **`31.92 tok/s` (`pk 34.36`) @ `0.5K`**, **`27.10 tok/s` @ `32K`**, **`22.61 tok/s` @ `128K`**, **`19.46 tok/s` (`pk 23.04`) @ `256K`** Code-Edit (JSON API `256K` **`10.53 tok/s`**, **`+32.3%`** vs TarkhOS v0.1) on **TarkhOS v0.2**, and **`25.31 -> 21.24 tok/s` @ `128K`** (`pp 31.21`, **`-28.3%` KV RAM**) on **Stock RPi OS `2.40 GHz`**.
-- **`MiniCPM5-15B-A2.5B` (`3.66 GiB` `v2.1-S`)**: **`29.09-32.58 tok/s` (`pk 35.79`, `pp 60.01`) @ `0.5K`**, **`47.31 pp / 9.92 tg`** (`3/3` needles, SHA exact) @ `4.6K`, **`13.47 tok/s` @ `16K`**, **`12.94 tok/s` (`+21.8%` vs Stock OS) @ `32K`** on **TarkhOS v0.2** (`-28.1%` KV RAM, `71.8 MiB`), fitting 100% resident in RAM on both **Pi 5 8 GB and 16 GB**!
-- **`Inkling-2-Mini` (`5.79 GiB` `v2.1-S`, Exact 3-Pass Default)**: **`27.84 pp / 12.21 tg` (`pk 16.89`, `+25.9% pp / +11.0% tg` vs Stock OS) @ `0.5K`**, **`18.94 pp` (`3/3` needles) @ `4.6K`** (opt-in `--loop-prefill-passes 2`: `26.79 pp`, `3/3` needles on Pi 5), and **`10.03 tok/s` @ `16K`** on **TarkhOS v0.2**.
+Run **Tarkh v2.5 (R2b)** native `.tarkh` (`TARKH001`, `0%` expert pruning, exact full vocabulary, **zero-opt-in automatic `K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic` + Official `DSpark-Q4` & `Q8_0-Pad32` Vision**) locally on a **Raspberry Pi 5 (`8 GB` or `16 GB`, 4x ARM Cortex-A76 `DOTPROD`)**, either on **Stock Raspberry Pi OS (`2.40 GHz`)** or inside our bare-metal anti-brick multiboot OS [**`TarkhOS v0.2.5 Terminal Edition`**](https://github.com/RubenTorney/tarkhos) (`FixedScreen`, `[U]` live `.steer` toggle, `[C]` QR/JSON toggle, `Smart OC v2` `3.00 GHz / core 1000 MHz`, `0` swap, `throttled=0x0`):
+- **`MiniCPM-o 5.5` (`7.59 GiB` `v2-S`, Zero PLE Shard, `k=6` Zero-Loss Flagship + `Q8_0-Pad32` + `DSpark-Q4 k=3`)**: **`9.3 tok/s`** (`+39%`) live multimodal decode, **`465 ms`** (`4.3x`) Barge-In pivot, **`521 ms`** (`5.3x`) Voice TTFT, **`2.05x`** faster 27-layer HD Vision via 4Q-Tiled INT8+FP16 Flash-ViT MHA + `B=128` cache tiling (`10,452 -> 5,107 ms` high, `5,375 -> 3,553 ms` medium, `cos = 0.9986-0.9988`), **`1,847 ms`** (`2.0x`) HD-OCR TTFT (`70.5 C`, `0.0 MiB` swap), plus **`28.94 tok/s` (`pk 35.18`) @ `0.5K` -> `23.36 tok/s` @ `128K`** (`100.0%` `MFlashKV-Edge` hit rate) on `codeedit`!
+- **`Qwen4-35B-A3B` (`7.96 GiB` `v2.1-M`, 256E Unpruned)**: **`31.92 tok/s` (`pk 34.36`) @ `0.5K`**, **`27.10 tok/s` @ `32K`**, **`22.61 tok/s` @ `128K`**, **`19.46 tok/s` (`pk 23.04`) @ `256K`** Code-Edit (JSON API `256K` **`10.53 tok/s`**) on **TarkhOS**, and **`25.31 -> 21.24 tok/s` @ `128K`** (`pp 31.21`, **`-28.3%` KV RAM**) on **Stock RPi OS `2.40 GHz`**.
+- **`MiniCPM5-15B-A2.5B` (`3.66 GiB` `v2.1-S`)**: **`29.09-32.58 tok/s` (`pk 35.79`, `pp 60.01`) @ `0.5K`**, **`47.31 pp / 9.92 tg`** (`3/3` needles, SHA exact) @ `4.6K`, **`13.47 tok/s` @ `16K`**, **`12.94 tok/s` @ `32K`** on **TarkhOS** (with exact FP16 / `MFlashKV-Q8` KV protection in v2.5), fitting 100% resident in RAM on both **Pi 5 8 GB and 16 GB**!
+- **`Inkling-2-Mini` (`5.79 GiB` `v2.1-S`, Exact 3-Pass Default)**: **`27.84 pp / 12.21 tg` (`pk 16.89`) @ `0.5K`**, **`18.94 pp` (`3/3` needles) @ `4.6K`**, and **`10.03 tok/s` @ `16K`** on **TarkhOS**.
 - Or turn any older Raspberry Pi (down to a `512 MB` Pi Zero 2 W) into a **24/7 headless LAN AI workspace & OpenAI gateway** (`256K` remote context) powered by your Tarkh smartphone over **USB-C** or **Bluetooth**.
+
+<p align="center">
+  <img src="assets/screenshots/tarkhos-v25-console.png" width="96%" alt="TarkhOS v0.2.5 FixedScreen Terminal Edition on Raspberry Pi 5" />
+</p>
+
+<p align="center">
+  <img src="../reports/v2/tarkh_v25_minicpm_o55_live_duplex_r2b.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5 R2b Raspberry Pi 5, Desktop and S24 Ultra Live Benchmarks" />
+</p>
 
 <p align="center">
   <img src="../reports/v2/tarkh_v2_s24_pi5_speed_multicontext.svg" width="100%" alt="Tarkh Raspberry Pi 5 and Galaxy S24 Ultra Multi-Context Speed Benchmarks" />
@@ -14,13 +23,13 @@ Run **Tarkh v2.4.3** native `.tarkh` (`TARKH001`, `0%` expert pruning, exact ful
 
 ## 1. Raspberry Pi 5 `8 GB` vs `16 GB` Compatibility Guide
 
-Tarkh v2.4.3 adapts automatically to your board's real `MemAvailable` and thermal daemon via **Quanta Hot-Expert RAM Pool**, **`K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic`**, and **SBC `PowerGovernor`** (auto-detecting TarkhOS `tarkhos-thermd` in `mode=8` so engine thermal pacing never conflicts with `Smart OC v2`):
+Tarkh v2.5 adapts automatically to your board's real `MemAvailable` and thermal daemon via **Quanta Hot-Expert RAM Pool**, **`K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic`**, and **SBC `PowerGovernor`** (auto-detecting TarkhOS `tarkhos-thermd` in `mode=8` so engine thermal pacing never conflicts with `Smart OC v2`):
 
-| Board | Recommended Tarkh v2.4.3 `.tarkh` Champions | Memory Behavior | Highlights |
+| Board | Recommended Tarkh v2.5 `.tarkh` Champions | Memory Behavior | Highlights |
 |---|---|---|---|
-| **Raspberry Pi 5 (`8 GB`)** | **`MiniCPM5-15B-A2.5B-Tarkh-v2.1-S`** (`3.66 GiB`) · **`Inkling-2-Mini-Tarkh-v2.1-S`** (`5.79 GiB`) | **100% full-RAM resident** (`0` swap) for MiniCPM5 & Inkling-2-S; automatic **Quanta Hot-Expert RAM Pool** + **`K4V4 + MFlashKV v3.2`** (`-28.1%` short KV, `-85%` long KV) prevent OOM thrashing | **`MiniCPM5`**: up to **`30.2-32.6 tok/s`** (`0.5K`), **`12.9-13.5 tok/s`** (`16K-32K`), `3/3` needles SHA exact |
-| **Raspberry Pi 5 (`16 GB`)** | **All 3 Edge MoE Champions**: **`Qwen4-35B-A3B`** (`7.96 GiB` `v2.1-M` or `11.33 GiB` `v2.1-L` + `5.07 GiB` PLE + `DFLASH-2 v2.5` + Lazy Vision `mmproj`), **`MiniCPM5-15B`** (`3.66 / 5.65 GiB`), **`Inkling-2-Mini`** (`5.79 / 9.36 GiB`) | **100% full-RAM resident** (`0` swap, `>= 12.14 GiB` free on TarkhOS v0.2) + automatic **`K4V4 + AdapBinKV + MFlashKV v3.2`** + NVMe `.kvcache` prefix caching (**`34.9 ms` restore**) | **`Qwen4-35B`**: **`31.92 tok/s`** @ `0.5K`, **`22.61 tok/s`** @ `128K`, **`19.46 tok/s`** (`10.53` JSON) @ `256K` on TarkhOS v0.2 (`Throt=0x0`) |
-| **Pi 4 / Pi 3 / Pi 2 / Zero 2 W** | Headless **`tarkh-desktop v2.4.3`** + `tarkh-bridge` client connected to your Tarkh Phone via USB-C / Bluetooth | `< 6 MiB` RSS (`1.7 MiB` static musl Rust binary) · clean Desktop teardown | Full Web UI + `256K` remote context + LAN OpenAI gateway (`:4173` / `:8081`) powered by your phone |
+| **Raspberry Pi 5 (`8 GB`)** | **`MiniCPM5-15B-A2.5B-Tarkh-v2.1-S`** (`3.66 GiB`) · **`Inkling-2-Mini-Tarkh-v2.1-S`** (`5.79 GiB`) | **100% full-RAM resident** (`0` swap) for MiniCPM5 & Inkling-2-S; automatic **Quanta Hot-Expert RAM Pool** + **`MFlashKV v3.2`** prevent OOM thrashing | **`MiniCPM5`**: up to **`30.2-32.6 tok/s`** (`0.5K`), **`12.9-13.5 tok/s`** (`16K-32K`), `3/3` needles SHA exact |
+| **Raspberry Pi 5 (`16 GB`)** | **All 4 Edge MoE Champions**: **`MiniCPM-o 5.5`** (`7.59 GiB` `v2-S` zero PLE + `DSpark-Q4` + `Q8_0-Pad32` Vision), **`Qwen4-35B-A3B`** (`7.96 GiB` `v2.1-M` / `11.33 GiB` `v2.1-L` + PLE), **`MiniCPM5-15B`**, **`Inkling-2-Mini`** | **100% full-RAM resident** (`0` swap) + automatic **`K4V4 + AdapBinKV + MFlashKV v3.2`** + NVMe `.kvcache` prefix caching (**`34.9 ms` restore**) | **`MiniCPM-o 5.5`**: **`28.9 -> 23.4 t/s @ 128K`**, **`9.3 t/s` live R2b**, **`465 ms` Barge-In** · **`Qwen4-35B`**: **`31.9 -> 19.5 t/s @ 256K`** |
+| **Pi 4 / Pi 3 / Pi 2 / Zero 2 W** | Headless **`tarkh-desktop v2.5`** + `tarkh-bridge` client connected to your Tarkh Phone via USB-C / Bluetooth | `< 6 MiB` RSS (`1.7-2.2 MiB` static musl Rust binary) · clean Desktop teardown | Full Web UI + `256K` remote context + LAN OpenAI gateway (`:4173` / `:8081`) powered by your phone |
 
 ---
 
@@ -69,36 +78,36 @@ g++ -std=c++20 -O3 -mcpu=cortex-a76 -fno-math-errno -fno-trapping-math \
 
 *(Tip: set the CPU governor to `performance` with `echo performance | sudo tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor` and use the official Raspberry Pi Active Cooler.)*
 
-### Step 2: Download Tarkh v2.0 `.tarkh` Champions from Hugging Face
-- **Qwen4-35B-A3B** (`8.79 GiB` + `5.07 GiB` `qwen4_ple.tarkh` + `144 MiB` `DFLASH-2` + optional `586 MiB` `mmproj`): [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2)
-- **MiniCPM5-15B-A2.5B** (`4.04 GiB` + `29 MiB` `EAGLE-3`, best for **8 GB & 16 GB** Pi 5): [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2)
-- **Inkling-2-Mini** (`6.63 GiB` + `210 MiB` `DFLASH-2`): [`RTorney/Inkling-2-Mini-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2)
-- **Nanbeige4.3-3B** (`1.65 GiB` + `264 MiB` `DFLASH-2`, `16/16` Tool-Calling): [`RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Nanbeige4.3-3B-Tarkh-Mobile-v2)
+### Step 2: Download Tarkh v2.5 `.tarkh` Champions from Hugging Face
+- **MiniCPM-o 5.5 (NEW v2.5 Flagship, Zero PLE Shard)** (`7.59 GiB` `v2-S` + `269.6 MiB` `DSpark-Q4` + `568.3 MiB` `Q8_0-Pad32` Vision): [`RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2) · [Abliterated](https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2)
+- **Qwen4-35B-A3B** (`7.96 GiB` `v2.1-M` + `5.07 GiB` `qwen4_ple.tarkh` + `DFLASH-2` + optional `mmproj`): [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2)
+- **MiniCPM5-15B-A2.5B** (`3.66 GiB` `v2.1-S` + `DSpark-Q4` / `EAGLE-3`, best for **8 GB & 16 GB** Pi 5): [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2)
+- **Inkling-2-Mini** (`5.79 GiB` `v2.1-S` + `DFLASH-2`): [`RTorney/Inkling-2-Mini-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2)
 
-### Step 3: Launch `quanta_core --serve` + `tarkh-desktop v2.0`
-*(`TARKH-MFlashKV-Edge v2` and the Quanta Hot-Expert RAM Pool activate **100% automatically**, no KV spill flags required! Interactive **Tarkh CLI** is **To Be Announced (TBA)** for a future release, use `quanta_core --serve` with `tarkh-desktop` or any OpenAI client in v2.0.)*
+### Step 3: Launch `quanta_core --serve` + `tarkh-desktop v2.5`
+*(`TARKH-MFlashKV-Edge v3.2`, `DSpark-Q4`, `Q8_0-Pad32` Vision, and the Quanta Hot-Expert RAM Pool activate **100% automatically**!)*
 ```bash
-# Example 1: MiniCPM5-15B-A2.5B (fits both Pi 5 8 GB and 16 GB 100% in RAM)
+# Example 1: MiniCPM-o 5.5 v2-S (16 GB Pi 5 full-RAM, Live Vision + 1-Pass Full-Duplex + 128K)
 quanta_core --serve --host 127.0.0.1 --port 8080 \
-  --model MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh \
-  --eagle3 minicpm5-15b-eagle3-tarkh-v2.pack \
-  --spec-tree --tree-max-nodes 5 --spec-k 4 \
+  --model MiniCPM-o-5_5-Tarkh-v2-S.tarkh \
+  --moe-layer-k 6,6,6 \
+  --dspark MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk --dspark-q4 --dspark-k 3 --dspark-pmin 0.55 \
+  --mmproj MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf \
+  --kv-k4v4 --kv-binkv-adaptive \
   --kv-cache-dir ~/.cache/tarkh-kv -t 4 -c 131072
 
-# Example 2: Qwen4-35B-A3B (16 GB Pi 5 full-RAM, or 8 GB Pi 5 via auto Quanta Pool + MFlashKV-Edge v2)
+# Example 2: MiniCPM5-15B-A2.5B (fits both Pi 5 8 GB and 16 GB 100% in RAM, exact FP16 KV)
 quanta_core --serve --host 127.0.0.1 --port 8080 \
-  --model Qwen4-35B-A3B-Tarkh-v2.tarkh \
-  --ple-file qwen4_ple.tarkh \
-  --dflash2 qwen4-35b-dflash2-tarkh-v2.pack \
-  --kv-cache-dir ~/.cache/tarkh-kv -t 4 -c 131072
+  --model MiniCPM5-15B-A2.5B-Tarkh-v2.1-S.tarkh \
+  --kv-cache-dir ~/.cache/tarkh-kv -t 4 -c 65536
 
-# Launch Tarkh Desktop v2.0 (1.7 MiB pure Rust UI + 1-Click Bundles + Web Search V2 + LAN OpenAI Gateway):
+# Launch Tarkh Desktop v2.5 (pure Rust UI + 1-Click Bundles + Web Search V2 + LAN OpenAI Gateway):
 tarkh-desktop --host 0.0.0.0 --port 4173 --gateway-port 8081 \
   --mode quanta --backend http://127.0.0.1:8080 --no-open
 ```
 
 <p align="center">
-  <img src="assets/screenshots/desktop-live.png" width="90%" alt="Tarkh Desktop v2.0 running on Raspberry Pi 5" />
+  <img src="assets/screenshots/desktop-v25-live.png" width="90%" alt="Tarkh Desktop v2.5 running on Raspberry Pi 5" />
 </p>
 
 - **Workspace UI**: `http://raspberrypi.local:4173/` (protected by auto-generated `--server-token` on LAN binds)
@@ -124,7 +133,7 @@ tarkh-desktop --self-test
 
 ### Cross-Building Static Raspberry Pi Binaries from Any Linux PC
 ```bash
-./bin/build-desktop-release.sh dist/desktop-v2.0
+./bin/build-desktop-release.sh dist/desktop-v2.5.0
 ```
 Requires only `rustup` (`rustc` + bundled `rust-lld`) : produces pure-Rust static musl binaries (`~1.7 MiB`, zero crates) for `x86_64`, `aarch64` (Pi 5/4/3 64-bit), and `armv7` (Pi 2/3/Zero 2 W 32-bit).
 

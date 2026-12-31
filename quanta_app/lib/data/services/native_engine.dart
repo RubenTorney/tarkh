@@ -63,11 +63,16 @@ class KvRamBudget {
         lower.contains('qwen4') ||
         lower.contains('qwen-4') ||
         lower.contains('qwen_4');
+    final isMiniCpmO =
+        lower.contains('minicpm-o') ||
+        lower.contains('minicpm_o') ||
+        lower.contains('minicpmo');
     final isNanbeige = lower.contains('nanbeige');
     final isMiniCpm5 =
-        lower.contains('minicpm5') ||
-        lower.contains('minicpm-5') ||
-        lower.contains('minicpm_5');
+        !isMiniCpmO &&
+        (lower.contains('minicpm5') ||
+            lower.contains('minicpm-5') ||
+            lower.contains('minicpm_5'));
     final isInkling = lower.contains('inkling');
     final isTarkh = isTarkhNative ?? lower.contains('.tarkh');
     final useK8v4 = kvCacheFormat != KvCacheFormat.f16;
@@ -78,11 +83,11 @@ class KvRamBudget {
     int modelMaxCtx = 131072;
     var supportsUfsSpill = false;
 
-    if (isQwen4) {
-      // 10 full-attention layers (30 O(1) DeltaNet): 8320 B/tok K8V4, 20480 B/tok FP16
+    if (isQwen4 || isMiniCpmO) {
+      // 10 full-attention layers (30 O(1) DeltaNet): 8320 B/tok K8V4 (5760 K4V4), 20480 B/tok FP16
       kvBytesPerTok = useK8v4 ? 8320 : 20480;
       workspaceBytes = 384 * kMib;
-      defaultWeightsBytes = 5500 * kMib;
+      defaultWeightsBytes = isMiniCpmO ? 9270 * kMib : 5500 * kMib;
       modelMaxCtx = 262144;
       supportsUfsSpill = true;
     } else if (isNanbeige) {
@@ -137,9 +142,22 @@ class KvRamBudget {
           activeWeightsBytes,
           ramReserveGib * 1024 * kMib,
         );
-      } else if (ramReserveGib < 0 && (isQwen4 || isMiniCpm5) && isAndroid) {
-        // Auto zero-swap RAM reservation law used by EngineProcess.kt
-        final safeAutoMib = ((totalMib * 68) ~/ 100 - 1600).clamp(1024, 6656);
+      } else if (ramReserveGib < 0 &&
+          (isQwen4 || isMiniCpmO || isMiniCpm5) &&
+          isAndroid) {
+        // Adaptive zero-swap RAM reservation law mirroring EngineProcess.kt (6 GB to 24 GB)
+        final safeMaxMib = totalMib < 7000
+            ? math.max(1024, (totalMib * 52) ~/ 100)
+            : totalMib < 10000
+            ? math.max(2048, (totalMib * 64) ~/ 100)
+            : totalMib < 15000
+            ? math.max(4096, (totalMib * 74) ~/ 100)
+            : math.max(8192, (totalMib * 80) ~/ 100);
+        final safeAutoMib = totalMib < 7000
+            ? ((totalMib * 64) ~/ 100 - 1500).clamp(1024, safeMaxMib)
+            : totalMib < 15000
+            ? ((totalMib * 72) ~/ 100 - 1400).clamp(1536, safeMaxMib)
+            : ((totalMib * 78) ~/ 100 - 1600).clamp(4096, safeMaxMib);
         activeWeightsBytes = math.min(activeWeightsBytes, safeAutoMib * kMib);
       }
     }
@@ -467,13 +485,16 @@ class LocalModel {
     requiresQuantaCore: requiresQuantaCore,
   );
 
-  /// True for Qwen4 models that support native `--mmproj` Vision directly
-  /// inside Tarkh's `quanta_core` engine (`qwen4_vision.hpp`).
+  /// True for Qwen4 and MiniCPM-o 5.5 models that support native `--mmproj`
+  /// Vision directly inside Tarkh's `quanta_core` engine (`qwen4_vision.hpp`).
   bool get supportsQuantaCoreVision {
     final lower = displayName.toLowerCase();
     return lower.contains('qwen4') ||
         lower.contains('qwen-4') ||
-        lower.contains('qwen_4');
+        lower.contains('qwen_4') ||
+        lower.contains('minicpm-o') ||
+        lower.contains('minicpm_o') ||
+        lower.contains('minicpmo');
   }
 
   /// True for models natively executed by Tarkh's `quanta_core` engine
@@ -1082,6 +1103,10 @@ class NativeEngine {
 
   static bool get isIOS =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+  /// True on both Android and iPhone/iPad where native voice dictation, TTS,
+  /// hardware AEC barge-in, and GPU-texture live camera streams are wired.
+  static bool get isMobile => isAndroid || isIOS;
 
   static bool get supportsNativePeerDiscovery =>
       !kIsWeb &&

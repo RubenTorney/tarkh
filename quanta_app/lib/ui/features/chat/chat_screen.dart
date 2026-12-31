@@ -7,6 +7,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../data/services/native_engine.dart';
 import '../../../data/services/speech_input.dart';
+import '../../../data/services/voice_output.dart';
+import '../../../data/services/web_search.dart';
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/attachment.dart';
 import '../../../domain/models/chat_message.dart';
@@ -28,26 +30,30 @@ import '../models/app_update_sheet.dart';
 import '../models/engine_sheet.dart';
 import '../models/handoff_sheet.dart';
 import '../models/model_library_sheet.dart';
+import '../models/model_switcher_widgets.dart';
 import '../models/server_guard.dart';
 import '../settings/language_picker_sheet.dart';
 import '../settings/settings_sheet.dart';
+import '../voice/voice_call_screen.dart';
 import 'chat_view_model.dart';
 import 'history_sheet.dart';
 
 enum _PhotoCompressionPreset {
-  eco(768, 76, 'Eco · 768px', 'Éco · 768px'),
-  balanced(1024, 82, 'Optimal · 1024px', 'Optimal · 1024px'),
-  hd(1536, 88, 'HD · 1536px', 'HD · 1536px');
+  eco(768, 76, 'low', 'Eco · 768px', 'Éco · 768px'),
+  balanced(1024, 80, 'medium', 'Optimal · 1024px', 'Optimal · 1024px'),
+  hd(1536, 88, 'high', 'HD · 1536px', 'HD · 1536px');
 
   const _PhotoCompressionPreset(
     this.maxDim,
     this.quality,
+    this.visionDetail,
     this.labelEn,
     this.labelFr,
   );
 
   final int maxDim;
   final int quality;
+  final String visionDetail;
   final String labelEn;
   final String labelFr;
 
@@ -85,10 +91,12 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   bool _showScrollDown = false;
   _PhotoCompressionPreset _photoPreset = _PhotoCompressionPreset.balanced;
   final _speech = const SpeechInput();
+  final _voiceOutput = const VoiceOutput();
   int _speechCounter = 0;
   int? _speechId;
   bool _speechStopping = false;
   String _speechPrefix = '';
+  String? _speakingMessageId;
   int _lastArrivalNonce = 0;
   int _lastConfirmStopNonce = 0;
   bool _stopConfirmOpen = false;
@@ -144,7 +152,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     super.initState();
     widget.viewModel.addListener(_onModelChanged);
     _scrollCtrl.addListener(_onScroll);
-    if (NativeEngine.isAndroid) _speech.listen(_onSpeechUpdate);
+    if (NativeEngine.isMobile) _speech.listen(_onSpeechUpdate);
+    _voiceOutput.listen(_onVoiceOutputEvent);
     if (widget.viewModel.arrivalMotionNonce > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _onModelChanged();
@@ -159,9 +168,13 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     _scrollCtrl.removeListener(_onScroll);
     _sendAnimCtrl.dispose();
     _arriveAnimCtrl.dispose();
-    if (NativeEngine.isAndroid) {
-      _speech.listen(null);
+    if (NativeEngine.isMobile) {
+      _speech.listen(null, onlyIfCurrent: _onSpeechUpdate);
       if (_dictating) unawaited(_speech.cancel().catchError((Object _) {}));
+    }
+    _voiceOutput.listen(null, onlyIfCurrent: _onVoiceOutputEvent);
+    if (_speakingMessageId != null) {
+      unawaited(_voiceOutput.stop().catchError((Object _) {}));
     }
     _promptCtrl.dispose();
     _promptFocus.dispose();
@@ -307,15 +320,31 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
   }
 
   Future<void> _toggleSpeech() async {
-    if (_speechStopping) return;
+    if (_speechStopping) {
+      // Second tap while stopping force-cancels immediately so the red stop
+      // button can never stay stuck even if a native callback is delayed.
+      _cancelSpeech();
+      return;
+    }
     final old = _speechId;
     final id = old ?? ++_speechCounter;
     if (old == null) {
       FocusScope.of(context).unfocus();
       _speechPrefix = _promptCtrl.text.trimRight();
+      if (NativeEngine.isMobile) {
+        // Always ensure ChatScreen owns the speech channel before starting.
+        _speech.listen(_onSpeechUpdate);
+      }
       setState(() => _speechId = id);
     } else {
       setState(() => _speechStopping = true);
+      // Failsafe: if native stop() takes > 3.5s without returning finished=true,
+      // release the button cleanly so dictation never gets permanently locked.
+      Future<void>.delayed(const Duration(milliseconds: 3500), () {
+        if (mounted && _speechId == id && _speechStopping) {
+          _cancelSpeech();
+        }
+      });
     }
     try {
       if (old == null) {
@@ -351,17 +380,87 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     unawaited(_speech.cancel().catchError((Object _) {}));
   }
 
+  void _onVoiceOutputEvent(VoiceOutputEvent event) {
+    if (!mounted) return;
+    if (event.type == 'done' && _speakingMessageId != null) {
+      setState(() => _speakingMessageId = null);
+    }
+  }
+
+  static String _plainTextForSpeech(String raw) {
+    return raw
+        .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
+        .replaceAllMapped(RegExp(r'`([^`]+)`'), (m) => m[1] ?? '')
+        .replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^\)]+\)'), (m) => m[1] ?? '')
+        .replaceAll(RegExp(r'[#*_~>]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  Future<void> _toggleSpeakMessage(ChatMessage message) async {
+    if (_speakingMessageId == message.id) {
+      setState(() => _speakingMessageId = null);
+      await _voiceOutput.stop();
+      return;
+    }
+    final spoken = _plainTextForSpeech(message.text);
+    if (spoken.isEmpty) return;
+    setState(() => _speakingMessageId = message.id);
+    await _voiceOutput.init();
+    final ok = await _voiceOutput.speak(
+      spoken,
+      language: widget.viewModel.settings.language.speechLocaleTag,
+      flush: true,
+    );
+    if (!ok && mounted && _speakingMessageId == message.id) {
+      setState(() => _speakingMessageId = null);
+      _showSnack(
+        context.tr(
+          'Offline speech playback is unavailable on this device.',
+          'La lecture vocale hors-ligne est indisponible sur cet appareil.',
+        ),
+      );
+    }
+  }
+
+  Future<void> _openVoiceCall() async {
+    _cancelSpeech();
+    if (_speakingMessageId != null) {
+      setState(() => _speakingMessageId = null);
+      unawaited(_voiceOutput.stop().catchError((Object _) {}));
+    }
+    FocusScope.of(context).unfocus();
+    HapticFeedback.lightImpact();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => VoiceCallScreen(
+          viewModel: widget.viewModel,
+          speech: _speech,
+        ),
+      ),
+    );
+    if (mounted) {
+      if (NativeEngine.isMobile) {
+        _speech.listen(_onSpeechUpdate);
+      }
+      _voiceOutput.listen(_onVoiceOutputEvent);
+    }
+  }
+
   Future<void> _pickImage(ImageSource source) async {
     if (_pickingAttachment) return;
     _pickingAttachment = true;
     final language = widget.viewModel.settings.language;
     final preset = _photoPreset;
     try {
+      // Avoid double JPEG compression: let ImagePicker cap extreme camera
+      // megapixel counts without re-quantizing quality, then let native
+      // ImageCompressor perform ONE clean EXIF-aware resize + JPEG pass.
       final picked = await _imagePicker.pickImage(
         source: source,
-        maxWidth: preset.maxDim.toDouble(),
-        maxHeight: preset.maxDim.toDouble(),
-        imageQuality: preset.quality,
+        maxWidth: 2048,
+        maxHeight: 2048,
       );
       if (picked == null || !mounted) return;
       final rawBytes = await picked.readAsBytes();
@@ -380,6 +479,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         rawBytes: rawBytes,
         maxDim: preset.maxDim,
         quality: preset.quality,
+        visionDetail: preset.visionDetail,
       );
       if (!mounted) return;
       if (prepared.attachment.size > maxUploadBytes) {
@@ -527,8 +627,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                     subtitle: curVisionDisabled
                         ? (curVisionStatus == VisionAvailability.availableOff
                             ? context.tr(
-                                'Vision paused — enable Vision to send photos',
-                                'Vision en pause — activez Vision pour envoyer des photos',
+                                'Vision paused: enable Vision to send photos',
+                                'Vision en pause : activez Vision pour envoyer des photos',
                               )
                             : missingVision != null
                             ? context.tr(
@@ -537,12 +637,12 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                               )
                             : vm.isLocalQuantaCoreTextOnly
                             ? context.tr(
-                                'This model runs text-only — switch to Qwen4 + Vision or a VLM',
-                                'Ce modèle est texte seul — utilisez Qwen4 + Vision ou un VLM',
+                                'This model runs text-only: switch to Qwen4 or MiniCPM-o 5.5 + Vision',
+                                'Ce modèle est texte seul : utilisez Qwen4 ou MiniCPM-o 5.5 + Vision',
                               )
                             : context.tr(
-                                'Text-only model — import an mmproj projector for photos',
-                                'Modèle texte seul — importez un projecteur mmproj pour la vision',
+                                'Text-only model: import an mmproj projector for photos',
+                                'Modèle texte seul : importez un projecteur mmproj pour la vision',
                               ))
                         : context.tr(
                             'Vision active · photos auto-compressed on device',
@@ -961,6 +1061,54 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                           setSheetState(() {});
                         },
                       ),
+                      if (vm.activeModelSupportsUncensored &&
+                          !vm.isActiveModelBakedAbliterated)
+                        FilterChip(
+                          key: const Key('tool_strip_steer'),
+                          visualDensity: VisualDensity.compact,
+                          showCheckmark: false,
+                          selected: vm.isActiveModelUncensored,
+                          avatar: Icon(
+                            vm.isDownloadingSteer
+                                ? Icons.downloading_rounded
+                                : vm.isActiveModelUncensored
+                                ? Icons.lock_open_rounded
+                                : Icons.lock_outline_rounded,
+                            size: 14,
+                          ),
+                          label: Text(
+                            vm.isDownloadingSteer
+                                ? context.tr('Enabling…', 'Activation…')
+                                : vm.isActiveModelUncensored
+                                ? context.tr(
+                                    'Uncensored : ON',
+                                    'Non censuré : ON',
+                                  )
+                                : context.tr('Uncensored', 'Non censuré'),
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          onSelected: (vm.togglingSteer ||
+                                  vm.isDownloadingSteer)
+                              ? null
+                              : (v) async {
+                                  final target =
+                                      vm.localModel ?? vm.skippedAutoReloadModel;
+                                  if (vm.settings.useEmbedded &&
+                                      target != null) {
+                                    if (vm.missingSteerCompanion != null && v) {
+                                      Navigator.pop(ctx);
+                                      unawaited(
+                                        vm.setModelUncensored(target, true),
+                                      );
+                                      return;
+                                    }
+                                    await vm.setModelUncensored(target, v);
+                                  } else {
+                                    await vm.setSteerEnabled(v);
+                                  }
+                                  setSheetState(() {});
+                                },
+                        ),
                       ActionChip(
                         key: const Key('tool_strip_share'),
                         visualDensity: VisualDensity.compact,
@@ -1067,35 +1215,27 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     );
   }
 
-  void _openModels({EngineHubTab? initialTab}) {
+  void _openModels({
+    EngineHubTab? initialTab,
+    CatalogSpotlightFilter? openCatalogSpotlight,
+  }) {
     _cancelSpeech();
-    HapticFeedback.selectionClick();
-    showQuantaModalSheet<void>(
-      context: context,
-      builder: (_) => EngineSheet(
+    unawaited(
+      showTarkhEngineHubModal(
+        context,
         viewModel: widget.viewModel,
         initialTab: initialTab,
+        openCatalogSpotlight: openCatalogSpotlight,
       ),
     );
   }
 
   void _openQuickModelSwitcher() {
-    final vm = widget.viewModel;
-    final hasQuickLocal =
-        vm.settings.useEmbedded && vm.installedBaseModels.isNotEmpty;
-    final hasQuickRemote =
-        !vm.settings.useEmbedded && vm.remoteModels.length > 1;
-    if (!hasQuickLocal && !hasQuickRemote) {
-      _openModels();
-      return;
-    }
     _cancelSpeech();
-    HapticFeedback.selectionClick();
-    showQuantaModalSheet<void>(
-      context: context,
-      builder: (_) => _QuickModelSwitcherSheet(
-        viewModel: vm,
-        onOpenFullHub: _openModels,
+    unawaited(
+      showTarkhModelSwitcherModal(
+        context,
+        viewModel: widget.viewModel,
       ),
     );
   }
@@ -1390,35 +1530,6 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                     final showExtraTopActions =
                         maxW >= neededForExtras && textScale <= 1.15;
                     const iconSide = 44.0;
-                    final statusColor = vm.isLoading
-                        ? scheme.primary
-                        : isConnected
-                        ? qc.ok
-                        : vm.engineError != null
-                        ? qc.err
-                        : qc.mutedText.withValues(alpha: 0.45);
-                    final localModel = vm.settings.useEmbedded
-                        ? vm.localModel
-                        : null;
-                    final fmtExt = (localModel?.formatExtension ?? '')
-                        .toUpperCase();
-                    final isNativeFmt = fmtExt == '.TARKH';
-                    final showVisionInBar =
-                        isConnected &&
-                        vm.visionStatus == VisionAvailability.active;
-                    final cleanPillName = vm.settings.useEmbedded
-                        ? stripModelFileExtension(
-                            vm.isLoading
-                                ? (vm.localModel?.displayName ??
-                                      vm.announcedModel)
-                                : vm.announcedModel,
-                          )
-                        : vm.announcedModel;
-                    final modelPillLabel = isConnected
-                        ? '$cleanPillName · ${vm.activeContextLabel}'
-                        : vm.isLoading
-                        ? cleanPillName
-                        : vm.announcedModel;
 
                     Widget buildBrandTitle() => Row(
                       mainAxisSize: MainAxisSize.min,
@@ -1441,133 +1552,12 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                       ],
                     );
 
-                    Widget buildModelSelectorPill({required bool fullWidth}) {
-                      final inkStrong = scheme.primary;
-                      final inkOnStrong = scheme.onPrimary;
-                      final nameWidget = Text(
-                        modelPillLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -0.15,
-                          color: isConnected || vm.isLoading
-                              ? scheme.onSurface
-                              : qc.mutedText,
-                        ),
-                      );
-                      return Semantics(
-                        button: true,
-                        label: context.tr(
-                          'Active model: $modelPillLabel. Tap to switch.',
-                          'Modèle actif : $modelPillLabel. Appuyer pour changer.',
-                        ),
-                        child: Material(
-                          color: Colors.transparent,
-                          child: InkWell(
-                            key: const Key('topbar_model_selector'),
-                            onTap: vm.initialized
-                                ? _openQuickModelSwitcher
-                                : null,
-                            borderRadius: BorderRadius.circular(12),
-                            child: Container(
-                              constraints: const BoxConstraints(minHeight: 44),
-                              width: fullWidth ? double.infinity : null,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 11,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: qc.surfaceElevated,
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: isConnected
-                                      ? scheme.outlineVariant.withValues(
-                                          alpha: isDark ? 0.65 : 0.9,
-                                        )
-                                      : qc.border,
-                                  width: 1.0,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: fullWidth
-                                    ? MainAxisSize.max
-                                    : MainAxisSize.min,
-                                children: [
-                                  if (vm.isLoading)
-                                    SizedBox(
-                                      width: 12,
-                                      height: 12,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 1.8,
-                                        color: scheme.primary,
-                                      ),
-                                    )
-                                  else
-                                    Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: statusColor,
-                                      ),
-                                    ),
-                                  const SizedBox(width: 8),
-                                  if (fullWidth)
-                                    Expanded(child: nameWidget)
-                                  else
-                                    Flexible(child: nameWidget),
-                                  if (isConnected && fmtExt.isNotEmpty) ...[
-                                    const SizedBox(width: 7),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 6,
-                                        vertical: 2,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: isNativeFmt
-                                            ? inkStrong
-                                            : scheme.surfaceContainerHighest
-                                                  .withValues(alpha: 0.7),
-                                        borderRadius: BorderRadius.circular(5),
-                                        border: Border.all(
-                                          color: isNativeFmt
-                                              ? inkStrong
-                                              : qc.border,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        isNativeFmt ? '⚡ $fmtExt' : 'GGUF',
-                                        style: TextStyle(
-                                          fontFamily: 'monospace',
-                                          fontSize: 12,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 0.2,
-                                          color: isNativeFmt
-                                              ? inkOnStrong
-                                              : qc.mutedText,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                  if (showVisionInBar) ...[
-                                    const SizedBox(width: 5),
-                                    _VisionStatusBadge(status: vm.visionStatus),
-                                  ],
-                                  const SizedBox(width: 4),
-                                  Icon(
-                                    Icons.unfold_more_rounded,
-                                    size: 16,
-                                    color: qc.mutedText,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    }
+                    Widget buildModelSelectorPill({required bool fullWidth}) =>
+                        TarkhModelSelectorPill(
+                          viewModel: vm,
+                          fullWidth: fullWidth,
+                          onTap: _openQuickModelSwitcher,
+                        );
 
                     final actionRow = <Widget>[
                       _ContinuityRolePill(
@@ -2183,6 +2173,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                           ? _EmptyWelcome(
                               viewModel: vm,
                               onChooseModel: vm.canSend ? null : _openModels,
+                              onOpenVoiceCall: _openVoiceCall,
                               onInstallBestModel: (best) =>
                                   unawaited(_downloadAndLoadBestModel(best)),
                               onLoadModel: (m) => unawaited(vm.loadModel(m)),
@@ -2219,6 +2210,21 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                   webSearchStatus:
                                       index == vm.messages.length - 1
                                       ? vm.webSearchStatus
+                                      : null,
+                                  isSpeaking:
+                                      _speakingMessageId ==
+                                      vm.messages[index].id,
+                                  onToggleSpeak:
+                                      vm.messages[index].role ==
+                                              ChatRole.assistant &&
+                                          !vm.messages[index].isStreaming &&
+                                          !vm.messages[index].isError &&
+                                          vm.messages[index].text.isNotEmpty
+                                      ? () => unawaited(
+                                          _toggleSpeakMessage(
+                                            vm.messages[index],
+                                          ),
+                                        )
                                       : null,
                                   onExport: () => _showExportSheet(
                                     vm.messages[index].text,
@@ -2534,7 +2540,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                               ),
                             ),
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(8, 2, 8, 7),
+                              padding: const EdgeInsets.fromLTRB(6, 2, 6, 6),
                               child: Row(
                                 children: [
                                   _ComposerCircleIcon(
@@ -2543,7 +2549,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                     onTap: _showAttachPicker,
                                   ),
                                   if (vm.effectiveVisionActive) ...[
-                                    const SizedBox(width: 6),
+                                    const SizedBox(width: 2),
                                     _ComposerCircleIcon(
                                       tooltip: context.tr(
                                         'Take a photo',
@@ -2556,7 +2562,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                       },
                                     ),
                                   ],
-                                  const SizedBox(width: 4),
+                                  const SizedBox(width: 2),
                                   Expanded(
                                     child: SingleChildScrollView(
                                       scrollDirection: Axis.horizontal,
@@ -2564,6 +2570,9 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
                                           _ComposerToggle(
+                                            key: const Key(
+                                              'composer_think_chip',
+                                            ),
                                             label: s.think
                                                 ? context.tr(
                                                     'Think : on',
@@ -2582,8 +2591,101 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                               );
                                             },
                                           ),
-                                          const SizedBox(width: 3),
+                                          if (vm.activeModelSupportsUncensored) ...[
+                                            const SizedBox(width: 2),
+                                            _SteerComposerToggle(
+                                              key: const Key(
+                                                'composer_steer_chip',
+                                              ),
+                                              available:
+                                                  vm.steerStatus?.available ==
+                                                  true,
+                                              enabled:
+                                                  vm.isActiveModelUncensored,
+                                              bakedAbliterated:
+                                                  vm.isActiveModelBakedAbliterated,
+                                              toggling: vm.togglingSteer,
+                                              downloading:
+                                                  vm.isDownloadingSteer,
+                                              missingCompanion:
+                                                  vm.missingSteerCompanion,
+                                              onTap: () {
+                                                HapticFeedback.selectionClick();
+                                                if (vm.isActiveModelBakedAbliterated) {
+                                                  _showSnack(
+                                                    context.tr(
+                                                      'Uncensored model active natively.',
+                                                      'Modèle non censuré actif nativement.',
+                                                    ),
+                                                  );
+                                                  return;
+                                                }
+                                                if (vm.togglingSteer ||
+                                                    vm.isDownloadingSteer) {
+                                                  return;
+                                                }
+                                                final next =
+                                                    !vm.isActiveModelUncensored;
+                                                final target =
+                                                    vm.localModel ??
+                                                    vm.skippedAutoReloadModel;
+                                                final msgOn = context.tr(
+                                                  'Uncensored mode ON',
+                                                  'Mode non censuré activé',
+                                                );
+                                                final msgOff = context.tr(
+                                                  'Standard mode',
+                                                  'Mode standard',
+                                                );
+                                                if (vm.settings.useEmbedded &&
+                                                    target != null) {
+                                                  if (next &&
+                                                      vm.missingSteerCompanion !=
+                                                          null) {
+                                                    _showSnack(
+                                                      context.tr(
+                                                        'Enabling Uncensored mode…',
+                                                        'Activation du mode non censuré…',
+                                                      ),
+                                                    );
+                                                  }
+                                                  unawaited(
+                                                    vm
+                                                        .setModelUncensored(
+                                                          target,
+                                                          next,
+                                                        )
+                                                        .then((ok) {
+                                                          if (!mounted || !ok) {
+                                                            return;
+                                                          }
+                                                          _showSnack(
+                                                            vm.isActiveModelUncensored
+                                                                ? msgOn
+                                                                : msgOff,
+                                                          );
+                                                        }),
+                                                  );
+                                                  return;
+                                                }
+                                                unawaited(
+                                                  vm
+                                                      .setSteerEnabled(next)
+                                                      .then((_) {
+                                                        if (!mounted) return;
+                                                        _showSnack(
+                                                          vm.isActiveModelUncensored
+                                                              ? msgOn
+                                                              : msgOff,
+                                                        );
+                                                      }),
+                                                );
+                                              },
+                                            ),
+                                          ],
+                                          const SizedBox(width: 2),
                                           _ComposerToggle(
+                                            key: const Key('composer_web_chip'),
                                             label: 'Web',
                                             icon: Icons.public_rounded,
                                             active: s.webSearch,
@@ -2600,14 +2702,14 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                               );
                                             },
                                           ),
-                                          const SizedBox(width: 3),
+                                          const SizedBox(width: 2),
                                           _ComposerToggle(
                                             key: const Key(
                                               'composer_deep_research_chip',
                                             ),
                                             label: context.tr(
-                                              'Deep',
-                                              'Deep',
+                                              'Deep Research',
+                                              'Deep Research',
                                             ),
                                             icon: Icons.manage_search_rounded,
                                             active: s.deepResearch,
@@ -2625,7 +2727,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                             },
                                           ),
                                           if (_kBrowserUseEnabled) ...[
-                                            const SizedBox(width: 4),
+                                            const SizedBox(width: 2),
                                             _ComposerToggle(
                                               key: const Key(
                                                 'composer_browser_use_chip',
@@ -2640,8 +2742,11 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                               onTap: _openBrowserUse,
                                             ),
                                           ],
-                                          const SizedBox(width: 4),
+                                          const SizedBox(width: 2),
                                           _VisionComposerToggle(
+                                            key: const Key(
+                                              'composer_vision_chip',
+                                            ),
                                             status: vm.visionStatus,
                                             missingCompanion:
                                                 vm.missingVisionCompanion,
@@ -2659,8 +2764,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                                     context,
                                                     vm.isLocalQuantaCoreTextOnly
                                                         ? context.tr(
-                                                            'This model is text-only — switch to Qwen4 + Vision or a VLM in Models.',
-                                                            'Ce modèle est texte seul — passez sur Qwen4 + Vision ou un VLM dans Modèles.',
+                                                            'This model is text-only: switch to Qwen4 or MiniCPM-o 5.5 + Vision in Models.',
+                                                            'Ce modèle est texte seul : passez sur Qwen4 ou MiniCPM-o 5.5 + Vision dans Modèles.',
                                                           )
                                                         : context.tr(
                                                             'Vision unavailable: import or download a matching mmproj file in Models.',
@@ -2682,8 +2787,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(width: 6),
-                                  if (NativeEngine.isAndroid) ...[
+                                  const SizedBox(width: 4),
+                                  if (NativeEngine.isMobile) ...[
                                     Tooltip(
                                       message: _dictating
                                           ? context.tr(
@@ -2713,12 +2818,12 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                             99,
                                           ),
                                           child: SizedBox(
-                                            width: 44,
+                                            width: 36,
                                             height: 44,
                                             child: Center(
                                               child: Container(
-                                                width: 36,
-                                                height: 36,
+                                                width: 34,
+                                                height: 34,
                                                 decoration: BoxDecoration(
                                                   shape: BoxShape.circle,
                                                   color: _dictating
@@ -2732,7 +2837,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                                       ? Icons
                                                             .stop_circle_outlined
                                                       : Icons.mic_none_rounded,
-                                                  size: 20,
+                                                  size: 19,
                                                   color: _dictating
                                                       ? qc.err
                                                       : qc.mutedText,
@@ -2743,6 +2848,55 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                         ),
                                       ),
                                     ),
+                                    const SizedBox(width: 2),
+                                    Tooltip(
+                                      message: context.tr(
+                                        'Live voice call',
+                                        'Appel vocal en direct',
+                                      ),
+                                      child: Semantics(
+                                        button: true,
+                                        label: context.tr(
+                                          'Live voice call',
+                                          'Appel vocal en direct',
+                                        ),
+                                        child: InkWell(
+                                          key: const Key(
+                                            'composer_voice_call_button',
+                                          ),
+                                          onTap: _openVoiceCall,
+                                          borderRadius: BorderRadius.circular(
+                                            99,
+                                          ),
+                                          child: SizedBox(
+                                            width: 36,
+                                            height: 44,
+                                            child: Center(
+                                              child: Container(
+                                                width: 34,
+                                                height: 34,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: qc.surfaceMuted
+                                                      .withValues(alpha: 0.72),
+                                                  border: Border.all(
+                                                    color: qc.border,
+                                                  ),
+                                                ),
+                                                child: Icon(
+                                                  Icons.graphic_eq_rounded,
+                                                  size: 18,
+                                                  color: Theme.of(
+                                                    context,
+                                                  ).colorScheme.onSurface,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 3),
                                   ],
                                   if (vm.isGenerating)
                                     Tooltip(
@@ -2756,12 +2910,12 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                             99,
                                           ),
                                           child: SizedBox(
-                                            width: 44,
+                                            width: 38,
                                             height: 44,
                                             child: Center(
                                               child: Container(
-                                                width: 38,
-                                                height: 38,
+                                                width: 36,
+                                                height: 36,
                                                 decoration: BoxDecoration(
                                                   shape: BoxShape.circle,
                                                   color: qc.err.withValues(
@@ -2773,7 +2927,7 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                                                 ),
                                                 child: Icon(
                                                   Icons.stop_rounded,
-                                                  size: 19,
+                                                  size: 18,
                                                   color: qc.err,
                                                 ),
                                               ),
@@ -2806,6 +2960,8 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                             canCompact: vm.canCompactConversation,
                             isCompacting: vm.isCompacting,
                             onCompact: () => unawaited(vm.compactConversation()),
+                            deviceTempC: vm.memory?.batteryTempC ?? vm.memory?.cpuDieTempC,
+                            thermalStatus: vm.memory?.thermalStatus ?? 0,
                           ),
                         ),
                     ],
@@ -3216,12 +3372,12 @@ class _ComposerCircleIcon extends StatelessWidget {
         semanticLabel: tooltip,
         onTap: onTap,
         child: SizedBox(
-          width: 44,
+          width: 34,
           height: 44,
           child: Center(
             child: Container(
-              width: 36,
-              height: 36,
+              width: 30,
+              height: 30,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: qc.surfaceMuted,
@@ -3232,7 +3388,7 @@ class _ComposerCircleIcon extends StatelessWidget {
               ),
               child: Icon(
                 icon,
-                size: 19.5,
+                size: 17.5,
                 color: Theme.of(context).colorScheme.onSurface,
               ),
             ),
@@ -3437,40 +3593,100 @@ class _SheetActionCard extends StatelessWidget {
   }
 }
 
-class _VisionStatusBadge extends StatelessWidget {
-  const _VisionStatusBadge({required this.status});
+class _SteerComposerToggle extends StatelessWidget {
+  const _SteerComposerToggle({
+    super.key,
+    required this.available,
+    required this.enabled,
+    required this.bakedAbliterated,
+    required this.toggling,
+    required this.downloading,
+    required this.onTap,
+    this.missingCompanion,
+  });
 
-  final VisionAvailability status;
+  final bool available;
+  final bool enabled;
+  final bool bakedAbliterated;
+  final bool toggling;
+  final bool downloading;
+  final BundleCompanionFile? missingCompanion;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final qc = Theme.of(context).extension<QuantaColors>()!;
-    final (icon, color, tip) = switch (status) {
-      VisionAvailability.active => (
-        Icons.visibility_rounded,
-        qc.ok,
-        context.tr('Vision active', 'Vision active'),
-      ),
-      VisionAvailability.availableOff => (
-        Icons.visibility_off_rounded,
-        qc.mutedText,
-        context.tr('Vision available (off)', 'Vision disponible (désactivée)'),
-      ),
-      VisionAvailability.unavailable => (
-        Icons.hide_image_outlined,
-        qc.mutedText.withValues(alpha: 0.45),
-        context.tr('Vision unavailable', 'Vision indisponible'),
-      ),
-    };
+    final scheme = Theme.of(context).colorScheme;
+    final isActive = bakedAbliterated || enabled;
+    final icon = (toggling || downloading)
+        ? Icons.downloading_rounded
+        : isActive
+        ? Icons.lock_open_rounded
+        : Icons.lock_outline_rounded;
+    final accent = isActive
+        ? qc.ok
+        : downloading
+        ? scheme.primary
+        : qc.mutedText;
+    final tooltip = bakedAbliterated
+        ? context.tr(
+            'Uncensored model active natively',
+            'Modèle non censuré actif nativement',
+          )
+        : downloading
+        ? context.tr(
+            'Enabling Uncensored mode…',
+            'Activation du mode non censuré…',
+          )
+        : isActive
+        ? context.tr(
+            'Uncensored ON: tap to return to standard mode',
+            'Non censuré ON : appuyer pour revenir au mode standard',
+          )
+        : context.tr(
+            'Standard mode: tap to enable Uncensored mode',
+            'Mode standard : appuyer pour activer le mode non censuré',
+          );
+
     return Tooltip(
-      message: tip,
-      child: Icon(icon, size: 13.5, color: color),
+      message: tooltip,
+      child: QuantaPressScale(
+        semanticLabel: tooltip,
+        semanticSelected: isActive,
+        semanticToggled: isActive,
+        onTap: onTap,
+        child: SizedBox(
+          width: 30,
+          height: 44,
+          child: Center(
+            child: AnimatedContainer(
+              duration: QuantaMotion.micro,
+              curve: QuantaMotion.snappy,
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: isActive
+                    ? qc.ok.withValues(alpha: 0.16)
+                    : Colors.transparent,
+                border: Border.all(
+                  color: isActive
+                      ? qc.ok.withValues(alpha: 0.72)
+                      : qc.border,
+                ),
+              ),
+              child: Icon(icon, size: 15, color: accent),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
 
 class _VisionComposerToggle extends StatelessWidget {
   const _VisionComposerToggle({
+    super.key,
     required this.status,
     required this.onTap,
     this.missingCompanion,
@@ -3519,12 +3735,12 @@ class _VisionComposerToggle extends StatelessWidget {
           )
         : switch (status) {
             VisionAvailability.active => context.tr(
-              'Vision active — tap to turn off',
-              'Vision active — appuyer pour désactiver',
+              'Vision active · tap to turn off',
+              'Vision active · appuyer pour désactiver',
             ),
             VisionAvailability.availableOff => context.tr(
-              'Vision paused — tap to enable',
-              'Vision en pause — appuyer pour activer',
+              'Vision paused · tap to enable',
+              'Vision en pause · appuyer pour activer',
             ),
             VisionAvailability.unavailable => context.tr(
               'Vision unavailable (no mmproj projector)',
@@ -3539,51 +3755,32 @@ class _VisionComposerToggle extends StatelessWidget {
         semanticToggled: isActive,
         onTap: onTap,
         child: SizedBox(
+          width: 30,
           height: 44,
           child: Center(
             child: AnimatedContainer(
               duration: QuantaMotion.micro,
               curve: QuantaMotion.snappy,
-              height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 7.5),
+              width: 28,
+              height: 28,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(99),
+                shape: BoxShape.circle,
                 color: isActive
-                    ? qc.ok.withValues(alpha: 0.14)
+                    ? qc.ok.withValues(alpha: 0.16)
                     : isInstallable
-                    ? scheme.primary.withValues(alpha: 0.08)
+                    ? scheme.primary.withValues(alpha: 0.10)
                     : Colors.transparent,
                 border: Border.all(
                   color: isActive
-                      ? qc.ok.withValues(alpha: 0.65)
+                      ? qc.ok.withValues(alpha: 0.72)
                       : isInstallable
-                      ? scheme.primary.withValues(alpha: 0.45)
+                      ? scheme.primary.withValues(alpha: 0.50)
                       : isUnavailable
                       ? qc.border.withValues(alpha: 0.55)
                       : qc.border,
                 ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(icon, size: 14, color: accent),
-                  const SizedBox(width: 3.5),
-                  Text(
-                    'Vision',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: isActive
-                          ? qc.ok
-                          : (downloading || isInstallable)
-                          ? scheme.primary
-                          : isUnavailable
-                          ? qc.mutedText.withValues(alpha: 0.55)
-                          : scheme.onSurface.withValues(alpha: 0.78),
-                    ),
-                  ),
-                ],
-              ),
+              child: Icon(icon, size: 15, color: accent),
             ),
           ),
         ),
@@ -3610,49 +3807,36 @@ class _ComposerToggle extends StatelessWidget {
   Widget build(BuildContext context) {
     final qc = Theme.of(context).extension<QuantaColors>()!;
     final primary = Theme.of(context).colorScheme.primary;
-    return QuantaPressScale(
-      semanticLabel: label,
-      semanticSelected: active,
-      semanticToggled: active,
-      onTap: onTap,
-      child: SizedBox(
-        height: 44,
-        child: Center(
-          child: AnimatedContainer(
-            duration: QuantaMotion.micro,
-            curve: QuantaMotion.snappy,
-            height: 34,
-            padding: const EdgeInsets.symmetric(horizontal: 5.5),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(99),
-              color:
-                  active ? primary.withValues(alpha: 0.14) : Colors.transparent,
-              border: Border.all(
-                color: active ? primary.withValues(alpha: 0.65) : qc.border,
+    return Tooltip(
+      message: label,
+      child: QuantaPressScale(
+        semanticLabel: label,
+        semanticSelected: active,
+        semanticToggled: active,
+        onTap: onTap,
+        child: SizedBox(
+          width: 30,
+          height: 44,
+          child: Center(
+            child: AnimatedContainer(
+              duration: QuantaMotion.micro,
+              curve: QuantaMotion.snappy,
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: active
+                    ? primary.withValues(alpha: 0.16)
+                    : Colors.transparent,
+                border: Border.all(
+                  color: active ? primary.withValues(alpha: 0.72) : qc.border,
+                ),
               ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  icon,
-                  size: 13.5,
-                  color: active ? primary : qc.mutedText,
-                ),
-                const SizedBox(width: 3),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: active
-                        ? primary
-                        : Theme.of(context).colorScheme.onSurface.withValues(
-                            alpha: 0.78,
-                          ),
-                  ),
-                ),
-              ],
+              child: Icon(
+                icon,
+                size: 15,
+                color: active ? primary : qc.mutedText,
+              ),
             ),
           ),
         ),
@@ -3683,21 +3867,21 @@ class _SendCircleButton extends StatelessWidget {
         semanticLabel: tooltip,
         onTap: enabled ? onTap : null,
         child: SizedBox(
-          width: 44,
+          width: 38,
           height: 44,
           child: Center(
             child: AnimatedContainer(
               duration: QuantaMotion.micro,
               curve: QuantaMotion.snappy,
-              width: 38,
-              height: 38,
+              width: 36,
+              height: 36,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: enabled ? scheme.primary : qc.surfaceMuted,
               ),
               child: Icon(
                 Icons.arrow_upward_rounded,
-                size: 20,
+                size: 19,
                 color: enabled
                     ? scheme.onPrimary
                     : qc.mutedText.withValues(alpha: 0.55),
@@ -3717,6 +3901,7 @@ class _EmptyWelcome extends StatelessWidget {
     required this.onInstallBestModel,
     required this.onLoadModel,
     this.onChooseModel,
+    this.onOpenVoiceCall,
   });
 
   final ChatViewModel viewModel;
@@ -3724,6 +3909,7 @@ class _EmptyWelcome extends StatelessWidget {
   final ValueChanged<CatalogModel> onInstallBestModel;
   final ValueChanged<LocalModel> onLoadModel;
   final VoidCallback? onChooseModel;
+  final VoidCallback? onOpenVoiceCall;
 
   List<({IconData icon, String title, String sub, String prompt})> _starters(
     BuildContext context,
@@ -3891,8 +4077,8 @@ class _EmptyWelcome extends StatelessWidget {
                               'Chargez un modèle installé pour discuter hors-ligne.',
                             )
                           : context.tr(
-                              'Install a private on-device AI model — runs 100% offline.',
-                              'Installez un modèle IA privé sur votre appareil — 100 % hors-ligne.',
+                              'Install a private on-device AI model · runs 100% offline.',
+                              'Installez un modèle IA privé sur votre appareil · 100 % hors-ligne.',
                             ),
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 13.5, color: qc.mutedText),
@@ -4141,6 +4327,90 @@ class _EmptyWelcome extends StatelessWidget {
                     ),
                   ),
                 ),
+              if (onChooseModel == null && onOpenVoiceCall != null) ...[
+                QuantaEntrance(
+                  delay: const Duration(milliseconds: 115),
+                  offsetY: 10,
+                  child: QuantaPressScale(
+                    key: const Key('welcome_voice_call_chip'),
+                    haptic: true,
+                    semanticLabel: context.tr(
+                      'Start Tarkh Voice live 3D call',
+                      'Démarrer un appel vocal 3D Tarkh Voice',
+                    ),
+                    onTap: onOpenVoiceCall!,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        color: qc.surfaceElevated,
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: primary.withValues(alpha: isDark ? 0.42 : 0.28),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: primary.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Icon(
+                              Icons.graphic_eq_rounded,
+                              size: 18,
+                              color: primary,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  context.tr(
+                                    'Tarkh Voice · Live 3D',
+                                    'Tarkh Voice · Direct 3D',
+                                  ),
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: -0.15,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  context.tr(
+                                    'Hands-free voice & Vision · Saved in chat',
+                                    'Voix mains libres & Vision · Sauvegardé dans le chat',
+                                  ),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: qc.mutedText,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Icons.arrow_forward_ios_rounded,
+                            size: 13,
+                            color: primary.withValues(alpha: 0.78),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               if (onChooseModel == null)
                 for (var i = 0; i < starters.length; i++) ...[
                   if (i > 0) const SizedBox(height: 8),
@@ -4228,6 +4498,8 @@ class _MessageTile extends StatelessWidget {
     this.prefillProgress,
     this.isSearchingWeb = false,
     this.webSearchStatus,
+    this.isSpeaking = false,
+    this.onToggleSpeak,
     this.onContinue,
     this.onRegenerate,
     this.onEditUser,
@@ -4243,6 +4515,8 @@ class _MessageTile extends StatelessWidget {
   final ({int processed, int total})? prefillProgress;
   final bool isSearchingWeb;
   final String? webSearchStatus;
+  final bool isSpeaking;
+  final VoidCallback? onToggleSpeak;
   final VoidCallback? onContinue;
   final VoidCallback? onRegenerate;
   final VoidCallback? onEditUser;
@@ -4752,7 +5026,9 @@ class _MessageTile extends StatelessWidget {
           )
         else if (message.text.isNotEmpty) ...[
           QuantaMarkdownView(
-            text: message.text,
+            text: message.webSources.isNotEmpty
+                ? stripTrailingWebSourcesBlock(message.text)
+                : message.text,
             isStreaming: message.isStreaming,
             onExportCode: onExportCode,
             onOpenUrl: onOpenUrl,
@@ -4769,6 +5045,16 @@ class _MessageTile extends StatelessWidget {
           ),
           if (message.webSources.isNotEmpty) ...[
             const SizedBox(height: 10),
+            Text(
+              context.tr('Sources', 'Sources'),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.2,
+                color: qc.mutedText,
+              ),
+            ),
+            const SizedBox(height: 6),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
@@ -4955,6 +5241,50 @@ class _MessageTile extends StatelessWidget {
               ),
             ),
           if (!message.isStreaming &&
+              message.finishReason == 'loop_guard' &&
+              !message.isError)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(top: 10, start: 2),
+              child: Container(
+                key: Key('loop_guard_badge_${message.id}'),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: qc.surfaceMuted,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: qc.border.withValues(alpha: 0.85),
+                    width: 0.8,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.shield_outlined,
+                      size: 13.5,
+                      color: qc.mutedText,
+                    ),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        context.tr(
+                          'Loop guard · Cleaned',
+                          'Antiboucle · Réponse nettoyée',
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: qc.mutedText,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (!message.isStreaming &&
               (message.stats != null ||
                   (!message.isError && message.text.isNotEmpty)))
             QuantaEntrance(
@@ -5024,6 +5354,18 @@ class _MessageTile extends StatelessWidget {
                       ),
                     if (!message.isError && message.text.isNotEmpty) ...[
                       _CopyMessageAction(text: message.text),
+                      if (onToggleSpeak != null)
+                        _MessageAction(
+                          key: Key('message_speak_action_${message.id}'),
+                          icon: isSpeaking
+                              ? Icons.stop_circle_outlined
+                              : Icons.volume_up_outlined,
+                          label: isSpeaking
+                              ? context.tr('Stop', 'Arrêter')
+                              : context.tr('Listen', 'Écouter'),
+                          accent: isSpeaking,
+                          onTap: onToggleSpeak!,
+                        ),
                       if (onExport != null)
                         _MessageAction(
                           icon: Icons.ios_share_rounded,
@@ -5774,12 +6116,12 @@ class _ChatThermalBanner extends StatelessWidget {
               child: Text(
                 isSevere
                     ? context.tr(
-                        'Phone is very warm — switch to Eco to cool down.',
-                        'Téléphone très chaud — passez en Éco pour refroidir.',
+                        'Phone is very warm: switch to Eco to cool down.',
+                        'Téléphone très chaud : passez en Éco pour refroidir.',
                       )
                     : context.tr(
-                        'Phone is warm — Eco mode keeps speeds steady.',
-                        'Téléphone chaud — le mode Éco stabilise la température.',
+                        'Phone is warm: Eco mode keeps speeds steady.',
+                        'Téléphone chaud : le mode Éco stabilise la température.',
                       ),
                 style: TextStyle(
                   fontSize: 12.5,
@@ -6167,6 +6509,8 @@ class _ContextUsageBar extends StatelessWidget {
     this.canCompact = false,
     this.isCompacting = false,
     this.onCompact,
+    this.deviceTempC,
+    this.thermalStatus = 0,
   });
 
   final int usedTokens;
@@ -6176,6 +6520,8 @@ class _ContextUsageBar extends StatelessWidget {
   final bool canCompact;
   final bool isCompacting;
   final VoidCallback? onCompact;
+  final double? deviceTempC;
+  final int thermalStatus;
 
   @override
   Widget build(BuildContext context) {
@@ -6300,6 +6646,47 @@ class _ContextUsageBar extends StatelessWidget {
                 ),
               ),
             ],
+            if (deviceTempC != null || thermalStatus >= 1) ...[
+              const SizedBox(width: 6),
+              Builder(
+                builder: (_) {
+                  final isHot = (deviceTempC != null && deviceTempC! >= 40.5) ||
+                      thermalStatus >= 3;
+                  final isWarm = (deviceTempC != null && deviceTempC! >= 37.5) ||
+                      thermalStatus >= 2;
+                  final tempColor = isHot
+                      ? scheme.error
+                      : (isWarm ? qc.warn : qc.mutedText);
+                  final tempText = deviceTempC != null
+                      ? '${deviceTempC!.round()}°C'
+                      : (thermalStatus >= 3
+                          ? context.tr('Hot', 'Chaud')
+                          : context.tr('Warm', 'Tiède'));
+                  return Row(
+                    key: const Key('chat_live_temp_badge'),
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.thermostat_rounded,
+                        size: 12.5,
+                        color: tempColor,
+                      ),
+                      Text(
+                        tempText,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          fontWeight:
+                              (isHot || isWarm) ? FontWeight.w700 : FontWeight.w500,
+                          color: tempColor,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
           ],
         ),
       ),
@@ -6420,318 +6807,6 @@ class _InlineDownloadProgressBox extends StatelessWidget {
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _QuickModelSwitcherSheet extends StatelessWidget {
-  const _QuickModelSwitcherSheet({
-    required this.viewModel,
-    required this.onOpenFullHub,
-  });
-
-  final ChatViewModel viewModel;
-  final VoidCallback onOpenFullHub;
-
-  @override
-  Widget build(BuildContext context) {
-    final qc = Theme.of(context).extension<QuantaColors>()!;
-    final scheme = Theme.of(context).colorScheme;
-    final lang = context.appLanguage;
-
-    return SafeArea(
-      top: false,
-      child: ListenableBuilder(
-        listenable: viewModel,
-        builder: (context, _) {
-          final isEmbedded = viewModel.settings.useEmbedded;
-          final localModels = viewModel.modelsSortedByLastUsed;
-          final remoteModels = viewModel.remoteModels;
-          final activeLocalId = viewModel.localModel?.id;
-          final isConnected =
-              viewModel.connectionState == EngineConnectionState.connected;
-
-          return Padding(
-            key: const Key('quick_model_switcher_sheet'),
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                QuantaSheetHeader(
-                  title: context.tr('Switch model', 'Changer de modèle'),
-                  subtitle: isEmbedded
-                      ? context.tr(
-                          'Sorted by recently used · Context ${viewModel.activeContextLabel}',
-                          'Triés par usage récent · Contexte ${viewModel.activeContextLabel}',
-                        )
-                      : context.tr(
-                          'Remote server models · Context ${viewModel.activeContextLabel}',
-                          'Modèles du serveur distant · Contexte ${viewModel.activeContextLabel}',
-                        ),
-                  closeTooltip: context.tr('Close', 'Fermer'),
-                ),
-                const SizedBox(height: 10),
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (isEmbedded)
-                          for (final model in localModels) ...[
-                            _QuickModelRow(
-                              key: Key('quick_model_row_${model.id}'),
-                              model: model,
-                              active:
-                                  activeLocalId == model.id &&
-                                  (isConnected || viewModel.isLoading),
-                              recentlyUsed:
-                                  (viewModel.modelLastUsedMs[model.id] ?? 0) >
-                                  0,
-                              lang: lang,
-                              onTap: () {
-                                Navigator.pop(context);
-                                if (activeLocalId != model.id || !isConnected) {
-                                  unawaited(viewModel.loadModel(model));
-                                }
-                              },
-                            ),
-                            const SizedBox(height: 8),
-                          ]
-                        else
-                          for (final remote in remoteModels) ...[
-                            Material(
-                              color: qc.surfaceElevated,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(14),
-                                side: BorderSide(
-                                  color: viewModel.settings.model == remote.id
-                                      ? qc.ok
-                                      : qc.border,
-                                ),
-                              ),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(14),
-                                onTap: () {
-                                  Navigator.pop(context);
-                                  viewModel.updateSettings(
-                                    viewModel.settings.copyWith(
-                                      model: remote.id,
-                                    ),
-                                  );
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 12,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Icon(
-                                        Icons.dns_outlined,
-                                        size: 18,
-                                        color:
-                                            viewModel.settings.model ==
-                                                remote.id
-                                            ? qc.ok
-                                            : qc.mutedText,
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        child: Text(
-                                          remote.id,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 13.5,
-                                          ),
-                                        ),
-                                      ),
-                                      if (viewModel.settings.model == remote.id)
-                                        Icon(
-                                          Icons.check_rounded,
-                                          size: 18,
-                                          color: qc.ok,
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                          ],
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        key: const Key('quick_switcher_open_hub_btn'),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size.fromHeight(44),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        onPressed: () {
-                          Navigator.pop(context);
-                          onOpenFullHub();
-                        },
-                        icon: const Icon(Icons.tune_rounded, size: 17),
-                        label: Text(
-                          context.tr(
-                            'Manage models & library',
-                            'Gérer les modèles et la bibliothèque',
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                    if (isEmbedded && (isConnected || viewModel.isLoading)) ...[
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          minimumSize: const Size(44, 44),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                        onPressed: () async {
-                          final confirmed = await confirmStopServerDialog(
-                            context,
-                            viewModel,
-                          );
-                          if (!confirmed) return;
-                          if (context.mounted) Navigator.pop(context);
-                          unawaited(viewModel.unloadModel());
-                        },
-                        child: Text(
-                          context.tr('Unload', 'Décharger'),
-                          style: TextStyle(color: scheme.error),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _QuickModelRow extends StatelessWidget {
-  const _QuickModelRow({
-    super.key,
-    required this.model,
-    required this.active,
-    required this.recentlyUsed,
-    required this.lang,
-    required this.onTap,
-  });
-
-  final LocalModel model;
-  final bool active;
-  final bool recentlyUsed;
-  final AppLanguage lang;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final qc = Theme.of(context).extension<QuantaColors>()!;
-    final scheme = Theme.of(context).colorScheme;
-    final tier = model.tier();
-
-    return ModelTierCardShell(
-      tier: tier,
-      isHighlighted: active,
-      highlightColor: qc.ok.withValues(alpha: 0.65),
-      borderRadius: 14,
-      child: InkWell(
-        onTap: onTap,
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 56),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          child: Row(
-            children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: active ? qc.ok : qc.border,
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      model.displayName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Wrap(
-                      spacing: 5,
-                      runSpacing: 3,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        ...buildModelTierBadgePills(
-                          context,
-                          tier: tier,
-                          formatExtension: model.formatExtension,
-                        ),
-                        Text(
-                          model.sizeLabel(lang),
-                          style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 12,
-                            color: qc.mutedText,
-                          ),
-                        ),
-                        if (recentlyUsed && !active)
-                          Text(
-                            context.tr('· Recent', '· Récent'),
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: qc.mutedText,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (active)
-                Icon(Icons.check_circle_rounded, size: 20, color: qc.ok)
-              else
-                Icon(
-                  Icons.play_arrow_rounded,
-                  size: 20,
-                  color: qc.mutedText,
-                ),
-            ],
-          ),
-        ),
       ),
     );
   }

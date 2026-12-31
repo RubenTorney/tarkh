@@ -12,6 +12,9 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate {
     private let peerBridge = TarkhPeerBridge()
+    private var voiceInput: TarkhVoiceInput?
+    private var voiceOutput: TarkhVoiceOutput?
+    private var liveCamera: TarkhLiveCamera?
 
     /// Strictly anonymous hardware identifier from `utsname.machine` (e.g. `"iPhone16,2"`).
     /// NEVER reads `UIDevice.current.name` (user-assigned device names are private PII).
@@ -101,9 +104,17 @@ import UIKit
         GeneratedPluginRegistrant.register(with: self)
 
         if let controller = window?.rootViewController as? FlutterViewController {
+            let messenger = controller.binaryMessenger
+            self.voiceInput = TarkhVoiceInput(messenger: messenger)
+            self.voiceOutput = TarkhVoiceOutput(messenger: messenger)
+            self.liveCamera = TarkhLiveCamera(
+                messenger: messenger,
+                textureRegistry: self.registrar(forPlugin: "TarkhLiveCamera")?.textures()
+            )
+
             let channel = FlutterMethodChannel(
                 name: "dev.quanta/native_engine",
-                binaryMessenger: controller.binaryMessenger
+                binaryMessenger: messenger
             )
             channel.setMethodCallHandler { [weak self] call, result in
                 guard let self else {

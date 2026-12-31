@@ -247,7 +247,8 @@ public:
         return ok;
     }
 
-    bool load(const std::string & path, MiniCpm5Engine & engine, ThreadPool & pool, bool use_q4 = false) {
+    template <typename EngineT>
+    bool load(const std::string & path, EngineT & engine, ThreadPool & pool, bool use_q4 = false) {
         unload();
         pool_ = &pool;
         use_q4_ = use_q4;
@@ -286,8 +287,16 @@ public:
         rms_eps_   = gguf_.get_f32("dflash.attention.layer_norm_rms_epsilon", 1e-6f);
         block_size_ = static_cast<int>(gguf_.get_u32("dflash.block_size", 7));
         mask_token_id_ = static_cast<int32_t>(gguf_.get_u32("tokenizer.ggml.mask_token_id", 5));
-        max_ctx_   = engine.config().max_ctx;
-        vocab_size_ = engine.config().vocab_size;
+        if constexpr (requires { engine.max_ctx(); }) {
+            max_ctx_ = engine.max_ctx();
+        } else {
+            max_ctx_ = engine.config().max_ctx;
+        }
+        if constexpr (requires { engine.config().n_vocab; }) {
+            vocab_size_ = engine.config().n_vocab;
+        } else {
+            vocab_size_ = engine.config().vocab_size;
+        }
 
         target_layers_.clear();
         if (const auto * kv = gguf_.get_kv("dflash.target_layers")) {
@@ -420,7 +429,8 @@ public:
     }
 
     // Build a Draft-Only Hot-Vocab Q4_0 LM head + Q8_0 Markov subset (target verify stays 100% exact full-vocab!).
-    bool set_hot_shortlist(const std::vector<int32_t> & shortlist, MiniCpm5Engine & engine) {
+    template <typename EngineT>
+    bool set_hot_shortlist(const std::vector<int32_t> & shortlist, EngineT & engine) {
         if (!loaded_ || shortlist.empty() || !pool_) return false;
         std::vector<uint8_t> seen(static_cast<size_t>(vocab_size_), 0u);
         std::vector<int32_t> ids;
@@ -474,6 +484,10 @@ public:
                             markov_w2_.q8.data() + static_cast<size_t>(v) * nb_r,
                             static_cast<size_t>(nb_r) * sizeof(BlockQ8_0));
             }
+            // Free full-vocab Q8_0 markov_w2_ (~64 MiB for 248K vocab!) once hot_markov_w2_ (~6.4 MiB) is extracted!
+            markov_w2_.q8.clear();
+            markov_w2_.q8.shrink_to_fit();
+            markov_w2_.mode = DsparkMat::Mode::None;
         }
         hot_ids_ = std::move(ids);
         for (int i = 0; i < 4; ++i) hot_chunk_logits_[i].resize(static_cast<size_t>(S));
@@ -484,6 +498,7 @@ public:
     bool loaded() const { return loaded_; }
     bool has_hot_head() const { return has_hot_head_; }
     int hot_vocab_size() const { return has_hot_head_ ? static_cast<int>(hot_ids_.size()) : 0; }
+    int num_layers() const { return n_layer_; }
     int block_size() const { return block_size_; }
     int kv_len() const { return kv_len_; }
     int kv_sink() const { return kKvSink; }
@@ -590,8 +605,7 @@ public:
             }
             for (int l = 0; l < n_layer_; ++l) {
                 const auto & ly = layers_[l];
-                run_mat_batch(ly.wk, B, bxn_.data(), H, bk_.data(), kv_dim);
-                run_mat_batch(ly.wv, B, bxn_.data(), H, bv_.data(), kv_dim);
+                run_mat_batch_2(ly.wk, bk_.data(), kv_dim, ly.wv, bv_.data(), kv_dim, B, bxn_.data(), H);
                 uint16_t * kc = k_cache_[l].data();
                 uint16_t * vc = v_cache_[l].data();
                 for (int t = 0; t < B; ++t) {
@@ -623,7 +637,8 @@ public:
 
     // Draft up to max_drafts (<= block_size_=7) tokens starting after anchor_tok at position pos_start.
     // Exact DSpark protocol: non-causal block diffusion on [anchor, mask, ...] + Markov bigram + confidence early-stop!
-    void draft(int32_t anchor_tok, int pos_start, MiniCpm5Engine & engine,
+    template <typename EngineT>
+    void draft(int32_t anchor_tok, int pos_start, EngineT & engine,
                int max_drafts, float p_min, std::vector<int32_t> & out_drafts) {
         out_drafts.clear();
         if (!loaded_ || pos_start <= 0 || pos_start >= max_ctx_ - 1) return;
@@ -686,9 +701,10 @@ public:
                 rms_norm_f32(bx_.data() + static_cast<size_t>(t) * H, ly.attn_norm.data(),
                              bxn_.data() + static_cast<size_t>(t) * H, H, rms_eps_);
             }
-            run_mat_batch(ly.wq, B, bxn_.data(), H, bq_.data(), q_dim);
-            run_mat_batch(ly.wk, B, bxn_.data(), H, bk_.data(), kv_dim);
-            run_mat_batch(ly.wv, B, bxn_.data(), H, bv_.data(), kv_dim);
+            run_mat_batch_3(ly.wq, bq_.data(), q_dim,
+                            ly.wk, bk_.data(), kv_dim,
+                            ly.wv, bv_.data(), kv_dim,
+                            B, bxn_.data(), H);
 
             for (int t = 0; t < B; ++t) {
                 float * qt = bq_.data() + static_cast<size_t>(t) * q_dim;
@@ -763,12 +779,12 @@ public:
                 rms_norm_f32(bx_.data() + static_cast<size_t>(t) * H, ly.ffn_norm.data(),
                              bxn_.data() + static_cast<size_t>(t) * H, H, rms_eps_);
             }
-            run_mat_batch(ly.ffn_gate, B, bxn_.data(), H, bg_.data(), n_ff_);
-            run_mat_batch(ly.ffn_up,   B, bxn_.data(), H, bu_.data(), n_ff_);
-            for (int i = 0; i < B * n_ff_; ++i) {
-                const float g = bg_[i];
-                bg_[i] = (g / (1.0f + std::exp(-g))) * bu_[i];
-            }
+            run_mat_batch_2(ly.ffn_gate, bg_.data(), n_ff_,
+                            ly.ffn_up,   bu_.data(), n_ff_,
+                            B, bxn_.data(), H);
+            pool_->parallel_steal(B * n_ff_, 2048, [&](int i0, int i1) {
+                dspark_silu_mul(bg_.data() + i0, bu_.data() + i0, i1 - i0);
+            });
             run_mat_batch(ly.ffn_down, B, bg_.data(), n_ff_, bout_.data(), H);
             add_inplace(bx_.data(), bout_.data(), B * H);
         }
@@ -808,9 +824,48 @@ public:
                     pre_p[j] = pred;
                     out_p[j] = hot_chunk_logits_[j].data();
                 }
+                const int nb_h = H / 32;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+                const int np_h = (cn + 1) / 2;
+                if (pair_buf_.size() < static_cast<size_t>(np_h) * static_cast<size_t>(nb_h)) {
+                    pair_buf_.resize(static_cast<size_t>(np_h) * static_cast<size_t>(nb_h));
+                }
+                const PreQ8_0_32_Pair * pptr_h[2] = {};
+                if (cn >= 2) {
+                    for (int k = 0; k < np_h; ++k) {
+                        PreQ8_0_32_Pair * dp = pair_buf_.data() + static_cast<size_t>(k) * nb_h;
+                        const int p0 = 2 * k;
+                        const int p1 = (p0 + 1 < cn) ? (p0 + 1) : p0;
+                        pack_pre32_pair_i8mm(nb_h, pre_p[p0], pre_p[p1], dp);
+                        pptr_h[k] = dp;
+                    }
+                }
+                pool_->parallel_steal(S, 64, [&](int r0, int r1) {
+                    if (cn >= 2) {
+                        matvec_packed_q4_0_pre_batch_pairs(hot_lm_head_, r0, r1, pre_p, pptr_h, cn, out_p);
+                    } else {
+                        matvec_packed_q4_0_pre(hot_lm_head_, r0, r1, pre_p[0], out_p[0]);
+                    }
+                });
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+                if (cn >= 2) {
+                    if (blk_buf_.size() < static_cast<size_t>(nb_h) * static_cast<size_t>(cn)) {
+                        blk_buf_.resize(static_cast<size_t>(nb_h) * static_cast<size_t>(cn));
+                    }
+                    pack_pre32_blk_dotprod(nb_h, pre_p, cn, blk_buf_.data());
+                }
+                pool_->parallel_steal(S, 64, [&](int r0, int r1) {
+                    if (cn >= 2) {
+                        matvec_packed_q4_0_pre_batch_blk(hot_lm_head_, r0, r1, pre_p, blk_buf_.data(), cn, out_p);
+                    } else {
+                        matvec_packed_q4_0_pre(hot_lm_head_, r0, r1, pre_p[0], out_p[0]);
+                    }
+                });
+#else
                 pool_->parallel_steal(S, 64, [&](int r0, int r1) {
                     matvec_packed_q4_0_pre_batch(hot_lm_head_, r0, r1, pre_p, cn, out_p);
                 });
+#endif
                 for (int j = 0; j < cn; ++j) {
                     const int pos_i = c0 + j;
                     const float * hi = bxn_.data() + static_cast<size_t>(pos_i) * H;
@@ -854,7 +909,11 @@ public:
                     h_ptrs[j] = bxn_.data() + static_cast<size_t>(c0 + j) * H;
                     out_ptrs[j] = chunk_logits_[j].data();
                 }
-                engine.compute_lm_head_batch_pub(h_ptrs, cn, out_ptrs);
+                if constexpr (requires { engine.compute_lm_head_batch_pub(h_ptrs, cn, out_ptrs); }) {
+                    engine.compute_lm_head_batch_pub(h_ptrs, cn, out_ptrs);
+                } else {
+                    for (int j = 0; j < cn; ++j) std::fill(chunk_logits_[j].begin(), chunk_logits_[j].end(), 0.0f);
+                }
 
                 for (int j = 0; j < cn; ++j) {
                     const int pos_i = c0 + j;
@@ -869,7 +928,14 @@ public:
                         out_drafts.push_back(tok);
                         prev = tok;
                     } else {
-                        const int32_t tok = MiniCpm5Engine::argmax_vec(chunk_logits_[j]);
+                        int32_t tok = 0;
+                        float bv = chunk_logits_[j][0];
+                        for (int v = 1; v < vocab_size_; ++v) {
+                            if (chunk_logits_[j][static_cast<size_t>(v)] > bv) {
+                                bv = chunk_logits_[j][static_cast<size_t>(v)];
+                                tok = v;
+                            }
+                        }
                         out_drafts.push_back(tok);
                         prev = tok;
                     }
@@ -953,27 +1019,84 @@ private:
     std::vector<float> bx_, bxn_, bout_, bq_, bk_, bv_, baout_, bg_, bu_;
     std::vector<BlockQ8_0> q8_buf_;
     std::vector<PreQ8_0_32> pre_buf_;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+    std::vector<PreQ8_0_32_Pair> pair_buf_;
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+    std::vector<PreQ8_0_32> blk_buf_;
+#endif
     std::vector<BlockQ8_K> q8k_buf_;
     std::vector<float> chunk_logits_[4];
     std::vector<BlockQ8_0> w1_q8_;
     std::vector<float> w1_vec_;
 
-    void run_mat_batch(const DsparkMat & m, int B, const float * x_b, int in_dim, float * y_b, int out_dim) {
+    static inline void dspark_silu_mul(float * __restrict g, const float * __restrict u, int n) noexcept {
+        int i = 0;
+#if defined(__aarch64__)
+        const float32x4_t vlo = vdupq_n_f32(-87.0f), vhi = vdupq_n_f32(87.0f);
+        const float32x4_t inv_ln2 = vdupq_n_f32(1.4426950408889634f);
+        const float32x4_t ln2_hi  = vdupq_n_f32(0.693359375f);
+        const float32x4_t ln2_lo  = vdupq_n_f32(-2.12194440e-4f);
+        const float32x4_t vone    = vdupq_n_f32(1.0f);
+        for (; i + 3 < n; i += 4) {
+            const float32x4_t gv = vld1q_f32(g + i);
+            const float32x4_t uv = vld1q_f32(u + i);
+            const float32x4_t x  = vminq_f32(vmaxq_f32(vnegq_f32(gv), vlo), vhi);
+            const float32x4_t fx = vrndnq_f32(vmulq_f32(x, inv_ln2));
+            const float32x4_t r  = vfmsq_f32(vfmsq_f32(x, fx, ln2_hi), fx, ln2_lo);
+            float32x4_t p = vdupq_n_f32(1.9875691500e-4f);
+            p = vfmaq_f32(vdupq_n_f32(1.3981999507e-3f), p, r);
+            p = vfmaq_f32(vdupq_n_f32(8.3334519073e-3f), p, r);
+            p = vfmaq_f32(vdupq_n_f32(4.1665795894e-2f), p, r);
+            p = vfmaq_f32(vdupq_n_f32(1.6666665459e-1f), p, r);
+            p = vfmaq_f32(vdupq_n_f32(5.0000001201e-1f), p, r);
+            const float32x4_t y = vaddq_f32(vaddq_f32(vmulq_f32(p, vmulq_f32(r, r)), r), vone);
+            const int32x4_t pow2n = vshlq_n_s32(vaddq_s32(vcvtq_s32_f32(fx), vdupq_n_s32(127)), 23);
+            const float32x4_t ex = vmulq_f32(y, vreinterpretq_f32_s32(pow2n));
+            vst1q_f32(g + i, vmulq_f32(vdivq_f32(gv, vaddq_f32(vone, ex)), uv));
+        }
+#elif defined(__AVX2__) && defined(__FMA__)
+        const __m256 vlo = _mm256_set1_ps(-87.0f), vhi = _mm256_set1_ps(87.0f);
+        const __m256 inv_ln2 = _mm256_set1_ps(1.4426950408889634f);
+        const __m256 ln2_hi  = _mm256_set1_ps(0.693359375f);
+        const __m256 ln2_lo  = _mm256_set1_ps(-2.12194440e-4f);
+        const __m256 vone    = _mm256_set1_ps(1.0f);
+        const __m256 vneg0   = _mm256_set1_ps(-0.0f);
+        for (; i + 7 < n; i += 8) {
+            const __m256 gv = _mm256_loadu_ps(g + i);
+            const __m256 uv = _mm256_loadu_ps(u + i);
+            const __m256 x  = _mm256_min_ps(_mm256_max_ps(_mm256_xor_ps(gv, vneg0), vlo), vhi);
+            const __m256 fx = _mm256_round_ps(_mm256_mul_ps(x, inv_ln2), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+            const __m256 r  = _mm256_fnmadd_ps(fx, ln2_lo, _mm256_fnmadd_ps(fx, ln2_hi, x));
+            __m256 p = _mm256_set1_ps(1.9875691500e-4f);
+            p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.3981999507e-3f));
+            p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(8.3334519073e-3f));
+            p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(4.1665795894e-2f));
+            p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(1.6666665459e-1f));
+            p = _mm256_fmadd_ps(p, r, _mm256_set1_ps(5.0000001201e-1f));
+            const __m256 y  = _mm256_add_ps(_mm256_fmadd_ps(p, _mm256_mul_ps(r, r), r), vone);
+            const __m256i pow2n = _mm256_slli_epi32(_mm256_add_epi32(_mm256_cvtps_epi32(fx), _mm256_set1_epi32(127)), 23);
+            const __m256 ex = _mm256_mul_ps(y, _mm256_castsi256_ps(pow2n));
+            _mm256_storeu_ps(g + i, _mm256_mul_ps(_mm256_div_ps(gv, _mm256_add_ps(vone, ex)), uv));
+        }
+#endif
+        for (; i < n; ++i) {
+            const float gv = g[i];
+            g[i] = (gv / (1.0f + std::exp(-gv))) * u[i];
+        }
+    }
+
+    // Quantize B input vectors ONCE (and hoist ARM64 i8mm pair-packing / DOTPROD block-interleaving ONCE!)
+    void prep_batch_inputs(int B, const float * x_b, int in_dim, bool need_pre, bool need_q8k,
+                           const float * xf_p[16], const BlockQ8_0 * q8_p[16],
+                           const PreQ8_0_32 * pre_p[16], const BlockQ8_K * q8k_p[16]
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+                           , const PreQ8_0_32_Pair * pair_p[8]
+#endif
+                           ) {
         const size_t s8 = static_cast<size_t>(in_dim / 32 + 2);
         const size_t s8k = static_cast<size_t>(in_dim / 256 + 2);
-        const bool need_pre = (m.mode == DsparkMat::Mode::PackedQ4);
-        const bool need_q8k = (m.mode == DsparkMat::Mode::RawGguf && m.raw &&
-                               (m.raw->type == TensorType::Q4_K || m.raw->type == TensorType::Q5_K ||
-                                m.raw->type == TensorType::Q6_K || m.raw->type == TensorType::Q2_K ||
-                                m.raw->type == TensorType::Q3_K));
-        const float * xf_p[16];
-        const BlockQ8_0 * q8_p[16];
-        const PreQ8_0_32 * pre_p[16];
-        const BlockQ8_K * q8k_p[16];
-        float * y_p[16];
         for (int i = 0; i < B; ++i) {
-            xf_p[i]  = x_b + static_cast<size_t>(i) * in_dim;
-            y_p[i]   = y_b + static_cast<size_t>(i) * out_dim;
+            xf_p[i] = x_b + static_cast<size_t>(i) * in_dim;
             BlockQ8_0 * q8d = q8_buf_.data() + static_cast<size_t>(i) * s8;
             PreQ8_0_32 * pred = pre_buf_.data() + static_cast<size_t>(i) * s8;
             BlockQ8_K * q8kd = q8k_buf_.data() + static_cast<size_t>(i) * s8k;
@@ -987,10 +1110,189 @@ private:
             pre_p[i] = pred;
             q8k_p[i] = q8kd;
         }
-        m.mul_batch(*pool_, B, xf_p, q8_p, pre_p, q8k_p, y_p);
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+        if (need_pre && B >= 2) {
+            const int nb = in_dim / 32;
+            const int np = (B + 1) / 2;
+            if (pair_buf_.size() < static_cast<size_t>(np) * static_cast<size_t>(nb)) {
+                pair_buf_.resize(static_cast<size_t>(np) * static_cast<size_t>(nb));
+            }
+            for (int k = 0; k < np; ++k) {
+                PreQ8_0_32_Pair * dp = pair_buf_.data() + static_cast<size_t>(k) * nb;
+                const int p0 = 2 * k;
+                const int p1 = (p0 + 1 < B) ? (p0 + 1) : p0;
+                pack_pre32_pair_i8mm(nb, pre_p[p0], pre_p[p1], dp);
+                pair_p[k] = dp;
+            }
+        }
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+        if (need_pre && B >= 2 && B <= 8) {
+            const int nb = in_dim / 32;
+            if (blk_buf_.size() < static_cast<size_t>(nb) * static_cast<size_t>(B)) {
+                blk_buf_.resize(static_cast<size_t>(nb) * static_cast<size_t>(B));
+            }
+            pack_pre32_blk_dotprod(nb, pre_p, B, blk_buf_.data());
+        }
+#endif
     }
 
-    bool load_prepacked_q4(const std::string & path, MiniCpm5Engine & engine, ThreadPool & pool) {
+    inline void mul_mat_slice_prepared(const DsparkMat & m, int r0, int r1, int B,
+                                       const float * const * xf_p, const BlockQ8_0 * const * q8_p,
+                                       const PreQ8_0_32 * const * pre_p, const BlockQ8_K * const * q8k_p,
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+                                       const PreQ8_0_32_Pair * const * pair_p,
+#endif
+                                       float * const * y_p) const {
+        if (m.mode == DsparkMat::Mode::PackedQ4) {
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+            if (B >= 2) {
+                matvec_packed_q4_0_pre_batch_pairs(m.pq4, r0, r1, pre_p, pair_p, B, y_p);
+                return;
+            }
+#elif defined(__aarch64__) && defined(__ARM_FEATURE_DOTPROD)
+            if (B >= 2 && B <= 8) {
+                matvec_packed_q4_0_pre_batch_blk(m.pq4, r0, r1, pre_p, blk_buf_.data(), B, y_p);
+                return;
+            }
+#endif
+            matvec_packed_q4_0_pre_batch(m.pq4, r0, r1, pre_p, B, y_p);
+        } else if (m.mode == DsparkMat::Mode::Q8) {
+            const size_t rs = static_cast<size_t>(m.cols / 32) * sizeof(BlockQ8_0);
+            const uint8_t * base = reinterpret_cast<const uint8_t *>(m.q8.data());
+            matvec_rows_batch(TensorType::Q8_0, base, rs, m.cols, r0, r1, xf_p, q8_p, nullptr, B, y_p);
+        } else if (m.mode == DsparkMat::Mode::RawGguf && m.raw) {
+            matvec_rows_batch(m.raw->type, m.raw->data, m.raw->row_bytes(), m.cols, r0, r1, xf_p, q8_p, q8k_p, B, y_p);
+        }
+    }
+
+    void run_mat_batch(const DsparkMat & m, int B, const float * x_b, int in_dim, float * y_b, int out_dim) {
+        const bool need_pre = (m.mode == DsparkMat::Mode::PackedQ4);
+        const bool need_q8k = (m.mode == DsparkMat::Mode::RawGguf && m.raw &&
+                               (m.raw->type == TensorType::Q4_K || m.raw->type == TensorType::Q5_K ||
+                                m.raw->type == TensorType::Q6_K || m.raw->type == TensorType::Q2_K ||
+                                m.raw->type == TensorType::Q3_K));
+        const float * xf_p[16];
+        const BlockQ8_0 * q8_p[16];
+        const PreQ8_0_32 * pre_p[16];
+        const BlockQ8_K * q8k_p[16];
+        float * y_p[16];
+        for (int i = 0; i < B; ++i) y_p[i] = y_b + static_cast<size_t>(i) * out_dim;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+        const PreQ8_0_32_Pair * pair_p[8] = {};
+        prep_batch_inputs(B, x_b, in_dim, need_pre, need_q8k, xf_p, q8_p, pre_p, q8k_p, pair_p);
+        pool_->parallel_steal(m.rows, 64, [&](int r0, int r1) {
+            mul_mat_slice_prepared(m, r0, r1, B, xf_p, q8_p, pre_p, q8k_p, pair_p, y_p);
+        });
+#else
+        prep_batch_inputs(B, x_b, in_dim, need_pre, need_q8k, xf_p, q8_p, pre_p, q8k_p);
+        pool_->parallel_steal(m.rows, 64, [&](int r0, int r1) {
+            mul_mat_slice_prepared(m, r0, r1, B, xf_p, q8_p, pre_p, q8k_p, y_p);
+        });
+#endif
+    }
+
+    // Fused 2-matrix projection (Gate+Up / K+V): 1 activation quantize, 1 pair-pack, 1 threadpool barrier!
+    void run_mat_batch_2(const DsparkMat & m0, float * y0, int out0,
+                         const DsparkMat & m1, float * y1, int out1,
+                         int B, const float * x_b, int in_dim) {
+        if (m0.mode != m1.mode) {
+            run_mat_batch(m0, B, x_b, in_dim, y0, out0);
+            run_mat_batch(m1, B, x_b, in_dim, y1, out1);
+            return;
+        }
+        const bool need_pre = (m0.mode == DsparkMat::Mode::PackedQ4);
+        const bool need_q8k = (m0.mode == DsparkMat::Mode::RawGguf && m0.raw &&
+                               (m0.raw->type == TensorType::Q4_K || m0.raw->type == TensorType::Q5_K ||
+                                m0.raw->type == TensorType::Q6_K || m0.raw->type == TensorType::Q2_K ||
+                                m0.raw->type == TensorType::Q3_K));
+        const float * xf_p[16];
+        const BlockQ8_0 * q8_p[16];
+        const PreQ8_0_32 * pre_p[16];
+        const BlockQ8_K * q8k_p[16];
+        float * y0_p[16];
+        float * y1_p[16];
+        for (int i = 0; i < B; ++i) {
+            y0_p[i] = y0 + static_cast<size_t>(i) * out0;
+            y1_p[i] = y1 + static_cast<size_t>(i) * out1;
+        }
+        const int rtot = m0.rows + m1.rows;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+        const PreQ8_0_32_Pair * pair_p[8] = {};
+        prep_batch_inputs(B, x_b, in_dim, need_pre, need_q8k, xf_p, q8_p, pre_p, q8k_p, pair_p);
+        pool_->parallel_steal(rtot, 64, [&](int g0, int g1) {
+            const int lo0 = std::max(g0, 0), hi0 = std::min(g1, m0.rows);
+            if (lo0 < hi0) mul_mat_slice_prepared(m0, lo0, hi0, B, xf_p, q8_p, pre_p, q8k_p, pair_p, y0_p);
+            const int lo1 = std::max(g0, m0.rows) - m0.rows, hi1 = std::min(g1, rtot) - m0.rows;
+            if (lo1 < hi1) mul_mat_slice_prepared(m1, lo1, hi1, B, xf_p, q8_p, pre_p, q8k_p, pair_p, y1_p);
+        });
+#else
+        prep_batch_inputs(B, x_b, in_dim, need_pre, need_q8k, xf_p, q8_p, pre_p, q8k_p);
+        pool_->parallel_steal(rtot, 64, [&](int g0, int g1) {
+            const int lo0 = std::max(g0, 0), hi0 = std::min(g1, m0.rows);
+            if (lo0 < hi0) mul_mat_slice_prepared(m0, lo0, hi0, B, xf_p, q8_p, pre_p, q8k_p, y0_p);
+            const int lo1 = std::max(g0, m0.rows) - m0.rows, hi1 = std::min(g1, rtot) - m0.rows;
+            if (lo1 < hi1) mul_mat_slice_prepared(m1, lo1, hi1, B, xf_p, q8_p, pre_p, q8k_p, y1_p);
+        });
+#endif
+    }
+
+    // Fused 3-matrix projection (Q+K+V): 1 activation quantize, 1 pair-pack, 1 threadpool barrier!
+    void run_mat_batch_3(const DsparkMat & m0, float * y0, int out0,
+                         const DsparkMat & m1, float * y1, int out1,
+                         const DsparkMat & m2, float * y2, int out2,
+                         int B, const float * x_b, int in_dim) {
+        if (m0.mode != m1.mode || m0.mode != m2.mode) {
+            run_mat_batch(m0, B, x_b, in_dim, y0, out0);
+            run_mat_batch(m1, B, x_b, in_dim, y1, out1);
+            run_mat_batch(m2, B, x_b, in_dim, y2, out2);
+            return;
+        }
+        const bool need_pre = (m0.mode == DsparkMat::Mode::PackedQ4);
+        const bool need_q8k = (m0.mode == DsparkMat::Mode::RawGguf && m0.raw &&
+                               (m0.raw->type == TensorType::Q4_K || m0.raw->type == TensorType::Q5_K ||
+                                m0.raw->type == TensorType::Q6_K || m0.raw->type == TensorType::Q2_K ||
+                                m0.raw->type == TensorType::Q3_K));
+        const float * xf_p[16];
+        const BlockQ8_0 * q8_p[16];
+        const PreQ8_0_32 * pre_p[16];
+        const BlockQ8_K * q8k_p[16];
+        float * y0_p[16];
+        float * y1_p[16];
+        float * y2_p[16];
+        for (int i = 0; i < B; ++i) {
+            y0_p[i] = y0 + static_cast<size_t>(i) * out0;
+            y1_p[i] = y1 + static_cast<size_t>(i) * out1;
+            y2_p[i] = y2 + static_cast<size_t>(i) * out2;
+        }
+        const int b1 = m0.rows;
+        const int b2 = m0.rows + m1.rows;
+        const int rtot = b2 + m2.rows;
+#if defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+        const PreQ8_0_32_Pair * pair_p[8] = {};
+        prep_batch_inputs(B, x_b, in_dim, need_pre, need_q8k, xf_p, q8_p, pre_p, q8k_p, pair_p);
+        pool_->parallel_steal(rtot, 64, [&](int g0, int g1) {
+            const int lo0 = std::max(g0, 0), hi0 = std::min(g1, b1);
+            if (lo0 < hi0) mul_mat_slice_prepared(m0, lo0, hi0, B, xf_p, q8_p, pre_p, q8k_p, pair_p, y0_p);
+            const int lo1 = std::max(g0, b1) - b1, hi1 = std::min(g1, b2) - b1;
+            if (lo1 < hi1) mul_mat_slice_prepared(m1, lo1, hi1, B, xf_p, q8_p, pre_p, q8k_p, pair_p, y1_p);
+            const int lo2 = std::max(g0, b2) - b2, hi2 = std::min(g1, rtot) - b2;
+            if (lo2 < hi2) mul_mat_slice_prepared(m2, lo2, hi2, B, xf_p, q8_p, pre_p, q8k_p, pair_p, y2_p);
+        });
+#else
+        prep_batch_inputs(B, x_b, in_dim, need_pre, need_q8k, xf_p, q8_p, pre_p, q8k_p);
+        pool_->parallel_steal(rtot, 64, [&](int g0, int g1) {
+            const int lo0 = std::max(g0, 0), hi0 = std::min(g1, b1);
+            if (lo0 < hi0) mul_mat_slice_prepared(m0, lo0, hi0, B, xf_p, q8_p, pre_p, q8k_p, y0_p);
+            const int lo1 = std::max(g0, b1) - b1, hi1 = std::min(g1, b2) - b1;
+            if (lo1 < hi1) mul_mat_slice_prepared(m1, lo1, hi1, B, xf_p, q8_p, pre_p, q8k_p, y1_p);
+            const int lo2 = std::max(g0, b2) - b2, hi2 = std::min(g1, rtot) - b2;
+            if (lo2 < hi2) mul_mat_slice_prepared(m2, lo2, hi2, B, xf_p, q8_p, pre_p, q8k_p, y2_p);
+        });
+#endif
+    }
+
+    template <typename EngineT>
+    bool load_prepacked_q4(const std::string & path, EngineT & engine, ThreadPool & pool) {
         std::FILE * f = std::fopen(path.c_str(), "rb");
         if (!f) return false;
         auto rd = [&](void * ptr, size_t n) -> bool { return n == 0 || std::fread(ptr, 1, n, f) == n; };
@@ -1021,7 +1323,11 @@ private:
         }
         has_markov_ = (hm != 0);
         use_q4_ = true;
-        max_ctx_ = engine.config().max_ctx;
+        if constexpr (requires { engine.max_ctx(); }) {
+            max_ctx_ = engine.max_ctx();
+        } else {
+            max_ctx_ = engine.config().max_ctx;
+        }
         target_layers_.resize(static_cast<size_t>(ntl));
         for (int i = 0; i < ntl; ++i) {
             int32_t tl = 0; ok = ok && rd_i32(tl); target_layers_[i] = tl;
@@ -1095,7 +1401,9 @@ private:
         loaded_ = true;
         if (!embedded_hot.empty()) {
             set_hot_shortlist(embedded_hot, engine);
-            engine.set_exact_probe_ids(embedded_hot);
+            if constexpr (requires { engine.set_exact_probe_ids(embedded_hot); }) {
+                engine.set_exact_probe_ids(embedded_hot);
+            }
         }
         (void)pool;
         return true;
@@ -1171,7 +1479,8 @@ private:
         return best;
     }
 
-    int32_t argmax_with_markov(const float * base_logits, const float * w1, const MiniCpm5Engine & engine) {
+    template <typename EngineT>
+    int32_t argmax_with_markov(const float * base_logits, const float * w1, const EngineT & engine) {
         const int V = vocab_size_;
         const int R = markov_rank_;
         quantize_q8_0(w1, w1_q8_.data(), R);
@@ -1185,29 +1494,34 @@ private:
         for (int c = 0; c < kChunks; ++c) { best_ids[c] = 0; best_vals[c] = -1e30f; }
 
         pool_->begin_active();
-        if (engine.codec_active()) {
-            const auto & ids = engine.codec_ids();
-            const int n_kept = static_cast<int>(ids.size());
-            const int per = (n_kept + kChunks - 1) / kChunks;
-            pool_->parallel_steal(kChunks, 1, [&](int c0, int c1) {
-                for (int c = c0; c < c1; ++c) {
-                    const int i0 = c * per;
-                    const int i1 = std::min(n_kept, i0 + per);
-                    float bv = -1e30f;
-                    int32_t bi = 0;
-                    for (int i = i0; i < i1; ++i) {
-                        const int v = ids[i];
-                        float bias = 0.0f;
-                        matvec_rows(TensorType::Q8_0, w2_base + static_cast<size_t>(v) * w2_rs, w2_rs, R,
-                                    0, 1, w1, w1_q8_.data(), nullptr, &bias);
-                        const float tot = base_logits[v] + bias;
-                        if (tot > bv) { bv = tot; bi = v; }
+        bool used_codec = false;
+        if constexpr (requires { engine.codec_active(); engine.codec_ids(); }) {
+            if (engine.codec_active()) {
+                used_codec = true;
+                const auto & ids = engine.codec_ids();
+                const int n_kept = static_cast<int>(ids.size());
+                const int per = (n_kept + kChunks - 1) / kChunks;
+                pool_->parallel_steal(kChunks, 1, [&](int c0, int c1) {
+                    for (int c = c0; c < c1; ++c) {
+                        const int i0 = c * per;
+                        const int i1 = std::min(n_kept, i0 + per);
+                        float bv = -1e30f;
+                        int32_t bi = 0;
+                        for (int i = i0; i < i1; ++i) {
+                            const int v = ids[i];
+                            float bias = 0.0f;
+                            matvec_rows(TensorType::Q8_0, w2_base + static_cast<size_t>(v) * w2_rs, w2_rs, R,
+                                        0, 1, w1, w1_q8_.data(), nullptr, &bias);
+                            const float tot = base_logits[v] + bias;
+                            if (tot > bv) { bv = tot; bi = v; }
+                        }
+                        best_vals[c] = bv;
+                        best_ids[c] = bi;
                     }
-                    best_vals[c] = bv;
-                    best_ids[c] = bi;
-                }
-            });
-        } else {
+                });
+            }
+        }
+        if (!used_codec) {
             const int per = (V + kChunks - 1) / kChunks;
             pool_->parallel_steal(kChunks, 1, [&](int c0, int c1) {
                 std::vector<float> btmp(static_cast<size_t>(per));

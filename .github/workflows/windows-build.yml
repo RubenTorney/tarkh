@@ -1,0 +1,72 @@
+name: Windows Build (windows-latest)
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'tarkh_desktop/**'
+      - '.github/workflows/windows-build.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
+jobs:
+  windows-build:
+    name: Tarkh Desktop Windows x86_64 (Native Rust)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build & test tarkh-desktop-windows-x86_64.exe (zero-dependency Rust)
+        working-directory: tarkh_desktop
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo --version
+          cargo test
+          cargo build --release
+          .\target\release\tarkh-desktop.exe --self-test
+          New-Item -ItemType Directory -Force -Path ..\dist\windows | Out-Null
+          Copy-Item .\target\release\tarkh-desktop.exe ..\dist\windows\tarkh-desktop-windows-x86_64.exe
+          $hash = (Get-FileHash ..\dist\windows\tarkh-desktop-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  tarkh-desktop-windows-x86_64.exe" | Out-File -Encoding ascii ..\dist\windows\tarkh-desktop-windows-x86_64.exe.sha256
+          Get-ChildItem ..\dist\windows
+
+      - name: Upload Windows desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarkh-desktop-windows-x86_64
+          path: |
+            dist/windows/tarkh-desktop-windows-x86_64.exe
+            dist/windows/tarkh-desktop-windows-x86_64.exe.sha256
+          retention-days: 14
+
+  release-upload:
+    name: Attach Windows Binary to GitHub Release
+    runs-on: ubuntu-latest
+    needs: [windows-build]
+    if: github.event_name == 'release'
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tarkh-desktop-windows-x86_64
+          path: dist/windows
+
+      - name: Upload Windows deliverable to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$TAG" \
+            dist/windows/tarkh-desktop-windows-x86_64.exe \
+            dist/windows/tarkh-desktop-windows-x86_64.exe.sha256 \
+            --repo "${{ github.repository }}" \
+            --clobber

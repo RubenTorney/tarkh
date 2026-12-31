@@ -2,7 +2,7 @@
   <img src="../../screenshots/app-icon.png" width="84" alt="Icône Tarkh Monochrome" />
 </p>
 
-<h1 align="center">Tarkh v2.4.3: Moteur IA Local Natif, Mobile, Desktop &amp; Raspberry Pi 5</h1>
+<h1 align="center">Tarkh v2.5: Moteur IA Local Natif, Vision Live, Voix Full-Duplex, Mobile, Desktop &amp; Raspberry Pi 5</h1>
 
 <p align="center">
   <a href="../../../README.md">English</a> ·
@@ -24,12 +24,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.4.3-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Télécharger Tarkh v2.0 Android APK"/></a>
+  <a href="https://github.com/RubenTorney/tarkh/releases/latest"><img src="https://img.shields.io/badge/Tarkh%20v2.5-Android%20ARM64%20APK-111111?style=for-the-badge&logo=android&logoColor=white" alt="Télécharger Tarkh v2.5 Android APK"/></a>
   <a href="../../IOS-EXPERIMENTAL.md"><img src="https://img.shields.io/badge/iPhone%20%2F%20iOS-XCFramework%20Beta-333333?style=for-the-badge&logo=apple&logoColor=white" alt="Tarkh iOS Bêta"/></a>
   <a href="../../DESKTOP-GUIDE.md"><img src="https://img.shields.io/badge/Tarkh%20Desktop-Rust%201.7%20Mio-111111?style=for-the-badge&logo=rust&logoColor=white" alt="Tarkh Desktop Rust"/></a>
-  <a href="../../ROADMAP.md"><img src="https://img.shields.io/badge/Tarkh%20CLI-%C3%80%20venir%20(TBA)-71717A?style=for-the-badge" alt="Tarkh CLI : À venir (TBA)"/></a>
-  <a href="../../../benchmarks/PROTOCOL.md"><img src="https://img.shields.io/badge/Benchmarks-Protocole%20Transparent%20v2.0-2D6A4F?style=for-the-badge" alt="Protocole de benchmark transparent v2.0"/></a>
-  <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-104K%2B%20T%C3%A9l%C3%A9chargements-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face"/></a>
+  <a href="https://github.com/RubenTorney/tarkhos"><img src="https://img.shields.io/badge/TarkhOS-v0.2.5%20Pi%205-2D6A4F?style=for-the-badge&logo=raspberrypi&logoColor=white" alt="TarkhOS v0.2.5"/></a>
+  <a href="https://huggingface.co/RTorney"><img src="https://img.shields.io/badge/Hugging%20Face-RTorney%20Tarkh%20v2-111111?style=for-the-badge&logo=huggingface&logoColor=white" alt="Hugging Face"/></a>
 </p>
 
 <p align="center">
@@ -38,16 +37,55 @@
 
 > ***"Apporter une intelligence locale de classe frontière dans le téléphone de votre poche et sur votre bureau : sans GPU dédié, sans cloud, sans DGX B200."***
 
-**Tarkh v2.4.3** est un moteur d’inférence IA local C++20 open-source et sans dépendance (`quanta_core`) accompagné d’un écosystème multi-appareils construit autour du format natif **`.tarkh` (`TARKH001`, `TVQ + PV-Tuning`)**, faisant tourner des modèles **35B MoE, 26,1B bouclés, 15B MoE et 4,17B denses (`0 %` prunés, vocabulaire complet exact)** 100 % hors-ligne sur **Android**, **iPhone (iOS Bêta)**, **Raspberry Pi 5 (`8 Go` & `16 Go`)** et **Tarkh Desktop (Linux / macOS / Windows / Pi 5)**. *(**Tarkh CLI** interactif : **À venir (TBA)** dans une prochaine version.)*
-
-<p align="center">
-  <img src="../../../reports/v2/i18n/fr/tarkh_v2_ecosystem_architecture.svg" width="100%" alt="Écosystème unifié d'inférence locale Tarkh v2.4.3 (Tarkh CLI : À venir)" /><br/>
-  <sub><i>Note : l'interface terminale <b>Tarkh CLI</b> présente sur le schéma est <b>À venir (TBA)</b>, volontairement reportée au-delà de la sortie initiale v2.0.</i></sub>
-</p>
+**Tarkh v2.5** est un moteur d'inférence IA local C++20 open-source et sans dépendance (`quanta_core`) accompagné d'un écosystème multi-appareils construit autour du format natif **`.tarkh` (`TARKH001`)**, faisant tourner des modèles **35B MoE (`MiniCPM-o 5.5`, `Qwen4-35B-A3B`), 26,1B bouclés (`Inkling-2-Mini`) et 15B MoE (`MiniCPM5-15B-A2.5B`) (`0 %` prunés, vocabulaire complet exact)** 100 % hors-ligne sur **Android**, **iPhone / iPad (iOS Bêta)**, **Raspberry Pi 5 (`8 Go` & `16 Go`, Stock OS & [TarkhOS v0.2.5](https://github.com/RubenTorney/tarkhos))**, **Tarkh Desktop (Linux / macOS / Windows / Pi 5)** et la **PWA Web Tarkh**.
 
 ---
 
-## Nouveautés Tarkh v2.4.3 (`K4V4 + Adaptive BinKV-Q4`, `MFlashKV v3.2` Auto-RAM, Onboarding Néophyte, Google Play & TarkhOS v0.2)
+## Nouveautés Tarkh v2.5 R2b (`MiniCPM-o 5.5` Live Vision & Full-Duplex 1-Passe, Robot Vocal, Supertonic 3 & Whisper STT, `.steer` & Abliterated)
+
+- **Nouveau Flagship `MiniCPM-o 5.5 v2.5-S` (`7,59 Gio`, `0 %` pruné, sans shard PLE, référence vérifiée `openbmb/MiniCPM-o-5_5` `Official BF16`)** :
+  - **Parité qualité Tier-2 Closed-Loop (`N = 294`, `temp=0`, `seed=42`)** : à `k=6`, `v2-S` atteint **`203/254` (`79,92 %`)** contre `204/254` (`80,31 %`) à `k=8` (**McNemar exact `p = 1,0000`**, `0` régression sur GSM8K `37/50`, JSON/Tool `20/20` et IFEval `19/20`, parité statistique avec `v2-M 9,05 Gio`, `p = 0,3616`), séparé des mesures **Tier-1 Teacher-Forced 1-step** (`FKL 0,2764`, `Top-1 85,12 %`, `Top-5 97,74 %`).
+  - **Vision `Q8_0-Pad32` (`568,3 Mio`, `-119 Mio`) + `DSpark-Q4` officiel (`269,6 Mio`, `k=3, pmin=0.55`, bit-exact) + Full-Duplex `<unit>` 1-passe** :
+    - **Galaxy S24 Ultra (`27,8 C`, `0` majflt)** : **`629 ms` (`6,3x`)** TTFT Vidéo Live à **`25,4 t/s`**, **`223 ms` (`4,7x`)** changement d'image ViT, **`271 ms` (`14,0x`)** Barge-In, **`758 ms`** HD-OCR (`4/4` EXACT à **`25,3 t/s`**) et **`238 ms` (`16,6x`)** Voix pure.
+    - **Desktop Linux (`Ryzen 5 5600X`, `6T AVX2+FMA`)** : **`991 ms` (sub-1s CPU, `4,75x`)** HD-OCR ViT (`4/4` EXACT), **`361,7 ms` (`6,72x` vs `2 431 ms`)** TTFT photo en chat classique via préchauffage KV `open_media_prefix` préemptible (`91/118` tokens cachés), **`340 ms` (`5,1x`)** ViT live, **`211 ms`** Barge-In et **`27,02 t/s`** DSpark 4 domaines (`33,78 t/s` prose).
+    - **Raspberry Pi 5 (`16 Go`)** : **`2,05x`** plus rapide sur ViT HD 27 couches grâce à Flash-ViT MHA 4Q INT8+FP16 + tuilage cache `B=128` (`10 452 -> 5 107 ms` high, `5 375 -> 3 553 ms` medium, `cos = 0,9986`), **`9,3 t/s`** (`+39 %`) en live, **`465 ms` (`4,3x`)** Barge-In, **`521 ms` (`5,3x`)** Voix, et **`28,94 -> 23,36 t/s` à `128K`** (`100 %` hit MFlashKV).
+- **Robot Vocal animé, Vidéo Live plein écran, 10 Voix Studio Supertonic 3 & Dictée Whisper 16 langues hors ligne** :
+  - Nouveau **robot Tarkh animé**, mode caméra plein écran avec sous-titres en direct, **10 voix neurales Supertonic 3 (`138 Mo`, 44,1 kHz)** avec `AudioTrack` parallèle et premier bloc `30 car.` (`-34 %` latence de synthèse sans écrêtage à `steps=4`) + découpe rapide `12/15 car.`, **Whisper STT 16 langues (`240 Mo`)** avec décodage spéculatif (`-420 à -650 ms`), bascule haut-parleur et sélecteur de modèle unifié.
+- **Modes non censurés opt-in (`.steer` en direct & `Abliterated` Direct-BF16)** :
+  - Toggle `.steer` (`81-163 Kio`, OFF par défaut) sans recharger le modèle, ou variantes `Abliterated-S` autonomes (`0/20` refus, `130/164 = 79,27 %` HumanEval complet).
+- **Résilience Android & TarkhOS v0.2.5** : Reconnexion Bluetooth auto après veille, fallback Android Thermal API + température en direct, protections MediaTek/Mali, suppression des évictions flash sur tours courts, et **TarkhOS v0.2.5 Terminal Edition** (`FixedScreen`, `[U]` `.steer`, `[C]` QR).
+
+<p align="center">
+  <img src="../../../reports/v2/tarkh_v25_minicpm_o55_live_duplex_r2b.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5 R2b Benchmarks Vision Live et Full-Duplex S24 Ultra, Desktop et Pi 5" />
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="../../assets/screenshots/desktop-v25-live.png" width="100%" alt="Tarkh Desktop v2.5" /><br/>
+      <sub><b>Tarkh Desktop v2.5 (Rust pur · 16 langues)</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="../../assets/screenshots/tarkhos-v25-console.png" width="100%" alt="TarkhOS v0.2.5 Pi 5" /><br/>
+      <sub><b>TarkhOS v0.2.5 sur Raspberry Pi 5</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="../../assets/screenshots/mobile-v25-voice-robot.png" width="46%" alt="Tarkh Mobile v2.5 Robot Vocal" />
+      <img src="../../assets/screenshots/mobile-v25-studio-voices.png" width="46%" alt="Tarkh Mobile v2.5 Voix Studio et Whisper STT" /><br/>
+      <sub><b>Tarkh Mobile v2.5 (Robot Vocal · 10 Voix Studio &amp; Whisper 16 langues)</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="../../assets/screenshots/web-v25-desktop.png" width="100%" alt="Tarkh Web UI v2.5" /><br/>
+      <sub><b>Tarkh Web UI v2.5 (Local &amp; LAN :8080)</b></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Historique v2.4.3 (`K4V4 + Adaptive BinKV-Q4`, `MFlashKV v3.2` Auto-RAM, Onboarding Néophyte, Google Play)
 
 - **`K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic` + Auto-dimensionnement RAM zéro écriture SSD activés par défaut** : Réduction de **`-28.1%` à `-28.3%`** de la RAM KV (`50.6 MiB` Qwen4, `71.8 MiB` MiniCPM5) avec **`3/3` aiguilles exactes et parité SHA-256 100 % bit-exacte** sur Galaxy S24 Ultra et Raspberry Pi 5. Reste strictement sobre (`~60-112 MiB`) sur smartphones `6-12 Go` et Pi 5 `8 Go`, tout en étendant automatiquement le pool RAM paresseux jusqu'à `512 MiB` sur Pi 5 / Mac `16 Go` (`>64K` Qwen4 et `>32K` MiniCPM5 avec **`0 octet` écrit sur SSD**) et `1024 MiB` sur PC `24+ Go` (`>128K` zéro écriture).
 - **Galaxy S24 Ultra (`12 Go`, `batt <= 34.5 C`, `temp=0.0`, binaire final `v2.4.3`)** : **`Qwen4-35B`** `0.5K` `92.64 pp / 26.44 tg` (`50.6 MiB` KV, `-28.3%`), **`32K` `32.59 t/s` (`pk 44.11`)**, **`64K` `29.74 t/s`**, **`128K` `26.92 t/s` (`pk 37.60`)**, **`256K` `59.59 pp / 18.43 tg` (`hot 61.0 MiB` sobre)** · **`MiniCPM5-15B`** **`177.81 / 76.56 t/s`** (`+9.4%` vs `v2.4.1`, `CoPrune-12` opt-in **`81.76`, `pk 92.57`**), `4.6K` **`23.73 t/s` (`pk 45.11`, `3/3`)**, `32K` **`34.55 t/s` (`pk 47.12`)** · **`Inkling-2-Mini`** (3-pass exact par défaut) **`23.09 t/s` (`+51.3%`, `pk 39.97`)**, `16K` **`19.51 t/s`**, `32K` **`16.27 t/s` (`pk 22.95`)**.

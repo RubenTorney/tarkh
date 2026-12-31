@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:quanta_app/data/services/apple_engine_ffi.dart';
 import 'package:quanta_app/data/services/llama_client.dart';
 import 'package:quanta_app/domain/models/attachment.dart';
 import 'package:quanta_app/domain/models/chat_settings.dart';
@@ -323,5 +325,153 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('stripControlTokens removes MiniCPM-o TTS/audio special tags', () {
+    expect(
+      stripControlTokens('Bonjour Ruben.<|tts_eos|>'),
+      'Bonjour Ruben.',
+    );
+    expect(
+      stripControlTokens('<|tts_bos|>Salut<|spk_eos|><|tts_eos|>'),
+      'Salut',
+    );
+    expect(
+      stripControlTokens('Streaming tail <|tts_eo'),
+      'Streaming tail ',
+    );
+    final split = splitThinkTags(
+      '<think>ok</think>Réponse propre.<|tts_eos|>',
+      '',
+    );
+    expect(split.content, 'Réponse propre.');
+    expect(split.reasoning, 'ok');
+  });
+
+  test('detects MiniCPM-o 5.5 supports_duplex and streams /v1/duplex/unit + /v1/kv/prewarm', () async {
+    final seenPaths = <String>[];
+    final mock = MockClient((request) async {
+      seenPaths.add('${request.method} ${request.url.path}');
+      if (request.url.path.endsWith('/models')) {
+        return http.Response(
+          jsonEncode({
+            'object': 'list',
+            'data': [
+              {
+                'id': 'quanta-local',
+                'owned_by': 'llamacpp',
+                'supports_vision': true,
+                'supports_duplex': true,
+              },
+            ],
+          }),
+          200,
+        );
+      }
+      if (request.url.path.endsWith('/props')) {
+        return http.Response(
+          jsonEncode({
+            'default_generation_settings': {'n_ctx': 4096},
+            'modalities': {'vision': true, 'duplex': true},
+          }),
+          200,
+        );
+      }
+      if (request.url.path.endsWith('/kv/prewarm')) {
+        return http.Response(jsonEncode({'prewarmed': true, 'tokens': 55}), 200);
+      }
+      if (request.url.path.endsWith('/duplex/init')) {
+        return http.Response(jsonEncode({'ok': true, 'slot_protocol': true}), 200);
+      }
+      if (request.url.path.endsWith('/duplex/interrupt')) {
+        return http.Response(jsonEncode({'ok': true, 'interrupted': true}), 200);
+      }
+      if (request.url.path.endsWith('/duplex/reset')) {
+        return http.Response(jsonEncode({'ok': true, 'reset': true}), 200);
+      }
+      return http.Response('{}', 200);
+    });
+    addTearDown(mock.close);
+
+    final lc = LlamaClient(httpClient: mock);
+    final models = await lc.fetchModels(_local, '');
+    expect(models.single.duplex, isTrue);
+    final caps = await lc.fetchLlamaCapabilities(_local, '');
+    expect(caps?.duplex, isTrue);
+    expect(
+      await lc.prewarmKv(_local, '', messages: const [
+        {'role': 'system', 'content': 'Hello'},
+      ]),
+      isTrue,
+    );
+    expect(await lc.duplexInit(_local, '', systemPrompt: 'Live voice'), isTrue);
+    await lc.duplexInterrupt(_local, '');
+    await lc.duplexReset(_local, '');
+
+    final sseBytes = StreamController<List<int>>();
+    addTearDown(() => unawaited(sseBytes.close()));
+    final streamClient = MockClient.streaming((request, body) async {
+      seenPaths.add('${request.method} ${request.url.path}');
+      return http.StreamedResponse(
+        sseBytes.stream,
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    });
+    addTearDown(streamClient.close);
+
+    final fut = lc
+        .streamDuplexUnit(
+          policy: _local,
+          apiKey: '',
+          requestClient: streamClient,
+          text: 'What color is it?',
+          maxTokens: 24,
+        )
+        .toList();
+    sseBytes.add(
+      utf8.encode(
+        'data: {"choices":[{"index":0,"delta":{"content":"White"},"finish_reason":null}]}\n\n'
+        'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"duplex":{"predicted_n":4,"predicted_ms":200.0,"predicted_per_second":20.0,"spec_accepted":2,"spec_drafted":5}}\n\n'
+        'data: [DONE]\n\n',
+      ),
+    );
+    final events = await fut.timeout(const Duration(seconds: 1));
+    expect(events.first.contentDelta, 'White');
+    expect(events.last.finishReason, 'stop');
+    expect(events.last.tokensPerSecond, 20.0);
+    expect(events.last.specAccepted, 2);
+    expect(events.last.specDrafted, 5);
+    expect(seenPaths, containsAll(<String>[
+      'POST /v1/kv/prewarm',
+      'POST /v1/duplex/init',
+      'POST /v1/duplex/interrupt',
+      'POST /v1/duplex/reset',
+      'POST /v1/duplex/unit',
+    ]));
+  });
+
+  test('iOS/Apple resolveEmbeddedConfig prefers MiniCPM-o 5.5 DSpark-Q4-hot24k over DFlash2 and isolates MiniCPM5', () {
+    final tmp = Directory.systemTemp.createTempSync('tarkh_ios_o55_align_');
+    addTearDown(() {
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    });
+    final o55Model = File('${tmp.path}/MiniCPM-o-5_5-Tarkh-v2-XS.tarkh')..writeAsStringSync('TARKH001');
+    final cpm5Model = File('${tmp.path}/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh')..writeAsStringSync('TARKH001');
+    File('${tmp.path}/MiniCPM-o-5_5-DFlash2-v2-Q4.pack').writeAsStringSync('DF2');
+    final o55Dspk = File('${tmp.path}/MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk')..writeAsStringSync('DSPK0001');
+    final cpm5Dspk = File('${tmp.path}/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk')..writeAsStringSync('DSPK0001');
+
+    final ffi = AppleEngineFfi();
+    final resO55 = ffi.resolveConfig(AppleEmbeddedConfig(modelPath: o55Model.path));
+    expect(resO55.draftPath, o55Dspk.path);
+    expect(resO55.specK, 3);
+    expect(resO55.draftConf, closeTo(0.55, 1e-6));
+    expect(resO55.moeSpecBudget, 0);
+
+    final resCpm5 = ffi.resolveConfig(AppleEmbeddedConfig(modelPath: cpm5Model.path));
+    expect(resCpm5.draftPath, cpm5Dspk.path);
+    expect(resCpm5.specK, 4);
+    expect(resCpm5.draftConf, closeTo(0.40, 1e-6));
   });
 }

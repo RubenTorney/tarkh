@@ -1516,6 +1516,7 @@ struct Qwen4ExpConfig {
     int ssm_n_group = 16;
     int ssm_dt_rank = 32;
     int ssm_conv_k = 4;
+    bool ssm_gate_silu = false; // Qwen4 uses sigmoid(z); Qwen3.5-MoE / MiniCPM-o 5.5 uses silu(z) = z * sigmoid(z)
     int n_vocab = 248320;
     float rms_eps = 1e-6f;
     float rope_theta = 10000000.0f;
@@ -3452,6 +3453,18 @@ public:
     const StepProfile & profile() const { return prof_; }
     void reset_profile() { prof_ = {}; }
 
+    void read_tok_embd_pub(int32_t token_id, float * dst) { read_tok_embd(token_id, dst); }
+
+    // DSpark exact input-tap hook: HF hidden_states[il] (input to layer il) == raw residual output of layer il - 1!
+    void set_dspark_taps(const std::vector<int> & target_layers) {
+        std::vector<int> prev_layers;
+        prev_layers.reserve(target_layers.size());
+        for (int il : target_layers) {
+            if (il > 0 && il <= cfg_.n_layer) prev_layers.push_back(il - 1);
+        }
+        set_df2_taps(prev_layers, /*block_input=*/false);
+    }
+
     // Wave 9: DFlash2 Tap Capture Hooks (output = mean(res_hc) after layer r; block-input = cur_b at layer r+1)
     void set_df2_taps(const std::vector<int> & req_layers, bool block_input = false) {
         df2_tap_slot_.assign(cfg_.n_layer, -1);
@@ -5066,9 +5079,14 @@ private:
                     const int64_t rss_cap_mib = (mem_avail_at_load_mib_ > 1200)
                         ? ((tot_cap_mib > 0) ? std::min<int64_t>(mem_avail_at_load_mib_ - 350, tot_cap_mib) : (mem_avail_at_load_mib_ - 350))
                         : tot_cap_mib;
-                    const bool low_ram_drop =
-                        (rss_now_mib > 0 && rss_cap_mib > 0 && rss_now_mib >= rss_cap_mib) ||
-                        (mem_avail_mib > 0 && ((mem_avail_mib < 1600) || (B >= 256 && mem_avail_mib < 2000)));
+                    // On interactive short turns (B < 128, e.g. 24-64 tok live voice/vision units), NEVER evict
+                    // warm routed experts unless emergency LMK pressure (< 1100 MiB) -- evicting on short turns
+                    // caused ~710 MiB/turn UFS flash thrashing on dirty-RAM 12 GB phones!
+                    const bool emergency_ram = (mem_avail_mib > 0 && mem_avail_mib < 1100);
+                    const bool long_prefill_tight = (B >= 128) && (
+                        (mem_avail_mib > 0 && mem_avail_mib < 1500 && rss_now_mib > 0 && rss_cap_mib > 0 && rss_now_mib >= rss_cap_mib) ||
+                        (B >= 256 && mem_avail_mib > 0 && mem_avail_mib < 1600));
+                    const bool low_ram_drop = emergency_ram || long_prefill_tight;
                     if (env_dc == 0) {
                         prefill_drop_cold_explicit_ = false;
                         prefill_drop_cold_auto_allow_ = false;
@@ -8647,13 +8665,55 @@ private:
 #endif
     }
 
+    static inline void deltanet_apply_norm_gate(float * __restrict yh, const float * __restrict zh,
+                                                const float * __restrict ssm_nw, int dk,
+                                                float inv, bool gate_silu) {
+#if defined(__aarch64__)
+        const float32x4_t vinv = vdupq_n_f32(inv);
+        if (gate_silu) {
+            for (int j = 0; j < dk; j += 4) {
+                float32x4_t yv = vmulq_f32(vmulq_f32(vld1q_f32(yh + j), vinv), vld1q_f32(ssm_nw + j));
+                vst1q_f32(yh + j, vmulq_f32(yv, neon_silu_f32x4(vld1q_f32(zh + j))));
+            }
+        } else {
+            for (int j = 0; j < dk; j += 4) {
+                float32x4_t yv = vmulq_f32(vmulq_f32(vld1q_f32(yh + j), vinv), vld1q_f32(ssm_nw + j));
+                vst1q_f32(yh + j, vmulq_f32(yv, neon_sigmoid_f32x4(vld1q_f32(zh + j))));
+            }
+        }
+#elif defined(__AVX2__)
+        const __m256 vinv = _mm256_set1_ps(inv);
+        int j = 0;
+        if (gate_silu) {
+            for (; j + 7 < dk; j += 8) {
+                __m256 yv = _mm256_mul_ps(_mm256_mul_ps(_mm256_loadu_ps(yh + j), vinv), _mm256_loadu_ps(ssm_nw + j));
+                _mm256_storeu_ps(yh + j, _mm256_mul_ps(yv, avx2_silu_f32x8(_mm256_loadu_ps(zh + j))));
+            }
+            for (; j < dk; ++j) yh[j] = yh[j] * inv * ssm_nw[j] * silu_f(zh[j]);
+        } else {
+            for (; j + 7 < dk; j += 8) {
+                __m256 yv = _mm256_mul_ps(_mm256_mul_ps(_mm256_loadu_ps(yh + j), vinv), _mm256_loadu_ps(ssm_nw + j));
+                _mm256_storeu_ps(yh + j, _mm256_mul_ps(yv, avx2_sigmoid_f32x8(_mm256_loadu_ps(zh + j))));
+            }
+            for (; j < dk; ++j) yh[j] = yh[j] * inv * ssm_nw[j] * sigmoid_f(zh[j]);
+        }
+#else
+        if (gate_silu) {
+            for (int j = 0; j < dk; ++j) yh[j] = yh[j] * inv * ssm_nw[j] * silu_f(zh[j]);
+        } else {
+            for (int j = 0; j < dk; ++j) yh[j] = yh[j] * inv * ssm_nw[j] * sigmoid_f(zh[j]);
+        }
+#endif
+    }
+
     // Wave 15 (P1-5): Single-Load FP16-State Fused DeltaNet head step (0-ULP bit-exact! Cuts FP16 loads & converts 2x!)
     static inline void deltanet_head_fused(int dk, SsmElem * __restrict S,
                                            const float * __restrict qh, const float * __restrict kh,
                                            const float * __restrict vh, const float * __restrict zh,
                                            const float * __restrict ssm_nw,
                                            float beta, float decay, float scale, float rms_eps,
-                                           float * __restrict yh, uint32_t sr_seed = 0u) {
+                                           float * __restrict yh, uint32_t sr_seed = 0u,
+                                           bool gate_silu = false) {
 #if defined(__aarch64__) && defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
         const float32x4_t v_dec = vdupq_n_f32(decay);
         const bool use_sr = (sr_seed != 0u && decay >= 0.999f);
@@ -8741,11 +8801,8 @@ private:
             float32x4_t y0 = vld1q_f32(yh + j + 0), y1 = vld1q_f32(yh + j + 4);
             ss0 = vfmaq_f32(ss0, y0, y0); ss1 = vfmaq_f32(ss1, y1, y1);
         }
-        const float32x4_t vinv = vdupq_n_f32(1.0f / std::sqrt(vaddvq_f32(vaddq_f32(ss0, ss1)) / dk + rms_eps));
-        for (int j = 0; j < dk; j += 4) {
-            float32x4_t yv = vmulq_f32(vmulq_f32(vld1q_f32(yh + j), vinv), vld1q_f32(ssm_nw + j));
-            vst1q_f32(yh + j, vmulq_f32(yv, neon_sigmoid_f32x4(vld1q_f32(zh + j))));
-        }
+        const float inv = 1.0f / std::sqrt(vaddvq_f32(vaddq_f32(ss0, ss1)) / dk + rms_eps);
+        deltanet_apply_norm_gate(yh, zh, ssm_nw, dk, inv, gate_silu);
 #elif defined(__aarch64__)
         (void)sr_seed;
         const float32x4_t v_dec = vdupq_n_f32(decay);
@@ -8784,11 +8841,8 @@ private:
             float32x4_t y0 = vld1q_f32(yh + j + 0), y1 = vld1q_f32(yh + j + 4);
             ss0 = vfmaq_f32(ss0, y0, y0); ss1 = vfmaq_f32(ss1, y1, y1);
         }
-        const float32x4_t vinv = vdupq_n_f32(1.0f / std::sqrt(vaddvq_f32(vaddq_f32(ss0, ss1)) / dk + rms_eps));
-        for (int j = 0; j < dk; j += 4) {
-            float32x4_t yv = vmulq_f32(vmulq_f32(vld1q_f32(yh + j), vinv), vld1q_f32(ssm_nw + j));
-            vst1q_f32(yh + j, vmulq_f32(yv, neon_sigmoid_f32x4(vld1q_f32(zh + j))));
-        }
+        const float inv = 1.0f / std::sqrt(vaddvq_f32(vaddq_f32(ss0, ss1)) / dk + rms_eps);
+        deltanet_apply_norm_gate(yh, zh, ssm_nw, dk, inv, gate_silu);
 #else
         (void)sr_seed;
 #if defined(__AVX2__)
@@ -8843,17 +8897,7 @@ private:
         float ss = 0.0f;
         for (int j = 0; j < dk; ++j) ss += yh[j] * yh[j];
         const float inv = 1.0f / std::sqrt(ss / dk + rms_eps);
-#if defined(__AVX2__)
-        const __m256 vinv = _mm256_set1_ps(inv);
-        int j = 0;
-        for (; j + 7 < dk; j += 8) {
-            __m256 yv = _mm256_mul_ps(_mm256_mul_ps(_mm256_loadu_ps(yh + j), vinv), _mm256_loadu_ps(ssm_nw + j));
-            _mm256_storeu_ps(yh + j, _mm256_mul_ps(yv, avx2_sigmoid_f32x8(_mm256_loadu_ps(zh + j))));
-        }
-        for (; j < dk; ++j) yh[j] = yh[j] * inv * ssm_nw[j] * sigmoid_f(zh[j]);
-#else
-        for (int j = 0; j < dk; ++j) yh[j] = yh[j] * inv * ssm_nw[j] * sigmoid_f(zh[j]);
-#endif
+        deltanet_apply_norm_gate(yh, zh, ssm_nw, dk, inv, gate_silu);
 #endif
     }
 
@@ -8993,7 +9037,8 @@ private:
             const float * const * v_ptrs, const float * const * z_ptrs,
             const float * beta_c, const float * g_c,
             const float * __restrict ssm_nw, float scale, float rms_eps,
-            float * const * y_ptrs, bool update_state = true, float * out_u_cache = nullptr) {
+            float * const * y_ptrs, bool update_state = true, float * out_u_cache = nullptr,
+            bool gate_silu = false) {
         static constexpr int kMaxC = 32;
         static constexpr int kMaxDk = 128;
         float G[kMaxC], exp_G[kMaxC], inv_exp_G[kMaxC];
@@ -9428,23 +9473,7 @@ private:
 #endif
             const float * zh = z_ptrs[t];
             const float inv = 1.0f / std::sqrt(ss / dk + rms_eps);
-#if defined(__aarch64__)
-            const float32x4_t vinv = vdupq_n_f32(inv);
-            for (int r2 = 0; r2 < dk; r2 += 4) {
-                float32x4_t yv = vmulq_f32(vmulq_f32(vld1q_f32(yh + r2), vinv), vld1q_f32(ssm_nw + r2));
-                vst1q_f32(yh + r2, vmulq_f32(yv, neon_sigmoid_f32x4(vld1q_f32(zh + r2))));
-            }
-#elif defined(__AVX2__)
-            const __m256 vinv = _mm256_set1_ps(inv);
-            int r2 = 0;
-            for (; r2 + 7 < dk; r2 += 8) {
-                __m256 yv = _mm256_mul_ps(_mm256_mul_ps(_mm256_loadu_ps(yh + r2), vinv), _mm256_loadu_ps(ssm_nw + r2));
-                _mm256_storeu_ps(yh + r2, _mm256_mul_ps(yv, avx2_sigmoid_f32x8(_mm256_loadu_ps(zh + r2))));
-            }
-            for (; r2 < dk; ++r2) yh[r2] = yh[r2] * inv * ssm_nw[r2] * sigmoid_f(zh[r2]);
-#else
-            for (int r2 = 0; r2 < dk; ++r2) yh[r2] = yh[r2] * inv * ssm_nw[r2] * sigmoid_f(zh[r2]);
-#endif
+            deltanet_apply_norm_gate(yh, zh, ssm_nw, dk, inv, gate_silu);
         }
 
         if (!update_state) return;
@@ -9468,7 +9497,7 @@ private:
             const float * beta_c, const float * g_c,
             const int * tree_parent, const int * tree_anc_len, const int * tree_anc_list,
             const float * __restrict ssm_nw, float scale, float rms_eps,
-            float * const * y_ptrs) {
+            float * const * y_ptrs, bool gate_silu = false) {
         static constexpr int kMaxC = 32;
         static constexpr int kMaxDk = 128;
         float G[kMaxC], exp_G[kMaxC], inv_exp_G[kMaxC];
@@ -9688,23 +9717,7 @@ private:
             float ss = 0.0f;
             for (int r = 0; r < dk; ++r) { yh[r] *= scale; ss += yh[r] * yh[r]; }
             const float inv = 1.0f / std::sqrt(ss / dk + rms_eps);
-#if defined(__aarch64__)
-            const float32x4_t vinv = vdupq_n_f32(inv);
-            for (int r = 0; r < dk; r += 4) {
-                float32x4_t yv = vmulq_f32(vmulq_f32(vld1q_f32(yh + r), vinv), vld1q_f32(ssm_nw + r));
-                vst1q_f32(yh + r, vmulq_f32(yv, neon_sigmoid_f32x4(vld1q_f32(zh + r))));
-            }
-#elif defined(__AVX2__)
-            const __m256 vinv = _mm256_set1_ps(inv);
-            int r = 0;
-            for (; r + 7 < dk; r += 8) {
-                __m256 yv = _mm256_mul_ps(_mm256_mul_ps(_mm256_loadu_ps(yh + r), vinv), _mm256_loadu_ps(ssm_nw + r));
-                _mm256_storeu_ps(yh + r, _mm256_mul_ps(yv, avx2_sigmoid_f32x8(_mm256_loadu_ps(zh + r))));
-            }
-            for (; r < dk; ++r) yh[r] = yh[r] * inv * ssm_nw[r] * sigmoid_f(zh[r]);
-#else
-            for (int r = 0; r < dk; ++r) yh[r] = yh[r] * inv * ssm_nw[r] * sigmoid_f(zh[r]);
-#endif
+            deltanet_apply_norm_gate(yh, zh, ssm_nw, dk, inv, gate_silu);
         }
     }
 
@@ -10344,7 +10357,7 @@ private:
                         }
                         deltanet_head_tree_wy(dk, B, S_perm, qp, kp, vp, zp, beta_c, g_c,
                                               tree_parent_.data(), tree_anc_len_.data(), tree_anc_list_.data(),
-                                              ssm_nw, scale, cfg_.rms_eps, yp);
+                                              ssm_nw, scale, cfg_.rms_eps, yp, cfg_.ssm_gate_silu);
                         continue;
                     }
                     SsmElem * pool_base = ba_.spec_s_tree_pool.data() + static_cast<size_t>(hv) * peak_slots * head_elems;
@@ -10382,7 +10395,7 @@ private:
                             ssm_nw, sigmoid_f(ba[hv]),
                             std::exp(ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv])),
                             scale, cfg_.rms_eps, y_b + static_cast<size_t>(t) * v_dim + hv * dk,
-                    deltanet_sr_seed(l, hv, pos_ + t));
+                            deltanet_sr_seed(l, hv, pos_ + t), cfg_.ssm_gate_silu);
                         if (rem_ch[t] == 0) {
                             free_st[n_free++] = s;
                         } else {
@@ -10443,7 +10456,7 @@ private:
                             g_c[j] = ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv]);
                         }
                         deltanet_head_chunk_wy(dk, c, S, qp, kp, vp, zp, beta_c, g_c,
-                                               ssm_nw, scale, cfg_.rms_eps, yp);
+                                               ssm_nw, scale, cfg_.rms_eps, yp, /*update_state=*/true, nullptr, cfg_.ssm_gate_silu);
                     }
                 } else {
                     for (int t = 0; t < B; ++t) {
@@ -10455,7 +10468,7 @@ private:
                             ssm_nw, sigmoid_f(ba[hv]),
                             std::exp(ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv])),
                             scale, cfg_.rms_eps, y_b + static_cast<size_t>(t) * v_dim + hv * dk,
-                    deltanet_sr_seed(l, hv, pos_ + t));
+                            deltanet_sr_seed(l, hv, pos_ + t), cfg_.ssm_gate_silu);
                     }
                 }
             }
@@ -16461,7 +16474,9 @@ private:
 
         const std::string mt = get_str("model_type", "");
         if (!mt.empty() && mt != "qwen4" && mt != "qwen4_exp" && mt != "qwen4_exp_text" &&
-            mt != "qwen4_moe" && mt != "qwen4_moe_text") {
+            mt != "qwen4_moe" && mt != "qwen4_moe_text" &&
+            mt != "qwen3_5_moe" && mt != "qwen3_5_moe_text" &&
+            mt != "minicpmo" && mt != "minicpm_o" && mt != "minicpm_o_5_5") {
             throw std::runtime_error("Qwen4 TARKH: unexpected model_type '" + mt + "'");
         }
 
@@ -16477,8 +16492,11 @@ private:
         cfg_.n_expert_used_train = cfg_.n_expert_used;
         if (opts_.override_k > 0) cfg_.n_expert_used = opts_.override_k;
         cfg_.norm_topk_prob = get_bool("norm_topk_prob", true);
-        cfg_.hc_count      = get_int("hyper_connection_count", 4);
-        cfg_.hc_lr         = get_int("hyper_connection_low_rank", 256);
+        const bool has_hc_tensor = tarkh_file_.has_tensor(tarkh_file_.names().layers + "0.attn_hyper_connection.hc_norm.weight");
+        cfg_.hc_count      = get_int("hyper_connection_count", has_hc_tensor ? 4 : 1);
+        cfg_.hc_lr         = get_int("hyper_connection_low_rank", has_hc_tensor ? 256 : 0);
+        cfg_.ssm_gate_silu = (!has_hc_tensor || mt == "qwen3_5_moe" || mt == "qwen3_5_moe_text" ||
+                              mt == "minicpmo" || mt == "minicpm_o" || mt == "minicpm_o_5_5");
         cfg_.ssm_d_state   = get_int("linear_key_head_dim", 128);
         cfg_.ssm_n_group   = get_int("linear_num_key_heads", 16);
         cfg_.ssm_dt_rank   = get_int("linear_num_value_heads", 32);
@@ -16648,16 +16666,23 @@ private:
             auto & ly = layers_[static_cast<size_t>(l)];
             const std::string p = layers_pfx + std::to_string(l) + ".";
 
-            // Hyper-Connections (zero-centered hc_norm -> 1.0f + w)
-            ly.f_hc_attn_norm = load_norm_f32(p + "attn_hyper_connection.hc_norm.weight", /*shift_plus_one=*/true, HC_DIM);
-            ly.f_hc_attn_down.bind(tarkh_file_,   p + "attn_hyper_connection.input_mix_weight_down.weight", cfg_.hc_lr, HC_DIM);
-            ly.f_hc_attn_up.bind(tarkh_file_,     p + "attn_hyper_connection.input_mix_weight_up.weight",   HC_DIM, cfg_.hc_lr);
-            ly.f_hc_attn_inject.bind(tarkh_file_, p + "attn_hyper_connection.block_inject_weight.weight",   HC, HC_DIM);
+            // Hyper-Connections (Qwen4) or standard RMSNorm (HC=1 Qwen3.5-MoE / MiniCPM-o 5.5; zero-centered 1.0f + w)
+            if (tarkh_file_.has_tensor(p + "attn_hyper_connection.hc_norm.weight")) {
+                ly.f_hc_attn_norm = load_norm_f32(p + "attn_hyper_connection.hc_norm.weight", /*shift_plus_one=*/true, HC_DIM);
+                ly.f_hc_attn_down.bind(tarkh_file_,   p + "attn_hyper_connection.input_mix_weight_down.weight", cfg_.hc_lr, HC_DIM);
+                ly.f_hc_attn_up.bind(tarkh_file_,     p + "attn_hyper_connection.input_mix_weight_up.weight",   HC_DIM, cfg_.hc_lr);
+                ly.f_hc_attn_inject.bind(tarkh_file_, p + "attn_hyper_connection.block_inject_weight.weight",   HC, HC_DIM);
 
-            ly.f_hc_ffn_norm = load_norm_f32(p + "mlp_hyper_connection.hc_norm.weight", /*shift_plus_one=*/true, HC_DIM);
-            ly.f_hc_ffn_down.bind(tarkh_file_,   p + "mlp_hyper_connection.input_mix_weight_down.weight", cfg_.hc_lr, HC_DIM);
-            ly.f_hc_ffn_up.bind(tarkh_file_,     p + "mlp_hyper_connection.input_mix_weight_up.weight",   HC_DIM, cfg_.hc_lr);
-            ly.f_hc_ffn_inject.bind(tarkh_file_, p + "mlp_hyper_connection.block_inject_weight.weight",   HC, HC_DIM);
+                ly.f_hc_ffn_norm = load_norm_f32(p + "mlp_hyper_connection.hc_norm.weight", /*shift_plus_one=*/true, HC_DIM);
+                ly.f_hc_ffn_down.bind(tarkh_file_,   p + "mlp_hyper_connection.input_mix_weight_down.weight", cfg_.hc_lr, HC_DIM);
+                ly.f_hc_ffn_up.bind(tarkh_file_,     p + "mlp_hyper_connection.input_mix_weight_up.weight",   HC_DIM, cfg_.hc_lr);
+                ly.f_hc_ffn_inject.bind(tarkh_file_, p + "mlp_hyper_connection.block_inject_weight.weight",   HC, HC_DIM);
+            } else if (HC == 1 && tarkh_file_.has_tensor(p + "input_layernorm.weight")) {
+                ly.f_hc_attn_norm = load_norm_f32(p + "input_layernorm.weight", /*shift_plus_one=*/true, H);
+                ly.f_hc_ffn_norm  = load_norm_f32(p + "post_attention_layernorm.weight", /*shift_plus_one=*/true, H);
+            } else {
+                throw std::runtime_error("Qwen4 TARKH: missing layer norm / HC mixer at '" + p + "'");
+            }
 
             // PLE N-gram block (zero-copy mmap shards -> 0 MB RAM! Supports embedded OR external --ple-file)
             if (tarkh_file_.has_tensor(p + "ple.key_proj.weight")) {
@@ -16824,7 +16849,7 @@ private:
                 ly.f_has_moe = true;
                 ly.f_router.bind(tarkh_file_, p + "mlp.gate.weight", -1, H);
                 const int E = ly.f_router.N;
-                cfg_.n_expert = E;
+                cfg_.n_expert = std::max(cfg_.n_expert, E);
                 const int MI = cfg_.n_ff_exp;
                 const std::string epfx = p + experts_mod + ".";
                 if (tarkh_file_.has_tensor(epfx + "0.gate_up")) {
@@ -16976,7 +17001,7 @@ private:
         }
         if (vk_.init(/*create_compute_pipelines=*/true, opts_.vk_fp32)) {
             vk_gpu_name_ = vk_.device_name();
-            if (vk_.tarkh_ready() && (mode == "hybrid" || vk_.has_host_cached_uma())) {
+            if (vk_.tarkh_ready() && (mode == "hybrid" || vk_.has_mobile_uma_prefill())) {
                 vk_tarkh_active_ = true;
             } else {
                 vk_.shutdown();
@@ -17519,6 +17544,12 @@ private:
         const int H = cfg_.n_embd;
         const int HC = cfg_.hc_count;
         const int HC_DIM = HC * H;
+        // Standard residual fast path (HC=1, no Hyper-Connection mixer: e.g. Qwen3.5-MoE / MiniCPM-o 5.5)
+        if (!w_down.valid()) {
+            rmsnorm_1d(res_hc, wn, out_mixed, H, cfg_.rms_eps);
+            if (out_inj) out_inj[0] = 0.0f; // 2 * sigmoid(0) = 1.0f exact unit residual
+            return;
+        }
         const float inv_hc = 1.0f / static_cast<float>(HC);
 
         for (int c = 0; c < HC; ++c) {
@@ -17675,6 +17706,31 @@ private:
         const int H = cfg_.n_embd;
         const int HC = cfg_.hc_count;
         const int HC_DIM = HC * H;
+        // Standard residual batch fast path (HC=1, no Hyper-Connection mixer: Qwen3.5-MoE / MiniCPM-o 5.5)
+        if (!w_down.valid()) {
+            const bool do_pre_comb = (mut_res_b != nullptr && add_out_b != nullptr && add_inj_b != nullptr);
+            auto work_plain = [&](int t0, int t1) {
+                for (int t = t0; t < t1; ++t) {
+                    const float * src_r = res_b + static_cast<size_t>(t) * H;
+                    if (do_pre_comb) {
+                        float * dst_r = mut_res_b + static_cast<size_t>(t) * H;
+                        const float * bo = add_out_b + static_cast<size_t>(t) * H;
+                        const float sc = 2.0f * sigmoid_f(add_inj_b[static_cast<size_t>(t)]);
+                        for (int i = 0; i < H; ++i) dst_r[i] += bo[i] * sc;
+                        if (pre_tap_dst) {
+                            std::memcpy(pre_tap_dst + static_cast<size_t>(t) * pre_tap_stride, dst_r,
+                                        static_cast<size_t>(H) * sizeof(float));
+                        }
+                        src_r = dst_r;
+                    }
+                    rmsnorm_1d(src_r, wn, out_mixed_b + static_cast<size_t>(t) * H, H, cfg_.rms_eps);
+                    if (out_inj_b) out_inj_b[static_cast<size_t>(t)] = 0.0f;
+                }
+            };
+            if (pool_ && pool_->n_threads() > 1 && B >= 4) pool_->parallel_steal(B, 1, work_plain);
+            else work_plain(0, B);
+            return;
+        }
         const int LR = cfg_.hc_lr;
         const float inv_hc = 1.0f / static_cast<float>(HC);
 
@@ -18225,7 +18281,7 @@ private:
                     ssm_nw, sigmoid_f(ba_buf_[static_cast<size_t>(hv)]),
                     std::exp(ssm_a[hv] * softplus_f(ba_buf_[static_cast<size_t>(nv + hv)] + ssm_dt[hv])),
                     scale, cfg_.rms_eps, ssm_y_all_.data() + hv * dk,
-                    deltanet_sr_seed(l, hv, pos_));
+                    deltanet_sr_seed(l, hv, pos_), cfg_.ssm_gate_silu);
             }
         });
 
@@ -18656,7 +18712,7 @@ private:
                         }
                         deltanet_head_tree_wy(dk, B, S_perm, qp, kp, vp, zp, beta_c, g_c,
                                               tree_parent_.data(), tree_anc_len_.data(), tree_anc_list_.data(),
-                                              ssm_nw, scale, cfg_.rms_eps, yp);
+                                              ssm_nw, scale, cfg_.rms_eps, yp, cfg_.ssm_gate_silu);
                         continue;
                     }
                     SsmElem * pool_base = ba_.spec_s_tree_pool.data() + static_cast<size_t>(hv) * peak_slots * head_elems;
@@ -18688,7 +18744,7 @@ private:
                             ssm_nw, sigmoid_f(ba[hv]),
                             std::exp(ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv])),
                             scale, cfg_.rms_eps, y_b + static_cast<size_t>(t) * v_dim + hv * dk,
-                    deltanet_sr_seed(l, hv, pos_ + t));
+                            deltanet_sr_seed(l, hv, pos_ + t), cfg_.ssm_gate_silu);
                         if (rem_ch[t] == 0) free_st[n_free++] = s;
                         else node_slot[t] = s;
                     }
@@ -18711,7 +18767,7 @@ private:
                     }
                     float * u_dst = cache_wy_u_tarkh ? (spec_wy_u_[static_cast<size_t>(l)].data() + static_cast<size_t>(hv) * B * dk) : nullptr;
                     deltanet_head_chunk_wy(dk, B, S_perm, qp, kp, vp, zp, beta_c, g_c,
-                                           ssm_nw, scale, cfg_.rms_eps, yp, /*update_state=*/false, u_dst);
+                                           ssm_nw, scale, cfg_.rms_eps, yp, /*update_state=*/false, u_dst, cfg_.ssm_gate_silu);
                     continue;
                 }
                 SsmElem * S = S_perm;
@@ -18738,7 +18794,7 @@ private:
                             g_c[j] = ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv]);
                         }
                         deltanet_head_chunk_wy(dk, c, S, qp, kp, vp, zp, beta_c, g_c,
-                                               ssm_nw, scale, cfg_.rms_eps, yp);
+                                               ssm_nw, scale, cfg_.rms_eps, yp, /*update_state=*/true, nullptr, cfg_.ssm_gate_silu);
                     }
                 } else {
                     for (int t = 0; t < B; ++t) {
@@ -18750,7 +18806,7 @@ private:
                             ssm_nw, sigmoid_f(ba[hv]),
                             std::exp(ssm_a[hv] * softplus_f(ba[nv + hv] + ssm_dt[hv])),
                             scale, cfg_.rms_eps, y_b + static_cast<size_t>(t) * v_dim + hv * dk,
-                    deltanet_sr_seed(l, hv, pos_ + t));
+                            deltanet_sr_seed(l, hv, pos_ + t), cfg_.ssm_gate_silu);
                     }
                 }
             }
@@ -20358,12 +20414,15 @@ private:
             const int64_t pf_rss_cap = (mem_avail_at_load_mib_ > 1200)
                 ? ((pf_tot_cap > 0) ? std::min<int64_t>(mem_avail_at_load_mib_ - 350, pf_tot_cap) : (mem_avail_at_load_mib_ - 350))
                 : pf_tot_cap;
+            // Never evict warm routed experts on short interactive turns (B < 128) unless emergency
+            // LMK headroom (< 1100 MiB) -- avoids ~710 MiB/turn UFS flash thrashing on dirty 12 GB phones!
+            const bool live_emergency = (prefill_mem_avail_mib_ > 0 && prefill_mem_avail_mib_ < 1100);
+            const bool live_ram_tight = (prefill_mem_avail_mib_ > 0 && prefill_mem_avail_mib_ < 1500);
             const bool should_drop_now = prefill_drop_cold_explicit_
                 ? (is_last_prefill_chunk || prefill_drop_cold_mid_)
-                : ((pf_rss_cap > 0 && s_last_pf_rss_mib > 0 && s_last_pf_rss_mib >= pf_rss_cap) ||
-                   (prefill_mem_avail_mib_ > 0 &&
-                    ((prefill_mem_avail_mib_ < 1600) ||
-                     (is_last_prefill_chunk && B >= 256 && prefill_mem_avail_mib_ < 2000))));
+                : (live_emergency ||
+                   (B >= 128 && live_ram_tight && pf_rss_cap > 0 && s_last_pf_rss_mib > 0 && s_last_pf_rss_mib >= pf_rss_cap) ||
+                   (is_last_prefill_chunk && B >= 256 && prefill_mem_avail_mib_ > 0 && prefill_mem_avail_mib_ < 1600));
             if (should_drop_now) {
                 const uint8_t * fbase = tarkh_file_.file_bytes();
                 const size_t fsize = tarkh_file_.file_size();

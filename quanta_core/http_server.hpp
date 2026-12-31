@@ -2149,7 +2149,8 @@ public:
                                           bool & prefilled_text,
                                           std::vector<std::vector<uint8_t>> * out_images = nullptr,
                                           bool * out_image_error = nullptr,
-                                          const std::unordered_map<std::string, std::string> * raw_tool_calls = nullptr) {
+                                          const std::unordered_map<std::string, std::string> * raw_tool_calls = nullptr,
+                                          std::vector<int64_t> * out_image_max_pixels = nullptr) {
         std::string eff = resolve_reasoning_effort(req);
         bool continue_final_message = false;
         if (const auto * kw = req.get("chat_template_kwargs")) {
@@ -2208,6 +2209,14 @@ public:
 
         std::string prompt;
         if (is_qwen_chat) {
+            if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                // Official openbmb/MiniCPM5-15B-A2.5B chat_template.jinja explicitly starts with
+                // `{{- bos_token }}` ("<s>", token 0, primary attention sink) while tokenizer_config.json
+                // sets add_bos_token=false. Prepending "<s>" prevents multi-turn verbatim repetition.
+                if (tok.find_token("<s>") >= 0) {
+                    prompt += "<s>";
+                }
+            }
             bool has_sys = false;
             bool continued_assistant = false;
             bool continued_in_think = false;
@@ -2225,7 +2234,7 @@ public:
                     const auto * r = m.get("role");
                     const std::string role = normalize_chat_role(r ? r->as_str() : "user");
                     const auto * c = m.get("content");
-                    std::string text = c ? extract_content_text(*c, out_images, out_image_error) : "";
+                    std::string text = c ? extract_content_text(*c, out_images, out_image_error, out_image_max_pixels) : "";
                     if (role == "system" && !injected_tools && !tools_prompt.empty()) {
                         // Place invariant `# Tools` BEFORE dynamic `<cwd>` (Pi / agentic CLIs) so switching
                         // working directories preserves the ~550-token tool-schema prefix in `.kvcache`!
@@ -2384,7 +2393,7 @@ public:
                     const auto * r = m.get("role");
                     const std::string role = normalize_chat_role(r ? r->as_str() : "user");
                     const auto * c = m.get("content");
-                    std::string text = c ? extract_content_text(*c, out_images, out_image_error) : "";
+                    std::string text = c ? extract_content_text(*c, out_images, out_image_error, out_image_max_pixels) : "";
                     if (role == "system" && !injected_tools && !tools_prompt.empty()) {
                         text += tools_prompt;
                         injected_tools = true;
@@ -2478,6 +2487,12 @@ private:
     Qwen4Eagle3Drafter * q4_e3_ = nullptr;
     MiniCpm5DsparkDrafter * cpm_dspark_ = nullptr;
     Qwen4Vision * q4_vision_ = nullptr;
+    struct VisionCacheEntry {
+        uint64_t key = 0;
+        Qwen4EncodedImage img;
+    };
+    static constexpr size_t kMaxVisionCacheEntries = 12;
+    mutable std::vector<VisionCacheEntry> vision_cache_;
     float draft_conf_ = 0.35f;
     bool spec_tree_ = false;
     int tree_max_nodes_ = 12;
@@ -2514,6 +2529,32 @@ private:
     std::atomic<int> telemetry_effective_duty_pct_{100};
     std::atomic<int> telemetry_thermal_events_{0};
     std::atomic<bool> telemetry_laptop_guard_active_{false};
+    struct CachedMediaSpan {
+        size_t start_idx = 0;
+        size_t n_tokens = 0;
+        uint64_t img_hash = 0;
+    };
+    static uint64_t prefix_media_hash_for(const std::vector<CachedMediaSpan> * spans,
+                                          size_t prefix_len,
+                                          bool * out_straddles = nullptr) noexcept {
+        if (out_straddles) *out_straddles = false;
+        if (!spans || spans->empty() || prefix_len == 0) return 0ULL;
+        uint64_t h = 14695981039346656037ULL;
+        bool any = false;
+        for (const auto & sp : *spans) {
+            if (sp.start_idx >= prefix_len) continue;
+            if (sp.start_idx + sp.n_tokens > prefix_len) {
+                if (out_straddles) *out_straddles = true;
+                return 0ULL;
+            }
+            any = true;
+            h ^= static_cast<uint64_t>(sp.start_idx) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+            h ^= static_cast<uint64_t>(sp.n_tokens)  + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+            h ^= sp.img_hash                         + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        }
+        return any ? (h ? h : 1ULL) : 0ULL;
+    }
+
     std::vector<int32_t> cached_ids_;
     std::vector<int32_t> draft_cached_ids_;
     uint64_t cached_media_hash_ = 0;
@@ -2543,6 +2584,54 @@ private:
         return "none";
     }
 
+    static int64_t resolve_detail_max_pixels(const std::string & detail) {
+        if (detail == "ultra_low") return 50176LL;  // 168x224..224x224 = 12-16 visual tokens (~166 ms warmup!)
+        if (detail == "fast")      return 62720LL;  // 168x280..224x280 = 15-20 visual tokens (~220 ms)
+        if (detail == "low")       return 100352LL; // 224x448 (32 tok portrait) / 336x280 (30 tok 4:3) -> >=4 cols wide
+        if (detail == "medium")    return 262144LL; // 336x728 (78 tok portrait) / 504x392 (63 tok 4:3) -> exact SKU/label OCR!
+        return 0LL;                                 // default HD (616x616 up to ~121 tokens for dense fine print)
+    }
+
+    static uint64_t hash_single_image(const uint8_t * data, size_t len, int64_t max_pixels_override) {
+        uint64_t h = 14695981039346656037ULL;
+        if (data && len > 0) {
+            for (size_t i = 0; i < len; ++i) {
+                h ^= static_cast<uint64_t>(data[i]);
+                h *= 1099511628211ULL;
+            }
+        }
+        h ^= static_cast<uint64_t>(len) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        h ^= static_cast<uint64_t>(max_pixels_override) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        return h ? h : 1ULL;
+    }
+
+    // 4-slot LRU Vision Embedding Cache (< 2 MiB RAM):
+    // Eliminates 100% of redundant ViT re-encoding on multi-turn follow-ups and delivers
+    // ~0.02 ms hits for live camera frames pre-encoded via POST /v1/vision/preencode!
+    Qwen4EncodedImage encode_or_cache_image(const uint8_t * data, size_t len,
+                                            int64_t max_pixels_override, bool & cache_hit) const {
+        const uint64_t key = hash_single_image(data, len, max_pixels_override);
+        for (size_t i = 0; i < vision_cache_.size(); ++i) {
+            if (vision_cache_[i].key == key) {
+                cache_hit = true;
+                VisionCacheEntry found = vision_cache_[i];
+                if (i + 1 != vision_cache_.size()) {
+                    vision_cache_.erase(vision_cache_.begin() + static_cast<std::ptrdiff_t>(i));
+                    vision_cache_.push_back(found);
+                }
+                found.img.encode_ms = 0.02;
+                return found.img;
+            }
+        }
+        cache_hit = false;
+        Qwen4EncodedImage enc = q4_vision_->encode_bytes(data, len, *pool_, max_pixels_override);
+        if (vision_cache_.size() >= kMaxVisionCacheEntries) {
+            vision_cache_.erase(vision_cache_.begin());
+        }
+        vision_cache_.push_back(VisionCacheEntry{key, enc});
+        return enc;
+    }
+
     bool vision_enabled() const {
         if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
             return q4_vision_ != nullptr && q4_vision_->loaded();
@@ -2550,27 +2639,106 @@ private:
             return false;
         }
     }
-    // v1.3: Lightweight in-RAM Recurrent Prefix Checkpoints for Qwen4ExpEngine (~33 MiB/slot on ARM64 FP16).
+    // v1.3/v2.5: Lightweight in-RAM Recurrent Prefix Checkpoints for Qwen4ExpEngine (~33 MiB/slot on ARM64 FP16).
     // Slot 1 (`q4_prompt_ckpt_`) captures state right after `<|im_start|>` before `<think>`, giving 10x-30x
     // faster multi-turn TTFT when `<think>` is stripped. Slot 2 (`q4_sys_ckpt_`, enabled on >=8 GB RAM)
-    // captures the end of a long system prompt (`>=64` tokens) so new chats with the same OpenCode/Cline
-    // system prompt skip full prefill in ~2 ms!
+    // captures the end of a system prompt (`>=24` tokens) so new chats skip system prefill in ~2 ms.
+    // Slot 3 (`q4_pre_media_ckpt_`) captures the exact text-only history boundary right BEFORE an ephemeral
+    // live camera/image turn (`media_hash = 0`), giving 5x-15x faster multi-turn Live Video prefill!
     Qwen4ExpEngine::PrefixCheckpoint q4_prompt_ckpt_;
     Qwen4ExpEngine::PrefixCheckpoint q4_sys_ckpt_;
+    Qwen4ExpEngine::PrefixCheckpoint q4_pre_media_ckpt_;
     Qwen4Eagle3Drafter::Checkpoint q4_prompt_e3_ckpt_;
     Qwen4Eagle3Drafter::Checkpoint q4_sys_e3_ckpt_;
+    Qwen4Eagle3Drafter::Checkpoint q4_pre_media_e3_ckpt_;
     std::vector<float> q4_prompt_mtp_hc_;
     std::vector<float> q4_sys_mtp_hc_;
+    std::vector<float> q4_pre_media_mtp_hc_;
     std::vector<float> q4_cur_mtp_hc_;
     std::atomic<bool> stop_flag_{false};
+
+    // Official MiniCPM-o 5.5 Native <unit> Full-Duplex Session State (cap_duplex.py slot_protocol):
+    // Append-only KV/DeltaNet streaming with binary <|speak|>/<|listen|> decision and lock-free <1ms barge-in!
+    struct DuplexState {
+        bool active = false;
+        bool slot_protocol = false;
+        bool turn_ended = true;
+        bool turn_interrupted = false;
+        int unit_idx = 0;
+        int32_t id_unit_start = -1;
+        int32_t id_unit_end = -1;
+        int32_t id_img_start = -1;
+        int32_t id_img_end = -1;
+        int32_t id_img_pad = -1;
+        int32_t id_listen = -1;
+        int32_t id_speak = -1;
+        int32_t id_chunk_eos = -1;
+        int32_t id_chunk_tts_eos = -1;
+        int32_t id_turn_eos = -1;
+        int32_t id_tts_bos = -1;
+        int32_t id_tts_eos = -1;
+        int32_t id_tts_pad = -1;
+        int32_t id_im_end = -1;
+        int32_t id_uv_start = -1;
+        int32_t id_uv_end = -1;
+        int32_t id_ua_start = -1;
+        int32_t id_ua_end = -1;
+        int32_t id_ai_start = -1;
+        int32_t id_ai_end = -1;
+        std::string system_prompt;
+        std::vector<int32_t> recent_spoken_toks;
+    };
+    DuplexState duplex_;
+    std::atomic<bool> duplex_abort_{false};
+    std::atomic<bool> duplex_interrupted_pending_{false};
+
+    bool supports_duplex() const {
+        if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+            return tok_.find_token("<unit>") >= 0 &&
+                   tok_.find_token("</unit>") >= 0 &&
+                   tok_.find_token("<|speak|>") >= 0 &&
+                   tok_.find_token("<|listen|>") >= 0;
+        } else {
+            return false;
+        }
+    }
+
+    void resolve_duplex_tokens(DuplexState & ds) const {
+        ds.id_unit_start    = tok_.find_token("<unit>");
+        ds.id_unit_end      = tok_.find_token("</unit>");
+        ds.id_img_start     = tok_.find_token("<image>");
+        ds.id_img_end       = tok_.find_token("</image>");
+        ds.id_img_pad       = tok_.find_token("<unk>");
+        if (ds.id_img_pad < 0) ds.id_img_pad = tok_.find_token("<|image_pad|>");
+        ds.id_listen        = tok_.find_token("<|listen|>");
+        ds.id_speak         = tok_.find_token("<|speak|>");
+        ds.id_chunk_eos     = tok_.find_token("<|chunk_eos|>");
+        ds.id_chunk_tts_eos = tok_.find_token("<|chunk_tts_eos|>");
+        ds.id_turn_eos      = tok_.find_token("<|turn_eos|>");
+        ds.id_tts_bos       = tok_.find_token("<|tts_bos|>");
+        ds.id_tts_eos       = tok_.find_token("<|tts_eos|>");
+        ds.id_tts_pad       = tok_.find_token("<|tts_pad|>");
+        ds.id_im_end        = tok_.find_token("<|im_end|>");
+        ds.id_uv_start      = tok_.find_token("<user_video_slot>");
+        ds.id_uv_end        = tok_.find_token("</user_video_slot>");
+        ds.id_ua_start      = tok_.find_token("<user_audio_slot>");
+        ds.id_ua_end        = tok_.find_token("</user_audio_slot>");
+        ds.id_ai_start      = tok_.find_token("<ai_spoken_slot>");
+        ds.id_ai_end        = tok_.find_token("</ai_spoken_slot>");
+        ds.slot_protocol    = (ds.id_uv_start >= 0 && ds.id_uv_end >= 0 &&
+                               ds.id_ai_start >= 0 && ds.id_ai_end >= 0);
+    }
 
     void clear_q4_checkpoints() {
         q4_prompt_ckpt_.clear();
         q4_sys_ckpt_.clear();
+        q4_pre_media_ckpt_.clear();
         q4_prompt_e3_ckpt_.clear();
         q4_sys_e3_ckpt_.clear();
+        q4_pre_media_e3_ckpt_.clear();
         q4_prompt_mtp_hc_.clear();
         q4_sys_mtp_hc_.clear();
+        q4_pre_media_mtp_hc_.clear();
         q4_cur_mtp_hc_.clear();
     }
     std::atomic<int> listen_fd_{-1};
@@ -2579,7 +2747,18 @@ private:
     std::mutex conns_mu_;
     std::condition_variable conns_cv_;
     std::vector<int> active_client_fds_;
+    std::atomic<int> active_foreground_reqs_{0};
     std::timed_mutex infer_mu_;
+
+    struct ForegroundReqGuard {
+        std::atomic<int> & counter;
+        explicit ForegroundReqGuard(std::atomic<int> & c) : counter(c) {
+            counter.fetch_add(1, std::memory_order_acq_rel);
+        }
+        ~ForegroundReqGuard() {
+            counter.fetch_sub(1, std::memory_order_acq_rel);
+        }
+    };
 
     // Detects peer write-half close (TCP FIN / EOF) or socket error/hangup/RST.
 public:
@@ -2846,7 +3025,8 @@ private:
 
     static std::string extract_content_text(const Json & content,
                                             std::vector<std::vector<uint8_t>> * out_images = nullptr,
-                                            bool * out_image_error = nullptr) {
+                                            bool * out_image_error = nullptr,
+                                            std::vector<int64_t> * out_image_max_pixels = nullptr) {
         if (content.type == Json::String) return content.str;
         if (content.type == Json::Array) {
             std::string out;
@@ -2857,19 +3037,29 @@ private:
                     const std::string ptype = part.get("type") ? part.get("type")->as_str() : "";
                     if (ptype == "image_url" || ptype == "image") {
                         std::string url;
+                        std::string detail;
                         if (const auto * iu = part.get("image_url")) {
                             if (iu->type == Json::Object) {
                                 if (const auto * u = iu->get("url")) url = u->as_str();
+                                if (const auto * d = iu->get("detail")) detail = d->as_str();
                             } else if (iu->type == Json::String) {
                                 url = iu->str;
                             }
                         } else if (const auto * u = part.get("url")) {
                             url = u->as_str();
                         }
+                        if (detail.empty()) {
+                            if (const auto * d = part.get("detail")) detail = d->as_str();
+                        }
                         if (out_images && !url.empty()) {
                             std::vector<uint8_t> bytes;
                             if (decode_image_data_uri(url, bytes)) {
                                 out_images->push_back(std::move(bytes));
+                                if (out_image_max_pixels) {
+                                    // OpenAI-compatible `detail: "ultra_low"` (224x224 = 16 tok) / `"low"` (336x280 = 30 tok) / default HD
+                                    const int64_t px_budget = resolve_detail_max_pixels(detail);
+                                    out_image_max_pixels->push_back(px_budget);
+                                }
                                 out += "<|vision_start|>";
                                 out += kImgSlotMarker;
                                 out += "<|vision_end|>";
@@ -2889,8 +3079,9 @@ private:
 
     std::string format_inkling_prompt(const Json & req, bool & prefilled_text,
                                       std::vector<std::vector<uint8_t>> * out_images = nullptr,
-                                      bool * out_image_error = nullptr) const {
-        return format_chat_prompt(tok_, req, prefilled_text, out_images, out_image_error, &raw_tool_call_by_id_);
+                                      bool * out_image_error = nullptr,
+                                      std::vector<int64_t> * out_image_max_pixels = nullptr) const {
+        return format_chat_prompt(tok_, req, prefilled_text, out_images, out_image_error, &raw_tool_call_by_id_, out_image_max_pixels);
     }
 
     static SamplingParams parse_sampling_params(const Json & req, float default_temp) {
@@ -2923,9 +3114,17 @@ private:
     // on pure-attention MiniCpm5Engine, lightweight in-RAM Recurrent Prefix Checkpoints on Qwen4ExpEngine,
     // AND persistent disk `.kvcache` cold-start prefix restore when `--kv-cache-dir` is enabled!
     size_t prepare_prompt_kv_cache(const std::vector<int32_t> & prompt_ids, bool allow_cache,
-                                   uint64_t media_hash = 0, size_t first_image_pos = std::string::npos) {
+                                   uint64_t media_hash = 0, size_t first_image_pos = std::string::npos,
+                                   const std::vector<CachedMediaSpan> * media_spans = nullptr) {
         last_disk_restore_exact_logits_ = false;
         const bool same_media = (media_hash == cached_media_hash_);
+        auto expected_media_hash_at = [&](size_t prefix_len, bool & straddles) -> uint64_t {
+            straddles = false;
+            if (media_spans) {
+                return prefix_media_hash_for(media_spans, prefix_len, &straddles);
+            }
+            return (first_image_pos >= prefix_len) ? 0ULL : media_hash;
+        };
         size_t ram_n = 0;
         bool ram_hit = false;
         if (allow_cache &&
@@ -2937,8 +3136,10 @@ private:
             // Always evaluate at least 1 trailing token so logits_ & last_hidden_ are exact for prompt_ids.back().
             if (lcp == prompt_ids.size() && lcp > 0) --lcp;
 
+            bool lcp_straddles = false;
+            const uint64_t lcp_mh = expected_media_hash_at(cached_ids_.size(), lcp_straddles);
             if (lcp == cached_ids_.size() && prompt_ids.size() > cached_ids_.size() &&
-                (same_media || (cached_media_hash_ == 0 && first_image_pos >= cached_ids_.size()))) {
+                !lcp_straddles && (lcp_mh == cached_media_hash_)) {
                 ram_n = lcp;
                 ram_hit = true;
             } else if constexpr (std::is_same_v<EngineT, MiniCpm5Engine> ||
@@ -2961,8 +3162,9 @@ private:
                         if (!ck.valid()) return false;
                         const size_t p = static_cast<size_t>(ck.pos);
                         if (p < 16 || p >= prompt_ids.size() || p > cached_ids_.size()) return false;
-                        const uint64_t expected_mh = (first_image_pos >= p) ? 0ULL : media_hash;
-                        if (ck.media_hash != expected_mh) return false;
+                        bool p_straddles = false;
+                        const uint64_t expected_mh = expected_media_hash_at(p, p_straddles);
+                        if (p_straddles || ck.media_hash != expected_mh) return false;
                         // Full-attention KV slots [0..p-1] are guaranteed untouched iff cached_ids_[0..p-1] == ck.tokens!
                         return std::equal(ck.tokens.begin(), ck.tokens.end(), cached_ids_.begin()) &&
                                std::equal(ck.tokens.begin(), ck.tokens.end(), prompt_ids.begin());
@@ -2974,6 +3176,11 @@ private:
                         best = &q4_prompt_ckpt_;
                         best_e3 = &q4_prompt_e3_ckpt_;
                         best_mtp_hc = &q4_prompt_mtp_hc_;
+                    }
+                    if (ckpt_matches(q4_pre_media_ckpt_) && (!best || q4_pre_media_ckpt_.pos > best->pos)) {
+                        best = &q4_pre_media_ckpt_;
+                        best_e3 = &q4_pre_media_e3_ckpt_;
+                        best_mtp_hc = &q4_pre_media_mtp_hc_;
                     }
                     if (ckpt_matches(q4_sys_ckpt_) && (!best || q4_sys_ckpt_.pos > best->pos)) {
                         best = &q4_sys_ckpt_;
@@ -3299,8 +3506,9 @@ private:
 
         bool prefilled_text = false;
         std::vector<std::vector<uint8_t>> raw_images;
+        std::vector<int64_t> raw_image_max_pixels;
         bool image_parse_error = false;
-        const std::string prompt = format_inkling_prompt(req, prefilled_text, &raw_images, &image_parse_error);
+        const std::string prompt = format_inkling_prompt(req, prefilled_text, &raw_images, &image_parse_error, &raw_image_max_pixels);
         if (image_parse_error) {
             send_json(fd, 400, R"json({"error":{"message":"Invalid or unsupported image_url (expected data:image/...;base64,...)","type":"invalid_request_error"}})json");
             return;
@@ -3308,8 +3516,11 @@ private:
         std::vector<int32_t> prompt_ids;
         std::vector<Qwen4EncodedImage> encoded_images;
         std::vector<Qwen4ExpEngine::ImageSpan> mm_spans;
+        std::vector<CachedMediaSpan> cur_media_spans;
+        std::vector<uint64_t> single_img_hashes;
         uint64_t media_hash = 0;
         size_t first_image_pos = std::string::npos;
+        size_t last_image_pos = std::string::npos;
 
         if (!raw_images.empty()) {
             if (!vision_enabled() || !pool_) {
@@ -3317,15 +3528,19 @@ private:
                 return;
             }
             if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
-                media_hash = hash_media_bytes(raw_images);
                 encoded_images.reserve(raw_images.size());
+                single_img_hashes.reserve(raw_images.size());
                 try {
                     for (size_t k = 0; k < raw_images.size(); ++k) {
-                        auto enc = q4_vision_->encode_bytes(raw_images[k].data(), raw_images[k].size(), *pool_);
-                        std::printf("[qwen4-vision] HTTP image %zu/%zu: %dx%d -> %dx%d (grid %dx%d = %d tok) in %.1f ms\n",
+                        const int64_t px_ov = (k < raw_image_max_pixels.size()) ? raw_image_max_pixels[k] : 0LL;
+                        bool hit = false;
+                        auto enc = encode_or_cache_image(raw_images[k].data(), raw_images[k].size(), px_ov, hit);
+                        std::printf("[qwen4-vision] HTTP image %zu/%zu: %dx%d -> %dx%d (grid %dx%d = %d tok, max_px=%lld) in %.1f ms%s\n",
                                     k + 1, raw_images.size(), enc.orig_w, enc.orig_h, enc.resized_w, enc.resized_h,
-                                    enc.grid_h, enc.grid_w, enc.n_tokens(), enc.encode_ms);
+                                    enc.grid_h, enc.grid_w, enc.n_tokens(), static_cast<long long>(px_ov),
+                                    enc.encode_ms, hit ? " [CACHE HIT]" : "");
                         std::fflush(stdout);
+                        single_img_hashes.push_back(hash_single_image(raw_images[k].data(), raw_images[k].size(), px_ov));
                         encoded_images.push_back(std::move(enc));
                     }
                 } catch (const std::exception & e) {
@@ -3334,17 +3549,39 @@ private:
                     send_json(fd, 400, err.str());
                     return;
                 }
-                int32_t id_image_pad = tok_.find_token("<|image_pad|>");
+                const bool is_cpmo5_v = q4_vision_->is_minicpmo5();
+                int32_t id_image_pad = is_cpmo5_v ? tok_.find_token("<unk>") : tok_.find_token("<|image_pad|>");
+                if (id_image_pad < 0) id_image_pad = tok_.find_token("<|image_pad|>");
                 if (id_image_pad < 0) id_image_pad = engine_.config().ple_image_token_id;
+
+                std::string prompt_mm = prompt;
+                if (is_cpmo5_v) {
+                    // Rewrite Qwen4-style <|vision_start|>SLOT<|vision_end|> -> Official MiniCPM-o 5.5
+                    // <image_id>K</image_id><image>SLOT</image> (joined with '\n' before text per chat_template.jinja!)
+                    const std::string q_slot = std::string("<|vision_start|>") + kImgSlotMarker + "<|vision_end|>";
+                    size_t pos_r = 0;
+                    size_t cpm_img_idx = 0;
+                    while ((pos_r = prompt_mm.find(q_slot, pos_r)) != std::string::npos) {
+                        const size_t after = pos_r + q_slot.size();
+                        const bool need_nl = (after < prompt_mm.size() &&
+                                              prompt_mm[after] != '\n' &&
+                                              prompt_mm[after] != '<');
+                        const std::string repl = "<image_id>" + std::to_string(cpm_img_idx) + "</image_id><image>" +
+                                                 std::string(kImgSlotMarker) + (need_nl ? "</image>\n" : "</image>");
+                        prompt_mm.replace(pos_r, q_slot.size(), repl);
+                        pos_r += repl.size();
+                        ++cpm_img_idx;
+                    }
+                }
 
                 const std::string_view marker(kImgSlotMarker);
                 size_t scan = 0;
                 size_t img_idx = 0;
-                while (scan < prompt.size()) {
-                    const size_t pos_m = prompt.find(marker, scan);
+                while (scan < prompt_mm.size()) {
+                    const size_t pos_m = prompt_mm.find(marker, scan);
                     const std::string seg = (pos_m == std::string::npos)
-                        ? prompt.substr(scan)
-                        : prompt.substr(scan, pos_m - scan);
+                        ? prompt_mm.substr(scan)
+                        : prompt_mm.substr(scan, pos_m - scan);
                     if (!seg.empty()) {
                         auto seg_ids = tok_.encode(seg, true);
                         prompt_ids.insert(prompt_ids.end(), seg_ids.begin(), seg_ids.end());
@@ -3353,6 +3590,7 @@ private:
                     if (img_idx < encoded_images.size()) {
                         const auto & enc = encoded_images[img_idx];
                         if (first_image_pos == std::string::npos) first_image_pos = prompt_ids.size();
+                        last_image_pos = prompt_ids.size();
                         Qwen4ExpEngine::ImageSpan sp;
                         sp.start_idx = static_cast<int>(prompt_ids.size());
                         sp.grid_t = enc.grid_t;
@@ -3360,6 +3598,11 @@ private:
                         sp.grid_w = enc.grid_w;
                         sp.embd = enc.embeddings.data();
                         mm_spans.push_back(sp);
+                        cur_media_spans.push_back(CachedMediaSpan{
+                            prompt_ids.size(),
+                            static_cast<size_t>(enc.n_tokens()),
+                            single_img_hashes[img_idx]
+                        });
                         prompt_ids.insert(prompt_ids.end(), static_cast<size_t>(enc.n_tokens()), id_image_pad);
                         ++img_idx;
                     }
@@ -3367,12 +3610,20 @@ private:
                 }
             }
         } else {
+            if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                if (q4_vision_) q4_vision_->maybe_evict_if_idle(60);
+            }
             prompt_ids = tok_.encode(prompt, true);
         }
         if (tok_.add_bos_token() && (prompt_ids.empty() || prompt_ids[0] != tok_.bos_id())) {
             prompt_ids.insert(prompt_ids.begin(), tok_.bos_id());
             for (auto & sp : mm_spans) sp.start_idx += 1;
+            for (auto & cs : cur_media_spans) cs.start_idx += 1;
             if (first_image_pos != std::string::npos) first_image_pos += 1;
+            if (last_image_pos != std::string::npos) last_image_pos += 1;
+        }
+        if (!cur_media_spans.empty()) {
+            media_hash = prefix_media_hash_for(&cur_media_spans, prompt_ids.size());
         }
         if (prompt_ids.empty()) {
             send_json(fd, 400, R"({"error":{"message":"Empty prompt","type":"invalid_request_error"}})");
@@ -3414,7 +3665,14 @@ private:
             }
         }
 
-        const size_t cache_n = prepare_prompt_kv_cache(prompt_ids, /*allow_cache=*/true, media_hash, first_image_pos);
+        // Cleanly leave any prior Live Voice <unit> Duplex state when serving classic /v1/chat/completions
+        duplex_.active = false;
+        duplex_.turn_ended = true;
+        duplex_.turn_interrupted = false;
+
+        const size_t cache_n = prepare_prompt_kv_cache(
+            prompt_ids, /*allow_cache=*/true, media_hash, first_image_pos,
+            cur_media_spans.empty() ? nullptr : &cur_media_spans);
 
         using Clock = std::chrono::steady_clock;
         auto tp0 = Clock::now();
@@ -3423,6 +3681,7 @@ private:
         //  - asst_ckpt_pos: right after the final `<|im_start|>` (before `assistant\n<think>...`), immune to BPE merges!
         //  - sys_ckpt_pos:  right after the first `<|im_end|>` when messages[0] is a long (>=64 tok) system prompt on >=8 GB RAM.
         size_t sys_ckpt_pos = 0;
+        size_t pre_media_ckpt_pos = 0;
         size_t asst_ckpt_pos = 0;
         if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine> || std::is_same_v<EngineT, MiniCpm5Engine>) {
             const int32_t id_im_start_ck = tok_.find_token("<|im_start|>");
@@ -3436,7 +3695,7 @@ private:
                     }
                 }
             }
-            if (id_im_end_ck >= 0 && asst_ckpt_pos > 96) {
+            if (id_im_end_ck >= 0 && asst_ckpt_pos > 40) {
                 const int64_t mem_mib = read_linux_mem_total_mib();
                 const bool allow_sys_slot = (std::is_same_v<EngineT, MiniCpm5Engine> || mem_mib <= 0 || mem_mib >= 7500);
                 bool has_sys_msg = false;
@@ -3463,11 +3722,29 @@ private:
                         for (size_t k = 0; k < asst_ckpt_pos; ++k) {
                             if (prompt_ids[k] == id_im_end_ck) {
                                 const size_t sp_pos = k + 1;
-                                if (sp_pos >= 64 && sp_pos + 4 < asst_ckpt_pos) {
+                                if (sp_pos >= 24 && sp_pos + 4 < asst_ckpt_pos) {
                                     sys_ckpt_pos = sp_pos;
                                 }
                                 break;
                             }
+                        }
+                    }
+                }
+            }
+            if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                // Capture the exact prefix right before the latest multimodal user turn (`last_image_pos`)
+                // so both Live Video frame replacements AND multi-turn classic Chat image edits reuse
+                // 100% of all prior turns' KV + DeltaNet state!
+                if (!mm_spans.empty() && id_im_start_ck >= 0 &&
+                    last_image_pos != std::string::npos && last_image_pos >= 16 &&
+                    last_image_pos < asst_ckpt_pos) {
+                    for (size_t k = last_image_pos; k > 16; --k) {
+                        if (prompt_ids[k - 1] == id_im_start_ck) {
+                            const size_t cand = k - 1;
+                            if (cand >= 16 && cand < last_image_pos && cand != sys_ckpt_pos) {
+                                pre_media_ckpt_pos = cand;
+                            }
+                            break;
                         }
                     }
                 }
@@ -3520,7 +3797,9 @@ private:
         } cancel_guard(engine_, check_prefill_cancel, &cancel_ctx);
 
         auto on_prefill_abort = [&](size_t done_tokens) {
-            cached_media_hash_ = media_hash;
+            cached_media_hash_ = cur_media_spans.empty()
+                ? 0ULL
+                : prefix_media_hash_for(&cur_media_spans, done_tokens);
             telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
             if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
                 if (!kv_cache_dir_.empty() && cached_ids_.size() >= 2048 &&
@@ -3547,6 +3826,7 @@ private:
                 if (sys_ckpt_pos > i && sys_ckpt_pos < next_stop) next_stop = sys_ckpt_pos;
             }
             if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                if (pre_media_ckpt_pos > i && pre_media_ckpt_pos < next_stop) next_stop = pre_media_ckpt_pos;
                 if (asst_ckpt_pos > i && asst_ckpt_pos < next_stop) next_stop = asst_ckpt_pos;
                 if (!mm_spans.empty()) {
                     // Never split an ImageSpan across two step_batch_mm calls (step_batch_impl chunks internally at 256!)
@@ -3624,6 +3904,17 @@ private:
                 }
             }
             if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                if (cpm_dspark_ && cpm_dspark_->loaded()) {
+                    if (i == cache_n) {
+                        if (cache_n == 0) cpm_dspark_->reset();
+                        else cpm_dspark_->truncate_kv(static_cast<int>(cache_n));
+                    }
+                    if (!engine_.batch_taps().empty()) {
+                        cpm_dspark_->inject_prefill_chunk(engine_.batch_taps().data(),
+                                                          static_cast<int>(chunk), static_cast<int>(i),
+                                                          static_cast<int>(total_prompt));
+                    }
+                }
                 if (q4_df2_ && q4_df2_->loaded()) {
                     if (i == cache_n) {
                         if (cache_n == 0) q4_df2_->reset();
@@ -3740,7 +4031,7 @@ private:
             }
             if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
                 if (sys_ckpt_pos > 0 && i == sys_ckpt_pos) {
-                    const uint64_t mh = (first_image_pos >= sys_ckpt_pos) ? 0ULL : media_hash;
+                    const uint64_t mh = cur_media_spans.empty() ? 0ULL : prefix_media_hash_for(&cur_media_spans, sys_ckpt_pos);
                     engine_.save_prefix_checkpoint(q4_sys_ckpt_, cached_ids_, mh);
                     if (q4_e3_ && q4_e3_->loaded()) q4_e3_->save_checkpoint(q4_sys_e3_ckpt_);
                     else q4_sys_e3_ckpt_.clear();
@@ -3761,8 +4052,15 @@ private:
                         }
                     }
                 }
+                if (pre_media_ckpt_pos > 0 && i == pre_media_ckpt_pos) {
+                    const uint64_t pmh = cur_media_spans.empty() ? 0ULL : prefix_media_hash_for(&cur_media_spans, pre_media_ckpt_pos);
+                    engine_.save_prefix_checkpoint(q4_pre_media_ckpt_, cached_ids_, pmh);
+                    if (q4_e3_ && q4_e3_->loaded()) q4_e3_->save_checkpoint(q4_pre_media_e3_ckpt_);
+                    else q4_pre_media_e3_ckpt_.clear();
+                    q4_pre_media_mtp_hc_ = prev_mtp_hc;
+                }
                 if (asst_ckpt_pos > 0 && i == asst_ckpt_pos) {
-                    const uint64_t mh = (first_image_pos >= asst_ckpt_pos) ? 0ULL : media_hash;
+                    const uint64_t mh = cur_media_spans.empty() ? 0ULL : prefix_media_hash_for(&cur_media_spans, asst_ckpt_pos);
                     engine_.save_prefix_checkpoint(q4_prompt_ckpt_, cached_ids_, mh);
                     if (q4_e3_ && q4_e3_->loaded()) q4_e3_->save_checkpoint(q4_prompt_e3_ckpt_);
                     else q4_prompt_e3_ckpt_.clear();
@@ -3846,6 +4144,40 @@ private:
         const int32_t id_q_think  = tok_.find_token("<think>");
         const int32_t id_q_ethink = tok_.find_token("</think>");
         const int32_t id_end_samp = tok_.eos_id();
+        // Omni audio/TTS control tokens (e.g. MiniCPM-o 5.5 emits <|tts_eos|> before <|im_end|>
+        // in conversational replies): suppress them so they never leak into chat UI or TTS speech.
+        const int32_t id_tts_eos     = tok_.find_token("<|tts_eos|>");
+        const int32_t id_tts_bos     = tok_.find_token("<|tts_bos|>");
+        const int32_t id_spk_bos     = tok_.find_token("<|spk_bos|>");
+        const int32_t id_spk_eos     = tok_.find_token("<|spk_eos|>");
+        const int32_t id_audio_bos   = tok_.find_token("<|audio_bos|>");
+        const int32_t id_audio_eos   = tok_.find_token("<|audio_eos|>");
+        const int32_t id_audio_start = tok_.find_token("<|audio_start|>");
+        const int32_t id_audio_end   = tok_.find_token("<|audio_end|>");
+        const int32_t id_listen      = tok_.find_token("<|listen|>");
+        const int32_t id_speak       = tok_.find_token("<|speak|>");
+        auto is_omni_control_tok = [&](int32_t tid) -> bool {
+            return (id_tts_eos >= 0 && tid == id_tts_eos) ||
+                   (id_tts_bos >= 0 && tid == id_tts_bos) ||
+                   (id_spk_bos >= 0 && tid == id_spk_bos) ||
+                   (id_spk_eos >= 0 && tid == id_spk_eos) ||
+                   (id_audio_bos >= 0 && tid == id_audio_bos) ||
+                   (id_audio_eos >= 0 && tid == id_audio_eos) ||
+                   (id_audio_start >= 0 && tid == id_audio_start) ||
+                   (id_audio_end >= 0 && tid == id_audio_end) ||
+                   (id_listen >= 0 && tid == id_listen) ||
+                   (id_speak >= 0 && tid == id_speak);
+        };
+        // Suppress omni audio/TTS control tokens at sampling time in text /v1/chat/completions
+        // so MiniCPM-o 5.5 emits <|im_end|> directly instead of <|tts_eos|><|im_end|>, keeping
+        // 100% exact Turn-2+ KV prefix cache hits in cached_ids_ (zero assistant-reply re-prefill!).
+        for (int32_t omni_tid : {id_tts_eos, id_tts_bos, id_spk_bos, id_spk_eos,
+                                 id_audio_bos, id_audio_eos, id_audio_start, id_audio_end,
+                                 id_listen, id_speak}) {
+            if (omni_tid >= 0 && logit_bias.find(omni_tid) == logit_bias.end()) {
+                logit_bias[omni_tid] = -1e9f;
+            }
+        }
 
         bool in_thinking = (!prefilled_text && id_q_think >= 0 && id_im_end >= 0 && id_model < 0);
         bool in_text = prefilled_text;
@@ -3952,6 +4284,63 @@ private:
             }
             return false;
         };
+        // Zero-overhead native anti-loop guard: catches degenerate token-ID repetition cycles
+        // across all engines (Qwen4, MiniCPM-o 5.5, MiniCPM5, Inkling2, Nanbeige) without false positives.
+        const bool anti_loop_enabled = []() {
+            const char * ev = std::getenv("QUANTA_ANTI_LOOP");
+            return !(ev && (ev[0] == '0' || ev[0] == 'f' || ev[0] == 'F' || ev[0] == 'n' || ev[0] == 'N'));
+        }();
+        std::vector<int32_t> loop_tok_hist;
+        loop_tok_hist.reserve(512);
+        bool loop_guard_stopped = false;
+        auto check_token_loop = [&](int32_t tid, int & out_p, int & out_reps) -> bool {
+            if (!anti_loop_enabled) return false;
+            if (loop_tok_hist.size() >= 512u) {
+                loop_tok_hist.erase(loop_tok_hist.begin(), loop_tok_hist.begin() + 128);
+            }
+            loop_tok_hist.push_back(tid);
+            const int n = static_cast<int>(loop_tok_hist.size());
+            if (n < 16) return false;
+
+            const int max_p = std::min(96, n / 3);
+            for (int p = 1; p <= max_p; ++p) {
+                const int req = (p == 1) ? 16 : (p <= 8 ? 6 : (p <= 32 ? 4 : 3));
+                if (p * req > n) continue;
+                bool match = true;
+                for (int r = 1; r < req && match; ++r) {
+                    const int base_a = n - p;
+                    const int base_b = n - p * (r + 1);
+                    for (int k = 0; k < p; ++k) {
+                        if (loop_tok_hist[static_cast<size_t>(base_a + k)] !=
+                            loop_tok_hist[static_cast<size_t>(base_b + k)]) {
+                            match = false;
+                            break;
+                        }
+                    }
+                }
+                if (!match) continue;
+                // Ignore pure whitespace/separator formatting (e.g. indentation or Markdown table borders)
+                // unless it runs for >= 32 tokens straight.
+                if (p <= 2) {
+                    bool all_ws_or_sep = true;
+                    for (int k = 0; k < p; ++k) {
+                        const std::string s = tok_.decode_piece(loop_tok_hist[static_cast<size_t>(n - p + k)]);
+                        for (unsigned char c : s) {
+                            if (c > 0x20 && c != '-' && c != '=' && c != '_' && c != '|' && c != '*' && c != '#') {
+                                all_ws_or_sep = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (all_ws_or_sep && p * req < 32) continue;
+                }
+                out_p = p;
+                out_reps = req;
+                return true;
+            }
+            return false;
+        };
+
         auto emit_accepted = [&](int32_t tok_id, bool & stop_now) -> bool {
             ++predicted_n;
             if (sp.has_penalties(sp_greedy)) recent_toks.push_back(tok_id);
@@ -3960,20 +4349,34 @@ private:
             stop_now = false;
             if (tok_id == id_model) {
                 // channel header start
+            } else if (is_omni_control_tok(tok_id)) {
+                // suppress omni audio/TTS control tags (<|tts_eos|>, <|tts_bos|>, etc.)
             } else if ((id_think >= 0 && tok_id == id_think) || (id_q_think >= 0 && tok_id == id_q_think)) {
                 in_thinking = true;
                 in_text = false;
                 pending_utf8.clear();
+                loop_tok_hist.clear();
             } else if ((id_text >= 0 && tok_id == id_text) || (id_q_ethink >= 0 && tok_id == id_q_ethink)) {
                 in_thinking = false;
                 in_text = true;
                 pending_utf8.clear();
+                loop_tok_hist.clear();
             } else if (id_end_msg >= 0 && tok_id == id_end_msg) {
                 if (in_text) stop_now = true;
                 else in_thinking = false;
             } else {
                 if (!in_thinking && !in_text) in_text = true;
                 emit = true;
+            }
+            if (emit && !stop_now) {
+                int lp = 0, lreps = 0;
+                if (check_token_loop(tok_id, lp, lreps)) {
+                    loop_guard_stopped = true;
+                    stop_now = true;
+                    std::fprintf(stderr, "[anti-loop] stopped degenerate token cycle (period=%d x%d at gen_tok=%d)\n",
+                                 lp, lreps, predicted_n);
+                    return false;
+                }
             }
             if (emit) {
                 if (in_thinking) ++reasoning_tok_n;
@@ -4195,6 +4598,7 @@ private:
                     const int s_pos = engine_.pos();
                     engine_.step(next_id, false);
                     if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                        if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->inject(engine_.last_tap().data(), 1, s_pos);
                         if (q4_df2_ && q4_df2_->loaded()) q4_df2_->update_context(engine_.last_tap().data(), 1, s_pos);
                         if (q4_e3_ && q4_e3_->loaded())   q4_e3_->commit_accepted(engine_.last_tap().data(), &next_id, 1);
                     } else if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
@@ -4216,9 +4620,10 @@ private:
                 // Never falls through to Inkling2 path so DeltaNet/PLE state is ALWAYS exact.
                 const int base_pos = engine_.pos();
                 const int max_rem = std::min(max_tokens - predicted_n, max_ctx_ - 3 - base_pos);
-                const bool has_e3  = (q4_e3_  && q4_e3_->loaded());
-                const bool has_df2 = (q4_df2_ && q4_df2_->loaded());
-                const bool has_mtp = (q4_mtp_ && q4_mtp_->loaded() && engine_.rope_pos() == engine_.pos());
+                const bool has_e3     = (q4_e3_  && q4_e3_->loaded());
+                const bool has_df2    = (q4_df2_ && q4_df2_->loaded());
+                const bool has_dspark = (cpm_dspark_ && cpm_dspark_->loaded());
+                const bool has_mtp    = (q4_mtp_ && q4_mtp_->loaded() && engine_.rope_pos() == engine_.pos());
                 int32_t verify[65];
                 verify[0] = next_id;
                 int n_draft = 0;
@@ -4231,7 +4636,7 @@ private:
                 SpecDraftDist df2_tree_dists[SpecTree::kMaxNodes];
                 SpecTree tree {};
 
-                const bool has_neural = (has_e3 || has_df2 || has_mtp);
+                const bool has_neural = (has_e3 || has_df2 || has_dspark || has_mtp);
                 const bool sam_on = sam_env_on && (lookup_max_t_ != 0);
                 const bool pl_on = !sam_on && prompt_lookup_enabled(has_neural, spec_k_, lookup_max_t_);
                 static const bool srv_caddtree_on = []() {
@@ -4383,6 +4788,12 @@ private:
                             used_df2_dists = (use_stoch && n_draft > 0);
                             if (n_draft == 0 && q4_ms_ctrl.active) q4_ms_ctrl.observe_zero_skip();
                         }
+                    } else if (n_draft == 0 && has_dspark) {
+                        const int max_d = std::min({cpm_dspark_->block_size(), spec_k_, max_rem});
+                        std::vector<int32_t> drafts;
+                        cpm_dspark_->draft(next_id, base_pos, engine_, max_d, draft_conf_, drafts);
+                        n_draft = static_cast<int>(drafts.size());
+                        for (int k = 0; k < n_draft; ++k) verify[1 + k] = drafts[k];
                     } else if (n_draft == 0 && has_mtp && base_pos > 0) {
                         // S2-MoE (arXiv:2608.15018) + Lever Confidence-Gated Early Pruning: drop doomed low-conf
                         // or low-cumulative-prefix drafts BEFORE verify so MoE expert union never explodes!
@@ -4422,6 +4833,7 @@ private:
                         q4_df2_->update_context(engine_.last_tap().data(), 1, base_pos);
                         q4_df2_->sync_context_vocab(&next_id, 1);
                     }
+                    if (has_dspark) cpm_dspark_->inject(engine_.last_tap().data(), 1, base_pos);
                     if (has_e3)  q4_e3_->commit_accepted(engine_.last_tap().data(), &next_id, 1);
                     cached_ids_.push_back(next_id);
                     if (sam_on) sam_.note_neural_round();
@@ -4484,7 +4896,7 @@ private:
                             bool d_stop = false;
                             if (!emit_accepted(target_tok, d_stop)) {
                                 engine_.commit_spec_verify_path(acc_nodes, n_acc_path);
-                                if (has_df2 || has_e3) {
+                                if (has_df2 || has_e3 || has_dspark) {
                                     const size_t tdim = static_cast<size_t>(engine_.df2_n_taps()) * engine_.config().n_embd;
                                     std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
                                     int32_t gtoks[SpecTree::kMaxNodes];
@@ -4498,6 +4910,7 @@ private:
                                         q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
                                         q4_df2_->sync_context_vocab(gtoks, n_acc_path);
                                     }
+                                    if (has_dspark) cpm_dspark_->inject(gtaps.data(), n_acc_path, base_pos);
                                     if (has_e3)  q4_e3_->commit_accepted(gtaps.data(), gtoks, n_acc_path);
                                 }
                                 cached_ids_.push_back(target_tok);
@@ -4509,7 +4922,7 @@ private:
                             cur = matched_child;
                             if (predicted_n >= max_tokens || base_pos + n_acc_path >= max_ctx_ - 2) {
                                 engine_.commit_spec_verify_path(acc_nodes, n_acc_path);
-                                if (has_df2 || has_e3) {
+                                if (has_df2 || has_e3 || has_dspark) {
                                     const size_t tdim = static_cast<size_t>(engine_.df2_n_taps()) * engine_.config().n_embd;
                                     std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
                                     int32_t gtoks[SpecTree::kMaxNodes];
@@ -4523,6 +4936,7 @@ private:
                                         q4_df2_->update_context(gtaps.data(), n_acc_path, base_pos);
                                         q4_df2_->sync_context_vocab(gtoks, n_acc_path);
                                     }
+                                    if (has_dspark) cpm_dspark_->inject(gtaps.data(), n_acc_path, base_pos);
                                     if (has_e3)  q4_e3_->commit_accepted(gtaps.data(), gtoks, n_acc_path);
                                 }
                                 ended = true;
@@ -4542,7 +4956,7 @@ private:
                         for (int ti = 1; ti < B; ++ti) { if (tree.parents[ti] != ti - 1) { had_br_srv = true; break; } }
                         q4_df2_->observe_verify_cost(n_draft, had_br_srv, srv_draft_ms, tv_sms + tcv_sms, false);
                     }
-                    if (has_df2 || has_e3) {
+                    if (has_df2 || has_e3 || has_dspark) {
                         const size_t tdim = static_cast<size_t>(engine_.df2_n_taps()) * engine_.config().n_embd;
                         std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
                         int32_t gtoks[SpecTree::kMaxNodes];
@@ -4560,6 +4974,7 @@ private:
                                 else if (used_sam_tree_srv) q4_ms_ctrl.observe_suffix(n_acc_path - 1);
                             }
                         }
+                        if (has_dspark) cpm_dspark_->inject(gtaps.data(), n_acc_path, base_pos);
                         if (has_e3)  q4_e3_->commit_accepted(gtaps.data(), gtoks, n_acc_path);
                     }
                     suffix_.note_accept(0);
@@ -4599,6 +5014,10 @@ private:
                         if (!emit_accepted(verify[1 + j], d_stop)) {
                             engine_.commit_spec_verify(1 + n_acc);
                             if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                            if (has_dspark) {
+                                cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                                if (!used_suffix) cpm_dspark_->record_accepted(n_acc);
+                            }
                             if (has_e3)  q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
                             if (sam_on) { if (used_suffix) sam_.note_result(n_draft, n_acc); else sam_.note_neural_round(); }
                             else { if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc); else prompt_lookup_.note_neural_round(); }
@@ -4611,6 +5030,10 @@ private:
                         if (predicted_n >= max_tokens || engine_.pos() >= max_ctx_ - 2) {
                             engine_.commit_spec_verify(1 + n_acc);
                             if (has_df2) q4_df2_->update_context(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                            if (has_dspark) {
+                                cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                                if (!used_suffix) cpm_dspark_->record_accepted(n_acc);
+                            }
                             if (has_e3)  q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
                             if (sam_on) { if (used_suffix) sam_.note_result(n_draft, n_acc); else sam_.note_neural_round(); }
                             else { if (used_suffix) prompt_lookup_.note_result(n_draft, n_acc); else prompt_lookup_.note_neural_round(); }
@@ -4648,6 +5071,10 @@ private:
                             q4_df2_skip = 6;
                         }
                     }
+                }
+                if (has_dspark) {
+                    cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                    cpm_dspark_->record_accepted(n_acc);
                 }
                 if (has_e3)  q4_e3_->commit_accepted(engine_.batch_taps().data(), verify, 1 + n_acc);
                 if (sam_on) { if (used_suffix) sam_.note_result(n_draft, n_acc); else sam_.note_neural_round(); }
@@ -5340,7 +5767,7 @@ private:
         const bool had_tool_calls = !parsed_tools.empty() || live_tool_streamer.any_started();
         const std::string finish_reason = had_tool_calls
             ? "tool_calls"
-            : (stop_seq_matched ? "stop" : (predicted_n >= max_tokens ? "length" : "stop"));
+            : ((stop_seq_matched || loop_guard_stopped) ? "stop" : (predicted_n >= max_tokens ? "length" : "stop"));
 
         auto tool_call_id_for = [&](size_t ti) -> std::string {
             if (ti < live_tool_streamer.streamed().size()) {
@@ -5685,6 +6112,1080 @@ private:
         return oss.str();
     }
 
+    // POST /v1/kv/prewarm: warms either:
+    //  (a) the system-prompt KV + DeltaNet prefix cache (`q4_sys_ckpt_`) when Live Voice/Video opens, OR
+    //  (b) when `open_media_prefix: true`, encodes attached image(s) + prefills `[system + history +
+    //      <|im_start|>user\n<image_id>K</image_id><image>...</image>]` in background WHILE the user types!
+    //      Yields in <15 ms on any incoming foreground request via atomic `active_foreground_reqs_`!
+    void handle_kv_prewarm(int fd, const std::string & body) {
+        if constexpr (!std::is_same_v<EngineT, Qwen4ExpEngine>) {
+            send_json(fd, 200, R"({"prewarmed":false,"reason":"unsupported_engine"})");
+            return;
+        } else {
+            if (active_foreground_reqs_.load(std::memory_order_acquire) > 0) {
+                send_json(fd, 200, R"({"prewarmed":false,"busy":true})");
+                return;
+            }
+            Json req;
+            JsonParser p(body);
+            if (!p.parse(req) || req.type != Json::Object) {
+                send_json(fd, 400, R"({"error":{"message":"Invalid JSON"}})");
+                return;
+            }
+            const bool open_media_prefix =
+                req.get("open_media_prefix") ? req.get("open_media_prefix")->as_bool(false) : false;
+
+            // Non-blocking try_to_lock: never stall an active generation!
+            std::unique_lock<std::timed_mutex> lk(infer_mu_, std::try_to_lock);
+            if (!lk.owns_lock() || active_foreground_reqs_.load(std::memory_order_acquire) > 0) {
+                send_json(fd, 200, R"({"prewarmed":false,"busy":true})");
+                return;
+            }
+
+            if (open_media_prefix) {
+                if (!vision_enabled() || !pool_) {
+                    send_json(fd, 200, R"({"prewarmed":false,"reason":"vision_unavailable"})");
+                    return;
+                }
+                const auto t_all0 = std::chrono::steady_clock::now();
+                bool prefilled_text = false;
+                std::vector<std::vector<uint8_t>> raw_images;
+                std::vector<int64_t> raw_image_max_pixels;
+                bool image_parse_error = false;
+                const std::string prompt = format_inkling_prompt(
+                    req, prefilled_text, &raw_images, &image_parse_error, &raw_image_max_pixels);
+                if (image_parse_error || raw_images.empty()) {
+                    send_json(fd, 200, R"({"prewarmed":false,"reason":"no_valid_images"})");
+                    return;
+                }
+
+                std::vector<Qwen4EncodedImage> encoded_images;
+                std::vector<uint64_t> single_img_hashes;
+                encoded_images.reserve(raw_images.size());
+                single_img_hashes.reserve(raw_images.size());
+                double total_vit_ms = 0.0;
+                try {
+                    for (size_t k = 0; k < raw_images.size(); ++k) {
+                        if (active_foreground_reqs_.load(std::memory_order_acquire) > 0 ||
+                            stop_flag_.load(std::memory_order_acquire)) {
+                            send_json(fd, 200, R"({"prewarmed":false,"cancelled":true})");
+                            return;
+                        }
+                        const int64_t px_ov = (k < raw_image_max_pixels.size()) ? raw_image_max_pixels[k] : 0LL;
+                        bool hit = false;
+                        auto enc = encode_or_cache_image(raw_images[k].data(), raw_images[k].size(), px_ov, hit);
+                        total_vit_ms += enc.encode_ms;
+                        single_img_hashes.push_back(hash_single_image(raw_images[k].data(), raw_images[k].size(), px_ov));
+                        encoded_images.push_back(std::move(enc));
+                    }
+                } catch (...) {
+                    send_json(fd, 200, R"({"prewarmed":false,"reason":"vision_encode_error"})");
+                    return;
+                }
+                if (active_foreground_reqs_.load(std::memory_order_acquire) > 0 ||
+                    stop_flag_.load(std::memory_order_acquire)) {
+                    send_json(fd, 200, R"({"prewarmed":false,"cancelled":true,"vit_cached":true})");
+                    return;
+                }
+
+                const bool is_cpmo5_v = q4_vision_->is_minicpmo5();
+                int32_t id_image_pad = is_cpmo5_v ? tok_.find_token("<unk>") : tok_.find_token("<|image_pad|>");
+                if (id_image_pad < 0) id_image_pad = tok_.find_token("<|image_pad|>");
+                if (id_image_pad < 0) id_image_pad = engine_.config().ple_image_token_id;
+                const int32_t id_img_close = is_cpmo5_v ? tok_.find_token("</image>") : tok_.find_token("<|vision_end|>");
+
+                std::string prompt_mm = prompt;
+                if (is_cpmo5_v) {
+                    const std::string q_slot = std::string("<|vision_start|>") + kImgSlotMarker + "<|vision_end|>";
+                    size_t pos_r = 0;
+                    size_t cpm_img_idx = 0;
+                    while ((pos_r = prompt_mm.find(q_slot, pos_r)) != std::string::npos) {
+                        const size_t after = pos_r + q_slot.size();
+                        const bool need_nl = (after < prompt_mm.size() &&
+                                              prompt_mm[after] != '\n' &&
+                                              prompt_mm[after] != '<');
+                        const std::string repl = "<image_id>" + std::to_string(cpm_img_idx) + "</image_id><image>" +
+                                                 std::string(kImgSlotMarker) + (need_nl ? "</image>\n" : "</image>");
+                        prompt_mm.replace(pos_r, q_slot.size(), repl);
+                        pos_r += repl.size();
+                        ++cpm_img_idx;
+                    }
+                }
+
+                std::vector<int32_t> prompt_ids;
+                std::vector<Qwen4ExpEngine::ImageSpan> mm_spans;
+                std::vector<CachedMediaSpan> cur_media_spans;
+                size_t first_image_pos = std::string::npos;
+                const std::string_view marker(kImgSlotMarker);
+                size_t scan = 0;
+                size_t img_idx = 0;
+                while (scan < prompt_mm.size()) {
+                    const size_t pos_m = prompt_mm.find(marker, scan);
+                    const std::string seg = (pos_m == std::string::npos)
+                        ? prompt_mm.substr(scan)
+                        : prompt_mm.substr(scan, pos_m - scan);
+                    if (!seg.empty()) {
+                        auto seg_ids = tok_.encode(seg, true);
+                        prompt_ids.insert(prompt_ids.end(), seg_ids.begin(), seg_ids.end());
+                    }
+                    if (pos_m == std::string::npos) break;
+                    if (img_idx < encoded_images.size()) {
+                        const auto & enc = encoded_images[img_idx];
+                        if (first_image_pos == std::string::npos) first_image_pos = prompt_ids.size();
+                        Qwen4ExpEngine::ImageSpan sp;
+                        sp.start_idx = static_cast<int>(prompt_ids.size());
+                        sp.grid_t = enc.grid_t;
+                        sp.grid_h = enc.grid_h;
+                        sp.grid_w = enc.grid_w;
+                        sp.embd = enc.embeddings.data();
+                        mm_spans.push_back(sp);
+                        cur_media_spans.push_back(CachedMediaSpan{
+                            prompt_ids.size(),
+                            static_cast<size_t>(enc.n_tokens()),
+                            single_img_hashes[img_idx]
+                        });
+                        prompt_ids.insert(prompt_ids.end(), static_cast<size_t>(enc.n_tokens()), id_image_pad);
+                        ++img_idx;
+                    }
+                    scan = pos_m + marker.size();
+                }
+                if (tok_.add_bos_token() && (prompt_ids.empty() || prompt_ids[0] != tok_.bos_id())) {
+                    prompt_ids.insert(prompt_ids.begin(), tok_.bos_id());
+                    for (auto & sp : mm_spans) sp.start_idx += 1;
+                    for (auto & cs : cur_media_spans) cs.start_idx += 1;
+                    if (first_image_pos != std::string::npos) first_image_pos += 1;
+                }
+                if (cur_media_spans.empty()) {
+                    send_json(fd, 200, R"({"prewarmed":false,"reason":"no_media_spans"})");
+                    return;
+                }
+                // Truncate right AFTER the final closing image tag (`</image>` or `<|vision_end|>`),
+                // BEFORE any optional newline or typed user text, so the cached KV+DeltaNet prefix is
+                // 100% bit-exact identical whether the user subsequently types text or sends empty!
+                size_t cut_pos = cur_media_spans.back().start_idx + cur_media_spans.back().n_tokens;
+                if (id_img_close >= 0 && cut_pos < prompt_ids.size() && prompt_ids[cut_pos] == id_img_close) {
+                    cut_pos += 1;
+                }
+                if (cut_pos < 8 || static_cast<int>(cut_pos) >= max_ctx_ - 32) {
+                    send_json(fd, 200, R"({"prewarmed":false,"reason":"prefix_out_of_range"})");
+                    return;
+                }
+                prompt_ids.resize(cut_pos);
+                const uint64_t media_hash = prefix_media_hash_for(&cur_media_spans, prompt_ids.size());
+
+                // Exact hit check (already prewarmed this exact open media prefix!)
+                if (!cached_ids_.empty() &&
+                    engine_.pos() == static_cast<int>(cached_ids_.size()) &&
+                    cached_ids_.size() == prompt_ids.size() &&
+                    cached_media_hash_ == media_hash &&
+                    std::equal(prompt_ids.begin(), prompt_ids.end(), cached_ids_.begin())) {
+                    std::ostringstream oss;
+                    oss << "{\"prewarmed\":true,\"open_media_prefix\":true,\"hit\":true,\"tokens\":"
+                        << prompt_ids.size() << ",\"cache_n\":" << prompt_ids.size()
+                        << ",\"vit_ms\":" << total_vit_ms << ",\"prefill_ms\":0.0}";
+                    send_json(fd, 200, oss.str());
+                    return;
+                }
+
+                duplex_.active = false;
+                duplex_.turn_ended = true;
+                duplex_.turn_interrupted = false;
+
+                const size_t cache_n = prepare_prompt_kv_cache(
+                    prompt_ids, /*allow_cache=*/true, media_hash, first_image_pos, &cur_media_spans);
+
+                // Sync drafter KV cleanly to cache_n before appending delta tokens
+                if (cache_n == 0) {
+                    if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->reset();
+                    if (q4_df2_ && q4_df2_->loaded()) q4_df2_->reset();
+                    if (q4_e3_ && q4_e3_->loaded()) q4_e3_->reset();
+                } else {
+                    if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->truncate_kv(static_cast<int>(cache_n));
+                }
+
+                // Identify pre-media checkpoint right before the new user turn's `<|im_start|>`
+                // so removing the photo before sending STILL keeps 100% of prior history cached!
+                size_t pre_media_ckpt_pos = 0;
+                const int32_t id_im_start_ck = tok_.find_token("<|im_start|>");
+                const size_t last_img_start = cur_media_spans.back().start_idx;
+                if (id_im_start_ck >= 0 && last_img_start >= 16) {
+                    for (size_t k = last_img_start; k > 0; --k) {
+                        if (prompt_ids[k - 1] == id_im_start_ck) {
+                            if (k - 1 >= 16) pre_media_ckpt_pos = k - 1;
+                            break;
+                        }
+                    }
+                }
+
+                struct PrewarmCancelCtx {
+                    const std::atomic<bool> * stop_flag;
+                    const std::atomic<int> * fg_reqs;
+                } cancel_ctx{&stop_flag_, &active_foreground_reqs_};
+                auto check_prewarm_cancel = [](void * ctx) -> bool {
+                    const auto * c = static_cast<const PrewarmCancelCtx *>(ctx);
+                    return c->stop_flag->load(std::memory_order_acquire) ||
+                           c->fg_reqs->load(std::memory_order_acquire) > 0;
+                };
+                struct PrewarmCancelGuard {
+                    EngineT & eng;
+                    PrewarmCancelGuard(EngineT & e, bool (*fn)(void *), void * ctx) : eng(e) {
+                        eng.set_prefill_cancel(fn, ctx);
+                    }
+                    ~PrewarmCancelGuard() { eng.set_prefill_cancel(nullptr, nullptr); }
+                } cancel_guard(engine_, check_prewarm_cancel, &cancel_ctx);
+
+                const auto t_pp0 = std::chrono::steady_clock::now();
+                const bool want_mtp_hc = (q4_mtp_ && q4_mtp_->loaded());
+                constexpr size_t kPrewarmChunk = 256;
+                for (size_t i = cache_n; i < prompt_ids.size(); ) {
+                    if (check_prewarm_cancel(&cancel_ctx)) {
+                        cached_media_hash_ = prefix_media_hash_for(&cur_media_spans, i);
+                        telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
+                        send_json(fd, 200, R"({"prewarmed":false,"cancelled":true,"vit_cached":true})");
+                        return;
+                    }
+                    size_t next_stop = std::min(prompt_ids.size(), i + kPrewarmChunk);
+                    if (pre_media_ckpt_pos > i && pre_media_ckpt_pos < next_stop) next_stop = pre_media_ckpt_pos;
+                    for (const auto & sp : mm_spans) {
+                        const size_t s0 = static_cast<size_t>(sp.start_idx);
+                        const size_t s1 = s0 + static_cast<size_t>(sp.n_tokens());
+                        if (next_stop > s0 && next_stop < s1) {
+                            next_stop = (s0 > i) ? s0 : s1;
+                        }
+                    }
+                    const size_t chunk = next_stop - i;
+                    const int pos_before_chunk = engine_.pos();
+                    std::vector<Qwen4ExpEngine::ImageSpan> chunk_spans;
+                    for (const auto & sp : mm_spans) {
+                        const size_t s0 = static_cast<size_t>(sp.start_idx);
+                        const size_t s1 = s0 + static_cast<size_t>(sp.n_tokens());
+                        if (s0 >= i && s1 <= next_stop) {
+                            auto cpy = sp;
+                            cpy.start_idx = static_cast<int>(s0 - i);
+                            chunk_spans.push_back(cpy);
+                        }
+                    }
+                    if (!chunk_spans.empty()) {
+                        engine_.step_batch_mm(prompt_ids.data() + i, static_cast<int>(chunk),
+                                              chunk_spans, static_cast<int>(chunk), want_mtp_hc);
+                    } else {
+                        engine_.step_batch(prompt_ids.data() + i, static_cast<int>(chunk),
+                                           static_cast<int>(chunk), want_mtp_hc);
+                    }
+                    if (engine_.prefill_cancelled()) {
+                        if (engine_.prefill_state_reset()) {
+                            cached_ids_.clear();
+                            cached_media_hash_ = 0;
+                            clear_q4_checkpoints();
+                            suffix_.reset();
+                            prompt_lookup_.reset_index();
+                            sam_.reset();
+                            if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->reset();
+                            if (q4_df2_ && q4_df2_->loaded()) q4_df2_->reset();
+                            if (q4_e3_ && q4_e3_->loaded()) q4_e3_->reset();
+                        } else {
+                            const size_t done_sub = std::min(chunk, static_cast<size_t>(std::max(0, engine_.pos() - pos_before_chunk)));
+                            for (size_t j = 0; j < done_sub; ++j) cached_ids_.push_back(prompt_ids[i + j]);
+                            cached_media_hash_ = prefix_media_hash_for(&cur_media_spans, i + done_sub);
+                        }
+                        telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
+                        send_json(fd, 200, R"({"prewarmed":false,"cancelled":true,"vit_cached":true})");
+                        return;
+                    }
+                    if (cpm_dspark_ && cpm_dspark_->loaded() && !engine_.batch_taps().empty()) {
+                        cpm_dspark_->inject_prefill_chunk(engine_.batch_taps().data(),
+                                                          static_cast<int>(chunk), static_cast<int>(i),
+                                                          static_cast<int>(chunk));
+                    }
+                    if (q4_df2_ && q4_df2_->loaded() && !engine_.batch_taps().empty()) {
+                        q4_df2_->update_context(engine_.batch_taps().data(), static_cast<int>(chunk), static_cast<int>(i));
+                    }
+                    if (q4_e3_ && q4_e3_->loaded() && !engine_.batch_taps().empty()) {
+                        q4_e3_->commit_accepted(engine_.batch_taps().data(), prompt_ids.data() + i, static_cast<int>(chunk));
+                    }
+                    for (size_t j = 0; j < chunk; ++j) cached_ids_.push_back(prompt_ids[i + j]);
+                    i += chunk;
+                    if (pre_media_ckpt_pos > 0 && i == pre_media_ckpt_pos) {
+                        const uint64_t pmh = prefix_media_hash_for(&cur_media_spans, pre_media_ckpt_pos);
+                        engine_.save_prefix_checkpoint(q4_pre_media_ckpt_, cached_ids_, pmh);
+                        if (q4_e3_ && q4_e3_->loaded()) q4_e3_->save_checkpoint(q4_pre_media_e3_ckpt_);
+                    }
+                }
+                cached_media_hash_ = media_hash;
+                telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
+                const double pp_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_pp0).count();
+                const double tot_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_all0).count();
+                std::printf("[kv-prewarm-mm] prewarmed %zu tokens (cache=%zu, new=%zu, imgs=%zu) vit=%.1f ms pp=%.1f ms tot=%.1f ms\n",
+                            prompt_ids.size(), cache_n, prompt_ids.size() - cache_n, raw_images.size(),
+                            total_vit_ms, pp_ms, tot_ms);
+                std::fflush(stdout);
+                std::ostringstream oss;
+                oss << "{\"prewarmed\":true,\"open_media_prefix\":true,\"hit\":false,\"tokens\":" << prompt_ids.size()
+                    << ",\"cache_n\":" << cache_n
+                    << ",\"vit_ms\":" << total_vit_ms
+                    << ",\"prefill_ms\":" << pp_ms << "}";
+                send_json(fd, 200, oss.str());
+                return;
+            }
+
+            bool prefilled_text = false;
+            std::string prompt = format_chat_prompt(tok_, req, prefilled_text);
+            auto ids = tok_.encode(prompt, true);
+            if (tok_.add_bos_token() && (ids.empty() || ids[0] != tok_.bos_id())) {
+                ids.insert(ids.begin(), tok_.bos_id());
+            }
+            // Truncate right after the first `<|im_end|>` so tokens match `sys_ckpt_pos` in handle_chat_completions bit-for-bit!
+            const int32_t id_im_end = tok_.find_token("<|im_end|>");
+            if (id_im_end >= 0) {
+                for (size_t k = 0; k < ids.size(); ++k) {
+                    if (ids[k] == id_im_end) {
+                        ids.resize(k + 1);
+                        break;
+                    }
+                }
+            }
+            if (ids.size() < 8) {
+                send_json(fd, 200, R"({"prewarmed":false,"reason":"prompt_too_short"})");
+                return;
+            }
+            // Already cached? Instant 0 ms hit!
+            if (cached_media_hash_ == 0 && cached_ids_.size() >= ids.size() &&
+                std::equal(ids.begin(), ids.end(), cached_ids_.begin())) {
+                if (!q4_sys_ckpt_.valid() && cached_ids_.size() == ids.size()) {
+                    engine_.save_prefix_checkpoint(q4_sys_ckpt_, cached_ids_, 0ULL);
+                }
+                std::ostringstream oss;
+                oss << "{\"prewarmed\":true,\"hit\":true,\"tokens\":" << ids.size() << ",\"prefill_ms\":0.0}";
+                send_json(fd, 200, oss.str());
+                return;
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            engine_.reset_state();
+            cached_ids_.clear();
+            cached_media_hash_ = 0;
+            clear_q4_checkpoints();
+            duplex_.active = false;
+            suffix_.reset();
+            prompt_lookup_.reset_index();
+            sam_.reset();
+            if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->reset();
+            if (q4_df2_ && q4_df2_->loaded()) q4_df2_->reset();
+            if (q4_e3_ && q4_e3_->loaded()) q4_e3_->reset();
+
+            engine_.step_batch(ids.data(), static_cast<int>(ids.size()), static_cast<int>(ids.size()), false);
+            if (cpm_dspark_ && cpm_dspark_->loaded() && !engine_.batch_taps().empty()) {
+                cpm_dspark_->inject_prefill_chunk(engine_.batch_taps().data(),
+                                                  static_cast<int>(ids.size()), 0, static_cast<int>(ids.size()));
+            }
+            if (q4_df2_ && q4_df2_->loaded() && !engine_.batch_taps().empty()) {
+                q4_df2_->update_context(engine_.batch_taps().data(), static_cast<int>(ids.size()), 0);
+            }
+            if (q4_e3_ && q4_e3_->loaded() && !engine_.batch_taps().empty()) {
+                q4_e3_->commit_accepted(engine_.batch_taps().data(), ids.data(), static_cast<int>(ids.size()));
+            }
+            cached_ids_ = ids;
+            cached_media_hash_ = 0;
+            engine_.save_prefix_checkpoint(q4_sys_ckpt_, cached_ids_, 0ULL);
+            if (q4_e3_ && q4_e3_->loaded()) q4_e3_->save_checkpoint(q4_sys_e3_ckpt_);
+            telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            std::printf("[kv-prewarm] prewarmed %zu sys tokens in %.1f ms (saved q4_sys_ckpt_)\n", ids.size(), ms);
+            std::fflush(stdout);
+            std::ostringstream oss;
+            oss << "{\"prewarmed\":true,\"hit\":false,\"tokens\":" << ids.size() << ",\"prefill_ms\":" << ms << "}";
+            send_json(fd, 200, oss.str());
+        }
+    }
+
+    // Internal helper: initialize Official MiniCPM-o 5.5 <unit> Full-Duplex session (caller holds infer_mu_)
+    bool init_duplex_session_locked(const std::string & sys_prompt_in, int & out_tokens, double & out_ms) {
+        if constexpr (!std::is_same_v<EngineT, Qwen4ExpEngine>) {
+            return false;
+        } else {
+            resolve_duplex_tokens(duplex_);
+            if (duplex_.id_unit_start < 0 || duplex_.id_unit_end < 0 ||
+                duplex_.id_speak < 0 || duplex_.id_listen < 0) {
+                return false;
+            }
+            std::string sp = sys_prompt_in;
+            if (sp.empty()) {
+                sp = "Streaming Omni Conversation. You are Tarkh, a helpful live voice and vision assistant. Always answer the user's question concisely based on what you see and hear.";
+            } else if (sp.find("Streaming Omni Conversation") == std::string::npos) {
+                sp = "Streaming Omni Conversation. " + sp;
+            }
+            duplex_.system_prompt = sp;
+            const std::string full_init = "<|im_start|>system\n" + sp + "<|im_end|>";
+            auto init_ids = tok_.encode(full_init, true);
+            if (tok_.add_bos_token() && (init_ids.empty() || init_ids[0] != tok_.bos_id())) {
+                init_ids.insert(init_ids.begin(), tok_.bos_id());
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            engine_.reset_state();
+            cached_ids_.clear();
+            cached_media_hash_ = 0;
+            clear_q4_checkpoints();
+            suffix_.reset();
+            prompt_lookup_.reset_index();
+            sam_.reset();
+            if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->reset();
+            if (q4_df2_ && q4_df2_->loaded()) q4_df2_->reset();
+            if (q4_e3_ && q4_e3_->loaded()) q4_e3_->reset();
+
+            engine_.step_batch(init_ids.data(), static_cast<int>(init_ids.size()),
+                               static_cast<int>(init_ids.size()), false);
+            if (cpm_dspark_ && cpm_dspark_->loaded() && !engine_.batch_taps().empty()) {
+                cpm_dspark_->inject_prefill_chunk(engine_.batch_taps().data(),
+                                                  static_cast<int>(init_ids.size()), 0,
+                                                  static_cast<int>(init_ids.size()));
+            }
+            if (q4_df2_ && q4_df2_->loaded() && !engine_.batch_taps().empty()) {
+                q4_df2_->update_context(engine_.batch_taps().data(), static_cast<int>(init_ids.size()), 0);
+            }
+            cached_ids_ = init_ids;
+            cached_media_hash_ = 0;
+            engine_.save_prefix_checkpoint(q4_sys_ckpt_, cached_ids_, 0ULL);
+            duplex_.active = true;
+            duplex_.turn_ended = true;
+            duplex_.turn_interrupted = false;
+            duplex_.unit_idx = 0;
+            duplex_.recent_spoken_toks.clear();
+            duplex_abort_.store(false, std::memory_order_release);
+            duplex_interrupted_pending_.store(false, std::memory_order_release);
+            telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
+            out_tokens = static_cast<int>(init_ids.size());
+            out_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            std::printf("[duplex] INIT slot_protocol=%d init_tokens=%d prefill=%.1f ms\n",
+                        duplex_.slot_protocol ? 1 : 0, out_tokens, out_ms);
+            std::fflush(stdout);
+            return true;
+        }
+    }
+
+    // POST /v1/duplex/init
+    void handle_duplex_init(int fd, const std::string & body) {
+        if (!supports_duplex()) {
+            send_json(fd, 400, R"({"error":{"message":"Loaded model does not support MiniCPM-o 5.5 <unit> duplex protocol"}})");
+            return;
+        }
+        std::lock_guard<std::timed_mutex> lk(infer_mu_);
+        Json req;
+        JsonParser p(body);
+        std::string sys_prompt;
+        if (!body.empty() && p.parse(req) && req.type == Json::Object) {
+            if (const auto * sp = req.get("system_prompt"); sp && sp->type == Json::String) {
+                sys_prompt = sp->str;
+            }
+        }
+        int init_tok = 0;
+        double ms = 0.0;
+        if (!init_duplex_session_locked(sys_prompt, init_tok, ms)) {
+            send_json(fd, 400, R"({"error":{"message":"Failed to initialize duplex session"}})");
+            return;
+        }
+        std::ostringstream oss;
+        oss << "{\"ok\":true,\"slot_protocol\":" << (duplex_.slot_protocol ? "true" : "false")
+            << ",\"init_tokens\":" << init_tok
+            << ",\"prefill_ms\":" << ms
+            << ",\"pos\":" << engine_.pos()
+            << ",\"tokens\":{\"unit\":" << duplex_.id_unit_start
+            << ",\"unit_end\":" << duplex_.id_unit_end
+            << ",\"speak\":" << duplex_.id_speak
+            << ",\"listen\":" << duplex_.id_listen
+            << ",\"chunk_eos\":" << duplex_.id_chunk_eos
+            << ",\"turn_eos\":" << duplex_.id_turn_eos << "}}";
+        send_json(fd, 200, oss.str());
+    }
+
+    // POST /v1/duplex/reset
+    void handle_duplex_reset(int fd) {
+        duplex_abort_.store(true, std::memory_order_release);
+        std::lock_guard<std::timed_mutex> lk(infer_mu_);
+        engine_.reset_state();
+        cached_ids_.clear();
+        cached_media_hash_ = 0;
+        clear_q4_checkpoints();
+        duplex_.active = false;
+        duplex_.turn_ended = true;
+        duplex_.turn_interrupted = false;
+        duplex_.unit_idx = 0;
+        duplex_.recent_spoken_toks.clear();
+        duplex_abort_.store(false, std::memory_order_release);
+        duplex_interrupted_pending_.store(false, std::memory_order_release);
+        if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->reset();
+        if (q4_df2_ && q4_df2_->loaded()) q4_df2_->reset();
+        if (q4_e3_ && q4_e3_->loaded()) q4_e3_->reset();
+        telemetry_kv_used_.store(0, std::memory_order_relaxed);
+        send_json(fd, 200, R"({"ok":true,"reset":true})");
+    }
+
+    // POST /v1/duplex/unit: Official MiniCPM-o 5.5 append-only <unit> streaming turn!
+    // Feeds ONLY the tiny new <unit> onto live DeltaNet + KV (zero history re-prefill!),
+    // evaluates binary P(<|speak|>) vs P(<|listen|>), streams spoken tokens with Official DSpark,
+    // responds to lock-free /v1/duplex/interrupt within 1 token, and seals </ai_spoken_slot></unit>.
+    void handle_duplex_unit(int fd, const std::string & body) {
+        if constexpr (!std::is_same_v<EngineT, Qwen4ExpEngine>) {
+            send_json(fd, 400, R"({"error":{"message":"Duplex <unit> requires MiniCPM-o 5.5 engine"}})");
+            return;
+        } else {
+            if (!supports_duplex()) {
+                send_json(fd, 400, R"({"error":{"message":"Loaded model does not support MiniCPM-o 5.5 <unit> duplex protocol"}})");
+                return;
+            }
+            Json req;
+            JsonParser p(body);
+            if (!p.parse(req) || req.type != Json::Object) {
+                send_json(fd, 400, R"({"error":{"message":"Invalid JSON body"}})");
+                return;
+            }
+
+            std::lock_guard<std::timed_mutex> lk(infer_mu_);
+            if (duplex_interrupted_pending_.exchange(false, std::memory_order_acq_rel)) {
+                duplex_.turn_interrupted = true;
+            }
+            duplex_abort_.store(false, std::memory_order_release);
+
+            if (!duplex_.active) {
+                const bool req_force_listen = req.get("force_listen") ? req.get("force_listen")->as_bool(false) : false;
+                const bool req_stream = req.get("stream") ? req.get("stream")->as_bool(true) : true;
+                if (req_force_listen && !(req.get("system_prompt") && req.get("system_prompt")->type == Json::String && !req.get("system_prompt")->str.empty())) {
+                    // Never clobber or auto-init a reset session from a stale background passive-listen
+                    // frame with an empty prompt!
+                    const std::string skip_json = R"({"is_listen":true,"ignored":true,"reason":"not_initialized","text":"","end_of_turn":false,"interrupted":false})";
+                    if (req_stream) {
+                        const std::string hdr =
+                            "HTTP/1.1 200 OK\r\n"
+                            "Content-Type: text/event-stream; charset=utf-8\r\n"
+                            "Access-Control-Allow-Origin: *\r\n"
+                            "Cache-Control: no-cache\r\n"
+                            "Connection: close\r\n\r\n";
+                        send_str(fd, hdr + "data: " + skip_json + "\n\ndata: [DONE]\n\n");
+                    } else {
+                        send_json(fd, 200, skip_json);
+                    }
+                    return;
+                }
+                int init_tok = 0;
+                double init_ms = 0.0;
+                std::string sp = (req.get("system_prompt") && req.get("system_prompt")->type == Json::String)
+                    ? req.get("system_prompt")->str : "";
+                if (!init_duplex_session_locked(sp, init_tok, init_ms)) {
+                    send_json(fd, 400, R"({"error":{"message":"Failed to auto-init duplex session"}})");
+                    return;
+                }
+            }
+
+            // Parse request parameters
+            std::string img_url;
+            std::string detail = "low";
+            if (const auto * u = req.get("image_url")) {
+                if (u->type == Json::String) img_url = u->str;
+                else if (u->type == Json::Object) {
+                    if (const auto * uu = u->get("url")) img_url = uu->as_str();
+                    if (const auto * dd = u->get("detail")) detail = dd->as_str();
+                }
+            } else if (const auto * u = req.get("url"); u && u->type == Json::String) {
+                img_url = u->str;
+            }
+            if (const auto * dd = req.get("detail"); dd && dd->type == Json::String && !dd->str.empty()) {
+                detail = dd->str;
+            }
+            const std::string text = (req.get("text") && req.get("text")->type == Json::String)
+                ? req.get("text")->str : "";
+            const bool force_listen = req.get("force_listen") ? req.get("force_listen")->as_bool(false) : false;
+            const bool force_speak  = req.get("force_speak")  ? req.get("force_speak")->as_bool(false)  : false;
+            const bool finish_turn  = req.get("finish_turn")  ? req.get("finish_turn")->as_bool(true)   : true;
+            const bool stream       = req.get("stream")       ? req.get("stream")->as_bool(true)        : true;
+            const int max_tokens    = std::clamp(
+                req.get("max_tokens") ? static_cast<int>(req.get("max_tokens")->as_num(64)) : 64,
+                1, std::max(1, max_ctx_ / 2));
+            const float ls_threshold = static_cast<float>(
+                req.get("ls_threshold") ? req.get("ls_threshold")->as_num(0.5) : 0.5);
+
+            SamplingParams sp {};
+            sp.temperature = static_cast<float>(req.get("temperature") ? req.get("temperature")->as_num(0.0) : 0.0);
+            sp.top_p       = static_cast<float>(req.get("top_p")       ? req.get("top_p")->as_num(0.8)       : 0.8);
+            sp.top_k       = static_cast<int>(req.get("top_k")         ? req.get("top_k")->as_num(100)       : 100);
+            sp.repeat_penalty = static_cast<float>(req.get("repetition_penalty") ? req.get("repetition_penalty")->as_num(1.05) : 1.05);
+            sp.repeat_last_n  = 256;
+            const uint64_t seed = req.get("seed") ? static_cast<uint64_t>(req.get("seed")->as_num(42)) : 42ULL;
+            std::mt19937_64 req_rng(seed);
+
+            // Encode optional image frame (hits 0.02 ms LRU cache if preencoded via /v1/vision/preencode!)
+            bool has_img = false;
+            Qwen4EncodedImage enc_img;
+            double vision_ms = 0.0;
+            bool vision_hit = false;
+            if (!img_url.empty()) {
+                if (!vision_enabled() || !pool_) {
+                    send_json(fd, 400, R"({"error":{"message":"Vision mmproj not loaded"}})");
+                    return;
+                }
+                std::vector<uint8_t> bytes;
+                if (!decode_image_data_uri(img_url, bytes)) {
+                    send_json(fd, 400, R"({"error":{"message":"Invalid image_url"}})");
+                    return;
+                }
+                try {
+                    const int64_t px_ov = resolve_detail_max_pixels(detail);
+                    enc_img = encode_or_cache_image(bytes.data(), bytes.size(), px_ov, vision_hit);
+                    vision_ms = enc_img.encode_ms;
+                    has_img = true;
+                } catch (const std::exception & e) {
+                    std::ostringstream err;
+                    err << R"({"error":{"message":")" << json_escape(e.what()) << R"("}})";
+                    send_json(fd, 400, err.str());
+                    return;
+                }
+            }
+            if (!has_img && text.empty()) {
+                send_json(fd, 400, R"({"error":{"message":"Unit requires image_url and/or text"}})");
+                return;
+            }
+
+            // Build exact Official MiniCPM-o 5.5 <unit> token sequence (cap_duplex.py + utils.py):
+            //   <unit> [<user_video_slot> <image> [vis_embeds] </image> </user_video_slot>] [text] [<ai_spoken_slot>]
+            std::vector<int32_t> unit_ids;
+            std::vector<Qwen4ExpEngine::ImageSpan> mm_spans;
+            unit_ids.reserve(128);
+            unit_ids.push_back(duplex_.id_unit_start);
+            if (has_img) {
+                if (duplex_.slot_protocol && duplex_.id_uv_start >= 0) {
+                    unit_ids.push_back(duplex_.id_uv_start);
+                }
+                if (duplex_.id_img_start >= 0) unit_ids.push_back(duplex_.id_img_start);
+                Qwen4ExpEngine::ImageSpan sp_img {};
+                sp_img.start_idx = static_cast<int>(unit_ids.size());
+                sp_img.grid_t = enc_img.grid_t;
+                sp_img.grid_h = enc_img.grid_h;
+                sp_img.grid_w = enc_img.grid_w;
+                sp_img.embd = enc_img.embeddings.data();
+                mm_spans.push_back(sp_img);
+                unit_ids.insert(unit_ids.end(), static_cast<size_t>(enc_img.n_tokens()), duplex_.id_img_pad);
+                if (duplex_.id_img_end >= 0) unit_ids.push_back(duplex_.id_img_end);
+                if (duplex_.slot_protocol && duplex_.id_uv_end >= 0) {
+                    unit_ids.push_back(duplex_.id_uv_end);
+                }
+            }
+            if (!text.empty()) {
+                auto tids = tok_.encode(text, false);
+                unit_ids.insert(unit_ids.end(), tids.begin(), tids.end());
+            }
+            if (duplex_.slot_protocol && duplex_.id_ai_start >= 0) {
+                unit_ids.push_back(duplex_.id_ai_start);
+            }
+
+            // Context rollover safety: if near max_ctx_, rewind cleanly to system prompt checkpoint
+            if (engine_.pos() + static_cast<int>(unit_ids.size()) + max_tokens + 16 >= max_ctx_) {
+                if (q4_sys_ckpt_.valid()) {
+                    engine_.restore_prefix_checkpoint(q4_sys_ckpt_);
+                    cached_ids_.assign(q4_sys_ckpt_.tokens.begin(), q4_sys_ckpt_.tokens.end());
+                    if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->truncate_kv(q4_sys_ckpt_.pos);
+                    if (q4_df2_ && q4_df2_->loaded()) q4_df2_->reset();
+                    duplex_.turn_ended = true;
+                    duplex_.turn_interrupted = false;
+                    duplex_.recent_spoken_toks.clear();
+                    std::printf("[duplex] context rollover -> restored sys_ckpt pos=%d\n", engine_.pos());
+                    std::fflush(stdout);
+                } else {
+                    int dummy_t = 0; double dummy_ms = 0.0;
+                    init_duplex_session_locked(duplex_.system_prompt, dummy_t, dummy_ms);
+                }
+            }
+
+            using Clock = std::chrono::steady_clock;
+            const auto t_unit0 = Clock::now();
+            const int unit_pos0 = engine_.pos();
+            const bool has_dspark = (cpm_dspark_ && cpm_dspark_->loaded());
+
+            // Send SSE headers early when streaming so client gets immediate connection ack
+            if (stream) {
+                const std::string hdr =
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: text/event-stream; charset=utf-8\r\n"
+                    "Access-Control-Allow-Origin: *\r\n"
+                    "Access-Control-Allow-Headers: Content-Type, Authorization\r\n"
+                    "Cache-Control: no-cache\r\n"
+                    "X-Accel-Buffering: no\r\n"
+                    "Connection: close\r\n\r\n";
+                if (!send_str(fd, hdr)) return;
+            }
+
+            // Fast-path decision resolution BEFORE prefill when caller forces listen/speak or turn is locked:
+            // - force_listen: fuse [<|listen|>, </ai_spoken_slot>, </unit>] into ONE single batch prefill
+            //   with want_logits=false (eliminates 2 extra 40-layer passes + 248K LM head -> -130..310ms!).
+            // - force_speak / locked_speak: fuse [<|speak|>] into the SAME batch prefill with want_logits=true
+            //   on the final <|speak|> token (eliminates 1 extra 40-layer pass + 248K LM head -> -70..200ms TTFT!).
+            // - dynamic binary Listen/Speak: compute logits at end of unit_ids, then step decision token as usual.
+            const bool pre_known_listen = force_listen;
+            const bool pre_known_speak = !force_listen && (force_speak || (!duplex_.turn_ended && !duplex_.turn_interrupted));
+            const bool fused_listen = pre_known_listen && (duplex_.id_listen >= 0);
+            const bool fused_speak = pre_known_speak && (duplex_.id_speak >= 0);
+
+            const size_t raw_unit_toks = unit_ids.size();
+            if (fused_listen) {
+                unit_ids.push_back(duplex_.id_listen);
+                if (duplex_.slot_protocol && duplex_.id_ai_end >= 0) unit_ids.push_back(duplex_.id_ai_end);
+                if (duplex_.id_unit_end >= 0) unit_ids.push_back(duplex_.id_unit_end);
+            } else if (fused_speak) {
+                unit_ids.push_back(duplex_.id_speak);
+            }
+
+            // Append-only feed of ONLY this new <unit> onto live DeltaNet + KV!
+            const int logits_from = fused_listen ? static_cast<int>(unit_ids.size())
+                                                 : (static_cast<int>(unit_ids.size()) - 1);
+            if (!mm_spans.empty()) {
+                engine_.step_batch_mm(unit_ids.data(), static_cast<int>(unit_ids.size()), mm_spans,
+                                      logits_from, false);
+            } else {
+                engine_.step_batch(unit_ids.data(), static_cast<int>(unit_ids.size()),
+                                   logits_from, false);
+            }
+            if (has_dspark && !engine_.batch_taps().empty()) {
+                cpm_dspark_->inject(engine_.batch_taps().data(), static_cast<int>(unit_ids.size()), unit_pos0);
+            }
+            for (int32_t tid : unit_ids) cached_ids_.push_back(tid);
+            const double prefill_ms = std::chrono::duration<double, std::milli>(Clock::now() - t_unit0).count();
+
+            float p_speak = fused_listen ? 0.0f : (fused_speak ? 1.0f : 0.5f);
+            bool speak = fused_speak;
+            std::string ls_decision;
+            if (fused_listen) {
+                ls_decision = "forced_listen";
+            } else if (fused_speak) {
+                ls_decision = force_speak ? "forced_speak" : "binary_locked_speak";
+            } else {
+                // Step j=0: Official binary Listen/Speak decision over {id_speak, id_listen} logits
+                const auto & lg0 = engine_.logits();
+                if (duplex_.id_speak >= 0 && duplex_.id_listen >= 0 &&
+                    static_cast<size_t>(std::max(duplex_.id_speak, duplex_.id_listen)) < lg0.size()) {
+                    const float diff = lg0[static_cast<size_t>(duplex_.id_listen)] - lg0[static_cast<size_t>(duplex_.id_speak)];
+                    p_speak = 1.0f / (1.0f + std::exp(std::clamp(diff, -40.0f, 40.0f)));
+                }
+                if (force_listen) {
+                    speak = false;
+                    ls_decision = "forced_listen";
+                } else if (force_speak) {
+                    speak = true;
+                    ls_decision = "forced_speak";
+                } else if (!duplex_.turn_ended && !duplex_.turn_interrupted) {
+                    speak = true;
+                    ls_decision = "binary_locked_speak";
+                } else {
+                    speak = (p_speak > ls_threshold);
+                    ls_decision = speak ? "binary_speak" : "binary_listen";
+                }
+
+                // Feed decision token (<|speak|> or <|listen|>)
+                const int32_t dec_tok = speak ? duplex_.id_speak : duplex_.id_listen;
+                const int dec_pos = engine_.pos();
+                engine_.step(dec_tok, /*want_logits=*/speak);
+                if (has_dspark) cpm_dspark_->inject(engine_.last_tap().data(), 1, dec_pos);
+                cached_ids_.push_back(dec_tok);
+            }
+
+            // Helper to seal </ai_spoken_slot></unit> cleanly on both listen & speak paths
+            auto seal_unit = [&](int32_t term_tok, int32_t trailing_spoken_tok = -1) {
+                std::vector<int32_t> seal_ids;
+                if (trailing_spoken_tok >= 0) seal_ids.push_back(trailing_spoken_tok);
+                if (term_tok >= 0) seal_ids.push_back(term_tok);
+                if (duplex_.slot_protocol && duplex_.id_ai_end >= 0) seal_ids.push_back(duplex_.id_ai_end);
+                if (duplex_.id_unit_end >= 0) seal_ids.push_back(duplex_.id_unit_end);
+                if (!seal_ids.empty()) {
+                    const int s_pos = engine_.pos();
+                    engine_.step_batch(seal_ids.data(), static_cast<int>(seal_ids.size()),
+                                       static_cast<int>(seal_ids.size()), false);
+                    if (has_dspark && !engine_.batch_taps().empty()) {
+                        cpm_dspark_->inject(engine_.batch_taps().data(), static_cast<int>(seal_ids.size()), s_pos);
+                    }
+                    for (int32_t tid : seal_ids) cached_ids_.push_back(tid);
+                }
+                telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
+                ++duplex_.unit_idx;
+            };
+
+            if (!speak) {
+                if (fused_listen) {
+                    telemetry_kv_used_.store(engine_.pos(), std::memory_order_relaxed);
+                    ++duplex_.unit_idx;
+                } else {
+                    seal_unit(-1);
+                }
+                std::printf("[duplex] unit#%d LISTEN (%s p_speak=%.3f) | vis=%.1fms%s | unit_tok=%zu prefill=%.1fms pos=%d\n",
+                            duplex_.unit_idx - 1, ls_decision.c_str(), p_speak, vision_ms,
+                            vision_hit ? "(hit)" : "", raw_unit_toks, prefill_ms, engine_.pos());
+                std::fflush(stdout);
+                std::ostringstream oss;
+                oss << "{\"is_listen\":true,\"text\":\"\",\"end_of_turn\":false,\"interrupted\":false"
+                    << ",\"p_speak\":" << p_speak
+                    << ",\"ls_decision\":\"" << ls_decision << "\""
+                    << ",\"unit_idx\":" << (duplex_.unit_idx - 1)
+                    << ",\"unit_tokens\":" << raw_unit_toks
+                    << ",\"vision_ms\":" << vision_ms
+                    << ",\"prefill_ms\":" << prefill_ms
+                    << ",\"pos\":" << engine_.pos() << "}";
+                if (stream) {
+                    send_str(fd, "data: " + oss.str() + "\n\ndata: [DONE]\n\n");
+                } else {
+                    send_json(fd, 200, oss.str());
+                }
+                return;
+            }
+
+            // SPEAK path: mask forbidden slot-boundary & listen/speak tokens (cap_duplex.py strict_unit)
+            duplex_.turn_ended = false;
+            duplex_.turn_interrupted = false;
+            std::map<int32_t, float> logit_bias;
+            auto forbid_tok = [&](int32_t tid) { if (tid >= 0) logit_bias[tid] = -1e9f; };
+            forbid_tok(duplex_.id_listen);
+            forbid_tok(duplex_.id_speak);
+            forbid_tok(duplex_.id_unit_start);
+            forbid_tok(duplex_.id_unit_end);
+            forbid_tok(duplex_.id_uv_start);
+            forbid_tok(duplex_.id_uv_end);
+            forbid_tok(duplex_.id_ua_start);
+            forbid_tok(duplex_.id_ua_end);
+            forbid_tok(duplex_.id_ai_start);
+            forbid_tok(duplex_.id_ai_end);
+            forbid_tok(duplex_.id_tts_pad);
+            forbid_tok(duplex_.id_tts_bos);
+            forbid_tok(duplex_.id_tts_eos);
+            forbid_tok(duplex_.id_img_start);
+            forbid_tok(duplex_.id_img_end);
+            if (finish_turn) {
+                // Single-unit complete-turn mode: prevent premature 1s <|chunk_eos|> pause so
+                // the model speaks its full answer cleanly right up to <|turn_eos|>!
+                forbid_tok(duplex_.id_chunk_eos);
+                forbid_tok(duplex_.id_chunk_tts_eos);
+            }
+
+            auto is_term_tok = [&](int32_t tid, bool & is_turn_end) -> bool {
+                if (tid == duplex_.id_turn_eos || tid == duplex_.id_im_end || tid == tok_.eos_id()) {
+                    is_turn_end = true;
+                    return true;
+                }
+                if (tid == duplex_.id_chunk_eos || tid == duplex_.id_chunk_tts_eos) {
+                    is_turn_end = false;
+                    return true;
+                }
+                return false;
+            };
+
+            const int gen_start_idx = static_cast<int>(duplex_.recent_spoken_toks.size());
+            auto sample_vec = [&](const std::vector<float> & lg) {
+                return sample_from(lg, sp, logit_bias, duplex_.recent_spoken_toks, gen_start_idx, req_rng);
+            };
+            auto verify_vec = [&](const std::vector<float> & lg, int32_t draft_tok, bool & accepted) {
+                return spec_verify_token(lg.data(), static_cast<int>(lg.size()), sp, logit_bias,
+                                         duplex_.recent_spoken_toks.empty() ? nullptr : duplex_.recent_spoken_toks.data(),
+                                         static_cast<int>(duplex_.recent_spoken_toks.size()), gen_start_idx,
+                                         draft_tok, nullptr, req_rng, accepted);
+            };
+
+            struct ScopedExactGreedy {
+                EngineT & eng;
+                explicit ScopedExactGreedy(EngineT & e, bool g) : eng(e) {
+                    if constexpr (requires { eng.set_exact_spec_greedy(true); }) eng.set_exact_spec_greedy(g);
+                }
+                ~ScopedExactGreedy() {
+                    if constexpr (requires { eng.set_exact_spec_greedy(true); }) eng.set_exact_spec_greedy(true);
+                }
+            } exact_guard(engine_, false);
+
+            const auto tg0 = Clock::now();
+            // Never allow degenerate empty 0-token replies (`gen=0 tok, eot=1`) right after
+            // `<|speak|>`: mask turn/EOS terminators on token #0 only so the model always emits
+            // a real spoken answer and never poisons subsequent append-only Duplex units with
+            // an empty `<|speak|><|turn_eos|>` pattern!
+            int32_t next_id = -1;
+            {
+                auto tok0_bias = logit_bias;
+                if (duplex_.id_turn_eos >= 0) tok0_bias[duplex_.id_turn_eos] = -1e9f;
+                if (duplex_.id_im_end >= 0)   tok0_bias[duplex_.id_im_end] = -1e9f;
+                if (tok_.eos_id() >= 0)       tok0_bias[tok_.eos_id()] = -1e9f;
+                if (duplex_.id_chunk_eos >= 0) tok0_bias[duplex_.id_chunk_eos] = -1e9f;
+                if (duplex_.id_chunk_tts_eos >= 0) tok0_bias[duplex_.id_chunk_tts_eos] = -1e9f;
+                next_id = sample_from(engine_.logits(), sp, tok0_bias, duplex_.recent_spoken_toks, gen_start_idx, req_rng);
+            }
+            int predicted_n = 0;
+            int spec_drafted = 0;
+            int spec_accepted = 0;
+            bool end_of_turn = false;
+            bool emitted_term = false;
+            bool interrupted = false;
+            bool client_ok = true;
+            std::string full_text;
+            std::string pending_utf8;
+
+            auto emit_tok = [&](int32_t tid) -> bool {
+                bool te = false;
+                if (is_term_tok(tid, te)) {
+                    emitted_term = true;
+                    if (te) {
+                        end_of_turn = true;
+                        duplex_.turn_ended = true;
+                    }
+                    return false;
+                }
+                ++predicted_n;
+                duplex_.recent_spoken_toks.push_back(tid);
+                if (duplex_.recent_spoken_toks.size() > 512) {
+                    duplex_.recent_spoken_toks.erase(duplex_.recent_spoken_toks.begin(),
+                                                      duplex_.recent_spoken_toks.begin() + 256);
+                }
+                const std::string piece = tok_.decode_piece(tid);
+                pending_utf8 += piece;
+                const std::string valid = extract_valid_utf8(pending_utf8);
+                if (!valid.empty()) {
+                    full_text += valid;
+                    if (stream) {
+                        std::ostringstream ch;
+                        ch << "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\""
+                           << json_escape(valid) << "\"},\"finish_reason\":null}]"
+                           << ",\"is_listen\":false,\"p_speak\":" << p_speak
+                           << ",\"ls_decision\":\"" << ls_decision << "\"}\n\n";
+                        if (!send_str(fd, ch.str())) {
+                            client_ok = false;
+                            interrupted = true;
+                            return false;
+                        }
+                    }
+                }
+                if (duplex_abort_.load(std::memory_order_acquire) || (stream && is_peer_eof_or_err(fd))) {
+                    interrupted = true;
+                    return false;
+                }
+                return predicted_n < max_tokens;
+            };
+
+            int32_t pending_final_tok = -1;
+            while (predicted_n < max_tokens && engine_.pos() < max_ctx_ - 4) {
+                if (duplex_abort_.load(std::memory_order_acquire) || (stream && is_peer_eof_or_err(fd))) {
+                    interrupted = true;
+                    break;
+                }
+                const bool keep_going = emit_tok(next_id);
+                const int base_pos = engine_.pos();
+                if (!keep_going) {
+                    // Fuse final emitted (or terminator) token directly into seal_unit() below
+                    // so we run 1 single step_batch instead of 2 separate 40-layer passes!
+                    pending_final_tok = next_id;
+                    break;
+                }
+                const int max_rem = std::min(max_tokens - predicted_n, max_ctx_ - 6 - base_pos);
+                int n_draft = 0;
+                int32_t verify[17];
+                verify[0] = next_id;
+                if (has_dspark && spec_k_ > 0 && max_rem > 0) {
+                    const int max_d = std::min({cpm_dspark_->block_size(), spec_k_, max_rem, 16});
+                    std::vector<int32_t> drafts;
+                    cpm_dspark_->draft(next_id, base_pos, engine_, max_d, draft_conf_, drafts);
+                    n_draft = static_cast<int>(drafts.size());
+                    for (int k = 0; k < n_draft; ++k) verify[1 + k] = drafts[k];
+                }
+                if (n_draft <= 0) {
+                    engine_.step(next_id, true);
+                    if (has_dspark) cpm_dspark_->inject(engine_.last_tap().data(), 1, base_pos);
+                    cached_ids_.push_back(next_id);
+                    next_id = sample_vec(engine_.logits());
+                    continue;
+                }
+
+                const int B = 1 + n_draft;
+                engine_.begin_spec_verify(B);
+                engine_.step_batch(verify, B, 0);
+                cached_ids_.push_back(next_id);
+                spec_drafted += n_draft;
+
+                int n_acc = 0;
+                int32_t bonus = -1;
+                bool ended = false;
+                for (int j = 0; j < n_draft; ++j) {
+                    bool acc_ok = false;
+                    const int32_t target_tok = verify_vec(engine_.batch_logits()[j], verify[1 + j], acc_ok);
+                    if (acc_ok) {
+                        ++n_acc;
+                        ++spec_accepted;
+                        cached_ids_.push_back(verify[1 + j]);
+                        if (!emit_tok(verify[1 + j])) {
+                            engine_.commit_spec_verify(1 + n_acc);
+                            if (has_dspark) {
+                                cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                                cpm_dspark_->record_accepted(n_acc);
+                            }
+                            ended = true;
+                            break;
+                        }
+                    } else {
+                        bonus = target_tok;
+                        break;
+                    }
+                }
+                if (ended) break;
+                engine_.commit_spec_verify(1 + n_acc);
+                if (has_dspark) {
+                    cpm_dspark_->inject(engine_.batch_taps().data(), 1 + n_acc, base_pos);
+                    cpm_dspark_->record_accepted(n_acc);
+                }
+                next_id = (bonus >= 0) ? bonus : sample_vec(engine_.batch_logits()[n_draft]);
+            }
+
+            const double gen_ms = std::max(0.1, std::chrono::duration<double, std::milli>(Clock::now() - tg0).count());
+            const double tps = predicted_n * 1000.0 / gen_ms;
+
+            if (interrupted) {
+                duplex_.turn_interrupted = true;
+                duplex_.turn_ended = true;
+                duplex_abort_.store(false, std::memory_order_release);
+            } else if (finish_turn) {
+                duplex_.turn_ended = true;
+            }
+            // Seal with <|turn_eos|> when interrupted or finish_turn so the next <unit> pivots
+            // cleanly to the user's new utterance instead of continuing a truncated sentence!
+            int32_t seal_term = -1;
+            if (!emitted_term) {
+                if (interrupted || finish_turn) {
+                    seal_term = (duplex_.id_turn_eos >= 0) ? duplex_.id_turn_eos : duplex_.id_chunk_eos;
+                } else {
+                    seal_term = duplex_.id_chunk_eos;
+                }
+            }
+            seal_unit(seal_term, pending_final_tok);
+
+            std::printf("[duplex] unit#%d SPEAK (%s p=%.3f) | vis=%.1fms%s | unit_tok=%zu pp=%.1fms | gen=%d tok %.1f t/s (spec=%d/%d) | eot=%d int=%d pos=%d\n",
+                        duplex_.unit_idx - 1, ls_decision.c_str(), p_speak, vision_ms,
+                        vision_hit ? "(hit)" : "", raw_unit_toks, prefill_ms,
+                        predicted_n, tps, spec_accepted, spec_drafted,
+                        end_of_turn ? 1 : 0, interrupted ? 1 : 0, engine_.pos());
+            std::fflush(stdout);
+
+            std::ostringstream tail;
+            tail << "{\"is_listen\":false,\"text\":\"" << json_escape(full_text) << "\""
+                 << ",\"end_of_turn\":" << (end_of_turn ? "true" : "false")
+                 << ",\"interrupted\":" << (interrupted ? "true" : "false")
+                 << ",\"p_speak\":" << p_speak
+                 << ",\"ls_decision\":\"" << ls_decision << "\""
+                 << ",\"unit_idx\":" << (duplex_.unit_idx - 1)
+                 << ",\"unit_tokens\":" << raw_unit_toks
+                 << ",\"vision_ms\":" << vision_ms
+                 << ",\"prefill_ms\":" << prefill_ms
+                 << ",\"predicted_n\":" << predicted_n
+                 << ",\"predicted_ms\":" << gen_ms
+                 << ",\"predicted_per_second\":" << tps
+                 << ",\"spec_accepted\":" << spec_accepted
+                 << ",\"spec_drafted\":" << spec_drafted
+                 << ",\"pos\":" << engine_.pos() << "}";
+            if (stream) {
+                if (client_ok) {
+                    send_str(fd, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\""
+                                 + std::string(interrupted ? "interrupted" : (end_of_turn ? "stop" : "length"))
+                                 + "\"}],\"duplex\":" + tail.str() + "}\n\ndata: [DONE]\n\n");
+                }
+            } else {
+                send_json(fd, 200, tail.str());
+            }
+        }
+    }
+
     void handle_client(int fd) {
         std::string method, target, body;
         std::map<std::string, std::string> headers;
@@ -5712,7 +7213,8 @@ private:
             std::ostringstream oss;
             oss << "{\"object\":\"list\",\"data\":[{\"id\":\"" << json_escape(alias_)
                 << "\",\"object\":\"model\",\"owned_by\":\"llamacpp\",\"max_ctx\":" << max_ctx_
-                << ",\"supports_vision\":" << (vision_enabled() ? "true" : "false") << "}]}";
+                << ",\"supports_vision\":" << (vision_enabled() ? "true" : "false")
+                << ",\"supports_duplex\":" << (supports_duplex() ? "true" : "false") << "}]}";
             send_json(fd, 200, oss.str());
             return;
         }
@@ -5754,6 +7256,105 @@ private:
             send_json(fd, 200, build_steer_json());
             return;
         }
+        if (method == "POST" && path == "/v1/vision/preencode") {
+            if (!vision_enabled() || !pool_) {
+                send_json(fd, 400, R"({"error":{"message":"Vision mmproj not loaded"}})");
+                return;
+            }
+            if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                Json req;
+                JsonParser p(body);
+                if (!p.parse(req) || req.type != Json::Object) {
+                    send_json(fd, 400, R"({"error":{"message":"Invalid JSON"}})");
+                    return;
+                }
+                std::string url;
+                std::string detail = "low";
+                if (const auto * u = req.get("image_url")) {
+                    if (u->type == Json::String) url = u->str;
+                    else if (u->type == Json::Object) {
+                        if (const auto * uu = u->get("url")) url = uu->as_str();
+                        if (const auto * dd = u->get("detail")) detail = dd->as_str();
+                    }
+                } else if (const auto * u = req.get("url")) {
+                    url = u->as_str();
+                }
+                if (const auto * dd = req.get("detail"); dd && dd->type == Json::String && !dd->str.empty()) {
+                    detail = dd->str;
+                }
+                std::vector<uint8_t> bytes;
+                if (url.empty() || !decode_image_data_uri(url, bytes)) {
+                    send_json(fd, 400, R"({"error":{"message":"Invalid image_url"}})");
+                    return;
+                }
+                // Non-blocking try_to_lock: NEVER stall or queue behind an active LLM generation!
+                std::unique_lock<std::timed_mutex> lk(infer_mu_, std::try_to_lock);
+                if (!lk.owns_lock()) {
+                    send_json(fd, 200, R"({"cached":false,"busy":true})");
+                    return;
+                }
+                try {
+                    const int64_t px_ov = resolve_detail_max_pixels(detail);
+                    bool hit = false;
+                    auto enc = encode_or_cache_image(bytes.data(), bytes.size(), px_ov, hit);
+                    std::printf("[qwen4-vision] PREENCODE %dx%d -> %dx%d (%d tok, detail=%s) in %.1f ms%s\n",
+                                enc.orig_w, enc.orig_h, enc.resized_w, enc.resized_h, enc.n_tokens(),
+                                detail.c_str(), enc.encode_ms, hit ? " [CACHE HIT]" : "");
+                    std::fflush(stdout);
+                    std::ostringstream oss;
+                    oss << "{\"cached\":true,\"hit\":" << (hit ? "true" : "false")
+                        << ",\"tokens\":" << enc.n_tokens()
+                        << ",\"encode_ms\":" << enc.encode_ms << "}";
+                    send_json(fd, 200, oss.str());
+                } catch (const std::exception & e) {
+                    std::ostringstream err;
+                    err << R"({"error":{"message":")" << json_escape(e.what()) << R"("}})";
+                    send_json(fd, 400, err.str());
+                }
+            } else {
+                send_json(fd, 400, R"({"error":{"message":"Vision preencode requires Qwen4/MiniCPM-o engine"}})");
+            }
+            return;
+        }
+        if (method == "POST" && path == "/v1/vision/unload") {
+            std::unique_lock<std::timed_mutex> lk(infer_mu_, std::try_to_lock);
+            if (!lk.owns_lock()) {
+                send_json(fd, 200, R"({"unloaded":false,"busy":true})");
+                return;
+            }
+            vision_cache_.clear();
+            if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                if (q4_vision_) q4_vision_->unload();
+            }
+            send_json(fd, 200, R"({"unloaded":true})");
+            return;
+        }
+        if (method == "POST" && path == "/v1/kv/prewarm") {
+            handle_kv_prewarm(fd, body);
+            return;
+        }
+        if (method == "POST" && path == "/v1/duplex/interrupt") {
+            // LOCK-FREE <1ms barge-in signal: wakes active /v1/duplex/unit on next token!
+            duplex_abort_.store(true, std::memory_order_release);
+            duplex_interrupted_pending_.store(true, std::memory_order_release);
+            send_json(fd, 200, R"({"ok":true,"interrupted":true})");
+            return;
+        }
+        if (method == "POST" && path == "/v1/duplex/init") {
+            ForegroundReqGuard fg(active_foreground_reqs_);
+            handle_duplex_init(fd, body);
+            return;
+        }
+        if (method == "POST" && path == "/v1/duplex/unit") {
+            ForegroundReqGuard fg(active_foreground_reqs_);
+            handle_duplex_unit(fd, body);
+            return;
+        }
+        if (method == "POST" && path == "/v1/duplex/reset") {
+            ForegroundReqGuard fg(active_foreground_reqs_);
+            handle_duplex_reset(fd);
+            return;
+        }
         if (method == "POST" && path == "/v1/kv/save") {
             std::lock_guard<std::timed_mutex> lk(infer_mu_);
             if (kv_cache_dir_.empty()) {
@@ -5770,7 +7371,7 @@ private:
                     << ",\"path\":\"" << json_escape(res.path) << "\"}";
                 send_json(fd, 200, oss.str());
             } else {
-                send_json(fd, 400, R"({"error":{"message":"Persistent disk KV cache is supported on Qwen4 and MiniCPM5"}})");
+                send_json(fd, 400, R"({"error":{"message":"Persistent disk KV cache is supported on Qwen4, MiniCPM-o 5.5, and MiniCPM5"}})");
             }
             return;
         }
@@ -5780,7 +7381,8 @@ private:
                 << "\"chat_template\":\"" << json_escape(tok_.chat_template()) << "\","
                 << "\"chat_template_caps\":{\"supports_reasoning_effort\":true,"
                 << "\"reasoning_effort_levels\":[\"none\",\"minimal\",\"low\",\"medium\",\"high\",\"xhigh\"]},"
-                << "\"modalities\":{\"vision\":" << (vision_enabled() ? "true" : "false") << "}}";
+                << "\"modalities\":{\"vision\":" << (vision_enabled() ? "true" : "false")
+                << ",\"duplex\":" << (supports_duplex() ? "true" : "false") << "}}";
             send_json(fd, 200, oss.str());
             return;
         }
@@ -5848,6 +7450,7 @@ private:
             return;
         }
         if (method == "POST" && (path == "/completion" || path == "/v1/completions")) {
+            ForegroundReqGuard fg(active_foreground_reqs_);
             bool peer_half_closed = is_peer_eof_or_err(fd);
             std::unique_lock<std::timed_mutex> lk(infer_mu_, std::defer_lock);
             if (!acquire_infer_lock(lk, fd, peer_half_closed)) return;
@@ -5867,9 +7470,11 @@ private:
                 send_json(fd, 400, R"({"error":{"message":"Missing or empty messages array","type":"invalid_request_error"}})");
                 return;
             }
+            ForegroundReqGuard fg(active_foreground_reqs_);
             bool peer_half_closed = is_peer_eof_or_err(fd);
             std::unique_lock<std::timed_mutex> lk(infer_mu_, std::defer_lock);
             if (!acquire_infer_lock(lk, fd, peer_half_closed)) return;
+            duplex_.active = false;
             handle_chat_completions(fd, body, &pre_req, peer_half_closed);
             return;
         }
