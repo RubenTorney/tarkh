@@ -38,6 +38,7 @@
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #elif defined(__ANDROID__)
+#include <dlfcn.h>
 #include <sys/system_properties.h>
 #endif
 
@@ -1707,14 +1708,59 @@ public:
         return std::clamp(base - drop, 30, base);
     }
 
-    // Pure math: universal 3-signal adaptive smartphone thermal governor (100% language-agnostic).
+    // Android NDK Thermal API fallback (`libandroid.so`: AThermal_acquireManager /
+    // AThermal_getCurrentThermalStatus / AThermal_getThermalHeadroom, API 30+, zero root,
+    // works even when OEM SELinux policies block /sys/class/thermal & /sys/class/power_supply!).
+    struct AndroidThermalReading {
+        int   status   = -1;    // 0=NONE, 1=LIGHT, 2=MODERATE, 3=SEVERE, 4=CRITICAL, 5=EMERGENCY, 6=SHUTDOWN
+        float headroom = -1.0f; // [0.0..1.0+] where >= 1.0 indicates imminent OS throttling
+    };
+
+    static AndroidThermalReading read_android_thermal_api() noexcept {
+        AndroidThermalReading out{};
+#if defined(__ANDROID__)
+        struct Api {
+            using AcquireFn = void * (*)();
+            using StatusFn  = int (*)(void *);
+            using HeadroomFn = float (*)(void *, int);
+            void * mgr = nullptr;
+            StatusFn status_fn = nullptr;
+            HeadroomFn headroom_fn = nullptr;
+            Api() noexcept {
+                void * lib = ::dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL);
+                if (!lib) return;
+                auto acq = reinterpret_cast<AcquireFn>(::dlsym(lib, "AThermal_acquireManager"));
+                status_fn = reinterpret_cast<StatusFn>(::dlsym(lib, "AThermal_getCurrentThermalStatus"));
+                headroom_fn = reinterpret_cast<HeadroomFn>(::dlsym(lib, "AThermal_getThermalHeadroom"));
+                if (acq && status_fn) {
+                    mgr = acq();
+                }
+            }
+        };
+        static Api api;
+        if (api.mgr && api.status_fn) {
+            const int st = api.status_fn(api.mgr);
+            if (st >= 0 && st <= 6) out.status = st;
+            if (api.headroom_fn) {
+                const float hr = api.headroom_fn(api.mgr, 0);
+                if (std::isfinite(hr) && hr >= 0.0f && hr <= 4.0f) out.headroom = hr;
+            }
+        }
+#endif
+        return out;
+    }
+
+    // Pure math: universal 4-signal adaptive smartphone thermal governor (100% vendor-agnostic).
     // Stays at 100% (0 ms sleep!) while cool; inserts smooth C-state breathers ONLY when
-    // OEM prime-core clock throttling (<82%), board/skin heat (>=40.5 C), or battery heat (>=38.0 C) occurs.
+    // OEM prime-core clock throttling (<82%), board/skin heat (>=40.5 C), battery heat (>=38.0 C),
+    // or Android NDK Thermal API (status >= LIGHT / headroom >= 0.85) triggers.
     static int compute_adaptive_mobile_duty_pct(int base_duty_pct,
                                                 int adaptive_mode,
                                                 double prime_freq_ratio,
                                                 double skin_temp_c,
-                                                double batt_temp_c) noexcept {
+                                                double batt_temp_c,
+                                                int android_thermal_status = -1,
+                                                float android_thermal_headroom = -1.0f) noexcept {
         const int base = std::clamp(base_duty_pct, 30, 100);
         if (adaptive_mode <= 0 || adaptive_mode > 2) return base;
         int eff = base;
@@ -1722,7 +1768,13 @@ public:
             const double ex = batt_temp_c - 41.0;
             eff = std::min(eff, std::clamp(75 - static_cast<int>(std::lround(ex * 8.0)), 50, 75));
         }
-        if (adaptive_mode >= 2) return eff; // Max profile: full speed until emergency battery >= 41.0 C
+        // Emergency OS Thermal API backstop (works even in Max profile when sysfs is SELinux-blocked!)
+        if (android_thermal_status >= 4) { // CRITICAL / EMERGENCY / SHUTDOWN
+            eff = std::min(eff, 52);
+        } else if (android_thermal_status == 3) { // SEVERE
+            eff = std::min(eff, (adaptive_mode >= 2) ? 74 : 64);
+        }
+        if (adaptive_mode >= 2) return eff; // Max profile: full speed until emergency battery >= 41.0 C or SEVERE+
 
         if (prime_freq_ratio > 0.0 && prime_freq_ratio < 0.82) {
             const int p_duty = (prime_freq_ratio < 0.68) ? 78 : 88;
@@ -1737,6 +1789,17 @@ public:
             const double ex = batt_temp_c - 38.0;
             const int b_duty = std::clamp(92 - static_cast<int>(std::lround(ex * 8.0)), 60, 92);
             eff = std::min(eff, b_duty);
+        }
+        // Universal Android Thermal API fallback (Pixel / MediaTek / Xiaomi / Nothing / Exynos)
+        if (android_thermal_status == 2) { // MODERATE
+            eff = std::min(eff, 80);
+        } else if (android_thermal_status == 1) { // LIGHT
+            eff = std::min(eff, 92);
+        }
+        if (android_thermal_headroom >= 0.88f) {
+            const float ex = android_thermal_headroom - 0.88f;
+            const int h_duty = std::clamp(90 - static_cast<int>(std::lround(ex * 120.0f)), 65, 90);
+            eff = std::min(eff, h_duty);
         }
         return std::clamp(eff, 30, base);
     }
@@ -1943,9 +2006,13 @@ private:
                     last_skin_temp_c_ = read_board_skin_temp_c();
                     last_prime_ratio_ = read_prime_freq_ratio();
                 }
+                const auto ath = read_android_thermal_api();
+                last_android_thermal_status_ = ath.status;
+                last_android_thermal_headroom_ = ath.headroom;
             }
             const int ad_duty = compute_adaptive_mobile_duty_pct(
-                duty_pct_, adaptive_mode_, last_prime_ratio_, last_skin_temp_c_, last_batt_temp_c_);
+                duty_pct_, adaptive_mode_, last_prime_ratio_, last_skin_temp_c_, last_batt_temp_c_,
+                last_android_thermal_status_, last_android_thermal_headroom_);
             if (ad_duty < eff_duty) {
                 eff_duty = ad_duty;
                 ++thermal_throttle_events_;
@@ -2046,6 +2113,8 @@ private:
     double last_skin_temp_c_ = -1.0;
     double last_batt_temp_c_ = -1.0;
     double last_prime_ratio_ = -1.0;
+    int last_android_thermal_status_ = -1;
+    float last_android_thermal_headroom_ = -1.0f;
     double last_batt_watts_ = -1.0;
     bool last_on_battery_ = false;
     int last_effective_duty_pct_ = 100;

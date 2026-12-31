@@ -306,6 +306,7 @@ struct Dflash2BreakEvenCtrl {
     float thresh       = 0.70f;
     float ema_acc      = 2.20f;
     int   rounds       = 0;
+    int   consec_zero  = 0;
     int   skip_b1      = 0;
     int   b1_skips     = 0;
 
@@ -314,6 +315,7 @@ struct Dflash2BreakEvenCtrl {
         thresh       = std::min(break_even_acc, 0.85f);
         ema_acc      = 2.20f;
         rounds       = 0;
+        consec_zero  = 0;
         skip_b1      = 0;
         b1_skips     = 0;
     }
@@ -336,9 +338,20 @@ struct Dflash2BreakEvenCtrl {
         if (n_acc == n_draft && n_draft > 0 && n_draft < spec_k) {
             ema_acc = std::max(ema_acc, static_cast<float>(n_draft) + 1.0f);
         }
+        if (n_acc == 0) {
+            ++consec_zero;
+        } else {
+            consec_zero = 0;
+        }
         if (n_acc >= 2) {
             ema_acc = std::max(ema_acc, fa);
             skip_b1 = 0;
+        } else if (consec_zero >= 2) {
+            // Fast 2-round bailout on low-acc non-English / short voice turns:
+            // Zero impact on EN/Code/JSON (accept >= 1-4 right on round 1), avoids
+            // paying 78ms verify overhead vs 47ms B=1 across short multilingual replies!
+            skip_b1 = 6;
+            consec_zero = 0;
         } else if (rounds >= 5 && ema_acc < thresh && n_acc == 0) {
             skip_b1 = 6;
         }

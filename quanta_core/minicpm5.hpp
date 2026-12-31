@@ -21,6 +21,7 @@
 #include "pool.hpp"
 #include "prompt_lookup.hpp"
 #include "quanta_expert_pool.hpp"
+#include "tarkh_steer.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -2163,6 +2164,8 @@ public:
         prefill_cancel_ctx_ = ctx;
         prefill_cancelled_ = false;
     }
+    void set_steer(const TarkhSteerRuntime * s) noexcept { steer_ = s; }
+    const TarkhSteerRuntime * steer() const noexcept { return steer_; }
     void set_prefill_pace(PrefillPaceFn fn, void * ctx) noexcept {
         prefill_pace_fn_ = fn;
         prefill_pace_ctx_ = ctx;
@@ -3004,6 +3007,9 @@ public:
                 prof_.moe_ms += std::chrono::duration<double, std::milli>(Clock::now() - t1).count();
             }
             add_inplace_neon(x_.data(), ffn_out_.data(), H);
+            if (steer_ && steer_->active()) {
+                steer_->apply_layer_inplace(l, x_.data(), H);
+            }
         }
 
         if (predictor_.loaded()) {
@@ -3239,6 +3245,9 @@ public:
                 run_moe_batch_grouped(l, ly, B, bxn_.data(), bout_.data());
             }
             add_inplace_neon(bx_.data(), bout_.data(), B * H);
+            if (steer_ && steer_->active()) {
+                steer_->apply_layer_batch_inplace(l, bx_.data(), B, H, H);
+            }
             if (do_prof) {
                 const double fms = std::chrono::duration<double, std::milli>(PClk::now() - tf0).count();
                 if (!ly.f_is_moe) prof_.dense_ms += fms;
@@ -3523,6 +3532,7 @@ private:
     std::vector<float> router_logits_, router_probs_, pred_logits_, pred_tmp_;
     std::vector<float> prev_fn_, prev_fn_next_;
     bool has_prev_fn_ = false;
+    const TarkhSteerRuntime * steer_ = nullptr;
     PrefillCancelFn prefill_cancel_fn_ = nullptr;
     void * prefill_cancel_ctx_ = nullptr;
     PrefillPaceFn prefill_pace_fn_ = nullptr;
@@ -9567,7 +9577,7 @@ private:
         }
         if (vk_.init(/*create_compute_pipelines=*/true, opts_.vk_fp32)) {
             vk_gpu_name_ = vk_.device_name();
-            if (vk_.tarkh_ready() && (mode == "hybrid" || vk_.has_host_cached_uma())) {
+            if (vk_.tarkh_ready() && (mode == "hybrid" || vk_.has_mobile_uma_prefill())) {
                 vk_tarkh_active_ = true;
             } else {
                 vk_.shutdown();

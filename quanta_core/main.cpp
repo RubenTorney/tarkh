@@ -19,6 +19,7 @@
 #include "sam_drafter.hpp"
 #include "tarkh_cli.hpp"
 #include "tarkh_device_profile.hpp"
+#include "tarkh_steer_extract.hpp"
 #include "tarkh_telemetry.hpp"
 
 #include <chrono>
@@ -362,8 +363,8 @@ static void emit_tarkh_bench_report_v2(const TarkhBenchReportV2 & rep) {
     std::printf("\n=== TARKH_BENCH_REPORT_V2_JSON ===\n");
     std::printf("{\n");
     std::printf("  \"schema_version\": \"tarkh-bench-report-v2\",\n");
-    std::printf("  \"engine_version\": \"2.4.3\",\n");
-    std::printf("  \"client\": \"quanta_core-cli-2.4.3\",\n");
+    std::printf("  \"engine_version\": \"2.5.0\",\n");
+    std::printf("  \"client\": \"quanta_core-cli-2.5.0\",\n");
     std::printf("  \"os\": \"%s\",\n", bench_report_os());
     std::printf("  \"os_version\": \"%s\",\n", qc::telemetry_json_escape(os_version).c_str());
     std::printf("  \"arch\": \"%s\",\n", bench_report_arch());
@@ -672,7 +673,11 @@ static bool auto_discover_drafter(const std::string & model_path,
         : (slash == 0 ? "/" : model_path.substr(0, slash));
 
     std::string family;
-    if (hint.find("minicpm5") != std::string::npos || base.find("minicpm5") != std::string::npos) {
+    if (hint.find("minicpmo") != std::string::npos || hint.find("minicpm_o") != std::string::npos ||
+        base.find("minicpm-o") != std::string::npos || base.find("minicpm_o") != std::string::npos ||
+        base.find("minicpmo") != std::string::npos) {
+        family = "minicpmo";
+    } else if (hint.find("minicpm5") != std::string::npos || base.find("minicpm5") != std::string::npos) {
         family = "minicpm5";
     } else if (hint.find("qwen4") != std::string::npos || base.find("qwen4") != std::string::npos) {
         family = "qwen4";
@@ -756,7 +761,21 @@ static bool auto_discover_drafter(const std::string & model_path,
     };
 
     std::string chosen;
-    if (family == "minicpm5") {
+    if (family == "minicpmo") {
+        if (dspark_out) {
+            chosen = scan_first("minicpm-o", "dspark", ".dspk");
+            if (chosen.empty()) chosen = scan_first("minicpm_o", "dspark", ".dspk");
+            if (chosen.empty()) chosen = scan_first("minicpmo", "dspark", ".dspk");
+        }
+        if (!chosen.empty() && dspark_out) {
+            *dspark_out = chosen;
+        } else {
+            chosen = scan_first("minicpm-o", "dflash2", ".pack");
+            if (chosen.empty()) chosen = scan_first("minicpm_o", "dflash2", ".pack");
+            if (chosen.empty()) chosen = scan_first("minicpmo", "dflash2", ".pack");
+            if (!chosen.empty()) dflash2_path = chosen;
+        }
+    } else if (family == "minicpm5") {
         if (dspark_out) {
             chosen = scan_first("minicpm5", "dspark", ".dspk");
             if (chosen.empty()) chosen = scan_first("minicpm5", "dspark", ".pack");
@@ -828,6 +847,7 @@ int main(int argc, char ** argv) {
     float selfspec_tau = 3.0f;
     int selfspec_draft_k = 0;
     std::string draft_tap = "block-input";
+    bool draft_tap_set = false;
     std::string hot_head_path;
     std::string prefetch_pred_path;
     std::string dspark_path;
@@ -838,6 +858,7 @@ int main(int argc, char ** argv) {
     bool dspark_q4 = false;
     bool dspark_q4_set = false;
     float dspark_pmin = 0.35f;
+    bool dspark_pmin_set = false;
     int dspark_k = 7;
     bool dspark_k_set = false;
     bool test_dspark_parity = false;
@@ -905,6 +926,16 @@ int main(int argc, char ** argv) {
     bool kv_hot_tokens_set = false;
     bool lookup_max_t_set = false;
     bool verify_tarkh = false;
+    std::string steer_path;
+    bool steer_enable = false;
+    float steer_strength = 1.0f;
+    bool steer_strength_set = false;
+    std::string extract_steer_out;
+    std::string extract_steer_report;
+    double extract_target_kl = 0.08;
+    std::string dump_logits_path;
+    std::string compare_logits_path;
+    std::string kl_report_path;
     bool log_progress = false;
     int log_progress_ms = 1000;
     qc::EngineOptions opts;
@@ -959,6 +990,20 @@ int main(int argc, char ** argv) {
             kv_hot_tokens_set = true;
         }
         else if (a == "--verify") verify_tarkh = true;
+        else if (a == "--verify-tarkh") verify_tarkh = true;
+        else if (a == "--steer" && i + 1 < argc) steer_path = argv[++i];
+        else if (a == "--uncensored") steer_enable = true;
+        else if (a == "--steer-strength" && i + 1 < argc) {
+            steer_strength = static_cast<float>(std::atof(argv[++i]));
+            steer_strength_set = true;
+            if (steer_strength > 0.0f) steer_enable = true;
+        }
+        else if (a == "--extract-steer" && i + 1 < argc) extract_steer_out = argv[++i];
+        else if (a == "--extract-steer-report" && i + 1 < argc) extract_steer_report = argv[++i];
+        else if (a == "--extract-target-kl" && i + 1 < argc) extract_target_kl = std::atof(argv[++i]);
+        else if (a == "--dump-logits" && i + 1 < argc) dump_logits_path = argv[++i];
+        else if (a == "--compare-logits" && i + 1 < argc) compare_logits_path = argv[++i];
+        else if (a == "--kl-report" && i + 1 < argc) kl_report_path = argv[++i];
         else if (a == "--kv-cold-q4") opts.kv_cold_q4 = true;
         else if (a == "--kv-k8v4") opts.kv_k8v4 = true;
         else if (a == "--kv-k4v4") { opts.kv_k4v4 = true; opts.kv_k8v4 = true; }
@@ -985,7 +1030,7 @@ int main(int argc, char ** argv) {
         else if (a == "--dspark-pack-out" && i + 1 < argc) dspark_pack_out = argv[++i];
         else if (a == "--dspark-q4") { dspark_q4 = true; dspark_q4_set = true; }
         else if (a == "--dspark-q8") { dspark_q4 = false; dspark_q4_set = true; }
-        else if (a == "--dspark-pmin" && i + 1 < argc) dspark_pmin = static_cast<float>(std::atof(argv[++i]));
+        else if (a == "--dspark-pmin" && i + 1 < argc) { dspark_pmin = static_cast<float>(std::atof(argv[++i])); dspark_pmin_set = true; }
         else if (a == "--dspark-k" && i + 1 < argc) { dspark_k = std::atoi(argv[++i]); dspark_k_set = true; }
         else if (a == "--test-dspark-parity") test_dspark_parity = true;
         else if ((a == "--prompt" || a == "-p") && i + 1 < argc) prompt_text = argv[++i];
@@ -1048,7 +1093,7 @@ int main(int argc, char ** argv) {
         else if (a == "--selfspec-loop1") selfspec_loop1 = true;
         else if (a == "--selfspec-tau" && i + 1 < argc) selfspec_tau = static_cast<float>(std::atof(argv[++i]));
         else if (a == "--selfspec-draft-k" && i + 1 < argc) selfspec_draft_k = std::atoi(argv[++i]);
-        else if (a == "--draft-tap" && i + 1 < argc) draft_tap = argv[++i];
+        else if (a == "--draft-tap" && i + 1 < argc) { draft_tap = argv[++i]; draft_tap_set = true; }
         else if (a == "--draft-conf" && i + 1 < argc) { draft_conf = std::atof(argv[++i]); draft_conf_set = true; }
         else if (a == "--df2-vocab" && i + 1 < argc) { df2_vocab = std::atoi(argv[++i]); df2_vocab_set = true; }
         else if (a == "--df2-q4-head") df2_q4_head = true;
@@ -1308,6 +1353,28 @@ int main(int argc, char ** argv) {
         }
     };
 
+    qc::TarkhSteerRuntime steer_rt;
+    auto setup_steer_for = [&](auto & target_eng, const std::string & mpath, int hidden_size) {
+        std::string sp = steer_path;
+        bool explicit_sp = !sp.empty();
+        if (sp.empty()) sp = qc::TarkhSteerRuntime::discover_sidecar(mpath);
+        if (sp.empty()) return;
+        try {
+            steer_rt.load(sp, hidden_size, /*verify_sha256=*/true);
+            if (steer_strength_set) steer_rt.set_strength(steer_strength);
+            steer_rt.set_enabled(steer_enable);
+            target_eng.set_steer(&steer_rt);
+            const auto si = steer_rt.info();
+            std::fprintf(stderr,
+                "[tarkh-steer] loaded %s (%s, %d/%d layers, H=%d, state=%s, strength=%.2f)\n",
+                si.path.c_str(), si.name.c_str(), si.layers_steered, si.num_layers, si.hidden_size,
+                si.enabled ? "ON (opt-in)" : "OFF (standby)", static_cast<double>(si.strength));
+        } catch (const std::exception & ex) {
+            if (explicit_sp) throw;
+            std::fprintf(stderr, "[tarkh-steer] WARNING: ignoring sidecar %s: %s\n", sp.c_str(), ex.what());
+        }
+    };
+
     // Auto-detect native .tarkh ("TARKH001") model file or folder containing *.tarkh
     const std::string tarkh_path = resolve_tarkh_model_path(model_path);
     if (!tarkh_path.empty()) {
@@ -1357,7 +1424,10 @@ int main(int argc, char ** argv) {
             }
             const std::string mt = qc::telemetry_lower(raw_model_type);
             const bool is_inkling2_tarkh = (mt.find("inkling2") != std::string::npos);
-            const bool is_qwen4_tarkh    = (mt.find("qwen4") != std::string::npos);
+            const bool is_qwen4_tarkh    = (mt.find("qwen4") != std::string::npos ||
+                                            mt.find("qwen3_5_moe") != std::string::npos ||
+                                            mt.find("minicpmo") != std::string::npos ||
+                                            mt.find("minicpm_o") != std::string::npos);
             const bool is_nanbeige_tarkh = (mt.find("nanbeige") != std::string::npos);
             const bool is_minicpm5_tarkh = (mt.find("minicpm5") != std::string::npos);
             const bool is_dense_tarkh =
@@ -1375,9 +1445,17 @@ int main(int argc, char ** argv) {
             if (!no_spec && spec_k != 0 && dflash2_path.empty() && eagle3_path.empty() && draft_model_path.empty() && dspark_path.empty()) {
                 if (auto_discover_drafter(tarkh_path, mt, dflash2_path, eagle3_path, draft_model_path, &dspark_path)) {
                     spec_auto_attached = true;
-                    // Law #3 Qwen4 DFlash-2 defaults: spec_k=7 (Hazard-K*(0..7) trims per-round; auto-ms16[7..15] for B=16), draft_conf=0.35.
-                    if (is_qwen4_tarkh && !dflash2_path.empty()) {
-                        if (!spec_k_set) { spec_k = 7; }
+                    // Law #3 Qwen4 / MiniCPM-o 5.5 DSpark & DFlash-2 defaults:
+                    // - MiniCPM-o 5.5 DSpark: k=3, pmin=0.55 (1 single hot_lm_head pass + -40% MoE verify BW -> +13-17% vs k=5!)
+                    // - Qwen4 (HC=4) DFlash-2: spec_k=7; MiniCPM-o DFlash-2: spec_k=4, draft_conf=0.35.
+                    if (is_qwen4_tarkh && !dspark_path.empty()) {
+                        if (!dspark_k_set && !spec_k_set) { spec_k = 3; dspark_k = 3; }
+                        if (!dspark_pmin_set && !draft_conf_set) { draft_conf = 0.55f; dspark_pmin = 0.55f; draft_conf_set = true; }
+                    } else if (is_qwen4_tarkh && !dflash2_path.empty()) {
+                        const bool is_o55_mt = (mt.find("minicpmo") != std::string::npos ||
+                                                mt.find("minicpm_o") != std::string::npos ||
+                                                mt.find("minicpm-o") != std::string::npos);
+                        if (!spec_k_set) { spec_k = is_o55_mt ? 4 : 7; }
                         if (!draft_conf_set) { draft_conf = 0.35f; draft_conf_set = true; }
                     }
                     // Law #3 MiniCPM5 DSpark defaults: k=4 (optimal SMMLA 4x4 latency + 41+ t/s 4-EN sweep), pmin=0.40
@@ -1566,12 +1644,26 @@ int main(int argc, char ** argv) {
                     }
                 }
 
-                // Drop-in EAGLE-3 Tree Drafter (--eagle3), DFLASH-2 Block-Diffusion Drafter (--dflash2), OR Native MTP Drafter (--draft-model)!
+                // Drop-in EAGLE-3 Tree Drafter (--eagle3), DSpark Drafter (--dspark), DFLASH-2 Block-Diffusion Drafter (--dflash2), OR Native MTP Drafter (--draft-model)!
                 qc::Qwen4Eagle3Drafter e3;
                 qc::Qwen4Dflash2Drafter df2;
+                qc::MiniCpm5DsparkDrafter q4_dspark;
                 qc::GgufFile mtp_aux;
                 qc::Qwen4MtpDrafter mtp;
-                if (!eagle3_path.empty() && spec_k > 0) {
+                if (!dspark_path.empty() && dspark_path != "off" && spec_k > 0) {
+                    if (!spec_k_set) spec_k = dspark_k_set ? dspark_k : 5;
+                    if (!draft_conf_set) draft_conf = dspark_pmin;
+                    const auto tds0 = Clock::now();
+                    if (q4_dspark.load(dspark_path, eng, pool, /*use_q4=*/true)) {
+                        const double ds_s = std::chrono::duration<double>(Clock::now() - tds0).count();
+                        std::fprintf(stderr,
+                            "[tarkh-qwen4] loaded DSpark drafter %s in %.2fs (L=%d, B=%d, spec_k=%d, pmin=%.2f, hot_v=%d, mem=%.1f MiB)\n",
+                            dspark_path.c_str(), ds_s, q4_dspark.num_layers(), q4_dspark.block_size(),
+                            spec_k, draft_conf, q4_dspark.hot_vocab_size(), q4_dspark.model_mem_mib());
+                    } else {
+                        std::fprintf(stderr, "[tarkh-qwen4] WARN: failed to load DSpark drafter %s\n", dspark_path.c_str());
+                    }
+                } else if (!eagle3_path.empty() && spec_k > 0) {
                     if (!spec_k_set) spec_k = 5;
                     const auto te0 = Clock::now();
                     if (e3.load(eagle3_path, eng.tok_embd_tensor(), eng.output_tensor(), pool, eng.max_ctx(),
@@ -1594,9 +1686,8 @@ int main(int argc, char ** argv) {
                         std::fprintf(stderr, "[tarkh-qwen4] WARN: failed to load EAGLE-3 drafter %s\n", eagle3_path.c_str());
                     }
                 } else if (!dflash2_path.empty() && spec_k > 0) {
-                    // Tarkh-Spec v3.2 Law #3 default on 256E Qwen4 MoE: spec_k=7 (Hazard-K*(0..7) dynamically prunes
-                    // per-round; Post-Mortem #10 proved +2.31 tok/s en_code & +0.61 tok/s en_math vs k=5 handicap!).
-                    if (!spec_k_set) spec_k = 7;
+                    // Tarkh-Spec v3.2 Law #3 default: Qwen4 (HC=4) spec_k=7 (Hazard-K*(0..7)), MiniCPM-o 5.5 (HC=1, 3L) spec_k=4.
+                    if (!spec_k_set) spec_k = (eng.config().hc_count > 1 ? 7 : 4);
                     if (!draft_conf_set) draft_conf = 0.35f;
                     const auto td0 = Clock::now();
                     const int q4_df2_v = df2_vocab_set ? df2_vocab : 0;
@@ -1606,7 +1697,12 @@ int main(int argc, char ** argv) {
                     if (df2.load(dflash2_path, eng.tok_embd_tensor(), eng.output_tensor(), pool, q4_df2_v,
                                  [&eng](int32_t tid, float * dst) { eng.read_tok_embd(tid, dst); },
                                  q4_head_fn, force_full_df2)) {
-                        const bool blk_in = (draft_tap == "block-input" || draft_tap == "block_input" || draft_tap == "block");
+                        // Law #3 automatic tap alignment: Qwen4 (HC=4) uses block-input (post-HC-mix cur_),
+                        // while standard residual HC=1 models (MiniCPM-o 5.5 / Qwen3.5-MoE) have no HC mixer
+                        // so cur_ is post-input_layernorm; default them to raw residual output (`!blk_in`).
+                        const bool blk_in = draft_tap_set
+                            ? (draft_tap == "block-input" || draft_tap == "block_input" || draft_tap == "block")
+                            : (eng.config().hc_count > 1);
                         eng.set_df2_taps(df2.tap_layers(), blk_in);
                         int hot_packed = df2.packed_draft_vocab();
                         if (!q4_hot_path.empty() && !force_full_df2 && (!df2.has_embedded_shortlist() || df2_vocab_set)) {
@@ -1679,24 +1775,78 @@ int main(int argc, char ** argv) {
                 }
 
                 qc::Qwen4Vision srv_vision;
+                // Law #3 auto-discovery for native vision mmproj next to model.tarkh
+                if (mmproj_path.empty()) {
+                    const auto slash = tarkh_path.find_last_of("/\\");
+                    const std::string mdir = (slash == std::string::npos) ? "." : tarkh_path.substr(0, slash);
+                    const bool is_o55_mt = (mt.find("minicpmo") != std::string::npos ||
+                                            mt.find("minicpm_o") != std::string::npos ||
+                                            mt.find("minicpm-o") != std::string::npos);
+                    if (DIR * d = ::opendir(mdir.c_str())) {
+                        std::string best_v;
+                        int best_score = -1;
+                        while (struct dirent * ent = ::readdir(d)) {
+                            const std::string raw_fn = ent->d_name;
+                            const std::string fn = qc::telemetry_lower(raw_fn);
+                            if (fn.size() < 6 || fn.substr(fn.size() - 5) != ".gguf") continue;
+                            if (is_o55_mt) {
+                                if (fn.find("minicpm") == std::string::npos) continue;
+                                if (fn.find("vision") == std::string::npos && fn.find("mmproj") == std::string::npos) continue;
+                                int sc = (fn.find("pad32") != std::string::npos && fn.find("q8") != std::string::npos) ? 45 :
+                                         ((fn.find("q8") != std::string::npos) ? 30 :
+                                         ((fn.find("q4") != std::string::npos || fn.find("q5") != std::string::npos || fn.find("q6") != std::string::npos) ? 20 : 10));
+                                if (sc > best_score) { best_score = sc; best_v = mdir + "/" + raw_fn; }
+                            } else {
+                                if (fn.find("mmproj") == std::string::npos && fn.find("vision") == std::string::npos) continue;
+                                if (fn.find("minicpm") != std::string::npos) continue;
+                                if (fn.find("qwen4") == std::string::npos && fn.find("qwen3") == std::string::npos) continue;
+                                int sc = (fn.find("q8") != std::string::npos) ? 30 : 10;
+                                if (sc > best_score) { best_score = sc; best_v = mdir + "/" + raw_fn; }
+                            }
+                        }
+                        ::closedir(d);
+                        if (!best_v.empty()) {
+                            mmproj_path = best_v;
+                            std::fprintf(stderr, "[tarkh-qwen4] auto-discovered native vision mmproj: %s\n", mmproj_path.c_str());
+                        }
+                    }
+                }
                 if (!mmproj_path.empty()) {
+                    const bool is_o55_mt = (mt.find("minicpmo") != std::string::npos ||
+                                            mt.find("minicpm_o") != std::string::npos ||
+                                            mt.find("minicpm-o") != std::string::npos);
                     if (server_mode) {
-                        // Tarkh v2.1: Lazy-load + immediate auto-evict mmproj on server mode so pure text/code
-                        // chats keep 0 MiB ViT overhead (+586 MiB hot-expert RAM on 12 GB phones -> 0 MiB swap!).
+                        // Tarkh v2.5: Lazy-load + 60s RAM-safe warm TTL (universal ARM64 NEON FP16 + i8mm/dotprod)
                         srv_vision.configure_lazy(mmproj_path, image_max_pixels);
-                        std::fprintf(stderr,
-                            "[tarkh-qwen4] armed lazy native vision mmproj %s (0 MiB idle RAM, auto-evict after encode)\n",
-                            mmproj_path.c_str());
+                        if (srv_vision.is_minicpmo5() != is_o55_mt) {
+                            std::fprintf(stderr,
+                                "[tarkh-qwen4] WARNING: rejecting incompatible vision mmproj '%s' (proj=%s) for model_type='%s'!\n",
+                                mmproj_path.c_str(), srv_vision.config().projector_type.c_str(), mt.c_str());
+                            srv_vision.clear_lazy();
+                        } else {
+                            std::fprintf(stderr,
+                                "[tarkh-qwen4] armed lazy native vision mmproj %s (proj=%s, warm_ttl=60s)\n",
+                                mmproj_path.c_str(), srv_vision.config().projector_type.c_str());
+                        }
                     } else {
                         auto tv0 = Clock::now();
                         srv_vision.load(mmproj_path, image_max_pixels);
-                        double tv_s = std::chrono::duration<double>(Clock::now() - tv0).count();
-                        std::fprintf(stderr,
-                            "[tarkh-qwen4] loaded native vision mmproj %s in %.2fs (L=%d, H=%d, patch=%d, merge=%d, proj=%d, max_px=%lld)\n",
-                            mmproj_path.c_str(), tv_s,
-                            srv_vision.config().n_layer, srv_vision.config().n_embd,
-                            srv_vision.config().patch_size, srv_vision.config().spatial_merge_size,
-                            srv_vision.config().projection_dim, static_cast<long long>(srv_vision.config().max_pixels));
+                        if (srv_vision.is_minicpmo5() != is_o55_mt ||
+                            srv_vision.config().projection_dim != eng.config().n_embd) {
+                            std::fprintf(stderr,
+                                "[tarkh-qwen4] WARNING: rejecting incompatible vision mmproj '%s' (proj=%s, out=%d) for model_type='%s' (n_embd=%d)!\n",
+                                mmproj_path.c_str(), srv_vision.config().projector_type.c_str(),
+                                srv_vision.config().projection_dim, mt.c_str(), eng.config().n_embd);
+                            srv_vision.clear_lazy();
+                        } else {
+                            double tv_s = std::chrono::duration<double>(Clock::now() - tv0).count();
+                            std::fprintf(stderr,
+                                "[tarkh-qwen4] loaded native vision mmproj %s in %.2fs (proj=%s, L=%d, H=%d, patch=%d, merge=%d, out=%d, max_px=%lld)\n",
+                                mmproj_path.c_str(), tv_s, srv_vision.config().projector_type.c_str(),
+                                srv_vision.config().n_layer, srv_vision.config().n_embd,
+                                srv_vision.config().patch_size, srv_vision.config().spatial_merge_size,
+                                srv_vision.config().projection_dim, static_cast<long long>(srv_vision.config().max_pixels));
+                        }
                     }
                 }
 
@@ -1719,6 +1869,18 @@ int main(int argc, char ** argv) {
                 kv_tel.kv_spill_enabled = eng.paged_kv_enabled() || eng.mflash_kv_enabled();
                 kv_tel.kv_spill_dir = eng.mflash_kv_enabled() ? eng.mflash_kv_store().active_spill_dir() : opts.kv_spill_dir;
                 kv_tel.kv_hot_tokens = eng.mflash_kv_enabled() ? eng.mflash_kv_store().hot_tokens() : opts.kv_ram_hot_tokens;
+                setup_steer_for(eng, tarkh_path, eng.config().n_embd);
+                if (!extract_steer_out.empty()) {
+                    return qc::run_native_steer_extract(
+                        eng, eng.tokenizer(), "qwen4_moe",
+                        eng.config().n_layer, eng.config().n_embd, eng.config().n_vocab,
+                        extract_steer_out, extract_steer_report, extract_target_kl);
+                }
+                if (!dump_logits_path.empty() || !compare_logits_path.empty()) {
+                    return qc::run_native_kl_audit(
+                        eng, eng.tokenizer(), eng.config().n_vocab,
+                        dump_logits_path, compare_logits_path, kl_report_path);
+                }
 
                 if (cli_mode) {
                     if (!eng.has_tokenizer()) {
@@ -1736,21 +1898,77 @@ int main(int argc, char ** argv) {
                 if (server_mode) {
                     if (port <= 0) port = 8080;
                     const std::string srv_key = resolve_server_api_key();
+                    const int eff_srv_spec_k = q4_dspark.loaded()
+                        ? (dspark_k_set ? dspark_k : (spec_k_set ? spec_k : 3))
+                        : spec_k;
+                    const float eff_srv_draft_conf = q4_dspark.loaded()
+                        ? (dspark_pmin_set ? dspark_pmin : (draft_conf_set ? draft_conf : 0.55f))
+                        : draft_conf;
                     qc::QuantaHttpServer<qc::Qwen4ExpEngine> server(
                         eng, eng.tokenizer(), alias, eng.max_ctx(), srv_key,
-                        slot_save_path, nullptr, &pool, spec_k, spec_min_p,
+                        slot_save_path, nullptr, &pool, eff_srv_spec_k, spec_min_p,
                         mtp.loaded() ? &mtp : nullptr, opts.lookup_max_t,
-                        df2.loaded() ? &df2 : nullptr, draft_conf, spec_tree, tree_max_nodes, tree_branch_thresh,
-                        e3.loaded() ? &e3 : nullptr, nullptr, 3.0f,
+                        df2.loaded() ? &df2 : nullptr, eff_srv_draft_conf, spec_tree, tree_max_nodes, tree_branch_thresh,
+                        e3.loaded() ? &e3 : nullptr, q4_dspark.loaded() ? &q4_dspark : nullptr, 3.0f,
                         srv_vision.loaded() ? &srv_vision : nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel, kv_cache_dir);
                     server.set_spec_auto(spec_auto_attached);
+                    server.set_steer_runtime(&steer_rt);
                     server.set_live_progress(log_progress, log_progress_ms);
                     return server.run(host, port);
                 }
 
                 std::vector<int32_t> ids;
-                if (!prompt_ids.empty()) {
+                std::vector<qc::Qwen4EncodedImage> cli_enc;
+                std::vector<qc::Qwen4ExpEngine::ImageSpan> cli_mm_spans;
+                if (!image_paths.empty()) {
+                    if (!srv_vision.loaded()) {
+                        std::fprintf(stderr, "[tarkh-qwen4] FATAL: --image specified without --mmproj <path.gguf>\n");
+                        return 1;
+                    }
+                    if (!eng.has_tokenizer()) {
+                        std::fprintf(stderr, "[tarkh-qwen4] FATAL: --image requires embedded or sidecar tokenizer\n");
+                        return 1;
+                    }
+                    cli_enc.reserve(image_paths.size());
+                    for (size_t k = 0; k < image_paths.size(); ++k) {
+                        auto enc = srv_vision.encode_file(image_paths[k], pool);
+                        std::fprintf(stderr, "[tarkh-qwen4-vision] image %zu/%zu %s: %dx%d -> %dx%d (grid %dx%d = %d tok) encoded in %.1f ms\n",
+                                     k + 1, image_paths.size(), image_paths[k].c_str(),
+                                     enc.orig_w, enc.orig_h, enc.resized_w, enc.resized_h,
+                                     enc.grid_h, enc.grid_w, enc.n_tokens(), enc.encode_ms);
+                        cli_enc.push_back(std::move(enc));
+                    }
+                    const bool is_cpmo5_v = srv_vision.is_minicpmo5();
+                    int32_t id_image_pad = is_cpmo5_v ? eng.tokenizer().find_token("<unk>") : eng.tokenizer().find_token("<|image_pad|>");
+                    if (id_image_pad < 0) id_image_pad = eng.tokenizer().find_token("<|image_pad|>");
+                    if (id_image_pad < 0) id_image_pad = eng.config().ple_image_token_id;
+                    auto append_toks = [&](const std::string & s) {
+                        auto t = eng.tokenizer().encode(s, true);
+                        ids.insert(ids.end(), t.begin(), t.end());
+                    };
+                    append_toks("<|im_start|>user\n");
+                    for (size_t k = 0; k < cli_enc.size(); ++k) {
+                        const auto & enc = cli_enc[k];
+                        if (is_cpmo5_v) {
+                            append_toks("<image_id>" + std::to_string(k) + "</image_id><image>");
+                        } else {
+                            append_toks("<|vision_start|>");
+                        }
+                        qc::Qwen4ExpEngine::ImageSpan sp;
+                        sp.start_idx = static_cast<int>(ids.size());
+                        sp.grid_t = enc.grid_t;
+                        sp.grid_h = enc.grid_h;
+                        sp.grid_w = enc.grid_w;
+                        sp.embd = enc.embeddings.data();
+                        cli_mm_spans.push_back(sp);
+                        ids.insert(ids.end(), static_cast<size_t>(enc.n_tokens()), id_image_pad);
+                        append_toks(is_cpmo5_v ? "</image>\n" : "<|vision_end|>");
+                    }
+                    const std::string user_q = prompt_text.empty() ? "Describe this image." : prompt_text;
+                    append_toks(user_q + "<|im_end|>\n<|im_start|>assistant\n");
+                    append_toks(cli_think ? "<think>\n" : "<think>\n\n</think>\n\n");
+                } else if (!prompt_ids.empty()) {
                     ids = prompt_ids;
                 } else {
                     std::string full_prompt = prompt_text.empty() ? "Hello" : prompt_text;
@@ -1923,7 +2141,11 @@ int main(int argc, char ** argv) {
                     const int pp_eval_n = P - static_cast<int>(disk_restored_n);
                     if (pp_eval_n > 0) {
                         const int32_t * pp_ptr = ids.data() + disk_restored_n;
-                        eng.step_batch(pp_ptr, pp_eval_n, pp_eval_n - 1, mtp.loaded());
+                        if (!cli_mm_spans.empty() && disk_restored_n == 0) {
+                            eng.step_batch_mm(pp_ptr, pp_eval_n, cli_mm_spans, pp_eval_n - 1, mtp.loaded());
+                        } else {
+                            eng.step_batch(pp_ptr, pp_eval_n, pp_eval_n - 1, mtp.loaded());
+                        }
                         if (e3.loaded()) {
                             e3.commit_accepted(eng.batch_taps().data(), pp_ptr, pp_eval_n);
                         } else if (df2.loaded()) {
@@ -2716,6 +2938,7 @@ int main(int argc, char ** argv) {
                 kv_tel.kv_spill_enabled = nb.paged_kv_enabled() || nb.mflash_kv_enabled();
                 kv_tel.kv_spill_dir = nb.mflash_kv_enabled() ? nb.mflash_kv_store().active_spill_dir() : opts.kv_spill_dir;
                 kv_tel.kv_hot_tokens = nb.mflash_kv_enabled() ? nb.mflash_kv_store().hot_tokens() : opts.kv_ram_hot_tokens;
+                setup_steer_for(nb, tarkh_path, nb.config().n_embd);
 
                 if (cli_mode) {
                     if (!nb.has_tokenizer()) {
@@ -2739,6 +2962,7 @@ int main(int argc, char ** argv) {
                         12, 0.14f, nb_e3.loaded() ? &nb_e3 : nullptr, nullptr, 3.0f, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
                     srv.set_spec_auto(spec_auto_attached);
+                    srv.set_steer_runtime(&steer_rt);
                     srv.set_live_progress(log_progress, log_progress_ms);
                     return srv.run(host, port);
                 }
@@ -3361,6 +3585,18 @@ int main(int argc, char ** argv) {
                 kv_tel.kv_spill_enabled = cpm.paged_kv_enabled() || cpm.mflash_kv_enabled();
                 kv_tel.kv_spill_dir = cpm.mflash_kv_enabled() ? cpm.mflash_kv_store().active_spill_dir() : mopts.kv_spill_dir;
                 kv_tel.kv_hot_tokens = cpm.mflash_kv_enabled() ? cpm.mflash_kv_store().hot_tokens() : mopts.kv_ram_hot_tokens;
+                setup_steer_for(cpm, tarkh_path, cpm.config().n_embd);
+                if (!extract_steer_out.empty()) {
+                    return qc::run_native_steer_extract(
+                        cpm, cpm.tokenizer(), "minicpm5_moe",
+                        cpm.config().n_layer, cpm.config().n_embd, cpm.config().vocab_size,
+                        extract_steer_out, extract_steer_report, extract_target_kl);
+                }
+                if (!dump_logits_path.empty() || !compare_logits_path.empty()) {
+                    return qc::run_native_kl_audit(
+                        cpm, cpm.tokenizer(), cpm.config().vocab_size,
+                        dump_logits_path, compare_logits_path, kl_report_path);
+                }
 
                 if (cli_mode) {
                     if (!cpm.has_tokenizer()) {
@@ -3394,6 +3630,7 @@ int main(int argc, char ** argv) {
                         cpm_dspark.loaded() ? &cpm_dspark : nullptr, 3.0f, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel, kv_cache_dir);
                     server.set_spec_auto(spec_auto_attached);
+                    server.set_steer_runtime(&steer_rt);
                     server.set_live_progress(log_progress, log_progress_ms);
                     return server.run(host, port);
                 }
@@ -4087,6 +4324,18 @@ int main(int argc, char ** argv) {
                         : (kv_tel.kv_spill_enabled ? opts.kv_ram_hot_tokens : eng.max_ctx());
                     kv_tel.kv_ram_mb = eng.kv_ram_bytes() / 1048576.0;
                 }
+                setup_steer_for(eng, tarkh_path, eng.config().n_embd);
+                if (!extract_steer_out.empty()) {
+                    return qc::run_native_steer_extract(
+                        eng, eng.tokenizer(), "inkling2_loop",
+                        eng.config().n_layer, eng.config().n_embd, eng.config().n_vocab,
+                        extract_steer_out, extract_steer_report, extract_target_kl);
+                }
+                if (!dump_logits_path.empty() || !compare_logits_path.empty()) {
+                    return qc::run_native_kl_audit(
+                        eng, eng.tokenizer(), eng.config().n_vocab,
+                        dump_logits_path, compare_logits_path, kl_report_path);
+                }
                 if (cli_mode) {
                     if (!eng.has_tokenizer()) {
                         std::fprintf(stderr, "[tarkh-inkling2] FATAL: --cli requires an embedded or sidecar tokenizer\n");
@@ -4110,6 +4359,7 @@ int main(int argc, char ** argv) {
                         selfspec_tau, nullptr,
                         opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
                     server.set_spec_auto(spec_auto_attached);
+                    server.set_steer_runtime(&steer_rt);
                     server.set_live_progress(log_progress, log_progress_ms);
                     return server.run(host, port);
                 }
@@ -4477,13 +4727,69 @@ int main(int argc, char ** argv) {
 
             qc::tarkh::TarkhDenseEngine eng;
             eng.load(tarkh_path, eff_ctx, threads, verify_tarkh);
+            setup_steer_for(eng, tarkh_path, eng.config().hidden_size);
+            if (!extract_steer_out.empty()) {
+                return qc::run_native_steer_extract(
+                    eng, eng.tokenizer(), eng.config().model_type,
+                    eng.config().num_hidden_layers, eng.config().hidden_size, eng.config().vocab_size,
+                    extract_steer_out, extract_steer_report, extract_target_kl);
+            }
+            if (!dump_logits_path.empty() || !compare_logits_path.empty()) {
+                return qc::run_native_kl_audit(
+                    eng, eng.tokenizer(), eng.config().vocab_size,
+                    dump_logits_path, compare_logits_path, kl_report_path);
+            }
+
+            if (server_mode) {
+                if (port <= 0) port = 8080;
+                const std::string srv_key = resolve_server_api_key();
+                if (alias.empty()) {
+                    const size_t sl = tarkh_path.find_last_of('/');
+                    alias = (sl == std::string::npos) ? tarkh_path : tarkh_path.substr(sl + 1);
+                }
+                qc::KvTelemetryInfo kv_tel{};
+                kv_tel.max_safe_ram_ctx = eff_ctx;
+                kv_tel.kv_bytes_per_tok = static_cast<double>(qc::compute_kv_bytes_per_token(
+                    eng.config().num_hidden_layers, eng.config().num_key_value_heads, eng.config().head_dim,
+                    /*kv_k8v4=*/false, /*is_fp16=*/true));
+                kv_tel.kv_hot_tokens = eff_ctx;
+                std::printf("quanta_core server loaded %s (tarkh-dense %s, %.1f MiB) | threads=%d | ctx=%d | steer=%s\n",
+                            tarkh_path.c_str(), eng.config().model_type.c_str(),
+                            eng.file.file_size() / 1048576.0,
+                            eng.thread_pool() ? eng.thread_pool()->n_threads() : 1,
+                            eng.max_ctx(),
+                            steer_rt.loaded() ? (steer_rt.enabled() ? "ON" : "standby") : "none");
+                std::fflush(stdout);
+                qc::QuantaHttpServer<qc::tarkh::TarkhDenseEngine> server(
+                    eng, eng.tokenizer(), alias, eng.max_ctx(), srv_key,
+                    slot_save_path, nullptr, eng.thread_pool(), 0, spec_min_p,
+                    nullptr, opts.lookup_max_t, nullptr, draft_conf, false,
+                    12, 0.14f, nullptr, nullptr, 3.0f, nullptr,
+                    opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
+                server.set_spec_auto(false);
+                server.set_steer_runtime(&steer_rt);
+                server.set_live_progress(log_progress, log_progress_ms);
+                return server.run(host, port);
+            }
 
             std::string full_prompt = prompt_text.empty() ? "Hello" : prompt_text;
+            const int32_t eot_tok = eng.tok.find_token("<|eot_id|>");
+            const bool is_llama3_cli = (eng.tok.find_token("<|start_header_id|>") >= 0 &&
+                                        eng.tok.find_token("<|end_header_id|>") >= 0 &&
+                                        eot_tok >= 0);
             if (full_prompt.find("<|im_start|>") == std::string::npos &&
                 full_prompt.find("<|begin_of_text|>") == std::string::npos &&
-                mt.find("qwen") != std::string::npos) {
-                full_prompt = "<|im_start|>user\n" + full_prompt + "<|im_end|>\n<|im_start|>assistant\n";
-                full_prompt += cli_think ? "<think>\n" : "<think>\n\n</think>\n\n";
+                full_prompt.find("<|start_header_id|>") == std::string::npos) {
+                if (mt.find("qwen") != std::string::npos || eng.tok.find_token("<|im_start|>") >= 0) {
+                    full_prompt = "<|im_start|>user\n" + full_prompt + "<|im_end|>\n<|im_start|>assistant\n";
+                    if (eng.tok.find_token("<think>") >= 0) {
+                        full_prompt += cli_think ? "<think>\n" : "<think>\n\n</think>\n\n";
+                    }
+                } else if (is_llama3_cli) {
+                    const std::string pfx = (eng.tok.find_token("<|begin_of_text|>") >= 0) ? "<|begin_of_text|>" : "";
+                    full_prompt = pfx + "<|start_header_id|>user<|end_header_id|>\n\n" + full_prompt +
+                                  "<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n";
+                }
             }
 
             const std::vector<int32_t> ids = eng.tok.encode(full_prompt, true);
@@ -4503,7 +4809,8 @@ int main(int argc, char ** argv) {
             int n_gen = 0;
             const auto g0 = Clock::now();
             for (int step = 0; step < max_gen; ++step) {
-                if (next == eng.cfg.eos_token_id || next == 151645 || next == 151643) break;
+                if (next == eng.cfg.eos_token_id || next == 151645 || next == 151643 ||
+                    (eot_tok >= 0 && next == eot_tok)) break;
                 ++n_gen;
                 const std::string & piece = eng.tok.decode_piece(next);
                 std::fwrite(piece.data(), 1, piece.size(), stdout);
@@ -5002,6 +5309,7 @@ int main(int argc, char ** argv) {
             std::printf("MINICPM5 TREE VERIFY + COMPACT COMMIT PARITY: %s\n", ok ? "PASS (14/14 exact!)" : "FAIL");
             return ok ? 0 : 1;
         }
+        setup_steer_for(cpm, model_path, cpm.config().n_embd);
 
         if (test_batch_parity) {
             std::vector<int32_t> seq = {tok.bos_id(), 785, 3974, 13876, 916, 42};
@@ -5090,6 +5398,7 @@ int main(int argc, char ** argv) {
                                                             3.0f, nullptr,
                                                             opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
             server.set_spec_auto(spec_auto_attached);
+            server.set_steer_runtime(&steer_rt);
             server.set_live_progress(log_progress, log_progress_ms);
             return server.run(host, port);
         }
@@ -5466,6 +5775,7 @@ int main(int argc, char ** argv) {
             std::printf("[nanbeige-parity] %d/%d top-1 match | max_abs_diff=%.6f\n", top_match, N, max_diff_all);
             return (top_match == N && max_diff_all < 1e-2f) ? 0 : 1;
         }
+        setup_steer_for(nb, model_path, nb.config().n_embd);
 
         const double load_s = std::chrono::duration<double>(Clock::now() - t0).count();
         std::printf("quanta_core [nanbeige] loaded %s (%.2f GiB) in %.2fs | threads=%d | L=%dx%d=%d H=%d FF=%d head=%d/%d | skip_loop_norm=%d | ctx=%d k8v4=%d | pack_q4k=%d pack_q6k=%d pack_q40=%d | codec=%s\n",
@@ -5511,6 +5821,7 @@ int main(int argc, char ** argv) {
                 12, 0.14f, nullptr, nullptr, 3.0f, nullptr,
                 opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
             srv.set_spec_auto(spec_auto_attached);
+            srv.set_steer_runtime(&steer_rt);
             srv.set_live_progress(log_progress, log_progress_ms);
             return srv.run(host, port);
         }
@@ -5870,6 +6181,7 @@ int main(int argc, char ** argv) {
             std::printf("QWEN4EXP BATCH PARITY %s (max_diff=%.6f)\n", (all_top1 && max_diff < 2e-2f) ? "PASS" : "FAIL", max_diff);
             return all_top1 ? 0 : 1;
         }
+        setup_steer_for(q4, model_path, q4.config().n_embd);
         if (prefill_bench > 0) {
             std::vector<int32_t> p(static_cast<size_t>(prefill_bench));
             for (int i = 0; i < prefill_bench; ++i) p[i] = 100 + (i * 137) % 10000;
@@ -5968,6 +6280,7 @@ int main(int argc, char ** argv) {
                                                             srv_vision.loaded() ? &srv_vision : nullptr,
                                                             opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
             server.set_spec_auto(spec_auto_attached);
+            server.set_steer_runtime(&steer_rt);
             server.set_live_progress(log_progress, log_progress_ms);
             return server.run(host, port);
         }
@@ -6765,6 +7078,7 @@ int main(int argc, char ** argv) {
                     (draft_ms + verify_ms + feed_ms) / std::max(1, n_verify + n_single), flt1 - flt0);
         return 0;
     }
+    setup_steer_for(engine, model_path, engine.config().n_embd);
 
     if (server_mode) {
         if (port <= 0) port = 8080;
@@ -6784,6 +7098,7 @@ int main(int argc, char ** argv) {
                                     selfspec_tau, nullptr,
                                     opts.cpu_duty_pct, opts.thermal_cap_c, opts.power_mode, kv_tel);
         server.set_spec_auto(spec_auto_attached);
+        server.set_steer_runtime(&steer_rt);
         server.set_live_progress(log_progress, log_progress_ms);
         return server.run(host, port);
     }

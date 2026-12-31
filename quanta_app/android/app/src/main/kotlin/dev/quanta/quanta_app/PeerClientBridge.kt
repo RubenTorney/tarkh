@@ -70,6 +70,14 @@ internal class PeerClientBridge(
     @Volatile private var peerAddress: String? = null
     @Volatile private var peerTransport: String? = null
     @Volatile private var lastError: String? = null
+    // Remembers last explicitly connected Bluetooth peer so Tarkh automatically reconnects
+    // after phone sleep/Doze on the exact same local loopback port (cleared only on explicit disconnect).
+    @Volatile private var autoReconnectEnabled: Boolean = false
+    @Volatile private var lastPeerAddress: String? = null
+    @Volatile private var lastPreferredTransport: String = "auto"
+    @Volatile private var lastExplicitPsm: Int = 0
+    @Volatile private var lastLocalPort: Int = 0
+    private val reconnecting = AtomicBoolean(false)
 
     fun hasBluetoothConnectPermission(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
@@ -341,9 +349,10 @@ internal class PeerClientBridge(
         address: String,
         preferredTransport: String = "auto",
         explicitPsm: Int = 0,
+        preferredLocalPort: Int = 0,
     ): Map<String, Any?> {
         synchronized(lock) {
-            disconnectLocked()
+            disconnectLocked(clearReconnectTarget = false)
             lastError = null
 
             if (!hasBluetoothConnectPermission()) {
@@ -459,7 +468,17 @@ internal class PeerClientBridge(
 
             val server = ServerSocket().apply {
                 reuseAddress = true
-                bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 32)
+                val bound = if (preferredLocalPort in 1024..65535) {
+                    runCatching {
+                        bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), preferredLocalPort), 32)
+                        true
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+                if (!bound) {
+                    bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 32)
+                }
             }
 
             btSocket = connectedSocket
@@ -468,6 +487,11 @@ internal class PeerClientBridge(
             peerAddress = device.address
             peerName = runCatching { device.name }.getOrNull()?.takeIf { it.isNotBlank() } ?: device.address
             peerTransport = usedTransport
+            autoReconnectEnabled = true
+            lastPeerAddress = device.address
+            lastPreferredTransport = preferredTransport
+            lastExplicitPsm = explicitPsm
+            lastLocalPort = server.localPort
             tunnelRunning.set(true)
 
             startMultiplexedProxy(server, connectedSocket)
@@ -643,7 +667,8 @@ internal class PeerClientBridge(
                 streams.clear()
                 synchronized(lock) {
                     if (btSocket === btSock) {
-                        disconnectLocked()
+                        // Link dropped (e.g. phone Doze/sleep) -> preserve reconnect target for wake!
+                        disconnectLocked(clearReconnectTarget = false)
                     }
                 }
             }
@@ -693,13 +718,45 @@ internal class PeerClientBridge(
         }
     }
 
+    /**
+     * Automatically restores a previously active Bluetooth peer tunnel after phone wake / Doze
+     * using the same local loopback port so active chat sessions keep working seamlessly.
+     */
+    fun reconnectIfNeededAsync() {
+        if (!autoReconnectEnabled || tunnelRunning.get()) return
+        val addr = lastPeerAddress ?: return
+        if (!hasBluetoothConnectPermission()) return
+        val adapter = bluetoothAdapter() ?: return
+        if (!adapter.isEnabled) return
+        if (!reconnecting.compareAndSet(false, true)) return
+        val transport = lastPreferredTransport
+        val psm = lastExplicitPsm
+        val port = lastLocalPort
+        pool.execute {
+            try {
+                if (autoReconnectEnabled && !tunnelRunning.get()) {
+                    connectBluetoothPeer(
+                        address = addr,
+                        preferredTransport = transport,
+                        explicitPsm = psm,
+                        preferredLocalPort = port,
+                    )
+                }
+            } catch (_: Exception) {
+                // Best-effort silent wake reconnect
+            } finally {
+                reconnecting.set(false)
+            }
+        }
+    }
+
     fun disconnect(): Map<String, Any?> = synchronized(lock) {
-        disconnectLocked()
+        disconnectLocked(clearReconnectTarget = true)
         lastError = null
         statusLocked()
     }
 
-    private fun disconnectLocked() {
+    private fun disconnectLocked(clearReconnectTarget: Boolean = true) {
         tunnelRunning.set(false)
         runCatching { localServer?.close() }
         localServer = null
@@ -709,6 +766,13 @@ internal class PeerClientBridge(
         peerName = null
         peerAddress = null
         peerTransport = null
+        if (clearReconnectTarget) {
+            autoReconnectEnabled = false
+            lastPeerAddress = null
+            lastPreferredTransport = "auto"
+            lastExplicitPsm = 0
+            lastLocalPort = 0
+        }
     }
 
     fun status(): Map<String, Any?> = synchronized(lock) { statusLocked() }

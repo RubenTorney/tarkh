@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quanta_app/data/services/llama_client.dart';
@@ -5,6 +7,7 @@ import 'package:quanta_app/data/services/web_search.dart';
 import 'package:quanta_app/domain/models/app_language.dart';
 import 'package:quanta_app/domain/models/attachment.dart';
 import 'package:quanta_app/domain/models/chat_settings.dart';
+import 'package:quanta_app/domain/models/model_catalog.dart';
 import 'package:quanta_app/ui/core/markdown_view.dart';
 import 'package:quanta_app/ui/core/quanta_theme.dart';
 import 'package:quanta_app/ui/features/docs/document_studio_sheet.dart';
@@ -44,6 +47,29 @@ void main() {
           ((withCustom['messages'] as List).first as Map)['content'] as String;
       expect(sysContent, contains('Be concise.'));
       expect(sysContent, contains('日本語'));
+
+      // Photo + foreign-language prompt with enforceResponseLanguage=false must
+      // omit the UI language lock so EN UI never forces "C'est quoi?" -> "It is what?".
+      final photoReq = buildChatRequest(
+        settings: const ChatSettings(language: AppLanguage.en),
+        text: "C'est quoi?",
+        attachments: [
+          QuantaAttachment.fromImageBytes(
+            name: 'table.jpg',
+            mime: 'image/jpeg',
+            bytes: Uint8List.fromList([0xff, 0xd8, 0xff, 0xd9]),
+            visionDetail: 'medium',
+          ),
+        ],
+        enforceResponseLanguage: false,
+      );
+      final photoMsgs = photoReq['messages'] as List<dynamic>;
+      final sysMsgs = photoMsgs.where((m) => (m as Map)['role'] == 'system');
+      for (final s in sysMsgs) {
+        expect((s as Map)['content'] as String, isNot(contains('Always respond in English')));
+      }
+      final o55Vision = ModelCatalog.visionCompanionFor('MiniCPM-o-5_5-Tarkh-v2-S');
+      expect(o55Vision?.fileName, 'MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf');
     });
 
     test('WebSearchService.formatSearchContext enforces UI language & clickable sources', () {
@@ -61,7 +87,22 @@ void main() {
         ],
       );
       expect(prompt, contains('en français'));
-      expect(prompt, contains('[Titre](URL)'));
+      expect(prompt, contains('[1]..[1]'));
+      expect(prompt, contains('boutons cliquables'));
+    });
+
+    test('stripTrailingWebSourcesBlock strips redundant model Sources URL lists cleanly', () {
+      const noisy =
+          'Le Raspberry Pi 5 est disponible depuis octobre 2023 [1].\n\n'
+          '**Sources**\n'
+          '1. [ZDNet](https://www.zdnet.fr/actualites/pi5)\n'
+          '[2] (https://www.raspberrytips.fr/pi5)';
+      expect(
+        stripTrailingWebSourcesBlock(noisy),
+        'Le Raspberry Pi 5 est disponible depuis octobre 2023 [1].',
+      );
+      const normal = 'Voici une explication sans section finale.';
+      expect(stripTrailingWebSourcesBlock(normal), normal);
     });
   });
 

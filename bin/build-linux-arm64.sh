@@ -13,7 +13,7 @@ if grep -qi "Cortex-A76" /proc/cpuinfo 2>/dev/null || grep -qi "Raspberry Pi 5" 
 fi
 
 echo "[quanta_core Linux ARM64] Compiling with ${ARCH_FLAGS} -> ${OUT}"
-g++ -std=c++20 -O3 ${ARCH_FLAGS} -ffast-math -fno-math-errno \
+g++ -std=c++20 -O3 ${ARCH_FLAGS} -fno-math-errno \
   -Wall -Wextra -pthread \
   "${ROOT_DIR}/quanta_core/main.cpp" \
   -ldl -o "${OUT}"

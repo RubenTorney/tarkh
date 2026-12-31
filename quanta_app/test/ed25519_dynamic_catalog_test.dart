@@ -385,7 +385,7 @@ void main() {
     test('idempotent skip: queues ONLY missing v2.1 drafter when base + PLE + mmproj exist, and 0 files when complete', () {
       final qwen4 = ModelCatalog.bakedIn.firstWhere((m) => m.id == 'qwen4_35b_tarkh_v2');
 
-      // Base model + PLE + Vision mmproj already installed with exact real-world byte sizes!
+      // Base model + PLE + Vision mmproj + .steer already installed with exact real-world byte sizes!
       const partialLocal = [
         LocalModel(
           id: 'q4_base',
@@ -409,6 +409,14 @@ void main() {
           isProjector: true,
           parts: 1,
         ),
+        LocalModel(
+          id: 'q4_steer',
+          name: 'Qwen4-35B-A3B-Tarkh-v2.steer',
+          bytes: 148160,
+          isProjector: false,
+          isCompanion: true,
+          parts: 1,
+        ),
       ];
 
       final missing = qwen4.missingBundleFiles(partialLocal, lang: AppLanguage.en);
@@ -429,6 +437,33 @@ void main() {
       ];
       expect(qwen4.missingBundleFiles(completeLocal, lang: AppLanguage.en), isEmpty);
       expect(qwen4.missingCompanions(completeLocal, lang: AppLanguage.en), isEmpty);
+    });
+
+    test('v2.5 bakedIn catalog surfaces all Abliterated models and 1-tap .steer companions without double-steering', () {
+      ModelCatalog.resetDynamicModels();
+      final abliteratedAll = ModelCatalog.filter(
+        deviceNominalRamGb: 24,
+        fitOnlyMyRam: false,
+        spotlight: CatalogSpotlightFilter.abliterated,
+      );
+      expect(abliteratedAll.length, 12);
+      expect(abliteratedAll.every((m) => m.isAbliterated), isTrue);
+      // 12 GB S24 Ultra immediately sees compatible Abliterated models
+      final abliterated12 = ModelCatalog.filter(
+        deviceNominalRamGb: 12,
+        fitOnlyMyRam: true,
+        spotlight: CatalogSpotlightFilter.abliterated,
+      );
+      expect(abliterated12.length, greaterThanOrEqualTo(8));
+      // Stock Tarkh v2 resolves .steer; baked Abliterated returns null (anti-double-steer)
+      expect(ModelCatalog.steerCompanionFor('Qwen4-35B-A3B-Tarkh-v2-M.tarkh')?.fileName, 'Qwen4-35B-A3B-Tarkh-v2.steer');
+      expect(ModelCatalog.steerCompanionFor('MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh')?.fileName, 'MiniCPM5-15B-A2.5B-Tarkh-v2.steer');
+      expect(ModelCatalog.steerCompanionFor('Inkling-2-Mini-Tarkh-v2-S.tarkh')?.fileName, 'Inkling-2-Mini-Tarkh-v2.steer');
+      expect(ModelCatalog.steerCompanionFor('MiniCPM-o-5_5-Tarkh-v2-S.tarkh')?.fileName, 'MiniCPM-o-5_5-Tarkh-v2.steer');
+      expect(ModelCatalog.steerCompanionFor('MiniCPM-o-5_5-Tarkh-v2-M.tarkh')?.fileName, 'MiniCPM-o-5_5-Tarkh-v2.steer');
+      expect(ModelCatalog.steerCompanionFor('Qwen4-35B-A3B-Abliterated-Tarkh-v2-M.tarkh'), isNull);
+      expect(ModelCatalog.steerCompanionFor('MiniCPM-o-5_5-Abliterated-Tarkh-v2-S.tarkh'), isNull);
+      expect(ModelCatalog.steerCompanionFor('MiniCPM-o-5_5-Abliterated-Tarkh-v2-M.tarkh'), isNull);
     });
 
     test('dynamically injected future bundle JSON works identically for 1-click install with companions', () {
@@ -533,6 +568,55 @@ void main() {
       await tester.tap(upgradeBtn);
       await tester.pump();
       expect(requestedBundle?.id, 'qwen4_35b_tarkh_v2');
+    });
+
+    test('formats sub-megabyte .steer companions in KB/Ko instead of 0 MB', () {
+      const steerComp = BundleCompanionFile(
+        fileName: 'MiniCPM5-15B-A2.5B-Tarkh-v2.steer',
+        downloadUrl:
+            'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.steer',
+        sizeGb: 0.00008,
+        kind: 'steer',
+        labelEn: 'Abliterated (Uncensored) Live Toggle (.steer)',
+        labelFr: 'Toggle Abliterated (Uncensored) (.steer)',
+      );
+      expect(steerComp.sizeLabelFor(AppLanguage.en), '84 KB');
+      expect(steerComp.sizeLabelFor(AppLanguage.fr), '84 Ko');
+      expect(steerComp.sizeLabelFor(AppLanguage.en), isNot('0 MB'));
+    });
+
+    test('MiniCPM-o 5.5 supports native Quanta Core Vision (mmproj) across all 4 tiers', () {
+      for (final name in [
+        'MiniCPM-o-5_5-Tarkh-v2-S.tarkh',
+        'MiniCPM-o-5_5-Tarkh-v2-M.tarkh',
+        'MiniCPM-o-5_5-Abliterated-Tarkh-v2-S.tarkh',
+        'MiniCPM-o-5_5-Abliterated-Tarkh-v2-M.tarkh',
+      ]) {
+        final local = LocalModel(
+          id: 'folder:$name',
+          name: name,
+          bytes: 8144275968,
+          isProjector: false,
+          parts: 1,
+          format: 'tarkh',
+        );
+        expect(local.supportsQuantaCoreVision, isTrue, reason: name);
+        expect(local.supportsLocalVision, isTrue, reason: name);
+        final vis = ModelCatalog.visionCompanionFor(name);
+        expect(vis, isNotNull, reason: name);
+        expect(vis!.kind, 'vision');
+        expect(vis.fileName, contains('MiniCPM-o-5_5'));
+      }
+      for (final id in [
+        'minicpm_o_5_5_tarkh_v2_s',
+        'minicpm_o_5_5_tarkh_v2_m',
+        'minicpm_o_5_5_abliterated_tarkh_v2_s',
+        'minicpm_o_5_5_abliterated_tarkh_v2_m',
+      ]) {
+        final entry = ModelCatalog.all.firstWhere((m) => m.id == id);
+        expect(entry.capabilities.contains(ModelCapability.multimodal), isTrue, reason: id);
+        expect(entry.hasVisionCompanion, isTrue, reason: id);
+      }
     });
   });
 }

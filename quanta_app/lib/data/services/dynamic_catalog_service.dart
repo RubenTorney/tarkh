@@ -11,7 +11,12 @@ import 'ed25519_verify.dart';
 const String kTarkhCatalogPublicKeyHex =
     'd2bade84fb18c074fbd0e3b629b4b57e88f45512c1cf87e79f1d09341bde8aa5';
 
-const String kTarkhCatalogEngineVersion = '2.4.3';
+const String kTarkhCatalogEngineVersion = '2.5.0';
+
+/// ISO-8601 UTC timestamp of the baked-in [ModelCatalog.bakedIn] catalog.
+/// Any verified remote/cached catalog strictly older than this timestamp will
+/// not downgrade newer built-in v2.5 models (e.g. Abliterated & `.steer` entries).
+const String kTarkhCatalogBakedUpdatedAt = '2026-12-29T21:35:00Z';
 
 enum DynamicCatalogSource {
   bakedIn,
@@ -206,6 +211,14 @@ class DynamicCatalogService {
     );
   }
 
+  static bool _isRemoteNewerOrEqualThanBaked(String? updatedAt) {
+    final bakedDt = DateTime.tryParse(kTarkhCatalogBakedUpdatedAt);
+    if (bakedDt == null) return true;
+    final remoteDt = updatedAt == null ? null : DateTime.tryParse(updatedAt.trim());
+    if (remoteDt == null) return false;
+    return !remoteDt.isBefore(bakedDt);
+  }
+
   /// Loads cached verified catalog if fresh, otherwise fetches from primary GitHub
   /// raw URL with HF mirror fallback, updating [ModelCatalog] when verified.
   Future<DynamicCatalogResult> fetchCatalog({
@@ -226,11 +239,14 @@ class DynamicCatalogService {
 
     DynamicCatalogResult? cachedResult;
     if (cachedJsonStr != null && cachedSigStr != null) {
-      cachedResult = verifyAndParse(
+      final parsedCache = verifyAndParse(
         rawJsonBytes: Uint8List.fromList(utf8.encode(cachedJsonStr)),
         signatureHex: cachedSigStr,
         source: DynamicCatalogSource.cache,
       );
+      if (parsedCache != null && _isRemoteNewerOrEqualThanBaked(parsedCache.updatedAt)) {
+        cachedResult = parsedCache;
+      }
     }
 
     final nowMs = _clock().millisecondsSinceEpoch;
@@ -254,12 +270,12 @@ class DynamicCatalogService {
         jsonUrl: primaryJsonUrl,
         sigUrl: primarySigUrl,
         source: DynamicCatalogSource.networkPrimary,
-        etag: forceRefresh ? null : cachedEtag,
+        etag: (forceRefresh || cachedResult == null) ? null : cachedEtag,
         cachedResult: cachedResult,
         prefs: prefs,
         nowMs: nowMs,
       );
-      if (primary != null) {
+      if (primary != null && _isRemoteNewerOrEqualThanBaked(primary.updatedAt)) {
         if (applyToGlobalCatalog) {
           ModelCatalog.setDynamicModels(primary.models);
         }
@@ -276,7 +292,7 @@ class DynamicCatalogService {
         prefs: prefs,
         nowMs: nowMs,
       );
-      if (mirror != null) {
+      if (mirror != null && _isRemoteNewerOrEqualThanBaked(mirror.updatedAt)) {
         if (applyToGlobalCatalog) {
           ModelCatalog.setDynamicModels(mirror.models);
         }
@@ -293,9 +309,13 @@ class DynamicCatalogService {
       return cachedResult;
     }
 
+    if (applyToGlobalCatalog) {
+      ModelCatalog.resetDynamicModels();
+    }
     return DynamicCatalogResult(
       models: ModelCatalog.bakedIn,
       source: DynamicCatalogSource.bakedIn,
+      updatedAt: kTarkhCatalogBakedUpdatedAt,
       errorReason: 'offline_or_unverified',
     );
   }
@@ -342,7 +362,9 @@ class DynamicCatalogService {
       );
       if (verified == null) return null;
 
-      if (prefs != null) {
+      // Never poison local cache with an older remote catalog that will be
+      // rejected in favor of a newer baked-in catalog.
+      if (prefs != null && _isRemoteNewerOrEqualThanBaked(verified.updatedAt)) {
         await prefs.setString(_prefJsonKey, utf8.decode(jsonResp.bodyBytes));
         await prefs.setString(_prefSigKey, sigHex);
         await prefs.setInt(_prefTsKey, nowMs);

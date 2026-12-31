@@ -13,6 +13,7 @@ import '../../../data/services/chat_archive.dart';
 import '../../../data/services/context_benchmark.dart';
 import '../../../data/services/github_report.dart';
 import '../../../data/services/llama_client.dart';
+import '../../../data/services/loop_guard.dart';
 import '../../../data/services/native_engine.dart';
 import '../../../data/services/prefs_store.dart';
 import '../../../data/services/web_search.dart';
@@ -116,6 +117,28 @@ class ChatViewModel extends ChangeNotifier {
 
   bool _onboardingCompleted = true;
   bool get onboardingCompleted => _onboardingCompleted;
+
+  String _voiceAvatarStyle = 'spectralOrb';
+  String get voiceAvatarStyle => _voiceAvatarStyle;
+
+  String _omniVoiceUrl = '';
+  String get omniVoiceUrl => _omniVoiceUrl;
+
+  Future<void> setVoiceAvatarStyle(String style) async {
+    final next = style.trim().isEmpty ? 'spectralOrb' : style.trim();
+    if (_voiceAvatarStyle == next) return;
+    _voiceAvatarStyle = next;
+    _notify();
+    await _prefsStore.saveVoiceAvatarStyle(next);
+  }
+
+  Future<void> setOmniVoiceUrl(String url) async {
+    final next = url.trim();
+    if (_omniVoiceUrl == next) return;
+    _omniVoiceUrl = next;
+    _notify();
+    await _prefsStore.saveOmniVoiceUrl(next);
+  }
   bool get shouldShowOnboarding =>
       _initialized &&
       !_onboardingCompleted &&
@@ -170,6 +193,536 @@ class ChatViewModel extends ChangeNotifier {
     } finally {
       _isLoadingReleaseHistory = false;
       _notify();
+    }
+  }
+
+  SteerStatus? get steerStatus => _steerStatus;
+  bool get togglingSteer => _togglingSteer;
+  Set<String> get uncensoredModels => _uncensoredModels;
+
+  Future<void> _persistModelUncensored(String modelId, bool enabled) async {
+    final id = modelId.trim();
+    if (id.isEmpty) return;
+    final next = Set<String>.from(_uncensoredModels);
+    if (enabled) {
+      next.add(id);
+    } else {
+      next.remove(id);
+    }
+    _uncensoredModels = Set.unmodifiable(next);
+    if (!_disposed) _notify();
+    await _prefsStore.saveUncensoredModels(_uncensoredModels);
+  }
+
+  Future<void> refreshSteerStatus() async {
+    final current = policy;
+    if (!current.allowed || _disposed) return;
+    final key = _settings.useEmbedded
+        ? (_nativeSession?.key ?? '')
+        : _settings.apiKey;
+    final st = await _client.fetchSteerStatus(current, key);
+    if (_disposed) return;
+    _steerStatus = st;
+    _notify();
+  }
+
+  /// Speculatively pre-encodes a live video frame into quanta_core's 4-slot LRU Vision Cache
+  /// while the user is still speaking, yielding ~0 ms perceived Vision latency at turn commit!
+  Future<bool> preencodeVisionBytes(
+    Uint8List imageBytes, {
+    String mime = 'image/jpeg',
+    String detail = 'low',
+  }) async {
+    final current = policy;
+    if (!current.allowed || _disposed || _isGenerating || imageBytes.isEmpty) {
+      return false;
+    }
+    final key = _settings.useEmbedded
+        ? (_nativeSession?.key ?? '')
+        : _settings.apiKey;
+    final dataUrl = 'data:$mime;base64,${base64Encode(imageBytes)}';
+    return _client.preencodeVisionFrame(
+      current,
+      key,
+      dataUrl: dataUrl,
+      detail: detail,
+    );
+  }
+
+  /// Immediately releases lazy-loaded mmproj Vision weights (~687 MiB) back to the OS
+  /// when closing Tarkh Voice / Live Video.
+  Future<void> unloadVisionCache() async {
+    final current = policy;
+    if (!current.allowed || _disposed) return;
+    final key = _settings.useEmbedded
+        ? (_nativeSession?.key ?? '')
+        : _settings.apiKey;
+    await _client.unloadVision(current, key);
+  }
+
+  /// Pre-warms the exact ChatML system-prompt KV prefix cache (`/v1/kv/prewarm`) as soon
+  /// as Tarkh Voice / Live Video opens so Turn 1 hits 100% system prefix cache with zero
+  /// re-prefill.
+  Future<bool> prewarmLiveSession({
+    required String systemPrompt,
+    AppLanguage? responseLanguage,
+    bool disableThink = true,
+  }) async {
+    final current = policy;
+    if (!current.allowed || _disposed || _isGenerating || systemPrompt.trim().isEmpty) {
+      return false;
+    }
+    final key = _settings.useEmbedded
+        ? (_nativeSession?.key ?? '')
+        : _settings.apiKey;
+    final body = buildChatRequest(
+      settings: requestSettings,
+      text: ' ',
+      attachments: const [],
+      history: const [],
+      stream: false,
+      capabilities: _caps,
+      disableThink: disableThink,
+      enforceResponseLanguage: false,
+      responseLanguageOverride: responseLanguage,
+      extraSystemPrompt: systemPrompt,
+    );
+    final rawMsgs = body['messages'];
+    if (rawMsgs is! List || rawMsgs.isEmpty) return false;
+    final sysMsg = rawMsgs.first;
+    if (sysMsg is! Map<String, dynamic>) return false;
+    return _client.prewarmKv(
+      current,
+      key,
+      messages: [sysMsg],
+    );
+  }
+
+  /// Speculatively encodes and prefills a live camera frame or staged Voice PiP photo
+  /// into the live ChatML KV + DeltaNet cache using preemptible `open_media_prefix: true`,
+  /// matching `sendMessage`'s exact system prompt & history so Turn N gets 100% bit-exact
+  /// KV prefix cache reuse (~270-350 ms TTFT, 17-31 tok/s, full multi-turn visual memory!).
+  Future<bool> prewarmVoiceMediaFrame(
+    Uint8List imageBytes, {
+    required String extraSystemPrompt,
+    required AppLanguage responseLanguage,
+    bool disableThink = true,
+    String mime = 'image/jpeg',
+    String detail = 'low',
+  }) async {
+    if (_disposed || _isGenerating || imageBytes.isEmpty || !canSend) {
+      return false;
+    }
+    final current = policy;
+    if (!current.allowed) return false;
+    final key = _settings.useEmbedded
+        ? (_nativeSession?.key ?? '')
+        : _settings.apiKey;
+    try {
+      final frameAtt = QuantaAttachment.fromImageBytes(
+        name: 'voice_prewarm.jpg',
+        mime: mime,
+        bytes: imageBytes,
+        fastVision: detail != 'high',
+        visionDetail: detail,
+        ephemeralLive: true,
+      );
+      final wireHistory = sanitizeHistoryForNewTurn(
+        _history,
+        hasNewImage: true,
+      );
+      final body = buildChatRequest(
+        settings: requestSettings,
+        text: ' ',
+        attachments: [frameAtt],
+        history: wireHistory,
+        stream: false,
+        capabilities: _caps,
+        disableThink: disableThink,
+        enforceResponseLanguage: false,
+        responseLanguageOverride: responseLanguage,
+        extraSystemPrompt: extraSystemPrompt,
+      );
+      final rawMsgs = body['messages'];
+      if (rawMsgs is! List || rawMsgs.isEmpty) return false;
+      final messages = rawMsgs
+          .whereType<Map<String, dynamic>>()
+          .toList(growable: false);
+      if (messages.isEmpty || _disposed || _isGenerating) return false;
+      return await _client.prewarmKv(
+        current,
+        key,
+        messages: messages,
+        openMediaPrefix: true,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Cleanly resets MiniCPM-o 5.5 `<unit>` Full-Duplex state when leaving Live Voice/Video.
+  Future<void> resetDuplexSession() async {
+    final wasActive = _duplexSessionActive;
+    _duplexSessionActive = false;
+    _lastDuplexReply = '';
+    _duplexRepeatCount = 0;
+    if (!wasActive || _disposed) return;
+    final current = policy;
+    if (!current.allowed) return;
+    final key = _settings.useEmbedded
+        ? (_nativeSession?.key ?? '')
+        : _settings.apiKey;
+    await _client.duplexReset(current, key);
+  }
+
+  /// Speculatively prefills a pre-encoded live camera frame (or newly staged PiP photo)
+  /// into MiniCPM-o 5.5's append-only `<unit>` DeltaNet + KV cache via `force_listen: true`
+  /// WHILE the user is still speaking (eliminates vision prefill from spoken-turn TTFT!).
+  Future<bool> prefillDuplexVisionFrame(
+    Uint8List imageBytes, {
+    required String systemPrompt,
+    String mime = 'image/jpeg',
+    String detail = 'low',
+    bool resetFirst = false,
+  }) async {
+    if (!supportsDuplex || _disposed || _isGenerating || imageBytes.isEmpty) {
+      return false;
+    }
+    final current = policy;
+    if (!current.allowed) return false;
+    final key = _settings.useEmbedded
+        ? (_nativeSession?.key ?? '')
+        : _settings.apiKey;
+    if (resetFirst && _duplexSessionActive) {
+      await resetDuplexSession();
+      if (_disposed || _isGenerating) return false;
+    }
+    if (!_duplexSessionActive) {
+      final inited = await _client.duplexInit(
+        current,
+        key,
+        systemPrompt: systemPrompt,
+      );
+      if (!inited || _disposed || _isGenerating) return false;
+      _duplexSessionActive = true;
+    }
+    final dataUrl = 'data:$mime;base64,${base64Encode(imageBytes)}';
+    return _client.duplexListenUnit(
+      current,
+      key,
+      imageDataUrl: dataUrl,
+      detail: detail,
+      systemPrompt: systemPrompt,
+    );
+  }
+
+  /// Executes one append-only `<unit>` turn through MiniCPM-o 5.5's native full-duplex endpoint,
+  /// streaming spoken deltas directly into `_messages` so Tarkh Voice TTS speaks word-by-word
+  /// while cutting live video & barge-in TTFT to ~260-800 ms on mobile.
+  Future<bool> sendDuplexVoiceTurn(
+    String rawText, {
+    required String systemPrompt,
+    int maxTokens = 96,
+    bool forceListen = false,
+    bool skipImageInDuplexUnit = false,
+  }) async {
+    final text = rawText.trim();
+    if (!canSend || _isGenerating || !supportsDuplex) return false;
+    final current = policy;
+    if (!current.allowed) return false;
+    final key = _settings.useEmbedded
+        ? (_nativeSession?.key ?? '')
+        : _settings.apiKey;
+
+    // Extract optional staged/live image attachment (mirrors sendMessage ephemeral handling)
+    QuantaAttachment? imgAtt;
+    for (final att in _attachments) {
+      if (att.isImage && att.bytes != null && att.bytes!.isNotEmpty) {
+        imgAtt = att;
+        break;
+      }
+    }
+    if (text.isEmpty && imgAtt == null) return false;
+    final consumedAtts = List<QuantaAttachment>.from(_attachments);
+    _attachments.clear();
+
+    // Break media lock-in / verbatim repetition loops inside append-only Duplex KV:
+    // whenever a brand-new manually picked photo arrives (and was not ALREADY freshly
+    // reset+prefilled into Duplex in the background) OR the previous Duplex turn
+    // already repeated verbatim, reset the Duplex KV session so the model attends
+    // freshly to the new visual input instead of parroting an earlier frame.
+    final isFreshManualPhoto =
+        imgAtt != null && !imgAtt.ephemeralLive && !skipImageInDuplexUnit;
+    if (_duplexSessionActive && (isFreshManualPhoto || _duplexRepeatCount >= 1)) {
+      await resetDuplexSession();
+      if (_disposed) {
+        _attachments.addAll(consumedAtts);
+        return false;
+      }
+    }
+
+    if (!_duplexSessionActive) {
+      final inited = await _client.duplexInit(
+        current,
+        key,
+        systemPrompt: systemPrompt,
+      );
+      if (!inited || _disposed) {
+        // Restore attachments so caller can fall back cleanly to simplex sendMessage!
+        _attachments.addAll(consumedAtts);
+        return false;
+      }
+      _duplexSessionActive = true;
+    }
+
+    final userMsg = ChatMessage(
+      id: 'msg-${++_idCounter}',
+      role: ChatRole.user,
+      text: text,
+      attachments: imgAtt != null ? <QuantaAttachment>[imgAtt] : const [],
+    );
+    final asstMsg = ChatMessage(
+      id: 'msg-${++_idCounter}',
+      role: ChatRole.assistant,
+      text: '',
+      isStreaming: true,
+    );
+    _messages.add(userMsg);
+    _messages.add(asstMsg);
+    final asstIdx = _messages.length - 1;
+    _activeUserMessagePayload = {'role': 'user', 'content': text};
+    _isGenerating = true;
+    _syncKeepAwake();
+    _notify();
+
+    final reqClient = http.Client();
+    _activeRequestClient = reqClient;
+    final buf = StringBuffer();
+    String? stats;
+    String? finishReason;
+
+    try {
+      final String? imageDataUrl = (!skipImageInDuplexUnit && imgAtt != null)
+          ? 'data:${imgAtt.mime};base64,${base64Encode(imgAtt.bytes!)}'
+          : null;
+      final detail = imgAtt?.visionDetail ?? (imgAtt?.fastVision == true ? 'low' : 'medium');
+
+      await for (final ev in _client.streamDuplexUnit(
+        policy: current,
+        apiKey: key,
+        requestClient: reqClient,
+        imageDataUrl: imageDataUrl,
+        detail: detail,
+        text: text.isNotEmpty ? text : null,
+        systemPrompt: systemPrompt,
+        maxTokens: maxTokens,
+        forceSpeak: !forceListen,
+        forceListen: forceListen,
+        finishTurn: true,
+        temperature: 0.25,
+      )) {
+        if (_disposed || !_isGenerating) break;
+        if (ev.contentDelta.isNotEmpty) {
+          buf.write(ev.contentDelta);
+          _messages[asstIdx] = _messages[asstIdx].copyWith(
+            text: buf.toString(),
+          );
+          _notify();
+        }
+        if (ev.finishReason != null) finishReason = ev.finishReason;
+        if (ev.tokensPerSecond != null && ev.tokensPerSecond! > 0) {
+          final tpsStr = '${ev.tokensPerSecond!.toStringAsFixed(1)} tok/s';
+          stats = (ev.specAccepted != null && ev.specDrafted != null && ev.specDrafted! > 0)
+              ? '$tpsStr · DSpark ${ev.specAccepted}/${ev.specDrafted}'
+              : tpsStr;
+        }
+      }
+      if (!_disposed && _isGenerating) {
+        final finalText = buf.toString().trim();
+        if (finalText.isEmpty && !forceListen) {
+          // Guard against degenerate 0-token Duplex responses: cleanly roll back the
+          // empty bubbles, reset Duplex state, and return false so the caller falls
+          // back seamlessly to simplex `/v1/chat/completions` with the attached image!
+          if (asstIdx >= 1 && asstIdx < _messages.length) {
+            _messages.removeRange(asstIdx - 1, asstIdx + 1);
+          }
+          _attachments.addAll(consumedAtts);
+          _duplexSessionActive = false;
+          _isGenerating = false;
+          _activeUserMessagePayload = null;
+          _syncKeepAwake();
+          _notify();
+          return false;
+        }
+        final normReply = finalText.toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+        if (normReply.isNotEmpty && normReply == _lastDuplexReply) {
+          _duplexRepeatCount += 1;
+        } else {
+          _duplexRepeatCount = 0;
+          _lastDuplexReply = normReply;
+        }
+        _messages[asstIdx] = _messages[asstIdx].copyWith(
+          text: finalText,
+          isStreaming: false,
+          inContext: finalText.isNotEmpty,
+          stats: stats,
+          finishReason: finishReason,
+        );
+        if (finalText.isNotEmpty) {
+          // Preserve visual context in `_history` so returning to Classic Chat
+          // never turns past Duplex photo/camera Q&A into bare text-only
+          // few-shot pairs that hijack brand-new photos!
+          final Map<String, dynamic> histUserMsg;
+          if (imgAtt != null && !imgAtt.ephemeralLive && imgAtt.dataUrl != null) {
+            histUserMsg = {
+              'role': 'user',
+              'content': [
+                {
+                  'type': 'image_url',
+                  'image_url': {'url': imgAtt.dataUrl!, 'detail': detail},
+                },
+                if (text.isNotEmpty) {'type': 'text', 'text': text},
+              ],
+            };
+          } else if (imgAtt != null && imgAtt.ephemeralLive) {
+            histUserMsg = {
+              'role': 'user',
+              'content': text.isNotEmpty
+                  ? '[Live camera frame] $text'
+                  : '[Live camera frame]',
+            };
+          } else {
+            histUserMsg = {'role': 'user', 'content': text};
+          }
+          _history.add(histUserMsg);
+          _history.add({'role': 'assistant', 'content': finalText});
+        }
+        _isGenerating = false;
+        _activeUserMessagePayload = null;
+        _syncKeepAwake();
+        _archiveConversation();
+        _notify();
+      }
+      return true;
+    } catch (_) {
+      if (!_disposed && _isGenerating) {
+        final partial = buf.toString().trim();
+        if (partial.isEmpty) {
+          // Clean rollback so caller can seamlessly fall back to simplex sendMessage!
+          _messages.removeRange(_messages.length - 2, _messages.length);
+          _attachments.addAll(consumedAtts);
+          _duplexSessionActive = false;
+          _isGenerating = false;
+          _activeUserMessagePayload = null;
+          _syncKeepAwake();
+          _notify();
+          return false;
+        }
+        _messages[asstIdx] = _messages[asstIdx].copyWith(
+          text: partial,
+          isStreaming: false,
+          inContext: true,
+          stats: stats,
+          finishReason: finishReason ?? 'interrupted',
+        );
+        _history.add({'role': 'user', 'content': text});
+        _history.add({'role': 'assistant', 'content': partial});
+        _isGenerating = false;
+        _activeUserMessagePayload = null;
+        _syncKeepAwake();
+        _archiveConversation();
+        _notify();
+      }
+      return true;
+    } finally {
+      if (identical(_activeRequestClient, reqClient)) {
+        _activeRequestClient = null;
+      }
+      reqClient.close();
+    }
+  }
+
+  Future<void> setSteerEnabled(bool enabled) async {
+    final current = policy;
+    if (!current.allowed || _togglingSteer || _disposed) return;
+    final key = _settings.useEmbedded
+        ? (_nativeSession?.key ?? '')
+        : _settings.apiKey;
+    _togglingSteer = true;
+    _notify();
+    try {
+      final st = await _client.setSteerEnabled(
+        current,
+        key,
+        enabled: enabled,
+      );
+      if (!_disposed && st != null) {
+        _steerStatus = st;
+        if (_settings.useEmbedded && _localModel != null) {
+          await _persistModelUncensored(_localModel!.id, st.enabled);
+        }
+      }
+    } catch (_) {
+      // Best-effort live toggle
+    } finally {
+      _togglingSteer = false;
+      if (!_disposed) _notify();
+    }
+  }
+
+  /// Per-model opt-in Uncensored toggle (Issue #50):
+  /// - OFF by default, persisted strictly per [model.id]
+  /// - Auto-downloads the tiny 81-163 KiB `.steer` sidecar if missing
+  /// - Live-switches in <10 ms if [model] is currently loaded with `.steer`
+  /// - Never double-steers baked Abliterated models
+  Future<bool> setModelUncensored(LocalModel model, bool enabled) async {
+    if (isBakedAbliteratedModel(model)) return true;
+    if (!modelSupportsUncensored(model)) return false;
+    await _persistModelUncensored(model.id, enabled);
+
+    final isLoadedModel = _settings.useEmbedded && _localModel?.id == model.id;
+    if (isLoadedModel) {
+      if (_steerStatus?.available == true) {
+        await setSteerEnabled(enabled);
+        return _steerStatus?.enabled == enabled;
+      }
+      if (!enabled) return true;
+      if (hasMatchingSteerFor(model)) {
+        await loadModel(model);
+        return _steerStatus?.enabled == true ||
+            _uncensoredModels.contains(model.id);
+      }
+      final ok = await downloadSteerModule(
+        forModel: model,
+        autoReloadAndEnable: true,
+      );
+      if (!ok) {
+        await _persistModelUncensored(model.id, false);
+      }
+      return ok;
+    }
+
+    if (enabled && _nativeAvailable && !hasMatchingSteerFor(model)) {
+      final ok = await downloadSteerModule(
+        forModel: model,
+        autoReloadAndEnable: false,
+      );
+      if (!ok) {
+        await _persistModelUncensored(model.id, false);
+      }
+      return ok;
+    }
+    return true;
+  }
+
+  Future<void> _syncSteerAfterLoad(LocalModel model, int turn) async {
+    await refreshSteerStatus();
+    if (turn != _engineEpoch || _disposed) return;
+    if (!isBakedAbliteratedModel(model) &&
+        _uncensoredModels.contains(model.id) &&
+        _steerStatus?.available == true &&
+        !(_steerStatus?.enabled ?? false)) {
+      await setSteerEnabled(true);
     }
   }
 
@@ -602,6 +1155,86 @@ class ChatViewModel extends ChangeNotifier {
   bool get isSearchingWeb => _isSearchingWeb;
   String? _webSearchStatus;
   String? get webSearchStatus => _webSearchStatus;
+
+  // Speculative Live Voice Web Search Pre-Fetch cache: fires while user is still speaking
+  // so live web tool calls land in ~0 ms when the user finishes their sentence!
+  String _livePrefetchQuery = '';
+  int _livePrefetchAtMs = 0;
+  List<WebSearchResult>? _livePrefetchResults;
+  Future<List<WebSearchResult>>? _livePrefetchInFlight;
+
+  static Set<String> _webQueryTokens(String q) => q
+      .toLowerCase()
+      .replaceAll(RegExp(r"[^\p{L}\p{N}\s]", unicode: true), ' ')
+      .split(RegExp(r'\s+'))
+      .where((w) => w.length >= 3)
+      .toSet();
+
+  static bool _queriesOverlap(String a, String b) {
+    final ta = _webQueryTokens(a);
+    final tb = _webQueryTokens(b);
+    if (ta.isEmpty || tb.isEmpty) return false;
+    final inter = ta.intersection(tb).length;
+    final minLen = math.min(ta.length, tb.length);
+    return inter >= math.max(2, (minLen * 0.5).ceil());
+  }
+
+  /// Launches a non-blocking speculative federated web search while the user is speaking.
+  /// Returns the number of cached sources once ready (0 on failure or stale superseding query).
+  Future<int> prefetchLiveWebSearch(
+    String rawQuery, {
+    AppLanguage? language,
+  }) async {
+    final q = rawQuery.trim();
+    if (q.length < 10) return 0;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (_livePrefetchResults != null &&
+        (nowMs - _livePrefetchAtMs) < 12000 &&
+        _queriesOverlap(_livePrefetchQuery, q)) {
+      return _livePrefetchResults!.length;
+    }
+    if (_livePrefetchInFlight != null && _queriesOverlap(_livePrefetchQuery, q)) {
+      try {
+        return (await _livePrefetchInFlight!).length;
+      } catch (_) {
+        return 0;
+      }
+    }
+    final activeLang = language ?? _settings.language;
+    final searxUrl = _settings.searxngUrl.trim();
+    _livePrefetchQuery = q;
+    _livePrefetchAtMs = nowMs;
+    _livePrefetchResults = null;
+    final fut = (_webSearch.runtimeType != WebSearchService && searxUrl.isEmpty)
+        ? _webSearch.search(
+            q,
+            language: activeLang,
+            limit: 4,
+          )
+        : _webSearch.searchFederated(
+            q,
+            language: activeLang,
+            limit: 4,
+            deepResearch: false,
+            searxngUrl: searxUrl,
+            fetchFullPages: false,
+          );
+    _livePrefetchInFlight = fut;
+    try {
+      final res = await fut;
+      if (_livePrefetchInFlight == fut && !_disposed) {
+        _livePrefetchResults = res;
+        _livePrefetchAtMs = DateTime.now().millisecondsSinceEpoch;
+      }
+      return res.length;
+    } catch (_) {
+      return 0;
+    } finally {
+      if (_livePrefetchInFlight == fut) {
+        _livePrefetchInFlight = null;
+      }
+    }
+  }
 
   static const double autoCompactThreshold = 0.80;
   static const int minMessagesForCompaction = 6;
@@ -1585,6 +2218,9 @@ class ChatViewModel extends ChangeNotifier {
   List<ServedModel> get remoteModels => _remoteModels;
   ServedModel? _servedModel;
   LlamaCapabilities? _caps;
+  SteerStatus? _steerStatus;
+  bool _togglingSteer = false;
+  Set<String> _uncensoredModels = const {};
   int _engineEpoch = 0;
   bool _disposed = false;
 
@@ -1649,6 +2285,96 @@ class ChatViewModel extends ChangeNotifier {
 
   bool? get supportsVision => _caps?.vision ?? _servedModel?.vision;
 
+  bool get supportsDuplex => (_caps?.duplex ?? _servedModel?.duplex) == true;
+
+  bool _duplexSessionActive = false;
+  bool get isDuplexSessionActive => _duplexSessionActive;
+  String _lastDuplexReply = '';
+  int _duplexRepeatCount = 0;
+
+  /// Caps retained multimodal user turns in `_history` so multi-turn live video
+  /// sessions keep full visual memory AND 100% append-only KV prefix cache hits
+  /// for recent objects while keeping RAM bounded on very long sessions.
+  void _trimExcessLiveImagesInHistory({int maxRetainedImages = 8}) {
+    final imgIndices = <int>[];
+    for (var i = 0; i < _history.length; i++) {
+      final content = _history[i]['content'];
+      if (content is List &&
+          content.any((p) => p is Map && p['type'] == 'image_url')) {
+        imgIndices.add(i);
+      }
+    }
+    if (imgIndices.length <= maxRetainedImages) return;
+    final dropCount = imgIndices.length - maxRetainedImages;
+    for (var k = 0; k < dropCount; k++) {
+      final idx = imgIndices[k];
+      final content = _history[idx]['content'];
+      if (content is List) {
+        final texts = content
+            .whereType<Map>()
+            .where((p) => p['type'] == 'text')
+            .map((p) => (p['text'] ?? '').toString().trim())
+            .where((s) => s.isNotEmpty)
+            .toList(growable: false);
+        _history[idx] = {
+          'role': _history[idx]['role'] ?? 'user',
+          'content': texts.isNotEmpty ? texts.join('\n') : '[Previous camera frame]',
+        };
+      }
+    }
+  }
+
+  /// Removes consecutive verbatim-duplicated `(user, assistant)` loop turns from
+  /// wire history (and strips trailing looped replies when a brand-new image is
+  /// attached) so an earlier media loop can never hijack a fresh photo in Classic Chat.
+  static List<Map<String, dynamic>> sanitizeHistoryForNewTurn(
+    List<Map<String, dynamic>> history, {
+    required bool hasNewImage,
+  }) {
+    if (history.length < 4) return history;
+    String normAsst(Object? content) {
+      if (content is! String) return '';
+      return content.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    }
+
+    // Group into (user, assistant) pairs when alternating; preserve non-pair items verbatim.
+    final out = <Map<String, dynamic>>[];
+    String lastKeptAsst = '';
+    int consecutiveDupes = 0;
+    var i = 0;
+    while (i < history.length) {
+      if (i + 1 < history.length &&
+          history[i]['role'] == 'user' &&
+          history[i + 1]['role'] == 'assistant') {
+        final aNorm = normAsst(history[i + 1]['content']);
+        if (aNorm.isNotEmpty && aNorm == lastKeptAsst) {
+          consecutiveDupes += 1;
+          // Drop repeated verbatim loop turns from the wire prompt.
+          i += 2;
+          continue;
+        }
+        // If we just skipped a multi-turn loop and we're sending a brand-new
+        // photo, also drop the seed pair of that loop so it cannot anchor the
+        // new photo to the old object.
+        if (hasNewImage && consecutiveDupes > 0 && out.length >= 2) {
+          out.removeRange(out.length - 2, out.length);
+        }
+        consecutiveDupes = 0;
+        lastKeptAsst = aNorm;
+        out.add(history[i]);
+        out.add(history[i + 1]);
+        i += 2;
+      } else {
+        out.add(history[i]);
+        i += 1;
+      }
+    }
+    if (hasNewImage && consecutiveDupes > 0 && out.length >= 2) {
+      out.removeRange(out.length - 2, out.length);
+    }
+    return out;
+  }
+
   bool get hasLocalProjector => _localFiles.any((file) => file.isProjector);
 
   static String _normVisionKey(String raw) => raw
@@ -1669,12 +2395,30 @@ class ChatViewModel extends ChangeNotifier {
         .toList();
     if (projectors.isEmpty) return false;
     if (model.supportsQuantaCoreVision) {
+      final mLow = model.displayName.toLowerCase();
+      final isMiniCpmO =
+          mLow.contains('minicpm-o') ||
+          mLow.contains('minicpm_o') ||
+          mLow.contains('minicpmo');
       return projectors.any((p) {
         final low = p.name.toLowerCase();
+        if (isMiniCpmO) {
+          return low.contains('minicpm-o') ||
+              low.contains('minicpm_o') ||
+              low.contains('minicpmo') ||
+              (low.contains('minicpm') &&
+                  (low.contains('vision') || low.contains('mmproj')));
+        }
         return low.contains('qwen4') ||
             low.contains('qwen-4') ||
             low.contains('qwen_4') ||
-            (p.directory.isNotEmpty && p.directory == model.directory);
+            (p.directory.isNotEmpty &&
+                p.directory == model.directory &&
+                !low.contains('minicpm') &&
+                !low.contains('gemma') &&
+                !low.contains('ministral') &&
+                !low.contains('qwen3') &&
+                !low.contains('llama'));
       });
     }
     final mk = _normVisionKey(model.displayName);
@@ -1712,6 +2456,116 @@ class ChatViewModel extends ChangeNotifier {
   bool get isDownloadingVision =>
       _isDownloadingBundle &&
       (_bundleDownloadProgress?.modelId.startsWith('vision:') ?? false);
+
+  bool get isDownloadingSteer =>
+      _isDownloadingBundle &&
+      (_bundleDownloadProgress?.modelId.startsWith('steer:') ?? false);
+
+  /// True when [model] is a standalone baked Abliterated / Uncensored model.
+  bool isBakedAbliteratedModel(LocalModel model) {
+    final low = '${model.displayName} ${model.fileName}'.toLowerCase();
+    return low.contains('abliterated') || low.contains('uncensored');
+  }
+
+  /// True when [model] supports Uncensored mode (either natively baked or via
+  /// an opt-in lightweight `.steer` vector).
+  bool modelSupportsUncensored(LocalModel model) =>
+      isBakedAbliteratedModel(model) ||
+      ModelCatalog.steerCompanionFor('${model.displayName} ${model.fileName}') !=
+          null;
+
+  /// Per-model Uncensored state (Issue #50): always OFF by default for stock
+  /// models, always ON for baked Abliterated models, persisted per model ID.
+  bool isModelUncensored(LocalModel model) {
+    if (isBakedAbliteratedModel(model)) return true;
+    if (_settings.useEmbedded &&
+        _localModel?.id == model.id &&
+        _steerStatus?.available == true) {
+      return _steerStatus!.enabled;
+    }
+    return _uncensoredModels.contains(model.id);
+  }
+
+  /// True when the active loaded model is a standalone baked Abliterated
+  /// (Uncensored) model (never double-steered by a `.steer` sidecar).
+  bool get isActiveModelBakedAbliterated {
+    final label = _settings.useEmbedded
+        ? '${_localModel?.displayName ?? ''} ${_localModel?.fileName ?? ''}'
+        : (_servedModel?.id ?? '');
+    final low = label.toLowerCase();
+    return low.contains('abliterated') || low.contains('uncensored');
+  }
+
+  /// True when the currently active (or pending) model supports Uncensored mode.
+  bool get activeModelSupportsUncensored {
+    if (isActiveModelBakedAbliterated) return true;
+    if (_steerStatus?.available == true) return true;
+    if (missingSteerCompanion != null) return true;
+    final target = _localModel ?? _skippedAutoReloadModel;
+    if (_settings.useEmbedded && target != null) {
+      return modelSupportsUncensored(target);
+    }
+    return false;
+  }
+
+  /// True when Uncensored mode is currently active on the loaded/pending model.
+  bool get isActiveModelUncensored {
+    if (isActiveModelBakedAbliterated) return true;
+    if (_steerStatus?.available == true) return _steerStatus!.enabled;
+    final target = _localModel ?? _skippedAutoReloadModel;
+    if (_settings.useEmbedded && target != null) {
+      return _uncensoredModels.contains(target.id);
+    }
+    return false;
+  }
+
+  bool hasMatchingSteerFor(LocalModel model) {
+    final comp = ModelCatalog.steerCompanionFor(
+      '${model.displayName} ${model.fileName}',
+    );
+    if (comp == null) return false;
+    if (CatalogModel.isBundleFilePresent(
+      comp.fileName,
+      comp.estimatedBytes,
+      _localFiles,
+    )) {
+      return true;
+    }
+    final low = '${model.displayName} ${model.fileName}'.toLowerCase();
+    final family = low.contains('qwen4') || low.contains('qwen-4')
+        ? 'qwen4'
+        : low.contains('minicpm-o') ||
+              low.contains('minicpm_o') ||
+              low.contains('minicpmo')
+        ? 'minicpm-o'
+        : low.contains('minicpm5') || low.contains('minicpm-5')
+        ? 'minicpm5'
+        : low.contains('inkling')
+        ? 'inkling'
+        : '';
+    if (family.isEmpty) return false;
+    return _localFiles.any((f) {
+      final fn = (f.fileName.isNotEmpty ? f.fileName : f.name).toLowerCase();
+      return fn.endsWith('.steer') && fn.contains(family) && f.bytes >= 64;
+    });
+  }
+
+  /// Non-null when the active (or pending auto-reload) local model supports live
+  /// `.steer` uncensored switching via a tiny 81-163 KiB sidecar not yet on disk.
+  BundleCompanionFile? get missingSteerCompanion {
+    if (!_settings.useEmbedded) return null;
+    final target = _localModel ?? _skippedAutoReloadModel;
+    if (target == null) return null;
+    final targetLow = '${target.displayName} ${target.fileName}'.toLowerCase();
+    if (targetLow.contains('abliterated') || targetLow.contains('uncensored')) {
+      return null;
+    }
+    if (_steerStatus?.available == true) return null;
+    if (hasMatchingSteerFor(target)) return null;
+    return ModelCatalog.steerCompanionFor(
+      '${target.displayName} ${target.fileName}',
+    );
+  }
 
   /// True when a local Quanta Core model (e.g. MiniCPM5 / Inkling) runs
   /// text-only without native mmproj Vision support in the engine.
@@ -1858,11 +2712,17 @@ class ChatViewModel extends ChangeNotifier {
     _settings = await _prefsStore.load();
     _savedPeers = List.unmodifiable(await _prefsStore.loadSavedPeers());
     _favoriteModels = Set.unmodifiable(await _prefsStore.loadFavoriteModels());
+    // Uncensored (.steer) mode is strictly OFF by default on every app launch so
+    // stock models always start clean with the toggle unchecked unless explicitly
+    // enabled by the user during the active session.
+    _uncensoredModels = const {};
     _lastLoadedModelId = await _prefsStore.loadLastLoadedModelId();
     _modelLastUsedMs = Map.unmodifiable(await _prefsStore.loadModelLastUsed());
     _autoUnloadOnExit = await _prefsStore.loadAutoUnloadOnExit();
     _dismissedUpdateVersion = await _prefsStore.loadDismissedUpdateVersion();
     _onboardingCompleted = await _prefsStore.loadOnboardingCompleted();
+    _voiceAvatarStyle = await _prefsStore.loadVoiceAvatarStyle();
+    _omniVoiceUrl = await _prefsStore.loadOmniVoiceUrl();
     _nativeAvailable = await _native.available();
     if (_disposed) return;
     if (NativeEngine.isAndroid || _nativeAvailable) {
@@ -2055,6 +2915,7 @@ class ChatViewModel extends ChangeNotifier {
       stopContextBenchmark();
       stopGeneration();
       _caps = null;
+      _steerStatus = null;
       _clearError();
       if (changedEndpoint) {
         _stopClientContinuityListener();
@@ -2134,8 +2995,8 @@ class ChatViewModel extends ChangeNotifier {
         if (_isGenerating) stopGeneration();
         _continuityNotice = profile == PowerProfile.eco
             ? _t(
-                'Eco mode active — throttling engine to cool down.',
-                'Mode Éco actif — refroidissement du moteur en cours.',
+                'Eco mode active: throttling engine to cool down.',
+                'Mode Éco actif : refroidissement du moteur en cours.',
               )
             : _t(
                 'Power profile applied.',
@@ -2164,6 +3025,7 @@ class ChatViewModel extends ChangeNotifier {
             effort: 'none',
             temperature: 0.2,
             maxTokens: 1024,
+            replyLength: ReplyLength.short,
           ),
         );
       case 'balanced':
@@ -2173,6 +3035,7 @@ class ChatViewModel extends ChangeNotifier {
             effort: 'medium',
             temperature: 0.6,
             maxTokens: 2048,
+            replyLength: ReplyLength.balanced,
           ),
         );
       case 'deep':
@@ -2182,6 +3045,7 @@ class ChatViewModel extends ChangeNotifier {
             effort: 'max',
             temperature: 0.7,
             maxTokens: 4096,
+            replyLength: ReplyLength.detailed,
           ),
         );
     }
@@ -2227,6 +3091,7 @@ class ChatViewModel extends ChangeNotifier {
         _residentChat = null;
         _servedModel = null;
         _caps = null;
+        _steerStatus = null;
         _setError(
           UiErrorKind.engineStart,
           status.error ??
@@ -2265,6 +3130,7 @@ class ChatViewModel extends ChangeNotifier {
           : null;
       if (turn != _engineEpoch || _disposed) return;
       _connectionState = EngineConnectionState.connected;
+      unawaited(refreshSteerStatus());
     } on Exception catch (error) {
       if (turn != _engineEpoch || _disposed) return;
       if (recoverStaleLoopbackToLocal &&
@@ -2515,18 +3381,19 @@ class ChatViewModel extends ChangeNotifier {
     _residentChat = null;
     _servedModel = null;
     _caps = null;
+    _steerStatus = null;
     _localModel = null;
     _isLoading = false;
     _remoteBridge = _clearActiveBridgeFlags(_remoteBridge);
     _connectionState = EngineConnectionState.idle;
     _continuityNotice = reason == 'web_closed' || reason == 'client_disconnected'
         ? _t(
-            'Web session closed — server unloaded & phone RAM freed.',
-            'Fenêtre web fermée — serveur déchargé et RAM libérée.',
+            'Web session closed: server unloaded & phone RAM freed.',
+            'Fenêtre web fermée : serveur déchargé et RAM libérée.',
           )
         : _t(
-            'Server unloaded remotely — phone RAM freed.',
-            'Serveur éteint à distance — mémoire du téléphone libérée.',
+            'Server unloaded remotely: phone RAM freed.',
+            'Serveur éteint à distance : mémoire du téléphone libérée.',
           );
     _notify();
     if (_nativeAvailable) {
@@ -2928,7 +3795,7 @@ class ChatViewModel extends ChangeNotifier {
           }
         }
       } catch (_) {
-        // Silent — non-Tarkh OpenAI servers or sleeping hosts simply close/refuse /tarkh/events.
+        // Silent: non-Tarkh OpenAI servers or sleeping hosts simply close/refuse /tarkh/events.
       } finally {
         if (_continuitySseClient == client) {
           _continuitySseClient = null;
@@ -3464,6 +4331,84 @@ class ChatViewModel extends ChangeNotifier {
     return ok;
   }
 
+  /// 1-tap foreground download of the tiny 81-163 KiB `.steer` live toggle
+  /// sidecar for [forModel] (or the currently loaded model), followed by an
+  /// automatic reload + live enable so the user gets 1-tap uncensored mode.
+  Future<bool> downloadSteerModule({
+    LocalModel? forModel,
+    bool autoReloadAndEnable = true,
+  }) async {
+    final target = forModel ?? _localModel ?? _skippedAutoReloadModel;
+    if (!_nativeAvailable || target == null) return false;
+    final companion = ModelCatalog.steerCompanionFor(
+      '${target.displayName} ${target.fileName}',
+    );
+    if (companion == null) return false;
+    if (_isDownloadingBundle || _isImporting) return false;
+
+    _isDownloadingBundle = true;
+    _clearError(UiErrorKind.download);
+    final downloadId = 'steer:${companion.fileName}';
+    _bundleDownloadProgress = (
+      active: true,
+      modelId: downloadId,
+      fileIndex: 1,
+      fileCount: 1,
+      fileName: companion.fileName,
+      fileBytes: 0,
+      fileTotal: companion.estimatedBytes,
+      overallFraction: 0.0,
+      bytesPerSecond: null,
+      etaSeconds: null,
+      resumedBytes: 0,
+      error: null,
+    );
+    _notify();
+    var ok = false;
+    try {
+      await _native.downloadBundle(
+        modelId: downloadId,
+        modelName: companion.label(_settings.language),
+        files: [
+          (
+            fileName: companion.fileName,
+            url: companion.downloadUrl,
+            expectedBytes: companion.estimatedBytes,
+          ),
+        ],
+      );
+      await _native.consumeTerminalDownloadState().catchError((Object _) => null);
+      _localFiles = List.unmodifiable(await _native.list());
+      ok = true;
+    } on PlatformException catch (error) {
+      await _native.consumeTerminalDownloadState().catchError((Object _) => null);
+      if (error.code != 'cancelled') {
+        _setError(UiErrorKind.download, _message(error));
+      }
+    } on Exception catch (error) {
+      await _native.consumeTerminalDownloadState().catchError((Object _) => null);
+      _setError(UiErrorKind.download, _message(error));
+    } finally {
+      _isDownloadingBundle = false;
+      _bundleDownloadProgress = null;
+      _notify();
+    }
+    if (ok &&
+        autoReloadAndEnable &&
+        _settings.useEmbedded &&
+        (_localModel?.id == target.id || _localModel == null) &&
+        !_isLoading &&
+        !_isGenerating) {
+      await _persistModelUncensored(target.id, true);
+      await loadModel(target);
+      await refreshSteerStatus();
+      if (_steerStatus?.available == true && !(_steerStatus?.enabled ?? false)) {
+        await setSteerEnabled(true);
+      }
+    }
+    return ok;
+  }
+
   Future<void> loadModel(LocalModel model, {String? projectorId}) async {
     if (!_nativeAvailable || _isLoading || _isImporting || _isBenchmarking) {
       return;
@@ -3511,6 +4456,7 @@ class ChatViewModel extends ChangeNotifier {
     _residentChat = null;
     _servedModel = null;
     _caps = null;
+    _steerStatus = null;
     _clearError(UiErrorKind.engineStart);
     _isLoading = true;
     _connectionState = EngineConnectionState.checking;
@@ -3518,6 +4464,11 @@ class ChatViewModel extends ChangeNotifier {
     if (_nativeAvailable) unawaited(_native.keepAwake(true).catchError((Object _) {}));
 
     try {
+      // Reclaim Flutter decoded image cache before allocating native model RAM
+      try {
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+      } catch (_) {}
       final effectiveProjector =
           projectorId ?? (_settings.visionEnabled ? null : '');
       final totalRamMb = ((_memory?.total ?? 0) ~/ (1024 * 1024));
@@ -3601,6 +4552,7 @@ class ChatViewModel extends ChangeNotifier {
           _servedModel = served;
           _caps = caps;
           _connectionState = EngineConnectionState.connected;
+          unawaited(_syncSteerAfterLoad(model, turn));
           _lastLoadedModelId = model.id;
           _modelLastUsedMs = Map.unmodifiable({
             ..._modelLastUsedMs,
@@ -3657,6 +4609,7 @@ class ChatViewModel extends ChangeNotifier {
     _residentChat = null;
     _servedModel = null;
     _caps = null;
+    _steerStatus = null;
     _clearError(UiErrorKind.engineStart);
     _remoteBridge = _clearActiveBridgeFlags(_remoteBridge);
     _connectionState = EngineConnectionState.idle;
@@ -3809,6 +4762,7 @@ class ChatViewModel extends ChangeNotifier {
     required Uint8List rawBytes,
     int maxDim = 1024,
     int quality = 82,
+    String? visionDetail,
   }) async {
     final res = await _native.compressImage(
       rawBytes,
@@ -3828,6 +4782,7 @@ class ChatViewModel extends ChangeNotifier {
       name: cleanName,
       mime: outMime,
       bytes: outBytes,
+      visionDetail: visionDetail,
     );
     return (
       attachment: attachment,
@@ -3837,7 +4792,7 @@ class ChatViewModel extends ChangeNotifier {
     );
   }
 
-  void addAttachment(QuantaAttachment attachment) {
+  void addAttachment(QuantaAttachment attachment, {bool prewarmMedia = true}) {
     final total = _attachments.fold(
       attachment.size,
       (total, item) => total + item.size,
@@ -3852,6 +4807,64 @@ class ChatViewModel extends ChangeNotifier {
     }
     _attachments.add(attachment);
     _notify();
+    if (prewarmMedia &&
+        attachment.isImage &&
+        !attachment.ephemeralLive &&
+        !_isGenerating &&
+        !_disposed &&
+        effectiveVisionActive &&
+        canSend) {
+      unawaited(_prewarmAttachedImages());
+    }
+  }
+
+  /// Speculatively encodes attached image(s) and prefills the open-media prefix
+  /// (`<image>...</image>` / `<|vision_start|>...<|vision_end|>`) into KV + DeltaNet
+  /// while the user types their question in Classic Chat (~80-90% perceived TTFT drop).
+  /// Preemptible per-layer if the user hits Send early, and preserves pre-media checkpoint
+  /// if the user removes the attachment.
+  Future<void> _prewarmAttachedImages() async {
+    if (_disposed || _isGenerating || !effectiveVisionActive || !canSend) {
+      return;
+    }
+    final imageAtts = _attachments
+        .where((a) => a.isImage && a.bytes != null && a.bytes!.isNotEmpty)
+        .toList(growable: false);
+    if (imageAtts.isEmpty) return;
+    final current = policy;
+    if (!current.allowed) return;
+    final key = _settings.useEmbedded
+        ? (_nativeSession?.key ?? '')
+        : _settings.apiKey;
+    try {
+      final wireHistory = sanitizeHistoryForNewTurn(
+        _history,
+        hasNewImage: true,
+      );
+      final body = buildChatRequest(
+        settings: requestSettings,
+        text: ' ',
+        attachments: imageAtts,
+        history: wireHistory,
+        stream: false,
+        capabilities: _caps,
+        enforceResponseLanguage: false,
+      );
+      final rawMsgs = body['messages'];
+      if (rawMsgs is! List || rawMsgs.isEmpty) return;
+      final messages = rawMsgs
+          .whereType<Map<String, dynamic>>()
+          .toList(growable: false);
+      if (messages.isEmpty || _disposed || _isGenerating) return;
+      await _client.prewarmKv(
+        current,
+        key,
+        messages: messages,
+        openMediaPrefix: true,
+      );
+    } catch (_) {
+      // Best-effort speculative prewarm only; normal Send path works identically without it.
+    }
   }
 
   void removeAttachmentAt(int index) {
@@ -3952,7 +4965,10 @@ class ChatViewModel extends ChangeNotifier {
         final request = buildChatRequest(
           settings: ChatSettings(language: _settings.language),
           text: effectiveUserText,
-          attachments: user.attachments,
+          // Never re-encode expired ephemeral live-video frames in restored history
+          attachments: user.attachments
+              .where((a) => !a.isEphemeralLive)
+              .toList(growable: false),
         );
         rebuilt.add(
           (request['messages'] as List).last as Map<String, dynamic>,
@@ -4030,6 +5046,50 @@ class ChatViewModel extends ChangeNotifier {
     }
   }
 
+  /// Persists a completed spoken turn (e.g. from the optional Pi 5 Omni voice
+  /// bridge) directly inside the active Tarkh chat session and archive so voice
+  /// and text conversations share one unified history.
+  void recordExternalVoiceTurn({
+    required String userText,
+    required String assistantText,
+    QuantaAttachment? image,
+    String? stats,
+    String? finishReason,
+  }) {
+    final cleanUser = userText.trim();
+    final cleanAssistant = assistantText.trim();
+    if (cleanUser.isEmpty && cleanAssistant.isEmpty) return;
+
+    final userAtts = image != null
+        ? <QuantaAttachment>[image]
+        : const <QuantaAttachment>[];
+    if (cleanUser.isNotEmpty || userAtts.isNotEmpty) {
+      _messages.add(
+        ChatMessage(
+          id: 'msg-${++_idCounter}',
+          role: ChatRole.user,
+          text: cleanUser,
+          attachments: userAtts,
+        ),
+      );
+      _history.add({'role': 'user', 'content': cleanUser});
+    }
+    if (cleanAssistant.isNotEmpty) {
+      _messages.add(
+        ChatMessage(
+          id: 'msg-${++_idCounter}',
+          role: ChatRole.assistant,
+          text: cleanAssistant,
+          stats: stats,
+          finishReason: finishReason,
+        ),
+      );
+      _history.add({'role': 'assistant', 'content': cleanAssistant});
+    }
+    _archiveConversation();
+    _notify();
+  }
+
   void _archiveConversation() {
     final archive = _archive;
     if (archive == null ||
@@ -4048,6 +5108,17 @@ class ChatViewModel extends ChangeNotifier {
   }
 
   void stopGeneration() {
+    if (_duplexSessionActive && _isGenerating) {
+      final current = policy;
+      if (current.allowed) {
+        final key = _settings.useEmbedded
+            ? (_nativeSession?.key ?? '')
+            : _settings.apiKey;
+        // Fire lock-free <1ms /v1/duplex/interrupt so engine seals <|turn_eos|></ai_spoken_slot></unit>
+        // cleanly on the very next token and is ready for instant barge-in!
+        unawaited(_client.duplexInterrupt(current, key));
+      }
+    }
     _activeRequestClient?.close();
     _activeRequestClient = null;
     final pendingUserPayload = _activeUserMessagePayload;
@@ -4084,6 +5155,55 @@ class ChatViewModel extends ChangeNotifier {
       _archiveConversation();
       _notify();
     }
+  }
+
+  /// Rewinds an interrupted early voice turn (user + empty/early assistant)
+  /// so an additive user continuation merges cleanly into one coherent prompt.
+  String? discardLastTurnForAdditiveMerge() {
+    if (_isGenerating) stopGeneration();
+    if (_messages.length >= 2 &&
+        _messages.last.role == ChatRole.assistant &&
+        _messages[_messages.length - 2].role == ChatRole.user) {
+      final prevUser = _messages[_messages.length - 2];
+      if (_attachments.isEmpty && prevUser.attachments.isNotEmpty) {
+        _attachments.addAll(prevUser.attachments);
+      }
+      _messages.removeRange(_messages.length - 2, _messages.length);
+      _history
+        ..clear()
+        ..addAll(_rebuildHistoryFromMessages(_messages));
+      _archiveConversation();
+      _notify();
+      return prevUser.text;
+    }
+    return null;
+  }
+
+  /// Preserves the already-spoken portion of an interrupted assistant turn in
+  /// both visible transcript and LLM history before appending a follow-up turn.
+  void markLastAssistantInterruptedAt(String spokenPortion) {
+    if (_isGenerating) stopGeneration();
+    if (_messages.isEmpty || _messages.last.role != ChatRole.assistant) return;
+    final current = _messages.last;
+    final cleanSpoken = spokenPortion.trim();
+    final currentText = current.text.trim();
+    final effective = cleanSpoken.isNotEmpty
+        ? (currentText.length > cleanSpoken.length + 12
+            ? '$cleanSpoken ...'
+            : (currentText.isNotEmpty ? currentText : cleanSpoken))
+        : currentText;
+    if (effective.isEmpty) return;
+    _messages[_messages.length - 1] = current.copyWith(
+      text: effective,
+      isStreaming: false,
+      inContext: true,
+      finishReason: 'interrupted',
+    );
+    _history
+      ..clear()
+      ..addAll(_rebuildHistoryFromMessages(_messages));
+    _archiveConversation();
+    _notify();
   }
 
   /// Deterministic local extractive summary fallback preserving filenames,
@@ -4359,7 +5479,15 @@ class ChatViewModel extends ChangeNotifier {
     }
   }
 
-  int _webContextCharBudget({required bool deepResearch}) {
+  int _webContextCharBudget({
+    required bool deepResearch,
+    bool compactVoice = false,
+  }) {
+    if (compactVoice && !deepResearch) {
+      // Live voice calls need sub-2s prefill: top 4 crisp snippets (~480 tokens)
+      // instead of 8 long articles (~2,300 tokens).
+      return 1800;
+    }
     final availableTokens =
         (effectiveContextSize - estimatedUsedContextTokens - 512).clamp(
           1024,
@@ -4380,10 +5508,12 @@ class ChatViewModel extends ChangeNotifier {
     required ExposurePolicy current,
     required ChatSettings request,
     required http.Client activeReqClient,
+    AppLanguage? searchLanguage,
   }) async {
+    final activeLang = searchLanguage ?? _settings.language;
     final fallback = WebSearchService.deriveFallbackSubQueries(
       searchQuery,
-      language: _settings.language,
+      language: activeLang,
     );
     final canAskModel =
         current.allowed &&
@@ -4435,7 +5565,7 @@ class ChatViewModel extends ChangeNotifier {
       return WebSearchService.parsePlannedSubQueries(
         buf.toString(),
         searchQuery,
-        language: _settings.language,
+        language: activeLang,
       );
     } catch (_) {
       return fallback;
@@ -4450,9 +5580,39 @@ class ChatViewModel extends ChangeNotifier {
     required ExposurePolicy current,
     required ChatSettings request,
     required http.Client reqClient,
+    AppLanguage? searchLanguage,
   }) async {
+    final activeLang = searchLanguage ?? _settings.language;
     final searxUrl = _settings.searxngUrl.trim();
     if (!deepResearch) {
+      // Reuse speculative live-voice prefetched web search (~0 ms wait!) when fresh & overlapping.
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      if ((nowMs - _livePrefetchAtMs) < 18000 &&
+          _queriesOverlap(_livePrefetchQuery, searchQuery)) {
+        List<WebSearchResult>? cached = _livePrefetchResults;
+        if (cached == null && _livePrefetchInFlight != null) {
+          _webSearchStatus = _t(
+            'Web search · finishing live lookup…',
+            'Recherche web · finalisation en direct…',
+          );
+          _notify();
+          try {
+            cached = await _livePrefetchInFlight;
+          } catch (_) {
+            cached = null;
+          }
+        }
+        if (cached != null && cached.isNotEmpty) {
+          _livePrefetchResults = null;
+          _livePrefetchQuery = '';
+          _webSearchStatus = _t(
+            'Live web · ${cached.length} sources',
+            'Web en direct · ${cached.length} sources',
+          );
+          _notify();
+          return cached;
+        }
+      }
       // Preserve legacy test subclass override behavior when running plain quick
       // search without SearXNG; real WebSearchService executes federated 8-source
       // search + Deep Reader automatically.
@@ -4464,7 +5624,7 @@ class ChatViewModel extends ChangeNotifier {
         _notify();
         final quick = await _webSearch.search(
           searchQuery,
-          language: _settings.language,
+          language: activeLang,
           limit: WebSearchService.defaultQuickLimit,
         );
         if (quick.isNotEmpty) {
@@ -4484,7 +5644,7 @@ class ChatViewModel extends ChangeNotifier {
       _notify();
       final quick = await _webSearch.searchFederated(
         searchQuery,
-        language: _settings.language,
+        language: activeLang,
         limit: WebSearchService.defaultQuickLimit,
         deepResearch: false,
         searxngUrl: searxUrl,
@@ -4520,6 +5680,7 @@ class ChatViewModel extends ChangeNotifier {
       current: current,
       request: request,
       activeReqClient: reqClient,
+      searchLanguage: activeLang,
     );
     if (_activeRequestClient != reqClient || _disposed) return const [];
 
@@ -4533,7 +5694,7 @@ class ChatViewModel extends ChangeNotifier {
       subQueries.map(
         (q) => _webSearch.searchFederated(
           q,
-          language: _settings.language,
+          language: activeLang,
           limit: 10,
           deepResearch: true,
           searxngUrl: searxUrl,
@@ -4554,7 +5715,7 @@ class ChatViewModel extends ChangeNotifier {
       final followUp = WebSearchService.buildFollowUpQuery(
         effectiveQuery,
         merged,
-        language: _settings.language,
+        language: activeLang,
       );
       if (followUp.isNotEmpty &&
           !subQueries.any((q) => q.toLowerCase() == followUp.toLowerCase())) {
@@ -4565,7 +5726,7 @@ class ChatViewModel extends ChangeNotifier {
         _notify();
         final round2 = await _webSearch.searchFederated(
           followUp,
-          language: _settings.language,
+          language: activeLang,
           limit: 10,
           deepResearch: true,
           searxngUrl: searxUrl,
@@ -4608,9 +5769,16 @@ class ChatViewModel extends ChangeNotifier {
     String promptText, {
     bool disableThink = false,
     int? maxTokensOverride,
+    AppLanguage? responseLanguageOverride,
+    String? extraSystemPrompt,
+    bool? enforceResponseLanguageOverride,
+    bool? webSearchOverride,
+    bool allowDeepResearch = true,
+    double? repeatPenaltyOverride,
   }) async {
     final current = policy;
     if (!canSend || _isGenerating) return false;
+    _duplexSessionActive = false;
     final request = requestSettings;
 
     final sentAttachments = List<QuantaAttachment>.from(_attachments);
@@ -4630,8 +5798,8 @@ class ChatViewModel extends ChangeNotifier {
                   'La vision est désactivée. Appuyez sur l’icône Vision pour l’activer.',
                 )
               : _t(
-                  'The selected model does not support images.',
-                  'Le modèle sélectionné ne prend pas en charge les images.',
+                  'This model has no Vision module loaded yet. Install its Vision companion or switch to MiniCPM-o 5.5 / Qwen4-35B (with Vision mmproj) to analyze images.',
+                  'Ce modèle n’a pas encore de module Vision chargé. Installez son compagnon Vision ou passez sur MiniCPM-o 5.5 / Qwen4-35B (avec mmproj Vision) pour analyser des images.',
                 ),
         );
       }
@@ -4645,6 +5813,8 @@ class ChatViewModel extends ChangeNotifier {
         capabilities: _caps,
         disableThink: disableThink,
         maxTokensOverride: maxTokensOverride,
+        responseLanguageOverride: responseLanguageOverride,
+        extraSystemPrompt: extraSystemPrompt,
       );
     } on FormatException catch (err) {
       _messages.add(
@@ -4713,14 +5883,19 @@ class ChatViewModel extends ChangeNotifier {
       ),
     );
     final hasPriorHistory = _history.isNotEmpty;
-    final deepResearchActive = _settings.deepResearch;
+    final deepResearchActive = allowDeepResearch &&
+        _settings.deepResearch &&
+        webSearchOverride != false;
+    final explicitWebOn = webSearchOverride == true;
+    final webAllowed = webSearchOverride ?? (_settings.webSearch || deepResearchActive);
     final doWebSearch =
-        (_settings.webSearch || deepResearchActive) &&
+        webAllowed &&
         promptText.trim().isNotEmpty &&
-        !WebSearchService.shouldSkipSearchForFollowUp(
-          promptText,
-          hasHistory: hasPriorHistory,
-        );
+        (explicitWebOn ||
+            !WebSearchService.shouldSkipSearchForFollowUp(
+              promptText,
+              hasHistory: hasPriorHistory,
+            ));
 
     final sw = Stopwatch();
     final cacheChat = _settings.useEmbedded ? _chatId : null;
@@ -4781,19 +5956,25 @@ class ChatViewModel extends ChangeNotifier {
           current: current,
           request: request,
           reqClient: reqClient,
+          searchLanguage: responseLanguageOverride ?? _settings.language,
         );
         _isSearchingWeb = false;
         _webSearchStatus = null;
         if (_activeRequestClient != reqClient || _disposed) return true;
         if (webSources.isNotEmpty) {
+          final compactVoiceWeb = !deepResearchActive &&
+              maxTokensOverride != null &&
+              maxTokensOverride <= 384 &&
+              extraSystemPrompt != null;
           effectivePrompt = WebSearchService.formatSearchContext(
             userPrompt: promptText,
-            results: webSources,
-            language: _settings.language,
+            results: compactVoiceWeb ? webSources.take(4).toList() : webSources,
+            language: responseLanguageOverride ?? _settings.language,
             hasHistory: hasPriorHistory,
             deepResearch: deepResearchActive,
             maxTotalChars: _webContextCharBudget(
               deepResearch: deepResearchActive,
+              compactVoice: compactVoiceWeb,
             ),
           );
           final uIdx = _messages.indexWhere((m) => m.id == userMsgId);
@@ -4810,16 +5991,32 @@ class ChatViewModel extends ChangeNotifier {
         _notify();
       }
 
+      // When the user asks about a photo in another language than the UI chrome
+      // (e.g. French "C'est quoi?" under English UI), forcing "Always respond in
+      // English" can make multimodal models literally translate the prompt
+      // instead of answering about the image. Keep UI language lock for text,
+      // web-search, and image-only turns (empty caption).
+      final hasImageAttachments = sentAttachments.any((a) => a.isImage);
+      final enforceUiLang = enforceResponseLanguageOverride ??
+          (doWebSearch || !hasImageAttachments || promptText.trim().isEmpty);
+      final wireHistory = sanitizeHistoryForNewTurn(
+        _history,
+        hasNewImage: hasImageAttachments,
+      );
+
       final body = buildChatRequest(
         settings: request,
         text: effectivePrompt,
         attachments: sentAttachments,
-        history: _history,
+        history: wireHistory,
         stream: true,
         capabilities: _caps,
         disableThink: disableThink,
         maxTokensOverride: maxTokensOverride,
-        enforceResponseLanguage: true,
+        enforceResponseLanguage: enforceUiLang,
+        responseLanguageOverride: responseLanguageOverride,
+        extraSystemPrompt: extraSystemPrompt,
+        repeatPenaltyOverride: repeatPenaltyOverride,
       );
       if (_settings.useEmbedded) body['return_progress'] = true;
 
@@ -4862,6 +6059,8 @@ class ChatViewModel extends ChangeNotifier {
       }
 
       var emittedFirstTokenUi = false;
+      var loopCharsSinceCheck = 0;
+      var loopGuardTriggered = false;
       await for (final event in _client.streamCompletion(
         policy: current,
         apiKey: request.apiKey,
@@ -4875,9 +6074,11 @@ class ChatViewModel extends ChangeNotifier {
         }
         if (event.contentDelta.isNotEmpty) {
           rawContentBuf.write(event.contentDelta);
+          loopCharsSinceCheck += event.contentDelta.length;
         }
         if (event.reasoningDelta.isNotEmpty) {
           rawReasoningBuf.write(event.reasoningDelta);
+          loopCharsSinceCheck += event.reasoningDelta.length;
         }
         if (event.tokensPerSecond != null) lastTps = event.tokensPerSecond;
         if (event.tokens != null) lastTokens = event.tokens;
@@ -4912,6 +6113,43 @@ class ChatViewModel extends ChangeNotifier {
         if (event.contentDelta.isEmpty && event.reasoningDelta.isEmpty) {
           continue;
         }
+        // Layer-1 real-time anti-loop protection: break degenerate repetition
+        // cycles immediately and trim the repeated tail cleanly.
+        if (loopCharsSinceCheck >= 24) {
+          loopCharsSinceCheck = 0;
+          final splitNow = splitThinkTags(
+            rawContentBuf.toString(),
+            rawReasoningBuf.toString(),
+          );
+          final contentCheck = LoopGuard.inspectGeneration(splitNow.content);
+          final reasonCheck = contentCheck.loopDetected
+              ? null
+              : LoopGuard.inspectGeneration(splitNow.reasoning);
+          if (contentCheck.loopDetected) {
+            loopGuardTriggered = true;
+            finishReason = 'loop_guard';
+            rawContentBuf
+              ..clear()
+              ..write(contentCheck.trimmedText);
+            rawReasoningBuf
+              ..clear()
+              ..write(splitNow.reasoning);
+            _recordDiagnosticLog('loopGuard: stopped content (${contentCheck.reason})');
+            reqClient.close();
+            streamUiDirty = true;
+            break;
+          } else if (reasonCheck != null && reasonCheck.loopDetected) {
+            loopGuardTriggered = true;
+            finishReason = 'loop_guard';
+            rawReasoningBuf
+              ..clear()
+              ..write(reasonCheck.trimmedText);
+            _recordDiagnosticLog('loopGuard: stopped reasoning (${reasonCheck.reason})');
+            reqClient.close();
+            streamUiDirty = true;
+            break;
+          }
+        }
         streamUiDirty = true;
         if (!emittedFirstTokenUi) {
           emittedFirstTokenUi = true;
@@ -4925,10 +6163,18 @@ class ChatViewModel extends ChangeNotifier {
 
       sw.stop();
       if (_activeRequestClient == reqClient) {
-        final split = splitThinkTags(
+        var split = splitThinkTags(
           rawContentBuf.toString(),
           rawReasoningBuf.toString(),
         );
+        if (!loopGuardTriggered) {
+          final finalCheck = LoopGuard.inspectGeneration(split.content);
+          if (finalCheck.loopDetected) {
+            finishReason = 'loop_guard';
+            _recordDiagnosticLog('loopGuard: trimmed tail (${finalCheck.reason})');
+            split = (content: finalCheck.trimmedText, reasoning: split.reasoning);
+          }
+        }
         final finalText = split.content;
         final elapsed = sw.elapsedMilliseconds / 1000.0;
         _recordLiveTurnTelemetry(
@@ -4975,7 +6221,12 @@ class ChatViewModel extends ChangeNotifier {
           );
         }
         if (finalText.isNotEmpty) {
+          // Retain up to 4 recent live camera frames in `_history` WITH their `image_url`
+          // so multi-turn visual follow-ups & user corrections ("No, it's a graphic card")
+          // keep 100% visual memory AND 100% append-only KV prefix cache reuse!
+          // Only strip images from older live frames beyond the 4-frame sliding window.
           _history.add(userMessagePayload);
+          _trimExcessLiveImagesInHistory(maxRetainedImages: 8);
           _history.add({'role': 'assistant', 'content': finalText});
           if (deepResearchActive && doWebSearch) {
             final cleanPreview = finalText

@@ -136,8 +136,8 @@ class QuantaTheme {
       onPrimaryContainer: ink,
       secondary: _zincSecondaryLight,
       onSecondary: Color(0xFFFFFFFF),
-      secondaryContainer: _inkObsidian,
-      onSecondaryContainer: Color(0xFFFFFFFF),
+      secondaryContainer: surfaceHigh,
+      onSecondaryContainer: ink,
       surface: bg,
       onSurface: ink,
       onSurfaceVariant: inkMuted,
@@ -224,8 +224,18 @@ class QuantaTheme {
         checkmarkColor: Colors.white,
         side: const BorderSide(color: border),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        labelStyle: const TextStyle(
-          color: ink,
+        labelStyle: TextStyle(
+          color: WidgetStateColor.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return states.contains(WidgetState.disabled)
+                  ? Colors.white.withValues(alpha: 0.75)
+                  : Colors.white;
+            }
+            if (states.contains(WidgetState.disabled)) {
+              return inkMuted.withValues(alpha: 0.65);
+            }
+            return ink;
+          }),
           fontSize: 13.5,
           fontWeight: FontWeight.w500,
         ),
@@ -233,6 +243,20 @@ class QuantaTheme {
           color: Colors.white,
           fontSize: 13.5,
           fontWeight: FontWeight.w600,
+        ),
+        iconTheme: IconThemeData(
+          size: 18,
+          color: WidgetStateColor.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return states.contains(WidgetState.disabled)
+                  ? Colors.white.withValues(alpha: 0.75)
+                  : Colors.white;
+            }
+            if (states.contains(WidgetState.disabled)) {
+              return inkMuted.withValues(alpha: 0.65);
+            }
+            return ink;
+          }),
         ),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
@@ -292,11 +316,11 @@ class QuantaTheme {
         textColor: ink,
       ),
       filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: _inkObsidian,
-          foregroundColor: const Color(0xFFFFFFFF),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+        style: ButtonStyle(
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
           ),
         ),
       ),
@@ -307,6 +331,11 @@ class QuantaTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: ink,
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
@@ -382,8 +411,8 @@ class QuantaTheme {
       onPrimaryContainer: ink,
       secondary: _zincSecondaryDark,
       onSecondary: Color(0xFF09090B),
-      secondaryContainer: _inkPureWhite,
-      onSecondaryContainer: Color(0xFF09090B),
+      secondaryContainer: surfaceHighest,
+      onSecondaryContainer: ink,
       surface: bg,
       onSurface: ink,
       onSurfaceVariant: inkMuted,
@@ -473,8 +502,18 @@ class QuantaTheme {
         checkmarkColor: bg,
         side: const BorderSide(color: border),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        labelStyle: const TextStyle(
-          color: ink,
+        labelStyle: TextStyle(
+          color: WidgetStateColor.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return states.contains(WidgetState.disabled)
+                  ? bg.withValues(alpha: 0.75)
+                  : bg;
+            }
+            if (states.contains(WidgetState.disabled)) {
+              return inkMuted.withValues(alpha: 0.65);
+            }
+            return ink;
+          }),
           fontSize: 13.5,
           fontWeight: FontWeight.w500,
         ),
@@ -482,6 +521,20 @@ class QuantaTheme {
           color: bg,
           fontSize: 13.5,
           fontWeight: FontWeight.w600,
+        ),
+        iconTheme: IconThemeData(
+          size: 18,
+          color: WidgetStateColor.resolveWith((states) {
+            if (states.contains(WidgetState.selected)) {
+              return states.contains(WidgetState.disabled)
+                  ? bg.withValues(alpha: 0.75)
+                  : bg;
+            }
+            if (states.contains(WidgetState.disabled)) {
+              return inkMuted.withValues(alpha: 0.65);
+            }
+            return ink;
+          }),
         ),
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
@@ -541,11 +594,11 @@ class QuantaTheme {
         textColor: ink,
       ),
       filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          backgroundColor: _inkPureWhite,
-          foregroundColor: const Color(0xFF09090B),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+        style: ButtonStyle(
+          shape: WidgetStatePropertyAll(
+            RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
           ),
         ),
       ),
@@ -556,6 +609,11 @@ class QuantaTheme {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: ink,
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(

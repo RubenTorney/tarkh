@@ -327,10 +327,15 @@ AppleEmbeddedConfig resolveEmbeddedConfig(
       modelLower.contains('qwen4') ||
       modelLower.contains('qwen-4') ||
       modelLower.contains('qwen_4');
+  final isMiniCpmO =
+      modelLower.contains('minicpm-o') ||
+      modelLower.contains('minicpm_o') ||
+      modelLower.contains('minicpmo');
   final isMiniCpm5 =
-      modelLower.contains('minicpm5') ||
-      modelLower.contains('minicpm-5') ||
-      modelLower.contains('minicpm_5');
+      !isMiniCpmO &&
+      (modelLower.contains('minicpm5') ||
+          modelLower.contains('minicpm-5') ||
+          modelLower.contains('minicpm_5'));
   final isInkling = modelLower.contains('inkling');
   final isNanbeige = modelLower.contains('nanbeige');
 
@@ -436,11 +441,56 @@ AppleEmbeddedConfig resolveEmbeddedConfig(
     if (hotHeadTau == 2.5 || hotHeadTau < 0) {
       hotHeadTau = 0.0;
     }
+  } else if (isTarkh && isMiniCpmO) {
+    final dsparkCand = _pickBest(
+      companions.where((f) {
+        final n = _baseName(f.path).toLowerCase();
+        return n.contains('dspark') &&
+            (n.contains('minicpm-o') || n.contains('minicpm_o') || n.contains('minicpmo')) &&
+            n.endsWith('.dspk');
+      }),
+      (f) {
+        final n = _baseName(f.path).toLowerCase();
+        return [
+          n.contains('hot24k') ? 2 : (n.contains('hot16k') ? 1 : 0),
+          _isSameDir(f.path, modelDirPath) ? 1 : 0,
+          _mtimeMs(f),
+        ];
+      },
+    );
+    if (draftPath.isEmpty && specK > 0) {
+      if (dsparkCand != null) {
+        draftPath = dsparkCand.path;
+        specK = 3;
+        draftConf = 0.55;
+      } else {
+        final df2Cand = _pickBest(
+          companions.where((f) {
+            final n = _baseName(f.path).toLowerCase();
+            return n.contains('dflash2') &&
+                (n.contains('minicpm-o') || n.contains('minicpm_o') || n.contains('minicpmo')) &&
+                n.endsWith('.pack');
+          }),
+          (f) => [_isSameDir(f.path, modelDirPath) ? 1 : 0, _mtimeMs(f)],
+        );
+        if (df2Cand != null) {
+          draftPath = df2Cand.path;
+        }
+      }
+    }
+    moeSpecBudget = 0;
+    if (hotHeadTau == 2.5 || hotHeadTau < 0) {
+      hotHeadTau = 0.0;
+    }
   } else if (isTarkh && isMiniCpm5) {
     final dsparkCand = _pickBest(
       companions.where((f) {
         final n = _baseName(f.path).toLowerCase();
-        return n.contains('dspark') && n.endsWith('.dspk');
+        return n.contains('dspark') &&
+            n.endsWith('.dspk') &&
+            !n.contains('minicpm-o') &&
+            !n.contains('minicpm_o') &&
+            !n.contains('minicpmo');
       }),
       (f) {
         final n = _baseName(f.path).toLowerCase();

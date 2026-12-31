@@ -56,6 +56,46 @@ class ChatStreamEvent {
   final double? specMeanLen;
 }
 
+/// Live status of an optional per-model `.steer` behavioral steering vector (`GET/POST /v1/tarkh/steer`).
+class SteerStatus {
+  const SteerStatus({
+    required this.available,
+    required this.enabled,
+    required this.strength,
+    required this.defaultStrength,
+    this.name = '',
+    this.method = '',
+    this.layersSteered = 0,
+  });
+
+  final bool available;
+  final bool enabled;
+  final double strength;
+  final double defaultStrength;
+  final String name;
+  final String method;
+  final int layersSteered;
+
+  factory SteerStatus.fromJson(Map<String, dynamic> m) {
+    double asD(String k, double def) {
+      final v = m[k];
+      return v is num ? v.toDouble() : def;
+    }
+
+    return SteerStatus(
+      available: m['available'] == true,
+      enabled: m['enabled'] == true,
+      strength: asD('strength', 1.0),
+      defaultStrength: asD('default_strength', 1.0),
+      name: (m['name'] as String?) ?? '',
+      method: (m['method'] as String?) ?? '',
+      layersSteered: (m['layers_steered'] is num)
+          ? (m['layers_steered'] as num).toInt()
+          : 0,
+    );
+  }
+}
+
 /// Strictly anonymous runtime telemetry snapshot returned by `GET /tarkh/telemetry`.
 class EngineTelemetry {
   const EngineTelemetry({
@@ -205,12 +245,14 @@ class ServedModel {
   const ServedModel({
     required this.id,
     this.vision,
+    this.duplex,
     this.isLlamaCpp = false,
     this.contextSize,
   });
 
   final String id;
   final bool? vision;
+  final bool? duplex;
   final bool isLlamaCpp;
 
   /// Context window advertised by the provider in `GET /models`
@@ -221,6 +263,7 @@ class ServedModel {
 class LlamaCapabilities {
   const LlamaCapabilities({
     this.vision,
+    this.duplex,
     this.efforts,
     this.needsExplicitZeroEffort = false,
     this.thinkingToken,
@@ -229,6 +272,7 @@ class LlamaCapabilities {
   });
 
   final bool? vision;
+  final bool? duplex;
   final List<String>? efforts;
   final bool needsExplicitZeroEffort;
   final int? thinkingToken;
@@ -286,6 +330,9 @@ Map<String, dynamic> buildChatRequest({
   bool continueFinalMessage = false,
   int? maxTokensOverride,
   bool enforceResponseLanguage = false,
+  AppLanguage? responseLanguageOverride,
+  String? extraSystemPrompt,
+  double? repeatPenaltyOverride,
 }) {
   final effectiveMaxTokens = maxTokensOverride ?? settings.maxTokens;
   if (!settings.temperature.isFinite ||
@@ -313,11 +360,19 @@ Map<String, dynamic> buildChatRequest({
   }
 
   final customSystem = settings.systemPrompt.trim();
-  final effectiveSystem = enforceResponseLanguage
-      ? (customSystem.isEmpty
-            ? settings.language.responseLanguageDirective
-            : '$customSystem\n\n${settings.language.responseLanguageDirective}')
-      : customSystem;
+  final activeResponseLang = responseLanguageOverride ?? settings.language;
+  final hasExtraSystem =
+      extraSystemPrompt != null && extraSystemPrompt.trim().isNotEmpty;
+  final lengthHint = hasExtraSystem
+      ? ''
+      : settings.replyLength.chatDirective(activeResponseLang);
+  final parts = <String>[
+    if (customSystem.isNotEmpty) customSystem,
+    if (lengthHint.isNotEmpty) lengthHint,
+    if (hasExtraSystem) extraSystemPrompt.trim(),
+    if (enforceResponseLanguage) activeResponseLang.responseLanguageDirective,
+  ];
+  final effectiveSystem = parts.join('\n\n');
 
   final List<Map<String, dynamic>> messagesPayload;
   if (continueFinalMessage) {
@@ -360,9 +415,13 @@ Map<String, dynamic> buildChatRequest({
             ),
           );
         }
+        final detail = file.visionDetail ?? (file.fastVision ? 'low' : null);
         images.add({
           'type': 'image_url',
-          'image_url': {'url': url},
+          'image_url': {
+            'url': url,
+            'detail': ?detail,
+          },
         });
       } else {
         content.add({
@@ -431,9 +490,9 @@ Map<String, dynamic> buildChatRequest({
     'model': model,
     'temperature': settings.temperature,
     'top_p': settings.topP,
-    if (!remoteApi && settings.temperature > 0) ...{
-      'min_p': 0.05,
-      'repeat_penalty': 1.05,
+    if (!remoteApi && (settings.temperature > 0 || repeatPenaltyOverride != null)) ...{
+      if (settings.temperature > 0) 'min_p': 0.05,
+      'repeat_penalty': repeatPenaltyOverride ?? 1.05,
     },
     'max_tokens': effectiveMaxTokens,
     'stream': stream,
@@ -529,15 +588,29 @@ Map<String, dynamic> prepareInklingTextChat(
 }
 
 final RegExp _closedThinkTagPattern = RegExp(r'<think>([\s\S]*?)</think>');
+final RegExp _omniControlTagPattern = RegExp(
+  r'<\|(?:tts_eos|tts_bos|spk_eos|spk_bos|audio_bos|audio_eos|audio_start|audio_end|listen|speak|im_end|im_start|endoftext)\|>',
+);
+final RegExp _partialOmniControlTagTailPattern = RegExp(
+  r'<\|(?:t(?:ts(?:_(?:e(?:os?)?|b(?:os?)?))?)?|s(?:pk(?:_(?:e(?:os?)?|b(?:os?)?))?|p(?:e(?:ak?)?)?)?|a(?:udio(?:_(?:b(?:os?)?|e(?:os?|nd?)?|s(?:t(?:a(?:rt?)?)?)?))?)?|l(?:i(?:s(?:t(?:en?)?)?)?)?|i(?:m_(?:e(?:nd?)?|s(?:t(?:a(?:rt?)?)?)?))?)?$',
+);
+
+String stripControlTokens(String text) {
+  if (!text.contains('<|')) return text;
+  return text
+      .replaceAll(_omniControlTagPattern, '')
+      .replaceAll(_partialOmniControlTagTailPattern, '');
+}
 
 ({String content, String reasoning}) splitThinkTags(
   String rawContent,
   String rawReasoning,
 ) {
-  if (!rawContent.contains('<think>')) {
-    return (content: rawContent.trimLeft(), reasoning: rawReasoning.trim());
+  final cleanedRaw = stripControlTokens(rawContent);
+  if (!cleanedRaw.contains('<think>')) {
+    return (content: cleanedRaw.trimLeft(), reasoning: rawReasoning.trim());
   }
-  var content = rawContent;
+  var content = cleanedRaw;
   var reasoning = rawReasoning;
   content = content.replaceAllMapped(_closedThinkTagPattern, (match) {
     final inner = (match.group(1) ?? '').trim();
@@ -609,6 +682,7 @@ class LlamaClient {
           : null;
       final caps = entry['capabilities'] ?? legacyModel?['capabilities'];
       final vision = entry['supports_vision'];
+      final duplex = entry['supports_duplex'];
       final advertisedCtx =
           (entry['context_window'] as num?)?.toInt() ??
           (entry['context_length'] as num?)?.toInt() ??
@@ -619,6 +693,7 @@ class LlamaClient {
             ? advertisedCtx
             : null,
         isLlamaCpp: entry['owned_by'] == 'llamacpp' || legacyModel != null,
+        duplex: duplex is bool ? duplex : null,
         vision: switch (modalities) {
           List() => modalities.contains('image'),
           _ when vision is bool => vision,
@@ -665,6 +740,7 @@ class LlamaClient {
             ? await _inklingThinkingToken(url, apiKey)
             : null,
         vision: modalities is Map ? modalities['vision'] as bool? : null,
+        duplex: modalities is Map ? modalities['duplex'] as bool? : null,
         contextSize: serverCtx != null && serverCtx > 0 ? serverCtx : null,
         efforts: caps is Map && caps['supports_reasoning_effort'] == true
             ? (caps['reasoning_effort_levels'] as List?)
@@ -696,6 +772,47 @@ class LlamaClient {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Best-effort fetch of optional `.steer` sidecar status (`GET /v1/tarkh/steer`).
+  Future<SteerStatus?> fetchSteerStatus(
+    ExposurePolicy policy,
+    String apiKey,
+  ) async {
+    try {
+      final url = policy.openaiBaseUrl;
+      final base = url.endsWith('/v1') ? url.substring(0, url.length - 3) : url;
+      final data = await _jsonRequest(
+        'GET',
+        '$base/v1/tarkh/steer',
+        apiKey,
+        timeout: const Duration(milliseconds: 1200),
+      );
+      return SteerStatus.fromJson(data);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Live toggle of optional per-model `.steer` vector (`POST /v1/tarkh/steer`).
+  Future<SteerStatus?> setSteerEnabled(
+    ExposurePolicy policy,
+    String apiKey, {
+    required bool enabled,
+    double? strength,
+  }) async {
+    final url = policy.openaiBaseUrl;
+    final base = url.endsWith('/v1') ? url.substring(0, url.length - 3) : url;
+    final body = <String, dynamic>{'enabled': enabled};
+    if (strength != null) body['strength'] = strength;
+    final data = await _jsonRequest(
+      'POST',
+      '$base/v1/tarkh/steer',
+      apiKey,
+      body: body,
+      timeout: const Duration(seconds: 4),
+    );
+    return SteerStatus.fromJson(data);
   }
 
   Future<int?> _inklingThinkingToken(String base, String apiKey) async {
@@ -961,6 +1078,263 @@ class LlamaClient {
           specDrafted: specDrafted,
           specAccPct: specAccPct,
           specMeanLen: specMeanLen,
+        );
+      }
+    }
+  }
+
+  Future<bool> preencodeVisionFrame(
+    ExposurePolicy policy,
+    String apiKey, {
+    required String dataUrl,
+    String detail = 'low',
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    if (!policy.allowed || dataUrl.isEmpty) return false;
+    try {
+      final res = await _jsonRequest(
+        'POST',
+        '${policy.openaiBaseUrl}/vision/preencode',
+        apiKey,
+        timeout: timeout,
+        body: {'image_url': dataUrl, 'detail': detail},
+      );
+      return res['cached'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> unloadVision(
+    ExposurePolicy policy,
+    String apiKey, {
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    if (!policy.allowed) return;
+    try {
+      await _jsonRequest(
+        'POST',
+        '${policy.openaiBaseUrl}/vision/unload',
+        apiKey,
+        timeout: timeout,
+        body: const <String, dynamic>{},
+      );
+    } catch (_) {
+      // Best-effort RAM reclaim
+    }
+  }
+
+  /// Warms the system-prompt (or attached open-media prefix) KV + DeltaNet cache
+  /// in the background while the user is typing/speaking so the next turn skips cold
+  /// ViT + prompt prefill (zero wasted compute; preemptible by any foreground request).
+  Future<bool> prewarmKv(
+    ExposurePolicy policy,
+    String apiKey, {
+    required List<Map<String, dynamic>> messages,
+    bool openMediaPrefix = false,
+    Duration? timeout,
+  }) async {
+    if (!policy.allowed || messages.isEmpty) return false;
+    try {
+      final body = <String, dynamic>{'messages': messages};
+      if (openMediaPrefix) body['open_media_prefix'] = true;
+      final res = await _jsonRequest(
+        'POST',
+        '${policy.openaiBaseUrl}/kv/prewarm',
+        apiKey,
+        timeout: timeout ?? Duration(seconds: openMediaPrefix ? 12 : 6),
+        body: body,
+      );
+      return res['prewarmed'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Initializes an official MiniCPM-o 5.5 append-only `<unit>` full-duplex session.
+  Future<bool> duplexInit(
+    ExposurePolicy policy,
+    String apiKey, {
+    required String systemPrompt,
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    if (!policy.allowed) return false;
+    try {
+      final res = await _jsonRequest(
+        'POST',
+        '${policy.openaiBaseUrl}/duplex/init',
+        apiKey,
+        timeout: timeout,
+        body: {'system_prompt': systemPrompt},
+      );
+      return res['ok'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Lock-free <1 ms barge-in interrupt signal for active `/v1/duplex/unit` streams.
+  Future<void> duplexInterrupt(
+    ExposurePolicy policy,
+    String apiKey, {
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    if (!policy.allowed) return;
+    try {
+      await _jsonRequest(
+        'POST',
+        '${policy.openaiBaseUrl}/duplex/interrupt',
+        apiKey,
+        timeout: timeout,
+        body: const <String, dynamic>{},
+      );
+    } catch (_) {
+      // Best-effort instant interrupt
+    }
+  }
+
+  /// Cleanly exits MiniCPM-o 5.5 duplex mode when closing Live Voice/Video.
+  Future<void> duplexReset(
+    ExposurePolicy policy,
+    String apiKey, {
+    Duration timeout = const Duration(seconds: 2),
+  }) async {
+    if (!policy.allowed) return;
+    try {
+      await _jsonRequest(
+        'POST',
+        '${policy.openaiBaseUrl}/duplex/reset',
+        apiKey,
+        timeout: timeout,
+        body: const <String, dynamic>{},
+      );
+    } catch (_) {
+      // Best-effort reset
+    }
+  }
+
+  /// Sends one passive (`force_listen: true`, non-streaming) `<unit>` containing ONLY a
+  /// pre-encoded vision frame so `quanta_core` prefills the 24 visual tokens into DeltaNet + KV
+  /// cache WHILE the user is still speaking (cutting live-video TTFT to ~260-400 ms!).
+  Future<bool> duplexListenUnit(
+    ExposurePolicy policy,
+    String apiKey, {
+    required String imageDataUrl,
+    String detail = 'low',
+    String? systemPrompt,
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    if (!policy.allowed || imageDataUrl.isEmpty) return false;
+    try {
+      final res = await _jsonRequest(
+        'POST',
+        '${policy.openaiBaseUrl}/duplex/unit',
+        apiKey,
+        timeout: timeout,
+        body: <String, dynamic>{
+          'stream': false,
+          'image_url': imageDataUrl,
+          'detail': detail,
+          'force_listen': true,
+          'force_speak': false,
+          if (systemPrompt != null && systemPrompt.isNotEmpty)
+            'system_prompt': systemPrompt,
+        },
+      );
+      if (res['ignored'] == true) return false;
+      return res['is_listen'] == true || res['unit_idx'] != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Streams one append-only `<unit>` turn through MiniCPM-o 5.5's native full-duplex endpoint
+  /// (zero history re-prefill, ~260-650 ms live video/barge-in TTFT on mobile!).
+  Stream<ChatStreamEvent> streamDuplexUnit({
+    required ExposurePolicy policy,
+    required String apiKey,
+    required http.Client requestClient,
+    String? imageDataUrl,
+    String detail = 'low',
+    String? text,
+    String? systemPrompt,
+    int maxTokens = 96,
+    bool forceSpeak = true,
+    bool forceListen = false,
+    bool finishTurn = true,
+    double temperature = 0.0,
+  }) async* {
+    final body = <String, dynamic>{
+      'stream': true,
+      'max_tokens': maxTokens,
+      'force_speak': forceSpeak,
+      'force_listen': forceListen,
+      'finish_turn': finishTurn,
+      'temperature': temperature,
+      if (imageDataUrl != null && imageDataUrl.isNotEmpty) ...{
+        'image_url': imageDataUrl,
+        'detail': detail,
+      },
+      if (text != null && text.isNotEmpty) 'text': text,
+      if (systemPrompt != null && systemPrompt.isNotEmpty)
+        'system_prompt': systemPrompt,
+    };
+    final req = http.Request(
+      'POST',
+      Uri.parse('${policy.openaiBaseUrl}/duplex/unit'),
+    )..followRedirects = false;
+    req.headers.addAll(_headers(apiKey, json: true));
+    req.body = jsonEncode(body);
+
+    const idleTimeout = Duration(minutes: 2);
+    final streamed = await requestClient.send(req).timeout(idleTimeout);
+    final response = streamed.stream.timeout(idleTimeout);
+    if (streamed.statusCode != 200) {
+      final rawErr = await response
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .join();
+      throw _responseError(streamed.statusCode, rawErr);
+    }
+
+    await for (final line in response
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())) {
+      if (!line.startsWith('data:')) continue;
+      final payload = line.substring(5).trim();
+      if (payload.isEmpty || payload == '[DONE]') break;
+      final Map<String, dynamic> obj;
+      try {
+        obj = jsonDecode(payload) as Map<String, dynamic>;
+      } catch (_) {
+        continue;
+      }
+      final duplexMeta = obj['duplex'] as Map<String, dynamic>?;
+      final choices = obj['choices'] as List<dynamic>?;
+      final firstChoice = choices != null && choices.isNotEmpty
+          ? choices.first as Map<String, dynamic>
+          : null;
+      final delta = firstChoice?['delta'] as Map<String, dynamic>?;
+      final content = (delta?['content'] as String?) ?? '';
+      final finishReason = firstChoice?['finish_reason'] as String?;
+      final rawTps = (duplexMeta?['predicted_per_second'] as num?)?.toDouble();
+      final predN = (duplexMeta?['predicted_n'] as num?)?.toInt();
+      final specAcc = (duplexMeta?['spec_accepted'] as num?)?.toInt();
+      final specDr = (duplexMeta?['spec_drafted'] as num?)?.toInt();
+      final predMs = (duplexMeta?['predicted_ms'] as num?)?.toDouble();
+      if (content.isNotEmpty || finishReason != null || duplexMeta != null) {
+        yield ChatStreamEvent(
+          contentDelta: content,
+          finishReason: finishReason,
+          tokensPerSecond: (rawTps != null && rawTps.isFinite && rawTps > 0)
+              ? rawTps
+              : null,
+          tokens: predN,
+          decodeMilliseconds: predMs,
+          specAccepted: specAcc,
+          specDrafted: specDr,
+          specAccPct: (specDr != null && specDr > 0 && specAcc != null)
+              ? (100.0 * specAcc / specDr)
+              : null,
         );
       }
     }

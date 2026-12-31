@@ -1,7 +1,7 @@
 Pod::Spec.new do |s|
   s.name             = 'QuantaCoreApple'
-  s.version          = '2.0.0'
-  s.summary          = 'Tarkh v2.0 quanta_core native Apple Silicon C-ABI engine for Dart FFI.'
+  s.version          = '2.5.0'
+  s.summary          = 'Tarkh v2.5 quanta_core native Apple Silicon C-ABI engine for Dart FFI.'
   s.description      = <<-DESC
     Embeds and force-links QuantaCore.xcframework (libquanta_core.a for iphoneos and iphonesimulator arm64)
     into the iOS Runner Mach-O binary without dead-stripping so Dart FFI DynamicLibrary.process()

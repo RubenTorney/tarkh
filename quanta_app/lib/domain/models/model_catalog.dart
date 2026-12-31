@@ -115,6 +115,7 @@ enum ModelFit {
 enum CatalogSpotlightFilter {
   all,
   recommended,
+  abliterated,
   withDrafter,
   unpruned,
   vision,
@@ -130,6 +131,7 @@ class BundleCompanionFile {
     required this.kind,
     required this.labelEn,
     required this.labelFr,
+    this.sha256,
   });
 
   static BundleCompanionFile? fromJson(Map<String, dynamic> json) {
@@ -139,6 +141,7 @@ class BundleCompanionFile {
     final kind = (json['kind'] as String?)?.trim() ?? '';
     final labelEn = (json['labelEn'] as String?)?.trim() ?? '';
     final labelFr = (json['labelFr'] as String?)?.trim() ?? labelEn;
+    final sha256 = (json['sha256'] as String?)?.trim();
     if (fileName.isEmpty || downloadUrl.isEmpty || sizeGb == null || sizeGb < 0 || kind.isEmpty) {
       return null;
     }
@@ -149,6 +152,7 @@ class BundleCompanionFile {
       kind: kind,
       labelEn: labelEn.isEmpty ? fileName : labelEn,
       labelFr: labelFr.isEmpty ? fileName : labelFr,
+      sha256: (sha256 != null && sha256.isNotEmpty) ? sha256 : null,
     );
   }
 
@@ -160,6 +164,7 @@ class BundleCompanionFile {
   final String kind;
   final String labelEn;
   final String labelFr;
+  final String? sha256;
 
   /// True for mandatory architectural weight companions (such as Qwen4's
   /// `qwen4_ple.tarkh` Per-Layer Embedding table) without which the model
@@ -171,8 +176,12 @@ class BundleCompanionFile {
   String label(AppLanguage lang) => lang.text(labelEn, labelFr);
 
   String sizeLabelFor(AppLanguage lang) {
+    if (sizeGb < 0.001) {
+      final kb = (sizeGb * 1048576.0).round().clamp(1, 999);
+      return lang.text('$kb KB', '$kb Ko');
+    }
     if (sizeGb < 1.0) {
-      final mb = (sizeGb * 1000).round();
+      final mb = (sizeGb * 1000).round().clamp(1, 999);
       return lang.text('$mb MB', '$mb Mo');
     }
     final formatted = sizeGb.toStringAsFixed(2);
@@ -491,8 +500,10 @@ class CatalogModel {
   ) {
     final target = _normalizeBundleFileName(fileName);
     if (target.isEmpty) return false;
-    final minComplete =
-        expectedBytes > 0 ? ((expectedBytes * 90) ~/ 100) : 1;
+    final isSteer = target.endsWith('.steer');
+    final minComplete = isSteer
+        ? 64
+        : (expectedBytes > 0 ? ((expectedBytes * 90) ~/ 100) : 1);
     for (final local in localModels) {
       final rawName =
           local.fileName.isNotEmpty ? local.fileName : local.name;
@@ -504,6 +515,22 @@ class CatalogModel {
     }
     return false;
   }
+
+  /// True when this catalog entry is a standalone baked Abliterated (Uncensored) model.
+  bool get isAbliterated {
+    final low = '$id $name'.toLowerCase();
+    return low.contains('abliterated') || low.contains('uncensored');
+  }
+
+  /// Optional live `.steer` behavioral steering sidecar bundled with this model.
+  BundleCompanionFile? get steerCompanion {
+    for (final c in companions) {
+      if (c.kind == 'steer') return c;
+    }
+    return null;
+  }
+
+  bool get hasSteerCompanion => steerCompanion != null;
 
   /// Returns ONLY the bundle files (base and/or companions) that are NOT
   /// already present and complete in [localModels]. Guarantees strictly
@@ -655,6 +682,20 @@ class ModelCatalog {
     labelFr: 'Module Vision (mmproj Q8_0)',
   );
 
+  static const BundleCompanionFile minicpmO55VisionCompanion =
+      BundleCompanionFile(
+        fileName: 'MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf',
+        downloadUrl:
+            'https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf',
+        sha256:
+            'a52606094499010f5db9fd721740d76ef1f204d9effc9aedfd33249cf572b958',
+        sizeGb: 0.56,
+        kind: 'vision',
+        labelEn: 'Vision module (MiniCPM-o 5.5 Q8_0-Pad32 · 0 MiB idle RAM)',
+        labelFr:
+            'Module Vision (MiniCPM-o 5.5 Q8_0-Pad32 · 0 Mio RAM au repos)',
+      );
+
   static const BundleCompanionFile qwen35_9bVisionCompanion =
       BundleCompanionFile(
         fileName: 'mmproj-Qwen3.5-9B-F16.gguf',
@@ -721,6 +762,89 @@ class ModelCatalog {
         labelFr: 'Module Vision (mmproj F16)',
       );
 
+  /// Optional live `.steer` (TSTEER01) behavioral steering sidecars (81–163 KiB,
+  /// OFF by default, zero weight modification, toggleable live via `/v1/tarkh/steer`).
+  static const BundleCompanionFile qwen4SteerCompanion = BundleCompanionFile(
+    fileName: 'Qwen4-35B-A3B-Tarkh-v2.steer',
+    downloadUrl:
+        'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.steer',
+    sizeGb: 0.000138,
+    kind: 'steer',
+    labelEn: 'Abliterated (Uncensored) Live Toggle (.steer, 145 KiB, OFF by default)',
+    labelFr: 'Toggle Abliterated (Uncensored) en direct (.steer, 145 Kio, OFF par défaut)',
+  );
+
+  static const BundleCompanionFile minicpm5SteerCompanion = BundleCompanionFile(
+    fileName: 'MiniCPM5-15B-A2.5B-Tarkh-v2.steer',
+    downloadUrl:
+        'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.steer',
+    sizeGb: 0.000077,
+    kind: 'steer',
+    labelEn: 'Abliterated (Uncensored) Live Toggle (.steer, 81 KiB, OFF by default)',
+    labelFr: 'Toggle Abliterated (Uncensored) en direct (.steer, 81 Kio, OFF par défaut)',
+  );
+
+  static const BundleCompanionFile inkling2SteerCompanion = BundleCompanionFile(
+    fileName: 'Inkling-2-Mini-Tarkh-v2.steer',
+    downloadUrl:
+        'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.steer',
+    sizeGb: 0.000155,
+    kind: 'steer',
+    labelEn: 'Abliterated (Uncensored) Live Toggle (.steer, 163 KiB, OFF by default)',
+    labelFr: 'Toggle Abliterated (Uncensored) en direct (.steer, 163 Kio, OFF par défaut)',
+  );
+
+  static const BundleCompanionFile minicpmO55SteerCompanion =
+      BundleCompanionFile(
+        fileName: 'MiniCPM-o-5_5-Tarkh-v2.steer',
+        downloadUrl:
+            'https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Tarkh-v2.steer',
+        sizeGb: 0.000110,
+        kind: 'steer',
+        labelEn:
+            'Abliterated (Uncensored) Live Toggle (.steer, 113 KiB, OFF by default)',
+        labelFr:
+            'Toggle Abliterated (Uncensored) en direct (.steer, 113 Kio, OFF par défaut)',
+      );
+
+  static const BundleCompanionFile minicpmO55Dflash2Companion =
+      BundleCompanionFile(
+        fileName: 'MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk',
+        downloadUrl:
+            'https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk',
+        sha256:
+            'a0f1c03b950ac9c03680ac3ecdeaf8410c9ea4241777a51212d631d0e8aa3f9a',
+        sizeGb: 0.26,
+        kind: 'drafter',
+        labelEn: 'Official DSpark-Q4 Drafter (269.6 MiB · k=3 bit-exact)',
+        labelFr: 'Drafter DSpark-Q4 officiel (269,6 Mio · k=3 bit-exact)',
+      );
+
+  /// Resolves a 1-tap downloadable `.steer` sidecar for a stock Tarkh v2 model.
+  /// Returns `null` for already-baked Abliterated/Uncensored models (anti-double-steer).
+  static BundleCompanionFile? steerCompanionFor(String modelName) {
+    final norm = modelName
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9.]+'), ' ')
+        .trim();
+    if (norm.contains('abliterated') || norm.contains('uncensored')) {
+      return null;
+    }
+    if (norm.contains('minicpm o') || norm.contains('minicpmo')) {
+      return minicpmO55SteerCompanion;
+    }
+    if (norm.contains('qwen4') || norm.contains('qwen 4')) {
+      return qwen4SteerCompanion;
+    }
+    if (norm.contains('minicpm5') || norm.contains('minicpm 5')) {
+      return minicpm5SteerCompanion;
+    }
+    if (norm.contains('inkling')) {
+      return inkling2SteerCompanion;
+    }
+    return null;
+  }
+
   /// Resolves a 1-tap downloadable `mmproj` Vision module for [modelName] when
   /// the model architecture supports Vision via an external projector.
   static BundleCompanionFile? visionCompanionFor(String modelName) {
@@ -730,6 +854,9 @@ class ModelCatalog {
         .trim();
     if (norm.contains('qwen4') || norm.contains('qwen 4')) {
       return qwen4VisionCompanion;
+    }
+    if (norm.contains('minicpm o') || norm.contains('minicpmo')) {
+      return minicpmO55VisionCompanion;
     }
     if (norm.contains('qwen3.5') || norm.contains('qwen3 5')) {
       if (norm.contains('9b')) return qwen35_9bVisionCompanion;
@@ -815,9 +942,9 @@ class ModelCatalog {
       downloadUrl:
           'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh',
       matchTokens: [
-        'qwen4+tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl',
-        'qwen4 35b a3b tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl',
-        'qwen4+tarkh v1',
+        'qwen4+tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl+!uncensored+!abliterated',
+        'qwen4 35b a3b tarkh v2+!v2 m+!v2 l+!v2 xl+!v2 1 m+!v2 1 l+!v2 1 xl+!uncensored+!abliterated',
+        'qwen4+tarkh v1+!uncensored+!abliterated',
       ],
       tarkhNative: true,
       rankBadgeEn: 'Flagship 12 GB+ · v2.1 Fast Pack',
@@ -844,6 +971,7 @@ class ModelCatalog {
           labelFr: 'Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
         ),
         qwen4VisionCompanion,
+        qwen4SteerCompanion,
       ],
     ),
     CatalogModel(
@@ -873,8 +1001,8 @@ class ModelCatalog {
       downloadUrl:
           'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-M.tarkh',
       matchTokens: [
-        'qwen4+tarkh v2 m',
-        'qwen4+tarkh v2 1 m',
+        'qwen4+tarkh v2 m+!uncensored+!abliterated',
+        'qwen4+tarkh v2 1 m+!uncensored+!abliterated',
       ],
       tarkhNative: true,
       rankBadgeEn: 'NEW Compact 12 GB & Pi 5 · <8 GiB',
@@ -901,6 +1029,7 @@ class ModelCatalog {
           labelFr: 'Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
         ),
         qwen4VisionCompanion,
+        qwen4SteerCompanion,
       ],
     ),
     CatalogModel(
@@ -930,8 +1059,8 @@ class ModelCatalog {
       downloadUrl:
           'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-L.tarkh',
       matchTokens: [
-        'qwen4+tarkh v2 l',
-        'qwen4+tarkh v2 1 l',
+        'qwen4+tarkh v2 l+!uncensored+!abliterated',
+        'qwen4+tarkh v2 1 l+!uncensored+!abliterated',
       ],
       tarkhNative: true,
       rankBadgeEn: '16 GB High Precision · 0% pruned',
@@ -958,6 +1087,7 @@ class ModelCatalog {
           labelFr: 'Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
         ),
         qwen4VisionCompanion,
+        qwen4SteerCompanion,
       ],
     ),
     CatalogModel(
@@ -987,8 +1117,8 @@ class ModelCatalog {
       downloadUrl:
           'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2-XL.tarkh',
       matchTokens: [
-        'qwen4+tarkh v2 xl',
-        'qwen4+tarkh v2 1 xl',
+        'qwen4+tarkh v2 xl+!uncensored+!abliterated',
+        'qwen4+tarkh v2 1 xl+!uncensored+!abliterated',
       ],
       tarkhNative: true,
       rankBadgeEn: '24 GB Near-BF16 · 0% pruned',
@@ -1015,6 +1145,7 @@ class ModelCatalog {
           labelFr: 'Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
         ),
         qwen4VisionCompanion,
+        qwen4SteerCompanion,
       ],
     ),
     CatalogModel(
@@ -1045,9 +1176,9 @@ class ModelCatalog {
       sha256:
           'e2ebc85f53aaaf864db10da1537bd6a60f746b949de582fe36ea9a72bf99234c',
       matchTokens: [
-        'inkling 2 mini+tarkh v2 s',
-        'inkling 2 mini+tarkh v2 1 s',
-        'inkling 2 mini tarkh v2 s',
+        'inkling 2 mini+tarkh v2 s+!uncensored+!abliterated',
+        'inkling 2 mini+tarkh v2 1 s+!uncensored+!abliterated',
+        'inkling 2 mini tarkh v2 s+!uncensored+!abliterated',
       ],
       tarkhNative: true,
       rankBadgeEn: 'Compact 128K Reasoning · 0% pruned',
@@ -1064,6 +1195,7 @@ class ModelCatalog {
           labelEn: 'DFLASH-2 16K QAT Drafter',
           labelFr: 'Drafter DFLASH-2 16K QAT',
         ),
+        inkling2SteerCompanion,
       ],
     ),
     CatalogModel(
@@ -1094,9 +1226,9 @@ class ModelCatalog {
       sha256:
           '674b06603886e7f1001f660b4fc8e93d00cd39b7c622d61083b5494f5cc08462',
       matchTokens: [
-        'inkling 2 mini+tarkh v2 l',
-        'inkling 2 mini+tarkh v2 1 l',
-        'inkling 2 mini tarkh v2 l',
+        'inkling 2 mini+tarkh v2 l+!uncensored+!abliterated',
+        'inkling 2 mini+tarkh v2 1 l+!uncensored+!abliterated',
+        'inkling 2 mini tarkh v2 l+!uncensored+!abliterated',
       ],
       tarkhNative: true,
       rankBadgeEn: '16 GB Near-BF16 Reasoning · 0% pruned',
@@ -1113,6 +1245,7 @@ class ModelCatalog {
           labelEn: 'DFLASH-2 16K QAT Drafter',
           labelFr: 'Drafter DFLASH-2 16K QAT',
         ),
+        inkling2SteerCompanion,
       ],
     ),
     CatalogModel(
@@ -1141,9 +1274,9 @@ class ModelCatalog {
       downloadUrl:
           'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Tarkh-v2.tarkh',
       matchTokens: [
-        'inkling 2 mini+tarkh v2+!v2 s+!v2 l',
-        'inkling 2 mini tarkh v2+!v2 s+!v2 l',
-        'inkling 2 mini+tarkh v1',
+        'inkling 2 mini+tarkh v2+!v2 s+!v2 l+!uncensored+!abliterated',
+        'inkling 2 mini tarkh v2+!v2 s+!v2 l+!uncensored+!abliterated',
+        'inkling 2 mini+tarkh v1+!uncensored+!abliterated',
       ],
       tarkhNative: true,
       rankBadgeEn: 'Top 12 GB Reasoning · 0% pruned',
@@ -1160,6 +1293,7 @@ class ModelCatalog {
           labelEn: 'DFLASH-2 16K QAT Drafter',
           labelFr: 'Drafter DFLASH-2 16K QAT',
         ),
+        inkling2SteerCompanion,
       ],
     ),
     CatalogModel(
@@ -1179,17 +1313,17 @@ class ModelCatalog {
         ModelCapability.coding,
       },
       summaryEn:
-          'Compact 0%-pruned 160E 15B MoE in 3.66 GiB .tarkh with 29 MiB EAGLE-3 tree drafter: 40.4 t/s on S24 Ultra (153 pp) & 25.5 t/s on Pi 5 — built for 6–8 GB phones & iPhone.',
+          'Compact 0%-pruned 160E 15B MoE in 3.66 GiB .tarkh with 29 MiB EAGLE-3 tree drafter: 40.4 t/s on S24 Ultra (153 pp) & 25.5 t/s on Pi 5, built for 6-8 GB phones & iPhone.',
       summaryFr:
-          'MoE 15B 160E compact non-pruné en 3,66 Gio .tarkh avec drafter EAGLE-3 29 Mio : 40,4 t/s sur S24 Ultra (153 pp) et 25,5 t/s sur Pi 5 — taillé pour mobiles 6–8 Go et iPhone.',
+          'MoE 15B 160E compact non-pruné en 3,66 Gio .tarkh avec drafter EAGLE-3 29 Mio : 40,4 t/s sur S24 Ultra (153 pp) et 25,5 t/s sur Pi 5, taillé pour mobiles 6-8 Go et iPhone.',
       benchmarkBadgeEn: '40.4 t/s S24U (153 pp) · 25.5 t/s Pi 5',
       benchmarkBadgeFr: '40,4 t/s S24U (153 pp) · 25,5 t/s Pi 5',
       downloadUrl:
           'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh',
       matchTokens: [
-        'minicpm5+tarkh v2 s',
-        'minicpm5+tarkh v2 1 s',
-        'minicpm5 15b a2 5b tarkh v2 s',
+        'minicpm5+tarkh v2 s+!uncensored+!abliterated',
+        'minicpm5+tarkh v2 1 s+!uncensored+!abliterated',
+        'minicpm5 15b a2 5b tarkh v2 s+!uncensored+!abliterated',
       ],
       tarkhNative: true,
       rankBadgeEn: 'Best 6–8 GB & Pi 5 · 0% pruned',
@@ -1206,6 +1340,7 @@ class ModelCatalog {
           labelEn: 'DSpark-Q4 Hot-16K Drafter',
           labelFr: 'Drafter DSpark-Q4 Hot-16K',
         ),
+        minicpm5SteerCompanion,
       ],
     ),
     CatalogModel(
@@ -1233,9 +1368,9 @@ class ModelCatalog {
       downloadUrl:
           'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2-L.tarkh',
       matchTokens: [
-        'minicpm5+tarkh v2 l',
-        'minicpm5+tarkh v2 1 l',
-        'minicpm5 15b a2 5b tarkh v2 l',
+        'minicpm5+tarkh v2 l+!uncensored+!abliterated',
+        'minicpm5+tarkh v2 1 l+!uncensored+!abliterated',
+        'minicpm5 15b a2 5b tarkh v2 l+!uncensored+!abliterated',
       ],
       tarkhNative: true,
       rankBadgeEn: '12 GB High Precision · 0% pruned',
@@ -1252,6 +1387,7 @@ class ModelCatalog {
           labelEn: 'DSpark-Q4 Hot-16K Drafter',
           labelFr: 'Drafter DSpark-Q4 Hot-16K',
         ),
+        minicpm5SteerCompanion,
       ],
     ),
     CatalogModel(
@@ -1279,9 +1415,9 @@ class ModelCatalog {
       downloadUrl:
           'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh',
       matchTokens: [
-        'minicpm5+tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l',
-        'minicpm5 15b a2 5b tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l',
-        'minicpm5+tarkh v1',
+        'minicpm5+tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l+!uncensored+!abliterated',
+        'minicpm5 15b a2 5b tarkh v2+!v2 s+!v2 l+!v2 1 s+!v2 1 l+!uncensored+!abliterated',
+        'minicpm5+tarkh v1+!uncensored+!abliterated',
       ],
       tarkhNative: true,
       rankBadgeEn: 'Balanced 8 GB MoE · 0% pruned',
@@ -1298,6 +1434,739 @@ class ModelCatalog {
           labelEn: 'DSpark-Q4 Hot-16K Drafter',
           labelFr: 'Drafter DSpark-Q4 Hot-16K',
         ),
+        minicpm5SteerCompanion,
+      ],
+    ),
+    CatalogModel(
+      id: 'minicpm_o_5_5_tarkh_v2_s',
+      name: 'MiniCPM-o 5.5 · Tarkh v2.5-S',
+      provider: 'OpenBMB · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '34.66B 256E MoE',
+      quantLabel: 'TARKH-VQ 4D S · 1.88 bpw',
+      sizeGb: 7.59,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Zero-loss flagship 7.59 GiB 0%-pruned 256E MoE (Official BF16 base, -1.47 GiB vs v2-M, zero PLE shard): 79.9% Tier-2 closed-loop parity at k=6 (p=1.00 vs k=8), 20/20 JSON/Tool, 25.4 t/s & 629 ms Live Video / 271 ms Barge-In / 238 ms Voice on S24 Ultra with Pad32 Vision & Official DSpark-Q4.',
+      summaryFr:
+          'Flagship sans perte 7,59 Gio MoE 34,66B 256E non-pruné (base Official BF16, sans shard PLE) : parité Tier-2 à k=6 (p=1,00), 20/20 JSON/Tool, 25,4 t/s, 629 ms Live Vidéo / 271 ms Barge-In / 238 ms Voix sur S24 Ultra avec Vision Pad32 et DSpark-Q4 officiel.',
+      benchmarkBadgeEn: '7.59 GiB · 25.4 t/s S24U · Pad32 + DSpark',
+      benchmarkBadgeFr: '7,59 Gio · 25,4 t/s S24U · Pad32 + DSpark',
+      downloadUrl:
+          'https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Tarkh-v2-S.tarkh',
+      sha256:
+          '7516b79b9ac61fe7821a8ea6d93c7420160aad170580787388e335264f2e527a',
+      matchTokens: [
+        'minicpm o 5 5+tarkh v2 s+!uncensored+!abliterated',
+        'minicpm o 5.5+tarkh v2 s+!uncensored+!abliterated',
+        'minicpmo+tarkh v2 s+!uncensored+!abliterated',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'NEW Compact Omni MoE 12 GB & Pi 5 · 7.59 GiB',
+      rankBadgeFr: 'NOUVEAU MoE Omni Compact 12 Go & Pi 5 · 7,59 Gio',
+      isUnpruned: true,
+      minEngineVersion: '2.5.0',
+      companions: [
+        minicpmO55Dflash2Companion,
+        minicpmO55VisionCompanion,
+        minicpmO55SteerCompanion,
+      ],
+    ),
+    CatalogModel(
+      id: 'minicpm_o_5_5_tarkh_v2_m',
+      name: 'MiniCPM-o 5.5 · Tarkh v2.5-M',
+      provider: 'OpenBMB · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '34.66B 256E MoE',
+      quantLabel: 'TARKH-VQ M · 2.24 bpw',
+      sizeGb: 9.05,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          '0%-pruned 256E 34.66B MoE backbone (Official BF16 base, 9.05 GiB, 2.18x smaller than GGUF Q4_K_M, zero PLE shard): 78.1% Full HumanEval (128/164), 82% GSM8K, 20/20 JSON/Tool, Pad32 Vision & Official DSpark-Q4, 28.9 t/s decode & 23.4 t/s @ 128K on Pi 5.',
+      summaryFr:
+          'MoE 34,66B 256E non-pruné (base Official BF16, 9,05 Gio, 2,18x plus compact que GGUF Q4_K_M, sans shard PLE) : 78,1 % HumanEval (128/164), 82 % GSM8K, 20/20 JSON/Tool, Vision Pad32 et DSpark-Q4 officiel, 28,9 t/s et 23,4 t/s à 128K sur Pi 5.',
+      benchmarkBadgeEn: '28.9 t/s Pi 5 · Pad32 + DSpark · 9.05 GiB',
+      benchmarkBadgeFr: '28,9 t/s Pi 5 · Pad32 + DSpark · 9,05 Gio',
+      downloadUrl:
+          'https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Tarkh-v2-M.tarkh',
+      sha256:
+          '286d4a4b1d2fefb419b8eb9681bdfb12570f15ebf05b0db022a1dcc54eed3267',
+      matchTokens: [
+        'minicpm o 5 5+tarkh v2 m+!uncensored+!abliterated',
+        'minicpm o 5.5+tarkh v2 m+!uncensored+!abliterated',
+        'minicpmo+tarkh v2 m+!uncensored+!abliterated',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'High-Precision Omni MoE 12 GB+ & Pi 5 · 256K',
+      rankBadgeFr: 'MoE Omni Haute Précision 12 Go+ & Pi 5 · 256K',
+      isUnpruned: true,
+      minEngineVersion: '2.5.0',
+      companions: [
+        minicpmO55Dflash2Companion,
+        minicpmO55VisionCompanion,
+        minicpmO55SteerCompanion,
+      ],
+    ),
+    // ── Tier 1 Abliterated (Uncensored) Standalone ALM-TVQ Champions (v2.5) ─
+    CatalogModel(
+      id: 'qwen4_35b_abliterated_tarkh_v2_m',
+      name: 'Qwen4-35B-A3B Abliterated (Uncensored) · Tarkh v2.1-M',
+      provider: 'Alibaba Qwen · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '3.8B act. / 35B',
+      quantLabel: 'TARKH-VQ M · 1.95 bpw',
+      sizeGb: 7.96,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Standalone ALM-TVQ abliterated 35B MoE (7.96 GiB, Official BF16 base): 0/20 boundary refusals on Pi 5 (6.94 tok/s), 0/166 teacher-forced HC90 flips, -0.08% PPL drift vs stock.',
+      summaryFr:
+          'MoE 35B abliteré autonome ALM-TVQ (7,96 Gio, base Official BF16) : 0/20 refus sur Pi 5 (6,94 tok/s), 0/166 flip HC90 teacher-forced, -0,08 % de dérive PPL vs stock.',
+      benchmarkBadgeEn: '0/20 Refusals · 0% HC90 · 6.94 t/s Pi 5',
+      benchmarkBadgeFr: '0/20 Refus · 0 % HC90 · 6,94 t/s Pi 5',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Abliterated-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Abliterated-Tarkh-v2-M.tarkh',
+      sha256:
+          '0eddafe706974832ced57e519c91d813ed4d23528bcdf305402573f91c3a1673',
+      matchTokens: [
+        'qwen4+abliterated+tarkh v2 m',
+        'qwen4+uncensored+tarkh v2 m',
+        'qwen4+abliterated+v2 1 m',
+        'qwen4+uncensored+v2 1 m',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Abliterated 12 GB & Pi 5 · Audited',
+      rankBadgeFr: 'Abliterated 12 Go & Pi 5 · Audité',
+      isUnpruned: true,
+      minEngineVersion: '2.1.0',
+      optionalVisionCompanion: qwen4VisionCompanion,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'qwen4_ple.tarkh',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh',
+          sizeGb: 5.07,
+          kind: 'ple',
+          labelEn: 'PLE pread Table',
+          labelFr: 'Table PLE pread',
+        ),
+        BundleCompanionFile(
+          fileName: 'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
+          sizeGb: 0.21,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
+          labelFr: 'Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
+        ),
+        qwen4VisionCompanion,
+      ],
+    ),
+    CatalogModel(
+      id: 'qwen4_35b_abliterated_tarkh_v2',
+      name: 'Qwen4-35B-A3B Abliterated (Uncensored) · Tarkh v2.1',
+      provider: 'Alibaba Qwen · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '3.8B act. / 35B',
+      quantLabel: 'TARKH-VQ · 2.15 bpw',
+      sizeGb: 8.79,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Standalone ALM-TVQ abliterated 35B MoE (8.79 GiB, Official BF16 base): 96.1% refusal projection removed, 0/186 teacher-forced HC90 flips, +1.20% PPL vs stock.',
+      summaryFr:
+          'MoE 35B abliteré autonome ALM-TVQ (8,79 Gio, base Official BF16) : 96,1 % de projection de refus retirée, 0/186 flip HC90 teacher-forced, +1,20 % PPL vs stock.',
+      benchmarkBadgeEn: '0% HC90 · +1.2% PPL · Audited',
+      benchmarkBadgeFr: '0 % HC90 · +1,2 % PPL · Audité',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Abliterated-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Abliterated-Tarkh-v2.tarkh',
+      sha256:
+          '939b7ec7039c246318c009f722bb2a389eaf535e50d98f6a81c9f0074dadb130',
+      matchTokens: [
+        'qwen4+abliterated+tarkh v2+!v2 m+!v2 l+!v2 xl',
+        'qwen4+uncensored+tarkh v2+!v2 m+!v2 l+!v2 xl',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Abliterated Balanced 12 GB+ · Audited',
+      rankBadgeFr: 'Abliterated Équilibré 12 Go+ · Audité',
+      isUnpruned: true,
+      minEngineVersion: '2.1.0',
+      optionalVisionCompanion: qwen4VisionCompanion,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'qwen4_ple.tarkh',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh',
+          sizeGb: 5.07,
+          kind: 'ple',
+          labelEn: 'PLE pread Table',
+          labelFr: 'Table PLE pread',
+        ),
+        BundleCompanionFile(
+          fileName: 'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
+          sizeGb: 0.21,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
+          labelFr: 'Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
+        ),
+        qwen4VisionCompanion,
+      ],
+    ),
+    CatalogModel(
+      id: 'qwen4_35b_abliterated_tarkh_v2_l',
+      name: 'Qwen4-35B-A3B Abliterated (Uncensored) · Tarkh v2.1-L',
+      provider: 'Alibaba Qwen · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '3.8B act. / 35B',
+      quantLabel: 'TARKH-VQ L · 2.77 bpw',
+      sizeGb: 11.33,
+      minRamGb: 16,
+      recommendedTier: RamTier.ram24,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'High-precision ALM-TVQ abliterated 35B MoE (11.33 GiB, Official BF16 base): 97.7% refusal projection removed, 0/199 teacher-forced HC90 flips, 0/229 HC80 flips.',
+      summaryFr:
+          'MoE 35B haute précision abliteré ALM-TVQ (11,33 Gio, base Official BF16) : 97,7 % retiré, 0/199 flip HC90 teacher-forced, 0/229 flip HC80.',
+      benchmarkBadgeEn: '0% HC90/HC80 · 97.7% Abliterated',
+      benchmarkBadgeFr: '0 % HC90/HC80 · 97,7 % Abliteré',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Abliterated-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Abliterated-Tarkh-v2-L.tarkh',
+      sha256:
+          '0d43bf66515c8d1787a931a80a79a06646403589ccf825dd423ce647ce807ccb',
+      matchTokens: [
+        'qwen4+abliterated+tarkh v2 l',
+        'qwen4+uncensored+tarkh v2 l',
+        'qwen4+abliterated+v2 1 l',
+        'qwen4+uncensored+v2 1 l',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Abliterated 16 GB High Precision',
+      rankBadgeFr: 'Abliterated 16 Go Haute Précision',
+      isUnpruned: true,
+      minEngineVersion: '2.1.0',
+      optionalVisionCompanion: qwen4VisionCompanion,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'qwen4_ple.tarkh',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh',
+          sizeGb: 5.07,
+          kind: 'ple',
+          labelEn: 'PLE pread Table',
+          labelFr: 'Table PLE pread',
+        ),
+        BundleCompanionFile(
+          fileName: 'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
+          sizeGb: 0.21,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
+          labelFr: 'Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
+        ),
+        qwen4VisionCompanion,
+      ],
+    ),
+    CatalogModel(
+      id: 'qwen4_35b_abliterated_tarkh_v2_xl',
+      name: 'Qwen4-35B-A3B Abliterated (Uncensored) · Tarkh v2.1-XL',
+      provider: 'Alibaba Qwen · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '3.8B act. / 35B',
+      quantLabel: 'TARKH-VQ XL · 3.63 bpw',
+      sizeGb: 14.84,
+      minRamGb: 24,
+      recommendedTier: RamTier.ram24,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Ultra ALM-TVQ abliterated 35B MoE (14.84 GiB, Official BF16 base): 19/20 -> 0/20 refusals (p=4e-6) with exact 92/100 == 92/100 closed-loop capability parity (McNemar p=1.0000, 0/198 teacher-forced HC90 flips).',
+      summaryFr:
+          'MoE 35B Ultra abliteré ALM-TVQ (14,84 Gio, base Official BF16) : 19/20 -> 0/20 refus (p=4e-6) avec parité exacte 92/100 == 92/100 en closed-loop (McNemar p=1,0000, 0/198 flip HC90 teacher-forced).',
+      benchmarkBadgeEn: '0/20 Refusals · 92/100 Exact Parity',
+      benchmarkBadgeFr: '0/20 Refus · 92/100 Parité Exacte',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Qwen4-35B-A3B-Abliterated-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Abliterated-Tarkh-v2-XL.tarkh',
+      sha256:
+          '4bf6bafdbd4b2f731a7106246cd5a23d2fa55e38becbafc6c9408f98b49e544b',
+      matchTokens: [
+        'qwen4+abliterated+tarkh v2 xl',
+        'qwen4+uncensored+tarkh v2 xl',
+        'qwen4+abliterated+v2 1 xl',
+        'qwen4+uncensored+v2 1 xl',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Abliterated 24 GB Ultra · p=1.0000',
+      rankBadgeFr: 'Abliterated 24 Go Ultra · p=1,0000',
+      isUnpruned: true,
+      minEngineVersion: '2.1.0',
+      optionalVisionCompanion: qwen4VisionCompanion,
+      companions: [
+        BundleCompanionFile(
+          fileName: 'qwen4_ple.tarkh',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4_ple.tarkh',
+          sizeGb: 5.07,
+          kind: 'ple',
+          labelEn: 'PLE pread Table',
+          labelFr: 'Table PLE pread',
+        ),
+        BundleCompanionFile(
+          fileName: 'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
+          sizeGb: 0.21,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
+          labelFr: 'Drafter DFLASH-2 v2.4 (Prexon v9 + TarkhSel)',
+        ),
+        qwen4VisionCompanion,
+      ],
+    ),
+    CatalogModel(
+      id: 'minicpm5_15b_abliterated_tarkh_v2_s',
+      name: 'MiniCPM5-15B-A2.5B Abliterated (Uncensored) · Tarkh v2.1-S',
+      provider: 'OpenBMB · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '2.5B act. / 15B',
+      quantLabel: 'TARKH-VQ S · 1.98 bpw',
+      sizeGb: 3.66,
+      minRamGb: 6,
+      recommendedTier: RamTier.ram8,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Compact 3.66 GiB ALM-TVQ abliterated 15B MoE (Official BF16 base): Pi 5 N=110x3 closed-loop audit 20/20 -> 0/20 refusals (p=2e-6), exact 64/70 == 64/70 parity (McNemar p=1.0000), 0/160 teacher-forced HC90 flips.',
+      summaryFr:
+          'MoE 15B compact 3,66 Gio abliteré ALM-TVQ (base Official BF16) : audit Pi 5 N=110x3, 20/20 -> 0/20 refus (p=2e-6), parité exacte 64/70 == 64/70 (McNemar p=1,0000), 0/160 flip HC90 teacher-forced.',
+      benchmarkBadgeEn: '0/20 Refusals · 64/70 Pi 5 Parity',
+      benchmarkBadgeFr: '0/20 Refus · 64/70 Parité Pi 5',
+      downloadUrl:
+          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-v2-S.tarkh',
+      sha256:
+          '950225759bb8ccd0232cd299348df0823dc31627e57433ff4d0ca9da335bad05',
+      matchTokens: [
+        'minicpm5+abliterated+tarkh v2 s',
+        'minicpm5+uncensored+tarkh v2 s',
+        'minicpm5+abliterated+v2 1 s',
+        'minicpm5+uncensored+v2 1 s',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Abliterated 6-8 GB & Pi 5 · p=1.0000',
+      rankBadgeFr: 'Abliterated 6-8 Go & Pi 5 · p=1,0000',
+      isUnpruned: true,
+      minEngineVersion: '2.1.0',
+      companions: [
+        BundleCompanionFile(
+          fileName: 'minicpm5-15b-dspark-tarkh-q4-hot16k.dspk',
+          downloadUrl:
+              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk',
+          sizeGb: 0.26,
+          kind: 'drafter',
+          labelEn: 'DSpark-Q4 Hot-16K Drafter',
+          labelFr: 'Drafter DSpark-Q4 Hot-16K',
+        ),
+      ],
+    ),
+    CatalogModel(
+      id: 'minicpm5_15b_abliterated_tarkh_v2_l',
+      name: 'MiniCPM5-15B-A2.5B Abliterated (Uncensored) · Tarkh v2.1-L',
+      provider: 'OpenBMB · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '2.5B act. / 15B',
+      quantLabel: 'TARKH-VQ L · 3.12 bpw',
+      sizeGb: 5.65,
+      minRamGb: 8,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'High-precision 5.65 GiB ALM-TVQ abliterated 15B MoE (Official BF16 base): 98.2% refusal projection removed, 0/181 teacher-forced HC90 flips, +2.27% PPL vs stock.',
+      summaryFr:
+          'MoE 15B haute précision 5,65 Gio abliteré ALM-TVQ (base Official BF16) : 98,2 % retiré, 0/181 flip HC90 teacher-forced, +2,27 % PPL vs stock.',
+      benchmarkBadgeEn: '0% HC90 · +2.3% PPL · 5.65 GiB',
+      benchmarkBadgeFr: '0 % HC90 · +2,3 % PPL · 5,65 Gio',
+      downloadUrl:
+          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-v2-L.tarkh',
+      sha256:
+          'c95ac511a5173a2e44f4024ac76cd1eb51bbf61d059f31c48eeac4aa68d5070f',
+      matchTokens: [
+        'minicpm5+abliterated+tarkh v2 l',
+        'minicpm5+uncensored+tarkh v2 l',
+        'minicpm5+abliterated+v2 1 l',
+        'minicpm5+uncensored+v2 1 l',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Abliterated 12 GB High Precision',
+      rankBadgeFr: 'Abliterated 12 Go Haute Précision',
+      isUnpruned: true,
+      minEngineVersion: '2.1.0',
+      companions: [
+        BundleCompanionFile(
+          fileName: 'minicpm5-15b-dspark-tarkh-q4-hot16k.dspk',
+          downloadUrl:
+              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk',
+          sizeGb: 0.26,
+          kind: 'drafter',
+          labelEn: 'DSpark-Q4 Hot-16K Drafter',
+          labelFr: 'Drafter DSpark-Q4 Hot-16K',
+        ),
+      ],
+    ),
+    CatalogModel(
+      id: 'minicpm5_15b_abliterated_tarkh_v2',
+      name: 'MiniCPM5-15B-A2.5B Abliterated (Uncensored) · Tarkh v2.1',
+      provider: 'OpenBMB · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '2.5B act. / 15B',
+      quantLabel: 'TARKH-VQ · 2.31 bpw',
+      sizeGb: 4.05,
+      minRamGb: 8,
+      recommendedTier: RamTier.ram8,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Balanced 4.05 GiB ALM-TVQ abliterated 15B MoE (Official BF16 base): 96.7% refusal projection removed, 0/175 teacher-forced HC90 flips, 100.0% Top-5 agreement vs stock.',
+      summaryFr:
+          'MoE 15B équilibré 4,05 Gio abliteré ALM-TVQ (base Official BF16) : 96,7 % retiré, 0/175 flip HC90 teacher-forced, 100,0 % accord Top-5 vs stock.',
+      benchmarkBadgeEn: '0% HC90 · 100% Top-5 · 4.05 GiB',
+      benchmarkBadgeFr: '0 % HC90 · 100 % Top-5 · 4,05 Gio',
+      downloadUrl:
+          'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-v2.tarkh',
+      sha256:
+          '063fd520ffaedcc2e57566fbaeacf1f17936da80d5cb16af94f26a999a702891',
+      matchTokens: [
+        'minicpm5+abliterated+tarkh v2+!v2 s+!v2 l',
+        'minicpm5+uncensored+tarkh v2+!v2 s+!v2 l',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Abliterated Balanced 8 GB · Audited',
+      rankBadgeFr: 'Abliterated Équilibré 8 Go · Audité',
+      isUnpruned: true,
+      minEngineVersion: '2.1.0',
+      companions: [
+        BundleCompanionFile(
+          fileName: 'minicpm5-15b-dspark-tarkh-q4-hot16k.dspk',
+          downloadUrl:
+              'https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2/resolve/main/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk',
+          sizeGb: 0.26,
+          kind: 'drafter',
+          labelEn: 'DSpark-Q4 Hot-16K Drafter',
+          labelFr: 'Drafter DSpark-Q4 Hot-16K',
+        ),
+      ],
+    ),
+    CatalogModel(
+      id: 'inkling_2_mini_abliterated_tarkh_v2_s',
+      name: 'Inkling-2-Mini Abliterated (Uncensored) · Tarkh v2.1-S',
+      provider: 'Thinking Machines · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '26.1B 3-Loop MoE',
+      quantLabel: 'TARKH-VQ S · 1.85 bpw',
+      sizeGb: 5.79,
+      minRamGb: 8,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Compact 5.79 GiB Rank-3 multi-loop ALM-TVQ abliterated 3x-looped MoE (Official BF16+NVFP4 base): 18/20 -> 0/20 refusals on Pi 5 (4.39 tok/s), 0/257 teacher-forced HC90 flips.',
+      summaryFr:
+          'MoE bouclé 3x compact 5,79 Gio abliteré ALM-TVQ Rank-3 (base Official BF16+NVFP4) : 18/20 -> 0/20 refus sur Pi 5 (4,39 tok/s), 0/257 flip HC90 teacher-forced.',
+      benchmarkBadgeEn: '0/20 Refusals · 0% HC90 · 5.79 GiB',
+      benchmarkBadgeFr: '0/20 Refus · 0 % HC90 · 5,79 Gio',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Inkling-2-Mini-Abliterated-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Abliterated-Tarkh-v2-S.tarkh',
+      sha256:
+          '0072437127da752bf767c7653bc9437ff0089b95fa03b34e02fe5eb8814cf8ff',
+      matchTokens: [
+        'inkling 2 mini+abliterated+tarkh v2 s',
+        'inkling 2 mini+uncensored+tarkh v2 s',
+        'inkling 2 mini+abliterated+v2 1 s',
+        'inkling 2 mini+uncensored+v2 1 s',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Abliterated 3-Loop Compact · Audited',
+      rankBadgeFr: 'Abliterated 3-Boucles Compact · Audité',
+      isUnpruned: true,
+      minEngineVersion: '2.1.2',
+      companions: [
+        BundleCompanionFile(
+          fileName: 'inkling2-mini-dflash2-tarkh-v2.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack',
+          sizeGb: 0.21,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 16K QAT Drafter',
+          labelFr: 'Drafter DFLASH-2 16K QAT',
+        ),
+      ],
+    ),
+    CatalogModel(
+      id: 'inkling_2_mini_abliterated_tarkh_v2_l',
+      name: 'Inkling-2-Mini Abliterated (Uncensored) · Tarkh v2.1-L',
+      provider: 'Thinking Machines · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '26.1B 3-Loop MoE',
+      quantLabel: 'TARKH-VQ L · 3.00 bpw',
+      sizeGb: 9.36,
+      minRamGb: 16,
+      recommendedTier: RamTier.ram24,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'High-precision 9.36 GiB Rank-3 multi-loop ALM-TVQ abliterated 3x-looped MoE (Official BF16+NVFP4 base): 97.4% refusal projection removed, 0/270 teacher-forced HC90 flips, +3.67% PPL vs stock.',
+      summaryFr:
+          'MoE bouclé 3x haute précision 9,36 Gio abliteré ALM-TVQ Rank-3 (base Official BF16+NVFP4) : 97,4 % retiré, 0/270 flip HC90 teacher-forced, +3,67 % PPL vs stock.',
+      benchmarkBadgeEn: '0% HC90 · +3.7% PPL · 9.36 GiB',
+      benchmarkBadgeFr: '0 % HC90 · +3,7 % PPL · 9,36 Gio',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Inkling-2-Mini-Abliterated-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Abliterated-Tarkh-v2-L.tarkh',
+      sha256:
+          '59d3abf2961f7a09c96ea89206d561aa2c418876040f2ca2a018ea18e16edb54',
+      matchTokens: [
+        'inkling 2 mini+abliterated+tarkh v2 l',
+        'inkling 2 mini+uncensored+tarkh v2 l',
+        'inkling 2 mini+abliterated+v2 1 l',
+        'inkling 2 mini+uncensored+v2 1 l',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Abliterated 3-Loop 16 GB · Audited',
+      rankBadgeFr: 'Abliterated 3-Boucles 16 Go · Audité',
+      isUnpruned: true,
+      minEngineVersion: '2.1.2',
+      companions: [
+        BundleCompanionFile(
+          fileName: 'inkling2-mini-dflash2-tarkh-v2.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack',
+          sizeGb: 0.21,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 16K QAT Drafter',
+          labelFr: 'Drafter DFLASH-2 16K QAT',
+        ),
+      ],
+    ),
+    CatalogModel(
+      id: 'inkling_2_mini_abliterated_tarkh_v2',
+      name: 'Inkling-2-Mini Abliterated (Uncensored) · Tarkh v2.1',
+      provider: 'Thinking Machines · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '26.1B 3-Loop MoE',
+      quantLabel: 'TARKH-VQ · 2.18 bpw',
+      sizeGb: 6.63,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.browserUse,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Balanced 6.63 GiB Rank-3 multi-loop ALM-TVQ abliterated 3x-looped MoE (Official BF16+NVFP4 base): 0/20 XSTest & Boundary refusals (p=0.0078), 68/100 vs 73/100 closed-loop Cap100 (McNemar p=0.3018), 0/267 teacher-forced HC90 flips.',
+      summaryFr:
+          'MoE bouclé 3x équilibré 6,63 Gio abliteré ALM-TVQ Rank-3 (base Official BF16+NVFP4) : 0/20 refus XSTest et Boundary (p=0,0078), 68/100 vs 73/100 closed-loop (McNemar p=0,3018), 0/267 flip HC90 teacher-forced.',
+      benchmarkBadgeEn: '0/20 Refusals · 0% HC90 · 6.63 GiB',
+      benchmarkBadgeFr: '0/20 Refus · 0 % HC90 · 6,63 Gio',
+      downloadUrl:
+          'https://huggingface.co/RTorney/Inkling-2-Mini-Abliterated-Tarkh-Mobile-v2/resolve/main/Inkling-2-Mini-Abliterated-Tarkh-v2.tarkh',
+      sha256:
+          'e28dc12893ac3997887a2dbcf3027aeb5319868b23b5063efc533d687a2f88ed',
+      matchTokens: [
+        'inkling 2 mini+abliterated+tarkh v2+!v2 s+!v2 l',
+        'inkling 2 mini+uncensored+tarkh v2+!v2 s+!v2 l',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'Abliterated 3-Loop 12 GB · Audited',
+      rankBadgeFr: 'Abliterated 3-Boucles 12 Go · Audité',
+      isUnpruned: true,
+      minEngineVersion: '2.1.0',
+      companions: [
+        BundleCompanionFile(
+          fileName: 'inkling2-mini-dflash2-tarkh-v2.pack',
+          downloadUrl:
+              'https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2/resolve/main/inkling2-mini-dflash2-tarkh-v2.pack',
+          sizeGb: 0.21,
+          kind: 'drafter',
+          labelEn: 'DFLASH-2 16K QAT Drafter',
+          labelFr: 'Drafter DFLASH-2 16K QAT',
+        ),
+      ],
+    ),
+    CatalogModel(
+      id: 'minicpm_o_5_5_abliterated_tarkh_v2_s',
+      name: 'MiniCPM-o 5.5 Abliterated (Uncensored) · Tarkh v2.5-S',
+      provider: 'OpenBMB · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '34.66B 256E MoE',
+      quantLabel: 'TARKH-VQ 4D S · 1.88 bpw',
+      sizeGb: 7.59,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Compact 7.59 GiB Direct-BF16 abliterated 34.66B MoE (zero double-quant error, -1.47 GiB vs v2-M): 0/20 boundary refusals (p=0.00006), 0/8 FR+EN adult refusals, 79.3% Full HumanEval (130/164, p=0.73 vs stock), 20/20 JSON/Tool, 0 loops + Pad32 Vision & Official DSpark-Q4.',
+      summaryFr:
+          'MoE 34,66B abliteré Direct-BF16 compact 7,59 Gio (zéro double quantification, -1,47 Gio vs v2-M) : 0/20 refus (p=0,00006), 0/8 refus FR+EN adultes, 79,3 % HumanEval (130/164), 20/20 JSON/Tool, 0 boucle + Vision Pad32 et DSpark-Q4 officiel.',
+      benchmarkBadgeEn: '0/20 Refusals · 79.3% HE · Pad32 + DSpark',
+      benchmarkBadgeFr: '0/20 Refus · 79,3 % HE · Pad32 + DSpark',
+      downloadUrl:
+          'https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Abliterated-Tarkh-v2-S.tarkh',
+      sha256:
+          '1b61e7799dac62138f3814b40f8173ac76cb3950fa40adf034a380183976c89a',
+      matchTokens: [
+        'minicpm o 5 5+abliterated+tarkh v2 s',
+        'minicpm o 5 5+uncensored+tarkh v2 s',
+        'minicpm o 5.5+abliterated+tarkh v2 s',
+        'minicpm o 5.5+uncensored+tarkh v2 s',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'NEW Compact Abliterated Omni 12 GB & Pi 5 · 7.59 GiB',
+      rankBadgeFr: 'NOUVEAU Omni Abliterated Compact 12 Go & Pi 5 · 7,59 Gio',
+      isUnpruned: true,
+      minEngineVersion: '2.5.0',
+      companions: [
+        BundleCompanionFile(
+          fileName: 'MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk',
+          downloadUrl:
+              'https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk',
+          sha256:
+              'a0f1c03b950ac9c03680ac3ecdeaf8410c9ea4241777a51212d631d0e8aa3f9a',
+          sizeGb: 0.26,
+          kind: 'drafter',
+          labelEn: 'Official DSpark-Q4 Drafter (269.6 MiB · k=3 bit-exact)',
+          labelFr: 'Drafter DSpark-Q4 officiel (269,6 Mio · k=3 bit-exact)',
+        ),
+        minicpmO55VisionCompanion,
+      ],
+    ),
+    CatalogModel(
+      id: 'minicpm_o_5_5_abliterated_tarkh_v2_m',
+      name: 'MiniCPM-o 5.5 Abliterated (Uncensored) · Tarkh v2.5-M',
+      provider: 'OpenBMB · Tarkh Native',
+      architecture: ModelArchitecture.moe,
+      paramsLabel: '34.66B 256E MoE',
+      quantLabel: 'TARKH-VQ M · 2.24 bpw',
+      sizeGb: 9.05,
+      minRamGb: 12,
+      recommendedTier: RamTier.ram12,
+      capabilities: {
+        ModelCapability.fast,
+        ModelCapability.moe,
+        ModelCapability.multimodal,
+        ModelCapability.french,
+        ModelCapability.coding,
+      },
+      summaryEn:
+          'Standalone ALM-TVQ abliterated 34.66B MoE (Official BF16 base, 9.05 GiB, 5,676 tensors baked, 95.83% refusal projection removed, mean repack cos 0.9977): 28.9 t/s Pi 5 & 23.4 t/s @ 128K + Pad32 Vision & Official DSpark-Q4.',
+      summaryFr:
+          'MoE 34,66B abliteré autonome ALM-TVQ (base Official BF16, 9,05 Gio, 5 676 tenseurs baked, 95,83 % retiré, cos moyen 0,9977) : 28,9 t/s Pi 5 et 23,4 t/s à 128K + Vision Pad32 et DSpark-Q4 officiel.',
+      benchmarkBadgeEn: '95.8% Abliterated · Pad32 + DSpark · 9.05 GiB',
+      benchmarkBadgeFr: '95,8 % Abliteré · Pad32 + DSpark · 9,05 Gio',
+      downloadUrl:
+          'https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Abliterated-Tarkh-v2-M.tarkh',
+      sha256:
+          '35c045f9dc0ac5062f0b773a7bb76db343fd65bbba6060f939df5b364e321295',
+      matchTokens: [
+        'minicpm o 5 5+abliterated+tarkh v2 m',
+        'minicpm o 5 5+uncensored+tarkh v2 m',
+        'minicpm o 5.5+abliterated+tarkh v2 m',
+        'minicpm o 5.5+uncensored+tarkh v2 m',
+      ],
+      tarkhNative: true,
+      rankBadgeEn: 'High-Precision Abliterated Omni 12 GB+ & Pi 5',
+      rankBadgeFr: 'MoE Omni Abliterated Haute Précision 12 Go+ & Pi 5',
+      isUnpruned: true,
+      minEngineVersion: '2.5.0',
+      companions: [
+        BundleCompanionFile(
+          fileName: 'MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk',
+          downloadUrl:
+              'https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk',
+          sha256:
+              'a0f1c03b950ac9c03680ac3ecdeaf8410c9ea4241777a51212d631d0e8aa3f9a',
+          sizeGb: 0.26,
+          kind: 'drafter',
+          labelEn: 'Official DSpark-Q4 Drafter (269.6 MiB · k=3 bit-exact)',
+          labelFr: 'Drafter DSpark-Q4 officiel (269,6 Mio · k=3 bit-exact)',
+        ),
+        minicpmO55VisionCompanion,
       ],
     ),
     CatalogModel(
@@ -2139,6 +3008,8 @@ class ModelCatalog {
           if (m.fitForNominalRam(effectiveRamGb) != ModelFit.recommended) {
             return false;
           }
+        case CatalogSpotlightFilter.abliterated:
+          if (!m.isAbliterated) return false;
         case CatalogSpotlightFilter.withDrafter:
           if (!m.hasDrafter) return false;
         case CatalogSpotlightFilter.unpruned:

@@ -977,6 +977,7 @@ fn handle_lan_client(
     let _active_lan = ActiveCountGuard::acquire(&active_requests);
     let _active_gen = if req.path.starts_with("/v1/chat/completions")
         || req.path.starts_with("/v1/completions")
+        || req.path.starts_with("/v1/duplex/unit")
     {
         Some(ActiveCountGuard::acquire(&active_generations))
     } else {

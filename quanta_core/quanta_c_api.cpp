@@ -13,6 +13,7 @@
 #include "qwen4_eagle3.hpp"
 #include "qwen4_mtp.hpp"
 #include "qwen4exp.hpp"
+#include "tarkh_steer.hpp"
 #include "tarkh_telemetry.hpp"
 
 #if defined(__APPLE__)
@@ -418,10 +419,27 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     return;
                 }
                 const std::string mt = qc::telemetry_lower(raw_mt);
-                const bool is_qwen4    = (mt.find("qwen4") != std::string::npos);
+                const bool is_qwen4    = (mt.find("qwen4") != std::string::npos ||
+                                          mt.find("qwen3_5_moe") != std::string::npos ||
+                                          mt.find("minicpmo") != std::string::npos ||
+                                          mt.find("minicpm_o") != std::string::npos);
                 const bool is_minicpm5 = (mt.find("minicpm5") != std::string::npos);
                 const bool is_inkling2 = (mt.find("inkling2") != std::string::npos);
                 const bool is_nanbeige = (mt.find("nanbeige") != std::string::npos);
+
+                qc::TarkhSteerRuntime steer_rt;
+                auto attach_embedded_steer = [&](auto & target_eng, auto & target_srv, int hidden_size) {
+                    const std::string sp = qc::TarkhSteerRuntime::discover_sidecar(tarkh_path);
+                    if (sp.empty()) return;
+                    try {
+                        steer_rt.load(sp, hidden_size, /*verify_sha256=*/true);
+                        steer_rt.set_enabled(false);
+                        target_eng.set_steer(&steer_rt);
+                        target_srv.set_steer_runtime(&steer_rt);
+                    } catch (const std::exception & ex) {
+                        std::fprintf(stderr, "[tarkh-steer] WARNING: ignoring embedded sidecar %s: %s\n", sp.c_str(), ex.what());
+                    }
+                };
 
                 if (is_qwen4) {
                     const auto qprobe = qc::Qwen4ExpEngine::probe_tarkh_kv_metadata(tarkh_path);
@@ -467,17 +485,31 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     opts.max_ctx = safe_ctx;
                     opts.kv_ram_hot_tokens = safe_ctx;
                     opts.ple_file = ple_path;
-                    // Auto-enable O(1) TARKH-BinKV Q4xK1 sparse attention for long-context (>= 16K) mobile sessions.
+                    // Auto-enable native K4V4 + O(1) Adaptive TARKH-BinKV Q4xK1 on Qwen4 & MiniCPM-o 5.5
+                    // (matching Android EngineProcess.kt, Desktop tarkh_desktop, and Raspberry Pi 5).
+                    if (opts.kv_k8v4) {
+                        opts.kv_k4v4 = true;
+                    }
                     if (opts.max_ctx >= 16384 && cfg_kv_sparse_k >= 0) {
                         opts.kv_binkv_q4 = true;
                         opts.kv_binkv = true;
+                        opts.kv_binkv_adaptive = true;
                         if (opts.kv_sparse_k <= 0) opts.kv_sparse_k = 256;
                     }
                     opts.kv_mflash_disable = (mf_env == 0);
                     opts.kv_mflash = (mf_env != 0) &&
                         (mf_env == 1 || (mf_auto && opts.max_ctx >= 32768 && opts.kv_binkv_q4));
-                    // Tarkh v2.1: EMNLP 2026 Eq.4 exact norm preservation + 0-ULP exact_lm_head_batch (tau=0 default) + lossless verify (-1) + Zero-Opt-In auto Vulkan decode.
-                    opts.moe_eq4 = true;
+                    const bool is_o55_mt = (mt.find("minicpmo") != std::string::npos ||
+                                            mt.find("minicpm_o") != std::string::npos ||
+                                            mt.find("minicpm-o") != std::string::npos);
+                    // Tarkh v2.5 alignment (Android/iOS/Desktop/Pi5):
+                    // Qwen4 uses EMNLP Eq.4; MiniCPM-o 5.5 uses K=6 renorm (lower KL than K=8 vs Official BF16, -25% MoE BW).
+                    if (is_o55_mt) {
+                        opts.moe_eq4 = false;
+                        opts.moe_layer_k[0] = opts.moe_layer_k[1] = opts.moe_layer_k[2] = 6;
+                    } else {
+                        opts.moe_eq4 = true;
+                    }
                     opts.moe_spec_budget = (cfg_moe_spec_budget > 0) ? cfg_moe_spec_budget : -1;
                     opts.hot_head_tau = (raw_hot_head_tau > 0.0f) ? raw_hot_head_tau : 0.0f;
                     opts.vk_decode_auto = (opts.compute_mode != "cpu") && !qc::env_tarkh_no_vk();
@@ -496,11 +528,14 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
 
                     qc::Qwen4Eagle3Drafter e3;
                     qc::Qwen4Dflash2Drafter df2;
+                    qc::MiniCpm5DsparkDrafter q4_dspark;
                     qc::GgufFile mtp_aux;
                     qc::Qwen4MtpDrafter mtp;
                     if (!draft_path.empty() && spec_k > 0) {
                         auto emb_fn = [&eng](int32_t tid, float * dst) { eng.read_tok_embd(tid, dst); };
-                        if (has_file_magic(draft_path, "QE3Q4001", 8)) {
+                        if (has_file_magic(draft_path, "DSPK0001", 8)) {
+                            q4_dspark.load(draft_path, eng, pool, /*use_q4=*/true);
+                        } else if (has_file_magic(draft_path, "QE3Q4001", 8)) {
                             if (e3.load(draft_path, eng.tok_embd_tensor(), eng.output_tensor(), pool, eng.max_ctx(), emb_fn)) {
                                 eng.set_df2_taps(e3.tap_layers(), /*block_input=*/false);
                                 if (opts.hot_head_tau > 0.0f && hot_head_path.empty() && !eng.vk_decode_active()) {
@@ -513,7 +548,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                             auto q4_head_fn = [&eng](int32_t tid, float * dst) { eng.decode_lm_head_row_tarkh(tid, dst); };
                             if (force_full) eng.ensure_tarkh_mtp_tensors(false, true);
                             if (df2.load(draft_path, eng.tok_embd_tensor(), eng.output_tensor(), pool, q4_df2_v, emb_fn, q4_head_fn, force_full)) {
-                                eng.set_df2_taps(df2.tap_layers(), /*block_input=*/true);
+                                eng.set_df2_taps(df2.tap_layers(), /*block_input=*/(eng.config().hc_count > 1));
                                 if (!hot_head_path.empty() && !force_full) {
                                     attach_df2_hot_vocab(df2, hot_head_path, q4_df2_v > 0 ? q4_df2_v : 8192);
                                 } else if (df2.has_embedded_shortlist()) {
@@ -561,9 +596,62 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     kv_tel.kv_spill_dir = eng.mflash_kv_enabled() ? eng.mflash_kv_store().active_spill_dir() : "";
                     kv_tel.kv_hot_tokens = eng.mflash_kv_enabled() ? eng.mflash_kv_store().hot_tokens() : eng.max_ctx();
 
-                    // Tarkh-Spec v3.2 Qwen4 DFlash-2 Law #3 default: spec_k=7 (Hazard-K*(0..7) trims per-round; MS-16 scales 7..15).
-                    const int eff_q4_k = (cfg_spec_k >= 0) ? spec_k : (df2.loaded() ? 7 : spec_k);
-                    const float eff_q4_conf = (cfg_draft_conf > 0.0f) ? cfg_draft_conf : (df2.loaded() ? 0.35f : eff_draft_conf);
+                    qc::Qwen4Vision srv_vision;
+                    {
+                        const bool is_o55_mt = (mt.find("minicpmo") != std::string::npos ||
+                                                mt.find("minicpm_o") != std::string::npos ||
+                                                mt.find("minicpm-o") != std::string::npos);
+                        const auto slash = tarkh_path.find_last_of("/\\");
+                        const std::string mdir = (slash == std::string::npos) ? "." : tarkh_path.substr(0, slash);
+                        std::vector<std::string> scan_dirs = { mdir };
+                        const auto pslash = mdir.find_last_of("/\\");
+                        if (pslash != std::string::npos && pslash > 0) {
+                            scan_dirs.push_back(mdir.substr(0, pslash));
+                        }
+                        std::string found_vis;
+                        int best_sc = -1;
+                        for (size_t di = 0; di < scan_dirs.size(); ++di) {
+                            const std::string & sdir = scan_dirs[di];
+                            const int dir_bonus = (di == 0) ? 10 : 0;
+                            if (DIR * d = ::opendir(sdir.c_str())) {
+                                while (struct dirent * ent = ::readdir(d)) {
+                                    std::string fn = qc::telemetry_lower(ent->d_name);
+                                    if (fn.size() < 6 || fn.substr(fn.size() - 5) != ".gguf") continue;
+                                    if (is_o55_mt) {
+                                        if (fn.find("minicpm") == std::string::npos) continue;
+                                        if (fn.find("vision") == std::string::npos && fn.find("mmproj") == std::string::npos) continue;
+                                        int sc = dir_bonus + ((fn.find("pad32") != std::string::npos) ? 45
+                                                : ((fn.find("q8") != std::string::npos) ? 30 : 15));
+                                        if (sc > best_sc) { best_sc = sc; found_vis = sdir + "/" + ent->d_name; }
+                                    } else {
+                                        if (fn.find("mmproj") == std::string::npos && fn.find("vision") == std::string::npos) continue;
+                                        if (fn.find("minicpm") != std::string::npos) continue;
+                                        if (fn.find("qwen4") == std::string::npos && fn.find("qwen3") == std::string::npos) continue;
+                                        int sc = dir_bonus + ((fn.find("q8") != std::string::npos) ? 30 : 15);
+                                        if (sc > best_sc) { best_sc = sc; found_vis = sdir + "/" + ent->d_name; }
+                                    }
+                                }
+                                ::closedir(d);
+                            }
+                        }
+                        if (!found_vis.empty()) {
+                            try {
+                                srv_vision.configure_lazy(found_vis, 0);
+                                if (srv_vision.is_minicpmo5() != is_o55_mt) {
+                                    srv_vision.clear_lazy();
+                                }
+                            } catch (...) {}
+                        }
+                    }
+
+                    // Tarkh-Spec v3.2 Law #3 default: Official DSpark spec_k=3 pmin=0.55 (1 single hot_lm_head pass
+                    // + -40% MoE verify BW -> +13-17% vs k=5); Qwen4 (HC=4) spec_k=7; MiniCPM-o DFlash2 spec_k=4.
+                    const int eff_q4_k = (cfg_spec_k >= 0) ? spec_k
+                                       : (q4_dspark.loaded() ? 3
+                                          : (df2.loaded() ? (eng.config().hc_count > 1 ? 7 : 4) : spec_k));
+                    const float eff_q4_conf = (cfg_draft_conf > 0.0f) ? cfg_draft_conf
+                                            : (q4_dspark.loaded() ? 0.55f
+                                               : (df2.loaded() ? 0.35f : eff_draft_conf));
                     qc::QuantaHttpServer<qc::Qwen4ExpEngine> srv(
                         eng, eng.tokenizer(), alias, eng.max_ctx(), api_key, "", nullptr, &pool,
                         eff_q4_k, 0.35f,
@@ -571,8 +659,11 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                         opts.lookup_max_t,
                         df2.loaded() ? &df2 : nullptr,
                         eff_q4_conf, spec_tree, 4, 0.14f,
-                        e3.loaded() ? &e3 : nullptr, nullptr, 3.0f, nullptr,
+                        e3.loaded() ? &e3 : nullptr,
+                        q4_dspark.loaded() ? &q4_dspark : nullptr, 3.0f,
+                        srv_vision.loaded() ? &srv_vision : nullptr,
                         100, 0.0f, "max", kv_tel);
+                    attach_embedded_steer(eng, srv, eng.config().n_embd);
                     run_embedded_server(srv, req_port, "Qwen4Exp (.tarkh)", st);
                     return;
                 }
@@ -581,7 +672,10 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     const auto mprobe = qc::MiniCpm5Engine::probe_tarkh_kv_metadata(tarkh_path);
                     qc::MiniCpm5Options mopts;
                     mopts.max_ctx = opts.max_ctx;
-                    mopts.kv_k8v4 = opts.kv_k8v4;
+                    // MiniCPM5 has NKV=2 (GQA-16) with NO QK-Norm: keep exact FP16 KV at <=16K
+                    // (and MFlashKV-Q8 at >=32K), matching Android EngineProcess.kt & Desktop.
+                    mopts.kv_k8v4 = false;
+                    mopts.kv_k4v4 = false;
                     // Strictly 100% EXACT 0-drop routing on MiniCPM5 top-16 MoE — NEVER moe_spec_budget=20!
                     mopts.moe_spec_budget = 0;
                     mopts.hot_head_tau = (raw_hot_head_tau > 0.0f) ? raw_hot_head_tau : 0.0f;
@@ -627,6 +721,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     if (mopts.max_ctx >= 8192 && cfg_kv_sparse_k >= 0) {
                         mopts.kv_binkv_q4 = true;
                         mopts.kv_binkv = true;
+                        mopts.kv_binkv_adaptive = true;
                         mopts.kv_sparse_k = (cfg_kv_sparse_k > 0) ? cfg_kv_sparse_k : 256;
                     } else {
                         mopts.kv_sparse_k = (cfg_kv_sparse_k > 0) ? cfg_kv_sparse_k
@@ -711,6 +806,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                         cpm_e3.loaded() ? &cpm_e3 : nullptr,
                         cpm_dspark.loaded() ? &cpm_dspark : nullptr, 3.0f, nullptr,
                         100, 0.0f, "max", kv_tel);
+                    attach_embedded_steer(cpm, srv, cpm.config().n_embd);
                     run_embedded_server(srv, req_port, "MiniCPM5 (.tarkh)", st);
                     return;
                 }
@@ -830,6 +926,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                         ink_df2.loaded() ? &ink_df2 : nullptr, eff_draft_conf,
                         false, 12, 0.14f, nullptr, nullptr, 3.0f, nullptr,
                         100, 0.0f, "max", kv_tel);
+                    attach_embedded_steer(eng, srv, eng.config().n_embd);
                     run_embedded_server(srv, req_port, "Inkling2 (.tarkh)", st);
                     return;
                 }
@@ -930,6 +1027,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                         nb_df2.loaded() ? &nb_df2 : nullptr, eff_draft_conf, false,
                         12, 0.14f, nullptr, nullptr, 3.0f, nullptr,
                         100, 0.0f, "max", kv_tel);
+                    attach_embedded_steer(nb, srv, nb.config().n_embd);
                     run_embedded_server(srv, req_port, "Nanbeige (.tarkh)", st);
                     return;
                 }
@@ -1049,7 +1147,7 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                     } else if (has_file_magic(draft_path, "DF2P", 4)) {
                         const int v = (cfg_df2_vocab > 0) ? cfg_df2_vocab : 32768;
                         if (df2.load(draft_path, q4.tok_embd_tensor(), q4.output_tensor(), pool, v, emb_fn)) {
-                            q4.set_df2_taps(df2.tap_layers(), true);
+                            q4.set_df2_taps(df2.tap_layers(), q4.config().hc_count > 1);
                             attach_df2_hot_vocab(df2, hot_head_path, v);
                         }
                     } else {
@@ -1144,7 +1242,7 @@ QUANTA_API const char * quanta_last_error(void) {
 }
 
 QUANTA_API const char * quanta_engine_version(void) {
-    return "quanta_core/tarkh-v2-ios-17.4";
+    return "quanta_core/tarkh-v2.5.0-apple";
 }
 
 } // extern "C"

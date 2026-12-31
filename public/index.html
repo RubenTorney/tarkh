@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#f6f1e7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#110f0d" media="(prefers-color-scheme: dark)">
-  <title>Tarkh — Quanta Local AI Bench</title>
+  <meta name="theme-color" content="#F7F8FA" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#09090B" media="(prefers-color-scheme: dark)">
+  <title>Tarkh | Local AI Web Bench</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230E0E11'/%3E%3Cpath d='M16 0V64M32 0V64M48 0V64M0 16H64M0 32H64M0 48H64' stroke='%231C1C22' stroke-width='1'/%3E%3Cpolygon points='17,16 47,16 48.5,17.5 48.5,22.5 47,24 36.2,24 36.2,47.5 34.7,49 29.3,49 27.8,47.5 27.8,24 17,24 15.5,22.5 15.5,17.5' fill='%23FAFAFA'/%3E%3Cpolygon points='32,20.5 48.5,19.5 48.5,22.5 47,24 36.2,24 36.2,47.5 34.7,49 32,49' fill='%23D8D8E0'/%3E%3Ccircle cx='51' cy='51' r='1.7' fill='%23808088'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -14,7 +14,7 @@
     <header class="top">
       <div class="brand">
         <div class="brand-badge" aria-hidden="true">
-          <svg viewBox="0 0 64 64" width="22" height="22" xmlns="http://www.w3.org/2000/svg">
+          <svg viewBox="0 0 64 64" width="32" height="32" xmlns="http://www.w3.org/2000/svg">
             <rect width="64" height="64" rx="14" fill="#0E0E11"/>
             <polygon points="17,16 47,16 48.5,17.5 48.5,22.5 47,24 36.2,24 36.2,47.5 34.7,49 29.3,49 27.8,47.5 27.8,24 17,24 15.5,22.5 15.5,17.5" fill="#FAFAFA"/>
             <polygon points="32,20.5 48.5,19.5 48.5,22.5 47,24 36.2,24 36.2,47.5 34.7,49 32,49" fill="#D8D8E0"/>
@@ -22,8 +22,8 @@
           </svg>
         </div>
         <div>
-          <p class="mark">Banc GGUF · Mobile</p>
-          <h1>Quanta</h1>
+          <p class="mark">Tarkh v2.5 · Local AI</p>
+          <h1>Tarkh</h1>
         </div>
       </div>
 
@@ -75,6 +75,10 @@
         <span class="dot"></span>
         <span>Think : <strong id="quick-think-val">on</strong></span>
       </button>
+      <button id="quick-steer" class="quick-chip" type="button" hidden title="Basculer le mode non censuré (.steer)">
+        <span class="dot"></span>
+        <span>Uncensored : <strong id="quick-steer-val">off</strong></span>
+      </button>
       <button id="quick-effort" class="quick-chip" type="button" title="Modifier le niveau d'effort">
         Effort : <strong id="quick-effort-val">high</strong>
       </button>
@@ -94,11 +98,11 @@
             <path d="M8 10h8M8 14h5"></path>
           </svg>
         </div>
-        <h2>Prêt pour tester votre recette GGUF</h2>
-        <p class="empty">Écris pour essayer la recette. Une image part en vision. Un texte joint est lu avec le message.</p>
+        <h2>Prêt pour Tarkh v2.5 (.tarkh / GGUF)</h2>
+        <p class="empty">Écris pour dialoguer avec ton moteur local. Une image part en vision. Un texte joint est lu avec le message.</p>
         <div class="starter-grid">
-          <button class="starter-btn" type="button" data-prompt="Explique en 5 points simples comment fonctionne la quantification Q4_K_M d'un modèle GGUF.">
-            <span class="starter-title">Quantification GGUF</span>
+          <button class="starter-btn" type="button" data-prompt="Explique en 5 points simples comment fonctionne la quantification vectorielle 4D-VQ d'un modèle Tarkh.">
+            <span class="starter-title">Quantification Tarkh 4D-VQ</span>
             <span class="starter-sub">Explication claire en 5 points</span>
           </button>
           <button class="starter-btn" type="button" data-prompt="Écris une fonction Python concise pour parser des logs JSONL et résumer les latences p50/p95.">
@@ -143,7 +147,7 @@
           <div class="switch-row">
             <div>
               <span class="field-title">Mode think</span>
-              <span class="field-hint">Envoie <code>reasoning_effort</code> au template Inkling</span>
+              <span class="field-hint">Envoie <code>reasoning_effort</code> au moteur Tarkh</span>
             </div>
             <label class="switch-label" for="think">
               <input id="think" type="checkbox" checked>
@@ -197,7 +201,7 @@
             <h2>Moteur</h2>
             <span id="key-badge" class="badge">Local</span>
           </div>
-          <p class="policy muted-note">Android ARM : 6 fils rapides, KV q8, flash attention, mmap. Vision auto si <code>mmproj*.gguf</code> présent.</p>
+          <p class="policy muted-note">Tarkh v2.5 natif (.tarkh &amp; GGUF) : K4V4/K8V4, BinKV-Q4, DFlash-2/DSpark. Vision auto si <code>mmproj*.gguf</code> présent.</p>
 
           <div class="grid-2">
             <label>
@@ -212,7 +216,8 @@
 
           <label>
             <span>Nom servi</span>
-            <input id="model" value="local" autocomplete="off" spellcheck="false">
+            <input id="model" list="model-options" value="local" autocomplete="off" spellcheck="false">
+            <datalist id="model-options"></datalist>
           </label>
 
           <label>
@@ -275,7 +280,7 @@
     <form id="composer" class="composer">
       <div id="files" class="files"></div>
       <div class="composer-box">
-        <textarea id="prompt" rows="1" placeholder="Écris un message…" required></textarea>
+        <textarea id="prompt" rows="1" placeholder="Écris un message…"></textarea>
         <div class="row">
           <label class="file" title="Joindre une image ou un fichier texte (max 8 Mio)">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

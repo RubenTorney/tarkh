@@ -324,6 +324,8 @@ function splitThinkTags(rawText, reasoningText) {
   return { content: content.trimStart(), reasoning: reasoning.trim() };
 }
 
+const initialEmptyHtml = $("empty-state") ? $("empty-state").outerHTML : "";
+
 function removeEmptyState() {
   const emptyCard = $("empty-state");
   if (emptyCard) emptyCard.remove();
@@ -332,15 +334,24 @@ function removeEmptyState() {
 
 function restoreEmptyState() {
   if ($("empty-state")) return;
+  if (initialEmptyHtml) {
+    const holder = document.createElement("div");
+    holder.innerHTML = initialEmptyHtml;
+    const restored = holder.firstElementChild;
+    if (restored) {
+      $("transcript").replaceChildren(restored);
+      $("clear-chat").disabled = true;
+      return;
+    }
+  }
   const tpl = document.createElement("div");
   tpl.id = "empty-state";
   tpl.className = "empty-card";
-  tpl.innerHTML = "";
   const h2 = document.createElement("h2");
   h2.textContent = "Nouvelle discussion prête";
   const p = document.createElement("p");
   p.className = "empty";
-  p.textContent = "Écris pour essayer la recette. Une image part en vision. Un texte joint est lu avec le message.";
+  p.textContent = "Écris pour dialoguer avec ton moteur local. Une image part en vision. Un texte joint est lu avec le message.";
   tpl.append(h2, p);
   $("transcript").replaceChildren(tpl);
   $("clear-chat").disabled = true;
@@ -571,12 +582,41 @@ async function addPickedFiles(fileList) {
   paintPreview();
 }
 
+let steerEnabled = false;
+
+function paintSteerChip(available, enabled) {
+  const chip = $("quick-steer");
+  if (!chip) return;
+  steerEnabled = Boolean(enabled);
+  chip.hidden = !available;
+  chip.classList.toggle("active", steerEnabled);
+  const val = $("quick-steer-val");
+  if (val) val.textContent = steerEnabled ? "on" : "off";
+}
+
+async function refreshSteer(current) {
+  try {
+    const r = await fetch(`${current.openaiBaseUrl}/tarkh/steer`, {
+      headers: authHeaders($("api-key").value),
+    });
+    if (!r.ok) {
+      paintSteerChip(false, false);
+      return;
+    }
+    const j = await r.json();
+    paintSteerChip(Boolean(j && j.available), Boolean(j && j.enabled));
+  } catch {
+    paintSteerChip(false, false);
+  }
+}
+
 async function refreshModel() {
   const current = policy();
   const pill = $("status-pill");
   if (!current.allowed) {
     pill.dataset.state = "locked";
     $("model-name").textContent = "clé requise";
+    paintSteerChip(false, false);
     return;
   }
   pill.classList.add("spinning");
@@ -588,15 +628,35 @@ async function refreshModel() {
     if (!response.ok) {
       pill.dataset.state = "offline";
       $("model-name").textContent = `erreur HTTP ${response.status}`;
+      paintSteerChip(false, false);
       return;
     }
     const json = await response.json();
-    const id = json.data && json.data[0] && json.data[0].id;
+    const list = Array.isArray(json.data) ? json.data : [];
+    const id = list[0] && list[0].id;
     pill.dataset.state = "connected";
     $("model-name").textContent = id || "moteur connecté";
+    const dl = $("model-options");
+    if (dl) {
+      dl.innerHTML = "";
+      for (const item of list) {
+        if (item && item.id) {
+          const opt = document.createElement("option");
+          opt.value = item.id;
+          dl.append(opt);
+        }
+      }
+    }
+    const curVal = $("model").value.trim();
+    if (id && (!curVal || curVal === "local")) {
+      $("model").value = id;
+      syncAll();
+    }
+    refreshSteer(current);
   } catch {
     pill.dataset.state = "offline";
     $("model-name").textContent = "moteur injoignable";
+    paintSteerChip(false, false);
   } finally {
     pill.classList.remove("spinning");
   }
@@ -611,7 +671,7 @@ function setGenerating(isGenerating) {
   paintPolicy();
 }
 
-async function readStreamResponse(response, ui) {
+async function readStreamResponse(response, ui, onProgress) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -630,6 +690,7 @@ async function readStreamResponse(response, ui) {
   };
 
   const scheduleFlush = () => {
+    if (onProgress) onProgress(content, reasoning);
     dirty = true;
     if (rafId === null) {
       rafId = requestAnimationFrame(flush);
@@ -740,9 +801,18 @@ async function onSubmit(event) {
     let reasoning = "";
     let timings = null;
     let usage = null;
+    let partialContent = "";
+    let partialReasoning = "";
 
     if (contentType.includes("text/event-stream") && response.body) {
-      ({ content, reasoning, timings, usage } = await readStreamResponse(response, ui));
+      ({ content, reasoning, timings, usage } = await readStreamResponse(
+        response,
+        ui,
+        (c, r) => {
+          partialContent = c;
+          partialReasoning = r;
+        },
+      ));
     } else {
       const json = JSON.parse(await response.text());
       const message = json.choices?.[0]?.message;
@@ -765,7 +835,13 @@ async function onSubmit(event) {
     });
   } catch (error) {
     if (error.name === "AbortError") {
-      ui.finish({ finalText: "Génération interrompue.", error: false });
+      const cleaned = splitThinkTags(partialContent || "", partialReasoning || "");
+      const partialText = cleaned.content || cleaned.reasoning;
+      ui.finish({
+        finalText: partialText || "Génération interrompue.",
+        stats: "interrompu",
+        error: false,
+      });
     } else {
       ui.finish({ finalText: error.message || "Erreur réseau", error: true });
     }
@@ -851,7 +927,7 @@ $("prompt").addEventListener("keydown", (event) => {
     window.matchMedia("(pointer: fine)").matches
   ) {
     event.preventDefault();
-    if (!$("send").disabled && $("prompt").value.trim()) {
+    if (!$("send").disabled && ($("prompt").value.trim() || attachments.length > 0)) {
       $("composer").requestSubmit();
     }
   }
@@ -950,8 +1026,44 @@ $("quick-think").addEventListener("click", () => {
   $("think").dispatchEvent(new Event("change", { bubbles: true }));
 });
 
-for (const id of ["quick-effort", "quick-tokens", "quick-temp"]) {
-  $(id).addEventListener("click", () => setSheetOpen(true));
+if ($("quick-steer")) {
+  $("quick-steer").addEventListener("click", async () => {
+    const current = policy();
+    if (!current.allowed) return;
+    try {
+      const r = await fetch(`${current.openaiBaseUrl}/tarkh/steer`, {
+        method: "POST",
+        headers: { ...authHeaders($("api-key").value), "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: !steerEnabled }),
+      });
+      if (r.ok) {
+        const j = await r.json();
+        paintSteerChip(Boolean(j.available !== false), Boolean(j.enabled));
+        showToast(j.enabled ? "Mode Uncensored (.steer) activé" : "Mode Uncensored (.steer) désactivé");
+      }
+    } catch {
+      showToast("Erreur de bascule .steer");
+    }
+  });
+}
+
+const quickTargetMap = {
+  "quick-effort": "effort-pills",
+  "quick-tokens": "max-tokens",
+  "quick-temp": "temperature",
+};
+for (const [id, targetId] of Object.entries(quickTargetMap)) {
+  $(id).addEventListener("click", () => {
+    if (window.matchMedia("(min-width: 900px)").matches) {
+      const el = $(targetId);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        if (typeof el.focus === "function") el.focus();
+      }
+    } else {
+      setSheetOpen(true);
+    }
+  });
 }
 
 $("transcript").addEventListener("click", (event) => {

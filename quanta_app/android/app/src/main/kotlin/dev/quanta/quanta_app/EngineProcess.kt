@@ -226,11 +226,14 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val isQwen4 = modelLabel.contains("qwen4", ignoreCase = true) ||
             modelLabel.contains("qwen-4", ignoreCase = true) ||
             modelLabel.contains("qwen_4", ignoreCase = true)
-        val isMiniCpm5 = modelLabel.contains("minicpm5", ignoreCase = true) ||
-            modelLabel.contains("minicpm-5", ignoreCase = true) ||
-            modelLabel.contains("minicpm_5", ignoreCase = true)
+        val isMiniCpmO = ModelLibrary.isMiniCpmOModel(modelLabel)
+        val isMiniCpm5 = !isMiniCpmO && (
+            modelLabel.contains("minicpm5", ignoreCase = true) ||
+                modelLabel.contains("minicpm-5", ignoreCase = true) ||
+                modelLabel.contains("minicpm_5", ignoreCase = true)
+            )
         val isNanbeige = modelLabel.contains("nanbeige", ignoreCase = true)
-        val requiresQuantaCore = isTarkh || isQwen4 || isMiniCpm5 || isNanbeige || ModelLibrary.requiresQuantaCore(modelLabel)
+        val requiresQuantaCore = isTarkh || isQwen4 || isMiniCpmO || isMiniCpm5 || isNanbeige || ModelLibrary.requiresQuantaCore(modelLabel)
         val clampedCpuCap = cpuCapPercent.coerceIn(50, 100)
         val clampedGpuCap = gpuCapPercent.coerceIn(0, 100)
         val normalizedProfile = when (powerProfile.lowercase()) {
@@ -260,7 +263,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val fastCores = allowed?.let(::fastPerformanceCpus)
         val fastCount = fastCores?.size
             ?: ((allowed?.size ?: Runtime.getRuntime().availableProcessors()) - 1).coerceAtLeast(1)
-        val workerLimit = if (isInkling || isQwen4 || isMiniCpm5 || isNanbeige) fastCount else Int.MAX_VALUE
+        val workerLimit = if (isInkling || isQwen4 || isMiniCpmO || isMiniCpm5 || isNanbeige) fastCount else Int.MAX_VALUE
         val ecoThreads = 4.coerceAtMost(workerLimit)
         val requestedDecodeThreads = if (threads <= 0) 4 else threads
         val rawDecodeThreads = requestedDecodeThreads.coerceAtMost(workerLimit)
@@ -294,28 +297,54 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 ),
             )
         }
-        // Always route .tarkh / Qwen4 / MiniCPM5 / Tarkh-Mobile builds to quanta_core (never falling back to
-        // legacy runtimes). Qwen4 natively consumes `--mmproj` via quanta_core/qwen4_vision.hpp!
-        val effectiveProjector = if (requiresQuantaCore && !isQwen4) null else projector
+        // Always route .tarkh / Qwen4 / MiniCPM-o 5.5 / MiniCPM5 / Tarkh-Mobile builds to quanta_core
+        // (never falling back to legacy runtimes). Both Qwen4 and MiniCPM-o 5.5 natively consume `--mmproj`
+        // via quanta_core/qwen4_vision.hpp (lazy 0 MiB idle RAM)!
+        val effectiveProjector = if (requiresQuantaCore && !isQwen4 && !isMiniCpmO) null else projector
         val useQuantaCore = (requiresQuantaCore || (isInkling && effectiveProjector == null)) && qcBinary != null
         val binary = when {
             useQuantaCore -> qcBinary
             useOptimized -> optimized
             else -> portable
         }
-        val memInfo = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
+        // Reclaim unused JVM/app buffers and (for large MoE models >= 3.5 GiB) automatically
+        // purge idle background Android app caches BEFORE sampling MemAvailable and spawning
+        // quanta_core so QuantaExpertPool claims the maximum clean RAM residency on every phone.
         val modelBytes = model.parts.sumOf { it.length() }
+        if (useQuantaCore && modelBytes >= 3_500_000_000L) {
+            runCatching {
+                val res = purgeBackgroundRam()
+                val freedMib = ((res["freedBytes"] as? Long) ?: 0L) / (1024L * 1024L)
+                val afterMib = ((res["afterBytes"] as? Long) ?: 0L) / (1024L * 1024L)
+                android.util.Log.i(
+                    "TarkhEngine",
+                    "Auto RAM purge before large MoE load: freed=${freedMib}MiB avail=${afterMib}MiB",
+                )
+            }
+        } else {
+            Runtime.getRuntime().gc()
+        }
+        val memInfo = ActivityManager.MemoryInfo().also { manager.getMemoryInfo(it) }
         val totalMemMib = (memInfo.totalMem / (1024L * 1024L)).toInt()
-        // Empirical two-phone zero-swap law (verified live on 6 GB S20 FE -> 2.2 GiB & 12 GB S24 Ultra -> 5.9 GiB):
-        // protects active weights in RssAnon with 0 MiB ZRAM swap and zero lmkd pressure.
-        val safeAutoMib = ((totalMemMib * 68) / 100 - 1600).coerceIn(1024, 6656)
+        // Adaptive zero-swap RAM ceiling scaling across 6 GB, 8 GB, 12 GB, 16 GB, and 24 GB phones:
+        // leaves tight OS/LMKD headroom while reclaiming maximum usable RAM for active weights + Hot-Expert Pool.
         val safeMaxMib = when {
-            totalMemMib < 7000 -> ((totalMemMib * 48) / 100).coerceAtLeast(1024)
-            totalMemMib >= 10000 -> ((totalMemMib * 72) / 100).coerceAtLeast(2048)
-            else -> ((totalMemMib * 60) / 100).coerceAtLeast(2048)
+            totalMemMib < 7000 -> ((totalMemMib * 52) / 100).coerceAtLeast(1024)
+            totalMemMib < 10000 -> ((totalMemMib * 64) / 100).coerceAtLeast(2048)
+            totalMemMib < 15000 -> ((totalMemMib * 74) / 100).coerceAtLeast(4096)
+            else -> ((totalMemMib * 80) / 100).coerceAtLeast(8192)
+        }
+        // When a multimodal vision projector (~586-687 MiB) is attached on <= 15 GB phones,
+        // reserve 768 MiB of RAM headroom so Live Video + Whisper + Supertonic NEVER push Android
+        // past the kswapd cliff and evict the active LLM hot-expert pool to UFS flash!
+        val visionHeadroomMib = if (effectiveProjector != null && totalMemMib in 7000..15000) 768 else 0
+        val safeAutoMib = when {
+            totalMemMib < 7000 -> ((totalMemMib * 64) / 100 - 1500).coerceIn(1024, safeMaxMib)
+            totalMemMib < 15000 -> ((totalMemMib * 72) / 100 - 1400 - visionHeadroomMib).coerceIn(1536, safeMaxMib)
+            else -> ((totalMemMib * 78) / 100 - 1600).coerceIn(4096, safeMaxMib)
         }
         val effectiveRamReserveMib = when {
-            !useQuantaCore || (!isQwen4 && !isMiniCpm5) -> 0
+            !useQuantaCore || (!isQwen4 && !isMiniCpmO && !isMiniCpm5 && !isInkling) -> 0
             ramReserveGib == 0 -> 0 // Explicitly OFF (standard OS mmap)
             ramReserveGib > 0 -> (ramReserveGib * 1024).coerceAtMost(safeMaxMib)
             else -> safeAutoMib
@@ -342,7 +371,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val mibBytes = 1024L * 1024L
         val useK8v4 = cache != "f16"
         val kvBytesPerTok = when {
-            isQwen4 -> if (!useK8v4) 20480L else 8320L
+            isQwen4 || isMiniCpmO -> if (!useK8v4) 20480L else 8320L
             isNanbeige -> if (!useK8v4) 180224L else 73216L
             isMiniCpm5 -> if (useK8v4) 11648L else 28672L
             isInkling -> 8L * 8L * 4L * 68L
@@ -353,7 +382,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             }
         }
         val workspaceBytes = when {
-            isQwen4 -> 384L * mibBytes
+            isQwen4 || isMiniCpmO -> 384L * mibBytes
             isNanbeige || isMiniCpm5 -> 320L * mibBytes
             isInkling -> 256L * mibBytes + (40L * 1024L * 8L * 4L * 68L)
             else -> 256L * mibBytes
@@ -366,12 +395,12 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             128L * mibBytes
         }
         val rawSafeTokens = availKvBytes / kvBytesPerTok.coerceAtLeast(1L)
-        val supports256k = useQuantaCore && (isQwen4 || isMiniCpm5)
+        val supports256k = useQuantaCore && (isQwen4 || isMiniCpmO || isMiniCpm5)
         val maxSafeRamCtx = ((rawSafeTokens / 1024L) * 1024L).toInt()
             .coerceIn(2048, if (supports256k) 262144 else 131072)
 
-        // Allow up to 256K (262144) on Qwen4 / MiniCPM5 via BinKV-Q4 + UFS KV spill
-        // so 128K–256K never OOMs on mobile DRAM, while keeping strict RAM ceilings elsewhere.
+        // Allow up to 256K (262144) on Qwen4 / MiniCPM-o / MiniCPM5 via BinKV-Q4 + MFlashKV-Edge UFS spill
+        // so 128K-256K never OOMs on mobile DRAM, while keeping strict RAM ceilings elsewhere.
         val effectiveContextSize = when {
             !useQuantaCore -> contextSize.coerceAtMost(maxSafeRamCtx).let { clamped ->
                 when {
@@ -385,7 +414,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             else -> contextSize.coerceIn(512, maxSafeRamCtx)
         }
         val enableKvSpill = useQuantaCore && (
-            (isQwen4 && effectiveContextSize >= 65536) ||
+            ((isQwen4 || isMiniCpmO) && effectiveContextSize >= 65536) ||
                 (isMiniCpm5 && (effectiveContextSize > maxSafeRamCtx || effectiveContextSize >= 131072))
             )
         val kvCacheDir = File(workingDir, "kv_cache").apply { mkdirs() }
@@ -594,6 +623,43 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     ),
                 )
         } else null
+        val minicpmoDsparkCandidate = if (isMiniCpmO && isTarkh) {
+            allCompanionDirs.asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .filter {
+                    val low = it.name.lowercase(Locale.ROOT)
+                    it.isFile &&
+                        low.contains("dspark") &&
+                        (low.contains("minicpm-o") || low.contains("minicpm_o") || low.contains("minicpmo") || low.contains("o55")) &&
+                        low.endsWith(".dspk")
+                }
+                .maxWithOrNull(
+                    compareBy<File>(
+                        { it.name.contains("hot24k", ignoreCase = true) },
+                        { it.parentFile == model.file.parentFile },
+                        { it.lastModified() },
+                    ),
+                )
+        } else null
+        val minicpmoDf2Candidate = if (isMiniCpmO && isTarkh) {
+            allCompanionDirs.asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .filter {
+                    val low = it.name.lowercase(Locale.ROOT)
+                    it.isFile &&
+                        isDflash2Pack(it.name) &&
+                        (low.contains("minicpm-o") || low.contains("minicpm_o") || low.contains("minicpmo") || low.contains("o55")) &&
+                        isCompatibleDrafterLang(it.name)
+                }
+                .maxWithOrNull(
+                    compareBy<File>(
+                        { isOfficialGeneralDrafter(it.name) },
+                        { it.parentFile == model.file.parentFile },
+                        { it.name.contains("v2.5", ignoreCase = true) || it.name.contains("v25", ignoreCase = true) },
+                        { it.lastModified() },
+                    ),
+                )
+        } else null
         val minicpm5Df2Candidate = if (isMiniCpm5 && isTarkh) {
             allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
@@ -677,11 +743,15 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             allCompanionDirs.asSequence()
                 .flatMap { it.listFiles().orEmpty().asSequence() }
                 .filter {
+                    val low = it.name.lowercase(Locale.ROOT)
                     it.isFile &&
-                        it.name.contains("dspark", ignoreCase = true) &&
-                        (it.name.endsWith(".dspk", ignoreCase = true) ||
-                            it.name.endsWith(".pack", ignoreCase = true) ||
-                            it.name.endsWith(".gguf", ignoreCase = true))
+                        low.contains("dspark") &&
+                        !low.contains("minicpm-o") &&
+                        !low.contains("minicpm_o") &&
+                        !low.contains("minicpmo") &&
+                        (low.endsWith(".dspk") ||
+                            low.endsWith(".pack") ||
+                            low.endsWith(".gguf"))
                 }
                 .maxWithOrNull(
                     compareBy<File>(
@@ -692,6 +762,35 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         { it.lastModified() },
                     ),
                 )
+        } else null
+        val steerFamilyKey = when {
+            isQwen4 -> "qwen4"
+            isMiniCpmO -> "minicpm-o"
+            isMiniCpm5 -> "minicpm5"
+            isInkling -> "inkling"
+            isNanbeige -> "nanbeige"
+            else -> ""
+        }
+        val isAlreadyAbliterated = modelLabel.contains("abliterated", ignoreCase = true) ||
+            modelLabel.contains("uncensored", ignoreCase = true)
+        val steerCandidate = if (!isAlreadyAbliterated) {
+            allCompanionDirs
+                .asSequence()
+                .flatMap { it.listFiles().orEmpty().asSequence() }
+                .filter {
+                    it.isFile &&
+                        it.name.endsWith(".steer", ignoreCase = true) &&
+                        it.length() in 64L..(16L * 1024L * 1024L)
+                }
+                .firstOrNull { f ->
+                    val fStem = f.nameWithoutExtension.lowercase()
+                    val mStem = model.file.nameWithoutExtension.lowercase()
+                    fStem == mStem ||
+                        fStem == "$mStem.uncensored" ||
+                        fStem == "$mStem.abliterated" ||
+                        fStem == "model" ||
+                        (steerFamilyKey.isNotEmpty() && f.name.lowercase().contains(steerFamilyKey))
+                }
         } else null
         val rawQuantaThreads = if (threads <= 0) fastCount else rawDecodeThreads
         val quantaThreads = if (hasFastCoolEco) {
@@ -731,6 +830,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 }
                 if (effectiveRamReserveMib > 0) {
                     addAll(listOf("--ram-reserve-mib", effectiveRamReserveMib.toString()))
+                }
+                if (steerCandidate != null) {
+                    addAll(listOf("--steer", steerCandidate.path))
                 }
                 val fitsForSpec = effectiveRamReserveMib == 0 ||
                     activeModelBytes <= (effectiveRamReserveMib.toLong() * 1024L * 1024L * 3L) / 2L
@@ -772,12 +874,46 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         if (effectiveProjector != null) {
                             addAll(listOf("--mmproj", effectiveProjector.file.path))
                         }
-                    } else if (isMiniCpm5) {
-                        // 100% EXACT 0-drop routing (NEVER --moe-spec-budget 20 on top-16 MoE!) & exact full-vocab head
+                    } else if (isMiniCpmO) {
+                        // MiniCPM-o 5.5 (40L Qwen3.5-MoE hybrid, 10 Full-Attn GQA NKV=2 D=256, zero PLE):
+                        // K4V4 KV (-72% vs FP16) + BinKV-Q4 + K=6 renorm routing (lower KL than K=8 vs Official BF16
+                        // + -25% MoE bandwidth) + Official MiniCPM-o 5.5 DSpark drafter (preferred over legacy DFlash-2)
+                        // + automatic lazy Q8_0-Pad32 Vision projector.
                         if (cache != "f16") {
-                            // Tarkh v2.5: Native K4V4 KV (-28.1% KV RAM, 3/3 needles, 100% identical SHA on S24U & Pi 5).
                             add("--kv-k4v4")
                         }
+                        if (effectiveContextSize >= 16384 || longContextTurbo) {
+                            add("--kv-binkv-q4")
+                            add("--kv-binkv-adaptive")
+                        }
+                        addAll(listOf("--moe-layer-k", "6,6,6"))
+                        if (minicpmoDsparkCandidate != null) {
+                            addAll(
+                                listOf(
+                                    "--dspark", minicpmoDsparkCandidate.path,
+                                    "--dspark-q4",
+                                    "--dspark-k", "3",
+                                    "--dspark-pmin", "0.55",
+                                ),
+                            )
+                        } else if (minicpmoDf2Candidate != null) {
+                            addAll(
+                                listOf(
+                                    "--dflash2", minicpmoDf2Candidate.path,
+                                    "--moe-spec-budget", "0",
+                                    "--spec-k", "4",
+                                    "--draft-conf", "0.35",
+                                ),
+                            )
+                        }
+                        if (effectiveProjector != null) {
+                            addAll(listOf("--mmproj", effectiveProjector.file.path))
+                        }
+                    } else if (isMiniCpm5) {
+                        // 100% EXACT 0-drop routing (NEVER --moe-spec-budget 20 on top-16 MoE!) & exact full-vocab head.
+                        // Keep exact FP16 KV at <=16K (NKV=2 is only 28 KiB/tok = 112 MiB @ 4K, 224 MiB @ 8K) and
+                        // MFlashKV-Q8 at >=32K: MiniCPM5 has NKV=2 (GQA-16) with NO QK-Norm, so Q4_0 K (--kv-k4v4)
+                        // corrupts multilingual attention (FR->ES drift & repetition loops) and is slower than FP16.
                         if (effectiveContextSize >= 8192 || longContextTurbo) {
                             add("--kv-binkv-q4")
                             add("--kv-binkv-adaptive")
@@ -1068,6 +1204,16 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                             Regex("""vk_lock=(\d+)M""").find(line)?.groupValues?.get(1)?.toIntOrNull()?.let {
                                 started.vkLockedMib = it
                             }
+                        }
+                        if (
+                            line.contains("[qwen4-vision]") ||
+                            line.contains("[chat]") ||
+                            line.contains("[duplex]") ||
+                            line.contains("[tarkh-qwen4]") ||
+                            line.contains("[preload-qwen4]") ||
+                            line.contains("[zipf-pin]")
+                        ) {
+                            android.util.Log.i("QuantaCore", line.take(400))
                         }
                         synchronized(started.lines) {
                             if (started.lines.size >= 500) started.lines.removeFirst()

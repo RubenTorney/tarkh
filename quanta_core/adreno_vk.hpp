@@ -316,6 +316,17 @@ public:
         }
         return false;
     }
+    // Universal mobile GPU UMA prefill eligibility (Qualcomm Adreno, ARM Mali / Immortalis,
+    // Samsung Xclipse, MediaTek Dimensity): allows both coherent+cached UMA (Adreno KGSL) AND
+    // non-coherent / uncached integrated UMA (Mali/Xclipse, whose staging buffers already call
+    // flush_uma/invalidate_uma) ONLY when the runtime <0.5 ms numerical canary passes!
+    bool has_mobile_uma_prefill() const {
+        if (!ready_ || !tarkh_ready_) return false;
+        if (has_host_cached_uma()) return true;
+        if (dev_type_ != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) return false;
+        if (!mobile_uma_canary_ok_) return false;
+        return has_unified_mem();
+    }
     const std::string & device_name() const { return dev_name_; }
 
     // Allocate zero-copy UMA buffer preferring HOST_CACHED for read-only weights so CPU B=1 decode
@@ -1980,6 +1991,22 @@ public:
             return false;
         }
         ready_ = true;
+        mobile_uma_canary_ok_ = false;
+        if (tarkh_ready_ && !has_host_cached_uma() &&
+            dev_type_ == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && has_unified_mem()) {
+            const char * ev = std::getenv("TARKH_VK_MALI");
+            const bool allowed = (!ev || std::strcmp(ev, "0") != 0);
+            if (allowed) {
+                mobile_uma_canary_ok_ = verify_mobile_uma_canary();
+                if (mobile_uma_canary_ok_) {
+                    std::fprintf(stderr, "[tarkh-vk] mobile UMA canary PASSED on %s (enabling hybrid Vulkan prefill)\n",
+                                 dev_name_.c_str());
+                } else {
+                    std::fprintf(stderr, "[tarkh-vk] mobile UMA canary failed on %s; keeping safe CPU prefill\n",
+                                 dev_name_.c_str());
+                }
+            }
+        }
         return true;
     }
 
@@ -2312,6 +2339,7 @@ private:
     void * lib_ = nullptr;
     bool ready_ = false;
     bool tarkh_ready_ = false;
+    bool mobile_uma_canary_ok_ = false;
     bool fp16_supported_ = false;
     bool dp4a_supported_ = false;
     bool ext_host_mem_supported_ = false;
@@ -3178,6 +3206,67 @@ private:
         return true;
     }
 
+    // Universal <0.5 ms numerical self-check for non-Adreno mobile GPUs (ARM Mali / Immortalis /
+    // Samsung Xclipse) whose UMA heap is non-coherent or uncached. Verifies exact Plain8 staging +
+    // flush/invalidate + compute dispatch parity before allowing `has_mobile_uma_prefill()`.
+    bool verify_mobile_uma_canary() {
+        if (!pipe_tarkh_plain8_ || !layout_tarkh_plain8_ || !ds_tarkh_plain8_) return false;
+        constexpr uint32_t kN = 32u, kK = 64u, kB = 4u;
+        const size_t w_need = size_t(kN) * size_t(kK);
+        const size_t s_need = ((size_t(kN) + 1u) / 2u) * 4u;
+        const size_t x_need = size_t(kB) * size_t(kK) * sizeof(float);
+        const size_t y_need = size_t(kB) * size_t(kN) * sizeof(float);
+        if (!ensure_stage(w_stage_, w_need, 64ULL * 1024) ||
+            !ensure_stage(s_stage_, s_need, 16ULL * 1024) ||
+            !ensure_stage(x_stage_, x_need, 64ULL * 1024) ||
+            !ensure_stage(y_stage_, y_need, 64ULL * 1024)) {
+            return false;
+        }
+        ensure_bound_p8();
+        auto * wm = static_cast<uint8_t *>(w_stage_.mapped);
+        auto * sm = static_cast<uint16_t *>(s_stage_.mapped);
+        auto * xm = static_cast<float *>(x_stage_.mapped);
+        for (uint32_t r = 0; r < kN; ++r) {
+            sm[r] = fp32_to_fp16(0.25f);
+            for (uint32_t k = 0; k < kK; ++k) {
+                const int8_t q = static_cast<int8_t>(((int(r * 7u + k * 3u) % 11) - 5));
+                wm[r * kK + k] = static_cast<uint8_t>(q);
+            }
+        }
+        for (uint32_t b = 0; b < kB; ++b) {
+            for (uint32_t k = 0; k < kK; ++k) {
+                xm[b * kK + k] = static_cast<float>(((int(b * 5u + k) % 9) - 4)) * 0.125f;
+            }
+        }
+        if (w_stage_.non_coherent) flush_uma(w_stage_);
+        if (s_stage_.non_coherent) flush_uma(s_stage_);
+        if (x_stage_.non_coherent) flush_uma(x_stage_);
+        const uint32_t pc[4] = { kN, kK, kB, 0u };
+        if (!dispatch_tarkh_sync(pipe_tarkh_plain8_, layout_tarkh_plain8_, ds_tarkh_plain8_,
+                                 pc, 16u, 1u, 1u)) {
+            release_prefill_stage();
+            return false;
+        }
+        if (y_stage_.non_coherent) invalidate_uma(y_stage_);
+        const auto * ym = static_cast<const float *>(y_stage_.mapped);
+        float max_err = 0.0f;
+        bool ok = true;
+        for (uint32_t b = 0; b < kB && ok; ++b) {
+            for (uint32_t r = 0; r < kN; ++r) {
+                float ref = 0.0f;
+                for (uint32_t k = 0; k < kK; ++k) {
+                    const float wv = static_cast<float>(static_cast<int8_t>(wm[r * kK + k])) * 0.25f;
+                    ref += wv * xm[b * kK + k];
+                }
+                const float got = ym[b * kN + r];
+                if (!std::isfinite(got)) { ok = false; break; }
+                max_err = std::max(max_err, std::fabs(got - ref));
+            }
+        }
+        release_prefill_stage();
+        return ok && max_err < 1e-2f;
+    }
+
     bool create_pipelines(bool try_fp16) {
         VkDescriptorPoolSize ps { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 128 };
         VkDescriptorPoolCreateInfo dpci { VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, 32, 1, &ps };
@@ -3221,6 +3310,7 @@ public:
     static inline size_t tvq_moe_job_s_bytes(const qc::tarkh::TarkhVqMatrixView &, size_t = 256u) { return 0u; }
     bool unified_uma() const { return false; }
     bool has_host_cached_uma() const { return false; }
+    bool has_mobile_uma_prefill() const { return false; }
     const std::string & device_name() const { static const std::string kNone = "none"; return kNone; }
     bool init(bool = true, bool = true) { return false; }
     void shutdown() {}

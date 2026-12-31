@@ -93,19 +93,24 @@ jobs:
           cp apple/macos/DebugProfile.entitlements macos/Runner/DebugProfile.entitlements
           cp apple/macos/Release.entitlements macos/Runner/Release.entitlements
 
-          # 1. Install Tarkh iOS AppDelegate + Bonjour/BLE L2CAP Peer Bridge into ios/Runner/
+          # 1. Install Tarkh iOS AppDelegate + Bonjour/BLE Peer, Voice Input/Output & Live Camera Bridges into ios/Runner/
           cp apple/ios/AppDelegate.swift ios/Runner/AppDelegate.swift
           cp apple/TarkhPeerBridge.swift ios/Runner/TarkhPeerBridge.swift
+          cp apple/ios/TarkhVoiceInput.swift ios/Runner/TarkhVoiceInput.swift
+          cp apple/ios/TarkhVoiceOutput.swift ios/Runner/TarkhVoiceOutput.swift
+          cp apple/ios/TarkhLiveCamera.swift ios/Runner/TarkhLiveCamera.swift
 
-          # Register TarkhPeerBridge.swift in ios/Runner.xcodeproj and align deployment target to iOS 16.0
+          # Register all Tarkh Swift bridges in ios/Runner.xcodeproj and align deployment target to iOS 16.0
           ruby -e '
             require "xcodeproj"
             proj = Xcodeproj::Project.open("ios/Runner.xcodeproj")
             target = proj.targets.find { |t| t.name == "Runner" } || raise("Runner target not found")
             runner_group = proj.main_group.find_subpath("Runner", true)
-            unless runner_group.files.any? { |f| f.path == "TarkhPeerBridge.swift" }
-              ref = runner_group.new_file("TarkhPeerBridge.swift")
-              target.source_build_phase.add_file_reference(ref, true)
+            %w[TarkhPeerBridge.swift TarkhVoiceInput.swift TarkhVoiceOutput.swift TarkhLiveCamera.swift].each do |fname|
+              unless runner_group.files.any? { |f| f.path == fname }
+                ref = runner_group.new_file(fname)
+                target.source_build_phase.add_file_reference(ref, true)
+              end
             end
             proj.build_configurations.each do |cfg|
               cfg.build_settings["EXCLUDED_ARCHS[sdk=iphonesimulator*]"] = "x86_64"
@@ -243,7 +248,7 @@ jobs:
           import plistlib
           with open("build/ios/iphoneos/Runner.app/Info.plist", "rb") as f:
               info = plistlib.load(f)
-          for k in ("CFBundleDisplayName", "NSLocalNetworkUsageDescription", "NSBonjourServices", "NSBluetoothAlwaysUsageDescription"):
+          for k in ("CFBundleDisplayName", "NSLocalNetworkUsageDescription", "NSBonjourServices", "NSBluetoothAlwaysUsageDescription", "NSCameraUsageDescription", "NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"):
               assert k in info, f"Missing merged Info.plist key: {k}"
           disp = info["CFBundleDisplayName"]
           assert disp == "Tarkh", f"Unexpected CFBundleDisplayName: {disp}"

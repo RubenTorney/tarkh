@@ -197,7 +197,7 @@ void main() {
       expect(byId['nanbeige_4_3_3b']!.matchInstalled(legacyInstalled)?.id, 'g2');
       expect(byId['nanbeige_4_3_tarkh_v2']!.matchInstalled(legacyInstalled), isNull);
 
-      // Qwen4 Tarkh v2.1 1-click bundle packages base + PLE + DFLASH-2 v2.1 + Vision mmproj
+      // Qwen4 Tarkh v2.1 1-click bundle packages base + PLE + DFLASH-2 v2.1 + Vision mmproj + .steer
       final q4Files = byId['qwen4_35b_tarkh_v2']!.bundleDownloadFiles
           .map((f) => f.fileName)
           .toList();
@@ -206,6 +206,7 @@ void main() {
         'qwen4_ple.tarkh',
         'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
         'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+        'Qwen4-35B-A3B-Tarkh-v2.steer',
       ]);
       expect(
         byId['qwen4_35b_tarkh_v2_l']!.bundleDownloadFiles.map((f) => f.fileName).toList(),
@@ -214,6 +215,7 @@ void main() {
           'qwen4_ple.tarkh',
           'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+          'Qwen4-35B-A3B-Tarkh-v2.steer',
         ],
       );
       expect(
@@ -223,6 +225,7 @@ void main() {
           'qwen4_ple.tarkh',
           'qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack',
           'mmproj-Qwen4-35B-A3B-Q8_0.gguf',
+          'Qwen4-35B-A3B-Tarkh-v2.steer',
         ],
       );
     });

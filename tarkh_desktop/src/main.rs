@@ -1,4 +1,4 @@
-//! Tarkh Desktop — Ultra-light Swiss-monochrome desktop workspace & OpenAI gateway.
+//! Tarkh Desktop: Ultra-light Swiss-monochrome desktop workspace & OpenAI gateway.
 //! Zero external crates: compiles in ~2s into a single <1.5 MiB binary (~3–8 MiB RSS).
 //! Connects to Tarkh Phone (USB-C 1-Tap pairing / Wi-Fi LAN / Bluetooth), local quanta_core, or any OpenAI backend.
 
@@ -252,8 +252,12 @@ fn compute_kv_ram_budget(
     let lower = model_path.to_ascii_lowercase();
     let is_qwen4 = lower.contains("qwen4") || lower.contains("qwen-4") || lower.contains("qwen_4");
     let is_nanbeige = lower.contains("nanbeige");
-    let is_minicpm5 =
-        lower.contains("minicpm5") || lower.contains("minicpm-5") || lower.contains("minicpm_5");
+    let is_minicpm_o =
+        lower.contains("minicpm-o") || lower.contains("minicpm_o") || lower.contains("minicpmo");
+    let is_minicpm5 = !is_minicpm_o
+        && (lower.contains("minicpm5")
+            || lower.contains("minicpm-5")
+            || lower.contains("minicpm_5"));
     let is_inkling = lower.contains("inkling");
     let is_tarkh = lower.contains(".tarkh");
     let is_gguf = lower.ends_with(".gguf");
@@ -264,6 +268,10 @@ fn compute_kv_ram_budget(
         let bpt = if kv_k8v4 && !spill_enabled { 8320u64 } else { 10880u64 }; // 10 full-attn layers
         let def_w = if is_tarkh { 9000 * MIB } else { 5500 * MIB };
         (bpt, 384 * MIB, def_w, 262144u32)
+    } else if is_minicpm_o {
+        // MiniCPM-o 5.5: 40L Qwen3.5-MoE hybrid (10 full-attn GQA + 30 DeltaNet), exact match to EngineProcess.kt
+        let bpt = if kv_k8v4 && !spill_enabled { 8320u64 } else { 10880u64 };
+        (bpt, 384 * MIB, 9270 * MIB, 262144u32)
     } else if is_nanbeige {
         let bpt = if kv_k8v4 && !spill_enabled { 73216u64 } else { 95744u64 }; // 44 logical full-attn layers
         (bpt, 320 * MIB, 2350 * MIB, 131072u32)
@@ -3452,7 +3460,11 @@ fn is_safe_bundle_filename(name: &str) -> bool {
         return false;
     }
     let low = n.to_ascii_lowercase();
-    low.ends_with(".tarkh") || low.ends_with(".pack") || low.ends_with(".dspk") || low.ends_with(".gguf")
+    low.ends_with(".tarkh")
+        || low.ends_with(".pack")
+        || low.ends_with(".dspk")
+        || low.ends_with(".gguf")
+        || low.ends_with(".steer")
 }
 
 fn is_safe_bundle_subdir(subdir: &str) -> bool {
@@ -3760,21 +3772,24 @@ fn build_quanta_cli_args(
     let is_tarkh = model_low.ends_with(".tarkh");
     let model_family = models::detect_family(&cfg_snap.quanta_model);
     let is_qwen4_tarkh = is_tarkh && model_family == "qwen4";
+    let is_minicpm_o_tarkh = is_tarkh && model_family == "minicpm-o";
     let is_minicpm5_tarkh = is_tarkh && model_family == "minicpm5";
     let is_nanbeige_tarkh = is_tarkh && model_family == "nanbeige";
     let is_inkling_tarkh = is_tarkh && model_family == "inkling";
-    let is_binkv_tarkh = is_qwen4_tarkh || is_minicpm5_tarkh;
+    let is_binkv_tarkh = is_qwen4_tarkh || is_minicpm_o_tarkh || is_minicpm5_tarkh;
     if cfg_snap.kv_k8v4 {
-        // Tarkh v2.4.3: Native K4V4 on Qwen4 & MiniCPM5 (-28% KV RAM, 3/3 needles & 100% identical SHA);
-        // keep K8V4 on Inkling-2 & Nanbeige4.3.
-        if is_binkv_tarkh {
+        // Tarkh v2.5: Native K4V4 on Qwen4 & MiniCPM-o 5.5 (-28% KV RAM, QK-Norm + 75% DeltaNet).
+        // MiniCPM5 has NKV=2 (GQA-16) with NO QK-Norm (only 28 KiB/tok FP16 = 224 MiB @ 8K): keep exact FP16 KV
+        // at <=16K (and MFlashKV-Q8 at >=32K) since Q4_0 K (--kv-k4v4) corrupts multilingual attention.
+        // Keep K8V4 on Inkling-2 & Nanbeige4.3.
+        if is_qwen4_tarkh || is_minicpm_o_tarkh {
             cli_args.push("--kv-k4v4".into());
-        } else {
+        } else if !is_minicpm5_tarkh {
             cli_args.push("--kv-k8v4".into());
         }
     }
-    if (is_binkv_tarkh && effective_ctx >= 8192)
-        || ((is_inkling_tarkh || is_nanbeige_tarkh) && effective_ctx >= 16384)
+    if ((is_qwen4_tarkh || is_minicpm5_tarkh) && effective_ctx >= 8192)
+        || ((is_minicpm_o_tarkh || is_inkling_tarkh || is_nanbeige_tarkh) && effective_ctx >= 16384)
     {
         cli_args.push("--kv-binkv-q4".into());
         if is_binkv_tarkh {
@@ -3788,6 +3803,11 @@ fn build_quanta_cli_args(
             cli_args.push("6".into());
         }
         // v2.2.1: 100% exact lossless full-vocab logits (no --hot-head-tau) & exact full-expert verify
+        cli_args.push("--moe-spec-budget".into());
+        cli_args.push("0".into());
+    } else if is_minicpm_o_tarkh {
+        cli_args.push("--moe-layer-k".into());
+        cli_args.push("6,6,6".into());
         cli_args.push("--moe-spec-budget".into());
         cli_args.push("0".into());
     }
@@ -3845,6 +3865,12 @@ fn build_quanta_cli_args(
         cli_args.push("4".into());
         cli_args.push("--dspark-pmin".into());
         cli_args.push("0.40".into());
+    } else if is_tarkh && is_minicpm_o_tarkh && active_drafter_flag == Some("--dspark") {
+        cli_args.push("--dspark-q4".into());
+        cli_args.push("--dspark-k".into());
+        cli_args.push("3".into());
+        cli_args.push("--dspark-pmin".into());
+        cli_args.push("0.55".into());
     } else if is_tarkh && active_drafter_is_pack {
         if is_nanbeige_tarkh && active_drafter_flag == Some("--dflash2") {
             // Nanbeige DFLASH-2 MUST use output tap (matching EngineProcess.kt & quanta_c_api.cpp)
@@ -3874,6 +3900,11 @@ fn build_quanta_cli_args(
             cli_args.push("7".into());
             cli_args.push("--draft-conf".into());
             cli_args.push("0.35".into());
+        } else if is_minicpm_o_tarkh && active_drafter_flag == Some("--dflash2") {
+            cli_args.push("--spec-k".into());
+            cli_args.push("4".into());
+            cli_args.push("--draft-conf".into());
+            cli_args.push("0.35".into());
         } else if is_inkling_tarkh && active_drafter_flag == Some("--dflash2") {
             cli_args.push("--spec-k".into());
             cli_args.push("7".into());
@@ -3896,6 +3927,14 @@ fn build_quanta_cli_args(
     if let Some(ref ple) = companions.ple {
         cli_args.push("--ple-file".into());
         cli_args.push(ple.to_string_lossy().into_owned());
+    }
+    let is_baked_abliterated =
+        model_low.contains("abliterated") || model_low.contains("uncensored");
+    if !is_baked_abliterated {
+        if let Some(ref st) = companions.steer {
+            cli_args.push("--steer".into());
+            cli_args.push(st.to_string_lossy().into_owned());
+        }
     }
 
     (cli_args, active_drafter, active_mmproj)
@@ -4435,6 +4474,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
         let cfg = state.cfg.lock().unwrap().clone();
         let _active_gen_guard = if req.path.starts_with("/v1/chat/completions")
             || req.path.starts_with("/v1/completions")
+            || req.path.starts_with("/v1/duplex/unit")
         {
             Some(ActiveGenGuard::acquire(&state.active_generations))
         } else {
@@ -4760,6 +4800,49 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
             let _ = http::write_json(&mut stream, 200, &out.encode());
         }
 
+        ("GET", "/api/steer") => {
+            let cfg = state.cfg.lock().unwrap().clone();
+            if let Err(e) = http::proxy_stream(
+                &mut stream,
+                &cfg.backend_url,
+                &cfg.api_key,
+                "GET",
+                "/v1/tarkh/steer",
+                &[],
+                None,
+            ) {
+                let _ = http::write_json(
+                    &mut stream,
+                    200,
+                    &Json::obj(vec![
+                        ("available", Json::Bool(false)),
+                        ("enabled", Json::Bool(false)),
+                        ("error", Json::Str(e)),
+                    ])
+                    .encode(),
+                );
+            }
+        }
+
+        ("POST", "/api/steer") => {
+            let cfg = state.cfg.lock().unwrap().clone();
+            if let Err(e) = http::proxy_stream(
+                &mut stream,
+                &cfg.backend_url,
+                &cfg.api_key,
+                "POST",
+                "/v1/tarkh/steer",
+                &req.body,
+                Some("application/json"),
+            ) {
+                let _ = http::write_json(
+                    &mut stream,
+                    502,
+                    &Json::obj(vec![("ok", Json::Bool(false)), ("error", Json::Str(e))]).encode(),
+                );
+            }
+        }
+
         ("GET", "/api/telemetry") => {
             if req.query.get("live").map(|v| v == "1" || v == "true").unwrap_or(false) {
                 state.telemetry.mark_fast_mode();
@@ -5011,6 +5094,22 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                     active_experts_per_layer.map(Json::Num).unwrap_or(Json::Null),
                 ),
                 ("total_experts", total_experts.map(Json::Num).unwrap_or(Json::Null)),
+                (
+                    "steer_available",
+                    Json::Bool(json_bool_opt(ej, "steer_available").unwrap_or(false)),
+                ),
+                (
+                    "steer_enabled",
+                    Json::Bool(json_bool_opt(ej, "steer_enabled").unwrap_or(false)),
+                ),
+                (
+                    "steer_strength",
+                    json_num_opt(ej, "steer_strength").map(Json::Num).unwrap_or(Json::Null),
+                ),
+                (
+                    "steer_name",
+                    json_str_opt(ej, "steer_name").map(Json::Str).unwrap_or(Json::Null),
+                ),
                 (
                     "engine_soc_name",
                     engine_soc_name.map(Json::Str).unwrap_or(Json::Null),
@@ -6023,7 +6122,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
                                 if let Some(expected) = remote_len_opt {
                                     if final_len < expected {
                                         return Err(format!(
-                                            "Incomplete download for {} ({} / {} bytes) — click Retry to resume",
+                                            "Incomplete download for {} ({} / {} bytes): click Retry to resume",
                                             f.file_name, final_len, expected
                                         ));
                                     }
@@ -6805,7 +6904,7 @@ fn handle_client(mut stream: TcpStream, state: Arc<AppState>, gateway_only: bool
             let status_msg = if ready {
                 "Local engine ready".to_string()
             } else {
-                "Local engine starting — waiting for /health (inspect Engine Logs)".to_string()
+                "Local engine starting: waiting for /health (inspect Engine Logs)".to_string()
             };
             let _ = http::write_json(
                 &mut stream,
@@ -7887,7 +7986,7 @@ fn default_quanta_bin_path() -> String {
 
 fn print_help() {
     println!(
-        "tarkh-desktop v{} — Ultra-light Swiss-monochrome desktop & Raspberry Pi workspace + OpenAI gateway\n\n\
+        "tarkh-desktop v{} - Ultra-light Swiss-monochrome desktop & Raspberry Pi workspace + OpenAI gateway\n\n\
          USAGE:\n\
            tarkh-desktop [OPTIONS]\n\n\
          OPTIONS:\n\
@@ -8162,7 +8261,7 @@ fn main() {
     println!("  Workspace      : {}", cfg.workspace.display());
     if let Some((tok, was_generated)) = api_auth_resolved {
         println!("  --------------------------------------------------------------------");
-        println!("  SECURITY       : Non-loopback bind ({}) — /api/*, /v1/*, /tarkh/* require Bearer auth", cfg.bind_host);
+        println!("  SECURITY       : Non-loopback bind ({}): /api/*, /v1/*, /tarkh/* require Bearer auth", cfg.bind_host);
         if was_generated {
             println!("  Server Token (generated, shown once): {}", tok);
         } else {
@@ -9958,7 +10057,8 @@ mod tests {
         let _ = fs::remove_dir_all(&fake_sysfs);
         let _ = fs::remove_dir_all(&dual_sysfs);
 
-        // 5. Verify on this real Linux workstation: physical cores == 6 (NOT 12 logical SMT threads!)
+        // 5. Verify on any Linux host (workstation, Raspberry Pi, or CI runner):
+        //    physical cores <= logical threads and default_quanta_threads() == phys.clamp(1, 16).
         #[cfg(target_os = "linux")]
         {
             let phys = detect_physical_cpu_cores().expect("Linux sysfs must report physical cores");
@@ -9970,14 +10070,9 @@ mod tests {
                 logical
             );
             assert_eq!(
-                phys, 6,
-                "Expected 6 physical cores on this workstation (NOT 12 logical SMT threads), got {}",
-                phys
-            );
-            assert_eq!(
                 default_quanta_threads(),
-                6,
-                "default_quanta_threads() must return 6 physical cores, not 12"
+                phys.clamp(1, 16) as u32,
+                "default_quanta_threads() must equal physical cores clamped to 1..=16"
             );
         }
     }
@@ -10238,12 +10333,14 @@ mod tests {
 
         // 4d. Already-installed bundle short-circuits cleanly with 200 already_installed
         // (uses sparse files sized >= 90% of expected size so 0 disk blocks are allocated!)
-        let cpm_dir = models_dir.join("MiniCPM5-15B-A2.5B-Tarkh-v2");
+        let cpm_dir = models_dir.join("MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2");
         fs::create_dir_all(&cpm_dir).unwrap();
         let f_main = fs::File::create(cpm_dir.join("MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh")).unwrap();
         f_main.set_len(4_337_916_969).unwrap();
         let f_dspk = fs::File::create(cpm_dir.join("minicpm5-15b-dspark-tarkh-q4-hot16k.dspk")).unwrap();
         f_dspk.set_len(279_172_874).unwrap();
+        let f_steer = fs::File::create(cpm_dir.join("MiniCPM5-15B-A2.5B-Tarkh-v2.steer")).unwrap();
+        f_steer.set_len(122_880).unwrap();
         state.bundle_downloads.lock().unwrap().tasks.clear();
         let (c, done_body) = self_test_post_session(
             port,
@@ -10645,12 +10742,12 @@ EOF
         let Some(Json::Arr(releases)) = parsed.get("releases") else {
             panic!("releases field missing or not an array: {}", body);
         };
-        assert_eq!(releases.len(), 21);
+        assert_eq!(releases.len(), 22);
         assert_eq!(releases[0].get("tag").and_then(|x| x.as_str()), Some("v2.6.0"));
         assert_eq!(releases[0].get("source").and_then(|x| x.as_str()), Some("github"));
-        assert_eq!(releases[1].get("tag").and_then(|x| x.as_str()), Some("v2.4.3"));
+        assert_eq!(releases[1].get("tag").and_then(|x| x.as_str()), Some("v2.5.0"));
         assert_eq!(releases[1].get("source").and_then(|x| x.as_str()), Some("bundled"));
-        assert_eq!(releases[20].get("tag").and_then(|x| x.as_str()), Some("v1.0.0"));
+        assert_eq!(releases[21].get("tag").and_then(|x| x.as_str()), Some("v1.0.0"));
         for rel in releases {
             let u = rel.get("url").and_then(|x| x.as_str()).unwrap_or("");
             assert!(

@@ -1,0 +1,124 @@
+name: Linux x86_64 & ARM64 (Raspberry Pi 5) Release Build
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'quanta_core/**'
+      - 'tarkh_desktop/**'
+      - 'bin/build-desktop-release.sh'
+      - 'bin/build-linux-arm64.sh'
+      - 'bin/install-linux.sh'
+      - 'bin/install-raspberry-pi.sh'
+      - 'bin/tarkh-bridge.py'
+      - '.github/workflows/linux-release-build.yml'
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: linux-release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
+jobs:
+  linux-x86_64:
+    name: Linux x86_64 Engine & Multi-Arch Rust Desktop
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Rust desktop tests & build Linux x86_64 + static ARM64/ARMv7 Desktop + quanta_core x86_64
+        run: |
+          (cd tarkh_desktop && cargo test)
+          chmod +x bin/build-desktop-release.sh
+          ./bin/build-desktop-release.sh dist/linux-x86_64
+          ./dist/linux-x86_64/quanta_core-linux-x86_64 --help | head -n 30
+          ./dist/linux-x86_64/tarkh-desktop-linux-x86_64 --self-test
+          ls -lh dist/linux-x86_64
+
+      - name: Upload Linux x86_64 & multi-arch desktop artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarkh-linux-x86_64-bundle
+          path: |
+            dist/linux-x86_64/quanta_core-linux-x86_64
+            dist/linux-x86_64/tarkh-desktop-linux-x86_64
+            dist/linux-x86_64/tarkh-desktop-linux-aarch64
+            dist/linux-x86_64/tarkh-desktop-linux-armv7
+            dist/linux-x86_64/tarkh-bridge.py
+            dist/linux-x86_64/install-linux.sh
+            dist/linux-x86_64/install-raspberry-pi.sh
+          retention-days: 14
+
+  linux-arm64:
+    name: Linux ARM64 (Raspberry Pi 5 Cortex-A76) Native quanta_core
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build native ARM64 quanta_core (-march=armv8.2-a+dotprod+fp16)
+        run: |
+          uname -a
+          g++ --version
+          mkdir -p dist/linux-arm64
+          g++ -std=c++20 -O3 -march=armv8.2-a+dotprod+fp16 -fno-math-errno \
+            -pthread -Iquanta_core quanta_core/main.cpp -ldl \
+            -o dist/linux-arm64/quanta_core-linux-aarch64
+          strip --strip-all dist/linux-arm64/quanta_core-linux-aarch64 || true
+          chmod +x dist/linux-arm64/quanta_core-linux-aarch64
+          cp dist/linux-arm64/quanta_core-linux-aarch64 dist/linux-arm64/quanta_core-linux-arm64
+          ./dist/linux-arm64/quanta_core-linux-aarch64 --help | head -n 30
+          (cd dist/linux-arm64 && sha256sum quanta_core-linux-arm64 > quanta_core-linux-arm64.sha256)
+          ls -lh dist/linux-arm64
+
+      - name: Upload Linux ARM64 quanta_core artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tarkh-linux-arm64-engine
+          path: |
+            dist/linux-arm64/quanta_core-linux-aarch64
+            dist/linux-arm64/quanta_core-linux-arm64
+            dist/linux-arm64/quanta_core-linux-arm64.sha256
+          retention-days: 14
+
+  release-upload:
+    name: Attach Fresh Linux x86_64 & ARM64 (Pi 5) Binaries to GitHub Release
+    runs-on: ubuntu-latest
+    needs: [linux-x86_64, linux-arm64]
+    if: github.event_name == 'release'
+    permissions:
+      contents: write
+    steps:
+      - name: Download Linux x86_64 & Desktop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: tarkh-linux-x86_64-bundle
+          path: dist/upload
+
+      - name: Download Linux ARM64 engine artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: tarkh-linux-arm64-engine
+          path: dist/upload
+
+      - name: Upload Linux & Raspberry Pi deliverables to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          chmod +x dist/upload/quanta_core-linux-* dist/upload/tarkh-desktop-linux-* dist/upload/tarkh-bridge.py dist/upload/install-*.sh
+          ls -lh dist/upload/
+          gh release upload "$TAG" \
+            dist/upload/quanta_core-linux-x86_64 \
+            dist/upload/quanta_core-linux-aarch64 \
+            dist/upload/quanta_core-linux-arm64 \
+            dist/upload/quanta_core-linux-arm64.sha256 \
+            dist/upload/tarkh-desktop-linux-x86_64 \
+            dist/upload/tarkh-desktop-linux-aarch64 \
+            dist/upload/tarkh-desktop-linux-armv7 \
+            dist/upload/tarkh-bridge.py \
+            dist/upload/install-linux.sh \
+            dist/upload/install-raspberry-pi.sh \
+            --repo "${{ github.repository }}" \
+            --clobber

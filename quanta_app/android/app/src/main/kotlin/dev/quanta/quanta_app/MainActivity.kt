@@ -70,6 +70,8 @@ class MainActivity : FlutterActivity() {
     private var notifPermissionPrompted: Boolean = false
     private lateinit var channel: MethodChannel
     private var voice: VoiceInput? = null
+    private var voiceOut: VoiceOutput? = null
+    private var liveCamera: LiveCameraStream? = null
     private var inAppBrowser: InAppBrowser? = null
     private var browserBridge: BrowserUseBridge? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -146,7 +148,10 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         activeActivityRef.set(WeakReference(this))
         val messenger = flutterEngine.dartExecutor.binaryMessenger
-        voice = VoiceInput(this, messenger, strings)
+        val sharedNeuralStt = NeuralStt(applicationContext)
+        voice = VoiceInput(this, messenger, strings, sharedNeuralStt)
+        voiceOut = VoiceOutput(this, messenger, sharedNeuralStt)
+        liveCamera = LiveCameraStream(this, flutterEngine.renderer, messenger, strings)
         inAppBrowser = InAppBrowser(this, strings)
         browserBridge = BrowserUseBridge(applicationContext, messenger).also { br ->
             flutterEngine.platformViewsController.registry.registerViewFactory(
@@ -863,6 +868,10 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == LiveCameraStream.PERMISSION_REQUEST) {
+            liveCamera?.permissionResult(requestCode, grantResults)
+            return
+        }
         if (requestCode == NOTIF_PERM_REQUEST) {
             val pending = pendingNotifDownload
             pendingNotifDownload = null
@@ -977,6 +986,8 @@ class MainActivity : FlutterActivity() {
         super.onResume()
         activeActivityRef.set(WeakReference(this))
         applyWindowKeepAwakeState()
+        // Automatically restore any previously active Bluetooth peer tunnel after phone wake / Doze.
+        peerClient.reconnectIfNeededAsync()
         if (::channel.isInitialized && !isDestroyed) {
             runOnUiThread {
                 runCatching { channel.invokeMethod("appResumed", null) }
@@ -996,6 +1007,11 @@ class MainActivity : FlutterActivity() {
                 "mmproj-Qwen4-35B-A3B-Q8_0.gguf",
                 "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-GGUF/resolve/main/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
                 0.57,
+            )
+            norm.contains("minicpm o") || norm.contains("minicpmo") -> Triple(
+                "MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+                "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+                0.56,
             )
             (norm.contains("qwen3.5") || norm.contains("qwen3 5")) && norm.contains("9b") -> Triple(
                 "mmproj-Qwen3.5-9B-F16.gguf",
@@ -1485,6 +1501,10 @@ class MainActivity : FlutterActivity() {
         wakeLock = null
         voice?.dispose()
         voice = null
+        voiceOut?.dispose()
+        voiceOut = null
+        liveCamera?.dispose()
+        liveCamera = null
         inAppBrowser?.dismiss()
         inAppBrowser = null
         browserBridge?.dispose()

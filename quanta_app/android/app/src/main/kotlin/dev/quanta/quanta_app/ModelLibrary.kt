@@ -81,7 +81,7 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
     private data class Source(val uri: Uri, val name: String, val bytes: Long?)
 
     private val shard = Regex("""(.+)-(\d{5})-of-(\d{5})\.gguf""", RegexOption.IGNORE_CASE)
-    private val projectorName = Regex("""(^|[-_. ])mmproj([-_. ]|$)""", RegexOption.IGNORE_CASE)
+    private val projectorName = Regex("""(^|[-_. ])(mmproj|vision)([-_. ]|$)""", RegexOption.IGNORE_CASE)
 
     fun storageStats(): Map<String, Any> {
         val dir = dropRoot.apply { mkdirs() }
@@ -153,28 +153,49 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
 
     fun autoProjector(model: Entry): Entry? {
         val entries = entries()
-        // Quanta Core native architectures: Qwen4 supports native `--mmproj` Vision directly inside
-        // quanta_core (never falling back to legacy runtimes). MiniCPM5 / other Quanta Core models
-        // remain text-only and must never auto-pair an mmproj projector.
+        // Quanta Core native architectures: Qwen4 and MiniCPM-o 5.5 support native `--mmproj` Vision
+        // directly inside quanta_core (never falling back to legacy runtimes). MiniCPM5 / other
+        // Quanta Core models remain text-only and must never auto-pair an mmproj projector.
         if (requiresQuantaCore(model.displayName)) {
-            if (!isQwen4Model(model.displayName)) return null
+            val isQ4 = isQwen4Model(model.displayName)
+            val isCpmO = isMiniCpmOModel(model.displayName)
+            if (!isQ4 && !isCpmO) return null
             val projectors = entries.filter { it.projector && !it.companion }
             if (projectors.isEmpty()) return null
-            val qwen4Matches = projectors.filter {
+            val familyMatches = projectors.filter {
                 val lower = it.file.name.lowercase()
-                lower.contains("qwen4") || lower.contains("qwen-4") || lower.contains("qwen_4")
+                if (isCpmO) {
+                    lower.contains("minicpm-o") || lower.contains("minicpm_o") || lower.contains("minicpmo") ||
+                        (lower.contains("minicpm") && (lower.contains("vision") || lower.contains("mmproj")))
+                } else {
+                    lower.contains("qwen4") || lower.contains("qwen-4") || lower.contains("qwen_4")
+                }
             }
-            if (qwen4Matches.isNotEmpty()) {
-                return qwen4Matches.maxWithOrNull(
+            if (familyMatches.isNotEmpty()) {
+                return familyMatches.maxWithOrNull(
                     compareBy<Entry>(
                         { it.group == model.group },
+                        { it.file.name.contains("pad32", ignoreCase = true) },
                         { it.file.name.contains("q8_0", ignoreCase = true) },
                         { it.file.name.contains("f16", ignoreCase = true) || it.file.name.contains("bf16", ignoreCase = true) },
                         { it.file.lastModified() },
                     ),
                 )
             }
-            val sameGroupProjectors = projectors.filter { it.group == model.group }
+            // Never cross-pair incompatible vision projectors (e.g. Qwen4 mmproj onto MiniCPM-o 5.5,
+            // both share n_embd=2048 but use incompatible ViTs and image placeholder tokens).
+            if (isCpmO) {
+                return null
+            }
+            val sameGroupProjectors = projectors.filter {
+                val low = it.file.name.lowercase()
+                it.group == model.group &&
+                    !low.contains("minicpm") &&
+                    !low.contains("gemma") &&
+                    !low.contains("ministral") &&
+                    !low.contains("qwen3") &&
+                    !low.contains("llama")
+            }
             return sameGroupProjectors.singleOrNull()
         }
         val group = entries.filter { it.group == model.group && !it.companion }
@@ -463,10 +484,12 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
                             hdrLen in 2L..(16L * 1024L * 1024L)
                         }
                     val isPleFile = source.name.endsWith(".ple", true) && magic.size >= 4
-                    check(isGguf || isTarkh || isDf2Pack || isIkssPack || isEagle3Pack || isDsparkFile || isInklingEagleBin || isPrefetchSafetensors || isPleFile) {
+                    val isSteerFile = source.name.endsWith(".steer", true) &&
+                        magic.contentEquals("TSTEER01".toByteArray(Charsets.US_ASCII))
+                    check(isGguf || isTarkh || isDf2Pack || isIkssPack || isEagle3Pack || isDsparkFile || isInklingEagleBin || isPrefetchSafetensors || isPleFile || isSteerFile) {
                         strings.text(
-                            "${source.name} is not a valid TARKH, GGUF, .pack (DFlash2/EAGLE-3), or Tarkh companion drafter file.",
-                            "${source.name} n’est pas un fichier TARKH, GGUF, .pack (DFlash2/EAGLE-3) ou drafter compagnon Tarkh valide.",
+                            "${source.name} is not a valid TARKH, GGUF, .steer, .pack (DFlash2/EAGLE-3), or Tarkh companion drafter file.",
+                            "${source.name} n’est pas un fichier TARKH, GGUF, .steer, .pack (DFlash2/EAGLE-3) ou drafter compagnon Tarkh valide.",
                         )
                     }
                     File(pending, source.name).outputStream().use { output ->
@@ -624,6 +647,7 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
         name.endsWith(".pack", true) ||
             name.endsWith(".dspk", true) ||
             name.endsWith(".ple", true) ||
+            name.endsWith(".steer", true) ||
             isCompanionBinName(name) ||
             isCompanionSafetensorsName(name)
 
@@ -639,6 +663,7 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
         val lower = fileName.lowercase()
         return when (family) {
             "qwen4" -> isQwen4Model(lower)
+            "minicpmo" -> isMiniCpmOModel(lower)
             "minicpm5" -> isMiniCpm5Model(lower) ||
                 lower.contains("prefetch") ||
                 lower.contains("dspark")
@@ -755,11 +780,20 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
                 lower.contains("qwen_4")
         }
 
+        fun isMiniCpmOModel(name: String): Boolean {
+            val lower = name.lowercase()
+            return lower.contains("minicpm-o") ||
+                lower.contains("minicpm_o") ||
+                lower.contains("minicpmo")
+        }
+
         fun isMiniCpm5Model(name: String): Boolean {
             val lower = name.lowercase()
-            return lower.contains("minicpm5") ||
-                lower.contains("minicpm-5") ||
-                lower.contains("minicpm_5")
+            return !isMiniCpmOModel(lower) && (
+                lower.contains("minicpm5") ||
+                    lower.contains("minicpm-5") ||
+                    lower.contains("minicpm_5")
+                )
         }
 
         fun isNanbeigeModel(name: String): Boolean =
@@ -770,6 +804,7 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
 
         fun familyKey(name: String): String = when {
             isQwen4Model(name) -> "qwen4"
+            isMiniCpmOModel(name) -> "minicpmo"
             isMiniCpm5Model(name) -> "minicpm5"
             isNanbeigeModel(name) -> "nanbeige"
             isInklingModel(name) -> "inkling"
@@ -781,6 +816,7 @@ internal class ModelLibrary(context: Context, private val strings: NativeStrings
             return lower.endsWith(".tarkh") ||
                 lower.contains(".tarkh") ||
                 isQwen4Model(name) ||
+                isMiniCpmOModel(name) ||
                 isMiniCpm5Model(name) ||
                 isNanbeigeModel(name) ||
                 lower.contains("tarkh-mobile") ||

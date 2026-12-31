@@ -10,8 +10,8 @@ import '../../core/quanta_motion.dart';
 import '../../core/quanta_theme.dart';
 import '../../widgets/tarkh_toast.dart';
 
-/// Crisp Swiss-monochrome container with logical leading accent bar for the
-/// 3-tier model hierarchy (3px high-contrast for Tier 1, 2px graphite for Tier 2).
+/// Crisp Swiss-monochrome card container with clean 1px hairline border
+/// and subtle elevation (no heavy vertical accent stripe).
 class ModelTierCardShell extends StatelessWidget {
   const ModelTierCardShell({
     super.key,
@@ -19,7 +19,7 @@ class ModelTierCardShell extends StatelessWidget {
     required this.child,
     this.isHighlighted = false,
     this.highlightColor,
-    this.borderRadius = 14,
+    this.borderRadius = 16,
   });
 
   final ModelTier tier;
@@ -33,66 +33,37 @@ class ModelTierCardShell extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final qc = theme.extension<QuantaColors>();
-    final inkStrong = scheme.primary;
-    final barColor = switch (tier) {
-      ModelTier.tarkhNative => inkStrong,
-      ModelTier.tarkhSauce => scheme.onSurfaceVariant,
-      ModelTier.ggufStandard => null,
-    };
-    final barWidth = switch (tier) {
-      ModelTier.tarkhNative => 3.0,
-      ModelTier.tarkhSauce => 2.0,
-      ModelTier.ggufStandard => 0.0,
-    };
+    final isDark = theme.brightness == Brightness.dark;
     final borderColor = isHighlighted && highlightColor != null
         ? highlightColor!
-        : switch (tier) {
-            ModelTier.tarkhNative => inkStrong.withValues(alpha: 0.38),
-            ModelTier.tarkhSauce => inkStrong.withValues(alpha: 0.20),
-            ModelTier.ggufStandard => theme.dividerColor.withValues(alpha: 0.7),
-          };
+        : (isDark
+              ? const Color(0xFF252A34)
+              : const Color(0xFFE5E8EE));
     final cardBg = tier == ModelTier.tarkhNative
-        ? (qc?.cardSurface ?? scheme.surfaceContainerLow)
+        ? (qc?.cardSurface ?? scheme.surface)
         : scheme.surface;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(borderRadius),
-      child: Container(
-        decoration: BoxDecoration(
-          color: cardBg,
-          borderRadius: BorderRadius.circular(borderRadius),
-          border: Border.all(
-            color: borderColor,
-            width: 1.0,
-          ),
-          boxShadow: isHighlighted && highlightColor != null
-              ? [
-                  BoxShadow(
-                    color: highlightColor!.withValues(alpha: 0.22),
-                    blurRadius: 0,
-                    spreadRadius: 0.5,
-                  ),
-                ]
-              : null,
+    return Container(
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(borderRadius),
+        border: Border.all(
+          color: borderColor,
+          width: isHighlighted && highlightColor != null ? 1.25 : 1.0,
         ),
-        child: Stack(
-          children: [
-            if (barColor != null && barWidth > 0)
-              PositionedDirectional(
-                start: 0,
-                top: 0,
-                bottom: 0,
-                width: barWidth,
-                child: ColoredBox(color: barColor),
-              ),
-            Padding(
-              padding: EdgeInsetsDirectional.only(
-                start: barWidth > 0 ? barWidth : 0,
-              ),
-              child: child,
-            ),
-          ],
-        ),
+        boxShadow: isDark
+            ? null
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.03),
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(borderRadius),
+        child: child,
       ),
     );
   }
@@ -198,67 +169,76 @@ List<Widget> buildModelTierBadgePills(
     required Color bg,
     required Color fg,
     required Color border,
-    FontWeight weight = FontWeight.w700,
+    FontWeight weight = FontWeight.w600,
   }) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
     decoration: BoxDecoration(
       color: bg,
-      borderRadius: BorderRadius.circular(5),
+      borderRadius: BorderRadius.circular(999),
       border: Border.all(color: border),
     ),
     child: Text(
       label,
       style: TextStyle(
-        fontFamily: 'monospace',
-        fontSize: 12,
+        fontSize: 11,
         fontWeight: weight,
-        letterSpacing: 0.2,
+        letterSpacing: 0.1,
         color: fg,
       ),
     ),
   );
 
-  final fmtUpper = formatExtension.isNotEmpty
-      ? formatExtension.toUpperCase()
-      : '.GGUF';
-
   return [
     switch (tier) {
-      ModelTier.tarkhNative => pill(
-        tier.pillLabel(lang),
-        bg: inkStrong,
-        fg: inkOnStrong,
-        border: inkStrong,
-        weight: FontWeight.w800,
+      ModelTier.tarkhNative => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: inkStrong,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: inkStrong),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '⚡ ',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: inkOnStrong,
+              ),
+            ),
+            Text(
+              '.TARKH',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.2,
+                color: inkOnStrong,
+              ),
+            ),
+          ],
+        ),
       ),
       ModelTier.tarkhSauce => pill(
         tier.pillLabel(lang),
         bg: scheme.surfaceContainerHighest,
         fg: scheme.onSurface,
-        border: inkStrong.withValues(alpha: 0.22),
+        border: inkStrong.withValues(alpha: 0.18),
       ),
       ModelTier.ggufStandard => pill(
         'GGUF',
         bg: Colors.transparent,
         fg: scheme.onSurfaceVariant,
-        border: theme.dividerColor.withValues(alpha: 0.85),
-        weight: FontWeight.w600,
+        border: theme.dividerColor.withValues(alpha: 0.8),
       ),
     },
-    if (tier == ModelTier.tarkhNative)
-      pill(
-        fmtUpper,
-        bg: Colors.transparent,
-        fg: scheme.onSurface,
-        border: inkStrong.withValues(alpha: 0.36),
-      ),
     if (drafterLabel != null && drafterLabel.isNotEmpty)
       pill(
         drafterLabel,
-        bg: scheme.surface,
-        fg: scheme.onSurface,
-        border: theme.dividerColor.withValues(alpha: 0.85),
-        weight: FontWeight.w600,
+        bg: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+        fg: scheme.onSurfaceVariant,
+        border: theme.dividerColor.withValues(alpha: 0.6),
       ),
   ];
 }
@@ -460,6 +440,7 @@ class ModelLibrarySheet extends StatefulWidget {
     this.dropFolder,
     this.busy = false,
     this.embedded = false,
+    this.initialSpotlight,
   });
 
   final EngineMemory? memory;
@@ -479,6 +460,7 @@ class ModelLibrarySheet extends StatefulWidget {
   /// When true, renders inline inside a parent scroll view (e.g. EngineSheet's
   /// unified Models -> RAM Library sub-tab) without a nested sheet wrapper.
   final bool embedded;
+  final CatalogSpotlightFilter? initialSpotlight;
 
   @override
   State<ModelLibrarySheet> createState() => _ModelLibrarySheetState();
@@ -492,9 +474,11 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
   String _query = '';
   _TierFilter _tierFilter = _TierFilter.myRam;
   ModelTierFilter _engineTierFilter = ModelTierFilter.all;
-  CatalogSpotlightFilter _spotlight = CatalogSpotlightFilter.all;
+  late CatalogSpotlightFilter _spotlight =
+      widget.initialSpotlight ?? CatalogSpotlightFilter.all;
   ModelCapability? _capability;
   Set<String> _localFavorites = const {};
+  final Set<String> _expandedBundleIds = <String>{};
   bool _refreshingCatalog = false;
 
   @override
@@ -633,7 +617,6 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
     final mem = widget.memory;
     final hasMem = mem != null && mem.total > 0;
     final freeGib = hasMem ? (mem.available / 1073741824.0) : null;
-    final totalGib = hasMem ? (mem.total / 1073741824.0) : null;
     final dlProgress = widget.bundleDownloadProgress;
 
     final hPad = widget.embedded ? 0.0 : 16.0;
@@ -683,175 +666,99 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
           ),
         ),
 
-      // Live device RAM card
+      // Slim 1-line device RAM + storage telemetry strip (replaces tall dual-bar box)
       Padding(
         padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 6),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
           decoration: BoxDecoration(
             color: scheme.surfaceContainerHighest.withValues(alpha: 0.35),
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: theme.dividerColor.withValues(alpha: 0.65),
+              color: theme.dividerColor.withValues(alpha: 0.55),
             ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Row(
+            key: const Key('library_storage_gauge'),
             children: [
-              Row(
-                children: [
-                  Icon(Icons.memory_rounded, size: 16, color: accent),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      hasMem && deviceTier != null
-                          ? context.tr(
-                              'Detected: ${deviceTier.labelEn} (${freeGib!.toStringAsFixed(1)} / ${totalGib!.toStringAsFixed(1)} GiB free)',
-                              'Détecté : ${deviceTier.labelFr} (${freeGib.toStringAsFixed(1)} / ${totalGib.toStringAsFixed(1)} Gio libres)',
-                            )
-                          : context.tr(
-                              'Select your phone RAM tier to preview compatible models',
-                              'Choisissez un palier RAM pour voir les modèles compatibles',
-                            ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  if (deviceTier != null) ...[
-                    const SizedBox(width: 6),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: accent.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        lang.text(
-                          '≤ ${deviceTier.safeModelBudgetGb.toStringAsFixed(1)} GB',
-                          '≤ ${deviceTier.safeModelBudgetGb.toStringAsFixed(1)} Go',
-                        ),
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: accent,
-                        ),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(width: 4),
-                  SizedBox(
-                    width: 28,
-                    height: 28,
-                    child: IconButton(
-                      key: const Key('catalog_refresh_button'),
-                      padding: EdgeInsets.zero,
-                      visualDensity: VisualDensity.compact,
-                      tooltip: context.tr(
-                        'Refresh signed model catalog',
-                        'Actualiser le catalogue signé',
-                      ),
-                      onPressed: _refreshingCatalog
-                          ? null
-                          : () => _refreshCatalogSilently(force: true),
-                      icon: _refreshingCatalog
-                          ? SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 1.8,
-                                color: accent,
-                              ),
-                            )
-                          : Icon(
-                              Icons.refresh_rounded,
-                              size: 16,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                    ),
-                  ),
-                ],
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: accent,
+                ),
               ),
-              if (hasMem) ...[
-                const SizedBox(height: 5),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: LinearProgressIndicator(
-                    minHeight: 4,
-                    value: ((mem.total - mem.available) / mem.total).clamp(
-                      0.0,
-                      1.0,
-                    ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  [
+                    if (hasMem && deviceTier != null)
+                      context.tr(
+                        '${deviceTier.shortLabelEn} RAM · ${freeGib!.toStringAsFixed(1)} GiB free',
+                        '${deviceTier.shortLabelFr} RAM · ${freeGib.toStringAsFixed(1)} Gio libres',
+                      )
+                    else
+                      context.tr('Select RAM tier', 'Choisir palier RAM'),
+                    if (widget.storageStats case final st?
+                        when st.availableBytes > 0)
+                      formatStorageFreeGb(st.availableBytes, lang),
+                  ].join(' · '),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+              if (deviceTier != null) ...[
+                const SizedBox(width: 6),
+                Text(
+                  lang.text(
+                    '≤${deviceTier.safeModelBudgetGb.toStringAsFixed(1)}G',
+                    '≤${deviceTier.safeModelBudgetGb.toStringAsFixed(1)}Go',
+                  ),
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
                     color: accent,
-                    backgroundColor: scheme.outlineVariant.withValues(
-                      alpha: 0.35,
-                    ),
                   ),
                 ),
               ],
-              if (widget.storageStats case final st?
-                  when st.availableBytes > 0) ...[
-                const SizedBox(height: 7),
-                Row(
-                  key: const Key('library_storage_gauge'),
-                  children: [
-                    Icon(
-                      Icons.storage_rounded,
-                      size: 14,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        formatStorageFreeGb(st.availableBytes, lang),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: scheme.onSurfaceVariant,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ),
-                    if (st.totalBytes > 0) ...[
-                      const SizedBox(width: 6),
-                      Text(
-                        '${(st.totalBytes / 1073741824.0).toStringAsFixed(0)} ${lang.text('GB', 'Go')}',
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                if (st.totalBytes > 0) ...[
-                  const SizedBox(height: 4),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(
-                      minHeight: 3.5,
-                      value: ((st.totalBytes - st.availableBytes) /
-                              st.totalBytes)
-                          .clamp(0.0, 1.0),
-                      color: st.availableBytes < 4 * 1073741824
-                          ? (qc?.warn ?? scheme.error)
-                          : scheme.onSurface.withValues(alpha: 0.45),
-                      backgroundColor: scheme.outlineVariant.withValues(
-                        alpha: 0.35,
-                      ),
-                    ),
+              const SizedBox(width: 4),
+              SizedBox(
+                width: 26,
+                height: 26,
+                child: IconButton(
+                  key: const Key('catalog_refresh_button'),
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  tooltip: context.tr(
+                    'Refresh signed model catalog',
+                    'Actualiser le catalogue signé',
                   ),
-                ],
-              ],
+                  onPressed: _refreshingCatalog
+                      ? null
+                      : () => _refreshCatalogSilently(force: true),
+                  icon: _refreshingCatalog
+                      ? SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.8,
+                            color: accent,
+                          ),
+                        )
+                      : Icon(
+                          Icons.refresh_rounded,
+                          size: 15,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                ),
+              ),
             ],
           ),
         ),
@@ -864,129 +771,9 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
           child: _downloadBanner(context, dlProgress, accent),
         ),
 
-      // RAM Tier chips
-      SizedBox(
-        height: 36,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.symmetric(horizontal: hPad),
-          children: [
-            _tierChip(
-              context,
-              _TierFilter.myRam,
-              deviceTier != null
-                  ? context.tr(
-                      'My RAM (${deviceTier.shortLabelEn})',
-                      'Ma RAM (${deviceTier.shortLabelFr})',
-                    )
-                  : context.tr('Fits my RAM', 'Pour ma RAM'),
-              accent,
-            ),
-            _tierChip(
-              context,
-              _TierFilter.ram6,
-              context.tr('6 GB', '6 Go'),
-              accent,
-            ),
-            _tierChip(
-              context,
-              _TierFilter.ram8,
-              context.tr('8 GB', '8 Go'),
-              accent,
-            ),
-            _tierChip(
-              context,
-              _TierFilter.ram12,
-              context.tr('12 GB', '12 Go'),
-              accent,
-            ),
-            _tierChip(
-              context,
-              _TierFilter.ram24,
-              context.tr('16–24 GB', '16–24 Go'),
-              accent,
-            ),
-            _tierChip(
-              context,
-              _TierFilter.all,
-              context.tr(
-                'All (${ModelCatalog.all.length})',
-                'Tous (${ModelCatalog.all.length})',
-              ),
-              accent,
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 4),
-
-      // Spotlight discovery pills: Recommended | With Drafter | 0% Pruned | Vision | All
-      SizedBox(
-        height: 34,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.symmetric(horizontal: hPad),
-          children: [
-            _spotlightChip(
-              context,
-              CatalogSpotlightFilter.recommended,
-              context.tr('Recommended', 'Recommandés'),
-              accent,
-            ),
-            _spotlightChip(
-              context,
-              CatalogSpotlightFilter.withDrafter,
-              context.tr('With Drafter', 'Avec Drafter'),
-              accent,
-            ),
-            _spotlightChip(
-              context,
-              CatalogSpotlightFilter.unpruned,
-              context.tr('0% Pruned', '0 % Pruné'),
-              accent,
-            ),
-            _spotlightChip(
-              context,
-              CatalogSpotlightFilter.vision,
-              context.tr('Vision', 'Vision'),
-              accent,
-            ),
-            _spotlightChip(
-              context,
-              CatalogSpotlightFilter.all,
-              context.tr('All', 'Tous'),
-              accent,
-            ),
-          ],
-        ),
-      ),
-      const SizedBox(height: 4),
-
-      // Capability filter chips
-      SizedBox(
-        height: 34,
-        child: ListView(
-          scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.symmetric(horizontal: hPad),
-          children: [
-            _capChip(context, null, context.tr('All uses', 'Tous usages')),
-            for (final cap in const [
-              ModelCapability.moe,
-              if (bool.fromEnvironment('TARKH_BROWSER_USE', defaultValue: false))
-                ModelCapability.browserUse,
-              ModelCapability.multimodal,
-              ModelCapability.french,
-              ModelCapability.fast,
-              ModelCapability.coding,
-            ])
-              _capChip(context, cap, cap.label(lang)),
-          ],
-        ),
-      ),
-
-      // Search bar
+      // Compact Search bar
       Padding(
-        padding: EdgeInsets.fromLTRB(hPad, 4, hPad, 3),
+        padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 5),
         child: TextField(
           key: const Key('model_library_search'),
           controller: _searchCtrl,
@@ -1011,52 +798,134 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                   )
                 : null,
             hintText: context.tr(
-              'Search Qwen4, Nanbeige4.3, MiniCPM5, Gemma 4, Granite…',
-              'Chercher Qwen4, Nanbeige4.3, MiniCPM5, Gemma 4, Granite…',
+              'Search MiniCPM, Qwen4, Uncensored, Inkling…',
+              'Chercher MiniCPM, Qwen4, Non censuré, Inkling…',
             ),
             border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(11),
+              borderRadius: BorderRadius.circular(12),
             ),
           ),
           onChanged: (v) => setState(() => _query = v),
         ),
       ),
 
-      // Compact Tier/Favorites Filter Strip + tabular count badge (single dense Swiss row)
+      // Row 1: Unified discovery pills (Uncensored + MoE + Vision right up front!)
+      SizedBox(
+        height: 32,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.symmetric(horizontal: hPad),
+          child: Row(
+            children: [
+              _spotlightChip(
+                context,
+                CatalogSpotlightFilter.all,
+                context.tr('All (${filtered.length})', 'Tous (${filtered.length})'),
+                accent,
+              ),
+              _spotlightChip(
+                context,
+                CatalogSpotlightFilter.abliterated,
+                context.tr('Uncensored', 'Non censuré'),
+                accent,
+                icon: Icons.lock_open_rounded,
+              ),
+              _capChip(context, ModelCapability.moe, ModelCapability.moe.label(lang)),
+              _spotlightChip(
+                context,
+                CatalogSpotlightFilter.vision,
+                context.tr('Vision', 'Vision'),
+                accent,
+              ),
+              _spotlightChip(
+                context,
+                CatalogSpotlightFilter.recommended,
+                context.tr('Recommended', 'Recommandés'),
+                accent,
+              ),
+              _spotlightChip(
+                context,
+                CatalogSpotlightFilter.withDrafter,
+                context.tr('Turbo', 'Turbo'),
+                accent,
+              ),
+              _spotlightChip(
+                context,
+                CatalogSpotlightFilter.unpruned,
+                context.tr('0% Pruned', '0% Pruné'),
+                accent,
+              ),
+              _capChip(context, ModelCapability.french, ModelCapability.french.label(lang)),
+              _capChip(context, ModelCapability.coding, ModelCapability.coding.label(lang)),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 4),
+
+      // Row 2: Compact RAM Tier pills
+      SizedBox(
+        height: 30,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.symmetric(horizontal: hPad),
+          child: Row(
+            children: [
+              _tierChip(
+                context,
+                _TierFilter.myRam,
+                deviceTier != null
+                    ? context.tr(
+                        'My RAM (${deviceTier.shortLabelEn})',
+                        'Ma RAM (${deviceTier.shortLabelFr})',
+                      )
+                    : context.tr('Fits my RAM', 'Pour ma RAM'),
+                accent,
+              ),
+              _tierChip(
+                context,
+                _TierFilter.ram6,
+                context.tr('6 GB', '6 Go'),
+                accent,
+              ),
+              _tierChip(
+                context,
+                _TierFilter.ram8,
+                context.tr('8 GB', '8 Go'),
+                accent,
+              ),
+              _tierChip(
+                context,
+                _TierFilter.ram12,
+                context.tr('12 GB', '12 Go'),
+                accent,
+              ),
+              _tierChip(
+                context,
+                _TierFilter.ram24,
+                context.tr('16–24 GB', '16–24 Go'),
+                accent,
+              ),
+              _tierChip(
+                context,
+                _TierFilter.all,
+                context.tr('All RAM', 'Toute RAM'),
+                accent,
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 4),
+
+      // Row 3: Engine Tier / Favorites filter strip
       Padding(
-        padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 4),
-        child: Row(
-          children: [
-            Expanded(
-              child: ModelTierFilterStrip(
-                selected: _engineTierFilter,
-                favoriteCount: favCatalogCount,
-                keyPrefix: 'engine_tier_chip',
-                onChanged: (next) => setState(() => _engineTierFilter = next),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: theme.dividerColor.withValues(alpha: 0.65),
-                ),
-              ),
-              child: Text(
-                '${filtered.length}',
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
-            ),
-          ],
+        padding: EdgeInsets.fromLTRB(hPad, 0, hPad, 6),
+        child: ModelTierFilterStrip(
+          selected: _engineTierFilter,
+          favoriteCount: favCatalogCount,
+          keyPrefix: 'engine_tier_chip',
+          onChanged: (next) => setState(() => _engineTierFilter = next),
         ),
       ),
     ];
@@ -1106,6 +975,96 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
       final items = <Widget>[];
       final pinnedFavorites = <CatalogModel>[];
       final remaining = <CatalogModel>[];
+
+      // Prominent 1-tap device-RAM recommendation spotlight card when browsing unfiltered
+      if (bestModel != null &&
+          _query.isEmpty &&
+          _engineTierFilter == ModelTierFilter.all &&
+          _spotlight == CatalogSpotlightFilter.all &&
+          _capability == null) {
+        final bmInstalled = bestModel.matchInstalled(widget.installedModels);
+        final canAct = !widget.busy &&
+            (bmInstalled != null
+                ? widget.onLoadInstalled != null
+                : widget.onDownloadBundle != null);
+        final ramLabel = deviceTier != null
+            ? lang.text(deviceTier.shortLabelEn, deviceTier.shortLabelFr)
+            : '${_effectiveEvalRamGb.round()} GB';
+        items.add(
+          Container(
+            key: const Key('catalog_ram_recommended_banner'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: accent.withValues(alpha: 0.35)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.auto_awesome_rounded, size: 18, color: accent),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        context.tr(
+                          'Recommended for $ramLabel RAM · ${bestModel.sizeLabelFor(lang)}',
+                          'Recommandé pour $ramLabel RAM · ${bestModel.sizeLabelFor(lang)}',
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: accent,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        bestModel.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: scheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                if (canAct)
+                  FilledButton.tonal(
+                    key: const Key('catalog_ram_recommended_cta'),
+                    onPressed: () {
+                      if (bmInstalled != null) {
+                        widget.onLoadInstalled!(bmInstalled);
+                      } else {
+                        widget.onDownloadBundle!(bestModel);
+                      }
+                    },
+                    style: FilledButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 6,
+                      ),
+                    ),
+                    child: Text(
+                      bmInstalled != null
+                          ? context.tr('Load', 'Charger')
+                          : context.tr('Get', 'Télécharger'),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      }
 
       for (final m in filtered) {
         final matched = m.matchInstalled(widget.installedModels);
@@ -1365,8 +1324,9 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
     BuildContext context,
     CatalogSpotlightFilter filter,
     String label,
-    Color accent,
-  ) {
+    Color accent, {
+    IconData? icon,
+  }) {
     final selected = _spotlight == filter;
     final cs = Theme.of(context).colorScheme;
     return Padding(
@@ -1376,13 +1336,26 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 0),
         labelPadding: const EdgeInsets.symmetric(horizontal: 2),
-        label: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? accent : cs.onSurface,
-          ),
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(
+                icon,
+                size: 13,
+                color: selected ? accent : cs.onSurfaceVariant,
+              ),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? accent : cs.onSurface,
+              ),
+            ),
+          ],
         ),
         selected: selected,
         showCheckmark: false,
@@ -1405,14 +1378,14 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
 
   Widget _capChip(
     BuildContext context,
-    ModelCapability? cap,
+    ModelCapability cap,
     String label,
   ) {
     final selected = _capability == cap;
     return Padding(
       padding: const EdgeInsets.only(right: 5),
       child: FilterChip(
-        key: Key('cap_chip_${cap?.name ?? 'all'}'),
+        key: Key('cap_chip_${cap.name}'),
         materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
         labelPadding: const EdgeInsets.symmetric(horizontal: 2),
@@ -1421,7 +1394,7 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
         showCheckmark: false,
         visualDensity: VisualDensity.compact,
         onSelected: (_) => setState(() {
-          _capability = selected && cap != null ? null : cap;
+          _capability = selected ? null : cap;
         }),
       ),
     );
@@ -1451,7 +1424,6 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
       0,
       (sum, f) => sum + f.expectedBytes,
     );
-    final archLabel = item.architecture.label(lang);
     final dl = widget.bundleDownloadProgress;
     final isDownloadingThis =
         dl != null && dl.active && dl.modelId == item.id;
@@ -1496,20 +1468,21 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
 
     final itemTier = item.tier;
     final starred = _isFavoriteCatalog(item, installed);
-    final isCardHighlighted =
-        installed != null || isBestForPhone || fit == ModelFit.recommended;
+    final isCardHighlighted = installed != null || isBestForPhone;
+    final bundleExpanded = _expandedBundleIds.contains(item.id);
+    final totalFileCount = 1 + item.companions.length;
 
     return ModelTierCardShell(
       key: Key('catalog_card_${item.id}'),
       tier: itemTier,
       isHighlighted: isCardHighlighted,
-      highlightColor: accent.withValues(alpha: isBestForPhone ? 0.7 : 0.45),
+      highlightColor: accent.withValues(alpha: isBestForPhone ? 0.55 : 0.35),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        padding: const EdgeInsets.fromLTRB(13, 11, 12, 11),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Title + Fit pill + Star button
+            // Row 1: Clean Title + Fit pill + Star button
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1523,45 +1496,53 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleSmall?.copyWith(
                           fontWeight: FontWeight.w700,
+                          letterSpacing: -0.2,
                         ),
                       ),
-                      const SizedBox(height: 1),
+                      const SizedBox(height: 2),
                       Text(
-                        '${item.provider} · $archLabel · ${item.paramsLabel}',
+                        [
+                          item.provider,
+                          item.sizeLabelFor(lang),
+                          lang.text(
+                            'Min ${item.minRamGb} GB',
+                            'Min ${item.minRamGb} Go',
+                          ),
+                          if (item.benchmarkBadgeEn != null)
+                            item.benchmarkBadge(lang)!,
+                        ].join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: scheme.onSurfaceVariant,
-                          fontFamily: 'monospace',
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],
                   ),
                 ),
                 const SizedBox(width: 6),
-                Flexible(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: fitBg,
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      fitLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: fitFg,
-                      ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: fitBg,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    fitLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: fitFg,
                     ),
                   ),
                 ),
-                const SizedBox(width: 5),
+                const SizedBox(width: 4),
                 ModelStarButton(
                   key: Key('catalog_star_${item.id}'),
                   starred: starred,
@@ -1569,12 +1550,12 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                 ),
               ],
             ),
-            const SizedBox(height: 5),
+            const SizedBox(height: 7),
 
-            // Strict Swiss-monochrome Tier + Format + Drafter + Spec badge wrap
+            // Row 2: Slim single-line badge strip (max 3-4 clean pills, zero clutter)
             Wrap(
               spacing: 5,
-              runSpacing: 3,
+              runSpacing: 4,
               children: [
                 ...buildModelTierBadgePills(
                   context,
@@ -1582,135 +1563,194 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                   formatExtension: item.formatExtension,
                   drafterLabel: item.drafterBadgeLabel,
                 ),
-                if (isBestForPhone)
-                Container(
-                  key: Key('best_for_phone_badge_${item.id}'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    context.tr(
-                      '★ Best for your phone',
-                      '★ Idéal pour votre tél.',
+                if (item.isAbliterated)
+                  Container(
+                    key: Key('abliterated_badge_${item.id}'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
                     ),
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: accent,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: accent.withValues(alpha: 0.45),
+                      ),
                     ),
-                  ),
-                ),
-              if (rankLabel != null)
-                _specPill(context, rankLabel),
-              _specPill(
-                context,
-                '${item.quantLabel} · ${item.sizeLabelFor(lang)}',
-              ),
-              _specPill(
-                context,
-                lang.text(
-                  'Min ${item.minRamGb} GB RAM',
-                  'RAM min. ${item.minRamGb} Go',
-                ),
-              ),
-              if (item.benchmarkBadgeEn != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: accent.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    item.benchmarkBadge(lang)!,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: accent,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-
-          // Explicit Bundle Contents chip strip
-          const SizedBox(height: 5),
-          Container(
-            key: Key('bundle_contents_${item.id}'),
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-            decoration: BoxDecoration(
-              color: scheme.surfaceContainerHighest.withValues(alpha: 0.32),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: theme.dividerColor.withValues(alpha: 0.5),
-              ),
-            ),
-            child: Wrap(
-              spacing: 5,
-              runSpacing: 3,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                _bundleChip(
-                  context,
-                  item.formatExtension == '.tarkh'
-                      ? context.tr(
-                          'Base .TARKH · ${item.sizeLabelFor(lang)}',
-                          'Base .TARKH · ${item.sizeLabelFor(lang)}',
-                        )
-                      : context.tr(
-                          'Base GGUF · ${item.sizeLabelFor(lang)}',
-                          'GGUF Base · ${item.sizeLabelFor(lang)}',
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.lock_open_rounded, size: 11, color: accent),
+                        const SizedBox(width: 3),
+                        Text(
+                          context.tr('Uncensored', 'Non censuré'),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: accent,
+                          ),
                         ),
-                  highlighted: false,
-                  accent: accent,
-                ),
-                for (final comp in item.companions)
-                  _bundleChip(
-                    context,
-                    '+ ${comp.label(lang)} · ${comp.sizeLabelFor(lang)}',
-                    highlighted: true,
-                    accent: accent,
+                      ],
+                    ),
+                  )
+                else if (item.hasSteerCompanion)
+                  Container(
+                    key: Key('steer_ready_badge_${item.id}'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: theme.dividerColor.withValues(alpha: 0.65),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.lock_open_outlined,
+                          size: 11,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 3),
+                        Text(
+                          context.tr('Unlockable', 'Déverrouillable'),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                if (item.companions.isNotEmpty)
-                  Text(
-                    '= ${context.tr('Total', 'Total')} ${item.totalBundleSizeLabelFor(lang)} · ${context.tr('all files in 1 tap (skips existing)', 'tout en 1 clic (sans écraser)')}',
-                    style: TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.onSurface,
+                if (isBestForPhone)
+                  Container(
+                    key: Key('best_for_phone_badge_${item.id}'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      context.tr('★ Best for phone', '★ Idéal'),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: accent,
+                      ),
                     ),
                   ),
               ],
             ),
-          ),
-          const SizedBox(height: 5),
+            const SizedBox(height: 8),
 
-          // Summary
-          Text(
-            item.summary(lang),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: scheme.onSurface.withValues(alpha: 0.88),
-              height: 1.28,
+            // Row 3: Sleek collapsible Bundle & Specs details row (keeps card half-height!)
+            InkWell(
+              key: Key('bundle_contents_${item.id}'),
+              borderRadius: BorderRadius.circular(10),
+              onTap: () {
+                HapticFeedback.selectionClick();
+                setState(() {
+                  if (bundleExpanded) {
+                    _expandedBundleIds.remove(item.id);
+                  } else {
+                    _expandedBundleIds.add(item.id);
+                  }
+                });
+              },
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest.withValues(alpha: 0.28),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: theme.dividerColor.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            item.companions.isEmpty
+                                ? context.tr(
+                                    'Details · ${item.quantLabel} · ${item.sizeLabelFor(lang)}',
+                                    'Détails · ${item.quantLabel} · ${item.sizeLabelFor(lang)}',
+                                  )
+                                : context.tr(
+                                    'Bundle ($totalFileCount files · ${item.totalBundleSizeLabelFor(lang)}) · + ${item.companions.first.label(lang)}',
+                                    'Pack ($totalFileCount fichiers · ${item.totalBundleSizeLabelFor(lang)}) · + ${item.companions.first.label(lang)}',
+                                  ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          bundleExpanded
+                              ? Icons.keyboard_arrow_up_rounded
+                              : Icons.keyboard_arrow_down_rounded,
+                          size: 17,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ],
+                    ),
+                    if (bundleExpanded) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        item.summary(lang),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurface.withValues(alpha: 0.85),
+                          height: 1.32,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 5,
+                        runSpacing: 4,
+                        children: [
+                          _bundleChip(
+                            context,
+                            '${item.quantLabel} · ${item.sizeLabelFor(lang)}',
+                            highlighted: false,
+                            accent: accent,
+                          ),
+                          if (rankLabel != null)
+                            _specPill(context, rankLabel),
+                          for (final comp in item.companions)
+                            _bundleChip(
+                              context,
+                              '+ ${comp.label(lang)} · ${comp.sizeLabelFor(lang)}',
+                              highlighted: true,
+                              accent: accent,
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 6),
+            const SizedBox(height: 8),
 
-          // In-card unified bundle download progress
-          if (isDownloadingThis) ...[
-            _downloadBanner(context, dl, accent),
-            const SizedBox(height: 6),
-          ],
+            // In-card unified bundle download progress
+            if (isDownloadingThis) ...[
+              _downloadBanner(context, dl, accent),
+              const SizedBox(height: 8),
+            ],
 
           // Actions row (Wrap guarantees zero horizontal overflow at 360px)
           Wrap(

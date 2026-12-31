@@ -115,7 +115,7 @@ void main() {
       expect(qwen4.supportsDirectDownload, isTrue);
       expect(qwen4.tier, ModelTier.tarkhNative);
       expect(qwen4.drafterBadgeLabel, 'DFLASH-2');
-      expect(qwen4.companions.length, 3);
+      expect(qwen4.companions.length, 4);
       expect(
         qwen4.companions.any(
           (c) =>
@@ -149,24 +149,28 @@ void main() {
       final minicpm5S = byId['minicpm5_15b_tarkh_v2_s']!;
       expect(minicpm5S.isUnpruned, isTrue);
       expect(minicpm5S.drafterBadgeLabel, 'DSpark-Q4');
-      expect(minicpm5S.companions.single.kind, 'drafter');
-      expect(minicpm5S.companions.single.fileName, 'minicpm5-15b-dspark-tarkh-q4-hot16k.dspk');
+      expect(minicpm5S.companions.first.kind, 'drafter');
+      expect(minicpm5S.companions.first.fileName, 'minicpm5-15b-dspark-tarkh-q4-hot16k.dspk');
+      expect(minicpm5S.steerCompanion?.fileName, 'MiniCPM5-15B-A2.5B-Tarkh-v2.steer');
 
       final minicpm5L = byId['minicpm5_15b_tarkh_v2_l']!;
       expect(minicpm5L.isUnpruned, isTrue);
-      expect(minicpm5L.companions.single.fileName, 'minicpm5-15b-dspark-tarkh-q4-hot16k.dspk');
+      expect(minicpm5L.companions.first.fileName, 'minicpm5-15b-dspark-tarkh-q4-hot16k.dspk');
+      expect(minicpm5L.steerCompanion?.fileName, 'MiniCPM5-15B-A2.5B-Tarkh-v2.steer');
 
       final inklingS = byId['inkling_2_mini_tarkh_v2_s']!;
       expect(inklingS.isUnpruned, isTrue);
       expect(inklingS.sizeGb, closeTo(5.79, 0.01));
       expect(inklingS.minEngineVersion, '2.1.2');
-      expect(inklingS.companions.single.fileName, 'inkling2-mini-dflash2-tarkh-v2.pack');
+      expect(inklingS.companions.first.fileName, 'inkling2-mini-dflash2-tarkh-v2.pack');
+      expect(inklingS.steerCompanion?.fileName, 'Inkling-2-Mini-Tarkh-v2.steer');
 
       final inklingL = byId['inkling_2_mini_tarkh_v2_l']!;
       expect(inklingL.isUnpruned, isTrue);
       expect(inklingL.sizeGb, closeTo(9.36, 0.01));
       expect(inklingL.minEngineVersion, '2.1.2');
-      expect(inklingL.companions.single.fileName, 'inkling2-mini-dflash2-tarkh-v2.pack');
+      expect(inklingL.companions.first.fileName, 'inkling2-mini-dflash2-tarkh-v2.pack');
+      expect(inklingL.steerCompanion?.fileName, 'Inkling-2-Mini-Tarkh-v2.steer');
 
       expect(ModelCatalog.bestForRam(6.0)?.id, 'nanbeige_4_3_tarkh_v2');
       expect(ModelCatalog.bestForRam(8.0)?.id, 'minicpm5_15b_tarkh_v2_s');
@@ -190,6 +194,7 @@ void main() {
               theme: theme,
               home: Scaffold(
                 body: ModelLibrarySheet(
+                  key: ValueKey(theme.brightness),
                   memory: _makeMemory(totalGib: 7.6, availGib: 5.2),
                   installedModels: const [],
                   onOpenUrl: (_) async {},
@@ -236,7 +241,15 @@ void main() {
           );
           expect(inkling.companions.first.sizeGb, closeTo(0.21, 0.001));
 
-          // Spotlight filter pills: Recommended, With Drafter, 0% Pruned, Vision, All
+          // Spotlight filter pills: Recommended, Abliterated, With Drafter, 0% Pruned, Vision, All
+          expect(
+            find.byKey(const Key('spotlight_chip_abliterated')),
+            findsOneWidget,
+          );
+          await tester.ensureVisible(
+            find.byKey(const Key('spotlight_chip_withDrafter')),
+          );
+          await tester.pumpAndSettle();
           await tester.tap(
             find.byKey(const Key('spotlight_chip_withDrafter')),
           );
@@ -250,9 +263,8 @@ void main() {
             findsNothing,
           );
 
-          await tester.drag(
-            find.byKey(const Key('spotlight_chip_withDrafter')),
-            const Offset(-140, 0),
+          await tester.ensureVisible(
+            find.byKey(const Key('spotlight_chip_unpruned')),
           );
           await tester.pumpAndSettle();
           await tester.tap(find.byKey(const Key('spotlight_chip_unpruned')));

@@ -1,45 +1,29 @@
-# Tarkh Roadmap — First-Principles Edge Inference Ecosystem
+# Tarkh Roadmap: First-Principles Edge Inference Ecosystem (`v2.5` Shipped -> `v2.6+`)
 
-> **Mission:** *"Bring frontier-class local intelligence to the phone in your pocket and the desk in front of you — no discrete GPU, no cloud, no DGX B200 required."* **Measured numbers, reproducible protocols, full transparency.**
-
----
-
-## P0 — `quanta_core`: First-Principles Multi-Chip Edge Engine
-
-Rather than wrapping generic desktop runtimes, Tarkh treats constrained edge hardware (LPDDR5X/LPDDR4X bandwidth, thermal envelopes, heterogeneous big.LITTLE cores, UMA GPUs, and NVMe/UFS streaming) as first-class constraints:
-
-- [x] **Native C++20 Multi-Architecture Engine (`quanta_core` v2.0)** — Dual-ISA ARM64 dispatch (`i8mm` + `dotprod`), `x86_64` (`AVX2`/`FMA`), Adreno Vulkan 1.1 DP4A Hybrid Prefill, and native engines for `Qwen4-35B-A3B`, `Inkling-2-Mini`, `MiniCPM5-15B-A2.5B`, and `Nanbeige4.3-3B`.
-- [x] **Unified `.tarkh` (`TARKH001`, `TVQ + PV-Tuning`) Format & Lossless Speculative Stack** — Self-contained hardware-prepacked per-role mixed precision (`TVQ2 / TVQ2.5 / TVQ3 / TVQ4`, `INT8` embeddings, `BF16/FP32` exact norms & routers), `0%` expert pruning, `0-ULP` SIMD parity, exact full-vocabulary logits, target-aligned `DFLASH-2` / `EAGLE-3` drafters, and automatic lossless Prompt-Lookup (`+38.0%` S24 Ultra, `+87.5%` Pi 5).
-- [x] **Automatic Quanta Hot-Expert RAM Pool & Qwen4 v2.0 Runtime Boost (Zero-Opt-In)** — Pinned `RssAnon` hot experts + zero-pollution `::pread()` cold bypass (`POSIX_FADV_DONTNEED` on Linux/Android, `F_NOCACHE` + `os_proc_available_memory()` Jetsam floor on iOS), **20/80 work-stealing `ThreadPool`**, **native `.tarkh` PLE RAM cache with parallel `QD=6` `::pread()`**, and **EMNLP 2026 *"Watch Your Norms"* (Eq. 4) `token_alpha` router scaling** (`GSM8K-50 = 94.0%`, `26/26` `100%` `TC16 + Math10` validated at `K=6`); 100% inactive with zero overhead on `>=16 GB` full-RAM devices.
-- [x] **`TARKH-MFlashKV-Edge v2` (`0.5K → 256K`, Zero-Opt-In Automatic) & Persistent `.kvcache` (`TKVC0001`)** — `Block-16 BinKV-Q4` + `4 KiB`-aligned native `f2fs` / `APFS` unlinked spill + **Lazy Geometric KV** enabled automatically across all 4 champions and Android/iOS/Pi5/Desktop: **`0-ULP` (`0.000000e+00`) bit-exact parity** proven across all 4 `.tarkh` checkpoints, **Vault-7 `6,146`-token Needle** (`67%` spilled, `95.6×` less `pread`), **`-84.1%` to `-90.3%` KV RAM** (`256K` Qwen4-35B on 12 GB S24 Ultra at `pp 49.9 / tg 11.2 t/s`, `260.9 MiB` KV; `128K` Qwen4 on Pi 5 16 GB at `7.96 t/s` JSON, `70.6 MiB` KV), plus atomic `.kvcache` prefix restore (`159 ms` S24 Ultra, `34.9 ms` Pi 5).
-- [x] **Hardware Efficiency Knee Auto-Calibrator (`--calibrate-json`) & Power Governor (`--power-mode eco|sweetspot|max`)** — Live bandwidth/ISA/thermal probing with true C-state worker pacing (`--cpu-duty-pct`, `--thermal-cap-c`).
-- [ ] **Tarkh CLI — To Be Announced (TBA)** — Dedicated interactive terminal REPL & live HUD (deferred from v2.0 initial release; planned for a future update).
-- [ ] **v2.1 Kernel, Prefill & Speculative Throughput Wave** — Zipf-contiguous expert disk layout, `SMMLA` / `SDOT` verify micro-kernels, zero-copy UMA Vulkan prefill for `.tarkh`, on-policy target-aligned English/Code/Math/JSON drafter refinement, and router-aware speculative trees.
-- [ ] **v2.1 Quality-Gated Compact `Qwen4-S` Variant (`<12 GB` Phones)** — Target `>=1.5 bpw` (`TVQ1.5`) compact cold-expert compression protecting code & math experts, strictly gated on `GSM8K >= 70%` (the 1-bit `7.52 GiB` `Qwen4-S` experiment dropped `GSM8K` `73.0% → 10.0%` and was quarantined from v2.0).
+> **Mission:** *"Bring frontier-class local intelligence to the phone in your pocket and the desk in front of you: no discrete GPU, no cloud, no datacenter required."* **Measured numbers, reproducible protocols, full transparency.**
 
 ---
 
-## P1 — Effortless Model Management, Lazy Vision & Agentic Research
+## Shipped through Tarkh v2.5
 
-- [x] **1-Click Turnkey Gallery Bundles & Lazy Vision (`0 ms` / `0 MiB` Boot)** — Install complete bundles in 1 tap on both **Tarkh Mobile** (`ForegroundService` ETag-verified `If-Range` resume) and **Tarkh Desktop / USB-C Remote Bridge** (`Qwen4-35B` 1-click bundle includes Base + `pread` PLE + `DFLASH-2` ML-24K + **Lazy Vision `mmproj` `0.57 GiB`** mapped strictly on first image with `0 ms`/`0 MiB` idle overhead).
-- [x] **Web Search & Deep Research Harness V2 (Zero API Key, SSRF-Hardened)** — Entity-preserving query cleaning, strict topic-gated dev/research providers (GitHub, HN, arXiv), query-focused Readability full-page excerpt reranking, and native Deep Research completion notifications on Android & Tarkh Desktop.
-- [x] **Conversation Auto-Compaction (`80%` Threshold + `/compact`)** — Preserves the last 2 turns verbatim while collapsing older history into a structured memory card.
-- [ ] **v2.1 Bundle Archive & Delta Sync** — Optional `.tar.zst` / sparse transfer for moving full `.tarkh` bundles directly between phone, tablet, PC, and Raspberry Pi 5 over USB-C.
-
----
-
-## P2 — Multi-Device Ecosystem & Community Per-Device Profiles
-
-- [x] **Tarkh Desktop v2.0 (`1.7 MiB` Pure Rust, Zero Crates, `< 6 MiB` RSS)** — Linux / macOS / Windows / Raspberry Pi 5 (`8 GB` & `16 GB`), **1-Click Turnkey Gallery Bundles** (local & remote USB-C phone), **`256K` remote context support**, **clean Desktop teardown** (zero orphan processes), hardened CSP preview, 1-Tap USB-C Pairing with revocable per-PC Bearer tokens, Web Search & Deep Research Harness V2 + native notifications, Auto-Compact, Live Diagnostic Cockpit, Lazy Vision, 16-language UI + opt-in STT, and isolated `~/TarkhWorkspace`.
-- [x] **Tarkh Mobile App v2.0 (`quanta_app` — 16 Languages, Dark/Light/System)** — Clean `Eco / Balanced / Max` profiles, Dual-Mode In-App Benchmarks + 1-Click Privacy-Safe GitHub Reporting, 1-Tap USB-C Pairing, Bluetooth Continuity (`Host | Client`), and full 16-language parity (`EN`, `FR`, `zh-CN`, and 13 more).
-- [x] **Open Benchmark & Quality Protocols (`benchmarks/PROTOCOL.md`, `benchmarks/QUALITY-PROTOCOL.md`, `docs/QUALITY-PAPER-v2.md`)** — Frozen `seed=42` 9-benchmark quality audit + 1-command reproducible hardware benchmark harness (`run_transparent_bench.py`) and opt-in community hardware telemetry (`hardware-bench.yml`).
-- [ ] **v2.1 Automatic Community-Calibrated Per-Device Profiles** — Synthesize verified `hardware-bench.yml` submissions into automatic zero-config default profiles for Galaxy S24/S25/S26 Ultra, Pixels, iPhones, Raspberry Pi 5 (`8 GB` / `16 GB`), and Chromebooks.
-- [ ] **v2.1 Multi-Device Distributed Compute Pool** — Seamless automatic routing between local device, USB-C phone, Bluetooth tablet, and LAN Raspberry Pi 5 based on model size and battery/thermal budget.
+- [x] **Native C++20 Multi-Architecture Engine (`quanta_core` v2.5)**: Dual-ISA ARM64 dispatch (`i8mm` + `dotprod`), `x86_64` (`AVX2+FMA`), Adreno Vulkan 1.1/1.2 DP4A Hybrid Prefill, and native `.tarkh` (`TARKH001`, 0% pruned, exact full vocabulary) engines for `MiniCPM-o 5.5`, `Qwen4-35B-A3B`, `MiniCPM5-15B-A2.5B`, and `Inkling-2-Mini`.
+- [x] **MiniCPM-o 5.5 Live Vision, 1-Pass `<unit>` Full-Duplex & Preemptible Open-Media KV Prewarm**: Zero-loss `v2.5-S` (`7.59 GiB`, `k=6`, McNemar `p=1.000` Tier-2 parity), `Q8_0-Pad32` Vision (`568.3 MiB`) with 4Q-Tiled INT8+FP16 Flash-ViT MHA + `B=128` L2/L3 cache-tiled ViT GEMM (`2.05x` faster HD Vision on ARM64 Pi 5), Official `DSpark-Q4` (`269.6 MiB`, `25.4 t/s` S24 Ultra, `27.02 t/s` Desktop), and background Open-Media-Prefix KV Prewarm (`6.72x` faster Classic Chat photo TTFT, `< 30 ms` foreground preemption).
+- [x] **Animated Live Voice Robot, Full-Screen Live Camera, Supertonic 3 Studio Voices & 16-Language Whisper STT**: Offline neural voice stack (`10` Supertonic 3 voices at `44.1 kHz` with tightened 30-char Chunk #0 synthesis and eager `VoiceTtsChunker`; 16-language speculative Whisper STT cutting `-420 to -650 ms`), full-screen Live Camera viewfinder, and speaker/earpiece toggle.
+- [x] **Opt-In Uncensored Modes (`.steer` Live Toggle & Direct-BF16 `Abliterated`)**: `81-163 KiB` reversible `TSTEER01` sidecars (OFF by default) and standalone `Abliterated` checkpoints across all 4 flagship champions.
+- [x] **`TARKH-MFlashKV-Edge v3.2 Elastic` (`0.5K -> 256K`, Zero Opt-In) & Quanta Hot-Expert RAM Pool**: `K4V4 + Adaptive BinKV-Q4` (`0-ULP` parity, `0.0 MiB` SSD writes up to `64K` Qwen4 on 16 GB hosts, `262K` context on 12 GB phones) plus pinned `RssAnon` hot experts and zero-pollution `::pread()` cold bypass across Android, iOS (`os_proc_available_memory()`), Raspberry Pi 5, and Desktop.
+- [x] **Multi-Device Ecosystem (`Tarkh Mobile`, `Tarkh Desktop 1.7 MiB Rust`, `Tarkh Web PWA`, `TarkhOS v0.2.5 Terminal Edition`)**: 1-Click Turnkey Gallery Bundles, 1-Tap USB-C Pairing, Bluetooth SPP auto-reconnect, Web Search & Deep Research Harness V2, Studio Documents (`.docx/.xlsx/.pptx/.pdf`), 16-language UI, and `16 KiB` ELF Google Play packaging.
 
 ---
 
-## P3 — iOS / iPhone Production Graduation & Dedicated Edge Accelerators
+## Tarkh v2.6+: Lean High-Impact Innovations (Zero Heavy New Engines)
 
-- [ ] **iPhone / iOS Production Release (`QuantaCore.xcframework`)** — Graduate the Jetsam-safe `.tarkh` Beta (`os_proc_available_memory()` + `F_NOCACHE`) to full TestFlight / App Store readiness with Metal unified-memory prefill/decode shaders and native iOS thermal telemetry.
-- [ ] **Dedicated Edge NPU Backends** — Evaluate prefill & draft-head offload to Qualcomm Hexagon HTP and Raspberry Pi AI HAT+.
-- [ ] **Generic `.tarkh` Family Coverage** — Expand native `quanta_core` `.tarkh` coverage to additional open dense & MoE model families with automatic kernel selection.
+Our guiding rule for `v2.6+` is **maximum real-world responsiveness and daily usefulness with zero bloat**: reuse the existing C++20 `quanta_core`, Vulkan SPIR-V, and Flutter Canvas foundation rather than bolting on heavy third-party runtimes.
+
+- [ ] **Adreno 750 & Vulkan 1.2 DP4A ViT Offload + `Qwen4VkDecode` `HC=1` Generalization**: Reuse our existing `adreno_vk.hpp` `plain8_dp4a` SPIR-V shader to offload `L0-6` SigLIP `Q8_0` FFN/QKV GEMMs (`~3x` faster mobile HD-OCR toward sub-350 ms on Snapdragon 8 Gen 3), and generalize `Qwen4VkDecode` (`HC=1 || HC=4` + `emb_override`) so `MiniCPM-o 5.5` runs full 1-submit Vulkan GPU decode and multimodal prefill on desktop/laptop/mobile GPUs.
+- [ ] **Expressive Tarkh Mascot v2 (Eye-Tracking & Micro-Reactions)**: Upgrade the pure-Canvas Tarkh Robot with our refined Swiss-companion mascot silhouette, glance-to-photo eye tracking when an image is staged, and ultra-low-power idle rendering (zero heavy Lottie/Rive runtime).
+- [ ] **One-Tap Offline Document & Label Scanner**: Dedicated instant Photo/Camera OCR preset in Chat & Live Voice backed by Open-Media-Prefix KV Prewarm + Auto-HD `Q8_0-Pad32` Vision (`Copy / Translate / Summarize / Export Markdown` 100% offline).
+- [ ] **Speculative Typed-Prompt & Quick-Reply KV Prewarm**: Extend preemptible `/v1/kv/prewarm` to warm long conversation prefixes and suggested follow-ups while reading or typing, eliminating multi-turn prompt prefill stalls.
+- [ ] **Automatic Community-Calibrated Per-Device Profiles**: Synthesize verified opt-in `hardware-bench.yml` submissions into zero-config default profiles across Snapdragon 8 Gen 2/3/Elite, Dimensity, Exynos, Tensor, Apple A17/A18/M-series, and Raspberry Pi 5 (`8 GB` / `16 GB`).
+- [ ] **True Native Audio-In/Out Research (`MiniCPM-o 5.5` Audio Projector / Token2Wav)**: Evaluate Whisper-free native audio streaming directly inside `quanta_core` once audio weights fit cleanly alongside hot MoE experts inside 12 GB mobile RAM budgets.
+- [ ] **iOS Production Graduation & Metal Unified-Memory Shaders**: Graduate `QuantaCore.xcframework` from unsigned `.ipa` Beta to full TestFlight / App Store readiness with Metal prefill/decode shaders and native iOS thermal telemetry.
+- [ ] **Tarkh CLI & Optional Bundle Delta Sync**: Interactive terminal REPL (`TBA`) and `.tar.zst` USB-C bundle transfer between phone, PC, and Raspberry Pi 5.

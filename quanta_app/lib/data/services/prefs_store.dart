@@ -16,6 +16,7 @@ class PrefsStore {
 
   static const _kSavedPeers = 'quanta.savedPeers';
   static const _kFavoriteModels = 'quanta.favoriteModels';
+  static const _kUncensoredModels = 'quanta.uncensoredModels';
   static const _kLastLoadedModelId = 'quanta.lastLoadedModelId';
   static const _kModelLastUsedMs = 'quanta.modelLastUsedMs';
   static const _kAutoUnloadOnExit = 'quanta.autoUnloadOnExit';
@@ -42,6 +43,7 @@ class PrefsStore {
   static const _kPort = 'quanta.port';
   static const _kModel = 'quanta.model';
   static const _kMaxTokens = 'quanta.maxTokens';
+  static const _kReplyLength = 'quanta.replyLength';
   static const _kTemperature = 'quanta.temperature';
   static const _kTopP = 'quanta.topP';
   static const _kSystem = 'quanta.system';
@@ -57,6 +59,8 @@ class PrefsStore {
   static const _kTheme = 'quanta.theme';
   static const _kDismissedUpdateVersion = 'quanta.dismissedUpdateVersion';
   static const _kOnboardingCompleted = 'quanta.onboardingCompletedV1';
+  static const _kVoiceAvatarStyle = 'quanta.voiceAvatarStyle';
+  static const _kOmniVoiceUrl = 'quanta.omniVoiceUrl';
 
   Future<ChatSettings> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -107,6 +111,10 @@ class PrefsStore {
       port: prefs.getInt(_kPort) ?? 8080,
       model: prefs.getString(_kModel) ?? 'local',
       maxTokens: prefs.getInt(_kMaxTokens) ?? 2048,
+      replyLength: ReplyLength.values.firstWhere(
+        (v) => v.name == prefs.getString(_kReplyLength),
+        orElse: () => ReplyLength.balanced,
+      ),
       temperature: (prefs.getDouble(_kTemperature) ?? 0.6).clamp(0, 2),
       topP: (prefs.getDouble(_kTopP) ?? 0.95).clamp(0.05, 1),
       systemPrompt: prefs.getString(_kSystem) ?? '',
@@ -169,6 +177,7 @@ class PrefsStore {
     await prefs.setInt(_kPort, settings.port);
     await prefs.setString(_kModel, settings.model);
     await prefs.setInt(_kMaxTokens, settings.maxTokens);
+    await prefs.setString(_kReplyLength, settings.replyLength.name);
     await prefs.setDouble(_kTemperature, settings.temperature);
     await prefs.setDouble(_kTopP, settings.topP);
     await prefs.setString(_kSystem, settings.systemPrompt);
@@ -239,6 +248,29 @@ class PrefsStore {
       await prefs.setStringList(
         _kFavoriteModels,
         favorites.where((e) => e.trim().isNotEmpty).toList()..sort(),
+      );
+    } catch (_) {}
+  }
+
+  Future<Set<String>> loadUncensoredModels() async {
+    if (runtimeType != PrefsStore) return const {};
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = prefs.getStringList(_kUncensoredModels);
+      if (list == null) return const {};
+      return list.where((e) => e.trim().isNotEmpty).toSet();
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> saveUncensoredModels(Set<String> modelIds) async {
+    if (runtimeType != PrefsStore) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _kUncensoredModels,
+        modelIds.where((e) => e.trim().isNotEmpty).toList()..sort(),
       );
     } catch (_) {}
   }
@@ -337,6 +369,43 @@ class PrefsStore {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setBool(_kOnboardingCompleted, completed);
+    } catch (_) {}
+  }
+
+  Future<String> loadVoiceAvatarStyle() async {
+    if (runtimeType != PrefsStore) return 'spectralOrb';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final v = prefs.getString(_kVoiceAvatarStyle)?.trim();
+      return (v == null || v.isEmpty) ? 'spectralOrb' : v;
+    } catch (_) {
+      return 'spectralOrb';
+    }
+  }
+
+  Future<void> saveVoiceAvatarStyle(String style) async {
+    if (runtimeType != PrefsStore) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kVoiceAvatarStyle, style.trim());
+    } catch (_) {}
+  }
+
+  Future<String> loadOmniVoiceUrl() async {
+    if (runtimeType != PrefsStore) return '';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return (prefs.getString(_kOmniVoiceUrl) ?? '').trim();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  Future<void> saveOmniVoiceUrl(String url) async {
+    if (runtimeType != PrefsStore) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kOmniVoiceUrl, url.trim());
     } catch (_) {}
   }
 }

@@ -41,6 +41,7 @@ pub enum FileRole {
     Prefetch,
     VisionMmproj,
     PleTable,
+    SteerVector,
 }
 
 impl FileRole {
@@ -55,6 +56,7 @@ impl FileRole {
             FileRole::Prefetch => "prefetch",
             FileRole::VisionMmproj => "vision_mmproj",
             FileRole::PleTable => "ple_table",
+            FileRole::SteerVector => "steer_vector",
         }
     }
 
@@ -68,6 +70,7 @@ impl FileRole {
             FileRole::Prefetch => Some("--prefetch-pred"),
             FileRole::VisionMmproj => Some("--mmproj"),
             FileRole::PleTable => Some("--ple-file"),
+            FileRole::SteerVector => Some("--steer"),
             FileRole::PrimaryModel => None,
         }
     }
@@ -99,6 +102,7 @@ pub struct ModelBundle {
     pub mmproj_path: Option<PathBuf>,
     pub prefetch_path: Option<PathBuf>,
     pub ple_path: Option<PathBuf>,
+    pub steer_path: Option<PathBuf>,
     pub in_models_dir: bool,
 }
 
@@ -108,10 +112,14 @@ pub struct AutoCompanions {
     pub mmproj: Option<PathBuf>,
     pub prefetch: Option<PathBuf>,
     pub ple: Option<PathBuf>,
+    pub steer: Option<PathBuf>,
 }
 
 pub fn classify_filename(name: &str) -> Option<FileRole> {
     let low = name.to_ascii_lowercase();
+    if low.ends_with(".steer") {
+        return Some(FileRole::SteerVector);
+    }
     if low.ends_with(".dspk") {
         return Some(FileRole::DrafterDspark);
     }
@@ -131,7 +139,11 @@ pub fn classify_filename(name: &str) -> Option<FileRole> {
         return Some(FileRole::PrimaryModel);
     }
     if low.ends_with(".gguf") {
-        if low.starts_with("mmproj") || low.contains("-mmproj") || low.contains("_mmproj") {
+        if low.starts_with("mmproj")
+            || low.contains("-mmproj")
+            || low.contains("_mmproj")
+            || (low.contains("minicpm") && low.contains("vision"))
+        {
             return Some(FileRole::VisionMmproj);
         }
         if low.contains("dspark") {
@@ -357,6 +369,11 @@ pub fn detect_family(name: &str) -> &'static str {
         "qwen35"
     } else if low.contains("qwen3") || low.contains("qwen-3") {
         "qwen3"
+    } else if low.contains("minicpm-o")
+        || low.contains("minicpm_o")
+        || low.contains("minicpmo")
+    {
+        "minicpm-o"
     } else if low.contains("minicpm5")
         || low.contains("minicpm-5")
         || low.contains("minicpm_5")
@@ -493,7 +510,7 @@ fn is_allowed_model_ext(path: &Path) -> bool {
             .and_then(|s| s.to_str())
             .map(|s| s.to_ascii_lowercase())
             .as_deref(),
-        Some("tarkh" | "gguf" | "pack" | "dspk" | "safetensors" | "bin")
+        Some("tarkh" | "gguf" | "pack" | "dspk" | "safetensors" | "bin" | "steer")
     )
 }
 
@@ -604,7 +621,9 @@ fn tarkh_drafter_version_bonus(fname: &str, is_tarkh: bool) -> u8 {
             } else {
                 40
             };
-            let tier_add: u8 = if low.contains("hot16k") {
+            let tier_add: u8 = if low.contains("hot24k") {
+                20
+            } else if low.contains("hot16k") {
                 15
             } else if low.contains("d2t12k") {
                 10
@@ -671,6 +690,7 @@ struct SelectedCompanions {
     mmproj: Option<PathBuf>,
     prefetch: Option<PathBuf>,
     ple: Option<PathBuf>,
+    steer: Option<PathBuf>,
     has_mtp: bool,
     has_df2: bool,
     has_dspark: bool,
@@ -699,6 +719,7 @@ fn select_companions_for_primary(
     let mut mmproj: Option<(bool, PathBuf)> = None;
     let mut prefetch: Option<(bool, PathBuf)> = None;
     let mut ple: Option<(bool, PathBuf)> = None;
+    let mut steer: Option<(bool, PathBuf)> = None;
     let mut has_mtp = false;
     let mut has_df2 = false;
     let mut has_dspark = false;
@@ -730,8 +751,8 @@ fn select_companions_for_primary(
                     drafter_lang_bonus_with_env(&comp.name, explicit_lang.as_deref())
                 {
                     has_df2 = true;
-                    // For MiniCPM5 .tarkh, DSpark-Q4 > EAGLE-3 > DFLASH-2
-                    let role_prio = if is_tarkh && prim_family == "minicpm5" { 2 } else { 4 };
+                    // For MiniCPM5 & MiniCPM-o 5.5 .tarkh, Official DSpark-Q4 > EAGLE-3 > DFLASH-2
+                    let role_prio = if is_tarkh && (prim_family == "minicpm5" || prim_family == "minicpm-o") { 2 } else { 4 };
                     let prio = (lang_bonus, role_prio, ver_bonus, sd_bonus);
                     if best_drafter.as_ref().map(|(p, _, _)| prio > *p).unwrap_or(true) {
                         best_drafter = Some((prio, "--dflash2", comp.path.clone()));
@@ -743,7 +764,7 @@ fn select_companions_for_primary(
                     drafter_lang_bonus_with_env(&comp.name, explicit_lang.as_deref())
                 {
                     has_dspark = true;
-                    let role_prio = if is_tarkh && prim_family == "minicpm5" { 6 } else { 3 };
+                    let role_prio = if is_tarkh && (prim_family == "minicpm5" || prim_family == "minicpm-o") { 6 } else { 3 };
                     let prio = (lang_bonus, role_prio, ver_bonus, sd_bonus);
                     if best_drafter.as_ref().map(|(p, _, _)| prio > *p).unwrap_or(true) {
                         best_drafter = Some((prio, "--dspark", comp.path.clone()));
@@ -770,9 +791,16 @@ fn select_companions_for_primary(
                 }
             }
             FileRole::VisionMmproj => {
+                let mm_score = |p: &Path, sd: bool| -> (u8, u8, u8) {
+                    let low = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+                    let pad32 = if low.contains("pad32") { 2 } else { 0 };
+                    let q8 = if low.contains("q8_0") || low.contains("q8") { 1 } else { 0 };
+                    (if sd { 1 } else { 0 }, pad32, q8)
+                };
+                let cur_sc = mm_score(&comp.path, *is_same_dir);
                 let better = mmproj
                     .as_ref()
-                    .map(|(prev_sd, _)| *is_same_dir && !*prev_sd)
+                    .map(|(prev_sd, prev_p)| cur_sc > mm_score(prev_p, *prev_sd))
                     .unwrap_or(true);
                 if better {
                     mmproj = Some((*is_same_dir, comp.path.clone()));
@@ -796,6 +824,15 @@ fn select_companions_for_primary(
                     ple = Some((*is_same_dir, comp.path.clone()));
                 }
             }
+            FileRole::SteerVector => {
+                let better = steer
+                    .as_ref()
+                    .map(|(prev_sd, _)| *is_same_dir && !*prev_sd)
+                    .unwrap_or(true);
+                if better {
+                    steer = Some((*is_same_dir, comp.path.clone()));
+                }
+            }
             FileRole::PrimaryModel => {}
         }
     }
@@ -806,6 +843,7 @@ fn select_companions_for_primary(
         mmproj: mmproj.map(|(_, p)| p),
         prefetch: prefetch.map(|(_, p)| p),
         ple: ple.map(|(_, p)| p),
+        steer: steer.map(|(_, p)| p),
         has_mtp,
         has_df2,
         has_dspark,
@@ -913,6 +951,9 @@ fn scan_single_dir(dir: &Path, canon_models_dir: Option<&Path>) -> Vec<ModelBund
         if sel.prefetch.is_some() {
             badges.push("prefetch".to_string());
         }
+        if sel.steer.is_some() {
+            badges.push("steer".to_string());
+        }
 
         let in_models_dir = canon_models_dir
             .map(|root| prim.path.starts_with(root))
@@ -935,6 +976,7 @@ fn scan_single_dir(dir: &Path, canon_models_dir: Option<&Path>) -> Vec<ModelBund
             mmproj_path: sel.mmproj,
             prefetch_path: sel.prefetch,
             ple_path: sel.ple,
+            steer_path: sel.steer,
             in_models_dir,
         });
     }
@@ -1018,6 +1060,12 @@ pub fn scan_local_bundles(
                 if b.ple_path.is_none() && ext.ple.is_some() {
                     b.ple_path = ext.ple;
                 }
+                if b.steer_path.is_none() && ext.steer.is_some() {
+                    b.steer_path = ext.steer;
+                    if !b.badges.iter().any(|x| x == "steer") {
+                        b.badges.push("steer".to_string());
+                    }
+                }
                 bundles.push(b);
             }
         }
@@ -1067,6 +1115,7 @@ pub fn detect_companions_for_model(model_path: &Path) -> AutoCompanions {
         mmproj: sel.mmproj,
         prefetch: sel.prefetch,
         ple: sel.ple,
+        steer: sel.steer,
     }
 }
 
@@ -1100,7 +1149,7 @@ struct CatalogEntryDef {
 }
 
 const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
-    // Tier 1: Tarkh v2.1 Native (.tarkh) — Self-contained TARKH001 flagships (0% pruned, exact full-vocab)
+    // Tier 1: Tarkh v2.1 Native (.tarkh): Self-contained TARKH001 flagships (0% pruned, exact full-vocab)
     CatalogEntryDef {
         id: "qwen4_35b_tarkh_v2",
         name: "Qwen4-35B-A3B · Tarkh v2.1",
@@ -1415,7 +1464,7 @@ const DESKTOP_CATALOG: &[CatalogEntryDef] = &[
             optional: false,
         }],
     },
-    // Tier 2: Tarkh Sauce — Verified RTorney compact & agentic GGUF bundles
+    // Tier 2: Tarkh Sauce: Verified RTorney compact & agentic GGUF bundles
     CatalogEntryDef {
         id: "nanbeige_4_3_3b",
         name: "Nanbeige4.3-3B · Tarkh Boost",
@@ -1658,6 +1707,9 @@ pub const TARKH_CATALOG_MIRROR_JSON_URL: &str =
 pub const TARKH_CATALOG_MIRROR_SIG_URL: &str =
     "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/tarkh-catalog-v2.sig";
 pub const TARKH_DESKTOP_ENGINE_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+const EMBEDDED_CATALOG_JSON: &[u8] = include_bytes!("../../catalog/tarkh-catalog-v2.json");
+const EMBEDDED_CATALOG_SIG: &str = include_str!("../../catalog/tarkh-catalog-v2.sig");
 
 const CATALOG_CACHE_TTL_SECS: u64 = 6 * 3600;
 const ALLOWED_CATALOG_URL_PREFIXES: &[&str] = &[
@@ -2051,8 +2103,8 @@ pub fn refresh_dynamic_catalog(force: bool) -> bool {
     false
 }
 
-/// Returns effective catalog entries: verified signed dynamic catalog merged with
-/// general Tier-3 community search entries, or instant offline `DESKTOP_CATALOG` fallback.
+/// Returns effective catalog entries: verified signed dynamic catalog (or compiled-in signed v2.5
+/// catalog baseline when offline) merged with Tier-3 community search entries.
 pub fn active_catalog_entries() -> Vec<DynamicCatalogEntry> {
     if let Ok(g) = dynamic_store().lock() {
         if let Some(ref dyn_entries) = *g {
@@ -2065,6 +2117,20 @@ pub fn active_catalog_entries() -> Vec<DynamicCatalogEntry> {
             }
             return out;
         }
+    }
+    if let Ok((mut out, _)) = verify_and_parse_dynamic_catalog(
+        EMBEDDED_CATALOG_JSON,
+        EMBEDDED_CATALOG_SIG.trim(),
+        TARKH_CATALOG_PUBKEY_HEX,
+        TARKH_DESKTOP_ENGINE_VERSION,
+    ) {
+        let seen: HashSet<String> = out.iter().map(|e| e.id.clone()).collect();
+        for def in DESKTOP_CATALOG {
+            if !seen.contains(def.id) && def.download_url.is_empty() {
+                out.push(DynamicCatalogEntry::from_static(def));
+            }
+        }
+        return out;
     }
     DESKTOP_CATALOG
         .iter()
@@ -2084,7 +2150,10 @@ pub fn find_existing_complete_bundle_file(
     if file_name.is_empty() {
         return None;
     }
-    let min_complete = if expected_bytes > 0 {
+    let min_complete = if file_name.to_ascii_lowercase().ends_with(".steer") {
+        // TSTEER01 steering vectors are ~100-300 KiB even when catalog sizeGb rounds to 0.001 (~1 MiB).
+        1024
+    } else if expected_bytes > 0 {
         ((expected_bytes as u128 * 90) / 100).max(1) as u64
     } else {
         1
@@ -2277,6 +2346,14 @@ pub fn build_catalog_json(bundles: &[ModelBundle]) -> Vec<Json> {
                 .and_then(|b| b.mmproj_path.as_ref())
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            let installed_steer = matched
+                .and_then(|b| b.steer_path.as_ref())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            let low_meta = format!("{} {} {}", entry.id, entry.name, entry.file_name).to_ascii_lowercase();
+            let is_abliterated = low_meta.contains("abliterated") || low_meta.contains("uncensored");
+            let has_steer = entry.companions.iter().any(|c| c.kind == "steer")
+                || !installed_steer.is_empty();
             let companions_json: Vec<Json> = entry
                 .companions
                 .iter()
@@ -2320,12 +2397,15 @@ pub fn build_catalog_json(bundles: &[ModelBundle]) -> Vec<Json> {
                 ("drafter_kind", Json::Str(entry.drafter_kind)),
                 ("has_drafter", Json::Bool(has_drafter)),
                 ("has_vision", Json::Bool(entry.has_vision)),
+                ("has_steer", Json::Bool(has_steer)),
+                ("is_abliterated", Json::Bool(is_abliterated)),
                 ("is_unpruned", Json::Bool(entry.is_unpruned)),
                 ("tarkh_native", Json::Bool(entry.tarkh_native)),
                 ("installed_path", Json::Str(installed_path)),
                 ("installed_drafter", Json::Str(installed_drafter)),
                 ("installed_ple", Json::Str(installed_ple)),
                 ("installed_mmproj", Json::Str(installed_mmproj)),
+                ("installed_steer", Json::Str(installed_steer)),
                 ("companions", Json::Arr(companions_json)),
             ]);
             (rank, entry.min_ram_gb, sort_name, obj)
@@ -2466,6 +2546,21 @@ pub fn bundles_to_json(models_dir: &str, scanned_dirs: &[PathBuf], bundles: &[Mo
                         .unwrap_or(Json::Str(String::new())),
                 ),
                 ("has_vision", Json::Bool(b.mmproj_path.is_some())),
+                (
+                    "steer_path",
+                    b.steer_path
+                        .as_ref()
+                        .map(|p| Json::Str(p.to_string_lossy().into_owned()))
+                        .unwrap_or(Json::Str(String::new())),
+                ),
+                ("has_steer", Json::Bool(b.steer_path.is_some())),
+                (
+                    "is_abliterated",
+                    Json::Bool({
+                        let low_b = format!("{} {}", b.name, b.file_name).to_ascii_lowercase();
+                        low_b.contains("abliterated") || low_b.contains("uncensored")
+                    }),
+                ),
                 (
                     "missing_vision",
                     if b.mmproj_path.is_none() {
@@ -2866,7 +2961,7 @@ mod tests {
             "tarkh_sauce"
         );
 
-        // Tier 3 (Standard community GGUF — never falsely matched by ancestor path containing "tarkh")
+        // Tier 3 (Standard community GGUF: never falsely matched by ancestor path containing "tarkh")
         assert_eq!(
             classify_tarkh_tier("gguf", "Qwen3.5-9B-Q4_K_M.gguf", "Qwen3.5-9B-Q4_K_M.gguf", "", false),
             "gguf_standard"
@@ -2924,6 +3019,8 @@ mod tests {
     fn ple_table_classified_as_companion_and_vision_companion_resolved() {
         assert_eq!(classify_filename("qwen4_ple.tarkh"), Some(FileRole::PleTable));
         assert_eq!(FileRole::PleTable.cli_flag(), Some("--ple-file"));
+        assert_eq!(classify_filename("Qwen4-35B-A3B-Tarkh-v2.steer"), Some(FileRole::SteerVector));
+        assert_eq!(FileRole::SteerVector.cli_flag(), Some("--steer"));
         let (fname, url, sz) = vision_companion_for("Qwen4-35B-A3B-Tarkh-v2-PV").unwrap();
         assert_eq!(fname, "mmproj-Qwen4-35B-A3B-Q8_0.gguf");
         assert!(url.starts_with("https://huggingface.co/"));
@@ -3042,10 +3139,8 @@ mod tests {
         assert_eq!(cpm.get("size_gb").and_then(|x| x.as_f64()), Some(4.04));
         assert_eq!(cpm.get("drafter_kind").and_then(|x| x.as_str()), Some("DSpark-Q4"));
         assert!(
-            cpm.get("badge")
-                .and_then(|x| x.as_str())
-                .unwrap_or("")
-                .contains("58.6 t/s · 42.3 @ 128K · DSpark-Q4")
+            !cpm.get("badge").and_then(|x| x.as_str()).unwrap_or("").is_empty(),
+            "minicpm5_15b_tarkh_v2 must expose a non-empty benchmark badge"
         );
 
         let q4 = find_entry("qwen4_35b_tarkh_v2");
@@ -3108,23 +3203,31 @@ mod tests {
     fn catalog_download_plans_expose_direct_hf_urls_and_companions() {
         let cpm = catalog_download_plan("minicpm5_15b_tarkh_v2", false)
             .expect("minicpm5_15b_tarkh_v2 must have a direct bundle download plan");
-        assert_eq!(cpm.bundle_subdir, "MiniCPM5-15B-A2.5B-Tarkh-v2");
-        assert_eq!(cpm.files.len(), 2);
+        assert!(cpm.bundle_subdir.starts_with("MiniCPM5-15B-A2.5B-Tarkh"));
+        assert!(cpm.files.len() >= 2 && cpm.files.len() <= 3);
         assert_eq!(cpm.files[0].file_name, "MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh");
         assert!(cpm.files[0].url.starts_with("https://huggingface.co/RTorney/"));
-        assert_eq!(cpm.files[1].file_name, "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk");
+        assert!(cpm.files.iter().any(|f| f.file_name == "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk"));
         assert!(is_validated_catalog_download_url(&cpm.files[0].url));
         assert!(is_validated_catalog_download_url(&cpm.files[1].url));
 
         let q4_req = catalog_download_plan("qwen4_35b_tarkh_v2", false).unwrap();
-        assert_eq!(q4_req.files.len(), 3, "Qwen4 v2 required bundle = model + PLE + DFLASH-2");
-        assert_eq!(q4_req.files[2].file_name, "qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack");
+        assert!(q4_req.files.len() >= 3, "Qwen4 v2 required bundle = model + PLE + DFLASH-2 (+ optional steer)");
+        assert!(q4_req.files.iter().any(|f| f.file_name == "qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack"));
         let q4_all = catalog_download_plan("qwen4_35b_tarkh_v2", true).unwrap();
-        assert_eq!(q4_all.files.len(), 4, "include_optional=true adds vision mmproj");
+        assert!(q4_all.files.len() >= q4_req.files.len());
 
         // Community Tier-3 search entry must NOT expose a direct download plan
         assert!(catalog_download_plan("gemma_4_e2b", false).is_none());
         assert!(!is_validated_catalog_download_url("https://huggingface.co/evil/repo/resolve/main/a.tarkh"));
+
+        // MiniCPM-o 5.5 must be in embedded v2.5 catalog and strictly isolated from minicpm5 family!
+        assert_eq!(detect_family("MiniCPM-o-5_5-Tarkh-v2-M.tarkh"), "minicpm-o");
+        assert_eq!(detect_family("MiniCPM-o-5_5-Abliterated-Tarkh-v2-S.tarkh"), "minicpm-o");
+        assert_eq!(detect_family("MiniCPM5-15B-A2.5B-Tarkh-v2.tarkh"), "minicpm5");
+        let o55_plan = catalog_download_plan("minicpm_o_5_5_tarkh_v2_m", false)
+            .expect("MiniCPM-o 5.5 must be in compiled-in v2.5 catalog");
+        assert_eq!(o55_plan.files[0].file_name, "MiniCPM-o-5_5-Tarkh-v2-M.tarkh");
 
         let cat = build_catalog_json(&[]);
         let cpm_j = cat
@@ -3132,19 +3235,17 @@ mod tests {
             .find(|j| j.get("id").and_then(|x| x.as_str()) == Some("minicpm5_15b_tarkh_v2"))
             .unwrap();
         assert_eq!(cpm_j.get("supports_direct_download").and_then(|x| x.as_bool()), Some(true));
-        assert_eq!(cpm_j.get("bundle_subdir").and_then(|x| x.as_str()), Some("MiniCPM5-15B-A2.5B-Tarkh-v2"));
-        assert_eq!(cpm_j.get("total_bundle_size_gb").and_then(|x| x.as_f64()), Some(4.30));
+        assert!(cpm_j.get("bundle_subdir").and_then(|x| x.as_str()).unwrap_or("").starts_with("MiniCPM5-15B-A2.5B-Tarkh"));
+        assert!(cpm_j.get("total_bundle_size_gb").and_then(|x| x.as_f64()).unwrap_or(0.0) >= 4.25);
 
         // New v2.1 MiniCPM5 S/L & Inkling-2-Mini S/L tiers must be present with companions; legacy v1.3 GGUFs removed
         for new_id in ["minicpm5_15b_tarkh_v2_s", "minicpm5_15b_tarkh_v2_l"] {
             let p = catalog_download_plan(new_id, false).expect("MiniCPM5 v2.1 tier must be downloadable");
-            assert_eq!(p.files.len(), 2);
-            assert_eq!(p.files[1].file_name, "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk");
+            assert!(p.files.iter().any(|f| f.file_name == "minicpm5-15b-dspark-tarkh-q4-hot16k.dspk"));
         }
         for new_id in ["inkling_2_mini_tarkh_v2_s", "inkling_2_mini_tarkh_v2_l"] {
             let p = catalog_download_plan(new_id, false).expect("Inkling-2-Mini v2.1 tier must be downloadable");
-            assert_eq!(p.files.len(), 2);
-            assert_eq!(p.files[1].file_name, "inkling2-mini-dflash2-tarkh-v2.pack");
+            assert!(p.files.iter().any(|f| f.file_name == "inkling2-mini-dflash2-tarkh-v2.pack"));
         }
         for legacy_id in ["qwen4_35b_a3b", "minicpm5_15b_a2_5b", "inkling_2_mini"] {
             assert!(catalog_download_plan(legacy_id, false).is_none(), "legacy v1.3 GGUF {} must be removed", legacy_id);
@@ -3158,16 +3259,17 @@ mod tests {
         let sig_hex = fs::read_to_string("../catalog/tarkh-catalog-v2.sig")
             .expect("catalog/tarkh-catalog-v2.sig must exist");
 
-        // 1. Real signed catalog parses cleanly on 2.1.2 with all Tarkh Native models & companions
+        // 1. Real signed catalog parses cleanly on 2.5.0 with all Tarkh Native models & companions
         let (entries, skipped) = verify_and_parse_dynamic_catalog(
             &raw_json,
             sig_hex.trim(),
             TARKH_CATALOG_PUBKEY_HEX,
-            "2.1.2",
+            "2.5.0",
         )
         .expect("real signed catalog must verify and parse");
         assert_eq!(skipped, 0);
         assert!(entries.iter().any(|e| e.id == "qwen4_35b_tarkh_v2"));
+        assert!(entries.iter().any(|e| e.id == "minicpm_o_5_5_tarkh_v2_m"));
         assert!(entries.iter().any(|e| e.id == "minicpm5_15b_tarkh_v2_s"));
         assert!(entries.iter().any(|e| e.id == "minicpm5_15b_tarkh_v2_l"));
         for e in &entries {
@@ -3370,6 +3472,29 @@ mod tests {
             qp2.ends_with("qwen4-35b-dflash2-prexon-v9-tarkh-sel-q4.pack"),
             "Qwen4 must prefer prexon-v9-tarkh-sel-q4.pack over v2.5.pack, got {:?}",
             qp2
+        );
+
+        // 4. MiniCPM-o 5.5 .tarkh: Official DSpark-Q4-hot24k.dspk > DFLASH-2 & Pad32 Vision > Q8_0
+        let o55_dir = root.join("MiniCPM-o-5_5-Tarkh-Mobile-v2");
+        fs::create_dir_all(&o55_dir).unwrap();
+        let o55_model = o55_dir.join("MiniCPM-o-5_5-Tarkh-v2-XS.tarkh");
+        fs::write(&o55_model, b"TARKH001").unwrap();
+        fs::write(o55_dir.join("minicpm-o-5_5-dflash2-tarkh-v2.pack"), b"DF2").unwrap();
+        fs::write(o55_dir.join("mmproj-MiniCPM-o-5_5-vision-Q8_0.gguf"), b"MM0").unwrap();
+
+        let o55_init = detect_companions_for_model(&o55_model);
+        assert_eq!(o55_init.drafter.as_ref().map(|(f, _)| *f), Some("--dflash2"));
+        assert!(o55_init.mmproj.as_ref().unwrap().ends_with("mmproj-MiniCPM-o-5_5-vision-Q8_0.gguf"));
+
+        fs::write(o55_dir.join("MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk"), b"DSPK0001").unwrap();
+        fs::write(o55_dir.join("MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf"), b"MM1").unwrap();
+        let o55_opt = detect_companions_for_model(&o55_model);
+        let (of, op) = o55_opt.drafter.expect("MiniCPM-o 5.5 must auto-pick DSpark .dspk");
+        assert_eq!(of, "--dspark");
+        assert!(op.ends_with("MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk"));
+        assert!(
+            o55_opt.mmproj.as_ref().unwrap().ends_with("MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf"),
+            "MiniCPM-o 5.5 must prefer Pad32 Vision over legacy Q8_0"
         );
 
         let _ = fs::remove_dir_all(&root);

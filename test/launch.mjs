@@ -23,7 +23,7 @@ async function waitPage() {
   for (let i = 0; i < 50; i++) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/`);
-      if (response.ok && (await response.text()).includes("Quanta")) return;
+      if (response.ok && (await response.text()).includes("Tarkh")) return;
     } catch {
       // le serveur démarre
     }
@@ -213,8 +213,8 @@ async function main() {
 
     const chatFills = phoneLayout.chatH > phoneLayout.innerH * 0.45
       && deskLayout.chatH > deskLayout.innerH * 0.45
-      && phoneLayout.title === "Quanta"
-      && deskLayout.title === "Quanta";
+      && phoneLayout.title === "Tarkh"
+      && deskLayout.title === "Tarkh";
     const controlsOk = phoneControls.temperature === 0.15
       && phoneControls.thinkOff === false
       && phoneControls.effortOff === "none"

@@ -2308,25 +2308,25 @@ class WebSearchService {
     if (deepResearch) {
       if (language == AppLanguage.fr) {
         buf.writeln(
-          'Synthétise ces ${results.length} sources de Deep Research de façon rigoureuse et structurée, en croisant les faits vérifiés, en citant systématiquement tes sources [1]..[${results.length}] et en terminant par une courte section **Sources** avec les liens Markdown cliquables `[Titre](URL)` utilisés.',
+          'Synthétise ces ${results.length} sources de Deep Research de façon rigoureuse et structurée, en croisant les faits vérifiés et en citant systématiquement tes sources en ligne [1]..[${results.length}]. N’ajoute PAS de section Sources ni d’URL brutes à la fin : les boutons cliquables des sources s’affichent déjà sous ta réponse.',
         );
         buf.writeln(language.webSearchLanguageGuard);
         buf.writeln('Question : $userPrompt');
       } else if (language == AppLanguage.zh) {
         buf.writeln(
-          '请使用简体中文严谨、清晰地综合以上 ${results.length} 条深度研究来源，交叉核实关键事实，在正文中用 [1]..[${results.length}] 标注引用来源，并在末尾附上简短的 **Sources** 列表（使用可点击 Markdown 链接 `[标题](URL)`）。',
+          '请使用简体中文严谨、清晰地综合以上 ${results.length} 条深度研究来源，交叉核实关键事实，并在正文中用 [1]..[${results.length}] 标注引用来源。不要在末尾重复列出“Sources”或原始网址（应用已在回复下方显示可点击来源按钮）。',
         );
         buf.writeln(language.webSearchLanguageGuard);
         buf.writeln('问题：$userPrompt');
       } else if (language == AppLanguage.zhHant) {
         buf.writeln(
-          '請使用繁體中文嚴謹、清晰地綜合以上 ${results.length} 條深度研究來源，交叉核實關鍵事實，在內文中以 [1]..[${results.length}] 標註引用來源，並在文末附上簡短的 **Sources** 列表（使用可點擊 Markdown 連結 `[標題](URL)`）。',
+          '請使用繁體中文嚴謹、清晰地綜合以上 ${results.length} 條深度研究來源，交叉核實關鍵事實，並在內文中以 [1]..[${results.length}] 標註引用來源。不要在文末重複列出「Sources」或原始網址（應用程式已在回覆下方顯示可點擊來源按鈕）。',
         );
         buf.writeln(language.webSearchLanguageGuard);
         buf.writeln('問題：$userPrompt');
       } else {
         buf.writeln(
-          'Synthesize these ${results.length} Deep Research sources rigorously and concisely, cross-checking verified facts, citing sources inline as [1]..[${results.length}], and ending with a brief **Sources** list of clickable Markdown links `[Title](URL)` for the sources used.',
+          'Synthesize these ${results.length} Deep Research sources rigorously and concisely, cross-checking verified facts and citing sources inline as [1]..[${results.length}]. Do NOT append a Sources list or raw URLs at the end: clickable source buttons are already displayed below your answer.',
         );
         buf.writeln(language.webSearchLanguageGuard);
         buf.writeln('Question: $userPrompt');
@@ -2334,36 +2334,81 @@ class WebSearchService {
     } else if (language == AppLanguage.fr) {
       buf.writeln(
         hasHistory
-            ? 'Tiens compte de l’historique complet de la conversation ci-dessus. Utilise ces résultats web en complément uniquement s’ils sont pertinents pour la question suivante, cite les sources utiles [1], [2] et termine si pertinent par leurs liens Markdown cliquables `[Titre](URL)`.'
-            : 'Utilise ces résultats web vérifiés pour répondre précisément à la question suivante, cite les sources pertinentes [1], [2] et termine par une courte section **Sources** avec les liens Markdown cliquables `[Titre](URL)`.',
+            ? 'Tiens compte de l’historique complet de la conversation ci-dessus. Utilise ces résultats web en complément uniquement s’ils sont pertinents pour la question suivante et cite les sources utiles en ligne [1], [2]. N’ajoute PAS de section Sources ni d’URL brutes à la fin : les boutons cliquables des sources s’affichent déjà sous ta réponse.'
+            : 'Utilise ces résultats web vérifiés pour répondre précisément à la question suivante et cite les sources pertinentes en ligne [1], [2]. N’ajoute PAS de section Sources ni d’URL brutes à la fin : les boutons cliquables des sources s’affichent déjà sous ta réponse.',
       );
       buf.writeln(language.webSearchLanguageGuard);
       buf.writeln('Question : $userPrompt');
     } else if (language == AppLanguage.zh) {
       buf.writeln(
         hasHistory
-            ? '请结合上文完整对话历史，使用简体中文回答以下问题；仅在相关时参考上述实时网页结果，用 [1]、[2] 标注引用并在末尾列出相关可点击链接 `[标题](URL)`。'
-            : '请根据以上实时网页检索结果，使用简体中文准确回答以下问题，用 [1]、[2] 标注引用并在末尾附上简短的 **Sources** 可点击链接 `[标题](URL)`。',
+            ? '请结合上文完整对话历史，使用简体中文回答以下问题；仅在相关时参考上述实时网页结果，用 [1]、[2] 在正文中标注引用，不要在末尾附加“Sources”列表或原始网址。'
+            : '请根据以上实时网页检索结果，使用简体中文准确回答以下问题，用 [1]、[2] 在正文中标注引用，不要在末尾附加“Sources”列表或原始网址。',
       );
       buf.writeln(language.webSearchLanguageGuard);
       buf.writeln('问题：$userPrompt');
     } else if (language == AppLanguage.zhHant) {
       buf.writeln(
         hasHistory
-            ? '請結合上文完整對話歷史，使用繁體中文回答以下問題；僅在相關時參考上述即時網頁結果，以 [1]、[2] 標註引用並在文末列出相關可點擊連結 `[標題](URL)`。'
-            : '請根據以上即時網頁檢索結果，使用繁體中文準確回答以下問題，以 [1]、[2] 標註引用並在文末附上簡短的 **Sources** 可點擊連結 `[標題](URL)`。',
+            ? '請結合上文完整對話歷史，使用繁體中文回答以下問題；僅在相關時參考上述即時網頁結果，以 [1]、[2] 在內文中標註引用，不要在文末附加「Sources」列表或原始網址。'
+            : '請根據以上即時網頁檢索結果，使用繁體中文準確回答以下問題，以 [1]、[2] 在內文中標註引用，不要在文末附加「Sources」列表或原始網址。',
       );
       buf.writeln(language.webSearchLanguageGuard);
       buf.writeln('問題：$userPrompt');
     } else {
       buf.writeln(
         hasHistory
-            ? 'Keep the full conversation history above in mind. Use these live web search results alongside it only when relevant to the question below, cite helpful sources using [1], [2], and include clickable Markdown links `[Title](URL)` for any sources used.'
-            : 'Use these live web search results to answer accurately, cite relevant sources inline using [1], [2], and end with a brief **Sources** list of clickable Markdown links `[Title](URL)`.',
+            ? 'Keep the full conversation history above in mind. Use these live web search results alongside it only when relevant to the question below, and cite helpful sources inline using [1], [2]. Do NOT append a Sources list or raw URLs at the end: clickable source buttons are already displayed below your answer.'
+            : 'Use these live web search results to answer accurately and cite relevant sources inline using [1], [2]. Do NOT append a Sources list or raw URLs at the end: clickable source buttons are already displayed below your answer.',
       );
       buf.writeln(language.webSearchLanguageGuard);
       buf.writeln('Question: $userPrompt');
     }
     return buf.toString();
   }
+}
+
+/// Strips a redundant trailing `Sources` / `References` heading + URL list that
+/// models occasionally append even when clickable source chips are rendered
+/// right below the message bubble.
+String stripTrailingWebSourcesBlock(String text) {
+  if (text.isEmpty) return text;
+  final lines = text.split('\n');
+  final headingRe = RegExp(
+    r'^\s*(?:#{1,4}\s*)?(?:\*\*|__)?\s*(?:sources?|r[eé]f[eé]rences?|references?|links?|liens?|来源|參考資料|参考资料)\s*:?\s*(?:\*\*|__)?\s*:?\s*$',
+    caseSensitive: false,
+  );
+  // Look near the end of the reply (bottom 45% or last 18 lines) so we never
+  // strip an intentional mid-article section.
+  final minIdx = math.max(1, math.min(lines.length - 18, (lines.length * 0.55).floor()));
+  for (var i = lines.length - 1; i >= minIdx; i--) {
+    if (!headingRe.hasMatch(lines[i])) continue;
+    var onlyRefs = true;
+    for (var j = i + 1; j < lines.length; j++) {
+      final ln = lines[j].trim();
+      if (ln.isEmpty || ln == '---' || ln == '***') continue;
+      final looksLikeRef =
+          ln.contains('http://') ||
+          ln.contains('https://') ||
+          RegExp(r'^(?:[-*•]\s*)?(?:\[\d+\]|\d+[.)\]:]?)\s*').hasMatch(ln) ||
+          (ln.startsWith('[') && ln.contains(']('));
+      if (!looksLikeRef) {
+        onlyRefs = false;
+        break;
+      }
+    }
+    if (onlyRefs) {
+      var cut = i;
+      while (cut > 0 &&
+          (lines[cut - 1].trim().isEmpty ||
+              lines[cut - 1].trim() == '---' ||
+              lines[cut - 1].trim() == '***')) {
+        cut--;
+      }
+      if (cut > 0) {
+        return lines.sublist(0, cut).join('\n').trimRight();
+      }
+    }
+  }
+  return text;
 }

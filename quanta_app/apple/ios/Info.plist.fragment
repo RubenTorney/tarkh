@@ -16,7 +16,11 @@
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Tarkh connects directly over Bluetooth BLE L2CAP to your Tarkh compute phone without Wi-Fi.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Tarkh scans pairing QR codes from your server phone to connect automatically.</string>
+	<string>Tarkh uses your camera for local Live Vision and to scan pairing QR codes from your server.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Tarkh uses your microphone for local voice dictation and live hands-free Tarkh Voice conversations.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Tarkh uses on-device speech recognition to transcribe your voice privately for Tarkh Voice and dictation.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

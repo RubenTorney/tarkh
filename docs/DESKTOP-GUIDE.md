@@ -1,23 +1,23 @@
-# Tarkh Desktop v2.4.3 Guide (`tarkh-desktop`: Linux, macOS, Windows & Raspberry Pi 5)
+# Tarkh Desktop v2.5 Guide (`tarkh-desktop`: Linux, macOS, Windows & Raspberry Pi 5)
 
-**Tarkh Desktop v2.4.3** (`tarkh-desktop`) is an ultra-light, Swiss-monochrome desktop workspace and local OpenAI-compatible gateway written in **pure Rust `std` (zero external crates, `1.7 MiB` static binary, `< 6 MiB` RSS)**. It runs natively on **Linux (`x86_64` / `aarch64` / `armv7`)**, **macOS (Apple Silicon & Intel)**, **Windows (`x86_64`)**, and **Raspberry Pi 5 (`8 GB` & `16 GB`)**, connecting seamlessly to a local `quanta_core v2.4.3` engine, a Tarkh smartphone over **1-Tap USB-C Pairing** or **Bluetooth**, or a headless LAN Raspberry Pi 5 / **TarkhOS v0.2** appliance.
+**Tarkh Desktop v2.5** (`tarkh-desktop`) is an ultra-light, Swiss-monochrome desktop workspace and local OpenAI-compatible gateway written in **pure Rust `std` (zero external crates, `1.7-2.2 MiB` static binary, `< 6 MiB` RSS, `83/83` Rust unit tests)**. It runs natively on **Linux (`x86_64` / `aarch64` / `armv7`)**, **macOS (Apple Silicon & Intel)**, **Windows (`x86_64`)**, and **Raspberry Pi 5 (`8 GB` & `16 GB`)**, connecting seamlessly to a local `quanta_core v2.5` engine, a Tarkh smartphone over **1-Tap USB-C Pairing** or **Bluetooth**, or a headless LAN Raspberry Pi 5 / **TarkhOS v0.2.5** appliance.
 
 <p align="center">
-  <img src="assets/screenshots/desktop-live.png" width="96%" alt="Tarkh Desktop v2.4.3 Live Workspace, Code Editor, Web Search V2 & Live Diagnostic Cockpit" />
+  <img src="assets/screenshots/desktop-v25-live.png" width="96%" alt="Tarkh Desktop v2.5 Swiss-Monochrome Welcome, Hardware Doctor & Live Workspace" />
 </p>
 
 <table>
   <tr>
     <td align="center" width="33%">
-      <img src="assets/screenshots/i18n/desktop-fr-live.png" width="100%" alt="Tarkh Desktop v2.4.3 (Français)" /><br/>
-      <sub><b>Français (v2.4.3)</b></sub>
+      <img src="assets/screenshots/i18n/desktop-fr-live.png" width="100%" alt="Tarkh Desktop v2.5 (Français)" /><br/>
+      <sub><b>Français (v2.5)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="assets/screenshots/i18n/desktop-zh-CN-live.png" width="100%" alt="Tarkh Desktop v2.4.3 (简体中文)" /><br/>
-      <sub><b>简体中文 (v2.4.3)</b></sub>
+      <img src="assets/screenshots/i18n/desktop-zh-CN-live.png" width="100%" alt="Tarkh Desktop v2.5 (简体中文)" /><br/>
+      <sub><b>简体中文 (v2.5)</b></sub>
     </td>
     <td align="center" width="33%">
-      <img src="assets/screenshots/i18n/desktop-ar-live.png" width="100%" alt="Tarkh Desktop v2.4.3 (العربية RTL + LTR Code)" /><br/>
+      <img src="assets/screenshots/i18n/desktop-ar-live.png" width="100%" alt="Tarkh Desktop v2.5 (العربية RTL + LTR Code)" /><br/>
       <sub><b>العربية (RTL + LTR Code)</b></sub>
     </td>
   </tr>
@@ -27,11 +27,16 @@
 
 ---
 
-## 1. Key Capabilities in Tarkh Desktop v2.4.3
+## 1. Key Capabilities in Tarkh Desktop v2.5 (R2b)
 
-- **Zero-Opt-In `K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2 Elastic` Defaults**: Local `quanta_core` launches automatically wire `--kv-k4v4` and `--kv-binkv-adaptive` for `Qwen4-35B-A3B` and `MiniCPM5-15B-A2.5B` (`-28.1%` to `-28.3%` KV RAM, `100%` bit-exact SHA-256 parity on `4.6K` 3-Needle recall) while keeping exact 3-pass lossless defaults for `Inkling-2-Mini`.
-- **Fixed Markdown Ordered Lists (`1, 2, 3, 4`) & RTL Code Blocks**: Loose ordered lists separated by blank lines now preserve continuous numbering (`<ol start>`) across turns, and code blocks stay left-to-right (`direction: ltr; unicode-bidi: isolate`) inside Arabic RTL workspaces.
-- **Guided 3-Card Welcome Modal & `?` In-App Help/FAQ Center (16 Languages)**: First-run users choose cleanly between **Run on this computer** (with 1-click **2-second Hardware Audit**), **Use my Tarkh Phone (USB-C / QR)**, or **Connect Raspberry Pi 5 (TarkhOS LAN)**. Tap **`?`** in the top bar anytime for live System Readiness, 9 searchable FAQ items localized across all 16 languages (including full Arabic RTL), and 1-click replay of the Starter Guide.
+- **`MiniCPM-o 5.5` Sub-1s CPU Vision, Open-Media KV Prewarm & 1-Pass Full-Duplex (`AVX2+FMA 4r x B=8` + Official `DSpark-Q4` `k=3, pmin=0.55`)**: Fused AVX2+FMA `Pre32` Vision & Q4 kernels + 4Q-Tiled Flash-ViT MHA cut CPU HD-OCR ViT encoding **`4.75x`** on Ryzen 5 5600X (`4,706 -> 991 ms`, `4/4` EXACT), cut live frame switch ViT **`5.10x`** (`1,731 -> 340 ms`), cut Classic Chat photo TTFT **`6.72x`** (`2,431 -> 361.7 ms`, `91/118` cached tokens) via preemptible `open_media_prefix` KV prewarm, and boost bit-exact 4-domain DSpark decode to **`27.02 t/s` (`33.78 t/s` prose, `+37.2%`)**.
+- **Auto-Discovery for `DSpark-Q4`, `Q8_0-Pad32` Vision & Live `.steer` Sidecars**: `tarkh-desktop` automatically pairs `MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk` (`k=3, pmin=0.55`), `MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf`, and `--moe-layer-k 6,6,6` with zero manual flags, and exposes instant live `.steer` (Uncensored) toggling + standalone `Abliterated` bundles.
+- **Zero-Opt-In `K4V4 + Adaptive BinKV-Q4 + MFlashKV-Edge v3.2` & Exact MiniCPM5 FP16 KV**: Local `quanta_core` launches automatically wire optimal KV quantization (`K4V4 + BinKV-Q4` on `MiniCPM-o 5.5` and `Qwen4-35B`; exact FP16 / `MFlashKV-Q8` on `MiniCPM5-15B`; lossless 3-pass on `Inkling-2-Mini`).
+- **Balanced `2x2` Swiss-Monochrome Welcome Modal & `?` In-App Help/FAQ Center (16 Languages)**: First-run users choose cleanly between **Run on this computer** (with 1-click **2-second Hardware Audit**, fully localized in French & all 16 languages), **Use my Tarkh Phone (USB-C / QR)**, or **Connect Raspberry Pi 5 (TarkhOS v0.2.5 LAN)**.
+
+<p align="center">
+  <img src="../reports/v2/tarkh_v25_minicpm_o55_live_duplex_r2b.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5 R2b Desktop x86_64, S24 Ultra and Pi 5 Benchmarks" />
+</p>
 
 <table>
   <tr>
@@ -56,7 +61,7 @@
   </tr>
 </table>
 - **Zero-Crate `1.7 MiB` Pure Rust Binary & Clean Desktop Teardown**: Compiles in seconds with standard `cargo build --release` and zero third-party crate dependencies; ships static musl builds for Linux PCs and Raspberry Pi (`aarch64` / `armv7`). On exit or backend switch, **clean Desktop teardown** gracefully stops any managed `quanta_core` child processes, releases local/gateway ports, and closes active USB-C/bridge sessions with zero orphan processes or stale temp files.
-- **1-Click Turnkey Gallery Bundles (Local & USB-C Remote Bridge)**: Browse and install complete Tarkh v2.4.3 champion bundles in a single click, either locally on Linux/macOS/Windows/Pi 5 or remotely onto your paired Android phone over the **USB-C Remote Bridge**. **`Qwen4-35B-A3B`'s 1-Click Turnkey Bundle** includes Base (`7.96` or `8.79 GiB`) + `pread` PLE (`5.07 GiB`) + `DFLASH-2` (`0.21 GiB`) + **Lazy Vision `mmproj` (`0.57 GiB`)** all in one step.
+- **1-Click Turnkey Gallery Bundles (Local & USB-C Remote Bridge)**: Browse and install complete Tarkh v2.5 champion bundles in a single click, either locally on Linux/macOS/Windows/Pi 5 or remotely onto your paired Android phone over the **USB-C Remote Bridge**. **`MiniCPM-o 5.5`** pulls Base (`7.59` or `9.05 GiB`) + `DSpark-Q4` (`0.27 GiB`) + `Q8_0-Pad32` Vision (`0.57 GiB`); **`Qwen4-35B-A3B`** pulls Base (`7.96` or `8.79 GiB`) + `pread` PLE (`5.07 GiB`) + `DFLASH-2` (`0.21 GiB`) + Lazy Vision `mmproj` (`0.57 GiB`) all in one step.
 - **Automatic `TARKH-MFlashKV-Edge v3.2 Elastic` & `256K` Remote Context Support**: Runs `TARKH-MFlashKV-Edge` (`Block-16 BinKV-Q4` + `4 KiB`-aligned native `f2fs` / `APFS` / NVMe unlinked spill) **100% automatically (zero opt-in)** locally and supports full **`256K` (`262,144`-token) remote contexts** seamlessly over USB-C, LAN, and Bluetooth without client truncation or timeout stalls.
 - **Hardened Local Security**: Per-session Bearer authentication on non-loopback binds (`--server-token`), strict **CSP-sandboxed HTML preview**, and **1-Tap USB-C Pairing** (6-digit confirmation code on your phone minting a revocable per-PC 256-bit Bearer token, zero unauthenticated access).
 - **Web Search & Deep Research Harness V2 (Zero API Key, SSRF-Hardened)**:
@@ -70,17 +75,17 @@
 
 ---
 
-## 2. Verified Live & `TARKH-MFlashKV-Edge v3.2` Throughput (`v2.4.3`)
+## 2. Verified Live, Vision R2b & `TARKH-MFlashKV-Edge v3.2` Throughput (`v2.5`)
 
-| Host / Compute Mode | Model (`.tarkh` 1-Click Bundle) | Verified Throughput (`pp \| tg`) | Notes (`K4V4 + AdapBinKV + MFlashKV v3.2`, Zero Opt-In) |
+| Host / Compute Mode | Model (`.tarkh` 1-Click Bundle) | Verified Throughput (`pp \| tg` / Live Latency) | Notes (`v2.5 R2b`, Zero Opt-In) |
 |---|---|---|---|
-| **Raspberry Pi 5 (`16 GB`, TarkhOS v0.2 `Smart OC v2`)** | **`Qwen4-35B-A3B-Tarkh-v2.1-M`** (`7.96 GiB*`) | `0.5K`: **`40.76 \| 31.92`** (`pk 34.36`, `50.6 MiB`) · `32K`: **`37.68 \| 27.10`** · `128K`: **`32.95 \| 22.61`** (`150.6 MiB`) · **`256K`: `30.28 \| 19.46 t/s`** (JSON `10.53`, `+32.3%` vs v0.1) | `0%` pruned 256E · `Throt=0x0` 12/12 · `4.6K` `3/3` needles SHA exact · `0 MiB` swap |
-| **Raspberry Pi 5 (`16 GB`, TarkhOS v0.2 `Smart OC v2`)** | **`MiniCPM5-15B-A2.5B-Tarkh-v2.1-S`** (`3.66 GiB`) | `0.5K`: **`59.54 \| 29.09`** (`CoPrune-12`: **`32.58`, `pk 35.79`**) · `4.6K`: **`47.31 \| 9.92`** (`3/3`) · `16K`: **`45.69 \| 13.47`** · `32K`: **`43.26 \| 12.94 t/s`** | `-28.1%` KV RAM (`71.8 MiB`) · `0` sleep throttle · also fits full-RAM on **Pi 5 8 GB** |
-| **Raspberry Pi 5 (`16 GB`, Stock RPi OS `2.40 GHz`)** | **`Qwen4-35B` / `MiniCPM5-15B`** | **Qwen4**: `0.5K` `31.21 \| 25.31`, `128K` **`28.82 \| 21.24 t/s`** (`150.6 MiB`) · **MiniCPM5**: `0.5K` `48.83 \| 30.20` (`CoPrune-12`), `32K` `36.81 \| 10.62 t/s` | Zero `80 C` throttle cliffs across 20 runs (`PowerGovernor` SBC auto-cooling) |
-| **Desktop via USB-C -> Galaxy S24 Ultra (`12 GB`)** | **`Qwen4-35B-A3B-Tarkh-v2.1-M`** (`7.96 GiB*` + Lazy Vision) | `0.5K`: `89.79 \| 32.36` (`pk 56.35`, `50.6 MiB`) · `32K`: **`79.17 \| 31.32`** · `64K`: **`78.76 \| 30.70`** · `128K`: **`69.05 \| 25.12`** · **`256K`: `56.64 \| 21.39 t/s`** (`pk 31.81`, `hot 61.0 MiB`) | 4-sensor gated (`batt <= 35.0 C`), `< 0.3 ms` USB-C overhead · 100% SHA-256 bit-exact across `0.5K -> 256K` |
-| **Desktop via USB-C -> Galaxy S24 Ultra (`12 GB`)** | **`MiniCPM5-15B-A2.5B`** (`4.04 GiB`) / **`Inkling-2-Mini`** (`6.63 GiB`) | **MiniCPM5**: `0.5K` **`190.44 \| 77.88`** (`CoPrune-12` **`86.49`, `pk 95.10`**), `4.6K` **`150.81 \| 19.71`** (`3/3`), `32K` **`115.05 \| 34.36`** · **Inkling-2**: `0.5K` **`53.04 \| 23.05`** (`+11.5% pp`), `16K` **`39.98 \| 19.20`** | `-28.1%` KV RAM on MiniCPM5 · exact 3-pass lossless default on Inkling-2 (`3/3` needles) |
+| **Linux Desktop (`Ryzen 5 5600X`, `6T AVX2+FMA`)** | **`MiniCPM-o 5.5` (`Q8_0-Pad32` + `DSpark k=3`)** | **4-Dom DSpark: `27.02 t/s`** (`33.78` prose, bit-exact) · **HD-OCR ViT: `991 ms` (sub-1s CPU, `4/4`)** · **Live ViT: `340 ms` (`5.1x`)** · **Barge-In: `211 ms`** · **Voice: `239 ms`** | `0.0 MiB` swap · `0` majflt · `35 C` · 1-Pass `<unit>` Duplex |
+| **Raspberry Pi 5 (`16 GB`, Stock OS & TarkhOS v0.2.5)** | **`MiniCPM-o 5.5 v2-S`** (`7.59 GiB`, `k=6`) | **Live R2b:** `9.3 t/s` (`+39%`), Barge-In **`465 ms`**, Voice **`521 ms`**, HD-OCR TTFT **`1,847 ms`** · **128K CE:** **`28.94 -> 23.36 t/s`** (`100%` hit) | Zero PLE shard · `0.0 MiB` swap · `70.5 C` |
+| **Raspberry Pi 5 (`16 GB`, TarkhOS v0.2.5 `Smart OC v2`)** | **`Qwen4-35B-A3B-Tarkh-v2.1-M`** (`7.96 GiB*`) | `0.5K`: **`40.76 \| 31.92`** (`pk 34.36`, `50.6 MiB`) · `32K`: **`37.68 \| 27.10`** · `128K`: **`32.95 \| 22.61`** (`150.6 MiB`) · **`256K`: `30.28 \| 19.46 t/s`** (JSON `10.53`) | `0%` pruned 256E · `Throt=0x0` 12/12 · `4.6K` `3/3` needles SHA exact · `0 MiB` swap |
+| **Desktop via USB-C -> Galaxy S24 Ultra (`12 GB`)** | **`MiniCPM-o 5.5 v2-S`** (`7.59 GiB` + `Pad32` + `DSpark`) | **Turn 1 Live Video: `629 ms` (`25.4 t/s`)** · **Switch ViT: `223 ms`** · **Barge-In: `271 ms` (`22.0 t/s`)** · **HD-OCR: `758 ms` (`4/4` @ `25.3 t/s`)** · **Voice: `238 ms`** | `27.8 C` batt · `0` majflt · Zero-loss Tier-2 `p = 1.0000` at `k=6` |
+| **Desktop via USB-C -> Galaxy S24 Ultra (`12 GB`)** | **`Qwen4-35B-A3B`** (`7.96 GiB*`) / **`MiniCPM5-15B`** (`4.04 GiB`) | **Qwen4**: `0.5K` `89.79 \| 32.36`, `128K` **`69.05 \| 25.12`**, **`256K` `56.64 \| 21.39`** · **MiniCPM5**: `0.5K` **`190.44 \| 77.88`**, `32K` **`115.05 \| 34.36`** | 4-sensor gated (`batt <= 35.0 C`), `< 0.3 ms` USB-C overhead · 100% SHA-256 bit-exact |
 
-> *(Note: Interactive **Tarkh CLI** is **To Be Announced (TBA)** for a future release, Tarkh Desktop and Tarkh Mobile are the official v2.0 interactive workspaces.)*
+> *(Note: Interactive **Tarkh CLI** is **To Be Announced (TBA)** for a future release; Tarkh Desktop, Tarkh Mobile, and TarkhOS Terminal Edition are the official v2.5 interactive workspaces.)*
 
 ---
 

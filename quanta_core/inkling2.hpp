@@ -23,6 +23,7 @@
 #include "mflash_kv.hpp"
 #include "pool.hpp"
 #include "quanta_expert_pool.hpp"
+#include "tarkh_steer.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -1126,6 +1127,8 @@ public:
         prefill_cancelled_ = false;
         prefill_state_reset_ = false;
     }
+    void set_steer(const TarkhSteerRuntime * s) noexcept { steer_ = s; }
+    const TarkhSteerRuntime * steer() const noexcept { return steer_; }
     void set_prefill_pace(PrefillPaceFn fn, void * ctx) noexcept {
         prefill_pace_fn_ = fn;
         prefill_pace_ctx_ = ctx;
@@ -3502,6 +3505,9 @@ private:
 
             apply_shortconv(cur_.data(), L.ffn_post_conv, nullptr, cf[il].data(), E, 1);
             add_f32(cur_.data(), ffn_inp_.data(), E);
+            if (!draft_mode && steer_ && steer_->active()) {
+                steer_->apply_layer_inplace(il, cur_.data(), E);
+            }
             if (!draft_mode && df2_n_taps_ > 0 && il < static_cast<int>(df2_tap_slot_.size()) && df2_tap_slot_[static_cast<size_t>(il)] >= 0) {
                 if (df2_last_tap_.size() != static_cast<size_t>(df2_n_taps_) * static_cast<size_t>(E)) {
                     df2_last_tap_.resize(static_cast<size_t>(df2_n_taps_) * static_cast<size_t>(E));
@@ -3717,6 +3723,7 @@ private:
     int64_t mem_total_at_load_mib_ = 0;
     int max_ctx_ = 2048;
     int pos_ = 0;
+    const TarkhSteerRuntime * steer_ = nullptr;
     PrefillCancelFn prefill_cancel_fn_ = nullptr;
     void * prefill_cancel_ctx_ = nullptr;
     PrefillPaceFn prefill_pace_fn_ = nullptr;
@@ -7138,6 +7145,9 @@ private:
                 apply_shortconv(b_cur_[b].data(), L.ffn_post_conv, nullptr, cf[il].data(), E, 1);
                 if (save_snaps) verify_snaps_[b].conv_ffn[il] = cf[il];
                 add_f32(b_cur_[b].data(), b_ffn_inp_[b].data(), E);
+                if (!draft_mode && steer_ && steer_->active()) {
+                    steer_->apply_layer_inplace(il, b_cur_[b].data(), E);
+                }
             }
             if (!draft_mode && df2_n_taps_ > 0 && il < static_cast<int>(df2_tap_slot_.size()) && df2_tap_slot_[static_cast<size_t>(il)] >= 0) {
                 const size_t stride = static_cast<size_t>(df2_n_taps_) * static_cast<size_t>(E);
