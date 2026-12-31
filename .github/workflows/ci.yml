@@ -1,4 +1,4 @@
-name: Fast CI — C++20 & Flutter (Linux)
+name: Fast CI - C++20 & Flutter (Linux)
 
 on:
   push:
@@ -16,8 +16,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: fast-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: fast-ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux-tests:

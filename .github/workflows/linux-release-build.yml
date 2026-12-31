@@ -18,8 +18,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: linux-release-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'release' }}
+  group: linux-release-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux-x86_64:
