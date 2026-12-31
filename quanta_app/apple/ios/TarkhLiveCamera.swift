@@ -149,7 +149,7 @@ final class TarkhLiveCamera: NSObject, FlutterTexture, AVCaptureVideoDataOutputS
             }
             session.addOutput(output)
 
-            if let conn = output.connection(withMediaType: .video) {
+            if let conn = output.connection(with: .video) {
                 if conn.isVideoOrientationSupported {
                     conn.videoOrientation = .portrait
                 }
