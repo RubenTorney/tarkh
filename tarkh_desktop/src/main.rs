@@ -10057,7 +10057,8 @@ mod tests {
         let _ = fs::remove_dir_all(&fake_sysfs);
         let _ = fs::remove_dir_all(&dual_sysfs);
 
-        // 5. Verify on this real Linux workstation: physical cores == 6 (NOT 12 logical SMT threads!)
+        // 5. Verify on any Linux host (workstation, Raspberry Pi, or CI runner):
+        //    physical cores <= logical threads and default_quanta_threads() == phys.clamp(1, 16).
         #[cfg(target_os = "linux")]
         {
             let phys = detect_physical_cpu_cores().expect("Linux sysfs must report physical cores");
@@ -10069,14 +10070,9 @@ mod tests {
                 logical
             );
             assert_eq!(
-                phys, 6,
-                "Expected 6 physical cores on this workstation (NOT 12 logical SMT threads), got {}",
-                phys
-            );
-            assert_eq!(
                 default_quanta_threads(),
-                6,
-                "default_quanta_threads() must return 6 physical cores, not 12"
+                phys.clamp(1, 16) as u32,
+                "default_quanta_threads() must equal physical cores clamped to 1..=16"
             );
         }
     }
