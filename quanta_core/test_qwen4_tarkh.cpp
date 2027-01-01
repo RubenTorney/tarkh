@@ -2233,7 +2233,105 @@ int main() {
                         tier1_diff, pre_cmp.max_abs, pre_cmp.cosine);
         }
 
-        std::printf("[PASS] GATE 6: K8V4 + QSA + PagedKvStore + SpecSnapshot/truncate_kv + step_batch_tarkh + moe_spec_budget + last_res_hc + DenseLoRA Q8_0 + MTP tensors + B=256/512/1024 + BinKV-Q4 + Block-16 BinKV + TarkhPleCache + Eq.4 + MFlashKV-v3 E1 ALL PASSED!\n");
+        // 6o. Regression for Issues #65/#66: Direct-RAM K4V4 + MFlashKV K4V4 .kvcache save/restore 0-ULP parity
+        //     and cross-mode K4V4 vs K8V4 header rejection (prevents NULL kv.k.data() SIGSEGV & format mismatch).
+        {
+            std::vector<int32_t> seq_k4(64);
+            for (int i = 0; i < 64; ++i) seq_k4[static_cast<size_t>(i)] = static_cast<int32_t>((i * 29 + 7) % sp.vocab);
+            const std::string kv_dir = tmp_dir + "/kv_k4v4_reg";
+            ::mkdir(kv_dir.c_str(), 0755);
+
+            auto k4_ram_opts = opts;
+            k4_ram_opts.max_ctx = 160;
+            k4_ram_opts.kv_k4v4 = true;
+            k4_ram_opts.kv_k8v4 = true;
+            k4_ram_opts.kv_mflash = false;
+            k4_ram_opts.kv_mflash_disable = true;
+
+            qc::Qwen4ExpEngine eng_ref(tmp_dir + "/model.tarkh", pool4, k4_ram_opts, /*verify_hashes=*/false);
+            eng_ref.reset();
+            eng_ref.prefill(seq_k4);
+            const std::string k4_file = kv_dir + "/k4v4_ram.kvcache";
+            uint64_t saved_bytes = 0;
+            if (!eng_ref.save_kv_disk_file(k4_file, seq_k4, 0ULL, &saved_bytes) || saved_bytes == 0) {
+                throw std::runtime_error("GATE 6o FAIL: save_kv_disk_file failed in direct-RAM K4V4 mode");
+            }
+            const auto k4_hdr = eng_ref.build_kv_disk_header(static_cast<uint32_t>(seq_k4.size()), 0ULL, true);
+            if ((k4_hdr.flags & qc::kKvFlagK4V4) == 0u || (k4_hdr.flags & qc::kKvFlagK8V4) == 0u) {
+                throw std::runtime_error("GATE 6o FAIL: kKvFlagK4V4 not set in direct-RAM K4V4 header");
+            }
+
+            // Cold-restore into a fresh K4V4 engine and verify 0-ULP bit-exact logits after 4 decode steps.
+            qc::Qwen4ExpEngine eng_rst(tmp_dir + "/model.tarkh", pool4, k4_ram_opts, /*verify_hashes=*/false);
+            std::vector<int32_t> rst_toks;
+            bool exact_lg = false;
+            if (!eng_rst.restore_kv_disk_file(k4_file, rst_toks, 0ULL, &exact_lg) ||
+                rst_toks != seq_k4 || !exact_lg) {
+                throw std::runtime_error("GATE 6o FAIL: restore_kv_disk_file failed in direct-RAM K4V4 mode");
+            }
+            const float immediate_diff = compare_vecs(eng_rst.logits(), eng_ref.logits()).max_abs;
+            for (int s = 0; s < 4; ++s) {
+                const int32_t tk = static_cast<int32_t>((s * 37 + 13) % sp.vocab);
+                eng_ref.step(tk);
+                eng_rst.step(tk);
+            }
+            const float step_diff = compare_vecs(eng_rst.logits(), eng_ref.logits()).max_abs;
+            if (immediate_diff != 0.0f || step_diff != 0.0f) {
+                throw std::runtime_error("GATE 6o FAIL: K4V4 RAM kvcache restore mismatch imm=" +
+                                         std::to_string(immediate_diff) + " step=" + std::to_string(step_diff));
+            }
+
+            // Cross-mode guard: K8V4-only engine MUST reject K4V4 .kvcache both in candidate scan & restore.
+            auto k8_ram_opts = k4_ram_opts;
+            k8_ram_opts.kv_k4v4 = false;
+            k8_ram_opts.kv_k8v4 = true;
+            qc::Qwen4ExpEngine eng_k8(tmp_dir + "/model.tarkh", pool4, k8_ram_opts, /*verify_hashes=*/false);
+            qc::KvDiskCandidate cand {};
+            const auto k8_expect = eng_k8.build_kv_disk_header(0, 0ULL, false);
+            if (qc::kv_disk_find_best_candidate(kv_dir, k8_expect, 160u, seq_k4, 16, 0, true, cand)) {
+                throw std::runtime_error("GATE 6o FAIL: kv_disk_find_best_candidate matched K4V4 file for K8V4 engine");
+            }
+            std::vector<int32_t> bad_toks;
+            if (eng_k8.restore_kv_disk_file(k4_file, bad_toks, 0ULL, nullptr)) {
+                throw std::runtime_error("GATE 6o FAIL: K8V4 engine restored K4V4 kvcache file instead of rejecting");
+            }
+
+            // MFlashKV K4V4 disk save/restore round-trip + kKvFlagK4V4 flag verification.
+            auto k4_mf_opts = k4_ram_opts;
+            k4_mf_opts.kv_mflash = true;
+            k4_mf_opts.kv_mflash_disable = false;
+            k4_mf_opts.kv_mflash_prerope = false;
+            qc::Qwen4ExpEngine eng_mf1(tmp_dir + "/model.tarkh", pool4, k4_mf_opts, /*verify_hashes=*/false);
+            eng_mf1.reset();
+            eng_mf1.prefill(seq_k4);
+            const std::string mf_file = kv_dir + "/k4v4_mflash.kvcache";
+            uint64_t mf_bytes = 0;
+            if (!eng_mf1.save_kv_disk_file(mf_file, seq_k4, 0ULL, &mf_bytes) || mf_bytes == 0) {
+                throw std::runtime_error("GATE 6o FAIL: save_kv_disk_file failed in MFlashKV K4V4 mode");
+            }
+            if ((eng_mf1.build_kv_disk_header(static_cast<uint32_t>(seq_k4.size()), 0ULL, true).flags & qc::kKvFlagK4V4) == 0u) {
+                throw std::runtime_error("GATE 6o FAIL: kKvFlagK4V4 not set in MFlashKV K4V4 header");
+            }
+            qc::Qwen4ExpEngine eng_mf2(tmp_dir + "/model.tarkh", pool4, k4_mf_opts, /*verify_hashes=*/false);
+            std::vector<int32_t> mf_toks;
+            if (!eng_mf2.restore_kv_disk_file(mf_file, mf_toks, 0ULL, nullptr) || mf_toks != seq_k4) {
+                throw std::runtime_error("GATE 6o FAIL: restore_kv_disk_file failed in MFlashKV K4V4 mode");
+            }
+            for (int s = 0; s < 4; ++s) {
+                const int32_t tk = static_cast<int32_t>((s * 37 + 13) % sp.vocab);
+                eng_mf1.step(tk);
+                eng_mf2.step(tk);
+            }
+            const float mf_diff = compare_vecs(eng_mf2.logits(), eng_mf1.logits()).max_abs;
+            if (mf_diff != 0.0f) {
+                throw std::runtime_error("GATE 6o FAIL: MFlashKV K4V4 kvcache restore mismatch diff=" + std::to_string(mf_diff));
+            }
+            std::printf("  [OK] 6o. K4V4 .kvcache regression (#65/#66): RAM 0-ULP (%.2e, %llu B) | K8V4 reject=OK | MFlashKV K4V4 0-ULP (%.2e, %llu B)\n",
+                        step_diff, static_cast<unsigned long long>(saved_bytes),
+                        mf_diff, static_cast<unsigned long long>(mf_bytes));
+        }
+
+        std::printf("[PASS] GATE 6: K8V4 + QSA + PagedKvStore + SpecSnapshot/truncate_kv + step_batch_tarkh + moe_spec_budget + last_res_hc + DenseLoRA Q8_0 + MTP tensors + B=256/512/1024 + BinKV-Q4 + Block-16 BinKV + TarkhPleCache + Eq.4 + MFlashKV-v3 E1 + K4V4 .kvcache ALL PASSED!\n");
 
         cleanup_dir(tmp_dir);
         cleanup_dir(tmp_dir_moe);

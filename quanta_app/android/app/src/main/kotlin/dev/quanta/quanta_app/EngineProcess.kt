@@ -188,8 +188,10 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val key: String,
         val cacheScope: String,
         val lines: ArrayDeque<String> = ArrayDeque(),
+        val postReadyLines: ArrayDeque<String> = ArrayDeque(),
         @Volatile var pid: Int? = null,
         @Volatile var vkLockedMib: Int = 0,
+        @Volatile var serverReady: Boolean = false,
     )
 
     val available get() = portable.canExecute() || useOptimized || activeQuantaCore != null
@@ -1081,6 +1083,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 if (!isTarkh && effectiveGpuPrefill) {
                     add("--adreno-prefill")
                 }
+                if (isTarkh && clampedGpuCap == 0) {
+                    addAll(listOf("--compute-mode", "cpu"))
+                }
                 if (isTarkh && effectiveVkDecode) {
                     add("--vk-decode")
                 }
@@ -1168,6 +1173,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 environment()["QUANTA_POWER_PROFILE"] = normalizedProfile
                 environment()["QUANTA_CPU_CAP_PCT"] = clampedCpuCap.toString()
                 environment()["QUANTA_GPU_CAP_PCT"] = clampedGpuCap.toString()
+                if (clampedGpuCap == 0) {
+                    environment()["TARKH_NO_VK"] = "1"
+                }
                 environment()["QUANTA_SPEC_ADAPTIVE"] = if (adaptiveSpeculative) "1" else "0"
                 environment()["QUANTA_THERMAL_ADAPTIVE"] = if (adaptiveThermal) "1" else "0"
                 if (isInkling) environment()["QUANTA_INKLING_PREFETCH_DENSE"] = "1"
@@ -1205,7 +1213,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                                 started.vkLockedMib = it
                             }
                         }
-                        if (
+                        if (line.contains("[tarkh-crash]")) {
+                            android.util.Log.e("QuantaCore", line.take(400))
+                        } else if (
                             line.contains("[qwen4-vision]") ||
                             line.contains("[chat]") ||
                             line.contains("[duplex]") ||
@@ -1217,7 +1227,17 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         }
                         synchronized(started.lines) {
                             if (started.lines.size >= 500) started.lines.removeFirst()
-                            started.lines.addLast(line.take(600))
+                            val clipped = line.take(600)
+                            started.lines.addLast(clipped)
+                            if (started.serverReady) {
+                                if (started.postReadyLines.size >= 200) started.postReadyLines.removeFirst()
+                                started.postReadyLines.addLast(clipped)
+                            } else if (
+                                line.contains("quanta_core server listening") ||
+                                line.contains("HTTP server is listening")
+                            ) {
+                                started.serverReady = true
+                            }
                         }
                     }
                 }
@@ -1342,8 +1362,17 @@ internal class EngineProcess(context: Context, private val strings: NativeString
         val current = session ?: return mapOf("running" to false)
         if (current.process.isAlive) return mapOf("running" to true)
         val log = synchronized(current.lines) {
-            val errors = current.lines.filter {
-                it.contains("fatal", true) || it.contains("error", true) || it.contains("failed", true) ||
+            // If the engine was already serving requests before crashing, inspect post-ready
+            // runtime lines so benign startup probe messages (e.g. Mali UMA fallback) are never
+            // misreported as the cause of a later runtime crash.
+            val sourceLines = if (current.serverReady && current.postReadyLines.isNotEmpty()) {
+                current.postReadyLines
+            } else {
+                current.lines
+            }
+            val errors = sourceLines.filter {
+                it.contains("[tarkh-crash]", true) ||
+                    it.contains("fatal", true) || it.contains("error", true) || it.contains("failed", true) ||
                     it.contains("cannot", true) || it.contains("invalid", true) ||
                     it.contains("unknown argument", true) || it.contains("exception", true) ||
                     it.contains("terminate", true) || it.contains("bad_alloc", true) ||
@@ -1352,16 +1381,18 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                     it.contains("address already in use", true) || it.contains("bind:", true)
             }
             val cause = errors.firstOrNull {
-                it.contains("fatal", true) || it.contains("error loading model", true) ||
+                it.contains("[tarkh-crash]", true) ||
+                    it.contains("fatal", true) || it.contains("error loading model", true) ||
                     it.contains("unknown argument", true) || it.contains("failed to allocate", true) ||
                     it.contains("bad_alloc", true)
             }
             val selected = if (errors.isNotEmpty()) {
                 (listOfNotNull(cause) + errors.takeLast(3)).distinct()
             } else {
-                current.lines.filter { it.isNotBlank() }.takeLast(6)
+                sourceLines.filter { it.isNotBlank() }.takeLast(6)
             }
-            selected.joinToString("\n").replace(current.key, "[redacted]")
+            val joined = selected.joinToString("\n")
+            if (current.key.isNotEmpty()) joined.replace(current.key, "[redacted]") else joined
         }
         val code = current.process.exitValue()
         val hint = if (code == 137 || code == 9) strings.text(" The device may have run out of memory.", " Mémoire potentiellement insuffisante.") else ""

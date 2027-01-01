@@ -9571,7 +9571,7 @@ private:
         // Tarkh v2.2.1: With MFlashKV-Edge (10 MiB KV RAM) + TVQ DP4A+SplitN + release_prefill_stage()
         // + unlocked wq/sh_exp GPU prefill, Hybrid Vulkan boosts MiniCPM5 prefill substantially on
         // Adreno UMA SoCs with zero decode regression (0 majflt); --compute-mode cpu forces CPU-only.
-        if (mode == "cpu") {
+        if (mode == "cpu" || AdrenoVk::env_vk_disabled()) {
             if (vk_.available()) vk_.shutdown();
             return;
         }

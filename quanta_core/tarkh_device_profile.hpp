@@ -100,8 +100,14 @@ inline TarkhSiliconProfile default_cpu_silicon_profile() noexcept {
 
 inline bool env_tarkh_no_vk() noexcept {
     const char * s = std::getenv("TARKH_NO_VK");
-    if (!s || !s[0]) return false;
-    return !(s[0] == '0' && s[1] == '\0');
+    if (s && s[0] && !(s[0] == '0' && s[1] == '\0')) return true;
+    const char * cap = std::getenv("QUANTA_GPU_CAP_PCT");
+    if (cap && cap[0] != '\0') {
+        char * endp = nullptr;
+        const long v = std::strtol(cap, &endp, 10);
+        if (endp != cap && v <= 0) return true;
+    }
+    return false;
 }
 
 struct TarkhDeviceProfile {

@@ -2298,7 +2298,7 @@ private:
         vk_tarkh_active_ = false;
         vk_gpu_name_.clear();
         const std::string mode = normalize_compute_mode(opts_.compute_mode);
-        if (mode == "cpu") {
+        if (mode == "cpu" || AdrenoVk::env_vk_disabled()) {
             if (vk_.available()) vk_.shutdown();
             return;
         }
