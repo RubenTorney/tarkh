@@ -56,6 +56,10 @@
 - **Résilience Android & TarkhOS v0.2.5** : Reconnexion Bluetooth auto après veille, fallback Android Thermal API + température en direct, protections MediaTek/Mali, suppression des évictions flash sur tours courts, et **TarkhOS v0.2.5 Terminal Edition** (`FixedScreen`, `[U]` `.steer`, `[C]` QR).
 
 <p align="center">
+  <img src="../../../reports/v2/tarkh_v25_minicpm_o55_4tier_l_xl.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5 Audit Qualité 4 Tiers (v2-S, v2-M, v2-L HQ, v2-XL HQ face à Official BF16 et GGUF Q4_K_M / Q8_0)" />
+</p>
+
+<p align="center">
   <img src="../../../reports/v2/tarkh_v25_minicpm_o55_live_duplex_r2b.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5 R2b Benchmarks Vision Live et Full-Duplex S24 Ultra, Desktop et Pi 5" />
 </p>
 
@@ -66,6 +70,19 @@
 <p align="center">
   <img src="../../../reports/v2/tarkh_v25_minicpm_o55_ram_and_dflash2.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5 Multi-Contexte Galaxy S24 Ultra 64K, Raspberry Pi 5 128K et Pool RAM Zipf" />
 </p>
+
+### Audit Qualité Vérifié 4 Tiers MiniCPM-o 5.5 (Référence `Official BF16`, `temp=0`, `seed=42`)
+
+| Variante (`0 %` prunée, sans shard PLE) | Poids (`bpw`) | Tier-1 Teacher-Forced (`20 480` tok vs `Official BF16`) | `HumanEval` (`164`) | `GSM8K` (`100`) | `MATH-500` (`60`) | `BFCL Live` (`120`) | `JSON+IF` (`40`) | **Total (`484`)** | `Long-Ctx` (`3`) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| **`Official GGUF Q8_0`** *(réf)* | `34,36 Gio` (`8,51`) | Baseline GPU `llama.cpp` officielle | `132/164` (`80,5 %`) | `88/100` (`88,0 %`) | `24/60` (`40,0 %`) | `102/120` (`85,0 %`) | `39/40` (`97,5 %`) | `385/484` (`79,55 %`) | `3/3` |
+| **`Official GGUF Q4_K_M`** *(réf)* | `19,71 Gio` (`4,89`) | Baseline GPU `llama.cpp` officielle | `132/164` (`80,5 %`) | `88/100` (`88,0 %`) | `22/60` (`36,7 %`) | `103/120` (`85,8 %`) | `39/40` (`97,5 %`) | `384/484` (`79,34 %`) | `3/3` |
+| **`MiniCPM-o 5.5 v2-XL HQ`** (`T6/T5+P8`) | **`22,66 Gio`** (`5,62`) | **`1-step FKL 0,0113` · `1-step Top-1 97,87 %` · `Code 98,89 %` · `2` HC90** | `130/164` (`79,3 %`) | **`88/100` (`88,0 %`)** | **`25/60` (`41,7 %`)** | `93/120` (`77,5 %`)* | **`39/40` (`97,5 %`)** | **`375/484` (`77,48 %`, `p=0,12`)** | **`3/3`** |
+| **`MiniCPM-o 5.5 v2-L HQ`** (`100 % TVQ+P8`) | **`13,93 Gio`** (`3,45`) | **`1-step FKL 0,0405` · `1-step Top-1 95,05 %` · `Code 97,11 %` · `28` HC90** | **`136/164` (`82,9 %`)** | **`90/100` (`90,0 %`)** | **`24/60` (`40,0 %`)** | `99/120` (`82,5 %`)* | **`39/40` (`97,5 %`)** | **`388/484` (`80,17 %`, `p=0,74`)** | **`3/3`** |
+| **`MiniCPM-o 5.5 v2-M`** (`stock`, `k=8`) | `9,05 Gio` (`2,24`) | `1-step FKL 0,2578` · `1-step Top-1 85,91 %` · `1-step Top-5 97,97 %` | `128/164` (`78,1 %`) | **`90/100` (`90,0 %`)** | `22/60` (`36,7 %`) | `96/120` (`80,0 %`)* | **`40/40` (`100 %`)** | `376/484` (`77,69 %`, `p=0,27`) | **`3/3`** |
+| **`MiniCPM-o 5.5 v2-S`** (`4D-VQ`, `k=8`) | **`7,58 Gio`** (`1,88`) | `1-step FKL 0,2952` · `1-step Top-1 84,91 %` · `1-step Top-5 97,54 %` | `128/164` (`78,1 %`) | `84/100` (`84,0 %`) | **`26/60` (`43,3 %`)** | `88/120` (`73,3 %`)* | `39/40` (`97,5 %`) | `365/484` (`75,41 %`, `p=0,02`) | `2/3` |
+
+> *\*Les 6 variantes ont tourné avec `0` erreur HTTP, `0` JSON invalide et `0` boucle de répétition (`Pad32 Vision OCR` : `v2-XL 2/2 = 100 %`, `v2-S/M/L 1/2`). Sur les splits actifs `BFCL` (`live_simple + live_multiple + live_parallel`, `N=95`), `v2-XL` (`80/95`), `v2-L` (`81/95`) et `v2-M` (`82/95`) dépassent `Q8_0` (`77/95`) et `Q4_K_M` (`78/95`) ; les tests McNemar bilatéraux confirment la parité statistique face à `Q8_0` pour `v2-M`, `v2-L` et `v2-XL`.*
 
 ### Benchmarks Multi-Contexte Vérifiés v2.5 (`0.5K` à `256K`, `temp=0.0`, Rappel `3/3` Aiguilles)
 

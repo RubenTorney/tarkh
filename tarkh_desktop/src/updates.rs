@@ -513,9 +513,20 @@ fn bundled_entry(
     }
 }
 
-/// Complete offline-first bundled release history (`v2.5.0` down to `v1.0.0`).
+/// Complete offline-first bundled release history (`v2.5.1` down to `v1.0.0`).
 pub fn bundled_release_history() -> Vec<ReleaseHistoryEntry> {
     vec![
+        bundled_entry(
+            "v2.5.1",
+            "2027-01-01",
+            "MiniCPM-o 5.5 HQ v2-L & v2-XL, Android SIGSEGV (139) Fixes & Steady Multi-Thread Stability",
+            &[
+                "Fixed Android SIGSEGV (139) on MiniCPM-o 5.5 and Qwen4-35B (Issues #65, #66): added full K4V4 key serialization/deserialization and kKvFlagK4V4 header validation in direct-RAM .kvcache save and cold restore (0-ULP verified).",
+                "Fixed Android SIGSEGV (139) on long-context MiniCPM5-15B and dynamic thread transitions (Issue #67): replaced split ThreadPool generation atomics with a single 64-bit atomic job descriptor, reset core_ctl windows on burst start to prevent false 5->3 thread drops, and re-pinned thread 0 to the prime core.",
+                "Strict GPU Limit = 0% Bypass & Crash Diagnostics (Issue #66): QUANTA_GPU_CAP_PCT=0 / TARKH_NO_VK=1 now skips Vulkan completely on all 4 engines, runtime crash dialogs inspect post-startup logs only, and an async-signal-safe [tarkh-crash] handler prints fault addresses and PCs.",
+                "MiniCPM-o 5.5 HQ v2-L (13.93 GiB, 80.17% Tier-2, p=0.74 vs Q8_0) & v2-XL (22.66 GiB, 97.87% Top-1, 100% Vision OCR): added to the signed catalog across Mobile and Desktop, preserving full K=8 routing on HQ tiers plus DSpark Pareto k=3 / pmin=0.55 defaults across CLI and --bench-report.",
+            ],
+        ),
         bundled_entry(
             "v2.5.0",
             "2026-12-29",
@@ -1275,13 +1286,13 @@ mod tests {
     #[test]
     fn bundled_release_history_completeness_order_urls_and_zero_em_dash() {
         let history = bundled_release_history();
-        assert_eq!(history.len(), 21, "expected exactly 21 bundled releases");
-        assert_eq!(history.first().unwrap().tag, "v2.5.0");
-        assert_eq!(history.first().unwrap().date, "2026-12-29");
+        assert_eq!(history.len(), 22, "expected exactly 22 bundled releases");
+        assert_eq!(history.first().unwrap().tag, "v2.5.1");
+        assert_eq!(history.first().unwrap().date, "2027-01-01");
         assert_eq!(history.last().unwrap().tag, "v1.0.0");
 
         let expected_tags = [
-            "v2.5.0", "v2.4.3", "v2.4.2", "v2.4.1", "v2.4.0", "v2.3.0", "v2.2.2", "v2.2.1", "v2.2.0", "v2.1.4", "v2.1.3", "v2.1.2",
+            "v2.5.1", "v2.5.0", "v2.4.3", "v2.4.2", "v2.4.1", "v2.4.0", "v2.3.0", "v2.2.2", "v2.2.1", "v2.2.0", "v2.1.4", "v2.1.3", "v2.1.2",
             "v2.1.1", "v2.1.0", "v2.0.1", "v2.0.0", "v1.3.1", "v1.3.0", "v1.2.0", "v1.1.0",
             "v1.0.0",
         ];
@@ -1368,10 +1379,10 @@ mod tests {
         assert!(live[0].highlights[1].contains("Added auto-cache warming"));
 
         let merged = merge_release_history(live, bundled_release_history());
-        assert_eq!(merged.len(), 22, "v2.6.0 prepended onto 21 bundled releases");
+        assert_eq!(merged.len(), 23, "v2.6.0 prepended onto 22 bundled releases");
         assert_eq!(merged[0].tag, "v2.6.0");
         assert_eq!(merged[0].source, "github");
-        assert_eq!(merged[1].tag, "v2.5.0");
+        assert_eq!(merged[1].tag, "v2.5.1");
         assert_eq!(merged[1].source, "bundled");
         assert_eq!(merged.last().unwrap().tag, "v1.0.0");
     }
@@ -1382,7 +1393,7 @@ mod tests {
         let mut calls = 0usize;
         let sample = r#"[{"tag_name":"v2.6.0","name":"Tarkh v2.6.0","draft":false,"published_at":"2027-01-05T00:00:00Z","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.6.0","body":"- Live note"}]"#;
 
-        let r1 = fetch_release_history_lock_free(&cache, "2.5.0", false, |_| {
+        let r1 = fetch_release_history_lock_free(&cache, "2.5.1", false, |_| {
             // Mutex MUST NOT be held during HTTP fetch!
             assert!(
                 cache.try_lock().is_ok(),
@@ -1395,19 +1406,19 @@ mod tests {
         assert_eq!(r1.source, "github");
         assert!(!r1.cached);
         assert!(!r1.offline);
-        assert_eq!(r1.releases.len(), 22);
+        assert_eq!(r1.releases.len(), 23);
         assert_eq!(r1.releases[0].tag, "v2.6.0");
         assert!(!r1.checked_at_utc.is_empty());
 
-        let r2 = fetch_release_history_lock_free(&cache, "2.5.0", false, |_| {
+        let r2 = fetch_release_history_lock_free(&cache, "2.5.1", false, |_| {
             calls += 1;
             Ok(sample.to_string())
         });
         assert_eq!(calls, 1, "second call within 6h must reuse cache");
         assert!(r2.cached);
-        assert_eq!(r2.releases.len(), 22);
+        assert_eq!(r2.releases.len(), 23);
 
-        let r3 = fetch_release_history_lock_free(&cache, "2.5.0", true, |_| {
+        let r3 = fetch_release_history_lock_free(&cache, "2.5.1", true, |_| {
             calls += 1;
             Err("network unreachable".to_string())
         });
@@ -1415,7 +1426,7 @@ mod tests {
         assert_eq!(r3.source, "bundled");
         assert!(r3.offline);
         assert_eq!(r3.error, "network unreachable");
-        assert_eq!(r3.releases.len(), 21, "offline fallback must return all 21 bundled releases");
-        assert_eq!(r3.releases[0].tag, "v2.5.0");
+        assert_eq!(r3.releases.len(), 22, "offline fallback must return all 22 bundled releases");
+        assert_eq!(r3.releases[0].tag, "v2.5.1");
     }
 }
