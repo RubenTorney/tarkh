@@ -574,6 +574,9 @@ inline int run_tarkh_cli(EngineT & engine,
                 if (q4_df2 && q4_df2->loaded()) {
                     q4_df2->update_context(engine.batch_taps().data(), ch, prefill_base + i);
                 }
+                if (cpm_dspark && cpm_dspark->loaded()) {
+                    cpm_dspark->inject_prefill_chunk(engine.batch_taps().data(), ch, prefill_base + i, prefill_base + P);
+                }
                 if (q4_e3 && q4_e3->loaded()) {
                     q4_e3->commit_accepted(engine.batch_taps().data(), turn_ids.data() + i, ch);
                 }
@@ -670,6 +673,7 @@ inline int run_tarkh_cli(EngineT & engine,
                     hist_ids.push_back(next_id);
                     if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
                         if (q4_df2 && q4_df2->loaded()) q4_df2->update_context(engine.last_tap().data(), 1, s_pos);
+                        if (cpm_dspark && cpm_dspark->loaded()) cpm_dspark->inject(engine.last_tap().data(), 1, s_pos);
                         if (q4_e3 && q4_e3->loaded()) q4_e3->commit_accepted(engine.last_tap().data(), &next_id, 1);
                     } else if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
                         if (q4_e3 && q4_e3->loaded()) q4_e3->commit_accepted(engine.last_tap().data(), &next_id, 1);
@@ -703,6 +707,7 @@ inline int run_tarkh_cli(EngineT & engine,
             if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
                 const bool has_e3  = (q4_e3 && q4_e3->loaded());
                 const bool has_df2 = (q4_df2 && q4_df2->loaded());
+                const bool has_ds  = (!has_e3 && !has_df2 && cpm_dspark && cpm_dspark->loaded());
                 const bool has_mtp = (q4_mtp && q4_mtp->loaded());
                 int32_t cand[65];
                 cand[0] = next_id;
@@ -716,9 +721,9 @@ inline int run_tarkh_cli(EngineT & engine,
                     if (cfg.lookup_max_t > 0) {
                         const int max_l = std::min({63, cfg.lookup_max_t, rem});
                         int mlen = 0;
-                        const int min_s = (has_e3 || has_df2 || has_mtp) ? 3 : 4;
+                        const int min_s = (has_e3 || has_df2 || has_ds || has_mtp) ? 3 : 4;
                         const int sn = suffix.propose(hist_ids, next_id, max_l, cand + 1, &mlen, min_s);
-                        if (sn > 0 && (!(has_e3 || has_df2 || has_mtp) || (mlen >= 4 && sn >= 4))) {
+                        if (sn > 0 && (!(has_e3 || has_df2 || has_ds || has_mtp) || (mlen >= 4 && sn >= 4))) {
                             n_draft = sn;
                             used_suffix = true;
                         }
@@ -736,6 +741,12 @@ inline int run_tarkh_cli(EngineT & engine,
                     } else if (n_draft == 0 && has_df2) {
                         const int k_try = std::min({q4_df2->max_drafts(), cfg.spec_k, rem});
                         n_draft = q4_df2->draft(next_id, base_pos, k_try, cand + 1, nullptr, cfg.draft_conf);
+                    } else if (n_draft == 0 && has_ds) {
+                        std::vector<int32_t> drafts;
+                        const int max_d = std::min({cfg.dspark_k, cpm_dspark->block_size(), rem});
+                        cpm_dspark->draft(next_id, base_pos, engine, max_d, cfg.dspark_pmin, drafts);
+                        n_draft = static_cast<int>(drafts.size());
+                        for (int k = 0; k < n_draft; ++k) cand[1 + k] = drafts[static_cast<size_t>(k)];
                     } else if (n_draft == 0 && has_mtp && base_pos > 0 && !cur_mtp_hc.empty()) {
                         const int k_try = std::min({64, cfg.spec_k, rem});
                         const float * h_in = cur_mtp_hc.data();
@@ -766,6 +777,7 @@ inline int run_tarkh_cli(EngineT & engine,
                     ++turn_tgt_steps;
                     hist_ids.push_back(next_id);
                     if (has_df2) q4_df2->update_context(engine.last_tap().data(), 1, base_pos);
+                    if (has_ds)  cpm_dspark->inject(engine.last_tap().data(), 1, base_pos);
                     if (has_e3)  q4_e3->commit_accepted(engine.last_tap().data(), &next_id, 1);
                     if (has_mtp) cur_mtp_hc = engine.last_res_hc();
                     next_id = cli_argmax(engine.logits());
@@ -804,7 +816,7 @@ inline int run_tarkh_cli(EngineT & engine,
                         }
                     }
                     engine.commit_spec_verify_path(acc_nodes, n_acc_path);
-                    if (has_df2 || has_e3) {
+                    if (has_df2 || has_ds || has_e3) {
                         const size_t tdim = static_cast<size_t>(engine.df2_n_taps()) * engine.config().n_embd;
                         std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
                         int32_t gtoks[SpecTree::kMaxNodes];
@@ -815,6 +827,7 @@ inline int run_tarkh_cli(EngineT & engine,
                                         tdim * sizeof(float));
                         }
                         if (has_df2) q4_df2->update_context(gtaps.data(), n_acc_path, base_pos);
+                        if (has_ds)  cpm_dspark->inject(gtaps.data(), n_acc_path, base_pos);
                         if (has_e3)  q4_e3->commit_accepted(gtaps.data(), gtoks, n_acc_path);
                     }
                     if (stopped) break;
@@ -846,6 +859,10 @@ inline int run_tarkh_cli(EngineT & engine,
                 }
                 engine.commit_spec_verify(1 + n_acc);
                 if (has_df2) q4_df2->update_context(engine.batch_taps().data(), 1 + n_acc, base_pos);
+                if (has_ds) {
+                    if (!used_suffix) cpm_dspark->record_accepted(n_acc);
+                    cpm_dspark->inject(engine.batch_taps().data(), 1 + n_acc, base_pos);
+                }
                 if (has_e3)  q4_e3->commit_accepted(engine.batch_taps().data(), cand, 1 + n_acc);
                 if (used_suffix) suffix.note_accept(n_acc);
                 if (has_mtp && base_pos > 0) {

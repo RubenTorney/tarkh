@@ -500,17 +500,28 @@ pub fn build_short_bench_cli_args(
         "--power-mode".to_string(),
         power_mode.to_string(),
     ];
-    if kv_k8v4 {
-        args.push("--kv-k8v4".to_string());
-    }
     let model_low = model_path.to_ascii_lowercase();
     let is_tarkh = model_low.ends_with(".tarkh");
     let family = models::detect_family(model_path);
+    if kv_k8v4 {
+        if is_tarkh && (family == "qwen4" || family == "minicpm-o") {
+            args.push("--kv-k4v4".to_string());
+        } else if !(is_tarkh && family == "minicpm5") {
+            args.push("--kv-k8v4".to_string());
+        }
+    }
     if is_tarkh && family == "qwen4" {
         args.push("--moe-eq4".to_string());
         if !power_mode.eq_ignore_ascii_case("max") {
             args.push("--k".to_string());
             args.push("6".to_string());
+        }
+        args.push("--moe-spec-budget".to_string());
+        args.push("0".to_string());
+    } else if is_tarkh && family == "minicpm-o" {
+        if !models::is_minicpm_o_hq_tier(model_path) {
+            args.push("--moe-layer-k".to_string());
+            args.push("6,6,6".to_string());
         }
         args.push("--moe-spec-budget".to_string());
         args.push("0".to_string());
@@ -526,6 +537,12 @@ pub fn build_short_bench_cli_args(
             args.push("4".into());
             args.push("--dspark-pmin".into());
             args.push("0.40".into());
+        } else if is_tarkh && family == "minicpm-o" && flag == "--dspark" {
+            args.push("--dspark-q4".into());
+            args.push("--dspark-k".into());
+            args.push("3".into());
+            args.push("--dspark-pmin".into());
+            args.push("0.55".into());
         } else if is_tarkh && is_pack_or_dspk {
             if family == "nanbeige" && flag == "--dflash2" {
                 args.push("--draft-tap".into());
@@ -552,6 +569,11 @@ pub fn build_short_bench_cli_args(
             } else if (family == "qwen4" || family == "inkling") && flag == "--dflash2" {
                 args.push("--spec-k".into());
                 args.push("7".into());
+                args.push("--draft-conf".into());
+                args.push("0.35".into());
+            } else if family == "minicpm-o" && flag == "--dflash2" {
+                args.push("--spec-k".into());
+                args.push("4".into());
                 args.push("--draft-conf".into());
                 args.push("0.35".into());
             }
@@ -697,5 +719,60 @@ mod tests {
         assert_eq!(got.log_file, log_path.to_string_lossy());
 
         let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn short_bench_cli_args_align_minicpm_o_dspark_and_hq_tiers() {
+        let o55_comp = models::AutoCompanions {
+            drafter: Some(("--dspark", PathBuf::from("/models/MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk"))),
+            ..Default::default()
+        };
+        // Compact v2-S: K4V4 + K=6 renorm + DSpark-Q4 Pareto (k=3, pmin=0.55)
+        let s_args = build_short_bench_cli_args(
+            "/models/MiniCPM-o-5_5-Tarkh-v2-S.tarkh",
+            4,
+            "balanced",
+            true,
+            &o55_comp,
+        );
+        assert!(s_args.iter().any(|a| a == "--kv-k4v4"));
+        assert!(!s_args.iter().any(|a| a == "--kv-k8v4"));
+        assert!(s_args.windows(2).any(|w| w == ["--moe-layer-k", "6,6,6"]));
+        assert!(s_args.windows(2).any(|w| w == ["--moe-spec-budget", "0"]));
+        assert!(s_args.iter().any(|a| a == "--dspark-q4"));
+        assert!(s_args.windows(2).any(|w| w == ["--dspark-k", "3"]));
+        assert!(s_args.windows(2).any(|w| w == ["--dspark-pmin", "0.55"]));
+
+        // HQ v2-L and v2-XL: full native K=8 (no --moe-layer-k 6,6,6) + DSpark-Q4 Pareto (k=3, pmin=0.55)
+        for hq_path in [
+            "/models/MiniCPM-o-5_5-Tarkh-v2-L.tarkh",
+            "/models/MiniCPM-o-5_5-Tarkh-v2-XL.tarkh",
+        ] {
+            let hq_args = build_short_bench_cli_args(hq_path, 8, "balanced", true, &o55_comp);
+            assert!(
+                !hq_args.iter().any(|a| a == "--moe-layer-k"),
+                "{hq_path} must preserve native K=8 routing: {:?}",
+                hq_args
+            );
+            assert!(hq_args.iter().any(|a| a == "--dspark-q4"));
+            assert!(hq_args.windows(2).any(|w| w == ["--dspark-k", "3"]));
+            assert!(hq_args.windows(2).any(|w| w == ["--dspark-pmin", "0.55"]));
+        }
+
+        // MiniCPM5 at 2K bench context: keep exact FP16 KV (no --kv-k8v4 / --kv-k4v4) + DSpark (k=4, pmin=0.40)
+        let cpm5_comp = models::AutoCompanions {
+            drafter: Some(("--dspark", PathBuf::from("/models/minicpm5-15b-dspark-tarkh-q4-hot16k.dspk"))),
+            ..Default::default()
+        };
+        let cpm5_args = build_short_bench_cli_args(
+            "/models/MiniCPM5-15B-A2.5B-Tarkh-v2-S.tarkh",
+            4,
+            "balanced",
+            true,
+            &cpm5_comp,
+        );
+        assert!(!cpm5_args.iter().any(|a| a == "--kv-k8v4" || a == "--kv-k4v4"));
+        assert!(cpm5_args.windows(2).any(|w| w == ["--dspark-k", "4"]));
+        assert!(cpm5_args.windows(2).any(|w| w == ["--dspark-pmin", "0.40"]));
     }
 }

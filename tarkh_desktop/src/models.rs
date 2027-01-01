@@ -399,6 +399,32 @@ pub fn detect_family(name: &str) -> &'static str {
     }
 }
 
+/// Returns true for MiniCPM-o 5.5 HQ tiers (`v2-L` 13.93 GiB / `v2-XL` 22.66 GiB),
+/// which should preserve full native K=8 MoE routing instead of compact-tier K=6 renorm.
+pub fn is_minicpm_o_hq_tier(model_path: &str) -> bool {
+    let base = Path::new(model_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or(model_path)
+        .to_ascii_lowercase();
+    if base.contains("-v2-l.")
+        || base.contains("_v2_l.")
+        || base.contains("-v2-xl.")
+        || base.contains("_v2_xl.")
+        || base.ends_with("-l.tarkh")
+        || base.ends_with("_l.tarkh")
+        || base.ends_with("-xl.tarkh")
+        || base.ends_with("_xl.tarkh")
+        || base.contains("-l-hq")
+        || base.contains("-xl-hq")
+    {
+        return true;
+    }
+    fs::metadata(model_path)
+        .map(|m| m.len() >= 12_348_030_976)
+        .unwrap_or(false)
+}
+
 fn normalized_stem(name: &str) -> String {
     let low = name.to_ascii_lowercase();
     let stripped = low

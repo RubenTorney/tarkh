@@ -531,6 +531,12 @@ static void emit_tarkh_bench_report_v2(const TarkhBenchReportV2 & rep) {
     std::fflush(stdout);
 }
 
+static inline const char * default_cli_prompt(bool bench_report) noexcept {
+    return bench_report
+        ? "Explain in four concise sentences how sparse Mixture-of-Experts models reduce memory bandwidth during token generation."
+        : "Hello";
+}
+
 static inline const char * format_kv_sparse_tag(bool kv_binkv, bool kv_binkv_q4, int kv_sparse_k, const char * fallback_name) {
     if (kv_binkv_q4) return "BinKV-Q4";
     if (kv_binkv)    return "BinKV";
@@ -1460,8 +1466,8 @@ int main(int argc, char ** argv) {
                     }
                     // Law #3 MiniCPM5 DSpark defaults: k=4 (optimal SMMLA 4x4 latency + 41+ t/s 4-EN sweep), pmin=0.40
                     if (is_minicpm5_tarkh && !dspark_path.empty()) {
-                        if (!dspark_k_set && !spec_k_set) { dspark_k = 4; }
-                        if (!draft_conf_set) { dspark_pmin = 0.40f; }
+                        if (!dspark_k_set && !spec_k_set) { dspark_k = 4; dspark_k_set = true; }
+                        if (!dspark_pmin_set && !draft_conf_set) { dspark_pmin = 0.40f; dspark_pmin_set = true; }
                     }
                 }
             }
@@ -1651,8 +1657,10 @@ int main(int argc, char ** argv) {
                 qc::GgufFile mtp_aux;
                 qc::Qwen4MtpDrafter mtp;
                 if (!dspark_path.empty() && dspark_path != "off" && spec_k > 0) {
-                    if (!spec_k_set) spec_k = dspark_k_set ? dspark_k : 5;
-                    if (!draft_conf_set) draft_conf = dspark_pmin;
+                    // Law #3 Pareto default for MiniCPM-o 5.5 DSpark-Q4: k=3, pmin=0.55
+                    // (1 single hot_lm_head pass + -40% MoE verify BW vs k=5; aligned with server/Desktop/Android/iOS).
+                    spec_k = dspark_k_set ? dspark_k : (spec_k_set ? spec_k : 3);
+                    draft_conf = dspark_pmin_set ? dspark_pmin : (draft_conf_set ? draft_conf : 0.55f);
                     const auto tds0 = Clock::now();
                     if (q4_dspark.load(dspark_path, eng, pool, /*use_q4=*/true)) {
                         const double ds_s = std::chrono::duration<double>(Clock::now() - tds0).count();
@@ -1852,13 +1860,13 @@ int main(int argc, char ** argv) {
 
                 const auto q4_load_done_tp = Clock::now();
                 std::fprintf(stderr,
-                    "[tarkh-qwen4] ready: ctx=%d | compute=%s | k8v4=%d k4v4=%d kv_sparse=%s(%d%s) paged=%d mflash=%d | kv_ram=%.1f MiB | moe_spec_budget=%d coprune=%d | lora=%d | e3=%d df2=%d mtp=%d | vision=%d | lookup=%d\n",
+                    "[tarkh-qwen4] ready: ctx=%d | compute=%s | k8v4=%d k4v4=%d kv_sparse=%s(%d%s) paged=%d mflash=%d | kv_ram=%.1f MiB | moe_spec_budget=%d coprune=%d | lora=%d | e3=%d df2=%d dspark=%d mtp=%d | vision=%d | lookup=%d\n",
                     eng.max_ctx(), eng.compute_mode_summary().c_str(), eng.kv_k8v4_enabled() ? 1 : 0,
                     opts.kv_k4v4 ? 1 : 0,
                     format_kv_sparse_tag(eng.kv_binkv_enabled(), eng.kv_binkv_q4_enabled(), eng.kv_sparse_k(), "QSA"),
                     eng.kv_sparse_k(), opts.kv_binkv_adaptive ? ",adap" : "",
                     eng.paged_kv_enabled() ? 1 : 0, eng.mflash_kv_enabled() ? 1 : 0, eng.kv_ram_bytes() / 1048576.0,
-                    opts.moe_spec_budget, opts.moe_coprune_k, eng.dense_lora_count(), e3.loaded() ? 1 : 0, df2.loaded() ? 1 : 0, mtp.loaded() ? 1 : 0, srv_vision.loaded() ? 1 : 0, opts.lookup_max_t);
+                    opts.moe_spec_budget, opts.moe_coprune_k, eng.dense_lora_count(), e3.loaded() ? 1 : 0, df2.loaded() ? 1 : 0, q4_dspark.loaded() ? 1 : 0, mtp.loaded() ? 1 : 0, srv_vision.loaded() ? 1 : 0, opts.lookup_max_t);
 
                 qc::KvTelemetryInfo kv_tel;
                 kv_tel.max_safe_ram_ctx = safe_ram_ctx;
@@ -1888,11 +1896,16 @@ int main(int argc, char ** argv) {
                         return 1;
                     }
                     auto cc = make_tarkh_cli_cfg("qwen4exp", eng.max_ctx(), eng.kv_k8v4_enabled(), kv_tel);
+                    if (q4_dspark.loaded()) {
+                        cc.dspark_k = dspark_k_set ? dspark_k : (spec_k_set ? spec_k : 3);
+                        cc.dspark_pmin = dspark_pmin_set ? dspark_pmin : (draft_conf_set ? draft_conf : 0.55f);
+                    }
                     return qc::run_tarkh_cli<qc::Qwen4ExpEngine>(
                         eng, eng.tokenizer(), pool, cc, nullptr,
                         mtp.loaded() ? &mtp : nullptr,
                         df2.loaded() ? &df2 : nullptr,
-                        e3.loaded() ? &e3 : nullptr);
+                        e3.loaded() ? &e3 : nullptr,
+                        q4_dspark.loaded() ? &q4_dspark : nullptr);
                 }
 
                 if (server_mode) {
@@ -1971,7 +1984,7 @@ int main(int argc, char ** argv) {
                 } else if (!prompt_ids.empty()) {
                     ids = prompt_ids;
                 } else {
-                    std::string full_prompt = prompt_text.empty() ? "Hello" : prompt_text;
+                    std::string full_prompt = prompt_text.empty() ? default_cli_prompt(bench_report) : prompt_text;
                     if (eng.has_tokenizer() && full_prompt.find("<|im_start|>") == std::string::npos) {
                         full_prompt = "<|im_start|>user\n" + full_prompt + "<|im_end|>\n<|im_start|>assistant\n";
                         full_prompt += cli_think ? "<think>\n" : "<think>\n\n</think>\n\n";
@@ -2088,7 +2101,7 @@ int main(int argc, char ** argv) {
                 }
 
                 const int n_reps = repeats_set ? std::max(1, repeats) : 1;
-                const bool has_neural_q4 = (spec_k > 0) && (e3.loaded() || df2.loaded() || mtp.loaded());
+                const bool has_neural_q4 = (spec_k > 0) && (e3.loaded() || df2.loaded() || q4_dspark.loaded() || mtp.loaded());
                 const bool sam_on_q4 = spec_sam && (opts.lookup_max_t != 0);
                 const bool pl_on_q4 = !sam_on_q4 && qc::prompt_lookup_enabled(has_neural_q4, spec_k, opts.lookup_max_t, lookup_max_t_set);
                 const bool use_spec = has_neural_q4 || pl_on_q4 || sam_on_q4;
@@ -2110,6 +2123,7 @@ int main(int argc, char ** argv) {
                     sam_q4.reset();
                     if (e3.loaded()) e3.reset();
                     if (df2.loaded()) df2.reset();
+                    if (q4_dspark.loaded()) { q4_dspark.reset(); q4_dspark.reset_stats(); }
                     if (mtp.loaded()) mtp.reset();
                     if (bench_kv_pos > 0) {
                         if (!eng.seed_kv_bench_pos(bench_kv_pos)) {
@@ -2151,6 +2165,9 @@ int main(int argc, char ** argv) {
                         } else if (df2.loaded()) {
                             df2.update_context(eng.batch_taps().data(), pp_eval_n, static_cast<int>(disk_restored_n));
                             df2.sync_context_vocab(ids.data(), P);
+                        } else if (q4_dspark.loaded()) {
+                            q4_dspark.inject_prefill_chunk(eng.batch_taps().data(), pp_eval_n,
+                                                           static_cast<int>(disk_restored_n), P);
                         }
                     } else if (!disk_exact_logits && P > 0) {
                         // Safety fallback if a checkpoint lacked logits
@@ -2361,6 +2378,17 @@ int main(int argc, char ** argv) {
                                     draft_ms += rd_draft_ms;
                                     used_df2 = (n_draft > 0);
                                     if (n_draft == 0 && ms_ctrl.active) ms_ctrl.observe_zero_skip();
+                                } else if (n_draft == 0 && eff_k > 0 && q4_dspark.loaded() && rem > 1 && ctx_left > 1) {
+                                    const int max_d = std::min({q4_dspark.block_size(), eff_k, rem - 1, ctx_left - 1, vk_max_draft});
+                                    if (max_d > 0) {
+                                        std::vector<int32_t> dspark_drafts;
+                                        const auto tdr0 = Clock::now();
+                                        q4_dspark.draft(next, base_pos, eng, max_d, draft_conf, dspark_drafts);
+                                        rd_draft_ms = std::chrono::duration<double, std::milli>(Clock::now() - tdr0).count();
+                                        draft_ms += rd_draft_ms;
+                                        n_draft = static_cast<int>(dspark_drafts.size());
+                                        for (int k = 0; k < n_draft; ++k) cand[1 + k] = dspark_drafts[static_cast<size_t>(k)];
+                                    }
                                 } else if (n_draft == 0 && eff_k > 0 && mtp.loaded() && base_pos > 0 && ctx_left > 1) {
                                     const int k_try = std::min({64, eff_k, std::max(1, rem - 1), ctx_left - 1});
                                     const float * h_in = cur_h.data();
@@ -2410,6 +2438,10 @@ int main(int argc, char ** argv) {
                                         const auto tc0 = Clock::now();
                                         df2.update_context(eng.last_tap().data(), 1, base_pos);
                                         df2.sync_context_vocab(&next, 1);
+                                        ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                                    } else if (q4_dspark.loaded()) {
+                                        const auto tc0 = Clock::now();
+                                        q4_dspark.inject(eng.last_tap().data(), 1, base_pos);
                                         ctx_ms += std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                                     }
                                     ++plain_steps;
@@ -2495,6 +2527,18 @@ int main(int argc, char ** argv) {
                                         }
                                         df2.update_context(gtaps.data(), n_acc_path, base_pos);
                                         df2.sync_context_vocab(gtoks, n_acc_path);
+                                        rd_tctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                                        ctx_ms += rd_tctx_ms;
+                                    } else if (q4_dspark.loaded()) {
+                                        const auto tc0 = Clock::now();
+                                        const size_t tdim = static_cast<size_t>(eng.df2_n_taps()) * eng.config().n_embd;
+                                        std::vector<float> gtaps(static_cast<size_t>(n_acc_path) * tdim);
+                                        for (int k = 0; k < n_acc_path; ++k) {
+                                            std::memcpy(gtaps.data() + static_cast<size_t>(k) * tdim,
+                                                        eng.batch_taps().data() + static_cast<size_t>(acc_nodes[k]) * tdim,
+                                                        tdim * sizeof(float));
+                                        }
+                                        q4_dspark.inject(gtaps.data(), n_acc_path, base_pos);
                                         rd_tctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                                         ctx_ms += rd_tctx_ms;
                                     }
@@ -2586,6 +2630,12 @@ int main(int argc, char ** argv) {
                                     df2.sync_context_vocab(cand, 1 + n_acc);
                                     rd_ctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
                                     ctx_ms += rd_ctx_ms;
+                                } else if (q4_dspark.loaded()) {
+                                    const auto tc0 = Clock::now();
+                                    if (!used_suffix) q4_dspark.record_accepted(n_acc);
+                                    q4_dspark.inject(eng.batch_taps().data(), 1 + n_acc, base_pos);
+                                    rd_ctx_ms = std::chrono::duration<double, std::milli>(Clock::now() - tc0).count();
+                                    ctx_ms += rd_ctx_ms;
                                 }
                                 if (sam_on_q4) {
                                     if (used_suffix) sam_q4.note_result(n_draft, n_acc);
@@ -2669,7 +2719,8 @@ int main(int argc, char ** argv) {
                         const char * suf_lbl = sam_on_q4 ? "SAM" : "SUF";
                         std::string tag_s = e3.loaded() ? (suffix_rds > 0 ? std::string("E3+") + suf_lbl : std::string("E3"))
                                           : (df2.loaded() ? (suffix_rds > 0 ? std::string("DF2+") + suf_lbl : std::string("DF2"))
-                                          : (mtp.loaded() ? (suffix_rds > 0 ? std::string("MTP+") + suf_lbl : std::string("MTP")) : std::string(suf_lbl)));
+                                          : (q4_dspark.loaded() ? (suffix_rds > 0 ? std::string("DSPARK+") + suf_lbl : std::string("DSPARK"))
+                                          : (mtp.loaded() ? (suffix_rds > 0 ? std::string("MTP+") + suf_lbl : std::string("MTP")) : std::string(suf_lbl))));
                         const char * tag = tag_s.c_str();
                         std::fprintf(stderr,
                             "\n[tarkh-qwen4+%s] run %d/%d: pp=%.2f tok/s (%zu tok, %.1f ms, majflt=%ld) | tg=%.2f tok/s (peak=%.2f, %d tok, %.1f ms, majflt=%ld) | acc=%d/%d (%.1f%%) | mean_len=%.2f | suf=%d (draft=%.1fms ctx=%.1fms ver=%.1fms/rd) | kv=%.1f MiB%s\n",
@@ -2683,6 +2734,14 @@ int main(int argc, char ** argv) {
                             verify_ms / std::max(1, verify_steps),
                             eng.kv_ram_bytes() / 1048576.0,
                             format_kv_binkv_suffix(eng.kv_binkv_enabled(), eng.kv_binkv_q4_enabled()));
+                        if (q4_dspark.loaded() && q4_dspark.stats().steps > 0) {
+                            const auto & ds = q4_dspark.stats();
+                            std::fprintf(stderr,
+                                "[tarkh-qwen4-dspark] steps=%d drafted=%d accepted=%d | draft=%.1fms/st lmhead=%.1fms/st inject=%.1fms/st hot_v=%d\n",
+                                ds.steps, ds.total_drafted, ds.total_accepted,
+                                ds.draft_ms / ds.steps, ds.lmhead_ms / ds.steps, ds.inject_ms / ds.steps,
+                                q4_dspark.hot_vocab_size());
+                        }
                         std::fflush(stderr);
                         if (sam_on_q4) sam_q4.log_summary(stderr);
                         else pl_q4.log_summary(stderr);
@@ -2737,7 +2796,8 @@ int main(int argc, char ** argv) {
                         rep.spec_mode = (verify_steps > 0)
                             ? (e3.loaded() ? (suffix_rds > 0 ? "EAGLE-3+SUFFIX" : "EAGLE-3")
                               : (df2.loaded() ? (suffix_rds > 0 ? "DFLASH-2+SUFFIX" : "DFLASH-2")
-                              : (mtp.loaded() ? (suffix_rds > 0 ? "MTP+SUFFIX" : "MTP") : "SUFFIX")))
+                              : (q4_dspark.loaded() ? (suffix_rds > 0 ? "DSPARK+SUFFIX" : "DSPARK")
+                              : (mtp.loaded() ? (suffix_rds > 0 ? "MTP+SUFFIX" : "MTP") : "SUFFIX"))))
                             : "none";
                         rep.spec_acc_pct = (total_drafted > 0) ? (100.0 * total_accepted / total_drafted) : 0.0;
                         if (verify_steps > 0) {
@@ -2971,7 +3031,7 @@ int main(int argc, char ** argv) {
                 if (!prompt_ids.empty()) {
                     ids = prompt_ids;
                 } else {
-                    std::string full_prompt = prompt_text.empty() ? "Hello" : prompt_text;
+                    std::string full_prompt = prompt_text.empty() ? default_cli_prompt(bench_report) : prompt_text;
                     if (nb.has_tokenizer() && full_prompt.find("<|im_start|>") == std::string::npos) {
                         full_prompt = "<|im_start|>user\n" + full_prompt + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
                     }
@@ -3639,7 +3699,7 @@ int main(int argc, char ** argv) {
                 if (!prompt_ids.empty()) {
                     ids = prompt_ids;
                 } else {
-                    std::string full_prompt = prompt_text.empty() ? "Hello" : prompt_text;
+                    std::string full_prompt = prompt_text.empty() ? default_cli_prompt(bench_report) : prompt_text;
                     if (cpm.has_tokenizer() && full_prompt.find("<|im_start|>") == std::string::npos) {
                         full_prompt = "<|im_start|>user\n" + full_prompt + "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
                     }
@@ -4079,7 +4139,8 @@ int main(int argc, char ** argv) {
                         rep.spec_mode = (verify_steps > 0)
                             ? (cpm_e3.loaded() ? (pl_rds > 0 ? "EAGLE-3+PROMPT-LOOKUP" : "EAGLE-3")
                               : (cpm_df2.loaded() ? (pl_rds > 0 ? "DFLASH-2+PROMPT-LOOKUP" : "DFLASH-2")
-                                                  : "PROMPT-LOOKUP"))
+                              : (cpm_dspark.loaded() ? (pl_rds > 0 ? "DSPARK+PROMPT-LOOKUP" : "DSPARK")
+                                                     : "PROMPT-LOOKUP")))
                             : "none";
                         rep.spec_acc_pct = (total_drafted > 0) ? (100.0 * total_accepted / total_drafted) : 0.0;
                         if (verify_steps > 0) {
@@ -4367,7 +4428,7 @@ int main(int argc, char ** argv) {
                 if (!prompt_ids.empty()) {
                     ids = prompt_ids;
                 } else {
-                    std::string full_prompt = prompt_text.empty() ? "Hello" : prompt_text;
+                    std::string full_prompt = prompt_text.empty() ? default_cli_prompt(bench_report) : prompt_text;
                     if (eng.has_tokenizer() &&
                         full_prompt.find("<|im_start|>") == std::string::npos &&
                         full_prompt.find("<|start|>") == std::string::npos) {
@@ -4772,7 +4833,7 @@ int main(int argc, char ** argv) {
                 return server.run(host, port);
             }
 
-            std::string full_prompt = prompt_text.empty() ? "Hello" : prompt_text;
+            std::string full_prompt = prompt_text.empty() ? default_cli_prompt(bench_report) : prompt_text;
             const int32_t eot_tok = eng.tok.find_token("<|eot_id|>");
             const bool is_llama3_cli = (eng.tok.find_token("<|start_header_id|>") >= 0 &&
                                         eng.tok.find_token("<|end_header_id|>") >= 0 &&
