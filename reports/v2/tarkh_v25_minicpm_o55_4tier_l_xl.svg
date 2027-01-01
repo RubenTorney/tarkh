@@ -1,0 +1,251 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900">
+  <defs>
+    <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <path d="M 28 0 L 0 0 0 28" fill="none" stroke="#E4E4E7" stroke-width="1" opacity="0.45"/>
+    </pattern>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <filter id="softShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.04"/>
+    </filter>
+  </defs>
+  <style>
+    .sans { font-family: 'Inter', 'SF Pro Display', 'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif; }
+    .mono { font-family: 'JetBrains Mono', 'SF Mono', 'DejaVu Sans Mono', monospace; }
+  </style>
+  <rect width="1600" height="900" fill="#F7F8FA"/>
+  <rect width="1600" height="900" fill="url(#grid)"/>
+  <g transform="translate(64,44)" filter="url(#softShadow)">
+    <rect width="58" height="58" rx="13" fill="#09090B" stroke="#27272A" stroke-width="1.2"/>
+    <path d="M 13.9 16.8 H 44.1 V 23.8 H 32.5 V 44.1 H 25.5 V 23.8 H 13.9 Z" fill="#FAFAFA"/>
+  </g>
+  <rect x="142" y="44" width="600" height="28" rx="14" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <circle cx="161" cy="58" r="4.5" fill="#2D6A4F"/>
+  <text x="174" y="62.5" class="mono" font-size="12" font-weight="600" fill="#18181B">MiniCPM-o 5.5 (34.66B MoE) · Verified Ref: Official BF16 · 0% Pruned</text>
+  <text x="142" y="114" class="sans" font-size="30" font-weight="800" letter-spacing="-0.8" fill="#111111">MiniCPM-o 5.5 Tarkh v2.5: 4-Tier Quality Audit</text>
+  <text x="142" y="144" class="sans" font-size="14.2" fill="#52525B">Tier-1 Teacher-Forced 1-Step Drift (20,480 tok vs Official BF16) &amp; Tier-2 Closed-Loop Rollouts (N=484 tasks/arm, greedy temp=0, seed=42).</text>
+  <rect x="1094" y="38" width="442" height="94" rx="16" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#softShadow)"/>
+  <rect x="1110" y="53" width="15" height="10" rx="3" fill="#111111"/>
+  <text x="1132" y="63" class="mono" font-size="10.8" font-weight="700" fill="#111111">Tarkh v2-XL (22.66 GiB, 5.62 bpw, T6/T5 + Plain8)</text>
+  <rect x="1110" y="73" width="15" height="10" rx="3" fill="#2D6A4F"/>
+  <text x="1132" y="83" class="mono" font-size="10.8" font-weight="700" fill="#2D6A4F">Tarkh v2-L  (13.93 GiB, 3.45 bpw, 100% TVQ + Plain8)</text>
+  <rect x="1110" y="93" width="15" height="10" rx="3" fill="#71717A"/>
+  <text x="1132" y="103" class="mono" font-size="10.8" font-weight="600" fill="#52525B">Tarkh v2-M  (9.05 GiB) / v2-S (7.58 GiB, 4D-VQ)</text>
+  <rect x="1110" y="113" width="15" height="10" rx="3" fill="#CBD5E1"/>
+  <text x="1132" y="123" class="mono" font-size="10.8" font-weight="600" fill="#52525B">Official GGUF Q4_K_M (19.71 GiB) &amp; Q8_0 (34.36 GiB)</text>
+  <g transform="translate(64,174)">
+    <rect width="716" height="660" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <text x="28" y="40" class="sans" font-size="20.5" font-weight="800" letter-spacing="-0.5" fill="#111111">1. Footprint &amp; Tier-1 Teacher-Forced Drift</text>
+    <text x="28" y="61" class="mono" font-size="11.2" fill="#71717A">1-step teacher-forced logit drift vs Official BF16 (40 x 512 = 20,480 held-out tok)</text>
+    <line x1="28" y1="76" x2="688" y2="76" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="28" y="96" class="mono" font-size="10.8" font-weight="700" fill="#71717A">LLM BACKBONE FOOTPRINT (BINARY GiB, 0% EXPERT PRUNING)</text>
+    <text x="28" y="119" class="mono" font-size="11.3" font-weight="600" fill="#52525B">Official BF16 (LLM)</text>
+    <rect x="206" y="107" width="290.0" height="15" rx="3.5" fill="#E4E4E7"/>
+    <text x="504.0" y="119" class="mono" font-size="11.0" font-weight="600" fill="#52525B">64.56 GiB</text>
+    <text x="688" y="119" text-anchor="end" class="mono" font-size="10.6" font-weight="600" fill="#71717A">1.00x</text>
+    <text x="28" y="143" class="mono" font-size="11.3" font-weight="600" fill="#52525B">Official GGUF Q8_0</text>
+    <rect x="206" y="131" width="154.3" height="15" rx="3.5" fill="#CBD5E1"/>
+    <text x="368.3" y="143" class="mono" font-size="11.0" font-weight="600" fill="#52525B">34.36 GiB</text>
+    <text x="688" y="143" text-anchor="end" class="mono" font-size="10.6" font-weight="600" fill="#71717A">1.88x</text>
+    <text x="28" y="167" class="mono" font-size="11.3" font-weight="700" fill="#111111">Tarkh v2-XL (5.62 bpw)</text>
+    <rect x="206" y="155" width="101.8" height="15" rx="3.5" fill="#111111"/>
+    <text x="315.8" y="167" class="mono" font-size="11.0" font-weight="700" fill="#111111">22.66 GiB</text>
+    <text x="688" y="167" text-anchor="end" class="mono" font-size="10.6" font-weight="700" fill="#111111">2.85x (-34% vs Q8)</text>
+    <text x="28" y="191" class="mono" font-size="11.3" font-weight="600" fill="#52525B">Official GGUF Q4_K_M</text>
+    <rect x="206" y="179" width="88.5" height="15" rx="3.5" fill="#D4D4D8"/>
+    <text x="302.5" y="191" class="mono" font-size="11.0" font-weight="600" fill="#52525B">19.71 GiB</text>
+    <text x="688" y="191" text-anchor="end" class="mono" font-size="10.6" font-weight="600" fill="#71717A">3.28x</text>
+    <text x="28" y="215" class="mono" font-size="11.3" font-weight="700" fill="#2D6A4F">Tarkh v2-L  (3.45 bpw)</text>
+    <rect x="206" y="203" width="62.6" height="15" rx="3.5" fill="#2D6A4F"/>
+    <text x="276.6" y="215" class="mono" font-size="11.0" font-weight="700" fill="#2D6A4F">13.93 GiB</text>
+    <text x="688" y="215" text-anchor="end" class="mono" font-size="10.6" font-weight="700" fill="#2D6A4F">4.63x (-29% vs Q4)</text>
+    <text x="28" y="239" class="mono" font-size="11.3" font-weight="600" fill="#3F3F46">Tarkh v2-M  (2.24 bpw)</text>
+    <rect x="206" y="227" width="40.7" height="15" rx="3.5" fill="#71717A"/>
+    <text x="254.7" y="239" class="mono" font-size="11.0" font-weight="600" fill="#3F3F46">9.05 GiB</text>
+    <text x="688" y="239" text-anchor="end" class="mono" font-size="10.6" font-weight="600" fill="#71717A">7.13x</text>
+    <text x="28" y="263" class="mono" font-size="11.3" font-weight="600" fill="#3F3F46">Tarkh v2-S  (1.88 bpw)</text>
+    <rect x="206" y="251" width="34.1" height="15" rx="3.5" fill="#A1A1AA"/>
+    <text x="248.1" y="263" class="mono" font-size="11.0" font-weight="600" fill="#3F3F46">7.58 GiB</text>
+    <text x="688" y="263" text-anchor="end" class="mono" font-size="10.6" font-weight="600" fill="#71717A">8.51x (12 GB mobile)</text>
+    <line x1="28" y1="296" x2="688" y2="296" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="28" y="317" class="mono" font-size="10.8" font-weight="700" fill="#71717A">TIER-1 TEACHER-FORCED DRIFT VS OFFICIAL BF16 (PPL REF = 4.029)</text>
+    <rect x="24" y="328" width="668" height="25" rx="6" fill="#F4F4F5"/>
+    <text x="36" y="344" class="mono" font-size="10.2" font-weight="700" fill="#52525B">TIER (SIZE)</text>
+    <text x="256" y="344" text-anchor="end" class="mono" font-size="10.2" font-weight="700" fill="#52525B">FWD KL</text>
+    <text x="330" y="344" text-anchor="end" class="mono" font-size="10.2" font-weight="700" fill="#52525B">P95 KL</text>
+    <text x="404" y="344" text-anchor="end" class="mono" font-size="10.2" font-weight="700" fill="#52525B">JSD</text>
+    <text x="484" y="344" text-anchor="end" class="mono" font-size="10.2" font-weight="700" fill="#52525B">TOP-1</text>
+    <text x="556" y="344" text-anchor="end" class="mono" font-size="10.2" font-weight="700" fill="#52525B">TOP-5</text>
+    <text x="618" y="344" text-anchor="end" class="mono" font-size="10.2" font-weight="700" fill="#52525B">HC90</text>
+    <text x="684" y="344" text-anchor="end" class="mono" font-size="10.2" font-weight="700" fill="#52525B">CODE T1</text>
+    <text x="36" y="374" class="mono" font-size="11.2" font-weight="600" fill="#52525B">v2-S (7.58 GiB)</text>
+    <text x="256" y="374" text-anchor="end" class="mono" font-size="11.2" font-weight="600" fill="#52525B">0.2952</text>
+    <text x="330" y="374" text-anchor="end" class="mono" font-size="11.2" fill="#52525B">1.3514</text>
+    <text x="404" y="374" text-anchor="end" class="mono" font-size="11.2" fill="#52525B">0.0527</text>
+    <text x="484" y="374" text-anchor="end" class="mono" font-size="11.2" font-weight="600" fill="#52525B">84.91%</text>
+    <text x="556" y="374" text-anchor="end" class="mono" font-size="11.2" font-weight="600" fill="#52525B">97.54%</text>
+    <text x="618" y="374" text-anchor="end" class="mono" font-size="11.2" fill="#52525B">3.499%</text>
+    <text x="684" y="374" text-anchor="end" class="mono" font-size="11.2" font-weight="700" fill="#2D6A4F">91.15%</text>
+    <text x="36" y="405" class="mono" font-size="11.2" font-weight="600" fill="#52525B">v2-M (9.05 GiB)</text>
+    <text x="256" y="405" text-anchor="end" class="mono" font-size="11.2" font-weight="600" fill="#52525B">0.2578</text>
+    <text x="330" y="405" text-anchor="end" class="mono" font-size="11.2" fill="#52525B">1.1947</text>
+    <text x="404" y="405" text-anchor="end" class="mono" font-size="11.2" fill="#52525B">0.0454</text>
+    <text x="484" y="405" text-anchor="end" class="mono" font-size="11.2" font-weight="600" fill="#52525B">85.91%</text>
+    <text x="556" y="405" text-anchor="end" class="mono" font-size="11.2" font-weight="600" fill="#52525B">97.97%</text>
+    <text x="618" y="405" text-anchor="end" class="mono" font-size="11.2" fill="#52525B">2.912%</text>
+    <text x="684" y="405" text-anchor="end" class="mono" font-size="11.2" font-weight="700" fill="#2D6A4F">91.41%</text>
+    <rect x="24" y="419" width="668" height="27" rx="6" fill="#ECFDF5" stroke="#E4E4E7" stroke-width="0.9"/>
+    <text x="36" y="436" class="mono" font-size="11.2" font-weight="700" fill="#2D6A4F">v2-L (13.93 GiB)</text>
+    <text x="256" y="436" text-anchor="end" class="mono" font-size="11.2" font-weight="700" fill="#2D6A4F">0.0405</text>
+    <text x="330" y="436" text-anchor="end" class="mono" font-size="11.2" fill="#52525B">0.1460</text>
+    <text x="404" y="436" text-anchor="end" class="mono" font-size="11.2" fill="#52525B">0.0078</text>
+    <text x="484" y="436" text-anchor="end" class="mono" font-size="11.2" font-weight="700" fill="#2D6A4F">95.05%</text>
+    <text x="556" y="436" text-anchor="end" class="mono" font-size="11.2" font-weight="700" fill="#2D6A4F">99.82%</text>
+    <text x="618" y="436" text-anchor="end" class="mono" font-size="11.2" fill="#52525B">0.203%</text>
+    <text x="684" y="436" text-anchor="end" class="mono" font-size="11.2" font-weight="700" fill="#2D6A4F">97.11%</text>
+    <rect x="24" y="450" width="668" height="27" rx="6" fill="#F4F4F5" stroke="#E4E4E7" stroke-width="0.9"/>
+    <text x="36" y="467" class="mono" font-size="11.2" font-weight="700" fill="#111111">v2-XL (22.66 GiB)</text>
+    <text x="256" y="467" text-anchor="end" class="mono" font-size="11.2" font-weight="700" fill="#111111">0.0113</text>
+    <text x="330" y="467" text-anchor="end" class="mono" font-size="11.2" fill="#52525B">0.0256</text>
+    <text x="404" y="467" text-anchor="end" class="mono" font-size="11.2" fill="#52525B">0.0019</text>
+    <text x="484" y="467" text-anchor="end" class="mono" font-size="11.2" font-weight="700" fill="#111111">97.87%</text>
+    <text x="556" y="467" text-anchor="end" class="mono" font-size="11.2" font-weight="700" fill="#111111">99.94%</text>
+    <text x="618" y="467" text-anchor="end" class="mono" font-size="11.2" fill="#52525B">0.014%</text>
+    <text x="684" y="467" text-anchor="end" class="mono" font-size="11.2" font-weight="700" fill="#2D6A4F">98.89%</text>
+    <line x1="28" y1="498" x2="688" y2="498" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="28" y="518" class="mono" font-size="10.8" font-weight="700" fill="#71717A">TIER-1 FORWARD KL DROP VS OFFICIAL BF16 (LOWER IS CLOSER TO BF16)</text>
+    <text x="28" y="540" class="mono" font-size="11.2" font-weight="600" fill="#A1A1AA">v2-S  (1.88 bpw)</text>
+    <rect x="172" y="529" width="265.6" height="14" rx="3.5" fill="#A1A1AA"/>
+    <text x="445.6" y="540" class="mono" font-size="11.2" font-weight="600" fill="#A1A1AA">0.2952</text>
+    <text x="688" y="540" text-anchor="end" class="mono" font-size="10.5" fill="#71717A">12 GB mobile baseline</text>
+    <text x="28" y="562" class="mono" font-size="11.2" font-weight="600" fill="#71717A">v2-M  (2.24 bpw)</text>
+    <rect x="172" y="551" width="232.0" height="14" rx="3.5" fill="#71717A"/>
+    <text x="412.0" y="562" class="mono" font-size="11.2" font-weight="600" fill="#71717A">0.2578</text>
+    <text x="688" y="562" text-anchor="end" class="mono" font-size="10.5" fill="#71717A">1.14x lower KL vs S</text>
+    <text x="28" y="584" class="mono" font-size="11.2" font-weight="700" fill="#2D6A4F">v2-L  (3.45 bpw)</text>
+    <rect x="172" y="573" width="36.5" height="14" rx="3.5" fill="#2D6A4F"/>
+    <text x="216.5" y="584" class="mono" font-size="11.2" font-weight="700" fill="#2D6A4F">0.0405</text>
+    <text x="688" y="584" text-anchor="end" class="mono" font-size="10.5" fill="#2D6A4F">7.3x lower KL vs S (95.1% T1)</text>
+    <text x="28" y="606" class="mono" font-size="11.2" font-weight="700" fill="#111111">v2-XL (5.62 bpw)</text>
+    <rect x="172" y="595" width="10.2" height="14" rx="3.5" fill="#111111"/>
+    <text x="190.2" y="606" class="mono" font-size="11.2" font-weight="700" fill="#111111">0.0113</text>
+    <text x="688" y="606" text-anchor="end" class="mono" font-size="10.5" fill="#111111">26.1x lower KL vs S (97.9% T1)</text>
+    <rect x="24" y="612" width="668" height="36" rx="9" fill="#111111"/>
+    <text x="38" y="634" class="mono" font-size="10.8" font-weight="700" fill="#FAFAFA">v2-XL: only 2/13,803 HC90 flips (242x fewer vs v2-S) · PPL 4.045 vs BF16 4.029 (+0.42%)</text>
+  </g>
+  <g transform="translate(804,174)">
+    <rect width="732" height="660" rx="18" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <text x="28" y="40" class="sans" font-size="20.5" font-weight="800" letter-spacing="-0.5" fill="#111111">2. Tier-2 Closed-Loop Rollouts (N=484 Tasks / Arm)</text>
+    <text x="28" y="61" class="mono" font-size="11.2" fill="#71717A">End-to-end greedy (temp=0, seed=42) · Exact Verifiers · Paired McNemar + 95% CI</text>
+    <line x1="28" y1="76" x2="704" y2="76" stroke="#E4E4E7" stroke-width="1"/>
+    <text x="28" y="96" class="mono" font-size="10.8" font-weight="700" fill="#71717A">BENCHMARK SUITE</text>
+    <text x="206" y="96" class="mono" font-size="10.8" font-weight="700" fill="#71717A">S / M / L / XL AND OFFICIAL GGUF Q4_K_M &amp; Q8_0 PASS RATE (%)</text>
+    <text x="704" y="96" text-anchor="end" class="mono" font-size="10.8" font-weight="700" fill="#71717A">L / XL</text>
+    <text x="28" y="136" class="sans" font-size="13.5" font-weight="700" fill="#18181B">HumanEval (Code)</text>
+    <text x="28" y="153" class="mono" font-size="10.5" fill="#71717A">N=164 · helpers kept</text>
+    <rect x="206" y="115.0" width="253.7" height="8.5" rx="2.5" fill="#A1A1AA"/>
+    <text x="464.7" y="122.7" class="mono" font-size="9.5" font-weight="600" fill="#71717A">S 78.0%</text>
+    <rect x="206" y="125.5" width="253.7" height="8.5" rx="2.5" fill="#71717A"/>
+    <text x="464.7" y="133.2" class="mono" font-size="9.5" font-weight="600" fill="#71717A">M 78.0%</text>
+    <rect x="206" y="136.0" width="269.5" height="8.5" rx="2.5" fill="#2D6A4F"/>
+    <text x="480.5" y="143.7" class="mono" font-size="9.5" font-weight="700" fill="#2D6A4F">L 82.9%</text>
+    <rect x="206" y="146.5" width="257.6" height="8.5" rx="2.5" fill="#111111"/>
+    <text x="468.6" y="154.2" class="mono" font-size="9.5" font-weight="700" fill="#111111">XL 79.3%</text>
+    <rect x="206" y="157.0" width="261.6" height="8.5" rx="2.5" fill="#D4D4D8"/>
+    <text x="472.6" y="164.7" class="mono" font-size="9.5" font-weight="600" fill="#71717A">Q4 80.5%</text>
+    <rect x="206" y="167.5" width="261.6" height="8.5" rx="2.5" fill="#CBD5E1"/>
+    <text x="472.6" y="175.2" class="mono" font-size="9.5" font-weight="600" fill="#71717A">Q8 80.5%</text>
+    <text x="704" y="138" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#2D6A4F">L 136/164</text>
+    <text x="704" y="156" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#111111">XL 130/164</text>
+    <rect x="20" y="185" width="692" height="73" rx="10" fill="#FAFAFB"/>
+    <text x="28" y="213" class="sans" font-size="13.5" font-weight="700" fill="#18181B">GSM8K (Full 100)</text>
+    <text x="28" y="230" class="mono" font-size="10.5" fill="#71717A">N=100 · exact math</text>
+    <rect x="206" y="192.0" width="273.0" height="8.5" rx="2.5" fill="#A1A1AA"/>
+    <text x="484.0" y="199.7" class="mono" font-size="9.5" font-weight="600" fill="#71717A">S 84.0%</text>
+    <rect x="206" y="202.5" width="292.5" height="8.5" rx="2.5" fill="#71717A"/>
+    <text x="503.5" y="210.2" class="mono" font-size="9.5" font-weight="600" fill="#71717A">M 90.0%</text>
+    <rect x="206" y="213.0" width="292.5" height="8.5" rx="2.5" fill="#2D6A4F"/>
+    <text x="503.5" y="220.7" class="mono" font-size="9.5" font-weight="700" fill="#2D6A4F">L 90.0%</text>
+    <rect x="206" y="223.5" width="286.0" height="8.5" rx="2.5" fill="#111111"/>
+    <text x="497.0" y="231.2" class="mono" font-size="9.5" font-weight="700" fill="#111111">XL 88.0%</text>
+    <rect x="206" y="234.0" width="286.0" height="8.5" rx="2.5" fill="#D4D4D8"/>
+    <text x="497.0" y="241.7" class="mono" font-size="9.5" font-weight="600" fill="#71717A">Q4 88.0%</text>
+    <rect x="206" y="244.5" width="286.0" height="8.5" rx="2.5" fill="#CBD5E1"/>
+    <text x="497.0" y="252.2" class="mono" font-size="9.5" font-weight="600" fill="#71717A">Q8 88.0%</text>
+    <text x="704" y="215" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#2D6A4F">L 90/100</text>
+    <text x="704" y="233" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#111111">XL 88/100</text>
+    <text x="28" y="290" class="sans" font-size="13.5" font-weight="700" fill="#18181B">MATH-500 (L3-L5)</text>
+    <text x="28" y="307" class="mono" font-size="10.5" fill="#71717A">N=60 · SymPy exact</text>
+    <rect x="206" y="269.0" width="140.8" height="8.5" rx="2.5" fill="#A1A1AA"/>
+    <text x="351.8" y="276.7" class="mono" font-size="9.5" font-weight="600" fill="#71717A">S 43.3%</text>
+    <rect x="206" y="279.5" width="119.2" height="8.5" rx="2.5" fill="#71717A"/>
+    <text x="330.2" y="287.2" class="mono" font-size="9.5" font-weight="600" fill="#71717A">M 36.7%</text>
+    <rect x="206" y="290.0" width="130.0" height="8.5" rx="2.5" fill="#2D6A4F"/>
+    <text x="341.0" y="297.7" class="mono" font-size="9.5" font-weight="700" fill="#2D6A4F">L 40.0%</text>
+    <rect x="206" y="300.5" width="135.4" height="8.5" rx="2.5" fill="#111111"/>
+    <text x="346.4" y="308.2" class="mono" font-size="9.5" font-weight="700" fill="#111111">XL 41.7%</text>
+    <rect x="206" y="311.0" width="119.2" height="8.5" rx="2.5" fill="#D4D4D8"/>
+    <text x="330.2" y="318.7" class="mono" font-size="9.5" font-weight="600" fill="#71717A">Q4 36.7%</text>
+    <rect x="206" y="321.5" width="130.0" height="8.5" rx="2.5" fill="#CBD5E1"/>
+    <text x="341.0" y="329.2" class="mono" font-size="9.5" font-weight="600" fill="#71717A">Q8 40.0%</text>
+    <text x="704" y="292" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#2D6A4F">L 24/60</text>
+    <text x="704" y="310" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#111111">XL 25/60</text>
+    <rect x="20" y="339" width="692" height="73" rx="10" fill="#FAFAFB"/>
+    <text x="28" y="367" class="sans" font-size="13.5" font-weight="700" fill="#18181B">BFCL v4 Live</text>
+    <text x="28" y="384" class="mono" font-size="10.5" fill="#71717A">N=120 · 4 categories</text>
+    <rect x="206" y="346.0" width="238.3" height="8.5" rx="2.5" fill="#A1A1AA"/>
+    <text x="449.3" y="353.7" class="mono" font-size="9.5" font-weight="600" fill="#71717A">S 73.3%</text>
+    <rect x="206" y="356.5" width="260.0" height="8.5" rx="2.5" fill="#71717A"/>
+    <text x="471.0" y="364.2" class="mono" font-size="9.5" font-weight="600" fill="#71717A">M 80.0%</text>
+    <rect x="206" y="367.0" width="268.1" height="8.5" rx="2.5" fill="#2D6A4F"/>
+    <text x="479.1" y="374.7" class="mono" font-size="9.5" font-weight="700" fill="#2D6A4F">L 82.5%</text>
+    <rect x="206" y="377.5" width="251.9" height="8.5" rx="2.5" fill="#111111"/>
+    <text x="462.9" y="385.2" class="mono" font-size="9.5" font-weight="700" fill="#111111">XL 77.5%</text>
+    <rect x="206" y="388.0" width="278.9" height="8.5" rx="2.5" fill="#D4D4D8"/>
+    <text x="489.9" y="395.7" class="mono" font-size="9.5" font-weight="600" fill="#71717A">Q4 85.8%</text>
+    <rect x="206" y="398.5" width="276.2" height="8.5" rx="2.5" fill="#CBD5E1"/>
+    <text x="487.2" y="406.2" class="mono" font-size="9.5" font-weight="600" fill="#71717A">Q8 85.0%</text>
+    <text x="704" y="369" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#2D6A4F">L 99/120</text>
+    <text x="704" y="387" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#111111">XL 93/120</text>
+    <text x="28" y="444" class="sans" font-size="13.5" font-weight="700" fill="#18181B">JSON + IFEval</text>
+    <text x="28" y="461" class="mono" font-size="10.5" fill="#71717A">N=40 · strict schema</text>
+    <rect x="206" y="423.0" width="316.9" height="8.5" rx="2.5" fill="#A1A1AA"/>
+    <text x="527.9" y="430.7" class="mono" font-size="9.5" font-weight="600" fill="#71717A">S 97.5%</text>
+    <rect x="206" y="433.5" width="325.0" height="8.5" rx="2.5" fill="#71717A"/>
+    <text x="536.0" y="441.2" class="mono" font-size="9.5" font-weight="600" fill="#71717A">M 100.0%</text>
+    <rect x="206" y="444.0" width="316.9" height="8.5" rx="2.5" fill="#2D6A4F"/>
+    <text x="527.9" y="451.7" class="mono" font-size="9.5" font-weight="700" fill="#2D6A4F">L 97.5%</text>
+    <rect x="206" y="454.5" width="316.9" height="8.5" rx="2.5" fill="#111111"/>
+    <text x="527.9" y="462.2" class="mono" font-size="9.5" font-weight="700" fill="#111111">XL 97.5%</text>
+    <rect x="206" y="465.0" width="316.9" height="8.5" rx="2.5" fill="#D4D4D8"/>
+    <text x="527.9" y="472.7" class="mono" font-size="9.5" font-weight="600" fill="#71717A">Q4 97.5%</text>
+    <rect x="206" y="475.5" width="316.9" height="8.5" rx="2.5" fill="#CBD5E1"/>
+    <text x="527.9" y="483.2" class="mono" font-size="9.5" font-weight="600" fill="#71717A">Q8 97.5%</text>
+    <text x="704" y="446" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#2D6A4F">L 39/40</text>
+    <text x="704" y="464" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#111111">XL 39/40</text>
+    <rect x="20" y="493" width="692" height="73" rx="10" fill="#FAFAFB"/>
+    <text x="28" y="521" class="sans" font-size="13.5" font-weight="700" fill="#18181B">Grand Aggregate</text>
+    <text x="28" y="538" class="mono" font-size="10.5" fill="#71717A">N=484 · all tasks</text>
+    <rect x="206" y="500.0" width="245.1" height="8.5" rx="2.5" fill="#A1A1AA"/>
+    <text x="456.1" y="507.7" class="mono" font-size="9.5" font-weight="600" fill="#71717A">S 75.4%</text>
+    <rect x="206" y="510.5" width="252.5" height="8.5" rx="2.5" fill="#71717A"/>
+    <text x="463.5" y="518.2" class="mono" font-size="9.5" font-weight="600" fill="#71717A">M 77.7%</text>
+    <rect x="206" y="521.0" width="260.5" height="8.5" rx="2.5" fill="#2D6A4F"/>
+    <text x="471.5" y="528.7" class="mono" font-size="9.5" font-weight="700" fill="#2D6A4F">L 80.2%</text>
+    <rect x="206" y="531.5" width="251.8" height="8.5" rx="2.5" fill="#111111"/>
+    <text x="462.8" y="539.2" class="mono" font-size="9.5" font-weight="700" fill="#111111">XL 77.5%</text>
+    <rect x="206" y="542.0" width="257.9" height="8.5" rx="2.5" fill="#D4D4D8"/>
+    <text x="468.9" y="549.7" class="mono" font-size="9.5" font-weight="600" fill="#71717A">Q4 79.3%</text>
+    <rect x="206" y="552.5" width="258.5" height="8.5" rx="2.5" fill="#CBD5E1"/>
+    <text x="469.5" y="560.2" class="mono" font-size="9.5" font-weight="600" fill="#71717A">Q8 79.5%</text>
+    <text x="704" y="523" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#2D6A4F">L 388/484</text>
+    <text x="704" y="541" text-anchor="end" class="mono" font-size="11.5" font-weight="700" fill="#111111">XL 375/484</text>
+    <rect x="24" y="588" width="684" height="54" rx="10" fill="#111111"/>
+    <text x="38" y="610" class="mono" font-size="10.2" font-weight="700" fill="#FAFAFA">McNemar Grand 484 vs Q8_0: L +0.62pp (p=0.74, parity) · XL -2.07pp (p=0.12, parity)</text>
+    <text x="38" y="630" class="mono" font-size="10.0" fill="#A1A1AA">Long-Ctx 8K-64K: L 3/3 · XL 3/3 · Vision OCR: L 1/2 · XL 2/2 · 12T+DSpark: L 26.1 / XL 22.2 t/s</text>
+  </g>
+  <line x1="64" y1="854" x2="1536" y2="854" stroke="#E4E4E7" stroke-width="1"/>
+  <text x="64" y="880" class="mono" font-size="12.5" font-weight="600" fill="#18181B">Ruben Torney · Tarkh v2.5 · github.com/RubenTorney/tarkh · huggingface.co/RTorney</text>
+  <text x="1536" y="880" text-anchor="end" class="mono" font-size="11.8" fill="#71717A">Ref: openbmb/MiniCPM-o-5_5 (Official BF16) · Tier-1 (20,480 tok) &amp; Tier-2 (484 tasks/arm) separated</text>
+</svg>

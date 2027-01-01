@@ -3228,6 +3228,12 @@ mod tests {
         let o55_plan = catalog_download_plan("minicpm_o_5_5_tarkh_v2_m", false)
             .expect("MiniCPM-o 5.5 must be in compiled-in v2.5 catalog");
         assert_eq!(o55_plan.files[0].file_name, "MiniCPM-o-5_5-Tarkh-v2-M.tarkh");
+        let o55_l_plan = catalog_download_plan("minicpm_o_5_5_tarkh_v2_l", false)
+            .expect("MiniCPM-o 5.5 v2-L HQ must be in compiled-in v2.5 catalog");
+        assert_eq!(o55_l_plan.files[0].file_name, "MiniCPM-o-5_5-Tarkh-v2-L.tarkh");
+        let o55_xl_plan = catalog_download_plan("minicpm_o_5_5_tarkh_v2_xl", false)
+            .expect("MiniCPM-o 5.5 v2-XL HQ must be in compiled-in v2.5 catalog");
+        assert_eq!(o55_xl_plan.files[0].file_name, "MiniCPM-o-5_5-Tarkh-v2-XL.tarkh");
 
         let cat = build_catalog_json(&[]);
         let cpm_j = cat

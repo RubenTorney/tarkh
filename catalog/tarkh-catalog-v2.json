@@ -767,6 +767,134 @@
       ]
     },
     {
+      "id": "minicpm_o_5_5_tarkh_v2_l",
+      "name": "MiniCPM-o 5.5 · Tarkh v2.5-L HQ",
+      "provider": "OpenBMB · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "34.66B 256E MoE",
+      "quantLabel": "TARKH-VQ L HQ · 3.45 bpw",
+      "sizeGb": 13.93,
+      "minRamGb": 16,
+      "recommendedTier": "ram24",
+      "capabilities": [
+        "fast",
+        "moe",
+        "french",
+        "coding",
+        "multimodal"
+      ],
+      "summaryEn": "High-precision 16 GB tier (13.93 GiB, 3.45 bpw, 100% TarkhVQ routed experts + Plain8-LDLQ core, QuantaExpertPool compatible, -29% vs GGUF Q4_K_M): 95.05% Tier-1 Top-1 vs Official BF16 (97.11% Code), 80.17% Tier-2 Grand Capability (136/164 HumanEval, 90/100 GSM8K, 24/60 MATH-500, 3/3 64K needles, p=0.74 parity vs Q8_0).",
+      "summaryFr": "Palier haute précision 16 Go (13,93 Gio, 3,45 bpw, 100 % TarkhVQ + cœur Plain8-LDLQ, compatible QuantaExpertPool, -29 % vs GGUF Q4_K_M) : 95,05 % Top-1 Tier-1 vs Official BF16 (97,11 % Code), 80,17 % Tier-2 (136/164 HumanEval, 90/100 GSM8K, 24/60 MATH-500, 3/3 64K, parité Q8_0 p=0,74).",
+      "benchmarkBadgeEn": "13.93 GiB · 95.1% BF16 T1 · 82.9% HE",
+      "benchmarkBadgeFr": "13,93 Gio · 95,1 % BF16 T1 · 82,9 % HE",
+      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Tarkh-v2-L.tarkh",
+      "sha256": "aa715572990149cf959bf27e13281fab0a081199aecaaac73a3586fe33c58bcc",
+      "matchTokens": [
+        "minicpm o 5 5+tarkh v2 l+!uncensored+!abliterated",
+        "minicpm o 5.5+tarkh v2 l+!uncensored+!abliterated",
+        "minicpmo+tarkh v2 l+!uncensored+!abliterated"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "NEW 16 GB HQ Omni MoE · 95.1% BF16 · 13.93 GiB",
+      "rankBadgeFr": "NOUVEAU MoE Omni HQ 16 Go · 95,1 % BF16 · 13,93 Gio",
+      "isUnpruned": true,
+      "minEngineVersion": "2.5.0",
+      "deprecated": false,
+      "companions": [
+        {
+          "fileName": "MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk",
+          "sha256": "a0f1c03b950ac9c03680ac3ecdeaf8410c9ea4241777a51212d631d0e8aa3f9a",
+          "sizeGb": 0.26,
+          "kind": "drafter",
+          "labelEn": "Official DSpark-Q4 Drafter (269.6 MiB · k=3 bit-exact)",
+          "labelFr": "Drafter DSpark-Q4 officiel (269,6 Mio · k=3 bit-exact)"
+        },
+        {
+          "fileName": "MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+          "sha256": "a52606094499010f5db9fd721740d76ef1f204d9effc9aedfd33249cf572b958",
+          "sizeGb": 0.56,
+          "kind": "vision",
+          "labelEn": "Vision module (MiniCPM-o 5.5 Q8_0-Pad32 · 0 MiB idle RAM)",
+          "labelFr": "Module Vision (MiniCPM-o 5.5 Q8_0-Pad32 · 0 Mio RAM au repos)"
+        },
+        {
+          "fileName": "MiniCPM-o-5_5-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Tarkh-v2.steer",
+          "sha256": "c5becab6c29c7feaebe15d1ebc1c72c56a2ecc1fa70235873321c926ceb3bd86",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 113 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 113 Kio, OFF par défaut)"
+        }
+      ]
+    },
+    {
+      "id": "minicpm_o_5_5_tarkh_v2_xl",
+      "name": "MiniCPM-o 5.5 · Tarkh v2.5-XL HQ",
+      "provider": "OpenBMB · Tarkh Native",
+      "architecture": "moe",
+      "paramsLabel": "34.66B 256E MoE",
+      "quantLabel": "TARKH T6/T5 XL HQ · 5.62 bpw",
+      "sizeGb": 22.66,
+      "minRamGb": 24,
+      "recommendedTier": "ram24",
+      "capabilities": [
+        "fast",
+        "moe",
+        "french",
+        "coding",
+        "multimodal"
+      ],
+      "summaryEn": "Near-BF16 24-32 GB workstation flagship (22.66 GiB, 5.62 bpw, T6/T5 Split-Trellis + Plain8-LDLQ core, -34% vs GGUF Q8_0): 97.87% Tier-1 Top-1 vs Official BF16 (98.89% Code, 99.94% Top-5, FKL 0.0113, only 2/13,803 HC90 flips, +0.42% PPL), 88/100 GSM8K, 25/60 MATH-500, 2/2 Vision OCR, 3/3 64K needles.",
+      "summaryFr": "Flagship workstation quasi-BF16 24-32 Go (22,66 Gio, 5,62 bpw, Split-Trellis T6/T5 + cœur Plain8-LDLQ, -34 % vs GGUF Q8_0) : 97,87 % Top-1 Tier-1 vs Official BF16 (98,89 % Code, 99,94 % Top-5, FKL 0,0113, seulement 2/13 803 flips HC90), 88/100 GSM8K, 25/60 MATH-500, 2/2 Vision OCR, 3/3 64K.",
+      "benchmarkBadgeEn": "22.66 GiB · 97.9% BF16 T1 · 2 HC90",
+      "benchmarkBadgeFr": "22,66 Gio · 97,9 % BF16 T1 · 2 HC90",
+      "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Tarkh-v2-XL.tarkh",
+      "sha256": "ccdabeb4af49422e82abc48e863e85ab98b316f74c43d1e00600e19d693ca1d7",
+      "matchTokens": [
+        "minicpm o 5 5+tarkh v2 xl+!uncensored+!abliterated",
+        "minicpm o 5.5+tarkh v2 xl+!uncensored+!abliterated",
+        "minicpmo+tarkh v2 xl+!uncensored+!abliterated"
+      ],
+      "tarkhNative": true,
+      "rankBadgeEn": "NEW Near-BF16 24 GB+ Flagship · 97.9% T1 · 22.66 GiB",
+      "rankBadgeFr": "NOUVEAU Flagship quasi-BF16 24 Go+ · 97,9 % T1 · 22,66 Gio",
+      "isUnpruned": true,
+      "minEngineVersion": "2.5.0",
+      "deprecated": false,
+      "companions": [
+        {
+          "fileName": "MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk",
+          "sha256": "a0f1c03b950ac9c03680ac3ecdeaf8410c9ea4241777a51212d631d0e8aa3f9a",
+          "sizeGb": 0.26,
+          "kind": "drafter",
+          "labelEn": "Official DSpark-Q4 Drafter (269.6 MiB · k=3 bit-exact)",
+          "labelFr": "Drafter DSpark-Q4 officiel (269,6 Mio · k=3 bit-exact)"
+        },
+        {
+          "fileName": "MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf",
+          "sha256": "a52606094499010f5db9fd721740d76ef1f204d9effc9aedfd33249cf572b958",
+          "sizeGb": 0.56,
+          "kind": "vision",
+          "labelEn": "Vision module (MiniCPM-o 5.5 Q8_0-Pad32 · 0 MiB idle RAM)",
+          "labelFr": "Module Vision (MiniCPM-o 5.5 Q8_0-Pad32 · 0 Mio RAM au repos)"
+        },
+        {
+          "fileName": "MiniCPM-o-5_5-Tarkh-v2.steer",
+          "downloadUrl": "https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2/resolve/main/MiniCPM-o-5_5-Tarkh-v2.steer",
+          "sha256": "c5becab6c29c7feaebe15d1ebc1c72c56a2ecc1fa70235873321c926ceb3bd86",
+          "sizeGb": 0.001,
+          "kind": "steer",
+          "labelEn": "Abliterated (Uncensored) Live Toggle (.steer, 113 KiB, OFF by default)",
+          "labelFr": "Toggle Abliterated (Uncensored) en direct (.steer, 113 Kio, OFF par défaut)"
+        }
+      ]
+    },
+    {
       "id": "nanbeige_4_3_tarkh_v2",
       "name": "Nanbeige4.3-3B · Tarkh v2.0",
       "provider": "Nanbeige · Tarkh Native",
