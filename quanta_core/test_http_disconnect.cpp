@@ -6,13 +6,15 @@
 //  4) Invalid fd returns true
 #include "http_server.hpp"
 
-#include <arpa/inet.h>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <sys/socket.h>
 #include <thread>
+#if !defined(_WIN32)
+#include <arpa/inet.h>
+#include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 namespace {
 
@@ -27,45 +29,45 @@ void check(bool cond, const char * msg) {
     }
 }
 
-bool make_tcp_pair(int & srv_conn, int & cli_conn) {
-    int lst = ::socket(AF_INET, SOCK_STREAM, 0);
+bool make_tcp_pair(qc::qc_socket_t & srv_conn, qc::qc_socket_t & cli_conn) {
+    qc::qc_socket_t lst = static_cast<qc::qc_socket_t>(::socket(AF_INET, SOCK_STREAM, 0));
     if (lst < 0) return false;
-    int one = 1;
-    ::setsockopt(lst, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    qc::qc_setsockopt_int(lst, SOL_SOCKET, SO_REUSEADDR, 1);
     sockaddr_in addr {};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = 0;
     if (::bind(lst, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 || ::listen(lst, 4) != 0) {
-        ::close(lst);
+        qc::qc_close_socket(lst);
         return false;
     }
     socklen_t alen = sizeof(addr);
     ::getsockname(lst, reinterpret_cast<sockaddr *>(&addr), &alen);
 
-    cli_conn = ::socket(AF_INET, SOCK_STREAM, 0);
+    cli_conn = static_cast<qc::qc_socket_t>(::socket(AF_INET, SOCK_STREAM, 0));
     if (cli_conn < 0 || ::connect(cli_conn, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0) {
-        ::close(lst);
-        if (cli_conn >= 0) ::close(cli_conn);
+        qc::qc_close_socket(lst);
+        if (cli_conn >= 0) qc::qc_close_socket(cli_conn);
         return false;
     }
-    srv_conn = ::accept(lst, nullptr, nullptr);
-    ::close(lst);
+    srv_conn = static_cast<qc::qc_socket_t>(::accept(lst, nullptr, nullptr));
+    qc::qc_close_socket(lst);
     return srv_conn >= 0;
 }
 
 } // namespace
 
 int main() {
+    qc::win_ensure_wsa();
     using Srv = qc::QuantaHttpServer<qc::MiniCpm5Engine>;
 
     // 1. Invalid fd -> disconnected
-    check(Srv::is_client_disconnected(-1, false), "fd=-1 must be disconnected");
-    check(Srv::is_client_disconnected(-1, true), "fd=-1 allow_half_close must be disconnected");
+    check(Srv::is_client_disconnected(qc::QC_INVALID_SOCKET, false), "fd=-1 must be disconnected");
+    check(Srv::is_client_disconnected(qc::QC_INVALID_SOCKET, true), "fd=-1 allow_half_close must be disconnected");
 
     // 2. Live open TCP connection -> connected under both modes
     {
-        int s = -1, c = -1;
+        qc::qc_socket_t s = qc::QC_INVALID_SOCKET, c = qc::QC_INVALID_SOCKET;
         check(make_tcp_pair(s, c), "tcp pair 1");
         check(!Srv::is_peer_eof_or_err(s), "open socket must not be EOF");
         check(!Srv::is_client_disconnected(s, false), "open socket full-duplex must be connected");
@@ -74,26 +76,30 @@ int main() {
         // 3. Peer closes cleanly (TCP FIN):
         //    - full-duplex mode MUST detect disconnect immediately
         //    - allow_half_close mode MUST NOT false-positive on FIN (preserves BT FRAME_HALF_CLOSE)
+#if defined(_WIN32)
+        ::shutdown(static_cast<SOCKET>(c), SD_SEND);
+#else
         ::shutdown(c, SHUT_WR);
+#endif
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         check(Srv::is_peer_eof_or_err(s), "FIN must be detected by is_peer_eof_or_err");
         check(Srv::is_client_disconnected(s, false), "FIN must trigger disconnect in full-duplex mode");
         check(!Srv::is_client_disconnected(s, true), "FIN must NOT false-positive when allow_half_close=true");
-        ::close(c);
-        ::close(s);
+        qc::qc_close_socket(c);
+        qc::qc_close_socket(s);
     }
 
     // 4. Peer sends TCP RST (SO_LINGER=0) -> disconnected under BOTH modes (even allow_half_close=true)
     {
-        int s = -1, c = -1;
+        qc::qc_socket_t s = qc::QC_INVALID_SOCKET, c = qc::QC_INVALID_SOCKET;
         check(make_tcp_pair(s, c), "tcp pair 2");
         struct linger lg {1, 0};
-        ::setsockopt(c, SOL_SOCKET, SO_LINGER, &lg, sizeof(lg));
-        ::close(c);
+        ::setsockopt(c, SOL_SOCKET, SO_LINGER, reinterpret_cast<const char *>(&lg), sizeof(lg));
+        qc::qc_close_socket(c);
         std::this_thread::sleep_for(std::chrono::milliseconds(15));
         check(Srv::is_client_disconnected(s, false), "RST must trigger disconnect in full-duplex mode");
         check(Srv::is_client_disconnected(s, true), "RST must trigger disconnect even when allow_half_close=true");
-        ::close(s);
+        qc::qc_close_socket(s);
     }
 
     // 5. MiniCpm5DsparkDrafter sink-preserving bounded sliding ring invariant check

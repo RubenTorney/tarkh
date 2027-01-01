@@ -10,6 +10,7 @@
 // rotations, optional self-verifying SHA-256 header integrity).
 
 #pragma once
+#include "win_compat.hpp"
 
 #include "pool.hpp"
 
@@ -30,10 +31,14 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#if !defined(_WIN32)
 #include <sys/mman.h>
+#endif
 #include <sys/stat.h>
 #include <thread>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <utility>
 #include <vector>
 
@@ -1240,7 +1245,7 @@ inline void quantize_q8_segment(const float * __restrict x, int len,
         // _mm256_cvtps_epi32 uses MXCSR RNE rounding by default
         const __m256i vi = _mm256_cvtps_epi32(v);
         alignas(32) int32_t tmp[8];
-        _mm256_store_si256(reinterpret_cast<__m256i *>(tmp), vi);
+        _mm256_storeu_si256(reinterpret_cast<__m256i *>(tmp), vi);
         for (int k = 0; k < 8; ++k) {
             q_out[i + k] = static_cast<int8_t>(tmp[k]);
             s += tmp[k];
@@ -4108,6 +4113,12 @@ public:
             }
 #endif
             return { tot_b, avail_b };
+#elif defined(_WIN32)
+            uint64_t tot_b = 0, avail_b = 0;
+            if (qc::win_read_mem_bytes(tot_b, avail_b)) {
+                return { tot_b, avail_b };
+            }
+            return { 0ULL, 0ULL };
 #else
             return { 0ULL, 0ULL };
 #endif

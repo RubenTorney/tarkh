@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #include "kernels.hpp"
 
@@ -13,9 +14,13 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#if !defined(_WIN32)
 #include <sys/mman.h>
+#endif
 #include <sys/stat.h>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <vector>
 
 namespace qc {
@@ -338,8 +343,8 @@ public:
                     ::madvise(pages_v_[il][pg], page_stride_[il][pg], MADV_DONTNEED);
                 } else if (release_excess_ram && !is_swa_[il] && pg >= 4) {
                     const size_t pb = page_stride_[il][pg];
-                    std::free(pages_k_[il][pg]);
-                    std::free(pages_v_[il][pg]);
+                    qc::qc_aligned_free(pages_k_[il][pg]);
+                    qc::qc_aligned_free(pages_v_[il][pg]);
                     pages_k_[il][pg] = nullptr;
                     pages_v_[il][pg] = nullptr;
                     const size_t cur_rb = ram_bytes_alloc_.load(std::memory_order_relaxed);
@@ -445,7 +450,7 @@ private:
     void * alloc_ram_page(size_t bytes) const {
         void * p = nullptr;
         const size_t sz = (bytes + 63u) & ~size_t(63u);
-        if (posix_memalign(&p, 64, sz) != 0 || !p) {
+        if (qc::qc_aligned_alloc(&p, 64, sz) != 0 || !p) {
             throw std::runtime_error("posix_memalign failed for PagedKvStore");
         }
         return p;
@@ -454,19 +459,12 @@ private:
     bool open_spill_fd() {
         if (spill_fd_ >= 0) return true;
         if (spill_dir_.empty()) return false;
-        std::string cur;
-        cur.reserve(spill_dir_.size());
-        for (size_t i = 0; i < spill_dir_.size(); ++i) {
-            cur.push_back(spill_dir_[i]);
-            if (spill_dir_[i] == '/' && cur.size() > 1) {
-                ::mkdir(cur.c_str(), 0700);
-            }
-        }
-        ::mkdir(spill_dir_.c_str(), 0700);
-        std::string path = spill_dir_ + "/quanta_kv_" + std::to_string(::getpid()) + ".bin";
-        spill_fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600);
+        qc::qc_mkdir_p(spill_dir_);
+        std::string path = spill_dir_;
+        if (!path.empty() && path.back() != '/' && path.back() != '\\') path.push_back('/');
+        path += "quanta_kv_" + std::to_string(::getpid()) + ".bin";
+        spill_fd_ = qc::qc_open_unlinked_temp(path);
         if (spill_fd_ < 0) return false;
-        ::unlink(path.c_str());
         spill_next_off_ = 0;
         return true;
     }
@@ -503,10 +501,10 @@ private:
         for (int il = 0; il < n_layer_; ++il) {
             for (size_t pg = 0; pg < pages_k_[il].size(); ++pg) {
                 if (pages_k_[il][pg] && !page_is_spill_[il][pg]) {
-                    std::free(pages_k_[il][pg]);
+                    qc::qc_aligned_free(pages_k_[il][pg]);
                 }
                 if (pages_v_[il][pg] && !page_is_spill_[il][pg]) {
-                    std::free(pages_v_[il][pg]);
+                    qc::qc_aligned_free(pages_v_[il][pg]);
                 }
             }
         }

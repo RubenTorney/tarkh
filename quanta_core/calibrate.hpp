@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #include "adreno_vk.hpp"
 #include "pool.hpp"
@@ -98,7 +99,7 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
     void * buf = nullptr;
     std::map<int, double> measured_gbs;
     std::map<int, double> measured_w;
-    if (posix_memalign(&buf, 64, kBytes) == 0 && buf) {
+    if (qc::qc_aligned_alloc(&buf, 64, kBytes) == 0 && buf) {
         std::memset(buf, 0x3C, kBytes);
         PackedQ4_0 pcal;
         pcal.attach_external(buf, kCalM, kCalK, 32);
@@ -203,7 +204,7 @@ inline CalibrationReport run_device_calibration(bool json_out = false) {
         rep.efficiency_curve = std::move(knee.curve);
         rep.recommend_power_mode = std::move(knee.recommend_power_mode);
 
-        std::free(buf);
+        qc::qc_aligned_free(buf);
     } else {
         rep.best_threads = rep.fast_cpus;
         rep.temp_c = read_cpu_temp_c();

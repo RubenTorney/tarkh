@@ -361,6 +361,82 @@ class SettingsSheet extends StatelessWidget {
                   onChanged: (value) =>
                       viewModel.updateSettings(settings.copyWith(topP: value)),
                 ),
+                Text(
+                  context.tr(
+                    'Repeat penalty · ${settings.repeatPenalty.toStringAsFixed(2)}',
+                    'Pénalité de répétition · ${settings.repeatPenalty.toStringAsFixed(2)}',
+                  ),
+                ),
+                Slider(
+                  value: settings.repeatPenalty.clamp(1.0, 1.5),
+                  min: 1.0,
+                  max: 1.5,
+                  divisions: 50,
+                  label: settings.repeatPenalty.toStringAsFixed(2),
+                  onChanged: (value) => viewModel.updateSettings(
+                    settings.copyWith(
+                      repeatPenalty: double.parse(value.toStringAsFixed(2)),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        settings.isPresencePenaltyAuto
+                            ? context.tr(
+                                'Presence penalty · Auto (${request.presencePenalty.toStringAsFixed(2)})',
+                                'Pénalité de présence · Auto (${request.presencePenalty.toStringAsFixed(2)})',
+                              )
+                            : context.tr(
+                                'Presence penalty · ${settings.presencePenalty.toStringAsFixed(2)}',
+                                'Pénalité de présence · ${settings.presencePenalty.toStringAsFixed(2)}',
+                              ),
+                      ),
+                    ),
+                    if (!settings.isPresencePenaltyAuto)
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () => viewModel.updateSettings(
+                          settings.copyWith(presencePenalty: -1.0),
+                        ),
+                        child: const Text('Auto'),
+                      ),
+                  ],
+                ),
+                Slider(
+                  value: (settings.isPresencePenaltyAuto
+                          ? request.presencePenalty
+                          : settings.presencePenalty)
+                      .clamp(0.0, 2.0),
+                  min: 0.0,
+                  max: 2.0,
+                  divisions: 20,
+                  label: (settings.isPresencePenaltyAuto
+                          ? request.presencePenalty
+                          : settings.presencePenalty)
+                      .toStringAsFixed(2),
+                  onChanged: (value) => viewModel.updateSettings(
+                    settings.copyWith(
+                      presencePenalty: double.parse(value.toStringAsFixed(2)),
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    context.tr(
+                      'Auto applies anti-loop penalty on Qwen4 (0.6-1.0). Drag to override.',
+                      'Auto applique un anti-boucle sur Qwen4 (0,6-1,0). Glisser pour ajuster.',
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(context.tr('Thinking', 'Raisonnement (Think)')),

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #include "bpe.hpp"
 #include "inkling2.hpp"
@@ -38,8 +39,10 @@
 #include <deque>
 #include <map>
 #include <mutex>
+#if !defined(_WIN32)
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#endif
 #include <random>
 #include <sstream>
 #include <string>
@@ -47,10 +50,12 @@
 #include <thread>
 #include <unordered_map>
 #include <cctype>
+#if !defined(_WIN32)
 #include <poll.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 #include <vector>
 
 #ifndef MSG_NOSIGNAL
@@ -1916,10 +1921,10 @@ public:
 
     void stop() {
         stop_flag_.store(true, std::memory_order_release);
-        const int fd = listen_fd_.exchange(-1, std::memory_order_acq_rel);
+        const qc::qc_socket_t fd = listen_fd_.exchange(qc::QC_INVALID_SOCKET, std::memory_order_acq_rel);
         if (fd >= 0) {
-            ::shutdown(fd, SHUT_RDWR);
-            ::close(fd);
+            qc::qc_shutdown_socket(fd);
+            qc::qc_close_socket(fd);
         }
         shutdown_active_clients();
     }
@@ -1935,14 +1940,16 @@ public:
     int bound_port() const { return bound_port_.load(std::memory_order_acquire); }
 
     int run(const std::string & host, int port, std::function<void(int)> on_listening = {}) {
+        qc::win_ensure_wsa();
+#if !defined(_WIN32)
         std::signal(SIGPIPE, SIG_IGN);
+#endif
         stop_flag_.store(false, std::memory_order_release);
-        int srv = ::socket(AF_INET, SOCK_STREAM, 0);
+        qc::qc_socket_t srv = static_cast<qc::qc_socket_t>(::socket(AF_INET, SOCK_STREAM, 0));
         if (srv < 0) { std::perror("socket"); return 1; }
-        int opt = 1;
-        ::setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+        qc::qc_setsockopt_int(srv, SOL_SOCKET, SO_REUSEADDR, 1);
 #if defined(SO_NOSIGPIPE)
-        ::setsockopt(srv, SOL_SOCKET, SO_NOSIGPIPE, &opt, sizeof(opt));
+        qc::qc_setsockopt_int(srv, SOL_SOCKET, SO_NOSIGPIPE, 1);
 #endif
 
         sockaddr_in addr {};
@@ -1952,7 +1959,7 @@ public:
 
         if (::bind(srv, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
             std::perror("bind");
-            ::close(srv);
+            qc::qc_close_socket(srv);
             return 1;
         }
         socklen_t alen = sizeof(addr);
@@ -1961,7 +1968,7 @@ public:
         }
         if (::listen(srv, 16) < 0) {
             std::perror("listen");
-            ::close(srv);
+            qc::qc_close_socket(srv);
             return 1;
         }
         listen_fd_.store(srv, std::memory_order_release);
@@ -1972,28 +1979,29 @@ public:
         std::fflush(stdout);
 
         while (!stop_flag_.load(std::memory_order_acquire)) {
-            struct pollfd pfd { srv, POLLIN, 0 };
-            const int pr = ::poll(&pfd, 1, 100);
+            struct pollfd pfd {};
+            pfd.fd = srv;
+            pfd.events = POLLIN;
+            const int pr = qc::qc_poll(&pfd, 1, 100);
             if (pr <= 0) continue;
             if (stop_flag_.load(std::memory_order_acquire)) break;
-            int client = ::accept(srv, nullptr, nullptr);
+            qc::qc_socket_t client = static_cast<qc::qc_socket_t>(::accept(srv, nullptr, nullptr));
             if (client < 0) continue;
-            int one = 1;
-            ::setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+            qc::qc_setsockopt_int(client, IPPROTO_TCP, TCP_NODELAY, 1);
 #if defined(SO_NOSIGPIPE)
-            ::setsockopt(client, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+            qc::qc_setsockopt_int(client, SOL_SOCKET, SO_NOSIGPIPE, 1);
 #endif
             // Wave 15: Lightweight per-connection dispatch so /health, OPTIONS, /v1/models & /props
             // reply in <1ms even while an inference stream holds infer_mu_!
             if (active_conns_.load(std::memory_order_acquire) >= 16) {
                 send_json(client, 503, R"({"error":{"message":"Too many concurrent connections"}})");
-                ::close(client);
+                qc::qc_close_socket(client);
                 continue;
             }
             {
                 std::lock_guard<std::mutex> clk(conns_mu_);
                 if (stop_flag_.load(std::memory_order_acquire)) {
-                    ::close(client);
+                    qc::qc_close_socket(client);
                     break;
                 }
                 active_client_fds_.push_back(client);
@@ -2009,14 +2017,14 @@ public:
                     std::lock_guard<std::mutex> clk(conns_mu_);
                     auto it = std::find(active_client_fds_.begin(), active_client_fds_.end(), client);
                     if (it != active_client_fds_.end()) active_client_fds_.erase(it);
-                    ::close(client);
+                    qc::qc_close_socket(client);
                     active_conns_.fetch_sub(1, std::memory_order_acq_rel);
                 }
                 conns_cv_.notify_all();
             }).detach();
         }
-        const int fd = listen_fd_.exchange(-1, std::memory_order_acq_rel);
-        if (fd >= 0) ::close(fd);
+        const qc::qc_socket_t fd = listen_fd_.exchange(qc::QC_INVALID_SOCKET, std::memory_order_acq_rel);
+        if (fd >= 0) qc::qc_close_socket(fd);
         bound_port_.store(0, std::memory_order_release);
         shutdown_active_clients();
         // Wait cleanly until ALL in-flight handler threads have unwound so caller never destroys engine_ while in use!
@@ -2741,12 +2749,12 @@ private:
         q4_pre_media_mtp_hc_.clear();
         q4_cur_mtp_hc_.clear();
     }
-    std::atomic<int> listen_fd_{-1};
+    std::atomic<qc::qc_socket_t> listen_fd_{qc::QC_INVALID_SOCKET};
     std::atomic<int> bound_port_{0};
     std::atomic<int> active_conns_{0};
     std::mutex conns_mu_;
     std::condition_variable conns_cv_;
-    std::vector<int> active_client_fds_;
+    std::vector<qc::qc_socket_t> active_client_fds_;
     std::atomic<int> active_foreground_reqs_{0};
     std::timed_mutex infer_mu_;
 
@@ -2762,7 +2770,7 @@ private:
 
     // Detects peer write-half close (TCP FIN / EOF) or socket error/hangup/RST.
 public:
-    static bool is_peer_eof_or_err(int fd) {
+    static bool is_peer_eof_or_err(qc::qc_socket_t fd) {
         if (fd < 0) return true;
         struct pollfd pfd {};
         pfd.fd = fd;
@@ -2771,7 +2779,7 @@ public:
             | POLLRDHUP
 #endif
             ;
-        const int r = ::poll(&pfd, 1, 0);
+        const int r = qc::qc_poll(&pfd, 1, 0);
         if (r < 0) return true;
         if (r == 0) return false;
         if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return true;
@@ -2780,30 +2788,42 @@ public:
 #endif
         if (pfd.revents & POLLIN) {
             char b = 0;
-            const ssize_t n = ::recv(fd, &b, 1, MSG_PEEK | MSG_DONTWAIT);
+            const ssize_t n = qc::qc_recv_peek_nb(fd, &b, 1);
             if (n == 0) return true;
-            if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return true;
+            if (n < 0 && !qc::qc_sock_would_block()) return true;
         }
         return false;
     }
 
     // Detects socket error / hangup / RST, plus clean TCP FIN/EOF when the peer did NOT
     // intentionally half-close (`shutdown(SHUT_WR)`) right after sending its HTTP request.
-    static bool is_client_disconnected(int fd, bool allow_half_close = false) {
+    static bool is_client_disconnected(qc::qc_socket_t fd, bool allow_half_close = false) {
         if (fd < 0) return true;
         if (!allow_half_close) return is_peer_eof_or_err(fd);
         struct pollfd pfd {};
         pfd.fd = fd;
         pfd.events = POLLIN;
-        const int r = ::poll(&pfd, 1, 0);
+        const int r = qc::qc_poll(&pfd, 1, 0);
         if (r < 0) return true;
         if (r == 0) return false;
+#if defined(_WIN32)
+        // Windows WSAPoll sets POLLHUP on clean TCP FIN (shutdown(SD_SEND)), unlike POSIX poll().
+        // Peek 1 byte non-blocking: n == 0 is clean FIN (preserve half-close), n < 0 with real error is RST!
+        if (pfd.revents & (POLLERR | POLLNVAL)) return true;
+        if (pfd.revents & (POLLHUP | POLLIN)) {
+            char b = 0;
+            const ssize_t n = qc::qc_recv_peek_nb(fd, &b, 1);
+            if (n < 0 && !qc::qc_sock_would_block()) return true;
+        }
+        return false;
+#else
         if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) return true;
         return false;
+#endif
     }
 private:
 
-    bool acquire_infer_lock(std::unique_lock<std::timed_mutex> & lk, int fd, bool & peer_half_closed) {
+    bool acquire_infer_lock(std::unique_lock<std::timed_mutex> & lk, qc::qc_socket_t fd, bool & peer_half_closed) {
         // Fast path when server is idle: acquire immediately without delaying half-closed BT clients.
         if (!stop_flag_.load(std::memory_order_acquire) && lk.try_lock()) {
             if (stop_flag_.load(std::memory_order_acquire) || is_client_disconnected(fd, /*allow_half_close=*/true)) {
@@ -2841,8 +2861,8 @@ private:
 
     void shutdown_active_clients() {
         std::lock_guard<std::mutex> clk(conns_mu_);
-        for (int cfd : active_client_fds_) {
-            if (cfd >= 0) ::shutdown(cfd, SHUT_RDWR);
+        for (qc::qc_socket_t cfd : active_client_fds_) {
+            if (cfd >= 0) qc::qc_shutdown_socket(cfd);
         }
     }
 
@@ -2855,19 +2875,24 @@ private:
         return name.find("..") == std::string::npos;
     }
 
-    static bool send_all(int fd, const char * data, size_t len) {
+    static bool send_all(qc::qc_socket_t fd, const char * data, size_t len) {
         size_t sent = 0;
         while (sent < len) {
-            ssize_t n = ::send(fd, data + sent, len - sent, MSG_NOSIGNAL);
+#if defined(_WIN32)
+            const int chunk = static_cast<int>(std::min<size_t>(len - sent, 1u << 20));
+            const int n = ::send(static_cast<SOCKET>(fd), data + sent, chunk, 0);
+#else
+            const ssize_t n = ::send(fd, data + sent, len - sent, MSG_NOSIGNAL);
+#endif
             if (n <= 0) return false;
             sent += static_cast<size_t>(n);
         }
         return true;
     }
-    static bool send_str(int fd, const std::string & s) {
+    static bool send_str(qc::qc_socket_t fd, const std::string & s) {
         return send_all(fd, s.data(), s.size());
     }
-    static void send_cors_preflight(int fd) {
+    static void send_cors_preflight(qc::qc_socket_t fd) {
         const std::string resp =
             "HTTP/1.1 204 No Content\r\n"
             "Access-Control-Allow-Origin: *\r\n"
@@ -2878,7 +2903,7 @@ private:
             "Connection: close\r\n\r\n";
         send_str(fd, resp);
     }
-    static void send_json(int fd, int status, const std::string & body) {
+    static void send_json(qc::qc_socket_t fd, int status, const std::string & body) {
         const char * reason = status == 200 ? "OK"
             : (status == 401 ? "Unauthorized"
             : (status == 404 ? "Not Found"
@@ -2894,7 +2919,7 @@ private:
         send_str(fd, oss.str());
     }
 
-    static bool read_http_request(int fd, std::string & method, std::string & target,
+    static bool read_http_request(qc::qc_socket_t fd, std::string & method, std::string & target,
                                   std::map<std::string, std::string> & headers, std::string & body) {
         std::string raw;
         char buf[4096];
@@ -5988,7 +6013,7 @@ private:
         if (!full) {
             std::snprintf(
                 buf, sizeof(buf),
-                "{\"status\":\"ok\",\"engine_version\":\"2.5.1\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
+                "{\"status\":\"ok\",\"engine_version\":\"2.5.2\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
                 "\"isa\":\"%s\",\"threads\":%d,\"cpu_duty_pct\":%d,"
                 "\"kv_used\":%d,\"kv_max\":%d,\"max_ctx\":%d,\"max_safe_ram_ctx\":%d,"
                 "\"kv_ram_mb\":%.1f,\"kv_ram_mib\":%.1f,\"kv_spill_mb\":%.1f,\"kv_spill_mib\":%.1f,"
@@ -6018,7 +6043,7 @@ private:
         const bool lap_guard_on = telemetry_laptop_guard_active_.load(std::memory_order_relaxed);
         std::ostringstream oss;
         oss << "{\"status\":\"ok\""
-            << ",\"engine_version\":\"2.5.1\""
+            << ",\"engine_version\":\"2.5.2\""
             << ",\"soc_name\":\"" << json_escape(soc_name_) << "\"";
         if (!device_model_.empty()) {
             oss << ",\"device_model\":\"" << json_escape(device_model_) << "\"";
@@ -6335,14 +6360,26 @@ private:
                 struct PrewarmCancelGuard {
                     EngineT & eng;
                     PrewarmCancelGuard(EngineT & e, bool (*fn)(void *), void * ctx) : eng(e) {
-                        eng.set_prefill_cancel(fn, ctx);
+                        eng.set_prefill_cancel(fn, ctx, /*preserve_kv_on_cancel=*/true);
                     }
-                    ~PrewarmCancelGuard() { eng.set_prefill_cancel(nullptr, nullptr); }
+                    ~PrewarmCancelGuard() { eng.set_prefill_cancel(nullptr, nullptr, false); }
                 } cancel_guard(engine_, check_prewarm_cancel, &cancel_ctx);
+
+                // If prior turns are already cached right up to `pre_media_ckpt_pos`, snapshot
+                // `q4_pre_media_ckpt_` before prewarming the new photo so removing the photo
+                // before sending keeps 100% of prior history cached.
+                if (pre_media_ckpt_pos > 0 && cache_n == pre_media_ckpt_pos &&
+                    engine_.pos() == static_cast<int>(cached_ids_.size()) &&
+                    cached_ids_.size() == pre_media_ckpt_pos) {
+                    const uint64_t pmh = prefix_media_hash_for(&cur_media_spans, pre_media_ckpt_pos);
+                    engine_.save_prefix_checkpoint(q4_pre_media_ckpt_, cached_ids_, pmh);
+                    if (q4_e3_ && q4_e3_->loaded()) q4_e3_->save_checkpoint(q4_pre_media_e3_ckpt_);
+                }
 
                 const auto t_pp0 = std::chrono::steady_clock::now();
                 const bool want_mtp_hc = (q4_mtp_ && q4_mtp_->loaded());
                 constexpr size_t kPrewarmChunk = 256;
+                Qwen4ExpEngine::PrefixCheckpoint pre_chunk_ckpt;
                 for (size_t i = cache_n; i < prompt_ids.size(); ) {
                     if (check_prewarm_cancel(&cancel_ctx)) {
                         cached_media_hash_ = prefix_media_hash_for(&cur_media_spans, i);
@@ -6361,6 +6398,11 @@ private:
                     }
                     const size_t chunk = next_stop - i;
                     const int pos_before_chunk = engine_.pos();
+                    pre_chunk_ckpt.clear();
+                    if (pos_before_chunk > 0 && static_cast<size_t>(pos_before_chunk) == cached_ids_.size()) {
+                        const uint64_t pre_mh = prefix_media_hash_for(&cur_media_spans, i);
+                        engine_.save_prefix_checkpoint(pre_chunk_ckpt, cached_ids_, pre_mh);
+                    }
                     std::vector<Qwen4ExpEngine::ImageSpan> chunk_spans;
                     for (const auto & sp : mm_spans) {
                         const size_t s0 = static_cast<size_t>(sp.start_idx);
@@ -6380,15 +6422,27 @@ private:
                     }
                     if (engine_.prefill_cancelled()) {
                         if (engine_.prefill_state_reset()) {
-                            cached_ids_.clear();
-                            cached_media_hash_ = 0;
-                            clear_q4_checkpoints();
-                            suffix_.reset();
-                            prompt_lookup_.reset_index();
-                            sam_.reset();
-                            if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->reset();
-                            if (q4_df2_ && q4_df2_->loaded()) q4_df2_->reset();
-                            if (q4_e3_ && q4_e3_->loaded()) q4_e3_->reset();
+                            if (pre_chunk_ckpt.valid()) {
+                                // Restore the exact pre-chunk DeltaNet + KV state (~1-2 ms) so
+                                // cancelling a speculative background photo prewarm NEVER wipes
+                                // the conversation's existing KV cache!
+                                engine_.restore_prefix_checkpoint(pre_chunk_ckpt);
+                                cached_media_hash_ = pre_chunk_ckpt.media_hash;
+                                if (cpm_dspark_ && cpm_dspark_->loaded()) {
+                                    cpm_dspark_->truncate_kv(pre_chunk_ckpt.pos);
+                                }
+                            } else {
+                                engine_.reset_state();
+                                cached_ids_.clear();
+                                cached_media_hash_ = 0;
+                                clear_q4_checkpoints();
+                                suffix_.reset();
+                                prompt_lookup_.reset_index();
+                                sam_.reset();
+                                if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->reset();
+                                if (q4_df2_ && q4_df2_->loaded()) q4_df2_->reset();
+                                if (q4_e3_ && q4_e3_->loaded()) q4_e3_->reset();
+                            }
                         } else {
                             const size_t done_sub = std::min(chunk, static_cast<size_t>(std::max(0, engine_.pos() - pos_before_chunk)));
                             for (size_t j = 0; j < done_sub; ++j) cached_ids_.push_back(prompt_ids[i + j]);
@@ -7192,7 +7246,7 @@ private:
         }
     }
 
-    void handle_client(int fd) {
+    void handle_client(qc::qc_socket_t fd) {
         std::string method, target, body;
         std::map<std::string, std::string> headers;
         if (!read_http_request(fd, method, target, headers, body)) return;

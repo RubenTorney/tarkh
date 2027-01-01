@@ -138,6 +138,9 @@ internal class VoiceOutput(
     @Volatile private var audioRouteActive = false
     @Volatile private var activeLanguage: String = Locale.getDefault().toLanguageTag()
     @Volatile private var currentPlaybackRms: Double = 0.0
+    @Volatile private var sessionSpeakerMicRms: Double = 0.0
+    @Volatile private var sessionEchoFloor: Double = 0.0
+    @Volatile private var sessionEchoVolRatio: Double = -1.0
     @Volatile private var ducked: Boolean = false
     @Volatile private var currentVolume: Float = 1.0f
     @Volatile private var bargeInCapturingSpeech: Boolean = false
@@ -1406,12 +1409,41 @@ internal class VoiceOutput(
                 var playbackRmsEnvelope = 0.0
 
                 val startedAt = SystemClock.elapsedRealtime()
-                var noiseFloor = if (speakingMode && speakerphoneEnabled && !headsetConnected) 0.048 else 0.014
-                // Auto-calibrated loudspeaker self-echo floor: prevents Tarkh's own speaker output
-                // from repeatedly ducking TTS and stealing 6 CPU cores for Whisper verification!
-                var learnedEchoFloor = 0.0
+                val mediaVolRatio = try {
+                    val curVol = am?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 8
+                    val maxVol = (am?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15).coerceAtLeast(1)
+                    (curVol.toDouble() / maxVol.toDouble()).coerceIn(0.0, 1.0)
+                } catch (_: Exception) {
+                    0.55
+                }
+                // Self-calibrating loudspeaker mic-level tracker (persisted across turns per media volume).
+                // Directly measures real acoustic speaker bleed at the mic (no inflated digital*gain guess!),
+                // drops to a sensitive 0.044 floor during inter-sentence TTS pauses, and fast-rejects brief
+                // speaker spikes in 350 ms at 0% Whisper CPU if audio vanishes once TTS ducks!
+                val volChanged = sessionEchoVolRatio < 0.0 || kotlin.math.abs(mediaVolRatio - sessionEchoVolRatio) > 0.08
+                if (volChanged) {
+                    sessionEchoVolRatio = mediaVolRatio
+                    sessionSpeakerMicRms = (0.028 + 0.050 * mediaVolRatio).coerceIn(0.025, 0.075)
+                    sessionEchoFloor = 0.0
+                } else if (sessionSpeakerMicRms <= 0.0) {
+                    sessionSpeakerMicRms = (0.028 + 0.050 * mediaVolRatio).coerceIn(0.025, 0.075)
+                }
+                var measuredSpeakerMicRms = sessionSpeakerMicRms
+                var noiseFloor = if (speakingMode && speakerphoneEnabled && !headsetConnected) 0.026 else 0.012
+                var ambientRoomFloor = 0.008
+                var learnedEchoFloor = sessionEchoFloor
                 var loudFrames = 0
+                var onsetPeakRms = 0.0
                 var lastVerifyAtMs = 0L
+                var lastProbeLogMs = startedAt
+                var probeMaxRms = 0.0
+                var probeLastThresh = 0.0
+                var postDuckHadVoice = false
+                val isInitialLoudspeaker = speakingMode && speakerphoneEnabled && !headsetConnected
+                Log.i(
+                    TAG,
+                    "Barge-in monitor armed (mode=${if (speakingMode) "speaking" else "thinking"}, loudspeaker=$isInitialLoudspeaker, mediaVol=${String.format(Locale.US, "%.2f", mediaVolRatio)}, spkMic=${String.format(Locale.US, "%.3f", measuredSpeakerMicRms)}, echoFloor=${String.format(Locale.US, "%.3f", learnedEchoFloor)})",
+                )
 
                 while (
                     !disposed &&
@@ -1436,14 +1468,23 @@ internal class VoiceOutput(
                     val elapsed = now - startedAt
                     val liveSpeaking = bargeInSpeakingMode
                     val loudspeakerMode = liveSpeaking && speakerphoneEnabled && !headsetConnected
-                    // Decaying acoustic reverb envelope (~350 ms tail) so brief inter-syllable dips
-                    // in TTS playback never drop the loudspeaker self-echo guard to 0.
-                    playbackRmsEnvelope = maxOf(currentPlaybackRms, playbackRmsEnvelope * 0.84)
-                    val graceMs = if (loudspeakerMode) 600L else if (liveSpeaking) 300L else 350L
-                    val minFloor = if (loudspeakerMode) 0.145 else if (liveSpeaking) 0.030 else 0.048
-                    val floorMult = if (loudspeakerMode) 2.15 else 2.45
-                    val triggerFrames = if (loudspeakerMode) 5 else if (liveSpeaking) 3 else 4
-                    val echoCooldownMs = if (loudspeakerMode) 1800L else 900L
+                    // Acoustic delay + reverb hold (~200 ms half-life): covers AudioTrack hardware output
+                    // latency while still dropping cleanly below 0.025 during inter-sentence TTS pauses!
+                    playbackRmsEnvelope = maxOf(currentPlaybackRms, playbackRmsEnvelope * 0.85)
+                    val speakerActivelyPlaying = loudspeakerMode && playbackRmsEnvelope > 0.025
+                    if (!recordingClip && playbackRmsEnvelope < 0.012) {
+                        ambientRoomFloor = (ambientRoomFloor * 0.88 + rms * 0.12).coerceIn(0.004, 0.024)
+                    }
+                    val graceMs = if (loudspeakerMode) 400L else if (liveSpeaking) 220L else 250L
+                    val minFloor = when {
+                        speakerActivelyPlaying -> 0.046 // S24U live telemetry: spkMic=0.020-0.028, normal human voice=0.049-0.055+
+                        loudspeakerMode -> 0.036        // Inter-sentence TTS gap: catch normal human voice immediately!
+                        liveSpeaking -> 0.026           // Headset / hardware AEC earpiece
+                        else -> 0.038                   // Thinking mode (no TTS playing)
+                    }
+                    val floorMult = if (loudspeakerMode) 2.05 else 2.25
+                    val triggerFrames = if (speakerActivelyPlaying) 3 else if (liveSpeaking) 2 else 3
+                    val echoCooldownMs = if (loudspeakerMode) 950L else 650L
 
                     if (!recordingClip) {
                         for (i in 0 until read) {
@@ -1452,22 +1493,43 @@ internal class VoiceOutput(
                             if (preFilled < preRollCap) preFilled++
                         }
                         if (elapsed < graceMs) {
-                            noiseFloor = (noiseFloor * 0.72 + rms * 0.28).coerceIn(0.008, 0.18)
+                            if (speakerActivelyPlaying && rms > 0.010) {
+                                // Track true live speaker RMS smoothly (can move BOTH up AND down!)
+                                measuredSpeakerMicRms = (measuredSpeakerMicRms * 0.65 + rms * 0.35).coerceIn(0.016, 0.085)
+                                sessionSpeakerMicRms = measuredSpeakerMicRms
+                            }
+                            noiseFloor = (noiseFloor * 0.72 + rms * 0.28).coerceIn(0.006, 0.095)
                             continue
                         }
                         if (now - lastVerifyAtMs < echoCooldownMs) {
-                            noiseFloor = (noiseFloor * 0.90 + rms * 0.10).coerceIn(0.008, 0.18)
+                            noiseFloor = (noiseFloor * 0.88 + rms * 0.12).coerceIn(0.006, 0.095)
                             continue
                         }
-                        // On loudspeaker (Hi-Fi MODE_NORMAL without hardware AEC), scale threshold
-                        // cleanly above S24U/flagship max speaker self-echo (~0.085-0.115 RMS) and
-                        // incorporate any session-calibrated self-echo floor so Tarkh's own voice
-                        // never causes volume pumping or 6-core Whisper CPU theft!
-                        val speakerMargin = if (loudspeakerMode) playbackRmsEnvelope * 1.28 else 0.0
-                        val echoGuard = if (loudspeakerMode) learnedEchoFloor else 0.0
-                        val threshold = maxOf(minFloor, noiseFloor * floorMult, speakerMargin, echoGuard)
+                        val speakerMargin = if (speakerActivelyPlaying) {
+                            (measuredSpeakerMicRms * 1.48 + 0.014).coerceAtMost(0.095)
+                        } else {
+                            0.0
+                        }
+                        val echoGuard = if (speakerActivelyPlaying) learnedEchoFloor else 0.0
+                        val floorTerm = if (loudspeakerMode) {
+                            maxOf(ambientRoomFloor * 2.40, if (speakerActivelyPlaying) noiseFloor * 1.35 else ambientRoomFloor * 2.40)
+                        } else {
+                            noiseFloor * floorMult
+                        }
+                        val threshold = maxOf(minFloor, floorTerm, speakerMargin, echoGuard)
+                        if (rms > probeMaxRms) probeMaxRms = rms
+                        probeLastThresh = threshold
+                        if (now - lastProbeLogMs >= 3000L) {
+                            lastProbeLogMs = now
+                            Log.d(
+                                TAG,
+                                "Barge-in probe (maxRms=${String.format(Locale.US, "%.3f", probeMaxRms)}, spkMic=${String.format(Locale.US, "%.3f", measuredSpeakerMicRms)}, thresh=${String.format(Locale.US, "%.3f", probeLastThresh)}, pbEnv=${String.format(Locale.US, "%.3f", playbackRmsEnvelope)}, echoFloor=${String.format(Locale.US, "%.3f", learnedEchoFloor)})",
+                            )
+                            probeMaxRms = 0.0
+                        }
                         if (rms > threshold) {
                             loudFrames += 1
+                            if (rms > onsetPeakRms) onsetPeakRms = rms
                             if (loudFrames >= triggerFrames) {
                                 recordingClip = true
                                 bargeInCapturingSpeech = true
@@ -1478,35 +1540,79 @@ internal class VoiceOutput(
                                 lastPartialAtMs = 0L
                                 lastPartialClipLen = 0
                                 loudFrames = 0
+                                postDuckHadVoice = false
                                 latestPartial.set("")
                                 partialCancelFlag.set(false)
                                 earlyStopRef.set(null)
                                 clipSeq.incrementAndGet()
-                                // Soft-duck TTS immediately & pause queued Supertonic chunks so Whisper gets clean CPU!
+                                Log.i(
+                                    TAG,
+                                    "Soft-duck voice onset (rms=${String.format(Locale.US, "%.3f", rms)}, peak=${String.format(Locale.US, "%.3f", onsetPeakRms)}, thresh=${String.format(Locale.US, "%.3f", threshold)}, spkMic=${String.format(Locale.US, "%.3f", measuredSpeakerMicRms)}, pbActive=$speakerActivelyPlaying)",
+                                )
+                                // Soft-duck TTS immediately (-22 dB) & pause future Supertonic chunks so Whisper gets clean CPU!
                                 setDucking(true)
-                                // Copy circular pre-roll so opening syllables are 100% intact
-                                if (preFilled < preRollCap) {
-                                    appendClip(preRoll, 0, preFilled)
-                                } else {
-                                    val tail = preRollCap - prePos
-                                    appendClip(preRoll, prePos, tail)
-                                    appendClip(preRoll, 0, prePos)
+                                // Keep shorter 200 ms pre-roll on loudspeaker (keeps opening word while halving pre-duck bleed)
+                                val keepPre = if (loudspeakerMode) minOf(preFilled, 3200) else preFilled
+                                if (keepPre > 0) {
+                                    val startIdx = (prePos - keepPre + preRollCap) % preRollCap
+                                    if (startIdx + keepPre <= preRollCap) {
+                                        appendClip(preRoll, startIdx, keepPre)
+                                    } else {
+                                        val firstPart = preRollCap - startIdx
+                                        appendClip(preRoll, startIdx, firstPart)
+                                        appendClip(preRoll, 0, keepPre - firstPart)
+                                    }
                                 }
                                 preFilled = 0
                                 prePos = 0
                             }
                         } else {
-                            noiseFloor = (noiseFloor * 0.90 + rms * 0.10).coerceIn(0.008, 0.14)
+                            if (speakerActivelyPlaying && rms > 0.012) {
+                                measuredSpeakerMicRms = (measuredSpeakerMicRms * 0.92 + rms * 0.08).coerceIn(0.018, 0.095)
+                                sessionSpeakerMicRms = measuredSpeakerMicRms
+                            }
+                            noiseFloor = (noiseFloor * 0.90 + rms * 0.10).coerceIn(0.006, 0.095)
                             if (loudFrames > 0) loudFrames -= 1
+                            if (loudFrames == 0) onsetPeakRms = 0.0
                         }
                     } else {
                         appendClip(buf, 0, read)
-                        val holdThresh = maxOf(minFloor * 0.50, noiseFloor * 1.30)
+                        val clipElapsedNow = now - clipStartMs
+                        // CRITICAL: Once TTS is soft-ducked to 0.08x, speaker echo vanishes; track
+                        // continuation hold against quiet ambientRoomFloor (never old loud speaker floor!)
+                        val holdThresh = if (loudspeakerMode) {
+                            maxOf(0.020, ambientRoomFloor * 2.10)
+                        } else {
+                            maxOf(minFloor * 0.48, ambientRoomFloor * 2.00)
+                        }
                         if (rms > holdThresh) {
                             lastLoudMs = now
                             clipQuietMs = 0L
+                            if (clipElapsedNow >= 150L) {
+                                postDuckHadVoice = true
+                            }
                         } else {
                             clipQuietMs = now - lastLoudMs
+                        }
+                        // Fast 350 ms 0-CPU echo self-heal: if loudspeaker triggered soft-duck on a
+                        // transient speaker spike and audio vanished immediately after TTS ducked
+                        // (no human voice >= holdThresh between 150..350 ms), restore volume right away!
+                        if (loudspeakerMode && clipElapsedNow >= 360L && !postDuckHadVoice && clipQuietMs >= 200L) {
+                            recordingClip = false
+                            clipLen = 0
+                            bargeInCapturingSpeech = false
+                            lastVerifyAtMs = now
+                            learnedEchoFloor = maxOf(learnedEchoFloor, onsetPeakRms * 1.05).coerceAtMost(0.092)
+                            sessionEchoFloor = learnedEchoFloor
+                            onsetPeakRms = 0.0
+                            latestPartial.set("")
+                            setDucking(false)
+                            emitEvent("bargeInPartial", mapOf("text" to "", "level" to 0.0, "ducked" to false))
+                            Log.d(TAG, "Soft-duck 350ms fast-rejected speaker spike (echoFloor=${String.format(Locale.US, "%.3f", learnedEchoFloor)})")
+                            if (bargeInSpeakingMode && activeTrack == null && activeSynthTasks.get() == 0 && playQueue.isEmpty()) {
+                                break
+                            }
+                            continue
                         }
 
                         if (now - lastLevelEmitMs >= 65L) {
@@ -1578,7 +1684,8 @@ internal class VoiceOutput(
                                             spokenContextBuf.toString()
                                         }
                                         val earlyStop = StopWordDetector.detect(pHeard, assistantCtx)
-                                        if (earlyStop.action != StopWordDetector.Action.NONE) {
+                                        val earlyPivot = StopWordDetector.extractPivotAfterStopCommand(pHeard)
+                                        if (earlyStop.action != StopWordDetector.Action.NONE && earlyPivot == null && clipQuietMs >= 100L) {
                                             earlyStopRef.compareAndSet(null, earlyStop to pHeard)
                                         } else if (!StopWordDetector.isLikelyEcho(pHeard, assistantCtx)) {
                                             latestPartial.set(pHeard)
@@ -1626,6 +1733,33 @@ internal class VoiceOutput(
                             recordingClip = false
                             clipLen = 0
                             lastVerifyAtMs = SystemClock.elapsedRealtime()
+                            // Zero-CPU Post-Duck Echo Fast-Reject: on loudspeaker, if the sound died
+                            // right after TTS ducked (post-duck tail < 0.018 RMS on a short clip), it
+                            // was pure speaker echo -> restore volume immediately without waking Whisper!
+                            if (loudspeakerMode && snap.size > 4800 && snapMs < 1150L) {
+                                var tailSq = 0.0
+                                val tailStart = 4400
+                                val tailCount = snap.size - tailStart
+                                for (i in tailStart until snap.size) {
+                                    val f = snap[i].toDouble() / 32768.0
+                                    tailSq += f * f
+                                }
+                                val postDuckRms = if (tailCount > 0) sqrt(tailSq / tailCount) else 0.0
+                                if (postDuckRms < 0.018) {
+                                    learnedEchoFloor = maxOf(learnedEchoFloor, onsetPeakRms * 1.05, 0.064).coerceAtMost(0.092)
+                                    sessionEchoFloor = learnedEchoFloor
+                                    onsetPeakRms = 0.0
+                                    Log.d(TAG, "Soft-duck fast-rejected transient speaker echo (clip=${snapMs}ms postDuckRms=${String.format(Locale.US, "%.3f", postDuckRms)} echoFloor=${String.format(Locale.US, "%.3f", learnedEchoFloor)})")
+                                    bargeInCapturingSpeech = false
+                                    latestPartial.set("")
+                                    setDucking(false)
+                                    emitEvent("bargeInPartial", mapOf("text" to "", "level" to 0.0, "ducked" to false))
+                                    if (bargeInSpeakingMode && activeTrack == null && activeSynthTasks.get() == 0 && playQueue.isEmpty()) {
+                                        break
+                                    }
+                                    continue
+                                }
+                            }
                             val res = stt.transcribePcm16(
                                 snap,
                                 snap.size,
@@ -1649,7 +1783,8 @@ internal class VoiceOutput(
                             }
                             val heard = NeuralStt.stripNonSpeechArtifacts(res?.text?.trim().orEmpty())
                             val normHeard = StopWordDetector.normalize(heard)
-                            val maxNoSpeech = if (bargeInSpeakingMode) 0.65f else 0.52f
+                            val heardWords = normHeard.split(' ').filter { it.isNotEmpty() }
+                            val maxNoSpeech = if (loudspeakerMode) 0.42f else if (bargeInSpeakingMode) 0.58f else 0.48f
                             val noSpeech = (res?.noSpeechProb ?: 1f) > maxNoSpeech
                             val isMeaningful = !noSpeech &&
                                 heard.isNotEmpty() &&
@@ -1658,18 +1793,35 @@ internal class VoiceOutput(
                                 spokenContextBuf.toString()
                             }
                             val likelyEcho = StopWordDetector.isLikelyEcho(heard, assistantCtx)
-                            if (!isMeaningful || likelyEcho) {
-                                if (loudspeakerMode && likelyEcho && snap.isNotEmpty()) {
+                            val match = if (isMeaningful && !likelyEcho) {
+                                StopWordDetector.detect(heard, assistantCtx)
+                            } else {
+                                StopWordDetector.Match(StopWordDetector.Action.NONE)
+                            }
+                            // On loudspeaker (no HW AEC), require >= 2 real words (or >= 4 CJK chars) for
+                            // non-stop conversational continuations so 1-word speaker echo fragments like
+                            // "shot." or "offering." NEVER falsely cut playback! Explicit stop words still cut in 1 word.
+                            val tooShortForLoudspeakerContinuation = loudspeakerMode &&
+                                match.action == StopWordDetector.Action.NONE &&
+                                heardWords.size < 2 &&
+                                !(StopWordDetector.containsCjkOrNonSpaceScript(heard) && normHeard.length >= 4)
+                            if (!isMeaningful || likelyEcho || tooShortForLoudspeakerContinuation) {
+                                if (loudspeakerMode && (likelyEcho || tooShortForLoudspeakerContinuation) && snap.isNotEmpty()) {
                                     var clipSq = 0.0
                                     for (s in snap) {
                                         val f = s.toDouble() / 32768.0
                                         clipSq += f * f
                                     }
                                     val clipRms = sqrt(clipSq / snap.size)
-                                    learnedEchoFloor = maxOf(learnedEchoFloor, clipRms * 1.40).coerceAtMost(0.28)
+                                    // Never let a loud outlier permanently deafen barge-in: cap learnedEchoFloor <= 0.092!
+                                    if (clipRms < 0.055) {
+                                        learnedEchoFloor = maxOf(learnedEchoFloor, onsetPeakRms * 1.05, clipRms * 1.30).coerceAtMost(0.092)
+                                        sessionEchoFloor = learnedEchoFloor
+                                    }
+                                    onsetPeakRms = 0.0
                                 }
                                 // Cough, room noise, or speaker echo -> unduck cleanly and continue!
-                                Log.d(TAG, "Soft-duck noise/echo ignored, restoring volume: \"$heard\" (clip=${snapMs}ms stt=${res?.elapsedMs ?: 0}ms echoFloor=${String.format(Locale.US, "%.3f", learnedEchoFloor)})")
+                                Log.d(TAG, "Soft-duck noise/echo ignored, restoring volume: \"$heard\" (clip=${snapMs}ms stt=${res?.elapsedMs ?: 0}ms echoFloor=${String.format(Locale.US, "%.3f", learnedEchoFloor)} spkMic=${String.format(Locale.US, "%.3f", measuredSpeakerMicRms)})")
                                 bargeInCapturingSpeech = false
                                 latestPartial.set("")
                                 setDucking(false)
@@ -1684,7 +1836,16 @@ internal class VoiceOutput(
                                 }
                                 continue
                             }
-                            val match = StopWordDetector.detect(heard, assistantCtx)
+                            // If the user interrupted WITH a complete new question or correction after a
+                            // stop word ("Stop, what is written in blue?", "Arrête, lis le bleu"), route
+                            // directly as a continuation pivot so TTS cuts AND Tarkh answers immediately!
+                            val pivotAfterStop = StopWordDetector.extractPivotAfterStopCommand(heard)
+                            if (pivotAfterStop != null) {
+                                matchedContinuation = pivotAfterStop
+                                matchedClipMs = snapMs
+                                matchedSttMs = res?.elapsedMs ?: 0L
+                                break
+                            }
                             if (match.action != StopWordDetector.Action.NONE) {
                                 matchedStop = match
                                 matchedTranscript = heard
@@ -1843,7 +2004,7 @@ internal class VoiceOutput(
 
     private companion object {
         private const val TAG = "VoiceOutput"
-        private const val DUCK_VOLUME = 0.15f
+        private const val DUCK_VOLUME = 0.08f
     }
 }
 
@@ -1924,9 +2085,27 @@ internal object StopWordDetector {
         return paddedText.contains(paddedPhrase)
     }
 
+    private val ECHO_STOP_WORDS = setOf(
+        "the", "is", "are", "was", "were", "be", "been", "to", "of", "in", "on", "at", "for",
+        "it", "its", "this", "that", "these", "those", "and", "or", "an", "as", "by", "with", "from",
+        "le", "la", "les", "un", "une", "des", "du", "de", "d", "l", "est", "sont", "et", "ou",
+        "en", "dans", "sur", "au", "aux", "ce", "ca", "cette", "ces", "que", "qui", "il", "elle",
+        "je", "tu", "nous", "vous", "par", "pour", "avec", "sans", "pas", "ne",
+    )
+
+    private val USER_QUESTION_OPENER_RE = Regex(
+        "^(?:what|which|where|who|why|how|can\\s+you|could\\s+you|do\\s+you|did\\s+you|" +
+            "tell\\s+me|give\\s+me|show\\s+me|read|explain|describe|search|find|check|no|nope|" +
+            "qu\\s*est\\s+ce|quel|quelle|quels|quelles|comment|pourquoi|ou\\s+est|qui\\s+est|" +
+            "est\\s+ce|peux\\s+tu|pouvez\\s+vous|dis\\s+moi|donne\\s+moi|montre|lis|explique|" +
+            "decris|cherche|recherche|fais\\s+moi|non)\\b",
+    )
+
     /**
      * Detects whether a heard barge-in transcript is merely loudspeaker self-echo of the
-     * assistant's own currently playing utterance (never triggers false continuations!).
+     * assistant's own currently playing utterance (never triggers false continuations, and
+     * NEVER falsely discards genuine user questions like "What is the logo?" just because
+     * stopwords like "is"/"the" + one topic word also appeared in the assistant's reply!).
      */
     fun isLikelyEcho(rawTranscript: String, assistantSpoken: String): Boolean {
         val norm = normalize(rawTranscript)
@@ -1939,14 +2118,40 @@ internal object StopWordDetector {
             val checkStop = AUDIO_ONLY_PHRASES.any { containsPhrase(norm, it) } ||
                 INTERRUPT_PHRASES.any { containsPhrase(norm, it) }
             if (checkStop) return false
-            if (norm.length >= 6 && containsPhrase(normAssistant, norm)) return true
+            if (norm.length >= 4 && (containsPhrase(normAssistant, norm) || normAssistant.contains(norm))) return true
             return false
         }
-        val assistantWordSet = normAssistant.split(' ').filter { it.length >= 2 }.toSet()
+        // Verbatim contiguous phrase inside what the assistant literally spoke -> definite echo
+        if (containsPhrase(normAssistant, norm)) return true
+
+        // Genuine user question ("What is the logo?", "Can you read the blue text?") that was
+        // NOT spoken verbatim by the assistant must NEVER be suppressed as echo!
+        val looksLikeQuestion = rawTranscript.trim().endsWith("?") || USER_QUESTION_OPENER_RE.containsMatchIn(norm)
+        if (looksLikeQuestion) return false
+
+        val assistantWords = normAssistant.split(' ').filter { it.isNotEmpty() }
+        val assistantWordSet = assistantWords.filter { it.length >= 2 }.toSet()
+        val assistantBigrams = HashSet<String>(assistantWords.size)
+        for (i in 0 until assistantWords.size - 1) {
+            assistantBigrams.add("${assistantWords[i]} ${assistantWords[i + 1]}")
+        }
+        var bigramHits = 0
+        for (i in 0 until words.size - 1) {
+            if ("${words[i]} ${words[i + 1]}" in assistantBigrams) bigramHits += 1
+        }
         val contentWords = words.filter { it.length >= 2 }
+        val nonStopWords = contentWords.filter { it !in ECHO_STOP_WORDS }
         if (contentWords.isEmpty()) return false
-        val overlap = contentWords.count { it in assistantWordSet }
-        return overlap.toDouble() / contentWords.size.toDouble() >= 0.60
+        val overlapAll = contentWords.count { it in assistantWordSet }.toDouble() / contentWords.size.toDouble()
+        val overlapNonStop = if (nonStopWords.isNotEmpty()) {
+            nonStopWords.count { it in assistantWordSet }.toDouble() / nonStopWords.size.toDouble()
+        } else {
+            0.0
+        }
+        // Require either a contiguous bigram match + strong overlap, OR >= 2 matching non-stopwords
+        // covering >= 70% of meaningful words (blocks "is/the/logo" stopword false positives!).
+        if (bigramHits >= 1 && overlapAll >= 0.60) return true
+        return nonStopWords.size >= 2 && overlapNonStop >= 0.70 && overlapAll >= 0.65
     }
 
     fun detect(rawTranscript: String, assistantSpoken: String = ""): Match {
@@ -1981,5 +2186,44 @@ internal object StopWordDetector {
         checkList(AUDIO_ONLY_PHRASES, Action.AUDIO_ONLY)?.let { return it }
         checkList(INTERRUPT_PHRASES, Action.INTERRUPT)?.let { return it }
         return Match(Action.NONE)
+    }
+
+    private val LEADING_PIVOT_PREFIX_RE = Regex(
+        "^(?:(?:non|no|nope|nah|hey|eh|ok|okay|bon|alors|ben|eh\\s+bien|euh)[\\s,;:!?.-]+)*" +
+            "(?:stop\\s+talking|stop\\s+speaking|be\\s+quiet|shut\\s+up|cut\\s+the\\s+sound|cut\\s+audio|" +
+            "turn\\s+off\\s+sound|mute\\s+audio|coupe[rz]?\\s+le\\s+son|coupe[rz]?\\s+la\\s+voix|" +
+            "arr[eê]te[rz]?\\s+de\\s+parler|arr[eê]te[\\s-]toi|tais[\\s-]toi|taisez[\\s-]vous|ferme[\\s-]la|" +
+            "wait\\s+a\\s+second|wait\\s+a\\s+minute|hold\\s+on|never\\s*mind|" +
+            "stop|stoppe|arr[eê]te|arr[eê]ter|coupe|couper|attends|attend|attendez|annule|annuler|" +
+            "wait|cancel|quiet|silence|chut|pause|stopp|para|espera)" +
+            "(?:[\\s,;:!?.-]+(?:non|no|nope|plut[oô]t|instead|actually|en\\s+fait|s\\s*'?il\\s+te\\s+pla[iî]t|s\\s*'?il\\s+vous\\s+pla[iî]t|please|merci|thanks))*(?:[\\s,;:!?.-]+|$)",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private val POLITENESS_ONLY_RE = Regex(
+        "^(?:s\\s*'?il\\s+te\\s+pla[iî]t|s\\s*'?il\\s+vous\\s+pla[iî]t|please|merci|thanks|thank\\s+you|ca|ça|that|it|tout|now|maintenant|un\\s+peu|a\\s+sec|a\\s+second|une\\s+seconde)+$",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * When the user interrupts playback with a stop word immediately followed by a real
+     * new question or correction (e.g. "Stop, qu'est-ce qui est écrit en bleu ?" or
+     * "Wait, what is written in blue?"), returns the clean new request so Tarkh cuts
+     * speech AND immediately answers the new question in one turn.
+     * Pure stop commands ("Stop", "Arrête s'il te plaît", "Annule ça", "Be quiet please")
+     * return null so they keep their exact AUDIO_ONLY / INTERRUPT action.
+     */
+    fun extractPivotAfterStopCommand(rawTranscript: String): String? {
+        val trimmed = rawTranscript.trim()
+        if (trimmed.isEmpty()) return null
+        val stripped = LEADING_PIVOT_PREFIX_RE.replaceFirst(trimmed, "").trim()
+        if (stripped.isEmpty() || stripped.length == trimmed.length) return null
+        val normRest = normalize(stripped)
+        if (normRest.isEmpty() || POLITENESS_ONLY_RE.matches(normRest)) return null
+        val restWords = normRest.split(' ').filter { it.isNotEmpty() }
+        if (restWords.size < 2 && !isCjkOrNonSpaceScript(stripped)) return null
+        // Never treat another pure stop command as a pivot question
+        if (restWords.size <= 2 && detect(stripped).action != Action.NONE) return null
+        return stripped
     }
 }

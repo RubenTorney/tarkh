@@ -5,6 +5,7 @@
 // cold-restart prefix restoration with atomic writes (.tmp + rename) and bounded LRU eviction.
 
 #pragma once
+#include "win_compat.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -16,7 +17,9 @@
 #include <fcntl.h>
 #include <string>
 #include <sys/stat.h>
+#if !defined(_WIN32)
 #include <sys/time.h>
+#endif
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -157,15 +160,7 @@ inline bool kv_disk_mkdir_p(const std::string & dir) {
     if (dir.empty()) return false;
     struct stat st {};
     if (::stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return true;
-    std::string cur;
-    cur.reserve(dir.size());
-    for (size_t i = 0; i < dir.size(); ++i) {
-        cur.push_back(dir[i]);
-        if (dir[i] == '/' && cur.size() > 1) {
-            ::mkdir(cur.c_str(), 0755);
-        }
-    }
-    if (::mkdir(dir.c_str(), 0755) == 0) return true;
+    qc::qc_mkdir_p(dir);
     return (::stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode));
 }
 
@@ -185,7 +180,7 @@ inline std::string kv_disk_make_path(const std::string & dir,
                   static_cast<unsigned long long>(fp_hash),
                   n_tokens,
                   static_cast<unsigned long long>(tok_hash));
-    if (!dir.empty() && dir.back() == '/') return dir + name;
+    if (!dir.empty() && (dir.back() == '/' || dir.back() == '\\')) return dir + name;
     return dir + "/" + name;
 }
 
@@ -212,7 +207,7 @@ inline void kv_disk_prune_lru(const std::string & dir,
     while (struct dirent * ent = ::readdir(dp)) {
         const std::string name = ent->d_name;
         if (name == "." || name == "..") continue;
-        const std::string full = (!dir.empty() && dir.back() == '/') ? (dir + name) : (dir + "/" + name);
+        const std::string full = (!dir.empty() && (dir.back() == '/' || dir.back() == '\\')) ? (dir + name) : (dir + "/" + name);
         struct stat st {};
         if (::stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
         // Clean up abandoned .kvcache.tmp.* files older than 1 hour
@@ -227,6 +222,8 @@ inline void kv_disk_prune_lru(const std::string & dir,
 #if defined(__APPLE__)
         e.mtime_ns = static_cast<int64_t>(st.st_mtimespec.tv_sec) * 1000000000LL +
                      static_cast<int64_t>(st.st_mtimespec.tv_nsec);
+#elif defined(_WIN32)
+        e.mtime_ns = static_cast<int64_t>(st.st_mtime) * 1000000000LL;
 #else
         e.mtime_ns = static_cast<int64_t>(st.st_mtim.tv_sec) * 1000000000LL +
                      static_cast<int64_t>(st.st_mtim.tv_nsec);
@@ -286,7 +283,7 @@ inline bool kv_disk_find_best_candidate(const std::string & dir,
     while (struct dirent * ent = ::readdir(dp)) {
         const std::string name = ent->d_name;
         if (!kv_disk_ends_with(name, ".kvcache")) continue;
-        const std::string full = (!dir.empty() && dir.back() == '/') ? (dir + name) : (dir + "/" + name);
+        const std::string full = (!dir.empty() && (dir.back() == '/' || dir.back() == '\\')) ? (dir + name) : (dir + "/" + name);
         struct stat st {};
         if (::stat(full.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
         if (static_cast<size_t>(st.st_size) < sizeof(KvDiskHeader)) continue;

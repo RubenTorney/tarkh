@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #include "batch_kernels.hpp"
 #include "kernels.hpp"
@@ -16,7 +17,9 @@
 
 #if QC_HAS_VULKAN
 #include <vulkan/vulkan.h>
+#if !defined(_WIN32)
 #include <dlfcn.h>
+#endif
 #include "adreno_vk_spv.h"
 #include "tarkh_vk_prefill_spv.h"
 #endif
@@ -3464,7 +3467,7 @@ inline void partition_hbcq_moe_waves(const AdrenoVk & vk,
 // v1.3: Non-Swappable Vulkan KGSL HOST_CACHED UMA Chunked Slab Pool
 // Allocates 256 MiB DEVICE_LOCAL|HOST_VISIBLE|HOST_CACHED|HOST_COHERENT chunks
 // on unrooted Android Adreno GPUs: 0 kB ZRAM swap, +12-18% faster CPU NEON read BW,
-// and automatic graceful posix_memalign() fallback when MemAvailable hits safety floor!
+// and automatic graceful qc::qc_aligned_alloc() fallback when MemAvailable hits safety floor!
 // ============================================================================
 class VkLockedSlabPool {
 public:
@@ -3569,7 +3572,7 @@ public:
         want = (want + 63u) & ~size_t(63u);
         void * raw = nullptr;
 #if defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L || defined(__APPLE__) || defined(__ANDROID__)
-        if (::posix_memalign(&raw, 64, want) != 0 || !raw) throw std::bad_alloc();
+        if (qc::qc_aligned_alloc(&raw, 64, want) != 0 || !raw) throw std::bad_alloc();
 #else
         raw = std::malloc(want);
         if (!raw) throw std::bad_alloc();
@@ -3588,7 +3591,7 @@ public:
             for (auto & c : vk_chunks_) vk_ptr_->free_uma(c.buf);
         }
         vk_chunks_.clear();
-        for (auto & c : fb_chunks_) std::free(c.ptr);
+        for (auto & c : fb_chunks_) qc::qc_aligned_free(c.ptr);
         fb_chunks_.clear();
         vk_bytes_ = 0;
         fb_bytes_ = 0;

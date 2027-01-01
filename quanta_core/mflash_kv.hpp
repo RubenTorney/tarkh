@@ -16,6 +16,7 @@
 //   - Bit-exact .kvcache token-major save/restore interoperability with full-RAM KvCacheQ8
 
 #pragma once
+#include "win_compat.hpp"
 
 #include "kernels.hpp"
 #include "pool.hpp"
@@ -34,10 +35,14 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#if !defined(_WIN32)
 #include <sys/mman.h>
+#endif
 #include <sys/stat.h>
 #include <thread>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <vector>
 
 #if defined(__aarch64__)
@@ -1945,24 +1950,15 @@ private:
     }
 
     static void mkdir_p(const std::string & dir) noexcept {
-        if (dir.empty()) return;
-        std::string cur;
-        cur.reserve(dir.size());
-        for (size_t i = 0; i < dir.size(); ++i) {
-            cur.push_back(dir[i]);
-            if (dir[i] == '/' && cur.size() > 1) {
-                (void)::mkdir(cur.c_str(), 0700);
-            }
-        }
-        (void)::mkdir(dir.c_str(), 0700);
+        qc::qc_mkdir_p(dir);
     }
 
     // Spill directory search order: strictly prefer fast native f2fs/ext4/tmpfs over Android /sdcard FUSE!
     //   1) Explicit spill_dir_ (e.g. --kv-spill-dir or Android app cacheDir)
     //   2) QUANTA_MFLASH_DIR env override
-    //   3) TMPDIR env (e.g. /data/local/tmp or app native f2fs cache dir)
+    //   3) TMPDIR env (e.g. /data/local/tmp or app native f2fs cache dir) / Windows GetTempPathA
     //   4) /data/local/tmp on Android (native f2fs, 3x-5x faster than /sdcard FUSE!)
-    //   5) /tmp
+    //   5) /tmp (POSIX)
     //   6) model_dir_ ONLY as last-resort fallback
     std::vector<std::string> candidate_spill_dirs() const {
         std::vector<std::string> dirs;
@@ -1975,6 +1971,9 @@ private:
         if (const char * env_mf = std::getenv("QUANTA_MFLASH_DIR"); env_mf && env_mf[0] != '\0') {
             push_dir(env_mf);
         }
+#if defined(_WIN32)
+        push_dir(qc::qc_temp_dir());
+#else
         if (const char * env_tmp = std::getenv("TMPDIR"); env_tmp && env_tmp[0] != '\0') {
             push_dir(env_tmp);
         }
@@ -1991,6 +1990,7 @@ private:
         push_dir("/data/local/tmp");
 #endif
         push_dir("/tmp");
+#endif
         push_dir(model_dir_);
         return dirs;
     }
@@ -2009,12 +2009,18 @@ private:
             for (int attempt = 0; attempt < 8; ++attempt) {
                 const uint64_t seq = s_seq.fetch_add(1u, std::memory_order_relaxed);
                 std::string path = dir;
-                if (!path.empty() && path.back() != '/') path.push_back('/');
+                if (!path.empty() && path.back() != '/' && path.back() != '\\') path.push_back('/');
                 path += "tarkh_mflash_kv_" + std::to_string(pid) + "_" + std::to_string(seq) + ".bin";
+#if defined(_WIN32)
+                const int fd = qc::qc_open_unlinked_temp(path);
+#else
                 const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_EXCL, 0600);
+#endif
                 if (fd >= 0) {
+#if !defined(_WIN32)
                     // Immediately unlink so even SIGKILL/OOM leaves ZERO orphan files on UFS/SSD!
                     (void)::unlink(path.c_str());
+#endif
 #if defined(__APPLE__)
 #if defined(F_NOCACHE)
                     (void)::fcntl(fd, F_NOCACHE, 1);
@@ -2385,7 +2391,7 @@ public:
         __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps();
         __m256 a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
         for (int i = 0; i < rot_dims; i += 8) {
-            const __m256 kv = _mm256_load_ps(krot + i);
+            const __m256 kv = _mm256_loadu_ps(krot + i);
             a0 = _mm256_fmadd_ps(kv, _mm256_loadu_ps(qf0 + i), a0);
             a1 = _mm256_fmadd_ps(kv, _mm256_loadu_ps(qf1 + i), a1);
             a2 = _mm256_fmadd_ps(kv, _mm256_loadu_ps(qf2 + i), a2);

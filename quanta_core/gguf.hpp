@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -8,9 +9,13 @@
 #include <fcntl.h>
 #include <stdexcept>
 #include <string>
+#if !defined(_WIN32)
 #include <sys/mman.h>
+#endif
 #include <sys/stat.h>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <unordered_map>
 #include <vector>
 
@@ -450,6 +455,16 @@ inline int64_t read_linux_mem_field_mib(const char * key_prefix) {
     }
     std::fclose(f);
     return val_mib;
+#elif defined(_WIN32)
+    uint64_t tot_b = 0, avail_b = 0;
+    if (!qc::win_read_mem_bytes(tot_b, avail_b)) return -1;
+    if (std::strcmp(key_prefix, "MemTotal:") == 0) {
+        return static_cast<int64_t>(tot_b / (1024ULL * 1024ULL));
+    }
+    if (std::strcmp(key_prefix, "MemAvailable:") == 0 || std::strcmp(key_prefix, "MemFree:") == 0) {
+        return static_cast<int64_t>(avail_b / (1024ULL * 1024ULL));
+    }
+    return -1;
 #else
     (void)key_prefix;
     return -1;
@@ -482,6 +497,8 @@ inline int64_t read_linux_self_rss_mib() {
     }
     std::fclose(f);
     return val_mib;
+#elif defined(_WIN32)
+    return static_cast<int64_t>(qc::win_read_process_rss_mib());
 #else
     return -1;
 #endif
@@ -519,7 +536,7 @@ public:
     RssAnonPinArena & operator=(const RssAnonPinArena &) = delete;
 
     void release_all() {
-        for (void * p : bufs_) std::free(p);
+        for (void * p : bufs_) qc::qc_aligned_free(p);
         bufs_.clear();
         infos_.clear();
         pinned_bytes_ = 0;
@@ -549,7 +566,7 @@ public:
             const int64_t avail = read_linux_mem_avail_mib();
             const int64_t nb_mib = static_cast<int64_t>((nb + 1048575u) / 1048576u);
             if (avail >= 0 && (avail - nb_mib) < min_avail_mib) return false;
-            if (::posix_memalign(&buf, 64, nb) != 0 || !buf) return false;
+            if (qc::qc_aligned_alloc(&buf, 64, nb) != 0 || !buf) return false;
         }
         std::memcpy(buf, ptr->data, nb);
         evict_mmap_range(gguf, ptr);
@@ -585,7 +602,7 @@ public:
             const int64_t avail = read_linux_mem_avail_mib();
             const int64_t nb_mib = static_cast<int64_t>((nb + 1048575u) / 1048576u);
             if (avail >= 0 && (avail - nb_mib) < min_avail_mib) return nullptr;
-            if (::posix_memalign(&buf, 64, nb) != 0 || !buf) return nullptr;
+            if (qc::qc_aligned_alloc(&buf, 64, nb) != 0 || !buf) return nullptr;
         }
         std::memcpy(buf, src->data + static_cast<size_t>(r0) * rs, nb);
         if (evict_full_mmap) evict_mmap_range(gguf, src);
@@ -617,7 +634,7 @@ public:
             const int64_t avail = read_linux_mem_avail_mib();
             const int64_t nb_mib = static_cast<int64_t>((nb + 1048575u) / 1048576u);
             if (avail >= 0 && (avail - nb_mib) < min_avail_mib) return nullptr;
-            if (::posix_memalign(&buf, 64, nb) != 0 || !buf) return nullptr;
+            if (qc::qc_aligned_alloc(&buf, 64, nb) != 0 || !buf) return nullptr;
         }
         TensorInfo copy = meta;
         copy.data = static_cast<const uint8_t *>(buf);

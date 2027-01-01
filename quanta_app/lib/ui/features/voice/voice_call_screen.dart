@@ -7,12 +7,14 @@ import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../data/services/live_camera.dart';
+import '../../../data/services/live_screen.dart';
 import '../../../data/services/llama_client.dart';
 import '../../../data/services/loop_guard.dart';
 import '../../../data/services/native_engine.dart';
 import '../../../data/services/omni_voice_client.dart';
 import '../../../data/services/speech_input.dart';
 import '../../../data/services/voice_output.dart';
+import '../../../data/services/web_search.dart';
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/attachment.dart';
 import '../../../domain/models/chat_message.dart';
@@ -35,18 +37,22 @@ class VoiceCallScreen extends StatefulWidget {
     this.speech = const SpeechInput(),
     this.voiceOutput = const VoiceOutput(),
     this.liveCamera = const LiveCamera(),
+    this.liveScreen = const LiveScreen(),
     this.omniClient,
     this.autoStartListening = true,
     this.onPickVisionImage,
     this.initialUserTranscript,
     this.initialAssistantCaption,
     this.initialLiveVideoSession,
+    this.initialLiveScreenActive = false,
+    this.showScreenShareButton,
   });
 
   final ChatViewModel viewModel;
   final SpeechInput speech;
   final VoiceOutput voiceOutput;
   final LiveCamera liveCamera;
+  final LiveScreen liveScreen;
   final OmniVoiceClient? omniClient;
   final bool autoStartListening;
 
@@ -60,6 +66,12 @@ class VoiceCallScreen extends StatefulWidget {
 
   /// Optional initial live camera session (for deterministic widget tests).
   final LiveCameraSession? initialLiveVideoSession;
+
+  /// Optional initial live screen share state (for deterministic widget tests).
+  final bool initialLiveScreenActive;
+
+  /// Optional override to show/hide the Android live screen share dock button in tests.
+  final bool? showScreenShareButton;
 
   /// Returns true ONLY when the user explicitly requests a web search by voice
   /// (e.g. "fais une recherche web", "search the web"). Exposed for unit tests.
@@ -89,6 +101,12 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
   bool _pickingVision = false;
   bool _startingLiveVideo = false;
   LiveCameraSession? _liveVideoSession;
+  bool _liveScreenSupported = false;
+  bool _liveScreenActive = false;
+  bool _liveScreenOverlayVisible = false;
+  bool _startingLiveScreen = false;
+  int _lastOverlayPushMs = 0;
+  String _lastOverlaySig = '';
   Uint8List? _preencodedLiveFrameBytes;
   int _preencodedLiveFrameAtMs = 0;
   Future<bool>? _inFlightPreencodeFuture;
@@ -108,10 +126,20 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
 
   final ScrollController _chatScrollController = ScrollController();
   bool _autoFollowChat = true;
-  final List<({String user, String assistant, Uint8List? imageBytes, bool isHd})>
-      _voiceSessionHistory = [];
+  final List<
+    ({
+      String user,
+      String assistant,
+      Uint8List? imageBytes,
+      bool isHd,
+      bool isScreen,
+      List<WebSearchResult> webSources,
+    })
+  > _voiceSessionHistory = [];
   Uint8List? _lastTurnImageBytes;
   bool _lastTurnImageIsHd = false;
+  bool _lastTurnImageIsScreen = false;
+  List<WebSearchResult> _lastTurnWebSources = const [];
 
   int _speechSeq = 0;
   int? _activeSpeechId;
@@ -157,6 +185,12 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
       _hasOmniBridge ||
       widget.viewModel.supportsVision == true ||
       widget.viewModel.visionStatus == VisionAvailability.availableOff;
+
+  bool get _showLiveScreenButton =>
+      _supportsLiveVision &&
+      (widget.showScreenShareButton ?? _liveScreenSupported);
+
+  bool get _hasLiveVisualStream => _liveVideoSession != null || _liveScreenActive;
 
   String get _voiceLocale => _voiceLanguage.speechLocaleTag;
   String get _voiceLangCode => _isoBadgeFor(_voiceLanguage);
@@ -224,6 +258,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
       _voiceLanguage = lang;
       _statusHint = null;
     });
+    _syncScreenShareOverlay(force: true);
     // Persist language change to global app settings so Tarkh Voice and Chat stay coherent.
     if (widget.viewModel.settings.language != lang) {
       widget.viewModel.updateSettings(
@@ -873,6 +908,8 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     _lastAssistantCaption = widget.initialAssistantCaption?.trim() ?? '';
     _displayAssistantText = _lastAssistantCaption;
     _liveVideoSession = widget.initialLiveVideoSession;
+    _liveScreenActive = widget.initialLiveScreenActive;
+    _liveScreenSupported = widget.showScreenShareButton ?? NativeEngine.isAndroid;
     _hydrateSessionHistoryFromChat();
     _wasModelLoading = widget.viewModel.isLoading;
     widget.viewModel.addListener(_onViewModelChanged);
@@ -881,6 +918,30 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
       if (!mounted) return;
       setState(() => _elapsedSec += 1);
     });
+
+    if (NativeEngine.isAndroid ||
+        widget.showScreenShareButton == true ||
+        widget.initialLiveScreenActive) {
+      widget.liveScreen.listen(
+        onSceneChange: _onLiveScreenSceneChange,
+        onSceneStabilized: _onLiveScreenSceneStabilized,
+        onStopped: _onLiveScreenStopped,
+        onOverlayReturnToApp: _onOverlayReturnToApp,
+        onOverlayMicOrInterrupt: _onOverlayMicOrInterrupt,
+      );
+      if (NativeEngine.isAndroid && widget.showScreenShareButton == null) {
+        unawaited(
+          widget.liveScreen.isSupported().then((ok) {
+            if (mounted && !_disposed && ok != _liveScreenSupported) {
+              setState(() => _liveScreenSupported = ok);
+            }
+          }),
+        );
+      }
+      if (_liveScreenActive) {
+        _syncScreenShareOverlay(force: true);
+      }
+    }
 
     if (NativeEngine.isMobile) {
       widget.speech.listen(
@@ -957,6 +1018,16 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     if (_ownsOmniClient) {
       _omniClient.close();
     }
+    if (NativeEngine.isAndroid ||
+        widget.showScreenShareButton == true ||
+        _liveScreenActive) {
+      widget.liveScreen.listen();
+      if (_liveScreenActive || NativeEngine.isAndroid) {
+        unawaited(
+          widget.liveScreen.stop(reason: 'dispose').catchError((Object _) {}),
+        );
+      }
+    }
     if (NativeEngine.isMobile) {
       // Only clear channel handlers if VoiceCallScreen still owns them;
       // ChatScreen re-subscribes immediately upon pop() before dispose() fires!
@@ -968,7 +1039,14 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
       unawaited(widget.speech.setNeuralSttKeepWarm(false).catchError((Object _) {}));
       unawaited(widget.voiceOutput.releaseSessions().catchError((Object _) {}));
       unawaited(widget.viewModel.resetDuplexSession().catchError((Object _) {}));
-      unawaited(widget.viewModel.unloadVisionCache().catchError((Object _) {}));
+      // Keep ViT embedding cache hot when the active conversation still holds images
+      // so leaving & re-entering Live Voice keeps 0 ms [CACHE HIT] instead of re-encoding!
+      final hasChatImages = widget.viewModel.messages.any(
+        (m) => m.attachments.any((a) => a.isImage),
+      );
+      if (!hasChatImages) {
+        unawaited(widget.viewModel.unloadVisionCache().catchError((Object _) {}));
+      }
     }
     super.dispose();
   }
@@ -1002,9 +1080,9 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     if (level >= 0.22) {
       _lastVoiceActivityMs = DateTime.now().millisecondsSinceEpoch;
       // Speech-onset single-frame speculative pre-encode: while the user is actively speaking
-      // (all 8 CPU cores idle before Whisper runs), encode ONE 336px JPEG (~12 KB, 24 tok) into
-      // quanta_core's 4-slot LRU Vision Cache -> 0.0 ms perceived ViT latency on turn commit!
-      if (_liveVideoSession != null &&
+      // (all 8 CPU cores idle before Whisper runs), encode ONE frame into
+      // quanta_core's LRU Vision Cache -> 0.0 ms perceived ViT latency on turn commit!
+      if (_hasLiveVisualStream &&
           _stagedVisionImage == null &&
           !_hasOmniBridge &&
           !_preencodingLiveFrame &&
@@ -1016,6 +1094,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
       }
     }
     setState(() => _audioLevel = level);
+    _syncScreenShareOverlay();
   }
 
   void _onSttPackProgress(double progress, String status, bool installed) {
@@ -1057,6 +1136,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
           _liveUserTranscript = '';
         }
       });
+      _syncScreenShareOverlay();
       // If TTS finished its last utterance while soft-ducked (e.g. cough/echo check),
       // transition out of speaking and re-arm hands-free listening cleanly!
       if (!event.ducked &&
@@ -1071,6 +1151,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
           _audioLevel = 0.0;
           _phase = _muted ? VoiceCallPhase.muted : VoiceCallPhase.idle;
         });
+        _syncScreenShareOverlay(force: true);
         if (!_muted &&
             _consecutiveEmptyOrError < 3 &&
             (widget.viewModel.canSend || _hasOmniBridge) &&
@@ -1109,6 +1190,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
       if (incoming.isNotEmpty) {
         _scrollChatToBottom();
       }
+      _syncScreenShareOverlay();
       return;
     }
     if (event.type == 'bargeIn') {
@@ -1136,9 +1218,11 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
           _audioLevel = 0.58;
         }
       });
+      _syncScreenShareOverlay(force: true);
     } else if (event.type == 'pulse' || event.type == 'level') {
       if (_phase == VoiceCallPhase.speaking && !_audioMutedForTurn && !_softDucked) {
         setState(() => _audioLevel = event.level.clamp(0.18, 1.0));
+        _syncScreenShareOverlay();
       }
     } else if (event.type == 'done') {
       if (event.cancelled || _audioMutedForTurn) return;
@@ -1152,6 +1236,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
           _audioLevel = 0.0;
           _phase = _muted ? VoiceCallPhase.muted : VoiceCallPhase.idle;
         });
+        _syncScreenShareOverlay(force: true);
         if (!_muted &&
             !_modalSheetOpen &&
             _consecutiveEmptyOrError < 3 &&
@@ -1183,6 +1268,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
         _statusHint = null;
       });
       _scrollChatToBottom();
+      _syncScreenShareOverlay();
       if (!update.finished) {
         // Speech-triggered compressed capture: NEVER run heavy background ViT pre-encode
         // while the user is speaking (competes with Whisper and captures stale frames before
@@ -1191,7 +1277,10 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
         // or the user explicitly speaks a web-search command ("fais une recherche web", etc.).
         final wantsLiveWeb = _voiceWebSearch ||
             _looksLikeWebSearchRequest(words);
+        final deferForScreenRead = _hasLiveVisualStream &&
+            ChatViewModel.needsVisualWebQueryExtraction(words);
         if (wantsLiveWeb &&
+            !deferForScreenRead &&
             !_hasOmniBridge &&
             !_liveWebPrefetching &&
             !widget.viewModel.isGenerating &&
@@ -1226,19 +1315,42 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
 
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     // Layer-2 Voice Anti-Loop: discard speaker self-echo right after TTS playback
+    // and automatically re-arm hands-free listening so the mic NEVER stalls in idle!
     if (captured.isNotEmpty &&
         _lastAssistantCaption.isNotEmpty &&
         (nowMs - _lastTtsFinishedAtMs) < 5500 &&
         LoopGuard.isLikelySpeakerEcho(captured, _lastAssistantCaption)) {
       _consecutiveEmptyOrError += 1;
+      final echoEpoch = _turnEpoch;
+      final shouldResume = !_muted &&
+          !_modalSheetOpen &&
+          _consecutiveEmptyOrError < 3 &&
+          (widget.viewModel.canSend || _hasOmniBridge) &&
+          NativeEngine.isMobile;
       setState(() {
         _liveUserTranscript = '';
         _phase = _muted ? VoiceCallPhase.muted : VoiceCallPhase.idle;
-        _statusHint = context.tr(
-          'Echo ignored. Tap the robot to speak.',
-          'Écho ignoré. Appuyez sur le robot pour parler.',
-        );
+        _statusHint = shouldResume
+            ? null
+            : context.tr(
+                'Echo ignored. Tap the robot to speak.',
+                'Écho ignoré. Appuyez sur le robot pour parler.',
+              );
       });
+      _syncScreenShareOverlay(force: true);
+      if (shouldResume) {
+        Future<void>.delayed(const Duration(milliseconds: 220), () {
+          if (mounted &&
+              !_disposed &&
+              !_modalSheetOpen &&
+              echoEpoch == _turnEpoch &&
+              !_muted &&
+              _phase == VoiceCallPhase.idle &&
+              !widget.viewModel.isGenerating) {
+            unawaited(_startListening());
+          }
+        });
+      }
       return;
     }
 
@@ -1291,6 +1403,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
       _phase = VoiceCallPhase.listening;
       _audioLevel = 0.16;
     });
+    _syncScreenShareOverlay(force: true);
     try {
       await widget.speech.start(
         id,
@@ -1418,21 +1531,33 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     final msgs = widget.viewModel.messages;
     if (msgs.isEmpty) return;
     final pairs =
-        <({String user, String assistant, Uint8List? imageBytes, bool isHd})>[];
+        <
+          ({
+            String user,
+            String assistant,
+            Uint8List? imageBytes,
+            bool isHd,
+            bool isScreen,
+            List<WebSearchResult> webSources,
+          })
+        >[];
     String? pendingUser;
     Uint8List? pendingImg;
     bool pendingHd = false;
+    bool pendingScreen = false;
     for (final m in msgs) {
       if (m.isError) continue;
       if (m.role == ChatRole.user) {
         pendingUser = m.text.trim();
         pendingImg = null;
         pendingHd = false;
+        pendingScreen = false;
         for (final att in m.attachments) {
           if (att.isImage && att.bytes != null && att.bytes!.isNotEmpty) {
             pendingImg = att.bytes;
             pendingHd = att.visionDetail == VoiceVisionPolicy.hdDetail ||
                 !att.fastVision;
+            pendingScreen = att.name.startsWith('screen_');
             break;
           }
         }
@@ -1442,17 +1567,20 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
           language: _voiceLanguage,
           userPrompt: pendingUser,
         );
-        if (formatted.isNotEmpty || pendingImg != null) {
+        if (formatted.isNotEmpty || pendingImg != null || m.webSources.isNotEmpty) {
           pairs.add((
             user: pendingUser,
             assistant: formatted,
             imageBytes: pendingImg,
             isHd: pendingHd,
+            isScreen: pendingScreen,
+            webSources: m.webSources,
           ));
         }
         pendingUser = null;
         pendingImg = null;
         pendingHd = false;
+        pendingScreen = false;
       }
     }
     if (pairs.isEmpty) return;
@@ -1505,6 +1633,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
   Widget _buildVoiceMediaThumbnail(
     Uint8List bytes, {
     required bool isHd,
+    bool isScreen = false,
     required bool isDark,
     required Color hairline,
   }) {
@@ -1546,15 +1675,19 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        isHd
-                            ? Icons.hd_outlined
-                            : Icons.photo_camera_outlined,
+                        isScreen
+                            ? Icons.screen_share_outlined
+                            : isHd
+                                ? Icons.hd_outlined
+                                : Icons.photo_camera_outlined,
                         size: 11,
                         color: Colors.white,
                       ),
                       const SizedBox(width: 3),
                       Text(
-                        isHd ? 'HD' : 'LIVE',
+                        isScreen
+                            ? (isHd ? 'SCREEN HD' : 'SCREEN')
+                            : (isHd ? 'HD' : 'LIVE'),
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 9.5,
@@ -1573,25 +1706,148 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     );
   }
 
+  void _openVoiceSourceUrl(String url, {String? title}) {
+    final clean = url.trim();
+    if (!clean.startsWith('http://') && !clean.startsWith('https://')) return;
+    HapticFeedback.selectionClick();
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    unawaited(
+      widget.viewModel
+          .openInAppBrowser(clean, title: title, dark: isDark)
+          .then((opened) {
+            if (!opened && mounted) {
+              Clipboard.setData(ClipboardData(text: clean));
+              setState(() {
+                _statusHint = context.tr(
+                  'Source URL copied',
+                  'URL de la source copiée',
+                );
+              });
+            }
+          }),
+    );
+  }
+
+  Widget _buildVoiceWebSourcesRow(
+    List<WebSearchResult> sources, {
+    required bool isDark,
+    required ColorScheme cs,
+    required QuantaColors qc,
+    bool onGlass = false,
+  }) {
+    if (sources.isEmpty) return const SizedBox.shrink();
+    final accent = onGlass
+        ? const Color(0xFF6EE7B7)
+        : (isDark ? const Color(0xFF6EE7B7) : const Color(0xFF047857));
+    return SingleChildScrollView(
+      key: const Key('voice_web_sources_row'),
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Row(
+        children: [
+          for (var i = 0; i < sources.length; i++) ...[
+            if (i > 0) const SizedBox(width: 6),
+            Material(
+              color: onGlass
+                  ? Colors.white.withValues(alpha: 0.14)
+                  : qc.surfaceElevated,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(99),
+                side: BorderSide(
+                  color: onGlass
+                      ? Colors.white.withValues(alpha: 0.24)
+                      : qc.border,
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: Key('voice_web_source_chip_$i'),
+                onTap: () => _openVoiceSourceUrl(
+                  sources[i].url,
+                  title: sources[i].title,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 5,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: onGlass ? 0.22 : 0.14),
+                          borderRadius: BorderRadius.circular(5),
+                        ),
+                        child: Text(
+                          '${i + 1}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: accent,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 160),
+                        child: Text(
+                          sources[i].domain,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: onGlass ? Colors.white : cs.onSurface,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.north_east_rounded,
+                        size: 12,
+                        color: onGlass
+                            ? Colors.white.withValues(alpha: 0.78)
+                            : qc.mutedText,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Future<void> _dispatchSpokenTurn(String text) async {
     if (!mounted) return;
     final turnEpoch = ++_turnEpoch;
     HapticFeedback.lightImpact();
-    // Archive completed previous exchange (including any attached photo/camera frame)
+    // Archive completed previous exchange (including any attached photo/camera/screen frame & web sources)
     final prevUser = _lastTurnUser.trim();
     final prevAssistant = _displayAssistantText.trim();
-    if (prevAssistant.isNotEmpty && (prevUser.isNotEmpty || _lastTurnImageBytes != null)) {
+    if (prevAssistant.isNotEmpty &&
+        (prevUser.isNotEmpty || _lastTurnImageBytes != null)) {
       _voiceSessionHistory.add((
         user: prevUser,
         assistant: prevAssistant,
         imageBytes: _lastTurnImageBytes,
         isHd: _lastTurnImageIsHd,
+        isScreen: _lastTurnImageIsScreen,
+        webSources: _lastTurnWebSources,
       ));
       if (_voiceSessionHistory.length > 20) {
         _voiceSessionHistory.removeAt(0);
       }
     }
     final stagedBeforeTurn = _stagedVisionImage;
+    final useWebSearch = _voiceWebSearch || _looksLikeWebSearchRequest(text);
     _trackedAssistantMsgId = null;
     _spokenCharOffset = 0;
     _pendingUtterances = 0;
@@ -1607,12 +1863,16 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
       _lastTurnImageIsHd = stagedBeforeTurn != null &&
           (stagedBeforeTurn.visionDetail == VoiceVisionPolicy.hdDetail ||
               !stagedBeforeTurn.fastVision);
+      _lastTurnImageIsScreen = stagedBeforeTurn != null &&
+          stagedBeforeTurn.name.startsWith('screen_');
+      _lastTurnWebSources = const [];
       _liveUserTranscript = '';
       _lastAssistantCaption = '';
       _displayAssistantText = '';
       _statusHint = null;
     });
     _scrollChatToBottom(force: true);
+    _syncScreenShareOverlay(force: true);
     // Arm word-verified stop monitor while thinking so explicit spoken stop words
     // ("stop", "arrête", "annule", "cancel") work without ever cutting on room noise.
     if (NativeEngine.isMobile && !_muted && !_modalSheetOpen) {
@@ -1620,32 +1880,51 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     }
 
     // Speech-Triggered Single-Frame Capture with Smart Context Gating & Adaptive Auto-HD:
-    // - Captures a fresh frame on Turn 1, explicit visual cues ("look", "what's this"),
-    //   HD detail requests ("read", "zoom", "what model"), or genuine scene changes.
-    // - On pure conversational corrections & follow-ups ("No, it's a graphic card", "Why?")
-    //   when the user is still discussing the current image, keeps the existing frame in KV
-    //   cache instead of overwriting focus with shaky desk/keyboard frames!
-    if (_liveVideoSession != null &&
+    // - In Live Screen Share, always inspects the latest screen frame unless the user is making
+    //   a pure verbal correction/follow-up ("Non, c'est un triangle", "Pourquoi ?"), so thin
+    //   S-Pen strokes or document scrolls are never missed.
+    // - In Live Screen Share + Web Search ("Fais une recherche web sur le bug à l'écran"),
+    //   automatically upgrades to HD Screen (1024px high) so stack traces/error codes read crisply!
+    if (_hasLiveVisualStream &&
         _stagedVisionImage == null &&
         !_isPureSmallTalkGreeting(text)) {
-      final shouldCaptureFrame = VoiceVisionPolicy.shouldCaptureFreshLiveFrame(
-        text,
-        hasVisualContext: _hasLiveVisualContext,
-        sceneChanged: _liveSceneChangedSinceLastVisualTurn,
-      );
+      final isScreenCapture = _liveScreenActive;
+      final shouldCaptureFrame = isScreenCapture
+          ? (!_hasLiveVisualContext ||
+              useWebSearch ||
+              !VoiceVisionPolicy.isPureCorrectionOrFollowUp(text))
+          : VoiceVisionPolicy.shouldCaptureFreshLiveFrame(
+              text,
+              hasVisualContext: _hasLiveVisualContext,
+              sceneChanged: _liveSceneChangedSinceLastVisualTurn,
+            );
       final nowMs = DateTime.now().millisecondsSinceEpoch;
       final cachedBytes = _preencodedLiveFrameBytes;
       final cachedAgeMs = nowMs - _preencodedLiveFrameAtMs;
       _preencodedLiveFrameBytes = null;
       _preencodedLiveFrameAtMs = 0;
       if (shouldCaptureFrame) {
-        final visionProfile = VoiceVisionPolicy.profileForPrompt(text);
+        final visionProfile = isScreenCapture
+            ? (useWebSearch
+                  ? (
+                      maxDim: VoiceVisionPolicy.screenHdMaxDim,
+                      quality: VoiceVisionPolicy.screenHdQuality,
+                      detail: VoiceVisionPolicy.screenHdDetail,
+                      isHd: true,
+                    )
+                  : VoiceVisionPolicy.screenProfileForPrompt(text))
+            : VoiceVisionPolicy.profileForPrompt(text);
         if (visionProfile.isHd && mounted) {
           setState(() {
-            _statusHint = context.tr(
-              'HD Vision · Reading fine details',
-              'Vision HD · Lecture fine',
-            );
+            _statusHint = isScreenCapture
+                ? context.tr(
+                    'HD Screen · Reading document',
+                    'Écran HD · Lecture du document',
+                  )
+                : context.tr(
+                    'HD Vision · Reading fine details',
+                    'Vision HD · Lecture fine',
+                  );
           });
         }
         Uint8List? preencodedReuse;
@@ -1672,17 +1951,24 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
           }
         }
         final Uint8List? liveJpeg = preencodedReuse ??
-            await widget.liveCamera.captureFrame(
-              maxDim: visionProfile.maxDim,
-              quality: visionProfile.quality,
-            );
+            (isScreenCapture
+                ? await widget.liveScreen.captureFrame(
+                    maxDim: visionProfile.maxDim,
+                    quality: visionProfile.quality,
+                  )
+                : await widget.liveCamera.captureFrame(
+                    maxDim: visionProfile.maxDim,
+                    quality: visionProfile.quality,
+                  ));
         if (!mounted || _disposed || turnEpoch != _turnEpoch) return;
         if (liveJpeg != null && liveJpeg.isNotEmpty) {
           try {
+            final ts = DateTime.now().millisecondsSinceEpoch;
+            final frameName = isScreenCapture
+                ? (visionProfile.isHd ? 'screen_hd_$ts.jpg' : 'screen_$ts.jpg')
+                : (visionProfile.isHd ? 'live_hd_$ts.jpg' : 'live_$ts.jpg');
             final frameAtt = QuantaAttachment.fromImageBytes(
-              name: visionProfile.isHd
-                  ? 'live_hd_${DateTime.now().millisecondsSinceEpoch}.jpg'
-                  : 'live_${DateTime.now().millisecondsSinceEpoch}.jpg',
+              name: frameName,
               mime: 'image/jpeg',
               bytes: liveJpeg,
               fastVision: !visionProfile.isHd,
@@ -1696,6 +1982,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
               setState(() {
                 _lastTurnImageBytes = liveJpeg;
                 _lastTurnImageIsHd = visionProfile.isHd;
+                _lastTurnImageIsScreen = isScreenCapture;
               });
             }
           } catch (_) {}
@@ -1824,7 +2111,6 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     }
 
     final isDocMode = _looksLikeFileOrDocRequest(text);
-    final useWebSearch = _voiceWebSearch || _looksLikeWebSearchRequest(text);
     _currentTurnIsDocMode = isDocMode;
     _lastTurnSavedRichContent = false;
 
@@ -1862,6 +2148,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
       enforceResponseLanguageOverride: false,
       webSearchOverride: useWebSearch,
       allowDeepResearch: false,
+      compactVoiceWeb: !isDocMode,
       extraSystemPrompt: voicePrompt,
       repeatPenaltyOverride: 1.12,
     );
@@ -1888,9 +2175,12 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     final finishedLoading = _wasModelLoading && !loadingNow;
     _wasModelLoading = loadingNow;
 
-    // Keep Live Vision cleanly synced if the user switched to a text-only model
+    // Keep Live Vision & Screen Share cleanly synced if the user switched to a text-only model
     if (_liveVideoSession != null && !_supportsLiveVision) {
       unawaited(_stopLiveVideo());
+    }
+    if (_liveScreenActive && !_supportsLiveVision) {
+      unawaited(_stopLiveScreen(reason: 'no_vision'));
     }
     if (loadingNow) {
       if (_waitingForTurn && !vm.isGenerating) {
@@ -2001,15 +2291,26 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     );
     final effectiveDisplay =
         displayText.isNotEmpty ? displayText : spokenSource;
+    final incomingSources = lastAssistant.webSources;
+    final sourcesChanged = incomingSources.length != _lastTurnWebSources.length ||
+        (incomingSources.isNotEmpty &&
+            _lastTurnWebSources.isNotEmpty &&
+            incomingSources.first.url != _lastTurnWebSources.first.url);
     if (spokenSource != _lastAssistantCaption ||
         effectiveDisplay != _displayAssistantText ||
-        hasRichContent != _lastTurnSavedRichContent) {
+        hasRichContent != _lastTurnSavedRichContent ||
+        sourcesChanged ||
+        vm.isSearchingWeb) {
       setState(() {
         _lastAssistantCaption = spokenSource;
         _displayAssistantText = effectiveDisplay;
         _lastTurnSavedRichContent = hasRichContent;
+        if (sourcesChanged) {
+          _lastTurnWebSources = incomingSources;
+        }
       });
       _scrollChatToBottom();
+      _syncScreenShareOverlay(force: sourcesChanged || vm.isSearchingWeb);
     }
 
     if (!_audioMutedForTurn) {
@@ -2024,6 +2325,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
           _phase = _muted ? VoiceCallPhase.muted : VoiceCallPhase.idle;
           _audioLevel = 0.0;
         });
+        _syncScreenShareOverlay(force: true);
         if (!_muted &&
             _consecutiveEmptyOrError < 3 &&
             (widget.viewModel.canSend || _hasOmniBridge) &&
@@ -2073,6 +2375,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
           _audioLevel = 0.54;
         }
       });
+      _syncScreenShareOverlay(force: true);
     }
     unawaited(
       widget.voiceOutput
@@ -2123,6 +2426,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
         .replaceAll(RegExp(r'<think>[\s\S]*?</think>', caseSensitive: false), ' ')
         .replaceAll(RegExp(r'```[\s\S]*?```'), ' ')
         .replaceAllMapped(RegExp(r'`([^`]*)`'), (m) => m[1] ?? '')
+        .replaceAll(RegExp(r'\s*\[\d{1,2}\]'), '')
         .replaceAll(RegExp(r'[*_#~>|]+'), ' ');
     final isCjkLang = language == AppLanguage.zh ||
         language == AppLanguage.zhHant ||
@@ -2213,12 +2517,17 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     r'\bfais[\s-]*(moi\s+)?(une\s+)?recherche\s+(web|sur\s+(le\s+web|internet|google)|en\s+ligne)\b|'
     r'\blances?\s+(une\s+)?recherche\s+(web|sur\s+(le\s+web|internet|google)|en\s+ligne)\b|'
     r'\brecherche(r)?\s+(web|sur\s+(le\s+web|internet|google)|en\s+ligne)\b|'
-    r'\bcherche(r)?\s+sur\s+(le\s+web|internet|google)\b|'
-    r'\bregarde(r)?\s+sur\s+(le\s+web|internet|google)\b|'
-    r'\b(do|run|make|perform)\s+a\s+web\s+search\b|'
-    r'\bsearch\s+(the\s+)?(web|internet|online|google)\b|'
-    r'\bweb\s+search\b|'
-    r'\blook\s+(it\s+|that\s+|this\s+)?up\s+(online|on\s+the\s+web|on\s+google)\b|'
+    r'\bcherche(r)?[\s-]*(moi\s+)?(sur\s+(le\s+web|internet|google)|en\s+ligne)\b|'
+    r'\bregarde(r)?\s+(sur\s+(le\s+web|internet|google)|en\s+ligne)\b|'
+    r'\bv[eé]rifie(r)?\s+(sur\s+(le\s+web|internet|google)|en\s+ligne)\b|'
+    r'\btrouve(r)?[\s-]*(moi\s+)?(sur\s+(le\s+web|internet|google)|en\s+ligne)\b|'
+    r'\b(do|run|make|perform)\s+(me\s+)?a\s+(web|internet|online)\s+(search|research)\b|'
+    r'\b(do|run|make|perform)\s+(me\s+)?a\s+(search|research)\s+(web|online|on\s+the\s+web|on\s+the\s+internet|on\s+google)\b|'
+    r'\b(search|research)\s+(the\s+|on\s+the\s+|on\s+)?(web|internet|online|google)\b|'
+    r'\b(web|internet|online)\s+(search|research)\b|'
+    r'\bresearch\s+web\b|'
+    r'\blook\s+(it\s+|that\s+|this\s+)?up\s+(online|on\s+the\s+web|on\s+the\s+internet|on\s+google)\b|'
+    r'\b(check|find)\s+(it\s+|that\s+|this\s+)?(online|on\s+the\s+web|on\s+the\s+internet|on\s+google)\b|'
     r'\bgoogle\s+(this|that|it|for)\b|'
     r'\bbusca(r)?\s+en\s+(internet|la\s+web|google)\b|'
     r'\bsuche?\s+im\s+(internet|web)\b|'
@@ -2399,17 +2708,20 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
           ? 'Tu es Tarkh, un assistant serviable. Écris d’abord UNE phrase courte en français confirmant que tu as créé le document dans le chat, puis à la ligne suivante donne le fichier ou code complet.'
           : 'You are Tarkh, a helpful assistant. First write ONE brief sentence confirming you created the requested file or document in the chat session, then on a new line output the complete file, code block, or document.';
     }
+    // Keep position-0 system prompt 100% invariant across Voice / Camera / Screen Share
+    // toggles so switching screen share ON or OFF mid-conversation NEVER invalidates the
+    // multi-turn KV prefix cache!
     final replyLen = widget.viewModel.settings.replyLength;
     return switch (replyLen) {
       ReplyLength.short => _voiceLanguage == AppLanguage.fr
-          ? 'Tu es Tarkh, un assistant serviable. Réponds brièvement en 1 à 2 phrases naturelles en français. Reste concentré sur le sujet et l’image en cours ; si l’utilisateur te corrige, accepte sa correction et reste sur le sujet.'
-          : 'You are Tarkh, a helpful assistant. Give brief 1 to 2 sentence answers. Stay focused on the current topic and image; if the user corrects you, accept the correction and stay on topic.',
+          ? 'Tu es Tarkh, un assistant serviable. Réponds brièvement en 1 à 2 phrases naturelles en français. Reste concentré sur le sujet et la dernière image ou capture d’écran (ignore la barre d’état et les icônes d’outils sauf si demandé) ; si l’utilisateur te corrige, accepte sa correction et reste sur le sujet.'
+          : 'You are Tarkh, a helpful assistant. Give brief 1 to 2 sentence answers. Stay focused on the current topic and latest image or screen capture (ignore status bars and app toolbars unless asked); if the user corrects you, accept the correction and stay on topic.',
       ReplyLength.balanced => _voiceLanguage == AppLanguage.fr
-          ? 'Tu es Tarkh, un assistant serviable. Réponds naturellement et clairement en français. Reste concentré sur le sujet et l’image en cours ; si l’utilisateur te corrige, accepte sa correction et reste sur le sujet.'
-          : 'You are Tarkh, a helpful assistant. Answer naturally and clearly. Stay focused on the current topic and image; if the user corrects you, accept the correction and stay on topic.',
+          ? 'Tu es Tarkh, un assistant serviable. Réponds naturellement et clairement en français. Reste concentré sur le sujet et la dernière image ou capture d’écran (ignore la barre d’état et les icônes d’outils sauf si demandé) ; si l’utilisateur te corrige, accepte sa correction et reste sur le sujet.'
+          : 'You are Tarkh, a helpful assistant. Answer naturally and clearly. Stay focused on the current topic and latest image or screen capture (ignore status bars and app toolbars unless asked); if the user corrects you, accept the correction and stay on topic.',
       ReplyLength.detailed => _voiceLanguage == AppLanguage.fr
-          ? 'Tu es Tarkh, un assistant serviable. Donne des réponses claires et détaillées en français. Reste concentré sur le sujet et l’image en cours ; si l’utilisateur te corrige, accepte sa correction et reste sur le sujet.'
-          : 'You are Tarkh, a helpful assistant. Give clear, thorough answers. Stay focused on the current topic and image; if the user corrects you, accept the correction and stay on topic.',
+          ? 'Tu es Tarkh, un assistant serviable. Donne des réponses claires et détaillées en français. Reste concentré sur le sujet et la dernière image ou capture d’écran (ignore la barre d’état et les icônes d’outils sauf si demandé) ; si l’utilisateur te corrige, accepte sa correction et reste sur le sujet.'
+          : 'You are Tarkh, a helpful assistant. Give clear, thorough answers. Stay focused on the current topic and latest image or screen capture (ignore status bars and app toolbars unless asked); if the user corrects you, accept the correction and stay on topic.',
     };
   }
 
@@ -2478,10 +2790,339 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     }
   }
 
-  /// Captures ONE compressed 448px JPEG (~24 visual tokens) at speech onset while the
-  /// user is speaking and CPU is idle, pre-encoding it into quanta_core's 12-slot LRU Vision
-  /// Cache AND (on Turn 1 or after a genuine scene change) prewarming the preemptible
-  /// `open_media_prefix` ChatML KV cache so spoken-turn TTFT drops to ~270-350 ms!
+  void _onLiveScreenSceneStabilized(double delta) {
+    if (delta >= 0.03 && _liveScreenActive) {
+      _liveSceneChangedSinceLastVisualTurn = true;
+    }
+  }
+
+  void _onLiveScreenSceneChange(double delta) {
+    if (delta >= 0.035 && _liveScreenActive) {
+      _liveSceneChangedSinceLastVisualTurn = true;
+    }
+  }
+
+  void _onLiveScreenStopped(String reason) {
+    if (!mounted || _disposed) return;
+    final wasActive = _liveScreenActive;
+    _preencodedLiveFrameBytes = null;
+    _preencodedLiveFrameAtMs = 0;
+    _inFlightPreencodeFuture = null;
+    _inFlightPreencodeBytes = null;
+    _inFlightPreencodeAtMs = 0;
+    _hasLiveVisualContext = false;
+    _liveSceneChangedSinceLastVisualTurn = false;
+    _preencodeTriggeredForSpeechId = -1;
+    if (!wasActive) return;
+    setState(() {
+      _liveScreenActive = false;
+      _liveScreenOverlayVisible = false;
+      _statusHint = context.tr(
+        'Screen share ended · Live voice continues',
+        'Partage d’écran arrêté · Voix en direct active',
+      );
+    });
+    _scrollChatToBottom(force: true);
+  }
+
+  void _onOverlayReturnToApp() {
+    if (!mounted || _disposed) return;
+    _scrollChatToBottom(force: true);
+  }
+
+  void _onOverlayMicOrInterrupt() {
+    if (!mounted || _disposed) return;
+    if (_phase == VoiceCallPhase.thinking || _phase == VoiceCallPhase.speaking) {
+      _interruptAndListen();
+    } else {
+      _toggleMute();
+    }
+  }
+
+  void _syncScreenShareOverlay({bool force = false}) {
+    if (!_liveScreenActive || _disposed) return;
+    final phaseStr = (_softDucked ? VoiceCallPhase.listening : _phase).name;
+    final subtitle = _displayAssistantText.trim();
+    final userTx = _liveUserTranscript.trim();
+    final lang = _voiceLanguage.code.toLowerCase();
+    final searchStatus = widget.viewModel.isSearchingWeb
+        ? (widget.viewModel.webSearchStatus?.trim().isNotEmpty == true
+              ? widget.viewModel.webSearchStatus!.trim()
+              : (_voiceLanguage == AppLanguage.fr
+                    ? 'Tarkh · Recherche web…'
+                    : 'Tarkh · Searching web…'))
+        : null;
+    final overlaySources = <Map<String, String>>[
+      for (var i = 0; i < _lastTurnWebSources.length && i < 4; i++)
+        {
+          'index': '${i + 1}',
+          'domain': _lastTurnWebSources[i].domain,
+          'title': _lastTurnWebSources[i].title,
+          'url': _lastTurnWebSources[i].url,
+        },
+    ];
+    final srcSig = overlaySources.map((s) => s['url']).join(',');
+    final sig = '$phaseStr|$_muted|$lang|$subtitle|$userTx|${searchStatus ?? ''}|$srcSig';
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (!force && sig == _lastOverlaySig && (nowMs - _lastOverlayPushMs) < 65) {
+      return;
+    }
+    _lastOverlaySig = sig;
+    _lastOverlayPushMs = nowMs;
+    unawaited(
+      widget.liveScreen.updateOverlay(
+        phase: phaseStr,
+        subtitle: subtitle,
+        userTranscript: userTx,
+        muted: _muted,
+        audioLevel: _audioLevel,
+        language: lang,
+        searchStatus: searchStatus,
+        sources: overlaySources,
+      ),
+    );
+  }
+
+  Future<String?> _showOverlayPermissionSheet() {
+    return _withPausedMicForSheet(
+      () => showQuantaModalSheet<String>(
+        context: context,
+        builder: (sheetCtx) {
+          final theme = Theme.of(sheetCtx);
+          final cs = theme.colorScheme;
+          final qc = theme.extension<QuantaColors>()!;
+          return SafeArea(
+            top: false,
+            child: Padding(
+              key: const Key('voice_screen_overlay_sheet'),
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  QuantaSheetHeader(
+                    title: context.tr(
+                      'Floating Tarkh overlay',
+                      'Surcouche flottante Tarkh',
+                    ),
+                    subtitle: context.tr(
+                      'Keep the mini Tarkh robot, quick controls and live subtitles visible while sharing another app.',
+                      'Affiche le mini robot Tarkh, 2 raccourcis et les sous-titres en direct au-dessus de vos autres apps.',
+                    ),
+                    closeTooltip: context.tr('Close', 'Fermer'),
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: qc.surfaceElevated,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: qc.border),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.picture_in_picture_alt_rounded,
+                          size: 20,
+                          color: cs.onSurface,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            context.tr(
+                              'Takes under 20% of the screen, drags vertically out of the way, and returns to Tarkh in one tap.',
+                              'Occupe moins de 20 % de l’écran, se déplace en hauteur et revient dans Tarkh en un toucher.',
+                            ),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: qc.mutedText,
+                              height: 1.38,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  FilledButton(
+                    key: const Key('voice_screen_allow_overlay_button'),
+                    onPressed: () => Navigator.of(sheetCtx).pop('allow'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: cs.onSurface,
+                      foregroundColor: cs.surface,
+                      padding: const EdgeInsets.symmetric(vertical: 13),
+                    ),
+                    child: Text(
+                      context.tr(
+                        'Allow floating overlay',
+                        'Autoriser la surcouche',
+                      ),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    key: const Key('voice_screen_skip_overlay_button'),
+                    onPressed: () => Navigator.of(sheetCtx).pop('skip'),
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    child: Text(
+                      context.tr(
+                        'Continue without overlay',
+                        'Continuer sans surcouche',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _toggleLiveScreen() async {
+    if (_startingLiveScreen) return;
+    HapticFeedback.selectionClick();
+    if (_liveScreenActive) {
+      await _stopLiveScreen();
+      return;
+    }
+    if (!_supportsLiveVision) {
+      setState(() {
+        _statusHint = context.tr(
+          'This model has no Vision module loaded. Enable Vision on Qwen4 or MiniCPM-o 5.5 first.',
+          'Ce modèle n’a pas de module Vision chargé. Activez Vision sur Qwen4 ou MiniCPM-o 5.5 d’abord.',
+        );
+      });
+      return;
+    }
+    if (_liveVideoSession != null) {
+      await _stopLiveVideo();
+    }
+    _startingLiveScreen = true;
+    try {
+      if (widget.viewModel.visionStatus == VisionAvailability.availableOff) {
+        unawaited(widget.viewModel.toggleVision());
+      }
+      var hasOverlay = await widget.liveScreen.canDrawOverlays();
+      if (!mounted || _disposed) return;
+      if (!hasOverlay) {
+        final choice = await _showOverlayPermissionSheet();
+        if (!mounted || _disposed || choice == null) return;
+        if (choice == 'allow') {
+          hasOverlay = await widget.liveScreen.requestOverlayPermission();
+          if (!mounted || _disposed) return;
+        }
+      }
+
+      // Pause active STT cleanly while Android's system screen-share dialog is displayed.
+      final hadActiveSpeech = _activeSpeechId != null;
+      if (hadActiveSpeech) {
+        _silenceCommitTimer?.cancel();
+        _activeSpeechId = null;
+        if (NativeEngine.isMobile) {
+          unawaited(widget.speech.cancel().catchError((Object _) {}));
+        }
+      }
+
+      final session = await widget.liveScreen.start(
+        minimizeToBackground: true,
+        language: _voiceLanguage.code.toLowerCase(),
+      );
+      if (!mounted || _disposed) {
+        await widget.liveScreen.stop(reason: 'disposed');
+        return;
+      }
+      if (session == null) {
+        setState(() {
+          _statusHint = context.tr(
+            'Unable to start live screen sharing.',
+            'Impossible de démarrer le partage d’écran.',
+          );
+        });
+        return;
+      }
+
+      _preencodedLiveFrameBytes = null;
+      _preencodedLiveFrameAtMs = 0;
+      _inFlightPreencodeFuture = null;
+      _inFlightPreencodeBytes = null;
+      _inFlightPreencodeAtMs = 0;
+      _hasLiveVisualContext = false;
+      _liveSceneChangedSinceLastVisualTurn = true;
+      _preencodeTriggeredForSpeechId = -1;
+      setState(() {
+        _liveScreenActive = true;
+        _liveScreenOverlayVisible = session.overlayVisible || hasOverlay;
+        _statusHint = context.tr(
+          'Screen sharing live · Speak naturally over any app.',
+          'Partage d’écran en direct · Parlez au-dessus de vos apps.',
+        );
+      });
+      _syncScreenShareOverlay(force: true);
+      unawaited(_warmLiveVisionEncoder());
+      if (NativeEngine.isMobile &&
+          !_muted &&
+          _activeSpeechId == null &&
+          !_waitingForTurn &&
+          (widget.viewModel.canSend || _hasOmniBridge)) {
+        unawaited(_startListening());
+      }
+    } on PlatformException catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _statusHint = err.message ??
+            context.tr(
+              'Screen share permission cancelled.',
+              'Partage d’écran annulé.',
+            );
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _statusHint = context.tr(
+          'Unable to start live screen sharing.',
+          'Impossible de démarrer le partage d’écran.',
+        );
+      });
+    } finally {
+      _startingLiveScreen = false;
+    }
+  }
+
+  Future<void> _stopLiveScreen({String reason = 'user'}) async {
+    _preencodedLiveFrameBytes = null;
+    _preencodedLiveFrameAtMs = 0;
+    _inFlightPreencodeFuture = null;
+    _inFlightPreencodeBytes = null;
+    _inFlightPreencodeAtMs = 0;
+    _hasLiveVisualContext = false;
+    _liveSceneChangedSinceLastVisualTurn = false;
+    _preencodeTriggeredForSpeechId = -1;
+    final wasActive = _liveScreenActive;
+    if (wasActive && mounted) {
+      HapticFeedback.selectionClick();
+      setState(() {
+        _liveScreenActive = false;
+        _liveScreenOverlayVisible = false;
+        _statusHint = context.tr(
+          'Screen share off · Live voice continues',
+          'Partage d’écran coupé · Voix en direct active',
+        );
+      });
+      _scrollChatToBottom(force: true);
+    } else {
+      _liveScreenActive = false;
+      _liveScreenOverlayVisible = false;
+    }
+    await widget.liveScreen.stop(reason: reason);
+  }
+
+  /// Captures ONE compressed frame at speech onset while the user is speaking and CPU
+  /// is idle, pre-encoding it into quanta_core's LRU Vision Cache so spoken-turn ViT
+  /// latency drops to 0.0 ms [CACHE HIT] on turn commit!
   Future<void> _speculativelyPreencodeLiveFrame(int speechId) async {
     if (_preencodingLiveFrame || _hasOmniBridge || !NativeEngine.isMobile) {
       return;
@@ -2492,7 +3133,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
       final nowAfterDelay = DateTime.now().millisecondsSinceEpoch;
       if (!mounted ||
           _disposed ||
-          _liveVideoSession == null ||
+          !_hasLiveVisualStream ||
           _activeSpeechId != speechId ||
           _phase != VoiceCallPhase.listening ||
           _waitingForTurn ||
@@ -2500,31 +3141,39 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
           (nowAfterDelay - _lastVoiceActivityMs) > 220) {
         return;
       }
-      final bytes = await widget.liveCamera.captureFrame(
-        maxDim: VoiceVisionPolicy.fastMaxDim,
-        quality: VoiceVisionPolicy.fastQuality,
-      );
+      final isScreen = _liveScreenActive;
+      final bytes = isScreen
+          ? await widget.liveScreen.captureFrame(
+              maxDim: VoiceVisionPolicy.screenMaxDim,
+              quality: VoiceVisionPolicy.screenQuality,
+            )
+          : await widget.liveCamera.captureFrame(
+              maxDim: VoiceVisionPolicy.fastMaxDim,
+              quality: VoiceVisionPolicy.fastQuality,
+            );
       if (bytes == null ||
           bytes.isEmpty ||
           !mounted ||
           _disposed ||
-          _liveVideoSession == null ||
+          !_hasLiveVisualStream ||
           _waitingForTurn ||
           widget.viewModel.isGenerating) {
         return;
       }
-      // Only run lightweight ViT pre-encode (~360 ms, 0 MoE reads) during active speech so
+      // Only run lightweight ViT pre-encode (0 MoE reads) during active speech so
       // we get 0.0 ms Vision [CACHE HIT] at commit without starving Whisper STT or thrashing
       // MoE experts in RAM via concurrent 40-layer LLM prefill!
       _inFlightPreencodeBytes = bytes;
       _inFlightPreencodeAtMs = DateTime.now().millisecondsSinceEpoch;
       final future = widget.viewModel.preencodeVisionBytes(
         bytes,
-        detail: VoiceVisionPolicy.fastDetail,
+        detail: isScreen
+            ? VoiceVisionPolicy.screenDetail
+            : VoiceVisionPolicy.fastDetail,
       );
       _inFlightPreencodeFuture = future;
       final cached = await future;
-      if (cached && mounted && !_disposed && _liveVideoSession != null) {
+      if (cached && mounted && !_disposed && _hasLiveVisualStream) {
         _preencodedLiveFrameBytes = bytes;
         _preencodedLiveFrameAtMs = DateTime.now().millisecondsSinceEpoch;
       }
@@ -2538,28 +3187,33 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     }
   }
 
-  /// One-shot background warm-up when Live Camera opens: loads lazy mmproj weights (~568 MiB)
-  /// and (on empty chats only) prewarms the exact voice system prompt while the user aims.
+  /// One-shot background warm-up when Live Camera or Live Screen Share opens: loads
+  /// lazy mmproj weights (~568 MiB) and (on empty chats only) prewarms the voice prompt.
   Future<void> _warmLiveVisionEncoder() async {
     if (_hasOmniBridge || !NativeEngine.isMobile) return;
     await Future<void>.delayed(const Duration(milliseconds: 350));
     if (!mounted ||
         _disposed ||
-        _liveVideoSession == null ||
+        !_hasLiveVisualStream ||
         _waitingForTurn ||
         widget.viewModel.isGenerating) {
       return;
     }
     try {
-      final bytes = await widget.liveCamera.captureFrame(
-        maxDim: 224,
-        quality: 72,
-      );
+      final bytes = _liveScreenActive
+          ? await widget.liveScreen.captureFrame(
+              maxDim: 224,
+              quality: 72,
+            )
+          : await widget.liveCamera.captureFrame(
+              maxDim: 224,
+              quality: 72,
+            );
       if (bytes == null ||
           bytes.isEmpty ||
           !mounted ||
           _disposed ||
-          _liveVideoSession == null ||
+          !_hasLiveVisualStream ||
           _waitingForTurn ||
           widget.viewModel.isGenerating) {
         return;
@@ -2569,7 +3223,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
         detail: 'ultra_low',
       );
       // Only prewarm the bare system prompt when the conversation is empty; never wipe
-      // an existing multi-turn KV prefix cache when the user toggles Live Camera mid-chat!
+      // an existing multi-turn KV prefix cache when the user toggles Live Vision mid-chat!
       if (mounted &&
           !_disposed &&
           !_waitingForTurn &&
@@ -2633,6 +3287,9 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     if (_liveVideoSession != null) {
       await _stopLiveVideo();
       return;
+    }
+    if (_liveScreenActive) {
+      await _stopLiveScreen(reason: 'camera_switch');
     }
     if (!_hasOmniBridge &&
         widget.viewModel.supportsVision != true &&
@@ -2843,6 +3500,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
               'Son coupé$wordTag',
             );
     });
+    _syncScreenShareOverlay(force: true);
     if (!stillGenerating &&
         !_muted &&
         !_modalSheetOpen &&
@@ -2904,22 +3562,30 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
 
     if (wasEarlyOrThinking && _lastTurnUser.trim().isNotEmpty) {
       final prevPrompt =
-          widget.viewModel.discardLastTurnForAdditiveMerge() ?? _lastTurnUser.trim();
-      final merged = VoiceContinuationHelper.mergeAdditivePrompt(
-        prevPrompt,
-        addition,
-      );
+          widget.viewModel.discardLastTurnForAdditiveMerge(
+            preserveEphemeralLive: !_hasLiveVisualStream,
+          ) ??
+          _lastTurnUser.trim();
+      final isPivot = VoiceContinuationHelper.isCorrectionOrPivot(addition);
+      final nextPrompt = isPivot
+          ? addition
+          : VoiceContinuationHelper.mergeAdditivePrompt(prevPrompt, addition);
       setState(() {
         _lastTurnUser = '';
         _displayAssistantText = '';
         _lastAssistantCaption = '';
         _liveUserTranscript = '';
-        _statusHint = context.tr(
-          'Context added · Updating reply',
-          'Contexte ajouté · Réponse mise à jour',
-        );
+        _statusHint = isPivot
+            ? context.tr(
+                'Interrupted · Answering new question',
+                'Interrompu · Nouvelle question en cours',
+              )
+            : context.tr(
+                'Context added · Updating reply',
+                'Contexte ajouté · Réponse mise à jour',
+              );
       });
-      unawaited(_dispatchSpokenTurn(merged));
+      unawaited(_dispatchSpokenTurn(nextPrompt));
       return;
     }
 
@@ -2969,6 +3635,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
             )
           : null;
     });
+    _syncScreenShareOverlay(force: true);
     if (NativeEngine.isMobile) {
       Future<void>.delayed(const Duration(milliseconds: 25), () {
         if (mounted && !_disposed && !_muted && epoch == _turnEpoch) {
@@ -3015,10 +3682,14 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     HapticFeedback.selectionClick();
     final nextMuted = !_muted;
     _silenceCommitTimer?.cancel();
-    final isBusy = _phase == VoiceCallPhase.thinking ||
-        _phase == VoiceCallPhase.speaking ||
-        widget.viewModel.isGenerating ||
-        _waitingForTurn;
+    final activelyGenerating =
+        widget.viewModel.isGenerating || widget.viewModel.isSearchingWeb;
+    final activelySpeaking =
+        _phase == VoiceCallPhase.speaking && _pendingUtterances > 0;
+    final activelyThinking =
+        _phase == VoiceCallPhase.thinking &&
+        (activelyGenerating || _waitingForTurn);
+    final isBusy = activelyGenerating || activelySpeaking || activelyThinking;
     setState(() {
       _muted = nextMuted;
       if (nextMuted) {
@@ -3034,12 +3705,20 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
             : null;
       } else {
         _consecutiveEmptyOrError = 0;
-        if (_phase == VoiceCallPhase.muted) {
-          _phase = VoiceCallPhase.idle;
+        if (!isBusy) {
+          // Self-heal any stale waiting/thinking phase when no request is actually active
+          _waitingForTurn = false;
+          if (_phase == VoiceCallPhase.muted ||
+              _phase == VoiceCallPhase.thinking ||
+              _phase == VoiceCallPhase.speaking) {
+            _phase = VoiceCallPhase.idle;
+            _audioLevel = 0.0;
+          }
         }
         _statusHint = null;
       }
     });
+    _syncScreenShareOverlay(force: true);
     if (nextMuted) {
       _activeSpeechId = null;
       if (NativeEngine.isMobile) {
@@ -3048,6 +3727,13 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
       }
     } else if (!isBusy) {
       unawaited(_startListening());
+    } else if (activelyThinking && NativeEngine.isMobile && !_modalSheetOpen) {
+      // Re-arm voice barge-in monitor when unmuting mid-thinking
+      unawaited(
+        widget.voiceOutput
+            .startThinkingBargeIn(language: _voiceLocale)
+            .catchError((Object _) => false),
+      );
     }
   }
 
@@ -3300,7 +3986,9 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                 _lastTurnUser.isNotEmpty ||
                 _liveUserTranscript.isNotEmpty ||
                 _softDucked ||
-                _displayAssistantText.isNotEmpty;
+                _displayAssistantText.isNotEmpty ||
+                _lastTurnWebSources.isNotEmpty ||
+                widget.viewModel.isSearchingWeb;
             final userFontSize = compact ? 15.0 : 16.5;
             final assistantFontSize = compact ? 16.0 : 18.5;
 
@@ -3480,6 +4168,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                               level: _audioLevel,
                               size: avatarSize,
                               isSeeing: _liveVideoSession != null ||
+                                  _liveScreenActive ||
                                   stagedImage != null,
                               onTap: _handleAvatarTap,
                             ),
@@ -3534,6 +4223,113 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                     ],
                   ),
                 ),
+
+                // 2b. Compact Active Screen Share Strip (Minimize back to other app or Stop)
+                if (_liveScreenActive)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+                    child: Container(
+                      key: const Key('voice_screen_share_banner'),
+                      padding: const EdgeInsets.fromLTRB(12, 7, 8, 7),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFF13221E)
+                            : const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(
+                          color: const Color(0xFF10B981)
+                              .withValues(alpha: isDark ? 0.55 : 0.42),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.screen_share_rounded,
+                            size: 16,
+                            color: Color(0xFF10B981),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _liveScreenOverlayVisible
+                                  ? context.tr(
+                                      'Screen sharing live',
+                                      'Partage d’écran actif',
+                                    )
+                                  : context.tr(
+                                      'Screen live (notification)',
+                                      'Écran en direct',
+                                    ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? const Color(0xFF6EE7B7)
+                                    : const Color(0xFF065F46),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          InkWell(
+                            key: const Key('voice_screen_minimize_button'),
+                            borderRadius: BorderRadius.circular(99),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              unawaited(widget.liveScreen.minimizeApp());
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: cs.onSurface,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                context.tr('Minimize', 'Réduire'),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: cs.surface,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          InkWell(
+                            key: const Key('voice_screen_stop_button'),
+                            borderRadius: BorderRadius.circular(99),
+                            onTap: () => unawaited(_stopLiveScreen()),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFDF3B34)
+                                    .withValues(alpha: isDark ? 0.25 : 0.12),
+                                borderRadius: BorderRadius.circular(99),
+                                border: Border.all(
+                                  color: const Color(0xFFDF3B34)
+                                      .withValues(alpha: 0.45),
+                                ),
+                              ),
+                              child: Text(
+                                context.tr('Stop', 'Arrêter'),
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFFDF3B34),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
 
                 // 3. Generous, Smoothly Scrollable Live Chat Window (large readable text + 1-tap audio silence)
                 Expanded(
@@ -3715,6 +4511,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                                                 _buildVoiceMediaThumbnail(
                                                   turn.imageBytes!,
                                                   isHd: turn.isHd,
+                                                  isScreen: turn.isScreen,
                                                   isDark: isDark,
                                                   hairline: hairline,
                                                 ),
@@ -3749,6 +4546,15 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                                             height: 1.46,
                                           ),
                                         ),
+                                        if (turn.webSources.isNotEmpty) ...[
+                                          const SizedBox(height: 8),
+                                          _buildVoiceWebSourcesRow(
+                                            turn.webSources,
+                                            isDark: isDark,
+                                            cs: cs,
+                                            qc: qc,
+                                          ),
+                                        ],
                                         Padding(
                                           padding: const EdgeInsets.symmetric(
                                             vertical: 12,
@@ -3786,6 +4592,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                                                 _buildVoiceMediaThumbnail(
                                                   _lastTurnImageBytes!,
                                                   isHd: _lastTurnImageIsHd,
+                                                  isScreen: _lastTurnImageIsScreen,
                                                   isDark: isDark,
                                                   hairline: hairline,
                                                 ),
@@ -3820,6 +4627,60 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                                             height: 1.48,
                                           ),
                                         ),
+                                      if (widget.viewModel.isSearchingWeb) ...[
+                                        const SizedBox(height: 8),
+                                        Container(
+                                          key: const Key('voice_live_web_status_pill'),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 6,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: qc.surfaceElevated,
+                                            borderRadius: BorderRadius.circular(99),
+                                            border: Border.all(
+                                              color: const Color(0xFF10B981)
+                                                  .withValues(alpha: 0.45),
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const Icon(
+                                                Icons.language_rounded,
+                                                size: 14,
+                                                color: Color(0xFF10B981),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Flexible(
+                                                child: Text(
+                                                  widget.viewModel.webSearchStatus ??
+                                                      context.tr(
+                                                        'Searching the web…',
+                                                        'Recherche web en cours…',
+                                                      ),
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: theme.textTheme.labelSmall
+                                                      ?.copyWith(
+                                                    fontWeight: FontWeight.w700,
+                                                    color: cs.onSurface,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ],
+                                      if (_lastTurnWebSources.isNotEmpty) ...[
+                                        const SizedBox(height: 10),
+                                        _buildVoiceWebSourcesRow(
+                                          _lastTurnWebSources,
+                                          isDark: isDark,
+                                          cs: cs,
+                                          qc: qc,
+                                        ),
+                                      ],
                                       if (_liveUserTranscript.isNotEmpty ||
                                           _softDucked ||
                                           (_phase == VoiceCallPhase.listening &&
@@ -4036,131 +4897,176 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                   ),
                 ),
 
-                // 4. Floating Swiss Minimalist Bottom Call Dock (46dp+ touch targets, spacious capsule)
-                Padding(
-                  padding: EdgeInsets.fromLTRB(
-                    12,
-                    2,
-                    12,
-                    compact ? 12 : 18,
-                  ),
-                  child: Row(
-                    children: [
-                      _DockCircleButton(
-                        key: const Key('voice_call_mute_button'),
-                        icon: _muted
-                            ? Icons.mic_off_rounded
-                            : Icons.mic_rounded,
-                        tooltip: _muted
-                            ? context.tr(
-                                'Unmute microphone',
-                                'Réactiver le micro',
-                              )
-                            : context.tr(
-                                'Mute microphone',
-                                'Couper le micro',
+                // 4. Floating Swiss Minimalist Bottom Call Dock (responsive zero-overflow at 360dp @ 1.3x)
+                Builder(
+                  builder: (context) {
+                    final showScreenBtn = _showLiveScreenButton;
+                    final hasFiveCircles = _supportsLiveVision && showScreenBtn;
+                    final narrowDock = constraints.maxWidth < 400;
+                    final circleSize =
+                        hasFiveCircles ? (narrowDock ? 40.0 : 44.0) : 46.0;
+                    final circleIconSize =
+                        hasFiveCircles && narrowDock ? 19.0 : 21.0;
+                    final dockGap = hasFiveCircles && narrowDock ? 4.0 : 6.0;
+                    final dockHPad = hasFiveCircles && narrowDock ? 8.0 : 12.0;
+
+                    return Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        dockHPad,
+                        2,
+                        dockHPad,
+                        compact ? 12 : 18,
+                      ),
+                      child: Row(
+                        children: [
+                          _DockCircleButton(
+                            key: const Key('voice_call_mute_button'),
+                            icon: _muted
+                                ? Icons.mic_off_rounded
+                                : Icons.mic_rounded,
+                            tooltip: _muted
+                                ? context.tr(
+                                    'Unmute microphone',
+                                    'Réactiver le micro',
+                                  )
+                                : context.tr(
+                                    'Mute microphone',
+                                    'Couper le micro',
+                                  ),
+                            size: circleSize,
+                            iconSize: circleIconSize,
+                            glowActive:
+                                !_muted && _phase == VoiceCallPhase.listening,
+                            audioLevel:
+                                (!_muted && _phase == VoiceCallPhase.listening)
+                                    ? _audioLevel
+                                    : 0.0,
+                            dangerTint: _muted,
+                            isDark: isDark,
+                            onTap: _toggleMute,
+                          ),
+                          if (_supportsLiveVision) ...[
+                            SizedBox(width: dockGap),
+                            _DockCircleButton(
+                              key: const Key('voice_vision_button'),
+                              icon: stagedImage != null
+                                  ? Icons.center_focus_strong_rounded
+                                  : Icons.photo_camera_outlined,
+                              tooltip: context.tr(
+                                'Snap HD photo',
+                                'Prendre une photo HD',
                               ),
-                        glowActive:
-                            !_muted && _phase == VoiceCallPhase.listening,
-                        audioLevel:
-                            (!_muted && _phase == VoiceCallPhase.listening)
-                                ? _audioLevel
-                                : 0.0,
-                        dangerTint: _muted,
-                        isDark: isDark,
-                        onTap: _toggleMute,
-                      ),
-                      if (_supportsLiveVision) ...[
-                        const SizedBox(width: 6),
-                        _DockCircleButton(
-                          key: const Key('voice_vision_button'),
-                          icon: stagedImage != null
-                              ? Icons.center_focus_strong_rounded
-                              : Icons.photo_camera_outlined,
-                          tooltip: context.tr(
-                            'Snap HD photo',
-                            'Prendre une photo HD',
-                          ),
-                          glowActive: stagedImage != null,
-                          isDark: isDark,
-                          onTap: _openVisionPicker,
-                        ),
-                        const SizedBox(width: 6),
-                        _DockCircleButton(
-                          key: const Key('voice_live_video_button'),
-                          icon: Icons.videocam_outlined,
-                          tooltip: context.tr(
-                            'Start full-screen live video',
-                            'Activer la vidéo plein écran',
-                          ),
-                          isDark: isDark,
-                          onTap: _toggleLiveVideo,
-                        ),
-                      ],
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Builder(
-                          builder: (context) {
-                            final isBusy = _phase == VoiceCallPhase.thinking ||
-                                _phase == VoiceCallPhase.speaking;
-                            final canSendNow =
-                                _phase == VoiceCallPhase.listening &&
-                                    _liveUserTranscript.trim().isNotEmpty;
-                            final label = isBusy
-                                ? context.tr('Interrupt', 'Interrompre')
-                                : _muted
-                                    ? context.tr('Unmute mic', 'Micro')
-                                    : canSendNow
-                                        ? context.tr('Send now', 'Envoyer')
-                                        : _phase == VoiceCallPhase.listening
-                                            ? context.tr('Live', 'Continu')
-                                            : context.tr('Listen', 'Écouter');
-                            final icon = isBusy
-                                ? Icons.stop_rounded
-                                : _muted
-                                    ? Icons.mic_rounded
-                                    : canSendNow
-                                        ? Icons.arrow_upward_rounded
-                                        : Icons.graphic_eq_rounded;
-                            return _DockModeCapsule(
-                              key: const Key('voice_call_handsfree_button'),
-                              label: label,
-                              icon: icon,
-                              active: !_muted &&
-                                  _phase == VoiceCallPhase.listening &&
-                                  !canSendNow,
-                              emphasis: isBusy || canSendNow,
+                              size: circleSize,
+                              iconSize: circleIconSize,
+                              glowActive: stagedImage != null,
                               isDark: isDark,
-                              onTap: () {
-                                if (isBusy) {
-                                  _interruptAndListen();
-                                } else if (_muted) {
-                                  _toggleMute();
-                                } else if (canSendNow) {
-                                  HapticFeedback.lightImpact();
-                                  unawaited(_stopListening());
-                                } else {
-                                  _handleAvatarTap();
-                                }
+                              onTap: _openVisionPicker,
+                            ),
+                            SizedBox(width: dockGap),
+                            _DockCircleButton(
+                              key: const Key('voice_live_video_button'),
+                              icon: Icons.videocam_outlined,
+                              tooltip: context.tr(
+                                'Start full-screen live video',
+                                'Activer la vidéo plein écran',
+                              ),
+                              size: circleSize,
+                              iconSize: circleIconSize,
+                              isDark: isDark,
+                              onTap: _toggleLiveVideo,
+                            ),
+                            if (showScreenBtn) ...[
+                              SizedBox(width: dockGap),
+                              _DockCircleButton(
+                                key: const Key('voice_live_screen_button'),
+                                icon: _liveScreenActive
+                                    ? Icons.stop_screen_share_rounded
+                                    : Icons.screen_share_outlined,
+                                tooltip: _liveScreenActive
+                                    ? context.tr(
+                                        'Stop live screen share',
+                                        'Arrêter le partage d’écran',
+                                      )
+                                    : context.tr(
+                                        'Share Android screen live',
+                                        'Partager l’écran en direct',
+                                      ),
+                                size: circleSize,
+                                iconSize: circleIconSize,
+                                glowActive: _liveScreenActive,
+                                isDark: isDark,
+                                onTap: _toggleLiveScreen,
+                              ),
+                            ],
+                          ],
+                          SizedBox(width: dockGap),
+                          Expanded(
+                            child: Builder(
+                              builder: (context) {
+                                final isBusy = _phase == VoiceCallPhase.thinking ||
+                                    _phase == VoiceCallPhase.speaking;
+                                final canSendNow =
+                                    _phase == VoiceCallPhase.listening &&
+                                        _liveUserTranscript.trim().isNotEmpty;
+                                final label = isBusy
+                                    ? context.tr('Interrupt', 'Interrompre')
+                                    : _muted
+                                        ? context.tr('Unmute mic', 'Micro')
+                                        : canSendNow
+                                            ? context.tr('Send now', 'Envoyer')
+                                            : _phase == VoiceCallPhase.listening
+                                                ? context.tr('Live', 'Continu')
+                                                : context.tr('Listen', 'Écouter');
+                                final icon = isBusy
+                                    ? Icons.stop_rounded
+                                    : _muted
+                                        ? Icons.mic_rounded
+                                        : canSendNow
+                                            ? Icons.arrow_upward_rounded
+                                            : Icons.graphic_eq_rounded;
+                                return _DockModeCapsule(
+                                  key: const Key('voice_call_handsfree_button'),
+                                  label: label,
+                                  icon: icon,
+                                  active: !_muted &&
+                                      _phase == VoiceCallPhase.listening &&
+                                      !canSendNow,
+                                  emphasis: isBusy || canSendNow,
+                                  isDark: isDark,
+                                  onTap: () {
+                                    if (isBusy) {
+                                      _interruptAndListen();
+                                    } else if (_muted) {
+                                      _toggleMute();
+                                    } else if (canSendNow) {
+                                      HapticFeedback.lightImpact();
+                                      unawaited(_stopListening());
+                                    } else {
+                                      _handleAvatarTap();
+                                    }
+                                  },
+                                );
                               },
-                            );
-                          },
-                        ),
+                            ),
+                          ),
+                          SizedBox(width: dockGap),
+                          _DockCircleButton(
+                            key: const Key('voice_call_hangup_button'),
+                            icon: Icons.call_end_rounded,
+                            tooltip: context.tr('End call', 'Raccrocher'),
+                            size: circleSize,
+                            iconSize: circleIconSize,
+                            solidDanger: true,
+                            isDark: isDark,
+                            onTap: () {
+                              HapticFeedback.mediumImpact();
+                              Navigator.of(context).pop();
+                            },
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 6),
-                      _DockCircleButton(
-                        key: const Key('voice_call_hangup_button'),
-                        icon: Icons.call_end_rounded,
-                        tooltip: context.tr('End call', 'Raccrocher'),
-                        solidDanger: true,
-                        isDark: isDark,
-                        onTap: () {
-                          HapticFeedback.mediumImpact();
-                          Navigator.of(context).pop();
-                        },
-                      ),
-                    ],
-                  ),
+                    );
+                  },
                 ),
               ],
             );
@@ -4186,6 +5092,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     final hasLiveText = _liveUserTranscript.isNotEmpty ||
         _softDucked ||
         _lastAssistantCaption.isNotEmpty ||
+        _lastTurnWebSources.isNotEmpty ||
         (_statusHint != null && _statusHint!.isNotEmpty);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -4801,6 +5708,16 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
                                                       ),
                                                     ],
                                                   ),
+                                                if (_lastTurnWebSources.isNotEmpty) ...[
+                                                  const SizedBox(height: 6),
+                                                  _buildVoiceWebSourcesRow(
+                                                    _lastTurnWebSources,
+                                                    isDark: true,
+                                                    cs: theme.colorScheme,
+                                                    qc: theme.extension<QuantaColors>()!,
+                                                    onGlass: true,
+                                                  ),
+                                                ],
                                                 if (_lastAssistantCaption
                                                         .isEmpty &&
                                                     _liveUserTranscript
@@ -5215,6 +6132,8 @@ class _DockCircleButton extends StatelessWidget {
     required this.tooltip,
     required this.isDark,
     required this.onTap,
+    this.size = 46,
+    this.iconSize = 21,
     this.glowActive = false,
     this.audioLevel = 0.0,
     this.dangerTint = false,
@@ -5225,6 +6144,8 @@ class _DockCircleButton extends StatelessWidget {
   final String tooltip;
   final bool isDark;
   final VoidCallback onTap;
+  final double size;
+  final double iconSize;
   final bool glowActive;
   final double audioLevel;
   final bool dangerTint;
@@ -5289,8 +6210,8 @@ class _DockCircleButton extends StatelessWidget {
             curve: Curves.easeOut,
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 110),
-              width: 46,
-              height: 46,
+              width: size,
+              height: size,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: bg,
@@ -5300,7 +6221,7 @@ class _DockCircleButton extends StatelessWidget {
                 ),
                 boxShadow: shadows,
               ),
-              child: Icon(icon, size: 21, color: fg),
+              child: Icon(icon, size: iconSize, color: fg),
             ),
           ),
         ),
@@ -6539,15 +7460,40 @@ class VoiceEndOfUtterance {
   }
 }
 
-/// Helper for merging additive conversational continuations cleanly.
+/// Helper for merging additive conversational continuations cleanly, while
+/// replacing interrupted prompts when the user pivots or corrects their question.
 class VoiceContinuationHelper {
   const VoiceContinuationHelper._();
+
+  static final RegExp _pivotOrCorrectionRe = RegExp(
+    r'^(?:'
+    r'non|no|nope|nah|plut[oô]t|en\s+fait|finalement|actually|instead|'
+    r'oublie|forget|laisse\s+tomber|never\s*mind|pas\s+[cç]a|not\s+that|'
+    r'qu[\x27’]est[\s-]ce|quel(?:le)?s?|comment|pourquoi|o[uù]\s+est|qui\s+est|'
+    r'est[\s-]ce\s+que|peux[\s-]tu|pouvez[\s-]vous|dis[\s-]moi|lis[\s-]moi|lis|'
+    r'd[eé]cris|regarde|montre|fais[\s-]moi|cherche|recherche|'
+    r'what(?:\s+is|\x27s|\s+are|\s+about)?|which|where|who|how|why|'
+    r'can\s+you|could\s+you|tell\s+me|read|describe|show\s+me|look\s+at|'
+    r'search|do\s+a|check'
+    r')\b',
+    caseSensitive: false,
+  );
+
+  /// Returns true when [addition] is a correction, pivot, or fresh standalone
+  /// question (e.g. "Non, qu'est-ce qui est écrit en bleu ?") that should
+  /// replace an early-interrupted prompt instead of concatenating onto it.
+  static bool isCorrectionOrPivot(String addition) {
+    final clean = addition.trim();
+    if (clean.isEmpty) return false;
+    return _pivotOrCorrectionRe.hasMatch(clean);
+  }
 
   static String mergeAdditivePrompt(String previousUser, String addition) {
     final prev = previousUser.trim().replaceAll(RegExp(r'(\.\.\.|…)+$'), '').trim();
     final add = addition.trim();
     if (prev.isEmpty) return add;
     if (add.isEmpty) return prev;
+    if (isCorrectionOrPivot(add)) return add;
     if (prev.toLowerCase().endsWith(add.toLowerCase())) return prev;
     return '$prev $add';
   }
@@ -6569,6 +7515,24 @@ class VoiceVisionPolicy {
   static const int photoQuality = 84;
   static const String photoFastDetail = 'medium';
 
+  static const int screenMaxDim = 784;
+  static const int screenQuality = 88;
+  static const String screenDetail = 'medium';
+
+  static const int screenHdMaxDim = 1024;
+  static const int screenHdQuality = 90;
+  static const String screenHdDetail = 'high';
+
+  static final RegExp _screenHdKeywordRe = RegExp(
+    r'\b('
+    r'document|documents|note|notes|bloc|page|pages|paragraphe|paragraphes|'
+    r'article|rapport|email|mail|lettre|contrat|facture|tableau|table|ligne|lignes|'
+    r'avis|penses|critique|corrige|corriger|correction|orthographe|faute|fautes|'
+    r'resume|resumer|resumes|synthese|synthetise|relis|relire|analyse|analyser|'
+    r'review|feedback|proofread|summarize|summary|typo|typos|grammar|paragraph|essay|doc|pdf'
+    r')\b',
+  );
+
   static final RegExp _hdKeywordRe = RegExp(
     r'\b('
     r'lis|lire|lisez|ecrit|ecrite|ecrits|ecrites|ecriture|inscrit|inscrite|'
@@ -6586,10 +7550,12 @@ class VoiceVisionPolicy {
   static final RegExp _explicitVisualCueRe = RegExp(
     r'\b('
     r'look|see|seeing|show|showing|watch|holding|camera|frame|screen|photo|picture|'
+    r'draw|drawing|drew|sketch|shape|shapes|document|note|notes|notepad|page|review|feedback|'
     r'what\s+is\s+this|what\s+is\s+that|whats\s+this|whats\s+that|'
     r'this\s+one|that\s+one|new\s+one|another\s+one|next\s+one|now\s+look|here\s+is|'
     r'color|colour|background|around|behind|front|left|right|top|bottom|'
     r'regarde|regardez|vois|voyez|montre|montrer|camera|ecran|image|photo|'
+    r'dessin|dessine|dessiner|forme|formes|croquis|schema|bloc|note|notes|document|page|avis|penses|critique|corrige|'
     r'c\s*est\s+quoi|qu\s*est\s+ce\s+que|celui\s+la|celle\s+la|nouveau|nouvelle|autre|'
     r'maintenant|voici|tiens|devant|derriere|couleur|autour'
     r')\b',
@@ -6663,6 +7629,31 @@ class VoiceVisionPolicy {
     if (trimmed.isEmpty) return false;
     final folded = _normalizeForIntent(trimmed);
     return _hdKeywordRe.hasMatch(folded);
+  }
+
+  static bool needsScreenHdDetail(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return false;
+    final folded = _normalizeForIntent(trimmed);
+    return _hdKeywordRe.hasMatch(folded) || _screenHdKeywordRe.hasMatch(folded);
+  }
+
+  static ({int maxDim, int quality, String detail, bool isHd})
+      screenProfileForPrompt(String text) {
+    if (needsScreenHdDetail(text)) {
+      return (
+        maxDim: screenHdMaxDim,
+        quality: screenHdQuality,
+        detail: screenHdDetail,
+        isHd: true,
+      );
+    }
+    return (
+      maxDim: screenMaxDim,
+      quality: screenQuality,
+      detail: screenDetail,
+      isHd: false,
+    );
   }
 
   static bool hasExplicitVisualCue(String text) {

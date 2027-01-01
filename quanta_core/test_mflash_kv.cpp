@@ -126,9 +126,10 @@ void test_heavy_eviction_and_roundtrip(bool k8v4, qc::ThreadPool & pool) {
     std::printf("[test 2/%s] Heavy eviction 0..%d tokens (hot_blocks=%d -> 95%% disk spill)...\n",
                 k8v4 ? "K8V4" : "Q8_0", kN, kHotBlk);
 
-    const std::string spill_dir = "/tmp/test_mflash_spill_" + std::to_string(::getpid()) + (k8v4 ? "_k8v4" : "_q8");
+    const std::string spill_dir = qc::qc_temp_dir() + "/test_mflash_spill_" + std::to_string(::getpid()) + (k8v4 ? "_k8v4" : "_q8");
     ::mkdir(spill_dir.c_str(), 0700);
 
+    {
     qc::MFlashKvStore st;
     st.init(kLayers, kMaxCtx, kHkv, kDh, k8v4, kHotBlk, spill_dir);
 
@@ -156,7 +157,12 @@ void test_heavy_eviction_and_roundtrip(bool k8v4, qc::ThreadPool & pool) {
     }
 
     require(st.spill_file_open(), "spill_fd must be open after heavy eviction");
+#if !defined(_WIN32)
+    // On POSIX, unlink() removes the directory entry immediately while spill_fd_ stays open.
+    // On Windows NTFS, FILE_FLAG_DELETE_ON_CLOSE removes the entry when the handle closes
+    // (verified right after st.cleanup() below).
     require(count_dir_entries(spill_dir) == 0, "unlinked spill file must leave ZERO visible files in spill_dir!");
+#endif
     require(st.stats().evicts_written > 3000, "expected heavy dirty evictions across 3 layers");
 
     // Verify pin protection: sink blocks [0..sink_blocks) and recent blocks must still be resident!
@@ -258,7 +264,7 @@ void test_heavy_eviction_and_roundtrip(bool k8v4, qc::ThreadPool & pool) {
     }
 
     // Test bit-exact .kvcache token-major save/restore interoperability!
-    const std::string snap_path = "/tmp/test_mflash_snap_" + std::to_string(::getpid()) + ".bin";
+    const std::string snap_path = qc::qc_temp_dir() + "/test_mflash_snap_" + std::to_string(::getpid()) + ".bin";
     {
         FILE * fp = std::fopen(snap_path.c_str(), "wb");
         require(fp != nullptr, "open snap for write");
@@ -378,6 +384,7 @@ void test_heavy_eviction_and_roundtrip(bool k8v4, qc::ThreadPool & pool) {
         }
     }
 
+    } // closes st (on Windows, triggers FILE_FLAG_DELETE_ON_CLOSE before zero-orphan check)
     require(count_dir_entries(spill_dir) == 0, "spill_dir must still have 0 orphan files!");
     ::rmdir(spill_dir.c_str());
     std::printf("  PASS (0-ULP bit-exact across all %d tokens x %dL x %dH + save/restore + reset + 0 orphans)\n",
@@ -1113,9 +1120,10 @@ void test_v32_elastic_hot_pool_rebalancer(qc::ThreadPool & pool) {
     constexpr int kNb     = kDh / 32;
     constexpr int kHotBlk = 48;   // 192 total slots across 4 layers (floor = 26, ceil = 96)
 
-    const std::string spill_dir = "/tmp/test_mflash_elastic_" + std::to_string(::getpid());
+    const std::string spill_dir = qc::qc_temp_dir() + "/test_mflash_elastic_" + std::to_string(::getpid());
     ::mkdir(spill_dir.c_str(), 0700);
 
+    {
     qc::MFlashKvStore st;
     st.init(kLayers, kMaxCtx, kHkv, kDh, /*k8v4=*/true, kHotBlk, spill_dir, "", /*k_q4=*/false, /*elastic_hint=*/true);
     const size_t max_ram_init = st.max_ram_bytes();
@@ -1191,11 +1199,12 @@ void test_v32_elastic_hot_pool_rebalancer(qc::ThreadPool & pool) {
             }
         }
     }
-    ::rmdir(spill_dir.c_str());
     std::printf("  PASS (transfers=%llu, hot=[%d,%d,%d,%d], sum=%d exact, 0 extra RAM, 0-ULP bit-exact)\n",
                 static_cast<unsigned long long>(stats.rebalance_transfers),
                 st.hot_blocks_for_layer(0), st.hot_blocks_for_layer(1),
                 st.hot_blocks_for_layer(2), st.hot_blocks_for_layer(3), sum_hot);
+    }
+    ::rmdir(spill_dir.c_str());
 }
 
 void test_k4v4_stride_simd_and_eviction(qc::ThreadPool & pool) {
@@ -1207,8 +1216,9 @@ void test_k4v4_stride_simd_and_eviction(qc::ThreadPool & pool) {
     require(stride_k4v4 == 12288u, "K4V4 stride on Qwen4 geometry must be 12288 B (3x4KiB)");
     require(stride_k8v4 == 16384u, "K8V4 stride on Qwen4 geometry must be 16384 B (4x4KiB)");
 
-    const std::string spill_dir = "/tmp/test_mflash_k4v4_" + std::to_string(::getpid());
+    const std::string spill_dir = qc::qc_temp_dir() + "/test_mflash_k4v4_" + std::to_string(::getpid());
     ::mkdir(spill_dir.c_str(), 0700);
+    {
     qc::MFlashKvStore st;
     st.init(kLayers, 2048, kHkv, kDh, /*k8v4=*/true, kHot, spill_dir, "", /*k_q4=*/true);
     require(st.k4v4() && st.block_stride_bytes() == 12288u, "MFlashKvStore K4V4 init mismatch");
@@ -1279,8 +1289,9 @@ void test_k4v4_stride_simd_and_eviction(qc::ThreadPool & pool) {
         }
     }
     require(max_err < 1e-5, "dot_q4_0_q8_0_nb_4q SIMD vs scalar mismatch!");
-    ::rmdir(spill_dir.c_str());
     std::printf("  PASS (stride=12288 B [-25%% vs K8V4], 0-ULP eviction reload, dot_q4_4q max_err=%.2e)\n", max_err);
+    }
+    ::rmdir(spill_dir.c_str());
 }
 
 void test_ram_aware_hot_pool_auto_sizing() {

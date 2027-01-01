@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 // ============================================================================
 // Tarkh Hardware Telemetry, Efficiency Knee & Power/Thermal Micro-Pacing Governor
@@ -38,7 +39,9 @@
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #elif defined(__ANDROID__)
+#if !defined(_WIN32)
 #include <dlfcn.h>
+#endif
 #include <sys/system_properties.h>
 #endif
 
@@ -63,11 +66,10 @@ inline const char * active_isa() noexcept {
 #elif defined(__AVX2__)
 #if (defined(__clang__) && __clang_major__ >= 15) || (!defined(__clang__) && defined(__GNUC__) && __GNUC__ >= 12)
     static const char * rt_isa = []() noexcept -> const char * {
-        if (__builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
-            __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512vnni"))
-            return "x86_64-avx512vnni";
-        if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("avxvnni"))
-            return "x86_64-avxvnni";
+        bool has_512vnni = false, has_avxvnni = false;
+        qc::x86_detect_vnni_caps(has_512vnni, has_avxvnni);
+        if (has_512vnni) return "x86_64-avx512vnni";
+        if (has_avxvnni) return "x86_64-avxvnni";
         return "x86_64-avx2";
     }();
     return rt_isa;
@@ -99,11 +101,10 @@ inline const char * short_isa() noexcept {
 #elif defined(__AVX2__)
 #if (defined(__clang__) && __clang_major__ >= 15) || (!defined(__clang__) && defined(__GNUC__) && __GNUC__ >= 12)
     static const char * rt_short = []() noexcept -> const char * {
-        if (__builtin_cpu_supports("avx512f") && __builtin_cpu_supports("avx512bw") &&
-            __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512vnni"))
-            return "avx512vnni";
-        if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("avxvnni"))
-            return "avxvnni";
+        bool has_512vnni = false, has_avxvnni = false;
+        qc::x86_detect_vnni_caps(has_512vnni, has_avxvnni);
+        if (has_512vnni) return "avx512vnni";
+        if (has_avxvnni) return "avxvnni";
         return "avx2";
     }();
     return rt_short;
@@ -351,6 +352,8 @@ inline std::string read_soc_name() {
         return telemetry_trim(std::string(buf));
     }
     return "Apple Silicon";
+#elif defined(_WIN32)
+    return qc::win_cpu_brand();
 #else
 #if defined(__ANDROID__)
     {
@@ -720,6 +723,8 @@ inline void read_cpu_freqs_mhz(double & max_mhz, double & cur_mhz,
     if (sysctlbyname("hw.cpufrequency", &hz, &sz, nullptr, 0) == 0 && hz > 0) {
         cur_mhz = static_cast<double>(hz) / 1e6;
     }
+#elif defined(_WIN32)
+    // CPU frequency sensors not read via sysfs on Windows
 #else
     for (int i = 0; i < 128; ++i) {
         long fmax = 0;
@@ -749,6 +754,8 @@ inline double read_process_rss_mib() {
         return static_cast<double>(info.resident_size) / (1024.0 * 1024.0);
     }
     return 0.0;
+#elif defined(_WIN32)
+    return qc::win_read_process_rss_mib();
 #else
     std::ifstream f("/proc/self/status");
     if (!f) return 0.0;
@@ -792,6 +799,12 @@ inline void read_memory_telemetry(uint64_t & mem_total_mib,
         }
 #endif
     }
+#elif defined(_WIN32)
+    uint64_t tot_b = 0, avail_b = 0;
+    if (qc::win_read_mem_bytes(tot_b, avail_b)) {
+        mem_total_mib = tot_b / (1024ULL * 1024ULL);
+        mem_avail_mib = avail_b / (1024ULL * 1024ULL);
+    }
 #else
     std::ifstream f("/proc/meminfo");
     if (f) {
@@ -803,7 +816,7 @@ inline void read_memory_telemetry(uint64_t & mem_total_mib,
 }
 
 inline double read_cpu_temp_c() {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)
     return -1.0;
 #else
     double best_cpu = -1.0;
@@ -844,7 +857,7 @@ inline double read_cpu_temp_c() {
 }
 
 inline bool read_rapl_energy_uj(uint64_t & energy_uj, uint64_t & max_range_uj) {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)
     (void)energy_uj; (void)max_range_uj;
     return false;
 #else
@@ -858,7 +871,7 @@ inline bool read_rapl_energy_uj(uint64_t & energy_uj, uint64_t & max_range_uj) {
 }
 
 inline double read_battery_power_w() {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)
     return -1.0;
 #else
     static constexpr const char * kSupplies[] = {
@@ -886,7 +899,7 @@ inline double read_battery_power_w() {
 }
 
 inline double read_hwmon_power_w() {
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)
     return -1.0;
 #else
     for (int h = 0; h < 32; ++h) {

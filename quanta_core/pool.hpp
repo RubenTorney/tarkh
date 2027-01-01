@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -14,7 +15,7 @@
 #if defined(__APPLE__)
 #include <pthread.h>
 #include <sys/sysctl.h>
-#else
+#elif !defined(_WIN32)
 #include <sched.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -45,6 +46,36 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
     std::vector<int> out;
     out.reserve(static_cast<size_t>(n));
     for (int i = 0; i < n; ++i) out.push_back(i);
+    return out;
+#elif defined(_WIN32)
+    // Prefer 1 thread per physical core (avoids SMT/Hyper-Threading L1/L2 thrashing on x86_64 Windows).
+    const int hw_conc = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
+    int phys_cores = 0;
+    DWORD buf_len = 0;
+    GetLogicalProcessorInformationEx(RelationProcessorCore, nullptr, &buf_len);
+    if (buf_len > 0) {
+        std::vector<uint8_t> buf(buf_len);
+        if (GetLogicalProcessorInformationEx(
+                RelationProcessorCore,
+                reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data()),
+                &buf_len)) {
+            DWORD off = 0;
+            while (off < buf_len) {
+                auto * info = reinterpret_cast<PSYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX>(buf.data() + off);
+                if (info->Relationship == RelationProcessorCore) ++phys_cores;
+                if (info->Size == 0) break;
+                off += info->Size;
+            }
+        }
+    }
+    if (phys_cores <= 0) phys_cores = std::max(1, hw_conc / 2);
+    int n = (requested > 0) ? std::min(requested, hw_conc) : std::min(phys_cores, hw_conc);
+    n = std::max(1, n);
+    std::vector<int> out;
+    out.reserve(static_cast<size_t>(n));
+    // Stride across physical cores when SMT=2 and using <= phys_cores
+    const int stride = (hw_conc >= phys_cores * 2 && n <= phys_cores) ? 2 : 1;
+    for (int i = 0; i < n; ++i) out.push_back((i * stride) % hw_conc);
     return out;
 #else
     struct CpuInfo {
@@ -336,6 +367,8 @@ inline bool detect_arm64_4core_sbc() {
 inline int32_t current_tid() {
 #if defined(__ANDROID__) || defined(__linux__)
     return static_cast<int32_t>(syscall(SYS_gettid));
+#elif defined(_WIN32)
+    return static_cast<int32_t>(GetCurrentThreadId());
 #else
     return 0;
 #endif
@@ -344,6 +377,8 @@ inline int32_t current_tid() {
 inline void boost_current_thread_priority() {
 #if defined(__APPLE__)
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#elif defined(_WIN32)
+    (void)SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 #elif defined(__ANDROID__) || defined(__linux__)
     // Request highest user-space priority allowed by RLIMIT_NICE (clamped safely by kernel).
     if (setpriority(PRIO_PROCESS, 0, -10) != 0) {
@@ -352,11 +387,19 @@ inline void boost_current_thread_priority() {
 #endif
 }
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(_WIN32)
 inline bool pin_current_thread(int cpu) {
+#if defined(__APPLE__)
     (void)cpu;
     pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
     return true;
+#else
+    boost_current_thread_priority();
+    if (cpu >= 0 && cpu < static_cast<int>(sizeof(DWORD_PTR) * 8)) {
+        (void)SetThreadAffinityMask(GetCurrentThread(), static_cast<DWORD_PTR>(1ULL) << cpu);
+    }
+    return true;
+#endif
 }
 #else
 inline bool pin_current_thread(int cpu, const cpu_set_t * fallback_mask = nullptr) {
@@ -455,7 +498,7 @@ public:
     using TaskFn = void (*)(void * ctx, int tid, int n_threads);
 
     explicit ThreadPool(int n_threads = 0) {
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(_WIN32)
         CPU_ZERO(&orig_mask_);
         if (sched_getaffinity(0, sizeof(orig_mask_), &orig_mask_) == 0) {
             has_orig_mask_ = true;
@@ -482,7 +525,7 @@ public:
         active_threads_.store(n_threads_, std::memory_order_relaxed);
         tids_.assign(static_cast<size_t>(n_threads_), 0);
         tids_[0] = current_tid();
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(_WIN32)
         // Build a fast-cores-only fallback mask (excluding slow A520 little cores!) so even if Qualcomm
         // core_ctl or Samsung GOS temporarily parks 1 core and single-CPU pinning fails with EINVAL,
         // worker threads stay strictly on big/prime performance cores instead of falling back to 0-7.
@@ -499,7 +542,7 @@ public:
         for (int t = 1; t < n_threads_; ++t) {
             workers_.emplace_back(&ThreadPool::worker_loop, this, t, cpus_[t]);
         }
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(_WIN32)
         pin_current_thread(cpus_[0], has_fast_mask_ ? &fast_mask_ : (has_orig_mask_ ? &orig_mask_ : nullptr));
 #else
         pin_current_thread(cpus_[0]);
@@ -735,7 +778,7 @@ public:
         const bool was_idle = !active_.load(std::memory_order_relaxed);
         const int32_t cur_tid = current_tid();
         if (was_idle || !main_pinned_ || main_pinned_tid_ != cur_tid) {
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(_WIN32)
             const int pin_cpu = !eff_cpus_.empty() ? eff_cpus_[0] : cpus_[0];
             const cpu_set_t * fb = has_eff_mask_ ? &eff_mask_ : (has_fast_mask_ ? &fast_mask_ : (has_orig_mask_ ? &orig_mask_ : nullptr));
             pin_current_thread(pin_cpu, fb);
@@ -941,7 +984,7 @@ private:
     bool main_pinned_ = false;
     int32_t main_pinned_tid_ = 0;
     int active_depth_ = 0;
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(_WIN32)
     cpu_set_t orig_mask_{};
     bool has_orig_mask_ = false;
     cpu_set_t fast_mask_{};
@@ -980,7 +1023,7 @@ private:
     alignas(64) std::atomic<int> done_count_{0};
 
     void worker_loop(int tid, int cpu) {
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(_WIN32)
         pin_current_thread(cpu, has_fast_mask_ ? &fast_mask_ : (has_orig_mask_ ? &orig_mask_ : nullptr));
 #else
         pin_current_thread(cpu);
@@ -998,7 +1041,7 @@ private:
         int idle_spins = 0;
         int active_spins = 0;
         auto repin_self = [&]() {
-#if !defined(__APPLE__)
+#if !defined(__APPLE__) && !defined(_WIN32)
             int target_cpu = cpu;
             const cpu_set_t * fb = has_fast_mask_ ? &fast_mask_ : (has_orig_mask_ ? &orig_mask_ : nullptr);
             {

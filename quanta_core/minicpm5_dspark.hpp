@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #include "batch_kernels.hpp"
 #include "gguf.hpp"
@@ -14,7 +15,9 @@
 #include <cstring>
 #include <fcntl.h>
 #include <string>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <vector>
 
 #if defined(__aarch64__)

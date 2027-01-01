@@ -245,6 +245,26 @@ class NeuralSttMelTest {
         assertTrue(
             !StopWordDetector.isLikelyEcho("Stop", "Pour arrêter faites stop"),
         )
+        // Catch 1-word speaker echo fragments (e.g. "shot." from "screenshot" or "offering.")
+        assertTrue(
+            StopWordDetector.isLikelyEcho("shot.", "This screenshot shows your notes app."),
+        )
+        assertTrue(
+            StopWordDetector.isLikelyEcho("offering.", "It is offering several options on screen."),
+        )
+        // NEVER discard real user questions sharing stopwords ("is", "the") + 1 topic word ("logo")!
+        assertTrue(
+            !StopWordDetector.isLikelyEcho(
+                "What is the logo?",
+                "The screen shows a blue interface where there is a logo at the top.",
+            ),
+        )
+        assertTrue(
+            !StopWordDetector.isLikelyEcho(
+                "Qu'est-ce qui est écrit en bleu ?",
+                "Sur l'écran il est écrit un titre en rouge et un mot en bleu.",
+            ),
+        )
     }
 
     @Test
@@ -314,5 +334,35 @@ class NeuralSttMelTest {
         // Normal 2x emphasis must remain intact
         assertEquals("very, very good", NeuralStt.stripNonSpeechArtifacts("very, very good"))
         assertEquals("What is this?", NeuralStt.stripNonSpeechArtifacts("What is this?"))
+    }
+
+    @Test
+    fun stopWordDetectorExtractsPivotQuestionAfterStopCommandWithoutHurtingPureStops() {
+        // Stop/wait followed by a real new request -> extract clean pivot question!
+        assertEquals(
+            "qu'est-ce qui est écrit en bleu ?",
+            StopWordDetector.extractPivotAfterStopCommand("Stop, qu'est-ce qui est écrit en bleu ?"),
+        )
+        assertEquals(
+            "lis ce qui est en bleu",
+            StopWordDetector.extractPivotAfterStopCommand("Non arrête, lis ce qui est en bleu"),
+        )
+        assertEquals(
+            "what is written in blue?",
+            StopWordDetector.extractPivotAfterStopCommand("Wait a second, what is written in blue?"),
+        )
+        assertEquals(
+            "fais une recherche web sur cette erreur",
+            StopWordDetector.extractPivotAfterStopCommand("Attends, fais une recherche web sur cette erreur"),
+        )
+
+        // Pure stop / politeness commands must stay null so AUDIO_ONLY / INTERRUPT keep firing!
+        for (pureStop in listOf("Stop !", "Arrête s'il te plaît", "Coupe le son", "Annule ça", "Be quiet please", "Wait", "Attends")) {
+            assertEquals(
+                "Expected null pivot for pure stop command \"$pureStop\"",
+                null,
+                StopWordDetector.extractPivotAfterStopCommand(pureStop),
+            )
+        }
     }
 }

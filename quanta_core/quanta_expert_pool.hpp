@@ -17,6 +17,7 @@
 //   - Zero-lock 2-phase resolution + post-compute LFU-Aging promotion (zero extra disk I/O)
 
 #pragma once
+#include "win_compat.hpp"
 
 #include "pool.hpp"
 #include "tarkh_container.hpp"
@@ -32,7 +33,9 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#if !defined(_WIN32)
 #include <sys/mman.h>
+#endif
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -109,6 +112,13 @@ inline QuantaPoolMemInfo read_quanta_pool_mem_info() noexcept {
 #else
     info.safety_floor_bytes = 1350ULL << 20;
 #endif
+#elif defined(_WIN32)
+    uint64_t tot_b = 0, avail_b = 0;
+    if (qc::win_read_mem_bytes(tot_b, avail_b)) {
+        info.total_bytes       = tot_b;
+        info.safe_usable_bytes = avail_b;
+    }
+    info.safety_floor_bytes = 1350ULL << 20;
 #endif
     return info;
 }
@@ -375,7 +385,7 @@ public:
             print_summary(/*force=*/false);
         }
         if (pool_mem_) {
-            std::free(pool_mem_);
+            qc::qc_aligned_free(pool_mem_);
             pool_mem_ = nullptr;
         }
         promo_scratch_.clear();
@@ -703,9 +713,9 @@ public:
         }
 
         void * raw_mem = nullptr;
-        if (::posix_memalign(&raw_mem, 64, static_cast<size_t>(actual_bytes)) != 0 || !raw_mem) {
+        if (qc::qc_aligned_alloc(&raw_mem, 64, static_cast<size_t>(actual_bytes)) != 0 || !raw_mem) {
             std::fprintf(stderr,
-                "[quanta-pool] WARNING: posix_memalign(%.1f MiB) failed, falling back to mmap\n",
+                "[quanta-pool] WARNING: qc::qc_aligned_alloc(%.1f MiB) failed, falling back to mmap\n",
                 static_cast<double>(actual_bytes) / 1048576.0);
             return false;
         }
@@ -742,10 +752,10 @@ public:
             if (dfd >= 0) {
                 void * probe = nullptr;
                 bool dio_ok = false;
-                if (::posix_memalign(&probe, 4096, 4096) == 0 && probe) {
+                if (qc::qc_aligned_alloc(&probe, 4096, 4096) == 0 && probe) {
                     const ssize_t pr = ::pread(dfd, probe, 4096, 0);
                     dio_ok = (pr == 4096);
-                    std::free(probe);
+                    qc::qc_aligned_free(probe);
                 }
                 if (dio_ok) {
                     owned_pread_fd_ = dfd;
@@ -1334,7 +1344,7 @@ private:
 
         void reset() noexcept {
             if (ptr) {
-                std::free(ptr);
+                qc::qc_aligned_free(ptr);
                 ptr = nullptr;
             }
             cap = 0;
@@ -1347,7 +1357,7 @@ private:
                 const size_t mask = align - 1u;
                 const size_t alloc_sz = (need + mask) & ~mask;
                 void * p = nullptr;
-                if (::posix_memalign(&p, align, alloc_sz) != 0 || !p) {
+                if (qc::qc_aligned_alloc(&p, align, alloc_sz) != 0 || !p) {
                     return nullptr;
                 }
                 ptr = static_cast<uint8_t *>(p);

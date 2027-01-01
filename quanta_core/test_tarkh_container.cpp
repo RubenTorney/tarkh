@@ -294,7 +294,7 @@ bool run_gate1_container_and_invariants() {
         }
     }
 
-    const std::string tmp_dir = "/tmp/test_tarkh_container_" + std::to_string(static_cast<long>(::getpid()));
+    const std::string tmp_dir = qc::qc_temp_dir() + "/test_tarkh_container_" + std::to_string(static_cast<long>(::getpid()));
     ::mkdir(tmp_dir.c_str(), 0755);
     const std::string good_path = tmp_dir + "/model.tarkh";
     const std::string bad_sha_path = tmp_dir + "/tampered.tarkh";

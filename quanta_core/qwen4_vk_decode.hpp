@@ -15,6 +15,7 @@
 //     including pre-uploaded PLE embeddings, DeltaNet Chunk-WY FP16 state, GQA Q8_0/Q4_0 DP4A Flash-Decoding,
 //     EMNLP 2026 Eq. 4 + Root-Protected budget-14 indirect MoE, DFlash-2 taps, and zero-stall deferred spec commit!
 #pragma once
+#include "win_compat.hpp"
 
 #if !defined(QC_HAS_VULKAN)
 #if (defined(__ANDROID__) || defined(__linux__)) && __has_include(<vulkan/vulkan.h>)
@@ -26,7 +27,9 @@
 
 #if QC_HAS_VULKAN
 #include <vulkan/vulkan.h>
+#if !defined(_WIN32)
 #include <dlfcn.h>
+#endif
 #include "qwen4_vk_decode_spv.h"
 #endif
 
@@ -48,7 +51,9 @@
 #include <vector>
 #if defined(__linux__)
 #include <fcntl.h>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #endif
 
 namespace qc {

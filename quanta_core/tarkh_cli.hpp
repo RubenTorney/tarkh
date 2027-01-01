@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 // ============================================================================
 // Tarkh Interactive CLI & Swiss-Monochrome Live Telemetry HUD (`--cli` / `--chat`)
@@ -32,7 +33,9 @@
 #include <sstream>
 #include <string>
 #include <type_traits>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <vector>
 
 namespace qc {

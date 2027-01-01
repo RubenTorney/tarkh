@@ -2,6 +2,7 @@
 // Tarkh v2.1 Sprint-5A: Universal Silicon Profile Probe (<50 ms) + Live 2 ms 0-ULP Vulkan GPU Canary
 // + Zero-Opt-In Law #3 Automatic Compute Routing & Enriched Telemetry Profile.
 #pragma once
+#include "win_compat.hpp"
 
 #include "pool.hpp"
 #include "tarkh_fmt.hpp"
@@ -17,7 +18,9 @@
 
 #if QC_HAS_VULKAN
 #include <vulkan/vulkan.h>
+#if !defined(_WIN32)
 #include <dlfcn.h>
+#endif
 #include "qwen4_vk_decode_spv.h"
 #endif
 

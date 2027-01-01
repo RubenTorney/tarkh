@@ -1,0 +1,71 @@
+name: Test Report
+description: Share a quick test report for a Tarkh model, release, or platform (what worked well, speed, quality, or regressions).
+title: "[Test] <Platform> - <Model>"
+labels: ["test-report"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing **Tarkh**! Use this short form to report test results on any device, model, or release (both working setups and issues).
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Android
+        - iOS
+        - macOS (Apple Silicon)
+        - Linux (x86_64)
+        - Linux (ARM64 / Raspberry Pi 5)
+        - Windows (x86_64)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Tarkh Version
+      placeholder: "v2.5.2"
+    validations:
+      required: true
+
+  - type: input
+    id: hardware
+    attributes:
+      label: Device / CPU / RAM / GPU
+      placeholder: "e.g. Galaxy S24 Ultra (12 GB), Dell Latitude (i7, 16 GB), Raspberry Pi 5 (8 GB)"
+    validations:
+      required: true
+
+  - type: input
+    id: model
+    attributes:
+      label: Model & Quant Tier
+      placeholder: "e.g. MiniCPM-o-5_5-Tarkh-v2-M, Qwen4-35B-A3B-Tarkh-v2, MiniCPM5-15B-A2.5B-Tarkh-v2-L"
+    validations:
+      required: true
+
+  - type: input
+    id: settings
+    attributes:
+      label: Context & Key Settings
+      placeholder: "e.g. ctx=16K, Think ON, CPU mode, temperature=0.6, presence_penalty=Auto"
+    validations:
+      required: false
+
+  - type: textarea
+    id: results
+    attributes:
+      label: Test Summary (speed, quality, stability)
+      placeholder: "What worked well, tok/s or prefill observations, any issues or regressions..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Optional Logs / Diagnostics
+      render: text
+    validations:
+      required: false

@@ -101,8 +101,31 @@ class ReleasePatchEntry {
   }
 }
 
-/// Curated offline-first release history covering Tarkh `v2.5.1` down to `v1.0.0`.
+/// Curated offline-first release history covering Tarkh `v2.5.2` down to `v1.0.0`.
 const List<ReleasePatchEntry> kBundledTarkhChangelog = <ReleasePatchEntry>[
+  ReleasePatchEntry(
+    version: 'v2.5.2',
+    date: '2027-01-01',
+    title:
+        'Android Live Screen Share, Screen-to-Web Search, Calibrated Barge-In, Native Windows quanta_core & Issue #65 Fixes',
+    titleFr:
+        'Partage d\'écran Live Android, Recherche Web depuis l\'écran, Barge-In calibré, quanta_core Windows natif et Correctifs #65',
+    highlights: <String>[
+      'Android Live Screen Share & Floating Overlay: share your Android screen live into voice conversations with a compact draggable subtitle pill, 1-tap return to Tarkh, automatic screen-change ViT pre-encoding, HD OCR escalation, and 100% KV/ViT cache preservation across Voice <-> Screen Share toggles.',
+      'Voice Screen-to-Web Search & Live Clickable Sources: ask Tarkh to search the web about anything on your screen or camera with KV-prefix-preserving visual query extraction and live clickable source pills in Voice, Video, and the floating Screen Share overlay.',
+      'Self-Calibrating Loudspeaker Barge-In & Echo Guard: live speaker-to-mic acoustic calibration, 350 ms zero-CPU spike rejection, question-safe echo filtering, and clean pivot/correction handoffs so you can interrupt and steer responses naturally without stuck mics.',
+      'Issue #65 & #62 Community Fixes: 0-ULP DeltaNet checkpoint rollback when cancelling background photo prewarm (eliminating multi-turn cache=0 wipes), invariant position-0 system prompts, in-place Continue after <think> truncation with reasoning_content, Repeat/Presence penalty sliders with automatic Qwen4 anti-loop defaults, and a new Test Report issue template.',
+      'Native Windows x86_64 quanta_core Engine: added zero-dependency Win32 compatibility layer (win_compat.hpp), native Windows C++20 build & unit-test CI, and automatic quanta_core-windows-x86_64.exe discovery in Tarkh Desktop.',
+    ],
+    highlightsFr: <String>[
+      'Partage d\'écran Live Android et surcouche flottante : partagez votre écran en direct dans les discussions vocales avec bandeau sous-titres déplaçable, retour 1-tap dans Tarkh, pré-encodage ViT automatique des changements d\'écran, escalade OCR HD et conservation 100 % du cache KV/ViT entre Voix et Partage d\'écran.',
+      'Recherche Web depuis l\'écran et sources cliquables en direct : demandez à la voix une recherche web sur ce qui apparaît à l\'écran ou à la caméra sans casser le cache KV, avec boutons de sources cliquables en Voix, Vidéo et surcouche flottante.',
+      'Barge-In haut-parleur auto-calibré et filtre d\'écho : calibration acoustique en direct, rejet 0-CPU en 350 ms des pics haut-parleur, filtrage d\'écho préservant les questions utilisateur et pivots vocaux propres sans blocage micro.',
+      'Correctifs communautaires (#65 et #62) : rollback DeltaNet 0-ULP lors de l\'annulation d\'un prewarm photo (fin des resets cache=0 multi-tours), system prompt invariant en position 0, reprise Continue en place après troncature <think> via reasoning_content, sliders Repeat/Presence penalty avec mode Auto anti-boucle sur Qwen4 et nouveau template Test Report.',
+      'Moteur natif Windows x86_64 quanta_core : couche Win32 sans dépendance (win_compat.hpp), build et tests unitaires C++20 natifs Windows en CI et détection automatique de quanta_core-windows-x86_64.exe dans Tarkh Desktop.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.5.2',
+  ),
   ReleasePatchEntry(
     version: 'v2.5.1',
     date: '2027-01-01',

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -32,9 +33,13 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#if !defined(_WIN32)
 #include <sys/mman.h>
+#endif
 #include <sys/stat.h>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <unordered_map>
 #include <vector>
 
@@ -599,7 +604,7 @@ inline std::string read_text_file(const std::string & path) {
 inline std::string dir_of_path(const std::string & path) {
     struct stat st{};
     if (::stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return path;
-    size_t pos = path.find_last_of('/');
+    size_t pos = path.find_last_of("/\\");
     return (pos == std::string::npos) ? std::string(".") : path.substr(0, pos);
 }
 
