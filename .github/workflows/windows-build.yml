@@ -67,7 +67,12 @@ jobs:
           foreach ($t in $tests) {
             $exe = [System.IO.Path]::ChangeExtension($t, ".exe")
             Write-Host "=== Compiling $t ==="
-            & $cxx -std=c++20 -O2 -march=x86-64-v3 -pthread -D_FILE_OFFSET_BITS=64 -Iquanta_core $t -lws2_32 -lpsapi -Wl,--stack,8388608 -static -o $exe
+            $testFlags = @(
+              "-std=c++20", "-O2", "-march=x86-64-v3", "-pthread",
+              "-D_FILE_OFFSET_BITS=64", "-Iquanta_core", $t,
+              "-lws2_32", "-lpsapi", "-Wl,--stack,8388608", "-static", "-o", $exe
+            )
+            & $cxx @testFlags
             if ($LASTEXITCODE -ne 0) { throw "Compile failed: $t (exit=0x$($LASTEXITCODE.ToString('X8')))" }
             Write-Host "=== Running $exe ==="
             & ".\$exe"
