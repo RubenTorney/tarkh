@@ -876,8 +876,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         }
                     } else if (isMiniCpmO) {
                         // MiniCPM-o 5.5 (40L Qwen3.5-MoE hybrid, 10 Full-Attn GQA NKV=2 D=256, zero PLE):
-                        // K4V4 KV (-72% vs FP16) + BinKV-Q4 + K=6 renorm routing (lower KL than K=8 vs Official BF16
-                        // + -25% MoE bandwidth) + Official MiniCPM-o 5.5 DSpark drafter (preferred over legacy DFlash-2)
+                        // K4V4 KV (-72% vs FP16) + BinKV-Q4 + K=6 renorm routing on compact tiers (v2-XS/S/M,
+                        // -25% MoE BW + lower KL on compact TVQ; preserve full native K=8 on HQ v2-L / v2-XL)
+                        // + Official MiniCPM-o 5.5 DSpark drafter (preferred over legacy DFlash-2)
                         // + automatic lazy Q8_0-Pad32 Vision projector.
                         if (cache != "f16") {
                             add("--kv-k4v4")
@@ -886,7 +887,15 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                             add("--kv-binkv-q4")
                             add("--kv-binkv-adaptive")
                         }
-                        addAll(listOf("--moe-layer-k", "6,6,6"))
+                        val o55Base = model.file.name.lowercase(Locale.ROOT)
+                        val isMiniCpmOHq = model.file.length() >= 12_348_030_976L ||
+                            o55Base.contains("-v2-l.") || o55Base.contains("_v2_l.") ||
+                            o55Base.contains("-v2-xl.") || o55Base.contains("_v2_xl.") ||
+                            o55Base.endsWith("-l.tarkh") || o55Base.endsWith("_l.tarkh") ||
+                            o55Base.endsWith("-xl.tarkh") || o55Base.endsWith("_xl.tarkh")
+                        if (!isMiniCpmOHq) {
+                            addAll(listOf("--moe-layer-k", "6,6,6"))
+                        }
                         if (minicpmoDsparkCandidate != null) {
                             addAll(
                                 listOf(

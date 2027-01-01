@@ -503,10 +503,25 @@ QUANTA_API int32_t quanta_start_server_embedded(const QuantaEmbeddedConfig * cfg
                                             mt.find("minicpm_o") != std::string::npos ||
                                             mt.find("minicpm-o") != std::string::npos);
                     // Tarkh v2.5 alignment (Android/iOS/Desktop/Pi5):
-                    // Qwen4 uses EMNLP Eq.4; MiniCPM-o 5.5 uses K=6 renorm (lower KL than K=8 vs Official BF16, -25% MoE BW).
+                    // Qwen4 uses EMNLP Eq.4; compact MiniCPM-o 5.5 tiers (v2-XS/S/M, <11.5 GiB) use K=6 renorm
+                    // (-25% MoE BW + lower KL on compact TVQ), while HQ v2-L (13.93 GiB) & v2-XL (22.66 GiB)
+                    // preserve full native K=8 routing for audited HQ quality.
                     if (is_o55_mt) {
                         opts.moe_eq4 = false;
-                        opts.moe_layer_k[0] = opts.moe_layer_k[1] = opts.moe_layer_k[2] = 6;
+                        const std::string base_low = qc::telemetry_lower(
+                            tarkh_path.find_last_of("/\\") == std::string::npos
+                                ? tarkh_path
+                                : tarkh_path.substr(tarkh_path.find_last_of("/\\") + 1));
+                        const bool is_o55_hq = (qprobe.file_bytes >= 12348030976ULL) ||
+                            base_low.find("-v2-l.") != std::string::npos ||
+                            base_low.find("_v2_l.") != std::string::npos ||
+                            base_low.find("-v2-xl.") != std::string::npos ||
+                            base_low.find("_v2_xl.") != std::string::npos ||
+                            base_low.find("-l.tarkh") != std::string::npos ||
+                            base_low.find("-xl.tarkh") != std::string::npos;
+                        if (!is_o55_hq) {
+                            opts.moe_layer_k[0] = opts.moe_layer_k[1] = opts.moe_layer_k[2] = 6;
+                        }
                     } else {
                         opts.moe_eq4 = true;
                     }

@@ -3806,8 +3806,10 @@ fn build_quanta_cli_args(
         cli_args.push("--moe-spec-budget".into());
         cli_args.push("0".into());
     } else if is_minicpm_o_tarkh {
-        cli_args.push("--moe-layer-k".into());
-        cli_args.push("6,6,6".into());
+        if !models::is_minicpm_o_hq_tier(&cfg_snap.quanta_model) {
+            cli_args.push("--moe-layer-k".into());
+            cli_args.push("6,6,6".into());
+        }
         cli_args.push("--moe-spec-budget".into());
         cli_args.push("0".into());
     }
@@ -9731,6 +9733,39 @@ mod tests {
         assert!(q4_max.windows(2).any(|w| w == ["--power-mode", "max"]));
         assert!(q4_max.iter().any(|a| a == "--moe-eq4"));
         assert!(q4_max.iter().any(|a| a == "--kv-binkv-q4"));
+
+        // 4. MiniCPM-o 5.5 .tarkh: compact tiers (S/M) use K=6 renorm; HQ tiers (L/XL) preserve native K=8;
+        //    all tiers pass DSpark-Q4 Pareto defaults (k=3, pmin=0.55)
+        let o55_comp = models::AutoCompanions {
+            drafter: Some(("--dspark", PathBuf::from("/models/MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk"))),
+            ..Default::default()
+        };
+        let mut o55_s_cfg = sample_cfg();
+        o55_s_cfg.quanta_model = "/models/MiniCPM-o-5_5-Tarkh-v2-S.tarkh".into();
+        let (o55_s_args, _, _) =
+            build_quanta_cli_args(&o55_s_cfg, 18081, 8, 8192, "/tmp/kv", &budget, 100, &o55_comp);
+        assert!(o55_s_args.windows(2).any(|w| w == ["--moe-layer-k", "6,6,6"]));
+        assert!(o55_s_args.iter().any(|a| a == "--dspark-q4"));
+        assert!(o55_s_args.windows(2).any(|w| w == ["--dspark-k", "3"]));
+        assert!(o55_s_args.windows(2).any(|w| w == ["--dspark-pmin", "0.55"]));
+
+        for hq_model in [
+            "/models/MiniCPM-o-5_5-Tarkh-v2-L.tarkh",
+            "/models/MiniCPM-o-5_5-Tarkh-v2-XL.tarkh",
+        ] {
+            let mut o55_hq_cfg = sample_cfg();
+            o55_hq_cfg.quanta_model = hq_model.into();
+            let (o55_hq_args, _, _) =
+                build_quanta_cli_args(&o55_hq_cfg, 18081, 8, 8192, "/tmp/kv", &budget, 100, &o55_comp);
+            assert!(
+                !o55_hq_args.iter().any(|a| a == "--moe-layer-k"),
+                "{hq_model} must preserve native K=8 routing: {:?}",
+                o55_hq_args
+            );
+            assert!(o55_hq_args.iter().any(|a| a == "--dspark-q4"));
+            assert!(o55_hq_args.windows(2).any(|w| w == ["--dspark-k", "3"]));
+            assert!(o55_hq_args.windows(2).any(|w| w == ["--dspark-pmin", "0.55"]));
+        }
     }
 
     #[test]
