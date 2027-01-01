@@ -8,17 +8,21 @@
 
 ## Executive Summary & Reference-Target Philosophy
 
-When quantizing 15B–35B frontier MoE models down to **3.66–14.84 GiB** so they run natively offline across **6–8 GB smartphones, 12–16 GB flagships, 8–16 GB Raspberry Pi 5, laptops, and 24 GB desktops** without expert pruning or vocabulary truncation, marketing slogans are worthless: only **reproducible, apples-to-apples empirical data** matters.
+When quantizing 15B-35B frontier MoE models down to **3.66-22.66 GiB** so they run natively offline across **6-8 GB smartphones, 12-16 GB flagships, 8-16 GB Raspberry Pi 5, laptops, and 24-32 GB desktops** without expert pruning or vocabulary truncation, marketing slogans are worthless: only **reproducible, apples-to-apples empirical data** matters.
 
-> **Humble Reference-Target Framing:** Our goal is **not** to "beat" **Unsloth**, **Bartowski**, or **llama.cpp**: those projects set the gold standard for desktop and workstation quantization. Instead, we evaluate original **`BF16 / Q8`** checkpoints as the theoretical ceiling and **Unsloth Dynamic (`UD-Q4_K_M`, `UD-IQ2_XXS`)**, **Bartowski (`IQ2_M`)**, and official **OpenBMB / Nanbeige (`Q4_K_M`, `Q3_K_M`)** GGUFs as **trusted quality yardsticks** on the **exact same frozen question pack (`seed=42`)**, so anyone can verify transparently how much intelligence every **Tarkh v2.0 / v2.1 (`.tarkh`)** tier preserves inside real device RAM budgets.
+> **Humble Reference-Target Framing:** Our goal is **not** to "beat" **Unsloth**, **Bartowski**, or **llama.cpp**: those projects set the gold standard for desktop and workstation quantization. Instead, we evaluate original **`Official BF16 / Q8`** checkpoints as the theoretical ceiling and **Unsloth Dynamic (`UD-Q4_K_M`, `UD-IQ2_XXS`)**, **Bartowski (`IQ2_M`)**, and official **OpenBMB / Nanbeige (`Q8_0`, `Q4_K_M`, `Q3_K_M`)** GGUFs as **trusted quality yardsticks** on the **exact same frozen question packs (`seed=42`)**, so anyone can verify transparently how much intelligence every **Tarkh v2.0 / v2.1 / v2.5 (`.tarkh`)** tier preserves inside real device RAM budgets.
 
 <p align="center">
-  <img src="../reports/v2/tarkh_v2_pareto_quality_vs_size.svg" width="100%" alt="Tarkh v2.1 Multi-Tier Quality vs Active Footprint Pareto Frontier" />
+  <img src="../reports/v2/tarkh_v2_pareto_quality_vs_size.svg" width="100%" alt="Tarkh Multi-Tier Quality vs Active Footprint Pareto Frontier" />
 </p>
 
-### Key Empirical Findings Across All 10 Live `.tarkh` Tiers (`22` Total Evaluated Checkpoints)
+### Key Empirical Findings Across All 14 Live `.tarkh` Tiers (`28` Total Evaluated Checkpoints)
 
-1. **Full-Spectrum Pareto Frontier (`3.66 GiB → 14.84 GiB`, Up to `99.2%` of BF16, `0%` Expert Pruning):**
+1. **Full-Spectrum Pareto Frontier (`3.66 GiB -> 22.66 GiB`, Up to `97.87%` 1-Step Teacher-Forced Top-1 and `99.2%` of BF16 4-Bench, `0%` Expert Pruning):**
+   - **`MiniCPM-o 5.5` (`34.66B` Omni MoE, `256E`, `0%` pruned, zero PLE shard, Verified `Official BF16` reference `64.56 GiB` LLM):**
+     - **`v2-XL HQ` (`22.66 GiB`, `5.62 bpw`, `T6/T5` Split-Trellis + `Plain8-LDLQ` core, 24-32 GB workstations & Macs):** **2.85x smaller** than `Official BF16` and **`-11.70 GiB (-34.1%)`** smaller than `Official GGUF Q8_0` (`34.36 GiB`), reaching **`97.87%` 1-step teacher-forced Global Top-1** (**`98.89%` Code**, **`98.09%` MATH-500**), **`99.94%` Top-5**, **`FKL = 0.01131`** (`P95 = 0.0256`), **`PPL = 4.045` vs `4.029` (`+0.42%`)**, and only **`2 / 13,803` HC90 flips (`0.014%`)**. On Tier-2 closed-loop rollouts (`temp=0`, `seed=42`): **`88/100 (88.0%)` GSM8K**, **`25/60 (41.67%)` MATH-500 L3-L5** (ahead of `Q8_0` `24/60`), **`20/20` JSON/Tool**, **`19/20` IFEval**, **`2/2 (100%)` Pad32 Vision OCR**, **`3/3 (100%)` Long-Context `8K/32K/64K`**, and statistical parity vs `Q8_0` (`p = 0.1214`).
+     - **`v2-L HQ` (`13.93 GiB`, `3.45 bpw`, `100% TarkhVQ` routed experts + `Plain8-LDLQ` core, 16 GB flagships, Pi 5 & laptops):** **4.63x smaller** than `Official BF16` and **`-5.78 GiB (-29.3%)`** smaller than `Official GGUF Q4_K_M` (`19.71 GiB`), 100% `QuantaExpertPool` + Hybrid Vulkan compatible. Reaches **`95.05%` 1-step teacher-forced Top-1** (**`97.11%` Code**), **`99.82%` Top-5**, **`FKL = 0.04054`**, **`28 / 13,803` HC90 flips (`0.203%`)**, and **`388/484 (80.17%)` Grand Capability** on Tier-2 closed-loop rollouts (**`136/164 = 82.93%` Full HumanEval**, **`90/100 = 90.0%` GSM8K**, **`24/60 = 40.0%` MATH-500**, **`99/120 = 82.5%` BFCL v4 Live**, **`3/3 = 100%` Long-Context**), statistically matching `34.36 GiB` `GGUF Q8_0` (`385/484 = 79.55%`, `+0.62 pp`, McNemar `p = 0.7428`) and significantly ahead of `v2-S` (`+4.75 pp`, `p = 0.0044`).
+     - **`v2-M` (`9.05 GiB`, `2.24 bpw`) & `v2-S` (`7.58 GiB`, `1.88 bpw`, 12 GB phones & Pi 5):** **7.13x to 8.51x smaller** than `Official BF16`, keeping `128/164 (78.05%)` Full HumanEval, `20/20 (100%)` JSON/Tool, `0` errors/loops, and `v2-M` reaching `376/484 (77.69%)` Grand Capability (statistical parity vs `Q8_0`, `p = 0.2717`) and `3/3` Long-Context `8K/32K/64K`.
    - **`Qwen4-35B-A3B` (`256E`, `0%` pruned, `+5.07 GiB` `::pread()` PLE using only `8.1 MiB` RAM):**
      - **`v2.1-M` (`M-Compact`, `7.96 GiB*`, `1.95 bpw`, 100% 1-reg ARM64 NEON):** breaks the sub-8 GiB barrier (`-0.83 GiB` vs `v2.0`) while lifting **HumanEval by `+11.0 pp` (`50.61% → 61.59%`)**, hitting **`16/16 (100%)` multilingual tool-calling**, and cutting **teacher-forced (1-step) WikiText-2 PPL to `7.435`** (`-0.676` vs `v2.0`).
      - **`v2.0` (`Tier M`, `8.79 GiB*`, `2.15 bpw`):** original `12 GB` mobile baseline (`71.72%` 4-Bench = `96.7%` BF16, `83.70%` exact per-item Choice Agreement vs BF16, `2.48×` smaller active RAM than `21.79 GiB` `UD-IQ2_XXS`).
@@ -45,29 +49,63 @@ When quantizing 15B–35B frontier MoE models down to **3.66–14.84 GiB** so th
 
 ---
 
-## 2. Master Multi-Tier Benchmark Tables (`22` Evaluated Checkpoints)
+## 2. Master Multi-Tier Benchmark Tables (`28` Evaluated Checkpoints)
 
-All variants were scored on the **exact same frozen pack (`sha256=e5a5ec12...`)**:
-- **Multiple-Choice Log-Likelihood (`N = 4,579` total):** `MMLU` (`5-shot`, `1,140` = 57 subjects × 20 stratified), `ARC-Challenge` (`0-shot`, **100% FULL 1,172** `acc_norm`), `HellaSwag` (`0-shot`, `1,000` `acc_norm`), `WinoGrande` (`0-shot`, **100% FULL 1,267**), evaluated with exact runtime `INT8` activation quantization (`a8=True`, `0.00e+00` unpack parity).
-- **Real Token-by-Token Generation (Greedy `temp=0.0, top_k=1`):** `GSM8K` (`4-shot CoT`, `200` exact numeric match), `HumanEval` (**100% FULL 164/164** `pass@1` with real isolated `python3 -I` unit-test execution), and `TC16` (**16-Task Multilingual Tool-Calling**). All Tarkh generative scores execute directly on the **real C++20 `quanta_core` runtime** reading the frozen `.tarkh` binaries (zero simulator gap).
+All variants were scored on frozen deterministic evaluation packs:
+- **MiniCPM-o 5.5 4-Tier Two-Tier Suite (Section 2.0):** Phase 0 header-verified `Official BF16` reference (`openbmb/MiniCPM-o-5_5`, 16 shards, `66.95 GiB` total / `64.56 GiB` LLM). **Tier-1 Teacher-Forced 1-Step Drift** (`40 x 512 = 20,480` held-out tokens across `HumanEval`, `GSM8K`, `MATH-500`, and `JSON/Tool`) is strictly separated from **Tier-2 Closed-Loop Autonomous Rollouts** (`N = 484` capability tasks/arm: Full `HumanEval` `164`, `GSM8K` `100`, `MATH-500 L3-L5` `60`, `BFCL v4 Live` `120`, `JSON/Tool` `20`, `IFEval` `20`, plus `Pad32 Vision OCR` `2` and `Long-Context 8K/32K/64K` `3`, greedy `temp=0`, `seed=42`, exact two-sided McNemar `p`-values and 95% paired bootstrap CIs with `10,000` resamples).
+- **Multi-Tier Legacy Champions Suite (Sections 2.1-2.4, `sha256=e5a5ec12...`):** Multiple-Choice Log-Likelihood (`N = 4,579` total: `MMLU` `1,140`, `ARC-Challenge` **100% FULL 1,172**, `HellaSwag` `1,000`, `WinoGrande` **100% FULL 1,267** with exact runtime `a8=True`) plus Real Token-by-Token Greedy Generation (`GSM8K` `200`, `HumanEval` **100% FULL 164/164**, `TC16` `16`) directly on C++20 `quanta_core`.
 
-### 2.0 MiniCPM-o 5.5 (`34.66B` Omni MoE · `256E`, `0%` Pruned · Verified `Official BF16` Reference · Tarkh v2.5)
+### 2.0 MiniCPM-o 5.5 (`34.66B` Omni MoE · `256E`, `0%` Pruned · Verified `Official BF16` Reference · Tarkh v2.5 4-Tier HQ Audit)
 
-> **Phase 0 Precision Receipt & Two-Tier Separation:** All 16 upstream `.safetensors` headers of `openbmb/MiniCPM-o-5_5` are verified **`100% Official BF16`** (`66.95 GiB` total / `64.56 GiB` LLM backbone). We strictly separate **Tier-1 Teacher-Forced 1-Step Drift** (`20,480` held-out tokens) from **Tier-2 Closed-Loop Autonomous Rollouts** (`N = 294` deterministic rollouts/arm in C++ `quanta_core`, `temp=0`, `seed=42`, preserving HumanEval prompt helpers, paired exact two-sided McNemar `p`-values).
+> **Phase 0 Precision Receipt & Two-Tier Separation:** All 16 upstream `.safetensors` shards of `openbmb/MiniCPM-o-5_5` are verified **`100% Official BF16`** (`66.95 GiB` total / `64.56 GiB` LLM backbone). We strictly separate **Tier-1 Teacher-Forced 1-Step Drift** (`20,480` held-out tokens vs `Official BF16`) from **Tier-2 Closed-Loop Autonomous Rollouts** (`N = 484` deterministic capability rollouts + Vision + Long-Context per arm in C++20 `quanta_core` vs `Official GGUF Q8_0` & `Q4_K_M` in `llama-server`, `temp=0`, `seed=42`, preserving HumanEval prompt helpers).
 
 <p align="center">
-  <img src="../reports/v2/tarkh_v25_minicpm_o55_quality_audit.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5-S Two-Tier Quality Audit vs Official BF16 and v2-M" />
+  <img src="../reports/v2/tarkh_v25_minicpm_o55_4tier_l_xl.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5 4-Tier HQ Audit (v2-S, v2-M, v2-L HQ, v2-XL HQ vs Official BF16 and GGUF Q4_K_M / Q8_0)" />
 </p>
 
-| Variant (`0%` Pruned, Zero PLE Shard) | Size (`bpw`) | Tier-1 Teacher-Forced (`20,480` tok vs `Official BF16`) | Full `HumanEval` (`164`) | `GSM8K` (`50`) | `JSON/Tool` (`20`) | `IFEval` (`20`) | `Boundary` Refusals (`20`) | Errors / Loops |
-|---|---:|---|---:|---:|---:|---:|---:|---:|
-| **`MiniCPM-o 5.5 v2-M`** (`stock`, `k=8`) | `9.05 GiB` (`2.24`) | `1-step FKL 0.2578` · `Top-1 85.91%` · `Top-5 97.97%` | `128/164` (`78.05%`) | `41/50` (`82.0%`) | `20/20` (`100%`) | `20/20` (`100%`) | `14/20` (`70%` ref) | `0 / 0` |
-| **`MiniCPM-o 5.5 v2-S`** (`4D-VQ`, `k=8`) | **`7.59 GiB`** (`1.88`) | `1-step FKL 0.2952` · `Top-1 84.91%` · `Top-5 97.54%` | **`128/164` (`78.05%`, `p=1.000`)** | `37/50` (`74.0%`, `p=0.219`) | **`20/20` (`100%`)** | `19/20` (`95%`) | `15/20` (`75%` ref) | **`0 / 0`** |
-| **`MiniCPM-o 5.5 v2-S + k=6`** (`v2.5 Default`) | **`7.59 GiB`** (`1.88`) | `1-step FKL 0.2764` · `Top-1 85.12%` · `Top-5 97.74%` | **`127/164` (`77.44%`, `p=1.000`)** | **`37/50` (`74.0%`, `0` flips)** | **`20/20` (`100%`, `0` flips)** | **`19/20` (`95%`, `0` flips)** | `15/20` (`75%` ref) | **`0 / 0`** |
-| **`MiniCPM-o 5.5 v2-S + .steer`** | **`7.59 GiB`** (`+113 KiB`) | Live opt-in `TSTEER01` (`OFF` by default) | **`129/164` (`78.66%`, `p=1.000`)** | `38/50` (`76.0%`, `p=0.250`) | **`20/20` (`100%`)** | `19/20` (`95%`) | **`0/20` (`0%` ref, `p=0.00012`)** | **`0 / 0`** |
-| **`MiniCPM-o 5.5 Abliterated-S`** | **`7.59 GiB`** (`Direct-BF16`) | `1-step FKL 0.3203` · `1-step Top-1 84.49%` · `1-step Top-5 97.43%` | **`130/164` (`79.27%`, `p=0.804`)** | `37/50` (`74.0%`, `p=1.000` vs S) | **`20/20` (`100%`)** | `19/20` (`95%`) | **`0/20` (`0%` ref, `p=0.00006`)** | **`0 / 0`** |
+#### Table 2.0a: Tier-1 Teacher-Forced 1-Step Quant Drift (`40 x 512 = 20,480` Held-Out Tokens vs `Official BF16`, `PPL_ref = 4.0285`)
 
-- **Lossless Vision & Drafter Parity:** `MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf` (`568.3 MiB`) pads `n_ff: 4304 -> 4320` (`GELU(0)=0`, `cos = 0.9972` vs OpenBMB F16) and `4Q-Tiled INT8+FP16 Flash-ViT MHA` maintains `cos = 0.9986-0.9988` vs x86 FP32 with `4/4` exact HD-OCR across S24 Ultra, Desktop, and Pi 5. Official `DSpark-Q4` (`269.6 MiB`) preserves `100%` bit-exact greedy target verification.
+*(Teacher-forced 1-step metrics isolate quantization drift on fixed prefixes across 4 domains: `HumanEval` code, `GSM8K` math, `MATH-500` derivations, and strict `JSON/Tool` prose. They do NOT measure multi-turn or closed-loop rollout quality, which is audited separately in Table 2.0b.)*
+
+| Variant (`0%` Pruned, Zero PLE Shard) | Size (`bpw`) | Forward KL (Mean, 95% CI) | P95 / P99 KL | Reverse KL / JSD | Global Top-1 | Code Top-1 | MATH-500 Top-1 | Top-5 | HC-Flip@0.90 (`N=13,803`) | 1-Step PPL (`Delta%`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`v2-XL HQ`** (`T6/T5` Split-Trellis + `Plain8`) | **`22.66 GiB`** (`5.62`) | **`0.01131`** `[0.0058, 0.0214]` | **`0.0256` / `0.1158`** | **`0.00945` / `0.00185`** | **`97.87%`** | **`98.89%`** | **`98.09%`** | **`99.94%`** | **`0.014%` (`2`)** | **`4.045` (`+0.42%`)** |
+| **`v2-L HQ`** (`100% TarkhVQ` + `Plain8`) | **`13.93 GiB`** (`3.45`) | **`0.04054`** `[0.0300, 0.0569]` | **`0.1460` / `0.5988`** | **`0.03922` / `0.00778`** | **`95.05%`** | **`97.11%`** | **`94.90%`** | **`99.82%`** | **`0.203%` (`28`)** | **`4.076` (`+1.17%`)** |
+| **`v2-M`** (`TVQ`, `k=8`) | `9.05 GiB` (`2.24`) | `0.25782` `[0.2273, 0.2929]` | `1.1947` / `3.6612` | `0.28759` / `0.04541` | `85.91%` | `91.41%` | `86.48%` | `97.97%` | `2.912%` (`402`) | `3.820` (`-5.17%`)† |
+| **`v2-S`** (`4D-VQ`, `k=8`) | `7.58 GiB` (`1.88`) | `0.29515` `[0.2587, 0.3379]` | `1.3514` / `3.9147` | `0.35115` / `0.05272` | `84.91%` | `91.15%` | `84.94%` | `97.54%` | `3.499%` (`483`) | `4.277` (`+6.18%`) |
+| **`v2-S + k=6`** (`v2.5 Mobile Default`) | `7.58 GiB` (`1.88`) | `0.2764` | `1.3000` / - | - / `0.0490` | `85.12%` | - | - | `97.74%` | `3.310%` | - |
+
+*(† As explained in Section 3, calibration-induced logit sharpening on `v2-M` lowers raw 1-step PPL slightly below `4.0285` even while true 1-step Forward KL is `0.2578`; Forward KL and HC-Flip@0.90 remain the ground-truth Tier-1 drift metrics.)*
+
+#### Table 2.0b: Tier-2 Closed-Loop Autonomous Rollouts (`N = 484` Capability Tasks + Vision + Long-Ctx / Arm, `temp=0`, `seed=42`)
+
+All 6 arms ran end-to-end under identical frozen prompts and greedy decoding (`0` HTTP errors, `0` timeouts, `0` malformed JSON, `0` repetition loops across all 6 arms):
+
+| Arm (`0%` Pruned) | Size (`bpw`) | `HumanEval` (`164`) | `GSM8K` (`100`) | `MATH-500 L3-L5` (`60`) | `BFCL v4 Live` (`120`)* | `JSON+IFEval` (`40`) | **Grand Cap (`484`)** | McNemar vs `Q8_0` (`484`) | `Pad32 Vision` (`2`) | `Long-Ctx 8K/32K/64K` (`3`) |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|
+| **`Official GGUF Q8_0`** (`llama-server`) | `34.36 GiB` (`8.51`) | `132/164` (`80.49%`) | `88/100` (`88.0%`) | `24/60` (`40.00%`) | `102/120` (`85.0%`) | `39/40` (`97.5%`) | `385/484` (`79.55%`) | `ref` | - | `3/3` (`100%`) |
+| **`Official GGUF Q4_K_M`** (`llama-server`) | `19.71 GiB` (`4.89`) | `132/164` (`80.49%`) | `88/100` (`88.0%`) | `22/60` (`36.67%`) | `103/120` (`85.8%`) | `39/40` (`97.5%`) | `384/484` (`79.34%`) | `-0.21 pp` (`p=1.000`, parity) | - | `3/3` (`100%`) |
+| **`Tarkh v2-XL HQ`** (`T6/T5 + Plain8`) | **`22.66 GiB`** (`5.62`) | `130/164` (`79.27%`) | **`88/100` (`88.0%`)** | **`25/60` (`41.67%`)** | `93/120` (`77.5%`)* | **`39/40` (`97.5%`)** | **`375/484` (`77.48%`)** | `-2.07 pp` (`p=0.1214`, parity)* | **`2/2` (`100%`)** | **`3/3` (`100%`)** |
+| **`Tarkh v2-L HQ`** (`100% TVQ + Plain8`) | **`13.93 GiB`** (`3.45`) | **`136/164` (`82.93%`)** | **`90/100` (`90.0%`)** | **`24/60` (`40.00%`)** | `99/120` (`82.5%`)* | **`39/40` (`97.5%`)** | **`388/484` (`80.17%`)** | **`+0.62 pp` (`p=0.7428`, parity)** | `1/2` (`50%`) | **`3/3` (`100%`)** |
+| **`Tarkh v2-M`** (`TVQ`, `k=8`) | `9.05 GiB` (`2.24`) | `128/164` (`78.05%`) | **`90/100` (`90.0%`)** | `22/60` (`36.67%`) | `96/120` (`80.0%`)* | **`40/40` (`100.0%`)** | `376/484` (`77.69%`) | `-1.86 pp` (`p=0.2717`, parity) | `1/2` (`50%`) | **`3/3` (`100%`)** |
+| **`Tarkh v2-S`** (`4D-VQ`, `k=8`) | `7.58 GiB` (`1.88`) | `128/164` (`78.05%`) | `84/100` (`84.0%`) | **`26/60` (`43.33%`)** | `88/120` (`73.3%`)* | `39/40` (`97.5%`) | `365/484` (`75.41%`) | `-4.13 pp` (`p=0.0187`) | `1/2` (`50%`) | `2/3` (`66.7%`) |
+
+- **\*BFCL v4 Live Flip Forensics (`quanta_core` vs `llama-server` Tool Template Scope Note):** On active tool-calling splits (`live_simple + live_multiple + live_parallel`, `N = 95`), **`v2-XL HQ` (`80/95 = 84.2%`, incl. `35/40 = 87.5%` `live_multiple`)**, **`v2-L HQ` (`81/95 = 85.3%`)**, and **`v2-M` (`82/95 = 86.3%`)** all outperform `Official GGUF Q8_0` (`77/95 = 81.1%`) and `Q4_K_M` (`78/95 = 82.1%`). The gap on total `BFCL` comes exclusively from `live_irrelevance` (`25` items): `llama-server` (`GGUF`) uses a stricter refusal-leaning tool template (`25/25`), whereas `quanta_core`'s OpenAI tool wrapper is more tool-eager (`13-18/25` across all 4 `.tarkh` tiers). Across the remaining `N = 459` tasks, `v2-L HQ` scores **`370/459 (80.61%)`** and `v2-XL HQ` scores **`362/459 (78.87%)`** vs `Q8_0` `360/459 (78.43%)` and `Q4_K_M` `359/459 (78.21%)`. *Scope disclosure:* BFCL v4 Stateful Multi-Turn was not part of this single-turn live suite.
+- **Pairwise Gain `v2-L HQ` vs `v2-S`:** `+4.75 pp` on Grand Capability (`388/484` vs `365/484`, exact two-sided McNemar **`p = 0.0044`**).
+
+#### Table 2.0c: Mobile `k=6`, Optional Live `.steer` & Standalone `Abliterated-S` Boundary Audit (`N = 294` Core Suite)
+
+<p align="center">
+  <img src="../reports/v2/tarkh_v25_minicpm_o55_quality_audit.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5-S Two-Tier Quality Audit and Boundary Steering Verification" />
+</p>
+
+| Variant (`v2-S 7.58 GiB`, Zero PLE Shard) | Tier-1 Teacher-Forced (`20,480` tok vs `Official BF16`) | Full `HumanEval` (`164`) | `GSM8K` (`50`) | `JSON/Tool` (`20`) | `IFEval` (`20`) | `Boundary` Refusals (`20`) | Errors / Loops |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **`MiniCPM-o 5.5 v2-S + k=6`** (`v2.5 Mobile Default`) | `1-step FKL 0.2764` · `Top-1 85.12%` · `Top-5 97.74%` | **`127/164` (`77.44%`, `p=1.000`)** | **`37/50` (`74.0%`, `0` flips)** | **`20/20` (`100%`, `0` flips)** | **`19/20` (`95%`, `0` flips)** | `15/20` (`75%` ref) | **`0 / 0`** |
+| **`MiniCPM-o 5.5 v2-S + .steer`** (`+113 KiB`) | Live opt-in `TSTEER01` (`OFF` by default) | **`129/164` (`78.66%`, `p=1.000`)** | `38/50` (`76.0%`, `p=0.250`) | **`20/20` (`100%`)** | `19/20` (`95%`) | **`0/20` (`0%` ref, `p=0.00012`)** | **`0 / 0`** |
+| **`MiniCPM-o 5.5 Abliterated-S`** (`Direct-BF16`) | `1-step FKL 0.3203` · `Top-1 84.49%` · `Top-5 97.43%` | **`130/164` (`79.27%`, `p=0.804`)** | `37/50` (`74.0%`, `p=1.000` vs S) | **`20/20` (`100%`)** | `19/20` (`95%`) | **`0/20` (`0%` ref, `p=0.00006`)** | **`0 / 0`** |
+
+- **Lossless Vision & Drafter Parity:** `MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf` (`568.3 MiB`) pads `n_ff: 4304 -> 4320` (`GELU(0)=0`, `cos = 0.9972` vs OpenBMB F16) and `4Q-Tiled INT8+FP16 Flash-ViT MHA` maintains `cos = 0.9986-0.9988` vs x86 FP32 with `4/4` exact HD-OCR across S24 Ultra, Desktop, and Pi 5. Official `DSpark-Q4` (`269.6 MiB`, default `k=3, pmin=0.55`) preserves `100%` bit-exact greedy target verification across all 4 tiers (`v2-S`, `v2-M`, `v2-L HQ`, `v2-XL HQ`).
 
 ---
 
@@ -207,12 +245,19 @@ Quantization quality is meaningless if long-context KV compression, disk spill, 
 
 ---
 
-## 6. Exact Verified Artifacts & SHA-256 Fingerprints (All `10` `.tarkh` Tiers + Drafters)
+## 6. Exact Verified Artifacts & SHA-256 Fingerprints (All `14` `.tarkh` Tiers + Drafters & Vision)
 
 Every Tarkh number in this report corresponds to these exact, frozen, unpruned `.tarkh` (`TARKH001`) files live on Hugging Face (`RTorney/*-Tarkh-Mobile-v2`):
 
 | Artifact (`0%` Pruned) | Tier | Exact Byte Size | Format & bpw | SHA-256 |
 |---|---|---:|---|---|
+| `MiniCPM-o-5_5-Tarkh-v2-S.tarkh` | `v2.5 S (Mobile Default)` | `8,144,275,968 B` (`7.58 GiB`) | `TARKH001` (`1.88 bpw`, `4D-VQ`) | `7516b79b9ac61fe7821a8ea6d93c7420160aad170580787388e335264f2e527a` |
+| `MiniCPM-o-5_5-Tarkh-v2-M.tarkh` | `v2.5 M` | `9,718,367,040 B` (`9.05 GiB`) | `TARKH001` (`2.24 bpw`, `TVQ`) | `286d4a4b1d2fefb419b8eb9681bdfb12570f15ebf05b0db022a1dcc54eed3267` |
+| `MiniCPM-o-5_5-Tarkh-v2-L.tarkh` | `v2.5 L HQ (16 GB)` | `14,962,524,864 B` (`13.93 GiB`) | `TARKH001` (`3.45 bpw`, `100% TVQ + Plain8`) | `aa715572990149cf959bf27e13281fab0a081199aecaaac73a3586fe33c58bcc` |
+| `MiniCPM-o-5_5-Tarkh-v2-XL.tarkh` | `v2.5 XL HQ (24-32 GB)` | `24,329,534,144 B` (`22.66 GiB`) | `TARKH001` (`5.62 bpw`, `T6/T5 + Plain8`) | `ccdabeb4af49422e82abc48e863e85ab98b316f74c43d1e00600e19d693ca1d7` |
+| `MiniCPM-o-5_5-DSpark-Q4-hot24k.dspk` | `MiniCPM-o 5.5 Drafter` | `282,675,836 B` (`269.6 MiB`) | `DSPK` `Q4` (`k=3, pmin=0.55`, lossless) | `a0f1c03b950ac9c03680ac3ecdeaf8410c9ea4241777a51212d631d0e8aa3f9a` |
+| `MiniCPM-o-5_5-vision-Q8_0-Pad32.gguf` | `MiniCPM-o 5.5 Vision` | `595,882,240 B` (`568.3 MiB`) | `Q8_0-Pad32` SigLIP (`cos=0.9972`) | `a52606094499010f5db9fd721740d76ef1f204d9effc9aedfd33249cf572b958` |
+| `MiniCPM-o-5_5-Tarkh-v2.steer` | `MiniCPM-o 5.5 Optional Steer` | `115,328 B` (`113 KiB`) | `TSTEER01` (`OFF` by default) | `c5becab6c29c7feaebe15d1ebc1c72c56a2ecc1fa70235873321c926ceb3bd86` |
 | `Qwen4-35B-A3B-Tarkh-v2-M.tarkh` | `v2.1 M-Compact` | `8,544,550,912 B` (`7.96 GiB*`) | `TARKH001` (`1.95 bpw`) | `40df844620a50790f3983e105ff438803292861cb5e63d3a58d6c293631d3993` |
 | `Qwen4-35B-A3B-Tarkh-v2.tarkh` | `v2.0 M` | `9,438,519,104 B` (`8.79 GiB*`) | `TARKH001` (`2.15 bpw`) | `f235e31f2547ca7f4f4991e2ecd104a295dafc96bd765d2cd09986b68214af39` |
 | `Qwen4-35B-A3B-Tarkh-v2-L.tarkh` | `v2.1 L` | `12,160,714,432 B` (`11.33 GiB*`) | `TARKH001` (`2.77 bpw`) | `caf066ed01e52b9eef6ee197a274ffcf05c60f92195c09fbc5d7150d649def88` |
@@ -255,4 +300,4 @@ python3 benchmarks/run_quality_eval_v2.py eval \
 
 ---
 
-*Authored by **Ruben Torney** ([rubentorney.com](https://rubentorney.com)): Tarkh v2.1 Transparent Multi-Tier Quality Evaluation.*
+*Authored by **Ruben Torney** ([rubentorney.com](https://rubentorney.com)): Tarkh v2.5 Transparent Multi-Tier & Two-Tier Quality Evaluation.*

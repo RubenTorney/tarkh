@@ -101,8 +101,31 @@ class ReleasePatchEntry {
   }
 }
 
-/// Curated offline-first release history covering Tarkh `v2.5.0` down to `v1.0.0`.
+/// Curated offline-first release history covering Tarkh `v2.5.1` down to `v1.0.0`.
 const List<ReleasePatchEntry> kBundledTarkhChangelog = <ReleasePatchEntry>[
+  ReleasePatchEntry(
+    version: 'v2.5.1',
+    date: '2027-01-01',
+    title:
+        'MiniCPM-o 5.5 HQ v2-L & v2-XL, Android SIGSEGV (139) Fixes & Steady Multi-Thread Stability',
+    titleFr:
+        'MiniCPM-o 5.5 HQ v2-L & v2-XL, Correctifs Android SIGSEGV (139) et Stabilité Multi-Threads',
+    highlights: <String>[
+      'Fixed Android SIGSEGV (139) on MiniCPM-o 5.5 and Qwen4-35B (Issues #65, #66): added full K4V4 key serialization/deserialization and kKvFlagK4V4 header validation in direct-RAM .kvcache save and cold restore (0-ULP verified).',
+      'Fixed Android SIGSEGV (139) on long-context MiniCPM5-15B and HyperOS/Qualcomm dynamic thread transitions (Issue #67): replaced split ThreadPool generation atomics with a single 64-bit atomic job descriptor (disarmed before return), reset core_ctl windows on burst start to prevent false 5->3 thread drops, and re-pinned thread 0 to the prime core.',
+      'Strict GPU Limit = 0% Bypass & Accurate Crash Diagnostics (Issue #66): GPU limit 0% (QUANTA_GPU_CAP_PCT=0 / TARKH_NO_VK=1) now skips Vulkan completely on all 4 engines, runtime crash dialogs inspect post-startup logs only, and an async-signal-safe [tarkh-crash] handler prints exact fault addresses and PCs.',
+      'MiniCPM-o 5.5 HQ v2-L (13.93 GiB, 80.17% Tier-2, p=0.74 vs Q8_0) & v2-XL (22.66 GiB, 97.87% Top-1, 100% Vision OCR): added to the Ed25519-signed catalog across Mobile and Desktop, preserving full K=8 routing on HQ tiers plus DSpark Pareto k=3 / pmin=0.55 defaults across CLI and --bench-report.',
+      'iOS & Cross-Platform Alignment: fixes Swift AVCaptureOutput camera connection label on iOS and aligns C-ABI / Desktop / Raspberry Pi 5 / Linux release binaries to v2.5.1.',
+    ],
+    highlightsFr: <String>[
+      'Correctif Android SIGSEGV (139) sur MiniCPM-o 5.5 et Qwen4-35B (Issues #65, #66) : prise en charge complète K4V4 (kv.k4 et flag kKvFlagK4V4) dans la sauvegarde et la restauration disque .kvcache en RAM directe (vérifié 0-ULP).',
+      'Correctif Android SIGSEGV (139) sur MiniCPM5-15B long contexte et transitions dynamiques HyperOS/Qualcomm (Issue #67) : remplacement des atomiques séparés du ThreadPool par un unique descripteur atomique 64 bits désarmé avant retour, remise à zéro de la fenêtre core_ctl pour éviter les faux bridages 5->3 threads et ré-épinglage immédiat du thread 0 sur cœur Prime.',
+      'Respect strict du plafond GPU 0 % et diagnostics de crash précis (Issue #66) : GPU 0 % (QUANTA_GPU_CAP_PCT=0 / TARKH_NO_VK=1) court-circuite complètement Vulkan sur les 4 moteurs, les erreurs runtime filtrent les logs post-démarrage et un handler [tarkh-crash] signale adresse et PC exacts.',
+      'MiniCPM-o 5.5 HQ v2-L (13,93 Gio, 80,17 % Tier-2, p=0,74 vs Q8_0) et v2-XL (22,66 Gio, 97,87 % Top-1, 100 % Vision OCR) : ajoutés au catalogue signé Ed25519 (Mobile et Desktop) avec routage complet K=8 préservé sur les tiers HQ et DSpark Pareto k=3 / pmin=0,55 aligné sur CLI et --bench-report.',
+      'Alignement iOS et multi-plateformes : correctif caméra Swift iOS et alignement des binaires C-ABI, Desktop, Raspberry Pi 5 et Linux en v2.5.1.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.5.1',
+  ),
   ReleasePatchEntry(
     version: 'v2.5.0',
     date: '2026-12-31',
