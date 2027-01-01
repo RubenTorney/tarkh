@@ -4959,7 +4959,8 @@ inline void tvq_strips_i64_avxvnni_bf(const uint8_t * __restrict W_base,
 }
 
 // --- AVX-512-VNNI (512-bit EVEX vpdpbusd: 1 instruction per 64 weights, 32 ZMM regs, 0-ULP!) ---
-#if defined(__clang__) && __clang_major__ >= 18
+// Clang 18..21 required explicit "evex512" alongside avx512*; Clang 22+ removed the feature flag.
+#if defined(__clang__) && __clang_major__ >= 18 && __clang_major__ < 22
 #  define QC_TARGET_AVX512_VNNI "avx512f,avx512bw,avx512vl,avx512vnni,evex512"
 #else
 #  define QC_TARGET_AVX512_VNNI "avx512f,avx512bw,avx512vl,avx512vnni"
