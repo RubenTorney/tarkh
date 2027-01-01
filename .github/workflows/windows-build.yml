@@ -56,6 +56,7 @@ jobs:
           $env:PATH = "$clangBin;$env:PATH"
           $cxx = Join-Path $clangBin "clang++.exe"
           if (-not (Test-Path $cxx)) { throw "Missing CLANG64 compiler at $cxx" }
+          Write-Host "Runner CPU: $((Get-CimInstance Win32_Processor | Select-Object -First 1).Name)"
           Write-Host "Using C++ compiler for tests: $cxx"
           $tests = @(
             "quanta_core/test_tarkh_fmt.cpp",

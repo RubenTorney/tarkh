@@ -5537,6 +5537,62 @@ static inline void tvq_avxvnni_panel_4x2(const int8_t * __restrict Wl1_u8, // [n
         acc_b4[b * 4 + 3] += tvq_avx2_hsum_epi32(c03);
     }
 }
+
+// EVEX-encoded 256-bit vpdpbusd panel (Intel Ice/Tiger/Cascade/Sapphire + AMD Zen 4/5).
+// MUST be kept separate from {vex} AVX-VNNI above: CPUs with AVX512-VNNI+VL but without
+// CPUID.7.1:EAX[4] (AVX-VNNI), such as Intel Ice Lake Xeon and AMD Zen 4, trap #UD on {vex} vpdpbusd!
+__attribute__((target(QC_TARGET_AVX512_VNNI), noinline))
+static inline void tvq_avx512vnni_panel_4x2(const int8_t * __restrict Wl1_u8, // [n_k32][4][32] XOR 0x80
+                                            int n_k32,
+                                            const int8_t * const * __restrict xs,
+                                            int B,
+                                            size_t xoff,
+                                            int64_t * __restrict acc_b4) {
+    int b = 0;
+    for (; b + 1 < B; b += 2) {
+        const int8_t * x0p = xs[b + 0] + xoff;
+        const int8_t * x1p = xs[b + 1] + xoff;
+        const int8_t * wp  = Wl1_u8;
+        __m256i c00 = _mm256_setzero_si256(), c01 = _mm256_setzero_si256(), c02 = _mm256_setzero_si256(), c03 = _mm256_setzero_si256();
+        __m256i c10 = _mm256_setzero_si256(), c11 = _mm256_setzero_si256(), c12 = _mm256_setzero_si256(), c13 = _mm256_setzero_si256();
+        for (int k = 0; k < n_k32; ++k, wp += 128, x0p += 32, x1p += 32) {
+            const __m256i x0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(x0p));
+            const __m256i x1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(x1p));
+            const __m256i w0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(wp +  0));
+            const __m256i w1 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(wp + 32));
+            const __m256i w2 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(wp + 64));
+            const __m256i w3 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(wp + 96));
+            c00 = _mm256_dpbusd_epi32(c00, w0, x0); c10 = _mm256_dpbusd_epi32(c10, w0, x1);
+            c01 = _mm256_dpbusd_epi32(c01, w1, x0); c11 = _mm256_dpbusd_epi32(c11, w1, x1);
+            c02 = _mm256_dpbusd_epi32(c02, w2, x0); c12 = _mm256_dpbusd_epi32(c12, w2, x1);
+            c03 = _mm256_dpbusd_epi32(c03, w3, x0); c13 = _mm256_dpbusd_epi32(c13, w3, x1);
+        }
+        acc_b4[(b + 0) * 4 + 0] += tvq_avx2_hsum_epi32(c00);
+        acc_b4[(b + 0) * 4 + 1] += tvq_avx2_hsum_epi32(c01);
+        acc_b4[(b + 0) * 4 + 2] += tvq_avx2_hsum_epi32(c02);
+        acc_b4[(b + 0) * 4 + 3] += tvq_avx2_hsum_epi32(c03);
+        acc_b4[(b + 1) * 4 + 0] += tvq_avx2_hsum_epi32(c10);
+        acc_b4[(b + 1) * 4 + 1] += tvq_avx2_hsum_epi32(c11);
+        acc_b4[(b + 1) * 4 + 2] += tvq_avx2_hsum_epi32(c12);
+        acc_b4[(b + 1) * 4 + 3] += tvq_avx2_hsum_epi32(c13);
+    }
+    if (b < B) {
+        const int8_t * x0p = xs[b] + xoff;
+        const int8_t * wp  = Wl1_u8;
+        __m256i c00 = _mm256_setzero_si256(), c01 = _mm256_setzero_si256(), c02 = _mm256_setzero_si256(), c03 = _mm256_setzero_si256();
+        for (int k = 0; k < n_k32; ++k, wp += 128, x0p += 32) {
+            const __m256i x0 = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(x0p));
+            c00 = _mm256_dpbusd_epi32(c00, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(wp +  0)), x0);
+            c01 = _mm256_dpbusd_epi32(c01, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(wp + 32)), x0);
+            c02 = _mm256_dpbusd_epi32(c02, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(wp + 64)), x0);
+            c03 = _mm256_dpbusd_epi32(c03, _mm256_loadu_si256(reinterpret_cast<const __m256i *>(wp + 96)), x0);
+        }
+        acc_b4[b * 4 + 0] += tvq_avx2_hsum_epi32(c00);
+        acc_b4[b * 4 + 1] += tvq_avx2_hsum_epi32(c01);
+        acc_b4[b * 4 + 2] += tvq_avx2_hsum_epi32(c02);
+        acc_b4[b * 4 + 3] += tvq_avx2_hsum_epi32(c03);
+    }
+}
 #endif
 
 template <TvqCode C>
@@ -5604,14 +5660,17 @@ inline void tvq_strips_f32_l1gemm_avx2(const TarkhVqMatrixView & W,
     }
 
     int64_t sum_x_arr[512]{};
+    int vnni_lvl = 0;
     bool use_vnni = false;
 #if QC_X86_RUNTIME_VNNI
-    if (tvq_x86_vnni_level() > 0) {
+    vnni_lvl = tvq_x86_vnni_level();
+    if (vnni_lvl > 0) {
         use_vnni = true;
         const size_t k_len = static_cast<size_t>(n_kb) * static_cast<size_t>(kBlk);
         for (int b = 0; b < B; ++b) sum_x_arr[b] = tvq_avx2_sum_s8(xs[b], k_len) * 128LL;
     }
 #else
+    (void)vnni_lvl;
     (void)sum_x_arr;
 #endif
     const __m256i v_xor80 = use_vnni ? _mm256_set1_epi8(static_cast<char>(0x80)) : _mm256_setzero_si256();
@@ -5772,8 +5831,9 @@ inline void tvq_strips_f32_l1gemm_avx2(const TarkhVqMatrixView & W,
             const int n_k32 = ((kb1 - kb0) * kBlk) >> 5;
             const size_t xoff = static_cast<size_t>(kb0) * static_cast<size_t>(kBlk);
 #if QC_X86_RUNTIME_VNNI
-            if (use_vnni) tvq_avxvnni_panel_4x2(Wl1, n_k32, xs, B, xoff, acc);
-            else          tvq_avx2_panel_4x2(Wl1, n_k32, xs, B, xoff, acc);
+            if (vnni_lvl >= 2)      tvq_avx512vnni_panel_4x2(Wl1, n_k32, xs, B, xoff, acc);
+            else if (vnni_lvl == 1) tvq_avxvnni_panel_4x2(Wl1, n_k32, xs, B, xoff, acc);
+            else                    tvq_avx2_panel_4x2(Wl1, n_k32, xs, B, xoff, acc);
 #else
             tvq_avx2_panel_4x2(Wl1, n_k32, xs, B, xoff, acc);
 #endif
