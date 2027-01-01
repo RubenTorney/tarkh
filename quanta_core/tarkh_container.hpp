@@ -1245,7 +1245,7 @@ inline void quantize_q8_segment(const float * __restrict x, int len,
         // _mm256_cvtps_epi32 uses MXCSR RNE rounding by default
         const __m256i vi = _mm256_cvtps_epi32(v);
         alignas(32) int32_t tmp[8];
-        _mm256_store_si256(reinterpret_cast<__m256i *>(tmp), vi);
+        _mm256_storeu_si256(reinterpret_cast<__m256i *>(tmp), vi);
         for (int k = 0; k < 8; ++k) {
             q_out[i + k] = static_cast<int8_t>(tmp[k]);
             s += tmp[k];

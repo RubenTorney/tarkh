@@ -30,28 +30,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up MSYS2 UCRT64 toolchain (MinGW-w64 GCC)
+      - name: Set up MSYS2 CLANG64 toolchain (LLVM Clang + MinGW-w64 UCRT, Win64 AVX2 SEH-safe)
+        id: msys2
         uses: msys2/setup-msys2@v2
         with:
-          msystem: UCRT64
+          msystem: CLANG64
           update: false
           install: >-
-            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-clang-x86_64-clang
 
       - name: Build & smoke-test quanta_core-windows-x86_64.exe (AVX2+FMA+F16C, zero DLL deps)
         shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
-          .\bin\build-windows-quanta-core.ps1 -Arch x86-64-v3 -Out dist\windows\quanta_core-windows-x86_64.exe
+          $cxx = Join-Path $env:MSYS2_ROOT "clang64\bin\clang++.exe"
+          .\bin\build-windows-quanta-core.ps1 -Arch x86-64-v3 -Compiler $cxx -Out dist\windows\quanta_core-windows-x86_64.exe
 
       - name: Run native Windows C++ engine unit tests
         shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
         run: |
-          $cxx = @(
-            (Get-Command g++ -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
-            "C:\mingw64\bin\g++.exe",
-            "C:\msys64\ucrt64\bin\g++.exe"
-          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-          if (-not $cxx) { throw "No g++ compiler found on Windows runner" }
+          $clangBin = Join-Path $env:MSYS2_ROOT "clang64\bin"
+          $env:PATH = "$clangBin;$env:PATH"
+          $cxx = Join-Path $clangBin "clang++.exe"
+          if (-not (Test-Path $cxx)) { throw "Missing CLANG64 compiler at $cxx" }
           Write-Host "Using C++ compiler for tests: $cxx"
           $tests = @(
             "quanta_core/test_tarkh_fmt.cpp",
@@ -63,11 +67,11 @@ jobs:
           foreach ($t in $tests) {
             $exe = [System.IO.Path]::ChangeExtension($t, ".exe")
             Write-Host "=== Compiling $t ==="
-            & $cxx -std=c++20 -O2 -march=x86-64-v3 -D_FILE_OFFSET_BITS=64 -Iquanta_core $t -lws2_32 -lpsapi -static -o $exe
-            if ($LASTEXITCODE -ne 0) { throw "Compile failed: $t" }
+            & $cxx -std=c++20 -O2 -march=x86-64-v3 -pthread -D_FILE_OFFSET_BITS=64 -Iquanta_core $t -lws2_32 -lpsapi -Wl,--stack,8388608 -static -o $exe
+            if ($LASTEXITCODE -ne 0) { throw "Compile failed: $t (exit=0x$($LASTEXITCODE.ToString('X8')))" }
             Write-Host "=== Running $exe ==="
             & ".\$exe"
-            if ($LASTEXITCODE -ne 0) { throw "Test failed: $t" }
+            if ($LASTEXITCODE -ne 0) { throw "Test failed: $t (exit=0x$($LASTEXITCODE.ToString('X8')))" }
             Remove-Item $exe -Force
           }
 

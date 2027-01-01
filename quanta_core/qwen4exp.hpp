@@ -9003,7 +9003,7 @@ private:
                 const __m256 vw = _mm256_set1_ps(u_r[j]);
                 const float * kj = k_loc[j];
                 for (int i = 0; i < dk; i += 8) {
-                    _mm256_storeu_ps(srow + i, _mm256_fmadd_ps(vw, _mm256_load_ps(kj + i), _mm256_loadu_ps(srow + i)));
+                    _mm256_storeu_ps(srow + i, _mm256_fmadd_ps(vw, _mm256_loadu_ps(kj + i), _mm256_loadu_ps(srow + i)));
                 }
             }
 #else
@@ -9246,15 +9246,15 @@ private:
                 __m256 ak2 = _mm256_setzero_ps(), aq2 = _mm256_setzero_ps();
                 __m256 ak3 = _mm256_setzero_ps(), aq3 = _mm256_setzero_ps();
                 for (int i = 0; i < dk; i += 8) {
-                    const __m256 sv = _mm256_load_ps(s_r + i);
-                    ak0 = _mm256_fmadd_ps(sv, _mm256_load_ps(k0 + i), ak0);
-                    aq0 = _mm256_fmadd_ps(sv, _mm256_load_ps(q0 + i), aq0);
-                    ak1 = _mm256_fmadd_ps(sv, _mm256_load_ps(k1 + i), ak1);
-                    aq1 = _mm256_fmadd_ps(sv, _mm256_load_ps(q1 + i), aq1);
-                    ak2 = _mm256_fmadd_ps(sv, _mm256_load_ps(k2 + i), ak2);
-                    aq2 = _mm256_fmadd_ps(sv, _mm256_load_ps(q2 + i), aq2);
-                    ak3 = _mm256_fmadd_ps(sv, _mm256_load_ps(k3 + i), ak3);
-                    aq3 = _mm256_fmadd_ps(sv, _mm256_load_ps(q3 + i), aq3);
+                    const __m256 sv = _mm256_loadu_ps(s_r + i);
+                    ak0 = _mm256_fmadd_ps(sv, _mm256_loadu_ps(k0 + i), ak0);
+                    aq0 = _mm256_fmadd_ps(sv, _mm256_loadu_ps(q0 + i), aq0);
+                    ak1 = _mm256_fmadd_ps(sv, _mm256_loadu_ps(k1 + i), ak1);
+                    aq1 = _mm256_fmadd_ps(sv, _mm256_loadu_ps(q1 + i), aq1);
+                    ak2 = _mm256_fmadd_ps(sv, _mm256_loadu_ps(k2 + i), ak2);
+                    aq2 = _mm256_fmadd_ps(sv, _mm256_loadu_ps(q2 + i), aq2);
+                    ak3 = _mm256_fmadd_ps(sv, _mm256_loadu_ps(k3 + i), ak3);
+                    aq3 = _mm256_fmadd_ps(sv, _mm256_loadu_ps(q3 + i), aq3);
                 }
                 U[t0 + 0][r] = hsum256(ak0); Q_s[t0 + 0][r] = hsum256(aq0);
                 U[t0 + 1][r] = hsum256(ak1); Q_s[t0 + 1][r] = hsum256(aq1);
@@ -9267,12 +9267,12 @@ private:
                 __m256 ak0 = _mm256_setzero_ps(), ak1 = _mm256_setzero_ps();
                 __m256 aq0 = _mm256_setzero_ps(), aq1 = _mm256_setzero_ps();
                 for (int i = 0; i < dk; i += 16) {
-                    const __m256 sv0 = _mm256_load_ps(s_r + i + 0);
-                    const __m256 sv1 = _mm256_load_ps(s_r + i + 8);
-                    ak0 = _mm256_fmadd_ps(sv0, _mm256_load_ps(kt + i + 0), ak0);
-                    ak1 = _mm256_fmadd_ps(sv1, _mm256_load_ps(kt + i + 8), ak1);
-                    aq0 = _mm256_fmadd_ps(sv0, _mm256_load_ps(qt + i + 0), aq0);
-                    aq1 = _mm256_fmadd_ps(sv1, _mm256_load_ps(qt + i + 8), aq1);
+                    const __m256 sv0 = _mm256_loadu_ps(s_r + i + 0);
+                    const __m256 sv1 = _mm256_loadu_ps(s_r + i + 8);
+                    ak0 = _mm256_fmadd_ps(sv0, _mm256_loadu_ps(kt + i + 0), ak0);
+                    ak1 = _mm256_fmadd_ps(sv1, _mm256_loadu_ps(kt + i + 8), ak1);
+                    aq0 = _mm256_fmadd_ps(sv0, _mm256_loadu_ps(qt + i + 0), aq0);
+                    aq1 = _mm256_fmadd_ps(sv1, _mm256_loadu_ps(qt + i + 8), aq1);
                 }
                 U[t0][r]   = hsum256(_mm256_add_ps(ak0, ak1));
                 Q_s[t0][r] = hsum256(_mm256_add_ps(aq0, aq1));
@@ -9329,12 +9329,12 @@ private:
                 __m256 vk0 = _mm256_setzero_ps(), vk1 = _mm256_setzero_ps();
                 __m256 vq0 = _mm256_setzero_ps(), vq1 = _mm256_setzero_ps();
                 for (int i = 0; i < dk; i += 16) {
-                    const __m256 xj0 = _mm256_load_ps(kj + i + 0);
-                    const __m256 xj1 = _mm256_load_ps(kj + i + 8);
-                    vk0 = _mm256_fmadd_ps(xj0, _mm256_load_ps(kt + i + 0), vk0);
-                    vk1 = _mm256_fmadd_ps(xj1, _mm256_load_ps(kt + i + 8), vk1);
-                    vq0 = _mm256_fmadd_ps(xj0, _mm256_load_ps(qt + i + 0), vq0);
-                    vq1 = _mm256_fmadd_ps(xj1, _mm256_load_ps(qt + i + 8), vq1);
+                    const __m256 xj0 = _mm256_loadu_ps(kj + i + 0);
+                    const __m256 xj1 = _mm256_loadu_ps(kj + i + 8);
+                    vk0 = _mm256_fmadd_ps(xj0, _mm256_loadu_ps(kt + i + 0), vk0);
+                    vk1 = _mm256_fmadd_ps(xj1, _mm256_loadu_ps(kt + i + 8), vk1);
+                    vq0 = _mm256_fmadd_ps(xj0, _mm256_loadu_ps(qt + i + 0), vq0);
+                    vq1 = _mm256_fmadd_ps(xj1, _mm256_loadu_ps(qt + i + 8), vq1);
                 }
                 auto hsum256_g = [](__m256 v) -> float {
                     __m128 lo = _mm256_castps256_ps128(v);
@@ -9390,22 +9390,22 @@ private:
             const __m256 vbt = _mm256_set1_ps(bt);
             const __m256 veg = _mm256_set1_ps(eg);
             for (; r + 31 < dk; r += 32) {
-                __m256 a0 = _mm256_mul_ps(vbt, _mm256_sub_ps(_mm256_loadu_ps(vt + r +  0), _mm256_mul_ps(veg, _mm256_load_ps(ut + r +  0))));
-                __m256 a1 = _mm256_mul_ps(vbt, _mm256_sub_ps(_mm256_loadu_ps(vt + r +  8), _mm256_mul_ps(veg, _mm256_load_ps(ut + r +  8))));
-                __m256 a2 = _mm256_mul_ps(vbt, _mm256_sub_ps(_mm256_loadu_ps(vt + r + 16), _mm256_mul_ps(veg, _mm256_load_ps(ut + r + 16))));
-                __m256 a3 = _mm256_mul_ps(vbt, _mm256_sub_ps(_mm256_loadu_ps(vt + r + 24), _mm256_mul_ps(veg, _mm256_load_ps(ut + r + 24))));
+                __m256 a0 = _mm256_mul_ps(vbt, _mm256_sub_ps(_mm256_loadu_ps(vt + r +  0), _mm256_mul_ps(veg, _mm256_loadu_ps(ut + r +  0))));
+                __m256 a1 = _mm256_mul_ps(vbt, _mm256_sub_ps(_mm256_loadu_ps(vt + r +  8), _mm256_mul_ps(veg, _mm256_loadu_ps(ut + r +  8))));
+                __m256 a2 = _mm256_mul_ps(vbt, _mm256_sub_ps(_mm256_loadu_ps(vt + r + 16), _mm256_mul_ps(veg, _mm256_loadu_ps(ut + r + 16))));
+                __m256 a3 = _mm256_mul_ps(vbt, _mm256_sub_ps(_mm256_loadu_ps(vt + r + 24), _mm256_mul_ps(veg, _mm256_loadu_ps(ut + r + 24))));
                 for (int j = 0; j < t; ++j) {
                     const float * uj = U[j] + r;
                     const __m256 vm = _mm256_set1_ps(mj[j]);
-                    a0 = _mm256_fnmadd_ps(vm, _mm256_load_ps(uj +  0), a0);
-                    a1 = _mm256_fnmadd_ps(vm, _mm256_load_ps(uj +  8), a1);
-                    a2 = _mm256_fnmadd_ps(vm, _mm256_load_ps(uj + 16), a2);
-                    a3 = _mm256_fnmadd_ps(vm, _mm256_load_ps(uj + 24), a3);
+                    a0 = _mm256_fnmadd_ps(vm, _mm256_loadu_ps(uj +  0), a0);
+                    a1 = _mm256_fnmadd_ps(vm, _mm256_loadu_ps(uj +  8), a1);
+                    a2 = _mm256_fnmadd_ps(vm, _mm256_loadu_ps(uj + 16), a2);
+                    a3 = _mm256_fnmadd_ps(vm, _mm256_loadu_ps(uj + 24), a3);
                 }
-                _mm256_store_ps(ut + r +  0, a0);
-                _mm256_store_ps(ut + r +  8, a1);
-                _mm256_store_ps(ut + r + 16, a2);
-                _mm256_store_ps(ut + r + 24, a3);
+                _mm256_storeu_ps(ut + r +  0, a0);
+                _mm256_storeu_ps(ut + r +  8, a1);
+                _mm256_storeu_ps(ut + r + 16, a2);
+                _mm256_storeu_ps(ut + r + 24, a3);
             }
 #endif
             for (; r < dk; ++r) {
@@ -9463,17 +9463,17 @@ private:
 #elif defined(__AVX2__)
             const __m256 veg = _mm256_set1_ps(eg);
             for (; r + 31 < dk; r += 32) {
-                __m256 y0 = _mm256_mul_ps(veg, _mm256_load_ps(Q_s[t] + r +  0));
-                __m256 y1 = _mm256_mul_ps(veg, _mm256_load_ps(Q_s[t] + r +  8));
-                __m256 y2 = _mm256_mul_ps(veg, _mm256_load_ps(Q_s[t] + r + 16));
-                __m256 y3 = _mm256_mul_ps(veg, _mm256_load_ps(Q_s[t] + r + 24));
+                __m256 y0 = _mm256_mul_ps(veg, _mm256_loadu_ps(Q_s[t] + r +  0));
+                __m256 y1 = _mm256_mul_ps(veg, _mm256_loadu_ps(Q_s[t] + r +  8));
+                __m256 y2 = _mm256_mul_ps(veg, _mm256_loadu_ps(Q_s[t] + r + 16));
+                __m256 y3 = _mm256_mul_ps(veg, _mm256_loadu_ps(Q_s[t] + r + 24));
                 for (int j = 0; j <= t; ++j) {
                     const float * uj = U[j] + r;
                     const __m256 vc = _mm256_set1_ps(cj[j]);
-                    y0 = _mm256_fmadd_ps(vc, _mm256_load_ps(uj +  0), y0);
-                    y1 = _mm256_fmadd_ps(vc, _mm256_load_ps(uj +  8), y1);
-                    y2 = _mm256_fmadd_ps(vc, _mm256_load_ps(uj + 16), y2);
-                    y3 = _mm256_fmadd_ps(vc, _mm256_load_ps(uj + 24), y3);
+                    y0 = _mm256_fmadd_ps(vc, _mm256_loadu_ps(uj +  0), y0);
+                    y1 = _mm256_fmadd_ps(vc, _mm256_loadu_ps(uj +  8), y1);
+                    y2 = _mm256_fmadd_ps(vc, _mm256_loadu_ps(uj + 16), y2);
+                    y3 = _mm256_fmadd_ps(vc, _mm256_loadu_ps(uj + 24), y3);
                 }
                 _mm256_storeu_ps(yh + r +  0, y0);
                 _mm256_storeu_ps(yh + r +  8, y1);
@@ -9611,12 +9611,12 @@ private:
                 __m256 ak0 = _mm256_setzero_ps(), ak1 = _mm256_setzero_ps();
                 __m256 aq0 = _mm256_setzero_ps(), aq1 = _mm256_setzero_ps();
                 for (int i = 0; i < dk; i += 16) {
-                    const __m256 sv0 = _mm256_load_ps(s_r + i + 0);
-                    const __m256 sv1 = _mm256_load_ps(s_r + i + 8);
-                    ak0 = _mm256_fmadd_ps(sv0, _mm256_load_ps(kt + i + 0), ak0);
-                    ak1 = _mm256_fmadd_ps(sv1, _mm256_load_ps(kt + i + 8), ak1);
-                    aq0 = _mm256_fmadd_ps(sv0, _mm256_load_ps(qt + i + 0), aq0);
-                    aq1 = _mm256_fmadd_ps(sv1, _mm256_load_ps(qt + i + 8), aq1);
+                    const __m256 sv0 = _mm256_loadu_ps(s_r + i + 0);
+                    const __m256 sv1 = _mm256_loadu_ps(s_r + i + 8);
+                    ak0 = _mm256_fmadd_ps(sv0, _mm256_loadu_ps(kt + i + 0), ak0);
+                    ak1 = _mm256_fmadd_ps(sv1, _mm256_loadu_ps(kt + i + 8), ak1);
+                    aq0 = _mm256_fmadd_ps(sv0, _mm256_loadu_ps(qt + i + 0), aq0);
+                    aq1 = _mm256_fmadd_ps(sv1, _mm256_loadu_ps(qt + i + 8), aq1);
                 }
                 auto hsum256 = [](__m256 v) -> float {
                     __m128 lo = _mm256_castps256_ps128(v);
@@ -9671,12 +9671,12 @@ private:
                 __m256 vk0 = _mm256_setzero_ps(), vk1 = _mm256_setzero_ps();
                 __m256 vq0 = _mm256_setzero_ps(), vq1 = _mm256_setzero_ps();
                 for (int i = 0; i < dk; i += 16) {
-                    const __m256 xj0 = _mm256_load_ps(kj + i + 0);
-                    const __m256 xj1 = _mm256_load_ps(kj + i + 8);
-                    vk0 = _mm256_fmadd_ps(xj0, _mm256_load_ps(kt + i + 0), vk0);
-                    vk1 = _mm256_fmadd_ps(xj1, _mm256_load_ps(kt + i + 8), vk1);
-                    vq0 = _mm256_fmadd_ps(xj0, _mm256_load_ps(qt + i + 0), vq0);
-                    vq1 = _mm256_fmadd_ps(xj1, _mm256_load_ps(qt + i + 8), vq1);
+                    const __m256 xj0 = _mm256_loadu_ps(kj + i + 0);
+                    const __m256 xj1 = _mm256_loadu_ps(kj + i + 8);
+                    vk0 = _mm256_fmadd_ps(xj0, _mm256_loadu_ps(kt + i + 0), vk0);
+                    vk1 = _mm256_fmadd_ps(xj1, _mm256_loadu_ps(kt + i + 8), vk1);
+                    vq0 = _mm256_fmadd_ps(xj0, _mm256_loadu_ps(qt + i + 0), vq0);
+                    vq1 = _mm256_fmadd_ps(xj1, _mm256_loadu_ps(qt + i + 8), vq1);
                 }
                 auto hsum256_g = [](__m256 v) -> float {
                     __m128 lo = _mm256_castps256_ps128(v);
@@ -9703,7 +9703,7 @@ private:
 #elif defined(__AVX2__)
                     const __m256 vm = _mm256_set1_ps(m);
                     for (int r = 0; r < dk; r += 8) {
-                        _mm256_store_ps(ut + r, _mm256_fnmadd_ps(vm, _mm256_load_ps(uj + r), _mm256_load_ps(ut + r)));
+                        _mm256_storeu_ps(ut + r, _mm256_fnmadd_ps(vm, _mm256_loadu_ps(uj + r), _mm256_loadu_ps(ut + r)));
                     }
 #else
                     for (int r = 0; r < dk; ++r) ut[r] -= m * uj[r];
@@ -9731,7 +9731,7 @@ private:
 #elif defined(__AVX2__)
                 const __m256 vc = _mm256_set1_ps(c_tj);
                 for (int r = 0; r < dk; r += 8) {
-                    _mm256_storeu_ps(yh + r, _mm256_fmadd_ps(vc, _mm256_load_ps(uj + r), _mm256_loadu_ps(yh + r)));
+                    _mm256_storeu_ps(yh + r, _mm256_fmadd_ps(vc, _mm256_loadu_ps(uj + r), _mm256_loadu_ps(yh + r)));
                 }
 #else
                 for (int r = 0; r < dk; ++r) yh[r] += c_tj * uj[r];
@@ -9884,8 +9884,8 @@ private:
 #elif defined(__AVX2__)
                 __m256 ak0 = _mm256_setzero_ps(), ak1 = _mm256_setzero_ps();
                 for (int i = 0; i < dk; i += 16) {
-                    ak0 = _mm256_fmadd_ps(_mm256_load_ps(s_r + i + 0), _mm256_load_ps(kt + i + 0), ak0);
-                    ak1 = _mm256_fmadd_ps(_mm256_load_ps(s_r + i + 8), _mm256_load_ps(kt + i + 8), ak1);
+                    ak0 = _mm256_fmadd_ps(_mm256_loadu_ps(s_r + i + 0), _mm256_loadu_ps(kt + i + 0), ak0);
+                    ak1 = _mm256_fmadd_ps(_mm256_loadu_ps(s_r + i + 8), _mm256_loadu_ps(kt + i + 8), ak1);
                 }
                 __m256 s256 = _mm256_add_ps(ak0, ak1);
                 __m128 s128 = _mm_add_ps(_mm256_castps256_ps128(s256), _mm256_extractf128_ps(s256, 1));
@@ -9939,7 +9939,7 @@ private:
 #elif defined(__AVX2__)
                 const __m256 vm = _mm256_set1_ps(m);
                 for (int r = 0; r < dk; r += 8) {
-                    _mm256_store_ps(ut + r, _mm256_fnmadd_ps(vm, _mm256_load_ps(uj + r), _mm256_load_ps(ut + r)));
+                    _mm256_storeu_ps(ut + r, _mm256_fnmadd_ps(vm, _mm256_loadu_ps(uj + r), _mm256_loadu_ps(ut + r)));
                 }
 #else
                 for (int r = 0; r < dk; ++r) ut[r] -= m * uj[r];
@@ -10182,9 +10182,9 @@ private:
                             w0[j] = wc[0]; w1[j] = wc[1]; w2[j] = wc[2]; w3[j] = wc[3];
                             s0[j] = hs[0]; s1[j] = hs[1]; s2[j] = hs[2];
                         }
-                        const __m256 vw0 = _mm256_load_ps(w0), vw1 = _mm256_load_ps(w1);
-                        const __m256 vw2 = _mm256_load_ps(w2), vw3 = _mm256_load_ps(w3);
-                        __m256 vh0 = _mm256_load_ps(s0), vh1 = _mm256_load_ps(s1), vh2 = _mm256_load_ps(s2);
+                        const __m256 vw0 = _mm256_loadu_ps(w0), vw1 = _mm256_loadu_ps(w1);
+                        const __m256 vw2 = _mm256_loadu_ps(w2), vw3 = _mm256_loadu_ps(w3);
+                        __m256 vh0 = _mm256_loadu_ps(s0), vh1 = _mm256_loadu_ps(s1), vh2 = _mm256_loadu_ps(s2);
                         for (int t = 0; t < B; ++t) {
                             float * dst = qkvz_b + static_cast<size_t>(t) * qkvz_dim + ch;
                             const __m256 cur = _mm256_loadu_ps(dst);
@@ -10195,7 +10195,7 @@ private:
                             vh0 = vh1; vh1 = vh2; vh2 = cur;
                             _mm256_storeu_ps(dst, avx2_silu_f32x8(acc));
                         }
-                        _mm256_store_ps(s0, vh0); _mm256_store_ps(s1, vh1); _mm256_store_ps(s2, vh2);
+                        _mm256_storeu_ps(s0, vh0); _mm256_storeu_ps(s1, vh1); _mm256_storeu_ps(s2, vh2);
                         for (int j = 0; j < 8; ++j) {
                             float * hs = cstate + (ch + j) * 3;
                             hs[0] = s0[j]; hs[1] = s1[j]; hs[2] = s2[j];
@@ -18469,9 +18469,9 @@ private:
                             w0[j] = wc[0]; w1[j] = wc[1]; w2[j] = wc[2]; w3[j] = wc[3];
                             s0[j] = hs[0]; s1[j] = hs[1]; s2[j] = hs[2];
                         }
-                        const __m256 vw0 = _mm256_load_ps(w0), vw1 = _mm256_load_ps(w1);
-                        const __m256 vw2 = _mm256_load_ps(w2), vw3 = _mm256_load_ps(w3);
-                        __m256 vh0 = _mm256_load_ps(s0), vh1 = _mm256_load_ps(s1), vh2 = _mm256_load_ps(s2);
+                        const __m256 vw0 = _mm256_loadu_ps(w0), vw1 = _mm256_loadu_ps(w1);
+                        const __m256 vw2 = _mm256_loadu_ps(w2), vw3 = _mm256_loadu_ps(w3);
+                        __m256 vh0 = _mm256_loadu_ps(s0), vh1 = _mm256_loadu_ps(s1), vh2 = _mm256_loadu_ps(s2);
                         for (int t = 0; t < B; ++t) {
                             float * dst = qkvz_b + static_cast<size_t>(t) * qkvz_dim + ch;
                             const __m256 cur = _mm256_loadu_ps(dst);
@@ -18482,7 +18482,7 @@ private:
                             vh0 = vh1; vh1 = vh2; vh2 = cur;
                             _mm256_storeu_ps(dst, avx2_silu_f32x8(acc));
                         }
-                        _mm256_store_ps(s0, vh0); _mm256_store_ps(s1, vh1); _mm256_store_ps(s2, vh2);
+                        _mm256_storeu_ps(s0, vh0); _mm256_storeu_ps(s1, vh1); _mm256_storeu_ps(s2, vh2);
                         for (int j = 0; j < 8; ++j) {
                             float * hs = cstate + (ch + j) * 3;
                             hs[0] = s0[j]; hs[1] = s1[j]; hs[2] = s2[j];

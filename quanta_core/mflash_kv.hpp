@@ -2391,7 +2391,7 @@ public:
         __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps();
         __m256 a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
         for (int i = 0; i < rot_dims; i += 8) {
-            const __m256 kv = _mm256_load_ps(krot + i);
+            const __m256 kv = _mm256_loadu_ps(krot + i);
             a0 = _mm256_fmadd_ps(kv, _mm256_loadu_ps(qf0 + i), a0);
             a1 = _mm256_fmadd_ps(kv, _mm256_loadu_ps(qf1 + i), a1);
             a2 = _mm256_fmadd_ps(kv, _mm256_loadu_ps(qf2 + i), a2);

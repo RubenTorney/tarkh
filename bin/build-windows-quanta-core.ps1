@@ -16,22 +16,32 @@ function Resolve-CxxCompiler {
         $cmd = Get-Command $Requested -ErrorAction SilentlyContinue
         if ($cmd) { return $cmd.Source }
     }
-    $candidates = @(
-        "C:\msys64\ucrt64\bin\g++.exe",
-        "C:\msys64\mingw64\bin\g++.exe",
-        "C:\msys64\clang64\bin\clang++.exe"
-    )
-    foreach ($c in $candidates) {
-        if (Test-Path $c) { return $c }
+    $candidates = @()
+    if ($env:MSYS2_ROOT) {
+        $candidates += (Join-Path $env:MSYS2_ROOT "clang64\bin\clang++.exe")
+        $candidates += (Join-Path $env:MSYS2_ROOT "ucrt64\bin\g++.exe")
     }
-    foreach ($name in @("g++", "clang++")) {
+    $candidates += @(
+        "C:\msys64\clang64\bin\clang++.exe",
+        "C:\msys64\ucrt64\bin\g++.exe",
+        "C:\msys64\mingw64\bin\g++.exe"
+    )
+    $candidates = $candidates | Where-Object { $_ -and (Test-Path $_) }
+    foreach ($c in $candidates) {
+        return $c
+    }
+    foreach ($name in @("clang++", "g++")) {
         $cmd = Get-Command $name -ErrorAction SilentlyContinue
         if ($cmd) { return $cmd.Source }
     }
-    throw "No MinGW-w64 g++ or clang++ compiler found. Install MSYS2 (mingw-w64-ucrt-x86_64-gcc) or pass -Compiler."
+    throw "No MinGW-w64 clang++ or g++ compiler found. Install MSYS2 (mingw-w64-clang-x86_64-clang or mingw-w64-ucrt-x86_64-gcc) or pass -Compiler."
 }
 
 $Cxx = Resolve-CxxCompiler -Requested $Compiler
+$CxxBin = Split-Path -Parent $Cxx
+if ($CxxBin -and (Test-Path $CxxBin)) {
+    $env:PATH = "$CxxBin;$env:PATH"
+}
 Write-Host "Using C++ compiler: $Cxx"
 & $Cxx --version | Select-Object -First 2
 
@@ -44,6 +54,7 @@ $Flags = @(
     "-std=c++20",
     "-O3",
     "-march=$Arch",
+    "-pthread",
     "-fno-math-errno",
     "-fno-trapping-math",
     "-D_FILE_OFFSET_BITS=64",
@@ -51,6 +62,7 @@ $Flags = @(
     "quanta_core/main.cpp",
     "-lws2_32",
     "-lpsapi",
+    "-Wl,--stack,8388608",
     "-static",
     "-o", $Out
 )

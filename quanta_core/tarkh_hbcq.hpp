@@ -970,7 +970,7 @@ inline float exact_row_dot_q8(const HbcqMatrixView & W, int row, const QuantInpu
             const __m128i p4 = detail::hbcq_hsum16_4x_avx2(a0, a1, a2, a3, ones16);
             const __m128i d4 = _mm_sub_epi32(_mm_add_epi32(p4, p4), _mm_set1_epi32(sg));
             alignas(16) int32_t dv[4];
-            _mm_store_si128(reinterpret_cast<__m128i *>(dv), d4);
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dv), d4);
             acc_a[0] += static_cast<int64_t>(gp[1]) * static_cast<int64_t>(dv[0]);
             acc_a[1] += static_cast<int64_t>(gp[2]) * static_cast<int64_t>(dv[1]);
             acc_a[2] += static_cast<int64_t>(gp[3]) * static_cast<int64_t>(dv[2]);
@@ -1189,7 +1189,7 @@ inline void hbcq_eval_b1_k4_avx2(const HbcqMatrixView & W, const HbcqActQ8View &
             acc_a0 = hbcq_acc4_i64_avx2(acc_a0, d4, gp + 1);
         }
         alignas(32) int64_t a0v[4];
-        _mm256_store_si256(reinterpret_cast<__m256i *>(a0v), acc_a0);
+        _mm256_storeu_si256(reinterpret_cast<__m256i *>(a0v), acc_a0);
         double acc0 = static_cast<double>(s_mu0) * static_cast<double>(acc_mu0);
         for (int p = 0; p < 4; ++p) acc0 += static_cast<double>(s_a0[p]) * static_cast<double>(a0v[p]);
         y[r] = static_cast<float>(acc0 * sx);
@@ -1260,7 +1260,7 @@ inline void hbcq_eval_b1_k3_avx2(const HbcqMatrixView & W, const HbcqActQ8View &
                 const __m256i t2 = hbcq_dot128_pos_acc16_avx2(gp0 + 36, x0, x1, x2, x3, shuf, bmask, ones8);
                 const __m256i t3 = hbcq_dot128_pos_acc16_avx2(gp1 +  4, x0, x1, x2, x3, shuf, bmask, ones8);
                 const __m128i p4 = hbcq_hsum16_4x_avx2(t0, t1, t2, t3, ones16);
-                _mm_store_si128(reinterpret_cast<__m128i *>(dv), _mm_sub_epi32(_mm_add_epi32(p4, p4), vsg));
+                _mm_storeu_si128(reinterpret_cast<__m128i *>(dv), _mm_sub_epi32(_mm_add_epi32(p4, p4), vsg));
                 acc_a0[0] += static_cast<int64_t>(gp0[1]) * static_cast<int64_t>(dv[0]);
                 acc_a0[1] += static_cast<int64_t>(gp0[2]) * static_cast<int64_t>(dv[1]);
                 acc_a0[2] += static_cast<int64_t>(gp0[3]) * static_cast<int64_t>(dv[2]);
@@ -1312,7 +1312,7 @@ inline void hbcq_eval_b1_k3_avx2(const HbcqMatrixView & W, const HbcqActQ8View &
             const __m256i t2 = hbcq_dot128_pos_acc16_avx2(gp0 + 36, x0, x1, x2, x3, shuf, bmask, ones8);
             const __m128i p4 = hbcq_hsum16_4x_avx2(t0, t1, t2, t2, ones16);
             alignas(16) int32_t dv[4];
-            _mm_store_si128(reinterpret_cast<__m128i *>(dv), _mm_sub_epi32(_mm_add_epi32(p4, p4), _mm_set1_epi32(sg)));
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dv), _mm_sub_epi32(_mm_add_epi32(p4, p4), _mm_set1_epi32(sg)));
             acc_a0[0] += static_cast<int64_t>(gp0[1]) * static_cast<int64_t>(dv[0]);
             acc_a0[1] += static_cast<int64_t>(gp0[2]) * static_cast<int64_t>(dv[1]);
             acc_a0[2] += static_cast<int64_t>(gp0[3]) * static_cast<int64_t>(dv[2]);
@@ -1385,7 +1385,7 @@ inline void hbcq_eval_b1_k2_avx2(const HbcqMatrixView & W, const HbcqActQ8View &
         }
 
         alignas(32) int64_t a01v[4];
-        _mm256_store_si256(reinterpret_cast<__m256i *>(a01v), acc_a01);
+        _mm256_storeu_si256(reinterpret_cast<__m256i *>(a01v), acc_a01);
         const double y0 = static_cast<double>(s_mu0) * static_cast<double>(acc_mu0)
                         + static_cast<double>(sa00)  * static_cast<double>(a01v[0])
                         + static_cast<double>(sa01)  * static_cast<double>(a01v[1]);
@@ -1485,7 +1485,7 @@ inline void hbcq_eval_b1_k1_avx2(const HbcqMatrixView & W, const HbcqActQ8View &
         }
 
         alignas(32) int64_t av[4];
-        _mm256_store_si256(reinterpret_cast<__m256i *>(av), acc_a);
+        _mm256_storeu_si256(reinterpret_cast<__m256i *>(av), acc_a);
         for (int ri = 0; ri < 4; ++ri) {
             const double acc = static_cast<double>(s_mu[ri]) * static_cast<double>(acc_mu[ri])
                              + static_cast<double>(s_a[ri])  * static_cast<double>(av[ri]);
@@ -1583,7 +1583,7 @@ inline void hbcq_eval_b1_mixed_avx2(const HbcqMatrixView & W, const HbcqActQ8Vie
             const __m256i t3 = (nbp > 3) ? hbcq_dot128_pos_acc16_avx2(bp_ptr[3], x0, x1, x2, x3, shuf, bmask, ones8) : t0;
             const __m128i p4 = hbcq_hsum16_4x_avx2(t0, t1, t2, t3, ones16);
             alignas(16) int32_t dv[4];
-            _mm_store_si128(reinterpret_cast<__m128i *>(dv), _mm_sub_epi32(_mm_add_epi32(p4, p4), _mm_set1_epi32(sg)));
+            _mm_storeu_si128(reinterpret_cast<__m128i *>(dv), _mm_sub_epi32(_mm_add_epi32(p4, p4), _mm_set1_epi32(sg)));
             for (int s = 0; s < nbp; ++s) {
                 acc_a[s] += static_cast<int64_t>(aq_slot[s]) * static_cast<int64_t>(dv[s]);
             }
