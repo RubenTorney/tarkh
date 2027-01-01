@@ -46,12 +46,19 @@ jobs:
       - name: Run native Windows C++ engine unit tests
         shell: pwsh
         run: |
-          $cxx = "C:\msys64\ucrt64\bin\g++.exe"
+          $cxx = @(
+            (Get-Command g++ -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
+            "C:\mingw64\bin\g++.exe",
+            "C:\msys64\ucrt64\bin\g++.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+          if (-not $cxx) { throw "No g++ compiler found on Windows runner" }
+          Write-Host "Using C++ compiler for tests: $cxx"
           $tests = @(
             "quanta_core/test_tarkh_fmt.cpp",
             "quanta_core/test_mflash_kv.cpp",
             "quanta_core/test_http_disconnect.cpp",
-            "quanta_core/test_tarkh_container.cpp"
+            "quanta_core/test_tarkh_container.cpp",
+            "quanta_core/test_pool_dynamic_threads.cpp"
           )
           foreach ($t in $tests) {
             $exe = [System.IO.Path]::ChangeExtension($t, ".exe")
