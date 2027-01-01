@@ -480,7 +480,6 @@ public:
         }
         eff_cpus_ = cpus_;
         active_threads_.store(n_threads_, std::memory_order_relaxed);
-        cur_active_threads_.store(n_threads_, std::memory_order_relaxed);
         tids_.assign(static_cast<size_t>(n_threads_), 0);
         tids_[0] = current_tid();
 #if !defined(__APPLE__)
@@ -519,13 +518,13 @@ public:
     }
 
     ~ThreadPool() {
-        stop_.store(true, std::memory_order_release);
-        active_.store(true, std::memory_order_release);
         {
             std::lock_guard<std::mutex> lk(mu_);
-            cv_.notify_all();
+            stop_.store(true, std::memory_order_release);
+            active_.store(true, std::memory_order_release);
         }
-        gen_.fetch_add(1, std::memory_order_acq_rel);
+        job_word_.store(pack_job(++next_gen_, 0), std::memory_order_seq_cst);
+        cv_.notify_all();
         for (auto & w : workers_) if (w.joinable()) w.join();
     }
 
@@ -563,9 +562,6 @@ public:
         const int prev = n_threads_;
         requested_threads_ = clamped;
         n_threads_ = clamped;
-        if (clamped > prev) {
-            min_valid_gen_ = gen_.load(std::memory_order_acquire);
-        }
         active_threads_.store(clamped, std::memory_order_release);
         if (clamped > prev || active_.load(std::memory_order_relaxed)) {
             cv_.notify_all();
@@ -583,9 +579,6 @@ public:
         if (n_threads_ == target) return;
         const int prev = n_threads_;
         n_threads_ = target;
-        if (target > prev) {
-            min_valid_gen_ = gen_.load(std::memory_order_acquire);
-        }
         active_threads_.store(target, std::memory_order_release);
         if (target > prev) {
             cv_.notify_all();
@@ -596,7 +589,7 @@ public:
     // Prevents CFS spin-barrier livelock when Samsung OneUI/Android moves a backgrounded
     // app into /foreground (2-6) or /moderate (0-1,5-6), and immediately restores full
     // speed when returning to /top-app (0-7).
-    void sync_cpuset_topology() {
+    void sync_cpuset_topology(bool sample_core_ctl = false) {
 #if defined(__ANDROID__)
         const int req = std::max(1, std::min(max_threads_, requested_threads_));
         auto allowed = read_cpuset_allowed_cpus();
@@ -608,33 +601,44 @@ public:
         // 8-on-6 spin-barrier preemption convoys (5 tok/s -> 22+ tok/s!).
         const int64_t now_cc_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now().time_since_epoch()).count();
-        const int64_t win_ns = (core_ctl_backoff_ > 0) ? 150000000LL : 250000000LL;
-        if (obs_window_start_ns_ == 0) {
-            obs_window_start_ns_ = now_cc_ns;
-        } else if ((now_cc_ns - obs_window_start_ns_) >= win_ns) {
-            const uint64_t mask = observed_cpu_mask_.exchange(0, std::memory_order_relaxed);
-            const int obs_cnt = __builtin_popcountll(mask);
-            obs_window_start_ns_ = now_cc_ns;
-            const int min_clamp = (max_threads_ >= 8) ? 6 : std::max(2, max_threads_ - 2);
-            const int need_wins = (core_ctl_backoff_ > 0) ? 1 : 2;
-            if (obs_cnt >= 2 && obs_cnt < n_threads_) {
-                if (++obs_low_windows_ >= need_wins) {
-                    core_ctl_cap_ = std::max(min_clamp, obs_cnt);
-                    core_ctl_live_mask_ = (obs_cnt >= min_clamp) ? mask : 0;
-                    // Exponential backoff (30s -> 120s -> 300s) avoids re-triggering 8-on-6 convoy every 2 turns
-                    // while still recovering automatically when user unplugs charger or phone cools!
-                    const int64_t hold_s = (core_ctl_backoff_ == 0) ? 30LL : ((core_ctl_backoff_ == 1) ? 120LL : 300LL);
-                    core_ctl_clamp_until_ns_ = now_cc_ns + hold_s * 1000000000LL;
-                    if (core_ctl_backoff_ < 2) ++core_ctl_backoff_;
-                    obs_low_windows_ = 0;
-                }
-            } else {
-                obs_low_windows_ = 0;
-                if (core_ctl_cap_ > 0 && now_cc_ns >= core_ctl_clamp_until_ns_) {
-                    core_ctl_cap_ = 0;
-                    core_ctl_live_mask_ = 0;
-                } else if (core_ctl_cap_ == 0 && obs_cnt >= n_threads_) {
-                    core_ctl_backoff_ = 0;
+        if (core_ctl_cap_ > 0 && now_cc_ns >= core_ctl_clamp_until_ns_) {
+            core_ctl_cap_ = 0;
+            core_ctl_live_mask_ = 0;
+            obs_low_windows_ = 0;
+        }
+        if (sample_core_ctl) {
+            const int64_t win_ns = (core_ctl_backoff_ > 0) ? 150000000LL : 250000000LL;
+            if (obs_window_start_ns_ == 0) {
+                obs_window_start_ns_ = now_cc_ns;
+                obs_run_calls_ = 0;
+            } else if ((now_cc_ns - obs_window_start_ns_) >= win_ns) {
+                const uint64_t mask = observed_cpu_mask_.exchange(0, std::memory_order_relaxed);
+                const uint32_t runs = obs_run_calls_;
+                obs_run_calls_ = 0;
+                obs_window_start_ns_ = now_cc_ns;
+                // Require at least 16 saturated run() barriers in the window so brief
+                // load/idle intervals never falsely trigger a core_ctl thread clamp.
+                if (runs >= 16u) {
+                    const int obs_cnt = __builtin_popcountll(mask);
+                    const int min_clamp = (max_threads_ >= 8) ? 6 : std::max(2, max_threads_ - 2);
+                    const int need_wins = (core_ctl_backoff_ > 0) ? 1 : 2;
+                    if (obs_cnt >= 2 && obs_cnt < n_threads_) {
+                        if (++obs_low_windows_ >= need_wins) {
+                            core_ctl_cap_ = std::max(min_clamp, obs_cnt);
+                            core_ctl_live_mask_ = (obs_cnt >= min_clamp) ? mask : 0;
+                            // Exponential backoff (30s -> 120s -> 300s) avoids re-triggering 8-on-6 convoy every 2 turns
+                            // while still recovering automatically when user unplugs charger or phone cools!
+                            const int64_t hold_s = (core_ctl_backoff_ == 0) ? 30LL : ((core_ctl_backoff_ == 1) ? 120LL : 300LL);
+                            core_ctl_clamp_until_ns_ = now_cc_ns + hold_s * 1000000000LL;
+                            if (core_ctl_backoff_ < 2) ++core_ctl_backoff_;
+                            obs_low_windows_ = 0;
+                        }
+                    } else {
+                        obs_low_windows_ = 0;
+                        if (core_ctl_cap_ == 0 && obs_cnt >= n_threads_) {
+                            core_ctl_backoff_ = 0;
+                        }
+                    }
                 }
             }
         }
@@ -685,8 +689,18 @@ public:
                 cv_.notify_all();
             }
         }
-        // Always re-pin main thread after probing all_set above!
-        main_pinned_ = false;
+        // Re-pin main thread immediately after probing all_set above so thread 0 never drifts onto LITTLE cores.
+        if (active_.load(std::memory_order_relaxed)) {
+            const int pin_cpu = !eff_cpus_.empty() ? eff_cpus_[0] : cpus_[0];
+            const cpu_set_t * fb = has_eff_mask_ ? &eff_mask_ : (has_fast_mask_ ? &fast_mask_ : (has_orig_mask_ ? &orig_mask_ : nullptr));
+            pin_current_thread(pin_cpu, fb);
+            main_pinned_ = true;
+            main_pinned_tid_ = current_tid();
+        } else {
+            main_pinned_ = false;
+        }
+#else
+        (void)sample_core_ctl;
 #endif
     }
 
@@ -709,7 +723,15 @@ public:
 
     void begin_active() {
         if (++active_depth_ > 1) return;
-        sync_cpuset_topology();
+#if defined(__ANDROID__)
+        // Reset core_ctl observation window at the start of every active burst so idle
+        // gaps between turns or during weight loading never cause false thread clamping.
+        observed_cpu_mask_.store(0, std::memory_order_relaxed);
+        obs_window_start_ns_ = 0;
+        obs_low_windows_ = 0;
+        obs_run_calls_ = 0;
+#endif
+        sync_cpuset_topology(/*sample_core_ctl=*/false);
         const bool was_idle = !active_.load(std::memory_order_relaxed);
         const int32_t cur_tid = current_tid();
         if (was_idle || !main_pinned_ || main_pinned_tid_ != cur_tid) {
@@ -759,20 +781,30 @@ public:
         // Periodically check live active-core topology during long decode turns
         // (begin_active() is held for the entire turn, so checking every 64 barriers catches
         // core_ctl hard-paused clusters within ~0.5s mid-turn with ~0 ns amortized overhead).
+        ++obs_run_calls_;
         if ((++run_topo_tick_ & 63u) == 0u) {
-            sync_cpuset_topology();
+            sync_cpuset_topology(/*sample_core_ctl=*/true);
         }
 #endif
         const int nth = n_threads_;
-        if (nth == 1) {
+        if (nth <= 1) {
             fn(ctx, 0, 1);
             return;
         }
         cur_fn_ = fn;
         cur_ctx_ = ctx;
-        cur_active_threads_.store(nth, std::memory_order_relaxed);
         done_count_.store(0, std::memory_order_relaxed);
-        gen_.fetch_add(1, std::memory_order_release);
+        const uint64_t g = ++next_gen_;
+        job_word_.store(pack_job(g, nth), std::memory_order_seq_cst);
+
+        // Dekker wake-check: zero mutex overhead on the steady-state hot spin path, while
+        // guaranteeing no lost wakeups when active thread count expands or run() runs without begin_active().
+        const uint64_t need_mask = (nth < 64) ? (((1ULL << nth) - 1ULL) & ~1ULL) : ~1ULL;
+        if ((sleeping_mask_.load(std::memory_order_seq_cst) & need_mask) != 0ULL ||
+            (nth > 64 && sleeping_high_.load(std::memory_order_seq_cst) > 0)) {
+            std::lock_guard<std::mutex> lk(mu_);
+            cv_.notify_all();
+        }
 
         fn(ctx, 0, nth);
 #if defined(__ANDROID__)
@@ -798,6 +830,9 @@ public:
                 cpu_relax();
             }
         }
+        // Clear active_nth to 0 BEFORE returning so any sleeping/newly-woken worker with a stale
+        // `seen < g` can never execute a completed generation or dereference a popped stack context.
+        job_word_.store(pack_job(g, 0), std::memory_order_release);
     }
 
     // Hybrid static-first (67% zero-atomic contiguous slices) + tail work-stealing (33%).
@@ -888,13 +923,17 @@ public:
     }
 
 private:
+    static constexpr uint64_t pack_job(uint64_t gen, int nth) noexcept {
+        return (gen << 16) | (static_cast<uint64_t>(nth) & 0xFFFFu);
+    }
+
     std::vector<int> cpus_;
     std::vector<int> eff_cpus_;
     int max_threads_ = 1;
     int requested_threads_ = 1;
     int n_threads_ = 1;
     bool sbc_adapt_decode_ = false;
-    uint64_t min_valid_gen_ = 0;
+    uint64_t next_gen_ = 0;
     std::vector<std::thread> workers_;
     std::vector<int32_t> tids_;
     std::atomic<int> tids_ready_{0};
@@ -917,6 +956,7 @@ private:
     std::atomic<uint64_t> observed_cpu_mask_{0};
     int64_t obs_window_start_ns_ = 0;
     int obs_low_windows_ = 0;
+    uint32_t obs_run_calls_ = 0;
     int core_ctl_cap_ = 0;
     int core_ctl_backoff_ = 0;
     uint64_t core_ctl_live_mask_ = 0;
@@ -930,11 +970,13 @@ private:
     std::atomic<bool> active_{false};
     std::atomic<bool> pacing_sleep_{false};
     std::atomic<int> active_threads_{1};
+    std::atomic<uint64_t> sleeping_mask_{0};
+    std::atomic<int> sleeping_high_{0};
 
-    alignas(64) std::atomic<uint64_t> gen_{0};
+    // Single atomic job descriptor packing (gen << 16) | active_nth (0 when idle between run() calls).
+    alignas(64) std::atomic<uint64_t> job_word_{0};
     alignas(64) TaskFn cur_fn_ = nullptr;
     void * cur_ctx_ = nullptr;
-    std::atomic<int> cur_active_threads_{1};
     alignas(64) std::atomic<int> done_count_{0};
 
     void worker_loop(int tid, int cpu) {
@@ -977,13 +1019,14 @@ private:
                 seen_repin = ep;
                 repin_self();
             }
-            uint64_t cur = gen_.load(std::memory_order_acquire);
+            const uint64_t w = job_word_.load(std::memory_order_acquire);
+            const uint64_t cur = w >> 16;
+            const int cur_nth = static_cast<int>(w & 0xFFFFu);
             if (cur != seen) {
                 seen = cur;
                 idle_spins = 0;
                 active_spins = 0;
                 if (stop_.load(std::memory_order_acquire)) break;
-                const int cur_nth = cur_active_threads_.load(std::memory_order_relaxed);
                 if (tid < cur_nth) {
 #if defined(__ANDROID__)
                     {
@@ -1023,14 +1066,20 @@ private:
             }
             {
                 std::unique_lock<std::mutex> lk(mu_);
+                if (tid < 64) sleeping_mask_.fetch_or(1ULL << tid, std::memory_order_seq_cst);
+                else          sleeping_high_.fetch_add(1, std::memory_order_seq_cst);
                 cv_.wait(lk, [&] {
-                    if (stop_.load(std::memory_order_relaxed)) return true;
-                    if (tid >= active_threads_.load(std::memory_order_relaxed)) return false;
-                    return active_.load(std::memory_order_relaxed) ||
-                           gen_.load(std::memory_order_relaxed) != seen;
+                    if (stop_.load(std::memory_order_acquire)) return true;
+                    const uint64_t ww = job_word_.load(std::memory_order_seq_cst);
+                    const uint64_t cg = ww >> 16;
+                    const int cnth = static_cast<int>(ww & 0xFFFFu);
+                    if (cg != seen && tid < cnth) return true;
+                    if (tid >= active_threads_.load(std::memory_order_acquire)) return false;
+                    return active_.load(std::memory_order_acquire);
                 });
+                if (tid < 64) sleeping_mask_.fetch_and(~(1ULL << tid), std::memory_order_release);
+                else          sleeping_high_.fetch_sub(1, std::memory_order_release);
                 if (stop_.load(std::memory_order_acquire)) break;
-                if (seen < min_valid_gen_) seen = min_valid_gen_;
                 idle_spins = 0;
                 active_spins = 0;
                 seen_repin = repin_epoch_.load(std::memory_order_acquire);

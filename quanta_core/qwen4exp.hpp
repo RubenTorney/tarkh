@@ -4106,11 +4106,21 @@ public:
                       : std::min(opts_.max_ctx, 8192)))
             : 0u;
         uint32_t fl = 0;
-        if (opts_.kv_k8v4) fl |= kKvFlagK8V4;
+        if (use_paged_kv_) {
+            fl |= kKvFlagPaged;
+            if (opts_.kv_k8v4) fl |= kKvFlagK8V4;
+            if (opts_.kv_cold_q4) fl |= kKvFlagColdQ4;
+        } else if (use_mflash_kv_) {
+            if (kv_mflash_.k8v4()) fl |= kKvFlagK8V4;
+            if (kv_mflash_.k4v4()) fl |= kKvFlagK4V4;
+        } else {
+            const bool ram_k4 = !kv_caches_.empty() ? kv_caches_[0].k_q4 : opts_.kv_k4v4;
+            const bool ram_v4 = !kv_caches_.empty() ? kv_caches_[0].v_q4 : (opts_.kv_k8v4 || opts_.kv_k4v4);
+            if (ram_v4) fl |= kKvFlagK8V4;
+            if (ram_k4) fl |= kKvFlagK4V4;
+        }
         if (opts_.kv_binkv) fl |= kKvFlagBinKv;
         if (opts_.kv_binkv_q4) fl |= kKvFlagBinKvQ4;
-        if (use_paged_kv_) fl |= kKvFlagPaged;
-        if (opts_.kv_cold_q4) fl |= kKvFlagColdQ4;
         if (!kv_caches_.empty() && kv_caches_[0].sparse_idx) fl |= kKvFlagQsa;
         if (cfg_.has_ple) fl |= kKvFlagPle;
         if (!kv_mrope_pos_.empty()) fl |= kKvFlagMrope;
@@ -4146,7 +4156,7 @@ public:
         hdr.tokens_hash = kv_disk_hash_tokens(tokens.data(), tokens.size());
 
         auto wr = [&](const void * ptr, size_t elem_sz, size_t cnt) -> bool {
-            return cnt == 0 || std::fwrite(ptr, elem_sz, cnt, fp) == cnt;
+            return cnt == 0 || (ptr != nullptr && std::fwrite(ptr, elem_sz, cnt, fp) == cnt);
         };
 
         bool ok = wr(&hdr, sizeof(hdr), 1) && wr(tokens.data(), sizeof(int32_t), tokens.size());
@@ -4178,9 +4188,10 @@ public:
             } else {
                 for (const auto & kv : kv_caches_) {
                     const size_t n_blks = static_cast<size_t>(pos_) * static_cast<size_t>(kv.n_kv) * static_cast<size_t>(kv.n_blk);
-                    ok = ok && wr(kv.k.data(), sizeof(BlockQ8_0), n_blks);
-                    if (kv.v_q4) ok = ok && wr(kv.v4.data(), sizeof(BlockQ4_0), n_blks);
-                    else         ok = ok && wr(kv.v.data(), sizeof(BlockQ8_0), n_blks);
+                    if (kv.k_q4) ok = ok && kv.k4.size() >= n_blks && wr(kv.k4.data(), sizeof(BlockQ4_0), n_blks);
+                    else         ok = ok && kv.k.size()  >= n_blks && wr(kv.k.data(),  sizeof(BlockQ8_0), n_blks);
+                    if (kv.v_q4) ok = ok && kv.v4.size() >= n_blks && wr(kv.v4.data(), sizeof(BlockQ4_0), n_blks);
+                    else         ok = ok && kv.v.size()  >= n_blks && wr(kv.v.data(),  sizeof(BlockQ8_0), n_blks);
                     if (!ok) break;
                 }
             }
@@ -4247,7 +4258,7 @@ public:
         }
 
         auto rd = [&](void * ptr, size_t elem_sz, size_t cnt) -> bool {
-            return cnt == 0 || std::fread(ptr, elem_sz, cnt, fp) == cnt;
+            return cnt == 0 || (ptr != nullptr && std::fread(ptr, elem_sz, cnt, fp) == cnt);
         };
 
         KvDiskHeader hdr {};
@@ -4255,7 +4266,7 @@ public:
 
         const KvDiskHeader expect = build_kv_disk_header(0, expected_media_hash, false);
         const uint32_t cfg_mask =
-            kKvFlagK8V4 | kKvFlagBinKv | kKvFlagBinKvQ4 | kKvFlagPaged |
+            kKvFlagK8V4 | kKvFlagK4V4 | kKvFlagBinKv | kKvFlagBinKvQ4 | kKvFlagPaged |
             kKvFlagColdQ4 | kKvFlagQsa | kKvFlagPle | kKvFlagFp16;
         if (std::memcmp(hdr.magic, kKvDiskMagic, 8) != 0 ||
             hdr.version != kKvDiskVersion ||
@@ -4327,9 +4338,10 @@ public:
             } else {
                 for (auto & kv : kv_caches_) {
                     const size_t n_blks = static_cast<size_t>(n_tok) * static_cast<size_t>(kv.n_kv) * static_cast<size_t>(kv.n_blk);
-                    ok = ok && rd(kv.k.data(), sizeof(BlockQ8_0), n_blks);
-                    if (kv.v_q4) ok = ok && rd(kv.v4.data(), sizeof(BlockQ4_0), n_blks);
-                    else         ok = ok && rd(kv.v.data(), sizeof(BlockQ8_0), n_blks);
+                    if (kv.k_q4) ok = ok && kv.k4.size() >= n_blks && rd(kv.k4.data(), sizeof(BlockQ4_0), n_blks);
+                    else         ok = ok && kv.k.size()  >= n_blks && rd(kv.k.data(),  sizeof(BlockQ8_0), n_blks);
+                    if (kv.v_q4) ok = ok && kv.v4.size() >= n_blks && rd(kv.v4.data(), sizeof(BlockQ4_0), n_blks);
+                    else         ok = ok && kv.v.size()  >= n_blks && rd(kv.v.data(),  sizeof(BlockQ8_0), n_blks);
                     if (!ok) break;
                 }
             }
@@ -16995,7 +17007,7 @@ private:
         vk_tarkh_active_ = false;
         vk_gpu_name_.clear();
         const std::string mode = normalize_compute_mode(opts_.compute_mode);
-        if (mode == "cpu") {
+        if (mode == "cpu" || AdrenoVk::env_vk_disabled()) {
             if (vk_.available()) vk_.shutdown();
             return;
         }

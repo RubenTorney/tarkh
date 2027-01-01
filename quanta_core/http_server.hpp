@@ -3924,9 +3924,11 @@ private:
                     const size_t win_lo = (total_prompt > df2_win) ? (total_prompt - df2_win) : 0;
                     if (i + chunk > win_lo && !engine_.batch_taps().empty()) {
                         const size_t skip = (i < win_lo) ? (win_lo - i) : 0;
-                        const size_t row_f = engine_.batch_taps().size() / std::max<size_t>(1, chunk);
-                        q4_df2_->update_context(engine_.batch_taps().data() + skip * row_f,
-                                                static_cast<int>(chunk - skip), static_cast<int>(i + skip));
+                        const size_t row_f = static_cast<size_t>(engine_.df2_n_taps()) * static_cast<size_t>(engine_.config().n_embd);
+                        if (row_f > 0 && engine_.batch_taps().size() >= chunk * row_f) {
+                            q4_df2_->update_context(engine_.batch_taps().data() + skip * row_f,
+                                                    static_cast<int>(chunk - skip), static_cast<int>(i + skip));
+                        }
                     }
                 }
                 if (q4_e3_ && q4_e3_->loaded()) {
@@ -3991,9 +3993,11 @@ private:
                     const size_t win_lo = (total_prompt > df2_win) ? (total_prompt - df2_win) : 0;
                     if (i + chunk > win_lo && !engine_.batch_taps().empty()) {
                         const size_t skip = (i < win_lo) ? (win_lo - i) : 0;
-                        const size_t row_f = engine_.batch_taps().size() / std::max<size_t>(1, chunk);
-                        q4_df2_->update_context(engine_.batch_taps().data() + skip * row_f,
-                                                static_cast<int>(chunk - skip), static_cast<int>(i + skip));
+                        const size_t row_f = static_cast<size_t>(engine_.df2_n_taps()) * static_cast<size_t>(engine_.config().n_embd);
+                        if (row_f > 0 && engine_.batch_taps().size() >= chunk * row_f) {
+                            q4_df2_->update_context(engine_.batch_taps().data() + skip * row_f,
+                                                    static_cast<int>(chunk - skip), static_cast<int>(i + skip));
+                        }
                     }
                 }
             } else if constexpr (std::is_same_v<EngineT, NanbeigeEngine> || std::is_same_v<EngineT, Inkling2Engine>) {
@@ -4006,9 +4010,11 @@ private:
                     const size_t win_lo = (total_prompt > df2_win) ? (total_prompt - df2_win) : 0;
                     if (i + chunk > win_lo && !engine_.batch_taps().empty()) {
                         const size_t skip = (i < win_lo) ? (win_lo - i) : 0;
-                        const size_t row_f = engine_.batch_taps().size() / std::max<size_t>(1, chunk);
-                        q4_df2_->update_context(engine_.batch_taps().data() + skip * row_f,
-                                                static_cast<int>(chunk - skip), static_cast<int>(i + skip));
+                        const size_t row_f = static_cast<size_t>(engine_.df2_n_taps()) * static_cast<size_t>(engine_.config().n_embd);
+                        if (row_f > 0 && engine_.batch_taps().size() >= chunk * row_f) {
+                            q4_df2_->update_context(engine_.batch_taps().data() + skip * row_f,
+                                                    static_cast<int>(chunk - skip), static_cast<int>(i + skip));
+                        }
                     }
                 }
             }
@@ -6395,7 +6401,7 @@ private:
                     if (cpm_dspark_ && cpm_dspark_->loaded() && !engine_.batch_taps().empty()) {
                         cpm_dspark_->inject_prefill_chunk(engine_.batch_taps().data(),
                                                           static_cast<int>(chunk), static_cast<int>(i),
-                                                          static_cast<int>(chunk));
+                                                          static_cast<int>(prompt_ids.size()));
                     }
                     if (q4_df2_ && q4_df2_->loaded() && !engine_.batch_taps().empty()) {
                         q4_df2_->update_context(engine_.batch_taps().data(), static_cast<int>(chunk), static_cast<int>(i));

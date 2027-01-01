@@ -23,6 +23,7 @@
 #include "tarkh_telemetry.hpp"
 
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -31,6 +32,9 @@
 #include <string>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#if defined(__linux__) && (defined(__aarch64__) || defined(__x86_64__))
+#include <ucontext.h>
+#endif
 #include <unistd.h>
 #include <vector>
 
@@ -838,7 +842,96 @@ static bool auto_discover_drafter(const std::string & model_path,
     return false;
 }
 
+#if !defined(_WIN32)
+namespace {
+
+static void crash_append_str(char * buf, size_t & pos, size_t cap, const char * s) noexcept {
+    while (s && *s && pos + 1 < cap) buf[pos++] = *s++;
+}
+
+static void crash_append_dec(char * buf, size_t & pos, size_t cap, int64_t v) noexcept {
+    char tmp[32];
+    int n = 0;
+    uint64_t u = (v < 0) ? (static_cast<uint64_t>(-(v + 1)) + 1ULL) : static_cast<uint64_t>(v);
+    if (v < 0 && pos + 1 < cap) buf[pos++] = '-';
+    do {
+        tmp[n++] = static_cast<char>('0' + (u % 10ULL));
+        u /= 10ULL;
+    } while (u > 0 && n < 31);
+    while (n > 0 && pos + 1 < cap) buf[pos++] = tmp[--n];
+}
+
+static void crash_append_hex(char * buf, size_t & pos, size_t cap, uint64_t v) noexcept {
+    static constexpr char kHex[] = "0123456789abcdef";
+    crash_append_str(buf, pos, cap, "0x");
+    bool started = false;
+    for (int sh = 60; sh >= 0; sh -= 4) {
+        const unsigned d = static_cast<unsigned>((v >> sh) & 0xFULL);
+        if (d != 0u || started || sh == 0) {
+            started = true;
+            if (pos + 1 < cap) buf[pos++] = kHex[d];
+        }
+    }
+}
+
+static void tarkh_crash_signal_handler(int sig, siginfo_t * info, void * uctx) noexcept {
+    char buf[256];
+    size_t pos = 0;
+    const char * sname = "UNKNOWN";
+    switch (sig) {
+        case SIGSEGV: sname = "SIGSEGV"; break;
+        case SIGBUS:  sname = "SIGBUS";  break;
+        case SIGABRT: sname = "SIGABRT"; break;
+        case SIGFPE:  sname = "SIGFPE";  break;
+        default: break;
+    }
+    crash_append_str(buf, pos, sizeof(buf), "[tarkh-crash] fatal signal=");
+    crash_append_dec(buf, pos, sizeof(buf), sig);
+    crash_append_str(buf, pos, sizeof(buf), " (");
+    crash_append_str(buf, pos, sizeof(buf), sname);
+    crash_append_str(buf, pos, sizeof(buf), ") code=");
+    crash_append_dec(buf, pos, sizeof(buf), info ? static_cast<int64_t>(info->si_code) : 0LL);
+    crash_append_str(buf, pos, sizeof(buf), " addr=");
+    crash_append_hex(buf, pos, sizeof(buf), info ? reinterpret_cast<uintptr_t>(info->si_addr) : 0ULL);
+#if defined(__linux__) && defined(__aarch64__)
+    if (uctx) {
+        const auto * uc = static_cast<const ucontext_t *>(uctx);
+        crash_append_str(buf, pos, sizeof(buf), " pc=");
+        crash_append_hex(buf, pos, sizeof(buf), static_cast<uint64_t>(uc->uc_mcontext.pc));
+    }
+#elif defined(__linux__) && defined(__x86_64__)
+    if (uctx) {
+        const auto * uc = static_cast<const ucontext_t *>(uctx);
+        crash_append_str(buf, pos, sizeof(buf), " pc=");
+        crash_append_hex(buf, pos, sizeof(buf), static_cast<uint64_t>(uc->uc_mcontext.gregs[REG_RIP]));
+    }
+#else
+    (void)uctx;
+#endif
+    crash_append_str(buf, pos, sizeof(buf), "\n");
+    const ssize_t wr_rc = ::write(STDERR_FILENO, buf, pos);
+    (void)wr_rc;
+    ::raise(sig);
+}
+
+static void install_crash_handlers() noexcept {
+    struct sigaction sa {};
+    sa.sa_sigaction = tarkh_crash_signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+    ::sigaction(SIGSEGV, &sa, nullptr);
+    ::sigaction(SIGBUS,  &sa, nullptr);
+    ::sigaction(SIGABRT, &sa, nullptr);
+    ::sigaction(SIGFPE,  &sa, nullptr);
+}
+
+} // namespace
+#endif
+
 int main(int argc, char ** argv) {
+#if !defined(_WIN32)
+    install_crash_handlers();
+#endif
     std::string model_path;
     std::string host = "127.0.0.1";
     std::string api_key_arg;

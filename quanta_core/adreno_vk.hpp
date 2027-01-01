@@ -1634,7 +1634,23 @@ public:
         return true;
     }
 
+    static bool env_vk_disabled() noexcept {
+        const char * s = std::getenv("TARKH_NO_VK");
+        if (s && s[0] && !(s[0] == '0' && s[1] == '\0')) return true;
+        const char * cap = std::getenv("QUANTA_GPU_CAP_PCT");
+        if (cap && cap[0] != '\0') {
+            char * endp = nullptr;
+            const long v = std::strtol(cap, &endp, 10);
+            if (endp != cap && v <= 0) return true;
+        }
+        return false;
+    }
+
     bool init(bool create_compute_pipelines = true, bool force_fp32 = true) {
+        if (env_vk_disabled()) {
+            if (ready_) shutdown();
+            return false;
+        }
         if (ready_) {
             if (!create_compute_pipelines || tarkh_ready_) return true;
             shutdown();
@@ -2002,7 +2018,7 @@ public:
                     std::fprintf(stderr, "[tarkh-vk] mobile UMA canary PASSED on %s (enabling hybrid Vulkan prefill)\n",
                                  dev_name_.c_str());
                 } else {
-                    std::fprintf(stderr, "[tarkh-vk] mobile UMA canary failed on %s; keeping safe CPU prefill\n",
+                    std::fprintf(stderr, "[tarkh-vk] mobile UMA probe skipped GPU prefill on %s; keeping safe CPU prefill\n",
                                  dev_name_.c_str());
                 }
             }
@@ -3284,6 +3300,17 @@ public:
     using HbcqMoeJob = qc::HbcqMoeJob;
     using TvqMoeJob = qc::TvqMoeJob;
     struct Buf { void * buf = nullptr; void * mapped = nullptr; size_t size = 0; bool non_coherent = false; };
+    static bool env_vk_disabled() noexcept {
+        const char * s = std::getenv("TARKH_NO_VK");
+        if (s && s[0] && !(s[0] == '0' && s[1] == '\0')) return true;
+        const char * cap = std::getenv("QUANTA_GPU_CAP_PCT");
+        if (cap && cap[0] != '\0') {
+            char * endp = nullptr;
+            const long v = std::strtol(cap, &endp, 10);
+            if (endp != cap && v <= 0) return true;
+        }
+        return false;
+    }
     bool available() const { return false; }
     bool tarkh_ready() const { return false; }
     bool tarkh_dp4a_active() const { return false; }

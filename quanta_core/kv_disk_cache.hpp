@@ -278,7 +278,7 @@ inline bool kv_disk_find_best_candidate(const std::string & dir,
     if (!dp) return false;
 
     const uint32_t cfg_mask =
-        kKvFlagK8V4 | kKvFlagBinKv | kKvFlagBinKvQ4 | kKvFlagPaged |
+        kKvFlagK8V4 | kKvFlagK4V4 | kKvFlagBinKv | kKvFlagBinKvQ4 | kKvFlagPaged |
         kKvFlagColdQ4 | kKvFlagQsa | kKvFlagPle | kKvFlagFp16;
     const uint32_t expect_cfg = expect.flags & cfg_mask;
 
