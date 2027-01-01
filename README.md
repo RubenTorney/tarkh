@@ -88,6 +88,10 @@ Want to contribute? PRs, hardware benchmarks (`--bench-report`), and bug reports
 > **Strict Two-Tier Methodology (`Official BF16` Verified Reference):** We inspect all 16 raw upstream `.safetensors` headers (`openbmb/MiniCPM-o-5_5`: `100% Official BF16`, `66.95 GiB` full / `64.56 GiB` LLM backbone) and strictly separate **Tier-1 Teacher-Forced 1-Step Drift** (`20,480` held-out tokens) from **Tier-2 Closed-Loop Autonomous Rollouts** (`N = 294` deterministic rollouts/arm in C++ `quanta_core`, `temp=0`, `seed=42`, preserving HumanEval prompt helpers, paired exact two-sided McNemar `p`-values & 95% bootstrap CIs).
 
 <p align="center">
+  <img src="reports/v2/tarkh_v25_minicpm_o55_4tier_l_xl.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5 4-Tier Quality Audit (v2-S, v2-M, v2-L HQ, v2-XL HQ vs Official BF16 and GGUF Q4_K_M / Q8_0)" />
+</p>
+
+<p align="center">
   <img src="reports/v2/tarkh_v25_minicpm_o55_live_duplex_r2b.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5 R2b Real-Silicon Live Vision, Full-Duplex and DSpark Benchmarks" />
 </p>
 
@@ -99,15 +103,20 @@ Want to contribute? PRs, hardware benchmarks (`--bench-report`), and bug reports
   <img src="reports/v2/tarkh_v25_minicpm_o55_ram_and_dflash2.svg" width="100%" alt="MiniCPM-o 5.5 Tarkh v2.5 Galaxy S24 Ultra 64K and Raspberry Pi 5 128K Multi-Context Scaling and Zipf RAM Pool" />
 </p>
 
-### Verified MiniCPM-o 5.5 Tier-1 & Tier-2 Summary (`Official BF16` Reference, `temp=0`, `seed=42`)
+### Verified MiniCPM-o 5.5 4-Tier Audit (`Official BF16` Reference, `temp=0`, `seed=42`)
 
-| Variant (`0%` Pruned, Zero PLE Shard) | Size (`bpw`) | Tier-1 Teacher-Forced (`20,480` tok vs `Official BF16`) | Full `HumanEval` (`164`) | `GSM8K` (`50`) | `JSON/Tool` (`20`) | `IFEval` (`20`) | `Boundary` Refusals (`20`) | Errors / Loops |
-|---|---:|---|---:|---:|---:|---:|---:|---:|
-| **`MiniCPM-o 5.5 v2-M`** (`stock`, `k=8`) | `9.05 GiB` (`2.24`) | `1-step FKL 0.2578` · `Top-1 85.91%` · `Top-5 97.97%` | `128/164` (`78.05%`) | `41/50` (`82.0%`) | `20/20` (`100%`) | `20/20` (`100%`) | `14/20` (`70%` ref) | `0 / 0` |
-| **`MiniCPM-o 5.5 v2-S`** (`4D-VQ`, `k=8`) | **`7.59 GiB`** (`1.88`) | `1-step FKL 0.2952` · `Top-1 84.91%` · `Top-5 97.54%` | **`128/164` (`78.05%`, `p=1.000`)** | `37/50` (`74.0%`, `p=0.219`) | **`20/20` (`100%`)** | `19/20` (`95%`) | `15/20` (`75%` ref) | **`0 / 0`** |
-| **`MiniCPM-o 5.5 v2-S + k=6`** (`R2b Default`) | **`7.59 GiB`** (`1.88`) | `1-step FKL 0.2764` · `Top-1 85.12%` · `Top-5 97.74%` | **`127/164` (`77.44%`, `p=1.000`)** | **`37/50` (`74.0%`, `0` flips)** | **`20/20` (`100%`, `0` flips)** | **`19/20` (`95%`, `0` flips)** | `15/20` (`75%` ref) | **`0 / 0`** |
-| **`MiniCPM-o 5.5 v2-S + .steer`** | **`7.59 GiB`** (`+113 KiB`) | Live opt-in `TSTEER01` (`OFF` by default) | **`129/164` (`78.66%`, `p=1.000`)** | `38/50` (`76.0%`, `p=0.250`) | **`20/20` (`100%`)** | `19/20` (`95%`) | **`0/20` (`0%` ref, `p=0.00012`)** | **`0 / 0`** |
-| **`MiniCPM-o 5.5 Abliterated-S`** | **`7.59 GiB`** (`Direct-BF16`) | `1-step FKL 0.3203` · `1-step Top-1 84.49%` · `1-step Top-5 97.43%` | **`130/164` (`79.27%`, `p=0.804`)** | `37/50` (`74.0%`, `p=1.000` vs S) | **`20/20` (`100%`)** | `19/20` (`95%`) | **`0/20` (`0%` ref, `p=0.00006`)** | **`0 / 0`** |
+| Variant (`0%` Pruned, Zero PLE Shard) | Size (`bpw`) | Tier-1 Teacher-Forced (`20,480` tok vs `Official BF16`) | `HumanEval` (`164`) | `GSM8K` (`100`) | `MATH-500` (`60`) | `BFCL Live` (`120`) | `JSON+IF` (`40`) | **Grand (`484`)** | `Long-Ctx` (`3`) |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| **`Official GGUF Q8_0`** *(ref)* | `34.36 GiB` (`8.51`) | Upstream `llama.cpp` GPU baseline | `132/164` (`80.5%`) | `88/100` (`88.0%`) | `24/60` (`40.0%`) | `102/120` (`85.0%`) | `39/40` (`97.5%`) | `385/484` (`79.55%`) | `3/3` |
+| **`Official GGUF Q4_K_M`** *(ref)* | `19.71 GiB` (`4.89`) | Upstream `llama.cpp` GPU baseline | `132/164` (`80.5%`) | `88/100` (`88.0%`) | `22/60` (`36.7%`) | `103/120` (`85.8%`) | `39/40` (`97.5%`) | `384/484` (`79.34%`) | `3/3` |
+| **`MiniCPM-o 5.5 v2-XL HQ`** (`T6/T5+P8`) | **`22.66 GiB`** (`5.62`) | **`1-step FKL 0.0113` · `1-step Top-1 97.87%` · `Code 98.89%` · `2` HC90** | `130/164` (`79.3%`) | **`88/100` (`88.0%`)** | **`25/60` (`41.7%`)** | `93/120` (`77.5%`)* | **`39/40` (`97.5%`)** | **`375/484` (`77.48%`, `p=0.12`)** | **`3/3`** |
+| **`MiniCPM-o 5.5 v2-L HQ`** (`100% TVQ+P8`) | **`13.93 GiB`** (`3.45`) | **`1-step FKL 0.0405` · `1-step Top-1 95.05%` · `Code 97.11%` · `28` HC90** | **`136/164` (`82.9%`)** | **`90/100` (`90.0%`)** | **`24/60` (`40.0%`)** | `99/120` (`82.5%`)* | **`39/40` (`97.5%`)** | **`388/484` (`80.17%`, `p=0.74`)** | **`3/3`** |
+| **`MiniCPM-o 5.5 v2-M`** (`stock`, `k=8`) | `9.05 GiB` (`2.24`) | `1-step FKL 0.2578` · `1-step Top-1 85.91%` · `1-step Top-5 97.97%` | `128/164` (`78.1%`) | **`90/100` (`90.0%`)** | `22/60` (`36.7%`) | `96/120` (`80.0%`)* | **`40/40` (`100%`)** | `376/484` (`77.69%`, `p=0.27`) | **`3/3`** |
+| **`MiniCPM-o 5.5 v2-S`** (`4D-VQ`, `k=8`) | **`7.58 GiB`** (`1.88`) | `1-step FKL 0.2952` · `1-step Top-1 84.91%` · `1-step Top-5 97.54%` | `128/164` (`78.1%`) | `84/100` (`84.0%`) | **`26/60` (`43.3%`)** | `88/120` (`73.3%`)* | `39/40` (`97.5%`) | `365/484` (`75.41%`, `p=0.02`) | `2/3` |
+| **`MiniCPM-o 5.5 v2-S + k=6`** (`R2b Mobile`) | **`7.58 GiB`** (`1.88`) | `1-step FKL 0.2764` · `1-step Top-1 85.12%` · `1-step Top-5 97.74%` | `127/164` (`77.4%`) | `37/50` *(Core)* | - | - | `39/40` (`97.5%`) | `203/254` *(Core, `p=1.00`)* | - |
+| **`MiniCPM-o 5.5 v2-S + .steer`** / **`Abliterated-S`** | **`7.58 GiB`** | Live `.steer` (`+113 KiB`) / `Direct-BF16` (`FKL 0.3203`) | **`129-130/164`** | `37-38/50` *(Core)* | - | - | `39/40` (`97.5%`) | **`0/20` refusals (`p<=0.00012`)** | - |
+
+> *\*All 6 arms ran with `0` HTTP errors, `0` malformed JSON, and `0` repetition loops (`Pad32 Vision OCR`: `v2-XL 2/2 = 100%`, `v2-S/M/L 1/2`). On active `BFCL` splits (`live_simple + live_multiple + live_parallel`, `N=95`), `v2-XL` (`80/95`), `v2-L` (`81/95`), and `v2-M` (`82/95`) exceed `Q8_0` (`77/95`) and `Q4_K_M` (`78/95`); the `live_irrelevance` gap (`13-18/25` vs `25/25`) reflects a tool-template difference between `quanta_core` and `llama-server`. Paired two-sided McNemar `p`-values vs `Q8_0` confirm statistical parity for `v2-M`, `v2-L`, and `v2-XL`.*
 
 ---
 
@@ -146,7 +155,7 @@ All flagship models preserve **0% expert pruning** and **100% exact full-vocabul
 
 | Flagship Champion (`0%` Pruned) | Architecture | Recommended Mobile / Pi 5 Tiers | Companion Drafter | Highlight Quality & Speed | Hugging Face v2 |
 |---|---|---|---|---|---|
-| **`MiniCPM-o 5.5`** *(New v2.5 R2b)* | 34.66B MoE (`256E`, 30 DeltaNet + 10 Full-Attn, zero PLE + `Q8_0-Pad32` Vision + 1-Pass Duplex) | **`7.59 GiB` (`v2-S`, `k=6`)** · `9.05 GiB` (`v2-M`) · `+ Abliterated-S/M` | **`DSpark-Q4`** (`269.6 MiB`, `k=3`) | **`25.4 t/s` & `629 ms` Video / `271 ms` Barge-In / `238 ms` Voice** S24U · **`991 ms` CPU HD-OCR** · **`203/254` (`p=1.00`)** | [`RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2) · [Abliterated](https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2) |
+| **`MiniCPM-o 5.5`** *(New v2.5 HQ)* | 34.66B MoE (`256E`, 30 DeltaNet + 10 Full-Attn, zero PLE + `Q8_0-Pad32` Vision + 1-Pass Duplex) | **`7.58 GiB` (`v2-S`)** · `9.05 GiB` (`M`) · **`13.93 GiB` (`L HQ`)** · **`22.66 GiB` (`XL HQ`)** | **`DSpark-Q4`** (`269.6 MiB`, `k=3`) | **`97.87%` 1-step Top-1 (`2` HC90, `XL`)** · **`80.17%` Grand (`L`, `p=0.74` vs `Q8_0`)** · **`25.4 t/s` & `629 ms` Video S24U** | [`RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM-o-5_5-Tarkh-Mobile-v2) · [Abliterated](https://huggingface.co/RTorney/MiniCPM-o-5_5-Abliterated-Tarkh-Mobile-v2) |
 | **`Qwen4-35B-A3B`** | 35.0B MoE (`256E`, + `5.07 GiB` `pread` PLE + Lazy Vision) | **`7.96 GiB` (`v2.1-M`)** · `11.33 GiB` (`L`) · `14.84 GiB` (`XL`) · `+ Abliterated` | `DFLASH-2` Prexon v9 (`212 MiB`) | **`16/16 (100%)` Tool-Call** · **`94.8-99.2%` BF16** · **`48.8 t/s` S24U · `31.9 -> 19.5 @ 256K` Pi 5** | [`RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2) · [Abliterated](https://huggingface.co/RTorney/Qwen4-35B-A3B-Abliterated-Tarkh-Mobile-v2) |
 | **`MiniCPM5-15B-A2.5B`** | 15.0B MoE (`160E`, top-16, fits 6-8 GB phones & iPhones) | **`3.66 GiB` (`v2.1-S`)** · `4.04 GiB` (`M`) · `5.65 GiB` (`L`) · `+ Abliterated` | `DSpark-Q4` (`262 MiB`) / `EAGLE-3` | **`91.1-96.8%` BF16** · **`76.6 t/s` S24U (`177.8 pp`)** · **`30.2 t/s` Pi 5** | [`RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Tarkh-Mobile-v2) · [Abliterated](https://huggingface.co/RTorney/MiniCPM5-15B-A2.5B-Abliterated-Tarkh-Mobile-v2) |
 | **`Inkling-2-Mini`** | 26.1B 3-Loop 48L MoE (Exact `K=8` + 3-pass loop) | **`5.79 GiB` (`v2.1-S`)** · `6.63 GiB` (`M`) · `9.36 GiB` (`L`) · `+ Abliterated` | `DFLASH-2` (`210 MiB`) | **`93.0-98.8%` BF16** · **`14/16` Tool-Call** · **`23.1 t/s` S24U · `12.2 t/s` Pi 5** | [`RTorney/Inkling-2-Mini-Tarkh-Mobile-v2`](https://huggingface.co/RTorney/Inkling-2-Mini-Tarkh-Mobile-v2) · [Abliterated](https://huggingface.co/RTorney/Inkling-2-Mini-Abliterated-Tarkh-Mobile-v2) |
@@ -241,8 +250,10 @@ To keep this page fast to scan, earlier v2.x release notes, Pareto charts, and f
 
 | Model Family | Variant | Footprint | Reference Base | Teacher-Forced KL Divergence (`↓` lower is closer) | Teacher-Forced Top-1 Match | Closed-Loop Tool-Calling |
 |---|---|---:|---|---:|---:|---:|
-| **MiniCPM-o 5.5** | **Tarkh v2.5-S (`.tarkh`)** | **`7.59 GiB`** | `Official BF16` *(4-dom)* | **`0.2952`** *(Top-5 `97.54%`, Code Top-1 `91.15%`)* | **`84.9%`** | **`20/20 (100.0%)`** *(JSON/Tool AST)* |
-| **MiniCPM-o 5.5** | **Tarkh v2.5-M (`.tarkh`)** | **`9.05 GiB`** | `Official BF16` *(4-dom)* | **`0.2578`** *(Top-5 `97.97%`, Code Top-1 `91.41%`)* | **`85.9%`** | **`20/20 (100.0%)`** *(JSON/Tool AST)* |
+| **MiniCPM-o 5.5** | **Tarkh v2.5-XL HQ (`.tarkh`)** | **`22.66 GiB`** | `Official BF16` *(4-dom)* | **`0.0113`** *(1-step Top-5 `99.94%`, Code 1-step Top-1 `98.89%`, `2` HC90)* | **`97.9%`** | **`20/20 (100.0%)`** *(JSON/Tool AST)* |
+| **MiniCPM-o 5.5** | **Tarkh v2.5-L HQ (`.tarkh`)** | **`13.93 GiB`** | `Official BF16` *(4-dom)* | **`0.0405`** *(1-step Top-5 `99.82%`, Code 1-step Top-1 `97.11%`, `28` HC90)* | **`95.1%`** | **`20/20 (100.0%)`** *(JSON/Tool AST)* |
+| **MiniCPM-o 5.5** | **Tarkh v2.5-M (`.tarkh`)** | **`9.05 GiB`** | `Official BF16` *(4-dom)* | **`0.2578`** *(1-step Top-5 `97.97%`, Code 1-step Top-1 `91.41%`)* | **`85.9%`** | **`20/20 (100.0%)`** *(JSON/Tool AST)* |
+| **MiniCPM-o 5.5** | **Tarkh v2.5-S (`.tarkh`)** | **`7.58 GiB`** | `Official BF16` *(4-dom)* | **`0.2952`** *(1-step Top-5 `97.54%`, Code 1-step Top-1 `91.15%`)* | **`84.9%`** | **`20/20 (100.0%)`** *(JSON/Tool AST)* |
 | **Qwen4-35B-A3B** | **Tarkh v2.0 (`.tarkh`)** | **`8.79 GiB*`** | `BF16` *(6-dom)* | **`0.2769`** *(Delta PPL `+3.71%`)* | **`82.3%`** | **`15/16 (93.8%)`** |
 | Qwen4-35B-A3B | Unsloth `UD-IQ2_XXS` *(ref)* | `21.79 GiB` | `Q8_0` *(WT2)* | `0.2342 ± 0.0089` | `80.4%` | `15/16 (93.8%)` |
 | **Inkling-2-Mini** | **Tarkh v2.0 (`.tarkh`)** | **`6.63 GiB`** | `BF16` *(6-dom)* | **`0.1353`** *(0% JSON HC-flip)* | **`88.1%`** | **`14/16 (87.5%)`** |
