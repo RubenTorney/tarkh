@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #include "batch_kernels.hpp"
 #include "gguf.hpp"
@@ -17,9 +18,13 @@
 #include <random>
 #include <sstream>
 #include <string>
+#if !defined(_WIN32)
 #include <sys/mman.h>
+#endif
 #include <sys/stat.h>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <unordered_map>
 #include <vector>
 
@@ -937,7 +942,7 @@ public:
             const int max_grp = kMaxDynVocab / 4;
             void * mem = nullptr;
             const size_t bytes = static_cast<size_t>(max_grp) * static_cast<size_t>(nb) * sizeof(TileQ4_0_4r);
-            if (::posix_memalign(&mem, 64, bytes) != 0 || !mem) return 0;
+            if (qc::qc_aligned_alloc(&mem, 64, bytes) != 0 || !mem) return 0;
             PackedQ4_0 pk;
             pk.tiles = static_cast<TileQ4_0_4r *>(mem);
             pk.n_rows = kMaxDynVocab;
@@ -2783,7 +2788,7 @@ private:
         const int nb = H_ / 32;
         void * mem = nullptr;
         const size_t bytes = static_cast<size_t>(n_grp) * static_cast<size_t>(nb) * sizeof(TileQ4_0_4r);
-        if (::posix_memalign(&mem, 64, bytes) != 0 || !mem) return;
+        if (qc::qc_aligned_alloc(&mem, 64, bytes) != 0 || !mem) return;
         PackedQ4_0 pk;
         pk.tiles = static_cast<TileQ4_0_4r *>(mem);
         pk.n_rows = rows;

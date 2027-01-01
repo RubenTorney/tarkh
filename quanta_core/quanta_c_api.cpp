@@ -1257,7 +1257,7 @@ QUANTA_API const char * quanta_last_error(void) {
 }
 
 QUANTA_API const char * quanta_engine_version(void) {
-    return "quanta_core/tarkh-v2.5.1-apple";
+    return "quanta_core/tarkh-v2.5.2-apple";
 }
 
 } // extern "C"

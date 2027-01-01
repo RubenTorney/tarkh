@@ -2261,6 +2261,15 @@ class ChatViewModel extends ChangeNotifier {
     final effectiveMaxTokens = effectiveThink && _settings.maxTokens < 4096
         ? 4096
         : _settings.maxTokens;
+    final activeLower = _activeModelBasenameForReport().toLowerCase();
+    final isQwen4Family =
+        activeLower.contains('qwen4') || activeLower.contains('qwen3.5');
+    final autoPresence = (isQwen4Family && _settings.temperature > 0)
+        ? (effectiveThink ? 1.0 : 0.6)
+        : 0.0;
+    final effectivePresence = _settings.presencePenalty < 0
+        ? autoPresence
+        : _settings.presencePenalty.clamp(0.0, 2.0);
     return _settings.copyWith(
       model: _settings.useEmbedded ? 'quanta-local' : _remoteModelId,
       apiKey: _settings.useEmbedded ? session?.key ?? '' : _settings.apiKey,
@@ -2268,6 +2277,7 @@ class ChatViewModel extends ChangeNotifier {
       effort: effort,
       think: effectiveThink,
       maxTokens: effectiveMaxTokens,
+      presencePenalty: effectivePresence,
     );
   }
 
@@ -2678,7 +2688,28 @@ class ChatViewModel extends ChangeNotifier {
 
   http.Client? _activeRequestClient;
   Map<String, dynamic>? _activeUserMessagePayload;
+  Map<String, dynamic>? _truncatedTurnUserPayload;
+  String? _truncatedTurnAssistantId;
   int _idCounter = 0;
+
+  /// Keeps position-0 `enforceResponseLanguage` strictly invariant across the
+  /// entire lifetime of a conversation (including speculative photo prewarm,
+  /// captionless image sends, text follow-ups, and Continue) so the system
+  /// prompt never mutates mid-chat and invalidates KV prefix reuse.
+  bool _conversationUsesImageLanguageMode({required bool currentHasImage}) {
+    for (final msg in _history) {
+      if (msg['role'] == 'user') {
+        final content = msg['content'];
+        if (content is List) {
+          for (final part in content) {
+            if (part is Map && part['type'] == 'image_url') return true;
+          }
+        }
+        return false;
+      }
+    }
+    return currentHasImage;
+  }
 
   Set<String> _favoriteModels = const {};
   Set<String> get favoriteModels => _favoriteModels;
@@ -4848,7 +4879,9 @@ class ChatViewModel extends ChangeNotifier {
         history: wireHistory,
         stream: false,
         capabilities: _caps,
-        enforceResponseLanguage: false,
+        enforceResponseLanguage: !_conversationUsesImageLanguageMode(
+          currentHasImage: true,
+        ),
       );
       final rawMsgs = body['messages'];
       if (rawMsgs is! List || rawMsgs.isEmpty) return;
@@ -5055,6 +5088,7 @@ class ChatViewModel extends ChangeNotifier {
     QuantaAttachment? image,
     String? stats,
     String? finishReason,
+    List<WebSearchResult> webSources = const [],
   }) {
     final cleanUser = userText.trim();
     final cleanAssistant = assistantText.trim();
@@ -5082,6 +5116,7 @@ class ChatViewModel extends ChangeNotifier {
           text: cleanAssistant,
           stats: stats,
           finishReason: finishReason,
+          webSources: webSources,
         ),
       );
       _history.add({'role': 'assistant', 'content': cleanAssistant});
@@ -5159,14 +5194,19 @@ class ChatViewModel extends ChangeNotifier {
 
   /// Rewinds an interrupted early voice turn (user + empty/early assistant)
   /// so an additive user continuation merges cleanly into one coherent prompt.
-  String? discardLastTurnForAdditiveMerge() {
+  String? discardLastTurnForAdditiveMerge({bool preserveEphemeralLive = true}) {
     if (_isGenerating) stopGeneration();
     if (_messages.length >= 2 &&
         _messages.last.role == ChatRole.assistant &&
         _messages[_messages.length - 2].role == ChatRole.user) {
       final prevUser = _messages[_messages.length - 2];
       if (_attachments.isEmpty && prevUser.attachments.isNotEmpty) {
-        _attachments.addAll(prevUser.attachments);
+        final kept = preserveEphemeralLive
+            ? prevUser.attachments
+            : prevUser.attachments.where((a) => !a.ephemeralLive).toList();
+        if (kept.isNotEmpty) {
+          _attachments.addAll(kept);
+        }
       }
       _messages.removeRange(_messages.length - 2, _messages.length);
       _history
@@ -5484,9 +5524,9 @@ class ChatViewModel extends ChangeNotifier {
     bool compactVoice = false,
   }) {
     if (compactVoice && !deepResearch) {
-      // Live voice calls need sub-2s prefill: top 4 crisp snippets (~480 tokens)
-      // instead of 8 long articles (~2,300 tokens).
-      return 1800;
+      // Live voice calls need ultra-fast prefill: top 4-5 crisp snippets (~380-450 tokens)
+      // instead of 8 long scraped articles (~2,300 tokens).
+      return 1600;
     }
     final availableTokens =
         (effectiveContextSize - estimatedUsedContextTokens - 512).clamp(
@@ -5574,6 +5614,131 @@ class ChatViewModel extends ChangeNotifier {
     }
   }
 
+  static final RegExp _visualWebRefRe = RegExp(
+    r'\b('
+    r'[eé]cran|screen|bug|erreur|error|exception|crash|stack\s*trace|log|logs|'
+    r'code|ligne|message|fen[eê]tre|page|document|note|bloc|image|photo|'
+    r'application|app|appli|logiciel|site|website|interface|'
+    r'ce\s+que\s+tu\s+vois|ce\s+qu\s*on\s+voit|ce\s+qu\s*il\s+y\s+a|'
+    r'que\s+j\s*ai\s+[aà]\s+l\s*[eé]cran|sur\s+mon\s+[eé]cran|[aà]\s+l\s*[eé]cran|'
+    r'ce\s+bug|cette\s+erreur|ce\s+probl[eè]me|cet\s+objet|ce\s+produit|cette\s+chose|'
+    r'what\s+i\s+have\s+on\s+(?:my\s+)?screen|on\s+(?:my\s+|the\s+)?screen|'
+    r'this\s+(?:bug|error|issue|problem|code|crash|object|product|item|thing|page|doc)|'
+    r'that\s+(?:bug|error|issue|problem|object|product|thing)|'
+    r'shown\s+(?:here|on\s+screen)|visible\s+here'
+    r')\b',
+    caseSensitive: false,
+  );
+
+  /// Returns true when a web-search request paired with an image/screen capture
+  /// references something visible on screen/camera so the VLM must extract the
+  /// exact error code, bug, product, or entity before querying search engines.
+  static bool needsVisualWebQueryExtraction(String promptText) {
+    final trimmed = promptText.trim();
+    if (trimmed.isEmpty) return true;
+    if (WebSearchService.extractUrls(trimmed).isNotEmpty) return false;
+    if (_visualWebRefRe.hasMatch(trimmed)) return true;
+    final cleaned = WebSearchService.cleanSearchQuery(trimmed);
+    final words = cleaned
+        .split(RegExp(r'\s+'))
+        .where((w) => w.length >= 3)
+        .toList();
+    return words.length <= 2;
+  }
+
+  /// Cleans the 1-line vision-extracted search query returned by the local VLM.
+  static String sanitizeExtractedSearchQuery(String raw) {
+    var s = stripControlTokens(raw)
+        .replaceAll(RegExp(r'<think>[\s\S]*?</think>', caseSensitive: false), '')
+        .replaceAll(RegExp(r'<think>[\s\S]*$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'[\r\n]+'), ' ')
+        .trim()
+        .replaceAll(RegExp(r'^(?:query|search|requ[eê]te)\s*[:=-]\s*', caseSensitive: false), '')
+        .trim()
+        .replaceAll(RegExp(r'^["`«“\x27]+|["`»”\x27]+$'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (s.length > 120) {
+      final cut = s.substring(0, 120);
+      final sp = cut.lastIndexOf(' ');
+      s = (sp >= 60 ? cut.substring(0, sp) : cut).trim();
+    }
+    return s;
+  }
+
+  Future<String?> _extractVisualWebSearchQuery({
+    required String userPrompt,
+    required List<QuantaAttachment> attachments,
+    required List<Map<String, dynamic>> wireHistory,
+    required ExposurePolicy current,
+    required ChatSettings request,
+    required http.Client activeReqClient,
+    required bool enforceResponseLanguage,
+    AppLanguage? responseLanguageOverride,
+    String? extraSystemPrompt,
+  }) async {
+    final canAskModel =
+        current.allowed &&
+        (!_settings.useEmbedded ||
+            _connectionState == EngineConnectionState.connected);
+    if (!canAskModel) return null;
+    final imageAtts = attachments.where((a) => a.isImage).toList();
+    if (imageAtts.isEmpty) return null;
+
+    final extractClient = http.Client();
+    try {
+      // CRITICAL KV PREFIX PRESERVATION: reuse the EXACT same system prompt +
+      // wireHistory prefix as the upcoming web-grounded turn so quanta_core hits
+      // 100% of the active KV prefix cache on Pass 1 AND restores `q4_pre_media_ckpt_`
+      // in ~2 ms on Pass 2 instead of wiping the entire session KV cache!
+      final extractSettings = request.copyWith(
+        temperature: 0.1,
+        think: false,
+        effort: 'none',
+      );
+      final extractPrompt =
+          'Inspect the latest image and the user request below. Output ONLY one short, precise web '
+          'search query (4 to 10 keywords: exact error code, bug message, library/app name, '
+          'or object visible on screen) that will find the best fix or answer online. '
+          'Output ONLY the raw search query, with no quotes, numbering, or explanation.\n\n'
+          'User request: $userPrompt';
+      final body = buildChatRequest(
+        settings: extractSettings,
+        text: extractPrompt,
+        attachments: imageAtts,
+        history: wireHistory,
+        stream: true,
+        capabilities: _caps,
+        disableThink: true,
+        maxTokensOverride: 28,
+        enforceResponseLanguage: enforceResponseLanguage,
+        responseLanguageOverride: responseLanguageOverride,
+        extraSystemPrompt: extraSystemPrompt,
+      );
+      final buf = StringBuffer();
+      Future<void> collect() async {
+        await for (final ev in _client.streamCompletion(
+          policy: current,
+          apiKey: extractSettings.apiKey,
+          body: prepareInklingTextChat(body, _caps),
+          requestClient: extractClient,
+        )) {
+          if (_activeRequestClient != activeReqClient || _disposed) return;
+          buf.write(ev.contentDelta);
+        }
+      }
+
+      await collect().timeout(const Duration(seconds: 14));
+      if (_activeRequestClient != activeReqClient || _disposed) return null;
+      final cleaned = sanitizeExtractedSearchQuery(buf.toString());
+      return cleaned.length >= 4 ? cleaned : null;
+    } catch (_) {
+      return null;
+    } finally {
+      extractClient.close();
+    }
+  }
+
   Future<List<WebSearchResult>> _executeWebResearch({
     required String searchQuery,
     required bool deepResearch,
@@ -5581,6 +5746,7 @@ class ChatViewModel extends ChangeNotifier {
     required ChatSettings request,
     required http.Client reqClient,
     AppLanguage? searchLanguage,
+    bool compactVoice = false,
   }) async {
     final activeLang = searchLanguage ?? _settings.language;
     final searxUrl = _settings.searxngUrl.trim();
@@ -5616,6 +5782,7 @@ class ChatViewModel extends ChangeNotifier {
       // Preserve legacy test subclass override behavior when running plain quick
       // search without SearXNG; real WebSearchService executes federated 8-source
       // search + Deep Reader automatically.
+      final quickLimit = compactVoice ? 5 : WebSearchService.defaultQuickLimit;
       if (_webSearch.runtimeType != WebSearchService && searxUrl.isEmpty) {
         _webSearchStatus = _t(
           'Web search · searching…',
@@ -5625,7 +5792,7 @@ class ChatViewModel extends ChangeNotifier {
         final quick = await _webSearch.search(
           searchQuery,
           language: activeLang,
-          limit: WebSearchService.defaultQuickLimit,
+          limit: quickLimit,
         );
         if (quick.isNotEmpty) {
           _webSearchStatus = _t(
@@ -5637,18 +5804,20 @@ class ChatViewModel extends ChangeNotifier {
         return quick;
       }
 
-      _webSearchStatus = _t(
-        'Web search · searching…',
-        'Recherche web · en cours…',
-      );
+      final shortLabel = searchQuery.length > 42
+          ? '${searchQuery.substring(0, 41)}…'
+          : searchQuery;
+      _webSearchStatus = compactVoice
+          ? _t('Web · $shortLabel', 'Web · $shortLabel')
+          : _t('Web search · searching…', 'Recherche web · en cours…');
       _notify();
       final quick = await _webSearch.searchFederated(
         searchQuery,
         language: activeLang,
-        limit: WebSearchService.defaultQuickLimit,
+        limit: quickLimit,
         deepResearch: false,
         searxngUrl: searxUrl,
-        fetchFullPages: true,
+        fetchFullPages: !compactVoice,
         onProgress: (status) {
           if (_activeRequestClient == reqClient && !_disposed) {
             _webSearchStatus = status;
@@ -5774,6 +5943,7 @@ class ChatViewModel extends ChangeNotifier {
     bool? enforceResponseLanguageOverride,
     bool? webSearchOverride,
     bool allowDeepResearch = true,
+    bool compactVoiceWeb = false,
     double? repeatPenaltyOverride,
   }) async {
     final current = policy;
@@ -5945,11 +6115,54 @@ class ChatViewModel extends ChangeNotifier {
         unawaited(_native.keepAwake(true).catchError((Object _) {}));
       }
 
+      // Keep position-0 UI language lock strictly invariant across the whole chat:
+      // photo-started chats keep `enforceResponseLanguage = false` across prewarm,
+      // captioned or captionless photos, follow-ups, and Continue so KV stays 100% warm.
+      final hasImageAttachments = sentAttachments.any((a) => a.isImage);
+      final enforceUiLang =
+          enforceResponseLanguageOverride ??
+          (doWebSearch ||
+              !_conversationUsesImageLanguageMode(
+                currentHasImage: hasImageAttachments,
+              ));
+      final wireHistory = sanitizeHistoryForNewTurn(
+        _history,
+        hasNewImage: hasImageAttachments,
+      );
+
       if (doWebSearch) {
-        final searchQuery = WebSearchService.buildContextualQuery(
+        var searchQuery = WebSearchService.buildContextualQuery(
           promptText,
           priorUserPrompts: priorUserPrompts,
         );
+        if (hasImageAttachments &&
+            needsVisualWebQueryExtraction(promptText)) {
+          _webSearchStatus = _t(
+            'Reading screen for web search…',
+            'Lecture de l’écran pour la recherche…',
+          );
+          _notify();
+          final visualQuery = await _extractVisualWebSearchQuery(
+            userPrompt: promptText,
+            attachments: sentAttachments,
+            wireHistory: wireHistory,
+            current: current,
+            request: request,
+            activeReqClient: reqClient,
+            enforceResponseLanguage: enforceUiLang,
+            responseLanguageOverride: responseLanguageOverride,
+            extraSystemPrompt: extraSystemPrompt,
+          );
+          if (_activeRequestClient != reqClient || _disposed) return true;
+          if (visualQuery != null && visualQuery.isNotEmpty) {
+            searchQuery = visualQuery;
+          }
+        }
+        final useCompactVoice = compactVoiceWeb ||
+            (!deepResearchActive &&
+                maxTokensOverride != null &&
+                maxTokensOverride <= 384 &&
+                extraSystemPrompt != null);
         webSources = await _executeWebResearch(
           searchQuery: searchQuery,
           deepResearch: deepResearchActive,
@@ -5957,24 +6170,23 @@ class ChatViewModel extends ChangeNotifier {
           request: request,
           reqClient: reqClient,
           searchLanguage: responseLanguageOverride ?? _settings.language,
+          compactVoice: useCompactVoice,
         );
         _isSearchingWeb = false;
         _webSearchStatus = null;
         if (_activeRequestClient != reqClient || _disposed) return true;
         if (webSources.isNotEmpty) {
-          final compactVoiceWeb = !deepResearchActive &&
-              maxTokensOverride != null &&
-              maxTokensOverride <= 384 &&
-              extraSystemPrompt != null;
+          final visibleSources =
+              useCompactVoice ? webSources.take(5).toList() : webSources;
           effectivePrompt = WebSearchService.formatSearchContext(
             userPrompt: promptText,
-            results: compactVoiceWeb ? webSources.take(4).toList() : webSources,
+            results: visibleSources,
             language: responseLanguageOverride ?? _settings.language,
             hasHistory: hasPriorHistory,
             deepResearch: deepResearchActive,
             maxTotalChars: _webContextCharBudget(
               deepResearch: deepResearchActive,
-              compactVoice: compactVoiceWeb,
+              compactVoice: useCompactVoice,
             ),
           );
           final uIdx = _messages.indexWhere((m) => m.id == userMsgId);
@@ -5985,24 +6197,11 @@ class ChatViewModel extends ChangeNotifier {
           }
           final idx = _messages.length - 1;
           if (idx >= 0 && _messages[idx].id == assistantId) {
-            _messages[idx] = _messages[idx].copyWith(webSources: webSources);
+            _messages[idx] = _messages[idx].copyWith(webSources: visibleSources);
           }
         }
         _notify();
       }
-
-      // When the user asks about a photo in another language than the UI chrome
-      // (e.g. French "C'est quoi?" under English UI), forcing "Always respond in
-      // English" can make multimodal models literally translate the prompt
-      // instead of answering about the image. Keep UI language lock for text,
-      // web-search, and image-only turns (empty caption).
-      final hasImageAttachments = sentAttachments.any((a) => a.isImage);
-      final enforceUiLang = enforceResponseLanguageOverride ??
-          (doWebSearch || !hasImageAttachments || promptText.trim().isEmpty);
-      final wireHistory = sanitizeHistoryForNewTurn(
-        _history,
-        hasNewImage: hasImageAttachments,
-      );
 
       final body = buildChatRequest(
         settings: request,
@@ -6221,6 +6420,8 @@ class ChatViewModel extends ChangeNotifier {
           );
         }
         if (finalText.isNotEmpty) {
+          _truncatedTurnUserPayload = null;
+          _truncatedTurnAssistantId = null;
           // Retain up to 4 recent live camera frames in `_history` WITH their `image_url`
           // so multi-turn visual follow-ups & user corrections ("No, it's a graphic card")
           // keep 100% visual memory AND 100% append-only KV prefix cache reuse!
@@ -6258,6 +6459,12 @@ class ChatViewModel extends ChangeNotifier {
                 .catchError((Object _) {});
             unawaited(_pendingSlotSave.then((_) => refreshMemory()));
           }
+        } else if (split.reasoning.isNotEmpty && finishReason == 'length') {
+          // Preserve the exact user turn payload when truncated inside <think>
+          // so Continue can close `</think>` in-place with full KV reuse instead
+          // of dropping the entire reasoning draft and restarting from scratch.
+          _truncatedTurnUserPayload = userMessagePayload;
+          _truncatedTurnAssistantId = assistantId;
         }
         if (_connectionState != EngineConnectionState.connected) {
           _connectionState = EngineConnectionState.connected;
@@ -6325,39 +6532,82 @@ class ChatViewModel extends ChangeNotifier {
     final existingReasoning = existing.reasoning;
     final existingCompTokens = existing.completionTokens ?? 0;
 
-    // If the model spent its entire budget inside <think> and produced no visible text yet,
-    // retry the user turn with an explicit per-request `disableThink: true` and doubled budget
-    // WITHOUT mutating `_settings.think` or `_settings.maxTokens` (zero UI toggle flicker).
-    if (existingText.trim().isEmpty &&
-        existingReasoning.trim().isNotEmpty &&
+    final request = requestSettings;
+    final endpointHost = request.endpoint.trim().isEmpty
+        ? request.host
+        : (Uri.tryParse(request.endpoint.trim())?.host ?? '');
+    final supportsInPlaceContinue =
+        request.useEmbedded ||
+        isLoopbackHost(endpointHost) ||
+        _caps != null ||
+        request.reasoningProtocol == ReasoningProtocol.llamaCpp;
+    final truncatedInThink =
+        existingText.trim().isEmpty && existingReasoning.trim().isNotEmpty;
+    final boostedMax = truncatedInThink
+        ? math.min(math.max(request.maxTokens * 2, 4096), 16384)
+        : null;
+
+    // Hosted OpenAI-compatible APIs reject `continue_final_message`; fall back
+    // to a clean no-think retry there. On local/embedded Tarkh & llama.cpp,
+    // continue IN-PLACE by closing `<think>{existingReasoning}\n</think>\n\n`
+    // so 100% of the thinking draft and KV cache are preserved!
+    if (truncatedInThink &&
+        !supportsInPlaceContinue &&
         _messages.length >= 2 &&
         _messages[lastIdx - 1].role == ChatRole.user) {
-      final boostedMax = math.min(
-        math.max(requestSettings.maxTokens * 2, 4096),
-        16384,
-      );
       return regenerateLast(
         disableThink: true,
         maxTokensOverride: boostedMax,
       );
     }
 
-    // Ensure `_history` ends with the exact assistant partial prefix so the server
-    // continues directly in-place without an artificial user turn breaking KV prefix reuse.
+    // Ensure `continuationHistory` ends with the exact user turn (when truncated
+    // inside <think> before `_history` recorded the turn) + assistant partial
+    // prefix (including `reasoning_content` for 100% KV prefix cache reuse).
     final continuationHistory = [
       for (final h in _history) Map<String, dynamic>.from(h),
     ];
+    Map<String, dynamic>? pendingTruncatedUserPayload;
+    if (truncatedInThink &&
+        (continuationHistory.isEmpty ||
+            continuationHistory.last['role'] != 'user')) {
+      final savedPayload = _truncatedTurnAssistantId == existing.id
+          ? _truncatedTurnUserPayload
+          : null;
+      if (savedPayload != null) {
+        pendingTruncatedUserPayload = Map<String, dynamic>.from(savedPayload);
+      } else if (_messages.length >= 2 &&
+          _messages[lastIdx - 1].role == ChatRole.user) {
+        pendingTruncatedUserPayload = {
+          'role': 'user',
+          'content': _messages[lastIdx - 1].text,
+        };
+      }
+      if (pendingTruncatedUserPayload != null) {
+        continuationHistory.add(pendingTruncatedUserPayload);
+      }
+    }
+    final assistantContinuationTurn = <String, dynamic>{
+      'role': 'assistant',
+      'content': existingText,
+      if (existingReasoning.trim().isNotEmpty)
+        'reasoning_content': existingReasoning,
+    };
     if (continuationHistory.isEmpty ||
         continuationHistory.last['role'] != 'assistant') {
-      continuationHistory.add({'role': 'assistant', 'content': existingText});
+      continuationHistory.add(assistantContinuationTurn);
     } else {
-      continuationHistory[continuationHistory.length - 1] = {
-        'role': 'assistant',
-        'content': existingText,
-      };
+      continuationHistory[continuationHistory.length - 1] =
+          assistantContinuationTurn;
     }
 
-    final request = requestSettings;
+    final lastUserHasImage =
+        _messages.length >= 2 &&
+        _messages[lastIdx - 1].role == ChatRole.user &&
+        _messages[lastIdx - 1].attachments.any((a) => a.isImage);
+    final enforceUiLang = !_conversationUsesImageLanguageMode(
+      currentHasImage: lastUserHasImage,
+    );
     final body = buildChatRequest(
       settings: request,
       text: '',
@@ -6366,7 +6616,8 @@ class ChatViewModel extends ChangeNotifier {
       capabilities: _caps,
       disableThink: true,
       continueFinalMessage: true,
-      enforceResponseLanguage: true,
+      maxTokensOverride: boostedMax,
+      enforceResponseLanguage: enforceUiLang,
     );
     if (_settings.useEmbedded) body['return_progress'] = true;
 
@@ -6555,6 +6806,11 @@ class ChatViewModel extends ChangeNotifier {
           );
         }
         if (combinedText.isNotEmpty) {
+          _truncatedTurnUserPayload = null;
+          _truncatedTurnAssistantId = null;
+          if (pendingTruncatedUserPayload != null) {
+            _history.add(pendingTruncatedUserPayload);
+          }
           if (_history.isNotEmpty && _history.last['role'] == 'assistant') {
             _history[_history.length - 1] = {
               'role': 'assistant',

@@ -4,11 +4,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:quanta_app/data/services/live_camera.dart';
+import 'package:quanta_app/data/services/live_screen.dart';
 import 'package:quanta_app/data/services/llama_client.dart';
 import 'package:quanta_app/data/services/native_engine.dart';
 import 'package:quanta_app/data/services/omni_voice_client.dart';
 import 'package:quanta_app/data/services/prefs_store.dart';
 import 'package:quanta_app/data/services/speech_input.dart';
+import 'package:quanta_app/data/services/web_search.dart';
 import 'package:quanta_app/domain/models/app_language.dart';
 import 'package:quanta_app/domain/models/attachment.dart';
 import 'package:quanta_app/domain/models/chat_settings.dart';
@@ -1731,6 +1733,449 @@ void main() {
         expect(find.byKey(const Key('voice_history_media_thumb')), findsOneWidget);
         expect(find.text('C’est quoi cette carte ?'), findsOneWidget);
         expect(find.text('C’est une carte graphique RTX.'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'VoiceVisionPolicy.screenProfileForPrompt upgrades document/notes reviews to 1024px high and keeps drawing/shape demos at crisp 784px medium',
+      () {
+        expect(VoiceVisionPolicy.screenMaxDim, 784);
+        expect(VoiceVisionPolicy.screenQuality, 88);
+        expect(VoiceVisionPolicy.screenDetail, 'medium');
+        expect(VoiceVisionPolicy.screenHdMaxDim, 1024);
+        expect(VoiceVisionPolicy.screenHdQuality, 90);
+        expect(VoiceVisionPolicy.screenHdDetail, 'high');
+
+        for (final docPrompt in [
+          'Qu’est-ce que tu penses de ce document ?',
+          'Corrige mes notes sur le bloc-notes',
+          'Résume cette page s’il te plaît',
+          'Review this document and check for typos',
+          'Give me feedback on this paragraph',
+        ]) {
+          final p = VoiceVisionPolicy.screenProfileForPrompt(docPrompt);
+          expect(p.isHd, isTrue, reason: 'Expected HD screen profile for "$docPrompt"');
+          expect(p.maxDim, 1024);
+          expect(p.detail, 'high');
+          expect(VoiceVisionPolicy.hasExplicitVisualCue(docPrompt), isTrue);
+        }
+
+        for (final drawPrompt in [
+          'J’ai dessiné quoi là ?',
+          'C’est quelle forme ça ?',
+          'What did I just draw here?',
+          'Guess what shape this sketch is',
+        ]) {
+          final p = VoiceVisionPolicy.screenProfileForPrompt(drawPrompt);
+          expect(p.isHd, isFalse, reason: 'Expected fast 784px medium for "$drawPrompt"');
+          expect(p.maxDim, 784);
+          expect(p.detail, 'medium');
+          expect(VoiceVisionPolicy.hasExplicitVisualCue(drawPrompt), isTrue);
+          expect(
+            VoiceVisionPolicy.shouldCaptureFreshLiveFrame(
+              drawPrompt,
+              hasVisualContext: true,
+              sceneChanged: false,
+            ),
+            isTrue,
+          );
+        }
+      },
+    );
+
+    testWidgets(
+      'LiveScreen.listen routes scene, overlay return, mic/interrupt and stopped callbacks cleanly',
+      (tester) async {
+        const screen = LiveScreen();
+        final changes = <double>[];
+        final stabilized = <double>[];
+        final stopped = <String>[];
+        var returned = 0;
+        var micPressed = 0;
+        screen.listen(
+          onSceneChange: changes.add,
+          onSceneStabilized: stabilized.add,
+          onStopped: stopped.add,
+          onOverlayReturnToApp: () => returned += 1,
+          onOverlayMicOrInterrupt: () => micPressed += 1,
+        );
+        addTearDown(() => screen.listen());
+
+        const codec = StandardMethodCodec();
+        Future<void> emitNative(String method, [Object? args]) async {
+          final call = codec.encodeMethodCall(MethodCall(method, args));
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            'dev.quanta/live_screen',
+            call,
+            (_) {},
+          );
+        }
+
+        await emitNative('sceneStabilized', {'delta': 0.08, 'stabilized': true});
+        await emitNative('overlayReturnToApp');
+        await emitNative('overlayMicOrInterrupt');
+        await emitNative('stopped', {'reason': 'overlay'});
+
+        expect(stabilized, [closeTo(0.08, 1e-6)]);
+        expect(changes, [closeTo(0.08, 1e-6)]);
+        expect(returned, 1);
+        expect(micPressed, 1);
+        expect(stopped, ['overlay']);
+      },
+    );
+
+    testWidgets(
+      'VoiceCallScreen Android live screen share flow: overlay onboarding, minimize, overlay mute sync, external stop, and zero overflow at 360x800 @ 1.3x in FR/EN/AR-RTL',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        var canOverlay = false;
+        final calls = <String>[];
+        final overlayUpdates = <Map<Object?, Object?>>[];
+        const screenChannel = MethodChannel('dev.quanta/live_screen');
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          screenChannel,
+          (call) async {
+            calls.add(call.method);
+            switch (call.method) {
+              case 'isSupported':
+                return true;
+              case 'canDrawOverlays':
+                return canOverlay;
+              case 'requestOverlayPermission':
+                canOverlay = true;
+                return true;
+              case 'start':
+                return {
+                  'active': true,
+                  'width': 472,
+                  'height': 1024,
+                  'overlayVisible': canOverlay,
+                };
+              case 'minimizeApp':
+                return true;
+              case 'updateOverlay':
+                if (call.arguments is Map) {
+                  overlayUpdates.add(Map<Object?, Object?>.from(call.arguments as Map));
+                }
+                return null;
+              case 'stop':
+                return null;
+              default:
+                return null;
+            }
+          },
+        );
+        addTearDown(() {
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            screenChannel,
+            null,
+          );
+        });
+
+        // 1. Verify zero overflow at 360x800 @ 1.3x text scale in FR, EN, and Arabic RTL
+        for (final lang in [AppLanguage.fr, AppLanguage.en, AppLanguage.ar]) {
+          final prefs = _VoiceMemPrefs()
+            ..stored = ChatSettings(
+              useEmbedded: false,
+              host: '127.0.0.1',
+              port: 8080,
+              model: 'MiniCPM-o-5_5',
+              language: lang,
+            );
+          final vm = ChatViewModel(
+            prefsStore: prefs,
+            client: _VoiceStubClient(
+              servedModels: const [ServedModel(id: 'MiniCPM-o-5_5')],
+              visionCap: true,
+            ),
+            nativeEngine: _VoiceStubNative(),
+            autoCheckUpdates: false,
+          );
+          await vm.init();
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: QuantaTheme.dark(),
+              home: Directionality(
+                textDirection: lang.isRtl ? TextDirection.rtl : TextDirection.ltr,
+                child: MediaQuery(
+                  data: const MediaQueryData(
+                    size: Size(360, 800),
+                    textScaler: TextScaler.linear(1.3),
+                  ),
+                  child: VoiceCallScreen(
+                    viewModel: vm,
+                    autoStartListening: false,
+                    onPickVisionImage: (_) async => null,
+                    showScreenShareButton: true,
+                    initialLiveScreenActive: true,
+                    initialAssistantCaption: 'Tu as dessiné un cube en perspective.',
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(find.byKey(const Key('voice_live_screen_button')), findsOneWidget);
+          expect(find.byKey(const Key('voice_screen_share_banner')), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          vm.dispose();
+        }
+
+        // 2. Verify full interactive flow (overlay sheet -> allow -> start -> minimize -> overlay mute -> external stop)
+        canOverlay = false;
+        calls.clear();
+        overlayUpdates.clear();
+        final prefs = _VoiceMemPrefs()
+          ..stored = const ChatSettings(
+            useEmbedded: false,
+            host: '127.0.0.1',
+            port: 8080,
+            model: 'MiniCPM-o-5_5',
+            language: AppLanguage.fr,
+          );
+        final vm = ChatViewModel(
+          prefsStore: prefs,
+          client: _VoiceStubClient(
+            servedModels: const [ServedModel(id: 'MiniCPM-o-5_5')],
+            visionCap: true,
+          ),
+          nativeEngine: _VoiceStubNative(),
+          autoCheckUpdates: false,
+        );
+        await vm.init();
+        addTearDown(vm.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: QuantaTheme.light(),
+            home: VoiceCallScreen(
+              viewModel: vm,
+              autoStartListening: false,
+              onPickVisionImage: (_) async => null,
+              showScreenShareButton: true,
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 80));
+
+        expect(find.byKey(const Key('voice_live_screen_button')), findsOneWidget);
+        expect(find.byKey(const Key('voice_screen_share_banner')), findsNothing);
+
+        // Tap Screen Share -> overlay permission sheet appears
+        await tester.tap(find.byKey(const Key('voice_live_screen_button')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.byKey(const Key('voice_screen_overlay_sheet')), findsOneWidget);
+
+        // Tap Allow floating overlay -> requests permission & starts screen share
+        await tester.tap(find.byKey(const Key('voice_screen_allow_overlay_button')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(calls, contains('requestOverlayPermission'));
+        expect(calls, contains('start'));
+        expect(find.byKey(const Key('voice_screen_share_banner')), findsOneWidget);
+        expect(overlayUpdates, isNotEmpty);
+
+        // Tap Minimize in banner -> invokes native minimizeApp
+        await tester.tap(find.byKey(const Key('voice_screen_minimize_button')));
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(calls, contains('minimizeApp'));
+
+        // Simulate tapping Mic button on native floating overlay -> mutes & syncs overlay
+        const codec = StandardMethodCodec();
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'dev.quanta/live_screen',
+          codec.encodeMethodCall(const MethodCall('overlayMicOrInterrupt')),
+          (_) {},
+        );
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(find.byIcon(Icons.mic_off_rounded), findsOneWidget);
+        expect(overlayUpdates.last['muted'], isTrue);
+
+        // Simulate external stop from floating overlay Stop button -> clears banner without popping call
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          'dev.quanta/live_screen',
+          codec.encodeMethodCall(const MethodCall('stopped', {'reason': 'overlay'})),
+          (_) {},
+        );
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(find.byKey(const Key('voice_screen_share_banner')), findsNothing);
+        expect(find.byKey(const ValueKey('voice_audio_mode')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'Voice web search intent + visual screen-to-web query extraction handle screen bug lookups cleanly',
+      () {
+        // Natural FR + EN screen-to-web spoken triggers (including French-English "research web")
+        for (final spoken in [
+          'Fais-moi une recherche web sur le bug que j’ai à l’écran pour voir si tu trouves quelque chose pour m’aider',
+          'Cherche en ligne cette erreur Android',
+          'Vérifie sur internet ce message',
+          'Trouve-moi sur le web comment corriger ce bug',
+          'Check online what this error on my screen means',
+          'Find on the web how to fix this crash',
+          'Can you do a research web about the application you see on the screen?',
+          'Can you do me a web research on this app?',
+          'Research on the internet how to fix this',
+        ]) {
+          expect(
+            VoiceCallScreen.matchesExplicitWebSearchIntent(spoken),
+            isTrue,
+            reason: 'Expected web search intent for "$spoken"',
+          );
+        }
+
+        // Visual screen/bug/app references trigger VLM query extraction; self-contained text queries skip it
+        expect(
+          ChatViewModel.needsVisualWebQueryExtraction(
+            'Fais-moi une recherche web sur le bug que j’ai à l’écran pour voir si tu trouves quelque chose',
+          ),
+          isTrue,
+        );
+        expect(
+          ChatViewModel.needsVisualWebQueryExtraction(
+            'Can you do a research web about the application you see on the screen?',
+          ),
+          isTrue,
+        );
+        expect(
+          ChatViewModel.needsVisualWebQueryExtraction(
+            'Check online what this error on my screen means',
+          ),
+          isTrue,
+        );
+        expect(
+          ChatViewModel.needsVisualWebQueryExtraction(
+            'Fais une recherche web sur les derniers benchmarks Raspberry Pi 5',
+          ),
+          isFalse,
+        );
+
+        // Correction/pivot barge-in replaces interrupted question instead of concatenating red + blue
+        expect(
+          VoiceContinuationHelper.isCorrectionOrPivot(
+            'Non, qu’est-ce qui est écrit en bleu ?',
+          ),
+          isTrue,
+        );
+        expect(
+          VoiceContinuationHelper.mergeAdditivePrompt(
+            'Qu’est-ce qui est écrit en rouge ?',
+            'Non, qu’est-ce qui est écrit en bleu ?',
+          ),
+          'Non, qu’est-ce qui est écrit en bleu ?',
+        );
+        expect(
+          VoiceContinuationHelper.mergeAdditivePrompt(
+            'What is written in red?',
+            'No, what is written in blue?',
+          ),
+          'No, what is written in blue?',
+        );
+        // True additive suffixes still merge cleanly
+        expect(
+          VoiceContinuationHelper.isCorrectionOrPivot('sans gluten pour quatre personnes'),
+          isFalse,
+        );
+        expect(
+          VoiceContinuationHelper.mergeAdditivePrompt(
+            'Donne-moi une recette de pates',
+            'sans gluten pour quatre personnes',
+          ),
+          'Donne-moi une recette de pates sans gluten pour quatre personnes',
+        );
+
+        // Sanitizer strips <think>, prefixes, quotes, and newlines
+        expect(
+          ChatViewModel.sanitizeExtractedSearchQuery(
+            '<think>reading screen</think>\nQuery: "Android INSTALL_FAILED_VERSION_DOWNGRADE adb fix"\n',
+          ),
+          'Android INSTALL_FAILED_VERSION_DOWNGRADE adb fix',
+        );
+      },
+    );
+
+    testWidgets(
+      'VoiceCallScreen hydrates & displays clickable web source chips in Live Voice without overflow',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final prefs = _VoiceMemPrefs()
+          ..stored = const ChatSettings(
+            useEmbedded: false,
+            host: '127.0.0.1',
+            port: 8080,
+            model: 'MiniCPM-o-5_5',
+            language: AppLanguage.fr,
+          );
+        final vm = ChatViewModel(
+          prefsStore: prefs,
+          client: _VoiceStubClient(
+            servedModels: const [ServedModel(id: 'MiniCPM-o-5_5')],
+            visionCap: true,
+          ),
+          nativeEngine: _VoiceStubNative(),
+          autoCheckUpdates: false,
+        );
+        await vm.init();
+        addTearDown(vm.dispose);
+
+        vm.recordExternalVoiceTurn(
+          userText: 'Fais-moi une recherche web sur le bug à l’écran',
+          assistantText: 'C’est une erreur de downgrade APK [1], passe -d à adb install [2].',
+          webSources: const [
+            WebSearchResult(
+              title: 'Fixing INSTALL_FAILED_VERSION_DOWNGRADE on Android',
+              url: 'https://stackoverflow.com/questions/12345',
+              snippet: 'Use adb install -r -d or bump versionCode.',
+              domain: 'stackoverflow.com',
+              source: 'duckduckgo',
+            ),
+            WebSearchResult(
+              title: 'Android Debug Bridge (adb) documentation',
+              url: 'https://developer.android.com/tools/adb',
+              snippet: 'adb install options',
+              domain: 'developer.android.com',
+              source: 'duckduckgo',
+            ),
+          ],
+        );
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: QuantaTheme.dark(),
+            home: VoiceCallScreen(
+              viewModel: vm,
+              autoStartListening: false,
+              onPickVisionImage: (_) async => null,
+              showScreenShareButton: true,
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 120));
+
+        expect(find.byKey(const Key('voice_web_sources_row')), findsOneWidget);
+        expect(find.byKey(const Key('voice_web_source_chip_0')), findsOneWidget);
+        expect(find.byKey(const Key('voice_web_source_chip_1')), findsOneWidget);
+        expect(find.text('stackoverflow.com'), findsOneWidget);
+        expect(find.text('developer.android.com'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );

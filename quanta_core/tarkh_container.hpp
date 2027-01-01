@@ -10,6 +10,7 @@
 // rotations, optional self-verifying SHA-256 header integrity).
 
 #pragma once
+#include "win_compat.hpp"
 
 #include "pool.hpp"
 
@@ -30,10 +31,14 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#if !defined(_WIN32)
 #include <sys/mman.h>
+#endif
 #include <sys/stat.h>
 #include <thread>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <utility>
 #include <vector>
 
@@ -4108,6 +4113,12 @@ public:
             }
 #endif
             return { tot_b, avail_b };
+#elif defined(_WIN32)
+            uint64_t tot_b = 0, avail_b = 0;
+            if (qc::win_read_mem_bytes(tot_b, avail_b)) {
+                return { tot_b, avail_b };
+            }
+            return { 0ULL, 0ULL };
 #else
             return { 0ULL, 0ULL };
 #endif

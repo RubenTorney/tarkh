@@ -486,14 +486,28 @@ Map<String, dynamic> buildChatRequest({
   final thinkingToken = zeroEffortInTemplate
       ? capabilities?.thinkingToken
       : null;
+  final effectiveRepeatPenalty =
+      (repeatPenaltyOverride ?? settings.repeatPenalty).clamp(1.0, 2.0);
+  final customRepeatPenalty = (settings.repeatPenalty - 1.05).abs() > 1e-4;
+  final includeLocalSampling =
+      !remoteApi &&
+      (settings.temperature > 0 ||
+          repeatPenaltyOverride != null ||
+          customRepeatPenalty);
+  final effectivePresencePenalty = settings.presencePenalty > 0
+      ? settings.presencePenalty.clamp(0.0, 2.0)
+      : 0.0;
   return {
     'model': model,
     'temperature': settings.temperature,
     'top_p': settings.topP,
-    if (!remoteApi && (settings.temperature > 0 || repeatPenaltyOverride != null)) ...{
+    if (includeLocalSampling) ...{
       if (settings.temperature > 0) 'min_p': 0.05,
-      'repeat_penalty': repeatPenaltyOverride ?? 1.05,
+      'repeat_penalty': effectiveRepeatPenalty,
+      if (effectiveRepeatPenalty > 1.0001) 'repeat_last_n': 256,
     },
+    if (effectivePresencePenalty > 0)
+      'presence_penalty': effectivePresencePenalty,
     'max_tokens': effectiveMaxTokens,
     'stream': stream,
     'messages': messagesPayload,

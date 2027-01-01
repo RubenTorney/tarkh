@@ -13,6 +13,7 @@ quanta_app/.dart_tool/
 quanta_app/.flutter-plugins*
 quanta_app/.quanta-engine/
 quanta_app/android/.gradle/
+quanta_app/android/.kotlin/
 quanta_app/android/local.properties
 *.apk
 *.aab

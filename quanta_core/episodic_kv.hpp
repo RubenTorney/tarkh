@@ -14,6 +14,7 @@
 //     (15,000x-22,000x faster TTFT than text re-prefill on mobile/Raspberry Pi 5!).
 
 #pragma once
+#include "win_compat.hpp"
 
 #include "mflash_kv.hpp"
 
@@ -30,7 +31,9 @@
 #include <limits>
 #include <string>
 #include <sys/stat.h>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -427,7 +430,7 @@ public:
         }
 
         // Reusable 4 KiB-aligned staging buffer for zero-malloc ::pread / ::pwrite
-        if (::posix_memalign(reinterpret_cast<void **>(&io_buf_), kAlignBytes, ep_kv_bytes_) != 0) {
+        if (qc::qc_aligned_alloc(reinterpret_cast<void **>(&io_buf_), kAlignBytes, ep_kv_bytes_) != 0) {
             io_buf_ = nullptr;
             close();
             return false;
@@ -439,7 +442,7 @@ public:
     void close() noexcept {
         if (kv_fd_ >= 0)  { ::close(kv_fd_);  kv_fd_  = -1; }
         if (idx_fd_ >= 0) { ::close(idx_fd_); idx_fd_ = -1; }
-        if (io_buf_)      { std::free(io_buf_); io_buf_ = nullptr; }
+        if (io_buf_)      { qc::qc_aligned_free(io_buf_); io_buf_ = nullptr; }
         episodes_.clear();
         postings_.clear();
         doc_len_.clear();

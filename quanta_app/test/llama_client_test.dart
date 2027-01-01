@@ -234,6 +234,31 @@ void main() {
     );
     expect(tailscaleProbed['min_p'], 0.05);
     expect(tailscaleProbed['repeat_penalty'], 1.05);
+    expect(tailscaleProbed['repeat_last_n'], 256);
+    expect(tailscaleProbed.containsKey('presence_penalty'), isFalse);
+
+    final withPenalties = buildChatRequest(
+      settings: const ChatSettings(
+        temperature: 0.6,
+        repeatPenalty: 1.15,
+        presencePenalty: 1.0,
+      ),
+      text: 'Build an animated cat in HTML/CSS',
+    );
+    expect(withPenalties['repeat_penalty'], 1.15);
+    expect(withPenalties['repeat_last_n'], 256);
+    expect(withPenalties['presence_penalty'], 1.0);
+
+    final greedyCustomRepeat = buildChatRequest(
+      settings: const ChatSettings(
+        temperature: 0.0,
+        repeatPenalty: 1.2,
+        presencePenalty: 0.8,
+      ),
+      text: 'Test',
+    );
+    expect(greedyCustomRepeat['repeat_penalty'], 1.2);
+    expect(greedyCustomRepeat['presence_penalty'], 0.8);
   });
 
   test('joint le texte et sa consigne en OpenAI standard', () {

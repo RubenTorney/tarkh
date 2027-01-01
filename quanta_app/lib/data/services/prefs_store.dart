@@ -46,6 +46,8 @@ class PrefsStore {
   static const _kReplyLength = 'quanta.replyLength';
   static const _kTemperature = 'quanta.temperature';
   static const _kTopP = 'quanta.topP';
+  static const _kRepeatPenalty = 'quanta.repeatPenalty';
+  static const _kPresencePenalty = 'quanta.presencePenalty';
   static const _kSystem = 'quanta.system';
   static const _kEffort = 'quanta.effort';
   static const _kThink = 'quanta.think';
@@ -117,6 +119,12 @@ class PrefsStore {
       ),
       temperature: (prefs.getDouble(_kTemperature) ?? 0.6).clamp(0, 2),
       topP: (prefs.getDouble(_kTopP) ?? 0.95).clamp(0.05, 1),
+      repeatPenalty: (prefs.getDouble(_kRepeatPenalty) ?? 1.05).clamp(1.0, 2.0),
+      presencePenalty: switch (prefs.getDouble(_kPresencePenalty)) {
+        null => -1.0,
+        final v when v < 0 => -1.0,
+        final v => v.clamp(0.0, 2.0),
+      },
       systemPrompt: prefs.getString(_kSystem) ?? '',
       effort: effortLevels.contains(effort) ? effort : 'high',
       think: prefs.getBool(_kThink) ?? true,
@@ -180,6 +188,8 @@ class PrefsStore {
     await prefs.setString(_kReplyLength, settings.replyLength.name);
     await prefs.setDouble(_kTemperature, settings.temperature);
     await prefs.setDouble(_kTopP, settings.topP);
+    await prefs.setDouble(_kRepeatPenalty, settings.repeatPenalty);
+    await prefs.setDouble(_kPresencePenalty, settings.presencePenalty);
     await prefs.setString(_kSystem, settings.systemPrompt);
     await prefs.setString(_kEffort, settings.effort);
     await prefs.setBool(_kThink, settings.think);

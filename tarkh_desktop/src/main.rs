@@ -7904,9 +7904,9 @@ fn is_executable_file(path: &Path) -> bool {
 }
 
 /// Multi-path auto-discovery for `quanta_core` in strict priority order:
-/// 1. Sibling of current executable (`quanta_core`, `quanta_core-linux-<arch>`, `quanta_core-linux-x86_64`, `quanta_core.exe`)
-/// 2. `./quanta_core/quanta_core`
-/// 3. `$HOME/.local/bin/quanta_core`
+/// 1. Sibling of current executable (`quanta_core`, `quanta_core-linux-<arch>`, `quanta_core-windows-<arch>.exe`, `quanta_core.exe`)
+/// 2. `./quanta_core/quanta_core` (or `.exe` on Windows)
+/// 3. `$HOME/.local/bin/quanta_core` (or `%USERPROFILE%\.local\bin\quanta_core.exe` on Windows)
 /// 4. `/usr/local/bin/quanta_core`
 /// 5. First `quanta_core` executable found in `$PATH`
 /// Every candidate is checked for executable permission AND `validate_quanta_bin()` security rules.
@@ -7921,23 +7921,60 @@ fn discover_quanta_bin_path(
 
     // 1. Sibling of current executable
     if let Some(exe_dir) = exe_path.and_then(|p| p.parent()).filter(|d| !d.as_os_str().is_empty()) {
-        candidates.push(exe_dir.join("quanta_core"));
-        let arch_name = format!("quanta_core-linux-{}", env::consts::ARCH);
-        candidates.push(exe_dir.join(&arch_name));
-        if arch_name != "quanta_core-linux-x86_64" {
-            candidates.push(exe_dir.join("quanta_core-linux-x86_64"));
+        #[cfg(windows)]
+        {
+            candidates.push(exe_dir.join("quanta_core.exe"));
+            let win_arch = format!("quanta_core-windows-{}.exe", env::consts::ARCH);
+            candidates.push(exe_dir.join(&win_arch));
+            if win_arch != "quanta_core-windows-x86_64.exe" {
+                candidates.push(exe_dir.join("quanta_core-windows-x86_64.exe"));
+            }
+            candidates.push(exe_dir.join("quanta_core"));
         }
-        candidates.push(exe_dir.join("quanta_core.exe"));
+        #[cfg(not(windows))]
+        {
+            candidates.push(exe_dir.join("quanta_core"));
+            let arch_name = format!("quanta_core-linux-{}", env::consts::ARCH);
+            candidates.push(exe_dir.join(&arch_name));
+            if arch_name != "quanta_core-linux-x86_64" {
+                candidates.push(exe_dir.join("quanta_core-linux-x86_64"));
+            }
+            let win_arch = format!("quanta_core-windows-{}.exe", env::consts::ARCH);
+            candidates.push(exe_dir.join(&win_arch));
+            if win_arch != "quanta_core-windows-x86_64.exe" {
+                candidates.push(exe_dir.join("quanta_core-windows-x86_64.exe"));
+            }
+            candidates.push(exe_dir.join("quanta_core.exe"));
+        }
     }
 
     // 2. ./quanta_core/quanta_core
     match cwd {
-        Some(dir) => candidates.push(dir.join("quanta_core").join("quanta_core")),
-        None => candidates.push(PathBuf::from("./quanta_core/quanta_core")),
+        Some(dir) => {
+            #[cfg(windows)]
+            {
+                candidates.push(dir.join("quanta_core").join("quanta_core.exe"));
+                candidates.push(dir.join("quanta_core").join("quanta_core-windows-x86_64.exe"));
+            }
+            candidates.push(dir.join("quanta_core").join("quanta_core"));
+        }
+        None => {
+            #[cfg(windows)]
+            {
+                candidates.push(PathBuf::from("./quanta_core/quanta_core.exe"));
+                candidates.push(PathBuf::from("./quanta_core/quanta_core-windows-x86_64.exe"));
+            }
+            candidates.push(PathBuf::from("./quanta_core/quanta_core"));
+        }
     }
 
     // 3. $HOME/.local/bin/quanta_core
     if let Some(home) = home_dir.filter(|h| !h.as_os_str().is_empty()) {
+        #[cfg(windows)]
+        {
+            candidates.push(home.join(".local").join("bin").join("quanta_core.exe"));
+            candidates.push(home.join(".local").join("bin").join("quanta_core-windows-x86_64.exe"));
+        }
         candidates.push(home.join(".local").join("bin").join("quanta_core"));
     }
 
@@ -7952,9 +7989,12 @@ fn discover_quanta_bin_path(
             if dir.as_os_str().is_empty() {
                 continue;
             }
-            candidates.push(dir.join("quanta_core"));
             #[cfg(windows)]
-            candidates.push(dir.join("quanta_core.exe"));
+            {
+                candidates.push(dir.join("quanta_core.exe"));
+                candidates.push(dir.join("quanta_core-windows-x86_64.exe"));
+            }
+            candidates.push(dir.join("quanta_core"));
         }
     }
 
@@ -7975,7 +8015,9 @@ fn discover_quanta_bin_path(
 fn default_quanta_bin_path() -> String {
     let exe = env::current_exe().ok();
     let cwd = env::current_dir().ok();
-    let home = env::var_os("HOME").map(PathBuf::from);
+    let home = env::var_os("HOME")
+        .or_else(|| env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
     let path_env = env::var_os("PATH");
     discover_quanta_bin_path(
         exe.as_deref(),
@@ -10140,6 +10182,7 @@ mod tests {
         let exe_path = exe_dir.join("tarkh-desktop");
         let p1_sibling = exe_dir.join("quanta_core");
         let p1_arch = exe_dir.join(format!("quanta_core-linux-{}", env::consts::ARCH));
+        let p1_win_arch = exe_dir.join(format!("quanta_core-windows-{}.exe", env::consts::ARCH));
         let p1_exe = exe_dir.join("quanta_core.exe");
         let p2_cwd = cwd_qc_dir.join("quanta_core");
         let p3_home = home_local_bin.join("quanta_core");
@@ -10148,6 +10191,7 @@ mod tests {
 
         let c1_sibling = mk_exec(&p1_sibling);
         let c1_arch = mk_exec(&p1_arch);
+        let c1_win_arch = mk_exec(&p1_win_arch);
         let c1_exe = mk_exec(&p1_exe);
         let c2_cwd = mk_exec(&p2_cwd);
         let c3_home = mk_exec(&p3_home);
@@ -10155,7 +10199,7 @@ mod tests {
         let c5_path = mk_exec(&p5_path);
 
         // validate_quanta_bin must accept all quanta_core* variants
-        for ok_bin in [&c1_sibling, &c1_arch, &c1_exe] {
+        for ok_bin in [&c1_sibling, &c1_arch, &c1_win_arch, &c1_exe] {
             assert!(validate_quanta_bin(ok_bin).is_ok(), "must allow {}", ok_bin);
         }
 
@@ -10170,11 +10214,13 @@ mod tests {
             )
         };
 
-        // Strict priority order 1a -> 1b -> 1c -> 2 -> 3 -> 4 -> 5
+        // Strict priority order 1a -> 1b -> 1c -> 1d -> 2 -> 3 -> 4 -> 5
         assert_eq!(run_disc(), c1_sibling);
         fs::remove_file(&p1_sibling).unwrap();
         assert_eq!(run_disc(), c1_arch);
         fs::remove_file(&p1_arch).unwrap();
+        assert_eq!(run_disc(), c1_win_arch);
+        fs::remove_file(&p1_win_arch).unwrap();
         assert_eq!(run_disc(), c1_exe);
         fs::remove_file(&p1_exe).unwrap();
         assert_eq!(run_disc(), c2_cwd);
@@ -10777,12 +10823,12 @@ EOF
         let Some(Json::Arr(releases)) = parsed.get("releases") else {
             panic!("releases field missing or not an array: {}", body);
         };
-        assert_eq!(releases.len(), 23);
+        assert_eq!(releases.len(), 24);
         assert_eq!(releases[0].get("tag").and_then(|x| x.as_str()), Some("v2.6.0"));
         assert_eq!(releases[0].get("source").and_then(|x| x.as_str()), Some("github"));
-        assert_eq!(releases[1].get("tag").and_then(|x| x.as_str()), Some("v2.5.1"));
+        assert_eq!(releases[1].get("tag").and_then(|x| x.as_str()), Some("v2.5.2"));
         assert_eq!(releases[1].get("source").and_then(|x| x.as_str()), Some("bundled"));
-        assert_eq!(releases[22].get("tag").and_then(|x| x.as_str()), Some("v1.0.0"));
+        assert_eq!(releases[23].get("tag").and_then(|x| x.as_str()), Some("v1.0.0"));
         for rel in releases {
             let u = rel.get("url").and_then(|x| x.as_str()).unwrap_or("");
             assert!(

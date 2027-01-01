@@ -95,6 +95,21 @@ def binary_search(arr, target):
         ),
         isFalse,
       );
+      // Real user questions sharing stopwords ("is", "the") + 1 topic noun ("logo") MUST NOT be blocked!
+      expect(
+        LoopGuard.isLikelySpeakerEcho(
+          'What is the logo?',
+          'The screen shows a notes app where there is a logo near the top.',
+        ),
+        isFalse,
+      );
+      expect(
+        LoopGuard.isLikelySpeakerEcho(
+          'Qu’est-ce qui est écrit en bleu ?',
+          'Sur l’écran il est écrit un titre en rouge et un texte en bleu.',
+        ),
+        isFalse,
+      );
     });
   });
 }

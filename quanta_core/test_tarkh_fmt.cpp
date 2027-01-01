@@ -476,7 +476,7 @@ bool run_gate3() {
     std::mt19937 rng(0x13579BDFu);
     qc::ThreadPool pool(4);
 
-    const std::string tmp_dir = "/tmp/test_tarkh_v1_dir";
+    const std::string tmp_dir = qc::qc_temp_dir() + "/test_tarkh_v1_dir";
     ::mkdir(tmp_dir.c_str(), 0755);
     const std::string fpath = tmp_dir + "/model.tarkh";
 
@@ -1057,7 +1057,7 @@ bool run_gate_v2_exact_head_and_ple() {
            << "}}";
         std::string hstr = js.str();
         while (((16u + hstr.size()) & 63u) != 0u) hstr.push_back(' ');
-        const std::string ppath = "/tmp/test_tarkh_ple_q4_q1.tarkh";
+        const std::string ppath = qc::qc_temp_dir() + "/test_tarkh_ple_q4_q1.tarkh";
         {
             std::ofstream ofs(ppath, std::ios::binary);
             ofs.write("TARKH001", 8);

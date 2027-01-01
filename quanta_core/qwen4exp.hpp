@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -45,10 +46,14 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#if !defined(_WIN32)
 #include <sys/mman.h>
+#endif
 #include <sys/stat.h>
 #include <thread>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <unordered_map>
 #include <vector>
 
@@ -1304,7 +1309,7 @@ inline std::string read_text_file(const std::string & path) {
 inline std::string dir_of_path(const std::string & path) {
     struct stat st{};
     if (stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return path;
-    size_t pos = path.find_last_of('/');
+    size_t pos = path.find_last_of("/\\");
     return (pos == std::string::npos) ? std::string(".") : path.substr(0, pos);
 }
 
@@ -1871,7 +1876,7 @@ public:
         slab_ = nullptr;
         if (!vk_pool) {
             void * ptr = nullptr;
-            if (::posix_memalign(&ptr, 64, total_bytes) != 0 || !ptr) {
+            if (qc::qc_aligned_alloc(&ptr, 64, total_bytes) != 0 || !ptr) {
                 throw std::bad_alloc();
             }
             slab_ = static_cast<uint8_t *>(ptr);
@@ -1929,7 +1934,7 @@ public:
             for (auto & t : io_threads_) if (t.joinable()) t.join();
             io_threads_.clear();
         }
-        if (slab_) { std::free(slab_); slab_ = nullptr; }
+        if (slab_) { qc::qc_aligned_free(slab_); slab_ = nullptr; }
         slots_.reset();
         key_to_slot_.clear();
         enabled_ = false;
@@ -3429,9 +3434,10 @@ public:
     const std::vector<float> & logits() const { return logits_; }
     using PrefillCancelFn = bool (*)(void *);
     using PrefillPaceFn = void (*)(void *, int64_t);
-    void set_prefill_cancel(PrefillCancelFn fn, void * ctx) noexcept {
+    void set_prefill_cancel(PrefillCancelFn fn, void * ctx, bool preserve_kv_on_cancel = false) noexcept {
         prefill_cancel_fn_ = fn;
         prefill_cancel_ctx_ = ctx;
+        prefill_cancel_preserve_kv_ = preserve_kv_on_cancel;
         prefill_cancelled_ = false;
         prefill_state_reset_ = false;
     }
@@ -3950,6 +3956,7 @@ public:
                             ckpt.ssm_state[l].size() * sizeof(SsmElem));
             }
         }
+        if (use_mflash_kv_) kv_mflash_.truncate(pos_);
         vk_gpu_state_ahead_ = false;
         vk_spec_verified_on_gpu_ = false;
         vk_kv_synced_pos_ = 0;
@@ -4223,7 +4230,7 @@ public:
         if (ok) ok = (std::fflush(fp) == 0 && std::ferror(fp) == 0);
         const long long end_off = ok ? static_cast<long long>(::ftello(fp)) : 0LL;
         if (fc.close() != 0) ok = false;
-        if (!ok || ::rename(tmp_path.c_str(), final_path.c_str()) != 0) {
+        if (!ok || qc::qc_rename_replace(tmp_path.c_str(), final_path.c_str()) != 0) {
             ::unlink(tmp_path.c_str());
             return false;
         }
@@ -5181,9 +5188,13 @@ private:
                             kv_mrope_pos_.resize(static_cast<size_t>(pos_));
                         }
                     } else {
-                        // DeltaNet conv/SSM recurrent states were mutated in-place for layers 0..l-1:
-                        // reset cleanly so zero partial recurrent state can leak into future requests.
-                        reset_state();
+                        // DeltaNet conv/SSM recurrent states were mutated in-place for layers 0..l-1.
+                        // When caller holds a pre-chunk PrefixCheckpoint (`prefill_cancel_preserve_kv_`),
+                        // keep existing [0..pos_-1] attention KV / MFlashKV intact so the caller can
+                        // restore DeltaNet state in <2ms without wiping the conversation cache!
+                        if (!prefill_cancel_preserve_kv_) {
+                            reset_state();
+                        }
                         prefill_state_reset_ = true;
                     }
                     return;
@@ -6289,6 +6300,7 @@ private:
     void * prefill_pace_ctx_ = nullptr;
     bool prefill_cancelled_ = false;
     bool prefill_state_reset_ = false;
+    bool prefill_cancel_preserve_kv_ = false;
     qc::Qwen4VkDecode vk_decode_;
     qc::TarkhDeviceProfile device_profile_;
     bool vk_decode_active_ = false;

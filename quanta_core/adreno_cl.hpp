@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #include "batch_kernels.hpp"
 #include "kernels.hpp"
@@ -10,7 +11,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#if !defined(_WIN32)
 #include <dlfcn.h>
+#endif
 #include <string>
 #include <thread>
 #include <vector>
@@ -150,7 +153,7 @@ public:
         constexpr size_t kBytes = 256ULL * 1024 * 1024;
         constexpr size_t kVecs = kBytes / 16; // uint4 = 16 bytes
         void * host_buf = nullptr;
-        if (posix_memalign(&host_buf, 4096, kBytes) != 0) return;
+        if (qc::qc_aligned_alloc(&host_buf, 4096, kBytes) != 0) return;
         std::memset(host_buf, 0x33, kBytes);
 
         cl_int err = 0;
@@ -213,13 +216,13 @@ public:
 
         clReleaseMemObject_(d_in);
         clReleaseMemObject_(d_out);
-        std::free(host_buf);
+        qc::qc_aligned_free(host_buf);
 
         // 3) Adreno 750 Q4_0 x FP32 Batched GEMM (M=3072, K=2304, B=1,4,8,16,32,64) vs CPU PackedQ4_0!
         constexpr int M = 3072, K = 2304, NB = K / 32;
         const size_t w_bytes = static_cast<size_t>(M) * NB * sizeof(BlockQ4_0);
         void * w_host = nullptr;
-        if (posix_memalign(&w_host, 4096, w_bytes) != 0) return;
+        if (qc::qc_aligned_alloc(&w_host, 4096, w_bytes) != 0) return;
         auto * wb = static_cast<BlockQ4_0 *>(w_host);
         for (size_t i = 0; i < static_cast<size_t>(M) * NB; ++i) {
             wb[i].d = fp32_to_fp16(0.05f);
@@ -289,7 +292,7 @@ public:
             clReleaseMemObject_(d_y);
         }
         clReleaseMemObject_(d_w);
-        std::free(w_host);
+        qc::qc_aligned_free(w_host);
         std::fflush(stdout);
     }
 

@@ -513,9 +513,20 @@ fn bundled_entry(
     }
 }
 
-/// Complete offline-first bundled release history (`v2.5.1` down to `v1.0.0`).
+/// Complete offline-first bundled release history (`v2.5.2` down to `v1.0.0`).
 pub fn bundled_release_history() -> Vec<ReleaseHistoryEntry> {
     vec![
+        bundled_entry(
+            "v2.5.2",
+            "2027-01-01",
+            "Android Live Screen Share, Screen-to-Web Search, Calibrated Barge-In, Native Windows quanta_core & Issue #65 Fixes",
+            &[
+                "Android Live Screen Share & Floating Overlay: share your Android screen live into voice conversations with a compact draggable subtitle pill, 1-tap return to Tarkh, automatic screen-change ViT pre-encoding, HD OCR escalation, and 100% KV/ViT cache preservation across Voice <-> Screen Share toggles.",
+                "Voice Screen-to-Web Search & Live Clickable Sources: ask Tarkh to search the web about anything on your screen or camera with KV-prefix-preserving visual query extraction and live clickable source pills in Voice, Video, and the floating overlay.",
+                "Self-Calibrating Loudspeaker Barge-In & Issue #65 Fixes: live speaker-to-mic barge-in calibration, 0-ULP DeltaNet rollback on photo prewarm cancel (no more cache=0 wipes), in-place Continue after <think> truncation with reasoning_content, and Repeat/Presence penalty controls with automatic Qwen4 anti-loop defaults.",
+                "Native Windows x86_64 quanta_core Engine: added zero-dependency Win32 compatibility layer (win_compat.hpp), native Windows C++20 build & unit tests in CI, and automatic quanta_core-windows-x86_64.exe discovery in Tarkh Desktop.",
+            ],
+        ),
         bundled_entry(
             "v2.5.1",
             "2027-01-01",
@@ -1286,13 +1297,13 @@ mod tests {
     #[test]
     fn bundled_release_history_completeness_order_urls_and_zero_em_dash() {
         let history = bundled_release_history();
-        assert_eq!(history.len(), 22, "expected exactly 22 bundled releases");
-        assert_eq!(history.first().unwrap().tag, "v2.5.1");
+        assert_eq!(history.len(), 23, "expected exactly 23 bundled releases");
+        assert_eq!(history.first().unwrap().tag, "v2.5.2");
         assert_eq!(history.first().unwrap().date, "2027-01-01");
         assert_eq!(history.last().unwrap().tag, "v1.0.0");
 
         let expected_tags = [
-            "v2.5.1", "v2.5.0", "v2.4.3", "v2.4.2", "v2.4.1", "v2.4.0", "v2.3.0", "v2.2.2", "v2.2.1", "v2.2.0", "v2.1.4", "v2.1.3", "v2.1.2",
+            "v2.5.2", "v2.5.1", "v2.5.0", "v2.4.3", "v2.4.2", "v2.4.1", "v2.4.0", "v2.3.0", "v2.2.2", "v2.2.1", "v2.2.0", "v2.1.4", "v2.1.3", "v2.1.2",
             "v2.1.1", "v2.1.0", "v2.0.1", "v2.0.0", "v1.3.1", "v1.3.0", "v1.2.0", "v1.1.0",
             "v1.0.0",
         ];
@@ -1379,10 +1390,10 @@ mod tests {
         assert!(live[0].highlights[1].contains("Added auto-cache warming"));
 
         let merged = merge_release_history(live, bundled_release_history());
-        assert_eq!(merged.len(), 23, "v2.6.0 prepended onto 22 bundled releases");
+        assert_eq!(merged.len(), 24, "v2.6.0 prepended onto 23 bundled releases");
         assert_eq!(merged[0].tag, "v2.6.0");
         assert_eq!(merged[0].source, "github");
-        assert_eq!(merged[1].tag, "v2.5.1");
+        assert_eq!(merged[1].tag, "v2.5.2");
         assert_eq!(merged[1].source, "bundled");
         assert_eq!(merged.last().unwrap().tag, "v1.0.0");
     }
@@ -1393,7 +1404,7 @@ mod tests {
         let mut calls = 0usize;
         let sample = r#"[{"tag_name":"v2.6.0","name":"Tarkh v2.6.0","draft":false,"published_at":"2027-01-05T00:00:00Z","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.6.0","body":"- Live note"}]"#;
 
-        let r1 = fetch_release_history_lock_free(&cache, "2.5.1", false, |_| {
+        let r1 = fetch_release_history_lock_free(&cache, "2.5.2", false, |_| {
             // Mutex MUST NOT be held during HTTP fetch!
             assert!(
                 cache.try_lock().is_ok(),
@@ -1406,19 +1417,19 @@ mod tests {
         assert_eq!(r1.source, "github");
         assert!(!r1.cached);
         assert!(!r1.offline);
-        assert_eq!(r1.releases.len(), 23);
+        assert_eq!(r1.releases.len(), 24);
         assert_eq!(r1.releases[0].tag, "v2.6.0");
         assert!(!r1.checked_at_utc.is_empty());
 
-        let r2 = fetch_release_history_lock_free(&cache, "2.5.1", false, |_| {
+        let r2 = fetch_release_history_lock_free(&cache, "2.5.2", false, |_| {
             calls += 1;
             Ok(sample.to_string())
         });
         assert_eq!(calls, 1, "second call within 6h must reuse cache");
         assert!(r2.cached);
-        assert_eq!(r2.releases.len(), 23);
+        assert_eq!(r2.releases.len(), 24);
 
-        let r3 = fetch_release_history_lock_free(&cache, "2.5.1", true, |_| {
+        let r3 = fetch_release_history_lock_free(&cache, "2.5.2", true, |_| {
             calls += 1;
             Err("network unreachable".to_string())
         });
@@ -1426,7 +1437,7 @@ mod tests {
         assert_eq!(r3.source, "bundled");
         assert!(r3.offline);
         assert_eq!(r3.error, "network unreachable");
-        assert_eq!(r3.releases.len(), 22, "offline fallback must return all 22 bundled releases");
-        assert_eq!(r3.releases[0].tag, "v2.5.1");
+        assert_eq!(r3.releases.len(), 23, "offline fallback must return all 23 bundled releases");
+        assert_eq!(r3.releases[0].tag, "v2.5.2");
     }
 }

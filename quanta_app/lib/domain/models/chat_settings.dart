@@ -84,6 +84,8 @@ class ChatSettings {
     this.replyLength = ReplyLength.balanced,
     this.temperature = 0.6,
     this.topP = 0.95,
+    this.repeatPenalty = 1.05,
+    this.presencePenalty = -1.0,
     this.systemPrompt = '',
     this.effort = 'high',
     this.think = true,
@@ -123,6 +125,12 @@ class ChatSettings {
   final ReplyLength replyLength;
   final double temperature;
   final double topP;
+  final double repeatPenalty;
+
+  /// Presence penalty (`0.0..2.0`), or `-1.0` for Auto (applies anti-loop
+  /// presence penalty automatically on Qwen4 models when `temperature > 0`).
+  final double presencePenalty;
+  bool get isPresencePenaltyAuto => presencePenalty < 0;
   final String systemPrompt;
   final String effort;
   final bool think;
@@ -162,6 +170,8 @@ class ChatSettings {
     ReplyLength? replyLength,
     double? temperature,
     double? topP,
+    double? repeatPenalty,
+    double? presencePenalty,
     String? systemPrompt,
     String? effort,
     bool? think,
@@ -201,6 +211,8 @@ class ChatSettings {
       replyLength: replyLength ?? this.replyLength,
       temperature: temperature ?? this.temperature,
       topP: topP ?? this.topP,
+      repeatPenalty: repeatPenalty ?? this.repeatPenalty,
+      presencePenalty: presencePenalty ?? this.presencePenalty,
       systemPrompt: systemPrompt ?? this.systemPrompt,
       effort: effort ?? this.effort,
       think: think ?? this.think,

@@ -25,6 +25,7 @@
 // Layout: pre-packed [N/4][K_blocks][4 rows x B_row] (N % 4 == 0; K % 64 == 0 for 2D, K % 32 == 0 for 1D).
 // 0-ULP bit-exact parity across scalar, x86_64 AVX2/VNNI, ARM64 NEON+DOTPROD/i8mm, and Vulkan DP4A!
 
+#include "win_compat.hpp"
 #ifndef QC_TARKH_CORE_DEFINED
 #include "tarkh_container.hpp"
 #endif
@@ -4144,20 +4145,14 @@ inline void tvq_strips_f32_simd(const TarkhVqMatrixView & W,
 inline int tvq_x86_vnni_level() noexcept {
 #if QC_X86_RUNTIME_VNNI
     static const int lvl = []() noexcept -> int {
+        bool has_512vnni = false, has_avxvnni = false;
+        qc::x86_detect_vnni_caps(has_512vnni, has_avxvnni);
         if (const char * env = std::getenv("TARKH_X86_ISA")) {
             if (std::strcmp(env, "avx2") == 0) return 0;
-            if (std::strcmp(env, "avxvnni") == 0 &&
-                __builtin_cpu_supports("avx2") && __builtin_cpu_supports("avxvnni")) return 1;
+            if (std::strcmp(env, "avxvnni") == 0 && has_avxvnni) return 1;
         }
-        if (__builtin_cpu_supports("avx512f") &&
-            __builtin_cpu_supports("avx512bw") &&
-            __builtin_cpu_supports("avx512vl") &&
-            __builtin_cpu_supports("avx512vnni")) {
-            return 2;
-        }
-        if (__builtin_cpu_supports("avx2") && __builtin_cpu_supports("avxvnni")) {
-            return 1;
-        }
+        if (has_512vnni) return 2;
+        if (has_avxvnni) return 1;
         return 0;
     }();
     return lvl;
@@ -4964,9 +4959,14 @@ inline void tvq_strips_i64_avxvnni_bf(const uint8_t * __restrict W_base,
 }
 
 // --- AVX-512-VNNI (512-bit EVEX vpdpbusd: 1 instruction per 64 weights, 32 ZMM regs, 0-ULP!) ---
+#if defined(__clang__) && __clang_major__ >= 18
+#  define QC_TARGET_AVX512_VNNI "avx512f,avx512bw,avx512vl,avx512vnni,evex512"
+#else
+#  define QC_TARGET_AVX512_VNNI "avx512f,avx512bw,avx512vl,avx512vnni"
+#endif
 
 template <TvqCode C, int BF>
-__attribute__((noinline, target("avx512f,avx512bw,avx512vl,avx512vnni")))
+__attribute__((noinline, target(QC_TARGET_AVX512_VNNI)))
 inline void tvq4d_strips_i64_avx512vnni_bf(const uint8_t * __restrict W_base,
                                            int s_begin, int s_end,
                                            int n_kb,
@@ -5077,7 +5077,7 @@ inline void tvq4d_strips_i64_avx512vnni_bf(const uint8_t * __restrict W_base,
 }
 
 template <TvqCode C, int BF>
-__attribute__((noinline, target("avx512f,avx512bw,avx512vl,avx512vnni")))
+__attribute__((noinline, target(QC_TARGET_AVX512_VNNI)))
 inline void tvq_strips_i64_avx512vnni_bf(const uint8_t * __restrict W_base,
                                          int s_begin, int s_end,
                                          int n_kb,

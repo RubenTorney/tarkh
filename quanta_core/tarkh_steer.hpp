@@ -34,6 +34,7 @@
 //   - Rank-1 projection: x <- x - (strength * w_l * (x . r_l)) * r_l.
 //   - Residual add:      x <- x + (strength * w_l) * r_l.
 #pragma once
+#include "win_compat.hpp"
 
 #include "tarkh_container.hpp"
 
@@ -569,7 +570,7 @@ public:
             }
             return s;
         };
-        const size_t slash = model_path.find_last_of('/');
+        const size_t slash = model_path.find_last_of("/\\");
         const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
         const std::string fname = (slash == std::string::npos) ? model_path : model_path.substr(slash + 1);
         const std::string low_fname = to_lower(fname);

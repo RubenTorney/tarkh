@@ -55,9 +55,28 @@ class LoopGuard {
     return LoopGuardResult(loopDetected: false, trimmedText: text);
   }
 
+  static const Set<String> _echoStopWords = {
+    'the', 'is', 'are', 'was', 'were', 'be', 'been', 'to', 'of', 'in', 'on',
+    'at', 'for', 'it', 'its', 'this', 'that', 'these', 'those', 'and', 'or',
+    'an', 'as', 'by', 'with', 'from',
+    'le', 'la', 'les', 'un', 'une', 'des', 'du', 'de', 'est', 'sont', 'et',
+    'ou', 'en', 'dans', 'sur', 'au', 'aux', 'ce', 'ca', 'cette', 'ces', 'que',
+    'qui', 'il', 'elle', 'je', 'tu', 'nous', 'vous', 'par', 'pour',
+    'avec', 'sans', 'pas', 'ne',
+  };
+
+  static final RegExp _questionOpenerRe = RegExp(
+    r'^(?:what|which|where|who|why|how|can\s+you|could\s+you|do\s+you|did\s+you|'
+    r'tell\s+me|give\s+me|show\s+me|read|explain|describe|search|find|check|no|nope|'
+    r'qu[\x27’]est[\s-]ce|quel|quelle|quels|quelles|comment|pourquoi|o[uù]\s+est|qui\s+est|'
+    r'est[\s-]ce|peux[\s-]tu|pouvez[\s-]vous|dis[\s-]moi|donne[\s-]moi|montre|lis|explique|'
+    r'd[eé]cris|cherche|recherche|fais[\s-]moi|non)\b',
+    caseSensitive: false,
+  );
+
   /// Returns true when a captured hands-free voice transcript is very likely
   /// the microphone re-hearing the assistant's own spoken reply through the
-  /// device speaker.
+  /// device speaker (never blocks genuine user questions like "What is the logo?").
   static bool isLikelySpeakerEcho(
     String capturedTranscript,
     String lastAssistantReply,
@@ -74,21 +93,45 @@ class LoopGuard {
       return true;
     }
 
-    // Token overlap against the trailing 40 words of the assistant's reply
+    // Genuine user question ("What is the logo?", "Qu'est-ce qui est écrit en bleu ?")
+    // that was NOT spoken verbatim by the assistant must NEVER be blocked as echo!
+    final trimmedCap = capturedTranscript.trim();
+    if (trimmedCap.endsWith('?') || _questionOpenerRe.hasMatch(trimmedCap)) {
+      return false;
+    }
+
+    // Token + bigram overlap against the trailing 40 words of the assistant's reply
     final tailStart = astWords.length > 40 ? astWords.length - 40 : 0;
     final tailSet = astWords.sublist(tailStart).toSet();
     final fullSet = astWords.toSet();
+    final astBigrams = <String>{
+      for (var i = 0; i < astWords.length - 1; i++)
+        '${astWords[i]} ${astWords[i + 1]}',
+    };
 
     var tailHits = 0;
     var fullHits = 0;
-    for (final w in capWords) {
+    var bigramHits = 0;
+    for (var i = 0; i < capWords.length; i++) {
+      final w = capWords[i];
       if (tailSet.contains(w)) tailHits += 1;
       if (fullSet.contains(w)) fullHits += 1;
+      if (i + 1 < capWords.length &&
+          astBigrams.contains('$w ${capWords[i + 1]}')) {
+        bigramHits += 1;
+      }
     }
+
+    final nonStopCap = capWords.where((w) => !_echoStopWords.contains(w)).toList();
+    final nonStopFullHits = nonStopCap.where(fullSet.contains).length;
+    final nonStopRatio =
+        nonStopCap.isEmpty ? 0.0 : nonStopFullHits / nonStopCap.length;
 
     final tailRatio = tailHits / capWords.length;
     final fullRatio = fullHits / capWords.length;
-    if (capWords.length >= 3 && (tailRatio >= 0.68 || fullRatio >= 0.78)) {
+    if (capWords.length >= 3 &&
+        (bigramHits >= 1 || (nonStopCap.length >= 2 && nonStopRatio >= 0.70)) &&
+        (tailRatio >= 0.68 || fullRatio >= 0.78)) {
       return true;
     }
     return false;

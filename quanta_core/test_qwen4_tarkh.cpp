@@ -2329,6 +2329,57 @@ int main() {
             std::printf("  [OK] 6o. K4V4 .kvcache regression (#65/#66): RAM 0-ULP (%.2e, %llu B) | K8V4 reject=OK | MFlashKV K4V4 0-ULP (%.2e, %llu B)\n",
                         step_diff, static_cast<unsigned long long>(saved_bytes),
                         mf_diff, static_cast<unsigned long long>(mf_bytes));
+
+            // 6p. Prewarm mid-layer cancel with preserve_kv_on_cancel=true MUST preserve
+            // 0-ULP bit-exact KV + DeltaNet state (both direct-RAM K4V4 and MFlashKV K4V4)!
+            for (int mode = 0; mode < 2; ++mode) {
+                auto p_opts = (mode == 0) ? k4_ram_opts : k4_mf_opts;
+                qc::Qwen4ExpEngine eng_gold(tmp_dir + "/model.tarkh", pool4, p_opts, /*verify_hashes=*/false);
+                qc::Qwen4ExpEngine eng_canc(tmp_dir + "/model.tarkh", pool4, p_opts, /*verify_hashes=*/false);
+                eng_gold.reset();
+                eng_canc.reset();
+                eng_gold.prefill(seq_k4);
+                eng_canc.prefill(seq_k4);
+
+                qc::Qwen4ExpEngine::PrefixCheckpoint ckpt;
+                eng_canc.save_prefix_checkpoint(ckpt, seq_k4, 0ULL);
+                if (!ckpt.valid() || ckpt.pos != static_cast<int>(seq_k4.size())) {
+                    throw std::runtime_error("GATE 6p FAIL: invalid pre-chunk PrefixCheckpoint");
+                }
+                // Cancel deterministically at layer l >= 2 inside a speculative chunk!
+                struct CancelAfterTwo { int calls = 0; } cctx;
+                auto cancel_fn = [](void * p) -> bool {
+                    auto * c = static_cast<CancelAfterTwo *>(p);
+                    return (++c->calls) >= 3;
+                };
+                eng_canc.set_prefill_cancel(cancel_fn, &cctx, /*preserve_kv_on_cancel=*/true);
+                std::vector<int32_t> spec_chunk(32);
+                for (int j = 0; j < 32; ++j) spec_chunk[static_cast<size_t>(j)] = static_cast<int32_t>((j * 17 + 5) % sp.vocab);
+                eng_canc.step_batch(spec_chunk.data(), static_cast<int>(spec_chunk.size()),
+                                    static_cast<int>(spec_chunk.size()));
+                const bool was_cancelled = eng_canc.prefill_cancelled();
+                const bool was_reset = eng_canc.prefill_state_reset();
+                eng_canc.set_prefill_cancel(nullptr, nullptr, false);
+                if (!was_cancelled || !was_reset) {
+                    throw std::runtime_error("GATE 6p FAIL: expected mid-layer prefill cancel + state_reset flag");
+                }
+                // Restore pre-chunk checkpoint (must preserve 100% of seq_k4 KV & DeltaNet!).
+                eng_canc.restore_prefix_checkpoint(ckpt);
+                if (eng_canc.pos() != static_cast<int>(seq_k4.size())) {
+                    throw std::runtime_error("GATE 6p FAIL: pos mismatch after prewarm cancel restore");
+                }
+                for (int s = 0; s < 4; ++s) {
+                    const int32_t tk = static_cast<int32_t>((s * 29 + 7) % sp.vocab);
+                    eng_gold.step(tk);
+                    eng_canc.step(tk);
+                }
+                const float cdiff = compare_vecs(eng_canc.logits(), eng_gold.logits()).max_abs;
+                if (cdiff != 0.0f) {
+                    throw std::runtime_error("GATE 6p FAIL: prewarm cancel restore logit mismatch mode=" +
+                                             std::to_string(mode) + " diff=" + std::to_string(cdiff));
+                }
+            }
+            std::printf("  [OK] 6p. Prewarm mid-layer cancel KV rollback (#65): RAM K4V4 0-ULP | MFlashKV K4V4 0-ULP\n");
         }
 
         std::printf("[PASS] GATE 6: K8V4 + QSA + PagedKvStore + SpecSnapshot/truncate_kv + step_batch_tarkh + moe_spec_budget + last_res_hc + DenseLoRA Q8_0 + MTP tensors + B=256/512/1024 + BinKV-Q4 + Block-16 BinKV + TarkhPleCache + Eq.4 + MFlashKV-v3 E1 + K4V4 .kvcache ALL PASSED!\n");

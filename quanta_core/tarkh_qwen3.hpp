@@ -225,7 +225,7 @@ inline std::string read_text_file(const std::string & path) {
 inline std::string dir_of_path(const std::string & path) {
     struct stat st{};
     if (stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return path;
-    size_t pos = path.find_last_of('/');
+    size_t pos = path.find_last_of("/\\");
     return (pos == std::string::npos) ? std::string(".") : path.substr(0, pos);
 }
 

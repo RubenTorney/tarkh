@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
+#include "win_compat.hpp"
 #include "adreno_cl.hpp"
 #include "adreno_vk.hpp"
 #include "bpe.hpp"
@@ -30,12 +31,16 @@
 #include <dirent.h>
 #include <sstream>
 #include <string>
+#if !defined(_WIN32)
 #include <sys/resource.h>
+#endif
 #include <sys/stat.h>
 #if defined(__linux__) && (defined(__aarch64__) || defined(__x86_64__))
 #include <ucontext.h>
 #endif
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <vector>
 
 static long read_majflt() {
@@ -367,8 +372,8 @@ static void emit_tarkh_bench_report_v2(const TarkhBenchReportV2 & rep) {
     std::printf("\n=== TARKH_BENCH_REPORT_V2_JSON ===\n");
     std::printf("{\n");
     std::printf("  \"schema_version\": \"tarkh-bench-report-v2\",\n");
-    std::printf("  \"engine_version\": \"2.5.1\",\n");
-    std::printf("  \"client\": \"quanta_core-cli-2.5.1\",\n");
+    std::printf("  \"engine_version\": \"2.5.2\",\n");
+    std::printf("  \"client\": \"quanta_core-cli-2.5.2\",\n");
     std::printf("  \"os\": \"%s\",\n", bench_report_os());
     std::printf("  \"os_version\": \"%s\",\n", qc::telemetry_json_escape(os_version).c_str());
     std::printf("  \"arch\": \"%s\",\n", bench_report_arch());
@@ -4898,7 +4903,7 @@ int main(int argc, char ** argv) {
                 if (port <= 0) port = 8080;
                 const std::string srv_key = resolve_server_api_key();
                 if (alias.empty()) {
-                    const size_t sl = tarkh_path.find_last_of('/');
+                    const size_t sl = tarkh_path.find_last_of("/\\");
                     alias = (sl == std::string::npos) ? tarkh_path : tarkh_path.substr(sl + 1);
                 }
                 qc::KvTelemetryInfo kv_tel{};
@@ -5035,6 +5040,11 @@ int main(int argc, char ** argv) {
         std::string unit;
         while (mi >> key >> kb >> unit) {
             if (key == "MemAvailable:") { avail_mib = kb / 1024u; break; }
+        }
+#elif defined(_WIN32)
+        uint64_t tot_b = 0, av_b = 0;
+        if (qc::win_read_mem_bytes(tot_b, av_b)) {
+            avail_mib = static_cast<size_t>(av_b / (1024ULL * 1024ULL));
         }
 #endif
         const size_t file_mib = gguf.file_size() / (1024u * 1024u);
@@ -5337,7 +5347,7 @@ int main(int argc, char ** argv) {
         mopts.kv_mflash_hot_blocks = opts.kv_mflash_hot_blocks;
         // Auto-detect companion 2L or 1L expert_prefetch_predictor.safetensors next to the GGUF if not explicitly provided!
         if (mopts.prefetch_pred_path.empty() && (mopts.expert_cache_mib > 0 || mopts.ram_reserve_mib > 0)) {
-            const size_t slash = model_path.find_last_of('/');
+            const size_t slash = model_path.find_last_of("/\\");
             const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
             const std::string cand2l = dir + "/MiniCPM5-15B-A2.5B-Tarkh-Prefetch2L-ML8.safetensors";
             const std::string cand1l = dir + "/MiniCPM5-15B-A2_5B-expert_prefetch_predictor.safetensors";
@@ -5370,7 +5380,7 @@ int main(int argc, char ** argv) {
         // Optional Tarkh EAGLE-3 64 MiB Tree Drafter (takes priority over DSpark when provided!)
         qc::Qwen4Eagle3Drafter cpm_e3;
         if (eagle3_path == "auto") {
-            const size_t slash = model_path.find_last_of('/');
+            const size_t slash = model_path.find_last_of("/\\");
             const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
             const std::string cand = dir + "/MiniCPM5-15B-A2.5B-Tarkh-EAGLE3-ML8.pack";
             if (::access(cand.c_str(), R_OK) == 0) eagle3_path = cand;
@@ -5392,7 +5402,7 @@ int main(int argc, char ** argv) {
         qc::MiniCpm5DsparkDrafter dspark;
         if (!cpm_e3.loaded() && spec_k > 0) {
             if (dspark_path == "auto" || (dspark_path.empty() && server_mode)) {
-                const size_t slash = model_path.find_last_of('/');
+                const size_t slash = model_path.find_last_of("/\\");
                 const std::string dir = (slash == std::string::npos) ? "." : model_path.substr(0, slash);
                 const std::string cand = dir + "/MiniCPM5-15B-A2.5B-DSpark.gguf";
                 if (::access(cand.c_str(), R_OK) == 0) dspark_path = cand;

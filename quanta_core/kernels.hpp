@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #include "gguf.hpp"
 #include "iq_tables.h"
@@ -188,7 +189,7 @@ struct PackedQ4_0 {
     bool external_mem = false; // true when backed by zero-copy Vulkan UMA buffer
 
     PackedQ4_0() = default;
-    ~PackedQ4_0() { if (!external_mem) std::free(tiles); }
+    ~PackedQ4_0() { if (!external_mem) qc::qc_aligned_free(tiles); }
     PackedQ4_0(const PackedQ4_0 &) = delete;
     PackedQ4_0 & operator=(const PackedQ4_0 &) = delete;
     PackedQ4_0(PackedQ4_0 && o) noexcept
@@ -197,7 +198,7 @@ struct PackedQ4_0 {
     }
     PackedQ4_0 & operator=(PackedQ4_0 && o) noexcept {
         if (this != &o) {
-            if (!external_mem) std::free(tiles);
+            if (!external_mem) qc::qc_aligned_free(tiles);
             tiles = o.tiles; n_rows = o.n_rows; n_cols = o.n_cols; nb = o.nb; external_mem = o.external_mem;
             o.tiles = nullptr; o.external_mem = false;
         }
@@ -213,7 +214,7 @@ struct PackedQ4_0 {
     }
 
     void attach_external(void * ptr, int rows, int cols, int block_elems = 32) {
-        if (!external_mem) std::free(tiles);
+        if (!external_mem) qc::qc_aligned_free(tiles);
         tiles = static_cast<TileQ4_0_4r *>(ptr);
         n_rows = rows;
         n_cols = cols;
@@ -222,14 +223,14 @@ struct PackedQ4_0 {
     }
 
     void allocate(int rows, int cols, int block_elems = 32) {
-        if (!external_mem) std::free(tiles);
+        if (!external_mem) qc::qc_aligned_free(tiles);
         external_mem = false;
         n_rows = rows;
         n_cols = cols;
         nb = cols / block_elems;
         const size_t bytes = required_bytes(rows, cols, block_elems);
         void * p = nullptr;
-        if (posix_memalign(&p, 64, bytes) != 0 || !p) {
+        if (qc::qc_aligned_alloc(&p, 64, bytes) != 0 || !p) {
             throw std::runtime_error("posix_memalign failed for PackedQ4_0");
         }
         tiles = static_cast<TileQ4_0_4r *>(p);
@@ -333,7 +334,7 @@ struct PackedQ4_K {
     bool external_mem = false;
 
     PackedQ4_K() = default;
-    ~PackedQ4_K() { if (!external_mem) std::free(tiles); }
+    ~PackedQ4_K() { if (!external_mem) qc::qc_aligned_free(tiles); }
     PackedQ4_K(const PackedQ4_K &) = delete;
     PackedQ4_K & operator=(const PackedQ4_K &) = delete;
     PackedQ4_K(PackedQ4_K && o) noexcept
@@ -342,7 +343,7 @@ struct PackedQ4_K {
     }
     PackedQ4_K & operator=(PackedQ4_K && o) noexcept {
         if (this != &o) {
-            if (!external_mem) std::free(tiles);
+            if (!external_mem) qc::qc_aligned_free(tiles);
             tiles = o.tiles; n_rows = o.n_rows; n_cols = o.n_cols; nb = o.nb; external_mem = o.external_mem;
             o.tiles = nullptr; o.external_mem = false;
         }
@@ -358,7 +359,7 @@ struct PackedQ4_K {
     }
 
     void attach_external(void * ptr, int rows, int cols) {
-        if (!external_mem) std::free(tiles);
+        if (!external_mem) qc::qc_aligned_free(tiles);
         tiles = static_cast<TileQ4_K_4r *>(ptr);
         n_rows = rows;
         n_cols = cols;
@@ -367,13 +368,13 @@ struct PackedQ4_K {
     }
 
     void allocate(int rows, int cols) {
-        if (!external_mem) std::free(tiles);
+        if (!external_mem) qc::qc_aligned_free(tiles);
         external_mem = false;
         n_rows = rows;
         n_cols = cols;
         nb = cols / 256;
         void * p = nullptr;
-        if (posix_memalign(&p, 64, required_bytes(rows, cols)) != 0 || !p) {
+        if (qc::qc_aligned_alloc(&p, 64, required_bytes(rows, cols)) != 0 || !p) {
             throw std::runtime_error("posix_memalign failed for PackedQ4_K");
         }
         tiles = static_cast<TileQ4_K_4r *>(p);
@@ -434,7 +435,7 @@ struct PackedQ6_K {
     bool external_mem = false;
 
     PackedQ6_K() = default;
-    ~PackedQ6_K() { if (!external_mem) std::free(tiles); }
+    ~PackedQ6_K() { if (!external_mem) qc::qc_aligned_free(tiles); }
     PackedQ6_K(const PackedQ6_K &) = delete;
     PackedQ6_K & operator=(const PackedQ6_K &) = delete;
     PackedQ6_K(PackedQ6_K && o) noexcept
@@ -443,7 +444,7 @@ struct PackedQ6_K {
     }
     PackedQ6_K & operator=(PackedQ6_K && o) noexcept {
         if (this != &o) {
-            if (!external_mem) std::free(tiles);
+            if (!external_mem) qc::qc_aligned_free(tiles);
             tiles = o.tiles; n_rows = o.n_rows; n_cols = o.n_cols; nb = o.nb; external_mem = o.external_mem;
             o.tiles = nullptr; o.external_mem = false;
         }
@@ -459,7 +460,7 @@ struct PackedQ6_K {
     }
 
     void attach_external(void * ptr, int rows, int cols) {
-        if (!external_mem) std::free(tiles);
+        if (!external_mem) qc::qc_aligned_free(tiles);
         tiles = static_cast<TileQ6_K_4r *>(ptr);
         n_rows = rows;
         n_cols = cols;
@@ -468,13 +469,13 @@ struct PackedQ6_K {
     }
 
     void allocate(int rows, int cols) {
-        if (!external_mem) std::free(tiles);
+        if (!external_mem) qc::qc_aligned_free(tiles);
         external_mem = false;
         n_rows = rows;
         n_cols = cols;
         nb = cols / 256;
         void * p = nullptr;
-        if (posix_memalign(&p, 64, required_bytes(rows, cols)) != 0 || !p) {
+        if (qc::qc_aligned_alloc(&p, 64, required_bytes(rows, cols)) != 0 || !p) {
             throw std::runtime_error("posix_memalign failed for PackedQ6_K");
         }
         tiles = static_cast<TileQ6_K_4r *>(p);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later OR LicenseRef-Tarkh-Commercial
 #pragma once
+#include "win_compat.hpp"
 
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -41,10 +42,14 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#if !defined(_WIN32)
 #include <sys/mman.h>
+#endif
 #include <sys/stat.h>
 #include <thread>
+#if !defined(_WIN32)
 #include <unistd.h>
+#endif
 #include <vector>
 
 namespace qc {
@@ -617,7 +622,7 @@ inline std::string read_text_file(const std::string & path) {
 inline std::string dir_of_path(const std::string & path) {
     struct stat st{};
     if (stat(path.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) return path;
-    size_t pos = path.find_last_of('/');
+    size_t pos = path.find_last_of("/\\");
     return (pos == std::string::npos) ? std::string(".") : path.substr(0, pos);
 }
 
@@ -1003,12 +1008,12 @@ public:
         total_bytes_ = total_bytes;
 
         // Allocate 64B-aligned slot memory (v1.3: non-swappable Vulkan KGSL HOST_CACHED UMA chunks when vk_pool active,
-        // else single demand-paged posix_memalign() slab arena!).
+        // else single demand-paged qc::qc_aligned_alloc() slab arena!).
         slab_ = nullptr;
         if (!vk_pool) {
 #if defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L || defined(__APPLE__) || defined(__ANDROID__)
             void * ptr = nullptr;
-            if (posix_memalign(&ptr, 64, total_bytes) != 0 || !ptr) {
+            if (qc::qc_aligned_alloc(&ptr, 64, total_bytes) != 0 || !ptr) {
                 throw std::bad_alloc();
             }
             slab_ = static_cast<uint8_t *>(ptr);
@@ -1085,7 +1090,7 @@ public:
             io_threads_.clear();
         }
         if (slab_) {
-            std::free(slab_);
+            qc::qc_aligned_free(slab_);
             slab_ = nullptr;
         }
         slots_.reset();
@@ -2576,7 +2581,7 @@ public:
         if (ok) ok = (std::fflush(fp) == 0 && std::ferror(fp) == 0);
         const long long end_off = ok ? static_cast<long long>(::ftello(fp)) : 0LL;
         if (fc.close() != 0) ok = false;
-        if (!ok || ::rename(tmp_path.c_str(), final_path.c_str()) != 0) {
+        if (!ok || qc::qc_rename_replace(tmp_path.c_str(), final_path.c_str()) != 0) {
             ::unlink(tmp_path.c_str());
             return false;
         }

@@ -5,7 +5,15 @@ on:
     branches:
       - main
     paths:
+      - 'quanta_core/**'
       - 'tarkh_desktop/**'
+      - 'bin/build-windows-quanta-core.ps1'
+      - '.github/workflows/windows-build.yml'
+  pull_request:
+    paths:
+      - 'quanta_core/**'
+      - 'tarkh_desktop/**'
+      - 'bin/build-windows-quanta-core.ps1'
       - '.github/workflows/windows-build.yml'
   release:
     types: [published]
@@ -17,10 +25,44 @@ concurrency:
 
 jobs:
   windows-build:
-    name: Tarkh Desktop Windows x86_64 (Native Rust)
+    name: Tarkh Windows x86_64 (quanta_core + Desktop)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Set up MSYS2 UCRT64 toolchain (MinGW-w64 GCC)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+
+      - name: Build & smoke-test quanta_core-windows-x86_64.exe (AVX2+FMA+F16C, zero DLL deps)
+        shell: pwsh
+        run: |
+          .\bin\build-windows-quanta-core.ps1 -Arch x86-64-v3 -Out dist\windows\quanta_core-windows-x86_64.exe
+
+      - name: Run native Windows C++ engine unit tests
+        shell: pwsh
+        run: |
+          $cxx = "C:\msys64\ucrt64\bin\g++.exe"
+          $tests = @(
+            "quanta_core/test_tarkh_fmt.cpp",
+            "quanta_core/test_mflash_kv.cpp",
+            "quanta_core/test_http_disconnect.cpp",
+            "quanta_core/test_tarkh_container.cpp"
+          )
+          foreach ($t in $tests) {
+            $exe = [System.IO.Path]::ChangeExtension($t, ".exe")
+            Write-Host "=== Compiling $t ==="
+            & $cxx -std=c++20 -O2 -march=x86-64-v3 -D_FILE_OFFSET_BITS=64 -Iquanta_core $t -lws2_32 -lpsapi -static -o $exe
+            if ($LASTEXITCODE -ne 0) { throw "Compile failed: $t" }
+            Write-Host "=== Running $exe ==="
+            & ".\$exe"
+            if ($LASTEXITCODE -ne 0) { throw "Test failed: $t" }
+            Remove-Item $exe -Force
+          }
 
       - name: Build & test tarkh-desktop-windows-x86_64.exe (zero-dependency Rust)
         working-directory: tarkh_desktop
@@ -37,35 +79,39 @@ jobs:
           "$hash  tarkh-desktop-windows-x86_64.exe" | Out-File -Encoding ascii ..\dist\windows\tarkh-desktop-windows-x86_64.exe.sha256
           Get-ChildItem ..\dist\windows
 
-      - name: Upload Windows desktop artifact
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: tarkh-desktop-windows-x86_64
+          name: tarkh-windows-x86_64
           path: |
+            dist/windows/quanta_core-windows-x86_64.exe
+            dist/windows/quanta_core-windows-x86_64.exe.sha256
             dist/windows/tarkh-desktop-windows-x86_64.exe
             dist/windows/tarkh-desktop-windows-x86_64.exe.sha256
           retention-days: 14
 
   release-upload:
-    name: Attach Windows Binary to GitHub Release
+    name: Attach Windows Binaries to GitHub Release
     runs-on: ubuntu-latest
     needs: [windows-build]
     if: github.event_name == 'release'
     permissions:
       contents: write
     steps:
-      - name: Download Windows artifact
+      - name: Download Windows artifacts
         uses: actions/download-artifact@v4
         with:
-          name: tarkh-desktop-windows-x86_64
+          name: tarkh-windows-x86_64
           path: dist/windows
 
-      - name: Upload Windows deliverable to GitHub Release
+      - name: Upload Windows deliverables to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name }}
         run: |
           gh release upload "$TAG" \
+            dist/windows/quanta_core-windows-x86_64.exe \
+            dist/windows/quanta_core-windows-x86_64.exe.sha256 \
             dist/windows/tarkh-desktop-windows-x86_64.exe \
             dist/windows/tarkh-desktop-windows-x86_64.exe.sha256 \
             --repo "${{ github.repository }}" \

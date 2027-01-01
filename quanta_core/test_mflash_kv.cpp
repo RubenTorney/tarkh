@@ -126,7 +126,7 @@ void test_heavy_eviction_and_roundtrip(bool k8v4, qc::ThreadPool & pool) {
     std::printf("[test 2/%s] Heavy eviction 0..%d tokens (hot_blocks=%d -> 95%% disk spill)...\n",
                 k8v4 ? "K8V4" : "Q8_0", kN, kHotBlk);
 
-    const std::string spill_dir = "/tmp/test_mflash_spill_" + std::to_string(::getpid()) + (k8v4 ? "_k8v4" : "_q8");
+    const std::string spill_dir = qc::qc_temp_dir() + "/test_mflash_spill_" + std::to_string(::getpid()) + (k8v4 ? "_k8v4" : "_q8");
     ::mkdir(spill_dir.c_str(), 0700);
 
     qc::MFlashKvStore st;
@@ -258,7 +258,7 @@ void test_heavy_eviction_and_roundtrip(bool k8v4, qc::ThreadPool & pool) {
     }
 
     // Test bit-exact .kvcache token-major save/restore interoperability!
-    const std::string snap_path = "/tmp/test_mflash_snap_" + std::to_string(::getpid()) + ".bin";
+    const std::string snap_path = qc::qc_temp_dir() + "/test_mflash_snap_" + std::to_string(::getpid()) + ".bin";
     {
         FILE * fp = std::fopen(snap_path.c_str(), "wb");
         require(fp != nullptr, "open snap for write");
@@ -1113,7 +1113,7 @@ void test_v32_elastic_hot_pool_rebalancer(qc::ThreadPool & pool) {
     constexpr int kNb     = kDh / 32;
     constexpr int kHotBlk = 48;   // 192 total slots across 4 layers (floor = 26, ceil = 96)
 
-    const std::string spill_dir = "/tmp/test_mflash_elastic_" + std::to_string(::getpid());
+    const std::string spill_dir = qc::qc_temp_dir() + "/test_mflash_elastic_" + std::to_string(::getpid());
     ::mkdir(spill_dir.c_str(), 0700);
 
     qc::MFlashKvStore st;
@@ -1207,7 +1207,7 @@ void test_k4v4_stride_simd_and_eviction(qc::ThreadPool & pool) {
     require(stride_k4v4 == 12288u, "K4V4 stride on Qwen4 geometry must be 12288 B (3x4KiB)");
     require(stride_k8v4 == 16384u, "K8V4 stride on Qwen4 geometry must be 16384 B (4x4KiB)");
 
-    const std::string spill_dir = "/tmp/test_mflash_k4v4_" + std::to_string(::getpid());
+    const std::string spill_dir = qc::qc_temp_dir() + "/test_mflash_k4v4_" + std::to_string(::getpid());
     ::mkdir(spill_dir.c_str(), 0700);
     qc::MFlashKvStore st;
     st.init(kLayers, 2048, kHkv, kDh, /*k8v4=*/true, kHot, spill_dir, "", /*k_q4=*/true);

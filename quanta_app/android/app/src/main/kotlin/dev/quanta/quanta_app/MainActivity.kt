@@ -72,6 +72,7 @@ class MainActivity : FlutterActivity() {
     private var voice: VoiceInput? = null
     private var voiceOut: VoiceOutput? = null
     private var liveCamera: LiveCameraStream? = null
+    private var liveScreen: LiveScreenStream? = null
     private var inAppBrowser: InAppBrowser? = null
     private var browserBridge: BrowserUseBridge? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -152,6 +153,7 @@ class MainActivity : FlutterActivity() {
         voice = VoiceInput(this, messenger, strings, sharedNeuralStt)
         voiceOut = VoiceOutput(this, messenger, sharedNeuralStt)
         liveCamera = LiveCameraStream(this, flutterEngine.renderer, messenger, strings)
+        liveScreen = LiveScreenStream(this, messenger, strings)
         inAppBrowser = InAppBrowser(this, strings)
         browserBridge = BrowserUseBridge(applicationContext, messenger).also { br ->
             flutterEngine.platformViewsController.registry.registerViewFactory(
@@ -796,6 +798,9 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Result is supplied by Android's document picker.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (liveScreen?.handleActivityResult(requestCode, resultCode, data) == true) {
+            return
+        }
         if (requestCode == BT_DISCOVERABLE_REQUEST) {
             val pending = btDiscoverableResult
             btDiscoverableResult = null
@@ -985,6 +990,7 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         activeActivityRef.set(WeakReference(this))
+        liveScreen?.onActivityResumed()
         applyWindowKeepAwakeState()
         // Automatically restore any previously active Bluetooth peer tunnel after phone wake / Doze.
         peerClient.reconnectIfNeededAsync()
@@ -996,7 +1002,13 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onStop() {
-        voice?.cancelActive()
+        // Keep microphone capture alive when Live Screen Share is running in the background
+        // (protected by ScreenShareService FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION|MICROPHONE).
+        if (liveScreen?.isActive() == true) {
+            liveScreen?.onActivityStopped()
+        } else {
+            voice?.cancelActive()
+        }
         super.onStop()
     }
 
@@ -1505,6 +1517,8 @@ class MainActivity : FlutterActivity() {
         voiceOut = null
         liveCamera?.dispose()
         liveCamera = null
+        liveScreen?.dispose()
+        liveScreen = null
         inAppBrowser?.dismiss()
         inAppBrowser = null
         browserBridge?.dispose()
