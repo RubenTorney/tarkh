@@ -2,6 +2,7 @@ package dev.quanta.quanta_app
 
 import android.Manifest
 import android.app.Activity
+import android.app.AppOpsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -13,10 +14,12 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.provider.Settings
 import android.speech.RecognitionListener
@@ -86,7 +89,10 @@ internal class VoiceInput(
     private var pendingStopTimeout: Runnable? = null
     private var pendingFallbackNotice: Runnable? = null
     private var pending: Request? = null
+    private var pendingRequestedAtMs: Long = 0L
     private val skipOnDeviceByLang = HashMap<String, Long>()
+    @Volatile private var skipOnDevicePermUntilMs: Long = 0L
+    private val permDeniedBackends = HashSet<Pair<String, String?>>()
     private val downloadTriggeredLangs = HashSet<String>()
 
     private data class Request(
@@ -112,8 +118,12 @@ internal class VoiceInput(
                 "cancel" -> {
                     pending?.result?.success(null)
                     pending = null
+                    pendingRequestedAtMs = 0L
                     cancelActive()
                     result.success(null)
+                }
+                "openAppSettings" -> {
+                    result.success(openAppSettings())
                 }
                 "getNeuralSttStatus" -> {
                     result.success(neuralStt.getPackStatus())
@@ -787,6 +797,7 @@ internal class VoiceInput(
     }
 
     private fun startSystemFallbackAfterNeuralFailure(request: Request) {
+        permDeniedBackends.clear()
         val plan = buildAttemptPlan(request.language)
         if (plan.isEmpty()) {
             finish(request.id, null, errorMessage(SpeechRecognizer.ERROR_AUDIO))
@@ -943,7 +954,53 @@ internal class VoiceInput(
         mainHandler.postDelayed(timeout, STOP_DEADLINE_MS)
     }
 
+    private fun hasRecordAudioPermission(): Boolean =
+        activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun isRecordAudioAppOpAllowed(): Boolean {
+        return try {
+            val appOps = activity.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return true
+            @Suppress("DEPRECATION")
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appOps.unsafeCheckOpNoThrow(
+                    AppOpsManager.OPSTR_RECORD_AUDIO,
+                    Process.myUid(),
+                    activity.packageName,
+                )
+            } else {
+                appOps.checkOpNoThrow(
+                    AppOpsManager.OPSTR_RECORD_AUDIO,
+                    Process.myUid(),
+                    activity.packageName,
+                )
+            }
+            mode == AppOpsManager.MODE_ALLOWED || mode == AppOpsManager.MODE_DEFAULT
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun openAppSettings(): Boolean {
+        return runCatching {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", activity.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
     private fun prepare(request: Request) {
+        val stalePending = pending
+        if (stalePending != null) {
+            val elapsed = SystemClock.elapsedRealtime() - pendingRequestedAtMs
+            if (hasRecordAudioPermission() || elapsed > MIC_PERMISSION_TIMEOUT_MS) {
+                pending = null
+                pendingRequestedAtMs = 0L
+                runCatching { stalePending.result.success(null) }
+            }
+        }
         if (activeId != null || pending != null) {
             request.result.error("busy", strings.text("Dictation is already active.", "La dictée est déjà active."), null)
             return
@@ -957,19 +1014,22 @@ internal class VoiceInput(
             ), null)
             return
         }
-        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+        if (!hasRecordAudioPermission()) {
             pending = request
-            activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), permissionRequest)
+            pendingRequestedAtMs = SystemClock.elapsedRealtime()
+            activity.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), PERMISSION_REQUEST)
         } else {
             start(request)
         }
     }
 
     fun permissionResult(requestCode: Int, grants: IntArray) {
-        if (requestCode != permissionRequest) return
+        if (requestCode != PERMISSION_REQUEST) return
         val request = pending ?: return
         pending = null
-        if (grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+        pendingRequestedAtMs = 0L
+        val granted = grants.firstOrNull() == PackageManager.PERMISSION_GRANTED || hasRecordAudioPermission()
+        if (granted) {
             start(request)
         } else {
             request.result.error("permission", strings.text(
@@ -1095,7 +1155,9 @@ internal class VoiceInput(
         val variants = localeVariantsFor(requestedLanguage)
         val primaryLoc = variants.firstOrNull().orEmpty()
         val reqKey = normalizeLangTag(requestedLanguage).lowercase(Locale.ROOT)
-        val onDeviceSkipped = (skipOnDeviceByLang[reqKey] ?: 0L) > now
+        val onDevicePermSkipped = skipOnDevicePermUntilMs > now
+        val onDeviceSkipped = onDevicePermSkipped || (skipOnDeviceByLang[reqKey] ?: 0L) > now
+        val allowOnDeviceStage2 = hasOnDevice && !onDevicePermSkipped
 
         // Stage 1: Requested language across all installed speech providers
         if (primaryLoc.isNotEmpty()) {
@@ -1106,8 +1168,8 @@ internal class VoiceInput(
                 add(Attempt(Kind.SYSTEM_DEFAULT, null, primaryLoc, preferOffline = false, isFallbackLocale = false))
             }
             for (svc in trustedServices) {
-                if (svc == defaultComp) continue
-                if (svc.packageName == "com.google.android.as" && hasOnDevice) continue
+                if (hasSystem && svc == defaultComp) continue
+                if (svc.packageName == "com.google.android.as" && hasOnDevice && !onDeviceSkipped) continue
                 add(Attempt(Kind.EXPLICIT_SERVICE, svc, primaryLoc, preferOffline = false, isFallbackLocale = false))
             }
         }
@@ -1129,20 +1191,20 @@ internal class VoiceInput(
             if (hasSystem) {
                 add(Attempt(Kind.SYSTEM_DEFAULT, null, deviceTag, preferOffline = false, isFallbackLocale = true))
             }
-            if (hasOnDevice) {
+            if (allowOnDeviceStage2) {
                 add(Attempt(Kind.ON_DEVICE, null, deviceTag, preferOffline = true, isFallbackLocale = true))
             }
         }
         if (hasSystem) {
             add(Attempt(Kind.SYSTEM_DEFAULT, null, null, preferOffline = false, isFallbackLocale = true))
         }
-        if (hasOnDevice) {
+        if (allowOnDeviceStage2) {
             add(Attempt(Kind.ON_DEVICE, null, null, preferOffline = true, isFallbackLocale = true))
         }
-        if (hasOnDevice && reqBase != "en" && devBase != "en") {
+        if (allowOnDeviceStage2 && reqBase != "en" && devBase != "en") {
             add(Attempt(Kind.ON_DEVICE, null, "en-US", preferOffline = true, isFallbackLocale = true))
         }
-        if (!hasSystem && !hasOnDevice) {
+        if (!hasSystem && !allowOnDeviceStage2) {
             for (svc in trustedServices) {
                 add(Attempt(Kind.EXPLICIT_SERVICE, svc, deviceTag.ifEmpty { null }, preferOffline = false, isFallbackLocale = true))
             }
@@ -1214,6 +1276,7 @@ internal class VoiceInput(
         segmentHeardVoice = false
         silentAudioMisses = 0
         serverDisconnectRetries = 0
+        permDeniedBackends.clear()
 
         for (i in plan.indices) {
             activeAttemptIndex = i
@@ -1287,6 +1350,10 @@ internal class VoiceInput(
             activeAttemptIndex = attemptIndex
             var idx = attemptIndex
             while (idx < activeAttemptPlan.size) {
+                if (backendKey(activeAttemptPlan[idx]) in permDeniedBackends) {
+                    idx++
+                    continue
+                }
                 activeAttemptIndex = idx
                 if (launchAttempt(id, activeAttemptPlan[idx], recreate = recreate || idx != attemptIndex)) {
                     return@Runnable
@@ -1336,25 +1403,24 @@ internal class VoiceInput(
         mainHandler.postDelayed(task, FALLBACK_NOTICE_DELAY_MS)
     }
 
+    private fun backendKey(attempt: Attempt): Pair<String, String?> =
+        attempt.kind.name to attempt.component?.flattenToShortString()
+
+    private fun findNextEligibleAttemptIndex(startIndex: Int): Int {
+        val keys = activeAttemptPlan.map { backendKey(it) }
+        return VoiceInputPermissionPolicy.findNextEligibleIndex(keys, startIndex, permDeniedBackends)
+    }
+
     private fun shouldAdvanceAttempt(code: Int): Boolean {
-        if (activeAttemptIndex + 1 >= activeAttemptPlan.size) return false
-        if (code == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
-            code == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
-        ) {
-            return true
-        }
-        if (attemptConfirmedWorking || accumulatedText.isNotEmpty() || segmentHasPartial) return false
-        return when (code) {
-            SpeechRecognizer.ERROR_NETWORK,
-            SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
-            SpeechRecognizer.ERROR_SERVER,
-            SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
-            SpeechRecognizer.ERROR_CLIENT,
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
-            SpeechRecognizer.ERROR_TOO_MANY_REQUESTS,
-            SpeechRecognizer.ERROR_AUDIO -> true
-            else -> false
-        }
+        val nextIdx = findNextEligibleAttemptIndex(activeAttemptIndex + 1)
+        return VoiceInputPermissionPolicy.shouldAdvanceOnError(
+            code = code,
+            appGranted = hasRecordAudioPermission(),
+            appOpAllowed = isRecordAudioAppOpAllowed(),
+            attemptConfirmedWorking = attemptConfirmedWorking,
+            hasCapturedText = accumulatedText.isNotEmpty() || segmentHasPartial,
+            hasNextEligibleAttempt = nextIdx >= 0,
+        )
     }
 
     private fun listener(id: Int, attempt: Attempt, gen: Int) = object : RecognitionListener {
@@ -1465,29 +1531,49 @@ internal class VoiceInput(
                 }
             }
 
-            if (shouldAdvanceAttempt(code)) {
+            if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                val appGranted = hasRecordAudioPermission()
+                val appOpAllowed = isRecordAudioAppOpAllowed()
+                val svcName = attempt.component?.flattenToShortString()
+                    ?: defaultRecognitionComponent()?.flattenToShortString()
+                    ?: "default"
                 Log.w(
                     TAG,
-                    "Attempt ${activeAttemptIndex + 1}/${activeAttemptPlan.size} (${attempt.kind}, " +
-                        "lang=${attempt.language ?: "os-default"}) failed with code=$code -> advancing",
+                    "SpeechRecognizer ERROR_INSUFFICIENT_PERMISSIONS (9): appGranted=$appGranted " +
+                        "appOpAllowed=$appOpAllowed kind=${attempt.kind} svc=$svcName",
                 )
-                if (code == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
-                    code == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED
-                ) {
-                    if (attempt.kind == Kind.ON_DEVICE) {
-                        maybeTriggerOnDeviceModelDownload(recognizer, attempt.language ?: requestedLanguage)
-                        if (!attempt.isFallbackLocale) {
-                            val reqKey = normalizeLangTag(requestedLanguage).lowercase(Locale.ROOT)
-                            if (reqKey.isNotEmpty()) {
-                                skipOnDeviceByLang[reqKey] = SystemClock.elapsedRealtime() + 10L * 60L * 1000L
+                permDeniedBackends.add(backendKey(attempt))
+                if (appGranted && appOpAllowed && attempt.kind == Kind.ON_DEVICE) {
+                    skipOnDevicePermUntilMs = SystemClock.elapsedRealtime() + 10L * 60L * 1000L
+                }
+            }
+
+            if (shouldAdvanceAttempt(code)) {
+                val nextIdx = findNextEligibleAttemptIndex(activeAttemptIndex + 1)
+                if (nextIdx >= 0) {
+                    Log.w(
+                        TAG,
+                        "Attempt ${activeAttemptIndex + 1}/${activeAttemptPlan.size} (${attempt.kind}, " +
+                            "lang=${attempt.language ?: "os-default"}) failed with code=$code -> advancing to #${nextIdx + 1}",
+                    )
+                    if (code == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                        code == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED
+                    ) {
+                        if (attempt.kind == Kind.ON_DEVICE) {
+                            maybeTriggerOnDeviceModelDownload(recognizer, attempt.language ?: requestedLanguage)
+                            if (!attempt.isFallbackLocale) {
+                                val reqKey = normalizeLangTag(requestedLanguage).lowercase(Locale.ROOT)
+                                if (reqKey.isNotEmpty()) {
+                                    skipOnDeviceByLang[reqKey] = SystemClock.elapsedRealtime() + 10L * 60L * 1000L
+                                }
                             }
                         }
                     }
+                    recognizer?.destroy()
+                    recognizer = null
+                    scheduleAttempt(id, nextIdx, delayMs = RESTART_AFTER_FALLBACK_MS, recreate = true)
+                    return
                 }
-                recognizer?.destroy()
-                recognizer = null
-                scheduleAttempt(id, activeAttemptIndex + 1, delayMs = RESTART_AFTER_FALLBACK_MS, recreate = true)
-                return
             }
 
             if (code == SpeechRecognizer.ERROR_SERVER_DISCONNECTED && serverDisconnectRetries < 2) {
@@ -1538,10 +1624,28 @@ internal class VoiceInput(
                 "Pack de langue hors ligne indisponible et aucune connexion réseau.",
             )
         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-            strings.text(
-                "Allow microphone access to use dictation.",
-                "Autorisez le microphone pour utiliser la dictée.",
-            )
+            when (
+                VoiceInputPermissionPolicy.classifyInsufficientPermission(
+                    appGranted = hasRecordAudioPermission(),
+                    appOpAllowed = isRecordAudioAppOpAllowed(),
+                )
+            ) {
+                VoiceInputPermissionPolicy.InsufficientPermCause.APP_PERMISSION_MISSING ->
+                    strings.text(
+                        "Allow microphone access to use dictation.",
+                        "Autorisez le microphone pour utiliser la dictée.",
+                    )
+                VoiceInputPermissionPolicy.InsufficientPermCause.SYSTEM_APP_OP_BLOCKED ->
+                    strings.text(
+                        "Microphone is blocked by Android privacy controls (AppOps). Enable Microphone for Tarkh in Settings or turn off the system Mic block.",
+                        "Le micro est bloqué par la confidentialité Android (AppOps). Autorisez le micro pour Tarkh dans les réglages ou réactivez le micro système.",
+                    )
+                VoiceInputPermissionPolicy.InsufficientPermCause.SPEECH_SERVICE_DENIED ->
+                    strings.text(
+                        "Android Speech Recognition denied microphone access (code 9). Allow Microphone for your system Speech Service in Android Settings, or install Tarkh Offline Voice (Whisper) in Voice settings.",
+                        "Le service vocal Android a refusé l’accès au micro (code 9). Autorisez le micro pour le service vocal système dans les réglages Android, ou installez la voix hors ligne Tarkh (Whisper) dans Voice.",
+                    )
+            }
         else -> strings.text("Dictation ended ($code).", "La dictée s’est arrêtée ($code).")
     }
 
@@ -1585,6 +1689,7 @@ internal class VoiceInput(
         segmentHeardVoice = false
         silentAudioMisses = 0
         serverDisconnectRetries = 0
+        permDeniedBackends.clear()
     }
 
     private fun finish(id: Int, text: String?, error: String? = null) {
@@ -1607,6 +1712,7 @@ internal class VoiceInput(
     fun dispose() {
         pending?.result?.success(null)
         pending = null
+        pendingRequestedAtMs = 0L
         cancelActive(notify = false)
         neuralStt.releaseSessions()
         channel.setMethodCallHandler(null)
@@ -1614,9 +1720,10 @@ internal class VoiceInput(
         neuralInferExec.shutdownNow()
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "VoiceInput"
-        const val permissionRequest = 5202
+        const val PERMISSION_REQUEST = AndroidRequestCodes.VOICE_PERM_REQUEST
+        private const val MIC_PERMISSION_TIMEOUT_MS = 15_000L
         const val RESTART_AFTER_RESULT_MS = 120L
         const val RESTART_AFTER_FALLBACK_MS = 160L
         const val RESTART_AFTER_BUSY_MS = 320L
@@ -1821,5 +1928,67 @@ internal object EndOfUtteranceHeuristic {
         val rawLast = rawTokens.last()
         if (rawLast.endsWith("'") || rawLast.endsWith("’")) return BARGE_IN_INCOMPLETE_SILENCE_MS
         return BARGE_IN_COMPLETE_SILENCE_MS
+    }
+}
+
+internal object VoiceInputPermissionPolicy {
+    enum class InsufficientPermCause {
+        APP_PERMISSION_MISSING,
+        SYSTEM_APP_OP_BLOCKED,
+        SPEECH_SERVICE_DENIED,
+    }
+
+    fun classifyInsufficientPermission(
+        appGranted: Boolean,
+        appOpAllowed: Boolean,
+    ): InsufficientPermCause {
+        if (!appGranted) return InsufficientPermCause.APP_PERMISSION_MISSING
+        if (!appOpAllowed) return InsufficientPermCause.SYSTEM_APP_OP_BLOCKED
+        return InsufficientPermCause.SPEECH_SERVICE_DENIED
+    }
+
+    fun findNextEligibleIndex(
+        backendKeys: List<Pair<String, String?>>,
+        startIndex: Int,
+        deniedBackends: Set<Pair<String, String?>>,
+    ): Int {
+        for (i in startIndex.coerceAtLeast(0) until backendKeys.size) {
+            if (backendKeys[i] !in deniedBackends) return i
+        }
+        return -1
+    }
+
+    fun shouldAdvanceOnError(
+        code: Int,
+        appGranted: Boolean,
+        appOpAllowed: Boolean,
+        attemptConfirmedWorking: Boolean,
+        hasCapturedText: Boolean,
+        hasNextEligibleAttempt: Boolean,
+    ): Boolean {
+        if (!hasNextEligibleAttempt) return false
+        if (code == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+            code == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE
+        ) {
+            return true
+        }
+        if (code == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+            // When Tarkh itself holds RECORD_AUDIO and AppOps allows it, ERROR_INSUFFICIENT_PERMISSIONS
+            // comes from the backing RecognitionService (e.g. OnDeviceSpeechRecognizer / com.google.android.as
+            // on Android 12-16 or HyperOS / custom ROMs). Advance to the next installed provider.
+            return appGranted && appOpAllowed && !hasCapturedText
+        }
+        if (attemptConfirmedWorking || hasCapturedText) return false
+        return when (code) {
+            SpeechRecognizer.ERROR_NETWORK,
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
+            SpeechRecognizer.ERROR_SERVER,
+            SpeechRecognizer.ERROR_SERVER_DISCONNECTED,
+            SpeechRecognizer.ERROR_CLIENT,
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY,
+            SpeechRecognizer.ERROR_TOO_MANY_REQUESTS,
+            SpeechRecognizer.ERROR_AUDIO -> true
+            else -> false
+        }
     }
 }

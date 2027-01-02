@@ -877,6 +877,10 @@ class MainActivity : FlutterActivity() {
             liveCamera?.permissionResult(requestCode, grantResults)
             return
         }
+        if (requestCode == VoiceInput.PERMISSION_REQUEST) {
+            voice?.permissionResult(requestCode, grantResults)
+            return
+        }
         if (requestCode == NOTIF_PERM_REQUEST) {
             val pending = pendingNotifDownload
             pendingNotifDownload = null
@@ -1597,7 +1601,7 @@ class MainActivity : FlutterActivity() {
         }.getOrDefault(false)
     }
 
-    private companion object {
+    internal companion object {
         private class RuntimeHolder(appContext: Context) {
             val strings = NativeStrings()
             val worker = Executors.newSingleThreadExecutor()
@@ -1624,12 +1628,13 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        const val GGUF_PICKER = 5201
-        const val BT_PERM_REQUEST = 5202
-        const val BT_DISCOVERABLE_REQUEST = 5203
-        const val BT_ENABLE_REQUEST = 5204
-        const val NOTIF_PERM_REQUEST = 5205
-        const val RESEARCH_CHANNEL_ID = "tarkh_research_ready"
-        const val RESEARCH_NOTIF_ID = 4111
+        // All Activity request codes are centralized in AndroidRequestCodes to prevent collisions.
+        internal const val GGUF_PICKER = AndroidRequestCodes.GGUF_PICKER
+        internal const val BT_PERM_REQUEST = AndroidRequestCodes.BT_PERM_REQUEST
+        internal const val BT_DISCOVERABLE_REQUEST = AndroidRequestCodes.BT_DISCOVERABLE_REQUEST
+        internal const val BT_ENABLE_REQUEST = AndroidRequestCodes.BT_ENABLE_REQUEST
+        internal const val NOTIF_PERM_REQUEST = AndroidRequestCodes.NOTIF_PERM_REQUEST
+        private const val RESEARCH_CHANNEL_ID = "tarkh_research_ready"
+        private const val RESEARCH_NOTIF_ID = 4111
     }
 }

@@ -154,6 +154,14 @@ class SpeechInput {
 
   Future<void> cancel() => _channel.invokeMethod<void>('cancel');
 
+  Future<bool> openAppSettings() async {
+    try {
+      return await _channel.invokeMethod<bool>('openAppSettings') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<NeuralSttStatus> getNeuralSttStatus() async {
     try {
       final res =
