@@ -721,15 +721,16 @@ bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  Tarkh-v2.3.0-x
   });
 
   group('In-App Patch Log & Release History', () {
-    test('kBundledTarkhChangelog covers v2.5.4 down to v1.0.0 (25 releases, zero em-dashes)', () {
-      expect(kBundledTarkhChangelog.length, 25);
-      expect(kBundledTarkhChangelog.first.version, 'v2.5.4');
+    test('kBundledTarkhChangelog covers v2.5.5 down to v1.0.0 (26 releases, zero em-dashes)', () {
+      expect(kBundledTarkhChangelog.length, 26);
+      expect(kBundledTarkhChangelog.first.version, 'v2.5.5');
       expect(kBundledTarkhChangelog.first.date, '2027-01-02');
       expect(kBundledTarkhChangelog.first.titleFr, isNotNull);
       expect(kBundledTarkhChangelog.first.highlightsFr, isNotEmpty);
       expect(kBundledTarkhChangelog.last.version, 'v1.0.0');
 
       const expectedVersions = <String>[
+        'v2.5.5',
         'v2.5.4',
         'v2.5.3',
         'v2.5.2',
@@ -860,12 +861,12 @@ tarkh --doctor
         expect(h.contains('|'), isFalse);
       }
 
-      // Live merge adds v2.6.0 at the top while preserving curated v2.5.4..v1.0.0.
+      // Live merge adds v2.6.0 at the top while preserving curated v2.5.5..v1.0.0.
       final merged = mergeReleaseHistory(parsed);
-      expect(merged.length, 26);
+      expect(merged.length, 27);
       expect(merged.first.version, 'v2.6.0');
       expect(merged.first.isFromNetwork, isTrue);
-      expect(merged[1].version, 'v2.5.4');
+      expect(merged[1].version, 'v2.5.5');
       expect(merged[1].isFromNetwork, isFalse);
       expect(merged[1].title, kBundledTarkhChangelog.first.title);
       expect(merged.last.version, 'v1.0.0');
@@ -889,7 +890,7 @@ tarkh --doctor
       );
 
       final fetched = await service.fetchReleaseHistory();
-      expect(fetched.length, 26);
+      expect(fetched.length, 27);
       expect(fetched.first.version, 'v2.6.0');
       expect(listCalls, 1);
 
@@ -909,18 +910,18 @@ tarkh --doctor
         usePrefsCache: false,
       );
       final offlineHistory = await offlineService.fetchReleaseHistory();
-      expect(offlineHistory.length, 25);
-      expect(offlineHistory.first.version, 'v2.5.4');
+      expect(offlineHistory.length, 26);
+      expect(offlineHistory.first.version, 'v2.5.5');
       expect(offlineHistory.last.version, 'v1.0.0');
     });
 
     testWidgets(
-      'AppUpdatesCard opens Patch Log sheet, shows Current on v2.5.4, refreshes live v2.6.0, and opens GitHub link',
+      'AppUpdatesCard opens Patch Log sheet, shows Current on v2.5.5, refreshes live v2.6.0, and opens GitHub link',
       (tester) async {
         var serveLiveV260 = false;
         final native = _StubUpdateNativeEngine(
-          versionName: '2.5.4',
-          versionCode: 25040,
+          versionName: '2.5.5',
+          versionCode: 25050,
         );
         final service = AppUpdateService(
           httpClient: MockClient((req) async {
@@ -945,7 +946,7 @@ tarkh --doctor
               );
             }
             return http.Response(
-              jsonEncode(_sampleReleaseJson(tagName: 'v2.5.4')),
+              jsonEncode(_sampleReleaseJson(tagName: 'v2.5.5')),
               200,
             );
           }),
@@ -982,14 +983,14 @@ tarkh --doctor
         expect(find.text('Patch notes'), findsAtLeastNWidgets(1));
         expect(find.byKey(const Key('patch_log_current_pill')), findsOneWidget);
         expect(find.text('Current'), findsOneWidget);
-        expect(find.byKey(const Key('patch_log_card_2.5.4')), findsOneWidget);
+        expect(find.byKey(const Key('patch_log_card_2.5.5')), findsOneWidget);
 
-        // Tap GitHub link on v2.5.3.
-        await tester.tap(find.byKey(const Key('patch_log_github_2.5.4')));
+        // Tap GitHub link on v2.5.5.
+        await tester.tap(find.byKey(const Key('patch_log_github_2.5.5')));
         await tester.pumpAndSettle();
         expect(
           native.openedUrls,
-          contains('https://github.com/RubenTorney/tarkh/releases/tag/v2.5.4'),
+          contains('https://github.com/RubenTorney/tarkh/releases/tag/v2.5.5'),
         );
 
         // Refresh pulls live v2.6.0 and marks it with New pill.
@@ -1042,8 +1043,8 @@ tarkh --doctor
         addTearDown(tester.view.resetDevicePixelRatio);
 
         final native = _StubUpdateNativeEngine(
-          versionName: '2.5.4',
-          versionCode: 25040,
+          versionName: '2.5.5',
+          versionCode: 25050,
         );
         final service = AppUpdateService(
           httpClient: MockClient((req) async {
@@ -1111,7 +1112,7 @@ tarkh --doctor
         expect(find.text('Nouveau'), findsOneWidget);
         expect(find.text('Installée'), findsOneWidget);
         expect(
-          find.textContaining('Correctif collision permission micro Android'),
+          find.textContaining('Sélecteur manuel de source de téléchargement'),
           findsWidgets,
         );
         expect(tester.takeException(), isNull);

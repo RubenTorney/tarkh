@@ -513,9 +513,19 @@ fn bundled_entry(
     }
 }
 
-/// Complete offline-first bundled release history (`v2.5.4` down to `v1.0.0`).
+/// Complete offline-first bundled release history (`v2.5.5` down to `v1.0.0`).
 pub fn bundled_release_history() -> Vec<ReleaseHistoryEntry> {
     vec![
+        bundled_entry(
+            "v2.5.5",
+            "2027-01-02",
+            "Manual Download Source Selector (Auto / Hugging Face / hf-mirror / ModelScope) (#76)",
+            &[
+                "Manual Download Source Selector (Issue #76): choose Auto, Hugging Face, hf-mirror, or ModelScope directly in Settings, Model Library, Onboarding, or download retry sheets across all 16 languages.",
+                "Native Android Mirror Resolver & Failover: routes model weights, dynamic catalog sync, Whisper/Sherpa STT, Supertonic TTS, and Vision/Voice assets through the chosen source with ordered fallback, resumable HTTP Range downloads, and strict SHA-256 verification.",
+                "Regression Protection: 13 Flutter widget/unit tests and 16 Android Kotlin tests covering source persistence, URL rewriting, mirror failover, and RTL UI layout.",
+            ],
+        ),
         bundled_entry(
             "v2.5.4",
             "2027-01-02",
@@ -1318,13 +1328,13 @@ mod tests {
     #[test]
     fn bundled_release_history_completeness_order_urls_and_zero_em_dash() {
         let history = bundled_release_history();
-        assert_eq!(history.len(), 25, "expected exactly 25 bundled releases");
-        assert_eq!(history.first().unwrap().tag, "v2.5.4");
+        assert_eq!(history.len(), 26, "expected exactly 26 bundled releases");
+        assert_eq!(history.first().unwrap().tag, "v2.5.5");
         assert_eq!(history.first().unwrap().date, "2027-01-02");
         assert_eq!(history.last().unwrap().tag, "v1.0.0");
 
         let expected_tags = [
-            "v2.5.4", "v2.5.3", "v2.5.2", "v2.5.1", "v2.5.0", "v2.4.3", "v2.4.2", "v2.4.1", "v2.4.0", "v2.3.0", "v2.2.2", "v2.2.1", "v2.2.0", "v2.1.4", "v2.1.3", "v2.1.2",
+            "v2.5.5", "v2.5.4", "v2.5.3", "v2.5.2", "v2.5.1", "v2.5.0", "v2.4.3", "v2.4.2", "v2.4.1", "v2.4.0", "v2.3.0", "v2.2.2", "v2.2.1", "v2.2.0", "v2.1.4", "v2.1.3", "v2.1.2",
             "v2.1.1", "v2.1.0", "v2.0.1", "v2.0.0", "v1.3.1", "v1.3.0", "v1.2.0", "v1.1.0",
             "v1.0.0",
         ];
@@ -1411,10 +1421,10 @@ mod tests {
         assert!(live[0].highlights[1].contains("Added auto-cache warming"));
 
         let merged = merge_release_history(live, bundled_release_history());
-        assert_eq!(merged.len(), 26, "v2.6.0 prepended onto 25 bundled releases");
+        assert_eq!(merged.len(), 27, "v2.6.0 prepended onto 26 bundled releases");
         assert_eq!(merged[0].tag, "v2.6.0");
         assert_eq!(merged[0].source, "github");
-        assert_eq!(merged[1].tag, "v2.5.4");
+        assert_eq!(merged[1].tag, "v2.5.5");
         assert_eq!(merged[1].source, "bundled");
         assert_eq!(merged.last().unwrap().tag, "v1.0.0");
     }
@@ -1425,7 +1435,7 @@ mod tests {
         let mut calls = 0usize;
         let sample = r#"[{"tag_name":"v2.6.0","name":"Tarkh v2.6.0","draft":false,"published_at":"2027-01-05T00:00:00Z","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.6.0","body":"- Live note"}]"#;
 
-        let r1 = fetch_release_history_lock_free(&cache, "2.5.4", false, |_| {
+        let r1 = fetch_release_history_lock_free(&cache, "2.5.5", false, |_| {
             // Mutex MUST NOT be held during HTTP fetch!
             assert!(
                 cache.try_lock().is_ok(),
@@ -1438,19 +1448,19 @@ mod tests {
         assert_eq!(r1.source, "github");
         assert!(!r1.cached);
         assert!(!r1.offline);
-        assert_eq!(r1.releases.len(), 26);
+        assert_eq!(r1.releases.len(), 27);
         assert_eq!(r1.releases[0].tag, "v2.6.0");
         assert!(!r1.checked_at_utc.is_empty());
 
-        let r2 = fetch_release_history_lock_free(&cache, "2.5.4", false, |_| {
+        let r2 = fetch_release_history_lock_free(&cache, "2.5.5", false, |_| {
             calls += 1;
             Ok(sample.to_string())
         });
         assert_eq!(calls, 1, "second call within 6h must reuse cache");
         assert!(r2.cached);
-        assert_eq!(r2.releases.len(), 26);
+        assert_eq!(r2.releases.len(), 27);
 
-        let r3 = fetch_release_history_lock_free(&cache, "2.5.4", true, |_| {
+        let r3 = fetch_release_history_lock_free(&cache, "2.5.5", true, |_| {
             calls += 1;
             Err("network unreachable".to_string())
         });
@@ -1458,7 +1468,7 @@ mod tests {
         assert_eq!(r3.source, "bundled");
         assert!(r3.offline);
         assert_eq!(r3.error, "network unreachable");
-        assert_eq!(r3.releases.len(), 25, "offline fallback must return all 25 bundled releases");
-        assert_eq!(r3.releases[0].tag, "v2.5.4");
+        assert_eq!(r3.releases.len(), 26, "offline fallback must return all 26 bundled releases");
+        assert_eq!(r3.releases[0].tag, "v2.5.5");
     }
 }

@@ -6136,7 +6136,7 @@ private:
         if (!full) {
             std::snprintf(
                 buf, sizeof(buf),
-                "{\"status\":\"ok\",\"engine_version\":\"2.5.4\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
+                "{\"status\":\"ok\",\"engine_version\":\"2.5.5\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
                 "\"isa\":\"%s\",\"threads\":%d,\"cpu_duty_pct\":%d,"
                 "\"kv_used\":%d,\"kv_max\":%d,\"max_ctx\":%d,\"max_safe_ram_ctx\":%d,"
                 "\"kv_ram_mb\":%.1f,\"kv_ram_mib\":%.1f,\"kv_spill_mb\":%.1f,\"kv_spill_mib\":%.1f,"
@@ -6169,7 +6169,7 @@ private:
         const int prefill_t_now = pool_ ? pool_->batch_prefill_threads() : threads;
         std::ostringstream oss;
         oss << "{\"status\":\"ok\""
-            << ",\"engine_version\":\"2.5.4\""
+            << ",\"engine_version\":\"2.5.5\""
             << ",\"soc_name\":\"" << json_escape(soc_name_) << "\""
             << ",\"cpu_topology\":\"" << cpu_topology_class_name(topo_now.topology_class) << "\""
             << ",\"decode_threads\":" << decode_t_now
