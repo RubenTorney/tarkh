@@ -19,6 +19,7 @@ import '../../../domain/models/app_language.dart';
 import '../../../domain/models/attachment.dart';
 import '../../../domain/models/chat_message.dart';
 import '../../../domain/models/chat_settings.dart';
+import '../../../domain/models/download_source.dart';
 import '../../core/quanta_motion.dart';
 import '../../core/quanta_theme.dart';
 import '../chat/chat_view_model.dart';
@@ -1099,13 +1100,19 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     _syncScreenShareOverlay();
   }
 
-  void _onSttPackProgress(double progress, String status, bool installed) {
+  void _onSttPackProgress(
+    double progress,
+    String status,
+    bool installed,
+    String? activeSource,
+  ) {
     if (!mounted) return;
     final next = _sttPack.copyWith(
       installed: installed || _sttPack.installed,
       downloading: status == 'downloading',
       progress: progress,
       status: status,
+      activeSource: activeSource ?? _sttPack.activeSource,
     );
     setState(() => _sttPack = next);
     _sttPackNotifier.value = next;
@@ -1124,6 +1131,7 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
         downloading: event.status == 'downloading',
         progress: event.progress,
         status: event.status,
+        activeSource: event.activeSource ?? _voicePack.activeSource,
       );
       setState(() => _voicePack = next);
       _voicePackNotifier.value = next;
@@ -6735,27 +6743,49 @@ class _StudioVoicePickerSheetState extends State<_StudioVoicePickerSheet> {
                         ? Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: Text(
-                                      context.tr(
-                                        'Downloading Studio Voices (${(_st.progress * 100).round()}%)...',
-                                        'Téléchargement des Voix Studio (${(_st.progress * 100).round()}%)...',
-                                      ),
-                                      style: theme.textTheme.labelMedium?.copyWith(
-                                        fontWeight: FontWeight.w600,
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            context.tr(
+                                              'Downloading Studio Voices (${(_st.progress * 100).round()}%)...',
+                                              'Téléchargement des Voix Studio (${(_st.progress * 100).round()}%)...',
+                                            ),
+                                            style: theme.textTheme.labelMedium
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                          if (DownloadSource.formatActiveSource(
+                                            _st.activeSource,
+                                            context.appLanguage,
+                                          ).isNotEmpty)
+                                            Text(
+                                              context.tr(
+                                                'Source: ${DownloadSource.formatActiveSource(_st.activeSource, context.appLanguage)}',
+                                                'Source : ${DownloadSource.formatActiveSource(_st.activeSource, context.appLanguage)}',
+                                              ),
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                    fontFamily: 'monospace',
+                                                    color: qc.mutedText,
+                                                  ),
+                                            ),
+                                        ],
                                       ),
                                     ),
-                                  ),
-                                  TextButton(
-                                    onPressed: () => unawaited(
-                                      widget.voiceOutput.cancelVoicePackDownload(),
+                                    TextButton(
+                                      onPressed: () => unawaited(
+                                        widget.voiceOutput.cancelVoicePackDownload(),
+                                      ),
+                                      child: Text(context.tr('Cancel', 'Annuler')),
                                     ),
-                                    child: Text(context.tr('Cancel', 'Annuler')),
-                                  ),
-                                ],
-                              ),
+                                  ],
+                                ),
                               const SizedBox(height: 6),
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(99),
@@ -6861,14 +6891,36 @@ class _StudioVoicePickerSheetState extends State<_StudioVoicePickerSheet> {
                                 Row(
                                   children: [
                                     Expanded(
-                                      child: Text(
-                                        context.tr(
-                                          'Downloading Neural STT (${(_stt.progress * 100).round()}%)...',
-                                          'Téléchargement Dictée Neuronale (${(_stt.progress * 100).round()}%)...',
-                                        ),
-                                        style: theme.textTheme.labelMedium?.copyWith(
-                                          fontWeight: FontWeight.w600,
-                                        ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            context.tr(
+                                              'Downloading Neural STT (${(_stt.progress * 100).round()}%)...',
+                                              'Téléchargement Dictée Neuronale (${(_stt.progress * 100).round()}%)...',
+                                            ),
+                                            style: theme.textTheme.labelMedium
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                          if (DownloadSource.formatActiveSource(
+                                            _stt.activeSource,
+                                            context.appLanguage,
+                                          ).isNotEmpty)
+                                            Text(
+                                              context.tr(
+                                                'Source: ${DownloadSource.formatActiveSource(_stt.activeSource, context.appLanguage)}',
+                                                'Source : ${DownloadSource.formatActiveSource(_stt.activeSource, context.appLanguage)}',
+                                              ),
+                                              style: theme.textTheme.labelSmall
+                                                  ?.copyWith(
+                                                    fontFamily: 'monospace',
+                                                    color: qc.mutedText,
+                                                  ),
+                                            ),
+                                        ],
                                       ),
                                     ),
                                     TextButton(

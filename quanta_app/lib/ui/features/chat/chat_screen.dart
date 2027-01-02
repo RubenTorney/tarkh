@@ -13,6 +13,7 @@ import '../../../domain/models/app_language.dart';
 import '../../../domain/models/attachment.dart';
 import '../../../domain/models/chat_message.dart';
 import '../../../domain/models/chat_settings.dart';
+import '../../../domain/models/download_source.dart';
 import '../../../domain/models/model_catalog.dart';
 import '../../../domain/models/peer_pairing.dart';
 import '../../core/markdown_view.dart';
@@ -750,8 +751,21 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    '${(dlVision.overallFraction * 100).round()}%'
-                                    '${dlVision.bytesPerSecond != null && dlVision.bytesPerSecond! > 0 ? ' · ${(dlVision.bytesPerSecond! / (1024 * 1024)).toStringAsFixed(1)} MB/s' : ''}',
+                                    () {
+                                      final src =
+                                          DownloadSource.formatActiveSource(
+                                            dlVision.activeSource,
+                                            context.appLanguage,
+                                          );
+                                      final srcPart =
+                                          src.isNotEmpty ? ' · $src' : '';
+                                      final speedPart =
+                                          dlVision.bytesPerSecond != null &&
+                                                  dlVision.bytesPerSecond! > 0
+                                              ? ' · ${(dlVision.bytesPerSecond! / (1024 * 1024)).toStringAsFixed(1)} MB/s'
+                                              : '';
+                                      return '${(dlVision.overallFraction * 100).round()}%$speedPart$srcPart';
+                                    }(),
                                     style: TextStyle(
                                       fontFamily: 'monospace',
                                       fontSize: 12,
@@ -5970,6 +5984,11 @@ class _VisionDownloadBanner extends StatelessWidget {
     final qc = Theme.of(context).extension<QuantaColors>()!;
     final scheme = Theme.of(context).colorScheme;
     final pct = (progress.overallFraction * 100).clamp(0, 100).round();
+    final src = DownloadSource.formatActiveSource(
+      progress.activeSource,
+      context.appLanguage,
+    );
+    final srcPart = src.isNotEmpty ? ' · $src' : '';
     final mbps = progress.bytesPerSecond != null && progress.bytesPerSecond! > 0
         ? ' · ${(progress.bytesPerSecond! / (1024 * 1024)).toStringAsFixed(1)} MB/s'
         : '';
@@ -5991,7 +6010,7 @@ class _VisionDownloadBanner extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '${context.tr('Vision module', 'Module Vision')} · $pct%$mbps',
+                  '${context.tr('Vision module', 'Module Vision')} · $pct%$mbps$srcPart',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -6740,7 +6759,13 @@ class _InlineDownloadProgressBox extends StatelessWidget {
     final qc = Theme.of(context).extension<QuantaColors>()!;
     final lang = context.appLanguage;
     final pct = (progress.overallFraction * 100).round().clamp(0, 100);
+    final activeSourceLabel = DownloadSource.formatActiveSource(
+      progress.activeSource,
+      lang,
+    );
     final metaParts = <String>[
+      if (activeSourceLabel.isNotEmpty)
+        context.tr('Source: $activeSourceLabel', 'Source : $activeSourceLabel'),
       if (progress.bytesPerSecond != null && progress.bytesPerSecond! > 0)
         formatTransferSpeed(progress.bytesPerSecond!, lang),
       if (progress.etaSeconds != null && progress.etaSeconds! >= 0)

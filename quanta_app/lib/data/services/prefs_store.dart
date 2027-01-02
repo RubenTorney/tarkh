@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/models/app_language.dart';
 import '../../domain/models/chat_settings.dart';
+import '../../domain/models/download_source.dart';
 import '../../domain/models/peer_pairing.dart';
 import 'native_engine.dart';
 
@@ -59,6 +60,7 @@ class PrefsStore {
   static const _kVisionEnabled = 'quanta.visionEnabled';
   static const _kExpertMode = 'quanta.expertMode';
   static const _kLanguage = 'quanta.language';
+  static const _kDownloadSource = 'quanta.downloadSource';
   static const _kTheme = 'quanta.theme';
   static const _kDismissedUpdateVersion = 'quanta.dismissedUpdateVersion';
   static const _kOnboardingCompleted = 'quanta.onboardingCompletedV1';
@@ -144,6 +146,9 @@ class PrefsStore {
       language:
           AppLanguage.fromCode(prefs.getString(_kLanguage)) ??
           _detectSystemLanguage(),
+      downloadSource: DownloadSource.fromCode(
+        prefs.getString(_kDownloadSource),
+      ),
     );
   }
 
@@ -208,6 +213,7 @@ class PrefsStore {
     await prefs.setBool(_kExpertMode, settings.expertMode);
     await prefs.setString(_kTheme, settings.themeMode.name);
     await prefs.setString(_kLanguage, settings.language.name);
+    await prefs.setString(_kDownloadSource, settings.downloadSource.code);
   }
 
   Future<List<SavedPeer>> loadSavedPeers() async {

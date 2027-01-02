@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../domain/models/app_language.dart';
 import '../../domain/models/app_update_info.dart';
 import '../../domain/models/chat_settings.dart';
+import '../../domain/models/download_source.dart';
 
 /// Deterministic anti-crash per-model KV RAM budget & ceiling calculator.
 /// Mirrors `quanta_core/tarkh_telemetry.hpp` and `EngineProcess.kt` so UI and
@@ -674,6 +675,7 @@ typedef BundleDownloadProgress = ({
   int? etaSeconds,
   int resumedBytes,
   String? error,
+  String? activeSource,
 });
 typedef TerminalDownloadState = ({
   String status,
@@ -681,6 +683,7 @@ typedef TerminalDownloadState = ({
   String modelName,
   String? error,
   int totalBytes,
+  String? activeSource,
 });
 
 class StorageStats {
@@ -1214,6 +1217,7 @@ class NativeEngine {
                     etaSeconds: (data['etaSeconds'] as num?)?.toInt(),
                     resumedBytes: (data['resumedBytes'] as num?)?.toInt() ?? 0,
                     error: data['error'] as String?,
+                    activeSource: data['activeSource'] as String?,
                   ));
                 case 'remoteShutdown':
                   final reason =
@@ -1360,6 +1364,15 @@ class NativeEngine {
   Future<void> setLanguage(AppLanguage language) =>
       _channel.invokeMethod<void>('language', language.name);
 
+  Future<void> setDownloadSource(DownloadSource source) async {
+    if (runtimeType != NativeEngine) return;
+    try {
+      await _channel.invokeMethod<void>('downloadSource', source.code);
+    } on MissingPluginException {
+      // Desktop/web builds without native Android downloader bridge.
+    }
+  }
+
   Future<void> cancelImport() => _channel.invokeMethod<void>('cancelImport');
 
   Future<List<LocalModel>> _models(String method) async {
@@ -1465,6 +1478,7 @@ class NativeEngine {
         modelName: (map['modelName'] as String?) ?? '',
         error: map['error'] as String?,
         totalBytes: (map['totalBytes'] as num?)?.toInt() ?? 0,
+        activeSource: map['activeSource'] as String?,
       );
     } on MissingPluginException {
       return null;
@@ -1492,6 +1506,7 @@ class NativeEngine {
         etaSeconds: (data['etaSeconds'] as num?)?.toInt(),
         resumedBytes: (data['resumedBytes'] as num?)?.toInt() ?? 0,
         error: data['error'] as String?,
+        activeSource: data['activeSource'] as String?,
       );
     } on MissingPluginException {
       return null;
@@ -1502,12 +1517,14 @@ class NativeEngine {
     required String modelId,
     String modelName = '',
     required List<({String fileName, String url, int expectedBytes})> files,
+    DownloadSource downloadSource = DownloadSource.auto,
   }) async {
     final map = await _channel.invokeMapMethod<String, Object?>(
       'downloadBundle',
       {
         'modelId': modelId,
         if (modelName.isNotEmpty) 'modelName': modelName,
+        'downloadSource': downloadSource.code,
         'files': [
           for (final file in files)
             {

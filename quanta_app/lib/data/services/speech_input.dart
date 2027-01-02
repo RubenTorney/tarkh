@@ -15,6 +15,7 @@ class NeuralSttStatus {
     ],
     this.modelName = 'Whisper Small Q4/INT8 (All 16 langs)',
     this.tier = 'small',
+    this.activeSource,
   });
 
   static const empty = NeuralSttStatus();
@@ -27,6 +28,7 @@ class NeuralSttStatus {
   final List<String> languages;
   final String modelName;
   final String tier;
+  final String? activeSource;
 
   bool supportsLanguageCode(String code) {
     final cleaned = code.trim().replaceAll('_', '-');
@@ -44,6 +46,7 @@ class NeuralSttStatus {
     List<String>? languages,
     String? modelName,
     String? tier,
+    String? activeSource,
   }) =>
       NeuralSttStatus(
         installed: installed ?? this.installed,
@@ -54,6 +57,7 @@ class NeuralSttStatus {
         languages: languages ?? this.languages,
         modelName: modelName ?? this.modelName,
         tier: tier ?? this.tier,
+        activeSource: activeSource ?? this.activeSource,
       );
 
   factory NeuralSttStatus.fromMap(Map<Object?, Object?>? map) {
@@ -72,6 +76,7 @@ class NeuralSttStatus {
       modelName:
           (map['modelName'] as String?) ?? 'Whisper Small Q4/INT8 (All 16 langs)',
       tier: (map['tier'] as String?) ?? 'small',
+      activeSource: map['activeSource'] as String?,
     );
   }
 }
@@ -87,8 +92,13 @@ class SpeechInput {
     void Function(SpeechUpdate)? onlyIfCurrent,
     void Function(int id, double level)? onRms,
     void Function(int id, String message)? onNotice,
-    void Function(double progress, String status, bool installed)?
-        onSttPackProgress,
+    void Function(
+      double progress,
+      String status,
+      bool installed,
+      String? activeSource,
+    )?
+    onSttPackProgress,
   }) {
     final clearing = callback == null &&
         onRms == null &&
@@ -127,6 +137,7 @@ class SpeechInput {
                   (data['progress'] as num?)?.toDouble() ?? 0.0,
                   (data['status'] as String?) ?? 'idle',
                   data['installed'] == true,
+                  data['activeSource'] as String?,
                 );
                 return;
               }

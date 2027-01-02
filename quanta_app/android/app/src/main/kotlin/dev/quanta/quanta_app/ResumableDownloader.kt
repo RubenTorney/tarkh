@@ -39,6 +39,7 @@ internal data class DownloadProgressEvent(
     val etaSeconds: Int? = null,
     val resumedBytes: Long = 0L,
     val error: String? = null,
+    val activeSource: String? = null,
     val status: String = when {
         active -> "downloading"
         error != null -> "failed"
@@ -61,6 +62,7 @@ internal data class DownloadProgressEvent(
         "etaSeconds" to etaSeconds,
         "resumedBytes" to resumedBytes,
         "error" to error,
+        "activeSource" to activeSource,
     )
 }
 
@@ -68,6 +70,7 @@ internal data class BundleDownloadOutcome(
     val ok: Boolean,
     val downloadedCount: Int,
     val totalBytes: Long,
+    val activeSource: String? = null,
 )
 
 internal data class BundleSpaceCheck(
@@ -140,13 +143,37 @@ internal class ResumableDownloader(
     private val retryBackoffsMs: LongArray = DEFAULT_RETRY_BACKOFFS_MS,
     private val safetyHeadroomBytes: Long = SAFETY_HEADROOM_BYTES,
     private val connectTimeoutMs: Int = 20_000,
+    private val failoverConnectTimeoutMs: Int = DownloadSourceResolver.DEFAULT_FAILOVER_CONNECT_TIMEOUT_MS,
     private val readTimeoutMs: Int = 30_000,
     private val maxRedirects: Int = 6,
     private val dnsResolver: (String) -> Array<InetAddress> = { InetAddress.getAllByName(it) },
     private val isVpnActive: () -> Boolean = { false },
     private val hasProxyForUrl: (URL) -> Boolean = Companion::defaultHasProxyForUrl,
+    private val downloadSource: DownloadSource = DownloadSource.AUTO,
+    private val preferChinaMirrors: Boolean = false,
+    private val candidateResolver: (String) -> List<DownloadCandidate> = { raw ->
+        DownloadSourceResolver.resolveCandidates(raw, downloadSource, preferChinaMirrors)
+    },
 ) {
     private val activeConnection = AtomicReference<HttpURLConnection?>(null)
+
+    private class FailoverSessionState {
+        var preferredSource: DownloadSource? = null
+        var lastActiveSourceCode: String? = null
+        val deadRepoSources: MutableSet<Pair<DownloadSource, String>> = linkedSetOf()
+    }
+
+    private fun orderedCandidatesFor(
+        rawUrl: String,
+        session: FailoverSessionState,
+    ): List<DownloadCandidate> {
+        val base = candidateResolver(rawUrl)
+        return DownloadSourceResolver.prioritizeWithSessionHints(
+            candidates = base,
+            preferredSource = session.preferredSource,
+            deadRepoSources = session.deadRepoSources,
+        )
+    }
 
     fun abortActiveConnection() {
         runCatching { activeConnection.getAndSet(null)?.disconnect() }
@@ -160,6 +187,20 @@ internal class ResumableDownloader(
         items: List<DownloadFileSpec>,
         probeHeadWhenUnknown: Boolean = true,
         cancelled: AtomicBoolean = AtomicBoolean(false),
+    ): BundleSpaceCheck = checkBundleSpaceInternal(
+        destDir = destDir,
+        items = items,
+        probeHeadWhenUnknown = probeHeadWhenUnknown,
+        cancelled = cancelled,
+        session = FailoverSessionState(),
+    )
+
+    private fun checkBundleSpaceInternal(
+        destDir: File,
+        items: List<DownloadFileSpec>,
+        probeHeadWhenUnknown: Boolean,
+        cancelled: AtomicBoolean,
+        session: FailoverSessionState,
     ): BundleSpaceCheck {
         destDir.mkdirs()
         var totalRemaining = 0L
@@ -181,11 +222,11 @@ internal class ResumableDownloader(
                 existingPart > 0L && metaTotal > 0L -> metaTotal
                 item.expectedBytes > 0L -> item.expectedBytes
                 metaTotal > 0L -> metaTotal
-                probeHeadWhenUnknown -> probeRemoteMeta(item.url, cancelled).contentLength
+                probeHeadWhenUnknown -> probeRemoteMetaWithFailover(item.url, cancelled, session).contentLength
                 else -> -1L
             }
             if (dest.isFile && dest.length() > 0L && probeHeadWhenUnknown && dest.length() != expected) {
-                val headLen = probeRemoteMeta(item.url, cancelled).contentLength
+                val headLen = probeRemoteMetaWithFailover(item.url, cancelled, session).contentLength
                 if (headLen > 0L) expected = headLen
             }
             if (expected > 0L) {
@@ -315,8 +356,16 @@ internal class ResumableDownloader(
         }
         destDir.mkdirs()
 
+        val session = FailoverSessionState()
+
         // Pre-check total bundle disk space upfront (all remaining files + 512 MiB headroom).
-        val space = checkBundleSpace(destDir, items, probeHeadWhenUnknown = true, cancelled = cancelled)
+        val space = checkBundleSpaceInternal(
+            destDir = destDir,
+            items = items,
+            probeHeadWhenUnknown = true,
+            cancelled = cancelled,
+            session = session,
+        )
         if (!space.hasEnoughSpace) {
             throw FriendlyDownloadException(
                 code = "insufficient_storage",
@@ -340,6 +389,7 @@ internal class ResumableDownloader(
                     fileIndex = fileNum,
                     fileCount = fileCount,
                     cancelled = cancelled,
+                    session = session,
                     onProgress = onProgress,
                 )
                 totalDownloadedBytes += written
@@ -357,6 +407,7 @@ internal class ResumableDownloader(
                     fileBytes = totalDownloadedBytes,
                     fileTotal = totalDownloadedBytes,
                     overallFraction = 1.0,
+                    activeSource = session.lastActiveSourceCode,
                     status = "completed",
                 ),
             )
@@ -364,6 +415,7 @@ internal class ResumableDownloader(
                 ok = true,
                 downloadedCount = downloadedCount,
                 totalBytes = totalDownloadedBytes,
+                activeSource = session.lastActiveSourceCode,
             )
         } catch (t: Throwable) {
             if (cancelled.get() || t is DownloadCancelledException) {
@@ -394,37 +446,88 @@ internal class ResumableDownloader(
         fileIndex: Int,
         fileCount: Int,
         cancelled: AtomicBoolean,
+        session: FailoverSessionState,
         onProgress: (DownloadProgressEvent) -> Unit,
     ): Long {
         var attempt = 0
         while (true) {
             checkNotCancelled(cancelled)
-            try {
-                return downloadSingleFileOnce(
-                    destDir = destDir,
-                    modelId = modelId,
-                    modelName = modelName,
-                    item = item,
-                    fileIndex = fileIndex,
-                    fileCount = fileCount,
-                    cancelled = cancelled,
-                    onProgress = onProgress,
+            val candidates = orderedCandidatesFor(item.url, session)
+            if (candidates.isEmpty()) {
+                throw FriendlyDownloadException(
+                    code = "download_error",
+                    message = strings.text(
+                        "Invalid download URL for ${item.safeName}.",
+                        "URL de téléchargement invalide pour ${item.safeName}.",
+                    ),
                 )
-            } catch (t: Throwable) {
-                if (cancelled.get() || t is DownloadCancelledException) {
-                    throw DownloadCancelledException(
-                        strings.text("Download canceled.", "Téléchargement annulé."),
-                    )
-                }
-                val retryable = isTransientError(t)
-                if (!retryable || attempt >= retryBackoffsMs.size) {
-                    if (t is FriendlyDownloadException) throw t
-                    throw translateThrowable(t)
-                }
-                val delayMs = retryBackoffsMs[attempt]
-                attempt += 1
-                sleepInterruptible(delayMs, cancelled)
             }
+
+            var lastError: Throwable? = null
+            var anyTransient = false
+
+            for ((idx, candidate) in candidates.withIndex()) {
+                checkNotCancelled(cancelled)
+                val hasMoreFallbacks = idx < candidates.lastIndex
+                val connTimeout = if (hasMoreFallbacks) {
+                    minOf(connectTimeoutMs, failoverConnectTimeoutMs)
+                } else {
+                    connectTimeoutMs
+                }
+                try {
+                    val bytes = downloadSingleFileOnce(
+                        destDir = destDir,
+                        modelId = modelId,
+                        modelName = modelName,
+                        item = item,
+                        candidate = candidate,
+                        connectTimeoutMsOverride = connTimeout,
+                        fileIndex = fileIndex,
+                        fileCount = fileCount,
+                        cancelled = cancelled,
+                        onProgress = onProgress,
+                    )
+                    if (!candidate.isDirect) {
+                        session.preferredSource = candidate.source
+                    }
+                    session.lastActiveSourceCode = candidate.sourceCode
+                    return bytes
+                } catch (t: Throwable) {
+                    if (cancelled.get() || t is DownloadCancelledException) {
+                        throw DownloadCancelledException(
+                            strings.text("Download canceled.", "Téléchargement annulé."),
+                        )
+                    }
+                    if (t is FriendlyDownloadException &&
+                        (t.code == "insufficient_storage" || t.code == "io_finalize")
+                    ) {
+                        throw t
+                    }
+                    if (t is FriendlyDownloadException &&
+                        t.code == "http_not_found" &&
+                        candidate.repoKey != null
+                    ) {
+                        session.deadRepoSources.add(candidate.source to candidate.repoKey)
+                    }
+                    if (isTransientError(t)) {
+                        anyTransient = true
+                    }
+                    lastError = t
+                    // Immediately try the next fallback mirror without backoff delay.
+                    if (hasMoreFallbacks) {
+                        continue
+                    }
+                }
+            }
+
+            val err = lastError ?: IOException("Download failed")
+            if (!anyTransient || attempt >= retryBackoffsMs.size) {
+                if (err is FriendlyDownloadException) throw err
+                throw translateThrowable(err)
+            }
+            val delayMs = retryBackoffsMs[attempt]
+            attempt += 1
+            sleepInterruptible(delayMs, cancelled)
         }
     }
 
@@ -433,12 +536,16 @@ internal class ResumableDownloader(
         modelId: String,
         modelName: String,
         item: DownloadFileSpec,
+        candidate: DownloadCandidate,
+        connectTimeoutMsOverride: Int,
         fileIndex: Int,
         fileCount: Int,
         cancelled: AtomicBoolean,
         onProgress: (DownloadProgressEvent) -> Unit,
     ): Long {
         val safeName = item.safeName
+        val candidateUrl = candidate.url
+        val activeSourceCode = candidate.sourceCode
         val dest = File(destDir, safeName)
         val part = partFile(destDir, safeName)
         val meta = metaFile(destDir, safeName)
@@ -465,6 +572,7 @@ internal class ResumableDownloader(
                     fileBytes = existingLen,
                     fileTotal = existingLen,
                     overallFraction = fileIndex.toDouble() / fileCount.toDouble(),
+                    activeSource = activeSourceCode,
                 ),
             )
             return existingLen
@@ -482,17 +590,19 @@ internal class ResumableDownloader(
                 fileTotal = item.expectedBytes.coerceAtLeast(0L),
                 overallFraction = fileIdxZero.toDouble() / fileCount.toDouble(),
                 resumedBytes = existingPartBytes,
+                activeSource = activeSourceCode,
             ),
         )
 
         var conn: HttpURLConnection? = null
         try {
             var (opened, code) = openWithRedirects(
-                urlStr = item.url,
+                urlStr = candidateUrl,
                 method = "GET",
                 rangeStart = existingPartBytes,
                 ifRange = if (existingPartBytes > 0L) savedMeta?.ifRangeValidator else null,
                 cancelled = cancelled,
+                connectTimeoutMsOverride = connectTimeoutMsOverride,
             )
 
             // Handle HTTP 416 cleanly: check remote Content-Length before deciding to finalize vs restart.
@@ -503,7 +613,7 @@ internal class ResumableDownloader(
                 opened.disconnect()
 
                 val headInfo = if (rangeTotal416 <= 0L || (savedMeta?.ifRangeValidator != null && etag416 == null && lm416 == null)) {
-                    probeRemoteMeta(item.url, cancelled)
+                    probeRemoteMeta(candidateUrl, cancelled, connectTimeoutMsOverride)
                 } else {
                     RemoteHeadInfo(rangeTotal416, etag416, lm416)
                 }
@@ -530,6 +640,7 @@ internal class ResumableDownloader(
                             fileTotal = remoteTotal,
                             overallFraction = fileIndex.toDouble() / fileCount.toDouble(),
                             resumedBytes = remoteTotal,
+                            activeSource = activeSourceCode,
                         ),
                     )
                     return remoteTotal
@@ -541,11 +652,12 @@ internal class ResumableDownloader(
                 existingPartBytes = 0L
                 savedMeta = null
                 val restarted = openWithRedirects(
-                    urlStr = item.url,
+                    urlStr = candidateUrl,
                     method = "GET",
                     rangeStart = 0L,
                     ifRange = null,
                     cancelled = cancelled,
+                    connectTimeoutMsOverride = connectTimeoutMsOverride,
                 )
                 opened = restarted.first
                 code = restarted.second
@@ -573,7 +685,14 @@ internal class ResumableDownloader(
                     runCatching { meta.delete() }
                     existingPartBytes = 0L
                     savedMeta = null
-                    val fresh = openWithRedirects(item.url, "GET", 0L, null, cancelled)
+                    val fresh = openWithRedirects(
+                        urlStr = candidateUrl,
+                        method = "GET",
+                        rangeStart = 0L,
+                        ifRange = null,
+                        cancelled = cancelled,
+                        connectTimeoutMsOverride = connectTimeoutMsOverride,
+                    )
                     conn = fresh.first
                     activeConnection.set(fresh.first)
                     if (fresh.second != 200) throw httpStatusException(fresh.second, safeName)
@@ -581,7 +700,7 @@ internal class ResumableDownloader(
                 }
             }
 
-            val activeConn = conn!!
+            val activeConn = conn
             val activeEtag = activeConn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() } ?: respEtag
             val activeLm = activeConn.getHeaderField("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() } ?: respLm
             val activeContentRange = activeConn.getHeaderField("Content-Range")
@@ -619,6 +738,7 @@ internal class ResumableDownloader(
                         fileBytes = expectedTotal,
                         fileTotal = expectedTotal,
                         overallFraction = fileIndex.toDouble() / fileCount.toDouble(),
+                        activeSource = activeSourceCode,
                     ),
                 )
                 return expectedTotal
@@ -644,7 +764,7 @@ internal class ResumableDownloader(
                     etag = activeEtag ?: savedMeta?.etag,
                     lastModified = activeLm ?: savedMeta?.lastModified,
                     total = expectedTotal,
-                    url = item.url,
+                    url = candidateUrl,
                 ),
             )
 
@@ -701,6 +821,7 @@ internal class ResumableDownloader(
                                     bytesPerSecond = speedBps,
                                     etaSeconds = etaSec,
                                     resumedBytes = if (resumed) existingPartBytes else 0L,
+                                    activeSource = activeSourceCode,
                                 ),
                             )
                             lastEmit = now
@@ -730,6 +851,7 @@ internal class ResumableDownloader(
                     fileTotal = expectedTotal.coerceAtLeast(fileWritten),
                     overallFraction = fileIndex.toDouble() / fileCount.toDouble(),
                     resumedBytes = if (resumed) existingPartBytes else 0L,
+                    activeSource = activeSourceCode,
                 ),
             )
             return fileWritten
@@ -767,7 +889,45 @@ internal class ResumableDownloader(
         val lastModified: String?,
     )
 
-    private fun probeRemoteMeta(urlStr: String, cancelled: AtomicBoolean): RemoteHeadInfo {
+    private fun probeRemoteMetaWithFailover(
+        rawUrl: String,
+        cancelled: AtomicBoolean,
+        session: FailoverSessionState,
+    ): RemoteHeadInfo {
+        val candidates = orderedCandidatesFor(rawUrl, session)
+        for ((idx, candidate) in candidates.withIndex()) {
+            checkNotCancelled(cancelled)
+            val hasMoreFallbacks = idx < candidates.lastIndex
+            val connTimeout = if (hasMoreFallbacks) {
+                minOf(connectTimeoutMs, failoverConnectTimeoutMs)
+            } else {
+                connectTimeoutMs
+            }
+            val (info, code) = probeRemoteMetaWithCode(candidate.url, cancelled, connTimeout)
+            if (code in 200..299 && info.contentLength > 0L) {
+                if (!candidate.isDirect) {
+                    session.preferredSource = candidate.source
+                }
+                return info
+            }
+            if (code == 404 && candidate.repoKey != null) {
+                session.deadRepoSources.add(candidate.source to candidate.repoKey)
+            }
+        }
+        return RemoteHeadInfo(-1L, null, null)
+    }
+
+    private fun probeRemoteMeta(
+        urlStr: String,
+        cancelled: AtomicBoolean,
+        connectTimeoutMsOverride: Int = connectTimeoutMs,
+    ): RemoteHeadInfo = probeRemoteMetaWithCode(urlStr, cancelled, connectTimeoutMsOverride).first
+
+    private fun probeRemoteMetaWithCode(
+        urlStr: String,
+        cancelled: AtomicBoolean,
+        connectTimeoutMsOverride: Int,
+    ): Pair<RemoteHeadInfo, Int> {
         checkNotCancelled(cancelled)
         return try {
             val (conn, code) = openWithRedirects(
@@ -776,6 +936,7 @@ internal class ResumableDownloader(
                 rangeStart = 0L,
                 ifRange = null,
                 cancelled = cancelled,
+                connectTimeoutMsOverride = connectTimeoutMsOverride,
             )
             try {
                 if (code in 200..299) {
@@ -783,9 +944,9 @@ internal class ResumableDownloader(
                         contentLength = conn.contentLengthLong,
                         etag = conn.getHeaderField("ETag")?.trim()?.takeIf { it.isNotEmpty() },
                         lastModified = conn.getHeaderField("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() },
-                    )
+                    ) to code
                 } else {
-                    RemoteHeadInfo(-1L, null, null)
+                    RemoteHeadInfo(-1L, null, null) to code
                 }
             } finally {
                 conn.disconnect()
@@ -793,7 +954,7 @@ internal class ResumableDownloader(
         } catch (e: DownloadCancelledException) {
             throw e
         } catch (_: Throwable) {
-            RemoteHeadInfo(-1L, null, null)
+            RemoteHeadInfo(-1L, null, null) to -1
         }
     }
 
@@ -1076,6 +1237,7 @@ internal class ResumableDownloader(
         rangeStart: Long,
         ifRange: String?,
         cancelled: AtomicBoolean,
+        connectTimeoutMsOverride: Int = connectTimeoutMs,
     ): Pair<HttpURLConnection, Int> {
         var currentUrl = urlStr
         for (hop in 0 until maxRedirects) {
@@ -1083,7 +1245,7 @@ internal class ResumableDownloader(
             val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = method
                 instanceFollowRedirects = false
-                connectTimeout = connectTimeoutMs
+                connectTimeout = connectTimeoutMsOverride
                 readTimeout = readTimeoutMs
                 setRequestProperty("User-Agent", "Tarkh/2.0")
                 if (method == "GET" && rangeStart > 0L) {

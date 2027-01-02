@@ -5,10 +5,12 @@ import '../../../data/services/dynamic_catalog_service.dart';
 import '../../../data/services/native_engine.dart';
 import '../../../data/services/prefs_store.dart';
 import '../../../domain/models/app_language.dart';
+import '../../../domain/models/download_source.dart';
 import '../../../domain/models/model_catalog.dart';
 import '../../core/quanta_motion.dart';
 import '../../core/quanta_theme.dart';
 import '../../widgets/tarkh_toast.dart';
+import '../settings/download_source_picker_sheet.dart';
 
 /// Crisp Swiss-monochrome card container with clean 1px hairline border
 /// and subtle elevation (no heavy vertical accent stripe).
@@ -435,6 +437,8 @@ class ModelLibrarySheet extends StatefulWidget {
     this.onDownloadBundle,
     this.bundleDownloadProgress,
     this.onCancelBundleDownload,
+    this.downloadSource = DownloadSource.auto,
+    this.onDownloadSourceChanged,
     this.favoriteModelIds,
     this.onToggleFavorite,
     this.dropFolder,
@@ -451,6 +455,8 @@ class ModelLibrarySheet extends StatefulWidget {
   final Future<void> Function(CatalogModel model)? onDownloadBundle;
   final BundleDownloadProgress? bundleDownloadProgress;
   final VoidCallback? onCancelBundleDownload;
+  final DownloadSource downloadSource;
+  final ValueChanged<DownloadSource>? onDownloadSourceChanged;
   final Set<String>? favoriteModelIds;
   final Future<void> Function(String key, {String? linkedKey})?
   onToggleFavorite;
@@ -499,8 +505,13 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
       setState(() => _refreshingCatalog = true);
     }
     try {
+      final lang = mounted ? context.appLanguage : AppLanguage.en;
       final res = await DynamicCatalogService.instance.fetchCatalog(
         forceRefresh: force,
+        downloadSource: widget.downloadSource,
+        preferChinaMirrors: DownloadSourceResolver.prefersChinaMirrors(
+          language: lang,
+        ),
       );
       if (!mounted) return;
       if (force) {
@@ -729,6 +740,59 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                 ),
               ],
               const SizedBox(width: 4),
+              if (widget.onDownloadSourceChanged != null) ...[
+                Material(
+                  color: scheme.surface.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(8),
+                  child: InkWell(
+                    key: const Key('library_download_source_chip'),
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      showDownloadSourcePickerSheet(
+                        context,
+                        current: widget.downloadSource,
+                        onSelected: (next) {
+                          widget.onDownloadSourceChanged?.call(next);
+                        },
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: theme.dividerColor.withValues(alpha: 0.65),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.cloud_download_outlined,
+                            size: 13,
+                            color: accent,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            widget.downloadSource.shortLabel(lang),
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: scheme.onSurface,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+              ],
               SizedBox(
                 width: 26,
                 height: 26,
@@ -1184,6 +1248,10 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
     final scheme = theme.colorScheme;
     final lang = context.appLanguage;
     final pct = (progress.overallFraction * 100).round().clamp(0, 100);
+    final activeSourceLabel = DownloadSource.formatActiveSource(
+      progress.activeSource,
+      lang,
+    );
     final metaParts = <String>[
       if (progress.fileTotal > 0)
         '${formatCompactBytes(progress.fileBytes)} / ${formatCompactBytes(progress.fileTotal)}',
@@ -1263,18 +1331,53 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                 color: accent,
               ),
             ),
-            if (metaParts.isNotEmpty) ...[
+            if (metaParts.isNotEmpty || activeSourceLabel.isNotEmpty) ...[
               const SizedBox(height: 5),
-              Text(
-                metaParts.join(' · '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 12,
-                  color: scheme.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (activeSourceLabel.isNotEmpty)
+                    Container(
+                      key: const Key('bundle_download_source_badge'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 1.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: accent.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(
+                          color: accent.withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Text(
+                        context.tr(
+                          'Source: $activeSourceLabel',
+                          'Source : $activeSourceLabel',
+                        ),
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: accent,
+                        ),
+                      ),
+                    ),
+                  if (metaParts.isNotEmpty)
+                    Text(
+                      metaParts.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
               ),
             ],
           ],
@@ -1858,7 +1961,16 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                               item.supportsDirectDownload) {
                             widget.onDownloadBundle!(item);
                           } else {
-                            widget.onOpenUrl(item.downloadUrl);
+                            widget.onOpenUrl(
+                              DownloadSourceResolver.resolveBrowserUrl(
+                                item.downloadUrl,
+                                preference: widget.downloadSource,
+                                preferChinaMirrors:
+                                    DownloadSourceResolver.prefersChinaMirrors(
+                                      language: lang,
+                                    ),
+                              ),
+                            );
                           }
                         },
                   icon: Icon(
@@ -1905,13 +2017,18 @@ class _ModelLibrarySheetState extends State<ModelLibrarySheet> {
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.link_rounded, size: 18),
                   onPressed: () {
-                    Clipboard.setData(ClipboardData(text: item.downloadUrl));
+                    final resolved = DownloadSourceResolver.resolveBrowserUrl(
+                      item.downloadUrl,
+                      preference: widget.downloadSource,
+                      preferChinaMirrors:
+                          DownloadSourceResolver.prefersChinaMirrors(
+                            language: lang,
+                          ),
+                    );
+                    Clipboard.setData(ClipboardData(text: resolved));
                     showTarkhToast(
                       context,
-                      context.tr(
-                        'Hugging Face link copied',
-                        'Lien Hugging Face copié',
-                      ),
+                      context.tr('Link copied', 'Lien copié'),
                     );
                   },
                 ),

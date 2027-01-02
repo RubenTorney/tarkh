@@ -8,6 +8,7 @@ import '../../widgets/tarkh_toast.dart';
 import '../chat/chat_view_model.dart';
 import '../help/help_faq_sheet.dart';
 import '../help/onboarding_sheet.dart';
+import 'download_source_picker_sheet.dart';
 import 'language_picker_sheet.dart';
 
 class SettingsSheet extends StatelessWidget {
@@ -313,6 +314,82 @@ class SettingsSheet extends StatelessWidget {
                                           settings.language.englishName
                                       ? settings.language.nativeName
                                       : '${settings.language.nativeName} · ${settings.language.englishName}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodyMedium
+                                      ?.copyWith(fontWeight: FontWeight.w600),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Icon(
+                            Directionality.of(context) == TextDirection.rtl
+                                ? Icons.chevron_left_rounded
+                                : Icons.chevron_right_rounded,
+                            size: 20,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Material(
+                  color: Theme.of(context).colorScheme.surfaceContainer,
+                  borderRadius: BorderRadius.circular(12),
+                  child: InkWell(
+                    key: const Key('settings_download_source_tile'),
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () {
+                      HapticFeedback.selectionClick();
+                      showDownloadSourcePickerSheet(
+                        context,
+                        current: settings.downloadSource,
+                        onSelected: (next) => viewModel.updateSettings(
+                          viewModel.settings.copyWith(downloadSource: next),
+                        ),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: Theme.of(context).colorScheme.outlineVariant,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.cloud_download_outlined, size: 20),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  context.tr(
+                                    'Download source',
+                                    'Source de téléchargement',
+                                  ),
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .labelMedium
+                                      ?.copyWith(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurfaceVariant,
+                                      ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  settings.downloadSource.label(
+                                    context.appLanguage,
+                                  ),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: Theme.of(context)

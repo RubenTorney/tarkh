@@ -787,6 +787,7 @@ void main() {
           etaSeconds: 205,
           resumedBytes: 512 * 1024 * 1024,
           error: null,
+          activeSource: 'huggingface',
         ));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 50));

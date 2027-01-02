@@ -437,6 +437,7 @@ final List<_DynamicRule> _kDynamicRules = [
   _DynamicRule(RegExp(r'^Download \((.+)\)$'), 'Download ({0})'),
   _DynamicRule(RegExp(r'^Downloaded (.+) \((.+) file\(s\) · (.+)\)$'), 'Downloaded {0} ({1} file(s) · {2})'),
   _DynamicRule(RegExp(r'^File (.+)/(.+) · (.+)$'), 'File {0}/{1} · {2}'),
+  _DynamicRule(RegExp(r'^Source: (.+)$'), 'Source: {0}'),
   _DynamicRule(RegExp(r'^Frees ~(.+) plus its saved prompt cache\.$'), 'Frees ~{0} plus its saved prompt cache.'),
   _DynamicRule(RegExp(r'^Longer context remembers more of your chat \(capped at (.+) for stability\)\.$'), 'Longer context remembers more of your chat (capped at {0} for stability).'),
   _DynamicRule(RegExp(r'^Max Safe RAM: (.+)$'), 'Max Safe RAM: {0}'),

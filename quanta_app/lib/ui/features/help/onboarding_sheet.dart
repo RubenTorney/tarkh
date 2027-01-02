@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../domain/models/app_language.dart';
+import '../../../domain/models/download_source.dart';
 import '../../../domain/models/model_catalog.dart';
 import '../../../domain/models/tarkh_guide_content.dart';
 import '../../core/quanta_theme.dart';
@@ -411,7 +412,14 @@ class _OnboardingSheetState extends State<OnboardingSheet> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  progress.fileName,
+                  () {
+                    final src = DownloadSource.formatActiveSource(
+                      progress.activeSource,
+                      lang,
+                    );
+                    if (src.isEmpty) return progress.fileName;
+                    return '${progress.fileName} · ${lang.text('Source: $src', 'Source : $src')}';
+                  }(),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: textTheme.bodySmall?.copyWith(color: mutedText),

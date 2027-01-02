@@ -64,6 +64,7 @@ class MainActivity : FlutterActivity() {
         val modelId: String,
         val modelName: String,
         val rawFiles: List<Map<String, Any?>>,
+        val downloadSource: DownloadSource,
         val result: MethodChannel.Result,
     )
     private var pendingNotifDownload: PendingBundleStart? = null
@@ -220,7 +221,17 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "available" -> result.success(engine.available)
-                "language" -> { strings.setLanguage(call.arguments as? String ?: "en"); result.success(null) }
+                "language" -> {
+                    val lang = call.arguments as? String ?: "en"
+                    strings.setLanguage(lang)
+                    DownloadSourceStore.setLanguageCode(applicationContext, strings.langCode)
+                    result.success(null)
+                }
+                "downloadSource" -> {
+                    val src = DownloadSource.fromCode(call.arguments as? String)
+                    DownloadSourceStore.set(applicationContext, src)
+                    result.success(src.code)
+                }
                 "extractDocument" -> run(result) {
                     val extension = requireNotNull(call.argument<String>("extension"))
                     require(extension == "pdf" || extension == "docx" || extension == "pptx")
@@ -303,16 +314,24 @@ class MainActivity : FlutterActivity() {
                     val modelId = call.argument<String>("modelId")?.trim().orEmpty()
                     val modelName = call.argument<String>("modelName")?.trim().orEmpty()
                     val rawFiles = call.argument<List<Map<String, Any?>>>("files").orEmpty()
+                    val rawSource = call.argument<String>("downloadSource")
+                    val downloadSource = if (rawSource != null) {
+                        DownloadSource.fromCode(rawSource).also {
+                            DownloadSourceStore.set(applicationContext, it)
+                        }
+                    } else {
+                        DownloadSourceStore.get(applicationContext)
+                    }
                     val needsNotifPerm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
                         !notifPermissionPrompted &&
                         pendingNotifDownload == null
                     if (needsNotifPerm) {
                         notifPermissionPrompted = true
-                        pendingNotifDownload = PendingBundleStart(modelId, modelName, rawFiles, result)
+                        pendingNotifDownload = PendingBundleStart(modelId, modelName, rawFiles, downloadSource, result)
                         requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIF_PERM_REQUEST)
                     } else {
-                        startBundleDownload(modelId, modelName, rawFiles, result)
+                        startBundleDownload(modelId, modelName, rawFiles, downloadSource, result)
                     }
                 }
                 "cancelBundleDownload" -> {
@@ -887,7 +906,7 @@ class MainActivity : FlutterActivity() {
             if (pending != null) {
                 // Gracefully proceed even if POST_NOTIFICATIONS was denied: the foreground
                 // download still runs; when granted, Android 13+ shows the live progress + Cancel action.
-                startBundleDownload(pending.modelId, pending.modelName, pending.rawFiles, pending.result)
+                startBundleDownload(pending.modelId, pending.modelName, pending.rawFiles, pending.downloadSource, pending.result)
             }
             return
         }
@@ -1283,6 +1302,8 @@ class MainActivity : FlutterActivity() {
         val dlObj = JSONObject()
             .put("active", ModelDownloadService.isActive())
             .put("fileName", ModelDownloadService.currentFileName())
+            .put("activeSource", ModelDownloadService.currentActiveSource() ?: JSONObject.NULL)
+            .put("downloadSource", DownloadSourceStore.get(applicationContext).code)
             .put("bytes", ModelDownloadService.currentBytes())
             .put("total", ModelDownloadService.currentTotal())
             .put("error", ModelDownloadService.lastError() ?: JSONObject.NULL)
@@ -1390,6 +1411,7 @@ class MainActivity : FlutterActivity() {
         modelId: String,
         modelName: String,
         rawFiles: List<Map<String, Any?>>,
+        downloadSource: DownloadSource,
         result: MethodChannel.Result,
     ) {
         val items = rawFiles.mapNotNull { entry ->
@@ -1419,6 +1441,8 @@ class MainActivity : FlutterActivity() {
             modelName = modelName.ifBlank { items.first().safeName },
             languageCode = strings.langCode,
             items = items,
+            downloadSource = downloadSource,
+            preferChinaMirrors = DownloadSourceResolver.prefersChinaMirrors(strings.langCode),
             onSuccess = { outcome ->
                 val pending = pendingDownloadResult.getAndSet(null)
                 runOnUiThread {
@@ -1429,6 +1453,7 @@ class MainActivity : FlutterActivity() {
                                     "ok" to outcome.ok,
                                     "downloadedCount" to outcome.downloadedCount,
                                     "totalBytes" to outcome.totalBytes,
+                                    "activeSource" to outcome.activeSource,
                                 ),
                             )
                         }
@@ -1483,6 +1508,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        val downloadSource = DownloadSourceStore.get(applicationContext)
         val startRes = ModelDownloadService.startBundleDownload(
             context = applicationContext,
             destDir = library.dropRoot,
@@ -1490,6 +1516,8 @@ class MainActivity : FlutterActivity() {
             modelName = matchedRow?.get(1) ?: safeName,
             languageCode = strings.langCode,
             items = items,
+            downloadSource = downloadSource,
+            preferChinaMirrors = DownloadSourceResolver.prefersChinaMirrors(strings.langCode),
             onSuccess = {},
             onFailure = { _, _ -> },
         )

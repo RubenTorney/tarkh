@@ -7,6 +7,7 @@ import '../../../data/services/apple_engine_ffi.dart';
 import '../../../data/services/native_engine.dart';
 import '../../../domain/models/app_language.dart';
 import '../../../domain/models/chat_settings.dart';
+import '../../../domain/models/download_source.dart';
 import '../../../domain/models/lan_access_config.dart';
 import '../../../domain/models/model_catalog.dart';
 import '../../../domain/models/peer_pairing.dart';
@@ -1055,6 +1056,10 @@ class _EngineSheetState extends State<EngineSheet> {
           onDownloadBundle: _downloadCatalogBundle,
           bundleDownloadProgress: _vm.bundleDownloadProgress,
           onCancelBundleDownload: _vm.cancelBundleDownload,
+          downloadSource: _vm.settings.downloadSource,
+          onDownloadSourceChanged: (src) => _vm.updateSettings(
+            _vm.settings.copyWith(downloadSource: src),
+          ),
           onLoadInstalled: (m) async {
             if (!_vm.settings.useEmbedded) {
               _vm.updateSettings(_vm.settings.copyWith(useEmbedded: true));
@@ -1194,7 +1199,16 @@ class _EngineSheetState extends State<EngineSheet> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      '${context.tr('Downloading Vision module', 'Téléchargement Vision')} · ${(dl.overallFraction * 100).round()}%',
+                                      () {
+                                        final src =
+                                            DownloadSource.formatActiveSource(
+                                              dl.activeSource,
+                                              context.appLanguage,
+                                            );
+                                        final srcPart =
+                                            src.isNotEmpty ? ' · $src' : '';
+                                        return '${context.tr('Downloading Vision module', 'Téléchargement Vision')} · ${(dl.overallFraction * 100).round()}%$srcPart';
+                                      }(),
                                       style: theme.textTheme.bodySmall,
                                     ),
                                   ),

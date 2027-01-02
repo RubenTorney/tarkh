@@ -8,6 +8,7 @@ import 'package:quanta_app/data/services/native_engine.dart';
 import 'package:quanta_app/data/services/prefs_store.dart';
 import 'package:quanta_app/domain/models/app_language.dart';
 import 'package:quanta_app/domain/models/chat_settings.dart';
+import 'package:quanta_app/domain/models/download_source.dart';
 import 'package:quanta_app/domain/models/exposure_policy.dart';
 import 'package:quanta_app/domain/models/model_catalog.dart';
 import 'package:quanta_app/main.dart';
@@ -246,6 +247,7 @@ class _SecUxNative extends NativeEngine {
     required String modelId,
     String modelName = '',
     required List<({String fileName, String url, int expectedBytes})> files,
+    DownloadSource downloadSource = DownloadSource.auto,
   }) async {
     downloadCalls++;
     lastDownloadFiles = files;
@@ -836,6 +838,7 @@ void main() {
         modelName: multiFileModel.name,
         error: 'Network timeout during background download.',
         totalBytes: 0,
+        activeSource: 'huggingface',
       );
       native.emitAppResumed();
       await tester.pump();

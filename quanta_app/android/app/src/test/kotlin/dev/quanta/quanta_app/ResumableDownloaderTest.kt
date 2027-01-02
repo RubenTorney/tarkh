@@ -1281,4 +1281,217 @@ class ResumableDownloaderTest {
         )
         dlProxy.validateRedirectTarget(hfUrl, cdnUrl)
     }
+
+    @Test
+    fun downloadSourceResolverOrdersAndRewritesAllFourModesCleanly() {
+        val hfUrl =
+            "https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh"
+
+        // Global Auto: HF -> hf-mirror -> ModelScope
+        val autoGlobal = DownloadSourceResolver.resolveCandidates(
+            rawUrl = hfUrl,
+            preference = DownloadSource.AUTO,
+            preferChinaMirrors = false,
+        )
+        assertEquals(
+            listOf(DownloadSource.HUGGINGFACE, DownloadSource.HF_MIRROR, DownloadSource.MODELSCOPE),
+            autoGlobal.map { it.source },
+        )
+        assertEquals(
+            "https://hf-mirror.com/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/Qwen4-35B-A3B-Tarkh-v2.tarkh",
+            autoGlobal[1].url,
+        )
+        assertEquals(
+            "https://www.modelscope.cn/models/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/master/Qwen4-35B-A3B-Tarkh-v2.tarkh",
+            autoGlobal[2].url,
+        )
+
+        // Mainland China Auto: hf-mirror -> ModelScope -> HF
+        val autoChina = DownloadSourceResolver.resolveCandidates(
+            rawUrl = hfUrl,
+            preference = DownloadSource.AUTO,
+            preferChinaMirrors = true,
+        )
+        assertEquals(
+            listOf(DownloadSource.HF_MIRROR, DownloadSource.MODELSCOPE, DownloadSource.HUGGINGFACE),
+            autoChina.map { it.source },
+        )
+
+        // Explicit ModelScope: ModelScope -> hf-mirror -> HF
+        val msOrder = DownloadSourceResolver.resolveCandidates(
+            rawUrl = hfUrl,
+            preference = DownloadSource.MODELSCOPE,
+            preferChinaMirrors = false,
+        )
+        assertEquals(
+            listOf(DownloadSource.MODELSCOPE, DownloadSource.HF_MIRROR, DownloadSource.HUGGINGFACE),
+            msOrder.map { it.source },
+        )
+        assertEquals("RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2", msOrder[0].repoKey)
+
+        // Idempotent round-trip from ModelScope URL maps master -> main back to HF/hf-mirror
+        val fromMs = DownloadSourceResolver.resolveCandidates(
+            rawUrl = msOrder[0].url,
+            preference = DownloadSource.HUGGINGFACE,
+        )
+        assertEquals(hfUrl, fromMs[0].url)
+
+        // Non-hub custom/local URL passes through untouched as direct
+        val local = DownloadSourceResolver.resolveCandidates(
+            rawUrl = "http://127.0.0.1:9999/test.tarkh",
+            preference = DownloadSource.MODELSCOPE,
+        )
+        assertEquals(1, local.size)
+        assertTrue(local.single().isDirect)
+        assertEquals("direct", local.single().sourceCode)
+    }
+
+    @Test
+    fun modelScope404FailsOverImmediatelyToHfMirrorWithZeroBackoffAndReportsActiveSource() {
+        val payload = randomBytes(96 * 1024, seed = 777L)
+        val msHits = AtomicInteger(0)
+        val mirrorHits = AtomicInteger(0)
+        val sleeps = mutableListOf<Long>()
+        val seenSources = mutableListOf<String>()
+
+        val msServer = startServer()
+        val mirrorServer = startServer()
+        try {
+            // Simulated ModelScope returns 404 for unmirrored RTorney repo
+            msServer.createContext("/file1.tarkh") { ex ->
+                msHits.incrementAndGet()
+                ex.sendResponseHeaders(404, 0)
+                ex.close()
+            }
+            msServer.createContext("/file2.pack") { ex ->
+                msHits.incrementAndGet()
+                ex.sendResponseHeaders(404, 0)
+                ex.close()
+            }
+
+            // Simulated hf-mirror serves both files cleanly
+            for (path in listOf("/file1.tarkh", "/file2.pack")) {
+                mirrorServer.createContext(path) { ex ->
+                    mirrorHits.incrementAndGet()
+                    if (ex.requestMethod == "HEAD") {
+                        ex.responseHeaders.add("Content-Length", payload.size.toString())
+                        ex.sendResponseHeaders(200, -1)
+                        ex.close()
+                        return@createContext
+                    }
+                    ex.responseHeaders.add("ETag", "\"mirror-etag-$path\"")
+                    ex.sendResponseHeaders(200, payload.size.toLong())
+                    ex.responseBody.write(payload)
+                    ex.responseBody.flush()
+                    ex.close()
+                }
+            }
+
+            val destDir = tempFolder.newFolder("ms-404-failover")
+            val downloader = ResumableDownloader(
+                strings = NativeStrings(),
+                freeBytesProvider = { 4L * 1024L * 1024L * 1024L },
+                sleepMs = { sleeps.add(it) },
+                retryBackoffsMs = longArrayOf(2_000L, 5_000L),
+                candidateResolver = { rawUrl ->
+                    val path = rawUrl.substringAfterLast('/')
+                    listOf(
+                        DownloadCandidate(
+                            source = DownloadSource.MODELSCOPE,
+                            url = "http://127.0.0.1:${msServer.port}/$path",
+                            repoKey = "RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2",
+                        ),
+                        DownloadCandidate(
+                            source = DownloadSource.HF_MIRROR,
+                            url = "http://127.0.0.1:${mirrorServer.port}/$path",
+                            repoKey = "RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2",
+                        ),
+                    )
+                },
+            )
+
+            val outcome = downloader.downloadBundle(
+                destDir = destDir,
+                modelId = "qwen4_test",
+                modelName = "Qwen4 Test",
+                items = listOf(
+                    DownloadFileSpec("https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/file1.tarkh", "file1.tarkh", payload.size.toLong()),
+                    DownloadFileSpec("https://huggingface.co/RTorney/Qwen4-35B-A3B-Tarkh-Mobile-v2/resolve/main/file2.pack", "file2.pack", payload.size.toLong()),
+                ),
+                cancelled = AtomicBoolean(false),
+                onProgress = { ev -> ev.activeSource?.let { seenSources.add(it) } },
+            )
+
+            assertTrue(outcome.ok)
+            assertEquals(2, outcome.downloadedCount)
+            assertEquals("hfMirror", outcome.activeSource)
+            // Zero retry backoff sleep on 404 failover!
+            assertEquals(0L, sleeps.sum())
+            // File 2 skipped dead (MODELSCOPE, repoKey) immediately -> only 1 ModelScope 404 hit total!
+            assertEquals(1, msHits.get())
+            assertEquals(2, mirrorHits.get())
+            assertTrue("Expected hfMirror reported in progress events", "hfMirror" in seenSources)
+            assertArrayEquals(payload, File(destDir, "file1.tarkh").readBytes())
+            assertArrayEquals(payload, File(destDir, "file2.pack").readBytes())
+        } finally {
+            msServer.stop()
+            mirrorServer.stop()
+        }
+    }
+
+    @Test
+    fun primaryTimeoutFailsOverFastToMirrorAndOpenWithFailoverWorksForVoicePacks() {
+        val payload = randomBytes(48 * 1024, seed = 888L)
+        val stallServer = startServer()
+        val mirrorServer = startServer()
+        val triedSources = mutableListOf<String>()
+        try {
+            // Primary server stalls past failoverConnectTimeout / readTimeout
+            stallServer.createContext("/voice.onnx") { ex ->
+                try {
+                    Thread.sleep(2_500)
+                } catch (_: InterruptedException) {
+                }
+                ex.close()
+            }
+            mirrorServer.createContext("/voice.onnx") { ex ->
+                ex.sendResponseHeaders(200, payload.size.toLong())
+                ex.responseBody.write(payload)
+                ex.responseBody.flush()
+                ex.close()
+            }
+
+            val opened = DownloadSourceResolver.openWithFailover(
+                rawUrl = "https://huggingface.co/open-world-group/Supertonic-3-ONNX/resolve/main/voice.onnx",
+                readTimeoutMs = 350,
+                failoverConnectTimeoutMs = 350,
+                finalConnectTimeoutMs = 2_000,
+                onTryingSource = { triedSources.add(it.sourceCode) },
+                candidateResolver = {
+                    listOf(
+                        DownloadCandidate(
+                            source = DownloadSource.HUGGINGFACE,
+                            url = "http://127.0.0.1:${stallServer.port}/voice.onnx",
+                            repoKey = "open-world-group/Supertonic-3-ONNX",
+                        ),
+                        DownloadCandidate(
+                            source = DownloadSource.HF_MIRROR,
+                            url = "http://127.0.0.1:${mirrorServer.port}/voice.onnx",
+                            repoKey = "open-world-group/Supertonic-3-ONNX",
+                        ),
+                    )
+                },
+            )
+            try {
+                assertEquals("hfMirror", opened.candidate.sourceCode)
+                assertEquals(listOf("huggingface", "hfMirror"), triedSources)
+                assertArrayEquals(payload, opened.connection.inputStream.readBytes())
+            } finally {
+                opened.connection.disconnect()
+            }
+        } finally {
+            stallServer.stop()
+            mirrorServer.stop()
+        }
+    }
 }

@@ -24,6 +24,7 @@ import '../../../domain/models/app_update_info.dart';
 import '../../../domain/models/attachment.dart';
 import '../../../domain/models/chat_message.dart';
 import '../../../domain/models/chat_settings.dart';
+import '../../../domain/models/download_source.dart';
 import '../../../domain/models/exposure_policy.dart';
 import '../../../domain/models/model_catalog.dart';
 import '../../../domain/models/peer_pairing.dart';
@@ -2891,6 +2892,7 @@ class ChatViewModel extends ChangeNotifier {
       }
       try {
         await _native.setLanguage(_settings.language);
+        await _native.setDownloadSource(_settings.downloadSource);
         _localFiles = List.unmodifiable(await _native.list());
         _remoteBridge = await _native.bridgeStatus();
         await _native.setAutoUnloadOnExit(_autoUnloadOnExit);
@@ -2987,10 +2989,19 @@ class ChatViewModel extends ChangeNotifier {
     final changedRemoteModel =
         !next.useEmbedded && _settings.model != next.model;
     final languageChanged = _settings.language != next.language;
+    final downloadSourceChanged =
+        _settings.downloadSource != next.downloadSource;
     final deepResearchEnabled = !_settings.deepResearch && next.deepResearch;
     _settings = next;
     if (_nativeAvailable && languageChanged) {
       unawaited(_native.setLanguage(next.language).catchError((Object _) {}));
+    }
+    if (_nativeAvailable && downloadSourceChanged) {
+      unawaited(
+        _native
+            .setDownloadSource(next.downloadSource)
+            .catchError((Object _) {}),
+      );
     }
     if (_nativeAvailable && deepResearchEnabled) {
       unawaited(
@@ -4200,12 +4211,39 @@ class ChatViewModel extends ChangeNotifier {
     }
   }
 
+  bool get prefersChinaMirrors {
+    String? country;
+    try {
+      country = WidgetsBinding.instance.platformDispatcher.locale.countryCode;
+    } catch (_) {
+      country = null;
+    }
+    return DownloadSourceResolver.prefersChinaMirrors(
+      language: _settings.language,
+      countryCode: country,
+      timeZoneName: DateTime.now().timeZoneName,
+    );
+  }
+
+  String get expectedActiveDownloadSourceCode =>
+      DownloadSourceResolver.primarySourceFor(
+        _settings.downloadSource,
+        preferChinaMirrors: prefersChinaMirrors,
+      ).code;
+
+  String resolveDownloadUrlForBrowser(String rawUrl) =>
+      DownloadSourceResolver.resolveBrowserUrl(
+        rawUrl,
+        preference: _settings.downloadSource,
+        preferChinaMirrors: prefersChinaMirrors,
+      );
+
   Future<BundleDownloadResult?> downloadCatalogBundle(
     CatalogModel model, {
     bool companionsOnly = false,
   }) async {
     if (!_nativeAvailable || !model.supportsDirectDownload) {
-      await openUrl(model.downloadUrl);
+      await openUrl(resolveDownloadUrlForBrowser(model.downloadUrl));
       return null;
     }
     if (_isDownloadingBundle || _isImporting) return null;
@@ -4273,6 +4311,7 @@ class ChatViewModel extends ChangeNotifier {
       etaSeconds: null,
       resumedBytes: 0,
       error: null,
+      activeSource: expectedActiveDownloadSourceCode,
     );
     _notify();
     try {
@@ -4280,6 +4319,7 @@ class ChatViewModel extends ChangeNotifier {
         modelId: model.id,
         modelName: model.name,
         files: files,
+        downloadSource: _settings.downloadSource,
       );
       await _native.consumeTerminalDownloadState().catchError((Object _) => null);
       _localFiles = List.unmodifiable(await _native.list());
@@ -4365,6 +4405,7 @@ class ChatViewModel extends ChangeNotifier {
       etaSeconds: null,
       resumedBytes: 0,
       error: null,
+      activeSource: expectedActiveDownloadSourceCode,
     );
     _notify();
     var ok = false;
@@ -4372,6 +4413,7 @@ class ChatViewModel extends ChangeNotifier {
       await _native.downloadBundle(
         modelId: downloadId,
         modelName: companion.label(_settings.language),
+        downloadSource: _settings.downloadSource,
         files: [
           (
             fileName: companion.fileName,
@@ -4449,6 +4491,7 @@ class ChatViewModel extends ChangeNotifier {
       etaSeconds: null,
       resumedBytes: 0,
       error: null,
+      activeSource: expectedActiveDownloadSourceCode,
     );
     _notify();
     var ok = false;
@@ -4456,6 +4499,7 @@ class ChatViewModel extends ChangeNotifier {
       await _native.downloadBundle(
         modelId: downloadId,
         modelName: companion.label(_settings.language),
+        downloadSource: _settings.downloadSource,
         files: [
           (
             fileName: companion.fileName,

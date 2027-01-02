@@ -314,6 +314,7 @@ void main() {
                   etaSeconds: 152,
                   resumedBytes: 512 * 1024 * 1024,
                   error: null,
+                  activeSource: 'hfMirror',
                 ),
               ),
             ),

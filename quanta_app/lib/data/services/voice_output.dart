@@ -16,6 +16,7 @@ typedef VoiceOutputEvent = ({
   String word,
   String transcript,
   bool ducked,
+  String? activeSource,
 });
 
 class NeuralVoicePreset {
@@ -49,6 +50,7 @@ class VoicePackStatus {
     required this.installedMb,
     required this.voiceId,
     required this.voices,
+    this.activeSource,
   });
 
   final bool installed;
@@ -59,6 +61,7 @@ class VoicePackStatus {
   final double installedMb;
   final String voiceId;
   final List<NeuralVoicePreset> voices;
+  final String? activeSource;
 
   static const defaultVoices = <NeuralVoicePreset>[
     NeuralVoicePreset(id: 'F1', name: 'Clara', gender: 'female', style: 'Warm & clear'),
@@ -101,6 +104,7 @@ class VoicePackStatus {
       installedMb: (m['installedMb'] as num?)?.toDouble() ?? 0.0,
       voiceId: (m['voiceId'] as String?) ?? 'F1',
       voices: parsedVoices.isEmpty ? defaultVoices : parsedVoices,
+      activeSource: m['activeSource'] as String?,
     );
   }
 
@@ -110,6 +114,7 @@ class VoicePackStatus {
     double? progress,
     String? status,
     String? voiceId,
+    String? activeSource,
   }) => VoicePackStatus(
         installed: installed ?? this.installed,
         downloading: downloading ?? this.downloading,
@@ -119,6 +124,7 @@ class VoicePackStatus {
         installedMb: installedMb,
         voiceId: voiceId ?? this.voiceId,
         voices: voices,
+        activeSource: activeSource ?? this.activeSource,
       );
 
   NeuralVoicePreset get activePreset => voices.firstWhere(
@@ -170,6 +176,7 @@ class VoiceOutput {
                     (data['text'] as String?) ??
                     '',
                 ducked: data['ducked'] == true,
+                activeSource: data['activeSource'] as String?,
               ));
             },
     );

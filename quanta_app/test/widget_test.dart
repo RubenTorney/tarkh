@@ -14,6 +14,7 @@ import 'package:quanta_app/data/services/prefs_store.dart';
 import 'package:quanta_app/domain/models/app_language.dart';
 import 'package:quanta_app/domain/models/attachment.dart';
 import 'package:quanta_app/domain/models/chat_settings.dart';
+import 'package:quanta_app/domain/models/download_source.dart';
 import 'package:quanta_app/domain/models/exposure_policy.dart';
 import 'package:quanta_app/domain/models/peer_pairing.dart';
 import 'package:quanta_app/main.dart';
@@ -1380,6 +1381,7 @@ class _CompanionGuardFakeNativeEngine extends _DownloadableVisionFakeNativeEngin
     required String modelId,
     String modelName = '',
     required List<({String fileName, String url, int expectedBytes})> files,
+    DownloadSource downloadSource = DownloadSource.auto,
   }) async {
     onDownloadFiles([for (final f in files) f.fileName]);
     return (
@@ -1425,6 +1427,7 @@ class _DownloadableVisionFakeNativeEngine extends _Qwen4VisionFakeNativeEngine {
     required String modelId,
     String modelName = '',
     required List<({String fileName, String url, int expectedBytes})> files,
+    DownloadSource downloadSource = DownloadSource.auto,
   }) async {
     onDownloadVision();
     return (

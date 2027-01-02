@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'app_language.dart';
+import 'download_source.dart';
 
 enum ReasoningProtocol { automatic, standard, openAi, llamaCpp }
 
@@ -107,6 +108,7 @@ class ChatSettings {
     this.expertMode = false,
     this.themeMode = ThemeMode.system,
     this.language = AppLanguage.en,
+    this.downloadSource = DownloadSource.auto,
   });
 
   final bool useEmbedded;
@@ -157,6 +159,7 @@ class ChatSettings {
   final bool expertMode;
   final ThemeMode themeMode;
   final AppLanguage language;
+  final DownloadSource downloadSource;
 
   ChatSettings copyWith({
     bool? useEmbedded,
@@ -199,6 +202,7 @@ class ChatSettings {
     bool? expertMode,
     ThemeMode? themeMode,
     AppLanguage? language,
+    DownloadSource? downloadSource,
   }) {
     return ChatSettings(
       useEmbedded: useEmbedded ?? this.useEmbedded,
@@ -241,6 +245,7 @@ class ChatSettings {
       expertMode: expertMode ?? this.expertMode,
       themeMode: themeMode ?? this.themeMode,
       language: language ?? this.language,
+      downloadSource: downloadSource ?? this.downloadSource,
     );
   }
 }

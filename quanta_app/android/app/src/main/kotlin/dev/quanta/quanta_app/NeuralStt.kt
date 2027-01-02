@@ -15,8 +15,6 @@ import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -131,6 +129,7 @@ internal class NeuralStt(private val context: Context) {
     @Volatile private var keepWarm = false
     @Volatile private var lastProgressPct = 0.0
     @Volatile private var lastProgressStatus = "idle"
+    @Volatile private var lastActiveSource: String? = null
     @Volatile private var lastEncoderMs = 0L
 
     private var env: OrtEnvironment? = null
@@ -199,6 +198,7 @@ internal class NeuralStt(private val context: Context) {
         "downloading" to downloading.get(),
         "progress" to if (isInstalled()) 1.0 else lastProgressPct,
         "status" to if (isInstalled()) "installed" else lastProgressStatus,
+        "activeSource" to lastActiveSource,
         "sizeMb" to selectedTier.sizeMb,
         "installedBytes" to installedBytes(),
         "languages" to TARKH_16_LANGS,
@@ -803,27 +803,36 @@ internal class NeuralStt(private val context: Context) {
         cancelDownloadFlag.set(true)
     }
 
-    fun downloadPackAsync(onProgress: (progress: Double, status: String, installed: Boolean) -> Unit) {
+    fun downloadPackAsync(
+        onProgress: (progress: Double, status: String, installed: Boolean, activeSource: String?) -> Unit,
+    ) {
         if (isInstalled()) {
             lastProgressPct = 1.0
             lastProgressStatus = "installed"
-            onProgress(1.0, "installed", true)
+            onProgress(1.0, "installed", true, lastActiveSource)
             return
         }
         if (!downloading.compareAndSet(false, true)) {
-            onProgress(lastProgressPct, "downloading", false)
+            onProgress(lastProgressPct, "downloading", false, lastActiveSource)
             return
         }
         cancelDownloadFlag.set(false)
+        val sourcePref = DownloadSourceStore.get(context)
+        val preferChina = DownloadSourceResolver.prefersChinaMirrors(
+            languageCode = DownloadSourceStore.getLanguageCode(context),
+        )
+        lastActiveSource = DownloadSourceResolver.priorityOrder(sourcePref, preferChina).first().code
         lastProgressPct = 0.0
         lastProgressStatus = "downloading"
-        onProgress(0.0, "downloading", false)
+        onProgress(0.0, "downloading", false, lastActiveSource)
 
         ioExec.execute {
             val tier = selectedTier
             val targetDir = File(sttBaseDir, tier.dirName)
             val files = packFilesFor(tier)
             val totalApprox = tier.totalApproxBytes.toDouble().coerceAtLeast(1.0)
+            var preferredSessionSource: DownloadSource? = null
+            val deadRepoSources = mutableSetOf<Pair<DownloadSource, String>>()
             try {
                 targetDir.mkdirs()
                 // Reclaim legacy 4-language FastConformer folder & stale int8 encoder if present
@@ -853,7 +862,25 @@ internal class NeuralStt(private val context: Context) {
                     }
                     val part = File(targetDir, "${pf.fileName}.part")
                     val url = "https://huggingface.co/${tier.repoId}/resolve/main/${pf.remoteRel}"
-                    val conn = openRedirectedConnection(url)
+                    val opened = DownloadSourceResolver.openWithFailover(
+                        rawUrl = url,
+                        preference = sourcePref,
+                        preferChinaMirrors = preferChina,
+                        preferredSource = preferredSessionSource,
+                        deadRepoSources = deadRepoSources,
+                        cancelled = cancelDownloadFlag,
+                        userAgent = "Tarkh/2.5",
+                        readTimeoutMs = 45_000,
+                        onTryingSource = { cand ->
+                            lastActiveSource = cand.sourceCode
+                            onProgress(lastProgressPct, "downloading", false, cand.sourceCode)
+                        },
+                    )
+                    if (!opened.candidate.isDirect) {
+                        preferredSessionSource = opened.candidate.source
+                    }
+                    lastActiveSource = opened.candidate.sourceCode
+                    val conn = opened.connection
                     try {
                         BufferedInputStream(conn.inputStream, 65536).use { input ->
                             FileOutputStream(part).use { fos ->
@@ -866,7 +893,7 @@ internal class NeuralStt(private val context: Context) {
                                     val pct = (doneBytes.toDouble() / totalApprox).coerceIn(0.01, 0.98)
                                     if (pct - lastProgressPct >= 0.015 || lastProgressPct == 0.0) {
                                         lastProgressPct = pct
-                                        onProgress(pct, "downloading", false)
+                                        onProgress(pct, "downloading", false, lastActiveSource)
                                     }
                                 }
                             }
@@ -885,8 +912,8 @@ internal class NeuralStt(private val context: Context) {
                 lastProgressPct = 1.0
                 lastProgressStatus = "installed"
                 downloading.set(false)
-                Log.i(TAG, "Whisper NeuralStt pack installed: ${tier.displayName} (${installedBytes() / 1048576} MiB)")
-                onProgress(1.0, "installed", true)
+                Log.i(TAG, "Whisper NeuralStt pack installed: ${tier.displayName} (${installedBytes() / 1048576} MiB) via $lastActiveSource")
+                onProgress(1.0, "installed", true, lastActiveSource)
             } catch (e: Exception) {
                 // Keep completed files for resume, remove incomplete .part files
                 targetDir.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() }
@@ -895,7 +922,7 @@ internal class NeuralStt(private val context: Context) {
                 lastProgressPct = 0.0
                 downloading.set(false)
                 Log.w(TAG, "Whisper NeuralStt download ${if (cancelled) "cancelled" else "failed"}: ${e.message}")
-                onProgress(0.0, lastProgressStatus, false)
+                onProgress(0.0, lastProgressStatus, false, lastActiveSource)
             }
         }
     }
@@ -917,32 +944,6 @@ internal class NeuralStt(private val context: Context) {
             }
             ok
         }
-    }
-
-    private fun openRedirectedConnection(startUrl: String): HttpURLConnection {
-        var current = startUrl
-        for (hop in 0 until 8) {
-            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 20_000
-                readTimeout = 45_000
-                instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "Tarkh/2.5")
-            }
-            val code = conn.responseCode
-            if (code in 301..308) {
-                val loc = conn.getHeaderField("Location")
-                conn.disconnect()
-                if (loc.isNullOrBlank()) throw IllegalStateException("Redirect without Location")
-                current = URL(URL(current), loc).toString()
-                continue
-            }
-            if (code !in 200..299) {
-                conn.disconnect()
-                throw IllegalStateException("HTTP $code")
-            }
-            return conn
-        }
-        throw IllegalStateException("Too many redirects")
     }
 
     companion object {

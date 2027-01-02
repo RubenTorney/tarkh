@@ -129,7 +129,7 @@ internal class VoiceInput(
                     result.success(neuralStt.getPackStatus())
                 }
                 "downloadNeuralStt" -> {
-                    neuralStt.downloadPackAsync { progress, status, installed ->
+                    neuralStt.downloadPackAsync { progress, status, installed, activeSource ->
                         mainHandler.post {
                             channel.invokeMethod(
                                 "sttPackProgress",
@@ -137,6 +137,7 @@ internal class VoiceInput(
                                     "progress" to progress,
                                     "status" to status,
                                     "installed" to installed,
+                                    "activeSource" to activeSource,
                                 ),
                             )
                         }
