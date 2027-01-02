@@ -192,16 +192,19 @@ internal class VoiceOutput(
                         result.success(true)
                     } else {
                         downloadExec.execute {
-                            supertonic.downloadPack { pct, dlMb, totalMb, status ->
+                            supertonic.downloadPack { pct, dlMb, totalMb, status, activeSource ->
                                 emitEvent(
                                     "packProgress",
-                                    mapOf(
-                                        "progress" to pct,
-                                        "downloadedMb" to ((dlMb * 10).toInt() / 10.0),
-                                        "totalMb" to ((totalMb * 10).toInt() / 10.0),
-                                        "status" to status,
-                                        "installed" to (status == "ready"),
-                                    ),
+                                    buildMap<String, Any> {
+                                        put("progress", pct)
+                                        put("downloadedMb", ((dlMb * 10).toInt() / 10.0))
+                                        put("totalMb", ((totalMb * 10).toInt() / 10.0))
+                                        put("status", status)
+                                        put("installed", (status == "ready"))
+                                        if (!activeSource.isNullOrBlank()) {
+                                            put("activeSource", activeSource)
+                                        }
+                                    },
                                 )
                             }
                         }

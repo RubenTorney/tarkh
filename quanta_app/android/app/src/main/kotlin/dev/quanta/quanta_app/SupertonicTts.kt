@@ -13,8 +13,6 @@ import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -62,6 +60,7 @@ internal class SupertonicTts(private val context: Context) {
     @Volatile private var keepWarm: Boolean = false
     @Volatile private var lastProgressPct: Double = 0.0
     @Volatile private var lastProgressMsg: String = ""
+    @Volatile private var lastActiveSource: String? = null
 
     private var env: OrtEnvironment? = null
     private var encoderSession: OrtSession? = null
@@ -200,11 +199,12 @@ internal class SupertonicTts(private val context: Context) {
         return total / (1024.0 * 1024.0)
     }
 
-    fun statusMap(activeVoiceId: String): Map<String, Any> = mapOf(
+    fun statusMap(activeVoiceId: String): Map<String, Any?> = mapOf(
         "installed" to isInstalled(),
         "downloading" to downloading.get(),
         "progress" to lastProgressPct,
         "status" to lastProgressMsg,
+        "activeSource" to lastActiveSource,
         "sizeMb" to 138,
         "installedMb" to ((installedSizeMb() * 10).toInt() / 10.0),
         "voiceId" to activeVoiceId,
@@ -232,18 +232,27 @@ internal class SupertonicTts(private val context: Context) {
         lastProgressMsg = ""
     }
 
-    fun downloadPack(onProgress: (percent: Double, downloadedMb: Double, totalMb: Double, status: String) -> Unit): Boolean {
+    fun downloadPack(
+        onProgress: (percent: Double, downloadedMb: Double, totalMb: Double, status: String, activeSource: String?) -> Unit,
+    ): Boolean {
         val totalMb = TOTAL_PACK_BYTES / (1024.0 * 1024.0)
         if (isInstalled()) {
             lastProgressPct = 1.0
             lastProgressMsg = "ready"
-            onProgress(1.0, totalMb, totalMb, "ready")
+            onProgress(1.0, totalMb, totalMb, "ready", lastActiveSource)
             return true
         }
         if (!downloading.compareAndSet(false, true)) {
             return false
         }
         cancelDownloadFlag.set(false)
+        val sourcePref = DownloadSourceStore.get(context)
+        val preferChina = DownloadSourceResolver.prefersChinaMirrors(
+            languageCode = DownloadSourceStore.getLanguageCode(context),
+        )
+        var preferredSessionSource: DownloadSource? = null
+        val deadRepoSources = mutableSetOf<Pair<DownloadSource, String>>()
+        lastActiveSource = DownloadSourceResolver.priorityOrder(sourcePref, preferChina).first().code
         try {
             rootDir.mkdirs()
             var doneBytes = 0L
@@ -256,7 +265,7 @@ internal class SupertonicTts(private val context: Context) {
             for (pf in PACK_FILES) {
                 if (cancelDownloadFlag.get()) {
                     lastProgressMsg = "cancelled"
-                    onProgress(lastProgressPct, doneBytes / (1024.0 * 1024.0), totalMb, "cancelled")
+                    onProgress(lastProgressPct, doneBytes / (1024.0 * 1024.0), totalMb, "cancelled", lastActiveSource)
                     return false
                 }
                 val target = File(rootDir, pf.relPath)
@@ -265,17 +274,32 @@ internal class SupertonicTts(private val context: Context) {
                     continue
                 }
                 val part = File(target.parentFile, "${target.name}.part")
-                val conn = (URL(pf.url).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    connectTimeout = 20_000
-                    readTimeout = 30_000
-                    setRequestProperty("User-Agent", "Tarkh-Android/2.5")
+                val opened = DownloadSourceResolver.openWithFailover(
+                    rawUrl = pf.url,
+                    preference = sourcePref,
+                    preferChinaMirrors = preferChina,
+                    preferredSource = preferredSessionSource,
+                    deadRepoSources = deadRepoSources,
+                    cancelled = cancelDownloadFlag,
+                    userAgent = "Tarkh-Android/2.5",
+                    onTryingSource = { cand ->
+                        lastActiveSource = cand.sourceCode
+                        lastProgressMsg = "downloading"
+                        onProgress(
+                            lastProgressPct.coerceIn(0.01, 0.99),
+                            doneBytes / (1024.0 * 1024.0),
+                            totalMb,
+                            "downloading",
+                            cand.sourceCode,
+                        )
+                    },
+                )
+                if (!opened.candidate.isDirect) {
+                    preferredSessionSource = opened.candidate.source
                 }
+                lastActiveSource = opened.candidate.sourceCode
+                val conn = opened.connection
                 try {
-                    val code = conn.responseCode
-                    if (code !in 200..299) {
-                        throw IllegalStateException("HTTP $code downloading ${pf.relPath}")
-                    }
                     val buf = ByteArray(64 * 1024)
                     var lastEmitMs = 0L
                     BufferedInputStream(conn.inputStream, 64 * 1024).use { input ->
@@ -284,7 +308,7 @@ internal class SupertonicTts(private val context: Context) {
                                 if (cancelDownloadFlag.get()) {
                                     part.delete()
                                     lastProgressMsg = "cancelled"
-                                    onProgress(lastProgressPct, doneBytes / (1024.0 * 1024.0), totalMb, "cancelled")
+                                    onProgress(lastProgressPct, doneBytes / (1024.0 * 1024.0), totalMb, "cancelled", lastActiveSource)
                                     return false
                                 }
                                 val read = input.read(buf)
@@ -297,7 +321,7 @@ internal class SupertonicTts(private val context: Context) {
                                     val pct = (doneBytes.toDouble() / TOTAL_PACK_BYTES.toDouble()).coerceIn(0.0, 0.99)
                                     lastProgressPct = pct
                                     lastProgressMsg = "downloading"
-                                    onProgress(pct, doneBytes / (1024.0 * 1024.0), totalMb, "downloading")
+                                    onProgress(pct, doneBytes / (1024.0 * 1024.0), totalMb, "downloading", lastActiveSource)
                                 }
                             }
                         }
@@ -314,12 +338,16 @@ internal class SupertonicTts(private val context: Context) {
             val ok = isInstalled()
             lastProgressPct = if (ok) 1.0 else 0.0
             lastProgressMsg = if (ok) "ready" else "error"
-            onProgress(lastProgressPct, TOTAL_PACK_BYTES / (1024.0 * 1024.0), totalMb, lastProgressMsg)
+            onProgress(lastProgressPct, TOTAL_PACK_BYTES / (1024.0 * 1024.0), totalMb, lastProgressMsg, lastActiveSource)
             return ok
+        } catch (e: InterruptedException) {
+            lastProgressMsg = "cancelled"
+            onProgress(lastProgressPct, 0.0, totalMb, "cancelled", lastActiveSource)
+            return false
         } catch (e: Exception) {
             Log.e(TAG, "Voice pack download failed: ${e.message}")
             lastProgressMsg = "error"
-            onProgress(lastProgressPct, 0.0, TOTAL_PACK_BYTES / (1024.0 * 1024.0), "error")
+            onProgress(lastProgressPct, 0.0, TOTAL_PACK_BYTES / (1024.0 * 1024.0), "error", lastActiveSource)
             return false
         } finally {
             downloading.set(false)

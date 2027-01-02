@@ -3,6 +3,7 @@ import 'package:quanta_app/data/services/llama_client.dart';
 import 'package:quanta_app/data/services/native_engine.dart';
 import 'package:quanta_app/data/services/prefs_store.dart';
 import 'package:quanta_app/domain/models/chat_settings.dart';
+import 'package:quanta_app/domain/models/download_source.dart';
 import 'package:quanta_app/domain/models/exposure_policy.dart';
 import 'package:quanta_app/ui/features/chat/chat_view_model.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -98,6 +99,7 @@ class _StubNativeEngine extends NativeEngine {
     required String modelId,
     String modelName = '',
     required List<({String fileName, String url, int expectedBytes})> files,
+    DownloadSource downloadSource = DownloadSource.auto,
   }) async {
     downloadBundleCalls++;
     return (ok: true, downloadedCount: files.length, totalBytes: 84000);

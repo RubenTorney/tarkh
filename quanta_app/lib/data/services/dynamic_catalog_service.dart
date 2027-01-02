@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../domain/models/download_source.dart';
 import '../../domain/models/model_catalog.dart';
 import 'ed25519_verify.dart';
 
@@ -33,6 +34,7 @@ class DynamicCatalogResult {
     this.skippedIncompatibleCount = 0,
     this.skippedDeprecatedCount = 0,
     this.errorReason,
+    this.activeDownloadSource,
   });
 
   final List<CatalogModel> models;
@@ -41,6 +43,7 @@ class DynamicCatalogResult {
   final int skippedIncompatibleCount;
   final int skippedDeprecatedCount;
   final String? errorReason;
+  final String? activeDownloadSource;
 }
 
 /// Zero-backend Ed25519-signed dynamic model catalog client.
@@ -137,6 +140,7 @@ class DynamicCatalogService {
     required Uint8List rawJsonBytes,
     required String signatureHex,
     required DynamicCatalogSource source,
+    String? activeDownloadSource,
   }) {
     // Layer 1: Ed25519 signature over exact raw UTF-8 bytes BEFORE JSON decode!
     final sigOk = Ed25519Verifier.verifyHex(
@@ -208,6 +212,7 @@ class DynamicCatalogService {
       updatedAt: decoded['updatedAt'] as String?,
       skippedIncompatibleCount: skippedIncompatible,
       skippedDeprecatedCount: skippedDeprecated,
+      activeDownloadSource: activeDownloadSource,
     );
   }
 
@@ -219,11 +224,15 @@ class DynamicCatalogService {
     return !remoteDt.isBefore(bakedDt);
   }
 
-  /// Loads cached verified catalog if fresh, otherwise fetches from primary GitHub
-  /// raw URL with HF mirror fallback, updating [ModelCatalog] when verified.
+  /// Loads cached verified catalog if fresh, otherwise fetches across ordered
+  /// endpoints (GitHub raw + resolved HF / hf-mirror / ModelScope mirrors)
+  /// respecting [downloadSource] with automatic failover, updating
+  /// [ModelCatalog] once Ed25519 verification passes.
   Future<DynamicCatalogResult> fetchCatalog({
     bool forceRefresh = false,
     bool applyToGlobalCatalog = true,
+    DownloadSource downloadSource = DownloadSource.auto,
+    bool preferChinaMirrors = false,
   }) async {
     SharedPreferences? prefs;
     try {
@@ -262,41 +271,79 @@ class DynamicCatalogService {
       return cachedResult;
     }
 
+    final mirrorJsonCandidates = DownloadSourceResolver.resolveCandidates(
+      mirrorJsonUrl,
+      preference: downloadSource,
+      preferChinaMirrors: preferChinaMirrors,
+    );
+    final mirrorSigCandidates = DownloadSourceResolver.resolveCandidates(
+      mirrorSigUrl,
+      preference: downloadSource,
+      preferChinaMirrors: preferChinaMirrors,
+    );
+    final mirrorEndpoints = <({
+      String jsonUrl,
+      String sigUrl,
+      DynamicCatalogSource source,
+      String activeSource,
+      bool useEtag,
+    })>[
+      for (var i = 0;
+          i < mirrorJsonCandidates.length && i < mirrorSigCandidates.length;
+          i++)
+        (
+          jsonUrl: mirrorJsonCandidates[i].url,
+          sigUrl: mirrorSigCandidates[i].url,
+          source: DynamicCatalogSource.networkMirror,
+          activeSource: mirrorJsonCandidates[i].sourceCode,
+          useEtag: false,
+        ),
+    ];
+    final githubPrimary = (
+      jsonUrl: primaryJsonUrl,
+      sigUrl: primarySigUrl,
+      source: DynamicCatalogSource.networkPrimary,
+      activeSource: 'github',
+      useEtag: true,
+    );
+
+    final preferMirrorFirst =
+        downloadSource == DownloadSource.hfMirror ||
+        downloadSource == DownloadSource.modelscope ||
+        (downloadSource == DownloadSource.auto && preferChinaMirrors);
+
+    final endpoints = preferMirrorFirst
+        ? [...mirrorEndpoints, githubPrimary]
+        : [githubPrimary, ...mirrorEndpoints];
+
     final ownClient = httpClient == null;
     final client = httpClient ?? http.Client();
     try {
-      final primary = await _tryFetchEndpoint(
-        client: client,
-        jsonUrl: primaryJsonUrl,
-        sigUrl: primarySigUrl,
-        source: DynamicCatalogSource.networkPrimary,
-        etag: (forceRefresh || cachedResult == null) ? null : cachedEtag,
-        cachedResult: cachedResult,
-        prefs: prefs,
-        nowMs: nowMs,
-      );
-      if (primary != null && _isRemoteNewerOrEqualThanBaked(primary.updatedAt)) {
-        if (applyToGlobalCatalog) {
-          ModelCatalog.setDynamicModels(primary.models);
+      for (var i = 0; i < endpoints.length; i++) {
+        final ep = endpoints[i];
+        final hasMore = i < endpoints.length - 1;
+        final fetched = await _tryFetchEndpoint(
+          client: client,
+          jsonUrl: ep.jsonUrl,
+          sigUrl: ep.sigUrl,
+          source: ep.source,
+          activeDownloadSource: ep.activeSource,
+          etag: (ep.useEtag && !forceRefresh && cachedResult != null)
+              ? cachedEtag
+              : null,
+          cachedResult: cachedResult,
+          prefs: prefs,
+          nowMs: nowMs,
+          timeout: hasMore
+              ? const Duration(seconds: 6)
+              : const Duration(seconds: 10),
+        );
+        if (fetched != null && _isRemoteNewerOrEqualThanBaked(fetched.updatedAt)) {
+          if (applyToGlobalCatalog) {
+            ModelCatalog.setDynamicModels(fetched.models);
+          }
+          return fetched;
         }
-        return primary;
-      }
-
-      final mirror = await _tryFetchEndpoint(
-        client: client,
-        jsonUrl: mirrorJsonUrl,
-        sigUrl: mirrorSigUrl,
-        source: DynamicCatalogSource.networkMirror,
-        etag: null,
-        cachedResult: cachedResult,
-        prefs: prefs,
-        nowMs: nowMs,
-      );
-      if (mirror != null && _isRemoteNewerOrEqualThanBaked(mirror.updatedAt)) {
-        if (applyToGlobalCatalog) {
-          ModelCatalog.setDynamicModels(mirror.models);
-        }
-        return mirror;
       }
     } finally {
       if (ownClient) client.close();
@@ -325,10 +372,12 @@ class DynamicCatalogService {
     required String jsonUrl,
     required String sigUrl,
     required DynamicCatalogSource source,
+    required String activeDownloadSource,
     required String? etag,
     required DynamicCatalogResult? cachedResult,
     required SharedPreferences? prefs,
     required int nowMs,
+    Duration timeout = const Duration(seconds: 10),
   }) async {
     try {
       final headers = <String, String>{
@@ -337,7 +386,7 @@ class DynamicCatalogService {
       };
       final jsonResp = await client
           .get(Uri.parse(jsonUrl), headers: headers)
-          .timeout(const Duration(seconds: 10));
+          .timeout(timeout);
 
       if (jsonResp.statusCode == 304 && cachedResult != null) {
         await prefs?.setInt(_prefTsKey, nowMs);
@@ -347,9 +396,7 @@ class DynamicCatalogService {
         return null;
       }
 
-      final sigResp = await client
-          .get(Uri.parse(sigUrl))
-          .timeout(const Duration(seconds: 10));
+      final sigResp = await client.get(Uri.parse(sigUrl)).timeout(timeout);
       if (sigResp.statusCode != 200 || sigResp.body.trim().isEmpty) {
         return null;
       }
@@ -359,6 +406,7 @@ class DynamicCatalogService {
         rawJsonBytes: jsonResp.bodyBytes,
         signatureHex: sigHex,
         source: source,
+        activeDownloadSource: activeDownloadSource,
       );
       if (verified == null) return null;
 

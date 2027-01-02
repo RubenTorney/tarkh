@@ -109,6 +109,7 @@ class ModelDownloadService : Service() {
                     indeterminate = true,
                     speedBps = null,
                     etaSeconds = null,
+                    activeSource = null,
                 )
                 runCatching {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -152,6 +153,8 @@ class ModelDownloadService : Service() {
                 runCatching { StatFs(dir.apply { mkdirs() }.path).availableBytes }.getOrDefault(0L)
             },
             isVpnActive = ::isVpnTransportActive,
+            downloadSource = job.downloadSource,
+            preferChinaMirrors = job.preferChinaMirrors,
         )
         activeDownloader.set(downloader)
         var lastNotifUpdateMs = 0L
@@ -165,6 +168,7 @@ class ModelDownloadService : Service() {
                 preservePartOnCancel = timedOutFlag,
             ) { event ->
                 activeFileName = event.fileName
+                activeSource = event.activeSource
                 activeBytes.set(event.fileBytes)
                 activeTotal.set(event.fileTotal)
                 lastProgress.set(if (event.active) event else null)
@@ -184,6 +188,7 @@ class ModelDownloadService : Service() {
                             indeterminate = event.fileTotal <= 0L && event.overallFraction <= 0.0,
                             speedBps = event.bytesPerSecond,
                             etaSeconds = event.etaSeconds,
+                            activeSource = event.activeSource,
                         ),
                     )
                 }
@@ -197,6 +202,7 @@ class ModelDownloadService : Service() {
                     modelId = job.modelId,
                     modelName = job.modelName,
                     totalBytes = outcome.totalBytes,
+                    activeSource = outcome.activeSource ?: activeSource,
                 ),
             )
             job.onSuccess(outcome)
@@ -228,6 +234,7 @@ class ModelDownloadService : Service() {
                     modelId = job.modelId,
                     modelName = job.modelName,
                     error = if (wasCancelled) null else friendly.message,
+                    activeSource = activeSource,
                 ),
             )
             dispatchProgress(
@@ -242,6 +249,7 @@ class ModelDownloadService : Service() {
                     fileTotal = activeTotal.get(),
                     overallFraction = 0.0,
                     error = if (wasCancelled) null else friendly.message,
+                    activeSource = activeSource,
                     status = terminalStatus,
                 ),
             )
@@ -324,6 +332,7 @@ class ModelDownloadService : Service() {
         indeterminate: Boolean,
         speedBps: Double?,
         etaSeconds: Int?,
+        activeSource: String? = null,
     ): Notification {
         val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
             (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
@@ -337,6 +346,7 @@ class ModelDownloadService : Service() {
         }
         val cancelPending = PendingIntent.getService(this, 1, cancelIntent, pendingFlags)
 
+        val sourceLabel = DownloadSource.displayNameForCode(activeSource)
         val details = buildList {
             add("$percent%")
             if (speedBps != null && speedBps > 0.0) {
@@ -344,6 +354,9 @@ class ModelDownloadService : Service() {
             }
             if (etaSeconds != null && etaSeconds >= 0) {
                 add(formatEta(etaSeconds))
+            }
+            if (sourceLabel.isNotEmpty()) {
+                add(sourceLabel)
             }
         }.joinToString(" · ")
 
@@ -398,6 +411,8 @@ class ModelDownloadService : Service() {
         val modelName: String,
         val languageCode: String,
         val items: List<DownloadFileSpec>,
+        val downloadSource: DownloadSource = DownloadSource.AUTO,
+        val preferChinaMirrors: Boolean = false,
         val onSuccess: (BundleDownloadOutcome) -> Unit,
         val onFailure: (code: String, message: String) -> Unit,
     )
@@ -414,6 +429,7 @@ class ModelDownloadService : Service() {
         val modelName: String,
         val error: String? = null,
         val totalBytes: Long = 0L,
+        val activeSource: String? = null,
         val timestampMs: Long = System.currentTimeMillis(),
     ) {
         fun toMap(): Map<String, Any?> = mapOf(
@@ -422,6 +438,7 @@ class ModelDownloadService : Service() {
             "modelName" to modelName,
             "error" to error,
             "totalBytes" to totalBytes,
+            "activeSource" to activeSource,
             "timestampMs" to timestampMs,
         )
 
@@ -431,6 +448,7 @@ class ModelDownloadService : Service() {
             .put("modelName", modelName)
             .put("error", error ?: "")
             .put("totalBytes", totalBytes)
+            .put("activeSource", activeSource ?: "")
             .put("timestampMs", timestampMs)
             .toString()
 
@@ -448,6 +466,7 @@ class ModelDownloadService : Service() {
                         modelName = obj.optString("modelName", ""),
                         error = obj.optString("error", "").trim().takeIf { it.isNotEmpty() },
                         totalBytes = obj.optLong("totalBytes", 0L),
+                        activeSource = obj.optString("activeSource", "").trim().takeIf { it.isNotEmpty() },
                         timestampMs = obj.optLong("timestampMs", 0L),
                     )
                 }.getOrNull()
@@ -475,12 +494,14 @@ class ModelDownloadService : Service() {
         private val lastProgress = AtomicReference<DownloadProgressEvent?>(null)
         private val terminalState = AtomicReference<TerminalDownloadState?>(null)
         @Volatile private var activeFileName: String = ""
+        @Volatile private var activeSource: String? = null
         private val activeBytes = AtomicLong(0L)
         private val activeTotal = AtomicLong(0L)
         @Volatile private var activeError: String? = null
 
         fun isActive(): Boolean = active.get()
         fun currentFileName(): String = activeFileName
+        fun currentActiveSource(): String? = activeSource
         fun currentBytes(): Long = activeBytes.get()
         fun currentTotal(): Long = activeTotal.get()
         fun lastError(): String? = activeError
@@ -551,6 +572,8 @@ class ModelDownloadService : Service() {
             modelName: String,
             languageCode: String,
             items: List<DownloadFileSpec>,
+            downloadSource: DownloadSource = DownloadSourceStore.get(context),
+            preferChinaMirrors: Boolean = DownloadSourceResolver.prefersChinaMirrors(languageCode),
             onSuccess: (BundleDownloadOutcome) -> Unit,
             onFailure: (code: String, message: String) -> Unit,
         ): StartResult {
@@ -570,6 +593,7 @@ class ModelDownloadService : Service() {
             timedOutFlag.set(false)
             clearTerminalState(context)
             activeFileName = items.firstOrNull()?.safeName.orEmpty()
+            activeSource = DownloadSourceResolver.priorityOrder(downloadSource, preferChinaMirrors).first().code
             activeBytes.set(0L)
             activeTotal.set(0L)
             activeError = null
@@ -581,6 +605,8 @@ class ModelDownloadService : Service() {
                     modelName = resolvedName,
                     languageCode = languageCode,
                     items = items,
+                    downloadSource = downloadSource,
+                    preferChinaMirrors = preferChinaMirrors,
                     onSuccess = onSuccess,
                     onFailure = onFailure,
                 ),
