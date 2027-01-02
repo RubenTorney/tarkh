@@ -599,7 +599,7 @@ internal class LiveCameraStream(
 
     companion object {
         private const val TAG = "LiveCameraStream"
-        const val PERMISSION_REQUEST = 9411
+        const val PERMISSION_REQUEST = AndroidRequestCodes.CAMERA_PERM_REQUEST
     }
 }
 

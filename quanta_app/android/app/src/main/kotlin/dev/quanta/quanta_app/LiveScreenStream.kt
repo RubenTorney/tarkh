@@ -314,7 +314,7 @@ internal class LiveScreenStream(
     }
 
     companion object {
-        const val SCREEN_CAPTURE_REQUEST = 5301
-        const val OVERLAY_PERM_REQUEST = 5302
+        const val SCREEN_CAPTURE_REQUEST = AndroidRequestCodes.SCREEN_CAPTURE_REQUEST
+        const val OVERLAY_PERM_REQUEST = AndroidRequestCodes.OVERLAY_PERM_REQUEST
     }
 }

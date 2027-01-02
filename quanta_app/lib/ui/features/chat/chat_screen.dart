@@ -301,6 +301,14 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
     );
   }
 
+  bool _isSpeechPermissionError(String message) {
+    final lower = message.toLowerCase();
+    return lower.contains('microphone') ||
+        lower.contains('micro') ||
+        lower.contains('appops') ||
+        lower.contains('code 9');
+  }
+
   void _onSpeechUpdate(SpeechUpdate update) {
     if (!mounted || update.id != _speechId) return;
     if (update.text case final words? when words.isNotEmpty) {
@@ -315,7 +323,20 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
         _speechId = null;
         _speechStopping = false;
       });
-      if (update.error case final error?) _showSnack(error, isError: true);
+      if (update.error case final error?) {
+        final showSettings =
+            NativeEngine.isMobile && _isSpeechPermissionError(error);
+        _showSnack(
+          error,
+          isError: true,
+          actionLabel:
+              showSettings ? context.tr('Settings', 'Réglages') : null,
+          onAction: showSettings
+              ? () => unawaited(_speech.openAppSettings())
+              : null,
+          duration: showSettings ? const Duration(seconds: 6) : null,
+        );
+      }
     }
   }
 
@@ -359,13 +380,24 @@ class _ChatScreenState extends State<ChatScreen> with TickerProviderStateMixin {
           _speechStopping = false;
         });
         final message = error is PlatformException ? error.message : null;
+        final isPermError =
+            error is PlatformException && error.code == 'permission';
+        final resolvedMessage = message ??
+            context.tr(
+              'Dictation is unavailable.',
+              'La dictée est indisponible.',
+            );
+        final showSettings = NativeEngine.isMobile &&
+            (isPermError || _isSpeechPermissionError(resolvedMessage));
         _showSnack(
-          message ??
-              context.tr(
-                'Dictation is unavailable.',
-                'La dictée est indisponible.',
-              ),
+          resolvedMessage,
           isError: true,
+          actionLabel:
+              showSettings ? context.tr('Settings', 'Réglages') : null,
+          onAction: showSettings
+              ? () => unawaited(_speech.openAppSettings())
+              : null,
+          duration: showSettings ? const Duration(seconds: 6) : null,
         );
       }
     }
