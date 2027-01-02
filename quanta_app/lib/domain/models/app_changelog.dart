@@ -101,8 +101,27 @@ class ReleasePatchEntry {
   }
 }
 
-/// Curated offline-first release history covering Tarkh `v2.5.4` down to `v1.0.0`.
+/// Curated offline-first release history covering Tarkh `v2.5.5` down to `v1.0.0`.
 const List<ReleasePatchEntry> kBundledTarkhChangelog = <ReleasePatchEntry>[
+  ReleasePatchEntry(
+    version: 'v2.5.5',
+    date: '2027-01-02',
+    title:
+        'Manual Download Source Selector (Auto / Hugging Face / hf-mirror / ModelScope) (#76)',
+    titleFr:
+        'Sélecteur manuel de source de téléchargement (Auto / Hugging Face / hf-mirror / ModelScope) (#76)',
+    highlights: <String>[
+      'Manual Download Source Selector (Issue #76): choose Auto, Hugging Face, hf-mirror, or ModelScope directly in Settings, Model Library, Onboarding, or download retry sheets across all 16 languages.',
+      'Native Android Mirror Resolver & Failover: routes model weights, dynamic catalog sync, Whisper/Sherpa STT, Supertonic TTS, and Vision/Voice assets through the chosen source with ordered fallback, resumable HTTP Range downloads, and strict SHA-256 verification.',
+      'Regression Protection: 13 Flutter widget/unit tests and 16 Android Kotlin tests covering source persistence, URL rewriting, mirror failover, and RTL UI layout.',
+    ],
+    highlightsFr: <String>[
+      'Sélecteur manuel de source de téléchargement (Issue #76) : choisissez Auto, Hugging Face, hf-mirror ou ModelScope directement depuis les Réglages, la Bibliothèque de modèles, l\'Onboarding ou les fenêtres de relance dans les 16 langues.',
+      'Résolveur de miroirs Android natif et bascule automatique : achemine les poids de modèles, la synchronisation du catalogue dynamique, Whisper/Sherpa STT, Supertonic TTS et les ressources Vision/Voix via la source choisie avec chaîne de repli ordonnée, reprise HTTP Range et vérification SHA-256 stricte.',
+      'Protection anti-régression : 13 tests unitaires/widgets Flutter et 16 tests Kotlin Android couvrant la persistance de source, la réécriture d\'URL, le basculement miroir et la mise en page RTL.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.5.5',
+  ),
   ReleasePatchEntry(
     version: 'v2.5.4',
     date: '2027-01-02',
