@@ -513,9 +513,20 @@ fn bundled_entry(
     }
 }
 
-/// Complete offline-first bundled release history (`v2.5.2` down to `v1.0.0`).
+/// Complete offline-first bundled release history (`v2.5.3` down to `v1.0.0`).
 pub fn bundled_release_history() -> Vec<ReleaseHistoryEntry> {
     vec![
+        bundled_entry(
+            "v2.5.3",
+            "2027-01-02",
+            "Universal Multi-SoC Auto-Adaptation, ARM Mali & Exynos Vulkan Prefill Unlock & Hard Thinking Budget",
+            &[
+                "Universal ARM64 CPU Microarchitecture Classifier (All-Big-Core & Big.LITTLE): parses /proc/cpuinfo CPU part IDs across quanta_core and Android EngineProcess to unlock all 8 Big cores on MediaTek Dimensity 8400/9300/9400, Snapdragon 8 Elite (2+6), and Snapdragon 8s Gen 4 with adaptive 7T prefill/ViT and 6T decode threading.",
+                "ARM Mali, Immortalis & Samsung Exynos Xclipse Hybrid Vulkan Prefill Unlock: fixes offset-128 weight encoding in the mobile UMA canary and non-saturating DP4A probing, adds explicit compute-to-host barriers for Mali sliced L2, and runs a live Plain8 + TVQ2-DP4A 0-ULP canary before enabling vendor-balanced Hybrid Vulkan Prefill.",
+                "OEM-Aware RAM & QuantaExpertPool Auto-Tuning + 8K BinKV-Q4: adapts lmkd headroom across Xiaomi HyperOS/MIUI, OPPO ColorOS/OnePlus, Samsung One UI, and AOSP so 9 GiB models on 12 GB phones cleanly activate QuantaExpertPool at 15K context without UFS mmap thrashing.",
+                "Hard Thinking Budget & Laptop PL2 Polish (#65, #71): adds hard thinking_budget forcing a clean </think> transition, raises Intel/AMD laptop Max-mode ceiling to 96 C without false thread shedding during 15s PL2 turbo spikes, protects live multimodal KV from system-only /v1/kv/prewarm, and adds distinct [tarkh-minicpmo5] / [minicpmo5-vision] log tags.",
+            ],
+        ),
         bundled_entry(
             "v2.5.2",
             "2027-01-01",
@@ -1297,13 +1308,13 @@ mod tests {
     #[test]
     fn bundled_release_history_completeness_order_urls_and_zero_em_dash() {
         let history = bundled_release_history();
-        assert_eq!(history.len(), 23, "expected exactly 23 bundled releases");
-        assert_eq!(history.first().unwrap().tag, "v2.5.2");
-        assert_eq!(history.first().unwrap().date, "2027-01-01");
+        assert_eq!(history.len(), 24, "expected exactly 24 bundled releases");
+        assert_eq!(history.first().unwrap().tag, "v2.5.3");
+        assert_eq!(history.first().unwrap().date, "2027-01-02");
         assert_eq!(history.last().unwrap().tag, "v1.0.0");
 
         let expected_tags = [
-            "v2.5.2", "v2.5.1", "v2.5.0", "v2.4.3", "v2.4.2", "v2.4.1", "v2.4.0", "v2.3.0", "v2.2.2", "v2.2.1", "v2.2.0", "v2.1.4", "v2.1.3", "v2.1.2",
+            "v2.5.3", "v2.5.2", "v2.5.1", "v2.5.0", "v2.4.3", "v2.4.2", "v2.4.1", "v2.4.0", "v2.3.0", "v2.2.2", "v2.2.1", "v2.2.0", "v2.1.4", "v2.1.3", "v2.1.2",
             "v2.1.1", "v2.1.0", "v2.0.1", "v2.0.0", "v1.3.1", "v1.3.0", "v1.2.0", "v1.1.0",
             "v1.0.0",
         ];
@@ -1390,10 +1401,10 @@ mod tests {
         assert!(live[0].highlights[1].contains("Added auto-cache warming"));
 
         let merged = merge_release_history(live, bundled_release_history());
-        assert_eq!(merged.len(), 24, "v2.6.0 prepended onto 23 bundled releases");
+        assert_eq!(merged.len(), 25, "v2.6.0 prepended onto 24 bundled releases");
         assert_eq!(merged[0].tag, "v2.6.0");
         assert_eq!(merged[0].source, "github");
-        assert_eq!(merged[1].tag, "v2.5.2");
+        assert_eq!(merged[1].tag, "v2.5.3");
         assert_eq!(merged[1].source, "bundled");
         assert_eq!(merged.last().unwrap().tag, "v1.0.0");
     }
@@ -1404,7 +1415,7 @@ mod tests {
         let mut calls = 0usize;
         let sample = r#"[{"tag_name":"v2.6.0","name":"Tarkh v2.6.0","draft":false,"published_at":"2027-01-05T00:00:00Z","html_url":"https://github.com/RubenTorney/tarkh/releases/tag/v2.6.0","body":"- Live note"}]"#;
 
-        let r1 = fetch_release_history_lock_free(&cache, "2.5.2", false, |_| {
+        let r1 = fetch_release_history_lock_free(&cache, "2.5.3", false, |_| {
             // Mutex MUST NOT be held during HTTP fetch!
             assert!(
                 cache.try_lock().is_ok(),
@@ -1417,19 +1428,19 @@ mod tests {
         assert_eq!(r1.source, "github");
         assert!(!r1.cached);
         assert!(!r1.offline);
-        assert_eq!(r1.releases.len(), 24);
+        assert_eq!(r1.releases.len(), 25);
         assert_eq!(r1.releases[0].tag, "v2.6.0");
         assert!(!r1.checked_at_utc.is_empty());
 
-        let r2 = fetch_release_history_lock_free(&cache, "2.5.2", false, |_| {
+        let r2 = fetch_release_history_lock_free(&cache, "2.5.3", false, |_| {
             calls += 1;
             Ok(sample.to_string())
         });
         assert_eq!(calls, 1, "second call within 6h must reuse cache");
         assert!(r2.cached);
-        assert_eq!(r2.releases.len(), 24);
+        assert_eq!(r2.releases.len(), 25);
 
-        let r3 = fetch_release_history_lock_free(&cache, "2.5.2", true, |_| {
+        let r3 = fetch_release_history_lock_free(&cache, "2.5.3", true, |_| {
             calls += 1;
             Err("network unreachable".to_string())
         });
@@ -1437,7 +1448,7 @@ mod tests {
         assert_eq!(r3.source, "bundled");
         assert!(r3.offline);
         assert_eq!(r3.error, "network unreachable");
-        assert_eq!(r3.releases.len(), 23, "offline fallback must return all 23 bundled releases");
-        assert_eq!(r3.releases[0].tag, "v2.5.2");
+        assert_eq!(r3.releases.len(), 24, "offline fallback must return all 24 bundled releases");
+        assert_eq!(r3.releases[0].tag, "v2.5.3");
     }
 }

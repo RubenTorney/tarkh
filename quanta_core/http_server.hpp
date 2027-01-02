@@ -2101,6 +2101,37 @@ public:
         return eff;
     }
 
+    // Resolve hard thinking token budget (`0` = unlimited, `> 0` = force clean `</think>` transition
+    // once reasoning reaches this many tokens). Supports `thinking_budget` (Tarkh/OpenAI ext),
+    // `thinking_budget_tokens` / `reasoning_budget_tokens` (llama-server), `thinking.budget_tokens`
+    // (Anthropic), `reasoning.max_tokens` (OpenRouter), and `chat_template_kwargs`.
+    static int resolve_thinking_budget(const Json & req) {
+        int budget = 0;
+        auto read_pos = [](const Json * j) -> int {
+            if (!j || j->type != Json::Number || !std::isfinite(j->num) || j->num <= 0.0) return 0;
+            const double capped = std::min(j->num, 1048576.0);
+            const int v = static_cast<int>(capped);
+            return v > 0 ? v : 0;
+        };
+        if (const auto * kw = req.get("chat_template_kwargs"); kw && kw->type == Json::Object) {
+            if (const int v = read_pos(kw->get("reasoning_budget_tokens")); v > 0) budget = v;
+            if (const int v = read_pos(kw->get("thinking_budget_tokens")); v > 0) budget = v;
+            if (const int v = read_pos(kw->get("thinking_budget")); v > 0) budget = v;
+        }
+        if (const auto * th = req.get("thinking"); th && th->type == Json::Object) {
+            if (const int v = read_pos(th->get("budget_tokens")); v > 0) budget = v;
+            if (const int v = read_pos(th->get("max_tokens")); v > 0) budget = v;
+        }
+        if (const auto * rs = req.get("reasoning"); rs && rs->type == Json::Object) {
+            if (const int v = read_pos(rs->get("max_tokens")); v > 0) budget = v;
+            if (const int v = read_pos(rs->get("budget_tokens")); v > 0) budget = v;
+        }
+        if (const int v = read_pos(req.get("reasoning_budget_tokens")); v > 0) budget = v;
+        if (const int v = read_pos(req.get("thinking_budget_tokens")); v > 0) budget = v;
+        if (const int v = read_pos(req.get("thinking_budget")); v > 0) budget = v;
+        return budget;
+    }
+
     // Parse OpenAI `tool_choice` (`"none"`, `"auto"`, `"required"`, or `{"type":"function","function":{"name":...}}`).
     static void parse_tool_choice(const Json & req,
                                   bool & disable_tools,
@@ -3560,8 +3591,9 @@ private:
                         const int64_t px_ov = (k < raw_image_max_pixels.size()) ? raw_image_max_pixels[k] : 0LL;
                         bool hit = false;
                         auto enc = encode_or_cache_image(raw_images[k].data(), raw_images[k].size(), px_ov, hit);
-                        std::printf("[qwen4-vision] HTTP image %zu/%zu: %dx%d -> %dx%d (grid %dx%d = %d tok, max_px=%lld) in %.1f ms%s\n",
-                                    k + 1, raw_images.size(), enc.orig_w, enc.orig_h, enc.resized_w, enc.resized_h,
+                        const char * vtag = (q4_vision_ && q4_vision_->is_minicpmo5()) ? "minicpmo5-vision" : "qwen4-vision";
+                        std::printf("[%s] HTTP image %zu/%zu: %dx%d -> %dx%d (grid %dx%d = %d tok, max_px=%lld) in %.1f ms%s\n",
+                                    vtag, k + 1, raw_images.size(), enc.orig_w, enc.orig_h, enc.resized_w, enc.resized_h,
                                     enc.grid_h, enc.grid_w, enc.n_tokens(), static_cast<long long>(px_ov),
                                     enc.encode_ms, hit ? " [CACHE HIT]" : "");
                         std::fflush(stdout);
@@ -4241,6 +4273,8 @@ private:
         size_t streamed_content_bytes = 0;
         int suppressed_keepalive_cnt = 0;
         int reasoning_tok_n = 0;
+        const int thinking_budget = resolve_thinking_budget(req);
+        bool thinking_budget_closed = false;
         std::string full_content, full_reasoning;
         std::string pending_utf8;
 
@@ -4644,13 +4678,102 @@ private:
                 break;
             }
             if (predicted_n >= max_tokens || engine_.pos() >= max_ctx_ - 2) break;
+            // Tarkh v2.5.3 Hard Thinking Budget: when reasoning reaches `thinking_budget` tokens,
+            // cleanly step the model's exact closing think delimiter (`</think>\n\n` or `<|end_message|><|model|><|content_text|>`)
+            // across engine + drafters so the model immediately transitions to a crisp visible answer!
+            if (thinking_budget > 0 && in_thinking && !thinking_budget_closed &&
+                reasoning_tok_n >= thinking_budget) {
+                std::vector<int32_t> close_ids;
+                if (id_q_ethink >= 0) {
+                    close_ids.push_back(id_q_ethink);
+                    auto nl_ids = tok_.encode("\n\n", false);
+                    for (int32_t nlid : nl_ids) {
+                        if (nlid >= 0) close_ids.push_back(nlid);
+                    }
+                } else if (id_end_msg >= 0 && id_model >= 0 && id_text >= 0) {
+                    close_ids.push_back(id_end_msg);
+                    close_ids.push_back(id_model);
+                    close_ids.push_back(id_text);
+                } else if (id_text >= 0) {
+                    close_ids.push_back(id_text);
+                }
+                if (!close_ids.empty() &&
+                    engine_.pos() + 1 + static_cast<int>(close_ids.size()) < max_ctx_ - 2) {
+                    auto step_sync_tok = [&](int32_t tid, bool want_logits) {
+                        const int s_pos = engine_.pos();
+                        if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                            if (q4_mtp_ && q4_mtp_->loaded() && s_pos > 0 &&
+                                engine_.rope_pos() == s_pos && !cur_res_hc.empty()) {
+                                q4_mtp_->step(tid, cur_res_hc.data(), s_pos - 1, false);
+                            }
+                        } else if constexpr (!std::is_same_v<EngineT, MiniCpm5Engine> &&
+                                             !std::is_same_v<EngineT, NanbeigeEngine>) {
+                            if (eagle_ && eagle_->loaded() && pool_ && !cur_hidden.empty()) {
+                                eagle_->feed_kv(cur_hidden.data(), tid, *pool_);
+                            }
+                        }
+                        engine_.step(tid, want_logits);
+                        cur_hidden = engine_.last_hidden();
+                        if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
+                            cur_res_hc = engine_.last_res_hc();
+                            if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->inject(engine_.last_tap().data(), 1, s_pos);
+                            if (q4_df2_ && q4_df2_->loaded()) {
+                                q4_df2_->update_context(engine_.last_tap().data(), 1, s_pos);
+                                q4_df2_->sync_context_vocab(&tid, 1);
+                            }
+                            if (q4_e3_ && q4_e3_->loaded()) q4_e3_->commit_accepted(engine_.last_tap().data(), &tid, 1);
+                        } else if constexpr (std::is_same_v<EngineT, MiniCpm5Engine>) {
+                            if (cpm_dspark_ && cpm_dspark_->loaded()) cpm_dspark_->inject(engine_.last_tap().data(), 1, s_pos);
+                            if (q4_e3_ && q4_e3_->loaded() && s_pos < 4096 && q4_e3_->is_synced(s_pos)) {
+                                q4_e3_->commit_accepted(engine_.last_tap().data(), &tid, 1);
+                            }
+                            if (q4_df2_ && q4_df2_->loaded()) {
+                                q4_df2_->update_context(engine_.last_tap().data(), 1, s_pos);
+                                q4_df2_->sync_context_vocab(&tid, 1);
+                            }
+                        } else if constexpr (std::is_same_v<EngineT, NanbeigeEngine> || std::is_same_v<EngineT, Inkling2Engine>) {
+                            if (q4_df2_ && q4_df2_->loaded()) {
+                                q4_df2_->update_context(engine_.last_tap().data(), 1, s_pos);
+                                q4_df2_->sync_context_vocab(&tid, 1);
+                            }
+                        }
+                        cached_ids_.push_back(tid);
+                    };
+                    step_sync_tok(next_id, false);
+                    for (size_t ci = 0; ci < close_ids.size(); ++ci) {
+                        step_sync_tok(close_ids[ci], ci + 1 == close_ids.size());
+                    }
+                    thinking_budget_closed = true;
+                    in_thinking = false;
+                    in_text = true;
+                    // Prevent the model from immediately re-opening a `<think>` block after forced close.
+                    if (id_q_think >= 0) logit_bias[id_q_think] = -1e9f;
+                    if (id_think >= 0)   logit_bias[id_think]   = -1e9f;
+                    if (!logit_bias.empty()) {
+                        if constexpr (requires { engine_.set_exact_spec_greedy(false); }) {
+                            engine_.set_exact_spec_greedy(false);
+                        }
+                    }
+                    pending_utf8.clear();
+                    loop_tok_hist.clear();
+                    std::fprintf(stderr,
+                                 "[think-budget] capped reasoning at %d tokens (budget=%d) -> forced close tag\n",
+                                 reasoning_tok_n, thinking_budget);
+                    std::fflush(stderr);
+                    next_id = sample_cur();
+                    continue;
+                }
+            }
+            const int think_spec_cap = (thinking_budget > 0 && in_thinking && !thinking_budget_closed)
+                ? std::max(0, thinking_budget - reasoning_tok_n - 1)
+                : max_tokens;
             StepPaceGuard step_pace_guard(gov, client_ok, telemetry_effective_duty_pct_, telemetry_thermal_events_, telemetry_laptop_guard_active_);
 
             if constexpr (std::is_same_v<EngineT, Qwen4ExpEngine>) {
                 // Wave 9: Suffix-First (Wide-32, O(1)) -> DFlash2 (213 MiB parallel B=8!) -> MTP fallback!
                 // Never falls through to Inkling2 path so DeltaNet/PLE state is ALWAYS exact.
                 const int base_pos = engine_.pos();
-                const int max_rem = std::min(max_tokens - predicted_n, max_ctx_ - 3 - base_pos);
+                const int max_rem = std::min({max_tokens - predicted_n, max_ctx_ - 3 - base_pos, think_spec_cap});
                 const bool has_e3     = (q4_e3_  && q4_e3_->loaded());
                 const bool has_df2    = (q4_df2_ && q4_df2_->loaded());
                 const bool has_dspark = (cpm_dspark_ && cpm_dspark_->loaded());
@@ -5140,7 +5263,7 @@ private:
                 // MiniCPM5 Lossless Speculative Path: Wide-32 SAM -> Adaptive EAGLE-3 Tree (B=4 optimal, B=6 turbo-burst,
                 // instant B=1 zero-regression backoff on prose!) -> DFLASH-2 -> Native DSpark!
                 const int base_pos = engine_.pos();
-                const int max_rem = std::min(max_tokens - predicted_n, max_ctx_ - 3 - base_pos);
+                const int max_rem = std::min({max_tokens - predicted_n, max_ctx_ - 3 - base_pos, think_spec_cap});
                 const bool has_e3 = (q4_e3_ && q4_e3_->loaded());
                 const bool has_df2 = (q4_df2_ && q4_df2_->loaded());
                 const bool has_dspark = (cpm_dspark_ && cpm_dspark_->loaded());
@@ -5438,7 +5561,7 @@ private:
             } else if constexpr (std::is_same_v<EngineT, NanbeigeEngine>) {
                 // Nanbeige4.3-3B Looped Lossless Speculative Path: Suffix-First -> Native DFlash2 (block-8, 0-ULP!)
                 const int base_pos = engine_.pos();
-                const int max_rem = std::min(max_tokens - predicted_n, max_ctx_ - 3 - base_pos);
+                const int max_rem = std::min({max_tokens - predicted_n, max_ctx_ - 3 - base_pos, think_spec_cap});
                 const bool has_df2 = (q4_df2_ && q4_df2_->loaded());
                 int32_t verify[65];
                 verify[0] = next_id;
@@ -5554,7 +5677,7 @@ private:
                 }
             }
             int32_t draft[24];
-            const int room_d = std::min(max_tokens - predicted_n, max_ctx_ - 3 - ink_base_pos);
+            const int room_d = std::min({max_tokens - predicted_n, max_ctx_ - 3 - ink_base_pos, think_spec_cap});
             int n_draft = 0;
             bool eagle_step0_committed = false;
             bool used_selfspec = false;
@@ -6013,7 +6136,7 @@ private:
         if (!full) {
             std::snprintf(
                 buf, sizeof(buf),
-                "{\"status\":\"ok\",\"engine_version\":\"2.5.2\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
+                "{\"status\":\"ok\",\"engine_version\":\"2.5.3\",\"temp_c\":%.2f,\"thermal_throttled\":%s,\"power_w\":%.2f,\"rss_mib\":%.1f,"
                 "\"isa\":\"%s\",\"threads\":%d,\"cpu_duty_pct\":%d,"
                 "\"kv_used\":%d,\"kv_max\":%d,\"max_ctx\":%d,\"max_safe_ram_ctx\":%d,"
                 "\"kv_ram_mb\":%.1f,\"kv_ram_mib\":%.1f,\"kv_spill_mb\":%.1f,\"kv_spill_mib\":%.1f,"
@@ -6041,10 +6164,16 @@ private:
         const int eff_duty_now = telemetry_effective_duty_pct_.load(std::memory_order_relaxed);
         const int th_ev_now = telemetry_thermal_events_.load(std::memory_order_relaxed);
         const bool lap_guard_on = telemetry_laptop_guard_active_.load(std::memory_order_relaxed);
+        static const CpuTopologySummary topo_now = detect_cpu_topology();
+        const int decode_t_now = pool_ ? pool_->batch_decode_threads() : threads;
+        const int prefill_t_now = pool_ ? pool_->batch_prefill_threads() : threads;
         std::ostringstream oss;
         oss << "{\"status\":\"ok\""
-            << ",\"engine_version\":\"2.5.2\""
-            << ",\"soc_name\":\"" << json_escape(soc_name_) << "\"";
+            << ",\"engine_version\":\"2.5.3\""
+            << ",\"soc_name\":\"" << json_escape(soc_name_) << "\""
+            << ",\"cpu_topology\":\"" << cpu_topology_class_name(topo_now.topology_class) << "\""
+            << ",\"decode_threads\":" << decode_t_now
+            << ",\"prefill_threads\":" << prefill_t_now;
         if (!device_model_.empty()) {
             oss << ",\"device_model\":\"" << json_escape(device_model_) << "\"";
         } else {
@@ -6509,9 +6638,16 @@ private:
                 return;
             }
             // Already cached? Instant 0 ms hit!
-            if (cached_media_hash_ == 0 && cached_ids_.size() >= ids.size() &&
-                std::equal(ids.begin(), ids.end(), cached_ids_.begin())) {
-                if (!q4_sys_ckpt_.valid() && cached_ids_.size() == ids.size()) {
+            // Tarkh v2.5.3: NEVER evict an active multimodal conversation when a system-only prewarm
+            // matches the existing system prefix (`cached_ids_[0..ids.size())` identical, no media inside prefix)!
+            const bool prefix_matches_live =
+                cached_ids_.size() >= ids.size() &&
+                std::equal(ids.begin(), ids.end(), cached_ids_.begin());
+            const bool sys_ckpt_already_hot =
+                q4_sys_ckpt_.valid() && q4_sys_ckpt_.tokens == ids;
+            if (prefix_matches_live && (cached_media_hash_ == 0 || sys_ckpt_already_hot ||
+                                        q4_pre_media_ckpt_.pos == 0 || q4_pre_media_ckpt_.pos >= static_cast<int>(ids.size()))) {
+                if (!q4_sys_ckpt_.valid() && cached_media_hash_ == 0 && cached_ids_.size() == ids.size()) {
                     engine_.save_prefix_checkpoint(q4_sys_ckpt_, cached_ids_, 0ULL);
                 }
                 std::ostringstream oss;
@@ -7357,8 +7493,9 @@ private:
                     const int64_t px_ov = resolve_detail_max_pixels(detail);
                     bool hit = false;
                     auto enc = encode_or_cache_image(bytes.data(), bytes.size(), px_ov, hit);
-                    std::printf("[qwen4-vision] PREENCODE %dx%d -> %dx%d (%d tok, detail=%s) in %.1f ms%s\n",
-                                enc.orig_w, enc.orig_h, enc.resized_w, enc.resized_h, enc.n_tokens(),
+                    const char * vtag = (q4_vision_ && q4_vision_->is_minicpmo5()) ? "minicpmo5-vision" : "qwen4-vision";
+                    std::printf("[%s] PREENCODE %dx%d -> %dx%d (%d tok, detail=%s) in %.1f ms%s\n",
+                                vtag, enc.orig_w, enc.orig_h, enc.resized_w, enc.resized_h, enc.n_tokens(),
                                 detail.c_str(), enc.encode_ms, hit ? " [CACHE HIT]" : "");
                     std::fflush(stdout);
                     std::ostringstream oss;

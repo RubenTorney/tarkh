@@ -51,6 +51,7 @@ class PrefsStore {
   static const _kSystem = 'quanta.system';
   static const _kEffort = 'quanta.effort';
   static const _kThink = 'quanta.think';
+  static const _kThinkingBudget = 'quanta.thinkingBudget';
   static const _kWebSearch = 'quanta.webSearch';
   static const _kDeepResearch = 'quanta.deepResearch';
   static const _kSearxngUrl = 'quanta.searxngUrl';
@@ -128,6 +129,11 @@ class PrefsStore {
       systemPrompt: prefs.getString(_kSystem) ?? '',
       effort: effortLevels.contains(effort) ? effort : 'high',
       think: prefs.getBool(_kThink) ?? true,
+      thinkingBudget: switch (prefs.getInt(_kThinkingBudget)) {
+        null => -1,
+        final v when v < 0 => -1,
+        final v => v.clamp(0, 32768),
+      },
       webSearch: prefs.getBool(_kWebSearch) ?? false,
       deepResearch: prefs.getBool(_kDeepResearch) ?? false,
       searxngUrl: (prefs.getString(_kSearxngUrl) ?? '').trim(),
@@ -193,6 +199,7 @@ class PrefsStore {
     await prefs.setString(_kSystem, settings.systemPrompt);
     await prefs.setString(_kEffort, settings.effort);
     await prefs.setBool(_kThink, settings.think);
+    await prefs.setInt(_kThinkingBudget, settings.thinkingBudget);
     await prefs.setBool(_kWebSearch, settings.webSearch);
     await prefs.setBool(_kDeepResearch, settings.deepResearch);
     await prefs.setString(_kSearxngUrl, settings.searxngUrl.trim());

@@ -2270,12 +2270,21 @@ class ChatViewModel extends ChangeNotifier {
     final effectivePresence = _settings.presencePenalty < 0
         ? autoPresence
         : _settings.presencePenalty.clamp(0.0, 2.0);
+    final autoThinkingBudget = ChatSettings.resolveAutoThinkingBudget(
+      effectiveMaxTokens,
+    );
+    final effectiveThinkingBudget = !effectiveThink
+        ? 0
+        : (_settings.thinkingBudget < 0
+              ? autoThinkingBudget
+              : _settings.thinkingBudget);
     return _settings.copyWith(
       model: _settings.useEmbedded ? 'quanta-local' : _remoteModelId,
       apiKey: _settings.useEmbedded ? session?.key ?? '' : _settings.apiKey,
       reasoningProtocol: protocol,
       effort: effort,
       think: effectiveThink,
+      thinkingBudget: effectiveThinkingBudget,
       maxTokens: effectiveMaxTokens,
       presencePenalty: effectivePresence,
     );
@@ -2337,11 +2346,44 @@ class ChatViewModel extends ChangeNotifier {
   /// Removes consecutive verbatim-duplicated `(user, assistant)` loop turns from
   /// wire history (and strips trailing looped replies when a brand-new image is
   /// attached) so an earlier media loop can never hijack a fresh photo in Classic Chat.
+  /// When [stripHistoricalImages] is true (e.g. after switching from a Vision model
+  /// to a text-only model in the same chat), `image_url` parts are replaced with
+  /// their text caption (or `[Previous image]`) so text-only engines never fail with
+  /// HTTP 400 `--mmproj is not loaded`.
   static List<Map<String, dynamic>> sanitizeHistoryForNewTurn(
     List<Map<String, dynamic>> history, {
     required bool hasNewImage,
+    bool stripHistoricalImages = false,
   }) {
-    if (history.length < 4) return history;
+    List<Map<String, dynamic>> applyImageStrip(
+      List<Map<String, dynamic>> items,
+    ) {
+      if (!stripHistoricalImages) return items;
+      var changed = false;
+      final stripped = <Map<String, dynamic>>[];
+      for (final msg in items) {
+        final content = msg['content'];
+        if (content is List &&
+            content.any((p) => p is Map && p['type'] == 'image_url')) {
+          changed = true;
+          final texts = content
+              .whereType<Map>()
+              .where((p) => p['type'] == 'text')
+              .map((p) => (p['text'] ?? '').toString().trim())
+              .where((s) => s.isNotEmpty)
+              .toList(growable: false);
+          stripped.add({
+            ...msg,
+            'content': texts.isNotEmpty ? texts.join('\n') : '[Previous image]',
+          });
+        } else {
+          stripped.add(msg);
+        }
+      }
+      return changed ? stripped : items;
+    }
+
+    if (history.length < 4) return applyImageStrip(history);
     String normAsst(Object? content) {
       if (content is! String) return '';
       return content.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
@@ -2382,7 +2424,7 @@ class ChatViewModel extends ChangeNotifier {
     if (hasNewImage && consecutiveDupes > 0 && out.length >= 2) {
       out.removeRange(out.length - 2, out.length);
     }
-    return out;
+    return applyImageStrip(out);
   }
 
   bool get hasLocalProjector => _localFiles.any((file) => file.isProjector);
@@ -2601,6 +2643,20 @@ class ChatViewModel extends ChangeNotifier {
   }
 
   bool get effectiveVisionActive => visionStatus == VisionAvailability.active;
+
+  /// True when the active model supports native Live Vision (Qwen4-35B or
+  /// MiniCPM-o 5.5 in embedded `quanta_core`, or a vision-capable remote server).
+  /// Non-native local models keep Vision in Classic Chat only so Live Voice never
+  /// prompts for a Vision package on text-only or external-mmproj models.
+  bool get supportsNativeLiveVision {
+    if (_settings.useEmbedded) {
+      final local = _localModel;
+      if (local == null || !local.supportsQuantaCoreVision) return false;
+      return supportsVision == true ||
+          visionStatus == VisionAvailability.availableOff;
+    }
+    return supportsVision == true;
+  }
 
   Future<void> toggleVision() async {
     final nextEnabled = !_settings.visionEnabled;
@@ -5974,11 +6030,18 @@ class ChatViewModel extends ChangeNotifier {
         );
       }
       // Validate user message + attachments upfront before starting streaming.
+      final validationHistory = effectiveVisionActive
+          ? effectiveHistoryForValidation
+          : sanitizeHistoryForNewTurn(
+              effectiveHistoryForValidation,
+              hasNewImage: false,
+              stripHistoricalImages: true,
+            );
       buildChatRequest(
         settings: request,
         text: promptText,
         attachments: sentAttachments,
-        history: effectiveHistoryForValidation,
+        history: validationHistory,
         stream: true,
         capabilities: _caps,
         disableThink: disableThink,
@@ -6128,6 +6191,7 @@ class ChatViewModel extends ChangeNotifier {
       final wireHistory = sanitizeHistoryForNewTurn(
         _history,
         hasNewImage: hasImageAttachments,
+        stripHistoricalImages: !effectiveVisionActive,
       );
 
       if (doWebSearch) {
@@ -6608,10 +6672,17 @@ class ChatViewModel extends ChangeNotifier {
     final enforceUiLang = !_conversationUsesImageLanguageMode(
       currentHasImage: lastUserHasImage,
     );
+    final safeContinuationHistory = effectiveVisionActive
+        ? continuationHistory
+        : sanitizeHistoryForNewTurn(
+            continuationHistory,
+            hasNewImage: false,
+            stripHistoricalImages: true,
+          );
     final body = buildChatRequest(
       settings: request,
       text: '',
-      history: continuationHistory,
+      history: safeContinuationHistory,
       stream: true,
       capabilities: _caps,
       disableThink: true,

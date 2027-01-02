@@ -1623,7 +1623,7 @@ public:
     //   2 = mobile max (unthrottled until battery >= 41.0 C)
     //   3 = laptop eco (soft 70 C / 68 C batt, aggressive cool & quiet + EPP guard)
     //   4 = laptop sweetspot (soft 80 C / 76 C batt, knee-aware breathers + 1-core shed + EPP)
-    //   5 = laptop max (100% burst until 90 C safety ceiling to prevent 98 C Turbo meltdowns)
+    //   5 = laptop max (100% burst through Intel/AMD PL2 up to 96 C soft / 99 C hard safety ceiling)
     //   6 = ARM64 SBC / Raspberry Pi 5 eco (soft 68 C, hard 74 C, quiet PWM fan)
     //   7 = ARM64 SBC / Raspberry Pi 5 balanced (soft 75.5 C, hard 79.0 C, stays under 80 C firmware cliff)
     //   8 = ARM64 SBC / Raspberry Pi 5 max (100% burst until 77.5 C safety ceiling to prevent 80 C 2.4->1.5 GHz drop!)
@@ -1842,11 +1842,11 @@ public:
             hard_c  = 88.0;
             slope   = 5.0;
             floor_d = 50;
-        } else { // Laptop Max (full burst until 90 C safety ceiling)
-            soft_c  = 90.0;
-            hard_c  = 96.0;
+        } else { // Laptop Max (full burst through normal Intel/AMD 15s PL2 spikes; safety ceiling at 96 C)
+            soft_c  = 96.0;
+            hard_c  = 99.0;
             slope   = 6.0;
-            floor_d = 55;
+            floor_d = 65;
         }
 
         int eff = base;
@@ -2048,10 +2048,11 @@ private:
                 if (adaptive_mode_ == 3 || eff_duty < duty_pct_) {
                     freq_guard_.engage(adaptive_mode_ == 3);
                 }
-                // Level 1 dynamic thread-knee shedding: drop 1 core when sustained heat persists,
+                // Level 1 dynamic thread-knee shedding: drop 1 core when sustained heat persists in Eco/Balanced,
                 // keeping memory bus saturated while 1 core parks cleanly in C6!
-                const double soft_c = (adaptive_mode_ == 3) ? 70.0 : ((adaptive_mode_ == 4) ? 80.0 : 90.0);
-                if (eff_duty <= 78 && pool_ && orig_pool_threads_ >= 4) {
+                // Never shed cores in Laptop Max (mode 5) so brief Intel/AMD PL2 bursts run unthrottled.
+                const double soft_c = (adaptive_mode_ == 3) ? 70.0 : ((adaptive_mode_ == 4) ? 80.0 : 96.0);
+                if (adaptive_mode_ != 5 && eff_duty <= 78 && pool_ && orig_pool_threads_ >= 4) {
                     if (++hot_polls_ >= 2 && !threads_shed_) {
                         pool_->set_active_threads(std::max(2, orig_pool_threads_ - 1));
                         threads_shed_ = true;

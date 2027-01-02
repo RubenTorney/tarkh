@@ -57,6 +57,15 @@ const List<String> effortLevels = [
 ];
 
 class ChatSettings {
+  /// Computes the Auto hard thinking budget for [maxTokens], always reserving
+  /// at least 25% of [maxTokens] for the final answer and capping at 4096.
+  static int resolveAutoThinkingBudget(int maxTokens) {
+    final safeMax = maxTokens < 1 ? 1 : maxTokens;
+    final threeQuarters = (safeMax * 3) ~/ 4;
+    if (threeQuarters <= 0) return 0;
+    return threeQuarters > 4096 ? 4096 : threeQuarters;
+  }
+
   const ChatSettings({
     this.useEmbedded = false,
     this.endpoint = '',
@@ -89,6 +98,7 @@ class ChatSettings {
     this.systemPrompt = '',
     this.effort = 'high',
     this.think = true,
+    this.thinkingBudget = -1,
     this.webSearch = false,
     this.deepResearch = false,
     this.searxngUrl = '',
@@ -134,6 +144,11 @@ class ChatSettings {
   final String systemPrompt;
   final String effort;
   final bool think;
+
+  /// Hard thinking token cap (`-1` = Auto reserve >= 25% of `maxTokens` for final answer,
+  /// `0` = Unlimited, `> 0` = exact hard cap before forcing `</think>`).
+  final int thinkingBudget;
+  bool get isThinkingBudgetAuto => thinkingBudget < 0;
   final bool webSearch;
   final bool deepResearch;
   final String searxngUrl;
@@ -175,6 +190,7 @@ class ChatSettings {
     String? systemPrompt,
     String? effort,
     bool? think,
+    int? thinkingBudget,
     bool? webSearch,
     bool? deepResearch,
     String? searxngUrl,
@@ -216,6 +232,7 @@ class ChatSettings {
       systemPrompt: systemPrompt ?? this.systemPrompt,
       effort: effort ?? this.effort,
       think: think ?? this.think,
+      thinkingBudget: thinkingBudget ?? this.thinkingBudget,
       webSearch: webSearch ?? this.webSearch,
       deepResearch: deepResearch ?? this.deepResearch,
       searxngUrl: searxngUrl ?? this.searxngUrl,
