@@ -11,7 +11,7 @@ import 'ed25519_verify.dart';
 const String kTarkhCatalogPublicKeyHex =
     'd2bade84fb18c074fbd0e3b629b4b57e88f45512c1cf87e79f1d09341bde8aa5';
 
-const String kTarkhCatalogEngineVersion = '2.5.3';
+const String kTarkhCatalogEngineVersion = '2.5.4';
 
 /// ISO-8601 UTC timestamp of the baked-in [ModelCatalog.bakedIn] catalog.
 /// Any verified remote/cached catalog strictly older than this timestamp will

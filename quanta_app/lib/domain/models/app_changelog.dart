@@ -101,8 +101,27 @@ class ReleasePatchEntry {
   }
 }
 
-/// Curated offline-first release history covering Tarkh `v2.5.3` down to `v1.0.0`.
+/// Curated offline-first release history covering Tarkh `v2.5.4` down to `v1.0.0`.
 const List<ReleasePatchEntry> kBundledTarkhChangelog = <ReleasePatchEntry>[
+  ReleasePatchEntry(
+    version: 'v2.5.4',
+    date: '2027-01-02',
+    title:
+        'Android Microphone Permission Collision Fix & SpeechRecognizer Error 9 Fallback (#73)',
+    titleFr:
+        'Correctif collision permission micro Android et bascule SpeechRecognizer erreur 9 (#73)',
+    highlights: <String>[
+      'Android Activity Request-Code Registry (Issue #73): resolves a collision where VOICE_PERM_REQUEST and BT_PERM_REQUEST both used request code 5202 in MainActivity, which caused Android microphone permission callbacks on Xiaomi HyperOS and Android 16 devices to be misrouted to the Bluetooth handler so tapping the mic button stayed silent.',
+      'SpeechRecognizer Error 9 (ERROR_INSUFFICIENT_PERMISSIONS) Automatic Fallback: distinguishes denied runtime RECORD_AUDIO, OEM AppOps restrictions (OPSTR_RECORD_AUDIO), and OEM speech-service rejection (Error 9) by automatically cascading from on-device to system-default and explicit voice-recognition services instead of failing immediately.',
+      '1-Tap App Settings Recovery & Permanent Anti-Regression Guards: surfaces an actionable Settings button in voice permission toasts, adds a 15-second stale-pending recovery guard, and locks in 50 Kotlin JUnit tests plus a static CI scan forbidding raw request-code integers outside AndroidRequestCodes.kt.',
+    ],
+    highlightsFr: <String>[
+      'Registre unique des codes de requête Android (Issue #73) : corrige une collision où VOICE_PERM_REQUEST et BT_PERM_REQUEST utilisaient tous deux le code 5202 dans MainActivity, ce qui redirigeait la réponse de permission micro vers le gestionnaire Bluetooth sur Xiaomi HyperOS et Android 16.',
+      'Bascule automatique SpeechRecognizer erreur 9 (ERROR_INSUFFICIENT_PERMISSIONS) : distingue un refus RECORD_AUDIO, une restriction OEM AppOps (OPSTR_RECORD_AUDIO) et un rejet du service vocal (erreur 9) en basculant automatiquement vers les services vocaux système et explicites disponibles.',
+      'Accès Réglages en un clic et garde-fous anti-régression permanents : ajoute un bouton Réglages direct dans les alertes permission micro, une sécurité anti-blocage de 15 s et 50 tests unitaires Kotlin ainsi qu\'un contrôle statique CI interdisant tout code brut hors AndroidRequestCodes.kt.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.5.4',
+  ),
   ReleasePatchEntry(
     version: 'v2.5.3',
     date: '2027-01-02',

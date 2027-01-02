@@ -57,7 +57,7 @@ QUANTA_API int32_t quanta_server_port(void);
 // Returns the last error string (empty string if no error). Valid until next call.
 QUANTA_API const char * quanta_last_error(void);
 
-// Returns engine version banner string ("quanta_core/tarkh-v2.5.3-apple").
+// Returns engine version banner string ("quanta_core/tarkh-v2.5.4-apple").
 QUANTA_API const char * quanta_engine_version(void);
 
 #ifdef __cplusplus
