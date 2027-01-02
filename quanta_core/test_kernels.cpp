@@ -2275,8 +2275,8 @@ int main() {
         assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 4, 65.0, 12.0, false) == 100); // cool burst = 0 sleep
         assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 4, 84.0, 15.0, false) < 90);   // warm decode -> knee breather
         assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 3, 74.0, 15.0, false) < 85);   // eco triggers earlier
-        assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 5, 86.0, 18.0, false) == 100); // max full burst up to 90 C
-        assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 5, 95.0, 18.0, false) < 75);   // max 90 C meltdown ceiling
+        assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 5, 95.0, 18.0, false) == 100); // v2.5.3: max full burst through Intel PL2 (soft=96 C)
+        assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 5, 99.0, 18.0, false) <= 70);  // v2.5.3: max hard guard at 99 C (floor=65%)
         assert(qc::PowerGovernor::compute_adaptive_laptop_duty_pct(100, 4, 70.0, 28.0, true) < 95);    // on-battery wattage trim
 
         // ARM64 SBC / Raspberry Pi 5 Auto-Cooling Governor math (6=eco, 7=balanced, 8=max)

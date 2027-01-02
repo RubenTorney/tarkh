@@ -178,13 +178,15 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
   bool get _hasOmniBridge =>
       OmniVoiceClient.normalizeBaseUri(widget.viewModel.omniVoiceUrl) != null;
 
-  /// Only expose Live Vision camera in Tarkh Voice when the loaded model
-  /// actually supports Vision (e.g. Qwen4-35B + mmproj or Pi 5 Omni bridge).
+  /// Only expose Live Vision / Screen Share in Tarkh Voice when the active
+  /// model supports native Live Vision (Qwen4-35B / MiniCPM-o 5.5 in embedded
+  /// `quanta_core`, or a vision-capable remote server / Pi 5 Omni bridge).
+  /// Non-native local models keep Vision in Classic Chat only so Live Voice
+  /// never prompts for a Vision package on text-only models.
   bool get _supportsLiveVision =>
       widget.onPickVisionImage != null ||
       _hasOmniBridge ||
-      widget.viewModel.supportsVision == true ||
-      widget.viewModel.visionStatus == VisionAvailability.availableOff;
+      widget.viewModel.supportsNativeLiveVision;
 
   bool get _showLiveScreenButton =>
       _supportsLiveVision &&
@@ -2132,7 +2134,11 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
             : widget.viewModel.settings.maxTokens)
         : replyLen.voiceMaxTokens(widget.viewModel.settings.maxTokens);
 
-    final voicePrompt = _buildVoiceSystemPrompt(isDocMode: isDocMode);
+    // Keep position-0 system prompt invariant once a live conversation has
+    // prior turns so mid-chat file/doc phrases never trigger a cache=0 wipe.
+    final voicePrompt = _buildVoiceSystemPrompt(
+      isDocMode: isDocMode && widget.viewModel.messages.isEmpty,
+    );
 
     _waitingForTurn = true;
     // Unified ChatML + R3 Preemptible `open_media_prefix` KV Prewarm path:
@@ -2181,6 +2187,12 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     }
     if (_liveScreenActive && !_supportsLiveVision) {
       unawaited(_stopLiveScreen(reason: 'no_vision'));
+    }
+    if (!_supportsLiveVision && _stagedVisionImage != null) {
+      final idx = _stagedVisionImageIndex;
+      if (idx >= 0) {
+        widget.viewModel.removeAttachmentAt(idx);
+      }
     }
     if (loadingNow) {
       if (_waitingForTurn && !vm.isGenerating) {
@@ -2263,9 +2275,27 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     }
 
     final rawText = lastAssistant.text;
+    final isErrorMsg = lastAssistant.isError;
     final hasRichContent =
         rawText.contains('```') || (_currentTurnIsDocMode && rawText.length >= 180) || rawText.length >= 380;
     final finished = !widget.viewModel.isGenerating && !lastAssistant.isStreaming;
+    if (isErrorMsg) {
+      final errDisplay = rawText.trim();
+      if (errDisplay.isNotEmpty && errDisplay != _statusHint) {
+        setState(() {
+          _statusHint = errDisplay;
+        });
+      }
+      if (finished) {
+        _waitingForTurn = false;
+        setState(() {
+          _phase = _muted ? VoiceCallPhase.muted : VoiceCallPhase.idle;
+          _audioLevel = 0.0;
+        });
+        _syncScreenShareOverlay(force: true);
+      }
+      return;
+    }
     final activeUserPrompt =
         _lastTurnUser.isNotEmpty ? _lastTurnUser : _liveUserTranscript;
     var spokenSource = (_currentTurnIsDocMode || rawText.contains('```'))
@@ -2562,14 +2592,11 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     if (_liveVideoSession != null) {
       await _stopLiveVideo();
     }
-    if (widget.onPickVisionImage == null &&
-        !_hasOmniBridge &&
-        widget.viewModel.supportsVision != true &&
-        widget.viewModel.visionStatus != VisionAvailability.availableOff) {
+    if (!_supportsLiveVision) {
       setState(() {
         _statusHint = context.tr(
-          'This model has no Vision module loaded. Download the Vision module in Models (Qwen4-35B / MiniCPM-o 5.5) or connect the Pi 5 Omni bridge.',
-          'Ce modèle n’a pas de module Vision chargé. Téléchargez le module Vision dans Modèles (Qwen4-35B / MiniCPM-o 5.5) ou connectez le pont Pi 5 Omni.',
+          'Live Vision is available with native vision models (Qwen4-35B / MiniCPM-o 5.5) or the Pi 5 Omni bridge.',
+          'La vision en direct est disponible avec les modèles vision natifs (Qwen4-35B / MiniCPM-o 5.5) ou le pont Pi 5 Omni.',
         );
       });
       return;
@@ -3291,13 +3318,11 @@ class _VoiceCallScreenState extends State<VoiceCallScreen> {
     if (_liveScreenActive) {
       await _stopLiveScreen(reason: 'camera_switch');
     }
-    if (!_hasOmniBridge &&
-        widget.viewModel.supportsVision != true &&
-        widget.viewModel.visionStatus != VisionAvailability.availableOff) {
+    if (!_supportsLiveVision) {
       setState(() {
         _statusHint = context.tr(
-          'This model has no Vision module loaded. Enable Vision on Qwen4 or MiniCPM-o 5.5 first.',
-          'Ce modèle n’a pas de module Vision chargé. Activez Vision sur Qwen4 ou MiniCPM-o 5.5 d’abord.',
+          'Live Vision is available with native vision models (Qwen4-35B / MiniCPM-o 5.5) or the Pi 5 Omni bridge.',
+          'La vision en direct est disponible avec les modèles vision natifs (Qwen4-35B / MiniCPM-o 5.5) ou le pont Pi 5 Omni.',
         );
       });
       return;

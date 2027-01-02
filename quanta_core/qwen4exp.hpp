@@ -2590,8 +2590,8 @@ public:
         const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         const std::string cmode_s = compute_mode_summary();
         std::fprintf(stderr,
-            "[tarkh-qwen4] loaded %s (%dL, HC=%d, H=%d, Q=%d/%d D=%d rot=%d, SSM=%d/%d D=%d, %dE top-%d MI=%d SI=%d, PLE=%s(%d shards), V=%d, %.1f MiB, %d threads, verify=%s, compute=%s) in %.1f ms\n",
-            tarkh_file_.path().c_str(), cfg_.n_layer, cfg_.hc_count, cfg_.n_embd,
+            "[%s] loaded %s (%dL, HC=%d, H=%d, Q=%d/%d D=%d rot=%d, SSM=%d/%d D=%d, %dE top-%d MI=%d SI=%d, PLE=%s(%d shards), V=%d, %.1f MiB, %d threads, verify=%s, compute=%s) in %.1f ms\n",
+            log_tag(), tarkh_file_.path().c_str(), cfg_.n_layer, cfg_.hc_count, cfg_.n_embd,
             cfg_.n_head, cfg_.n_head_kv, cfg_.n_head_dim, cfg_.n_rot,
             cfg_.ssm_n_group, cfg_.ssm_dt_rank, cfg_.ssm_d_state,
             cfg_.n_expert, cfg_.n_expert_used, cfg_.n_ff_exp, cfg_.n_ff_shexp,
@@ -2641,6 +2641,8 @@ public:
     }
 
     bool tarkh_mode() const { return tarkh_mode_; }
+    bool is_minicpmo5() const noexcept { return is_minicpmo5_; }
+    const char * log_tag() const noexcept { return is_minicpmo5_ ? "tarkh-minicpmo5" : "tarkh-qwen4"; }
     bool quanta_pool_active() const { return quanta_pool_.active(); }
     const qc::QuantaExpertPool & quanta_pool() const { return quanta_pool_; }
     const qc::tarkh::TarkhFile & tarkh_file() const { return tarkh_file_; }
@@ -6292,6 +6294,7 @@ private:
     };
     AdrenoVk vk_;
     bool vk_tarkh_active_ = false;
+    bool is_minicpmo5_ = false;
     bool vk_prefill_ran_ = false;
     const TarkhSteerRuntime * steer_ = nullptr;
     PrefillCancelFn prefill_cancel_fn_ = nullptr;
@@ -16521,6 +16524,16 @@ private:
         cfg_.hc_lr         = get_int("hyper_connection_low_rank", has_hc_tensor ? 256 : 0);
         cfg_.ssm_gate_silu = (!has_hc_tensor || mt == "qwen3_5_moe" || mt == "qwen3_5_moe_text" ||
                               mt == "minicpmo" || mt == "minicpm_o" || mt == "minicpm_o_5_5");
+        {
+            std::string lp = tarkh_file_.path();
+            const size_t slash = lp.find_last_of("/\\");
+            if (slash != std::string::npos) lp = lp.substr(slash + 1);
+            for (char & c : lp) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+            is_minicpmo5_ = (mt == "minicpmo" || mt == "minicpm_o" || mt == "minicpm_o_5_5" ||
+                             lp.find("minicpm-o") != std::string::npos ||
+                             lp.find("minicpm_o") != std::string::npos ||
+                             lp.find("minicpmo") != std::string::npos);
+        }
         cfg_.ssm_d_state   = get_int("linear_key_head_dim", 128);
         cfg_.ssm_n_group   = get_int("linear_num_key_heads", 16);
         cfg_.ssm_dt_rank   = get_int("linear_num_value_heads", 32);

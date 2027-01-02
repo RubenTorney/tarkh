@@ -508,6 +508,11 @@ Map<String, dynamic> buildChatRequest({
     },
     if (effectivePresencePenalty > 0)
       'presence_penalty': effectivePresencePenalty,
+    if (!remoteApi &&
+        effectiveThink &&
+        reasoning != 'none' &&
+        settings.thinkingBudget > 0)
+      'thinking_budget': settings.thinkingBudget,
     'max_tokens': effectiveMaxTokens,
     'stream': stream,
     'messages': messagesPayload,

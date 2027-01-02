@@ -322,13 +322,51 @@ public:
     // Universal mobile GPU UMA prefill eligibility (Qualcomm Adreno, ARM Mali / Immortalis,
     // Samsung Xclipse, MediaTek Dimensity): allows both coherent+cached UMA (Adreno KGSL) AND
     // non-coherent / uncached integrated UMA (Mali/Xclipse, whose staging buffers already call
-    // flush_uma/invalidate_uma) ONLY when the runtime <0.5 ms numerical canary passes!
+    // flush_uma/invalidate_uma + explicit compute memory barriers) ONLY when the runtime <0.5 ms
+    // Plain8 + TVQ2-DP4A numerical canary passes!
+    static bool is_xclipse_gpu(uint32_t vendor_id, const std::string & dev_name,
+                               bool is_integrated, bool is_android) {
+        if (vendor_id == 0x144Du) return true;
+        std::string ln;
+        ln.reserve(dev_name.size());
+        for (unsigned char c : dev_name) {
+            ln.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : static_cast<char>(c));
+        }
+        if (ln.find("xclipse") != std::string::npos) return true;
+        if (is_android && vendor_id == 0x1002u && is_integrated) return true;
+        return false;
+    }
+    static bool is_mali_or_xclipse_gpu(uint32_t vendor_id, const std::string & dev_name,
+                                       bool is_integrated, bool is_android) {
+        return vendor_id == 0x13B5u || is_xclipse_gpu(vendor_id, dev_name, is_integrated, is_android);
+    }
     bool has_mobile_uma_prefill() const {
         if (!ready_ || !tarkh_ready_) return false;
-        if (has_host_cached_uma()) return true;
+        if (has_host_cached_uma() && !is_mali_or_xclipse()) return true;
         if (dev_type_ != VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) return false;
         if (!mobile_uma_canary_ok_) return false;
         return has_unified_mem();
+    }
+    uint32_t vendor_id() const { return vendor_id_; }
+    bool mobile_uma_canary_ok() const { return mobile_uma_canary_ok_; }
+    bool is_xclipse() const {
+#if defined(__ANDROID__)
+        constexpr bool kIsAndroid = true;
+#else
+        constexpr bool kIsAndroid = false;
+#endif
+        return is_xclipse_gpu(vendor_id_, dev_name_,
+                              dev_type_ == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU, kIsAndroid);
+    }
+    bool is_mali_or_xclipse() const {
+        return vendor_id_ == 0x13B5u || is_xclipse();
+    }
+    // Public numerical self-test entrypoint (used by unit tests & --doctor):
+    // validates both Plain8 offset-128 AND TVQ2 DP4A pipelines against exact CPU references.
+    bool run_mobile_prefill_self_test(double * out_p8_err = nullptr, double * out_tvq_err = nullptr) {
+        if (!ready_ || !tarkh_ready_) return false;
+        std::lock_guard<std::mutex> lk(tarkh_mu_);
+        return verify_mobile_uma_canary(out_p8_err, out_tvq_err, /*disable_tvq_on_fail=*/false);
     }
     const std::string & device_name() const { return dev_name_; }
 
@@ -389,35 +427,7 @@ public:
     // while keeping compiled compute pipelines and descriptor pools warm for the next prompt.
     void release_prefill_stage() {
         std::lock_guard<std::mutex> lk(tarkh_mu_);
-        if (!ready_ || !dev_) return;
-        const bool had_stage = (w_stage_.buf || s_stage_.buf || x_stage_.buf || sx_stage_.buf || y_stage_.buf);
-        if (had_stage && vkQueueWaitIdle_ && queue_) {
-            vkQueueWaitIdle_(queue_);
-        }
-        free_buf(w_stage_);
-        free_buf(s_stage_);
-        free_buf(x_stage_);
-        free_buf(sx_stage_);
-        free_buf(y_stage_);
-        for (int i = 0; i < 4; ++i) bound_p8_gen_[i] = 0;
-        for (int i = 0; i < 3; ++i) bound_hbcq_gen_[i] = 0;
-        for (int i = 0; i < 5; ++i) bound_p8_dp4a_gen_[i] = 0;
-        for (int i = 0; i < 5; ++i) bound_tvq_dp4a_gen_[i] = 0;
-        for (int i = 0; i < 4; ++i) bound_hbcq_dp4a_gen_[i] = 0;
-        for (int i = 0; i < 4; ++i) bound_hbcq_a8_64_gen_[i] = 0;
-        for (int i = 0; i < 4; ++i) bound_hbcq_a8_32_gen_[i] = 0;
-        if (moe_subs_.capacity() > 64) { std::vector<MoeSubDispatch>().swap(moe_subs_); }
-        else { moe_subs_.clear(); }
-        if (tvq_moe_subs_.capacity() > 64) { std::vector<TvqMoeSubDispatch>().swap(tvq_moe_subs_); }
-        else { tvq_moe_subs_.clear(); }
-        if (moe_job_spans_.capacity() > 64) { std::vector<MoeJobSpan>().swap(moe_job_spans_); }
-        else { moe_job_spans_.clear(); }
-        if (moe_mixed_row_map_.capacity() > 1024) { std::vector<uint32_t>().swap(moe_mixed_row_map_); }
-        else { moe_mixed_row_map_.clear(); }
-        if (moe_buf_infos_.capacity() > 256) { std::vector<VkDescriptorBufferInfo>().swap(moe_buf_infos_); }
-        else { moe_buf_infos_.clear(); }
-        if (moe_writes_.capacity() > 256) { std::vector<VkWriteDescriptorSet>().swap(moe_writes_); }
-        else { moe_writes_.clear(); }
+        release_prefill_stage_locked();
     }
 
     // Asynchronous submit: launches Adreno 750 Vulkan PackedQ4_0 GEMM immediately and returns WITHOUT waiting
@@ -443,11 +453,13 @@ public:
         VkCommandBufferBeginInfo bi { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr, 0, nullptr };
         vkResetCommandBuffer_(cmd_, 0);
         vkBeginCommandBuffer_(cmd_, &bi);
+        emit_host_to_compute_barrier();
         vkCmdBindPipeline_(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, pipe_gemm_);
         vkCmdBindDescriptorSets_(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, layout_gemm_, 0, 1, &ds_gemm_, 0, nullptr);
         uint32_t pc[3] = { M, K / 32u, static_cast<uint32_t>(B) };
         vkCmdPushConstants_(cmd_, layout_gemm_, VK_SHADER_STAGE_COMPUTE_BIT, 0, 12, pc);
         vkCmdDispatch_(cmd_, ((M / 4u) + 63u) / 64u, (static_cast<uint32_t>(B) + 3u) / 4u, 1u);
+        emit_compute_to_host_barrier();
         vkEndCommandBuffer_(cmd_);
         VkSubmitInfo si { VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd_, 0, nullptr };
         vkQueueSubmit_(queue_, 1, &si, VK_NULL_HANDLE);
@@ -457,6 +469,7 @@ public:
     void gemm_packed_q4_wait(uint32_t M, int B, float * const * ys) {
         if (!ready_) return;
         vkQueueWaitIdle_(queue_);
+        if (scratch_y_.non_coherent) invalidate_uma(scratch_y_);
         const auto * ym = static_cast<const float *>(scratch_y_.mapped);
         for (int b = 0; b < B; ++b) std::memcpy(ys[b], ym + size_t(b) * M, size_t(M) * sizeof(float));
     }
@@ -608,7 +621,9 @@ public:
         if (N < 512u || K == 0u || (K & 31u) != 0u || B < 48u) return false;
         if (static_cast<size_t>(N) * static_cast<size_t>(K) < 2097152u) return false;
 
-        int gpu_pct = (B >= 64u) ? 60 : 50;
+        int gpu_pct = is_mali_or_xclipse()
+            ? ((B >= 64u) ? 45 : 35)
+            : ((B >= 64u) ? 60 : 50);
         if (gpu_pct_override_ >= 0) gpu_pct = gpu_pct_override_;
         if (gpu_pct <= 0) return false;
 
@@ -731,11 +746,12 @@ public:
         const bool use_dp4a = (kbits <= 2u) && tarkh_dp4a_active_ && (B > 32u);
         const bool use_32x32 = !use_dp4a && (B <= 32u);
 
-        int gpu_pct = 60;
+        const bool mali_xclipse = is_mali_or_xclipse();
+        int gpu_pct = mali_xclipse ? 45 : 60;
         if (B < 64u) {
-            gpu_pct = (kbits <= 2u) ? 50 : 55;
+            gpu_pct = mali_xclipse ? 35 : ((kbits <= 2u) ? 50 : 55);
         } else {
-            gpu_pct = 60;
+            gpu_pct = mali_xclipse ? 45 : 60;
         }
         if (gpu_pct_override_ >= 0) gpu_pct = gpu_pct_override_;
         if (gpu_pct <= 0) return false;
@@ -1136,6 +1152,7 @@ public:
                           vkBeginCommandBuffer_(cmd_, &cbi) == VK_SUCCESS);
             }
             if (sub_ok) {
+                emit_host_to_compute_barrier();
                 VkPipeline cur_pipe = VK_NULL_HANDLE;
                 for (uint32_t s = 0u; s < n_subs; ++s) {
                     const auto & sd = moe_subs_[s];
@@ -1149,6 +1166,7 @@ public:
                     vkCmdPushConstants_(cmd_, layout_tarkh_hbcq_a8_64_, VK_SHADER_STAGE_COMPUTE_BIT, 0u, 20u, pc);
                     vkCmdDispatch_(cmd_, sd.gx, sd.gy, 1u);
                 }
+                emit_compute_to_host_barrier();
                 sub_ok = (vkEndCommandBuffer_(cmd_) == VK_SUCCESS);
             }
             if (sub_ok) {
@@ -1238,7 +1256,9 @@ public:
         if (W.rot_out > 64 || (W.rot_out > 1 && (W.N % std::max(64, W.rot_out)) != 0)) return false;
         if (static_cast<size_t>(N) * static_cast<size_t>(K) < 2097152u) return false;
 
-        int gpu_pct = (B >= 64u) ? 60 : 50;
+        int gpu_pct = is_mali_or_xclipse()
+            ? ((B >= 64u) ? 45 : 35)
+            : ((B >= 64u) ? 60 : 50);
         if (gpu_pct_override_ >= 0) gpu_pct = gpu_pct_override_;
         if (gpu_pct <= 0) return false;
 
@@ -1576,6 +1596,7 @@ public:
                           vkBeginCommandBuffer_(cmd_, &cbi) == VK_SUCCESS);
             }
             if (sub_ok) {
+                emit_host_to_compute_barrier();
                 struct TvqPC { uint32_t N; uint32_t K; uint32_t B; float unit; };
                 VkPipeline cur_pipe = VK_NULL_HANDLE;
                 for (uint32_t s = 0u; s < n_subs; ++s) {
@@ -1590,6 +1611,7 @@ public:
                     vkCmdPushConstants_(cmd_, layout_tarkh_tvq_dp4a_, VK_SHADER_STAGE_COMPUTE_BIT, 0u, sizeof(pc), &pc);
                     vkCmdDispatch_(cmd_, sd.gx, sd.gy, 1u);
                 }
+                emit_compute_to_host_barrier();
                 sub_ok = (vkEndCommandBuffer_(cmd_) == VK_SUCCESS);
             }
             if (sub_ok) {
@@ -1719,7 +1741,32 @@ public:
         vkGetPhysicalDeviceProperties_(phys_, &props);
         dev_name_ = props.deviceName;
         dev_type_ = props.deviceType;
+        vendor_id_ = props.vendorID;
         api_ver_ = props.apiVersion;
+        // Guard against software/virtual/V3D/PowerVR GPUs unless explicitly forced (TARKH_VK_FORCE=1).
+        {
+            const char * force_ev = std::getenv("TARKH_VK_FORCE");
+            const bool forced = (force_ev && force_ev[0] && std::strcmp(force_ev, "0") != 0);
+            if (!forced) {
+                std::string lname = dev_name_;
+                for (char & c : lname) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                const bool bad_gpu =
+                    (dev_type_ == VK_PHYSICAL_DEVICE_TYPE_CPU) ||
+                    (dev_type_ == VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU) ||
+                    (vendor_id_ == 0x1AE0u) || (vendor_id_ == 0x10005u) ||
+                    (vendor_id_ == 0x14E4u) || // Broadcom V3D (Raspberry Pi)
+                    (vendor_id_ == 0x1010u) || // PowerVR (guarded)
+                    (lname.find("llvmpipe") != std::string::npos) ||
+                    (lname.find("swiftshader") != std::string::npos) ||
+                    (lname.find("lavapipe") != std::string::npos) ||
+                    (lname.find("v3d") != std::string::npos) ||
+                    (lname.find("powervr") != std::string::npos);
+                if (bad_gpu) {
+                    shutdown();
+                    return false;
+                }
+            }
+        }
         min_ssbo_align_ = std::max<size_t>(64u, static_cast<size_t>(props.limits.minStorageBufferOffsetAlignment));
         max_ssbo_range_ = static_cast<size_t>(props.limits.maxStorageBufferRange);
         vkGetPhysicalDeviceMemoryProperties_(phys_, &mem_props_);
@@ -1831,7 +1878,8 @@ public:
                 p2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
                 p2.pNext = &dpp;
                 pGetProps2(phys_, &p2);
-                accel_ok = (dpp.integerDotProductAccumulatingSaturating4x8BitPackedSignedAccelerated == VK_TRUE);
+                accel_ok = (dpp.integerDotProduct4x8BitPackedSignedAccelerated == VK_TRUE ||
+                            dpp.integerDotProductAccumulatingSaturating4x8BitPackedSignedAccelerated == VK_TRUE);
             }
             probed_dp4a = accel_ok;
         }
@@ -2011,18 +2059,26 @@ public:
         }
         ready_ = true;
         mobile_uma_canary_ok_ = false;
-        if (tarkh_ready_ && !has_host_cached_uma() &&
-            dev_type_ == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && has_unified_mem()) {
+        const bool needs_mobile_canary =
+            tarkh_ready_ &&
+            dev_type_ == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU &&
+            has_unified_mem() &&
+            (!has_host_cached_uma() || is_mali_or_xclipse());
+        if (needs_mobile_canary) {
             const char * ev = std::getenv("TARKH_VK_MALI");
             const bool allowed = (!ev || std::strcmp(ev, "0") != 0);
             if (allowed) {
-                mobile_uma_canary_ok_ = verify_mobile_uma_canary();
+                double p8_err = 0.0, tvq_err = 0.0;
+                mobile_uma_canary_ok_ = verify_mobile_uma_canary(&p8_err, &tvq_err, /*disable_tvq_on_fail=*/true);
                 if (mobile_uma_canary_ok_) {
-                    std::fprintf(stderr, "[tarkh-vk] mobile UMA canary PASSED on %s (enabling hybrid Vulkan prefill)\n",
-                                 dev_name_.c_str());
+                    std::fprintf(stderr,
+                                 "[tarkh-vk] mobile UMA canary PASSED on %s (vendor=0x%04x, plain8_err=%.2e, tvq2_dp4a=%s err=%.2e) -> hybrid Vulkan prefill ACTIVE\n",
+                                 dev_name_.c_str(), vendor_id_, p8_err,
+                                 tarkh_tvq_active_ ? "on" : "off", tvq_err);
                 } else {
-                    std::fprintf(stderr, "[tarkh-vk] mobile UMA probe skipped GPU prefill on %s; keeping safe CPU prefill\n",
-                                 dev_name_.c_str());
+                    std::fprintf(stderr,
+                                 "[tarkh-vk] mobile UMA canary failed on %s (vendor=0x%04x, plain8_err=%.2e, tvq2_err=%.2e); keeping safe CPU prefill\n",
+                                 dev_name_.c_str(), vendor_id_, p8_err, tvq_err);
                 }
             }
         }
@@ -2377,6 +2433,7 @@ private:
     size_t max_ssbo_range_ = 128ULL * 1024 * 1024;
     std::string dev_name_;
     VkPhysicalDeviceType dev_type_ = VK_PHYSICAL_DEVICE_TYPE_OTHER;
+    uint32_t vendor_id_ = 0;
     uint32_t api_ver_ = 0;
     uint32_t qfam_ = 0;
     VkInstance inst_ = VK_NULL_HANDLE;
@@ -2634,9 +2691,17 @@ private:
     }
 
     bool has_unified_mem() const {
-        const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        const VkMemoryPropertyFlags want_coh = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        const VkMemoryPropertyFlags want_vis = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
         for (uint32_t i = 0; i < mem_props_.memoryTypeCount; ++i) {
-            if ((mem_props_.memoryTypes[i].propertyFlags & want) == want) return true;
+            if ((mem_props_.memoryTypes[i].propertyFlags & want_coh) == want_coh) return true;
+        }
+        // Non-coherent integrated mobile UMA (some Mali / Xclipse drivers expose DEVICE_LOCAL | HOST_VISIBLE | HOST_CACHED
+        // without HOST_COHERENT; our staging path already calls flush_uma/invalidate_uma + compute barriers).
+        if (dev_type_ == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+            for (uint32_t i = 0; i < mem_props_.memoryTypeCount; ++i) {
+                if ((mem_props_.memoryTypes[i].propertyFlags & want_vis) == want_vis) return true;
+            }
         }
         return false;
     }
@@ -2649,8 +2714,12 @@ private:
     }
 
     bool alloc_buf(size_t sz, VkBufferUsageFlags usage, bool host_vis, Buf & out, bool prefer_cached = false) {
+        out = {};
         VkBufferCreateInfo bci { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, nullptr, 0, sz, usage, VK_SHARING_MODE_EXCLUSIVE, 0, nullptr };
-        if (vkCreateBuffer_(dev_, &bci, nullptr, &out.buf) != VK_SUCCESS) return false;
+        if (vkCreateBuffer_(dev_, &bci, nullptr, &out.buf) != VK_SUCCESS) {
+            out = {};
+            return false;
+        }
         VkMemoryRequirements mr {};
         vkGetBufferMemoryRequirements_(dev_, out.buf, &mr);
         uint32_t mt = UINT32_MAX;
@@ -2673,14 +2742,42 @@ private:
             if (mt == UINT32_MAX) {
                 mt = find_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
             }
+            // Non-coherent mobile UMA fallbacks (ARM Mali / Immortalis / Samsung Xclipse drivers that omit HOST_COHERENT):
+            // staging paths already call flush_uma/invalidate_uma + explicit HOST<->COMPUTE memory barriers.
+            if (mt == UINT32_MAX) {
+                mt = find_mem_type(mr.memoryTypeBits,
+                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                    VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+            }
+            if (mt == UINT32_MAX) {
+                mt = find_mem_type(mr.memoryTypeBits,
+                    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+            }
+            if (mt == UINT32_MAX) {
+                mt = find_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
+            }
         } else {
             mt = find_mem_type(mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
         }
-        if (mt == UINT32_MAX) return false;
+        if (mt == UINT32_MAX) {
+            free_buf(out);
+            return false;
+        }
         VkMemoryAllocateInfo mai { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, mr.size, mt };
-        if (vkAllocateMemory_(dev_, &mai, nullptr, &out.mem) != VK_SUCCESS) return false;
-        vkBindBufferMemory_(dev_, out.buf, out.mem, 0);
-        if (host_vis) vkMapMemory_(dev_, out.mem, 0, sz, 0, &out.mapped);
+        if (vkAllocateMemory_(dev_, &mai, nullptr, &out.mem) != VK_SUCCESS) {
+            free_buf(out);
+            return false;
+        }
+        if (vkBindBufferMemory_(dev_, out.buf, out.mem, 0) != VK_SUCCESS) {
+            free_buf(out);
+            return false;
+        }
+        if (host_vis) {
+            if (vkMapMemory_(dev_, out.mem, 0, sz, 0, &out.mapped) != VK_SUCCESS || !out.mapped) {
+                free_buf(out);
+                return false;
+            }
+        }
         out.size = sz;
         out.non_coherent = ((mem_props_.memoryTypes[mt].propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) == 0);
         out.gen = ++buf_gen_;
@@ -2870,6 +2967,22 @@ private:
         }
     }
 
+    void emit_host_to_compute_barrier() {
+        if (!vkCmdPipelineBarrier_) return;
+        VkMemoryBarrier mb { VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                             VK_ACCESS_HOST_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT };
+        vkCmdPipelineBarrier_(cmd_, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                              0, 1, &mb, 0, nullptr, 0, nullptr);
+    }
+
+    void emit_compute_to_host_barrier() {
+        if (!vkCmdPipelineBarrier_) return;
+        VkMemoryBarrier mb { VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr,
+                             VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT };
+        vkCmdPipelineBarrier_(cmd_, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                              0, 1, &mb, 0, nullptr, 0, nullptr);
+    }
+
     bool dispatch_tarkh_async(VkPipeline pipe, VkPipelineLayout layout, VkDescriptorSet ds,
                               const void * pc, uint32_t pc_bytes, uint32_t gx, uint32_t gy) {
         if (vkResetFences_(dev_, 1, &fence_) != VK_SUCCESS) {
@@ -2882,10 +2995,12 @@ private:
             tarkh_ready_ = false; tarkh_a8_ready_ = false; tarkh_dp4a_active_ = false; tarkh_tvq_active_ = false;
             return false;
         }
+        emit_host_to_compute_barrier();
         vkCmdBindPipeline_(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
         vkCmdBindDescriptorSets_(cmd_, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &ds, 0, nullptr);
         vkCmdPushConstants_(cmd_, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, pc_bytes, pc);
         vkCmdDispatch_(cmd_, gx, gy, 1u);
+        emit_compute_to_host_barrier();
         if (vkEndCommandBuffer_(cmd_) != VK_SUCCESS) {
             tarkh_ready_ = false; tarkh_a8_ready_ = false; tarkh_dp4a_active_ = false; tarkh_tvq_active_ = false;
             return false;
@@ -3225,10 +3340,49 @@ private:
         return true;
     }
 
+    void release_prefill_stage_locked() {
+        if (!ready_ || !dev_) return;
+        const bool had_stage = (w_stage_.buf || s_stage_.buf || x_stage_.buf || sx_stage_.buf || y_stage_.buf);
+        if (had_stage && vkQueueWaitIdle_ && queue_) {
+            vkQueueWaitIdle_(queue_);
+        }
+        free_buf(w_stage_);
+        free_buf(s_stage_);
+        free_buf(x_stage_);
+        free_buf(sx_stage_);
+        free_buf(y_stage_);
+        for (int i = 0; i < 4; ++i) bound_p8_gen_[i] = 0;
+        for (int i = 0; i < 3; ++i) bound_hbcq_gen_[i] = 0;
+        for (int i = 0; i < 5; ++i) bound_p8_dp4a_gen_[i] = 0;
+        for (int i = 0; i < 5; ++i) bound_tvq_dp4a_gen_[i] = 0;
+        for (int i = 0; i < 4; ++i) bound_hbcq_dp4a_gen_[i] = 0;
+        for (int i = 0; i < 4; ++i) bound_hbcq_a8_64_gen_[i] = 0;
+        for (int i = 0; i < 4; ++i) bound_hbcq_a8_32_gen_[i] = 0;
+        if (moe_subs_.capacity() > 64) { std::vector<MoeSubDispatch>().swap(moe_subs_); }
+        else { moe_subs_.clear(); }
+        if (tvq_moe_subs_.capacity() > 64) { std::vector<TvqMoeSubDispatch>().swap(tvq_moe_subs_); }
+        else { tvq_moe_subs_.clear(); }
+        if (moe_job_spans_.capacity() > 64) { std::vector<MoeJobSpan>().swap(moe_job_spans_); }
+        else { moe_job_spans_.clear(); }
+        if (moe_mixed_row_map_.capacity() > 1024) { std::vector<uint32_t>().swap(moe_mixed_row_map_); }
+        else { moe_mixed_row_map_.clear(); }
+        if (moe_buf_infos_.capacity() > 256) { std::vector<VkDescriptorBufferInfo>().swap(moe_buf_infos_); }
+        else { moe_buf_infos_.clear(); }
+        if (moe_writes_.capacity() > 256) { std::vector<VkWriteDescriptorSet>().swap(moe_writes_); }
+        else { moe_writes_.clear(); }
+    }
+
     // Universal <0.5 ms numerical self-check for non-Adreno mobile GPUs (ARM Mali / Immortalis /
-    // Samsung Xclipse) whose UMA heap is non-coherent or uncached. Verifies exact Plain8 staging +
-    // flush/invalidate + compute dispatch parity before allowing `has_mobile_uma_prefill()`.
-    bool verify_mobile_uma_canary() {
+    // Samsung Xclipse) whose UMA heap may be uncached or non-coherent.
+    //  1) Verifies Plain8 offset-128 staging + flush/invalidate + compute barrier parity.
+    //  2) When DP4A TVQ is active, ALSO verifies TVQ2 DP4A (`kSpvTarkhTvq2Dp4a_64x32`) parity against
+    //     exact scalar CPU reference so buggy Mali DP4A drivers (e.g. older Mali-G615) are safely gated
+    //     while compliant Mali-G720 / Immortalis-G925 / Xclipse GPUs unlock full Hybrid Vulkan Prefill!
+    bool verify_mobile_uma_canary(double * out_p8_err = nullptr,
+                                  double * out_tvq_err = nullptr,
+                                  bool disable_tvq_on_fail = true) {
+        if (out_p8_err) *out_p8_err = -1.0;
+        if (out_tvq_err) *out_tvq_err = -1.0;
         if (!pipe_tarkh_plain8_ || !layout_tarkh_plain8_ || !ds_tarkh_plain8_) return false;
         constexpr uint32_t kN = 32u, kK = 64u, kB = 4u;
         const size_t w_need = size_t(kN) * size_t(kK);
@@ -3239,6 +3393,7 @@ private:
             !ensure_stage(s_stage_, s_need, 16ULL * 1024) ||
             !ensure_stage(x_stage_, x_need, 64ULL * 1024) ||
             !ensure_stage(y_stage_, y_need, 64ULL * 1024)) {
+            release_prefill_stage_locked();
             return false;
         }
         ensure_bound_p8();
@@ -3248,8 +3403,9 @@ private:
         for (uint32_t r = 0; r < kN; ++r) {
             sm[r] = fp32_to_fp16(0.25f);
             for (uint32_t k = 0; k < kK; ++k) {
-                const int8_t q = static_cast<int8_t>(((int(r * 7u + k * 3u) % 11) - 5));
-                wm[r * kK + k] = static_cast<uint8_t>(q);
+                // Plain8 format stores signed weights with +128 unsigned bias (`int(u8) - 128`)!
+                const int q = ((int(r * 7u + k * 3u) % 11) - 5);
+                wm[r * kK + k] = static_cast<uint8_t>(q + 128);
             }
         }
         for (uint32_t b = 0; b < kB; ++b) {
@@ -3263,27 +3419,129 @@ private:
         const uint32_t pc[4] = { kN, kK, kB, 0u };
         if (!dispatch_tarkh_sync(pipe_tarkh_plain8_, layout_tarkh_plain8_, ds_tarkh_plain8_,
                                  pc, 16u, 1u, 1u)) {
-            release_prefill_stage();
+            release_prefill_stage_locked();
             return false;
         }
         if (y_stage_.non_coherent) invalidate_uma(y_stage_);
         const auto * ym = static_cast<const float *>(y_stage_.mapped);
         float max_err = 0.0f;
-        bool ok = true;
-        for (uint32_t b = 0; b < kB && ok; ++b) {
+        bool p8_ok = true;
+        for (uint32_t b = 0; b < kB && p8_ok; ++b) {
             for (uint32_t r = 0; r < kN; ++r) {
                 float ref = 0.0f;
                 for (uint32_t k = 0; k < kK; ++k) {
-                    const float wv = static_cast<float>(static_cast<int8_t>(wm[r * kK + k])) * 0.25f;
+                    const float wv = static_cast<float>(static_cast<int>(wm[r * kK + k]) - 128) * 0.25f;
                     ref += wv * xm[b * kK + k];
                 }
                 const float got = ym[b * kN + r];
-                if (!std::isfinite(got)) { ok = false; break; }
+                if (!std::isfinite(got)) { p8_ok = false; break; }
                 max_err = std::max(max_err, std::fabs(got - ref));
             }
         }
-        release_prefill_stage();
-        return ok && max_err < 1e-2f;
+        if (out_p8_err) *out_p8_err = static_cast<double>(max_err);
+        if (!p8_ok || max_err >= 1e-2f) {
+            if (disable_tvq_on_fail) {
+                tarkh_ready_ = false;
+                tarkh_a8_ready_ = false;
+                tarkh_dp4a_active_ = false;
+                tarkh_tvq_active_ = false;
+            }
+            release_prefill_stage_locked();
+            return false;
+        }
+
+        // Phase 2: Live TVQ2 DP4A numerical parity canary (exact shader used by .tarkh hybrid prefill!)
+        if (tarkh_tvq_active_ && pipe_tarkh_tvq_dp4a_32_[0] && layout_tarkh_tvq_dp4a_ && ds_tarkh_tvq_dp4a_) {
+            constexpr uint32_t tN = 64u, tK = 128u, tB = 8u;
+            constexpr float tUnit = 0.015625f;
+            auto next_u32 = [](uint32_t & st) -> uint32_t {
+                st ^= st << 13; st ^= st >> 17; st ^= st << 5; return st;
+            };
+            uint32_t rng = 0x5A17D82Au;
+            std::vector<int8_t> cb(32);
+            for (auto & c : cb) c = static_cast<int8_t>(static_cast<int>(next_u32(rng) % 241u) - 120);
+            std::vector<uint16_t> sr(tN);
+            for (uint32_t r = 0; r < tN; ++r) {
+                sr[r] = qc::tarkh::f32_to_f16_rne(0.20f + 0.015f * static_cast<float>(r & 31u));
+            }
+            std::vector<uint8_t> idx(size_t(tN) * size_t(tK / 2u));
+            for (auto & v : idx) v = static_cast<uint8_t>(next_u32(rng) & 15u);
+            std::vector<uint8_t> packed;
+            qc::tarkh::pack_tvq_from_indices(qc::tarkh::TvqCode::TVQ2, int(tN), int(tK), idx.data(), packed);
+            std::vector<int8_t> xq(size_t(tB) * size_t(tK));
+            for (auto & x : xq) x = static_cast<int8_t>(static_cast<int>(next_u32(rng) % 201u) - 100);
+            std::vector<float> sx(tB);
+            for (uint32_t b = 0; b < tB; ++b) sx[b] = 0.02f + 0.005f * static_cast<float>(b);
+
+            const size_t tw_need = packed.size() + 16u;
+            const size_t ts_need = 128u + size_t(tN) * sizeof(uint16_t) + 16u;
+            const size_t tx_need = xq.size() + 16u;
+            const size_t tsx_need = size_t(tB) * sizeof(float);
+            const size_t ty_need = size_t(tB) * size_t(tN) * sizeof(float);
+            bool tvq_ok = false;
+            float tvq_max_err = 1e9f;
+            if (ensure_stage(w_stage_, tw_need, 64ULL * 1024) &&
+                ensure_stage(s_stage_, ts_need, 16ULL * 1024) &&
+                ensure_stage(x_stage_, tx_need, 64ULL * 1024) &&
+                ensure_stage(sx_stage_, tsx_need, 4ULL * 1024) &&
+                ensure_stage(y_stage_, ty_need, 64ULL * 1024)) {
+                ensure_bound_tvq_dp4a();
+                std::memcpy(w_stage_.mapped, packed.data(), packed.size());
+                std::memset(static_cast<uint8_t *>(w_stage_.mapped) + packed.size(), 0, 16u);
+                auto * sm_b = static_cast<uint8_t *>(s_stage_.mapped);
+                std::memset(sm_b, 0, ts_need);
+                std::memcpy(sm_b, cb.data(), cb.size());
+                std::memcpy(sm_b + 128u, sr.data(), sr.size() * sizeof(uint16_t));
+                std::memcpy(x_stage_.mapped, xq.data(), xq.size());
+                std::memset(static_cast<uint8_t *>(x_stage_.mapped) + xq.size(), 0, 16u);
+                std::memcpy(sx_stage_.mapped, sx.data(), tsx_need);
+                if (w_stage_.non_coherent) flush_uma(w_stage_);
+                if (s_stage_.non_coherent) flush_uma(s_stage_);
+                if (x_stage_.non_coherent) flush_uma(x_stage_);
+                if (sx_stage_.non_coherent) flush_uma(sx_stage_);
+
+                struct TvqPC { uint32_t N; uint32_t K; uint32_t B; float unit; };
+                const TvqPC tpc { tN, tK, tB, tUnit };
+                if (dispatch_tarkh_sync(pipe_tarkh_tvq_dp4a_32_[0], layout_tarkh_tvq_dp4a_, ds_tarkh_tvq_dp4a_,
+                                        &tpc, sizeof(tpc), 1u, 1u)) {
+                    if (y_stage_.non_coherent) invalidate_uma(y_stage_);
+                    const auto * tym = static_cast<const float *>(y_stage_.mapped);
+                    tvq_max_err = 0.0f;
+                    tvq_ok = true;
+                    for (uint32_t b = 0; b < tB && tvq_ok; ++b) {
+                        const int8_t * xb = xq.data() + size_t(b) * tK;
+                        for (uint32_t r = 0; r < tN; ++r) {
+                            const uint8_t * ri = idx.data() + size_t(r) * (tK / 2u);
+                            int64_t dot = 0;
+                            for (uint32_t p = 0; p < tK / 2u; ++p) {
+                                const uint32_t ci = ri[p];
+                                dot += int32_t(cb[ci]) * int32_t(xb[2u * p]) +
+                                       int32_t(cb[16u + ci]) * int32_t(xb[2u * p + 1u]);
+                            }
+                            const float ref = float(dot) * (qc::tarkh::f16_to_f32(sr[r]) * tUnit * sx[b]);
+                            const float got = tym[size_t(b) * tN + r];
+                            if (!std::isfinite(got)) { tvq_ok = false; break; }
+                            const float rel = std::fabs(got - ref) / std::max(1.0f, std::fabs(ref));
+                            tvq_max_err = std::max(tvq_max_err, rel);
+                        }
+                    }
+                    if (tvq_max_err >= 1e-3f) tvq_ok = false;
+                }
+            }
+            if (out_tvq_err) *out_tvq_err = static_cast<double>(tvq_max_err);
+            if (!tvq_ok) {
+                if (disable_tvq_on_fail) {
+                    // Fail closed for buggy DP4A drivers (e.g. broken Mali-G615 driver): disable DP4A/TVQ
+                    // and fall back cleanly to safe CPU prefill rather than emitting garbage tokens!
+                    tarkh_tvq_active_ = false;
+                    tarkh_dp4a_active_ = false;
+                }
+                release_prefill_stage_locked();
+                return false;
+            }
+        }
+        release_prefill_stage_locked();
+        return true;
     }
 
     bool create_pipelines(bool try_fp16) {
@@ -3340,7 +3598,28 @@ public:
     static inline size_t tvq_moe_job_s_bytes(const qc::tarkh::TarkhVqMatrixView &, size_t = 256u) { return 0u; }
     bool unified_uma() const { return false; }
     bool has_host_cached_uma() const { return false; }
+    static bool is_xclipse_gpu(uint32_t vendor_id, const std::string & dev_name,
+                               bool is_integrated, bool is_android) {
+        if (vendor_id == 0x144Du) return true;
+        std::string ln;
+        ln.reserve(dev_name.size());
+        for (unsigned char c : dev_name) {
+            ln.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : static_cast<char>(c));
+        }
+        if (ln.find("xclipse") != std::string::npos) return true;
+        if (is_android && vendor_id == 0x1002u && is_integrated) return true;
+        return false;
+    }
+    static bool is_mali_or_xclipse_gpu(uint32_t vendor_id, const std::string & dev_name,
+                                       bool is_integrated, bool is_android) {
+        return vendor_id == 0x13B5u || is_xclipse_gpu(vendor_id, dev_name, is_integrated, is_android);
+    }
     bool has_mobile_uma_prefill() const { return false; }
+    uint32_t vendor_id() const { return 0u; }
+    bool mobile_uma_canary_ok() const { return false; }
+    bool is_xclipse() const { return false; }
+    bool is_mali_or_xclipse() const { return false; }
+    bool run_mobile_prefill_self_test(double * = nullptr, double * = nullptr) { return false; }
     const std::string & device_name() const { static const std::string kNone = "none"; return kNone; }
     bool init(bool = true, bool = true) { return false; }
     void shutdown() {}

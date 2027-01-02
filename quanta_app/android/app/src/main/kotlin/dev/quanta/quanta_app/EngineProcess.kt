@@ -84,60 +84,179 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             .map { it.first }
     }.getOrNull()
 
-    private fun fastPerformanceCpus(allowed: List<Int>): List<Int>? = runCatching {
-        val freqs = allowed.map { cpu ->
-            val path = "/sys/devices/system/cpu/cpu$cpu/cpufreq/cpuinfo_max_freq"
-            val frequency = File(path).readText().trim().toLong()
-            require(frequency > 0)
-            cpu to frequency
-        }.sortedWith(compareByDescending<Pair<Int, Long>> { it.second }.thenBy { it.first })
-        val maxFreq = freqs.first().second
-        val minFreq = freqs.last().second
-        if (minFreq * 5 < maxFreq * 4) {
-            val fast = freqs.filter { it.second > minFreq }.map { it.first }
-            if (fast.size >= 2) return@runCatching fast
+    internal data class CpuTopologyProfile(
+        val fastCpus: List<Int>,
+        val nonPrimeBigCpus: List<Int>,
+        val nonPrimeBigCount: Int,
+        val littleCount: Int,
+        val isAllBigCore: Boolean,
+        val recommendedDecodeThreads: Int,
+        val recommendedPrefillThreads: Int,
+    )
+
+    companion object {
+        private val ARM64_LITTLE_PARTS = setOf(
+            0xd03, // Cortex-A53
+            0xd04, // Cortex-A35
+            0xd05, // Cortex-A55
+            0xd46, // Cortex-A510
+            0xd80, // Cortex-A520
+            0xd88, // Cortex-A520AE
+            0x803, // Kryo 385 Silver
+            0x805, // Kryo 485 Silver
+            0x516, // Kryo 260 Silver
+        )
+
+        internal fun isArm64LittlePart(part: Int): Boolean = part in ARM64_LITTLE_PARTS
+
+        internal fun parseCpuPartsFromCpuinfo(cpuinfoText: String): Map<Int, Int> {
+            val out = mutableMapOf<Int, Int>()
+            var curCpu = -1
+            for (line in cpuinfoText.lineSequence()) {
+                val trimmed = line.trim()
+                if (trimmed.startsWith("processor")) {
+                    curCpu = trimmed.substringAfter(':', "").trim().toIntOrNull() ?: -1
+                } else if (trimmed.startsWith("CPU part") && curCpu >= 0) {
+                    val raw = trimmed.substringAfter(':', "").trim()
+                    val parsed = if (raw.startsWith("0x", ignoreCase = true)) {
+                        raw.substring(2).toIntOrNull(16)
+                    } else {
+                        raw.toIntOrNull()
+                    }
+                    if (parsed != null && parsed > 0) {
+                        out[curCpu] = parsed
+                    }
+                }
+            }
+            return out
         }
-        freqs.map { it.first }
+
+        /**
+         * Universal ARM64 microarchitecture-aware CPU classifier (mirrors C++ `quanta_core/pool.hpp`).
+         * Correctly detects All-Big-Core SoCs (Dimensity 8400/9300/9400, Snapdragon 8 Elite 2+6,
+         * Snapdragon 8s Gen 4 1+7) as well as Big.LITTLE SoCs (SD8G3 1+5+2, Exynos 2400 1+2+3+4,
+         * Pixel Tensor G3/G4/G5, Dimensity 7300/8300).
+         */
+        internal fun classifyCpuTopology(
+            allowed: List<Int>,
+            freqByCpu: Map<Int, Long>,
+            partByCpu: Map<Int, Int>,
+        ): CpuTopologyProfile {
+            val ranked = allowed.map { cpu ->
+                Triple(cpu, freqByCpu[cpu] ?: 0L, partByCpu[cpu] ?: 0)
+            }.sortedWith(
+                compareBy<Triple<Int, Long, Int>> { isArm64LittlePart(it.third) }
+                    .thenByDescending { it.second }
+                    .thenBy { it.first },
+            )
+            if (ranked.isEmpty()) {
+                return CpuTopologyProfile(emptyList(), emptyList(), 0, 0, false, 1, 1)
+            }
+            val nLittle = ranked.count { it.third != 0 && isArm64LittlePart(it.third) }
+            val nBig = ranked.count { it.third != 0 && !isArm64LittlePart(it.third) }
+            val hasArmParts = (nLittle + nBig) >= 2
+            val positiveFreqs = ranked.map { it.second }.filter { it > 0L }
+            val maxFreq = positiveFreqs.maxOrNull() ?: 0L
+            val minFreq = positiveFreqs.minOrNull() ?: 0L
+            val freqAsymmetric = maxFreq > 0L && minFreq > 0L && minFreq * 100L < maxFreq * 92L
+
+            val fastEntries: List<Triple<Int, Long, Int>>
+            val littleCount: Int
+            val isAllBigCore: Boolean
+
+            if (hasArmParts && nBig >= 2 && (nLittle >= 1 || nBig >= 4 || nBig * 2 >= ranked.size)) {
+                fastEntries = ranked.filter { !isArm64LittlePart(it.third) }
+                littleCount = nLittle
+                isAllBigCore = (nLittle == 0 && freqAsymmetric && ranked.size >= 6)
+            } else {
+                val freqFast = if (freqAsymmetric) ranked.filter { it.second > minFreq } else emptyList()
+                if (freqFast.size >= 2) {
+                    fastEntries = freqFast
+                    littleCount = ranked.size - freqFast.size
+                    isAllBigCore = false
+                } else {
+                    fastEntries = ranked
+                    littleCount = 0
+                    isAllBigCore = false
+                }
+            }
+
+            val fastCpus = fastEntries.map { it.first }
+            val fastCount = fastCpus.size.coerceAtLeast(1)
+
+            // Non-prime Big performance cores for Fast Cool Eco (excludes hottest maxFreq prime cluster
+            // and in-order LITTLE cores, while keeping ALL remaining Big cores across both Big.LITTLE
+            // and All-Big-Core SoCs such as Dimensity 8400 7x A725 and Snapdragon 8 Elite 6x Oryon-M!).
+            val primeBig = if (maxFreq > 0L) fastEntries.filter { it.second == maxFreq } else emptyList()
+            val nonPrimeBig = if (maxFreq > 0L && primeBig.size < fastEntries.size) {
+                fastEntries.filter { it.second < maxFreq }
+            } else {
+                emptyList()
+            }
+            val littleEntries = ranked.filter { entry -> fastCpus.none { it == entry.first } }
+            val ecoRanked = if (nonPrimeBig.size >= 2) {
+                nonPrimeBig.map { it.first } + littleEntries.map { it.first } + primeBig.map { it.first }
+            } else {
+                ranked.map { it.first }
+            }
+
+            val (recDecode, recPrefill) = when {
+                littleCount == 0 && fastCount >= 8 ->
+                    minOf(6, fastCount - 2) to maxOf(minOf(6, fastCount - 2), fastCount - 1)
+                littleCount == 0 && fastCount >= 6 ->
+                    (fastCount - 1) to (fastCount - 1)
+                else ->
+                    fastCount to fastCount
+            }
+
+            return CpuTopologyProfile(
+                fastCpus = fastCpus,
+                nonPrimeBigCpus = ecoRanked,
+                nonPrimeBigCount = nonPrimeBig.size,
+                littleCount = littleCount,
+                isAllBigCore = isAllBigCore,
+                recommendedDecodeThreads = recDecode.coerceAtLeast(1),
+                recommendedPrefillThreads = recPrefill.coerceAtLeast(1),
+            )
+        }
+    }
+
+    private fun readCpuTopologyProfile(allowed: List<Int>): CpuTopologyProfile? = runCatching {
+        val onlineCpus = allowed.filter { cpu ->
+            val onlineFile = File("/sys/devices/system/cpu/cpu$cpu/online")
+            if (!onlineFile.exists()) true
+            else runCatching { onlineFile.readText().trim() != "0" }.getOrDefault(true)
+        }.ifEmpty { allowed }
+        val freqByCpu = mutableMapOf<Int, Long>()
+        for (cpu in onlineCpus) {
+            val f = runCatching {
+                File("/sys/devices/system/cpu/cpu$cpu/cpufreq/cpuinfo_max_freq").readText().trim().toLong()
+            }.getOrNull()?.takeIf { it > 0L } ?: runCatching {
+                File("/sys/devices/system/cpu/cpu$cpu/cpufreq/scaling_max_freq").readText().trim().toLong()
+            }.getOrNull() ?: 0L
+            if (f > 0L) freqByCpu[cpu] = f
+        }
+        val partByCpu = runCatching {
+            parseCpuPartsFromCpuinfo(File("/proc/cpuinfo").readText())
+        }.getOrDefault(emptyMap())
+        classifyCpuTopology(onlineCpus, freqByCpu, partByCpu)
     }.getOrNull()
 
-    /**
-     * Ranks Big performance cores ahead of the single Prime thermal-spike core
-     * (e.g. Cortex-A720 ahead of Cortex-X4) for Eco power/thermal efficiency.
-     */
-    private fun bigNonPrimeCpus(allowed: List<Int>): List<Int>? = runCatching {
-        val freqs = allowed.map { cpu ->
-            val path = "/sys/devices/system/cpu/cpu$cpu/cpufreq/cpuinfo_max_freq"
-            val frequency = File(path).readText().trim().toLong()
-            require(frequency > 0)
-            cpu to frequency
-        }.sortedWith(compareByDescending<Pair<Int, Long>> { it.second }.thenBy { it.first })
-        val maxFreq = freqs.first().second
-        val minFreq = freqs.last().second
-        val nonPrime = freqs.filter { it.second < maxFreq }
-        val bigCores = nonPrime.filter { it.second > minFreq }.map { it.first }
-        if (bigCores.size >= 2) {
-            val littleCores = nonPrime.filter { it.second <= minFreq }.map { it.first }
-            val primeCores = freqs.filter { it.second == maxFreq }.map { it.first }
-            return@runCatching bigCores + littleCores + primeCores
-        }
-        freqs.map { it.first }
-    }.getOrNull()
+    private fun fastPerformanceCpus(allowed: List<Int>): List<Int>? =
+        readCpuTopologyProfile(allowed)?.fastCpus?.takeIf { it.isNotEmpty() }
 
     /**
-     * Counts non-prime Big performance cores (e.g. Cortex-A720 cores, excluding
-     * both the hottest Prime core and Little efficiency cores).
+     * Ranks Big performance cores ahead of the Prime thermal-spike cluster
+     * (e.g. Cortex-A720/A725/Oryon-M ahead of Cortex-X4/X925/Oryon-L) for Eco power/thermal efficiency.
      */
-    private fun bigNonPrimeCoreCount(allowed: List<Int>): Int = runCatching {
-        val freqs = allowed.map { cpu ->
-            val path = "/sys/devices/system/cpu/cpu$cpu/cpufreq/cpuinfo_max_freq"
-            val frequency = File(path).readText().trim().toLong()
-            require(frequency > 0)
-            cpu to frequency
-        }
-        val maxFreq = freqs.maxOf { it.second }
-        val minFreq = freqs.minOf { it.second }
-        freqs.count { it.second < maxFreq && it.second > minFreq }
-    }.getOrDefault(0)
+    private fun bigNonPrimeCpus(allowed: List<Int>): List<Int>? =
+        readCpuTopologyProfile(allowed)?.nonPrimeBigCpus?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Counts non-prime Big performance cores (excluding both hottest Prime cores and LITTLE cores).
+     */
+    private fun bigNonPrimeCoreCount(allowed: List<Int>): Int =
+        readCpuTopologyProfile(allowed)?.nonPrimeBigCount ?: 0
 
     private fun affinityMask(ranked: List<Int>, threads: Int): String =
         "0x" + ranked.take(threads.coerceIn(1, ranked.size)).fold(java.math.BigInteger.ZERO) { mask, cpu ->
@@ -255,16 +374,19 @@ internal class EngineProcess(context: Context, private val strings: NativeString
             1.0
         }
         val allowed = allowedCpus()
+        val cpuTopo = allowed?.let(::readCpuTopologyProfile)
         val rankedAll = allowed?.let(::fastestCpus)
-        val ecoRanked = allowed?.let(::bigNonPrimeCpus)
-        val nonPrimeBigCount = allowed?.let(::bigNonPrimeCoreCount) ?: 0
+        val ecoRanked = cpuTopo?.nonPrimeBigCpus?.takeIf { it.isNotEmpty() } ?: rankedAll
+        val nonPrimeBigCount = cpuTopo?.nonPrimeBigCount ?: 0
         val hasFastCoolEco = normalizedProfile == "eco" &&
             (ecoRanked?.size ?: 0) >= 4 &&
             nonPrimeBigCount >= 4
         val preferredCores = if (normalizedProfile == "eco") (ecoRanked ?: rankedAll) else rankedAll
-        val fastCores = allowed?.let(::fastPerformanceCpus)
+        val fastCores = cpuTopo?.fastCpus?.takeIf { it.isNotEmpty() }
         val fastCount = fastCores?.size
             ?: ((allowed?.size ?: Runtime.getRuntime().availableProcessors()) - 1).coerceAtLeast(1)
+        val autoQuantaDecodeThreads = cpuTopo?.recommendedDecodeThreads ?: fastCount
+        val autoQuantaPrefillThreads = cpuTopo?.recommendedPrefillThreads ?: fastCount
         val workerLimit = if (isInkling || isQwen4 || isMiniCpmO || isMiniCpm5 || isNanbeige) fastCount else Int.MAX_VALUE
         val ecoThreads = 4.coerceAtMost(workerLimit)
         val requestedDecodeThreads = if (threads <= 0) 4 else threads
@@ -794,12 +916,23 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         (steerFamilyKey.isNotEmpty() && f.name.lowercase().contains(steerFamilyKey))
                 }
         } else null
-        val rawQuantaThreads = if (threads <= 0) fastCount else rawDecodeThreads
+        val rawQuantaThreads = if (threads <= 0) autoQuantaDecodeThreads else rawDecodeThreads
         val quantaThreads = if (hasFastCoolEco) {
             ecoThreads
         } else {
             kotlin.math.round(rawQuantaThreads * effectiveThreadFactor).toInt()
                 .coerceIn(if (fastCount >= 2) 2 else 1, workerLimit)
+        }
+        val rawQuantaPrefillThreads = when {
+            prefillThreads > 0 -> prefillThreads.coerceAtMost(workerLimit)
+            threads > 0 -> rawDecodeThreads
+            else -> autoQuantaPrefillThreads
+        }
+        val quantaPrefillThreads = if (hasFastCoolEco) {
+            ecoThreads
+        } else {
+            kotlin.math.round(rawQuantaPrefillThreads * effectiveThreadFactor).toInt()
+                .coerceIn(quantaThreads, workerLimit)
         }
         val command = if (useQuantaCore) {
             mutableListOf(
@@ -812,6 +945,9 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                 "--slot-save-path", promptCache.directory.path,
                 "--log-progress",
             ).apply {
+                if (quantaPrefillThreads > quantaThreads) {
+                    addAll(listOf("--threads-batch", quantaPrefillThreads.toString()))
+                }
                 // Empirical S24 Ultra finding: Snapdragon 8 Gen 3 CPU die (`cpu-1-2-1`) hits 80-83 C during
                 // normal cold-battery (32-36 C) bursts, so passing --thermal-cap-c 78 caused PowerGovernor to
                 // sleep 40-60% of every token! Keep sweetSpot/max 100% unthrottled (hardware DVFS guards die
@@ -849,7 +985,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                             // Tarkh v2.5: Native K4V4 KV (-28.3% KV RAM, 3/3 needles, 100% identical SHA on S24U & Pi 5).
                             add("--kv-k4v4")
                         }
-                        if (effectiveContextSize >= 16384 || longContextTurbo) {
+                        if (effectiveContextSize >= 8192 || longContextTurbo) {
                             add("--kv-binkv-q4")
                             add("--kv-binkv-adaptive")
                         }
@@ -885,7 +1021,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         if (cache != "f16") {
                             add("--kv-k4v4")
                         }
-                        if (effectiveContextSize >= 16384 || longContextTurbo) {
+                        if (effectiveContextSize >= 8192 || longContextTurbo) {
                             add("--kv-binkv-q4")
                             add("--kv-binkv-adaptive")
                         }
@@ -966,7 +1102,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         if (cache != "f16") {
                             add("--kv-k8v4")
                         }
-                        if (effectiveContextSize >= 16384 || longContextTurbo) {
+                        if (effectiveContextSize >= 8192 || longContextTurbo) {
                             add("--kv-binkv-q4")
                         }
                         if (inklingDf2Candidate != null) {
@@ -987,7 +1123,7 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                         if (cache != "f16") {
                             add("--kv-k8v4")
                         }
-                        if (effectiveContextSize >= 16384 || longContextTurbo) {
+                        if (effectiveContextSize >= 8192 || longContextTurbo) {
                             add("--kv-binkv-q4")
                         }
                         if (nanbeigeDf2Candidate != null) {
@@ -1226,10 +1362,17 @@ internal class EngineProcess(context: Context, private val strings: NativeString
                             android.util.Log.e("QuantaCore", line.take(400))
                         } else if (
                             line.contains("[qwen4-vision]") ||
+                            line.contains("[minicpmo5-vision]") ||
                             line.contains("[chat]") ||
                             line.contains("[duplex]") ||
                             line.contains("[tarkh-qwen4]") ||
+                            line.contains("[tarkh-minicpmo5]") ||
+                            line.contains("[tarkh-vk]") ||
+                            line.contains("[tarkh-profile]") ||
+                            line.contains("[pool]") ||
+                            line.contains("[think-budget]") ||
                             line.contains("[preload-qwen4]") ||
+                            line.contains("[quanta-pool]") ||
                             line.contains("[zipf-pin]")
                         ) {
                             android.util.Log.i("QuantaCore", line.take(400))

@@ -32,6 +32,158 @@
 
 namespace qc {
 
+enum class CpuTopologyClass : uint8_t {
+    Symmetric  = 0,
+    BigLittle  = 1,
+    AllBigCore = 2,
+};
+
+inline const char * cpu_topology_class_name(CpuTopologyClass c) noexcept {
+    switch (c) {
+        case CpuTopologyClass::Symmetric:  return "symmetric";
+        case CpuTopologyClass::BigLittle:  return "big_little";
+        case CpuTopologyClass::AllBigCore: return "all_big_core";
+    }
+    return "symmetric";
+}
+
+inline bool is_arm64_little_part(uint32_t part) noexcept {
+    // ARM & Qualcomm Kryo in-order LITTLE efficiency cores
+    // (Cortex-A35/A53/A55/A510/A520/A520AE + Kryo Silver).
+    // Out-of-order Big/Prime cores (A76/A78/A710/A715/A720 0xd81/A725 0xd87/
+    // X1..X4 0xd82/X925 0xd85/Qualcomm Oryon 0x001,0x002) return false!
+    switch (part) {
+        case 0xd03u: // Cortex-A53
+        case 0xd04u: // Cortex-A35
+        case 0xd05u: // Cortex-A55 (e.g. Dimensity 7300 4x A55 @ 2.0 GHz)
+        case 0xd46u: // Cortex-A510
+        case 0xd80u: // Cortex-A520 (SD8G3 / Exynos 2400 / Tensor G4 & G5)
+        case 0xd88u: // Cortex-A520AE
+        case 0x803u: // Kryo 385 Silver (A55)
+        case 0x805u: // Kryo 485 Silver (A55)
+        case 0x516u: // Kryo 260 Silver
+            return true;
+        default:
+            return false;
+    }
+}
+
+struct CpuProbeEntry {
+    int      cpu      = 0;
+    long     freq     = 0;
+    int      pkg      = 0;
+    int      core     = -1;
+    uint32_t cpu_part = 0;
+    bool     has_topo = false;
+};
+
+struct MobileThreadRecommendation {
+    CpuTopologyClass topology_class = CpuTopologyClass::Symmetric;
+    int              total_cores    = 1;
+    int              fast_cores     = 1;
+    int              little_cores   = 0;
+    int              decode_threads = 1;
+    int              prefill_threads = 1;
+};
+
+// Pure, platform-testable classifier for ARM64 & heterogeneous mobile SoCs:
+//  - Separates out-of-order Big/Prime cores from in-order LITTLE cores via CPU part IDs.
+//  - NEVER drops lower-clocked Big clusters on All-Big-Core SoCs (Dimensity 8400/9300/9400,
+//    Snapdragon 8 Elite 2+6, Snapdragon 8s Gen 4 1+7)!
+//  - On Android All-Big-Core (>= 8 Big cores, 0 LITTLE), recommends decode=6 / prefill=7
+//    so LPDDR5X stays saturated while 1-2 Big cores remain free for Android OS / UI / Vulkan / UFS,
+//    eliminating 8-on-8 spin-barrier preemption convoys!
+inline MobileThreadRecommendation classify_arm64_cpu_entries(
+    std::vector<CpuProbeEntry> cpus,
+    bool is_android,
+    std::vector<CpuProbeEntry> * out_fast_cluster = nullptr)
+{
+    MobileThreadRecommendation rec{};
+    if (cpus.empty()) return rec;
+    rec.total_cores = static_cast<int>(cpus.size());
+
+    std::sort(cpus.begin(), cpus.end(), [&](const CpuProbeEntry & a, const CpuProbeEntry & b) {
+        const bool a_lit = is_arm64_little_part(a.cpu_part);
+        const bool b_lit = is_arm64_little_part(b.cpu_part);
+        if (a_lit != b_lit) return !a_lit;
+        return a.freq != b.freq ? a.freq > b.freq : a.cpu < b.cpu;
+    });
+
+    int n_little = 0;
+    int n_big = 0;
+    long max_f = 0, min_f = 0;
+    for (const auto & c : cpus) {
+        if (c.freq > 0) {
+            if (max_f == 0 || c.freq > max_f) max_f = c.freq;
+            if (min_f == 0 || c.freq < min_f) min_f = c.freq;
+        }
+        if (c.cpu_part == 0u) continue;
+        if (is_arm64_little_part(c.cpu_part)) ++n_little;
+        else ++n_big;
+    }
+
+    std::vector<CpuProbeEntry> fast_cluster;
+    fast_cluster.reserve(cpus.size());
+    const bool has_arm_parts = (n_big + n_little) >= 2;
+    const bool freq_asymmetric = (max_f > 0 && min_f > 0 && min_f * 100 < max_f * 92);
+
+    if (has_arm_parts && n_big >= 2 && (n_little >= 1 || n_big >= 4 || n_big * 2 >= rec.total_cores)) {
+        // Strategy 1 (ARM64 microarchitecture-aware):
+        //   - Big.LITTLE (n_little >= 1): keep all Big/Mid/Prime cores, exclude in-order LITTLE.
+        //   - All-Big-Core (n_little == 0): keep ALL Big cores (even if 1 core is parked/offline
+        //     under OEM hotplug: NEVER fall into frequency-ratio Strategy 2, which would drop
+        //     4x A725 on Dimensity 8400 or 6x Oryon-M on Snapdragon 8 Elite!).
+        for (const auto & c : cpus) {
+            if (!is_arm64_little_part(c.cpu_part)) fast_cluster.push_back(c);
+        }
+        if (n_little >= 1) {
+            rec.topology_class = CpuTopologyClass::BigLittle;
+        } else {
+            rec.topology_class = (freq_asymmetric && rec.total_cores >= 6)
+                ? CpuTopologyClass::AllBigCore
+                : CpuTopologyClass::Symmetric;
+        }
+        rec.little_cores = n_little;
+    } else {
+        // Strategy 2 (Frequency-cluster fallback for x86 hybrid P+E or unknown MIDR silicon):
+        if (freq_asymmetric) {
+            for (const auto & c : cpus) {
+                if (c.freq > min_f) fast_cluster.push_back(c);
+            }
+        }
+        if (fast_cluster.size() < 2) {
+            fast_cluster = cpus;
+            rec.topology_class = CpuTopologyClass::Symmetric;
+            rec.little_cores = 0;
+        } else {
+            rec.topology_class = CpuTopologyClass::BigLittle;
+            rec.little_cores = rec.total_cores - static_cast<int>(fast_cluster.size());
+        }
+    }
+
+    rec.fast_cores = std::max(1, static_cast<int>(fast_cluster.size()));
+    if (is_android && rec.little_cores == 0 && rec.fast_cores >= 8) {
+        // All-Big-Core flagship mobile SoCs (Dimensity 8400/9300/9400, Snapdragon 8 Elite, 8s Gen 4):
+        //   - Decode (memory-BW bound, tight spin barriers): 6 fast cores saturate LPDDR5X while
+        //     leaving 2 Big cores free for Android OS / UI / UFS pread() / audio.
+        //   - Prefill & Vision ViT (compute bound): 7 fast cores (+50%..+200% GOPS vs old 4T/2T)
+        //     while leaving 1 Big core free for Vulkan submit & OS interrupts.
+        rec.decode_threads  = std::min(6, rec.fast_cores - 2);
+        rec.prefill_threads = std::max(rec.decode_threads, rec.fast_cores - 1);
+    } else if (is_android && rec.little_cores == 0 && rec.fast_cores >= 6) {
+        rec.decode_threads  = rec.fast_cores - 1;
+        rec.prefill_threads = rec.fast_cores - 1;
+    } else {
+        rec.decode_threads  = rec.fast_cores;
+        rec.prefill_threads = rec.fast_cores;
+    }
+
+    if (out_fast_cluster) {
+        *out_fast_cluster = std::move(fast_cluster);
+    }
+    return rec;
+}
+
 inline std::vector<int> detect_fast_cpus(int requested = 0) {
 #if defined(__APPLE__)
     int pcores = 0;
@@ -78,31 +230,6 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
     for (int i = 0; i < n; ++i) out.push_back((i * stride) % hw_conc);
     return out;
 #else
-    struct CpuInfo {
-        int      cpu      = 0;
-        long     freq     = 0;
-        int      pkg      = 0;
-        int      core     = -1;
-        uint32_t cpu_part = 0;
-        bool     has_topo = false;
-    };
-    auto is_arm64_little_part = [](uint32_t part) -> bool {
-        // ARM in-order LITTLE efficiency cores (MediaTek Dimensity, Exynos, Tensor, Snapdragon)
-        switch (part) {
-            case 0xd03u: // Cortex-A53
-            case 0xd04u: // Cortex-A35
-            case 0xd05u: // Cortex-A55 (e.g. Dimensity 7300 4x A55 @ 2.0 GHz!)
-            case 0xd46u: // Cortex-A510
-            case 0xd80u: // Cortex-A520
-            case 0xd88u: // Cortex-A520AE
-            case 0x803u: // Kryo 385 Silver (A55)
-            case 0x805u: // Kryo 485 Silver (A55)
-            case 0x516u: // Kryo 260 Silver
-                return true;
-            default:
-                return false;
-        }
-    };
     const int hw_conc = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));
     const int scan_max = std::min(256, std::max(64, hw_conc * 2));
     // Parse /proc/cpuinfo (world-readable on all Android OEMs) for per-CPU ARM64 CPU part IDs.
@@ -126,7 +253,7 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
             }
         }
     }
-    std::vector<CpuInfo> cpus;
+    std::vector<CpuProbeEntry> cpus;
     cpus.reserve(static_cast<size_t>(hw_conc));
     for (int i = 0; i < scan_max; ++i) {
         const std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(i);
@@ -174,49 +301,20 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
         for (int i = 0; i < n; ++i) out.push_back(i);
         return out;
     }
-    std::sort(cpus.begin(), cpus.end(), [&](const CpuInfo & a, const CpuInfo & b) {
+    std::vector<CpuProbeEntry> fast_cluster;
+    const bool is_android_host =
+#if defined(__ANDROID__)
+        true;
+#else
+        false;
+#endif
+    (void)classify_arm64_cpu_entries(cpus, is_android_host, &fast_cluster);
+    std::sort(cpus.begin(), cpus.end(), [&](const CpuProbeEntry & a, const CpuProbeEntry & b) {
         const bool a_lit = is_arm64_little_part(a.cpu_part);
         const bool b_lit = is_arm64_little_part(b.cpu_part);
-        if (a_lit != b_lit) return !a_lit; // Always rank out-of-order BIG/MID/PRIME ahead of in-order LITTLE
+        if (a_lit != b_lit) return !a_lit;
         return a.freq != b.freq ? a.freq > b.freq : a.cpu < b.cpu;
     });
-    std::vector<CpuInfo> fast_cluster;
-    fast_cluster.reserve(cpus.size());
-    // Strategy 1 (ARM64 microarchitecture-aware, immune to MediaTek Dimensity 7300 2.0/2.5 GHz tie
-    // and thermal clock compression!): exclude known in-order LITTLE cores (A53/A55/A510/A520)
-    // whenever the SoC has >= 2 out-of-order BIG/MID/PRIME cores.
-    int n_little = 0;
-    int n_big = 0;
-    for (const auto & c : cpus) {
-        if (c.cpu_part == 0u) continue;
-        if (is_arm64_little_part(c.cpu_part)) ++n_little;
-        else ++n_big;
-    }
-    if (n_little >= 1 && n_big >= 2) {
-        for (const auto & c : cpus) {
-            if (!is_arm64_little_part(c.cpu_part)) fast_cluster.push_back(c);
-        }
-    }
-    // Strategy 2 (Frequency-cluster fallback for x86 hybrid P+E or unknown MIDR silicon):
-    // Use <92% threshold (instead of strict <80%) so 2.0 vs 2.5 GHz (80.0%) cleanly separates clusters.
-    if (fast_cluster.size() < 2) {
-        fast_cluster.clear();
-        long max_f = 0, min_f = 0;
-        for (const auto & c : cpus) {
-            if (c.freq > 0) {
-                if (max_f == 0 || c.freq > max_f) max_f = c.freq;
-                if (min_f == 0 || c.freq < min_f) min_f = c.freq;
-            }
-        }
-        if (max_f > 0 && min_f > 0 && min_f * 100 < max_f * 92) {
-            for (const auto & c : cpus) {
-                if (c.freq > min_f) fast_cluster.push_back(c);
-            }
-        }
-    }
-    if (fast_cluster.size() < 2) {
-        fast_cluster = cpus;
-    }
 
 #if defined(__linux__) && (defined(__x86_64__) || defined(__i386__))
     // Tarkh v2.0.1: x86_64 Physical-Core SMT Auto-Deduplication.
@@ -291,9 +389,13 @@ inline std::vector<int> detect_fast_cpus(int requested = 0) {
 }
 
 struct CpuTopologySummary {
-    int physical_cores      = 1;
-    int logical_threads     = 1;
-    int fast_physical_cores = 1;
+    int              physical_cores              = 1;
+    int              logical_threads             = 1;
+    int              fast_physical_cores         = 1;
+    int              little_cores                = 0;
+    CpuTopologyClass topology_class              = CpuTopologyClass::Symmetric;
+    int              recommended_decode_threads  = 1;
+    int              recommended_prefill_threads = 1;
 };
 
 inline CpuTopologySummary detect_cpu_topology() {
@@ -307,6 +409,10 @@ inline CpuTopologySummary detect_cpu_topology() {
     if (sysctlbyname("hw.perflevel0.physicalcpu", &pfast, &sz, nullptr, 0) != 0 || pfast <= 0) pfast = pcores;
     s.physical_cores = pcores;
     s.fast_physical_cores = pfast;
+    s.little_cores = std::max(0, pcores - pfast);
+    s.topology_class = (s.little_cores > 0) ? CpuTopologyClass::BigLittle : CpuTopologyClass::Symmetric;
+    s.recommended_decode_threads = pfast;
+    s.recommended_prefill_threads = pfast;
 #elif defined(__linux__) && (defined(__x86_64__) || defined(__i386__))
     std::vector<std::pair<int, int>> seen;
     const int scan_max = std::min(256, std::max(64, s.logical_threads * 2));
@@ -332,10 +438,78 @@ inline CpuTopologySummary detect_cpu_topology() {
     }
     s.physical_cores = seen.empty() ? s.logical_threads : static_cast<int>(seen.size());
     s.fast_physical_cores = std::max(1, static_cast<int>(detect_fast_cpus(0).size()));
+    s.little_cores = std::max(0, s.physical_cores - s.fast_physical_cores);
+    s.topology_class = (s.little_cores > 0) ? CpuTopologyClass::BigLittle : CpuTopologyClass::Symmetric;
+    s.recommended_decode_threads = s.fast_physical_cores;
+    s.recommended_prefill_threads = s.fast_physical_cores;
+#elif defined(__linux__) || defined(__ANDROID__)
+    // ARM64 Linux/Android: classify exact microarchitecture (Big.LITTLE vs All-Big-Core vs Symmetric)
+    const int scan_max = std::min(256, std::max(64, s.logical_threads * 2));
+    std::vector<uint32_t> part_by_cpu(static_cast<size_t>(scan_max), 0u);
+    {
+        std::ifstream fci("/proc/cpuinfo");
+        std::string line;
+        int cur_cpu = -1;
+        while (std::getline(fci, line)) {
+            if (line.rfind("processor", 0) == 0) {
+                const size_t col = line.find(':');
+                if (col != std::string::npos) cur_cpu = std::atoi(line.c_str() + col + 1);
+            } else if (line.rfind("CPU part", 0) == 0 && cur_cpu >= 0 && cur_cpu < scan_max) {
+                const size_t col = line.find(':');
+                if (col != std::string::npos) {
+                    const unsigned long p = std::strtoul(line.c_str() + col + 1, nullptr, 0);
+                    if (p > 0ul) part_by_cpu[static_cast<size_t>(cur_cpu)] = static_cast<uint32_t>(p);
+                }
+            }
+        }
+    }
+    std::vector<CpuProbeEntry> cpus;
+    cpus.reserve(static_cast<size_t>(s.logical_threads));
+    for (int i = 0; i < scan_max; ++i) {
+        const std::string base = "/sys/devices/system/cpu/cpu" + std::to_string(i);
+        {
+            std::ifstream fon(base + "/online");
+            int on = 1;
+            if (fon >> on && on == 0) continue;
+        }
+        long freq = 0;
+        {
+            std::ifstream ff(base + "/cpufreq/cpuinfo_max_freq");
+            if (!(ff >> freq) || freq <= 0) {
+                std::ifstream fs(base + "/cpufreq/scaling_max_freq");
+                (void)(fs >> freq);
+            }
+        }
+        const uint32_t cpart = part_by_cpu[static_cast<size_t>(i)];
+        if (freq > 0 || cpart != 0u) {
+            cpus.push_back({ i, freq, 0, -1, cpart, false });
+        }
+    }
+    const bool is_android_host =
+#if defined(__ANDROID__)
+        true;
 #else
-    // ARM64 big.LITTLE Linux/Android: no SMT; topology/core_id repeats across clusters!
+        false;
+#endif
+    if (!cpus.empty()) {
+        const auto rec = classify_arm64_cpu_entries(std::move(cpus), is_android_host);
+        s.physical_cores = rec.total_cores;
+        s.fast_physical_cores = rec.fast_cores;
+        s.little_cores = rec.little_cores;
+        s.topology_class = rec.topology_class;
+        s.recommended_decode_threads = rec.decode_threads;
+        s.recommended_prefill_threads = rec.prefill_threads;
+    } else {
+        s.physical_cores = s.logical_threads;
+        s.fast_physical_cores = std::max(1, static_cast<int>(detect_fast_cpus(0).size()));
+        s.recommended_decode_threads = s.fast_physical_cores;
+        s.recommended_prefill_threads = s.fast_physical_cores;
+    }
+#else
     s.physical_cores = s.logical_threads;
     s.fast_physical_cores = std::max(1, static_cast<int>(detect_fast_cpus(0).size()));
+    s.recommended_decode_threads = s.fast_physical_cores;
+    s.recommended_prefill_threads = s.fast_physical_cores;
 #endif
     return s;
 }
@@ -515,6 +689,7 @@ public:
 #endif
         cpus_ = detect_fast_cpus(n_threads);
         max_threads_ = static_cast<int>(cpus_.size());
+        user_thread_cap_ = max_threads_;
         requested_threads_ = max_threads_;
         n_threads_ = max_threads_;
         sbc_adapt_decode_ = (max_threads_ == 4) && detect_arm64_4core_sbc();
@@ -598,33 +773,87 @@ public:
     }
 
     // Dynamically adjust active worker count (1..max_threads_) between turns/requests.
+    // Updates `user_thread_cap_` so subsequent `adapt_for_batch()` calls respect PowerGovernor
+    // thermal thread-shedding and `/power eco` caps, while still obeying live Android cpuset/core_ctl.
     // Inactive workers stay cleanly asleep on condvar (0% CPU). Must not be called during run().
     void set_active_threads(int n) {
         const int clamped = std::max(1, std::min(max_threads_, n));
         std::lock_guard<std::mutex> lk(mu_);
         const int prev = n_threads_;
+        user_thread_cap_ = clamped;
         requested_threads_ = clamped;
-        n_threads_ = clamped;
-        active_threads_.store(clamped, std::memory_order_release);
-        if (clamped > prev || active_.load(std::memory_order_relaxed)) {
+        const int eff = effective_clamped_threads_locked(clamped);
+        n_threads_ = eff;
+        active_threads_.store(eff, std::memory_order_release);
+        if (eff > prev || active_.load(std::memory_order_relaxed)) {
             cv_.notify_all();
         }
     }
 
-    // Tarkh v2.2: Zero-flag BCM2712 / 4-core ARM64 SBC adaptive threading.
-    // Uses all 4 cores during compute-bound prefill, DFlash-2 drafting, & speculative verify (B >= 2)
-    // and 3 cores strictly during pure B==1 AR decode to avoid OS preemption barrier stalls.
-    void adapt_for_batch(int batch_size) {
-        if (!sbc_adapt_decode_ || requested_threads_ != 4) return;
-        const int target = (batch_size >= 2) ? 4 : 3;
-        if (n_threads_ == target) return;
+    // Configure distinct decode vs prefill/ViT active thread counts (e.g. All-Big-Core Android:
+    // 6T decode to avoid OS preemption convoys + 7T prefill/ViT for peak compute!).
+    // Call after pool construction with pool capacity >= max(decode_t, prefill_t).
+    void set_adaptive_batch_threads(int decode_t, int prefill_t) {
+        const int d = std::max(1, std::min(max_threads_, decode_t));
+        const int p = std::max(d, std::min(max_threads_, prefill_t));
         std::lock_guard<std::mutex> lk(mu_);
-        if (n_threads_ == target) return;
+        batch_decode_threads_  = d;
+        batch_prefill_threads_ = p;
+        // Explicit adaptive pair takes ownership over Pi 5 4T/3T heuristic so `--threads 3 --threads-batch 4`
+        // cannot be hijacked by `sbc_adapt_decode_`.
+        sbc_adapt_decode_ = false;
         const int prev = n_threads_;
-        n_threads_ = target;
-        active_threads_.store(target, std::memory_order_release);
-        if (target > prev) {
+        const int capped_req = std::min(d, user_thread_cap_);
+        requested_threads_ = capped_req;
+        const int eff = effective_clamped_threads_locked(capped_req);
+        n_threads_ = eff;
+        active_threads_.store(eff, std::memory_order_release);
+        if (eff > prev || active_.load(std::memory_order_relaxed)) {
             cv_.notify_all();
+        }
+    }
+
+    int batch_decode_threads() const { return batch_decode_threads_ > 0 ? batch_decode_threads_ : n_threads_; }
+    int batch_prefill_threads() const { return batch_prefill_threads_ > 0 ? batch_prefill_threads_ : n_threads_; }
+
+    // Universal phase-aware thread scaling:
+    //  1) Raspberry Pi 5 / 4-core ARM64 SBC (`sbc_adapt_decode_`): 4T prefill/spec (B >= 2), 3T B=1 decode.
+    //  2) Asymmetric / All-Big-Core mobile (`batch_prefill_threads_ > batch_decode_threads_`):
+    //     ramps up to `batch_prefill_threads_` for compute-bound prefill & ViT (`batch_size >= 16`)
+    //     and drops cleanly to `batch_decode_threads_` for decode/verify (`batch_size < 16`) so
+    //     Android OS / UI / UFS I/O always keep unpinned Big headroom (0 spin-barrier stalls!),
+    //     while ALWAYS honoring `user_thread_cap_` (PowerGovernor / `/power eco`), Android cpuset
+    //     (`eff_cpus_.size()`), and Qualcomm `core_ctl_cap_`.
+    void adapt_for_batch(int batch_size) {
+        if (sbc_adapt_decode_) {
+            const int target = (batch_size >= 2) ? 4 : 3;
+            if (user_thread_cap_ >= 4 && requested_threads_ == 4 && n_threads_ == target) return;
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!sbc_adapt_decode_ || user_thread_cap_ < 4 || requested_threads_ != 4) return;
+            const int eff = effective_clamped_threads_locked(target);
+            if (n_threads_ == eff) return;
+            const int prev = n_threads_;
+            n_threads_ = eff;
+            active_threads_.store(eff, std::memory_order_release);
+            if (eff > prev) {
+                cv_.notify_all();
+            }
+            return;
+        }
+        if (batch_prefill_threads_ > batch_decode_threads_ && batch_decode_threads_ >= 1) {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (batch_prefill_threads_ <= batch_decode_threads_ || batch_decode_threads_ < 1) return;
+            const int phase_req = (batch_size >= 16) ? batch_prefill_threads_ : batch_decode_threads_;
+            const int capped_req = std::max(1, std::min({phase_req, user_thread_cap_, max_threads_}));
+            const int eff = effective_clamped_threads_locked(capped_req);
+            if (n_threads_ == eff && requested_threads_ == capped_req) return;
+            const int prev = n_threads_;
+            requested_threads_ = capped_req;
+            n_threads_ = eff;
+            active_threads_.store(eff, std::memory_order_release);
+            if (eff > prev) {
+                cv_.notify_all();
+            }
         }
     }
 
@@ -634,7 +863,7 @@ public:
     // speed when returning to /top-app (0-7).
     void sync_cpuset_topology(bool sample_core_ctl = false) {
 #if defined(__ANDROID__)
-        const int req = std::max(1, std::min(max_threads_, requested_threads_));
+        const int req = std::max(1, std::min({max_threads_, user_thread_cap_, requested_threads_}));
         auto allowed = read_cpuset_allowed_cpus();
         if (allowed.empty()) return;
         // SELinux-proof live active-core detector: Qualcomm core_ctl (and OEM thermal daemons)
@@ -970,11 +1199,29 @@ private:
         return (gen << 16) | (static_cast<uint64_t>(nth) & 0xFFFFu);
     }
 
+    int effective_clamped_threads_locked(int req) const noexcept {
+        int eff = std::max(1, std::min({max_threads_, user_thread_cap_, req}));
+#if !defined(__APPLE__) && !defined(_WIN32)
+        if (has_eff_mask_ && !eff_cpus_.empty()) {
+            eff = std::min(eff, static_cast<int>(eff_cpus_.size()));
+        }
+#endif
+#if defined(__ANDROID__)
+        if (core_ctl_cap_ > 0 && eff > core_ctl_cap_) {
+            eff = core_ctl_cap_;
+        }
+#endif
+        return std::max(1, eff);
+    }
+
     std::vector<int> cpus_;
     std::vector<int> eff_cpus_;
     int max_threads_ = 1;
+    int user_thread_cap_ = 1;
     int requested_threads_ = 1;
     int n_threads_ = 1;
+    int batch_decode_threads_ = 0;
+    int batch_prefill_threads_ = 0;
     bool sbc_adapt_decode_ = false;
     uint64_t next_gen_ = 0;
     std::vector<std::thread> workers_;

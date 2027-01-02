@@ -776,6 +776,13 @@ public:
         last_used_tp_ = Clock::now();
 
         if (!loaded_) throw std::runtime_error("Qwen4Vision: not loaded");
+        // Vision ViT is compute-bound (like prefill): ramp adaptive pools (e.g. All-Big-Core 7T/6T)
+        // up to full prefill threads for the duration of image encoding, then restore decode threads.
+        struct VisionBatchThreadGuard {
+            ThreadPool & tp;
+            explicit VisionBatchThreadGuard(ThreadPool & p) : tp(p) { tp.adapt_for_batch(64); }
+            ~VisionBatchThreadGuard() { tp.adapt_for_batch(1); }
+        } vision_tp_guard(pool);
         const int64_t eff_max_pixels = (max_pixels_override > 0) ? max_pixels_override : cfg_.max_pixels;
         if (cfg_.is_minicpmo5()) {
             Qwen4EncodedImage res = encode_rgb_minicpmo5(rgb, orig_w, orig_h, pool, eff_max_pixels);

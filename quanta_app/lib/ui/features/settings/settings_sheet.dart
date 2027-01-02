@@ -480,6 +480,77 @@ class SettingsSheet extends StatelessWidget {
                           }
                         },
                 ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<int>(
+                  key: ValueKey((settings.thinkingBudget, request.maxTokens)),
+                  initialValue: const [-1, 512, 1024, 2048, 4096, 8192, 0]
+                          .contains(settings.thinkingBudget)
+                      ? settings.thinkingBudget
+                      : -1,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: context.tr(
+                      'Thinking budget (hard cap)',
+                      'Budget de réflexion (plafond dur)',
+                    ),
+                    helperText: context.tr(
+                      'Forces a clean </think> transition so models never burn all tokens thinking.',
+                      'Force un </think> propre pour que le modèle garde toujours des tokens pour la réponse.',
+                    ),
+                    helperMaxLines: 2,
+                  ),
+                  items: [
+                    DropdownMenuItem(
+                      value: -1,
+                      child: Text(
+                        context.tr(
+                          'Auto (max ${ChatSettings.resolveAutoThinkingBudget(request.maxTokens)} tok)',
+                          'Auto (max ${ChatSettings.resolveAutoThinkingBudget(request.maxTokens)} tok)',
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    DropdownMenuItem(
+                      value: 512,
+                      child: Text(
+                        context.tr('512 tokens (Fast)', '512 tokens (Rapide)'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const DropdownMenuItem(
+                      value: 1024,
+                      child: Text('1K tokens', overflow: TextOverflow.ellipsis),
+                    ),
+                    const DropdownMenuItem(
+                      value: 2048,
+                      child: Text('2K tokens', overflow: TextOverflow.ellipsis),
+                    ),
+                    const DropdownMenuItem(
+                      value: 4096,
+                      child: Text('4K tokens', overflow: TextOverflow.ellipsis),
+                    ),
+                    const DropdownMenuItem(
+                      value: 8192,
+                      child: Text('8K tokens', overflow: TextOverflow.ellipsis),
+                    ),
+                    DropdownMenuItem(
+                      value: 0,
+                      child: Text(
+                        context.tr('Unlimited', 'Illimité'),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                  onChanged: !settings.think || !thinkAvailable
+                      ? null
+                      : (value) {
+                          if (value != null) {
+                            viewModel.updateSettings(
+                              settings.copyWith(thinkingBudget: value),
+                            );
+                          }
+                        },
+                ),
                 const SizedBox(height: 12),
                 Text(
                   context.tr('Assistant role presets', 'Rôles rapides'),

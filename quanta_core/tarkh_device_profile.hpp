@@ -119,12 +119,16 @@ struct TarkhDeviceProfile {
     TarkhSiliconProfile hw_gpu_profile  = default_cpu_silicon_profile();
 
     // CPU & Memory
-    std::string cpu_isa              = detect_runtime_cpu_isa();
-    int         physical_cores       = 1;
-    int         logical_threads      = 1;
-    int         fast_physical_cores  = 1;
-    uint64_t    mem_total_mib        = 0;
-    uint64_t    mem_avail_mib        = 0;
+    std::string      cpu_isa                     = detect_runtime_cpu_isa();
+    CpuTopologyClass cpu_topology_class          = CpuTopologyClass::Symmetric;
+    int              physical_cores              = 1;
+    int              logical_threads             = 1;
+    int              fast_physical_cores         = 1;
+    int              little_cores                = 0;
+    int              recommended_decode_threads  = 1;
+    int              recommended_prefill_threads = 1;
+    uint64_t         mem_total_mib               = 0;
+    uint64_t         mem_avail_mib               = 0;
 
     // Vulkan GPU Hardware Probe
     bool        vk_available         = false;
@@ -185,6 +189,16 @@ struct TarkhDeviceProfile {
             }
             return false;
         }
+#if defined(__ANDROID__)
+        if (silicon_profile == TarkhSiliconProfile::VK_RDNA_WAVE32_UMA) {
+            if (out_reason) {
+                *out_reason = (cpu_isa == "arm64_i8mm")
+                    ? "exynos_rdna_uma_prefer_hybrid_cpu_i8mm"
+                    : "exynos_rdna_uma_prefer_hybrid_cpu";
+            }
+            return false;
+        }
+#endif
         if (is_uma && model_bytes > 0 && mem_total_mib > 0) {
             const uint64_t uma_safe_bytes = (mem_total_mib * 1048576ULL * 65ULL) / 100ULL;
             if (model_bytes > uma_safe_bytes) {
@@ -653,9 +667,13 @@ inline TarkhDeviceProfile probe_device_profile(bool run_canary = true, bool forc
     p.cpu_isa = detect_runtime_cpu_isa();
 
     const CpuTopologySummary topo = detect_cpu_topology();
-    p.physical_cores      = topo.physical_cores;
-    p.logical_threads     = topo.logical_threads;
-    p.fast_physical_cores = topo.fast_physical_cores;
+    p.cpu_topology_class          = topo.topology_class;
+    p.physical_cores              = topo.physical_cores;
+    p.logical_threads             = topo.logical_threads;
+    p.fast_physical_cores         = topo.fast_physical_cores;
+    p.little_cores                = topo.little_cores;
+    p.recommended_decode_threads  = topo.recommended_decode_threads;
+    p.recommended_prefill_threads = topo.recommended_prefill_threads;
 
     uint64_t sw_tot = 0, sw_used = 0;
     double rss = 0.0;
@@ -780,12 +798,17 @@ inline TarkhDeviceProfile probe_device_profile(bool run_canary = true, bool forc
 
         bool is_uma = (p2.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
         if (is_uma) {
-            const VkMemoryPropertyFlags want = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
-                                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                               VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            const VkMemoryPropertyFlags want_coh = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+                                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                   VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            const VkMemoryPropertyFlags want_vis = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+                                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
             bool has_uma_mt = false;
             for (uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
-                if ((mp.memoryTypes[i].propertyFlags & want) == want) { has_uma_mt = true; break; }
+                if ((mp.memoryTypes[i].propertyFlags & want_coh) == want_coh ||
+                    (mp.memoryTypes[i].propertyFlags & want_vis) == want_vis) {
+                    has_uma_mt = true; break;
+                }
             }
             if (!has_uma_mt) is_uma = false;
         }
@@ -860,6 +883,9 @@ inline TarkhDeviceProfile probe_device_profile(bool run_canary = true, bool forc
         detail::str_contains_any(lname, { "adreno" });
 
     const bool is_amd = (best.vendor_id == 0x1002u);
+    const bool is_xclipse =
+        (best.vendor_id == 0x144Du) ||
+        detail::str_contains_any(lname, { "xclipse" });
     const bool is_intel = (best.vendor_id == 0x8086u);
 
     if (is_sw_or_virt) {
@@ -883,10 +909,14 @@ inline TarkhDeviceProfile probe_device_profile(bool run_canary = true, bool forc
         p.vk_eligible        = false;
         p.vk_fallback_reason = "powervr_guarded_cpu_fallback";
     } else {
-        if (is_adreno)                p.hw_gpu_profile = TarkhSiliconProfile::VK_ADRENO_WAVE64_UMA;
-        else if (is_amd && p.is_uma)  p.hw_gpu_profile = TarkhSiliconProfile::VK_RDNA_WAVE32_UMA;
-        else if (is_intel && p.is_uma) p.hw_gpu_profile = TarkhSiliconProfile::VK_INTEL_XE_UMA;
-        else                          p.hw_gpu_profile = TarkhSiliconProfile::VK_DISCRETE_VRAM;
+        if (is_adreno)                              p.hw_gpu_profile = TarkhSiliconProfile::VK_ADRENO_WAVE64_UMA;
+        else if (is_xclipse || (is_amd && p.is_uma)) p.hw_gpu_profile = TarkhSiliconProfile::VK_RDNA_WAVE32_UMA;
+        else if (is_intel && p.is_uma)              p.hw_gpu_profile = TarkhSiliconProfile::VK_INTEL_XE_UMA;
+#if defined(__ANDROID__)
+        else if (best.dev_type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
+                                                    p.hw_gpu_profile = TarkhSiliconProfile::VK_RDNA_WAVE32_UMA;
+#endif
+        else                                        p.hw_gpu_profile = TarkhSiliconProfile::VK_DISCRETE_VRAM;
 
         if (best.api_ver < VK_API_VERSION_1_2) {
             p.vk_eligible = false; p.vk_fallback_reason = "vulkan_api_lt_1_2";

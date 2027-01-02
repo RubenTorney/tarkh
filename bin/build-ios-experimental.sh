@@ -126,7 +126,7 @@ int main(void) {
     const char * ver = quanta_engine_version();
     printf("version=%s sizeof_cfg=%zu running=%d port=%d\n",
            ver, sizeof(cfg), quanta_server_is_running(), quanta_server_port());
-    if (strcmp(ver, "quanta_core/tarkh-v2.5.2-apple") != 0) return 2;
+    if (strcmp(ver, "quanta_core/tarkh-v2.5.3-apple") != 0) return 2;
     if (sizeof(cfg) != 112u) return 3;
     return quanta_server_is_running() == 0 ? 0 : 1;
 }

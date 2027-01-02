@@ -372,8 +372,8 @@ static void emit_tarkh_bench_report_v2(const TarkhBenchReportV2 & rep) {
     std::printf("\n=== TARKH_BENCH_REPORT_V2_JSON ===\n");
     std::printf("{\n");
     std::printf("  \"schema_version\": \"tarkh-bench-report-v2\",\n");
-    std::printf("  \"engine_version\": \"2.5.2\",\n");
-    std::printf("  \"client\": \"quanta_core-cli-2.5.2\",\n");
+    std::printf("  \"engine_version\": \"2.5.3\",\n");
+    std::printf("  \"client\": \"quanta_core-cli-2.5.3\",\n");
     std::printf("  \"os\": \"%s\",\n", bench_report_os());
     std::printf("  \"os_version\": \"%s\",\n", qc::telemetry_json_escape(os_version).c_str());
     std::printf("  \"arch\": \"%s\",\n", bench_report_arch());
@@ -978,6 +978,8 @@ int main(int argc, char ** argv) {
     int port = 0;
     int threads = 0;
     bool threads_set = false;
+    int threads_batch = 0;
+    bool threads_batch_set = false;
     int decode_steps = 32;
     bool decode_steps_set = false;
     int repeats = 2;
@@ -1076,6 +1078,7 @@ int main(int argc, char ** argv) {
         else if (a == "--image" && i + 1 < argc) image_paths.push_back(argv[++i]);
         else if (a == "--image-max-pixels" && i + 1 < argc) image_max_pixels = std::atoll(argv[++i]);
         else if ((a == "--threads" || a == "-t") && i + 1 < argc) { threads = std::atoi(argv[++i]); threads_set = true; }
+        else if ((a == "--threads-batch" || a == "-tb") && i + 1 < argc) { threads_batch = std::atoi(argv[++i]); threads_batch_set = true; }
         else if ((a == "--ctx" || a == "--ctx-size" || a == "-c") && i + 1 < argc) opts.max_ctx = std::atoi(argv[++i]);
         else if ((a == "--decode" || a == "-n" || a == "--n-predict") && i + 1 < argc) { decode_steps = std::atoi(argv[++i]); decode_steps_set = true; }
         else if (a == "--k" && i + 1 < argc) opts.override_k = std::atoi(argv[++i]);
@@ -1237,7 +1240,7 @@ int main(int argc, char ** argv) {
             }
         }
         // Gracefully accept llama-server compatibility flags with values
-        else if ((a == "--parallel" || a == "--threads-batch" || a == "--poll" ||
+        else if ((a == "--parallel" || a == "--poll" ||
                   a == "--n-gpu-layers" || a == "--fit" || a == "--reasoning-format" ||
                   a == "--timeout" || a == "--cache-ram" || a == "--ctx-checkpoints" ||
                   a == "-b" || a == "-ub" ||
@@ -1437,22 +1440,41 @@ int main(int argc, char ** argv) {
     using Clock = std::chrono::steady_clock;
     auto t0 = Clock::now();
 
-    // First-principles Power Mode resolution (--power-mode eco|sweetspot|max) shared by .tarkh & .gguf.
-    // Explicit -t / --threads and --cpu-duty-pct ALWAYS take precedence!
-    const int default_fast_cpus = std::max(1, static_cast<int>(qc::detect_fast_cpus(0).size()));
-    int active_threads_req = threads;
+    // First-principles Power Mode & Hardware Topology resolution shared by .tarkh & .gguf.
+    // Explicit -t / --threads and --threads-batch / --cpu-duty-pct ALWAYS take precedence!
+    const qc::CpuTopologySummary host_topo = qc::detect_cpu_topology();
+    const int default_fast_cpus = std::max(1, host_topo.fast_physical_cores);
+    int active_threads_req = threads_set ? threads : host_topo.recommended_decode_threads;
+    int active_prefill_req = threads_batch_set
+        ? std::max(active_threads_req > 0 ? active_threads_req : 1, threads_batch)
+        : (threads_set ? active_threads_req : host_topo.recommended_prefill_threads);
     if (power_mode_set) {
-        const int base_t = (threads_set && threads > 0) ? threads : default_fast_cpus;
+        const int base_t = (threads_set && threads > 0) ? threads : host_topo.recommended_decode_threads;
         const auto pm = qc::resolve_power_mode(opts.power_mode, base_t);
         opts.power_mode = pm.mode;
         if (!cpu_duty_set) opts.cpu_duty_pct = pm.duty_pct;
-        if (!threads_set) active_threads_req = pm.threads;
+        if (!threads_set) {
+            active_threads_req = pm.threads;
+            if (!threads_batch_set) {
+                active_prefill_req = (pm.mode == "eco")
+                    ? pm.threads
+                    : std::max(pm.threads, host_topo.recommended_prefill_threads);
+            }
+        }
     }
-    // In interactive --cli mode without an explicit -t cap, allocate full fast-core pool capacity
-    // so live `/power eco|sweetspot|max` commands can scale both down and back up seamlessly.
-    const int pool_init_threads = (cli_mode && !threads_set) ? default_fast_cpus : active_threads_req;
+    // Allocate full worker capacity for adaptive prefill/decode scaling (and live `/power` in --cli).
+    const int pool_init_threads = (cli_mode && !threads_set)
+        ? std::max(default_fast_cpus, active_prefill_req)
+        : std::max(active_threads_req, active_prefill_req);
     auto apply_cli_pool_threads = [&](qc::ThreadPool & p) {
-        if (cli_mode && !threads_set && active_threads_req > 0 && active_threads_req < p.max_threads()) {
+        if (active_threads_req > 0 && active_prefill_req > active_threads_req) {
+            p.set_adaptive_batch_threads(active_threads_req, active_prefill_req);
+            std::fprintf(stderr,
+                "[pool] adaptive %s threading active: %dT prefill / %dT decode (fast=%dP, little=%d)\n",
+                qc::cpu_topology_class_name(host_topo.topology_class),
+                p.batch_prefill_threads(), p.batch_decode_threads(),
+                host_topo.fast_physical_cores, host_topo.little_cores);
+        } else if (cli_mode && !threads_set && active_threads_req > 0 && active_threads_req < p.max_threads()) {
             p.set_active_threads(active_threads_req);
         }
     };
@@ -1731,8 +1753,8 @@ int main(int argc, char ** argv) {
 
                 if (!tarkh_lora_path.empty()) {
                     const size_t n_lora = eng.load_dense_lora_q8(tarkh_lora_path);
-                    std::fprintf(stderr, "[tarkh-qwen4] loaded DenseLoRA Q8_0 sidecar %s (%zu pairs, %.2f MiB)\n",
-                                 tarkh_lora_path.c_str(), n_lora, eng.dense_lora_bytes() / 1048576.0);
+                    std::fprintf(stderr, "[%s] loaded DenseLoRA Q8_0 sidecar %s (%zu pairs, %.2f MiB)\n",
+                                 eng.log_tag(), tarkh_lora_path.c_str(), n_lora, eng.dense_lora_bytes() / 1048576.0);
                 }
 
                 // Multilingual Frequency-Ranked HotVocabHead (`--hot-head` or reuse `--mtp-hot-vocab`)
@@ -1742,8 +1764,8 @@ int main(int argc, char ** argv) {
                     if (qc::tarkh::load_hot_vocab_bin(q4_hot_path, sl, 32768) ||
                         qc::Eagle3Drafter::load_shortlist_only(q4_hot_path, sl)) {
                         if (eng.set_hot_head_tarkh(sl, opts.hot_head_tau, 16384, 32768)) {
-                            std::fprintf(stderr, "[tarkh-qwen4] packed HotVocabHead (%d hot rows from %s, tau=%.2f)\n",
-                                         eng.hot_head_tarkh_size(), q4_hot_path.c_str(), opts.hot_head_tau);
+                            std::fprintf(stderr, "[%s] packed HotVocabHead (%d hot rows from %s, tau=%.2f)\n",
+                                         eng.log_tag(), eng.hot_head_tarkh_size(), q4_hot_path.c_str(), opts.hot_head_tau);
                         }
                     }
                 }
@@ -1763,11 +1785,11 @@ int main(int argc, char ** argv) {
                     if (q4_dspark.load(dspark_path, eng, pool, /*use_q4=*/true)) {
                         const double ds_s = std::chrono::duration<double>(Clock::now() - tds0).count();
                         std::fprintf(stderr,
-                            "[tarkh-qwen4] loaded DSpark drafter %s in %.2fs (L=%d, B=%d, spec_k=%d, pmin=%.2f, hot_v=%d, mem=%.1f MiB)\n",
-                            dspark_path.c_str(), ds_s, q4_dspark.num_layers(), q4_dspark.block_size(),
+                            "[%s] loaded DSpark drafter %s in %.2fs (L=%d, B=%d, spec_k=%d, pmin=%.2f, hot_v=%d, mem=%.1f MiB)\n",
+                            eng.log_tag(), dspark_path.c_str(), ds_s, q4_dspark.num_layers(), q4_dspark.block_size(),
                             spec_k, draft_conf, q4_dspark.hot_vocab_size(), q4_dspark.model_mem_mib());
                     } else {
-                        std::fprintf(stderr, "[tarkh-qwen4] WARN: failed to load DSpark drafter %s\n", dspark_path.c_str());
+                        std::fprintf(stderr, "[%s] WARN: failed to load DSpark drafter %s\n", eng.log_tag(), dspark_path.c_str());
                     }
                 } else if (!eagle3_path.empty() && spec_k > 0) {
                     if (!spec_k_set) spec_k = 5;
@@ -1777,19 +1799,19 @@ int main(int argc, char ** argv) {
                         eng.set_df2_taps(e3.tap_layers(), /*block_input=*/false);
                         const double e3_s = std::chrono::duration<double>(Clock::now() - te0).count();
                         std::fprintf(stderr,
-                            "[tarkh-qwen4] loaded EAGLE-3 drafter %s in %.2fs (S=%d, taps=%d, tree=%d, spec_k=%d, prepack=%d)\n",
-                            eagle3_path.c_str(), e3_s, e3.shortlist_size(), e3.n_taps(),
+                            "[%s] loaded EAGLE-3 drafter %s in %.2fs (S=%d, taps=%d, tree=%d, spec_k=%d, prepack=%d)\n",
+                            eng.log_tag(), eagle3_path.c_str(), e3_s, e3.shortlist_size(), e3.n_taps(),
                             tree_max_nodes, spec_k, e3.prepacked() ? 1 : 0);
                         // Keep 0-ULP exact_lm_head_batch (tau=0) by default (Law #1: heuristic tau=7.0 flipped a greedy token
                         // on Qwen4 v2.0 JSON and regressed speed on compact TVQ3 lm_head). Pack HotVocabHead only on explicit --hot-head-tau > 0.
                         if (opts.hot_head_tau > 0.0f && q4_hot_path.empty() && !eng.vk_decode_active()) {
                             if (eng.set_hot_head_tarkh(e3.shortlist(), opts.hot_head_tau, 16384, 32768)) {
-                                std::fprintf(stderr, "[tarkh-qwen4] packed Hot-%d TARKH lm_head from EAGLE-3 shortlist (tau=%.2f)\n",
-                                             eng.hot_head_tarkh_size(), opts.hot_head_tau);
+                                std::fprintf(stderr, "[%s] packed Hot-%d TARKH lm_head from EAGLE-3 shortlist (tau=%.2f)\n",
+                                             eng.log_tag(), eng.hot_head_tarkh_size(), opts.hot_head_tau);
                             }
                         }
                     } else {
-                        std::fprintf(stderr, "[tarkh-qwen4] WARN: failed to load EAGLE-3 drafter %s\n", eagle3_path.c_str());
+                        std::fprintf(stderr, "[%s] WARN: failed to load EAGLE-3 drafter %s\n", eng.log_tag(), eagle3_path.c_str());
                     }
                 } else if (!dflash2_path.empty() && spec_k > 0) {
                     // Tarkh-Spec v3.2 Law #3 default: Qwen4 (HC=4) spec_k=7 (Hazard-K*(0..7)), MiniCPM-o 5.5 (HC=1, 3L) spec_k=4.
@@ -1826,8 +1848,8 @@ int main(int argc, char ** argv) {
                             // on Qwen4 v2.0 JSON and regressed speed on compact TVQ3 lm_head). Pack HotVocabHead only on explicit --hot-head-tau > 0.
                             if (opts.hot_head_tau > 0.0f && q4_hot_path.empty() && !eng.vk_decode_active()) {
                                 if (eng.set_hot_head_tarkh(df2.embedded_shortlist(), opts.hot_head_tau, 16384, 32768)) {
-                                    std::fprintf(stderr, "[tarkh-qwen4] packed Hot-%d TARKH lm_head from DFlash2 shortlist (tau=%.2f)\n",
-                                                 eng.hot_head_tarkh_size(), opts.hot_head_tau);
+                                    std::fprintf(stderr, "[%s] packed Hot-%d TARKH lm_head from DFlash2 shortlist (tau=%.2f)\n",
+                                                 eng.log_tag(), eng.hot_head_tarkh_size(), opts.hot_head_tau);
                                 }
                             }
                         }
@@ -1841,14 +1863,14 @@ int main(int argc, char ** argv) {
                         const double df2_s = std::chrono::duration<double>(Clock::now() - td0).count();
                         const bool ms16_auto = (!spec_k_set && df2.block_size() >= 16);
                         std::fprintf(stderr,
-                            "[tarkh-qwen4] loaded DFlash2 drafter %s in %.2fs (L=%d, B=%d, spec_k=%d%s, conf=%.2f, hot_v=%d, emb_sl=%d, vk=%d)\n",
-                            dflash2_path.c_str(), df2_s, df2.num_layers(), df2.block_size(), spec_k,
+                            "[%s] loaded DFlash2 drafter %s in %.2fs (L=%d, B=%d, spec_k=%d%s, conf=%.2f, hot_v=%d, emb_sl=%d, vk=%d)\n",
+                            eng.log_tag(), dflash2_path.c_str(), df2_s, df2.num_layers(), df2.block_size(), spec_k,
                             ms16_auto ? "->auto-ms16[7..15]" : "", draft_conf, hot_packed,
                             df2.has_embedded_shortlist() ? static_cast<int>(df2.embedded_shortlist().size()) : 0,
                             df2.vk_active() ? 1 : 0);
                     } else {
                         eng.release_tarkh_mtp_out();
-                        std::fprintf(stderr, "[tarkh-qwen4] WARN: failed to load DFlash2 drafter %s\n", dflash2_path.c_str());
+                        std::fprintf(stderr, "[%s] WARN: failed to load DFlash2 drafter %s\n", eng.log_tag(), dflash2_path.c_str());
                     }
                 } else if (!draft_model_path.empty() && spec_k > 0) {
                     if (!spec_min_p_set) spec_min_p = 0.35f;
@@ -1913,7 +1935,7 @@ int main(int argc, char ** argv) {
                         ::closedir(d);
                         if (!best_v.empty()) {
                             mmproj_path = best_v;
-                            std::fprintf(stderr, "[tarkh-qwen4] auto-discovered native vision mmproj: %s\n", mmproj_path.c_str());
+                            std::fprintf(stderr, "[%s] auto-discovered native vision mmproj: %s\n", eng.log_tag(), mmproj_path.c_str());
                         }
                     }
                 }
@@ -1926,13 +1948,13 @@ int main(int argc, char ** argv) {
                         srv_vision.configure_lazy(mmproj_path, image_max_pixels);
                         if (srv_vision.is_minicpmo5() != is_o55_mt) {
                             std::fprintf(stderr,
-                                "[tarkh-qwen4] WARNING: rejecting incompatible vision mmproj '%s' (proj=%s) for model_type='%s'!\n",
-                                mmproj_path.c_str(), srv_vision.config().projector_type.c_str(), mt.c_str());
+                                "[%s] WARNING: rejecting incompatible vision mmproj '%s' (proj=%s) for model_type='%s'!\n",
+                                eng.log_tag(), mmproj_path.c_str(), srv_vision.config().projector_type.c_str(), mt.c_str());
                             srv_vision.clear_lazy();
                         } else {
                             std::fprintf(stderr,
-                                "[tarkh-qwen4] armed lazy native vision mmproj %s (proj=%s, warm_ttl=60s)\n",
-                                mmproj_path.c_str(), srv_vision.config().projector_type.c_str());
+                                "[%s] armed lazy native vision mmproj %s (proj=%s, warm_ttl=60s)\n",
+                                eng.log_tag(), mmproj_path.c_str(), srv_vision.config().projector_type.c_str());
                         }
                     } else {
                         auto tv0 = Clock::now();
@@ -1940,15 +1962,15 @@ int main(int argc, char ** argv) {
                         if (srv_vision.is_minicpmo5() != is_o55_mt ||
                             srv_vision.config().projection_dim != eng.config().n_embd) {
                             std::fprintf(stderr,
-                                "[tarkh-qwen4] WARNING: rejecting incompatible vision mmproj '%s' (proj=%s, out=%d) for model_type='%s' (n_embd=%d)!\n",
-                                mmproj_path.c_str(), srv_vision.config().projector_type.c_str(),
+                                "[%s] WARNING: rejecting incompatible vision mmproj '%s' (proj=%s, out=%d) for model_type='%s' (n_embd=%d)!\n",
+                                eng.log_tag(), mmproj_path.c_str(), srv_vision.config().projector_type.c_str(),
                                 srv_vision.config().projection_dim, mt.c_str(), eng.config().n_embd);
                             srv_vision.clear_lazy();
                         } else {
                             double tv_s = std::chrono::duration<double>(Clock::now() - tv0).count();
                             std::fprintf(stderr,
-                                "[tarkh-qwen4] loaded native vision mmproj %s in %.2fs (proj=%s, L=%d, H=%d, patch=%d, merge=%d, out=%d, max_px=%lld)\n",
-                                mmproj_path.c_str(), tv_s, srv_vision.config().projector_type.c_str(),
+                                "[%s] loaded native vision mmproj %s in %.2fs (proj=%s, L=%d, H=%d, patch=%d, merge=%d, out=%d, max_px=%lld)\n",
+                                eng.log_tag(), mmproj_path.c_str(), tv_s, srv_vision.config().projector_type.c_str(),
                                 srv_vision.config().n_layer, srv_vision.config().n_embd,
                                 srv_vision.config().patch_size, srv_vision.config().spatial_merge_size,
                                 srv_vision.config().projection_dim, static_cast<long long>(srv_vision.config().max_pixels));
@@ -1958,8 +1980,8 @@ int main(int argc, char ** argv) {
 
                 const auto q4_load_done_tp = Clock::now();
                 std::fprintf(stderr,
-                    "[tarkh-qwen4] ready: ctx=%d | compute=%s | k8v4=%d k4v4=%d kv_sparse=%s(%d%s) paged=%d mflash=%d | kv_ram=%.1f MiB | moe_spec_budget=%d coprune=%d | lora=%d | e3=%d df2=%d dspark=%d mtp=%d | vision=%d | lookup=%d\n",
-                    eng.max_ctx(), eng.compute_mode_summary().c_str(), eng.kv_k8v4_enabled() ? 1 : 0,
+                    "[%s] ready: ctx=%d | compute=%s | k8v4=%d k4v4=%d kv_sparse=%s(%d%s) paged=%d mflash=%d | kv_ram=%.1f MiB | moe_spec_budget=%d coprune=%d | lora=%d | e3=%d df2=%d dspark=%d mtp=%d | vision=%d | lookup=%d\n",
+                    eng.log_tag(), eng.max_ctx(), eng.compute_mode_summary().c_str(), eng.kv_k8v4_enabled() ? 1 : 0,
                     opts.kv_k4v4 ? 1 : 0,
                     format_kv_sparse_tag(eng.kv_binkv_enabled(), eng.kv_binkv_q4_enabled(), eng.kv_sparse_k(), "QSA"),
                     eng.kv_sparse_k(), opts.kv_binkv_adaptive ? ",adap" : "",

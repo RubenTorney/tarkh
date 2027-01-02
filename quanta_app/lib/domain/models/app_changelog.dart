@@ -101,8 +101,33 @@ class ReleasePatchEntry {
   }
 }
 
-/// Curated offline-first release history covering Tarkh `v2.5.2` down to `v1.0.0`.
+/// Curated offline-first release history covering Tarkh `v2.5.3` down to `v1.0.0`.
 const List<ReleasePatchEntry> kBundledTarkhChangelog = <ReleasePatchEntry>[
+  ReleasePatchEntry(
+    version: 'v2.5.3',
+    date: '2027-01-02',
+    title:
+        'Universal Multi-SoC Auto-Adaptation, ARM Mali & Exynos Vulkan Prefill Unlock & Hard Thinking Budget',
+    titleFr:
+        'Auto-adaptation matérielle multi-SoC, Préfill Vulkan ARM Mali et Exynos et Budget de réflexion dur',
+    highlights: <String>[
+      'Universal ARM64 CPU Microarchitecture Classifier (All-Big-Core & Big.LITTLE): parses /proc/cpuinfo CPU part IDs in both quanta_core and Android EngineProcess to unlock all 8 Big cores on MediaTek Dimensity 8400/9300/9400, Snapdragon 8 Elite (2+6), and Snapdragon 8s Gen 4 (previously capped at 2-4 threads), with zero-stall adaptive 7T prefill/ViT and 6T decode threading plus Fast Cool Eco on every flagship SoC.',
+      'ARM Mali, Immortalis & Samsung Exynos Xclipse Hybrid Vulkan Prefill Unlock: fixes an offset-128 weight encoding bug in the mobile UMA canary and the non-saturating DP4A capability probe, adds explicit compute-to-host cache barriers for Mali sliced L2, and runs a live Plain8 + TVQ2-DP4A 0-ULP canary before enabling vendor-balanced Hybrid Vulkan Prefill (keeping safe CPU fallback on broken drivers).',
+      'OEM-Aware RAM & QuantaExpertPool Auto-Tuning + 8K BinKV-Q4: accounts for Xiaomi HyperOS/MIUI, OPPO ColorOS/OnePlus OxygenOS, Samsung One UI, and AOSP lmkd reclaim behavior so 9 GiB models on 12 GB phones cleanly activate QuantaExpertPool at 15K context instead of thrashing UFS mmap, and enables adaptive BinKV-Q4 starting at 8K context.',
+      'Hard Thinking Budget (Auto / 512 / 1K / 2K / 4K / 8K / Unlimited): enforces a clean </think> transition in quanta_core once reasoning hits the cap so models never burn 100% of max_tokens inside <think>, with Auto reserving at least 25% of max_tokens for the final answer.',
+      'Community Diagnostics & Laptop PL2 Polish (#65, #71): raises Intel/AMD laptop Max-mode thermal ceiling to 96 C without false thread shedding during 15s PL2 turbo bursts, protects live multimodal KV caches from system-only /v1/kv/prewarm resets, and adds distinct [tarkh-minicpmo5] / [minicpmo5-vision] log tags.',
+      'Live Mode Native-Vision Gating & Seamless Mid-Chat Model Switching: restricts Live Vision and Screen Share to native-vision models (Qwen4-35B and MiniCPM-o 5.5; non-native models keep Vision in Classic Chat only), automatically strips historical image_url frames when switching to a text-only model mid-chat, keeps position-0 Live system prompts invariant to prevent cache=0 re-prefills, and silences TTS on error banners.',
+    ],
+    highlightsFr: <String>[
+      'Classifieur microarchitecture CPU ARM64 universel (All-Big-Core et Big.LITTLE) : lit les identifiants CPU part dans /proc/cpuinfo côté quanta_core et Android EngineProcess pour débloquer les 8 gros cœurs sur MediaTek Dimensity 8400/9300/9400, Snapdragon 8 Elite (2+6) et Snapdragon 8s Gen 4 (auparavant bridés à 2-4 threads), avec threading adaptatif 7T prefill/ViT et 6T decode sans blocage ainsi que le profil Éco rapide sur tous les flagships.',
+      'Déblocage du préfill hybride Vulkan sur ARM Mali, Immortalis et Samsung Exynos Xclipse : corrige un bug d\'encodage offset-128 dans le canary UMA mobile et la sonde DP4A non saturante, ajoute les barrières mémoire explicites pour le cache L2 Mali et vérifie en direct Plain8 + TVQ2-DP4A avant d\'activer le préfill hybride Vulkan équilibré par GPU (repli CPU automatique si le pilote est défectueux).',
+      'Adaptation RAM OEM QuantaExpertPool et BinKV-Q4 dès 8K : adapte le calcul de marge RAM aux politiques lmkd de Xiaomi HyperOS/MIUI, OPPO ColorOS/OnePlus, Samsung One UI et AOSP pour activer proprement QuantaExpertPool sur les modèles 9 Gio dès 15K de contexte, et active BinKV-Q4 adaptatif dès 8K.',
+      'Budget de réflexion dur (Auto / 512 / 1K / 2K / 4K / 8K / Illimité) : force une fermeture propre </think> dans quanta_core dès que le plafond est atteint afin qu\'un modèle ne consomme jamais tout max_tokens en réflexion (Auto réserve au moins 25 % pour la réponse finale).',
+      'Polissage PC portable et diagnostics communautaires (#65, #71) : relève le seuil thermique PC portable en mode Max à 96 C sans retrait de cœurs durant les pics PL2 Intel/AMD, protège le cache KV multimodal contre un /v1/kv/prewarm système seul et affiche des tags distincts [tarkh-minicpmo5] / [minicpmo5-vision].',
+      'Mode Live réservé aux modèles vision natifs et bascule de modèle fluide : limite la Vision Live et le partage d\'écran aux modèles vision natifs (Qwen4-35B et MiniCPM-o 5.5, les autres modèles gardent la vision dans le chat classique), retire automatiquement les images historiques image_url lors d\'un passage vers un modèle texte en cours de discussion, garde le prompt système Live invariant contre les resets cache=0 et évite toute lecture vocale des erreurs.',
+    ],
+    releaseUrl: 'https://github.com/RubenTorney/tarkh/releases/tag/v2.5.3',
+  ),
   ReleasePatchEntry(
     version: 'v2.5.2',
     date: '2027-01-01',
